@@ -65,3 +65,18 @@ def test_any_within_matches_product():
         eps = rng.choice([0.0, 0.5, 3.0])
         want = any(_pb.box_gap_m(x, y) <= eps for x in xs for y in ys)
         assert _any_within(xs, ys, eps) == want
+
+
+def test_blocked_ring_pairs_match_pairwise(monkeypatch):
+    """A body of many rings (YBBN 1.0.611: 1,426, a run of 83 M ring pairs
+    held at once) is read in blocks of body pairs; blocks far smaller than
+    one body pair's product change no verdict."""
+    from auto_patch_v2.airport import ring_contact_batch as rcb
+    bodies = _bodies(11, 40)
+    big = [r for b in bodies[:20] for r in b]
+    bodies.append(big)
+    pairs = [(a, b) for a in range(len(bodies)) for b in range(a + 1, len(bodies))]
+    want = [_polys_touch(bodies[a], bodies[b], EPS) for a, b in pairs]
+    for block in (1, 7, 64, 1 << 18):
+        monkeypatch.setattr(rcb, "_RING_BLOCK", block)
+        assert polys_touch_many(bodies, pairs, EPS).tolist() == want

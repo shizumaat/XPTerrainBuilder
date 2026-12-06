@@ -15,6 +15,17 @@ verdict is an ``any`` over pure predicates, so evaluating all of them
 instead of stopping at the first hit changes no answer: the result is
 ``[_polys_touch(ra, rb, eps) for ra, rb in pairs]``, to the bit.  Twin:
 ``tests/auto_patch_v2/test_ring_contact_batch.py``.
+
+MEMORY IS BOUNDED BY BLOCKS, NEVER BY THE PAIR LIST.  A batch is one
+sweep run (``footprint_connector._sweep``); its RING pairs are the sum of
+``rings(a) x rings(b)`` over its body pairs, and one body cut into many
+rings multiplies every pair it is in: YBBN 1.0.611 carried a body of 1,426
+rings, its run 83 M ring pairs, and the one-shot expansion held 9.9 GB in
+one pool worker — past ``pool_memory.WORKER_CEILING_GB``, so the build
+stopped.  The body pairs are therefore read in blocks of at most
+:data:`_RING_BLOCK` ring pairs (a body pair is never split), as the edge
+pairs already were (:data:`_EDGE_BLOCK`).  Each pair's verdict is its own,
+so the blocks change no answer.
 """
 from __future__ import annotations
 
@@ -26,6 +37,8 @@ __all__ = ["polys_touch_many"]
 
 #: edge pairs evaluated per numpy block (memory, not the answer)
 _EDGE_BLOCK = 1 << 21
+#: ring pairs box-tested per block of body pairs (memory, not the answer)
+_RING_BLOCK = 1 << 18
 
 
 class _Rings:
@@ -62,6 +75,14 @@ def _expand(na: np.ndarray, nb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.
     off = np.arange(row.shape[0]) - np.repeat(np.cumsum(tot) - tot, tot)
     nbr = nb[row]
     return row, off // nbr, off % nbr
+
+
+def _block_end(ends: np.ndarray, tot: np.ndarray, lo: int, cap: int) -> int:
+    """The end of the block that starts at row ``lo``: as many rows as fit
+    in ``cap`` items (``tot`` per row, ``ends`` its running sum), at least
+    one."""
+    base = ends[lo] - tot[lo]
+    return max(lo + 1, int(np.searchsorted(ends, base + cap, side="right")))
 
 
 def _clip01(x: np.ndarray) -> np.ndarray:
@@ -103,8 +124,7 @@ def _edges_close(rg: _Rings, ra: np.ndarray, rb: np.ndarray, e2: float) -> np.nd
     ends = np.cumsum(tot)
     lo = 0
     while lo < ra.shape[0]:
-        base = ends[lo] - tot[lo]
-        hi = max(lo + 1, int(np.searchsorted(ends, base + _EDGE_BLOCK, side="right")))
+        hi = _block_end(ends, tot, lo, _EDGE_BLOCK)
         sa, na = rg.start[ra[lo:hi]], rg.size[ra[lo:hi]]
         sb, nb = rg.start[rb[lo:hi]], rg.size[rb[lo:hi]]
         k, i, j = _expand(na, nb)
@@ -132,6 +152,31 @@ def _inside(rg: _Rings, ring: np.ndarray, pt: np.ndarray) -> np.ndarray:
     return (flips % 2) == 1
 
 
+def _touching(rg: _Rings, pr: np.ndarray, na: np.ndarray, nb: np.ndarray,
+              eps_m: float) -> np.ndarray:
+    """The rows of ``pr`` (body pairs, each with rings on both sides,
+    ``na`` / ``nb`` of them) whose bodies touch: any ring pair not apart
+    by its boxes whose edges come within ``eps_m``, or one ring inside the
+    other."""
+    k, i, j = _expand(na, nb)
+    ra = rg.first[pr[:, 0]][k] + i
+    rb = rg.first[pr[:, 1]][k] + j
+    bx, by = rg.box[ra], rg.box[rb]
+    apart = ((bx[:, 0] - by[:, 2] > eps_m) | (by[:, 0] - bx[:, 2] > eps_m)
+             | (bx[:, 1] - by[:, 3] > eps_m) | (by[:, 1] - bx[:, 3] > eps_m))
+    live = np.nonzero(~apart)[0]
+    ra, rb, k = ra[live], rb[live], k[live]
+    touch = _edges_close(rg, ra, rb, eps_m * eps_m)
+    rest = np.nonzero(~touch)[0]
+    if rest.shape[0]:
+        # rings_touch's containment: ring a's first vertex inside ring b,
+        # or ring b's first vertex inside ring a
+        a0 = rg.v[rg.start[ra[rest]]]
+        b0 = rg.v[rg.start[rb[rest]]]
+        touch[rest] = _inside(rg, rb[rest], a0) | _inside(rg, ra[rest], b0)
+    return np.unique(k[touch])
+
+
 def polys_touch_many(ring_sets: _t.Sequence, pairs: _t.Sequence[tuple[int, int]],
                      eps_m: float) -> np.ndarray:
     """``[_polys_touch(ring_sets[a], ring_sets[b], eps_m) for a, b in pairs]``
@@ -146,23 +191,12 @@ def polys_touch_many(ring_sets: _t.Sequence, pairs: _t.Sequence[tuple[int, int]]
     na, nb = rg.count[pr[:, 0]], rg.count[pr[:, 1]]
     both = np.nonzero((na > 0) & (nb > 0))[0]
     out[both] = False
-    if not both.shape[0]:
-        return out
-    k, i, j = _expand(na[both], nb[both])
-    ra = rg.first[pr[both, 0]][k] + i
-    rb = rg.first[pr[both, 1]][k] + j
-    bx, by = rg.box[ra], rg.box[rb]
-    apart = ((bx[:, 0] - by[:, 2] > eps_m) | (by[:, 0] - bx[:, 2] > eps_m)
-             | (bx[:, 1] - by[:, 3] > eps_m) | (by[:, 1] - bx[:, 3] > eps_m))
-    live = np.nonzero(~apart)[0]
-    ra, rb, k = ra[live], rb[live], k[live]
-    touch = _edges_close(rg, ra, rb, eps_m * eps_m)
-    rest = np.nonzero(~touch)[0]
-    if rest.shape[0]:
-        # rings_touch's containment: ring a's first vertex inside ring b,
-        # or ring b's first vertex inside ring a
-        a0 = rg.v[rg.start[ra[rest]]]
-        b0 = rg.v[rg.start[rb[rest]]]
-        touch[rest] = _inside(rg, rb[rest], a0) | _inside(rg, ra[rest], b0)
-    out[both[np.unique(k[touch])]] = True
+    tot = na[both] * nb[both]
+    ends = np.cumsum(tot)
+    lo = 0
+    while lo < both.shape[0]:
+        hi = _block_end(ends, tot, lo, _RING_BLOCK)
+        rows = both[lo:hi]
+        out[rows[_touching(rg, pr[rows], na[rows], nb[rows], eps_m)]] = True
+        lo = hi
     return out

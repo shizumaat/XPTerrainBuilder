@@ -167,10 +167,10 @@ def _optimise(pack_root: str, lat: int, lon: int):
 # this process keyed by :func:`_report_inputs` -- the IDENTITY (path,
 # size, mtime: ``provenance.identity_list``) of every input, never a
 # big body (the remembered answers and ``scenery_packs.ini``, small files
-# rewritten in place, by their content).  Any change is a miss and a full read, so a hit is what a fresh
-# read returns.  Not in the key, because their own readers already keep
-# them once per process (a fresh read in this process would not see a
-# change either): X-Plane's default-scenery libraries
+# rewritten in place, by their content).  Any change is a miss and a
+# full read, so a hit is what a fresh read returns.  Not in the key,
+# because their own readers already keep them once per process (a fresh
+# read in this process would not see a change either): X-Plane's default-scenery libraries
 # (``agp_reader.get_library_index`` / ``export_files``) and the Global
 # Scenery tile's climate (``forest_stage._tile_climate``).  Nothing is
 # written to disk.

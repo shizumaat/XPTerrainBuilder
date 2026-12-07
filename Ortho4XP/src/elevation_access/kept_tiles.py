@@ -28,7 +28,6 @@ from elevation_access.fetch_slots import _held_provider_fetch_slot
 __all__ = [
     "KEPT_TILES_DIR",
     "TILES_ROUTE",
-    "kept_tile_path",
     "obtain_kept_tile",
 ]
 
@@ -38,7 +37,7 @@ KEPT_TILES_DIR = "_native_tiles"
 TILES_ROUTE = "bulk tiles"
 
 
-def kept_tile_path(code, file_name):
+def _kept_tile_path(code, file_name):
     """``Elevation_data/_native_tiles/<CODE>/<file_name>``."""
     return os.path.join(FNAMES.Elevation_dir, KEPT_TILES_DIR, str(code),
                         file_name)
@@ -61,7 +60,7 @@ def obtain_kept_tile(definition, url, file_name, validate=None, label=""):
     transfer) and ``rate_limit.ProviderRateLimited`` (a 429, or a route
     resting from one)."""
     code = definition.get("code")
-    path = kept_tile_path(code, file_name)
+    path = _kept_tile_path(code, file_name)
     if _usable(path, validate):
         return path
     RATE_LIMIT.raise_if_resting(code, TILES_ROUTE)

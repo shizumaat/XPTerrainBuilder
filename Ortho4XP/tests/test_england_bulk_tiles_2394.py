@@ -98,7 +98,7 @@ def test_a_rejected_kept_tile_is_downloaded_again(kept_root, monkeypatch):
         return True
 
     monkeypatch.setattr(KEPT_TILES, "download_whole", download)
-    path = KEPT_TILES.kept_tile_path("ENGLANDTEST", "SJ7580.zip")
+    path = KEPT_TILES._kept_tile_path("ENGLANDTEST", "SJ7580.zip")
     os.makedirs(os.path.dirname(path))
     with open(path, "wb") as handle:
         handle.write(b"torn")

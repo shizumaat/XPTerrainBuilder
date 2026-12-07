@@ -111,6 +111,7 @@
   ],
   "vector": [
    "auto_patch",
+   "auto_patch_heliports",
    "modify_custom_airports",
    "elevation_level",
    "approach_rings",
@@ -277,6 +278,22 @@
     "Ask",
     "Build adjacent",
     "Skip patch"
+   ]
+  },
+  "auto_patch_heliports": {
+   "default": "Installed",
+   "hint": "Which heliports without runway data (X-Plane's CIFP lists no heliport) also get an auto-patch, on top of the airports chosen above. \"Installed packs\" (default) patches the heliports an installed Custom Scenery pack provides with helipads and flattens; \"All mapped\" adds every heliport OpenStreetMap shows with a helipad; \"Off\" patches none. Has no effect when auto-patching is off.",
+   "name": "auto_patch_heliports",
+   "type": "str",
+   "valueLabels": {
+    "Installed": "Installed packs",
+    "Mapped": "All mapped",
+    "Off": "Off"
+   },
+   "values": [
+    "Off",
+    "Installed",
+    "Mapped"
    ]
   },
   "base_elevation_source": {
@@ -834,6 +851,22 @@
     "None",
     "ICAO",
     "All"
+   ]
+  },
+  "global_auto_patch_heliports": {
+   "default": "Installed",
+   "hint": "Which heliports without runway data (X-Plane's CIFP lists no heliport) also get an auto-patch, on top of the airports chosen above. \"Installed packs\" (default) patches the heliports an installed Custom Scenery pack provides with helipads and flattens; \"All mapped\" adds every heliport OpenStreetMap shows with a helipad; \"Off\" patches none. Has no effect when auto-patching is off.",
+   "name": "global_auto_patch_heliports",
+   "type": "str",
+   "valueLabels": {
+    "Installed": "Installed packs",
+    "Mapped": "All mapped",
+    "Off": "Off"
+   },
+   "values": [
+    "Off",
+    "Installed",
+    "Mapped"
    ]
   },
   "global_bathymetry_airport_radius_km": {

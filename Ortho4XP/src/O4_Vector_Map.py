@@ -4294,12 +4294,15 @@ def include_patches(vector_map, tile):
             # Apply the auto_patch mode filter (mirrors generation in
             # driver.generate_auto_patches): None loads nothing; ICAO
             # loads only real 4-letter-alpha ICAO codes; All loads every.
-            if not _SELECTION.mode_admits(auto_icao, auto_patch_mode):
+            if not _SELECTION.auto_patch_admitted(tile, auto_icao):
                 # ONE spelling of the mode filter (spec §A.2) — this was
-                # the SECOND inline copy of it.
+                # the SECOND inline copy of it; a CIFP-less heliport is
+                # the heliport picker's (RULINGS 2026-12-07f).
                 UI.vprint(
                     1, "   Skipping auto-patch", pfile_name,
-                    "(auto_patch=%s)." % auto_patch_mode)
+                    "(auto_patch=%s, auto_patch_heliports=%s)."
+                    % (auto_patch_mode,
+                       _SELECTION.resolved_heliport_mode(tile)))
                 continue
             if auto_icao in boundary_skipped:
                 # Spec §C.5: a patch this build DECIDED to skip must not be

@@ -27,6 +27,20 @@ tile_zoom=15
 fallback_url_template=https://cyberjapandata.gsi.go.jp/xyz/dem/{zoom}/{x}/{y}.txt
 fallback_zoom=14
 
+# The same two layers as PNG tiles (#2362), asked first: 24-bit RGB,
+# x = 2^16 R + 2^8 G + B; h = x * 0.01 m below 2^23, (x - 2^24) * 0.01 m
+# above it, nodata at 2^23 (128,0,0) -- the text tile's values to 1 cm
+# at a fraction of the bytes.  A PNG that cannot be read falls back to
+# the text tile above.
+png_tile_url_template=https://cyberjapandata.gsi.go.jp/xyz/dem5a_png/{zoom}/{x}/{y}.png
+png_fallback_url_template=https://cyberjapandata.gsi.go.jp/xyz/dem_png/{zoom}/{x}/{y}.png
+
+# POLITENESS (#2362): at most this many tile requests in flight against
+# cyberjapandata.gsi.go.jp, across every cell, airport and process of the
+# session; a 429 or 503 pauses the provider (Retry-After obeyed) and
+# drops it to one connection.
+fetch_slots=6
+
 # Native ground resolution of the primary layer, in metres (the
 # fallback composite is ~10 m).
 native_resolution_m=5

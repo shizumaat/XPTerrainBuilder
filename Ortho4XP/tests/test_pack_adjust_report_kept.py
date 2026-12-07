@@ -114,5 +114,6 @@ def test_a_sibling_airport_is_part_of_the_key(rp):
     before = AE._report_inputs(str(rp.pack), 25, 51)
     other = rp.pack.parent / "Other Airport" / "Earth nav data"
     other.mkdir(parents=True)
-    (other / "apt.dat").write_text("I\n1100\n", encoding="utf-8")
+    (other / "apt.dat").write_text("I\n1100\n", encoding="utf-8",
+                                    newline="\n")
     assert AE._report_inputs(str(rp.pack), 25, 51) != before

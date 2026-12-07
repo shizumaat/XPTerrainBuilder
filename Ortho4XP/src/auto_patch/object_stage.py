@@ -713,6 +713,7 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
 
     from auto_patch_v2.airport.line_object import ribbon_law as _ribbon_law
     from auto_patch_v2.law.tables import law_tables_digest
+    from auto_patch_v2.law.tables import storey_m as _storey_m
     digest = str(law_tables_digest().get("sha256") or "")
     # issue #1213: the plan below ran 25+ min at KMCI with no line at all —
     # the ONE time-gated heartbeat reads the stages' pulse (``units 12/41``)
@@ -736,6 +737,7 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
             line_ribbon=_ribbon_law(law),
             foot_band_m=law.tables.structures.basin.contact_band_m,
             coarsen_reach_m=law.tables.structures.placement.coarsen_reach_m,
+            storey_m=_storey_m(law),     # G4 (group_write): a piece in the air
             contact_eps_m=law.tables.structures.placement.contact_eps_m,
             rigid_reach_m=law.tables.structures.placement.rigid_reach_m,
             # (A), owner RULINGS 2026-09-12ap: the height a cross-member

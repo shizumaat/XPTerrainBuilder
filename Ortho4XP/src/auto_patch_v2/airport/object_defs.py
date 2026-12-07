@@ -159,6 +159,15 @@ class _Tally:
 def _one_split(t: _Tally, s: _t.Any, members: dict, gid: dict, warped: set,
                directive: _t.Callable[[str], bool], partitions: set,
                directives_done: set) -> None:
+    from .group_write import reason_of
+    g4 = [reason_of(b.anchor_reason) for b in s.bodies]
+    if any(g4):
+        # G4 (``group_write``): each body names its row's §5.3 cut
+        for b, r in zip(s.bodies, g4, strict=True):
+            if r == "terrain_differs" and str(b.anchor_reason).split()[2] == "g-1":
+                t.non_rigid["own_ground"] += 1
+            t.add(s, [b], r or "unmapped", "" if r else "not_g4")
+        return
     byc = members.get(s.placement.index, {})
     rest: dict = collections.defaultdict(list)
     excepted = False

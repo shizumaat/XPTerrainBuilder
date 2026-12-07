@@ -356,13 +356,18 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
     units: list[Unit] = []
     for ui, u in enumerate(part.units):
         members: list[Member] = []
+        zs: list[float] = []
         for mi, m in enumerate(u.members):
             oid, _opath = part.member_object.get((ui, mi), (m.id, m.resource))
             o = by_id.get(oid)
+            if o is not None:
+                zs.append(float(o.anchor_z))
             members.append(m if o is None
                            else _with_deck(m, o, to_ll, deck_datum, plates, counts,
                                            law, free_decks, cache, witness))
-        units.append(_dc.replace(u, id=f"unit:{ui}", members=tuple(members)))
+        # G4: the ground the unit's rows were placed on (``Unit.anchor_z``)
+        units.append(_dc.replace(u, id=f"unit:{ui}", members=tuple(members),
+                                 anchor_z=(round(min(zs), 3) if zs else u.anchor_z)))
     flat = _flat_datum(airport, to_ll)
     if flat is not None:
         counts["flat_site"] = int(flat.substitutes)

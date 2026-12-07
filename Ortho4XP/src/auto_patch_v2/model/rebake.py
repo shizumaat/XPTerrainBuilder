@@ -354,6 +354,13 @@ class Unit:
     anchor: LL
     agl_m: float
     members: tuple[Member, ...]
+    #: G4 (spec beta12-seating-core §5.2; R2 review R3 flag): the DEM under
+    #: the anchor the partition placed this unit's members on (``obj8.
+    #: PlacedObject.anchor_z``) -- with ``agl_m`` the height its rows'
+    #: ``y = 0`` stood at when the groups were read, so two units of one
+    #: group keep their authored relation (``group_write.row_offsets``).
+    #: ``None`` in a plan written before the field.
+    anchor_z: "float | None" = None
 
 
 #: A ring of ``(lat, lon)`` points.
@@ -514,6 +521,7 @@ class RebakePlan:
             **({"groups": [dict(r) for r in self.groups]} if self.groups else {}),
             "units": [{
                 "id": u.id, "anchor": [u.anchor[0], u.anchor[1]], "agl_m": u.agl_m,
+                **({"anchor_z": u.anchor_z} if u.anchor_z is not None else {}),
                 "members": [{
                     "id": m.id, "resource": m.resource,
                     "authored_path": m.authored_path, "live_path": m.live_path,
@@ -627,6 +635,7 @@ class RebakePlan:
         units = tuple(Unit(
             id=str(u["id"]), anchor=(float(u["anchor"][0]), float(u["anchor"][1])),
             agl_m=float(u["agl_m"]),
+            anchor_z=None if u.get("anchor_z") is None else float(u["anchor_z"]),
             members=tuple(Member(
                 id=str(m["id"]), resource=str(m["resource"]),
                 authored_path=str(m["authored_path"]), live_path=str(m["live_path"]),

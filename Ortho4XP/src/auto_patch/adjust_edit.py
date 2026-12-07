@@ -56,6 +56,10 @@ reports it.
 """
 from __future__ import annotations
 
+import collections
+import copy
+import os
+import threading
 import typing as _t
 
 __all__ = ["TILE_ROWS", "ALL_KEY", "tile_state", "report", "change"]
@@ -153,11 +157,129 @@ def _optimise(pack_root: str, lat: int, lon: int):
                 if pw.optimised else ())
 
 
+# ── the report kept between opens (#2366) ──────────────────────────────
+#
+# Owner 2026-12-01T22:17Z: "Why does it take so long to open the settings
+# window for a scenery pack? ... should be instant?"  The checks read
+# every placed OBJ, the pack's DDS, the DSF text dumps and the pristine
+# DSF's digest on EVERY open (a second open of one pack: 1,783 OBJ and
+# 325 DDS opens).  The report is a function of files, so it is kept in
+# this process keyed by :func:`_report_inputs` -- the IDENTITY (path,
+# size, mtime: ``provenance.identity_list``) of every input, never a
+# big body (the remembered answers and ``scenery_packs.ini``, small files
+# rewritten in place, by their content).  Any change is a miss and a full read, so a hit is what a fresh
+# read returns.  Not in the key, because their own readers already keep
+# them once per process (a fresh read in this process would not see a
+# change either): X-Plane's default-scenery libraries
+# (``agp_reader.get_library_index`` / ``export_files``) and the Global
+# Scenery tile's climate (``forest_stage._tile_climate``).  Nothing is
+# written to disk.
+
+#: reports kept (one per pack and tile), oldest-used dropped first
+KEPT_REPORTS = 8
+_KEPT: "collections.OrderedDict[tuple, tuple[str, dict]]" = collections.OrderedDict()
+_KEPT_LOCK = threading.Lock()
+
+
+def _pack_files(pack_root: str) -> list[str]:
+    """Every file under the pack: its DSFs, their ``.anchor_bak``
+    backups and records, OBJ, DDS, apt.dat (names only)."""
+    out: list[str] = []
+    for folder, _dirs, files in os.walk(pack_root):
+        out.extend(os.path.join(folder, f) for f in files)
+    return out
+
+
+def _answer_files() -> list[str]:
+    """Every remembered-answers file (``*.json`` beside ``pack_choice.
+    store_path``: the drape, terrain, forest and Optimise answers, the
+    terrain objects the last build found)."""
+    from auto_patch_v2.airport import pack_choice as _PC
+    folder = os.path.dirname(_PC.store_path("x"))
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return [folder]
+    return [os.path.join(folder, n) for n in names if n.endswith(".json")]
+
+
+def _sibling_files(pack_root: str, lat: int, lon: int) -> list[str]:
+    """Per pack beside this one, its apt.dat, ``library.txt`` and DSF on
+    the nine tiles around ``(lat, lon)`` (the airports the drapes are
+    judged against: ``drape_stage._apt_dats``, ``_edge_photos``); a
+    missing one too, so one appearing is a change."""
+    import O4_Scenery_Packs as _SP
+    from auto_patch_v2.airport import dsf as _dsf2
+    parent = os.path.dirname(os.path.normpath(pack_root))
+    out: list[str] = []
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return out
+    me = os.path.basename(os.path.normpath(pack_root))
+    for name in names:
+        p = os.path.join(parent, name)
+        if name == me or not os.path.isdir(p):
+            continue
+        out += [os.path.join(_SP.earth_nav_data(p), "apt.dat"),
+                os.path.join(p, "library.txt")]
+        out += [_dsf2.dsf_path_in_pack(p, la, lo)
+                for la in (lat - 1, lat, lat + 1) for lo in (lon - 1, lon, lon + 1)]
+    return out
+
+
+def _report_inputs(pack_root: str, lat: int, lon: int) -> str:
+    """The identity of every input of :func:`report` (the block above):
+    stats and folder listings, and the small answer files' digests."""
+    import O4_Scenery_Packs as _SP
+    from auto_patch_v2.airport.file_hash import sha256_file_or_none
+
+    from .provenance import identity_list
+    # the answers and the ini are small and rewritten in place, maybe to
+    # the same length inside one mtime tick: keyed by their content
+    ini = os.path.join(os.path.dirname(os.path.normpath(pack_root)),
+                       _SP.INI_FILENAME)
+    small = [f"{p}|{sha256_file_or_none(p)}"
+             for p in sorted(_answer_files()) + [ini]]
+    return "\n".join([f"{int(lat)},{int(lon)}",
+                      identity_list(_pack_files(pack_root)),
+                      identity_list(_sibling_files(pack_root, lat, lon))]
+                     + small)
+
+
+def _forget_reports() -> None:
+    """Drop every kept report."""
+    with _KEPT_LOCK:
+        _KEPT.clear()
+
+
 def report(pack_root: str, lat: int, lon: int) -> dict:
     """The Adjust… report: ``items`` (each row with ``checked``,
     ``applied``, ``rebuild``), ``steps`` (each Optimise step with
     ``checked``) and ``state`` ``"adjust"``, or ``"none"`` when nothing
-    applies."""
+    applies.  Kept between opens while :func:`_report_inputs` holds
+    (#2366); a copy either way (the caller may change it)."""
+    key = (os.path.normcase(os.path.abspath(pack_root)), int(lat), int(lon))
+    before = _report_inputs(pack_root, lat, lon)
+    with _KEPT_LOCK:
+        hit = _KEPT.get(key)
+        if hit is not None and hit[0] == before:
+            _KEPT.move_to_end(key)
+            return copy.deepcopy(hit[1])
+    out = _report(pack_root, lat, lon)
+    if _report_inputs(pack_root, lat, lon) == before:
+        # inputs that moved while it was read (another writer, or the
+        # checks themselves) are not kept
+        with _KEPT_LOCK:
+            _KEPT[key] = (before, copy.deepcopy(out))
+            _KEPT.move_to_end(key)
+            while len(_KEPT) > KEPT_REPORTS:
+                _KEPT.popitem(last=False)
+    return out
+
+
+def _report(pack_root: str, lat: int, lon: int) -> dict:
+    """:func:`report`, read in full."""
     items = _rows(pack_root, lat, lon)
     pw, on = _optimise(pack_root, lat, lon)
     steps = [dict(r, checked=r["key"] in on) for r in (pw.steps if pw else ())]

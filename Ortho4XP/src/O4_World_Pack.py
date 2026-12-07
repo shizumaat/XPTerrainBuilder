@@ -51,6 +51,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from typing import Callable, Iterator
 
 import O4_DSF_Binary as DSFB
@@ -283,16 +284,39 @@ def holds_tile(scenery_dir: str, lat: int, lon: int) -> bool:
     return os.path.isfile(dsf) and not is_placeholder(dsf)
 
 
+#: ``{pack: {path: ((bytes, mtime_ns), kind)}}``: the last
+#: :func:`world_tiles` reading of each pack (#2360).
+_KINDS_READ: dict = {}
+_KINDS_LOCK = threading.Lock()
+
+
 def world_tiles(pack: str) -> dict:
     """``{(lat, lon): kind}`` of every DSF in ``pack`` (:func:`kind_of`;
     placeholders by size and head only); a tile the user turned off
-    (#2100, ``O4_World_Pack_Off``) reads ``off`` whatever its DSF is."""
-    out = {}
-    for key, path, size in pack_dsfs(pack):
-        if is_placeholder(path, size):
-            out[key] = "placeholder"
+    (#2100, ``O4_World_Pack_Off``) reads ``off`` whatever its DSF is.
+    A DSF whose size and modification time are those of the last reading
+    keeps its kind unread (#2360: the World job's status read every DSF's
+    head, ~18k files, every 2 s; a swap or a rewrite changes the stat)."""
+    with _KINDS_LOCK:
+        before = _KINDS_READ.get(pack, {})
+    read, out = {}, {}
+    for key, entry in _dsf_entries(pack):
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        stamp = (st.st_size, st.st_mtime_ns)
+        hit = before.get(entry.path)
+        if hit is not None and hit[0] == stamp:
+            kind = hit[1]
+        elif is_placeholder(entry.path, st.st_size):
+            kind = "placeholder"
         else:
-            out[key] = kind_of(path) or "full"
+            kind = kind_of(entry.path) or "full"
+        read[entry.path] = (stamp, kind)
+        out[key] = kind
+    with _KINDS_LOCK:
+        _KINDS_READ[pack] = read
     try:
         import O4_World_Pack_Off as OFF
     except ImportError:                     # a kit copy without it

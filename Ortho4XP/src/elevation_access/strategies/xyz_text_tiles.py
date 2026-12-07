@@ -7,18 +7,23 @@ shares with other strategies is imported from ``elevation_access``.
 """
 
 import datetime
-import numpy
 import os
 
+import numpy
 import O4_UI_Utils as UI
 
 from elevation_access import native_store
+from elevation_access import rate_limit as RATE_LIMIT
 from elevation_access.base import TransientFetchError
 from elevation_access.definitions import (
     _WEB_MERCATOR_HALF_CIRCUMFERENCE,
     _coverage_bbox_intersects,
 )
 from elevation_access.failures import cap_exceeded_unavailable
+from elevation_access.fetch_slots import (
+    _held_provider_fetch_slot,
+    provider_fetch_slots,
+)
 from elevation_access.gdal_support import gdal, has_gdal, osr
 from elevation_access.registry import register_access_strategy
 from elevation_access.vertical_units import _raster_vertical_unit
@@ -58,6 +63,87 @@ def _slippy_tile_of(latitude, longitude, zoom):
     return (min(max(x, 0), n - 1), min(max(y, 0), n - 1))
 
 
+#: GSI PNG elevation: x = 2^16 R + 2^8 G + B in units of 0.01 m, two's
+#: complement in 24 bits; x == 2^23 (R, G, B = 128, 0, 0) is nodata --
+#: the text tiles' ``e``.
+_PNG_NODATA = 2 ** 23
+
+
+def _decode_png_tile(data):
+    """A 256x256 float32 metre array from GSI PNG tile bytes (nodata
+    -32768).  ``x / 100`` is the double nearest the decimal, as the text
+    tile's ``float("12.34")`` is, so both paths give identical values."""
+    import io
+
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as image:
+        rgb = numpy.asarray(image.convert("RGB"), dtype=numpy.int64)
+    if rgb.shape != (256, 256, 3):
+        raise ValueError(str(rgb.shape))
+    x = (rgb[..., 0] << 16) | (rgb[..., 1] << 8) | rgb[..., 2]
+    metres = numpy.where(x > _PNG_NODATA, x - 2 ** 24, x) / 100.0
+    metres[x == _PNG_NODATA] = -32768.0
+    return metres.astype(numpy.float32)
+
+
+def _decode_text_tile(text):
+    """A 256x256 float32 metre array from a text tile (``e`` = nodata)."""
+    tile_values = numpy.array(
+        [
+            [-32768.0 if token == "e" else float(token)
+             for token in line.split(",")]
+            for line in text.strip().split("\n")
+        ],
+        dtype=numpy.float32,
+    )
+    if tile_values.shape != (256, 256):
+        raise ValueError(str(tile_values.shape))
+    return tile_values
+
+
+def _tile_url(template, zoom, tile):
+    return (template.replace("{zoom}", str(zoom))
+            .replace("{x}", str(tile[0])).replace("{y}", str(tile[1])))
+
+
+def _fetched_bytes(get, url, scratch):
+    """The tile's bytes, or None when the server has no such tile (404).
+    Raises what ``native_store.fetch_url`` raises."""
+    if not native_store.fetch_url(url, scratch, get=get, timeout=60):
+        return None
+    try:
+        with open(scratch, "rb") as handle:
+            return handle.read()
+    finally:
+        os.remove(scratch)
+
+
+def _fetch_tile(get, template, png_template, zoom, tile, scratch):
+    """One tile's float32 array, or None when it is missing (a 404, a
+    failed transfer, unreadable values).  PNG first when the provider
+    has it; the text tile when the PNG cannot be read or was refused."""
+    if png_template:
+        try:
+            data = _fetched_bytes(get, _tile_url(png_template, zoom, tile),
+                                  scratch + ".png")
+            if data is None:
+                return None          # same coverage: no text tile either
+            return _decode_png_tile(data)
+        except Exception:
+            if UI.red_flag:
+                raise
+    try:
+        data = _fetched_bytes(get, _tile_url(template, zoom, tile),
+                              scratch + ".txt")
+        return None if data is None else _decode_text_tile(
+            data.decode("utf-8"))
+    except Exception:
+        if UI.red_flag:
+            raise
+        return None
+
+
 @register_access_strategy("xyz_text_tiles")
 class XyzTextTileStrategy:
     """Slippy-map elevation tiles carrying comma-separated metre values.
@@ -65,7 +151,11 @@ class XyzTextTileStrategy:
     Japan's Geospatial Information Authority publishes its national
     elevation model this way and ONLY this way (no GeoTIFF, WCS or
     STAC anywhere in its stack): anonymous 256x256 text tiles in Web
-    Mercator, one elevation per cell, the letter ``e`` for nodata.
+    Mercator, one elevation per cell, the letter ``e`` for nodata --
+    and the same values as RGB-encoded PNG tiles, asked first when the
+    definition names ``png_tile_url_template`` /
+    ``png_fallback_url_template`` (#2362; the text tile stays the
+    fallback).  ``fetch_slots`` bounds the tiles in flight.
     Fetch computes the covering tiles at ``tile_zoom``, assembles them
     into an EPSG:3857 mosaic, and (when any primary tile is missing OR
     a fetched primary tile carries nodata cells -- the 5 m lidar is not
@@ -99,15 +189,26 @@ class XyzTextTileStrategy:
         return (x_min, y_min, x_max, y_max)
 
     def _mosaic_to_geotiff(
-        self, session, template, zoom, bounding_box_wgs84, temporary_path
+        self, session, template, zoom, bounding_box_wgs84, temporary_path,
+        png_template=None, code=None, slots=1,
     ):
         """Fetch all covering tiles at ``zoom`` into one local GeoTIFF.
+
+        Each tile is asked as PNG first when ``png_template`` is given
+        (GSI's ``dem*_png``: the same values to 1 cm, a fraction of the
+        bytes and no text parse, #2362), as text otherwise or when the
+        PNG cannot be read.  Up to ``slots`` tiles are in flight, each
+        under one of provider ``code``'s politeness slots (``fetch_slots``
+        in its definition), and a 429 / 503 pauses the provider and is
+        asked again (``rate_limit.rate_limited_get``).
 
         Returns ``(path, missing_tile_count, nodata_cell_count)`` --
         the last counts the ``e`` cells inside tiles that WERE fetched
         -- or ``(None, missing_tile_count, 0)`` when nothing at all was
         retrieved (outside the dataset).
         """
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
         (x_min, y_min, x_max, y_max) = self._tile_range(
             bounding_box_wgs84, zoom
         )
@@ -124,58 +225,48 @@ class XyzTextTileStrategy:
         values = numpy.full(
             (rows * 256, columns * 256), -32768.0, dtype=numpy.float32
         )
+        get = RATE_LIMIT.rate_limited_get(
+            code, session.get, "elevation tiles z%d" % zoom)
+
+        def one_tile(tile):
+            if UI.red_flag:          # download census finding 9
+                raise TransientFetchError(
+                    "elevation tiles stopped with the build")
+            scratch = "%s.%d_%d" % (temporary_path, tile[0], tile[1])
+            if not code:
+                return _fetch_tile(get, template, png_template, zoom, tile,
+                                   scratch)
+            with _held_provider_fetch_slot(code, slots):
+                return _fetch_tile(get, template, png_template, zoom, tile,
+                                   scratch)
+
+        tiles = [(tile_x, tile_y) for tile_y in range(y_min, y_max + 1)
+                 for tile_x in range(x_min, x_max + 1)]
         fetched = 0
         missing = 0
         nodata_cells = 0
-        for tile_y in range(y_min, y_max + 1):
-            for tile_x in range(x_min, x_max + 1):
-                if UI.red_flag:          # download census finding 9
-                    raise TransientFetchError(
-                        "elevation tiles stopped with the build")
-                url = (
-                    template.replace("{zoom}", str(zoom))
-                    .replace("{x}", str(tile_x))
-                    .replace("{y}", str(tile_y))
-                )
-                tile_path = temporary_path + ".txt"
-                try:
-                    if not native_store.fetch_url(
-                            url, tile_path, get=session.get, timeout=60):
+        with ThreadPoolExecutor(max_workers=max(1, int(slots))) as pool:
+            futures = {pool.submit(one_tile, tile): tile for tile in tiles}
+            try:
+                for future in as_completed(futures):
+                    tile_values = future.result()
+                    if tile_values is None:
                         missing += 1
                         continue
-                    with open(tile_path, "r", encoding="utf-8") as handle:
-                        text = handle.read()
-                    os.remove(tile_path)
-                except Exception:
-                    if UI.red_flag:
-                        raise
-                    missing += 1
-                    continue
-                try:
-                    tile_values = numpy.array(
-                        [
-                            [
-                                -32768.0 if token == "e" else float(token)
-                                for token in line.split(",")
-                            ]
-                            for line in text.strip().split("\n")
-                        ],
-                        dtype=numpy.float32,
+                    (tile_x, tile_y) = futures[future]
+                    row0 = (tile_y - y_min) * 256
+                    column0 = (tile_x - x_min) * 256
+                    values[row0 : row0 + 256, column0 : column0 + 256] = (
+                        tile_values
                     )
-                    if tile_values.shape != (256, 256):
-                        raise ValueError(str(tile_values.shape))
-                except Exception:
-                    missing += 1
-                    continue
-                row0 = (tile_y - y_min) * 256
-                column0 = (tile_x - x_min) * 256
-                values[row0 : row0 + 256, column0 : column0 + 256] = (
-                    tile_values
-                )
-                nodata_cells += int(
-                    numpy.count_nonzero(tile_values <= -32768.0)
-                )
-                fetched += 1
+                    nodata_cells += int(
+                        numpy.count_nonzero(tile_values <= -32768.0)
+                    )
+                    fetched += 1
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
         if not fetched:
             return (None, missing, 0)
         tile_size_m = 2.0 * _WEB_MERCATOR_HALF_CIRCUMFERENCE / (2 ** zoom)
@@ -229,12 +320,16 @@ class XyzTextTileStrategy:
                 "MAXIMUM_TILES_PER_MOSAIC", destination_path)
         session = requests.Session()
         os.makedirs(os.path.dirname(destination_path), exist_ok=True)
+        polite = {"code": definition.get("code"),
+                  "slots": provider_fetch_slots(definition)}
         (primary_path, missing, nodata_cells) = self._mosaic_to_geotiff(
             session,
             definition["tile_url_template"],
             primary_zoom,
             bounding_box_wgs84,
             destination_path + ".primary.tif",
+            png_template=definition.get("png_tile_url_template"),
+            **polite,
         )
         fallback_path = None
         fallback_template = definition.get("fallback_url_template")
@@ -247,6 +342,8 @@ class XyzTextTileStrategy:
                 int(float(definition.get("fallback_zoom", 14))),
                 bounding_box_wgs84,
                 destination_path + ".fallback.tif",
+                png_template=definition.get("png_fallback_url_template"),
+                **polite,
             )
         # Later inputs win where they carry data: the primary (finer)
         # mosaic overlays the fallback composite, whose cells show

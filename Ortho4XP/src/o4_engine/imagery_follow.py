@@ -383,6 +383,7 @@ class FollowJob:
         """Every on-demand tile under ``rescan_dir`` into the index, on
         its own connection, one tile at a time (the job follows the rows
         it has meanwhile and rereads them when this is done)."""
+        from . import world_yield as YIELD
         from .imagery_ondemand import on_demand_tiles
         conn = None
         try:
@@ -394,6 +395,10 @@ class FollowJob:
                 while (self.spawn.episode is not None
                        and not self._stop.is_set()):
                     self._stop.wait(1.0)    # low priority: a core first
+                # #2360: maintenance pauses beside an app build (not for
+                # X-Plane: the follow job reads this index while flying)
+                YIELD.wait(self._log, why=YIELD.building, what="rescan",
+                           sleep=self._stop.wait, stop=self._stop.is_set)
                 if self._stop.is_set():
                     break
                 written += INDEX.rebuild(conn, [tile],

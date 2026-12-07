@@ -48,6 +48,10 @@ from collections import Counter
 
 import numpy as np
 
+# C1's ground line and the seat's root read live in ``geom/underside_map``
+# (the constraint layer reads them too); named here for this module's readers
+from ..geom.underside_map import ground_line, root_level  # noqa: F401
+
 __all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2",
            "flat_levels", "ground_line", "group_contacts", "group_read",
            "map_groups", "root_level", "water_law"]
@@ -93,11 +97,6 @@ class _Level:
     area_m2: float
     cells: np.ndarray
 
-
-def ground_line(y: float, storey: float) -> float:
-    """C1 (12-04i): a raised at-grade floor ``0 < y < storey`` stands over
-    the ground line ``0``; any other ``y`` is kept."""
-    return 0.0 if 0.0 < float(y) < float(storey) else float(y)
 
 
 def map_groups(airport: _t.Any, groups: _t.Mapping[int, int], skip: _t.Container[int],
@@ -703,16 +702,6 @@ def _pad_read(c: _Water, gr: _Ground, ix: np.ndarray,
     levels, rows = _pad_levels(c, gr, pieces, ix, root, kw, verdicts)
     said += [(p.y, p.m2, verdicts.get(id(p), "")) for p in pieces]
     return _Read(root, tuple(levels), tuple(rows), tuple(said))
-
-
-def root_level(hs: np.ndarray, storey: float = 0.0) -> tuple[float, int]:
-    """``(y, evidence)`` of the seat cells' contact heights ``hs`` (rule 1,
-    the seat's own read): the floor plane's plurality (``underside_map.
-    _floor_plane``), the evidence counted at it, then the ground line
-    (C1) applied."""
-    from ..geom.underside_map import _floor_plane
-    y = round(_floor_plane(hs, 0.0), 3)
-    return round(ground_line(y, storey), 3), int(np.sum(np.abs(hs - y) <= LEVEL_DZ))
 
 
 def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,

@@ -806,6 +806,11 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from ..constraints.group_seat import group_seat_rewrite
     from ..constraints.group_seat import log_line as _gs_line
     from ..constraints.road_ramp import reach_seed_rewrite
+    # spec beta12-seating-core §3: the group records read through this
+    # planar map's underside maps (their keys, the adapted parts) -- the seat
+    # between the stages and the emit's perimeters read the same records
+    from ..airport.group_record import with_planar
+    airport = with_planar(airport, pm, law)
 
     def _stage2_rewrite(lv):
         # the door-line pads' blend room and airside give leave stage 1's

@@ -34,7 +34,9 @@ Lines (failing groups, each with a landmark and coordinates):
 * ``O6_foot_residual`` -- every contact cell against the surface: 0.05 m
   on pavement roles, 0.5 m elsewhere (+ floats, - buried).
 * ``unenforced`` -- groups none of whose rows carries a pre-mesh zero
-  (a perimeter row not "seated elsewhere").
+  (a perimeter row not "seated elsewhere"); not applicable to a group
+  whose record class takes no group zero (``model/group_record.EXCEPTED``,
+  RULINGS 2026-12-07g: by law it carries none).
 * ``seat_disagreement`` -- the pre-mesh zero of a row against its
   written zero; bar 0.05 m.
 * ``O1_connector_end``, ``O5_post_bottoms``, ``O7_ground_through_floor``,
@@ -272,6 +274,13 @@ def _law_sets(law) -> tuple:
     return pads, set(T.pavement_roles(law)) - pads
 
 
+def _excepted(rebake: dict) -> frozenset[str]:
+    """The group keys whose record class takes no group zero."""
+    from auto_patch_v2.model.group_record import EXCEPTED
+    return frozenset(f"g{int(r['gid'])}" for r in rebake.get("groups") or ()
+                     if r.get("cls") in EXCEPTED)
+
+
 def card(placement: dict, rebake: dict, surface, role, *, label: str = "",
          law=None) -> dict:
     """The scorecard.  ``surface(lat, lon)`` -> height or ``None``;
@@ -286,8 +295,11 @@ def card(placement: dict, rebake: dict, surface, role, *, label: str = "",
     lines.update(record_lines(placement, rebake, surface, zero_of=zero_of,
                               members_of=_members))
     cells = [0, 0]
+    excepted = _excepted(rebake)
     for key, members in sorted(groups(placement, rebake).items()):
         vals = group_lines(members, perim, surface, role, pads, pavement, elevated_m)
+        if key in excepted:
+            vals["unenforced"] = None
         cells[0] += vals["_pad_cells"]
         cells[1] += vals["_pad_on"]
         place = _place(members)
@@ -299,7 +311,8 @@ def card(placement: dict, rebake: dict, surface, role, *, label: str = "",
                                        **place}
             if abs(vals[k]) > bar:
                 lines[k]["failing"].append(key)
-        lines["unenforced"]["values"][key]["why"] = vals["why"]
+        if key in lines["unenforced"]["values"]:
+            lines["unenforced"]["values"][key]["why"] = vals["why"]
     return {"icao": placement.get("icao") or rebake.get("icao"), "label": label,
             "groups": len(lines["unenforced"]["values"]),
             "pad_cells": cells[0], "pad_cells_on": cells[1],

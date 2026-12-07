@@ -3530,7 +3530,7 @@ CODE_MODULES["emit"] = _mods("""
     constraints.taxi_route_yield
     airport.foot_lot
     airport.split_level airport.split_level_wings airport.storey_seat model.storey_shell
-    airport.underside_seat airport.unit_perimeter airport.mouth_road_hold
+    airport.unit_perimeter airport.mouth_road_hold
     pipeline.storey_publication
     pipeline.upper_pad_publication
     pipeline.frontage_publication airport.frontage_face classify.frontage_wall
@@ -3714,7 +3714,6 @@ CODE_MODULES["verify"] = _mods("""
     constraints.taxi_route_yield
     pipeline.storey_publication pipeline.upper_pad_publication
     pipeline.frontage_publication airport.frontage_face classify.frontage_wall
-    airport.underside_seat
     airport.shell_ground
     model.free_bridge
     constraints.bridge_span_release
@@ -4119,10 +4118,13 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 
 # lund1 (2026-11-25, RULINGS 25m step 1): the underside maps published on
 # the sidecar (pipeline/underside_publication)
-_GROWN_UNDER = ("airport.underside_admission airport.underside_composite "
+_GROWN_UNDER = ("airport.underside_composite "
                 "airport.unit_underside geom.underside_map pipeline.underside_publication")
-for _stage in ("emit", "verify"):
-    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_GROWN_UNDER)}))
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(_GROWN_UNDER)}))
+# lb12r2 (spec beta12-seating-core R2): the sidecar no longer reads the
+# admission verdict, so the verify stage reaches the publication alone
+CODE_MODULES["verify"] = tuple(sorted({*CODE_MODULES["verify"],
+                                       *_mods("pipeline.underside_publication")}))
 
 # lcyyz8 (2026-11-27, #2239 / #2241 spec cyyz-decks-r3): the deck's plan
 # (geom/deck_plan: the safe band and the walled rim's inset) beside the
@@ -4341,8 +4343,7 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 # lb1 (2026-12-04, RULINGS 12-04a/b B1): the group seats published in the
 # rebake inputs (constraints/group_seat; the seat itself is bound by the build)
 CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
-    "constraints.group_seat constraints.group_pads constraints.group_floor "
-    "airport.group_routing")}))
+    "constraints.group_seat constraints.group_pads model.group_record")}))
 
 # lb2s1 (2026-12-04, spec one-seat-b2b C3/C4, stage S1): the pads sliced at
 # their groups' underside levels (planar/low_slices), the seat's groups and
@@ -4353,9 +4354,6 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
             "planar.low_slices airport.underside_levels airport.group_routing "
             "geom.underside_map")}))
-CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"],
-                                     *_mods("airport.underside_levels geom.water_line")}))
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods("geom.water_line")}))
 # lb2s2c/d: the water-line levels (geom/water_line) the underside reader
-# takes, imported where the emit and verify stages reach it
-CODE_MODULES["verify"] = tuple(sorted({*CODE_MODULES["verify"],
-                                       *_mods("geom.water_line")}))
+# takes, imported where the emit stage reaches it

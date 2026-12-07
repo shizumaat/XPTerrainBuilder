@@ -1,10 +1,12 @@
 """THE ONE GROUP SEAT between the stages (``constraints/group_seat``; owner
-RULINGS 2026-12-04a/b/c/d, spec one-seat-mechanism-20261204 B1)."""
+RULINGS 2026-12-04a/b/c/d, spec one-seat-mechanism-20261204 B1; the door
+line and the records, spec beta12-seating-core-20261207 R2)."""
 from __future__ import annotations
 
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from auto_patch_v2.constraints import group_pads as gp
 from auto_patch_v2.airport import group_routing as gr
 from auto_patch_v2.constraints import group_seat as gs
@@ -46,10 +48,31 @@ def test_held_pad_seats_first():
     assert got == (18.7, "held", [(9, 15.0)], 84)
 
 
-def test_the_airside_floor_seats_before_a_held_pad():
-    floor = SimpleNamespace(z0=310.7, feet=40)
-    got = gs._seat_of(SimpleNamespace(), [], [], floor, [(309.9, 84)])
+def test_the_door_line_seats_before_a_held_pad():
+    door = (310.7, "airside", 40, [(0.0, 0.0)])
+    got = gs._seat_of(SimpleNamespace(), [], [], door, [(309.9, 84)])
     assert got == (310.7, "airside", [(84, 309.9)], 40)
+
+
+def test_the_door_line_reads_stage_one_at_its_cells_less_its_y():
+    """§3.1: ``z0 = A - door_line.y``, ``A`` the median of stage 1's level
+    at the airside face nearest each door cell within the record's reach (a
+    held block's face reads its datum ``D``)."""
+    from auto_patch_v2.airport.unit_underside import AIRSIDE_NEAR_M
+    from shapely.geometry import box
+    assert gs.DOOR_NEAR_M == AIRSIDE_NEAR_M
+    polys = [box(0, 0, 10, 10), box(10, 0, 20, 10)]
+    surf = SimpleNamespace(fi=SimpleNamespace(_fids=[1, 2], _polys=polys), _near={},
+                           air=np.array([True, False]),
+                           airside_z=lambda x, y: 100.0 + 0.01 * x)
+    surf.nearest = lambda *a: gs._Surface.nearest(surf, *a)
+    rec = SimpleNamespace(door_line=SimpleNamespace(y=2.97),
+                          door_xy=((1.0, 5.0), (3.0, 5.0), (12.0, 5.0), (15.0, 5.0)))
+    z0, src, n, _pts = gs._door_seat(surf, rec, {})
+    assert (src, n) == ("airside", 3) and z0 == pytest.approx(100.03 - 2.97)
+    z0, src, n, _p = gs._door_seat(surf, rec, {2: 90.0})
+    assert n == 4 and src == "airside" and z0 == pytest.approx((90.0 + 100.01) / 2 - 2.97)
+    assert gs._door_seat(surf, SimpleNamespace(door_line=None, door_xy=()), {}) is None
 
 
 class _PM:
@@ -78,7 +101,7 @@ def test_pins_are_hard_and_dead_rows_leave():
     assert rep == {"pinned": 2, "rigid": 0, "riser_vertices": 0, "dead_rows": 1,
                    "constant_off": 0, "unpinned": {"apron": 0, "plateau": 0, "structure": 0,
                                 "runout": 0, "landing": 0, "riser": 0},
-                   "datums": {}, "back": {}, "enforced": frozenset({5})}
+                   "datums": {}, "back": {}}
     assert [(d.a, d.b) for d in out.diffs] == [(2, 9)]
     mine = [r for r in out.linears if r.source.generator == gs.GEN]
     pins = {r.terms[0][0]: r.hi for r in mine if r.terms[0][1] > 0}
@@ -114,13 +137,16 @@ def test_a_pad_meeting_a_kept_landing_or_a_foreign_held_pad_is_a_riser():
     assert set(out) == {6, 7, 8} and back == {}
 
 
-def test_published_names_the_groups_parts():
-    view = SimpleNamespace(group_of=lambda: {10: 1, 11: 1, 12: -1, 13: 2})
-    airport = SimpleNamespace(partition=SimpleNamespace(footprint=view, connectors=None))
-    recs = gs.published([{"gid": 1, "z0": 5.0, "source": "ground"}], airport,
-                        law=SimpleNamespace())
-    assert recs == ({"gid": 1, "z0": 5.0, "source": "ground", "pids": [10, 11]},)
-    assert gs.published((), airport, law=None) == ()
+def test_published_carries_every_seat_and_its_parts():
+    recs = gs.published([{"gid": 1, "z0": 5.0, "source": "held", "pids": [11, 10]}])
+    assert recs == ({"gid": 1, "z0": 5.0, "source": "held", "pids": [10, 11]},)
+    assert gs.published(()) == ()
+    seat = {"gid": 1, "z0": 5.0, "source": "held", "stations": 3, "faces": [[1, "a", 0.0]],
+            "multi": [], "feet": [3, 2]}
+    assert gs.record_seat(seat) == {"z0": 5.0, "source": "held", "stations": 3, "multi": [],
+                                    "pads": [[1, "a", 0.0]], "feet": [3, 2]}
+    assert gs.record_seat(None, {"gid": 1}) == {"conflict": {"gid": 1}}
+    assert gs.record_seat(None) is None
 
 
 def test_a_registered_level_reads_its_y_as_the_landing_rows_hold_it():
@@ -173,14 +199,14 @@ def test_a_pad_belongs_to_the_group_its_cluster_was_minted_for(monkeypatch):
 
 def test_two_holds_a_storey_apart_the_pavement_cannot_join_are_a_seat_conflict():
     from shapely.geometry import MultiPoint, Point
-    floor = SimpleNamespace(z0=310.7, feet=40, xy=((0.0, 0.0), (1.0, 0.0)))
+    floor = (310.7, "airside", 40, [(0.0, 0.0), (1.0, 0.0)])
     near = [(306.9, 655, "held", Point(21.0, 0.0))]          # 3.8 m over 20 m: 19 %
     wits = gs._witnesses(floor, [], {}) + near
     assert isinstance(wits[0][3], MultiPoint)
     bad = gs._conflict(7, wits, 3.0, 0.05)
     assert {k: bad[k] for k in ("gid", "zeros", "gap", "dist_m", "cells", "by")} == {
         "gid": 7, "zeros": [306.9, 310.7], "gap": 3.8, "dist_m": 20.0, "cells": [655, 40],
-        "by": ["held", "floor"]}
+        "by": ["held", "door"]}
     assert bad["xy"] == [[21.0, 0.0], [1.0, 0.0]]
     # the pavement joins them within its grade over 100 m: lawful (12-04e (1))
     far = [(306.9, 655, "held", Point(101.0, 0.0))]
@@ -203,15 +229,7 @@ def test_rows_internal_to_a_tied_body_are_dead():
     assert rep["dead_rows"] == 1 and [(d.a, d.b) for d in out.diffs] == [(3, 9)]
 
 
-def test_padless_and_adapted_groups_are_not_published(monkeypatch):
-    pm = _PM({1: ("building", [1, 2])})
-    seats = [gs.GroupSeat(5, 10.0, "ground", (), ((1, "a", 0.0),)),
-             gs.GroupSeat(6, 11.0, "ground", ()),                      # no pad
-             gs.GroupSeat(7, 12.0, "held", ())]                        # held pads only
-    _cs, rep = gs.pin_pads(pm, Law.load(), seats, ConstraintSet(), levels={})
-    # a seat enforces only with a face pinned or tied here: a held-only one
-    # would override the object stage's own reading (bar 4)
-    assert rep["enforced"] == frozenset({5})
+def test_adapted_parts_and_soft_groups(monkeypatch):
     # RULINGS 2026-12-04k (1): a part epsilon-touching a structure-held
     # member adapts per part; its group is NOT routed out of the seat
     part = SimpleNamespace(
@@ -251,11 +269,9 @@ def test_a_groundside_seat_is_rigid_and_stage_two_places_it():
     assert rep["pinned"] == 0 and rep["rigid"] == 4 and rep["datums"] == {6: (1, 0.0)}
     ties = {(r.terms, r.hi) for r in out.linears}
     assert (((3, 1.0), (1, -1.0)), -3.0) in ties and (((2, 1.0), (1, -1.0)), 0.0) in ties
-    view = SimpleNamespace(group_of=lambda: {10: 6})
-    airport = SimpleNamespace(partition=SimpleNamespace(footprint=view, connectors=None))
     surf = SimpleNamespace(vertices=(SimpleNamespace(id=1, z=42.5),))
-    got = gs.published([{"gid": 6, "z0": 10.0, "source": "groundside", "datum": [1, 0.0]}],
-                       airport, None, surf)
+    got = gs.published([{"gid": 6, "z0": 10.0, "source": "groundside", "datum": [1, 0.0],
+                         "pids": [10]}], surf)
     assert got == ({"gid": 6, "z0": 42.5, "source": "groundside", "pids": [10]},)
 
 

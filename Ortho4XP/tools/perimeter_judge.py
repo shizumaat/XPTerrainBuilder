@@ -3,15 +3,14 @@
 library ``tools/underside_census.py --perimeter`` reads.
 
 On one SOLVED replay (``v2_solve_replay --solved-out``: the map, ``z``,
-the airport with its underside maps): every graded group's perimeter
-(``airport/unit_perimeter.perimeters`` on the solved pads) judged on the
-drawn surface --
+the airport with its underside maps): every graded group's perimeter (the
+build's own records, a rebake plan's ``perimeters``: they grade at the group
+seats, spec beta12-seating-core R2) judged on the drawn surface --
 
 * IN THE PATCH: each station on a map face reads the solved surface there
   (each face triangulated on its own ring, the way the mesh takes it); its
   offset from the station's interval, by the face's role; ``airside`` and
   ``building`` stations apart (airside is never pulled: 25n (2) lists them);
-(or the build's own records, a rebake plan's ``perimeters``)
 * OUTSIDE (FREE): the tile raster the build grades -- the airport's DEM at
   the tile posting (:data:`POSTING_DEG`), the patch's faces frozen --
   before and after ``airport/perimeter_grade.perimeter_grade``, judged by
@@ -21,27 +20,15 @@ drawn surface --
 Reads only; writes nothing."""
 from __future__ import annotations
 
-import types
 import typing as _t
 
 import numpy as np
 
-__all__ = ["POSTING_DEG", "GROUNDSIDE", "solved_pads", "surface_at", "patch_sampler",
+__all__ = ["POSTING_DEG", "GROUNDSIDE", "surface_at", "patch_sampler",
            "in_patch", "free_raster", "judge_solved"]
 
 #: the tile raster's posting (degrees; Ortho4XP's 1 m-class DEM grid)
 POSTING_DEG = 1.0 / 11016.0
-
-
-def solved_pads(pm, law, z) -> tuple:
-    """The solved surface's object pads, read as the object stage reads them
-    (``placement_read.pads_rims_from_graded_doc`` on ``emit/graded``)."""
-    from auto_patch_v2.airport.placement_read import pads_rims_from_graded_doc
-    from auto_patch_v2.emit.graded import graded_surface
-    from auto_patch_v2.solve.api import Status
-    sol = types.SimpleNamespace(z=tuple(float(v) for v in z), iterations=0,
-                                status=Status.OPTIMAL, residual=None)
-    return pads_rims_from_graded_doc(graded_surface(pm, law, sol, (0.0, 0.0)).to_dict())[0]
 
 
 def surface_at(pm, z, xs, ys) -> tuple[np.ndarray, np.ndarray]:
@@ -166,21 +153,19 @@ def free_raster(airport, pm, pers):
                       frozen), to_xy, to_ll
 
 
-def judge_solved(solved: _t.Mapping[str, _t.Any], law, storey_m: float = 3.0,
+def judge_solved(solved: _t.Mapping[str, _t.Any], law,
                  records: "_t.Sequence[_t.Mapping[str, _t.Any]] | None" = None
                  ) -> dict[str, _t.Any]:
     """The whole judge (module doc) of one ``--solved-out`` pickle's dict;
     ``records``: the build's own perimeter records (a rebake plan's
-    ``perimeters``, ``RebakePlan.perimeters``) in place of the population
-    read again here (which cannot know the rows another seat takes)."""
+    ``perimeters``, ``RebakePlan.perimeters``; none without them)."""
     from auto_patch_v2.airport import perimeter_grade as _pg
     from auto_patch_v2.airport import unit_perimeter as _up
     pm, z, airport = solved["pm"], solved["z"], solved["airport"]
-    if records is not None:
-        to_xy = _up.projector(airport.frame)[0]
-        pers = [_up.from_dict(r, to_xy) for r in records]
-    else:
-        pers = _up.perimeters(airport, solved_pads(pm, law, z), storey_m=storey_m)
+    # spec beta12-seating-core R2: the perimeters grade at the group seats,
+    # which only the build's own records carry -- none are read again here
+    to_xy = _up.projector(airport.frame)[0]
+    pers = [_up.from_dict(r, to_xy) for r in records or ()]
     if not pers:
         return {"perimeters": [], "in_patch": [], "free_before": [], "free_after": []}
     patch = in_patch(pers, patch_sampler(pm, z))

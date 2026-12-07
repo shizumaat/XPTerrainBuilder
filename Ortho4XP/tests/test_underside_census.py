@@ -1,5 +1,5 @@
 """``tools/underside_census.py``: today's seat read off a placement plan,
-the S3 table, and its ``tools/INDEX.md`` row."""
+the table, and its ``tools/INDEX.md`` row."""
 from __future__ import annotations
 
 import json
@@ -25,13 +25,13 @@ def test_today_reads_each_body_zero_and_its_pad(tmp_path):
     assert uc.today_of(None) == {}
 
 
-def test_the_table_counts_verdicts_no_pad_and_gaps():
-    rows = [{"verdict": "coherent", "D": 1.0, "stations": 4, "air_off": 0},
-            {"verdict": "exception", "D": None, "stations": 6, "air_off": 0, "no_pad_gaps": 3},
-            {"verdict": "composite", "D": 2.0, "stations": 9, "air_off": 2}]
+def test_the_table_counts_no_pad_and_gaps():
+    rows = [{"D": 1.0, "stations": 4, "air_off": 0},
+            {"D": None, "stations": 6, "air_off": 0, "no_pad_gaps": 3},
+            {"D": 2.0, "stations": 9, "air_off": 2}]
     head, line = uc.table([{"icao": "TEST", "rows": rows, "seconds": 0.5}])
-    assert head.split()[:3] == ["ICAO", "units", "coherent"]
-    assert line.split() == ["TEST", "3", "1", "0", "1", "0", "1", "1", "1", "1", "0.50"]
+    assert head.split()[:3] == ["ICAO", "units", "no-pad"]
+    assert line.split() == ["TEST", "3", "1", "1", "1", "0.50"]
 
 
 def test_the_index_row():

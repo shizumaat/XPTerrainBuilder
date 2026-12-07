@@ -65,7 +65,7 @@ __all__ = ["CELL_M", "MAX_CELLS", "SKIN_M", "SHEET_STEP_M", "BEHIND_M", "WALL_M"
            "SKIRT_M", "FLOOR_SUNKEN_MIN_M", "ROOFED_COVER_MIN", "FLAT_M",
            "KINDS", "Layers", "UndersideMap", "rasterise_layers",
            "cell_samples", "compose", "plan_grid", "ground_sheet", "interior_cells",
-           "relief", "underside"]
+           "relief", "underside", "ground_line", "root_level"]
 
 #: the plan grid (m); a grid that would exceed :data:`MAX_CELLS` coarsens
 CELL_M = 1.0
@@ -501,6 +501,21 @@ def _floor_plane(h: np.ndarray, storey_m: float) -> float:
     vals, cnt = np.unique(np.round(np.asarray(h) * 2.0) / 2.0, return_counts=True)
     mode = float(vals[int(np.argmax(cnt))])
     return float(np.median(h[np.abs(h - mode) <= SHEET_STEP_M]))
+
+
+def ground_line(y: float, storey: float) -> float:
+    """C1 (12-04i): a raised at-grade floor ``0 < y < storey`` stands over
+    the ground line ``0``; any other ``y`` is kept."""
+    return 0.0 if 0.0 < float(y) < float(storey) else float(y)
+
+
+def root_level(hs: np.ndarray, storey: float = 0.0, dz: float = 0.25) -> tuple[float, int]:
+    """``(y, evidence)`` of a group's seat cells' contact heights ``hs`` (the
+    seat's own read, ``airport/underside_levels`` rule 1): the floor plane's
+    plurality (:func:`_floor_plane`), the evidence counted within ``dz`` of
+    it, then the ground line (C1) applied."""
+    y = round(_floor_plane(hs, 0.0), 3)
+    return round(ground_line(y, storey), 3), int(np.sum(np.abs(hs - y) <= dz))
 
 
 def _summarise(h: np.ndarray, e: np.ndarray, n: np.ndarray, air_feet: np.ndarray,

@@ -1,51 +1,50 @@
 """ONE SEAT PER OBJECT GROUP, CHOSEN BETWEEN THE STAGES, AND ITS PADS PINNED
-TO IT (owner RULINGS 2026-12-04a (0)/(4), 12-04b, 12-04c, 12-04d; spec
-``docs/specs/one-seat-mechanism-20261204.md`` §5 steps 3-4, round B1, and its
-fix round ``one-seat-b1b-20261204`` R1-R7).
+TO IT (owner RULINGS 2026-12-04a (0)/(4), 12-04b, 12-04c, 12-04d, 12-07a (4),
+12-07d principle 6; spec ``beta12-seating-core-20261207`` §3, round R2 G2a).
 
-The airside is solved first (stage 1).  Between the stages every object
-group takes ONE zero ``z0`` -- the height of its members' authored ``y = 0``
--- and every pad it owns is pinned at ``z0 + y_k``, ``y_k`` the underside
-level of the group over that pad.  Stage 2 then grades roads, lots and
-ground to the pads; the airside never moves (its vertices are stage 2's
-constants and are never pinned here).
+The airside is solved first (stage 1).  Between the stages every
+non-excepted object group takes ONE zero ``z0`` -- the height of its
+members' authored ``y = 0`` -- and every pad it owns is pinned at ``z0 +
+y_k``, ``y_k`` the underside level of the group over that pad.  Stage 2 then
+grades roads, lots and ground to the pads; the airside never moves (its
+vertices are stage 2's constants and are never pinned here).
 
-THE GROUPS (12-04b (1)): the footprint view's groups with every CUT
-connector parted out as a group of its own (``footprint_view.cut_groups``,
-the object stage's ``placement_plan._cut_view``; 12-04c).  A free line is in
-no group (12-04d).  A cut connector or a soft group takes no seat
-(``airport/group_routing``, R5); a part of a frame another rule seats whole
-adapts per part and is left out of its group's maps and seat, the group
-seated like any other (RULINGS 2026-12-04k (1)).  A group is read through
-the underside maps of its clusters: each map belongs to the group most of
-its cluster's parts are in (``airport/underside_levels.map_groups``).
+THE GROUPS are the GROUP RECORDS (``Airport.group_records``, built once at
+the pack stage, ``airport/group_record``; RULINGS 2026-12-07g: the record's
+``cls`` is the class).  An excepted class (``long_connector``, ``free_line``,
+``soft``, ``pit``, ``shell``, ``bridge``, ``isolated``; 12-04a (5)/(6),
+12-04c/d, 12-03d) takes no group zero and is counted.  A record's adapted
+parts adapt per part and stay out of its maps and its seat (12-04k (1)); a
+group is read through its underside maps (``GroupRecord.under_keys``).
 
-THE PADS (``constraints/group_pads``, R1/R2): a pad is the group's whose
-cluster it was minted for, at the level of the group's contact cells over
-it (its own with ~50 m2 of evidence, else its nearest witnessed pad's);
-two pads of one group sharing a vertex are one level.
+THE PADS (``constraints/group_pads``): a pad is the group's whose cluster it
+was minted for, at the level of the group's contact cells over it; two pads
+of one group sharing a vertex are one level.
 
-THE SEAT, in the owner's order (12-04b (2), R4):
+THE SEAT, in the owner's order (12-04b (2), spec §3.2):
 
-1. ``airside`` -- the 23b FOUNDATION FLOOR of the group's largest airside
-   share (``constraints/group_floor``: ``floor_plane`` of ``airside z - y``
-   over the share's stand-side walled feet on airside pavement, on stage
-   1's levels -- the object stage's own reading).
-   ``held`` -- else, a pad the group owns is a HELD block: the pavement
-   solve welded it to the airside at its datum ``D`` (09-30f), so ``z0 = D
-   - y_k`` of the held pad with the most contact cells.  Every other
-   witness (another share's floor, another held pad) is reported
-   (``multi``).  Witnesses more than one storey apart are a SEAT CONFLICT
-   (R6, 12-04a (4)): the group is not seated, pinned or published, and the
+1. ``airside`` -- THE DOOR LINE (§3.1, 12-07a (4)): ``z0 = A - y``, ``y``
+   the record's door line (the modal authored bottom of its airside-facing
+   walls) and ``A`` the median of stage 1's solved airside level at the
+   door line's cells (a cell on a HELD block reads its datum ``D``, the
+   pavement solve's weld, 09-30f; the source is ``airside`` either way).  Its held pads are reported (``multi``; a storey off: ``held_off``,
+   R4 G2c ties them).  Else a pad the group owns is a HELD block: ``z0 = D -
+   y_k`` of the held pad with the most contact cells (``held``); every other
+   held witness is reported (``multi``), and two more than one storey apart
+   and further than the airside pavement can join at its grade are a SEAT
+   CONFLICT (12-04e): the group is not seated, pinned or published, and the
    build says so.
 2. ``groundside`` -- else its largest contact with groundside pavement
    (roads, lots; a road ending on one of its pads is one): STAGE 2 places
    the group (:data:`FREE`), rigid, where that pavement reaches it within
    its grades; ``z0`` is read back off the solved pad.
 3. ``ground`` -- else the median ``ground - y`` over its ground contacts.
+4. A group with no underside map (no planar face under it) takes its door
+   line, else rule 3 as the pack stage read it (``GroupRecord.z0_est``),
+   else -- no contact cell at all -- the DEM under its root level; no pads.
 
-A building near an apron but not touching it is not seated from it
-(12-04b (5)).
+A non-excepted group none of these seats is UNSEATED: counted and listed
+with its place (bar 0).
 
 THE PINS (B1 on today's regions): each rim vertex of an owned pad that is a
 stage-2 unknown is pinned (``Linear`` both sides, as ``group_level.
@@ -60,13 +59,10 @@ heads (the pad tier of ``[design] hard_conflict_ranks`` and
 ``pads.FLAT_RULING``) whose vertices this module all pins or ties is dead
 (R3: the step between two pads of one group is lawful, 12-04b (1)).
 
-THE PUBLICATION (R5): ``group_seats`` carries only the seats the patch
-enforced -- at least one pad face pinned or tied here; the others are
-reported (``unenforced``) and the object stage seats them itself.  A seat
-whose only pads are held ones enforces nothing here (today's rows hold the
-datum column D), so its ``D - y_k`` would only override the object stage's
-own reading of the feet (lane lb1b bar 4: every published zero the object
-stage read differently, 0.15-0.73 m, was such a seat).
+THE PUBLICATION (spec §3.3): EVERY seated group is published (``seats``;
+the rebake plan's ``group_seats`` and each record's ``seat``), held-only and
+pinless groups too -- the object stage reads no second zero for a rigid
+group.
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -82,17 +78,25 @@ from ..model.planar import PlanarMap
 from .group_pads import FEET_M, LEVEL_DZ
 
 __all__ = ["TOUCH_M", "LEVEL_DZ", "REPORT_KEY", "GroupSeat", "seat_groups",
-           "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published", "warnings_of"]
+           "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published", "record_seat",
+           "warnings_of"]
 
 #: the airside / pavement touch (``group_level.TOUCH_M``, the object stage's)
 TOUCH_M = 1.0
 #: the most stations a contact piece reads the surface at, and the most
 #: cells the ground median reads the DEM at
 READ_MAX = 256
+#: the reach of a door-line cell to the airside it faces (m): the record's
+#: own (``airport/unit_underside.AIRSIDE_NEAR_M``, twin-tested)
+DOOR_NEAR_M = 3.0
+#: how far into a face its nearest spot is read (m)
+_INTO_M = 0.1
 #: the least stations (cells, for a held pad) an other contact is reported with
 MULTI_MIN = 3
 #: the seats STAGE 2 places: the pads keep their own rows, rigid to each other
 FREE = frozenset({"groundside"})
+#: every seat's source, in the owner's order (module doc)
+_SOURCES = ("airside", "held", "groundside", "ground")
 #: the key of the stage-2 report and of the published seats
 REPORT_KEY = "group_seat"
 #: two pins on one vertex further apart than this leave it unpinned (m)
@@ -178,6 +182,7 @@ class _Surface:
         self.gs_vertices = set().union(*(face_vertex_set(planar, f)
                                          for f in planar.faces.values() if f.role in ground))
         self.levels, self.dem = levels, airport.dem
+        self._near: dict[bytes, tuple] = {}
 
     def touching(self, e: np.ndarray, n: np.ndarray, kind: np.ndarray
                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -193,6 +198,33 @@ class _Surface:
             new = ~hit & (f >= 0) & kind[np.maximum(f, 0)]
             x[new], y[new], hit = px[new], py[new], hit | new
         return hit, x, y
+
+    def nearest(self, e: np.ndarray, n: np.ndarray, kind: np.ndarray, reach: float
+                ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """``(point index, face index, x, y)``: each point's nearest face of
+        ``kind`` within ``reach`` and the nearest spot of it, :data:`_INTO_M`
+        inside its edge (the face's own level, never its neighbour's)."""
+        import shapely
+        from shapely.strtree import STRtree
+        key = kind.tobytes()
+        if key not in self._near:
+            idx = np.nonzero(kind)[0]
+            self._near[key] = (idx, STRtree([self.fi._polys[i] for i in idx]) if len(idx)
+                               else None)
+        idx, tree = self._near[key]
+        if tree is None or not len(e):
+            return (np.zeros(0, int),) * 2 + (np.zeros(0),) * 2
+        pts = shapely.points(e, n)
+        pi, fj = tree.query_nearest(pts, max_distance=reach, all_matches=False)
+        faces = idx[fj]
+        spot = shapely.shortest_line(shapely.points(e[pi], n[pi]),
+                                     np.asarray(self.fi._polys, dtype=object)[faces])
+        end = shapely.get_point(spot, 1)
+        x, y = shapely.get_x(end), shapely.get_y(end)
+        dx, dy = x - e[pi], y - n[pi]
+        d = np.hypot(dx, dy)
+        step = np.where(d > 0.0, _INTO_M / np.maximum(d, 1e-9), 0.0)
+        return pi, faces, x + dx * step, y + dy * step
 
     def airside_z(self, x: float, y: float) -> "float | None":
         """Stage 1's level at ``(x, y)`` over its own vertices, or ``None``."""
@@ -246,17 +278,43 @@ def _held(planar: PlanarMap, law: Law, levels: _t.Mapping[int, float]) -> dict[i
     return out
 
 
-def _seat_of(surf: _Surface, st: list, cs: list, floor: _t.Any, held: list,
+def _door_seat(surf: _Surface, rec: _t.Any, held_d: _t.Mapping[int, float]
+               ) -> "tuple[float, str, int, list] | None":
+    """THE DOOR LINE (module doc, 1): ``(z0, source, cells read, their
+    points)`` -- ``A - y`` with ``A`` the median of stage 1's level at the
+    airside face nearest each door-line cell (within :data:`DOOR_NEAR_M`; a
+    held block's face reads its datum ``D``), or ``None`` with none read."""
+    door = getattr(rec, "door_line", None)
+    xy = getattr(rec, "door_xy", ()) or ()
+    if door is None or not xy:
+        return None
+    e = np.asarray([p[0] for p in xy], float)
+    n = np.asarray([p[1] for p in xy], float)
+    held = np.fromiter((f in held_d for f in surf.fi._fids), bool, len(surf.fi._fids))
+    pi, faces, x, y = surf.nearest(e, n, surf.air | held, DOOR_NEAR_M)
+    got: list[tuple[float, bool, tuple]] = []
+    for k, i in enumerate(pi):
+        fid = surf.fi._fids[int(faces[k])]
+        z = held_d[fid] if fid in held_d else surf.airside_z(x[k], y[k])
+        if z is not None:
+            got.append((float(z), fid in held_d, (float(e[i]), float(n[i]))))
+    if not got:
+        return None
+    a = float(np.median([z for z, _h, _p in got]))
+    return a - float(door.y), "airside", len(got), [p for _z, _h, p in got]
+
+
+def _seat_of(surf: _Surface, st: list, cs: list, door: "tuple | None", held: list,
              paved: bool = False) -> "tuple | None":
     """``(z0, rule, other witnesses, stations)`` of one group by the
     owner's order (module doc), or ``None`` with no ground under it.
-    ``floor``: its largest share's airside floor (``group_floor._ShareFloor``)
-    or ``None``; ``held``: ``[(D - y_k, cells)]`` of its held pads;
-    ``paved``: a groundside pavement face ends on one of its pads (a shared
-    vertex), a groundside contact the stations may not reach."""
+    ``door``: :func:`_door_seat`'s; ``held``: ``[(D - y_k, cells)]`` of its
+    held pads; ``paved``: groundside pavement ends on one of its pads (a
+    shared vertex) or its perimeter has a pavement stretch, a groundside
+    contact the stations may not reach."""
     held = sorted(held, key=lambda r: -r[1])
-    if floor is not None:
-        return floor.z0, "airside", [(c, z) for z, c in held], floor.feet
+    if door is not None:
+        return door[0], door[1], [(c, z) for z, c in held], door[2]
     if held:
         return held[0][0], "held", [(c, z) for z, c in held[1:]], held[0][1]
     e, n, h = (np.concatenate(a) for a in zip(*st, strict=True))
@@ -274,7 +332,7 @@ def _seat_of(surf: _Surface, st: list, cs: list, floor: _t.Any, held: list,
 def _conflict(gid: int, wits: _t.Sequence[tuple], storey: float, grade: float
               ) -> "dict | None":
     """R6 (owner RULINGS 2026-12-04e): the group's airside witnesses
-    ``(zero, cells, kind, plan geometry)`` -- its floor and each held pad's
+    ``(zero, cells, kind, plan geometry)`` -- its door line and each held pad's
     ``D - y_k`` -- more than one storey apart AND closer than the airside
     pavement can join at its grade cap (``grade`` x their plan distance) are
     a seat conflict: the worst such pair, with the nearest points of the two
@@ -298,13 +356,13 @@ def _conflict(gid: int, wits: _t.Sequence[tuple], storey: float, grade: float
     return None if worst is None else worst[1]
 
 
-def _witnesses(floor: _t.Any, held: _t.Sequence[tuple], xy: _t.Mapping[int, tuple]
-               ) -> list[tuple]:
-    """``[(zero, cells, kind, geometry)]``: the floor's witness feet and each
-    held pad's rim (``held``: ``(D - y_k, cells, vertices)``)."""
+def _witnesses(door: "tuple | None", held: _t.Sequence[tuple],
+               xy: _t.Mapping[int, tuple]) -> list[tuple]:
+    """``[(zero, cells, kind, geometry)]``: the door line's cells
+    (:func:`_door_seat`) and each held pad's rim (``held``: ``(D - y_k,
+    cells, vertices)``)."""
     from shapely.geometry import MultiPoint
-    out = [(floor.z0, floor.feet, "floor", MultiPoint(list(floor.xy)))] \
-        if floor is not None and floor.xy else []
+    out = [(door[0], door[2], "door", MultiPoint(door[3]))] if door is not None else []
     out.extend((z, c, "held", MultiPoint([xy[v] for v in vs if v in xy]))
                for z, c, vs in held)
     return [w for w in out if not w[3].is_empty]
@@ -326,81 +384,128 @@ def _feet(pads: _t.Sequence[_t.Any]) -> tuple[int, int]:
     return (sum(p.cells for p in pads), sum(p.feet for p in pads))
 
 
+def _place(rec: _t.Any, cells: list, to_ll: _t.Callable) -> "str | None":
+    """``"lat, lon"`` of a group: its root level's centre, else its door
+    line's, else its first contact cell's."""
+    at = next((lv.at for lv in getattr(rec, "levels", ()) or () if lv.kind == "root"),
+              getattr(getattr(rec, "door_line", None), "at", None))
+    if at is None and cells and len(cells[0][0]):
+        at = to_ll(float(cells[0][0][0]), float(cells[0][1][0]))
+    return None if at is None else "{:.6f}, {:.6f}".format(*at)
+
+
+def _ground_at(surf: _Surface, rec: _t.Any, to_xy: _t.Callable) -> "float | None":
+    """The DEM under a group's root level (its ``y = 0`` on the ground)."""
+    at = next((lv.at for lv in getattr(rec, "levels", ()) or () if lv.kind == "root"), None)
+    return None if at is None else surf.ground(*to_xy(float(at[1]), float(at[0])))
+
+
+def _record_maps(airport: _t.Any, recs: _t.Sequence[_t.Any]
+                 ) -> tuple[dict, dict, dict]:
+    """``(cells, stations, pid -> gid)`` of the seated groups' underside
+    maps (``GroupRecord.under_keys``)."""
+    maps = getattr(airport, "undersides", None) or {}
+    cells: dict[int, list] = {}
+    stations: dict[int, list] = {}
+    for r in recs:
+        for key in getattr(r, "under_keys", ()) or ():
+            m = maps.get(key)
+            if m is None:
+                continue
+            cells.setdefault(r.gid, []).append(_cells(m))
+            stations.setdefault(r.gid, []).append(
+                (np.asarray(m.e, float), np.asarray(m.n, float), np.asarray(m.h, float)))
+    groups = {int(p): int(r.gid) for r in recs for p in r.pids}
+    return cells, stations, groups
+
+
 def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 levels: _t.Mapping[int, float], out_rep: "dict | None" = None
                 ) -> list[GroupSeat]:
-    """Every group's seat and the pads it owns (module doc).  ``out_rep``
-    takes the routed groups (``routed``) and the seat conflicts
-    (``conflicts``)."""
-    from ..airport.airside_group_seat import storey_m
-    from ..airport.group_routing import seat_plan
-    from ..airport.underside_levels import map_groups
+    """Every non-excepted group's seat and the pads it owns (module doc),
+    from the GROUP RECORDS (``Airport.group_records``; their ``under_keys``
+    and ``adapted_pids`` as ``airport/group_record.with_planar`` set them).
+    ``out_rep`` takes the counters: ``classes``, ``unseated`` (with their
+    place), ``conflicts``, ``held_off`` (a held pad a storey off the door
+    line's zero), ``off_patch`` (rule 3 as the pack read it), ``no_contact``
+    (the DEM under its root), ``no_riser``."""
+    from ..law.tables import storey_m
+    from ..model.group_record import class_counts
     from ..model.planar import face_vertex_set
-    from .group_floor import group_floors, share_floors
     from .group_pads import owned_pads
     from .precedence import view
     rep = out_rep if out_rep is not None else {}
-    plan = seat_plan(planar, airport, law)
-    groups, conn, routed, adapted = plan.groups, plan.connectors, plan.routed, plan.adapted
-    rep["routed"] = {"connector": len(conn),
-                     "soft": sum(1 for g, x in routed.items() if x == "soft" and g not in conn),
-                     "adapted_parts": len(adapted)}
-    skip = plan.skip
-    maps = getattr(airport, "undersides", None) or {}
-    by_map = map_groups(airport, groups, skip, adapted)
-    if not by_map:
+    recs = tuple(getattr(airport, "group_records", None) or ())
+    rep["classes"] = class_counts(recs)
+    conflicts = rep.setdefault("conflicts", [])
+    unseated = rep.setdefault("unseated", [])
+    held_off = rep.setdefault("held_off", [])
+    rep["off_patch"] = rep["no_contact"] = 0
+    if not recs:
         return []
-    cells: dict[int, list] = {}
-    stations: dict[int, list] = {}
-    for key, gid in by_map.items():
-        m = maps[key]
-        cells.setdefault(gid, []).append(_cells(m))
-        stations.setdefault(gid, []).append((np.asarray(m.e, float), np.asarray(m.n, float),
-                                             np.asarray(m.h, float)))
-    pads = owned_pads(planar, law, airport, groups, skip, cells)
+    seat = [r for r in recs if not r.excepted]
+    skip = frozenset(r.gid for r in recs if r.excepted)
+    cells, stations, groups = _record_maps(airport, seat)
+    pads = owned_pads(planar, law, airport, groups, skip, cells) if cells else {}
     held_d = _held(planar, law, levels)
     surf = _Surface(planar, law, airport, levels)
-    floors = group_floors(share_floors(airport, law, {p: g for p, g in groups.items()
-                                                      if g in cells}, surf))
     storey = storey_m(law)
     grade = float(law.tables.common.pavement_max_grade)
     vxy = view(planar, law).xy
-    pids_of: dict[int, list[int]] = {}
-    for p, g in groups.items():
-        if p not in adapted:      # 12-04k (1): an adapted part adapts per part
-            pids_of.setdefault(g, []).append(int(p))
+    to_xy, to_ll = airport.frame.transformers()
     out: list[GroupSeat] = []
-    conflicts = rep.setdefault("conflicts", [])
     rep["no_riser"] = sum(1 for ps in pads.values() for p in ps if p.how == "no_riser")
-    for gid in sorted(cells):
+    for rec in seat:
+        gid = int(rec.gid)
+        pids = tuple(sorted(int(p) for p in rec.pids if p not in set(rec.adapted_pids)))
         own = pads.get(gid, ())
-        hp = {p.key for p in own if p.how != "registered"
-              and any(f in held_d for f, _r in p.faces)}
+        hp = [p for p in own if p.how != "registered"
+              and any(f in held_d for f, _r in p.faces)]
         held = [(next(held_d[f] for f, _r in p.faces if f in held_d) - p.yk, p.cells)
-                for p in own if p.key in hp]
-        bad = _conflict(gid, _witnesses(floors.get(gid), [
-            (z, c, set().union(*(face_vertex_set(planar, planar.faces[f])
-                                 for f, _r in p.faces)))
-            for (z, c), p in zip(held, [p for p in own if p.key in hp], strict=True)],
-            vxy), storey, grade)
-        if bad is not None:
-            to_ll = airport.frame.transformers()[1]
-            conflicts.append({**bad, "at": ["{:.6f}, {:.6f}".format(*to_ll(x, y))
-                                            for x, y in bad["xy"]]})
+                for p in hp]
+        door = _door_seat(surf, rec, held_d)
+        if door is None:
+            bad = _conflict(gid, _witnesses(None, [
+                (z, c, set().union(*(face_vertex_set(planar, planar.faces[f])
+                                     for f, _r in p.faces)))
+                for (z, c), p in zip(held, hp, strict=True)], vxy), storey, grade)
+            if bad is not None:
+                conflicts.append({**bad, "at": ["{:.6f}, {:.6f}".format(*to_ll(x, y))
+                                                for x, y in bad["xy"]]})
+                continue
+        elif any(abs(z - door[0]) > storey for z, _c in held):
+            # 12-07a (4): the door line seats; a held pad a storey off is
+            # listed (R4 G2c ties held blocks at their door-line difference)
+            held_off.append({"gid": gid, "z0": round(door[0], 3),
+                             "held": [round(z, 3) for z, _c in held],
+                             "at": _place(rec, [], to_ll)})
+        got = None
+        if gid in cells:
+            paved = (any(s.face == "pavement" for s in rec.perimeter)
+                     or any(face_vertex_set(planar, planar.faces[f]) & surf.gs_vertices
+                            for p in own for f, _r in p.faces))
+            got = _seat_of(surf, stations[gid], cells[gid], door, held, paved)
+        elif door is not None:
+            got = (door[0], door[1], [], door[2])
+        if got is None and rec.z0_est is not None:
+            # 4: no map, or no ground read under it -- rule 3 as the pack read it
+            rep["off_patch"] += 1
+            got = (rec.z0_est, "ground", (), 0)
+        if got is None and (z := _ground_at(surf, rec, to_xy)) is not None:
+            rep["no_contact"] += 1       # no contact cell: its y = 0 on the ground
+            got = (z, "ground", (), 0)
+        if got is None:
+            unseated.append({"gid": gid, "at": _place(rec, cells.get(gid, ()), to_ll)})
             continue
-        paved = any(face_vertex_set(planar, planar.faces[f]) & surf.gs_vertices
-                    for p in own for f, _r in p.faces)
-        seat = _seat_of(surf, stations[gid], cells[gid], floors.get(gid), held, paved)
-        if seat is None:
-            continue
-        z0, src, multi, nst = seat
+        z0, src, multi, nst = got
         multi = [(c, z) for c, z in multi if c >= MULTI_MIN]
-        kept = tuple((f, "landing") for p in own if p.how == "registered" and p.block in hp
+        hk = {p.key for p in hp}
+        kept = tuple((f, "landing") for p in own if p.how == "registered" and p.block in hk
                      for f, _r in p.faces)
         out.append(GroupSeat(
-            int(gid), round(float(z0), 3), src, tuple(sorted(pids_of.get(gid, ()))),
-            tuple(sorted((f, r, p.yk) for p in own if p.key not in hp
-                         and not (p.how == "registered" and p.block in hp)
+            gid, round(float(z0), 3), src, pids,
+            tuple(sorted((f, r, p.yk) for p in own if p.key not in hk
+                         and not (p.how == "registered" and p.block in hk)
                          for f, r in p.faces)),
             tuple((int(c), round(float(z), 3)) for c, z in multi), int(nst),
             _feet(own), kept))
@@ -613,8 +718,7 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
         "unpinned": {k: sum(1 for b in back.values() for _f, w in b if w == k)
                      for k in ("apron", "plateau", "structure", "runout", "landing",
                                "riser")},
-        "datums": datums, "back": back,
-        "enforced": frozenset(s.gid for s, _y, _r in at.values())}
+        "datums": datums, "back": back}
 
 
 def _pad_heads(law: Law) -> frozenset[str]:
@@ -632,28 +736,22 @@ def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
                        levels: _t.Mapping[int, float],
                        free: _t.Collection[int] = ()) -> "tuple[_t.Any, dict]":
     """BETWEEN THE STAGES: every group seated (:func:`seat_groups`) and its
-    pads pinned (:func:`pin_pads`).  The report carries the seats the patch
-    enforced (``seats``, :func:`published`'s input), the others
-    (``unenforced``, report-only, R5), the seat conflicts (R6) and the
-    counts."""
+    pads pinned (:func:`pin_pads`).  The report carries EVERY seat
+    (``seats``, :func:`published`'s input; spec §3.3), the seat conflicts
+    (R6), the unseated groups and the counts (``by_source`` over all)."""
     rep: dict[str, _t.Any] = {}
     seats = seat_groups(planar, law, airport, levels, rep)
-    rep.update(seats=(), unenforced=(), groups=len(seats))
+    rep.update(seats=(), groups=len(seats),
+               by_source={k: sum(1 for s in seats if s.source == k) for k in _SOURCES})
     if not seats:
         return cs, rep
     cs, counts = pin_pads(planar, law, seats, cs, levels, free)
     datums, back = counts.pop("datums"), counts.pop("back")
-    enforced = counts.pop("enforced")
-    recs = [{**_record(s), **({"datum": list(datums[s.gid])} if s.gid in datums else {}),
-             **({"unpinned": [[f, w] for f, w in back[s.gid]]} if s.gid in back else {})}
-            for s in seats]
-    rep["seats"] = tuple(r for r in recs if r["gid"] in enforced)
-    rep["unenforced"] = tuple({k: r[k] for k in ("gid", "z0", "source")}
-                              for r in recs if r["gid"] not in enforced)
-    rep.update(counts,
-               by_source={k: sum(1 for s in seats if s.source == k and s.gid in enforced)
-                          for k in ("held", "airside", "groundside", "ground")},
-               faces=sum(len(s.faces) for s in seats),
+    rep["seats"] = tuple(
+        {**_record(s), **({"datum": list(datums[s.gid])} if s.gid in datums else {}),
+         **({"unpinned": [[f, w] for f, w in back[s.gid]]} if s.gid in back else {})}
+        for s in seats)
+    rep.update(counts, faces=sum(len(s.faces) for s in seats),
                multi=sum(1 for s in seats if s.multi),
                feet=[sum(s.feet[0] for s in seats), sum(s.feet[1] for s in seats)])
     return cs, rep
@@ -661,11 +759,17 @@ def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
 
 def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
     """The say-lines of the rewrite's report: the counts, then one line per
-    seat conflict (R6: both zeros, the gap, their cells, where)."""
-    keep = {k: (len(v) if k in ("unenforced", "conflicts") else v) for k, v in rep.items()
+    seat conflict (R6: both zeros, the gap, their cells, where) and per
+    unseated group (bar 0: its place)."""
+    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off") else v)
+            for k, v in rep.items()
             if k != "seats"}
-    out = [f"[{icao}] group seats (RULINGS 2026-12-04a/b): {keep}"]
+    out = [f"[{icao}] group seats (RULINGS 2026-12-04a/b, 12-07a (4)): {keep}"]
     out.extend(f"[{icao}]   WARNING: {w}" for w in warnings_of(rep))
+    out.extend(f"[{icao}]   UNSEATED: object group g{u['gid']} at {u['at']} takes no zero"
+               for u in rep.get("unseated", ()))
+    out.extend(f"[{icao}]   held pad off the door line: g{h['gid']} z0 {h['z0']} held "
+               f"{h['held']} at {h['at']}" for h in rep.get("held_off", ()))
     return "\n".join(out)
 
 
@@ -675,22 +779,15 @@ def _record(s: GroupSeat) -> dict:
             "faces": [list(f) for f in s.faces], "multi": [list(m) for m in s.multi]}
 
 
-def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], airport: _t.Any,
-              law: Law, surf: _t.Any = None) -> tuple[dict, ...]:
+def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], surf: _t.Any = None
+              ) -> tuple[dict, ...]:
     """THE REBAKE PLAN'S ``group_seats``: the rewrite's records (its report's
-    ``seats``) each with its group's part ids -- ``{"gid", "z0", "source",
-    "stations", "feet", "pids", "faces": [[face, ref, y_k]], "multi":
-    [[stations, z0]]}``, ``z0`` the MSL height of every member's authored
-    ``y = 0``.  A seat stage 2 placed (``datum``: [vertex, y_k]) reads its
-    ``z0`` off the solved ``surf`` (``emit/graded.GradedSurface``)."""
+    ``seats``) -- ``{"gid", "z0", "source", "stations", "feet", "pids",
+    "faces": [[face, ref, y_k]], "multi": [[stations, z0]]}``, ``z0`` the
+    MSL height of every member's authored ``y = 0``.  A seat stage 2 placed
+    (``datum``: [vertex, y_k]) reads its ``z0`` off the solved ``surf``
+    (``emit/graded.GradedSurface``)."""
     recs = tuple(records or ())
-    if not recs:
-        return ()
-    from ..airport.group_routing import seat_groups as _groups
-    groups, _conn = _groups(airport, law)
-    pids_of: dict[int, list[int]] = {}
-    for p, g in groups.items():
-        pids_of.setdefault(int(g), []).append(int(p))
     z = ({int(v.id): float(v.z) for v in getattr(surf, "vertices", ()) or ()}
          if any("datum" in r for r in recs) else {})
     out = []
@@ -699,7 +796,19 @@ def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], airport: _t.Any,
         d = r.pop("datum", None)
         if d is not None and int(d[0]) in z:
             r["z0"] = round(z[int(d[0])] - float(d[1]), 3)
-        pids = r.pop("pids", None)
-        out.append({**r, "pids": sorted(pids_of.get(int(r["gid"]), ()) if pids is None
-                                        else (int(p) for p in pids))})
+        out.append({**r, "pids": sorted(int(p) for p in r.get("pids") or ())})
     return tuple(out)
+
+
+def record_seat(seat: "_t.Mapping[str, _t.Any] | None",
+                conflict: "_t.Mapping[str, _t.Any] | None" = None) -> "dict | None":
+    """A group record's ``seat`` (``model/group_record.GroupRecord.seat``)
+    from its published seat, or its seat ``conflict``; ``None`` for
+    neither (an excepted or unseated group)."""
+    if conflict is not None:
+        return {"conflict": dict(conflict)}
+    if seat is None:
+        return None
+    return {"z0": seat["z0"], "source": seat["source"], "stations": seat.get("stations", 0),
+            "multi": list(seat.get("multi") or ()), "pads": list(seat.get("faces") or ()),
+            "feet": list(seat.get("feet") or (0, 0))}

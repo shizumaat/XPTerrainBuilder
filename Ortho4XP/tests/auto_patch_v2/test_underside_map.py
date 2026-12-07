@@ -3,15 +3,13 @@
 contact plan, the perimeter stations, the interiors and ``t``
 (``geom/underside_map``); the population twin against ``plan_clusters``
 (U2) through ``airport/unit_underside``; the composite test
-(``airport/underside_composite``); admission S3
-(``airport/underside_admission``)."""
+(``airport/underside_composite``)."""
 from __future__ import annotations
 
 import dataclasses as _dc
 from types import SimpleNamespace
 
 import numpy as np
-from auto_patch_v2.airport import underside_admission as adm
 from auto_patch_v2.airport import underside_composite as uc
 from auto_patch_v2.airport import unit_underside as uu
 from auto_patch_v2.airport.obj8 import Component
@@ -208,26 +206,6 @@ def test_a_paved_skirt_on_our_ground_is_a_composite():
     assert uc._is_composite(g, flat) is None
 
 
-# ── admission S3 ─────────────────────────────────────────────────────────
-
-def _m(t, base, t_from="airside", composite=False, h=None):
-    h = np.zeros(4) if h is None else np.asarray(h, float)
-    return SimpleNamespace(t=t, base=base, t_from=t_from, composite=composite,
-                           footless=False, h=h, airside=np.array([1, 0, 0, 0], bool))
-
-
-def test_admission_verdicts():
-    assert adm.admit(_m(0.0, 0.01), 100.0)[0] == "coherent"
-    assert adm.admit(_m(0.0, 0.0), None)[0] == "exception"
-    v, d = adm.admit(_m(-7.0, 0.0, composite=True), 366.0)
-    assert v == "composite" and d["z0"] == 373.0
-    g = np.full(4, 366.0)            # our ground confirms the floor 7 m down
-    v, d = adm.admit(_m(-7.0, 0.0, h=[-7, -7, -7, -7]), 366.0, g)
-    assert v == "mis-zeroed" and d["z0"] == 373.0
-    v, d = adm.admit(_m(-7.0, 0.0, t_from="feet", composite=True), 366.0)
-    assert v == "doubt" and d["z0"] == 366.0        # never welded but by airside
-
-
 # ── the sidecar records (U25) ────────────────────────────────────────────
 
 def test_the_sidecar_records_read_the_pad_under_the_unit():
@@ -245,7 +223,7 @@ def test_the_sidecar_records_read_the_pad_under_the_unit():
     by = {r["row"]: r for r in out["unit_undersides"]}
     west, east = by["dsf:obj1"], by["dsf:obj2"]
     assert west["pad"] == "building1" and west["D"] == 200.0
-    assert west["verdict"] == "coherent" and west["z0"] == 200.0 and west["t_from"] == "airside"
-    assert east["pad"] is None and east["verdict"] == "exception"
+    assert west["t_from"] == "airside" and "verdict" not in west
+    assert east["pad"] is None
     assert underside_records(planar, SimpleNamespace(undersides=None), z=None) == \
         {"unit_undersides": [], "perimeter_unserved": []}

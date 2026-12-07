@@ -2,34 +2,18 @@
 2026-11-25m (2)/(3), 25n (1)/(2)/(4)/(6); spec
 ``docs/specs/underside-height-map-20261125.md`` §3, step 3).
 
-THE POPULATION (:func:`perimeters`): every footprint unit with an underside
-map (``airport/unit_underside``) whose zero the build KNOWS before the mesh
---
-
-* ``written whole`` -- S3 admits it (``underside_admission.admit``: a
-  composite welded to airside, or mis-zeroed with the ground confirming):
-  ``z0`` is the zero ``airport/underside_seat`` writes it at;
-* ``coherent`` -- its ``t`` agrees with today's base: today's zero
-  ``D - base`` is its underside zero (S3 (a), identity);
-* ``today's zero`` -- S3 doubts it, or the seat refused to write it whole
-  (13r: today's seat stands), and its ``t`` agrees with today's base within
-  ``underside_admission.MIS_ZEROED_M``: on a pad, today's unit zero ``D -
-  base`` is its zero to within the grade's own tolerance (MEASURED ELLX
-  ``Terminal-A`` + SkyPark, refused: ``t`` +0.14 against base +0.06).  A
-  doubted unit whose two zeros are farther apart is not graded (ELLX
-  ``pool_5``: ``t`` -6.0 read off its feet; ``cargolux_hq``: -4.8, its
-  floor a storey under its walls' feet; neither zero is known);
-* ``no pad`` (25n (1), owner Q1) -- off every pad: the zero its stations'
-  contact heights read on our DEM (the median of ``g - h``), graded only
-  where a station stands more than :data:`GAP_M` off (problem spots only).
-
-A footless map, a unit S3 calls an exception, a unit the seat refused and
-a unit a row of which another rule seats (``taken``) are not graded, nor
-is one SEATED ELSEWHERE (:func:`_seated_elsewhere`): its zero is not the one
-guessed here, so its stations carry NO interval (``why`` :data:`ELSEWHERE`):
-the ground nearest to them stays -- no other group's bank reaches it.  ``D``
-is read as the seat reads it (``underside_seat._unit_pad`` over the solved
-pads).
+THE POPULATION (:func:`perimeters`): every underside map
+(``airport/unit_underside``) of a SEATED group, at its group's ONE zero
+``z0`` (``constraints/group_seat``, the rebake plan's ``group_seats``; spec
+``beta12-seating-core-20261207`` §3.3, R2: no second zero is read here).  A
+group with no pad (25n (1), owner Q1: off every pad, or off the patch) is
+graded only where a station stands more than :data:`GAP_M` off (problem
+spots only).  A footless map, an excepted group's (it takes no group zero)
+and a map holding a row another rule seats first (``taken``) are not
+graded; a map holding a row another rule seats AFTER the group (a plate, a
+portal, an entrance, a free deck: ``elsewhere``) carries NO interval
+(``why`` :data:`ELSEWHERE`): the ground nearest to its stations stays -- no
+other group's bank reaches it.
 
 THE INTERVAL (spec §3).  Each perimeter station ``k`` carries ``[z0 + lo_k,
 z0 + hi_k - UNDER_M]``: our ground stands no lower than the edge's lowest
@@ -65,7 +49,7 @@ import numpy as np
 from ..geom.terrain_deck import UNDER_M
 from ..geom.underside_map import interior_cells
 
-__all__ = ["GAP_M", "REACH_M", "ELSEWHERE", "Perimeter", "perimeters", "field", "Seated",
+__all__ = ["GAP_M", "REACH_M", "ELSEWHERE", "Perimeter", "perimeters", "field",
            "cut_ceiling", "off_interval", "from_dict", "Index", "projector"]
 
 #: a station this far off its interval is a gap (m; 25n (1))
@@ -193,159 +177,38 @@ def off_interval(z: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
     return np.where(z < lo, z - lo, np.where(z > hi, z - hi, 0.0))
 
 
-def _no_pad_zero(m: _t.Any, g: np.ndarray) -> "float | None":
-    """A no-pad group's zero on our ground (25n (1)): the median of ``g -
-    h`` over its stations our DEM reads."""
-    ok = np.isfinite(g)
-    if not ok.any():
-        return None
-    return float(np.median(g[ok] - np.asarray(m.h, float)[ok]))
-
-
-def _near_base(m: _t.Any) -> bool:
-    """``t`` within ``underside_admission.MIS_ZEROED_M`` of today's base."""
-    from .underside_admission import MIS_ZEROED_M
-    return abs(float(m.t) - float(m.base or 0.0)) < MIS_ZEROED_M
-
-
-def _zero(m: _t.Any, D: "float | None", g: np.ndarray) -> "tuple[float, str] | None":
-    """``(z0, why)`` of map ``m`` (module doc, THE POPULATION), or ``None``."""
-    from .underside_admission import admit
-    from .underside_seat import ADMITTED, _unit_zero
-    verdict, det = admit(m, D, g)
-    if verdict in ADMITTED and D is not None:
-        return _unit_zero(m, verdict, D), "written whole"
-    if verdict == "coherent":
-        return float(det["z_base"]), "coherent"
-    if verdict == "doubt" and D is not None and _near_base(m):
-        return float(det["z_base"]), "today's zero"
-    if verdict == "exception" and det.get("why") == "no pad":
-        z0 = _no_pad_zero(m, g)
-        if z0 is None:
-            return None
-        lo, hi = _interval(m, z0)
-        if not np.any(np.abs(off_interval(g, lo, hi)) > GAP_M):
-            return None             # problem spots only (Q1)
-        return z0, "no pad"
-    return None
-
-
-def _set_zeros(found: _t.Sequence[tuple]) -> dict[str, list[tuple[str, float]]]:
-    """``{origin set: [(unit, z0), ...]}`` of the graded maps ``found``."""
-    out: dict[str, list[tuple[str, float]]] = {}
-    for m, z0, _why, _g in found:
-        out.setdefault(str(m.unit).split("#", 1)[0], []).append((str(m.unit), z0))
-    return out
-
-
-class Seated(_t.NamedTuple):
-    """What the other rules seat (:func:`_seated_elsewhere`): ``zeros`` row
-    -> ``(zero, its uncertainty)``, ``None`` unread or in a structure's own
-    cut; ``mouths`` ``(row, e, n, reach)``, the faces an entrance object is
-    seated by; ``decks`` the rows of a deck family."""
-
-    zeros: _t.Mapping[str, "tuple[float, float] | None"] = {}
-    mouths: _t.Sequence[tuple[str, float, float, float]] = ()
-    decks: _t.AbstractSet[str] = frozenset()
-
-
-def _seated_why(m: _t.Any, z0: float, seated: Seated) -> "tuple[bool, str | None]":
-    """``(read, why)``: whether another rule seats a row of ``m`` itself,
-    and why its zero is not ``z0`` (``None``: it is)."""
-    rows = [str(r) for r in m.key]
-    for row, e, n, reach in seated.mouths:
-        if row in rows and np.min(np.hypot(np.asarray(m.e, float) - e,
-                                           np.asarray(m.n, float) - n)) <= reach:
-            return True, f"{row} stands at its bore's mouth"
-    held = [r for r in rows if r in seated.zeros]
-    for r in held:
-        got = seated.zeros[r]
-        if got is None:
-            return True, f"{r} is seated at its own datum"
-        if not abs(got[0] - z0) <= GAP_M + got[1]:
-            return True, f"{r} is seated at {got[0]:.2f}, not {z0:.2f}"
-    return bool(held), None
-
-
-def _seated_elsewhere(found: _t.Sequence[tuple], seated: Seated) -> dict[str, str]:
-    """``{unit: why}`` of the maps of ``found`` (``(m, z0, why, g)``) another
-    rule seats away from ``z0`` (#2363 R1 (a); 25m (2): a group is graded at
-    the zero it is WRITTEN at):
-
-    * it stands at the face an entrance object is seated by, or holds a row
-      of ``seated.zeros`` (the plates, the portals' floors, the free decks)
-      -- unless that zero is ``z0`` to within :data:`GAP_M` and what it is
-      read to;
-    * else it holds a row of a deck family: its deck's end lines, its end
-      ground or its connected group seat it (§16e, 10-22n, 10-22o), never
-      the pad under its floor -- unless its origin set agrees: the median
-      zero of the set's other groups is ``z0`` to within :data:`GAP_M`
-      (one frame, one zero).
-
-    MEASURED RJTT: ``T3TRAIN`` graded at 2.37, written at 6.57; ``taxibge``
-    at 12.89, written at 0.89; ``tunnel6`` at 0.27, written at -4.91."""
-    sets = _set_zeros(found)
-    out: dict[str, str] = {}
-    for m, z0, _why, _g in found:
-        read, why = _seated_why(m, z0, seated)
-        if not read:
-            fam = [str(r) for r in m.key if str(r) in seated.decks]
-            others = [z for u, z in sets[str(m.unit).split("#", 1)[0]] if u != str(m.unit)]
-            if fam and (not others or not abs(float(np.median(others)) - z0) <= GAP_M):
-                why = f"{fam[0]} is a deck its ends or its group seat"
-        if why is not None:
-            out[str(m.unit)] = why
-    return out
-
-
-def perimeters(airport: _t.Any, pads: _t.Sequence[_t.Any],
-               zeros: "_t.Mapping[str, float] | None" = None,
-               storey_m: float = 3.0, no_pad: bool = True,
-               taken: _t.AbstractSet[str] = frozenset(),
-               seated: "Seated | None" = None,
+def perimeters(airport: _t.Any, zeros: _t.Mapping[_t.Any, tuple[float, str, bool]],
+               storey_m: float = 3.0, taken: _t.AbstractSet[str] = frozenset(),
+               elsewhere: _t.AbstractSet[str] = frozenset(),
                dropped: "dict[str, str] | None" = None) -> list[Perimeter]:
-    """THE POPULATION (module doc) on the solved surface's object ``pads``
-    (``placement_read.pads_rims_from_graded_doc``).  ``zeros``: the units
-    the seat wrote whole and at what (``underside_seat.seat_records``'
-    report, ``unit -> z0``) -- when given, an admitted unit the seat
-    REFUSED is not graded and the written zero is the one read.
-    ``no_pad`` False leaves the no-pad groups out; ``taken``: the rows
-    another rule seats (their groups keep that seat, ungraded);
-    ``seated``: :func:`_seated_elsewhere`'s, its groups left with no interval
-    and their reasons put in ``dropped``."""
+    """THE POPULATION (module doc): ``zeros`` map key -> ``(z0, source,
+    pads)`` of its group's seat (``constraints/group_seat``); ``taken``: the
+    rows another rule seats before the groups (their maps are not graded);
+    ``elsewhere``: the rows one seats after them (their maps carry no
+    interval, :data:`ELSEWHERE`, and their units go in ``dropped``)."""
     from .underside_composite import dem_many
-    from .underside_seat import _unit_pad
-    from .unit_underside import AIRSIDE_NEAR_M
-    maps = [m for m in (getattr(airport, "undersides", None) or {}).values()
-            if not m.footless and m.t is not None]
-    if not maps:
-        return []
-    to_xy, to_ll = airport.frame.transformers()
-    many = dem_many(airport.dem)
-    found = []
-    for m in sorted(maps, key=lambda q: q.key):
-        if taken and any(str(r) in taken for r in m.key):
+    maps = getattr(airport, "undersides", None) or {}
+    many = dem_many(airport.dem) if maps else None
+    out: list[Perimeter] = []
+    for key in sorted(zeros, key=lambda k: maps[k].key if k in maps else ()):
+        m = maps.get(key)
+        if m is None or m.footless or any(str(r) in taken for r in m.key):
             continue
+        z0, src, pads = zeros[key]
         g = np.asarray(many(m.e, m.n), dtype=float)
-        _pad, D = _unit_pad(m, pads, to_ll, to_xy, AIRSIDE_NEAR_M)
-        got = _zero(m, D, g)
-        if got is None or (got[1] == "no pad" and not no_pad):
-            continue
-        z0, why = got
-        if why == "written whole" and zeros is not None:
-            uid = str(m.unit)[:120]     # the seat record's own unit key
-            if uid in zeros:
-                z0 = float(zeros[uid])
-            elif _near_base(m):         # the seat refused it: today's seat stands
-                z0, why = float(D) - float(m.base or 0.0), "today's zero"
-            else:
-                continue
-        found.append((m, float(z0), why, g))
-    away = _seated_elsewhere(found, seated or Seated())
-    if dropped is not None:
-        dropped.update(away)
-    out = [_perimeter(m, z0, why, g, storey_m) for m, z0, why, g in found]
-    return [_open(p) if p.unit in away else p for p in out]
+        why = src if pads else f"{src}, no pad"
+        if not pads:
+            lo, hi = _interval(m, z0)
+            if not np.any(np.abs(off_interval(g, lo, hi)) > GAP_M):
+                continue            # problem spots only (25n (1), Q1)
+        p = _perimeter(m, float(z0), why, g, storey_m)
+        row = next((str(r) for r in m.key if str(r) in elsewhere), None)
+        if row is not None:
+            if dropped is not None:
+                dropped[p.unit] = f"{row} is seated by its own rule"
+            p = _open(p)
+        out.append(p)
+    return out
 
 
 def _open(p: Perimeter) -> Perimeter:

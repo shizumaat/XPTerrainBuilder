@@ -42,7 +42,7 @@ import numpy as np
 from ..model.group_record import End, Ends, GroupRecord, Level, Member, class_counts
 from .underside_levels import group_read
 
-__all__ = ["SAMPLES", "build", "attach_group_records", "log_line"]
+__all__ = ["SAMPLES", "build", "attach_group_records", "with_planar", "log_line"]
 
 #: post bottoms and floor undersides kept per group for the scorecard (O5, O7)
 SAMPLES = 48
@@ -50,6 +50,16 @@ SAMPLES = 48
 TOUCH_WALL_M = 1.0
 #: the long connector's slope cap's law key (``deck_profile``)
 CAP_KEY = "deck.shear_max_grade"
+#: the most door-line cells a record keeps for the seat's airside read
+DOOR_MAX = 256
+
+
+def _keys_of(by_map: _t.Mapping[tuple, int]) -> dict[int, tuple]:
+    """``gid -> its map keys`` (sorted) of a ``map key -> gid`` reading."""
+    out: dict[int, list] = {}
+    for k, gid in by_map.items():
+        out.setdefault(gid, []).append(k)
+    return {g: tuple(sorted(v, key=str)) for g, v in out.items()}
 
 
 def _projector(frame: _t.Any) -> _t.Callable:
@@ -297,6 +307,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
     keys: dict[int, list] = {}
     for k, gid in [*by_map.items(), *by_water.items()]:
         keys.setdefault(gid, []).append(k)
+    ukeys = _keys_of(by_map)
     contacts = _ul.group_contacts(airport, by_map)
     water = _ul._water_cells(airport, by_water)
     to_ll = _projector(airport.frame)
@@ -342,7 +353,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
         sdem = zdem(sc.e, sc.n) if sc is not None else np.zeros(0)
         z0 = _z0_estimate(modal, None if door is None else door.y, c, dem, sc, sdem, rd.root,
                           split, lows)
-        reads[gid] = (c, g, rd, how, stretches, door, dem, air, z0)
+        reads[gid] = (c, g, rd, how, stretches, door, dem, air, z0, modal)
         stats["pieces"].extend((gid, *p) for p in rd.pieces)
         stats["candidates"].extend((gid, u) for u in rd.candidates)
     stats["reader_s"] = round(tr, 2)
@@ -353,7 +364,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
             if en is None:
                 continue
             for here, there in ((en.a, en.b), (en.b, en.a)):
-                z_other = reads.get(there.gid, (None,) * 9)[8]
+                z_other = reads.get(there.gid, (None,) * 10)[8]
                 if here.gid < 0 or z_other is None:
                     continue
                 x, y = to_xy(np.array([here.at[1]]), np.array([here.at[0]]))
@@ -381,7 +392,8 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
                                   round(agl.get(ps[0], 0.0) - zy, 3)))
         rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),
                           tuple(sorted(p for p in pids if p in seat.adapted)), ends=en,
-                          map_keys=tuple(sorted(keys.get(gid, ()), key=str)))
+                          map_keys=tuple(sorted(keys.get(gid, ()), key=str)),
+                          under_keys=ukeys.get(gid, ()))
         if gid in reads:
             rec = _with_levels(rec, reads[gid], land.get(gid, ()), storey, split,
                                float(kw["band_m"]), to_ll, judge)
@@ -394,7 +406,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
 def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float, split: float,
                  band: float, to_ll: _t.Callable, judge: _t.Callable) -> GroupRecord:
     """``rec`` with its levels, perimeter, door line, zero and samples."""
-    c, g, rd, how, stretches, door, dem, air, z0 = got
+    c, g, rd, how, stretches, door, dem, air, z0, modal = got
     airside = np.zeros(len(c.h), dtype=bool)
     airside[air] = True
     taken = np.zeros(len(c.h), dtype=bool)
@@ -409,6 +421,7 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
     near_root = root_cells[np.abs(c.h[root_cells] - rd.root) <= split]
     root = _level("root", rd.root, len(near_root) * g.s * g.s, 1, root_cells, c, g, to_ll,
                   why=f"root:{how}")
+    door_at = modal[::max(1, -(-len(modal) // DOOR_MAX))] if door is not None else ()
     # O5's posts: the uprights whose bottoms reach a floor the ground meets
     # (the root or an accepted level, within the contact band); a fascia or
     # an eave hanging in the air is no post
@@ -421,7 +434,30 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
     floors = near_root[c.surf[near_root]]
     return _dc.replace(rec, levels=(root, *levels), perimeter=stretches, door_line=door,
                        root_how=how, z0_est=z0, posts=_sample(post, c, c.h, to_ll),
-                       floors=_sample(floors, c, c.u, to_ll))
+                       floors=_sample(floors, c, c.u, to_ll),
+                       door_xy=tuple((float(c.e[i]), float(c.n[i])) for i in door_at))
+
+
+def with_planar(airport: _t.Any, planar: _t.Any, law: _t.Any) -> _t.Any:
+    """``airport`` with its records' ADAPTED parts and underside maps read
+    again with the planar stage's adapted parts (``group_routing.seat_plan``
+    on ``planar``) -- what the pack stage could not hold -- and its excepted
+    groups' maps left out.  The seat (``constraints/group_seat``) and the perimeter read
+    the records so completed; nothing else changes."""
+    from .group_routing import seat_plan
+    from .underside_levels import map_groups
+    recs = getattr(airport, "group_records", None)
+    if not recs:
+        return airport
+    sp = seat_plan(planar, airport, law)
+    # RULINGS 2026-12-07g: the record's class is the class -- an excepted
+    # group holds no map, a building group every map it carries the vote of
+    skip = frozenset(r.gid for r in recs if r.excepted)
+    ukeys = _keys_of(map_groups(airport, sp.groups, skip, sp.adapted))
+    return _dc.replace(airport, group_records=tuple(
+        _dc.replace(r, adapted_pids=tuple(p for p in r.pids if p in sp.adapted),
+                    under_keys=ukeys.get(r.gid, ()))
+        for r in recs))
 
 
 def attach_group_records(airport: _t.Any, law: _t.Any) -> tuple[_t.Any, dict]:

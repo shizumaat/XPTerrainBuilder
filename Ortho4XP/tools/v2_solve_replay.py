@@ -1183,7 +1183,7 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                late_stage: dict | None = None, cells=(),
                hard_conflict=(), runway_flex=(), agp_report=None, objects=None,
                rebake_plan: bool = False, car_lot_terraces=None,
-               generated_tops=None, group_seats=None) -> dict:
+               generated_tops=None, seat_report=None) -> dict:
     """THE BUILD'S EMIT HALF on a replay arm (``pipeline/build.py:780-795``):
     the graded surface, the terrain-edge
     ways and the patch — so a same-frame divergence
@@ -1292,8 +1292,7 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     if objects:
         from auto_patch_v2.pipeline.rebake_inputs import _rebake_inputs
         got = _rebake_inputs(pm, law, surf, airport, objects, agp_report=agp_report,
-                             group_seats=group_seats)
-        _under_seat_line(icao, law, surf, airport, objects, got)
+                             seat_report=seat_report)
         (emit_dir / f"{icao}.authored_seats.json").write_text(json.dumps(
             sorted(got.get("authored_seats", ()), key=lambda r: str(r.get("id"))),
             indent=0, default=str), encoding="utf-8")
@@ -1321,28 +1320,6 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
             _out.write_text(_p.to_json(), encoding="utf-8")
             print(f"    rebake plan -> {_out}")
     return {"patch": str(paths.patch), "surface": surf_out}
-
-
-def _under_seat_line(icao, law, surf, airport, objects, got) -> None:
-    """RULINGS 2026-11-25m (4): the units ``airport/underside_seat`` wrote
-    whole (and the ones S3 admitted but it refused), one line each."""
-    from auto_patch_v2.airport import underside_seat as _us
-    from auto_patch_v2.airport.open_frame_seat import TOUCH_M
-    from auto_patch_v2.airport.placement_read import pads_rims_from_graded_doc
-    if not getattr(airport, "undersides", None):
-        return
-    mine = {str(r["id"]) for r in got.get("authored_seats", ()) if r.get("seat") == _us.SEAT}
-    taken = (set(got.get("exclude", ())) | {str(r.get("id")) for r in got.get(
-        "authored_seats", ())} | set(got.get("tunnel_objects") or ())) - mine
-    _r, rep = _us.seat_records(airport, pads_rims_from_graded_doc(surf.to_dict())[0],
-                               objects, taken, TOUCH_M, float(
-                                   law.tables.structures.building_pad.low_level_min_step_m))
-    print(_us.log_line(icao, rep))
-    for r in rep:
-        print(f"    {r['verdict']:<10} {str(r['unit'])[:40]:<40} {r['row']} rows {r['rows']} "
-              f"pad {r['pad']} D {r['D']} t {r['t']} base {r['base']} -> "
-              + (f"z0 {r['z0']} riders {r['riders']}" if 'z0' in r and 'refused' not in r
-                 else f"refused: {r.get('refused')}"))
 
 
 def reclassify(pkl: Path, rule: dict[str, object],
@@ -2435,7 +2412,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
     if getattr(airport, "undersides", None) is None and resume not in ("classify", "planar"):
         # RULINGS 2026-11-25m: a capture older than the underside maps
         # derives them here, as ``pipeline/build.pack_stage`` does (the
-        # object seat reads them, ``airport/underside_seat``)
+        # group seat and the perimeters read them)
         from auto_patch_v2.airport import frame_entry as _fe0
         from auto_patch_v2.airport import unit_underside as _under0
         from auto_patch_v2.airport.obj8 import ResourceCache as _RC0
@@ -2937,6 +2914,13 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     _kw = {}
     _stage2: dict = {}
     try:
+        # spec beta12-seating-core §3: the records read through the planar
+        # map's maps (``pipeline/build.py``, the same call)
+        from auto_patch_v2.airport.group_record import with_planar
+        airport = with_planar(airport, pm, law)
+    except ImportError:                           # a tree that predates it
+        pass
+    try:
         from auto_patch_v2.constraints.road_ramp import reach_seed_rewrite
 
         def _rewrite(lv):
@@ -3312,8 +3296,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                                      runway_flex=rep.runway_flex,
                                      agp_report=(rep.reach_seed or {}).get("agp_level"),
                                      generated_tops=(rep.reach_seed or {}).get("generated_tops"),
-                                     group_seats=((rep.reach_seed or {}).get("group_seat")
-                                                  or {}).get("seats"),
+                                     seat_report=(rep.reach_seed or {}).get("group_seat"),
                                      objects=prob.get("objects"), rebake_plan=rebake_plan,
                                      car_lot_terraces=(
                                          (prob["late"]["rep"].get("car_lots") or {})

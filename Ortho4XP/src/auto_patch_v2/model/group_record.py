@@ -195,7 +195,9 @@ class GroupRecord:
     ``none`` with no seat cell); ``z0_est`` the pre-solve zero the witness
     rules read (§3.4; ``None`` unread); ``posts`` / ``floors`` sample
     ``(lat, lon, y)`` post bottoms and floor undersides for the scorecard
-    (O5, O7); ``seat`` is G2's (``None`` until then)."""
+    (O5, O7); ``seat`` is G2's (``None`` until then: ``z0``, ``source``,
+    ``stations``, ``multi``, ``pads`` ``[[face, ref, y_k]]``, ``feet``, or a
+    ``conflict``; ``constraints/group_seat``)."""
 
     gid: int
     cls: str
@@ -214,6 +216,12 @@ class GroupRecord:
     seat: "_t.Mapping[str, _t.Any] | None" = None
     #: the keys of the group's underside and water maps (in memory only)
     map_keys: tuple = _dc.field(default=(), compare=False)
+    #: the keys of its UNDERSIDE maps alone (``Airport.undersides``; the
+    #: seat's cells and the perimeter's population; in memory only)
+    under_keys: tuple = _dc.field(default=(), compare=False)
+    #: the door line's modal cells ``((e, n), ...)`` in the airport frame,
+    #: where the seat reads the solved airside (§3.1; in memory only)
+    door_xy: tuple = _dc.field(default=(), compare=False)
 
     @property
     def excepted(self) -> bool:

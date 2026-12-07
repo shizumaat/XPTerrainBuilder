@@ -9,12 +9,12 @@ against TODAY's seat from the last object-stage plan
 and the pad level its anchor reason names, ``on pad X at Z``).
 
 Per unit: rows, stations (airside), ``t``, ``base``, levels, relief,
-interiors, composite; ``D`` and today's zero from the plan; ``z0 = D - t``;
-the S3 verdict (``airport/underside_admission.admit``); 25n (2) the airside
-contact stations still more than 0.5 m off ``t``; 25n (1) the no-pad units
-and their perimeter gaps over 0.5 m (our DEM against today's zero).  Then
-the S3 table per airport (coherent / mis-zeroed / composite / doubt /
-exception, and no-pad) and the derivation seconds.  Reads only; builds
+interiors, composite; ``D`` and today's zero from the plan; 25n (2) the
+airside contact stations still more than 0.5 m off ``t``; 25n (1) the
+no-pad units and their perimeter gaps over 0.5 m (our DEM against today's
+zero).  Then the table per airport (units, no-pad, gaps, airside-off) and
+the derivation seconds.  (The S3 admission verdict and the step-2 seat are
+gone: the group seat is the one zero, spec beta12-seating-core R2.)  Reads only; builds
 nothing; one capture at a time.
 
     venv/bin/python tools/underside_census.py CAP.pkl [...] [--plan P.json] [--json OUT]
@@ -62,7 +62,6 @@ PATCHES = os.environ.get("O4_PATCHES_ROOT", "/Users/noah/XPTerrainBuilderData/Pa
 #: a station this far off is a gap (m; 25n)
 GAP_M = 0.5
 _PAD = re.compile(r"on pad (\S+) at (-?\d+(?:\.\d+)?)")
-COLUMNS = ("coherent", "mis-zeroed", "composite", "doubt", "exception", "no-pad")
 
 
 def plan_path(icao: str) -> "str | None":
@@ -95,14 +94,11 @@ def _mode(xs: list[float]) -> "float | None":
 
 def row_of(m, today: dict, many, to_ll, rsc: dict) -> dict:
     """One unit's census row (module doc)."""
-    import numpy as np
-    from auto_patch_v2.airport.underside_admission import admit
     bodies = [b for r in m.key for b in today.get(r, ())]
     pads = [p for _z, p in bodies if p is not None]
     D = _mode(pads)
     z_today = _mode([z for z, p in bodies if p is not None] or [z for z, _p in bodies])
     g = np.asarray(many(m.e, m.n), dtype=float) if len(m.e) else np.zeros(0)
-    verdict, det = admit(m, D, g)
     air = np.asarray(m.airside, dtype=bool)
     row = {"unit": m.unit, "rows": len([r for r in m.key if not str(r).startswith("@")]),
            "res": sorted({rsc.get(r, "") for r in m.key})[:3],
@@ -111,9 +107,7 @@ def row_of(m, today: dict, many, to_ll, rsc: dict) -> dict:
            "base": None if m.base is None else round(m.base, 3),
            "levels": list(m.levels), "relief": round(m.relief, 2),
            "interiors": [i.kind for i in m.interiors], "composite": m.composite,
-           "D": D, "z_today": z_today, "verdict": verdict, **det,
-           "z0": (det.get("z0") if m.t_from == "airside" or verdict == "mis-zeroed"
-                  else z_today),
+           "D": D, "z_today": z_today,
            "air_off": int(np.sum(np.abs(m.h[air] - m.t) > GAP_M)) if m.t is not None else 0}
     if len(m.e):
         c = to_ll(float(np.mean(m.e)), float(np.mean(m.n)))
@@ -123,51 +117,8 @@ def row_of(m, today: dict, many, to_ll, rsc: dict) -> dict:
     return row
 
 
-def step2_of(airport, law, objects, plan: "str | None") -> list[dict]:
-    """STEP 2 (``airport/underside_seat.seat_records``, the seat the build
-    writes): one row per unit S3 admits -- written whole at ``z0`` (with
-    today's zero from the plan, ``z_today``, and the move) or refused and
-    why -- read on the graded surface beside ``plan``
-    (``<ICAO>.graded.json``) with the rows its rebake plan
-    (``o4_v2_rebake_<ICAO>.json``) seats by another rule taken; ``[]``
-    without a graded surface beside the plan."""
-    from auto_patch_v2.airport import underside_seat as _us
-    from auto_patch_v2.airport.open_frame_seat import TOUCH_M
-    from auto_patch_v2.airport.placement_read import pads_rims_from_graded_doc
-    if not plan or objects is None:
-        return []
-    icao = airport.icao
-    graded = Path(plan).with_name(f"{icao}.graded.json")
-    if not graded.is_file():
-        return []
-    rb = Path(plan).with_name(f"o4_v2_rebake_{icao}.json")
-    taken = set()
-    if rb.is_file():
-        taken = {str(r.get("id")) for r in json.loads(rb.read_text()).get("authored_seats", ())
-                 if r.get("seat") != _us.SEAT}
-    pads = pads_rims_from_graded_doc(json.loads(graded.read_text()))[0]
-    _recs, rep = _us.seat_records(airport, pads, objects, taken, TOUCH_M, float(
-        law.tables.structures.building_pad.low_level_min_step_m))
-    today = today_of(plan)
-    to_ll = airport.frame.transformers()[1]
-    maps = {m.unit: m for m in airport.undersides.values()}
-    for r in rep:
-        zs = [z for z, _p in today.get(r["row"], ())]
-        r["z_today"] = _mode(zs)
-        if "refused" not in r and r["z_today"] is not None:
-            r["move"] = round(r["z0"] - r["z_today"], 3)
-        m = maps.get(r["unit"])
-        if m is not None and len(m.e):
-            c = to_ll(float(np.mean(m.e)), float(np.mean(m.n)))
-            r["lat"], r["lon"] = round(c[0], 6), round(c[1], 6)
-    return rep
-
-
-def census_of(icao: str, airport, law, cache, plan: "str | None",
-              objects=None) -> dict:
-    """The rows of one airport (module doc) and the derivation seconds;
-    with ``objects`` (the pack's placements) the step-2 rows
-    (:func:`step2_of`) too."""
+def census_of(icao: str, airport, law, cache, plan: "str | None") -> dict:
+    """The rows of one airport (module doc) and the derivation seconds."""
     import dataclasses as _dc
 
     from auto_patch_v2.airport.underside_composite import dem_many
@@ -186,8 +137,7 @@ def census_of(icao: str, airport, law, cache, plan: "str | None",
     many, to_ll = dem_many(airport.dem), airport.frame.transformers()[1]
     rows = [row_of(m, today, many, to_ll, rsc) for m in airport.undersides.values()]
     return {"icao": icao, "plan": plan, "seconds": round(warm, 2),
-            "seconds_with_parse": round(cold, 2), "rows": rows,
-            "step2": step2_of(airport, law, objects, plan)}
+            "seconds_with_parse": round(cold, 2), "rows": rows}
 
 
 def from_capture(path: str, plan: "str | None") -> dict:
@@ -201,9 +151,7 @@ def from_capture(path: str, plan: "str | None") -> dict:
     del cap
     law = Law.for_airport(icao)
     cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
-    from auto_patch_v2.planar.basins import read_objects
-    objects = read_objects(airport, law, cache)[0]
-    return census_of(icao, airport, law, cache, plan or plan_path(icao), objects)
+    return census_of(icao, airport, law, cache, plan or plan_path(icao))
 
 
 def from_pack(icao: str, plan: "str | None") -> dict:
@@ -217,30 +165,27 @@ def from_pack(icao: str, plan: "str | None") -> dict:
     inputs = default_inputs()
     airport, lrep = load_with_report(icao, inputs, law)
     ps = pack_stage(icao, airport, law, inputs, lrep, out=lambda _m: None, write_cache=False)
-    return census_of(icao, ps["airport"], law, ps["ocache"], plan or plan_path(icao),
-                     ps["objects"])
+    return census_of(icao, ps["airport"], law, ps["ocache"], plan or plan_path(icao))
 
 
 def table(results: list[dict]) -> list[str]:
-    """The S3 table: per airport the verdict counts, no-pad units with
+    """The table: per airport the units, the no-pad units, those with
     gaps, airside-off units and the derivation seconds."""
-    out = [f"{'ICAO':5} {'units':>6} " + " ".join(f"{c:>10}" for c in COLUMNS)
-           + f" {'gaps>0.5':>8} {'air_off':>7} {'sec':>6}"]
+    out = [f"{'ICAO':5} {'units':>6} {'no-pad':>7} {'gaps>0.5':>8} {'air_off':>7} {'sec':>6}"]
     for r in results:
         rows = r["rows"]
-        n = {c: sum(1 for x in rows if x["verdict"] == c) for c in COLUMNS}
-        n["no-pad"] = sum(1 for x in rows if x.get("D") is None and not x["stations"] == 0)
+        nopad = sum(1 for x in rows if x.get("D") is None and not x["stations"] == 0)
         gaps = sum(1 for x in rows if x.get("no_pad_gaps", 0) > 0)
         off = sum(1 for x in rows if x["air_off"] > 0)
-        out.append(f"{r['icao']:5} {len(rows):>6} " + " ".join(f"{n[c]:>10}" for c in COLUMNS)
-                   + f" {gaps:>8} {off:>7} {r['seconds']:>6.2f}")
+        out.append(f"{r['icao']:5} {len(rows):>6} {nopad:>7} {gaps:>8} {off:>7} "
+                   f"{r['seconds']:>6.2f}")
     return out
 
 
 def _fmt(x: dict) -> str:
     return (f"  {x['unit']:<22} {','.join(x['res'])[:48]:<48} rows {x['rows']:>3} "
             f"st {x['stations']:>5}/{x['airside']:<4} t {x['t']} base {x['base']} "
-            f"D {x['D']} z0 {x.get('z0')} today {x['z_today']} {x['verdict']}"
+            f"D {x['D']} today {x['z_today']}"
             f"{' COMPOSITE' if x['composite'] else ''} air_off {x['air_off']}"
             f" levels {x['levels']} interiors {x['interiors']}")
 
@@ -257,8 +202,7 @@ def perimeter_of(path: str, plan: "str | None" = None) -> dict:
     records = (json.loads(Path(plan).read_text(encoding="utf-8")).get("perimeters") or []
                if plan else None)
     t = time.time()
-    res = judge_solved(solved, law, float(
-        law.tables.structures.building_pad.low_level_min_step_m), records)
+    res = judge_solved(solved, law, records)
     res.update(icao=solved["icao"], path=path, seconds=round(time.time() - t, 1))
     return res
 
@@ -490,13 +434,6 @@ def main(argv=None) -> int:
         for x in res["rows"]:
             if x["composite"] or any(u in " ".join(x["res"]) for u in a.unit):
                 print(_fmt(x))
-        for r in res.get("step2", ()):
-            print(f"  STEP2 {r['verdict']:<10} {str(r['unit'])[:28]:<28} {r['row']:<13} "
-                  f"rows {r['rows']:>3} pad {r['pad']} D {r['D']} t {r['t']} base {r['base']} "
-                  + (f"REFUSED ({r['refused']})" if "refused" in r else
-                     f"z0 {r['z0']} today {r.get('z_today')} move {r.get('move')} "
-                     f"riders {r.get('riders')}")
-                  + f" @{r.get('lat')},{r.get('lon')}", flush=True)
         results.append(res)
         if a.json:
             Path(a.json).write_text(json.dumps(results, indent=1))

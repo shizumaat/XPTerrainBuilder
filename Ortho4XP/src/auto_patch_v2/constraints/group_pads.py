@@ -15,7 +15,7 @@ A pad the slicer cut (``planar/low_slices``: a low level of ``source``
 ITS LEVEL (R2).  ``y_k`` is the plurality floor (``underside_map.
 _floor_plane``) of the group's contact cells over the pad, on the GROUND
 LINE (C1, RULINGS 2026-12-04i: a raised at-grade floor ``0 < y < one
-storey`` reads ``0``, ``underside_levels.ground_line``); it is the pad's
+storey`` reads ``0``, ``geom/underside_map.ground_line``); it is the pad's
 OWN level only with :data:`LEVEL_CELLS_MIN` cells within :data:`LEVEL_DZ`
 of the floor read (~50 m2: a floored level under that joins its neighbour, 12-04a (3)).
 An unwitnessed pad takes the level of the group's nearest witnessed pad;
@@ -106,8 +106,8 @@ def _cells_over(tree, keys: list, cells: _t.Mapping[int, list]
 def _level(hs: np.ndarray, storey: float = 0.0) -> tuple[float, int]:
     """``(y_k, evidence)``: the evidence counted at the floor read, then the
     ground line applied (C1)."""
-    from ..airport.underside_levels import root_level
-    return root_level(hs, storey)
+    from ..geom.underside_map import root_level
+    return root_level(hs, storey, LEVEL_DZ)
 
 
 def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
@@ -180,8 +180,7 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     from shapely.ops import unary_union
     from shapely.strtree import STRtree
 
-    from ..airport.airside_group_seat import storey_m
-    from ..airport.underside_levels import SOURCE
+    from ..law.tables import storey_m
     from ..model.planar import face_vertex_set
     from .cluster_pad import _base_ref
     from .pads import _pad_polys
@@ -204,7 +203,7 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
         if g is not None:
             owner[k] = g
     for rec in lands.values():
-        g = rec.get("gid") if rec.get("source") == SOURCE else None
+        g = rec.get("gid")          # only the slicer's levels name their group
         blk = str(_pad_key(rec.get("block")) or "")
         if g is not None and int(g) not in skip and blk in keys and blk not in lands:
             owner[blk] = int(g)

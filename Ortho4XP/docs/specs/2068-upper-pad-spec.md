@@ -1,5 +1,7 @@
 # RULINGS 2026-11-13aa (1) — a pad under a unit's upper storey is held at that storey's level (#2068 LPPI tower) (Fable, 2026-11-13)
 
+> **STATUS: SUPERSEDED by RULINGS 2026-12-07a / 2026-12-07d (audit R7.3).** Describes a mechanism the one-seat rewrite removes; history only. Seating law: `seating-architecture-review-20261205.md` §5.4 as amended by 2026-12-07d.
+
 Base: `claude/lshell1` (94c34de07, in `claude/test-513`). Measured on `/Users/noah/XPTerrainBuilderData/.harness/frames/llppi2068/LPPI_deg.pkl` (degraded DEM).
 
 ## 0. Verified

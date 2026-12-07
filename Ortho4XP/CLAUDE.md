@@ -23,9 +23,9 @@ Ortho4XP builds X-Plane base mesh, water masks and orthophoto textures per
 A brief demanding more verification than this section is invalid.
 - Synthetic-first: iterate on `tools/v2_solve_replay.py --capture ICAO`, then
   `--replay --from STAGE` (`--why-hard`, `--probe-site`, `--emit`, `--verify`;
-  `tools/INDEX.md` row), offline replays and twins. The real airport builds
-  ONCE, as the closing test: ONE representative airport (the owner's site).
-  The five-airport sweep runs once per merged batch at app-build time.
+  `tools/INDEX.md` row), offline replays and twins. Lanes stop at replay
+  evidence and name their `drawn_gate.py --site`s; the integration builds
+  each touched airport ONCE on the merged code (RULINGS 2026-11-17r).
 - Controls are shared via the artifact ledger (`build_airport --base-arm`);
   never rebuild one that exists.
 - Fixes ship ungated; rollback is `git revert`. Gates only for a mechanism
@@ -48,8 +48,12 @@ A brief demanding more verification than this section is invalid.
   invalid; deviations are ruled by the owner), and a build-time impact
   statement. Agents never change a public interface; blocked → report.
 - Convergence guards (2026-08-02): materiality floor (default 0.01 m /
-  0.01 pp → PASS-with-residual); at most 2 fix iterations per target, then
-  stop and report; long work writes `.progress` START/step/EXIT stamps.
+  0.01 pp → PASS-with-residual); acceptance bars use the visibility bars
+  (0.05 m pavement, 0.5 m ground; seating: RULINGS 2026-12-07d bar
+  template); in a lane at most 2 fix iterations per target, then stop and
+  report (kept by the owner 2026-11-17 beside the round cap); the round cap
+  counts per objective (2026-12-07a (8)); long work writes `.progress`
+  START/step/EXIT stamps.
 - Never delegate interface design, UX copy, destructive operations,
   security-sensitive code, or the final review.
 

@@ -34,8 +34,6 @@ from elevation_access.warp import (
 
 __all__ = [
     "XyzTextTileStrategy",
-    "decode_elevation_png",
-    "decode_elevation_text",
 ]
 
 
@@ -71,7 +69,7 @@ def _slippy_tile_of(latitude, longitude, zoom):
 _PNG_NODATA = 2 ** 23
 
 
-def decode_elevation_png(data):
+def _decode_png_tile(data):
     """A 256x256 float32 metre array from GSI PNG tile bytes (nodata
     -32768).  ``x / 100`` is the double nearest the decimal, as the text
     tile's ``float("12.34")`` is, so both paths give identical values."""
@@ -89,7 +87,7 @@ def decode_elevation_png(data):
     return metres.astype(numpy.float32)
 
 
-def decode_elevation_text(text):
+def _decode_text_tile(text):
     """A 256x256 float32 metre array from a text tile (``e`` = nodata)."""
     tile_values = numpy.array(
         [
@@ -131,14 +129,14 @@ def _fetch_tile(get, template, png_template, zoom, tile, scratch):
                                   scratch + ".png")
             if data is None:
                 return None          # same coverage: no text tile either
-            return decode_elevation_png(data)
+            return _decode_png_tile(data)
         except Exception:
             if UI.red_flag:
                 raise
     try:
         data = _fetched_bytes(get, _tile_url(template, zoom, tile),
                               scratch + ".txt")
-        return None if data is None else decode_elevation_text(
+        return None if data is None else _decode_text_tile(
             data.decode("utf-8"))
     except Exception:
         if UI.red_flag:

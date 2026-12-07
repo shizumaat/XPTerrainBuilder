@@ -8,7 +8,10 @@ view, the clusters and the underside and water maps), in this order:
    groups (``footprint_view.cut_view``: a cut connector, a long thin one
    with its supports, a group of its own, 12-04c/g); free lines in none.
 2. CLASSES, one per group, first match: ``long_connector`` (a cut
-   connector's group), ``bridge`` (a free bridge's member), ``pit`` (a
+   connector's group), ``bridge`` (a free bridge's member, or a group
+   made only of members of ALL-DECK frames, ``placement_family.
+   frame_is_bridge``: a road bridge or viaduct on its piers is no rigid
+   group, the bridge code seats it, 12-04a (5), 10-22d), ``pit`` (a
    runway-end walled plate or a portal in a cut), ``shell`` (most parts
    adapt per part: a terrain-adapted frame, 12-04k (1)), ``soft`` (12-04a
    (6), 12-03d), else ``building``.  ``isolated`` (the object stage's
@@ -140,8 +143,10 @@ def _sample(idx: np.ndarray, c: _t.Any, y: np.ndarray, to_ll: _t.Callable
 
 def _classes(airport: _t.Any, seat: _t.Any, members_of: _t.Mapping[int, list]) -> dict[int, str]:
     """``gid -> class`` (module doc, step 2)."""
+    from .placement_family import frame_is_bridge
     bridge = {str(m) for fb in getattr(airport, "free_bridges", ()) or ()
               for m in getattr(fb, "members", ()) or ()}
+    decks = {id(m) for u in airport.partition.units if frame_is_bridge(u) for m in u.members}
     pit = {str(i) for wp in getattr(airport, "walled_plates", ()) or ()
            for i in getattr(wp, "ids", ()) or ()}
     pit |= {str(getattr(cp, "object_id", "")) for cp in getattr(airport, "cut_portals", ()) or ()}
@@ -152,7 +157,7 @@ def _classes(airport: _t.Any, seat: _t.Any, members_of: _t.Mapping[int, list]) -
         ids = {str(m.id) for m, _pids in mems}
         pids = [p for _m, ps in mems for p in ps]
         out[gid] = ("long_connector" if gid in seat.connectors else
-                    "bridge" if ids & bridge else
+                    "bridge" if ids & bridge or all(id(m) in decks for m, _p in mems) else
                     "pit" if ids & pit else
                     "shell" if pids and 2 * sum(p in adapted for p in pids) > len(pids) else
                     "soft" if gid in soft else "building")

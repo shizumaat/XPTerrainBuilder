@@ -912,12 +912,24 @@ def stage_groups(rebake_path: str) -> "dict[int, int] | None":
         return None
 
 
+def record_classes(rebake: dict) -> "dict[int, str] | None":
+    """``group -> class`` off the plan's group records (``RebakePlan.groups``,
+    spec beta12 §2.1 ``cls``), ``None`` for a plan without them.  THE
+    CANONICAL CLASS (RULINGS 2026-12-07g): where a plan has records, the
+    census reads them, never the bodies' anchor reasons."""
+    recs = rebake.get("groups")
+    return {int(r["gid"]): str(r["cls"]) for r in recs} if recs else None
+
+
 def rigidity_shares(placement: dict, rebake: dict,
-                    groups: "dict[int, int] | None" = None, strict: bool = False) -> dict:
+                    groups: "dict[int, int] | None" = None, strict: bool = False,
+                    records: "dict[int, str] | None" = None) -> dict:
     """``{(group, unit): [(zero, declared_class), …]}`` over the written
     bodies a view group claims; ``groups`` (:func:`stage_groups`) replaces
     the plan's ``footprint_groups`` when given; ``strict`` as
-    :func:`declared_class`."""
+    :func:`declared_class`.  ``records`` (:func:`record_classes`): a body's
+    class is its group record's (a ``building`` declares none), its anchor
+    reason unread (RULINGS 2026-12-07g)."""
     import re
     gid = (dict(groups) if groups is not None else
            {int(p): int(g) for p, g in rebake.get("footprint_groups") or []})
@@ -944,7 +956,9 @@ def rigidity_shares(placement: dict, rebake: dict,
             if g is None:
                 continue
             zero = float(b["surface_z"]) - float(b["y_zero"])
-            shares[(g, uid)].append((zero, declared_class(b, warped, strict)))
+            cls = (declared_class(b, warped, strict) if records is None else
+                   "" if records.get(g, "building") == "building" else records[g])
+            shares[(g, uid)].append((zero, cls))
     return shares
 
 
@@ -1029,9 +1043,11 @@ def group_classes(shares: dict) -> dict[int, str]:
 
 
 def record_class_lines(rebake: dict, census: dict[int, str]) -> list[str]:
-    """The plan's group records' classes (``RebakePlan.groups``) against
-    :func:`group_classes`, joined by group id: counts both ways and the
-    groups that disagree."""
+    """The plan's group records' classes (``RebakePlan.groups``, canonical,
+    RULINGS 2026-12-07g) against the object stage's own markers
+    (:func:`group_classes` of the bodies' declared classes), joined by group
+    id: counts both ways and the groups that disagree (a cross-check of the
+    object stage, not of the record)."""
     recs = {int(r["gid"]): str(r["cls"]) for r in rebake.get("groups") or ()}
     if not recs:
         return ["  group records: none in the plan"]
@@ -1078,13 +1094,17 @@ def _census_rigidity(args) -> int:
         groups = stage_groups(os.path.join(os.path.dirname(path),
                                            f"o4_v2_rebake_{icao}.json"))
         STRADDLE[0] = 0
-        shares = rigidity_shares(placement, rebake, groups)
-        print_rigidity(icao, rigidity_summary(shares))
-        print("\n".join(record_class_lines(rebake, group_classes(shares))))
+        recs = record_classes(rebake)
+        shares = rigidity_shares(placement, rebake, groups, records=recs)
+        print_rigidity(icao + (" (classes: the group records)" if recs else
+                               " (classes: the bodies' markers; no group records)"),
+                       rigidity_summary(shares))
+        print("\n".join(record_class_lines(
+            rebake, group_classes(rigidity_shares(placement, rebake, groups)))))
         print(f"  bodies straddling two groups (one rigid mesh, two group zeros "
               f"possible): {STRADDLE[0]}")
-        und = rigidity_summary(rigidity_shares(placement, rebake, groups, strict=True)
-                               )["groups_undeclared"]
+        und = rigidity_summary(rigidity_shares(placement, rebake, groups, strict=True,
+                                               records=recs))["groups_undeclared"]
         print(f"  strict (only the object stage's own-seat marker and a deck warp "
               f"declare): groups spread > 0.01 m {len(und[0.01])}; > 0.5 m {len(und[0.5])}")
     return 0

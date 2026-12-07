@@ -9,6 +9,9 @@ flying) are not paused: they keep their priority.
   its build run (``session.building_tiles``) is "an app build".
 * :func:`reason` -- "app build", "X-Plane" (``xplane_root.xplane_running``,
   read at most every :data:`XPLANE_EVERY_S`) or "" (free).
+* :func:`building` -- "app build" or "": the pause of the work that
+  goes on while X-Plane runs but not beside a build (#2360: the imagery
+  index rescan, which the follow job needs while flying).
 * :func:`wait` -- blocks the calling worker while :func:`reason` holds,
   logging the pause and the resume once each.
 
@@ -24,7 +27,7 @@ import threading
 import time
 from typing import Callable, Optional
 
-__all__ = ["POLL_S", "XPLANE_EVERY_S", "watch", "reason", "wait"]
+__all__ = ["POLL_S", "XPLANE_EVERY_S", "watch", "reason", "building", "wait"]
 
 #: Seconds between looks while paused.
 POLL_S = 15.0
@@ -78,10 +81,18 @@ def _xplane() -> bool:
     return running
 
 
-def reason() -> str:
-    """Why the work waits now: "app build", "X-Plane", or "" (go)."""
+def building() -> str:
+    """"app build" while one runs (this session's or another's), else ""."""
     if _app_building() or _ledger_app_building():
         return "app build"
+    return ""
+
+
+def reason() -> str:
+    """Why the work waits now: "app build", "X-Plane", or "" (go)."""
+    held = building()
+    if held:
+        return held
     if _xplane():
         return "X-Plane"
     return ""

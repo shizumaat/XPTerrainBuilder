@@ -22,6 +22,7 @@ import O4_File_Names as FNAMES
 import O4_Rebuild_Cache as REBUILD
 import O4_Geo_Utils as GEO
 import O4_Proj_Runtime as PROJRT
+import O4_Airport_Apt_Identity as APT_IDENTITY
 import O4_Airport_Utils as APT
 import O4_Airport_Elevation_Insets as INSETS
 import O4_Elevation_Level as ELEVATION_LEVEL
@@ -1661,7 +1662,7 @@ def load_airports_and_prepare_dem(tile):
     start_background_osm_prefetch(tile)
     dico_airports = build_airports_dico(tile, airport_layer)
     APT.list_airports_and_runways(dico_airports)
-    derive_auto_patch_selection(tile)
+    derive_auto_patch_selection(tile, dico_airports)
     UI.vprint(1, "   Loading elevation data and smoothing it over airports.")
     # Airport elevation insets (spec section 3.3): fetch meter-class public
     # elevation for each airport neighbourhood, then augment the DEM source
@@ -2025,7 +2026,7 @@ def boundary_cells_to_warm(tile):
     return warm
 
 
-def derive_auto_patch_selection(tile):
+def derive_auto_patch_selection(tile, dico_airports=None):
     """THE derivation site of the patch set (spec §A.3), once per build.
 
     Lands ``tile.auto_patch_selection`` — the list of
@@ -2042,6 +2043,10 @@ def derive_auto_patch_selection(tile):
 
     Never fatal: a selector failure leaves the attribute absent and every
     consumer recomputes, i.e. the pre-selector behaviour.
+
+    *dico_airports* (the tile's airport dictionary) names the heliports OSM
+    shows only by a helipad, which the selector admits from apt.dat alone
+    (#2400); without it only pack-flattened heliports are.
     """
     cifp_path = resolve_cifp_dir_for_tile(tile)
     if not cifp_path:
@@ -2066,11 +2071,13 @@ def derive_auto_patch_selection(tile):
         reason = skipper(icao, runways, candidate)
         return None if policy == "neighbour" else reason
 
+    heliports = APT_IDENTITY.helipad_heliports(dico_airports)
     try:
         selection = _SELECTION.select_patch_airports(
             tile, cifp_path, resolved_auto_patch_mode(tile),
             manual_icaos=manual_patch_icaos(tile),
-            boundary=boundary)
+            boundary=boundary,
+            **({"helipad_heliports": heliports} if heliports else {}))
     except Exception as error:
         UI.vprint(1, "   WARNING: auto-patch selection failed (",
                   type(error).__name__, ":", str(error),

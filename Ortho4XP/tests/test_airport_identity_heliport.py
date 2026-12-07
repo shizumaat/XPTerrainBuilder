@@ -110,3 +110,53 @@ def test_a_seaplane_base_takes_its_reference_point_from_the_water_runway(tmp_pat
     lat, lon = apt.reference_point()
     assert lat == pytest.approx(0.5 * (55.34634703 + 55.34318616))
     assert lon == pytest.approx(0.5 * (-131.67883054 + -131.66116806))
+
+
+# ── #2400: a heliport with no CIFP file is a patch candidate from apt.dat
+#    alone, when OSM shows its helipad or its pack flattens its ground ──
+def _index_entry(code, lat, lon, category="heliport"):
+    import O4_Airport_Index as AIRPORT_INDEX
+    return AIRPORT_INDEX.AirportEntry(code=code, name="Pad", city="",
+                                      country="", lat=lat, lon=lon,
+                                      category=category)
+
+
+def _heliport_selection(tmp_path, monkeypatch, body="", *, chosen=(),
+                        global_pack=True, mode="All", cifp=()):
+    path = _apt(tmp_path, "17    450 0 0 ZZH1 [H] Hospital",
+                HELIPAD + ("\n" + body if body else ""))
+    monkeypatch.setattr("O4_Airport_Apt_Identity.tile_apt_dat_airports",
+                        lambda lat, lon: [_index_entry("ZZH1", 43.2154, -123.357)])
+    monkeypatch.setattr("auto_patch.build_support._pick_best_apt_dat_against_osm",
+                        lambda root, icao, *a, **k: path)
+    monkeypatch.setattr("auto_patch_v2.airport.apt_dat.global_candidates",
+                        lambda root: (path,) if global_pack else ())
+    return SEL._heliport_candidates(43, -124, "/fake/xplane", mode,
+                                   taken=cifp, helipad_heliports=chosen), path
+
+
+def test_heliport_seeded_by_an_osm_helipad_is_a_patch_candidate(tmp_path, monkeypatch):
+    (cands, path) = _heliport_selection(tmp_path, monkeypatch, chosen=["ZZH1"])
+    (c,) = cands
+    assert (c.icao, c.disposition, c.cifp_file, c.apt_dat) == ("ZZH1", "patch", "", path)
+    assert c.runways == {"H:H1": {"lat": 43.2153936, "lon": -123.3570164,
+                                  "elevation_m": None, "displaced_m": 0.0}}
+
+
+def test_pack_heliport_is_admitted_only_when_its_pack_flattens_it(tmp_path, monkeypatch):
+    (cands, _) = _heliport_selection(tmp_path, monkeypatch, global_pack=False)
+    assert cands == []          # a pack heliport without flatten may be a roof
+    (cands, _) = _heliport_selection(tmp_path, monkeypatch, "1302 flatten 1",
+                                     global_pack=False)
+    assert [c.disposition for c in cands] == ["patch"]
+    (cands, _) = _heliport_selection(tmp_path, monkeypatch, "1302 flatten 1")
+    assert cands == []          # Global Airports is no pack's claim
+
+
+def test_heliport_with_cifp_or_outside_the_mode_is_not_added(tmp_path, monkeypatch):
+    (cands, _) = _heliport_selection(tmp_path, monkeypatch, chosen=["ZZH1"],
+                                     cifp={"ZZH1"})
+    assert cands == []
+    (cands, _) = _heliport_selection(tmp_path, monkeypatch, chosen=["ZZH1"],
+                                     mode="None")
+    assert cands == []

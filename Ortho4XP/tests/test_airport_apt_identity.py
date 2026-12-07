@@ -90,7 +90,8 @@ def test_tile_selection_and_missing_index(tmp_path):
         encoding="utf-8", newline="\n")
     codes = [e.code for e in
              ID.tile_apt_dat_airports(33, -119, str(cache), xplane_root="")]
-    assert codes == ["ZZZZ"]
+    # heliports are listed for the helipad pass (#2400); FARR is off-tile
+    assert codes == ["ZZZZ", "HHHH"]
 
 
 # ── closed [X] fields (owner 2026-10-19): no seed, no inset, unless a
@@ -145,3 +146,73 @@ def test_custom_pack_serves_reads_auto_patch_selection(tmp_path):
              / "apt.dat", "XXXX")
     assert ID.custom_pack_serves("XXXX", str(root))
     assert not ID.custom_pack_serves("XXXX", "")
+
+
+# ── #2400: a heliport OSM shows only by an aeroway=helipad ──────────────
+HELI = _entry("XHEL", 10.5, 20.5, (10.499, 20.499, 10.501, 20.501),
+              category="heliport", runway_m=0)
+
+
+class _Layer:
+    """The OSM layer fields the helipad pass reads (absolute degrees)."""
+
+    def __init__(self, pad_nodes=(), pad_ways=()):
+        self.dicosmn, self.dicosmw = {}, {}
+        self.dicosmtags = {"n": {}, "w": {}, "r": {}}
+        for (osmid, lon_lat) in enumerate(pad_nodes, start=1):
+            self.dicosmn[osmid] = lon_lat
+            self.dicosmtags["n"][osmid] = {"aeroway": "helipad"}
+        for (wayid, ring) in enumerate(pad_ways, start=-1):
+            ids = []
+            for lon_lat in ring:
+                ids.append(1000 + len(self.dicosmn))
+                self.dicosmn[ids[-1]] = lon_lat
+            self.dicosmw[wayid] = ids
+            self.dicosmtags["w"][wayid] = {"aeroway": "helipad"}
+
+
+def test_heliport_never_takes_part_in_land_airport_seeding():
+    dico = {}
+    assert ID.adopt_apt_dat_identities(dico, [HELI]) == 0 and dico == {}
+
+
+def test_heliport_seeded_by_a_helipad_node_inside_its_extent():
+    dico = {}
+    seeded = ID.seed_heliports_by_helipad(
+        _Layer(pad_nodes=[(20.5002, 10.5001)]), dico, [HELI])
+    assert seeded == ["XHEL"]
+    record = dico["XHEL"]
+    assert record[ID.HELIPAD_KEY] == [("n", 1)]
+    assert record["key_type"] == "local_ref" and ID.SEED_FLAG not in record
+    assert record["boundary"].bounds == (20.499, 10.499, 20.501, 10.501)
+
+
+def test_heliport_seeded_by_a_helipad_way_crossing_its_extent():
+    ring = [(20.5005, 10.5005), (20.502, 10.5005), (20.502, 10.502),
+            (20.5005, 10.5005)]
+    dico = {}
+    assert ID.seed_heliports_by_helipad(
+        _Layer(pad_ways=[ring]), dico, [HELI]) == ["XHEL"]
+    assert dico["XHEL"][ID.HELIPAD_KEY] == [("w", -1)]
+
+
+def test_heliport_without_a_helipad_or_under_an_airport_is_not_seeded():
+    far = _Layer(pad_nodes=[(20.6, 10.6)])
+    assert ID.seed_heliports_by_helipad(far, {}, [HELI]) == []
+    near = _Layer(pad_nodes=[(20.5, 10.5)])
+    covered = {"Field": _osm("name", "Field",
+                             geometry.box(20.49, 10.49, 20.51, 10.51))}
+    assert ID.seed_heliports_by_helipad(near, covered, [HELI]) == []
+    assert set(covered) == {"Field"}
+    tagged = {"XHEL": _osm("icao", "Tagged")}
+    assert ID.seed_heliports_by_helipad(near, tagged, [HELI]) == []
+
+
+def test_closed_heliport_seeded_only_when_a_custom_pack_provides_it():
+    closed = _entry("XHEL", 10.5, 20.5, HELI.extent, category="heliport",
+                    runway_m=0, name="[X] Closed pad")
+    layer = _Layer(pad_nodes=[(20.5, 10.5)])
+    assert ID.seed_heliports_by_helipad(
+        layer, {}, [closed], custom_serves=lambda code: False) == []
+    assert ID.seed_heliports_by_helipad(
+        layer, {}, [closed], custom_serves=lambda code: True) == ["XHEL"]

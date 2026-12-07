@@ -1373,6 +1373,29 @@ class ElevationDownloadRefused(RuntimeError):
     """
 
 
+class ElevationReadStopped(RuntimeError):
+    """A DEM load the build's Stop cut short (#2399).
+
+    A Stop cuts :class:`DEM`'s read short (the 3x3 assembly and the
+    sub-source loop break on it, a download returns 0) and leaves the
+    zeros the raster was initialised to -- an ALL-ZERO base when the stop
+    came before the first cell, which the tile build then ringed,
+    smoothed and datum-checked every inset against (~100 m false
+    "vertical datum" warnings).  :func:`refuse_stopped_read` raises it
+    instead of handing that raster on; the vector step's DEM prelude
+    turns it into the step's ordinary stop return -- never a build
+    failure."""
+
+
+def refuse_stopped_read(lat, lon):
+    """Raise :class:`ElevationReadStopped` when the build was stopped
+    (#2399): what a DEM read returned then is not the terrain."""
+    if UI.red_flag:
+        raise ElevationReadStopped(
+            "the elevation read of tile %+03d%+04d was stopped with the "
+            "build" % (lat, lon))
+
+
 class ElevationTransportRefused(ElevationDownloadRefused):
     """The transport half of :class:`ElevationDownloadRefused`, and only
     that: every attempt died without a usable answer (no connection, a

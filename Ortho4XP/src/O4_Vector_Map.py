@@ -1638,7 +1638,7 @@ def load_airports_and_prepare_dem(tile):
     ``tools/production_airport_patch.py`` can run single-airport builds
     against the identical surface.  Returns ``(airport_layer,
     dico_airports)``, or ``(None, None)`` when the airports layer
-    cannot be loaded: a failed download or a stop.  A successful empty
+    cannot be loaded (a failed download) or the build was stopped.  A successful empty
     answer is an empty layer, never ``(None, None)``."""
     airport_layer = OSM.OSM_layer()
     queries = AIRPORTS_QUERIES
@@ -1670,6 +1670,10 @@ def load_airports_and_prepare_dem(tile):
     # covers the tile, or GDAL is unavailable. The user's custom_dem config
     # value is never rewritten.
     INSETS.ensure_insets_for_tile(tile, dico_airports)
+    if UI.red_flag:
+        # #2399: stopped while the insets were fetched -- the DEM step
+        # goes no further (the stop return below, never a zero base).
+        return (None, None)
     # §D.1: once per COLD neighbour of a class-S airport, and only after
     # an explicit "build adjacent" answer.  Never in the pool child, never
     # without a choice, never under the harness's shared-repo guard.
@@ -1707,7 +1711,10 @@ def load_airports_and_prepare_dem(tile):
     with ELEVATION_LEVEL.neighbour_boundaries_read_once():
         ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
         _record_coarsened_rings(tile)
-        compose_tile_dem_from_disk(tile, dico_airports)
+        try:
+            compose_tile_dem_from_disk(tile, dico_airports)
+        except DEM.ElevationReadStopped:
+            return (None, None)
     return (airport_layer, dico_airports)
 
 
@@ -2158,6 +2165,7 @@ def compose_tile_dem_from_disk(tile, dico_airports, write_alt_file=True):
         info_only=False,
         elevation_level=getattr(tile, "elevation_level", "auto"),
     )
+    DEM.refuse_stopped_read(tile.lat, tile.lon)
     if write_alt_file:
         # RULINGS 2026-10-12e: a base cell read from a fallback source is
         # never silent — published for the tile's closing report (an

@@ -1866,8 +1866,10 @@ def generate_auto_patches(tile, cifp_path: str,
     # hands back on the candidate so nothing below re-runs it).
     selection = getattr(tile, "auto_patch_selection", None)
     if selection is None:
+        import O4_Airport_Apt_Identity as _APT_IDENTITY
         selection = _SELECTION.select_patch_airports(
-            tile, cifp_path, mode, manual_icaos=manual_patches)
+            tile, cifp_path, mode, manual_icaos=manual_patches,
+            helipad_heliports=_APT_IDENTITY.helipad_heliports(dico_airports))
     _name_unclassified_environment()
     for candidate in selection:
         icao = candidate.icao

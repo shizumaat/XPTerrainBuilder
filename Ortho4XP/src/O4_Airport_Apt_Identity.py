@@ -67,6 +67,7 @@ __all__ = [
     "adopt_apt_dat_identities",
     "drop_unclaimed_seeds",
     "seed_heliports_by_helipad",
+    "helipad_heliports",
     "HELIPAD_KEY",
     "SYNTHETIC_KEY_TYPE",
     "synthetic_airport_id",
@@ -384,6 +385,15 @@ def seed_heliports_by_helipad(airport_layer, dico_airports: dict,
         UI.vprint(1, "   Heliport(s) with no OSM aerodrome, identified from "
                   "apt.dat by their OSM helipads:", ", ".join(seeded))
     return seeded
+
+
+def helipad_heliports(dico_airports) -> List[str]:
+    """The codes of ``dico_airports`` :func:`seed_heliports_by_helipad`
+    seeded: the heliports the auto patch may build from apt.dat alone
+    (``auto_patch.selection``, #2400)."""
+    return sorted(key for (key, record) in (dico_airports or {}).items()
+                  if isinstance(key, str) and isinstance(record, dict)
+                  and record.get(HELIPAD_KEY))
 
 
 def _osm_helipads(airport_layer) -> list:

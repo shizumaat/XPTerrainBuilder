@@ -41,7 +41,9 @@ THE SEAT, in the owner's order (12-04b (2), spec §3.2):
 3. ``ground`` -- else the median ``ground - y`` over its ground contacts.
 4. A group with no underside map (no planar face under it) takes its door
    line, else rule 3 as the pack stage read it (``GroupRecord.z0_est``),
-   else -- no contact cell at all -- the DEM under its root level; no pads.
+   else -- no contact cell at all -- the zero of a seated group sharing one
+   of its placement rows (one row, one ``y = 0``), else the DEM under its
+   root level; no pads.
 
 A non-excepted group none of these seats is UNSEATED: counted and listed
 with its place (bar 0).
@@ -88,7 +90,7 @@ TOUCH_M = 1.0
 READ_MAX = 256
 #: the reach of a door-line cell to the airside it faces (m): the record's
 #: own (``airport/unit_underside.AIRSIDE_NEAR_M``, twin-tested)
-DOOR_NEAR_M = 3.0
+_DOOR_NEAR_M = 3.0
 #: how far into a face its nearest spot is read (m)
 _INTO_M = 0.1
 #: the least stations (cells, for a held pad) an other contact is reported with
@@ -282,7 +284,7 @@ def _door_seat(surf: _Surface, rec: _t.Any, held_d: _t.Mapping[int, float]
                ) -> "tuple[float, str, int, list] | None":
     """THE DOOR LINE (module doc, 1): ``(z0, source, cells read, their
     points)`` -- ``A - y`` with ``A`` the median of stage 1's level at the
-    airside face nearest each door-line cell (within :data:`DOOR_NEAR_M`; a
+    airside face nearest each door-line cell (within :data:`_DOOR_NEAR_M`; a
     held block's face reads its datum ``D``), or ``None`` with none read."""
     door = getattr(rec, "door_line", None)
     xy = getattr(rec, "door_xy", ()) or ()
@@ -291,7 +293,7 @@ def _door_seat(surf: _Surface, rec: _t.Any, held_d: _t.Mapping[int, float]
     e = np.asarray([p[0] for p in xy], float)
     n = np.asarray([p[1] for p in xy], float)
     held = np.fromiter((f in held_d for f in surf.fi._fids), bool, len(surf.fi._fids))
-    pi, faces, x, y = surf.nearest(e, n, surf.air | held, DOOR_NEAR_M)
+    pi, faces, x, y = surf.nearest(e, n, surf.air | held, _DOOR_NEAR_M)
     got: list[tuple[float, bool, tuple]] = []
     for k, i in enumerate(pi):
         fid = surf.fi._fids[int(faces[k])]
@@ -427,8 +429,9 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     and ``adapted_pids`` as ``airport/group_record.with_planar`` set them).
     ``out_rep`` takes the counters: ``classes``, ``unseated`` (with their
     place), ``conflicts``, ``held_off`` (a held pad a storey off the door
-    line's zero), ``off_patch`` (rule 3 as the pack read it), ``no_contact``
-    (the DEM under its root), ``no_riser``."""
+    line's zero), ``off_patch`` (rule 3 as the pack read it), ``row_mate``
+    (no contact cell: a seated group sharing a row), ``no_contact`` (else
+    the DEM under its root), ``no_riser``."""
     from ..law.tables import storey_m
     from ..model.group_record import class_counts
     from ..model.planar import face_vertex_set
@@ -440,7 +443,8 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     conflicts = rep.setdefault("conflicts", [])
     unseated = rep.setdefault("unseated", [])
     held_off = rep.setdefault("held_off", [])
-    rep["off_patch"] = rep["no_contact"] = 0
+    rep["off_patch"] = rep["no_contact"] = rep["row_mate"] = 0
+    later: list = []
     if not recs:
         return []
     seat = [r for r in recs if not r.excepted]
@@ -491,11 +495,8 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
             # 4: no map, or no ground read under it -- rule 3 as the pack read it
             rep["off_patch"] += 1
             got = (rec.z0_est, "ground", (), 0)
-        if got is None and (z := _ground_at(surf, rec, to_xy)) is not None:
-            rep["no_contact"] += 1       # no contact cell: its y = 0 on the ground
-            got = (z, "ground", (), 0)
         if got is None:
-            unseated.append({"gid": gid, "at": _place(rec, cells.get(gid, ()), to_ll)})
+            later.append(rec)           # no contact cell: read after its row-mates
             continue
         z0, src, multi, nst = got
         multi = [(c, z) for c, z in multi if c >= MULTI_MIN]
@@ -509,7 +510,35 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                          for f, r in p.faces)),
             tuple((int(c), round(float(z), 3)) for c, z in multi), int(nst),
             _feet(own), kept))
+    for rec in later:
+        got = _row_mate(rec, out, seat)
+        if got is not None:
+            rep["row_mate"] += 1
+        elif (z := _ground_at(surf, rec, to_xy)) is not None:
+            rep["no_contact"] += 1       # its y = 0 on the ground under its root
+            got = (z, "ground")
+        if got is None:
+            unseated.append({"gid": int(rec.gid), "at": _place(rec, (), to_ll)})
+            continue
+        out.append(GroupSeat(int(rec.gid), round(float(got[0]), 3), got[1], tuple(sorted(
+            int(p) for p in rec.pids if p not in set(rec.adapted_pids)))))
     return out
+
+
+def _row_mate(rec: _t.Any, seats: _t.Sequence[GroupSeat], recs: _t.Sequence[_t.Any]
+              ) -> "tuple[float, str] | None":
+    """A contactless group's zero from a seated group sharing one of its
+    placement rows (one row, one ``y = 0``: each side's ``offset_m`` of
+    that row over its datum), the mate with the most stations; ``None``."""
+    by = {int(r.gid): r for r in recs}
+    mine = {m.row: m.offset_m for m in rec.members}
+    best = None
+    for s in seats:
+        mate = by.get(s.gid)
+        for m in getattr(mate, "members", ()) or ():
+            if m.row in mine and (best is None or s.stations > best[0]):
+                best = (s.stations, s.z0 + m.offset_m - mine[m.row], s.source)
+    return None if best is None else (best[1], best[2])
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:

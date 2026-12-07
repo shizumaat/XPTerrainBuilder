@@ -60,7 +60,7 @@ def test_the_door_line_reads_stage_one_at_its_cells_less_its_y():
     held block's face reads its datum ``D``)."""
     from auto_patch_v2.airport.unit_underside import AIRSIDE_NEAR_M
     from shapely.geometry import box
-    assert gs.DOOR_NEAR_M == AIRSIDE_NEAR_M
+    assert gs._DOOR_NEAR_M == AIRSIDE_NEAR_M
     polys = [box(0, 0, 10, 10), box(10, 0, 20, 10)]
     surf = SimpleNamespace(fi=SimpleNamespace(_fids=[1, 2], _polys=polys), _near={},
                            air=np.array([True, False]),
@@ -341,3 +341,17 @@ def test_groups_are_the_object_stages_cut_view(monkeypatch):
     part.connectors = (SimpleNamespace(solid=True, pids=(3,)),)
     got = gr.seat_groups(SimpleNamespace(partition=part), Law.load())
     assert got == ({1: 7, 2: 7, 3: 7}, frozenset())
+
+
+def test_a_contactless_group_takes_its_row_mate_s_zero():
+    """One placement row, one ``y = 0``: a group with no contact cell reads
+    the seat of a group sharing its row, each side's offset of that row."""
+    def rec(gid, *rows):
+        return SimpleNamespace(gid=gid, members=tuple(
+            SimpleNamespace(row=r, offset_m=o) for r, o in rows))
+    seats = [gs.GroupSeat(1, 10.0, "airside", (), stations=40),
+             gs.GroupSeat(2, 12.0, "ground", (), stations=3)]
+    recs = [rec(1, ("a", 0.5)), rec(2, ("a", 0.0), ("b", 0.0))]
+    assert gs._row_mate(rec(9, ("a", -1.0)), seats, recs) == (11.5, "airside")
+    assert gs._row_mate(rec(9, ("b", 0.0)), seats, recs) == (12.0, "ground")
+    assert gs._row_mate(rec(9, ("c", 0.0)), seats, recs) is None

@@ -24,6 +24,7 @@ import threading
 import O4_Http_Pushback as PUSHBACK
 import O4_UI_Utils as UI
 
+from elevation_access.base import TransientFetchError
 from elevation_access.fetch_retry import _provider_pause_key as _key
 
 __all__ = [
@@ -31,6 +32,7 @@ __all__ = [
     "RATE_LIMIT_WAITS_S",
     "is_rate_limited",
     "rate_limit_wait",
+    "rate_limited_get",
     "throttled_connection",
     "wait_for_provider",
 ]
@@ -92,3 +94,28 @@ def rate_limit_wait(code, headers, attempt, label) -> bool:
               % (label, code, wait, " as it asked" if asked is not None
                  else "", attempt + 1, len(RATE_LIMIT_WAITS_S)))
     return wait_for_provider(code, label)
+
+
+def rate_limited_get(code, get, label):
+    """``get`` (``requests.get``-like) wrapped for many small GETs to
+    ``code`` (#2362): each waits out the provider's pause, goes over the
+    throttled connection once ``code`` has limited us, and a 429 or 503
+    is waited out by :func:`rate_limit_wait` (``Retry-After`` obeyed) and
+    asked again.  When the waits are spent the last answer is returned
+    for the caller to judge (a transient failure)."""
+    def asked(url, **request):
+        limited = 0
+        while True:
+            if not wait_for_provider(code, label):
+                raise TransientFetchError(
+                    "%s tile download stopped with the build" % code)
+            with throttled_connection(code):
+                response = get(url, **request)
+            status = int(getattr(response, "status_code", 0) or 0)
+            if status not in (429, 503) or not rate_limit_wait(
+                    code, getattr(response, "headers", None) or {},
+                    limited, label):
+                return response
+            limited += 1
+
+    return asked

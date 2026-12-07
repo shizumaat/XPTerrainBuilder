@@ -57,11 +57,15 @@ from .events import TileState
 from .fly_here import describe as describe_here
 from .world_job import WorldJob, drape_estimate
 
-__all__ = ["STATUS_EVERY_S", "FULL_OVERRIDES", "world_job_start",
+__all__ = ["STATUS_EVERY_S", "STATUS_BUILD_EVERY_S", "FULL_OVERRIDES", "world_job_start",
            "world_job_stop", "autostart", "photo_source"]
 
 #: Seconds between ``WorldStatus`` events while the job runs.
 STATUS_EVERY_S = 2.0
+#: ... while an app build runs and X-Plane sends no position (#2360,
+#: RULINGS 2026-11-17v (b): the job's non-flight work yields to builds;
+#: each event walks the pack's ~18k DSFs).
+STATUS_BUILD_EVERY_S = 30.0
 #: Seconds a finished build may wait to be staged by the publish worker
 #: before the job counts it failed.
 PENDING_S = 900.0
@@ -484,17 +488,22 @@ class _Wanted:
     def kind(self, tile) -> Optional[str]:
         """The pack's kind of ``tile`` (``placeholder``, ``drape``,
         ``full``; None: not ours or another pack draws its mesh)."""
-        now = time.monotonic()
-        if now - self._at > REREAD_S:
-            self._kinds = WP.world_tiles(WORLD.pack_dir(self.scenery_dir))
-            self._at = now
-        kind = self._kinds.get(tuple(tile))
+        kind = self._pack_kind(tile)
         if kind is None or self._is_external(tuple(tile)):
             return None
         return kind
 
     def __call__(self, tile) -> bool:
-        return self.kind(tile) == "placeholder"
+        # the load order is read only for a placeholder (#2360)
+        return self._pack_kind(tile) == "placeholder" and \
+            self.kind(tile) == "placeholder"
+
+    def _pack_kind(self, tile) -> Optional[str]:
+        now = time.monotonic()
+        if now - self._at > REREAD_S:
+            self._kinds = WP.world_tiles(WORLD.pack_dir(self.scenery_dir))
+            self._at = now
+        return self._kinds.get(tuple(tile))
 
     def _is_external(self, tile) -> bool:
         if tile not in self._external:
@@ -566,7 +575,7 @@ class _Runner:
     def run(self) -> None:
         status_at, resets = -1e18, self.feed.resets
         while not self.stop_event.wait(1.0):
-            now = time.monotonic()
+            now, rec = time.monotonic(), None
             try:
                 rec = self.feed.read()
                 if self.feed.resets != resets:      # a flight (re)load
@@ -577,7 +586,8 @@ class _Runner:
                     RECENT.note(*self.job.position)     # owner 11-17 (a)
             except Exception as error:      # logged; the job goes on
                 WORLD.write_log({"world_job_error": repr(error)[:300]})
-            if now - status_at >= STATUS_EVERY_S:
+            if (now - status_at >= STATUS_EVERY_S
+                    and now - status_at >= _status_every(rec is not None)):
                 status_at = now
                 from . import world_tile_use as USE
                 with contextlib.suppress(Exception):    # logged inside
@@ -587,6 +597,14 @@ class _Runner:
                     status["here"] = describe_here(status["here"],
                                                    self.scenery_dir)
                     self.emit(WORLD.status_event(self.scenery_dir, **status))
+
+
+def _status_every(flying: bool) -> float:
+    """Seconds between the job's ``WorldStatus`` events now."""
+    if flying:
+        return STATUS_EVERY_S
+    from . import world_yield as YIELD
+    return STATUS_BUILD_EVERY_S if YIELD.building() else STATUS_EVERY_S
 
 
 def world_job_start(session, emit=None, mode: str = "track", flight=None,

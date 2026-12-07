@@ -95,6 +95,20 @@ def _edge_deg(tile: Tile, lat: float, lon: float) -> float:
     return math.hypot(dlat, dlon * math.cos(math.radians(lat)))
 
 
+def _placeholder_near(tile: Tile, wanted: Callable[[Tile], bool]) -> bool:
+    """Whether a tile of the 5 x 5 around ``tile`` -- every spawn set of
+    its airports lies inside it (two columns and rows each side at most)
+    -- is one ``wanted`` builds: the cheap test before the airports, the
+    recent places and the plan are read (#2360: a pass with nothing
+    wanted took ~6 s a tile)."""
+    near = set()
+    for a in range(-2, 3):
+        for b in range(-2, 3):
+            near.add((tile[0] + a, tile[1] + b))
+            near.add((tile[0] + a, (tile[1] + b + 180) % 360 - 180))
+    return any(wanted(t) for t in sorted(near))
+
+
 def _plan(tile: Tile, points: list, kind_of: Callable[[Tile], Optional[str]]
          ) -> list:
     """``[(tile, core)]``: the placeholders of the spawn set, nearest an
@@ -172,16 +186,20 @@ def _work_one(tile: Tile, scenery_dir: str) -> None:
     from . import world_yield as YIELD
     from .build_share import SHARE
     YIELD.wait(WORLD.write_log)
+    if not WORLD.managed(scenery_dir):
+        return
+    wanted = RUN._Wanted(scenery_dir)
+    if not _placeholder_near(tile, wanted):  # #2360: nothing can be wanted
+        return
     points = CORES.airport_points(tile[0], tile[1], scenery_dir=scenery_dir)
-    if not points or not WORLD.managed(scenery_dir):
+    if not points:
         return
     points = RECENT.allowed(tile, points, favourites=RECENT.favourite_tiles(),
                             recent=RECENT.places())
     if not points:                          # draped on demand (owner (a))
         return
-    wanted = RUN._Wanted(scenery_dir)
     publisher = RUN._PackPublisher(scenery_dir, lambda la, lo: "")
-    _run(tile, points, kind_of=wanted.kind,
+    _run(tile, points, kind_of=lambda t: "placeholder" if wanted(t) else None,
         drape=lambda t, core: RUN.drape_tile(t, *RUN.photo_source(t),
                                              core=core, px=QUICK_PX),
         publish=lambda t: publisher.settle(t, "drape", True),
@@ -244,9 +262,7 @@ def backfill(scenery_dir: str, *, favourites: Optional[set] = None,
         for tile, kind in sorted(kinds.items()):
             if kind != "full" or tuple(tile) not in cared:
                 continue
-            near = {(tile[0] + a, tile[1] + b)
-                    for a in range(-2, 3) for b in range(-2, 3)}
-            if any(kinds.get(t) == "placeholder" for t in near):
+            if _placeholder_near(tile, lambda t: kinds.get(t) == "placeholder"):
                 if start(tile[0], tile[1], scenery_dir):
                     queued.append(WP.tile_name(*tile))
     except Exception as error:              # logged; the app starts

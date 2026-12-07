@@ -34,11 +34,14 @@ def build_airports_dico(tile, airport_layer, persist=True):
     # Identity and extent from apt.dat, OSM aerodromes the fallback
     # (owner 2026-10-19; O4_Airport_Apt_Identity).
     known_codes = set()
-    APT_IDENTITY.adopt_apt_dat_identities(
-        dico_airports, APT_IDENTITY.tile_apt_dat_airports(
-            tile.lat, tile.lon, known_codes=known_codes))
+    apt_dat_entries = APT_IDENTITY.tile_apt_dat_airports(
+        tile.lat, tile.lon, known_codes=known_codes)
+    APT_IDENTITY.adopt_apt_dat_identities(dico_airports, apt_dat_entries)
     APT.attach_surfaces_to_airports(airport_layer, dico_airports)
     APT_IDENTITY.drop_unclaimed_seeds(dico_airports)
+    # A heliport OSM shows only by its helipad (#2400).
+    APT_IDENTITY.seed_heliports_by_helipad(
+        airport_layer, dico_airports, apt_dat_entries)
     # Every airport left without a code gets a stable one from its
     # position (owner 2026-10-26, #1353): no pass keyed by code skips it.
     APT_IDENTITY.assign_synthetic_ids(dico_airports, known_codes)

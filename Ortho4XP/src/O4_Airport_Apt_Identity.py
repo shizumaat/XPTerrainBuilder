@@ -30,6 +30,12 @@ Two passes around ``O4_Airport_Utils.attach_surfaces_to_airports``:
 * :func:`drop_unclaimed_seeds` (after): a seed no OSM surface attached to
   is removed -- apt.dat alone never adds smoothing to ground OSM maps
   nothing on (the dictionary's population stays what OSM shows).
+* :func:`seed_heliports_by_helipad` (after that): an apt.dat HELIPORT no
+  OSM aerodrome claimed is seeded when OSM maps an ``aeroway=helipad``
+  (way or node) inside its extent -- the helipad is the surface OSM shows
+  for it (#2400).  Heliports never take part in the land-airport passes
+  above: a heliport seed would otherwise take orphan runways and aprons
+  by the nearest-airport fallback.
 * :func:`assign_synthetic_ids` (last): every aerodrome still without a
   code (keyed by its OSM name, or by a representative-node tuple) is
   re-keyed to :func:`synthetic_airport_id`, a stable code derived from
@@ -60,6 +66,8 @@ __all__ = [
     "tile_apt_dat_airports",
     "adopt_apt_dat_identities",
     "drop_unclaimed_seeds",
+    "seed_heliports_by_helipad",
+    "HELIPAD_KEY",
     "SYNTHETIC_KEY_TYPE",
     "synthetic_airport_id",
     "assign_synthetic_ids",
@@ -70,9 +78,17 @@ __all__ = [
     "iso_country",
 ]
 
-#: apt.dat categories that name a land airport (heliports and seaplane
-#: bases are never airport-smoothed by the OSM chain either).
+#: apt.dat categories that name a land airport (seaplane bases are never
+#: airport-smoothed by the OSM chain).
 IDENTITY_CATEGORIES = ("icao_airport", "airport")
+
+#: The heliport category: seeded only by an OSM helipad inside its extent
+#: (:func:`seed_heliports_by_helipad`, #2400).
+_HELIPORT = "heliport"
+
+#: Record key listing the ``("w"|"n", osm id)`` helipads that seeded a
+#: heliport.
+HELIPAD_KEY = "helipad"
 
 #: dico key_type of each identity category: the ICAO-code consumers
 #: (``O4_DSF_Utils`` "ICAO" cover, the inset "ICAO" mode) read "icao".
@@ -134,7 +150,7 @@ def tile_apt_dat_airports(lat: int, lon: int,
     if known_codes is not None:
         known_codes.update(entry.code.upper() for entry in entries)
     return [entry for entry in entries
-            if entry.category in IDENTITY_CATEGORIES
+            if entry.category in IDENTITY_CATEGORIES + (_HELIPORT,)
             and _meets_tile(_extent(entry), lat, lon)]
 
 
@@ -273,7 +289,8 @@ def adopt_apt_dat_identities(dico_airports: dict, entries: Iterable,
     (``custom_serves(code)``, auto_patch's own pack selection) is never
     seeded, and the airport identified with it is marked
     ``O4_Airport_Modes.INSET_EXCLUDED`` -- no inset (owner 2026-10-19)."""
-    unclaimed = {entry.code: entry for entry in entries}
+    unclaimed = {entry.code: entry for entry in entries
+                 if entry.category in IDENTITY_CATEGORIES}
     if not unclaimed:
         return 0
     excluded = {code for (code, entry) in unclaimed.items()
@@ -327,6 +344,65 @@ def adopt_apt_dat_identities(dico_airports: dict, entries: Iterable,
         _stamp_country(dico_airports[entry.code], entry)
         seeds += 1
     return seeds
+
+
+def seed_heliports_by_helipad(airport_layer, dico_airports: dict,
+                              entries: Iterable,
+                              custom_serves=custom_pack_serves) -> List[str]:
+    """Seed every apt.dat heliport of ``entries`` whose extent holds an OSM
+    ``aeroway=helipad`` (way or node) and that no airport of
+    ``dico_airports`` already covers (its code a key, or the extent meeting
+    an airport's boundary or node).  Runs after
+    :func:`drop_unclaimed_seeds`, on absolute degrees.  A closed heliport
+    no Custom Scenery pack provides is never seeded.  Returns the codes."""
+    heliports = [entry for entry in entries if entry.category == _HELIPORT
+                 and entry.code not in dico_airports]
+    if not heliports:
+        return []
+    helipads = _osm_helipads(airport_layer)
+    seeded = []
+    for entry in heliports:
+        box = _extent_box(entry)
+        if box is None or any(_overlap(record, entry) > 0
+                              for record in dico_airports.values()):
+            continue
+        pads = [ref for (ref, shape) in helipads if shape.intersects(box)]
+        if not pads or (is_closed(entry) and not custom_serves(entry.code)):
+            continue
+        dico_airports[entry.code] = {
+            "key_type": _KEY_TYPE["airport"],
+            "name": entry.name,
+            "repr_node": (entry.lon, entry.lat),
+            "boundary": box,
+            "runway": [], "runway_as_rel": [], "taxiway": [],
+            "apron": [], "hangar": [],
+            HELIPAD_KEY: pads,
+        }
+        _stamp_country(dico_airports[entry.code], entry)
+        seeded.append(entry.code)
+    if seeded:
+        UI.vprint(1, "   Heliport(s) with no OSM aerodrome, identified from "
+                  "apt.dat by their OSM helipads:", ", ".join(seeded))
+    return seeded
+
+
+def _osm_helipads(airport_layer) -> list:
+    """``[(("w"|"n", id), shapely geometry)]`` of the layer's
+    ``aeroway=helipad`` ways and nodes, absolute degrees."""
+    pads = []
+    for (kind, coords) in (("w", airport_layer.dicosmw),
+                           ("n", airport_layer.dicosmn)):
+        tags = airport_layer.dicosmtags[kind]
+        for osmid in (x for x in tags if tags[x].get("aeroway") == "helipad"
+                      and x in coords):
+            try:
+                shape = (geometry.Point(coords[osmid]) if kind == "n" else
+                         geometry.LineString([airport_layer.dicosmn[node]
+                                              for node in coords[osmid]]))
+            except (KeyError, ValueError, TypeError):
+                continue
+            pads.append(((kind, osmid), shape))
+    return pads
 
 
 def _mark_closed(record: dict, code: str, excluded: set) -> None:

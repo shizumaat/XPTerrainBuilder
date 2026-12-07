@@ -31,7 +31,7 @@ def test_neighbour_dico_is_not_persisted(monkeypatch):
     # the apt.dat identity steps (#997) run in the same chain; stub them too
     import O4_Airport_Apt_Identity as APT_IDENTITY
     for name in ("tile_apt_dat_airports", "adopt_apt_dat_identities",
-                 "drop_unclaimed_seeds"):
+                 "drop_unclaimed_seeds", "seed_heliports_by_helipad"):
         monkeypatch.setattr(APT_IDENTITY, name, lambda *a, **k: None)
     monkeypatch.setattr(APT, "save_airport_info",
                         lambda tile, dico: saved.append(tile))

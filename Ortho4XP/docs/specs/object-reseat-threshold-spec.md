@@ -1,5 +1,7 @@
 # Reseat threshold: terrain adapts below 1 m, pack modification above — spec (2026-08-09, FROZEN)
 
+> **STATUS: SUPERSEDED by RULINGS 2026-12-07a / 2026-12-07d (audit R7.3).** Describes a mechanism the one-seat rewrite removes; history only. Seating law: `seating-architecture-review-20261205.md` §5.4 as amended by 2026-12-07d.
+
 Author: lead session (Fable). Status: **FROZEN for implementation.**
 Charter: owner 2026-08-09 (OTHH bug report, verbatim): "When it's less
 than a meter deviation, adapt the terrain to the custom objects, rather

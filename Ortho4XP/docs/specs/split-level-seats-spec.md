@@ -1,5 +1,7 @@
 # Split-level building seats: sectioned pads, loud polytopes
 
+> **STATUS: SUPERSEDED by RULINGS 2026-12-07a / 2026-12-07d (audit R7.3).** Describes a mechanism the one-seat rewrite removes; history only. Seating law: `seating-architecture-review-20261205.md` §5.4 as amended by 2026-12-07d.
+
 Fable spec, 2026-08-04 (lead-reviewed, approved). Implements the owner's split-level ruling
 (RULINGS, landed 170d4e3): a building whose footprint relief exceeds a
 threshold gets SECTIONED seats — each section level, steps at section

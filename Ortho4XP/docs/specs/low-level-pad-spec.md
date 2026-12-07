@@ -1,5 +1,7 @@
 # THE LOWER LEVEL OF A STEPPED UNIT'S PAD (#809)
 
+> **STATUS: SUPERSEDED by RULINGS 2026-12-07a / 2026-12-07d (audit R7.3).** Describes a mechanism the one-seat rewrite removes; history only. Seating law: `seating-architecture-review-20261205.md` §5.4 as amended by 2026-12-07d.
+
 Owner RULINGS 2026-10-19ai (amends the 2026-09-30r flat-pad cut; follows
 2026-10-19y). "Where an object carries its own one-storey step, its rigid
 pad gets a second, lower level along that step, tied to the airside level,

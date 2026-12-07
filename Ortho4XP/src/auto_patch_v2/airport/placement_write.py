@@ -323,6 +323,9 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
         riders=tuple(riders),
         jetway_strips=tuple(dict(j) for j in (jetway_strips or ())),
         facade_seats=fseats, agp_seats=aseats)
+    # RULINGS 2026-12-07b: the definition counter, read off the plan
+    from .object_defs import count as _object_defs
+    plan = _dc.replace(plan, object_defs=_object_defs(plan, dump, rebake_plan, pack_root))
     return plan, files, ss
 
 

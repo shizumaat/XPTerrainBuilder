@@ -1,0 +1,130 @@
+"""Twin for ``tools/harness/drawn_observer.py``: the observer scorecard V0
+(RULINGS 2026-12-05g; review 2026-12-05 §1, §7.1 V0) and its no-worse
+comparison inside ``drawn_gate`` (audit R7.3 (1)).
+
+A synthetic airport on a flat 100 m surface: one footprint unit of two
+placements whose bodies disagree on their zero, a pad under one of them,
+an airside perimeter station, and a lone placement with no pre-mesh
+seat.  Every line is read on it, then compared against a control."""
+from __future__ import annotations
+
+import copy
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "src"))
+sys.path.insert(0, str(HERE.parent / "tools" / "harness"))
+sys.path.insert(0, str(HERE.parent / "tools"))
+
+import drawn_gate as DG  # noqa: E402
+import drawn_observer as OBS  # noqa: E402
+
+
+def _body(lat, lon, surface_z, y_zero=0.0, ys=(0.0,), feet=4, cls="building"):
+    return {"anchor": {"lat": lat, "lon": lon}, "surface_z": surface_z,
+            "y_zero": y_zero, "feet": feet, "class": cls, "anchor_reason": "",
+            "components": [0], "geom_pts": [[lat, lon + 1e-4 * k, y]
+                                            for k, y in enumerate(ys)]}
+
+
+def _plans(second_zero=100.0):
+    placement = {"icao": "XXXX", "splits": [
+        {"placement": {"index": 11, "resource": "objects/terminal.obj"},
+         "bodies": [_body(45.0, 10.0, 100.0)]},
+        {"placement": {"index": 12, "resource": "objects/terminal.obj"},
+         "bodies": [_body(45.0, 10.0001, second_zero, ys=(0.0, 6.0))]},
+        {"placement": {"index": 13, "resource": "objects/hangar.obj"},
+         "bodies": [_body(45.01, 10.0, 100.0)]}]}
+    rebake = {"icao": "XXXX", "units": [
+        {"id": "unit:0", "members": [{"id": "dsf:obj11", "parts": [[1, 0]]},
+                                     {"id": "dsf:obj12", "parts": [[2, 0]]}]}],
+        "perimeters": [{"unit": "unit:0#1", "row": "dsf:obj11", "z0": 99.9,
+                        "why": "coherent",
+                        "stations": {"lat": [45.0], "lon": [10.0], "lo": [100.3],
+                                     "airside": [True]}}]}
+    return placement, rebake
+
+
+def _surface(_lat, _lon):
+    return 100.0
+
+
+def _role(_lat, lon):
+    return "building" if lon < 10.00015 else "apron"
+
+
+def _card(second_zero=100.0):
+    p, r = _plans(second_zero)
+    return OBS.card(p, r, _surface, _role, label="twin")
+
+
+def test_groups_are_units_then_rows():
+    p, r = _plans()
+    g = OBS.groups(p, r)
+    assert sorted(g) == ["row:13", "unit:0"]
+    assert len(g["unit:0"]) == 2
+
+
+def test_lines_read_the_synthetic_airport():
+    c = _card(second_zero=101.0)
+    ln = c["lines"]
+    # O1: the unit's two bodies stand 1 m apart; the lone row has one body
+    assert ln["O1_rigidity"]["failing"] == ["unit:0"]
+    assert ln["O1_rigidity"]["values"]["unit:0"]["v"] == 1.0
+    # O3: the second body's contact at y 0 stands 1 m over the pad; its
+    # cell at y 6 is no contact
+    assert ln["O3_contact_on_pad"]["values"]["unit:0"]["v"] == 1.0
+    assert c["pad_cells"] == 3 and c["pad_cells_on"] == 2   # + the hangar
+    # O6: the same metre (ground bar 0.5 m off pavement)
+    assert ln["O6_foot_residual"]["failing"] == ["unit:0"]
+    # unenforced: the hangar has no perimeter row
+    assert ln["unenforced"]["failing"] == ["row:13"]
+    assert ln["unenforced"]["values"]["unit:0"]["why"] == ["coherent"]
+    # seat: pre-mesh 99.9 against written 100.0; O2: lo 100.3 at 99.9
+    # moved to 100.0 stands 0.4 over the surface
+    assert ln["seat_disagreement"]["values"]["unit:0"]["v"] == 0.1
+    assert ln["O2_airside_flush"]["values"]["unit:0"]["v"] == 0.4
+    assert set(c["not_measured"]) >= {"O7_ground_through_floor", "O9_roof_levels"}
+
+
+def test_rigid_group_passes_and_landmark():
+    c = _card()
+    assert c["lines"]["O1_rigidity"]["failing"] == []
+    assert c["lines"]["O1_rigidity"]["values"]["unit:0"]["landmark"] == "terminal.obj"
+    assert "O1 0/1" in OBS.counts_line(c)
+
+
+def test_moved_is_worse_than_control_by_the_bar():
+    ctl = _card(second_zero=101.0)
+    assert OBS.moved(_card(second_zero=101.04), ctl) == []      # within 0.05
+    worse = OBS.moved(_card(second_zero=101.5), ctl)
+    assert any(m.startswith("scorecard O1_rigidity unit:0") for m in worse)
+    assert OBS.moved(_card(second_zero=100.0), ctl) == []        # better
+    assert OBS.moved(_card(), None) == []
+
+
+def test_new_group_joined_by_place():
+    ctl = _card(second_zero=101.0)
+    arm = _card(second_zero=101.0)
+    vals = arm["lines"]["O1_rigidity"]["values"]
+    vals["unit:7"] = vals.pop("unit:0")
+    arm["lines"]["O1_rigidity"]["failing"] = ["unit:7"]
+    assert OBS.moved(arm, ctl) == []                     # same place, same value
+    far = copy.deepcopy(arm)
+    far["lines"]["O1_rigidity"]["values"]["unit:7"]["lat"] += 1.0
+    assert OBS.moved(far, ctl)                           # no control there: new
+
+
+def test_gate_judges_the_scorecard_against_its_control():
+    def rep(card):
+        r = {"icao": "XXXX", "tile": "-", "incomplete": [], "scorecard": card,
+             "seconds": 0}
+        for layer in ("mesh", "patch_to_drawn", "objects"):
+            r[layer] = {"verdict": "NOT JUDGED"}
+        return r
+    ctl = rep(_card(second_zero=101.0))
+    assert DG.judge(rep(_card(second_zero=101.0)), base=ctl)["verdict"] == "PASS"
+    bad = DG.judge(rep(_card(second_zero=103.0)), base=ctl)
+    assert bad["verdict"] == "FAIL" and bad["moved"]
+    assert "scorecard O1 1/1" in DG.summary_line(bad)

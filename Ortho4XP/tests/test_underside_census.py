@@ -84,10 +84,11 @@ def test_the_pad_census_mints_off_the_airside_and_counts_growth():
                                               lv("lower", (_sq(30, 0, 5),)))),
             NS(gid=3, excepted=False, levels=(lv("root", (_sq(200, 0, 2),), area=4.0),)),
             NS(gid=4, excepted=True, levels=(lv("root", (_sq(300, 0, 20),)),)),
-            NS(gid=5, excepted=False, levels=(lv("root", (_sq(110, 10, 20),)),))]
+            NS(gid=5, excepted=False, levels=(lv("root", (_sq(110, 10, 20),)),)),
+            NS(gid=6, excepted=False, sloped_base=True, levels=(lv("root", (_sq(400, 0, 20),)),))]
     air = box(-50, -50, -1, 100)
     m = up.mint(recs, ident, air, 3.0, 50.0)
-    assert sorted(m["groups"]) == [1, 2, 5] and m["small_root"] == [3]
+    assert sorted(m["groups"]) == [1, 2, 5] and m["small_root"] == [3] and m["sloped"] == [6]
     today = {"building1": (box(0, 0, 20, 20), 4)}
     res = up.judge(m, today, air, 100, ident, patch=box(-50, -50, 150, 150))
     assert res["groups_today"] == 1 and res["groups_gain"] == 2

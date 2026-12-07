@@ -24,6 +24,8 @@ view, the clusters and the underside and water maps), in this order:
 6. WITNESSES: ``airport/level_witness`` on the pre-solve zero (§3.4).
 7. ENDS of each long connector: the parts at the two ends of its long axis
    and the groups they touch.
+8. SLOPED BASE: every member's authored bottom one plane the pack's own
+   base read admits (``geom/pad_base_slope``, 11-19o (1); spec §4.1).
 
 The record decides nothing in R1 (spec §7 R1: plans differ only by
 ``groups``).  Nothing here names a pack, an object or an airport."""
@@ -89,13 +91,21 @@ def _dem_of(airport: _t.Any) -> _t.Callable[[np.ndarray, np.ndarray], np.ndarray
     return z
 
 
-def _rings(cells: np.ndarray, c: _t.Any, g: _t.Any, to_ll: _t.Callable
-           ) -> tuple[tuple[tuple[float, float], ...], ...]:
-    """The outline rings (lat/lon) of ``cells`` on grid ``g``: each grid
-    row's runs as boxes, unioned, simplified at half a cell."""
+def _outline(cells: np.ndarray, g: _t.Any, min_m2: float = 0.0) -> _t.Any:
+    """The plan outline (frame metres) of ``cells`` on grid ``g`` as
+    BUILDING EDGES (spec beta12-seating-core §4.2, the G3a STOP: a cell
+    staircase is ~1 vertex per m2): each grid row's runs as boxes, unioned;
+    pieces within the wall touching value of one another joined (a closing
+    by half :data:`TOUCH_WALL_M`, 12-07a (6)); holes under ``min_m2``
+    filled (a fragment merges into the level around it) and pieces under
+    ``min_m2`` dropped (the one minimum floor area, judged per piece,
+    12-07a (3)/(6)); the rest simplified at the CELL'S DIAGONAL -- a
+    straight edge rasterised on the grid stays within it of its chord, so
+    a staircase inside it is the grid, not an edge."""
     import shapely
+    from shapely.geometry import Polygon
     if not len(cells):
-        return ()
+        return Polygon()
     gi, gj = g.gi[cells], g.gj[cells]
     order = np.lexsort((gj, gi))
     gi, gj = gi[order], gj[order]
@@ -106,7 +116,23 @@ def _rings(cells: np.ndarray, c: _t.Any, g: _t.Any, to_ll: _t.Callable
     x0 = (g.j0 + gj[starts]) * s
     x1 = (g.j0 + gj[ends] + 1) * s
     y0 = (g.i0 + gi[starts]) * s
-    u = shapely.union_all(shapely.box(x0, y0, x1, y0 + s)).simplify(0.5 * s)
+    u = shapely.union_all(shapely.box(x0, y0, x1, y0 + s))
+    r = 0.5 * TOUCH_WALL_M
+    u = u.buffer(r, join_style="mitre").buffer(-r, join_style="mitre")
+    keep = []
+    for poly in getattr(u, "geoms", [u]):
+        if poly.is_empty or not hasattr(poly, "exterior") or poly.area < min_m2:
+            continue
+        holes = [h for h in poly.interiors if Polygon(h).area >= min_m2]
+        keep.append(Polygon(poly.exterior, holes).simplify(s * np.sqrt(2.0)))
+    return shapely.union_all(keep) if keep else Polygon()
+
+
+def _rings(cells: np.ndarray, c: _t.Any, g: _t.Any, to_ll: _t.Callable, min_m2: float = 0.0
+           ) -> tuple[tuple[tuple[float, float], ...], ...]:
+    """The outline rings (lat/lon) of ``cells`` on grid ``g``
+    (:func:`_outline`): exteriors and holes as separate rings."""
+    u = _outline(cells, g, min_m2)
     out = []
     for poly in getattr(u, "geoms", [u]):
         if poly.is_empty or not hasattr(poly, "exterior"):
@@ -256,9 +282,10 @@ def _z0_estimate(door_modal: np.ndarray, door_y: "float | None", c: _t.Any, dem:
 def _level(kind: str, y: float, area: float, pieces: int, cells: np.ndarray, c: _t.Any,
            g: _t.Any, to_ll: _t.Callable, *, lift: float = float("nan"),
            standing: float = 0.0, inside: float = 0.0, witness: str = "none",
-           accepted: bool = True, why: str = "root", move: "float | None" = None) -> Level:
+           accepted: bool = True, why: str = "root", move: "float | None" = None,
+           min_m2: float = 0.0) -> Level:
     return Level(kind, round(float(y), 3), round(float(area), 1), int(pieces),
-                 _rings(cells, c, g, to_ll), round(float(lift), 3) if lift == lift else 0.0,
+                 _rings(cells, c, g, to_ll, min_m2), round(float(lift), 3) if lift == lift else 0.0,
                  round(float(standing), 3), round(float(inside), 3), witness, bool(accepted),
                  why, move, _centre(cells, c, to_ll))
 
@@ -268,6 +295,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
     (``seconds``, ``reader_s``, ``classes``, ``levels`` by kind/verdict,
     ``pieces`` -- every raw piece off a root as ``(y, m2, verdict)``, and
     ``candidates`` -- the upper candidates with their shares)."""
+    from ..geom.pad_base_slope import _qualifies
     from . import underside_levels as _ul
     from .group_perimeter import airside_near
     from .group_perimeter import read as _perimeter
@@ -286,6 +314,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
     kw = _ul.water_law(law)
     split, storey = float(kw["split_m"]), float(kw["storey"])
     cells_min = int(law.tables.structures.building_pad.level_cells_min)
+    rms_max = float(law.tables.structures.base_profile.sloped_pad_rms_m)
     by_map = _ul.map_groups(airport, seat.groups, seat.skip, seat.adapted)
     by_water = (_ul.map_groups(airport, seat.groups, seat.skip, seat.adapted,
                                maps=airport.water) if getattr(airport, "water", None) else {})
@@ -376,10 +405,11 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
                                   round(agl.get(ps[0], 0.0) - zy, 3)))
         rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),
                           tuple(sorted(p for p in pids if p in seat.adapted)), ends=en,
+                          sloped_base=bool(mems) and all(_qualifies(m, rms_max) for m, _ps in mems),
                           map_keys=tuple(sorted(keys.get(gid, ()), key=str)))
         if gid in reads:
             rec = _with_levels(rec, reads[gid], land.get(gid, ()), storey, split,
-                               float(kw["band_m"]), to_ll, judge)
+                               float(kw["band_m"]), to_ll, judge, float(kw["level_min_m2"]))
         out.append(rec)
     stats["seconds"] = round(time.perf_counter() - t0, 2)
     stats["classes"] = class_counts(out)
@@ -387,8 +417,10 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
 
 
 def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float, split: float,
-                 band: float, to_ll: _t.Callable, judge: _t.Callable) -> GroupRecord:
-    """``rec`` with its levels, perimeter, door line, zero and samples."""
+                 band: float, to_ll: _t.Callable, judge: _t.Callable, min_m2: float = 0.0
+                 ) -> GroupRecord:
+    """``rec`` with its levels, perimeter, door line, zero and samples; the
+    levels' rings drop pieces under ``min_m2`` (:func:`_outline`)."""
     c, g, rd, how, stretches, door, dem, air, z0 = got
     airside = np.zeros(len(c.h), dtype=bool)
     airside[air] = True
@@ -399,11 +431,11 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
         wit, ok, why, move = judge(lv, z0, c, g, dem, airside, ends, storey)
         levels.append(_level(lv.kind, lv.y, lv.area_m2, lv.pieces, lv.cells, c, g, to_ll,
                              lift=lv.lift, standing=lv.standing, inside=lv.inside,
-                             witness=wit, accepted=ok, why=why, move=move))
+                             witness=wit, accepted=ok, why=why, move=move, min_m2=min_m2))
     root_cells = np.nonzero(~taken)[0]
     near_root = root_cells[np.abs(c.h[root_cells] - rd.root) <= split]
     root = _level("root", rd.root, len(near_root) * g.s * g.s, 1, root_cells, c, g, to_ll,
-                  why=f"root:{how}")
+                  why=f"root:{how}", min_m2=min_m2)
     # O5's posts: the uprights whose bottoms reach a floor the ground meets
     # (the root or an accepted level, within the contact band); a fascia or
     # an eave hanging in the air is no post

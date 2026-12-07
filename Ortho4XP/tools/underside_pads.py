@@ -12,7 +12,9 @@ The §4.1 mitigation is applied as written: a footprint piece within
 (``constraints/cluster_pad.airside_union``) is never minted on its
 footprint -- for a group with a pad today it keeps today's outline
 (``kept``), for a group with none it is listed (``fronting``).  A group
-whose root area is under ``level_min_m2`` gets no pad (``small_root``).
+whose root area is under ``level_min_m2`` gets no pad (``small_root``),
+nor does a group whose authored base is one plane (``sloped_base``: §4.1,
+11-19o; listed ``sloped``, today's pad and its plane path stay).
 G3b mints in the patch only: a piece less than half inside the planar
 map's faces (:func:`patch_of`) is counted ``outside``, not minted.
 
@@ -104,14 +106,18 @@ def patch_of(pm, law):
 def mint(recs, to_xy, air, frontage: float, level_min: float) -> dict:
     """The G3 pieces per group (module doc), before today's pads are read:
     ``{"groups": {gid: {"pieces": [(kind, y, polygon, dist to airside)],
-    "foot": union}}, "small_root": [gid, ...], "frontage": m}``."""
+    "foot": union}}, "small_root": [gid, ...], "sloped": [gid, ...],
+    "frontage": m}``."""
     from shapely.ops import unary_union
-    out, small = {}, []
+    out, small, sloped = {}, [], []
     for r in recs:
         if r.excepted or not r.levels:
             continue
         if r.levels[0].area_m2 < level_min:
             small.append(r.gid)
+            continue
+        if getattr(r, "sloped_base", False):
+            sloped.append(r.gid)
             continue
         got = []
         for lv in r.levels:
@@ -122,7 +128,7 @@ def mint(recs, to_xy, air, frontage: float, level_min: float) -> dict:
                 got.append((lv.kind, lv.y, p, d))
         if got:
             out[r.gid] = {"pieces": got, "foot": unary_union([g[2] for g in got])}
-    return {"groups": out, "small_root": small, "frontage": frontage}
+    return {"groups": out, "small_root": small, "sloped": sloped, "frontage": frontage}
 
 
 def _site(poly, to_ll) -> tuple[float, float]:
@@ -237,7 +243,7 @@ def judge(m: dict, today: dict, air, n_vertices: int, to_ll, patch=None) -> dict
                today=len(today), today_m2=sum(v[0].area for v in today.values()),
                today_v=sum(v[1] for v in today.values()), replaced=len(replaced),
                replaced_v=sum(today[b][1] for b in replaced),
-               small_root=len(m["small_root"]))
+               small_root=len(m["small_root"]), sloped=list(m.get("sloped", ())))
     res["growth_b"] = res["new_v"] / nv
     res["growth_bc"] = (res["new_v"] + res["reminted_v"] - res["replaced_v"]) / nv
     res["stop"] = [s for s, bad in (
@@ -301,7 +307,8 @@ def pads_lines(r: dict) -> list[str]:
            f"{r['frontage_m']:g})",
            f"  today {r['today']} pad(s) {r['today_m2']:,.0f} m2 {r['today_v']} vertices; "
            f"seated groups {r['groups_seated']} ({r['groups_today']} with a pad today, "
-           f"{r['groups_gain']} gain one; {r['small_root']} refused, root under level_min_m2)",
+           f"{r['groups_gain']} gain one; {r['small_root']} refused, root under level_min_m2; "
+           f"sloped level, not handled (11-19o): {r.get('sloped') or 'none'})",
            f"  G3b new {r['new']} piece(s) {r['new_m2']:,.0f} m2 +{r['new_v']} v; G3c "
            f"reminted {r['reminted']} {r['reminted_m2']:,.0f} m2 +{r['reminted_v']} v "
            f"replacing {r['replaced']} pad(s) -{r['replaced_v']} v; kept (fronting, today's "

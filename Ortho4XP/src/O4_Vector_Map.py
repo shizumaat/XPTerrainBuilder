@@ -2064,12 +2064,13 @@ def derive_auto_patch_selection(tile, dico_airports=None):
         reason = skipper(icao, runways, candidate)
         return None if policy == "neighbour" else reason
 
+    heliports = APT_IDENTITY.helipad_heliports(dico_airports)
     try:
         selection = _SELECTION.select_patch_airports(
             tile, cifp_path, resolved_auto_patch_mode(tile),
             manual_icaos=manual_patch_icaos(tile),
             boundary=boundary,
-            helipad_heliports=APT_IDENTITY.helipad_heliports(dico_airports))
+            **({"helipad_heliports": heliports} if heliports else {}))
     except Exception as error:
         UI.vprint(1, "   WARNING: auto-patch selection failed (",
                   type(error).__name__, ":", str(error),

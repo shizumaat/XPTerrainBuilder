@@ -25,21 +25,23 @@ run, ``census.txt``).  Prints:
   emitted height range in both."""
 from __future__ import annotations
 
-import os as _o4os, sys as _o4sys                                    # noqa: E402
-_o4sys.path.insert(0, _o4os.path.join(_o4os.path.dirname(_o4os.path.dirname(
-    _o4os.path.abspath(__file__))), "src"))
-import O4_Console_Encoding as _o4console                             # noqa: E402
-_o4console.configure_console_streams()
-
 import argparse
 import ast
 import collections
 import json
+import os as _o4os
 import re
 import statistics
 import subprocess
 import sys
+import sys as _o4sys
 from pathlib import Path
+
+_o4sys.path.insert(0, _o4os.path.join(_o4os.path.dirname(_o4os.path.dirname(
+    _o4os.path.abspath(__file__))), "src"))
+import O4_Console_Encoding as _o4console  # noqa: E402
+
+_o4console.configure_console_streams()
 
 SLICE_TOL_M = 0.01
 

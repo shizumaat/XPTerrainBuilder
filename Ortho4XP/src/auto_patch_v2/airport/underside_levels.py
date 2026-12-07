@@ -337,7 +337,8 @@ def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _
             surf = np.isfinite(u) & ~(ed < u - LEVEL_DZ)
         got.setdefault(gid, []).append((
             np.asarray(e, float), np.asarray(n, float), np.fmin(u, ed), u, surf,
-            w.wtread[ii, jj].astype(float), w.ubase[ii, jj].astype(float), w.stand[ii, jj].astype(float),
+            w.wtread[ii, jj].astype(float), w.ubase[ii, jj].astype(float),
+            w.stand[ii, jj].astype(float),
             np.full(len(ii), float(w.step))))
     return {g: _stacked(_Water(*(np.concatenate(a) for a in zip(*cs, strict=True))))
             for g, cs in got.items()}
@@ -671,8 +672,8 @@ def pad_read(c: _Water, gr: _Ground, ix: np.ndarray,
     """``(root, levels, upper candidates)`` of one pad's water cells ``ix``
     (spec one-seat-s2d §4).  ``root_of(held)`` is the caller's ROOT (rule 1:
     the seat's own read on its cells off the lower levels; ``held`` the
-    RESTING floor pieces authored at or under ``-split_m``).  Only the pieces more than ``split_m`` off the root are shaped
-    (§8)."""
+    RESTING floor pieces authored at or under ``-split_m``).  Only the
+    pieces more than ``split_m`` off the root are shaped (§8)."""
     split, slope, band = kw["split_m"], kw["slope_max"], kw["band_m"]
     raw = _raw_pieces(c, gr.g, ix, slope)
     first = [p for y, cells in raw if y <= -split

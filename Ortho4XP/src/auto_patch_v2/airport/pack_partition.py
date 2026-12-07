@@ -61,8 +61,8 @@ import typing as _t
 import numpy as np
 
 from ..law import Law
-from ..model.airport import Airport
 from ..model import pulse as _pulse
+from ..model.airport import Airport
 from ..model.rebake import Member, Part, Unit
 from . import contact as _contact
 from . import deck_signature as _deck
@@ -71,10 +71,10 @@ from . import line_object as _line
 from . import obj8 as _obj8
 from . import obj8_grade as _obj8_grade
 from . import pack_work as _work
-from .adapted_riders import riders_of_adapted as _riders
-from .adapted_riders import touching_adapted as _touching
 from . import scatter as _scatter
 from . import skirt as _skirt
+from .adapted_riders import riders_of_adapted as _riders
+from .adapted_riders import touching_adapted as _touching
 from .pack import live_path_of
 
 __all__ = ["Screen", "PackPartition", "partition_pack", "extend_partition",
@@ -1004,7 +1004,8 @@ def _extension(part: PackPartition, geom: "_LoadGeom", add: _t.Sequence[tuple],
                airport: Airport, cache: _obj8.ResourceCache, law: Law) -> dict:
     """What :func:`extend_partition` COMPUTES before it merges — the added
     members with their plan rows (no contact: an added plate stands alone in
-    the footprint view's relation, stage 4), and the counts and skips as the member builds left them.  Plain
+    the footprint view's relation, stage 4), and the counts and skips as
+    the member builds left them.  Plain
     picklable values: this is the record ``extension_cache`` keeps.  An
     empty ``new_ref`` says nothing could be added."""
     rb = law.tables.structures.rebake

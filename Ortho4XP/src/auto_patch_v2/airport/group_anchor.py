@@ -55,7 +55,9 @@ _Points = _t.Mapping[tuple[str, tuple[int, int]], tuple[float, float]]
 
 
 def _tile(lat: float, lon: float) -> tuple[int, int]:
-    return math.floor(lat), math.floor(lon)
+    """The 1x1 tile ``(lat, lon)`` floors."""
+    la, lo = map(math.floor, (lat, lon))
+    return la, lo
 
 
 def _ground(surface: _t.Any, pts: _t.Sequence[tuple[float, float]]) -> list:
@@ -166,7 +168,7 @@ def reanchor(record: _t.Any, m: _t.Any, points: _Points,
     """``record`` (a written ``placement_record.Split`` of member ``m``)
     with every eligible group body anchored at its group's point on its
     tile (module doc); unchanged where none is."""
-    from .placement_file import authored_offset    # lazy: placement_file asks this
+    from .placement_file import authored_offset  # lazy: placement_file asks this
     if excluder_of(exclusions, record.lon, record.lat) is not None:
         return record                  # an excluded placement stays with its row
     out, moved, kept = [], 0, 0

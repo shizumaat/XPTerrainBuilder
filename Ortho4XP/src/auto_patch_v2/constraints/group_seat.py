@@ -333,11 +333,11 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     takes the routed groups (``routed``) and the seat conflicts
     (``conflicts``)."""
     from ..airport.airside_group_seat import storey_m
+    from ..airport.group_routing import seat_plan
+    from ..airport.underside_levels import map_groups
     from ..model.planar import face_vertex_set
     from .group_floor import group_floors, share_floors
     from .group_pads import owned_pads
-    from ..airport.group_routing import seat_plan
-    from ..airport.underside_levels import map_groups
     from .precedence import view
     rep = out_rep if out_rep is not None else {}
     plan = seat_plan(planar, airport, law)

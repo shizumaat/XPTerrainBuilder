@@ -401,7 +401,8 @@ def derive(plan: "RebakePlan | _t.Any", span_max_m: float = 0.0,
     # its parts -- MMUN asked 93,072 times over 1.9 G parts, 26 s of 26 s
     eligible = {k: _eligible(m) for k, m in members.items()}
 
-    counts = {"bodies": len(bodies), "cross_pairs": 0, "groups": 0, "cross_groups": 0, "long_span": 0,
+    counts = {"bodies": len(bodies), "cross_pairs": 0, "groups": 0, "cross_groups": 0,
+              "long_span": 0,
               "released_candidates": 0, "infeasible": 0, "released": 0,
               "infeasible_short": 0, "relief_bodies": 0, "mst_fallback": 0}
     # the neighbour graph's degenerate-input escapes (spec row 1 guards):

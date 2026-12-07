@@ -48,9 +48,9 @@ def seat_groups(airport: _t.Any, law: _t.Any) -> "tuple[dict[int, int], frozense
     each CUT connector, a long thin one with its supports
     (``connector_track``, 12-04c/g), parted out as its own group; free lines
     left out (12-04d)."""
+    from ..law.tables import footprint_touch_m
     from . import footprint_connector as _fcv
     from . import footprint_view as _fv
-    from ..law.tables import footprint_touch_m
     part = getattr(airport, "partition", None)
     if getattr(part, "footprint", None) is None:
         return {}, frozenset()

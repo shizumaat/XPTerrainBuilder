@@ -74,8 +74,9 @@ class WaterLayers:
         return np.fmin(self.under, self.edge)
 
     def centres(self, ii: np.ndarray, jj: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Frame metres of the cells ``(ii, jj)``."""
-        return self.e0 + (jj + 0.5) * self.step, self.n0 + (ii + 0.5) * self.step
+        """Frame metres of the cells ``(ii, jj)`` (the one grid rule,
+        :meth:`Layers.centres`)."""
+        return Layers.centres(self, ii, jj)  # type: ignore[arg-type]
 
 
 def _edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float, top: bool = False

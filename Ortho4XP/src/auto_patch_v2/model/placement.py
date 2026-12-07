@@ -597,6 +597,9 @@ class PlacementPlan:
     #: (``tile_route.neighbour_ground``); kept in its pack-record row, never
     #: in the plan JSON
     ground: str = ""
+    #: RULINGS 2026-12-07b: the definition counter
+    #: (``airport/object_defs.count``) -- read off the plan, never an edit
+    object_defs: "_t.Mapping[str, _t.Any] | None" = _dc.field(default=None, compare=False)
 
     # ── views the writers use ───────────────────────────────────────────
     def conversion_indices(self) -> frozenset[int]:
@@ -735,7 +738,9 @@ class PlacementPlan:
                 "riders": [r.to_dict() for r in self.riders],
                 "jetway_strips": [dict(j) for j in self.jetway_strips],
                 **({"guests": [s.to_dict() for s in self.guests]}
-                   if self.guests else {})}
+                   if self.guests else {}),
+                **({"object_defs": dict(self.object_defs)}
+                   if self.object_defs else {})}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
@@ -762,7 +767,8 @@ class PlacementPlan:
                                    for a in d.get("agp_seats", ())),
                    riders=tuple(Rider.from_dict(r) for r in d.get("riders", ())),
                    jetway_strips=tuple(dict(j) for j in d.get("jetway_strips", ())),
-                   guests=tuple(Split.from_dict(s) for s in d.get("guests", ())))
+                   guests=tuple(Split.from_dict(s) for s in d.get("guests", ())),
+                   object_defs=d.get("object_defs") or None)
 
     @classmethod
     def from_json(cls, text: str) -> "PlacementPlan":

@@ -407,3 +407,31 @@ def products_card(icao: str, patch: str, sampler) -> "dict | None":
         return None
     return card(_load(paths[0]), _load(paths[1]), sampler.elevation_at_or_none,
                 _roles(paths[2]), label="drawn mesh")
+
+
+# -- the 12-07b definition counter (spec beta12 §5.4, §6 row object_defs) ------
+
+def object_defs_of(d: str, icao: str) -> "dict | None":
+    """The placement plan's ``object_defs`` (``airport/object_defs.count``)
+    beside the products in ``d``; ``None`` for a plan predating it."""
+    path = os.path.join(d, f"o4_v2_placement_{icao}.json")
+    if not os.path.isfile(path):
+        return None
+    return _load(path).get("object_defs")
+
+
+def object_defs_lines(od: "dict | None", top: int = 5) -> list[str]:
+    """The card's ``object_defs`` line, the unmapped breakdown and the
+    largest cuts (resource, reason, bodies, first placement)."""
+    if not od:
+        return ["  object_defs              NOT MEASURED: the placement plan "
+                "predates the 12-07b counter"]
+    from auto_patch_v2.airport.object_defs import summary_line
+    out = [f"  {summary_line(od)}"]
+    if od.get("unmapped_by"):
+        out.append("      unmapped: " + ", ".join(f"{k} {v}" for k, v in
+                                                  od["unmapped_by"].items()))
+    for c in (od.get("cuts") or ())[:top]:
+        out.append(f"      {c['bodies']:5d}  {c['reason']}{'/' + c['why'] if c.get('why') else ''}"
+                   f"  {c['resource']}  @{c['lat']},{c['lon']}")
+    return out

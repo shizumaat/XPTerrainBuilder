@@ -289,6 +289,7 @@ def gate(args):
     rep["objects"] = _objects(args, sampler, dsfs)
     card = OBS.products_card(args.icao, patch, sampler)
     if card is not None:
+        card["object_defs"] = OBS.object_defs_of(os.path.dirname(patch), args.icao)
         rep["scorecard"] = card
     _agp_joins(rep, tile, sampler,
                [parse_site(t) for t in getattr(args, "site", None) or ()])
@@ -319,6 +320,7 @@ def replay_gate(args):
     t0 = time.time()
     rep = {"icao": args.icao, "tile": "-", "patch": args.replay, "incomplete": [],
            "scorecard": OBS.replay_card(args.icao, args.replay)}
+    rep["scorecard"]["object_defs"] = OBS.object_defs_of(args.replay, args.icao)
     for layer in ("mesh", "patch_to_drawn", "objects"):
         rep[layer] = {"verdict": "NOT JUDGED", "why": "a replay draws nothing",
                       "dsfs": [], "fails": []}
@@ -597,6 +599,8 @@ def summary_line(rep):
 def print_gate(rep, top=20):
     if rep.get("scorecard"):
         print("\n".join(OBS.card_lines(rep["scorecard"], min(top, 5))))
+        print("\n".join(OBS.object_defs_lines(rep["scorecard"].get("object_defs"),
+                                               min(top, 5))))
     m = rep["mesh"]
     print(f"DRAWN GATE {rep['icao']} {rep['tile']}  patch {rep['patch']}")
     print(f"  mesh {m['verdict']}: {', '.join(m['dsfs']) or 'no drawn DSF'}")

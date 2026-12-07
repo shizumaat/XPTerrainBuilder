@@ -14,6 +14,7 @@ import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 
 from elevation_access import fetch_retry as FETCH_RETRY
+from elevation_access import rate_limit as RATE_LIMIT
 from elevation_access.base import TransientFetchError
 from elevation_access.definitions import (
     _coverage_bbox_intersects,
@@ -22,6 +23,7 @@ from elevation_access.definitions import (
 from elevation_access.failures import (
     _warn_sign_in_needed_once,
     error_message_indicates_grid_configuration_failure,
+    error_message_indicates_rate_limit,
     error_message_indicates_transient_network_failure,
 )
 from elevation_access.fetch_slots import (
@@ -38,6 +40,7 @@ from elevation_access.warp import (
 
 __all__ = [
     "FOOTPRINT_PROBE_RESOLUTION_M",
+    "WCS_ROUTE",
     "WCS_BAND_RETRY_DELAYS_S",
     "WCS_BAND_ROWS",
     "WCS_REQUEST_TIMEOUT_SECONDS",
@@ -68,6 +71,9 @@ WCS_BAND_ROWS = 1024
 #: transport (a stall or a 429); short, because a band is small and the
 #: whole fetch's own retry (``fetch_retry.RETRY_DELAYS_S``) stands behind it.
 WCS_BAND_RETRY_DELAYS_S = (15.0, 45.0, 90.0, 180.0)
+
+#: The route name a WCS 429 rests (``rate_limit.rest_route``, #2394).
+WCS_ROUTE = "wcs"
 
 
 def _row_bands(height, rows):
@@ -263,6 +269,7 @@ class WcsStrategy:
         """One explicit-size read of ``bounding_box_wgs84`` (see
         :meth:`_materialize_window`)."""
         (west, south, east, north) = bounding_box_wgs84
+        RATE_LIMIT.raise_if_resting(definition.get("code"), WCS_ROUTE)
         # A size that happens to equal the source window is a 1:1 read
         # again -- the one shape the request cannot carry a size in.  One
         # extra cell per axis can never be 1:1 and never asks the server
@@ -288,6 +295,12 @@ class WcsStrategy:
                     raise TransientFetchError(
                         "WCS window read stopped with the build"
                     ) from error
+                if error_message_indicates_rate_limit(error):
+                    # A QUOTA, not a stall (#2394): the route rests, the
+                    # band and fetch retry ladders do not ask it again.
+                    raise RATE_LIMIT.rest_route(
+                        definition.get("code"), WCS_ROUTE,
+                        "WCS GetCoverage answered HTTP 429") from error
                 if error_message_indicates_transient_network_failure(error):
                     raise TransientFetchError(
                         "WCS window read died on a network timeout or "
@@ -355,6 +368,7 @@ class WcsStrategy:
             return None
         if "{api_key}" in str(definition.get("wcs_service_url", "")):
             return None
+        RATE_LIMIT.raise_if_resting(definition.get("code"), WCS_ROUTE)
         with self._server_slot(definition):
             return self._probe_cells(definition, cell_boxes)
 
@@ -406,6 +420,7 @@ class WcsStrategy:
     ):
         if not has_gdal:
             return None
+        RATE_LIMIT.raise_if_resting(definition.get("code"), WCS_ROUTE)
         with self._server_slot(definition):
             return self._fetch_window(definition, bounding_box_wgs84,
                                       target_resolution_m, destination_path)

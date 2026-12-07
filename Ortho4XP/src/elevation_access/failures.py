@@ -18,6 +18,7 @@ __all__ = [
     "cap_exceeded_unavailable",
     "product_refused_unavailable",
     "error_message_indicates_grid_configuration_failure",
+    "error_message_indicates_rate_limit",
     "error_message_indicates_transient_network_failure",
     "warp_failure_is_transient",
     "warp_failures_are_transient",
@@ -130,6 +131,15 @@ def error_message_indicates_transient_network_failure(message):
         fragment in lowered
         for fragment in _TRANSIENT_NETWORK_ERROR_FRAGMENTS
     )
+
+
+def error_message_indicates_rate_limit(message):
+    """Does an error message carry an HTTP 429 (GDAL's ``HTTP error code
+    : 429``, a server's "too many requests" page)?"""
+    lowered = str(message).lower()
+    return any(fragment in lowered for fragment in (
+        "http error code : 429", "http error code: 429",
+        "too many requests"))
 
 
 _WARP_FAILURE_IS_TRANSIENT = contextvars.ContextVar(

@@ -493,7 +493,14 @@ cfg_tile_vars = {
             "Installed": "Installed packs",
             "Mapped": "All mapped",
         },
-        "hint": 'Which heliports without runway data (X-Plane\'s CIFP lists no heliport) also get an auto-patch, on top of the airports chosen above. "Installed packs" (default) patches the heliports an installed Custom Scenery pack provides with helipads and flattens; "All mapped" adds every heliport OpenStreetMap shows with a helipad; "Off" patches none. Has no effect when auto-patching is off.',
+        "hint": (
+            "Which heliports without runway data (X-Plane's CIFP lists no heliport) also"
+            " get an auto-patch, on top of the airports chosen above. \"Installed packs\""
+            " (default) patches the heliports an installed Custom Scenery pack provides"
+            " with helipads and flattens; \"All mapped\" adds every heliport OpenStreetMap"
+            " shows with a helipad; \"Off\" patches none. Has no effect when"
+            " auto-patching is off."
+        ),
     },
     # ── THE SOLVE MODEL: RETIRED (owner RULINGS 2026-09-13bh) ─────────
     # ``solve_model`` ("Airport elevation solve", Iterative /

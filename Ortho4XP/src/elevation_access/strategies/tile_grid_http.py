@@ -22,13 +22,13 @@ from elevation_access.definitions import (
     provider_cache_path,
     transform_bounding_box_to_epsg,
 )
-from elevation_access.downloads import archive_raster_members
 from elevation_access.discovery import (
     HTTP_OUTCOME_ABSENT,
     HTTP_OUTCOME_OK,
     HTTP_OUTCOME_UNAVAILABLE,
     http_answer_outcome,
 )
+from elevation_access.downloads import archive_raster_members
 from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal
 from elevation_access.os_grid import ordnance_survey_reference

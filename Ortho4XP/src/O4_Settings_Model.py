@@ -269,7 +269,8 @@ _LAYOUT: list = [
         ("auto_patch", "Grade airports to official standards (FAA / ICAO / EASA)", "tile", False,
          "Shapes runways and taxiways to the slope rules, from X-Plane's runway data."),
         # RULINGS 2026-12-07f: beside "auto_patch", adding to its airports.
-        ("auto_patch_heliports", "Which heliports without runway data should be graded?", "tile", False,
+        ("auto_patch_heliports",
+         "Which heliports without runway data should be graded?", "tile", False,
          "Adds heliports that X-Plane's runway data does not list."),
         # App-level, not tile-level: a preference about how the user is
         # asked, not a property of a tile (spec §C.4, RULINGS 18a).

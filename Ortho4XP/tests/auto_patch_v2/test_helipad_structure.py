@@ -10,7 +10,6 @@ import dataclasses as _dc
 import types
 
 import pytest
-
 from auto_patch_v2.airport import helipad_structure as HS
 from auto_patch_v2.airport import obj8
 from auto_patch_v2.law import Law

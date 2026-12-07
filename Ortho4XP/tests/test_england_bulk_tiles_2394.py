@@ -23,11 +23,16 @@ from elevation_access import fetch_retry as FETCH_RETRY
 from elevation_access import kept_tiles as KEPT_TILES
 from elevation_access import rate_limit as RATE_LIMIT
 from elevation_access.base import TransientFetchError
+from elevation_access.gdal_support import has_gdal
 from elevation_access.registry import ACCESS_STRATEGIES
 from elevation_access.strategies import tile_grid_http as TILE_GRID
 from elevation_access.strategies import wcs as WCS
 
 EGCC_BOX = (-2.3228, 53.3248, -2.2370, 53.3759)
+
+# discover() projects through osr and fetch() answers None without GDAL
+# (the Linux CI installs no GDAL).
+needs_gdal = pytest.mark.skipif(not has_gdal, reason="needs GDAL")
 
 
 def _england(**extra):
@@ -48,6 +53,7 @@ def _england(**extra):
     return definition
 
 
+@needs_gdal
 def test_tiles_are_named_by_ordnance_survey_square():
     urls = [entry["url"] for entry in
             TILE_GRID.TileGridHttpStrategy().discover(_england(), EGCC_BOX)]
@@ -55,6 +61,7 @@ def test_tiles_are_named_by_ordnance_survey_square():
                     for name in ("SJ7580", "SJ7585", "SJ8080", "SJ8085")]
 
 
+@needs_gdal
 def test_a_box_past_the_tile_cap_is_declined_not_fetched():
     with pytest.raises(Exception) as caught:
         TILE_GRID.TileGridHttpStrategy().discover(
@@ -159,6 +166,7 @@ class _FallbackRoute:
         return {"provider": definition["code"], "route": "fallback"}
 
 
+@needs_gdal
 @pytest.mark.parametrize("failure", [
     RATE_LIMIT.ProviderRateLimited("ENGLANDTEST", "bulk tiles", "429"),
     TransientFetchError("tile download died twice"),
@@ -178,6 +186,7 @@ def test_the_tiles_fall_back_to_the_named_route(monkeypatch, failure):
     assert _FallbackRoute.asked == ["ENGLANDTEST"]
 
 
+@needs_gdal
 def test_without_a_fallback_the_tile_failure_is_raised(monkeypatch):
     strategy = TILE_GRID.TileGridHttpStrategy()
 

@@ -611,8 +611,11 @@ def auto_patch_not_applied(tile, icao, patch_dir=None, *, edited_ok=False):
     if not os.path.isfile(os.path.join(patch_dir, icao + "_auto.patch.osm")):
         return "no %s_auto.patch.osm in the tile's Patches" % icao
     if not auto_patch_admitted(tile, icao):
+        mode = resolved_auto_patch_mode(tile)
+        if mode == "None":  # all patching off, the heliport picker too (12-07f)
+            return "auto_patch=None"
         return "auto_patch=%s, auto_patch_heliports=%s" % (
-            resolved_auto_patch_mode(tile), resolved_heliport_mode(tile))
+            mode, resolved_heliport_mode(tile))
     if icao in {
         candidate.icao
         for candidate in (getattr(tile, "auto_patch_selection", None) or ())

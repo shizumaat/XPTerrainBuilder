@@ -493,6 +493,7 @@ EXCEPTION_CODES = {
     "ElevationAbsentRefused": "elevation_download_failed",
     "ProviderQueryError": "elevation_download_failed",
     "ProviderOutage": "elevation_download_failed",
+    "ProviderRateLimited": "elevation_download_failed",
     "ProviderUnavailable": "elevation_download_failed",
     "TransientFetchError": "elevation_download_failed",
     "TransferAbandoned": "elevation_download_failed",

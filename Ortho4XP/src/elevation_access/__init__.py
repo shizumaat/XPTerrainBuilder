@@ -41,6 +41,9 @@ WHAT A STRATEGY MAY USE (the shared modules beside this file)
 ``footprints``      where a provider really has data (not its box)
 ``downloads``       whole-file downloads into the cache
 ``native_store``    one download per provider native file, for every reader
+``kept_tiles``      native tiles kept in the elevation folder for good
+``os_grid``         Ordnance Survey grid square names, both ways
+``rate_limit``      waiting out a 429; resting a route on a quota
 ``cell_flight``     one flight per graded cell, held data first
 ``warp``            sources -> one GeoTIFF; "does it hold data"
 ``layered_warp``    the same mosaic, never reading a source it hides

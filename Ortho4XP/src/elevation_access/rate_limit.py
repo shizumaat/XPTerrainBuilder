@@ -16,20 +16,35 @@ reads silence as a hang), and the provider THROTTLED: from then on
 :func:`throttled_connection` lets one transfer at a time reach it.
 ``False`` when the waits are spent or Stop was pressed -- the caller then
 raises its transient error, as before.
+
+A QUOTA is not waited out (#2394): the Environment Agency answers a
+client over its WCS quota with HTTP 429 and no ``Retry-After`` on every
+request for hours, and each wait-and-ask-again kept the quota tripped.
+A route that hears such an answer (:func:`rest_route`) RESTS for
+:data:`ROUTE_REST_S` in this process -- one line says so -- and every
+later asking raises :class:`ProviderRateLimited` without a request
+(:func:`raise_if_resting`).  It is transient (never a coverage answer)
+and never retried (``fetch_retry``): the provider's next route, else the
+next provider, answers meanwhile.
 """
 
 import contextlib
 import threading
+import time
 
 import O4_Http_Pushback as PUSHBACK
 import O4_UI_Utils as UI
 
+from elevation_access.base import ProviderRateLimited
 from elevation_access.fetch_retry import _provider_pause_key as _key
 
 __all__ = [
     "RATE_LIMIT_PROGRESS_S",
     "RATE_LIMIT_WAITS_S",
+    "ROUTE_REST_S",
     "is_rate_limited",
+    "raise_if_resting",
+    "rest_route",
     "rate_limit_wait",
     "throttled_connection",
     "wait_for_provider",
@@ -43,8 +58,41 @@ RATE_LIMIT_MAX_WAIT_S = 300.0
 #: At most this long between two "still waiting" lines.
 RATE_LIMIT_PROGRESS_S = 10.0
 
+#: How long a route that answered a quota 429 is not asked again in this
+#: process: the rest of a tile build (a long-lived engine asks again after).
+ROUTE_REST_S = 3600.0
+
 _LOCK = threading.Lock()
 _THROTTLED = {}
+_RESTING = {}         # (code, route) -> (since epoch s, reason)
+
+
+def rest_route(code, route, reason, now=None):
+    """Rest ``route`` of ``code`` for :data:`ROUTE_REST_S` (one line, the
+    first time) and return the :class:`ProviderRateLimited` to raise."""
+    now = time.time() if now is None else now
+    key = (str(code), str(route))
+    with _LOCK:
+        fresh = key not in _RESTING or (
+            now - _RESTING[key][0] > ROUTE_REST_S)
+        if fresh:
+            _RESTING[key] = (now, str(reason)[:200])
+    if fresh:
+        UI.vprint(1, "    [insets] %s: the %s route answered HTTP 429 (too "
+                  "many requests) - not asked again for %.0f min; the next "
+                  "route, else the next provider, is used meanwhile."
+                  % (code, route, ROUTE_REST_S / 60.0))
+    return ProviderRateLimited(code, route, reason)
+
+
+def raise_if_resting(code, route, now=None):
+    """Raise :class:`ProviderRateLimited` while ``route`` of ``code``
+    rests; nothing is asked."""
+    now = time.time() if now is None else now
+    with _LOCK:
+        record = _RESTING.get((str(code), str(route)))
+    if record is not None and now - record[0] <= ROUTE_REST_S:
+        raise ProviderRateLimited(code, route, record[1])
 
 
 def is_rate_limited(status, headers=None) -> bool:

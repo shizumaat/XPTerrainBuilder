@@ -21,6 +21,7 @@ __all__ = [
     "Definition",
     "InsetAccessStrategy",
     "ProviderQueryError",
+    "ProviderRateLimited",
     "ProviderUnavailable",
     "TransientFetchError",
 ]
@@ -90,6 +91,20 @@ class TransientFetchError(Exception):
     is never recorded as a durable no-coverage negative, while a returned
     ``None`` is.
     """
+
+
+class ProviderRateLimited(TransientFetchError):
+    """Route ``route`` of provider ``code`` answered HTTP 429: it rests,
+    nothing more is asked of it this run
+    (``rate_limit.rest_route``, #2394); ``fetch_retry`` never asks it
+    again."""
+
+    def __init__(self, code, route, reason):
+        TransientFetchError.__init__(
+            self, "%s (%s) is rate limiting this computer (%s) - not asked "
+                  "again this run" % (code, route, reason))
+        self.code = str(code)
+        self.route = str(route)
 
 
 class ProviderUnavailable(Exception):

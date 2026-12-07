@@ -197,7 +197,10 @@ class GroupRecord:
     ``(lat, lon, y)`` post bottoms and floor undersides for the scorecard
     (O5, O7); ``seat`` is G2's (``None`` until then: ``z0``, ``source``,
     ``stations``, ``multi``, ``pads`` ``[[face, ref, y_k]]``, ``feet``, or a
-    ``conflict``; ``constraints/group_seat``)."""
+    ``conflict``; ``constraints/group_seat``); ``sloped_base``: every
+    member's authored bottom is one plane the pack's own base read admits
+    (``geom/pad_base_slope``, RULINGS 2026-11-19o (1)) -- spec §4.1: a NEW
+    footprint pad on such a root is not minted (planes are step P)."""
 
     gid: int
     cls: str
@@ -214,6 +217,7 @@ class GroupRecord:
     posts: tuple[tuple[float, float, float], ...] = ()
     floors: tuple[tuple[float, float, float], ...] = ()
     seat: "_t.Mapping[str, _t.Any] | None" = None
+    sloped_base: bool = False
     #: the keys of the group's underside and water maps (in memory only)
     map_keys: tuple = _dc.field(default=(), compare=False)
     #: the keys of its UNDERSIDE maps alone (``Airport.undersides``; the
@@ -239,7 +243,8 @@ class GroupRecord:
                 "root_how": self.root_how, "z0_est": self.z0_est,
                 "posts": [list(p) for p in self.posts],
                 "floors": [list(p) for p in self.floors],
-                "seat": None if self.seat is None else dict(self.seat)}
+                "seat": None if self.seat is None else dict(self.seat),
+                "sloped_base": self.sloped_base}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping) -> "GroupRecord":
@@ -257,7 +262,8 @@ class GroupRecord:
                    None if d.get("z0_est") is None else float(d["z0_est"]),
                    tuple(trip(p) for p in d.get("posts") or ()),
                    tuple(trip(p) for p in d.get("floors") or ()),
-                   None if d.get("seat") is None else dict(d["seat"]))
+                   None if d.get("seat") is None else dict(d["seat"]),
+                   bool(d.get("sloped_base", False)))
 
 
 def records_of(plan: _t.Any) -> tuple[GroupRecord, ...]:

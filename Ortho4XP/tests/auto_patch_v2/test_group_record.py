@@ -15,6 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from auto_patch_v2.airport import group_perimeter as GP  # noqa: E402
+from auto_patch_v2.airport import group_record as GR  # noqa: E402
 from auto_patch_v2.airport import level_witness as LW  # noqa: E402
 from auto_patch_v2.airport import underside_levels as UL  # noqa: E402
 from auto_patch_v2.model import group_record as M  # noqa: E402
@@ -36,7 +37,7 @@ def _record(cls="building"):
         M.Ends(M.End(3, (43.1, 16.1), 0.5), M.End(-1, (43.2, 16.2), 0.0), 120.5,
                "deck.shear_max_grade"),
         "own", 14.772, ((43.5, 16.2, 0.1),), ((43.5, 16.2, -0.9),),
-        {"z0": 14.77, "source": "airside"}, map_keys=(("dsf:obj127",),))
+        {"z0": 14.77, "source": "airside"}, sloped_base=True, map_keys=(("dsf:obj127",),))
 
 
 def test_record_round_trips_json_exactly():
@@ -149,3 +150,44 @@ def test_the_door_line_is_the_modal_bottom_of_the_airside_frontage():
     # the fascia is no bottom: the stretch behind it reads the floor at 0
     assert all(abs(s.y_bottom - 7.5) > 1.0 for s in stretches)
     assert any(s.face == "airside" and abs(s.y_bottom - 2.97) < 0.05 for s in stretches)
+
+
+# -- the level rings as building edges (§4.2, the G3a STOP) -------------------
+
+def _cells(mask):
+    """A ``_Water`` grid over the True cells of ``mask`` and all its cells."""
+    h = np.where(np.asarray(mask, bool), 0.0, np.nan)
+    c, g = _grid(h)
+    return np.arange(len(c.h)), g
+
+
+def test_a_cell_staircase_is_one_straight_edge():
+    # a 60 x 20 m building turned 30 degrees, rasterised on the 1 m grid:
+    # its staircase outline is hundreds of vertices; the ring keeps ~4 sides
+    ii, jj = np.mgrid[0:80, 0:80]
+    x, y = jj + 0.5 - 40.0, ii + 0.5 - 40.0
+    a = np.radians(30.0)
+    u, v = x * np.cos(a) + y * np.sin(a), -x * np.sin(a) + y * np.cos(a)
+    cells, g = _cells((np.abs(u) <= 30.0) & (np.abs(v) <= 10.0))
+    import shapely
+    raster = shapely.union_all(shapely.box(g.gj + g.j0, g.gi + g.i0, g.gj + g.j0 + 1.0,
+                                           g.gi + g.i0 + 1.0))
+    out = GR._outline(cells, g, 50.0)
+    n = len(out.exterior.coords) - 1
+    assert len(raster.exterior.coords) > 200 and n <= 10, n
+    assert out.hausdorff_distance(raster) <= np.sqrt(2.0) + 1e-6   # within a cell diagonal
+
+
+def test_fragments_merge_or_drop_at_the_minimum_floor_area():
+    m = np.zeros((40, 40), bool)
+    m[5:25, 5:25] = True            # a 400 m2 floor
+    m[12:15, 12:15] = False         # a 9 m2 hole in it: merges into the floor
+    m[30:33, 30:33] = True          # a lone 9 m2 fragment: dropped
+    m[25, 25] = True                # touches the floor at a corner: joined (12-07a (6))
+    cells, g = _cells(m)
+    out = GR._outline(cells, g, 50.0)
+    assert out.geom_type == "Polygon" and not out.interiors
+    assert abs(out.area - 401.0) < 3.0
+    kept = GR._outline(cells, g, 5.0)       # under a 5 m2 minimum both stay
+    assert kept.geom_type == "MultiPolygon" and len(kept.geoms) == 2
+    assert sum(len(p.interiors) for p in kept.geoms) == 1

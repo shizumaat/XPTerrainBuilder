@@ -356,7 +356,7 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
                 _dc.replace(airport, partition=_part, clusters=clusters), law, ocache,
                 write_cache=write_cache)
             _sub["undersides"] = time.perf_counter() - _t
-            return got.undersides, st
+            return got.undersides, st, got.water
         if _cached_clusters is not None:
             _clusters = _cached_clusters
             _maps = _undersides(_clusters)
@@ -378,7 +378,7 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     finally:
         _wpool.close()
     airport = _dc.replace(airport, partition=_part, groups=_groups,
-                          clusters=_clusters, undersides=_maps[0])
+                          clusters=_clusters, undersides=_maps[0], water=_maps[2])
     _say("  " + _under.log_line(icao, _maps[0], _sub.get("undersides", 0.0), _maps[1]), out)
     # owner RULINGS 2026-10-27t/u (#1201): the walled plates the pack reading
     # recognised travel on the airport to the end area, the ground and the seat
@@ -795,6 +795,9 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # stages, bound here because ``solve`` may not import ``constraints``
     from ..constraints.deck_floor_follow import floor_follow_rewrite
     from ..constraints.door_pad import blend_release
+    from ..constraints.group_seat import REPORT_KEY as _GS
+    from ..constraints.group_seat import group_seat_rewrite
+    from ..constraints.group_seat import log_line as _gs_line
     from ..constraints.road_ramp import reach_seed_rewrite
 
     def _stage2_rewrite(lv):
@@ -812,6 +815,11 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         if s2.report["fixed"] or s2.report["pins"] or s2.tops:
             _say(f"[{icao}] generated decks take the no-bridge airside (RULINGS "
                  f"2026-11-19s): {s2.report}", out)
+        # RULINGS 2026-12-04a/b/c/d: every object group seated ONCE on
+        # stage 1's airside, its pads pinned at z0 + y_k (``constraints/group_seat``)
+        cs2, rep[_GS] = group_seat_rewrite(pm, law, airport, cs2, lv1,
+                                           rep.get("stage2_free") or ())
+        _say(_gs_line(icao, rep[_GS]), out)
         if bands:
             cs2 = _dc.replace(cs2, bands=(*cs2.bands, *bands))
         rep["door_blend"] = door

@@ -683,6 +683,7 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     _groups = _derive_groups(_part, _span_max(law), _bank,
                              dem_at=_dem_at, bank_slope=_bank)
     airport = _dc.replace(airport, partition=_part, groups=_groups)
+    airport = _stamp_connectors(airport, law, icao)
     # THE CLUSTERS, beside the partition and the groups (``pipeline/
     # build.py:370-380``, the same call on the same input).  Without them
     # ``Airport.clusters`` is empty in every replay of the capture, so
@@ -1183,7 +1184,7 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                late_stage: dict | None = None, cells=(),
                hard_conflict=(), runway_flex=(), agp_report=None, objects=None,
                rebake_plan: bool = False, car_lot_terraces=None,
-               generated_tops=None) -> dict:
+               generated_tops=None, group_seats=None) -> dict:
     """THE BUILD'S EMIT HALF on a replay arm (``pipeline/build.py:780-795``):
     the graded surface, the terrain-edge
     ways and the patch — so a same-frame divergence
@@ -1291,7 +1292,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
           f"{time.perf_counter() - t:.1f} s")
     if objects:
         from auto_patch_v2.pipeline.rebake_inputs import _rebake_inputs
-        got = _rebake_inputs(pm, law, surf, airport, objects, agp_report=agp_report)
+        got = _rebake_inputs(pm, law, surf, airport, objects, agp_report=agp_report,
+                             group_seats=group_seats)
         _under_seat_line(icao, law, surf, airport, objects, got)
         (emit_dir / f"{icao}.authored_seats.json").write_text(json.dumps(
             sorted(got.get("authored_seats", ()), key=lambda r: str(r.get("id"))),
@@ -1313,7 +1315,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                         partition=getattr(airport, "partition", None),
                         authored_seats=got.get("authored_seats", ()),
                         free_decks=got.get("free_decks"),
-                        perimeters=got.get("perimeters", ()))
+                        perimeters=got.get("perimeters", ()),
+                        group_seats=got.get("group_seats", ()))
             _out = emit_dir / PLAN_FILENAME.format(icao=icao)
             _out.write_text(_p.to_json(), encoding="utf-8")
             print(f"    rebake plan -> {_out}")
@@ -2246,6 +2249,25 @@ def _write_planar_only(res: dict, out: Path) -> None:
     print(f"[{res['icao']}] planar map (unsolved) -> {out}")
 
 
+def _stamp_connectors(airport, law, icao: str):
+    """THE ONE CONNECTOR VERDICT stamped on the partition, as
+    ``pipeline/build.py`` stamps it (unit-platform spec §2): a capture never
+    carried it, so a replay's ``footprint_view.cut_view`` (GroupSeat, the
+    rebake plan's ``connectors`` for the object stage) read no connector CUT
+    while the build cuts them (lane lb1b 2026-12-04, HECA).  Derived on the
+    capture's own DEM (``planar.cluster.connector_verdicts``, the call the
+    captured clusters were read with); a stamped capture keeps its stamp."""
+    part = getattr(airport, "partition", None)
+    if part is None or getattr(part, "connectors", None) is not None:
+        return airport
+    from auto_patch_v2.planar.cluster import connector_verdicts
+    got = connector_verdicts(airport, law)
+    print(f"[{icao}] [connectors] {len(got)} connector(s): "
+          f"{sum(1 for v in got if v.solid)} SOLID, "
+          f"{sum(1 for v in got if not v.solid)} CUT (stamped on the partition)")
+    return _dc.replace(airport, partition=_dc.replace(part, connectors=got))
+
+
 def replay_problem(pkl: Path, resume: str, drop: list[str],
                    design_weights: dict | None = None,
                    chord_fill: tuple[str, ...] = (),
@@ -2359,6 +2381,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         print(f"[{icao}] capture predates §46's input quantum — this replay's "
               f"ENTRY projections are EXACT (the pre-§46 law), not "
               f"{_iq(law):g} m")
+    airport = _stamp_connectors(airport, law, icao)
     # A CAPTURE PREDATING THE CLUSTERS derives them HERE, off its own
     # partition, and says so — the same "the publisher derives the
     # channel in the replay anyway" rule as the PlanarMap backfill above.
@@ -2915,6 +2938,14 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                       f"2026-11-19s): {_s2.report}")
             except ImportError:                   # a tree that predates it
                 pass
+            try:
+                # RULINGS 2026-12-04a/b: the build's group seat (``pipeline/build``)
+                from auto_patch_v2.constraints import group_seat as _gs
+                cs2, rep2[_gs.REPORT_KEY] = _gs.group_seat_rewrite(
+                    pm, law, airport, cs2, lv1, rep2.get("stage2_free") or ())
+                print(_gs.log_line(icao, rep2[_gs.REPORT_KEY]))
+            except ImportError:                   # a tree that predates it
+                pass
             if bands:
                 cs2 = _dc.replace(cs2, bands=(*cs2.bands, *bands))
             rep2["preferred_z"] = pref
@@ -3262,6 +3293,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                                      runway_flex=rep.runway_flex,
                                      agp_report=(rep.reach_seed or {}).get("agp_level"),
                                      generated_tops=(rep.reach_seed or {}).get("generated_tops"),
+                                     group_seats=((rep.reach_seed or {}).get("group_seat")
+                                                  or {}).get("seats"),
                                      objects=prob.get("objects"), rebake_plan=rebake_plan,
                                      car_lot_terraces=(
                                          (prob["late"]["rep"].get("car_lots") or {})

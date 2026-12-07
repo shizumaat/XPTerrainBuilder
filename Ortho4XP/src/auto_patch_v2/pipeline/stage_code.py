@@ -916,7 +916,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.planar.front_band",
         "auto_patch_v2.planar.grade_separation",
         "auto_patch_v2.planar.ground_chords",
-        "auto_patch_v2.planar.group_low",
         "auto_patch_v2.planar.group_up",
         "auto_patch_v2.planar.landing",
         "auto_patch_v2.planar.landing_runout",
@@ -924,8 +923,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.planar.level_regions",
         "auto_patch_v2.planar.level_underside",
         "auto_patch_v2.planar.lidar_road",
-        "auto_patch_v2.planar.low_extent",
-        "auto_patch_v2.planar.low_fill",
         "auto_patch_v2.planar.low_level",
         "auto_patch_v2.planar.mouth_behind",
         "auto_patch_v2.planar.mouth_opening",
@@ -940,7 +937,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.planar.pad_fill",
         "auto_patch_v2.planar.pad_sliver",
         "auto_patch_v2.planar.pad_terrace",
-        "auto_patch_v2.planar.passage_court",
         "auto_patch_v2.planar.pit_bank",
         "auto_patch_v2.planar.plate_bays",
         "auto_patch_v2.planar.platform",
@@ -962,7 +958,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.planar.short_bore",
         "auto_patch_v2.planar.split_level_pit",
         "auto_patch_v2.planar.stack_ground",
-        "auto_patch_v2.planar.station_level",
         "auto_patch_v2.planar.storey_floor",
         "auto_patch_v2.planar.storey_pad",
         "auto_patch_v2.planar.strip_keepout",
@@ -1467,9 +1462,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.constraints.deck_lines",
         "auto_patch_v2.constraints.eat",
         "auto_patch_v2.constraints.edge_floor",
-        "auto_patch_v2.constraints.face_index",
         "auto_patch_v2.constraints.geometry",
-        "auto_patch_v2.constraints.group_level",
         "auto_patch_v2.constraints.pad_relief",
         "auto_patch_v2.constraints.pad_warning",
         "auto_patch_v2.constraints.pads",
@@ -1851,7 +1844,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.constraints.gap_follow",
         "auto_patch_v2.constraints.geometry",
         "auto_patch_v2.constraints.groundside",
-        "auto_patch_v2.constraints.group_level",
         "auto_patch_v2.constraints.hard_plane",
         "auto_patch_v2.constraints.junction_mesh",
         "auto_patch_v2.constraints.no_step",
@@ -2125,7 +2117,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
     "apron": _mods(_GENERATOR_CORE + """
         geom.exact
         constraints.apron constraints.geometry constraints.precedence model.airport
-        constraints.cluster_pad constraints.face_index constraints.group_level
+        constraints.cluster_pad
         constraints.pad_relief constraints.pad_warning constraints.pads constraints.platform
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
@@ -2192,7 +2184,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.pad_evidence geom.triangulate geom.union_find law.inset_class model.airport
         model.islands model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.deck_anchor constraints.edge_floor
         constraints.deck_lines
         model.stage_one
@@ -2229,7 +2220,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         model.airport model.ground_fit model.islands model.map_memo model.platform
         geom.slope_pad
         geom.foot_planes model.wall_reach
-        constraints.face_index constraints.group_level
+        constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2254,7 +2245,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.containment geom.pad_evidence geom.triangulate geom.union_find
         model.airport model.islands model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2264,7 +2254,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.apron constraints.door_pad constraints.geometry constraints.precedence
         geom.slope_pad model.airport
         model.stage_one
-        constraints.cluster_pad constraints.face_index constraints.group_level
+        constraints.cluster_pad
         constraints.pad_relief constraints.pad_warning constraints.pads constraints.platform
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
@@ -2283,7 +2273,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.containment geom.pad_evidence geom.triangulate geom.union_find
         model.airport model.islands model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.taxi_route_yield
     """),
     "no_step": _mods(_GENERATOR_CORE + """
@@ -2305,7 +2294,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         law.inset_class
         model.islands model.map_memo model.platform model.threshold_datum
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.taxi constraints.taxi_route_yield
     """),
     "pad_frontage_gs": _mods(_GENERATOR_CORE + """
@@ -2317,7 +2305,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.pad_evidence geom.triangulate geom.union_find model.airport model.islands
         model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2330,7 +2317,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.cluster_outline geom.containment geom.pad_evidence geom.triangulate
         geom.union_find model.airport model.islands model.map_memo model.platform
         geom.slope_pad model.wall_reach
-        constraints.group_level constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2343,7 +2329,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.containment geom.pad_evidence geom.triangulate geom.union_find
         model.airport model.islands model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2356,7 +2341,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.containment geom.pad_evidence geom.triangulate geom.union_find
         model.airport model.islands model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2382,7 +2366,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.ramp_grade geom.ramp_profile geom.triangulate geom.union_find model.airport
         model.islands model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
+        constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2401,7 +2385,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.pad_evidence geom.ramp_grade geom.triangulate geom.union_find model.airport
         model.islands model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
+        constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2444,7 +2428,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.triangulate geom.union_find model.airport model.islands model.map_memo
         model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.deck_anchor constraints.edge_floor
         constraints.deck_lines
         model.stage_one
@@ -2467,7 +2450,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.triangulate geom.union_find model.airport model.islands model.map_memo
         model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.deck_anchor constraints.edge_floor
         constraints.deck_lines
         model.stage_one
@@ -2490,7 +2472,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.triangulate geom.union_find model.airport model.islands model.map_memo
         model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.deck_anchor constraints.edge_floor
         constraints.deck_lines
         model.stage_one
@@ -2536,7 +2517,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.triangulate geom.union_find model.airport model.islands model.map_memo
         model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2556,7 +2536,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.triangulate geom.union_find model.airport model.islands model.map_memo
         model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
@@ -2572,7 +2551,6 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.containment geom.pad_evidence geom.triangulate geom.union_find
         model.airport model.islands model.map_memo model.platform
         geom.slope_pad
-        constraints.group_level constraints.face_index
         constraints.taxi_route_yield
     """),
     "transverse": _mods(_GENERATOR_CORE + """
@@ -2582,7 +2560,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.strips constraints.transverse geom.containment model.airport
         model.end_area law.inset_class model.islands model.map_memo model.platform
         model.threshold_datum
-        constraints.apron constraints.cluster_pad constraints.face_index constraints.group_level
+        constraints.apron constraints.cluster_pad
         constraints.pad_relief constraints.pad_warning constraints.pads constraints.platform
         constraints.route_work
         constraints.routes constraints.taxi constraints.taxi_route_yield geom.base_slab
@@ -2762,7 +2740,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     constraints.door_pad
     geom.slope_pad
     constraints.wall_zone
-    geom.foot_planes constraints.face_index constraints.group_level
+    geom.foot_planes constraints.face_index
     model.stage_one
     airport.pavement_end_plate
     airport.walled_plate constraints.walled_plate constraints.terrain_shaped
@@ -2878,7 +2856,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     model.map_memo model.placement model.planar model.platform model.pulse model.rebake
     model.registries model.structures model.threshold_datum
     geom.slope_pad
-    geom.foot_planes constraints.group_level constraints.face_index
+    geom.foot_planes
     airport.pavement_end_plate
     airport.dem airport.walled_plate law.walled_plate_schema model.walled_plate
     airport.zero_level_seat
@@ -3063,11 +3041,11 @@ CODE_MODULES["solve"] = _mods("""
     planar.landing_runout planar.level_depth planar.level_regions planar.level_underside
     planar.lidar_road planar.low_level planar.object_corridor planar.overlay planar.overpass_deck
     planar.pack_reads geom.pad_base_slope planar.pad_blocks planar.pad_cut planar.pad_fill
-    planar.pad_sliver planar.pad_terrace planar.passage_court planar.plate_bays planar.platform
+    planar.pad_sliver planar.pad_terrace planar.plate_bays planar.platform
     planar.ribbon_weld planar.ribbons
     planar.ridge_reach planar.road_yield planar.shape_airside planar.shape_mouths
     planar.shape_pad_corner
-    planar.shape_parts planar.shapes planar.shore planar.station_level planar.strip_keepout
+    planar.shape_parts planar.shapes planar.shore planar.strip_keepout
     planar.split_level_pit
     planar.structure_approach planar.structure_deck planar.structure_fence
     planar.structure_geometry
@@ -3095,11 +3073,11 @@ CODE_MODULES["solve"] = _mods("""
     planar.fill_road planar.fill_riser
     model.road_yield planar.road_shadow
     constraints.wall_zone
-    geom.foot_planes constraints.group_level constraints.face_index planar.group_low planar.group_up
+    geom.foot_planes constraints.face_index planar.group_up
     airport.pavement_end_plate
     airport.walled_plate law.walled_plate_schema model.stage_one model.walled_plate
     airport.zero_level_seat
-    planar.low_extent planar.low_fill planar.reach_after_pads planar.reach_under_covers
+    planar.reach_after_pads planar.reach_under_covers
     constraints.deck_anchor constraints.edge_floor
     constraints.deck_lines
     constraints.taxi_route_yield
@@ -3317,11 +3295,11 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     planar.landing_runout planar.level_depth planar.level_regions planar.level_underside
     planar.lidar_road planar.low_level planar.object_corridor planar.overlay planar.overpass_deck
     planar.pack_reads geom.pad_base_slope planar.pad_blocks planar.pad_cut planar.pad_fill
-    planar.pad_sliver planar.pad_terrace planar.passage_court planar.plate_bays planar.platform
+    planar.pad_sliver planar.pad_terrace planar.plate_bays planar.platform
     planar.ribbon_weld planar.ribbons
     planar.ridge_reach planar.road_yield planar.shape_airside planar.shape_mouths
     planar.shape_pad_corner
-    planar.shape_parts planar.shapes planar.shore planar.station_level planar.strip_keepout
+    planar.shape_parts planar.shapes planar.shore planar.strip_keepout
     planar.split_level_pit
     planar.structure_approach planar.structure_deck planar.structure_fence
     planar.structure_geometry
@@ -3349,11 +3327,11 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     planar.fill_road planar.fill_riser
     model.road_yield planar.road_shadow
     constraints.wall_zone
-    geom.foot_planes constraints.face_index constraints.group_level planar.group_low planar.group_up
+    geom.foot_planes constraints.face_index planar.group_up
     airport.pavement_end_plate
     airport.walled_plate constraints.walled_plate constraints.terrain_shaped law.walled_plate_schema
     airport.zero_level_seat
-    model.stage_one model.walled_plate planar.low_extent planar.low_fill planar.reach_after_pads
+    model.stage_one model.walled_plate planar.reach_after_pads
     planar.reach_under_covers
     constraints.deck_anchor
     constraints.taxi_route_yield
@@ -3393,11 +3371,9 @@ CODE_MODULES["emit"] = _mods("""
     airport.deck_roof airport.ramp_feet geom.channel_declared planar.basin_author_ground
     planar.basin_datum planar.basin_floor_width planar.basin_geometry planar.basin_rim
     planar.basins planar.channel_claims planar.channel_ramp planar.covered_cut
-    planar.cut_runout planar.door_ramps planar.fill_riser planar.group_low planar.group_up
-    planar.landing_runout planar.level_depth planar.level_regions planar.level_underside
-    planar.low_extent planar.low_fill planar.low_level planar.pad_blocks
-    planar.passage_court planar.road_yield planar.split_level_pit planar.station_level
-    planar.storey_floor planar.storey_pad planar.viaduct_road
+    planar.cut_runout planar.door_ramps planar.group_up
+    planar.landing_runout planar.low_level
+    planar.split_level_pit planar.viaduct_road
     airport.cut_portal_seat airport.cut_bridge airport.cut_portal
     airport.hung_wall_seat airport.wall_top planar.index
     model.wing_cut
@@ -3545,7 +3521,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.riser_wall
     model.road_yield pipeline.band_road_wall pipeline.wing_wall_joints
     constraints.wall_zone
-    geom.foot_planes constraints.group_level constraints.face_index
+    geom.foot_planes constraints.face_index
     airport.pavement_end_plate
     airport.walled_plate law.walled_plate_schema model.walled_plate
     airport.zero_level_seat
@@ -3727,7 +3703,7 @@ CODE_MODULES["verify"] = _mods("""
     classify.reachability
     geom.slope_pad
     model.road_yield pipeline.band_road_wall pipeline.wing_wall_joints
-    geom.foot_planes constraints.group_level constraints.face_index
+    geom.foot_planes constraints.face_index
     airport.pavement_end_plate
     airport.walled_plate law.walled_plate_schema model.walled_plate
     airport.zero_level_seat
@@ -3771,7 +3747,7 @@ _GENERATOR_CLOSURES["kerb_frontage"] = _mods(_GENERATOR_CORE + """
     constraints.agp_level constraints.airside_top constraints.apron constraints.apron_shelf
     constraints.cluster_pad constraints.contiguity constraints.cut_kerb constraints.deck_lines
     constraints.deck_runout constraints.edge_floor constraints.end_lip constraints.face_index
-    constraints.geometry constraints.groundside constraints.group_level constraints.kerb_frontage
+    constraints.geometry constraints.groundside constraints.kerb_frontage
     constraints.pad_relief constraints.pad_warning constraints.pads constraints.platform
     constraints.precedence constraints.public_road_release constraints.road_ramp
     constraints.roads constraints.route_work
@@ -3806,7 +3782,6 @@ ENTRY_MODULES["jetway_strip"] = ("auto_patch_v2.airport.riders",
                                  "auto_patch_v2.constraints.jetway_strip")
 ENTRY_MODULES["solve"] = ("auto_patch_v2.solve.design", "auto_patch_v2.solve.api",
                           "auto_patch_v2.constraints.face_index",
-                          "auto_patch_v2.constraints.group_level",
                           "auto_patch_v2.constraints.no_step",
                           "auto_patch_v2.constraints.road_ramp",
                           "auto_patch_v2.constraints.taxi_route_yield",
@@ -3822,7 +3797,6 @@ ENTRY_MODULES["late_cut"] = ("auto_patch_v2.pipeline.late_stage",
 ENTRY_MODULES["late_solve"] = ("auto_patch_v2.pipeline.late_stage",
                                "auto_patch_v2.constraints.face_index",
                                "auto_patch_v2.constraints.gap_follow",
-                               "auto_patch_v2.constraints.group_level",
                                "auto_patch_v2.constraints.no_step",
                                "auto_patch_v2.constraints.road_ramp",
                                "auto_patch_v2.pipeline.late_records",
@@ -4241,8 +4215,8 @@ for _stages, _names in (
         airport airport.frame_entry airport.pool airport.pool_memory
         airport.pool_slots constraints.apron constraints.cluster_pad
         constraints.deck_anchor constraints.deck_lines
-        constraints.edge_floor constraints.face_index
-        constraints.geometry constraints.group_level
+        constraints.edge_floor
+        constraints.geometry
         constraints.helipad_apron constraints.pad_relief
         constraints.pad_warning constraints.pads constraints.platform
         constraints.precedence constraints.route_work constraints.routes
@@ -4363,3 +4337,21 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
             "auto_patch_v2.geom.place_matrix"} & set(_mods_of):
         CODE_MODULES[_stage] = tuple(sorted({
             *_mods_of, *_mods("geom.deg_metres geom.place_matrix")}))
+
+# lb1 (2026-12-04, RULINGS 12-04a/b B1): the group seats published in the
+# rebake inputs (constraints/group_seat; the seat itself is bound by the build)
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
+    "constraints.group_seat constraints.group_pads constraints.group_floor "
+    "airport.group_routing")}))
+
+# lb2s1 (2026-12-04, spec one-seat-b2b C3/C4, stage S1): the pads sliced at
+# their groups' underside levels (planar/low_slices), the seat's groups and
+# routing read before the arrangement (airport/group_routing), the levels
+# read off the underside maps (airport/underside_levels)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.planar.platform" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+            "planar.low_slices airport.underside_levels airport.group_routing "
+            "geom.underside_map")}))
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"],
+                                     *_mods("airport.underside_levels")}))

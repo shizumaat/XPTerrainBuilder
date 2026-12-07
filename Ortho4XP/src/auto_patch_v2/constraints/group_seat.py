@@ -301,6 +301,11 @@ def _door_seat(surf: _Surface, rec: _t.Any, held_d: _t.Mapping[int, float]
         if z is not None:
             got.append((float(z), fid in held_d, (float(e[i]), float(n[i]))))
     if not got:
+        # no airside face within reach (a pad face between): stage 1's own
+        # level at the cells, where stage 1 levelled the face under them
+        got = [(float(z), False, (float(a), float(b))) for a, b in zip(e, n, strict=True)
+               if (z := surf.airside_z(a, b)) is not None]
+    if not got:
         return None
     a = float(np.median([z for z, _h, _p in got]))
     return a - float(door.y), "airside", len(got), [p for _z, _h, p in got]
@@ -397,9 +402,14 @@ def _place(rec: _t.Any, cells: list, to_ll: _t.Callable) -> "str | None":
 
 
 def _ground_at(surf: _Surface, rec: _t.Any, to_xy: _t.Callable) -> "float | None":
-    """The DEM under a group's root level (its ``y = 0`` on the ground)."""
-    at = next((lv.at for lv in getattr(rec, "levels", ()) or () if lv.kind == "root"), None)
-    return None if at is None else surf.ground(*to_xy(float(at[1]), float(at[0])))
+    """The DEM under a group (its ``y = 0`` on the ground): under its root
+    level, else any level, its perimeter, its posts or floors."""
+    lv = sorted(getattr(rec, "levels", ()) or (), key=lambda v: v.kind != "root")
+    pts = [*(v.at for v in lv), *(s.at for s in getattr(rec, "perimeter", ()) or ()),
+           *(p[:2] for p in (*(getattr(rec, "posts", ()) or ()),
+                             *(getattr(rec, "floors", ()) or ())))]
+    return next((z for at in pts
+                 if (z := surf.ground(*to_xy(float(at[1]), float(at[0])))) is not None), None)
 
 
 def _record_maps(airport: _t.Any, recs: _t.Sequence[_t.Any]

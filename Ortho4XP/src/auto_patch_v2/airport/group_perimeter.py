@@ -24,13 +24,19 @@ STRETCHES are the 8-connected runs of stations of one face whose bottoms
 fall in one bin of the level tolerance; each is one
 :class:`model.group_record.Stretch`.
 
-THE DOOR LINE (§3.1): over the group's airside ground-meeting cells (its
-walls on the apron, under an overhang too), the bin of the level tolerance
-holding the most cells (length on the 1 m grid); ``y`` the median bottom in
-it, ``spread_m`` its p5..p95, ``length_m`` and ``stations`` its cells; none
-without one.  The seat (G2) puts the group's zero at the
-solved airside level there less ``y`` (12-07a (4): LDSP's apron-side walls
-at +2.97 seat it).
+THE DOOR LINE (§3.1; review ``beta12-r2-review-20261207`` §2): a DOOR
+CELL is an airside, ground-meeting cell whose first touch is a WALL BOTTOM
+(``underside_levels._Water.wall``: the bottom edge of an upright face, 12-07a
+(4) "airside-facing wall bottoms") -- an underside (a fuselage belly, a
+soffit, a wing, a slab) is never one.  The door line is the bin of the
+level tolerance holding the most door cells (ties: the lower; length on
+the 1 m grid); ``y`` the median bottom in it, ``spread_m`` its p5..p95,
+``length_m`` and ``stations`` its cells; none with fewer than
+:data:`MULTI_MIN` door cells.  Every other bin of at least
+:data:`MULTI_MIN` door cells is a SECOND airside contact
+(``DoorLine.others``, 12-07e (2)); a floor level is never a door line.
+The seat (G2) puts the group's zero at the solved airside level there less
+``y`` (12-07a (4): LDSP's apron-side walls at +2.97 seat it).
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -41,7 +47,11 @@ import numpy as np
 
 from ..model.group_record import DoorLine, Stretch
 
-__all__ = ["airside_near", "read"]
+__all__ = ["MULTI_MIN", "airside_near", "read"]
+
+#: the least door cells of a door line, and of a second airside contact
+#: (and the least stations a seat's other contact is reported with)
+MULTI_MIN = 3
 
 
 def _stations(c: _t.Any, g: _t.Any) -> np.ndarray:
@@ -95,22 +105,30 @@ def _stretches(c: _t.Any, g: _t.Any, st: np.ndarray, face: np.ndarray, tol: floa
     return tuple(sorted(out, key=lambda s: (s.face, -s.length_m, s.y_bottom)))
 
 
-def door_line(c: _t.Any, g: _t.Any, air: np.ndarray, tol: float, to_ll: _t.Callable
-              ) -> "tuple[DoorLine | None, np.ndarray]":
-    """``(door line, its modal stations)`` over the airside stations ``air``
-    (indices into ``c``; module doc, THE DOOR LINE)."""
+def door_line(c: _t.Any, g: _t.Any, air: np.ndarray, tol: float, to_ll: _t.Callable,
+              least: int = 1) -> "tuple[DoorLine | None, np.ndarray]":
+    """``(door line, its modal stations)`` over the door cells ``air``
+    (indices into ``c``; module doc, THE DOOR LINE); none with fewer than
+    ``least`` cells in the modal bin.  The other bins of at least ``least``
+    cells are its ``others`` ``(y, cells)``, largest first."""
     if not len(air):
         return None, air
     yb = _bins(c.h[air], tol)
     vals, cnt = np.unique(yb, return_counts=True)
+    if cnt.max() < least:
+        return None, air[:0]
     top = vals[cnt == cnt.max()]
     best = int(min(top, key=lambda b: float(np.median(c.h[air[yb == b]]))))
     modal = air[yb == best]
     y = float(np.median(c.h[modal]))
     p5, p95 = np.percentile(c.h[modal], [5.0, 95.0])
     la, lo = to_ll(np.array([float(np.mean(c.e[modal]))]), np.array([float(np.mean(c.n[modal]))]))
+    others = tuple(sorted(((round(float(np.median(c.h[air[yb == b]])), 3), int(k))
+                           for b, k in zip(vals.tolist(), cnt.tolist(), strict=True)
+                           if b != best and k >= least), key=lambda r: (-r[1], r[0])))
     return (DoorLine(round(y, 3), round(float(len(modal) * g.s), 1), int(len(modal)),
-                     round(float(p95 - p5), 3), (round(float(la[0]), 7), round(float(lo[0]), 7))),
+                     round(float(p95 - p5), 3), (round(float(la[0]), 7), round(float(lo[0]), 7)),
+                     others),
             modal)
 
 
@@ -128,21 +146,27 @@ def _lowest_near(c: _t.Any, g: _t.Any, reach_m: float) -> np.ndarray:
 
 def read(c: _t.Any, g: _t.Any, near: _t.Callable, tol: float, to_ll: _t.Callable,
          reach_m: float, band_m: float
-         ) -> tuple[tuple[Stretch, ...], "DoorLine | None", np.ndarray, np.ndarray]:
-    """``(stretches, door line, door cells, airside cells)`` of one group's
-    contact map ``c`` on its grid ``g`` (module doc); ``near`` is
+         ) -> tuple[tuple[Stretch, ...], "DoorLine | None", np.ndarray, np.ndarray, tuple,
+                    np.ndarray]:
+    """``(stretches, door line, door cells, airside cells, legacy, meets)`` of one
+    group's contact map ``c`` on its grid ``g`` (module doc); ``near`` is
     :func:`airside_near`'s, ``tol`` the level tolerance, ``reach_m``
     (``pad_frontage_m``) and ``band_m`` (the contact band) the
     ground-meeting test.  The airside cells are every cell of the group
     within the touching value of the airside (the witness rule ``airside``
-    reads them, §3.4)."""
+    reads them, §3.4).  ``legacy``: R2's door ``(door line, its cells)``
+    over every airside ground-meeting cell, wall bottom or not -- the seat
+    reads it until round lb12r2b's step B moves it onto the wall door.
+    ``meets``: per cell whether it is ground-meeting."""
     import dataclasses as _dc
     low = _lowest_near(c, g, reach_m)
     meets = c.h <= low + band_m
     st = _stations(c, g)
     is_air = np.asarray(near(c.e, c.n), dtype=bool)
     face = np.where(is_air[st], "airside", "ground")
-    door, modal = door_line(c, g, np.nonzero(is_air & meets)[0], tol, to_ll)
+    door, modal = door_line(c, g, np.nonzero(is_air & meets & c.walls())[0], tol, to_ll,
+                            MULTI_MIN)
+    legacy = door_line(c, g, np.nonzero(is_air & meets)[0], tol, to_ll)
     behind = _dc.replace(c, h=np.where(np.isfinite(low), low, c.h))
     return (_stretches(behind, g, st, face, tol, to_ll), door, modal,
-            np.nonzero(is_air)[0])
+            np.nonzero(is_air)[0], legacy, meets)

@@ -448,7 +448,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     from .group_pads import owned_pads
     from .precedence import view
     rep = out_rep if out_rep is not None else {}
-    recs = tuple(getattr(airport, "group_records", None) or ())
+    recs = tuple(_legacy(r) for r in getattr(airport, "group_records", None) or ())
     rep["classes"] = class_counts(recs)
     conflicts = rep.setdefault("conflicts", [])
     unseated = rep.setdefault("unseated", [])
@@ -533,6 +533,16 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
         out.append(GroupSeat(int(rec.gid), round(float(got[0]), 3), got[1], tuple(sorted(
             int(p) for p in rec.pids if p not in set(rec.adapted_pids)))))
     return out
+
+
+def _legacy(rec: _t.Any) -> _t.Any:
+    """Lane lb12r2b step A: the record as R2's seat read it (its class
+    before ``isolated``, the door over every airside ground-meeting cell,
+    that door's pre-solve zero); step B seats on the record itself."""
+    leg = getattr(rec, "legacy", ()) or ()
+    if not leg:
+        return rec
+    return _dc.replace(rec, cls=leg[0], door_line=leg[1], door_xy=leg[2], z0_est=leg[3])
 
 
 def _row_mate(rec: _t.Any, seats: _t.Sequence[GroupSeat], recs: _t.Sequence[_t.Any]

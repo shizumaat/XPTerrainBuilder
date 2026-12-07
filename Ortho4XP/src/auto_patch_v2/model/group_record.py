@@ -130,25 +130,30 @@ class Stretch:
 
 @_dc.dataclass(frozen=True)
 class DoorLine:
-    """§3.1: the modal authored bottom ``y`` of the airside-facing stations
-    (by length, binned at the level tolerance), their ``length_m`` and
-    count, the p5..p95 ``spread_m`` in the modal bin and the modal stations'
-    centre ``at``."""
+    """§3.1 (review beta12-r2 §2): the modal authored bottom ``y`` of the
+    group's airside WALL-BOTTOM cells (binned at the level tolerance), their
+    ``length_m`` and count, the p5..p95 ``spread_m`` in the modal bin, the
+    modal cells' centre ``at`` and the ``others``: every other bin of at
+    least three such cells, ``(y, cells)`` (second airside contacts,
+    12-07e (2))."""
 
     y: float
     length_m: float
     stations: int
     spread_m: float
     at: LL
+    others: tuple[tuple[float, int], ...] = ()
 
     def to_dict(self) -> dict:
         return {"y": self.y, "length_m": self.length_m, "stations": self.stations,
-                "spread_m": self.spread_m, "at": list(self.at)}
+                "spread_m": self.spread_m, "at": list(self.at),
+                "others": [list(o) for o in self.others]}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping) -> "DoorLine":
         return cls(float(d["y"]), float(d["length_m"]), int(d["stations"]),
-                   float(d["spread_m"]), _ll(d["at"]))
+                   float(d["spread_m"]), _ll(d["at"]),
+                   tuple((float(o[0]), int(o[1])) for o in d.get("others") or ()))
 
 
 @_dc.dataclass(frozen=True)
@@ -200,7 +205,19 @@ class GroupRecord:
     ``conflict``; ``constraints/group_seat``); ``sloped_base``: every
     member's authored bottom is one plane the pack's own base read admits
     (``geom/pad_base_slope``, RULINGS 2026-11-19o (1)) -- spec §4.1: a NEW
-    footprint pad on such a root is not minted (planes are step P)."""
+    footprint pad on such a root is not minted (planes are step P).
+
+    Review ``beta12-r2-review-20261207`` §2-§4: ``at`` the group's PLACE
+    (every record has one: its root's centre, else its door line's, else its
+    contacts', else its parts'); ``door_cells`` at most 64 of its door
+    line's cells (lat, lon) for the record card; ``contacts`` at most 64
+    ``(lat, lon, y)`` of the cells its ground seat reads (its largest
+    contact level's ground-meeting cells; an ``isolated`` group's lowest
+    contact feet; with no water cell, its lowest footed parts' centres and
+    bases); ``piece`` ``air`` | ``standing`` for a piece -- a record every
+    row of which another group holds (``airport/group_piece``) --, its ``carrier`` (a
+    piece in the air rides that group's zero) and ``ground_y`` its row's
+    ground line (``-Unit.agl_m``, the seat's rule 4)."""
 
     gid: int
     cls: str
@@ -218,6 +235,12 @@ class GroupRecord:
     floors: tuple[tuple[float, float, float], ...] = ()
     seat: "_t.Mapping[str, _t.Any] | None" = None
     sloped_base: bool = False
+    at: "LL | None" = None
+    door_cells: tuple[LL, ...] = ()
+    contacts: tuple[tuple[float, float, float], ...] = ()
+    piece: str = ""
+    carrier: "int | None" = None
+    ground_y: "float | None" = None
     #: the keys of the group's underside and water maps (in memory only)
     map_keys: tuple = _dc.field(default=(), compare=False)
     #: the keys of its UNDERSIDE maps alone (``Airport.undersides``; the
@@ -226,6 +249,9 @@ class GroupRecord:
     #: the door line's modal cells ``((e, n), ...)`` in the airport frame,
     #: where the seat reads the solved airside (§3.1; in memory only)
     door_xy: tuple = _dc.field(default=(), compare=False)
+    #: R2's seat view ``(cls, door_line, door_xy, z0_est)`` the seat reads
+    #: until lane lb12r2b's step B (in memory only; step A is seat-neutral)
+    legacy: tuple = _dc.field(default=(), compare=False)
 
     @property
     def excepted(self) -> bool:
@@ -244,7 +270,11 @@ class GroupRecord:
                 "posts": [list(p) for p in self.posts],
                 "floors": [list(p) for p in self.floors],
                 "seat": None if self.seat is None else dict(self.seat),
-                "sloped_base": self.sloped_base}
+                "sloped_base": self.sloped_base,
+                "at": None if self.at is None else list(self.at),
+                "door_cells": [list(p) for p in self.door_cells],
+                "contacts": [list(p) for p in self.contacts],
+                "piece": self.piece, "carrier": self.carrier, "ground_y": self.ground_y}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping) -> "GroupRecord":
@@ -263,7 +293,13 @@ class GroupRecord:
                    tuple(trip(p) for p in d.get("posts") or ()),
                    tuple(trip(p) for p in d.get("floors") or ()),
                    None if d.get("seat") is None else dict(d["seat"]),
-                   bool(d.get("sloped_base", False)))
+                   bool(d.get("sloped_base", False)),
+                   None if d.get("at") is None else _ll(d["at"]),
+                   tuple(_ll(p) for p in d.get("door_cells") or ()),
+                   tuple(trip(p) for p in d.get("contacts") or ()),
+                   str(d.get("piece") or ""),
+                   None if d.get("carrier") is None else int(d["carrier"]),
+                   None if d.get("ground_y") is None else float(d["ground_y"]))
 
 
 def records_of(plan: _t.Any) -> tuple[GroupRecord, ...]:

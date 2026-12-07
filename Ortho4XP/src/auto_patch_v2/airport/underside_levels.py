@@ -301,7 +301,12 @@ class _Water:
     :data:`LEVEL_DZ`, RULINGS 2026-12-05f (3)), ``wt`` the highest surface
     within the contact band over the touch, ``ubase`` the base of the
     part whose surface gave ``u``, ``stand`` the highest top of an upright
-    over the cell (every stacked cluster's) and cell side ``step``."""
+    over the cell (every stacked cluster's), cell side ``step`` and
+    ``wall``: the cell's first touch is the BOTTOM EDGE of an upright face
+    (``edge`` within :data:`LEVEL_DZ` of the touch; review
+    beta12-r2-review §2: a door cell is a wall bottom, never an underside
+    -- a belly, soffit, wing or slab; ``None``: every cell, a map read
+    before the flag)."""
 
     e: np.ndarray
     n: np.ndarray
@@ -312,10 +317,16 @@ class _Water:
     ubase: np.ndarray
     stand: np.ndarray
     step: np.ndarray
+    wall: "np.ndarray | None" = None
 
     def take(self, mask: np.ndarray) -> "_Water":
         """The cells under ``mask``."""
-        return _Water(*(getattr(self, f.name)[mask] for f in _dc.fields(self)))
+        return _Water(*(None if (v := getattr(self, f.name)) is None else v[mask]
+                        for f in _dc.fields(self)))
+
+    def walls(self) -> np.ndarray:
+        """Per cell whether its first touch is a wall bottom (``wall``)."""
+        return np.ones(len(self.h), bool) if self.wall is None else self.wall
 
 
 def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Water]:
@@ -330,13 +341,15 @@ def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _
             continue
         e, n = w.centres(ii, jj)
         u, ed = w.under[ii, jj].astype(float), w.edge[ii, jj].astype(float)
+        h = np.fmin(u, ed)
         with np.errstate(invalid="ignore"):
             surf = np.isfinite(u) & ~(ed < u - LEVEL_DZ)
+            wall = np.isfinite(ed) & (ed <= h + LEVEL_DZ)
         got.setdefault(gid, []).append((
-            np.asarray(e, float), np.asarray(n, float), np.fmin(u, ed), u, surf,
+            np.asarray(e, float), np.asarray(n, float), h, u, surf,
             w.wtread[ii, jj].astype(float), w.ubase[ii, jj].astype(float),
             w.stand[ii, jj].astype(float),
-            np.full(len(ii), float(w.step))))
+            np.full(len(ii), float(w.step)), wall))
     return {g: _stacked(_Water(*(np.concatenate(a) for a in zip(*cs, strict=True))))
             for g, cs in got.items()}
 

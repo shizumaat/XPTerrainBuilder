@@ -12,6 +12,9 @@ components hold the record's parts) and reads the surface there:
 * ``O1_connector_end`` -- a long connector's written zero at each end (its
   body nearest the end) less the written zero of the group the end lands
   on; bar 0.05 m (the review's connector-end bar).
+The group's zero is its record SEAT where the plan publishes one (review
+``beta12-r2-review-20261207`` §5), else its bodies' median written zero.
+
 * ``O5_post_bottoms`` -- every post-bottom sample (a contact-map cell that
   is no floor) written, less the surface: the worst, signed; bar 0.5 m.
 * ``O7_ground_through_floor`` -- every floor-underside sample at the root
@@ -59,8 +62,16 @@ def _pid_bodies(placement: dict, rebake: dict, zero_of, members_of) -> dict:
 
 
 def _zero(rec: dict, bodies: dict) -> "float | None":
+    """The bodies' median written zero (O1: written against written)."""
     zs = [z for q in rec.get("pids", ()) for z, _la, _lo in bodies.get(int(q), ())]
     return statistics.median(zs) if zs else None
+
+
+def _seat(rec: dict, written: "float | None") -> "float | None":
+    """The record's published seat (review ``beta12-r2-review`` §5: O5, O7,
+    O9 read the record seat), else the written zero (no seat published)."""
+    seat = (rec.get("seat") or {}).get("z0")
+    return written if seat is None else float(seat)
 
 
 def _place(rec: dict, bodies: dict) -> tuple:
@@ -124,7 +135,7 @@ def record_lines(placement: dict, rebake: dict, surface, *, zero_of, members_of)
     by_gid = {int(r["gid"]): r for r in recs}
     zeros = {g: _zero(r, bodies) for g, r in by_gid.items()}
     for gid, rec in sorted(by_gid.items()):
-        z = zeros[gid]
+        z = _seat(rec, zeros[gid])
         if z is None:
             continue
         vals = {"O5_post_bottoms": _worst(_gaps(rec.get("posts"), z, surface)),

@@ -131,11 +131,21 @@ def _group_key(body: dict, idx: int, mem: dict, gid: dict) -> str:
     return uid
 
 
+def _part_group(rebake: dict) -> dict:
+    """``{pid: group id}``: the RECORD holding each part (review
+    ``beta12-r2-review`` §5, a parted group is found by its record), else
+    the footprint group of a plan predating the records."""
+    recs = rebake.get("groups") or ()
+    if recs:
+        return {int(q): int(r["gid"]) for r in recs for q in r.get("pids", ())}
+    return {int(p): int(g) for p, g in rebake.get("footprint_groups") or ()}
+
+
 def groups(placement: dict, rebake: dict) -> dict:
     """``{key: [(placement index, resource, body, declared class)]}``."""
     from seat_feet_census import declared_class
     mem = _members(rebake)
-    gid = {int(p): int(g) for p, g in rebake.get("footprint_groups") or ()}
+    gid = _part_group(rebake)
     out = collections.defaultdict(list)
     for rec in placement.get("splits", ()):
         idx = int(rec["placement"].get("index", -1))
@@ -206,12 +216,18 @@ def _row_zeros(members: list) -> dict:
 
 
 def _perimeter_rows(rebake: dict) -> dict:
-    """``{placement index: [perimeter rows]}`` that carry a pre-mesh zero."""
+    """``{key: [perimeter rows]}`` that carry a pre-mesh zero, keyed by the
+    perimeter's OWN group (``unit:N#G`` -> ``gG``, review §5) and else by
+    its placement index (a plan whose groups are not keyed ``gN``)."""
     from auto_patch_v2.airport.unit_perimeter import ELSEWHERE
+    keyed = bool(rebake.get("groups") or rebake.get("footprint_groups"))
     out = collections.defaultdict(list)
     for p in rebake.get("perimeters", ()):
-        k = _row_index(p.get("row"))
-        if k is not None and p.get("why") != ELSEWHERE:
+        if p.get("why") == ELSEWHERE:
+            continue
+        own = str(p.get("unit", "")).partition("#")[2]
+        k = f"g{own}" if keyed and own.isdigit() else _row_index(p.get("row"))
+        if k is not None:
             out[k].append(p)
     return out
 
@@ -230,18 +246,22 @@ def _airside_gaps(rows: list, zero: float, surface) -> list:
     return out
 
 
-def _seat_lines(members: list, perim: dict, surface) -> dict:
+def _seat_lines(members: list, perim: dict, surface, key: str = "") -> dict:
     zeros = _row_zeros(members)
-    rows = {i: perim[i] for i in zeros if i in perim}
-    dis = [abs(float(p["z0"]) - zeros[i]) for i, ps in rows.items() for p in ps]
-    air = [g for i, ps in rows.items() for g in _airside_gaps(ps, zeros[i], surface)]
+    whole = statistics.median(zeros.values()) if zeros else None
+    rows = [(zeros.get(_row_index(p.get("row")), whole), p) for p in perim.get(key, ())]
+    rows += [(zeros[i], p) for i in zeros for p in perim.get(i, ())]
+    rows = [(z, p) for z, p in rows if z is not None]
+    dis = [abs(float(p["z0"]) - z) for z, p in rows]
+    air = [g for z, p in rows for g in _airside_gaps((p,), z, surface)]
     return {"unenforced": 0.0 if rows else 1.0,
             "seat_disagreement": max(dis) if dis else None,
             "O2_airside_flush": max(air, key=abs) if air else None,
-            "why": sorted({str(p.get("why")) for ps in rows.values() for p in ps})}
+            "why": sorted({str(p.get("why")) for _z, p in rows})}
 
 
-def group_lines(members, perim, surface, role, pads, pavement, elevated_m) -> dict:
+def group_lines(members, perim, surface, role, pads, pavement, elevated_m,
+                key: str = "") -> dict:
     """Every line's value for one group (``None``: not applicable)."""
     on_pad, feet = _cells(members, elevated_m, surface, role, pads, pavement)
     worst = max(feet) if feet else None
@@ -251,7 +271,7 @@ def group_lines(members, perim, surface, role, pads, pavement, elevated_m) -> di
            "_o6_bar": None if worst is None else worst[2],
            "_pad_cells": len(on_pad),
            "_pad_on": sum(abs(g) <= PAVE_M for g in on_pad)}
-    out.update(_seat_lines(members, perim, surface))
+    out.update(_seat_lines(members, perim, surface, key))
     return out
 
 
@@ -297,7 +317,8 @@ def card(placement: dict, rebake: dict, surface, role, *, label: str = "",
     cells = [0, 0]
     excepted = _excepted(rebake)
     for key, members in sorted(groups(placement, rebake).items()):
-        vals = group_lines(members, perim, surface, role, pads, pavement, elevated_m)
+        vals = group_lines(members, perim, surface, role, pads, pavement, elevated_m,
+                           key)
         if key in excepted:
             vals["unenforced"] = None
         cells[0] += vals["_pad_cells"]

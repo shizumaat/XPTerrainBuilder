@@ -14,10 +14,12 @@ view, the clusters and the underside and water maps), in this order:
    group, the bridge code seats it, 12-04a (5), 10-22d), ``pit`` (a
    runway-end walled plate or a portal in a cut), ``shell`` (most parts
    adapt per part: a terrain-adapted frame, 12-04k (1)), ``soft`` (12-04a
-   (6), 12-03d), else ``building``.  ``isolated`` (the object stage's
-   lone-object admission) and ``free_line`` (no group) are counted, never
-   assigned here.  Read before the solve: the object stage's own class
-   seats (an airside deck, a refused bridge, a plate-led pit) are
+   (6), 12-03d), else ``building``; a ``building`` group the surface-free
+   witnesses of ``isolated_seat.group_witness`` admit (a parked aircraft
+   or vehicle, a pole: 11-13y (5); review beta12-r2 §3) and that is no
+   piece in the air is ``isolated``.  ``free_line`` (no group) is counted,
+   never assigned here.  Read before the solve: the object stage's own
+   class seats (an airside deck, a refused bridge, a plate-led pit) are
    post-solve and are not here.
 3. MAPS: the underside maps (the seat cells: ``underside_levels.
    group_contacts``) and the water maps (the contact map) each group owns.
@@ -29,6 +31,11 @@ view, the clusters and the underside and water maps), in this order:
    and the groups they touch.
 8. SLOPED BASE: every member's authored bottom one plane the pack's own
    base read admits (``geom/pad_base_slope``, 11-19o (1); spec §4.1).
+9. PIECES (``airport/group_piece``): a single-row piece of a row another
+   group holds, in the air or standing, and the carrier a piece in the air
+   rides (relation ``rides:<gid>``); every record's PLACE and the CONTACTS
+   its ground seat reads (review beta12-r2 §4; a group with no water cell
+   reads its lowest footed parts' centres and bases, M4).
 
 The record decides nothing in R1 (spec §7 R1: plans differ only by
 ``groups``).  Nothing here names a pack, an object or an airport."""
@@ -54,6 +61,8 @@ TOUCH_WALL_M = 1.0
 CAP_KEY = "deck.shear_max_grade"
 #: the most door-line cells a record keeps for the seat's airside read
 DOOR_MAX = 256
+#: the most door cells and contact samples a record serialises (the card's)
+CELLS_MAX = 64
 
 
 def _keys_of(by_map: _t.Mapping[tuple, int]) -> dict[int, tuple]:
@@ -305,6 +314,104 @@ def _level(kind: str, y: float, area: float, pieces: int, cells: np.ndarray, c: 
                  why, move, _centre(cells, c, to_ll))
 
 
+def _ll_of(cells: np.ndarray, c: _t.Any, y: np.ndarray, to_ll: _t.Callable, most: int
+           ) -> tuple:
+    """At most ``most`` of ``cells`` (an even stride) as ``(lat, lon, y)``."""
+    if not len(cells):
+        return ()
+    idx = cells[np.linspace(0, len(cells) - 1, min(len(cells), most)).astype(np.int64)]
+    la, lo = to_ll(c.e[idx], c.n[idx])
+    return tuple((round(float(a), 7), round(float(b), 7), round(float(v), 3))
+                 for a, b, v in zip(la, lo, y[idx], strict=True))
+
+
+def _contact_level(c: _t.Any, meets: np.ndarray, tol: float) -> np.ndarray:
+    """The cells of the group's LARGEST contact level: its ground-meeting
+    cells (``meets``) in the bin of the level tolerance holding the most
+    (ties: the lower) -- what a ground seat reads (review §4 rule 5)."""
+    at = np.nonzero(meets & np.isfinite(c.h))[0]
+    if not len(at):
+        return at
+    yb = np.round(c.h[at] / tol).astype(np.int64)
+    vals, cnt = np.unique(yb, return_counts=True)
+    return at[yb == int(vals[cnt == cnt.max()].min())]
+
+
+def _part_feet(parts: _t.Sequence[_t.Any], tol: float) -> tuple:
+    """A group with no water cell (M4): its lowest FOOTED parts' centres and
+    bases ``(lat, lon, base_y)`` (within ``tol`` of the lowest), else every
+    part's -- its place and what rule 6 reads."""
+    footed = [p for p in parts if getattr(p, "feet", ())] or list(parts)
+    if not footed:
+        return ()
+    lo = min(float(p.base_y) for p in footed)
+    return tuple((round(float(p.lat), 7), round(float(p.lon), 7), round(float(p.base_y), 3))
+                 for p in footed if float(p.base_y) <= lo + tol)[:CELLS_MAX]
+
+
+def _isolated(airport: _t.Any, law: _t.Any, cls: _t.Mapping[int, str],
+              members_of: _t.Mapping[int, list], part_of: _t.Mapping[int, _t.Any],
+              adapted: frozenset) -> dict[int, "str | None"]:
+    """``gid -> refusal`` (``None``: admitted) of every ``building`` group
+    under ``isolated_seat.group_witness`` (review beta12-r2 §3)."""
+    from .isolated_seat import group_witness
+    from .open_frame_seat import OPEN_KINDS
+    pl = law.tables.structures.placement
+    unit_of: dict[str, tuple[str, float]] = {}
+    open_frames: set[str] = set()
+    for u in airport.partition.units:
+        if u.members and all(str(getattr(x, "deck_kind", "") or "") in OPEN_KINDS
+                             for x in u.members):
+            open_frames.update(str(m.id) for m in u.members)
+        for m in u.members:
+            unit_of[str(m.id)] = (str(u.id), float(getattr(u, "agl_m", 0.0) or 0.0))
+    kw = {"span_max_m": float(pl.group_span_max_m), "split_tol_m": float(pl.split_tol_m),
+          "step_m": float(law.tables.emit.cockpit.motion_step_m),
+          "wall_min_h_m": float(pl.chain_min_height_m),
+          "base_min_fraction": float(pl.isolated_base_min_fraction),
+          "sheet_max_aspect": float(pl.isolated_sheet_max_aspect),
+          "reach_m": float(pl.rigid_reach_m)}
+    return {gid: group_witness([part_of[q] for _m, ps in mems for q in ps if q in part_of],
+                               list({id(m): m for m, _ps in mems}.values()), unit_of,
+                               open_frames, adapted=adapted, **kw)
+            for gid, mems in members_of.items() if cls[gid] == "building"}
+
+
+def _probes(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
+            reads: _t.Mapping[int, tuple], part_of: _t.Mapping[int, _t.Any],
+            box: _t.Mapping[int, tuple], zdem: _t.Callable, xy_of: _t.Callable
+            ) -> dict:
+    """``gid -> group_piece.Probe`` of every group (module doc, step 9)."""
+    from .group_piece import Probe
+    out = {}
+    for gid, mems in members_of.items():
+        pids = [q for _m, ps in mems for q in ps]
+        parts = [part_of[q] for q in pids if q in part_of]
+        rd = reads.get(gid)
+        footed = any(getattr(p, "feet", ()) for p in parts)
+        if rd is not None:
+            c, dem = rd[0], rd[6]
+            low = float(np.nanmin(c.h)) if np.isfinite(c.h).any() else None
+            d = dem[np.isfinite(dem)]
+            under = float(np.median(d)) if len(d) else None
+        else:
+            feet = _part_feet(parts, float("inf"))
+            low = min((f[2] for f in feet), default=None)
+            e, n = xy_of(np.array([f[0] for f in feet]), np.array([f[1] for f in feet]))
+            d = zdem(e, n)
+            d = d[np.isfinite(d)]
+            under = float(np.median(d)) if len(d) else None
+        b = np.asarray([box[q] for q in pids if q in box], float).reshape(-1, 4)
+        line = None if rd is None else (rd[5].y if rd[5] is not None else rd[2].root)
+        per_row = Counter()
+        for m, ps in mems:
+            per_row[str(m.id)] += len(ps)
+        out[gid] = Probe(frozenset(per_row), len(pids), cls[gid] == "building", low, under,
+                         None if rd is None else rd[8], rd is not None or footed, b, line,
+                         dict(per_row))
+    return out
+
+
 def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
     """THE GROUP RECORDS of ``airport`` (module doc) and the build's stats
     (``seconds``, ``reader_s``, ``classes``, ``levels`` by kind/verdict,
@@ -319,7 +426,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
     t0 = time.perf_counter()
     part = getattr(airport, "partition", None)
     stats: dict[str, _t.Any] = {"seconds": 0.0, "reader_s": 0.0, "pieces": [],
-                                "candidates": []}
+                                "candidates": [], "isolated": {}, "piece": {}}
     if part is None or getattr(part, "footprint", None) is None:
         return (), stats
     seat = seat_plan(None, airport, law)
@@ -352,6 +459,15 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
         pc.setdefault(int(a), set()).add(int(b))
         pc.setdefault(int(b), set()).add(int(a))
     box = _box_xy(part, to_xy) if to_xy is not None else {}
+    part_of = {int(p.pid): p for u in part.units for m in u.members for p in m.parts}
+
+    def xy_of(la, lo):
+        la, lo = np.asarray(la, float), np.asarray(lo, float)
+        if to_xy is not None:
+            return to_xy(lo, la)
+        one = airport.frame.transformers()[0]
+        pts = [one(float(b), float(a)) for a, b in zip(la, lo, strict=True)]
+        return (np.array([q[0] for q in pts], float), np.array([q[1] for q in pts], float))
     contents = set()
     fv = part.footprint
     if getattr(fv, "contents", None) is not None:
@@ -372,8 +488,8 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
         rd, how, ev = group_read(c, sc, kw, cells_min)
         tr += time.perf_counter() - t1
         g = _ul._Grid(c)
-        stretches, door, modal, air = _perimeter(c, g, near, _ul.LEVEL_DZ, to_ll,
-                                                 float(kw["frontage_m"]), float(kw["band_m"]))
+        stretches, door, modal, air, legacy, meets = _perimeter(
+            c, g, near, _ul.LEVEL_DZ, to_ll, float(kw["frontage_m"]), float(kw["band_m"]))
         dem = zdem(c.e, c.n)
         lows = (g.covers(np.concatenate([lv.cells for lv in rd.levels if lv.kind == "lower"]),
                          sc.e, sc.n)
@@ -382,7 +498,10 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
         sdem = zdem(sc.e, sc.n) if sc is not None else np.zeros(0)
         z0 = _z0_estimate(modal, None if door is None else door.y, c, dem, sc, sdem, rd.root,
                           split, lows)
-        reads[gid] = (c, g, rd, how, stretches, door, dem, air, z0, modal)
+        z0_l = _z0_estimate(legacy[1], None if legacy[0] is None else legacy[0].y, c, dem, sc,
+                            sdem, rd.root, split, lows)
+        reads[gid] = (c, g, rd, how, stretches, door, dem, air, z0, modal,
+                      (*legacy, z0_l), meets)
         stats["pieces"].extend((gid, *p) for p in rd.pieces)
         stats["candidates"].extend((gid, u) for u in rd.candidates)
     stats["reader_s"] = round(tr, 2)
@@ -393,20 +512,31 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
             if en is None:
                 continue
             for here, there in ((en.a, en.b), (en.b, en.a)):
-                z_other = reads.get(there.gid, (None,) * 10)[8]
+                z_other = reads.get(there.gid, (None,) * 12)[8]
                 if here.gid < 0 or z_other is None:
                     continue
                 x, y = to_xy(np.array([here.at[1]]), np.array([here.at[0]]))
                 land.setdefault(here.gid, []).append((float(x[0]), float(y[0]),
                                                       z_other + here.y))
+    from .group_piece import pieces
+    verdicts = pieces(_probes(members_of, cls, reads, part_of, box, zdem, xy_of), storey,
+                      float(law.tables.structures.placement.rigid_reach_m))
+    iso = _isolated(airport, law, cls, members_of, part_of, frozenset(seat.adapted))
+    stats["isolated"] = iso
+    stats["piece"] = {g: (v.piece, v.carrier, v.host) for g, v in verdicts.items()}
+    legacy_cls = dict(cls)
+    for gid, why in iso.items():
+        if why is None and getattr(verdicts.get(gid), "piece", "") != "air":
+            cls[gid] = "isolated"
     out = []
     for gid in sorted(members_of):
         mems = members_of[gid]
         pids = tuple(sorted(p for _m, ps in mems for p in ps))
         rows = tuple(sorted({str(m.id) for m, _ps in mems}))
         en = ends.get(gid)
-        rides = None
-        if not any(feet.get(p) for p in pids):
+        vd = verdicts.get(gid)
+        rides = vd.carrier if vd is not None and vd.carrier is not None else None
+        if rides is None and not any(feet.get(p) for p in pids):
             votes = Counter(groups[o] for p in pids for o in pc.get(p, ())
                             if groups.get(o, gid) != gid)
             rides = votes.most_common(1)[0][0] if votes else None
@@ -419,15 +549,25 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
             members.append(Member(str(m.id), tuple(ps), rel,
                                   "exact" if len(rows) == 1 or zy != 0.0 else "assumed",
                                   round(agl.get(ps[0], 0.0) - zy, 3)))
+        parts = [part_of[q] for q in pids if q in part_of]
         rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),
                           tuple(sorted(p for p in pids if p in seat.adapted)), ends=en,
                           sloped_base=bool(mems) and all(_qualifies(m, rms_max) for m, _ps in mems),
+                          piece="" if vd is None else vd.piece,
+                          carrier=None if vd is None else vd.carrier,
+                          ground_y=(None if vd is None else
+                                    round(-float(agl.get(pids[0], 0.0)), 3)),
                           map_keys=tuple(sorted(keys.get(gid, ()), key=str)),
-                          under_keys=ukeys.get(gid, ()))
+                          under_keys=ukeys.get(gid, ()),
+                          legacy=(legacy_cls[gid], None, (), None))
         if gid in reads:
             rec = _with_levels(rec, reads[gid], land.get(gid, ()), storey, split,
                                float(kw["band_m"]), to_ll, judge, float(kw["level_min_m2"]))
-        out.append(rec)
+        if rec.cls == "isolated":
+            rec = _dc.replace(rec, contacts=_lowest_feet(parts, law))
+        elif gid not in reads:
+            rec = _dc.replace(rec, contacts=_part_feet(parts, _ul.LEVEL_DZ))
+        out.append(_dc.replace(rec, at=_place_of(rec, parts)))
     stats["seconds"] = round(time.perf_counter() - t0, 2)
     stats["classes"] = class_counts(out)
     return tuple(out), stats
@@ -438,7 +578,8 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
                  ) -> GroupRecord:
     """``rec`` with its levels, perimeter, door line, zero and samples; the
     levels' rings drop pieces under ``min_m2`` (:func:`_outline`)."""
-    c, g, rd, how, stretches, door, dem, air, z0, modal = got
+    c, g, rd, how, stretches, door, dem, air, z0, modal = got[:10]
+    (old, old_modal, z0_l), meets = got[10], got[11]
     airside = np.zeros(len(c.h), dtype=bool)
     airside[air] = True
     taken = np.zeros(len(c.h), dtype=bool)
@@ -454,6 +595,7 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
     root = _level("root", rd.root, len(near_root) * g.s * g.s, 1, root_cells, c, g, to_ll,
                   why=f"root:{how}", min_m2=min_m2)
     door_at = modal[::max(1, -(-len(modal) // DOOR_MAX))] if door is not None else ()
+    old_at = old_modal[::max(1, -(-len(old_modal) // DOOR_MAX))] if old is not None else ()
     # O5's posts: the uprights whose bottoms reach a floor the ground meets
     # (the root or an accepted level, within the contact band); a fascia or
     # an eave hanging in the air is no post
@@ -464,10 +606,41 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
                           & (np.min(np.abs(c.h[:, None] - floors_y[None, :]), axis=1)
                              <= band))[0]
     floors = near_root[c.surf[near_root]]
+    from .underside_levels import LEVEL_DZ
     return _dc.replace(rec, levels=(root, *levels), perimeter=stretches, door_line=door,
                        root_how=how, z0_est=z0, posts=_sample(post, c, c.h, to_ll),
                        floors=_sample(floors, c, c.u, to_ll),
-                       door_xy=tuple((float(c.e[i]), float(c.n[i])) for i in door_at))
+                       door_xy=tuple((float(c.e[i]), float(c.n[i])) for i in door_at),
+                       door_cells=tuple(p[:2] for p in _ll_of(modal, c, c.h, to_ll, CELLS_MAX)),
+                       contacts=_ll_of(_contact_level(c, meets, LEVEL_DZ), c, c.h, to_ll,
+                                       CELLS_MAX),
+                       legacy=(rec.legacy[0], old,
+                               tuple((float(c.e[i]), float(c.n[i])) for i in old_at), z0_l))
+
+
+def _lowest_feet(parts: _t.Sequence[_t.Any], law: _t.Any) -> tuple:
+    """An ``isolated`` group's lowest contact feet ``(lat, lon, y)``
+    (``placement_motion.lowest_contact_feet`` at the motion step)."""
+    from .placement_motion import lowest_contact_feet
+    feet = [f for p in parts if not p.line for f in p.feet]
+    low = lowest_contact_feet(feet, float(law.tables.emit.cockpit.motion_step_m)) if feet else ()
+    return tuple((round(float(f[0]), 7), round(float(f[1]), 7), round(float(f[2]), 3))
+                 for f in low)[:CELLS_MAX]
+
+
+def _place_of(rec: GroupRecord, parts: _t.Sequence[_t.Any]) -> "tuple[float, float] | None":
+    """The record's PLACE: its root's centre, else its door line's, else its
+    contacts', else its parts' (module doc, step 9)."""
+    root = next((lv.at for lv in rec.levels if lv.kind == "root"), None)
+    if root is not None:
+        return root
+    if rec.door_line is not None:
+        return rec.door_line.at
+    pts = [p[:2] for p in rec.contacts] or [(float(p.lat), float(p.lon)) for p in parts]
+    if not pts:
+        return None
+    return (round(float(np.mean([a for a, _b in pts])), 7),
+            round(float(np.mean([b for _a, b in pts])), 7))
 
 
 def with_planar(airport: _t.Any, planar: _t.Any, law: _t.Any) -> _t.Any:
@@ -484,7 +657,9 @@ def with_planar(airport: _t.Any, planar: _t.Any, law: _t.Any) -> _t.Any:
     sp = seat_plan(planar, airport, law)
     # RULINGS 2026-12-07g: the record's class is the class -- an excepted
     # group holds no map, a building group every map it carries the vote of
-    skip = frozenset(r.gid for r in recs if r.excepted)
+    from ..model.group_record import EXCEPTED
+    skip = frozenset(r.gid for r in recs
+                     if (r.legacy[0] if r.legacy else r.cls) in EXCEPTED)
     ukeys = _keys_of(map_groups(airport, sp.groups, skip, sp.adapted))
     return _dc.replace(airport, group_records=tuple(
         _dc.replace(r, adapted_pids=tuple(p for p in r.pids if p in sp.adapted),

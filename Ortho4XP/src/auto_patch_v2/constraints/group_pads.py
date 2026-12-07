@@ -106,10 +106,8 @@ def _cells_over(tree, keys: list, cells: _t.Mapping[int, list]
 def _level(hs: np.ndarray, storey: float = 0.0) -> tuple[float, int]:
     """``(y_k, evidence)``: the evidence counted at the floor read, then the
     ground line applied (C1)."""
-    from ..airport.underside_levels import ground_line
-    from ..geom.underside_map import _floor_plane
-    y = round(_floor_plane(hs, 0.0), 3)
-    return round(ground_line(y, storey), 3), int(np.sum(np.abs(hs - y) <= LEVEL_DZ))
+    from ..airport.underside_levels import root_level
+    return root_level(hs, storey)
 
 
 def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],

@@ -632,6 +632,19 @@ class BuildingPad:
     #: stand at least this far under its frontage level carries a LOWER
     #: level (``planar/low_level``); ``0`` disarms it
     low_level_min_step_m: float = 0.0
+    #: THE WATER-LINE LEVEL READER (spec beta12-seating-core §2.3; RULINGS
+    #: 2026-12-07a (6) "one minimum floor area, measured from the captures";
+    #: ``airport/underside_levels.water_law``): a floor piece founds a level
+    #: from this area (m2; PROVISIONAL until the R1 census is recorded) ...
+    level_min_m2: float = 50.0
+    #: ... more than ``underside_levels.MANY_LEVELS`` lower heights, and
+    #: every upper level (E3), read from this area (m2)
+    level_many_min_m2: float = 250.0
+    #: ... a piece's parts narrower than this are no level (m; 12-05e (1))
+    level_narrow_m: float = 3.0
+    #: ... and a group's root is its OWN read from this many seat cells
+    #: (``constraints/group_pads.LEVEL_CELLS_MIN``'s value)
+    level_cells_min: int = 50
     #: A SPLIT-LEVEL BUILDING (owner 2026-11-05, ``airport/split_level``):
     #: a wall side counts as CLOSED at a height where its wall faces cover
     #: at least this share of the side's length; ``0`` disarms the reader

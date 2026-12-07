@@ -465,6 +465,11 @@ class RebakePlan:
     #: ``gid``, ``z0`` (MSL of every member's authored y = 0), ``source``,
     #: ``pids``, the pads pinned at z0 + y_k.  Empty in an older plan.
     group_seats: tuple[_t.Mapping[str, _t.Any], ...] = ()
+    #: THE GROUP RECORDS (spec beta12-seating-core §2.1; ``model/
+    #: group_record``): one mapping per footprint-view group after connector
+    #: parting, built at the pack stage (``airport/group_record``).  R1:
+    #: carried, read by the scorecard only.  Empty in an older plan.
+    groups: tuple[_t.Mapping[str, _t.Any], ...] = ()
 
     def bounds(self) -> tuple[float, float, float, float]:
         """``(min_lon, min_lat, max_lon, max_lat)`` over every witness."""
@@ -506,6 +511,7 @@ class RebakePlan:
                if self.footprint_groups else {}),
             **({"group_seats": [dict(r) for r in self.group_seats]}
                if self.group_seats else {}),
+            **({"groups": [dict(r) for r in self.groups]} if self.groups else {}),
             "units": [{
                 "id": u.id, "anchor": [u.anchor[0], u.anchor[1]], "agl_m": u.agl_m,
                 "members": [{
@@ -692,7 +698,8 @@ class RebakePlan:
                    perimeters=tuple(dict(r) for r in d.get("perimeters", ()) or ()),
                    footprint_groups=tuple((int(p), int(g)) for p, g in
                                           d.get("footprint_groups", ()) or ()),
-                   group_seats=tuple(dict(r) for r in d.get("group_seats", ()) or ()))
+                   group_seats=tuple(dict(r) for r in d.get("group_seats", ()) or ()),
+                   groups=tuple(dict(r) for r in d.get("groups", ()) or ()))
 
     @classmethod
     def from_json(cls, text: str) -> "RebakePlan":

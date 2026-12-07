@@ -287,7 +287,8 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
          authored_seats: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
          free_decks: _t.Mapping[str, _t.Mapping[str, _t.Any]] | None = None,
          perimeters: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
-         group_seats: _t.Sequence[_t.Mapping[str, _t.Any]] = ()) -> RebakePlan:
+         group_seats: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
+         group_records: _t.Sequence[_t.Mapping[str, _t.Any]] = ()) -> RebakePlan:
     """The units and witnesses for ``airport``'s pack (see module doc).
 
     ``objects`` are the planar pass's placed objects (read from the
@@ -380,7 +381,8 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
                       origin_tile=_origin_tile(airport),
                       perimeters=tuple(dict(r) for r in perimeters),
                       footprint_groups=groups,
-                      group_seats=tuple(dict(r) for r in group_seats))
+                      group_seats=tuple(dict(r) for r in group_seats),
+                      groups=tuple(dict(r) for r in group_records))
 
 
 def _witness(pack_root: "str | None", airport) -> _t.Callable[..., "str | None"]:

@@ -1,0 +1,151 @@
+"""Twins for the GROUP RECORD (spec beta12-seating-core-20261207 §2.1-§2.3,
+§3.1, §3.4; RULINGS 2026-12-07a): the data module round-trips JSON exactly
+and rides the rebake plan; the witness rules (``airport/level_witness``)
+and the door-line read (``airport/group_perimeter``) on synthetic grids.
+Headless: no capture, no pack."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from auto_patch_v2.airport import group_perimeter as GP  # noqa: E402
+from auto_patch_v2.airport import level_witness as LW  # noqa: E402
+from auto_patch_v2.airport import underside_levels as UL  # noqa: E402
+from auto_patch_v2.model import group_record as M  # noqa: E402
+from auto_patch_v2.model.rebake import RebakePlan  # noqa: E402
+
+
+def _record(cls="building"):
+    lv = M.Level("lower", -2.89, 353.0, 1, (((43.5, 16.2), (43.5, 16.3), (43.6, 16.3)),),
+                 0.0, 0.0, 0.0, "none", True, "model", 1.319, (43.53, 16.29))
+    root = M.Level("root", -0.93, 188.0, 1, (), 0.0, 0.0, 0.0, "none", True, "root:own",
+                   None, (43.53, 16.29))
+    return M.GroupRecord(
+        2500, cls, (2500, 2501), ("dsf:obj127", "dsf:obj132"),
+        (M.Member("dsf:obj127", (2500,), "rigid", "exact", 0.0),
+         M.Member("dsf:obj132", (2501,), "connects:3,4", "assumed", 0.25)),
+        (2501,), (root, lv),
+        (M.Stretch("airside", 16, 1.052, 16.0, (43.537, 16.300)),),
+        M.DoorLine(2.992, 47.0, 47, 0.038, (43.536, 16.298)),
+        M.Ends(M.End(3, (43.1, 16.1), 0.5), M.End(-1, (43.2, 16.2), 0.0), 120.5,
+               "deck.shear_max_grade"),
+        "own", 14.772, ((43.5, 16.2, 0.1),), ((43.5, 16.2, -0.9),),
+        {"z0": 14.77, "source": "airside"}, map_keys=(("dsf:obj127",),))
+
+
+def test_record_round_trips_json_exactly():
+    r = _record()
+    text = json.dumps(r.to_dict(), sort_keys=True)
+    back = M.GroupRecord.from_dict(json.loads(text))
+    assert back == r                                   # map_keys stay in memory
+    assert back.map_keys == () and json.dumps(back.to_dict(), sort_keys=True) == text
+    assert not r.excepted and _record("soft").excepted
+
+
+def test_every_class_counted_and_one_per_group():
+    recs = [_record("building"), _record("soft"), _record("long_connector")]
+    got = M.class_counts(recs)
+    assert set(got) == set(M.CLASSES) and sum(got.values()) == len(recs)
+    assert got["building"] == got["soft"] == got["long_connector"] == 1
+
+
+def test_records_ride_the_rebake_plan():
+    plan = RebakePlan(icao="ZZZZ", pack_name="p", pack_root="/p", units=(), skipped=(),
+                      counts={}, groups=(_record().to_dict(),))
+    back = RebakePlan.from_json(plan.to_json())
+    assert back == plan
+    assert M.records_of(back) == (_record(),)
+    assert M.records_of(json.loads(plan.to_json())) == (_record(),)
+    bare = RebakePlan(icao="ZZZZ", pack_name="p", pack_root="/p", units=(), skipped=(),
+                      counts={})
+    assert "groups" not in json.loads(bare.to_json())  # an older plan's bytes
+    assert M.records_of(bare) == ()
+
+
+# -- the witness rules (§3.4) -------------------------------------------------
+
+def _grid(h, s=1.0):
+    """A flat ``_Water`` of ``h`` (rows north, columns east) and its grid."""
+    h = np.asarray(h, float)
+    ii, jj = np.nonzero(np.isfinite(h))
+    e, n = (jj + 0.5) * s, (ii + 0.5) * s
+    z = np.full(len(ii), np.nan)
+    c = UL._Water(e, n, h[ii, jj], h[ii, jj], np.ones(len(ii), bool), z.copy(), h[ii, jj],
+                  z.copy(), np.full(len(ii), s))
+    return c, UL._Grid(c)
+
+
+def _level(kind, y, cells):
+    return SimpleNamespace(kind=kind, y=y, cells=np.asarray(cells))
+
+
+def test_a_small_lower_move_stands_on_the_model():
+    c, g = _grid(np.zeros((4, 4)))
+    dem = np.full(len(c.h), 100.0)
+    lv = _level("lower", -2.0, np.arange(4))
+    w, ok, why, move = LW.judge(lv, 101.0, c, g, dem, np.zeros(len(c.h), bool), (), 3.0)
+    assert (w, ok, why, move) == ("none", True, "model", 1.0)
+
+
+def test_a_storey_move_needs_a_witness():
+    c, g = _grid(np.zeros((10, 10)))
+    dem = np.full(len(c.h), 100.0)
+    lv = _level("lower", -5.0, np.arange(len(c.h)))
+    none = np.zeros(len(c.h), bool)
+    assert LW.judge(lv, 101.0, c, g, dem, none, (), 3.0)[:3] == ("none", False, "unwitnessed")
+    # terrain: the DEM along the footprint's rim agrees with z0* + y (96)
+    rim = (c.e < 1) | (c.e > 9) | (c.n < 1) | (c.n > 9)
+    dem2 = np.where(rim, 96.0, dem)
+    assert LW.judge(lv, 101.0, c, g, dem2, none, (), 3.0)[:2] == ("terrain", True)
+
+
+def test_an_airside_face_witnesses_only_at_the_level():
+    h = np.zeros((4, 4))
+    h[0, :] = 4.0                                       # the level's own bottom
+    c, g = _grid(h)
+    dem = np.full(len(c.h), 100.0)
+    up = _level("upper", 4.0, np.arange(4))
+    air = np.zeros(len(c.h), bool)
+    air[4] = True                                       # the root's facade, at 0
+    assert LW.judge(up, 100.0, c, g, dem, air, (), 3.0)[:2] == ("none", False)
+    air[0] = True                                       # a face at the level
+    assert LW.judge(up, 100.0, c, g, dem, air, (), 3.0)[:2] == ("airside", True)
+
+
+def test_a_connector_end_witnesses_a_level():
+    c, g = _grid(np.zeros((4, 4)))
+    dem = np.full(len(c.h), 100.0)
+    up = _level("upper", 4.0, np.arange(4))
+    none = np.zeros(len(c.h), bool)
+    end = [(float(c.e[1]), float(c.n[1]), 104.2)]
+    assert LW.judge(up, 100.0, c, g, dem, none, end, 3.0)[:2] == ("connector", True)
+    far = [(float(c.e[1]), float(c.n[1]), 106.0)]
+    assert LW.judge(up, 100.0, c, g, dem, none, far, 3.0)[:2] == ("none", False)
+
+
+# -- the door line (§3.1) ------------------------------------------------------
+
+def test_the_door_line_is_the_modal_bottom_of_the_airside_frontage():
+    # a 10 x 10 building: its airside half (south) stands at +2.97 and meets
+    # the apron there, its landside half at 0 (the root; more than the
+    # frontage away); a fascia row at +7.5 hangs over the landside edge
+    h = np.full((10, 10), 0.0)
+    h[:5, :] = 2.97
+    h[-1, :] = 7.5
+    c, g = _grid(h)
+    near = lambda e, n: np.asarray(n) < 1.0          # noqa: E731  the apron south
+    to_ll = lambda e, n: (np.asarray(n) * 1e-5, np.asarray(e) * 1e-5)  # noqa: E731
+    stretches, door, modal, air = GP.read(c, g, near, UL.LEVEL_DZ, to_ll, 3.0, 1.0)
+    assert door is not None and abs(door.y - 2.97) < 0.05
+    assert door.stations == 10 and door.spread_m < 0.05
+    faces = {s.face for s in stretches}
+    assert faces == {"airside", "ground"}
+    # the fascia is no bottom: the stretch behind it reads the floor at 0
+    assert all(abs(s.y_bottom - 7.5) > 1.0 for s in stretches)
+    assert any(s.face == "airside" and abs(s.y_bottom - 2.97) < 0.05 for s in stretches)

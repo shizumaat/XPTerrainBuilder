@@ -485,6 +485,13 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     airport = _dc.replace(airport, flat_pack=_fpv)
     lrep.flat_pack = _flat_pack.record(_fpv)
     _say("  " + _flat_pack.log_line(icao, _fpv), out)
+    # spec beta12-seating-core §2.2 (G1): THE GROUP RECORDS, built ONCE here
+    # off the view, the clusters and the maps above (``airport/group_record``)
+    from ..airport import group_record as _grec
+    _t = time.perf_counter()
+    airport, _gst = _grec.attach_group_records(airport, law)
+    _sub["group_records"] = time.perf_counter() - _t
+    _say("  " + _grec.log_line(icao, airport.group_records, _gst), out)
     # §16g (8)/(9) (owner RULINGS 2026-09-14w): the cluster count, SAID.
     # HECA's round-5 build priced 0 cluster cross-links while
     # ``plan_clusters`` on the same plan returned 2, and nothing in the

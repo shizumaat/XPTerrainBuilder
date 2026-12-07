@@ -1011,6 +1011,43 @@ def _plain_spread(v: list) -> float:
     return max(zs) - min(zs) if len(zs) > 1 else 0.0
 
 
+#: a group's declared class from its bodies' (spec beta12 §2.1 ``cls``
+#: precedence; a group with none declared is a ``building``)
+_GROUP_ORDER = ("long_connector", "bridge", "pit", "shell", "soft")
+
+
+def group_classes(shares: dict) -> dict[int, str]:
+    """``group -> class`` from its bodies' declared classes (spec
+    beta12-seating-core R1 bar: the group records' class counts against
+    these): the first of :data:`_GROUP_ORDER` any body declares, else
+    ``building``."""
+    seen = collections.defaultdict(set)
+    for (g, _u), v in shares.items():
+        seen[g].update(c for _z, c in v if c)
+    return {g: next((k for k in _GROUP_ORDER if k in cs), "building")
+            for g, cs in seen.items()}
+
+
+def record_class_lines(rebake: dict, census: dict[int, str]) -> list[str]:
+    """The plan's group records' classes (``RebakePlan.groups``) against
+    :func:`group_classes`, joined by group id: counts both ways and the
+    groups that disagree."""
+    recs = {int(r["gid"]): str(r["cls"]) for r in rebake.get("groups") or ()}
+    if not recs:
+        return ["  group records: none in the plan"]
+    both = sorted(set(recs) & set(census))
+    bad = [g for g in both if recs[g] != census[g]]
+    rc = collections.Counter(recs[g] for g in both)
+    cc = collections.Counter(census[g] for g in both)
+    out = [f"  group classes, records vs bodies' declared ({len(both)} groups with "
+           f"written bodies; {len(recs)} records): "
+           + ", ".join(f"{k} {rc.get(k, 0)}/{cc.get(k, 0)}"
+                       for k in sorted(set(rc) | set(cc))),
+           f"  groups whose record class differs from its bodies' {len(bad)}"]
+    out += [f"    g{g}: record {recs[g]}, bodies {census[g]}" for g in bad[:12]]
+    return out
+
+
 def print_rigidity(label: str, s: dict) -> None:
     print(f"RIGIDITY {label}: grouped written bodies {s['bodies']}; shares "
           f"{s['shares']}; multi-body {s['multi']}; spread > 0.05 m {s['over_005']}; "
@@ -1041,7 +1078,9 @@ def _census_rigidity(args) -> int:
         groups = stage_groups(os.path.join(os.path.dirname(path),
                                            f"o4_v2_rebake_{icao}.json"))
         STRADDLE[0] = 0
-        print_rigidity(icao, rigidity_summary(rigidity_shares(placement, rebake, groups)))
+        shares = rigidity_shares(placement, rebake, groups)
+        print_rigidity(icao, rigidity_summary(shares))
+        print("\n".join(record_class_lines(rebake, group_classes(shares))))
         print(f"  bodies straddling two groups (one rigid mesh, two group zeros "
               f"possible): {STRADDLE[0]}")
         und = rigidity_summary(rigidity_shares(placement, rebake, groups, strict=True)

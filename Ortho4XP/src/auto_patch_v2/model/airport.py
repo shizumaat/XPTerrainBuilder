@@ -599,6 +599,11 @@ class Airport:
     #: keyed as :attr:`undersides`; the seat groups' levels are read off it
     #: (``airport/underside_levels.water_levels``).  ``None`` = not derived.
     water: "dict | None" = None
+    #: THE GROUP RECORDS (spec beta12-seating-core §2; ``model/group_record``,
+    #: built once at the pack stage by ``airport/group_record.build``): one
+    #: per footprint-view group after connector parting.  ``None`` = not
+    #: built (an older capture; the replay builds them).
+    group_records: "tuple | None" = None
     #: RULINGS 2026-11-03 (answer 4 to Q-D, #1738): an installed COMPANION
     #: TERRAIN MESH's below-grade regions (``airport/terrain_mesh_witness``),
     #: read at load from the pre-build dump.  ``None`` = none installed (or a

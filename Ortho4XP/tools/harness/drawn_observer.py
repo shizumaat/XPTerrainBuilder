@@ -37,6 +37,9 @@ Lines (failing groups, each with a landmark and coordinates):
   (a perimeter row not "seated elsewhere").
 * ``seat_disagreement`` -- the pre-mesh zero of a row against its
   written zero; bar 0.05 m.
+* ``O1_connector_end``, ``O5_post_bottoms``, ``O7_ground_through_floor``,
+  ``O9_roof_levels`` -- off the plan's group records
+  (``observer_records``; spec beta12-seating-core §6, R1 data).
 
 :data:`NOT_MEASURED` names the lines no existing instrument reads yet.
 
@@ -70,20 +73,14 @@ MLAT = 111132.0
 _OUT = ("long_connector", "pit")
 
 LINES = ("O1_rigidity", "O2_airside_flush", "O3_contact_on_pad",
-         "O6_foot_residual", "unenforced", "seat_disagreement")
+         "O6_foot_residual", "unenforced", "seat_disagreement",
+         # spec beta12-seating-core §6 (R1 data): off the plan's group records
+         "O1_connector_end", "O5_post_bottoms", "O7_ground_through_floor", "O9_roof_levels")
 
 NOT_MEASURED = {
-    "O1_connector_end": "no connector record publishes the two groups it "
-                        "joins with its end stations (G1 group record)",
     "O4_steps_off_wall": "census.py terrace families are not per group",
-    "O5_post_bottoms": "no reader of post bottoms (a raised part has no "
-                       "contact cell; geom_pts keep the lowest surface)",
-    "O7_ground_through_floor": "no census of floor undersides inside a "
-                               "footprint with pits excepted by class",
     "O8_apron_near_pads": "law-true rows near pads: census.py / check_grade, "
                           "not per group",
-    "O9_roof_levels": "the water-line level reader is not on main "
-                      "(underside_census water_lines, parked branch)",
 }
 
 
@@ -284,14 +281,17 @@ def card(placement: dict, rebake: dict, surface, role, *, label: str = "",
     pads, pavement = _law_sets(law)
     elevated_m = float(law.tables.structures.rebake.elevated_base_m)
     perim = _perimeter_rows(rebake)
-    lines = {k: {"bar": _BARS[k][0], "values": {}, "failing": []} for k in LINES}
+    from observer_records import record_lines
+    lines = {k: {"bar": _BARS[k][0], "values": {}, "failing": []} for k in _BARS}
+    lines.update(record_lines(placement, rebake, surface, zero_of=zero_of,
+                              members_of=_members))
     cells = [0, 0]
     for key, members in sorted(groups(placement, rebake).items()):
         vals = group_lines(members, perim, surface, role, pads, pavement, elevated_m)
         cells[0] += vals["_pad_cells"]
         cells[1] += vals["_pad_on"]
         place = _place(members)
-        for k in LINES:
+        for k in _BARS:
             if vals[k] is None:
                 continue
             bar, tol = _bar(k, vals)
@@ -323,11 +323,14 @@ def _control_of(key: str, row: dict, base: dict) -> "dict | None":
 def moved(rep: "dict | None", base: "dict | None") -> list[str]:
     """R7.3 (1): every failing group worse than the control by more than
     its line's tolerance (a group the control lacks: worse than its bar
-    by more than that).  Nothing to compare -> ``[]``."""
+    by more than that).  Nothing to compare -> ``[]``; a line the control
+    card does not carry is not compared."""
     if not rep or not base:
         return []
     out = []
     for k in LINES:
+        if k not in base.get("lines", {}):
+            continue        # a line the control does not read: data only
         now = rep.get("lines", {}).get(k, {})
         was = base.get("lines", {}).get(k, {}).get("values", {})
         for key in now.get("failing", ()):
@@ -346,7 +349,8 @@ def moved(rep: "dict | None", base: "dict | None") -> list[str]:
 def counts_line(rep: dict) -> str:
     """``O1 a/b, O2 c/d, ...``: failing / measured groups per line."""
     return ", ".join(f"{k.split('_')[0]} {len(rep['lines'][k]['failing'])}/"
-                     f"{len(rep['lines'][k]['values'])}" for k in LINES)
+                     f"{len(rep['lines'][k]['values'])}" for k in LINES
+                     if k in rep["lines"])
 
 
 def card_lines(rep: dict, top: int = 5) -> list[str]:
@@ -354,7 +358,7 @@ def card_lines(rep: dict, top: int = 5) -> list[str]:
     out = [f"SCORECARD {rep.get('icao')} ({rep.get('label', '')}): {rep['groups']} "
            f"groups; contact cells on pads {rep['pad_cells_on']}/{rep['pad_cells']} "
            f"within {PAVE_M} m"]
-    for k in LINES:
+    for k in (k for k in LINES if k in rep["lines"]):
         ln = rep["lines"][k]
         bad = sorted(ln["failing"], key=lambda g: -abs(ln["values"][g]["v"]))
         out.append(f"  {k:20s} failing {len(bad):4d} of {len(ln['values']):4d} groups")

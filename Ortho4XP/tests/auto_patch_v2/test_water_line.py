@@ -11,7 +11,8 @@ from auto_patch_v2.airport import underside_levels as U
 from auto_patch_v2.geom.water_line import _edge_samples, rasterise_water
 
 KW = {"slope_max": 0.01, "split_m": 0.5, "band_m": 1.0, "storey": 3.0, "frontage_m": 3.0,
-      "standing_min": 0.05, "inside_max": 0.5}
+      "standing_min": 0.05, "inside_max": 0.5, "level_min_m2": 50.0, "many_min_m2": 250.0,
+      "narrow_m": 3.0}
 
 
 def _box(x0, y0, x1, y1, z0, z1) -> np.ndarray:
@@ -62,18 +63,17 @@ def _cells(*parts) -> "U._Water":
                                np.full(len(ii), w.step)))
 
 
-def _read(*parts, root=0.0, per_cell=False):
+def _read(*parts, root=0.0):
     c = _cells(*parts)
     gr = U._Ground(c, U._Grid(c), KW["band_m"], KW["frontage_m"])
     seen = []
-    got = U.pad_read(c, gr, np.arange(len(c.h)), lambda held: seen.append(held) or root, KW,
-                     per_cell=per_cell)
+    got = U._pad_read(c, gr, np.arange(len(c.h)), lambda held: seen.append(held) or root, KW)
     return got, seen
 
 
 def _levels(*parts, **kw):
-    (root, levels, _rows), _seen = _read(*parts, **kw)
-    return [(lv.kind, lv.y) for lv in levels]
+    rd, _seen = _read(*parts, **kw)
+    return [(lv.kind, lv.y) for lv in rd.levels]
 
 
 def test_an_upright_face_has_its_bottom_edge():
@@ -91,13 +91,14 @@ def test_a_deck_wholly_on_posts_is_no_level_of_its_own():
 
 
 def test_a_building_larger_than_its_columns_is_one_level_per_piece():
-    """Owner question 1 (2026-12-05): per piece (the default) the slab over
-    columns is no level; 12-05d's per-cell reading keeps the part with
-    nothing beneath."""
+    """RULINGS 2026-12-07a (3) (owner question 1 of 2026-12-05): E2 is read
+    per PIECE -- a slab partly over columns is no level, and nothing of it
+    is read per cell (the flipped twin)."""
     t = [_box(0, 0, 60, 30, 5, 5.3), _box(1, 1, 59, 29, 5.3, 9.0)] + [
         _box(x, y, x + 0.5, y + 0.5, 0, 5) for x in (5, 15) for y in (5, 25)]
-    assert _levels(*t) == []
-    assert _levels(*t, per_cell=True) == [("upper", 5.3)]       # at the slab top (D1)
+    rd, _s = _read(*t)
+    assert rd.levels == ()
+    assert [c.why for c in rd.candidates] == ["beneath"]
 
 
 def test_a_canopy_on_one_row_of_posts_is_no_level():
@@ -115,7 +116,8 @@ def test_a_floor_inside_a_closed_wall_ring_is_no_level():
 def test_a_slab_with_a_skirt_beside_a_lower_wall_is_a_level_at_its_top():
     t = [_box(0, 0, 30, 30, 0, 4.04), _skirt_slab(32, 0, 72, 30, 4.08, 3.44),
          _box(40, 5, 62, 25, 4.08, 10.0)]
-    (root, levels, rows), _s = _read(*t)
+    rd, _s = _read(*t)
+    root, levels, rows = rd.root, list(rd.levels), rd.candidates
     assert [(lv.kind, lv.y) for lv in levels] == [("upper", 4.08)]
     assert levels[0].beneath == 0 and levels[0].standing >= 0.05 and levels[0].inside < 0.5
 
@@ -134,7 +136,8 @@ def test_a_jutting_floor_a_room_stands_on_is_no_level_per_piece():
 
 
 def test_a_pit_below_the_seat_is_a_lower_level_and_the_root_stays():
-    (root, levels, _r), seen = _read(_box(0, 0, 30, 30, 0, 4), _box(10, 10, 20, 20, -3.2, -3.0))
+    rd, seen = _read(_box(0, 0, 30, 30, 0, 4), _box(10, 10, 20, 20, -3.2, -3.0))
+    root, levels, _r = rd.root, list(rd.levels), rd.candidates
     assert root == 0.0 and [(lv.kind, lv.y) for lv in levels] == [("lower", -3.0)]
     assert len(seen) == 1 and seen[0][0].m2 >= 90          # the pit is held off the root
 
@@ -168,13 +171,15 @@ def test_a_hall_roof_inside_its_walls_is_no_level():
     walls = [_box(0, 0, 30, 0.3, 0, 8), _box(0, 29.7, 30, 30, 0, 8), _box(0, 0, 0.3, 30, 0, 8),
              _box(29.7, 0, 30, 30, 0, 8)]
     roof = [_box(0.3, 0.3, 29.7, 29.7, 8, 8.3), _box(5, 5, 25, 25, 8.3, 13)]
-    (root, levels, rows), _s = _read(*walls, *roof, per_cell=True)
+    rd, _s = _read(*walls, *roof)
+    root, levels, rows = rd.root, list(rd.levels), rd.candidates
     assert levels == [] and rows and min(r.inside for r in rows) >= 0.5
 
 
 def test_a_bare_raised_slab_with_nothing_standing_is_no_level():
     t = [_box(0, 0, 20, 30, 0, 10), _box(23, 0, 53, 30, 5, 5.3)]
-    (root, levels, rows), _s = _read(*t)
+    rd, _s = _read(*t)
+    root, levels, rows = rd.root, list(rd.levels), rd.candidates
     assert levels == [] and rows[0].beneath == 0 and rows[0].standing < 0.05
     room = _box(30, 5, 50, 25, 5.3, 9)                    # a room standing on it: a level
     assert _levels(*t, room) == [("upper", 5.3)]
@@ -183,13 +188,15 @@ def test_a_bare_raised_slab_with_nothing_standing_is_no_level():
 def test_a_canopy_on_posts_keeps_its_root_at_the_posts():
     t = [_box(0, 0, 30, 20, 4, 4.3)] + [_box(x, y, x + 0.4, y + 0.4, 0, 4)
                                         for x in (1, 14, 28) for y in (1, 18)]
-    (root, levels, _r), _s = _read(*t, root=0.0)
+    rd, _s = _read(*t, root=0.0)
+    root, levels, _r = rd.root, list(rd.levels), rd.candidates
     assert root == 0.0 and levels == []
 
 
 def test_an_ungrounded_roof_object_changes_no_root():
     t = [_box(0, 0, 30, 30, 0, 6), _box(-2, -2, 32, 32, 9, 9.4)]
-    (root, levels, _r), seen = _read(*t, root=0.0)
+    rd, seen = _read(*t, root=0.0)
+    root, levels, _r = rd.root, list(rd.levels), rd.candidates
     assert root == 0.0 and levels == [] and not seen[0]
 
 

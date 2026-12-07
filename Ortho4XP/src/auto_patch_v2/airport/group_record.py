@@ -1,0 +1,438 @@
+"""THE GROUP RECORD BUILDER (spec ``beta12-seating-core-20261207`` §2.2;
+the record itself is ``model/group_record``).
+
+Built ONCE at the pack stage (``pipeline/build.pack_stage``, after the
+view, the clusters and the underside and water maps), in this order:
+
+1. VIEW GROUPS after connector parting -- ``group_routing.seat_plan``'s
+   groups (``footprint_view.cut_view``: a cut connector, a long thin one
+   with its supports, a group of its own, 12-04c/g); free lines in none.
+2. CLASSES, one per group, first match: ``long_connector`` (a cut
+   connector's group), ``bridge`` (a free bridge's member), ``pit`` (a
+   runway-end walled plate or a portal in a cut), ``shell`` (most parts
+   adapt per part: a terrain-adapted frame, 12-04k (1)), ``soft`` (12-04a
+   (6), 12-03d), else ``building``.  ``isolated`` (the object stage's
+   lone-object admission) and ``free_line`` (no group) are counted, never
+   assigned here.  Read before the solve: the object stage's own class
+   seats (an airside deck, a refused bridge, a plate-led pit) are
+   post-solve and are not here.
+3. MAPS: the underside maps (the seat cells: ``underside_levels.
+   group_contacts``) and the water maps (the contact map) each group owns.
+4. LEVELS: ``underside_levels.group_read`` (spec one-seat-s2d §4, 12-07a
+   applied), the root first.
+5. PERIMETER and DOOR LINE: ``airport/group_perimeter``.
+6. WITNESSES: ``airport/level_witness`` on the pre-solve zero (§3.4).
+7. ENDS of each long connector: the parts at the two ends of its long axis
+   and the groups they touch.
+
+The record decides nothing in R1 (spec §7 R1: plans differ only by
+``groups``).  Nothing here names a pack, an object or an airport."""
+from __future__ import annotations
+
+import dataclasses as _dc
+import time
+import typing as _t
+from collections import Counter
+
+import numpy as np
+
+from ..model.group_record import End, Ends, GroupRecord, Level, Member, class_counts
+from .underside_levels import group_read
+
+__all__ = ["SAMPLES", "build", "attach_group_records", "log_line"]
+
+#: post bottoms and floor undersides kept per group for the scorecard (O5, O7)
+SAMPLES = 48
+#: the touching value for walls, roofs and decks (m; 12-07a (6))
+TOUCH_WALL_M = 1.0
+#: the long connector's slope cap's law key (``deck_profile``)
+CAP_KEY = "deck.shear_max_grade"
+
+
+def _projector(frame: _t.Any) -> _t.Callable:
+    """``to_ll(e, n) -> (lats, lons)`` over arrays in the airport frame."""
+    if getattr(frame, "crs", None):
+        from .unit_perimeter import projector
+        inv = projector(frame)[1]
+
+        def to_ll(e, n):
+            lo, la = inv(e, n)
+            return la, lo
+        return to_ll
+    one = frame.transformers()[1]
+
+    def to_ll_pts(e, n):
+        pts = [one(float(x), float(y)) for x, y in zip(np.ravel(e), np.ravel(n), strict=True)]
+        return (np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float))
+    return to_ll_pts
+
+
+def _dem_of(airport: _t.Any) -> _t.Callable[[np.ndarray, np.ndarray], np.ndarray]:
+    """``z(e, n)`` of the airport's DEM over arrays (``nan`` unread)."""
+    dem = getattr(airport, "dem", None)
+    many = getattr(dem, "z_many", None)
+
+    def z(e, n):
+        e, n = np.asarray(e, float), np.asarray(n, float)
+        if dem is None or not len(e):
+            return np.full(len(e), np.nan)
+        if many is not None:
+            return np.asarray(many(e, n), float)
+        out = np.full(len(e), np.nan)
+        for k, (x, y) in enumerate(zip(e, n, strict=True)):
+            try:
+                v = dem.z(float(x), float(y))
+            except Exception:
+                v = None
+            out[k] = np.nan if v is None else float(v)
+        return out
+    return z
+
+
+def _rings(cells: np.ndarray, c: _t.Any, g: _t.Any, to_ll: _t.Callable
+           ) -> tuple[tuple[tuple[float, float], ...], ...]:
+    """The outline rings (lat/lon) of ``cells`` on grid ``g``: each grid
+    row's runs as boxes, unioned, simplified at half a cell."""
+    import shapely
+    if not len(cells):
+        return ()
+    gi, gj = g.gi[cells], g.gj[cells]
+    order = np.lexsort((gj, gi))
+    gi, gj = gi[order], gj[order]
+    brk = np.r_[True, (gi[1:] != gi[:-1]) | (gj[1:] != gj[:-1] + 1)]
+    starts = np.nonzero(brk)[0]
+    ends = np.r_[starts[1:], len(gi)] - 1
+    s = g.s
+    x0 = (g.j0 + gj[starts]) * s
+    x1 = (g.j0 + gj[ends] + 1) * s
+    y0 = (g.i0 + gi[starts]) * s
+    u = shapely.union_all(shapely.box(x0, y0, x1, y0 + s)).simplify(0.5 * s)
+    out = []
+    for poly in getattr(u, "geoms", [u]):
+        if poly.is_empty or not hasattr(poly, "exterior"):
+            continue
+        for ring in (poly.exterior, *poly.interiors):
+            xy = np.asarray(ring.coords, float)
+            la, lo = to_ll(xy[:, 0], xy[:, 1])
+            out.append(tuple((round(float(a), 7), round(float(b), 7))
+                             for a, b in zip(la, lo, strict=True)))
+    return tuple(out)
+
+
+def _centre(cells: np.ndarray, c: _t.Any, to_ll: _t.Callable) -> tuple[float, float]:
+    if not len(cells):
+        return (0.0, 0.0)
+    la, lo = to_ll(np.array([float(np.mean(c.e[cells]))]), np.array([float(np.mean(c.n[cells]))]))
+    return (round(float(la[0]), 7), round(float(lo[0]), 7))
+
+
+def _sample(idx: np.ndarray, c: _t.Any, y: np.ndarray, to_ll: _t.Callable
+            ) -> tuple[tuple[float, float, float], ...]:
+    """At most :data:`SAMPLES` of the cells ``idx`` (an even stride), as
+    ``(lat, lon, y)``."""
+    if not len(idx):
+        return ()
+    idx = idx[np.linspace(0, len(idx) - 1, min(len(idx), SAMPLES)).astype(np.int64)]
+    la, lo = to_ll(c.e[idx], c.n[idx])
+    return tuple((round(float(a), 7), round(float(b), 7), round(float(v), 3))
+                 for a, b, v in zip(la, lo, y[idx], strict=True))
+
+
+def _classes(airport: _t.Any, seat: _t.Any, members_of: _t.Mapping[int, list]) -> dict[int, str]:
+    """``gid -> class`` (module doc, step 2)."""
+    bridge = {str(m) for fb in getattr(airport, "free_bridges", ()) or ()
+              for m in getattr(fb, "members", ()) or ()}
+    pit = {str(i) for wp in getattr(airport, "walled_plates", ()) or ()
+           for i in getattr(wp, "ids", ()) or ()}
+    pit |= {str(getattr(cp, "object_id", "")) for cp in getattr(airport, "cut_portals", ()) or ()}
+    adapted = frozenset(seat.adapted)
+    soft = {g for g, why in (seat.routed or {}).items() if why == "soft"}
+    out: dict[int, str] = {}
+    for gid, mems in members_of.items():
+        ids = {str(m.id) for m, _pids in mems}
+        pids = [p for _m, ps in mems for p in ps]
+        out[gid] = ("long_connector" if gid in seat.connectors else
+                    "bridge" if ids & bridge else
+                    "pit" if ids & pit else
+                    "shell" if pids and 2 * sum(p in adapted for p in pids) > len(pids) else
+                    "soft" if gid in soft else "building")
+    return out
+
+
+def _members_of(part: _t.Any, groups: _t.Mapping[int, int]
+                ) -> tuple[dict[int, list], dict[int, float], dict[int, bool]]:
+    """``(gid -> [(member, its pids in the group)], pid -> its unit's AGL,
+    pid -> stands on feet)``, partition order."""
+    out: dict[int, list] = {}
+    agl: dict[int, float] = {}
+    feet: dict[int, bool] = {}
+    for u in part.units:
+        for m in u.members:
+            by: dict[int, list[int]] = {}
+            for p in m.parts:
+                q = int(p.pid)
+                agl[q] = float(getattr(u, "agl_m", 0.0) or 0.0)
+                feet[q] = bool(getattr(p, "feet", ()) or ())
+                if q in groups:
+                    by.setdefault(groups[q], []).append(q)
+            for gid, pids in by.items():
+                out.setdefault(gid, []).append((m, tuple(pids)))
+    return out, agl, feet
+
+
+def _box_xy(part: _t.Any, to_xy: _t.Callable) -> dict[int, tuple[float, float, float, float]]:
+    """``pid -> (e0, n0, e1, n1)`` of every part's plan box in the frame."""
+    pids, b = [], []
+    for u in part.units:
+        for m in u.members:
+            for p in m.parts:
+                pids.append(int(p.pid))
+                b.append(p.box)
+    if not b:
+        return {}
+    a = np.asarray(b, float).reshape(-1, 4)
+    x0, y0 = to_xy(a[:, 1], a[:, 0])
+    x1, y1 = to_xy(a[:, 3], a[:, 2])
+    return {q: (min(x0[k], x1[k]), min(y0[k], y1[k]), max(x0[k], x1[k]), max(y0[k], y1[k]))
+            for k, q in enumerate(pids)}
+
+
+def _ends(gid: int, pids: _t.Sequence[int], base: _t.Mapping[int, float],
+          box: _t.Mapping[int, tuple], groups: _t.Mapping[int, int], contacts: _t.Mapping,
+          to_ll: _t.Callable) -> "Ends | None":
+    """A long connector's two ends (module doc, step 7)."""
+    pids = [q for q in pids if q in box]
+    if len(pids) < 1:
+        return None
+    b = np.asarray([box[q] for q in pids], float)
+    cx, cy = 0.5 * (b[:, 0] + b[:, 2]), 0.5 * (b[:, 1] + b[:, 3])
+    pts = np.column_stack([np.r_[b[:, 0], b[:, 2]], np.r_[b[:, 1], b[:, 3]]])
+    mu = pts.mean(axis=0)
+    _w, v = np.linalg.eigh(np.cov((pts - mu).T) if len(pts) > 2 else np.eye(2))
+    ax = v[:, -1]
+    s = (np.column_stack([cx, cy]) - mu) @ ax
+    corner = (pts - mu) @ ax
+    out = []
+    for k in (int(np.argmin(s)), int(np.argmax(s))):
+        q = pids[k]
+        votes = Counter(groups[o] for o in contacts.get(q, ()) if groups.get(o, gid) != gid)
+        if not votes:
+            x0, y0, x1, y1 = box[q]
+            votes = Counter(groups[o] for o, (a0, b0, a1, b1) in box.items()
+                            if o in groups and groups[o] != gid and a0 <= x1 + TOUCH_WALL_M
+                            and a1 >= x0 - TOUCH_WALL_M and b0 <= y1 + TOUCH_WALL_M
+                            and b1 >= y0 - TOUCH_WALL_M)
+        la, lo = to_ll(np.array([cx[k]]), np.array([cy[k]]))
+        out.append(End(votes.most_common(1)[0][0] if votes else -1,
+                       (round(float(la[0]), 7), round(float(lo[0]), 7)),
+                       round(float(base.get(q, 0.0)), 3)))
+    return Ends(out[0], out[1], round(float(corner.max() - corner.min()), 1), CAP_KEY)
+
+
+def _z0_estimate(door_modal: np.ndarray, door_y: "float | None", c: _t.Any, dem: np.ndarray,
+                 seat: _t.Any, seat_dem: np.ndarray, root: float, split: float,
+                 lows: np.ndarray) -> "float | None":
+    """The pre-solve zero (§3.4): an airside group's DEM under its door
+    stations less the door line; else the median ``ground - y`` over its
+    root contact cells (its seat cells off the lower levels, else its
+    contact-map cells at the root)."""
+    def med(v):
+        v = v[np.isfinite(v)]
+        return float(np.median(v)) if len(v) else None
+    if door_y is not None and len(door_modal):
+        g = med(dem[door_modal])
+        if g is not None:
+            return round(g - door_y, 3)
+    if seat is not None and len(seat.h):
+        keep = ~lows if len(lows) == len(seat.h) else np.ones(len(seat.h), bool)
+        g = med((seat_dem - seat.h)[keep])
+        if g is not None:
+            return round(g, 3)
+    at = np.abs(c.h - root) <= split
+    return None if not at.any() else (lambda v: None if v is None else round(v, 3))(
+        med((dem - c.h)[at]))
+
+
+def _level(kind: str, y: float, area: float, pieces: int, cells: np.ndarray, c: _t.Any,
+           g: _t.Any, to_ll: _t.Callable, *, lift: float = float("nan"),
+           standing: float = 0.0, inside: float = 0.0, witness: str = "none",
+           accepted: bool = True, why: str = "root", move: "float | None" = None) -> Level:
+    return Level(kind, round(float(y), 3), round(float(area), 1), int(pieces),
+                 _rings(cells, c, g, to_ll), round(float(lift), 3) if lift == lift else 0.0,
+                 round(float(standing), 3), round(float(inside), 3), witness, bool(accepted),
+                 why, move, _centre(cells, c, to_ll))
+
+
+def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
+    """THE GROUP RECORDS of ``airport`` (module doc) and the build's stats
+    (``seconds``, ``reader_s``, ``classes``, ``levels`` by kind/verdict,
+    ``pieces`` -- every raw piece off a root as ``(y, m2, verdict)``, and
+    ``candidates`` -- the upper candidates with their shares)."""
+    from . import underside_levels as _ul
+    from .group_perimeter import airside_near
+    from .group_perimeter import read as _perimeter
+    from .group_routing import seat_plan
+    from .level_witness import judge
+    t0 = time.perf_counter()
+    part = getattr(airport, "partition", None)
+    stats: dict[str, _t.Any] = {"seconds": 0.0, "reader_s": 0.0, "pieces": [],
+                                "candidates": []}
+    if part is None or getattr(part, "footprint", None) is None:
+        return (), stats
+    seat = seat_plan(None, airport, law)
+    groups = dict(seat.groups)
+    members_of, agl, feet = _members_of(part, groups)
+    cls = _classes(airport, seat, members_of)
+    kw = _ul.water_law(law)
+    split, storey = float(kw["split_m"]), float(kw["storey"])
+    cells_min = int(law.tables.structures.building_pad.level_cells_min)
+    by_map = _ul.map_groups(airport, seat.groups, seat.skip, seat.adapted)
+    by_water = (_ul.map_groups(airport, seat.groups, seat.skip, seat.adapted,
+                               maps=airport.water) if getattr(airport, "water", None) else {})
+    keys: dict[int, list] = {}
+    for k, gid in [*by_map.items(), *by_water.items()]:
+        keys.setdefault(gid, []).append(k)
+    contacts = _ul.group_contacts(airport, by_map)
+    water = _ul._water_cells(airport, by_water)
+    to_ll = _projector(airport.frame)
+    to_xy = None
+    if getattr(airport.frame, "crs", None):
+        from .unit_perimeter import projector
+        to_xy = projector(airport.frame)[0]
+    zdem = _dem_of(airport)
+    near = airside_near(airport, TOUCH_WALL_M)
+    base = {int(p.pid): float(p.base_y) for u in part.units for m in u.members for p in m.parts}
+    pc: dict[int, set] = {}
+    for a, b in getattr(part, "contacts", ()) or ():
+        pc.setdefault(int(a), set()).add(int(b))
+        pc.setdefault(int(b), set()).add(int(a))
+    box = _box_xy(part, to_xy) if to_xy is not None else {}
+    contents = set()
+    fv = part.footprint
+    if getattr(fv, "contents", None) is not None:
+        contents = {int(q) for q, k in zip(fv.pids.tolist(), fv.contents.tolist(), strict=True)
+                    if k}
+    ends = {gid: _ends(gid, [p for _m, ps in members_of[gid] for p in ps], base, box, groups,
+                       pc, to_ll)
+            for gid in members_of if cls[gid] == "long_connector" and box}
+    # pass 1: every seated group's read, door line and pre-solve zero
+    reads: dict[int, tuple] = {}
+    tr = 0.0
+    for gid in sorted(members_of):
+        c = water.get(gid)
+        if c is None or not len(c.h) or gid in seat.skip:
+            continue
+        t1 = time.perf_counter()
+        sc = contacts.get(gid)
+        rd, how, ev = group_read(c, sc, kw, cells_min)
+        tr += time.perf_counter() - t1
+        g = _ul._Grid(c)
+        stretches, door, modal, air = _perimeter(c, g, near, _ul.LEVEL_DZ, to_ll,
+                                                 float(kw["frontage_m"]), float(kw["band_m"]))
+        dem = zdem(c.e, c.n)
+        lows = (g.covers(np.concatenate([lv.cells for lv in rd.levels if lv.kind == "lower"]),
+                         sc.e, sc.n)
+                if sc is not None and any(lv.kind == "lower" for lv in rd.levels)
+                else np.zeros(0, bool))
+        sdem = zdem(sc.e, sc.n) if sc is not None else np.zeros(0)
+        z0 = _z0_estimate(modal, None if door is None else door.y, c, dem, sc, sdem, rd.root,
+                          split, lows)
+        reads[gid] = (c, g, rd, how, stretches, door, dem, air, z0)
+        stats["pieces"].extend((gid, *p) for p in rd.pieces)
+        stats["candidates"].extend((gid, u) for u in rd.candidates)
+    stats["reader_s"] = round(tr, 2)
+    # the connector ends each level may land on: (e, n, z from the other group's zero)
+    land: dict[int, list] = {}
+    if to_xy is not None:
+        for en in ends.values():
+            if en is None:
+                continue
+            for here, there in ((en.a, en.b), (en.b, en.a)):
+                z_other = reads.get(there.gid, (None,) * 9)[8]
+                if here.gid < 0 or z_other is None:
+                    continue
+                x, y = to_xy(np.array([here.at[1]]), np.array([here.at[0]]))
+                land.setdefault(here.gid, []).append((float(x[0]), float(y[0]),
+                                                      z_other + here.y))
+    out = []
+    for gid in sorted(members_of):
+        mems = members_of[gid]
+        pids = tuple(sorted(p for _m, ps in mems for p in ps))
+        rows = tuple(sorted({str(m.id) for m, _ps in mems}))
+        en = ends.get(gid)
+        rides = None
+        if not any(feet.get(p) for p in pids):
+            votes = Counter(groups[o] for p in pids for o in pc.get(p, ())
+                            if groups.get(o, gid) != gid)
+            rides = votes.most_common(1)[0][0] if votes else None
+        members = []
+        for m, ps in mems:
+            zy = float(getattr(m, "zero_y", 0.0) or 0.0)
+            rel = ("inside" if all(p in contents for p in ps) else
+                   f"connects:{en.a.gid},{en.b.gid}" if en is not None else
+                   f"rides:{rides}" if rides is not None else "rigid")
+            members.append(Member(str(m.id), tuple(ps), rel,
+                                  "exact" if len(rows) == 1 or zy != 0.0 else "assumed",
+                                  round(agl.get(ps[0], 0.0) - zy, 3)))
+        rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),
+                          tuple(sorted(p for p in pids if p in seat.adapted)), ends=en,
+                          map_keys=tuple(sorted(keys.get(gid, ()), key=str)))
+        if gid in reads:
+            rec = _with_levels(rec, reads[gid], land.get(gid, ()), storey, split,
+                               float(kw["band_m"]), to_ll, judge)
+        out.append(rec)
+    stats["seconds"] = round(time.perf_counter() - t0, 2)
+    stats["classes"] = class_counts(out)
+    return tuple(out), stats
+
+
+def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float, split: float,
+                 band: float, to_ll: _t.Callable, judge: _t.Callable) -> GroupRecord:
+    """``rec`` with its levels, perimeter, door line, zero and samples."""
+    c, g, rd, how, stretches, door, dem, air, z0 = got
+    airside = np.zeros(len(c.h), dtype=bool)
+    airside[air] = True
+    taken = np.zeros(len(c.h), dtype=bool)
+    levels = []
+    for lv in rd.levels:
+        taken[lv.cells] = True
+        wit, ok, why, move = judge(lv, z0, c, g, dem, airside, ends, storey)
+        levels.append(_level(lv.kind, lv.y, lv.area_m2, lv.pieces, lv.cells, c, g, to_ll,
+                             lift=lv.lift, standing=lv.standing, inside=lv.inside,
+                             witness=wit, accepted=ok, why=why, move=move))
+    root_cells = np.nonzero(~taken)[0]
+    near_root = root_cells[np.abs(c.h[root_cells] - rd.root) <= split]
+    root = _level("root", rd.root, len(near_root) * g.s * g.s, 1, root_cells, c, g, to_ll,
+                  why=f"root:{how}")
+    # O5's posts: the uprights whose bottoms reach a floor the ground meets
+    # (the root or an accepted level, within the contact band); a fascia or
+    # an eave hanging in the air is no post
+    floors_y = np.array([rd.root, *(lv.touch for lv, x in zip(rd.levels, levels, strict=True)
+                                    if x.accepted)])
+    with np.errstate(invalid="ignore"):
+        post = np.nonzero(~c.surf & np.isfinite(c.h)
+                          & (np.min(np.abs(c.h[:, None] - floors_y[None, :]), axis=1)
+                             <= band))[0]
+    floors = near_root[c.surf[near_root]]
+    return _dc.replace(rec, levels=(root, *levels), perimeter=stretches, door_line=door,
+                       root_how=how, z0_est=z0, posts=_sample(post, c, c.h, to_ll),
+                       floors=_sample(floors, c, c.u, to_ll))
+
+
+def attach_group_records(airport: _t.Any, law: _t.Any) -> tuple[_t.Any, dict]:
+    """``airport`` with :attr:`Airport.group_records` built (:func:`build`)."""
+    recs, stats = build(airport, law)
+    return _dc.replace(airport, group_records=recs), stats
+
+
+def log_line(icao: str, records: _t.Sequence[GroupRecord], stats: _t.Mapping) -> str:
+    """The build log's ``[groups]`` line: groups by class, levels by kind
+    and verdict, door lines, seconds."""
+    cc = stats.get("classes") or class_counts(records)
+    lv = Counter((x.kind, x.accepted) for r in records for x in r.levels if x.kind != "root")
+    return (f"[groups] {icao}: {len(records)} group record(s) ("
+            + ", ".join(f"{k} {v}" for k, v in cc.items() if v)
+            + f"); levels lower {lv[('lower', True)]}+{lv[('lower', False)]} unwitnessed, "
+              f"upper {lv[('upper', True)]}+{lv[('upper', False)]} unwitnessed; door lines "
+              f"{sum(1 for r in records if r.door_line is not None)}; "
+              f"{stats.get('seconds', 0.0):.2f} s (reader {stats.get('reader_s', 0.0):.2f} s)")

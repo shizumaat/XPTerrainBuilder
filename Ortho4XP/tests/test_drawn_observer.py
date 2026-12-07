@@ -85,7 +85,10 @@ def test_lines_read_the_synthetic_airport():
     # moved to 100.0 stands 0.4 over the surface
     assert ln["seat_disagreement"]["values"]["unit:0"]["v"] == 0.1
     assert ln["O2_airside_flush"]["values"]["unit:0"]["v"] == 0.4
-    assert set(c["not_measured"]) >= {"O7_ground_through_floor", "O9_roof_levels"}
+    assert set(c["not_measured"]) == {"O4_steps_off_wall", "O8_apron_near_pads"}
+    # no group records in this plan: the record lines read nothing
+    assert all(not ln[k]["values"] for k in ("O1_connector_end", "O5_post_bottoms",
+                                              "O7_ground_through_floor", "O9_roof_levels"))
 
 
 def test_rigid_group_passes_and_landmark():
@@ -128,3 +131,43 @@ def test_gate_judges_the_scorecard_against_its_control():
     bad = DG.judge(rep(_card(second_zero=103.0)), base=ctl)
     assert bad["verdict"] == "FAIL" and bad["moved"]
     assert "scorecard O1 1/1" in DG.summary_line(bad)
+
+
+def _records():
+    """The unit's group record (spec beta12 §2.1) and a connector's: a post
+    1 m under the surface, a floor 0.8 m under it, an upper level refused
+    as a roof with the ground 1 m over the root under it, and a connector
+    whose far end lands on the unit."""
+    return [
+        {"gid": 1, "cls": "building", "pids": [1, 2], "rows": ["dsf:obj11", "dsf:obj12"],
+         "levels": [{"kind": "root", "y": 0.0, "at": [45.0, 10.0]},
+                    {"kind": "upper", "y": 6.0, "at": [45.0, 10.0001], "accepted": False},
+                    {"kind": "upper", "y": 9.0, "at": [45.0, 10.0001], "accepted": True}],
+         "posts": [[45.0, 10.0, -1.0], [45.0, 10.0, 0.1]],
+         "floors": [[45.0, 10.0, -0.8], [45.0, 10.0, 0.0]], "ends": None},
+        {"gid": 3, "cls": "long_connector", "pids": [3], "rows": ["dsf:obj13"],
+         "levels": [], "posts": [], "floors": [],
+         "ends": {"a": {"gid": 1, "at": [45.01, 10.0], "y": 0.0},
+                  "b": {"gid": -1, "at": [45.02, 10.0], "y": 0.0}}}]
+
+
+def test_record_lines_read_the_group_records():
+    p, r = _plans()
+    r["units"].append({"id": "unit:1", "members": [{"id": "dsf:obj13", "parts": [[3, 0]]}]})
+    r["groups"] = _records()
+    s = {"v": 101.0}
+    c = OBS.card(p, r, lambda la, lo: s["v"], _role, label="twin")
+    ln = c["lines"]
+    # the written zero of g1 is 100 (its two bodies), the surface 101
+    assert ln["O5_post_bottoms"]["values"]["g1"]["v"] == -2.0
+    assert ln["O7_ground_through_floor"]["values"]["g1"]["v"] == -1.8
+    assert ln["O9_roof_levels"]["values"]["g1"]["v"] == 1.0
+    assert ln["O9_roof_levels"]["values"]["g1"]["_o9"] == {"accepted": 1, "unwitnessed": 1}
+    # the connector (zero 100) against g1 (zero 100): no gap at its end
+    assert ln["O1_connector_end"]["values"]["g3"]["v"] == 0.0
+    assert set(ln["O5_post_bottoms"]["failing"]) == {"g1"}
+    # data only against a control card that carries no such line
+    ctl = OBS.card(*_plans(), _surface, _role)
+    for k in ("O5_post_bottoms", "O7_ground_through_floor", "O9_roof_levels"):
+        ctl["lines"].pop(k)
+    assert not [m for m in OBS.moved(c, ctl) if "O5_" in m or "O7_" in m or "O9_" in m]

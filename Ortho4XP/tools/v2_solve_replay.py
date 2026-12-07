@@ -840,7 +840,6 @@ def network_crosscheck(pm, law, airport) -> dict:
     from auto_patch_v2.constraints.runway_profile import threshold_pins
     from auto_patch_v2.planar.shapes import STATION_KIND, network_faces
     net, _N = network_faces(pm, law)
-    rw = set(law.tables.precedence.runway_family.members)
     taxi = set(law.tables.precedence.taxi_family.members)
     planar_net = {f for f in net if pm.faces[f].role in taxi}
     reach = route_reach(route_graph(pm, law, airport), threshold_pins(pm, law, airport))
@@ -1316,7 +1315,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                         authored_seats=got.get("authored_seats", ()),
                         free_decks=got.get("free_decks"),
                         perimeters=got.get("perimeters", ()),
-                        group_seats=got.get("group_seats", ()))
+                        group_seats=got.get("group_seats", ()),
+                        group_records=got.get("group_records", ()))
             _out = emit_dir / PLAN_FILENAME.format(icao=icao)
             _out.write_text(_p.to_json(), encoding="utf-8")
             print(f"    rebake plan -> {_out}")
@@ -2268,6 +2268,22 @@ def _stamp_connectors(airport, law, icao: str):
     return _dc.replace(airport, partition=_dc.replace(part, connectors=got))
 
 
+def _group_records(icao: str, airport, law, always: bool = False):
+    """``airport`` with its group records (spec beta12-seating-core §2.2,
+    ``airport/group_record``) built under the current tree, as
+    ``pipeline/build.pack_stage`` builds them: ALWAYS on an early resume (the
+    clusters and maps they read were just re-derived), else only for a
+    capture that carries none."""
+    if not always and getattr(airport, "group_records", None) is not None:
+        return airport
+    if getattr(airport, "water", None) is None:
+        return airport
+    from auto_patch_v2.airport import group_record as _grec
+    airport, _gst = _grec.attach_group_records(airport, law)
+    print(f"[{icao}] " + _grec.log_line(icao, airport.group_records, _gst))
+    return airport
+
+
 def replay_problem(pkl: Path, resume: str, drop: list[str],
                    design_weights: dict | None = None,
                    chord_fill: tuple[str, ...] = (),
@@ -2501,6 +2517,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         print(_fb_line(icao, airport.free_bridges, time.perf_counter() - _fb_t))
         for _n in _fb_notes:
             print(f"[{icao}]   [free-bridge] {_n}")
+    if resume != "classify":
+        airport = _group_records(icao, airport, law, always=resume == "planar")
     if resume == "classify":
         # spec 2123 B: the generated road bridges' spans leave the pavement
         # sources before classify, as ``pipeline/build`` does (a no-op on a
@@ -2540,6 +2558,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             airport, law, _RC1(law.tables.structures.basin.min_solid_thickness_m,
                                _fe1.quantum(law)), cached=False)
         print(_under1.log_line(icao, airport.undersides, _us1, _st1))
+        airport = _group_records(icao, airport, law, always=True)
         _ct = time.perf_counter()
         # ``--rule`` arms the re-run CLASSIFY stage too (a classify law key
         # as the one variable of a ``--from classify`` matched pair)

@@ -23,10 +23,11 @@ nothing; one capture at a time.
     venv/bin/python tools/underside_census.py ... --unit firestation --unit pool_5
     venv/bin/python tools/underside_census.py CAP.pkl --water [--unit TEXT] [--gid N] [--json OUT]
 
-``--water`` (spec one-seat-s2d §9 S0): per (group, pad) the root and how,
-the water-line levels (``airport/underside_levels.pad_read``), every upper
-candidate read both ways of E2, and today's lower slices beside; the map and
-reader seconds.
+``--water`` (spec beta12-seating-core §2.3, R1; one-seat-s2d §9 S0): the
+group records (``airport/group_record``) -- per group its class, root, levels
+with their witness verdicts and door line, today's lower slices beside; the
+level-area histogram, the unwitnessed levels, the near-threshold lists; the
+build and reader seconds.
 
 ``--registered`` reads the newest capture per ICAO in ``docs/frames.jsonl``
 (``tools/sunk_census.registered``); ``--unit`` prints every unit whose
@@ -35,6 +36,7 @@ members' resources contain the text.  Twin: ``tests/test_underside_census.py``.
 from __future__ import annotations
 
 import argparse
+import collections
 import glob
 import json
 import os
@@ -297,182 +299,50 @@ def perimeter_lines(res: dict, units: "list[str]" = ()) -> list[str]:
 
 
 def water_of(path: str, units: "list[str]" = (), gids: "list[int]" = ()) -> dict:
-    """``--water`` (spec one-seat-s2d §9 S0): every seat group's water-line
-    levels per pad (``airport/underside_levels.pad_read``) over one capture,
-    the clusters and their water maps re-derived under the current tree as
-    ``v2_solve_replay --from classify`` does; the groups ``seat_plan`` reads
-    off the captured planar map.  A pad is a building root (its planes and
-    registered blocks with it); a group's cells on no pad go to its nearest
-    pad (``low_slices._free_cells``' reading).  Per pad: the ROOT and how
-    (``group_pads._level`` / ``_levels``: own / nearest / group), each level,
-    each upper candidate with BOTH E2 readings (owner question 1), and
-    TODAY's lower slices (``flat_levels`` + ``low_slices._under_root``)."""
-    import dataclasses as _dc
-
-    from auto_patch_v2.airport import frame_entry as _fe
+    """``--water`` (spec beta12-seating-core §2.3, R1; one-seat-s2d §9 S0):
+    the GROUP RECORDS of one capture (``airport/group_record.build``, the
+    pack stage's own builder, on the captured clusters and maps): per group
+    its class, root and how, levels with their witness verdicts, door line,
+    and TODAY's lower slices of the group's seat cells beside
+    (``underside_levels.flat_levels``); every raw piece off a root with its
+    verdict (the level-area histogram); the upper candidates with their
+    shares; the build and reader seconds."""
+    from auto_patch_v2.airport import group_record as _grec
     from auto_patch_v2.airport import underside_levels as _ul
-    from auto_patch_v2.airport import unit_underside as _under
-    from auto_patch_v2.airport.airside_group_seat import storey_m
     from auto_patch_v2.airport.group_routing import seat_plan
-    from auto_patch_v2.airport.obj8 import ResourceCache
-    from auto_patch_v2.constraints.group_pads import _levels
     from auto_patch_v2.law import Law
-    from auto_patch_v2.planar.cluster import clusters as _clusters
-    from auto_patch_v2.planar.low_slices import _under_root
     with open(path, "rb") as fh:
         cap = pickle.load(fh)
-    icao, airport, pm = cap["icao"], cap["airport"], cap["pm"]
+    icao, airport = cap["icao"], cap["airport"]
     del cap
     law = Law.for_airport(icao)
-    airport = _dc.replace(airport, clusters=tuple(_clusters(airport, law)))
-    cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
-    t0 = time.perf_counter()
-    airport, _w = _under.attach_undersides(airport, law, cache, cached=False)
-    maps_s = time.perf_counter() - t0
-    seat = seat_plan(pm, airport, law)
+    recs, st = _grec.build(airport, law)
+    seat = seat_plan(None, airport, law)
     kw = _ul.water_law(law)
-    storey, split = storey_m(law), kw["split_m"]
     contacts = _ul.group_contacts(airport, _ul.map_groups(airport, seat.groups, seat.skip,
                                                           seat.adapted))
-    t0 = time.perf_counter()
-    water = _ul.group_water(airport, seat)
-    reader = time.perf_counter() - t0
-    polys, own_polys = _root_pads(pm)
-    to_ll = airport.frame.transformers()[1]
     res_of = _group_resources(airport, seat)
-    groups, many = [], []
-    for gid, c in sorted(water.items()):
-        sc = contacts.get(gid)
-        if sc is None or not len(sc.h):
+    groups = []
+    for r in recs:
+        named = r.gid in gids or any(u in x for u in units for x in res_of.get(r.gid, ()))
+        if not (named or len(r.levels) > 1):
             continue
-        t0 = time.perf_counter()
-        own, wix = _pad_cells(polys, sc, c)
-        if not own:
-            reader += time.perf_counter() - t0
-            continue
-        gr = _ul._Ground(c, _ul._Grid(c), kw["band_m"], kw["frontage_m"])
-        rows, roots = {}, {}
-        for k, six in own.items():
-            ix = wix.get(k, six[:0])
-            first = _ul.pad_read(c, gr, ix, _seat_root(gr, sc, six, own_polys[k], storey,
-                                                       roots, k), kw)
-            rows[k] = [*first, _ul.pad_read(c, gr, ix, _fixed(first[0]), kw, per_cell=True)[1]]
-        lv = _levels({k: v[1] for k, v in roots.items()}, {k: own_polys[k] for k in own},
-                     {k: sc.h[v[0]] for k, v in roots.items()}, storey)
-        for k in sorted(own):
-            y0, how = lv.get(k, (rows[k][0], 0, "none"))[0], lv.get(k, (0, 0, "none"))[2]
-            if abs(y0 - rows[k][0]) > 1e-6:        # nearest / group: read again from it
-                ix = wix.get(k, own[k][:0])
-                rows[k] = [*_ul.pad_read(c, gr, ix, _fixed(y0), kw),
-                           _ul.pad_read(c, gr, ix, _fixed(y0), kw, per_cell=True)[1]]
-            root, levels, ups, cell_lv = rows[k]
-            six = own[k]
-            lows = [x for x in _ul.flat_levels(sc.take(six), slope_max=kw["slope_max"],
-                                                split_m=split, log=many)
-                    if x.y <= -split + 1e-9]
-            today = _under_root(lows, sc, six, own_polys[k], split, storey) if lows else []
-            named = gid in gids or any(u in r for u in units for r in [*res_of.get(gid, ()), k])
-            if not (named or levels or ups or today):
-                continue
-            ll = lambda e, n: [round(v, 6) for v in to_ll(float(e), float(n))]  # noqa: E731
-            groups.append({
-                "gid": gid, "pad": k, "root": root, "how": how,
-                "evidence": int(roots.get(k, ((), (0, 0)))[1][1]),
-                "res": sorted(res_of.get(gid, ()))[:6],
-                "levels": [{"kind": x.kind, "y": x.y, "touch": x.touch,
-                            "dy": round(x.y - root, 3), "m2": x.area_m2,
-                            "foot_m2": round(len(x.cells) * gr.g.s ** 2, 1),
-                            "pieces": x.pieces, "lift": x.lift, "beneath": x.beneath,
-                            "standing": x.standing, "inside": x.inside,
-                            "at": ll(np.mean(c.e[x.cells]), np.mean(c.n[x.cells]))
-                            if len(x.cells) else None} for x in levels],
-                "cell_levels": [{"kind": x.kind, "y": x.y, "m2": x.area_m2} for x in cell_lv
-                                if x.kind == "upper"],
-                "uppers": [{**_dc.asdict(u), "at": ll(u.e, u.n)} for u in ups],
-                "today": [{"y": x.y, "m2": x.area_m2} for x in today]})
-        reader += time.perf_counter() - t0
-    return {"icao": icao, "seconds_maps": round(maps_s, 2), "seconds_reader": round(reader, 2),
-            "many": many, "groups": groups, "units": list(units), "gids": list(gids)}
+        sc = contacts.get(r.gid)
+        today = ([x for x in _ul.flat_levels(sc, slope_max=kw["slope_max"], split_m=kw["split_m"])
+                  if x.y <= -kw["split_m"] + 1e-9] if sc is not None and len(sc.h) else [])
+        groups.append({**r.to_dict(), "res": sorted(res_of.get(r.gid, ()))[:6],
+                       "today": [{"y": x.y, "m2": x.area_m2} for x in today]})
+    cands = [{"gid": g, **_dc_dict(u)} for g, u in st["candidates"]]
+    return {"icao": icao, "seconds": st["seconds"], "seconds_reader": st["reader_s"],
+            "classes": st["classes"], "groups": groups, "pieces": st["pieces"],
+            "candidates": cands, "kw": kw,
+            "door_lines": sum(1 for r in recs if r.door_line is not None),
+            "units": list(units), "gids": list(gids)}
 
 
-def _seat_root(gr, sc, six: np.ndarray, P, storey: float, roots: dict, k: str):
-    """``root_of`` for ``pad_read`` (rule 1): the seat's own read
-    (``group_pads._level``) on the pad's seat cells ``six`` inside ``P``
-    off the held water cells; ``roots[k]`` keeps ``(cells, (y, evidence))``."""
-    import shapely
-    from auto_patch_v2.constraints.group_pads import _level
-
-    def root_of(held: list) -> float:
-        hit = (gr.g.covers(np.concatenate([p.cells for p in held]), sc.e[six], sc.n[six])
-               if held else np.zeros(len(six), bool))
-        rest = six[~hit]
-        rest = rest[shapely.contains_xy(P, sc.e[rest], sc.n[rest])]
-        roots[k] = (rest, _level(sc.h[rest], storey) if len(rest) else (0.0, 0))
-        return roots[k][1][0]
-    return root_of
-
-
-def _fixed(y: float):
-    """``root_of`` for a root already read."""
-    return lambda _held: y
-
-
-def _root_pads(pm) -> tuple[dict, dict]:
-    """``(key -> polygon, key -> root polygon)``: every building ROOT pad
-    of the planar map ``pm`` as ``planar/low_slices.slice_pads`` reads it --
-    a registered level (a plane ``<root>/p<k>``, a landing) is no root and
-    its faces join its block's; the root polygon is the root's own faces."""
-    from auto_patch_v2.model.planar import level_pad_ref, plane_of
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
-    lands = getattr(getattr(pm, "registries", None), "landings", None) or {}
-    full: dict[str, list] = {}
-    own: dict[str, list] = {}
-    for f in pm.faces.values():
-        k = level_pad_ref(str(f.ref)) if getattr(f, "role", "") == "building" else None
-        if k is None:
-            continue
-        blk = lands[k].get("block") if k in lands else None
-        pl = plane_of(k)
-        root = level_pad_ref(blk) if blk else (pl[0] if pl is not None else k)
-        xy = [pm.vertices[v].xy for v in pm.ring_vertices(f.ring)]
-        if root and len(xy) >= 3:
-            g = Polygon(xy).buffer(0.0)
-            full.setdefault(str(root), []).append(g)
-            if root == k:
-                own.setdefault(str(root), []).append(g)
-    return ({k: unary_union(v) for k, v in full.items()},
-            {k: unary_union(own.get(k, v)) for k, v in full.items()})
-
-
-def _pad_cells(polys: dict, sc, c) -> tuple[dict, dict]:
-    """``(pad -> seat cells, pad -> water cells)`` of one group: its cells
-    over each pad it owns (most seat cells, at least four), the cells on no
-    pad given to the nearest owned pad."""
-    import shapely
-    from shapely.strtree import STRtree
-    keys = sorted(polys)
-    tree = STRtree([polys[k] for k in keys])
-
-    def over(e, n):
-        pi, ki = tree.query(shapely.points(e, n), predicate="within")
-        at = np.full(len(e), -1, dtype=np.int64)
-        at[pi] = ki
-        return at
-    sat, wat = over(sc.e, sc.n), over(c.e, c.n)
-    cnt = np.bincount(sat[sat >= 0], minlength=len(keys))
-    mine = [i for i in np.nonzero(cnt >= 4)[0]]
-    if not mine:
-        return {}, {}
-    near = STRtree([polys[keys[i]] for i in mine])
-    out = []
-    for at, e, n in ((sat, sc.e, sc.n), (wat, c.e, c.n)):
-        free = np.nonzero(at < 0)[0]
-        if len(free):
-            at[free] = np.asarray(mine)[near.query_nearest(shapely.points(e[free], n[free]),
-                                                           all_matches=False)[1]]
-        out.append({keys[i]: np.nonzero(at == i)[0] for i in mine})
-    return out[0], out[1]
+def _dc_dict(u) -> dict:
+    import dataclasses as _dc
+    return _dc.asdict(u)
 
 
 def _group_resources(airport, seat) -> dict[int, set]:
@@ -486,35 +356,78 @@ def _group_resources(airport, seat) -> dict[int, set]:
     return out
 
 
+#: the level-area histogram's bin edges (m2; spec beta12 §2.3 R1)
+AREA_BINS = (0, 10, 25, 50, 75, 100, 150, 250, 500, 1000, 1e12)
+
+
+def area_histogram(pieces: list) -> list[str]:
+    """Accepted / rejected raw pieces off a root by area (spec §2.3: the
+    master records ``level_min_m2`` from it); a piece is accepted when the
+    reader made it a level (``lower`` / ``upper``)."""
+    rows = []
+    for lo, hi in zip(AREA_BINS[:-1], AREA_BINS[1:], strict=True):
+        got = [p for p in pieces if lo <= p[2] < hi]
+        acc = sum(1 for p in got if p[3] in ("lower", "upper"))
+        why = collections.Counter(p[3] for p in got if p[3] not in ("lower", "upper"))
+        rows.append(f"    {lo:>6g}-{hi if hi < 1e12 else 'inf':<6} accepted {acc:>4} rejected "
+                    f"{len(got) - acc:>5}  " + ", ".join(f"{k} {v}" for k, v in why.most_common()))
+    return rows
+
+
+def _near_shares(res: dict) -> list[str]:
+    """Upper candidates a share decides within a factor of two of its value
+    (spec §2.3: the shares are provisional)."""
+    kw, out = res["kw"], []
+    for c in res["candidates"]:
+        if c["why"] in ("beneath", "small"):
+            continue
+        st, ins = c["standing"], c["inside"]
+        if (kw["standing_min"] / 2 <= st <= kw["standing_min"] * 2
+                or kw["inside_max"] / 2 <= ins < min(1.0, kw["inside_max"] * 2) - 1e-9):
+            out.append(f"    g{c['gid']} y {c['y']:+.2f} {c['m2']:,.0f} m2 standing {st:.0%} "
+                       f"inside {ins:.0%} -> {'LEVEL' if c['piece'] else c['why']}")
+    return out
+
+
 def water_lines(res: dict) -> list[str]:
-    """The ``--water`` report of :func:`water_of` (spec one-seat-s2d §9):
-    per (group, pad) its root and how, each level, each upper candidate
-    with both E2 readings, and today's lower slices beside."""
-    out = [f"== {res['icao']}: {len(res['groups'])} pad row(s); maps {res['seconds_maps']} s, "
-           f"reader {res['seconds_reader']} s" + (f"; {len(res['many'])} many (today)"
-                                                   if res['many'] else "")]
-    n_up = n_cell = 0
+    """The ``--water`` report of :func:`water_of`: classes, the area
+    histogram, per group its record, the unwitnessed levels, the levels
+    within 0.5 m of a storey, the shares within a factor of two."""
+    kw = res["kw"]
+    out = [f"== {res['icao']}: {sum(res['classes'].values())} group(s), "
+           f"{len(res['groups'])} with a level; build {res['seconds']} s, reader "
+           f"{res['seconds_reader']} s; door lines {res['door_lines']}",
+           "  CLASSES " + ", ".join(f"{k} {v}" for k, v in res["classes"].items()),
+           "  LEVEL AREA HISTOGRAM (raw pieces off a root; level_min_m2 "
+           f"{kw['level_min_m2']:g}):", *area_histogram(res["pieces"])]
+    unw, near = [], []
     for g in res["groups"]:
+        d = g["door_line"]
         today = "; ".join(f"{t['y']:+.2f} {t['m2']:,.0f} m2" for t in g["today"]) or "none"
-        out.append(f"  g{g['gid']} {g['pad']} root {g['root']:+.2f} [{g['how']} "
-                   f"{g['evidence']}] today: {today}  {','.join(g['res'])[:60]}")
-        for x in g["levels"]:
-            n_up += x["kind"] == "upper"
-            out.append(f"    {x['kind'].upper():<5} y {x['y']:+.2f} ({x['dy']:+.2f}) touch "
-                       f"{x['touch']:+.2f} "
-                       f"{x['m2']:,.0f} m2 (foot {x['foot_m2']:,.0f}) {x['pieces']} pc lift "
-                       f"{x['lift']:.2f}" + (f" beneath {x['beneath']} standing "
-                                              f"{x['standing']:.0%} inside {x['inside']:.0%}"
-                                              if x["kind"] == "upper" else "")
-                       + (f" @{x['at'][0]},{x['at'][1]}" if x["at"] else ""))
-        n_cell += len(g["cell_levels"])
-        for u in g["uppers"]:
-            out.append(f"    cand  y {u['y']:+.2f} ({u['y'] - g['root']:+.2f}) top {u['top']:+.2f} "
-                       f"{u['m2']:,.0f} m2 "
-                       f"beneath {u['beneath']} standing {u['standing']:.0%} inside "
-                       f"{u['inside']:.0%}: per-piece {'LEVEL' if u['piece'] else 'no'}, "
-                       f"per-cell {u['cell_m2']:,.0f} m2 @{u['at'][0]},{u['at'][1]}")
-    out.append(f"  TOTAL upper levels {n_up} (per-piece); per-cell reading {n_cell}")
+        out.append(f"  g{g['gid']} {g['cls']} root {g['levels'][0]['y']:+.2f} [{g['root_how']}] "
+                   f"z0* {g['z0_est']} door "
+                   + (f"{d['y']:+.2f} ({d['length_m']:.0f} m, spread {d['spread_m']:.2f})"
+                      if d else "none") + f" today: {today}  {','.join(g['res'])[:50]}")
+        root = g["levels"][0]["y"]
+        for x in g["levels"][1:]:
+            out.append(f"    {x['kind'].upper():<5} y {x['y']:+.2f} ({x['y'] - root:+.2f}) "
+                       f"{x['area_m2']:,.0f} m2 {x['pieces']} pc lift {x['lift']:.2f}"
+                       + (f" standing {x['standing']:.0%} inside {x['inside']:.0%}"
+                          if x["kind"] == "upper" else "")
+                       + f" move {x['move_m']} {x['witness']} "
+                       + ("ACCEPTED" if x["accepted"] else f"NOT ({x['why']})")
+                       + f" @{x['at'][0]},{x['at'][1]}")
+            if not x["accepted"]:
+                unw.append(f"    g{g['gid']} {x['kind']} y {x['y']:+.2f} {x['area_m2']:,.0f} m2 "
+                           f"move {x['move_m']} @{x['at'][0]},{x['at'][1]}")
+            if x["move_m"] is not None and abs(x["move_m"] - kw["storey"]) <= 0.5:
+                near.append(f"    g{g['gid']} {x['kind']} y {x['y']:+.2f} move {x['move_m']}")
+    out += [f"  UNWITNESSED levels {len(unw)} (left as authored, listed):", *unw,
+            f"  levels within 0.5 m of the storey ({kw['storey']:g} m) move {len(near)}:",
+            *near]
+    sh = _near_shares(res)
+    out += [f"  shares within a factor of two (standing {kw['standing_min']:g}, inside "
+            f"{kw['inside_max']:g}): {len(sh)}", *sh]
     return out
 
 
@@ -535,10 +448,10 @@ def main(argv=None) -> int:
                     help="with --perimeter: the build's own perimeter records (the "
                          "replay's --emit --rebake-plan o4_v2_rebake_<ICAO>.json)")
     ap.add_argument("--water", action="store_true",
-                    help="spec one-seat-s2d S0: per (group, pad) the water-line levels "
-                         "over the CAPTURES (airport/underside_levels)")
+                    help="spec beta12 R1: the group records over the CAPTURES "
+                         "(airport/group_record; levels, door line, witnesses)")
     ap.add_argument("--gid", action="append", type=int, default=[],
-                    help="with --water: print this group's pads whole")
+                    help="with --water: print this group's record whole")
     a = ap.parse_args(argv)
     if a.water:
         results = []

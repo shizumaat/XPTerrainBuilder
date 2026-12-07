@@ -109,7 +109,7 @@ All in `constraints/group_seat.py` unless named. Excepted classes (`long_connect
 - Seat: `z0 = A - door_line.y`, `A` = median of stage 1's solved airside level at the modal stations (held pad: its datum `D`; `_held` stays as the reader of `D`). Source `airside`.
 - LDSP class: airside wall bottoms at +2.97 give `z0 = A - 2.97`; 12-04i applies only when the group has no airside-facing stretch.
 - Deleted by this: `group_floor.share_floors` / `group_floors` (23b stand-proximity floor), object stage's `airside_group_seat.airside_zeros` and `geom/foot_planes.floor_plane` as a seat, `underside_seat`'s `t`. `airside_group_seat.storey_m`, `stands_of` stay if another reader needs them (lane checks).
-- Regression witness: 10-23b ruled on KMCI (concourse walls at y -1.1 touch the apron; stand-side plane y -5.8). R2's S0 prints, per airside group at all 23 captures, door line vs today's floor zero; any group differing by more than 0.5 m listed with lat/lon before the switch. KMCI g16634 / g30217 and LFPG Terminal 2 must not move by a storey.
+- Regression witness: 10-23b ruled on KMCI (the curb-plane zero 310.70 with the stand-side wall plane at y -5.8 standing at the apron's 304.89; the y -1.0/-1.1 plane is the concourse FLOOR level at 309.7, not an apron-touching wall; corrected by review `beta12-r2-review-20261207.md` §2). R2's S0 prints, per airside group at all 23 captures, door line vs today's floor zero; any group differing by more than 0.5 m listed with lat/lon before the switch. KMCI g16634 / g30217 and LFPG Terminal 2 must not move by a storey.
 
 ### 3.2 Seat order (12-04b (2); 12-05f (1))
 

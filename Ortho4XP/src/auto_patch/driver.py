@@ -1876,6 +1876,10 @@ def generate_auto_patches(tile, cifp_path: str,
         icao = candidate.icao
         filepath = candidate.cifp_file
         runways = candidate.runways
+        if candidate.disposition == "heliport_not_chosen":
+            UI.vprint(2, "   Auto-patch: Skipping", icao,
+                      "(%s)." % candidate.reason)
+            continue
         if candidate.disposition == "manual":
             UI.vprint(
                 2,

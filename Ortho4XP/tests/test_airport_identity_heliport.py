@@ -122,7 +122,7 @@ def _index_entry(code, lat, lon, category="heliport"):
 
 
 def _heliport_selection(tmp_path, monkeypatch, body="", *, chosen=(),
-                        global_pack=True, mode="All", cifp=()):
+                        global_pack=True, mode="Mapped", cifp=()):
     path = _apt(tmp_path, "17    450 0 0 ZZH1 [H] Hospital",
                 HELIPAD + ("\n" + body if body else ""))
     monkeypatch.setattr("O4_Airport_Apt_Identity.tile_apt_dat_airports",
@@ -153,10 +153,62 @@ def test_pack_heliport_is_admitted_only_when_its_pack_flattens_it(tmp_path, monk
     assert cands == []          # Global Airports is no pack's claim
 
 
-def test_heliport_with_cifp_or_outside_the_mode_is_not_added(tmp_path, monkeypatch):
+def test_heliport_with_cifp_is_not_added(tmp_path, monkeypatch):
     (cands, _) = _heliport_selection(tmp_path, monkeypatch, chosen=["ZZH1"],
                                      cifp={"ZZH1"})
     assert cands == []
-    (cands, _) = _heliport_selection(tmp_path, monkeypatch, chosen=["ZZH1"],
-                                     mode="None")
-    assert cands == []
+
+
+# ── RULINGS 2026-12-07f: the "Heliports without runway data" picker ──
+@pytest.mark.parametrize("mode, pack, mapped", [
+    ("Off", "not_chosen", "not_chosen"),
+    ("Installed", "patch", "not_chosen"),
+    ("Mapped", "patch", "patch"),
+])
+def test_the_heliport_picker_chooses_pack_and_mapped_heliports(
+        tmp_path, monkeypatch, mode, pack, mapped):
+    def disposition(**kw):
+        (cands, _) = _heliport_selection(tmp_path, monkeypatch, mode=mode, **kw)
+        (c,) = cands
+        return c.disposition.replace("heliport_", "")
+    assert disposition(body="1302 flatten 1", global_pack=False) == pack
+    assert disposition(chosen=["ZZH1"]) == mapped
+
+
+def test_the_picker_is_read_from_the_tile_whatever_the_airport_mode(
+        tmp_path, monkeypatch):
+    """A CIFP-less heliport's code (here not ICAO-shaped) is never the
+    airport mode's to filter; auto_patch=None still turns it all off."""
+    import types
+    path = _apt(tmp_path, "17    450 0 0 XZH0049 [H] Pack pad",
+                HELIPAD + "\n1302 flatten 1")
+    monkeypatch.setattr("O4_Airport_Apt_Identity.tile_apt_dat_airports",
+                        lambda lat, lon: [_index_entry("XZH0049", 43.2154, -123.357)])
+    monkeypatch.setattr("auto_patch.build_support._pick_best_apt_dat_against_osm",
+                        lambda root, icao, *a, **k: path)
+    monkeypatch.setattr("auto_patch_v2.airport.apt_dat.global_candidates",
+                        lambda root: ())
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.discover_cifp_airports",
+                        lambda p: {})
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.xplane_root_from_cifp_path",
+                        lambda p: "/fake/xplane")
+    tile = types.SimpleNamespace(lat=43, lon=-124)
+    assert SEL.resolved_heliport_mode(tile) == "Installed"     # the default
+    assert SEL.patch_set(SEL.select_patch_airports(tile, "/c", "ICAO")) == {"XZH0049"}
+    assert SEL.select_patch_airports(tile, "/c", "None") == []
+    tile.auto_patch_heliports = "Off"
+    assert SEL.patch_set(SEL.select_patch_airports(tile, "/c", "All")) == set()
+
+
+def test_the_load_filter_follows_the_selection_for_heliports():
+    import types
+    pick = SEL.PatchCandidate("XZH0049", "", {"H:H1": {}}, "patch")
+    left = SEL.PatchCandidate("ZZH2", "", {"H:H1": {}}, "heliport_not_chosen")
+    tile = types.SimpleNamespace(auto_patch="ICAO",
+                                 auto_patch_selection=[pick, left])
+    assert SEL.auto_patch_admitted(tile, "XZH0049")     # not ICAO-shaped
+    tile.auto_patch = "All"
+    assert not SEL.auto_patch_admitted(tile, "ZZH2")    # a stale file stays off
+    assert SEL.auto_patch_admitted(tile, "KXYZ")        # CIFP airports: the mode
+    tile.auto_patch = "None"
+    assert not SEL.auto_patch_admitted(tile, "XZH0049")

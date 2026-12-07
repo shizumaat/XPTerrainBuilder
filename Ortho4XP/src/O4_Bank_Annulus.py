@@ -47,9 +47,9 @@ def patch_paths_read(tile):
     """The patch files the tile's mesh reads, as paths, in
     ``include_patches``' order: the manual patches the build applies
     (``O4_Custom_Patch_Use.applied_manual_files``, #2179), then each auto
-    patch the auto-patch mode admits and no applied manual patch
+    patch the two auto-patch settings admit
+    (``selection.auto_patch_admitted``) and no applied manual patch
     replaces."""
-    import O4_Airport_Modes as MODES
     import O4_Custom_Patch_Use as CUSTOM_USE
     from auto_patch import selection as SELECTION
 
@@ -59,10 +59,9 @@ def patch_paths_read(tile):
     all_files = [f for f in os.listdir(patch_dir) if f[-10:] == ".patch.osm"]
     manual = CUSTOM_USE.applied_manual_files(patch_dir)
     manual_icao = {f[:-10].split("_")[0].upper() for f in manual}
-    mode = SELECTION.resolved_auto_patch_mode(tile)
     files = manual + [
         f for f in all_files if "_auto.patch.osm" in f
-        and MODES.mode_admits(f[:-15].upper(), mode)
+        and SELECTION.auto_patch_admitted(tile, f[:-15].upper())
         and f[:-15].upper() not in manual_icao]
     return [os.path.join(patch_dir, name) for name in files]
 

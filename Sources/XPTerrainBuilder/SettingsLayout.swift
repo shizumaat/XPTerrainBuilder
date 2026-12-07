@@ -175,6 +175,8 @@ enum SettingsLayout {
             SettingItem("custom_dem", "Use your own elevation file?", .tile, summary: "Used instead of the downloaded elevation. Leave empty for automatic."),
             SettingItem("fill_nodata", "Fill gaps in the elevation data?", .tile, summary: "Off turns gaps into sea level."),
             SettingItem("auto_patch", "Grade airports to official standards (FAA / ICAO / EASA)", .tile, summary: "Shapes runways and taxiways to the slope rules, from X-Plane's runway data."),
+            // RULINGS 2026-12-07f: beside "auto_patch", adding to its airports.
+            SettingItem("auto_patch_heliports", "Which heliports without runway data should be graded?", .tile, summary: "Adds heliports that X-Plane's runway data does not list."),
             // App-level, not tile-level: a preference about how the user is
             // asked, not a property of a tile (spec §C.4, RULINGS 18a).
             SettingItem("auto_patch_boundary", "What if an airport crosses a tile edge?", .app, summary: "Its ground shape needs the elevation of the tile next door too."),

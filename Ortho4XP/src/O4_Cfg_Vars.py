@@ -480,6 +480,21 @@ cfg_tile_vars = {
         },
         "hint": 'Controls Ortho4XP auto-generation of runway slope patches from CIFP/AIRAC data. Auto-patches provide accurate threshold-anchored elevation profiles and are overridden by any manual patches. "ICAO" (default) only patches airports with a 4-letter ICAO code, "All" patches every airport found in CIFP, "None" disables auto-patching entirely.',
     },
+    # RULINGS 2026-12-07f (#2400): the heliports X-Plane's runway data
+    # (CIFP) does not list, chosen by their OWN picker beside "auto_patch".
+    # It adds to the airport mode; auto_patch "None" still turns all
+    # patching off.  Read by ``auto_patch.selection`` only.
+    "auto_patch_heliports": {
+        "type": str,
+        "default": "Installed",
+        "values": ("Off", "Installed", "Mapped"),
+        "value_labels": {
+            "Off": "Off",
+            "Installed": "Installed packs",
+            "Mapped": "All mapped",
+        },
+        "hint": 'Which heliports without runway data (X-Plane\'s CIFP lists no heliport) also get an auto-patch, on top of the airports chosen above. "Installed packs" (default) patches the heliports an installed Custom Scenery pack provides with helipads and flattens; "All mapped" adds every heliport OpenStreetMap shows with a helipad; "Off" patches none. Has no effect when auto-patching is off.',
+    },
     # ── THE SOLVE MODEL: RETIRED (owner RULINGS 2026-09-13bh) ─────────
     # ``solve_model`` ("Airport elevation solve", Iterative /
     # Constructive) was v1's solver switch: the two elevation solves that
@@ -1257,6 +1272,7 @@ gui_app_vars_long = list_app_vars[-4:]
 
 list_vector_vars = [
     "auto_patch",
+    "auto_patch_heliports",
     "modify_custom_airports",
     "elevation_level",
     "approach_rings",

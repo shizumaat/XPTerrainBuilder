@@ -29,6 +29,12 @@ with their witness verdicts and door line, today's lower slices beside; the
 level-area histogram, the unwitnessed levels, the near-threshold lists; the
 build and reader seconds.
 
+``--pads`` (spec beta12-seating-core §4.2 G3a; library
+``tools/underside_pads.py``): per capture, today's building pads against
+the pads the G3 mint would make from the group records -- count, area,
+groups gaining a pad, airside overlap, overlap between groups, vertex
+growth, pieces under 50 m2, and the STOP verdict.
+
 ``--registered`` reads the newest capture per ICAO in ``docs/frames.jsonl``
 (``tools/sunk_census.registered``); ``--unit`` prints every unit whose
 members' resources contain the text.  Twin: ``tests/test_underside_census.py``.
@@ -452,7 +458,21 @@ def main(argv=None) -> int:
                          "(airport/group_record; levels, door line, witnesses)")
     ap.add_argument("--gid", action="append", type=int, default=[],
                     help="with --water: print this group's record whole")
+    ap.add_argument("--pads", action="store_true",
+                    help="spec beta12 G3a: the G3 pad mint vs today's pads over the "
+                         "CAPTURES (tools/underside_pads)")
     a = ap.parse_args(argv)
+    if a.pads:
+        import underside_pads as _up
+        results = []
+        for path in a.captures:
+            res = _up.pads_of(path)
+            print("\n".join(_up.pads_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        print("\n".join(_up.pads_table(results)))
+        return 0
     if a.water:
         results = []
         for path in a.captures:

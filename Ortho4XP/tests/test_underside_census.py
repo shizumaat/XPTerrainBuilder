@@ -56,3 +56,44 @@ def test_the_perimeter_report_counts_free_and_in_patch_overs():
     assert lines[-1].split("TOTAL ")[1].startswith("free stations 8: over 0.5 m 3 -> 1")
     assert "in-patch groundside 5: over 2" in lines[-1]
     assert "perimeter_judge" in (ROOT.parent / "tools" / "INDEX.md").read_text(encoding="utf-8")
+
+
+def _sq(x0, y0, s):
+    """A closed square ring as ``(lat, lon)`` = ``(y, x)``."""
+    return ((y0, x0), (y0, x0 + s), (y0 + s, x0 + s), (y0 + s, x0), (y0, x0))
+
+
+def test_the_pad_census_mints_off_the_airside_and_counts_growth():
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+    import underside_pads as up
+    from shapely.geometry import box
+
+    def ident(xs, ys):
+        return np.asarray(xs, float), np.asarray(ys, float)
+
+    def lv(kind, rings, area=400.0, ok=True):
+        return NS(kind=kind, y=0.0, area_m2=area, accepted=ok, rings=rings)
+
+    ring = _sq(0, 0, 20)
+    hole = _sq(5, 5, 4)
+    assert up.level_polygon((ring, hole), ident).area == 400 - 16
+    recs = [NS(gid=1, excepted=False, levels=(lv("root", (_sq(100, 0, 20),)),)),
+            NS(gid=2, excepted=False, levels=(lv("root", (_sq(0, 0, 20),)),
+                                              lv("lower", (_sq(30, 0, 5),)))),
+            NS(gid=3, excepted=False, levels=(lv("root", (_sq(200, 0, 2),), area=4.0),)),
+            NS(gid=4, excepted=True, levels=(lv("root", (_sq(300, 0, 20),)),)),
+            NS(gid=5, excepted=False, levels=(lv("root", (_sq(110, 10, 20),)),))]
+    air = box(-50, -50, -1, 100)
+    m = up.mint(recs, ident, air, 3.0, 50.0)
+    assert sorted(m["groups"]) == [1, 2, 5] and m["small_root"] == [3]
+    today = {"building1": (box(0, 0, 20, 20), 4)}
+    res = up.judge(m, today, air, 100, ident, patch=box(-50, -50, 150, 150))
+    assert res["groups_today"] == 1 and res["groups_gain"] == 2
+    assert res["kept"] == 1 and res["reminted"] == 1 and res["new"] == 2
+    assert res["air_raw"] == 0 and res["air_minted"] == 0
+    assert res["stop"] == ["G3 vertex growth over 10%"]
+    assert res["between"] == 1 and abs(res["between_m2"] - 100.0) < 1e-9
+    assert res["small"] == 1 and res["new_v"] == 8 and res["growth_b"] == 0.08
+    assert up.pads_table([{**res, "icao": "TEST"}])[1].split()[0] == "TEST"

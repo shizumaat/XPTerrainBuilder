@@ -1,5 +1,7 @@
 # The two-level model: lower-level REGIONS (spec, round 1 — picture before code)
 
+> **STATUS: SUPERSEDED by RULINGS 2026-12-07a / 2026-12-07d (audit R7.3).** Describes a mechanism the one-seat rewrite removes; history only. Seating law: `seating-architecture-review-20261205.md` §5.4 as amended by 2026-12-07d.
+
 Status: the owner accepted the recommendations for the choices §11 raised
 (Noah, 2026-11-03T06:05:23Z, verbatim: "Accept recommendations for the "four
 choices it raised"."). §13 records what that changes. It OVERRIDES §2, §3

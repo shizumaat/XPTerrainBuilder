@@ -1,5 +1,7 @@
 # Per-cluster object seating + terrain-side building pads (Fable design, 2026-07-26)
 
+> **STATUS: SUPERSEDED by RULINGS 2026-12-07a / 2026-12-07d (audit R7.3).** Describes a mechanism the one-seat rewrite removes; history only. Seating law: `seating-architecture-review-20261205.md` §5.4 as amended by 2026-12-07d.
+
 **STATUS (2026-07-27): PHASES C1 + C2 LANDED, GATED OFF
 (`DSF_OBJECT_CLUSTER_SEATING`, default 0 per section 7.1 — default-on
 waits on the owner's HECA in-sim verdict).  Phases P1/P2 (the pad

@@ -1,6 +1,6 @@
 ---
 name: lane
-description: Implementation lane for XPTerrainBuilder / Ortho4XP work — a mechanism, a fix, a measurement, a merge. Opus, effort set per task at launch (default medium; owner ruling 2026-10-20), orchestrated by the session (owner standing 2026-10-13: Fable only with the owner's approval of that launch).
+description: Implementation lane for XPTerrainBuilder / Ortho4XP work — a mechanism, a fix, a measurement, a merge. Opus, effort set per task at launch (default medium; owner ruling 2026-10-20), orchestrated by the session (Fable only per RULINGS 2026-11-17q).
 model: opus
 effort: medium
 ---
@@ -31,11 +31,13 @@ yours at the end (`frames.py register …`) so the next lane does not hunt.
   offline replays and twins. The v1 `repro_cut.py` / `solve_cut.py` are
   retired (stage B, 2026-09-17).
   Consult `tools/INDEX.md` before writing any script.
-- The real airport builds ONCE per round, as the closing test, through
-  `Ortho4XP/tools/harness/build_airport.py` — ONE representative airport
-  (the one carrying the owner's site; HECA by default, CYXY as the cheap
-  control). Never run the five-airport sweep in a lane: it runs once per
-  merged batch at app-build time, by the orchestrator.
+- STOP at replay/capture evidence: no closing tile build (RULINGS
+  2026-11-17r). Report the `drawn_gate.py --site` list; the integration
+  builds each touched airport ONCE on the merged code. Never the
+  five-airport sweep.
+- Seating work: bars and principles are RULINGS 2026-12-07d (bar template;
+  never "0 movers" or "count <= control"). A miss is reported; the round
+  cap counts per objective (12-07a (8)), not per spec.
 - Controls are shared through the artifact ledger; never rebuild one.
 - Attribution before fix; report site numbers first; refuted mechanisms
   are deleted; chip/lane branches are merged by the spawner — report your

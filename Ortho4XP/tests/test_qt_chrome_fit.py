@@ -52,16 +52,15 @@ def test_filter_is_a_menu_tool_button_at_the_glyph_size(window):
     assert button.menu() is window.map_filter_menu
     assert button.popupMode() == QToolButton.InstantPopup
     assert button.iconSize() == QSize(QTTOOLBAR.GLYPH_PT, QTTOOLBAR.GLYPH_PT)
-    assert button.styleSheet() == ""      # the platform draws its arrow
-    sizes = button.icon().availableSizes()
-    assert min(s.width() for s in sizes) == QTTOOLBAR.GLYPH_PT
+    assert button.styleSheet() == QTTOOLBAR.BUTTON_QSS
 
 
 def test_glyphs_are_painted_at_each_pixel_ratio(qapp):
     icon = QTTOOLBAR.filter_icon()
-    ratios = {icon.pixmap(QSize(16, 16), ratio).devicePixelRatio()
-              for ratio in (1.0, 2.0)}
-    assert ratios == {1.0, 2.0}
+    for ratio in (1.0, 1.5, 2.0):
+        pixmap = icon.pixmap(QSize(16, 16), ratio)
+        assert pixmap.devicePixelRatio() == ratio
+        assert pixmap.width() == round(16 * ratio)
 
 
 def test_side_panel_switch_shares_the_filter_buttons_look(qapp, window):

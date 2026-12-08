@@ -33,10 +33,22 @@ class FlowLayout(QLayout):
     def __init__(self, parent=None, spacing=6):
         super().__init__(parent)
         self._items = []
+        self._margins_y = {}
         self._spacing = spacing
         self.setContentsMargins(0, 0, 0, 0)
 
     def addItem(self, item):                     # noqa: N802 (Qt API)
+        # Placed by its WIDGET rect: a Mac push button's layout-item rect
+        # leaves out its focus-ring margin, and placing that rect at the
+        # top of the row cut the margin off — QMacStyle then drew the
+        # shortened button as a square bevel (owner 2026-12-08: "Rebuild
+        # Tile" square with a stroke beside a rounded "Remove …").
+        # The margin is gap enough between two lines of such buttons.
+        widget = item.widget()
+        if widget is not None:
+            self._margins_y[id(item)] = max(
+                0, widget.sizeHint().height() - item.sizeHint().height())
+            widget.setAttribute(Qt.WA_LayoutUsesWidgetRect)
         self._items.append(item)
 
     def count(self):
@@ -46,7 +58,11 @@ class FlowLayout(QLayout):
         return self._items[index] if 0 <= index < len(self._items) else None
 
     def takeAt(self, index):                     # noqa: N802 (Qt API)
-        return self._items.pop(index) if 0 <= index < len(self._items) else None
+        if not 0 <= index < len(self._items):
+            return None
+        item = self._items.pop(index)
+        self._margins_y.pop(id(item), None)
+        return item
 
     def expandingDirections(self):               # noqa: N802 (Qt API)
         return Qt.Orientations(0)
@@ -87,12 +103,14 @@ class FlowLayout(QLayout):
     def _place(self, rect, apply):
         m = self.contentsMargins()
         area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
-        x, y, line = area.x(), area.y(), 0
+        x, y, line, margin = area.x(), area.y(), 0, 0
         for item in self._shown():
             hint = item.sizeHint()
             width = min(hint.width(), area.width())
             if x > area.x() and x + width > area.right() + 1:
-                x, y, line = area.x(), y + line + self._spacing, 0
+                gap = max(0, self._spacing - margin)
+                x, y, line, margin = area.x(), y + line + gap, 0, 0
+            margin = max(margin, self._margins_y.get(id(item), 0))
             if apply:
                 item.setGeometry(QRect(QPoint(x, y), QSize(width, hint.height())))
             x += width + self._spacing

@@ -65,9 +65,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QStatusBar,
-    QStyle,
     QToolBar,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -97,6 +95,8 @@ import O4_Map_Filter as MAPFILTER
 import O4_Qt_Map as QTMAP
 import O4_Qt_Map_Filter as QTMAPFILTER
 import O4_Qt_Reflow as QTREFLOW
+import O4_Qt_Icon_Button as QTICONBTN
+import O4_Qt_Row_Glyphs as QTGLYPHS
 import O4_Qt_Toolbar as QTTOOLBAR
 import O4_Qt_Imagery_Freshness as QTFRESH
 import O4_Qt_Imagery_OnDemand as QTONDEMAND
@@ -1197,6 +1197,11 @@ class MainWindow(QMainWindow):
         toolbar.setStyleSheet(
             "QToolBar { padding: 6px 10px; spacing: 6px; }"
         )
+        # A tool button in a toolbar draws its icon at the TOOLBAR's icon
+        # size (32 pt on a Mac), whatever its own: the 16 pt glyphs were
+        # drawn doubled, "enlarged low res … thick and blurry" (owner
+        # 2026-12-08).  The Mac toolbar's symbols are 16 pt.
+        toolbar.setIconSize(QSize(QTTOOLBAR.GLYPH_PT, QTTOOLBAR.GLYPH_PT))
         self.addToolBar(toolbar)
 
         # The Mac app's toolbar, item for item (#1243, MapMainView.swift
@@ -1270,12 +1275,16 @@ class MainWindow(QMainWindow):
         # The Filter button's look and glyph size (#2413), never a text
         # glyph in a font of its own (Mac: sidebar.trailing).
         self.panel_toggle = QTTOOLBAR.GlyphButton(
-            QTTOOLBAR.sidebar_icon, "Side panel")
+            QTTOOLBAR.sidebar_icon(), "Side panel")
         self.panel_toggle.setCheckable(True)
         self.panel_toggle.setChecked(True)
         self.panel_toggle.setToolTip("Hide the side panel")
         self.panel_toggle.toggled.connect(self._show_side_panel)
         toolbar.addWidget(self.panel_toggle)
+        # Build · Fly, Filter and the side-panel switch: one frame, one
+        # height (owner 2026-12-08: "Like the build/fly control").
+        QTTOOLBAR.match_heights(*self.mode_switch.buttons.values(),
+                                self.map_filter_button, self.panel_toggle)
 
         # Map + right panel
         # Tile -> the search codes that picked it (#667), shown after the
@@ -1360,13 +1369,11 @@ class MainWindow(QMainWindow):
         irl.setSpacing(4)
         self.info_provider = ElidedRowLabel("—")
         irl.addWidget(self.info_provider, 1)
-        self.imagery_conflict_btn = QToolButton()
-        self.imagery_conflict_btn.setAutoRaise(True)
-        self.imagery_conflict_btn.setText("⚠")
-        self.imagery_conflict_btn.setToolTip(
+        # An icon push button like the pane's others (owner 2026-12-08).
+        self.imagery_conflict_btn = QTICONBTN.IconButton(
+            QTGLYPHS.warning_icon(), "Imagery sources",
             "Multiple imagery sources are installed in this tile — "
-            "review and clean up."
-        )
+            "review and clean up.")
         self.imagery_conflict_btn.clicked.connect(
             self._show_imagery_conflict_dialog
         )
@@ -1622,10 +1629,8 @@ class MainWindow(QMainWindow):
         self.chk_auto_install.toggled.connect(self._auto_install_changed)
         self.chk_skip_built = QCheckBox("Skip tiles already built")
         self.chk_skip_built.setChecked(True)
-        self.advanced_toggle = QToolButton()
-        self.advanced_toggle.setText("▸ Advanced")
+        self.advanced_toggle = QTICONBTN.FlatButton("▸ Advanced")
         self.advanced_toggle.setCheckable(True)
-        self.advanced_toggle.setAutoRaise(True)
         self.advanced_box = QWidget()
         advanced = QVBoxLayout(self.advanced_box)
         advanced.setContentsMargins(12, 0, 0, 0)
@@ -3959,62 +3964,44 @@ class MainWindow(QMainWindow):
                 self._modified_airport_rows.addWidget(row)
                 continue
             busy = self._pack_row_busy(pack)
+            # A row of small equal square buttons with the Mac row's
+            # glyphs (PackRowButtons; owner 2026-12-08: "the same icons
+            # as the swift app … a row of small square buttons").
+            buttons = []
             if pack.get("forests", 0):
-                # #1360: the pack's 3D trees, undone on their own (the mac
-                # row's twin button)
-                trees = QToolButton()
-                trees.setAutoRaise(True)
-                trees.setText("🌲")
-                trees.setFixedSize(18, 18)
-                trees.setEnabled(not busy)
-                trees.setToolTip(
-                    _PACK_ROW_WAIT if busy
-                    else QTFOREST.UNDO_HELP)
-                trees.clicked.connect(
-                    lambda _checked=False, p=pack: self._undo_pack_forests(p))
-                rl.addWidget(trees, 0, Qt.AlignRight)
-            # #1707: Optimise pack, or its Undo (the mac row's twin button)
+                # #1360: the pack's 3D trees, undone on their own
+                buttons.append((
+                    QTGLYPHS.leaf_icon(), "Undo 3D trees",
+                    _PACK_ROW_WAIT if busy else QTFOREST.UNDO_HELP, busy,
+                    lambda _checked=False, p=pack: self._undo_pack_forests(p)))
+            # #1707: Optimise pack, or its Undo
             optimised = bool(pack.get("optimised", 0))
-            opt = QToolButton()
-            opt.setAutoRaise(True)
-            opt.setText("↺⚡" if optimised else "⚡")
-            opt.setFixedHeight(18)
-            opt.setEnabled(not busy)
-            opt.setToolTip(
+            buttons.append((
+                QTGLYPHS.gauge_icon(0.33 if optimised else 0.67),
+                "Undo Optimise" if optimised else "Optimise",
                 _PACK_ROW_WAIT if busy
-                else QTOPT.UNDO_HELP if optimised else QTOPT.OPTIMISE_HELP)
-            opt.clicked.connect(
+                else QTOPT.UNDO_HELP if optimised else QTOPT.OPTIMISE_HELP,
+                busy,
                 lambda _checked=False, p=pack, u=optimised:
-                self._pack_optimise_from_row(p, u))
-            rl.addWidget(opt, 0, Qt.AlignRight)
-            # owner 2026-11-15T13:12Z: Adjust… — change what is hidden or
-            # optimised, beside Revert (the mac row's twin button)
-            adjust = QToolButton()
-            adjust.setAutoRaise(True)
-            adjust.setText(QTADJ.ADJUST_BUTTON)
-            adjust.setFixedHeight(18)
-            # #2303: Adjust… opens the report (a read) during any run;
-            # only its Apply writes, refused by the engine with the reason
-            adjust.setToolTip(QTADJ.ADJUST_HELP)
-            adjust.clicked.connect(
-                lambda _checked=False, p=pack: self._adjust_pack_from_row(p))
-            rl.addWidget(adjust, 0, Qt.AlignRight)
-            undo = QToolButton()
-            undo.setAutoRaise(True)
-            undo.setIcon(self.style().standardIcon(
-                QStyle.SP_ArrowBack))
-            undo.setFixedSize(18, 18)
-            undo.setEnabled(not busy)
-            undo.setToolTip(
+                self._pack_optimise_from_row(p, u)))
+            # owner 2026-11-15T13:12Z: Adjust… beside Revert; #2303: it
+            # opens the report (a read) during any run, only its Apply
+            # writes, refused by the engine with the reason
+            buttons.append((
+                QTGLYPHS.sliders_icon(), QTADJ.ADJUST_BUTTON,
+                QTADJ.ADJUST_HELP, False,
+                lambda _checked=False, p=pack: self._adjust_pack_from_row(p)))
+            buttons.append((
+                QTGLYPHS.revert_icon(), "Revert to default",
                 _PACK_ROW_WAIT if busy else
                 "Revert to default: restores this package's original "
-                "object files from the reseater's backups."
-            )
-            undo.clicked.connect(
-                lambda _checked=False, p=pack:
-                self._revert_modified_pack(p)
-            )
-            rl.addWidget(undo, 0, Qt.AlignRight)
+                "object files from the reseater's backups.", busy,
+                lambda _checked=False, p=pack: self._revert_modified_pack(p)))
+            for (icon, name, tip, waits, clicked) in buttons:
+                button = QTICONBTN.IconButton(icon, name, tip)
+                button.setEnabled(not waits)
+                button.clicked.connect(clicked)
+                rl.addWidget(button, 0, Qt.AlignRight)
             self._modified_airport_rows.addWidget(row)
         self._info_layout.setRowVisible(self.modified_airports_row, True)
 
@@ -5138,8 +5125,7 @@ class MainWindow(QMainWindow):
             # tile is live, a green resume once the user has stopped it.
             # An "X" reads as "dismiss this row", which is not what it
             # does, so the glyphs are painted here (qt-parity spec §Q2).
-            cancel = QToolButton()
-            cancel.setAutoRaise(True)
+            cancel = QTICONBTN.FlatButton()
             cancel.setIconSize(QSize(STOP_ICON_PT, STOP_ICON_PT))
             cancel.setFixedSize(STOP_ICON_PT + 6, STOP_ICON_PT + 6)
             self._set_row_button_mode(cancel, "stop")

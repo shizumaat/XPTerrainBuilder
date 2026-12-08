@@ -183,7 +183,7 @@ def test_the_pack_row_asks_or_undoes(window, monkeypatch):
             "objects": 3, "forests": 0, "optimised": 0}
     window._on_reanchor_ready(((29, -96), [pack, dict(pack, optimised=7,
                                                       pack_path="/X/CS/B")]))
-    buttons = window.modified_airports_row.findChildren(GUI.QToolButton)
+    buttons = window.modified_airports_row.findChildren(GUI.QPushButton)
     [opt] = [b for b in buttons if b.toolTip() == QTOPT.OPTIMISE_HELP]
     [undo] = [b for b in buttons if b.toolTip() == QTOPT.UNDO_HELP]
     opt.click()

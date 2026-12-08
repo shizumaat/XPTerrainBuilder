@@ -26,6 +26,7 @@ import O4_Glossary as GLOSSARY
 import O4_Qt_Custom_Patch_Use as QTCUSTOMUSE
 import O4_Qt_Patch_Library as PATCHLIB
 from O4_Qt_Widgets import WrappingCheckBox, never_widen, wrap_and_never_widen
+from O4_Qt_Icon_Button import FlatButton
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -34,7 +35,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QSizePolicy,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -162,9 +162,8 @@ class AirportsCard(QGroupBox):
         self.chk_grade.toggled.connect(
             lambda checked: self._switched(GRADE_KEY, checked))
         self.grade_text = self._caption(GRADE_SENTENCE)
-        self.airports_toggle = QToolButton()
+        self.airports_toggle = FlatButton()
         self.airports_toggle.setCheckable(True)
-        self.airports_toggle.setAutoRaise(True)
         self.airports_toggle.toggled.connect(self._render)
         never_widen(self.airports_toggle)
         self.airports_text = self._caption("")
@@ -203,10 +202,8 @@ class AirportsCard(QGroupBox):
         self.refresh_switches()
 
     def _info_button(self):
-        button = QToolButton()
-        button.setText("ⓘ")
+        button = FlatButton("ⓘ")
         button.setCheckable(True)
-        button.setAutoRaise(True)
         button.setToolTip("What does this do?")
         button.toggled.connect(self._render)
         # Its own width always: a narrow card clips the switch's label,

@@ -29,6 +29,7 @@ import O4_Qt_Settings_General as GENERAL
 import O4_Settings_Model as SM
 import O4_Settings_Presets as PRESETS
 import O4_Settings_Selection as SEL
+from O4_Qt_Icon_Button import FlatButton
 from O4_Qt_Preset_Cards import PresetCards
 from O4_Qt_Settings_Selection import SelectionEdits
 from O4_Qt_Widgets import (
@@ -54,7 +55,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -199,9 +199,7 @@ class _SettingRow(QWidget):
         # discoverability (the undo for an immediately-applied change
         # lives where the change was made); enabled only when there is
         # something to revert.
-        self.revert_button = QToolButton()
-        self.revert_button.setText("↺")
-        self.revert_button.setAutoRaise(True)
+        self.revert_button = FlatButton("↺")
         self.revert_button.setFixedSize(20, 20)
         self.revert_button.setEnabled(False)
         self.revert_button.setToolTip("Revert to the inherited value")

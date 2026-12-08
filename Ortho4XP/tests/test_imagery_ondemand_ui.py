@@ -274,12 +274,12 @@ def test_the_tile_pane_star(qapp):
     assert not star.shows(NS(on_demand=False, pinned=False, origin="other"))
     star.show_tile((60, -136), full)
     assert not star.isHidden()
-    assert star.text() == QTONDEMAND.STAR_OUTLINED
+    assert not star.pinned and star.styleSheet() == ""
     assert star.toolTip() == TEXT.STAR_ADD_HELP
     star.click()
     assert asked == [(60, -136, True)]
     star.show_tile((60, -136), NS(on_demand=False, pinned=True, origin=""))
-    assert star.text() == QTONDEMAND.STAR_FILLED
+    assert star.pinned and star.styleSheet() == ""
     assert star.toolTip() == TEXT.STAR_REMOVE_HELP
     star.click()
     assert asked[-1] == (60, -136, False)

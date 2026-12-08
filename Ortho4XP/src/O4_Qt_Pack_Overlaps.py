@@ -37,7 +37,7 @@ arrives after a build and the next one goes on.
 from __future__ import annotations
 
 from O4_Qt_Choice_Dialog import ChoiceDialog
-from PySide6.QtCore import Qt
+from O4_Qt_Icon_Button import FlatButton
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -46,7 +46,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QRadioButton,
     QScrollArea,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -203,11 +202,8 @@ class _PackOverlapsBox(ChoiceDialog):
         self._rows = offers(event)
         self._touched: set[str] = set()
         self._condensed(lay, event)
-        self.by_airport = QToolButton()
-        self.by_airport.setText(BY_AIRPORT)
+        self.by_airport = FlatButton("▸ " + BY_AIRPORT)
         self.by_airport.setCheckable(True)
-        self.by_airport.setAutoRaise(True)
-        self.by_airport.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         lay.addWidget(self.by_airport)
         self.details = _wrapped(BODY)
         lay.addWidget(self.details)
@@ -281,7 +277,7 @@ class _PackOverlapsBox(ChoiceDialog):
                 w.setVisible(not decided or self.by_airport.isChecked())
         expanded = self.by_airport.isChecked()
         self.undecided_note.setVisible(bool(undecided) and not expanded)
-        self.by_airport.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.by_airport.setText(("▾ " if expanded else "▸ ") + BY_AIRPORT)
         self.by_airport.setVisible(expanded or undecided < len(self._rows))
         self.details.setVisible(expanded)
         if self.scroll is not None:

@@ -5,11 +5,12 @@ these are the Qt controls that have to LOOK like it on every platform
 style (Fusion on Linux, windows11 on Windows, macOS):
 
 - :func:`glyph_pixmap` — a transparent square at the screen's pixel ratio,
-  the canvas of every hand-painted glyph here and in ``O4_Qt_GUI``.
-- :class:`GlyphButton` — the one look of every glyph button on
-  the toolbar: the platform's own auto-raised tool button, the glyph at
-  :data:`GLYPH_PT` (owner 2026-12-08T17:52Z: the filter glyph came out
-  enlarged and the side-panel switch in another style).
+  the canvas of the hand-painted row glyphs in ``O4_Qt_GUI``.
+- :class:`GlyphButton` — the one look of every glyph button on the
+  toolbar: a bordered button of Build · Fly's frame, its glyph a vector
+  icon (``O4_Qt_Icon_Button.vector_icon``) at :data:`GLYPH_PT`, thin
+  strokes painted at the screen's pixel ratio (owner 2026-12-08: the
+  glyphs looked "enlarged low res … thick and blurry" on bare buttons).
 - :class:`FilterButton` — the map's Filter menu behind the standard filter
   glyph (Mac: ``MapFilterMenu``'s ``line.3.horizontal.decrease.circle``,
   filled while an item is off), a menu button with the platform's
@@ -24,7 +25,7 @@ style (Fusion on Linux, windows11 on Windows, macOS):
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QIcon, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtGui import QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QLineEdit,
@@ -34,32 +35,47 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-__all__ = ["FilterButton", "SEGMENTED_QSS", "decorate_search_field",
-           "GlyphButton", "glyph_pixmap", "sidebar_icon"]
+from O4_Qt_Icon_Button import ink, vector_icon
+
+__all__ = ["BUTTON_QSS", "FilterButton", "SEGMENTED_QSS",
+           "decorate_search_field", "GlyphButton", "glyph_pixmap",
+           "match_heights",
+           "sidebar_icon"]
 
 #: The toolbar glyphs' size, in points (the Mac toolbar's SF Symbols);
 #: every glyph button on the toolbar shows its glyph at this size.
 GLYPH_PT = 16
-#: Pixel ratios each glyph is painted at: the platform picks the one
-#: for its screen instead of scaling one bitmap (which drew it blurred
-#: and enlarged on a Retina Mac).
-_GLYPH_RATIOS = (1.0, 2.0, 3.0)
 #: The search field's width range (its placeholder decides within it).
 SEARCH_MIN_PX = 220
 SEARCH_MAX_PX = 380
 
+#: The toolbar's bordered button look (Build · Fly's segments and the
+#: Filter and side-panel buttons, owner 2026-12-08: "Like the build/fly
+#: control … regular size icons on actual buttons").  Palette roles only.
+_FRAME_QSS = (
+    "QToolButton { border: 1px solid palette(mid); background: palette(button);"
+    " color: palette(button-text); padding: 2px %s; }"
+    "QToolButton:hover:!checked { background: palette(midlight); }")
 #: Build · Fly as one bordered control: the segments share their borders
 #: and only the outer corners are round; the chosen one is filled.
 SEGMENTED_QSS = (
-    "QToolButton { border: 1px solid palette(mid); background: palette(button);"
-    " color: palette(button-text); padding: 2px 14px; min-width: 36px; }"
-    "QToolButton:hover:!checked { background: palette(midlight); }"
+    _FRAME_QSS % "14px" + "QToolButton { min-width: 36px; }"
     "QToolButton:checked { background: palette(highlight);"
     " color: palette(highlighted-text); border-color: palette(highlight); }"
     "QToolButton#segmentFirst { border-top-left-radius: 6px;"
     " border-bottom-left-radius: 6px; }"
     "QToolButton#segmentLast { border-left: none; border-top-right-radius: 6px;"
     " border-bottom-right-radius: 6px; }")
+#: One glyph button of the same frame: every corner round, the menu
+#: arrow (Filter) inside its right edge.
+BUTTON_QSS = (
+    _FRAME_QSS % "8px" + "QToolButton { border-radius: 6px; }"
+    "QToolButton:pressed { background: palette(midlight); }"
+    "QToolButton[popupMode=\"2\"] { padding-right: 16px; }"
+    "QToolButton::menu-indicator { subcontrol-origin: padding;"
+    " subcontrol-position: center right; right: 5px;"
+    " width: 7px; height: 7px; }")
+
 
 def glyph_pixmap(size, ratio=None):
     """A transparent square pixmap at ``ratio`` (default: the screen's
@@ -79,107 +95,64 @@ def glyph_pixmap(size, ratio=None):
     return pixmap
 
 
-def _ink():
-    """The glyphs' colour: the platform's button text (light or dark)."""
-    return QApplication.palette().color(QPalette.ButtonText)
-
-
-def _pen(width=1.5):
-    pen = QPen(_ink(), width)
-    pen.setCapStyle(Qt.RoundCap)
-    return pen
-
-
-def _painter(pixmap, width=1.5):
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(_pen(width))
-    return painter
-
-
-def _glyph_icon(draw, size):
-    """An icon holding ``draw(painter, size)`` at every ratio of
-    :data:`_GLYPH_RATIOS`, so no platform scales one bitmap."""
-    icon = QIcon()
-    for ratio in _GLYPH_RATIOS:
-        pixmap = glyph_pixmap(size, ratio)
-        painter = _painter(pixmap)
-        draw(painter, size)
-        painter.end()
-        icon.addPixmap(pixmap)
-    return icon
-
-
-def filter_icon(filtering=False, size=GLYPH_PT):
+def filter_icon(filtering=False):
     """Three lines narrowing downwards in a circle; a filled disc (the
     lines knocked out) while the filter hides something."""
-    def draw(painter, size):
+    def draw(painter, size, mode):
         radius = size / 2.0 - 1.0
         centre = QPointF(size / 2.0, size / 2.0)
         if filtering:
-            painter.setBrush(_ink())
+            painter.setBrush(ink(mode))
         painter.drawEllipse(centre, radius, radius)
         if filtering:
-            painter.setPen(_knockout_pen())
-        for (row, half) in ((-0.30, 0.50), (0.0, 0.33), (0.30, 0.16)):
+            pen = QPen(painter.pen())
+            pen.setColor(QApplication.palette().color(QPalette.Button))
+            painter.setPen(pen)
+        for (row, half) in ((-0.32, 0.52), (0.0, 0.34), (0.32, 0.16)):
             y = centre.y() + row * radius
             painter.drawLine(QPointF(centre.x() - half * radius, y),
                              QPointF(centre.x() + half * radius, y))
-    return _glyph_icon(draw, size)
+    return vector_icon(draw)
 
 
-def sidebar_icon(size=GLYPH_PT):
+def sidebar_icon():
     """A window outline with its right-hand column ruled off (Mac:
     ``sidebar.trailing``)."""
-    def draw(painter, size):
-        inset = 1.5
-        box = QRectF(inset, size * 0.17, size - 2 * inset, size * 0.66)
-        painter.drawRoundedRect(box, 2.5, 2.5)
+    def draw(painter, size, mode):
+        box = QRectF(1.0, size * 0.17, size - 2.0, size * 0.66)
+        painter.drawRoundedRect(box, size * 0.14, size * 0.14)
         x = box.right() - box.width() * 0.34
         painter.drawLine(QPointF(x, box.top()), QPointF(x, box.bottom()))
-    return _glyph_icon(draw, size)
+    return vector_icon(draw)
 
 
-def _knockout_pen():
-    pen = QPen(QApplication.palette().color(QPalette.Button), 1.6)
-    pen.setCapStyle(Qt.RoundCap)
-    return pen
-
-
-def search_icon(size=14):
+def search_icon():
     """A magnifier: a ring and its handle down to the right."""
-    def draw(painter, size):
-        painter.setPen(_pen(1.6))
+    def draw(painter, size, mode):
         radius = size * 0.30
         centre = QPointF(size * 0.42, size * 0.42)
         painter.drawEllipse(centre, radius, radius)
         start = centre + QPointF(radius * 0.72, radius * 0.72)
         painter.drawLine(start, QPointF(size * 0.88, size * 0.88))
-    return _glyph_icon(draw, size)
+    return vector_icon(draw)
 
 
 class GlyphButton(QToolButton):
-    """The toolbar's glyph-button look: the platform's own auto-raised
-    tool button (no style sheet), the glyph ``paint()`` returns at
-    :data:`GLYPH_PT`, repainted when the palette turns light or dark;
-    ``name`` is its accessible name.  A checkable one (the side-panel
-    switch) is drawn like its siblings, never pressed in: the panel
-    itself shows the state, as the Mac toolbar's toggle does."""
+    """The toolbar's glyph button: a bordered button of Build · Fly's
+    frame (:data:`BUTTON_QSS`), its glyph a vector icon at
+    :data:`GLYPH_PT` painted at the screen's pixel ratio; ``name`` is its
+    accessible name.  A checkable one (the side-panel switch) is drawn
+    like its siblings, never pressed in: the panel itself shows the
+    state, as the Mac toolbar's toggle does."""
 
-    def __init__(self, paint, name, parent=None):
+    def __init__(self, icon, name, parent=None):
         super().__init__(parent)
-        self._paint = paint
         self.setToolButtonStyle(Qt.ToolButtonIconOnly)
-        self.setAutoRaise(True)
+        self.setStyleSheet(BUTTON_QSS)
         self.setIconSize(QSize(GLYPH_PT, GLYPH_PT))
         self.setText(name)
         self.setAccessibleName(name)
-        self.setIcon(paint())
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() == event.Type.PaletteChange:
-            self.setIcon(self._paint())
+        self.setIcon(icon)
 
     def paintEvent(self, event):                 # noqa: N802 (Qt API)
         if not self.isChecked():
@@ -199,8 +172,7 @@ class FilterButton(GlyphButton):
 
     def __init__(self, menu, parent=None):
         self._filtering = False
-        super().__init__(lambda: filter_icon(self._filtering), "Filter",
-                         parent)
+        super().__init__(filter_icon(), "Filter", parent)
         self.setMenu(menu)
         self.setPopupMode(QToolButton.InstantPopup)
         self.setToolTip(menu.toolTip())
@@ -211,6 +183,14 @@ class FilterButton(GlyphButton):
     def set_filtering(self, filtering):
         self._filtering = bool(filtering)
         self.setIcon(filter_icon(self._filtering))
+
+
+def match_heights(*widgets) -> None:
+    """One height for toolbar controls drawn in one frame (Build · Fly
+    and the glyph buttons): the tallest one's size hint."""
+    height = max(w.sizeHint().height() for w in widgets)
+    for widget in widgets:
+        widget.setFixedHeight(height)
 
 
 def decorate_search_field(edit: QLineEdit):

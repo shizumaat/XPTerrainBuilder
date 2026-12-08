@@ -208,7 +208,6 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.dsf_rows",
     "auto_patch_v2.airport.dsf_write",
     "auto_patch_v2.airport.entrance_seat",
-    "auto_patch_v2.airport.exclusion",
     "auto_patch_v2.airport.extension_cache",
     "auto_patch_v2.airport.facade",
     "auto_patch_v2.airport.facade_seat",

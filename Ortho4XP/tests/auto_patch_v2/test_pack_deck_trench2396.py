@@ -68,7 +68,8 @@ def test_decks_across_a_road_are_no_trench(tmp_path):
     bands = ((0.0, 13.0), (30.0, 43.0))
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, bands, wide=60.0), bands, wide=60.0)
-    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(5.0, -50.0)], msl=_msl(o))
+    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(5.0, -50.0)],
+                                             msl=_msl(o))
     assert floors == []
 
 

@@ -120,6 +120,11 @@ class Evidence:
     #: king; MEASURED LGAV: the freed ring became 31,152 m2 of ``gapapron``
     #: and moved 123 certified apron nodes up to 0.15 m).
     refused_ground: list[Polygon] = _dc.field(default_factory=list)
+    #: THE GROUPS' OWN PADS (G3b, spec ``beta12-g3-review-20261208`` §4): the
+    #: ``(ref, polygon)`` pieces ``classify/group_pad_mint.late_group_pads``
+    #: named, refs ``gpad:<gid>:<k>`` -- LAST-STAGE cells, in no base map
+    #: (``pipeline/group_pad_stage``)
+    group_pads: list[tuple[str, Polygon]] = _dc.field(default_factory=list)
 
 
 # ── names (the author's own word for a page) ────────────────────────────
@@ -370,9 +375,12 @@ def build_evidence(airport: Airport, rules: Rules,
                           pavement_union, runway_union, law, cache,
                           slope=False)[0]
     gained: list = []
+    # G3b (spec beta12-g3-review §4): the real pass alone names the groups'
+    # pads (the slope witness above is a pad SET for stage 1, never a mint)
+    group_pads: list = []
     pads, dropped, skirted = _pads(airport, rules, pad_min_area_m2, boundary,
                                    pavement_union, runway_union, law, cache,
-                                   gained=gained)
+                                   gained=gained, grouped=group_pads)
     if base_pads is not None and _same_pads(base_pads, pads):
         base_pads = None
     refused_ground = list(_ROUTE_OVER_GROUND)
@@ -389,7 +397,7 @@ def build_evidence(airport: Airport, rules: Rules,
                     terminal, dropped, leadins, len(dsf_pav), dsf_dropped,
                     road_chains, parking, skirted, letter_counts, base_pads,
                     jetway_ground=jetway_ground, wall_clip=wall_clip,
-                    refused_ground=refused_ground)
+                    refused_ground=refused_ground, group_pads=group_pads)
 
 
 def parking_polys(airport: Airport) -> list[tuple[str, Polygon]]:
@@ -751,7 +759,7 @@ def _agp_followed(airport: Airport, law, admitted: tuple) -> dict[int, str]:
 
 def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
           pavement_union, runway_union, law=None, cache=None, slope: bool = True,
-          gained=None
+          gained=None, grouped: "list | None" = None
           ) -> tuple[list[tuple[str, Polygon]], int, list[str]]:
     """Building footprints -> pads: union coincident/stacked footprints
     (a terminal is several facade pieces on one outline), keep those
@@ -962,18 +970,6 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     # one derivation site, so every pad consumer inherits it
     from .pad_cut_corridor import trim_cut_corridors
     parts = trim_cut_corridors(parts, airport, law)
-    # G3b (spec beta12-seating-core §4.2; owner RULINGS 2026-12-08o/p/q): a
-    # seated group no pad above holds gets its root's footprint, off the
-    # airside, at the one minimum floor area; named after every pad above
-    from .group_pad_mint import GROUP_PADS, group_pad_pieces
-    grouped = sorted(group_pad_pieces(airport, law, parts,
-                                      None if _airside.is_empty else _airside,
-                                      _refused_pids(airport)),
-                     key=lambda gp: (round(gp[1].bounds[1]), round(gp[1].bounds[0])))
-    PAD_REFUSED["group_pads"] = dict(GROUP_PADS)
-    if GROUP_PADS.get("groups"):
-        print("  [pads] group pads (G3b): " + ", ".join(
-            f"{k} {v}" for k, v in GROUP_PADS.items() if k != "sites"))
     gate = boundary if boundary is not None else pavement_union.buffer(200.0)
     # RULINGS 2026-09-14ax: THE PAD CLIP IS THE ARRANGEMENT'S, NOT THIS
     # SITE'S.  Round 1 clipped every pad here by ``runway_union |
@@ -1003,18 +999,14 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     minted = 0
     # #336: a rules stub without the key keeps the pre-#336 gate
     gate_near_m = float(getattr(rules.buildings, "pad_gate_near_m", 0.0))
-    least = (float(law.tables.structures.building_pad.level_min_m2) if law is not None
-             else min_area)
-    order = sorted(parts, key=lambda g: (round(g.bounds[1]), round(g.bounds[0])))
-    # the G3b refs and their groups, for the seat (``constraints/group_pads``)
-    g3b: dict[str, int] = {}
-    for i_part, part in enumerate(order + [g for _gid, g in grouped]):
+    for part in sorted(parts,
+                       key=lambda g: (round(g.bounds[1]), round(g.bounds[0]))):
         if not runway_union.is_empty and part.intersects(runway_union):
             part = part.difference(runway_union)
         k = 0
         ref = f"building{minted + 1}"
         for piece in polygon_parts(part):
-            if piece.area < (min_area if i_part < len(order) else least):
+            if piece.area < min_area:
                 dropped += 1
                 continue
             if not _inside_gate(piece, gate, gate_near_m,
@@ -1025,10 +1017,17 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
             k += 1
         if k:
             minted += 1
-            if i_part >= len(order):
-                g3b[ref] = int(grouped[i_part - len(order)][0])
-    if "group_pads" in PAD_REFUSED:
-        PAD_REFUSED["group_pads"]["refs"] = g3b
+    if grouped is not None:
+        # G3b (spec beta12-g3-review §4 R1/R2): the groups' own pads are
+        # LAST-STAGE cells -- named here off the pads above, never one of them
+        from .group_pad_mint import late_group_pads
+        grouped.extend(late_group_pads(
+            airport, law, parts, None if _airside.is_empty else _airside,
+            _refused_pids(airport), lambda piece: (
+                piece.difference(runway_union) if not runway_union.is_empty else piece),
+            lambda piece: _inside_gate(piece, gate, gate_near_m,
+                                       pavement_union if boundary is not None else None),
+            lambda named: _drop_skirted(airport, law, cache, named, 0)[0]))
     # THE BARE-GROUND BODY PAD IS WITHDRAWN (owner RULINGS 2026-09-11q;
     # spec §11b (1)).  Round 5 minted a pad here from each bare-ground
     # body's own plan footprint (LEMD pads 123 -> 503) and MEASURED it

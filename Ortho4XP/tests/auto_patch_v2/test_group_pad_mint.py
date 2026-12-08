@@ -55,27 +55,17 @@ def test_the_mint_keeps_off_the_airside_other_pads_and_small_and_excepted():
     assert n["groups"] == 5                   # the soft group is excepted
 
 
-def test_the_seat_reads_a_g3b_pad_at_its_root_y():
-    """A pad the G3b mint named for a group (its refs carried in
-    ``PAD_REFUSED``) is that group's at the ROOT's own y
-    (``constraints/group_pads._rooted``): never the tread a storey above
-    walls coming down a slope (CYYZ g12013); a pad it did not name is not
-    claimed (CYYZ building24, an apron-fronting pad, stays unowned)."""
-    from auto_patch_v2.classify.evidence import PAD_REFUSED
-    from auto_patch_v2.constraints import group_pads as GP
-    low = _rec(7, 0, 0, 20, 20)
-    low = M.GroupRecord(7, "building", (7,), ("dsf:obj7",), (),
-                        levels=(M.Level("root", -6.36, 400.0, 1, low.levels[0].rings, 0.0,
-                                        0.0, 0.0, "none", True, "root:thin", None, (0, 0)),),
-                        at=(0, 0))
-    keep = dict(PAD_REFUSED)
-    try:
-        PAD_REFUSED["group_pads"] = {"refs": {"building9": 7}}
-        got = GP._rooted(_airport([low, _rec(8, 100, 0, 20, 20)]), frozenset())
-    finally:
-        PAD_REFUSED.clear()
-        PAD_REFUSED.update(keep)
-    assert got == {"building9": (7, -6.36)}
+def test_the_late_mint_names_gated_pieces_and_never_a_base_pad():
+    """R1/R4 (spec beta12-g3-review §4): the pieces are LAST-STAGE cells
+    named ``gpad:<gid>:<k>``, clipped and gated like every pad; nothing of
+    the base pad set is touched."""
+    from auto_patch_v2.model.planar import group_pad_gid, is_group_pad_ref
+    a = _airport([_rec(1, 0, 0, 20, 20), _rec(2, 100, 0, 20, 20)])
+    got = GM.late_group_pads(a, Law.load(), [], None, (), lambda p: p,
+                             lambda p: p.bounds[0] < 50.0, lambda named: named)
+    assert [r for r, _p in got] == ["gpad:1:0"]
+    assert is_group_pad_ref(got[0][0]) and group_pad_gid(got[0][0]) == 1
+    assert GM.GROUP_PADS["gated"] == 1 and GM.GROUP_PADS["named"] == 1
 
 
 def test_the_mint_leaves_a_tunnel_mouths_ground_out():

@@ -2820,6 +2820,15 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                 "law": law, "cs": cs, "counts": counts, "inputs": inputs, "t0": t0,
                 "stage1": s1, CAPTURE_OVERLAY_KEY: _overlay, "objects": _objs}
 
+    # G3b (spec beta12-g3-review-20261208 §4 R1): the groups' own pads are in
+    # no map the solve sees; the replay lays them after it, as the build does
+    # (``pipeline/group_pad_stage``)
+    try:
+        from auto_patch_v2.pipeline.group_pad_stage import pad_cells as _pad_cells
+        from auto_patch_v2.pipeline.group_pad_stage import without_pads as _without_pads
+        _gpads, cl = _pad_cells(cl), _without_pads(cl)
+    except ImportError:                           # a tree that predates it
+        _gpads = []
     if hand_role:
         # lane lkbna15 (#2112/#2134): named sources re-roled BEFORE the map
         # is built (``tools/role_arm.py``), extract-only
@@ -2848,7 +2857,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         return {"prefix_twice": _twice(icao, airport, cl, law, inputs,
                                        PackRead(_objs, _orep, _ocache))}
     if late is None:
-        return _rest(cl)
+        return {**_rest(cl), "gpads": _gpads}
     # spec §55 (4) THE LAST STAGE — the build's own function
     # (``pipeline/late_stage.run_late_stage``): the BASE solve (--solved-out
     # of the same airport WITHOUT its gap pieces) is the constant, the gap
@@ -2867,7 +2876,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         out=lambda m: print(f"[{icao}] {m}"), **late.get("solve_kw", {}))
     held.update(pm=pm_l, cs=lrep["cs"], cl=lrep["cl"], stage1=None,
                 stage=_dc.replace(held["stage"], pm=pm_l),
-                late={"sol": sol, "rep": lrep})
+                late={"sol": sol, "rep": lrep}, gpads=_gpads)
     return held
 
 
@@ -2883,7 +2892,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
            placement: dict | None = None,
            late_from: Path | None = None, gap_free: bool = False,
            null_change: int | None = None, rule: dict | None = None,
-           hand_role: dict | None = None, prefix_twice: str | None = None) -> int:
+           hand_role: dict | None = None, prefix_twice: str | None = None,
+           moved_against: Path | None = None) -> int:
     import numpy as np
     from auto_patch_v2.pipeline.build import displacement_by_role
     from auto_patch_v2.pipeline.shapes import joint_steps
@@ -2900,6 +2910,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                           # the rows standing under the base's levels (the
                           # car lots' stage carries them, #2114 round 2)
                           "cs": _base.get("cs")},
+                 # the base's group seats (lane lb12g3b: the last stages'
+                 # report has none; ``pipeline/seat_carry``)
+                 "group_seat": _base.get("group_seat"),
                  "solve_kw": {"options": Options(verbose=verbose), "size_out": size,
                               "method": method}}
         _base_hold = _base.get("hold_report")
@@ -3082,6 +3095,24 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     # the rows stage 2 SOLVED are the ones --why-hard / --verify must read
     # (a seeded ramp ceiling read at its pre-seed value is a false row)
     cs = _stage2.get("cs", cs)
+    if late_from is not None and _late.get("group_seat"):
+        # the base's group seats onto the full map, as ``pipeline/build`` does
+        from auto_patch_v2.pipeline.seat_carry import carry_seat_report
+        rep.reach_seed = {**(rep.reach_seed or {}), "group_seat": carry_seat_report(
+            _late["group_seat"], _late["base"]["pm"], pm)}
+        print(f"[{icao}] group seats carried onto the last stages' map: "
+              f"{rep.reach_seed['group_seat'].get('carried')}")
+    _gp_result = None
+    if prob.get("gpads"):
+        # G3b: the last of the last stages, the build's own function
+        from auto_patch_v2.classify import load_rules as _load_rules
+        from auto_patch_v2.pipeline.group_pad_stage import run_group_pads
+        pm, sol, cl, _gp_result = run_group_pads(
+            prob["gpads"], cl, pm, sol, airport, law,
+            (rep.reach_seed or {}).get("group_seat"), rules=_load_rules(),
+            out=lambda m: print(f"[{icao}] {m}"))
+        _gp_result["pads"] = list(pm.group_pads)
+        stage = _dc.replace(stage, pm=pm)
     # 27a (10): the ribbon yields where the solve released a join pin — the
     # build's own post-solve step, so an --emit arm publishes it too
     try:
@@ -3162,6 +3193,13 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
               "design": rep.as_dict(), "counts": {k: v for k, v in counts.items()
                                                if not k.startswith("joint_dropped")},
               "joint_dropped": {k[14:]: v for k, v in counts.items() if k.startswith("joint_dropped.")}}
+    if _gp_result is not None:
+        result["group_pads"] = _gp_result
+        if emit_dir is not None:
+            # the stage's own record beside the patch (``record_card`` reads it)
+            Path(emit_dir).mkdir(parents=True, exist_ok=True)
+            (Path(emit_dir) / f"{icao}.group_pads.json").write_text(
+                json.dumps(_gp_result, indent=1, default=str))
     if sol.status.value in ("optimal", "feasible"):
         z = np.asarray(sol.z, float)
         result["runways"] = runway_read(pm, law, airport, z)
@@ -3280,6 +3318,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                              # (RULINGS 2026-11-19s (1)): tools/deck_carve_bars
                              # reads the clearance under them
                              "generated_tops": (rep.reach_seed or {}).get("generated_tops"),
+                             # the seats stage 2 placed, for a --late-from
+                             # run's publication (``pipeline/seat_carry``)
+                             "group_seat": (rep.reach_seed or {}).get("group_seat"),
                              **({"late_fixed": dict(_late_fixed),
                                  "late_cut": _lrep["cut"],
                                  "late_stage": _lrep["stage"],
@@ -3300,6 +3341,17 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                                 if _s1 is not None else {}),
                              # issue #156: the overlay survives the hand-off
                              CAPTURE_OVERLAY_KEY: prob.get(CAPTURE_OVERLAY_KEY)}, fh)
+        if moved_against is not None:
+            # spec beta12-g3-review §6 item 1 (gate G1): the standing surface
+            # against a control solve, per role (``tools/standing_movers``)
+            from standing_movers import mover_table, table_lines
+            with moved_against.open("rb") as fh:
+                _ctl = pickle.load(fh)
+            result["moved_against"] = mover_table(
+                pm_w, z, _ctl["pm"], _ctl["z"], airport.frame.transformers()[1])
+            del _ctl
+            for _ln in table_lines(result["moved_against"], str(moved_against.name)):
+                print(f"[{icao}] {_ln}")
         if why_hard_limit is not None:
             result["why_hard"] = why_hard(icao, pm_w, law, cs_w, z, why_hard_limit,
                                           stage=why_hard_stage)
@@ -3594,6 +3646,12 @@ def main() -> int:
                          "pavement source SRC that are outside the taxi family to ROLE "
                          "(a #1697 choosable role) before the map is built; repeat. "
                          "Needs --from classify or --from planar")
+    ap.add_argument("--moved-against", type=Path, metavar="CTL_SOLVED_PKL",
+                    help="spec beta12-g3-review \u00a76 item 1 (gate G1): the STANDING-SURFACE "
+                         "MOVER TABLE of this arm's solve against a control's --solved-out "
+                         "pickle of the same capture -- vertices joined by position "
+                         "(<= 0.05 m), per role: matched, unmatched, moved > 0.01 / 0.05 / "
+                         "0.1 / 0.5 m, max, top sites (tools/standing_movers.py)")
     ap.add_argument("--solved-out", type=Path, metavar="PKL",
                     help="pickle the solved set for --why-from; with --pad-read, the "
                          "UNSOLVED planar map (z = the DEM at each vertex) for the map-only "
@@ -3874,7 +3932,7 @@ def _replay_main(a, sites, wh, pl) -> int:
                       null_change=a.null_change,
                       rule=dict(it.split("=", 1) for it in a.rule) or None,
                       hand_role=dict(it.split("=", 1) for it in a.hand_role) or None,
-                      prefix_twice=a.prefix_twice)
+                      prefix_twice=a.prefix_twice, moved_against=a.moved_against)
 
 
 if __name__ == "__main__":

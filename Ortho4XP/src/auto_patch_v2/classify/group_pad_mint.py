@@ -38,9 +38,13 @@ Each piece is minted ONLY:
 * for a group whose authored base is not one sloped plane (11-19o: listed
   ``sloped``).
 
-Returns ``(gid, polygon)`` per piece in frame metres; the caller gates them
-like every pad (runway, patch boundary, skirt) and names them after the
-existing pads.  The counters are :data:`GROUP_PADS`.
+Returns ``(gid, polygon)`` per piece in frame metres.  :func:`late_group_pads`
+gates them like every pad (runway, patch boundary, skirt) and names them
+``gpad:<gid>:<k>``: LAST-STAGE cells (spec ``beta12-g3-review-20261208`` §4
+R1: in no base map, cut against the solved map and laid at the group's own
+seat after the car lots, ``pipeline/group_pad_stage``).  The counters are
+:data:`GROUP_PADS`, printed once per classify (the real pad pass; the slope
+witness pass mints none).
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -50,7 +54,7 @@ import typing as _t
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-__all__ = ["GROUP_PADS", "group_pad_pieces"]
+__all__ = ["GROUP_PADS", "group_pad_pieces", "late_group_pads"]
 
 #: the last mint's counters (``evidence.PAD_REFUSED["group_pads"]``)
 GROUP_PADS: dict[str, _t.Any] = {}
@@ -170,3 +174,36 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
     GROUP_PADS.update(n)
     GROUP_PADS["sites"] = {k: v[:SITES] for k, v in sites.items()}
     return out
+
+
+def late_group_pads(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any], airside: _t.Any,
+                    refused: _t.Collection[int], clip: _t.Callable, inside: _t.Callable,
+                    skirt: _t.Callable) -> list[tuple[str, Polygon]]:
+    """The G3b pads as named LAST-STAGE pieces (module doc): every
+    :func:`group_pad_pieces` piece ``clip``-ped (the runway difference),
+    each part from ``[building_pad] level_min_m2`` and ``inside`` the
+    patch gate, named ``gpad:<gid>:<k>``, then the ``skirt`` drop.
+    ``[(ref, polygon)]`` in frame metres, south to north."""
+    from ..geom.parts import nonempty_polygon_parts
+    from ..model.planar import GROUP_PAD_PREFIX
+    got = sorted(group_pad_pieces(airport, law, taken, airside, refused),
+                 key=lambda gp: (round(gp[1].bounds[1]), round(gp[1].bounds[0])))
+    least = float(law.tables.structures.building_pad.level_min_m2) if law is not None else 0.0
+    named: list[tuple[str, Polygon]] = []
+    k_of: dict[int, int] = {}
+    gated = 0
+    for gid, piece in got:
+        for part in nonempty_polygon_parts(clip(piece)):
+            if part.area < least or not inside(part):
+                gated += 1
+                continue
+            k = k_of.get(gid, 0)
+            k_of[gid] = k + 1
+            named.append((f"{GROUP_PAD_PREFIX}:{gid}:{k}", part))
+    kept = list(skirt(named)) if named else []
+    GROUP_PADS.update(gated=gated, skirted=len(named) - len(kept), named=len(kept),
+                      named_m2=round(sum(p.area for _r, p in kept), 1))
+    if GROUP_PADS.get("groups"):
+        print("  [pads] group pads (G3b, last-stage cells): " + ", ".join(
+            f"{k} {v}" for k, v in GROUP_PADS.items() if k != "sites"))
+    return kept

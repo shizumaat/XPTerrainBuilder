@@ -720,7 +720,11 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # 2026-10-13a (1), 13d) join there too: a road admitted for a pad is
     # solved against the levels of the map without it, so no pad, lot or
     # airside level moves for it.
+    # G3b (spec beta12-g3-review-20261208 §4 R1): the groups' own pads are
+    # in no map until the last of the last stages (``group_pad_stage``)
+    from .group_pad_stage import pad_cells, run_group_pads, without_pads
     from .stage_one_map import gap_free
+    _gpads, cl = pad_cells(cl), without_pads(cl)
     cl_gaps, _cl_base = None, gap_free(cl)
     _cl_digest = fc.output_digest("classify")
     _t_dig = time.perf_counter()
@@ -959,6 +963,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         # the late derives' heartbeat names THEIR work (the owner read
         # "stage 1 on the ribbon-free map" through the gap stage, #2044)
         derive.kw["heartbeat"] = "the last stage: the gap pieces' map, shapes and constraints"
+        _late_base_pm = pm
         with _clocks.collecting() as _late_clk:
             pm, sol, _late = run_last_stages(
                 cl_gaps, airport, law, derive,
@@ -983,6 +988,13 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
             _got = (_base_rep.reach_seed or {}).get(_key)
             if _got and _key not in (design_rep.reach_seed or {}):
                 design_rep.reach_seed = {**(design_rep.reach_seed or {}), _key: _got}
+        # ... and so are the group seats, read onto the full map (lane
+        # lb12g3b: lost here, every build with a last stage published none)
+        from .seat_carry import carry_seat_report
+        _got = (_base_rep.reach_seed or {}).get("group_seat")
+        if _got and "group_seat" not in (design_rep.reach_seed or {}):
+            design_rep.reach_seed = {**(design_rep.reach_seed or {}), "group_seat":
+                                     carry_seat_report(_got, _late_base_pm, pm)}
         _pin_yield = [*_late["pin_yield"], *(design_rep.pin_yield or ())]
         wall["late_stage"] = time.perf_counter() - t
         _late_report = {"cut": _late["cut"], "followers": _late["followers"],
@@ -1001,6 +1013,13 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
                 "welded_lots": _cl_rep["follow"]["welded_lots"],
                 "terraced_lots": _cl_rep["follow"]["terraced_lots"]}
             _late_report["car_lot_terraces"] = _cl_rep["follow"]["terraces"]
+    if _gpads:
+        # G3b: the last of the last stages -- cut against the final map,
+        # laid at each group's seat; nothing standing moves
+        pm, sol, cl, _gp_rep = run_group_pads(
+            _gpads, cl, pm, sol, airport, law, (design_rep.reach_seed or {}).get("group_seat"),
+            rules=load_rules(), out=lambda m: _say(f"[{icao}] {m}", out))
+        stage = _dc.replace(stage, pm=pm)
     # OWNER RULINGS 2026-09-27a (10): THE RIBBON YIELDS (``emit_stage``)
     pm = with_join_yield(icao, pm, law, airport, sol, _pin_yield, out)
     # OWNER RULINGS 2026-10-26b: THE TILE SEAM OUTRANKS A CIFP THRESHOLD
@@ -1076,6 +1095,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     report["solve_clocks"] = {"by_label": _clocks.summary(_solve_clk), "records": _solve_clk}
     if _late_report is not None:
         report["late_stage"] = _late_report
+    if _gpads:
+        report["group_pads"] = {**_gp_rep, "pads": list(pm.group_pads)}
     paths = None
     vrows = None
     pieces = None

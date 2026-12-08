@@ -24,13 +24,19 @@ seat is only the estimate the witness rules use.
   ``split_tol_m`` (I6 ``spread``).  A refusal seats it by rule 5 and is
   listed (``refused``).
 
+THE G3b PADS ARE NOT READ (spec ``beta12-g3-review-20261208`` §4 R3): a
+group's own pad is laid AFTER its seat, at ``z0 + y`` (``pipeline/
+group_pad_stage``), so ``S`` is the standing surface without them --
+:class:`SolvedReader` never sees a ``gpad:`` face, and
+:func:`seat_before_pads` is the contacts rule read on it.
+
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
 
 import statistics
 import typing as _t
 
-__all__ = ["SolvedReader", "resolve"]
+__all__ = ["SolvedReader", "resolve", "seat_before_pads"]
 
 
 class SolvedReader:
@@ -38,8 +44,10 @@ class SolvedReader:
     face's role)``; ``z`` the DEM off the patch, ``None`` off both."""
 
     def __init__(self, planar: _t.Any, law: _t.Any, surf: _t.Any, airport: _t.Any) -> None:
+        from ..model.planar import is_group_pad_ref
         from .face_index import FaceIndex
-        self.fi = FaceIndex(planar, law)
+        # the G3b pads are laid after the seats (module doc)
+        self.fi = FaceIndex(planar, law, skip=lambda f: is_group_pad_ref(f.ref))
         self.z = {int(v.id): float(v.z) for v in getattr(surf, "vertices", ()) or ()}
         self.to_xy = airport.frame.transformers()[0]
         self.dem = airport.dem
@@ -78,9 +86,12 @@ def _contacts(rec: _t.Any, read: SolvedReader) -> list[tuple]:
     return out
 
 
-def _rule5(rec: _t.Any, read: SolvedReader) -> "float | None":
+def seat_before_pads(rec: _t.Any, read: SolvedReader) -> "float | None":
+    """Rule 5 (module doc): ``median(S - y)`` over the record's contacts on
+    ``read`` -- the standing surface, every G3b pad unread."""
     got = _contacts(rec, read)
     return float(statistics.median(z - y for _a, _b, y, z, _f, _r in got)) if got else None
+
 
 
 def _isolated(rec: _t.Any, read: SolvedReader, law: _t.Any, pads: _t.Container[str]
@@ -119,9 +130,9 @@ def resolve(rows: _t.Sequence[dict], records: _t.Mapping[int, _t.Any], read: Sol
             z, why = _isolated(rec, read, law, pads)
             if why:
                 r.update(source="ground", refused=why)
-                z = _rule5(rec, read)
+                z = seat_before_pads(rec, read)
         else:
-            z = _rule5(rec, read)
+            z = seat_before_pads(rec, read)
         counts[how] = counts.get(how, 0) + 1
         if z is not None:
             r["z0"] = round(z, 3)

@@ -4,13 +4,8 @@
 OWNERSHIP BY PROVENANCE (R1).  A pad (its base ref, ``cluster_pad.
 _base_ref``) belongs to the group holding most parts of the cluster(s) it
 was minted for (``cluster_pad._face_map``'s pad -> clusters reading, the
-clusters' part ids, the groups).  A pad the G3b mint named for a group
-(``classify/group_pad_mint``, its refs carried in ``PAD_REFUSED``) is that
-group's at its ROOT's own ``y`` (spec
-beta12-seating-core §4.2; owner RULINGS 2026-12-08o/p: the pad is the
-group's own place, never the tread a storey above walls that come down a
-slope).  Only a pad neither reading claims goes to the group most contact
-cells over it belong to.  A registered level
+clusters' part ids, the groups).  Only a pad no cluster minted goes to the
+group most contact cells over it belong to.  A registered level
 (``registries.landings``) belongs to its block's group.
 
 A pad the slicer cut (``planar/low_slices``: a low level of ``source``
@@ -93,21 +88,6 @@ def _provenance(planar, law, airport, groups: _t.Mapping[int, int],
         if votes:
             out[base] = min(votes.items(), key=lambda kv: (-kv[1], kv[0]))[0]
     return out
-
-
-def _rooted(airport, skip: _t.Container[int]) -> dict[str, tuple[int, float]]:
-    """``pad ref -> (gid, root y)`` of the G3b pads (module doc, R1): the
-    refs the mint named for a group (``classify.evidence.PAD_REFUSED
-    ["group_pads"]["refs"]``, carried with the classify record), each at
-    its group's root level."""
-    from ..classify.evidence import PAD_REFUSED
-    refs = (PAD_REFUSED.get("group_pads") or {}).get("refs") or {}
-    if not refs:
-        return {}
-    root = {int(r.gid): lv.y for r in getattr(airport, "group_records", None) or ()
-            for lv in r.levels if lv.kind == "root"}
-    return {str(k): (int(g), float(root[int(g)])) for k, g in refs.items()
-            if int(g) in root and int(g) not in skip}
 
 
 def _cells_over(tree, keys: list, cells: _t.Mapping[int, list]
@@ -210,7 +190,6 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     keys = [str(_pad_key(p[1])) for p in polys]
     over = _cells_over(STRtree([p[3] for p in polys]), keys, cells)
     prov = _provenance(planar, law, airport, groups, skip)
-    rooted = _rooted(airport, skip)
     lands = getattr(getattr(planar, "registries", None), "landings", None) or {}
     storey = storey_m(law)
     owner: dict[str, int] = {}
@@ -218,8 +197,6 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
         if k in owner or k in lands:
             continue
         g = prov.get(_base_ref(p[1]))
-        if g is None and _base_ref(p[1]) in rooted:
-            g = rooted[_base_ref(p[1])][0]
         if g is None and k in over:
             g, hs = max(over[k].items(), key=lambda r: (len(r[1]), -r[0]))
             g = g if len(hs) >= OWN_CELLS_MIN else None
@@ -252,8 +229,6 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
         own = {k: _level(hs, storey) for k, hs in mine.items()}
         lv = _no_riser(_levels(own, {k: unary_union(shapes[k]) for k in plain}, mine, storey),
                        {k: verts[k] for k in plain})
-        lv.update({k: (rooted[_base_ref(k)][1], own.get(k, (0.0, 0))[1], "root")
-                   for k in plain if rooted.get(_base_ref(k), (None,))[0] == g})
         pads = [_Pad(k, tuple(faces[k]), y, len(mine.get(k, ())), c, how, None,
                     int(np.sum(np.abs(mine[k] - y) <= FEET_M)) if k in mine else 0)
                 for k, (y, c, how) in sorted(lv.items())]

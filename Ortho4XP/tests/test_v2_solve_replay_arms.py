@@ -68,6 +68,8 @@ NOT_ARMS = {
     "--why-hard-stage", "--why-relax", "--why-hump", "--bank-from",
     "--probe-site", "--probe-drop", "--stage1-dump", "--stage1-diff",
     "--movers",
+    # lb12g3b: the standing-surface mover table against a control solve (a read)
+    "--moved-against",
     # an OUTPUT of the --emit run (the rebake plan beside the patch)
     "--rebake-plan",
     # #2134: OUTPUTS / reads of the dry --reclassify (the role-flip census)

@@ -33,14 +33,13 @@ view, the clusters and the underside and water maps), in this order:
    and the groups they touch.
 8. SLOPED BASE: every member's authored bottom one plane the pack's own
    base read admits (``geom/pad_base_slope``, 11-19o (1); spec §4.1).
-9. PIECES (architecture review I6, ``airport/group_attach``): a body
-   with no floor of its own attaches to a SEED -- ``ring`` (over its level
-   outlines: rides it, ``piece`` ``air``), ``level`` (on its row's lower
-   level) or ``hang`` (a storey or more over the ground its own family's
-   seeds show: rides the nearest, ``piece`` ``hang``, ``aloft_m``) -- else
-   stands free; every record's PLACE and the
-   CONTACTS its ground seat reads (I4: its own floor, else its own lowest
-   geometry).
+9. PIECES (``airport/group_attach``; owner RULINGS 2026-12-08l/p): a
+   body with no floor of its own is a separate object -- the gap test on
+   full geometry parted it -- and rides nothing: near its anchor its
+   authored zero goes on our ground (:func:`_stands`; held where a
+   placement outside the plan touches it), far from it its own lowest
+   geometry stands; every record's PLACE and the CONTACTS its ground seat
+   reads (I4: its own floor, else its own lowest geometry).
 
 The record decides nothing in R1 (spec §7 R1: plans differ only by
 ``groups``).  Nothing here names a pack, an object or an airport."""
@@ -410,7 +409,7 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         return (), stats
     seat = seat_plan(None, airport, law)
     groups = dict(seat.groups)
-    members_of, agl, feet = _members_of(part, groups)
+    members_of, _agl, feet = _members_of(part, groups)
     cls = _classes(airport, seat, members_of)
     from .group_frame import pid_p, references
     p_of, u_of = pid_p(airport)
@@ -506,17 +505,14 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
                 x, y = to_xy(np.array([here.at[1]]), np.array([here.at[0]]))
                 land.setdefault(here.gid, []).append((float(x[0]), float(y[0]),
                                                       z_other + here.y))
-    # I6 (architecture review): every piece attaches by family and place
-    # (``airport/group_attach``: authored heights, never S)
+    # PIECES (``airport/group_attach``, RULINGS 2026-12-08p): a separate
+    # object sits on its own ground, read on authored heights, never S
     att, pieces = _attach(airport, members_of, cls, reads, part_of, box,
                           (p_of, u_of, refs, area), law, kw)
     stats["attach"] = att
-    verdicts = {g: v for g, v in att.items() if not isinstance(v, str)
-                and (v.rule in ("ring", "hang", "level", "hung")
-                     or (v.rule == "aloft" and v.seed is not None))}
     stands = _stands(airport, law, att, pieces, part_of, members_of, refs)
     stats["stand"] = {g: how for g, (how, _c) in stands.items()}
-    stats["piece"] = {g: (v.rule, v.seed) for g, v in verdicts.items()}
+    stats["piece"] = {}
     on_air = _airside_test(airport)
     # I5/I7 (owner RULINGS 2026-12-08c (1)): an object of SELF-PLACED
     # families stands on the ground as authored (:func:`_isolates`)
@@ -530,9 +526,8 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         pids = tuple(sorted(p for _m, ps in mems for p in ps))
         rows = tuple(sorted({str(m.id) for m, _ps in mems}))
         en = ends.get(gid)
-        vd = verdicts.get(gid)
-        rides = vd.seed if vd is not None else None
-        if rides is None and not any(feet.get(p) for p in pids):
+        rides = None
+        if not any(feet.get(p) for p in pids):
             votes = Counter(groups[o] for p in pids for o in pc.get(p, ())
                             if groups.get(o, gid) != gid)
             rides = votes.most_common(1)[0][0] if votes else None
@@ -551,11 +546,6 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),
                           tuple(sorted(p for p in pids if p in seat.adapted)), ends=en,
                           sloped_base=bool(mems) and all(_qualifies(m, rms_max) for m, _ps in mems),
-                          piece="" if vd is None else ("hang" if vd.rule in ("hang", "hung")
-                                                       else "air"),
-                          carrier=None if vd is None else vd.seed,
-                          ground_y=(None if vd is None else
-                                    round(-float(agl.get(pids[0], 0.0)), 3)),
                           aloft_m=getattr(att.get(gid), "aloft_m", None),
                           map_keys=tuple(sorted(keys.get(gid, ()), key=str)),
                           under_keys=ukeys.get(gid, ()))
@@ -565,10 +555,10 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         def lf(q: int, g: int = gid) -> float:
             return lift(g, q)
         seed, air = att.get(gid) == "seed", on_air(rec.contacts)
-        if rec.cls == "building" and vd is None and (seed or gid in placed or air):
+        if rec.cls == "building" and (seed or gid in placed or air):
             stats["isolation"][gid] = (seed, gid in placed, air, 0 if rec.door_line is None
                                        else int(rec.door_line.stations))
-        if rec.cls == "building" and vd is None and _isolates(seed, gid in placed, air):
+        if rec.cls == "building" and _isolates(seed, gid in placed, air):
             # I5: a body standing on the airside takes it as it is -- no door
             # line, no pad; read on S at its lowest contact feet
             rec = _dc.replace(rec, cls="isolated", door_line=None, door_xy=(), door_cells=())
@@ -576,13 +566,13 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         if rec.cls == "isolated":
             rec = _dc.replace(rec, contacts=_lowest_feet(parts, law, lf))
         elif gid in stands:
-            # rule 4 (12-08n (2)/(3)): its authored zero on our ground, at
-            # its own lowest parts, at what holds it, or at its anchor
+            # a separate piece (12-08p): its authored zero on our ground at
+            # its own lowest parts, or where what holds it stands
             rec = _dc.replace(rec, contacts=stands[gid][1])
         elif gid not in reads or rec.root_how == "none":
             # I4: no floor of its own read -- its own lowest geometry
             rec = _dc.replace(rec, contacts=_part_feet(parts, _ul.LEVEL_DZ, lf))
-        # a rule-4 body held or at its anchor keeps its place on itself
+        # a piece held or at its anchor keeps its place on itself
         at = _place_of(_dc.replace(rec, contacts=()) if gid in stands else rec, parts)
         out.append(_dc.replace(rec, at=at, frame_z=refs.get(gid),
                                base_y=_base_y(parts, lf)))
@@ -644,19 +634,18 @@ def _attach(airport: _t.Any, members_of: _t.Mapping[int, list], cls: _t.Mapping[
             reads: _t.Mapping[int, tuple], part_of: _t.Mapping[int, _t.Any],
             box: _t.Mapping[int, tuple], frame: tuple, law: _t.Any,
             kw: _t.Mapping) -> tuple[dict, dict]:
-    """``(gid -> group_attach.Attached`` (and ``"seed"`` for a seed) of every
-    ``building`` record, ``gid -> group_attach.Piece``) (architecture
-    review I6, ``airport/group_attach``)."""
-    from .group_attach import Piece, Seed, attach
-    p_of, u_of, refs, area = frame
-    pl = law.tables.structures.placement
-    reach = float(pl.coarsen_reach_m)
+    """``(gid -> group_attach.Attached`` (and ``"seed"`` for a seed: a
+    floor of its own) of every ``building`` record, ``gid ->
+    group_attach.Piece``) (``airport/group_attach``)."""
+    from .group_attach import Piece, attach
+    p_of, u_of, _refs, area = frame
+    reach = float(law.tables.structures.placement.coarsen_reach_m)
     units = getattr(airport.partition, "units", ())
     low_of = dict(getattr(getattr(airport.partition, "footprint", None), "bridge_low", ())
                   or ())
     to_xy = airport.frame.entry()
     min_m2 = float(kw["level_min_m2"])
-    seeds: dict[int, Seed] = {}
+    seeds: set[int] = set()
     pieces: dict[int, Piece] = {}
     for gid, mems in members_of.items():
         if cls[gid] != "building":
@@ -670,14 +659,7 @@ def _attach(airport: _t.Any, members_of: _t.Mapping[int, list], cls: _t.Mapping[
                 taken[lv.cells] = True
             root = np.nonzero(~taken & (np.abs(c.h - r.root) <= float(kw["split_m"])))[0]
             if how == "own" or len(root) * g.s * g.s >= min_m2:
-                cells = np.concatenate([root, *(lv.cells for lv in r.levels)])
-                lows = tuple(float(lv.y) for lv in r.levels if lv.kind == "lower")
-                door = () if rd[5] is None else (float(rd[5].y),)
-                seeds[gid] = Seed(_outline(cells, g), frozenset(str(m.id) for m, _ps in mems),
-                                  float(r.root), float(refs.get(gid, 0.0)), lows,
-                                  frozenset(u_of[q] for q in pids if q in u_of),
-                                  (float(r.root), *lows, *door),
-                                  _outline(np.arange(len(c.h)), g, min_m2))
+                seeds.add(gid)
                 continue
         by: Counter = Counter()
         for q in pids:
@@ -704,8 +686,7 @@ def _attach(airport: _t.Any, members_of: _t.Mapping[int, list], cls: _t.Mapping[
         pieces[gid] = Piece(bx, int(u), float(pu), min(ys) if ys else None,
                             frozenset(str(m.id) for m, _ps in mems),
                             None if un is None else -float(un.agl_m), near)
-    got: dict = attach(seeds, pieces, ring_m=TOUCH_WALL_M, reach_m=reach,
-                       storey=float(kw["storey"]), bar_m=GROUND_BAR_M)
+    got: dict = attach(pieces)
     got.update({g: "seed" for g in seeds})
     return got, pieces
 
@@ -713,24 +694,22 @@ def _attach(airport: _t.Any, members_of: _t.Mapping[int, list], cls: _t.Mapping[
 def _stands(airport: _t.Any, law: _t.Any, att: _t.Mapping, pieces: _t.Mapping,
             part_of: _t.Mapping[int, _t.Any], members_of: _t.Mapping[int, list],
             refs: _t.Mapping[int, float]) -> dict[int, tuple[str, tuple]]:
-    """``gid -> (how, contacts)`` of every rule-4 piece no seed carries
-    (``group_attach`` rule 4; RULINGS 2026-12-08n (2)/(3)), contacts in the
-    record's frame: ``zero`` -- its authored zero on our ground under its
-    own lowest parts; ``aloft`` -- held by placements outside the plan it
-    touches (``full_links.supports``): the ground X-Plane stands each on,
-    keeping its authored relation to them (``held``); else at its own
-    anchor, where X-Plane stands it (``anchor``)."""
+    """``gid -> (how, contacts)`` of every piece near its anchor
+    (``group_attach`` ``zero``; RULINGS 2026-12-08p (C), 12-08n (3)),
+    contacts in the record's frame: ``held`` -- drawn over the ground bar
+    and touching placements outside the plan (``full_links.supports``):
+    it moves with them, at the ground X-Plane stands each on; else
+    ``zero`` -- its authored zero on our ground under its own lowest parts
+    (``anchor``: at its anchor when it has no parts to stand on)."""
     from .underside_levels import LEVEL_DZ
-    want = {g: v for g, v in att.items() if not isinstance(v, str)
-            and (v.rule == "zero" or (v.rule == "aloft" and v.seed is None))}
+    want = {g: v for g, v in att.items() if not isinstance(v, str) and v.rule == "zero"}
     if not want:
         return {}
     units = airport.partition.units
-    out: dict[int, tuple[str, tuple]] = {}
     shapes = {}
     for g, v in want.items():
         p = pieces[g]
-        if v.rule == "aloft" and len(p.boxes):
+        if v.aloft_m is not None and v.aloft_m > GROUND_BAR_M and len(p.boxes):
             parts = [part_of[q] for _m, ps in members_of[g] for q in ps if q in part_of]
             top = max((float(x.base_y) + float(getattr(x, "height_m", 0.0) or 0.0)
                        for x in parts), default=p.low)
@@ -744,16 +723,17 @@ def _stands(airport: _t.Any, law: _t.Any, att: _t.Mapping, pieces: _t.Mapping,
         from .obj8 import ResourceCache
         held = supports(airport, ResourceCache(
             law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law)), law, shapes)
-    for g, v in sorted(want.items()):
+    out: dict[int, tuple[str, tuple]] = {}
+    for g in sorted(want):
         p = pieces[g]
         ref = float(refs.get(g, p.p))
         zero = round(p.zero + p.p - ref, 3)
-        if v.rule == "zero":
-            parts = [part_of[q] for _m, ps in members_of[g] for q in ps if q in part_of]
-            feet = _part_feet(parts, LEVEL_DZ)
-            out[g] = ("zero", tuple((a, b, zero) for a, b, _y in feet))
-        elif g in held:
+        feet = _part_feet([part_of[q] for _m, ps in members_of[g] for q in ps
+                           if q in part_of], LEVEL_DZ)
+        if g in held:
             out[g] = ("held", tuple((a, b, round(z - ref, 3)) for a, b, z, _f in held[g]))
+        elif feet:
+            out[g] = ("zero", tuple((a, b, zero) for a, b, _y in feet))
         else:
             la, lo = units[p.unit].anchor
             out[g] = ("anchor", ((round(float(la), 7), round(float(lo), 7), zero),))

@@ -31,8 +31,9 @@ id: the lowest, as the view names them).  :func:`stamp` writes the joined
 ids on the partition's view once (``FootprintView.bridged``), so the load
 reading, the records, the rebake plan and the object stage name one set of
 groups, and each joined group's lowest bridge (``bridge_low``: a group's
-full-geometry bottom, 12-08n (2)/(3)).  A placement the partition does not hold (stock library, several
-anchors) is read by :func:`supports`, never here: it moves with nothing.
+full-geometry bottom, 12-08n (1)).  A placement the partition does not
+hold (stock library, several anchors) is read by :func:`supports`, never
+here: it moves with nothing.
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -43,19 +44,21 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Box", "boxes", "joined", "stamp", "supports"]
+__all__ = ["stamp", "supports"]
 
 
 @_dc.dataclass(frozen=True)
-class Box:
+class _Box:
     """Component boxes in the frame: rows ``e0 n0 e1 n1 y0 y1`` (``y`` where
     X-Plane stands it), the part id (``-1``: a bridge), SOLID, and whether
-    it links at all."""
+    it links at all, and its placement."""
 
     b: np.ndarray
     pid: np.ndarray
     solid: np.ndarray
     node: np.ndarray
+    #: each row's placement (its index in the plan's members walk)
+    mem: np.ndarray = _dc.field(default_factory=lambda: np.zeros(0, np.int64))
 
 
 def _law(law: _t.Any) -> tuple[float, float, float, float, float]:
@@ -93,18 +96,29 @@ def _placed(cb: np.ndarray, xy: _t.Any, heading: float, p0: float) -> np.ndarray
                             p0 + cb[:, 2], p0 + cb[:, 3]))
 
 
-def boxes(airport: _t.Any, law: _t.Any, cache: _t.Any) -> Box:
-    """Every component of every plan member (module doc): parts and bridges."""
+def _flags(cb: np.ndarray, zy: float, lv: tuple) -> tuple[np.ndarray, np.ndarray]:
+    """``(solid, node)`` of a file's components as BRIDGES (module doc),
+    read on the authored boxes alone (any heading gives one answer)."""
+    _gap, _wall, tall, raised, sheet = lv
+    h = cb[:, 3] - cb[:, 2]
+    sol = (h >= tall) | (cb[:, 2] - zy > raised)
+    return sol, sol | (h > sheet * np.hypot(cb[:, 1] - cb[:, 0], cb[:, 5] - cb[:, 4]))
+
+
+def _boxes(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[_Box, list]:
+    """Every component of every plan member (module doc), parts and
+    bridges, and the members ``(path, kept comps, zero_y, first row)`` (a
+    member's rows are its file's components, in order)."""
     from ..geom.place_matrix import anchor_at
     from .group_frame import pid_p
-    gap, wall, tall, raised, sheet = _law(law)
+    lv = _law(law)
     part = airport.partition
     fv = part.footprint
     kind = dict(zip(fv.pids.tolist(), fv.kind.tolist(), strict=True))
     gid = dict(zip(fv.pids.tolist(), fv.gids.tolist(), strict=True))
     p_of, _u = pid_p(airport)
     enter = airport.frame.entry()
-    rows, pids, solid, node = [], [], [], []
+    rows, pids, solid, node, mem, mems = [], [], [], [], [], []
     for u in part.units:
         for m in u.members:
             if not m.parts or m.origin is None or m.parts[0].pid not in gid:
@@ -114,28 +128,91 @@ def boxes(airport: _t.Any, law: _t.Any, cache: _t.Any) -> Box:
                 continue
             zy = float(getattr(m, "zero_y", 0.0) or 0.0)
             p0 = float(p_of.get(int(m.parts[0].pid), 0.0)) - zy
-            b = _placed(cb, anchor_at(enter, float(m.origin[0]), float(m.origin[1])),
-                        m.heading_deg, p0)
             kept = {int(p.comp): p for p in m.parts}
-            h = cb[:, 3] - cb[:, 2]
-            sol = (h >= tall) | (cb[:, 2] - zy > raised)
-            diag = np.hypot(b[:, 2] - b[:, 0], b[:, 3] - b[:, 1])
-            for i in range(len(cb)):
-                p = kept.get(i)
-                q = -1 if p is None else int(p.pid)
-                if p is not None:          # the view's own class (SOLID 0, THIN 1)
+            mems.append((m.authored_path, tuple(sorted(kept)), zy, len(pids)))
+            rows.append(_placed(cb, anchor_at(enter, float(m.origin[0]), float(m.origin[1])),
+                                m.heading_deg, p0))
+            sol, nd = _flags(cb, zy, lv)
+            for i, p in kept.items():
+                if 0 <= i < len(cb):       # the view's own class (SOLID 0, THIN 1)
+                    q = int(p.pid)
                     k = kind.get(q, 2)
-                    s = k == 0 and not getattr(p, "line", False)
-                    nd = k in (0, 1) and gid.get(q, -1) >= 0
-                else:
-                    s = bool(sol[i])
-                    nd = s or bool(h[i] > sheet * diag[i])
-                rows.append(b[i])
-                pids.append(q)
-                solid.append(s)
-                node.append(nd)
-    return Box(np.asarray(rows, float).reshape(-1, 6), np.asarray(pids, np.int64),
-               np.asarray(solid, bool), np.asarray(node, bool))
+                    sol[i] = k == 0 and not getattr(p, "line", False)
+                    nd[i] = k in (0, 1) and gid.get(q, -1) >= 0
+            q = np.full(len(cb), -1, np.int64)
+            for i, p in kept.items():
+                if 0 <= i < len(cb):
+                    q[i] = int(p.pid)
+            pids.extend(q.tolist())
+            solid.append(sol)
+            node.append(nd)
+            mem.extend([len(mems) - 1] * len(cb))
+    cat = (lambda a, t: np.concatenate(a).astype(t) if a else np.zeros(0, t))
+    return _Box(np.vstack(rows) if rows else np.zeros((0, 6)), np.asarray(pids, np.int64),
+               cat(solid, bool), cat(node, bool), np.asarray(mem, np.int64)), mems
+
+
+def _near(b: np.ndarray, qi: np.ndarray, ti: np.ndarray, pad: float) -> tuple:
+    """Rows ``(i, j)`` of ``qi`` x ``ti`` whose plan boxes (``b`` rows
+    ``e0 n0 e1 n1``), each grown by ``pad``, meet."""
+    import shapely
+    if not len(qi) or not len(ti):
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
+    g = (lambda x: shapely.box(b[x, 0] - pad, b[x, 1] - pad, b[x, 2] + pad, b[x, 3] + pad))
+    i, j = shapely.STRtree(g(ti)).query(g(qi))
+    return qi[i], ti[j]
+
+
+def _within(b: np.ndarray, i: np.ndarray, j: np.ndarray, lim: "np.ndarray | float",
+            cols: tuple = (0, 1, 2, 3, 4, 5)) -> np.ndarray:
+    """The pairs whose boxes lie within ``lim`` in plan and in height."""
+    e0, n0, e1, n1, y0, y1 = cols
+    de = np.maximum(b[i, e0] - b[j, e1], b[j, e0] - b[i, e1])
+    dn = np.maximum(b[i, n0] - b[j, n1], b[j, n0] - b[i, n1])
+    dy = np.maximum(b[i, y0] - b[j, y1], b[j, y0] - b[i, y1])
+    return (de <= lim) & (dn <= lim) & (dy <= lim)
+
+
+def _pairs(b: np.ndarray, solid: np.ndarray, qi: np.ndarray, ti: np.ndarray,
+           lv: tuple, cols: tuple = (0, 1, 2, 3, 4, 5)) -> np.ndarray:
+    """``(k, 2)`` pairs of ``qi`` x ``ti`` within the margin (module doc):
+    the gap everywhere, the wall value between two solids -- two queries,
+    so a dense cloud of small non-solids is searched at the small margin."""
+    gap, wall = lv[0], lv[1]
+    pb = b[:, [cols[0], cols[1], cols[2], cols[3]]]
+    out = []
+    for q, t, lim in ((qi, ti, gap), (qi[solid[qi]], ti[solid[ti]], wall)):
+        i, j = _near(pb, q, t, lim / 2.0)
+        k = (i != j) & _within(b, i, j, lim, cols)
+        out.append(np.column_stack((i[k], j[k])))
+    return np.vstack(out)
+
+
+def _file_links(cache: _t.Any, path: str, kept: tuple, zy: float, lv: tuple) -> np.ndarray:
+    """``(k, 2)`` component pairs of one file's BRIDGES that one chain of
+    links joins (a spanning set; module doc's test on the authored boxes),
+    memoised per file: a plant's ten thousand leaves are searched once."""
+    from .footprint_view import _components
+    memo = cache.__dict__.setdefault("_full_link_intra", {})
+    key = (path, kept, round(zy, 4))
+    if key not in memo:
+        cb = _comp_boxes(cache, path)
+        sol, nd = _flags(cb, zy, lv)
+        nd[[k for k in kept if 0 <= k < len(cb)]] = False
+        idx = np.nonzero(nd)[0]
+        n = len(cb)
+        root = np.arange(n)
+        # plan x/z, height y (authored)
+        cols = (0, 4, 1, 5, 2, 3)
+        for s in range(0, len(idx), 2048):
+            p = _pairs(cb, sol, idx[s:s + 2048], idx, lv, cols)
+            p = p[root[p[:, 0]] != root[p[:, 1]]]
+            if len(p):
+                mv = np.nonzero(root != np.arange(n))[0]
+                root = _components(n, np.vstack((p, np.column_stack((mv, root[mv])))))
+        mv = np.nonzero(root != np.arange(n))[0]
+        memo[key] = np.column_stack((mv, root[mv]))
+    return memo[key]
 
 
 def _ring_shapes(airport: _t.Any, pids: _t.Iterable[int]) -> dict[int, _t.Any]:
@@ -173,61 +250,81 @@ def _ring_shapes(airport: _t.Any, pids: _t.Iterable[int]) -> dict[int, _t.Any]:
     return {q: gs[0] if len(gs) == 1 else shapely.union_all(gs) for q, gs in by.items()}
 
 
-def joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int], dict]:
+def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int], dict]:
     """``(old gid -> joined gid, stats)``: the view's groups a chain of
     bridges joins (module doc); unchanged groups are left out of the map.
     ``stats`` carries the counts, ``seconds``, and for the census the
-    boxes (``box``, :class:`Box`) and the links found (``pairs``, rows of
-    box indices)."""
+    boxes (``box``, :class:`_Box`) and the links found (``pairs``, rows of
+    box indices).  Three searches, none over a pair twice: each PART
+    against every bridge; each placement's own bridges (:func:`_file_links`,
+    once per file); and the bridges of two placements whose bridges' boxes
+    meet."""
     import time
-    t0 = time.perf_counter()
+
     import shapely
+
     from .footprint_view import _components
-    gap, wall, *_rest = _law(law)
+    t0 = time.perf_counter()
+    lv = _law(law)
+    gap, wall = lv[0], lv[1]
     fv = airport.partition.footprint
     gid = dict(zip(fv.pids.tolist(), fv.gids.tolist(), strict=True))
-    bx = boxes(airport, law, cache)
+    bx, mems = _boxes(airport, law, cache)
     n = len(bx.pid)
     bridge = bx.pid < 0
-    live = np.nonzero(bx.node)[0]
     stats: dict = {"bridges": int((bridge & bx.node).sum()), "parts": int((~bridge).sum()),
                    "links": 0, "joined_groups": 0, "box": bx,
                    "pairs": np.zeros((0, 2), np.int64)}
-    if not len(live) or not bridge[live].any():
+    lb = np.nonzero(bridge & bx.node)[0]
+    lp = np.nonzero(~bridge & bx.node)[0]
+    if not len(lb):
         stats["seconds"] = round(time.perf_counter() - t0, 2)
         return {}, stats
-    b = bx.b[live]
-    grown = shapely.box(b[:, 0] - wall, b[:, 1] - wall, b[:, 2] + wall, b[:, 3] + wall)
-    # every link has a bridge on one side: query the bridges only (box
-    # envelopes are the boxes, so no predicate)
-    qb = np.nonzero(bridge[live])[0]
-    i, j = shapely.STRtree(grown).query(grown[qb])
-    i, j = live[qb[i]], live[j]
-    k = (i != j) & ~(bridge[j] & (j < i))
-    i, j = i[k], j[k]
-    lim = np.where(bx.solid[i] & bx.solid[j], wall, gap)
-    bi, bj = bx.b[i], bx.b[j]
-    de = np.maximum(bi[:, 0] - bj[:, 2], bj[:, 0] - bi[:, 2])
-    dn = np.maximum(bi[:, 1] - bj[:, 3], bj[:, 1] - bi[:, 3])
-    dy = np.maximum(bi[:, 4] - bj[:, 5], bj[:, 4] - bi[:, 5])
-    k = (de <= lim) & (dn <= lim) & (dy <= lim)
-    i, j, lim = i[k], j[k], lim[k]
-    # a part is read by its own outline where the padded boxes meet
-    side = np.where(bridge[i], j, i)
-    other = np.where(bridge[i], i, j)
-    need = np.nonzero(~(bridge[i] & bridge[j]))[0]
-    shapes = _ring_shapes(airport, bx.pid[side[need]].tolist())
-    ok = np.ones(len(i), bool)
-    t = need[np.fromiter((int(q) in shapes for q in bx.pid[side[need]]), bool,
-                         count=len(need))]
-    if len(t):
-        geo = np.empty(len(t), dtype=object)
-        geo[:] = [shapes[int(q)] for q in bx.pid[side[t]]]
-        o = bx.b[other[t]]
-        ok[t] = shapely.distance(geo, shapely.box(o[:, 0], o[:, 1], o[:, 2], o[:, 3])) <= lim[t]
-    i, j = i[ok], j[ok]
-    stats["links"] = int(len(i))
-    stats["pairs"] = np.column_stack((i, j))
+    # (1) each part against every bridge: a part is read by its own
+    # outline where the padded boxes meet
+    pp = _pairs(bx.b, bx.solid, lp, lb, lv)
+    if len(pp):
+        i, j = pp[:, 0], pp[:, 1]
+        lim = np.where(bx.solid[i] & bx.solid[j], wall, gap)
+        shapes = _ring_shapes(airport, sorted(set(bx.pid[i].tolist())))
+        has = np.fromiter((int(q) in shapes for q in bx.pid[i]), bool, count=len(i))
+        ok = ~has
+        t = np.nonzero(has)[0]
+        if len(t):
+            geo = np.empty(len(t), dtype=object)
+            geo[:] = [shapes[int(q)] for q in bx.pid[i[t]]]
+            o = bx.b[j[t]]
+            ok[t] = shapely.distance(geo, shapely.box(o[:, 0], o[:, 1], o[:, 2], o[:, 3])) <= lim[t]
+        pp = pp[ok]
+    # (2) each placement's own bridges, once per file
+    own = [_file_links(cache, path, kept, zy, lv) + at for path, kept, zy, at in mems]
+    own = np.vstack(own) if own else np.zeros((0, 2), np.int64)
+    # (3) the bridges of two placements whose bridges' boxes meet
+    mb = bx.mem[lb]
+    order = np.argsort(mb, kind="stable")
+    lb_s, mb_s = lb[order], mb[order]
+    cut = np.searchsorted(mb_s, np.arange(len(mems) + 1))
+    has_b = np.nonzero(np.diff(cut) > 0)[0]
+    env = np.array([[bx.b[lb_s[cut[m]:cut[m + 1]], 0].min(), bx.b[lb_s[cut[m]:cut[m + 1]], 1].min(),
+                     bx.b[lb_s[cut[m]:cut[m + 1]], 2].max(), bx.b[lb_s[cut[m]:cut[m + 1]], 3].max()]
+                    for m in has_b]).reshape(-1, 4)
+    ma, mc = _near(env, np.arange(len(has_b)), np.arange(len(has_b)), wall / 2.0)
+    k = ma < mc
+    cross = []
+    for a, c in zip(has_b[ma[k]].tolist(), has_b[mc[k]].tolist(), strict=True):
+        ra, rc = lb_s[cut[a]:cut[a + 1]], lb_s[cut[c]:cut[c + 1]]
+        ea, ec = env[np.searchsorted(has_b, a)], env[np.searchsorted(has_b, c)]
+        sa = ra[(bx.b[ra, 2] >= ec[0] - wall) & (bx.b[ra, 0] <= ec[2] + wall)
+                & (bx.b[ra, 3] >= ec[1] - wall) & (bx.b[ra, 1] <= ec[3] + wall)]
+        sc = rc[(bx.b[rc, 2] >= ea[0] - wall) & (bx.b[rc, 0] <= ea[2] + wall)
+                & (bx.b[rc, 3] >= ea[1] - wall) & (bx.b[rc, 1] <= ea[3] + wall)]
+        if len(sa) and len(sc):
+            cross.append(_pairs(bx.b, bx.solid, sa, sc, lv))
+    cross = np.vstack(cross) if cross else np.zeros((0, 2), np.int64)
+    pairs = np.vstack((pp, own, cross)).astype(np.int64)
+    i, j = pairs[:, 0], pairs[:, 1]
+    stats["links"] = int(len(pp) + len(cross))
+    stats["pairs"] = pairs
     # nodes: one per group, then the bridges
     gids = sorted({gid[int(q)] for q in bx.pid[~bridge] if gid.get(int(q), -1) >= 0})
     at = {g: x for x, g in enumerate(gids)}
@@ -264,12 +361,12 @@ def joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int],
 
 def stamp(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[_t.Any, dict]:
     """``(partition, stats)``: the partition with its view's groups joined
-    on full geometry (:func:`joined`), once (``FootprintView.bridged``)."""
+    on full geometry (:func:`_joined`), once (``FootprintView.bridged``)."""
     part = getattr(airport, "partition", None)
     fv = getattr(part, "footprint", None)
     if fv is None or getattr(fv, "bridged", False):
         return part, {}
-    got, stats = joined(airport, law, cache)
+    got, stats = _joined(airport, law, cache)
     low = stats.get("bridge_low", {})
     stats = {k: v for k, v in stats.items() if k not in ("box", "pairs", "bridge_low")}
     gids = fv.gids.copy()

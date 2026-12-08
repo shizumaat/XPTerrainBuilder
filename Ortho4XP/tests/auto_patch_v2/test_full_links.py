@@ -73,7 +73,7 @@ def _airport(tmp_path, bridge):
 
 def test_a_raised_plate_joins_the_two_buildings_it_touches(tmp_path):
     ap, cache = _airport(tmp_path, (4.9, 5.0))
-    got, st = fl.joined(ap, Law.load(), cache)
+    got, st = fl._joined(ap, Law.load(), cache)
     assert got == {1: 0} and st["bridge_low"] == {0: 4.9}
     part, _s = fl.stamp(ap, Law.load(), cache)
     assert part.footprint.bridged and part.footprint.gids.tolist() == [0, 0]
@@ -83,10 +83,10 @@ def test_a_raised_plate_joins_the_two_buildings_it_touches(tmp_path):
 
 def test_a_bridge_a_clear_gap_above_links_nothing(tmp_path):
     ap, cache = _airport(tmp_path, (20.0, 20.1))
-    assert fl.joined(ap, Law.load(), cache)[0] == {}
+    assert fl._joined(ap, Law.load(), cache)[0] == {}
 
 
 def test_a_ground_sheet_links_nothing(tmp_path):
     """12-02a (1): paint between two buildings never makes them one."""
     ap, cache = _airport(tmp_path, (0.0, 0.01))
-    assert fl.joined(ap, Law.load(), cache)[0] == {}
+    assert fl._joined(ap, Law.load(), cache)[0] == {}

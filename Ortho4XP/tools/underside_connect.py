@@ -4,7 +4,7 @@ lane lb12r2f; library of ``tools/underside_census.py --connect``).  Reads
 only; seats nothing.
 
 Per capture, the footprint view's groups joined on full geometry by the
-engine's own pass (``airport/full_links.joined``: bridges -- thin,
+engine's own pass (``airport/full_links._joined``: bridges -- thin,
 animated, below-grade components -- by the padded-box gap test of 12-07a
 (6)), with the group records and attach verdicts re-derived as
 ``underside_riders.riders_of`` does (to name the PIECES: ``building``
@@ -13,7 +13,11 @@ records with no floor of their own; the SEEDS: those with one):
 * groups before and after, joins, links, and the pass's wall time;
 * every piece that now joins another group: the group it joins (its seed
   or not, its files) and the bridge files on the way;
-* every piece still separate: its height over its family's zero line,
+* every piece still separate (owner RULINGS 2026-12-08p: it sits on its
+  own ground; those drawn more than the ground bar over their zero first,
+  for the owner): its rule (``zero``: near its anchor, its authored zero
+  on our ground; ``free``: far, its own underside), its height over its
+  family's zero line,
   its gap to the nearest component of another group (boxes; a part's own
   outline where the boxes meet; plan and height), and the placements outside the plan it touches
   (``full_links.supports``: stock library, several anchors);
@@ -27,7 +31,6 @@ from __future__ import annotations
 import collections
 import pickle
 import time
-import typing as _t
 
 import numpy as np
 
@@ -66,7 +69,7 @@ def connect_of(path: str) -> dict:
     fv = part.footprint
     cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
     t0 = time.perf_counter()
-    got, js = _fl.joined(airport, law, cache)
+    got, js = _fl._joined(airport, law, cache)
     wall = round(time.perf_counter() - t0, 2)
     view_gid = dict(zip(fv.pids.tolist(), fv.gids.tolist(), strict=True))
     rec_of = {int(q): r for r in recs for q in r.pids}
@@ -148,7 +151,9 @@ def connect_of(path: str) -> dict:
                       b[:, 4].min(), b[:, 5].max()])
         near = tree.query(shapely.box(u[0] - NEAR_M, u[1] - NEAR_M, u[2] + NEAR_M,
                                       u[3] + NEAR_M))
-        near = near[(gid_box[near] >= 0) & (gid_box[near] != g)]
+        # what can touch it: another group's linking parts (a ground sheet
+        # links nothing, 12-02a (1))
+        near = near[(gid_box[near] >= 0) & (gid_box[near] != g) & bx.node[near]]
         gaps = _gap(u, bx.b[near]) if len(near) else np.zeros(0)
         # a part is read by its own outline where the boxes meet (module doc)
         sh = sh_all
@@ -191,6 +196,7 @@ def connect_of(path: str) -> dict:
     return {"icao": icao, "groups_before": before, "groups_after": after,
             "joined": len(got), "links": js["links"], "bridges": js["bridges"],
             "parts": js["parts"], "seconds": wall, "pieces": len(piece_view),
+            "bar_m": _grec.GROUND_BAR_M,
             "joins": joins, "alone": alone,
             "suspect": sorted(suspect, key=lambda x: -x["groups"])}
 
@@ -217,7 +223,12 @@ def connect_lines(res: dict) -> list[str]:
         out.append(f"    g{x['gid']} {x['rule']} -> g{x['host']} "
                    f"{'seed' if x['host_seed'] else 'group'} ({x['with']} groups) via "
                    f"{x['bridges']} @{x['at']} {x['files']} -> {x['host_files']}")
-    out.append("  STILL SEPARATE (aloft over zero first):")
-    for x in sorted(a, key=lambda x: -x["over_zero"]):
-        out.append(_alone(x))
+    bar = res["bar_m"]
+    up = sorted((x for x in a if x["over_zero"] > bar), key=lambda x: -x["over_zero"])
+    out.append(f"  STILL SEPARATE, DRAWN MORE THAN {bar} m OVER ITS ZERO "
+               f"(12-08p: on its own ground, apart from its neighbours): {len(up)}")
+    out.extend(_alone(x) for x in up)
+    rest = sorted((x for x in a if x["over_zero"] <= bar), key=lambda x: -x["over_zero"])
+    out.append(f"  STILL SEPARATE, AT ITS ZERO: {len(rest)}")
+    out.extend(_alone(x) for x in rest)
     return out

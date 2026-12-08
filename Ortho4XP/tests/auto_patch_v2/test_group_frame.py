@@ -57,12 +57,22 @@ def test_a_piece_authored_a_storey_off_its_seeds_floor_hangs():
 
 def test_a_piece_of_another_row_or_on_its_seeds_floor_stands_free():
     """MEASURED LDSP: stairs and poles of the tank farm's 44-row family (rows
-    of their own) are free -- a shared anchor assumed flat ground."""
+    of their own, authored on that family's ground) are free -- a shared
+    anchor assumed flat ground."""
     seeds = {1: _seed(["r0"])}
-    got = ga.attach(seeds, {2: _piece(40.0, low=5.0, rows=("r9",)), 3: _piece(40.0, low=0.5)},
+    pieces = {2: _piece(40.0, p=54.5, low=0.5, rows=("r9",)), 3: _piece(40.0, low=0.5)}
+    got = ga.attach(seeds, pieces,
                     ring_m=2.0, reach_m=100.0, storey=3.0)
-    assert got[2].rule == "free" and got[2].seed is None and got[2].off_m is None
+    assert got[2].rule == "free" and got[2].seed is None and got[2].off_m == 5.0
     assert got[3].rule == "free" and got[3].off_m == 0.5
+
+
+def test_a_piece_authored_aloft_in_its_own_frame_hangs_on_its_nearest_seed():
+    """MEASURED KMCI: canopy sheets 4.8-10.5 m up their own family frame, in
+    rows of their own, sank 6-10 m when stood on the ground."""
+    got = ga.attach({1: _seed(["r0"])}, {2: _piece(40.0, low=5.0, rows=("r9",))},
+                    ring_m=2.0, reach_m=100.0, storey=3.0)
+    assert got[2].rule == "hang" and got[2].seed == 1
 
 
 def test_a_piece_with_ground_of_its_own_never_hangs():

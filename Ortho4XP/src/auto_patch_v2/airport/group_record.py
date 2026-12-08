@@ -593,7 +593,7 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
             kw: _t.Mapping) -> dict:
     """``gid -> group_attach.Attached`` (and ``"seed"`` for a seed) of every
     ``building`` record (architecture review I6, ``airport/group_attach``)."""
-    from .group_attach import Piece, Seed, attach, box_poly
+    from .group_attach import Piece, Seed, attach
     p_of, u_of, refs, area = frame
     pl = law.tables.structures.placement
     min_m2 = float(kw["level_min_m2"])
@@ -612,11 +612,7 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
             root = np.nonzero(~taken & (np.abs(c.h - r.root) <= float(kw["split_m"])))[0]
             if how == "own" or len(root) * g.s * g.s >= min_m2:
                 cells = np.concatenate([root, *(lv.cells for lv in r.levels)])
-                boxes = np.asarray([box[q] for q in pids if q in box], float).reshape(-1, 4)
-                rings = _outline(cells, g)
-                if len(boxes):
-                    rings = rings.union(box_poly(boxes)) if rings is not None else box_poly(boxes)
-                seeds[gid] = Seed(rings, frozenset(str(m.id) for m, _ps in mems),
+                seeds[gid] = Seed(_outline(cells, g), frozenset(str(m.id) for m, _ps in mems),
                                   float(r.root), float(refs.get(gid, 0.0)))
                 continue
         by: Counter = Counter()

@@ -12,22 +12,24 @@ attached in ONE order -- never through "its row's main body" (a placement
 row is a material sheet or a kind of object, not an object: review E2):
 
 1. ``ring`` -- inside or within ``rigid_reach_m`` of one of a seed's level
-   outlines or of its parts: it stands on that seed's pad or hangs off it,
-   and rides it (MEASURED KMCI: 101 canopy and facade pieces ride their
-   seeds by the parts, step B's carried reach).
+   outlines: it stands on that seed's pad or hangs off it, and rides it.
 2. ``hang`` -- else, a piece with no ground of its own (no floor read, no
-   footed part, no door line) whose nearest seed within ``coarsen_reach_m``
-   SHARES A PLACEMENT ROW with it (a piece of that seed's own file, parted
-   from it by a gap: one file frame, exact) holds it, as authored, with its
-   lowest geometry a storey or more off that seed's floor: it hangs, rides
-   that seed, and is listed.  No ground is read.  A separate object of a
-   shared anchor family is never hung on another (owner RULINGS
-   2026-12-08c: such a family assumed flat ground, each object stands on
-   its own; master reading 12-08b (6): free-standing objects need no host).
-   MEASURED LDSP (lane lb12r2c): by the family alone, terminal stairs and
-   apron poles of the 44-row family hung on its tank farm 24-96 m away and
-   stood 2.95-3.30 m over the apron; KMCI: a street sign with feet, sharing
-   a row with the terminal, rode it 5.9 m under the graded ground.
+   footed part, no door line) and a seed within ``coarsen_reach_m``
+   hangs on a seed -- rides it and is listed, no ground read --
+   when it is AUTHORED ALOFT: (a) its lowest geometry is a storey or more
+   over its own family's ground (host: the nearest seed) (nothing of it reaches the ground: a
+   canopy, a facade sheet), or (b) it shares a placement row with a
+   seed in reach, its host (a piece of the seed's own file parted by a
+   gap: one file frame, exact), and stands a storey or more off the seed's floor.  A separate
+   object of a shared anchor family authored on that family's ground is
+   never hung on another (owner RULINGS 2026-12-08c: such a family assumed
+   flat ground, each object stands on its own; master reading 12-08b (6):
+   free-standing objects need no host).  MEASURED (lane lb12r2c): by the
+   family alone, LDSP terminal stairs and apron poles hung on the tank farm
+   24-96 m away and stood 2.95-3.30 m over the apron; with the seeds' part
+   boxes as rings, 153 more KMCI pieces rode (a footed street sign 5.9 m
+   under the ground, pipe racks on the LDSP terminal); by the row alone,
+   KMCI canopy sheets 4.8-10.5 m up their own frame sank 6-10 m.
 3. ``free`` -- else it is free-standing: its own lowest geometry on the
    ground (11-13y (5)).
 
@@ -43,7 +45,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Seed", "Piece", "Attached", "attach", "box_poly"]
+__all__ = ["Seed", "Piece", "Attached", "attach"]
 
 
 @_dc.dataclass(frozen=True)
@@ -88,7 +90,8 @@ class Attached:
     off_m: "float | None" = None
 
 
-def box_poly(boxes: np.ndarray) -> _t.Any:
+def _box_poly(boxes: np.ndarray) -> _t.Any:
+    """The union of plan boxes (rows ``e0 n0 e1 n1``) as one shape."""
     import shapely
     b = np.asarray(boxes, float).reshape(-1, 4)
     return shapely.union_all(shapely.box(b[:, 0], b[:, 1], b[:, 2], b[:, 3]))
@@ -105,7 +108,7 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
         if not len(p.boxes):
             out[gid] = Attached("free", None)
             continue
-        shape = box_poly(p.boxes)
+        shape = _box_poly(p.boxes)
         near = []
         if tree is not None:
             for k in tree.query(shape, predicate="dwithin", distance=reach_m):
@@ -115,12 +118,12 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
         if near and near[0][0] <= ring_m:
             out[gid] = Attached("ring", near[0][1], near[0][0])
             continue
-        own = [(d, g) for d, g in near if p.rows & seeds[g].rows]
         off = None
-        if own and p.low is not None and not p.grounded:
-            d, g = own[0]
+        if near and p.low is not None and not p.grounded:
+            own = [(d, g) for d, g in near if p.rows & seeds[g].rows]
+            d, g = (own or near)[0]
             off = round(p.p + p.low - seeds[g].frame - seeds[g].floor, 3)
-            if abs(off) >= storey:
+            if p.low >= storey or (own and abs(off) >= storey):
                 out[gid] = Attached("hang", g, d, off)
                 continue
         out[gid] = Attached("free", None, near[0][0] if near else float("inf"), off)

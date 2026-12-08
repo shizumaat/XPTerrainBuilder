@@ -3,7 +3,9 @@
 One sheet, no scope toggle (docs: Option C, 2026-07-16).  With a tile
 active every tile-scope row shows its EFFECTIVE value: inherited rows
 carry the global (or default) value quietly; customized rows carry the
-orange dot, and hovering any modified row reveals a revert button.  A
+orange dot and, with tiles selected, move to the "Selected Overrides"
+section at the top with a revert button (O4_Qt_Settings_Overrides; the
+Mac app's CategoryPane).  A
 pinned "This tile" sidebar section surfaces the settings most commonly
 adjusted per tile plus everything customized on this one, and a
 "Customized (n)" filter chip collapses the sheet to the overrides alone.
@@ -26,10 +28,10 @@ import O4_File_Names as FNAMES
 import O4_Qt_Airport_Detail as QTDETAIL
 import O4_Qt_Library_Storage as QTLIBSTORE
 import O4_Qt_Settings_General as GENERAL
+import O4_Qt_Settings_Overrides as OVERRIDES
 import O4_Settings_Model as SM
 import O4_Settings_Presets as PRESETS
 import O4_Settings_Selection as SEL
-from O4_Qt_Icon_Button import FlatButton
 from O4_Qt_Preset_Cards import PresetCards
 from O4_Qt_Settings_Selection import SelectionEdits
 from O4_Qt_Widgets import (
@@ -104,7 +106,8 @@ def _linkify_urls(escaped_text):
 
 class _SettingRow(QWidget):
     """One label + control + description row with a modified indicator,
-    a hover revert button, and immediate-apply commit signalling."""
+    a revert button (shown only in Selected Overrides), and
+    immediate-apply commit signalling."""
 
     committed = Signal(object)               # row (value already validated)
     shown = Signal()                         # the shown value was refreshed
@@ -195,14 +198,9 @@ class _SettingRow(QWidget):
             browse.setFixedWidth(28)
             browse.clicked.connect(self._browse)
             top.addWidget(browse)
-        # Per-setting revert, ALWAYS VISIBLE on the right for
-        # discoverability (the undo for an immediately-applied change
-        # lives where the change was made); enabled only when there is
-        # something to revert.
-        self.revert_button = FlatButton("↺")
-        self.revert_button.setFixedSize(20, 20)
-        self.revert_button.setEnabled(False)
-        self.revert_button.setToolTip("Revert to the inherited value")
+        # Revert to the global value: shown only while the row sits in
+        # Selected Overrides (the Mac's ConfigItemRow(showsRevert:)).
+        self.revert_button = OVERRIDES.revert_button()
         self.revert_button.clicked.connect(
             lambda: self.reset_requested.emit(self.setting, "inherit")
         )
@@ -335,7 +333,6 @@ class _SettingRow(QWidget):
     def refresh_dot(self):
         modified = self.is_modified()
         self.dot.setVisible(modified)
-        self.revert_button.setEnabled(modified)
         warning = "" if self._mixed else (
             self.setting.unused_note(str(self.value()), self.elevation_level())
             or self.setting.warning_for(str(self.value())))
@@ -1101,8 +1098,14 @@ class SettingsWindow(SelectionEdits, QDialog):
         self.tile_header.setContentsMargins(0, 14, 0, 2)
         self.tile_header.setVisible(False)
         self.content_layout.addWidget(self.tile_header)
+        # The selection's overrides, pinned on top (Mac: CategoryPane's
+        # "Selected Overrides" section).
+        self.overrides_section = OVERRIDES.OverridesSection()
+        self.overrides_section.reset_all.connect(self._reset_tiles_to_global)
+        self.content_layout.addWidget(self.overrides_section)
 
         self.rows = {}          # name -> _SettingRow
+        self._slots = {}        # name -> the row's place in its category
         self._headers = {}      # category key -> QLabel
         self._lines = {}        # category key -> QFrame separator
         self._advanced_notes = {}
@@ -1160,7 +1163,8 @@ class SettingsWindow(SelectionEdits, QDialog):
                 row.elevation_level = self._elevation_level
                 if setting.name in SM.COASTLINE_BAND_ONLY:
                     self.rows["elevation_level"].shown.connect(row.refresh_dot)
-                self.content_layout.addWidget(row)
+                self._slots[setting.name] = OVERRIDES.RowSlot(row)
+                self.content_layout.addWidget(self._slots[setting.name])
                 self.rows[setting.name] = row
                 if setting.advanced:
                     hidden_count += 1
@@ -1217,13 +1221,13 @@ class SettingsWindow(SelectionEdits, QDialog):
         if self.blended:
             legend = (
                 '<span style="%s">●</span> overrides the global value'
-                " &nbsp;·&nbsp; ↺ reverts a setting" % DOT_STYLE
+                % DOT_STYLE
             )
             self.legend.setText(legend)
         else:
             self.legend.setText(
                 '<span style="%s">●</span> changed from default'
-                " &nbsp;·&nbsp; ↺ reverts a setting" % DOT_STYLE
+                % DOT_STYLE
             )
 
         self.category_list.setCurrentRow(0)
@@ -1263,7 +1267,6 @@ class SettingsWindow(SelectionEdits, QDialog):
         for name, row in self.rows.items():
             setting = row.setting
             if self.blended and setting.scope == "tile":
-                row.revert_button.setToolTip("Revert to the global value")
                 row.set_baseline(
                     self._global_vals[name],
                     "Overrides the global value"
@@ -1273,8 +1276,6 @@ class SettingsWindow(SelectionEdits, QDialog):
                 )
                 self._show_tile_row(name)
             else:
-                row.revert_button.setToolTip(
-                    "Revert to the built-in default")
                 row.set_value(self._global_vals.get(name, setting.default))
                 row.set_baseline(
                     setting.default, "Differs from the built-in default"
@@ -1453,11 +1454,10 @@ class SettingsWindow(SelectionEdits, QDialog):
         row = self.rows[name]
         row.set_value(normalized)  # uniform across tiles now
         self._refresh_customized_chip()
-        # The This-tile view and the Customized chip both derive their
-        # row sets from the override set, which just changed.
-        if (self.customized_chip.isChecked()
-                or self._selected_category_key() == "__tile__"):
-            self._apply_filter()
+        # Selected Overrides, the This-tile view and the Customized chip
+        # all derive their row sets from the override set, which just
+        # changed.
+        self._apply_filter()
 
     def _write_global_value(self, setting, normalized):
         if setting.scope == "pref":
@@ -1510,6 +1510,7 @@ class SettingsWindow(SelectionEdits, QDialog):
         override_union = self._override_union() if self.blended else set()
         visible_by_cat = {key: 0 for key, _ in SM.CATEGORIES}
         expert_by_cat = {key: 0 for key, _ in SM.CATEGORIES}
+        overridden_rows = []
         for name, row in self.rows.items():
             s = row.setting
             if tile_view and not query:
@@ -1525,10 +1526,15 @@ class SettingsWindow(SelectionEdits, QDialog):
                 ) and (not query or row.matches(query))
             if customized_only:
                 show = show and s.name in override_union
+            if show and s.scope == "tile" and s.name in override_union:
+                overridden_rows.append(row)
+                continue
             row.setVisible(show)
+            self._slots[name].setVisible(show)
             if show and not tile_view:
                 visible_by_cat[s.category] += 1
                 expert_by_cat[s.category] += int(s.advanced)
+        self.overrides_section.show_rows(overridden_rows, self._slots)
         for key, _ in SM.CATEGORIES:
             note = self._advanced_notes.get(key)
             # A category whose rows are ALL Expert still shows its title
@@ -1600,15 +1606,14 @@ class SettingsWindow(SelectionEdits, QDialog):
         self.scroll.verticalScrollBar().setValue(0)
 
     def _update_footer_actions(self):
-        """Defaults-resets act on the GLOBAL layer everywhere; the tile
-        view swaps the All button for the tile-override reset and the
-        category button (a global-layer concept) goes quiet."""
+        """Defaults-resets act on the GLOBAL layer everywhere and go
+        quiet on the tile view; a tile's overrides go back to global from
+        Selected Overrides."""
         tile_view = self._selected_category_key() == "__tile__"
         self.reset_category_btn.setText("Reset Category to Defaults")
         self.reset_category_btn.setEnabled(not tile_view)
-        self.reset_all_btn.setText(
-            "Reset to Global" if tile_view else "Reset All to Defaults"
-        )
+        self.reset_all_btn.setText("Reset All to Defaults")
+        self.reset_all_btn.setEnabled(not tile_view)
 
     # ------------------------------------------------------------------
     # Row actions
@@ -1635,8 +1640,8 @@ class SettingsWindow(SelectionEdits, QDialog):
         """Return the GLOBAL layer to built-in defaults for *settings*.
 
         Tile overrides are untouched (defaults are a global-layer
-        concept; dropping a tile's overrides is the This-tile view's
-        "Reset to Global").  Preference rows (machine paths like the
+        concept; dropping a tile's overrides is Selected Overrides'
+        "Reset All to Global").  Preference rows (machine paths like the
         X-Plane and output folders) are never reset by a bulk action.
         """
         for setting in settings:
@@ -1644,11 +1649,14 @@ class SettingsWindow(SelectionEdits, QDialog):
                 continue
             self._write_global_value(setting, setting.default)
 
-    def _reset_tiles_to_global(self):
-        """Drop every override on every selected tile."""
-        for name in sorted(self._override_union()):
+    def _reset_tiles_to_global(self, names=None):
+        """Drop the selected tiles' overrides of ``names`` (all of them:
+        None) without asking, as the Mac's Reset All to Global does."""
+        union = self._override_union()
+        for name in sorted(union if names is None else union & set(names)):
             self._write_tile_value(name, self._global_vals[name])
         self._load_values()
+        self._apply_filter()
 
     def _reset_category(self):
         key = self._selected_category_key()
@@ -1670,17 +1678,7 @@ class SettingsWindow(SelectionEdits, QDialog):
 
     def _reset_all(self):
         if self._selected_category_key() == "__tile__":
-            question = (
-                "Return ALL settings of the selected tile%s to the global"
-                " values?\n\nEvery per-tile customization is removed;"
-                " global and app-wide settings are not touched."
-                % ("s" if len(self.tiles) > 1 else ""))
-            answer = QMessageBox.question(
-                self, "Reset to global", question)
-            if answer != QMessageBox.Yes:
-                return
-            self._reset_tiles_to_global()
-            return
+            return  # the button is disabled on the This-tile view
         question = (
             "Reset ALL settings to their built-in defaults?"
             "\n\nThis changes the GLOBAL values%s. Folder locations under"

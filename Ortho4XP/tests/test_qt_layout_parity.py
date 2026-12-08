@@ -1682,3 +1682,23 @@ def test_a_splitter_pane_keeps_its_wrapped_lines_tall(qapp):
     assert check.height() >= check.heightForWidth(check.width())
     assert check.height() > check.fontMetrics().height() * 2
     split.close()
+
+
+def test_selected_overrides_mirror_the_mac():
+    """Settings' overrides (Qt hotfix 1.0.618 round 5): the Mac's
+    CategoryPane pins the selection's overrides in a "Selected Overrides"
+    section with "Reset All to Global", and only those rows carry the
+    ``arrow.uturn.backward.circle`` revert button (Qt:
+    O4_Qt_Settings_Overrides)."""
+    import O4_Qt_Settings_Overrides as OVERRIDES
+
+    pane = _block(SWIFT / "SettingsView.swift",
+                  "private struct CategoryPane", "private struct ExpertSection")
+    assert 'Section("%s")' % OVERRIDES.SECTION_TITLE in pane
+    assert 'Button("%s")' % OVERRIDES.RESET_ALL_TEXT in pane
+    assert "ConfigItemRow(item: item, showsRevert: true)" in pane
+    row = _block(SWIFT / "SettingsView.swift",
+                 "private struct ConfigItemRow", "private var current")
+    assert 'if showsRevert' in row
+    assert '"arrow.uturn.backward.circle"' in row
+    assert '.help("%s")' % OVERRIDES.REVERT_HELP in row

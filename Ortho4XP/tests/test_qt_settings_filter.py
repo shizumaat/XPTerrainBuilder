@@ -141,11 +141,11 @@ def test_blended_mode_footer_key_and_reset_labels(tile_window):
     assert tile_window.reset_category_btn.text() == "Reset Category to Defaults"
     assert tile_window.reset_category_btn.isEnabled()
     assert tile_window.reset_all_btn.text() == "Reset All to Defaults"
-    # On the This-tile view the category button goes quiet and the All
-    # button becomes the tile-override reset.
+    # On the This-tile view both defaults-resets go quiet: the tile's
+    # overrides go back to global from Selected Overrides.
     tile_window.category_list.setCurrentRow(0)
     assert not tile_window.reset_category_btn.isEnabled()
-    assert tile_window.reset_all_btn.text() == "Reset to Global"
+    assert not tile_window.reset_all_btn.isEnabled()
 
 
 def test_blended_edit_writes_a_sparse_override_immediately(tile_window):
@@ -270,7 +270,8 @@ def test_multi_tile_shows_mixed_state_with_override_dot(multi_window):
     row = multi_window.rows["road_level"]
     assert row.is_mixed(), "tiles disagree (5 vs inherited 3)"
     assert not row.dot.isHidden(), "at least one tile overrides"
-    assert row.revert_button.isEnabled()
+    assert _in_overrides(multi_window, "road_level")
+    assert not row.revert_button.isHidden()
     # Uniform settings are not mixed.
     assert not multi_window.rows["lane_width"].is_mixed()
     assert multi_window.context_label.text() == (
@@ -303,13 +304,76 @@ def test_multi_tile_revert_clears_every_tile(multi_window):
             tile[0], tile[1], multi_window.custom_build_dir) == ()
 
 
-def test_revert_button_always_visible_enabled_when_modified(tile_window):
-    row = tile_window.rows["road_level"]
-    assert not row.revert_button.isHidden() or True  # present in layout
-    assert not row.revert_button.isEnabled(), "inherited row: nothing to revert"
-    row.set_value("5")
-    tile_window._row_committed(row)
-    assert row.revert_button.isEnabled()
+def _in_overrides(win, name):
+    """The row sits in Selected Overrides (the Mac's CategoryPane)."""
+    return name in win.overrides_section.names()
+
+
+def _override(win, name, value):
+    row = win.rows[name]
+    row.set_value(value)
+    win._row_committed(row)
+    return row
+
+
+def test_revert_button_only_on_overridden_rows(tile_window):
+    """Owner 2026-12-08 (round 5): no revert icon beside a setting that
+    inherits; the circled one beside each override, as on the Mac."""
+    tile_window.category_list.setCurrentRow(1 + [k for k, _ in SM.CATEGORIES]
+                                             .index("vector"))
+    assert all(r.revert_button.isHidden() for r in tile_window.rows.values())
+    assert tile_window.overrides_section.isHidden()
+    row = _override(tile_window, "road_level", "5")
+    assert not row.revert_button.isHidden()
+    others = [r for n, r in tile_window.rows.items() if n != "road_level"]
+    assert all(r.revert_button.isHidden() for r in others)
+    assert row.revert_button.toolTip() == "Revert to the global value"
+
+
+def test_global_mode_has_no_revert_buttons(window):
+    row = _override(window, "road_level", "4")
+    assert row.is_modified()
+    assert row.revert_button.isHidden()
+    assert window.overrides_section.isHidden()
+
+
+def test_modifying_moves_the_row_into_selected_overrides(tile_window):
+    tile_window.category_list.setCurrentRow(1 + [k for k, _ in SM.CATEGORIES]
+                                             .index("vector"))
+    row = _override(tile_window, "road_level", "5")
+    section = tile_window.overrides_section
+    assert _in_overrides(tile_window, "road_level")
+    assert row.parentWidget() is section
+    assert not section.isHidden()
+    assert section.reset_all_button.text() == "Reset All to Global"
+    layout = tile_window.content_layout
+    order = [layout.itemAt(i).widget() for i in range(layout.count())]
+    assert order.index(section) < order.index(tile_window._headers["vector"]), (
+        "Selected Overrides sits at the top")
+
+
+def test_revert_moves_the_row_back(tile_window):
+    row = _override(tile_window, "road_level", "5")
+    row.revert_button.click()
+    assert row.value() == "3"
+    assert not _in_overrides(tile_window, "road_level")
+    assert row.parentWidget() is tile_window._slots["road_level"]
+    assert row.revert_button.isHidden()
+    assert tile_window.overrides_section.isHidden()
+    assert SM.read_tile_raw(48, -6, tile_window.custom_build_dir) == {}
+
+
+def test_reset_all_to_global_clears_the_section(tile_window):
+    tile_window.category_list.setCurrentRow(0)        # This tile: all
+    _override(tile_window, "road_level", "5")
+    _override(tile_window, "min_angle", "11.0")
+    assert set(tile_window.overrides_section.names()) == {
+        "road_level", "min_angle"}
+    tile_window.overrides_section.reset_all_button.click()
+    assert tile_window.overrides_section.names() == []
+    assert tile_window.overrides_section.isHidden()
+    assert SM.read_tile_raw(48, -6, tile_window.custom_build_dir) == {}
+    assert tile_window.rows["road_level"].value() == "3"
 
 
 def test_grouping_audit_pins():

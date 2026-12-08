@@ -768,7 +768,7 @@ def stale_reason(tile, step: str) -> str | None:
         rows = _outputs(tile, step, (), entry.get("outputs") or (),
                         _excused(tile, entry))
         if _outputs_digest(rows) != _handed_outputs_digest(entry):
-            return "its output files changed or are missing"
+            return _changed_output_words(tile, entry, rows)
         return None
     except Exception as error:                    # never fatal: just run it
         return "its record could not be checked (%s)" % (error,)
@@ -809,21 +809,38 @@ def predicted_reuse(tile, steps=REUSABLE_STEPS) -> tuple:
 
 
 def _changed_words(key, live, recorded) -> str:
-    if key == "settings" and isinstance(live, dict):
-        names = sorted(n for n in set(live) | set(recorded or {})
-                       if live.get(n) != (recorded or {}).get(n))
-        return "setting changed: " + ", ".join(names[:4])
-    return {"previous": "the step before it changed its files or inputs",
-            "engine": "the engine version changed",
-            "code": "the engine code changed",
-            "auto_patch_cfg": "the auto-patch configuration changed",
-            "osm": "the OpenStreetMap data changed",
-            "scenery_packs": "scenery_packs.ini changed",
-            "patch_sidecars": "a patch's road levels changed",
-            "patches": "an airport's apt.dat, CIFP or pack changed",
-            "insets": "the airport elevation insets changed",
-            "inset_cifp": "an inset airport's CIFP changed"}.get(
-                key, key + " changed")
+    import O4_Step_Reuse_Why as WHY
+    return WHY.changed_words(key, live, recorded)
+
+
+def _changed_rows(entry: dict, rows) -> tuple:
+    """``(changed paths, set changed)``: the output rows ``rows`` read now
+    against ``entry``'s recorded ones (its pack DSFs left out, which the
+    object stage owns) — each path added, removed or whose content
+    differs, and whether the set of files itself changed."""
+    packs = set(entry.get("pack_dsfs") or ())
+    known = {row[0]: row for row in entry.get("outputs") or ()
+             if row and row[0] not in packs}
+    now = {row[0]: row for row in rows if row}
+    changed = sorted(set(now) ^ set(known))
+    changed += sorted(path for path in set(now) & set(known)
+                      if (now[path][1], now[path][3])
+                      != (known[path][1], known[path][3]))
+    return changed, set(now) != set(known)
+
+
+def _changed_output_words(tile, entry: dict, rows) -> str:
+    """Why a step whose outputs changed runs again: the airport whose
+    patch file changed when only patch files did (#2404), else the
+    general words."""
+    import O4_Step_Reuse_Why as WHY
+    folder = FNAMES.patch_dir(tile.lat, tile.lon)
+    changed, _set_changed = _changed_rows(entry, rows)
+    patches = set(_patch_files(tile)) | {
+        path for path in changed if os.path.dirname(path) == folder
+        and FNAMES.patch_file_icao(os.path.basename(path))}
+    return (WHY.patch_output_words(changed, patches)
+            or "its output files changed or are missing")
 
 
 def committed_entry(tile, step: str) -> dict:
@@ -851,15 +868,11 @@ def edit_only_changes(tile) -> tuple:
         why = _changed_input(tile, "vector", doc, entry)
         if why:
             return None, why
-        known = {row[0]: row for row in entry.get("outputs") or ()}
-        rows = {row[0]: row for row in _outputs(tile, "vector", (),
-                                                entry.get("outputs") or ())}
-        if set(rows) != set(known):
+        (changed, set_changed) = _changed_rows(entry, _outputs(
+            tile, "vector", (), entry.get("outputs") or ()))
+        if set_changed:
             return None, "a patch file was added or removed"
         patches = set(_patch_files(tile))
-        changed = sorted(path for path, row in rows.items()
-                         if (row[1], row[3]) != (known[path][1],
-                                                 known[path][3]))
         if not changed:
             return None, "no patch file changed"
         others = [p for p in changed if p not in patches]

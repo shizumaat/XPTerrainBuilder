@@ -518,7 +518,7 @@ def test_a_user_replaced_pack_reruns_the_vector_step(tile, pack_patch):
     pack_patch.dsf.write_bytes(b"XPLNEDSF-the-pack-version-2")  # an update
     backup_state.invalidate_memo()
     assert REUSE.stale_reason(tile, "vector") == (
-        "an airport's apt.dat, CIFP or pack changed")
+        "XXXX's scenery pack changed")
 
 
 def _ini(tmp_path, lines):
@@ -1046,3 +1046,40 @@ def test_what_a_build_publishes_on_its_tile_is_no_setting(tile):
     assert UNPATCHED.read_base_source(tile) == "Viewfinderpanoramas"
     assert UNPATCHED.read_base_source(
         _Tile(tile.build_dir)) == "Viewfinderpanoramas"
+
+
+def test_an_edited_patch_names_its_airport(tile, tmp_path):
+    """#2404: the user's first edit of one airport's patch (a new
+    ``<ICAO>_edited.patch.osm``) is named, not "an airport's apt.dat, CIFP
+    or pack changed"; a later edit of that file (a changed output of the
+    vector step) names it too."""
+    _write_outputs(tile)
+    _complete_build(tile)
+    edited = tmp_path / "patches" / "XEGA_edited.patch.osm"
+    edited.write_text("<osm version='0.6'/>", encoding="utf-8")
+    assert REUSE.stale_reason(tile, "vector") == (
+        "XEGA's patch was edited (XEGA_edited.patch.osm)")
+    _complete_build(tile)
+    edited.write_text("<osm version='0.6'><node id='-1'/></osm>",
+                      encoding="utf-8")
+    assert REUSE.stale_reason(tile, "vector") == (
+        "XEGA's patch was edited (XEGA_edited.patch.osm)")
+    edited.unlink()
+    assert REUSE.stale_reason(tile, "vector") == (
+        "XEGA's edited patch was removed (XEGA_edited.patch.osm)")
+
+
+def test_the_patch_set_words():
+    import O4_Step_Reuse_Why as WHY
+    was = {"AAAA_auto.patch.osm": {"files": "a", "pack_dsfs": "p"},
+           "BBBB_auto.patch.osm": {"files": "b", "pack_dsfs": "q"},
+           "CCCC.patch.osm": {"files": "", "pack_dsfs": ""}}
+    now = {"AAAA_auto.patch.osm": {"files": "a2", "pack_dsfs": "p"},
+           "BBBB_auto.patch.osm": {"files": "b", "pack_dsfs": "q2"},
+           "DDDD_mine.patch.osm": {"files": "", "pack_dsfs": ""}}
+    assert WHY.changed_words("patches", now, was) == (
+        "a custom patch for DDDD was added (DDDD_mine.patch.osm); "
+        "the custom patch for CCCC was removed (CCCC.patch.osm); "
+        "AAAA's apt.dat or CIFP changed; and 1 more")
+    assert WHY.patch_set_words(was, dict(was)) is None
+    assert WHY.changed_words("osm", 1, 2) == "the OpenStreetMap data changed"

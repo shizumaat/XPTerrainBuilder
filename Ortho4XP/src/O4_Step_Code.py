@@ -251,6 +251,7 @@ _SHARED: tuple[str, ...] = (
     "O4_Text_Files",
     "O4_Tile_Build_Log",
     "O4_Tile_Failures",
+    "O4_Tile_Frame_Lock",
     "O4_Tile_Info",
     "O4_Tile_Staleness",
     "O4_Tile_Volume",

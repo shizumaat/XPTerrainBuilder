@@ -89,11 +89,12 @@ def _populate(window):
                 key=lambda i: len(row.control.itemText(i)),
             )
             row.control.setCurrentIndex(widest)
-    window.advanced_check.setChecked(True)  # nothing hidden from the bound
-    for index in range(len(SM.CATEGORIES)):
-        window.category_list.setCurrentRow(index + window._sidebar_offset)
+    for key, _title in SM.CATEGORIES:
+        window.sidebar.select(key)
+        if key in window._expert:       # nothing hidden from the bound
+            window._expert[key][0].setChecked(True)
         QApplication.processEvents()
-    window.category_list.setCurrentRow(0)
+    window.sidebar.select("general")
     QApplication.processEvents()
 
 

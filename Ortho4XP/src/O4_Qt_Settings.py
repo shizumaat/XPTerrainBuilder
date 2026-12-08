@@ -1,22 +1,31 @@
-"""Categorized settings window for the Ortho4XP Qt UI — the BLENDED view.
+"""Categorized settings window for the Ortho4XP Qt UI — the BLENDED view,
+laid out like the Mac app's Settings (``SettingsView.swift``, the layout
+authority, #1244).
 
-One sheet, no scope toggle (docs: Option C, 2026-07-16).  With a tile
-active every tile-scope row shows its EFFECTIVE value: inherited rows
-carry the global (or default) value quietly; customized rows carry the
-orange dot and, with tiles selected, move to the "Selected Overrides"
-section at the top with a revert button (O4_Qt_Settings_Overrides; the
-Mac app's CategoryPane).  A
-pinned "This tile" sidebar section surfaces the settings most commonly
-adjusted per tile plus everything customized on this one, and a
-"Customized (n)" filter chip collapses the sheet to the overrides alone.
+A sidebar (O4_Qt_Settings_Sidebar): the search field over the list —
+General, Selected Overrides (while the selected tiles override
+something), the "Engine" header and the categories.  The pane beside it
+shows the chosen entry; a search query shows the matching rows of every
+category instead.  One sheet, no scope toggle (docs: Option C,
+2026-07-16): with tiles selected every tile-scope row shows the
+selection's EFFECTIVE value; an overridden one is listed again in
+"Selected Overrides" with a revert button (O4_Qt_Settings_Overrides) —
+on top of its category's pane, and in the Selected Overrides pane with
+every other override, grouped by category.  Each category's Expert rows
+sit collapsed under "Expert (n)" (O4_Qt_Settings_Expert).
 
 Changes apply IMMEDIATELY (Apple Human Interface Guidelines style):
 tile-row edits write sparse overrides through
 :func:`O4_Settings_Model.write_tile` (a value equal to the inherited one
 REMOVES the override), app/global edits write the global config and
-apply to the running app, and the single Done button just closes.  All
+apply to the running app, and the dialog's Close button just closes.  All
 file/value semantics live in O4_Settings_Model (headless, tested); this
 module is presentation and interaction only.
+
+Where the Mac pattern would feel foreign on Windows/Linux the window
+keeps the platform's (``test_qt_layout_parity``): a QDialogButtonBox
+Close button (the Mac window has none; a modal dialog needs one), and no
+sidebar icons (SF Symbols are Mac-only).
 """
 
 import re
@@ -27,8 +36,10 @@ import O4_Cfg_Migrations as CFG_MIGRATIONS
 import O4_File_Names as FNAMES
 import O4_Qt_Airport_Detail as QTDETAIL
 import O4_Qt_Library_Storage as QTLIBSTORE
+import O4_Qt_Settings_Expert as EXPERT
 import O4_Qt_Settings_General as GENERAL
 import O4_Qt_Settings_Overrides as OVERRIDES
+import O4_Qt_Settings_Sidebar as SIDEBAR
 import O4_Settings_Model as SM
 import O4_Settings_Presets as PRESETS
 import O4_Settings_Selection as SEL
@@ -37,7 +48,6 @@ from O4_Qt_Settings_Selection import SelectionEdits
 from O4_Qt_Widgets import (
     ElidedRowLabel,
     SqueezableLineEdit,
-    never_widen,
     shrink_in_row,
     wrap_and_never_widen,
 )
@@ -46,13 +56,12 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -66,12 +75,12 @@ DETAIL_HELP = ("More detail means sharper imagery and much larger downloads: "
                "one step (one ZL) \u2248 4\u00d7 the data. Most sources top out "
                "below ZL21 \u2014 the map's zoom badge shows each source's "
                "ceiling.")
-DOT_STYLE = "color: #C7861B; font-weight: bold;"
 CONFLICT_STYLE = "color: #C7861B; font-size: 11px; font-weight: bold;"
 INVALID_STYLE = "border: 1px solid #C03030;"
 WARNING_STYLE = "color: #C7861B; font-size: 11px;"
 PATH_SUFFIXES = ("_dir", "_src", "_path", "_src_alternate")
-TILE_SIDEBAR_TITLE = "★ This tile"
+#: General's settings section (the Mac GeneralPane's Section title).
+ENGINE_DEFAULTS_TITLE = "Engine Defaults"
 
 
 def _is_path_setting(setting):
@@ -105,30 +114,23 @@ def _linkify_urls(escaped_text):
 
 
 class _SettingRow(QWidget):
-    """One label + control + description row with a modified indicator,
-    a revert button (shown only in Selected Overrides), and
-    immediate-apply commit signalling."""
+    """One label + control + description row, a revert button (shown
+    only in a Selected Overrides listing), and immediate-apply commit
+    signalling (the Mac's ``ConfigItemRow``)."""
 
     committed = Signal(object)               # row (value already validated)
     shown = Signal()                         # the shown value was refreshed
-    reset_requested = Signal(object, str)    # setting, "inherit"|"default"|"copy"
+    revert_requested = Signal(str)           # setting name
 
     def __init__(self, setting, parent=None):
         super().__init__(parent)
         self.setting = setting
-        self._baseline = setting.default
         self._mixed = False
-        self._any_override = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 4, 6, 4)
         lay.setSpacing(1)
 
         top = QHBoxLayout()
-        self.dot = QLabel("●")
-        self.dot.setStyleSheet(DOT_STYLE)
-        self.dot.setVisible(False)
-        self.dot.setToolTip("Differs from the inherited value")
-        top.addWidget(self.dot)
         # The row NAME is the biggest per-row floor (184 px on macOS,
         # ~276 px on the Windows runner for "X-Plane Custom Scenery
         # folder"), and a settings sheet is 100+ such rows.  Eliding it
@@ -138,11 +140,6 @@ class _SettingRow(QWidget):
         self.name_label = ElidedRowLabel(setting.label)
         self.name_label.setToolTip(setting.hint or setting.name)
         top.addWidget(self.name_label)
-        self.scope_tag = QLabel("app-wide")
-        self.scope_tag.setStyleSheet("color: gray; font-size: 10px;")
-        self.scope_tag.setVisible(False)
-        shrink_in_row(self.scope_tag)      # beside a stretch (#2413)
-        top.addWidget(self.scope_tag)
         top.addStretch(1)
         # The selected tiles disagree on this setting (#1549).
         self.conflict_tag = QLabel(SEL.CONFLICT_TEXT)
@@ -188,10 +185,8 @@ class _SettingRow(QWidget):
                 280 if _is_path_setting(setting) else 110
             )
             # Free-text commits when editing FINISHES (Enter / focus out),
-            # so half-typed numbers are never written; the dot still
-            # tracks live keystrokes.
+            # so half-typed numbers are never written.
             self.control.editingFinished.connect(self._commit)
-            self.control.textEdited.connect(lambda *_: self.refresh_dot())
         top.addWidget(self.control)
         if isinstance(self.control, QLineEdit) and _is_path_setting(setting):
             browse = QPushButton("…")
@@ -202,8 +197,7 @@ class _SettingRow(QWidget):
         # Selected Overrides (the Mac's ConfigItemRow(showsRevert:)).
         self.revert_button = OVERRIDES.revert_button()
         self.revert_button.clicked.connect(
-            lambda: self.reset_requested.emit(self.setting, "inherit")
-        )
+            lambda: self.revert_requested.emit(self.setting.name))
         top.addWidget(self.revert_button)
         lay.addLayout(top)
 
@@ -232,8 +226,6 @@ class _SettingRow(QWidget):
         self.warning_label.setVisible(False)
         lay.addWidget(self.warning_label)
 
-        self.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._context_menu)
         self._search_blob = (
             "%s %s %s %s %s" % (
                 setting.label,
@@ -282,18 +274,16 @@ class _SettingRow(QWidget):
             self.control.setText(str(text))
         self.control.blockSignals(False)
         self.mark_valid()
-        self.refresh_dot()
+        self.refresh_note()
 
-    def set_mixed(self, any_override):
+    def set_mixed(self):
         """Display the multi-tile MIXED state: the selected tiles disagree.
 
         The control goes value-less (blank text / dash menu / partial
         checkmark); the first user edit replaces the mixed state with one
-        value for every selected tile.  ``any_override`` drives the dot:
-        at least one selected tile overrides the global value.
+        value for every selected tile.
         """
         self._mixed = True
-        self._any_override = bool(any_override)
         self.conflict_tag.setVisible(True)
         self.control.blockSignals(True)
         if isinstance(self.control, QCheckBox):
@@ -307,32 +297,18 @@ class _SettingRow(QWidget):
             self.control.setPlaceholderText(SEL.CONFLICT_TEXT)
         self.control.blockSignals(False)
         self.mark_valid()
-        self.refresh_dot()
+        self.refresh_note()
 
     def is_mixed(self):
         return self._mixed
-
-    def set_baseline(self, text, tooltip):
-        self._baseline = str(text)
-        self.dot.setToolTip(tooltip)
-        self.refresh_dot()
-
-    def baseline(self):
-        return self._baseline
-
-    def is_modified(self):
-        if self._mixed:
-            return self._any_override
-        return self.value() != self._baseline
 
     @staticmethod
     def elevation_level():
         """The elevation level the window shows (it installs its own)."""
         return "coastline"
 
-    def refresh_dot(self):
-        modified = self.is_modified()
-        self.dot.setVisible(modified)
+    def refresh_note(self):
+        """The row's warning line for the value it shows."""
         warning = "" if self._mixed else (
             self.setting.unused_note(str(self.value()), self.elevation_level())
             or self.setting.warning_for(str(self.value())))
@@ -365,27 +341,10 @@ class _SettingRow(QWidget):
             self.conflict_tag.setVisible(False)
             if isinstance(self.control, QCheckBox):
                 self.control.setTristate(False)
-        self.refresh_dot()
+        self.refresh_note()
         self.committed.emit(self)
 
-    # -- menus / browse -------------------------------------------------
-    def _context_menu(self, pos):
-        menu = QMenu(self)
-        menu.addAction(
-            "Reset to default (%s)" % (self.setting.default or "empty"),
-            lambda: self.reset_requested.emit(self.setting, "default"),
-        )
-        if self.setting.scope == "tile":
-            menu.addAction(
-                "Revert to global (%s)" % self._baseline,
-                lambda: self.reset_requested.emit(self.setting, "inherit"),
-            )
-            menu.addAction(
-                "Set as global default",
-                lambda: self.reset_requested.emit(self.setting, "copy"),
-            )
-        menu.exec(self.mapToGlobal(pos))
-
+    # -- browse ---------------------------------------------------------
     def _browse(self):
         if self.setting.name == "custom_dem":
             path, _ = QFileDialog.getOpenFileName(
@@ -987,18 +946,7 @@ class SettingsWindow(SelectionEdits, QDialog):
             widget = self.content_layout.itemAt(index).widget()
             if widget is None:
                 continue
-            width = widget.minimumSizeHint().width()
-            scope_tag = getattr(widget, "scope_tag", None)
-            if (
-                scope_tag is not None
-                and scope_tag.isVisibleTo(widget)
-                and not scope_tag.isVisible()
-            ):
-                # A hidden row measures without its pending "app-wide"
-                # tag; count the tag so switching to that row's
-                # category never starts clipping.
-                width += scope_tag.sizeHint().width() + 8
-            widest_row = max(widest_row, width)
+            widest_row = max(widest_row, widget.minimumSizeHint().width())
         margins = self.content_layout.contentsMargins()
         chrome = self.width() - self.scroll.viewport().width()
         scrollbar_allowance = (
@@ -1029,103 +977,55 @@ class SettingsWindow(SelectionEdits, QDialog):
     # ------------------------------------------------------------------
     def _build_ui(self):
         root = QVBoxLayout(self)
+        middle = QHBoxLayout()
+        # The sidebar: the search field over the pane list (the Mac's).
+        self.sidebar = SIDEBAR.SettingsSidebar(SM.CATEGORIES)
+        self.search_edit = self.sidebar.search_edit
+        self.category_list = self.sidebar.category_list
+        self.sidebar.query_changed.connect(self._apply_filter)
+        self.sidebar.pane_changed.connect(self._pane_changed)
+        middle.addWidget(self.sidebar)
 
-        # Top bar: search + editing context + customized filter
-        top = QHBoxLayout()
-        self.search_edit = SqueezableLineEdit(240)
-        self.search_edit.setPlaceholderText("Search settings…")
-        self.search_edit.textChanged.connect(self._apply_filter)
-        top.addWidget(self.search_edit)
-        top.addStretch(1)
+        detail = QVBoxLayout()
+        detail.setSpacing(0)
+        # The pane's title and, under it, what an edit changes (the Mac's
+        # navigationTitle and navigationSubtitle).
+        self.pane_title = QLabel()
+        font = self.pane_title.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.25)
+        self.pane_title.setFont(font)
+        detail.addWidget(self.pane_title)
         self.context_label = ElidedRowLabel()
         self.context_label.setStyleSheet("color: gray;")
-        top.addWidget(self.context_label)
-        self.customized_chip = QPushButton()
-        never_widen(self.customized_chip)
-        self.customized_chip.setCheckable(True)
-        self.customized_chip.setVisible(self.blended)
-        self.customized_chip.toggled.connect(self._apply_filter)
-        top.addWidget(self.customized_chip)
-        root.addLayout(top)
-
-        # The preset cards (#822): one click sets a fixed set of keys.
-        self.preset_cards = PresetCards()
-        self.preset_cards.chosen.connect(self._apply_preset)
-        if self.blended:
-            self.preset_cards.set_note(SEL.TILES_NOTE)
-        root.addWidget(self.preset_cards)
-
-        # The airport Detail choice (#1985), under the cards as on the
-        # Mac; the build zoom it used to share this place with is in
-        # Imagery.
-        self.airport_detail_row = QTDETAIL.AirportDetailRow()
-        self.airport_detail_row.chosen.connect(self._apply_airport_detail)
-        root.addWidget(self.airport_detail_row)
-
-        # Sidebar + content
-        middle = QHBoxLayout()
-        side = QVBoxLayout()
-        self.category_list = QListWidget()
-        self.category_list.setFixedWidth(190)
-        self._sidebar_offset = 0
-        if self.blended:
-            self.category_list.addItem(
-                "★ These tiles (%d)" % len(self.tiles)
-                if len(self.tiles) > 1
-                else "%s  %s" % (TILE_SIDEBAR_TITLE,
-                                 FNAMES.short_latlon(*self.tiles[0]))
-            )
-            self._sidebar_offset = 1
-        for _, title in SM.CATEGORIES:
-            self.category_list.addItem(title)
-        self.category_list.currentRowChanged.connect(self._category_changed)
-        side.addWidget(self.category_list, 1)
-        self.advanced_check = QCheckBox("Show expert settings")
-        self.advanced_check.toggled.connect(self._apply_filter)
-        side.addWidget(self.advanced_check)
-        middle.addLayout(side)
+        detail.addWidget(self.context_label)
+        detail.addSpacing(6)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         content = QWidget()
         self.content_layout = QVBoxLayout(content)
         self.content_layout.setSpacing(2)
+        # A search that finds nothing (the Mac's ContentUnavailableView).
+        self.no_results = QLabel()
+        self.no_results.setAlignment(Qt.AlignCenter)
+        wrap_and_never_widen(self.no_results)
+        self.no_results.setContentsMargins(0, 40, 0, 0)
+        self.content_layout.addWidget(self.no_results)
+        # The Selected Overrides pane: every override, by category.
+        self.overrides_pane = self._overrides_listing()
+        self.content_layout.addWidget(self.overrides_pane)
 
-        # The pinned This-tile view has its own header line.
-        self.tile_header = QLabel()
-        self.tile_header.setTextFormat(Qt.RichText)
-        wrap_and_never_widen(self.tile_header)
-        self.tile_header.setContentsMargins(0, 14, 0, 2)
-        self.tile_header.setVisible(False)
-        self.content_layout.addWidget(self.tile_header)
-        # The selection's overrides, pinned on top (Mac: CategoryPane's
-        # "Selected Overrides" section).
-        self.overrides_section = OVERRIDES.OverridesSection()
-        self.overrides_section.reset_all.connect(self._reset_tiles_to_global)
-        self.content_layout.addWidget(self.overrides_section)
-
-        self.rows = {}          # name -> _SettingRow
-        self._slots = {}        # name -> the row's place in its category
-        self._headers = {}      # category key -> QLabel
-        self._lines = {}        # category key -> QFrame separator
-        self._advanced_notes = {}
-        self._expert_headers = {}   # category key -> "Expert" sub-header
+        self.rows = {}               # name -> _SettingRow (its category's)
+        self._headers = {}           # category key -> section header
+        self._category_overrides = {}   # category key -> OverridesSection
+        self._expert = {}            # category key -> (toggle, footer)
         self._provider_signin_section = None
         self._app_sections = []
         self.storage_section = None
         for key, title in SM.CATEGORIES:
-            header = QLabel("<b>%s</b>" % title)
-            header.setTextFormat(Qt.RichText)
-            header.setContentsMargins(0, 14, 0, 2)
-            self.content_layout.addWidget(header)
-            self._headers[key] = header
-            line = QFrame()
-            line.setFrameShape(QFrame.HLine)
-            line.setStyleSheet("color: palette(mid);")
-            self.content_layout.addWidget(line)
-            self._lines[key] = line
             if key == "general":
-                self._add_app_sections()
+                self._add_general_head()
             elif key == "imagery":
                 # The build zoom (#1242), moved here from General (#1985).
                 self.imagery_zoom_row = QTDETAIL.ImageryZoomRow(DETAIL_HELP)
@@ -1147,92 +1047,92 @@ class SettingsWindow(SelectionEdits, QDialog):
                     CFG.custom_scenery_dir,
                     busy=lambda ref=busy: bool(ref() and ref()()))
                 self.content_layout.addWidget(self.storage_section)
-            hidden_count = 0
-            for setting in SM.settings_for(key):
-                if setting.advanced and not hidden_count:
-                    # The Expert section: the category's last rows
-                    # (O4_Settings_Model._LAYOUT), shown on demand.
-                    expert = QLabel("<i>%s</i>" % SM.EXPERT_TITLE)
-                    expert.setTextFormat(Qt.RichText)
-                    expert.setContentsMargins(0, 10, 0, 2)
-                    self.content_layout.addWidget(expert)
-                    self._expert_headers[key] = expert
-                row = _SettingRow(setting)
-                row.committed.connect(self._row_committed)
-                row.reset_requested.connect(self._row_reset)
-                row.elevation_level = self._elevation_level
-                if setting.name in SM.COASTLINE_BAND_ONLY:
-                    self.rows["elevation_level"].shown.connect(row.refresh_dot)
-                self._slots[setting.name] = OVERRIDES.RowSlot(row)
-                self.content_layout.addWidget(self._slots[setting.name])
-                self.rows[setting.name] = row
-                if setting.advanced:
-                    hidden_count += 1
-            if hidden_count:
-                note = QLabel(
-                    "<i>%d expert setting%s hidden — tick "
-                    "“Show expert settings”.</i>"
-                    % (hidden_count, "s" if hidden_count > 1 else "")
-                )
-                wrap_and_never_widen(note)
-                note.setStyleSheet("color: gray; font-size: 11px;")
-                note.setContentsMargins(8, 0, 0, 4)
-                self.content_layout.addWidget(note)
-                self._advanced_notes[key] = note
+            if key != "general":
+                # The selection's overrides of this category, on top
+                # (the Mac CategoryPane's "Selected Overrides" section).
+                section = self._overrides_listing()
+                self._category_overrides[key] = section
+                self.content_layout.addWidget(section)
+            header = OVERRIDES.section_header(
+                ENGINE_DEFAULTS_TITLE if key == "general" else title)
+            self.content_layout.addWidget(header)
+            self._headers[key] = header
+            self._add_category_rows(key)
         self.content_layout.addStretch(1)
         self.scroll.setWidget(content)
-        middle.addWidget(self.scroll, 1)
+        detail.addWidget(self.scroll, 1)
+        middle.addLayout(detail, 1)
         root.addLayout(middle, 1)
 
-        # Footer: modified-value key, reset actions, Done.
-        footer = QHBoxLayout()
-        self.legend = QLabel("")
-        self.legend.setTextFormat(Qt.RichText)
-        # The footer, not a row, was the DIALOG-level floor: the legend
-        # (252 px on macOS, ~378 px on Windows) plus three buttons came
-        # to 702 px here and ~990 px there.  The legend re-wraps; the
-        # buttons keep their ideal width and their text.
-        wrap_and_never_widen(self.legend)
-        self.legend.setStyleSheet("color: gray; font-size: 11px;")
-        # The legend itself absorbs the footer's slack (no separate
-        # stretch beside it): sharing the slack with a spacer halved
-        # the width it wraps into and put the one-line legend on two
-        # lines at the window's default size.
-        footer.addWidget(self.legend, 1)
-        self.reset_category_btn = QPushButton()
-        self.reset_category_btn.clicked.connect(self._reset_category)
-        footer.addWidget(self.reset_category_btn)
-        self.reset_all_btn = QPushButton()
-        self.reset_all_btn.clicked.connect(self._reset_all)
-        footer.addWidget(self.reset_all_btn)
-        footer.addSpacing(16)
-        self.done_btn = QPushButton("Done")
-        self.done_btn.setDefault(True)
-        self.done_btn.clicked.connect(self.accept)
-        footer.addWidget(self.done_btn)
+        # Close (the platform's dialog button; the Mac window has none).
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        self.done_btn = buttons.button(QDialogButtonBox.Close)
         if self.storage_section is not None:
-            # Convert existing tiles holds Done while it runs (owner
+            # Convert existing tiles holds Close while it runs (owner
             # 2026-11-11T15:32Z); its Cancel ends it.
             self.storage_section.convert_box.running_changed.connect(
                 self._convert_running)
-        root.addLayout(footer)
+        root.addWidget(buttons)
 
-        self.context_label.setText(self._scope_text())
+        self.sidebar.select(SIDEBAR.GENERAL)
+
+    def _add_general_head(self):
+        """General's head, in the Mac GeneralPane's order: the preset
+        cards (#822), the airport Detail choice under them (#1985), then
+        the app-level sections; the engine defaults follow."""
+        self.preset_cards = PresetCards()
+        self.preset_cards.chosen.connect(self._apply_preset)
         if self.blended:
-            legend = (
-                '<span style="%s">●</span> overrides the global value'
-                % DOT_STYLE
-            )
-            self.legend.setText(legend)
-        else:
-            self.legend.setText(
-                '<span style="%s">●</span> changed from default'
-                % DOT_STYLE
-            )
+            self.preset_cards.set_note(SEL.TILES_NOTE)
+        self.content_layout.addWidget(self.preset_cards)
+        self.airport_detail_row = QTDETAIL.AirportDetailRow()
+        self.airport_detail_row.chosen.connect(self._apply_airport_detail)
+        self.content_layout.addWidget(self.airport_detail_row)
+        self._add_app_sections()
 
-        self.category_list.setCurrentRow(0)
-        self._update_footer_actions()
-        self._apply_filter()
+    def _add_category_rows(self, key):
+        """A category's rows; its Expert ones (the last, O4_Settings_Model
+        ._LAYOUT) under the collapsed "Expert (n)" disclosure."""
+        settings = SM.settings_for(key)
+        experts = [s for s in settings if s.advanced]
+        for setting in settings:
+            if experts and setting is experts[0]:
+                toggle = EXPERT.ExpertToggle(SM.EXPERT_TITLE, len(experts))
+                toggle.expanded_changed.connect(self._apply_filter)
+                self.content_layout.addWidget(toggle)
+            row = self._make_row(setting)
+            self.content_layout.addWidget(row)
+            self.rows[setting.name] = row
+        if experts:
+            footer = EXPERT.expert_footer()
+            self.content_layout.addWidget(footer)
+            self._expert[key] = (toggle, footer)
+
+    def _make_row(self, setting):
+        row = _SettingRow(setting)
+        row.committed.connect(self._row_committed)
+        row.revert_requested.connect(self._revert_one)
+        row.elevation_level = self._elevation_level
+        level = self.rows.get("elevation_level")
+        if setting.name in SM.COASTLINE_BAND_ONLY and level is not None:
+            level.shown.connect(row.refresh_note)
+        return row
+
+    def _overrides_listing(self):
+        section = OVERRIDES.OverridesSection(
+            lambda name: self._make_row(SM.get_setting(name)),
+            self._sync_twin)
+        section.reset_all.connect(self._reset_tiles_to_global)
+        return section
+
+    def _sync_twin(self, twin):
+        """An overrides listing's row shows what its category's row does."""
+        home = self.rows[twin.setting.name]
+        if home.is_mixed():
+            twin.set_mixed()
+        else:
+            twin.set_value(home.value())
 
     def _engine_busy(self):
         """Is the main window's engine building (Storage never deletes
@@ -1256,9 +1156,6 @@ class SettingsWindow(SelectionEdits, QDialog):
             section.deleteLater()
         for section in self._app_sections:
             self.content_layout.addWidget(section)
-        self.engine_defaults_header = QLabel("<b>Engine Defaults</b>")
-        self.engine_defaults_header.setContentsMargins(0, 14, 0, 2)
-        self.content_layout.addWidget(self.engine_defaults_header)
 
     # ------------------------------------------------------------------
     # Value display
@@ -1267,25 +1164,12 @@ class SettingsWindow(SelectionEdits, QDialog):
         for name, row in self.rows.items():
             setting = row.setting
             if self.blended and setting.scope == "tile":
-                row.set_baseline(
-                    self._global_vals[name],
-                    "Overrides the global value"
-                    if len(self.tiles) == 1
-                    else "Overrides the global value on at least one"
-                         " selected tile",
-                )
                 self._show_tile_row(name)
             else:
                 row.set_value(self._global_vals.get(name, setting.default))
-                row.set_baseline(
-                    setting.default, "Differs from the built-in default"
-                )
-                row.scope_tag.setVisible(
-                    self.blended and setting.scope in ("app", "pref")
-                )
         self._show_selection_zoom()
-        self._refresh_customized_chip()
         self._refresh_presets()
+        self._apply_filter()
 
     def _elevation_level(self):
         """The elevation level shown now (a mixed selection: none said)."""
@@ -1297,7 +1181,7 @@ class SettingsWindow(SelectionEdits, QDialog):
         merged = self._tile_merged(name)
         row = self.rows[name]
         if merged is SEL.CONFLICT:
-            row.set_mixed(name in self._override_union())
+            row.set_mixed()
         else:
             row.set_value(merged)
 
@@ -1383,19 +1267,12 @@ class SettingsWindow(SelectionEdits, QDialog):
             self._show_selection_zoom()
         self._refresh_presets()
 
-    def show_customized_only(self):
-        """Open on the This-tile view with the Customized filter on: the
-        tile pane's "Edit settings…" (#1350; the Mac app opens its
-        Selected Overrides pane)."""
-        if not self.blended:
-            return
-        self.category_list.setCurrentRow(0)
-        self.customized_chip.setChecked(True)
-
-    def _refresh_customized_chip(self):
-        self.customized_chip.setText(
-            "Customized (%d)" % len(self._override_union())
-        )
+    def show_selected_overrides(self):
+        """Open on Selected Overrides, the search cleared: the tile
+        pane's "Edit settings…" (#1350; the Mac's settingsPaneRequest)."""
+        self.search_edit.clear()
+        if self.sidebar.overrides_shown():
+            self.sidebar.select(SIDEBAR.OVERRIDES)
 
     # ------------------------------------------------------------------
     # Immediate apply
@@ -1407,10 +1284,14 @@ class SettingsWindow(SelectionEdits, QDialog):
             row.mark_invalid("Not saved: %s" % error)
             return
         row.mark_valid()
+        home = self.rows[setting.name]
+        if row is not home:
+            home.set_value(normalized)   # a Selected Overrides twin's edit
         if SEL.edits_tiles(setting.scope, len(self.tiles)):
             if not self._confirm_selection_change() \
                     or not self._confirm_custom_fit(setting.name, normalized):
                 self._show_tile_row(setting.name)
+                self._apply_filter()     # its twin too
                 return
             self._write_tile_value(setting.name, normalized)
             self._refresh_presets()
@@ -1451,12 +1332,9 @@ class SettingsWindow(SelectionEdits, QDialog):
             else:
                 self._overrides_by_tile[tile][name] = normalized
         self.tile_written = True
-        row = self.rows[name]
-        row.set_value(normalized)  # uniform across tiles now
-        self._refresh_customized_chip()
-        # Selected Overrides, the This-tile view and the Customized chip
-        # all derive their row sets from the override set, which just
-        # changed.
+        self.rows[name].set_value(normalized)  # uniform across tiles now
+        # The Selected Overrides listings derive from the override set,
+        # which just changed.
         self._apply_filter()
 
     def _write_global_value(self, setting, normalized):
@@ -1480,215 +1358,110 @@ class SettingsWindow(SelectionEdits, QDialog):
         """Record a written global value and show it in its row."""
         self._global_file_vals[setting.name] = normalized
         self._global_vals[setting.name] = normalized
-        row = self.rows[setting.name]
-        if not (self.blended and setting.scope == "tile"):
-            row.set_value(normalized)
-        elif setting.name not in self._override_union():
+        if self.blended and setting.scope == "tile":
             # Inherited tile rows track the global value live; a tile
             # that overrides it keeps showing its own value.
-            row.set_baseline(normalized, "Overrides the global value")
-            row.set_value(normalized)
+            self._show_tile_row(setting.name)
+        else:
+            self.rows[setting.name].set_value(normalized)
 
     # ------------------------------------------------------------------
-    # Filtering / navigation
+    # Panes
     # ------------------------------------------------------------------
     def _apply_filter(self, *_):
-        """Show the sidebar-selected view.
+        """Show the chosen pane — or, while the search field holds text,
+        the matching rows of every category (the Mac's SearchResultsPane;
+        the app-level sections, the Imagery zoom and Storage's rows match
+        their words too)."""
+        query = self.sidebar.query()
+        union = self._override_union() if self.blended else set()
+        overridden = [s for s in SM.settings()
+                      if s.scope == "tile" and s.name in union]
+        self.sidebar.set_overrides_shown(bool(overridden))
+        pane = self.sidebar.current_key() or SIDEBAR.GENERAL
+        searching = bool(query)
+        titles = dict(SM.CATEGORIES)
 
-        A non-empty search query overrides the selection and matches
-        across every category; the Customized chip narrows further to
-        this tile's overrides; the pinned This-tile view shows the
-        curated commonly-adjusted settings plus every override.
-        """
-        query = self.search_edit.text().strip().lower()
-        advanced = self.advanced_check.isChecked()
-        selected = self._selected_category_key()
-        tile_view = self.blended and selected == "__tile__"
-        customized_only = (
-            self.blended and self.customized_chip.isChecked()
-        )
-        override_union = self._override_union() if self.blended else set()
-        visible_by_cat = {key: 0 for key, _ in SM.CATEGORIES}
-        expert_by_cat = {key: 0 for key, _ in SM.CATEGORIES}
-        overridden_rows = []
-        for name, row in self.rows.items():
+        def overridden_in(key):
+            return [s.name for s in overridden if s.category == key]
+
+        self.overrides_pane.show_groups(
+            [] if searching or pane != SIDEBAR.OVERRIDES
+            else [(title, overridden_in(key)) for key, title in SM.CATEGORIES])
+        for key, section in self._category_overrides.items():
+            section.show_groups(
+                [] if searching or pane != key
+                else [(OVERRIDES.SECTION_TITLE, overridden_in(key))])
+        found = {key: 0 for key, _ in SM.CATEGORIES}
+        for row in self.rows.values():
             s = row.setting
-            if tile_view and not query:
-                show = s.name in SM.CURATED_TILE_SETTINGS or (
-                    s.name in override_union
-                )
+            if searching:
+                show = row.matches(query)
             else:
-                in_category = (
-                    query or selected is None or s.category == selected
-                )
-                show = bool(in_category) and (
-                    advanced or not s.advanced or s.name in override_union
-                ) and (not query or row.matches(query))
-            if customized_only:
-                show = show and s.name in override_union
-            if show and s.scope == "tile" and s.name in override_union:
-                overridden_rows.append(row)
-                continue
+                show = s.category == pane and (
+                    not s.advanced or self._expert[pane][0].is_expanded())
             row.setVisible(show)
-            self._slots[name].setVisible(show)
-            if show and not tile_view:
-                visible_by_cat[s.category] += 1
-                expert_by_cat[s.category] += int(s.advanced)
-        self.overrides_section.show_rows(overridden_rows, self._slots)
+            found[s.category] += int(show)
         for key, _ in SM.CATEGORIES:
-            note = self._advanced_notes.get(key)
-            # A category whose rows are ALL Expert still shows its title
-            # and the note when it is the one selected (issue #823).
-            note_shown = bool(note) and (
-                not tile_view and not advanced and not query
-                and (visible_by_cat[key] > 0 or selected == key)
-            )
-            if note:
-                note.setVisible(note_shown)
-            shown = not tile_view and (visible_by_cat[key] > 0 or note_shown)
-            self._headers[key].setVisible(shown)
-            self._lines[key].setVisible(shown)
-            expert = self._expert_headers.get(key)
-            if expert:
-                expert.setVisible(not tile_view and expert_by_cat[key] > 0)
-        # General's app-level sections hide in the tile-focused views; a
-        # search query matches them by their words (or provider name).
-        for section in self._app_sections:
-            section.setVisible(
-                not tile_view
-                and not customized_only
-                and (section.matches(query) if query
-                     else selected in (None, "general"))
-            )
-        self.engine_defaults_header.setVisible(
-            not tile_view and not query and selected in (None, "general"))
-        self.imagery_zoom_row.setVisible(
-            not tile_view and not customized_only
-            and (self.imagery_zoom_row.matches(query) if query
-                 else selected in (None, "imagery")))
+            in_pane = not searching and pane == key
+            has_plain = any(not s.advanced for s in SM.settings_for(key))
+            self._headers[key].setVisible(
+                found[key] > 0 if searching else in_pane and has_plain)
+            if key in self._expert:
+                for widget in self._expert[key]:
+                    widget.setVisible(in_pane)
+        self._headers["general"].label.setText("<b>%s</b>" % (
+            titles["general"] if searching else ENGINE_DEFAULTS_TITLE))
+        in_general = not searching and pane == "general"
+        for widget in (self.preset_cards, self.airport_detail_row):
+            widget.setVisible(in_general)
+        extras = list(self._app_sections) + [self.imagery_zoom_row]
+        homes = ["general"] * len(self._app_sections) + ["imagery"]
         if self.storage_section is not None:
-            shown = not tile_view and not customized_only and (
-                self.storage_section.matches(query) if query
-                else selected in (None, "storage"))
-            self.storage_section.setVisible(shown)
-            if selected == "storage" and shown:
-                # The background scan at once, refreshed when old (#2029).
-                self.storage_section.show_shared()
-        if tile_view:
-            count = len(override_union)
-            subject = (
-                "This tile" if len(self.tiles) == 1
-                else "These %d tiles" % len(self.tiles)
-            )
-            self.tile_header.setText(
-                "<b>%s — commonly adjusted, plus %s %d customization%s</b>"
-                % (subject,
-                   "its" if len(self.tiles) == 1 else "their",
-                   count, "" if count == 1 else "s")
-            )
-        self.tile_header.setVisible(tile_view and not query)
+            extras.append(self.storage_section)
+            homes.append("storage")
+        shown_extras = 0
+        for widget, home in zip(extras, homes, strict=True):
+            shown = (widget.matches(query) if searching
+                     else pane == home)
+            widget.setVisible(shown)
+            shown_extras += int(shown)
+        if (self.storage_section is not None and not searching
+                and pane == "storage"):
+            # The background scan at once, refreshed when old (#2029).
+            self.storage_section.show_shared()
+        nothing = searching and not shown_extras and not any(found.values())
+        self.no_results.setText(
+            "<b>No Results for “%s”</b><br>Check the spelling or try a new "
+            "search." % html_escape(self.search_edit.text().strip()))
+        self.no_results.setVisible(nothing)
+        self.pane_title.setText(
+            "Search" if searching
+            else OVERRIDES.SECTION_TITLE if pane == SIDEBAR.OVERRIDES
+            else titles[pane])
 
-    def _selected_category_key(self):
-        """Category key for the sidebar selection ("__tile__" for the
-        pinned This-tile view), or None when nothing is selected."""
-        index = self.category_list.currentRow()
-        if index < 0:
-            return None
-        if self.blended and index == 0:
-            return "__tile__"
-        return SM.CATEGORIES[index - self._sidebar_offset][0]
-
-    def _category_changed(self, index):
-        if index < 0:
-            return
-        self._update_footer_actions()
+    def _pane_changed(self, _key):
+        # Each showing of a category starts with Expert collapsed (the
+        # Mac's ExpertSection is a fresh view per category).
+        for toggle, _footer in self._expert.values():
+            toggle.collapse()
         self._apply_filter()
         self.scroll.verticalScrollBar().setValue(0)
 
-    def _update_footer_actions(self):
-        """Defaults-resets act on the GLOBAL layer everywhere and go
-        quiet on the tile view; a tile's overrides go back to global from
-        Selected Overrides."""
-        tile_view = self._selected_category_key() == "__tile__"
-        self.reset_category_btn.setText("Reset Category to Defaults")
-        self.reset_category_btn.setEnabled(not tile_view)
-        self.reset_all_btn.setText("Reset All to Defaults")
-        self.reset_all_btn.setEnabled(not tile_view)
-
     # ------------------------------------------------------------------
-    # Row actions
+    # Reverting
     # ------------------------------------------------------------------
-    def _row_reset(self, setting, action):
-        row = self.rows[setting.name]
-        if action == "default":
-            row.set_value(setting.default)
-            self._row_committed(row)
-        elif action == "inherit":
-            if self.blended and setting.scope == "tile":
-                row.set_value(self._global_vals[setting.name])
-            else:
-                row.set_value(setting.default)
-            self._row_committed(row)
-        elif action == "copy":
-            self._write_global_value(setting, row.value())
-            if self.blended and setting.scope == "tile":
-                # The row now equals the global value: drop the redundant
-                # tile override so the file reflects the blend.
-                self._write_tile_value(setting.name, row.value())
-
-    def _reset_global_layer(self, settings):
-        """Return the GLOBAL layer to built-in defaults for *settings*.
-
-        Tile overrides are untouched (defaults are a global-layer
-        concept; dropping a tile's overrides is Selected Overrides'
-        "Reset All to Global").  Preference rows (machine paths like the
-        X-Plane and output folders) are never reset by a bulk action.
-        """
-        for setting in settings:
-            if setting.scope == "pref":
-                continue
-            self._write_global_value(setting, setting.default)
+    def _revert_one(self, name):
+        self._reset_tiles_to_global([name])
 
     def _reset_tiles_to_global(self, names=None):
         """Drop the selected tiles' overrides of ``names`` (all of them:
-        None) without asking, as the Mac's Reset All to Global does."""
+        None) without asking — tiles that disagree included — as the
+        Mac's revert and Reset All to Global do."""
         union = self._override_union()
         for name in sorted(union if names is None else union & set(names)):
             self._write_tile_value(name, self._global_vals[name])
         self._load_values()
-        self._apply_filter()
-
-    def _reset_category(self):
-        key = self._selected_category_key()
-        if key is None or key == "__tile__":
-            return  # the button is disabled on the This-tile view
-        title = dict(SM.CATEGORIES)[key]
-        answer = QMessageBox.question(
-            self,
-            "Reset category",
-            "Reset every “%s” setting to its built-in default?"
-            "\n\nThis changes the GLOBAL values%s." % (
-                title,
-                "; per-tile customizations are kept"
-                if self.blended else ""),
-        )
-        if answer != QMessageBox.Yes:
-            return
-        self._reset_global_layer(SM.settings_for(key))
-
-    def _reset_all(self):
-        if self._selected_category_key() == "__tile__":
-            return  # the button is disabled on the This-tile view
-        question = (
-            "Reset ALL settings to their built-in defaults?"
-            "\n\nThis changes the GLOBAL values%s. Folder locations under"
-            " General (X-Plane, output) are kept." % (
-                "; per-tile customizations are kept"
-                if self.blended else ""))
-        answer = QMessageBox.question(self, "Reset all settings", question)
-        if answer != QMessageBox.Yes:
-            return
-        self._reset_global_layer(SM.settings())
 
     # ------------------------------------------------------------------
     # Closing (changes are already applied; every close path accepts)

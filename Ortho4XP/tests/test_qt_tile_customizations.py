@@ -122,8 +122,8 @@ def test_edit_settings_opens_the_tile_with_its_customized_rows(
             opened["tiles"] = tiles
             self._prefs = prefs
 
-        def show_customized_only(self):
-            opened["customized_only"] = True
+        def show_selected_overrides(self):
+            opened["overrides"] = True
 
         def restoreGeometry(self, *_):
             pass
@@ -142,17 +142,22 @@ def test_edit_settings_opens_the_tile_with_its_customized_rows(
     monkeypatch.setattr(GUI, "save_prefs", lambda prefs: None)
     window._refresh_custom_settings((45, 5))
     window.edit_tile_settings_btn.click()
-    assert opened == {"tiles": [(45, 5)], "customized_only": True}
+    assert opened == {"tiles": [(45, 5)], "overrides": True}
 
 
-def test_qt_settings_window_opens_filtered(window, tiles_dir):
+def test_qt_settings_window_opens_on_selected_overrides(window, tiles_dir):
+    """The Mac's settingsPaneRequest "overrides": the Selected Overrides
+    pane, the search cleared, only the overrides listed."""
     import O4_Qt_Settings as QTSET
     _write_tile(tiles_dir, ["road_level=5"])
     dialog = QTSET.SettingsWindow({}, [(45, 5)], tiles_dir + "/", window)
-    dialog.show_customized_only()
-    assert dialog.customized_chip.isChecked()
+    dialog.search_edit.setText("road")
+    dialog.show_selected_overrides()
+    assert dialog.search_edit.text() == ""
+    assert dialog.sidebar.current_key() == "overrides"
+    assert dialog.overrides_pane.names() == ["road_level"]
     shown = {name for name, row in dialog.rows.items() if not row.isHidden()}
-    assert shown == {"road_level"}
+    assert shown == set()
 
 
 def test_mac_app_names_the_same_section():

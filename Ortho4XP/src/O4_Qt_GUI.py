@@ -2356,12 +2356,12 @@ class MainWindow(QMainWindow):
         )
         dialog.show()
 
-    def open_settings(self, tiles=None, customized_only=False):
+    def open_settings(self, tiles=None, overrides=False):
         # The whole map selection edits together (mixed states across
         # tiles); the active tile alone when nothing is multi-selected.
         # *tiles* scopes the window to those tiles instead ("Edit
-        # settings…" in the tile pane, #1350); *customized_only* opens it
-        # with the Customized filter on.
+        # settings…" in the tile pane, #1350); *overrides* opens it
+        # on Selected Overrides.
         selected = sorted(
             self.map.selection() if tiles is None else tiles)
         if not selected and self.map.active_tile():
@@ -2378,8 +2378,8 @@ class MainWindow(QMainWindow):
             tile_zooms=self._recorded_zooms(selected),
             selection_zl=self._selection_zl,
         )
-        if customized_only:
-            dialog.show_customized_only()
+        if overrides:
+            dialog.show_selected_overrides()
         settings_geometry = str(self.prefs.get("settings_geometry", ""))
         if settings_geometry:
             dialog.restoreGeometry(
@@ -4302,7 +4302,7 @@ class MainWindow(QMainWindow):
         only its customized settings."""
         tile = self._custom_settings_tile
         if tile is not None:
-            self.open_settings(tiles=[tile], customized_only=True)
+            self.open_settings(tiles=[tile], overrides=True)
 
     # ------------------------------------------------------------------
     # Legacy per-tile configs (mac-app parity: BuildPane's "Update to

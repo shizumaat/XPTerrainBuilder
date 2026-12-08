@@ -113,9 +113,7 @@ def test_detail_with_a_tile_selected_applies_to_the_tile(
 
 def test_the_zoom_lives_in_imagery(window):
     assert window.detail_combo is window.imagery_zoom_row.combo
-    window.category_list.setCurrentRow(
-        [key for key, _t in SM.CATEGORIES].index("imagery"))
+    window.sidebar.select("imagery")
     assert window.imagery_zoom_row.isVisibleTo(window)
-    window.category_list.setCurrentRow(
-        [key for key, _t in SM.CATEGORIES].index("network"))
+    window.sidebar.select("network")
     assert not window.imagery_zoom_row.isVisibleTo(window)

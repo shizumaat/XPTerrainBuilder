@@ -208,12 +208,13 @@ def test_every_settings_combo_shows_its_longest_choice(qapp, tmp_path,
     monkeypatch.chdir(tmp_path)
     dialog = SettingsWindow(prefs={}, tiles=[],
                             custom_build_dir=str(tmp_path / "Tiles"))
-    dialog.advanced_check.setChecked(True)
     dialog.show()
     clipped = []
     try:
-        for index in range(len(SM.CATEGORIES)):
-            dialog.category_list.setCurrentRow(index + dialog._sidebar_offset)
+        for key, _title in SM.CATEGORIES:
+            dialog.sidebar.select(key)
+            if key in dialog._expert:
+                dialog._expert[key][0].setChecked(True)
             _settle(qapp, 3)
             for row in dialog.rows.values():
                 combo = row.control

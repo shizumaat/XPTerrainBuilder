@@ -896,24 +896,6 @@ def update_legacy_tile_settings(legacy: dict, custom_build_dir: str) -> str:
     return destination
 
 
-# Tile-scope settings most commonly customized per tile (the pinned
-# "This tile" section of the blended settings window): texture source
-# mode, elevation quality, the coastline band, road detail, the
-# coastline mask blur, and the airport imagery zoom.
-CURATED_TILE_SETTINGS = (
-    "texture_mode",
-    "elevation_level",
-    "airport_elevation_level",
-    "coastline_detail_near_m",
-    "coastline_detail_mid_m",
-    "coastline_detail_far_m",
-    "elevation_coastline_band_km",
-    "road_level",
-    "masks_width",
-    "cover_zl",
-)
-
-
 def effective_tile_settings(
     lat: int, lon: int, custom_build_dir: str
 ) -> dict:

@@ -343,6 +343,16 @@ HISTORY_DATE_FILTER = ('Picker("Built"', "range_combo")
 TILE_PATH_ROW = ("TilePathRow(info:", "tile_path_row")
 APPLICATION_ROWS = ("Version", "X-Plane Folder", "Data Folder")
 
+#: The Settings sidebar, top to bottom (hotfix 1.0.618 round 6, owner
+#: 2026-12-08): the search field, then General, Selected Overrides (only
+#: while the selected tiles override something), the "Engine" section
+#: header and the engine categories (``SettingsLayout.categories``, the
+#: Qt ``O4_Settings_Model.CATEGORIES`` minus General).  Recorded platform
+#: exceptions: Qt draws no sidebar icons (SF Symbols are Mac-only) and
+#: closes with a QDialogButtonBox Close button (the Mac window has none).
+SETTINGS_SIDEBAR = ("General", "Selected Overrides", "Engine")
+SETTINGS_SEARCH_PLACEHOLDER = "Search settings"
+
 #: The Build pane's run sections, top to bottom (#1556), each a section
 #: of ONE native list (#1537): (key, Swift marker in ActivitySections.swift,
 #: Qt section item of ``window.activity_list``).  Completed collapses to
@@ -542,7 +552,81 @@ def test_mac_settings_holds_the_detail_level():
     assert "Picker(AirportDetail.title" in pickers
 
 
+def _swift_settings_sidebar() -> str:
+    return _block(SWIFT / "SettingsView.swift",
+                  "NavigationSplitView {", "} detail:")
+
+
+def _swift_category_titles() -> list:
+    layout = (SWIFT / "SettingsLayout.swift").read_text(encoding="utf-8")
+    return re.findall(r'SettingCategory\(key: "\w+", title: "([^"]+)"', layout)
+
+
+def test_mac_settings_sidebar_is_the_manifest():
+    sidebar = _swift_settings_sidebar()
+    search = sidebar.index("searchField")
+    marks = [sidebar.find('Label("%s"' % SETTINGS_SIDEBAR[0]),
+             sidebar.find('Label("%s"' % SETTINGS_SIDEBAR[1]),
+             sidebar.find('Section("%s")' % SETTINGS_SIDEBAR[2])]
+    assert -1 not in marks, dict(zip(SETTINGS_SIDEBAR, marks, strict=True))
+    assert [search] + marks == sorted([search] + marks), (
+        "the Mac sidebar: search field, then the entries in this order")
+    assert "if !overrides.isEmpty" in sidebar
+    view = (SWIFT / "SettingsView.swift").read_text(encoding="utf-8")
+    assert 'TextField("%s"' % SETTINGS_SEARCH_PLACEHOLDER in view
+
+
+def test_mac_category_pane_lists_an_override_twice():
+    """The Mac CategoryPane: Selected Overrides on top (with revert), and
+    the category's own section lists every plain row, overridden or not;
+    Expert collapsed under its disclosure."""
+    pane = _block(SWIFT / "SettingsView.swift",
+                  "private struct CategoryPane", "private struct ExpertSection")
+    top = pane.index('Section("Selected Overrides")')
+    assert "showsRevert: true" in pane[top:pane.index("Section(category.title)")]
+    assert "let plain = known.filter { !$0.expert }" in pane
+    assert top < pane.index("Section(category.title)") < pane.index(
+        "ExpertSection(")
+    expert = _block(SWIFT / "SettingsView.swift",
+                    "private struct ExpertSection", "// MARK: - Rows")
+    import O4_Qt_Settings_Expert as EXPERT
+    assert 'Text("%s")' % EXPERT.FOOTER_TEXT in expert
+    assert "isExpanded = ViewState(false)" in expert
+
+
+def test_mac_overrides_revert_asks_nothing():
+    """revertTileOverrides writes at once: no pendingSelectionEdit."""
+    model = (SWIFT / "BuildModel.swift").read_text(encoding="utf-8")
+    body = model[model.index("func revertTileOverrides(for names: [String])"):]
+    body = body[:body.index("\n    }\n")]
+    assert "pendingSelectionEdit" not in body and "confirm" not in body.lower()
+
+
 # ─── the Qt window, read live ──────────────────────────────────────────────
+def test_qt_settings_sidebar_is_the_manifest(window, tmp_path):
+    import O4_Qt_Settings as QTSET
+    import O4_Settings_Model as SM
+
+    assert [t for k, t in SM.CATEGORIES if k != "general"] == \
+        _swift_category_titles()
+    build_dir = str(tmp_path) + "/"
+    SM.write_tile(48, -6, build_dir, {"road_level": "5"})
+    dialog = QTSET.SettingsWindow(window.prefs, [(48, -6)], build_dir, window)
+    try:
+        sidebar = dialog.sidebar
+        layout = sidebar.layout()
+        assert layout.itemAt(0).widget() is dialog.search_edit
+        assert layout.itemAt(1).widget() is dialog.category_list
+        assert dialog.search_edit.placeholderText() == \
+            SETTINGS_SEARCH_PLACEHOLDER
+        lst = dialog.category_list
+        texts = [lst.item(i).text() for i in range(lst.count())]
+        assert texts == list(SETTINGS_SIDEBAR) + _swift_category_titles()
+        assert not lst.item(2).flags(), "Engine is a header, never chosen"
+    finally:
+        dialog.deleteLater()
+
+
 
 @pytest.fixture(scope="module")
 def qapp():
@@ -703,10 +787,15 @@ def test_qt_settings_holds_the_detail_level(window):
         assert dialog.detail_combo.currentText() == "17"
         dialog.detail_combo.setCurrentText("18")
         assert dialog.result_prefs()["zl"] == 18
-        layout = dialog.layout()
+        layout = dialog.content_layout
         items = [layout.itemAt(i).widget() for i in range(layout.count())]
         assert items.index(dialog.airport_detail_row) == \
             items.index(dialog.preset_cards) + 1
+        # On General only, as the Mac GeneralPane holds them.
+        dialog.show()
+        assert dialog.preset_cards.isVisible()
+        dialog.sidebar.select("imagery")
+        assert not dialog.preset_cards.isVisible()
     finally:
         dialog.deleteLater()
 
@@ -725,9 +814,9 @@ def test_qt_general_sections_are_the_manifest(window):
         assert titles == list(GENERAL_SECTIONS[:len(titles)])
         assert len(titles) >= 2
         dialog.show()
-        dialog.category_list.setCurrentRow(0)  # General
+        dialog.sidebar.select("general")
         assert dialog.application_section.isVisible()
-        dialog.category_list.setCurrentRow(1)
+        dialog.sidebar.select("network")
         assert not dialog.application_section.isVisible()
     finally:
         dialog.deleteLater()
@@ -1173,8 +1262,7 @@ def test_qt_settings_storage_holds_the_storage_rows(window, monkeypatch):
         laid = _laid_out(section)
         assert laid == [getattr(section, attr) for _k, _m, attr in STORAGE_ROWS]
         dialog.show()
-        dialog.category_list.setCurrentRow(
-            [key for key, _title in QTSET.SM.CATEGORIES].index("storage"))
+        dialog.sidebar.select("storage")
         assert section.isVisible() and measured
         assert section.matches("budget") and section.matches("cache")
     finally:

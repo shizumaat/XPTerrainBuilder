@@ -79,7 +79,6 @@ def test_the_setting_mirrors_airport_elevation_level():
     assert setting.scope == "tile" and setting.category == "elevation"
     # Superseded by the per-tier rows (#2318): still read, now Expert.
     assert setting.advanced
-    assert "coastline_detail_near_m" in SM.CURATED_TILE_SETTINGS
 
 
 def test_the_setting_round_trips_through_the_tile_cfg(tmp_path, monkeypatch):

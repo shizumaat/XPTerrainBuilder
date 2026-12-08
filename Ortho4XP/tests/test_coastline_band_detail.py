@@ -61,7 +61,6 @@ def test_three_tile_settings_default_auto_with_the_old_words():
         assert name in O4_Cfg_Vars.list_vector_vars
         setting = SM.get_setting(name)
         assert setting.scope == "tile" and not setting.advanced
-        assert name in SM.CURATED_TILE_SETTINGS
 
 
 @pytest.mark.parametrize("tier, value, warned", [

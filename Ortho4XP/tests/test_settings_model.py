@@ -81,11 +81,6 @@ def test_elevation_category_has_airport_level_and_no_retired_row():
     assert "airport_elevation_inset_resolution_m" not in names
 
 
-def test_curated_tile_settings_include_airport_elevation_level():
-    assert "airport_elevation_level" in SM.CURATED_TILE_SETTINGS
-    assert "airport_elevation_inset_resolution_m" not in SM.CURATED_TILE_SETTINGS
-
-
 def test_retired_cfg_key_is_registered():
     # The retired key is skipped by the global-config reader, which then
     # DELETES it from the file (owner RULINGS 2026-09-13a (2)); its

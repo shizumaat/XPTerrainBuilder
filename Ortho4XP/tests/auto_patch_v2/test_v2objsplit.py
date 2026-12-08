@@ -636,9 +636,11 @@ def _line_args(seg_m=100.0):
 
 def test_a_one_component_fence_is_cut_into_segments_anchored_at_their_mid_feet(tmp_path):
     """11f (2): the perimeter-fence class.  One component, one body, one
-    anchor before — now one body per station, each anchored on a foot of
+    anchor before — now one body per station, each SEATED by a foot of
     ITS OWN segment, near the segment's middle, and every triangle of the
-    fence lands in exactly one file."""
+    fence lands in exactly one file.  #2405 (owner 2026-12-07T20:08Z, a
+    seat moves an object vertically only): every segment keeps the
+    placement's own anchor and stands at that seat by its row's MSL."""
     path, _n = _fence(tmp_path, 400.0)
     plan = _fence_plan(path, 400.0)
     ss = PP.build_splits(plan, lambda la, lo: 100.0, write=True, **_line_args())
@@ -651,11 +653,9 @@ def test_a_one_component_fence_is_cut_into_segments_anchored_at_their_mid_feet(t
     assert {b.body_class for b in s.bodies} == {AR.LINE_SEGMENT}
     for b in s.bodies:
         assert "mid-foot" in b.anchor.reason
-        # the anchor is a foot OF THIS SEGMENT, and no further from the
-        # segment's own feet than half a segment
-        lons = [f[1] for f in b.feet]
-        assert min(lons) <= b.anchor.lon <= max(lons)
-        assert (b.anchor.lat, b.anchor.lon) in [(f[0], f[1]) for f in b.feet]
+        assert (b.anchor.lat, b.anchor.lon) == (40.0, -3.0)
+        assert b.anchor.offset[0] == 0.0 and b.anchor.offset[2] == 0.0
+        assert b.msl_z == 100.0
     # the segments partition the fence: every triangle exactly once
     assert sum(f.tris for f in s.files) == 2 * (int(400.0 / 5.0))
     # each cut file parses back with the triangles it claims
@@ -1353,8 +1353,9 @@ def test_a_footless_placement_with_no_carrier_stands_on_its_own_ground(tmp_path)
     assert body.anchor.offset[1] == 0.0         # nothing shifted onto the ground
     assert body.anchor.surface_z == 100.0
     assert PP.OWN_GROUND in body.anchor.reason
-    # ... and never the unit's datum row
-    assert (body.anchor.lat, body.anchor.lon) != plan.units[0].anchor
+    # #2405: on the unit's row, stood at its own ground by the row's MSL
+    assert (body.anchor.lat, body.anchor.lon) == plan.units[0].anchor
+    assert body.msl_z == 100.0
 
 
 def test_a_plan_that_writes_an_elevated_body_alone_fails_the_census(tmp_path):
@@ -1502,7 +1503,9 @@ def test_a_footless_deck_abutting_a_footed_building_rides_its_anchor(tmp_path):
     # the CARRIER's anchor and the CARRIER's zero, never the datum and
     # never the deck's own lowest vertex
     assert b.anchor.surface_z == 616.0 and b.anchor.y_zero == 0.0
-    assert (b.anchor.lat, b.anchor.lon) != (plan.units[0].anchor)
+    # #2405: the carrier's zero, on the deck's own row by its MSL
+    assert (b.anchor.lat, b.anchor.lon) == (plan.units[0].anchor)
+    assert b.msl_z == 616.0
     assert b.anchor.offset[1] == 0.0            # not shifted onto the ground
     assert ss.counts["footless_carried"] == 1 and ss.counts["footless"] == 1
     assert ss.counts["footless_no_carrier"] == 0
@@ -1577,13 +1580,11 @@ def test_a_basin_resource_is_one_file_anchored_on_its_rim(tmp_path):
     b = pit.bodies[0]
     assert b.body_class == AR.BASIN
     assert "basin rim (basin_wall:0@853)" in b.anchor.reason
-    # the anchor stands AT the ring, never inside the trench — one writer
-    # tolerance OUTSIDE its nearest vertex (issue #527, spec §14 (2) (b)),
-    # so the DSF requantisation cannot put the row on the wall band
-    from auto_patch_v2.model.placement import TOL_DEG
-    assert not AR._inside(ring, b.anchor.lat, b.anchor.lon)
-    assert min(abs(b.anchor.lat - v[0]) + abs(b.anchor.lon - v[1]) for v in ring) <= 2 * TOL_DEG
-    assert not AR._inside(inner, b.anchor.lat, b.anchor.lon)
+    # #2405 (owner 2026-12-07T20:08Z, vertically only): the seat is read
+    # AT the ring, and the body stays on its placement's own anchor, stood
+    # at that zero by its row's MSL
+    assert (b.anchor.lat, b.anchor.lon) == (40.0, -3.0)
+    assert abs(b.msl_z - rim_z) < 0.01
     # THE BAR: the object's zero IS the rim, so a parapet authored +2.99
     # renders 2.99 m above the apron
     assert b.anchor.y_zero == 0.0
@@ -4206,7 +4207,9 @@ def _tunnel_pair(tmp_path, *, same_offset):
 def test_two_placements_of_one_resource_at_two_offsets_get_two_files(tmp_path):
     """14at: each placement's file bakes ITS OWN offset and its DSF row
     points at that file.  Before the fix both wrote one name and the
-    second placement rendered on the first's translation."""
+    second placement rendered on the first's translation.  #2405: every
+    body now stays on its placement's own anchor (no plan x/z offset);
+    the two placements' zeros still differ, so their files do."""
     ss = _tunnel_pair(tmp_path, same_offset=False)
     rows = [s for s in ss.all if s.resource == "objects/tunnel1.obj"]
     assert len(rows) == 2, [s.resource for s in ss.all]
@@ -4221,9 +4224,11 @@ def test_two_placements_of_one_resource_at_two_offsets_get_two_files(tmp_path):
                 "objects/tunnel1.obj", f.body_id, body.anchor.offset)
             assert tuple(f.offset) == tuple(body.anchor.offset)
             names.add(f.resource)
-    # two placements x their bodies, every file distinct
-    assert len(names) == sum(len(s.files) for s in rows)
-    # ...and the two placements' b0 files are NOT the same file
+    for s in rows:
+        assert all(b.anchor.offset[0] == 0.0 and b.anchor.offset[2] == 0.0
+                   for b in s.bodies)
+    # a body whose translation is the same in both placements shares its
+    # file (#2405: no plan x/z offset); the b0 files bake different zeros
     b0 = {s.index: [f.resource for f in s.files if f.body_id == 0][0]
           for s in rows}
     assert len(set(b0.values())) == 2, b0

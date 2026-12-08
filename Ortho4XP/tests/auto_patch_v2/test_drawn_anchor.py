@@ -48,7 +48,7 @@ def test_a_body_off_its_placement_point_is_put_back_on_it():
     assert nb.anchor.offset == (0.0, 1.5, 0.0)
     # the height its old anchor drew its zero at: the ground there + its lift
     assert nb.msl_z == 12.5 and nb.lift_m == 0.0 and nb.anchor.surface_z == 12.5
-    assert nb.anchor.reason.startswith(D.REASON)
+    assert nb.anchor.reason.endswith(D.REASON)
     assert D._on_row(nb, _split(plat, plon))
     assert counts == {"row_anchor_bodies": 1}
 

@@ -102,7 +102,7 @@ def _moved(b: _t.Any, record: _t.Any, row: float) -> _t.Any:
     y0 = float(a.y_zero)
     off = (0.0, y0, 0.0)
     a2 = _dc.replace(a, lat=float(record.lat), lon=float(record.lon), offset=off,
-                     reason=f"{REASON}; was: {a.reason}")
+                     reason=f"{a.reason}; {REASON}")
     seat = getattr(b, "seat", None)
     if seat is not None and getattr(seat, "applied", False):
         from .obj8_split import tilt_matrix

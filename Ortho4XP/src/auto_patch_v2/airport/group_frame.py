@@ -30,7 +30,7 @@ from __future__ import annotations
 import collections
 import typing as _t
 
-__all__ = ["unit_p", "pid_p", "reference", "references"]
+__all__ = ["pid_p", "reference", "references"]
 
 
 def _dem_at(airport: _t.Any, lat: float, lon: float) -> "float | None":
@@ -45,7 +45,7 @@ def _dem_at(airport: _t.Any, lat: float, lon: float) -> "float | None":
     return None if z is None or z != z else float(z)
 
 
-def unit_p(airport: _t.Any, units: "_t.Sequence[_t.Any] | None" = None) -> list[float]:
+def _unit_p(airport: _t.Any, units: "_t.Sequence[_t.Any] | None" = None) -> list[float]:
     """``P`` per unit of the partition (or of ``units``), in their order
     (module doc); ``agl_m`` alone where neither anchor_z nor the DEM reads."""
     if units is None:
@@ -64,7 +64,7 @@ def pid_p(airport: _t.Any, units: "_t.Sequence[_t.Any] | None" = None
     """``(pid -> P, pid -> unit index)`` of every part (module doc)."""
     if units is None:
         units = getattr(getattr(airport, "partition", None), "units", ()) or ()
-    ps = unit_p(airport, units)
+    ps = _unit_p(airport, units)
     p_of: dict[int, float] = {}
     u_of: dict[int, int] = {}
     for ui, u in enumerate(units):

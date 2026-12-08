@@ -12,8 +12,11 @@ attached in ONE order -- never through "its row's main body" (a placement
 row is a material sheet or a kind of object, not an object: review E2):
 
 1. ``ring`` -- inside or within ``rigid_reach_m`` of one of a seed's level
-   outlines: it stands on that seed's pad or hangs off it, and rides it.
-2. ``hang`` -- else, the nearest seed within ``coarsen_reach_m`` that
+   outlines or of its parts: it stands on that seed's pad or hangs off it,
+   and rides it (MEASURED KMCI: 101 canopy and facade pieces ride their
+   seeds by the parts, step B's carried reach).
+2. ``hang`` -- else, a piece with no ground of its own (no floor read, no
+   footed part, no door line) whose nearest seed within ``coarsen_reach_m``
    SHARES A PLACEMENT ROW with it (a piece of that seed's own file, parted
    from it by a gap: one file frame, exact) holds it, as authored, with its
    lowest geometry a storey or more off that seed's floor: it hangs, rides
@@ -23,7 +26,8 @@ row is a material sheet or a kind of object, not an object: review E2):
    its own; master reading 12-08b (6): free-standing objects need no host).
    MEASURED LDSP (lane lb12r2c): by the family alone, terminal stairs and
    apron poles of the 44-row family hung on its tank farm 24-96 m away and
-   stood 2.95-3.30 m over the apron.
+   stood 2.95-3.30 m over the apron; KMCI: a street sign with feet, sharing
+   a row with the terminal, rode it 5.9 m under the graded ground.
 3. ``free`` -- else it is free-standing: its own lowest geometry on the
    ground (11-13y (5)).
 
@@ -39,7 +43,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Seed", "Piece", "Attached", "attach"]
+__all__ = ["Seed", "Piece", "Attached", "attach", "box_poly"]
 
 
 @_dc.dataclass(frozen=True)
@@ -59,14 +63,16 @@ class Piece:
     """A piece: its parts' plan boxes (frame metres, rows ``e0 n0 e1 n1``),
     its anchor family (unit holding most of its area) and that family's
     ``P``, its lowest geometry's ``y`` on that family's anchor (``P + y``
-    the height X-Plane stands it at; ``None``: no geometry) and the
-    placement rows its parts come from."""
+    the height X-Plane stands it at; ``None``: no geometry), the
+    placement rows its parts come from and whether it has ground of its
+    own (a floor read, a footed part or a door line)."""
 
     boxes: np.ndarray
     unit: int
     p: float
     low: "float | None"
     rows: frozenset = frozenset()
+    grounded: bool = False
 
 
 @_dc.dataclass(frozen=True)
@@ -82,7 +88,7 @@ class Attached:
     off_m: "float | None" = None
 
 
-def _box_poly(boxes: np.ndarray) -> _t.Any:
+def box_poly(boxes: np.ndarray) -> _t.Any:
     import shapely
     b = np.asarray(boxes, float).reshape(-1, 4)
     return shapely.union_all(shapely.box(b[:, 0], b[:, 1], b[:, 2], b[:, 3]))
@@ -99,7 +105,7 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
         if not len(p.boxes):
             out[gid] = Attached("free", None)
             continue
-        shape = _box_poly(p.boxes)
+        shape = box_poly(p.boxes)
         near = []
         if tree is not None:
             for k in tree.query(shape, predicate="dwithin", distance=reach_m):
@@ -111,7 +117,7 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
             continue
         own = [(d, g) for d, g in near if p.rows & seeds[g].rows]
         off = None
-        if own and p.low is not None:
+        if own and p.low is not None and not p.grounded:
             d, g = own[0]
             off = round(p.p + p.low - seeds[g].frame - seeds[g].floor, 3)
             if abs(off) >= storey:

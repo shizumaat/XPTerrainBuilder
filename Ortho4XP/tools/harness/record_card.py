@@ -14,7 +14,8 @@ RECORD -- ``groups`` of ``o4_v2_rebake_<ICAO>.json`` -- read on
   samples (``contacts``; RULINGS 2026-12-08b (3), their spread reported): bar 0.05 m on pavement roles, 0.5 m elsewhere; ``+``
   floats, ``-`` buried.  Judged where the seat reads them (every source
   but ``airside``, ``held``, ``groundside``, ``rides`` and ``authored``).
-* ``R_carried`` -- a carried piece's z0 less its carrier's; bar 0.05 m.
+* ``R_carried`` -- a carried piece's displacement (``z0 - frame_z``, architecture
+  review I2) less its carrier's; bar 0.05 m.
 * ``unseated`` -- a non-excepted record with no seat (bar 0).
 * ``held_off`` -- a level over a pad standing a storey or more off
   ``z0 + y_k``: ``D - (z0 + y_k)``, table "pad not yet at the building's
@@ -162,9 +163,12 @@ def record_card(rebake: dict, surface, role, *, law=None) -> dict:
                "judged": src not in _NOT_CONTACT and not rec.get("carrier"),
                "pts": _pts(rec)}
         if rec.get("carrier") is not None:
+            # I2: a rider takes its carrier's DISPLACEMENT (``z0 - frame_z``)
+            c = recs.get(int(rec["carrier"]), {})
             cz = seat.get(int(rec["carrier"]), {}).get("z0")
+            df = float(rec.get("frame_z") or 0.0) - float(c.get("frame_z") or 0.0)
             row["carried"] = {"by": f"g{rec['carrier']}",
-                              "v": None if cz is None else round(z0 - cz, 3)}
+                              "v": None if cz is None else round(z0 - cz - df, 3)}
         rows[f"g{gid}"] = row
         held += [{"group": f"g{gid}", **h} for h in _held_off(rec, z0, surface, role, pads)]
     fail = {"R_door": sorted(k for k, r in rows.items()

@@ -18,7 +18,7 @@ def _unit(anchor_z, agl, pids):
 
 def test_p_is_the_anchor_ground_plus_the_authored_lift():
     units = [_unit(100.0, 0.0, [1, 2]), _unit(96.0, 1.5, [3])]
-    assert gf.unit_p(None, units) == [100.0, 97.5]
+    assert gf._unit_p(None, units) == [100.0, 97.5]
     p_of, u_of = gf.pid_p(None, units)
     assert p_of == {1: 100.0, 2: 100.0, 3: 97.5}
     assert u_of == {1: 0, 2: 0, 3: 1}
@@ -38,8 +38,8 @@ def _seed(rows, floor=0.0, frame=50.0):
     return ga.Seed(shapely.box(0, 0, 10, 10), frozenset(rows), floor, frame)
 
 
-def _piece(e0, unit=0, p=50.0, low=0.0, rows=("r0",)):
-    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, p, low, frozenset(rows))
+def _piece(e0, unit=0, p=50.0, low=0.0, rows=("r0",), grounded=False):
+    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, p, low, frozenset(rows), grounded)
 
 
 def test_a_piece_within_rigid_reach_rides_the_seed():
@@ -63,6 +63,14 @@ def test_a_piece_of_another_row_or_on_its_seeds_floor_stands_free():
                     ring_m=2.0, reach_m=100.0, storey=3.0)
     assert got[2].rule == "free" and got[2].seed is None and got[2].off_m is None
     assert got[3].rule == "free" and got[3].off_m == 0.5
+
+
+def test_a_piece_with_ground_of_its_own_never_hangs():
+    """MEASURED KMCI: a street sign with its own floor read is free, not hung
+    5.9 m into its row's terminal."""
+    got = ga.attach({1: _seed(["r0"])}, {2: _piece(40.0, low=5.0, grounded=True)},
+                    ring_m=2.0, reach_m=100.0, storey=3.0)
+    assert got[2].rule == "free" and got[2].seed is None
 
 
 def test_a_piece_with_no_seed_in_reach_stands_free():

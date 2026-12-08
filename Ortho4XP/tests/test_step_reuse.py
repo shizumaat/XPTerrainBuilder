@@ -1056,12 +1056,13 @@ def test_an_edited_patch_names_its_airport(tile, tmp_path):
     _write_outputs(tile)
     _complete_build(tile)
     edited = tmp_path / "patches" / "XEGA_edited.patch.osm"
-    edited.write_text("<osm version='0.6'/>", encoding="utf-8")
+    edited.write_text("<osm version='0.6'/>", encoding="utf-8",
+                      newline="\n")
     assert REUSE.stale_reason(tile, "vector") == (
         "XEGA's patch was edited (XEGA_edited.patch.osm)")
     _complete_build(tile)
     edited.write_text("<osm version='0.6'><node id='-1'/></osm>",
-                      encoding="utf-8")
+                      encoding="utf-8", newline="\n")
     assert REUSE.stale_reason(tile, "vector") == (
         "XEGA's patch was edited (XEGA_edited.patch.osm)")
     edited.unlink()

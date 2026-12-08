@@ -164,7 +164,7 @@ def test_the_meter_key_reaches_ensure_airport_insets(monkeypatch):
     monkeypatch.setattr(INSETS, "select_provider_definitions",
                         lambda value: [{"code": "x"}])
     monkeypatch.setattr(INSETS, "resolved_inset_mode", lambda t: "ICAO")
-    monkeypatch.setattr(INSETS, "inset_keys", lambda dico, mode: {"LPXX"})
+    monkeypatch.setattr(INSETS, "tile_inset_keys", lambda tile, dico: {"LPXX"})
     monkeypatch.setattr(INSETS, "_airport_bounding_boxes",
                         lambda tile, dico, only=None: {"LPXX": (0, 0, 1, 1)})
     monkeypatch.setattr(INSETS, "_write_inset_completion_stamp",

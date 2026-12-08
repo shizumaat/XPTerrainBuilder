@@ -48,7 +48,7 @@ def _run_pass(monkeypatch, rows):
 
     monkeypatch.setattr(INSETS, "insets_enabled_for_tile", lambda tile: True)
     monkeypatch.setattr(INSETS, "resolved_inset_mode", lambda tile: "ICAO")
-    monkeypatch.setattr(INSETS, "inset_keys", lambda dico, mode: {ICAO})
+    monkeypatch.setattr(INSETS, "tile_inset_keys", lambda tile, dico: {ICAO})
     monkeypatch.setattr(INSETS, "_airport_bounding_boxes",
                         lambda tile, dico, only=None: {ICAO: BOX})
     monkeypatch.setattr(INSETS, "ensure_airport_insets", _fake_fetch)

@@ -843,8 +843,7 @@ def ensure_coastline_band(tile, dico_airports):
                 # the band's near/mid tiers follow the same airports the
                 # insets do, never every ULM strip in the tile (owner
                 # 2026-11-30T00:02Z, LESO: 12 cells at 1 m).
-                only=INSETS.inset_keys(
-                    dico_airports, INSETS.resolved_inset_mode(tile)),
+                only=INSETS.tile_inset_keys(tile, dico_airports),
                 margin_m=getattr(
                     tile, "airport_elevation_inset_margin_m", 2000.0
                 ),
@@ -2450,8 +2449,7 @@ def resolve_approach_ring_plan(tile, dico_airports):
 
     import O4_Custom_Patch_Ground as CUSTOM_GROUND
 
-    mode = MODES.resolved_inset_mode(tile)
-    selected = MODES.inset_keys(dico_airports or {}, mode)
+    selected = MODES.tile_inset_keys(tile, dico_airports)
     # An airport standing on the base raster its custom patch was made for
     # holds no ring, and no other airport's ring reaches its patch hull
     # (RULINGS 2026-11-19n (2)).

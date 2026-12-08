@@ -2117,7 +2117,7 @@ def derive_auto_patch_selection(tile, dico_airports=None):
     for candidate in selection:
         if candidate.disposition != "patch":
             continue
-        if _SELECTION.mode_admits(candidate.icao.upper(), inset_mode):
+        if _SELECTION.inset_admits(tile, candidate.icao):
             continue
         UI.lvprint(
             0, "   Auto-patch: %s is patched but outside the inset "

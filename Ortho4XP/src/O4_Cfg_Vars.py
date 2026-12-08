@@ -618,7 +618,7 @@ cfg_tile_vars = {
             "True": "ICAO", "true": "ICAO", "1": "ICAO",
             "False": "None", "false": "None", "0": "None",
         },
-        "hint": 'Which airports get automatic high resolution elevation insets: meter-class public elevation (for example the United States Geological Survey 3D Elevation Program) fetched for the airport neighbourhood and overlaid on the base elevation raster before the mesh is built. "Airports with ICAO codes" (default) insets only airports with a 4-letter ICAO code, "All airports" insets every named aerodrome on the tile, and "Off" fetches none and bakes none (the build is byte-identical to the feature being absent). Requires the GDAL python bindings and network access; when either is missing the feature disables itself.',
+        "hint": 'Which airports get automatic high resolution elevation insets: meter-class public elevation (for example the United States Geological Survey 3D Elevation Program) fetched for the airport neighbourhood and overlaid on the base elevation raster before the mesh is built. "Airports with ICAO codes" (default) insets only airports with a 4-letter ICAO code, "All airports" insets every named aerodrome on the tile; either way every heliport the heliport grading setting patches gets its inset too. "Off" fetches none and bakes none (the build is byte-identical to the feature being absent). Requires the GDAL python bindings and network access; when either is missing the feature disables itself.',
     },
     "airport_inset_water": {
         "type": bool,

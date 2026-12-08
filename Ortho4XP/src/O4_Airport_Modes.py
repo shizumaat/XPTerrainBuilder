@@ -14,7 +14,8 @@ from __future__ import annotations
 
 __all__ = ["MODES", "MODE_RANK", "LEGACY_TRUE", "LEGACY_FALSE", "DEFAULT_MODE",
            "normalize_mode", "mode_admits", "resolved_auto_patch_mode",
-           "resolved_inset_mode", "inset_keys", "INSET_EXCLUDED"]
+           "resolved_inset_mode", "inset_keys", "INSET_EXCLUDED",
+           "tile_inset_keys", "inset_admits"]
 
 #: Ordered weakest → strongest.  ``None`` < ``ICAO`` < ``All``.
 MODES = ("None", "ICAO", "All")
@@ -127,13 +128,20 @@ def resolved_inset_mode(tile) -> str:
 INSET_EXCLUDED = "inset_excluded"
 
 
-def inset_keys(dico_airports, mode: str) -> list:
+def inset_keys(dico_airports, mode: str, heliports=()) -> list:
     """The ``dico_airports`` keys the inset selection *mode* admits.
 
     Tuple-keyed unnamed strips are skipped before the predicate, as the
     box builder already does; so is a record marked
-    :data:`INSET_EXCLUDED`.
+    :data:`INSET_EXCLUDED`.  *heliports* (codes, see
+    :func:`_patched_heliports`) are admitted whatever their code unless
+    *mode* is ``"None"`` (RULINGS 2026-12-08a).
     """
+    if mode not in MODES:
+        mode = normalize_mode(mode, "airport_elevation_insets",
+                              warn=_ui_warn)
+    extra = ({str(code).strip().upper() for code in heliports}
+             if mode != "None" else set())
     out = []
     for key in dico_airports:
         if not isinstance(key, str):
@@ -141,6 +149,35 @@ def inset_keys(dico_airports, mode: str) -> list:
         record = dico_airports[key]
         if isinstance(record, dict) and record.get(INSET_EXCLUDED):
             continue
-        if mode_admits(str(key).strip().upper(), mode):
+        code = str(key).strip().upper()
+        if code in extra or mode_admits(code, mode):
             out.append(key)
     return out
+
+
+def _patched_heliports(tile) -> frozenset:
+    """The codes of the CIFP-less heliports this tile's derived patch
+    selection (``tile.auto_patch_selection``, the ``auto_patch_heliports``
+    picker of RULINGS 2026-12-07f) patches.  They get an elevation inset
+    like a graded airport (RULINGS 2026-12-08a).  Empty when no selection
+    was derived (a neighbour tile read for its boundaries)."""
+    return frozenset(
+        str(candidate.icao).upper()
+        for candidate in (getattr(tile, "auto_patch_selection", None) or ())
+        if not getattr(candidate, "cifp_file", "")
+        and getattr(candidate, "disposition", "") == "patch")
+
+
+def tile_inset_keys(tile, dico_airports) -> list:
+    """THE tile's inset selection: :func:`inset_keys` under the tile's
+    inset mode, plus the heliports its patch selection grades."""
+    return inset_keys(dico_airports or {}, resolved_inset_mode(tile),
+                      _patched_heliports(tile))
+
+
+def inset_admits(tile, code) -> bool:
+    """Does the tile's inset selection admit the airport *code*?"""
+    mode = resolved_inset_mode(tile)
+    code = str(code or "").strip().upper()
+    return mode != "None" and (mode_admits(code, mode)
+                               or code in _patched_heliports(tile))

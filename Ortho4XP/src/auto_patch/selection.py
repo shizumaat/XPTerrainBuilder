@@ -31,9 +31,10 @@ from dataclasses import dataclass, field
 # are re-exported here so every ``auto_patch.selection.<name>`` reader — and
 # every test that monkeypatches one on this module — is unchanged.
 from O4_Airport_Modes import (DEFAULT_MODE, LEGACY_FALSE, LEGACY_TRUE,  # noqa: F401
-                              MODE_RANK, MODES, _ui_warn, inset_keys,
-                              mode_admits, normalize_mode,
-                              resolved_auto_patch_mode, resolved_inset_mode)
+                              MODE_RANK, MODES, _ui_warn, inset_admits,
+                              inset_keys, mode_admits, normalize_mode,
+                              resolved_auto_patch_mode, resolved_inset_mode,
+                              tile_inset_keys)
 
 
 # ══════════════════════════════════════════════════════════════════════

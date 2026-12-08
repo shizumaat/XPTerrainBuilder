@@ -212,3 +212,46 @@ def test_the_load_filter_follows_the_selection_for_heliports():
     assert SEL.auto_patch_admitted(tile, "KXYZ")        # CIFP airports: the mode
     tile.auto_patch = "None"
     assert not SEL.auto_patch_admitted(tile, "XZH0049")
+
+
+# ── RULINGS 2026-12-08a: a heliport the picker grades gets an inset ──
+@pytest.mark.parametrize("picker, inset_mode, expected", [
+    ("Installed", "ICAO", ["KXYZ", "XZH0049"]),
+    ("Mapped", "ICAO", ["KXYZ", "XZH0049"]),
+    ("Off", "ICAO", ["KXYZ"]),
+    ("Installed", "None", []),
+    ("Off", "All", ["KXYZ", "XZH0049", "ZZ12"]),   # All: every named key
+])
+def test_a_graded_heliport_gets_an_elevation_inset(
+        tmp_path, monkeypatch, picker, inset_mode, expected):
+    """The tile's inset selection is the inset mode's code filter plus the
+    heliports its patch selection grades (whatever their code); inset
+    mode "None" still selects nothing."""
+    import types
+    path = _apt(tmp_path, "17    450 0 0 XZH0049 [H] Pack pad",
+                HELIPAD + "\n1302 flatten 1")
+    monkeypatch.setattr("O4_Airport_Apt_Identity.tile_apt_dat_airports",
+                        lambda lat, lon: [_index_entry("XZH0049", 43.2154, -123.357)])
+    monkeypatch.setattr("auto_patch.build_support._pick_best_apt_dat_against_osm",
+                        lambda root, icao, *a, **k: path)
+    monkeypatch.setattr("auto_patch_v2.airport.apt_dat.global_candidates",
+                        lambda root: ())
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.discover_cifp_airports",
+                        lambda p: {})
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.xplane_root_from_cifp_path",
+                        lambda p: "/fake/xplane")
+    tile = types.SimpleNamespace(lat=43, lon=-124, auto_patch_heliports=picker,
+                                 airport_elevation_insets=inset_mode)
+    tile.auto_patch_selection = SEL.select_patch_airports(tile, "/c", "ICAO")
+    dico = {"KXYZ": {}, "XZH0049": {}, "ZZ12": {}, ("w", 1): {}}
+    assert sorted(SEL.tile_inset_keys(tile, dico)) == expected
+    assert SEL.inset_admits(tile, "XZH0049") == ("XZH0049" in expected)
+
+
+def test_without_a_derived_selection_the_inset_mode_alone_decides():
+    import types
+    tile = types.SimpleNamespace(airport_elevation_insets="ICAO")
+    assert SEL.tile_inset_keys(tile, {"KXYZ": {}, "XZH0049": {}}) == ["KXYZ"]
+    left = SEL.PatchCandidate("XZH0049", "", {}, "heliport_not_chosen")
+    tile.auto_patch_selection = [left]
+    assert not SEL.inset_admits(tile, "XZH0049")

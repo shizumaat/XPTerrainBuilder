@@ -195,7 +195,7 @@ def test_a_raised_fetch_is_loud_and_leaves_the_pass_unstamped(monkeypatch):
 
     monkeypatch.setattr(INSETS, "insets_enabled_for_tile", lambda tile: True)
     monkeypatch.setattr(INSETS, "resolved_inset_mode", lambda tile: "ICAO")
-    monkeypatch.setattr(INSETS, "inset_keys", lambda dico, mode: {ICAO})
+    monkeypatch.setattr(INSETS, "tile_inset_keys", lambda tile, dico: {ICAO})
     monkeypatch.setattr(INSETS, "_airport_bounding_boxes",
                         lambda tile, dico, only=None: {ICAO: LEMD_BOX})
     monkeypatch.setattr(INSETS, "ensure_airport_insets", _fake_fetch)
@@ -213,7 +213,7 @@ def test_a_clean_pass_is_still_stamped(monkeypatch):
     stamped = []
     monkeypatch.setattr(INSETS, "insets_enabled_for_tile", lambda tile: True)
     monkeypatch.setattr(INSETS, "resolved_inset_mode", lambda tile: "ICAO")
-    monkeypatch.setattr(INSETS, "inset_keys", lambda dico, mode: {ICAO})
+    monkeypatch.setattr(INSETS, "tile_inset_keys", lambda tile, dico: {ICAO})
     monkeypatch.setattr(INSETS, "_airport_bounding_boxes",
                         lambda tile, dico, only=None: {ICAO: LEMD_BOX})
     monkeypatch.setattr(INSETS, "ensure_airport_insets",

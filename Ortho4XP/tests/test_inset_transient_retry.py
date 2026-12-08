@@ -299,7 +299,7 @@ def test_the_home_pass_records_the_downgrade(monkeypatch):
 
     monkeypatch.setattr(INSETS, "insets_enabled_for_tile", lambda t: True)
     monkeypatch.setattr(INSETS, "resolved_inset_mode", lambda t: "ICAO")
-    monkeypatch.setattr(INSETS, "inset_keys", lambda d, m: {"KASE"})
+    monkeypatch.setattr(INSETS, "tile_inset_keys", lambda tile, d: {"KASE"})
     monkeypatch.setattr(INSETS, "_airport_bounding_boxes",
                         lambda t, d, only=None: {"KASE": BOX})
     monkeypatch.setattr(INSETS, "select_provider_definitions",

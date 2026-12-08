@@ -238,6 +238,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.ground_frame_riders",
     "auto_patch_v2.airport.ground_shell",
     "auto_patch_v2.airport.group_anchor",
+    "auto_patch_v2.airport.group_write",       # beta12 G4: the rigid group writer
     "auto_patch_v2.airport.hanging_objects",
     "auto_patch_v2.airport.hung_rows",
     "auto_patch_v2.airport.hung_wall_seat",
@@ -452,6 +453,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.model.floor_ground",
     "auto_patch_v2.model.frame",
     "auto_patch_v2.model.free_bridge",
+    "auto_patch_v2.model.group_record",
     "auto_patch_v2.model.placement",
     "auto_patch_v2.model.planar",
     "auto_patch_v2.model.pulse",

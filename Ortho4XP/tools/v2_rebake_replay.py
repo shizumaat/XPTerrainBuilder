@@ -380,6 +380,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     from auto_patch_v2.airport import placement_plan as _pp
     from auto_patch_v2.airport import dsf as _dsf2
     from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import storey_m as _storey_m
     from auto_patch import dsf_reader as _DSFR
     from auto_patch import object_stage as _ev2
     from auto_patch_v2.airport.dsf_write import pristine_dsf_path
@@ -601,6 +602,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
                                  "carrier_fill_min", None),
         coarsen_reach_m=getattr(law.tables.structures.placement,
                                 "coarsen_reach_m", 0.0),
+        storey_m=_storey_m(law),
         contact_eps_m=getattr(law.tables.structures.placement,
                               "contact_eps_m", 0.0),
         rigid_reach_m=getattr(law.tables.structures.placement,

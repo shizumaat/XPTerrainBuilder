@@ -3,7 +3,8 @@
 **Beta 11: a prerelease for outside testers.** Beta 11 is Beta 10 plus six
 fixes: England's 1 m elevation downloads no longer stall, a stopped build no
 longer leaves a false elevation warning behind, and heliports without runway
-data are patched. If you are coming from Beta 8 or earlier, read the
+data are patched; builds also get priority over background work, the Adjust
+report is kept, and Japan elevation downloads are steadier. If you are coming from Beta 8 or earlier, read the
 [Beta 9 notes](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.613-beta.11/docs/RELEASE_NOTES-1.0.611-beta.9.md)
 for everything that changed there, and the
 [testing guide](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.613-beta.11/docs/TESTING-GUIDE.md)

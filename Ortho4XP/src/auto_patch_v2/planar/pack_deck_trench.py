@@ -201,10 +201,14 @@ def _run_on(region, axis, side: float, end: float, far: float, need: float, road
     for ln, hw in roads:
         if near.is_empty or ln.distance(near) > step:
             continue
-        piece = ln.intersection(band)
-        if piece.is_empty:
+        # the road's own run from the far line (a way that comes back into
+        # the band further on is not this run)
+        runs = [g for g in getattr(ln.intersection(band), "geoms", [ln.intersection(band)])
+                if not g.is_empty and g.distance(near) <= step]
+        if not runs:
             return None
-        xy = np.asarray([c for g in getattr(piece, "geoms", [piece]) for c in g.coords])
+        piece = unary_union(runs)
+        xy = np.asarray([c for g in runs for c in g.coords])
         w = (xy[:, 0] - ox) * n[0] + (xy[:, 1] - oy) * n[1]
         if float(w.max() - w.min()) > 2.0 * hw:
             return None

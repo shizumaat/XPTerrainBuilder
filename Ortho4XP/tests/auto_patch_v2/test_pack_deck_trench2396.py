@@ -97,7 +97,10 @@ def test_the_interior_running_on_past_the_plates_ramps_the_trench_to_the_ground(
                                  hard_deck=None, deck_top_z=None, plan_bbox=None)
     road = types.SimpleNamespace(id=-2, points=[(0.0, 100.0), (0.0, 0.0)],
                                  tags={"highway": "unclassified"})
-    road2 = types.SimpleNamespace(id=-3, points=[(0.0, -237.0), (0.0, -400.0)],
+    # the south road turns back beside the ramp further on: only its run
+    # from the far line is the ramp's
+    road2 = types.SimpleNamespace(id=-3, points=[(0.0, -237.0), (0.0, -400.0), (-60.0, -400.0),
+                                                 (-60.0, -250.0)],
                                   tags={"highway": "unclassified"})
     floors, notes = PDT.pack_deck_trench_floors([o, mate], cache, LAW, _ground,
                                                 [_bore(), road, road2], msl=_msl(o, mate))

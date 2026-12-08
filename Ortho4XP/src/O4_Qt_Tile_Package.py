@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 
+import O4_Qt_Tile_Package_Run as QTPKGRUN
 from o4_engine import library as LIB
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -328,15 +329,18 @@ def export(window, tiles) -> dict | None:
         window, _default_name(found["tiles"], answer))
     if not out and not answer["into_pack"]:
         return None
+    session = getattr(window, "_session", None)
     try:
-        done = LIB.package_save(tiles, _tiles_dir(window), out, **answer)
-    except (ValueError, OSError) as error:
+        LIB.refuse_building_export("package_save", {"tiles": tiles},
+                                   getattr(session, "building_tiles", set))
+    except ValueError as error:
         QMessageBox.warning(window, EXPORT_TITLE, str(error))
         return None
-    print("Saved package %s (%.1f MB)%s." % (os.path.basename(done["path"]),
-                                             done["bytes"] / 1e6,
-                                             ", non-commercial" if done["noncommercial"] else ""))
-    _warn_personal(window, EXPORT_TITLE, done)
+    done = QTPKGRUN.run(window, os.path.basename(out) or EXPORT_TITLE,
+                        lambda: LIB.package_save(tiles, _tiles_dir(window), out, **answer))
+    if done is not None:
+        print(QTPKGRUN.saved_text(os.path.basename(done["path"]), done["bytes"])
+              + (", non-commercial." if done["noncommercial"] else "."))
     return done
 
 

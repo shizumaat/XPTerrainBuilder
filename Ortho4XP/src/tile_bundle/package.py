@@ -30,8 +30,8 @@ against 23.3 MB at 6 in the same 7 s (it is mostly compressed already).
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
-import io
 import json
 import os
 import tarfile
@@ -47,6 +47,7 @@ from . import key as _key
 from . import kinds as _kinds
 from . import pack_dev as _dev
 from . import paths as _paths
+from . import progress as _progress
 
 __all__ = ["XZ_PRESET", "BRANDING", "key_parts", "package_name",
            "branding", "destination_path", "write", "save_package", "airports_of"]
@@ -257,9 +258,13 @@ def _still_needs(loaded, airports, kind) -> tuple:
 
 def write(out_path: str, manifest: dict, blobs: dict) -> str:
     """Write the package file: the manifest, the attribution and the
-    members ``blobs`` (``{name: bytes}``), fixed metadata, atomically.
+    members ``blobs`` (``{name: bytes}``), fixed metadata, atomically —
+    reporting each written byte to this thread's reporter
+    (:mod:`.progress`, #2407).  A failed or cancelled write leaves no
+    ``.tmp`` behind.
 
-    :raises BundleRefused: the manifest would name the home folder."""
+    :raises BundleRefused: the manifest would name the home folder, the
+        user cancelled, or the finished file could not be given its name."""
     manifest_bytes = (json.dumps(manifest, indent=1, sort_keys=True)
                       + "\n").encode("utf-8")
     if _paths.leftovers(manifest_bytes, (), (os.path.expanduser("~"),)):
@@ -267,15 +272,58 @@ def write(out_path: str, manifest: dict, blobs: dict) -> str:
                             "package was not saved")
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     temporary = out_path + ".tmp"
-    with tarfile.open(temporary, "w:xz", preset=XZ_PRESET) as tar:
-        for name, data in (("manifest.json", manifest_bytes),
-                           ("ATTRIBUTION.txt", _attribution(manifest))):
-            tar.addfile(_export._info(name, len(data)), io.BytesIO(data))
-        for name in sorted(blobs):
-            tar.addfile(_export._info(name, len(blobs[name])),
-                        io.BytesIO(blobs[name]))
-    os.replace(temporary, out_path)
+    try:
+        _write_tar(temporary, manifest_bytes, _attribution(manifest), blobs)
+        _rename(temporary, out_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(temporary)
+        raise
     return out_path
+
+
+def _write_tar(temporary: str, manifest_bytes: bytes, attribution: bytes,
+               blobs: dict) -> None:
+    report = _progress.current()
+    members = [("manifest.json", manifest_bytes), ("ATTRIBUTION.txt", attribution)]
+    members += [(name, blobs[name]) for name in sorted(blobs)]
+    total, done = sum(len(data) for _n, data in members), 0
+
+    def wrote(count: int, index: int) -> None:
+        nonlocal done
+        done += count
+        report.report(_progress.WRITING, done, total, index, len(members))
+
+    report.report(_progress.WRITING, 0, total, 0, len(members), force=True)
+    with tarfile.open(temporary, "w:xz", preset=XZ_PRESET) as tar:
+        for index, (name, data) in enumerate(members, 1):
+            tar.addfile(_export._info(name, len(data)), _progress.Counted(
+                data, lambda count, i=index: wrote(count, i)))
+
+
+#: A finished package's rename is tried this many times, this far apart:
+#: a cloud-synced folder's file provider (Dropbox, iCloud) may refuse it
+#: for a moment while it uploads the file (#2407).
+RENAME_TRIES = 5
+RENAME_WAIT_S = 1.0
+
+
+def _rename(temporary: str, out_path: str) -> None:
+    """``os.replace`` with :data:`RENAME_TRIES`; the last refusal is the
+    user's sentence with the cause and what to do."""
+    for attempt in range(RENAME_TRIES):
+        try:
+            os.replace(temporary, out_path)
+            return
+        except OSError as error:
+            if attempt + 1 == RENAME_TRIES:
+                raise BundleRefused(
+                    "The package was written but could not be named %s in %s "
+                    "(%s). Nothing was saved. Try again, or save it to a "
+                    "folder that is not synced by Dropbox or iCloud."
+                    % (os.path.basename(out_path), os.path.dirname(out_path),
+                       error.strerror or error)) from error
+            time.sleep(RENAME_WAIT_S)
 
 
 def _into_pack_path(tiles, airports, custom_build_dir: str = "") -> str:
@@ -349,7 +397,11 @@ def save_package(tiles, out: str, custom_build_dir: str = "",
     found, licence = _sources(loaded, [(n, p) for n, p, _k in members])
     home = os.path.expanduser("~")
     files, blobs = {}, {}
-    for name, path, tile_key in members:
+    report, read = _progress.current(), 0
+    total = sum(os.path.getsize(path) for _n, path, _k in members)
+    for index, (name, path, tile_key) in enumerate(members, 1):
+        read += os.path.getsize(path)
+        report.report(_progress.READING, read, total, index, len(members))
         tile = by_key[tile_key]
         pairs = _paths.roots(tile, CFG.custom_scenery_dir, _key.xplane_root(tile))
         data = _member_bytes(name, path,

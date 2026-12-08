@@ -58,8 +58,24 @@ final class TilePackageModel: ObservableObject {
         var chosen: O4PackageKindEstimate? { estimate?.kinds.first { $0.kind == kind } }
     }
 
+    /// A package being saved, then how it ended (#2407): the export sheet
+    /// shows it in place of its form, so the save never needs a second sheet.
+    struct Run: Equatable {
+        enum State: Equatable {
+            case running(O4PackageProgress?)
+            case saved(path: String, bytes: Int64, warning: String)
+            case failed(String)
+        }
+        let name: String
+        var state: State = .running(nil)
+        /// The save's command id (`library_cancel` names it).
+        var request: Int?
+        var cancelling = false
+    }
+
     @Published var install: Install?
     @Published var export: Export?
+    @Published var run: Run?
     @Published var message: String?
 
     static var packageType: UTType {
@@ -218,7 +234,8 @@ final class TilePackageModel: ObservableObject {
             guard panel.runModal() == .OK, let chosen = panel.url else { return }
             url = chosen
         }
-        export = nil
+        let name = url.lastPathComponent
+        run = Run(name: name)
         Task {
             do {
                 let done = try await client.packageSave(
@@ -226,15 +243,42 @@ final class TilePackageModel: ObservableObject {
                     airports: request.kind == "tile" ? [] : [request.airport],
                     kind: request.kind, title: request.title,
                     creator: request.creator, notes: request.notes, url: request.url,
-                    intoPack: request.intoPack)
-                build.console.append("Saved package \(url.lastPathComponent) "
-                    + "(\(ByteCountFormatter.string(fromByteCount: done.bytes, countStyle: .file)))"
+                    intoPack: request.intoPack,
+                    progress: { figures in
+                        Task { @MainActor in
+                            let model = TilePackageModel.shared
+                            if case .running = model.run?.state { model.run?.state = .running(figures) }
+                        }
+                    },
+                    started: { id in Task { @MainActor in TilePackageModel.shared.run?.request = id } })
+                let saved = URL(fileURLWithPath: done.path).lastPathComponent
+                build.console.append(O4TilePackageCopy.saved(saved, bytes: done.bytes)
                     + (done.noncommercial ? ", non-commercial." : "."))
-                if let warning = done.warning, !warning.isEmpty { message = warning }
+                run?.state = .saved(path: done.path, bytes: done.bytes, warning: done.warning ?? "")
             } catch {
-                message = "\(error)"
+                let text = "\(error)"
+                if text == O4TilePackageCopy.cancelled {
+                    build.console.append(text)
+                    finish()
+                } else {
+                    build.console.append("Package \(name) not saved: \(text)")
+                    run?.state = .failed(text)
+                }
             }
         }
+    }
+
+    /// The progress sheet's Cancel (capability `package_progress`).
+    func cancelRun(build: BuildModel) {
+        guard let request = run?.request, let context = build.libraryContext() else { return }
+        context.client.libraryCancel(request: request)
+        run?.cancelling = true
+    }
+
+    /// The finished save's Done (or a cancelled one): the sheet closes.
+    func finish() {
+        run = nil
+        export = nil
     }
 
     static func defaultName(_ request: Export) -> String {
@@ -349,7 +393,14 @@ struct TilePackageExportSheet: View {
     }
 
     var body: some View {
-        if let request = model.export {
+        if let run = model.run {
+            TilePackageRunView(run: run,
+                               canCancel: buildModel.engineCapabilities.supports(
+                                   O4EngineCapabilities.packageProgress),
+                               cancel: { model.cancelRun(build: buildModel) },
+                               done: { model.finish() })
+                .interactiveDismissDisabled()
+        } else if let request = model.export {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Export Package").font(.headline)
                 Picker(O4TilePackageCopy.airportLabel, selection: Binding(
@@ -435,6 +486,66 @@ struct TilePackageExportSheet: View {
             if row.kind == "tile" { model.export?.intoPack = false }
         }
         .opacity(row.available ? 1 : 0.6)
+    }
+}
+
+/// The export sheet while its package is saved, then the save's end
+/// (#2407; Qt: `O4_Qt_Tile_Package._ExportRun`): the progress with Cancel,
+/// then "Saved <name> (N MB)" with Reveal in Finder, or the engine's
+/// sentence saying why it failed and what to do.
+struct TilePackageRunView: View {
+    let run: TilePackageModel.Run
+    let canCancel: Bool
+    let cancel: () -> Void
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch run.state {
+            case .running(let figures):
+                Text(O4TilePackageCopy.exporting).font(.headline)
+                Text(run.name).foregroundStyle(.secondary)
+                if let figures {
+                    ProgressView(value: figures.fraction)
+                    Text(figures.line).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                }
+                HStack {
+                    Spacer()
+                    if canCancel {
+                        Button(run.cancelling ? O4TilePackageCopy.cancelling : O4TilePackageCopy.cancel,
+                               role: .cancel, action: cancel)
+                            .disabled(run.cancelling || run.request == nil)
+                    }
+                }
+            case .saved(let path, let bytes, let warning):
+                Label(O4TilePackageCopy.saved(URL(fileURLWithPath: path).lastPathComponent, bytes: bytes),
+                      systemImage: "checkmark.circle.fill").font(.headline)
+                Text(URL(fileURLWithPath: path).deletingLastPathComponent().path)
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                if !warning.isEmpty {
+                    Text(warning).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Spacer()
+                    Button(O4TilePackageCopy.revealInFinder) {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                    }
+                    Button("Done", action: done).keyboardShortcut(.defaultAction)
+                }
+            case .failed(let why):
+                Label(O4TilePackageCopy.failedTitle, systemImage: "exclamationmark.triangle.fill")
+                    .font(.headline)
+                Text(why).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                HStack {
+                    Spacer()
+                    Button("Done", action: done).keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
     }
 }
 

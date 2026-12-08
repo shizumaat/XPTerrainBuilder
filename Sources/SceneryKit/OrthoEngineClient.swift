@@ -877,6 +877,10 @@ public final class OrthoEngineClient: @unchecked Sendable {
     /// that id: the event goes to its waiter, never to `onEvent`. nil =
     /// the engine exited first.
     private var eventWaiters: [Int: @Sendable (O4JSON?) -> Void] = [:]
+    /// Package saves' `PackageProgress` events (#2407, `class
+    /// PackageProgress` in Ortho4XP/src/o4_engine/events.py), keyed by the
+    /// command id; removed when the command's completion event arrives.
+    private var progressWaiters: [Int: @Sendable (O4JSON) -> Void] = [:]
 
     private let onEvent: @Sendable (O4Event) -> Void
     private let onExit: @Sendable (Int32) -> Void
@@ -935,7 +939,7 @@ public final class OrthoEngineClient: @unchecked Sendable {
                 return Array(handlers)
             }
             let eventWaiters = self.lock.withLock {
-                defer { self.eventWaiters = [:] }
+                defer { self.eventWaiters = [:]; self.progressWaiters = [:] }
                 return Array(self.eventWaiters.values)
             }
             for handler in waiting {
@@ -962,15 +966,20 @@ public final class OrthoEngineClient: @unchecked Sendable {
     /// that event's JSON (registered before the line is written, so an
     /// event that beats the reply is not lost). An `ok: false` reply
     /// removes the waiter; the reply completion reports the error.
+    /// `progress` receives the command's `PackageProgress` events (#2407)
+    /// until its completion event. Returns the command's id.
+    @discardableResult
     func send(command: String, arguments: [String: Any],
               completion: (@Sendable (O4Reply) -> Void)?,
-              completionEvent: (@Sendable (O4JSON?) -> Void)?) {
+              completionEvent: (@Sendable (O4JSON?) -> Void)?,
+              progress: (@Sendable (O4JSON) -> Void)? = nil) -> Int {
         var message: [String: Any] = ["cmd": command]
         let id: Int = lock.withLock {
             let id = nextID
             nextID += 1
             if let completion { pendingReplies[id] = completion }
             if let completionEvent { eventWaiters[id] = completionEvent }
+            if let progress { progressWaiters[id] = progress }
             return id
         }
         message["id"] = id
@@ -979,12 +988,14 @@ public final class OrthoEngineClient: @unchecked Sendable {
               process.isRunning else {
             _ = lock.withLock {
                 eventWaiters.removeValue(forKey: id)
+                progressWaiters.removeValue(forKey: id)
                 return pendingReplies.removeValue(forKey: id)
             }
             completion?(O4Reply(ok: false, result: nil, error: "engine not running"))
-            return
+            return id
         }
         stdinPipe.fileHandleForWriting.write(data + Data("\n".utf8))
+        return id
     }
 
     /// Graceful shutdown: the engine red-flags any in-flight build and
@@ -1395,7 +1406,10 @@ public final class OrthoEngineClient: @unchecked Sendable {
         if let replyID = (object["reply"] as? NSNumber)?.intValue {
             let ok = (object["ok"] as? NSNumber)?.boolValue ?? false
             let handler = lock.withLock {
-                if !ok { eventWaiters.removeValue(forKey: replyID) }
+                if !ok {
+                    eventWaiters.removeValue(forKey: replyID)
+                    progressWaiters.removeValue(forKey: replyID)
+                }
                 return pendingReplies.removeValue(forKey: replyID)
             }
             handler?(O4Reply(
@@ -1414,11 +1428,23 @@ public final class OrthoEngineClient: @unchecked Sendable {
         // (World spec §5.2), `world_migrate` (World spec M) and
         // `flight_plan_simbrief` (`class FlightReady`, F1b) commands whose
         // id is `request`.
+        // `class PackageProgress` (#2407): a package save's progress goes
+        // to the save that asked, never to `onEvent`.
+        if object["event"] as? String == "PackageProgress" {
+            if let request = (object["request"] as? NSNumber)?.intValue,
+               let waiter = lock.withLock({ progressWaiters[request] }) {
+                waiter(O4JSON.from(object))
+            }
+            return
+        }
         switch object["event"] as? String {
         case "PackObjectsReady", "LibraryReady", "PlanEstimateReady", "BuildAirportsReady",
              "ImageryFreshnessReady", "WorldReady", "FlightReady":
             if let request = (object["request"] as? NSNumber)?.intValue,
-               let waiter = lock.withLock({ eventWaiters.removeValue(forKey: request) }) {
+               let waiter = lock.withLock({ () -> (@Sendable (O4JSON?) -> Void)? in
+                   progressWaiters.removeValue(forKey: request)
+                   return eventWaiters.removeValue(forKey: request)
+               }) {
                 waiter(O4JSON.from(object))
                 return
             }

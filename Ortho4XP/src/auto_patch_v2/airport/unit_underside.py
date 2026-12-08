@@ -55,6 +55,7 @@ import numpy as np
 from ..geom import underside_map as _um
 from ..geom import water_line as _wl
 from ..geom.place_matrix import anchor_at, place
+from . import group_frame as _gf
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
            "attach_undersides", "log_line"]
@@ -63,7 +64,7 @@ __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
 AIRSIDE_NEAR_M = 3.0
 #: the companion cache's suffix beside the partition's file; bump the
 #: number when the record's shape changes
-SUFFIX = ".under4"
+SUFFIX = ".under5"
 LABEL = "undersides"
 
 
@@ -299,6 +300,52 @@ def _may_be_composite(layers: list) -> bool:
     return _um.relief(e, n, g.top[skin].astype(float)) >= 0.5 * MIN_RELIEF_M
 
 
+def _framed_water(got: list, qs: list, feet: dict, frame: tuple, kw: tuple,
+                  seat_map) -> "_wl.WaterLayers | None":
+    """THE WATER LAYERS of one cluster in ONE height frame (architecture
+    review I1; ``airport/group_frame``): its triangles ``got`` (parts ``qs``)
+    as the reference family stands them (``zero`` its ``P``); a cluster of
+    several anchor families has every other family's triangles, feet and
+    bases moved by ``P_u - zero`` first and carries its own underside map
+    read in that frame (``seat``) and per cell the family of its touch."""
+    p_of, u_of, area = frame
+    band, cid, layers, footed = kw
+    zero = _gf.reference(qs, area, p_of, u_of)
+    zero = 0.0 if zero is None else zero
+    fams = {u_of.get(q, -1) for q in qs}
+    shift = [p_of.get(q, zero) - zero for q in qs]
+    if len(fams) == 1 or not any(abs(s) > 1e-6 for s in shift):
+        tris = np.concatenate([g[0] for g in got])
+        floor_ok = np.concatenate([g[1] for g in got])
+        base_y = np.concatenate([np.full(len(g[0]), g[0][:, :, 2].min()) for g in got])
+        return _wl.rasterise_water(tris, floor_ok, base_y, band, cid, base=layers, zero=zero,
+                                   family=next(iter(fams)) if len(fams) == 1 else -1)
+    moved = []
+    for (t, fo, top), s in zip(got, shift, strict=True):
+        t2 = np.array(t, dtype=float)
+        t2[:, :, 2] += s
+        moved.append((t2, fo, top + s))
+    lay = None
+    if footed:
+        fq = []
+        for q, s in zip(qs, shift, strict=True):
+            if q in feet:
+                f = np.array(feet[q], dtype=float)
+                f[:, 2] += s
+                fq.append(f)
+        lay = _layers(moved, feet=np.concatenate(fq) if fq else None)
+    tris = np.concatenate([g[0] for g in moved])
+    owner = np.concatenate([np.full(len(g[0]), u_of.get(q, -1), np.int32)
+                            for q, g in zip(qs, moved, strict=True)])
+    base_y = np.concatenate([np.full(len(g[0]), g[0][:, :, 2].min()) for g in moved])
+    w = _wl.rasterise_water(tris, np.concatenate([g[1] for g in moved]), base_y, band, cid,
+                            base=lay, owner=owner, zero=zero)
+    if w is None or lay is None:
+        return w
+    import dataclasses as _dcl
+    return _dcl.replace(w, seat=seat_map(lay))
+
+
 def _derive(airport, law, cache) -> dict:
     """``{"maps": {key: map}, "sets": {origin-set id: Layers}}`` of
     ``airport`` (module doc): the per-cluster maps and the plans the
@@ -318,20 +365,23 @@ def _derive(airport, law, cache) -> dict:
     feet = _feet_of(airport, by_pid)
     out: dict = {}
     water: dict = {}
+    p_of, u_of = _gf.pid_p(airport)
+    area = {q: float(getattr(p, "area_m2", 0.0) or 0.0) for q, p in parts.items()}
     for key, cid, pids in unit_population(airport):
-        got = [placer.placed(*by_pid[q]) for q in sorted(pids)]
-        got = [g for g in got if g is not None]
+        pair = [(q, g) for q in sorted(pids) if (g := placer.placed(*by_pid[q])) is not None]
+        qs, got = [q for q, _g in pair], [g for _q, g in pair]
         if not got:
             continue
-        tris, floor_ok = np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got])
-        base_y = np.concatenate([np.full(len(g[0]), g[0][:, :, 2].min()) for g in got])
         layers = None
-        if any(getattr(parts[q], "feet", ()) for q in pids):
+        footed = any(getattr(parts[q], "feet", ()) for q in pids)
+        if footed:
             fq = [feet[q] for q in sorted(pids) if q in feet]
             layers = _layers(got, feet=np.concatenate(fq) if fq else None)
         # FOOTLESS: no underside map (today's carriers seat it, spec §1); its
-        # water line is read all the same (spec one-seat-s2c W1)
-        w = _wl.rasterise_water(tris, floor_ok, base_y, band, cid, base=layers)
+        # water line is read all the same (spec one-seat-s2c W1) -- in ONE
+        # frame (architecture review I1, ``airport/group_frame``)
+        w = _framed_water(got, qs, feet, (p_of, u_of, area), (band, cid, layers, footed),
+                          lambda lay: _um.underside(lay, key, cid, near, storey))
         if w is not None:
             water[key] = w
         if layers is None:

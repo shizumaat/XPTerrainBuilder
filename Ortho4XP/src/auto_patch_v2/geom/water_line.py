@@ -67,6 +67,22 @@ class WaterLayers:
     wtread: np.ndarray
     ubase: np.ndarray
     stand: np.ndarray
+    #: architecture review I1 (``airport/group_frame``): the frame of the
+    #: heights -- the ``P`` (``anchor_z + agl``) of the anchor family the
+    #: cluster was rasterised in; every other family's triangles were moved
+    #: by ``P_u - zero`` first, so the layers hold true relative heights
+    #: (``None``: layers read before the frame -- no move is known)
+    zero: "float | None" = None
+    #: the partition unit (anchor family) index of a one-family cluster
+    #: (``-1``: unset or several)
+    family: int = -1
+    #: a several-family cluster: per cell the unit index of the triangle
+    #: giving its touch (``-1`` none); ``None`` for one family
+    fam: "np.ndarray | None" = None
+    #: a several-family cluster: its underside map read in the same frame
+    #: (``geom/underside_map.underside``), the group record's seat cells;
+    #: ``None`` where the cluster's own map is already in it
+    seat: object = None
 
     @property
     def wl(self) -> np.ndarray:
@@ -79,18 +95,19 @@ class WaterLayers:
         return Layers.centres(self, ii, jj)  # type: ignore[arg-type]
 
 
-def _edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float, top: bool = False
-                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float, top: bool = False,
+                  index: bool = False) -> tuple[np.ndarray, ...]:
     """``(east, north, y)`` samples every ``step / 2`` or finer along the
     BOTTOM EDGE (the edge whose midpoint stands lowest; ``top``: the TOP
     EDGE, highest) of every upright triangle of ``p`` at least
-    :data:`SKIRT_M` tall (module doc)."""
+    :data:`SKIRT_M` tall (module doc); ``index``: each sample's triangle
+    index into ``p`` too."""
     z = p[:, :, 2]
     up = ~np.asarray(floor_ok, dtype=bool) & ((z.max(1) - z.min(1)) >= SKIRT_M)
     t = p[up]
     if not len(t):
         z0 = np.zeros(0)
-        return z0, z0, z0
+        return (z0, z0, z0, np.zeros(0, np.int64)) if index else (z0, z0, z0)
     mid = np.stack([t[:, 0, 2] + t[:, 1, 2], t[:, 1, 2] + t[:, 2, 2],
                     t[:, 2, 2] + t[:, 0, 2]], axis=1)
     k = np.argmax(mid, axis=1) if top else np.argmin(mid, axis=1)
@@ -102,6 +119,8 @@ def _edge_samples(p: np.ndarray, floor_ok: np.ndarray, step: float, top: bool = 
     off = np.arange(len(idx)) - np.repeat(np.r_[0, np.cumsum(seg + 1)[:-1]], seg + 1)
     f = (off / seg[idx])[:, None]
     pts = a[idx] + f * (b[idx] - a[idx])
+    if index:
+        return pts[:, 0], pts[:, 1], pts[:, 2], np.flatnonzero(up)[idx]
     return pts[:, 0], pts[:, 1], pts[:, 2]
 
 
@@ -129,13 +148,19 @@ def _block_limit(wl: np.ndarray, p: np.ndarray, e0: float, n0: float, step: floa
 def rasterise_water(p: np.ndarray, floor_ok: np.ndarray, base_y: np.ndarray, band_m: float,
                     unit: str = "",
                     base: "Layers | None" = None,
-                    max_samples: "float | None" = MAX_SAMPLES) -> "WaterLayers | None":
+                    max_samples: "float | None" = MAX_SAMPLES,
+                    owner: "np.ndarray | None" = None, zero: float = 0.0,
+                    family: int = -1) -> "WaterLayers | None":
     """THE WATER-LINE LAYERS (module doc) of the triangles ``p`` ``(n, 3,
     3)`` (``east, north, y``) with their ``floor_ok`` flags and ``base_y``,
     per triangle its part's base; ``band_m`` the contact band of
     ``wtread``.  ``base``: the cluster's underside layers
     over the same triangles -- their grid and ``floor`` (= ``under``) are
-    reused; else the grid is :func:`underside_map.plan_grid`'s."""
+    reused; else the grid is :func:`underside_map.plan_grid`'s.
+    ``owner`` (several anchor families, ``airport/group_frame``): per
+    triangle its family's unit index -- the layers then carry ``fam``, the
+    family whose triangle gives each cell's touch; ``zero`` / ``family``
+    are carried as given."""
     if not len(p):
         return None
     floor_ok = np.asarray(floor_ok, dtype=bool)
@@ -174,8 +199,31 @@ def rasterise_water(p: np.ndarray, floor_ok: np.ndarray, base_y: np.ndarray, ban
             k = zz <= top[cell] + 1e-6
             np.maximum.at(tread, cell[k], zz[k])
     shape = (nrow, ncol)
+    fam = None if owner is None else _owners(p, floor_ok, sel, np.asarray(owner), wl,
+                                             (e0, n0, step, ncol, nrow)).reshape(shape)
     out = []
     for a in (under, edge, tread, ubase, stand):
         a[~np.isfinite(a)] = np.nan
         out.append(a.reshape(shape).astype(np.float32))
-    return WaterLayers(str(unit), float(e0), float(n0), float(step), *out)
+    return WaterLayers(str(unit), float(e0), float(n0), float(step), *out,
+                       zero=float(zero), family=int(family), fam=fam)
+
+
+def _owners(p: np.ndarray, floor_ok: np.ndarray, sel: np.ndarray, owner: np.ndarray,
+            wl: np.ndarray, grid: tuple) -> np.ndarray:
+    """Per flat cell the ``owner`` of a triangle whose surface or bottom
+    edge gives its touch ``wl`` (``-1`` none)."""
+    e0, n0, step, ncol, nrow = grid
+    fam = np.full(nrow * ncol, -1, dtype=np.int32)
+    for t, cell, zz in cell_samples(p, e0, n0, step, ncol, nrow, sel=sel):
+        k = zz <= wl[cell] + 1e-3
+        fam[cell[k]] = owner[t[k]]
+    ex, ey, ez, ti = _edge_samples(p, floor_ok, step, index=True)
+    if len(ex):
+        jj = np.floor((ex - e0) / step).astype(np.int64)
+        ii = np.floor((ey - n0) / step).astype(np.int64)
+        ok = (jj >= 0) & (jj < ncol) & (ii >= 0) & (ii < nrow)
+        cell = ii[ok] * ncol + jj[ok]
+        k = ez[ok] <= wl[cell] + 1e-3
+        fam[cell[k]] = owner[ti[ok][k]]
+    return fam

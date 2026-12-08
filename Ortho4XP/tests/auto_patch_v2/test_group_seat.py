@@ -344,37 +344,47 @@ def test_groups_are_the_object_stages_cut_view(monkeypatch):
 
 
 def test_the_seats_read_at_publication_on_the_solved_surface():
-    """Review beta12-r2 §4 rules 0, 4-6 and §3: read on the solved surface
-    after stage 2 -- a pad-less group at median(S - y), a piece in the air
-    on its own ground, an aircraft on its feet, a carried piece at its
-    carrier's zero; a refused isolated witness falls to rule 5."""
+    """Review beta12-r2 §4 rules 0, 5-6 and §3, architecture review I2/I6:
+    read on the solved surface after stage 2 -- a pad-less group at
+    median(S - y), an aircraft on its feet, a piece riding its seed at the
+    seed's DISPLACEMENT on its own frame, a hanging piece riding only when
+    S leaves it a storey off; a refused isolated witness falls to rule 5."""
     from auto_patch_v2.constraints import group_publish as GPB
 
     class _Read:
         def at(self, lat, lon):
             return (100.0 + lon, True, "apron") if lat >= 0 else (100.0, False, None)
 
-    def rec(gid, contacts=(), at=None, ground_y=None, carrier=None):
-        return SimpleNamespace(gid=gid, contacts=contacts, at=at, ground_y=ground_y,
-                               carrier=carrier)
-    recs = {1: rec(1, ((0.0, 0.0, 0.5), (0.0, 0.2, 0.5), (0.0, 0.4, 0.5))),
-            2: rec(2, at=(0.0, 1.0), ground_y=-2.0),
+    def rec(gid, contacts=(), carrier=None, frame_z=None):
+        return SimpleNamespace(gid=gid, contacts=contacts, carrier=carrier, frame_z=frame_z)
+    recs = {1: rec(1, ((0.0, 0.0, 0.5), (0.0, 0.2, 0.5), (0.0, 0.4, 0.5)), frame_z=50.0),
             3: rec(3, ((0.0, 0.0, 0.0), (0.0, 0.04, 0.0), (0.0, 0.08, 0.0))),
-            4: rec(4, carrier=1),
-            5: rec(5, ((-1.0, 0.0, 0.0),))}
+            4: rec(4, carrier=1, frame_z=48.0),
+            5: rec(5, ((-1.0, 0.0, 0.0),)),
+            # rides seed 1 (z0 99.7 + 2.0 - 2.0): its contact at y 5 stands
+            # 4.7 m off S (100.0) -- a storey: it hangs
+            7: rec(7, ((0.0, 0.0, 5.0),), carrier=1, frame_z=50.0),
+            # the same piece at y 0.5: the ride lands within a storey of S --
+            # it stands on its own contacts (``hang_free``)
+            8: rec(8, ((0.0, 0.0, 0.5),), carrier=1, frame_z=50.0)}
     rows = [{"gid": 1, "z0": 0.0, "source": "ground", "read": "contacts"},
-            {"gid": 2, "z0": 0.0, "source": "authored", "read": "authored"},
             {"gid": 3, "z0": 0.0, "source": "isolated", "read": "isolated"},
             {"gid": 4, "z0": 0.0, "source": "rides", "read": "rides"},
             {"gid": 5, "z0": 0.0, "source": "isolated", "read": "isolated"},
-            {"gid": 6, "z0": 42.0, "source": "airside"}]
+            {"gid": 6, "z0": 42.0, "source": "airside"},
+            {"gid": 7, "z0": 0.0, "source": "hang", "read": "hang"},
+            {"gid": 8, "z0": 0.0, "source": "hang", "read": "hang"}]
     out, counts = GPB.resolve(rows, recs, _Read(), Law.load())
     z = {r["gid"]: r for r in out}
-    assert z[1]["z0"] == 99.7 and z[2]["z0"] == 103.0 and z[6]["z0"] == 42.0
+    assert z[1]["z0"] == 99.7 and z[6]["z0"] == 42.0
     # Z = max(median r, max r - motion step): 100.04 vs 100.08 - step
     assert z[3]["z0"] == 100.04 and z[3]["source"] == "isolated"
-    assert z[4]["z0"] == 99.7 and z[4]["source"] == "rides"
+    # I2: the seed's displacement 99.7 - 50.0 on the piece's frame 48.0
+    assert z[4]["z0"] == 97.7 and z[4]["source"] == "rides"
     assert z[5]["source"] == "ground" and z[5]["refused"] == "no_surface"
     assert z[5]["z0"] == 100.0
+    assert z[7]["z0"] == 99.7 and z[7]["source"] == "rides"
+    assert z[8]["z0"] == 99.5 and z[8]["source"] == "ground"
     assert counts["rides"] == 1 and counts["isolated"] == 2
+    assert counts["hang"] == 1 and counts["hang_free"] == 1
 

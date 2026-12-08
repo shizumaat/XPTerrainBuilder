@@ -15,16 +15,18 @@ seat is only the estimate the witness rules use.
   door with no reading on a pad-less group; rule 6: no contact cell, its
   lowest footed parts' centres; a FREE seat stage 2 left without a datum):
   ``z0 = median(S - y)`` over the record's ``contacts``.
-* ``authored`` (rule 4: a piece in the air with no carrier): ``z0 = S -
-  ground_y`` at its place -- its own ground, its authored height kept.
 * ``isolated`` (§3): ``isolated_seat.seat`` over its lowest contact feet,
   ``Z = max(median(r), max(r) - motion_step_m)``, ``r = S - y``, once its
   surface witnesses hold: every foot on a patch face (I5 ``no_surface``)
   and off every pad (I5 ``pad``), ``r`` spreading no more than
   ``split_tol_m`` (I6 ``spread``).  A refusal seats it by rule 5 and is
   listed (``refused``).
-* ``rides`` (rule 0: a piece in the air with a carrier): its carrier's
-  zero, read last; a carrier with no seat leaves it to rule 4.
+* ``rides`` (rule 0, architecture review I6 (1)): its seed's DISPLACEMENT
+  (I2: ``z0 - frame_z``) on its own frame, read last; a seed with no seat
+  leaves it to rule 5.
+* ``hang`` (I6 (2)): it rides as above when that leaves its contacts a
+  storey or more off S (median), else rule 5 on its own contacts
+  (``hang_free``).
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -75,14 +77,6 @@ def _rule5(rec: _t.Any, read: SolvedReader) -> "float | None":
     return float(statistics.median(z - y for _a, _b, y, z, _f, _r in got)) if got else None
 
 
-def _authored(rec: _t.Any, read: SolvedReader) -> "float | None":
-    at, gy = getattr(rec, "at", None), getattr(rec, "ground_y", None)
-    if at is None:
-        return None
-    z = read.at(*at)[0]
-    return None if z is None else z - float(gy or 0.0)
-
-
 def _isolated(rec: _t.Any, read: SolvedReader, law: _t.Any, pads: _t.Container[str]
               ) -> tuple["float | None", str]:
     """``(zero, "")`` or ``(None, the refused witness)`` (module doc)."""
@@ -114,8 +108,8 @@ def resolve(rows: _t.Sequence[dict], records: _t.Mapping[int, _t.Any], read: Sol
         if how is None or rec is None:
             out.append(r)
             continue
-        if how == "rides":
-            rides.append((r, rec))
+        if how in ("rides", "hang"):
+            rides.append((r, rec, how))
             continue
         z = None
         if how == "isolated":
@@ -123,8 +117,6 @@ def resolve(rows: _t.Sequence[dict], records: _t.Mapping[int, _t.Any], read: Sol
             if why:
                 r.update(source="ground", refused=why)
                 z = _rule5(rec, read)
-        elif how == "authored":
-            z = _authored(rec, read)
         else:
             z = _rule5(rec, read)
         counts[how] = counts.get(how, 0) + 1
@@ -134,15 +126,37 @@ def resolve(rows: _t.Sequence[dict], records: _t.Mapping[int, _t.Any], read: Sol
             counts[f"{how}_estimate"] = counts.get(f"{how}_estimate", 0) + 1
         out.append(r)
     zero = {int(r["gid"]): r["z0"] for r in out}
-    for r, rec in rides:
-        z = zero.get(int(getattr(rec, "carrier", -1) if rec.carrier is not None else -1))
+    from ..law.tables import storey_m
+    storey = storey_m(law)
+    for r, rec, how in rides:
+        z = _ride(rec, records, zero)
+        if z is not None and how == "hang":
+            got = _contacts(rec, read)
+            off = [z + y - s for _a, _b, y, s, _f, _r in got]
+            if off and abs(statistics.median(off)) < storey:
+                z, how = None, "hang_free"
         if z is None:
-            r["source"] = "authored"
-            z = _authored(rec, read)
-        counts["rides" if r["source"] == "rides" else "authored"] = counts.get(
-            "rides" if r["source"] == "rides" else "authored", 0) + 1
+            r["source"] = "ground"
+            z = _rule5(rec, read)
+            how = how if how == "hang_free" else "rides_free"
+        else:
+            r["source"] = "rides"
+        counts[how] = counts.get(how, 0) + 1
         if z is not None:
             r["z0"] = round(float(z), 3)
         zero[int(r["gid"])] = r["z0"]
         out.append(r)
     return out, counts
+
+
+def _ride(rec: _t.Any, records: _t.Mapping[int, _t.Any], zero: _t.Mapping[int, float]
+          ) -> "float | None":
+    """A piece's zero riding its seed: the seed's displacement ``z0 -
+    frame_z`` on the piece's own frame (I2); ``None``: no seated seed."""
+    c = getattr(rec, "carrier", None)
+    z = None if c is None else zero.get(int(c))
+    if z is None or z != z:
+        return None
+    seed = records.get(int(c))
+    fs, fp = getattr(seed, "frame_z", None), getattr(rec, "frame_z", None)
+    return float(z) if fs is None or fp is None else float(z) - float(fs) + float(fp)

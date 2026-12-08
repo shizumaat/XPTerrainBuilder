@@ -8,17 +8,25 @@ one anchor, then we just realign the anchor with the building and set the
 MSL level."  So, for every placement row of the rebake plan, before the
 per-body chain (``placement_plan.build_splits``) ever sees it:
 
-* a row wholly inside ONE seated rigid group (record ``cls`` building) keeps
-  its authored file, point and heading; only its height changes: it is
-  written ``OBJECT_MSL`` at ``z0 + offset`` (``model.placement.MslSeat``),
-  ``z0`` the group's published zero and ``offset`` the row's TRUE offset
-  over the group's frame (:func:`row_offsets`);
-* a row whose parts belong to more than one group is cut, ONE body per group
-  (``multi_group``), the file with pristine ``y`` at the authored point --
-  named by its partition, so every placement of the resource cut the same
-  way reuses it -- and each body's row ``OBJECT_MSL`` at its group's height;
-  groups whose heights for this row agree within :data:`RIGID_TOL_M` share
-  a body (they do not need their group for seating);
+* a row wholly inside ONE seated body (record ``cls`` building or
+  isolated) keeps its authored file, point and heading.  Its file origin
+  WANTS ``P_u + dz`` = ``z0 + offset`` (architecture review I2: ``z0`` the
+  body's published zero, ``offset`` the row's ``Member.offset_m`` over the
+  record's ONE frame, ``airport/group_frame``).  ON-GROUND FIRST (I7,
+  owner RULINGS 2026-12-08c): where X-Plane's own placement of the
+  authored row (``landing``: the surface at its point, plus its AGL lift)
+  stands within the visibility bar of that (0.05 m on a pavement seat, 0.5
+  m elsewhere) the row is NOT rewritten; a body standing on the airside
+  (``isolated``, I5) is never rewritten (12-08b (2)); else it is written
+  ``OBJECT_MSL`` at ``wanted`` (``model.placement.MslSeat``); an
+  ``OBJECT_MSL``-authored row is always written;
+* a row whose parts belong to several bodies is ONE ROW where their
+  heights agree within the visibility bar and ``coarsen_reach_m`` (I3);
+  else it is cut, one file per agreeing set (``multi_group``), with pristine
+  ``y`` at the authored point -- named by its partition, so every placement
+  of the resource cut the same way reuses it -- each set's row
+  ``OBJECT_MSL`` at its largest body's height, every cut listed with its
+  measured difference;
 * a non-rigid piece in such a row (a soft or isolated group's parts, parts
   no group reads) RIDES the rigid body its own ground agrees with within
   ``split_tol_m`` (or whose ground does not read); the rest are cut
@@ -33,16 +41,6 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
 * everything else -- rows holding a connector, bridge, pit or shell part, a
   free line with no rigid part, an isolated group alone, or a building group
   with no published zero -- stays with the per-body chain, counted by why.
-
-THE TRUE ROW OFFSET (R2 review "R3 flag").  ``Member.offset_m`` is the
-unit's authored lift, not the offset of the row's ``y = 0`` over the group
-datum: the group record's maps hold each row in its own file frame
-(``unit_underside._Placer``: ``y - zero_y``), so the published ``z0`` is the
-height of the map frame's zero of the group's REFERENCE unit (the unit
-holding most of its part area), and a row of unit ``u`` stands its map zero
-at ``z0 + P_u - P_ref`` with ``P = anchor_z + agl_m`` (the partition's own
-frame, the one the group's contacts were read in), its file origin
-``zero_y`` lower.  No mesh is read for a rigid group.
 
 Nothing here names a pack, an object or an airport.
 """
@@ -59,18 +57,22 @@ from ..model.group_record import records_of
 from ..model.placement import Anchor, Body, Kept, MslSeat, PlacementRef, Split
 from .dsf import row_of
 
-__all__ = ["RIGID_TOL_M", "TAG", "MSL_WHY", "GroupWrite", "row_offsets", "write_groups", "rest_of", "without_rows",
+__all__ = ["TAG", "MSL_WHY", "GroupWrite", "write_groups", "rest_of", "without_rows",
            "reason_of"]
 
-#: two groups whose heights for one row agree within this need no cut (the
-#: O1_rigidity bar of spec §7 R3: one zero per group, spread 0.01 m)
-RIGID_TOL_M = 0.01
+#: the visibility bar (RULINGS 2026-09-12y; 12-08b (3)): on pavement, else
+_BAR_PAVE_M, _BAR_M = 0.05, 0.5
+#: the seat sources whose contact is pavement (the door line, a held pad,
+#: a body standing on the airside)
+_PAVED = frozenset({"airside", "held", "isolated"})
 #: every G4 body's ``anchor_reason`` starts ``"G4 <reason>"``
 TAG = "G4"
 #: ``MslSeat.why`` of a row G4 seats whole
 MSL_WHY = "group"
 #: the classes whose parts keep the per-body chain (their class code)
 _CHAIN_CLASSES = frozenset({"long_connector", "bridge", "pit", "shell"})
+#: the classes whose records carry a seat G4 writes by (I5: ``isolated``)
+_SEATED = frozenset({"building", "isolated"})
 
 
 @_dc.dataclass(frozen=True)
@@ -91,6 +93,11 @@ class GroupWrite:
     frames: tuple = ()
     counts: _t.Mapping[str, int] = _dc.field(default_factory=dict)
     zeros: _t.Mapping[int, tuple] = _dc.field(default_factory=dict)
+    #: I7: ``(row index, landing, wanted)`` of every row left on the ground
+    landed: tuple = ()
+    #: I3: ``(row index, (height, ...))`` of every cut row, its bodies'
+    #: measured heights
+    cuts: tuple = ()
 
 
 def reason_of(anchor_reason: str) -> "str | None":
@@ -100,39 +107,6 @@ def reason_of(anchor_reason: str) -> "str | None":
     if not s.startswith(TAG + " "):
         return None
     return s.split()[1]
-
-
-# ── the frame ─────────────────────────────────────────────────────────
-
-def _p_of(u: _t.Any) -> float:
-    """``P_u``: where the partition stood the unit's map zero (module doc);
-    the authored lift alone in a plan written before ``Unit.anchor_z``."""
-    az = getattr(u, "anchor_z", None)
-    return float(u.agl_m) + (float(az) if az is not None else 0.0)
-
-
-def row_offsets(plan: _t.Any, records: _t.Sequence[_t.Any]) -> dict[tuple[str, int], float]:
-    """``(member id, gid) -> offset``: the height of the row's file origin
-    over its group's published zero (module doc), for every member holding
-    a part of a group in ``records``."""
-    gid_of = {int(q): int(r.gid) for r in records for q in r.pids}
-    area: dict[int, collections.Counter] = collections.defaultdict(collections.Counter)
-    p_of: dict[int, float] = {}
-    for ui, u in enumerate(plan.units):
-        p_of[ui] = _p_of(u)
-        for m in u.members:
-            for p in m.parts:
-                g = gid_of.get(int(p.pid))
-                if g is not None:
-                    area[g][ui] += max(float(p.area_m2), 1e-6)
-    ref = {g: p_of[c.most_common(1)[0][0]] for g, c in area.items()}
-    out: dict[tuple[str, int], float] = {}
-    for ui, u in enumerate(plan.units):
-        for m in u.members:
-            zy = float(getattr(m, "zero_y", 0.0) or 0.0)
-            for g in {gid_of[int(p.pid)] for p in m.parts if int(p.pid) in gid_of}:
-                out[(m.id, g)] = round(p_of[ui] - ref[g] - zy, 4)
-    return out
 
 
 # ── one row ───────────────────────────────────────────────────────────
@@ -166,17 +140,30 @@ def _box(parts: _t.Sequence[_t.Any]) -> tuple:
             max(b[2] for b in bs), max(b[3] for b in bs))
 
 
-def _rigid_bodies(by_gid: _t.Mapping[int, list], zg: _t.Mapping[int, float]) -> list[_Body]:
-    """One body per group, groups within :data:`RIGID_TOL_M` joined
-    (largest group first)."""
+def _rigid_bodies(by_gid: _t.Mapping[int, list], zg: _t.Mapping[int, float],
+                  bar: _t.Callable[[int, int], float], reach_m: float) -> list[_Body]:
+    """I3: one body per set of groups whose heights agree within the bar
+    (``bar(g, h)``) and lie within ``reach_m`` of the set (largest group
+    first; the set stands at its largest group's height)."""
     out: list[_Body] = []
     for g in sorted(by_gid, key=lambda k: (-len(by_gid[k]), k)):
-        hit = next((b for b in out if abs(b.z - zg[g]) <= RIGID_TOL_M), None)
+        box = _box(by_gid[g])
+        hit = next((b for b in out if abs(b.z - zg[g]) <= bar(b.gid, g)
+                    and _gap_m(_box(b.parts), box) <= reach_m), None)
         if hit is None:
             out.append(_Body(zg[g], list(by_gid[g]), "rigid", g))
         else:
             hit.parts.extend(by_gid[g])
     return out
+
+
+def _gap_m(a: tuple, b: tuple) -> float:
+    """:func:`_gap` in metres (a degree of latitude ~111.2 km; longitude
+    scaled at the boxes' latitude)."""
+    import math
+    dla = max(0.0, a[0] - b[2], b[0] - a[2])
+    dlo = max(0.0, a[1] - b[3], b[1] - a[3]) * math.cos(math.radians(0.5 * (a[0] + a[2])))
+    return 111_195.0 * math.hypot(dla, dlo)
 
 
 def _gap(a: tuple, b: tuple) -> float:
@@ -296,9 +283,12 @@ class _Ctx:
 
     def __init__(self, plan, records, surface, tol_m, reach_m, storey_m, write):
         self.rec_of = {int(q): r for r in records for q in r.pids}
-        self.off = row_offsets(plan, [r for r in records if not r.excepted])
+        # I2: each row's file origin over its body's frame zero
+        self.off = {(str(m.row), int(r.gid)): float(m.offset_m)
+                    for r in records for m in r.members}
         self.surface, self.tol_m, self.reach_m, self.write = surface, tol_m, reach_m, write
         self.storey_m = storey_m
+        self.by_gid = {int(r.gid): r for r in records}
         self.cuts: dict = {}
         self.directives: dict = {}
         self.counts: collections.Counter = collections.Counter()
@@ -307,6 +297,14 @@ class _Ctx:
     def z0(r: _t.Any) -> "float | None":
         s = getattr(r, "seat", None) or {}
         return None if s.get("z0") is None else float(s["z0"])
+
+    def paved(self, gid: int) -> bool:
+        r = self.by_gid.get(gid)
+        return (getattr(r, "seat", None) or {}).get("source") in _PAVED
+
+    def bar(self, g: int, h: int) -> float:
+        """I3: the visibility bar between two bodies' heights."""
+        return _BAR_PAVE_M if self.paved(g) and self.paved(h) else _BAR_M
 
 
 def _route(m: _t.Any, ctx: _Ctx) -> str:
@@ -317,14 +315,13 @@ def _route(m: _t.Any, ctx: _Ctx) -> str:
         return "chain_no_parts"
     if any(r is not None and r.cls in _CHAIN_CLASSES for r, _p in cls):
         return "chain_excepted"
-    rigid = [r for r, _p in cls if r is not None and r.cls == "building"]
+    rigid = [r for r, _p in cls if r is not None and r.cls in _SEATED]
     if any(ctx.z0(r) is None for r in rigid):
         return "chain_unseated"
     if rigid:
         return "rigid"
-    if any(p.line for _r, p in cls) or any(r is not None and r.cls == "isolated"
-                                           for r, _p in cls):
-        return "chain_line_or_isolated"
+    if any(p.line for _r, p in cls):
+        return "chain_line"
     return "authored"
 
 
@@ -335,13 +332,13 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
     rest = []
     for p in m.parts:
         r = ctx.rec_of.get(int(p.pid))
-        if r is not None and r.cls == "building":
+        if r is not None and r.cls in _SEATED:
             by_gid[int(r.gid)].append(p)
         else:
             rest.append(p)
     zg = {g: ctx.z0(ctx.rec_of[int(ps[0].pid)]) + ctx.off[(m.id, g)]
           for g, ps in by_gid.items()}
-    bodies = _rigid_bodies(by_gid, zg)
+    bodies = _rigid_bodies(by_gid, zg, ctx.bar, ctx.reach_m)
     if rest:
         bodies = _settle_rest(bodies, _pieces(rest, ctx.rec_of), zy, ctx)
     return bodies
@@ -379,6 +376,8 @@ def _write_row(m: _t.Any, idx: int, row: _t.Any, ctx: _Ctx, out: dict) -> None:
     ref = PlacementRef(idx, str(row.def_path), float(row.lon), float(row.lat),
                        float(row.heading_deg))
     out["zeros"][idx] = tuple(round(b.z, 4) for b in bodies)
+    if len(bodies) == 1 and _on_ground(m, idx, row, bodies[0], ctx, out):
+        return
     if len(bodies) == 1 and not _directive(m, ctx.directives):
         comps = tuple(sorted({int(p.comp) for p in m.parts}))
         out["msl"].append(_seat(idx, row, bodies[0].z))
@@ -394,7 +393,47 @@ def _write_row(m: _t.Any, idx: int, row: _t.Any, ctx: _Ctx, out: dict) -> None:
         return
     out["splits"].append(Split(ref, tuple(_body(k, b, comps[k], names[k], row)
                                           for k, b in enumerate(bodies))))
+    out["cuts"].append((idx, tuple(round(b.z, 3) for b in bodies)))
     ctx.counts["g4_rows_cut"] += 1
+
+
+def _landing(row: _t.Any, surface: _t.Callable) -> "float | None":
+    """Where X-Plane stands the authored row's file origin (I7): the
+    surface at its point plus its AGL lift; ``None`` for an ``OBJECT_MSL``
+    row or off the surface."""
+    kind = str(getattr(row, "kind", "OBJECT"))
+    if kind == "OBJECT_MSL":
+        return None
+    g = surface(float(row.lat), float(row.lon))
+    if g is None or g != g:
+        return None
+    lift = float(getattr(row, "elevation", 0.0) or 0.0) if kind == "OBJECT_AGL" else 0.0
+    return float(g) + lift
+
+
+def _on_ground(m: _t.Any, idx: int, row: _t.Any, b: _Body, ctx: _Ctx, out: dict) -> bool:
+    """I7: the whole row is left as authored when X-Plane already stands it
+    within the bar of where its body wants it, or its body stands on the
+    airside (module doc); ``True`` when kept."""
+    if float(getattr(m, "zero_y", 0.0) or 0.0) != 0.0:
+        return False
+    land = _landing(row, ctx.surface)
+    if land is None:
+        return False
+    rec = ctx.by_gid.get(b.gid)
+    air = rec is not None and rec.cls == "isolated"
+    bar = _BAR_PAVE_M if ctx.paved(b.gid) else _BAR_M
+    if not air and abs(land - b.z) > bar:
+        return False
+    out["kept"].append(Kept(idx, m.resource, "g4_on_ground"))
+    out["landed"].append((idx, round(land, 3), round(b.z, 3)))
+    out["frames"].append(Split(
+        PlacementRef(idx, str(row.def_path), float(row.lon), float(row.lat),
+                     float(row.heading_deg)),
+        (_body(0, _dc.replace(b, z=land), tuple(sorted({int(p.comp) for p in m.parts})),
+               m.resource, row),)))
+    ctx.counts["g4_rows_on_ground"] += 1
+    return True
 
 
 def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: float,
@@ -410,7 +449,8 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
         return GroupWrite(counts={"g4_records": 0})
     rows = list(getattr(dump, "placements", ()) or ())
     ctx = _Ctx(plan, records, surface, tol_m, reach_m, storey_m, write)
-    out: dict[str, _t.Any] = {"msl": [], "splits": [], "frames": [], "kept": [], "zeros": {}}
+    out: dict[str, _t.Any] = {"msl": [], "splits": [], "frames": [], "kept": [], "zeros": {},
+                              "landed": [], "cuts": []}
     taken, ids = set(), set()
     for u in plan.units:
         for m in u.members:
@@ -426,13 +466,16 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
             if how == "authored":
                 out["kept"].append(Kept(idx, m.resource, "g4_row_seat"))
             else:
-                taken.add(idx)
+                n = len(out["kept"])
                 _write_row(m, idx, rows[idx], ctx, out)
+                if len(out["kept"]) == n:
+                    taken.add(idx)
     files = tuple(f for fs in ctx.cuts.values() if fs for f in fs)
     ctx.counts["g4_records"] = len(records)
     return GroupWrite(tuple(out["msl"]), tuple(out["splits"]), files, tuple(out["kept"]),
                       frozenset(taken), frozenset(ids), tuple(out["frames"]),
-                      dict(sorted(ctx.counts.items())), out["zeros"])
+                      dict(sorted(ctx.counts.items())), out["zeros"], tuple(out["landed"]),
+                      tuple(out["cuts"]))
 
 
 def rest_of(plan: _t.Any, gw: GroupWrite) -> _t.Any:

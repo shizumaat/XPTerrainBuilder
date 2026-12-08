@@ -35,6 +35,11 @@ the pads the G3 mint would make from the group records -- count, area,
 groups gaining a pad, airside overlap, overlap between groups, vertex
 growth, pieces under 50 m2, and the STOP verdict.
 
+``--frame`` (architecture review beta12-seating-arch-review-20261208 §7
+S0; library ``tools/underside_frame.py``): anchor families, the
+several-family structures before / after the one frame (I1), I4 failed
+reads, I6 seeds and pieces, I5 bodies on the airside, and the STOPs.
+
 ``--doors`` (review beta12-r2-review-20261207 §6 S0; library
 ``tools/underside_doors.py``): per record the old door against the wall
 door, the class and the isolated witness, the piece verdict and carrier,
@@ -413,7 +418,21 @@ def main(argv=None) -> int:
     ap.add_argument("--pads", action="store_true",
                     help="spec beta12 G3a: the G3 pad mint vs today's pads over the "
                          "CAPTURES (tools/underside_pads)")
+    ap.add_argument("--frame", action="store_true",
+                    help="arch review beta12 S0: anchor families, several-family "
+                         "structures before/after the one frame, I4, I6, I5 over the "
+                         "CAPTURES (tools/underside_frame)")
     a = ap.parse_args(argv)
+    if a.frame:
+        import underside_frame as _uf
+        results = []
+        for path in a.captures:
+            res = _uf.frame_of(path)
+            print("\n".join(_uf.frame_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        return 0
     if a.doors:
         import underside_doors as _ud
         results = []

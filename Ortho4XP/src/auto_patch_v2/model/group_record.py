@@ -47,8 +47,9 @@ class Member:
     ``relation`` (:data:`RELATIONS`; ``rides:<gid>`` / ``connects:<a>,<b>``
     carry the other groups), ``strength`` (``exact``: one file or an
     MSL-authored row; ``assumed``: a separately placed on-ground row) and
-    ``offset_m``, the authored height of the row's ``y = 0`` over the group
-    datum (``agl_m - zero_y``; spec §10: not traced, R3 verifies)."""
+    ``offset_m``, the height of the row's file origin over the group's
+    frame zero (architecture review I1/I2, ``airport/group_frame``:
+    ``P_u - P_ref - zero_y``): the row stands at ``z0 + offset_m``."""
 
     row: str
     pids: tuple[int, ...]
@@ -213,11 +214,11 @@ class GroupRecord:
     line's cells (lat, lon) for the record card; ``contacts`` at most 64
     ``(lat, lon, y)`` of the cells its ground seat reads (its largest
     contact level's ground-meeting cells; an ``isolated`` group's lowest
-    contact feet; with no water cell, its lowest footed parts' centres and
-    bases); ``piece`` ``air`` | ``standing`` for a piece -- a record every
-    row of which another group holds (``airport/group_piece``) --, its ``carrier`` (a
-    piece in the air rides that group's zero) and ``ground_y`` its row's
-    ground line (``-Unit.agl_m``, the seat's rule 4)."""
+    contact feet; with no floor of its own, its lowest geometry, I4);
+    ``piece`` ``air`` (rides its seed) | ``hang`` (rides it when S leaves
+    its lowest geometry a storey off, decided at publication) for a piece
+    (architecture review I6, ``airport/group_attach``), its ``carrier`` (the
+    seed) and ``ground_y`` its row's ground line (``-Unit.agl_m``)."""
 
     gid: int
     cls: str
@@ -241,6 +242,12 @@ class GroupRecord:
     piece: str = ""
     carrier: "int | None" = None
     ground_y: "float | None" = None
+    #: I1 (``airport/group_frame``): ``P_ref``, the height X-Plane stands the
+    #: frame's ``y = 0`` at with every row on its own anchor -- every ``y``
+    #: of the record is over it, and a seat's displacement is ``z0 - frame_z``
+    frame_z: "float | None" = None
+    #: I4: the lowest ``y`` of the group's solid geometry in its frame
+    base_y: "float | None" = None
     #: the keys of the group's underside and water maps (in memory only)
     map_keys: tuple = _dc.field(default=(), compare=False)
     #: the keys of its UNDERSIDE maps alone (``Airport.undersides``; the
@@ -271,7 +278,8 @@ class GroupRecord:
                 "at": None if self.at is None else list(self.at),
                 "door_cells": [list(p) for p in self.door_cells],
                 "contacts": [list(p) for p in self.contacts],
-                "piece": self.piece, "carrier": self.carrier, "ground_y": self.ground_y}
+                "piece": self.piece, "carrier": self.carrier, "ground_y": self.ground_y,
+                "frame_z": self.frame_z, "base_y": self.base_y}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping) -> "GroupRecord":
@@ -296,7 +304,9 @@ class GroupRecord:
                    tuple(trip(p) for p in d.get("contacts") or ()),
                    str(d.get("piece") or ""),
                    None if d.get("carrier") is None else int(d["carrier"]),
-                   None if d.get("ground_y") is None else float(d["ground_y"]))
+                   None if d.get("ground_y") is None else float(d["ground_y"]),
+                   None if d.get("frame_z") is None else float(d["frame_z"]),
+                   None if d.get("base_y") is None else float(d["base_y"]))
 
 
 def records_of(plan: _t.Any) -> tuple[GroupRecord, ...]:

@@ -133,14 +133,33 @@ def _map_cells(m: _t.Any) -> "tuple[np.ndarray, ...] | None":
             tread[ii, jj], np.full(len(ii), float(g.step)))
 
 
-def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Contacts]:
+def _shift(airport: _t.Any, key: tuple, gid: int,
+           ref: "_t.Mapping[int, float] | None") -> float:
+    """The move of map ``key``'s heights into group ``gid``'s frame
+    (``airport/group_frame``, architecture review I1): its water layers'
+    frame ``zero`` less the group's ``P_ref``; 0 with either unread."""
+    w = (getattr(airport, "water", None) or {}).get(key)
+    if ref is None or gid not in ref or w is None or getattr(w, "zero", None) is None:
+        return 0.0
+    return float(w.zero) - float(ref[gid])
+
+
+def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int],
+                   ref: "_t.Mapping[int, float] | None" = None) -> dict[int, _Contacts]:
     """``gid -> its contact cells`` over the maps ``by_map`` assigns
-    (:func:`map_groups`)."""
+    (:func:`map_groups`); ``ref`` (gid -> ``P_ref``): every height in its
+    group's ONE frame (``airport/group_frame``), a several-family cluster
+    read off its own framed map (``WaterLayers.seat``)."""
     maps = getattr(airport, "undersides", None) or {}
+    water = getattr(airport, "water", None) or {}
     got: dict[int, list] = {}
     for key, gid in sorted(by_map.items(), key=lambda kv: str(kv[0])):
-        cells = _map_cells(maps[key])
+        framed = getattr(water.get(key), "seat", None) if ref is not None else None
+        cells = _map_cells(framed if framed is not None else maps[key])
         if cells is not None:
+            dz = _shift(airport, key, gid, ref)
+            if dz:
+                cells = (cells[0], cells[1], cells[2] + dz, *cells[3:])
             got.setdefault(gid, []).append(cells)
     return {g: _lowest(_Contacts(*(np.concatenate(a) for a in zip(*cs, strict=True))))
             for g, cs in got.items()}
@@ -318,6 +337,9 @@ class _Water:
     stand: np.ndarray
     step: np.ndarray
     wall: "np.ndarray | None" = None
+    #: per cell the partition unit (anchor family) of its touch
+    #: (``airport/group_frame``; ``-1`` unknown, ``None`` unread)
+    fam: "np.ndarray | None" = None
 
     def take(self, mask: np.ndarray) -> "_Water":
         """The cells under ``mask``."""
@@ -329,9 +351,12 @@ class _Water:
         return np.ones(len(self.h), bool) if self.wall is None else self.wall
 
 
-def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Water]:
+def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int],
+                 ref: "_t.Mapping[int, float] | None" = None) -> dict[int, _Water]:
     """``gid -> its water cells`` over the water maps ``by_map`` assigns
-    (:func:`map_groups` with ``maps=airport.water``)."""
+    (:func:`map_groups` with ``maps=airport.water``); ``ref`` (gid ->
+    ``P_ref``): every height moved into its group's ONE frame
+    (``airport/group_frame``, architecture review I1) BEFORE the stack."""
     maps = getattr(airport, "water", None) or {}
     got: dict[int, list] = {}
     for key, gid in sorted(by_map.items(), key=lambda kv: str(kv[0])):
@@ -340,16 +365,20 @@ def _water_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _
         if not len(ii):
             continue
         e, n = w.centres(ii, jj)
-        u, ed = w.under[ii, jj].astype(float), w.edge[ii, jj].astype(float)
+        dz = _shift(airport, key, gid, ref)
+        u, ed = w.under[ii, jj].astype(float) + dz, w.edge[ii, jj].astype(float) + dz
         h = np.fmin(u, ed)
         with np.errstate(invalid="ignore"):
             surf = np.isfinite(u) & ~(ed < u - LEVEL_DZ)
             wall = np.isfinite(ed) & (ed <= h + LEVEL_DZ)
+        fam = getattr(w, "fam", None)
+        fam = (np.asarray(fam[ii, jj], np.int64) if fam is not None else
+               np.full(len(ii), int(getattr(w, "family", -1)), np.int64))
         got.setdefault(gid, []).append((
             np.asarray(e, float), np.asarray(n, float), h, u, surf,
-            w.wtread[ii, jj].astype(float), w.ubase[ii, jj].astype(float),
-            w.stand[ii, jj].astype(float),
-            np.full(len(ii), float(w.step)), wall))
+            w.wtread[ii, jj].astype(float) + dz, w.ubase[ii, jj].astype(float) + dz,
+            w.stand[ii, jj].astype(float) + dz,
+            np.full(len(ii), float(w.step)), wall, fam))
     return {g: _stacked(_Water(*(np.concatenate(a) for a in zip(*cs, strict=True))))
             for g, cs in got.items()}
 

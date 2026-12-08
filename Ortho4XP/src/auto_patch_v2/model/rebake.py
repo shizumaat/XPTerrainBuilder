@@ -358,7 +358,7 @@ class Unit:
     #: the anchor the partition placed this unit's members on (``obj8.
     #: PlacedObject.anchor_z``) -- with ``agl_m`` the height its rows'
     #: ``y = 0`` stood at when the groups were read, so two units of one
-    #: group keep their authored relation (``group_write.row_offsets``).
+    #: group keep their authored relation (``airport/group_frame``, I1).
     #: ``None`` in a plan written before the field.
     anchor_z: "float | None" = None
 

@@ -10,8 +10,8 @@ RECORD -- ``groups`` of ``o4_v2_rebake_<ICAO>.json`` -- read on
 
 * ``R_door`` -- ``z0 + door.y - S`` at the record's door cells: the share
   within 0.05 m, p95 and worst; fails over 0.5 m (12-07a (7) reach).
-* ``R_contact`` -- ``z0 + y - S`` at the record's own contact samples
-  (``contacts``): bar 0.05 m on pavement roles, 0.5 m elsewhere; ``+``
+* ``R_contact`` -- the MEDIAN ``z0 + y - S`` over the record's own contact
+  samples (``contacts``; RULINGS 2026-12-08b (3), their spread reported): bar 0.05 m on pavement roles, 0.5 m elsewhere; ``+``
   floats, ``-`` buried.  Judged where the seat reads them (every source
   but ``airside``, ``held``, ``groundside``, ``rides`` and ``authored``).
 * ``R_carried`` -- a carried piece's z0 less its carrier's; bar 0.05 m.
@@ -85,16 +85,22 @@ def _door(rec, z0, surface):
 
 
 def _contact(rec, z0, surface, role, pavement):
-    worst = None
+    """The MEDIAN ``z0 + y - S`` over the contact samples (RULINGS
+    2026-12-08b (3): the seat is gated, the spread under a rigid base is the
+    G3 ground condition, reported), its bar by the samples' majority face
+    (pavement 0.05 m, else 0.5 m)."""
+    gaps, paved = [], 0
     for c in rec.get("contacts") or ():
         g = surface(float(c[0]), float(c[1]))
         if g is None or math.isnan(g):
             continue
-        gap = z0 + float(c[2]) - g
-        bar = PAVE_M if role(float(c[0]), float(c[1])) in pavement else GROUND_M
-        k = (abs(gap) - bar, gap, bar)
-        worst = k if worst is None or k > worst else worst
-    return None if worst is None else {"v": round(worst[1], 3), "bar": worst[2]}
+        gaps.append(z0 + float(c[2]) - g)
+        paved += role(float(c[0]), float(c[1])) in pavement
+    if not gaps:
+        return None
+    bar = PAVE_M if 2 * paved > len(gaps) else GROUND_M
+    return {"v": round(statistics.median(gaps), 3), "bar": bar,
+            "spread": round(max(gaps) - min(gaps), 3)}
 
 
 def _held_off(rec, z0, surface, role, pads):

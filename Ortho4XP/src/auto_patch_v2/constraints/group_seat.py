@@ -24,8 +24,10 @@ of one group sharing a vertex are one level.
 THE SEAT, in the owner's order (review ``beta12-r2-review-20261207`` §4,
 replacing core §3.2):
 
-0. ``rides`` -- a PIECE IN THE AIR (``airport/group_piece``) with a carrier
-   is a member of that group at its zero (read at publication, after it).
+0. ``rides`` -- a PIECE (architecture review I6, ``airport/group_attach``)
+   rides its SEED at the seed's displacement (read at publication, after
+   it): ``ring`` always, ``hang`` when the ride leaves its lowest geometry
+   a storey or more off S (else its own contacts on S, listed).
 1. ``airside`` -- THE DOOR LINE (§2, 12-07a (4)): ``z0 = A - y``, ``y``
    the record's WALL door line (the modal bottom of its airside-facing
    walls) and ``A`` the median of stage 1's solved airside level at the
@@ -43,14 +45,14 @@ replacing core §3.2):
    y`` of its contacts).  A pad-carrying group with no pavement contact is
    placed the same way (lane lb12r2b's reading: pins come only from rules
    1-3, and no DEM value may pin).
-4. ``authored`` -- a piece in the air with no carrier: its own ground
-   (publication).
+4. (gone: architecture review §6 discards the ``authored`` source.)
 5. a pad-less ``groundside`` / ``ground`` group (and a door with no reading
-   on one): ``median(S - y)`` over its largest contact level's cells, ``S``
-   the SOLVED surface, read at publication; nothing is pinned by it.
-6. no contact cell: its lowest footed parts' centres, as 5.
+   on one): ``median(S - y)`` over its own floor's cells (I4), ``S`` the
+   SOLVED surface, read at publication; nothing is pinned by it.
+6. no floor of its own: its own lowest geometry, as 5 (I4).
 
-``isolated`` (§3) is seated at publication by its class seat
+``isolated`` (I5: a body on the airside) is seated at publication by
+``isolated_seat.seat`` over its lowest contact feet
 (``constraints/group_publish``).  A seat read at publication carries
 ``read`` and its between-stages estimate; a non-excepted group with no
 estimate is UNSEATED: counted and listed with its place (bar 0).
@@ -106,7 +108,7 @@ MULTI_MIN = 3
 #: (a pad-less seat of these sources is read at publication and pins nothing)
 FREE = frozenset({"groundside", "ground"})
 #: every seat's source, in the owner's order (module doc)
-_SOURCES = ("rides", "airside", "held", "groundside", "ground", "authored", "isolated")
+_SOURCES = ("rides", "airside", "held", "groundside", "ground", "isolated")
 #: the key of the stage-2 report and of the published seats
 REPORT_KEY = "group_seat"
 #: two pins on one vertex further apart than this leave it unpinned (m)
@@ -139,7 +141,7 @@ class GroupSeat:
     #: registered level of its held block)
     kept: tuple[tuple[int, str], ...] = ()
     #: the rule ``constraints/group_publish`` reads its zero by at
-    #: publication (``contacts`` | ``authored`` | ``isolated`` | ``rides``;
+    #: publication (``contacts`` | ``isolated`` | ``rides`` | ``hang``;
     #: ``""``: seated here) and, riding, its carrier
     read: str = ""
     carrier: "int | None" = None
@@ -483,11 +485,11 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     for rec in seat:
         gid = int(rec.gid)
         pids = tuple(sorted(int(p) for p in rec.pids if p not in set(rec.adapted_pids)))
-        if getattr(rec, "piece", "") == "air":
-            # rule 0 / rule 4: a piece in the air rides its carrier, else
-            # keeps its authored height over its own ground (publication)
-            how = "rides" if rec.carrier is not None else "authored"
-            out.append(_later(rec, pids, how, surf, to_xy))
+        if getattr(rec, "piece", "") in ("air", "hang") and rec.carrier is not None:
+            # rule 0 (I6): a piece rides its seed's displacement; a ``hang``
+            # piece only where S leaves it a storey off (publication)
+            out.append(_later(rec, pids, "rides" if rec.piece == "air" else "hang",
+                              surf, to_xy))
             continue
         own = pads.get(gid, ())
         hp = [p for p in own if p.how != "registered"
@@ -569,15 +571,10 @@ def _later(rec: _t.Any, pids: tuple, how: str, surf: _Surface, to_xy: _t.Callabl
            source: "str | None" = None) -> "GroupSeat":
     """A seat READ AT PUBLICATION (``constraints/group_publish``): no pads,
     no pins; its ``z0`` the estimate (``nan``: none)."""
-    if how == "authored":
-        at = getattr(rec, "at", None)
-        g = None if at is None else surf.ground(*to_xy(float(at[1]), float(at[0])))
-        z = None if g is None else g - float(rec.ground_y or 0.0)
-    else:
-        z = _estimate(rec, surf, to_xy)
+    z = _estimate(rec, surf, to_xy)
     return GroupSeat(int(rec.gid), float("nan") if z is None else round(float(z), 3),
                      source or how, pids, read=how,
-                     carrier=getattr(rec, "carrier", None) if how == "rides" else None)
+                     carrier=getattr(rec, "carrier", None) if how in ("rides", "hang") else None)
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:

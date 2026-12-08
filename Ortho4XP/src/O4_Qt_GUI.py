@@ -1846,7 +1846,9 @@ class MainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         settings_action = QAction("Settings…", self)
         settings_action.setShortcut(QKeySequence.Preferences)
-        settings_action.triggered.connect(self.open_settings)
+        # Through a lambda: triggered(bool checked) would otherwise land
+        # in open_settings' first parameter, *tiles* (#2412).
+        settings_action.triggered.connect(lambda: self.open_settings())
         file_menu.addAction(settings_action)
         # Select tiles along a flight plan (#829; Mac: File menu too).
         self.flight_plan_action = QAction(FLIGHTPLAN.MENU_TITLE, self)

@@ -536,6 +536,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.free_column",
     "auto_patch_v2.airport.free_line",
     "auto_patch_v2.airport.frontage_face",
+    "auto_patch_v2.airport.full_links",
     "auto_patch_v2.airport.generated_pack",
     "auto_patch_v2.airport.generated_tile",
     "auto_patch_v2.airport.grade_ledger",

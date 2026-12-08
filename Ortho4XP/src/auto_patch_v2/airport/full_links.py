@@ -198,9 +198,12 @@ def joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int],
         return {}, stats
     b = bx.b[live]
     grown = shapely.box(b[:, 0] - wall, b[:, 1] - wall, b[:, 2] + wall, b[:, 3] + wall)
-    i, j = shapely.STRtree(grown).query(grown, predicate="intersects")
-    i, j = live[i], live[j]
-    k = (i < j) & (bridge[i] | bridge[j])
+    # every link has a bridge on one side: query the bridges only (box
+    # envelopes are the boxes, so no predicate)
+    qb = np.nonzero(bridge[live])[0]
+    i, j = shapely.STRtree(grown).query(grown[qb])
+    i, j = live[qb[i]], live[j]
+    k = (i != j) & ~(bridge[j] & (j < i))
     i, j = i[k], j[k]
     lim = np.where(bx.solid[i] & bx.solid[j], wall, gap)
     bi, bj = bx.b[i], bx.b[j]

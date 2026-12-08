@@ -34,7 +34,6 @@ from O4_Qt_Settings_Selection import SelectionEdits
 from O4_Qt_Widgets import (
     ElidedRowLabel,
     SqueezableLineEdit,
-    may_be_squeezed,
     never_widen,
     shrink_in_row,
     wrap_and_never_widen,
@@ -173,11 +172,11 @@ class _SettingRow(QWidget):
                     else setting.label_for(raw)
                 )
                 self.control.addItem(label, raw)
-            # A combo demands its WIDEST item as its minimum ("Auto —
-            # synthesize when Global Scenery is missing" is 324 px on
-            # macOS, ~486 px on Windows).  It still opens at that width
-            # wherever the row has room.
-            may_be_squeezed(self.control, chars=8)
+            # As wide as its longest choice (owner 2026-12-08T17:52Z:
+            # squeezed to 8 characters, "Auto + coastline b" clipped):
+            # the name beside it elides instead, and the window's
+            # content clamp counts this width (_clamp_width_to_content).
+            self.control.setSizeAdjustPolicy(QComboBox.AdjustToContents)
             self.control.currentIndexChanged.connect(self._commit)
         else:
             # PREFERS the same width the fixed one had (identical form

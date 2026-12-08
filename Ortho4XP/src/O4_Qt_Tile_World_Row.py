@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import threading
 
+import O4_Qt_Reflow as QTREFLOW
 import O4_World_State_Text as TEXT
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 __all__ = ["TileWorldRow", "EXPORT_BUTTON"]
 
@@ -72,9 +73,10 @@ class TileWorldRow(QWidget):
         self.detail_label.setWordWrap(True)
         self.detail_label.setStyleSheet("color: palette(placeholder-text);")
         layout.addWidget(self.detail_label)
+        # The buttons wrap below each other in a narrow column (#2413:
+        # side by side they were wider than the column and clipped).
         self.actions = QWidget()
-        buttons = QHBoxLayout(self.actions)
-        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons = QTREFLOW.FlowLayout(self.actions)
         self.rebuild_button = QPushButton(TEXT.REBUILD_BUTTON)
         self.rebuild_button.clicked.connect(
             lambda: self._tile and self.rebuild_requested.emit(self._tile))

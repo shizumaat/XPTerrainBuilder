@@ -96,6 +96,7 @@ import O4_Qt_Imagery_Menu as QTIMENU
 import O4_Map_Filter as MAPFILTER
 import O4_Qt_Map as QTMAP
 import O4_Qt_Map_Filter as QTMAPFILTER
+import O4_Qt_Reflow as QTREFLOW
 import O4_Qt_Toolbar as QTTOOLBAR
 import O4_Qt_Imagery_Freshness as QTFRESH
 import O4_Qt_Imagery_OnDemand as QTONDEMAND
@@ -1266,8 +1267,10 @@ class MainWindow(QMainWindow):
         self.search_popup.setWindowFlags(Qt.ToolTip)
         self.search_popup.itemClicked.connect(self._search_accept_item)
 
-        self.panel_toggle = QToolButton()
-        self.panel_toggle.setText("◨")
+        # The Filter button's look and glyph size (#2413), never a text
+        # glyph in a font of its own (Mac: sidebar.trailing).
+        self.panel_toggle = QTTOOLBAR.GlyphButton(
+            QTTOOLBAR.sidebar_icon, "Side panel")
         self.panel_toggle.setCheckable(True)
         self.panel_toggle.setChecked(True)
         self.panel_toggle.setToolTip("Hide the side panel")
@@ -1321,6 +1324,8 @@ class MainWindow(QMainWindow):
         # 216 px in the Windows font against a 266 px panel) puts its value
         # on the line below instead of widening the panel past the viewport.
         ig.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        # A narrow column puts each value under its label (#2413).
+        self.info_form_stacker = QTREFLOW.stack_when_narrow(self.info_group, ig)
         self.info_title = QLabel("—")
         # Rich text (no elision support), so it clips rather than ever
         # widening the fixed-width panel; the tooltip keeps the whole
@@ -1850,9 +1855,12 @@ class MainWindow(QMainWindow):
     def _make_side_column(self, left):
         """Map + console | the side column, at a divider the user drags
         (#2413).  The column keeps its width when the window resizes
-        (the map takes the change) and is never collapsed to nothing."""
-        self.side_panel.setMinimumWidth(SIDE_COLUMN_MIN_PX)
+        (the map takes the change) and is never collapsed to nothing.
+        Its minimum follows its panes' content (owner 2026-12-08T17:52Z:
+        the column clipped), so no divider position clips a row."""
         self.side_panel.setMaximumWidth(SIDE_COLUMN_MAX_PX)
+        self.side_column_floor = QTREFLOW.hold_minimum_width(
+            self.side_panel, self._pane_scrolls, SIDE_COLUMN_MIN_PX)
         self.column_split = split = QSplitter(Qt.Horizontal)
         split.setObjectName("sideColumnSplit")
         split.setHandleWidth(5)
@@ -1883,7 +1891,8 @@ class MainWindow(QMainWindow):
             width = int(self.prefs.get(SIDE_COLUMN_KEY, SIDE_COLUMN_DEFAULT_PX))
         except (TypeError, ValueError):
             width = SIDE_COLUMN_DEFAULT_PX
-        return max(SIDE_COLUMN_MIN_PX, min(SIDE_COLUMN_MAX_PX, width))
+        return max(self.side_panel.minimumWidth(),
+                   min(SIDE_COLUMN_MAX_PX, width))
 
     def set_side_column_width(self, width):
         """Give the column ``width`` (clamped to its range) from the map."""
@@ -2181,6 +2190,7 @@ class MainWindow(QMainWindow):
                                              self.live_preview)
         self.map.add_layer(self.fly_layer)
         self.mode_stack = QStackedWidget()
+        self._pane_scrolls = [self.build_pane]
         for pane in (self.build_pane, self.fly_pane):
             if pane is not self.build_pane:
                 scroll = QScrollArea()
@@ -2188,6 +2198,7 @@ class MainWindow(QMainWindow):
                 scroll.setWidgetResizable(True)
                 scroll.setFrameShape(QFrame.NoFrame)
                 scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                self._pane_scrolls.append(scroll)
                 pane = scroll
             self.mode_stack.addWidget(pane)
         self.fly_offer = QTMODES.FlyOfferBanner()
@@ -3912,15 +3923,22 @@ class MainWindow(QMainWindow):
                 self.modified_airports_row, False)
             return
         for pack in packs:
+            # The name on its own line, its buttons under it at the
+            # right (#2413: beside them the name had no room).
             row = QWidget()
-            rl = QHBoxLayout(row)
+            column = QVBoxLayout(row)
+            column.setContentsMargins(0, 0, 0, 0)
+            column.setSpacing(0)
+            rl = QHBoxLayout()
             rl.setContentsMargins(0, 0, 0, 0)
             rl.setSpacing(4)
+            rl.addStretch(1)
             objects = pack.get("objects", 0)
-            # Elided: a pack name is arbitrarily long and this row lives
-            # in the fixed-width panel (a plain QLabel here would make
-            # the longest installed pack name the panel's minimum).
-            label = ElidedRowLabel(pack["pack_name"])
+            # Wrapped, never widening: a pack name is arbitrarily long
+            # (a plain QLabel would make it the panel's minimum), and
+            # elided beside its buttons it showed "c_C…" (#2413).
+            label = QLabel(pack["pack_name"])
+            _wrap_and_never_widen(label)
             tip = ("%d object file%s reseated to this tile's rebuilt "
                    "ground (originals kept as .anchor_bak backups)."
                    % (objects, "s" if objects != 1 else ""))
@@ -3930,7 +3948,8 @@ class MainWindow(QMainWindow):
                 tip += (" %d vendor defect%s repaired (originals kept)."
                         % (repaired, "s" if repaired != 1 else ""))
             label.setToolTip(tip)
-            rl.addWidget(label, 1)
+            column.addWidget(label)
+            column.addLayout(rl)
             if pack.get("read_only"):
                 # #2174: left read-only (Not now) — its words, Ask again
                 label.setToolTip("%s — %s" % (pack["pack_name"], QTRO.ROW_STATUS))

@@ -25,8 +25,9 @@ there is room — only what happens when there is not.
   that should re-wrap rather than push its dialog wider.
 * :func:`shrink_in_row` — natural width while there is room, for a
   widget beside a stretch (where Ignored policy means zero width).
-* :class:`WrappingCheckBox` — a check box whose label wraps (the Mac's
-  ``Toggle``), its height following its width.
+* :class:`WrappingCheckBox` / :class:`WrappingRadioButton` — a check
+  box or radio button whose label wraps (the Mac's ``Toggle``), its
+  height following its width.
 * :class:`HeightForWidthPane` — a splitter pane that keeps its wrapped
   contents' height (QSplitter ignores height-for-width).
 """
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
     QLineEdit,
+    QRadioButton,
     QSizePolicy,
     QStyle,
     QStyleOptionButton,
@@ -238,18 +240,22 @@ def wrap_and_never_widen(label, tooltip=None):
     return label
 
 
-class WrappingCheckBox(QCheckBox):
-    """A check box whose label WRAPS instead of clipping (#2413).
+class _WrappingButton:
+    """A check box or radio button whose label WRAPS instead of clipping
+    (#2413), mixed in before the Qt class.
 
-    A QCheckBox neither wraps nor elides: in a narrow column its label is
-    cut mid-word ("Grade airports to official standa").  This one keeps
-    ``text()`` (and every QCheckBox signal) but paints the label wrapped
-    beside the indicator, reports its height for a width, and takes a
-    click anywhere on it.  Its minimum is a few characters wide, so it
-    never widens its panel.
+    Neither Qt button wraps nor elides: in a narrow column its label is
+    cut mid-word ("Grade airports to official standa").  This keeps
+    ``text()`` (and every signal) but paints the label wrapped beside the
+    indicator, reports its height for a width, and takes a click anywhere
+    on it.  Its minimum is a few characters wide, so it never widens its
+    panel.  The subclass names its style elements.
     """
 
     _MIN_CHARS = 6
+    _INDICATOR = QStyle.SE_CheckBoxIndicator
+    _SPACING = QStyle.PM_CheckBoxLabelSpacing
+    _CONTROL = QStyle.CE_CheckBox
 
     def __init__(self, text="", parent=None):
         super().__init__(text, parent)
@@ -264,11 +270,10 @@ class WrappingCheckBox(QCheckBox):
 
     def _indicator(self):
         return self.style().subElementRect(
-            QStyle.SE_CheckBoxIndicator, self._option(), self)
+            self._INDICATOR, self._option(), self)
 
     def _text_left(self):
-        spacing = self.style().pixelMetric(
-            QStyle.PM_CheckBoxLabelSpacing, None, self)
+        spacing = self.style().pixelMetric(self._SPACING, None, self)
         return self._indicator().right() + 1 + spacing
 
     def _first_row(self):
@@ -305,7 +310,7 @@ class WrappingCheckBox(QCheckBox):
         option = self._option()
         option.text = ""
         option.rect = QRect(0, 0, self.width(), self._first_row())
-        painter.drawControl(QStyle.CE_CheckBox, option)
+        painter.drawControl(self._CONTROL, option)
         group = QPalette.Active if self.isEnabled() else QPalette.Disabled
         painter.setPen(self.palette().color(group, QPalette.WindowText))
         top = (self._first_row() - self.fontMetrics().height()) // 2
@@ -314,6 +319,18 @@ class WrappingCheckBox(QCheckBox):
                                self.height() - top),
                          int(Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop),
                          self.text())
+
+
+class WrappingCheckBox(_WrappingButton, QCheckBox):
+    """A check box whose label wraps (the Mac's ``Toggle``)."""
+
+
+class WrappingRadioButton(_WrappingButton, QRadioButton):
+    """A radio button whose label wraps (the Mac's export kinds)."""
+
+    _INDICATOR = QStyle.SE_RadioButtonIndicator
+    _SPACING = QStyle.PM_RadioButtonLabelSpacing
+    _CONTROL = QStyle.CE_RadioButton
 
 
 class HeightForWidthPane(QWidget):

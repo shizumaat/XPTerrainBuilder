@@ -33,6 +33,8 @@ import os
 
 import O4_Qt_Tile_Package_Run as QTPKGRUN
 from o4_engine import library as LIB
+from O4_Qt_Widgets import WrappingRadioButton
+from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -46,7 +48,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QRadioButton,
     QVBoxLayout,
 )
 
@@ -157,6 +158,41 @@ def offer(window, paths) -> bool:
     return True
 
 
+#: The export sheet's width in average characters (the Mac sheet's 520
+#: points of its system font); its rows wrap inside it.
+EXPORT_WIDTH_CHARS = 84
+
+
+def _form() -> QFormLayout:
+    """A form whose fields fill the width (macOS's own form style keeps
+    them at their size hints, a few characters wide)."""
+    form = QFormLayout()
+    form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+    return form
+
+
+class _NotesField(QPlainTextEdit):
+    """Notes: a few lines high, growing with the sheet."""
+
+    LINES = 3
+
+    def __init__(self):
+        super().__init__()
+        self.setTabChangesFocus(True)
+        lines = self.fontMetrics().lineSpacing() * self.LINES
+        margins = self.contentsMargins()
+        self.setMinimumHeight(lines + margins.top() + margins.bottom()
+                              + 2 * int(self.document().documentMargin()))
+
+    def sizeHint(self):                          # noqa: N802 (Qt API)
+        """Opens at its minimum; the sheet's extra height goes to it."""
+        return QSize(super().sizeHint().width(), self.minimumHeight())
+
+
+def _text(field) -> str:
+    return field.toPlainText() if isinstance(field, QPlainTextEdit) else field.text()
+
+
 class _ExportDialog(QDialog):
     """The airport, a kind each with its explanation and estimate, the
     pack author's rows, and the maker's fields.  ``estimate(airport)`` is
@@ -177,21 +213,26 @@ class _ExportDialog(QDialog):
         self.airport.addItem(WHOLE_TILE_ONLY, "")
         start = self.airport.findData(found.get("default") or "")
         self.airport.setCurrentIndex(max(0, start))
-        form = QFormLayout()
+        form = _form()
         form.addRow(AIRPORT_LABEL, self.airport)
         layout.addLayout(form)
         self.kinds = QVBoxLayout()
         self.group = QButtonGroup(self)
         layout.addLayout(self.kinds)
-        layout.addWidget(QLabel(ESTIMATE_NOTE))
+        note = QLabel(ESTIMATE_NOTE)
+        note.setWordWrap(True)
+        layout.addWidget(note)
         layout.addLayout(self._pack_rows())
-        fields = QFormLayout()
+        # The maker's fields fill the sheet's width, Notes a few lines
+        # that grow with the sheet (the Mac's Form, Notes on a vertical
+        # axis; owner 2026-12-08T17:52Z: the fields were tiny).
+        fields = _form()
         self.fields = {}
         for key, label in (("title", "Title"), ("creator", "Made by"),
                            ("notes", "Notes"), ("url", "Link")):
-            self.fields[key] = QLineEdit()
+            self.fields[key] = _NotesField() if key == "notes" else QLineEdit()
             fields.addRow(label, self.fields[key])
-        layout.addLayout(fields)
+        layout.addLayout(fields, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
         self.save = buttons.addButton("Save…", QDialogButtonBox.AcceptRole)
         buttons.accepted.connect(self.accept)
@@ -201,10 +242,13 @@ class _ExportDialog(QDialog):
         self.airport.currentIndexChanged.connect(lambda *_a: self._read_pack())
         self._estimate()
         self._read_pack()
+        width = EXPORT_WIDTH_CHARS * self.fontMetrics().averageCharWidth()
+        width = max(width, layout.totalMinimumSize().width())
+        self.resize(width, layout.totalHeightForWidth(width))
 
     def _pack_rows(self) -> QFormLayout:
         """The pack author's three controls (hidden without a pack)."""
-        rows = QFormLayout()
+        rows = _form()
         self.pack_label = QLabel("")
         self.objects = QComboBox()
         self.objects.addItem(OBJECTS_DEFAULT, "")
@@ -270,7 +314,7 @@ class _ExportDialog(QDialog):
             self.rows = []
             self.kinds.addWidget(QLabel(str(error)))
         for row in self.rows:
-            button = QRadioButton("%s — %s\n%s" % (row["title"], row["explanation"],
+            button = WrappingRadioButton("%s — %s\n%s" % (row["title"], row["explanation"],
                                                     row["figures"] if row["available"]
                                                     else row["why"]))
             button.setProperty("kind", row["kind"])
@@ -289,7 +333,7 @@ class _ExportDialog(QDialog):
         return {"airports": [airport] if airport and kind != "tile" else [],
                 "kind": kind, "into_pack": bool(self.pack is not None and kind != "tile"
                                                and self.into_pack.isChecked()),
-                **{k: f.text() for k, f in self.fields.items()}}
+                **{k: _text(f) for k, f in self.fields.items()}}
 
     def ask(self):
         """The answer on Save, None on Cancel (a seam for tests)."""

@@ -153,7 +153,8 @@ def frame_of(path: str) -> dict:
     for x in i4:
         v = att.get(x["gid"])
         rec = next(r for r in after if r.gid == x["gid"])
-        x["rides"] = bool(not isinstance(v, str) and v is not None and v.rule in ("ring", "hang", "hung"))
+        x["rides"] = bool(not isinstance(v, str) and v is not None
+                          and v.rule in ("ring", "hang", "hung"))
         x["door"] = None if rec.door_line is None else rec.door_line.y
         x["objs"] = sorted({res_of.get(q, q) for q in rec.rows})[:3]
         # a failed read seats by its own contact (neither riding nor on a

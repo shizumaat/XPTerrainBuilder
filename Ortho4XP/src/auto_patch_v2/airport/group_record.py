@@ -19,8 +19,8 @@ view, the clusters and the underside and water maps), in this order:
    part stands in a self-placed family, is ``isolated`` (architecture
    review I5: no door line, no pad, read on S at its lowest contact feet;
    a parked aircraft or vehicle, stairs; no aircraft is identified); a
-   SEED (a floor of its own) only when both hold (:func:`_isolates`).  ``free_line`` (no group) is counted,
-   never assigned here.  Read before the solve: the object stage's own
+   SEED (a floor of its own) only when both hold (:func:`_isolates`).
+   ``free_line`` (no group) is counted, never assigned here.  Read before the solve: the object stage's own
    class seats (an airside deck, a refused bridge, a plate-led pit) are
    post-solve and are not here.
 3. MAPS: the underside maps (the seat cells: ``underside_levels.

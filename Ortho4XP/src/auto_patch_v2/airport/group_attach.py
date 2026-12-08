@@ -30,7 +30,7 @@ physically carries it.
    the seeds of the piece's OWN anchor family within ``reach_m`` show
    (each one's floor, lower levels and wall door line, moved into the
    piece's frame): when ``G`` is not empty and the piece's lowest geometry
-   stands a storey or more over ``max(G)`` (:func:`hung`, ONE comparison),
+   stands a storey or more over ``max(G)`` (:func:`_hung`, ONE comparison),
    the author hung it in the air beside those buildings and it rides the
    NEAREST such seed at its ``dz`` (a light on a terminal's facade, a
    fascia strip at a roof's height).  Heights inside one anchor family are
@@ -63,7 +63,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Seed", "Piece", "Attached", "attach", "hung"]
+__all__ = ["Seed", "Piece", "Attached", "attach"]
 
 
 @_dc.dataclass(frozen=True)
@@ -150,7 +150,7 @@ class _Index:
                       for k in self.tree.query(shape, predicate="dwithin", distance=reach_m))
 
 
-def hung(aloft_m: "float | None", storey: float) -> bool:
+def _hung(aloft_m: "float | None", storey: float) -> bool:
     """Rule 3's ONE comparison: a piece standing ``aloft_m`` over the
     highest ground its own family's seeds in reach show (``None``: no such
     seed) is HUNG when that is a storey or more.  Owner question (riders
@@ -199,7 +199,7 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
         if lvl is not None:
             out[gid] = Attached("level", lvl[1], lvl[0], offs[lvl[1]], aloft)
             continue
-        if hung(aloft, storey):
+        if _hung(aloft, storey):
             d, g = fam[0]
             out[gid] = Attached("hung", g, d, offs[g], aloft)
             continue

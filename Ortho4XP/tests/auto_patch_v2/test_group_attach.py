@@ -25,7 +25,7 @@ def _att(seeds, pieces):
 
 
 def test_hung_is_a_storey_over_the_highest_ground():
-    assert not ga.hung(None, 3.0) and not ga.hung(2.999, 3.0) and ga.hung(3.0, 3.0)
+    assert not ga._hung(None, 3.0) and not ga._hung(2.999, 3.0) and ga._hung(3.0, 3.0)
 
 
 def test_a_piece_over_its_seeds_outline_rides_it():

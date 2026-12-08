@@ -61,8 +61,12 @@ def test_settings_menu_item_opens_the_settings_window(window, monkeypatch):
                         lambda *exc: errors.append(exc[1]))
     actions = [a for a in window.findChildren(QAction)
                if a.text().startswith("Settings")]
-    assert len(actions) == 1
-    actions[0].trigger()
+    # One action, the stable handle a toolbar button reuses; on macOS
+    # its Preferences role puts it in the app menu (Python ▸ Settings…).
+    assert actions == [window.settings_action]
+    assert (window.settings_action.menuRole()
+            == QAction.MenuRole.PreferencesRole)
+    window.settings_action.trigger()
     QApplication.processEvents()
     assert errors == []
     assert len(opened) == 1

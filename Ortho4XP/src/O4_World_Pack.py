@@ -452,7 +452,10 @@ def relayout_tile(tile_dir: str, out_dir: str, lat: int, lon: int,
     """Lay a built tile folder out as World-pack files in ``out_dir`` (a
     staging folder with the pack's own shape).  Textures are hard-linked
     (copied across volumes), shared ones placed by :func:`share_file`;
-    ``.ter`` references are rewritten; the DSF's definitions are given
+    only textures a ``.ter`` or the DSF names are staged -- a rebuild with
+    another source leaves the old source's in the build folder, and the
+    pack must not carry two photos for one square (#2370; ``unnamed``
+    counts those left out); ``.ter`` references are rewritten; the DSF's definitions are given
     the tile subfolder and its agent the ``kind`` stamp by a binary
     rewrite (a 7z DSF is read decompressed).  Returns counts.  ``out_dir``
     must not exist yet."""
@@ -471,6 +474,7 @@ def relayout_tile(tile_dir: str, out_dir: str, lat: int, lon: int,
     counts = {"ter": 0, "ter_refs": 0, "textures": 0, "dsf_defs": 0,
               "shared": _share_folder(tile_dir, out_dir)}
     ter_in = os.path.join(tile_dir, "terrain")
+    named = _dsf_textures(data, tile)
     for name in sorted(os.listdir(ter_in) if os.path.isdir(ter_in) else ()):
         if not name.endswith(".ter"):
             continue
@@ -481,9 +485,14 @@ def relayout_tile(tile_dir: str, out_dir: str, lat: int, lon: int,
             handle.write(text)
         counts["ter"] += 1
         counts["ter_refs"] += n
+        named |= _ter_textures(text, tile)
     tex_in = os.path.join(tile_dir, "textures")
+    counts["unnamed"] = 0
     for name in sorted(os.listdir(tex_in) if os.path.isdir(tex_in) else ()):
         if name.lower().endswith((".dds", ".png")) and not name.startswith("."):
+            if name.lower() not in named:   # an earlier source's (#2370)
+                counts["unnamed"] += 1
+                continue
             _link_or_copy(os.path.join(tex_in, name), os.path.join(tex_out, name))
             counts["textures"] += 1
 
@@ -506,6 +515,24 @@ def relayout_tile(tile_dir: str, out_dir: str, lat: int, lon: int,
 
 
 _TER_REF = re.compile(r"^\s*\S*TEX\S*\s+(\S+)", re.M)
+
+
+def _ter_textures(text: str, tile: str) -> "set[str]":
+    """The tile's own textures (lower-case names) a relaid ``.ter`` names."""
+    own = f"../../textures/{tile}/"
+    return {m.group(1)[len(own):].lower() for m in _TER_REF.finditer(text)
+            if m.group(1).startswith(own)}
+
+
+def _dsf_textures(data: bytes, tile: str) -> "set[str]":
+    """The textures (lower-case names) a build's DSF names straight from
+    ``textures/`` (a drape's definitions), the folder dropped."""
+    try:
+        tables = DSFB.definitions(data)
+    except ValueError:
+        return set()
+    return {ref.split("/")[-1].lower() for refs in tables.values()
+            for ref in refs if ref.startswith("textures/")}
 
 
 def verify_tile(root: str, lat: int, lon: int) -> dict:

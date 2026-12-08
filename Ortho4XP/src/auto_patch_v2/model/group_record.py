@@ -214,11 +214,7 @@ class GroupRecord:
     line's cells (lat, lon) for the record card; ``contacts`` at most 64
     ``(lat, lon, y)`` of the cells its ground seat reads (its largest
     contact level's ground-meeting cells; an ``isolated`` group's lowest
-    contact feet; with no floor of its own, its lowest geometry, I4);
-    ``piece`` ``air`` (rides its seed) | ``hang`` (rides it, authored a
-    storey or more off its ground or its seed's floor) for a piece
-    (architecture review I6, ``airport/group_attach``), its ``carrier`` (the
-    seed) and ``ground_y`` its row's ground line (``-Unit.agl_m``)."""
+    contact feet; with no floor of its own, its lowest geometry, I4)."""
 
     gid: int
     cls: str
@@ -239,9 +235,6 @@ class GroupRecord:
     at: "LL | None" = None
     door_cells: tuple[LL, ...] = ()
     contacts: tuple[tuple[float, float, float], ...] = ()
-    piece: str = ""
-    carrier: "int | None" = None
-    ground_y: "float | None" = None
     #: I1 (``airport/group_frame``): ``P_ref``, the height X-Plane stands the
     #: frame's ``y = 0`` at with every row on its own anchor -- every ``y``
     #: of the record is over it, and a seat's displacement is ``z0 - frame_z``
@@ -282,7 +275,6 @@ class GroupRecord:
                 "at": None if self.at is None else list(self.at),
                 "door_cells": [list(p) for p in self.door_cells],
                 "contacts": [list(p) for p in self.contacts],
-                "piece": self.piece, "carrier": self.carrier, "ground_y": self.ground_y,
                 "frame_z": self.frame_z, "base_y": self.base_y, "aloft_m": self.aloft_m}
 
     @classmethod
@@ -306,9 +298,6 @@ class GroupRecord:
                    None if d.get("at") is None else _ll(d["at"]),
                    tuple(_ll(p) for p in d.get("door_cells") or ()),
                    tuple(trip(p) for p in d.get("contacts") or ()),
-                   str(d.get("piece") or ""),
-                   None if d.get("carrier") is None else int(d["carrier"]),
-                   None if d.get("ground_y") is None else float(d["ground_y"]),
                    None if d.get("frame_z") is None else float(d["frame_z"]),
                    None if d.get("base_y") is None else float(d["base_y"]),
                    None if d.get("aloft_m") is None else float(d["aloft_m"]))

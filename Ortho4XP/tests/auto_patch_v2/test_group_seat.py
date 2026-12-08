@@ -344,48 +344,32 @@ def test_groups_are_the_object_stages_cut_view(monkeypatch):
 
 
 def test_the_seats_read_at_publication_on_the_solved_surface():
-    """Review beta12-r2 §4 rules 0, 5-6 and §3, architecture review I2/I6:
-    read on the solved surface after stage 2 -- a pad-less group at
-    median(S - y), an aircraft on its feet, a piece riding its seed at the
-    seed's DISPLACEMENT on its own frame (a hanging piece too, counted
-    apart; with no seated seed, rule 5); a refused isolated witness falls to
-    rule 5."""
+    """Review beta12-r2 §4 rules 5-6 and §3: read on the solved surface
+    after stage 2 -- a pad-less group at median(S - y), an aircraft on its
+    feet; a refused isolated witness falls to rule 5."""
     from auto_patch_v2.constraints import group_publish as GPB
 
     class _Read:
         def at(self, lat, lon):
             return (100.0 + lon, True, "apron") if lat >= 0 else (100.0, False, None)
 
-    def rec(gid, contacts=(), carrier=None, frame_z=None):
-        return SimpleNamespace(gid=gid, contacts=contacts, carrier=carrier, frame_z=frame_z)
-    recs = {1: rec(1, ((0.0, 0.0, 0.5), (0.0, 0.2, 0.5), (0.0, 0.4, 0.5)), frame_z=50.0),
+    def rec(gid, contacts=()):
+        return SimpleNamespace(gid=gid, contacts=contacts)
+    recs = {1: rec(1, ((0.0, 0.0, 0.5), (0.0, 0.2, 0.5), (0.0, 0.4, 0.5))),
             3: rec(3, ((0.0, 0.0, 0.0), (0.0, 0.04, 0.0), (0.0, 0.08, 0.0))),
-            4: rec(4, carrier=1, frame_z=48.0),
-            5: rec(5, ((-1.0, 0.0, 0.0),)),
-            7: rec(7, ((0.0, 0.0, 5.0),), carrier=1, frame_z=50.0),
-            # its seed has no seat: it stands on its own contacts
-            8: rec(8, ((0.0, 0.0, 0.5),), carrier=9, frame_z=50.0)}
+            5: rec(5, ((-1.0, 0.0, 0.0),))}
     rows = [{"gid": 1, "z0": 0.0, "source": "ground", "read": "contacts"},
             {"gid": 3, "z0": 0.0, "source": "isolated", "read": "isolated"},
-            {"gid": 4, "z0": 0.0, "source": "rides", "read": "rides"},
             {"gid": 5, "z0": 0.0, "source": "isolated", "read": "isolated"},
-            {"gid": 6, "z0": 42.0, "source": "airside"},
-            {"gid": 7, "z0": 0.0, "source": "hang", "read": "hang"},
-            {"gid": 8, "z0": 0.0, "source": "hang", "read": "hang"}]
+            {"gid": 6, "z0": 42.0, "source": "airside"}]
     out, counts = GPB.resolve(rows, recs, _Read(), Law.load())
     z = {r["gid"]: r for r in out}
     assert z[1]["z0"] == 99.7 and z[6]["z0"] == 42.0
     # Z = max(median r, max r - motion step): 100.04 vs 100.08 - step
     assert z[3]["z0"] == 100.04 and z[3]["source"] == "isolated"
-    # I2: the seed's displacement 99.7 - 50.0 on the piece's frame 48.0
-    assert z[4]["z0"] == 97.7 and z[4]["source"] == "rides"
     assert z[5]["source"] == "ground" and z[5]["refused"] == "no_surface"
     assert z[5]["z0"] == 100.0
-    assert z[7]["z0"] == 99.7 and z[7]["source"] == "rides"
-    assert z[8]["z0"] == 99.5 and z[8]["source"] == "ground"
-    assert counts["rides"] == 1 and counts["isolated"] == 2
-    assert counts["hang"] == 1 and counts["hang_free"] == 1 and "rides_free" not in counts
-
+    assert counts["isolated"] == 2 and counts["contacts"] == 1
 
 
 def test_a_contact_in_a_sliver_reads_the_nearest_face_edge():

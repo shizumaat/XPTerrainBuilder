@@ -24,10 +24,6 @@ of one group sharing a vertex are one level.
 THE SEAT, in the owner's order (review ``beta12-r2-review-20261207`` §4,
 replacing core §3.2):
 
-0. ``rides`` -- a PIECE (architecture review I6, ``airport/group_attach``)
-   rides its SEED at the seed's displacement (read at publication, after
-   it): ``ring`` (within ``rigid_reach_m`` of its levels) and ``hang``
-   (authored a storey or more off its own-family seed's floor).
 1. ``airside`` -- THE DOOR LINE (§2, 12-07a (4)): ``z0 = A - y``, ``y``
    the record's WALL door line (the modal bottom of its airside-facing
    walls) and ``A`` the median of stage 1's solved airside level at the
@@ -108,7 +104,7 @@ MULTI_MIN = 3
 #: (a pad-less seat of these sources is read at publication and pins nothing)
 FREE = frozenset({"groundside", "ground"})
 #: every seat's source, in the owner's order (module doc)
-_SOURCES = ("rides", "airside", "held", "groundside", "ground", "isolated")
+_SOURCES = ("airside", "held", "groundside", "ground", "isolated")
 #: the key of the stage-2 report and of the published seats
 REPORT_KEY = "group_seat"
 #: two pins on one vertex further apart than this leave it unpinned (m)
@@ -141,10 +137,8 @@ class GroupSeat:
     #: registered level of its held block)
     kept: tuple[tuple[int, str], ...] = ()
     #: the rule ``constraints/group_publish`` reads its zero by at
-    #: publication (``contacts`` | ``isolated`` | ``rides`` | ``hang``;
-    #: ``""``: seated here) and, riding, its carrier
+    #: publication (``contacts`` | ``isolated``; ``""``: seated here)
     read: str = ""
-    carrier: "int | None" = None
 
 
 def _cells(m: _t.Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -485,11 +479,6 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     for rec in seat:
         gid = int(rec.gid)
         pids = tuple(sorted(int(p) for p in rec.pids if p not in set(rec.adapted_pids)))
-        if getattr(rec, "piece", "") in ("air", "hang") and rec.carrier is not None:
-            # rule 0 (I6): a piece rides its seed's displacement
-            out.append(_later(rec, pids, "rides" if rec.piece == "air" else "hang",
-                              surf, to_xy))
-            continue
         own = pads.get(gid, ())
         hp = [p for p in own if p.how != "registered"
               and any(f in held_d for f, _r in p.faces)]
@@ -572,8 +561,7 @@ def _later(rec: _t.Any, pids: tuple, how: str, surf: _Surface, to_xy: _t.Callabl
     no pins; its ``z0`` the estimate (``nan``: none)."""
     z = _estimate(rec, surf, to_xy)
     return GroupSeat(int(rec.gid), float("nan") if z is None else round(float(z), 3),
-                     source or how, pids, read=how,
-                     carrier=getattr(rec, "carrier", None) if how in ("rides", "hang") else None)
+                     source or how, pids, read=how)
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:
@@ -842,8 +830,7 @@ def _record(s: GroupSeat) -> dict:
     return {"gid": s.gid, "z0": s.z0, "source": s.source, "stations": s.stations,
             "feet": list(s.feet), "pids": list(s.pids),
             "faces": [list(f) for f in s.faces], "multi": [list(m) for m in s.multi],
-            **({"read": s.read} if s.read else {}),
-            **({"carrier": s.carrier} if s.carrier is not None else {})}
+            **({"read": s.read} if s.read else {})}
 
 
 def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], surf: _t.Any = None,
@@ -854,7 +841,7 @@ def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], surf: _t.Any = None
     "faces": [[face, ref, y_k]], "multi": [[stations, z0]]}``, ``z0`` the
     MSL height of every member's authored ``y = 0``.  A seat stage 2 placed
     (``datum``: [vertex, y_k]) reads its ``z0`` off the solved ``surf``
-    (``emit/graded.GradedSurface``).  A seat with a ``read`` (rules 0, 4-6,
+    (``emit/graded.GradedSurface``).  A seat with a ``read`` (rules 4-6,
     ``isolated``, a FREE seat left without a datum) is read on the solved
     surface by ``constraints/group_publish`` (``planar``, ``law`` and the
     ``airport`` with its records given; else its estimate stands);
@@ -875,7 +862,7 @@ def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], surf: _t.Any = None
         out, got = resolve(out, by, SolvedReader(planar, law, surf, airport), law)
         if counts is not None:
             counts.update(got)
-    return tuple({k: v for k, v in r.items() if k not in ("read", "carrier")} for r in out)
+    return tuple({k: v for k, v in r.items() if k != "read"} for r in out)
 
 
 def record_seat(seat: "_t.Mapping[str, _t.Any] | None",

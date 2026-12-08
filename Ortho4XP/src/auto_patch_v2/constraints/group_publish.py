@@ -1,5 +1,5 @@
 """THE SEATS READ AT PUBLICATION, ON THE SOLVED SURFACE (review
-``docs/specs/beta12-r2-review-20261207.md`` §3, §4 rules 0 and 4-6; owner
+``docs/specs/beta12-r2-review-20261207.md`` §3, §4 rules 4-6; owner
 12-05: the solved height is final; RULINGS 2026-11-13y (3)/(4)/(5)).
 
 Between the stages ``constraints/group_seat`` seats the groups its pins
@@ -23,11 +23,6 @@ seat is only the estimate the witness rules use.
   and off every pad (I5 ``pad``), ``r`` spreading no more than
   ``split_tol_m`` (I6 ``spread``).  A refusal seats it by rule 5 and is
   listed (``refused``).
-* ``rides`` (rule 0, architecture review I6 (1)): its seed's DISPLACEMENT
-  (I2: ``z0 - frame_z``) on its own frame, read last; a seed with no seat
-  leaves it to rule 5.
-* ``hang`` (I6 (2): authored a storey or more off its own-family seed's
-  floor, ``airport/group_attach``): it rides as above, counted apart.
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -111,16 +106,13 @@ def resolve(rows: _t.Sequence[dict], records: _t.Mapping[int, _t.Any], read: Sol
     from ..law import tables as T
     pads = {r for r in law.tables.precedence.roles if T.is_rigid_role(law, r)}
     counts: dict[str, int] = {}
-    out, rides = [], []
+    out = []
     for r in rows:
         r = dict(r)
         how = r.pop("read", None)
         rec = records.get(int(r["gid"]))
         if how is None or rec is None:
             out.append(r)
-            continue
-        if how in ("rides", "hang"):
-            rides.append((r, rec, how))
             continue
         z = None
         if how == "isolated":
@@ -136,31 +128,4 @@ def resolve(rows: _t.Sequence[dict], records: _t.Mapping[int, _t.Any], read: Sol
         else:
             counts[f"{how}_estimate"] = counts.get(f"{how}_estimate", 0) + 1
         out.append(r)
-    zero = {int(r["gid"]): r["z0"] for r in out}
-    for r, rec, how in rides:
-        z = _ride(rec, records, zero)
-        if z is None:
-            r["source"] = "ground"
-            z = _rule5(rec, read)
-            how = f"{how}_free"
-        else:
-            r["source"] = "rides"
-        counts[how] = counts.get(how, 0) + 1
-        if z is not None:
-            r["z0"] = round(float(z), 3)
-        zero[int(r["gid"])] = r["z0"]
-        out.append(r)
     return out, counts
-
-
-def _ride(rec: _t.Any, records: _t.Mapping[int, _t.Any], zero: _t.Mapping[int, float]
-          ) -> "float | None":
-    """A piece's zero riding its seed: the seed's displacement ``z0 -
-    frame_z`` on the piece's own frame (I2); ``None``: no seated seed."""
-    c = getattr(rec, "carrier", None)
-    z = None if c is None else zero.get(int(c))
-    if z is None or z != z:
-        return None
-    seed = records.get(int(c))
-    fs, fp = getattr(seed, "frame_z", None), getattr(rec, "frame_z", None)
-    return float(z) if fs is None or fp is None else float(z) - float(fs) + float(fp)

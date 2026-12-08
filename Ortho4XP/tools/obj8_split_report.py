@@ -1551,8 +1551,8 @@ def _main() -> int:
             print(line)
         for line in PC.census_outside_box_lines(ob):
             print(line)
-        from auto_patch_v2.airport.row_frame_census import (census_row_frame,
-                                                            census_row_frame_lines)
+        from row_frame_census import (census_row_frame,
+                                      census_row_frame_lines)
         rf = census_row_frame(written.get("splits", ()), root)
         for line in census_row_frame_lines(rf):
             print(line)

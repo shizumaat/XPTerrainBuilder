@@ -386,3 +386,32 @@ def test_the_seats_read_at_publication_on_the_solved_surface():
     assert counts["rides"] == 1 and counts["isolated"] == 2
     assert counts["hang"] == 1 and counts["hang_free"] == 1 and "rides_free" not in counts
 
+
+
+def test_a_contact_in_a_sliver_reads_the_nearest_face_edge():
+    """#2405 obj 5 (LDSP: a foot 5.5 cm off a service road whose edge
+    stands 3.8 m above the bare DEM read the DEM): a point off every face
+    but within the foot tolerance of one reads that face's nearest point;
+    farther out it reads the DEM."""
+    from shapely.geometry import Polygon
+    from shapely.strtree import STRtree
+
+    from auto_patch_v2.constraints import group_publish as GPB
+    from auto_patch_v2.constraints.face_index import FaceIndex
+    fi = FaceIndex.__new__(FaceIndex)
+    xy = {0: (0.0, 0.0), 1: (10.0, 0.0), 2: (10.0, 10.0), 3: (0.0, 10.0)}
+    fi.pm = SimpleNamespace(vertices={k: SimpleNamespace(xy=v) for k, v in xy.items()},
+                            faces={7: SimpleNamespace(role="service_road")})
+    fi._polys = [Polygon([xy[k] for k in range(4)])]
+    fi._fids = [7]
+    fi._tree = STRtree(fi._polys)
+    fi._tris = {7: [(0, 1, 2), (0, 2, 3)]}
+    rd = GPB.SolvedReader.__new__(GPB.SolvedReader)
+    rd.fi, rd.reach = fi, 0.3
+    rd.z = {0: 18.0, 1: 18.0, 2: 20.0, 3: 20.0}
+    rd.to_xy = lambda lon, lat: (lon, lat)
+    rd.dem = SimpleNamespace(z=lambda x, y: 14.0)
+    assert rd.at(5.0, 5.0) == (19.0, True, "service_road")
+    z, face, role = rd.at(10.05, 5.0)          # 5 cm past the edge y = 10
+    assert abs(z - 20.0) < 1e-9 and face is False and role is None
+    assert rd.at(10.5, 5.0) == (14.0, False, None)

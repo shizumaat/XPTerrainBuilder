@@ -38,7 +38,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
-__all__ = ["at_row", "on_row", "REASON"]
+__all__ = ["at_row", "REASON"]
 
 #: the anchor reason a re-anchored body's reason opens with
 REASON = "on its placement's own anchor, seated by its row (#2405)"
@@ -64,7 +64,7 @@ def _old_row(body: _t.Any, surface: _t.Callable | None) -> float | None:
     return float(z) + float(getattr(body, "lift_m", 0.0) or 0.0)
 
 
-def on_row(body: _t.Any, record: _t.Any) -> bool:
+def _on_row(body: _t.Any, record: _t.Any) -> bool:
     """Is ``body`` anchored at its placement's own point with its file's
     ``x, z`` the authored ones?"""
     a = body.anchor
@@ -80,7 +80,7 @@ def at_row(record: _t.Any, surface: _t.Callable | None = None,
     placement's own anchor, seated by its row (module doc)."""
     out, moved = [], False
     for b in record.bodies:
-        if on_row(b, record):
+        if _on_row(b, record):
             out.append(b)
             continue
         row = _old_row(b, surface)

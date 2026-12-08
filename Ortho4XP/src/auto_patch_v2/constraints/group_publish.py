@@ -7,8 +7,10 @@ need (rules 1-3: the door line, a held pad, a groundside group with pads
 stage 2 places).  Every other seat is READ HERE, after stage 2, on the
 solved design surface ``S`` -- the graded surface's own vertices, read
 barycentrically in the planar face under the point (``FaceIndex``: the
-graded surface's vertex ids are the planar map's), the DEM only where the
-patch has no face -- and pins nothing.  The between-stages value of such a
+graded surface's vertex ids are the planar map's), the nearest face's
+edge for a point in a sliver within ``[placement] split_tol_m`` of one
+(the mesh carries the faces' edges across it), the DEM only where the
+patch has no face that near -- and pins nothing.  The between-stages value of such a
 seat is only the estimate the witness rules use.
 
 * ``contacts`` (rule 5: a pad-less ``groundside`` / ``ground`` group, a
@@ -46,6 +48,7 @@ class SolvedReader:
         self.z = {int(v.id): float(v.z) for v in getattr(surf, "vertices", ()) or ()}
         self.to_xy = airport.frame.transformers()[0]
         self.dem = airport.dem
+        self.reach = float(law.tables.structures.placement.split_tol_m)
 
     def at(self, lat: float, lon: float) -> tuple["float | None", bool, "str | None"]:
         x, y = self.to_xy(float(lon), float(lat))
@@ -54,6 +57,15 @@ class SolvedReader:
         tot = sum(w for _v, w in t)
         if t and tot > 0.0:
             return sum(w * self.z[v] for v, w in t) / tot, True, self.fi.role_at(p)
+        # A contact in the sliver BETWEEN faces (LDSP: 5.5 cm off a
+        # service road whose edge stands 3.8 m above the bare DEM there)
+        # stands on the mesh the faces' edges carry across it, not on the
+        # DEM: it reads the nearest face within the foot tolerance.
+        t = [(int(v), float(w)) for v, w in self.fi.near_terms(p, self.reach) or ()
+             if int(v) in self.z]
+        tot = sum(w for _v, w in t)
+        if t and tot > 0.0:
+            return sum(w * self.z[v] for v, w in t) / tot, False, None
         try:
             z = self.dem.z(float(x), float(y))
         except Exception:

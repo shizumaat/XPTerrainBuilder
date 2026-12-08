@@ -1,12 +1,16 @@
-"""#2405: the row-frame census (``airport/row_frame_census``) reads the
+"""#2405: the row-frame census (``tools/row_frame_census.py``) reads the
 written files and counts every body not drawn in its placement's own
 frame: off the placement's anchor, or with a vertex whose ``x, z`` is not
 an authored one."""
 from __future__ import annotations
 
+import importlib.util
 import os
 
-from auto_patch_v2.airport import row_frame_census as R
+_P = os.path.join(os.path.dirname(__file__), "..", "..", "tools", "row_frame_census.py")
+_SPEC = importlib.util.spec_from_file_location("_row_frame_census_twin", _P)
+R = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(R)
 
 
 def _obj(path, vts):
@@ -37,7 +41,7 @@ def test_a_reanchored_body_and_a_moved_vertex_are_exceptions(tmp_path):
     root = str(tmp_path)
     _obj(os.path.join(root, "o/x.obj.anchor_bak"), [(1.0, 0.0, 2.0), (5.0, 3.0, -4.0)])
     _obj(os.path.join(root, "o/x.obj"), [(9.0, 0.0, 9.0)])             # v1-baked: not read
-    _obj(os.path.join(root, "o/x__b0.obj"), [(-3.0, 0.0, 1.0)])         # offset (4, 0, -5)
+    _obj(os.path.join(root, "o/x__b0.obj"), [(-3.0, 0.0, 7.0)])         # offset (4, 0, -5)
     _obj(os.path.join(root, "o/x__b1.obj"), [(1.0, 0.0, 2.3)])          # z moved 0.3 m
     c = R.census_row_frame([
         _split({"anchor": {"lat": 40.0001, "lon": -90.0}, "authored_offset": [4.0, 0.0, -5.0],

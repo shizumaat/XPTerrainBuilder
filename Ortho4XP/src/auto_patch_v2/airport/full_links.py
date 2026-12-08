@@ -26,16 +26,18 @@ decal) links nothing (12-02a (1)), as a free line links nothing (12-02a
 (3)).  Heights are where X-Plane stands them (``P + y``,
 ``group_frame.pid_p``).
 
-RESTING ON A SHEET OR A LINE (12-08p (C): the gap decides; 12-02a (1)/(3)
-and 12-01g keep a ground sheet and a fence from joining two groups).  A
-group still SEPARATE after the bridges whose full geometry stands off its
-frame's ground (its bottom more than ``elevated_base_m`` over the ground
-under its anchor: ``P - agl``) and touches, by the same test, a SHEET or a
-FREE LINE (a deck, a ramp, a parapet, a railing: the view links neither)
-rests on it: it joins that part's group -- a free line in no group joins
-the piece's (``FootprintView`` keeps it a line no more, as stacked contact
-does, #2377).  A group with a link of its own, or one standing on its
-ground, is never joined through a sheet or a line.
+RESTING (12-08p (C): the gap decides; 12-02a (1)/(3) and 12-01g keep a
+ground sheet and a fence from joining two groups).  A group still SEPARATE
+after the bridges whose full geometry stands off its frame's ground (its
+bottom more than ``elevated_base_m`` over the ground under its anchor:
+``P - agl``) and touches, by the same test, any part of another group --
+a SHEET or a FREE LINE (a deck, a ramp, a parapet, a railing: the view
+links neither), a line stacked contact gave a group (#2377: it links
+nothing in the view), any other part -- rests on it: it joins that part's
+group; a free line in no group joins the piece's (``FootprintView`` keeps
+it a line no more, as stacked contact does).  A group with a link of its
+own, or one standing on its ground, is never joined through a sheet or a
+line.
 
 Groups two of whose parts a chain of bridges joins become one group (the
 id: the lowest, as the view names them).  :func:`stamp` writes the joined
@@ -427,14 +429,13 @@ def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int]
 
 def _resting(airport: _t.Any, bx: _Box, node_of: np.ndarray, root: np.ndarray, n_groups: int,
              lv: tuple) -> tuple[np.ndarray, list[int]]:
-    """``((k, 2) box pairs (piece row, sheet or line row), the free-line
-    pids among them)``: RESTING (module doc).  ``root`` the components over
-    the nodes (``n_groups`` groups, then the bridges) after the bridges."""
+    """``((k, 2) box pairs (piece row, part row), the pids of the free lines
+    in no group among them)``: RESTING (module doc).  ``root`` the
+    components over the nodes (``n_groups`` groups, then the bridges) after
+    the bridges."""
     import shapely
     gap, wall, _tall, raised, _sheet = lv
-    from .footprint_view import LINE, SHEET
     fv = airport.partition.footprint
-    kind = dict(zip(fv.pids.tolist(), fv.kind.tolist(), strict=True))
     gid = dict(zip(fv.pids.tolist(), fv.gids.tolist(), strict=True))
     has = node_of >= 0
     # the separate groups: a component holding one group
@@ -447,9 +448,9 @@ def _resting(airport: _t.Any, bx: _Box, node_of: np.ndarray, root: np.ndarray, n
     low = np.full(len(root), np.inf)
     np.minimum.at(low, comp[lone], bx.b[lone, 4] - bx.floor[lone])
     piece = np.nonzero(lone & (low[np.maximum(comp, 0)] > raised))[0]
-    carrier = np.nonzero((bx.pid >= 0) & np.fromiter(
-        (kind.get(int(q), -1) in (SHEET, LINE) for q in bx.pid), bool, count=len(bx.pid)))[0]
+    carrier = np.nonzero(bx.pid >= 0)[0]
     p = _pairs(bx.b, bx.solid, piece, carrier, lv)
+    p = p[comp[p[:, 0]] != np.where(has[p[:, 1]], comp[p[:, 1]], -2)]
     if not len(p):
         return np.zeros((0, 2), np.int64), []
     # real geometry where the padded boxes meet: each part's own outline

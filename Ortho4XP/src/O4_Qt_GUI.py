@@ -40,7 +40,6 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPainterPath,
-    QPixmap,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -1274,13 +1273,6 @@ class MainWindow(QMainWindow):
         self.panel_toggle.setToolTip("Hide the side panel")
         self.panel_toggle.toggled.connect(self._show_side_panel)
         toolbar.addWidget(self.panel_toggle)
-        # Qt only (owner #2413; test_qt_layout_parity QT_ONLY_TOOLBAR):
-        # Windows and Linux have no application menu, so Settings gets a
-        # gear here.  It triggers THE Settings action (#2412), made by
-        # _make_menus after this toolbar — looked up at the click.
-        self.settings_button = QTTOOLBAR.settings_button(
-            lambda: self.settings_action.trigger())
-        toolbar.addWidget(self.settings_button)
 
         # Map + right panel
         # Tile -> the search codes that picked it (#667), shown after the
@@ -1904,10 +1896,13 @@ class MainWindow(QMainWindow):
 
     def _make_menus(self):
         file_menu = self.menuBar().addMenu("&File")
-        # The one Settings action (#2412): File menu, the macOS app menu
-        # (Preferences role) and any toolbar button all trigger it.
+        # The one Settings action (#2412).  Platform conventions (RULINGS
+        # 2026-12-08t, owner Q4): Windows/Linux File ▸ Settings… with
+        # Ctrl+, and no toolbar gear; macOS the app menu through the
+        # Preferences role, Cmd+, (Qt's Ctrl is Cmd there).  Explicit:
+        # QKeySequence.Preferences is empty on Windows and GNOME.
         self.settings_action = settings_action = QAction("Settings…", self)
-        settings_action.setShortcut(QKeySequence.Preferences)
+        settings_action.setShortcut(QKeySequence("Ctrl+,"))
         settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
         # Through a lambda: triggered(bool checked) would otherwise land
         # in open_settings' first parameter, *tiles*.

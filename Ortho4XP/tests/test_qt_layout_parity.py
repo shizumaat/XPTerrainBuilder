@@ -53,14 +53,6 @@ TOOLBAR = (
     ("side_panel", 'Image(systemName: "sidebar.trailing")', "panel_toggle"),
 )
 
-#: Qt-only toolbar items, after the manifest's (owner exception per #1244):
-#: (key, Qt window attribute, the owner's word).
-QT_ONLY_TOOLBAR = (
-    # Windows and Linux have no application menu (#2412, #2413).
-    ("settings", "settings_button",
-     "owner 2026-12-08T15:47Z #2413: no Settings button in the toolbar"),
-)
-
 #: The side pane per mode (RULINGS 2026-11-11k; spec §14): (key, Swift
 #: marker in MapMainView.swift's ``ModePanes``, Qt window attribute).  One
 #: map and one selection; the Fly offer stands above the pane.
@@ -591,7 +583,6 @@ def _qt_toolbar(window) -> list:
 
 def test_qt_toolbar_is_the_manifest(window):
     expected = [getattr(window, attr) for _key, _marker, attr in TOOLBAR]
-    expected += [getattr(window, attr) for _key, attr, _why in QT_ONLY_TOOLBAR]
     assert _qt_toolbar(window) == expected
 
 
@@ -1528,17 +1519,6 @@ def test_mac_side_column_is_a_resizable_full_height_inspector():
     assert "line.3.horizontal.decrease.circle" in (
         SWIFT / "MapFilter.swift").read_text(encoding="utf-8")
     assert "NSSearchField()" in main
-
-
-def test_qt_settings_button_triggers_the_settings_action(window, monkeypatch):
-    calls = []
-    monkeypatch.setattr(window, "open_settings",
-                        lambda *args, **kwargs: calls.append((args, kwargs)))
-    assert _qt_toolbar(window)[-1] is window.settings_button
-    window.settings_button.click()
-    assert calls == [((), {})]       # never the clicked(bool) argument
-    assert not window.settings_button.icon().isNull()
-    assert window.settings_button.toolTip() == "Settings"
 
 
 def test_qt_mode_switch_is_a_bordered_segmented_control(qapp, window):

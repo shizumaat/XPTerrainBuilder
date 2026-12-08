@@ -11,21 +11,17 @@ style (Fusion on Linux, windows11 on Windows, macOS):
   filled while an item is off), never a bare "Filter" word.
 - :func:`decorate_search_field` — a magnifier and a clear button in the
   search field (Mac: ``NSSearchField``).
-- :func:`settings_button` — the gear that opens Settings (Qt only: Windows
-  and Linux have no application menu; owner #2413).
 - :data:`SEGMENTED_QSS` — the bordered segmented look of the Build · Fly
   switch (Mac: ``Picker(...).pickerStyle(.segmented)``).
 """
 from __future__ import annotations
 
-import math
-
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtCore import QPointF, QSize, Qt
+from PySide6.QtGui import QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLineEdit, QToolButton
 
 __all__ = ["FilterButton", "SEGMENTED_QSS", "decorate_search_field",
-           "glyph_pixmap", "settings_button"]
+           "glyph_pixmap"]
 
 #: The toolbar glyphs' size, in points (the Mac toolbar's SF Symbols),
 #: and the button around one: fixed, so no platform style makes the
@@ -122,29 +118,6 @@ def search_icon(size=14):
     return QIcon(pixmap)
 
 
-def settings_icon(size=GLYPH_PT):
-    """A gear: eight teeth round a ring with a hole."""
-    pixmap = glyph_pixmap(size)
-    painter = _painter(pixmap, 1.4)
-    c = size / 2.0
-    (outer, inner) = (size * 0.46, size * 0.34)
-    gear = QPainterPath()
-    for index in range(32):
-        # Four steps per tooth: up, across, down, along the root.
-        angle = math.radians(index * 360.0 / 32 - 5.6)
-        radius = outer if index % 4 in (1, 2) else inner
-        point = QPointF(c + radius * math.cos(angle), c + radius * math.sin(angle))
-        if index:
-            gear.lineTo(point)
-        else:
-            gear.moveTo(point)
-    gear.closeSubpath()
-    painter.drawPath(gear)
-    painter.drawEllipse(QPointF(c, c), size * 0.14, size * 0.14)
-    painter.end()
-    return QIcon(pixmap)
-
-
 class FilterButton(QToolButton):
     """The Filter menu's toolbar button: the filter glyph, its menu on a
     click, the glyph filled while :meth:`set_filtering` is on."""
@@ -186,20 +159,3 @@ def decorate_search_field(edit: QLineEdit):
     text = edit.fontMetrics().horizontalAdvance(edit.placeholderText())
     edit.setFixedWidth(max(SEARCH_MIN_PX, min(SEARCH_MAX_PX, text + 72)))
     return edit
-
-
-def settings_button(open_settings, parent=None):
-    """The gear opening Settings.  ``open_settings`` is called with no
-    argument: Qt's ``clicked(bool)`` must never reach a slot whose first
-    parameter means something else (``MainWindow.open_settings(tiles)``,
-    #2412)."""
-    button = QToolButton(parent)
-    button.setIcon(settings_icon())
-    button.setIconSize(QSize(GLYPH_PT, GLYPH_PT))
-    button.setFixedSize(GLYPH_BUTTON)
-    button.setText("Settings")
-    button.setAccessibleName("Settings")
-    button.setToolTip("Settings")
-    button.setAutoRaise(True)
-    button.clicked.connect(lambda _checked=False: open_settings())
-    return button

@@ -60,7 +60,7 @@ def test_settings_menu_item_opens_the_settings_window(window, monkeypatch):
                         lambda *exc: errors.append(exc[1]))
     actions = [a for a in window.findChildren(QAction)
                if a.text().startswith("Settings")]
-    # One action, the stable handle a toolbar button reuses; on macOS
+    # One action (no toolbar button, RULINGS 2026-12-08t); on macOS
     # its Preferences role puts it in the app menu (Python ▸ Settings…).
     assert actions == [window.settings_action]
     assert (window.settings_action.menuRole()
@@ -112,3 +112,18 @@ def test_checked_signals_never_fill_an_optional_argument():
     assert bad == [], (
         "a checked-carrying signal fills these slots' first optional "
         "argument; connect through a lambda (#2412): %s" % bad)
+
+
+def test_settings_follows_platform_conventions(window):
+    """RULINGS 2026-12-08t (owner Q4): File ▸ Settings… with Ctrl+, on
+    Windows/Linux (Cmd+, on macOS, where Qt's Ctrl is Cmd) and no
+    Settings button in the toolbar."""
+    QKeySequence = pytest.importorskip("PySide6.QtGui").QKeySequence
+    assert window.settings_action.shortcut() == QKeySequence("Ctrl+,")
+    assert not hasattr(window, "settings_button")
+    toolbar_names = [
+        (w.text(), w.accessibleName(), w.toolTip())
+        for w in (window.toolbar.widgetForAction(a)
+                  for a in window.toolbar.actions())
+        if w is not None and hasattr(w, "text")]
+    assert not [n for n in toolbar_names if "Settings" in " ".join(n)]

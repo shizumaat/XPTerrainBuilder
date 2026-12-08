@@ -30,11 +30,12 @@ from dataclasses import dataclass, field
 # engine reads them too and may import nothing of ``auto_patch`` (v1).  They
 # are re-exported here so every ``auto_patch.selection.<name>`` reader — and
 # every test that monkeypatches one on this module — is unchanged.
-from O4_Airport_Modes import (DEFAULT_MODE, LEGACY_FALSE, LEGACY_TRUE,  # noqa: F401
-                              MODE_RANK, MODES, _ui_warn, inset_admits,
-                              inset_keys, mode_admits, normalize_mode,
+from O4_Airport_Modes import (DEFAULT_MODE, GRADED_HELIPORT,  # noqa: F401
+                              LEGACY_FALSE, LEGACY_TRUE, MODE_RANK, MODES,
+                              _ui_warn, inset_admits, inset_keys, mode_admits,
+                              normalize_mode, patched_heliports,
                               resolved_auto_patch_mode, resolved_inset_mode,
-                              tile_inset_keys)
+                              tile_icao_keys, tile_inset_keys)
 
 
 # ══════════════════════════════════════════════════════════════════════

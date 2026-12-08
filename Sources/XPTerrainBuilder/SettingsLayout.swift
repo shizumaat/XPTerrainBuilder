@@ -131,7 +131,7 @@ enum SettingsLayout {
         ]),
         SettingCategory(key: "imagery", title: "Imagery", icon: "photo", items: [
             SettingItem("texture_mode", "What should the ground be textured with?", .tile, summary: "Default X-Plane uses no orthophotos, only X-Plane's own terrain textures."),
-            SettingItem("cover_airports_with_highres", "Use sharper imagery at airports?", .tile, summary: "The same photos at a finer detail; more download and disk."),
+            SettingItem("cover_airports_with_highres", "Use sharper imagery at airports?", .tile, summary: "The same photos at a finer detail, graded heliports included; more download and disk."),
             SettingItem("cover_zl", "Which ZL should the airport imagery use?", .tile, summary: "ZL17 is about 1 m per pixel, ZL18 about 0.6 m."),
             SettingItem("cover_extent", "How far past the airport should it reach (km)?", .tile, summary: "The sharper imagery covers the airport and this band around it."),
             SettingItem("cover_approach_ft", "How far along the approaches (ft on a 3° glide path)?", .tile, summary: "1,000 ft is about 5.8 km; 0 = the airport only; -1 = as far as the eye resolves; -2 = half"),

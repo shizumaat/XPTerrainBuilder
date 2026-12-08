@@ -203,7 +203,8 @@ _LAYOUT: list = [
          "Default X-Plane uses no orthophotos, only X-Plane's own terrain "
          "textures."),
         ("cover_airports_with_highres", "Use sharper imagery at airports?", "tile", False,
-         "The same photos at a finer detail; more download and disk."),
+         "The same photos at a finer detail, graded heliports included; "
+         "more download and disk."),
         ("cover_zl", "Which ZL should the airport imagery use?", "tile", False,
          "ZL17 is about 1 m per pixel, ZL18 about 0.6 m."),
         ("cover_extent", "How far past the airport should it reach (km)?", "tile", False,

@@ -530,7 +530,7 @@
   },
   "cover_airports_with_highres": {
    "default": "False",
-   "hint": "When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports. Exceptional: use \"Existing\" to (try to) derive custom zl zones from the textures directory of an existing tile.",
+   "hint": "When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports; every heliport the heliport grading setting patches counts as one. Exceptional: use \"Existing\" to (try to) derive custom zl zones from the textures directory of an existing tile.",
    "name": "cover_airports_with_highres",
    "shortName": "high_zl_airports",
    "type": "str",
@@ -1064,7 +1064,7 @@
   },
   "global_cover_airports_with_highres": {
    "default": "False",
-   "hint": "When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports. Exceptional: use \"Existing\" to (try to) derive custom zl zones from the textures directory of an existing tile.",
+   "hint": "When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports; every heliport the heliport grading setting patches counts as one. Exceptional: use \"Existing\" to (try to) derive custom zl zones from the textures directory of an existing tile.",
    "name": "global_cover_airports_with_highres",
    "shortName": "high_zl_airports",
    "type": "str",

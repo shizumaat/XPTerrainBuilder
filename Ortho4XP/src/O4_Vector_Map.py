@@ -2084,6 +2084,7 @@ def derive_auto_patch_selection(tile, dico_airports=None):
                   ") - each consumer will recompute it.")
         return []
     tile.auto_patch_selection = selection
+    _stamp_graded_heliports(tile, dico_airports)
     # The class-S airports' COLD neighbour cells: warmed under
     # "neighbour" (§D), named in the skip line under "skip" (§C.3), and
     # DECLARED to ProductionDem either way so its frame check knows which
@@ -2124,6 +2125,20 @@ def derive_auto_patch_selection(tile, dico_airports=None):
             "selection (airport lidar insets = %s) — solving on the base "
             "elevation." % (candidate.icao, inset_mode))
     return selection
+
+
+def _stamp_graded_heliports(tile, dico_airports):
+    """Mark the heliports this tile grades in its persisted airport
+    dictionary (``Data*.apt``), so a later step that runs without this
+    one (a reused vector step) still treats them as graded airports
+    (RULINGS 2026-12-08d: the "ICAO" sharper-imagery cover)."""
+    graded = _SELECTION.patched_heliports(tile)
+    marked = [code for code in (dico_airports or {})
+              if isinstance(code, str) and code.strip().upper() in graded]
+    for code in marked:
+        dico_airports[code][_SELECTION.GRADED_HELIPORT] = True
+    if marked:
+        APT.save_airport_info(tile, dico_airports)
 
 
 def manual_patch_icaos(tile):

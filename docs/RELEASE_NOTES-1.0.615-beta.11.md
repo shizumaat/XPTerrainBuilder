@@ -1,13 +1,13 @@
-# XPTerrainBuilder 1.0.614-beta.11
+# XPTerrainBuilder 1.0.615-beta.11
 
-**Beta 11: a prerelease for outside testers.** Beta 11 is Beta 10 plus seven
+**Beta 11: a prerelease for outside testers.** Beta 11 is Beta 10 plus nine
 fixes: England's 1 m elevation downloads no longer stall, a stopped build no
 longer leaves a false elevation warning behind, and heliports without runway
-data are patched, on high-resolution elevation; builds also get priority over background work, the Adjust
+data are patched, on high-resolution elevation and sharper imagery; builds also get priority over background work, the Adjust
 report is kept, and Japan elevation downloads are steadier. If you are coming from Beta 8 or earlier, read the
-[Beta 9 notes](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.614-beta.11/docs/RELEASE_NOTES-1.0.611-beta.9.md)
+[Beta 9 notes](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.615-beta.11/docs/RELEASE_NOTES-1.0.611-beta.9.md)
 for everything that changed there, and the
-[testing guide](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.614-beta.11/docs/TESTING-GUIDE.md)
+[testing guide](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.615-beta.11/docs/TESTING-GUIDE.md)
 for a first build, step by step.
 
 ## What this is
@@ -40,6 +40,14 @@ It is a fork and derivative of
   elevation as a graded airport whenever "High-resolution airport
   elevation" is on, so its pad is graded on 1 m data where it exists
   instead of the coarse base elevation
+- **Graded heliports also get the sharper airport imagery.** With "Use
+  sharper imagery at airports?" set to airports with ICAO codes, a heliport
+  the heliport setting patches now counts as one: it gets the airport zoom
+  level and the finest imagery inside its boundary, like a graded airport
+- **The step line under a tile's progress bar follows a resumed build.**
+  After stopping a tile and resuming it, the steps under its progress bar
+  could stay on an orange "Map data" while the build went on; they now show
+  the resumed build's steps #2403
 
 - **Background work yields to builds.** The engine's background jobs (imagery
   follow-up, world-pack work) now pause while an app build runs, so builds
@@ -56,9 +64,9 @@ Everything else is as in Beta 10.
 
 | Platform | Artifact |
 | --- | --- |
-| macOS 14+, **Apple Silicon only** | `XPTerrainBuilder-1.0.614-beta.11-mac.zip` |
-| Windows 10/11 x64 | `XPTerrainBuilder-1.0.614-beta.11-win.zip` |
-| Linux x86_64 (built on Ubuntu 22.04) | `XPTerrainBuilder-1.0.614-beta.11-linux.AppImage` (or `…-linux.tar.gz`) |
+| macOS 14+, **Apple Silicon only** | `XPTerrainBuilder-1.0.615-beta.11-mac.zip` |
+| Windows 10/11 x64 | `XPTerrainBuilder-1.0.615-beta.11-win.zip` |
+| Linux x86_64 (built on Ubuntu 22.04) | `XPTerrainBuilder-1.0.615-beta.11-linux.AppImage` (or `…-linux.tar.gz`) |
 
 **macOS.** The app is signed with a Developer ID and notarized by Apple, so
 there is nothing to bypass.
@@ -85,15 +93,15 @@ portable, not installed.
 **Linux.** Download the **AppImage**, make it executable, and run it:
 
 ```sh
-chmod +x XPTerrainBuilder-1.0.614-beta.11-linux.AppImage
-./XPTerrainBuilder-1.0.614-beta.11-linux.AppImage
+chmod +x XPTerrainBuilder-1.0.615-beta.11-linux.AppImage
+./XPTerrainBuilder-1.0.615-beta.11-linux.AppImage
 ```
 
 If your system has no working FUSE, add `--appimage-extract-and-run`. The
 **tar.gz** is the same build as a plain folder:
 
 ```sh
-tar xzf XPTerrainBuilder-1.0.614-beta.11-linux.tar.gz
+tar xzf XPTerrainBuilder-1.0.615-beta.11-linux.tar.gz
 cd XPTerrainBuilder && chmod +x XPTerrainBuilder && ./XPTerrainBuilder
 ```
 

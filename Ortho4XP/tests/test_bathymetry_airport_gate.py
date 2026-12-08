@@ -456,3 +456,23 @@ def test_auto_mode_anchor_checkboxes_select_cells(
     )
     assert heliport_band is not None
     assert len(fetch_calls) == 1
+
+
+def test_a_graded_heliport_anchors_like_an_icao_airport(_gate_environment):
+    """RULINGS 2026-12-08d: a heliport the tile's patch selection grades
+    anchors the band under "near ICAO airports", heliport box unchecked;
+    with "near ICAO airports" unchecked it anchors nothing."""
+    from auto_patch.selection import PatchCandidate
+
+    _write_airport_index(
+        _gate_environment, [("XZH0049",) + CELL_1_0_CENTRE + ("heliport",)]
+    )
+    graded = [PatchCandidate("XZH0049", "", {}, "patch")]
+    tile = _tile(auto_patch_selection=graded)
+
+    (kept, _dropped, engaged) = _filter(tile, frozenset({"icao_airport"}))
+    assert engaged and kept == [(1, 0)]
+    (kept, _dropped, _engaged) = _filter(tile, frozenset({"airport"}))
+    assert kept == []
+    (kept, _dropped, _engaged) = _filter(_tile(), frozenset({"icao_airport"}))
+    assert kept == []

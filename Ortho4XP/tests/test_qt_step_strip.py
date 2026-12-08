@@ -79,3 +79,27 @@ def qt_window(tmp_path, monkeypatch):
         win.deleteLater()
         UI.engine_session = None
         sys.stdout = saved_stdout
+
+
+def test_a_stopped_attempts_late_news_never_moves_the_resumed_strip(qt_window):
+    """#2403: the stopped attempt's late news -- before its stop is
+    confirmed, or numbered at or below it -- never folds into the strip
+    the resume started; the resumed attempt's steps show."""
+    window, tile = qt_window
+    window._start_run([tile], {
+        "provider": "BI", "zoomlevel": 15, "do_vector": True,
+        "do_imagery": True, "do_overlays": False})
+    where = dict(lat=tile[0], lon=tile[1])
+    window._on_engine_event(EV.StepProgress(
+        step_key="vector", label="vector data", attempt=1, **where))
+    window._cancel_tile_clicked(tile)
+    window._on_engine_event(EV.TileState(
+        state="queued", label="stopped", attempt=1, **where))
+    window._resume_tile_clicked(tile)
+    strip = window._step_strips[tile]
+    window._on_engine_event(EV.StepProgress(
+        step_key="masks", label="masks", attempt=1, **where))
+    assert [s for s, _t in STRIP.segments(strip)] == ["waiting"] * 6
+    window._on_engine_event(EV.StepProgress(
+        step_key="vector", label="vector data", attempt=2, **where))
+    assert [s for s, _t in STRIP.segments(strip)][0] == "running"

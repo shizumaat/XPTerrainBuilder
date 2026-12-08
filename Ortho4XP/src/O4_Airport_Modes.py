@@ -15,7 +15,8 @@ from __future__ import annotations
 __all__ = ["MODES", "MODE_RANK", "LEGACY_TRUE", "LEGACY_FALSE", "DEFAULT_MODE",
            "normalize_mode", "mode_admits", "resolved_auto_patch_mode",
            "resolved_inset_mode", "inset_keys", "INSET_EXCLUDED",
-           "tile_inset_keys", "inset_admits"]
+           "tile_inset_keys", "inset_admits", "patched_heliports",
+           "tile_icao_keys", "GRADED_HELIPORT"]
 
 #: Ordered weakest → strongest.  ``None`` < ``ICAO`` < ``All``.
 MODES = ("None", "ICAO", "All")
@@ -134,7 +135,7 @@ def inset_keys(dico_airports, mode: str, heliports=()) -> list:
     Tuple-keyed unnamed strips are skipped before the predicate, as the
     box builder already does; so is a record marked
     :data:`INSET_EXCLUDED`.  *heliports* (codes, see
-    :func:`_patched_heliports`) are admitted whatever their code unless
+    :func:`patched_heliports`) are admitted whatever their code unless
     *mode* is ``"None"`` (RULINGS 2026-12-08a).
     """
     if mode not in MODES:
@@ -155,12 +156,14 @@ def inset_keys(dico_airports, mode: str, heliports=()) -> list:
     return out
 
 
-def _patched_heliports(tile) -> frozenset:
+def patched_heliports(tile) -> frozenset:
     """The codes of the CIFP-less heliports this tile's derived patch
     selection (``tile.auto_patch_selection``, the ``auto_patch_heliports``
-    picker of RULINGS 2026-12-07f) patches.  They get an elevation inset
-    like a graded airport (RULINGS 2026-12-08a).  Empty when no selection
-    was derived (a neighbour tile read for its boundaries)."""
+    picker of RULINGS 2026-12-07f) patches.  A graded heliport is a graded
+    airport to every ICAO-airport setting (RULINGS 2026-12-08a, 12-08d):
+    elevation inset, sharper imagery, bathymetry anchor, flat-site prep.
+    Empty when no selection was derived (a neighbour tile read for its
+    boundaries, a step run on its own)."""
     return frozenset(
         str(candidate.icao).upper()
         for candidate in (getattr(tile, "auto_patch_selection", None) or ())
@@ -172,7 +175,7 @@ def tile_inset_keys(tile, dico_airports) -> list:
     """THE tile's inset selection: :func:`inset_keys` under the tile's
     inset mode, plus the heliports its patch selection grades."""
     return inset_keys(dico_airports or {}, resolved_inset_mode(tile),
-                      _patched_heliports(tile))
+                      patched_heliports(tile))
 
 
 def inset_admits(tile, code) -> bool:
@@ -180,4 +183,25 @@ def inset_admits(tile, code) -> bool:
     mode = resolved_inset_mode(tile)
     code = str(code or "").strip().upper()
     return mode != "None" and (mode_admits(code, mode)
-                               or code in _patched_heliports(tile))
+                               or code in patched_heliports(tile))
+
+
+#: A ``dico_airports`` record carrying this key is a heliport the tile's
+#: patch selection grades, stamped by the vector step into the persisted
+#: ``Data*.apt`` so a step run after a REUSED vector step (no derived
+#: selection) still admits it (RULINGS 2026-12-08d).
+GRADED_HELIPORT = "graded_heliport"
+
+
+def tile_icao_keys(tile, dico_airports) -> list:
+    """THE aerodromes an ``"ICAO"``-mode ``dico_airports`` consumer admits
+    (the sharper-imagery cover, RULINGS 2026-12-08d): the keys whose
+    ``key_type`` is ``"icao"``, plus the heliports the tile grades
+    (:func:`patched_heliports`, or a record stamped
+    :data:`GRADED_HELIPORT`)."""
+    heliports = patched_heliports(tile)
+    return [key for (key, record) in (dico_airports or {}).items()
+            if (isinstance(record, dict)
+                and (record.get("key_type") == "icao"
+                     or record.get(GRADED_HELIPORT)))
+            or (isinstance(key, str) and key.strip().upper() in heliports)]

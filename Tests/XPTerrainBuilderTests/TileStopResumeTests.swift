@@ -106,4 +106,34 @@ final class TileStopResumeTests: XCTestCase {
         XCTAssertEqual(Model.rebuildDecision(isBuilding: true, row: .active, held: false), .alreadyInRun)
         XCTAssertEqual(Model.rebuildDecision(isBuilding: true, row: .queued, held: true), .queueIntoRun)
     }
+    // MARK: The step strip after a stop and resume (#2403)
+
+    func testAStoppedAttemptsLateNewsNeverFreezesTheResumedStrip() {
+        let stopped: O4Event = .tileState(lat: 48, lon: -6, state: "queued", label: "stopped",
+                                          percent: 12, attempt: 1)
+        let ground: O4Event = .stepProgress(lat: 48, lon: -6, stepKey: "mesh", label: "mesh",
+                                            percent: 40, indeterminate: false, attempt: 2)
+        // Stop not yet confirmed: the old attempt's notice does not reach the strip.
+        XCTAssertNil(Model.stepStripTile(stopped, staleThrough: { _ in nil },
+                                         stopPending: { _ in true }))
+        // Confirmed through attempt 1: its late news is dropped, attempt 2's folds.
+        XCTAssertNil(Model.stepStripTile(stopped, staleThrough: { _ in 1 },
+                                         stopPending: { _ in false }))
+        XCTAssertEqual(Model.stepStripTile(ground, staleThrough: { _ in 1 },
+                                           stopPending: { _ in false }), tile)
+        // What the guard prevents: the notice folded into the fresh strip
+        // stops it, and the resumed attempt's steps never show.
+        var strip = O4StepStrip()
+        strip.apply(.stepProgress(lat: 48, lon: -6, stepKey: "vector", label: "vector",
+                                  percent: 1, indeterminate: false, attempt: 2), at: 0)
+        var frozen = strip
+        frozen.apply(stopped, at: 1)
+        frozen.apply(ground, at: 2)
+        XCTAssertEqual(frozen.pills[0].state, .stopped)
+        XCTAssertEqual(frozen.pills[2].state, .waiting)
+        strip.apply(ground, at: 2)
+        XCTAssertEqual(strip.pills[0].state, .done)
+        XCTAssertEqual(strip.pills[2].state, .running)
+    }
 }
+

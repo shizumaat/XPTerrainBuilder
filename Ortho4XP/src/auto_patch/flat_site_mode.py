@@ -108,8 +108,11 @@ def substituting_verdicts() -> frozenset:
 # ──────────────────────────────────────────────────────────────────────
 # Which airports DEM prep considers
 # ──────────────────────────────────────────────────────────────────────
-def tile_icao_candidates(dico_airports) -> list:
-    """The 4-letter ICAO codes on this tile, sorted.
+def tile_icao_candidates(dico_airports, heliports=()) -> list:
+    """The 4-letter ICAO codes on this tile, plus *heliports* (the codes
+    of the heliports the tile grades, ``O4_Airport_Modes.patched_heliports``:
+    a graded heliport is a graded airport here, RULINGS 2026-12-08d),
+    sorted.
 
     ``dico_airports`` is the engine's own per-tile airport dictionary —
     the population the airport smoothing loops over.  Non-string keys are
@@ -134,6 +137,7 @@ def tile_icao_candidates(dico_airports) -> list:
         icao = key.strip().upper()
         if len(icao) == 4 and icao.isalpha():
             out.add(icao)
+    out.update(str(code).strip().upper() for code in heliports)
     return sorted(out)
 
 
@@ -867,7 +871,9 @@ def flat_site_substitutions(tile, dico_airports=None,
 
     if not dico_airports:
         dico_airports = _dico_airports_from_cache(tile)
-    icaos = tile_icao_candidates(dico_airports)
+    from O4_Airport_Modes import patched_heliports
+
+    icaos = tile_icao_candidates(dico_airports, patched_heliports(tile))
     if not icaos:
         return []
 

@@ -255,3 +255,68 @@ def test_without_a_derived_selection_the_inset_mode_alone_decides():
     left = SEL.PatchCandidate("XZH0049", "", {}, "heliport_not_chosen")
     tile.auto_patch_selection = [left]
     assert not SEL.inset_admits(tile, "XZH0049")
+
+
+# ── RULINGS 2026-12-08d: every ICAO-airport setting admits a graded heliport ──
+def test_the_icao_cover_admits_a_graded_heliport():
+    """``tile_icao_keys`` (the "ICAO" sharper-imagery cover): key_type
+    "icao" plus the heliports the patch selection grades; a heliport the
+    picker left out, or a tile with no derived selection, stays out."""
+    import types
+
+    import O4_Airport_Modes as MODES
+    dico = {"KXYZ": {"key_type": "icao"}, "XZH0049": {"key_type": "local_ref"},
+            "ZZ12": {"key_type": "local_ref"}, ("w", 1): {"key_type": "repr_node"}}
+    tile = types.SimpleNamespace()
+    assert MODES.tile_icao_keys(tile, dico) == ["KXYZ"]
+    tile.auto_patch_selection = [SEL.PatchCandidate("XZH0049", "", {}, "patch")]
+    assert MODES.tile_icao_keys(tile, dico) == ["KXYZ", "XZH0049"]
+    tile.auto_patch_selection = [
+        SEL.PatchCandidate("XZH0049", "", {}, "heliport_not_chosen")]
+    assert MODES.tile_icao_keys(tile, dico) == ["KXYZ"]
+
+
+def test_flat_site_prep_considers_a_graded_heliport():
+    from auto_patch.flat_site_mode import tile_icao_candidates
+    dico = {"KXYZ": {}, "XZH0049": {}, ("w", 1): {}}
+    assert tile_icao_candidates(dico) == ["KXYZ"]
+    assert tile_icao_candidates(dico, {"XZH0049"}) == ["KXYZ", "XZH0049"]
+
+
+def test_the_v2_dem_expects_the_inset_of_a_graded_heliport():
+    import types
+
+    from auto_patch_v2.airport.dem_production import ProductionDem
+    dem = object.__new__(ProductionDem)
+    dem.icao = "XZH0049"
+    tile = types.SimpleNamespace(airport_elevation_insets="ICAO")
+    assert not dem._expects_inset(tile)
+    tile.auto_patch_selection = [SEL.PatchCandidate("XZH0049", "", {}, "patch")]
+    assert dem._expects_inset(tile)
+    tile.airport_elevation_insets = "None"
+    assert not dem._expects_inset(tile)
+
+
+def test_a_reused_vector_step_keeps_the_graded_heliport_in_the_cover(
+        monkeypatch):
+    """The vector step stamps the graded heliport into the persisted
+    dictionary; a later imagery step with no derived selection (vector
+    step reused) still admits it."""
+    import types
+
+    import O4_Airport_Modes as MODES
+    import O4_Airport_Utils as APT
+    import O4_Vector_Map as VMAP
+    saved = []
+    monkeypatch.setattr(APT, "save_airport_info",
+                        lambda tile, dico: saved.append(dict(dico)))
+    dico = {"KXYZ": {"key_type": "icao"}, "XZH0049": {"key_type": "local_ref"},
+            "XZH0050": {"key_type": "local_ref"}}
+    tile = types.SimpleNamespace(
+        auto_patch_selection=[SEL.PatchCandidate("XZH0049", "", {}, "patch")])
+    VMAP._stamp_graded_heliports(tile, dico)
+    assert len(saved) == 1
+    assert MODES.tile_icao_keys(types.SimpleNamespace(), saved[0]) == [
+        "KXYZ", "XZH0049"]
+    VMAP._stamp_graded_heliports(types.SimpleNamespace(), {"KXYZ": {}})
+    assert len(saved) == 1                        # nothing graded: no write

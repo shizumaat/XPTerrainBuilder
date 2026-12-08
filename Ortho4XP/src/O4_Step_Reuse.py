@@ -286,10 +286,21 @@ def _step_settings(step: str) -> tuple:
     return tuple(names)
 
 
+#: Settings added after step records existed, keyed only off this value
+#: so every record written before them stays valid.
+_KEYED_WHEN_SET = {"detail_airports": ""}
+
+
 def live_settings(tile, step: str) -> dict:
     """The settings ``step``'s key reads, as recorded (``repr`` of each
     live value) — the tile bundle's mesh profile is made of them."""
-    return {name: repr(_setting(tile, name)) for name in _step_settings(step)}
+    live = {}
+    for name in _step_settings(step):
+        value = _setting(tile, name)
+        if name in _KEYED_WHEN_SET and (value or "") == _KEYED_WHEN_SET[name]:
+            continue
+        live[name] = repr(value)
+    return live
 
 
 def _patch_files(tile) -> list:

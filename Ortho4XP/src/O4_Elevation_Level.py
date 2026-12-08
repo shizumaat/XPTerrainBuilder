@@ -2373,9 +2373,8 @@ def _read_neighbour_boundary_polygons(lat, lon, reach_m):
             layer = OSM.OSM_layer()
             layer.update_dicosm(cached)
             dico = build_airports_dico(neighbour, layer, persist=False)
-            selected = MODES.inset_keys(
-                dico, MODES.resolved_inset_mode(neighbour)
-            )
+            # The neighbour's own selection, its "Only these" too (#2397).
+            selected = MODES.tile_inset_keys(neighbour, dico)
             boundaries = INSETS.airport_boundary_polygons(
                 neighbour, dico, only=selected
             )
@@ -2468,6 +2467,12 @@ def resolve_approach_ring_plan(tile, dico_airports):
     neighbours, neighbours_unknown = _neighbour_boundary_polygons(
         lat, lon, APPROACH_RING_NEIGHBOUR_REACH_M
     )
+    # "Only these" (#2397): a neighbour's airport rings this tile only
+    # when this tile lists it too.
+    only = MODES.detail_airports(tile)
+    if only is not None:
+        neighbours = {name: geometry for (name, geometry) in neighbours.items()
+                      if name.split("@")[0].upper() in only}
     boundaries = dict(boundaries)
     boundaries.update(neighbours)
     if not boundaries:

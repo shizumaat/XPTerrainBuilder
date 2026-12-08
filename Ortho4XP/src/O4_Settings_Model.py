@@ -273,6 +273,9 @@ _LAYOUT: list = [
         ("auto_patch_heliports",
          "Which heliports without runway data should be graded?", "tile", False,
          "Adds heliports that X-Plane's runway data does not list."),
+        # #2397: the Detail choice "Only these" writes it (General).
+        ("detail_airports", "Only these airports (codes)", "tile", True,
+         "Every airport setting then applies to exactly these airports."),
         # App-level, not tile-level: a preference about how the user is
         # asked, not a property of a tile (spec §C.4, RULINGS 18a).
         ("auto_patch_boundary", "What if an airport crosses a tile edge?", "app", False,

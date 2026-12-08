@@ -1986,7 +1986,8 @@ def ensure_tile_frame(lat, lon, *, reason=""):
                                      ["all"], cached_suffix="airports")
         dico = build_airports_dico(neighbour, layer, persist=False)
         mode = _SELECTION.resolved_inset_mode(neighbour)
-        selected = _SELECTION.inset_keys(dico, mode)
+        # the neighbour's own selection, its "Only these" too (#2397)
+        selected = _SELECTION.tile_inset_keys(neighbour, dico)
         UI.lvprint(0, "   Airport insets: tile %s: %d selected (insets = %s) "
                       "of %d aerodrome(s)%s"
                    % (stem, len(selected), mode, len(dico),
@@ -2072,6 +2073,11 @@ def derive_auto_patch_selection(tile, dico_airports=None):
         return None if policy == "neighbour" else reason
 
     heliports = APT_IDENTITY.helipad_heliports(dico_airports)
+    only = _SELECTION.detail_airports(tile)
+    if only is not None:
+        UI.vprint(1, "   Airports to build in detail (Only these): %s -- every "
+                     "airport setting applies to these only (#2397)."
+                  % ", ".join(sorted(only)))
     try:
         selection = _SELECTION.select_patch_airports(
             tile, cifp_path, resolved_auto_patch_mode(tile),

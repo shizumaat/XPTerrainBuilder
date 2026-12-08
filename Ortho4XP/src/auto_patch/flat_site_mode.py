@@ -871,9 +871,11 @@ def flat_site_substitutions(tile, dico_airports=None,
 
     if not dico_airports:
         dico_airports = _dico_airports_from_cache(tile)
-    from O4_Airport_Modes import patched_heliports
+    from O4_Airport_Modes import detail_restrict, patched_heliports
 
-    icaos = tile_icao_candidates(dico_airports, patched_heliports(tile))
+    # "Only these" (#2397) keeps the listed airports
+    icaos = detail_restrict(
+        tile, tile_icao_candidates(dico_airports, patched_heliports(tile)))
     if not icaos:
         return []
 

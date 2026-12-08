@@ -111,6 +111,46 @@ def test_detail_with_a_tile_selected_applies_to_the_tile(
         win.close()
 
 
+def test_only_these_needs_a_tile_and_lists_its_airports(
+        qapp, tmp_path, monkeypatch, window):
+    """#2397: Only these is offered for selected tiles; choosing it writes
+    the tile's largest airport as ``detail_airports`` and shows the
+    airports button; checking another adds it; ICAO clears the list."""
+    only = window.airport_detail_row.combo.findData(DETAIL.ONLY)
+    assert not window.airport_detail_row.combo.model().item(only).isEnabled()
+    import o4_engine.detail_airports as CMD
+    monkeypatch.setattr(CMD, "_tile_entries", lambda tiles: {
+        "EGBB": (_entry("Birmingham", 0, 3052), {(52, -2)}),
+        "EGNX": (_entry("East Midlands", 1, 2893), {(52, -2)})})
+    monkeypatch.chdir(tmp_path)
+    build_dir = str(tmp_path) + "/"
+    win = SettingsWindow(prefs={}, tiles=[(52, -2)], custom_build_dir=build_dir)
+    try:
+        row = win.airport_detail_row
+        _choose(win, DETAIL.ONLY)
+        assert SM.read_tile_raw(52, -2, build_dir)["detail_airports"] == "EGBB"
+        assert row.current_key() == DETAIL.ONLY
+        assert row.airports_button.isVisibleTo(win)
+        actions = row.airports_button.menu().actions()
+        assert [a.isChecked() for a in actions] == [True, False]
+        assert not actions[0].isEnabled()           # the last one checked
+        actions[1].trigger()
+        assert SM.read_tile_raw(52, -2, build_dir)["detail_airports"] == "EGBB,EGNX"
+        _choose(win, "icao")
+        assert SM.read_tile_raw(52, -2, build_dir).get("detail_airports", "") == ""
+        assert row.current_key() == "icao"
+        assert not row.airports_button.isVisibleTo(win)
+    finally:
+        win.close()
+
+
+def _entry(name, size_class, runway_m):
+    import O4_Airport_Index as INDEX
+    return INDEX.AirportEntry(code="", name=name, city="", country="",
+                              lat=52.5, lon=-1.5, category="icao_airport",
+                              runway_m=runway_m, size_class=size_class)
+
+
 def test_the_zoom_lives_in_imagery(window):
     assert window.detail_combo is window.imagery_zoom_row.combo
     window.category_list.setCurrentRow(

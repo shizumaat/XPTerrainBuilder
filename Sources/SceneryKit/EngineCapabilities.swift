@@ -99,6 +99,8 @@ public struct O4EngineCapabilities: Equatable, Sendable {
     public static let packTerrainAll = "pack_terrain_all"
     /// #2407: `PackageProgress` during a package save, and `library_cancel`.
     public static let packageProgress = "package_progress"
+    /// The Detail choice "Only these" (#2397): `detail_airports`.
+    public static let detailAirports = "detail_airports"
 
     /// The protocol number each pre-freeze flag arrived in.
     static let since: [String: (Int, Int)] = [

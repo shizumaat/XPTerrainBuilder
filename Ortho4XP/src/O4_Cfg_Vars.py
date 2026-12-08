@@ -502,6 +502,23 @@ cfg_tile_vars = {
             " auto-patching is off."
         ),
     },
+    # #2397 (stage 1): the airports to build in detail -- "Only these" of
+    # the airport Detail choice (``O4_Airport_Detail``).  Empty: each
+    # airport setting's own mode decides.  Read by
+    # ``O4_Airport_Modes.detail_airports`` only.
+    "detail_airports": {
+        "type": str,
+        "default": "",
+        "hint": (
+            "Only these airports get airport detail on this tile: comma-separated"
+            " airport codes (for example EGBB,EGNX). Grading, high-resolution"
+            " elevation and its approach rings, measured sea depth and sharper"
+            " imagery then apply to exactly these airports, wherever that setting"
+            " is on, and the rest of the tile builds at base detail with no"
+            " airport downloads. Empty (default): each setting chooses its own"
+            " airports. Set by the Detail choice \"Only these\"."
+        ),
+    },
     # ── THE SOLVE MODEL: RETIRED (owner RULINGS 2026-09-13bh) ─────────
     # ``solve_model`` ("Airport elevation solve", Iterative /
     # Constructive) was v1's solver switch: the two elevation solves that
@@ -1280,6 +1297,7 @@ gui_app_vars_long = list_app_vars[-4:]
 list_vector_vars = [
     "auto_patch",
     "auto_patch_heliports",
+    "detail_airports",
     "modify_custom_airports",
     "elevation_level",
     "approach_rings",

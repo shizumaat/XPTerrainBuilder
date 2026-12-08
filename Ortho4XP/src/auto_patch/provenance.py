@@ -755,13 +755,14 @@ DEM_TILE_SETTINGS = (
     "airport_elevation_providers", "airport_elevation_level",
     "airport_elevation_inset_margin_m",
     "airport_elevation_inset_feather_m", "airport_inset_water",
-    "working_grid_arc_seconds",
+    "working_grid_arc_seconds", "detail_airports",
 )
 #: DEM knobs added after stamps existed: recorded only off this default.
 _STAMPED_WHEN_SET = {"coastline_elevation_level": "auto",
                      "coastline_detail_near_m": "auto",
                      "coastline_detail_mid_m": "auto",
-                     "coastline_detail_far_m": "auto"}
+                     "coastline_detail_far_m": "auto",
+                     "detail_airports": ""}
 #: Solve knobs handed to the v2 build (``Inputs.road_grade_limit`` /
 #: ``Inputs.lane_width_m``, RULINGS 04t-4) — folded into ``o4_solve_cfg``.
 SOLVE_TILE_SETTINGS = ("road_grade_limit", "lane_width")

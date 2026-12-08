@@ -188,6 +188,7 @@ def _build_handlers(session: EngineSession) -> Dict[str, Callable]:
     from . import world_job_run as WORLD_JOB
     from .aircraft_watch import aircraft_watch_handlers
     from .build_airports import set_airport_fit, start_build_airports
+    from .detail_airports import detail_airports
     from .elevation_commands import cursor_elevation
     from .flight_commands import flight_handlers, flight_plan_handlers
     from .imagery_commands import (
@@ -337,6 +338,11 @@ def _build_handlers(session: EngineSession) -> Dict[str, Callable]:
         # The card's per-airport "Fit custom airport buildings" switch
         # (#2182, capability airport_fit).  Synchronous file work.
         "set_airport_fit": set_airport_fit,
+        # The Detail choice "Only these" (#2397, capability
+        # detail_airports): the selected tiles' airports, largest first,
+        # each checked or not under the tile's detail_airports value.
+        # Synchronous and offline (the Global Airports index cache).
+        "detail_airports": detail_airports,
         # ... and the pack's own apt.dat pavement and boundary, as the
         # map's dashed reference outlines.  Synchronous, cache-only.
         "pack_outlines": pack_outlines,

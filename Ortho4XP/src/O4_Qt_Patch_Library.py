@@ -17,6 +17,7 @@ Work runs on daemon threads; results come back through queued signals.
 import threading
 import time
 
+import O4_Qt_Latest_Probe as QTPROBE
 from o4_engine import library as LIB
 from O4_Qt_Widgets import wrap_and_never_widen
 from patch_library import scan as SCAN
@@ -263,6 +264,16 @@ class PatchLibraryBox(QGroupBox):
         _run(work, self._bridge.ready)
 
 
+def _matches(generation, cells, working_dir, should_stop):
+    """Worker: ``(generation, library_matches)``, or the error."""
+    del should_stop                   # one engine call, not interruptible
+    try:
+        return (generation, command("library_matches")(
+            cells=cells, working_dir=working_dir))
+    except Exception as error:        # shown, never raised on a thread
+        return error
+
+
 class LibraryMatchList(QWidget):
     """Build box ▸ Airports card ▸ Library patches: the best entry per
     graded airport, with "Use"."""
@@ -276,6 +287,12 @@ class LibraryMatchList(QWidget):
         self._applied = _Bridge()
         self._applied.ready.connect(self._on_applied)
         self._generation = 0
+        # One match at a time, the newest selection's (#2413): a thread a
+        # click piled up a dozen CPU-bound matches that starved the GUI.
+        self._probe = QTPROBE.LatestProbe(_matches, self._bridge.ready.emit,
+                                          name="o4-qt-patch-library")
+        probe = self._probe
+        self.destroyed.connect(lambda *_: probe.close(timeout=0))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 0, 0, 0)
         layout.setSpacing(2)
@@ -296,9 +313,7 @@ class LibraryMatchList(QWidget):
         if not cells:
             self.set_matches(None)
             return
-        _run(lambda: (generation, command("library_matches")(cells=cells,
-                                                            working_dir=working_dir)),
-             self._bridge.ready)
+        self._probe.submit(generation, cells, working_dir)
 
     def _on_ready(self, answer):
         if isinstance(answer, Exception):

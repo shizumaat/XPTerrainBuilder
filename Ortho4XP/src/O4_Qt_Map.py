@@ -56,6 +56,7 @@ from PySide6.QtGui import (
     QColor,
     QCursor,
     QFont,
+    QImage,
     QPainter,
     QPainterPath,
     QPen,
@@ -312,7 +313,9 @@ def _provider_is_mappable(provider_code):
 class _FetchBridge(QObject):
     """Marshals worker-thread fetch results onto the GUI thread."""
 
-    tile_ready = Signal(str, int, int, int, str)  # provider, z, x, y, path
+    # provider, z, x, y, the decoded QImage: decoded on the worker, so
+    # the GUI thread never decodes a JPEG (#2413).
+    tile_ready = Signal(str, int, int, int, object)
 
 
 class MapView(QGraphicsView):
@@ -386,6 +389,9 @@ class MapView(QGraphicsView):
         self._custom_patched = set()  # (lat, lon) with a custom patch (#1229)
         self._selection = set()
         self._active = None
+        #: Bumped by every change of the selection: a window answering
+        #: both signals of one click refreshes its panel once (#2413).
+        self.selection_serial = 0
         self._progress = {}          # (lat, lon) -> (state, label, pct)
         self._locked = False
         # Airport marks: (code, lat, lon) for X-Plane's Global Airports,
@@ -393,7 +399,8 @@ class MapView(QGraphicsView):
         self._default_airports = []
         self._custom_airports = []
         # Marks and labels by size, laid out per viewport change (#817).
-        self._airport_layer = QTLABELS.AirportLayer()
+        self._airport_layer = QTLABELS.AirportLayer(
+            lambda lat, lon: GEO.wgs84_to_pix(lat, lon, SCENE_ZL))
         # Other installed ortho/mesh packages: (name, {(lat, lon)}, dim,
         # kind); the tiles ORTHO packs cover carry an imagery label.
         self._regions = []
@@ -748,6 +755,7 @@ class MapView(QGraphicsView):
         self._active = (lat, lon)
         if select:
             self._selection = {(lat, lon)}
+            self.selection_serial += 1
             self.selection_changed.emit()
         self.active_changed.emit(self._active)
         self.viewport().update()
@@ -755,12 +763,14 @@ class MapView(QGraphicsView):
     def set_selection(self, tiles):
         """Replace the selection wholesale (programmatic callers, tests)."""
         self._selection = {(int(lat), int(lon)) for (lat, lon) in tiles}
+        self.selection_serial += 1
         self.selection_changed.emit()
         self.viewport().update()
 
     def clear_selection(self):
         self._selection = set()
         self._active = None
+        self.selection_serial += 1
         self.selection_changed.emit()
         self.active_changed.emit(None)
         self.viewport().update()
@@ -1011,19 +1021,20 @@ class MapView(QGraphicsView):
         lat, lon = GEO.pix_to_wgs84(scene_pos.x(), scene_pos.y(), SCENE_ZL)
         tile = (math.floor(lat), math.floor(lon))
         mods = event.modifiers()
+        active_moved = True
         if mods & Qt.ControlModifier:  # Cmd on macOS, Ctrl elsewhere
             if tile in self._selection:
                 self._selection.discard(tile)
-                if self._active == tile:
+                active_moved = self._active == tile
+                if active_moved:
                     self._active = (
                         next(iter(self._selection)) if self._selection else None
                     )
-                    self.active_changed.emit(self._active)
             else:
                 self._selection.add(tile)
                 self._active = tile
-                self.active_changed.emit(tile)
         elif mods & Qt.ShiftModifier and self._active:
+            active_moved = False
             la0, lo0 = self._active
             for la in range(min(la0, tile[0]), max(la0, tile[0]) + 1):
                 for lo in range(min(lo0, tile[1]), max(lo0, tile[1]) + 1):
@@ -1031,9 +1042,14 @@ class MapView(QGraphicsView):
         else:
             self._selection = {tile}
             self._active = tile
-            self.active_changed.emit(tile)
+        self.selection_serial += 1
+        # The ring first (#2413): the panel's refresh the signals below
+        # run reads files, and the map must not wait for it to show the
+        # click.
+        self.viewport().repaint()
+        if active_moved:
+            self.active_changed.emit(self._active)
         self.selection_changed.emit()
-        self.viewport().update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1257,7 +1273,9 @@ class MapView(QGraphicsView):
                 image.convert("RGB").save(tmp, "JPEG", quality=quality)
                 os.replace(tmp, path)
             if self._still_wanted(key) or z <= BASE_ZL:
-                self._bridge.tile_ready.emit(code, z, x, y, path)
+                image = QImage(path)
+                if not image.isNull():
+                    self._bridge.tile_ready.emit(code, z, x, y, image)
         except Exception:
             pass
 
@@ -1279,11 +1297,11 @@ class MapView(QGraphicsView):
             256, 256, layer["url"], headers, self._session,
             timeout=provider.get("timeout"))
 
-    def _on_tile_ready(self, code, z, x, y, path):
+    def _on_tile_ready(self, code, z, x, y, image):
         key = (code, z, x, y)
         if code != self._display_code or key in self._tiles:
             return
-        pixmap = QPixmap(path)
+        pixmap = QPixmap.fromImage(image)
         if pixmap.isNull():
             return
         item = QGraphicsPixmapItem(pixmap)
@@ -1567,16 +1585,26 @@ class MapView(QGraphicsView):
         )
         return (lat_lo, lat_hi, lon_lo, lon_hi)
 
-    def _viewport_point(self, lat, lon):
+    def _view_affine(self):
+        """``(sx, sy, dx, dy)``: a scene point's viewport pixel is
+        ``(x * sx + dx, y * sy + dy)`` (the view neither rotates nor
+        shears) -- arithmetic, where a ``mapFromScene`` per label cost a
+        third of a pan frame (#2413)."""
+        t = self.viewportTransform()
+        return (t.m11(), t.m22(), t.dx(), t.dy())
+
+    def _viewport_point(self, lat, lon, affine=None):
         (x, y) = GEO.wgs84_to_pix(lat, lon, SCENE_ZL)
-        return QPointF(self.mapFromScene(QPointF(x, y)))
+        (sx, sy, dx, dy) = affine or self._view_affine()
+        return QPointF(x * sx + dx, y * sy + dy)
 
     def _draw_tile_labels(self, painter):
         """Coordinate top-left and installed imagery bottom-left on every
         tile big enough to carry them (#817, mac-app parity), honouring
         the Filter menu (#2097)."""
+        affine = self._view_affine()
         QTLABELS.paint_tile_labels(
-            painter, self._viewport_point,
+            painter, lambda lat, lon: self._viewport_point(lat, lon, affine),
             LABELS.scale_for_slippy_zoom(self._zoom), self.visible_bounds(),
             FNAMES.short_latlon,
             self._shown_built(),
@@ -1602,7 +1630,7 @@ class MapView(QGraphicsView):
                id(self._custom_airports))
         self._airport_layer.paint(
             painter, key, LABELS.scale_for_slippy_zoom(self._zoom),
-            self.visible_bounds(), self._viewport_point,
+            self.visible_bounds(), self._view_affine(),
             DEFAULT_AIRPORT_COLOR, CUSTOM_AIRPORT_COLOR, DIM_ALPHA,
             QTTEXT.current_scale())
 

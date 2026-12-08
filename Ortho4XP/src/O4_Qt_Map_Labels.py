@@ -22,7 +22,7 @@ import O4_Qt_Map_Legend as QTLEGEND
 import O4_Text_Scale as TS
 import O4_Tile_Volume as TVOL
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QPen
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPen, QPixmap
 
 __all__ = ["paint_tile_labels", "AirportLayer", "label_font"]
 
@@ -38,31 +38,78 @@ CUSTOM_LABEL_COLOR = QColor(242, 140, 184)
 CONFLICT_BADGE_CLEARANCE = 24.0
 
 
+_FONTS: Dict[Tuple[int, bool], QFont] = {}
+#: Rendered pills by (text, font px, bold, colour, device pixel ratio):
+#: a map frame draws hundreds of the same pills, one blit each instead of
+#: a metrics query, a rounded rect and a text layout (#2413).
+_PILLS: Dict[tuple, Tuple[QPixmap, float, float]] = {}
+_PILL_CACHE_MAX = 4000
+
+
 def label_font(pixel_size: float, bold: bool = False) -> QFont:
     """The system fixed-width font at ``pixel_size`` px -- pixels, not
     points, so the box estimate in :mod:`O4_Map_Labels` holds on every
     display density."""
-    font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
-    font.setPixelSize(max(1, int(round(pixel_size))))
-    font.setBold(bold)
-    return font
+    key = (max(1, int(round(pixel_size))), bool(bold))
+    font = _FONTS.get(key)
+    if font is None:
+        font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        font.setPixelSize(key[0])
+        font.setBold(key[1])
+        _FONTS[key] = font
+    return QFont(font)
+
+
+def _ratio(painter) -> float:
+    device = painter.device()
+    return float(device.devicePixelRatioF()) if device is not None else 1.0
+
+
+def pill_pixmap(text: str, font: QFont, color: QColor, ratio: float,
+                size: Optional[Tuple[float, float]] = None
+                ) -> Tuple[QPixmap, float, float]:
+    """``(pixmap, width, height)`` of ``text`` on the translucent pill,
+    rendered once per text, font, colour and pixel ratio; ``size`` fixes
+    the pill's box (an airport label's), else the text's metrics do."""
+    key = (text, font.pixelSize(), font.bold(), color.rgba(), ratio, size)
+    hit = _PILLS.get(key)
+    if hit is not None:
+        return hit
+    if size is None:
+        metrics = QFontMetricsF(font)
+        width = metrics.horizontalAdvance(text) + 8.0
+        height = metrics.height() + 4.0
+    else:
+        width, height = size
+    pixmap = QPixmap(max(1, math.ceil(width * ratio)),
+                     max(1, math.ceil(height * ratio)))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.transparent)
+    pen = QPainter(pixmap)
+    pen.setRenderHint(QPainter.Antialiasing)
+    pen.setRenderHint(QPainter.TextAntialiasing)
+    rect = QRectF(0.0, 0.0, width, height)
+    pen.setPen(Qt.NoPen)
+    pen.setBrush(PILL_COLOR)
+    pen.drawRoundedRect(rect, height / 2.0, height / 2.0)
+    pen.setFont(font)
+    pen.setPen(color)
+    pen.drawText(rect, Qt.AlignCenter, text)
+    pen.end()
+    if len(_PILLS) >= _PILL_CACHE_MAX:
+        _PILLS.clear()
+    _PILLS[key] = (pixmap, width, height)
+    return _PILLS[key]
 
 
 def _pill(painter, text: str, x: float, y: float, top: bool,
           font: QFont, right: bool = False) -> None:
     """``text`` on a translucent pill whose top-left (``top``) or
     bottom-left corner is (x, y) — its top-RIGHT corner with ``right``."""
-    metrics = QFontMetricsF(font)
-    width = metrics.horizontalAdvance(text) + 8.0
-    height = metrics.height() + 4.0
-    rect = QRectF(x - width if right else x, y if top else y - height,
-                  width, height)
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(PILL_COLOR)
-    painter.drawRoundedRect(rect, height / 2.0, height / 2.0)
-    painter.setFont(font)
-    painter.setPen(TILE_TEXT_COLOR)
-    painter.drawText(rect, Qt.AlignCenter, text)
+    pixmap, width, height = pill_pixmap(text, font, TILE_TEXT_COLOR,
+                                        _ratio(painter))
+    painter.drawPixmap(QPointF(x - width if right else x,
+                               y if top else y - height), pixmap)
 
 
 def paint_tile_labels(painter, point_of: PointOf, scale: float,
@@ -137,18 +184,32 @@ class AirportLayer:
     """Airport marks and labels by size (mac-app parity).
 
     :meth:`set_default` bins Global Airports by size class and 10-degree
-    cell ONCE, so a frame walks only the classes its zoom marks and the
-    cells it can see; :meth:`paint` lays the labels out only when the
-    view's geometry changed since the last frame.
+    cell ONCE, and projects each into scene units with ``project`` once,
+    so a frame walks only the classes its zoom marks and the cells it can
+    see, placing each by the view's ``affine`` (two multiply-adds, not a
+    projection and a view mapping per airport, #2413); :meth:`paint` lays
+    the labels out only when the view's geometry changed since the last
+    frame, and blits every mark from one pre-rendered ring per colour (a stroked
+    ellipse each, or one stroked path, costs Qt's raster engine far more).
     """
 
-    def __init__(self) -> None:
-        # class -> {(lat_bin, lon_bin): [(code, lat, lon), ...]}
+    def __init__(self, project: Callable[[float, float], Tuple[float, float]]
+                 ) -> None:
+        #: ``(lat, lon) -> (x, y)`` in the view's scene units.
+        self._project = project
+        # class -> {(lat_bin, lon_bin): [(code, lat, lon, x, y), ...]}
         self._bins: Dict[int, Dict[Tuple[int, int], list]] = {}
         self._custom: List[tuple] = []
         self._sizes: Dict[str, Tuple[int, int]] = {}
         self._plan_key = None
         self._plan = None
+        self._points = None
+        #: Bumped by every new plan: the image follows the plan, even
+        #: one re-made for the same view after the airports changed.
+        self._plan_serial = 0
+        self._drawn_serial = None
+        self._image = None
+        self._image_key = None
 
     def set_sizes(self, sizes: Dict[str, Tuple[int, int]]) -> None:
         """``code -> (size_class, runway_m)`` from the airport index."""
@@ -164,25 +225,23 @@ class AirportLayer:
             cls = self.size_of(row[0])[0]
             cell = (int(math.floor(row[1] / 10.0)),
                     int(math.floor(row[2] / 10.0)))
-            bins.setdefault(cls, {}).setdefault(cell, []).append(row)
+            bins.setdefault(cls, {}).setdefault(cell, []).append(
+                (row[0], row[1], row[2], *self._project(row[1], row[2])))
         self._bins = bins
         self._plan_key = None
 
     def set_custom(self, rows: Sequence[tuple]) -> None:
-        self._custom = list(rows)
+        self._custom = [(code, lat, lon, dim, *self._project(lat, lon))
+                        for (code, lat, lon, dim) in rows]
         self._plan_key = None
 
-    def _candidates(self, scale, bounds, point_of):
+    def _candidates(self, scale, bounds, affine):
+        """Every airport inside ``bounds`` the zoom marks, placed in
+        viewport pixels by ``affine`` ``(sx, sy, dx, dy)``."""
         (lat_lo, lat_hi, lon_lo, lon_hi) = bounds
+        (sx, sy, dx, dy) = affine
         candidates, dims = [], []
-
-        def add(code, lat, lon, custom, dim):
-            p = point_of(lat, lon)
-            (cls, runway) = self.size_of(code)
-            candidates.append(LABELS.LabelCandidate(
-                code, p.x(), p.y(), cls, runway, custom))
-            dims.append(dim)
-
+        candidate, size_of = LABELS.LabelCandidate, self.size_of
         for cls in sorted(self._bins):
             if not LABELS.mark_visible(cls, False, scale):
                 continue
@@ -191,15 +250,21 @@ class AirportLayer:
                                  int(math.floor(lat_hi / 10.0)) + 1):
                 for lon_bin in range(int(math.floor(lon_lo / 10.0)),
                                      int(math.floor(lon_hi / 10.0)) + 1):
-                    for (code, lat, lon) in cells.get((lat_bin, lon_bin), ()):
+                    for (code, lat, lon, x, y) in cells.get((lat_bin, lon_bin), ()):
                         if lat_lo < lat < lat_hi and lon_lo < lon < lon_hi:
-                            add(code, lat, lon, False, False)
-        for (code, lat, lon, dim) in self._custom:
+                            candidates.append(candidate(
+                                code, x * sx + dx, y * sy + dy, cls,
+                                size_of(code)[1], False))
+                            dims.append(False)
+        for (code, lat, lon, dim, x, y) in self._custom:
             if lat_lo < lat < lat_hi and lon_lo < lon < lon_hi:
-                add(code, lat, lon, True, dim)
+                (cls, runway) = size_of(code)
+                candidates.append(candidate(code, x * sx + dx, y * sy + dy,
+                                            cls, runway, True))
+                dims.append(dim)
         return candidates, dims
 
-    def plan(self, key, scale, bounds, point_of, text_scale=TS.DEFAULT):
+    def plan(self, key, scale, bounds, affine, text_scale=TS.DEFAULT):
         """``(candidates, dims, marks, labels, radius)`` for this view,
         rebuilt only when ``key`` (the view geometry and the text
         scale, #827) changed."""
@@ -208,48 +273,104 @@ class AirportLayer:
             # off-screen still owns a label that reaches into it.
             (lat_lo, lat_hi, lon_lo, lon_hi) = bounds
             margin = (lat_lo - 1, lat_hi + 1, lon_lo - 1, lon_hi + 1)
-            candidates, dims = self._candidates(scale, margin, point_of)
+            candidates, dims = self._candidates(scale, margin, affine)
             radius = LABELS.mark_radius(scale)
             marks, labels = LABELS.place_airport_labels(
                 candidates, scale, radius, text_scale=text_scale)
             self._plan = (candidates, dims, marks, labels, radius)
+            self._points = _mark_points(candidates, dims, marks)
+            self._plan_serial += 1
             self._plan_key = key
         return self._plan
 
-    def paint(self, painter, key, scale, bounds, point_of,
+    def paint(self, painter, key, scale, bounds, affine,
               default_color: QColor, custom_color: QColor,
               dim_alpha: int, text_scale: float = TS.DEFAULT) -> None:
-        (candidates, dims, marks, labels, radius) = self.plan(
-            (key, text_scale), scale, bounds, point_of, text_scale)
+        """The marks and labels: drawn on a plan's first frame (a pan or
+        zoom step), then from an image of them made on its second, so a
+        frame that moved nothing (a click's ring, a build's progress)
+        blits one image instead of drawing thousands of marks (#2413)."""
+        (candidates, _dims, _marks, _labels, _radius) = self.plan(
+            (key, text_scale), scale, bounds, affine, text_scale)
         if not candidates:
             return
-        pen_width = max(1.4, radius * 0.4)
-        painter.setBrush(Qt.NoBrush)
-        # Default marks first under one pen, custom (magenta) on top.
-        pen = QPen(default_color)
-        pen.setWidthF(pen_width)
-        painter.setPen(pen)
-        for i in marks:
-            c = candidates[i]
-            if not c.custom:
-                painter.drawEllipse(QPointF(c.x, c.y), radius, radius)
-        for i in marks:
-            c = candidates[i]
-            if c.custom:
-                color = QColor(custom_color)
-                color.setAlpha(dim_alpha if dims[i] else 242)
-                pen = QPen(color)
-                pen.setWidthF(pen_width)
-                painter.setPen(pen)
-                painter.drawEllipse(QPointF(c.x, c.y), radius, radius)
+        device = painter.device()
+        ratio = _ratio(painter)
+        image_key = (self._plan_serial, ratio, device.width(), device.height(),
+                     default_color.rgba(), custom_color.rgba(), dim_alpha)
+        if self._drawn_serial != self._plan_serial:
+            self._drawn_serial = self._plan_serial
+            self._draw(painter, ratio, default_color, custom_color, dim_alpha)
+            return
+        if image_key != self._image_key:
+            image = QPixmap(math.ceil(device.width() * ratio),
+                            math.ceil(device.height() * ratio))
+            image.setDevicePixelRatio(ratio)
+            image.fill(Qt.transparent)
+            pen = QPainter(image)
+            pen.setRenderHints(painter.renderHints())
+            self._draw(pen, ratio, default_color, custom_color, dim_alpha)
+            pen.end()
+            (self._image, self._image_key) = (image, image_key)
+        painter.drawPixmap(QPointF(0.0, 0.0), self._image)
+
+    def _draw(self, painter, ratio, default_color, custom_color, dim_alpha):
+        (candidates, _dims, _marks, labels, radius) = self._plan
+        width = max(1.4, radius * 0.4)
+        # Default marks first, custom (magenta) on top: one blit a mark.
+        (defaults, dimmed, customs) = self._points
+        for points, color, alpha in ((defaults, default_color, None),
+                                     (dimmed, custom_color, dim_alpha),
+                                     (customs, custom_color, 242)):
+            if not points:
+                continue
+            color = QColor(color)
+            if alpha is not None:
+                color.setAlpha(alpha)
+            (sprite, half) = _mark_sprite(radius, width, color, ratio)
+            for (x, y) in points:
+                painter.drawPixmap(QPointF(x - half, y - half), sprite)
         for (i, box) in labels:
             c = candidates[i]
-            rect = QRectF(box.x, box.y, box.width, box.height)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(PILL_COLOR)
-            painter.drawRoundedRect(rect, box.height / 2.0, box.height / 2.0)
-            painter.setFont(label_font(box.font_size, bold=True))
-            painter.setPen(CUSTOM_LABEL_COLOR if c.custom
-                           else DEFAULT_LABEL_COLOR)
-            painter.drawText(rect, Qt.AlignCenter, c.code)
-        painter.setBrush(Qt.NoBrush)
+            pixmap, _w, _h = pill_pixmap(
+                c.code, label_font(box.font_size, bold=True),
+                CUSTOM_LABEL_COLOR if c.custom else DEFAULT_LABEL_COLOR,
+                ratio, (box.width, box.height))
+            painter.drawPixmap(QPointF(box.x, box.y), pixmap)
+
+
+_SPRITES: Dict[tuple, Tuple[QPixmap, float]] = {}
+
+
+def _mark_sprite(radius: float, width: float, color: QColor, ratio: float
+                 ) -> Tuple[QPixmap, float]:
+    """``(pixmap, half)``: one mark's ring, rendered once per size,
+    colour and pixel ratio; drawn ``half`` px up-left of the mark."""
+    key = (radius, width, color.rgba(), ratio)
+    hit = _SPRITES.get(key)
+    if hit is None:
+        half = radius + width
+        side = math.ceil(2 * half * ratio)
+        sprite = QPixmap(side, side)
+        sprite.setDevicePixelRatio(ratio)
+        sprite.fill(Qt.transparent)
+        pen = QPainter(sprite)
+        pen.setRenderHint(QPainter.Antialiasing)
+        stroke = QPen(color)
+        stroke.setWidthF(width)
+        pen.setPen(stroke)
+        pen.setBrush(Qt.NoBrush)
+        pen.drawEllipse(QPointF(half, half), radius, radius)
+        pen.end()
+        hit = _SPRITES[key] = (sprite, half)
+    return hit
+
+
+def _mark_points(candidates, dims, marks):
+    """The marks' points as ``(default, dimmed custom, custom)`` lists,
+    drawn in that order (custom on top)."""
+    points = ([], [], [])
+    for i in marks:
+        c = candidates[i]
+        points[0 if not c.custom else 1 if dims[i] else 2].append((c.x, c.y))
+    return points

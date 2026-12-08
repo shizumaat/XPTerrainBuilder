@@ -27,21 +27,26 @@ THE SEAT.  The deck's top lands on the ground the trench runs through (the
 median DEM along its ring, where the pavement drawn over the plates is
 graded): the frame moves rigidly by that much and its rows are written
 whole at those zeros (``ObjectFloor.seats``) -- MEASURED YBBN: the authored
-deck top stands 1.9 m over the ground there.  THE FLOOR.  The seated deck's
+deck top (its ``OBJECT_MSL`` row, ``below_grade_witness.zero_of``) stands
+4.0 m over the ground there.  THE FLOOR.  The seated deck's
 underside less ``[tunnel] clearance_m`` -- flat; the interior states no road
 floor of its own (YBBN's gap faces are the ceiling louvres, 1.1-1.4 m under
-the deck).  THE RAMPS.  Where the interior runs on past an end of the plates (its
-barriers: YBBN's out 61 m south and 52 m north, fanning west over the
-curved ramp) and a mapped road leaves that run at grade, the trench goes on
-to the interior's far end as a ramp: the plan the interior's solids cover
-past the plates, its floor a plane climbing from the trench floor to the
-ground at the far end at ``[tunnel] ramp_grade``, steeper where the run is
-shorter, never over ``ramp_max_grade`` (``airport/walled_trench``'s ramp
-law and triangulation).  The bores' mapped mouths inside it are the
-trench's (``planar/structures``' precedence by footprint).  An end with no
+the deck).  THE RAMPS. Where the interior runs on past an end of the plates (its
+barriers: YBBN's out 61 m south and 52 m north, fanning west over the curved
+ramp) and a mapped road leaves that run at grade, the trench goes on to the
+interior's far end as a ramp: the plan the interior's solids cover past the
+plates, its floor a plane climbing from the trench floor to the ground at
+the far end at ``[tunnel] ramp_grade``, steeper where the run is shorter,
+never over ``ramp_max_grade`` (``airport/walled_trench``'s ramp law and
+triangulation). Where that climb needs a longer run than the interior gives
+and every mapped road leaving its far line runs on along the axis, the ramp
+goes on in those roads' own widths (``road_ways.ribbon_half_width_m``) to
+the run the design grade needs (RULINGS 2026-12-08u (b): the roads the ramps
+run in are the ramps' own). The bores' mapped mouths inside it are the
+trench's (``planar/structures``' precedence by footprint). An end with no
 such run is an OPEN END (``ObjectFloor.open_ends``): the mapped mouth there
 keeps its own ramp, seated at this floor (``object_floor_cells.
-floor_mouths``).  The trench is the portal witness of every bore end on it
+floor_mouths``). The trench is the portal witness of every bore end on it
 (``end_witness``).
 
 Every number is a law-table value; nothing here names a pack or an airport.
@@ -59,6 +64,7 @@ from shapely.ops import unary_union
 from ..airport import obj8 as _obj8
 from ..airport.below_grade_witness import zero_of
 from ..airport.deck_signature import is_tunnel_way
+from ..airport.road_ways import ribbon_half_width_m
 from ..airport.walled_trench import _faces as _ramped_faces
 from ..geom.rotated_rect import rectangle_axes, rotated_rectangle
 
@@ -163,10 +169,63 @@ def _placed_points(cache, mates) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros((0, 2))
 
 
-def _end_runs(pts: np.ndarray, rect: Polygon, axis, roads, dem_z, step: float):
+def _lip(region, fp, u, dem_z, step: float) -> float:
+    """The median ground along the ramp's far line across ``region``."""
+    chord = LineString([(fp[0] - u[1] * 1e3, fp[1] + u[0] * 1e3),
+                        (fp[0] + u[1] * 1e3, fp[1] - u[0] * 1e3)])
+    lip = chord.intersection(region.buffer(step))
+    n = max(2, int(lip.length / step)) if not lip.is_empty else 0
+    zs = [float(dem_z(q.x, q.y)) for q in (lip.interpolate(k / n, normalized=True)
+                                           for k in range(n + 1))] if n else []
+    zs = [z for z in zs if math.isfinite(z)]
+    return float(np.median(zs)) if zs else math.nan
+
+
+def _run_on(region, axis, side: float, end: float, far: float, need: float, roads,
+            step: float):
+    """``(region, far)`` carried on past the interior's far line toward
+    ``need`` along the mapped roads leaving it there, as far as the shortest
+    of them runs -- when EVERY one of them runs on along the axis (its piece
+    stays within its own width of a line along the axis); else ``None`` (the
+    interior's run stands)."""
+    (ox, oy), u, _lo, _hi = axis
+    n = (-u[1], u[0])
+
+    def at(s0, w):
+        return (ox + u[0] * s0 + n[0] * w, oy + u[1] * s0 + n[1] * w)
+    a, b = end + side * (far - step), end + side * need
+    band = Polygon([at(a, -1e3), at(b, -1e3), at(b, 1e3), at(a, 1e3)])
+    line = LineString([at(end + side * far, -1e3), at(end + side * far, 1e3)])
+    near = line.intersection(region.buffer(step))
+    pieces, reach = [], need
+    for ln, hw in roads:
+        if near.is_empty or ln.distance(near) > step:
+            continue
+        piece = ln.intersection(band)
+        if piece.is_empty:
+            return None
+        xy = np.asarray([c for g in getattr(piece, "geoms", [piece]) for c in g.coords])
+        w = (xy[:, 0] - ox) * n[0] + (xy[:, 1] - oy) * n[1]
+        if float(w.max() - w.min()) > 2.0 * hw:
+            return None
+        s = (xy[:, 0] - ox) * u[0] + (xy[:, 1] - oy) * u[1]
+        reach = min(reach, float(np.max(side * (s - end))))
+        pieces.append(piece.buffer(hw, cap_style="flat"))
+    grown = unary_union([region, *pieces]) if pieces and reach > far + step else None
+    if grown is None or grown.geom_type != "Polygon":
+        return None
+    return grown.intersection(Polygon([at(a, -1e3), at(end + side * reach, -1e3),
+                                       at(end + side * reach, 1e3), at(a, 1e3)])
+                              ).union(region), reach
+
+
+def _end_runs(pts: np.ndarray, rect: Polygon, axis, roads, dem_z, step: float,
+              floor_z: float, grade: float):
     """Per end of the plates, ``(side, region, far point, far s, top)`` where
     the interior runs on past it and an at-grade mapped road leaves that run
-    (module doc), else ``(side, end line)`` -- an OPEN end."""
+    (module doc), else ``(side, end line)`` -- an OPEN end.  A run shorter
+    than the climb at ``grade`` from ``floor_z`` needs goes on along the
+    roads (:func:`_run_on`)."""
     (ox, oy), u, s_lo, s_hi = axis
     s = (pts[:, 0] - ox) * u[0] + (pts[:, 1] - oy) * u[1] if len(pts) else np.zeros(0)
     corners = list(rect.exterior.coords)[:4]
@@ -178,17 +237,18 @@ def _end_runs(pts: np.ndarray, rect: Polygon, axis, roads, dem_z, step: float):
         region = MultiPoint([*map(tuple, past), *edge]).convex_hull if len(past) else None
         far = float(np.max(side * (s[side * (s - end) > 0.0] - end))) if len(past) else 0.0
         if region is not None and region.geom_type == "Polygon" and far > step \
-                and any(r.intersects(region) for r in roads):
+                and any(r.intersects(region) for r, _hw in roads):
             fp = (ox + u[0] * (end + side * far), oy + u[1] * (end + side * far))
-            chord = LineString([(fp[0] - u[1] * 1e3, fp[1] + u[0] * 1e3),
-                                (fp[0] + u[1] * 1e3, fp[1] - u[0] * 1e3)])
-            lip = chord.intersection(region.buffer(step))
-            n = max(2, int(lip.length / step)) if not lip.is_empty else 0
-            zs = [float(dem_z(q.x, q.y)) for q in (lip.interpolate(k / n, normalized=True)
-                                                   for k in range(n + 1))] if n else []
-            zs = [z for z in zs if math.isfinite(z)]
-            if zs:
-                out.append((side, region, fp, far, float(np.median(zs))))
+            top = _lip(region, fp, u, dem_z, step)
+            need = (top - floor_z) / grade if math.isfinite(top) else 0.0
+            on = _run_on(region, axis, side, end, far, need, roads, step) \
+                if need > far + step else None
+            if on is not None:
+                region, far = on
+                fp = (ox + u[0] * (end + side * far), oy + u[1] * (end + side * far))
+                top = _lip(region, fp, u, dem_z, step)
+            if math.isfinite(top):
+                out.append((side, region, fp, far, top))
                 continue
         out.append((side, LineString(edge) if len(edge) == 2 else None))
     return out
@@ -228,7 +288,8 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
     if not bores or cache is None:
         return [], []
     adm = law.tables.structures.tunnel.admitted_values
-    roads = [LineString(w.points) for w in ways or () if len(w.points) >= 2
+    roads = [(LineString(w.points), ribbon_half_width_m(w.tags or {}, law))
+             for w in ways or () if len(w.points) >= 2
              and (w.tags or {}).get("highway") and not is_tunnel_way(w.tags or {}, adm)]
     tn = law.tables.structures.tunnel
     tol = float(tn.object.cover_placement_tol_m)
@@ -270,7 +331,7 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
         z = under + lift - float(tn.clearance_m)
         axis = _axis(rect, [ln for wid, ln in bores if wid in ids])
         ends = _end_runs(_placed_points(cache, [q for q in frame if q.id not in deck_ids]),
-                         rect, axis, roads, dem_z, step)
+                         rect, axis, roads, dem_z, step, z, float(tn.ramp_grade))
         ramps, parts, open_ends, said = [], [rect], [], []
         for got in ends:
             if len(got) == 2:

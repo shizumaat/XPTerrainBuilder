@@ -4,7 +4,7 @@ The stale-tile check asks the pack selector, the pack signature and the
 object-pack reader about every built airport.  Their answers are keyed on
 the size and date of every file they read, so they stay true across
 engine runs; held only in memory, every app launch paid them again (517 s
-on a 262-tile library).  A :class:`DiskMemo` is one such file:
+on a 262-tile library).  A memo (:func:`at`) is one such file:
 
 * read once per process and again only when another process rewrote it
   (its size and date moved);
@@ -21,7 +21,7 @@ import json
 import os
 import threading
 
-__all__ = ["DiskMemo", "at", "deferred"]
+__all__ = ["at", "deferred"]
 
 _LOCK = threading.Lock()
 _MEMOS: dict = {}
@@ -29,11 +29,12 @@ _DEFER = threading.local()
 
 
 def _identity(path: str):
+    """The file's inode, size and date (a rename over it moves the inode)."""
     try:
         st = os.stat(path)
+        return (st.st_ino, st.st_size, st.st_mtime_ns)
     except OSError:
         return None
-    return (st.st_size, st.st_mtime_ns)
 
 
 def _load(path: str) -> dict:
@@ -45,7 +46,7 @@ def _load(path: str) -> dict:
         return {}
 
 
-class DiskMemo:
+class _DiskMemo:
     """``{key: JSON value}`` kept in the file ``path`` (module doc).
     ``max_entries`` bounds it: the oldest answers go first."""
 
@@ -99,12 +100,12 @@ class DiskMemo:
             self._seen = _identity(self.path)
 
 
-def at(path: str, max_entries: int = 0) -> DiskMemo:
-    """The process's one :class:`DiskMemo` for ``path``."""
+def at(path: str, max_entries: int = 0) -> _DiskMemo:
+    """The process's one memo for ``path`` (module doc)."""
     with _LOCK:
         memo = _MEMOS.get(path)
         if memo is None:
-            memo = _MEMOS[path] = DiskMemo(path, max_entries)
+            memo = _MEMOS[path] = _DiskMemo(path, max_entries)
         return memo
 
 

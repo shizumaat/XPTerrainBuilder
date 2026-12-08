@@ -83,7 +83,8 @@ def test_toolbar_glyph_buttons_share_build_fly_frame_and_height(qapp, window):
     _shown(qapp, window)
     segments = list(window.mode_switch.buttons.values())
     heights = {b.height() for b in segments + [window.map_filter_button,
-                                                 window.panel_toggle]}
+                                                 window.panel_toggle,
+                                                 window.search_edit]}
     assert len(heights) == 1, heights
     for button in (window.map_filter_button, window.panel_toggle):
         # a toolbar auto-raises its tool buttons; the frame's style

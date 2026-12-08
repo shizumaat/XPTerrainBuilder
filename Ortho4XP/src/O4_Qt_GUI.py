@@ -1281,10 +1281,12 @@ class MainWindow(QMainWindow):
         self.panel_toggle.setToolTip("Hide the side panel")
         self.panel_toggle.toggled.connect(self._show_side_panel)
         toolbar.addWidget(self.panel_toggle)
-        # Build · Fly, Filter and the side-panel switch: one frame, one
-        # height (owner 2026-12-08: "Like the build/fly control").
+        # Build · Fly, Filter, the side-panel switch and the search field:
+        # one height (owner 2026-12-08: "Like the build/fly control"; the
+        # search field "should be the same height as the buttons").
         QTTOOLBAR.match_heights(*self.mode_switch.buttons.values(),
-                                self.map_filter_button, self.panel_toggle)
+                                self.map_filter_button, self.panel_toggle,
+                                self.search_edit)
 
         # Map + right panel
         # Tile -> the search codes that picked it (#667), shown after the

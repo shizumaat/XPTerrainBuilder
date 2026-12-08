@@ -55,6 +55,14 @@ when no control FAIL of its role, claiming its object row, within
 ``drawn_walls.py``: ground standing in front of a pack's wall face); a site
 with no walled cut adds no layer.
 
+``--predict PATCH`` (#2396 G1) reads the ROADS and OBJECTS layers on a
+replay's emitted patch instead of a drawn tile -- the road layer through
+``roadstep.site_row``, the objects through ``drawn_check.run_predict``
+(deck stacks and deck trenches, ``drawn_deck_trench``; members from
+``--plan``, a written pack's plan, else the sidecar's frame): a
+PREDICTION, never a pass (``tools/v2_solve_replay.py --verify --site``
+runs it after the verify families).
+
 ``build_airport.py --tile`` runs it on its own products after every tile
 build (``<tag>.drawn.json``, ``result["drawn_gate"]``, a ``DRAWN`` line in
 the progress log); ``--no-drawn-gate`` skips it.
@@ -63,6 +71,8 @@ Usage (from Ortho4XP/):
     venv/bin/python tools/harness/drawn_gate.py LGAV --tag T [--out DIR]
     venv/bin/python tools/harness/drawn_gate.py LGAV --tile +37+023 \\
         [--patches ROOT] [--custom-scenery DIR]
+    venv/bin/python tools/harness/drawn_gate.py LGAV --predict PATCH --site NAME=LAT,LON[,R] \\
+        [--plan PLAN.json]
     ... [--json OUT] [--top N]
 """
 from __future__ import annotations
@@ -93,7 +103,7 @@ from drawn_site import GROUND_BAR_M, PAVEMENT_BAR_M  # noqa: E402
 
 __all__ = ["CLUSTER_M", "XY_TOL_M", "SITE_RADIUS_M", "MOVED_M", "patch_nodes",
            "mesh_follows_patch", "mesh_layer", "gate", "judge", "after_build",
-           "summary_line", "print_gate", "main"]
+           "summary_line", "print_gate", "predict", "print_predict", "main"]
 
 #: Failing patch nodes within this distance are one site.
 CLUSTER_M = 10.0
@@ -289,10 +299,12 @@ def gate(args):
             side = json.load(open(patch + ".axes.json", encoding="utf-8"))
         except (OSError, ValueError):
             side = {}
+        from drawn_deck_trench import road_decks
         rep["roads"] = road_layer(sites, lambda x, y: DC.mesh_z(sampler, x, y),
                                   FNAMES.OSM_dir, ROAD_STEP_M if step is None else step,
                                   mouths=claimed_mouths(side), floors=floor_rings(side),
-                                  walls=wall_rings(side))
+                                  walls=wall_rings(side),
+                                  decks=road_decks(getattr(args, "trenches", ())))
         from drawn_walls import layer_for_gate
         walls = layer_for_gate(args, rep, sites, sampler, tile)
         if walls is not None:
@@ -332,6 +344,9 @@ def _objects(args, sampler, dsfs):
         rep = DC.run(ns)
     except SystemExit as exc:
         return {"verdict": "NOT MEASURED", "why": str(exc)}
+    finally:
+        # the deck trenches the road layer reads its decks from (G4)
+        args.trenches = getattr(ns, "trenches", ())
     if not rep.get("pack_is_build_product", True):
         return {"verdict": "NOT MEASURED", "pack_root": rep["pack_root"],
                 "why": "no --pack-copy: the pack on disk is the owner's install "
@@ -402,7 +417,7 @@ def _near(row, sites):
 
 
 # Rows without a way id: their name IS their identity.
-_NAMED_ROLES = frozenset(("stack", "split_level", "join", "mouth", "probe"))
+_NAMED_ROLES = frozenset(("stack", "split_level", "join", "mouth", "probe", "deck_trench"))
 
 
 def _place(row):
@@ -632,6 +647,71 @@ def print_gate(rep, top=20):
     print(summary_line(rep) + f"  [{rep['seconds']} s]")
 
 
+# -- the prediction (#2396 G1) ---------------------------------------------
+
+def predict(args):
+    """``--predict PATCH``: the ROADS and OBJECTS layers on the emitted
+    patch (module doc), each judged within the ``--site``s.  A PREDICTION:
+    its verdict is FAIL or PREDICTED, never PASS."""
+    t0 = time.time()
+    import O4_File_Names as FNAMES
+    from drawn_deck_trench import road_decks
+    from roadstep import _sidecar, site_row
+    sites = [parse_site(t) for t in args.site]
+    ns = argparse.Namespace(icao=args.icao, predict=args.predict, plan=args.plan, dem=None,
+                            tol=0.3, radius=15.0, sites=sites)
+    rep = {"icao": args.icao, "patch": args.predict, "judged_sites": [list(s) for s in sites]}
+    try:
+        got = DC.run_predict(ns)
+        rows = [r for r in got["sites"] if r.get("lat") is None or _near(r, sites)]
+        failed = sum(r.get("verdict") == "FAIL" for r in rows)
+        rep["objects"] = {"pack_root": got["pack_root"], "sites": rows, "failed": failed,
+                          "verdict": "FAIL" if failed else "PREDICTED"}
+    except SystemExit as exc:
+        rep["objects"] = {"verdict": "NOT MEASURED", "why": str(exc), "sites": []}
+    side = _sidecar(args.predict)
+    decks = road_decks(getattr(ns, "trenches", ()))
+    roads = [site_row(args.predict, s, FNAMES.OSM_dir, side, decks) for s in sites]
+    rep["roads"] = {"sites": roads, "failed": sum(r["verdict"] == "FAIL" for r in roads),
+                    "decks": len(decks)}
+    rep["verdict"] = ("FAIL" if rep["roads"]["failed"] or rep["objects"]["verdict"] == "FAIL"
+                      else "PREDICTED")
+    rep["seconds"] = round(time.time() - t0, 1)
+    return rep
+
+
+def print_predict(rep, top=20):
+    """The prediction's lines (``drawn_check.print_report``'s object rows)."""
+    print(f"PREDICTED GATE {rep['icao']}  patch {rep['patch']}  (a prediction, never a pass)")
+    obj = rep["objects"]
+    print(f"  objects {obj['verdict']}: " + (obj.get("why") or
+          f"{obj['failed']} of {len(obj['sites'])} rows FAIL ({obj['pack_root']})"))
+    if obj.get("pack_root") == "(sidecar frame)":
+        print("     no --plan: a floor publishing no decks is not read as a deck trench "
+              "(its roles need the written pack's geometry)")
+    for r in obj["sites"][:top]:
+        if r.get("role") == "DECK_TRENCH" or r.get("verdict") == "FAIL":
+            if r.get("role") == "DECK_TRENCH":
+                from drawn_deck_trench import print_row
+                print_row(r)
+            else:
+                print(f"     FAIL {r['site']} @{r.get('lat')},{r.get('lon')}: "
+                      f"{'; '.join(r['fails'])}")
+    roads = rep["roads"]
+    print(f"  roads: {roads['failed']} site(s) over the step bar ({roads['decks']} deck "
+          f"plate(s) not read: T3 judges their end lines)")
+    for r in roads["sites"]:
+        print(f"     {r['verdict']} {r['site']}: {r['roads']} road run(s), max step "
+              f"{r.get('max_step_m', '-')} m" + (f" @{r['lat']},{r['lon']} way {r['way']} "
+                                                f"({r['highway']}) patch {r['drawn']}"
+                                                if r.get("lat") is not None else ""))
+        for g in r.get("over_bar", [])[1:]:
+            print(f"       also over the bar: way {g['way']} ({g['highway']}) "
+                  f"{g['max_step_m']} m @{g['lat']},{g['lon']} patch {g['drawn']}")
+    print(f"PREDICTED {rep['verdict']} {rep['icao']}: objects {obj['verdict']}; roads "
+          f"{roads['failed']} site(s) FAIL  [{rep['seconds']} s]")
+
+
 # -- the harness hook ------------------------------------------------------
 
 def after_build(icao, tag, out_dir, custom_scenery=None, prog=None):
@@ -683,11 +763,23 @@ def main(argv=None):
                     help="the objects layer reads a pack COPY's written plan "
                          "(v2_rebake_replay.py plan --write-pack COPY --plan-out PLAN; "
                          "pass --custom-scenery holding the copy)")
+    ap.add_argument("--predict", default=None, metavar="PATCH",
+                    help="#2396 G1: the roads and objects layers on a replay's emitted patch "
+                         "(--plan for the written members); a prediction, never a pass")
     ap.add_argument("--json", default=None, help="write the full report here")
     ap.add_argument("--top", type=int, default=20, help="sites printed per layer")
     args = ap.parse_args(argv)
+    if args.predict:
+        if args.tag or args.tile:
+            ap.error("--predict reads a patch: no --tag / --tile")
+        rep = predict(args)
+        print_predict(rep, args.top)
+        if args.json:
+            with open(args.json, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(rep, fh, indent=1, default=str)
+        return 1 if rep["verdict"] == "FAIL" else 0
     if bool(args.tag) == bool(args.tile):
-        ap.error("exactly one of --tag or --tile")
+        ap.error("exactly one of --tag, --tile or --predict")
     if args.tile and args.patches is None:
         import O4_File_Names as FNAMES
         args.patches = FNAMES.Patch_dir

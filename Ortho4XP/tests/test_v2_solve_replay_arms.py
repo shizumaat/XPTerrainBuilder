@@ -70,6 +70,8 @@ NOT_ARMS = {
     "--movers",
     # an OUTPUT of the --emit run (the rebake plan beside the patch)
     "--rebake-plan",
+    # #2396 G1: the predicted gate's read (a written plan), after --verify
+    "--predict-plan",
     # #2134: OUTPUTS / reads of the dry --reclassify (the role-flip census)
     "--roles-out", "--roles-against", "--protect",
     # #2283: the role the --roles-against census tables (a read's parameter)

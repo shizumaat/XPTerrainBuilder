@@ -3491,8 +3491,13 @@ def main() -> int:
                          "rim vs the shells' at-grade geometry — notes a build no longer "
                          "makes, RULINGS 2026-10-04x (2)), print one RIM line per "
                          "reading and stop before the solve")
-    ap.add_argument("--site", action="append", default=[], metavar="LAT,LON",
-                    help="report z - DEM on the vertices within --site-radius of the point")
+    ap.add_argument("--site", action="append", default=[], metavar="[NAME=]LAT,LON[,R]",
+                    help="report z - DEM on the vertices within --site-radius of the point; "
+                         "with --emit --verify also the drawn gate's PREDICTION there "
+                         "(tools/harness/drawn_gate.py --predict, #2396 G1)")
+    ap.add_argument("--predict-plan", default=None, metavar="PLAN.json",
+                    help="with --emit --verify --site: the written placement plan the "
+                         "prediction's object rows read (drawn_gate.py --plan)")
     ap.add_argument("--site-radius", type=float, default=12.0, metavar="M",
                     help="the --site horizon in metres (default 12; the owner's step horizon is 60)")
     ap.add_argument("--emit", type=Path, metavar="DIR", help="write the patch of the solved surface")
@@ -3767,7 +3772,7 @@ def _dispatch(a, ap) -> int:
         import v2_witness as _witness
         return _witness.witness_run(a.replay, a.witness_labels, a.imagery_dir, a.json, ROOT)
     if a.replay:
-        sites = [tuple(float(x) for x in it.split(",")) for it in a.site]
+        sites = [tuple(float(x) for x in it.rpartition("=")[2].split(",")[:2]) for it in a.site]
         wh = (a.why_hump[0], float(a.why_hump[1]), float(a.why_hump[2])) if a.why_hump else None
         pl = dict(it.split("=", 1) for it in a.placement)
         if a.pad_read or a.rim_diagnostics:
@@ -3792,8 +3797,38 @@ def _dispatch(a, ap) -> int:
     return 2
 
 
+def _predicted_gate(a) -> None:
+    """#2396 G1: after the verify families, the drawn gate's PREDICTION on
+    the emitted patch at the ``--site``s (``drawn_gate.py --predict``),
+    never a pass; with no ``--site``, one line naming the command."""
+    patches = sorted(Path(a.emit).glob("*_auto.patch.osm")) if a.emit else []
+    if not (a.verify and patches):
+        return
+    patch = patches[0]
+    icao = patch.name.split("_auto", 1)[0]
+    named = [it if "=" in it else f"S{k}={it}" for k, it in enumerate(a.site, 1)]
+    cmd = ["--predict", str(patch)] + [f"--site={it}" for it in named] + (
+        ["--plan", a.predict_plan] if a.predict_plan else [])
+    if not named:
+        print(f"    predicted gate: venv/bin/python tools/harness/drawn_gate.py {icao} "
+              f"--predict {patch} --site NAME=LAT,LON[,R] [--plan PLAN] (a prediction, "
+              f"never a pass)")
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "harness"))
+    import drawn_gate
+    rc = drawn_gate.main([icao, *cmd])
+    print(f"    predicted gate rc {rc} (a prediction, never a pass)")
+
+
 def _replay_main(a, sites, wh, pl) -> int:
-    """``main``'s ``--replay`` run (split so ``--no-bridge`` wraps it)."""
+    """``main``'s ``--replay`` run (split so ``--no-bridge`` wraps it), then
+    the predicted gate (:func:`_predicted_gate`)."""
+    rc = _replay_run(a, sites, wh, pl)
+    _predicted_gate(a)
+    return rc
+
+
+def _replay_run(a, sites, wh, pl) -> int:
     return replay(a.replay, a.resume, a.drop_generator, a.json, a.z_out,
                       method=a.method,
                       design_weights={k.strip(): _design_value(v)

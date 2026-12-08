@@ -1,0 +1,745 @@
+"""THE DECK-TRENCH ROWS (#2396 Stage G, spec ``ybbn-trench-review-20261208.md``
+§4.1 G2-G4): what ``tools/drawn_check.py`` reads of a pack hard deck laid
+over the pack's own cut -- a floor (sidecar ``object_floors``) whose frame
+carries DECK PLATES the airport drives across -- on the drawn tile and on a
+predicted patch alike (``drawn_check.member_rows``).
+
+ROLES, FROM THE RECORD, NEVER FROM A NAME (G2).  A record publishing
+``decks`` (each ``{"object", "ring_ll", "ends": [{"stations",
+"station_tops"}], "thickness_m"}``), ``roof`` (member ids) and ``riders``
+(pristine ``dsf:objN`` ids) is read as published.  A record that owns
+ground and publishes none (the l2396c sidecar) is read off its frame's own
+geometry: the member whose file carries ``ATTR_hard_deck`` plates standing
+at least ``[tunnel.object] shell_floor_min_m`` over the record's floor is
+the DECK (plates: the hard-deck triangles' plan union chained within
+``[placement] rigid_reach_m``, ``airport/deck_plates``); a member with no
+written part within ``shell_floor_min_m`` of the floor is ROOF (it hangs
+with the deck); a member with feet at the floor stays a frame member.  A
+deck publishing ``deck_anchors`` end lines is the deck families'
+(``verify/deck_flush``) and is not read here.  Each plate's END LINES are
+its ring sides whose outward normal lies ACROSS the plates' axis (the
+banding axis, else the floor outline's long axis: the bores run along it),
+stationed every ``[bridge] abutment_sample_step_m``.
+
+THE ROWS (G3), one ``deck_trench <record id>`` row per floor:
+
+* T1 ONE FRAME -- each roof member's written zero less the written zero of
+  the deck row anchored nearest it equals the authored difference, bar
+  :data:`T1_BAR_M`.
+* T2 CLEARANCE -- under every plate on a :data:`GRID_M` grid, the
+  underside as written (plate top less the slab's own thickness) less the
+  mesh is at least ``[tunnel] clearance_m`` - :data:`T2_SLACK_M` farther
+  than ``[tunnel] wall_gap_m`` from an end line (nearer, the slab rests on
+  its rim); the mesh never stands over a plate's or a roof member's
+  underside by more than :data:`THROUGH_M` (stack D4).
+* T3 END LINES -- every station of both end lines of every plate: the
+  plate top as drawn (the written file, warp included; predicted with no
+  written pack, the published ``station_tops`` else the patch at the
+  station) against the mesh one ``abutment_sample_step_m`` outside: bar
+  0.05 m where the patch face there is an airside pavement role, 0.3 m on
+  a road face, 0.5 m else (stack D3r / D3g precedent).
+* T5 RIDERS -- every PRISTINE ``OBJECT_MSL`` row standing on a plate
+  (``airport/frame_riders._stands_on``'s witness on the authored rows,
+  within ``[rebake] elevated_base_m``) is written at the plate's
+  displacement under its anchor, bar :data:`T1_BAR_M`; a rider written as
+  a plain ``OBJECT`` / ``OBJECT_AGL`` FAILs "fell into the cut".
+
+ROADS (G4): :func:`road_decks` gives the gate's road layer each judged
+plate's ring: a road sample inside is not read (the mesh there is the cut
+floor under the deck), and the crossing is judged at the ring by T3.
+
+Nothing here names a pack, a resource or an airport.
+"""
+from __future__ import annotations
+
+import dataclasses
+import functools
+import math
+import os
+import sys
+
+import numpy
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+__all__ = ["T1_BAR_M", "T2_SLACK_M", "THROUGH_M", "GRID_M", "Plate", "DeckTrench", "Reading",
+           "deck_trenches", "claimed_decks", "trench_row", "road_decks", "print_row"]
+
+M_PER_DEG = 111320.0
+#: T1 / T5: a member or rider off its deck's displacement by more than this
+T1_BAR_M = 0.05
+#: T2: the underside may stand this much under ``[tunnel] clearance_m``
+T2_SLACK_M = 0.3
+#: T2: the mesh may stand this much over an underside (stack D4)
+THROUGH_M = 0.05
+#: T2: the grid under every plate
+GRID_M = 2.0
+#: a residual under this is reported, never failed (``drawn_check``)
+_MATERIALITY_M = 0.01
+#: a plate top is read this far inside its ring
+_INSIDE_M = 0.1
+#: a written row of the frame stands within this of the record's deck
+_FRAME_REACH_M = 400.0
+#: a slab's side-face vertices within this in plan are one column
+_COLUMN_M = 0.1
+#: a plate's ring is simplified to this before its end lines are stationed
+_SIMPLIFY_M = 0.05
+#: a rider's written row stands within this of its pristine anchor
+_RIDER_MATCH_M = 1.0
+
+
+# -- geometry --------------------------------------------------------------
+
+@functools.lru_cache(maxsize=64)
+def _obj(path: str):
+    """``(vertices (n, 3), hard-deck triangles (m, 3))`` of the OBJ at
+    ``path``, or ``None``."""
+    from auto_patch.obj8_reader import load_object_file
+    if not path.lower().endswith(".obj") or not os.path.isfile(path):
+        return None
+    g = load_object_file(path)
+    if not g.vertices:
+        return None
+    return (numpy.array(g.vertices, dtype=float)[:, :3],
+            numpy.array(g.hard_deck_solid_triangles(), dtype=numpy.int64).reshape(-1, 3))
+
+
+def _ll(row, x: float, z: float) -> tuple[float, float]:
+    """``(lat, lon)`` of the authored plan point ``(x, z)`` of ``row``
+    (``drawn_check.Drawn.vertices``' placement)."""
+    h = math.radians(row.heading_deg)
+    kx = M_PER_DEG * math.cos(math.radians(row.lat))
+    east = x * math.cos(h) - z * math.sin(h)
+    north = -x * math.sin(h) - z * math.cos(h)
+    return row.lat + north / M_PER_DEG, row.lon + east / kx
+
+
+def _xz(row, lat: float, lon: float) -> tuple[float, float]:
+    """The inverse of :func:`_ll`."""
+    h = math.radians(row.heading_deg)
+    kx = M_PER_DEG * math.cos(math.radians(row.lat))
+    e, n = (lon - row.lon) * kx, (lat - row.lat) * M_PER_DEG
+    return e * math.cos(h) - n * math.sin(h), -e * math.sin(h) - n * math.cos(h)
+
+
+def _en(row, n) -> tuple[float, float]:
+    """The authored plan direction ``n`` as ``(east, north)``."""
+    h = math.radians(row.heading_deg)
+    return (n[0] * math.cos(h) - n[1] * math.sin(h), -n[0] * math.sin(h) - n[1] * math.cos(h))
+
+
+def _step(lat, lon, en, d):
+    """``(lat, lon)`` ``d`` metres from ``(lat, lon)`` along ``en``."""
+    kx = M_PER_DEG * math.cos(math.radians(lat))
+    return lat + en[1] * d / M_PER_DEG, lon + en[0] * d / kx
+
+
+class _Tops:
+    """The highest of a set of placed triangles over a plan point: a deck
+    surface as X-Plane draws it."""
+
+    def __init__(self, origin: tuple[float, float]):
+        self.lat0, self.lon0 = origin
+        self.kx = M_PER_DEG * math.cos(math.radians(self.lat0))
+        self.tris = numpy.zeros((0, 3, 3))
+
+    def add(self, lon, lat, z, tris) -> None:
+        if not len(tris):
+            return
+        p = numpy.stack([(numpy.asarray(lon, float) - self.lon0) * self.kx,
+                         (numpy.asarray(lat, float) - self.lat0) * M_PER_DEG,
+                         numpy.asarray(z, float)], 1)
+        self.tris = numpy.concatenate([self.tris, p[tris]])
+
+    def at(self, lat: float, lon: float) -> float:
+        """The highest surface over ``(lat, lon)``; nan off every triangle."""
+        if not len(self.tris):
+            return float("nan")
+        x, y = (lon - self.lon0) * self.kx, (lat - self.lat0) * M_PER_DEG
+        a, b, c = self.tris[:, 0], self.tris[:, 1], self.tris[:, 2]
+        det = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+        ok = numpy.abs(det) > 1e-9
+        d = numpy.where(ok, det, 1.0)
+        u = ((x - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (y - a[:, 1])) / d
+        v = ((b[:, 0] - a[:, 0]) * (y - a[:, 1]) - (x - a[:, 0]) * (b[:, 1] - a[:, 1])) / d
+        inside = ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
+        if not inside.any():
+            return float("nan")
+        z = a[:, 2] + u * (b[:, 2] - a[:, 2]) + v * (c[:, 2] - a[:, 2])
+        return float(z[inside].max())
+
+
+@dataclasses.dataclass
+class Plate:
+    """One deck plate: its ring ``(lat, lon)``, its end lines (lists of
+    ``(lat, lon)`` stations) with each station's outward ``(east, north)``
+    unit normal, the slab's thickness and -- published -- each end line's
+    predicted ``station_tops``."""
+
+    ring_ll: list
+    ends: list
+    normals: list
+    thickness: float = 0.0
+    station_tops: "list | None" = None
+
+
+@dataclasses.dataclass
+class DeckTrench:
+    """One floor read as a deck trench (module doc): the record, the deck
+    member's id, its plates (in order along the axis), the roof and rider
+    ids, the written plate surface (``tops``; ``None`` with no written
+    pack) and the authored one (``authored``)."""
+
+    rec: dict
+    deck: str
+    plates: list
+    roof: list
+    riders: list
+    tops: "_Tops | None" = None
+    authored: "_Tops | None" = None
+    derived: bool = True
+
+
+# -- reading the record ----------------------------------------------------
+
+def _pristine_row(pristine, tile, pid):
+    try:
+        i = int(str(pid).split("obj", 1)[1].split("@")[0])
+    except (IndexError, ValueError):
+        return None
+    dump = pristine.get(tile)
+    return dump.placements[i] if dump is not None and i < len(dump.placements) else None
+
+
+def _written_row(drawn, prow, stem, reach=_FRAME_REACH_M):
+    """The written row of ``prow``'s stem anchored nearest it, or ``None``."""
+    kx = M_PER_DEG * math.cos(math.radians(prow.lat))
+    best, d0 = None, reach
+    for i, p in enumerate(drawn.rows):
+        if stem(p.def_path) != stem(prow.def_path):
+            continue
+        d = math.hypot((p.lon - prow.lon) * kx, (p.lat - prow.lat) * M_PER_DEG)
+        if d <= d0:
+            best, d0 = i, d
+    return best
+
+
+def _plates_plan(v, hd, reach_m):
+    """The plate polygons ``(x, z)`` of a deck file (``airport/deck_plates``'
+    reading) and their banding axis (``None`` when they do not band)."""
+    from auto_patch_v2.airport.deck_plates import _pieces
+    from auto_patch_v2.geom.plate_bands import plate_bands, plate_clusters
+    from shapely.ops import unary_union
+    polys = _pieces(v, hd)
+    plates = [unary_union([polys[i] for i in g]) for g in plate_clusters(polys, reach_m)]
+    plates = [p if p.geom_type == "Polygon" else p.convex_hull for p in plates]
+    bands = plate_bands([numpy.asarray(p.exterior.coords) for p in plates],
+                        reach_m) if len(plates) >= 2 else None
+    return plates, (bands.axis if bands is not None else None)
+
+
+def _long_axis(ring_xz) -> tuple[float, float]:
+    """The unit long axis of a plan ring's minimum rotated rectangle."""
+    from shapely.geometry import Polygon
+    r = numpy.asarray(Polygon(ring_xz).minimum_rotated_rectangle.exterior.coords)
+    a, b = r[1] - r[0], r[2] - r[1]
+    u = a if numpy.hypot(*a) >= numpy.hypot(*b) else b
+    return tuple(u / (numpy.hypot(*u) or 1.0))
+
+
+def _end_lines(poly, axis, step):
+    """The END LINES of plate ``poly`` (plan ``(x, z)``): its ring sides
+    whose outward normal lies across ``axis``, stationed every ``step``;
+    ``[(stations, normals)]``, one per side of the axis."""
+    poly = poly.simplify(_SIMPLIFY_M)
+    ring = numpy.asarray(poly.exterior.coords)
+    ccw = poly.exterior.is_ccw
+    ax = numpy.asarray(axis, float)
+    perp = numpy.array([-ax[1], ax[0]])
+    sides: dict = {1: ([], []), -1: ([], [])}
+    for p, q in zip(ring[:-1], ring[1:], strict=True):
+        t = q - p
+        L = float(numpy.hypot(*t))
+        if L < 1e-6:
+            continue
+        n = (numpy.array([t[1], -t[0]]) if ccw else numpy.array([-t[1], t[0]])) / L
+        if abs(float(n @ ax)) > math.sqrt(0.5):
+            continue                      # faces along the bores: a gap, a portal
+        side = 1 if float(n @ perp) > 0.0 else -1
+        k = max(1, int(math.ceil(L / step)))
+        for j in range(k + 1):
+            sides[side][0].append(tuple(p + t * (j / k)))
+            sides[side][1].append(tuple(n))
+    return [sides[s] for s in (1, -1) if sides[s][0]]
+
+
+def _thickness(v, hd, poly) -> float:
+    """The slab's thickness under plate ``poly``: the median vertical extent
+    of its hard-deck vertices within :data:`_COLUMN_M` of one another in
+    plan (a side face's foot may stand a few cm off its top; 0 for a
+    sheet)."""
+    import shapely
+    q = v[numpy.unique(hd)]
+    q = q[shapely.contains_xy(poly.buffer(0.2), q[:, 0], q[:, 2])]
+    ext = []
+    for x, _y, z in q:
+        col = q[numpy.hypot(q[:, 0] - x, q[:, 2] - z) <= _COLUMN_M][:, 1]
+        if col.max() - col.min() > 0.01:
+            ext.append(float(col.max() - col.min()))
+    return float(numpy.median(ext)) if ext else 0.0
+
+
+def _written_tops(drawn, deck_stem, near_ll, stem):
+    """The written plate surface: the hard-deck triangles of every written
+    row of the deck's stem within :data:`_FRAME_REACH_M` (bands, warped
+    copies), placed as X-Plane places them."""
+    tops = _Tops(near_ll)
+    kx = M_PER_DEG * math.cos(math.radians(near_ll[0]))
+    for i, p in enumerate(drawn.rows):
+        if stem(p.def_path) != deck_stem or math.hypot(
+                (p.lon - near_ll[1]) * kx, (p.lat - near_ll[0]) * M_PER_DEG) > _FRAME_REACH_M:
+            continue
+        g = _obj(os.path.join(drawn.root, p.def_path))
+        w = drawn.vertices(i)
+        if g is not None and w is not None:
+            tops.add(w[0], w[1], w[2], g[1])
+    return tops
+
+
+def _authored_tops(row, v, hd):
+    """The pristine row's plate surface (its authored zero)."""
+    tops = _Tops((row.lat, row.lon))
+    ll = numpy.array([_ll(row, x, z) for x, _y, z in v]).reshape(-1, 2)
+    tops.add(ll[:, 1], ll[:, 0], float(row.elevation or 0.0) + v[:, 1], hd)
+    return tops
+
+
+def _published(rec) -> DeckTrench:
+    """A record publishing ``decks`` / ``roof`` / ``riders`` (G2)."""
+    plates = []
+    for d in rec["decks"]:
+        ring = [tuple(q) for q in d.get("ring_ll", ())]
+        ends = [[tuple(s) for s in e["stations"]] for e in d.get("ends", ())]
+        plates.append(Plate(ring, ends, [_normals(s, ring) for s in ends],
+                            float(d.get("thickness_m", 0.0) or 0.0),
+                            [list(e.get("station_tops", ())) for e in d.get("ends", ())]))
+    return DeckTrench(rec, rec["decks"][0]["object"] if rec["decks"] else "", plates,
+                      list(rec.get("roof", ())), list(rec.get("riders", ())), derived=False)
+
+
+def _normals(stations, ring):
+    """Each station's outward ``(east, north)`` normal: across the line,
+    away from the ring's centre."""
+    if len(stations) < 2 or len(ring) < 3:
+        return [(0.0, 0.0)] * len(stations)
+    lat0 = stations[0][0]
+    kx = M_PER_DEG * math.cos(math.radians(lat0))
+    c = numpy.mean([((lo - stations[0][1]) * kx, (la - lat0) * M_PER_DEG) for la, lo in ring], 0)
+    (a0, o0), (a1, o1) = stations[0], stations[-1]
+    t = numpy.array([(o1 - o0) * kx, (a1 - a0) * M_PER_DEG])
+    n = numpy.array([t[1], -t[0]]) / (numpy.hypot(*t) or 1.0)
+    if float(n @ (c - t / 2.0)) > 0.0:
+        n = -n
+    return [tuple(n)] * len(stations)
+
+
+def deck_trenches(sidecar: dict, drawn, pristine: dict, tile: str, law, stem) -> list:
+    """Every floor of ``sidecar`` read as a deck trench (module doc);
+    ``drawn`` the written rows (``drawn_check.Drawn``) or ``None``,
+    ``pristine`` tile -> pristine ``DsfDump``."""
+    anchored = {str(r.get("object", "")) for r in sidecar.get("deck_anchors", []) or ()}
+    st = law.tables.structures
+    laws = (float(st.tunnel.object.shell_floor_min_m), float(st.bridge.abutment_sample_step_m),
+            float(st.placement.rigid_reach_m))
+    out = []
+    for rec in sidecar.get("object_floors", []) or ():
+        if rec.get("stack"):
+            continue
+        if rec.get("decks"):
+            t = _published(rec)
+            row = _pristine_row(pristine, tile, t.deck)
+            if drawn is not None and row is not None:
+                t.tops = _written_tops(drawn, stem(row.def_path), (row.lat, row.lon), stem)
+                g = _obj(os.path.join(drawn.root, row.def_path))
+                t.authored = None if g is None else _authored_tops(row, *g)
+            out.append(t)
+        elif rec.get("owns_ground") and drawn is not None:
+            t = _derived(rec, drawn, pristine, tile, stem, laws, anchored)
+            if t is not None:
+                out.append(t)
+    return out
+
+
+def _deck_member(rec, drawn, pristine, tile, stem, span, reach, anchored):
+    """``(pid, pristine row, geometry, plates, axis, written tops)`` of the
+    record's member whose hard-deck plates stand ``span`` over its floor."""
+    floor = float(rec.get("floor_m", float("nan")))
+    for pid in rec.get("objects", ()):
+        row = _pristine_row(pristine, tile, pid)
+        g = None if row is None else _obj(os.path.join(drawn.root, row.def_path))
+        if g is None or not len(g[1]) or pid in anchored:
+            continue
+        plates, axis = _plates_plan(g[0], g[1], reach)
+        if not plates:
+            continue
+        tops = _written_tops(drawn, stem(row.def_path), (row.lat, row.lon), stem)
+        z = [tops.at(*_ll(row, *p.representative_point().coords[0])) for p in plates]
+        if all(math.isfinite(q) and q - floor >= span for q in z):
+            return pid, row, g, plates, axis, tops
+    return None
+
+
+def _derived(rec, drawn, pristine, tile, stem, laws, anchored):
+    """A record with no published decks, read off its frame (module doc)."""
+    span, step, reach = laws
+    got = _deck_member(rec, drawn, pristine, tile, stem, span, reach, anchored)
+    if got is None:
+        return None
+    pid, row, (v, hd), plates, axis, tops = got
+    if axis is None:
+        ol = [_xz(row, la, lo) for la, lo in ((rec.get("outline_ll") or [[]])[0] or ())]
+        axis = _long_axis(ol) if len(ol) >= 3 else (0.0, 1.0)
+    plates = sorted(plates, key=lambda p: float(numpy.dot(p.centroid.coords[0], axis)))
+    out = []
+    for p in plates:
+        lines = _end_lines(p, axis, step)
+        out.append(Plate([_ll(row, x, z) for x, z in p.exterior.coords],
+                         [[_ll(row, x, z) for x, z in s] for s, _n in lines],
+                         [[_en(row, n) for n in ns] for _s, ns in lines],
+                         _thickness(v, hd, p)))
+    floor = float(rec.get("floor_m", float("nan")))
+    roof = [m for m in rec.get("objects", ()) if m != pid
+            and _hangs(drawn, _pristine_row(pristine, tile, m), floor, span, stem)]
+    return DeckTrench(rec, pid, out, roof, [], tops, _authored_tops(row, v, hd))
+
+
+def _hangs(drawn, prow, floor, span, stem) -> bool:
+    """The member ``prow`` has no written part within ``span`` of the floor."""
+    j = None if prow is None else _written_row(drawn, prow, stem)
+    w = None if j is None else drawn.vertices(j)
+    return w is not None and float(numpy.nanmin(w[2])) - floor > span
+
+
+def claimed_decks(trenches) -> set:
+    """The member ids a deck trench claims with the DECK bar (its deck and
+    its roof): ``drawn_check.read_claims``' ``decks``."""
+    return {m for t in trenches for m in [t.deck, *t.roof] if m}
+
+
+def road_decks(trenches) -> list:
+    """``[[(lat, lon), ...]]``: the ring of every plate a T3 row judges --
+    the road layer's decks (G4)."""
+    return [list(p.ring_ll) for t in trenches for p in t.plates
+            if p.ends and len(p.ring_ll) >= 3]
+
+
+# -- the rows --------------------------------------------------------------
+
+@dataclasses.dataclass
+class Reading:
+    """What the rows read: the written rows (``drawn_check.Drawn`` or
+    ``None``), ``sample(lat, lon)`` the mesh (drawn, or the predicted
+    patch; nan off it), ``role_at(lat, lon)`` the patch face's role there
+    (or ``None``), the pristine dumps, the law and the file stem."""
+
+    drawn: object
+    sample: object
+    role_at: object
+    pristine: dict
+    tile: str
+    law: object
+    stem: object
+    lifts: dict = dataclasses.field(default_factory=dict)
+    predict: bool = False
+
+
+def _compass(en) -> str:
+    a = math.degrees(math.atan2(en[0], en[1])) % 360.0
+    return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int((a + 22.5) // 45.0) % 8]
+
+
+def _bar(role, law) -> tuple[float, str]:
+    """T3's bar for the patch face ``role`` outside a station."""
+    from drawn_check import ROAD_ROLES
+    from drawn_site import GROUND_BAR_M, PAVEMENT_BAR_M
+    from auto_patch_v2.law.tables import pavement_roles, role_side
+    if role is not None and role in pavement_roles(law) and role_side(law, role) == "airside":
+        return PAVEMENT_BAR_M, "pavement"
+    if role in ROAD_ROLES:
+        return 0.3, "road"
+    return GROUND_BAR_M, "ground"
+
+
+def _t3(t, rd, step) -> tuple[list, list]:
+    """T3 rows and fails: each end line's stations, plate top against the
+    mesh ``step`` outside."""
+    rows, fails = [], []
+    for k, p in enumerate(t.plates):
+        for j, (line, normals) in enumerate(zip(p.ends, p.normals, strict=True)):
+            got, worst, bad, bar_of = [], 0.0, 0, {}
+            for s, (la, lo) in enumerate(line):
+                n = normals[s]
+                ia, io = _step(la, lo, n, -_INSIDE_M)
+                if t.tops is not None:
+                    top = t.tops.at(ia, io)
+                elif p.station_tops and p.station_tops[j]:
+                    top = float(t.rec.get("zero_m", 0.0)) + float(p.station_tops[j][s])
+                else:
+                    top = rd.sample(ia, io)
+                oa, oo = _step(la, lo, n, step)
+                z = rd.sample(oa, oo)
+                if not (math.isfinite(top) and math.isfinite(z)):
+                    continue
+                bar, kind = _bar(rd.role_at(oa, oo), rd.law)
+                d = top - z
+                got.append([round(la, 7), round(lo, 7), round(d, 2), kind])
+                bar_of[kind] = bar
+                if abs(d) > bar + _MATERIALITY_M:
+                    bad += 1
+                if abs(d) > abs(worst):
+                    worst = d
+            side = _compass(normals[0]) if normals else "?"
+            rows.append({"plate": k, "end": side, "stations": got, "over_bar": bad,
+                         "worst": round(worst, 2)})
+            if bad:
+                fails.append(f"T3 plate {k + 1}/{len(t.plates)} {side} end: {bad} of {len(got)} "
+                             f"stations off the plate top, worst {worst:+.2f} (bars "
+                             + ", ".join(f"{b} {v}" for b, v in sorted(bar_of.items())) + ")")
+    return rows, fails
+
+
+def _local(lat0, lon0):
+    kx = M_PER_DEG * math.cos(math.radians(lat0))
+    return (lambda la, lo: ((lo - lon0) * kx, (la - lat0) * M_PER_DEG),
+            lambda x, y: (lat0 + y / M_PER_DEG, lon0 + x / kx))
+
+
+def _under(t, p, rd, to_m, to_ll, rest_m):
+    """``(least clearance off the rest band, where; least anywhere, where)``
+    of the underside of plate ``p`` over the mesh on the grid."""
+    from shapely.geometry import LineString, MultiLineString, Point, Polygon
+    ring = Polygon([to_m(la, lo) for la, lo in p.ring_ll])
+    ends = MultiLineString([LineString([to_m(la, lo) for la, lo in e]) for e in p.ends
+                            if len(e) >= 2])
+    off, every = (math.inf, None), (math.inf, None)
+    x0, y0, x1, y1 = ring.bounds
+    for gx in numpy.arange(x0 + GRID_M / 2, x1, GRID_M):
+        for gy in numpy.arange(y0 + GRID_M / 2, y1, GRID_M):
+            if not ring.contains(Point(gx, gy)):
+                continue
+            la, lo = to_ll(gx, gy)
+            c = t.tops.at(la, lo) - p.thickness - rd.sample(la, lo)
+            if not math.isfinite(c):
+                continue
+            at = [round(float(la), 7), round(float(lo), 7)]
+            if c < every[0]:
+                every = (c, at)
+            if c < off[0] and (ends.is_empty or ends.distance(Point(gx, gy)) > rest_m):
+                off = (c, at)
+    return off, every
+
+
+def _t2(t, rd, clearance, rest_m) -> tuple[list, list]:
+    """T2 rows and fails: the underside over the mesh on a grid under every
+    plate; the mesh through a roof member's underside."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    if t.tops is None:
+        return [], []
+    rows, fails = [], []
+    lat0, lon0 = t.plates[0].ring_ll[0]
+    to_m, to_ll = _local(lat0, lon0)
+    for k, p in enumerate(t.plates):
+        (least, at), (low, low_at) = _under(t, p, rd, to_m, to_ll, rest_m)
+        if not math.isfinite(low):
+            continue
+        rows.append({"plate": k, "least": round(least, 2) if math.isfinite(least) else None,
+                     "at": at, "through_least": round(low, 2), "through_at": low_at,
+                     "thickness": round(p.thickness, 2)})
+        if low < -THROUGH_M - _MATERIALITY_M:
+            fails.append(f"T2 plate {k + 1}/{len(t.plates)}: the ground stands {-low:.2f} m "
+                         f"through its underside at {low_at}")
+        if least < clearance - T2_SLACK_M - _MATERIALITY_M:
+            fails.append(f"T2 plate {k + 1}/{len(t.plates)}: underside {least:.2f} m over the "
+                         f"ground at {at} (bar {clearance - T2_SLACK_M:g})")
+    rings = [Polygon([to_m(la, lo) for la, lo in p.ring_ll]) for p in t.plates]
+    hull = unary_union(rings).convex_hull
+    for pid in t.roof:
+        n, worst = _through(rd, _pristine_row(rd.pristine, rd.tile, pid), hull, to_m)
+        rows.append({"roof": pid, "through": n, "worst": round(worst, 2)})
+        if n:
+            fails.append(f"T2 roof {pid}: the ground stands over {n} of its vertices over the "
+                         f"plates, worst {worst:+.2f}")
+    return rows, fails
+
+
+def _through(rd, prow, hull, to_m) -> tuple[int, float]:
+    """``(vertices the mesh stands over by more than THROUGH_M, the worst)``
+    of the written member ``prow`` within ``hull`` (local metres)."""
+    import shapely
+    j = None if prow is None or rd.drawn is None else _written_row(rd.drawn, prow, rd.stem)
+    w = None if j is None else rd.drawn.vertices(j)
+    if w is None:
+        return 0, 0.0
+    xy = numpy.array([to_m(la, lo) for lo, la in zip(w[0], w[1], strict=True)])
+    keep = shapely.contains_xy(hull, xy[:, 0], xy[:, 1])
+    low: dict = {}
+    for (x, y), z, la, lo in zip(xy[keep], w[2][keep], w[1][keep], w[0][keep], strict=True):
+        key = (round(x * 2), round(y * 2))
+        if key not in low or z < low[key][0]:
+            low[key] = (z, la, lo)
+    over = [rd.sample(la, lo) - z for z, la, lo in low.values()]
+    over = [o for o in over if math.isfinite(o)]
+    bad = [o for o in over if o > THROUGH_M + _MATERIALITY_M]
+    return len(bad), max(over, default=0.0)
+
+
+def _zero(rd, i) -> float:
+    from drawn_check import _base
+    return _base(rd.drawn, i) - rd.lifts.get(rd.drawn.rows[i].def_path, 0.0)
+
+
+def _t1(t, rd) -> tuple[list, list]:
+    """T1 rows and fails: every written body of a roof member against the
+    deck body anchored nearest it."""
+    deck = _pristine_row(rd.pristine, rd.tile, t.deck)
+    if rd.drawn is None or deck is None or deck.elevation is None:
+        return [], []
+    dstem = rd.stem(deck.def_path)
+    near = _local(deck.lat, deck.lon)[0]
+    decks = [i for i, p in enumerate(rd.drawn.rows) if rd.stem(p.def_path) == dstem
+             and math.hypot(*near(p.lat, p.lon)) <= _FRAME_REACH_M]
+    rows, fails = [], []
+    for pid in t.roof:
+        prow = _pristine_row(rd.pristine, rd.tile, pid)
+        if prow is None or prow.elevation is None or not decks:
+            continue
+        want = float(prow.elevation) - float(deck.elevation)
+        for i, p in enumerate(rd.drawn.rows):
+            if rd.stem(p.def_path) != rd.stem(prow.def_path) or math.hypot(
+                    *near(p.lat, p.lon)) > _FRAME_REACH_M:
+                continue
+            j = min(decks, key=lambda d: math.hypot(*numpy.subtract(
+                near(rd.drawn.rows[d].lat, rd.drawn.rows[d].lon), near(p.lat, p.lon))))
+            d = _zero(rd, i) - _zero(rd, j) - want
+            rows.append({"roof": pid, "row": i, "deck_row": j, "off": round(d, 3)})
+            if abs(d) > T1_BAR_M + _MATERIALITY_M:
+                fails.append(f"T1 roof {pid} row {i}: {d:+.2f} off its deck row {j}'s "
+                             f"displacement (bar {T1_BAR_M})")
+    return rows, fails
+
+
+def _riders(t, rd, contact) -> list:
+    """The pristine ``OBJECT_MSL`` rows standing on a plate (published, else
+    the authored witness)."""
+    dump = rd.pristine.get(rd.tile)
+    if dump is None:
+        return []
+    if t.riders:
+        return [(pid, _pristine_row(rd.pristine, rd.tile, pid)) for pid in t.riders]
+    if t.authored is None:
+        return []
+    mine = set(t.rec.get("objects", ()))
+    near = _local(t.authored.lat0, t.authored.lon0)[0]
+    out = []
+    for i, p in enumerate(dump.placements):
+        if p.kind != "OBJECT_MSL" or p.elevation is None or f"dsf:obj{i}" in mine:
+            continue
+        if math.hypot(*near(p.lat, p.lon)) > _FRAME_REACH_M:
+            continue
+        top = t.authored.at(p.lat, p.lon)
+        if math.isfinite(top) and abs(float(p.elevation) - top) <= contact:
+            out.append((f"dsf:obj{i}", p))
+    return out
+
+
+def _t5(t, rd, contact) -> tuple[list, list]:
+    """T5 rows and fails: each rider written at its plate's displacement."""
+    from drawn_check import _base
+    if rd.drawn is None or t.tops is None:
+        return [], []
+    rows, fell, off = [], 0, 0
+    riders = [(pid, p) for pid, p in _riders(t, rd, contact) if p is not None]
+    for pid, p in riders:
+        auth = t.authored.at(p.lat, p.lon) if t.authored is not None else float("nan")
+        want = float(p.elevation) + (t.tops.at(p.lat, p.lon) - auth)
+        j = _written_row(rd.drawn, p, rd.stem, _RIDER_MATCH_M)
+        rec = {"rider": pid, "resource": p.def_path, "lat": round(p.lat, 7),
+               "lon": round(p.lon, 7), "want": round(want, 2)}
+        if j is None:
+            rec["state"] = "NO ROW"
+            fell += 1
+        else:
+            w = rd.drawn.rows[j]
+            rec.update(kind=w.kind, drawn=round(_base(rd.drawn, j), 2),
+                       off=round(_base(rd.drawn, j) - want, 2))
+            if w.kind != "OBJECT_MSL":
+                rec["state"] = "FELL"
+                fell += 1
+            elif math.isfinite(rec["off"]) and abs(rec["off"]) > T1_BAR_M + _MATERIALITY_M:
+                rec["state"] = "OFF"
+                off += 1
+            else:
+                rec["state"] = "ON"
+        rows.append(rec)
+    fails = []
+    if fell:
+        fails.append(f"T5 {fell} of {len(riders)} riders fell into the cut (written as a "
+                     f"ground row or not written)")
+    if off:
+        fails.append(f"T5 {off} of {len(riders)} riders off their plate's displacement "
+                     f"(bar {T1_BAR_M})")
+    return rows, fails
+
+
+def trench_row(t: DeckTrench, rd: Reading) -> dict:
+    """The ``deck_trench <record id>`` row of one deck trench (module doc)."""
+    st = rd.law.tables.structures
+    step = float(st.bridge.abutment_sample_step_m)
+    lat = float(numpy.mean([la for p in t.plates for la, _lo in p.ring_ll] or [0.0]))
+    lon = float(numpy.mean([lo for p in t.plates for _la, lo in p.ring_ll] or [0.0]))
+    t3, f3 = _t3(t, rd, step)
+    t2, f2 = _t2(t, rd, float(st.tunnel.clearance_m), float(st.tunnel.wall_gap_m))
+    t1, f1 = _t1(t, rd)
+    t5, f5 = _t5(t, rd, float(st.rebake.elevated_base_m))
+    fails = f1 + f2 + f3 + f5
+    worst = max((r["worst"] for r in t3), key=abs, default=None)
+    measured = {k: bool(v) for k, v in (("T1", t1), ("T2", t2), ("T3", t3), ("T5", t5))}
+    return {"site": f"deck_trench {t.rec.get('id')}", "role": "DECK_TRENCH",
+            "mode": "PREDICTED" if rd.predict else "DRAWN", "lat": round(lat, 6),
+            "lon": round(lon, 6), "deck": t.deck, "roof": list(t.roof),
+            "roles_from": "geometry (no published decks)" if t.derived else "record",
+            "plates": len(t.plates), "t1": t1, "t2": t2, "t3": t3, "t5": t5,
+            "measured": measured, "fails": fails, "objects": [], "relief": None,
+            "lowest_any": None, "delta": worst,
+            "verdict": "FAIL" if fails else "PASS" if t3 else "-"}
+
+
+def print_row(r) -> None:
+    """``drawn_check.print_report``'s lines for one deck-trench row."""
+    print(f"{r['verdict']:4s} {r['site']} [{r['mode']}] @{r['lat']},{r['lon']} deck {r['deck']} "
+          f"roof {r['roof']} ({r['roles_from']}); {r['plates']} plates; measured "
+          + ", ".join(k for k, v in r["measured"].items() if v))
+    for e in r["t3"]:
+        ds = [s[2] for s in e["stations"]]
+        print(f"       T3 plate {e['plate'] + 1} {e['end']} end: {len(ds)} stations, "
+              f"{e['over_bar']} over, top - outside {min(ds, default=0):+.2f}.."
+              f"{max(ds, default=0):+.2f}")
+    for e in r["t2"]:
+        if "plate" in e:
+            print(f"       T2 plate {e['plate'] + 1}: least underside clearance {e['least']} "
+                  f"at {e['at']} off the rest band ({e['through_least']} anywhere; slab "
+                  f"{e['thickness']} m)")
+    for e in r["t1"]:
+        print(f"       T1 roof {e['roof']} row {e['row']} on deck row {e['deck_row']}: "
+              f"{e['off']:+.3f} off the authored difference")
+    for e in r["t2"]:
+        if "roof" in e:
+            print(f"       T2 roof {e['roof']}: ground over {e['through']} vertices "
+                  f"(worst {e['worst']:+.2f})")
+    for e in r["t5"]:
+        print(f"       T5 {e['rider']} {os.path.basename(e['resource'])} {e['state']}"
+              + (f" written {e['kind']} drawn {e['drawn']} want {e['want']} ({e['off']:+.2f})"
+                 if "kind" in e else ""))
+    for f in r["fails"]:
+        print(f"       FAIL {f}")

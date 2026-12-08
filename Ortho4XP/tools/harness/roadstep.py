@@ -50,9 +50,10 @@ def _sidecar(patch: str) -> dict:
     return {}
 
 
-def site_row(patch: str, site, osm_root: str, side: dict) -> dict:
+def site_row(patch: str, site, osm_root: str, side: dict, decks=()) -> dict:
     """The road layer's row for one ``(name, lat, lon, r)`` site on the
-    patch surface."""
+    patch surface; ``decks`` the deck plates' rings never read
+    (``drawn_deck_trench.road_decks``)."""
     _name, lat, lon, r = site
     pf = PatchFaces(patch, (lat, lon), r + _MARGIN_M, standoff=3.0)
 
@@ -60,7 +61,7 @@ def site_row(patch: str, site, osm_root: str, side: dict) -> dict:
         z = pf.elevation_at_or_none(y, x)
         return float("nan") if z is None else float(z)
     rep = DR.road_layer([site], sample, osm_root, mouths=DR.claimed_mouths(side),
-                        floors=DR.floor_rings(side), walls=DR.wall_rings(side))
+                        floors=DR.floor_rings(side), walls=DR.wall_rings(side), decks=decks)
     return rep["sites"][0]
 
 

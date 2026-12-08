@@ -41,6 +41,12 @@ one STACK row per stack measures D1-D6 (:func:`check_stack`: one zero, the
 floor under the decks, the end lines, nothing through a deck, the walls'
 top, no pad on their caps).
 
+DECK TRENCHES (#2396 G2/G3, ``tools/drawn_deck_trench.py``): a floor
+whose frame carries hard-deck plates over its own cut (published
+``decks``, else read off the frame's geometry) -- its deck and roof take
+the DECK bar, and one ``deck_trench`` row reads T1 one frame, T2
+clearance, T3 the end lines, T5 the riders.
+
 SPLIT-LEVEL BUILDINGS (the sidecar's ``basin_facilities`` of kind
 ``split_level``, ``planar/split_level_pit``): per building, its written
 rows' drawn zero, its lower floor (zero + ``plate_y_m``) against the drawn
@@ -90,6 +96,7 @@ from auto_patch.obj8_reader import load_object_file  # noqa: E402
 from auto_patch_v2.airport import dsf as dsf_text  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import drawn_deck_trench as DT  # noqa: E402
 import drawn_members  # noqa: E402
 
 M_PER_DEG = 111320.0
@@ -282,11 +289,14 @@ def portal_seats(rebake_plan):
     return {k: tuple(v) for k, v in out.items()}
 
 
-def read_claims(sidecar, tile, plans, pristine, seats=None):
+def read_claims(sidecar, tile, plans, pristine, seats=None, decks=()):
     """Every object a structure reader claimed, resolved to its pristine
     resource and its plan fate.  ``plans`` / ``pristine``: tile -> plan
     dict / pristine ``DsfDump``; ``seats`` (:func:`portal_seats`): a portal
-    seated on its floor claims its led frame with it (#1689 A7)."""
+    seated on its floor claims its led frame with it (#1689 A7); ``decks``
+    (``drawn_deck_trench.claimed_decks``): an object floor's members that
+    are a deck trench's deck or roof take the DECK bar (#2396 G2), never
+    the CUT bar of a published clearance 0 or a roof's FOOT bar."""
     seats = seats or {}
     raw = []
     for r in sidecar.get("portal_cuts", []):
@@ -302,8 +312,8 @@ def read_claims(sidecar, tile, plans, pristine, seats=None):
     clear = {}
     for r in sidecar.get("object_floors", []):
         # a deck stack's decks (#1971) stand OVER its floor: the DECK bar
-        decks = {d["object"] for d in (r.get("stack") or {}).get("decks", [])}
-        raw += [(DECK_ANCHOR if o in decks else _floor_kind(r, o), r["id"], o)
+        over = {d["object"] for d in (r.get("stack") or {}).get("decks", [])} | set(decks)
+        raw += [(DECK_ANCHOR if o in over else _floor_kind(r, o), r["id"], o)
                 for o in r["objects"]]
         clear[r["id"]] = float(r.get("clearance_m", 0.0) or 0.0)
     for r in sidecar.get("deck_anchors", []):
@@ -1188,11 +1198,14 @@ def run(args):
             written += dump_dsf(plan["dsf_path"], tmp).placements
             pristine[t] = dump_dsf(pristine_dsf_path(plan["dsf_path"]), tmp)
     mesh, tile_dsfs = _sampler(args, tile_dsfs, bbox)
-    claims = read_claims(sidecar, tile, plans, pristine, portal_seats(_rebake_plan(patch_dir,
-                                                                                args.icao)))
     drawn = Drawn(written, pack_root, mesh)
-    rows = member_rows(args, patch, sidecar, drawn, claims, pristine, tile)
     lifts = body_offsets_y(plans.values())
+    trenches = _trenches(args, sidecar, drawn, pristine, tile)
+    claims = read_claims(sidecar, tile, plans, pristine,
+                         portal_seats(_rebake_plan(patch_dir, args.icao)),
+                         DT.claimed_decks(trenches))
+    rows = member_rows(args, patch, sidecar, drawn, claims, pristine, tile,
+                       (trenches, lifts, False))
     roads = road_nodes(patch, args.icao)
     global ROAD_AT_BASE_M
     from auto_patch_v2.law import Law
@@ -1216,11 +1229,13 @@ def run(args):
             "claims": [dataclasses.asdict(c) for c in claims], "sites": rows}
 
 
-def member_rows(args, patch, sidecar, drawn, claims, pristine, tile):
-    """The site rows (:func:`check_site`), the FEET rows and the FRAME rows
-    (``drawn_members``) over ``drawn`` -- the drawn tile or the predicted
-    patch alike; ``args.sites`` (``drawn_gate.parse_site`` tuples) limits
-    the site rows."""
+def member_rows(args, patch, sidecar, drawn, claims, pristine, tile, trench=((), {}, False)):
+    """The site rows (:func:`check_site`), the FEET rows, the FRAME rows
+    (``drawn_members``) and the DECK-TRENCH rows (``trench``: the
+    ``drawn_deck_trench.deck_trenches``, the split bodies' lifts, predicted
+    or not) over ``drawn`` -- the drawn tile or the predicted patch alike;
+    ``args.sites`` (``drawn_gate.parse_site`` tuples) limits the site
+    rows."""
     zero = drawn_members.written_zeros(drawn, pristine, tile, stem)
     levels = level_floors(sidecar)
     sites = read_sites(patch, sidecar, args.radius)
@@ -1246,7 +1261,40 @@ def member_rows(args, patch, sidecar, drawn, claims, pristine, tile):
             return p.lat, p.lon
         except (IndexError, KeyError, ValueError):
             return None
+    rows += [DT.trench_row(t, _reading(args, patch, drawn, pristine, tile, t, trench))
+             for t in trench[0]]
     return rows + drawn_members.frame_rows(sidecar, anchor_of)
+
+
+def _trenches(args, sidecar, drawn, pristine, tile):
+    """The deck trenches of ``sidecar`` (``drawn_deck_trench``), kept on
+    ``args`` for the gate's road layer (``drawn_deck_trench.road_decks``)."""
+    from auto_patch_v2.law import Law
+    args.trenches = DT.deck_trenches(sidecar, drawn, pristine, tile,
+                                     Law.for_airport(args.icao), stem)
+    return args.trenches
+
+
+def _reading(args, patch, drawn, pristine, tile, t, trench):
+    """The ``drawn_deck_trench.Reading`` of one trench: the mesh ``drawn``
+    reads (or the predicted patch) and the patch faces' roles about it."""
+    from auto_patch_v2.law import Law
+    mesh = drawn.mesh if drawn is not None else trench[3]
+    faces = mesh if hasattr(mesh, "at") else _faces_about(patch, t)
+    written = drawn is not None and bool(drawn.rows)
+
+    def role_at(la, lo):
+        got = faces.at(la, lo)
+        return None if got is None else got[1]
+    return DT.Reading(drawn if written else None, lambda la, lo: mesh_z(mesh, lo, la), role_at,
+                      pristine, tile, Law.for_airport(args.icao), stem, trench[1], trench[2])
+
+
+def _faces_about(patch, t):
+    """The patch's faces about one deck trench (``patch_faces.PatchFaces``)."""
+    from patch_faces import PatchFaces
+    ll = [q for p in t.plates for q in p.ring_ll]
+    return PatchFaces(patch, ll[len(ll) // 2], 600.0)
 
 
 def _sampler(args, tile_dsfs, bbox):
@@ -1327,9 +1375,20 @@ def run_predict(args):
         atlas = PatchAtlas(patch, standoff=standoff,
                            dem=_Dem(args.dem) if getattr(args, "dem", None) else None)
         drawn = Drawn(written, pack_root, atlas)
+        trenches = _trenches(args, sidecar, drawn, pristine, tile)
         claims = read_claims(sidecar, tile, {tile: plan}, pristine,
-                             portal_seats(_rebake_plan(os.path.dirname(patch), args.icao)))
-        rows += member_rows(args, patch, sidecar, drawn, claims, pristine, tile)
+                             portal_seats(_rebake_plan(os.path.dirname(patch), args.icao)),
+                             DT.claimed_decks(trenches))
+        rows += member_rows(args, patch, sidecar, drawn, claims, pristine, tile,
+                            (trenches, body_offsets_y([plan]), True))
+    else:
+        # a published deck trench (G2) on the patch alone: T3 from its
+        # ``station_tops``; T1 / T2 / T5 need the written rows (--plan)
+        from patch_faces import PatchAtlas
+        atlas = PatchAtlas(patch, standoff=standoff)
+        rows += [DT.trench_row(t, _reading(args, patch, None, pristine, tile, t,
+                                           ((), {}, True, atlas)))
+                 for t in _trenches(args, sidecar, None, pristine, tile)]
     for r in sidecar.get("storey_shells", []):
         import drawn_storey
         faces = PatchFaces_at(patch, r)
@@ -1394,6 +1453,9 @@ def print_report(rep):
         if r.get("role") == "FRAME":
             print(f"   - {r['site']} rim - ground {r['misfit']} off share {r['off_share']} "
                   f"(hidden {r['hidden']}; measured only)")
+            continue
+        if r.get("role") == "DECK_TRENCH":
+            DT.print_row(r)
             continue
         if r.get("role") == "STOREY":
             import drawn_storey

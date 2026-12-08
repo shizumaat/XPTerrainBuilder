@@ -41,7 +41,8 @@ law and triangulation).  The bores' mapped mouths inside it are the
 trench's (``planar/structures``' precedence by footprint).  An end with no
 such run is an OPEN END (``ObjectFloor.open_ends``): the mapped mouth there
 keeps its own ramp, seated at this floor (``object_floor_cells.
-floor_mouths``), and the trench is its portal witness (``end_witness``).
+floor_mouths``).  The trench is the portal witness of every bore end on it
+(``end_witness``).
 
 Every number is a law-table value; nothing here names a pack or an airport.
 """
@@ -60,7 +61,11 @@ from ..airport.deck_signature import is_tunnel_way
 from ..airport.walled_trench import _faces as _ramped_faces
 from ..geom.rotated_rect import rectangle_axes, rotated_rectangle
 
-__all__ = ["pack_deck_trench_floors"]
+__all__ = ["DECK_TRENCH", "pack_deck_trench_floors"]
+
+#: :attr:`ObjectFloor.kind` of a pack-deck trench (``"floor"`` to every
+#: consumer but the end witness, ``planar/end_witness``)
+DECK_TRENCH = "deck_trench"
 
 #: a plate's long side "follows" the bore within 30 degrees (the dual test's
 #: own cosine, ``planar/structures.PARALLEL_COS``)
@@ -277,6 +282,6 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
         out.append(ObjectFloor(f"{FLOOR_REF}{os.path.basename(d.path)}@deck_trench", d.id,
                                d.path, tuple(q.id for q in frame if q is not d),
                                float(d.anchor_z) + float(d.agl_m) + lift, z, foot, faces,
-                               (note,), seats, kind="floor", clearance_m=0.0,
+                               (note,), seats, kind=DECK_TRENCH, clearance_m=0.0,
                                open_ends=tuple(open_ends)))
     return out, notes

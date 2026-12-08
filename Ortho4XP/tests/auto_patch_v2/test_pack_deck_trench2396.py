@@ -44,7 +44,7 @@ def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
     assert len(floors) == 1, notes
     f = floors[0]
     # no interior runs on past the plates: both ends are the mapped mouths'
-    assert len(f.open_ends) == 2 and f.clearance_m == 0.0
+    assert len(f.open_ends) == 2 and f.clearance_m == 0.0 and f.kind == PDT.DECK_TRENCH
     minx, miny, maxx, maxy = f.footprint.bounds
     assert abs((maxy - miny) - 237.0) < 0.5 and abs((maxx - minx) - 36.0) < 0.5
     # the deck top (authored 0.9 + 2.1) seats on the ground (1.1): the frame

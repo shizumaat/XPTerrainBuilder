@@ -40,10 +40,11 @@ object] bore_end_tolerance_m``):
 7. a GENERATED deck over the bore (``planar/deck_generated.covers_bore``,
    #2131) -- at EITHER end, however far it stands past the ring: the
    generator spans a road only where its whole cover is a bridge's.
-8. a PACK-DECK TRENCH's open end (``on_field.trench_prints``,
+8. a PACK-DECK TRENCH's footprint (``on_field.trench_prints``,
    ``planar/pack_deck_trench``, RULINGS 2026-12-08v): the trench is cut to
-   the bore's end there, so the mouth opens (a service twin beside it
-   included, 12-08u (a)).
+   the bore's end -- its own ramp there, or the mapped mouth's at an open
+   end -- for every bore under it (a service twin beside it included,
+   12-08u (a)).
 
 With none the end is not opened -- no ramp, no trench -- and the refusal is
 named beside #1028's.  MEASURED ENGM: the six switch ends R1 already

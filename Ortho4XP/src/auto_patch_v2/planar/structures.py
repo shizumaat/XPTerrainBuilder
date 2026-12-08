@@ -99,6 +99,7 @@ from .channel_claims import add_channel_cells, channel_yields
 from .bore_continuation import deck_gap_ways, walked_m
 from .object_corridor import Group, mouth_covered_by, object_groups, trench_outside_m
 from .object_floor_cells import add_object_floor_cells
+from .pack_deck_trench import DECK_TRENCH
 from .door_ramps import door_note as _door_note, door_profile as _door_profile
 from .viaduct_road import viaduct_road_groups
 from .wall_corridor_ramps import (KIND as WALL_KIND, ROAD_ROLES, OBJECT_FRAMED,
@@ -363,8 +364,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                 corridors, deck_bridges,  # 27a (3): never a pack building
                                 portals=portals, grade_ends=grade_ends,
                                 airside=airside_cover(classification, law),
-                                trenches=[ln for f in object_floors if owns_ground(f)
-                                          for ln in f.open_ends])
+                                trenches=[f.footprint for f in object_floors
+                                          if f.kind == DECK_TRENCH and owns_ground(f)])
     stats.approach_corridors = len(on_field.corridor or ())
     stats.runway_bands = len(on_field.band or ())
     mouth_list, dropped = (mouths(bores, list(airport.osm_ways), law, reach, on_field)

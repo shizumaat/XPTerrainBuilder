@@ -209,6 +209,16 @@ class FloorDeck:
     seats_b: tuple
     top_a: float
     top_b: float
+    #: owner RULINGS 2026-11-18i (5)-(7) / 2026-12-08y: the carried
+    #: pavement's longitudinal cap where the piece's authored tops differ
+    #: between its end lines by more than it lets the pavement climb -- the
+    #: piece then GRADES (``constraints/edge_deck._graded_rows``; the object
+    #: stage warps it, ``airport/deck_plates``); ``None``: one rigid zero
+    grade_cap: "float | None" = None
+    #: #2396 E2 (RULINGS 2026-12-08n): the separate ``OBJECT_MSL`` placements
+    #: standing on this piece (``planar/floor_decks._row_riders``): they ride
+    #: its band, moved and warped with it
+    riders: tuple = ()
 
 
 # owns_ground / has_footprint live in ``model/floor_ground`` (constraints

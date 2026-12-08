@@ -259,7 +259,11 @@ def _floor_deck_rows(planar: PlanarMap, law: Law) -> list[Row]:
     under the deck outside the cut flush with its seats, an airside vertex
     there never through it (:func:`_span_rows`) — the pavement flattens to
     the deck end, the deck never tilts.  The cut under it is the floor's:
-    its pinned faces are never spanned."""
+    its pinned faces are never spanned.  A piece GRADED by its cap
+    (``FloorDeck.grade_cap``, RULINGS 2026-11-18i (5)-(7) / 2026-12-08y)
+    has no one zero: each end line flush across itself and the pavement's
+    rise between them within the cap (:func:`_graded_rows`); every other
+    piece's rows are as they were."""
     from .deck_lines import floor_end_lines
     lines = floor_end_lines(planar, law)
     if not lines:
@@ -271,10 +275,20 @@ def _floor_deck_rows(planar: PlanarMap, law: Law) -> list[Row]:
     done: set[int] = set()
     for pid, es in sorted(lines.items()):
         ends = [(e.terms, e.depth) for e in es]
+        cap = getattr(es[0].deck, "grade_cap", None)
+        # a graded piece's pavement under its ring reads its nearest seat's
+        # OWN end line (as a plate of #2112 reads its plate's)
+        own = None if cap is None else {v: t for e in ends
+                                         for t in (_station_tops([e]),) for v in t}
         rows.extend(_span_rows(planar, pid, es, (), air, ends, flush, None, done,
-                               _FLOOR_ROLES | {"tunnel_trench"}))
-        rows.extend(_station_rows(pid, ends, flush))
-        rows.extend(_rigid_rows(pid, ends))
+                               _FLOOR_ROLES | {"tunnel_trench"}, plate_tops=own))
+        if cap is None:
+            rows.extend(_station_rows(pid, ends, flush))
+            rows.extend(_rigid_rows(pid, ends))
+            continue
+        for e in ends:
+            rows.extend(_station_rows(pid, [e], flush))
+        rows.extend(_graded_rows(pid, ends, [e.line for e in es], cap))
     return rows
 
 

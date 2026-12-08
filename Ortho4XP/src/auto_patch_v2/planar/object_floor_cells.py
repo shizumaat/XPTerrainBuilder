@@ -219,9 +219,13 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
     more, t_notes = pack_deck_trench_floors(objects, cache, law, airport.dem.z,
                                             getattr(airport, "osm_ways", ()) or (),
                                             taken={pid for f in floors for pid, _r, _z in f.seats},
-                                            msl=msl)
-    floors = floors + more
+                                            msl=msl, airport=airport)
     notes.extend(t_notes)
+    # ... each of its plates a deck of the floor, seated by its end lines
+    # (``planar/floor_decks``, RULINGS 2026-12-08y)
+    more, deck_notes = floor_decks(more, objects, cache, classification, airport, law, msl=msl)
+    notes.extend(f"object floor {n}" for n in deck_notes)
+    floors = floors + more
     floor_ids = {i for f in floors for i in (f.object_id, *f.covers)}
     # #1918: an object cut stated by a placement the terrain reading hides
     # owns no ground either (``ground_shell.hidden_by_pack``)

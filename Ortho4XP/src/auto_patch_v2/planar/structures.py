@@ -362,7 +362,9 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                 + [c.footprint for c in corridors],
                                 corridors, deck_bridges,  # 27a (3): never a pack building
                                 portals=portals, grade_ends=grade_ends,
-                                airside=airside_cover(classification, law))
+                                airside=airside_cover(classification, law),
+                                trenches=[f.footprint for f in object_floors
+                                          if f.open_ends and owns_ground(f)])
     stats.approach_corridors = len(on_field.corridor or ())
     stats.runway_bands = len(on_field.band or ())
     mouth_list, dropped = (mouths(bores, list(airport.osm_ways), law, reach, on_field)

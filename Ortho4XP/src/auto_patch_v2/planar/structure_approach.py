@@ -453,7 +453,8 @@ def under_cover(line: LineString, polys: _t.Sequence[Polygon], tree) -> bool:
 def field_region_for(airport, law: Law, polys: _t.Sequence[Polygon],
                      corridors: _t.Sequence = (), decks: _t.Sequence = (),
                      portals: _t.Sequence = (), grade_ends: _t.Sequence = (),
-                     airside: _t.Sequence[Polygon] = ()) -> "FieldRegion":
+                     airside: _t.Sequence[Polygon] = (),
+                     trenches: _t.Sequence[Polygon] = ()) -> "FieldRegion":
     """THE REGION A MOUTH MAY STAND IN, assembled in ONE place: the
     classified cover (with the roofed corridors' footprints, which the
     caller passes in ``polys``) ⊕ ``[tunnel] mouth_standoff_m``, union
@@ -473,7 +474,9 @@ def field_region_for(airport, law: Law, polys: _t.Sequence[Polygon],
     (``portal_objects.GradeEnd``): §34 (12) (5) (a)'s pack buildings.
     ``airside`` is the AIRSIDE PAVEMENT (``structure_service.airside_cover``)
     §34 (12) (5) (e) reads a bore's run beyond a passage on (RULINGS
-    2026-11-13h)."""
+    2026-11-13h).  ``trenches`` are the PACK-DECK TRENCHES' footprints
+    (``planar/pack_deck_trench``, RULINGS 2026-12-08v): a portal witness at
+    the bore ends standing on them."""
     region = FieldRegion(list(polys),
                          law.tables.structures.tunnel.mouth_standoff_m,
                          approach_corridor_of(airport, law),
@@ -489,6 +492,7 @@ def field_region_for(airport, law: Law, polys: _t.Sequence[Polygon],
     region.portal_ends = [(tuple(p.end_xy), p.object_id, p.resource) for p in portals]
     region.grade_ends = list(grade_ends)
     region.airside = list(airside)
+    region.trench_prints = list(trenches)
     return region
 
 

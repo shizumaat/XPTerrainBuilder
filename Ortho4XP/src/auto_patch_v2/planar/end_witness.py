@@ -40,6 +40,10 @@ object] bore_end_tolerance_m``):
 7. a GENERATED deck over the bore (``planar/deck_generated.covers_bore``,
    #2131) -- at EITHER end, however far it stands past the ring: the
    generator spans a road only where its whole cover is a bridge's.
+8. a PACK-DECK TRENCH's footprint (``on_field.trench_prints``,
+   ``planar/pack_deck_trench``, RULINGS 2026-12-08v): the trench is cut to
+   the bore's ends, so its mouths open there (a service twin beside it
+   included, 12-08u (a)).
 
 With none the end is not opened -- no ramp, no trench -- and the refusal is
 named beside #1028's.  MEASURED ENGM: the six switch ends R1 already
@@ -98,6 +102,7 @@ class EndWitness:
         self._prints = [p for p in (getattr(on_field, "corridor_prints", ()) or ())
                         if p is not None and not p.is_empty]
         self._pins = list(getattr(on_field, "portal_ends", ()) or ())
+        self._trenches = list(getattr(on_field, "trench_prints", ()) or ())
         self._generated = list(getattr(on_field, "generated_decks", ()) or ())
         self._portals = _Portals(airport, law, ()) if airport is not None else None
         self._lidar = _LidarCut(airport, law) if airport is not None else None
@@ -132,6 +137,9 @@ class EndWitness:
         for p in self._prints:
             if p.distance(pt) <= self._tol:
                 return "a pack tunnel corridor"
+        for p in self._trenches:
+            if p.distance(pt) <= self._tol:
+                return "a pack-deck trench (RULINGS 2026-12-08v)"
         for xy, oid, res in self._pins:
             if pt.distance(Point(xy)) <= self._tol:
                 return f"the pack portal {oid} {res.rsplit('/', 1)[-1]}"

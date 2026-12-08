@@ -554,6 +554,9 @@ def judge(rep, sites=(), base=None):
         rep["judged_sites"] = [list(s) for s in sites]
     if base is not None:
         rep["moved"] = _moved(rep, base)
+        # riders review §6 B3: new only because the key changed (unit:N ->
+        # g<gid>): counted apart, never MOVED
+        rep["rekeyed"] = OBS.rekeyed(rep.get("scorecard"), base.get("scorecard"))
     layers = [rep["mesh"]["verdict"], rep["patch_to_drawn"]["verdict"],
               rep["objects"]["verdict"]] + ([rep["roads"]["verdict"]] if "roads" in rep else []) \
         + [rep[k]["verdict"] for k in ("lidar", "walls") if k in rep]
@@ -663,6 +666,11 @@ def print_gate(rep, top=20):
               f"{obj.get('elsewhere', 0)} sites, not judged)")
     for m in rep.get("moved", []):
         print(f"     MOVED {m}")
+    if rep.get("rekeyed"):
+        print(f"  new keys (unit:N -> g<gid>, nothing of the control's at the place; not "
+              f"MOVED): {len(rep['rekeyed'])}")
+        for m in rep["rekeyed"][:min(top, 5)]:
+            print(f"     NEW KEY {m}")
     print(summary_line(rep) + f"  [{rep['seconds']} s]")
 
 

@@ -15,7 +15,12 @@ RECORD -- ``groups`` of ``o4_v2_rebake_<ICAO>.json`` -- read on
   floats, ``-`` buried.  Judged where the seat reads them (every source
   but ``airside``, ``held``, ``groundside``, ``rides`` and ``authored``).
 * ``R_carried`` -- a carried piece's displacement (``z0 - frame_z``, architecture
-  review I2) less its carrier's; bar 0.05 m.
+  review I2) less its carrier's; bar 0.05 m.  A carried piece is judged by
+  this line ONLY (riders review §6 B2): its door and contact lines go to
+  the table "hung and carried pieces" -- rule, host, its authored height
+  over its family's highest ground (``aloft_m``), its height over the
+  surface and their difference (the relief between host and piece; over
+  0.5 m also listed in the G3 table).
 * ``unseated`` -- a non-excepted record with no seat (bar 0).
 * ``held_off`` -- a level over a pad standing a storey or more off
   ``z0 + y_k``: ``D - (z0 + y_k)``, table "pad not yet at the building's
@@ -27,6 +32,9 @@ placement scorecard (``card.json``, its ``O6_foot_residual``; bodies'
 contact cells against the surface are frame-free).  Joined by record id,
 then by place within 30 m; ``unit:N`` keys only by place.  A judged
 ``R_contact`` worse than the control by more than its bar is WORSE.
+Against a record card the MOVERS are read too (riders review §6 B1): each
+record's ``z0`` against the control card's ``z0``, joined the same way --
+never against the record's own pre-solve ``z0_est``.
 
     venv/bin/python tools/harness/record_card.py ICAO DIR [--against CTL]
         [--site NAME=LAT,LON[,R]] [--json OUT]
@@ -47,7 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
 
-__all__ = ["record_card", "worse", "card_text"]
+__all__ = ["record_card", "worse", "movers", "card_text"]
 
 #: the visibility bars (``drawn_observer``'s)
 PAVE_M, GROUND_M = 0.05, 0.5
@@ -143,7 +151,7 @@ def record_card(rebake: dict, surface, role, *, law=None) -> dict:
     pads, pavement = _sets(law or Law.load())
     recs = {int(r["gid"]): r for r in rebake.get("groups") or ()}
     seat = {g: (r.get("seat") or {}) for g, r in recs.items()}
-    rows, held, unseated = {}, [], []
+    rows, held, unseated, carried = {}, [], [], []
     classes = collections.Counter(r["cls"] for r in recs.values())
     sources = collections.Counter()
     for gid, rec in sorted(recs.items()):
@@ -169,10 +177,14 @@ def record_card(rebake: dict, surface, role, *, law=None) -> dict:
             df = float(rec.get("frame_z") or 0.0) - float(c.get("frame_z") or 0.0)
             row["carried"] = {"by": f"g{rec['carrier']}",
                               "v": None if cz is None else round(z0 - cz - df, 3)}
+            carried.append(_carried(gid, rec, row))
+            if carried[-1]["diff"] is not None and abs(carried[-1]["diff"]) > GROUND_M:
+                held.append({"group": f"g{gid}", "kind": "carried", "y": rec.get("base_y"),
+                             "off": carried[-1]["diff"], "lat": at[0], "lon": at[1]})
         rows[f"g{gid}"] = row
         held += [{"group": f"g{gid}", **h} for h in _held_off(rec, z0, surface, role, pads)]
-    fail = {"R_door": sorted(k for k, r in rows.items()
-                             if r["door"] and abs(r["door"]["v"]) > DOOR_FAIL_M),
+    fail = {"R_door": sorted(k for k, r in rows.items() if not r.get("carried")
+                             and r["door"] and abs(r["door"]["v"]) > DOOR_FAIL_M),
             "R_contact": sorted(k for k, r in rows.items() if r["judged"] and r["contact"]
                                 and abs(r["contact"]["v"]) > r["contact"]["bar"]),
             "R_carried": sorted(k for k, r in rows.items() if r.get("carried")
@@ -180,7 +192,17 @@ def record_card(rebake: dict, surface, role, *, law=None) -> dict:
                                      or abs(r["carried"]["v"]) > PAVE_M))}
     return {"icao": rebake.get("icao"), "records": len(recs), "classes": dict(classes),
             "sources": dict(sources), "unseated": unseated, "rows": rows,
-            "failing": fail, "held_off": held}
+            "failing": fail, "held_off": held, "carried": carried}
+
+
+def _carried(gid: int, rec: dict, row: dict) -> dict:
+    """A carried piece's row of the table "hung and carried pieces"."""
+    c, a = row["contact"], rec.get("aloft_m")
+    over = None if c is None else c["v"]
+    return {"group": f"g{gid}", "rule": rec.get("piece") or "-", "host": row["carried"]["by"],
+            "aloft": a, "over": over,
+            "diff": None if a is None or over is None else round(over - float(a), 3),
+            "lat": row["lat"], "lon": row["lon"]}
 
 
 # -- the control ----------------------------------------------------------------
@@ -199,24 +221,46 @@ def _control_rows(base: dict) -> dict:
     return {k: (r["v"], (r["lat"], r["lon"])) for k, r in o6.items()}
 
 
-def worse(card: dict, base: dict) -> list:
-    """Every judged ``R_contact`` worse than its control by more than its
-    bar; a record the control lacks is compared to its bar."""
-    was = _control_rows(base)
-    out = []
+def _joined(card: dict, was: dict):
+    """``(key, row, control value or None)`` of every card row with a
+    place: the control's row of its key, else the nearest within
+    :data:`JOIN_M`."""
     for k, r in sorted(card["rows"].items()):
-        c = r["contact"]
-        if not (r["judged"] and c) or r["lat"] is None:
+        if r["lat"] is None:
             continue
         hit = was.get(k)
         if hit is None:
             near = [(_metres((r["lat"], r["lon"]), p), v) for kk, (v, p) in was.items()]
             near = [n for n in near if n[0] <= JOIN_M]
             hit = (min(near)[1], None) if near else None
-        ref = abs(hit[0]) if hit else c["bar"]
+        yield k, r, None if hit is None else hit[0]
+
+
+def movers(card: dict, base: dict) -> list:
+    """B1: every record's ``z0`` against the control record card's
+    (``[(key, cls, source, was, now, d, lat, lon)]``, largest first);
+    ``[]`` against a placement card (no record ``z0``)."""
+    if "rows" not in base:
+        return []
+    was = {k: (r["z0"], (r["lat"], r["lon"])) for k, r in base["rows"].items()
+           if r.get("z0") is not None and r["lat"] is not None}
+    out = [(k, r["cls"], r["source"], b, r["z0"], round(r["z0"] - b, 3), r["lat"], r["lon"])
+           for k, r, b in _joined(card, was) if b is not None]
+    return sorted(out, key=lambda m: -abs(m[5]))
+
+
+def worse(card: dict, base: dict) -> list:
+    """Every judged ``R_contact`` worse than its control by more than its
+    bar; a record the control lacks is compared to its bar."""
+    out = []
+    for k, r, b in _joined(card, _control_rows(base)):
+        c = r["contact"]
+        if not (r["judged"] and c):
+            continue
+        ref = abs(b) if b is not None else c["bar"]
         if abs(c["v"]) > ref + c["bar"] + 1e-9:
             out.append(f"R_contact {k} {r['cls']}/{r['source']} @{r['lat']},{r['lon']}: "
-                       f"{'new' if hit is None else hit[0]} -> {c['v']}")
+                       f"{'new' if b is None else b} -> {c['v']}")
     return out
 
 
@@ -248,6 +292,14 @@ def card_text(card: dict, sites=(), top: int = 8) -> list:
         out.append(f"  {line:10s} failing {len(fails)}")
         for k in sorted(fails, key=lambda k: -abs(_val(card["rows"][k], line)))[:top]:
             out.append("      " + _row_text(k, card["rows"][k]))
+    cr = card.get("carried", [])
+    out.append(f"  hung and carried pieces: {len(cr)} (judged by R_carried only); their "
+               f"height over the surface off their authored height over their ground by "
+               f"more than {GROUND_M} m: "
+               f"{sum(1 for c in cr if c['diff'] is not None and abs(c['diff']) > GROUND_M)}")
+    for c in sorted(cr, key=lambda c: -abs(c["diff"] or 0.0))[:top]:
+        out.append(f"      {c['group']:8s} {c['rule']:4s} on {c['host']:8s} aloft {c['aloft']} "
+                   f"over S {c['over']} diff {c['diff']} @{c['lat']},{c['lon']}")
     out.append(f"  pad not yet at the building's level (G3): {len(card['held_off'])} level(s)")
     for h in sorted(card["held_off"], key=lambda h: -abs(h["off"]))[:top]:
         out.append(f"      {h['group']:8s} {h['kind']:6s} y {h['y']:+.2f} pad-(z0+y) "
@@ -298,11 +350,22 @@ def main(argv=None) -> int:
                        surface, _roles(graded))
     card["icao"] = card["icao"] or a.icao
     if a.against:
-        card["worse"] = worse(card, _control(a.against))
+        ctl = _control(a.against)
+        card["worse"] = worse(card, ctl)
+        card["movers"] = movers(card, ctl)
     print("\n".join(card_text(card, [_site(s) for s in a.site])))
     if a.against:
         print(f"  WORSE than control: {len(card['worse'])}")
         print("\n".join("      " + w for w in card["worse"][:20]))
+        mv = card["movers"]
+        print(f"  MOVERS against the control's z0 ({len(mv)} joined): over {PAVE_M} m "
+              f"{sum(abs(m[5]) > PAVE_M for m in mv)}, over {GROUND_M} m "
+              f"{sum(abs(m[5]) > GROUND_M for m in mv)}")
+        for m in mv[:20]:
+            if abs(m[5]) <= PAVE_M:
+                break
+            print(f"      {m[0]:8s} {m[1]:10s} {str(m[2]):10s} {m[3]} -> {m[4]} ({m[5]:+.3f}) "
+                  f"@{m[6]},{m[7]}")
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump(card, fh, indent=1)

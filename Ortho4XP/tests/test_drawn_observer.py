@@ -171,3 +171,21 @@ def test_record_lines_read_the_group_records():
     for k in ("O5_post_bottoms", "O7_ground_through_floor", "O9_roof_levels"):
         ctl["lines"].pop(k)
     assert not [m for m in OBS.moved(c, ctl) if "O5_" in m or "O7_" in m or "O9_" in m]
+
+
+def test_a_group_new_only_by_its_key_is_counted_apart():
+    """Riders review §6 B3: the control card keyed ``unit:N`` (before the
+    group records), the new one ``g<gid>``: a failing group with nothing of
+    the control's at its place is a new key, not MOVED; a ``g`` key new to
+    a control that has ``g`` keys stays MOVED."""
+    ctl = _card(second_zero=101.0)
+    arm = copy.deepcopy(ctl)
+    vals = arm["lines"]["O1_rigidity"]["values"]
+    vals["g7"] = vals.pop("unit:0")
+    vals["g7"]["lat"] += 1.0
+    arm["lines"]["O1_rigidity"]["failing"] = ["g7"]
+    assert OBS.moved(arm, ctl) == [] and len(OBS.rekeyed(arm, ctl)) == 1
+    gctl = copy.deepcopy(ctl)
+    gv = gctl["lines"]["O1_rigidity"]["values"]
+    gv["g3"] = gv.pop("unit:0")
+    assert len(OBS.moved(arm, gctl)) == 1 and OBS.rekeyed(arm, gctl) == []

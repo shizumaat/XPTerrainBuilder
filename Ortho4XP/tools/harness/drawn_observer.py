@@ -48,7 +48,10 @@ Lines (failing groups, each with a landmark and coordinates):
 :func:`moved` is the no-worse comparison (R7.3 (1)): a failing group
 worse than the control's same group (joined by key, else by place within
 :data:`JOIN_M`) by more than the line's visibility bar, or failing by
-more than that where the control has no such group.
+more than that where the control has no such group.  A ``g<gid>`` group
+whose control line is keyed by another scheme (``unit:N`` / ``row:N``,
+cards from before the group records) with nothing at its place is
+:func:`rekeyed`, counted apart from MOVED (riders review §6 B3).
 """
 from __future__ import annotations
 
@@ -60,7 +63,7 @@ import re
 import statistics
 
 __all__ = ["RIGID_M", "JOIN_M", "NOT_MEASURED", "LINES", "zero_of", "groups",
-           "card", "moved", "counts_line", "card_lines", "replay_card",
+           "card", "moved", "rekeyed", "counts_line", "card_lines", "replay_card",
            "products_card"]
 
 #: O1's bar inside a rigid group (review §1 O1)
@@ -357,8 +360,19 @@ def _control_of(key: str, row: dict, base: dict) -> "dict | None":
 def moved(rep: "dict | None", base: "dict | None") -> list[str]:
     """R7.3 (1): every failing group worse than the control by more than
     its line's tolerance (a group the control lacks: worse than its bar
-    by more than that).  Nothing to compare -> ``[]``; a line the control
-    card does not carry is not compared."""
+    by more than that), :func:`rekeyed` rows apart.  Nothing to compare ->
+    ``[]``; a line the control card does not carry is not compared."""
+    return [t for kind, t in _against(rep, base) if kind == "moved"]
+
+
+def rekeyed(rep: "dict | None", base: "dict | None") -> list[str]:
+    """The rows :func:`moved` leaves out: a ``g<gid>`` group new to a
+    control line holding no ``g`` key (the key changed from ``unit:N``),
+    nothing of the control's at its place."""
+    return [t for kind, t in _against(rep, base) if kind == "rekeyed"]
+
+
+def _against(rep: "dict | None", base: "dict | None") -> list[tuple[str, str]]:
     if not rep or not base:
         return []
     out = []
@@ -367,14 +381,17 @@ def moved(rep: "dict | None", base: "dict | None") -> list[str]:
             continue        # a line the control does not read: data only
         now = rep.get("lines", {}).get(k, {})
         was = base.get("lines", {}).get(k, {}).get("values", {})
+        old_keys = bool(was) and not any(re.fullmatch(r"g\d+", w) for w in was)
         for key in now.get("failing", ()):
             row = now["values"][key]
             b = _control_of(key, row, was)
             ref = abs(b["v"]) if b is not None else row["bar"]
             if abs(row["v"]) > ref + row["tol"] + 1e-9:
-                out.append(f"scorecard {k} {key} {row['landmark']} "
-                           f"@{row['lat']},{row['lon']}: "
-                           f"{'new' if b is None else b['v']} -> {row['v']}")
+                kind = ("rekeyed" if b is None and old_keys and re.fullmatch(r"g\d+", key)
+                        else "moved")
+                out.append((kind, f"scorecard {k} {key} {row['landmark']} "
+                                  f"@{row['lat']},{row['lon']}: "
+                                  f"{'new' if b is None else b['v']} -> {row['v']}"))
     return out
 
 

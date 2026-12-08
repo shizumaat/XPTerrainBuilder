@@ -192,3 +192,15 @@ def test_fragments_merge_or_drop_at_the_minimum_floor_area():
     kept = GR._outline(cells, g, 5.0)       # under a 5 m2 minimum both stay
     assert kept.geom_type == "MultiPolygon" and len(kept.geoms) == 2
     assert sum(len(p.interiors) for p in kept.geoms) == 1
+
+
+def test_a_seed_is_isolated_only_self_placed_and_on_the_airside():
+    """Riders review §5 (objective C): a terminal standing on its apron
+    keeps its door line (KATL terminal F); a parked airliner with a floor
+    read is self-placed AND on the apron; a body with no floor of its own
+    is isolated by either."""
+    from auto_patch_v2.airport.group_record import _isolates
+    assert not _isolates(True, False, True) and not _isolates(True, True, False)
+    assert _isolates(True, True, True)
+    assert _isolates(False, False, True) and _isolates(False, True, False)
+    assert not _isolates(False, False, False)

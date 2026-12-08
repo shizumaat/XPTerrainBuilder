@@ -40,6 +40,12 @@ S0; library ``tools/underside_frame.py``): anchor families, the
 several-family structures before / after the one frame (I1), I4 failed
 reads, I6 seeds and pieces, I5 bodies on the airside, and the STOPs.
 
+``--riders`` (riders review beta12-riders-review-20261208 §7 step 0;
+library ``tools/underside_riders.py``): every piece's family, lowest
+geometry, rule and host, height over its family's highest ground, plan gap
+to the nearest other group, against ``--was PLAN`` (an earlier rebake plan
+of the same capture); every seed / self-placed / airside record's class.
+
 ``--doors`` (review beta12-r2-review-20261207 §6 S0; library
 ``tools/underside_doors.py``): per record the old door against the wall
 door, the class and the isolated witness, the piece verdict and carrier,
@@ -422,7 +428,22 @@ def main(argv=None) -> int:
                     help="arch review beta12 S0: anchor families, several-family "
                          "structures before/after the one frame, I4, I6, I5 over the "
                          "CAPTURES (tools/underside_frame)")
+    ap.add_argument("--riders", action="store_true",
+                    help="riders review beta12 step 0: pieces by rule, host, height over "
+                         "their family's ground; isolation (tools/underside_riders)")
+    ap.add_argument("--was", default="", metavar="REBAKE.json",
+                    help="with --riders: an earlier rebake plan of the same capture")
     a = ap.parse_args(argv)
+    if a.riders:
+        import underside_riders as _ur
+        results = []
+        for path in a.captures:
+            res = _ur.riders_of(path, a.was)
+            print("\n".join(_ur.riders_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        return 0
     if a.frame:
         import underside_frame as _uf
         results = []

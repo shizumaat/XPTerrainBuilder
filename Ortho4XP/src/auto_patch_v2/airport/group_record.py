@@ -15,10 +15,11 @@ view, the clusters and the underside and water maps), in this order:
    runway-end walled plate or a portal in a cut), ``shell`` (most parts
    adapt per part: a terrain-adapted frame, 12-04k (1)), ``soft`` (12-04a
    (6), 12-03d), else ``building``; a ``building`` body no seed carries
-   whose contacts stand mostly on routed airside pavement is ``isolated``
-   (architecture review I5: no door line, no pad, read on S at its lowest
-   contact feet; a parked aircraft or vehicle, stairs; no aircraft is
-   identified).  ``free_line`` (no group) is counted,
+   whose contacts stand mostly on routed airside pavement, or whose every
+   part stands in a self-placed family, is ``isolated`` (architecture
+   review I5: no door line, no pad, read on S at its lowest contact feet;
+   a parked aircraft or vehicle, stairs; no aircraft is identified); a
+   SEED (a floor of its own) only when both hold (:func:`_isolates`).  ``free_line`` (no group) is counted,
    never assigned here.  Read before the solve: the object stage's own
    class seats (an airside deck, a refused bridge, a plate-led pit) are
    post-solve and are not here.
@@ -33,10 +34,11 @@ view, the clusters and the underside and water maps), in this order:
 8. SLOPED BASE: every member's authored bottom one plane the pack's own
    base read admits (``geom/pad_base_slope``, 11-19o (1); spec §4.1).
 9. PIECES (architecture review I6, ``airport/group_attach``): a body
-   with no floor of its own attaches to a SEED -- ``ring`` (within
-   ``rigid_reach_m`` of its level rings: rides it, ``piece`` ``air``) or
-   ``hang`` (its own family's seed in reach: decided on S at publication,
-   ``piece`` ``hang``) -- else stands free; every record's PLACE and the
+   with no floor of its own attaches to a SEED -- ``ring`` (over its level
+   outlines: rides it, ``piece`` ``air``), ``level`` (on its row's lower
+   level) or ``hang`` (a storey or more over the ground its own family's
+   seeds show: rides the nearest, ``piece`` ``hang``, ``aloft_m``) -- else
+   stands free; every record's PLACE and the
    CONTACTS its ground seat reads (I4: its own floor, else its own lowest
    geometry).
 
@@ -504,20 +506,21 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
                 x, y = to_xy(np.array([here.at[1]]), np.array([here.at[0]]))
                 land.setdefault(here.gid, []).append((float(x[0]), float(y[0]),
                                                       z_other + here.y))
-    # I6 (architecture review): every piece attaches by family and place --
-    # ``ring`` rides its seed, ``hang`` is decided on S at publication
+    # I6 (architecture review): every piece attaches by family and place
+    # (``airport/group_attach``: authored heights, never S)
     att = _attach(members_of, cls, reads, part_of, box, (p_of, u_of, refs, area),
                   law, kw)
     stats["attach"] = att
     verdicts = {g: v for g, v in att.items() if not isinstance(v, str)
-                and v.rule in ("ring", "hang", "level")}
+                and v.rule in ("ring", "hang", "level", "hung")}
     stats["piece"] = {g: (v.rule, v.seed) for g, v in verdicts.items()}
     on_air = _airside_test(airport)
     # I5/I7 (owner RULINGS 2026-12-08c (1)): an object of SELF-PLACED
-    # families with no floor of its own stands on the ground as authored
-    placed = (_self_placed(part, box, to_xy, att, members_of, u_of, law)
+    # families stands on the ground as authored (:func:`_isolates`)
+    placed = (_self_placed(part, box, to_xy, members_of, u_of, law)
               if to_xy is not None else frozenset())
     stats["self_placed"] = sorted(placed)
+    stats["isolation"] = {}
     out = []
     for gid in sorted(members_of):
         mems = members_of[gid]
@@ -545,10 +548,12 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),
                           tuple(sorted(p for p in pids if p in seat.adapted)), ends=en,
                           sloped_base=bool(mems) and all(_qualifies(m, rms_max) for m, _ps in mems),
-                          piece="" if vd is None else ("hang" if vd.rule == "hang" else "air"),
+                          piece="" if vd is None else ("hang" if vd.rule in ("hang", "hung")
+                                                       else "air"),
                           carrier=None if vd is None else vd.seed,
                           ground_y=(None if vd is None else
                                     round(-float(agl.get(pids[0], 0.0)), 3)),
+                          aloft_m=getattr(att.get(gid), "aloft_m", None),
                           map_keys=tuple(sorted(keys.get(gid, ()), key=str)),
                           under_keys=ukeys.get(gid, ()))
         if gid in reads:
@@ -556,7 +561,11 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
                                float(kw["band_m"]), to_ll, judge, float(kw["level_min_m2"]))
         def lf(q: int, g: int = gid) -> float:
             return lift(g, q)
-        if rec.cls == "building" and vd is None and (gid in placed or on_air(rec.contacts)):
+        seed, air = att.get(gid) == "seed", on_air(rec.contacts)
+        if rec.cls == "building" and vd is None and (seed or gid in placed or air):
+            stats["isolation"][gid] = (seed, gid in placed, air, 0 if rec.door_line is None
+                                       else int(rec.door_line.stations))
+        if rec.cls == "building" and vd is None and _isolates(seed, gid in placed, air):
             # I5: a body standing on the airside takes it as it is -- no door
             # line, no pad; read on S at its lowest contact feet
             rec = _dc.replace(rec, cls="isolated", door_line=None, door_xy=(), door_cells=())
@@ -573,19 +582,31 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     return tuple(out), stats
 
 
+def _isolates(seed: bool, placed: bool, air: bool) -> bool:
+    """I5: a ``building`` body no seed carries stands as it is when it
+    stands mostly on routed airside pavement (``air``) or in self-placed
+    families (``placed``); a SEED -- a floor of its own -- only when both
+    hold (riders review ``beta12-riders-review-20261208`` §5, objective C).
+    MEASURED (lane lb12r2d): pavement alone isolated KATL terminal F (6,108
+    parts, a wall door line of 2,232 stations) and seated it 5.4 m off its
+    door estimate with its riders; the parked airliners with a floor read
+    are self-placed AND on the apron."""
+    return (placed and air) if seed else (placed or air)
+
+
 def _self_placed(part: _t.Any, box: _t.Mapping[int, tuple], to_xy: _t.Callable,
-                 att: _t.Mapping[int, _t.Any], members_of: _t.Mapping[int, list],
-                 u_of: _t.Mapping[int, int], law: _t.Any) -> frozenset:
+                 members_of: _t.Mapping[int, list], u_of: _t.Mapping[int, int],
+                 law: _t.Any) -> frozenset:
     """The groups whose every part stands in a SELF-PLACED family
     (``group_frame.self_placed``: anchor within ``rigid_reach_m`` of its
     own geometry, lowest geometry within the ground bar of its ground
-    line) and that are no seed (no floor of their own, I6)."""
+    line), seeds included (:func:`_isolates` reads both)."""
     from .group_frame import self_placed
     pl = law.tables.structures.placement
     units = self_placed(part.units, box, to_xy, reach_m=float(pl.rigid_reach_m),
                         bar_m=GROUND_BAR_M)
-    return frozenset(g for g, mems in members_of.items() if att.get(g) != "seed"
-                     and all(u_of.get(int(q)) in units for _m, ps in mems for q in ps))
+    return frozenset(g for g, mems in members_of.items()
+                     if all(u_of.get(int(q)) in units for _m, ps in mems for q in ps))
 
 
 def _airside_test(airport: _t.Any) -> _t.Callable[[tuple], bool]:
@@ -635,9 +656,13 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
             root = np.nonzero(~taken & (np.abs(c.h - r.root) <= float(kw["split_m"])))[0]
             if how == "own" or len(root) * g.s * g.s >= min_m2:
                 cells = np.concatenate([root, *(lv.cells for lv in r.levels)])
+                lows = tuple(float(lv.y) for lv in r.levels if lv.kind == "lower")
+                door = () if rd[5] is None else (float(rd[5].y),)
                 seeds[gid] = Seed(_outline(cells, g), frozenset(str(m.id) for m, _ps in mems),
-                                  float(r.root), float(refs.get(gid, 0.0)),
-                                  tuple(float(lv.y) for lv in r.levels if lv.kind == "lower"))
+                                  float(r.root), float(refs.get(gid, 0.0)), lows,
+                                  frozenset(u_of[q] for q in pids if q in u_of),
+                                  (float(r.root), *lows, *door),
+                                  _outline(np.arange(len(c.h)), g, min_m2))
                 continue
         by: Counter = Counter()
         for q in pids:
@@ -651,9 +676,7 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
         ys = [float(x.base_y) + p_of.get(int(x.pid), pu) - pu for x in solid]
         pieces[gid] = Piece(np.asarray([box[q] for q in pids if q in box], float).reshape(-1, 4),
                             int(u), float(pu), min(ys) if ys else None,
-                            frozenset(str(m.id) for m, _ps in mems),
-                            bool(any(getattr(x, "feet", ()) for x in solid)
-                                 or (rd is not None and (rd[3] != "none" or rd[5] is not None))))
+                            frozenset(str(m.id) for m, _ps in mems))
     got: dict = attach(seeds, pieces, ring_m=TOUCH_WALL_M, reach_m=float(pl.coarsen_reach_m),
                        storey=float(kw["storey"]), bar_m=GROUND_BAR_M)
     got.update({g: "seed" for g in seeds})

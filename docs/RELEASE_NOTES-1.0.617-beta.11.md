@@ -1,13 +1,13 @@
-# XPTerrainBuilder 1.0.616-beta.11
+# XPTerrainBuilder 1.0.617-beta.11
 
 **Beta 11: a prerelease for outside testers.** Beta 11 is Beta 10 plus eleven
 fixes: England's 1 m elevation downloads no longer stall, a stopped build no
 longer leaves a false elevation warning behind, and heliports without runway
 data are patched, on high-resolution elevation and sharper imagery; builds also get priority over background work, the Adjust
 report is kept, and Japan elevation downloads are steadier. If you are coming from Beta 8 or earlier, read the
-[Beta 9 notes](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.616-beta.11/docs/RELEASE_NOTES-1.0.611-beta.9.md)
+[Beta 9 notes](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.617-beta.11/docs/RELEASE_NOTES-1.0.611-beta.9.md)
 for everything that changed there, and the
-[testing guide](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.616-beta.11/docs/TESTING-GUIDE.md)
+[testing guide](https://github.com/shizumaat/XPTerrainBuilder/blob/v1.0.617-beta.11/docs/TESTING-GUIDE.md)
 for a first build, step by step.
 
 ## What this is
@@ -57,7 +57,10 @@ It is a fork and derivative of
   progress sheet follows the export, a Cancel button stops it, and it ends
   with a clear "saved" or "failed" message; a failed or cancelled export
   removes its unfinished .tmp file, and a tile cannot be exported while it
-  is building #2407
+  is building; the package is written in a local scratch folder and moved
+  into place under its final name, so a Dropbox/iCloud folder never keeps a
+  .tmp; Saved only after the file is confirmed there; Reveal in Finder shows
+  the file or its folder #2407
 - **Background work yields to builds.** The engine's background jobs (imagery
   follow-up, world-pack work) now pause while an app build runs, so builds
   get the machine first #2360
@@ -73,9 +76,9 @@ Everything else is as in Beta 10.
 
 | Platform | Artifact |
 | --- | --- |
-| macOS 14+, **Apple Silicon only** | `XPTerrainBuilder-1.0.616-beta.11-mac.zip` |
-| Windows 10/11 x64 | `XPTerrainBuilder-1.0.616-beta.11-win.zip` |
-| Linux x86_64 (built on Ubuntu 22.04) | `XPTerrainBuilder-1.0.616-beta.11-linux.AppImage` (or `…-linux.tar.gz`) |
+| macOS 14+, **Apple Silicon only** | `XPTerrainBuilder-1.0.617-beta.11-mac.zip` |
+| Windows 10/11 x64 | `XPTerrainBuilder-1.0.617-beta.11-win.zip` |
+| Linux x86_64 (built on Ubuntu 22.04) | `XPTerrainBuilder-1.0.617-beta.11-linux.AppImage` (or `…-linux.tar.gz`) |
 
 **macOS.** The app is signed with a Developer ID and notarized by Apple, so
 there is nothing to bypass.
@@ -102,15 +105,15 @@ portable, not installed.
 **Linux.** Download the **AppImage**, make it executable, and run it:
 
 ```sh
-chmod +x XPTerrainBuilder-1.0.616-beta.11-linux.AppImage
-./XPTerrainBuilder-1.0.616-beta.11-linux.AppImage
+chmod +x XPTerrainBuilder-1.0.617-beta.11-linux.AppImage
+./XPTerrainBuilder-1.0.617-beta.11-linux.AppImage
 ```
 
 If your system has no working FUSE, add `--appimage-extract-and-run`. The
 **tar.gz** is the same build as a plain folder:
 
 ```sh
-tar xzf XPTerrainBuilder-1.0.616-beta.11-linux.tar.gz
+tar xzf XPTerrainBuilder-1.0.617-beta.11-linux.tar.gz
 cd XPTerrainBuilder && chmod +x XPTerrainBuilder && ./XPTerrainBuilder
 ```
 

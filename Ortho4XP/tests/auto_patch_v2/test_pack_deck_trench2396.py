@@ -32,6 +32,11 @@ def _ground(_x, _y):
     return 1.1
 
 
+def _msl(*objs):
+    """The OBJECT_MSL rows' elevations (``below_grade_witness.zero_of``)."""
+    return {q.id: q.anchor_z for q in objs}
+
+
 def _bore(y0=0.0, y1=-237.0, x=0.0):
     return types.SimpleNamespace(id=-1, points=[(x, y0), (x, y1)],
                                  tags={"highway": "unclassified", "tunnel": "yes"})
@@ -40,7 +45,7 @@ def _bore(y0=0.0, y1=-237.0, x=0.0):
 def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, _BANDS), _BANDS)
-    floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore()])
+    floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore()], msl=_msl(o))
     assert len(floors) == 1, notes
     f = floors[0]
     # no interior runs on past the plates: both ends are the mapped mouths'
@@ -53,6 +58,8 @@ def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
     assert abs(f.floor_z - want) < 1e-6
     assert abs(f.faces[:, :, 2].max() - want) < 1e-6
     assert len(f.seats) == 1 and abs(f.seats[0][2] - (0.9 - 1.9)) < 1e-6
+    # the rim beside the plates holds the pavement flush with the seated top
+    assert f.rim_tops and all(abs(f.zero_z + dz - 1.1) < 1e-6 for _x, _y, dz in f.rim_tops)
 
 
 def test_decks_across_a_road_are_no_trench(tmp_path):
@@ -61,14 +68,14 @@ def test_decks_across_a_road_are_no_trench(tmp_path):
     bands = ((0.0, 13.0), (30.0, 43.0))
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, bands, wide=60.0), bands, wide=60.0)
-    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(5.0, -50.0)])
+    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(5.0, -50.0)], msl=_msl(o))
     assert floors == []
 
 
 def test_no_bore_under_the_plates_is_no_trench(tmp_path):
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, _BANDS), _BANDS)
-    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(x=80.0)])
+    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(x=80.0)], msl=_msl(o))
     assert floors == []
 
 
@@ -92,7 +99,7 @@ def test_the_interior_running_on_past_the_plates_ramps_the_trench_to_the_ground(
     road2 = types.SimpleNamespace(id=-3, points=[(0.0, -237.0), (0.0, -400.0)],
                                   tags={"highway": "unclassified"})
     floors, notes = PDT.pack_deck_trench_floors([o, mate], cache, LAW, _ground,
-                                                [_bore(), road, road2])
+                                                [_bore(), road, road2], msl=_msl(o, mate))
     assert len(floors) == 1, notes
     f = floors[0]
     assert f.open_ends == ()

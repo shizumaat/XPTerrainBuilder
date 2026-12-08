@@ -57,6 +57,7 @@ from shapely.geometry import LineString, MultiPoint, Polygon
 from shapely.ops import unary_union
 
 from ..airport import obj8 as _obj8
+from ..airport.below_grade_witness import zero_of
 from ..airport.deck_signature import is_tunnel_way
 from ..airport.walled_trench import _faces as _ramped_faces
 from ..geom.rotated_rect import rectangle_axes, rotated_rectangle
@@ -107,7 +108,7 @@ def _gaps_spanned(line: LineString, plates: list[Polygon], mates) -> bool:
         any(p.contains(g.interpolate(0.5, normalized=True)) for p in plans) for g in parts)
 
 
-def _plate_levels(cache, decks) -> "tuple[float, float] | None":
+def _plate_levels(cache, decks, msl) -> "tuple[float, float] | None":
     """``(top, underside)`` of the frame's deck plates at their read zeros
     (absolute; ``ObjGeometry.hard_deck``'s y span)."""
     tops, unders = [], []
@@ -117,7 +118,7 @@ def _plate_levels(cache, decks) -> "tuple[float, float] | None":
         if not len(tri):
             continue
         y = g.vertices[np.unique(np.asarray(tri).reshape(-1)), 1]
-        zero = float(d.anchor_z) + float(d.agl_m)
+        zero = zero_of(d, msl)
         tops.append(zero + float(y.max()))
         unders.append(zero + float(y.min()))
     return (max(tops), min(unders)) if tops else None
@@ -193,12 +194,34 @@ def _end_runs(pts: np.ndarray, rect: Polygon, axis, roads, dem_z, step: float):
     return out
 
 
+def _rim_tops(foot: Polygon, axis, deck_top: float, dem_z, zero: float, step: float,
+              band: float) -> tuple:
+    """``((x, y, dz), ...)`` along the cut's rim (the footprint ``band`` out,
+    every ``step``): beside the plates the seated deck top -- the pavement
+    crossing the trench is held flush with it at both sides (#1921's rim law,
+    ``constraints/object_floor``) -- and past them the ground the ramps
+    climb out to; ``dz`` over ``zero``."""
+    (ox, oy), u, s_lo, s_hi = axis
+    ring = foot.buffer(band, join_style="mitre").exterior
+    n = max(4, int(ring.length / max(step, 0.1)))
+    out = []
+    for k in range(n):
+        q = ring.interpolate(k / n, normalized=True)
+        s = (q.x - ox) * u[0] + (q.y - oy) * u[1]
+        z = deck_top if s_lo <= s <= s_hi else float(dem_z(q.x, q.y))
+        if math.isfinite(z):
+            out.append((float(q.x), float(q.y), round(z - zero, 3)))
+    return tuple(out)
+
+
 def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Sequence = (),
-                            taken: _t.AbstractSet[str] = frozenset()
+                            taken: _t.AbstractSet[str] = frozenset(),
+                            msl: _t.Mapping[str, float] | None = None
                             ) -> tuple[list, list[str]]:
     """``(ObjectFloor per pack-deck tunnel, notes)`` (module doc); ``dem_z(x,
     y)`` the ground; ``taken`` the placements an earlier floor reader
-    claimed."""
+    claimed; ``msl`` the ``OBJECT_MSL`` rows' elevations (``zero_of``)."""
+    msl = msl or {}
     from ..airport.object_floor import FLOOR_REF, ObjectFloor
     from .deck_bridge import co_placed
     bores = _bores(ways, law)
@@ -234,7 +257,7 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
                 continue
             ids.append(wid)
             crossed += [p for p in hit if all(p is not c for c in crossed)]
-        levels = _plate_levels(cache, mine) if ids else None
+        levels = _plate_levels(cache, mine, msl) if ids else None
         rect = rotated_rectangle(unary_union(crossed)) if levels else None
         if rect is None or rect.geom_type != "Polygon":
             continue
@@ -278,10 +301,12 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
                 f"clearance_m {float(tn.clearance_m):g}; " + "; ".join(said) + "; frame "
                 + ", ".join(os.path.basename(q.path) for q in frame))
         notes.append(note)
-        seats = tuple((q.id, q.path, float(q.anchor_z) + float(q.agl_m) + lift) for q in frame)
+        seats = tuple((q.id, q.path, zero_of(q, msl) + lift) for q in frame)
+        zero = zero_of(d, msl) + lift
+        tops = _rim_tops(foot, axis, top + lift, dem_z, zero, step,
+                         0.5 * float(tn.object.wall_face_max_thickness_m))
         out.append(ObjectFloor(f"{FLOOR_REF}{os.path.basename(d.path)}@deck_trench", d.id,
                                d.path, tuple(q.id for q in frame if q is not d),
-                               float(d.anchor_z) + float(d.agl_m) + lift, z, foot, faces,
-                               (note,), seats, kind=DECK_TRENCH, clearance_m=0.0,
-                               open_ends=tuple(open_ends)))
+                               zero, z, foot, faces, (note,), seats, kind=DECK_TRENCH,
+                               clearance_m=0.0, rim_tops=tops, open_ends=tuple(open_ends)))
     return out, notes

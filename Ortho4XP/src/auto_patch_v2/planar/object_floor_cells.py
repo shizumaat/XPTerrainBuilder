@@ -218,7 +218,8 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
     from .pack_deck_trench import pack_deck_trench_floors
     more, t_notes = pack_deck_trench_floors(objects, cache, law, airport.dem.z,
                                             getattr(airport, "osm_ways", ()) or (),
-                                            taken={pid for f in floors for pid, _r, _z in f.seats})
+                                            taken={pid for f in floors for pid, _r, _z in f.seats},
+                                            msl=msl)
     floors = floors + more
     notes.extend(t_notes)
     floor_ids = {i for f in floors for i in (f.object_id, *f.covers)}

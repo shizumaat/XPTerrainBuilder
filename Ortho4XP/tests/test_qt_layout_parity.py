@@ -343,6 +343,16 @@ HISTORY_DATE_FILTER = ('Picker("Built"', "range_combo")
 TILE_PATH_ROW = ("TilePathRow(info:", "tile_path_row")
 APPLICATION_ROWS = ("Version", "X-Plane Folder", "Data Folder")
 
+#: The Settings sidebar, top to bottom (hotfix 1.0.618 round 6, owner
+#: 2026-12-08): the search field, then General, Selected Overrides (only
+#: while the selected tiles override something), the "Engine" section
+#: header and the engine categories (``SettingsLayout.categories``, the
+#: Qt ``O4_Settings_Model.CATEGORIES`` minus General).  Recorded platform
+#: exceptions: Qt draws no sidebar icons (SF Symbols are Mac-only) and
+#: closes with a QDialogButtonBox Close button (the Mac window has none).
+SETTINGS_SIDEBAR = ("General", "Selected Overrides", "Engine")
+SETTINGS_SEARCH_PLACEHOLDER = "Search settings"
+
 #: The Build pane's run sections, top to bottom (#1556), each a section
 #: of ONE native list (#1537): (key, Swift marker in ActivitySections.swift,
 #: Qt section item of ``window.activity_list``).  Completed collapses to
@@ -542,7 +552,81 @@ def test_mac_settings_holds_the_detail_level():
     assert "Picker(AirportDetail.title" in pickers
 
 
+def _swift_settings_sidebar() -> str:
+    return _block(SWIFT / "SettingsView.swift",
+                  "NavigationSplitView {", "} detail:")
+
+
+def _swift_category_titles() -> list:
+    layout = (SWIFT / "SettingsLayout.swift").read_text(encoding="utf-8")
+    return re.findall(r'SettingCategory\(key: "\w+", title: "([^"]+)"', layout)
+
+
+def test_mac_settings_sidebar_is_the_manifest():
+    sidebar = _swift_settings_sidebar()
+    search = sidebar.index("searchField")
+    marks = [sidebar.find('Label("%s"' % SETTINGS_SIDEBAR[0]),
+             sidebar.find('Label("%s"' % SETTINGS_SIDEBAR[1]),
+             sidebar.find('Section("%s")' % SETTINGS_SIDEBAR[2])]
+    assert -1 not in marks, dict(zip(SETTINGS_SIDEBAR, marks, strict=True))
+    assert [search] + marks == sorted([search] + marks), (
+        "the Mac sidebar: search field, then the entries in this order")
+    assert "if !overrides.isEmpty" in sidebar
+    view = (SWIFT / "SettingsView.swift").read_text(encoding="utf-8")
+    assert 'TextField("%s"' % SETTINGS_SEARCH_PLACEHOLDER in view
+
+
+def test_mac_category_pane_lists_an_override_twice():
+    """The Mac CategoryPane: Selected Overrides on top (with revert), and
+    the category's own section lists every plain row, overridden or not;
+    Expert collapsed under its disclosure."""
+    pane = _block(SWIFT / "SettingsView.swift",
+                  "private struct CategoryPane", "private struct ExpertSection")
+    top = pane.index('Section("Selected Overrides")')
+    assert "showsRevert: true" in pane[top:pane.index("Section(category.title)")]
+    assert "let plain = known.filter { !$0.expert }" in pane
+    assert top < pane.index("Section(category.title)") < pane.index(
+        "ExpertSection(")
+    expert = _block(SWIFT / "SettingsView.swift",
+                    "private struct ExpertSection", "// MARK: - Rows")
+    import O4_Qt_Settings_Expert as EXPERT
+    assert 'Text("%s")' % EXPERT.FOOTER_TEXT in expert
+    assert "isExpanded = ViewState(false)" in expert
+
+
+def test_mac_overrides_revert_asks_nothing():
+    """revertTileOverrides writes at once: no pendingSelectionEdit."""
+    model = (SWIFT / "BuildModel.swift").read_text(encoding="utf-8")
+    body = model[model.index("func revertTileOverrides(for names: [String])"):]
+    body = body[:body.index("\n    }\n")]
+    assert "pendingSelectionEdit" not in body and "confirm" not in body.lower()
+
+
 # ─── the Qt window, read live ──────────────────────────────────────────────
+def test_qt_settings_sidebar_is_the_manifest(window, tmp_path):
+    import O4_Qt_Settings as QTSET
+    import O4_Settings_Model as SM
+
+    assert [t for k, t in SM.CATEGORIES if k != "general"] == \
+        _swift_category_titles()
+    build_dir = str(tmp_path) + "/"
+    SM.write_tile(48, -6, build_dir, {"road_level": "5"})
+    dialog = QTSET.SettingsWindow(window.prefs, [(48, -6)], build_dir, window)
+    try:
+        sidebar = dialog.sidebar
+        layout = sidebar.layout()
+        assert layout.itemAt(0).widget() is dialog.search_edit
+        assert layout.itemAt(1).widget() is dialog.category_list
+        assert dialog.search_edit.placeholderText() == \
+            SETTINGS_SEARCH_PLACEHOLDER
+        lst = dialog.category_list
+        texts = [lst.item(i).text() for i in range(lst.count())]
+        assert texts == list(SETTINGS_SIDEBAR) + _swift_category_titles()
+        assert not lst.item(2).flags(), "Engine is a header, never chosen"
+    finally:
+        dialog.deleteLater()
+
+
 
 @pytest.fixture(scope="module")
 def qapp():
@@ -703,10 +787,15 @@ def test_qt_settings_holds_the_detail_level(window):
         assert dialog.detail_combo.currentText() == "17"
         dialog.detail_combo.setCurrentText("18")
         assert dialog.result_prefs()["zl"] == 18
-        layout = dialog.layout()
+        layout = dialog.content_layout
         items = [layout.itemAt(i).widget() for i in range(layout.count())]
         assert items.index(dialog.airport_detail_row) == \
             items.index(dialog.preset_cards) + 1
+        # On General only, as the Mac GeneralPane holds them.
+        dialog.show()
+        assert dialog.preset_cards.isVisible()
+        dialog.sidebar.select("imagery")
+        assert not dialog.preset_cards.isVisible()
     finally:
         dialog.deleteLater()
 
@@ -725,9 +814,9 @@ def test_qt_general_sections_are_the_manifest(window):
         assert titles == list(GENERAL_SECTIONS[:len(titles)])
         assert len(titles) >= 2
         dialog.show()
-        dialog.category_list.setCurrentRow(0)  # General
+        dialog.sidebar.select("general")
         assert dialog.application_section.isVisible()
-        dialog.category_list.setCurrentRow(1)
+        dialog.sidebar.select("network")
         assert not dialog.application_section.isVisible()
     finally:
         dialog.deleteLater()
@@ -1173,8 +1262,7 @@ def test_qt_settings_storage_holds_the_storage_rows(window, monkeypatch):
         laid = _laid_out(section)
         assert laid == [getattr(section, attr) for _k, _m, attr in STORAGE_ROWS]
         dialog.show()
-        dialog.category_list.setCurrentRow(
-            [key for key, _title in QTSET.SM.CATEGORIES].index("storage"))
+        dialog.sidebar.select("storage")
         assert section.isVisible() and measured
         assert section.matches("budget") and section.matches("cache")
     finally:
@@ -1485,3 +1573,227 @@ def test_both_apps_pick_how_a_custom_patch_is_used(window, monkeypatch):
         QTCUSTOMUSE.WARNING_MARK + CUSTOM.AS_MADE_WARNING)
     combo.setCurrentIndex(1)
     assert writes == [(39, -107, "KASE", "auto_patch")]
+
+
+# ─── #2413: the window's chrome drawn like the Mac app's ───────────────────
+# (owner 2026-12-08T15:47Z, Qt 1.0.617: tiny borderless mode switch, a
+# bare "Filter" word, no Settings button, a side column clipped off-screen
+# and not resizable, check boxes with no labels, the console's buttons
+# not beside the console.)
+
+WINDOW_SIZES = ((1024, 640), (1280, 800), (1920, 1080))
+
+
+def _laid_out_at(qapp, window, size):
+    window.resize(*size)
+    window.show()
+    for _ in range(5):
+        qapp.processEvents()
+
+
+def _in_window(window, widget):
+    """``widget``'s rectangle in ``window``'s coordinates (any ancestor)."""
+    from PySide6.QtCore import QPoint, QRect
+
+    return QRect(widget.mapTo(window, QPoint(0, 0)), widget.size())
+
+
+def test_mac_side_column_is_a_resizable_full_height_inspector():
+    main = (SWIFT / "MapMainView.swift").read_text(encoding="utf-8")
+    assert ".inspector(isPresented: inspectorBinding)" in main
+    assert "inspectorColumnWidth(min: 240, ideal: 300, max: 520)" in main
+    assert "pickerStyle(.segmented)" in (SWIFT / "AppMode.swift").read_text(
+        encoding="utf-8")
+    assert "line.3.horizontal.decrease.circle" in (
+        SWIFT / "MapFilter.swift").read_text(encoding="utf-8")
+    assert "NSSearchField()" in main
+
+
+def test_qt_mode_switch_is_a_bordered_segmented_control(qapp, window):
+    _laid_out_at(qapp, window, (1280, 800))
+    switch = window.mode_switch
+    assert "border: 1px solid" in switch.styleSheet()
+    buttons = list(switch.buttons.values())
+    assert [b.objectName() for b in buttons] == ["segmentFirst", "segmentLast"]
+    heights = {b.height() for b in buttons}
+    assert len(heights) == 1 and heights.pop() >= 20
+    for button in buttons:
+        text = button.fontMetrics().horizontalAdvance(button.text())
+        assert button.width() >= text + 20, button.text()
+    # Adjacent: one control, not two buttons apart.
+    assert buttons[1].x() == buttons[0].x() + buttons[0].width()
+
+
+def test_qt_filter_is_the_filter_glyph(window):
+    from PySide6.QtCore import Qt
+
+    button = window.map_filter_button
+    assert button.toolButtonStyle() == Qt.ToolButtonIconOnly
+    assert not button.icon().isNull()
+    assert button.menu() is window.map_filter_menu
+    assert not button.filtering()
+    key = next(iter(window.map_filter_menu.items))
+    window._set_map_filter(frozenset({key}), persist=False)
+    assert button.filtering()        # filled while an item is off
+    window._set_map_filter(frozenset(), persist=False)
+    assert not button.filtering()
+
+
+def test_qt_search_is_a_search_field(qapp, window):
+    _laid_out_at(qapp, window, (1280, 800))
+    edit = window.search_edit
+    assert edit.actions(), "no magnifier"
+    assert edit.isClearButtonEnabled()
+    assert edit.placeholderText() == "Airport, tile like +48-006, or lat, lon"
+    import O4_Qt_Toolbar as QTTOOLBAR
+
+    # The whole placeholder, up to the toolbar's cap (a wide CI font).
+    text = edit.fontMetrics().horizontalAdvance(edit.placeholderText())
+    assert edit.width() >= min(QTTOOLBAR.SEARCH_MAX_PX, text)
+
+
+@pytest.mark.parametrize("size", WINDOW_SIZES)
+def test_qt_side_column_runs_the_full_height_inside_the_window(qapp, window, size):
+    _laid_out_at(qapp, window, size)
+    column = _in_window(window, window.side_panel)
+    central = _in_window(window, window.centralWidget())
+    assert column.right() <= window.width() - 1, (size, column)
+    assert column.left() >= central.left()
+    assert column.top() == central.top()               # under the toolbar
+    assert column.bottom() == central.bottom(), (size, column, central)
+    status = _in_window(window, window.statusBar())
+    assert status.right() < column.left()               # under the map only
+    # Saved logs / History / Clear: beside the console, left of the column.
+    drawer = window.console_drawer
+    for button in (drawer.saved_logs_btn, drawer.history_btn,
+                   drawer.console_clear_btn):
+        rect = _in_window(window, button)
+        assert rect.width() > 0 and rect.right() < column.left(), button.text()
+
+
+def test_qt_side_column_is_resizable_within_its_range(qapp, window):
+    _laid_out_at(qapp, window, (1280, 800))
+    # The default, unless the platform font's content floor is wider.
+    assert window.side_panel.width() == max(
+        GUI.SIDE_COLUMN_DEFAULT_PX, window.side_panel.minimumWidth())
+    assert window.column_split.handle(1).isVisible()
+    floor = max(GUI.SIDE_COLUMN_MIN_PX, window.side_panel.minimumWidth())
+    wide = max(400, floor + 20)
+    window.set_side_column_width(wide)
+    qapp.processEvents()
+    assert window.side_panel.width() == wide
+    window.resize(1500, 800)                 # the map takes the growth
+    qapp.processEvents()
+    assert window.side_panel.width() == wide
+    window.set_side_column_width(5000)
+    assert window.side_panel.width() == GUI.SIDE_COLUMN_MAX_PX
+    window.set_side_column_width(10)
+    assert window.side_panel.width() == floor
+
+
+def test_qt_side_column_width_persists(qapp, window, monkeypatch):
+    _laid_out_at(qapp, window, (1280, 800))
+    window.set_side_column_width(410)
+    qapp.processEvents()
+    window.close()
+    assert window.prefs[GUI.SIDE_COLUMN_KEY] == 410
+    second = GUI.MainWindow()
+    monkeypatch.setattr(second, "refresh_tiles", lambda: None)
+    try:
+        _laid_out_at(qapp, second, (1280, 800))
+        assert second.side_panel.width() == 410
+    finally:
+        second._building = False
+        second.close()
+        second.deleteLater()
+
+
+def test_qt_side_column_content_fits_at_its_narrowest(qapp, window):
+    """At the column's minimum the panel's content still fits its
+    viewport (the scroll area clips, it never scrolls sideways), and the
+    Build button, Pack choices and the Imagery row sit inside it."""
+    _laid_out_at(qapp, window, (1024, 640))
+    window.set_side_column_width(GUI.SIDE_COLUMN_MIN_PX)
+    window.info_group.setVisible(True)
+    window.build_btn.setVisible(True)
+    window.pack_choices_btn.setVisible(True)
+    for _ in range(5):
+        qapp.processEvents()
+    scroll = window.panel_scroll
+    panel = scroll.widget()
+    viewport = scroll.viewport()
+    assert panel.minimumSizeHint().width() <= viewport.width()
+    for widget in (window.build_btn, window.pack_choices_btn,
+                   window.imagery_combo):
+        scroll.ensureWidgetVisible(widget)
+        qapp.processEvents()
+        left = _in_window(viewport, widget).left()
+        assert widget.width() > 40, widget
+        assert 0 <= left and left + widget.width() <= viewport.width(), widget
+        assert not widget.visibleRegion().isEmpty(), widget
+
+
+def test_qt_airport_switches_show_their_whole_labels(qapp, window):
+    """The Airports card's switches wrap their labels in a narrow column
+    and keep their "i" (the check boxes showed no label at all)."""
+    _laid_out_at(qapp, window, (1024, 640))
+    window.set_side_column_width(GUI.SIDE_COLUMN_MIN_PX)
+    card = window.airports_card
+    card.setVisible(True)
+    for _ in range(5):
+        qapp.processEvents()
+    for (check, info) in ((card.chk_grade, card.grade_info),
+                          (card.chk_fit, card.fit_info)):
+        assert check.text()
+        assert check.width() > 120, check.text()
+        assert check.height() >= check.heightForWidth(check.width()), check.text()
+        assert info.width() > 0 and info.isVisible()
+        assert info.x() >= check.x() + check.width()
+
+
+def test_a_splitter_pane_keeps_its_wrapped_lines_tall(qapp):
+    """QSplitter ignores height-for-width; HeightForWidthPane gives its
+    wrapped contents their height (the card's "Reading the airports…"
+    line drew 3 px tall)."""
+    from O4_Qt_Widgets import HeightForWidthPane, WrappingCheckBox
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QSplitter, QVBoxLayout
+
+    split = QSplitter(Qt.Vertical)
+    pane = HeightForWidthPane()
+    layout = QVBoxLayout(pane)
+    label = QLabel("words " * 40)
+    label.setWordWrap(True)
+    check = WrappingCheckBox("a long switch label " * 4)
+    layout.addWidget(label)
+    layout.addWidget(check)
+    split.addWidget(pane)
+    split.addWidget(QWidget())
+    split.resize(200, 400)
+    split.show()
+    for _ in range(5):
+        qapp.processEvents()
+    assert label.height() >= label.heightForWidth(label.width())
+    assert check.height() >= check.heightForWidth(check.width())
+    assert check.height() > check.fontMetrics().height() * 2
+    split.close()
+
+
+def test_selected_overrides_mirror_the_mac():
+    """Settings' overrides (Qt hotfix 1.0.618 round 5): the Mac's
+    CategoryPane pins the selection's overrides in a "Selected Overrides"
+    section with "Reset All to Global", and only those rows carry the
+    ``arrow.uturn.backward.circle`` revert button (Qt:
+    O4_Qt_Settings_Overrides)."""
+    import O4_Qt_Settings_Overrides as OVERRIDES
+
+    pane = _block(SWIFT / "SettingsView.swift",
+                  "private struct CategoryPane", "private struct ExpertSection")
+    assert 'Section("%s")' % OVERRIDES.SECTION_TITLE in pane
+    assert 'Button("%s")' % OVERRIDES.RESET_ALL_TEXT in pane
+    assert "ConfigItemRow(item: item, showsRevert: true)" in pane
+    row = _block(SWIFT / "SettingsView.swift",
+                 "private struct ConfigItemRow", "private var current")
+    assert 'if showsRevert' in row
+    assert '"arrow.uturn.backward.circle"' in row
+    assert '.help("%s")' % OVERRIDES.REVERT_HELP in row

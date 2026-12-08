@@ -18,9 +18,104 @@ import queue
 import sys
 import threading
 import time
-import traceback
 
+import O4_Activity_Order as ACTORDER
+import O4_Airport_Batch as APTBATCH
+import O4_Airport_Index as APT
+import O4_Airport_Rank as RANK
+import O4_Airport_Search as SEARCH
+import O4_Build_Info
+import O4_Coordinate_Query as COORDQ
+import O4_Engine_Stderr_Log as STDLOG
+import O4_File_Names as FNAMES
+import O4_Flight_Plan as FLIGHTPLAN
+import O4_Glossary as GLOSSARY
+import O4_Imagery_Sources as SOURCES
+import O4_Map_Filter as MAPFILTER
+import O4_Map_Guidance as GUIDE
+import O4_Qt_Activity_List as QTACT
+import O4_Qt_Boundary_Dialog as QTBOUND
+import O4_Qt_Build_Airports as QTAIRPORTS
+import O4_Qt_Build_History as QTHIST
+import O4_Qt_Build_OnDemand as QTONDEMAND_BUILD
+import O4_Qt_Core_Rows as QTCORES
+import O4_Qt_Fly_Divert as QTFLYDIVERT
+import O4_Qt_Fly_Layer as QTFLYLAYER
+import O4_Qt_Fly_Pane as QTFLYPANE
+import O4_Qt_Gateway_Airports as QTGATE
+import O4_Qt_Icon_Button as QTICONBTN
+import O4_Qt_Imagery_Freshness as QTFRESH
+import O4_Qt_Imagery_Menu as QTIMENU
+import O4_Qt_Imagery_OnDemand as QTONDEMAND
+import O4_Qt_Latest_Probe as QTPROBE
+import O4_Qt_Library as QTLIBRARY
+import O4_Qt_Link_Fix as QTLINK
+import O4_Qt_Live_Preview as QTLIVEPREVIEW
+import O4_Qt_Map as QTMAP
+import O4_Qt_Map_Filter as QTMAPFILTER
+import O4_Qt_Map_Legend as QTLEGEND
+import O4_Qt_Map_World as QTWORLD
+import O4_Qt_Mesh_Order as QTMESHORDER
+import O4_Qt_Missing_Textures as QTMISSING
+import O4_Qt_Modes as QTMODES
+import O4_Qt_Pack_Adjust as QTADJ
+import O4_Qt_Pack_Art as QTART
+import O4_Qt_Pack_Forests as QTFOREST
+import O4_Qt_Pack_Optimise as QTOPT
+import O4_Qt_Pack_Overlaps as QTOVER
+import O4_Qt_Pack_ReadOnly as QTRO
+import O4_Qt_Pack_Waits as QTWAIT
+import O4_Qt_Patch_Editor as QTPATCH
+import O4_Qt_Patch_Library as QTPATCHLIB
+import O4_Qt_Plan_Estimate as QTPLAN
+import O4_Qt_Reflow as QTREFLOW
+import O4_Qt_Row_Glyphs as QTGLYPHS
+import O4_Qt_Scenery_Watcher as QTSCW
+import O4_Qt_Settings as QTSET
+import O4_Qt_Slow_Step as QTSLOW
+import O4_Qt_Status_Line as QTSTATUSLINE
+import O4_Qt_Step_Strip as QTSTRIP
+import O4_Qt_Text_Scale as QTTEXT
+import O4_Qt_Tile_Failures as QTFAIL
+import O4_Qt_Tile_Menu as QTTILEMENU
+import O4_Qt_Tile_Path_Row as QTPATHROW
+import O4_Qt_Tile_Stale_Row as QTSTALEROW
+import O4_Qt_Tile_World_Row as QTWORLDROW
+import O4_Qt_Toolbar as QTTOOLBAR
+import O4_Qt_Wizard as QTWIZ
+import O4_Scan_Stream_Throttle as QTSCANRATE
+import O4_Scenery_Links as LINKS
+import O4_Settings_Selection as SEL
+import O4_Step_Strip as STRIP
+import O4_Text_Scale as TEXTSCALE
+import O4_Tile_Info as TINFO
+import O4_UI_Utils as UI
+import O4_Version
+import O4_World_State_Text as WORLD_TEXT
+import O4_World_Swap_Watch as SWAPWATCH
 import shiboken6
+from o4_engine import events as EV
+from o4_engine.session import ETA_EMIT_SECONDS, EngineSession
+from O4_Qt_Map_Hint import MapHint  # noqa: E402
+
+# The squeeze idiom lives in ONE module now (2026-09-17): this window,
+# the settings sheet and the wizard all import it.  Top-level, so
+# PyInstaller sees it without a hidden-import entry.  The underscored
+# aliases keep this file's ~20 existing call sites unchanged.
+from O4_Qt_Row_Status import ClickableStatus  # noqa: E402
+from O4_Qt_Widgets import (  # noqa: E402
+    ElidedRowLabel,
+    HeightForWidthPane,
+)
+from O4_Qt_Widgets import (
+    may_be_squeezed as _may_be_squeezed,
+)
+from O4_Qt_Widgets import (
+    never_widen as _never_widen,
+)
+from O4_Qt_Widgets import (
+    wrap_and_never_widen as _wrap_and_never_widen,
+)
 from PySide6.QtCore import (
     QByteArray,
     QEvent,
@@ -40,7 +135,6 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPainterPath,
-    QPixmap,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -65,97 +159,9 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
-    QStatusBar,
-    QStyle,
     QToolBar,
-    QToolButton,
     QVBoxLayout,
     QWidget,
-)
-
-import O4_Activity_Order as ACTORDER
-import O4_Glossary as GLOSSARY
-import O4_File_Names as FNAMES
-import O4_Imagery_Sources as SOURCES
-import O4_UI_Utils as UI
-import O4_Version
-import O4_Build_Info
-import O4_Engine_Stderr_Log as STDLOG
-import O4_Airport_Index as APT
-import O4_Airport_Batch as APTBATCH
-import O4_Airport_Rank as RANK
-import O4_Airport_Search as SEARCH
-import O4_Coordinate_Query as COORDQ
-import O4_Map_Guidance as GUIDE
-import O4_Text_Scale as TEXTSCALE
-import O4_Flight_Plan as FLIGHTPLAN
-import O4_Scenery_Links as LINKS
-import O4_Scan_Stream_Throttle as QTSCANRATE
-import O4_Tile_Info as TINFO
-import O4_Settings_Selection as SEL
-import O4_Qt_Imagery_Menu as QTIMENU
-import O4_Map_Filter as MAPFILTER
-import O4_Qt_Map as QTMAP
-import O4_Qt_Map_Filter as QTMAPFILTER
-import O4_Qt_Imagery_Freshness as QTFRESH
-import O4_Qt_Imagery_OnDemand as QTONDEMAND
-import O4_Qt_Core_Rows as QTCORES
-import O4_Qt_Mesh_Order as QTMESHORDER
-import O4_Qt_Missing_Textures as QTMISSING
-from o4_engine.session import ETA_EMIT_SECONDS, EngineSession
-from o4_engine import events as EV
-import O4_Qt_Settings as QTSET
-import O4_Qt_Build_OnDemand as QTONDEMAND_BUILD
-import O4_Qt_Wizard as QTWIZ
-import O4_Qt_Boundary_Dialog as QTBOUND
-import O4_Qt_Build_History as QTHIST
-import O4_Qt_Build_Airports as QTAIRPORTS
-import O4_Qt_Pack_Art as QTART
-import O4_Qt_Pack_Forests as QTFOREST
-import O4_Qt_Pack_ReadOnly as QTRO
-import O4_Qt_Slow_Step as QTSLOW
-import O4_Qt_Pack_Adjust as QTADJ
-import O4_Qt_Gateway_Airports as QTGATE
-import O4_Qt_Pack_Overlaps as QTOVER
-import O4_Qt_Pack_Waits as QTWAIT
-import O4_Qt_Pack_Optimise as QTOPT
-import O4_Qt_Latest_Probe as QTPROBE
-import O4_Qt_Map_Legend as QTLEGEND
-import O4_Qt_Map_World as QTWORLD
-import O4_Qt_Tile_Failures as QTFAIL
-import O4_Qt_Link_Fix as QTLINK
-import O4_Qt_Patch_Editor as QTPATCH
-import O4_Qt_Text_Scale as QTTEXT
-import O4_Qt_Tile_Menu as QTTILEMENU
-import O4_Qt_Tile_Path_Row as QTPATHROW
-import O4_Qt_Tile_Stale_Row as QTSTALEROW
-import O4_Qt_Tile_World_Row as QTWORLDROW
-import O4_World_State_Text as WORLD_TEXT
-import O4_World_Swap_Watch as SWAPWATCH
-import O4_Qt_Plan_Estimate as QTPLAN
-import O4_Qt_Scenery_Watcher as QTSCW
-import O4_Qt_Library as QTLIBRARY
-import O4_Qt_Modes as QTMODES
-import O4_Qt_Fly_Divert as QTFLYDIVERT
-import O4_Qt_Fly_Layer as QTFLYLAYER
-import O4_Qt_Fly_Pane as QTFLYPANE
-import O4_Qt_Live_Preview as QTLIVEPREVIEW
-import O4_Qt_Patch_Library as QTPATCHLIB
-import O4_Qt_Activity_List as QTACT
-import O4_Qt_Step_Strip as QTSTRIP
-import O4_Step_Strip as STRIP
-
-# The squeeze idiom lives in ONE module now (2026-09-17): this window,
-# the settings sheet and the wizard all import it.  Top-level, so
-# PyInstaller sees it without a hidden-import entry.  The underscored
-# aliases keep this file's ~20 existing call sites unchanged.
-from O4_Qt_Row_Status import ClickableStatus  # noqa: E402
-from O4_Qt_Map_Hint import MapHint  # noqa: E402
-from O4_Qt_Widgets import (  # noqa: E402
-    ElidedRowLabel,
-    may_be_squeezed as _may_be_squeezed,
-    never_widen as _never_widen,
-    wrap_and_never_widen as _wrap_and_never_widen,
 )
 
 # #2168: a pack row's buttons wait only for a run writing that pack
@@ -208,6 +214,15 @@ AUTO_INSTALL_KEY = "auto_install"
 MAP_FILTER_KEY = "map_filter_hidden"
 # Prefs key: whether the side panel shows (the toolbar's switch).
 SIDE_PANEL_KEY = "side_panel_visible"
+# The side column (#2413; Mac: ``inspectorColumnWidth(min: 240, ideal:
+# 300, max: 520)``): a full-height column the user resizes at its
+# divider, its width kept in the prefs.  The Qt floor is 280, the width
+# the panel's content is held to fit (test_qt_window_layout
+# TestPanelFitsItsViewport) — Qt fonts run wider than the Mac's.
+SIDE_COLUMN_MIN_PX = 280
+SIDE_COLUMN_DEFAULT_PX = 320
+SIDE_COLUMN_MAX_PX = 520
+SIDE_COLUMN_KEY = "side_column_width"
 
 # Persisted tile-scan results for the optimistic launch overlay
 # (docs/specs/qt-backlog-parity2-spec.md §QB1).  A CACHE, not user state:
@@ -434,20 +449,7 @@ def save_scan_cache(built, installed, working_dir, custom_scenery_dir,
         pass
 
 
-def _glyph_pixmap(size):
-    """A transparent square pixmap at the screen's device pixel ratio.
-
-    The painter that follows still works in logical points; only the
-    backing store is denser, which is what keeps a hand-painted glyph
-    crisp on a HiDPI display instead of being upscaled from 16 pixels.
-    """
-    app = QApplication.instance()
-    ratio = float(app.devicePixelRatio()) if app is not None else 1.0
-    pixmap = QPixmap(max(1, int(round(size * ratio))),
-                     max(1, int(round(size * ratio))))
-    pixmap.setDevicePixelRatio(ratio)
-    pixmap.fill(Qt.transparent)
-    return pixmap
+_glyph_pixmap = QTTOOLBAR.glyph_pixmap
 
 
 def stop_sign_icon(size=STOP_ICON_PT):
@@ -685,6 +687,10 @@ class TwoLineElidedLabel(QLabel):
     def __init__(self, text="", parent=None):
         super().__init__(parent)
         self.setWordWrap(True)
+        # A one-line value sits right under (or beside) its name, as every
+        # other row's does; the second line's room stays below it (the
+        # label centred it: "Elevation:" stood apart from its value).
+        self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         policy = self.sizePolicy()
         policy.setHorizontalPolicy(QSizePolicy.Ignored)
         self.setSizePolicy(policy)
@@ -969,6 +975,11 @@ class MainWindow(QMainWindow):
         self._customized_probe = QTPROBE.LatestProbe(
             _customized_tiles, self._bridge.customized_ready.emit,
             name="o4-customized-probe")
+        # The selection's badges, its own newest-wins worker: a click
+        # never waits on tile files, nor supersedes the every-tile read.
+        self._selection_customized_probe = QTPROBE.LatestProbe(
+            _customized_tiles, self._bridge.customized_ready.emit,
+            name="o4-selection-customized-probe")
         self._bridge.customized_ready.connect(self._on_customized_ready)
         self._bridge.airports_ready.connect(self._on_airports_ready)
         self._bridge.packs_ready.connect(self._on_packs_ready)
@@ -1194,6 +1205,11 @@ class MainWindow(QMainWindow):
         toolbar.setStyleSheet(
             "QToolBar { padding: 6px 10px; spacing: 6px; }"
         )
+        # A tool button in a toolbar draws its icon at the TOOLBAR's icon
+        # size (32 pt on a Mac), whatever its own: the 16 pt glyphs were
+        # drawn doubled, "enlarged low res … thick and blurry" (owner
+        # 2026-12-08).  The Mac toolbar's symbols are 16 pt.
+        toolbar.setIconSize(QSize(QTTOOLBAR.GLYPH_PT, QTTOOLBAR.GLYPH_PT))
         self.addToolBar(toolbar)
 
         # The Mac app's toolbar, item for item (#1243, MapMainView.swift
@@ -1237,11 +1253,8 @@ class MainWindow(QMainWindow):
         # Filter is the same menu.
         self.map_filter_menu = QTMAPFILTER.FilterMenu(self)
         self.map_filter_menu.changed.connect(self._set_map_filter)
-        self.map_filter_button = QToolButton()
-        self.map_filter_button.setText("Filter")
-        self.map_filter_button.setToolTip(self.map_filter_menu.toolTip())
-        self.map_filter_button.setMenu(self.map_filter_menu)
-        self.map_filter_button.setPopupMode(QToolButton.InstantPopup)
+        # The standard filter glyph, filled while an item is off (#2413).
+        self.map_filter_button = QTTOOLBAR.FilterButton(self.map_filter_menu)
         toolbar.addWidget(self.map_filter_button)
 
         self.search_edit = QLineEdit()
@@ -1253,7 +1266,8 @@ class MainWindow(QMainWindow):
             "tiles at once; a latitude and longitude (49.0127, 2.5582 or "
             "49\u00b000'45.6\"N 2\u00b033'29.4\"E) centres the map there"
         )
-        self.search_edit.setFixedWidth(320)
+        # A search field (#2413): magnifier, placeholder, clear button.
+        QTTOOLBAR.decorate_search_field(self.search_edit)
         self.search_edit.textEdited.connect(self._update_search_popup)
         self.search_edit.returnPressed.connect(self._search_accept_first)
         # Esc empties the field and takes the coordinate reticle away
@@ -1266,13 +1280,22 @@ class MainWindow(QMainWindow):
         self.search_popup.setWindowFlags(Qt.ToolTip)
         self.search_popup.itemClicked.connect(self._search_accept_item)
 
-        self.panel_toggle = QToolButton()
-        self.panel_toggle.setText("◨")
+        # The Filter button's look and glyph size (#2413), never a text
+        # glyph in a font of its own (Mac: sidebar.trailing).
+        self.panel_toggle = QTTOOLBAR.GlyphButton(
+            QTTOOLBAR.sidebar_icon(), "Side panel")
         self.panel_toggle.setCheckable(True)
         self.panel_toggle.setChecked(True)
         self.panel_toggle.setToolTip("Hide the side panel")
         self.panel_toggle.toggled.connect(self._show_side_panel)
         toolbar.addWidget(self.panel_toggle)
+        # Build · Fly, Filter, the side-panel switch, the Imagery Preview
+        # pop-up and the search field: one drawn height in every style
+        # (owner 2026-12-08: "Like the build/fly control"; the search
+        # field "should be the same height as the buttons").
+        QTTOOLBAR.match_heights(*self.mode_switch.buttons.values(),
+                                self.map_filter_button, self.panel_toggle,
+                                self.map_provider_combo, self.search_edit)
 
         # Map + right panel
         # Tile -> the search codes that picked it (#667), shown after the
@@ -1280,8 +1303,10 @@ class MainWindow(QMainWindow):
         # tile drops its codes (_selection_changed).
         self._search_tags = {}
         self.map = QTMAP.MapView()
-        self.map.selection_changed.connect(self._selection_changed)
-        self.map.active_changed.connect(self._active_changed)
+        # One panel refresh per click (#2413): a click sends both signals.
+        self._selection_serial_seen = None
+        self.map.selection_changed.connect(self._map_selection_changed)
+        self.map.active_changed.connect(self._map_active_changed)
         self.map.tile_menu_requested.connect(self._tile_menu)
         self.map.favorite_requested.connect(self._pin_tile)
         self.map.hover_ll.connect(self._hover)
@@ -1319,6 +1344,8 @@ class MainWindow(QMainWindow):
         # 216 px in the Windows font against a 266 px panel) puts its value
         # on the line below instead of widening the panel past the viewport.
         ig.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        # A narrow column puts each value under its label (#2413).
+        self.info_form_stacker = QTREFLOW.stack_when_narrow(self.info_group, ig)
         self.info_title = QLabel("—")
         # Rich text (no elision support), so it clips rather than ever
         # widening the fixed-width panel; the tooltip keeps the whole
@@ -1353,13 +1380,11 @@ class MainWindow(QMainWindow):
         irl.setSpacing(4)
         self.info_provider = ElidedRowLabel("—")
         irl.addWidget(self.info_provider, 1)
-        self.imagery_conflict_btn = QToolButton()
-        self.imagery_conflict_btn.setAutoRaise(True)
-        self.imagery_conflict_btn.setText("⚠")
-        self.imagery_conflict_btn.setToolTip(
+        # An icon push button like the pane's others (owner 2026-12-08).
+        self.imagery_conflict_btn = QTICONBTN.IconButton(
+            QTGLYPHS.warning_icon(), "Imagery sources",
             "Multiple imagery sources are installed in this tile — "
-            "review and clean up."
-        )
+            "review and clean up.")
         self.imagery_conflict_btn.clicked.connect(
             self._show_imagery_conflict_dialog
         )
@@ -1615,10 +1640,8 @@ class MainWindow(QMainWindow):
         self.chk_auto_install.toggled.connect(self._auto_install_changed)
         self.chk_skip_built = QCheckBox("Skip tiles already built")
         self.chk_skip_built.setChecked(True)
-        self.advanced_toggle = QToolButton()
-        self.advanced_toggle.setText("▸ Advanced")
+        self.advanced_toggle = QTICONBTN.FlatButton("▸ Advanced")
         self.advanced_toggle.setCheckable(True)
-        self.advanced_toggle.setAutoRaise(True)
         self.advanced_box = QWidget()
         advanced = QVBoxLayout(self.advanced_box)
         advanced.setContentsMargins(12, 0, 0, 0)
@@ -1715,7 +1738,9 @@ class MainWindow(QMainWindow):
         # The boxes and the run list share a splitter (#1625): its wide
         # handle drags to resize the list, and the sizes are kept in
         # QSettings between launches.
-        boxes = QWidget()
+        # Its height follows its width (#2413): the splitter alone would
+        # squeeze the wrapped lines of the boxes to slivers.
+        boxes = HeightForWidthPane()
         bv = QVBoxLayout(boxes)
         bv.setContentsMargins(0, 0, 0, 0)
         # Imagery on demand (#1992 §7; mac-app parity: ImageryFollowLine):
@@ -1787,16 +1812,8 @@ class MainWindow(QMainWindow):
         panel_scroll.setWidgetResizable(True)
         panel_scroll.setFrameShape(QFrame.NoFrame)
         panel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        panel_scroll.setFixedWidth(280)
         self.panel_scroll = panel_scroll
         self._make_mode_panes()
-
-        center = QWidget()
-        ch = QHBoxLayout(center)
-        ch.setContentsMargins(0, 0, 0, 0)
-        ch.setSpacing(0)
-        ch.addWidget(self.map, 1)
-        ch.addWidget(self.side_panel)
 
         # Console drawer
         self.console = QPlainTextEdit()
@@ -1816,7 +1833,7 @@ class MainWindow(QMainWindow):
             self.map.set_dimmed, title=self._tile_title)
 
         self.splitter = QSplitter(Qt.Vertical)
-        self.splitter.addWidget(center)
+        self.splitter.addWidget(self.map)
         self.splitter.addWidget(self.console_drawer)
         # The console drawer keeps ITS height when the window resizes
         # (stretch 0: all growth goes to the map) and cannot be dragged
@@ -1825,10 +1842,19 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 0)
         self.splitter.setCollapsible(1, False)
-        self.setCentralWidget(self.splitter)
 
-        status = QStatusBar()
-        self.setStatusBar(status)
+        # The status line under the map and console only: the side
+        # column runs the window's full height (#2413), as the Mac
+        # app's inspector does.  statusBar() returns this one.
+        self._status_bar = status = QTSTATUSLINE.StatusLine()
+        status.setSizeGripEnabled(False)
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.setSpacing(0)
+        lv.addWidget(self.splitter, 1)
+        lv.addWidget(status)
+        self._make_side_column(left)
         self.coords_label = QLabel("—")
         self.coords_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         status.addWidget(self.coords_label)
@@ -1842,11 +1868,70 @@ class MainWindow(QMainWindow):
         status.addPermanentWidget(self.console_btn)
         self.map.view_changed.connect(self._update_zoom_label)
 
+    def _make_side_column(self, left):
+        """Map + console | the side column, at a divider the user drags
+        (#2413).  The column keeps its width when the window resizes
+        (the map takes the change) and is never collapsed to nothing.
+        Its minimum follows its panes' content (owner 2026-12-08T17:52Z:
+        the column clipped), so no divider position clips a row."""
+        self.side_panel.setMaximumWidth(SIDE_COLUMN_MAX_PX)
+        self.side_column_floor = QTREFLOW.hold_minimum_width(
+            self.side_panel, self._pane_scrolls, SIDE_COLUMN_MIN_PX)
+        self.column_split = split = QSplitter(Qt.Horizontal)
+        split.setObjectName("sideColumnSplit")
+        split.setHandleWidth(5)
+        split.setStyleSheet(
+            "QSplitter#sideColumnSplit::handle { background: palette(mid);"
+            " margin: 0px 2px; }")
+        split.addWidget(left)
+        split.addWidget(self.side_panel)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 0)
+        split.setCollapsible(0, False)
+        split.setCollapsible(1, False)
+        self.setCentralWidget(split)
+
+    def statusBar(self):
+        """The status line under the map (see _make_widgets)."""
+        return self._status_bar
+
+    def side_column_width(self):
+        """The width the column was given (the prefs' value while it is
+        hidden or not laid out yet)."""
+        if self.side_panel.isVisible() and self.side_panel.width() > 0:
+            return self.side_panel.width()
+        return self._stored_side_column_width()
+
+    def _stored_side_column_width(self):
+        try:
+            width = int(self.prefs.get(SIDE_COLUMN_KEY, SIDE_COLUMN_DEFAULT_PX))
+        except (TypeError, ValueError):
+            width = SIDE_COLUMN_DEFAULT_PX
+        return max(self.side_panel.minimumWidth(),
+                   min(SIDE_COLUMN_MAX_PX, width))
+
+    def set_side_column_width(self, width):
+        """Give the column ``width`` (clamped to its range) from the map."""
+        sizes = self.column_split.sizes()
+        total = sum(sizes)
+        if total <= 0:
+            return
+        width = max(SIDE_COLUMN_MIN_PX, min(SIDE_COLUMN_MAX_PX, int(width)))
+        self.column_split.setSizes([max(0, total - width), width])
+
     def _make_menus(self):
         file_menu = self.menuBar().addMenu("&File")
-        settings_action = QAction("Settings…", self)
-        settings_action.setShortcut(QKeySequence.Preferences)
-        settings_action.triggered.connect(self.open_settings)
+        # The one Settings action (#2412).  Platform conventions (RULINGS
+        # 2026-12-08t, owner Q4): Windows/Linux File ▸ Settings… with
+        # Ctrl+, and no toolbar gear; macOS the app menu through the
+        # Preferences role, Cmd+, (Qt's Ctrl is Cmd there).  Explicit:
+        # QKeySequence.Preferences is empty on Windows and GNOME.
+        self.settings_action = settings_action = QAction("Settings…", self)
+        settings_action.setShortcut(QKeySequence("Ctrl+,"))
+        settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
+        # Through a lambda: triggered(bool checked) would otherwise land
+        # in open_settings' first parameter, *tiles*.
+        settings_action.triggered.connect(lambda: self.open_settings())
         file_menu.addAction(settings_action)
         # Select tiles along a flight plan (#829; Mac: File menu too).
         self.flight_plan_action = QAction(FLIGHTPLAN.MENU_TITLE, self)
@@ -2121,6 +2206,7 @@ class MainWindow(QMainWindow):
                                              self.live_preview)
         self.map.add_layer(self.fly_layer)
         self.mode_stack = QStackedWidget()
+        self._pane_scrolls = [self.build_pane]
         for pane in (self.build_pane, self.fly_pane):
             if pane is not self.build_pane:
                 scroll = QScrollArea()
@@ -2128,6 +2214,7 @@ class MainWindow(QMainWindow):
                 scroll.setWidgetResizable(True)
                 scroll.setFrameShape(QFrame.NoFrame)
                 scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                self._pane_scrolls.append(scroll)
                 pane = scroll
             self.mode_stack.addWidget(pane)
         self.fly_offer = QTMODES.FlyOfferBanner()
@@ -2161,7 +2248,6 @@ class MainWindow(QMainWindow):
     def _show_mode(self, mode):
         """One map and one selection; only the side pane changes."""
         self.mode_stack.setCurrentIndex(QTMODES.MODES.MODES.index(mode))
-        self.mode_stack.setFixedWidth(280)
         # The Favorite stars are the Build map's (#2033).
         self.map.favorite_stars = mode != "fly"
         self.map.viewport().update()
@@ -2279,12 +2365,12 @@ class MainWindow(QMainWindow):
         )
         dialog.show()
 
-    def open_settings(self, tiles=None, customized_only=False):
+    def open_settings(self, tiles=None, overrides=False):
         # The whole map selection edits together (mixed states across
         # tiles); the active tile alone when nothing is multi-selected.
         # *tiles* scopes the window to those tiles instead ("Edit
-        # settings…" in the tile pane, #1350); *customized_only* opens it
-        # with the Customized filter on.
+        # settings…" in the tile pane, #1350); *overrides* opens it
+        # on Selected Overrides.
         selected = sorted(
             self.map.selection() if tiles is None else tiles)
         if not selected and self.map.active_tile():
@@ -2301,8 +2387,8 @@ class MainWindow(QMainWindow):
             tile_zooms=self._recorded_zooms(selected),
             selection_zl=self._selection_zl,
         )
-        if customized_only:
-            dialog.show_customized_only()
+        if overrides:
+            dialog.show_selected_overrides()
         settings_geometry = str(self.prefs.get("settings_geometry", ""))
         if settings_geometry:
             dialog.restoreGeometry(
@@ -2779,8 +2865,7 @@ class MainWindow(QMainWindow):
         self.patch_editor.controller.set_layer_hidden(
             not MAPFILTER.shows_patch(hidden))
         self.map_filter_menu.set_hidden(hidden)
-        self.map_filter_button.setText(
-            "Filter ●" if MAPFILTER.is_filtering(hidden) else "Filter")
+        self.map_filter_button.set_filtering(MAPFILTER.is_filtering(hidden))
         stored = MAPFILTER.dump_hidden(hidden)
         if persist and self.prefs.get(MAP_FILTER_KEY) != stored:
             self.prefs[MAP_FILTER_KEY] = stored
@@ -3321,6 +3406,20 @@ class MainWindow(QMainWindow):
         if path:
             QTPKG.offer(self, [path])
 
+    def _map_selection_changed(self):
+        """The map's selection changed: refresh the panel, unless the
+        active-tile signal of the same change already did."""
+        if self.map.selection_serial != self._selection_serial_seen:
+            self._selection_serial_seen = self.map.selection_serial
+            self._selection_changed()
+
+    def _map_active_changed(self, tile):
+        """The map's active tile changed: its rows, and the selection's
+        unless this change's selection signal already refreshed it."""
+        fresh = self.map.selection_serial != self._selection_serial_seen
+        self._selection_serial_seen = self.map.selection_serial
+        self._active_changed(tile, refresh_selection=fresh)
+
     def _selection_changed(self):
         sel = self.map.selection()
         if hasattr(self, "export_package_action"):
@@ -3633,8 +3732,9 @@ class MainWindow(QMainWindow):
         selection = set(self.map.selection())
         QTPKG.export(self, sorted(selection) if tile in selection else [tile])
 
-    def _active_changed(self, tile):
-        self._selection_changed()
+    def _active_changed(self, tile, refresh_selection=True):
+        if refresh_selection:
+            self._selection_changed()
         self._refresh_empty_state()
         if tile is None:
             self.info_group.setVisible(False)
@@ -3839,15 +3939,22 @@ class MainWindow(QMainWindow):
                 self.modified_airports_row, False)
             return
         for pack in packs:
+            # The name on its own line, its buttons under it at the
+            # right (#2413: beside them the name had no room).
             row = QWidget()
-            rl = QHBoxLayout(row)
+            column = QVBoxLayout(row)
+            column.setContentsMargins(0, 0, 0, 0)
+            column.setSpacing(0)
+            rl = QHBoxLayout()
             rl.setContentsMargins(0, 0, 0, 0)
             rl.setSpacing(4)
+            rl.addStretch(1)
             objects = pack.get("objects", 0)
-            # Elided: a pack name is arbitrarily long and this row lives
-            # in the fixed-width panel (a plain QLabel here would make
-            # the longest installed pack name the panel's minimum).
-            label = ElidedRowLabel(pack["pack_name"])
+            # Wrapped, never widening: a pack name is arbitrarily long
+            # (a plain QLabel would make it the panel's minimum), and
+            # elided beside its buttons it showed "c_C…" (#2413).
+            label = QLabel(pack["pack_name"])
+            _wrap_and_never_widen(label)
             tip = ("%d object file%s reseated to this tile's rebuilt "
                    "ground (originals kept as .anchor_bak backups)."
                    % (objects, "s" if objects != 1 else ""))
@@ -3857,7 +3964,8 @@ class MainWindow(QMainWindow):
                 tip += (" %d vendor defect%s repaired (originals kept)."
                         % (repaired, "s" if repaired != 1 else ""))
             label.setToolTip(tip)
-            rl.addWidget(label, 1)
+            column.addWidget(label)
+            column.addLayout(rl)
             if pack.get("read_only"):
                 # #2174: left read-only (Not now) — its words, Ask again
                 label.setToolTip("%s — %s" % (pack["pack_name"], QTRO.ROW_STATUS))
@@ -3867,62 +3975,44 @@ class MainWindow(QMainWindow):
                 self._modified_airport_rows.addWidget(row)
                 continue
             busy = self._pack_row_busy(pack)
+            # A row of small equal square buttons with the Mac row's
+            # glyphs (PackRowButtons; owner 2026-12-08: "the same icons
+            # as the swift app … a row of small square buttons").
+            buttons = []
             if pack.get("forests", 0):
-                # #1360: the pack's 3D trees, undone on their own (the mac
-                # row's twin button)
-                trees = QToolButton()
-                trees.setAutoRaise(True)
-                trees.setText("🌲")
-                trees.setFixedSize(18, 18)
-                trees.setEnabled(not busy)
-                trees.setToolTip(
-                    _PACK_ROW_WAIT if busy
-                    else QTFOREST.UNDO_HELP)
-                trees.clicked.connect(
-                    lambda _checked=False, p=pack: self._undo_pack_forests(p))
-                rl.addWidget(trees, 0, Qt.AlignRight)
-            # #1707: Optimise pack, or its Undo (the mac row's twin button)
+                # #1360: the pack's 3D trees, undone on their own
+                buttons.append((
+                    QTGLYPHS.leaf_icon(), "Undo 3D trees",
+                    _PACK_ROW_WAIT if busy else QTFOREST.UNDO_HELP, busy,
+                    lambda _checked=False, p=pack: self._undo_pack_forests(p)))
+            # #1707: Optimise pack, or its Undo
             optimised = bool(pack.get("optimised", 0))
-            opt = QToolButton()
-            opt.setAutoRaise(True)
-            opt.setText("↺⚡" if optimised else "⚡")
-            opt.setFixedHeight(18)
-            opt.setEnabled(not busy)
-            opt.setToolTip(
+            buttons.append((
+                QTGLYPHS.gauge_icon(0.33 if optimised else 0.67),
+                "Undo Optimise" if optimised else "Optimise",
                 _PACK_ROW_WAIT if busy
-                else QTOPT.UNDO_HELP if optimised else QTOPT.OPTIMISE_HELP)
-            opt.clicked.connect(
+                else QTOPT.UNDO_HELP if optimised else QTOPT.OPTIMISE_HELP,
+                busy,
                 lambda _checked=False, p=pack, u=optimised:
-                self._pack_optimise_from_row(p, u))
-            rl.addWidget(opt, 0, Qt.AlignRight)
-            # owner 2026-11-15T13:12Z: Adjust… — change what is hidden or
-            # optimised, beside Revert (the mac row's twin button)
-            adjust = QToolButton()
-            adjust.setAutoRaise(True)
-            adjust.setText(QTADJ.ADJUST_BUTTON)
-            adjust.setFixedHeight(18)
-            # #2303: Adjust… opens the report (a read) during any run;
-            # only its Apply writes, refused by the engine with the reason
-            adjust.setToolTip(QTADJ.ADJUST_HELP)
-            adjust.clicked.connect(
-                lambda _checked=False, p=pack: self._adjust_pack_from_row(p))
-            rl.addWidget(adjust, 0, Qt.AlignRight)
-            undo = QToolButton()
-            undo.setAutoRaise(True)
-            undo.setIcon(self.style().standardIcon(
-                QStyle.SP_ArrowBack))
-            undo.setFixedSize(18, 18)
-            undo.setEnabled(not busy)
-            undo.setToolTip(
+                self._pack_optimise_from_row(p, u)))
+            # owner 2026-11-15T13:12Z: Adjust… beside Revert; #2303: it
+            # opens the report (a read) during any run, only its Apply
+            # writes, refused by the engine with the reason
+            buttons.append((
+                QTGLYPHS.sliders_icon(), QTADJ.ADJUST_BUTTON,
+                QTADJ.ADJUST_HELP, False,
+                lambda _checked=False, p=pack: self._adjust_pack_from_row(p)))
+            buttons.append((
+                QTGLYPHS.revert_icon(), "Revert to default",
                 _PACK_ROW_WAIT if busy else
                 "Revert to default: restores this package's original "
-                "object files from the reseater's backups."
-            )
-            undo.clicked.connect(
-                lambda _checked=False, p=pack:
-                self._revert_modified_pack(p)
-            )
-            rl.addWidget(undo, 0, Qt.AlignRight)
+                "object files from the reseater's backups.", busy,
+                lambda _checked=False, p=pack: self._revert_modified_pack(p)))
+            for (icon, name, tip, waits, clicked) in buttons:
+                button = QTICONBTN.IconButton(icon, name, tip)
+                button.setEnabled(not waits)
+                button.clicked.connect(clicked)
+                rl.addWidget(button, 0, Qt.AlignRight)
             self._modified_airport_rows.addWidget(row)
         self._info_layout.setRowVisible(self.modified_airports_row, True)
 
@@ -4053,7 +4143,6 @@ class MainWindow(QMainWindow):
     def _refresh_customized_tiles(self, tiles=None):
         """The map's settings badges: every built and selected tile when
         *tiles* is None, else only *tiles* (a selection change)."""
-        import O4_Tile_Customizations as TC
 
         if tiles is None:
             # Every built tile: off the GUI thread (#2055).
@@ -4061,13 +4150,8 @@ class MainWindow(QMainWindow):
                 sorted(set(self._built) | set(self.map.selection())),
                 self.output_dir())
             return
-        scope = set(tiles)
-        kept = self.map.customized() - scope
-        try:
-            found = TC.customized_tiles(sorted(scope), self.output_dir())
-        except Exception:
-            found = set()
-        self.map.set_customized(kept | found)
+        self._selection_customized_probe.submit(sorted(set(tiles)),
+                                                self.output_dir())
 
     def _on_customized_ready(self, payload):
         """A worker's badges for ``scope``; a tile outside it keeps its
@@ -4226,7 +4310,7 @@ class MainWindow(QMainWindow):
         only its customized settings."""
         tile = self._custom_settings_tile
         if tile is not None:
-            self.open_settings(tiles=[tile], customized_only=True)
+            self.open_settings(tiles=[tile], overrides=True)
 
     # ------------------------------------------------------------------
     # Legacy per-tile configs (mac-app parity: BuildPane's "Update to
@@ -5051,8 +5135,7 @@ class MainWindow(QMainWindow):
             # tile is live, a green resume once the user has stopped it.
             # An "X" reads as "dismiss this row", which is not what it
             # does, so the glyphs are painted here (qt-parity spec §Q2).
-            cancel = QToolButton()
-            cancel.setAutoRaise(True)
+            cancel = QTICONBTN.FlatButton()
             cancel.setIconSize(QSize(STOP_ICON_PT, STOP_ICON_PT))
             cancel.setFixedSize(STOP_ICON_PT + 6, STOP_ICON_PT + 6)
             self._set_row_button_mode(cancel, "stop")
@@ -6232,6 +6315,7 @@ class MainWindow(QMainWindow):
             self._sync_console_button()
             if not self._layout_restored and self.console_drawer.isVisible():
                 self._apply_console_height(self._console_default_height())
+            self.set_side_column_width(self._stored_side_column_width())
 
     def toggle_console(self):
         self.set_console_visible(not self.console_drawer.isVisible())
@@ -6279,7 +6363,7 @@ class MainWindow(QMainWindow):
         )
 
     def _status(self, message):
-        self.statusBar().showMessage(message, 8000)
+        self.statusBar().showMessage(message, QTSTATUSLINE.MESSAGE_MS)
 
     def _rebuild_tile_missing_textures(self, tile):
         """The missing-textures row's "Rebuild Tile": the patch box's own
@@ -6387,6 +6471,7 @@ class MainWindow(QMainWindow):
             self.splitter.saveState().toBase64()
         ).decode("ascii")
         self.prefs["console_visible"] = self.console_drawer.isVisible()
+        self.prefs[SIDE_COLUMN_KEY] = self.side_column_width()
         save_prefs(self.prefs)
         self._closed = True
         self._cancel_deferred()
@@ -6394,6 +6479,7 @@ class MainWindow(QMainWindow):
         self._reanchor_probe.close()
         self._stale_probe.close()
         self._customized_probe.close()
+        self._selection_customized_probe.close()
         self.imagery_freshness_row.close_probe()
         self.fly_pane.end_on_quit()             # quitting ends the flight (#2105)
         self._stop_imagery_follow()
@@ -6445,8 +6531,8 @@ def _elevation_row_texts(
     ``tile_elevation_level`` steers the base-class preference so the row
     reports the same base source a build would pick.
     """
-    import O4_DEM_Utils as DEM
     import O4_Airport_Elevation_Insets as ELEVATION_PROVIDERS
+    import O4_DEM_Utils as DEM
 
     summary = ELEVATION_PROVIDERS.summarize_tile_elevation_sources(
         lat,

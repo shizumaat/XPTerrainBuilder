@@ -19,7 +19,7 @@ blocks the event loop.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QMessageBox, QToolButton
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
 
 __all__ = ["ASK_AGAIN_BUTTON", "ASK_AGAIN_HELP", "BODY", "DETAIL", "FOLDERS",
            "NOT_NOW_BUTTON", "ROW_STATUS", "TITLE", "WRITABLE_BUTTON",
@@ -83,10 +83,9 @@ def row_widgets(ask) -> list:
     words and Ask again, which calls ``ask()``."""
     status = QLabel(ROW_STATUS)
     status.setEnabled(False)            # the secondary text colour
-    again = QToolButton()
-    again.setAutoRaise(True)
-    again.setText(ASK_AGAIN_BUTTON)
-    again.setFixedHeight(18)
+    # The platform's push button, as every text button (owner 2026-12-08).
+    again = QPushButton(ASK_AGAIN_BUTTON)
+    again.setAutoDefault(False)
     again.setToolTip(ASK_AGAIN_HELP)
     again.clicked.connect(lambda _checked=False: ask())
     return [status, again]

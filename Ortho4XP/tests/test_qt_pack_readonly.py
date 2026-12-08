@@ -165,7 +165,7 @@ def test_the_read_only_row_says_so_and_asks_again(window, monkeypatch):
     labels = [w.text() for w in window.modified_airports_row.findChildren(
         GUI.QLabel)]
     assert QTRO.ROW_STATUS in labels
-    buttons = window.modified_airports_row.findChildren(GUI.QToolButton)
+    buttons = window.modified_airports_row.findChildren(GUI.QPushButton)
     assert [b.text() for b in buttons] == ["Ask again"]
     buttons[0].click()
     assert sent == [{"pack_root": "/X/CS/KSBN - Alpine Aviation",

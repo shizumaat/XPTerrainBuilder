@@ -18,17 +18,14 @@
 from __future__ import annotations
 
 import O4_Imagery_OnDemand_Text as TEXT
+from O4_Qt_Icon_Button import IconButton
+from O4_Qt_Row_Glyphs import star_icon
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 __all__ = ["FollowStatusLine", "FavoriteStar", "PinRefused", "pin_tile"]
 
 NOTE_STYLE = "color: gray; font-size: 11px;"
-#: The star's two faces (outlined, filled) and the filled one's colour
-#: (``O4_Qt_Map_Favorite.STAR_COLOR``).
-STAR_OUTLINED = "\u2606"
-STAR_FILLED = "\u2605"
-STAR_FILLED_STYLE = "color: #FFD60A;"
 
 
 class PinRefused(Exception):
@@ -125,18 +122,17 @@ class FollowStatusLine(QWidget):
         self.headline.setText(TEXT.follow_headline(self.status, self.running))
 
 
-class FavoriteStar(QToolButton):
-    """The Favorite star beside the tile pane's title: outlined, or filled
-    on a favorite; a click asks for the other state.  Shown on every tile
-    this app built."""
+class FavoriteStar(IconButton):
+    """The Favorite star beside the tile pane's title: an icon push button
+    like every other (owner 2026-12-08), its star outlined, or filled on a
+    favorite; a click asks for the other state.  Shown on every tile this
+    app built."""
 
     #: (lat, lon, pinned) the user asked for.
     pin_requested = Signal(object)
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAutoRaise(True)
-        self.setAccessibleName(TEXT.FAVORITE_TITLE)
+        super().__init__(star_icon(False), TEXT.FAVORITE_TITLE, parent=parent)
         self.clicked.connect(self._clicked)
         self._tile = None
         self._pinned = False
@@ -162,8 +158,7 @@ class FavoriteStar(QToolButton):
     def set_pinned(self, pinned: bool) -> None:
         """Show the favorite state (the tile's, or the engine's answer)."""
         self._pinned = bool(pinned)
-        self.setText(STAR_FILLED if self._pinned else STAR_OUTLINED)
-        self.setStyleSheet(STAR_FILLED_STYLE if self._pinned else "")
+        self.setIcon(star_icon(self._pinned))
         self.setToolTip(TEXT.star_help(self._pinned))
 
     def _clicked(self) -> None:

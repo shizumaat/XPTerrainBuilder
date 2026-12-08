@@ -89,11 +89,12 @@ def _populate(window):
                 key=lambda i: len(row.control.itemText(i)),
             )
             row.control.setCurrentIndex(widest)
-    window.advanced_check.setChecked(True)  # nothing hidden from the bound
-    for index in range(len(SM.CATEGORIES)):
-        window.category_list.setCurrentRow(index + window._sidebar_offset)
+    for key, _title in SM.CATEGORIES:
+        window.sidebar.select(key)
+        if key in window._expert:       # nothing hidden from the bound
+            window._expert[key][0].setChecked(True)
         QApplication.processEvents()
-    window.category_list.setCurrentRow(0)
+    window.sidebar.select("general")
     QApplication.processEvents()
 
 
@@ -168,14 +169,15 @@ def test_the_settings_rows_scroll_so_height_never_forces_the_window(
 def test_a_long_row_name_keeps_its_full_text_and_its_tooltip(
     settings_window,
 ):
-    """The squeeze must not lose information: the label answers the
-    whole name, and the row's own explanation outranks the full-text
-    fallback in the tooltip."""
-    from O4_Qt_Widgets import ElidedRowLabel
+    """The squeeze must not lose information: the name WRAPS (round 7:
+    an elided name hid the end of the question), never floors the row,
+    and the row's own explanation is the tooltip."""
+    from PySide6.QtWidgets import QSizePolicy
 
     window = settings_window([])
     row = max(window.rows.values(), key=lambda r: len(r.setting.label))
-    assert isinstance(row.name_label, ElidedRowLabel)
+    assert row.name_label.wordWrap()
+    assert row.name_label.sizePolicy().horizontalPolicy() == QSizePolicy.Ignored
     assert row.name_label.text() == row.setting.label
     assert row.name_label.toolTip() == (
         row.setting.hint or row.setting.name)

@@ -25,15 +25,17 @@ import threading
 import O4_Glossary as GLOSSARY
 import O4_Qt_Custom_Patch_Use as QTCUSTOMUSE
 import O4_Qt_Patch_Library as PATCHLIB
-from O4_Qt_Widgets import never_widen, wrap_and_never_widen
-from PySide6.QtCore import QObject, QTimer, Signal
+import O4_Qt_Row_Glyphs as QTGLYPHS
+from O4_Qt_Icon_Button import ICON_PT, FlatButton
+from O4_Qt_Widgets import WrappingCheckBox, never_widen, wrap_and_never_widen
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QToolButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -154,19 +156,19 @@ class AirportsCard(QGroupBox):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(3)
-        self.chk_grade = QCheckBox(GLOSSARY.TERMS["grade_airports"])
+        # Wrapping labels (#2413): a QCheckBox clips mid-word.
+        self.chk_grade = WrappingCheckBox(GLOSSARY.TERMS["grade_airports"])
         self.chk_grade.setToolTip(
             GLOSSARY.TERMS["grade_airports"] + "\n" + PER_BUILD_TIP)
         self.chk_grade.toggled.connect(
             lambda checked: self._switched(GRADE_KEY, checked))
         self.grade_text = self._caption(GRADE_SENTENCE)
-        self.airports_toggle = QToolButton()
+        self.airports_toggle = FlatButton()
         self.airports_toggle.setCheckable(True)
-        self.airports_toggle.setAutoRaise(True)
         self.airports_toggle.toggled.connect(self._render)
         never_widen(self.airports_toggle)
         self.airports_text = self._caption("")
-        self.chk_fit = QCheckBox(GLOSSARY.TERMS["fit_buildings"])
+        self.chk_fit = WrappingCheckBox(GLOSSARY.TERMS["fit_buildings"])
         self.chk_fit.toggled.connect(
             lambda checked: self._switched(FIT_KEY, checked))
         self.fit_text = self._caption(FIT_SENTENCE)
@@ -201,23 +203,30 @@ class AirportsCard(QGroupBox):
         self.refresh_switches()
 
     def _info_button(self):
-        button = QToolButton()
-        button.setText("ⓘ")
+        # The Mac's info.circle glyph, filled while the words show: a
+        # "ⓘ" character drew as a text cursor in Segoe UI.
+        button = FlatButton()
+        button.setIcon(QTGLYPHS.info_icon(False))
+        button.setIconSize(QSize(ICON_PT, ICON_PT))
+        button.setAccessibleName("About this switch")
         button.setCheckable(True)
-        button.setAutoRaise(True)
         button.setToolTip("What does this do?")
+        button.toggled.connect(
+            lambda on: button.setIcon(QTGLYPHS.info_icon(on)))
         button.toggled.connect(self._render)
-        never_widen(button)
+        # Its own width always: a narrow card clips the switch's label,
+        # never the "i" (#2413).
+        button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         return button
 
     @staticmethod
     def _row(check, info):
-        never_widen(check)
+        # Never Ignored beside a stretch: it got zero width and the switch
+        # showed no label (#2413).  The switch wraps, the "i" follows it.
         row = QHBoxLayout()
         row.setSpacing(4)
-        row.addWidget(check)
-        row.addWidget(info)
-        row.addStretch(1)
+        row.addWidget(check, 1)
+        row.addWidget(info, 0, Qt.AlignTop)
         return row
 
     @staticmethod
@@ -274,8 +283,8 @@ class AirportsCard(QGroupBox):
         self._pending = ([(int(c[0]), int(c[1])) for c in cells],
                          custom_build_dir)
         self._generation += 1
-        self.library_match_list.request(self._pending[0])
         if not self._pending[0]:
+            self.library_match_list.request([])
             self._debounce.stop()
             (self.card, self._error, self._loading) = (None, "", False)
             self._render()
@@ -287,6 +296,9 @@ class AirportsCard(QGroupBox):
     def _ask(self):
         (cells, folder) = self._pending
         generation = self._generation
+        # Once the selection settles, as the Mac asks after its card's
+        # debounce (BuildPane.refreshAirportCard): never a match a click.
+        self.library_match_list.request(cells)
 
         def work():
             from o4_engine import build_airports as CARD

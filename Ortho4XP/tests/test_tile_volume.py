@@ -13,10 +13,9 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import pytest  # noqa: E402
-
 import O4_Tile_Info as TINFO  # noqa: E402
 import O4_Tile_Volume as TVOL  # noqa: E402
+import pytest  # noqa: E402
 
 posix_links = pytest.mark.skipif(sys.platform.startswith("win"),
                                  reason="POSIX symlinks to /Volumes")
@@ -180,19 +179,26 @@ def test_the_qt_map_says_requires_top_right(qapp):
     import O4_Qt_Map_Labels as QTLABELS
     from PySide6.QtCore import QPointF
     painter = mock.MagicMock()
+    pills = []
 
     def point_of(lat, lon):
         return QPointF((lon - 10) * 400.0, (11 - lat) * 400.0)
 
-    QTLABELS.paint_tile_labels(
-        painter, point_of, 1e9, (10.2, 10.8, 10.2, 10.8),
-        lambda lat, lon: "+%02d+%03d" % (lat, lon),
-        {(10, 10): _info(volume="Ext")}, None)
-    texts = [c.args[2] for c in painter.drawText.call_args_list]
-    assert "Requires Ext" in texts
-    rects = [c.args[0] for c in painter.drawText.call_args_list
-             if c.args[2] == "Requires Ext"]
-    assert rects[0].right() == pytest.approx(400.0 - 4)
+    original = QTLABELS._pill
+    QTLABELS._pill = (lambda _p, text, x, _y, _top, _font, right=False:
+                      pills.append((text, x, right)))
+    try:
+        QTLABELS.paint_tile_labels(
+            painter, point_of, 1e9, (10.2, 10.8, 10.2, 10.8),
+            lambda lat, lon: "+%02d+%03d" % (lat, lon),
+            {(10, 10): _info(volume="Ext")}, None)
+    finally:
+        QTLABELS._pill = original
+    requires = [(x, right) for text, x, right in pills
+                if text == "Requires Ext"]
+    assert requires, pills
+    # Anchored by its top-RIGHT corner, 4 px in from the tile's right edge.
+    assert requires[0] == (pytest.approx(400.0 - 4), True)
 
 
 def test_the_qt_path_row(qapp):

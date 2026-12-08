@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import math
 
+from O4_Qt_Icon_Button import FlatButton
 from O4_Qt_Widgets import never_widen, wrap_and_never_widen
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 __all__ = ["PlanEstimatePanel", "gb_text", "time_text", "total_text",
            "tile_text"]
@@ -79,12 +79,8 @@ class PlanEstimatePanel(QWidget):
         layout.setSpacing(2)
         self.total_label = wrap_and_never_widen(QLabel(""))
         layout.addWidget(self.total_label)
-        self.details_btn = QToolButton()
-        self.details_btn.setText("Per tile")
+        self.details_btn = FlatButton(_disclosure(False))
         self.details_btn.setCheckable(True)
-        self.details_btn.setAutoRaise(True)
-        self.details_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.details_btn.setArrowType(_arrow(False))
         self.details_btn.toggled.connect(self._toggle_details)
         never_widen(self.details_btn)
         layout.addWidget(self.details_btn)
@@ -141,9 +137,10 @@ class PlanEstimatePanel(QWidget):
         return None
 
     def _toggle_details(self, shown):
-        self.details_btn.setArrowType(_arrow(shown))
+        self.details_btn.setText(_disclosure(shown))
         self.tiles_label.setVisible(shown and bool(self.tiles_label.text()))
 
 
-def _arrow(shown):
-    return Qt.DownArrow if shown else Qt.RightArrow
+def _disclosure(shown):
+    """The toggle's words behind the disclosure triangle (as Advanced's)."""
+    return ("▾ " if shown else "▸ ") + "Per tile"

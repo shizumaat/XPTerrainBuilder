@@ -20,6 +20,7 @@ import time
 
 import O4_File_Names as FNAMES
 import O4_Tile_Build_Log as TILELOG
+from O4_Qt_Icon_Button import FlatButton
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
-    QToolButton,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -296,30 +297,29 @@ class ConsoleDrawer(QWidget):
         chip_layout.setContentsMargins(6, 0, 2, 0)
         self.chip_label = QLabel("")
         chip_layout.addWidget(self.chip_label)
-        self.chip_clear_btn = QToolButton()
-        self.chip_clear_btn.setText("✕")
-        self.chip_clear_btn.setAutoRaise(True)
+        self.chip_clear_btn = FlatButton("✕")
         self.chip_clear_btn.setToolTip("Show every tile's lines")
         self.chip_clear_btn.clicked.connect(self._clear_chip)
         chip_layout.addWidget(self.chip_clear_btn)
         self.chip.setVisible(False)
         header.addWidget(self.chip)
         header.addStretch(1)
-        self.saved_logs_btn = QToolButton()
-        self.saved_logs_btn.setText("Saved logs")
-        self.saved_logs_btn.setPopupMode(QToolButton.InstantPopup)
+        # The platform's push buttons, as every text button (owner
+        # 2026-12-08: one button style); Saved logs carries its menu.
+        self.saved_logs_btn = QPushButton("Saved logs")
+        self.saved_logs_btn.setAutoDefault(False)
         self.saved_logs_menu = QMenu(self.saved_logs_btn)
         self.saved_logs_btn.setMenu(self.saved_logs_menu)
         self.saved_logs_menu.aboutToShow.connect(self._fill_saved_logs)
         header.addWidget(self.saved_logs_btn)
-        self.history_btn = QToolButton()
-        self.history_btn.setText("History")
+        self.history_btn = QPushButton("History")
+        self.history_btn.setAutoDefault(False)
         self.history_btn.setCheckable(True)
         self.history_btn.setToolTip("Show build history")
         self.history_btn.toggled.connect(self._toggle_history)
         header.addWidget(self.history_btn)
-        self.console_clear_btn = QToolButton()
-        self.console_clear_btn.setText("Clear")
+        self.console_clear_btn = QPushButton("Clear")
+        self.console_clear_btn.setAutoDefault(False)
         self.console_clear_btn.setToolTip(
             "Clear the console (saved logs are kept)")
         self.console_clear_btn.clicked.connect(self.clear)

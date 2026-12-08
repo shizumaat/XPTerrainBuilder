@@ -18,6 +18,7 @@ import sys
 import O4_Build_Info as BUILD
 import O4_File_Names as FNAMES
 import O4_Settings_Model as SM
+from O4_Qt_Widgets import ElidedRowLabel
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -62,6 +63,7 @@ def _header(layout, title):
 
 
 def _row(layout, title, *widgets):
+    """A named row; returns its name label (hidden with an empty value)."""
     row = QHBoxLayout()
     name = QLabel(title)
     name.setMinimumWidth(130)
@@ -69,6 +71,7 @@ def _row(layout, title, *widgets):
     for widget in widgets:
         row.addWidget(widget, 1 if isinstance(widget, QLabel) else 0)
     layout.addLayout(row)
+    return name
 
 
 def _value(text="", style=""):
@@ -111,11 +114,16 @@ class ApplicationSection(_Section):
         self.xplane_label = _value()
         self.xplane_status = _value()
         _row(self.layout_, "X-Plane Folder", self.xplane_label)
-        _row(self.layout_, "Status", self.xplane_status)
+        # Only with a folder to judge: no folder, no Status row (the
+        # label stood alone over nothing).
+        self.xplane_status_name = _row(self.layout_, "Status", self.xplane_status)
         self.set_xplane(xplane_dir)
 
-        self.data_label = _value(FNAMES.current_data_root())
-        self.data_label.setToolTip(FNAMES.current_data_root())
+        # One line, its middle elided (the Mac's pathText): a wrapped
+        # path broke after "C:".  The tooltip has it whole.
+        self.data_label = ElidedRowLabel(
+            FNAMES.current_data_root(), elide=Qt.ElideMiddle)
+        self.data_label.setMinimumWidth(1)
         self.data_button = QPushButton("Choose…")
         self.data_button.clicked.connect(self.choose_data_folder)
         _row(self.layout_, "Data Folder", self.data_label, self.data_button)
@@ -130,6 +138,7 @@ class ApplicationSection(_Section):
         self.xplane_label.setText(path or "Not set")
         problem = SM.xplane_install_problem(path) if path else None
         self.xplane_status.setVisible(bool(path))
+        self.xplane_status_name.setVisible(bool(path))
         self.xplane_status.setText(problem or "Looks like an X-Plane installation")
         self.xplane_status.setStyleSheet(WARN_STYLE if problem else OK_STYLE)
 
@@ -151,7 +160,6 @@ class ApplicationSection(_Section):
             return False
         FNAMES.write_data_root_pointer(path)
         self.data_label.setText(path)
-        self.data_label.setToolTip(path)
         pending = os.path.normcase(path) != os.path.normcase(
             FNAMES.current_data_root())
         self.data_note.setText(RESTART_NOTE)

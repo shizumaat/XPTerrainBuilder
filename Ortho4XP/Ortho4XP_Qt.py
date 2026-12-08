@@ -30,6 +30,7 @@ sys.path.append(os.path.join(Ortho4XP_dir, "src"))
 # mojibake (#171).  Parity twin: tests/test_frozen_spec_parity.py.
 import O4_Console_Encoding
 import O4_Process_Environment  # noqa: E402 - after the src path, like the line above
+
 O4_Console_Encoding.configure_console_streams()
 
 # No MallocStackLogging* variable reaches a child process: macOS prints a
@@ -306,6 +307,11 @@ def main():
     import O4_Qt_GC_Guard
 
     O4_Qt_GC_Guard.install(app)
+    # Text fields and pop-ups as tall as a push button draws, in every
+    # window (owner 2026-12-08).  Before the first dialog.
+    import O4_Qt_Control_Height
+
+    O4_Qt_Control_Height.install(app)
     app.setApplicationName("Ortho4XP")
     app.setOrganizationName("Ortho4XP")
 

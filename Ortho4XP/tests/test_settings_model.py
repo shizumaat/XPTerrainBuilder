@@ -10,10 +10,9 @@ import os
 import sys
 import types
 
-import pytest
-
 import O4_Cfg_Vars
 import O4_Settings_Model as SM
+import pytest
 
 
 # ---------------------------------------------------------------------------
@@ -79,11 +78,6 @@ def test_elevation_category_has_airport_level_and_no_retired_row():
         "How detailed should airport elevation be?")
     # The retired inset-resolution row is gone.
     assert "airport_elevation_inset_resolution_m" not in names
-
-
-def test_curated_tile_settings_include_airport_elevation_level():
-    assert "airport_elevation_level" in SM.CURATED_TILE_SETTINGS
-    assert "airport_elevation_inset_resolution_m" not in SM.CURATED_TILE_SETTINGS
 
 
 def test_retired_cfg_key_is_registered():

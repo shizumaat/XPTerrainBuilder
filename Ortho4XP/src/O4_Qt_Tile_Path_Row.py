@@ -13,9 +13,10 @@ from __future__ import annotations
 import O4_Reveal as REVEAL
 import O4_Tile_Volume as TVOL
 import O4_World_State_Text as WORLD_TEXT
+from O4_Qt_Icon_Button import IconButton
+from O4_Qt_Row_Glyphs import reveal_icon
 from O4_Qt_Widgets import ElidedRowLabel
-from PySide6.QtWidgets import (QHBoxLayout, QMessageBox, QSizePolicy,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QSizePolicy, QVBoxLayout, QWidget
 
 __all__ = ["TilePathRow", "ROW_TITLE"]
 
@@ -43,10 +44,8 @@ class TilePathRow(QWidget):
         line.setSpacing(4)
         self.path_label = ElidedRowLabel("—")
         line.addWidget(self.path_label, 1)
-        self.reveal_button = QToolButton()
-        self.reveal_button.setText("↗")
-        self.reveal_button.setAutoRaise(True)
-        self.reveal_button.setToolTip(REVEAL.menu_label())
+        # Mac: arrow.up.forward.app, an icon push button (owner 2026-12-08).
+        self.reveal_button = IconButton(reveal_icon(), REVEAL.menu_label())
         self.reveal_button.clicked.connect(self._reveal)
         line.addWidget(self.reveal_button, 0)
         outer.addLayout(line)

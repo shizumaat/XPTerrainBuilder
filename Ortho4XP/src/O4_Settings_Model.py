@@ -715,7 +715,7 @@ def cfg_stamp_value() -> str:
     stamp; the value is provenance for a bug report.
     """
     try:
-        import O4_Build_Info                      # noqa: PLC0415 — lazy
+        import O4_Build_Info  # noqa: PLC0415 — lazy
         info = O4_Build_Info.build_info()
     except Exception:
         return "unknown"
@@ -894,24 +894,6 @@ def update_legacy_tile_settings(legacy: dict, custom_build_dir: str) -> str:
     destination = _tile_cfg_path(lat, lon, custom_build_dir)
     write_tile_cfg(destination, kept)
     return destination
-
-
-# Tile-scope settings most commonly customized per tile (the pinned
-# "This tile" section of the blended settings window): texture source
-# mode, elevation quality, the coastline band, road detail, the
-# coastline mask blur, and the airport imagery zoom.
-CURATED_TILE_SETTINGS = (
-    "texture_mode",
-    "elevation_level",
-    "airport_elevation_level",
-    "coastline_detail_near_m",
-    "coastline_detail_mid_m",
-    "coastline_detail_far_m",
-    "elevation_coastline_band_km",
-    "road_level",
-    "masks_width",
-    "cover_zl",
-)
 
 
 def effective_tile_settings(

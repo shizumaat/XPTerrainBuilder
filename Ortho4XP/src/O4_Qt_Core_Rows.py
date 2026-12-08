@@ -16,12 +16,12 @@ import O4_Activity_Order as ACTORDER
 import O4_File_Names as FNAMES
 import O4_Imagery_OnDemand_Text as TEXT
 import O4_Qt_Text_Scale as QTTEXT
+from O4_Qt_Icon_Button import FlatButton
 from O4_Qt_Widgets import ElidedRowLabel
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QProgressBar,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -68,8 +68,7 @@ class CoreRow(QWidget):
         self.status.setObjectName("cores_status")
         QTTEXT.size_text(self.status, pixels=small_px)
         line.addWidget(self.status, 1)
-        self.stop = QToolButton()
-        self.stop.setAutoRaise(True)
+        self.stop = FlatButton()
         self.stop.setIcon(stop_icon)
         self.stop.setIconSize(QSize(icon_pt, icon_pt))
         self.stop.setFixedSize(icon_pt + 6, icon_pt + 6)

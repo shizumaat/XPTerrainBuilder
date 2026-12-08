@@ -270,6 +270,7 @@ them anywhere.
 | `Ortho4XP/tools/build_time_baselines.json`, `build_time_approvals.json` | Committed baselines and owner approvals for `check_build_time.py`. |
 | `Ortho4XP/tools/run_ledger.jsonl` | The append-only run ledger (gitignored, machine-local). |
 | `tools/artifact_contracts.json` | Declared artifact contracts (`blast.py` reads it). |
+| `Ortho4XP/tools/qt_screens.py` (+ `.github/workflows/win-qt-screens.yml`) (`cd Ortho4XP && venv/bin/python tools/qt_screens.py --out DIR [--tag T]`) | You need to SEE the Qt window on a platform's own plugin and style (the owner's Windows review before a Qt release): the real `MainWindow` under a private data root/home with one seeded built tile (a tile override, the world row, three modified airport packs), grabbed with `QWidget.grab()` at the platform DPR — main window default / narrowest side column / 1280x800, toolbar, status bar, side column (viewport and whole content), Settings General / Imagery / Imagery Expert / Selected Overrides / search "road", and the Export Package sheet; `DIR/<tag>-info.txt` records plugin, style, DPR, screen and each size. Never forces a platform (not offscreen); `QT_SCALE_FACTOR=1.25` stands in for a 125 % display. The workflow runs it on `windows-latest` at 100 % and 125 % on a push to `claude/lqtwin` or `claude/qt-screens/**` (or dispatch) and uploads the PNGs as artifact `win-qt-screens`. A review aid that asserts nothing (lane lqtwin, 2026-12-08). |
 
 ---
 

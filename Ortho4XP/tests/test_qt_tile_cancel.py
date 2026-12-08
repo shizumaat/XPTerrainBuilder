@@ -26,11 +26,9 @@ import pytest  # noqa: E402
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication, QToolButton  # noqa: E402
-
 import O4_Qt_GUI as GUI  # noqa: E402
 from o4_engine import events as EV  # noqa: E402
-
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 TILES = [(48, -6), (49, -6)]
 
@@ -81,7 +79,8 @@ def test_each_row_has_a_stop_sign_button(window):
     window._setup_progress_page(TILES)
     for tile in TILES:
         _bar, _status, _row, cancel = _row_widgets(window, tile)
-        assert isinstance(cancel, QToolButton)
+        # the platform's borderless button (owner 2026-12-08)
+        assert isinstance(cancel, QPushButton) and cancel.isFlat()
         assert cancel.isEnabled()
         assert not cancel.icon().isNull(), (
             "the stop button must carry the painted stop sign")

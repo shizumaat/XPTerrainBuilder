@@ -175,7 +175,7 @@ def test_the_pack_row_offers_undo_only_with_an_upgrade(window, monkeypatch):
     window._on_reanchor_ready(((25, 51), [pack, dict(pack, forests=0,
                                                      pack_path="/X/CS/B")]))
     trees = [b for b in window.modified_airports_row.findChildren(
-        GUI.QToolButton) if b.toolTip() == QTFOREST.UNDO_HELP]
+        GUI.QPushButton) if b.toolTip() == QTFOREST.UNDO_HELP]
     assert len(trees) == 1
     trees[0].click()
     assert sent == [{"pack_root": "/X/CS/Some Pack", "action": "undo"}]

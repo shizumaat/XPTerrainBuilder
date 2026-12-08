@@ -358,6 +358,13 @@ def _pack_art(pack_root: str, lat: int, lon: int, *, read_only: bool,
 
     from . import agp_reader as _agp
 
+    if not read_only:
+        # #2367: our own split bodies are mapped back, never offered for
+        # omission as "missing"
+        from auto_patch_v2.airport import dsf as _dsf2
+
+        from .resaved_pack import mend_before_read
+        mend_before_read(pack_root, _dsf2.dsf_path_in_pack(pack_root, lat, lon))
     pd = pack_dump(pack_root, lat, lon, read_only=read_only)
     if pd is None:
         return None

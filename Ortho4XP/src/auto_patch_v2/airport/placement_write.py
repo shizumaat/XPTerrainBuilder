@@ -58,6 +58,7 @@ from ..model.placement import (CUT_MARK, PLAN_FILENAME, PlacementPlan,
                                Provenance)
 from . import authored_seat as _seat
 from . import backup_state as _bs
+from . import derived_dsf as _dd
 from . import dsf as _dsf
 from . import dsf_write as _dw
 from . import obj8_memo as _obj8_memo
@@ -950,8 +951,10 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
     the rest its guests in neighbour DSFs (none for :func:`apply_plan`)."""
     own = writes[0]
     pack_root = own.plan.pack_root
-    # a TORN pack (its DSF names bodies that are gone) is put back on its
-    # original first, so neither the write nor its rollback keeps it torn
+    # #2367: a re-save of our output is mapped back to its source objects;
+    # then a TORN pack (its DSF names bodies that are gone) is put back on
+    # its original, so neither the write nor its rollback keeps it torn
+    resaved = _dd.mend(pack_root, own.plan.dsf_path, tool)
     mended = _tp.repair(pack_root, own.plan.dsf_path)
     for w in writes:
         v = _bs.classify_dsf(w.plan.dsf_path)
@@ -984,8 +987,9 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
                 for w in writes]
     dsf = dsfs[0]
     plan = own.plan
-    if mended is not None:
-        dsf = _dc.replace(dsf, notes=(mended.line(),) + tuple(dsf.notes))
+    said = tuple(m.line() for m in (resaved, mended) if m is not None)
+    if said:
+        dsf = _dc.replace(dsf, notes=said + tuple(dsf.notes))
     if getattr(dsf, "plan", None) is not None:
         plan = dsf.plan          # #1246: a split the DSF refused is undone
     refreshed = None

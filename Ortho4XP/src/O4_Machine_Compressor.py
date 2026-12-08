@@ -53,7 +53,7 @@ __all__ = ["LIMITS", "Reading", "level", "python_gigabytes", "read", "text"]
 #: what a quiet Mac shows (0 at rest); swapfiles linger after a burst, so a
 #: low mark would hold the lanes long after the load passed.
 LIMITS = {
-    "warn_segments": 0.50,
+    "warn_segments": 0.70,  # owner 2026-12-08T15:25Z: "Raise the memory limit to 70%"
     "critical_segments": 0.70,
     "warn_swapfiles": 32,
     "critical_swapfiles": 48,

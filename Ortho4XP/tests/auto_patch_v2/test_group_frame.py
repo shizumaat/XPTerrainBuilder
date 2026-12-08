@@ -75,12 +75,16 @@ def test_a_piece_authored_aloft_in_its_own_frame_hangs_on_its_nearest_seed():
     assert got[2].rule == "hang" and got[2].seed == 1
 
 
-def test_a_piece_with_ground_of_its_own_never_hangs():
-    """MEASURED KMCI: a street sign with its own floor read is free, not hung
-    5.9 m into its row's terminal."""
-    got = ga.attach({1: _seed(["r0"])}, {2: _piece(40.0, low=5.0, grounded=True)},
-                    ring_m=2.0, reach_m=100.0, storey=3.0)
-    assert got[2].rule == "free" and got[2].seed is None
+def test_a_piece_with_ground_of_its_own_hangs_only_above_its_hosts_floor():
+    """MEASURED KMCI: a footed street sign 5.9 m under its row's terminal
+    floor stands free; footed posts of the terminal's own file 12 m over
+    its lower floor ride it with one dz."""
+    seeds = {1: _seed(["r0"])}
+    pieces = {2: _piece(40.0, p=44.0, low=0.1, grounded=True),
+              3: _piece(40.0, low=5.0, grounded=True)}
+    got = ga.attach(seeds, pieces, ring_m=2.0, reach_m=100.0, storey=3.0)
+    assert got[2].rule == "free" and got[2].seed is None and got[2].off_m == -5.9
+    assert got[3].rule == "hang" and got[3].seed == 1
 
 
 def test_a_piece_with_no_seed_in_reach_stands_free():

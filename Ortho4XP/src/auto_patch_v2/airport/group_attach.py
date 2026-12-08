@@ -13,14 +13,15 @@ row is a material sheet or a kind of object, not an object: review E2):
 
 1. ``ring`` -- inside or within ``rigid_reach_m`` of one of a seed's level
    outlines: it stands on that seed's pad or hangs off it, and rides it.
-2. ``hang`` -- else, a piece with no ground of its own (no floor read, no
-   footed part, no door line) and a seed within ``coarsen_reach_m``
-   hangs on a seed -- rides it and is listed, no ground read --
-   when it is AUTHORED ALOFT: (a) its lowest geometry is a storey or more
-   over its own family's ground (host: the nearest seed) (nothing of it reaches the ground: a
-   canopy, a facade sheet), or (b) it shares a placement row with a
-   seed in reach, its host (a piece of the seed's own file parted by a
-   gap: one file frame, exact), and stands a storey or more off the seed's floor.  A separate
+2. ``hang`` -- else, a piece with a seed within ``coarsen_reach_m`` hangs
+   on it -- rides it and is listed, no ground read -- when it is AUTHORED
+   ALOFT: (a) it has no ground of its own (no floor read, no footed part,
+   no door line) and its lowest geometry is a storey or more over its own
+   family's ground (nothing of it reaches the ground: a canopy, a facade
+   sheet; host: the nearest seed), or (b) it shares a placement row with
+   a seed in reach, its host (a piece of the seed's own file parted by a
+   gap: one file frame, exact), and stands a storey or more above that
+   seed's floor (or below it, with no ground of its own).  A separate
    object of a shared anchor family authored on that family's ground is
    never hung on another (owner RULINGS 2026-12-08c: such a family assumed
    flat ground, each object stands on its own; master reading 12-08b (6):
@@ -119,11 +120,13 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
             out[gid] = Attached("ring", near[0][1], near[0][0])
             continue
         off = None
-        if near and p.low is not None and not p.grounded:
+        if near and p.low is not None:
             own = [(d, g) for d, g in near if p.rows & seeds[g].rows]
             d, g = (own or near)[0]
             off = round(p.p + p.low - seeds[g].frame - seeds[g].floor, 3)
-            if p.low >= storey or (own and abs(off) >= storey):
+            aloft = not p.grounded and p.low >= storey
+            held = bool(own) and (off >= storey or (not p.grounded and off <= -storey))
+            if aloft or held:
                 out[gid] = Attached("hang", g, d, off)
                 continue
         out[gid] = Attached("free", None, near[0][0] if near else float("inf"), off)

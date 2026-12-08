@@ -350,7 +350,15 @@ def main(argv=None) -> int:
     from drawn_observer import _load, _roles
     from obj8_split_report import surface_from_graded
     graded = os.path.join(a.dir, f"{a.icao}.graded.json")
-    surface = surface_from_graded(graded)[0]
+    sampler = surface_from_graded(graded)[0]
+
+    def surface(lat, lon):
+        # a sample ON a graded face reads that face's own triangulation (the
+        # mesh it is emitted as, group_publish's reading); the vertex TIN
+        # only off every face -- the TIN reads a flat pad of few vertices
+        # across its edge to the next face's vertex (PHLI g17760: 0.6 m)
+        z = float(sampler.face_z([lat], [lon])[0])
+        return z if math.isfinite(z) else sampler(lat, lon)
     card = record_card(_load(os.path.join(a.dir, f"o4_v2_rebake_{a.icao}.json")),
                        surface, _roles(graded))
     card["icao"] = card["icao"] or a.icao

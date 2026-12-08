@@ -414,6 +414,7 @@ def surface_from_graded(path: str, split_tol_m: float = 0.3):
         return [None if not np.isfinite(q) else float(q) for q in z]
 
     sampler.many = many                       # type: ignore[attr-defined]
+    sampler.face_z = faces.face_z             # type: ignore[attr-defined]
     sampler.roles = roles                     # type: ignore[attr-defined]
     sampler.rolled_on = frozenset(_T.rolled_on_roles(_law))   # type: ignore[attr-defined]
     sampler.holes_struck = (0 if _bad is None      # type: ignore[attr-defined]

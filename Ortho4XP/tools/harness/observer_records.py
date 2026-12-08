@@ -75,11 +75,16 @@ def _seat(rec: dict, written: "float | None") -> "float | None":
 
 
 def _place(rec: dict, bodies: dict) -> tuple:
-    """The record's root place, else its bodies' anchor centre."""
+    """The record's root place, else its bodies' anchor centre, else the
+    record's own ``at`` (a record with no level and no written body:
+    CYYZ/KATL/PHLI replays raised on the empty mean, lane lb12r2d)."""
     lead = (rec.get("levels") or [{}])[0].get("at")
     if lead:
         return float(lead[0]), float(lead[1])
     got = [(la, lo) for q in rec.get("pids", ()) for _z, la, lo in bodies.get(int(q), ())]
+    if not got:
+        at = rec.get("at") or (math.nan, math.nan)
+        return float(at[0]), float(at[1])
     return (round(statistics.fmean(a for a, _b in got), 6),
             round(statistics.fmean(b for _a, b in got), 6))
 

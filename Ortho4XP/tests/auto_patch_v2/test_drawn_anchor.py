@@ -46,8 +46,11 @@ def test_a_body_off_its_placement_point_is_put_back_on_it():
     assert (nb.anchor.lat, nb.anchor.lon) == (plat, plon)
     # the file's x, z are the authored ones; its y bake is kept
     assert nb.anchor.offset == (0.0, 1.5, 0.0)
-    # the height its old anchor drew its zero at: the ground there + its lift
-    assert nb.msl_z == 12.5 and nb.lift_m == 0.0 and nb.anchor.surface_z == 12.5
+    # the height the plan seats its zero at: the ground it read for the old
+    # anchor (surface_z 10, not the 12 under the point) + its lift
+    assert nb.msl_z == 10.5 and nb.lift_m == 0.0 and nb.anchor.surface_z == 10.5
+    # its zero alone seated it: the joins by zero still read it so
+    assert nb.zero_row
     assert nb.anchor.reason.endswith(D.REASON)
     assert D._on_row(nb, _split(plat, plon))
     assert counts == {"row_anchor_bodies": 1}
@@ -58,6 +61,13 @@ def test_a_row_seated_body_keeps_its_row_height():
     nb = D.at_row(_split(47.495, -122.215, b), None).bodies[0]
     assert (nb.anchor.lat, nb.anchor.lon) == (47.495, -122.215)
     assert nb.msl_z == 99.0 and nb.anchor.offset == (0.0, 0.0, 0.0)
+    assert not nb.zero_row                     # an MSL seat of its own
+
+
+def test_a_body_the_plan_read_no_ground_for_reads_the_ground_under_it():
+    b = _body(47.495, -122.205, z=None, lift=0.5, off=(30.0, 0.0, -4.0))
+    nb = D.at_row(_split(47.495, -122.215, b), lambda la, lo: 12.0).bodies[0]
+    assert nb.msl_z == 12.5 and nb.zero_row
 
 
 def test_a_body_on_its_placement_point_is_untouched():

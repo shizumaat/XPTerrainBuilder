@@ -111,6 +111,11 @@ class Body:
     lift_m: float = 0.0
     #: #1903: the row's ``OBJECT_MSL`` elevation (``model.placement.Body``)
     msl_z: float | None = None
+    #: #2405: ``msl_z`` is only ``drawn_anchor.at_row``'s row for a body
+    #: its ZERO seated (the ground under its old anchor plus its lift) --
+    #: the passes joining bodies by zero (``split_bar``, ``soft_join``)
+    #: read it as the zero seat it is, not as an MSL seat of its own
+    zero_row: bool = False
     #: #2112: the deck-plate band this body keeps (``deck_plates``;
     #: ``obj8_split.BodyCut.band``), None for a whole body
     band: "tuple[float, float, float, float] | None" = None

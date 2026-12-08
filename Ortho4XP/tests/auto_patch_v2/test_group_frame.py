@@ -139,3 +139,23 @@ def test_a_self_placed_family_is_one_row_on_its_own_geometry_at_its_ground_line(
              unit((30.0, 30.0), -3.0, pid=5),                  # authored below its line
              unit((30.0, 61.5), 2.4, agl=-2.5, pid=6)]         # AGL lift, 1.5 m off
     assert gf.self_placed(units, box, to_xy, reach_m=2.0, bar_m=0.5) == {0, 5}
+
+
+def test_only_the_groups_of_a_self_placed_family_at_its_ground_line_stand_as_authored():
+    """I7 (MEASURED KMCI g46383): a trim piece of a self-placed file
+    authored 4.5 m up is no object on its own feet -- it keeps its seat."""
+    from auto_patch_v2.airport.group_record import _self_placed
+    parts = [types.SimpleNamespace(pid=1, base_y=-0.1, line=False),
+             types.SimpleNamespace(pid=2, base_y=4.5, line=False)]
+    mem = types.SimpleNamespace(parts=parts, zero_y=0.0)
+    part = types.SimpleNamespace(units=[types.SimpleNamespace(
+        anchor=(30.0, 30.0), agl_m=0.0, members=[mem])])
+    box = {1: (0.0, 0.0, 60.0, 60.0), 2: (0.0, 0.0, 60.0, 60.0)}
+
+    def to_xy(lon, lat):
+        return np.asarray(lon, float), np.asarray(lat, float)
+    law = types.SimpleNamespace(tables=types.SimpleNamespace(structures=types.SimpleNamespace(
+        placement=types.SimpleNamespace(rigid_reach_m=2.0))))
+    members_of = {10: [(mem, [1])], 20: [(mem, [2])], 30: [(mem, [1, 2])]}
+    got = _self_placed(part, box, to_xy, {30: "seed"}, members_of, {1: 0, 2: 0}, law)
+    assert got == {10}

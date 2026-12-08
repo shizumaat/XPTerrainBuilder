@@ -58,3 +58,20 @@ def test_an_isolated_seat_is_not_joined():
     p.records[r] = dc.replace(rec, bodies=bs)
     out, counts = _run(p, {1, 2})
     assert out[r] is p.records[r] and not counts
+
+
+def test_bodies_on_their_row_by_a_zero_alone_still_join():
+    """#2405: ``drawn_anchor.at_row`` writes a zero-seated body's height as
+    its MSL row (``Body.zero_row``); it is still a zero seat, so it joins.
+    A body with an MSL seat of its own stays apart."""
+    p = _Plan()
+    r = p.placement("glass", [((0, 0, 5, 5), 431.0), ((20, 0, 25, 5), 431.2),
+                              ((40, 0, 45, 5), 431.1)])
+    rec = p.records[r]
+    row = [dc.replace(b, msl_z=b.anchor.surface_z, zero_row=True) for b in rec.bodies]
+    p.records[r] = dc.replace(rec, bodies=tuple(row))
+    out, counts = _run(p, {1, 2, 3})
+    assert len(out[r].bodies) == 1 and counts["soft_bodies_joined"] == 2
+    p.records[r] = dc.replace(rec, bodies=tuple(dc.replace(b, zero_row=False) for b in row))
+    out, counts = _run(p, {1, 2, 3})
+    assert out[r] is p.records[r] and not counts

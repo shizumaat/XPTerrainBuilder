@@ -98,7 +98,8 @@ def _stays(rec: _t.Any, m: _t.Any, args: "tuple | None") -> str:
               ("tilt", lambda b: getattr(getattr(b, "seat", None), "applied", False)),
               ("warp", lambda b: bool(getattr(b, "warp", ()))),
               ("band", lambda b: getattr(b, "band", None) is not None),
-              ("msl", lambda b: getattr(b, "msl_z", None) is not None),
+              ("msl", lambda b: getattr(b, "msl_z", None) is not None
+                       and not getattr(b, "zero_row", False)),
               ("bridge", lambda b: bool(b.bridge_of)))
     for why, hit in checks:
         if any(hit(b) for b in bs):

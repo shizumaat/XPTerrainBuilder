@@ -16,7 +16,8 @@ senior or zero changes: a body that holds a solid part, carries a rider
 (in its own placement or another), rides a carrier, shares a zero with
 another placement (``split_bar._Links``: a family, the touch pass's shared
 bodies) or whose seat is more than a zero (tilt, warp, band, MSL row,
-bridge, a lift of its own) stays as it is.  So does a body the ISOLATED
+bridge, a lift of its own; an MSL row other than #2405's row of a
+zero seat, ``Body.zero_row``) stays as it is.  So does a body the ISOLATED
 seat placed (§9a, ``anchor.isolated``; owner RULINGS 2026-11-13y (4)/(5):
 an isolated object "should seat individually" on its own lowest contact
 feet, its shares merged only by that rule's own step) -- 12-03d narrows
@@ -46,7 +47,7 @@ def _free(b: _t.Any, soft: _t.AbstractSet[int]) -> bool:
             and not getattr(b.anchor, "isolated", "")
             and not getattr(getattr(b, "seat", None), "applied", False)
             and not getattr(b, "warp", ()) and getattr(b, "band", None) is None
-            and getattr(b, "msl_z", None) is None)
+            and (getattr(b, "msl_z", None) is None or getattr(b, "zero_row", False)))
 
 
 def _joinable(ri: int, rec: _t.Any, frame: str, links: "_sb._Links",

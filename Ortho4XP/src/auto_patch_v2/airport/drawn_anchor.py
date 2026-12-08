@@ -16,12 +16,16 @@ stood up to 2.4 m (median 0.15 m) off its authored place (KMCI 1.0.612,
 THE RULE (:func:`at_row`).  Every written body is anchored at its
 placement's own point and heading, its file's ``x, z`` exactly the
 authored ones (offset ``(0, y_zero, 0)``), and its row is ``OBJECT_MSL``
-at the height its old anchor drew its zero at (``Body.msl_z``: the row
-height a plan seat gave it, else the ground under the old anchor plus its
-authored lift) -- so nothing the sim draws moves vertically, and nothing
-moves horizontally at all.  A body already at its placement's point is
+at the height the plan seats its zero at (``Body.msl_z``: the row height
+a plan seat gave it, else the ground the plan read for its old anchor plus
+its authored lift, :func:`_old_row`) -- so its zero stays the plan's, and
+nothing moves horizontally at all.  A body already at its placement's point is
 left as it is.  A body whose old height cannot be read is left and
-counted (``row_anchor_unread``).
+counted (``row_anchor_unread``).  A body its zero alone seated keeps
+saying so (``Body.zero_row``): the passes that join a placement's bodies
+by zero (``split_bar`` 11-19j, ``soft_join`` 12-03d) still join it --
+without that, KMCI's black-glass rows wrote 35 line files where they had
+written 2 (object_defs 1,831 -> 1,897).
 
 It also settles #2075 (a split body under a higher pack's
 ``sim/exclude_obj`` box): every body's anchor IS its placement's, so it
@@ -50,15 +54,23 @@ _SAME_M = 1e-6
 
 
 def _old_row(body: _t.Any, surface: _t.Callable | None) -> float | None:
-    """The height the body's zero is drawn at from its CURRENT anchor:
-    its row when the plan seats it by row, else the ground under the
-    anchor plus its authored lift (``None``: unknown)."""
+    """The height the plan seats the body's zero at from its CURRENT
+    anchor: its row when the plan seats it by row, else the ground the
+    plan read for that anchor (``surface_z``, what its ``y_zero`` was
+    taken from) plus its authored lift; the ground under the anchor only
+    where the plan read none (``None``: unknown).
+
+    MEASURED (KMCI, lb12r2d): reading the ground under the old anchor
+    first put 19 bodies of a footless group 0.2-1.6 m off the group zero
+    the plan gave them (``CEILING-DECO``: one zero 310.60 became 309.2 to
+    312.2) -- their ``surface_z`` is the ground under their own
+    footprint, not under the anchor point -- and split one file in 9."""
     if getattr(body, "msl_z", None) is not None:
         return float(body.msl_z)
     a = body.anchor
-    z = surface(a.lat, a.lon) if surface is not None else None
-    if z is None:
-        z = a.surface_z
+    z = a.surface_z
+    if z is None and surface is not None:
+        z = surface(a.lat, a.lon)
     if z is None:
         return None
     return float(z) + float(getattr(body, "lift_m", 0.0) or 0.0)
@@ -108,4 +120,6 @@ def _moved(b: _t.Any, record: _t.Any, row: float) -> _t.Any:
         from .obj8_split import tilt_matrix
         d = (off[0] - a.offset[0], 0.0, off[2] - a.offset[2])
         row += float((tilt_matrix(seat.grad) @ d)[1])
-    return _dc.replace(b, anchor=_dc.replace(a2, surface_z=row), msl_z=row, lift_m=0.0)
+    zero_row = getattr(b, "msl_z", None) is None or bool(getattr(b, "zero_row", False))
+    return _dc.replace(b, anchor=_dc.replace(a2, surface_z=row), msl_z=row, lift_m=0.0,
+                       zero_row=zero_row)

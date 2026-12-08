@@ -579,13 +579,29 @@ def _self_placed(part: _t.Any, box: _t.Mapping[int, tuple], to_xy: _t.Callable,
     """The groups whose every part stands in a SELF-PLACED family
     (``group_frame.self_placed``: anchor within ``rigid_reach_m`` of its
     own geometry, lowest geometry within the ground bar of its ground
-    line) and that are no seed (no floor of their own, I6)."""
+    line), that are no seed (no floor of their own, I6) and whose OWN
+    lowest solid part stands at that ground line too.
+
+    MEASURED (KMCI, lb12r2d): without the group's own ground line, a trim
+    piece of a self-placed terminal file authored 4.5 m up (row
+    ``obj10450``, ``g46383``, riding the terminal at 310.69) was isolated
+    and sunk 10.3 m to the apron under it."""
     from .group_frame import self_placed
     pl = law.tables.structures.placement
     units = self_placed(part.units, box, to_xy, reach_m=float(pl.rigid_reach_m),
                         bar_m=GROUND_BAR_M)
+    low = {int(p.pid): (float(p.base_y) + float(getattr(u, "agl_m", 0.0) or 0.0),
+                        bool(getattr(p, "line", False)))
+           for ui, u in enumerate(part.units) if ui in units
+           for m in u.members for p in m.parts}
+
+    def grounded(mems: list) -> bool:
+        ys = [low[int(q)] for _m, ps in mems for q in ps if int(q) in low]
+        solid = [y for y, line in ys if not line] or [y for y, _l in ys]
+        return bool(solid) and abs(min(solid)) <= GROUND_BAR_M
     return frozenset(g for g, mems in members_of.items() if att.get(g) != "seed"
-                     and all(u_of.get(int(q)) in units for _m, ps in mems for q in ps))
+                     and all(u_of.get(int(q)) in units for _m, ps in mems for q in ps)
+                     and grounded(mems))
 
 
 def _airside_test(airport: _t.Any) -> _t.Callable[[tuple], bool]:

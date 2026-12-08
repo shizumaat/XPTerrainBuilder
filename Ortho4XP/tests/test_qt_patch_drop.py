@@ -162,7 +162,7 @@ def test_the_export_dialog_is_airport_first(window, tmp_path, monkeypatch):  # n
     assert (saved["airports"], saved["kind"]) == (["KLAX"], "exact")
 
 
-def test_a_cancelled_or_failed_save_says_so_and_returns_nothing(window, monkeypatch, capsys):
+def test_a_cancelled_or_failed_save_says_so_and_returns_nothing(window, monkeypatch, capsys):  # noqa: F811
     """#2407: the save runs beside the progress dialog; a cancel is a log
     line, a failure the engine's sentence in a warning."""
     import O4_Qt_Tile_Package_Run as RUN

@@ -360,7 +360,7 @@ def test_an_edited_heliport_patch_is_a_graded_airport(
     patch_dir = tmp_path / "Patches"
     patch_dir.mkdir()
     for name in ("XZH0049_auto.patch.osm", "XZH0049_edited.patch.osm"):
-        (patch_dir / name).write_text("<osm/>", encoding="utf-8")
+        (patch_dir / name).write_text("<osm/>", encoding="utf-8", newline="\n")
     assert SEL.auto_patch_not_applied(tile, "XZH0049", str(patch_dir),
                                       edited_ok=True) is None
     assert "XZH0049_edited.patch.osm" in SEL.auto_patch_not_applied(

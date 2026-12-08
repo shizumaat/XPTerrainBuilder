@@ -105,3 +105,36 @@ def test_a_piece_of_its_seeds_row_on_its_lower_level_rides_it():
 def test_a_piece_with_no_seed_in_reach_stands_free():
     got = _att({}, {2: _piece(40.0, low=17.0)})
     assert got[2].rule == "free" and got[2].gap_m == float("inf") and got[2].aloft_m is None
+
+
+def _near(e0, low, unit=3, zero=-0.0, near=True):
+    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, 50.0, low,
+                    frozenset(("rz",)), zero, near)
+
+
+def test_rule_4_reads_the_authored_zero_only_near_the_anchor():
+    """RULINGS 2026-12-08n (2)/(3), 12-08o: near its anchor a separate piece
+    whose bottom stands more than the ground bar over its zero line is
+    ALOFT; within it (or under it) its authored zero goes on the ground; far
+    from its anchor its own lowest geometry stands (``free``)."""
+    got = _att({}, {2: _near(200.0, 32.32), 3: _near(300.0, 0.4), 4: _near(400.0, -1.0),
+                    5: _near(500.0, 32.32, near=False), 6: _near(600.0, 0.51)})
+    assert got[2].rule == "aloft" and got[2].seed is None and got[2].aloft_m == 32.32
+    assert got[3].rule == "zero" and got[4].rule == "zero" and got[4].aloft_m == -1.0
+    assert got[5].rule == "free"
+    assert got[6].rule == "aloft"
+
+
+def test_an_aloft_piece_rides_a_seed_beside_it_of_any_family():
+    """12-08n (2): no same-family restriction; beside = within a storey."""
+    seeds = {1: _seed(units=(7,))}
+    got = _att(seeds, {2: _near(12.0, 4.7), 3: _near(14.0, 4.7)})
+    assert got[2].rule == "aloft" and got[2].seed == 1 and got[2].gap_m == 2.0
+    assert got[3].rule == "aloft" and got[3].seed is None
+
+
+def test_twins_at_one_height_get_one_verdict_whatever_their_ground():
+    """Only authored heights are read: no DEM, no surface."""
+    a = _att({}, {2: _near(200.0, 1.7, zero=0.0)})[2]
+    b = _att({}, {2: _near(200.0, 1.7, zero=0.0)})[2]
+    assert (a.rule, a.aloft_m) == (b.rule, b.aloft_m) == ("aloft", 1.7)

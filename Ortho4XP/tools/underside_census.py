@@ -46,6 +46,10 @@ geometry, rule and host, height over its family's highest ground, plan gap
 to the nearest other group, against ``--was PLAN`` (an earlier rebake plan
 of the same capture); every seed / self-placed / airside record's class.
 
+``--connect`` (RULINGS 2026-12-08n (1); library ``tools/underside_connect.py``):
+the groups joined on full geometry (``airport/full_links``), the pieces
+that join a group and those still separate, and the suspect joins.
+
 ``--doors`` (review beta12-r2-review-20261207 §6 S0; library
 ``tools/underside_doors.py``): per record the old door against the wall
 door, the class and the isolated witness, the piece verdict and carrier,
@@ -433,7 +437,20 @@ def main(argv=None) -> int:
                          "their family's ground; isolation (tools/underside_riders)")
     ap.add_argument("--was", default="", metavar="REBAKE.json",
                     help="with --riders: an earlier rebake plan of the same capture")
+    ap.add_argument("--connect", action="store_true",
+                    help="RULINGS 12-08n (1): separate bodies joined to another group "
+                         "under FULL geometry (tools/underside_connect)")
     a = ap.parse_args(argv)
+    if a.connect:
+        import underside_connect as _uc
+        results = []
+        for path in a.captures:
+            res = _uc.connect_of(path)
+            print("\n".join(_uc.connect_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        return 0
     if a.riders:
         import underside_riders as _ur
         results = []

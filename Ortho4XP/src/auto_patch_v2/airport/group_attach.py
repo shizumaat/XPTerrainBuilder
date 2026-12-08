@@ -39,8 +39,19 @@ physically carries it.
    (twins at one height get one verdict) and no shape; no other read
    vetoes it.  ``max`` leans to on-ground where a family holds objects
    modelled to different ground lines (review E5).
-4. ``free`` -- else it is free-standing: its own lowest geometry on the
-   ground (on ground is the default, 12-08c; 11-13y (5)).
+4. ``aloft`` / ``zero`` (owner RULINGS 2026-12-08n (2)/(3), 12-08o) --
+   a piece NEAR ITS ANCHOR (within ``reach_m``) is read against its own
+   authored zero, its family's zero line (``-agl``): its bottom -- every
+   part, posts and full-geometry bridges included (12-08n (1)) -- more
+   than ``bar_m`` over it is ``aloft``: something carries it, and it
+   moves with the nearest seed beside it (within a storey, any family)
+   at its authored offset, else with what holds it outside the plan or
+   at its own anchor (``group_record``); otherwise it is ``zero``: its
+   authored zero on our ground (12-08c), never its lowest geometry.
+5. ``free`` -- else (far from its anchor) it is free-standing: its own
+   lowest geometry on the ground where it stands (12-08o: a group far
+   from its anchor seats from its own underside, never the anchor's
+   zero).
 
 MEASURED (lane lb12r2d, KMCI): riding a seed by reach alone floated 66
 pieces 0.5-7.8 m where their own ground held them; dropping the hung rule
@@ -99,12 +110,19 @@ class Piece:
     p: float
     low: "float | None"
     rows: frozenset = frozenset()
+    #: its family's ZERO LINE in that frame (``-agl``: where X-Plane puts
+    #: the ground under the anchor), and whether the anchor lies within
+    #: reach of it -- the authored zero is read only for a piece near its
+    #: anchor (owner RULINGS 2026-12-08n/o; ``None``: not read)
+    zero: "float | None" = None
+    near: bool = False
 
 
 @_dc.dataclass(frozen=True)
 class Attached:
     """A piece's rule (``ring`` | ``hang`` (rule 1 a storey off the seed's
-    floor) | ``level`` | ``hung`` (rule 3) | ``free``), the seed it rides
+    floor) | ``level`` | ``hung`` (rule 3) | ``aloft`` / ``zero`` (rule 4)
+    | ``free``), the seed it rides
     (``None``: none), the plan gap to that seed (else the nearest), its
     lowest geometry over that seed's floor as authored (m) and over
     ``max(G)`` (``aloft_m``, rule 3); ``None``: no such seed, no geometry."""
@@ -167,6 +185,15 @@ def _aloft(p: Piece, seeds: _t.Mapping[int, Seed], fam: _t.Sequence[int]) -> "fl
     return None if p.low is None or not g else round(p.low - max(g), 3)
 
 
+def _over_zero(p: Piece) -> "float | None":
+    """Rule 4's height: a piece NEAR ITS ANCHOR -- its bottom (every part,
+    posts and bridges included) over its family's zero line; ``None``: far
+    from its anchor (its own underside seats it, 12-08o) or not read."""
+    if not p.near or p.zero is None or p.low is None:
+        return None
+    return round(p.low - p.zero, 3)
+
+
 def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
            ring_m: float, reach_m: float, storey: float, bar_m: float = 0.5
            ) -> dict[int, Attached]:
@@ -202,6 +229,15 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
         if _hung(aloft, storey):
             d, g = fam[0]
             out[gid] = Attached("hung", g, d, offs[g], aloft)
+            continue
+        up = _over_zero(p)
+        if up is not None:
+            # rule 4 (RULINGS 2026-12-08n (2)/(3)): near its anchor
+            beside = extents.near(shape, storey) if up > bar_m else []
+            g = beside[0][1] if beside else None
+            out[gid] = Attached("aloft" if up > bar_m else "zero", g,
+                                beside[0][0] if beside else float("inf"),
+                                offs.get(g) if g is not None else None, up)
             continue
         out[gid] = Attached("free", None, near[0][0] if near else float("inf"),
                             offs[near[0][1]] if near else None, aloft)

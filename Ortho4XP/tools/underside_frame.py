@@ -42,9 +42,11 @@ __all__ = ["frame_of", "frame_lines"]
 BAR_M = 0.5
 
 
-def _rederive(airport: _t.Any, law: _t.Any) -> _t.Any:
+def _rederive(airport: _t.Any, law: _t.Any, bridged: bool = True) -> _t.Any:
     """The clusters and maps under the current tree (``v2_solve_replay``'s
-    classify resume: connectors stamped, clusters, undersides uncached)."""
+    classify resume: connectors stamped, the groups joined on full geometry
+    (``airport/full_links``; ``bridged=False``: the view as the load read
+    it), clusters, undersides uncached)."""
     from auto_patch_v2.airport import frame_entry as _fe
     from auto_patch_v2.airport import unit_underside as _uu
     from auto_patch_v2.airport.obj8 import ResourceCache
@@ -53,8 +55,11 @@ def _rederive(airport: _t.Any, law: _t.Any) -> _t.Any:
     if getattr(part, "connectors", None) is None:
         airport = _dc.replace(airport, partition=_dc.replace(
             part, connectors=connector_verdicts(airport, law)))
-    airport = _dc.replace(airport, clusters=clusters(airport, law))
     cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
+    if bridged:
+        from auto_patch_v2.airport.full_links import stamp
+        airport = _dc.replace(airport, partition=stamp(airport, law, cache)[0])
+    airport = _dc.replace(airport, clusters=clusters(airport, law))
     return _uu.attach_undersides(airport, law, cache, cached=False)[0]
 
 

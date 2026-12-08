@@ -508,11 +508,14 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
                                                       z_other + here.y))
     # I6 (architecture review): every piece attaches by family and place
     # (``airport/group_attach``: authored heights, never S)
-    att = _attach(members_of, cls, reads, part_of, box, (p_of, u_of, refs, area),
-                  law, kw)
+    att, pieces = _attach(airport, members_of, cls, reads, part_of, box,
+                          (p_of, u_of, refs, area), law, kw)
     stats["attach"] = att
     verdicts = {g: v for g, v in att.items() if not isinstance(v, str)
-                and v.rule in ("ring", "hang", "level", "hung")}
+                and (v.rule in ("ring", "hang", "level", "hung")
+                     or (v.rule == "aloft" and v.seed is not None))}
+    stands = _stands(airport, law, att, pieces, part_of, members_of, refs)
+    stats["stand"] = {g: how for g, (how, _c) in stands.items()}
     stats["piece"] = {g: (v.rule, v.seed) for g, v in verdicts.items()}
     on_air = _airside_test(airport)
     # I5/I7 (owner RULINGS 2026-12-08c (1)): an object of SELF-PLACED
@@ -572,10 +575,16 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
             stats["isolated"][gid] = None
         if rec.cls == "isolated":
             rec = _dc.replace(rec, contacts=_lowest_feet(parts, law, lf))
+        elif gid in stands:
+            # rule 4 (12-08n (2)/(3)): its authored zero on our ground, at
+            # its own lowest parts, at what holds it, or at its anchor
+            rec = _dc.replace(rec, contacts=stands[gid][1])
         elif gid not in reads or rec.root_how == "none":
             # I4: no floor of its own read -- its own lowest geometry
             rec = _dc.replace(rec, contacts=_part_feet(parts, _ul.LEVEL_DZ, lf))
-        out.append(_dc.replace(rec, at=_place_of(rec, parts), frame_z=refs.get(gid),
+        # a rule-4 body held or at its anchor keeps its place on itself
+        at = _place_of(_dc.replace(rec, contacts=()) if gid in stands else rec, parts)
+        out.append(_dc.replace(rec, at=at, frame_z=refs.get(gid),
                                base_y=_base_y(parts, lf)))
     stats["seconds"] = round(time.perf_counter() - t0, 2)
     stats["classes"] = class_counts(out)
@@ -631,15 +640,21 @@ def _airside_test(airport: _t.Any) -> _t.Callable[[tuple], bool]:
     return on
 
 
-def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
+def _attach(airport: _t.Any, members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
             reads: _t.Mapping[int, tuple], part_of: _t.Mapping[int, _t.Any],
             box: _t.Mapping[int, tuple], frame: tuple, law: _t.Any,
-            kw: _t.Mapping) -> dict:
-    """``gid -> group_attach.Attached`` (and ``"seed"`` for a seed) of every
-    ``building`` record (architecture review I6, ``airport/group_attach``)."""
+            kw: _t.Mapping) -> tuple[dict, dict]:
+    """``(gid -> group_attach.Attached`` (and ``"seed"`` for a seed) of every
+    ``building`` record, ``gid -> group_attach.Piece``) (architecture
+    review I6, ``airport/group_attach``)."""
     from .group_attach import Piece, Seed, attach
     p_of, u_of, refs, area = frame
     pl = law.tables.structures.placement
+    reach = float(pl.coarsen_reach_m)
+    units = getattr(airport.partition, "units", ())
+    low_of = dict(getattr(getattr(airport.partition, "footprint", None), "bridge_low", ())
+                  or ())
+    to_xy = airport.frame.entry()
     min_m2 = float(kw["level_min_m2"])
     seeds: dict[int, Seed] = {}
     pieces: dict[int, Piece] = {}
@@ -672,15 +687,77 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
             continue
         u = min(k for k, v in by.items() if v == max(by.values()))
         pu = next(p_of[q] for q in pids if u_of.get(q) == u)
-        solid = _solid([part_of[q] for q in pids if q in part_of])
-        ys = [float(x.base_y) + p_of.get(int(x.pid), pu) - pu for x in solid]
-        pieces[gid] = Piece(np.asarray([box[q] for q in pids if q in box], float).reshape(-1, 4),
-                            int(u), float(pu), min(ys) if ys else None,
-                            frozenset(str(m.id) for m, _ps in mems))
-    got: dict = attach(seeds, pieces, ring_m=TOUCH_WALL_M, reach_m=float(pl.coarsen_reach_m),
+        # the bottom of EVERY part, posts included, and of its full
+        # geometry's bridges (RULINGS 2026-12-08n (1); 12-05a/b)
+        ys = [float(x.base_y) + p_of.get(int(x.pid), pu) - pu
+              for x in (part_of[q] for q in pids if q in part_of)]
+        if gid in low_of:
+            ys.append(float(low_of[gid]) - pu)
+        bx = np.asarray([box[q] for q in pids if q in box], float).reshape(-1, 4)
+        un = units[u] if u < len(units) else None
+        near = False
+        if un is not None and len(bx):
+            ax, ay = to_xy(float(un.anchor[1]), float(un.anchor[0]))
+            de = np.maximum(np.maximum(bx[:, 0] - ax, ax - bx[:, 2]), 0.0)
+            dn = np.maximum(np.maximum(bx[:, 1] - ay, ay - bx[:, 3]), 0.0)
+            near = bool(np.hypot(de, dn).min() <= reach)
+        pieces[gid] = Piece(bx, int(u), float(pu), min(ys) if ys else None,
+                            frozenset(str(m.id) for m, _ps in mems),
+                            None if un is None else -float(un.agl_m), near)
+    got: dict = attach(seeds, pieces, ring_m=TOUCH_WALL_M, reach_m=reach,
                        storey=float(kw["storey"]), bar_m=GROUND_BAR_M)
     got.update({g: "seed" for g in seeds})
-    return got
+    return got, pieces
+
+
+def _stands(airport: _t.Any, law: _t.Any, att: _t.Mapping, pieces: _t.Mapping,
+            part_of: _t.Mapping[int, _t.Any], members_of: _t.Mapping[int, list],
+            refs: _t.Mapping[int, float]) -> dict[int, tuple[str, tuple]]:
+    """``gid -> (how, contacts)`` of every rule-4 piece no seed carries
+    (``group_attach`` rule 4; RULINGS 2026-12-08n (2)/(3)), contacts in the
+    record's frame: ``zero`` -- its authored zero on our ground under its
+    own lowest parts; ``aloft`` -- held by placements outside the plan it
+    touches (``full_links.supports``): the ground X-Plane stands each on,
+    keeping its authored relation to them (``held``); else at its own
+    anchor, where X-Plane stands it (``anchor``)."""
+    from .underside_levels import LEVEL_DZ
+    want = {g: v for g, v in att.items() if not isinstance(v, str)
+            and (v.rule == "zero" or (v.rule == "aloft" and v.seed is None))}
+    if not want:
+        return {}
+    units = airport.partition.units
+    out: dict[int, tuple[str, tuple]] = {}
+    shapes = {}
+    for g, v in want.items():
+        p = pieces[g]
+        if v.rule == "aloft" and len(p.boxes):
+            parts = [part_of[q] for _m, ps in members_of[g] for q in ps if q in part_of]
+            top = max((float(x.base_y) + float(getattr(x, "height_m", 0.0) or 0.0)
+                       for x in parts), default=p.low)
+            b = p.boxes
+            shapes[g] = ((float(b[:, 0].min()), float(b[:, 1].min()), float(b[:, 2].max()),
+                          float(b[:, 3].max())), p.p + p.low, p.p + max(top, p.low))
+    held = {}
+    if shapes:
+        from . import frame_entry as _fe
+        from .full_links import supports
+        from .obj8 import ResourceCache
+        held = supports(airport, ResourceCache(
+            law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law)), law, shapes)
+    for g, v in sorted(want.items()):
+        p = pieces[g]
+        ref = float(refs.get(g, p.p))
+        zero = round(p.zero + p.p - ref, 3)
+        if v.rule == "zero":
+            parts = [part_of[q] for _m, ps in members_of[g] for q in ps if q in part_of]
+            feet = _part_feet(parts, LEVEL_DZ)
+            out[g] = ("zero", tuple((a, b, zero) for a, b, _y in feet))
+        elif g in held:
+            out[g] = ("held", tuple((a, b, round(z - ref, 3)) for a, b, z, _f in held[g]))
+        else:
+            la, lo = units[p.unit].anchor
+            out[g] = ("anchor", ((round(float(la), 7), round(float(lo), 7), zero),))
+    return out
 
 
 def _families(members_of: _t.Mapping[int, list], reads: _t.Mapping[int, tuple],

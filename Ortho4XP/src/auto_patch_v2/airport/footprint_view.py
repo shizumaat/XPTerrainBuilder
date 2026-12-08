@@ -88,6 +88,13 @@ class FootprintView:
     #: partition's contact relation (``pack_partition``); ``None`` on a view
     #: read before stage 4
     links: "np.ndarray | None" = None
+    #: the groups joined on full geometry (``airport/full_links.stamp``,
+    #: RULINGS 2026-12-08n (1)); ``False`` on a view read before it
+    bridged: bool = False
+    #: ``(gid, y)``: a joined group's lowest bridge where X-Plane stands it
+    #: (``P + y``; ``full_links``), its full-geometry bottom when lower than
+    #: its parts'
+    bridge_low: tuple = ()
 
     def contacts(self) -> tuple[tuple[int, int], ...]:
         """The links as sorted ``(low pid, high pid)`` pairs."""

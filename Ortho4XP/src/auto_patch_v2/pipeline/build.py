@@ -341,6 +341,17 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         _say(f"  [connectors] {len(_verdicts)} connector(s): "
              f"{sum(1 for v in _verdicts if v.solid)} SOLID, "
              f"{sum(1 for v in _verdicts if not v.solid)} CUT", out)
+        # RULINGS 2026-12-08n (1): the groups joined on FULL geometry (thin,
+        # animated and below-grade components as bridges), once, before any
+        # reader of the groups (``airport/full_links``)
+        from ..airport import full_links as _flinks
+        _t = time.perf_counter()
+        _part, _fls = _flinks.stamp(_dc.replace(airport, partition=_part), law, ocache)
+        _sub["full_links"] = time.perf_counter() - _t
+        if _fls:
+            _say(f"  [full links] {_fls['joined_groups']} group(s) joined by "
+                 f"{_fls['links']} link(s) over {_fls['bridges']} bridge(s) "
+                 f"({_fls['seconds']} s)", out)
         # RULINGS 2026-12-02a stage 1: the footprint view read with the
         # partition (cached with it; read by nothing yet)
         from ..airport.footprint_view import log_line as _groups_line

@@ -967,6 +967,11 @@ class MainWindow(QMainWindow):
         self._customized_probe = QTPROBE.LatestProbe(
             _customized_tiles, self._bridge.customized_ready.emit,
             name="o4-customized-probe")
+        # The selection's badges, its own newest-wins worker: a click
+        # never waits on tile files, nor supersedes the every-tile read.
+        self._selection_customized_probe = QTPROBE.LatestProbe(
+            _customized_tiles, self._bridge.customized_ready.emit,
+            name="o4-selection-customized-probe")
         self._bridge.customized_ready.connect(self._on_customized_ready)
         self._bridge.airports_ready.connect(self._on_airports_ready)
         self._bridge.packs_ready.connect(self._on_packs_ready)
@@ -1283,8 +1288,10 @@ class MainWindow(QMainWindow):
         # tile drops its codes (_selection_changed).
         self._search_tags = {}
         self.map = QTMAP.MapView()
-        self.map.selection_changed.connect(self._selection_changed)
-        self.map.active_changed.connect(self._active_changed)
+        # One panel refresh per click (#2413): a click sends both signals.
+        self._selection_serial_seen = None
+        self.map.selection_changed.connect(self._map_selection_changed)
+        self.map.active_changed.connect(self._map_active_changed)
         self.map.tile_menu_requested.connect(self._tile_menu)
         self.map.favorite_requested.connect(self._pin_tile)
         self.map.hover_ll.connect(self._hover)
@@ -3377,6 +3384,20 @@ class MainWindow(QMainWindow):
         if path:
             QTPKG.offer(self, [path])
 
+    def _map_selection_changed(self):
+        """The map's selection changed: refresh the panel, unless the
+        active-tile signal of the same change already did."""
+        if self.map.selection_serial != self._selection_serial_seen:
+            self._selection_serial_seen = self.map.selection_serial
+            self._selection_changed()
+
+    def _map_active_changed(self, tile):
+        """The map's active tile changed: its rows, and the selection's
+        unless this change's selection signal already refreshed it."""
+        fresh = self.map.selection_serial != self._selection_serial_seen
+        self._selection_serial_seen = self.map.selection_serial
+        self._active_changed(tile, refresh_selection=fresh)
+
     def _selection_changed(self):
         sel = self.map.selection()
         if hasattr(self, "export_package_action"):
@@ -3689,8 +3710,9 @@ class MainWindow(QMainWindow):
         selection = set(self.map.selection())
         QTPKG.export(self, sorted(selection) if tile in selection else [tile])
 
-    def _active_changed(self, tile):
-        self._selection_changed()
+    def _active_changed(self, tile, refresh_selection=True):
+        if refresh_selection:
+            self._selection_changed()
         self._refresh_empty_state()
         if tile is None:
             self.info_group.setVisible(False)
@@ -4117,13 +4139,8 @@ class MainWindow(QMainWindow):
                 sorted(set(self._built) | set(self.map.selection())),
                 self.output_dir())
             return
-        scope = set(tiles)
-        kept = self.map.customized() - scope
-        try:
-            found = TC.customized_tiles(sorted(scope), self.output_dir())
-        except Exception:
-            found = set()
-        self.map.set_customized(kept | found)
+        self._selection_customized_probe.submit(sorted(set(tiles)),
+                                                self.output_dir())
 
     def _on_customized_ready(self, payload):
         """A worker's badges for ``scope``; a tile outside it keeps its
@@ -6452,6 +6469,7 @@ class MainWindow(QMainWindow):
         self._reanchor_probe.close()
         self._stale_probe.close()
         self._customized_probe.close()
+        self._selection_customized_probe.close()
         self.imagery_freshness_row.close_probe()
         self.fly_pane.end_on_quit()             # quitting ends the flight (#2105)
         self._stop_imagery_follow()

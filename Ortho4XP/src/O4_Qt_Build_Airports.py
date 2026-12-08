@@ -278,8 +278,8 @@ class AirportsCard(QGroupBox):
         self._pending = ([(int(c[0]), int(c[1])) for c in cells],
                          custom_build_dir)
         self._generation += 1
-        self.library_match_list.request(self._pending[0])
         if not self._pending[0]:
+            self.library_match_list.request([])
             self._debounce.stop()
             (self.card, self._error, self._loading) = (None, "", False)
             self._render()
@@ -291,6 +291,9 @@ class AirportsCard(QGroupBox):
     def _ask(self):
         (cells, folder) = self._pending
         generation = self._generation
+        # Once the selection settles, as the Mac asks after its card's
+        # debounce (BuildPane.refreshAirportCard): never a match a click.
+        self.library_match_list.request(cells)
 
         def work():
             from o4_engine import build_airports as CARD

@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 
 __all__ = ["STAR_COLOR", "MIN_SQUARE_PX", "hit", "draw_star"]
 
@@ -53,11 +53,66 @@ def hit(r, px: float, scale: float, point) -> bool:
 
 def draw_star(painter, r, px: float, scale: float, pinned: bool = True) -> None:
     """The star of tile rect ``r``: filled for a favorite, outlined
-    otherwise."""
+    otherwise -- one blit of a star rendered once per size and quarter-
+    pixel offset (#2413: stroking a path through the scene's ZL19
+    transform for each tile cost a fifth of a far-zoom frame)."""
     box = _star_box(r, px, scale)
     if box is None:
         return
     cx, cy, size = box
+    unit = 1.0 / max(scale, 1e-12)
+    side = round(size * scale) + 2 * _HALO_PX + 1
+    # The star's corner in screen pixels (the view scrolls by whole
+    # pixels): a whole-pixel corner for the blit and the quarter-pixel
+    # remainder rendered into the sprite, so it lands 1:1, unresampled.
+    (x, fx) = _split(cx * scale - side / 2)
+    (y, fy) = _split(cy * scale - side / 2)
+    device = painter.device()
+    ratio = float(device.devicePixelRatioF()) if device is not None else 1.0
+    smooth = bool(painter.renderHints() & QPainter.Antialiasing)
+    sprite = _sprite(side, size * scale, fx, fy, pinned, ratio, smooth)
+    painter.drawPixmap(QRectF(x * unit, y * unit, side * unit, side * unit),
+                       sprite, QRectF(sprite.rect()))
+
+
+#: Room around the star for its halo and outline (screen px).
+_HALO_PX = 2
+_SPRITES: dict = {}
+
+
+def _split(value: float):
+    """``(whole, quarter)``: ``value`` as a whole pixel plus its
+    remainder rounded to a quarter pixel."""
+    whole = math.floor(value)
+    quarter = round((value - whole) * 4) / 4
+    return (whole + 1, 0.0) if quarter >= 1.0 else (whole, quarter)
+
+
+def _sprite(side: int, size_px: float, fx: float, fy: float, pinned: bool,
+            ratio: float, smooth: bool) -> QPixmap:
+    """The star, ``size_px`` across, centred ``(fx, fy)`` past the middle
+    of a transparent ``side`` square, at pixel ratio ``ratio``,
+    antialiased when the map's painter is (``smooth``)."""
+    key = (side, round(size_px, 2), fx, fy, pinned, ratio, smooth)
+    sprite = _SPRITES.get(key)
+    if sprite is not None:
+        return sprite
+    sprite = QPixmap(math.ceil(side * ratio), math.ceil(side * ratio))
+    sprite.setDevicePixelRatio(ratio)
+    sprite.fill(Qt.transparent)
+    painter = QPainter(sprite)
+    painter.setRenderHint(QPainter.Antialiasing, smooth)
+    _paint_star(painter, side / 2 + fx, side / 2 + fy, size_px, pinned)
+    painter.end()
+    if len(_SPRITES) > 256:
+        _SPRITES.clear()
+    _SPRITES[key] = sprite
+    return sprite
+
+
+def _paint_star(painter, cx: float, cy: float, size: float,
+                pinned: bool) -> None:
+    """The star itself, ``size`` across, in the painter's own units."""
     corners = _star_points(cx, cy, size * 0.5)
     path = QPainterPath()
     path.moveTo(QPointF(*corners[0]))

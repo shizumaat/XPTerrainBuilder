@@ -20,7 +20,7 @@ def test_a_separate_piece_near_its_anchor_puts_its_zero_on_the_ground():
                      4: _near(400.0, -1.0), 5: _near(500.0, 32.32, near=False),
                      6: _near(600.0, 0.51, zero=-0.2)})
     assert (got[2].rule, got[2].aloft_m) == ("zero", 32.32)
-    assert (got[3].rule, got[4].rule, got[4].aloft_m) == ("zero", "zero", -1.0)
+    assert (got[3].rule, got[4].rule, got[4].aloft_m) == ("zero", "free", -1.0)
     assert got[5] == ga.Attached("free")
     assert got[6].aloft_m == 0.71
 
@@ -37,3 +37,11 @@ def test_twins_at_one_height_get_one_verdict_whatever_their_ground():
     a = ga.attach({2: _near(200.0, 1.7, zero=0.0)})[2]
     b = ga.attach({7: _near(900.0, 1.7, zero=0.0)})[7]
     assert a == b == ga.Attached("zero", 1.7)
+
+
+def test_a_piece_drawn_under_its_zero_stands_on_its_own_underside():
+    """A pier drawn 15 m under its deck's zero: near or far, one verdict."""
+    got = ga.attach({1: _near(0.0, -15.2), 2: _near(900.0, -15.2, near=False),
+                     3: _near(50.0, -0.5)})
+    assert got[1].rule == got[2].rule == "free" and got[1].aloft_m == -15.2
+    assert got[3].rule == "zero"

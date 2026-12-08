@@ -23,7 +23,12 @@ is WITHDRAWN).  Which ground:
   ground, not over its building).  ``group_record`` stands it where
   something outside the plan holds it, if anything does.
 * ``free`` -- far from its anchor: its own underside on the ground where
-  it stands (12-08o; the anchor's zero means nothing there).
+  it stands (12-08o; the anchor's zero means nothing there); and near it,
+  a piece drawn more than ``bar_m`` UNDER its zero line (12-08n (3)'s
+  zero is for an object drawn at ground level: a bridge pier parted from
+  its deck reaches 15 m under the deck's zero, and its twins far from the
+  anchor stand on their own underside -- one verdict for twins; lane
+  lb12r2f's reading, asked of the owner).
 
 Heights are each structure's frame (``airport/group_frame``).  Nothing
 here names a pack, an object or an airport."""
@@ -76,10 +81,13 @@ def _over_zero(p: Piece) -> "float | None":
     return round(p.low - p.zero, 3)
 
 
-def attach(pieces: _t.Mapping[int, Piece]) -> dict[int, Attached]:
+def attach(pieces: _t.Mapping[int, Piece], bar_m: float = 0.5) -> dict[int, Attached]:
     """``gid -> Attached`` of every piece (module doc)."""
     out: dict[int, Attached] = {}
     for gid, p in sorted(pieces.items()):
         up = _over_zero(p) if len(p.boxes) else None
-        out[gid] = Attached("zero", up) if up is not None else Attached("free")
+        if up is None:
+            out[gid] = Attached("free")
+        else:
+            out[gid] = Attached("zero" if up >= -bar_m else "free", up)
     return out

@@ -689,7 +689,7 @@ def _attach(airport: _t.Any, members_of: _t.Mapping[int, list], cls: _t.Mapping[
         pieces[gid] = Piece(bx, int(u), float(pu), min(ys) if ys else None,
                             frozenset(str(m.id) for m, _ps in mems),
                             None if un is None else -float(un.agl_m), near)
-    got: dict = attach(pieces)
+    got: dict = attach(pieces, GROUND_BAR_M)
     got.update({g: "seed" for g in seeds})
     return got, pieces
 

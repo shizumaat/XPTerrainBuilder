@@ -228,7 +228,11 @@ def connect_lines(res: dict) -> list[str]:
     out.append(f"  STILL SEPARATE, DRAWN MORE THAN {bar} m OVER ITS ZERO "
                f"(12-08p: on its own ground, apart from its neighbours): {len(up)}")
     out.extend(_alone(x) for x in up)
-    rest = sorted((x for x in a if x["over_zero"] <= bar), key=lambda x: -x["over_zero"])
+    down = sorted((x for x in a if x["over_zero"] < -bar), key=lambda x: x["over_zero"])
+    out.append(f"  STILL SEPARATE, DRAWN MORE THAN {bar} m UNDER ITS ZERO (its zero on "
+               f"our ground sinks it that far): {len(down)}")
+    out.extend(_alone(x) for x in down)
+    rest = sorted((x for x in a if -bar <= x["over_zero"] <= bar), key=lambda x: -x["over_zero"])
     out.append(f"  STILL SEPARATE, AT ITS ZERO: {len(rest)}")
     out.extend(_alone(x) for x in rest)
     return out

@@ -76,12 +76,14 @@ def _comp_boxes(cache: _t.Any, path: str) -> "np.ndarray | None":
     if path not in memo:
         geom = cache.geometry(path)
         comps = cache.components(path) if geom is not None else []
-        out = np.empty((len(comps), 6))
-        for i, c in enumerate(comps):
-            v = geom.vertices[np.unique(np.asarray(c.tris).reshape(-1))]
-            out[i] = (v[:, 0].min(), v[:, 0].max(), v[:, 1].min(), v[:, 1].max(),
-                      v[:, 2].min(), v[:, 2].max())
-        memo[path] = out if len(comps) else None
+        out = None
+        if len(comps):
+            vi = [np.asarray(c.tris, np.int64).reshape(-1) for c in comps]
+            at = np.cumsum([0] + [len(x) for x in vi[:-1]])
+            v = np.asarray(geom.vertices, float)[np.concatenate(vi), :3]
+            lo, hi = np.minimum.reduceat(v, at), np.maximum.reduceat(v, at)
+            out = np.column_stack((lo[:, 0], hi[:, 0], lo[:, 1], hi[:, 1], lo[:, 2], hi[:, 2]))
+        memo[path] = out
     return memo[path]
 
 
@@ -204,12 +206,22 @@ def _file_links(cache: _t.Any, path: str, kept: tuple, zy: float, lv: tuple) -> 
         root = np.arange(n)
         # plan x/z, height y (authored)
         cols = (0, 4, 1, 5, 2, 3)
+        # a row already in the chain the first links made largest is not
+        # searched again: its link to another chain is found from that
+        # chain's rows (a searched row meets every row), and two rows
+        # inside it are joined already
+        big = -1
         for s in range(0, len(idx), 2048):
-            p = _pairs(cb, sol, idx[s:s + 2048], idx, lv, cols)
+            rows = idx[s:s + 2048]
+            if big >= 0:
+                rows = rows[root[rows] != root[big]]
+            p = _pairs(cb, sol, rows, idx, lv, cols)
             p = p[root[p[:, 0]] != root[p[:, 1]]]
             if len(p):
                 mv = np.nonzero(root != np.arange(n))[0]
                 root = _components(n, np.vstack((p, np.column_stack((mv, root[mv])))))
+                if big < 0:            # fixed once: a chain only grows
+                    big = int(np.argmax(np.bincount(root[idx])))
         mv = np.nonzero(root != np.arange(n))[0]
         memo[key] = np.column_stack((mv, root[mv]))
     return memo[key]
@@ -250,81 +262,66 @@ def _ring_shapes(airport: _t.Any, pids: _t.Iterable[int]) -> dict[int, _t.Any]:
     return {q: gs[0] if len(gs) == 1 else shapely.union_all(gs) for q, gs in by.items()}
 
 
+def _cross(bx: _Box, lb: np.ndarray, n_mem: int, lv: tuple) -> np.ndarray:
+    """``(k, 2)`` links between the bridges ``lb`` of two placements whose
+    bridges' boxes meet: each side's bridges near the other's are searched
+    against each other, never a placement's own (:func:`_file_links`)."""
+    wall = lv[1]
+    order = np.argsort(bx.mem[lb], kind="stable")
+    lb_s = lb[order]
+    cut = np.searchsorted(bx.mem[lb_s], np.arange(n_mem + 1))
+    has = np.nonzero(np.diff(cut) > 0)[0]
+    env = np.array([[bx.b[lb_s[cut[m]:cut[m + 1]], 0].min(), bx.b[lb_s[cut[m]:cut[m + 1]], 1].min(),
+                     bx.b[lb_s[cut[m]:cut[m + 1]], 2].max(), bx.b[lb_s[cut[m]:cut[m + 1]], 3].max()]
+                    for m in has]).reshape(-1, 4)
+    ma, mc = _near(env, np.arange(len(has)), np.arange(len(has)), wall / 2.0)
+    k = ma < mc
+    out = [np.zeros((0, 2), np.int64)]
+
+    def near_of(rows: np.ndarray, e: np.ndarray) -> np.ndarray:
+        b = bx.b[rows]
+        return rows[(b[:, 2] >= e[0] - wall) & (b[:, 0] <= e[2] + wall)
+                    & (b[:, 3] >= e[1] - wall) & (b[:, 1] <= e[3] + wall)]
+    for x, y in zip(ma[k].tolist(), mc[k].tolist(), strict=True):
+        sa = near_of(lb_s[cut[has[x]]:cut[has[x] + 1]], env[y])
+        sc = near_of(lb_s[cut[has[y]]:cut[has[y] + 1]], env[x])
+        if len(sa) and len(sc):
+            out.append(_pairs(bx.b, bx.solid, sa, sc, lv))
+    return np.vstack(out)
+
+
 def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int], dict]:
     """``(old gid -> joined gid, stats)``: the view's groups a chain of
     bridges joins (module doc); unchanged groups are left out of the map.
     ``stats`` carries the counts, ``seconds``, and for the census the
     boxes (``box``, :class:`_Box`) and the links found (``pairs``, rows of
-    box indices).  Three searches, none over a pair twice: each PART
-    against every bridge; each placement's own bridges (:func:`_file_links`,
-    once per file); and the bridges of two placements whose bridges' boxes
-    meet."""
+    box indices).  Three searches, none over a pair twice: each
+    placement's own bridges (:func:`_file_links`, once per file); the
+    bridges of two placements whose bridges' boxes meet (:func:`_cross`);
+    and each PART against every bridge, read only where no chain joins the
+    two yet."""
     import time
 
     import shapely
 
-    from .footprint_view import _components
+    from .footprint_view import _BATCH, _components
     t0 = time.perf_counter()
     lv = _law(law)
     gap, wall = lv[0], lv[1]
     fv = airport.partition.footprint
     gid = dict(zip(fv.pids.tolist(), fv.gids.tolist(), strict=True))
     bx, mems = _boxes(airport, law, cache)
+    stats_t = round(time.perf_counter() - t0, 2)
     n = len(bx.pid)
     bridge = bx.pid < 0
     stats: dict = {"bridges": int((bridge & bx.node).sum()), "parts": int((~bridge).sum()),
                    "links": 0, "joined_groups": 0, "box": bx,
-                   "pairs": np.zeros((0, 2), np.int64)}
+                   "pairs": np.zeros((0, 2), np.int64), "t_boxes": stats_t}
     lb = np.nonzero(bridge & bx.node)[0]
     lp = np.nonzero(~bridge & bx.node)[0]
     if not len(lb):
         stats["seconds"] = round(time.perf_counter() - t0, 2)
         return {}, stats
-    # (1) each part against every bridge: a part is read by its own
-    # outline where the padded boxes meet
-    pp = _pairs(bx.b, bx.solid, lp, lb, lv)
-    if len(pp):
-        i, j = pp[:, 0], pp[:, 1]
-        lim = np.where(bx.solid[i] & bx.solid[j], wall, gap)
-        shapes = _ring_shapes(airport, sorted(set(bx.pid[i].tolist())))
-        has = np.fromiter((int(q) in shapes for q in bx.pid[i]), bool, count=len(i))
-        ok = ~has
-        t = np.nonzero(has)[0]
-        if len(t):
-            geo = np.empty(len(t), dtype=object)
-            geo[:] = [shapes[int(q)] for q in bx.pid[i[t]]]
-            o = bx.b[j[t]]
-            ok[t] = shapely.distance(geo, shapely.box(o[:, 0], o[:, 1], o[:, 2], o[:, 3])) <= lim[t]
-        pp = pp[ok]
-    # (2) each placement's own bridges, once per file
-    own = [_file_links(cache, path, kept, zy, lv) + at for path, kept, zy, at in mems]
-    own = np.vstack(own) if own else np.zeros((0, 2), np.int64)
-    # (3) the bridges of two placements whose bridges' boxes meet
-    mb = bx.mem[lb]
-    order = np.argsort(mb, kind="stable")
-    lb_s, mb_s = lb[order], mb[order]
-    cut = np.searchsorted(mb_s, np.arange(len(mems) + 1))
-    has_b = np.nonzero(np.diff(cut) > 0)[0]
-    env = np.array([[bx.b[lb_s[cut[m]:cut[m + 1]], 0].min(), bx.b[lb_s[cut[m]:cut[m + 1]], 1].min(),
-                     bx.b[lb_s[cut[m]:cut[m + 1]], 2].max(), bx.b[lb_s[cut[m]:cut[m + 1]], 3].max()]
-                    for m in has_b]).reshape(-1, 4)
-    ma, mc = _near(env, np.arange(len(has_b)), np.arange(len(has_b)), wall / 2.0)
-    k = ma < mc
-    cross = []
-    for a, c in zip(has_b[ma[k]].tolist(), has_b[mc[k]].tolist(), strict=True):
-        ra, rc = lb_s[cut[a]:cut[a + 1]], lb_s[cut[c]:cut[c + 1]]
-        ea, ec = env[np.searchsorted(has_b, a)], env[np.searchsorted(has_b, c)]
-        sa = ra[(bx.b[ra, 2] >= ec[0] - wall) & (bx.b[ra, 0] <= ec[2] + wall)
-                & (bx.b[ra, 3] >= ec[1] - wall) & (bx.b[ra, 1] <= ec[3] + wall)]
-        sc = rc[(bx.b[rc, 2] >= ea[0] - wall) & (bx.b[rc, 0] <= ea[2] + wall)
-                & (bx.b[rc, 3] >= ea[1] - wall) & (bx.b[rc, 1] <= ea[3] + wall)]
-        if len(sa) and len(sc):
-            cross.append(_pairs(bx.b, bx.solid, sa, sc, lv))
-    cross = np.vstack(cross) if cross else np.zeros((0, 2), np.int64)
-    pairs = np.vstack((pp, own, cross)).astype(np.int64)
-    i, j = pairs[:, 0], pairs[:, 1]
-    stats["links"] = int(len(pp) + len(cross))
-    stats["pairs"] = pairs
     # nodes: one per group, then the bridges
     gids = sorted({gid[int(q)] for q in bx.pid[~bridge] if gid.get(int(q), -1) >= 0})
     at = {g: x for x, g in enumerate(gids)}
@@ -334,9 +331,48 @@ def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int]
         node_of[x] = at[g] if g >= 0 else -1
     nb = np.nonzero(bridge)[0]
     node_of[nb] = len(gids) + np.arange(len(nb))
-    a, c = node_of[i], node_of[j]
-    k = (a >= 0) & (c >= 0)
-    root = _components(len(gids) + len(nb), np.column_stack((a[k], c[k])))
+    nn = len(gids) + len(nb)
+    # (1) each placement's own bridges, once per file
+    own = [_file_links(cache, path, kept, zy, lv) + at for path, kept, zy, at in mems]
+    own = np.vstack(own) if own else np.zeros((0, 2), np.int64)
+    stats["t_own"] = round(time.perf_counter() - t0, 2)
+    # (2) the bridges of two placements whose bridges' boxes meet
+    cross = _cross(bx, lb, len(mems), lv)
+    stats["t_cross"] = round(time.perf_counter() - t0, 2)
+    found = [own, cross]
+    root = _components(nn, node_of[np.vstack(found)])
+    # (3) each part against every bridge: a part is read by its own
+    # outline where the padded boxes meet -- in batches, a pair whose two
+    # ends one chain already joins never read (as ``footprint_view._link``)
+    pp = _pairs(bx.b, bx.solid, lp, lb, lv)
+    shapes = _ring_shapes(airport, sorted(set(bx.pid[pp[:, 0]].tolist()))) if len(pp) else {}
+    done, step, links = 0, _BATCH, int(len(cross))
+    while done < len(pp):
+        b_ = pp[done:done + step]
+        done += step
+        step *= 2
+        i, j = b_[:, 0], b_[:, 1]
+        a, c = node_of[i], node_of[j]
+        b_ = b_[(a >= 0) & (root[np.maximum(a, 0)] != root[c])]
+        if not len(b_):
+            continue
+        i, j = b_[:, 0], b_[:, 1]
+        lim = np.where(bx.solid[i] & bx.solid[j], wall, gap)
+        has = np.fromiter((int(q) in shapes for q in bx.pid[i]), bool, count=len(i))
+        ok = ~has
+        t = np.nonzero(has)[0]
+        if len(t):
+            geo = np.empty(len(t), dtype=object)
+            geo[:] = [shapes[int(q)] for q in bx.pid[i[t]]]
+            o = bx.b[j[t]]
+            ok[t] = shapely.distance(geo, shapely.box(o[:, 0], o[:, 1], o[:, 2], o[:, 3])) <= lim[t]
+        if ok.any():
+            found.append(b_[ok])
+            links += int(ok.sum())
+            root = _components(nn, node_of[np.vstack(found)])
+    stats["links"] = links
+    stats["t_parts"] = round(time.perf_counter() - t0, 2)
+    stats["pairs"] = np.vstack(found).astype(np.int64)
     out: dict[int, int] = {}
     first: dict[int, int] = {}
     for x, g in enumerate(gids):

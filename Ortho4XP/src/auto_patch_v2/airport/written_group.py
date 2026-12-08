@@ -12,7 +12,7 @@ zero, ``TILTED`` stripped (``obj8_split.SEAT_OWNED_DIRECTIVES``) -- the
 roof then tipped off the walls (PHLI 1.0.608).
 
 The rule: when any piece of a group is written, every piece of it is
-written -- one seat, the group's zero (``group_anchor``, ``touch_seat``),
+written -- one seat, the group's zero (``touch_seat``),
 no seat directive.  The terrain is not touched here: the pads were
 solved under each foot before the stage, so a stepped bottom keeps its
 stepped pads.

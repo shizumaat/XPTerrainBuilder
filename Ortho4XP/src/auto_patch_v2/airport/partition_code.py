@@ -108,7 +108,6 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.free_column",
     "auto_patch_v2.airport.free_line",
     "auto_patch_v2.airport.ground_shell",
-    "auto_patch_v2.airport.group_anchor",
     "auto_patch_v2.airport.hanging_objects",
     "auto_patch_v2.airport.hung_rows",
     "auto_patch_v2.airport.hung_wall_seat",

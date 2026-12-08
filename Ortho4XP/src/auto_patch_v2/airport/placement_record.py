@@ -117,10 +117,11 @@ class Body:
     #: #2144: the deck warp this body bakes -- its track and pier feet
     #: (``deck_profile``; ``obj8_split.BodyCut.warp``), () for none
     warp: tuple = ()
-    #: stage 5 (V5, RULINGS 2026-12-02a): the body stands at its GROUP's
-    #: one DSF point (``group_anchor``) and its file keeps the PRISTINE y
-    #: -- the row lifts it (:meth:`row_agl`).  The member's ``zero_y`` the
-    #: row takes off, or ``None`` for a file that bakes its y (the rest)
+    #: stage 5 (V5, RULINGS 2026-12-02a): a file keeping the PRISTINE y,
+    #: its row lifting it (:meth:`row_agl`).  The member's ``zero_y`` the
+    #: row takes off, or ``None`` for a file that bakes its y.  Nothing
+    #: sets it since #2405 retired V5's group point (a body stands on its
+    #: placement's own anchor, ``drawn_anchor``)
     unbaked_zero_y: float | None = None
 
     def keeps_y(self) -> bool:

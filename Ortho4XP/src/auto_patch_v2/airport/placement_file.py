@@ -425,10 +425,10 @@ def _cut_and_file(record: Split, m: Member, write: bool, counts: dict[str, int],
     one body, its slab's up faces re-emitted as draped geometry
     (``obj8_split``'s drape cut, ``drape_law``).  ``cut_log``, when given,
     keeps each WRITTEN record's cut args by its index in ``splits`` — what
-    :func:`recut` reads (#2110 R3 §1.1).  ``reanchor`` (stage 5 V5,
-    ``group_anchor.reanchor``) re-anchors a WRITTEN record's group bodies
-    at their group's one DSF point; a kept-whole or draped placement is
-    never asked."""
+    :func:`recut` reads (#2110 R3 §1.1).  ``reanchor`` (#2405,
+    ``drawn_anchor.at_row``) puts a WRITTEN record's bodies on its
+    placement's own anchor, seated by their rows; a kept-whole placement
+    is never asked."""
     bodies = record.bodies
     drape_comps = frozenset(drape_comps) if drape_law is not None else frozenset()
     if drape_comps or m.zero_y:
@@ -468,8 +468,8 @@ def _cut_and_file(record: Split, m: Member, write: bool, counts: dict[str, int],
         _note_tilted_kept_whole(m, counts, tilted_whole, index)
         whole.append(record)
         return
-    if reanchor is not None and not drape_comps:
-        record = reanchor(record, m)            # V5: one DSF point per group
+    if reanchor is not None:
+        record = reanchor(record, m)            # #2405: on its placement's anchor
     # R1 (#1214 round 3): every body is named for what its file bakes,
     # whatever pass moved its anchor last
     record = _dc.replace(record, bodies=tuple(named_body(m, b) for b in record.bodies))

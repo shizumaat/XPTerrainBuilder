@@ -541,7 +541,6 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.grade_ledger",
     "auto_patch_v2.airport.ground_route_ways",
     "auto_patch_v2.airport.ground_shell",
-    "auto_patch_v2.airport.group_anchor",
     "auto_patch_v2.airport.group_attach",
     "auto_patch_v2.airport.group_frame",
     "auto_patch_v2.airport.group_perimeter",

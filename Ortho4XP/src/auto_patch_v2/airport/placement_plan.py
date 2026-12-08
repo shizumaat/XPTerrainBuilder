@@ -95,7 +95,6 @@ from . import free_column as _fcol                               # #1908
 from . import terrain_base as _tb                                # #1884 r2
 from . import isolated_seat as _iso_seat                         # §9a
 from . import footprint_view as _fview                           # RULINGS 2026-12-02a
-from . import group_anchor as _ganchor                           # stage 5 (V5)
 from . import written_group as _wgroup                           # RULINGS 2026-12-03b
 from . import one_zero as _oz                                    # RULINGS 2026-12-04a/b
 from .cut_portal_seat import PORTAL_PLATE as _PORTAL_PLATE       # 12-04a (6) tunnels
@@ -301,10 +300,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                  # #1884: ``routable(lat, lon)`` — another DSF of the pack
                  # carries a body standing there (``tile_route``)
                  routable: "_t.Callable[[float, float], bool] | None" = None,
-                 # #2075: the ``sim/exclude_obj`` boxes of the packs drawn
-                 # above this one (``exclusion.boxes_above``); a body is
-                 # drawn exactly when its placement is (``drawn_anchor``)
-                 exclusions: _t.Sequence = (),
                  # #1908: ``free_column.law_of([placement])``; ``None`` disarms
                  free_column: "_fcol._ColumnLaw | None" = None,
                  # §9a (#2063 round 3, RULINGS 2026-11-13y (5)): an ISOLATED
@@ -465,10 +460,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
 
     def _drawn(r, mm=None, fp=None):
         # #2112: a deck in plates seats each plate on its own end lines
-        # (``deck_plates``), then (#2075) no body is anchored where X-Plane
-        # drops it (``drawn_anchor``)
+        # (``deck_plates``)
         r = _dpl.split_record(r, mm, fp, surface, counts)
-        r = _da.drawn_as_placed(r, exclusions, surface, tile_box, counts)
         # #2356 row 21: no body drapes on a walled cut's rise (``cut_rise``)
         return _rise.bodies_off_rise(r, getattr(surface, "rises", None), surface)
     counts: dict[str, int] = {"placements": 0, "split": 0, "kept": 0, "bodies": 0,
@@ -583,13 +576,11 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _softp = _soft.soft_pids(plan, _groups, _free_law().solid)
     _soft_roots = frozenset(_fview.group_root(_groups[q]) for q in _softp
                             if _groups.get(q, _fview.FREE) != _fview.FREE)
-    # stage 5 (V5): one DSF point per (group, tile), elected once
-    _gpts = _ganchor.elect(plan, _gw, _gz, surface, exclusions,
-                           tol_m=authored_keep_tol_m, band_m=foot_band_m,
-                           contact_tol_m=split_tol_m)
-
     def _reanchor(r, mm):
-        return _ganchor.reanchor(r, mm, _gpts, _root_of, surface, exclusions, counts)
+        # #2405 (owner 2026-12-07T20:08Z): the LAST anchor of every written
+        # body is its placement's own point, seated by its row
+        # (``drawn_anchor``; also #2075: drawn exactly when its placement is)
+        return _da.at_row(r, surface, counts)
     # Q5 (RULINGS 2026-12-02a): no group zero leaves a standing part afloat
     _float_bar = ((float(split_bar.bar_m), float(split_tol_m))
                   if split_bar is not None else None)

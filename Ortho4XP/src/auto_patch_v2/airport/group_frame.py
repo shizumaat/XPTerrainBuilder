@@ -24,13 +24,23 @@ same on both sides of a tile edge.
 DEM at the unit's anchor (the reader's own ``anchor_z`` is that DEM read:
 measured KMCI 42 / LDSP 6 units, within 0.5 mm of the plan's).
 
+A SELF-PLACED family (:func:`self_placed`; review §3's pack facts, owner
+RULINGS 2026-12-08c (1)) is one X-Plane already stands right on our
+ground: ONE row on its anchor point, not an ``OBJECT_MSL`` conversion,
+its anchor on its own geometry and its lowest geometry at its ground
+line (``y`` within the ground bar of ``-agl_m``).  An object of such
+families with no floor of its own (aircraft, vehicles, stairs on their
+wheels or feet) is left on the ground as authored, whatever pavement it
+stands on (lane lb12r2d: KMCI's 772 at 12.9 m off the routed apron took
+a fuselage door line and sank 5.45 m).
+
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
 
 import collections
 import typing as _t
 
-__all__ = ["pid_p", "reference", "references"]
+__all__ = ["pid_p", "reference", "references", "self_placed"]
 
 
 def _dem_at(airport: _t.Any, lat: float, lon: float) -> "float | None":
@@ -105,3 +115,35 @@ def references(groups: _t.Mapping[int, int], area: _t.Mapping[int, float],
         if r is not None:
             out[g] = r
     return out
+
+
+def self_placed(units: _t.Sequence[_t.Any], box: _t.Mapping[int, tuple],
+                to_xy: _t.Callable, *, reach_m: float, bar_m: float) -> frozenset:
+    """The indices of the SELF-PLACED units (module doc): one row, no
+    ``zero_y``, the anchor within ``reach_m`` of its parts' plan boxes
+    (``box``: pid -> ``(e0, n0, e1, n1)`` in the frame of ``to_xy(lon,
+    lat)``) and the lowest solid part's ``base_y`` within ``bar_m`` of
+    ``-agl_m``."""
+    import numpy as np
+    out = set()
+    for ui, u in enumerate(units):
+        if len(u.members) != 1:
+            continue
+        m = u.members[0]
+        parts = list(m.parts)
+        if not parts or float(getattr(m, "zero_y", 0.0) or 0.0) != 0.0:
+            continue
+        solid = [p for p in parts if not getattr(p, "line", False)] or parts
+        low = min(float(p.base_y) for p in solid)
+        if abs(low + float(getattr(u, "agl_m", 0.0) or 0.0)) > bar_m:
+            continue
+        bs = [box[int(p.pid)] for p in parts if int(p.pid) in box]
+        if not bs:
+            continue
+        x, y = (float(np.ravel(v)[0]) for v in to_xy(np.array([float(u.anchor[1])]),
+                                                    np.array([float(u.anchor[0])])))
+        gap = min(max(b[0] - x, 0.0, x - b[2]) ** 2 + max(b[1] - y, 0.0, y - b[3]) ** 2
+                  for b in bs) ** 0.5
+        if gap <= reach_m:
+            out.add(ui)
+    return frozenset(out)

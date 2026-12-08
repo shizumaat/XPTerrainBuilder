@@ -558,7 +558,10 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         if rec.cls == "building" and (seed or gid in placed or air):
             stats["isolation"][gid] = (seed, gid in placed, air, 0 if rec.door_line is None
                                        else int(rec.door_line.stations))
-        if rec.cls == "building" and _isolates(seed, gid in placed, air):
+        held = stands.get(gid, ("",))[0] == "held"
+        if rec.cls == "building" and not held and _isolates(seed, gid in placed, air):
+            # (a piece held by what stands outside the plan moves with it,
+            # 12-08p (C): never isolated)
             # I5: a body standing on the airside takes it as it is -- no door
             # line, no pad; read on S at its lowest contact feet
             rec = _dc.replace(rec, cls="isolated", door_line=None, door_xy=(), door_cells=())

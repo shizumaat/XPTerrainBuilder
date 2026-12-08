@@ -415,6 +415,9 @@ class MapView(QGraphicsView):
         #: ``O4_Qt_Fly_Layer.FlyLayer.set_shown``); None: the Build view's.
         self.fly_key = None
         self._key_hits = []
+        #: How far above the viewport's bottom the key and the ZL pill
+        #: reach (last paint): the scan status stacks above them.
+        self._chrome_lift = 0
         #: The Favorite stars on built tiles (#2033): the Build view's only.
         self.favorite_stars = True
 
@@ -441,7 +444,9 @@ class MapView(QGraphicsView):
 
     def _make_scan_status(self):
         """Bottom-right overlay shown while installed scenery is being read
-        (a label + slim progress bar; hidden when no scan is running).  A
+        (a label + slim progress bar; hidden when no scan is running),
+        stacked above the ZL pill and the key like the Mac's
+        ScanProgressChip (owner 2026-12-08: it drew on top of the key).  A
         viewport child, so it must be re-pinned on resize and after every
         scroll (QAbstractScrollArea drags viewport children when
         panning)."""
@@ -490,7 +495,8 @@ class MapView(QGraphicsView):
         self.scan_status.adjustSize()
         self.scan_status.move(
             self.viewport().width() - self.scan_status.width() - 10,
-            self.viewport().height() - self.scan_status.height() - 10,
+            self.viewport().height() - self.scan_status.height()
+            - max(self._chrome_lift, QTKEY.MARGIN) - 6,
         )
 
     # ------------------------------------------------------------------
@@ -1360,7 +1366,12 @@ class MapView(QGraphicsView):
         # one row above it (owner 2026-11-12T22:05Z).
         pill, self._key_hits = QTKEY.paint_key(
             painter, QRectF(self.viewport().rect()), self._key_items())
-        self._draw_zoom_badge(painter, pill.height() + 6 if self._key_hits else 0)
+        badge = self._draw_zoom_badge(painter, pill.height() + 6 if self._key_hits else 0)
+        lift = round(self.viewport().rect().bottom() - badge.top())
+        if lift != self._chrome_lift:
+            self._chrome_lift = lift
+            if self.scan_status.isVisible():
+                QTimer.singleShot(0, self._place_scan_status)
         painter.end()
 
     def _key_items(self) -> list:
@@ -1386,7 +1397,7 @@ class MapView(QGraphicsView):
     def _draw_zoom_badge(self, painter, lift=0.0):
         """Bottom-right badge, ``lift`` px above the key: the tile zoom the
         view equates to, and the overzoom factor past the imagery source's
-        ceiling (mac-app parity, #1315)."""
+        ceiling (mac-app parity, #1315).  Returns the badge's rect."""
         view_zl = max(2, math.ceil(self._zoom - 1e-6))
         at_limit = view_zl > self._provider_max_zl
         text = OVERZOOM.badge_text(view_zl, self._display_code,
@@ -1403,6 +1414,7 @@ class MapView(QGraphicsView):
         painter.setPen(QColor(255, 165, 60) if at_limit
                        else QColor(235, 238, 245, 220))
         painter.drawText(badge, Qt.AlignCenter, text)
+        return badge
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)

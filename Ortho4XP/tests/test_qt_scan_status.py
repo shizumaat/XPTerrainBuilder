@@ -7,7 +7,9 @@ Contract:
 - determinate when the entry total is known, busy (range 0,0) when not
 - pinned to the bottom-right corner across resizes and pans (viewport
   children get dragged by QAbstractScrollArea scrolling — the same trap
-  the legend re-pin covers)
+  the legend re-pin covers), stacked ABOVE the ZL pill and the map key
+  like the Mac's ScanProgressChip (owner 2026-12-08: "the 'Reading
+  world pack' progress bar is drawing on top of the map key")
 """
 
 import os
@@ -23,6 +25,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+import O4_Map_Key_Text as KEYTEXT  # noqa: E402
 import O4_Qt_Map as QTMAP  # noqa: E402
 
 
@@ -82,17 +85,37 @@ def _bottom_right_gap(view):
     )
 
 
+def _painted(view):
+    for _ in range(4):
+        view.viewport().repaint()
+        QApplication.processEvents()
+
+
 def test_pinned_bottom_right_across_resize_and_pan(view):
     view.show()
     view.set_scan_status("Reading installed scenery…", 1, 2)
-    assert _bottom_right_gap(view) == (10, 10)
+    _painted(view)
+    gap = _bottom_right_gap(view)
+    assert gap[0] == 10
     view.resize(600, 400)
-    QApplication.processEvents()
-    assert _bottom_right_gap(view) == (10, 10)
+    _painted(view)
+    assert _bottom_right_gap(view) == gap
     # A pan scrolls the viewport, which drags child widgets — the overlay
     # must be re-pinned by scrollContentsBy.
     view.scrollContentsBy(37, -18)
-    assert _bottom_right_gap(view) == (10, 10)
+    assert _bottom_right_gap(view) == gap
+
+
+@pytest.mark.parametrize("key", [[], list(KEYTEXT.SHORT)[:4]])
+def test_stacked_above_the_zl_pill_and_the_key(view, key):
+    view.fly_key = lambda: key
+    view.show()
+    view.set_scan_status("Reading the World pack…", 40, 100)
+    _painted(view)
+    metrics = view.viewport().fontMetrics()
+    pill = metrics.height() + 8
+    chrome = 10 + pill + (pill + 6 if key else 0)     # margin, ZL, key
+    assert _bottom_right_gap(view)[1] >= chrome + 6 - 1
 
 
 def test_done_clamped_to_total(view):

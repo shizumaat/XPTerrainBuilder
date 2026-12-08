@@ -124,6 +124,7 @@ def test_no_items_no_pill(qapp):
 
 def test_the_zl_pill_moves_up_one_row_above_the_key(qapp, tmp_path, monkeypatch):
     from unittest import mock
+    from PySide6.QtCore import QRectF
 
     import O4_Qt_Map as QTMAP
     monkeypatch.setattr(QTMAP, "livemap_cache_dir", lambda: str(tmp_path / "livemap"))
@@ -133,7 +134,7 @@ def test_the_zl_pill_moves_up_one_row_above_the_key(qapp, tmp_path, monkeypatch)
     view.resize(900, 600)
     lifts = []
     with mock.patch.object(view, "_draw_zoom_badge",
-                           side_effect=lambda _p, lift=0.0: lifts.append(lift)):
+                           side_effect=lambda _p, lift=0.0: lifts.append(lift) or QRectF()):
         view.grab()                                    # Build view, nothing on the map
         view.fly_key = lambda: ["full", "building"]    # the Fly view's key
         view.grab()

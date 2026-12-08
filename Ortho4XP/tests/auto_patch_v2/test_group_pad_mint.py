@@ -55,20 +55,27 @@ def test_the_mint_keeps_off_the_airside_other_pads_and_small_and_excepted():
     assert n["groups"] == 5                   # the soft group is excepted
 
 
-def test_the_seat_reads_a_root_pad_at_its_root_y():
-    """A pad no cluster minted, lying in one group's root footprint, is that
-    group's at the ROOT's own y (``constraints/group_pads._rooted``): never
-    the tread a storey above walls coming down a slope (CYYZ g12013)."""
+def test_the_seat_reads_a_g3b_pad_at_its_root_y():
+    """A pad the G3b mint named for a group (its refs carried in
+    ``PAD_REFUSED``) is that group's at the ROOT's own y
+    (``constraints/group_pads._rooted``): never the tread a storey above
+    walls coming down a slope (CYYZ g12013); a pad it did not name is not
+    claimed (CYYZ building24, an apron-fronting pad, stays unowned)."""
+    from auto_patch_v2.classify.evidence import PAD_REFUSED
     from auto_patch_v2.constraints import group_pads as GP
     low = _rec(7, 0, 0, 20, 20)
     low = M.GroupRecord(7, "building", (7,), ("dsf:obj7",), (),
                         levels=(M.Level("root", -6.36, 400.0, 1, low.levels[0].rings, 0.0,
                                         0.0, 0.0, "none", True, "root:thin", None, (0, 0)),),
                         at=(0, 0))
-    polys = [(1, "building9", [], box(1, 1, 19, 19)), (2, "building10", [], box(15, 0, 45, 20))]
-    got = GP._rooted(_airport([low, _rec(8, 100, 0, 20, 20)]), polys,
-                     ["building9", "building10"], frozenset())
-    assert got == {"building9": (7, -6.36)}     # building10: half outside any root
+    keep = dict(PAD_REFUSED)
+    try:
+        PAD_REFUSED["group_pads"] = {"refs": {"building9": 7}}
+        got = GP._rooted(_airport([low, _rec(8, 100, 0, 20, 20)]), frozenset())
+    finally:
+        PAD_REFUSED.clear()
+        PAD_REFUSED.update(keep)
+    assert got == {"building9": (7, -6.36)}
 
 
 def test_the_mint_leaves_a_tunnel_mouths_ground_out():

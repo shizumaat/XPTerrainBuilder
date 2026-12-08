@@ -4,9 +4,9 @@
 OWNERSHIP BY PROVENANCE (R1).  A pad (its base ref, ``cluster_pad.
 _base_ref``) belongs to the group holding most parts of the cluster(s) it
 was minted for (``cluster_pad._face_map``'s pad -> clusters reading, the
-clusters' part ids, the groups).  A pad no cluster minted that lies
-:data:`ROOT_COVER` in one group's ROOT footprint is that group's G3b pad
-(``classify/group_pad_mint``) at that root's own ``y`` (spec
+clusters' part ids, the groups).  A pad the G3b mint named for a group
+(``classify/group_pad_mint``, its refs carried in ``PAD_REFUSED``) is that
+group's at its ROOT's own ``y`` (spec
 beta12-seating-core §4.2; owner RULINGS 2026-12-08o/p: the pad is the
 group's own place, never the tread a storey above walls that come down a
 slope).  Only a pad neither reading claims goes to the group most contact
@@ -50,9 +50,6 @@ LEVEL_CELLS_MIN = 50
 FEET_M = 0.05
 #: the least contact cells that give a pad no cluster minted to a group
 OWN_CELLS_MIN = 4
-#: a pad no cluster minted is a group's root pad with this share of its area
-#: in that group's root footprint (G3b mints the footprint itself: ~1)
-ROOT_COVER = 0.9
 
 
 @_dc.dataclass(frozen=True)
@@ -98,41 +95,19 @@ def _provenance(planar, law, airport, groups: _t.Mapping[int, int],
     return out
 
 
-def _rooted(airport, polys: list, keys: list, skip: _t.Container[int]
-            ) -> dict[str, tuple[int, float]]:
-    """``pad key -> (gid, root y)`` of the pads lying :data:`ROOT_COVER` in
-    one seated group's root footprint (module doc, R1)."""
-    from shapely.ops import unary_union
-    from shapely.strtree import STRtree
-
-    from ..classify.group_pad_mint import root_footprint
-    recs = getattr(airport, "group_records", None) or ()
-    if not recs:
+def _rooted(airport, skip: _t.Container[int]) -> dict[str, tuple[int, float]]:
+    """``pad ref -> (gid, root y)`` of the G3b pads (module doc, R1): the
+    refs the mint named for a group (``classify.evidence.PAD_REFUSED
+    ["group_pads"]["refs"]``, carried with the classify record), each at
+    its group's root level."""
+    from ..classify.evidence import PAD_REFUSED
+    refs = (PAD_REFUSED.get("group_pads") or {}).get("refs") or {}
+    if not refs:
         return {}
-    enter = airport.frame.entry()
-    feet, owner = [], []
-    for r in recs:
-        root = next((lv for lv in r.levels if lv.kind == "root"), None)
-        if r.excepted or r.gid in skip or root is None or not root.rings:
-            continue
-        f = root_footprint(r, enter)
-        if not f.is_empty:
-            feet.append(f)
-            owner.append((int(r.gid), float(root.y)))
-    if not feet:
-        return {}
-    tree = STRtree(feet)
-    shape: dict[str, list] = {}
-    for p, k in zip(polys, keys, strict=True):
-        shape.setdefault(k, []).append(p[3])
-    out: dict[str, tuple[int, float]] = {}
-    for k, ps in shape.items():
-        u = unary_union(ps)
-        hit = [int(i) for i in tree.query(u)
-               if u.area > 0.0 and u.intersection(feet[int(i)]).area >= ROOT_COVER * u.area]
-        if hit:
-            out[k] = owner[min(hit)]
-    return out
+    root = {int(r.gid): lv.y for r in getattr(airport, "group_records", None) or ()
+            for lv in r.levels if lv.kind == "root"}
+    return {str(k): (int(g), float(root[int(g)])) for k, g in refs.items()
+            if int(g) in root and int(g) not in skip}
 
 
 def _cells_over(tree, keys: list, cells: _t.Mapping[int, list]
@@ -235,8 +210,7 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     keys = [str(_pad_key(p[1])) for p in polys]
     over = _cells_over(STRtree([p[3] for p in polys]), keys, cells)
     prov = _provenance(planar, law, airport, groups, skip)
-    rooted = {k: v for k, v in _rooted(airport, polys, keys, skip).items()
-              if prov.get(_base_ref(k)) is None}
+    rooted = _rooted(airport, skip)
     lands = getattr(getattr(planar, "registries", None), "landings", None) or {}
     storey = storey_m(law)
     owner: dict[str, int] = {}
@@ -244,8 +218,8 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
         if k in owner or k in lands:
             continue
         g = prov.get(_base_ref(p[1]))
-        if g is None and k in rooted:
-            g = rooted[k][0]
+        if g is None and _base_ref(p[1]) in rooted:
+            g = rooted[_base_ref(p[1])][0]
         if g is None and k in over:
             g, hs = max(over[k].items(), key=lambda r: (len(r[1]), -r[0]))
             g = g if len(hs) >= OWN_CELLS_MIN else None
@@ -278,8 +252,8 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
         own = {k: _level(hs, storey) for k, hs in mine.items()}
         lv = _no_riser(_levels(own, {k: unary_union(shapes[k]) for k in plain}, mine, storey),
                        {k: verts[k] for k in plain})
-        lv.update({k: (rooted[k][1], own.get(k, (0.0, 0))[1], "root")
-                   for k in plain if rooted.get(k, (None,))[0] == g})
+        lv.update({k: (rooted[_base_ref(k)][1], own.get(k, (0.0, 0))[1], "root")
+                   for k in plain if rooted.get(_base_ref(k), (None,))[0] == g})
         pads = [_Pad(k, tuple(faces[k]), y, len(mine.get(k, ())), c, how, None,
                     int(np.sum(np.abs(mine[k] - y) <= FEET_M)) if k in mine else 0)
                 for k, (y, c, how) in sorted(lv.items())]

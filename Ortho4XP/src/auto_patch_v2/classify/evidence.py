@@ -966,9 +966,10 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     # seated group no pad above holds gets its root's footprint, off the
     # airside, at the one minimum floor area; named after every pad above
     from .group_pad_mint import GROUP_PADS, group_pad_pieces
-    grouped = [g for _gid, g in group_pad_pieces(airport, law, parts,
-                                                 None if _airside.is_empty else _airside,
-                                                 _refused_pids(airport))]
+    grouped = sorted(group_pad_pieces(airport, law, parts,
+                                      None if _airside.is_empty else _airside,
+                                      _refused_pids(airport)),
+                     key=lambda gp: (round(gp[1].bounds[1]), round(gp[1].bounds[0])))
     PAD_REFUSED["group_pads"] = dict(GROUP_PADS)
     if GROUP_PADS.get("groups"):
         print("  [pads] group pads (G3b): " + ", ".join(
@@ -1005,8 +1006,9 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     least = (float(law.tables.structures.building_pad.level_min_m2) if law is not None
              else min_area)
     order = sorted(parts, key=lambda g: (round(g.bounds[1]), round(g.bounds[0])))
-    for i_part, part in enumerate(order + sorted(
-            grouped, key=lambda g: (round(g.bounds[1]), round(g.bounds[0])))):
+    # the G3b refs and their groups, for the seat (``constraints/group_pads``)
+    g3b: dict[str, int] = {}
+    for i_part, part in enumerate(order + [g for _gid, g in grouped]):
         if not runway_union.is_empty and part.intersects(runway_union):
             part = part.difference(runway_union)
         k = 0
@@ -1023,6 +1025,10 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
             k += 1
         if k:
             minted += 1
+            if i_part >= len(order):
+                g3b[ref] = int(grouped[i_part - len(order)][0])
+    if "group_pads" in PAD_REFUSED:
+        PAD_REFUSED["group_pads"]["refs"] = g3b
     # THE BARE-GROUND BODY PAD IS WITHDRAWN (owner RULINGS 2026-09-11q;
     # spec §11b (1)).  Round 5 minted a pad here from each bare-ground
     # body's own plan footprint (LEMD pads 123 -> 503) and MEASURED it

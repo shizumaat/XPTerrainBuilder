@@ -967,7 +967,8 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     # airside, at the one minimum floor area; named after every pad above
     from .group_pad_mint import GROUP_PADS, group_pad_pieces
     grouped = [g for _gid, g in group_pad_pieces(airport, law, parts,
-                                                 None if _airside.is_empty else _airside)]
+                                                 None if _airside.is_empty else _airside,
+                                                 _refused_pids(airport))]
     PAD_REFUSED["group_pads"] = dict(GROUP_PADS)
     if GROUP_PADS.get("groups"):
         print("  [pads] group pads (G3b): " + ", ".join(
@@ -1037,6 +1038,19 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     # standing INSIDE an OSM pad still gets that pad's relief offsets
     # (``constraints/pad_relief.py``, §11a (2)) — unchanged.
     return _drop_skirted(airport, law, cache, out, dropped)
+
+
+def _refused_pids(airport: Airport) -> frozenset:
+    """The part ids of the clusters the LAST cluster mint refused by an
+    admission gate (``CLUSTER_PADS["refused"]``; a ``/k`` piece reads its
+    cluster): the G3b mint pads none of their groups."""
+    pids_of = {str(c.id): tuple(getattr(c, "pids", ()) or ())
+               for c in getattr(airport, "clusters", None) or ()}
+    out: set[int] = set()
+    for row in CLUSTER_PADS.get("refused") or ():
+        cid = str(row.get("id", ""))
+        out.update(int(p) for p in pids_of.get(cid) or pids_of.get(cid.rsplit("/", 1)[0], ()))
+    return frozenset(out)
 
 
 #: Issue #68 (lane ``padgate``): a pad piece is INSIDE the airport when at

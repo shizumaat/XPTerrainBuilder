@@ -17,6 +17,13 @@ down a slope (CYYZ g12013: root -6.36, tread 0.0, the seat dropped 4.9 m).
 
 Each piece is minted ONLY:
 
+* for a group most of whose parts are in no cluster the cluster mint
+  REFUSED by an admission gate (``building_evidence``, the tall-base fill, a
+  taxi route over it: the gate says its ground is no building's -- CYYZ's
+  underground taxiway bridges and tunnel pieces, roots 7-8 m down; owner
+  RULINGS 2026-12-08x seats those by their deck, never a pad; listed
+  ``refused``);
+
 * off the airside by ``[design] pad_frontage_m`` (§4.1: a new footprint pad
   never fronts the airside, so stage 1 never holds it; the airside is the
   evidence's own -- the runways and every apt.dat pavement page);
@@ -90,10 +97,12 @@ def _site(rec: _t.Any) -> tuple:
 
 
 def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
-                     airside: _t.Any) -> list[tuple[int, Polygon]]:
+                     airside: _t.Any, refused: _t.Collection[int] = ()
+                     ) -> list[tuple[int, Polygon]]:
     """The G3b pad pieces (module doc): ``(gid, polygon)`` in frame metres,
     ``taken`` the pads already minted, ``airside`` the evidence's runway and
-    pavement union (or ``None``)."""
+    pavement union (or ``None``), ``refused`` the part ids of the clusters
+    the cluster mint refused by an admission gate."""
     from ..geom.parts import nonempty_polygon_parts
     from ..model.group_record import EXCEPTED
     GROUP_PADS.clear()
@@ -107,8 +116,9 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
     shade = _shade(airport, law, enter)
     keep_off = (airside.buffer(front) if airside is not None and not airside.is_empty
                 else None)
-    n: dict[str, _t.Any] = {k: 0 for k in ("groups", "has_pad", "sloped", "no_root",
-                                          "shaded", "fronting", "small", "minted")}
+    n: dict[str, _t.Any] = {k: 0 for k in ("groups", "refused", "has_pad", "sloped",
+                                          "no_root", "shaded", "fronting", "small",
+                                          "minted")}
     n["minted_m2"] = 0.0
     sites: dict[str, list] = {}
     out: list[tuple[int, Polygon]] = []
@@ -116,6 +126,10 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
         if rec.cls in EXCEPTED or not rec.levels:
             continue
         n["groups"] += 1
+        if refused and 2 * sum(int(p) in refused for p in rec.pids) >= len(rec.pids):
+            n["refused"] += 1       # its cluster is no building's (the mint's gate): listed
+            sites.setdefault("refused", []).append(_site(rec))
+            continue
         foot = root_footprint(rec, enter)
         if foot.is_empty:
             n["no_root"] += 1       # feet only (each under level_min_m2): listed

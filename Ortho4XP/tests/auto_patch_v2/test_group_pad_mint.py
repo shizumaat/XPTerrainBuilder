@@ -81,3 +81,13 @@ def test_the_mint_leaves_a_tunnel_mouths_ground_out():
     got = GM.group_pad_pieces(a, Law.load(), [], None)
     assert [g for g, _p in got] == [2] and abs(got[0][1].area - 300.0) < 1e-6
     assert GM.GROUP_PADS["shaded"] == 1
+
+
+def test_a_group_of_a_refused_cluster_gets_no_pad():
+    """A group most of whose parts are in a cluster the cluster mint refused
+    by an admission gate (CYYZ's underground taxiway bridges: no building
+    evidence) mints none and is listed ``refused`` (12-08x: their deck
+    seats them)."""
+    got = GM.group_pad_pieces(_airport([_rec(1, 0, 0, 20, 20), _rec(2, 100, 0, 20, 20)]),
+                              Law.load(), [], None, refused=frozenset({1}))
+    assert [g for g, _p in got] == [2] and GM.GROUP_PADS["refused"] == 1

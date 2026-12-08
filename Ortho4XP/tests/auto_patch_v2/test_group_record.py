@@ -204,3 +204,61 @@ def test_a_seed_is_isolated_only_self_placed_and_on_the_airside():
     assert _isolates(True, True, True)
     assert _isolates(False, False, True) and _isolates(False, True, False)
     assert not _isolates(False, False, False)
+
+
+# -- the root's pad footprint (RULINGS 2026-12-08q; spec beta12 §4.1 G3) -----
+
+def _hall(h_in, h_wall=0.0, n=30, door=None):
+    """A 30 x 30 m group: walls one cell thick at ``h_wall`` round an
+    inside at ``h_in`` (``nan``: no cell), an eave ring two cells wide at
+    +6 outside the walls, an optional ``door`` gap of cells in the south
+    wall standing at +6 (the lintel)."""
+    h = np.full((n + 4, n + 4), 6.0)                 # the eave around it
+    h[2:-2, 2:-2] = h_wall
+    h[3:-3, 3:-3] = h_in
+    if door is not None:
+        h[2, 10:10 + door] = 6.0
+    c, g = _grid(h)
+    meets = GP._lowest_near(c, g, 3.0) + 0.3 >= c.h
+    return c, g, np.arange(len(c.h)), meets
+
+
+def test_the_footprint_fills_inside_the_walls_and_leaves_the_eave_out():
+    # a hall: walls down to 0, its roof's underside at +8 inside (raised,
+    # ground-meeting away from the walls), an eave at +6 outside
+    c, g, cells, meets = _hall(8.0)
+    fp = GR._contact_footprint(c, g, cells, meets, 0.0, 0.5, 3.0, 50.0, 3.0)
+    assert fp.geom_type == "Polygon" and not fp.interiors
+    assert abs(fp.area - 900.0) < 10.0                  # the walls' outline, filled
+    assert fp.bounds[0] >= 2.0 - 1e-6                   # never over the eave
+
+
+def test_a_door_in_the_wall_is_closed():
+    c, g, cells, meets = _hall(8.0, door=4)
+    fp = GR._contact_footprint(c, g, cells, meets, 0.0, 0.5, 3.0, 50.0, 3.0)
+    assert fp.geom_type == "Polygon" and abs(fp.area - 900.0) < 15.0
+
+
+def test_a_carried_floor_pads_only_at_its_feet():
+    # a canopy: four 2 x 2 m feet at 0 under a roof at +6, bays 20 m wide:
+    # the feet are under the minimum floor area, so no pad (listed by the mint)
+    h = np.full((30, 30), 6.0)
+    for i, j in ((3, 3), (3, 25), (25, 3), (25, 25)):
+        h[i:i + 2, j:j + 2] = 0.0
+    c, g = _grid(h)
+    meets = GP._lowest_near(c, g, 3.0) + 0.3 >= c.h
+    fp = GR._contact_footprint(c, g, np.arange(len(c.h)), meets, 0.0, 0.5, 3.0, 50.0, 3.0)
+    assert fp.is_empty
+    small = GR._contact_footprint(c, g, np.arange(len(c.h)), meets, 0.0, 0.5, 3.0, 1.0, 3.0)
+    assert small.geom_type == "MultiPolygon" and len(small.geoms) == 4
+    assert all(p.area < 10.0 for p in small.geoms)     # each foot, never the bays
+
+
+def test_a_storey_up_is_no_contact():
+    # walls down to 0 on the west half, the east half a floor a storey up
+    h = np.zeros((20, 40))
+    h[:, 20:] = 4.0
+    c, g = _grid(h)
+    meets = GP._lowest_near(c, g, 3.0) + 0.3 >= c.h
+    fp = GR._contact_footprint(c, g, np.arange(len(c.h)), meets, 0.0, 0.5, 3.0, 50.0, 3.0)
+    assert fp.bounds[2] <= 21.0 + 1e-6 and abs(fp.area - 400.0) < 25.0

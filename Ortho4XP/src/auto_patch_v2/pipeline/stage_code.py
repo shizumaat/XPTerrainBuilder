@@ -361,6 +361,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.frontage_road",
         "auto_patch_v2.classify.frontage_wall",
         "auto_patch_v2.classify.gap_apron",
+        "auto_patch_v2.classify.group_pad_mint",
+        "auto_patch_v2.model.group_record",
         "auto_patch_v2.classify.gap_band",
         "auto_patch_v2.classify.gap_mint",
         "auto_patch_v2.classify.gap_stands",
@@ -720,6 +722,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.frontage_road",
         "auto_patch_v2.classify.frontage_wall",
         "auto_patch_v2.classify.gap_apron",
+        "auto_patch_v2.classify.group_pad_mint",
+        "auto_patch_v2.model.group_record",
         "auto_patch_v2.classify.gap_band",
         "auto_patch_v2.classify.gap_mint",
         "auto_patch_v2.classify.gap_stands",
@@ -1774,6 +1778,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.frontage_road",
         "auto_patch_v2.classify.frontage_wall",
         "auto_patch_v2.classify.gap_apron",
+        "auto_patch_v2.classify.group_pad_mint",
+        "auto_patch_v2.model.group_record",
         "auto_patch_v2.classify.gap_band",
         "auto_patch_v2.classify.gap_mint",
         "auto_patch_v2.classify.gap_stands",
@@ -2671,7 +2677,8 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.user_roles
     classify.facade_mint classify.frontage_road geom.lens geom.many_buffers
     classify.car_lot
-    classify.gap_apron classify.fence_division classify.gap_band
+    classify.gap_apron classify.group_pad_mint model.group_record
+    classify.fence_division classify.gap_band
     classify.gap_mint classify.gap_stands
     classify.lot_evidence classify.lot_roads
     classify.neck classify.neck_road classify.open_default
@@ -2974,7 +2981,8 @@ CODE_MODULES["solve"] = _mods("""
     airport.user_roles
     classify.facade_mint classify.frontage_road geom.lens geom.many_buffers
     classify.car_lot
-    classify.gap_apron classify.fence_division classify.gap_band
+    classify.gap_apron classify.group_pad_mint model.group_record
+    classify.fence_division classify.gap_band
     classify.gap_mint classify.gap_stands
     classify.lot_evidence classify.lot_roads
     classify.neck classify.neck_road classify.open_default
@@ -3205,7 +3213,8 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.user_roles
     classify.facade_mint classify.frontage_road geom.lens geom.many_buffers
     classify.car_lot
-    classify.gap_apron classify.fence_division classify.gap_band
+    classify.gap_apron classify.group_pad_mint model.group_record
+    classify.fence_division classify.gap_band
     classify.gap_mint classify.gap_stands
     classify.gap_terrace
     classify.lot_evidence
@@ -3450,7 +3459,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.wall_sheets classify
     classify.airside_edge classify.evidence classify.facade_mint classify.frontage_road
     geom.lens geom.many_buffers
-    classify.gap_apron classify.fence_division
+    classify.gap_apron classify.group_pad_mint model.group_record classify.fence_division
     classify.apt_shoulder classify.blast_pad classify.storey_edge airport.unit_storey
     airport.frontage_face classify.frontage_wall
     airport.user_roles
@@ -3645,7 +3654,8 @@ CODE_MODULES["verify"] = _mods("""
     airport.user_roles
     classify.facade_mint classify.frontage_road geom.lens geom.many_buffers
     classify.car_lot
-    classify.gap_apron classify.fence_division classify.gap_band
+    classify.gap_apron classify.group_pad_mint model.group_record
+    classify.fence_division classify.gap_band
     classify.gap_mint classify.gap_stands
     classify.lot_evidence classify.lot_roads
     classify.neck classify.neck_road classify.open_default

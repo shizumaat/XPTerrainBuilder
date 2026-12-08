@@ -962,6 +962,18 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     # one derivation site, so every pad consumer inherits it
     from .pad_cut_corridor import trim_cut_corridors
     parts = trim_cut_corridors(parts, airport, law)
+    # G3b (spec beta12-seating-core §4.2; owner RULINGS 2026-12-08o/p/q): a
+    # seated group no pad above holds gets its root's footprint, off the
+    # airside, at the one minimum floor area; named after every pad above
+    from .group_pad_mint import GROUP_PADS, group_pad_pieces
+    grouped = trim_cut_corridors(
+        [g for _gid, g in group_pad_pieces(airport, law, parts,
+                                           None if _airside.is_empty else _airside)],
+        airport, law)
+    PAD_REFUSED["group_pads"] = dict(GROUP_PADS)
+    if GROUP_PADS.get("groups"):
+        print("  [pads] group pads (G3b): " + ", ".join(
+            f"{k} {v}" for k, v in GROUP_PADS.items() if k != "sites"))
     gate = boundary if boundary is not None else pavement_union.buffer(200.0)
     # RULINGS 2026-09-14ax: THE PAD CLIP IS THE ARRANGEMENT'S, NOT THIS
     # SITE'S.  Round 1 clipped every pad here by ``runway_union |
@@ -991,14 +1003,17 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     minted = 0
     # #336: a rules stub without the key keeps the pre-#336 gate
     gate_near_m = float(getattr(rules.buildings, "pad_gate_near_m", 0.0))
-    for part in sorted(parts,
-                       key=lambda g: (round(g.bounds[1]), round(g.bounds[0]))):
+    least = (float(law.tables.structures.building_pad.level_min_m2) if law is not None
+             else min_area)
+    order = sorted(parts, key=lambda g: (round(g.bounds[1]), round(g.bounds[0])))
+    for i_part, part in enumerate(order + sorted(
+            grouped, key=lambda g: (round(g.bounds[1]), round(g.bounds[0])))):
         if not runway_union.is_empty and part.intersects(runway_union):
             part = part.difference(runway_union)
         k = 0
         ref = f"building{minted + 1}"
         for piece in polygon_parts(part):
-            if piece.area < min_area:
+            if piece.area < (min_area if i_part < len(order) else least):
                 dropped += 1
                 continue
             if not _inside_gate(piece, gate, gate_near_m,

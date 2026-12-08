@@ -695,7 +695,8 @@ def water_law(law: _t.Any) -> dict:
             "inside_max": float(b.level_inside_max),
             "level_min_m2": float(bp.level_min_m2),
             "many_min_m2": float(bp.level_many_min_m2),
-            "narrow_m": float(bp.level_narrow_m)}
+            "narrow_m": float(bp.level_narrow_m),
+            "close_m": float(bp.contact_close_m)}
 
 
 @_dc.dataclass(frozen=True, eq=False)

@@ -15,6 +15,11 @@ RECORD -- ``groups`` of ``o4_v2_rebake_<ICAO>.json`` -- read on
   floats, ``-`` buried.  Judged where the seat reads them (every source
   but ``airside``, ``held`` and ``groundside``).  No piece rides a
   carrier (RULINGS 2026-12-08p: a separate piece stands on its own ground).
+* ``ground`` -- the 12-08p bar, "nothing floating or buried": every
+  contact sample and post bottom (``contacts``, ``posts``) ``z0 + y - S``
+  against its own face's bar (pavement 0.05 m, else 0.5 m); a record is
+  FLOATING with one over ``+bar``, BURIED with one under ``-bar`` (both
+  can hold: a rigid base on ground it does not fit, the G3 pad's work).
 * ``unseated`` -- a non-excepted record with no seat (bar 0).
 * ``held_off`` -- a level over a pad standing a storey or more off
   ``z0 + y_k``: ``D - (z0 + y_k)``, table "pad not yet at the building's
@@ -105,6 +110,28 @@ def _contact(rec, z0, surface, role, pavement):
             "spread": round(max(gaps) - min(gaps), 3)}
 
 
+def _ground(rec, z0, surface, role, pavement):
+    """The 12-08p ground condition (module doc ``ground``): the worst float
+    and bury over the contact samples and post bottoms, each against its
+    own face's bar, and how many samples are past it."""
+    worst_up = worst_down = 0.0
+    n = n_up = n_down = 0
+    for c in [*(rec.get("contacts") or ()), *(rec.get("posts") or ())]:
+        g = surface(float(c[0]), float(c[1]))
+        if g is None or math.isnan(g):
+            continue
+        gap = z0 + float(c[2]) - g
+        bar = PAVE_M if role(float(c[0]), float(c[1])) in pavement else GROUND_M
+        n += 1
+        n_up += gap > bar
+        n_down += gap < -bar
+        worst_up, worst_down = max(worst_up, gap - bar), min(worst_down, gap + bar)
+    if not n:
+        return None
+    return {"n": n, "floating": n_up, "buried": n_down, "up": round(worst_up, 3),
+            "down": round(worst_down, 3)}
+
+
 def _held_off(rec, z0, surface, role, pads):
     out = []
     for lv in rec.get("levels") or ():
@@ -161,6 +188,7 @@ def record_card(rebake: dict, surface, role, *, law=None) -> dict:
         row = {"cls": rec["cls"], "source": src, "z0": z0, "lat": at[0], "lon": at[1],
                "door": _door(rec, z0, surface),
                "contact": _contact(rec, z0, surface, role, pavement),
+               "ground": _ground(rec, z0, surface, role, pavement),
                "judged": src not in _NOT_CONTACT,
                "pts": _pts(rec)}
         rows[f"g{gid}"] = row
@@ -169,7 +197,12 @@ def record_card(rebake: dict, surface, role, *, law=None) -> dict:
                              if r["door"] and abs(r["door"]["v"]) > DOOR_FAIL_M),
             "R_contact": sorted(k for k, r in rows.items() if r["judged"] and r["contact"]
                                 and abs(r["contact"]["v"]) > r["contact"]["bar"])}
+    gr = [r["ground"] for r in rows.values() if r["ground"]]
+    ground = {"judged": len(gr), "floating": sum(1 for g in gr if g["floating"]),
+              "buried": sum(1 for g in gr if g["buried"]),
+              "either": sum(1 for g in gr if g["floating"] or g["buried"])}
     return {"icao": rebake.get("icao"), "records": len(recs), "classes": dict(classes),
+            "ground": ground,
             "sources": dict(sources), "unseated": unseated, "rows": rows,
             "failing": fail, "held_off": held}
 
@@ -260,6 +293,18 @@ def card_text(card: dict, sites=(), top: int = 8) -> list:
         out.append(f"  {line:10s} failing {len(fails)}")
         for k in sorted(fails, key=lambda k: -abs(_val(card["rows"][k], line)))[:top]:
             out.append("      " + _row_text(k, card["rows"][k]))
+    gd = card.get("ground") or {}
+    out.append(f"  ground (12-08p, nothing floating or buried; past the bar by): of "
+               f"{gd.get('judged', 0)} floating {gd.get('floating', 0)}, buried "
+               f"{gd.get('buried', 0)}, either {gd.get('either', 0)}")
+    for k, r in sorted(((k, r) for k, r in card["rows"].items() if r.get("ground")),
+                       key=lambda kr: -max(kr[1]["ground"]["up"],
+                                           -kr[1]["ground"]["down"]))[:top]:
+        g = r["ground"]
+        if g["floating"] or g["buried"]:
+            out.append(f"      {k:8s} {r['cls']:10s} {str(r['source']):10s} float +{g['up']:.2f} "
+                       f"({g['floating']}/{g['n']}) bury {g['down']:.2f} ({g['buried']}/{g['n']})"
+                       f"  @{r['lat']},{r['lon']}")
     out.append(f"  pad not yet at the building's level (G3): {len(card['held_off'])} level(s)")
     for h in sorted(card["held_off"], key=lambda h: -abs(h["off"]))[:top]:
         out.append(f"      {h['group']:8s} {h['kind']:6s} y {h['y']:+.2f} pad-(z0+y) "

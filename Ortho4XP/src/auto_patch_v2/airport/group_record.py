@@ -120,6 +120,23 @@ def _dem_of(airport: _t.Any) -> _t.Callable[[np.ndarray, np.ndarray], np.ndarray
     return z
 
 
+def _cell_union(cells: np.ndarray, g: _t.Any) -> _t.Any:
+    """The union of ``cells`` on grid ``g`` (frame metres), each grid row's
+    runs as one box; raw (no closing, no simplification)."""
+    import shapely
+    gi, gj = g.gi[cells], g.gj[cells]
+    order = np.lexsort((gj, gi))
+    gi, gj = gi[order], gj[order]
+    brk = np.r_[True, (gi[1:] != gi[:-1]) | (gj[1:] != gj[:-1] + 1)]
+    starts = np.nonzero(brk)[0]
+    ends = np.r_[starts[1:], len(gi)] - 1
+    s = g.s
+    x0 = (g.j0 + gj[starts]) * s
+    x1 = (g.j0 + gj[ends] + 1) * s
+    y0 = (g.i0 + gi[starts]) * s
+    return shapely.union_all(shapely.box(x0, y0, x1, y0 + s))
+
+
 def _outline(cells: np.ndarray, g: _t.Any, min_m2: float = 0.0) -> _t.Any:
     """The plan outline (frame metres) of ``cells`` on grid ``g`` as
     BUILDING EDGES (spec beta12-seating-core §4.2, the G3a STOP: a cell
@@ -135,18 +152,9 @@ def _outline(cells: np.ndarray, g: _t.Any, min_m2: float = 0.0) -> _t.Any:
     from shapely.geometry import Polygon
     if not len(cells):
         return Polygon()
-    gi, gj = g.gi[cells], g.gj[cells]
-    order = np.lexsort((gj, gi))
-    gi, gj = gi[order], gj[order]
-    brk = np.r_[True, (gi[1:] != gi[:-1]) | (gj[1:] != gj[:-1] + 1)]
-    starts = np.nonzero(brk)[0]
-    ends = np.r_[starts[1:], len(gi)] - 1
-    s = g.s
-    x0 = (g.j0 + gj[starts]) * s
-    x1 = (g.j0 + gj[ends] + 1) * s
-    y0 = (g.i0 + gi[starts]) * s
-    u = shapely.union_all(shapely.box(x0, y0, x1, y0 + s))
+    u = _cell_union(cells, g)
     r = 0.5 * TOUCH_WALL_M
+    s = g.s
     u = u.buffer(r, join_style="mitre").buffer(-r, join_style="mitre")
     keep = []
     for poly in getattr(u, "geoms", [u]):
@@ -161,7 +169,49 @@ def _rings(cells: np.ndarray, c: _t.Any, g: _t.Any, to_ll: _t.Callable, min_m2: 
            ) -> tuple[tuple[tuple[float, float], ...], ...]:
     """The outline rings (lat/lon) of ``cells`` on grid ``g``
     (:func:`_outline`): exteriors and holes as separate rings."""
-    u = _outline(cells, g, min_m2)
+    return _poly_rings(_outline(cells, g, min_m2), to_ll)
+
+
+def _contact_footprint(c: _t.Any, g: _t.Any, cells: np.ndarray, meets: np.ndarray,
+                       y: float, split: float, storey: float, min_m2: float, close_m: float
+                       ) -> _t.Any:
+    """THE ROOT'S PAD FOOTPRINT (owner RULINGS 2026-12-08q (1)-(3), 12-08p
+    (A)): where the group COMES DOWN to its root -- ``cells`` ground-meeting
+    (nothing of it lower close by) from ``split`` under ``y`` to under a
+    ``storey`` over it: wall bottoms, column feet, a floor on the ground (an
+    underside a storey up is carried or an overhang, 12-08q (2)/(3)) --
+    closed across ``close_m`` (a door
+    in a wall, the bay between two feet: ``[building_pad] contact_close_m``),
+    every hole the group itself covers filled (inside its walls is not an
+    overhang, 12-08q (2)), and never beyond the group's own plan.  An
+    underside standing higher outside that line (an eave, a balcony, a
+    canopy's roof past its feet) is no part of it.  Pieces under ``min_m2``
+    are dropped and the rest simplified as :func:`_outline` does."""
+    import shapely
+    from shapely.geometry import Polygon
+    dy = c.h[cells] - y
+    on = cells[meets[cells] & (dy >= -split) & (dy < storey)]
+    if not len(on):
+        return Polygon()
+    u = _cell_union(on, g)
+    plan = _cell_union(cells, g).buffer(0.5 * TOUCH_WALL_M, join_style="mitre")
+    u = u.buffer(close_m, join_style="mitre").buffer(-close_m, join_style="mitre")
+    keep = []
+    for poly in getattr(u, "geoms", [u]):
+        if poly.is_empty or not hasattr(poly, "exterior"):
+            continue
+        holes = [h for h in poly.interiors
+                 if Polygon(h).intersection(plan).area < 0.5 * Polygon(h).area]
+        keep.append(Polygon(poly.exterior, holes))
+    u = shapely.union_all(keep).intersection(plan) if keep else Polygon()
+    out = [p.simplify(g.s * np.sqrt(2.0)) for p in getattr(u, "geoms", [u])
+           if p.geom_type == "Polygon" and p.area >= min_m2]
+    return shapely.union_all(out) if out else Polygon()
+
+
+def _poly_rings(u: _t.Any, to_ll: _t.Callable
+                ) -> tuple[tuple[tuple[float, float], ...], ...]:
+    """The rings (lat/lon) of the frame-metre polygon(s) ``u``."""
     out = []
     for poly in getattr(u, "geoms", [u]):
         if poly.is_empty or not hasattr(poly, "exterior"):
@@ -550,7 +600,8 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
                           under_keys=ukeys.get(gid, ()))
         if gid in reads:
             rec = _with_levels(rec, reads[gid], land.get(gid, ()), storey, split,
-                               float(kw["band_m"]), to_ll, judge, float(kw["level_min_m2"]))
+                               float(kw["band_m"]), to_ll, judge, float(kw["level_min_m2"]),
+                               float(kw["close_m"]))
         def lf(q: int, g: int = gid) -> float:
             return lift(g, q)
         seed, air = att.get(gid) == "seed", on_air(rec.contacts)
@@ -765,10 +816,12 @@ def _families(members_of: _t.Mapping[int, list], reads: _t.Mapping[int, tuple],
 
 
 def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float, split: float,
-                 band: float, to_ll: _t.Callable, judge: _t.Callable, min_m2: float = 0.0
-                 ) -> GroupRecord:
+                 band: float, to_ll: _t.Callable, judge: _t.Callable, min_m2: float = 0.0,
+                 close_m: float = 0.0) -> GroupRecord:
     """``rec`` with its levels, perimeter, door line, zero and samples; the
-    levels' rings drop pieces under ``min_m2`` (:func:`_outline`)."""
+    levels' rings drop pieces under ``min_m2`` (:func:`_outline`); the
+    root's rings are its pad footprint (:func:`_contact_footprint`, closed
+    across ``close_m``)."""
     c, g, rd, how, stretches, door, dem, air, z0, modal, meets = got
     airside = np.zeros(len(c.h), dtype=bool)
     airside[air] = True
@@ -784,6 +837,10 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
     near_root = root_cells[np.abs(c.h[root_cells] - rd.root) <= split]
     root = _level("root", rd.root, len(near_root) * g.s * g.s, 1, root_cells, c, g, to_ll,
                   why=f"root:{how}", min_m2=min_m2)
+    # the root's rings are its pad footprint: where the group comes down
+    # to it (12-08q), never the whole plan
+    root = _dc.replace(root, rings=_poly_rings(_contact_footprint(
+        c, g, root_cells, meets, rd.root, split, storey, min_m2, close_m), to_ll))
     door_at = modal[::max(1, -(-len(modal) // DOOR_MAX))] if door is not None else ()
     # O5's posts: the uprights whose bottoms reach a floor the ground meets
     # (the root or an accepted level, within the contact band); a fascia or

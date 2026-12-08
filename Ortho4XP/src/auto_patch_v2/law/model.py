@@ -645,6 +645,7 @@ class BuildingPad:
     #: ... and a group's root is its OWN read from this many seat cells
     #: (``constraints/group_pads.LEVEL_CELLS_MIN``'s value)
     level_cells_min: int = 50
+    contact_close_m: float = 3.0
     #: A SPLIT-LEVEL BUILDING (owner 2026-11-05, ``airport/split_level``):
     #: a wall side counts as CLOSED at a height where its wall faces cover
     #: at least this share of the side's length; ``0`` disarms the reader

@@ -1,0 +1,119 @@
+"""PADS FOR THE GROUPS THAT HAVE NONE (spec ``beta12-seating-core-20261207``
+§4.2 G3b; owner RULINGS 2026-12-08o/p/q).
+
+A seated group (``Airport.group_records``: class ``building``, a floor of
+its own read) that no pad of the cluster or footprint mint covers gets one
+pad: its ROOT's pad footprint (``Level.rings`` of the root,
+``airport/group_record._contact_footprint``: where the group comes down to
+its root, closed across ``[building_pad] contact_close_m``, never past its
+own plan -- no eave, balcony or canopy past its feet, 12-08q).  Its lower
+levels are the slicer's (``planar/low_slices.slice_pads`` cuts every root
+pad at its owner's lower levels); its level is the seat's
+(``constraints/group_pads``, ``group_seat.pin_pads``: ``z0 + y_k``).
+
+Each piece is minted ONLY:
+
+* off the airside by ``[design] pad_frontage_m`` (§4.1: a new footprint pad
+  never fronts the airside, so stage 1 never holds it; the airside is the
+  evidence's own -- the runways and every apt.dat pavement page);
+* on ground no other pad holds (the cluster/footprint pads and an earlier
+  group's: no two shapes on one ground);
+* from ``[building_pad] level_min_m2`` (the one minimum floor area, 12-07a
+  (6)) -- a column foot under it is LISTED, never padded (``feet``);
+* for a group whose authored base is not one sloped plane (11-19o: listed
+  ``sloped``).
+
+Returns ``(gid, polygon)`` per piece in frame metres; the caller gates them
+like every pad (runway, patch boundary, skirt) and names them after the
+existing pads.  The counters are :data:`GROUP_PADS`.
+
+Nothing here names a pack, an object or an airport."""
+from __future__ import annotations
+
+import typing as _t
+
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
+
+__all__ = ["GROUP_PADS", "group_pad_pieces"]
+
+#: the last mint's counters (``evidence.PAD_REFUSED["group_pads"]``)
+GROUP_PADS: dict[str, _t.Any] = {}
+#: a group already "has a pad" when the existing pads cover this much of it (m2)
+HAS_PAD_M2 = 1.0
+#: sites listed per counter
+SITES = 12
+
+
+def _root_polygon(rec: _t.Any, enter: _t.Callable) -> _t.Any:
+    """The root level's footprint in frame metres (even-odd over its rings:
+    exteriors and holes are separate rings)."""
+    root = next((lv for lv in rec.levels if lv.kind == "root"), None)
+    out = Polygon()
+    for ring in (root.rings if root is not None else ()):
+        if len(ring) < 4:
+            continue
+        p = Polygon([enter(float(lo), float(la)) for la, lo in ring])
+        out = out.symmetric_difference(p if p.is_valid else p.buffer(0.0))
+    return out
+
+
+def _site(rec: _t.Any) -> tuple:
+    at = rec.at or (None, None)
+    return (rec.gid, at[0], at[1])
+
+
+def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
+                     airside: _t.Any) -> list[tuple[int, Polygon]]:
+    """The G3b pad pieces (module doc): ``(gid, polygon)`` in frame metres,
+    ``taken`` the pads already minted, ``airside`` the evidence's runway and
+    pavement union (or ``None``)."""
+    from ..geom.parts import nonempty_polygon_parts
+    from ..model.group_record import EXCEPTED
+    GROUP_PADS.clear()
+    recs = getattr(airport, "group_records", None) or ()
+    if law is None or not recs:
+        return []
+    front = float(law.tables.emit.design.pad_frontage_m)
+    least = float(law.tables.structures.building_pad.level_min_m2)
+    enter = airport.frame.entry()
+    held = unary_union([p for p in taken if p is not None and not p.is_empty])
+    keep_off = (airside.buffer(front) if airside is not None and not airside.is_empty
+                else None)
+    n: dict[str, _t.Any] = {k: 0 for k in ("groups", "has_pad", "sloped", "no_root",
+                                          "fronting", "small", "minted")}
+    n["minted_m2"] = 0.0
+    sites: dict[str, list] = {}
+    out: list[tuple[int, Polygon]] = []
+    for rec in recs:
+        if rec.cls in EXCEPTED or not rec.levels:
+            continue
+        n["groups"] += 1
+        foot = _root_polygon(rec, enter)
+        if foot.is_empty:
+            n["no_root"] += 1       # feet only (each under level_min_m2): listed
+            sites.setdefault("no_root", []).append(_site(rec))
+            continue
+        if not held.is_empty and foot.intersection(held).area >= HAS_PAD_M2:
+            n["has_pad"] += 1
+            continue
+        if rec.sloped_base:
+            n["sloped"] += 1
+            sites.setdefault("sloped", []).append(_site(rec))
+            continue
+        for p in nonempty_polygon_parts(foot.difference(held) if not held.is_empty else foot):
+            if keep_off is not None and p.intersects(keep_off):
+                n["fronting"] += 1
+                sites.setdefault("fronting", []).append((*_site(rec), round(p.area, 1)))
+                continue
+            if p.area < least:
+                n["small"] += 1
+                continue
+            out.append((int(rec.gid), p))
+            n["minted"] += 1
+            n["minted_m2"] += p.area
+            held = held.union(p)
+    n["minted_m2"] = round(n["minted_m2"], 1)
+    GROUP_PADS.update(n)
+    GROUP_PADS["sites"] = {k: v[:SITES] for k, v in sites.items()}
+    return out

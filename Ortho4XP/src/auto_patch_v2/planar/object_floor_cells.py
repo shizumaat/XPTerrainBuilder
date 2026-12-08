@@ -213,6 +213,14 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
                                          ways=getattr(airport, "osm_ways", ()) or ())
     floors = floors + more
     notes.extend(w_notes)
+    # #2396 (RULINGS 2026-12-08v): a pack-deck tunnel is one trench over its
+    # full length (``planar/pack_deck_trench``)
+    from .pack_deck_trench import pack_deck_trench_floors
+    more, t_notes = pack_deck_trench_floors(objects, cache, law,
+                                            getattr(airport, "osm_ways", ()) or (),
+                                            taken={pid for f in floors for pid, _r, _z in f.seats})
+    floors = floors + more
+    notes.extend(t_notes)
     floor_ids = {i for f in floors for i in (f.object_id, *f.covers)}
     # #1918: an object cut stated by a placement the terrain reading hides
     # owns no ground either (``ground_shell.hidden_by_pack``)

@@ -180,6 +180,10 @@ class ObjectFloor:
     #: metres rim minus ground, share of the outline off by more than
     #: shell_rim_ground_m)`` (:func:`_rim_misfit`); ``None`` otherwise
     rim_misfit: "tuple | None" = None
+    #: #2396 (RULINGS 2026-12-08v, ``planar/pack_deck_trench``): the floor
+    #: states no ramps -- the mapped mouths at its ends keep their own,
+    #: seated at this floor (``object_floor_cells.floor_mouths``)
+    open_ends: bool = False
 
     def cut_clearance(self, law_clearance: float) -> float:
         """How far the cut stands under this floor: its own

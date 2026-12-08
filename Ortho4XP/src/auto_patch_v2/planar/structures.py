@@ -403,7 +403,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     # #1903: a mouth inside a trench object's own floor is that object's too
     # — the floor is the cut there, its ramps are the object's own (a HIDDEN
     # shell owns no ground and takes no mapped mouth, 2026-11-06d (1))
-    owners = [*corridors, *(f for f in object_floors if owns_ground(f))]
+    # (a pack-deck trench's ends are its bores' own mouths, 2026-12-08v)
+    owners = [*corridors, *(f for f in object_floors if owns_ground(f) and not f.open_ends)]
     if owners and tn.object.source_precedence[0] == "object":
         tol = tn.object.bore_end_tolerance_m    # 2026-09-08o: a bore end within it PAIRS
         kept = []

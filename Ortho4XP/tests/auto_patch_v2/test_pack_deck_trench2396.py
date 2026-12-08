@@ -1,0 +1,66 @@
+"""#2396 (owner RULINGS 2026-12-08v): a pack-deck tunnel -- hard-deck plates
+laid along a mapped bore -- is cut as ONE trench over its full length, the
+plates and the gaps between them (``planar/pack_deck_trench``)."""
+from __future__ import annotations
+
+import types
+
+from auto_patch_v2.airport import obj8 as O
+from auto_patch_v2.planar import pack_deck_trench as PDT
+from shapely.geometry import box as _sbox
+from shapely.ops import unary_union
+from test_hanging_objects1298 import LAW, THICK, _box, _write
+
+#: four plates 36 m wide along z (authored), YBBN's layout in round numbers
+_BANDS = ((0.0, 13.0), (40.0, 100.0), (136.0, 197.0), (224.0, 237.0))
+
+
+def _deck(tmp_path, bands, wide=36.0):
+    comps = [_box(-wide / 2, z0, wide, z1 - z0, 0.3, y0=1.8) for z0, z1 in bands]
+    return _write(tmp_path / "deck.obj", comps, hard=set(range(len(comps))))
+
+
+def _placed(path, bands, wide=36.0, oid="obj1"):
+    deck = unary_union([_sbox(-wide / 2, -z1, wide / 2, -z0) for z0, z1 in bands])
+    return types.SimpleNamespace(
+        id=oid, path=f"objects/{oid}.obj", resolved=path, xy=(0.0, 0.0), heading_deg=0.0,
+        kind="OBJECT_MSL", anchor_z=0.9, agl_m=0.0, deck_kind="flag",
+        hard_deck=deck, deck_top_z=3.0, plan_bbox=deck.envelope)
+
+
+def _bore(y0=0.0, y1=-237.0, x=0.0):
+    return types.SimpleNamespace(id=-1, points=[(x, y0), (x, y1)],
+                                 tags={"highway": "unclassified", "tunnel": "yes"})
+
+
+def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
+    cache = O.ResourceCache(THICK)
+    o = _placed(_deck(tmp_path, _BANDS), _BANDS)
+    floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, [_bore()])
+    assert len(floors) == 1, notes
+    f = floors[0]
+    assert f.open_ends and f.clearance_m == 0.0
+    minx, miny, maxx, maxy = f.footprint.bounds
+    assert abs((maxy - miny) - 237.0) < 0.5 and abs((maxx - minx) - 36.0) < 0.5
+    # the floor is the deck's underside less the clearance, the whole length
+    want = 3.0 - 0.3 - float(LAW.tables.structures.tunnel.clearance_m)
+    assert abs(f.floor_z - want) < 1e-6
+    assert abs(f.faces[:, :, 2].max() - want) < 1e-6
+    assert f.seats == ((o.id, o.path, 0.9),)
+
+
+def test_decks_across_a_road_are_no_trench(tmp_path):
+    """Two 60 m decks carrying pavement ACROSS a road (their long sides
+    across it) with nothing between them: bridges, never a roof."""
+    bands = ((0.0, 13.0), (30.0, 43.0))
+    cache = O.ResourceCache(THICK)
+    o = _placed(_deck(tmp_path, bands, wide=60.0), bands, wide=60.0)
+    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, [_bore(5.0, -50.0)])
+    assert floors == []
+
+
+def test_no_bore_under_the_plates_is_no_trench(tmp_path):
+    cache = O.ResourceCache(THICK)
+    o = _placed(_deck(tmp_path, _BANDS), _BANDS)
+    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, [_bore(x=80.0)])
+    assert floors == []

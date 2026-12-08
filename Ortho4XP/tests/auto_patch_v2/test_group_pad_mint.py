@@ -69,3 +69,15 @@ def test_the_seat_reads_a_root_pad_at_its_root_y():
     got = GP._rooted(_airport([low, _rec(8, 100, 0, 20, 20)]), polys,
                      ["building9", "building10"], frozenset())
     assert got == {"building9": (7, -6.36)}     # building10: half outside any root
+
+
+def test_the_mint_leaves_a_tunnel_mouths_ground_out():
+    """The one shade path every pad reader takes (``pad_shade_extra``): a
+    root under a tunnel mouth's walls (CYYZ g13961/g13962, roots 8 m down in
+    the trench) mints nothing and is listed ``shaded``; one only clipped by
+    it keeps the rest."""
+    a = _airport([_rec(1, 0, 0, 20, 20), _rec(2, 100, 0, 20, 20)])
+    a.entrance_shade = box(-5, -5, 25, 25).union(box(100, 0, 105, 20))
+    got = GM.group_pad_pieces(a, Law.load(), [], None)
+    assert [g for g, _p in got] == [2] and abs(got[0][1].area - 300.0) < 1e-6
+    assert GM.GROUP_PADS["shaded"] == 1

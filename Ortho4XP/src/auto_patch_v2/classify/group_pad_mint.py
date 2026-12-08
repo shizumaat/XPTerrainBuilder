@@ -21,8 +21,10 @@ Each piece is minted ONLY:
   never fronts the airside, so stage 1 never holds it; the airside is the
   evidence's own -- the runways and every apt.dat pavement page);
 * on ground no other pad holds (the cluster/footprint pads and an earlier
-  group's: no two shapes on one ground) and off every mapped open cutting
-  (#1179, ``pad_cut_corridor``);
+  group's: no two shapes on one ground), off the ground every pad reader
+  leaves out (the one shade path: decks, slabs, sunken ramps, retaining
+  walls, tunnel mouths, deck stacks -- a footprint left under the minimum
+  by it is listed ``shaded``) and off every mapped open cutting (#1179);
 * from ``[building_pad] level_min_m2`` (the one minimum floor area, 12-07a
   (6)) -- a column foot under it is LISTED, never padded (``feet``);
 * for a group whose authored base is not one sloped plane (11-19o: listed
@@ -64,6 +66,24 @@ def root_footprint(rec: _t.Any, enter: _t.Callable) -> _t.Any:
     return out
 
 
+def _shade(airport: _t.Any, law: _t.Any, enter: _t.Callable) -> _t.Any:
+    """The ground no pad takes, read as every pad reader reads it: the
+    one shade path (``geom.base_slab.pad_shades`` with the airport's own
+    ``pad_shade_extra``: decks, slabs, sunken ramps, retaining walls,
+    tunnel mouths, deck stacks) and the mapped open cuttings (#1179,
+    ``pad_cut_corridor``); ``None`` where there is none."""
+    from ..airport.slab_faces import witness_faces
+    from ..geom.base_slab import pad_shades
+    from ..geom.cluster_outline import pad_shade_extra, with_shade
+    from ..law.tables import base_slab_law
+    from .pad_cut_corridor import cutting_corridors
+    lw = base_slab_law(law)
+    got = pad_shades(getattr(airport, "partition", None), enter, lw,
+                     pad_shade_extra(airport), witness_faces(lw))
+    got = with_shade(got, cutting_corridors(airport, law, covered=False))
+    return None if got is None or got.is_empty else got
+
+
 def _site(rec: _t.Any) -> tuple:
     at = rec.at or (None, None)
     return (rec.gid, at[0], at[1])
@@ -84,15 +104,11 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
     least = float(law.tables.structures.building_pad.level_min_m2)
     enter = airport.frame.entry()
     held = unary_union([p for p in taken if p is not None and not p.is_empty])
-    # a pad never fills a mapped cutting (#1179): its corridor is held ground
-    from .pad_cut_corridor import cutting_corridors
-    corr = cutting_corridors(airport, law, covered=False)
-    if corr is not None and not corr.is_empty:
-        held = held.union(corr)
+    shade = _shade(airport, law, enter)
     keep_off = (airside.buffer(front) if airside is not None and not airside.is_empty
                 else None)
     n: dict[str, _t.Any] = {k: 0 for k in ("groups", "has_pad", "sloped", "no_root",
-                                          "fronting", "small", "minted")}
+                                          "shaded", "fronting", "small", "minted")}
     n["minted_m2"] = 0.0
     sites: dict[str, list] = {}
     out: list[tuple[int, Polygon]] = []
@@ -112,6 +128,12 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
             n["sloped"] += 1
             sites.setdefault("sloped", []).append(_site(rec))
             continue
+        if shade is not None and foot.intersects(shade):
+            foot = foot.difference(shade)
+            if foot.area < least:
+                n["shaded"] += 1    # a mouth's, ramp's, wall's or deck's ground: listed
+                sites.setdefault("shaded", []).append(_site(rec))
+                continue
         for p in nonempty_polygon_parts(foot.difference(held) if not held.is_empty else foot):
             if keep_off is not None and p.intersects(keep_off):
                 n["fronting"] += 1

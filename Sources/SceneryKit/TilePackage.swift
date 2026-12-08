@@ -147,6 +147,47 @@ public struct O4PackageSaved: Decodable, Equatable, Sendable {
     public let warning: String?
 }
 
+/// A package save's progress (#2407, `class PackageProgress` in
+/// Ortho4XP/src/o4_engine/events.py, capability `package_progress`):
+/// `phase` "reading" the tiles' files or "writing" the package, `done` of
+/// `total` bytes, `filesDone` of `filesTotal` files.
+public struct O4PackageProgress: Equatable, Sendable {
+    public let phase: String
+    public let done: Int64
+    public let total: Int64
+    public let filesDone: Int
+    public let filesTotal: Int
+
+    public init(phase: String, done: Int64, total: Int64, filesDone: Int, filesTotal: Int) {
+        self.phase = phase
+        self.done = done
+        self.total = total
+        self.filesDone = filesDone
+        self.filesTotal = filesTotal
+    }
+
+    init?(_ event: O4JSON) {
+        guard let phase = event["phase"]?.stringValue else { return nil }
+        self.init(phase: phase, done: Int64(event["done"]?.intValue ?? 0),
+                  total: Int64(event["total"]?.intValue ?? 0),
+                  filesDone: event["files_done"]?.intValue ?? 0,
+                  filesTotal: event["files_total"]?.intValue ?? 0)
+    }
+
+    /// 0…1 of the whole save: reading is the first fifth, writing the rest.
+    public var fraction: Double {
+        let part = total > 0 ? min(1, Double(done) / Double(total)) : 0
+        return phase == "reading" ? 0.2 * part : 0.2 + 0.8 * part
+    }
+
+    /// "Writing the package: 120 MB of 300 MB (250 of 504 files)".
+    public var line: String {
+        let size = { (n: Int64) in ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+        return (phase == "reading" ? O4TilePackageCopy.reading : O4TilePackageCopy.writing)
+            + ": \(size(done)) of \(size(total)) (\(filesDone) of \(filesTotal) files)"
+    }
+}
+
 /// `package_airports` result: the airports each tile grades or holds the
 /// user's own files for, those with the user's own files, and the one the
 /// export window opens on.
@@ -263,6 +304,21 @@ public enum O4TilePackageCopy {
     public static let applyConfirm = "The object stage's splits and seats become your pack's own "
         + "files; the originals are moved to the pack's XPTerrainBuilder/backup folder, "
         + "and recipients of a package saved from it leave its objects alone."
+    /// The export's progress and its end (#2407; Qt: the same words).
+    public static let exporting = "Exporting package…"
+    public static let reading = "Reading the tile's data"
+    public static let writing = "Writing the package"
+    public static let cancel = "Cancel"
+    public static let cancelling = "Cancelling…"
+    public static let revealInFinder = "Reveal in Finder"
+    public static let failedTitle = "The package was not saved"
+    /// The engine's sentence for a cancelled save (`tile_bundle.progress.CANCELLED`).
+    public static let cancelled = "Export cancelled; nothing was saved."
+
+    /// "Saved XPTerrainBuilder_+52-002.xptb (288 MB)".
+    public static func saved(_ name: String, bytes: Int64) -> String {
+        "Saved \(name) (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))"
+    }
 
 
     public static func installed(_ plan: O4PackagePlan) -> String {
@@ -301,14 +357,16 @@ extension OrthoEngineClient {
     public func packageSave(tiles: [(lat: Int, lon: Int)], workingDir: String, out: String,
                             airports: [String], kind: String = "", title: String,
                             creator: String, notes: String,
-                            url: String, intoPack: Bool = false) async throws -> O4PackageSaved {
+                            url: String, intoPack: Bool = false,
+                            progress: (@Sendable (O4PackageProgress) -> Void)? = nil,
+                            started: (@Sendable (Int) -> Void)? = nil) async throws -> O4PackageSaved {
         var arguments: [String: Any] = [
             "tiles": tiles.map { [$0.lat, $0.lon] }, "working_dir": workingDir, "out": out,
             "airports": airports, "kind": kind, "title": title, "creator": creator,
             "notes": notes, "url": url,
         ]
         if intoPack { arguments["into_pack"] = true }
-        return try await libraryRequest("package_save", arguments)
+        return try await libraryRequest("package_save", arguments, progress: progress, started: started)
     }
 
     /// The airport's pack and its author's objects choice; `action`

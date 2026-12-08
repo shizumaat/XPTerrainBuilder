@@ -258,6 +258,7 @@ CAPABILITIES: tuple = (
     "custom_patch_use",             # 2026-11-23, #2179 custom_patch_use + pickers (airports rows)
     "pack_terrain_objects",         # 2026-11-24, #2272 Adjust… terrain row objects
     "pack_terrain_all",             # 2026-11-26, RULINGS 25l Adjust… row "terrain_all"
+    "package_progress",             # 2026-12-07, #2407 PackageProgress + library_cancel
 )
 
 
@@ -1187,6 +1188,29 @@ class LibraryReady(EngineEvent):
     command: str = ""
     result: Any = None
     error: str = ""
+
+
+@dataclass(frozen=True)
+class PackageProgress(EngineEvent):
+    """A package save's progress (#2407, capability ``package_progress``):
+    the ``package_save`` / ``library_export_bundle`` / ``package_merge``
+    command whose id is ``request`` is ``phase`` ``"reading"`` the tiles'
+    files or ``"writing"`` the package, ``done`` of ``total`` bytes and
+    ``files_done`` of ``files_total`` files.  At most four a second; the
+    command's ``LibraryReady`` ends it.  ``library_cancel`` with the same
+    ``request`` stops the save (``tile_bundle.progress``).
+
+    ``Sources/SceneryKit/OrthoEngineClient.swift`` matches this class name
+    as a STRING LITERAL (renaming it breaks the app silently).
+    """
+
+    request: Any = None
+    command: str = ""
+    phase: str = ""
+    done: int = 0
+    total: int = 0
+    files_done: int = 0
+    files_total: int = 0
 
 
 @dataclass(frozen=True)

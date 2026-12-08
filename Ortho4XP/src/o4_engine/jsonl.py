@@ -380,6 +380,9 @@ def _build_handlers(session: EngineSession) -> Dict[str, Callable]:
         # and is refused while a build runs, and a build that starts
         # mid-sweep stops it.
         **{name: _library_handler(session, name) for name in _LIBRARY.COMMANDS},
+        # A package save's Cancel (#2407, capability package_progress):
+        # the save named by its command id stops and removes its .tmp.
+        "library_cancel": _LIBRARY.cancel,
         # The shared background scan (#2029, capability storage_scan_cached).
         "storage_scan_cached": _storage_scan_cached,
         # Build cost (protocol 1.15, #820): download, disk and time ranges
@@ -521,6 +524,9 @@ def _library_handler(session: EngineSession, name: str) -> Callable:
             kw.setdefault("world", session.scanned_world(kw.get("working_dir", "")))
             return _LIBRARY.start(session._emit, name, busy=building, **kw)
         return scan
+    if name in _LIBRARY.PROGRESS_COMMANDS:
+        # A package export of a tile the run builds is refused (#2407).
+        extra["building_tiles"] = session.building_tiles
     return lambda **kw: _LIBRARY.start(
         session._emit, name, busy=building, **extra, **kw)
 

@@ -18,7 +18,7 @@ import os
 
 import O4_File_Names as FNAMES
 
-__all__ = ["changed_words", "patch_set_words", "patch_output_words"]
+__all__ = ["changed_words", "patch_output_words"]
 
 #: at most this many changes are named; the rest are counted
 _NAMED = 3

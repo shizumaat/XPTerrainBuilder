@@ -38,7 +38,7 @@ import os
 
 import O4_File_Names as FNAMES
 
-__all__ = ["lock_path", "holding", "await_settled"]
+__all__ = ["holding", "await_settled"]
 
 
 def lock_path(lat: int, lon: int) -> str:

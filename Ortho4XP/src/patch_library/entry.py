@@ -47,12 +47,14 @@ _XZ_PRESET = 6
 _REFUSED_SUFFIX = ".screen.refused"
 
 
-def _role_rows(patch_dir: str, icao: str) -> list:
+def _role_rows(tile, icao: str) -> list:
     """The airport's hand-set pavement roles as ``edits.json`` carries them
-    (no local path in a row: source id, ring digest, role, the evidence)."""
+    (no local path in a row: source id, ring digest, role, the evidence),
+    read as the build reads them (``FNAMES.airport_patch_dirs``)."""
+    import O4_File_Names as FNAMES
     from auto_patch_v2.airport import user_roles as _ur
     try:
-        rows = _ur.read(patch_dir, icao)
+        rows = _ur.read(FNAMES.airport_patch_dirs(tile.lat, tile.lon), icao)
     except (OSError, ValueError) as exc:
         raise LibraryRefused("%s's hand-set classifications are unreadable (%s)"
                              % (icao, exc)) from exc
@@ -187,7 +189,7 @@ def package(tile, icao: str, *, kind: str, publisher: str, version: int,
                 "notes": notes}
     edits = {"format": FORMAT, "edited_patch": next(
         (n for n in listed if n.startswith(L.EDITED + "/")), None),
-        "role_overrides": _role_rows(patch_dir, icao)}
+        "role_overrides": _role_rows(tile, icao)}
     files[L.MANIFEST] = (json.dumps(manifest, indent=1, sort_keys=True) + "\n").encode("utf-8")
     files[L.EDITS] = (json.dumps(edits, indent=1, sort_keys=True) + "\n").encode("utf-8")
     files[L.ATTRIBUTION] = _attribution(manifest)

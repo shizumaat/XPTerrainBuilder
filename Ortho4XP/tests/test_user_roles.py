@@ -184,3 +184,68 @@ def test_library_rows_are_laid_only_where_the_user_has_none(tmp_path):
     assert set(UR.read(d, "ZZZZ")) == {"pav7"}
     assert UR.lay_rows(d, "ZZZZ", [dict(rows[0], role="stub")]) == 0  # the user's stay
     assert UR.read(d, "ZZZZ")["pav7"].role == "apron"
+
+
+# --- ONE file per airport (owner RULINGS 2026-12-08h) ----------------------
+# A straddler on +48+002 / +49+002 (the two tiles of one airport): a role
+# saved on either tile is read the same by both builds.
+_A, _B = (48, 2), (49, 2)
+
+
+def _inputs(tile):
+    from auto_patch.engine_v2 import user_role_inputs
+    lines = []
+    return user_role_inputs("ZZZZ", lines.append, "", *tile), lines
+
+
+@pytest.mark.parametrize("saved_on", [_A, _B])
+def test_a_straddler_reads_one_set_of_roles_on_both_tiles(tmp_path, monkeypatch, saved_on):
+    from auto_patch import provenance as P
+    monkeypatch.setattr(FNAMES, "Patch_dir", str(tmp_path))
+    UR.set_role(FNAMES.patch_dir(*saved_on), "ZZZZ",          # an older engine's file
+                UR.RoleOverride("pav7", "r", "apron"), source="pav7")
+    (on_a, _), (on_b, _) = _inputs(_A), _inputs(_B)
+    assert on_a == on_b == (UR.RoleOverride("pav7", "r", "apron"),)
+    assert P.user_roles_identity(NS(lat=48, lon=2), "ZZZZ") \
+        == P.user_roles_identity(NS(lat=49, lon=2), "ZZZZ") != "none"
+    assert PR.patch_roles("+48+002", "ZZZZ")["overrides"] \
+        == PR.patch_roles("+49+002", "ZZZZ")["overrides"] != []
+
+
+def test_two_tiles_files_union_and_the_newest_row_wins_named(tmp_path, monkeypatch):
+    monkeypatch.setattr(FNAMES, "Patch_dir", str(tmp_path))
+    UR.set_role(FNAMES.patch_dir(*_A), "ZZZZ",
+                UR.RoleOverride("pav7", "r", "apron", set_at="2026-12-01T00:00:00Z"), source="pav7")
+    UR.set_role(FNAMES.patch_dir(*_A), "ZZZZ",
+                UR.RoleOverride("pav9", "q", "stub", set_at="2026-12-01T00:00:00Z"), source="pav9")
+    UR.set_role(FNAMES.patch_dir(*_B), "ZZZZ",
+                UR.RoleOverride("pav7", "r", "junction", set_at="2026-12-02T00:00:00Z"),
+                source="pav7")
+    (on_a, said_a), (on_b, said_b) = _inputs(_A), _inputs(_B)
+    assert on_a == on_b
+    assert {o.source: o.role for o in on_a} == {"pav7": "junction", "pav9": "stub"}
+    assert said_a == said_b and len(said_a) == 1 and "kept 'junction'" in said_a[0]
+
+
+def test_the_editor_writes_the_home_and_folds_the_other_tiles_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(FNAMES, "Patch_dir", str(tmp_path))
+    monkeypatch.setattr(PR, "_identity", _identity)
+    monkeypatch.setattr(PR, "_home", lambda icao, lat, lon: FNAMES.patch_dir(*_A))
+    UR.set_role(FNAMES.patch_dir(*_B), "ZZZZ",                 # an older engine's, on B
+                UR.RoleOverride("pav9", "q", "stub"), source="pav9")
+    r = PR.patch_role_set("+49+002", "ZZZZ", "pav7", "apron", was="junction")   # edited on B
+    assert r["previous_role"] is None
+    assert not os.path.exists(UR.roles_path(FNAMES.patch_dir(*_B), "ZZZZ"))
+    home = UR.read(FNAMES.patch_dir(*_A), "ZZZZ")
+    assert {s: o.role for s, o in home.items()} == {"pav7": "apron", "pav9": "stub"}
+    assert _inputs(_A)[0] == _inputs(_B)[0] == tuple(home.values())
+    PR.patch_role_set("+48+002", "ZZZZ", "pav9", None)                 # cleared on A: gone
+    assert set(UR.read(FNAMES.airport_patch_dirs(*_B), "ZZZZ")) == {"pav7"}
+
+
+def test_airport_patch_dirs_are_the_tile_and_its_neighbours_in_one_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(FNAMES, "Patch_dir", str(tmp_path))
+    a, b = FNAMES.airport_patch_dirs(48, 2), FNAMES.airport_patch_dirs(49, 2)
+    assert len(a) == 9 and FNAMES.patch_dir(49, 2) in a and FNAMES.patch_dir(48, 2) in b
+    assert [d for d in a if d in b] == [d for d in b if d in a]
+    assert FNAMES.patch_dir(0, -180) in FNAMES.airport_patch_dirs(0, 179)    # the date line

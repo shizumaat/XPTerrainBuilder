@@ -3,9 +3,14 @@ pavement classification (capability "patch_roles", issue #1697): read, set or cl
 the role a user gave one pack pavement, as a user edit the classifier
 honours on every rebuild (``auto_patch_v2/airport/user_roles``).
 
-The role is written at once beside the patch (it is not part of the patch
-file, so saving or reverting the patch neither writes nor drops it); the
-editor's Undo sends the previous role back.  The next build of the tile
+The role is written at once (it is not part of the patch file, so saving
+or reverting the patch neither writes nor drops it), in the ONE file of
+the airport (owner RULINGS 2026-12-08h): in the patch folder of its home
+tile, the tile of its reference point (:func:`_home`), whichever tile the
+editor has open — so every tile that builds a straddling airport reads
+it.  A file an older engine wrote on another tile of the airport is folded
+into the home at that change.  The editor's Undo sends the previous role
+back.  The next build of the tile
 regrades the whole airport from the classify stage with it — the stages
 before classify come from the stage cache.
 
@@ -22,6 +27,7 @@ apt.dat block read.
 from __future__ import annotations
 
 import datetime as _dt
+import logging
 import os
 
 import O4_File_Names as FNAMES
@@ -36,6 +42,20 @@ def _patch_dir(tile: str) -> tuple[str, int, int]:
     return FNAMES.patch_dir(*parsed), parsed[0], parsed[1]
 
 
+def _home(icao: str, lat: int, lon: int) -> str:
+    """The airport's home patch folder: its reference point's tile
+    (``load.tiles_of``'s first), the open tile when the pack's apt.dat
+    cannot be read (the build cannot build the airport either)."""
+    from .pack_objects import xplane_root_for
+    xroot = xplane_root_for(lat, lon)
+    try:
+        from auto_patch_v2.airport.load import tiles_of
+        home = tiles_of(str(icao), xroot)[0] if xroot else (lat, lon)
+    except Exception:                       # noqa: BLE001 — the open tile, as said
+        home = (lat, lon)
+    return FNAMES.patch_dir(*home)
+
+
 def _choices() -> list[dict]:
     from auto_patch_v2.airport.user_roles import CHOOSABLE
     return [{"role": r, "label": label} for r, label in CHOOSABLE]
@@ -44,12 +64,12 @@ def _choices() -> list[dict]:
 def patch_roles(tile: str, icao: str) -> dict:
     """ENGINE COMMAND ``patch_roles``: ``{choices: [{role, label}],
     overrides: [{source, role, was, description, set_at}], path}`` — the
-    roles a shape can be given and the hand-set ones beside the patch (an
-    unreadable file reads as none)."""
+    roles a shape can be given and the airport's hand-set ones, as its
+    build reads them (an unreadable file reads as none)."""
     from auto_patch_v2.airport import user_roles as _ur
-    patch_dir, _lat, _lon = _patch_dir(tile)
+    patch_dir, lat, lon = _patch_dir(tile)
     try:
-        rows = _ur.read(patch_dir, icao)
+        rows = _ur.read(FNAMES.airport_patch_dirs(lat, lon), icao)
     except (OSError, ValueError):
         rows = {}
     return {"choices": _choices(),
@@ -125,19 +145,22 @@ def patch_role_set(tile: str, icao: str, ref: str, role: str | None = None,
     if role is not None and role not in choices:
         raise ValueError(f"patch_role_set: {role!r} is not a pavement role a shape can be "
                          f"given ({', '.join(sorted(choices))}).")
-    patch_dir, lat, lon = _patch_dir(tile)
+    _open, lat, lon = _patch_dir(tile)
+    around = FNAMES.airport_patch_dirs(lat, lon)
+    patch_dir = _home(icao, lat, lon)
     row = None
     description = ""
     if role is not None:
         ring, pack, description = _identity(icao, lat, lon, source)
-        previous = _ur.read(patch_dir, icao).get(source)
+        previous = _ur.read(around, icao).get(source)
         row = _ur.RoleOverride(
             source, ring, role,
             was=(previous.was if previous is not None else str(was or "")),
             description=description,
             set_at=_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             pack=pack)
-    previous = _ur.set_role(patch_dir, icao, row, source=source)
+    previous = _ur.set_role(patch_dir, icao, row, source=source, others=around,
+                            log=logging.getLogger(__name__).warning)
     _evidence(tile, icao, source, row, previous, str(was or ""))
     return {"source": source, "role": role,
             "previous_role": None if previous is None else previous.role,

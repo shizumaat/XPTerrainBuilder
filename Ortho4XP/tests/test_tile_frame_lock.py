@@ -55,7 +55,7 @@ def test_a_fetch_in_progress_in_another_process_is_waited_for(elevation):
         import O4_Tile_Frame_Lock as FRAME_LOCK
         with FRAME_LOCK.holding(48, 2) as held:
             assert held
-            open({str(marker)!r}, "w", encoding="utf-8", newline="\n").close()
+            open({str(marker)!r}, "w", encoding="utf-8", newline="\\n").close()
             time.sleep(1.5)
     """)
     child = subprocess.Popen([sys.executable, "-c", script])

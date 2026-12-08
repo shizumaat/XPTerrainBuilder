@@ -643,6 +643,16 @@ def patch_dir(lat, lon):
     return os.path.join(Patch_dir, long_latlon(lat, lon))
 
 
+def airport_patch_dirs(lat, lon):
+    """The patch folders an airport built on tile (lat, lon) may keep its
+    one-per-airport user files in (hand-set roles, owner RULINGS
+    2026-12-08h): the tile's and its eight neighbours', in tile order, so
+    every tile of a straddling airport reads the same files."""
+    tiles = {(lat + a, (lon + b + 180) % 360 - 180)
+             for a in (-1, 0, 1) for b in (-1, 0, 1) if -90 <= lat + a < 90}
+    return [patch_dir(*t) for t in sorted(tiles)]
+
+
 # Patch file names (``Patches/<10 deg>/<1 deg>/``).  The auto patch is
 # ``<ICAO>_auto.patch.osm``; any other ``*.patch.osm`` is a MANUAL patch of
 # the ICAO before its first ``_`` and replaces the auto patch (the build's

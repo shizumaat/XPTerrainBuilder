@@ -74,14 +74,15 @@ def _write(path: str, data: bytes) -> None:
     os.replace(path + ".tmp", path)
 
 
-def _lay_edits(rel, manifest, edits, patch_dir, change) -> dict:
+def _lay_edits(rel, manifest, edits, patch_dir, change, tile) -> dict:
     """The entry's edited patch, and its hand-set pavement roles (#1697,
     ``roles``: how many were laid), each where the user has none of their
-    own."""
+    own (the roles: on no tile of the airport, ``FNAMES.airport_patch_dirs``)."""
     import O4_File_Names as FNAMES
     from auto_patch_v2.airport import user_roles as _ur
     rows = (edits or {}).get("role_overrides") or ()
-    roles = {"roles": _ur.lay_rows(patch_dir, manifest["icao"], rows)} if rows else {}
+    roles = {"roles": _ur.lay_rows(patch_dir, manifest["icao"], rows,
+                                   FNAMES.airport_patch_dirs(*tile))} if rows else {}
     name = (edits or {}).get("edited_patch")
     if not name:
         return {"edits": "none", **roles}
@@ -148,7 +149,7 @@ def apply_entry(entry: str, working_dir: str = "") -> dict:
     if why is not None:
         _adoption.remove(patch_dir, icao)
         out.update(mode="re-solve", **_lay_edits(entry, manifest, edits,
-                                                 patch_dir, change))
+                                                 patch_dir, change, (lat, lon)))
         return out
     solved = sorted(n for n in manifest["files"] if n.startswith(L.SOLVED + "/"))
     names = {n: _member(manifest, n, L.SOLVED, L.SOLVED_NAME_RE) for n in solved}
@@ -168,5 +169,6 @@ def apply_entry(entry: str, working_dir: str = "") -> dict:
     verified = any(r.get("signature") == manifest["signature"] and r.get("verified")
                    for r in index_rows.get(icao, []))
     _adoption.write(patch_dir, manifest, entry, verified)
-    out.update(mode="solved", **_lay_edits(entry, manifest, edits, patch_dir, change))
+    out.update(mode="solved", **_lay_edits(entry, manifest, edits, patch_dir, change,
+                                           (lat, lon)))
     return out

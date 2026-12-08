@@ -34,8 +34,7 @@ import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 
-__all__ = ["AIRPORT_MARGIN_M", "airport_textures", "photo_path",
-           "footprint_window"]
+__all__ = ["AIRPORT_MARGIN_M", "airport_textures", "photo_path"]
 
 #: The witness reads the imagery this far beyond an airport's boundary (a
 #: runway's safety area and its graded band run past the boundary).

@@ -589,16 +589,20 @@ def _iis_text(report: dict, log_lines: list[str]) -> str:
     return "\n".join(out)
 
 
-def user_role_inputs(patch_dir: str, icao: str, out, xp_root: str, lat: int, lon: int
-                     ) -> tuple:
-    """#1697: the hand-set pavement roles beside the patch
+def user_role_inputs(icao: str, out, xp_root: str, lat: int, lon: int) -> tuple:
+    """#1697: the hand-set pavement roles of the airport
     (``airport/user_roles``), as the loader's input — the ONE reader, for
-    the tile build and the harness's patch-only build alike.  A row keyed
+    the tile build and the harness's patch-only build alike.  Every tile of
+    the airport reads the same rows: its one file wherever it lies around
+    the tile (owner RULINGS 2026-12-08h, ``FNAMES.airport_patch_dirs``; two
+    rows for one pavement: the newest, named).  A row keyed
     by pack (a DSF pavement) is kept only while the installed pack has the
     signature it was set on; an unreadable file or a dropped row is named."""
+    import O4_File_Names as FNAMES
     from auto_patch_v2.airport import user_roles as _ur
     try:
-        rows = tuple(_ur.read(patch_dir, icao).values())
+        rows = tuple(_ur.read(FNAMES.airport_patch_dirs(lat, lon), icao,
+                              lambda why: out(f"  [load] {why}")).values())
     except (OSError, ValueError) as exc:
         out(f"  [load] {icao}: hand-set classifications unreadable ({exc}); none applied")
         return ()
@@ -660,8 +664,7 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
             # vector step fetched before the patches, for the terrain witness
             imagery_paths=tuple(task.get("imagery_paths") or ()),
             # #1697: the pavements the user classified in the patch editor
-            role_overrides=user_role_inputs(FNAMES.patch_dir(lat, lon), icao, _out,
-                                            task["xp_root"], lat, lon))
+            role_overrides=user_role_inputs(icao, _out, task["xp_root"], lat, lon))
         law = Law.for_airport(icao)
         scratch = _scratch_dir(task)
         os.makedirs(scratch, exist_ok=True)

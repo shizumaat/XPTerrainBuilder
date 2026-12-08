@@ -1,0 +1,221 @@
+"""Screenshots of the Qt window on the platform's own plugin and style.
+
+Usage (from ``Ortho4XP/``)::
+
+    venv/bin/python tools/qt_screens.py --out DIR [--tag NAME]
+
+Opens the real ``MainWindow`` (and Settings / Export Package) under a
+PRIVATE data root and home folder (a fresh temp directory: nothing of the
+user's is read or written), seeds one built tile with a tile override and
+three modified airport packs, and saves PNGs at the platform's device pixel
+ratio with ``QWidget.grab()``.  ``DIR/<tag>-info.txt`` records the platform
+plugin, the style, the DPR and each widget's size.
+
+The platform is NOT forced: run it on a desktop session (the Windows
+runner of ``.github/workflows/win-qt-screens.yml``, or a Mac) to see the
+native style.  ``QT_SCALE_FACTOR=1.25`` stands in for a 125 % display.
+A review aid only: it asserts nothing (the Qt tests are the gates).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+TILE = (49, -124)
+PACK = "c_CAN - 100_airport - CYCD Nanaimo Airport (CFXP) v2.1 freeware"
+KINDS = {"kinds": [
+    {"kind": "exact", "title": "Exact match", "available": True, "why": "",
+     "explanation": "The airport with the elevation and map data it was "
+                    "graded on; the recipient rebuilds it offline.",
+     "figures": "about 14.3 MB · builds in about 32–51 min (estimate)"},
+    {"kind": "tile", "title": "Whole tile", "available": True, "why": "",
+     "explanation": "Every airport and all data of the tile (largest).",
+     "figures": "about 14.3 MB · recipient downloads only imagery"}]}
+
+
+def _private_root() -> str:
+    """A fresh data root and home; must run before any engine import."""
+    root = tempfile.mkdtemp(prefix="qt_screens_")
+    home = os.path.join(root, "home")
+    data = os.path.join(root, "data")
+    os.makedirs(home)
+    os.makedirs(data)
+    for var in ("HOME", "USERPROFILE"):
+        os.environ[var] = home
+    os.environ["ORTHO4XP_DATA_ROOT"] = data
+    # An EXISTING prefs file: an absent one arms the first-run wizard.
+    with open(os.path.join(data, ".qt_prefs.json"), "w", encoding="utf-8") as fh:
+        json.dump({"output_dir": os.path.join(data, "Tiles")}, fh)
+    return data
+
+
+class Shots:
+    def __init__(self, app, out, tag):
+        self.app, self.out, self.tag, self.lines = app, out, tag, []
+
+    def settle(self, rounds=12):
+        for _ in range(rounds):
+            self.app.processEvents()
+
+    def grab(self, widget, name, note):
+        self.settle()
+        pixmap = widget.grab()
+        path = os.path.join(self.out, "%s-%s.png" % (self.tag, name))
+        pixmap.save(path, "PNG")
+        self.lines.append("%-28s %4dx%-4d logical, %dx%d px  %s" % (
+            name, widget.width(), widget.height(), pixmap.width(),
+            pixmap.height(), note))
+        print("saved", path, flush=True)
+
+
+def _seed_tile(window, data):
+    """One built tile with an override, selected; three modified packs."""
+    import O4_Settings_Model as SM
+    import O4_Tile_Info as TINFO
+
+    import O4_File_Names as FNAMES
+
+    tile_dir = FNAMES.build_dir(TILE[0], TILE[1], window.output_dir())
+    os.makedirs(tile_dir, exist_ok=True)
+    SM.write_tile(TILE[0], TILE[1], window.output_dir(), {"cover_zl": 18})
+    window._built[TILE] = TINFO.TileInfo(
+        lat=TILE[0], lon=TILE[1], build_dir=tile_dir,
+        dir_name=os.path.basename(tile_dir), dsf_present=True, provider="Arc", zl=16)
+    window.map.set_active(*TILE)
+    window.map.set_selection({TILE})
+    window.map.center_on_tile(*TILE, zoom=8)
+    window.info_group.setVisible(True)
+    world = window.tile_world_row
+    world.setVisible(True)
+    for button in (world.rebuild_button, world.export_button,
+                   world.remove_button):
+        button.setVisible(True)
+    world.status_label.setText("Built (in the World pack): mesh, 0% shared")
+    window.info_built_by.setText("XPTerrainBuilder 1.0.618 on this PC")
+    window._pack_row_busy = lambda pack: False
+    window._on_reanchor_ready((TILE, [
+        {"pack_name": PACK, "objects": 6, "forests": 1}] * 3))
+    window.pack_choices_btn.setVisible(True)
+
+
+def _settings(shots, window):
+    import O4_Qt_Settings_Sidebar as SIDEBAR
+    from O4_Qt_Settings import SettingsWindow
+
+    dialog = SettingsWindow(dict(window.prefs), [TILE], window.output_dir(),
+                            window)
+    dialog.show()
+    shots.grab(dialog, "settings-general", "Settings, General")
+    dialog.sidebar.select("imagery")
+    shots.grab(dialog, "settings-imagery", "Settings, Imagery")
+    if "imagery" in dialog._expert:
+        dialog._expert["imagery"][0].setChecked(True)
+        shots.grab(dialog, "settings-imagery-expert",
+                   "Settings, Imagery with Expert open")
+        dialog._expert["imagery"][0].setChecked(False)
+    dialog.sidebar.select(SIDEBAR.OVERRIDES)
+    shots.grab(dialog, "settings-overrides",
+               "Settings, Selected Overrides (cover_zl on the tile)")
+    dialog.search_edit.setText("road")
+    shots.grab(dialog, "settings-search-road", "Settings, search 'road'")
+    dialog.search_edit.setText("")
+    dialog.close()
+
+
+def _export(shots, window):
+    import O4_Qt_Tile_Package as QTPKG
+
+    found = {"tiles": {"+49-124": ["CYCD"]}, "custom": {}, "default": "CYCD"}
+    dialog = QTPKG._ExportDialog(window, found, lambda airport: KINDS)
+    dialog.show()
+    shots.grab(dialog, "export-sheet", "Export Package sheet")
+    dialog.close()
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--tag", default="")
+    args = parser.parse_args(argv)
+    out = os.path.abspath(args.out)
+    os.makedirs(out, exist_ok=True)
+    data = _private_root()
+    os.chdir(ROOT)
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication(sys.argv)
+    style = app.style().name() or app.style().metaObject().className()
+    import O4_Qt_Control_Height
+    import O4_Qt_GC_Guard
+
+    O4_Qt_GC_Guard.install(app)
+    O4_Qt_Control_Height.install(app)
+    app.setApplicationName("Ortho4XP")
+    import O4_File_Names as FNAMES
+
+    FNAMES.set_data_root(data)
+    sys.path.append(FNAMES.Provider_dir)
+    import O4_Imagery_Utils as IMG
+
+    for directory in (FNAMES.Preview_dir, FNAMES.Tile_dir, FNAMES.Tmp_dir):
+        os.makedirs(directory, exist_ok=True)
+    IMG.initialize_extents_dict()
+    IMG.initialize_color_filters_dict()
+    IMG.initialize_providers_dict()
+    IMG.initialize_combined_providers_dict()
+    import O4_Qt_GUI
+
+    window = O4_Qt_GUI.MainWindow()
+    window.refresh_tiles = lambda: None      # the seeded tile stays seeded
+    window.show()
+    screen = window.screen()
+    tag = args.tag or style
+    shots = Shots(app, out, tag)
+    shots.lines += [
+        "platform   %s" % app.platformName(),
+        "style      %s (now %s)" % (
+            style, app.style().metaObject().className()),
+        "DPR        %s" % screen.devicePixelRatio(),
+        "screen     %dx%d logical @ %.0f dpi" % (
+            screen.size().width(), screen.size().height(),
+            screen.logicalDotsPerInch()),
+        "font       %s %spt" % (app.font().family(), app.font().pointSizeF()),
+        "scale env  %s" % os.environ.get("QT_SCALE_FACTOR", ""),
+        ""]
+    _seed_tile(window, data)
+    shots.settle(40)
+    shots.grab(window, "main-default", "main window, default size")
+    shots.grab(window.toolbar, "toolbar", "toolbar close-up")
+    shots.grab(window.side_panel, "side-panel-tile",
+               "side column: built tile, world row, 3 pack rows")
+    shots.grab(window.panel_scroll.widget(), "side-panel-content",
+               "side column's whole scrolled content (pack rows below)")
+    window.set_side_column_width(10)
+    shots.grab(window, "main-narrow-side", "main window, narrowest side column")
+    shots.grab(window.side_panel, "side-panel-narrow",
+               "side column at its narrowest")
+    window.resize(1280, 800)
+    window.set_side_column_width(O4_Qt_GUI.SIDE_COLUMN_MAX_PX)
+    shots.grab(window, "main-1280x800", "main window 1280x800, widest side")
+    shots.grab(window.statusBar(), "status-bar", "status bar close-up")
+    _settings(shots, window)
+    _export(shots, window)
+    with open(os.path.join(out, "%s-info.txt" % tag), "w",
+              encoding="utf-8") as fh:
+        fh.write("\n".join(shots.lines) + "\n")
+    print("\n".join(shots.lines))
+    window._building = False
+    window.close()
+    os._exit(0)                     # worker threads must not hold the exit
+
+
+if __name__ == "__main__":
+    sys.exit(main())

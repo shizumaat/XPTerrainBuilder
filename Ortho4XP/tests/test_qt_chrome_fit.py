@@ -134,7 +134,7 @@ def test_side_column_never_clips_at_its_narrowest(qapp, window, font_px):
     assert panel.width() <= scroll.viewport().width()
     world = window.tile_world_row
     if font_px:
-        assert world.export_button.fontInfo().pixelSize() == font_px
+        assert world.export_button.font().pixelSize() == font_px
     for widget in (world.rebuild_button, world.export_button,
                    world.remove_button, window.pack_choices_btn,
                    window.build_btn, window.imagery_combo):

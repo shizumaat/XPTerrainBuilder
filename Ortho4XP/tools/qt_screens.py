@@ -148,6 +148,10 @@ def _export(shots, window):
 
 
 def main(argv=None) -> int:
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+    import O4_Console_Encoding
+
+    O4_Console_Encoding.configure_console_streams()
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", required=True)
     parser.add_argument("--tag", default="")

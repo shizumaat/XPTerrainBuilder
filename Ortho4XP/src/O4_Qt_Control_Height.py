@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 FIELDS = (QStyle.CT_LineEdit, QStyle.CT_SpinBox, QStyle.CT_ComboBox)
 
 
-def push_button_height(style, metrics) -> int:
+def _push_button_height(style, metrics) -> int:
     """The height a push button's bezel draws at in ``style`` for text in
     ``metrics``: its size hint less the layout margin above and below
     (the Mac's focus ring and shadow; none elsewhere)."""
@@ -53,14 +53,14 @@ def _inner_edit(widget) -> bool:
     return isinstance(parent, (QAbstractSpinBox, QComboBox))
 
 
-class ControlHeightStyle(QProxyStyle):
+class _ControlHeightStyle(QProxyStyle):
     """The platform style, with fields raised to the push button's height."""
 
     def sizeFromContents(self, kind, option, size, widget=None):  # noqa: N802 (Qt's name)
         result = super().sizeFromContents(kind, option, size, widget)
         if kind in FIELDS and option is not None and not _inner_edit(widget):
             metrics = widget.fontMetrics() if widget is not None else option.fontMetrics
-            target = push_button_height(self.baseStyle(), metrics)
+            target = _push_button_height(self.baseStyle(), metrics)
             if result.height() < target:
                 result.setHeight(target)
         return result
@@ -70,8 +70,8 @@ def install(app=None) -> None:
     """Wrap the application's style once (idempotent); call before the
     first window is built."""
     app = app or QApplication.instance()
-    if isinstance(app.style(), ControlHeightStyle):
+    if isinstance(app.style(), _ControlHeightStyle):
         return
-    style = ControlHeightStyle(app.style().name())
+    style = _ControlHeightStyle(app.style().name())
     app.setStyle(style)
     app._control_height_style = style     # Python owns the wrapper's lifetime

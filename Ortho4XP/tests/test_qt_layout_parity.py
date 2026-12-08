@@ -1645,8 +1645,11 @@ def test_qt_search_is_a_search_field(qapp, window):
     assert edit.actions(), "no magnifier"
     assert edit.isClearButtonEnabled()
     assert edit.placeholderText() == "Airport, tile like +48-006, or lat, lon"
-    assert edit.width() >= edit.fontMetrics().horizontalAdvance(
-        edit.placeholderText())
+    import O4_Qt_Toolbar as QTTOOLBAR
+
+    # The whole placeholder, up to the toolbar's cap (a wide CI font).
+    text = edit.fontMetrics().horizontalAdvance(edit.placeholderText())
+    assert edit.width() >= min(QTTOOLBAR.SEARCH_MAX_PX, text)
 
 
 @pytest.mark.parametrize("size", WINDOW_SIZES)
@@ -1670,18 +1673,22 @@ def test_qt_side_column_runs_the_full_height_inside_the_window(qapp, window, siz
 
 def test_qt_side_column_is_resizable_within_its_range(qapp, window):
     _laid_out_at(qapp, window, (1280, 800))
-    assert window.side_panel.width() == GUI.SIDE_COLUMN_DEFAULT_PX
+    # The default, unless the platform font's content floor is wider.
+    assert window.side_panel.width() == max(
+        GUI.SIDE_COLUMN_DEFAULT_PX, window.side_panel.minimumWidth())
     assert window.column_split.handle(1).isVisible()
-    window.set_side_column_width(400)
+    floor = max(GUI.SIDE_COLUMN_MIN_PX, window.side_panel.minimumWidth())
+    wide = max(400, floor + 20)
+    window.set_side_column_width(wide)
     qapp.processEvents()
-    assert window.side_panel.width() == 400
+    assert window.side_panel.width() == wide
     window.resize(1500, 800)                 # the map takes the growth
     qapp.processEvents()
-    assert window.side_panel.width() == 400
+    assert window.side_panel.width() == wide
     window.set_side_column_width(5000)
     assert window.side_panel.width() == GUI.SIDE_COLUMN_MAX_PX
     window.set_side_column_width(10)
-    assert window.side_panel.width() == GUI.SIDE_COLUMN_MIN_PX
+    assert window.side_panel.width() == floor
 
 
 def test_qt_side_column_width_persists(qapp, window, monkeypatch):

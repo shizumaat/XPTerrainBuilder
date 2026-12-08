@@ -54,7 +54,7 @@ def _button_height(root) -> int:
     button = QPushButton("Build", root)
     button.setAutoDefault(False)
     try:
-        return QTHEIGHT.push_button_height(root.style(), button.fontMetrics())
+        return QTHEIGHT._push_button_height(root.style(), button.fontMetrics())
     finally:
         button.deleteLater()
 
@@ -75,7 +75,7 @@ def _short_fields(root) -> list:
 
 def test_the_proxy_is_installed_once(qapp):
     style = qapp.style()
-    assert isinstance(style, QTHEIGHT.ControlHeightStyle)
+    assert isinstance(style, QTHEIGHT._ControlHeightStyle)
     QTHEIGHT.install(qapp)
     assert qapp.style() is style
 

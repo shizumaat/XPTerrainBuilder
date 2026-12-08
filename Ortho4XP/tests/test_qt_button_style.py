@@ -181,7 +181,9 @@ def test_flowing_push_buttons_keep_their_full_height(qapp):
                                         "Remove from World Pack…")]
     for button in buttons:
         flow.addWidget(button)
-    row.resize(260, 200)
+    # Room for the first two side by side, never the third (font-free).
+    hints = [b.sizeHint().width() for b in buttons]
+    row.resize(hints[0] + hints[1] + 2 * 12 + 4, 200)
     row.show()
     _settle(qapp)
     for button in buttons:

@@ -71,7 +71,8 @@ class Shots:
         self.lines.append("%-28s %4dx%-4d logical, %dx%d px  %s" % (
             name, widget.width(), widget.height(), pixmap.width(),
             pixmap.height(), note))
-        print("saved", path, flush=True)
+        # The window takes sys.stdout into its console; not ours.
+        print("saved", path, file=sys.__stderr__, flush=True)
 
 
 def _seed_tile(window, data):
@@ -82,7 +83,7 @@ def _seed_tile(window, data):
 
     tile_dir = FNAMES.build_dir(TILE[0], TILE[1], window.output_dir())
     os.makedirs(tile_dir, exist_ok=True)
-    SM.write_tile(TILE[0], TILE[1], window.output_dir(), {"cover_zl": 18})
+    SM.write_tile(TILE[0], TILE[1], window.output_dir(), {"cover_zl": 17, "road_level": 1})
     window._built[TILE] = TINFO.TileInfo(
         lat=TILE[0], lon=TILE[1], build_dir=tile_dir,
         dir_name=os.path.basename(tile_dir), dsf_present=True, provider="Arc", zl=16)
@@ -104,8 +105,8 @@ def _seed_tile(window, data):
 
 
 def _settings(shots, window):
-    import O4_Qt_Settings_Sidebar as SIDEBAR
     from O4_Qt_Settings import SettingsWindow
+    from PySide6.QtCore import QPoint
 
     dialog = SettingsWindow(dict(window.prefs), [TILE], window.output_dir(),
                             window)
@@ -114,13 +115,17 @@ def _settings(shots, window):
     dialog.sidebar.select("imagery")
     shots.grab(dialog, "settings-imagery", "Settings, Imagery")
     if "imagery" in dialog._expert:
-        dialog._expert["imagery"][0].setChecked(True)
+        toggle = dialog._expert["imagery"][0]
+        toggle.setChecked(True)
+        shots.settle()
+        dialog.scroll.verticalScrollBar().setValue(
+            toggle.mapTo(dialog.scroll.widget(), QPoint(0, 0)).y() - 40)
         shots.grab(dialog, "settings-imagery-expert",
-                   "Settings, Imagery with Expert open")
-        dialog._expert["imagery"][0].setChecked(False)
-    dialog.sidebar.select(SIDEBAR.OVERRIDES)
+                   "Settings, Imagery scrolled to Expert, open")
+        toggle.setChecked(False)
+    dialog.show_selected_overrides()
     shots.grab(dialog, "settings-overrides",
-               "Settings, Selected Overrides (cover_zl on the tile)")
+               "Settings, Selected Overrides (cover_zl, road_level on the tile)")
     dialog.search_edit.setText("road")
     shots.grab(dialog, "settings-search-road", "Settings, search 'road'")
     dialog.search_edit.setText("")
@@ -210,7 +215,7 @@ def main(argv=None) -> int:
     with open(os.path.join(out, "%s-info.txt" % tag), "w",
               encoding="utf-8") as fh:
         fh.write("\n".join(shots.lines) + "\n")
-    print("\n".join(shots.lines))
+    print("\n".join(shots.lines), file=sys.__stderr__, flush=True)
     window._building = False
     window.close()
     os._exit(0)                     # worker threads must not hold the exit

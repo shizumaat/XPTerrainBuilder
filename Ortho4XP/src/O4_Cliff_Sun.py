@@ -73,13 +73,15 @@ def region_aspects(region_tris, normals, areas, slopes, face_min):
     return out
 
 
-def dark_rock_regions(region_tris, tri_idx, node_lum, typical, sun, normals,
+def dark_rock_regions(region_tris, tri_idx, node_lum, lit, sun, normals,
                       areas, slopes, face_min=45.0):
     """(r,) bool: the region faces the sun (:data:`ROCK_FACING_MIN`) and
-    its nodes' median luminance is under ``typical`` (the tile's median
-    land luminance) -- a face the sun shines on is at least as bright as
-    the typical ground unless its material is darker: dark rock, never a
-    shadow.  All False without a sun."""
+    its nodes' median luminance is under ``lit`` (the shade pass's lit line,
+    ``O4_Cliff_Shade.LIT_FRACTION`` of the tile's median land luminance) --
+    a face the sun shines on is not clearly dark unless its material is:
+    dark rock, never a shadow.  A face only a little darker than the median
+    (a steep face foreshortened in a vertical photo) is not rock (owner
+    2026-12-08, EGPB).  All False without a sun."""
     out = numpy.zeros(len(region_tris), bool)
     if sun is None or not len(region_tris):
         return out
@@ -90,5 +92,5 @@ def dark_rock_regions(region_tris, tri_idx, node_lum, typical, sun, normals,
             continue
         lum = node_lum[numpy.unique(tri_idx[tris])]
         lum = lum[numpy.isfinite(lum)]
-        out[r] = bool(len(lum)) and float(numpy.median(lum)) < typical
+        out[r] = bool(len(lum)) and float(numpy.median(lum)) < lit
     return out

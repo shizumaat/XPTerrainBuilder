@@ -90,3 +90,53 @@ def test_a_ground_sheet_links_nothing(tmp_path):
     """12-02a (1): paint between two buildings never makes them one."""
     ap, cache = _airport(tmp_path, (0.0, 0.01))
     assert fl._joined(ap, Law.load(), cache)[0] == {}
+
+
+def _scene(tmp_path, comps):
+    """One placement of ``comps`` ``(box x0 x1 y0 y1 z0 z1, view kind,
+    view gid)`` -- every component a part -- on ground 0."""
+    path = _obj(tmp_path / "s.obj", [c[0] for c in comps])
+    frame = Frame("TEST", (LAT0, LON0), 7)
+    to_ll = frame.transformers()[1]
+    cache = ResourceCache(0.0)
+    got = cache.components(path)
+    by_box = {(round(min(v[0] for v in cache.geometry(path).vertices[np.unique(np.asarray(
+        c.tris))]), 3)): i for i, c in enumerate(got)}
+    ps = []
+    for pid, ((x0, x1, y0, _y1, z0, z1), k, _g) in enumerate(comps):
+        ring = tuple(to_ll(x, -z) for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)))
+        la, lo = zip(*ring, strict=True)
+        ps.append(Part(pid, by_box[round(x0, 3)], sum(la) / 4, sum(lo) / 4, y0, 1.0,
+                       (min(la), min(lo), max(la), max(lo)), (), k == 3, (ring,), 1.0))
+    m = Member("m", "s.obj", path, path, 0.0, parts=tuple(ps), origin=(LAT0, LON0))
+    n = len(comps)
+    fv = FootprintView(np.arange(n), np.array([c[2] for c in comps]),
+                       np.array([c[1] for c in comps], np.int8), np.zeros(n, bool),
+                       np.zeros(n, bool))
+    part_ = _Partition((Unit("u", (LAT0, LON0), 0.0, (m,), anchor_z=0.0),), fv)
+    return types.SimpleNamespace(partition=part_, frame=frame, dem=None), cache
+
+
+def test_a_raised_piece_rests_on_the_deck_it_touches(tmp_path):
+    """12-08p (C): a lamp post standing on a raised road deck (a sheet the
+    view links nothing by) is no separate object; a post standing on its
+    ground beside a painted sheet is (12-02a (1))."""
+    deck = ((0.0, 30.0, 4.9, 5.0, -10.0, 0.0), 2, 0)
+    post = ((10.0, 10.2, 5.0, 11.0, -5.0, -4.8), 0, 1)
+    paint = ((40.0, 50.0, 0.0, 0.01, -10.0, 0.0), 2, 2)
+    lamp = ((45.0, 45.2, 0.0, 6.0, -5.0, -4.8), 0, 3)
+    ap, cache = _scene(tmp_path, [deck, post, paint, lamp])
+    got, st = fl._joined(ap, Law.load(), cache)
+    assert got == {1: 0} and st["resting"] >= 1
+
+
+def test_a_raised_piece_on_a_free_line_takes_the_line_into_its_group(tmp_path):
+    """A sign board held 1.5 m up on a railing (a free line, in no group)
+    and the railing are one object; a railing alone stays a line."""
+    rail = ((0.0, 20.0, 0.0, 1.6, -0.1, 0.0), 3, -1)
+    sign = ((5.0, 7.0, 1.5, 2.5, -0.15, -0.1), 1, 1)
+    other = ((40.0, 60.0, 0.0, 1.6, -0.1, 0.0), 3, -1)
+    ap, cache = _scene(tmp_path, [rail, sign, other])
+    part, st = fl.stamp(ap, Law.load(), cache)
+    assert part.footprint.gids.tolist() == [1, 1, -1] and st["lines"] == 1
+    assert part.footprint.kind.tolist()[0] != 3 and part.footprint.kind.tolist()[2] == 3

@@ -26,6 +26,17 @@ decal) links nothing (12-02a (1)), as a free line links nothing (12-02a
 (3)).  Heights are where X-Plane stands them (``P + y``,
 ``group_frame.pid_p``).
 
+RESTING ON A SHEET OR A LINE (12-08p (C): the gap decides; 12-02a (1)/(3)
+and 12-01g keep a ground sheet and a fence from joining two groups).  A
+group still SEPARATE after the bridges whose full geometry stands off its
+frame's ground (its bottom more than ``elevated_base_m`` over the ground
+under its anchor: ``P - agl``) and touches, by the same test, a SHEET or a
+FREE LINE (a deck, a ramp, a parapet, a railing: the view links neither)
+rests on it: it joins that part's group -- a free line in no group joins
+the piece's (``FootprintView`` keeps it a line no more, as stacked contact
+does, #2377).  A group with a link of its own, or one standing on its
+ground, is never joined through a sheet or a line.
+
 Groups two of whose parts a chain of bridges joins become one group (the
 id: the lowest, as the view names them).  :func:`stamp` writes the joined
 ids on the partition's view once (``FootprintView.bridged``), so the load
@@ -59,6 +70,9 @@ class _Box:
     node: np.ndarray
     #: each row's placement (its index in the plan's members walk)
     mem: np.ndarray = _dc.field(default_factory=lambda: np.zeros(0, np.int64))
+    #: each row's GROUND LINE where X-Plane stands it: its anchor's ground
+    #: (``P - agl``; RESTING, module doc)
+    floor: np.ndarray = _dc.field(default_factory=lambda: np.zeros(0))
 
 
 def _law(law: _t.Any) -> tuple[float, float, float, float, float]:
@@ -120,7 +134,7 @@ def _boxes(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[_Box, list]:
     gid = dict(zip(fv.pids.tolist(), fv.gids.tolist(), strict=True))
     p_of, _u = pid_p(airport)
     enter = airport.frame.entry()
-    rows, pids, solid, node, mem, mems = [], [], [], [], [], []
+    rows, pids, solid, node, mem, mems, floor = [], [], [], [], [], [], []
     for u in part.units:
         for m in u.members:
             if not m.parts or m.origin is None or m.parts[0].pid not in gid:
@@ -149,9 +163,11 @@ def _boxes(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[_Box, list]:
             solid.append(sol)
             node.append(nd)
             mem.extend([len(mems) - 1] * len(cb))
+            floor.extend([p0 + zy - float(getattr(u, "agl_m", 0.0) or 0.0)] * len(cb))
     cat = (lambda a, t: np.concatenate(a).astype(t) if a else np.zeros(0, t))
     return _Box(np.vstack(rows) if rows else np.zeros((0, 6)), np.asarray(pids, np.int64),
-               cat(solid, bool), cat(node, bool), np.asarray(mem, np.int64)), mems
+               cat(solid, bool), cat(node, bool), np.asarray(mem, np.int64),
+               np.asarray(floor, float)), mems
 
 
 def _near(b: np.ndarray, qi: np.ndarray, ti: np.ndarray, pad: float) -> tuple:
@@ -319,7 +335,7 @@ def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int]
                    "pairs": np.zeros((0, 2), np.int64), "t_boxes": stats_t}
     lb = np.nonzero(bridge & bx.node)[0]
     lp = np.nonzero(~bridge & bx.node)[0]
-    if not len(lb):
+    if not n:
         stats["seconds"] = round(time.perf_counter() - t0, 2)
         return {}, stats
     # nodes: one per group, then the bridges
@@ -372,6 +388,17 @@ def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int]
             root = _components(nn, node_of[np.vstack(found)])
     stats["links"] = links
     stats["t_parts"] = round(time.perf_counter() - t0, 2)
+    # (4) a separate group standing off its ground RESTS on the sheet or
+    # line it touches (module doc); a line in no group is one more node
+    rest, lines = _resting(airport, bx, node_of, root, len(gids), lv)
+    line_node = {q: nn + k for k, q in enumerate(sorted(set(lines)))}
+    if len(rest):
+        ends = np.array([(node_of[a], line_node.get(int(bx.pid[c]), -1) if gid[int(bx.pid[c])] < 0
+                          else at[gid[int(bx.pid[c])]]) for a, c in rest.tolist()], np.int64)
+        root = _components(nn + len(line_node), np.vstack([node_of[np.vstack(found)], ends]))
+        found.append(rest)
+    stats["resting"] = int(len(rest))
+    stats["t_rest"] = round(time.perf_counter() - t0, 2)
     stats["pairs"] = np.vstack(found).astype(np.int64)
     out: dict[int, int] = {}
     first: dict[int, int] = {}
@@ -381,6 +408,9 @@ def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int]
         to = first[int(root[x])]
         if to != g:
             out[g] = to
+    # a free line a piece rests on: the group it is now part of
+    stats["lines"] = {q: first[int(root[k])] for q, k in line_node.items()
+                      if int(root[k]) in first}
     # each joined group's LOWEST BRIDGE (where X-Plane stands it): its full
     # geometry's bottom may be a bridge's (a sign's post, a hangar's body)
     low: dict[int, float] = {}
@@ -395,6 +425,49 @@ def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int]
     return out, stats
 
 
+def _resting(airport: _t.Any, bx: _Box, node_of: np.ndarray, root: np.ndarray, n_groups: int,
+             lv: tuple) -> tuple[np.ndarray, list[int]]:
+    """``((k, 2) box pairs (piece row, sheet or line row), the free-line
+    pids among them)``: RESTING (module doc).  ``root`` the components over
+    the nodes (``n_groups`` groups, then the bridges) after the bridges."""
+    import shapely
+    gap, wall, _tall, raised, _sheet = lv
+    from .footprint_view import LINE, SHEET
+    fv = airport.partition.footprint
+    kind = dict(zip(fv.pids.tolist(), fv.kind.tolist(), strict=True))
+    gid = dict(zip(fv.pids.tolist(), fv.gids.tolist(), strict=True))
+    has = node_of >= 0
+    # the separate groups: a component holding one group
+    groups_in = np.bincount(root[:n_groups], minlength=len(root))
+    comp = np.where(has, root[np.maximum(node_of, 0)], -1)
+    lone = has & (groups_in[np.maximum(comp, 0)] == 1)
+    if not lone.any():
+        return np.zeros((0, 2), np.int64), []
+    # a separate group's bottom over its ground (every row of it)
+    low = np.full(len(root), np.inf)
+    np.minimum.at(low, comp[lone], bx.b[lone, 4] - bx.floor[lone])
+    piece = np.nonzero(lone & (low[np.maximum(comp, 0)] > raised))[0]
+    carrier = np.nonzero((bx.pid >= 0) & np.fromiter(
+        (kind.get(int(q), -1) in (SHEET, LINE) for q in bx.pid), bool, count=len(bx.pid)))[0]
+    p = _pairs(bx.b, bx.solid, piece, carrier, lv)
+    if not len(p):
+        return np.zeros((0, 2), np.int64), []
+    # real geometry where the padded boxes meet: each part's own outline
+    shapes = _ring_shapes(airport, sorted(set(bx.pid[p].reshape(-1).tolist()) - {-1}))
+
+    def geo(x: np.ndarray) -> np.ndarray:
+        o = np.empty(len(x), dtype=object)
+        b = bx.b[x]
+        o[:] = [shapes.get(int(q)) or shapely.box(*r[:4]) for q, r in zip(bx.pid[x], b,
+                                                                        strict=True)]
+        return o
+    lim = np.where(bx.solid[p[:, 0]] & bx.solid[p[:, 1]], wall, gap)
+    p = p[shapely.distance(geo(p[:, 0]), geo(p[:, 1])) <= lim]
+    p = p[np.lexsort((p[:, 1], p[:, 0]))]
+    lines = sorted({int(q) for q in bx.pid[p[:, 1]] if gid[int(q)] < 0})
+    return p.astype(np.int64), lines
+
+
 def stamp(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[_t.Any, dict]:
     """``(partition, stats)``: the partition with its view's groups joined
     on full geometry (:func:`_joined`), once (``FootprintView.bridged``)."""
@@ -404,13 +477,22 @@ def stamp(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[_t.Any, dict]:
         return part, {}
     got, stats = _joined(airport, law, cache)
     low = stats.get("bridge_low", {})
-    stats = {k: v for k, v in stats.items() if k not in ("box", "pairs", "bridge_low")}
+    lines = stats.get("lines", {})
+    stats = {k: v for k, v in stats.items() if k not in ("box", "pairs", "bridge_low", "lines")}
+    stats["lines"] = len(lines)
     gids = fv.gids.copy()
     if got:
         gids = np.fromiter((got.get(int(g), int(g)) for g in gids.tolist()),
                            dtype=gids.dtype, count=len(gids))
+    kind = fv.kind
+    if lines:
+        from .footprint_view import THIN
+        at = np.isin(fv.pids, np.fromiter(lines, np.int64, count=len(lines)))
+        gids[at] = [lines[int(q)] for q in fv.pids[at].tolist()]
+        kind = kind.copy()
+        kind[at] = THIN
     return _dc.replace(part, footprint=_dc.replace(
-        fv, gids=gids, bridged=True,
+        fv, gids=gids, kind=kind, bridged=True,
         bridge_low=tuple(sorted((int(g), round(y, 3)) for g, y in low.items())))), stats
 
 

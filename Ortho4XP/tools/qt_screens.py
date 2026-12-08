@@ -76,10 +76,9 @@ class Shots:
 
 def _seed_tile(window, data):
     """One built tile with an override, selected; three modified packs."""
+    import O4_File_Names as FNAMES
     import O4_Settings_Model as SM
     import O4_Tile_Info as TINFO
-
-    import O4_File_Names as FNAMES
 
     tile_dir = FNAMES.build_dir(TILE[0], TILE[1], window.output_dir())
     os.makedirs(tile_dir, exist_ok=True)

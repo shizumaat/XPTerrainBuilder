@@ -154,9 +154,36 @@ def test_the_export_dialog_is_airport_first(window, tmp_path, monkeypatch):  # n
         "name", name) and str(tmp_path / name))
     monkeypatch.setattr(QTPKG.LIB, "package_save", lambda tiles, wd, out, **kw: saved.update(
         kw, path=out) or {"path": out, "bytes": 1, "noncommercial": False})
+    ended = []
+    monkeypatch.setattr(QTPKG.QTPKGRUN, "_saved_box", lambda w, done: ended.append(done))
     QTPKG.export(window, [(33, -119)])
+    assert ended and ended[0]["path"] == saved["path"]      # #2407: the end is said
     assert saved["name"] == "XPTerrainBuilder_KLAX_exact.xptb"
     assert (saved["airports"], saved["kind"]) == (["KLAX"], "exact")
+
+
+def test_a_cancelled_or_failed_save_says_so_and_returns_nothing(window, monkeypatch, capsys):
+    """#2407: the save runs beside the progress dialog; a cancel is a log
+    line, a failure the engine's sentence in a warning."""
+    import O4_Qt_Tile_Package_Run as RUN
+    from tile_bundle import BundleRefused
+    from tile_bundle import progress as PROGRESS
+    failed = []
+    monkeypatch.setattr(RUN, "_failed_box", lambda w, why: failed.append(why))
+
+    def cancelled():
+        PROGRESS.current().report(PROGRESS.WRITING, 1, 2, 1, 2, force=True)
+        raise BundleRefused(PROGRESS.CANCELLED)
+    assert RUN.run(window, "p.xptb", cancelled) is None
+    assert PROGRESS.CANCELLED in capsys.readouterr().out and not failed
+
+    def refused():
+        raise BundleRefused("could not be named p.xptb")
+    assert RUN.run(window, "p.xptb", refused) is None
+    assert failed == ["could not be named p.xptb"]
+    assert RUN.progress_line({"phase": "reading", "done": 2e6, "total": 4e6,
+                              "files_done": 1, "files_total": 2}) == (
+        "Reading the tile's data: 2.0 MB of 4.0 MB (1 of 2 files)")
 
 
 def _no_pack(_args):

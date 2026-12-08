@@ -90,25 +90,35 @@ def run(window, name: str, save: _t.Callable[[], dict]) -> dict | None:
 
 def _ended(window, outcome: dict) -> dict | None:
     if "done" in outcome:
-        done = outcome["done"]
-        box = QMessageBox(QMessageBox.Information, EXPORTING.rstrip("…"),
-                          saved_text(done["path"].replace("\\", "/").rsplit("/", 1)[-1],
-                                     done["bytes"]), parent=window)
-        if done.get("warning"):
-            box.setInformativeText(done["warning"])
-        reveal = box.addButton(REVEAL.menu_label(), QMessageBox.ActionRole)
-        box.addButton(QMessageBox.Ok)
-        box.exec()
-        if box.clickedButton() is reveal:
-            try:
-                REVEAL.reveal(done["path"])
-            except OSError as error:
-                QMessageBox.warning(window, REVEAL.menu_label(), str(error))
-        return done
+        _saved_box(window, outcome["done"])
+        return outcome["done"]
     error = outcome.get("error", "")
     if error == PROGRESS.CANCELLED:
         print(error)
     else:
-        QMessageBox.warning(window, FAILED_TITLE, error or FAILED_TITLE)
+        _failed_box(window, error or FAILED_TITLE)
     return None
+
+
+def _failed_box(window, why: str) -> None:
+    """Why the package was not saved (a seam for tests)."""
+    QMessageBox.warning(window, FAILED_TITLE, why)
+
+
+def _saved_box(window, done: dict) -> None:
+    """"Saved <name> (N MB)" with the platform's Reveal button (a seam for
+    tests)."""
+    box = QMessageBox(QMessageBox.Information, EXPORTING.rstrip("…"),
+                      saved_text(done["path"].replace("\\", "/").rsplit("/", 1)[-1],
+                                 done["bytes"]), parent=window)
+    if done.get("warning"):
+        box.setInformativeText(done["warning"])
+    reveal = box.addButton(REVEAL.menu_label(), QMessageBox.ActionRole)
+    box.addButton(QMessageBox.Ok)
+    box.exec()
+    if box.clickedButton() is reveal:
+        try:
+            REVEAL.reveal(done["path"])
+        except OSError as error:
+            QMessageBox.warning(window, REVEAL.menu_label(), str(error))
 

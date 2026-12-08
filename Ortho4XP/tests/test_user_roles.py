@@ -12,6 +12,7 @@ from types import SimpleNamespace as NS
 import O4_File_Names as FNAMES
 import pytest
 from auto_patch_v2.airport import user_roles as UR
+from o4_engine import airport_home as AH
 from o4_engine import patch_roles as PR
 
 TILE = "+45-123"
@@ -230,7 +231,7 @@ def test_two_tiles_files_union_and_the_newest_row_wins_named(tmp_path, monkeypat
 def test_the_editor_writes_the_home_and_folds_the_other_tiles_file(tmp_path, monkeypatch):
     monkeypatch.setattr(FNAMES, "Patch_dir", str(tmp_path))
     monkeypatch.setattr(PR, "_identity", _identity)
-    monkeypatch.setattr(PR, "_home", lambda icao, lat, lon: FNAMES.patch_dir(*_A))
+    monkeypatch.setattr(AH, "airport_tiles", lambda icao, lat, lon: [_A, _B])
     UR.set_role(FNAMES.patch_dir(*_B), "ZZZZ",                 # an older engine's, on B
                 UR.RoleOverride("pav9", "q", "stub"), source="pav9")
     r = PR.patch_role_set("+49+002", "ZZZZ", "pav7", "apron", was="junction")   # edited on B

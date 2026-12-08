@@ -293,8 +293,12 @@ def live_settings(tile, step: str) -> dict:
 
 
 def _patch_files(tile) -> list:
-    return sorted(glob.glob(os.path.join(
-        FNAMES.patch_dir(tile.lat, tile.lon), "*.osm")))
+    """The tile's patch files, and each edited patch of its airports kept
+    in a neighbour tile's folder (their home, RULINGS 2026-12-08h)."""
+    import O4_Custom_Patch_Use as CUSTOM_USE
+    folder = FNAMES.patch_dir(tile.lat, tile.lon)
+    return sorted(set(glob.glob(os.path.join(folder, "*.osm")))
+                  | set(CUSTOM_USE.edited_patches(folder).values()))
 
 
 def _stamped_paths(value: str) -> list:
@@ -332,6 +336,15 @@ def _patch_inputs(tile) -> dict:
             "pack_dsfs": provenance.pack_dsf_identity_list(
                 _stamped_paths(fresh.get("o4_dsf")))}
     return inputs
+
+
+def _custom_patch_use(folder: str) -> dict:
+    """The use choices this tile's custom patches read (``O4_Custom_Patch_Use
+    .read``: an airport's one choice, wherever its home keeps it), and the
+    tile's own record's entries."""
+    import O4_Custom_Patch_Use as CUSTOM_USE
+    mine = set(CUSTOM_USE.custom_files(folder)) | set(CUSTOM_USE.folder_record(folder))
+    return {icao: mode for icao, mode in CUSTOM_USE.read(folder).items() if icao in mine}
 
 
 def _scenery_packs_state(tile, known=None):
@@ -486,7 +499,7 @@ def _inputs(tile, step: str, previous_digest: str, osm_files=None,
         # patches the mesh applies.  Keyed only when a choice is recorded,
         # so a tile without one keeps its earlier record.
         import O4_Custom_Patch_Use as CUSTOM_USE
-        use = CUSTOM_USE.read(FNAMES.patch_dir(tile.lat, tile.lon))
+        use = _custom_patch_use(FNAMES.patch_dir(tile.lat, tile.lon))
         if use:
             inputs["custom_patch_use"] = use
     if step == "masks":

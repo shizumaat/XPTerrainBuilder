@@ -34,6 +34,7 @@ import shutil
 import time
 from dataclasses import dataclass, field
 
+import O4_Custom_Patch_Use as CUSTOM_USE
 import O4_Edit_Cache as EDITCACHE
 import O4_File_Names as FNAMES
 import O4_Step_Reuse as REUSE
@@ -220,13 +221,17 @@ def _remember(tile, names=None) -> None:
     os.makedirs(folder, exist_ok=True)
     patch_dir = FNAMES.patch_dir(tile.lat, tile.lon)
     try:
-        current = sorted(n for n in os.listdir(patch_dir)
-                         if FNAMES.is_manual_patch_name(n))
+        paths = {n: os.path.join(patch_dir, n) for n in os.listdir(patch_dir)
+                 if FNAMES.is_manual_patch_name(n)}
     except OSError:
-        current = []
+        paths = {}
+    # an airport's edited patch may be its home tile's (RULINGS 2026-12-08h)
+    paths.update((os.path.basename(p), p)
+                 for p in CUSTOM_USE.edited_patches(patch_dir).values())
+    current = sorted(paths)
     for name in (names if names is not None else current):
         temporary = os.path.join(folder, name + ".tmp")
-        shutil.copyfile(os.path.join(patch_dir, name), temporary)
+        shutil.copyfile(paths.get(name, os.path.join(patch_dir, name)), temporary)
         os.replace(temporary, os.path.join(folder, name))
     if names is None:
         for name in os.listdir(folder):

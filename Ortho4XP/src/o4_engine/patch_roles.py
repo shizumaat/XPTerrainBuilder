@@ -6,7 +6,7 @@ honours on every rebuild (``auto_patch_v2/airport/user_roles``).
 The role is written at once (it is not part of the patch file, so saving
 or reverting the patch neither writes nor drops it), in the ONE file of
 the airport (owner RULINGS 2026-12-08h): in the patch folder of its home
-tile, the tile of its reference point (:func:`_home`), whichever tile the
+tile, the tile of its reference point (``airport_home``), whichever tile the
 editor has open — so every tile that builds a straddling airport reads
 it.  A file an older engine wrote on another tile of the airport is folded
 into the home at that change.  The editor's Undo sends the previous role
@@ -32,6 +32,8 @@ import os
 
 import O4_File_Names as FNAMES
 
+from . import airport_home
+
 __all__ = ["patch_roles", "patch_role_set"]
 
 
@@ -40,20 +42,6 @@ def _patch_dir(tile: str) -> tuple[str, int, int]:
     if parsed is None:
         raise ValueError(f"patch_role_set: {tile!r} is not a tile key like +45-123.")
     return FNAMES.patch_dir(*parsed), parsed[0], parsed[1]
-
-
-def _home(icao: str, lat: int, lon: int) -> str:
-    """The airport's home patch folder: its reference point's tile
-    (``load.tiles_of``'s first), the open tile when the pack's apt.dat
-    cannot be read (the build cannot build the airport either)."""
-    from .pack_objects import xplane_root_for
-    xroot = xplane_root_for(lat, lon)
-    try:
-        from auto_patch_v2.airport.load import tiles_of
-        home = tiles_of(str(icao), xroot)[0] if xroot else (lat, lon)
-    except Exception:                       # noqa: BLE001 — the open tile, as said
-        home = (lat, lon)
-    return FNAMES.patch_dir(*home)
 
 
 def _choices() -> list[dict]:
@@ -147,7 +135,7 @@ def patch_role_set(tile: str, icao: str, ref: str, role: str | None = None,
                          f"given ({', '.join(sorted(choices))}).")
     _open, lat, lon = _patch_dir(tile)
     around = FNAMES.airport_patch_dirs(lat, lon)
-    patch_dir = _home(icao, lat, lon)
+    patch_dir = airport_home.home_patch_dir(icao, lat, lon)
     row = None
     description = ""
     if role is not None:

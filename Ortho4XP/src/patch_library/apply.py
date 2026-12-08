@@ -77,7 +77,8 @@ def _write(path: str, data: bytes) -> None:
 def _lay_edits(rel, manifest, edits, patch_dir, change, tile) -> dict:
     """The entry's edited patch, and its hand-set pavement roles (#1697,
     ``roles``: how many were laid), each where the user has none of their
-    own (the roles: on no tile of the airport, ``FNAMES.airport_patch_dirs``)."""
+    own on any tile of the airport (``FNAMES.airport_patch_dirs``); the
+    edited patch in the airport's home folder (RULINGS 2026-12-08h)."""
     import O4_File_Names as FNAMES
     from auto_patch_v2.airport import user_roles as _ur
     rows = (edits or {}).get("role_overrides") or ()
@@ -86,9 +87,13 @@ def _lay_edits(rel, manifest, edits, patch_dir, change, tile) -> dict:
     name = (edits or {}).get("edited_patch")
     if not name:
         return {"edits": "none", **roles}
-    target = os.path.join(patch_dir, FNAMES.edited_patch_name(manifest["icao"]))
+    import O4_Custom_Patch_Use as CUSTOM_USE
+    from o4_engine.airport_home import home_patch_dir
+    # laid in the airport's home, where every tile of it reads it (12-08h)
+    target = os.path.join(home_patch_dir(manifest["icao"], *tile),
+                          FNAMES.edited_patch_name(manifest["icao"]))
     _member(manifest, name, L.EDITED, L.EDITED_NAME_RE)
-    if os.path.isfile(target):
+    if os.path.isfile(target) or manifest["icao"] in CUSTOM_USE.edited_patches(patch_dir):
         return {"edits": "conflict", **roles,
                 "conflict": "your own edits to %s stay; the library's edits "
                             "were not laid over them" % manifest["icao"]}

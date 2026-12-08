@@ -198,7 +198,7 @@ def _fit(tile, path):
 
 
 def _is_custom(name):
-    return (FNAMES.is_manual_patch_name(name) and name
+    return (FNAMES.is_manual_patch_name(name) and os.path.basename(name)
             != FNAMES.edited_patch_name(FNAMES.patch_file_icao(name)))
 
 

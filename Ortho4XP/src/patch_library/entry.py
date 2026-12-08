@@ -153,8 +153,10 @@ def package(tile, icao: str, *, kind: str, publisher: str, version: int,
         return _paths.tokenise_text(text, pairs)
 
     members = [(L.SOLVED + "/" + name, path) for name, path in solved]
-    edited = os.path.join(patch_dir, FNAMES.edited_patch_name(icao))
-    if os.path.isfile(edited):
+    import O4_Custom_Patch_Use as CUSTOM_USE
+    # the airport's one edited patch, wherever its home keeps it (12-08h)
+    edited = CUSTOM_USE.edited_patches(patch_dir).get(icao)
+    if edited:
         members.append((L.EDITED + "/" + os.path.basename(edited), edited))
     files, listed = {}, {}
     for name, path in members:

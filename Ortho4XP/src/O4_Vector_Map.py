@@ -81,6 +81,8 @@ def _say_custom_patch_use(patch_dir, manual_icaos):
     patch is used; a custom one is used as made, or kept while our auto
     patch builds the airport (#2179, RULINGS 2026-11-23d/f)."""
     customs = CUSTOM_USE.custom_files(patch_dir)
+    for sentence in CUSTOM_USE.edited_patch_conflicts(patch_dir):
+        UI.vprint(0, "   " + sentence + ".")
     for icao in sorted(set(i for i in manual_icaos if i) | set(customs)):
         files = [f + _custom_patch_label(os.path.join(patch_dir, f))
                  for f in _SELECTION.manual_patch_files_for(patch_dir, icao)]
@@ -4288,19 +4290,21 @@ def include_patches(vector_map, tile):
     # them silently going in as DUMMY).
     open_breaklines = 0
     patch_dir = FNAMES.patch_dir(tile.lat, tile.lon)
-    if not os.path.exists(patch_dir):
+    # The manual patches this build APPLIES (#2179, RULINGS 2026-11-23d):
+    # a custom patch whose airport uses "Our auto patch" is kept on disk
+    # but is not a patch of this build (``O4_Custom_Patch_Use``, the one
+    # reader every other decider asks too); an airport's edited patch may
+    # be its home tile's, by path (RULINGS 2026-12-08h, #2409).
+    manual_patches = CUSTOM_USE.applied_manual_files(patch_dir)
+    if not os.path.exists(patch_dir) and not manual_patches:
         return (patches_area, patches_list, geometry.Polygon())
     # Sort patch files so manual patches are processed before auto patches.
     # This ensures manual patches take priority: if a manual patch covers an
     # airport, the corresponding _auto patch is skipped.
     all_patch_files = [
-        f for f in os.listdir(patch_dir) if f[-10:] == ".patch.osm"
+        f for f in (os.listdir(patch_dir) if os.path.isdir(patch_dir) else ())
+        if f[-10:] == ".patch.osm"
     ]
-    # The manual patches this build APPLIES (#2179, RULINGS 2026-11-23d):
-    # a custom patch whose airport uses "Our auto patch" is kept on disk
-    # but is not a patch of this build (``O4_Custom_Patch_Use``, the one
-    # reader every other decider asks too).
-    manual_patches = CUSTOM_USE.applied_manual_files(patch_dir)
     auto_patches = [f for f in all_patch_files if "_auto.patch.osm" in f]
     # Track which ICAO codes are covered by manual patches
     manual_icao_codes = {FNAMES.patch_file_icao(f) for f in manual_patches}
@@ -4370,7 +4374,7 @@ def include_patches(vector_map, tile):
             )
         except:
             UI.vprint(1, "     Error in treating", pfile_name, ", skipped.")
-        patches_list.append(pfile_name[:-10])
+        patches_list.append(os.path.basename(pfile_name)[:-10])
         # For auto-patches, also add the bare ICAO code so that
         # encode_runways_taxiways_and_aprons() skips this airport.
         # The auto-patch must handle the full airport surface because

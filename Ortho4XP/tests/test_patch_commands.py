@@ -90,8 +90,9 @@ def test_load_then_save_with_no_edits_rewrites_the_same_nodes_and_ways(heca, pat
     # the header: the base's stamps re-keyed, the editor's mark
     assert again.header["o4_user_edited"] == "1"
     assert again.header["o4_edited_from_cfg"] == doc["header"]["o4_cfg"]
-    assert not any(k.startswith("o4_") and not k.startswith(("o4_edited_from_", "o4_user"))
-                   for k in again.header)
+    assert not any(k.startswith("o4_") and not k.startswith(
+        ("o4_edited_from_", "o4_user", "o4_airport_tiles")) for k in again.header)
+    assert again.header["o4_airport_tiles"]      # the tiles that read it (12-08h)
     assert BS.is_user_edited_patch(edited) and not BS.is_user_edited_patch(heca)
     # no live-stamp reader mistakes a recorded stamp for its own …
     assert BS.read_patch_source(edited) is None

@@ -645,12 +645,23 @@ def patch_dir(lat, lon):
 
 def airport_patch_dirs(lat, lon):
     """The patch folders an airport built on tile (lat, lon) may keep its
-    one-per-airport user files in (hand-set roles, owner RULINGS
-    2026-12-08h): the tile's and its eight neighbours', in tile order, so
-    every tile of a straddling airport reads the same files."""
+    one-per-airport user files in (hand-set roles, the edited patch and
+    the custom-patch use choice, owner RULINGS 2026-12-08h, #2409): the
+    tile's and its eight neighbours', in tile order, so every tile of a
+    straddling airport reads the same files."""
     tiles = {(lat + a, (lon + b + 180) % 360 - 180)
              for a in (-1, 0, 1) for b in (-1, 0, 1) if -90 <= lat + a < 90}
     return [patch_dir(*t) for t in sorted(tiles)]
+
+
+def patch_dir_tile(directory):
+    """``(lat, lon)`` of a tile's own patch folder (:func:`patch_dir`), or
+    None for any other folder (a test's, a scratch copy's)."""
+    norm = os.path.normpath(str(directory))
+    tile = parse_tile_key(os.path.basename(norm))
+    if tile is None or os.path.normpath(patch_dir(*tile)) != norm:
+        return None
+    return tile
 
 
 # Patch file names (``Patches/<10 deg>/<1 deg>/``).  The auto patch is
@@ -673,30 +684,32 @@ def edited_patch_name(icao):
 
 
 def patch_file_icao(fname):
-    """The ICAO a ``*.patch.osm`` file name covers (upper-cased prefix
-    before the first ``_``), or None for a name that is not a patch."""
+    """The ICAO a ``*.patch.osm`` file name (or path) covers (upper-cased
+    prefix before the first ``_``), or None for a name that is not a
+    patch."""
+    fname = os.path.basename(fname)
     if not fname.endswith(PATCH_SUFFIX):
         return None
     return fname[: -len(PATCH_SUFFIX)].split("_")[0].upper()
 
 
 def is_manual_patch_name(fname):
-    """True for a ``*.patch.osm`` name that is not an auto patch."""
+    """True for a ``*.patch.osm`` name (or path) that is not an auto patch."""
+    fname = os.path.basename(fname)
     return fname.endswith(PATCH_SUFFIX) and AUTO_PATCH_SUFFIX not in fname
 
 
 def manual_patch_icaos_in(directory):
     """The ICAOs a patch directory covers by hand: every APPLIED manual
     ``*.patch.osm`` file's ICAO (``O4_Custom_Patch_Use``: a custom patch
-    whose airport uses "Our auto patch" is kept, not applied; #2179), plus
+    whose airport uses "Our auto patch" is kept, not applied; #2179; an
+    airport's edited patch its home tile keeps, RULINGS 2026-12-08h), plus
     every sub-directory's name."""
     import O4_Custom_Patch_Use as CUSTOM_USE
 
-    out = set()
+    out = {patch_file_icao(f) for f in CUSTOM_USE.applied_manual_files(directory)}
     if not os.path.isdir(directory):
         return out
-    out.update(patch_file_icao(f)
-               for f in CUSTOM_USE.applied_manual_files(directory))
     for fname in os.listdir(directory):
         if os.path.isdir(os.path.join(directory, fname)):
             out.add(fname.upper())

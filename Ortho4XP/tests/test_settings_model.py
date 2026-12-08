@@ -10,10 +10,9 @@ import os
 import sys
 import types
 
-import pytest
-
 import O4_Cfg_Vars
 import O4_Settings_Model as SM
+import pytest
 
 
 # ---------------------------------------------------------------------------

@@ -18,9 +18,104 @@ import queue
 import sys
 import threading
 import time
-import traceback
 
+import O4_Activity_Order as ACTORDER
+import O4_Airport_Batch as APTBATCH
+import O4_Airport_Index as APT
+import O4_Airport_Rank as RANK
+import O4_Airport_Search as SEARCH
+import O4_Build_Info
+import O4_Coordinate_Query as COORDQ
+import O4_Engine_Stderr_Log as STDLOG
+import O4_File_Names as FNAMES
+import O4_Flight_Plan as FLIGHTPLAN
+import O4_Glossary as GLOSSARY
+import O4_Imagery_Sources as SOURCES
+import O4_Map_Filter as MAPFILTER
+import O4_Map_Guidance as GUIDE
+import O4_Qt_Activity_List as QTACT
+import O4_Qt_Boundary_Dialog as QTBOUND
+import O4_Qt_Build_Airports as QTAIRPORTS
+import O4_Qt_Build_History as QTHIST
+import O4_Qt_Build_OnDemand as QTONDEMAND_BUILD
+import O4_Qt_Core_Rows as QTCORES
+import O4_Qt_Fly_Divert as QTFLYDIVERT
+import O4_Qt_Fly_Layer as QTFLYLAYER
+import O4_Qt_Fly_Pane as QTFLYPANE
+import O4_Qt_Gateway_Airports as QTGATE
+import O4_Qt_Icon_Button as QTICONBTN
+import O4_Qt_Imagery_Freshness as QTFRESH
+import O4_Qt_Imagery_Menu as QTIMENU
+import O4_Qt_Imagery_OnDemand as QTONDEMAND
+import O4_Qt_Latest_Probe as QTPROBE
+import O4_Qt_Library as QTLIBRARY
+import O4_Qt_Link_Fix as QTLINK
+import O4_Qt_Live_Preview as QTLIVEPREVIEW
+import O4_Qt_Map as QTMAP
+import O4_Qt_Map_Filter as QTMAPFILTER
+import O4_Qt_Map_Legend as QTLEGEND
+import O4_Qt_Map_World as QTWORLD
+import O4_Qt_Mesh_Order as QTMESHORDER
+import O4_Qt_Missing_Textures as QTMISSING
+import O4_Qt_Modes as QTMODES
+import O4_Qt_Pack_Adjust as QTADJ
+import O4_Qt_Pack_Art as QTART
+import O4_Qt_Pack_Forests as QTFOREST
+import O4_Qt_Pack_Optimise as QTOPT
+import O4_Qt_Pack_Overlaps as QTOVER
+import O4_Qt_Pack_ReadOnly as QTRO
+import O4_Qt_Pack_Waits as QTWAIT
+import O4_Qt_Patch_Editor as QTPATCH
+import O4_Qt_Patch_Library as QTPATCHLIB
+import O4_Qt_Plan_Estimate as QTPLAN
+import O4_Qt_Reflow as QTREFLOW
+import O4_Qt_Row_Glyphs as QTGLYPHS
+import O4_Qt_Scenery_Watcher as QTSCW
+import O4_Qt_Settings as QTSET
+import O4_Qt_Slow_Step as QTSLOW
+import O4_Qt_Status_Line as QTSTATUSLINE
+import O4_Qt_Step_Strip as QTSTRIP
+import O4_Qt_Text_Scale as QTTEXT
+import O4_Qt_Tile_Failures as QTFAIL
+import O4_Qt_Tile_Menu as QTTILEMENU
+import O4_Qt_Tile_Path_Row as QTPATHROW
+import O4_Qt_Tile_Stale_Row as QTSTALEROW
+import O4_Qt_Tile_World_Row as QTWORLDROW
+import O4_Qt_Toolbar as QTTOOLBAR
+import O4_Qt_Wizard as QTWIZ
+import O4_Scan_Stream_Throttle as QTSCANRATE
+import O4_Scenery_Links as LINKS
+import O4_Settings_Selection as SEL
+import O4_Step_Strip as STRIP
+import O4_Text_Scale as TEXTSCALE
+import O4_Tile_Info as TINFO
+import O4_UI_Utils as UI
+import O4_Version
+import O4_World_State_Text as WORLD_TEXT
+import O4_World_Swap_Watch as SWAPWATCH
 import shiboken6
+from o4_engine import events as EV
+from o4_engine.session import ETA_EMIT_SECONDS, EngineSession
+from O4_Qt_Map_Hint import MapHint  # noqa: E402
+
+# The squeeze idiom lives in ONE module now (2026-09-17): this window,
+# the settings sheet and the wizard all import it.  Top-level, so
+# PyInstaller sees it without a hidden-import entry.  The underscored
+# aliases keep this file's ~20 existing call sites unchanged.
+from O4_Qt_Row_Status import ClickableStatus  # noqa: E402
+from O4_Qt_Widgets import (  # noqa: E402
+    ElidedRowLabel,
+    HeightForWidthPane,
+)
+from O4_Qt_Widgets import (
+    may_be_squeezed as _may_be_squeezed,
+)
+from O4_Qt_Widgets import (
+    never_widen as _never_widen,
+)
+from O4_Qt_Widgets import (
+    wrap_and_never_widen as _wrap_and_never_widen,
+)
 from PySide6.QtCore import (
     QByteArray,
     QEvent,
@@ -67,97 +162,6 @@ from PySide6.QtWidgets import (
     QToolBar,
     QVBoxLayout,
     QWidget,
-)
-
-import O4_Activity_Order as ACTORDER
-import O4_Glossary as GLOSSARY
-import O4_File_Names as FNAMES
-import O4_Imagery_Sources as SOURCES
-import O4_UI_Utils as UI
-import O4_Version
-import O4_Build_Info
-import O4_Engine_Stderr_Log as STDLOG
-import O4_Airport_Index as APT
-import O4_Airport_Batch as APTBATCH
-import O4_Airport_Rank as RANK
-import O4_Airport_Search as SEARCH
-import O4_Coordinate_Query as COORDQ
-import O4_Map_Guidance as GUIDE
-import O4_Text_Scale as TEXTSCALE
-import O4_Flight_Plan as FLIGHTPLAN
-import O4_Scenery_Links as LINKS
-import O4_Scan_Stream_Throttle as QTSCANRATE
-import O4_Tile_Info as TINFO
-import O4_Settings_Selection as SEL
-import O4_Qt_Imagery_Menu as QTIMENU
-import O4_Map_Filter as MAPFILTER
-import O4_Qt_Map as QTMAP
-import O4_Qt_Map_Filter as QTMAPFILTER
-import O4_Qt_Reflow as QTREFLOW
-import O4_Qt_Icon_Button as QTICONBTN
-import O4_Qt_Row_Glyphs as QTGLYPHS
-import O4_Qt_Toolbar as QTTOOLBAR
-import O4_Qt_Imagery_Freshness as QTFRESH
-import O4_Qt_Imagery_OnDemand as QTONDEMAND
-import O4_Qt_Core_Rows as QTCORES
-import O4_Qt_Mesh_Order as QTMESHORDER
-import O4_Qt_Missing_Textures as QTMISSING
-from o4_engine.session import ETA_EMIT_SECONDS, EngineSession
-from o4_engine import events as EV
-import O4_Qt_Settings as QTSET
-import O4_Qt_Build_OnDemand as QTONDEMAND_BUILD
-import O4_Qt_Wizard as QTWIZ
-import O4_Qt_Boundary_Dialog as QTBOUND
-import O4_Qt_Build_History as QTHIST
-import O4_Qt_Build_Airports as QTAIRPORTS
-import O4_Qt_Pack_Art as QTART
-import O4_Qt_Pack_Forests as QTFOREST
-import O4_Qt_Pack_ReadOnly as QTRO
-import O4_Qt_Slow_Step as QTSLOW
-import O4_Qt_Status_Line as QTSTATUSLINE
-import O4_Qt_Pack_Adjust as QTADJ
-import O4_Qt_Gateway_Airports as QTGATE
-import O4_Qt_Pack_Overlaps as QTOVER
-import O4_Qt_Pack_Waits as QTWAIT
-import O4_Qt_Pack_Optimise as QTOPT
-import O4_Qt_Latest_Probe as QTPROBE
-import O4_Qt_Map_Legend as QTLEGEND
-import O4_Qt_Map_World as QTWORLD
-import O4_Qt_Tile_Failures as QTFAIL
-import O4_Qt_Link_Fix as QTLINK
-import O4_Qt_Patch_Editor as QTPATCH
-import O4_Qt_Text_Scale as QTTEXT
-import O4_Qt_Tile_Menu as QTTILEMENU
-import O4_Qt_Tile_Path_Row as QTPATHROW
-import O4_Qt_Tile_Stale_Row as QTSTALEROW
-import O4_Qt_Tile_World_Row as QTWORLDROW
-import O4_World_State_Text as WORLD_TEXT
-import O4_World_Swap_Watch as SWAPWATCH
-import O4_Qt_Plan_Estimate as QTPLAN
-import O4_Qt_Scenery_Watcher as QTSCW
-import O4_Qt_Library as QTLIBRARY
-import O4_Qt_Modes as QTMODES
-import O4_Qt_Fly_Divert as QTFLYDIVERT
-import O4_Qt_Fly_Layer as QTFLYLAYER
-import O4_Qt_Fly_Pane as QTFLYPANE
-import O4_Qt_Live_Preview as QTLIVEPREVIEW
-import O4_Qt_Patch_Library as QTPATCHLIB
-import O4_Qt_Activity_List as QTACT
-import O4_Qt_Step_Strip as QTSTRIP
-import O4_Step_Strip as STRIP
-
-# The squeeze idiom lives in ONE module now (2026-09-17): this window,
-# the settings sheet and the wizard all import it.  Top-level, so
-# PyInstaller sees it without a hidden-import entry.  The underscored
-# aliases keep this file's ~20 existing call sites unchanged.
-from O4_Qt_Row_Status import ClickableStatus  # noqa: E402
-from O4_Qt_Map_Hint import MapHint  # noqa: E402
-from O4_Qt_Widgets import (  # noqa: E402
-    ElidedRowLabel,
-    HeightForWidthPane,
-    may_be_squeezed as _may_be_squeezed,
-    never_widen as _never_widen,
-    wrap_and_never_widen as _wrap_and_never_widen,
 )
 
 # #2168: a pack row's buttons wait only for a run writing that pack
@@ -4139,7 +4143,6 @@ class MainWindow(QMainWindow):
     def _refresh_customized_tiles(self, tiles=None):
         """The map's settings badges: every built and selected tile when
         *tiles* is None, else only *tiles* (a selection change)."""
-        import O4_Tile_Customizations as TC
 
         if tiles is None:
             # Every built tile: off the GUI thread (#2055).
@@ -6528,8 +6531,8 @@ def _elevation_row_texts(
     ``tile_elevation_level`` steers the base-class preference so the row
     reports the same base source a build would pick.
     """
-    import O4_DEM_Utils as DEM
     import O4_Airport_Elevation_Insets as ELEVATION_PROVIDERS
+    import O4_DEM_Utils as DEM
 
     summary = ELEVATION_PROVIDERS.summarize_tile_elevation_sources(
         lat,

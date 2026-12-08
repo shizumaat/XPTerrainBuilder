@@ -715,7 +715,7 @@ def cfg_stamp_value() -> str:
     stamp; the value is provenance for a bug report.
     """
     try:
-        import O4_Build_Info                      # noqa: PLC0415 — lazy
+        import O4_Build_Info  # noqa: PLC0415 — lazy
         info = O4_Build_Info.build_info()
     except Exception:
         return "unknown"

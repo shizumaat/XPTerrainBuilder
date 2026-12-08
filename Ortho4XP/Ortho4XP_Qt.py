@@ -30,6 +30,7 @@ sys.path.append(os.path.join(Ortho4XP_dir, "src"))
 # mojibake (#171).  Parity twin: tests/test_frozen_spec_parity.py.
 import O4_Console_Encoding
 import O4_Process_Environment  # noqa: E402 - after the src path, like the line above
+
 O4_Console_Encoding.configure_console_streams()
 
 # No MallocStackLogging* variable reaches a child process: macOS prints a

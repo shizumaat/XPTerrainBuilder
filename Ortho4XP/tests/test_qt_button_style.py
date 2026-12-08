@@ -33,6 +33,7 @@ pytest.importorskip("PySide6")
 import O4_Qt_Icon_Button as QTICONBTN  # noqa: E402
 import O4_Qt_Reflow as QTREFLOW  # noqa: E402
 import O4_Qt_Toolbar as QTTOOLBAR  # noqa: E402
+import test_qt_layout_parity as _parity  # noqa: E402
 from PySide6.QtCore import QSize, Qt  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractButton,
@@ -41,7 +42,10 @@ from PySide6.QtWidgets import (  # noqa: E402
     QToolButton,
     QWidget,
 )
-from test_qt_layout_parity import qapp, window  # noqa: E402,F401
+
+# The shared Qt fixtures, bound by name so pytest collects them here.
+qapp = _parity.qapp
+window = _parity.window
 
 SRC = Path(__file__).resolve().parent.parent / "src"
 #: Style-sheet properties that give a button a shape or a frame.

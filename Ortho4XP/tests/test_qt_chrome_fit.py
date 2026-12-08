@@ -24,7 +24,8 @@ pytest.importorskip("PySide6")
 
 import O4_Qt_GUI as GUI  # noqa: E402
 import O4_Qt_Toolbar as QTTOOLBAR  # noqa: E402
-from PySide6.QtCore import QPoint, QSize, Qt  # noqa: E402
+import test_qt_layout_parity as _parity  # noqa: E402
+from PySide6.QtCore import QPoint, QSize  # noqa: E402
 from PySide6.QtGui import QFont  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QComboBox,
@@ -32,7 +33,10 @@ from PySide6.QtWidgets import (  # noqa: E402
     QPlainTextEdit,
     QToolButton,
 )
-from test_qt_layout_parity import qapp, window  # noqa: E402,F401
+
+# The shared Qt fixtures, bound by name so pytest collects them here.
+qapp = _parity.qapp
+window = _parity.window
 
 #: Pixel size of the stress font: the Mac's 13 pt system font is 13 px.
 LARGE_FONT_PX = 15

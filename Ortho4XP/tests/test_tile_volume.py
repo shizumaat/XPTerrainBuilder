@@ -13,10 +13,9 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import pytest  # noqa: E402
-
 import O4_Tile_Info as TINFO  # noqa: E402
 import O4_Tile_Volume as TVOL  # noqa: E402
+import pytest  # noqa: E402
 
 posix_links = pytest.mark.skipif(sys.platform.startswith("win"),
                                  reason="POSIX symlinks to /Volumes")

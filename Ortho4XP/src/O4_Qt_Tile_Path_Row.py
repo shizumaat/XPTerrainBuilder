@@ -16,8 +16,7 @@ import O4_World_State_Text as WORLD_TEXT
 from O4_Qt_Icon_Button import IconButton
 from O4_Qt_Row_Glyphs import reveal_icon
 from O4_Qt_Widgets import ElidedRowLabel
-from PySide6.QtWidgets import (QHBoxLayout, QMessageBox, QSizePolicy,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QSizePolicy, QVBoxLayout, QWidget
 
 __all__ = ["TilePathRow", "ROW_TITLE"]
 

@@ -26,11 +26,9 @@ import pytest  # noqa: E402
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
-
 import O4_Qt_GUI as GUI  # noqa: E402
 from o4_engine import events as EV  # noqa: E402
-
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 TILES = [(48, -6), (49, -6)]
 

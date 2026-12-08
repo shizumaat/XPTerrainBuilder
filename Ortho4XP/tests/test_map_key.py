@@ -124,9 +124,9 @@ def test_no_items_no_pill(qapp):
 
 def test_the_zl_pill_moves_up_one_row_above_the_key(qapp, tmp_path, monkeypatch):
     from unittest import mock
-    from PySide6.QtCore import QRectF
 
     import O4_Qt_Map as QTMAP
+    from PySide6.QtCore import QRectF
     monkeypatch.setattr(QTMAP, "livemap_cache_dir", lambda: str(tmp_path / "livemap"))
     view = QTMAP.MapView()
     view._start_workers = lambda: None

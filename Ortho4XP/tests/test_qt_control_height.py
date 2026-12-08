@@ -22,6 +22,7 @@ import pytest  # noqa: E402
 pytest.importorskip("PySide6")
 
 import O4_Qt_Control_Height as QTHEIGHT  # noqa: E402
+import test_qt_layout_parity as _parity  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractSpinBox,
     QComboBox,
@@ -30,7 +31,10 @@ from PySide6.QtWidgets import (  # noqa: E402
     QSpinBox,
     QWidget,
 )
-from test_qt_layout_parity import qapp, window  # noqa: E402,F401
+
+# The shared Qt fixtures, bound by name so pytest collects them here.
+qapp = _parity.qapp
+window = _parity.window
 
 FIELD_TYPES = (QLineEdit, QAbstractSpinBox, QComboBox)
 

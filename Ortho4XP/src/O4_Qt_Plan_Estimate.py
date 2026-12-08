@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import math
 
-from O4_Qt_Widgets import never_widen, wrap_and_never_widen
 from O4_Qt_Icon_Button import FlatButton
+from O4_Qt_Widgets import never_widen, wrap_and_never_widen
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 __all__ = ["PlanEstimatePanel", "gb_text", "time_text", "total_text",

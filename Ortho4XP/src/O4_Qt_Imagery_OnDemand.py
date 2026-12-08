@@ -18,9 +18,9 @@
 from __future__ import annotations
 
 import O4_Imagery_OnDemand_Text as TEXT
-from PySide6.QtCore import Signal
 from O4_Qt_Icon_Button import IconButton
 from O4_Qt_Row_Glyphs import star_icon
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 __all__ = ["FollowStatusLine", "FavoriteStar", "PinRefused", "pin_tile"]

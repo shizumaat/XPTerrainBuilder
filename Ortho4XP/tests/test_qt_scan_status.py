@@ -23,10 +23,9 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
-
 import O4_Map_Key_Text as KEYTEXT  # noqa: E402
 import O4_Qt_Map as QTMAP  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 
 @pytest.fixture(scope="module")

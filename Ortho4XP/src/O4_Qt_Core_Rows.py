@@ -16,8 +16,8 @@ import O4_Activity_Order as ACTORDER
 import O4_File_Names as FNAMES
 import O4_Imagery_OnDemand_Text as TEXT
 import O4_Qt_Text_Scale as QTTEXT
-from O4_Qt_Widgets import ElidedRowLabel
 from O4_Qt_Icon_Button import FlatButton
+from O4_Qt_Widgets import ElidedRowLabel
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,

@@ -15,12 +15,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import pytest
-from PySide6.QtWidgets import QApplication
-
 import O4_Qt_Settings as QTSET
 import O4_Settings_Model as SM
+import pytest
 from O4_Qt_Settings import SettingsWindow
+from PySide6.QtWidgets import QApplication
 
 
 @pytest.fixture(scope="module")

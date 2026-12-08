@@ -13,14 +13,8 @@ RECORD -- ``groups`` of ``o4_v2_rebake_<ICAO>.json`` -- read on
 * ``R_contact`` -- the MEDIAN ``z0 + y - S`` over the record's own contact
   samples (``contacts``; RULINGS 2026-12-08b (3), their spread reported): bar 0.05 m on pavement roles, 0.5 m elsewhere; ``+``
   floats, ``-`` buried.  Judged where the seat reads them (every source
-  but ``airside``, ``held``, ``groundside``, ``rides`` and ``authored``).
-* ``R_carried`` -- a carried piece's displacement (``z0 - frame_z``, architecture
-  review I2) less its carrier's; bar 0.05 m.  A carried piece is judged by
-  this line ONLY (riders review §6 B2): its door and contact lines go to
-  the table "hung and carried pieces" -- rule, host, its authored height
-  over its family's highest ground (``aloft_m``), its height over the
-  surface and their difference (the relief between host and piece; over
-  0.5 m also listed in the G3 table).
+  but ``airside``, ``held`` and ``groundside``).  No piece rides a
+  carrier (RULINGS 2026-12-08p: a separate piece stands on its own ground).
 * ``unseated`` -- a non-excepted record with no seat (bar 0).
 * ``held_off`` -- a level over a pad standing a storey or more off
   ``z0 + y_k``: ``D - (z0 + y_k)``, table "pad not yet at the building's
@@ -66,9 +60,8 @@ STOREY_M = 3.0
 #: join radius to the control (``drawn_observer.JOIN_M``)
 JOIN_M = 30.0
 _MLAT = 111132.0
-#: seats whose zero is not read off the contact samples (a door, a pad, a
-#: carrier; ``authored``: a piece in the air keeps its height over its ground)
-_NOT_CONTACT = ("airside", "held", "groundside", "rides", "authored")
+#: seats whose zero is not read off the contact samples (a door, a pad)
+_NOT_CONTACT = ("airside", "held", "groundside")
 
 
 def _gaps(cells, z, surface):
@@ -151,7 +144,7 @@ def record_card(rebake: dict, surface, role, *, law=None) -> dict:
     pads, pavement = _sets(law or Law.load())
     recs = {int(r["gid"]): r for r in rebake.get("groups") or ()}
     seat = {g: (r.get("seat") or {}) for g, r in recs.items()}
-    rows, held, unseated, carried = {}, [], [], []
+    rows, held, unseated = {}, [], []
     classes = collections.Counter(r["cls"] for r in recs.values())
     sources = collections.Counter()
     for gid, rec in sorted(recs.items()):
@@ -168,41 +161,17 @@ def record_card(rebake: dict, surface, role, *, law=None) -> dict:
         row = {"cls": rec["cls"], "source": src, "z0": z0, "lat": at[0], "lon": at[1],
                "door": _door(rec, z0, surface),
                "contact": _contact(rec, z0, surface, role, pavement),
-               "judged": src not in _NOT_CONTACT and not rec.get("carrier"),
+               "judged": src not in _NOT_CONTACT,
                "pts": _pts(rec)}
-        if rec.get("carrier") is not None:
-            # I2: a rider takes its carrier's DISPLACEMENT (``z0 - frame_z``)
-            c = recs.get(int(rec["carrier"]), {})
-            cz = seat.get(int(rec["carrier"]), {}).get("z0")
-            df = float(rec.get("frame_z") or 0.0) - float(c.get("frame_z") or 0.0)
-            row["carried"] = {"by": f"g{rec['carrier']}",
-                              "v": None if cz is None else round(z0 - cz - df, 3)}
-            carried.append(_carried(gid, rec, row))
-            if carried[-1]["diff"] is not None and abs(carried[-1]["diff"]) > GROUND_M:
-                held.append({"group": f"g{gid}", "kind": "carried", "y": rec.get("base_y"),
-                             "off": carried[-1]["diff"], "lat": at[0], "lon": at[1]})
         rows[f"g{gid}"] = row
         held += [{"group": f"g{gid}", **h} for h in _held_off(rec, z0, surface, role, pads)]
-    fail = {"R_door": sorted(k for k, r in rows.items() if not r.get("carried")
-                             and r["door"] and abs(r["door"]["v"]) > DOOR_FAIL_M),
+    fail = {"R_door": sorted(k for k, r in rows.items()
+                             if r["door"] and abs(r["door"]["v"]) > DOOR_FAIL_M),
             "R_contact": sorted(k for k, r in rows.items() if r["judged"] and r["contact"]
-                                and abs(r["contact"]["v"]) > r["contact"]["bar"]),
-            "R_carried": sorted(k for k, r in rows.items() if r.get("carried")
-                                and (r["carried"]["v"] is None
-                                     or abs(r["carried"]["v"]) > PAVE_M))}
+                                and abs(r["contact"]["v"]) > r["contact"]["bar"])}
     return {"icao": rebake.get("icao"), "records": len(recs), "classes": dict(classes),
             "sources": dict(sources), "unseated": unseated, "rows": rows,
-            "failing": fail, "held_off": held, "carried": carried}
-
-
-def _carried(gid: int, rec: dict, row: dict) -> dict:
-    """A carried piece's row of the table "hung and carried pieces"."""
-    c, a = row["contact"], rec.get("aloft_m")
-    over = None if c is None else c["v"]
-    return {"group": f"g{gid}", "rule": rec.get("piece") or "-", "host": row["carried"]["by"],
-            "aloft": a, "over": over,
-            "diff": None if a is None or over is None else round(over - float(a), 3),
-            "lat": row["lat"], "lon": row["lon"]}
+            "failing": fail, "held_off": held}
 
 
 # -- the control ----------------------------------------------------------------
@@ -267,12 +236,11 @@ def worse(card: dict, base: dict) -> list:
 # -- printing ------------------------------------------------------------------
 
 def _row_text(k, r) -> str:
-    d, c, cr = r["door"], r["contact"], r.get("carried")
+    d, c = r["door"], r["contact"]
     return (f"{k:8s} {r['cls']:14s} {str(r['source']):10s} z0 {r['z0']:9.3f}"
             + (f"  door y{d['y']:+.2f} {d['v']:+.3f} ({d['within']:.0%} in, p95 {d['p95']})"
                if d else "")
             + (f"  contact {c['v']:+.3f}/{c['bar']}" if c else "")
-            + (f"  rides {cr['by']} {cr['v']}" if cr else "")
             + f"  @{r['lat']},{r['lon']}")
 
 
@@ -292,14 +260,6 @@ def card_text(card: dict, sites=(), top: int = 8) -> list:
         out.append(f"  {line:10s} failing {len(fails)}")
         for k in sorted(fails, key=lambda k: -abs(_val(card["rows"][k], line)))[:top]:
             out.append("      " + _row_text(k, card["rows"][k]))
-    cr = card.get("carried", [])
-    out.append(f"  hung and carried pieces: {len(cr)} (judged by R_carried only); their "
-               f"height over the surface off their authored height over their ground by "
-               f"more than {GROUND_M} m: "
-               f"{sum(1 for c in cr if c['diff'] is not None and abs(c['diff']) > GROUND_M)}")
-    for c in sorted(cr, key=lambda c: -abs(c["diff"] or 0.0))[:top]:
-        out.append(f"      {c['group']:8s} {c['rule']:4s} on {c['host']:8s} aloft {c['aloft']} "
-                   f"over S {c['over']} diff {c['diff']} @{c['lat']},{c['lon']}")
     out.append(f"  pad not yet at the building's level (G3): {len(card['held_off'])} level(s)")
     for h in sorted(card["held_off"], key=lambda h: -abs(h["off"]))[:top]:
         out.append(f"      {h['group']:8s} {h['kind']:6s} y {h['y']:+.2f} pad-(z0+y) "
@@ -311,7 +271,7 @@ def card_text(card: dict, sites=(), top: int = 8) -> list:
 
 
 def _val(r, line):
-    x = {"R_door": r["door"], "R_contact": r["contact"], "R_carried": r.get("carried")}[line]
+    x = {"R_door": r["door"], "R_contact": r["contact"]}[line]
     return (x or {}).get("v") or 99.0
 
 

@@ -404,7 +404,7 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     t0 = time.perf_counter()
     part = getattr(airport, "partition", None)
     stats: dict[str, _t.Any] = {"seconds": 0.0, "reader_s": 0.0, "pieces": [],
-                                "candidates": [], "isolated": {}, "piece": {}}
+                                "candidates": [], "isolated": {}}
     if part is None or getattr(part, "footprint", None) is None:
         return (), stats
     seat = seat_plan(None, airport, law)
@@ -512,7 +512,6 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     stats["attach"] = att
     stands = _stands(airport, law, att, pieces, part_of, members_of, refs)
     stats["stand"] = {g: how for g, (how, _c) in stands.items()}
-    stats["piece"] = {}
     on_air = _airside_test(airport)
     # I5/I7 (owner RULINGS 2026-12-08c (1)): an object of SELF-PLACED
     # families stands on the ground as authored (:func:`_isolates`)

@@ -3,15 +3,15 @@ step A S0; library of ``tools/underside_census.py --doors``).  Reads only;
 seats nothing.
 
 Per capture, the GROUP RECORDS (``airport/group_record.build``, the pack
-stage's own builder) with, per record that has a door either way, is a
-piece or was asked the isolated witness:
+stage's own builder) with, per record that has a door either way or was
+asked the isolated witness:
 
 * the WALL door (§2: wall bottoms only; ``others`` its second contacts),
   ``y`` / cells (S0's OLD door column, R2's over every airside
   ground-meeting cell, is frame ``lb12r2b/stepA/s0``: step B deleted it);
 * the class (``isolated`` admitted by §3's surface-free witnesses, or the
-  refusal), the piece verdict (``air`` / ``standing``,
-  its host and carrier, §4 rule 0) and the record's place.
+  refusal) and the record's place (a separate piece stands on its own
+  ground, RULINGS 2026-12-08p: there is no piece verdict to list).
 
 Then the groups with NO water cell (M4) and why: no cluster holds their
 parts, or each cluster holding them voted for another group.
@@ -75,21 +75,17 @@ def doors_of(path: str) -> dict:
     rows = []
     for r in recs:
         iso = st["isolated"].get(r.gid, "")
-        if r.door_line is None and not r.piece and r.cls != "isolated":
+        if r.door_line is None and r.cls != "isolated":
             continue
         rows.append({"gid": r.gid, "at": r.at, "cls": r.cls,
                      "iso": iso, "wall": _door(r.door_line),
-                     "piece": r.piece, "carrier": r.carrier,
-                     "host": (st["piece"].get(r.gid) or (None, None, None))[2],
                      "rows": list(r.rows[:2]), "parts": len(r.pids)})
     seat = seat_plan(None, airport, law)
     dry = [{"gid": r.gid, "at": r.at, "why": _dry(airport, seat, r.gid)}
            for r in recs if not r.levels and not r.excepted]
     return {"icao": icao, "classes": st["classes"], "rows": rows, "dry": dry,
             "seconds": st["seconds"],
-            "isolated": collections.Counter(v or "admitted" for v in st["isolated"].values()),
-            "pieces": collections.Counter(f"{v[0]}{'/carried' if v[1] is not None else ''}"
-                                          for v in st["piece"].values())}
+            "isolated": collections.Counter(v or "admitted" for v in st["isolated"].values())}
 
 
 def _d(x: "dict | None") -> str:
@@ -102,16 +98,13 @@ def _d(x: "dict | None") -> str:
 def doors_lines(res: dict) -> list[str]:
     """The printed door table of :func:`doors_of`."""
     out = [f"== DOORS {res['icao']}: classes {res['classes']}; isolated witness "
-           f"{dict(res['isolated'])}; pieces (verdict, carried) {dict(res['pieces'])}; "
-           f"{res['seconds']:.1f} s",
-           "  gid      class               wall door       piece/carrier  place  rows"]
+           f"{dict(res['isolated'])}; {res['seconds']:.1f} s",
+           "  gid      class               wall door       place  rows"]
     for x in res["rows"]:
         at = "-" if x["at"] is None else f"{x['at'][0]:.6f},{x['at'][1]:.6f}"
-        pc = (f"{x['piece']}/g{x['carrier']}" if x["carrier"] is not None else x["piece"]
-              or "-")
         iso = "" if x["iso"] in ("", None) else f" ({x['iso']})"
         out.append(f"  g{x['gid']:<7d} {x['cls'] + iso:19s} {_d(x['wall']):15s} "
-                   f"{pc:14s} {at}  {','.join(x['rows'])}")
+                   f"{at}  {','.join(x['rows'])}")
     out.append(f"  no water cell (M4): {len(res['dry'])}")
     out += [f"    g{x['gid']} @{x['at']}: {x['why']}" for x in res["dry"]]
     return out

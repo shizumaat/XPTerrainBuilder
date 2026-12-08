@@ -7,8 +7,9 @@ Per capture, the footprint view's groups joined on full geometry by the
 engine's own pass (``airport/full_links._joined``: bridges -- thin,
 animated, below-grade components -- by the padded-box gap test of 12-07a
 (6)), with the group records and attach verdicts re-derived as
-``underside_riders.riders_of`` does (to name the PIECES: ``building``
-records with no floor of their own; the SEEDS: those with one):
+``v2_solve_replay --from classify`` does (``underside_frame._rederive``;
+to name the PIECES: ``building`` records with no floor of their own; the
+SEEDS: those with one):
 
 * groups before and after, joins, links, and the pass's wall time;
 * every piece that now joins another group: the group it joins (its seed

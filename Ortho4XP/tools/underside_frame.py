@@ -21,10 +21,10 @@ ONE frame (I1, ``airport/group_frame``).  Printed:
   failed read -- STOP (iii) when its reader is not traced (printed); a
   floor read over buried geometry is listed, not failed (12-08b (7)):
   foundations up to 1.5 m, deeper ones apart;
-* I6: seeds and pieces by rule (``airport/group_attach``); the pieces with
-  no seed in reach (free-standing, no host); STOP (ii): more than 5 % of
-  pieces ORPHANED -- no seed in reach and no geometry of their own
-  (master reading RULINGS 2026-12-08b (6));
+* I6: seeds and pieces by rule (``airport/group_attach``: ``zero`` /
+  ``free``; a piece rides nothing, RULINGS 2026-12-08p); STOP (ii): more
+  than 5 % of pieces ORPHANED -- no geometry of their own (master reading
+  RULINGS 2026-12-08b (6));
 * ON THE AIRSIDE: building records whose contact samples stand mostly on
   routed airside pavement (I5).
 """
@@ -156,46 +156,28 @@ def frame_of(path: str) -> dict:
     att = st["attach"]
     res_of = {m.id: m.resource.rsplit("/", 1)[-1] for u in part.units for m in u.members}
     for x in i4:
-        v = att.get(x["gid"])
         rec = next(r for r in after if r.gid == x["gid"])
-        x["rides"] = bool(not isinstance(v, str) and v is not None
-                          and v.rule in ("ring", "hang", "hung"))
         x["door"] = None if rec.door_line is None else rec.door_line.y
         x["objs"] = sorted({res_of.get(q, q) for q in rec.rows})[:3]
-        # a failed read seats by its own contact (neither riding nor on a
-        # door line) off its own floor and lowest geometry; a floor read
-        # over buried geometry is LISTED (master reading 12-08b (7))
+        # a failed read seats by its own contact (no door line) off its
+        # own floor and lowest geometry; a floor read over buried geometry
+        # is LISTED (master reading 12-08b (7))
         own = x["how"] in ("own", "thin")
-        x["failed"] = bool(x["root_fails"] and not x["rides"] and x["door"] is None
-                           and not own)
+        x["failed"] = bool(x["root_fails"] and x["door"] is None and not own)
         x["buried"] = (None if not (x["root_fails"] and own) else
                        round(float(x["root"]) - float(x["base_y"]), 3))
     rules = collections.Counter(v if isinstance(v, str) else v.rule for v in att.values())
     pieces = sum(n for k, n in rules.items() if k != "seed")
-    hang = [{"gid": g, "seed": v.seed, "gap": round(v.gap_m, 1), "off": v.off_m,
-             "at": next(r.at for r in after if r.gid == g)}
-            for g, v in att.items() if not isinstance(v, str) and v.rule in ("hang", "hung")]
-    no_seed = []
-    for g, v in sorted(att.items()):
-        if isinstance(v, str) or v.gap_m != float("inf"):
-            continue
-        rec = next(r for r in after if r.gid == g)
-        no_seed.append({"gid": g, "rule": v.rule, "off": v.off_m, "base_y": rec.base_y,
-                        "door": None if rec.door_line is None else rec.door_line.y,
-                        "parts": len(rec.pids), "at": rec.at,
-                        "objs": sorted({res_of.get(q, q) for q in rec.rows})[:3]})
-    return {"icao": icao, "units": len(rows), "rows": sum(rows), "no_seed_list": no_seed,
+    orphans = sorted(g for g, v in att.items() if not isinstance(v, str)
+                     and next(r for r in after if r.gid == g).base_y is None)
+    return {"icao": icao, "units": len(rows), "rows": sum(rows),
             "rows_per_family": sorted(collections.Counter(rows).items()),
             "families_top": sorted(rows, reverse=True)[:6],
             "multi": fam, "single_changed": same, "i4": i4,
-            "attach": dict(rules), "pieces": pieces, "hang": hang,
-            "no_seed": sum(1 for v in att.values() if not isinstance(v, str)
-                           and v.seed is None and v.gap_m == float("inf")),
-            # 12-08b (6): only ORPHANS stop -- no seed in reach and no
-            # geometry of their own to stand on (``off_m`` unread)
-            "orphans": [x["gid"] for x in no_seed if x["base_y"] is None],
-            "stop_air": bool(pieces and sum(1 for x in no_seed if x["base_y"] is None)
-                             > 0.05 * pieces),
+            "attach": dict(rules), "pieces": pieces,
+            # 12-08b (6): only ORPHANS stop -- no geometry of their own
+            "orphans": orphans,
+            "stop_air": bool(pieces and len(orphans) > 0.05 * pieces),
             "airside": _airside(airport, after), "seconds": st["seconds"],
             "classes": st["classes"]}
 
@@ -216,7 +198,7 @@ def frame_lines(res: dict) -> list[str]:
     out.append(f"  I4 rule-5 contact or root >= {BAR_M} m over the lowest geometry: "
                f"{len(res['i4'])}; the ROOT (own read) itself failing, no lower level "
                f"there: {sum(1 for x in res['i4'] if x['root_fails'])}; FAILED READS (seating "
-               f"by that contact: no door line, not riding): "
+               f"by that contact: no door line): "
                f"{sum(1 for x in res['i4'] if x.get('failed'))}")
     for name, lo, hi in (("foundations (floor over buried geometry <= 1.5 m)", 0.0, 1.5),
                          ("floor over geometry deeper than 1.5 m: needs a look", 1.5, 1e9)):
@@ -230,16 +212,10 @@ def frame_lines(res: dict) -> list[str]:
             continue
         out.append(f"    g{x['gid']} @{x['at']} contact {x['contact_y']} root {x['root']} "
                    f"({x['how']}) base {x['base_y']} lower {x['lower'][:3]} root_fails "
-                   f"{x['root_fails']} door {x.get('door')} rides {x.get('rides')} "
+                   f"{x['root_fails']} door {x.get('door')} "
                    f"FAILED {x.get('failed')} parts {x['parts']} {x.get('objs')}")
-    out.append(f"  I6 {res['attach']}; pieces {res['pieces']}; no seed in reach "
-               f"{res['no_seed']} (free-standing, no host); orphans "
+    out.append(f"  I6 {res['attach']}; pieces {res['pieces']}; orphans "
                f"{len(res.get('orphans', []))}{'  STOP(ii)' if res['stop_air'] else ''}")
-    for x in res.get("no_seed_list", []):
-        out.append(f"    no-seed g{x['gid']} {x['rule']} off {x['off']} base {x['base_y']} "
-                   f"door {x['door']} parts {x['parts']} @{x['at']} {x['objs']}")
-    for x in res["hang"][:30]:
-        out.append(f"    hang g{x['gid']} -> g{x['seed']} gap {x['gap']} off {x['off']} @{x['at']}")
     out.append(f"  on the airside (I5): {len(res['airside'])}")
     for x in res["airside"][:40]:
         out.append(f"    g{x['gid']} {x['cls']} share {x['share']} door {x['door']} rows "

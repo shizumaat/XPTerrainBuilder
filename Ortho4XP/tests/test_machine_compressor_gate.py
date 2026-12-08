@@ -76,10 +76,10 @@ def test_the_panic_reading_refuses_every_session(machine, monkeypatch):
         assert MEMORY.pressure_refuses()
 
 
-@pytest.mark.parametrize("used, swapfiles", [(0.55, 0), (0.0, 32)])
+@pytest.mark.parametrize("used, swapfiles", [(0.0, 32)])
 def test_the_warn_mark_stops_and_sheds_dev_first(machine, monkeypatch,
                                                  used, swapfiles):
-    """Half way to the panic — 55 % of the segments, or 32 swapfiles — a
+    """32 swapfiles — a
     lane starts nothing and its pools shed (``memory_pressed``); the app
     goes on."""
     machine.sysctl[COMP._SEGMENTS_USED] = int(used * 2516582)
@@ -89,6 +89,16 @@ def test_the_warn_mark_stops_and_sheds_dev_first(machine, monkeypatch,
     assert SLOTS.memory_pressed()
     _as(monkeypatch, "app")
     assert MEMORY.admits(4.0, HEADROOM).ok
+    assert not SLOTS.memory_pressed()
+
+
+def test_segments_below_seventy_percent_admit_a_lane(machine, monkeypatch):
+    """Owner 2026-12-08: the segment mark for lanes is 70 %, not 50 %:
+    55 % of the segments with few swapfiles holds nothing."""
+    machine.sysctl[COMP._SEGMENTS_USED] = int(0.55 * 2516582)
+    machine.sysctl[COMP._SWAPFILES] = 9
+    _as(monkeypatch, "lane")
+    assert MEMORY.admits(4.0, HEADROOM, idle=True).ok
     assert not SLOTS.memory_pressed()
 
 
@@ -179,7 +189,7 @@ def test_the_suite_trims_its_workers_to_what_the_machine_admits(
     """A pytest session under strain is admitted one worker, once the
     strain passes (``O4_Machine_Jobs._admit_suite_workers``)."""
     import O4_Machine_Jobs as JOBS
-    machine.sysctl[COMP._SEGMENTS_USED] = int(0.6 * 2516582)
+    machine.sysctl[COMP._SEGMENTS_USED] = int(0.71 * 2516582)
     _as(monkeypatch, "lane")
     assert JOBS._admissible_workers(1.5, 8) == 1
     calls = []

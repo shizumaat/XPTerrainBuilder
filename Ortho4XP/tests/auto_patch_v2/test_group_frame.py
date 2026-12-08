@@ -6,7 +6,6 @@ import types
 
 import numpy as np
 import shapely
-
 from auto_patch_v2.airport import group_attach as ga
 from auto_patch_v2.airport import group_frame as gf
 
@@ -35,12 +34,12 @@ def test_the_reference_is_the_family_holding_most_part_area():
         7: 97.5, 8: 100.0}
 
 
-def _seed(units, z0=50.0, frame=50.0):
-    return ga.Seed(shapely.box(0, 0, 10, 10), frozenset(units), z0, frame)
+def _seed(units, floor=0.0, frame=50.0):
+    return ga.Seed(shapely.box(0, 0, 10, 10), frozenset(units), floor, frame)
 
 
-def _piece(e0, unit=0, p=50.0, low=0.0, dem=50.0):
-    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, p, low, dem)
+def _piece(e0, unit=0, p=50.0, low=0.0):
+    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, p, low)
 
 
 def test_a_piece_within_rigid_reach_rides_the_seed():
@@ -48,23 +47,46 @@ def test_a_piece_within_rigid_reach_rides_the_seed():
     assert got[2].rule == "ring" and got[2].seed == 1
 
 
-def test_a_piece_its_own_seed_would_hold_off_the_ground_hangs():
-    # the seed stands 5 m higher than its own anchor reads: a hanging piece
-    got = ga.attach({1: _seed([0], z0=55.0)}, {2: _piece(40.0)},
+def test_a_piece_authored_a_storey_off_its_seeds_floor_hangs():
+    """I6 (2): the family's own relation -- a sign 5 m up its building's
+    family frame hangs; no ground is read."""
+    got = ga.attach({1: _seed([0])}, {2: _piece(40.0, low=5.0)},
                     ring_m=2.0, reach_m=100.0, storey=3.0)
     assert got[2].rule == "hang" and got[2].seed == 1 and got[2].off_m == 5.0
 
 
-def test_a_piece_of_another_family_or_on_the_ground_stands_free():
-    seeds = {1: _seed([0], z0=55.0)}
-    got = ga.attach(seeds, {2: _piece(40.0, unit=1), 3: _piece(40.0, low=0.5)},
+def test_a_piece_on_its_familys_ground_or_of_another_family_stands_free():
+    """MEASURED LDSP: apron vehicles of the tank farm's 44-row family,
+    authored on its flat ground, are free wherever the real ground went."""
+    seeds = {1: _seed([0])}
+    got = ga.attach(seeds, {2: _piece(40.0, unit=1, low=5.0), 3: _piece(40.0, low=0.5)},
                     ring_m=2.0, reach_m=100.0, storey=3.0)
-    assert got[2].rule == "free" and got[2].seed is None
-    assert got[3].rule == "hang"
-    got = ga.attach({1: _seed([0])}, {3: _piece(40.0)}, ring_m=2.0, reach_m=100.0, storey=3.0)
-    assert got[3].rule == "free"
+    assert got[2].rule == "free" and got[2].seed is None and got[2].off_m is None
+    assert got[3].rule == "free" and got[3].off_m == 0.5
 
 
-def test_a_piece_a_storey_off_its_ground_with_no_seed_is_in_the_air():
+def test_a_piece_with_no_seed_in_reach_stands_free():
     got = ga.attach({}, {2: _piece(40.0, low=17.0)}, ring_m=2.0, reach_m=100.0, storey=3.0)
-    assert got[2].rule == "air" and got[2].off_m == 17.0 and got[2].gap_m == float("inf")
+    assert got[2].rule == "free" and got[2].gap_m == float("inf")
+
+
+def test_a_seat_contact_is_the_bodys_own_floor_never_a_larger_underside():
+    """I4 (MEASURED LDSP g9650, a pipe rack: posts at y 0, deck at 5): the
+    root's ground-meeting cells, not the largest contact bin."""
+    from auto_patch_v2.airport.group_record import _contact_level
+    h = np.array([0.0, 0.0, 5.0, 5.0, 5.0, 5.0, np.nan])
+    meets = np.array([True, True, True, True, True, True, False])
+    cells, y = _contact_level(types.SimpleNamespace(h=h), meets, 0.3, 0.0)
+    assert cells.tolist() == [0, 1] and y is None
+
+
+def test_the_lowest_geometry_counts_a_scatter_piece_never_a_line():
+    """I4 (MEASURED KMCI masts): the pole, a scatter piece, reaches the base."""
+    from auto_patch_v2.airport.group_record import _base_y, _part_feet
+
+    def part(pid, y, **kw):
+        return types.SimpleNamespace(pid=pid, base_y=y, lat=1.0, lon=2.0,
+                                     line=kw.get("line", False), scatter=kw.get("scatter", False))
+    parts = [part(1, 17.332), part(2, -15.197, scatter=True), part(3, -20.0, line=True)]
+    assert _base_y(parts, lambda q: 0.0) == -15.197
+    assert [f[2] for f in _part_feet(parts, 0.5)] == [-15.197]

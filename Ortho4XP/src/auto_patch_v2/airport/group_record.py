@@ -504,7 +504,7 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     # I6 (architecture review): every piece attaches by family and place --
     # ``ring`` rides its seed, ``hang`` is decided on S at publication
     att = _attach(members_of, cls, reads, part_of, box, (p_of, u_of, refs, area),
-                  zdem, xy_of, law, kw)
+                  law, kw)
     stats["attach"] = att
     verdicts = {g: v for g, v in att.items() if not isinstance(v, str)
                 and v.rule in ("ring", "hang")}
@@ -589,8 +589,8 @@ def _airside_test(airport: _t.Any) -> _t.Callable[[tuple], bool]:
 
 def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
             reads: _t.Mapping[int, tuple], part_of: _t.Mapping[int, _t.Any],
-            box: _t.Mapping[int, tuple], frame: tuple, zdem: _t.Callable,
-            xy_of: _t.Callable, law: _t.Any, kw: _t.Mapping) -> dict:
+            box: _t.Mapping[int, tuple], frame: tuple, law: _t.Any,
+            kw: _t.Mapping) -> dict:
     """``gid -> group_attach.Attached`` (and ``"seed"`` for a seed) of every
     ``building`` record (architecture review I6, ``airport/group_attach``)."""
     from .group_attach import Piece, Seed, attach
@@ -614,7 +614,7 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
                 cells = np.concatenate([root, *(lv.cells for lv in r.levels)])
                 seeds[gid] = Seed(_outline(cells, g), frozenset(u_of[q] for q in pids
                                                                  if q in u_of),
-                                  rd[8], float(refs.get(gid, 0.0)))
+                                  float(r.root), float(refs.get(gid, 0.0)))
                 continue
         by: Counter = Counter()
         for q in pids:
@@ -626,16 +626,8 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
         pu = next(p_of[q] for q in pids if u_of.get(q) == u)
         solid = _solid([part_of[q] for q in pids if q in part_of])
         ys = [float(x.base_y) + p_of.get(int(x.pid), pu) - pu for x in solid]
-        low = min(ys) if ys else None
-        dem = None
-        if ys:
-            at = [x for x, y in zip(solid, ys, strict=True) if y <= low + 0.25]
-            e, n = xy_of(np.array([x.lat for x in at]), np.array([x.lon for x in at]))
-            d = zdem(e, n)
-            d = d[np.isfinite(d)]
-            dem = float(np.median(d)) if len(d) else None
         pieces[gid] = Piece(np.asarray([box[q] for q in pids if q in box], float).reshape(-1, 4),
-                            int(u), float(pu), low, dem)
+                            int(u), float(pu), min(ys) if ys else None)
     got: dict = attach(seeds, pieces, ring_m=float(pl.rigid_reach_m),
                        reach_m=float(pl.coarsen_reach_m), storey=float(kw["storey"]))
     got.update({g: "seed" for g in seeds})
@@ -714,11 +706,15 @@ def _root_contacts(c: _t.Any, meets: np.ndarray, root: float, to_ll: _t.Callable
 def _lowest_feet(parts: _t.Sequence[_t.Any], law: _t.Any,
                  lift: _t.Callable[[int], float] = lambda q: 0.0) -> tuple:
     """An ``isolated`` group's lowest contact feet ``(lat, lon, y)`` in its
-    frame (``placement_motion.lowest_contact_feet`` at the motion step)."""
+    frame (``placement_motion.lowest_contact_feet`` at the motion step);
+    with no footed part, its lowest geometry (I4; MEASURED LDSP stairs)."""
     from .placement_motion import lowest_contact_feet
     feet = [(f[0], f[1], float(f[2]) + lift(int(p.pid))) for p in parts if not p.line
             for f in p.feet]
-    low = lowest_contact_feet(feet, float(law.tables.emit.cockpit.motion_step_m)) if feet else ()
+    if not feet:
+        from .underside_levels import LEVEL_DZ
+        return _part_feet(parts, LEVEL_DZ, lift)
+    low = lowest_contact_feet(feet, float(law.tables.emit.cockpit.motion_step_m))
     return tuple((round(float(f[0]), 7), round(float(f[1]), 7), round(float(f[2]), 3))
                  for f in low)[:CELLS_MAX]
 

@@ -14,15 +14,21 @@ row is a material sheet or a kind of object, not an object: review E2):
 1. ``ring`` -- inside or within ``rigid_reach_m`` of one of a seed's level
    outlines: it stands on that seed's pad or hangs off it, and rides it.
 2. ``hang`` -- else, the nearest seed of its OWN anchor family within
-   ``coarsen_reach_m`` would place its lowest geometry a storey or more
-   off the ground under it: it hangs, rides that seed, and is listed.
+   ``coarsen_reach_m`` holds it, as authored, with its lowest geometry a
+   storey or more off that seed's floor: it hangs, rides that seed, and is
+   listed.  The relation is the family's own (one frame, exact, I1): no
+   ground is read -- a vehicle authored on the flat ground of a shared
+   anchor stands with its seed's floor and is free, wherever the real
+   ground has gone (owner RULINGS 2026-12-08c; master reading 12-08b (6):
+   free-standing objects need no host).  MEASURED LDSP: ten apron vehicles
+   24-96 m from the tank farm of their 44-row family read "a storey off"
+   on the solved apron, which stands 3-5 m over that family's ground.
 3. ``free`` -- else it is free-standing: its own lowest geometry on the
    ground (11-13y (5)).
 
-A piece that would stand a storey or more off the ground on its own anchor
-and has no seed in reach is ``air`` (rule 3, listed: the census's STOP
-counts them).  Heights here are each structure's frame
-(``airport/group_frame``); ground is the pre-solve DEM.
+A piece with no geometry of its own to stand on and no seed in reach is an
+ORPHAN (the census's STOP (ii)).  Heights here are each structure's frame
+(``airport/group_frame``).
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -38,12 +44,12 @@ __all__ = ["Seed", "Piece", "Attached", "attach"]
 @_dc.dataclass(frozen=True)
 class Seed:
     """A seed: its level outlines (frame metres, shapely), the anchor
-    families (unit indices) its parts stand on, its pre-solve frame zero
-    ``z0`` (``None`` unread) and frame ``P_ref``."""
+    families (unit indices) its parts stand on, its floor's ``y`` (its root,
+    in its frame) and its frame ``P_ref``."""
 
     rings: _t.Any
     units: frozenset
-    z0: "float | None"
+    floor: float
     frame: float
 
 
@@ -51,21 +57,21 @@ class Seed:
 class Piece:
     """A piece: its parts' plan boxes (frame metres, rows ``e0 n0 e1 n1``),
     its anchor family (unit holding most of its area) and that family's
-    ``P``, its lowest geometry's ``y`` on that family's anchor (``P + y``
-    the height X-Plane stands it at) and the DEM under that geometry."""
+    ``P``, and its lowest geometry's ``y`` on that family's anchor (``P + y``
+    the height X-Plane stands it at; ``None``: no geometry)."""
 
     boxes: np.ndarray
     unit: int
     p: float
     low: "float | None"
-    dem: "float | None"
 
 
 @_dc.dataclass(frozen=True)
 class Attached:
-    """A piece's rule (``ring`` | ``hang`` | ``free`` | ``air``), the seed
-    it rides (``None``: none), the plan gap to it (m) and how far off the
-    ground riding would stand its lowest geometry (m; ``None`` unread)."""
+    """A piece's rule (``ring`` | ``hang`` | ``free``), the seed it rides
+    (``None``: none), the plan gap to the nearest seed (m) and its lowest
+    geometry over its own-family seed's floor as authored (m; ``None``:
+    no such seed or no geometry)."""
 
     rule: str
     seed: "int | None"
@@ -101,15 +107,12 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
             out[gid] = Attached("ring", near[0][1], near[0][0])
             continue
         own = [(d, g) for d, g in near if p.unit in seeds[g].units]
-        if own and p.low is not None and p.dem is not None:
+        off = None
+        if own and p.low is not None:
             d, g = own[0]
-            s = seeds[g]
-            if s.z0 is not None:
-                off = s.z0 + (p.p - s.frame) + p.low - p.dem
-                if abs(off) >= storey:
-                    out[gid] = Attached("hang", g, d, round(off, 3))
-                    continue
-        off = None if p.low is None or p.dem is None else round(p.p + p.low - p.dem, 3)
-        out[gid] = Attached("air" if off is not None and abs(off) >= storey else "free",
-                            None, near[0][0] if near else float("inf"), off)
+            off = round(p.p + p.low - seeds[g].frame - seeds[g].floor, 3)
+            if abs(off) >= storey:
+                out[gid] = Attached("hang", g, d, off)
+                continue
+        out[gid] = Attached("free", None, near[0][0] if near else float("inf"), off)
     return out

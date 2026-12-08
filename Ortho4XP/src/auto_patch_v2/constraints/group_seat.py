@@ -26,8 +26,8 @@ replacing core §3.2):
 
 0. ``rides`` -- a PIECE (architecture review I6, ``airport/group_attach``)
    rides its SEED at the seed's displacement (read at publication, after
-   it): ``ring`` always, ``hang`` when the ride leaves its lowest geometry
-   a storey or more off S (else its own contacts on S, listed).
+   it): ``ring`` (within ``rigid_reach_m`` of its levels) and ``hang``
+   (authored a storey or more off its own-family seed's floor).
 1. ``airside`` -- THE DOOR LINE (§2, 12-07a (4)): ``z0 = A - y``, ``y``
    the record's WALL door line (the modal bottom of its airside-facing
    walls) and ``A`` the median of stage 1's solved airside level at the
@@ -486,8 +486,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
         gid = int(rec.gid)
         pids = tuple(sorted(int(p) for p in rec.pids if p not in set(rec.adapted_pids)))
         if getattr(rec, "piece", "") in ("air", "hang") and rec.carrier is not None:
-            # rule 0 (I6): a piece rides its seed's displacement; a ``hang``
-            # piece only where S leaves it a storey off (publication)
+            # rule 0 (I6): a piece rides its seed's displacement
             out.append(_later(rec, pids, "rides" if rec.piece == "air" else "hang",
                               surf, to_xy))
             continue

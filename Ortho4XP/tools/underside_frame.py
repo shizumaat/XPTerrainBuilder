@@ -74,7 +74,6 @@ def _airside(airport: _t.Any, recs: _t.Sequence[_t.Any]) -> list[dict]:
     airside pavement."""
     import numpy as np
     import shapely
-
     from auto_patch_v2.airport.unit_underside import _routed_pavement
     air = _routed_pavement(airport)
     if air is None:
@@ -167,8 +166,6 @@ def frame_of(path: str) -> dict:
                        round(float(x["root"]) - float(x["base_y"]), 3))
     rules = collections.Counter(v if isinstance(v, str) else v.rule for v in att.values())
     pieces = sum(n for k, n in rules.items() if k != "seed")
-    air = [{"gid": g, "off": v.off_m, "at": next(r.at for r in after if r.gid == g)}
-           for g, v in att.items() if not isinstance(v, str) and v.rule == "air"]
     hang = [{"gid": g, "seed": v.seed, "gap": round(v.gap_m, 1), "off": v.off_m,
              "at": next(r.at for r in after if r.gid == g)}
             for g, v in att.items() if not isinstance(v, str) and v.rule == "hang"]
@@ -185,13 +182,13 @@ def frame_of(path: str) -> dict:
             "rows_per_family": sorted(collections.Counter(rows).items()),
             "families_top": sorted(rows, reverse=True)[:6],
             "multi": fam, "single_changed": same, "i4": i4,
-            "attach": dict(rules), "pieces": pieces, "air": air, "hang": hang,
+            "attach": dict(rules), "pieces": pieces, "hang": hang,
             "no_seed": sum(1 for v in att.values() if not isinstance(v, str)
                            and v.seed is None and v.gap_m == float("inf")),
             # 12-08b (6): only ORPHANS stop -- no seed in reach and no
             # geometry of their own to stand on (``off_m`` unread)
-            "orphans": [x["gid"] for x in no_seed if x["off"] is None],
-            "stop_air": bool(pieces and sum(1 for x in no_seed if x["off"] is None)
+            "orphans": [x["gid"] for x in no_seed if x["base_y"] is None],
+            "stop_air": bool(pieces and sum(1 for x in no_seed if x["base_y"] is None)
                              > 0.05 * pieces),
             "airside": _airside(airport, after), "seconds": st["seconds"],
             "classes": st["classes"]}
@@ -231,16 +228,12 @@ def frame_lines(res: dict) -> list[str]:
                    f"FAILED {x.get('failed')} parts {x['parts']} {x.get('objs')}")
     out.append(f"  I6 {res['attach']}; pieces {res['pieces']}; no seed in reach "
                f"{res['no_seed']} (free-standing, no host); orphans "
-               f"{len(res.get('orphans', []))}{'  STOP(ii)' if res['stop_air'] else ''}; "
-               f"a storey off the "
-               f"DEM with no seed (pre-solve, info) {len(res['air'])}")
+               f"{len(res.get('orphans', []))}{'  STOP(ii)' if res['stop_air'] else ''}")
     for x in res.get("no_seed_list", []):
         out.append(f"    no-seed g{x['gid']} {x['rule']} off {x['off']} base {x['base_y']} "
                    f"door {x['door']} parts {x['parts']} @{x['at']} {x['objs']}")
     for x in res["hang"][:30]:
         out.append(f"    hang g{x['gid']} -> g{x['seed']} gap {x['gap']} off {x['off']} @{x['at']}")
-    for x in res["air"][:30]:
-        out.append(f"    air  g{x['gid']} off {x['off']} @{x['at']}")
     out.append(f"  on the airside (I5): {len(res['airside'])}")
     for x in res["airside"][:40]:
         out.append(f"    g{x['gid']} {x['cls']} share {x['share']} door {x['door']} rows "

@@ -24,9 +24,8 @@ seat is only the estimate the witness rules use.
 * ``rides`` (rule 0, architecture review I6 (1)): its seed's DISPLACEMENT
   (I2: ``z0 - frame_z``) on its own frame, read last; a seed with no seat
   leaves it to rule 5.
-* ``hang`` (I6 (2)): it rides as above when that leaves its contacts a
-  storey or more off S (median), else rule 5 on its own contacts
-  (``hang_free``).
+* ``hang`` (I6 (2): authored a storey or more off its own-family seed's
+  floor, ``airport/group_attach``): it rides as above, counted apart.
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -126,19 +125,12 @@ def resolve(rows: _t.Sequence[dict], records: _t.Mapping[int, _t.Any], read: Sol
             counts[f"{how}_estimate"] = counts.get(f"{how}_estimate", 0) + 1
         out.append(r)
     zero = {int(r["gid"]): r["z0"] for r in out}
-    from ..law.tables import storey_m
-    storey = storey_m(law)
     for r, rec, how in rides:
         z = _ride(rec, records, zero)
-        if z is not None and how == "hang":
-            got = _contacts(rec, read)
-            off = [z + y - s for _a, _b, y, s, _f, _r in got]
-            if off and abs(statistics.median(off)) < storey:
-                z, how = None, "hang_free"
         if z is None:
             r["source"] = "ground"
             z = _rule5(rec, read)
-            how = how if how == "hang_free" else "rides_free"
+            how = f"{how}_free"
         else:
             r["source"] = "rides"
         counts[how] = counts.get(how, 0) + 1

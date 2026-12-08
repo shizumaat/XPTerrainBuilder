@@ -381,7 +381,7 @@ def _derive(airport, law, cache) -> dict:
         # water line is read all the same (spec one-seat-s2c W1) -- in ONE
         # frame (architecture review I1, ``airport/group_frame``)
         w = _framed_water(got, qs, feet, (p_of, u_of, area), (band, cid, layers, footed),
-                          lambda lay: _um.underside(lay, key, cid, near, storey))
+                          lambda lay, k=key, c=cid: _um.underside(lay, k, c, near, storey))
         if w is not None:
             water[key] = w
         if layers is None:

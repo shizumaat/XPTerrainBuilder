@@ -25,10 +25,9 @@ sys.path.insert(0, SRC)
 
 import pytest  # noqa: E402
 
-pytest.importorskip("PySide6")
-
-from PySide6.QtGui import QAction  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+# Through importorskip: one import block, sorted alike on every platform.
+QAction = pytest.importorskip("PySide6.QtGui").QAction
+QApplication = pytest.importorskip("PySide6.QtWidgets").QApplication
 
 import O4_Qt_GUI as GUI  # noqa: E402
 import O4_Settings_Model as SM  # noqa: E402

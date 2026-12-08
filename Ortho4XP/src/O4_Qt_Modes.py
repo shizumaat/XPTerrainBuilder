@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import O4_App_Modes as MODES
 import O4_Glossary as GLOSSARY
+from O4_Qt_Toolbar import SEGMENTED_QSS
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -46,13 +47,17 @@ class ModeSwitch(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
+        # Bordered segments of one size (#2413), on every platform style.
+        self.setStyleSheet(SEGMENTED_QSS)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons = {}
-        for key in MODES.MODES:
+        for (index, key) in enumerate(MODES.MODES):
             button = QToolButton()
             button.setText(_mode_title(key))
             button.setCheckable(True)
+            button.setObjectName(
+                "segmentFirst" if index == 0 else "segmentLast")
             button.setToolTip("Show the %s pane" % _mode_title(key))
             self.group.addButton(button)
             row.addWidget(button)

@@ -97,6 +97,7 @@ import O4_Qt_Imagery_Menu as QTIMENU
 import O4_Map_Filter as MAPFILTER
 import O4_Qt_Map as QTMAP
 import O4_Qt_Map_Filter as QTMAPFILTER
+import O4_Qt_Toolbar as QTTOOLBAR
 import O4_Qt_Imagery_Freshness as QTFRESH
 import O4_Qt_Imagery_OnDemand as QTONDEMAND
 import O4_Qt_Core_Rows as QTCORES
@@ -153,6 +154,7 @@ from O4_Qt_Row_Status import ClickableStatus  # noqa: E402
 from O4_Qt_Map_Hint import MapHint  # noqa: E402
 from O4_Qt_Widgets import (  # noqa: E402
     ElidedRowLabel,
+    HeightForWidthPane,
     may_be_squeezed as _may_be_squeezed,
     never_widen as _never_widen,
     wrap_and_never_widen as _wrap_and_never_widen,
@@ -208,6 +210,15 @@ AUTO_INSTALL_KEY = "auto_install"
 MAP_FILTER_KEY = "map_filter_hidden"
 # Prefs key: whether the side panel shows (the toolbar's switch).
 SIDE_PANEL_KEY = "side_panel_visible"
+# The side column (#2413; Mac: ``inspectorColumnWidth(min: 240, ideal:
+# 300, max: 520)``): a full-height column the user resizes at its
+# divider, its width kept in the prefs.  The Qt floor is 280, the width
+# the panel's content is held to fit (test_qt_window_layout
+# TestPanelFitsItsViewport) — Qt fonts run wider than the Mac's.
+SIDE_COLUMN_MIN_PX = 280
+SIDE_COLUMN_DEFAULT_PX = 320
+SIDE_COLUMN_MAX_PX = 520
+SIDE_COLUMN_KEY = "side_column_width"
 
 # Persisted tile-scan results for the optimistic launch overlay
 # (docs/specs/qt-backlog-parity2-spec.md §QB1).  A CACHE, not user state:
@@ -434,20 +445,7 @@ def save_scan_cache(built, installed, working_dir, custom_scenery_dir,
         pass
 
 
-def _glyph_pixmap(size):
-    """A transparent square pixmap at the screen's device pixel ratio.
-
-    The painter that follows still works in logical points; only the
-    backing store is denser, which is what keeps a hand-painted glyph
-    crisp on a HiDPI display instead of being upscaled from 16 pixels.
-    """
-    app = QApplication.instance()
-    ratio = float(app.devicePixelRatio()) if app is not None else 1.0
-    pixmap = QPixmap(max(1, int(round(size * ratio))),
-                     max(1, int(round(size * ratio))))
-    pixmap.setDevicePixelRatio(ratio)
-    pixmap.fill(Qt.transparent)
-    return pixmap
+_glyph_pixmap = QTTOOLBAR.glyph_pixmap
 
 
 def stop_sign_icon(size=STOP_ICON_PT):
@@ -1237,11 +1235,8 @@ class MainWindow(QMainWindow):
         # Filter is the same menu.
         self.map_filter_menu = QTMAPFILTER.FilterMenu(self)
         self.map_filter_menu.changed.connect(self._set_map_filter)
-        self.map_filter_button = QToolButton()
-        self.map_filter_button.setText("Filter")
-        self.map_filter_button.setToolTip(self.map_filter_menu.toolTip())
-        self.map_filter_button.setMenu(self.map_filter_menu)
-        self.map_filter_button.setPopupMode(QToolButton.InstantPopup)
+        # The standard filter glyph, filled while an item is off (#2413).
+        self.map_filter_button = QTTOOLBAR.FilterButton(self.map_filter_menu)
         toolbar.addWidget(self.map_filter_button)
 
         self.search_edit = QLineEdit()
@@ -1253,7 +1248,8 @@ class MainWindow(QMainWindow):
             "tiles at once; a latitude and longitude (49.0127, 2.5582 or "
             "49\u00b000'45.6\"N 2\u00b033'29.4\"E) centres the map there"
         )
-        self.search_edit.setFixedWidth(320)
+        # A search field (#2413): magnifier, placeholder, clear button.
+        QTTOOLBAR.decorate_search_field(self.search_edit)
         self.search_edit.textEdited.connect(self._update_search_popup)
         self.search_edit.returnPressed.connect(self._search_accept_first)
         # Esc empties the field and takes the coordinate reticle away
@@ -1273,6 +1269,13 @@ class MainWindow(QMainWindow):
         self.panel_toggle.setToolTip("Hide the side panel")
         self.panel_toggle.toggled.connect(self._show_side_panel)
         toolbar.addWidget(self.panel_toggle)
+        # Qt only (owner #2413; test_qt_layout_parity QT_ONLY_TOOLBAR):
+        # Windows and Linux have no application menu, so Settings gets a
+        # gear here.  It triggers THE Settings action (#2412), made by
+        # _make_menus after this toolbar — looked up at the click.
+        self.settings_button = QTTOOLBAR.settings_button(
+            lambda: self.settings_action.trigger())
+        toolbar.addWidget(self.settings_button)
 
         # Map + right panel
         # Tile -> the search codes that picked it (#667), shown after the
@@ -1715,7 +1718,9 @@ class MainWindow(QMainWindow):
         # The boxes and the run list share a splitter (#1625): its wide
         # handle drags to resize the list, and the sizes are kept in
         # QSettings between launches.
-        boxes = QWidget()
+        # Its height follows its width (#2413): the splitter alone would
+        # squeeze the wrapped lines of the boxes to slivers.
+        boxes = HeightForWidthPane()
         bv = QVBoxLayout(boxes)
         bv.setContentsMargins(0, 0, 0, 0)
         # Imagery on demand (#1992 §7; mac-app parity: ImageryFollowLine):
@@ -1787,16 +1792,8 @@ class MainWindow(QMainWindow):
         panel_scroll.setWidgetResizable(True)
         panel_scroll.setFrameShape(QFrame.NoFrame)
         panel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        panel_scroll.setFixedWidth(280)
         self.panel_scroll = panel_scroll
         self._make_mode_panes()
-
-        center = QWidget()
-        ch = QHBoxLayout(center)
-        ch.setContentsMargins(0, 0, 0, 0)
-        ch.setSpacing(0)
-        ch.addWidget(self.map, 1)
-        ch.addWidget(self.side_panel)
 
         # Console drawer
         self.console = QPlainTextEdit()
@@ -1816,7 +1813,7 @@ class MainWindow(QMainWindow):
             self.map.set_dimmed, title=self._tile_title)
 
         self.splitter = QSplitter(Qt.Vertical)
-        self.splitter.addWidget(center)
+        self.splitter.addWidget(self.map)
         self.splitter.addWidget(self.console_drawer)
         # The console drawer keeps ITS height when the window resizes
         # (stretch 0: all growth goes to the map) and cannot be dragged
@@ -1825,10 +1822,19 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 0)
         self.splitter.setCollapsible(1, False)
-        self.setCentralWidget(self.splitter)
 
-        status = QStatusBar()
-        self.setStatusBar(status)
+        # The status line under the map and console only: the side
+        # column runs the window's full height (#2413), as the Mac
+        # app's inspector does.  statusBar() returns this one.
+        self._status_bar = status = QStatusBar()
+        status.setSizeGripEnabled(False)
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.setSpacing(0)
+        lv.addWidget(self.splitter, 1)
+        lv.addWidget(status)
+        self._make_side_column(left)
         self.coords_label = QLabel("—")
         self.coords_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         status.addWidget(self.coords_label)
@@ -1841,6 +1847,53 @@ class MainWindow(QMainWindow):
         self.console_btn.clicked.connect(self.toggle_console)
         status.addPermanentWidget(self.console_btn)
         self.map.view_changed.connect(self._update_zoom_label)
+
+    def _make_side_column(self, left):
+        """Map + console | the side column, at a divider the user drags
+        (#2413).  The column keeps its width when the window resizes
+        (the map takes the change) and is never collapsed to nothing."""
+        self.side_panel.setMinimumWidth(SIDE_COLUMN_MIN_PX)
+        self.side_panel.setMaximumWidth(SIDE_COLUMN_MAX_PX)
+        self.column_split = split = QSplitter(Qt.Horizontal)
+        split.setObjectName("sideColumnSplit")
+        split.setHandleWidth(5)
+        split.setStyleSheet(
+            "QSplitter#sideColumnSplit::handle { background: palette(mid);"
+            " margin: 0px 2px; }")
+        split.addWidget(left)
+        split.addWidget(self.side_panel)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 0)
+        split.setCollapsible(0, False)
+        split.setCollapsible(1, False)
+        self.setCentralWidget(split)
+
+    def statusBar(self):
+        """The status line under the map (see _make_widgets)."""
+        return self._status_bar
+
+    def side_column_width(self):
+        """The width the column was given (the prefs' value while it is
+        hidden or not laid out yet)."""
+        if self.side_panel.isVisible() and self.side_panel.width() > 0:
+            return self.side_panel.width()
+        return self._stored_side_column_width()
+
+    def _stored_side_column_width(self):
+        try:
+            width = int(self.prefs.get(SIDE_COLUMN_KEY, SIDE_COLUMN_DEFAULT_PX))
+        except (TypeError, ValueError):
+            width = SIDE_COLUMN_DEFAULT_PX
+        return max(SIDE_COLUMN_MIN_PX, min(SIDE_COLUMN_MAX_PX, width))
+
+    def set_side_column_width(self, width):
+        """Give the column ``width`` (clamped to its range) from the map."""
+        sizes = self.column_split.sizes()
+        total = sum(sizes)
+        if total <= 0:
+            return
+        width = max(SIDE_COLUMN_MIN_PX, min(SIDE_COLUMN_MAX_PX, int(width)))
+        self.column_split.setSizes([max(0, total - width), width])
 
     def _make_menus(self):
         file_menu = self.menuBar().addMenu("&File")
@@ -2166,7 +2219,6 @@ class MainWindow(QMainWindow):
     def _show_mode(self, mode):
         """One map and one selection; only the side pane changes."""
         self.mode_stack.setCurrentIndex(QTMODES.MODES.MODES.index(mode))
-        self.mode_stack.setFixedWidth(280)
         # The Favorite stars are the Build map's (#2033).
         self.map.favorite_stars = mode != "fly"
         self.map.viewport().update()
@@ -2784,8 +2836,7 @@ class MainWindow(QMainWindow):
         self.patch_editor.controller.set_layer_hidden(
             not MAPFILTER.shows_patch(hidden))
         self.map_filter_menu.set_hidden(hidden)
-        self.map_filter_button.setText(
-            "Filter ●" if MAPFILTER.is_filtering(hidden) else "Filter")
+        self.map_filter_button.set_filtering(MAPFILTER.is_filtering(hidden))
         stored = MAPFILTER.dump_hidden(hidden)
         if persist and self.prefs.get(MAP_FILTER_KEY) != stored:
             self.prefs[MAP_FILTER_KEY] = stored
@@ -6237,6 +6288,7 @@ class MainWindow(QMainWindow):
             self._sync_console_button()
             if not self._layout_restored and self.console_drawer.isVisible():
                 self._apply_console_height(self._console_default_height())
+            self.set_side_column_width(self._stored_side_column_width())
 
     def toggle_console(self):
         self.set_console_visible(not self.console_drawer.isVisible())
@@ -6392,6 +6444,7 @@ class MainWindow(QMainWindow):
             self.splitter.saveState().toBase64()
         ).decode("ascii")
         self.prefs["console_visible"] = self.console_drawer.isVisible()
+        self.prefs[SIDE_COLUMN_KEY] = self.side_column_width()
         save_prefs(self.prefs)
         self._closed = True
         self._cancel_deferred()

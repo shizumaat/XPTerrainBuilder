@@ -12,7 +12,7 @@ by the caller's ``on_choose(row, mode)``.
 
 import O4_Custom_Patch_Use as CUSTOM_USE
 import O4_Custom_Patches as CUSTOM_PATCHES
-from O4_Qt_Widgets import never_widen, wrap_and_never_widen
+from O4_Qt_Widgets import shrink_in_row, wrap_and_never_widen
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
@@ -64,7 +64,7 @@ class CustomPatchUseList(QWidget):
                                           ", ".join(row.get("files") or ())))
             combo.currentIndexChanged.connect(
                 lambda _i, row=row, combo=combo: self._chosen(row, combo))
-            never_widen(combo)
+            shrink_in_row(combo)       # beside a stretch (#2413)
             h.addWidget(combo)
             h.addStretch(1)
             self._layout.addWidget(line)

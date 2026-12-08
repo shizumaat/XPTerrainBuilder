@@ -23,10 +23,27 @@ there is room — only what happens when there is not.
   whatever is left instead of setting a floor.
 * :func:`wrap_and_never_widen` — the same, for a rich-text paragraph
   that should re-wrap rather than push its dialog wider.
+* :func:`shrink_in_row` — natural width while there is room, for a
+  widget beside a stretch (where Ignored policy means zero width).
+* :class:`WrappingCheckBox` — a check box whose label wraps (the Mac's
+  ``Toggle``), its height following its width.
+* :class:`HeightForWidthPane` — a splitter pane that keeps its wrapped
+  contents' height (QSplitter ignores height-for-width).
 """
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QSizePolicy
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
+    QStylePainter,
+    QWidget,
+)
 
 
 class ElidedRowLabel(QLabel):
@@ -187,6 +204,23 @@ def never_widen(widget):
     widget.setSizePolicy(policy)
 
 
+def shrink_in_row(widget):
+    """Like :func:`never_widen`, for a widget in a ROW beside a stretch.
+
+    Ignored policy there is a trap (#2413): the stretch is the only item
+    that asks for room, so the layout gives an Ignored check box or combo
+    ZERO width — the box vanishes, or shows its indicator without its
+    label.  Instead the widget keeps its natural width while the row has
+    it and shrinks (clipping its tail) only when the row is narrower: a
+    one-pixel explicit minimum replaces the text-wide minimum hint.
+    """
+    policy = widget.sizePolicy()
+    policy.setHorizontalPolicy(QSizePolicy.Preferred)
+    widget.setSizePolicy(policy)
+    widget.setMinimumWidth(1)
+    return widget
+
+
 def wrap_and_never_widen(label, tooltip=None):
     """A paragraph label that RE-WRAPS instead of widening its dialog.
 
@@ -202,3 +236,111 @@ def wrap_and_never_widen(label, tooltip=None):
     if tooltip is not None:
         label.setToolTip(tooltip)
     return label
+
+
+class WrappingCheckBox(QCheckBox):
+    """A check box whose label WRAPS instead of clipping (#2413).
+
+    A QCheckBox neither wraps nor elides: in a narrow column its label is
+    cut mid-word ("Grade airports to official standa").  This one keeps
+    ``text()`` (and every QCheckBox signal) but paints the label wrapped
+    beside the indicator, reports its height for a width, and takes a
+    click anywhere on it.  Its minimum is a few characters wide, so it
+    never widens its panel.
+    """
+
+    _MIN_CHARS = 6
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        policy = QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def _option(self):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        return option
+
+    def _indicator(self):
+        return self.style().subElementRect(
+            QStyle.SE_CheckBoxIndicator, self._option(), self)
+
+    def _text_left(self):
+        spacing = self.style().pixelMetric(
+            QStyle.PM_CheckBoxLabelSpacing, None, self)
+        return self._indicator().right() + 1 + spacing
+
+    def _first_row(self):
+        """The indicator's row: one text line or the indicator, taller."""
+        return max(self._indicator().height(), self.fontMetrics().height())
+
+    def _text_height(self, width):
+        room = QRect(0, 0, max(1, width - self._text_left()), 1 << 20)
+        return self.fontMetrics().boundingRect(
+            room, int(Qt.TextWordWrap), self.text()).height()
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        line = self.fontMetrics().height()
+        return max(self._first_row(),
+                   self._text_height(width) + self._first_row() - line)
+
+    def sizeHint(self):
+        width = super().sizeHint().width()
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self):
+        return QSize(self._text_left()
+                     + self._MIN_CHARS * self.fontMetrics().averageCharWidth(),
+                     self._first_row())
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _event):
+        painter = QStylePainter(self)
+        option = self._option()
+        option.text = ""
+        option.rect = QRect(0, 0, self.width(), self._first_row())
+        painter.drawControl(QStyle.CE_CheckBox, option)
+        group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+        painter.setPen(self.palette().color(group, QPalette.WindowText))
+        top = (self._first_row() - self.fontMetrics().height()) // 2
+        left = self._text_left()
+        painter.drawText(QRect(left, top, self.width() - left,
+                               self.height() - top),
+                         int(Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop),
+                         self.text())
+
+
+class HeightForWidthPane(QWidget):
+    """A QSplitter pane whose wrapped contents keep their height (#2413).
+
+    QSplitter sizes a pane from its minimum size hint, which Qt computes
+    WITHOUT a width — so a wrapped label or :class:`WrappingCheckBox` in
+    the pane is squeezed to a sliver (the Build box's "Reading the
+    airports…" line drew 3 px tall over the switch under it).  This pane
+    reports its layout's height AT ITS CURRENT WIDTH as its minimum and
+    asks again whenever its width changes.
+    """
+
+    def _at_width(self, hint):
+        layout = self.layout()
+        if layout is not None and layout.hasHeightForWidth() and self.width() > 0:
+            hint.setHeight(max(hint.height(),
+                               layout.totalHeightForWidth(self.width())))
+        return hint
+
+    def minimumSizeHint(self):
+        return self._at_width(super().minimumSizeHint())
+
+    def sizeHint(self):
+        return self._at_width(super().sizeHint())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.updateGeometry()

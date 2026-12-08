@@ -36,6 +36,7 @@ from O4_Qt_Widgets import (
     SqueezableLineEdit,
     may_be_squeezed,
     never_widen,
+    shrink_in_row,
     wrap_and_never_widen,
 )
 from PySide6.QtCore import QSize, Qt, Signal
@@ -138,7 +139,7 @@ class _SettingRow(QWidget):
         self.scope_tag = QLabel("app-wide")
         self.scope_tag.setStyleSheet("color: gray; font-size: 10px;")
         self.scope_tag.setVisible(False)
-        never_widen(self.scope_tag)
+        shrink_in_row(self.scope_tag)      # beside a stretch (#2413)
         top.addWidget(self.scope_tag)
         top.addStretch(1)
         # The selected tiles disagree on this setting (#1549).
@@ -148,7 +149,7 @@ class _SettingRow(QWidget):
             "The selected tiles use different values. A change applies "
             "to all of them, after you confirm.")
         self.conflict_tag.setVisible(False)
-        never_widen(self.conflict_tag)
+        shrink_in_row(self.conflict_tag)   # beside a stretch (#2413)
         top.addWidget(self.conflict_tag)
 
         # base_elevation_source's choices are files (Providers/Elevation/

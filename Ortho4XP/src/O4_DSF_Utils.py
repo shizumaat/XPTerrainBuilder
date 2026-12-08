@@ -195,19 +195,23 @@ class QuadTree(dict):
 ################################################################################
 
 ################################################################################
-def zone_list_to_ortho_dico(tile):
+def zone_list_to_ortho_dico(tile, dico_airports=None):
     # tile.zone_list is a list of 3-uples of the form
     # ([(lat0,lat0), ... ,(latN,lonN)], zoomlevel, provider_code)
     # where higher lines have priority over lower ones.
+    # ``dico_airports`` (tile-relative boundaries) replaces the tile's saved
+    # airports file for the airport zoom: one airport's photo set reads
+    # that airport alone (O4_Airport_Photos, RULINGS 2026-12-08g).
     masks_im = Image.new("L", (4096, 4096), "black")
     masks_draw = ImageDraw.Draw(masks_im)
     airport_array = numpy.zeros((4096, 4096), dtype=numpy.bool_)
     if tile.cover_airports_with_highres in ("True", "ICAO"):
-        UI.vprint(1, "-> Checking airport locations for upgraded zoomlevel.")
         try:
-            f = open(FNAMES.apt_file(tile), "rb")
-            dico_airports = pickle.load(f)
-            f.close()
+            if dico_airports is None:
+                UI.vprint(1, "-> Checking airport locations for upgraded "
+                          "zoomlevel.")
+                with open(FNAMES.apt_file(tile), "rb") as f:
+                    dico_airports = pickle.load(f)
         except:
             UI.vprint(
                 1,

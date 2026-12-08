@@ -41,15 +41,16 @@ fetch nothing ahead.
 
 THE AIRPORT'S OWN PHOTOS COME FIRST (#1359; owner RULINGS 2026-10-26y:
 "the patch waits for the airport's own photos, so the same inputs always
-give the same patch").  :func:`airport_textures` names, before the mesh,
-the textures this build will texture each airport with —
-``O4_DSF_Utils.zone_list_to_ortho_dico``'s own assignment (base zoom,
-custom zones, the airport cover zoom) over the airport's boundary plus
-:data:`AIRPORT_MARGIN_M` — and :func:`fetch_airport_imagery` downloads the
-missing ones SYNCHRONOUSLY before the patches build, so the terrain
-witness reads the same pixels on every build of the same inputs.  These
-are textures the imagery step downloads anyway: the work is moved earlier,
-never added.  It downloads :func:`airport_download_slots` orthophotos at
+give the same patch").  :func:`airport_textures`
+(``O4_Airport_Photos``) names, before the mesh, the textures under each
+airport's boundary plus :data:`AIRPORT_MARGIN_M` — from every tile that
+window touches, so a straddling airport reads one set on every tile that
+builds it (RULINGS 2026-12-08g) — and :func:`fetch_airport_imagery`
+downloads the missing ones SYNCHRONOUSLY before the patches build, so the
+terrain witness reads the same pixels on every build of the same inputs.
+These are textures the imagery steps download anyway: the work is moved
+earlier, never added (a texture across a tile edge lands once, in the
+folder of the tile holding its centre).  It downloads :func:`airport_download_slots` orthophotos at
 once — the imagery step's own ``max_download_slots`` (#2082) — and the
 background prefetch starts no new orthophoto while it runs, so the patch
 never waits behind a non-airport photo.  The vector step hands it only the
@@ -70,6 +71,7 @@ import O4_Imagery_Plan as PLAN
 import O4_Step_Wait as STEP_WAIT
 import O4_Tile_Staging as STAGING
 import O4_UI_Utils as UI
+from O4_Airport_Photos import AIRPORT_MARGIN_M, airport_textures, photo_path
 
 __all__ = ["candidates", "Prefetch", "open_job",
            "grant_token", "adopt_job", "end_job", "vector_ended",
@@ -90,10 +92,6 @@ PLAN_RETRY_SECONDS = 2.0
 # tile for a parsed (provider, zoom) split to be believed.
 _TILE_MARGIN_DEGREES = 0.25
 _ZOOM_RANGE = range(10, 22)
-
-#: The witness reads the imagery this far beyond an airport's boundary (a
-#: runway's safety area and its graded band run past the boundary).
-AIRPORT_MARGIN_M = 500.0
 
 #: One download at a time per orthophoto, shared by the background prefetch
 #: and the airport fetch the patch waits for (two writers of one file).
@@ -220,10 +218,11 @@ def candidates(tile, imagery=None):
 
 
 def download_orthophoto(tile, texture):
-    """Download one WHOLE orthophoto into the imagery cache; 1 or 0."""
+    """Download one WHOLE airport orthophoto into the imagery cache (its
+    one path, ``O4_Airport_Photos.photo_path``); 1 or 0."""
     import O4_Imagery_Utils as IMG
 
-    path = _orthophoto_path(tile, texture, IMG)
+    path = photo_path(texture, IMG)
     with _DOWNLOAD_LOCKS_GUARD:
         lock = _DOWNLOAD_LOCKS.setdefault(path, threading.Lock())
     with lock:
@@ -273,43 +272,6 @@ def _first_build_plan(tile, imagery=None, predict=PLAN.predicted_textures):
     return [t for t in found if _still_missing(tile, t, imagery)]
 
 
-def airport_textures(tile, dico_airports, imagery=None, ortho_dico=None):
-    """``{airport: [texture]}``: the plain-source textures this build will
-    texture each airport (and :data:`AIRPORT_MARGIN_M` around its
-    boundary) with, sorted; ``{}`` in the ``default_xplane`` texture mode.
-    The assignment is ``O4_DSF_Utils.zone_list_to_ortho_dico``'s (a twin
-    passes ``ortho_dico``, its ``{(til_x, til_y): texture}`` at
-    ``tile.mesh_zl``); a combined source's texture is left out (its mask
-    layer is not one photo: the witness abstains there)."""
-    if getattr(tile, "texture_mode", "full_ortho") == "default_xplane":
-        return {}
-    if imagery is None:
-        import O4_Imagery_Utils as imagery
-    if ortho_dico is None:
-        import O4_DSF_Utils as DSF
-        ortho_dico = DSF.zone_list_to_ortho_dico(tile)
-    zl = int(tile.mesh_zl)
-    out = {}
-    for name, entry in (dico_airports or {}).items():
-        boundary = entry.get("boundary") if isinstance(entry, dict) else None
-        if boundary is None or boundary.is_empty:
-            continue
-        xmin, ymin, xmax, ymax = boundary.bounds
-        dlat = AIRPORT_MARGIN_M * GEO.m_to_lat
-        dlon = AIRPORT_MARGIN_M * GEO.m_to_lon(tile.lat)
-        (x0, y0) = GEO.wgs84_to_orthogrid(tile.lat + ymax + dlat, tile.lon + xmin - dlon, zl)
-        (x1, y1) = GEO.wgs84_to_orthogrid(tile.lat + ymin - dlat, tile.lon + xmax + dlon, zl)
-        found = set()
-        for til_x in range(x0, x1 + 1, 16):
-            for til_y in range(y0, y1 + 1, 16):
-                texture = ortho_dico.get((til_x, til_y))
-                if texture is not None and _is_plain_source(texture[3], imagery):
-                    found.add(tuple(texture))
-        if found:
-            out[name] = sorted(found, key=lambda t: (-t[2], t[1], t[0], t[3]))
-    return out
-
-
 def airport_download_slots():
     """Orthophotos the airport fetch downloads at once: the imagery step's
     own count (``O4_Tile_Utils.max_download_slots`` through
@@ -350,7 +312,7 @@ def fetch_airport_imagery(tile, dico_airports, fetch=None, find=airport_textures
     textures = sorted({t for ts in wanted.values() for t in ts},
                       key=lambda t: (-t[2], t[1], t[0], t[3]))
     missing = [t for t in textures
-               if not os.path.exists(_orthophoto_path(tile, t, IMG))] if download else []
+               if not os.path.exists(photo_path(t, IMG))] if download else []
     if missing:
         UI.vprint(1, "    * Downloading", len(missing), "orthophotos of the "
                   "airports first: the patches are fitted to them.")
@@ -369,7 +331,7 @@ def fetch_airport_imagery(tile, dico_airports, fetch=None, find=airport_textures
             list(pool.map(one, missing))   # all done before the patch builds
     out = {}
     for name, ts in wanted.items():
-        paths = tuple(p for p in (_orthophoto_path(tile, t, IMG) for t in ts)
+        paths = tuple(p for p in (photo_path(t, IMG) for t in ts)
                       if os.path.exists(p))
         if paths:
             out[name] = paths
@@ -712,5 +674,5 @@ def cached_airport_imagery(tile, icao):
                                          if str(k).upper() == str(icao).upper()})
     except Exception:
         return ()
-    paths = [_orthophoto_path(tile, t, IMG) for ts in wanted.values() for t in ts]
+    paths = [photo_path(t, IMG) for ts in wanted.values() for t in ts]
     return tuple(sorted(p for p in paths if os.path.exists(p)))

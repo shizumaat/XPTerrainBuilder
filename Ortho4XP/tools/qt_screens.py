@@ -201,8 +201,9 @@ def main(argv=None) -> int:
         ""]
     import O4_Qt_Toolbar as QTTOOLBAR
 
-    shots.lines += ["field inset %d px (toolbar fields made 2x taller)"
-                    % QTTOOLBAR.field_inset(), ""]
+    shots.lines += ["field inset %d px (toolbar fields made 2x taller;"
+                    " panel alpha by row %s)" % (
+                        QTTOOLBAR.field_inset(), QTTOOLBAR.field_alphas()), ""]
     _seed_tile(window, data)
     shots.settle(40)
     shots.grab(window, "main-default", "main window, default size")

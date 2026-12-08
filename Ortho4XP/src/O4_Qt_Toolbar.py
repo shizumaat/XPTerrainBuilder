@@ -25,13 +25,14 @@ style (Fusion on Linux, windows11 on Windows, macOS):
 from __future__ import annotations
 
 from O4_Qt_Icon_Button import ink, vector_icon
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QImage, QPalette, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QImage, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QLineEdit,
     QStyle,
+    QStyleOptionFrame,
     QStyleOptionToolButton,
     QStylePainter,
     QToolButton,
@@ -191,20 +192,33 @@ def _base_style_name(widget) -> str:
     return ((base() if base is not None else style).name() or "").lower()
 
 
+def field_alphas(height=26, rows=4) -> list:
+    """The alpha of a text field's panel at its middle column, row by
+    row from the top: as the style draws it (``PE_PanelLineEdit``)."""
+    edit = QLineEdit()
+    edit.resize(80, height)
+    option = QStyleOptionFrame()
+    option.initFrom(edit)
+    option.rect = edit.rect()
+    option.lineWidth = edit.style().pixelMetric(
+        QStyle.PM_DefaultFrameWidth, option, edit)
+    image = QImage(80, height, QImage.Format_ARGB32_Premultiplied)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    edit.style().drawPrimitive(QStyle.PE_PanelLineEdit, option, painter, edit)
+    painter.end()
+    return [image.pixelColor(40, row).alpha() for row in range(rows)]
+
+
 def field_inset(height=26) -> int:
     """The rows a text field's frame is drawn inside its rect, top and
     bottom alike (windows11: one; Fusion: none).  The Mac style draws
-    its fields to their edges on screen (a rendered one misreports), so
+    its fields to their edges on screen (a drawn one misreports), so
     none there."""
-    edit = QLineEdit()
-    if _base_style_name(edit) == "macos":
+    if _base_style_name(QLineEdit()) == "macos":
         return 0
-    edit.resize(80, height)
-    image = QImage(80, height, QImage.Format_ARGB32_Premultiplied)
-    image.fill(Qt.transparent)
-    edit.render(image, QPoint())
-    for row in range(height // 2):
-        if image.pixelColor(40, row).alpha() > 96:
+    for row, alpha in enumerate(field_alphas(height, height // 2)):
+        if alpha > 40:
             return row
     return 0
 

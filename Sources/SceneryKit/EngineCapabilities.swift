@@ -97,6 +97,8 @@ public struct O4EngineCapabilities: Equatable, Sendable {
     /// The terrain row's "hide them all" in Adjust… (RULINGS 2026-11-25l):
     /// the row `terrain_all` (`O4PackAdjustItem.terrainAllKey`).
     public static let packTerrainAll = "pack_terrain_all"
+    /// Settings' "Inset providers" picker (#2395): `inset_providers`.
+    public static let insetProviders = "inset_providers"
 
     /// The protocol number each pre-freeze flag arrived in.
     static let since: [String: (Int, Int)] = [

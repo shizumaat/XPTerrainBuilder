@@ -258,6 +258,7 @@ CAPABILITIES: tuple = (
     "custom_patch_use",             # 2026-11-23, #2179 custom_patch_use + pickers (airports rows)
     "pack_terrain_objects",         # 2026-11-24, #2272 Adjust… terrain row objects
     "pack_terrain_all",             # 2026-11-26, RULINGS 25l Adjust… row "terrain_all"
+    "inset_providers",              # 2026-12-07, #2395 Settings inset providers picker
 )
 
 

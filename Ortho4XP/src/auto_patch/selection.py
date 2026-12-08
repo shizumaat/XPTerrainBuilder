@@ -32,7 +32,8 @@ from dataclasses import dataclass, field
 # every test that monkeypatches one on this module — is unchanged.
 from O4_Airport_Modes import (DEFAULT_MODE, GRADED_HELIPORT,  # noqa: F401
                               LEGACY_FALSE, LEGACY_TRUE, MODE_RANK, MODES,
-                              _ui_warn, inset_admits, inset_keys, mode_admits,
+                              _ui_warn, grades_heliport, inset_admits,
+                              inset_keys, mode_admits,
                               normalize_mode, patched_heliports,
                               resolved_auto_patch_mode, resolved_inset_mode,
                               tile_icao_keys, tile_inset_keys)
@@ -567,8 +568,11 @@ def auto_patch_admitted(tile, code) -> bool:
     THE load-side filter (``include_patches``, the bank annulus,
     :func:`auto_patch_not_applied`): the ``auto_patch`` mode's code filter,
     except that a CIFP-less heliport is the ``auto_patch_heliports``
-    picker's (RULINGS 2026-12-07f) -- admitted when the tile's selection
-    patches it, refused when the selection left it out, whatever its code.
+    picker's (RULINGS 2026-12-07f) -- admitted when the tile grades it
+    (``grades_heliport``: picked, or an applied edited/custom patch covers
+    it, 12-08f), refused when the picker left it out, whatever its code.
+    (A manual patch still replaces the auto file in the mesh; the
+    admission lets the object stage re-place an edited heliport's pack.)
     Without a derived selection, the mode filter alone."""
     mode = resolved_auto_patch_mode(tile)
     if mode == "None":
@@ -576,7 +580,7 @@ def auto_patch_admitted(tile, code) -> bool:
     code = str(code).upper()
     for candidate in (getattr(tile, "auto_patch_selection", None) or ()):
         if candidate.icao == code and not candidate.cifp_file:
-            if candidate.disposition == "patch":
+            if grades_heliport(candidate):
                 return True
             if candidate.disposition == "heliport_not_chosen":
                 return False

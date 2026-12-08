@@ -16,7 +16,7 @@ __all__ = ["MODES", "MODE_RANK", "LEGACY_TRUE", "LEGACY_FALSE", "DEFAULT_MODE",
            "normalize_mode", "mode_admits", "resolved_auto_patch_mode",
            "resolved_inset_mode", "inset_keys", "INSET_EXCLUDED",
            "tile_inset_keys", "inset_admits", "patched_heliports",
-           "tile_icao_keys", "GRADED_HELIPORT"]
+           "tile_icao_keys", "GRADED_HELIPORT", "grades_heliport"]
 
 #: Ordered weakest → strongest.  ``None`` < ``ICAO`` < ``All``.
 MODES = ("None", "ICAO", "All")
@@ -156,19 +156,29 @@ def inset_keys(dico_airports, mode: str, heliports=()) -> list:
     return out
 
 
+def grades_heliport(candidate) -> bool:
+    """Is the patch-selection *candidate* a CIFP-less heliport the tile
+    grades?  THE one admit rule (RULINGS 2026-12-08f): any patch grades
+    it -- the picker's auto patch (disposition ``"patch"``) or an applied
+    user-edited / custom patch (``"manual"``, whatever the picker says)."""
+    return (not getattr(candidate, "cifp_file", "")
+            and getattr(candidate, "disposition", "") in ("patch", "manual"))
+
+
 def patched_heliports(tile) -> frozenset:
     """The codes of the CIFP-less heliports this tile's derived patch
-    selection (``tile.auto_patch_selection``, the ``auto_patch_heliports``
-    picker of RULINGS 2026-12-07f) patches.  A graded heliport is a graded
-    airport to every ICAO-airport setting (RULINGS 2026-12-08a, 12-08d):
-    elevation inset, sharper imagery, bathymetry anchor, flat-site prep.
-    Empty when no selection was derived (a neighbour tile read for its
-    boundaries, a step run on its own)."""
+    selection (``tile.auto_patch_selection``) grades
+    (:func:`grades_heliport`: the ``auto_patch_heliports`` picker of
+    RULINGS 2026-12-07f, or an applied edited/custom patch, 12-08f).  A
+    graded heliport is a graded airport to every ICAO-airport setting
+    (RULINGS 2026-12-08a, 12-08d): elevation inset, sharper imagery,
+    bathymetry anchor, flat-site prep.  Empty when no selection was
+    derived (a neighbour tile read for its boundaries, a step run on its
+    own)."""
     return frozenset(
         str(candidate.icao).upper()
         for candidate in (getattr(tile, "auto_patch_selection", None) or ())
-        if not getattr(candidate, "cifp_file", "")
-        and getattr(candidate, "disposition", "") == "patch")
+        if grades_heliport(candidate))
 
 
 def tile_inset_keys(tile, dico_airports) -> list:

@@ -320,3 +320,48 @@ def test_a_reused_vector_step_keeps_the_graded_heliport_in_the_cover(
         "KXYZ", "XZH0049"]
     VMAP._stamp_graded_heliports(types.SimpleNamespace(), {"KXYZ": {}})
     assert len(saved) == 1                        # nothing graded: no write
+
+
+# ── RULINGS 2026-12-08f: an edited (manual) heliport patch grades it too ──
+@pytest.mark.parametrize("picker", ["Installed", "Off"])
+def test_an_edited_heliport_patch_is_a_graded_airport(
+        tmp_path, monkeypatch, picker):
+    """A CIFP-less heliport covered by the user's ``_edited`` patch is a
+    ``"manual"`` candidate; the tile grades it whatever the picker says,
+    so every ICAO-airport consumer admits it (the sharper-imagery cover,
+    the inset, flat-site prep, the bathymetry anchor), and the object
+    stage re-places its pack against the mesh (placement not skipped)."""
+    import types
+
+    import O4_Airport_Modes as MODES
+    path = _apt(tmp_path, "17    450 0 0 XZH0049 [H] Pack pad",
+                HELIPAD + "\n1302 flatten 1")
+    monkeypatch.setattr("O4_Airport_Apt_Identity.tile_apt_dat_airports",
+                        lambda lat, lon: [_index_entry("XZH0049", 43.2154, -123.357)])
+    monkeypatch.setattr("auto_patch.build_support._pick_best_apt_dat_against_osm",
+                        lambda root, icao, *a, **k: path)
+    monkeypatch.setattr("auto_patch_v2.airport.apt_dat.global_candidates",
+                        lambda root: ())
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.discover_cifp_airports",
+                        lambda p: {})
+    monkeypatch.setattr("auto_patch_v2.airport.cifp.xplane_root_from_cifp_path",
+                        lambda p: "/fake/xplane")
+    tile = types.SimpleNamespace(lat=43, lon=-124, auto_patch="ICAO",
+                                 auto_patch_heliports=picker,
+                                 airport_elevation_insets="ICAO")
+    tile.auto_patch_selection = SEL.select_patch_airports(
+        tile, "/c", "ICAO", manual_icaos=["XZH0049"])
+    assert [c.disposition for c in tile.auto_patch_selection] == ["manual"]
+    assert SEL.patched_heliports(tile) == {"XZH0049"}
+    dico = {"KXYZ": {"key_type": "icao"}, "XZH0049": {"key_type": "local_ref"}}
+    assert MODES.tile_icao_keys(tile, dico) == ["KXYZ", "XZH0049"]
+    assert SEL.inset_admits(tile, "XZH0049")
+    assert SEL.auto_patch_admitted(tile, "XZH0049")
+    patch_dir = tmp_path / "Patches"
+    patch_dir.mkdir()
+    for name in ("XZH0049_auto.patch.osm", "XZH0049_edited.patch.osm"):
+        (patch_dir / name).write_text("<osm/>", encoding="utf-8")
+    assert SEL.auto_patch_not_applied(tile, "XZH0049", str(patch_dir),
+                                      edited_ok=True) is None
+    assert "XZH0049_edited.patch.osm" in SEL.auto_patch_not_applied(
+        tile, "XZH0049", str(patch_dir))

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QMessageBox, QProgressDialog
 from tile_bundle import progress as PROGRESS
 
 __all__ = ["EXPORTING", "READING", "WRITING", "CANCEL", "CANCELLING",
-           "FAILED_TITLE", "saved_text", "progress_line", "run"]
+           "FAILED_TITLE", "saved_text", "run"]
 
 EXPORTING = "Exporting package…"
 READING = "Reading the tile's data"
@@ -34,7 +34,7 @@ def saved_text(name: str, size: int) -> str:
     return "Saved %s (%.1f MB)" % (name, size / 1e6)
 
 
-def progress_line(figures: dict) -> str:
+def _progress_line(figures: dict) -> str:
     """``Writing the package: 120.0 MB of 300.0 MB (250 of 504 files)``."""
     return "%s: %.1f MB of %.1f MB (%d of %d files)" % (
         READING if figures["phase"] == PROGRESS.READING else WRITING,
@@ -75,7 +75,7 @@ def run(window, name: str, save: _t.Callable[[], dict]) -> dict | None:
         if latest and not stop.is_set():
             figures = dict(latest)
             dialog.setValue(int(_fraction(figures) * _STEPS))
-            dialog.setLabelText("%s\n%s\n%s" % (EXPORTING, name, progress_line(figures)))
+            dialog.setLabelText("%s\n%s\n%s" % (EXPORTING, name, _progress_line(figures)))
         if not worker.is_alive():
             loop.quit()
     timer.timeout.connect(poll)

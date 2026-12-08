@@ -181,7 +181,7 @@ def test_a_cancelled_or_failed_save_says_so_and_returns_nothing(window, monkeypa
         raise BundleRefused("could not be named p.xptb")
     assert RUN.run(window, "p.xptb", refused) is None
     assert failed == ["could not be named p.xptb"]
-    assert RUN.progress_line({"phase": "reading", "done": 2e6, "total": 4e6,
+    assert RUN._progress_line({"phase": "reading", "done": 2e6, "total": 4e6,
                               "files_done": 1, "files_total": 2}) == (
         "Reading the tile's data: 2.0 MB of 4.0 MB (1 of 2 files)")
 

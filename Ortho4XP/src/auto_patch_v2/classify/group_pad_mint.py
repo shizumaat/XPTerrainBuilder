@@ -49,7 +49,7 @@ import typing as _t
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-__all__ = ["GROUP_PADS", "group_pad_pieces", "root_footprint"]
+__all__ = ["GROUP_PADS", "group_pad_pieces"]
 
 #: the last mint's counters (``evidence.PAD_REFUSED["group_pads"]``)
 GROUP_PADS: dict[str, _t.Any] = {}
@@ -59,10 +59,9 @@ HAS_PAD_M2 = 1.0
 SITES = 12
 
 
-def root_footprint(rec: _t.Any, enter: _t.Callable) -> _t.Any:
+def _root_footprint(rec: _t.Any, enter: _t.Callable) -> _t.Any:
     """The root level's footprint in frame metres (even-odd over its rings:
-    exteriors and holes are separate rings); also the seat's reading of
-    which group a G3b pad is (``constraints/group_pads``)."""
+    exteriors and holes are separate rings)."""
     root = next((lv for lv in rec.levels if lv.kind == "root"), None)
     out = Polygon()
     for ring in (root.rings if root is not None else ()):
@@ -130,7 +129,7 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
             n["refused"] += 1       # its cluster is no building's (the mint's gate): listed
             sites.setdefault("refused", []).append(_site(rec))
             continue
-        foot = root_footprint(rec, enter)
+        foot = _root_footprint(rec, enter)
         if foot.is_empty:
             n["no_root"] += 1       # feet only (each under level_min_m2): listed
             sites.setdefault("no_root", []).append(_site(rec))

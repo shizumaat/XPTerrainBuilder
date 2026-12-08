@@ -219,7 +219,8 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
     more, t_notes = pack_deck_trench_floors(objects, cache, law, airport.dem.z,
                                             getattr(airport, "osm_ways", ()) or (),
                                             taken={pid for f in floors for pid, _r, _z in f.seats},
-                                            msl=msl, airport=airport)
+                                            msl=msl, airport=airport,
+                                            classification=classification)
     notes.extend(t_notes)
     # ... each of its plates a deck of the floor, seated by its end lines
     # (``planar/floor_decks``, RULINGS 2026-12-08y)

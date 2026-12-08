@@ -102,10 +102,17 @@ from .walled_pit import share_lift as _share_lift
 
 __all__ = ["ObjectFloor", "FloorDeck", "read_object_floors", "floor_z_at", "seat_records",
            "floor_portals", "owns_ground", "has_footprint", "FLOOR_REF", "FLOOR_WALL_REF", "SHELL",
-           "HIDDEN_SEAT", "FRAME_SEAT"]
+           "HIDDEN_SEAT", "FRAME_SEAT", "DECK_TRENCH", "BANDS_KEY"]
 
 #: :attr:`ObjectFloor.kind` of a concave cut shell (else ``"floor"``)
 SHELL = "shell"
+#: :attr:`ObjectFloor.kind` of a pack-deck trench (``"floor"`` to every
+#: consumer but the end witness, ``planar/end_witness``, the floor's decks,
+#: ``planar/floor_decks``, and its seat records' bands, :func:`seat_records`)
+DECK_TRENCH = "deck_trench"
+#: the FRAME_SEAT record key carrying a pack-deck trench's plates
+#: (:func:`seat_records`), read back by ``trench_bands`` (#2396 E3)
+BANDS_KEY = "deck_bands"
 #: the seat record's ``seat`` of a hidden shell's row (A7): the row is
 #: dropped from the written DSF (``terrain_shaped.row_seats``)
 HIDDEN_SEAT = _ts.HIDDEN_SEAT
@@ -219,6 +226,9 @@ class FloorDeck:
     #: standing on this piece (``planar/floor_decks._row_riders``): they ride
     #: its band, moved and warped with it
     riders: tuple = ()
+    #: #2396 E5: the slab's thickness (top less underside, ``planar/
+    #: pack_deck_trench._thickness``): the published clearance under it
+    thickness_m: float = 0.0
 
 
 # owns_ground / has_footprint live in ``model/floor_ground`` (constraints
@@ -809,6 +819,16 @@ def seat_records(floors: _t.Iterable[ObjectFloor], to_ll=None) -> list[dict[str,
     # #1883: a rider of a deck piece is planned with it (FRAME_SEAT)
     decks.update({pid: (res, f.zero_z) for f in floors for pid, res, _z in f.seats
                   if pid in f.riders and pid not in hidden})
+    # #2396 E3: a pack-deck trench's rows keep their own authored zeros and
+    # carry its plates' bands (``trench_bands``)
+    bands = {}
+    for f in floors:
+        if f.kind == DECK_TRENCH and f.decks and to_ll is not None:
+            rec = _trench_bands(f, to_ll)
+            for pid, res, z in f.seats:
+                if pid in decks:
+                    decks[pid] = (res, z)
+                    bands[pid] = rec
     rings = {}
     for f in floors:
         if to_ll is not None and f.decks and has_footprint(f):
@@ -833,7 +853,24 @@ def seat_records(floors: _t.Iterable[ObjectFloor], to_ll=None) -> list[dict[str,
     for pid, (res, z) in sorted(decks.items()):
         out.append({"id": pid, "resource": res, "datum": "object_floor", "seat": FRAME_SEAT,
                     "elevation": round(float(z), 3)})
+        if pid in bands:
+            out[-1][BANDS_KEY] = bands[pid]
     return out
+
+
+def _trench_bands(f: ObjectFloor, to_ll) -> dict:
+    """#2396 E3: a pack-deck trench's :data:`BANDS_KEY` record
+    (``trench_bands``): the deck's authored zero and per plate
+    (:class:`FloorDeck`) its ring, its end lines' stations, each one's end
+    and the deck's authored top there, and its grade cap."""
+    def ll(pts):
+        return [[round(la, 9), round(lo, 9)] for la, lo in (to_ll(x, y) for x, y in pts)]
+    return {"zero": round(float(f.zero_z), 4), "pieces": [
+        {"ring": ll(d.ring), "stations": ll(list(d.seats_a) + list(d.seats_b)),
+         "ends": [0] * len(d.seats_a) + [1] * len(d.seats_b),
+         "tops": [round(float(d.top_a), 4)] * len(d.seats_a)
+         + [round(float(d.top_b), 4)] * len(d.seats_b),
+         "cap": d.grade_cap, "plate": d.id} for d in f.decks]}
 
 
 def floor_portals(portals: _t.Sequence, floors: _t.Sequence[ObjectFloor]) -> tuple:

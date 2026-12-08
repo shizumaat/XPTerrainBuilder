@@ -133,6 +133,28 @@ def test_t3_reads_the_pavement_bar_on_an_airside_pavement_face(tmp_path):
     assert not any(f.startswith("T3") for f in r["fails"])
 
 
+class _Graded(_Mesh):
+    """The pavement outside the cut climbs away from its edge at ``g``."""
+
+    def __init__(self, g):
+        super().__init__()
+        self.g = g
+
+    def elevation_at_or_none(self, lat, lon):
+        x = (lon - LON) * DC.M_PER_DEG * math.cos(math.radians(LAT))
+        return self.floor if abs(x) <= 10.0 else self.ground + self.g * (abs(x) - 10.0)
+
+
+def test_t3_reads_a_lawfully_graded_taxiway_at_the_end_line(tmp_path):
+    """#2396 Stage E: a taxiway climbing away from a flush deck at its 1.5 %
+    cap stands 0.075 m over it one step out -- read back to the line at its
+    own grade it is flush; a grade past the cap is still read."""
+    (r,) = _row(tmp_path, role="cross_connector", mesh=_Graded(0.015))
+    assert not any(f.startswith("T3") for f in r["fails"]), r["fails"]
+    (r,) = _row(tmp_path, role="cross_connector", mesh=_Graded(0.05))
+    assert any(f.startswith("T3") and "pavement 0.05" in f for f in r["fails"])
+
+
 def test_t2_fails_a_shallow_floor_and_ground_through_the_underside(tmp_path):
     (r,) = _row(tmp_path, mesh=_Mesh(floor=97.0))
     assert any("T2 plate" in f and "bar 4.7" in f for f in r["fails"])

@@ -171,11 +171,13 @@ def _deck_riders(f: ObjectFloor, decks, skip, by_id, cache, airport, on: float
     return tuple(out)
 
 
-def _spans(f: ObjectFloor, piece, plate, zero: float, law) -> bool:
+def _spans(f: ObjectFloor, piece, plate, zero: float, law, flat_m: "float | None" = None
+           ) -> bool:
     """Is the deck piece a flat plate (its vertices within ``shell_flat_m``)
     SPANNING the cut — its plate (the median of its
     vertices) ``shell_floor_min_m`` or more over the floor under its plan
-    (the median over the piece's plan)?  A hard surface lying ON the floor
+    (the median over the piece's plan)?  ``flat_m``: the flatness asked
+    (default ``shell_flat_m``).  A hard surface lying ON the floor
     (the carriageways in the trench, LGAV ``Trench_07`` / ``Trench_08``) is
     the floor's."""
     import numpy as np
@@ -184,7 +186,7 @@ def _spans(f: ObjectFloor, piece, plate, zero: float, law) -> bool:
     near = piece.buffer(0.5)
     tops = [t for x, y, t in plate if near.contains(shapely.Point(x, y))]
     q = piece.intersection(f.footprint)
-    flat = float(law.tables.structures.tunnel.object.shell_flat_m)
+    flat = float(law.tables.structures.tunnel.object.shell_flat_m) if flat_m is None else flat_m
     if not tops or q.is_empty or max(tops) - min(tops) >= flat:
         # a DECK is a flat plate (``geom/shape_class.FLAT``); a trough or a
         # ramp of the frame is its furniture
@@ -237,7 +239,7 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
     from ..geom.rotated_rect import rectangle_axes
     from ..law.tables import role_cap
     from .deck_bridge import _plate, _routes_across, _top_at
-    from .pack_deck_trench import side_stations
+    from .pack_deck_trench import _thickness, side_stations
     step = float(law.tables.structures.bridge.abutment_sample_step_m)
     on = float(law.tables.structures.deck.on_fraction)
     taxi_cap = float(law.ruleset.taxi.longitudinal.value(None, None))
@@ -253,10 +255,14 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
         plate = _top_plate(_plate(cache, [d]))
         over = [(k, p) for k, p in enumerate(_pieces(d.hard_deck))
                 if p.intersection(f.footprint).area >= on * p.area]
-        if not over or not all(_spans(f, p, plate, zero, law) for _k, p in over):
+        # a trench plate may tilt across the bores (MEASURED YBBN
+        # ``YBBN_Tunnel_001a``: its tops 1.46 / 2.47 at its two sides): it
+        # GRADES (below), so only its height over the floor is asked
+        if not over or not all(_spans(f, p, plate, zero, law, math.inf) for _k, p in over):
             notes.append(f"{f.id}: {pid}'s plates do not all span the cut: no deck")
             continue
         (u, _l, _s) = rectangle_axes(unary_union([p for _k, p in over]))
+        thick = _thickness(cache, [d]) or 0.0
         for k, piece in over:
             sa, sb = side_stations(piece, u, step)
             reach, top = max(2.0 * step, 3.0), _top(plate, piece)
@@ -269,7 +275,7 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
             graded = cap if abs(tb - ta) > cap * run else None
             riders = _row_riders(piece, d, zero, objects, msl, frame, cache, law)
             got.append(FloorDeck(f"{pid}#{k}", pid, d.path, tuple(piece.exterior.coords[:-1]),
-                                 sa, sb, ta, tb, graded, riders))
+                                 sa, sb, ta, tb, graded, riders, thick))
             notes.append(f"{f.id}: deck plate {pid}#{k} {d.path.rsplit('/', 1)[-1]} "
                          f"{piece.area:.0f} m2, its end lines its sides along the bores, "
                          f"carrying a {fam} ({len(routes)} route(s) across): authored tops "

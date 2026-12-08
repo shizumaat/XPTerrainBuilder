@@ -35,7 +35,11 @@ THE ROWS (G3), one ``deck_trench <record id>`` row per floor:
 * T3 END LINES -- every station of both end lines of every plate: the
   plate top as drawn (the written file, warp included; predicted with no
   written pack, the published ``station_tops`` else the patch at the
-  station) against the mesh one ``abutment_sample_step_m`` outside: bar
+  station) against the mesh AT the end line, read one and two
+  ``abutment_sample_step_m`` outside and extrapolated back at its own
+  grade held to the face's lawful grade (#2396 Stage E: read one step out
+  as is, a lawfully graded 1.5 % taxiway stood 0.075 m off a flush deck,
+  over the pavement bar; :func:`_at_line`): bar
   0.05 m where the patch face there is an airside pavement role, 0.3 m on
   a road face, 0.5 m else (stack D3r / D3g precedent).
 * T5 RIDERS -- every PRISTINE ``OBJECT_MSL`` row standing on a plate
@@ -470,6 +474,37 @@ def _bar(role, law) -> tuple[float, str]:
     return GROUND_BAR_M, "ground"
 
 
+def _lawful_grade(role, law) -> float:
+    """The steepest grade the patch face ``role`` may take (its role caps,
+    ``law.tables.role_cap``); 0 for a role with none."""
+    from auto_patch_v2.law.tables import role_cap
+    try:
+        c = role_cap(law, role) if role is not None else None
+    except (KeyError, AttributeError):
+        c = None
+    return 0.0 if c is None else max(float(c.longitudinal), float(c.transverse))
+
+
+def _at_line(rd, la, lo, n, step, role) -> float:
+    """The mesh AT the end line, read outside it (#2396 Stage E): the
+    samples ``step`` and ``2 step`` outside extrapolated back to the line
+    at their own grade, held to the face's lawful grade (:func:`
+    _lawful_grade`) -- a lawfully graded taxiway reads its own level at the
+    line, never ``step`` x its grade off it (0.075 m on a 1.5 % taxiway
+    over a 0.05 m bar); a step in the mesh beyond the lawful grade is
+    still read whole.  A face with no cap reads the sample ``step``
+    outside."""
+    z1 = rd.sample(*_step(la, lo, n, step))
+    cap = _lawful_grade(role, rd.law)
+    if cap <= 0.0 or not math.isfinite(z1):
+        return z1
+    z2 = rd.sample(*_step(la, lo, n, 2.0 * step))
+    if not math.isfinite(z2):
+        return z1
+    g = max(-cap, min(cap, (z1 - z2) / step))
+    return z1 + g * step
+
+
 def _t3(t, rd, step) -> tuple[list, list]:
     """T3 rows and fails: each end line's stations, plate top against the
     mesh ``step`` outside."""
@@ -487,10 +522,11 @@ def _t3(t, rd, step) -> tuple[list, list]:
                 else:
                     top = rd.sample(ia, io)
                 oa, oo = _step(la, lo, n, step)
-                z = rd.sample(oa, oo)
+                role = rd.role_at(oa, oo)
+                z = _at_line(rd, la, lo, n, step, role)
                 if not (math.isfinite(top) and math.isfinite(z)):
                     continue
-                bar, kind = _bar(rd.role_at(oa, oo), rd.law)
+                bar, kind = _bar(role, rd.law)
                 d = top - z
                 got.append([round(la, 7), round(lo, 7), round(d, 2), kind])
                 bar_of[kind] = bar

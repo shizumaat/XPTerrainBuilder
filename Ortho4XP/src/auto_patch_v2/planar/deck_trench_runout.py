@@ -6,8 +6,9 @@ could go through gates, so I think the 5% should be fine"; RULINGS
 Where the pack's interior (``planar/pack_deck_trench``) runs on past the
 plates shorter than the climb from the trench floor needs at ``[tunnel]
 ramp_grade``, the ramp climbs from its TOE -- the outermost plate's outer
-edge -- at that grade to the interior's far line, and on from there along
-EVERY mapped at-grade road leaving that line, straight or curved, in the
+edge -- at that grade to the interior's far line, and on from where each
+mapped at-grade road LEAVES the ramp (over the far line, or out of the
+fan's side: the curved north ramp) along that road, straight or curved, in the
 road's own width (``road_ways.ribbon_half_width_m``), on the road's own
 long section (``geom/ramp_profile.runout_profile``: the design grade, never
 steeper than ``[tunnel] ramp_max_grade``) until it meets the ground, the
@@ -28,18 +29,14 @@ from shapely.ops import substring
 
 from ..geom.ramp_profile import runout_profile
 
-__all__ = ["Runout", "runouts"]
+__all__ = ["runouts"]
 
-#: a road LEAVES the far line when its first metres move outward along the
-#: axis at least this share of their length (a road running along the far
-#: line is no ramp's)
-_OUTWARD_SHARE = 0.5
 #: the metres of a road read for that test
 _LEAD_M = 10.0
 
 
 @_dc.dataclass(frozen=True)
-class Runout:
+class _Runout:
     """One road's run-out: its ``way`` id, the ``strip`` it cuts (frame
     polygon), the road's own ``line`` from the far line, its long section
     ``profile`` ``[(s, z)]`` along that line, and the ``residual`` its end
@@ -68,34 +65,43 @@ class Runout:
         return float(self.profile[-1][0])
 
 
-def _outward(ln: LineString, s0: float, sign: float, axis, side: float) -> bool:
-    """Do the road's first metres from ``s0`` (toward ``sign``) move away
-    from the trench along its axis?"""
+def _outward(ln: LineString, s0: float, sign: float, region, axis, side: float) -> bool:
+    """Do the road's first metres from ``s0`` (toward ``sign``) leave the
+    ramp's ``region`` without turning back toward the plates?"""
     (ox, oy), u, _lo, _hi = axis
     a = ln.interpolate(s0)
     b = ln.interpolate(max(0.0, min(ln.length, s0 + sign * _LEAD_M)))
     d = math.hypot(b.x - a.x, b.y - a.y)
-    return d > 1.0 and side * ((b.x - a.x) * u[0] + (b.y - a.y) * u[1]) >= _OUTWARD_SHARE * d
+    return d > 1.0 and not region.contains(b) and \
+        side * ((b.x - a.x) * u[0] + (b.y - a.y) * u[1]) >= 0.0
 
 
-def runouts(far_line: LineString, axis, side: float, top: float, roads, dem_z,
-            law, stop=None, step: float = 1.0) -> list[Runout]:
+def _exit(ln: LineString, region, axis, side: float) -> "Point | None":
+    """Where road ``ln`` leaves the ramp's ``region``: its crossing of the
+    region's rim farthest out along the axis, or ``None``."""
+    (ox, oy), u, _lo, _hi = axis
+    x = ln.intersection(region.exterior)
+    pts = [g for g in getattr(x, "geoms", [x]) if g.geom_type == "Point" and not g.is_empty]
+    return max(pts, key=lambda q: side * ((q.x - ox) * u[0] + (q.y - oy) * u[1]), default=None)
+
+
+def runouts(region, axis, side: float, level, roads, dem_z, law, stop=None,
+            step: float = 1.0) -> list[_Runout]:
     """The run-out of every mapped road (``(way id, LineString, half
-    width)``) leaving ``far_line`` outward (module doc), each from the level
-    ``top`` there; ``stop(Point)`` is the airside it never enters."""
+    width)``) leaving the ramp's ``region`` outward (module doc), each from
+    the ramp's ``level(x, y)`` where it leaves (straight out over the far
+    line or out of the fan's side); ``stop(Point)`` is the airside it never
+    enters."""
     tn = law.tables.structures.tunnel
     g, cap = float(tn.ramp_grade), float(tn.ramp_max_grade)
     reach = float(tn.max_ramp_length_m)
     out = []
     for way, ln, hw in roads:
-        if ln.distance(far_line) > step:
+        p = _exit(ln, region, axis, side)
+        if p is None:
             continue
-        x = ln.intersection(far_line)
-        p = x if x.geom_type == "Point" else (
-            ln.interpolate(ln.project(far_line.interpolate(0.5, normalized=True)))
-            if x.is_empty else x.representative_point())
         s0 = ln.project(p)
-        sign = next((sg for sg in (1.0, -1.0) if _outward(ln, s0, sg, axis, side)), None)
+        sign = next((sg for sg in (1.0, -1.0) if _outward(ln, s0, sg, region, axis, side)), None)
         if sign is None:
             continue
         room = (ln.length - s0) if sign > 0 else s0
@@ -108,6 +114,9 @@ def runouts(far_line: LineString, axis, side: float, top: float, roads, dem_z,
         def dem_at(s: float, _l=line) -> float:
             q = _l.interpolate(s)
             return float(dem_z(q.x, q.y))
+        top = float(level(p.x, p.y))
+        if top >= dem_at(0.0) - 0.05:
+            continue
         prof = runout_profile(top, dem_at, g, cap, line.length, step)
         if stop is not None:
             for k, (s, _z) in enumerate(prof):
@@ -119,5 +128,5 @@ def runouts(far_line: LineString, axis, side: float, top: float, roads, dem_z,
         end = substring(line, 0.0, prof[-1][0])
         strip = end.buffer(hw, cap_style="flat")
         res = max(0.0, dem_at(prof[-1][0]) - prof[-1][1])
-        out.append(Runout(way, strip, end, tuple(prof), round(res, 3)))
+        out.append(_Runout(way, strip, end, tuple(prof), round(res, 3)))
     return out

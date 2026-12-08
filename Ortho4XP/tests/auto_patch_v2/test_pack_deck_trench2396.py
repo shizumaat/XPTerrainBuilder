@@ -48,18 +48,46 @@ def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
     floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore()], msl=_msl(o))
     assert len(floors) == 1, notes
     f = floors[0]
+    tn = LAW.tables.structures.tunnel
     # no interior runs on past the plates: both ends are the mapped mouths'
     assert len(f.open_ends) == 2 and f.clearance_m == 0.0 and f.kind == PDT.DECK_TRENCH
     minx, miny, maxx, maxy = f.footprint.bounds
-    assert abs((maxy - miny) - 237.0) < 0.5 and abs((maxx - minx) - 36.0) < 0.5
-    # the deck top (authored 0.9 + 2.1) seats on the ground (1.1): the frame
-    # moves -1.9; the floor is its underside less the clearance, end to end
-    want = 1.1 - 0.3 - float(LAW.tables.structures.tunnel.clearance_m)
+    # 12-08y (1): the walls stand ``wall_gap_m`` inside the roof's sides
+    assert abs((maxy - miny) - 237.0) < 0.5
+    assert abs((maxx - minx) - (36.0 - 2.0 * float(tn.wall_gap_m))) < 1e-6
+    # the floor is FLAT under plates and gaps: the lowest end-line ground
+    # less the slab (0.3) less the clearance
+    want = 1.1 - 0.3 - float(tn.clearance_m)
     assert abs(f.floor_z - want) < 1e-6
     assert abs(f.faces[:, :, 2].max() - want) < 1e-6
-    assert len(f.seats) == 1 and abs(f.seats[0][2] - (0.9 - 1.9)) < 1e-6
-    # the rim beside the plates holds the pavement flush with the seated top
-    assert f.rim_tops and all(abs(f.zero_z + dz - 1.1) < 1e-6 for _x, _y, dz in f.rim_tops)
+    # no lift: the frame keeps its authored zero (the plates are seated on
+    # their own end lines by the object stage, ``airport/trench_bands``)
+    assert len(f.seats) == 1 and abs(f.seats[0][2] - 0.9) < 1e-6
+    # nothing stands past the plates: no rim to hold
+    assert f.rim_tops == ()
+
+
+def test_side_stations_run_along_the_bores():
+    """A plate's END LINES are its two sides along the bores, stationed at
+    the middles of equal pieces (``side_stations``)."""
+    sa, sb = PDT.side_stations(_sbox(-18.0, -100.0, 18.0, -40.0), (0.0, 1.0), 5.0)
+    assert len(sa) == len(sb) == 12
+    assert {frozenset({round(x, 6) for x, _y in q}) for q in (sa, sb)} == {
+        frozenset({-18.0}), frozenset({18.0})}
+    assert abs(min(y for _x, y in sa) + 97.5) < 1e-6
+
+
+def test_a_route_across_a_gap_refuses_the_trench(tmp_path):
+    """12-08y: the gap pavement is the roof's cover, never airside -- an
+    apt.dat taxi route crossing a gap refuses the trench, named."""
+    cache = O.ResourceCache(THICK)
+    o = _placed(_deck(tmp_path, _BANDS), _BANDS)
+    nodes = {1: types.SimpleNamespace(xy=(-60.0, -20.0)), 2: types.SimpleNamespace(xy=(60.0, -20.0))}
+    ap = types.SimpleNamespace(runways=(), pavements=(), taxi_nodes=nodes,
+                               taxi_edges=(types.SimpleNamespace(a=1, b=2),))
+    floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore()],
+                                                msl=_msl(o), airport=ap)
+    assert floors == [] and any("REFUSED" in n and "gap(s)" in n for n in notes), notes
 
 
 def test_decks_across_a_road_are_no_trench(tmp_path):
@@ -95,35 +123,35 @@ def test_the_interior_running_on_past_the_plates_ramps_the_trench_to_the_ground(
                                  resolved=_interior(tmp_path), xy=(0.0, 0.0), heading_deg=0.0,
                                  kind="OBJECT_MSL", anchor_z=2.5, agl_m=0.0, deck_kind="",
                                  hard_deck=None, deck_top_z=None, plan_bbox=None)
-    road = types.SimpleNamespace(id=-2, points=[(0.0, 100.0), (0.0, 0.0)],
-                                 tags={"highway": "unclassified"})
     # the south road turns back beside the ramp further on: only its run
     # from the far line is the ramp's
     road2 = types.SimpleNamespace(id=-3, points=[(0.0, -237.0), (0.0, -400.0), (-60.0, -400.0),
                                                  (-60.0, -250.0)],
                                   tags={"highway": "unclassified"})
+    road = types.SimpleNamespace(id=-2, points=[(0.0, 200.0), (0.0, 0.0)],
+                                 tags={"highway": "unclassified"})
     floors, notes = PDT.pack_deck_trench_floors([o, mate], cache, LAW, _ground,
                                                 [_bore(), road, road2], msl=_msl(o, mate))
     assert len(floors) == 1, notes
     f = floors[0]
     assert f.open_ends == ()
-    minx, miny, maxx, maxy = f.footprint.bounds
-    # the climb from the floor needs (1.1 - floor) / ramp_grade: past the
-    # interior's 61 m along the straight roads, the north one as far as it runs
-    need = (1.1 - f.floor_z) / float(LAW.tables.structures.tunnel.ramp_grade)
+    g = float(LAW.tables.structures.tunnel.ramp_grade)
+    # 12-08y (3): the ramp toe is the outermost plate's edge; the design
+    # grade to the interior's far line (61 m), then on along each road
+    need = (1.1 - f.floor_z) / g
     assert need > 61.0 + 2.0
-    assert abs(maxy - 100.0) < 0.5 and abs(miny + 237.0 + need) < 0.5
+    minx, miny, maxx, maxy = f.footprint.bounds
+    assert abs(maxy - need) < 1.5 and abs(miny + 237.0 + need) < 1.5
     z = f.faces[:, :, 2]
     # flat under the plates, climbing to the ground at both far ends
-    assert abs(z.min() - f.floor_z) < 1e-6 and abs(z.max() - 1.1) < 1e-6
-    # the frame moves as one: the interior keeps its height over the deck
-    assert {q[0]: round(q[2], 6) for q in f.seats} == {"obj1": round(0.9 - 1.9, 6),
-                                                       "obj2": round(2.5 - 1.9, 6)}
+    assert abs(z.min() - f.floor_z) < 1e-6 and abs(z.max() - 1.1) <= 0.05 + 1e-6
+    # no lift: every row keeps its authored zero
+    assert {q[0]: round(q[2], 6) for q in f.seats} == {"obj1": 0.9, "obj2": 2.5}
 
 
-def test_a_road_turning_off_the_axis_keeps_the_interiors_run(tmp_path):
-    """The run goes on in the roads only where EVERY road leaving the far
-    line runs on along the axis (a curve keeps the interior's ramp)."""
+def test_a_ramp_follows_its_curving_road(tmp_path):
+    """12-08y (3): past the interior's far line the run-out follows the
+    road's own line, a curve too (the owner's curved north ramp)."""
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, _BANDS), _BANDS)
     mate = types.SimpleNamespace(id="obj2", path="objects/obj2.obj",
@@ -137,4 +165,6 @@ def test_a_road_turning_off_the_axis_keeps_the_interiors_run(tmp_path):
     floors, notes = PDT.pack_deck_trench_floors([o, mate], cache, LAW, _ground,
                                                 [_bore(), curve, road2], msl=_msl(o, mate))
     assert len(floors) == 1, notes
-    assert abs(floors[0].footprint.bounds[3] - 61.0) < 0.5
+    minx, _miny, _maxx, maxy = floors[0].footprint.bounds
+    # the strip turns west with the road at y 70, past the trench's side
+    assert maxy < 80.0 and minx < -30.0

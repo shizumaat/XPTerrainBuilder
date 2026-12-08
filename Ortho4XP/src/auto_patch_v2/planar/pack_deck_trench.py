@@ -60,12 +60,13 @@ import os
 import typing as _t
 
 import numpy as np
-from shapely.geometry import LineString, MultiPoint, Point, Polygon
+from shapely.geometry import LineString, MultiPoint, Polygon
 from shapely.ops import unary_union
 
 from ..airport import obj8 as _obj8
 from ..airport.below_grade_witness import zero_of
 from ..airport.deck_signature import is_tunnel_way
+from ..airport.object_floor import DECK_TRENCH
 from ..airport.road_ways import ribbon_half_width_m
 from ..airport.walled_trench import _faces as _ramped_faces
 from ..geom.rotated_rect import rectangle_axes, rotated_rectangle
@@ -73,10 +74,6 @@ from .deck_trench_runout import runouts
 
 __all__ = ["DECK_TRENCH", "pack_deck_trench_floors", "side_stations"]
 
-#: :attr:`ObjectFloor.kind` of a pack-deck trench (``"floor"`` to every
-#: consumer but the end witness, ``planar/end_witness``, and the floor's
-#: decks, ``planar/floor_decks``)
-DECK_TRENCH = "deck_trench"
 
 #: a plate's long side "follows" the bore within 30 degrees (the dual test's
 #: own cosine, ``planar/structures.PARALLEL_COS``)
@@ -242,13 +239,6 @@ def _lip(region, fp, u, dem_z, step: float) -> float:
     return float(np.median(zs)) if zs else math.nan
 
 
-def _far_line(region, fp, u, step: float):
-    """The interior's far line across ``region`` (frame ``LineString``)."""
-    chord = LineString([(fp[0] - u[1] * 1e3, fp[1] + u[0] * 1e3),
-                        (fp[0] + u[1] * 1e3, fp[1] - u[0] * 1e3)])
-    return chord.intersection(region.buffer(step))
-
-
 def _end_runs(pts: np.ndarray, cut: Polygon, axis, roads, dem_z, step: float,
               floor_z: float, law, stop=None):
     """Per end of the plates, ``(side, region, far point, far s, top, run-outs)``
@@ -278,8 +268,10 @@ def _end_runs(pts: np.ndarray, cut: Polygon, axis, roads, dem_z, step: float,
                     # the climb from the toe at the design grade reaches the
                     # far line short of its ground: on along the roads
                     top = floor_z + g * far
-                    ro = runouts(_far_line(region, fp, u, step), axis, side, top, roads,
-                                 dem_z, law, stop)
+                    ro = runouts(region, axis, side,
+                                 lambda x, y, e=end, sd=side: floor_z + g * max(
+                                     0.0, sd * ((x - ox) * u[0] + (y - oy) * u[1] - e)),
+                                 roads, dem_z, law, stop)
                 out.append((side, region, fp, far, top, ro))
                 continue
         out.append((side, LineString(edge) if len(edge) == 2 else None))
@@ -315,14 +307,27 @@ def _routes_over(gaps: list[Polygon], airport) -> list[int]:
     return [k for k, gp in enumerate(gaps) if _routes_across(airport, gp)]
 
 
-def _stop(airport):
-    """``stop(Point)``: the airport's mapped pavement or a runway, where a
-    run-out never goes (``airport/deck_stack``'s airside), or ``None``."""
-    if airport is None:
+def _stop(classification, law):
+    """``stop(Point)``: the classified AIRSIDE pavement (``role_side``), where
+    a run-out never goes (airside is king), or ``None`` without a
+    classification.  MEASURED YBBN: the roads the north and south ramps run
+    out on stand in the pack's own asphalt polygons (``dsf:pol2817``,
+    ``dsf:pol130``, ``dsf:pol2832``), which the airport lists as pavement
+    but the classification reads groundside -- an apt.dat-or-pack pavement
+    stop cut every run-out at its first metre."""
+    cells = tuple(getattr(classification, "cells", None) or ())
+    if not cells:
         return None
-    from ..airport.deck_stack import _Airside
-    air = _Airside(airport)
-    return air.contains
+    from shapely.strtree import STRtree
+
+    from ..law.tables import role_side
+    air = [Polygon(c.ring, c.holes) for c in cells
+           if len(c.ring) >= 3 and role_side(law, c.role) == "airside"]
+    air = [q if q.is_valid else q.buffer(0.0) for q in air]
+    if not air:
+        return None
+    tree = STRtree(air)
+    return lambda pt: len(tree.query(pt, predicate="within")) > 0
 
 
 def _ramp_z(runs: list) -> _t.Callable[[float, float], float]:
@@ -336,13 +341,13 @@ def _ramp_z(runs: list) -> _t.Callable[[float, float], float]:
 
 def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Sequence = (),
                             taken: _t.AbstractSet[str] = frozenset(),
-                            msl: _t.Mapping[str, float] | None = None, airport=None
-                            ) -> tuple[list, list[str]]:
+                            msl: _t.Mapping[str, float] | None = None, airport=None,
+                            classification=None) -> tuple[list, list[str]]:
     """``(ObjectFloor per pack-deck tunnel, notes)`` (module doc); ``dem_z(x,
     y)`` the ground; ``taken`` the placements an earlier floor reader
     claimed; ``msl`` the ``OBJECT_MSL`` rows' elevations (``zero_of``);
-    ``airport`` its routes (a gap one crosses refuses the trench) and the
-    pavement a run-out stops at."""
+    ``airport`` its routes (a gap one crosses refuses the trench);
+    ``classification`` the airside a run-out stops at."""
     msl = msl or {}
     from ..airport.object_floor import FLOOR_REF, ObjectFloor
     from .deck_bridge import co_placed
@@ -359,7 +364,7 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
                     in ("flag", "signature") and getattr(o, "hard_deck", None) is not None
                     and not o.hard_deck.is_empty and o.id not in taken), key=lambda o: str(o.id))
     deck_ids = {o.id for o in decks}
-    stop = _stop(airport)
+    stop = _stop(classification, law)
     out, notes, seen = [], [], set()
     for d in decks:
         if d.id in seen:
@@ -428,7 +433,7 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
         if foot.geom_type != "Polygon":
             foot = max(getattr(foot, "geoms", [foot]), key=lambda q: q.area)
         strips = _ramp_z(ends)
-        faces = _ramped_faces(foot, lambda x, y, z=z: max(z, strips(x, y)), step, ramps)
+        faces = _ramped_faces(foot, lambda x, y, z=z, s=strips: max(z, s(x, y)), step, ramps)
         if not len(faces):
             continue
         (_u, long_m, short_m) = rectangle_axes(rect)

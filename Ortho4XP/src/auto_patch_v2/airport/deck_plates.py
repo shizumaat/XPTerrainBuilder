@@ -156,6 +156,17 @@ class _FramePlates:
     #: deck_spans``): a station's ground less it is the frame zero's reading
     #: there (``()``: one top everywhere, #2112)
     station_tops: tuple[float, ...] = ()
+    #: #2396 E3 (RULINGS 2026-12-08y): per seat station, the END LINE it
+    #: stands on (0 / 1) where a plate's end lines run ALONG the band axis
+    #: (a pack-deck trench's plates carry the taxiway across the bores):
+    #: the grade splits by it, never by the band's middle; ``()`` splits at
+    #: the middle (#2112, 18i)
+    ends: tuple[int, ...] = ()
+    #: #2396 E3: ``station_tops`` are ABSOLUTE tops (authored y), and this is
+    #: the frame's authored zero: a band's zero is its stations' ground less
+    #: their tops, never the frame zero moved by the band's mean off the
+    #: frame's (``None``: #2112's relative seat)
+    zero_ref: "float | None" = None
 
     def kept(self, k: int) -> bool:
         return not self.keep or bool(self.keep[k])
@@ -350,7 +361,8 @@ def _band_seats(fp: _FramePlates, surface: _t.Any, counts: "dict | None" = None
     read = [(la, lo, float(z) - float(t), float(z)) for la, lo, z, t in read if z is not None]
     if not read:
         return None
-    mean_all = sum(r[2] for r in read) / len(read)
+    mean_all = (sum(r[2] for r in read) / len(read) if fp.zero_ref is None
+                else float(fp.zero_ref))
     # the frame zero (``airside_deck_seat._plate_zero``) is the mean over
     # every station; a dropped band holds none (RULINGS 2026-11-18i)
     out = []
@@ -395,12 +407,20 @@ def _span_grade(fp: _FramePlates, k: int, mine: list, mean_k: float,
     lo, hi = fp.plates.extent_of(k)
     mid = 0.5 * (lo + hi)
     pts = [(*fp.to_frame(r[0], r[1]), r[2], r[3]) for r in mine]
-    ends = [[q for q in pts if (ux * q[0] + uz * q[1] < mid) == first] for first in (True, False)]
+    if fp.ends:
+        # E3: the stations' own end lines (``_FramePlates.ends``)
+        side = {(r[0], r[1]): e for r, e in zip(fp.stations, fp.ends, strict=True)}
+        ends = [[q for q, r in zip(pts, mine, strict=True) if side.get((r[0], r[1])) == e]
+                for e in (0, 1)]
+    else:
+        ends = [[q for q in pts if (ux * q[0] + uz * q[1] < mid) == first]
+                for first in (True, False)]
     if not all(ends):
         return ()
     (xa, za, ga, pa), (xb, zb, gb, pb) = ([sum(q[i] for q in e) / len(e) for i in range(4)]
                                           for e in ends)
-    run = abs(ux * (xb - xa) + uz * (zb - za))
+    run = (math.hypot(xb - xa, zb - za) if fp.ends
+           else abs(ux * (xb - xa) + uz * (zb - za)))
     if run <= 0.0 or abs(gb - ga) <= _GRADE_MIN_M:
         return ()
     if abs(pb - pa) > fp.grade_cap * run:

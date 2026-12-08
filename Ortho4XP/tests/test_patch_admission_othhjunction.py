@@ -85,7 +85,7 @@ def test_boundary_skip(tmp_path):
     _touch(tmp_path / "OTHH_auto.patch.osm")
     tile = _Tile()
     tile.auto_patch_selection = [types.SimpleNamespace(
-        icao="OTHH", disposition="boundary_skipped")]
+        icao="OTHH", cifp_file="OTHH.dat", disposition="boundary_skipped")]
     assert "boundary" in SELECTION.auto_patch_not_applied(tile, "OTHH",
                                                      str(tmp_path))
 

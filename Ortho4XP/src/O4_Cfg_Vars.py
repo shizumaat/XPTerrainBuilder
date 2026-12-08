@@ -480,6 +480,28 @@ cfg_tile_vars = {
         },
         "hint": 'Controls Ortho4XP auto-generation of runway slope patches from CIFP/AIRAC data. Auto-patches provide accurate threshold-anchored elevation profiles and are overridden by any manual patches. "ICAO" (default) only patches airports with a 4-letter ICAO code, "All" patches every airport found in CIFP, "None" disables auto-patching entirely.',
     },
+    # RULINGS 2026-12-07f (#2400): the heliports X-Plane's runway data
+    # (CIFP) does not list, chosen by their OWN picker beside "auto_patch".
+    # It adds to the airport mode; auto_patch "None" still turns all
+    # patching off.  Read by ``auto_patch.selection`` only.
+    "auto_patch_heliports": {
+        "type": str,
+        "default": "Installed",
+        "values": ("Off", "Installed", "Mapped"),
+        "value_labels": {
+            "Off": "Off",
+            "Installed": "Installed packs",
+            "Mapped": "All mapped",
+        },
+        "hint": (
+            "Which heliports without runway data (X-Plane's CIFP lists no heliport) also"
+            " get an auto-patch, on top of the airports chosen above. \"Installed packs\""
+            " (default) patches the heliports an installed Custom Scenery pack provides"
+            " with helipads and flattens; \"All mapped\" adds every heliport OpenStreetMap"
+            " shows with a helipad; \"Off\" patches none. Has no effect when"
+            " auto-patching is off."
+        ),
+    },
     # ── THE SOLVE MODEL: RETIRED (owner RULINGS 2026-09-13bh) ─────────
     # ``solve_model`` ("Airport elevation solve", Iterative /
     # Constructive) was v1's solver switch: the two elevation solves that
@@ -596,7 +618,7 @@ cfg_tile_vars = {
             "True": "ICAO", "true": "ICAO", "1": "ICAO",
             "False": "None", "false": "None", "0": "None",
         },
-        "hint": 'Which airports get automatic high resolution elevation insets: meter-class public elevation (for example the United States Geological Survey 3D Elevation Program) fetched for the airport neighbourhood and overlaid on the base elevation raster before the mesh is built. "Airports with ICAO codes" (default) insets only airports with a 4-letter ICAO code, "All airports" insets every named aerodrome on the tile, and "Off" fetches none and bakes none (the build is byte-identical to the feature being absent). Requires the GDAL python bindings and network access; when either is missing the feature disables itself.',
+        "hint": 'Which airports get automatic high resolution elevation insets: meter-class public elevation (for example the United States Geological Survey 3D Elevation Program) fetched for the airport neighbourhood and overlaid on the base elevation raster before the mesh is built. "Airports with ICAO codes" (default) insets only airports with a 4-letter ICAO code, "All airports" insets every named aerodrome on the tile; either way every heliport the heliport grading setting patches gets its inset too. "Off" fetches none and bakes none (the build is byte-identical to the feature being absent). Requires the GDAL python bindings and network access; when either is missing the feature disables itself.',
     },
     "airport_inset_water": {
         "type": bool,
@@ -1043,7 +1065,7 @@ cfg_tile_vars = {
         # never silently loses its airport coverage: "Progressive"
         # (progressive ZL rings) upgrades all airports at cover_zl.
         "legacy_values": {"Progressive": "True"},
-        "hint": 'When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports. Exceptional: use "Existing" to (try to) derive custom zl zones from the textures directory of an existing tile.',
+        "hint": 'When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports; every heliport the heliport grading setting patches counts as one. Exceptional: use "Existing" to (try to) derive custom zl zones from the textures directory of an existing tile.',
         "short_name": "high_zl_airports",
     },
     "cover_extent": {
@@ -1257,6 +1279,7 @@ gui_app_vars_long = list_app_vars[-4:]
 
 list_vector_vars = [
     "auto_patch",
+    "auto_patch_heliports",
     "modify_custom_airports",
     "elevation_level",
     "approach_rings",

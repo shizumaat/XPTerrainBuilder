@@ -98,9 +98,12 @@ def _transfer_whole(definition, source, scratch_path, progress_label,
             if status == 404:
                 return False
             if discovery_status_is_transient(status):
-                raise TransientFetchError(
+                error = TransientFetchError(
                     "%s: tile %s answered HTTP %d"
                     % (code, source["source_id"], status))
+                # A 429 is the caller's to rest on (``kept_tiles``, #2394).
+                error.rate_limited = status == 429
+                raise error
             if status != 200:
                 raise ProviderUnavailable(
                     "%s: tile %s answered HTTP %d"

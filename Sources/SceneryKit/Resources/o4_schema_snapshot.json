@@ -1,5 +1,5 @@
 {
- "engineVersion": "1.50.1901",
+ "engineVersion": "1.50.1910",
  "groups": {
   "app": [
    "verbosity",
@@ -111,6 +111,7 @@
   ],
   "vector": [
    "auto_patch",
+   "auto_patch_heliports",
    "modify_custom_airports",
    "elevation_level",
    "approach_rings",
@@ -155,7 +156,7 @@
   },
   "airport_elevation_insets": {
    "default": "ICAO",
-   "hint": "Which airports get automatic high resolution elevation insets: meter-class public elevation (for example the United States Geological Survey 3D Elevation Program) fetched for the airport neighbourhood and overlaid on the base elevation raster before the mesh is built. \"Airports with ICAO codes\" (default) insets only airports with a 4-letter ICAO code, \"All airports\" insets every named aerodrome on the tile, and \"Off\" fetches none and bakes none (the build is byte-identical to the feature being absent). Requires the GDAL python bindings and network access; when either is missing the feature disables itself.",
+   "hint": "Which airports get automatic high resolution elevation insets: meter-class public elevation (for example the United States Geological Survey 3D Elevation Program) fetched for the airport neighbourhood and overlaid on the base elevation raster before the mesh is built. \"Airports with ICAO codes\" (default) insets only airports with a 4-letter ICAO code, \"All airports\" insets every named aerodrome on the tile; either way every heliport the heliport grading setting patches gets its inset too. \"Off\" fetches none and bakes none (the build is byte-identical to the feature being absent). Requires the GDAL python bindings and network access; when either is missing the feature disables itself.",
    "name": "airport_elevation_insets",
    "type": "str",
    "valueLabels": {
@@ -277,6 +278,22 @@
     "Ask",
     "Build adjacent",
     "Skip patch"
+   ]
+  },
+  "auto_patch_heliports": {
+   "default": "Installed",
+   "hint": "Which heliports without runway data (X-Plane's CIFP lists no heliport) also get an auto-patch, on top of the airports chosen above. \"Installed packs\" (default) patches the heliports an installed Custom Scenery pack provides with helipads and flattens; \"All mapped\" adds every heliport OpenStreetMap shows with a helipad; \"Off\" patches none. Has no effect when auto-patching is off.",
+   "name": "auto_patch_heliports",
+   "type": "str",
+   "valueLabels": {
+    "Installed": "Installed packs",
+    "Mapped": "All mapped",
+    "Off": "Off"
+   },
+   "values": [
+    "Off",
+    "Installed",
+    "Mapped"
    ]
   },
   "base_elevation_source": {
@@ -513,7 +530,7 @@
   },
   "cover_airports_with_highres": {
    "default": "False",
-   "hint": "When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports. Exceptional: use \"Existing\" to (try to) derive custom zl zones from the textures directory of an existing tile.",
+   "hint": "When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports; every heliport the heliport grading setting patches counts as one. Exceptional: use \"Existing\" to (try to) derive custom zl zones from the textures directory of an existing tile.",
    "name": "cover_airports_with_highres",
    "shortName": "high_zl_airports",
    "type": "str",
@@ -728,7 +745,7 @@
   },
   "global_airport_elevation_insets": {
    "default": "ICAO",
-   "hint": "Which airports get automatic high resolution elevation insets: meter-class public elevation (for example the United States Geological Survey 3D Elevation Program) fetched for the airport neighbourhood and overlaid on the base elevation raster before the mesh is built. \"Airports with ICAO codes\" (default) insets only airports with a 4-letter ICAO code, \"All airports\" insets every named aerodrome on the tile, and \"Off\" fetches none and bakes none (the build is byte-identical to the feature being absent). Requires the GDAL python bindings and network access; when either is missing the feature disables itself.",
+   "hint": "Which airports get automatic high resolution elevation insets: meter-class public elevation (for example the United States Geological Survey 3D Elevation Program) fetched for the airport neighbourhood and overlaid on the base elevation raster before the mesh is built. \"Airports with ICAO codes\" (default) insets only airports with a 4-letter ICAO code, \"All airports\" insets every named aerodrome on the tile; either way every heliport the heliport grading setting patches gets its inset too. \"Off\" fetches none and bakes none (the build is byte-identical to the feature being absent). Requires the GDAL python bindings and network access; when either is missing the feature disables itself.",
    "name": "global_airport_elevation_insets",
    "type": "str",
    "valueLabels": {
@@ -834,6 +851,22 @@
     "None",
     "ICAO",
     "All"
+   ]
+  },
+  "global_auto_patch_heliports": {
+   "default": "Installed",
+   "hint": "Which heliports without runway data (X-Plane's CIFP lists no heliport) also get an auto-patch, on top of the airports chosen above. \"Installed packs\" (default) patches the heliports an installed Custom Scenery pack provides with helipads and flattens; \"All mapped\" adds every heliport OpenStreetMap shows with a helipad; \"Off\" patches none. Has no effect when auto-patching is off.",
+   "name": "global_auto_patch_heliports",
+   "type": "str",
+   "valueLabels": {
+    "Installed": "Installed packs",
+    "Mapped": "All mapped",
+    "Off": "Off"
+   },
+   "values": [
+    "Off",
+    "Installed",
+    "Mapped"
    ]
   },
   "global_bathymetry_airport_radius_km": {
@@ -1031,7 +1064,7 @@
   },
   "global_cover_airports_with_highres": {
    "default": "False",
-   "hint": "When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports. Exceptional: use \"Existing\" to (try to) derive custom zl zones from the textures directory of an existing tile.",
+   "hint": "When set, textures above airports will be upgraded to a higher zoomlevel, the imagery being the same as the one they would otherwise receive. Can be limited to airports with an ICAO code for tiles with so many airports; every heliport the heliport grading setting patches counts as one. Exceptional: use \"Existing\" to (try to) derive custom zl zones from the textures directory of an existing tile.",
    "name": "global_cover_airports_with_highres",
    "shortName": "high_zl_airports",
    "type": "str",

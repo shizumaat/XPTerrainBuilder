@@ -53,7 +53,8 @@ __all__ = ["BUILT_HERE", "BUILT_ELSEWHERE", "CACHE_KINDS", "ROW_WORKERS", "libra
            "library_export_bundle", "library_import_bundle",
            "package_save", "package_airports", "package_estimate", "package_plan",
            "package_install", "package_merge", "package_developer", "tile_staleness",
-           "PATCH_LIBRARY_COMMANDS", "COMMANDS", "patch_library_command", "start"]
+           "PATCH_LIBRARY_COMMANDS", "COMMANDS", "PROGRESS_COMMANDS", "patch_library_command",
+           "start", "cancel", "refuse_building_export"]
 
 #: ``built_by`` of a tile this app built
 BUILT_HERE = "XPTerrainBuilder"
@@ -586,9 +587,75 @@ def _follow_hold(command: str, kw: dict):
     return paused(_FOLLOW_HOLDERS.get(command) or what[:1].upper() + what[1:])
 
 
+#: The commands that write a package: each reports ``PackageProgress``
+#: while it reads and writes, and ``library_cancel`` stops it (#2407).
+PROGRESS_COMMANDS = frozenset({"package_save", "library_export_bundle",
+                               "package_merge"})
+#: The package exports refused while one of their tiles builds (#2407).
+_EXPORTS = frozenset({"package_save", "library_export_bundle"})
+#: request id -> the Cancel event of a running :data:`PROGRESS_COMMANDS` run.
+_CANCELS: dict = {}
+
+
+def cancel(request=None) -> dict:
+    """ENGINE COMMAND ``library_cancel`` (#2407): stop the package save
+    whose command id is ``request``; it ends with ``LibraryReady``
+    carrying ``tile_bundle.progress.CANCELLED`` and leaves no ``.tmp``.
+
+    :returns: ``{"cancelling": bool}`` — False when that save is not running.
+    """
+    event = _CANCELS.get(request)
+    if event is not None:
+        event.set()
+    return {"cancelling": event is not None}
+
+
+def _export_tiles(command: str, kwargs: dict) -> set:
+    """The tile names (``+52-002``) a package export reads."""
+    if command == "library_export_bundle":
+        pairs = [(kwargs.get("lat"), kwargs.get("lon"))]
+    else:
+        pairs = kwargs.get("tiles") or ()
+    try:
+        return {FNAMES.short_latlon(int(a), int(b)) for a, b in pairs}
+    except (TypeError, ValueError):
+        return set()
+
+
+def refuse_building_export(command: str, kwargs: dict, building_tiles) -> None:
+    """:raises ValueError: an export of a tile the live run has queued or
+    is building — its data is being rewritten (#2407)."""
+    if command not in _EXPORTS:
+        return
+    clash = sorted(_export_tiles(command, kwargs) & set(building_tiles() or ()))
+    if clash:
+        raise ValueError(
+            "Tile %s is building; export its package when the build has "
+            "finished." % ", ".join(clash))
+
+
+def _progress_for(emit, command: str, request):
+    """``(reporter context, forget)`` of one run (:mod:`tile_bundle.progress`)."""
+    if command not in PROGRESS_COMMANDS:
+        return contextlib.nullcontext(), lambda: None
+    import threading
+
+    from tile_bundle import progress as _progress
+
+    from .events import PackageProgress
+    stop = threading.Event()
+    if request is not None:
+        _CANCELS[request] = stop
+
+    def send(**figures) -> None:
+        emit(PackageProgress(request=request, command=command, **figures))
+    return (_progress.reporting(_progress.Reporter(send, stop)),
+            lambda: _CANCELS.pop(request, None))
+
+
 def start(emit: _t.Callable[[_t.Any], None], command: str,
           request: _t.Any = None, busy: _t.Callable[[], bool] = lambda: False,
-          **kwargs) -> dict:
+          building_tiles: _t.Callable[[], _t.Any] = set, **kwargs) -> dict:
     """Run one command on a worker thread; ``LibraryReady`` with
     ``request`` = the command's id completes it.  A refusal (bad
     arguments, no ``confirm``, a deletion while a build runs) raises here,
@@ -602,15 +669,19 @@ def start(emit: _t.Callable[[_t.Any], None], command: str,
     if command in _REFUSED_WHILE_BUILDING and not reading and busy():
         raise ValueError("A build is running; stop it or let it finish "
                          "before %s." % _REFUSED_WHILE_BUILDING[command])
+    refuse_building_export(command, kwargs, building_tiles)
     if check is not None:
         check(kwargs)
+    reporting, forget = _progress_for(emit, command, request)
 
     def work(requests: list, kw: dict) -> None:
         try:
-            with _follow_hold(command, kw):
+            with _follow_hold(command, kw), reporting:
                 answer = {"result": function(**kw)}
         except Exception as error:      # the event carries it; the session lives on
             answer = {"error": str(error)}
+        finally:
+            forget()
         for one in requests:
             emit(LibraryReady(request=one, command=command, **answer))
 

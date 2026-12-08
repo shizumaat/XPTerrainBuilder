@@ -19,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SRC = Path(__file__).resolve().parents[2] / "src"
 
 
@@ -41,6 +43,13 @@ def _import_first(module: str) -> tuple[str, str]:
     return module, "" if done.returncode == 0 else last
 
 
+# One fresh interpreter per v2 module: ~300 process starts.  Windows CI
+# starts processes slowly enough that this one test passes pytest's 600 s
+# timeout and takes its xdist worker down with it.  An import cycle is not
+# platform-specific, so the Linux and macOS runs keep the guard.
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="~300 interpreter starts exceed the Windows CI timeout; "
+                           "import cycles are caught on Linux/macOS")
 def test_every_v2_module_imports_first_in_a_fresh_interpreter():
     modules = _v2_modules()
     assert len(modules) > 200, "the walk collapsed — it proves nothing"

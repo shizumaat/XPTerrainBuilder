@@ -5162,11 +5162,13 @@ class MainWindow(QMainWindow):
 
     def _feed_step_strip(self, event):
         """Fold one engine event into its tile's step strip (#825) and
-        repaint the strip line; tiles without a row are not this run's."""
+        repaint the strip line; tiles without a row are not this run's.
+        A stopped attempt's late news (its "stopped" notice above all)
+        never folds into the strip a resume started afresh (#2403)."""
         tile = (event.lat, event.lon)
         strip = self._step_strips.get(tile)
         row = self._tile_rows.get(tile)
-        if strip is None or row is None:
+        if strip is None or row is None or self._is_stopped_attempt(tile, event):
             return
         STRIP.apply_event(strip, event, time.monotonic())
         QTSTRIP.show(row[2].findChild(QLabel, "tile_steps"), strip)

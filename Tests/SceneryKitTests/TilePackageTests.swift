@@ -125,4 +125,33 @@ struct TilePackageTests {
         #expect(got.state == "conflict" && got.lat == 30 && got.icao == "HECA")
         #expect(O4EngineCapabilities.packPackages == "pack_packages")
     }
+
+    /// #2407: a `PackageProgress` event as the engine sends it, and the
+    /// words the progress sheet and its end show.
+    @Test func packageProgressReadsTheEvent() {
+        let event = O4JSON.from(["event": "PackageProgress", "request": 7, "command": "package_save",
+                                 "phase": "writing", "done": 150, "total": 300,
+                                 "files_done": 250, "files_total": 504] as [String: Any])
+        let figures = O4PackageProgress(event)
+        #expect(figures?.filesDone == 250 && figures?.total == 300)
+        #expect(abs((figures?.fraction ?? 0) - 0.6) < 1e-9)
+        #expect(figures?.line.hasPrefix(O4TilePackageCopy.writing + ": ") == true)
+        let reading = O4PackageProgress(phase: "reading", done: 50, total: 100, filesDone: 1, filesTotal: 2)
+        #expect(abs(reading.fraction - 0.1) < 1e-9)
+        #expect(O4PackageProgress(O4JSON.from(["event": "PackageProgress"] as [String: Any])) == nil)
+        #expect(O4TilePackageCopy.saved("XPTerrainBuilder_+52-002.xptb", bytes: 288_010_840)
+            .hasPrefix("Saved XPTerrainBuilder_+52-002.xptb ("))
+        #expect(O4EngineCapabilities.packageProgress == "package_progress")
+    }
+
+    /// #2407 (1.0.616): Reveal on a package a sync app moved opened the app.
+    @Test func revealSelectsTheFileElseOpensItsFolder() {
+        let path = "/d/X/p.xptb"
+        #expect(O4TilePackage.revealTarget(path: path) { _ in true }
+            == .select(URL(fileURLWithPath: path)))
+        #expect(O4TilePackage.revealTarget(path: path) { $0 == "/d/X" }
+            == .open(URL(fileURLWithPath: "/d/X", isDirectory: true)))
+        #expect(O4TilePackage.revealTarget(path: path) { _ in false } == nil)
+        #expect(O4TilePackage.revealTarget(path: "") { _ in true } == nil)
+    }
 }

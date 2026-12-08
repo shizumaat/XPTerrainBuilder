@@ -125,6 +125,7 @@ from O4_Airport_Modes import (                    # core; stdlib-only module (#5
     inset_keys,
     mode_admits,
     resolved_inset_mode,
+    tile_inset_keys,
 )
 
 import numpy
@@ -6675,12 +6676,13 @@ def ensure_insets_for_tile(tile, dico_airports, refresh=False,
     if not provider_definitions:
         return
     # THE ONE TRIM (spec §A.4): the inset set follows the tile's OWN
-    # ``airport_elevation_insets`` mode, applied to the dico_airports KEY.
+    # ``airport_elevation_insets`` mode, applied to the dico_airports KEY,
+    # plus the heliports the patch selection grades (RULINGS 2026-12-08a).
     # Every downstream reader stays disk-driven (owner Q3, RULINGS 18c):
     # an orphan inset already cached for an airport outside the selection
     # keeps being composited, baked and balloted.
     mode = resolved_inset_mode(tile)
-    selected = inset_keys(dico_airports, mode)
+    selected = tile_inset_keys(tile, dico_airports)
     named = sum(1 for key in dico_airports if isinstance(key, str))
     boxes = _airport_bounding_boxes(tile, dico_airports, only=selected)
     if not boxes:

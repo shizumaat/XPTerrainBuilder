@@ -36,7 +36,7 @@ from elevation_access import failures as ea_failures
 from elevation_access import registry as ea_registry
 from elevation_access import stac_assets as ea_stac_assets
 from elevation_access.strategies import degree_named_cog as ea_degree_named_cog
-from elevation_access.strategies import os_grid_bucket as ea_os_grid_bucket
+from elevation_access import os_grid as ea_os_grid
 from elevation_access.strategies import stac as ea_stac
 from elevation_access.strategies import static_stac as ea_static_stac
 from elevation_access.strategies import wcs as ea_wcs
@@ -3881,26 +3881,37 @@ def test_arcgis_lerc_tiles_projected_pyramid_grid(tmp_path, monkeypatch):
 # =====================================================================
 def test_ordnance_survey_square_extents():
     # 100 km anchors: NS (Glasgow) and HY (Orkney).
-    assert ea_os_grid_bucket._ordnance_survey_square_extent("NS16") == (
+    assert ea_os_grid.ordnance_survey_square_extent("NS16") == (
         210000, 660000, 220000, 670000
     )
-    assert ea_os_grid_bucket._ordnance_survey_square_extent("HY20") == (
+    assert ea_os_grid.ordnance_survey_square_extent("HY20") == (
         320000, 1000000, 330000, 1010000
     )
     # Quadrants halve to 5 km.
-    assert ea_os_grid_bucket._ordnance_survey_square_extent("NS16NE") == (
+    assert ea_os_grid.ordnance_survey_square_extent("NS16NE") == (
         215000, 665000, 220000, 670000
     )
-    assert ea_os_grid_bucket._ordnance_survey_square_extent("NS16SW") == (
+    assert ea_os_grid.ordnance_survey_square_extent("NS16SW") == (
         210000, 660000, 215000, 665000
     )
     # Four digits address a 1 km square.
-    assert ea_os_grid_bucket._ordnance_survey_square_extent("NR5712") == (
+    assert ea_os_grid.ordnance_survey_square_extent("NR5712") == (
         157000, 612000, 158000, 613000
     )
     # Garbage returns None.
-    assert ea_os_grid_bucket._ordnance_survey_square_extent("1234") is None
-    assert ea_os_grid_bucket._ordnance_survey_square_extent("NSXY") is None
+    assert ea_os_grid.ordnance_survey_square_extent("1234") is None
+    assert ea_os_grid.ordnance_survey_square_extent("NSXY") is None
+
+
+def test_ordnance_survey_reference_names_the_square_it_lies_in():
+    # The Environment Agency's bulk tile id: the SW corner in km.
+    assert ea_os_grid.ordnance_survey_reference(425000, 330000) == "SK2530"
+    assert ea_os_grid.ordnance_survey_reference(-1, 330000) is None
+    for easting in range(1234, 700000, 47000):
+        for northing in range(5678, 1300000, 53000):
+            name = ea_os_grid.ordnance_survey_reference(easting, northing)
+            (x0, y0, x1, y1) = ea_os_grid.ordnance_survey_square_extent(name)
+            assert x0 <= easting < x1 and y0 <= northing < y1, name
 
 
 # =====================================================================

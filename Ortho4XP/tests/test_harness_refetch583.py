@@ -82,8 +82,10 @@ def _stub_tile(monkeypatch, build_mod, verdicts, ladder=None):
                         lambda _t, _l: {key: {} for key in BOXES})
     monkeypatch.setattr(INSETS, "insets_enabled_for_tile", lambda tile: True)
     monkeypatch.setattr(INSETS, "resolved_inset_mode", lambda tile: "ICAO")
-    monkeypatch.setattr(INSETS, "inset_keys",
-                        lambda dico, mode: {"KBFI", "KGRF", "KTCM"})
+    monkeypatch.setattr(VMAP, "derive_auto_patch_selection",
+                        lambda tile, dico=None: [])
+    monkeypatch.setattr(INSETS, "tile_inset_keys",
+                        lambda tile, dico: {"KBFI", "KGRF", "KTCM"})
     monkeypatch.setattr(
         INSETS, "_airport_bounding_boxes",
         lambda tile, dico, only=None: {

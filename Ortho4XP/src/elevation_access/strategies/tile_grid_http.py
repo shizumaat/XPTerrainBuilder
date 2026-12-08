@@ -9,10 +9,13 @@ shares with other strategies is imported from ``elevation_access``.
 import datetime
 import json
 import os
+import zipfile
 
 import O4_UI_Utils as UI
 
+from elevation_access import kept_tiles as KEPT_TILES
 from elevation_access import native_store
+from elevation_access import rate_limit as RATE_LIMIT
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.definitions import (
     _coverage_bbox_intersects,
@@ -25,9 +28,14 @@ from elevation_access.discovery import (
     HTTP_OUTCOME_UNAVAILABLE,
     http_answer_outcome,
 )
+from elevation_access.downloads import archive_raster_members
 from elevation_access.failures import cap_exceeded_unavailable
 from elevation_access.gdal_support import gdal, has_gdal
-from elevation_access.registry import register_access_strategy
+from elevation_access.os_grid import ordnance_survey_reference
+from elevation_access.registry import (
+    ACCESS_STRATEGIES,
+    register_access_strategy,
+)
 from elevation_access.tls_trust import requests_verify
 from elevation_access.vertical_units import _raster_vertical_unit
 from elevation_access.warp import (
@@ -67,6 +75,13 @@ class TileGridHttpStrategy:
     Fetch reads the tiles remotely through ``/vsicurl/`` (wrapped in
     ``/vsizip/`` when ``zip_inner_suffix`` says the GeoTIFF sits
     inside a per-tile zip) and warps through the shared core.
+
+    ``fetch_mode=keep`` downloads each tile once into the elevation data
+    folder and reads it from there ever after (:mod:`elevation_access.
+    kept_tiles`, the Environment Agency's bulk tiles, #2394); and
+    ``fallback_access_strategy`` names the strategy the SAME definition
+    is asked through when the tiles cannot answer this time (a transient
+    failure, a rate limit, a box past the tile cap) -- England's WCS.
     """
 
     # Coastline band, approach-ring and tile overlay cells too (owner
@@ -285,6 +300,9 @@ class TileGridHttpStrategy:
                     # Austria's tiles are named in full metres.
                     .replace("{easting_m}", str(easting * 1000))
                     .replace("{northing_m}", str(northing * 1000))
+                    # Great Britain's tiles are named by OS grid square.
+                    .replace("{os_grid_ref}", str(ordnance_survey_reference(
+                        easting * 1000, northing * 1000)))
                     # Espirito Santo's blocks are named by grid INDEX
                     # (coordinate // tile size), northing from the top.
                     .replace(
@@ -454,7 +472,7 @@ class TileGridHttpStrategy:
         """
         headers = self._http_headers(definition)
         verify = requests_verify(definition)
-        zip_inner_suffix = definition.get("zip_inner_suffix")
+        keep = str(definition.get("fetch_mode", "")).lower() == "keep"
         warp_inputs = []
         scratch_paths = []
         for (number, entry) in enumerate(sources):
@@ -464,6 +482,14 @@ class TileGridHttpStrategy:
                 else os.path.splitext(entry["url"].split("?")[0])[1]
                 or ".dat"
             )
+            if keep:
+                scratch_path = self._kept_tile(definition, entry["url"],
+                                               suffix, destination_path)
+                if scratch_path is None:
+                    continue
+                warp_inputs.extend(self._tile_warp_inputs(
+                    definition, entry["url"], scratch_path, suffix))
+                continue
             scratch_path = destination_path + ".tile%d%s" % (number, suffix)
             try:
                 if not native_store.fetch_url(
@@ -471,7 +497,9 @@ class TileGridHttpStrategy:
                         headers=headers, verify=verify):
                     continue
             except Exception as error:
-                if UI.red_flag:
+                # A transient failure is never a hole in the mosaic: the
+                # whole fetch is asked again (or its fallback answers).
+                if UI.red_flag or isinstance(error, TransientFetchError):
                     raise
                 UI.vprint(
                     1,
@@ -482,31 +510,51 @@ class TileGridHttpStrategy:
                 )
                 continue
             scratch_paths.append(scratch_path)
-            member_glob = definition.get("zip_member_glob")
-            if member_glob and suffix == ".zip":
-                # Members may sit under an inner folder (the
-                # Baden-Wuerttemberg zips do) -- walk two levels.
-                def _matching_members(root, depth=0):
-                    for member in gdal.ReadDir(root) or []:
-                        entry = root + "/" + member
-                        if member.lower().endswith(member_glob):
-                            yield entry
-                        elif depth < 2 and "." not in member:
-                            yield from _matching_members(entry, depth + 1)
-
-                warp_inputs.extend(
-                    _matching_members("/vsizip/" + scratch_path)
-                )
-            elif zip_inner_suffix and suffix == ".zip":
-                warp_inputs.append(
-                    "/vsizip/"
-                    + scratch_path
-                    + "/"
-                    + self._zip_inner_name(definition, entry["url"])
-                )
-            else:
-                warp_inputs.append(scratch_path)
+            warp_inputs.extend(self._tile_warp_inputs(
+                definition, entry["url"], scratch_path, suffix))
         return (warp_inputs, scratch_paths)
+
+    def _tile_warp_inputs(self, definition, url, path, suffix):
+        """The GDAL paths of the rasters a downloaded tile file holds."""
+        member_glob = definition.get("zip_member_glob")
+        if member_glob and suffix == ".zip":
+            # Members may sit under an inner folder (the
+            # Baden-Wuerttemberg zips do) -- walk two levels.
+            return list(archive_raster_members("/vsizip/" + path,
+                                               (member_glob,)))
+        if definition.get("zip_inner_suffix") and suffix == ".zip":
+            return ["/vsizip/" + path + "/"
+                    + self._zip_inner_name(definition, url)]
+        return [path]
+
+    def _kept_tile(self, definition, url, suffix, destination_path):
+        """``fetch_mode=keep``: the tile's kept file (``None``: no tile
+        there), accepted only when it opens as a raster."""
+        def readable(path):
+            # The bytes are checked under a temporary name (no ``.zip``
+            # for ``/vsizip/`` to split on): a zip by its members and CRCs.
+            if suffix.lower() != ".zip":
+                return (None if gdal.Open(path) is not None
+                        else "%s is no readable raster" % url)
+            wanted = (definition.get("zip_member_glob")
+                      or self._zip_inner_name(definition, url)).lower()
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    if not any(name.lower().endswith(wanted)
+                               for name in archive.namelist()):
+                        return "%s holds no %s member" % (url, wanted)
+                    damaged = archive.testzip()
+            except (OSError, zipfile.BadZipFile) as error:
+                return "%s is no zip: %s" % (url, error)
+            return None if damaged is None else "%s: %s is damaged" % (
+                url, damaged)
+
+        file_name = os.path.basename(url.split("?")[0].rstrip("/"))
+        if not file_name.lower().endswith(suffix.lower()):
+            file_name += suffix
+        return KEPT_TILES.obtain_kept_tile(
+            definition, url, file_name, validate=readable,
+            label=os.path.basename(str(destination_path)).split("_", 1)[0])
 
     def fetch(
         self,
@@ -517,11 +565,37 @@ class TileGridHttpStrategy:
     ):
         if not has_gdal:
             return None
+        fallback = definition.get("fallback_access_strategy")
+        if not fallback:
+            return self._fetch_tiles(definition, bounding_box_wgs84,
+                                     target_resolution_m, destination_path)
+        try:
+            return self._fetch_tiles(definition, bounding_box_wgs84,
+                                     target_resolution_m, destination_path)
+        except (TransientFetchError, ProviderUnavailable) as error:
+            if UI.red_flag:
+                raise
+            UI.vprint(1, "    [insets] %s: %s tiles cannot answer this time "
+                      "(%s) - asking its %s route instead."
+                      % (os.path.basename(str(destination_path)).split(
+                          "_", 1)[0], definition.get("code"),
+                         str(error).splitlines()[0][:160], fallback))
+            return ACCESS_STRATEGIES[fallback]().fetch(
+                definition, bounding_box_wgs84, target_resolution_m,
+                destination_path)
+
+    def _fetch_tiles(self, definition, bounding_box_wgs84,
+                     target_resolution_m, destination_path):
+        """The tile route of :meth:`fetch`."""
+        if str(definition.get("fetch_mode", "")).lower() == "keep":
+            RATE_LIMIT.raise_if_resting(definition.get("code"),
+                                        KEPT_TILES.TILES_ROUTE)
         sources = self.discover(definition, bounding_box_wgs84)
         if not sources:
             return None
         scratch_paths = []
-        if str(definition.get("fetch_mode", "")).lower() == "download":
+        if str(definition.get("fetch_mode", "")).lower() in (
+                "download", "keep"):
             os.makedirs(os.path.dirname(destination_path), exist_ok=True)
             (warp_inputs, scratch_paths) = self._download_inputs(
                 definition, sources, destination_path

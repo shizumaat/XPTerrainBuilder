@@ -392,6 +392,11 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         (o.id, o.path, o.terrain_model, o.agl_m) for o in pack_objects
         if getattr(o, "terrain_model", None) is not None))
     _say("  " + _terrain_model.log_line(icao, (r[2] for r in airport.terrain_models)), out)
+    # #2400 (owner 2026-12-07): a helipad the pack carries on a structure
+    # mints no pad; its ground stays natural
+    from ..airport import helipad_structure as _helipad_structure
+    airport, _on_structure = _helipad_structure.split(airport, pack_objects, ocache, law)
+    _say("  " + _helipad_structure.log_line(icao, _on_structure), out)
     from ..airport import bridged_ground as _bridged_ground
     _say("  " + _bridged_ground.log_line(icao, (r[2] for r in airport.terrain_models)), out)
     from ..airport import ground_shell as _ground_shell

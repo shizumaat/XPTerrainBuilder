@@ -19,7 +19,11 @@ import random
 import O4_Http_Pushback as PUSHBACK
 import O4_UI_Utils as UI
 
-from elevation_access.base import ProviderUnavailable, TransientFetchError
+from elevation_access.base import (
+    ProviderRateLimited,
+    ProviderUnavailable,
+    TransientFetchError,
+)
 from elevation_access.failures import (
     error_message_indicates_transient_network_failure,
 )
@@ -54,9 +58,12 @@ OUTAGE_RETRY_DELAYS_S = (5.0, 15.0)
 
 def _is_transient_fetch_error(error) -> bool:
     """Is ``error`` a failure worth asking again (never a capability,
-    never an outage: every build waits that out, ``provider_outage``)?"""
-    if isinstance(error, (ProviderUnavailable, ProviderOutage)) or (
-            is_outage(error)):
+    never an outage: every build waits that out, ``provider_outage``;
+    never a resting rate-limited route)?"""
+    if isinstance(error, (ProviderUnavailable, ProviderOutage,
+                          ProviderRateLimited)) or is_outage(error):
+        # A rate-limited route rests (``rate_limit.rest_route``, #2394):
+        # asking it again is what kept its quota tripped.
         return False
     return isinstance(error, TransientFetchError) or (
         error_message_indicates_transient_network_failure(error))

@@ -31,7 +31,6 @@ against 23.3 MB at 6 in the same 7 s (it is mostly compressed already).
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 import tarfile
@@ -45,8 +44,10 @@ from . import export as _export
 from . import generated as _generated
 from . import key as _key
 from . import kinds as _kinds
+from . import landing as _landing
 from . import pack_dev as _dev
 from . import paths as _paths
+from . import progress as _progress
 
 __all__ = ["XZ_PRESET", "BRANDING", "key_parts", "package_name",
            "branding", "destination_path", "write", "save_package", "airports_of"]
@@ -257,25 +258,48 @@ def _still_needs(loaded, airports, kind) -> tuple:
 
 def write(out_path: str, manifest: dict, blobs: dict) -> str:
     """Write the package file: the manifest, the attribution and the
-    members ``blobs`` (``{name: bytes}``), fixed metadata, atomically.
+    members ``blobs`` (``{name: bytes}``), fixed metadata — reporting each
+    written byte to this thread's reporter (:mod:`.progress`, #2407).  The
+    file is written in the engine's own scratch folder and moved into
+    place under its final name (:mod:`.landing`): nothing temporary ever
+    appears beside ``out_path``, and a failed or cancelled write leaves
+    nothing behind.
 
-    :raises BundleRefused: the manifest would name the home folder."""
+    :raises BundleRefused: the manifest would name the home folder, the
+        user cancelled, or the finished file could not be placed (or was
+        gone a moment later)."""
     manifest_bytes = (json.dumps(manifest, indent=1, sort_keys=True)
                       + "\n").encode("utf-8")
     if _paths.leftovers(manifest_bytes, (), (os.path.expanduser("~"),)):
         raise BundleRefused("the manifest would name your home folder; the "
                             "package was not saved")
-    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-    temporary = out_path + ".tmp"
-    with tarfile.open(temporary, "w:xz", preset=XZ_PRESET) as tar:
-        for name, data in (("manifest.json", manifest_bytes),
-                           ("ATTRIBUTION.txt", _attribution(manifest))):
-            tar.addfile(_export._info(name, len(data)), io.BytesIO(data))
-        for name in sorted(blobs):
-            tar.addfile(_export._info(name, len(blobs[name])),
-                        io.BytesIO(blobs[name]))
-    os.replace(temporary, out_path)
+    temporary = _landing.scratch_path(out_path)
+    try:
+        _write_tar(temporary, manifest_bytes, _attribution(manifest), blobs)
+    except BaseException:
+        _landing.discard(temporary)
+        raise
+    _landing.land(temporary, out_path)
     return out_path
+
+
+def _write_tar(temporary: str, manifest_bytes: bytes, attribution: bytes,
+               blobs: dict) -> None:
+    report = _progress.current()
+    members = [("manifest.json", manifest_bytes), ("ATTRIBUTION.txt", attribution)]
+    members += [(name, blobs[name]) for name in sorted(blobs)]
+    total, done = sum(len(data) for _n, data in members), 0
+
+    def wrote(count: int, index: int) -> None:
+        nonlocal done
+        done += count
+        report.report(_progress.WRITING, done, total, index, len(members))
+
+    report.report(_progress.WRITING, 0, total, 0, len(members), force=True)
+    with tarfile.open(temporary, "w:xz", preset=XZ_PRESET) as tar:
+        for index, (name, data) in enumerate(members, 1):
+            tar.addfile(_export._info(name, len(data)), _progress.Counted(
+                data, lambda count, i=index: wrote(count, i)))
 
 
 def _into_pack_path(tiles, airports, custom_build_dir: str = "") -> str:
@@ -349,7 +373,11 @@ def save_package(tiles, out: str, custom_build_dir: str = "",
     found, licence = _sources(loaded, [(n, p) for n, p, _k in members])
     home = os.path.expanduser("~")
     files, blobs = {}, {}
-    for name, path, tile_key in members:
+    report, read = _progress.current(), 0
+    total = sum(os.path.getsize(path) for _n, path, _k in members)
+    for index, (name, path, tile_key) in enumerate(members, 1):
+        read += os.path.getsize(path)
+        report.report(_progress.READING, read, total, index, len(members))
         tile = by_key[tile_key]
         pairs = _paths.roots(tile, CFG.custom_scenery_dir, _key.xplane_root(tile))
         data = _member_bytes(name, path,

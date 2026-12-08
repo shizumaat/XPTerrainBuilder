@@ -851,12 +851,13 @@ def _enabled_anchor_categories(tile) -> frozenset:
     return frozenset(enabled)
 
 
-def _airports_near_tile(lat, lon, radius_km, anchor_categories):
+def _airports_near_tile(lat, lon, radius_km, anchor_categories,
+                        codes=frozenset()):
     """(lat, lon) of enabled apt.dat anchors within ``radius_km`` of the tile.
 
     Reads the offline airport search index (built by the map window from
     X-Plane's Global Airports apt.dat) and keeps the entries whose
-    category is in ``anchor_categories``.  Returns the matches inside
+    category is in ``anchor_categories`` or whose code is in ``codes``.  Returns the matches inside
     the tile's 1 degree box expanded by the radius, ``[]`` when none are
     that close, or ``None`` when the index is unavailable (missing,
     unreadable or empty) — callers treat ``None`` as "the gate cannot be
@@ -882,7 +883,7 @@ def _airports_near_tile(lat, lon, radius_km, anchor_categories):
                 return None
             _airport_index_state["cache_key"] = cache_key
             _airport_index_state["positions"] = [
-                (entry.lat, entry.lon, entry.category)
+                (entry.lat, entry.lon, entry.category, entry.code.upper())
                 for entry in entries
             ]
         positions = _airport_index_state["positions"]
@@ -892,8 +893,8 @@ def _airports_near_tile(lat, lon, radius_km, anchor_categories):
     margin_lon = radius_m / max(GEO.lon_to_m(lat + 0.5), 1000.0)
     return [
         (airport_lat, airport_lon)
-        for (airport_lat, airport_lon, category) in positions
-        if category in anchor_categories
+        for (airport_lat, airport_lon, category, code) in positions
+        if (category in anchor_categories or code in codes)
         and (lat - margin_lat) <= airport_lat <= (lat + 1 + margin_lat)
         and (lon - margin_lon) <= airport_lon <= (lon + 1 + margin_lon)
     ]
@@ -925,8 +926,14 @@ def _filter_cells_to_airport_reach(
     )
     if radius_km <= 0:
         return (cell_indices, 0, False)
+    # A heliport the tile grades anchors like an ICAO airport
+    # (RULINGS 2026-12-08d).
+    import O4_Airport_Modes as MODES
+
+    graded = (MODES.patched_heliports(tile)
+              if "icao_airport" in anchor_categories else frozenset())
     airports = _airports_near_tile(
-        tile.lat, tile.lon, radius_km, anchor_categories
+        tile.lat, tile.lon, radius_km, anchor_categories, graded
     )
     if airports is None:
         UI.vprint(

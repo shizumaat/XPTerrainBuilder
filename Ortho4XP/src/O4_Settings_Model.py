@@ -203,7 +203,8 @@ _LAYOUT: list = [
          "Default X-Plane uses no orthophotos, only X-Plane's own terrain "
          "textures."),
         ("cover_airports_with_highres", "Use sharper imagery at airports?", "tile", False,
-         "The same photos at a finer detail; more download and disk."),
+         "The same photos at a finer detail, graded heliports included; "
+         "more download and disk."),
         ("cover_zl", "Which ZL should the airport imagery use?", "tile", False,
          "ZL17 is about 1 m per pixel, ZL18 about 0.6 m."),
         ("cover_extent", "How far past the airport should it reach (km)?", "tile", False,
@@ -268,6 +269,10 @@ _LAYOUT: list = [
          "Off turns gaps into sea level."),
         ("auto_patch", "Grade airports to official standards (FAA / ICAO / EASA)", "tile", False,
          "Shapes runways and taxiways to the slope rules, from X-Plane's runway data."),
+        # RULINGS 2026-12-07f: beside "auto_patch", adding to its airports.
+        ("auto_patch_heliports",
+         "Which heliports without runway data should be graded?", "tile", False,
+         "Adds heliports that X-Plane's runway data does not list."),
         # App-level, not tile-level: a preference about how the user is
         # asked, not a property of a tile (spec §C.4, RULINGS 18a).
         ("auto_patch_boundary", "What if an airport crosses a tile edge?", "app", False,
@@ -275,7 +280,8 @@ _LAYOUT: list = [
         ("modify_custom_airports", "Fit custom airport buildings to the new ground", "tile", False,
          "Moves the 3-D objects of installed custom airports onto the reshaped ground."),
         ("airport_elevation_insets", "High-resolution airport elevation", "tile", False,
-         "Downloads meter-class elevation for the airports where it exists."),
+         "Downloads meter-class elevation for the airports and graded heliports "
+         "where it exists."),
         ("airport_elevation_level", "How detailed should airport elevation be?", "tile", False,
          "Auto takes the finest available, down to 0.5 m."),
         ("approach_rings", "Add finer elevation on the approaches?", "tile", False,

@@ -49,7 +49,7 @@ from pathlib import Path
 
 import numpy as np
 from O4_Airport_Modes import DEFAULT_MODE as _MODE_VALUED_KEYS
-from O4_Airport_Modes import mode_admits, normalize_mode, resolved_inset_mode
+from O4_Airport_Modes import inset_admits, normalize_mode, resolved_inset_mode
 
 from ..model.frame import Frame
 from .dem import hgt_name, resolve_dem_files
@@ -1260,7 +1260,8 @@ class ProductionDem:
         inset for it is not a frame problem and must not refuse or warm.
         """
         try:
-            return mode_admits(self.icao.upper(), resolved_inset_mode(tile))
+            # a graded heliport too (RULINGS 2026-12-08a)
+            return inset_admits(tile, self.icao)
         except Exception:                                # pragma: no cover
             return True
 

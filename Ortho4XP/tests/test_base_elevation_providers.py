@@ -199,9 +199,11 @@ def test_shipped_definitions_parse(shipped_registry):
     # Phase C2: the second inset provider family (Canada HRDEM via STAC).
     assert shipped_registry["HRDEM"]["role"] == ea_definitions.ROLE_AIRPORT_INSET
     assert shipped_registry["HRDEM"]["access_strategy"] == "stac"
+    # England's lidar: bulk tiles kept on disk, the WCS behind them (#2394).
+    assert shipped_registry["ENGLAND1M"]["access_strategy"] == "tile_grid_http"
+    assert shipped_registry["ENGLAND1M"]["fallback_access_strategy"] == "wcs"
     # The third inset provider family: national lidar over OGC WCS.
     for code in (
-        "ENGLAND1M",
         "NORWAY1M",
         "SPAIN5M",
         "POLAND1M",

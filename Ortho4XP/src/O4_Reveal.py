@@ -38,19 +38,34 @@ def reveal_command(path: str, platform: str | None = None) -> list:
     return ["xdg-open", path]
 
 
+def _open_command(folder: str, platform: str) -> list:
+    """The command that opens ``folder`` itself (nothing selected)."""
+    if platform == "darwin":
+        return ["open", folder]
+    if platform.startswith("win"):
+        return ["explorer", os.path.normpath(folder)]
+    return ["xdg-open", folder]
+
+
 def _launch(command: list) -> None:
     import O4_UI_Utils as UI
     subprocess.Popen(command, **UI.external_tool_keyword_arguments(command))
 
 
 def reveal(path: str, platform: str | None = None,
-           launch=_launch) -> None:
+           launch=_launch, or_folder: bool = False) -> None:
     """Start the file manager on ``path`` (a folder, or a file selected in
-    its folder) without waiting for it.  Raises ``OSError`` when it is
-    gone or the launcher is missing."""
+    its folder) without waiting for it.  ``or_folder``: a file that is
+    gone shows its folder instead (a saved package a sync app moved,
+    #2407).  Raises ``OSError`` when it is gone or the launcher is
+    missing."""
+    platform = platform or sys.platform
+    folder = os.path.dirname(path)
+    if or_folder and not os.path.exists(path) and os.path.isdir(folder):
+        launch(_open_command(folder, platform))
+        return None
     if not os.path.exists(path):
         raise FileNotFoundError(path)
-    platform = platform or sys.platform
     if not os.path.isdir(path) and not platform.startswith(("darwin", "win")):
         path = os.path.dirname(path)    # xdg-open would open the file itself
     launch(reveal_command(path, platform))

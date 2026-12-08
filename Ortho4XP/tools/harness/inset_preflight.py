@@ -70,7 +70,8 @@ def required_boxes(lat, lon, *, selected_only: bool) -> dict:
     elif not INSETS.insets_enabled_for_tile(tile):
         return {}
     else:
-        selected = INSETS.inset_keys(dico, INSETS.resolved_inset_mode(tile))
+        VMAP.derive_auto_patch_selection(tile, dico)
+        selected = INSETS.tile_inset_keys(tile, dico)
         boxes = INSETS._airport_bounding_boxes(tile, dico, only=selected)
     # the fetch's own growth over the packs' terrain objects (#2272), so
     # the pre-flight asks for the box the build will request

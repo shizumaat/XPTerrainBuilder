@@ -1,5 +1,7 @@
 # Beta 10 start: building seating and grading redesign (parked 2026-12-05)
 
+**Now Beta 12 (RULINGS 2026-12-07c). NOT ON MAIN: the grouping code lives only on the parked branches; implementation spec: `beta12-seating-core-20261207.md` (starts with the R0 base merge).**
+
 Owner 2026-12-05T14:31Z: release Beta 9 today from the merged code; "make beta 10 all about implementing this new building seating and grading design starting on monday when usage resets". This note is the starting point for that work. Nothing below is in Beta 9.
 
 ## Read first

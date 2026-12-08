@@ -131,7 +131,7 @@ enum SettingsLayout {
         ]),
         SettingCategory(key: "imagery", title: "Imagery", icon: "photo", items: [
             SettingItem("texture_mode", "What should the ground be textured with?", .tile, summary: "Default X-Plane uses no orthophotos, only X-Plane's own terrain textures."),
-            SettingItem("cover_airports_with_highres", "Use sharper imagery at airports?", .tile, summary: "The same photos at a finer detail; more download and disk."),
+            SettingItem("cover_airports_with_highres", "Use sharper imagery at airports?", .tile, summary: "The same photos at a finer detail, graded heliports included; more download and disk."),
             SettingItem("cover_zl", "Which ZL should the airport imagery use?", .tile, summary: "ZL17 is about 1 m per pixel, ZL18 about 0.6 m."),
             SettingItem("cover_extent", "How far past the airport should it reach (km)?", .tile, summary: "The sharper imagery covers the airport and this band around it."),
             SettingItem("cover_approach_ft", "How far along the approaches (ft on a 3° glide path)?", .tile, summary: "1,000 ft is about 5.8 km; 0 = the airport only; -1 = as far as the eye resolves; -2 = half"),
@@ -175,11 +175,13 @@ enum SettingsLayout {
             SettingItem("custom_dem", "Use your own elevation file?", .tile, summary: "Used instead of the downloaded elevation. Leave empty for automatic."),
             SettingItem("fill_nodata", "Fill gaps in the elevation data?", .tile, summary: "Off turns gaps into sea level."),
             SettingItem("auto_patch", "Grade airports to official standards (FAA / ICAO / EASA)", .tile, summary: "Shapes runways and taxiways to the slope rules, from X-Plane's runway data."),
+            // RULINGS 2026-12-07f: beside "auto_patch", adding to its airports.
+            SettingItem("auto_patch_heliports", "Which heliports without runway data should be graded?", .tile, summary: "Adds heliports that X-Plane's runway data does not list."),
             // App-level, not tile-level: a preference about how the user is
             // asked, not a property of a tile (spec §C.4, RULINGS 18a).
             SettingItem("auto_patch_boundary", "What if an airport crosses a tile edge?", .app, summary: "Its ground shape needs the elevation of the tile next door too."),
             SettingItem("modify_custom_airports", "Fit custom airport buildings to the new ground", .tile, summary: "Moves the 3-D objects of installed custom airports onto the reshaped ground."),
-            SettingItem("airport_elevation_insets", "High-resolution airport elevation", .tile, summary: "Downloads meter-class elevation for the airports where it exists."),
+            SettingItem("airport_elevation_insets", "High-resolution airport elevation", .tile, summary: "Downloads meter-class elevation for the airports and graded heliports where it exists."),
             SettingItem("airport_elevation_level", "How detailed should airport elevation be?", .tile, summary: "Auto takes the finest available, down to 0.5 m."),
             SettingItem("approach_rings", "Add finer elevation on the approaches?", .tile, summary: "10 m out to 10 km around each airport with high-resolution elevation, then 30 m to 20 km."),
             SettingItem("coastline_detail_near_m", "How detailed should the coastline be near airports?", .tile, summary: "For Auto + coastline band, within 10 km of an airport."),

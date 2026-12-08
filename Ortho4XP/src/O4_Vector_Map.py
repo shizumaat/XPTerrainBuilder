@@ -22,6 +22,7 @@ import O4_File_Names as FNAMES
 import O4_Rebuild_Cache as REBUILD
 import O4_Geo_Utils as GEO
 import O4_Proj_Runtime as PROJRT
+import O4_Airport_Apt_Identity as APT_IDENTITY
 import O4_Airport_Utils as APT
 import O4_Airport_Elevation_Insets as INSETS
 import O4_Elevation_Level as ELEVATION_LEVEL
@@ -1638,7 +1639,7 @@ def load_airports_and_prepare_dem(tile):
     ``tools/production_airport_patch.py`` can run single-airport builds
     against the identical surface.  Returns ``(airport_layer,
     dico_airports)``, or ``(None, None)`` when the airports layer
-    cannot be loaded: a failed download or a stop.  A successful empty
+    cannot be loaded (a failed download) or the build was stopped.  A successful empty
     answer is an empty layer, never ``(None, None)``."""
     airport_layer = OSM.OSM_layer()
     queries = AIRPORTS_QUERIES
@@ -1661,7 +1662,7 @@ def load_airports_and_prepare_dem(tile):
     start_background_osm_prefetch(tile)
     dico_airports = build_airports_dico(tile, airport_layer)
     APT.list_airports_and_runways(dico_airports)
-    derive_auto_patch_selection(tile)
+    derive_auto_patch_selection(tile, dico_airports)
     UI.vprint(1, "   Loading elevation data and smoothing it over airports.")
     # Airport elevation insets (spec section 3.3): fetch meter-class public
     # elevation for each airport neighbourhood, then augment the DEM source
@@ -1670,6 +1671,10 @@ def load_airports_and_prepare_dem(tile):
     # covers the tile, or GDAL is unavailable. The user's custom_dem config
     # value is never rewritten.
     INSETS.ensure_insets_for_tile(tile, dico_airports)
+    if UI.red_flag:
+        # #2399: stopped while the insets were fetched -- the DEM step
+        # goes no further (the stop return below, never a zero base).
+        return (None, None)
     # §D.1: once per COLD neighbour of a class-S airport, and only after
     # an explicit "build adjacent" answer.  Never in the pool child, never
     # without a choice, never under the harness's shared-repo guard.
@@ -1707,7 +1712,10 @@ def load_airports_and_prepare_dem(tile):
     with ELEVATION_LEVEL.neighbour_boundaries_read_once():
         ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
         _record_coarsened_rings(tile)
-        compose_tile_dem_from_disk(tile, dico_airports)
+        try:
+            compose_tile_dem_from_disk(tile, dico_airports)
+        except DEM.ElevationReadStopped:
+            return (None, None)
     return (airport_layer, dico_airports)
 
 
@@ -2018,7 +2026,7 @@ def boundary_cells_to_warm(tile):
     return warm
 
 
-def derive_auto_patch_selection(tile):
+def derive_auto_patch_selection(tile, dico_airports=None):
     """THE derivation site of the patch set (spec §A.3), once per build.
 
     Lands ``tile.auto_patch_selection`` — the list of
@@ -2035,6 +2043,10 @@ def derive_auto_patch_selection(tile):
 
     Never fatal: a selector failure leaves the attribute absent and every
     consumer recomputes, i.e. the pre-selector behaviour.
+
+    *dico_airports* (the tile's airport dictionary) names the heliports OSM
+    shows only by a helipad, which the selector admits from apt.dat alone
+    (#2400); without it only pack-flattened heliports are.
     """
     cifp_path = resolve_cifp_dir_for_tile(tile)
     if not cifp_path:
@@ -2059,17 +2071,20 @@ def derive_auto_patch_selection(tile):
         reason = skipper(icao, runways, candidate)
         return None if policy == "neighbour" else reason
 
+    heliports = APT_IDENTITY.helipad_heliports(dico_airports)
     try:
         selection = _SELECTION.select_patch_airports(
             tile, cifp_path, resolved_auto_patch_mode(tile),
             manual_icaos=manual_patch_icaos(tile),
-            boundary=boundary)
+            boundary=boundary,
+            **({"helipad_heliports": heliports} if heliports else {}))
     except Exception as error:
         UI.vprint(1, "   WARNING: auto-patch selection failed (",
                   type(error).__name__, ":", str(error),
                   ") - each consumer will recompute it.")
         return []
     tile.auto_patch_selection = selection
+    _stamp_graded_heliports(tile, dico_airports)
     # The class-S airports' COLD neighbour cells: warmed under
     # "neighbour" (§D), named in the skip line under "skip" (§C.3), and
     # DECLARED to ProductionDem either way so its frame check knows which
@@ -2103,13 +2118,27 @@ def derive_auto_patch_selection(tile):
     for candidate in selection:
         if candidate.disposition != "patch":
             continue
-        if _SELECTION.mode_admits(candidate.icao.upper(), inset_mode):
+        if _SELECTION.inset_admits(tile, candidate.icao):
             continue
         UI.lvprint(
             0, "   Auto-patch: %s is patched but outside the inset "
             "selection (airport lidar insets = %s) — solving on the base "
             "elevation." % (candidate.icao, inset_mode))
     return selection
+
+
+def _stamp_graded_heliports(tile, dico_airports):
+    """Mark the heliports this tile grades in its persisted airport
+    dictionary (``Data*.apt``), so a later step that runs without this
+    one (a reused vector step) still treats them as graded airports
+    (RULINGS 2026-12-08d: the "ICAO" sharper-imagery cover)."""
+    graded = _SELECTION.patched_heliports(tile)
+    marked = [code for code in (dico_airports or {})
+              if isinstance(code, str) and code.strip().upper() in graded]
+    for code in marked:
+        dico_airports[code][_SELECTION.GRADED_HELIPORT] = True
+    if marked:
+        APT.save_airport_info(tile, dico_airports)
 
 
 def manual_patch_icaos(tile):
@@ -2158,6 +2187,7 @@ def compose_tile_dem_from_disk(tile, dico_airports, write_alt_file=True):
         info_only=False,
         elevation_level=getattr(tile, "elevation_level", "auto"),
     )
+    DEM.refuse_stopped_read(tile.lat, tile.lon)
     if write_alt_file:
         # RULINGS 2026-10-12e: a base cell read from a fallback source is
         # never silent — published for the tile's closing report (an
@@ -4287,12 +4317,15 @@ def include_patches(vector_map, tile):
             # Apply the auto_patch mode filter (mirrors generation in
             # driver.generate_auto_patches): None loads nothing; ICAO
             # loads only real 4-letter-alpha ICAO codes; All loads every.
-            if not _SELECTION.mode_admits(auto_icao, auto_patch_mode):
+            if not _SELECTION.auto_patch_admitted(tile, auto_icao):
                 # ONE spelling of the mode filter (spec §A.2) — this was
-                # the SECOND inline copy of it.
+                # the SECOND inline copy of it; a CIFP-less heliport is
+                # the heliport picker's (RULINGS 2026-12-07f).
                 UI.vprint(
                     1, "   Skipping auto-patch", pfile_name,
-                    "(auto_patch=%s)." % auto_patch_mode)
+                    "(auto_patch=%s, auto_patch_heliports=%s)."
+                    % (auto_patch_mode,
+                       _SELECTION.resolved_heliport_mode(tile)))
                 continue
             if auto_icao in boundary_skipped:
                 # Spec §C.5: a patch this build DECIDED to skip must not be

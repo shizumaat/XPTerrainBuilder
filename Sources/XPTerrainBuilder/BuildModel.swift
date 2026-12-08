@@ -3212,18 +3212,37 @@ final class BuildModel: ObservableObject {
 
     /// Fold a tile's progress event into its row's step strip (#825).
     private func feedStepStrip(_ event: O4Event) {
-        let coord: TileCoord
-        switch event {
-        case .stepProgress(let la, let lo, _, _, _, _, _), .autoPatchBegin(_, let la, let lo),
-             .autoPatchProgress(_, _, _, _, _, _, let la, let lo),
-             .tileState(let la, let lo, _, _, _, _, _), .buildDone(let la, let lo, _, _, _, _, _, _):
-            coord = TileCoord(lat: la, lon: lo)
-        default:
-            return
-        }
-        guard var strip = activity.stepStrips[coord] else { return }
+        guard let coord = Self.stepStripTile(event, staleThrough: { self.staleThrough[$0] },
+                                             stopPending: { self.stopPending.contains($0) }),
+              var strip = activity.stepStrips[coord] else { return }
         strip.apply(event, at: ProcessInfo.processInfo.systemUptime)
         if strip != activity.stepStrips[coord] { activity.stepStrips[coord] = strip }
+    }
+
+    /// The tile whose step strip `event` folds into, or nil. #2403: a
+    /// stopped attempt's late news (its "stopped" notice above all) never
+    /// folds into the strip a resume started afresh — it stopped that
+    /// strip and froze it on the step it was in while the new attempt ran
+    /// on. Same test as the row's (`isStoppedAttempt`); events without an
+    /// attempt number are the stopped attempt's while its stop is pending.
+    static func stepStripTile(_ event: O4Event, staleThrough: (TileCoord) -> Int?,
+                              stopPending: (TileCoord) -> Bool) -> TileCoord? {
+        let coord: TileCoord
+        var attempt = 0
+        switch event {
+        case .stepProgress(let la, let lo, _, _, _, _, let number),
+             .tileState(let la, let lo, _, _, _, _, let number):
+            coord = TileCoord(lat: la, lon: lo)
+            attempt = number
+        case .autoPatchBegin(_, let la, let lo), .autoPatchProgress(_, _, _, _, _, _, let la, let lo),
+             .buildDone(let la, let lo, _, _, _, _, _, _):
+            coord = TileCoord(lat: la, lon: lo)
+        default:
+            return nil
+        }
+        let stale = isStoppedAttempt(attempt, staleThrough: staleThrough(coord),
+                                     stopPending: stopPending(coord))
+        return stale ? nil : coord
     }
 
     /// `resolving(_:over:)` for an event that may be a stopped attempt's:

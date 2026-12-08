@@ -13,6 +13,7 @@ import numpy
 import O4_Airport_Approach_Cover as COVER
 import O4_Airport_Boundary_Zoom as BOUNDARY_ZL
 import O4_Airport_Fade_Masks as FADE
+import O4_Airport_Modes as MODES
 import O4_Bathymetry as BATHY
 import O4_Cliff_DSF as CLIFF
 import O4_DDS_File as DDS
@@ -217,11 +218,9 @@ def zone_list_to_ortho_dico(tile):
             )
             dico_airports = {}
         if tile.cover_airports_with_highres == "ICAO":
-            airports_list = [
-                airport
-                for airport in dico_airports
-                if dico_airports[airport]["key_type"] == "icao"
-            ]
+            # ICAO-coded aerodromes plus the heliports this tile grades
+            # (RULINGS 2026-12-08d)
+            airports_list = MODES.tile_icao_keys(tile, dico_airports)
         else:
             airports_list = dico_airports.keys()
         # #1990: the cover_zl squares meeting each airport's boundary

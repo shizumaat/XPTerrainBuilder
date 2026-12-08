@@ -58,6 +58,18 @@ def test_reveal_launches_without_waiting_and_refuses_a_missing_folder(
     assert len(launched) == 1
 
 
+def test_a_saved_file_that_is_gone_shows_its_folder(tmp_path):
+    """#2407: Show on a package a sync app moved opens its folder."""
+    launched = []
+    REVEAL.reveal(str(tmp_path / "p.xptb"), "darwin", launch=launched.append,
+                  or_folder=True)
+    assert launched == [["open", str(tmp_path)]]
+    (tmp_path / "p.xptb").write_bytes(b"x")
+    REVEAL.reveal(str(tmp_path / "p.xptb"), "darwin", launch=launched.append,
+                  or_folder=True)
+    assert launched[-1] == ["open", "-R", str(tmp_path / "p.xptb")]
+
+
 # ── the Qt map and menu ───────────────────────────────────────────────
 
 pytest.importorskip("PySide6")

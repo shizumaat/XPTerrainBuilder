@@ -185,20 +185,37 @@ extension OrthoEngineClient {
     /// `LibraryReady` event naming its id carries the result or the error
     /// (`class LibraryReady` in Ortho4XP/src/o4_engine/events.py). An
     /// engine without the commands answers "unknown command".
-    func libraryRequest<T: Decodable & Sendable>(_ command: String,
-                                                         _ arguments: [String: Any]) async throws -> T {
+    ///
+    /// `progress` receives the command's `PackageProgress` events and
+    /// `started` its id, which `libraryCancel(request:)` names (#2407).
+    func libraryRequest<T: Decodable & Sendable>(
+        _ command: String, _ arguments: [String: Any],
+        progress: (@Sendable (O4PackageProgress) -> Void)? = nil,
+        started: (@Sendable (Int) -> Void)? = nil) async throws -> T {
         let once = O4ResumeOnce<T>()
         return try await withCheckedThrowingContinuation { continuation in
             once.set(continuation)
-            send(command: command,
-                 arguments: arguments,
-                 completion: { reply in
-                     if !reply.ok {
-                         once.resume(.failure(O4CommandError(reply.error ?? "The engine refused \(command).")))
-                     }
-                 },
-                 completionEvent: { event in once.resume(Self.decodeLibraryReady(event)) })
+            let id = send(command: command,
+                          arguments: arguments,
+                          completion: { reply in
+                              if !reply.ok {
+                                  once.resume(.failure(O4CommandError(
+                                      reply.error ?? "The engine refused \(command).")))
+                              }
+                          },
+                          completionEvent: { event in once.resume(Self.decodeLibraryReady(event)) },
+                          progress: progress.map { report in
+                              { event in if let figures = O4PackageProgress(event) { report(figures) } }
+                          })
+            started?(id)
         }
+    }
+
+    /// Stops the package save whose command id is `request` (#2407,
+    /// capability `package_progress`): it ends with the engine's
+    /// "Export cancelled" sentence and leaves no `.tmp`.
+    public func libraryCancel(request: Int) {
+        send(command: "library_cancel", arguments: ["request": request])
     }
 
     /// One `LibraryReady` event → the typed result or its error.

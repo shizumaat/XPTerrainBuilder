@@ -264,6 +264,9 @@ TILE_PACKAGE = (
      "package", "INTO_PACK"),
     ("pack_package_notice", "BuildModel.swift", "case .packPackage",
      "package", "on_pack_package"),
+    # #2407: the save's progress with Cancel, then Saved/Reveal or why not.
+    ("export_progress", "TilePackageSheets.swift", "TilePackageRunView(run:",
+     "package", "QTPKGRUN"),
 )
 
 #: The tile pane's Modified airports row, its actions left to right (owner
@@ -1272,6 +1275,15 @@ def test_the_package_actions_have_one_home_in_each_app(window):
                      ("applyFixes", QTPKG.APPLY_FIXES)):
         said = re.search(r'static let %s = "([^"]+)"' % name, kit)
         assert said and said.group(1) == qt, name
+    from tile_bundle import progress as PROGRESS
+    run = QTPKG.QTPKGRUN
+    for name, qt in (("exporting", run.EXPORTING), ("reading", run.READING),
+                     ("writing", run.WRITING), ("cancel", run.CANCEL),
+                     ("cancelling", run.CANCELLING), ("failedTitle", run.FAILED_TITLE),
+                     ("cancelled", PROGRESS.CANCELLED)):
+        said = re.search(r'static let %s = "([^"]+)"' % name, kit)
+        assert said and said.group(1) == qt, name
+    assert "QTPKGRUN.run(" in inspect.getsource(QTPKG.export)
     owners = window.export_package_action.associatedObjects()
     assert "&File" in [getattr(o, "title", lambda: "")() for o in owners]
     menu = QTTILEMENU.tile_menu(window, 30, 31, "", export_package=lambda: None)

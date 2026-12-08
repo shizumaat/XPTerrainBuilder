@@ -38,7 +38,8 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
 - ONE-MISS CAP (RULINGS 2026-11-11c): an Opus round misses → stop it, launch
   a Fable `scout` with `TWO-ROUND-CAP-REVIEW: <issue> <the failed round(s)>`
   to write a new spec (never implements; no per-launch yes); a fresh Opus
-  lane runs it; a second miss goes to the owner.
+  lane runs it. The cap counts per OBJECTIVE, not per spec: two misses on
+  one objective → an architecture review, then the owner (RULINGS 2026-12-07a (8)).
 - LANES ARE RESOURCE-AWARE (owner 2026-11-25T18:11-18:12Z, after a 217 GB
   swap-out): use all available resources but scale back when other apps
   need them — heavy jobs (capture/replay/build/census) admit by memory
@@ -61,7 +62,10 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
   give net lines ± and new public symbols, plus a "Process" line on friction.
 - Sim reads: check the app version in the build log; hand over as "quit the
   app and open XPTerrainBuilder-<v>.app". Time matters: earliest correct result.
-- Plan of record: `Ortho4XP/docs/specs/zero-airside-plan-20260903.md`.
+- Plan of record: airside `Ortho4XP/docs/specs/zero-airside-plan-20260903.md`;
+  object seating `Ortho4XP/docs/specs/seating-architecture-review-20261205.md`
+  + the Beta 12 seating spec (to come). Seating briefs cite RULINGS 2026-12-07d
+  (principles, numbers, bar template); never "0 movers" or "count ≤ control".
 
 ## Issues and beta gate
 
@@ -102,7 +106,6 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
 
     venv/bin/python tools/harness/build_airport.py ICAO [--tile LAT LON] [--dem M]
     venv/bin/python tools/harness/census.py PATCH.osm [...]
-    venv/bin/python tools/harness/oracle.py ICAO
     venv/bin/python tools/harness/drawn_gate.py ICAO --tag T [--site NAME=LAT,LON[,R]] [--against BASE.json]
     tools/harness/lane_worktree.sh {up|check|down|data} NAME [REF]
 

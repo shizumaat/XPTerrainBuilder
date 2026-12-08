@@ -14,7 +14,9 @@ from __future__ import annotations
 
 __all__ = ["MODES", "MODE_RANK", "LEGACY_TRUE", "LEGACY_FALSE", "DEFAULT_MODE",
            "normalize_mode", "mode_admits", "resolved_auto_patch_mode",
-           "resolved_inset_mode", "inset_keys", "INSET_EXCLUDED"]
+           "resolved_inset_mode", "inset_keys", "INSET_EXCLUDED",
+           "tile_inset_keys", "inset_admits", "patched_heliports",
+           "tile_icao_keys", "GRADED_HELIPORT", "grades_heliport"]
 
 #: Ordered weakest → strongest.  ``None`` < ``ICAO`` < ``All``.
 MODES = ("None", "ICAO", "All")
@@ -127,13 +129,20 @@ def resolved_inset_mode(tile) -> str:
 INSET_EXCLUDED = "inset_excluded"
 
 
-def inset_keys(dico_airports, mode: str) -> list:
+def inset_keys(dico_airports, mode: str, heliports=()) -> list:
     """The ``dico_airports`` keys the inset selection *mode* admits.
 
     Tuple-keyed unnamed strips are skipped before the predicate, as the
     box builder already does; so is a record marked
-    :data:`INSET_EXCLUDED`.
+    :data:`INSET_EXCLUDED`.  *heliports* (codes, see
+    :func:`patched_heliports`) are admitted whatever their code unless
+    *mode* is ``"None"`` (RULINGS 2026-12-08a).
     """
+    if mode not in MODES:
+        mode = normalize_mode(mode, "airport_elevation_insets",
+                              warn=_ui_warn)
+    extra = ({str(code).strip().upper() for code in heliports}
+             if mode != "None" else set())
     out = []
     for key in dico_airports:
         if not isinstance(key, str):
@@ -141,6 +150,68 @@ def inset_keys(dico_airports, mode: str) -> list:
         record = dico_airports[key]
         if isinstance(record, dict) and record.get(INSET_EXCLUDED):
             continue
-        if mode_admits(str(key).strip().upper(), mode):
+        code = str(key).strip().upper()
+        if code in extra or mode_admits(code, mode):
             out.append(key)
     return out
+
+
+def grades_heliport(candidate) -> bool:
+    """Is the patch-selection *candidate* a CIFP-less heliport the tile
+    grades?  THE one admit rule (RULINGS 2026-12-08f): any patch grades
+    it -- the picker's auto patch (disposition ``"patch"``) or an applied
+    user-edited / custom patch (``"manual"``, whatever the picker says)."""
+    return (not getattr(candidate, "cifp_file", "")
+            and getattr(candidate, "disposition", "") in ("patch", "manual"))
+
+
+def patched_heliports(tile) -> frozenset:
+    """The codes of the CIFP-less heliports this tile's derived patch
+    selection (``tile.auto_patch_selection``) grades
+    (:func:`grades_heliport`: the ``auto_patch_heliports`` picker of
+    RULINGS 2026-12-07f, or an applied edited/custom patch, 12-08f).  A
+    graded heliport is a graded airport to every ICAO-airport setting
+    (RULINGS 2026-12-08a, 12-08d): elevation inset, sharper imagery,
+    bathymetry anchor, flat-site prep.  Empty when no selection was
+    derived (a neighbour tile read for its boundaries, a step run on its
+    own)."""
+    return frozenset(
+        str(candidate.icao).upper()
+        for candidate in (getattr(tile, "auto_patch_selection", None) or ())
+        if grades_heliport(candidate))
+
+
+def tile_inset_keys(tile, dico_airports) -> list:
+    """THE tile's inset selection: :func:`inset_keys` under the tile's
+    inset mode, plus the heliports its patch selection grades."""
+    return inset_keys(dico_airports or {}, resolved_inset_mode(tile),
+                      patched_heliports(tile))
+
+
+def inset_admits(tile, code) -> bool:
+    """Does the tile's inset selection admit the airport *code*?"""
+    mode = resolved_inset_mode(tile)
+    code = str(code or "").strip().upper()
+    return mode != "None" and (mode_admits(code, mode)
+                               or code in patched_heliports(tile))
+
+
+#: A ``dico_airports`` record carrying this key is a heliport the tile's
+#: patch selection grades, stamped by the vector step into the persisted
+#: ``Data*.apt`` so a step run after a REUSED vector step (no derived
+#: selection) still admits it (RULINGS 2026-12-08d).
+GRADED_HELIPORT = "graded_heliport"
+
+
+def tile_icao_keys(tile, dico_airports) -> list:
+    """THE aerodromes an ``"ICAO"``-mode ``dico_airports`` consumer admits
+    (the sharper-imagery cover, RULINGS 2026-12-08d): the keys whose
+    ``key_type`` is ``"icao"``, plus the heliports the tile grades
+    (:func:`patched_heliports`, or a record stamped
+    :data:`GRADED_HELIPORT`)."""
+    heliports = patched_heliports(tile)
+    return [key for (key, record) in (dico_airports or {}).items()
+            if (isinstance(record, dict)
+                and (record.get("key_type") == "icao"
+                     or record.get(GRADED_HELIPORT)))
+            or (isinstance(key, str) and key.strip().upper() in heliports)]

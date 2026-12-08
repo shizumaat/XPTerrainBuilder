@@ -155,3 +155,14 @@ def test_two_placements_of_one_group_on_two_terrains_take_one_zero(tmp_path):
           for s in ss.splits for b in s.bodies}
     assert len(zs) == 1, zs
     assert ss.counts.get("one_zero_groups_median_ground") == 1
+
+
+def test_a_parted_group_is_found_by_its_parts():
+    """Review beta12-r2 §6 B: a record whose id is no footprint group (a
+    group parted from it) is keyed by the footprint group its parts sit
+    in; two seats on one footprint group: the one with most parts there."""
+    p = _P([{"gid": 50, "z0": 7.0, "source": "airside", "pids": [1, 2, 3]},
+            {"gid": 60, "z0": 9.0, "source": "rides", "pids": [4]}])
+    p.footprint_groups = [[1, 7], [2, 7], [3, 7], [4, 7]]
+    got = OZ.published(p)
+    assert {k: v.z0 for k, v in got.items()} == {"fu:g7": 7.0}

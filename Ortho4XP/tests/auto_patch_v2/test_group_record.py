@@ -142,7 +142,7 @@ def test_the_door_line_is_the_modal_bottom_of_the_airside_frontage():
     c, g = _grid(h)
     near = lambda e, n: np.asarray(n) < 1.0          # noqa: E731  the apron south
     to_ll = lambda e, n: (np.asarray(n) * 1e-5, np.asarray(e) * 1e-5)  # noqa: E731
-    stretches, door, modal, air, _old, _meets = GP.read(c, g, near, UL.LEVEL_DZ, to_ll, 3.0,
+    stretches, door, modal, air, _meets = GP.read(c, g, near, UL.LEVEL_DZ, to_ll, 3.0,
                                                            1.0)
     assert door is not None and abs(door.y - 2.97) < 0.05
     assert door.stations == 10 and door.spread_m < 0.05

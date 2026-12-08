@@ -249,9 +249,6 @@ class GroupRecord:
     #: the door line's modal cells ``((e, n), ...)`` in the airport frame,
     #: where the seat reads the solved airside (§3.1; in memory only)
     door_xy: tuple = _dc.field(default=(), compare=False)
-    #: R2's seat view ``(cls, door_line, door_xy, z0_est)`` the seat reads
-    #: until lane lb12r2b's step B (in memory only; step A is seat-neutral)
-    legacy: tuple = _dc.field(default=(), compare=False)
 
     @property
     def excepted(self) -> bool:

@@ -118,17 +118,38 @@ def _rows(raw: _t.Any) -> _t.Iterator[tuple[int, float, str]]:
         yield int(gid), float(z), str(src or "")
 
 
+def _root_of(gid: int, pids: _t.Any, fg: _t.Mapping[int, int]) -> tuple[int, int]:
+    """``(footprint group, parts voting it)`` of a seat: the footprint group
+    most of its parts sit in (a parted record is found by its parts, review
+    ``beta12-r2-review`` §6 B), else its own id."""
+    from collections import Counter
+    votes = Counter(fg[int(p)] for p in pids or () if int(p) in fg)
+    return votes.most_common(1)[0] if votes else (int(gid), 0)
+
+
 def published(plan: _t.Any) -> dict[str, GroupSeat]:
     """``group root -> GroupSeat`` read off the rebake plan's ``group_seats``
     (B1, RULINGS 2026-12-04a; ``footprint_view.group_root`` spells the
-    root); empty when the plan carries none or it cannot be read."""
+    root), each seat keyed by the footprint group its PARTS sit in
+    (``footprint_groups``; a footprint group two seats share takes the one
+    with most parts in it); empty when the plan carries none or it cannot
+    be read."""
     from .footprint_view import group_root
     raw = getattr(plan, "group_seats", None)
     if not raw:
         return {}
     try:
-        return {group_root(g): GroupSeat(z, f"published:{s}" if s else "published")
-                for g, z, s in _rows(raw)}
+        fg = {int(p): int(g) for p, g in getattr(plan, "footprint_groups", None) or ()}
+        pids = {} if hasattr(raw, "items") else {
+            int(r["gid"]): r.get("pids") for r in raw
+            if hasattr(r, "get") and r.get("gid") is not None}
+        best: dict[str, tuple[int, GroupSeat]] = {}
+        for g, z, s in _rows(raw):
+            root, n = _root_of(g, pids.get(g), fg)
+            k = group_root(root)
+            if k not in best or n > best[k][0]:
+                best[k] = (n, GroupSeat(z, f"published:{s}" if s else "published"))
+        return {k: v for k, (_n, v) in best.items()}
     except (TypeError, ValueError, IndexError, KeyError, AttributeError):
         return {}
 

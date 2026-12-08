@@ -39,7 +39,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Probe", "Verdict", "pieces"]
+__all__ = ["Probe", "pieces"]
 
 
 @_dc.dataclass(frozen=True)
@@ -66,7 +66,7 @@ class Probe:
 
 
 @_dc.dataclass(frozen=True)
-class Verdict:
+class _Verdict:
     """``piece``: ``air`` | ``standing``; ``carrier`` the group it rides
     (``None``: none in reach) and ``host`` the row's standing group it was
     placed with (``None``: none read)."""
@@ -103,8 +103,8 @@ def _mains(probes: _t.Mapping[int, Probe]) -> tuple[dict[str, int], dict[str, in
 
 
 def pieces(probes: _t.Mapping[int, Probe], storey: float, reach_m: float
-           ) -> dict[int, Verdict]:
-    """``gid -> Verdict`` of every PIECE among ``probes`` (module doc)."""
+           ) -> dict[int, _Verdict]:
+    """``gid -> verdict`` of every PIECE among ``probes`` (module doc)."""
     main, holders = _mains(probes)
     cand: dict[int, set[int]] = {}
     for gid, p in probes.items():
@@ -113,7 +113,7 @@ def pieces(probes: _t.Mapping[int, Probe], storey: float, reach_m: float
                                          for r in p.rows):
             cand[gid] = mains
     air: dict[int, "int | None"] = {}
-    out: dict[int, Verdict] = {}
+    out: dict[int, _Verdict] = {}
     for gid, mates in sorted(cand.items()):
         p = probes[gid]
         hosts = sorted((h for h in mates if probes[h].z0 is not None and h not in cand),
@@ -127,11 +127,11 @@ def pieces(probes: _t.Mapping[int, Probe], storey: float, reach_m: float
         if up:
             air[gid] = host
         else:
-            out[gid] = Verdict("standing", None, host)
+            out[gid] = _Verdict("standing", None, host)
     stand = [g for g, p in sorted(probes.items()) if p.takes and g not in air
              and len(p.boxes)]
     if not stand:
-        return {**out, **{g: Verdict("air", None, h) for g, h in air.items()}}
+        return {**out, **{g: _Verdict("air", None, h) for g, h in air.items()}}
     boxes = np.concatenate([np.asarray(probes[g].boxes, float).reshape(-1, 4) for g in stand])
     owner = np.concatenate([np.full(len(probes[g].boxes), g) for g in stand])
     for gid, host in sorted(air.items()):
@@ -140,5 +140,5 @@ def pieces(probes: _t.Mapping[int, Probe], storey: float, reach_m: float
         for g, x in zip(owner[d <= reach_m].tolist(), d[d <= reach_m].tolist(), strict=True):
             near[g] = min(near.get(g, x), x)
         best = min(((g not in cand[gid], x, g) for g, x in near.items()), default=None)
-        out[gid] = Verdict("air", None if best is None else best[2], host)
+        out[gid] = _Verdict("air", None if best is None else best[2], host)
     return out

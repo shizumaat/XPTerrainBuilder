@@ -13,7 +13,7 @@ RECORD -- ``groups`` of ``o4_v2_rebake_<ICAO>.json`` -- read on
 * ``R_contact`` -- ``z0 + y - S`` at the record's own contact samples
   (``contacts``): bar 0.05 m on pavement roles, 0.5 m elsewhere; ``+``
   floats, ``-`` buried.  Judged where the seat reads them (every source
-  but ``airside``, ``held``, ``groundside`` and ``rides``).
+  but ``airside``, ``held``, ``groundside``, ``rides`` and ``authored``).
 * ``R_carried`` -- a carried piece's z0 less its carrier's; bar 0.05 m.
 * ``unseated`` -- a non-excepted record with no seat (bar 0).
 * ``held_off`` -- a level over a pad standing a storey or more off
@@ -57,8 +57,9 @@ STOREY_M = 3.0
 #: join radius to the control (``drawn_observer.JOIN_M``)
 JOIN_M = 30.0
 _MLAT = 111132.0
-#: seats whose zero is not read off the contact samples
-_NOT_CONTACT = ("airside", "held", "groundside")
+#: seats whose zero is not read off the contact samples (a door, a pad, a
+#: carrier; ``authored``: a piece in the air keeps its height over its ground)
+_NOT_CONTACT = ("airside", "held", "groundside", "rides", "authored")
 
 
 def _gaps(cells, z, surface):
@@ -269,6 +270,9 @@ def _control(path):
 
 
 def main(argv=None) -> int:
+    # the console is UTF-8 before anything prints (#171): ONE derivation site
+    import O4_Console_Encoding as _o4console
+    _o4console.configure_console_streams()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("icao")
     ap.add_argument("dir", help="a replay's --emit DIR --rebake-plan products")

@@ -146,18 +146,15 @@ def _lowest_near(c: _t.Any, g: _t.Any, reach_m: float) -> np.ndarray:
 
 def read(c: _t.Any, g: _t.Any, near: _t.Callable, tol: float, to_ll: _t.Callable,
          reach_m: float, band_m: float
-         ) -> tuple[tuple[Stretch, ...], "DoorLine | None", np.ndarray, np.ndarray, tuple,
+         ) -> tuple[tuple[Stretch, ...], "DoorLine | None", np.ndarray, np.ndarray,
                     np.ndarray]:
-    """``(stretches, door line, door cells, airside cells, legacy, meets)`` of one
+    """``(stretches, door line, door cells, airside cells, meets)`` of one
     group's contact map ``c`` on its grid ``g`` (module doc); ``near`` is
     :func:`airside_near`'s, ``tol`` the level tolerance, ``reach_m``
     (``pad_frontage_m``) and ``band_m`` (the contact band) the
     ground-meeting test.  The airside cells are every cell of the group
     within the touching value of the airside (the witness rule ``airside``
-    reads them, §3.4).  ``legacy``: R2's door ``(door line, its cells)``
-    over every airside ground-meeting cell, wall bottom or not -- the seat
-    reads it until round lb12r2b's step B moves it onto the wall door.
-    ``meets``: per cell whether it is ground-meeting."""
+    reads them, §3.4).  ``meets``: per cell whether it is ground-meeting."""
     import dataclasses as _dc
     low = _lowest_near(c, g, reach_m)
     meets = c.h <= low + band_m
@@ -166,7 +163,6 @@ def read(c: _t.Any, g: _t.Any, near: _t.Callable, tol: float, to_ll: _t.Callable
     face = np.where(is_air[st], "airside", "ground")
     door, modal = door_line(c, g, np.nonzero(is_air & meets & c.walls())[0], tol, to_ll,
                             MULTI_MIN)
-    legacy = door_line(c, g, np.nonzero(is_air & meets)[0], tol, to_ll)
     behind = _dc.replace(c, h=np.where(np.isfinite(low), low, c.h))
     return (_stretches(behind, g, st, face, tol, to_ll), door, modal,
-            np.nonzero(is_air)[0], legacy, meets)
+            np.nonzero(is_air)[0], meets)

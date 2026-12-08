@@ -6,12 +6,11 @@ Per capture, the GROUP RECORDS (``airport/group_record.build``, the pack
 stage's own builder) with, per record that has a door either way, is a
 piece or was asked the isolated witness:
 
-* the OLD door (R2's: over every airside ground-meeting cell) and the WALL
-  door (§2: wall bottoms only; ``others`` its second contacts), each
-  ``y`` / cells, and ``dz0`` = old ``y`` - wall ``y`` (the zero's change
-  at the same solved apron);
-* the class (old -> new: ``isolated`` admitted by §3's surface-free
-  witnesses, or the refusal), the piece verdict (``air`` / ``standing``,
+* the WALL door (§2: wall bottoms only; ``others`` its second contacts),
+  ``y`` / cells (S0's OLD door column, R2's over every airside
+  ground-meeting cell, is frame ``lb12r2b/stepA/s0``: step B deleted it);
+* the class (``isolated`` admitted by §3's surface-free witnesses, or the
+  refusal), the piece verdict (``air`` / ``standing``,
   its host and carrier, §4 rule 0) and the record's place.
 
 Then the groups with NO water cell (M4) and why: no cluster holds their
@@ -75,16 +74,11 @@ def doors_of(path: str) -> dict:
     recs, st = _grec.build(airport, law)
     rows = []
     for r in recs:
-        old = r.legacy[1] if len(r.legacy) > 1 else None
         iso = st["isolated"].get(r.gid, "")
-        if old is None and r.door_line is None and not r.piece and iso is None:
+        if r.door_line is None and not r.piece and r.cls != "isolated":
             continue
-        if old is None and r.door_line is None and not r.piece and r.legacy[0] != "building":
-            continue
-        new = r.door_line
-        rows.append({"gid": r.gid, "at": r.at, "cls": f"{r.legacy[0]}->{r.cls}",
-                     "iso": iso, "old": _door(old), "wall": _door(new),
-                     "dz0": (None if old is None or new is None else round(old.y - new.y, 3)),
+        rows.append({"gid": r.gid, "at": r.at, "cls": r.cls,
+                     "iso": iso, "wall": _door(r.door_line),
                      "piece": r.piece, "carrier": r.carrier,
                      "host": (st["piece"].get(r.gid) or (None, None, None))[2],
                      "rows": list(r.rows[:2]), "parts": len(r.pids)})
@@ -110,16 +104,14 @@ def doors_lines(res: dict) -> list[str]:
     out = [f"== DOORS {res['icao']}: classes {res['classes']}; isolated witness "
            f"{dict(res['isolated'])}; pieces (verdict, carried) {dict(res['pieces'])}; "
            f"{res['seconds']:.1f} s",
-           "  gid      class               old door        wall door       dz0    "
-           "piece/carrier  place  rows"]
+           "  gid      class               wall door       piece/carrier  place  rows"]
     for x in res["rows"]:
         at = "-" if x["at"] is None else f"{x['at'][0]:.6f},{x['at'][1]:.6f}"
         pc = (f"{x['piece']}/g{x['carrier']}" if x["carrier"] is not None else x["piece"]
               or "-")
-        dz = "-" if x["dz0"] is None else f"{x['dz0']:+.2f}"
         iso = "" if x["iso"] in ("", None) else f" ({x['iso']})"
-        out.append(f"  g{x['gid']:<7d} {x['cls'] + iso:19s} {_d(x['old']):15s} "
-                   f"{_d(x['wall']):15s} {dz:6s} {pc:14s} {at}  {','.join(x['rows'])}")
+        out.append(f"  g{x['gid']:<7d} {x['cls'] + iso:19s} {_d(x['wall']):15s} "
+                   f"{pc:14s} {at}  {','.join(x['rows'])}")
     out.append(f"  no water cell (M4): {len(res['dry'])}")
     out += [f"    g{x['gid']} @{x['at']}: {x['why']}" for x in res["dry"]]
     return out

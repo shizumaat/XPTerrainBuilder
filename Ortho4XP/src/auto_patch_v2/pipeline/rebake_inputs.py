@@ -790,7 +790,12 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None,
     excluded |= {str(r["id"]) for r in authored if r.get("seat") == _ts.PORTAL_SEAT}
     from ..constraints.group_seat import published as _published
     from ..constraints.group_seat import record_seat
-    group_seats = _published((seat_report or {}).get("seats"), surf)
+    read_by: dict = {}
+    group_seats = _published((seat_report or {}).get("seats"), surf, planar=pm, law=law,
+                             airport=airport, counts=read_by)
+    if read_by:
+        print(f"[{getattr(airport, 'icao', '')}] group seats read on the solved surface "
+              f"(review beta12-r2 §4 rules 0, 4-6, isolated): {read_by}")
     seat_of = {int(r["gid"]): r for r in group_seats}
     clash = {int(c["gid"]): c for c in (seat_report or {}).get("conflicts", ())}
     return {

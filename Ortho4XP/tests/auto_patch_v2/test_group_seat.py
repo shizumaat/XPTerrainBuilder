@@ -90,7 +90,7 @@ class _PM:
 
 def test_pins_are_hard_and_dead_rows_leave():
     pm = _PM({7: ("building", [1, 2, 3, 4]), 8: ("apron", [4, 5])})
-    seat = gs.GroupSeat(5, 100.0, "ground", (1, 2), ((7, "building9", -2.0),))
+    seat = gs.GroupSeat(5, 100.0, "held", (1, 2), ((7, "building9", -2.0),))
     cs = ConstraintSet(
         pins=(Pin(3, 50.0, SRC),),                          # a hard pin is kept
         diffs=(Diff(2, 9, 0.05, 5.0, PAD),),                # reaches ground: live
@@ -343,15 +343,38 @@ def test_groups_are_the_object_stages_cut_view(monkeypatch):
     assert got == ({1: 7, 2: 7, 3: 7}, frozenset())
 
 
-def test_a_contactless_group_takes_its_row_mate_s_zero():
-    """One placement row, one ``y = 0``: a group with no contact cell reads
-    the seat of a group sharing its row, each side's offset of that row."""
-    def rec(gid, *rows):
-        return SimpleNamespace(gid=gid, members=tuple(
-            SimpleNamespace(row=r, offset_m=o) for r, o in rows))
-    seats = [gs.GroupSeat(1, 10.0, "airside", (), stations=40),
-             gs.GroupSeat(2, 12.0, "ground", (), stations=3)]
-    recs = [rec(1, ("a", 0.5)), rec(2, ("a", 0.0), ("b", 0.0))]
-    assert gs._row_mate(rec(9, ("a", -1.0)), seats, recs) == (11.5, "airside")
-    assert gs._row_mate(rec(9, ("b", 0.0)), seats, recs) == (12.0, "ground")
-    assert gs._row_mate(rec(9, ("c", 0.0)), seats, recs) is None
+def test_the_seats_read_at_publication_on_the_solved_surface():
+    """Review beta12-r2 §4 rules 0, 4-6 and §3: read on the solved surface
+    after stage 2 -- a pad-less group at median(S - y), a piece in the air
+    on its own ground, an aircraft on its feet, a carried piece at its
+    carrier's zero; a refused isolated witness falls to rule 5."""
+    from auto_patch_v2.constraints import group_publish as GPB
+
+    class _Read:
+        def at(self, lat, lon):
+            return (100.0 + lon, True, "apron") if lat >= 0 else (100.0, False, None)
+
+    def rec(gid, contacts=(), at=None, ground_y=None, carrier=None):
+        return SimpleNamespace(gid=gid, contacts=contacts, at=at, ground_y=ground_y,
+                               carrier=carrier)
+    recs = {1: rec(1, ((0.0, 0.0, 0.5), (0.0, 0.2, 0.5), (0.0, 0.4, 0.5))),
+            2: rec(2, at=(0.0, 1.0), ground_y=-2.0),
+            3: rec(3, ((0.0, 0.0, 0.0), (0.0, 0.04, 0.0), (0.0, 0.08, 0.0))),
+            4: rec(4, carrier=1),
+            5: rec(5, ((-1.0, 0.0, 0.0),))}
+    rows = [{"gid": 1, "z0": 0.0, "source": "ground", "read": "contacts"},
+            {"gid": 2, "z0": 0.0, "source": "authored", "read": "authored"},
+            {"gid": 3, "z0": 0.0, "source": "isolated", "read": "isolated"},
+            {"gid": 4, "z0": 0.0, "source": "rides", "read": "rides"},
+            {"gid": 5, "z0": 0.0, "source": "isolated", "read": "isolated"},
+            {"gid": 6, "z0": 42.0, "source": "airside"}]
+    out, counts = GPB.resolve(rows, recs, _Read(), Law.load())
+    z = {r["gid"]: r for r in out}
+    assert z[1]["z0"] == 99.7 and z[2]["z0"] == 103.0 and z[6]["z0"] == 42.0
+    # Z = max(median r, max r - motion step): 100.04 vs 100.08 - step
+    assert z[3]["z0"] == 100.04 and z[3]["source"] == "isolated"
+    assert z[4]["z0"] == 99.7 and z[4]["source"] == "rides"
+    assert z[5]["source"] == "ground" and z[5]["refused"] == "no_surface"
+    assert z[5]["z0"] == 100.0
+    assert counts["rides"] == 1 and counts["isolated"] == 2
+

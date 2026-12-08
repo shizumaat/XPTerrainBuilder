@@ -43,7 +43,7 @@ def test_a_piece_in_the_air_rides_the_group_within_reach():
           2: _probe({"A"}, 1, low=8.0, dem=100.0, box=(2, 0)),
           3: _probe({"B"}, 5, z0=100.0, line=0.0, box=(50, 0))}
     got = GPC.pieces(pr, 3.0, 2.0)
-    assert got[2] == GPC.Verdict("air", 1, 1)
+    assert (got[2].piece, got[2].carrier, got[2].host) == ("air", 1, 1)
     assert 3 not in got and 1 not in got           # main bodies are no pieces
 
 
@@ -84,9 +84,7 @@ def test_the_door_line_reads_wall_bottoms_only():
     c, g = _water(h, wall)
     near = lambda e, n: np.asarray(n) < 1.0          # noqa: E731
     to_ll = lambda e, n: (np.asarray(n) * 1e-5, np.asarray(e) * 1e-5)  # noqa: E731
-    _st, door, _modal, _air, legacy, _meets = GP.read(c, g, near, UL.LEVEL_DZ, to_ll, 3.0,
-                                                      1.0)
-    assert legacy[0] is not None and abs(legacy[0].y - 1.5) < 0.05     # the belly led before
+    _st, door, _modal, _air, _meets = GP.read(c, g, near, UL.LEVEL_DZ, to_ll, 3.0, 1.0)
     assert door is not None and abs(door.y - 0.05) < 0.01 and door.stations == 3
     # fewer than MULTI_MIN wall cells: no door line
     wall[0, 9:] = False

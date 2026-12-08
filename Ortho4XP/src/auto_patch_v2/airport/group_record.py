@@ -488,7 +488,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
         rd, how, ev = group_read(c, sc, kw, cells_min)
         tr += time.perf_counter() - t1
         g = _ul._Grid(c)
-        stretches, door, modal, air, legacy, meets = _perimeter(
+        stretches, door, modal, air, meets = _perimeter(
             c, g, near, _ul.LEVEL_DZ, to_ll, float(kw["frontage_m"]), float(kw["band_m"]))
         dem = zdem(c.e, c.n)
         lows = (g.covers(np.concatenate([lv.cells for lv in rd.levels if lv.kind == "lower"]),
@@ -498,10 +498,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
         sdem = zdem(sc.e, sc.n) if sc is not None else np.zeros(0)
         z0 = _z0_estimate(modal, None if door is None else door.y, c, dem, sc, sdem, rd.root,
                           split, lows)
-        z0_l = _z0_estimate(legacy[1], None if legacy[0] is None else legacy[0].y, c, dem, sc,
-                            sdem, rd.root, split, lows)
-        reads[gid] = (c, g, rd, how, stretches, door, dem, air, z0, modal,
-                      (*legacy, z0_l), meets)
+        reads[gid] = (c, g, rd, how, stretches, door, dem, air, z0, modal, meets)
         stats["pieces"].extend((gid, *p) for p in rd.pieces)
         stats["candidates"].extend((gid, u) for u in rd.candidates)
     stats["reader_s"] = round(tr, 2)
@@ -512,7 +509,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
             if en is None:
                 continue
             for here, there in ((en.a, en.b), (en.b, en.a)):
-                z_other = reads.get(there.gid, (None,) * 12)[8]
+                z_other = reads.get(there.gid, (None,) * 11)[8]
                 if here.gid < 0 or z_other is None:
                     continue
                 x, y = to_xy(np.array([here.at[1]]), np.array([here.at[0]]))
@@ -524,7 +521,6 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
     iso = _isolated(airport, law, cls, members_of, part_of, frozenset(seat.adapted))
     stats["isolated"] = iso
     stats["piece"] = {g: (v.piece, v.carrier, v.host) for g, v in verdicts.items()}
-    legacy_cls = dict(cls)
     for gid, why in iso.items():
         if why is None and getattr(verdicts.get(gid), "piece", "") != "air":
             cls[gid] = "isolated"
@@ -558,8 +554,7 @@ def build(airport: _t.Any, law: _t.Any) -> tuple[tuple[GroupRecord, ...], dict]:
                           ground_y=(None if vd is None else
                                     round(-float(agl.get(pids[0], 0.0)), 3)),
                           map_keys=tuple(sorted(keys.get(gid, ()), key=str)),
-                          under_keys=ukeys.get(gid, ()),
-                          legacy=(legacy_cls[gid], None, (), None))
+                          under_keys=ukeys.get(gid, ()))
         if gid in reads:
             rec = _with_levels(rec, reads[gid], land.get(gid, ()), storey, split,
                                float(kw["band_m"]), to_ll, judge, float(kw["level_min_m2"]))
@@ -578,8 +573,7 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
                  ) -> GroupRecord:
     """``rec`` with its levels, perimeter, door line, zero and samples; the
     levels' rings drop pieces under ``min_m2`` (:func:`_outline`)."""
-    c, g, rd, how, stretches, door, dem, air, z0, modal = got[:10]
-    (old, old_modal, z0_l), meets = got[10], got[11]
+    c, g, rd, how, stretches, door, dem, air, z0, modal, meets = got
     airside = np.zeros(len(c.h), dtype=bool)
     airside[air] = True
     taken = np.zeros(len(c.h), dtype=bool)
@@ -595,7 +589,6 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
     root = _level("root", rd.root, len(near_root) * g.s * g.s, 1, root_cells, c, g, to_ll,
                   why=f"root:{how}", min_m2=min_m2)
     door_at = modal[::max(1, -(-len(modal) // DOOR_MAX))] if door is not None else ()
-    old_at = old_modal[::max(1, -(-len(old_modal) // DOOR_MAX))] if old is not None else ()
     # O5's posts: the uprights whose bottoms reach a floor the ground meets
     # (the root or an accepted level, within the contact band); a fascia or
     # an eave hanging in the air is no post
@@ -613,9 +606,7 @@ def _with_levels(rec: GroupRecord, got: tuple, ends: _t.Sequence, storey: float,
                        door_xy=tuple((float(c.e[i]), float(c.n[i])) for i in door_at),
                        door_cells=tuple(p[:2] for p in _ll_of(modal, c, c.h, to_ll, CELLS_MAX)),
                        contacts=_ll_of(_contact_level(c, meets, LEVEL_DZ), c, c.h, to_ll,
-                                       CELLS_MAX),
-                       legacy=(rec.legacy[0], old,
-                               tuple((float(c.e[i]), float(c.n[i])) for i in old_at), z0_l))
+                                       CELLS_MAX))
 
 
 def _lowest_feet(parts: _t.Sequence[_t.Any], law: _t.Any) -> tuple:
@@ -658,8 +649,7 @@ def with_planar(airport: _t.Any, planar: _t.Any, law: _t.Any) -> _t.Any:
     # RULINGS 2026-12-07g: the record's class is the class -- an excepted
     # group holds no map, a building group every map it carries the vote of
     from ..model.group_record import EXCEPTED
-    skip = frozenset(r.gid for r in recs
-                     if (r.legacy[0] if r.legacy else r.cls) in EXCEPTED)
+    skip = frozenset(r.gid for r in recs if r.cls in EXCEPTED)
     ukeys = _keys_of(map_groups(airport, sp.groups, skip, sp.adapted))
     return _dc.replace(airport, group_records=tuple(
         _dc.replace(r, adapted_pids=tuple(p for p in r.pids if p in sp.adapted),

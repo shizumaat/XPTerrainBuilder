@@ -21,32 +21,39 @@ THE PADS (``constraints/group_pads``): a pad is the group's whose cluster it
 was minted for, at the level of the group's contact cells over it; two pads
 of one group sharing a vertex are one level.
 
-THE SEAT, in the owner's order (12-04b (2), spec §3.2):
+THE SEAT, in the owner's order (review ``beta12-r2-review-20261207`` §4,
+replacing core §3.2):
 
-1. ``airside`` -- THE DOOR LINE (§3.1, 12-07a (4)): ``z0 = A - y``, ``y``
-   the record's door line (the modal authored bottom of its airside-facing
+0. ``rides`` -- a PIECE IN THE AIR (``airport/group_piece``) with a carrier
+   is a member of that group at its zero (read at publication, after it).
+1. ``airside`` -- THE DOOR LINE (§2, 12-07a (4)): ``z0 = A - y``, ``y``
+   the record's WALL door line (the modal bottom of its airside-facing
    walls) and ``A`` the median of stage 1's solved airside level at the
-   door line's cells (a cell on a HELD block reads its datum ``D``, the
-   pavement solve's weld, 09-30f; the source is ``airside`` either way).  Its held pads are reported (``multi``; a storey off: ``held_off``,
-   R4 G2c ties them).  Else a pad the group owns is a HELD block: ``z0 = D -
-   y_k`` of the held pad with the most contact cells (``held``); every other
-   held witness is reported (``multi``), and two more than one storey apart
-   and further than the airside pavement can join at its grade are a SEAT
-   CONFLICT (12-04e): the group is not seated, pinned or published, and the
-   build says so.
-2. ``groundside`` -- else its largest contact with groundside pavement
-   (roads, lots; a road ending on one of its pads is one): STAGE 2 places
-   the group (:data:`FREE`), rigid, where that pavement reaches it within
-   its grades; ``z0`` is read back off the solved pad.
-3. ``ground`` -- else the median ``ground - y`` over its ground contacts.
-4. A group with no underside map (no planar face under it) takes its door
-   line, else rule 3 as the pack stage read it (``GroupRecord.z0_est``),
-   else -- no contact cell at all -- the zero of a seated group sharing one
-   of its placement rows (one row, one ``y = 0``), else the DEM under its
-   root level; no pads.
+   airside face nearest each door cell (a HELD block's face reads its
+   datum ``D``, the pavement solve's weld, 09-30f).  Its held pads are
+   reported (``multi``; a storey off: ``held_off``, R4 G2c ties them).
+2. ``held`` -- no door line: ``z0 = D - y_k`` of the held pad with the most
+   contact cells; every other held witness is reported (``multi``), and
+   two more than one storey apart and further than the airside pavement
+   can join at its grade are a SEAT CONFLICT (12-04e): the group is not
+   seated, pinned or published, and the build says so.
+3. ``groundside`` / ``ground`` WITH PADS -- STAGE 2 places the group
+   (:data:`FREE`), rigid; ``z0`` is read back off the solved pad (its
+   estimate here: the largest groundside contact, else the median ``DEM -
+   y`` of its contacts).  A pad-carrying group with no pavement contact is
+   placed the same way (lane lb12r2b's reading: pins come only from rules
+   1-3, and no DEM value may pin).
+4. ``authored`` -- a piece in the air with no carrier: its own ground
+   (publication).
+5. a pad-less ``groundside`` / ``ground`` group (and a door with no reading
+   on one): ``median(S - y)`` over its largest contact level's cells, ``S``
+   the SOLVED surface, read at publication; nothing is pinned by it.
+6. no contact cell: its lowest footed parts' centres, as 5.
 
-A non-excepted group none of these seats is UNSEATED: counted and listed
-with its place (bar 0).
+``isolated`` (§3) is seated at publication by its class seat
+(``constraints/group_publish``).  A seat read at publication carries
+``read`` and its between-stages estimate; a non-excepted group with no
+estimate is UNSEATED: counted and listed with its place (bar 0).
 
 THE PINS (B1 on today's regions): each rim vertex of an owned pad that is a
 stage-2 unknown is pinned (``Linear`` both sides, as ``group_level.
@@ -96,9 +103,10 @@ _INTO_M = 0.1
 #: the least stations (cells, for a held pad) an other contact is reported with
 MULTI_MIN = 3
 #: the seats STAGE 2 places: the pads keep their own rows, rigid to each other
-FREE = frozenset({"groundside"})
+#: (a pad-less seat of these sources is read at publication and pins nothing)
+FREE = frozenset({"groundside", "ground"})
 #: every seat's source, in the owner's order (module doc)
-_SOURCES = ("airside", "held", "groundside", "ground")
+_SOURCES = ("rides", "airside", "held", "groundside", "ground", "authored", "isolated")
 #: the key of the stage-2 report and of the published seats
 REPORT_KEY = "group_seat"
 #: two pins on one vertex further apart than this leave it unpinned (m)
@@ -130,6 +138,11 @@ class GroupSeat:
     #: ``(face id, why)`` of its pads left to today's rows (``landing``: a
     #: registered level of its held block)
     kept: tuple[tuple[int, str], ...] = ()
+    #: the rule ``constraints/group_publish`` reads its zero by at
+    #: publication (``contacts`` | ``authored`` | ``isolated`` | ``rides``;
+    #: ``""``: seated here) and, riding, its carrier
+    read: str = ""
+    carrier: "int | None" = None
 
 
 def _cells(m: _t.Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -439,25 +452,23 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     and ``adapted_pids`` as ``airport/group_record.with_planar`` set them).
     ``out_rep`` takes the counters: ``classes``, ``unseated`` (with their
     place), ``conflicts``, ``held_off`` (a held pad a storey off the door
-    line's zero), ``off_patch`` (rule 3 as the pack read it), ``row_mate``
-    (no contact cell: a seated group sharing a row), ``no_contact`` (else
-    the DEM under its root), ``no_riser``."""
+    line's zero), ``no_riser``.  Rules 0 and 4-6 and ``isolated`` come out
+    with their ``read`` (module doc)."""
     from ..law.tables import storey_m
     from ..model.group_record import class_counts
     from ..model.planar import face_vertex_set
     from .group_pads import owned_pads
     from .precedence import view
     rep = out_rep if out_rep is not None else {}
-    recs = tuple(_legacy(r) for r in getattr(airport, "group_records", None) or ())
+    recs = tuple(getattr(airport, "group_records", None) or ())
     rep["classes"] = class_counts(recs)
     conflicts = rep.setdefault("conflicts", [])
     unseated = rep.setdefault("unseated", [])
     held_off = rep.setdefault("held_off", [])
-    rep["off_patch"] = rep["no_contact"] = rep["row_mate"] = 0
-    later: list = []
     if not recs:
         return []
     seat = [r for r in recs if not r.excepted]
+    iso = [r for r in recs if r.cls == "isolated"]
     skip = frozenset(r.gid for r in recs if r.excepted)
     cells, stations, groups = _record_maps(airport, seat)
     pads = owned_pads(planar, law, airport, groups, skip, cells) if cells else {}
@@ -472,6 +483,12 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     for rec in seat:
         gid = int(rec.gid)
         pids = tuple(sorted(int(p) for p in rec.pids if p not in set(rec.adapted_pids)))
+        if getattr(rec, "piece", "") == "air":
+            # rule 0 / rule 4: a piece in the air rides its carrier, else
+            # keeps its authored height over its own ground (publication)
+            how = "rides" if rec.carrier is not None else "authored"
+            out.append(_later(rec, pids, how, surf, to_xy))
+            continue
         own = pads.get(gid, ())
         hp = [p for p in own if p.how != "registered"
               and any(f in held_d for f, _r in p.faces)]
@@ -493,20 +510,26 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
             held_off.append({"gid": gid, "z0": round(door[0], 3),
                              "held": [round(z, 3) for z, _c in held],
                              "at": _place(rec, [], to_ll)})
-        got = None
-        if gid in cells:
-            paved = (any(s.face == "pavement" for s in rec.perimeter)
-                     or any(face_vertex_set(planar, planar.faces[f]) & surf.gs_vertices
-                            for p in own for f, _r in p.faces))
-            got = _seat_of(surf, stations[gid], cells[gid], door, held, paved)
-        elif door is not None:
-            got = (door[0], door[1], [], door[2])
-        if got is None and rec.z0_est is not None:
-            # 4: no map, or no ground read under it -- rule 3 as the pack read it
-            rep["off_patch"] += 1
-            got = (rec.z0_est, "ground", (), 0)
-        if got is None:
-            later.append(rec)           # no contact cell: read after its row-mates
+        paved = (any(s.face == "pavement" for s in rec.perimeter)
+                 or any(face_vertex_set(planar, planar.faces[f]) & surf.gs_vertices
+                        for p in own for f, _r in p.faces))
+        got = _seat_of(surf, (), (), door, held) if door is not None or held else None
+        if got is not None:
+            pass                                     # rules 1-2
+        elif own:
+            # rule 3: a group with pads stage 2 places (FREE), its estimate
+            # the contact median as R2 read it, else the DEM's
+            if gid in cells:
+                got = _seat_of(surf, stations[gid], cells[gid], None, [], paved)
+            if got is None:
+                got = (_estimate(rec, surf, to_xy), "groundside" if paved else "ground", (), 0)
+            if got[0] is None:
+                unseated.append({"gid": gid, "at": _place(rec, [], to_ll)})
+                continue
+        else:
+            # rules 5-6: pad-less -- read on the solved surface at publication
+            out.append(_later(rec, pids, "contacts", surf, to_xy,
+                              "groundside" if paved else "ground"))
             continue
         z0, src, multi, nst = got
         multi = [(c, z) for c, z in multi if c >= MULTI_MIN]
@@ -520,45 +543,41 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                          for f, r in p.faces)),
             tuple((int(c), round(float(z), 3)) for c, z in multi), int(nst),
             _feet(own), kept))
-    for rec in later:
-        got = _row_mate(rec, out, seat)
-        if got is not None:
-            rep["row_mate"] += 1
-        elif (z := _ground_at(surf, rec, to_xy)) is not None:
-            rep["no_contact"] += 1       # its y = 0 on the ground under its root
-            got = (z, "ground")
-        if got is None:
-            unseated.append({"gid": int(rec.gid), "at": _place(rec, (), to_ll)})
-            continue
-        out.append(GroupSeat(int(rec.gid), round(float(got[0]), 3), got[1], tuple(sorted(
-            int(p) for p in rec.pids if p not in set(rec.adapted_pids)))))
-    return out
-
-
-def _legacy(rec: _t.Any) -> _t.Any:
-    """Lane lb12r2b step A: the record as R2's seat read it (its class
-    before ``isolated``, the door over every airside ground-meeting cell,
-    that door's pre-solve zero); step B seats on the record itself."""
-    leg = getattr(rec, "legacy", ()) or ()
-    if not leg:
-        return rec
-    return _dc.replace(rec, cls=leg[0], door_line=leg[1], door_xy=leg[2], z0_est=leg[3])
-
-
-def _row_mate(rec: _t.Any, seats: _t.Sequence[GroupSeat], recs: _t.Sequence[_t.Any]
-              ) -> "tuple[float, str] | None":
-    """A contactless group's zero from a seated group sharing one of its
-    placement rows (one row, one ``y = 0``: each side's ``offset_m`` of
-    that row over its datum), the mate with the most stations; ``None``."""
+    for rec in iso:
+        # §3: its class seat, read at publication over its lowest feet
+        out.append(_later(rec, tuple(sorted(int(p) for p in rec.pids
+                                            if p not in set(rec.adapted_pids))),
+                          "isolated", surf, to_xy, "isolated"))
     by = {int(r.gid): r for r in recs}
-    mine = {m.row: m.offset_m for m in rec.members}
-    best = None
-    for s in seats:
-        mate = by.get(s.gid)
-        for m in getattr(mate, "members", ()) or ():
-            if m.row in mine and (best is None or s.stations > best[0]):
-                best = (s.stations, s.z0 + m.offset_m - mine[m.row], s.source)
-    return None if best is None else (best[1], best[2])
+    unseated.extend({"gid": s.gid, "at": _place(by[s.gid], [], to_ll)}
+                    for s in out if s.z0 != s.z0)    # no estimate: unseated
+    return [s for s in out if s.z0 == s.z0]
+
+
+def _estimate(rec: _t.Any, surf: _Surface, to_xy: _t.Callable) -> "float | None":
+    """The between-stages estimate of a seat read at publication: the
+    median ``DEM - y`` over its contact samples, else its pack-stage zero,
+    else the DEM under its root (its ``y = 0`` on the ground)."""
+    zs = [z - float(y) for la, lo, y in getattr(rec, "contacts", ()) or ()
+          if (z := surf.ground(*to_xy(float(lo), float(la)))) is not None]
+    if zs:
+        return float(np.median(zs))
+    return rec.z0_est if rec.z0_est is not None else _ground_at(surf, rec, to_xy)
+
+
+def _later(rec: _t.Any, pids: tuple, how: str, surf: _Surface, to_xy: _t.Callable,
+           source: "str | None" = None) -> "GroupSeat":
+    """A seat READ AT PUBLICATION (``constraints/group_publish``): no pads,
+    no pins; its ``z0`` the estimate (``nan``: none)."""
+    if how == "authored":
+        at = getattr(rec, "at", None)
+        g = None if at is None else surf.ground(*to_xy(float(at[1]), float(at[0])))
+        z = None if g is None else g - float(rec.ground_y or 0.0)
+    else:
+        z = _estimate(rec, surf, to_xy)
+    return GroupSeat(int(rec.gid), float("nan") if z is None else round(float(z), 3),
+                     source or how, pids, read=how,
+                     carrier=getattr(rec, "carrier", None) if how == "rides" else None)
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:
@@ -797,7 +816,8 @@ def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
     cs, counts = pin_pads(planar, law, seats, cs, levels, free)
     datums, back = counts.pop("datums"), counts.pop("back")
     rep["seats"] = tuple(
-        {**_record(s), **({"datum": list(datums[s.gid])} if s.gid in datums else {}),
+        {**_record(s), **({"datum": list(datums[s.gid])} if s.gid in datums else
+                          {"read": "contacts"} if s.source in FREE and not s.read else {}),
          **({"unpinned": [[f, w] for f, w in back[s.gid]]} if s.gid in back else {})}
         for s in seats)
     rep.update(counts, faces=sum(len(s.faces) for s in seats),
@@ -825,17 +845,24 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
 def _record(s: GroupSeat) -> dict:
     return {"gid": s.gid, "z0": s.z0, "source": s.source, "stations": s.stations,
             "feet": list(s.feet), "pids": list(s.pids),
-            "faces": [list(f) for f in s.faces], "multi": [list(m) for m in s.multi]}
+            "faces": [list(f) for f in s.faces], "multi": [list(m) for m in s.multi],
+            **({"read": s.read} if s.read else {}),
+            **({"carrier": s.carrier} if s.carrier is not None else {})}
 
 
-def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], surf: _t.Any = None
-              ) -> tuple[dict, ...]:
+def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], surf: _t.Any = None,
+              *, planar: _t.Any = None, law: "Law | None" = None, airport: _t.Any = None,
+              counts: "dict | None" = None) -> tuple[dict, ...]:
     """THE REBAKE PLAN'S ``group_seats``: the rewrite's records (its report's
     ``seats``) -- ``{"gid", "z0", "source", "stations", "feet", "pids",
     "faces": [[face, ref, y_k]], "multi": [[stations, z0]]}``, ``z0`` the
     MSL height of every member's authored ``y = 0``.  A seat stage 2 placed
     (``datum``: [vertex, y_k]) reads its ``z0`` off the solved ``surf``
-    (``emit/graded.GradedSurface``)."""
+    (``emit/graded.GradedSurface``).  A seat with a ``read`` (rules 0, 4-6,
+    ``isolated``, a FREE seat left without a datum) is read on the solved
+    surface by ``constraints/group_publish`` (``planar``, ``law`` and the
+    ``airport`` with its records given; else its estimate stands);
+    ``counts`` takes its counts by rule."""
     recs = tuple(records or ())
     z = ({int(v.id): float(v.z) for v in getattr(surf, "vertices", ()) or ()}
          if any("datum" in r for r in recs) else {})
@@ -846,7 +873,13 @@ def published(records: _t.Iterable[_t.Mapping[str, _t.Any]], surf: _t.Any = None
         if d is not None and int(d[0]) in z:
             r["z0"] = round(z[int(d[0])] - float(d[1]), 3)
         out.append({**r, "pids": sorted(int(p) for p in r.get("pids") or ())})
-    return tuple(out)
+    if any("read" in r for r in out) and None not in (planar, law, airport, surf):
+        from .group_publish import SolvedReader, resolve
+        by = {int(g.gid): g for g in getattr(airport, "group_records", None) or ()}
+        out, got = resolve(out, by, SolvedReader(planar, law, surf, airport), law)
+        if counts is not None:
+            counts.update(got)
+    return tuple({k: v for k, v in r.items() if k not in ("read", "carrier")} for r in out)
 
 
 def record_seat(seat: "_t.Mapping[str, _t.Any] | None",
@@ -860,4 +893,5 @@ def record_seat(seat: "_t.Mapping[str, _t.Any] | None",
         return None
     return {"z0": seat["z0"], "source": seat["source"], "stations": seat.get("stations", 0),
             "multi": list(seat.get("multi") or ()), "pads": list(seat.get("faces") or ()),
-            "feet": list(seat.get("feet") or (0, 0))}
+            "feet": list(seat.get("feet") or (0, 0)),
+            **({"refused": seat["refused"]} if seat.get("refused") else {})}

@@ -1345,6 +1345,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "elevation_access.sea_cell",
     "elevation_access.sentinel_smear",
     "elevation_access.stac_assets",
+    "elevation_access.stereo_layer_refusal",
     "elevation_access.strategies",
     "elevation_access.strategies.aoi_zip_download",
     "elevation_access.strategies.arcgis_export_image",

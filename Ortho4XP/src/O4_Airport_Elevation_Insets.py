@@ -7939,6 +7939,10 @@ def _tile_inland_water(tile):
     try:
         import O4_Vector_Map as VMAP  # lazy: the vector map imports us
         water = VMAP.cached_water_multipolygon(tile)
+        if water is not None and not water.is_valid:
+            # #2411: an invalid union (+64-052) made every clip raise
+            import shapely
+            water = shapely.make_valid(water)
     except Exception as error:                             # pragma: no cover
         UI.vprint(1, "   [inset] inland water unavailable (%s: %s) - "
                      "surface-model insets keep their water pixels."

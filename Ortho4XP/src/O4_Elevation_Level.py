@@ -1690,6 +1690,60 @@ def _coastline_band_strip(tile):
     return strip
 
 
+def _stereo_provider_codes():
+    """Lower-cased codes of the providers declaring themselves stereo
+    surface models (#2280)."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    if not INSETS.elevation_providers_dict:
+        INSETS.initialize_elevation_providers_dict()
+    return {
+        str(code).lower()
+        for (code, definition) in INSETS.elevation_providers_dict.items()
+        if isinstance(definition, dict)
+        and definition.get(INSETS.STEREO_SURFACE_MODEL)
+    }
+
+
+def _stereo_judged_layer(tile, layer_path, label):
+    """#2411: the path to bake for ``layer_path`` once its stereo
+    surface-model members are judged by the #2280 rule against the surface
+    they bake over (:mod:`elevation_access.stereo_layer_refusal`); one line
+    says what was refused, and ``tile.dem.layer_surface_refusals`` keeps it."""
+    import O4_Airport_Elevation_Insets as INSETS
+    from elevation_access.stereo_layer_refusal import judged_layer_path
+
+    codes = _stereo_provider_codes()
+    if not codes:
+        return layer_path
+
+    def _is_stereo(path):
+        stem = os.path.splitext(os.path.basename(path))[0].lower()
+        return bool(codes.intersection(stem.split("_")))
+
+    dem = tile.dem
+    centre_latitude = tile.lat + (dem.y0 + dem.y1) / 2.0
+    out_dir = os.path.join(
+        FNAMES.Tmp_dir or ".", "%+03d%+04d" % (tile.lat, tile.lon),
+        "stereo_judged", "".join(c if c.isalnum() else "_" for c in label))
+    (path, records) = judged_layer_path(
+        layer_path, dem, (tile.lat, tile.lon), INSETS._tile_inland_water(tile),
+        (GEO.lon_to_m(centre_latitude), GEO.lat_to_m), _is_stereo, out_dir)
+    if records:
+        held = getattr(dem, "layer_surface_refusals", None)
+        if held is None:
+            held = dem.layer_surface_refusals = {}
+        held[label] = records
+        UI.vprint(
+            1, "   [%s] stereo surface model: %d blunder pixel(s) (up to %.0f m"
+            " off the surface's local envelope) and %d under inland water"
+            " refused in %d cell(s) - the layer beneath models them (#2411)."
+            % (label, sum(r["blunder"] for r in records.values()),
+               max(r["blunder_max_m"] for r in records.values()),
+               sum(r["water"] for r in records.values()), len(records)))
+    return path
+
+
 def bake_overlay_layer_into_alt_dem(
     tile, overlay_path, *, feather_m, region=None, label="overlay",
     shore=False,
@@ -1738,6 +1792,7 @@ def bake_overlay_layer_into_alt_dem(
         return {"blended": False, "offset_m": None}
     if not os.path.isfile(overlay_path):
         return {"blended": False, "offset_m": None}
+    overlay_path = _stereo_judged_layer(tile, overlay_path, label)
     region_wkt = None
     if region is not None:
         region_wkt = (

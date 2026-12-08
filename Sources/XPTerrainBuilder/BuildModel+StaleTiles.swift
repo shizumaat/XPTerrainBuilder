@@ -21,6 +21,7 @@ extension BuildModel {
                 found[TileCoord(lat: row.lat, lon: row.lon)] = row
             }
             self?.staleTiles = found
+            self?.keepTileBadges()
         }
     }
 }

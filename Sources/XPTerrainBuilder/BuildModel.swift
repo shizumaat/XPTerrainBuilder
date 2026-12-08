@@ -546,7 +546,39 @@ final class BuildModel: ObservableObject {
             worldTiles = Dictionary(cached.world.map { (TileCoord(lat: $0.lat, lon: $0.lon), $0.tile) },
                                     uniquingKeysWith: { _, new in new })
         }
+        loadCachedTileBadges(workingDir: base.path)
         refreshConflictTiles()
+    }
+
+    /// Last session's stale / custom-patch / customized badges (#2301): the
+    /// engine answers them only after its scan (staleness takes minutes on
+    /// a large install), so without them they filled in tile by tile.
+    private func loadCachedTileBadges(workingDir: String) {
+        guard let cached = TileBadgeCache.load(workingDir: workingDir,
+                                               customSceneryDir: customSceneryPath)
+        else { return }
+        staleTiles = Dictionary(cached.stale.map { (TileCoord(lat: $0.lat, lon: $0.lon), $0) },
+                                uniquingKeysWith: { _, new in new })
+        customPatchTiles = Dictionary(
+            cached.customPatch.map { (TileCoord(lat: $0.lat, lon: $0.lon), $0.files) },
+            uniquingKeysWith: { _, new in new })
+        customizedTiles = Set(cached.customized.filter { $0.count == 2 }
+            .map { TileCoord(lat: $0[0], lon: $0[1]) })
+    }
+
+    /// Keep the badges the engine just answered for the next launch;
+    /// encoded and written off the main thread.
+    func keepTileBadges() {
+        guard let base = tileBaseFolder else { return }
+        let contents = TileBadgeCache.Contents(
+            stale: Array(staleTiles.values),
+            customPatch: customPatchTiles.map { .init(lat: $0.key.lat, lon: $0.key.lon,
+                                                      files: $0.value) },
+            customized: customizedTiles.map { [$0.lat, $0.lon] })
+        let (workingDir, sceneryDir) = (base.path, customSceneryPath)
+        Task.detached(priority: .utility) {
+            TileBadgeCache.save(contents, workingDir: workingDir, customSceneryDir: sceneryDir)
+        }
     }
 
     /// Re-audit ONE tile's textures folder and update its map badge —
@@ -713,6 +745,7 @@ final class BuildModel: ObservableObject {
             }
             guard let self else { return }
             self.customizedTiles = self.customizedTiles.subtracting(scope).union(found)
+            self.keepTileBadges()
         }
     }
 
@@ -734,6 +767,7 @@ final class BuildModel: ObservableObject {
             }
             self?.customPatchTiles = found
             self?.customPatchUses = uses
+            self?.keepTileBadges()
             if self?.customPatchNotices.isEmpty ?? false { self?.customPatchNotices = notices }
         }
     }
@@ -828,11 +862,10 @@ final class BuildModel: ObservableObject {
             return
         }
         // Sources arrive from the engine session (loadImagerySources);
-        // until then the map draws last session's list for this engine
-        // (#2301: its imagery waited for the engine to boot), at the
-        // current data root.
-        if imagerySources.isEmpty,
-           let cached = ImagerySourcesCache.load(engineVersion: located.version) {
+        // until then the map draws last session's list, whichever engine
+        // gave it (#2301: its imagery waited for the engine to boot), at
+        // the current data root.
+        if imagerySources.isEmpty, let cached = ImagerySourcesCache.load() {
             imagerySources = cached
         }
         imagery.configure(sources: imagerySources, dataRoot: dataRootURL)

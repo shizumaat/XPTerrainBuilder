@@ -23,10 +23,14 @@ spans every gap the bore crosses between them (the pack's interior).
 THE TRENCH.  The rotated rectangle of the plates the bores run through: from
 the outermost plate's end to the other's, between the plates' long sides
 (the interior's wall lines -- YBBN's walls stand at the plates' sides).
-THE FLOOR.  The deck's underside less ``[tunnel] clearance_m`` -- flat; the
-interior states no road floor of its own (YBBN's gap faces are the ceiling
-louvres, 1.1-1.4 m under the deck).  The frame's rows are written whole at
-their read zeros (``ObjectFloor.seats``).  THE ENDS stay the mapped
+THE SEAT.  The deck's top lands on the ground the trench runs through (the
+median DEM along its ring, where the pavement drawn over the plates is
+graded): the frame moves rigidly by that much and its rows are written
+whole at those zeros (``ObjectFloor.seats``) -- MEASURED YBBN: the authored
+deck top stands 1.9 m over the ground there.  THE FLOOR.  The seated deck's
+underside less ``[tunnel] clearance_m`` -- flat; the interior states no road
+floor of its own (YBBN's gap faces are the ceiling louvres, 1.1-1.4 m under
+the deck).  THE ENDS stay the mapped
 mouths': the bores' own ramps climb from them, their mouths seated at this
 floor (``object_floor_cells.floor_mouths``) -- ``ObjectFloor.open_ends``.
 
@@ -87,18 +91,30 @@ def _gaps_spanned(line: LineString, plates: list[Polygon], mates) -> bool:
         any(p.contains(g.interpolate(0.5, normalized=True)) for p in plans) for g in parts)
 
 
-def _underside(cache, decks) -> "float | None":
-    """The lowest deck underside (absolute): each plate's rendered top less
-    its own depth (``ObjGeometry.hard_deck``'s y span)."""
-    zs = []
+def _plate_levels(cache, decks) -> "tuple[float, float] | None":
+    """``(top, underside)`` of the frame's deck plates at their read zeros
+    (absolute; ``ObjGeometry.hard_deck``'s y span)."""
+    tops, unders = [], []
     for d in decks:
         g = cache.geometry(d.resolved) if d.resolved else None
         tri = g.hard_deck if g is not None else ()
-        if not len(tri) or d.deck_top_z is None:
+        if not len(tri):
             continue
         y = g.vertices[np.unique(np.asarray(tri).reshape(-1)), 1]
-        zs.append(float(d.deck_top_z) - float(y.max() - y.min()))
-    return min(zs) if zs else None
+        zero = float(d.anchor_z) + float(d.agl_m)
+        tops.append(zero + float(y.max()))
+        unders.append(zero + float(y.min()))
+    return (max(tops), min(unders)) if tops else None
+
+
+def _ground(rect: Polygon, dem_z, step: float) -> float:
+    """The median DEM along the trench's ring, every ``step`` metres."""
+    ring = rect.exterior
+    n = max(4, int(ring.length / max(step, 0.1)))
+    zs = [float(dem_z(p.x, p.y)) for p in (ring.interpolate(k / n, normalized=True)
+                                           for k in range(n))]
+    zs = [z for z in zs if math.isfinite(z)]
+    return float(np.median(zs)) if zs else math.nan
 
 
 def _faces(rect: Polygon, z: float) -> np.ndarray:
@@ -108,11 +124,12 @@ def _faces(rect: Polygon, z: float) -> np.ndarray:
                      [(*p[0], z), (*p[2], z), (*p[3], z)]], dtype=float)
 
 
-def pack_deck_trench_floors(objects: _t.Sequence, cache, law, ways: _t.Sequence = (),
+def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Sequence = (),
                             taken: _t.AbstractSet[str] = frozenset()
                             ) -> tuple[list, list[str]]:
-    """``(ObjectFloor per pack-deck tunnel, notes)`` (module doc); ``taken``
-    the placements an earlier floor reader claimed."""
+    """``(ObjectFloor per pack-deck tunnel, notes)`` (module doc); ``dem_z(x,
+    y)`` the ground; ``taken`` the placements an earlier floor reader
+    claimed."""
     from ..airport.object_floor import FLOOR_REF, ObjectFloor
     from .deck_bridge import co_placed
     bores = _bores(ways, law)
@@ -145,25 +162,30 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, ways: _t.Sequence 
                 continue
             ids.append(wid)
             crossed += [p for p in hit if all(p is not c for c in crossed)]
-        under = _underside(cache, mine) if ids else None
-        if under is None:
+        levels = _plate_levels(cache, mine) if ids else None
+        rect = rotated_rectangle(unary_union(crossed)) if levels else None
+        if rect is None or rect.geom_type != "Polygon":
             continue
-        rect = rotated_rectangle(unary_union(crossed))
-        if rect.geom_type != "Polygon":
+        ground = _ground(rect, dem_z, float(tn.object.wall_sample_m))
+        if not math.isfinite(ground):
             continue
-        z = under - float(tn.clearance_m)
+        top, under = levels
+        lift = ground - top
+        z = under + lift - float(tn.clearance_m)
         name = f"{d.id} {os.path.basename(d.path)}"
         (_u, long_m, short_m) = rectangle_axes(rect)
         note = (f"object floor {name}: a pack-deck tunnel cut as ONE trench over its full "
                 f"length (RULINGS 2026-12-08v): {len(crossed)} plates over bore(s) "
-                f"{', '.join(str(i) for i in ids)}, trench {long_m:.1f} x {short_m:.1f} m, "
-                f"floor {z:.2f} = deck underside {under:.2f} - clearance_m "
+                f"{', '.join(str(i) for i in ids)}, trench {long_m:.1f} x {short_m:.1f} m; "
+                f"deck top {top:.2f} seated on the ground {ground:.2f} ({lift:+.2f}), floor "
+                f"{z:.2f} = its underside {under + lift:.2f} - clearance_m "
                 f"{float(tn.clearance_m):g}; frame "
                 + ", ".join(os.path.basename(q.path) for q in frame))
         notes.append(note)
-        seats = tuple((q.id, q.path, float(q.anchor_z) + float(q.agl_m)) for q in frame)
+        seats = tuple((q.id, q.path, float(q.anchor_z) + float(q.agl_m) + lift) for q in frame)
         out.append(ObjectFloor(f"{FLOOR_REF}{os.path.basename(d.path)}@deck_trench", d.id,
                                d.path, tuple(q.id for q in frame if q is not d),
-                               seats[0][2], z, rect, _faces(rect, z), (note,), seats,
-                               kind="floor", clearance_m=0.0, open_ends=True))
+                               float(d.anchor_z) + float(d.agl_m) + lift, z, rect,
+                               _faces(rect, z), (note,), seats, kind="floor",
+                               clearance_m=0.0, open_ends=True))
     return out, notes

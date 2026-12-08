@@ -28,6 +28,10 @@ def _placed(path, bands, wide=36.0, oid="obj1"):
         hard_deck=deck, deck_top_z=3.0, plan_bbox=deck.envelope)
 
 
+def _ground(_x, _y):
+    return 1.1
+
+
 def _bore(y0=0.0, y1=-237.0, x=0.0):
     return types.SimpleNamespace(id=-1, points=[(x, y0), (x, y1)],
                                  tags={"highway": "unclassified", "tunnel": "yes"})
@@ -36,17 +40,18 @@ def _bore(y0=0.0, y1=-237.0, x=0.0):
 def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, _BANDS), _BANDS)
-    floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, [_bore()])
+    floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore()])
     assert len(floors) == 1, notes
     f = floors[0]
     assert f.open_ends and f.clearance_m == 0.0
     minx, miny, maxx, maxy = f.footprint.bounds
     assert abs((maxy - miny) - 237.0) < 0.5 and abs((maxx - minx) - 36.0) < 0.5
-    # the floor is the deck's underside less the clearance, the whole length
-    want = 3.0 - 0.3 - float(LAW.tables.structures.tunnel.clearance_m)
+    # the deck top (authored 0.9 + 2.1) seats on the ground (1.1): the frame
+    # moves -1.9; the floor is its underside less the clearance, end to end
+    want = 1.1 - 0.3 - float(LAW.tables.structures.tunnel.clearance_m)
     assert abs(f.floor_z - want) < 1e-6
     assert abs(f.faces[:, :, 2].max() - want) < 1e-6
-    assert f.seats == ((o.id, o.path, 0.9),)
+    assert len(f.seats) == 1 and abs(f.seats[0][2] - (0.9 - 1.9)) < 1e-6
 
 
 def test_decks_across_a_road_are_no_trench(tmp_path):
@@ -55,12 +60,12 @@ def test_decks_across_a_road_are_no_trench(tmp_path):
     bands = ((0.0, 13.0), (30.0, 43.0))
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, bands, wide=60.0), bands, wide=60.0)
-    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, [_bore(5.0, -50.0)])
+    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(5.0, -50.0)])
     assert floors == []
 
 
 def test_no_bore_under_the_plates_is_no_trench(tmp_path):
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, _BANDS), _BANDS)
-    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, [_bore(x=80.0)])
+    floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(x=80.0)])
     assert floors == []

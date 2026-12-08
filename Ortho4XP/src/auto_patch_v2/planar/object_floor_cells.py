@@ -216,7 +216,7 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
     # #2396 (RULINGS 2026-12-08v): a pack-deck tunnel is one trench over its
     # full length (``planar/pack_deck_trench``)
     from .pack_deck_trench import pack_deck_trench_floors
-    more, t_notes = pack_deck_trench_floors(objects, cache, law,
+    more, t_notes = pack_deck_trench_floors(objects, cache, law, airport.dem.z,
                                             getattr(airport, "osm_ways", ()) or (),
                                             taken={pid for f in floors for pid, _r, _z in f.seats})
     floors = floors + more

@@ -14,6 +14,7 @@ Mac twin: ``Sources/XPTerrainBuilder/MapCanvasLabels.swift``.
 """
 
 import math
+import sys
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import O4_Airport_Rank as RANK
@@ -39,6 +40,9 @@ CONFLICT_BADGE_CLEARANCE = 24.0
 
 
 _FONTS: Dict[Tuple[int, bool], QFont] = {}
+#: Windows' system fixed font is Courier New, a typewriter face; this is
+#: its UI's fixed face (the Mac's labels use its system monospaced face).
+WINDOWS_FIXED = "Consolas"
 #: Rendered pills by (text, font px, bold, colour, device pixel ratio):
 #: a map frame draws hundreds of the same pills, one blit each instead of
 #: a metrics query, a rounded rect and a text layout (#2413).
@@ -54,6 +58,8 @@ def label_font(pixel_size: float, bold: bool = False) -> QFont:
     font = _FONTS.get(key)
     if font is None:
         font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        if sys.platform == "win32" and WINDOWS_FIXED in QFontDatabase.families():
+            font.setFamily(WINDOWS_FIXED)
         font.setPixelSize(key[0])
         font.setBold(key[1])
         _FONTS[key] = font

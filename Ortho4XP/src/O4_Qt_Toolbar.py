@@ -24,10 +24,12 @@ style (Fusion on Linux, windows11 on Windows, macOS):
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QPalette, QPen, QPixmap
+from O4_Qt_Icon_Button import ink, vector_icon
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QImage, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QLineEdit,
     QStyle,
     QStyleOptionToolButton,
@@ -35,11 +37,9 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-from O4_Qt_Icon_Button import ink, vector_icon
-
 __all__ = ["BUTTON_QSS", "FilterButton", "SEGMENTED_QSS",
            "decorate_search_field", "GlyphButton", "glyph_pixmap",
-           "match_heights",
+           "field_inset", "match_heights",
            "sidebar_icon"]
 
 #: The toolbar glyphs' size, in points (the Mac toolbar's SF Symbols);
@@ -185,12 +185,42 @@ class FilterButton(GlyphButton):
         self.setIcon(filter_icon(self._filtering))
 
 
+def _base_style_name(widget) -> str:
+    style = widget.style()
+    base = getattr(style, "baseStyle", None)
+    return ((base() if base is not None else style).name() or "").lower()
+
+
+def field_inset(height=26) -> int:
+    """The rows a text field's frame is drawn inside its rect, top and
+    bottom alike (windows11: one; Fusion: none).  The Mac style draws
+    its fields to their edges on screen (a rendered one misreports), so
+    none there."""
+    edit = QLineEdit()
+    if _base_style_name(edit) == "macos":
+        return 0
+    edit.resize(80, height)
+    image = QImage(80, height, QImage.Format_ARGB32_Premultiplied)
+    image.fill(Qt.transparent)
+    edit.render(image, QPoint())
+    for row in range(height // 2):
+        if image.pixelColor(40, row).alpha() > 96:
+            return row
+    return 0
+
+
 def match_heights(*widgets) -> None:
-    """One height for toolbar controls drawn in one frame (Build · Fly
-    and the glyph buttons): the tallest one's size hint."""
+    """One DRAWN height for the toolbar's controls (owner 2026-12-08):
+    Build · Fly and the glyph buttons draw their frame to their edges,
+    a text field and a pop-up inside :func:`field_inset`; those two are
+    made that much taller, so every frame is drawn the tallest size
+    hint's height in every style."""
     height = max(w.sizeHint().height() for w in widgets)
+    inset = field_inset(height)
     for widget in widgets:
-        widget.setFixedHeight(height)
+        fields = (QLineEdit, QComboBox)
+        widget.setFixedHeight(
+            height + (2 * inset if isinstance(widget, fields) else 0))
 
 
 def decorate_search_field(edit: QLineEdit):

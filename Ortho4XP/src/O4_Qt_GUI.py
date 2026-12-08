@@ -64,7 +64,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
-    QStatusBar,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -115,6 +114,7 @@ import O4_Qt_Pack_Art as QTART
 import O4_Qt_Pack_Forests as QTFOREST
 import O4_Qt_Pack_ReadOnly as QTRO
 import O4_Qt_Slow_Step as QTSLOW
+import O4_Qt_Status_Line as QTSTATUSLINE
 import O4_Qt_Pack_Adjust as QTADJ
 import O4_Qt_Gateway_Airports as QTGATE
 import O4_Qt_Pack_Overlaps as QTOVER
@@ -683,6 +683,10 @@ class TwoLineElidedLabel(QLabel):
     def __init__(self, text="", parent=None):
         super().__init__(parent)
         self.setWordWrap(True)
+        # A one-line value sits right under (or beside) its name, as every
+        # other row's does; the second line's room stays below it (the
+        # label centred it: "Elevation:" stood apart from its value).
+        self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         policy = self.sizePolicy()
         policy.setHorizontalPolicy(QSizePolicy.Ignored)
         self.setSizePolicy(policy)
@@ -1281,12 +1285,13 @@ class MainWindow(QMainWindow):
         self.panel_toggle.setToolTip("Hide the side panel")
         self.panel_toggle.toggled.connect(self._show_side_panel)
         toolbar.addWidget(self.panel_toggle)
-        # Build · Fly, Filter, the side-panel switch and the search field:
-        # one height (owner 2026-12-08: "Like the build/fly control"; the
-        # search field "should be the same height as the buttons").
+        # Build · Fly, Filter, the side-panel switch, the Imagery Preview
+        # pop-up and the search field: one drawn height in every style
+        # (owner 2026-12-08: "Like the build/fly control"; the search
+        # field "should be the same height as the buttons").
         QTTOOLBAR.match_heights(*self.mode_switch.buttons.values(),
                                 self.map_filter_button, self.panel_toggle,
-                                self.search_edit)
+                                self.map_provider_combo, self.search_edit)
 
         # Map + right panel
         # Tile -> the search codes that picked it (#667), shown after the
@@ -1837,7 +1842,7 @@ class MainWindow(QMainWindow):
         # The status line under the map and console only: the side
         # column runs the window's full height (#2413), as the Mac
         # app's inspector does.  statusBar() returns this one.
-        self._status_bar = status = QStatusBar()
+        self._status_bar = status = QTSTATUSLINE.StatusLine()
         status.setSizeGripEnabled(False)
         left = QWidget()
         lv = QVBoxLayout(left)
@@ -6355,7 +6360,7 @@ class MainWindow(QMainWindow):
         )
 
     def _status(self, message):
-        self.statusBar().showMessage(message, 8000)
+        self.statusBar().showMessage(message, QTSTATUSLINE.MESSAGE_MS)
 
     def _rebuild_tile_missing_textures(self, tile):
         """The missing-textures row's "Rebuild Tile": the patch box's own

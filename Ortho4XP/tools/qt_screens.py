@@ -123,6 +123,11 @@ def _settings(shots, window):
         shots.grab(dialog, "settings-imagery-expert",
                    "Settings, Imagery scrolled to Expert, open")
         toggle.setChecked(False)
+        shots.settle()
+        dialog.scroll.verticalScrollBar().setValue(
+            toggle.mapTo(dialog.scroll.widget(), QPoint(0, 0)).y() - 200)
+        shots.grab(dialog, "settings-imagery-expert-closed",
+                   "Settings, Imagery scrolled to Expert, closed")
     dialog.show_selected_overrides()
     shots.grab(dialog, "settings-overrides",
                "Settings, Selected Overrides (cover_zl, road_level on the tile)")
@@ -194,9 +199,17 @@ def main(argv=None) -> int:
         "font       %s %spt" % (app.font().family(), app.font().pointSizeF()),
         "scale env  %s" % os.environ.get("QT_SCALE_FACTOR", ""),
         ""]
+    import O4_Qt_Toolbar as QTTOOLBAR
+
+    shots.lines += ["field inset %d px (toolbar fields made 2x taller)"
+                    % QTTOOLBAR.field_inset(), ""]
     _seed_tile(window, data)
     shots.settle(40)
     shots.grab(window, "main-default", "main window, default size")
+    window.map.set_scan_status("Scanning Custom Scenery…", 12, 40)
+    shots.grab(window.map, "map-scanning",
+               "map with a scan in progress (chip above the map key)")
+    window.map.clear_scan_status()
     shots.grab(window.toolbar, "toolbar", "toolbar close-up")
     shots.grab(window.side_panel, "side-panel-tile",
                "side column: built tile, world row, 3 pack rows")

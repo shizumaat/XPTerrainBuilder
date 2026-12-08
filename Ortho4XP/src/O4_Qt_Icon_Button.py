@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStyle,
     QStyleOptionButton,
+    QStylePainter,
 )
 
 __all__ = ["FlatButton", "IconButton", "ICON_PT", "ink", "stroke_pen", "vector_icon"]
@@ -150,3 +151,31 @@ class FlatButton(QPushButton):
 
     def minimumSizeHint(self):                   # noqa: N802 (Qt API)
         return self.sizeHint()
+
+    def paint_options(self):
+        """The bezel's and the label's style options.  Never drawn
+        checked: windows11 fills a checked button with the accent and
+        writes on it in the accent's text colour, which a flat button
+        left as white words on no fill (the triangle or the icon shows
+        the state, as the Mac's borderless toggles do).  The label's
+        rect reaches past the button's sides, centred on it, so a style
+        that insets its label more than :meth:`sizeHint`'s room never
+        clips a letter ("Advancec"): the words fit the button."""
+        bevel = QStyleOptionButton()
+        self.initStyleOption(bevel)
+        bevel.state &= ~QStyle.State_On
+        label = QStyleOptionButton(bevel)
+        slack = self.width()
+        label.rect = self.rect().adjusted(-slack, 0, slack, 0)
+        return bevel, label
+
+    def paintEvent(self, event):                 # noqa: N802 (Qt API)
+        bevel, label = self.paint_options()
+        painter = QStylePainter(self)
+        painter.drawControl(QStyle.CE_PushButtonBevel, bevel)
+        painter.drawControl(QStyle.CE_PushButtonLabel, label)
+        if bevel.state & QStyle.State_HasFocus:
+            focus = QStyleOptionButton(bevel)
+            focus.rect = self.style().subElementRect(
+                QStyle.SE_PushButtonFocusRect, bevel, self)
+            painter.drawPrimitive(QStyle.PE_FrameFocusRect, focus)

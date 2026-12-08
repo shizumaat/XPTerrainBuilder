@@ -25,9 +25,10 @@ import threading
 import O4_Glossary as GLOSSARY
 import O4_Qt_Custom_Patch_Use as QTCUSTOMUSE
 import O4_Qt_Patch_Library as PATCHLIB
+import O4_Qt_Row_Glyphs as QTGLYPHS
+from O4_Qt_Icon_Button import ICON_PT, FlatButton
 from O4_Qt_Widgets import WrappingCheckBox, never_widen, wrap_and_never_widen
-from O4_Qt_Icon_Button import FlatButton
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QGroupBox,
@@ -202,9 +203,16 @@ class AirportsCard(QGroupBox):
         self.refresh_switches()
 
     def _info_button(self):
-        button = FlatButton("ⓘ")
+        # The Mac's info.circle glyph, filled while the words show: a
+        # "ⓘ" character drew as a text cursor in Segoe UI.
+        button = FlatButton()
+        button.setIcon(QTGLYPHS.info_icon(False))
+        button.setIconSize(QSize(ICON_PT, ICON_PT))
+        button.setAccessibleName("About this switch")
         button.setCheckable(True)
         button.setToolTip("What does this do?")
+        button.toggled.connect(
+            lambda on: button.setIcon(QTGLYPHS.info_icon(on)))
         button.toggled.connect(self._render)
         # Its own width always: a narrow card clips the switch's label,
         # never the "i" (#2413).

@@ -16,20 +16,22 @@ Qt                          Mac (``PackRowButtons`` and the pane)
 :func:`star_icon`           ``star`` / ``star.fill`` (Favorite)
 :func:`reveal_icon`         ``arrow.up.forward.app`` (reveal path)
 :func:`warning_icon`        ``exclamationmark.triangle``
+:func:`info_icon`           ``info.circle`` / ``info.circle.fill``
 ==========================  =====================================
 """
 from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainterPath, QPolygonF
+from O4_Qt_Icon_Button import ink, stroke_pen, vector_icon
 
-from O4_Qt_Icon_Button import ink, vector_icon
 # The Mac app's favorite yellow (``FavoriteStar.color``).
 from O4_Qt_Map_Favorite import STAR_COLOR
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainterPath, QPalette, QPolygonF
+from PySide6.QtWidgets import QApplication
 
-__all__ = ["gauge_icon", "leaf_icon", "reveal_icon", "revert_icon",
+__all__ = ["gauge_icon", "info_icon", "leaf_icon", "reveal_icon", "revert_icon",
            "sliders_icon", "star_icon", "warning_icon"]
 
 
@@ -154,4 +156,20 @@ def warning_icon():
                                        QPointF(s * 0.08, s * 0.86)]))
         painter.drawLine(QPointF(s * 0.50, s * 0.38), QPointF(s * 0.50, s * 0.60))
         painter.drawPoint(QPointF(s * 0.50, s * 0.73))
+    return vector_icon(draw)
+
+
+def info_icon(filled: bool):
+    """A circle with an "i": outlined, or filled with the "i" cut out
+    (the Build box's "What does this do?" while its words show)."""
+    def draw(painter, s, mode):
+        if filled:
+            painter.setBrush(ink(mode))
+        _circle(painter, s)
+        pen = stroke_pen(mode, s, 1.5)
+        if filled:
+            pen.setColor(QApplication.palette().color(QPalette.Base))
+        painter.setPen(pen)
+        painter.drawLine(QPointF(s * 0.50, s * 0.46), QPointF(s * 0.50, s * 0.72))
+        painter.drawPoint(QPointF(s * 0.50, s * 0.30))
     return vector_icon(draw)

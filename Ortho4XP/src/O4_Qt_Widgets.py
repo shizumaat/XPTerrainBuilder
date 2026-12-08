@@ -72,11 +72,14 @@ class ElidedRowLabel(QLabel):
     #: full of them cannot add up past the panel.
     MIN_CHARS = 1
 
-    def __init__(self, text="", parent=None):
+    def __init__(self, text="", parent=None, elide=Qt.ElideRight):
         super().__init__(parent)
         self.setTextFormat(Qt.PlainText)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self._full_text = ""
+        # A path elides in the middle (its drive and its last folder stay;
+        # the Mac's ``.truncationMode(.middle)``).
+        self._elide = elide
         self.setText(text)
 
     def text(self):
@@ -135,7 +138,7 @@ class ElidedRowLabel(QLabel):
             display = self._full_text
         else:
             display = self.fontMetrics().elidedText(
-                self._full_text, Qt.ElideRight, width
+                self._full_text, self._elide, width
             )
         if display != QLabel.text(self):
             QLabel.setText(self, display)

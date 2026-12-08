@@ -79,6 +79,8 @@ CONFLICT_STYLE = "color: #C7861B; font-size: 11px; font-weight: bold;"
 INVALID_STYLE = "border: 1px solid #C03030;"
 WARNING_STYLE = "color: #C7861B; font-size: 11px;"
 PATH_SUFFIXES = ("_dir", "_src", "_path", "_src_alternate")
+#: An empty path field's placeholder (the Mac's words).
+NOT_SET = "Not set"
 #: General's settings section (the Mac GeneralPane's Section title).
 ENGINE_DEFAULTS_TITLE = "Engine Defaults"
 
@@ -131,16 +133,15 @@ class _SettingRow(QWidget):
         lay.setSpacing(1)
 
         top = QHBoxLayout()
-        # The row NAME is the biggest per-row floor (184 px on macOS,
-        # ~276 px on the Windows runner for "X-Plane Custom Scenery
-        # folder"), and a settings sheet is 100+ such rows.  Eliding it
-        # costs nothing wherever the window has room and removes the
-        # font-scaled floor where it has not; the tooltip set just below
-        # outranks ElidedRowLabel's full-text fallback.
-        self.name_label = ElidedRowLabel(setting.label)
-        self.name_label.setToolTip(setting.hint or setting.name)
-        top.addWidget(self.name_label)
-        top.addStretch(1)
+        # The row NAME would be the biggest per-row floor (184 px on
+        # macOS, ~276 px on the Windows runner), and a settings sheet is
+        # 100+ such rows: it takes the row's free width and WRAPS into it
+        # (the Mac's LabeledContent), never flooring the row — eliding
+        # hid the end of a question ("… come fr…") in the narrower
+        # search results.  The tooltip is the row's explanation.
+        self.name_label = wrap_and_never_widen(
+            QLabel(setting.label), setting.hint or setting.name)
+        top.addWidget(self.name_label, 1)
         # The selected tiles disagree on this setting (#1549).
         self.conflict_tag = QLabel(SEL.CONFLICT_TEXT)
         self.conflict_tag.setStyleSheet(CONFLICT_STYLE)
@@ -270,7 +271,10 @@ class _SettingRow(QWidget):
             if index >= 0:
                 self.control.setCurrentIndex(index)
         else:
-            self.control.setPlaceholderText("")
+            # An empty path reads "Not set" (the Mac's ConfigPathRow),
+            # never an empty box.
+            self.control.setPlaceholderText(
+                NOT_SET if _is_path_setting(self.setting) else "")
             self.control.setText(str(text))
         self.control.blockSignals(False)
         self.mark_valid()

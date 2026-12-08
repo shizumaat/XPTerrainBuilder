@@ -169,14 +169,15 @@ def test_the_settings_rows_scroll_so_height_never_forces_the_window(
 def test_a_long_row_name_keeps_its_full_text_and_its_tooltip(
     settings_window,
 ):
-    """The squeeze must not lose information: the label answers the
-    whole name, and the row's own explanation outranks the full-text
-    fallback in the tooltip."""
-    from O4_Qt_Widgets import ElidedRowLabel
+    """The squeeze must not lose information: the name WRAPS (round 7:
+    an elided name hid the end of the question), never floors the row,
+    and the row's own explanation is the tooltip."""
+    from PySide6.QtWidgets import QSizePolicy
 
     window = settings_window([])
     row = max(window.rows.values(), key=lambda r: len(r.setting.label))
-    assert isinstance(row.name_label, ElidedRowLabel)
+    assert row.name_label.wordWrap()
+    assert row.name_label.sizePolicy().horizontalPolicy() == QSizePolicy.Ignored
     assert row.name_label.text() == row.setting.label
     assert row.name_label.toolTip() == (
         row.setting.hint or row.setting.name)

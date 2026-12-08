@@ -26,7 +26,6 @@ data folder): only a changed pack is hashed again.
 """
 from __future__ import annotations
 
-import json
 import os
 
 __all__ = ["CACHE_NAME", "law_now", "solve_now",
@@ -69,24 +68,23 @@ def _stats(paths) -> list:
     return out
 
 
-def _read_cache() -> dict:
-    try:
-        with open(_cache_path(), encoding="utf-8") as handle:
-            doc = json.load(handle)
-        return doc if isinstance(doc, dict) else {}
-    except (OSError, ValueError):
-        return {}
+def _memo():
+    import O4_Disk_Memo
+    return O4_Disk_Memo.at(_cache_path())
 
 
-def _write_cache(doc: dict) -> None:
-    path = _cache_path()
+def _ini_identity(xp_root: str) -> list:
+    """``[[path, size, sha1 of its bytes]]``: the pack order is the ini's
+    CONTENT — X-Plane and the app rewrite it unchanged, and a date key
+    re-hashed every airport after each (#2408)."""
+    import hashlib
+    path = _ini(xp_root)
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(doc, handle, indent=1, sort_keys=True)
-        os.replace(path + ".tmp", path)
+        with open(path, "rb") as handle:
+            raw = handle.read()
     except OSError:
-        pass                        # a cache: the next call hashes again
+        return [[path, -1, ""]]
+    return [[path, len(raw), hashlib.sha1(raw).hexdigest()]]
 
 
 def _ini(xp_root: str) -> str:
@@ -96,19 +94,18 @@ def _ini(xp_root: str) -> str:
 def pack_now(xp_root: str, icao: str, lat: int, lon: int) -> dict:
     """``{"pack", "custom", "signature"}`` of ``icao``'s pack in this
     install, from the cache while no file it read has moved and the pack
-    order (``scenery_packs.ini``) is unchanged."""
+    order (``scenery_packs.ini``'s content) is unchanged."""
     from auto_patch_v2.airport.pack_identity import pack_signature
     key = "%s|%d|%d|%s" % (icao.upper(), lat, lon, os.path.normpath(xp_root))
-    cache = _read_cache()
-    hit = cache.get(key)
-    ini = _stats([_ini(xp_root)])
+    memo = _memo()
+    hit = memo.get(key)
+    ini = _ini_identity(xp_root)
     if hit and hit.get("ini") == ini and hit.get("stats") == _stats(
             [row[0] for row in hit.get("stats", [])]):
         return dict(hit["signature"])
     files: list = []
     sig = pack_signature(xp_root, icao.upper(), lat, lon, files)
-    cache[key] = {"ini": ini, "stats": _stats(files), "signature": sig}
-    _write_cache(cache)
+    memo.put(key, {"ini": ini, "stats": _stats(files), "signature": sig})
     return dict(sig)
 
 

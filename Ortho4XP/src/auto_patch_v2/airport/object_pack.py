@@ -31,6 +31,7 @@ the mod cache, and a candidate without one is not chosen.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import typing as _t
@@ -46,11 +47,18 @@ def candidates(xplane_root: str, lat: int, lon: int) -> list[str]:
     ``(lat, lon)``, highest priority first: enabled, drawn above Global
     Airports, a DSF for the tile, and objects of their own."""
     import O4_Scenery_Packs as _SP
-
-    from .pack_local import ships_objects
     scenery = os.path.join(xplane_root, "Custom Scenery")
     if not os.path.isdir(scenery):
         return []
+    # the stale-tile check asks per airport; the answer is the tile's (#2408)
+    return list(_SP.snapshot_memo(("object candidates", scenery, lat, lon),
+                                  lambda: _candidates(scenery, lat, lon)))
+
+
+def _candidates(scenery: str, lat: int, lon: int) -> list[str]:
+    import O4_Scenery_Packs as _SP
+
+    from .pack_local import ships_objects
     out = []
     for name in _SP.names_above_global_airports(scenery):
         root = os.path.join(scenery, name)
@@ -111,7 +119,7 @@ def find(xplane_root: str, icao: str, apt_dat_path: str,
     if not block:
         return None
     digest = hashlib.sha1("\n".join(block).encode("utf-8")).hexdigest()
-    lat, lon = _ref_tile(block, digest)
+    lat, lon = _ref_tile(block, digest, _answers(mod_cache_root))
     dumps = []
     for root in candidates(xplane_root, lat, lon):
         dump = pristine_dump(mod_cache_root, root, lat, lon)
@@ -119,7 +127,8 @@ def find(xplane_root: str, icao: str, apt_dat_path: str,
             dumps.append((root, dump, os.path.getmtime(dump)))
     if not dumps:
         return None
-    return _placing(icao.upper(), tuple(block), tuple(dumps), digest)
+    return _placing(icao.upper(), tuple(block), tuple(dumps), digest,
+                    _answers(mod_cache_root))
 
 
 def pristine_dump(mod_cache_root: str, root: str, lat: int, lon: int) -> str | None:
@@ -142,24 +151,52 @@ _REF_TILE: dict = {}
 _PLACING_MAX = 20000
 
 
-def _ref_tile(block: _t.Sequence[str], digest: str) -> tuple[int, int]:
-    """The tile of the block's reference point (memoised on its digest)."""
+def _answers(mod_cache_root: str):
+    """The answers kept on disk beside the dumps they read — inside a
+    ``listing_snapshot`` block only (the stale-tile check, #2408: every
+    app launch re-read every dump, 290 s on the owner's library); ``None``
+    elsewhere (a build keeps them in memory)."""
+    import O4_Scenery_Packs as _SP
+    if not _SP.in_snapshot():
+        return None
+    import O4_Disk_Memo
+    return O4_Disk_Memo.at(os.path.join(mod_cache_root, "object_pack_answers.json"),
+                           _PLACING_MAX)
+
+
+def _ref_tile(block: _t.Sequence[str], digest: str, store=None) -> tuple[int, int]:
+    """The tile of the block's reference point (memoised on its digest,
+    and in ``store`` when given)."""
     if digest not in _REF_TILE:
         if len(_REF_TILE) >= _PLACING_MAX:
             _REF_TILE.clear()
+        held = store.get("ref|" + digest) if store is not None else None
+        if isinstance(held, list) and len(held) == 2:
+            _REF_TILE[digest] = (int(held[0]), int(held[1]))
+            return _REF_TILE[digest]
         lat0, lon0 = _apt.parse_airport_block(block).reference_point()
         _REF_TILE[digest] = (math.floor(lat0), math.floor(lon0))
+        if store is not None:
+            store.put("ref|" + digest, list(_REF_TILE[digest]))
     return _REF_TILE[digest]
 
 
 def _placing(icao: str, block: tuple[str, ...],
-             dumps: tuple[tuple[str, str, float], ...], digest: str) -> str | None:
-    """:func:`_first_placing`, memoised in :data:`_PLACING`."""
+             dumps: tuple[tuple[str, str, float], ...], digest: str,
+             store=None) -> str | None:
+    """:func:`_first_placing`, memoised in :data:`_PLACING` (and in
+    ``store`` when given: the same key, so the same answer)."""
     key = (icao, digest, dumps)
     if key not in _PLACING:
         if len(_PLACING) >= _PLACING_MAX:
             _PLACING.clear()
-        _PLACING[key] = _first_placing(icao, block, dumps)
+        disk_key = "placing|" + json.dumps([icao, digest, dumps])
+        held = store.get(disk_key, False) if store is not None else False
+        if held is False:
+            held = _first_placing(icao, block, dumps)
+            if store is not None:
+                store.put(disk_key, held)
+        _PLACING[key] = held
     return _PLACING[key]
 
 

@@ -212,6 +212,7 @@ _SHARED: tuple[str, ...] = (
     "O4_DSFTool",
     "O4_DSF_Binary",
     "O4_DSF_Header",
+    "O4_Disk_Memo",
     "O4_Download_Manager",
     "O4_Elevation_Ladder",
     "O4_Elevation_Level",

@@ -966,10 +966,8 @@ def _pads(airport: Airport, rules: Rules, min_area: float, boundary,
     # seated group no pad above holds gets its root's footprint, off the
     # airside, at the one minimum floor area; named after every pad above
     from .group_pad_mint import GROUP_PADS, group_pad_pieces
-    grouped = trim_cut_corridors(
-        [g for _gid, g in group_pad_pieces(airport, law, parts,
-                                           None if _airside.is_empty else _airside)],
-        airport, law)
+    grouped = [g for _gid, g in group_pad_pieces(airport, law, parts,
+                                                 None if _airside.is_empty else _airside)]
     PAD_REFUSED["group_pads"] = dict(GROUP_PADS)
     if GROUP_PADS.get("groups"):
         print("  [pads] group pads (G3b): " + ", ".join(

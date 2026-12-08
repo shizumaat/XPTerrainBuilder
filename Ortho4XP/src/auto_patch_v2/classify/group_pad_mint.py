@@ -8,8 +8,12 @@ pad: its ROOT's pad footprint (``Level.rings`` of the root,
 its root, closed across ``[building_pad] contact_close_m``, never past its
 own plan -- no eave, balcony or canopy past its feet, 12-08q).  Its lower
 levels are the slicer's (``planar/low_slices.slice_pads`` cuts every root
-pad at its owner's lower levels); its level is the seat's
-(``constraints/group_pads``, ``group_seat.pin_pads``: ``z0 + y_k``).
+pad at its owner's lower levels); its level is the root's
+own ``y`` (``constraints/group_pads``: a pad no cluster minted that lies in
+one group's root footprint is that group's, at that root's ``y``;
+``group_seat.pin_pads``: ``z0 + y_k``) -- never the tread plurality of the
+seat cells over it, which reads the floor a storey above walls that come
+down a slope (CYYZ g12013: root -6.36, tread 0.0, the seat dropped 4.9 m).
 
 Each piece is minted ONLY:
 
@@ -17,7 +21,8 @@ Each piece is minted ONLY:
   never fronts the airside, so stage 1 never holds it; the airside is the
   evidence's own -- the runways and every apt.dat pavement page);
 * on ground no other pad holds (the cluster/footprint pads and an earlier
-  group's: no two shapes on one ground);
+  group's: no two shapes on one ground) and off every mapped open cutting
+  (#1179, ``pad_cut_corridor``);
 * from ``[building_pad] level_min_m2`` (the one minimum floor area, 12-07a
   (6)) -- a column foot under it is LISTED, never padded (``feet``);
 * for a group whose authored base is not one sloped plane (11-19o: listed
@@ -35,7 +40,7 @@ import typing as _t
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-__all__ = ["GROUP_PADS", "group_pad_pieces"]
+__all__ = ["GROUP_PADS", "group_pad_pieces", "root_footprint"]
 
 #: the last mint's counters (``evidence.PAD_REFUSED["group_pads"]``)
 GROUP_PADS: dict[str, _t.Any] = {}
@@ -45,9 +50,10 @@ HAS_PAD_M2 = 1.0
 SITES = 12
 
 
-def _root_polygon(rec: _t.Any, enter: _t.Callable) -> _t.Any:
+def root_footprint(rec: _t.Any, enter: _t.Callable) -> _t.Any:
     """The root level's footprint in frame metres (even-odd over its rings:
-    exteriors and holes are separate rings)."""
+    exteriors and holes are separate rings); also the seat's reading of
+    which group a G3b pad is (``constraints/group_pads``)."""
     root = next((lv for lv in rec.levels if lv.kind == "root"), None)
     out = Polygon()
     for ring in (root.rings if root is not None else ()):
@@ -78,6 +84,11 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
     least = float(law.tables.structures.building_pad.level_min_m2)
     enter = airport.frame.entry()
     held = unary_union([p for p in taken if p is not None and not p.is_empty])
+    # a pad never fills a mapped cutting (#1179): its corridor is held ground
+    from .pad_cut_corridor import cutting_corridors
+    corr = cutting_corridors(airport, law, covered=False)
+    if corr is not None and not corr.is_empty:
+        held = held.union(corr)
     keep_off = (airside.buffer(front) if airside is not None and not airside.is_empty
                 else None)
     n: dict[str, _t.Any] = {k: 0 for k in ("groups", "has_pad", "sloped", "no_root",
@@ -89,7 +100,7 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
         if rec.cls in EXCEPTED or not rec.levels:
             continue
         n["groups"] += 1
-        foot = _root_polygon(rec, enter)
+        foot = root_footprint(rec, enter)
         if foot.is_empty:
             n["no_root"] += 1       # feet only (each under level_min_m2): listed
             sites.setdefault("no_root", []).append(_site(rec))

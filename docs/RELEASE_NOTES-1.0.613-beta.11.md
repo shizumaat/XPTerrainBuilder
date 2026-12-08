@@ -1,6 +1,6 @@
 # XPTerrainBuilder 1.0.613-beta.11
 
-**Beta 11: a prerelease for outside testers.** Beta 11 is Beta 10 plus three
+**Beta 11: a prerelease for outside testers.** Beta 11 is Beta 10 plus six
 fixes: England's 1 m elevation downloads no longer stall, a stopped build no
 longer leaves a false elevation warning behind, and heliports without runway
 data are patched. If you are coming from Beta 8 or earlier, read the
@@ -34,6 +34,15 @@ It is a fork and derivative of
   runway data", chooses which ones get an auto-patch: Off, Installed packs
   (the default: heliports an installed scenery pack provides) or All mapped
   (every heliport OpenStreetMap shows with a helipad) #2400
+
+- **Background work yields to builds.** The engine's background jobs (imagery
+  follow-up, world-pack work) now pause while an app build runs, so builds
+  get the machine first #2360
+- **The Adjust report is kept between opens.** Closing and reopening an
+  airport's Adjust view keeps its last report instead of starting blank #2366
+- **Japan elevation downloads are steadier.** Japan's elevation tiles are read
+  PNG-first from a bounded download pool, and "too many requests" or
+  "unavailable" answers (HTTP 429/503) are waited out instead of failing #2362
 
 Everything else is as in Beta 10.
 

@@ -363,8 +363,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                 corridors, deck_bridges,  # 27a (3): never a pack building
                                 portals=portals, grade_ends=grade_ends,
                                 airside=airside_cover(classification, law),
-                                trenches=[f.footprint for f in object_floors
-                                          if f.open_ends and owns_ground(f)])
+                                trenches=[ln for f in object_floors if owns_ground(f)
+                                          for ln in f.open_ends])
     stats.approach_corridors = len(on_field.corridor or ())
     stats.runway_bands = len(on_field.band or ())
     mouth_list, dropped = (mouths(bores, list(airport.osm_ways), law, reach, on_field)
@@ -405,14 +405,15 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     # #1903: a mouth inside a trench object's own floor is that object's too
     # — the floor is the cut there, its ramps are the object's own (a HIDDEN
     # shell owns no ground and takes no mapped mouth, 2026-11-06d (1))
-    # (a pack-deck trench's ends are its bores' own mouths, 2026-12-08v)
-    owners = [*corridors, *(f for f in object_floors if owns_ground(f) and not f.open_ends)]
+    owners = [*corridors, *(f for f in object_floors if owns_ground(f))]
     if owners and tn.object.source_precedence[0] == "object":
         tol = tn.object.bore_end_tolerance_m    # 2026-09-08o: a bore end within it PAIRS
         kept = []
         by_bore: dict[int, list[str | None]] = {}
         for m in mouth_list:
-            cid = mouth_covered_by(m.xy, owners, tol)
+            # (a pack-deck trench's OPEN end is its bore's own mouth, 2026-12-08v)
+            cid = mouth_covered_by(m.xy, [o for o in owners if not any(
+                Point(m.xy).distance(ln) <= tol for ln in getattr(o, "open_ends", ()))], tol)
             by_bore.setdefault(id(m.bore), []).append(cid)
             if cid is None:
                 kept.append(m)

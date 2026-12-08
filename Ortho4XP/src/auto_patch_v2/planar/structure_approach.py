@@ -474,7 +474,7 @@ def field_region_for(airport, law: Law, polys: _t.Sequence[Polygon],
     (``portal_objects.GradeEnd``): §34 (12) (5) (a)'s pack buildings.
     ``airside`` is the AIRSIDE PAVEMENT (``structure_service.airside_cover``)
     §34 (12) (5) (e) reads a bore's run beyond a passage on (RULINGS
-    2026-11-13h).  ``trenches`` are the PACK-DECK TRENCHES' footprints
+    2026-11-13h).  ``trenches`` are the PACK-DECK TRENCHES' OPEN end lines
     (``planar/pack_deck_trench``, RULINGS 2026-12-08v): a portal witness at
     the bore ends standing on them."""
     region = FieldRegion(list(polys),

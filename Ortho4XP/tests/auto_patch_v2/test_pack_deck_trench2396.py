@@ -43,7 +43,8 @@ def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
     floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore()])
     assert len(floors) == 1, notes
     f = floors[0]
-    assert f.open_ends and f.clearance_m == 0.0
+    # no interior runs on past the plates: both ends are the mapped mouths'
+    assert len(f.open_ends) == 2 and f.clearance_m == 0.0
     minx, miny, maxx, maxy = f.footprint.bounds
     assert abs((maxy - miny) - 237.0) < 0.5 and abs((maxx - minx) - 36.0) < 0.5
     # the deck top (authored 0.9 + 2.1) seats on the ground (1.1): the frame
@@ -69,3 +70,37 @@ def test_no_bore_under_the_plates_is_no_trench(tmp_path):
     o = _placed(_deck(tmp_path, _BANDS), _BANDS)
     floors, _n = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore(x=80.0)])
     assert floors == []
+
+
+def _interior(tmp_path, z0=-61.0, z1=298.0, wide=36.0):
+    """Two barrier walls 1 m tall along the trench's sides, running 61 m on
+    past each end of the plates (YBBN's interior in round numbers)."""
+    comps = [_box(-wide / 2, z0, 0.3, z1 - z0, 1.0, y0=0.0),
+             _box(wide / 2 - 0.3, z0, 0.3, z1 - z0, 1.0, y0=0.0)]
+    return _write(tmp_path / "interior.obj", comps)
+
+
+def test_the_interior_running_on_past_the_plates_ramps_the_trench_to_the_ground(tmp_path):
+    cache = O.ResourceCache(THICK)
+    o = _placed(_deck(tmp_path, _BANDS), _BANDS)
+    mate = types.SimpleNamespace(id="obj2", path="objects/obj2.obj",
+                                 resolved=_interior(tmp_path), xy=(0.0, 0.0), heading_deg=0.0,
+                                 kind="OBJECT_MSL", anchor_z=2.5, agl_m=0.0, deck_kind="",
+                                 hard_deck=None, deck_top_z=None, plan_bbox=None)
+    road = types.SimpleNamespace(id=-2, points=[(0.0, 100.0), (0.0, 0.0)],
+                                 tags={"highway": "unclassified"})
+    road2 = types.SimpleNamespace(id=-3, points=[(0.0, -237.0), (0.0, -400.0)],
+                                  tags={"highway": "unclassified"})
+    floors, notes = PDT.pack_deck_trench_floors([o, mate], cache, LAW, _ground,
+                                                [_bore(), road, road2])
+    assert len(floors) == 1, notes
+    f = floors[0]
+    assert f.open_ends == ()
+    minx, miny, maxx, maxy = f.footprint.bounds
+    assert abs(maxy - 61.0) < 0.5 and abs(miny + 298.0) < 0.5
+    z = f.faces[:, :, 2]
+    # flat under the plates, climbing to the ground at both far ends
+    assert abs(z.min() - f.floor_z) < 1e-6 and abs(z.max() - 1.1) < 1e-6
+    # the frame moves as one: the interior keeps its height over the deck
+    assert {q[0]: round(q[2], 6) for q in f.seats} == {"obj1": round(0.9 - 1.9, 6),
+                                                       "obj2": round(2.5 - 1.9, 6)}

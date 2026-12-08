@@ -40,6 +40,9 @@ os.environ.setdefault("O4_DISABLE_OSM_WARMER", "1")
 # its sockets inside libcurl, where the Python socket guard below cannot see
 # them; the suite runs the threaded fetcher unless a test opts in (loopback only).
 os.environ["O4_IMAGERY_FETCHER"] = "threads"
+# A saved package is checked SETTLE_S after it is placed (tile_bundle.landing,
+# #2407); the suite checks at once.
+os.environ["O4_EXPORT_SETTLE_S"] = "0"
 # The patch library (#1699 phase 2) reads its index from GitHub; a window
 # that builds the Airports card or opens fires library_matches /
 # library_check on a daemon thread.  The suite has NO library unless a test

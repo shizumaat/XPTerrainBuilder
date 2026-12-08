@@ -30,7 +30,6 @@ against 23.3 MB at 6 in the same 7 s (it is mostly compressed already).
 """
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -45,6 +44,7 @@ from . import export as _export
 from . import generated as _generated
 from . import key as _key
 from . import kinds as _kinds
+from . import landing as _landing
 from . import pack_dev as _dev
 from . import paths as _paths
 from . import progress as _progress
@@ -258,27 +258,28 @@ def _still_needs(loaded, airports, kind) -> tuple:
 
 def write(out_path: str, manifest: dict, blobs: dict) -> str:
     """Write the package file: the manifest, the attribution and the
-    members ``blobs`` (``{name: bytes}``), fixed metadata, atomically —
-    reporting each written byte to this thread's reporter
-    (:mod:`.progress`, #2407).  A failed or cancelled write leaves no
-    ``.tmp`` behind.
+    members ``blobs`` (``{name: bytes}``), fixed metadata — reporting each
+    written byte to this thread's reporter (:mod:`.progress`, #2407).  The
+    file is written in the engine's own scratch folder and moved into
+    place under its final name (:mod:`.landing`): nothing temporary ever
+    appears beside ``out_path``, and a failed or cancelled write leaves
+    nothing behind.
 
     :raises BundleRefused: the manifest would name the home folder, the
-        user cancelled, or the finished file could not be given its name."""
+        user cancelled, or the finished file could not be placed (or was
+        gone a moment later)."""
     manifest_bytes = (json.dumps(manifest, indent=1, sort_keys=True)
                       + "\n").encode("utf-8")
     if _paths.leftovers(manifest_bytes, (), (os.path.expanduser("~"),)):
         raise BundleRefused("the manifest would name your home folder; the "
                             "package was not saved")
-    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-    temporary = out_path + ".tmp"
+    temporary = _landing.scratch_path(out_path)
     try:
         _write_tar(temporary, manifest_bytes, _attribution(manifest), blobs)
-        _rename(temporary, out_path)
     except BaseException:
-        with contextlib.suppress(OSError):
-            os.remove(temporary)
+        _landing.discard(temporary)
         raise
+    _landing.land(temporary, out_path)
     return out_path
 
 
@@ -299,31 +300,6 @@ def _write_tar(temporary: str, manifest_bytes: bytes, attribution: bytes,
         for index, (name, data) in enumerate(members, 1):
             tar.addfile(_export._info(name, len(data)), _progress.Counted(
                 data, lambda count, i=index: wrote(count, i)))
-
-
-#: A finished package's rename is tried this many times, this far apart:
-#: a cloud-synced folder's file provider (Dropbox, iCloud) may refuse it
-#: for a moment while it uploads the file (#2407).
-RENAME_TRIES = 5
-RENAME_WAIT_S = 1.0
-
-
-def _rename(temporary: str, out_path: str) -> None:
-    """``os.replace`` with :data:`RENAME_TRIES`; the last refusal is the
-    user's sentence with the cause and what to do."""
-    for attempt in range(RENAME_TRIES):
-        try:
-            os.replace(temporary, out_path)
-            return
-        except OSError as error:
-            if attempt + 1 == RENAME_TRIES:
-                raise BundleRefused(
-                    "The package was written but could not be named %s in %s "
-                    "(%s). Nothing was saved. Try again, or save it to a "
-                    "folder that is not synced by Dropbox or iCloud."
-                    % (os.path.basename(out_path), os.path.dirname(out_path),
-                       error.strerror or error)) from error
-            time.sleep(RENAME_WAIT_S)
 
 
 def _into_pack_path(tiles, airports, custom_build_dir: str = "") -> str:

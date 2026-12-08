@@ -168,6 +168,12 @@ RUN_ENVIRONMENT: dict[str, str] = {
     "O4_NATIVE_STORE_DIR":
         "where provider native files are kept between their readers: the "
         "bytes are the provider's, wherever they lie",
+    "O4_EXPORT_SCRATCH_DIR":
+        "where a package or tile bundle is written before it is moved "
+        "into the user's folder (#2407); never read by a build",
+    "O4_EXPORT_SETTLE_S":
+        "how long a saved package settles before its size is checked "
+        "(#2407; the suite sets 0); never read by a build",
     "O4_INSET_SCRATCH_DIR":
         "where an elevation download is staged before it reaches the "
         "cache; the cached raster is stamped by ``o4_dem``",

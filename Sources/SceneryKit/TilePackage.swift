@@ -16,6 +16,25 @@ public enum O4TilePackage {
     public static func isPackage(_ url: URL) -> Bool {
         [fileExtension, legacyExtension].contains(url.pathExtension.lowercased())
     }
+
+    /// What "Reveal in Finder" shows for a saved package at `path` (#2407):
+    /// the file selected when it is there, else its folder opened (a sync
+    /// app may have moved the file); nil when neither is there. Never the
+    /// app itself, which a Finder reveal of a missing path showed.
+    public enum Reveal: Equatable, Sendable {
+        case select(URL)
+        case open(URL)
+    }
+
+    public static func revealTarget(path: String,
+                                    exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) })
+        -> Reveal? {
+        guard !path.isEmpty else { return nil }
+        let file = URL(fileURLWithPath: path)
+        if exists(file.path) { return .select(file) }
+        let folder = file.deletingLastPathComponent()
+        return exists(folder.path) ? .open(folder) : nil
+    }
 }
 
 /// One airport of a package's tile and how its pack compares with the

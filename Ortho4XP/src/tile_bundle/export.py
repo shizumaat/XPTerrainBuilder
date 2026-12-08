@@ -26,6 +26,7 @@ import time
 
 from . import FORMAT, LEGACY_SUFFIX, BundleRefused, contents
 from . import key as _key
+from . import landing as _landing
 from . import paths as _paths
 
 __all__ = ["BUNDLE_SUFFIX", "XZ_PRESET", "export_tile", "sources", "gate",
@@ -203,6 +204,20 @@ def _records(tile, change) -> dict:
             for step in REUSE.REUSABLE_STEPS}
 
 
+def _write_tar(temporary: str, manifest_bytes: bytes, attribution: bytes,
+               members: list, files: dict) -> None:
+    with tarfile.open(temporary, "w:xz", preset=XZ_PRESET) as tar:
+        for name, data in (("manifest.json", manifest_bytes),
+                           ("ATTRIBUTION.txt", attribution)):
+            tar.addfile(_info(name, len(data)), io.BytesIO(data))
+        for name, data, path in members:
+            if data is not None:
+                tar.addfile(_info(name, len(data)), io.BytesIO(data))
+            else:
+                with open(path, "rb") as handle:
+                    tar.addfile(_info(name, files[name]["bytes"]), handle)
+
+
 def export_tile(lat: int, lon: int, out_dir: str,
                 custom_build_dir: str = "") -> dict:
     """ENGINE COMMAND ``library_export_bundle``: write the tile's bundle
@@ -265,20 +280,14 @@ def export_tile(lat: int, lon: int, out_dir: str,
         if left:
             raise BundleRefused("%s would carry a local path (%s); not "
                                 "exported" % (name, left[0]))
-    os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, _bundle_name(lat, lon))
-    temporary = out_path + ".tmp"
-    with tarfile.open(temporary, "w:xz", preset=XZ_PRESET) as tar:
-        for name, data in (("manifest.json", manifest_bytes),
-                           ("ATTRIBUTION.txt", _attribution(manifest))):
-            tar.addfile(_info(name, len(data)), io.BytesIO(data))
-        for name, data, path in members:
-            if data is not None:
-                tar.addfile(_info(name, len(data)), io.BytesIO(data))
-            else:
-                with open(path, "rb") as handle:
-                    tar.addfile(_info(name, files[name]["bytes"]), handle)
-    os.replace(temporary, out_path)
+    temporary = _landing.scratch_path(out_path)
+    try:
+        _write_tar(temporary, manifest_bytes, _attribution(manifest), members, files)
+    except BaseException:
+        _landing.discard(temporary)
+        raise
+    _landing.land(temporary, out_path)
     return {"path": out_path, "bytes": os.path.getsize(out_path),
             "key": manifest["key"], "files": len(members),
             "personal": manifest["personal"], "warning": manifest["warning"],

@@ -530,7 +530,11 @@ struct TilePackageRunView: View {
                 HStack {
                     Spacer()
                     Button(O4TilePackageCopy.revealInFinder) {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                        switch O4TilePackage.revealTarget(path: path) {
+                        case .select(let file): NSWorkspace.shared.activateFileViewerSelecting([file])
+                        case .open(let folder): NSWorkspace.shared.open(folder)
+                        case nil: NSSound.beep()
+                        }
                     }
                     Button("Done", action: done).keyboardShortcut(.defaultAction)
                 }

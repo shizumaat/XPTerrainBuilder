@@ -118,7 +118,7 @@ def _saved_box(window, done: dict) -> None:
     box.exec()
     if box.clickedButton() is reveal:
         try:
-            REVEAL.reveal(done["path"])
+            REVEAL.reveal(done["path"], or_folder=True)
         except OSError as error:
             QMessageBox.warning(window, REVEAL.menu_label(), str(error))
 

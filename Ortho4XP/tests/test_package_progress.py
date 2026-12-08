@@ -1,8 +1,12 @@
-"""#2407: a package save reports its progress, stops on Cancel, leaves no
-``.tmp`` when it fails or is cancelled, retries a refused rename, and is
-refused while its tile builds.  Synthetic packages; no wall-time assert."""
+"""#2407: a package save reports its progress, stops on Cancel, writes its
+file outside the destination and moves it in under its final name (a
+synced folder's provider undid the old in-folder rename), leaves nothing
+when it fails or is cancelled, retries a refused move, refuses a file that
+is gone a moment later, and is refused while its tile builds.  Synthetic
+packages; no wall-time assert."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -17,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from o4_engine import library as LIB  # noqa: E402
 from o4_engine.events import CAPABILITIES, PackageProgress  # noqa: E402
 from tile_bundle import BundleRefused  # noqa: E402
+from tile_bundle import landing as LANDING  # noqa: E402
 from tile_bundle import package as PKG  # noqa: E402
 from tile_bundle import progress as PROGRESS  # noqa: E402
 
@@ -26,13 +31,28 @@ MANIFEST = {"format": "xptb-2", "tiles": [{"tile": "+52-002"}], "sources": [],
 BLOBS = {"data/a.bin": os.urandom(300_000), "data/b.bin": b"b" * 200_000}
 
 
-def test_a_save_reports_every_byte_written_and_names_the_file(tmp_path):
-    seen = []
-    reporter = PROGRESS.Reporter(lambda **kw: seen.append(kw), every=0.0)
-    out = str(tmp_path / "XPTerrainBuilder_+52-002.xptb")
+@pytest.fixture(autouse=True)
+def scratch(tmp_path, monkeypatch):
+    """The engine's scratch folder, apart from the destination ``tmp_path/out``."""
+    folder = tmp_path / "scratch"
+    monkeypatch.setenv(LANDING.SCRATCH_ENV, str(folder))
+    (tmp_path / "out").mkdir()
+    return folder
+
+
+def test_a_save_reports_every_byte_written_and_names_the_file(tmp_path, scratch):
+    seen, during = [], []
+
+    def send(**kw):
+        seen.append(kw)
+        during.append(sorted(os.listdir(tmp_path / "out")))
+    reporter = PROGRESS.Reporter(send, every=0.0)
+    out = str(tmp_path / "out" / "XPTerrainBuilder_+52-002.xptb")
     with PROGRESS.reporting(reporter):
         assert PKG.write(out, MANIFEST, BLOBS) == out
-    assert os.listdir(tmp_path) == ["XPTerrainBuilder_+52-002.xptb"]
+    assert os.listdir(tmp_path / "out") == ["XPTerrainBuilder_+52-002.xptb"]
+    assert set(map(tuple, during)) == {()}     # nothing in the folder while writing
+    assert os.listdir(scratch) == []
     assert {kw["phase"] for kw in seen} == {PROGRESS.WRITING}
     last = seen[-1]
     assert last["done"] == last["total"] >= sum(map(len, BLOBS.values()))
@@ -44,21 +64,21 @@ def test_a_save_reports_every_byte_written_and_names_the_file(tmp_path):
         assert tar.extractfile("data/a.bin").read() == BLOBS["data/a.bin"]
 
 
-def test_cancel_stops_the_write_and_removes_the_tmp(tmp_path):
+def test_cancel_stops_the_write_and_removes_the_scratch(tmp_path, scratch):
     stop = threading.Event()
 
     def send(**kw):
         if kw["done"] > 0:
             stop.set()                 # the user's Cancel, mid-write
-    out = str(tmp_path / "p.xptb")
+    out = str(tmp_path / "out" / "p.xptb")
     with PROGRESS.reporting(PROGRESS.Reporter(send, stop, every=0.0)):
         with pytest.raises(BundleRefused, match="cancelled"):
             PKG.write(out, MANIFEST, BLOBS)
-    assert os.listdir(tmp_path) == []
+    assert os.listdir(tmp_path / "out") == [] and os.listdir(scratch) == []
 
 
-def test_a_refused_rename_is_retried_then_named_with_its_cause(tmp_path, monkeypatch):
-    monkeypatch.setattr(PKG, "RENAME_WAIT_S", 0.0)
+def test_a_refused_move_is_retried_then_named_with_its_cause(tmp_path, monkeypatch, scratch):
+    monkeypatch.setattr(LANDING, "RENAME_WAIT_S", 0.0)
     real, calls = os.replace, []
 
     def flaky(src, dst):
@@ -66,18 +86,63 @@ def test_a_refused_rename_is_retried_then_named_with_its_cause(tmp_path, monkeyp
         if len(calls) < 3:
             raise PermissionError(1, "Operation not permitted")
         real(src, dst)
-    monkeypatch.setattr(PKG.os, "replace", flaky)
-    out = str(tmp_path / "p.xptb")
-    PKG.write(out, MANIFEST, BLOBS)
-    assert os.listdir(tmp_path) == ["p.xptb"] and len(calls) == 3
+    monkeypatch.setattr(LANDING.os, "replace", flaky)
+    out_dir = tmp_path / "out"
+    PKG.write(str(out_dir / "p.xptb"), MANIFEST, BLOBS)
+    assert os.listdir(out_dir) == ["p.xptb"] and len(calls) == 3
+    assert not os.path.dirname(calls[0]).startswith(str(out_dir))
 
     def never(src, dst):
         raise PermissionError(1, "Operation not permitted")
-    monkeypatch.setattr(PKG.os, "replace", never)
-    with pytest.raises(BundleRefused, match="could not be named q.xptb.*Operation "
+    monkeypatch.setattr(LANDING.os, "replace", never)
+    with pytest.raises(BundleRefused, match="could not be saved as q.xptb.*Operation "
                        "not permitted.*Dropbox or iCloud"):
-        PKG.write(str(tmp_path / "q.xptb"), MANIFEST, BLOBS)
-    assert sorted(os.listdir(tmp_path)) == ["p.xptb"]
+        PKG.write(str(out_dir / "q.xptb"), MANIFEST, BLOBS)
+    assert os.listdir(out_dir) == ["p.xptb"] and os.listdir(scratch) == []
+
+
+def test_a_file_a_sync_app_takes_away_is_not_saved(tmp_path, monkeypatch, scratch):
+    """The 1.0.616 report: the move succeeds, then the file is gone (or
+    another size) — refused with the cause, never "Saved"."""
+    real = os.replace
+
+    def undone(src, dst):
+        real(src, dst)
+        os.rename(dst, dst + ".tmp")           # the provider puts the old name back
+    monkeypatch.setattr(LANDING.os, "replace", undone)
+    out = str(tmp_path / "out" / "p.xptb")
+    with pytest.raises(BundleRefused, match="gone a moment later.*sync app"):
+        PKG.write(out, MANIFEST, BLOBS)
+
+    def truncated(src, dst):
+        real(src, dst)
+        with open(dst, "r+b") as handle:
+            handle.truncate(10)
+    monkeypatch.setattr(LANDING.os, "replace", truncated)
+    with pytest.raises(BundleRefused, match="held 10 of its"):
+        PKG.write(out, MANIFEST, BLOBS)
+    assert os.listdir(scratch) == []
+
+
+def test_across_volumes_the_bytes_are_copied_to_the_final_name(tmp_path, monkeypatch, scratch):
+    def cross(src, dst):
+        raise OSError(errno.EXDEV, "Cross-device link")
+    monkeypatch.setattr(LANDING.os, "replace", cross)
+    out = tmp_path / "out" / "p.xptb"
+    PKG.write(str(out), MANIFEST, BLOBS)
+    assert os.listdir(out.parent) == ["p.xptb"] and os.listdir(scratch) == []
+    with tarfile.open(out, "r:xz") as tar:
+        assert tar.extractfile("data/a.bin").read() == BLOBS["data/a.bin"]
+
+
+def test_the_scratch_is_on_the_destinations_volume_when_it_can_be(tmp_path, monkeypatch):
+    monkeypatch.delenv(LANDING.SCRATCH_ENV)
+    monkeypatch.setattr(LANDING.FNAMES, "Tmp_dir", str(tmp_path / "engine_tmp"))
+    path = LANDING.scratch_path(str(tmp_path / "out" / "p.xptb"))
+    assert path.startswith(str(tmp_path / "engine_tmp" / "package_export"))
+    assert os.path.basename(path) == "p.xptb"
+    LANDING.discard(path)
+    assert os.listdir(tmp_path / "engine_tmp" / "package_export") == []
 
 
 def test_an_export_of_a_building_tile_is_refused():

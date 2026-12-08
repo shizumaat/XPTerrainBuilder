@@ -143,4 +143,15 @@ struct TilePackageTests {
             .hasPrefix("Saved XPTerrainBuilder_+52-002.xptb ("))
         #expect(O4EngineCapabilities.packageProgress == "package_progress")
     }
+
+    /// #2407 (1.0.616): Reveal on a package a sync app moved opened the app.
+    @Test func revealSelectsTheFileElseOpensItsFolder() {
+        let path = "/d/X/p.xptb"
+        #expect(O4TilePackage.revealTarget(path: path) { _ in true }
+            == .select(URL(fileURLWithPath: path)))
+        #expect(O4TilePackage.revealTarget(path: path) { $0 == "/d/X" }
+            == .open(URL(fileURLWithPath: "/d/X", isDirectory: true)))
+        #expect(O4TilePackage.revealTarget(path: path) { _ in false } == nil)
+        #expect(O4TilePackage.revealTarget(path: "") { _ in true } == nil)
+    }
 }

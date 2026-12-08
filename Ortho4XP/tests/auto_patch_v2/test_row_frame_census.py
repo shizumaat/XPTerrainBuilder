@@ -15,7 +15,7 @@ _SPEC.loader.exec_module(R)
 
 def _obj(path, vts):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="latin-1") as fh:
+    with open(path, "w", encoding="latin-1", newline="\n") as fh:
         fh.write("I\n800\nOBJ\n")
         for x, y, z in vts:
             fh.write(f"VT {x} {y} {z} 0 1 0 0 0\n")

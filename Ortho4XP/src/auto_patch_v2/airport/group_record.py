@@ -651,7 +651,9 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
         ys = [float(x.base_y) + p_of.get(int(x.pid), pu) - pu for x in solid]
         pieces[gid] = Piece(np.asarray([box[q] for q in pids if q in box], float).reshape(-1, 4),
                             int(u), float(pu), min(ys) if ys else None,
-                            frozenset(str(m.id) for m, _ps in mems))
+                            frozenset(str(m.id) for m, _ps in mems),
+                            bool(any(getattr(x, "feet", ()) for x in solid)
+                                 or (rd is not None and (rd[3] != "none" or rd[5] is not None))))
     got: dict = attach(seeds, pieces, ring_m=TOUCH_WALL_M, reach_m=float(pl.coarsen_reach_m),
                        storey=float(kw["storey"]), bar_m=GROUND_BAR_M)
     got.update({g: "seed" for g in seeds})

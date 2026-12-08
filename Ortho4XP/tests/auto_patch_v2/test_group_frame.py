@@ -38,8 +38,9 @@ def _seed(rows, floor=0.0, frame=50.0, lows=()):
     return ga.Seed(shapely.box(0, 0, 10, 10), frozenset(rows), floor, frame, tuple(lows))
 
 
-def _piece(e0, unit=0, p=50.0, low=0.0, rows=("r0",)):
-    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, p, low, frozenset(rows))
+def _piece(e0, unit=0, p=50.0, low=0.0, rows=("r0",), grounded=False):
+    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, p, low, frozenset(rows),
+                    grounded)
 
 
 def _att(seeds, pieces):
@@ -54,10 +55,11 @@ def test_a_piece_over_its_seeds_outline_rides_it():
 
 def test_a_piece_beside_a_seed_stands_on_its_own_ground():
     """12-08c (on ground is the default): within reach of a seed but not
-    over it, a piece is free (MEASURED KMCI: 64 trimsheet and surface
-    pieces floated 0.5-7.8 m riding seeds they only stood near)."""
-    got = _att({1: _seed(["r0"])}, {2: _piece(11.5), 3: _piece(40.0, low=5.0),
-                                     4: _piece(40.0, low=5.0, rows=("r9",))})
+    over it, a piece with ground of its own is free however high it was
+    authored (MEASURED KMCI: 66 trimsheet and surface pieces floated
+    0.5-7.8 m riding seeds they only stood near)."""
+    got = _att({1: _seed(["r0"])}, {2: _piece(11.5), 3: _piece(40.0, low=5.0, grounded=True),
+                                     4: _piece(40.0, low=5.0, rows=("r9",), grounded=True)})
     assert all(got[k].rule == "free" and got[k].seed is None for k in (2, 3, 4))
     assert got[3].off_m == 5.0 and got[2].gap_m == 1.5
 
@@ -65,6 +67,17 @@ def test_a_piece_beside_a_seed_stands_on_its_own_ground():
 def test_a_carried_piece_a_storey_off_its_seeds_floor_hangs():
     got = _att({1: _seed(["r0"])}, {2: _piece(4.0, low=19.0)})
     assert got[2].rule == "hang" and got[2].seed == 1 and got[2].off_m == 19.0
+
+
+def test_an_aloft_piece_with_no_ground_of_its_own_hangs_from_the_nearest_seed():
+    """KMCI g46515 (a facade light 13 m up, 4.3 m off the terminal) and the
+    Nghia fascia strips 11.9 m up: nothing under them could hold them, so
+    they keep their authored relation; below a storey they stand free."""
+    seeds = {1: _seed(["r0"]), 5: _seed(["r9"])}
+    seeds[5] = ga.Seed(shapely.box(60, 0, 70, 10), frozenset(["r9"]), 0.0, 50.0, ())
+    got = _att(seeds, {2: _piece(30.0, low=13.0, rows=("r9",)), 3: _piece(30.0, low=2.0)})
+    assert got[2].rule == "hang" and got[2].seed == 5      # its row's seed first
+    assert got[3].rule == "free"
 
 
 def test_a_piece_of_its_seeds_row_on_its_lower_level_rides_it():

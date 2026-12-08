@@ -154,4 +154,4 @@ def _clamped(p: tuple[float, float], a: tuple[float, float],
     out = -min(0.0, *w)
     w = [max(0.0, x) for x in w]
     t = sum(w)
-    return (out, tuple((i, x / t) for i, x in zip(ids, w)))
+    return (out, tuple((i, x / t) for i, x in zip(ids, w, strict=True)))

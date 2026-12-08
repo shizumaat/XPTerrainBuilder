@@ -25,14 +25,21 @@ physically carries it.
    20:08Z; review E9: KMCI's line of 22 posts beside the terminal's lower
    road level).  The ground under it is the seed's lower pad, not yet
    today's ground (the record card's G3 table).
-3. ``free`` -- else it is free-standing: its own lowest geometry on the
+3. ``hang`` (aloft) -- it has NO ground of its own (no floor read, no
+   footed part, no door line) and its lowest geometry stands a storey or
+   more up its family's frame: nothing under it could hold it, so it
+   keeps its authored relation to the nearest seed (one sharing its row
+   first) and rides it (a light on a terminal's facade, a fascia strip
+   at a roof's height).
+4. ``free`` -- else it is free-standing: its own lowest geometry on the
    ground (11-13y (5)).
 
 MEASURED (lane lb12r2d, KMCI): riding a seed by reach alone (within 2 m of
-its rings, or a storey up the family's own frame with a seed within 100 m)
-floated 64 pieces 0.5-7.8 m (Thong and Nghia trimsheet and surface pieces
-standing on terrain the family's flat anchor does not read) where their
-own ground held them.
+its rings, or a storey up a row-sharing seed's floor WITH ground of its
+own) floated 66 pieces 0.5-7.8 m (Thong and Nghia trimsheet and surface
+pieces) where their own ground held them; dropping the aloft rule as well
+put 101 long-standing riders (fascia strips 10-13 m up, terminal facade
+lights 13 m up) on the ground 3-19 m below their authored height.
 
 A piece with no geometry of its own to stand on and no seed in reach is an
 ORPHAN (the census's STOP (ii)).  Heights here are each structure's frame
@@ -68,13 +75,15 @@ class Piece:
     its anchor family (unit holding most of its area) and that family's
     ``P``, its lowest geometry's ``y`` on that family's anchor (``P + y``
     the height X-Plane stands it at; ``None``: no geometry) and the
-    placement rows its parts come from."""
+    placement rows its parts come from and whether it has ground of its
+    own (a floor read, a footed part or a door line)."""
 
     boxes: np.ndarray
     unit: int
     p: float
     low: "float | None"
     rows: frozenset = frozenset()
+    grounded: bool = False
 
 
 @_dc.dataclass(frozen=True)
@@ -141,6 +150,10 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
                             for y in seeds[g].lows)), None)
         if lvl is not None:
             out[gid] = Attached("level", lvl[1], lvl[0], offs[lvl[1]])
+            continue
+        if near and not p.grounded and p.low is not None and p.low >= storey:
+            d, g = ([(d, g) for d, g in near if p.rows & seeds[g].rows] or near)[0]
+            out[gid] = Attached("hang", g, d, offs[g])
             continue
         out[gid] = Attached("free", None, near[0][0] if near else float("inf"),
                             offs[near[0][1]] if near else None)

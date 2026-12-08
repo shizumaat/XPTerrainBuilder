@@ -207,7 +207,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.dsf",
         "auto_patch_v2.airport.dsf_heights",
         "auto_patch_v2.airport.entrance_seat",
-        "auto_patch_v2.airport.exclusion",
         "auto_patch_v2.airport.extension_cache",
         "auto_patch_v2.airport.facade",
         "auto_patch_v2.airport.facade_seat",
@@ -537,7 +536,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.dsf_heights",
         "auto_patch_v2.airport.entrance_front",
         "auto_patch_v2.airport.entrance_seat",
-        "auto_patch_v2.airport.exclusion",
         "auto_patch_v2.airport.extension_cache",
         "auto_patch_v2.airport.facade",
         "auto_patch_v2.airport.facade_seat",
@@ -1070,7 +1068,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.drawn_anchor",
         "auto_patch_v2.airport.dsf",
         "auto_patch_v2.airport.entrance_seat",
-        "auto_patch_v2.airport.exclusion",
         "auto_patch_v2.airport.extension_cache",
         "auto_patch_v2.airport.facade",
         "auto_patch_v2.airport.file_hash",
@@ -1312,7 +1309,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.drawn_anchor",
         "auto_patch_v2.airport.dsf",
         "auto_patch_v2.airport.entrance_seat",
-        "auto_patch_v2.airport.exclusion",
         "auto_patch_v2.airport.extension_cache",
         "auto_patch_v2.airport.facade",
         "auto_patch_v2.airport.file_hash",
@@ -1626,7 +1622,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.dsf",
         "auto_patch_v2.airport.dsf_heights",
         "auto_patch_v2.airport.entrance_seat",
-        "auto_patch_v2.airport.exclusion",
         "auto_patch_v2.airport.extension_cache",
         "auto_patch_v2.airport.facade",
         "auto_patch_v2.airport.facade_seat",
@@ -2648,7 +2643,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.pack_art airport.pack_choice airport.pack_terrain
     airport.pad_block_seat airport.partition_cache airport.partition_code
     airport.placement_atom
-    airport.drawn_anchor airport.exclusion
+    airport.drawn_anchor
     airport.placement_body airport.placement_boxes
     airport.placement_carrier airport.placement_census airport.placement_cockpit
     airport.placement_contact airport.placement_cut airport.placement_deck
@@ -2812,7 +2807,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.pack_art airport.pack_choice airport.pack_terrain
     airport.pack_partition airport.adapted_riders airport.pack_work airport.pad_block_seat
     airport.partition_cache airport.partition_code airport.placement_atom
-    airport.drawn_anchor airport.exclusion
+    airport.drawn_anchor
     airport.placement_body airport.placement_boxes airport.placement_carrier
     airport.placement_census airport.placement_cockpit airport.placement_contact
     airport.placement_cut airport.placement_deck airport.placement_family
@@ -2943,7 +2938,7 @@ CODE_MODULES["solve"] = _mods("""
     airport.object_pack airport.pack_local
     airport.pack_art airport.pack_choice airport.pack_terrain
     airport.partition_cache airport.partition_code airport.placement_atom
-    airport.drawn_anchor airport.exclusion
+    airport.drawn_anchor
     airport.placement_body airport.placement_boxes airport.placement_carrier
     airport.placement_census airport.placement_cockpit airport.placement_contact
     airport.placement_cut airport.placement_deck airport.placement_family
@@ -3174,7 +3169,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.object_pack airport.pack_local
     airport.pack_art airport.pack_choice airport.pack_terrain
     airport.partition_cache airport.partition_code airport.placement_atom
-    airport.drawn_anchor airport.exclusion
+    airport.drawn_anchor
     airport.placement_body airport.placement_boxes airport.placement_carrier
     airport.placement_census airport.placement_cockpit airport.placement_contact
     airport.placement_cut airport.placement_deck airport.placement_family
@@ -3426,7 +3421,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.pack_art airport.pack_choice airport.pack_terrain
     airport.pad_block_seat airport.partition_cache airport.partition_code
     airport.placement_atom
-    airport.drawn_anchor airport.exclusion
+    airport.drawn_anchor
     airport.placement_body airport.placement_boxes
     airport.placement_carrier airport.placement_census airport.placement_cockpit
     airport.placement_contact airport.placement_cut airport.placement_deck
@@ -3622,7 +3617,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.pack_art airport.pack_choice airport.pack_terrain
     airport.pad_block_seat airport.partition_cache airport.partition_code
     airport.placement_atom
-    airport.drawn_anchor airport.exclusion
+    airport.drawn_anchor
     airport.placement_body airport.placement_boxes
     airport.placement_carrier airport.placement_census airport.placement_cockpit
     airport.placement_contact airport.placement_cut airport.placement_deck
@@ -4337,7 +4332,8 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 # lb1 (2026-12-04, RULINGS 12-04a/b B1): the group seats published in the
 # rebake inputs (constraints/group_seat; the seat itself is bound by the build)
 CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
-    "constraints.group_seat constraints.group_pads model.group_record")}))
+    "constraints.group_seat constraints.group_pads model.group_record "
+    "airport.group_frame constraints.group_publish")}))
 
 # lb2s1 (2026-12-04, spec one-seat-b2b C3/C4, stage S1): the pads sliced at
 # their groups' underside levels (planar/low_slices), the seat's groups and

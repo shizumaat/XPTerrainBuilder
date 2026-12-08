@@ -26,7 +26,8 @@ Each piece is minted ONLY:
 
 * off the airside by ``[design] pad_frontage_m`` (§4.1: a new footprint pad
   never fronts the airside, so stage 1 never holds it; the airside is the
-  evidence's own -- the runways and every apt.dat pavement page);
+  evidence's own -- the runways and every apt.dat pavement page), for the
+  whole group: one root piece fronting it leaves the group unpadded;
 * on ground no other pad holds (the cluster/footprint pads and an earlier
   group's: no two shapes on one ground), off the ground every pad reader
   leaves out (the one shade path: decks, slabs, sunken ramps, retaining
@@ -147,11 +148,17 @@ def group_pad_pieces(airport: _t.Any, law: _t.Any, taken: _t.Sequence[_t.Any],
                 n["shaded"] += 1    # a mouth's, ramp's, wall's or deck's ground: listed
                 sites.setdefault("shaded", []).append(_site(rec))
                 continue
-        for p in nonempty_polygon_parts(foot.difference(held) if not held.is_empty else foot):
-            if keep_off is not None and p.intersects(keep_off):
-                n["fronting"] += 1
-                sites.setdefault("fronting", []).append((*_site(rec), round(p.area, 1)))
-                continue
+        pieces = nonempty_polygon_parts(foot.difference(held) if not held.is_empty else foot)
+        front = [p for p in pieces if keep_off is not None and p.intersects(keep_off)]
+        if front:
+            # the group's pad is all of its root or none: one piece fronting
+            # the airside leaves the group unpadded, never half on a pad and
+            # half buried in the slope beside it (KATL g111208: -0.88 m)
+            n["fronting"] += 1
+            sites.setdefault("fronting", []).append(
+                (*_site(rec), round(sum(p.area for p in front), 1)))
+            continue
+        for p in pieces:
             if p.area < least:
                 n["small"] += 1
                 continue

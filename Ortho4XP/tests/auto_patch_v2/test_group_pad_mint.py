@@ -98,3 +98,17 @@ def test_a_group_of_a_refused_cluster_gets_no_pad():
     got = GM.group_pad_pieces(_airport([_rec(1, 0, 0, 20, 20), _rec(2, 100, 0, 20, 20)]),
                               Law.load(), [], None, refused=frozenset({1}))
     assert [g for g, _p in got] == [2] and GM.GROUP_PADS["refused"] == 1
+
+
+def test_one_root_piece_fronting_leaves_the_whole_group_unpadded():
+    """The group's pad is all of its root or none (KATL g111208: one of two
+    root pieces fronted the apron, the other was padded and the building's
+    far side buried 0.88 m in the sloped lot)."""
+    two = _rec(1, 0, 0, 20, 20)
+    ring2 = ((0, 40), (0, 60), (20, 60), (20, 40), (0, 40))
+    two = M.GroupRecord(1, "building", (1,), ("dsf:obj1",), (),
+                        levels=(M.Level("root", 0.0, 800.0, 2, two.levels[0].rings + (ring2,),
+                                        0.0, 0.0, 0.0, "none", True, "root:own", None, (0, 0)),),
+                        at=(0, 0))
+    got = GM.group_pad_pieces(_airport([two]), Law.load(), [], box(61, 0, 70, 20))
+    assert got == [] and GM.GROUP_PADS["fronting"] == 1

@@ -612,8 +612,7 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
             root = np.nonzero(~taken & (np.abs(c.h - r.root) <= float(kw["split_m"])))[0]
             if how == "own" or len(root) * g.s * g.s >= min_m2:
                 cells = np.concatenate([root, *(lv.cells for lv in r.levels)])
-                seeds[gid] = Seed(_outline(cells, g), frozenset(u_of[q] for q in pids
-                                                                 if q in u_of),
+                seeds[gid] = Seed(_outline(cells, g), frozenset(str(m.id) for m, _ps in mems),
                                   float(r.root), float(refs.get(gid, 0.0)))
                 continue
         by: Counter = Counter()
@@ -627,7 +626,8 @@ def _attach(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
         solid = _solid([part_of[q] for q in pids if q in part_of])
         ys = [float(x.base_y) + p_of.get(int(x.pid), pu) - pu for x in solid]
         pieces[gid] = Piece(np.asarray([box[q] for q in pids if q in box], float).reshape(-1, 4),
-                            int(u), float(pu), min(ys) if ys else None)
+                            int(u), float(pu), min(ys) if ys else None,
+                            frozenset(str(m.id) for m, _ps in mems))
     got: dict = attach(seeds, pieces, ring_m=float(pl.rigid_reach_m),
                        reach_m=float(pl.coarsen_reach_m), storey=float(kw["storey"]))
     got.update({g: "seed" for g in seeds})

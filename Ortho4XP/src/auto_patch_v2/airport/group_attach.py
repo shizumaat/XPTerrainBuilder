@@ -13,16 +13,17 @@ row is a material sheet or a kind of object, not an object: review E2):
 
 1. ``ring`` -- inside or within ``rigid_reach_m`` of one of a seed's level
    outlines: it stands on that seed's pad or hangs off it, and rides it.
-2. ``hang`` -- else, the nearest seed of its OWN anchor family within
-   ``coarsen_reach_m`` holds it, as authored, with its lowest geometry a
-   storey or more off that seed's floor: it hangs, rides that seed, and is
-   listed.  The relation is the family's own (one frame, exact, I1): no
-   ground is read -- a vehicle authored on the flat ground of a shared
-   anchor stands with its seed's floor and is free, wherever the real
-   ground has gone (owner RULINGS 2026-12-08c; master reading 12-08b (6):
-   free-standing objects need no host).  MEASURED LDSP: ten apron vehicles
-   24-96 m from the tank farm of their 44-row family read "a storey off"
-   on the solved apron, which stands 3-5 m over that family's ground.
+2. ``hang`` -- else, the nearest seed within ``coarsen_reach_m`` that
+   SHARES A PLACEMENT ROW with it (a piece of that seed's own file, parted
+   from it by a gap: one file frame, exact) holds it, as authored, with its
+   lowest geometry a storey or more off that seed's floor: it hangs, rides
+   that seed, and is listed.  No ground is read.  A separate object of a
+   shared anchor family is never hung on another (owner RULINGS
+   2026-12-08c: such a family assumed flat ground, each object stands on
+   its own; master reading 12-08b (6): free-standing objects need no host).
+   MEASURED LDSP (lane lb12r2c): by the family alone, terminal stairs and
+   apron poles of the 44-row family hung on its tank farm 24-96 m away and
+   stood 2.95-3.30 m over the apron.
 3. ``free`` -- else it is free-standing: its own lowest geometry on the
    ground (11-13y (5)).
 
@@ -43,12 +44,12 @@ __all__ = ["Seed", "Piece", "Attached", "attach"]
 
 @_dc.dataclass(frozen=True)
 class Seed:
-    """A seed: its level outlines (frame metres, shapely), the anchor
-    families (unit indices) its parts stand on, its floor's ``y`` (its root,
-    in its frame) and its frame ``P_ref``."""
+    """A seed: its level outlines (frame metres, shapely), the placement
+    rows its parts come from, its floor's ``y`` (its root, in its frame)
+    and its frame ``P_ref``."""
 
     rings: _t.Any
-    units: frozenset
+    rows: frozenset
     floor: float
     frame: float
 
@@ -57,13 +58,15 @@ class Seed:
 class Piece:
     """A piece: its parts' plan boxes (frame metres, rows ``e0 n0 e1 n1``),
     its anchor family (unit holding most of its area) and that family's
-    ``P``, and its lowest geometry's ``y`` on that family's anchor (``P + y``
-    the height X-Plane stands it at; ``None``: no geometry)."""
+    ``P``, its lowest geometry's ``y`` on that family's anchor (``P + y``
+    the height X-Plane stands it at; ``None``: no geometry) and the
+    placement rows its parts come from."""
 
     boxes: np.ndarray
     unit: int
     p: float
     low: "float | None"
+    rows: frozenset = frozenset()
 
 
 @_dc.dataclass(frozen=True)
@@ -106,7 +109,7 @@ def attach(seeds: _t.Mapping[int, Seed], pieces: _t.Mapping[int, Piece], *,
         if near and near[0][0] <= ring_m:
             out[gid] = Attached("ring", near[0][1], near[0][0])
             continue
-        own = [(d, g) for d, g in near if p.unit in seeds[g].units]
+        own = [(d, g) for d, g in near if p.rows & seeds[g].rows]
         off = None
         if own and p.low is not None:
             d, g = own[0]

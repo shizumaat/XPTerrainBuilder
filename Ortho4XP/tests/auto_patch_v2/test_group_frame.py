@@ -34,32 +34,32 @@ def test_the_reference_is_the_family_holding_most_part_area():
         7: 97.5, 8: 100.0}
 
 
-def _seed(units, floor=0.0, frame=50.0):
-    return ga.Seed(shapely.box(0, 0, 10, 10), frozenset(units), floor, frame)
+def _seed(rows, floor=0.0, frame=50.0):
+    return ga.Seed(shapely.box(0, 0, 10, 10), frozenset(rows), floor, frame)
 
 
-def _piece(e0, unit=0, p=50.0, low=0.0):
-    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, p, low)
+def _piece(e0, unit=0, p=50.0, low=0.0, rows=("r0",)):
+    return ga.Piece(np.array([[e0, 0.0, e0 + 2.0, 2.0]]), unit, p, low, frozenset(rows))
 
 
 def test_a_piece_within_rigid_reach_rides_the_seed():
-    got = ga.attach({1: _seed([0])}, {2: _piece(11.0)}, ring_m=2.0, reach_m=100.0, storey=3.0)
+    got = ga.attach({1: _seed(["r0"])}, {2: _piece(11.0)}, ring_m=2.0, reach_m=100.0, storey=3.0)
     assert got[2].rule == "ring" and got[2].seed == 1
 
 
 def test_a_piece_authored_a_storey_off_its_seeds_floor_hangs():
     """I6 (2): the family's own relation -- a sign 5 m up its building's
     family frame hangs; no ground is read."""
-    got = ga.attach({1: _seed([0])}, {2: _piece(40.0, low=5.0)},
+    got = ga.attach({1: _seed(["r0"])}, {2: _piece(40.0, low=5.0)},
                     ring_m=2.0, reach_m=100.0, storey=3.0)
     assert got[2].rule == "hang" and got[2].seed == 1 and got[2].off_m == 5.0
 
 
-def test_a_piece_on_its_familys_ground_or_of_another_family_stands_free():
-    """MEASURED LDSP: apron vehicles of the tank farm's 44-row family,
-    authored on its flat ground, are free wherever the real ground went."""
-    seeds = {1: _seed([0])}
-    got = ga.attach(seeds, {2: _piece(40.0, unit=1, low=5.0), 3: _piece(40.0, low=0.5)},
+def test_a_piece_of_another_row_or_on_its_seeds_floor_stands_free():
+    """MEASURED LDSP: stairs and poles of the tank farm's 44-row family (rows
+    of their own) are free -- a shared anchor assumed flat ground."""
+    seeds = {1: _seed(["r0"])}
+    got = ga.attach(seeds, {2: _piece(40.0, low=5.0, rows=("r9",)), 3: _piece(40.0, low=0.5)},
                     ring_m=2.0, reach_m=100.0, storey=3.0)
     assert got[2].rule == "free" and got[2].seed is None and got[2].off_m is None
     assert got[3].rule == "free" and got[3].off_m == 0.5

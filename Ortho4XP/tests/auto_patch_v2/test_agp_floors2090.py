@@ -118,3 +118,21 @@ def test_the_guard_scopes_the_floor_cache_to_its_pack():
     G = importlib.import_module("shared_repo_guard")
     assert G.mod_cache_pack_of(f"Airport_mod_cache/Some Pack/{AF.CACHE_NAME}") == "Some Pack"
     assert AF.CACHE_NAME in G.PACK_CACHE_FAMILIES
+
+
+def test_an_armed_guard_refusal_is_asked_not_raised(tmp_path, monkeypatch):
+    """lt2glass: ``v2_rebake_replay plan`` crashed when the shared-repo
+    guard refused the pack's floors cache in the shared mod cache — the
+    refusal is a ``RuntimeError``, not an ``OSError``.  ``flush`` asks the
+    armed guard first and drops the write."""
+    import importlib
+    sys.path.insert(0, str(HERE / "tools" / "harness"))
+    G = importlib.import_module("shared_repo_guard")
+    AF._forget()
+    pack, obj, mc = _pack(tmp_path)
+    AF.floors_of(str(obj), 0.9, str(mc))
+    monkeypatch.setattr(G, "active_guard_refuses", lambda path: True)
+    monkeypatch.setattr(G, "_ACTIVE_GUARDS", [object()])
+    assert AF.flush() == 0
+    assert not list(mc.rglob("o4_agp_floors*"))
+    AF._forget()

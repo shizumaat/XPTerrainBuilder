@@ -324,6 +324,11 @@ def gate(args):
             rep["walls"] = walls
         if getattr(args, "lidar_dev", False):
             rep["lidar"] = _lidar(args, sites, sampler, patch, tile, side)
+    if getattr(args, "navscore", False):
+        # an ADDED report (drawn_navscore): never part of the verdict
+        import drawn_navscore
+        rep["navscore"] = drawn_navscore.gate_card(
+            rep, lambda x, y: DC.mesh_z(sampler, x, y), patch, args.icao)
     return _verdict(rep, t0)
 
 
@@ -829,6 +834,9 @@ def main(argv=None):
     ap.add_argument("--predict", default=None, metavar="PATCH",
                     help="#2396 G1: the roads and objects layers on a replay's emitted patch "
                          "(--plan for the written members); a prediction, never a pass")
+    ap.add_argument("--navscore", action="store_true",
+                    help="add the whole-airport NAVIGABILITY card (drawn_navscore; a "
+                         "report, never the verdict); with --against, its diff")
     ap.add_argument("--json", default=None, help="write the full report here")
     ap.add_argument("--top", type=int, default=20, help="sites printed per layer")
     args = ap.parse_args(argv)
@@ -855,6 +863,11 @@ def main(argv=None):
     base = json.load(open(args.against, encoding="utf-8")) if args.against else None
     rep = judge(copy.deepcopy(full), [parse_site(t) for t in args.site], base)
     print_gate(rep, args.top)
+    if full.get("navscore"):
+        import drawn_navscore
+        drawn_navscore.print_card(full["navscore"], 3)
+        if (base or {}).get("navscore"):
+            drawn_navscore.print_diff(drawn_navscore.diff(full["navscore"], base["navscore"]), 3)
     if args.json:
         # the WHOLE reading (a later round's --against control) and the
         # judged verdict beside it

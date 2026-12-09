@@ -179,6 +179,15 @@ def _reached_part(target, Lu, law):
     return target.intersection(Lu.buffer(reach, join_style=2))
 
 
+def _bank(g, width: float, reach: float, **kw):
+    """The 1:3 bank ``width`` out of ``g`` (landing or run-out axis): mitre
+    joins keep its corners on grid, but no point lies farther than ``reach``
+    (the bank's law plus one grid cell) from ``g`` -- a thin or acute landing
+    threw mitre spikes up to 5x the bank (HECA ``building5/landing10`` 39.9 m,
+    ``landing3``'s run-out 169 m) whose toes split the gap levels (lhecarev M2)."""
+    return g.buffer(width, join_style=2, **kw).intersection(g.buffer(reach))
+
+
 def _cut_back(plats, f, law, blocks):
     """Round 3 D2: the ground within ``[design] bank_min_width_m`` of every
     EARLIER landing of ``f``'s block whose level differs from ``f``'s by
@@ -474,7 +483,7 @@ def landing_regions(out: list, split_units: _t.Mapping[str, list],
                                    if getattr(r, "polygon", None) is not None), *reached])
     tmpls: dict[str, _t.Any] = {}
     for ref, Ls, Lu, y_land, key, bref, voters, _unit, tmpl in plats:
-        C = Lu.buffer(collar_m, join_style=2)
+        C = _bank(Lu, collar_m, collar_m + grid)
         C = minus(C, _dry(held_c, airport, C, counts, "collar_water_m2"))
         cparts = [q for q in _parts(C) if q.area >= max(grid * grid, 1.0)]
         held_c = unary_union([held_c, *cparts])
@@ -504,7 +513,8 @@ def landing_regions(out: list, split_units: _t.Mapping[str, list],
     # named as the landing's, Hangar_Tower bodies 60 m down the strip were
     # seated on the landing at 101.78 m, +10.91 m)
     for rref, rec in sorted(runouts.items()):
-        band = rec["axis"].buffer(0.5 * rec["width_m"] + collar_m, cap_style=2, join_style=2)
+        side = 0.5 * rec["width_m"] + collar_m
+        band = _bank(rec["axis"], side, side + grid, cap_style=2)
         cparts = [q for q in _parts(minus(band, held_c)) if q.area >= max(grid * grid, 1.0)]
         held_c = unary_union([held_c, *cparts])
         tmpl = tmpls[rec["landing"]]

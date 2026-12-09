@@ -38,3 +38,38 @@ def test_minus_is_the_exact_overlay_where_geos_answers():
     b = shapely.box(5, 5, 20, 20)
     assert minus(a, b).equals_exact(a.difference(b), 0.0)
     assert _covered_area(a) is a
+
+
+# R-round (lhecarev M2, HECA -3979): a bank is never wider than its law.
+_COLLAR_M, _GRID = 15.0, 1.0
+
+
+def _far(bank, g):
+    return max(shapely.Point(c).distance(g) for c in bank.exterior.coords)
+
+
+def test_a_thin_acute_landing_throws_no_mitre_spike():
+    from auto_patch_v2.planar.landing import _bank
+    # a 20 degree sliver of a landing: the bare mitre spikes ~5x the bank
+    lu = shapely.Polygon([(0, 0), (60, 0), (60, 60 * 0.36397)])
+    assert _far(lu.buffer(_COLLAR_M, join_style=2), lu) > 3 * _COLLAR_M
+    c = _bank(lu, _COLLAR_M, _COLLAR_M + _GRID)
+    assert c.is_valid and c.contains(lu)
+    assert _far(c, lu) <= _COLLAR_M + _GRID + 1e-6
+    # the square corners of a plain landing keep their on-grid mitre
+    box = shapely.box(0, 0, 40, 20)
+    assert _bank(box, _COLLAR_M, _COLLAR_M + _GRID).area == pytest.approx(
+        box.buffer(_COLLAR_M, join_style=2).intersection(
+            box.buffer(_COLLAR_M + _GRID)).area)
+
+
+def test_a_runout_strip_bank_keeps_flat_caps_and_no_spike():
+    from auto_patch_v2.planar.landing import _bank
+    axis = shapely.LineString([(0, 0), (80, 0), (0, 25)])  # acute bend
+    side = 0.5 * 6.0 + _COLLAR_M
+    assert _far(axis.buffer(side, cap_style=2, join_style=2), axis) > 2 * side
+    band = _bank(axis, side, side + _GRID, cap_style=2)
+    assert band.is_valid
+    assert _far(band, axis) <= side + _GRID + 1e-6
+    # flat caps: nothing beyond the axis' start
+    assert band.bounds[0] >= -side - 1e-6 and not band.contains(shapely.Point(-2, 0))

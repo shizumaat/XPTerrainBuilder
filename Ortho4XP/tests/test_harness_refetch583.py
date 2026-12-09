@@ -307,8 +307,8 @@ def test_a_resting_owed_rung_is_respected_only_over_an_equal_inset(
     ``ladder-resting`` (not refreshable, frame not degraded) only when an
     inset at least as fine is already on disk -- a coarser frame is never
     accepted by a rest; an awake rung keeps ``ladder``."""
-    import O4_Airport_Elevation_Insets as INSETS
     import elevation_access.refusal_rest as REST
+    import O4_Airport_Elevation_Insets as INSETS
 
     plan, _calls, chain, _other, _raise = two_providers
     monkeypatch.setattr(INSETS, "initialize_elevation_providers_dict",

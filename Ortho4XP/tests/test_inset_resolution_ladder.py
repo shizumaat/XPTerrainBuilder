@@ -1365,3 +1365,40 @@ def test_unavailable_rung_zero_with_nothing_else_stays_unavailable(
                            str(tmp_path / "KASE_fake3dep.tif"),
                            resolution_ladder=True)
     assert calls["fetch"] == ["FAKE3DEP:1", "FAKEPIT", "FAKE3DEP:10"]
+
+
+@requires_gdal
+def test_a_cached_raster_keeps_another_current_insets_probes(two_providers):
+    """KMSO 2026-12-09: one probe list per airport, two insets on disk
+    (the ladder's 1/3" raster and MTMSL1M's own).  The warm pass stamped
+    MTMSL1M's probes; every build's cached-raster pass re-stamped the
+    ladder raster's, so every build wrote the shared index.  A sound
+    cached raster keeps the list while it names a CURRENT inset of the
+    airport, and re-stamps it once that raster is gone."""
+    import shutil
+
+    plan, _calls, chain, _other, _raise = two_providers
+    plan.update({"FAKE3DEP:1": {"valid": None, "listing": []},
+                 "FAKEPIT": {"valid": None, "listing": []},
+                 "FAKE3DEP:10": {"valid": 1.0, "listing": ["n1"]}})
+    INSETS.ensure_airport_insets(39, -107, {"KASE": BOX}, [chain], None)
+    ladder = FNAMES.airport_inset_provenance(39, -107, "KASE", "FAKE3DEP")
+    other = FNAMES.airport_inset_provenance(39, -107, "KASE", "FAKEOWN")
+    shutil.copyfile(ladder[:-5] + ".tif", other[:-5] + ".tif")
+    index_path = FNAMES.airport_inset_index(39, -107)
+
+    def _probes_for():
+        with open(index_path, encoding="utf-8") as handle:
+            return json.load(handle)["KASE"]["probes_for"]
+
+    with open(index_path, encoding="utf-8") as handle:
+        index = json.load(handle)
+    index["KASE"]["probes_for"] = INSETS._inset_file_identity(
+        other[:-5] + ".tif")
+    with open(index_path, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(index, handle)
+    INSETS.ensure_airport_insets(39, -107, {"KASE": BOX}, [chain], None)
+    assert _probes_for()[0] == "KASE_fakeown.tif"
+    os.remove(other[:-5] + ".tif")
+    INSETS.ensure_airport_insets(39, -107, {"KASE": BOX}, [chain], None)
+    assert _probes_for()[0] == "KASE_fake3dep.tif"

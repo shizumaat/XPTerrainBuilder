@@ -4432,8 +4432,38 @@ def _ladder_recheck_rungs(lat, lon, icao, provider_code, bounding_box):
     # A rung this engine still cannot decode is not asked (#595).
     finer = [(label, rung_definition) for (label, rung_definition) in finer
              if not _rung_stands_without_capability(
-                 stored.get(str(label)), rung_definition)]
+                 stored.get(str(label)), rung_definition)
+             and not _rung_delivered_on_disk(lat, lon, icao, provider_code,
+                                             rung_definition, bounding_box)]
     return (sidecar, meta, ladder, labels, stored, finer)
+
+
+def _rung_delivered_on_disk(lat, lon, icao, provider_code, rung_definition,
+                            bounding_box):
+    """Is a CROSS-PROVIDER rung of ``provider_code``'s ladder already on
+    disk as ``icao``'s OWN inset from that rung's provider (RULINGS
+    2026-12-09b: MTMSL1M is a USGS3DEP rung and also fetches as its own
+    inset while USGS 3DEP rests)?  Then the ladder holds it: re-asking it
+    can only re-fetch what is baked already.  Its own inset must serve
+    today's box (:func:`inset_recut_is_needed`) and, when its sidecar
+    records one, cover the airport core; the ladder's own provider is
+    never counted (its raster IS the coarser delivery)."""
+    code = str(rung_definition.get("code") or "")
+    if not code or code.upper() == str(provider_code).upper():
+        return False
+    path = FNAMES.airport_inset_provenance(lat, lon, icao, code)
+    raster = os.path.splitext(path)[0] + ".tif"
+    if _file_size_or_zero(raster) <= 0:
+        return False
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            meta = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    cover = _parse_float((meta or {}).get("airport_valid_fraction"))
+    if cover is not None and cover < INSET_MIN_AIRPORT_COVER_FRAC:
+        return False
+    return not inset_recut_is_needed(lat, lon, icao, code, bounding_box)
 
 
 def ladder_recheck_owed(lat, lon, icao, provider_code, bounding_box):
@@ -5320,9 +5350,15 @@ def _ensure_airport_insets_held(
                     # build of the airport.
                     if airport_record.get(code) in (None, NO_COVERAGE):
                         airport_record[code] = "ok"
-                    _store_acceptance_probes_in_record(
-                        airport_record, destination
-                    )
+                    # One probe list per airport: a sound cached raster
+                    # never displaces the list of ANOTHER of the airport's
+                    # current insets (KMSO 2026-12-09: the warm pass
+                    # stamped MTMSL1M's, every build re-stamped USGS3DEP's).
+                    if not _probes_hold_a_current_inset(
+                            airport_record, lat, lon, icao):
+                        _store_acceptance_probes_in_record(
+                            airport_record, destination
+                        )
                     break
                 UI.vprint(
                     1,
@@ -5789,6 +5825,19 @@ def _store_acceptance_probes_in_record(airport_record, inset_path, refresh=False
         ]
         if identity is not None:
             airport_record["probes_for"] = identity
+
+
+def _probes_hold_a_current_inset(airport_record, lat, lon, icao):
+    """Do ``airport_record``'s stored probes belong to one of ``icao``'s
+    cached insets AS IT IS ON DISK NOW (``"probes_for"`` identity)?"""
+    stored = (airport_record or {}).get("probes_for")
+    if not stored or not airport_record.get("probes"):
+        return False
+    wanted = str(icao).upper()
+    return any(
+        _inset_file_identity(path) == stored
+        for path in list_cached_inset_dems(lat, lon)
+        if _inset_icao_from_path(path).upper() == wanted)
 
 
 def list_cached_inset_dems(lat, lon, provider_codes=None):
@@ -6917,10 +6966,7 @@ def _write_inset_completion_stamp(tile):
         # than re-deriving a second answer.
         stamp["selected"] = sorted(
             getattr(tile, "inset_selection_keys", None) or [])
-        stamp["insets"] = sorted(
-            os.path.basename(path)
-            for path in list_cached_inset_dems(tile.lat, tile.lon)
-        )
+        stamp["insets"] = _cached_inset_names(tile.lat, tile.lon)
         path = inset_completion_stamp_path(tile.lat, tile.lon)
         payload = json.dumps(stamp, indent=2, sort_keys=True)
         try:                   # absent, unreadable or different: write it
@@ -7045,6 +7091,33 @@ def version_stale_capability_free_negatives(lat, lon,
                                              definition))
                 )
     return out
+
+
+def _cached_inset_names(lat, lon):
+    """The sorted file names of the tile's cached inset rasters -- the
+    ``insets`` list the completion stamp records."""
+    return sorted(os.path.basename(path)
+                  for path in list_cached_inset_dems(lat, lon))
+
+
+def inset_completion_stamp_settled(tile) -> bool:
+    """:func:`is_cached`, AND the stamp lists exactly the rasters on disk
+    -- else the next pass REWRITES it (:func:`_write_inset_completion_stamp`
+    compares the same list).  KMSO 2026-12-09: an inset fetched since the
+    stamp (MTMSL1M's own) left ``is_cached`` true, and every build's pass
+    then wrote the shared ``complete.json``."""
+    if not is_cached(tile):
+        return False
+    if not insets_enabled_for_tile(tile):
+        return True
+    try:
+        with open(inset_completion_stamp_path(tile.lat, tile.lon),
+                  "r") as handle:
+            stamp = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    return (sorted(stamp.get("insets") or [])
+            == _cached_inset_names(tile.lat, tile.lon))
 
 
 def is_cached(tile) -> bool:

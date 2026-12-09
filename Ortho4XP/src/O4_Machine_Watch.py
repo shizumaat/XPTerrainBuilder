@@ -362,7 +362,7 @@ def _admission_free() -> bool:
 def _write_json(path: str, body: dict) -> None:
     with contextlib.suppress(OSError, TypeError, ValueError):
         tmp = "%s.%d.tmp" % (path, os.getpid())
-        with open(tmp, "w", encoding="utf-8") as handle:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(body, handle)
         os.replace(tmp, path)
 
@@ -388,7 +388,7 @@ def _append_event(line: str) -> None:
         seq = rows[-1]["seq"] + 1 if rows else 1
         rows = (rows + [{"seq": seq, "t": time.time(), "line": line}])[-_EVENTS_KEPT:]
         tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
             handle.writelines(json.dumps(r) + "\n" for r in rows)
         os.replace(tmp, path)
 
@@ -462,7 +462,7 @@ def ensure_running() -> None:
             if os.path.getsize(log) > _LOG_MAX_BYTES:
                 os.replace(log, log + ".1")
         home = _stage_sources()
-        with open(log, "a", encoding="utf-8") as out:
+        with open(log, "a", encoding="utf-8", newline="\n") as out:
             subprocess.Popen(                  # close_fds=False: posix_spawn
                 [sys.executable, os.path.join(home, os.path.basename(__file__)),
                  "--daemon"],

@@ -160,7 +160,7 @@ def _stamp_world(build_mod, tmp_path, monkeypatch, answers, selected=("A",)):
     layer.write_text("", encoding="utf-8", newline="\n")
     monkeypatch.setattr(FNAMES, "osm_cached", lambda *a: str(layer))
     monkeypatch.setattr(CFG.Tile, "read_from_config", lambda self: None)
-    monkeypatch.setattr(INSETS, "is_cached", lambda tile: answers.pop(0))
+    monkeypatch.setattr(INSETS, "inset_completion_stamp_settled", lambda tile: answers.pop(0))
     passes = []
     monkeypatch.setattr(INSETS, "ensure_insets_for_tile",
                         lambda tile, dico, refresh=False:
@@ -312,11 +312,11 @@ def test_an_unsettled_stamp_is_named_before_the_build(
     layer.write_text("", encoding="utf-8", newline="\n")
     monkeypatch.setattr(FNAMES, "osm_cached", lambda *a: str(layer))
     monkeypatch.setattr(build_mod, "_configured_tile", lambda lat, lon: None)
-    monkeypatch.setattr(INSETS, "is_cached", lambda tile: False)
+    monkeypatch.setattr(INSETS, "inset_completion_stamp_settled", lambda tile: False)
     rows = build_mod.unsettled_inset_stamp_rows(WARM, LAT, LON)
     assert [(scope, art.rsplit("/", 1)[-1]) for (scope, art, _) in rows] \
         == [("dem", "complete.json")]
-    monkeypatch.setattr(INSETS, "is_cached", lambda tile: True)
+    monkeypatch.setattr(INSETS, "inset_completion_stamp_settled", lambda tile: True)
     assert build_mod.unsettled_inset_stamp_rows(WARM, LAT, LON) == []
     cold = dict(WARM, airport_insets=False)
     assert build_mod.unsettled_inset_stamp_rows(cold, LAT, LON) == []

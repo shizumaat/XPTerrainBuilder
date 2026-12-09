@@ -776,6 +776,11 @@ def require_dem_frame(state: dict, *, allow_degraded: bool = False,
         # either; the line carries the scope that would re-fetch it.
         print(f"  [harness] DECLARED-EMPTY INSET (not a cold frame; the "
               f"airport solves on the base DEM): {inset_problem[1]}")
+    elif inset_problem and inset_problem[0] == "ladder-resting":
+        # A ladder rung owed a re-check rests, and an inset at least as
+        # fine is already on disk: the frame is not degraded (#2229).
+        print(f"  [harness] LADDER RE-CHECK RESTING (frame not degraded): "
+              f"{inset_problem[1]}")
     elif inset_problem:
         # THE PER-AIRPORT COLD FRAME (session ruling 2026-09-17 (3)): the
         # directory is there but THIS airport's inset is missing, or was
@@ -924,13 +929,15 @@ def missing_shared_artifacts(root, lat, lon, icao=None, state=None,
         # A TILE build's inset pass runs over EVERY selected aerodrome of
         # the tile (#583): each one it would re-fetch is named here.
         out.extend(tile_inset_refetch_rows(state, lat, lon))
-    if inset_problem is not None and inset_problem[0] not in ("empty", "resting"):
+    if inset_problem is not None and inset_problem[0] not in (
+            "empty", "resting", "ladder-resting"):
         # "empty" is a DECLARED state, not a missing artifact: the build
         # reads the raster, finds it empty, says so and grades on the
         # base DEM.  Nothing is fetched or regenerated, so listing it
         # here would refuse a build that mutates nothing.  "resting"
         # (#2038): every never-answered provider rests, so nothing is
-        # asked either.  ``require_dem_frame`` names both, with scope.
+        # asked either; "ladder-resting" likewise, with a rung at least
+        # as fine already on disk.  ``require_dem_frame`` names them.
         (kind, text) = inset_problem
         out.append(("dem",
                     f"Elevation_data/**/{state['tile_stem']}_airport_insets/"
@@ -966,7 +973,7 @@ def unsettled_inset_stamp_rows(state, lat, lon) -> list:
         return []
     try:
         import O4_Airport_Elevation_Insets as INSETS
-        if INSETS.is_cached(_configured_tile(lat, lon)):
+        if INSETS.inset_completion_stamp_settled(_configured_tile(lat, lon)):
             return []
         stamp = INSETS.inset_completion_stamp_path(lat, lon)
     except Exception as exc:
@@ -2842,7 +2849,7 @@ def _resettle_inset_stamp(lat, lon, prog) -> list:
     import O4_File_Names as FNAMES
 
     tile = _configured_tile(lat, lon)
-    if INSETS.is_cached(tile):
+    if INSETS.inset_completion_stamp_settled(tile):
         return []
     if not os.path.isfile(FNAMES.osm_cached(lat, lon, "airports")):
         return []           # refused for the layer, by name, elsewhere
@@ -2855,7 +2862,7 @@ def _resettle_inset_stamp(lat, lon, prog) -> list:
               f"completion stamp of {lat:+d}{lon:+d} no longer settles the "
               f"tile — re-running the tile's inset pass as a build would")
     INSETS.ensure_insets_for_tile(tile, dico, refresh=False)
-    if not INSETS.is_cached(tile):
+    if not INSETS.inset_completion_stamp_settled(tile):
         raise SystemExit(
             f"REFUSING: --refresh-data dem re-ran the inset pass of tile "
             f"{lat:+d}{lon:+d} and its completion stamp {stamp} STILL does "

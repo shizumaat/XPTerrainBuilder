@@ -52,9 +52,11 @@ def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
     # no interior runs on past the plates: both ends are the mapped mouths'
     assert len(f.open_ends) == 2 and f.clearance_m == 0.0 and f.kind == PDT.DECK_TRENCH
     minx, miny, maxx, maxy = f.footprint.bounds
-    # 12-08y (1): the walls stand ``wall_gap_m`` inside the roof's sides
+    # 12-08y (1): the wall's rim (the void band, half a wall thickness out
+    # of the cut) stands ``wall_gap_m`` inside the roof's sides
     assert abs((maxy - miny) - 237.0) < 0.5
-    assert abs((maxx - minx) - (36.0 - 2.0 * float(tn.wall_gap_m))) < 1e-6
+    inset = float(tn.wall_gap_m) + 0.5 * float(tn.object.wall_face_max_thickness_m)
+    assert abs((maxx - minx) - (36.0 - 2.0 * inset)) < 1e-6
     # the floor is FLAT under plates and gaps: the lowest end-line ground
     # less the slab (0.3) less the clearance
     want = 1.1 - 0.3 - float(tn.clearance_m)
@@ -82,7 +84,8 @@ def test_a_route_across_a_gap_refuses_the_trench(tmp_path):
     apt.dat taxi route crossing a gap refuses the trench, named."""
     cache = O.ResourceCache(THICK)
     o = _placed(_deck(tmp_path, _BANDS), _BANDS)
-    nodes = {1: types.SimpleNamespace(xy=(-60.0, -20.0)), 2: types.SimpleNamespace(xy=(60.0, -20.0))}
+    nodes = {1: types.SimpleNamespace(xy=(-60.0, -20.0)),
+             2: types.SimpleNamespace(xy=(60.0, -20.0))}
     ap = types.SimpleNamespace(runways=(), pavements=(), taxi_nodes=nodes,
                                taxi_edges=(types.SimpleNamespace(a=1, b=2),))
     floors, notes = PDT.pack_deck_trench_floors([o], cache, LAW, _ground, [_bore()],

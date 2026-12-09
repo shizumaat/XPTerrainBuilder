@@ -22,9 +22,9 @@ apt.dat runway or taxi route crosses refuses the trench, named: the pavement
 there is the airport's, never a roof's cover (airside is king; 12-08y E5).
 
 THE TRENCH.  The rotated rectangle of the plates the bores run through: from
-the outermost plate's end to the other's, its sides ``[tunnel] wall_gap_m``
-inside the plates' long sides (owner 2026-12-08T22:44Z Q1, RULINGS
-2026-12-08y (1): vertical faces inside the roof's edges, so the slabs and
+the outermost plate's end to the other's, its RIM (the void band's outer
+ring) ``[tunnel] wall_gap_m`` inside the plates' long sides (owner
+2026-12-08T22:44Z Q1, RULINGS 2026-12-08y (1): vertical faces inside the roof's edges, so the slabs and
 the louvres rest on ground).  THE DECKS.  No lift and no rim number: every
 placement of the frame keeps its authored zero here, and each plate is a
 deck of the floor seated by its own END LINES -- its sides along the bores
@@ -146,16 +146,20 @@ def _thickness(cache, decks) -> "float | None":
 
 
 def _axis(rect: Polygon, lines: _t.Sequence[LineString]):
-    """``(origin, u, s_lo, s_hi)``: the bores' mean direction ``u`` and the
-    plates' extent along it about the rectangle's centre."""
+    """``(origin, u, s_lo, s_hi)``: the plates' rectangle's own long side
+    ``u``, pointing the bores' mean way, and the plates' extent along it
+    about the rectangle's centre.  Never the bores' own direction: a bore
+    a degree off the plates sets the rectangle's corners out across it
+    (MEASURED YBBN: the cut 1.5 m outside the plates' sides, the road
+    crossing a plate's end line stepping 3.46 m into it)."""
     sx = sy = 0.0
     for ln in lines:
         (x0, y0), (x1, y1) = ln.coords[0], ln.coords[-1]
         if (x1 - x0) * sx + (y1 - y0) * sy < 0.0:
             x0, y0, x1, y1 = x1, y1, x0, y0
         sx, sy = sx + x1 - x0, sy + y1 - y0
-    n = math.hypot(sx, sy) or 1.0
-    u = (sx / n, sy / n)
+    (ux, uy), _long, _short = rectangle_axes(rect)
+    u = (ux, uy) if ux * sx + uy * sy >= 0.0 else (-ux, -uy)
     o = rect.centroid
     ss = [(x - o.x) * u[0] + (y - o.y) * u[1] for x, y in rect.exterior.coords]
     return (o.x, o.y), u, min(ss), max(ss)
@@ -407,7 +411,14 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
         ground = min(grounds)
         z = ground - thick - float(tn.clearance_m)
         st = [_st(axis, x, y) for x, y in rect.exterior.coords]
-        gap = float(tn.wall_gap_m)
+        # the wall's RIM (the void band's outer ring, half a
+        # ``wall_face_max_thickness_m`` out of the cut) stands ``wall_gap_m``
+        # inside the plates' sides: the end lines stay on the ground
+        # (MEASURED YBBN: a cut 0.6 m in put the band's rim 0.4 m OUTSIDE
+        # the plates, their end-line stations in the void and the taxiway
+        # there solved 5.8 m down into the trench)
+        band = 0.5 * float(tn.object.wall_face_max_thickness_m)
+        gap = float(tn.wall_gap_m) + band
         cut = _box(axis, axis[2], axis[3], min(q[1] for q in st) + gap,
                    max(q[1] for q in st) - gap)
         ends = _end_runs(_placed_points(cache, [q for q in frame if q.id not in deck_ids]),
@@ -441,14 +452,13 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
         note = (f"object floor {name}: a pack-deck tunnel cut as ONE trench over its full "
                 f"length (RULINGS 2026-12-08v/y): {len(crossed)} plates over bore(s) "
                 f"{', '.join(str(i) for i in ids)}, {long_m:.1f} x {short_m:.1f} m under "
-                f"the plates, the walls {gap:g} m inside their sides; floor {z:.2f} = the "
+                f"the plates, the cut {gap:g} m inside their sides; floor {z:.2f} = the "
                 f"lowest end-line ground {ground:.2f} - slab {thick:.2f} - clearance_m "
                 f"{float(tn.clearance_m):g}; " + "; ".join(said) + "; frame "
                 + ", ".join(os.path.basename(q.path) for q in frame))
         notes.append(note)
         seats = tuple((q.id, q.path, zero_of(q, msl)) for q in frame)
-        tops = _rim_tops(foot, axis, dem_z, zero, step,
-                         0.5 * float(tn.object.wall_face_max_thickness_m))
+        tops = _rim_tops(foot, axis, dem_z, zero, step, band)
         # the floor IS the road (its clearance under the plates is in
         # ``floor_z``): the cut stands at it, 0 under
         out.append(ObjectFloor(f"{FLOOR_REF}{os.path.basename(d.path)}@deck_trench", d.id,

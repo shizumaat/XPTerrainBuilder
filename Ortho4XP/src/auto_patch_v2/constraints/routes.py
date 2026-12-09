@@ -486,6 +486,20 @@ def _feet(pts: np.ndarray,
     return best_d, best_line, best_seg, best_t, best_cap
 
 
+def _law_runs(vertices: _t.Sequence[int], caps: np.ndarray
+              ) -> list[tuple[list[int], np.ndarray]]:
+    """A stretch's chain cut at its segments carried over a cut (cap
+    ``nan``, :func:`build_routes`): the runs of law segments, each
+    ``(vertices, caps)``, the lines a hop may take its foot on."""
+    out, start = [], 0
+    for k in range(len(caps) + 1):
+        if k == len(caps) or not math.isfinite(float(caps[k])):
+            if k > start:
+                out.append((list(vertices[start:k + 1]), np.asarray(caps[start:k], float)))
+            start = k + 1
+    return out
+
+
 def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> RouteGraph:
     """The route graph of ``pm`` under ``law`` (module docstring);
     ``airport`` supplies the 1202 network the runway crossings are
@@ -576,7 +590,16 @@ def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> Rou
                 cap = min(caps) if caps else s.cap_l
             else:
                 c = edge_cap(pm, law, st, eid, face_caps)
-                cap = s.cap_l if c is None else c[0]
+                if c is None:
+                    # CARRIED OVER A CUT (#2127, ``stretches.CUT_ROLES``): no
+                    # law edge and no hop's foot -- the deck's end lines
+                    # carry the route; stated on the floor, the route tied
+                    # the taxiway on both banks to the floor pin (MEASURED
+                    # YBBN #2396: the taxiway 217 m round the trench 5.8 m
+                    # under its ground)
+                    caps_s.append(math.nan)
+                    continue
+                cap = c[0]
             add(e.a, e.b, cap, CENTRELINE)
             caps_s.append(cap)
             n_stretch_edges += 1
@@ -655,11 +678,12 @@ def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> Rou
                 for sid in st.on.get(v, ()):
                     sids.setdefault(sid)
             for sid in sids:
-                lk = ("stretch", sid)
-                if lk not in line_reg:
-                    ch = list(st.items[sid].vertices)
-                    line_reg[lk] = (ch, xy[np.array(ch, np.int64)], stretch_caps[sid])
-                line_keys.append(lk)
+                for k, (ch, caps_p) in enumerate(_law_runs(st.items[sid].vertices,
+                                                           stretch_caps[sid])):
+                    lk = ("stretch", sid, k)
+                    if lk not in line_reg:
+                        line_reg[lk] = (ch, xy[np.array(ch, np.int64)], caps_p)
+                    line_keys.append(lk)
         lines = [line_reg[lk] for lk in line_keys]
         on_line = {v for ch, _c, _k in lines for v in ch}
         if f.role in rw_fam:

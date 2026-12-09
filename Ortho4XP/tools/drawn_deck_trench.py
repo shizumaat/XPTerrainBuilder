@@ -464,9 +464,9 @@ def _compass(en) -> str:
 
 def _bar(role, law) -> tuple[float, str]:
     """T3's bar for the patch face ``role`` outside a station."""
+    from auto_patch_v2.law.tables import pavement_roles, role_side
     from drawn_check import ROAD_ROLES
     from drawn_site import GROUND_BAR_M, PAVEMENT_BAR_M
-    from auto_patch_v2.law.tables import pavement_roles, role_side
     if role is not None and role in pavement_roles(law) and role_side(law, role) == "airside":
         return PAVEMENT_BAR_M, "pavement"
     if role in ROAD_ROLES:

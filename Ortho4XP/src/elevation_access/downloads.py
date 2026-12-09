@@ -6,6 +6,7 @@ asked about first.
 """
 
 import os
+import zlib
 
 import O4_UI_Utils as UI
 
@@ -66,6 +67,13 @@ def download_whole(definition, source, scratch_path, progress_label,
     are what was asked for, else a short problem string, which costs
     the caller its one retry exactly as a died transfer does.
 
+    ONE MEMBER OF A REMOTE ZIP (#2229, :mod:`elevation_access.remote_zip`):
+    ``source["byte_range"] = (offset, length)`` GETs only those bytes (a
+    206 answer is required) and ``source["inflate"] = "deflate"`` inflates
+    them on the way to disk.  The ``download_url`` then names the member
+    after a ``#`` (``<zip url>#<member>``): the fragment keys the shared
+    store per member and is never sent.
+
     One download per URL for every reader of the computer
     (:mod:`elevation_access.native_store`, #2258).
     """
@@ -83,13 +91,18 @@ def _transfer_whole(definition, source, scratch_path, progress_label,
     import time as _time
 
     code = definition.get("code")
-    url = source["download_url"]
+    url = source["download_url"].split("#", 1)[0]
+    byte_range = source.get("byte_range")
+    request = ({"headers": {"Range": "bytes=%d-%d" % (
+        byte_range[0], byte_range[0] + byte_range[1] - 1)}}
+               if byte_range else {})
     last_problem = None
     for _attempt in range(2):
         if os.path.isfile(scratch_path):
             os.remove(scratch_path)
         try:
-            response = requests.get(url, stream=True, timeout=(30, 120))
+            response = requests.get(url, stream=True, timeout=(30, 120),
+                                    **request)
         except Exception as error:
             last_problem = error
             continue
@@ -104,7 +117,7 @@ def _transfer_whole(definition, source, scratch_path, progress_label,
                 # A 429 is the caller's to rest on (``kept_tiles``, #2394).
                 error.rate_limited = status == 429
                 raise error
-            if status != 200:
+            if status != (206 if byte_range else 200):
                 raise ProviderUnavailable(
                     "%s: tile %s answered HTTP %d"
                     % (code, source["source_id"], status))
@@ -124,6 +137,8 @@ def _transfer_whole(definition, source, scratch_path, progress_label,
             started = _time.monotonic()
             last_line = started
             have = 0
+            inflater = (zlib.decompressobj(-zlib.MAX_WBITS)
+                        if source.get("inflate") == "deflate" else None)
             with open(scratch_path, "wb") as handle:
                 for block in response.iter_content(1 << 20):
                     if UI.red_flag:
@@ -131,7 +146,8 @@ def _transfer_whole(definition, source, scratch_path, progress_label,
                             "%s tile download stopped with the build"
                             % code)
                     if block:
-                        handle.write(block)
+                        handle.write(inflater.decompress(block)
+                                     if inflater else block)
                         have += len(block)
                     now = _time.monotonic()
                     if now - last_line >= LAS_PROGRESS_INTERVAL_S:
@@ -139,6 +155,8 @@ def _transfer_whole(definition, source, scratch_path, progress_label,
                         UI.vprint(1, _las_progress_line(
                             progress_label, have, total, have,
                             now - started))
+                if inflater is not None:
+                    handle.write(inflater.flush())
             UI.vprint(1, _las_progress_line(
                 progress_label, have, total or have, have,
                 _time.monotonic() - started, done=True))

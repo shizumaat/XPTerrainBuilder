@@ -42,6 +42,9 @@ WHAT A STRATEGY MAY USE (the shared modules beside this file)
 ``downloads``       whole-file downloads into the cache
 ``native_store``    one download per provider native file, for every reader
 ``kept_tiles``      native tiles kept in the elevation folder for good
+``remote_zip``      one member of a remote zip, found and fetched by range
+``large_download_ask``  asking before a large download; the answer kept
+                    per source
 ``os_grid``         Ordnance Survey grid square names, both ways
 ``rate_limit``      waiting out a 429; resting a route on a quota
 ``cell_flight``     one flight per graded cell, held data first

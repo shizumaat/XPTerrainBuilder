@@ -41,6 +41,7 @@ EXPECTED_STRATEGIES: Dict[str, str] = {
     "las_tile_index": "LasTileIndexStrategy",
     "manual_download": "ManualDownloadStrategy",
     "os_grid_bucket": "OsGridBucketStrategy",
+    "quad_zip_members": "QuadZipMembersStrategy",
     "stac": "StacCloudOptimizedGeoTiffStrategy",
     "stac_dated_strips": "StacDatedStripsStrategy",
     "static_stac": "StaticStacCatalogStrategy",

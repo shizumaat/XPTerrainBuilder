@@ -260,6 +260,7 @@ CAPABILITIES: tuple = (
     "pack_terrain_all",             # 2026-11-26, RULINGS 25l Adjust… row "terrain_all"
     "package_progress",             # 2026-12-07, #2407 PackageProgress + library_cancel
     "inset_providers",              # 2026-12-07, #2395 Settings inset providers picker
+    "detail_airports",              # 2026-12-08, #2397 Detail "Only these" + detail_airports
 )
 
 

@@ -12,21 +12,31 @@ struct AirportDetailPicker: View {
     var body: some View {
         let _ = buildModel.tileConfigGeneration
         let current = buildModel.currentAirportDetail()
+        let offersOnly = buildModel.offersDetailAirports
         Picker(AirportDetail.title, selection: Binding(
             get: { current?.key ?? Self.customTag },
             set: { key in
                 guard let choice = AirportDetail.choices.first(where: { $0.key == key })
                 else { return }
-                buildModel.applyAirportDetail(choice)
+                if key == AirportDetail.only {
+                    Task { await buildModel.chooseOnlyTheseAirports(choice) }
+                } else {
+                    buildModel.applyAirportDetail(choice)
+                }
             })) {
             if current == nil {
                 Text(AirportDetail.customTitle).tag(Self.customTag)
             }
-            ForEach(AirportDetail.choices) { choice in
+            // Only these (#2397) names the selected tiles' airports.
+            ForEach(AirportDetail.choices.filter { offersOnly || $0.key != AirportDetail.only
+                                                   || current?.key == AirportDetail.only }) { choice in
                 Text(choice.title).tag(choice.key)
             }
         }
         .help(AirportDetail.summary)
+        if current?.key == AirportDetail.only {
+            DetailAirportsPicker(current: buildModel.detailAirportsValue())
+        }
         Text(AirportDetail.summary)
             .font(.caption)
             .foregroundStyle(.secondary)

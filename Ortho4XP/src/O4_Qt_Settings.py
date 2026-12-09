@@ -1101,8 +1101,11 @@ class SettingsWindow(SelectionEdits, QDialog):
         if self.blended:
             self.preset_cards.set_note(SEL.TILES_NOTE)
         self.content_layout.addWidget(self.preset_cards)
-        self.airport_detail_row = QTDETAIL.AirportDetailRow()
+        self.airport_detail_row = QTDETAIL.AirportDetailRow(
+            tiles=self.tiles if self.blended else ())
         self.airport_detail_row.chosen.connect(self._apply_airport_detail)
+        self.airport_detail_row.airports_changed.connect(
+            self._apply_detail_airports)
         self.content_layout.addWidget(self.airport_detail_row)
         self._add_app_sections()
 
@@ -1209,7 +1212,8 @@ class SettingsWindow(SelectionEdits, QDialog):
 
     def _refresh_presets(self):
         self.preset_cards.set_current(self._preset_current())
-        self.airport_detail_row.set_current(self._airport_detail_current())
+        self.airport_detail_row.set_current(self._airport_detail_current(),
+                                            self._detail_airports_value())
         self.context_label.setText(self._scope_text())
 
     def _detail_changed(self, _index):
@@ -1233,7 +1237,17 @@ class SettingsWindow(SelectionEdits, QDialog):
     def _airport_detail_current(self):
         """The Detail shown for the selection (or the defaults), else
         None: Custom.  A conflicting key holds no state."""
-        return AIRPORT_DETAIL.from_states(self._airport_feature_states())
+        return AIRPORT_DETAIL.from_states(
+            self._airport_feature_states(),
+            bool(self._detail_airports_value().strip()))
+
+    def _detail_airports_value(self):
+        """The selection's Only-these airports (#2397): ``""`` with no
+        selection, or when the selected tiles disagree."""
+        if not self.blended:
+            return ""
+        merged = self._tile_merged(AIRPORT_DETAIL.LIST_KEY)
+        return "" if merged is SEL.CONFLICT else str(merged or "")
 
     def _airport_feature_states(self):
         if self.blended:
@@ -1251,10 +1265,18 @@ class SettingsWindow(SelectionEdits, QDialog):
         """A Detail choice (#1985): its keys, like a preset's — from ICAO
         or All only the features that are on change scope."""
         states = self._airport_feature_states()
-        current = AIRPORT_DETAIL.from_states(states)
-        self._apply_values(AIRPORT_DETAIL.values(key, current, states),
+        listed = self._detail_airports_value()
+        current = AIRPORT_DETAIL.from_states(states, bool(listed.strip()))
+        codes = (listed.split(",") if current == AIRPORT_DETAIL.ONLY
+                 else self.airport_detail_row.preselect())
+        self._apply_values(AIRPORT_DETAIL.values(key, current, states, codes),
                            AIRPORT_DETAIL.zoom(key, current))
         self._refresh_presets()
+
+    def _apply_detail_airports(self, value):
+        """The Only-these airports checked (#2397): the selection's
+        ``detail_airports``."""
+        self._apply_values({AIRPORT_DETAIL.LIST_KEY: value}, None)
 
     def _apply_values(self, values, zoom):
         """Write ``values`` (cfg literals) and choose ``zoom`` (None: keep

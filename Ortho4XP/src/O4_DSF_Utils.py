@@ -222,7 +222,8 @@ def zone_list_to_ortho_dico(tile):
             # (RULINGS 2026-12-08d)
             airports_list = MODES.tile_icao_keys(tile, dico_airports)
         else:
-            airports_list = dico_airports.keys()
+            # "Only these" (#2397) keeps the listed airports
+            airports_list = MODES.detail_restrict(tile, dico_airports)
         # #1990: the cover_zl squares meeting each airport's boundary
         # (+ cover_extent) and its runway-end approach corridors
         for (til_x, til_y) in COVER.tile_cover_squares(

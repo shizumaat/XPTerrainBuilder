@@ -5,8 +5,10 @@ Record grammar::
 
     RWY:RW14R,+0432,      ,02277, ,    , ,   ;N60431814,W135043590,0000;
 
-Before the first ``;`` (comma fields): designator, magnetic bearing,
-reserved, threshold elevation FEET, reserved, ILS ident, ILS category.
+Before the first ``;`` (comma fields): designator, runway GRADIENT
+(signed, hundredths of a percent: ``+0432`` is +0.432 %, ARINC 424 5.212;
+not a bearing, and nothing here reads it), reserved, threshold elevation
+FEET, reserved, ILS ident, ILS category.
 After it: latitude ``N60431814`` (DDMMSSss), longitude ``W135043590``
 (DDDMMSSss), displaced-threshold distance in feet.
 

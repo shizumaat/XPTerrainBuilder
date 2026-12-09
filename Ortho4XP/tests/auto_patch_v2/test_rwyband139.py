@@ -103,7 +103,11 @@ def law():
     contradiction lands in the taxi rows — ``test_runway_first`` reads that
     law; here the hold's slack is one no pull reaches."""
     from tests.auto_patch_v2.test_v2staged import _law_arm
-    return _law_arm(Law.for_airport("ZZZZ"), runway_first_slack_m=1.0e6)
+    # the band's subject is a taxi ceiling PULLING the ridge down 3.6 m over
+    # a few stations — past K, which the K rows over the baseline (RULINGS
+    # 2026-12-09a (2)) now refuse; the twin reads the band without them
+    return _law_arm(Law.for_airport("ZZZZ"), runway_first_slack_m=1.0e6,
+                    runway_curve_baseline_m=1.0e9)
 
 
 @pytest.fixture(scope="module")

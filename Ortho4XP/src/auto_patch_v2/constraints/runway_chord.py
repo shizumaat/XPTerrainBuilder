@@ -77,6 +77,14 @@ The window is longer than any DEM artefact the owner has read as
 ridge, so the runway bends with the ground's TREND and cannot undulate
 with the ground.
 
+THE DEM MUST READ THE RUNWAY (owner RULINGS 2026-12-09a (1), #2233):
+the trend stands only where the centreline DEM is smooth to it and the
+DEM's rise between the pins agrees with theirs (``runway_trend_gate``);
+otherwise the straight chord — KMSO 12/30's 1961 DEM read two creek
+gullies under the centreline and the trend sagged the runway 4.4 m.  A
+trend past the bend limit stays the target; the hard K rows fit the built
+runway to it under K.
+
 THE CREST STANDS AT FIELD ON OLD DATA (owner RULINGS 2026-11-06c (1),
 #1915): "field elevation is the highest point of the runways".  Where the
 DEM is flagged older than the airport (``airport/old_dem_fill``'s witness,
@@ -105,7 +113,8 @@ from .precedence import view
 from ..geom.trend import Trend as _Trend, trend_of as _trend_of
 from .runway_profile import (RUNWAY_FAMILY, dem_degraded,  # noqa: F401 (re-export)
                              ridge_chains, threshold_pins)
-from ..law import Law
+from .runway_trend_gate import trend_gate
+from ..law import Law, inset_class
 from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap
@@ -188,6 +197,14 @@ class _Chord:
     #: the trend runs on unscaled ground) is held at or under it too —
     #: never under the line through the pins.  ``None``: no ceiling
     ceiling: float | None = None
+    #: WHY THE TREND WAS REFUSED (owner RULINGS 2026-12-09a (1),
+    #: ``runway_trend_gate``): the DEM does not read this runway, so the
+    #: target is the straight chord; ``""`` where it was not refused
+    refused: str = ""
+    #: THE BEND READING (RULINGS 2026-12-09a (1) (b)): a trend bending past
+    #: the bend limit STAYS the target and the hard K rows hold the built
+    #: runway to K (the constrained fit); ``""`` within the limit
+    bend: str = ""
 
     def station(self, x: float, y: float) -> float:
         return (x - self.a_xy[0]) * self.ux + (y - self.a_xy[1]) * self.uy
@@ -342,6 +359,8 @@ def _chords(pm: PlanarMap, law: Law, airport: Airport
     field = getattr(airport, "elevation_m", None)
     at_field = field is not None and _dem_predates_airport(airport)
     step = float(law.tables.emit.design.edge_grid_m)
+    klass = None if degraded else inset_class.ground_class(airport, law)
+    caps = getattr(pm, "runway_caps", None) or {}
     chords: dict[str, _Chord] = {}
     n_without = 0
     for rw in airport.runways:
@@ -363,6 +382,9 @@ def _chords(pm: PlanarMap, law: Law, airport: Airport
         c = _Chord(a_xy, ux, uy, st[p0], st[p1], pins[p0], pins[p1], span=(0.0, L))
         if not degraded:
             c = _dc.replace(c, trend=_trend(vw, chains, rw.id, c, pm, window, inside))
+            why, bend = trend_gate(c, law, rw.code_number, rw.code_letter, klass,
+                                   getattr(caps.get(rw.id), "curve_k_m", None))
+            c = _dc.replace(c, trend=None, refused=why) if why else _dc.replace(c, bend=bend)
         if at_field:
             c = _crest_at_field(c, float(field), step)
         chords[rw.id] = c
@@ -714,8 +736,10 @@ def runway_chord_targets(pm: PlanarMap, law: Law, airport: Airport,
                                  report["runways_chord"] else
                                  "chord" if not report["runways_trend"] else "mixed")
         deg = dem_degraded(airport)
+        refused = sorted(f"{r}: {c.refused}" for r, c in chords.items() if c.refused)
         report["fallback"] = (f"degraded DEM frame: {deg}" if deg else
                               "" if not report["runways_chord"] else
+                              "; ".join(refused) if refused else
                               "ridge with fewer than three DEM stations")
         # HOW FAR THE TARGET LEAVES THE STRAIGHT CHORD, per runway: the
         # curvature §21 buys, read at the target itself rather than at the
@@ -733,7 +757,8 @@ def runway_chord_targets(pm: PlanarMap, law: Law, airport: Airport,
              "crest_s_m": round(c.crest(step)[0], 1), "crest_m": round(c.crest(step)[1], 3),
              "crest_over_field_m": (round(c.crest(step)[1] - float(field), 3)
                                     if field is not None else None),
-             "bow_scale": round(c.bow_scale, 4), "field_capped": c.ceiling is not None}
+             "bow_scale": round(c.bow_scale, 4), "field_capped": c.ceiling is not None,
+             "trend_refused": c.refused, "trend_bend": c.bend}
             for r, c in sorted(chords.items())]
         report["crossings"] = [
             {"pair": x.pair, "governing": x.governing, "other": x.other,

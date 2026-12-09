@@ -59,6 +59,18 @@ class Design:
     #: curvature the K law admits, so the runway bends with the ground's
     #: trend and never undulates with the ground itself (08t (1) / 09b).
     runway_profile_window_m: float
+    #: THE DEM READS THE RUNWAY (owner RULINGS 2026-12-09a (1), #2233):
+    #: the trend stands only where every ridge sample lies within
+    #: ``runway_trend_relief_max_m`` of it; one bending past
+    #: ``runway_trend_bend_max_k`` x the K law at the K reading is reported
+    #: and held to K by the hard rows (``constraints/runway_trend_gate``,
+    #: the ONE reader)
+    runway_trend_relief_max_m: float
+    runway_trend_bend_max_k: float
+    #: THE K READING'S BASELINE (owner RULINGS 2026-12-09a (2)): the
+    #: vertical-curve law stated and read over ridge stations this far
+    #: apart, besides the consecutive ones
+    runway_curve_baseline_m: float
     #: THE RUNWAY FLEXES 20 % OF THE PULL (flat-pad spec v2 §1, owner
     #: RULINGS 2026-09-30as): a pulled runway's hard deviation budget is
     #: this share of the largest lift its pulling route carries
@@ -418,6 +430,11 @@ def check_design(d: Design, err: type[Exception],
                   f"rulesets.*.runway.vertical_curve_k_m "
                   f"{max_vertical_curve_k_m} — a shorter window fits "
                   f"curvature the K law forbids (RULINGS 2026-09-10t (3))")
+    for key in ("runway_trend_relief_max_m", "runway_trend_bend_max_k",
+                "runway_curve_baseline_m"):
+        if not getattr(d, key) > 0.0:
+            raise err(f"emit.design.{key} {getattr(d, key)}: positive — the "
+                      f"runway profile's DEM gate and K reading (RULINGS 2026-12-09a)")
     if not 0.0 <= d.taxi_profile_through_max_deg < 90.0:
         raise err(f"emit.design.taxi_profile_through_max_deg "
                   f"{d.taxi_profile_through_max_deg}: degrees in [0, 90) — "

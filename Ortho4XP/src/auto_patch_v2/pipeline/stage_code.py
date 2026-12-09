@@ -4347,6 +4347,16 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     if _more:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))
 
+#: #2233 (RULINGS 2026-12-09a): the runway profile's DEM gate behind the
+#: chord, and the K law's baseline stations behind the profile rows
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    _more = [_name for _reader, _name in (
+        ("constraints.runway_chord", "constraints.runway_trend_gate"),
+        ("constraints.runway_profile", "constraints.runway_curve_span"),
+    ) if "auto_patch_v2." + _reader in _mods_of]
+    if _more:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))
+
 # one placement law (#2356): model/frame, the object readers and
 # geom/terrain_deck place through geom/place_matrix
 for _stage, _mods_of in list(CODE_MODULES.items()):

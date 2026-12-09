@@ -141,6 +141,12 @@ class RunwayCap:
     junctions: tuple = ()
     curve_k_m: float | None = None
     curve_rate_per_m: float | None = None
+    #: RULINGS 2026-12-09a (2): the largest change of grade per metre the
+    #: runway's own CONSECUTIVE hard pins demand (three pins: the grade of
+    #: one span against the next over their mean length); where it is over
+    #: the K law at the baseline the K yields to the pins
+    #: (``runway_curve_span.baseline_yields``) — thresholds are truth
+    pin_bend: float = 0.0
     profile_z: _t.Mapping[int, float] | None = _dc.field(default=None, compare=False)
 
     def as_dict(self, ruleset: str = "",
@@ -165,6 +171,8 @@ class RunwayCap:
                "span_m": round(self.span_m, 3), "dz_m": round(self.dz_m, 4),
                "pins": [p for p in (pin(self.pin_a), pin(self.pin_b))
                         if p is not None]}
+        if self.pin_bend > 0.0:         # 12-09a (2): three pins or more
+            out["pin_bend_per_m"] = round(self.pin_bend, 10)
         if self.junctions:              # 26n: only where the ruling acted
             out["junctions"] = [jn.as_dict() for jn in self.junctions]
             out["curve_k_m"] = (None if self.curve_k_m is None
@@ -304,18 +312,24 @@ def derive(pm: PlanarMap, law: Law, airport: Airport) -> dict[str, RunwayCap]:
         g_pin = 0.0
         best: tuple[float, float, Pin, Pin] | None = None
         best_ij = (0, 0)
+        spans: list[tuple[int, float, float] | None] = []
         for i, j in zip(order, order[1:]):
             if _seam_yields(at[i], at[j], seam_yield):
+                spans.append(None)
                 continue
             span = sum(vw.dist(st[k], st[k + 1]) for k in range(i, j))
             if span <= 0.0:
+                spans.append(None)
                 continue
             dz = at[j].z - at[i].z
+            spans.append((i, span, dz / span))
             g = abs(dz) / span
             if g > g_pin:
                 g_pin = g
                 best = (span, dz, at[i], at[j])
                 best_ij = (i, j)
+        pin_bend = max((abs(b[2] - a[2]) / (0.5 * (a[1] + b[1]))
+                        for a, b in zip(spans, spans[1:], strict=False) if a and b), default=0.0)
         cap = max(rc.longitudinal, g_pin + margin) if g_pin > 0.0 \
             else rc.longitudinal
         prof = None
@@ -340,6 +354,7 @@ def derive(pm: PlanarMap, law: Law, airport: Airport) -> dict[str, RunwayCap]:
             junctions=prof.junctions if prof else (),
             curve_k_m=prof.curve_k_m if prof else None,
             curve_rate_per_m=yielded_curve_rate(law, prof.curve_k_m) if prof else None,
+            pin_bend=pin_bend,
             profile_z=prof.z if prof else None)
     return out
 

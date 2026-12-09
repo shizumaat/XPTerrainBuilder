@@ -21,7 +21,12 @@ constant, and here:
   the same ``z0`` (``PlanarMap.group_pads``) and reads every other seat
   blind to the pads (``constraints/group_publish.SolvedReader``);
 - THE RECORD (R4): ``PlanarMap.group_pads``, one record per face, and the
-  group's ``seat.pads`` in the rebake plan.
+  group's ``seat.pads`` in the rebake plan;
+- ON HELD GROUNDSIDE GROUND (owner 2026-12-09T00:58Z): a HOSTED part (the
+  cut's ``hosts``: inside a car park or groundside pavement) is laid inside
+  its host at the same level, the host welding to its rim across a collar
+  of the host's own role within the host's cap (``pipeline/
+  group_pad_weld``); its record carries the weld.
 
 Nothing standing moves BY CONSTRUCTION: every vertex of the map before
 the stage keeps its id and its level.
@@ -87,6 +92,21 @@ def _seats(pm, z, law: Law, airport, seat_report, gids: _t.Collection[int]) -> d
 def _root_y(airport) -> dict[int, float]:
     return {int(r.gid): float(lv.y) for r in getattr(airport, "group_records", None) or ()
             for lv in r.levels if lv.kind == "root"}
+
+
+def _sits_at(airport, gid: int, part, root: float) -> float:
+    """A WELDED pad's ``y``: where its group's records come down on it --
+    the median ``y`` of the group's contacts inside ``part`` (a building
+    whose base stands 0.09 m over its root level sits 0.09 m over a pad at
+    the root level, lane lb12g3c); ``root`` when none is."""
+    import statistics
+
+    from shapely.geometry import Point
+    to_xy = airport.frame.transformers()[0]
+    ys = [float(c[2]) for r in getattr(airport, "group_records", None) or ()
+          if int(r.gid) == gid for c in getattr(r, "contacts", None) or ()
+          if part.contains(Point(*to_xy(c[1], c[0])))]
+    return statistics.median(ys) if ys else root
 
 
 def _rings(poly, ident: float) -> list[list[tuple[float, float]]]:
@@ -190,12 +210,18 @@ def _rim(pm_pre, z_pre, law: Law, airport, poly, level: float) -> tuple[float, t
 
 
 def group_pad_levels(cl_cut, pm, z: _t.Sequence[float], airport, law: Law, seat_report,
-                     out: _t.Callable[[str], None] = print
+                     out: _t.Callable[[str], None] = print,
+                     hosts: _t.Mapping[str, int] | None = None
                      ) -> tuple[_t.Any, tuple[float, ...], dict]:
     """R3/R4 (module doc): the cut G3b pads of ``cl_cut`` laid into the
     solved map ``pm`` (levels ``z``) at ``z0 + y``.  ``(map, levels,
-    report)``; every level of ``z`` stands, the pads' vertices follow."""
+    report)``; every level of ``z`` stands, the pads' vertices follow.
+    ``hosts`` (the cut's ``hosts``: ref -> host face id): the HOSTED parts,
+    laid inside their host and welded to it (``pipeline/group_pad_weld``)."""
     from shapely.geometry import Polygon
+
+    from .group_pad_weld import weld_pads
+    hosts = dict(hosts or {})
     cells = pad_cells(cl_cut)
     gids = {group_pad_gid(c.ref) for c in cells}
     z0 = _seats(pm, z, law, airport, seat_report, gids)
@@ -207,9 +233,23 @@ def group_pad_levels(cl_cut, pm, z: _t.Sequence[float], airport, law: Law, seat_
             no_seat.add(g)
             continue
         todo.append((c.ref, Polygon(c.ring, c.holes), g))
+    hosted = [(r, p, g) for r, p, g in todo if r in hosts]
+    todo = [(r, p, g) for r, p, g in todo if r not in hosts]
     pm2, laid = _lay(pm, [(r, p) for r, p, _g in todo], airport, law)
     zz = list(z) + [0.0] * (len(pm2.vertices) - len(z))
+    sit = {r: _sits_at(airport, g, p, root[g]) for r, p, g in hosted}
+    pm2, zz, welds, wrep = weld_pads(
+        pm2, zz, [(r, p, round(z0[g] + sit[r], 3), hosts[r], g) for r, p, g in hosted],
+        airport, law)
     recs = []
+    for ref, poly, g in hosted:
+        wd = welds.get(ref)
+        if wd is None:
+            continue
+        core = wd.pop("poly")
+        recs.append({"ref": ref, "gid": g, "z0": z0[g], "y": sit[ref],
+                     "level": round(z0[g] + sit[ref], 3), "dem_mean": _dem_mean(core, airport),
+                     "rim_step": 0.0, "rim_site": [], **wd})
     for ref, poly, g in todo:
         if ref not in laid:
             continue
@@ -226,7 +266,8 @@ def group_pad_levels(cl_cut, pm, z: _t.Sequence[float], airport, law: Law, seat_
     rep = {"pads": len(recs), "groups": len({r["gid"] for r in recs}),
            "m2": round(sum(r["m2"] for r in recs), 1), "no_seat": sorted(no_seat),
            "not_laid": sorted(r for r, _p, _g in todo if r not in laid),
-           "rim_over_0.5": sum(1 for r in recs if abs(r["rim_step"]) > 0.5)}
+           "rim_over_0.5": sum(1 for r in recs if abs(r["rim_step"]) > 0.5),
+           "welded": wrep}
     worst = max(recs, key=lambda r: abs(r["rim_step"]), default=None)
     out(f"LAST STAGE group pads (G3b, beta12-g3-review §4): {rep['pads']} pad(s) for "
         f"{rep['groups']} group(s), {rep['m2']} m2; no seat {len(no_seat)}, not laid "
@@ -234,6 +275,10 @@ def group_pad_levels(cl_cut, pm, z: _t.Sequence[float], airport, law: Law, seat_
         + (f" (worst {worst['rim_step']:+.2f} m {worst['ref']} at "
            f"{worst['rim_site'][0]},{worst['rim_site'][1]})"
            if worst and worst['rim_site'] else ""))
+    out(f"LAST STAGE group pads on held groundside ground (welded): {wrep['laid']} of "
+        f"{wrep['in']} laid in {wrep['hosts']}; refused {wrep['refused']}; collar grade max "
+        f"{wrep['grade_max']}, weld step max {wrep['step_max']} m, collar max "
+        f"{wrep['w_max']} m, host move max {wrep['host_move_max']} m")
     return pm2, tuple(zz), rep
 
 
@@ -249,6 +294,12 @@ def run_group_pads(pads: _t.Sequence, cl_final, pm, sol, airport, law: Law, seat
     if not pads:
         return pm, sol, cl_final, {}
     cut, crep = group_pad_cut(with_cells(without_pads(cl_final), pads), pm, law, rules)
-    out(f"LAST STAGE group pads cut (R2): { {k: v for k, v in crep.items() if k != 'sites'} }")
-    pm2, z2, lrep = group_pad_levels(cut, pm, sol.z, airport, law, seat_report, out)
+    out(f"LAST STAGE group pads cut (R2): "
+        f"{ {k: v for k, v in crep.items() if k not in ('sites', 'hosts')} }")
+    pm2, z2, lrep = group_pad_levels(cut, pm, sol.z, airport, law, seat_report, out,
+                                     hosts=crep.get("hosts"))
+    # a cut pad the stage did not lay (no seat, a refused weld) is no cell
+    laid = {r["ref"] for r in pm2.group_pads}
+    cut = _dc.replace(cut, cells=tuple(c for c in cut.cells
+                                       if not is_group_pad_ref(c.ref) or c.ref in laid))
     return pm2, _dc.replace(sol, z=z2), cut, {"cut": crep, "levels": lrep}

@@ -272,7 +272,7 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
             ma = [sum(q[i] for q in sa) / len(sa) for i in (0, 1)]
             mb = [sum(q[i] for q in sb) / len(sb) for i in (0, 1)]
             run = math.hypot(mb[0] - ma[0], mb[1] - ma[1])
-            graded = cap if abs(tb - ta) > cap * run else None
+            graded = cap
             riders = _row_riders(piece, d, zero, objects, msl, frame, cache, law)
             got.append(FloorDeck(f"{pid}#{k}", pid, d.path, tuple(piece.exterior.coords[:-1]),
                                  sa, sb, ta, tb, graded, riders, thick))

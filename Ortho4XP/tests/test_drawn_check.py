@@ -682,3 +682,74 @@ def test_edge_low_in_circle_clips_each_edge_to_the_circle():
     # lies past the circle (its clipped interval would land on an end outside)
     got = DC.edge_low_in_circle(x, y, z, edges, 5.0)
     assert got.tolist() == pytest.approx([5.0])
+
+
+# ── lane lpredhole: the uncovered fallback is read or reported ─────────
+
+def test_a_bare_inset_name_resolves_in_the_data_repo_layout(tmp_path, monkeypatch):
+    """A build patch names ``insets:KATL_usgs3dep.tif``; the inset lives
+    under ``<10-degree dir>/<cell>_airport_insets/``."""
+    import patch_faces as pf
+    tif = tmp_path / "+30-090" / "N33W085_airport_insets" / "XXXX_usgs3dep.tif"
+    tif.parent.mkdir(parents=True)
+    tif.write_bytes(b"")
+    monkeypatch.setattr(pf, "ELEVATION_ROOT", tmp_path)
+    patch = tmp_path / "X_auto.patch.osm"
+    patch.write_text("<osm><bounds o4_dem='spec:ab;insets:XXXX_usgs3dep.tif|cd'/></osm>",
+                     encoding="utf-8")
+    assert pf.inset_path(str(patch)) == str(tif)
+
+
+def test_an_unread_uncovered_point_is_unmeasured_never_silent(tmp_path):
+    """A point no face covers that the DEM cannot read is ``None`` AND
+    recorded (KATL lportalroad: roads in patch holes were never judged)."""
+    from patch_faces import PatchAtlas, PatchFaces, fallback_dem
+    patch = _face_patch(tmp_path / "faces.osm")
+    assert fallback_dem(str(patch))(LAT, LON) != fallback_dem(str(patch))(LAT, LON)  # nan
+    one = PatchFaces(str(patch), (LAT, LON), 400.0)
+    atlas = PatchAtlas(str(patch))
+    far = _ll(300.0, 0.0)
+    assert one.elevation_at_or_none(*far) is None and one.unmeasured == [far]
+    assert atlas.elevation_at_or_none(*far) is None and atlas.unmeasured == [far]
+    assert one.elevation_at_or_none(*_ll(0.0, 0.0)) == pytest.approx(100.0)
+    assert len(one.unmeasured) == 1
+
+
+def test_a_refusing_fallback_source_gives_way_to_the_next():
+    """A cold production frame raises at its first read: the inset reads."""
+    from patch_faces import _FirstOf
+
+    def cold(_la, _lo):
+        raise RuntimeError("cold frame")
+    f = _FirstOf([("production", cold), ("inset", lambda _la, _lo: 7.0)])
+    assert f(LAT, LON) == 7.0 and len(f.chain) == 1
+
+
+def test_roadstep_turns_a_pass_with_unread_samples_into_not_measured(tmp_path, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import drawn_roads as DR
+    import roadstep
+    patch = _face_patch(tmp_path / "faces.osm")
+
+    def layer(sites, sample, *_a, **_k):
+        for x in (0.0, 300.0):
+            la, lo = _ll(x, 0.0)
+            sample(lo, la)
+        return {"sites": [{"site": sites[0][0], "roads": 1, "verdict": "PASS",
+                           "max_step_m": 0.0}]}
+    monkeypatch.setattr(DR, "road_layer", layer)
+    row = roadstep.site_row(str(patch), ("s", LAT, LON, 200.0), str(tmp_path), {},
+                            dem=lambda _la, _lo: float("nan"))
+    assert row["verdict"] == "NOT MEASURED" and row["unmeasured"] == 1
+    row = roadstep.site_row(str(patch), ("s", LAT, LON, 200.0), str(tmp_path), {},
+                            dem=lambda _la, _lo: 90.0)
+    assert row["verdict"] == "PASS" and row["uncovered"] == 1 and "unmeasured" not in row
+
+
+def test_a_step_from_a_face_onto_the_dem_is_marked_an_upper_bound():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import roadstep
+    seq = [(1.0, 2.0, False), (1.0, 2.1, True), (1.0, 2.2, True)]
+    edge, dem = {"lat": 1.0, "lon": 2.0}, {"lat": 1.0, "lon": 2.1}
+    roadstep._mark_face_edges([edge, dem], seq)
+    assert edge.get("face_edge") is True and "face_edge" not in dem

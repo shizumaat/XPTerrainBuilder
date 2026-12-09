@@ -30,7 +30,7 @@ from ..geom.plate_bands import plate_bands
 from .deck_plates import _FramePlates
 from .object_floor import BANDS_KEY
 
-__all__ = ["floor_frame_plates"]
+__all__ = ["floor_frame_plates", "member_frame"]
 
 def _bands(rec: dict, origin: tuple[float, float], heading: float, reach_m: float,
            counts: dict) -> "_FramePlates | None":
@@ -49,11 +49,17 @@ def _bands(rec: dict, origin: tuple[float, float], heading: float, reach_m: floa
             st.append((float(q[0]), float(q[1])))
             tops.append(float(t))
             ends.append(int(e))
-    caps = [float(p["cap"]) for p in pieces if p.get("cap") is not None]
+    # #2396 D4: each plate graded at its OWN cap (``None`` rigid), never the
+    # frame's largest -- by BAND (``plate_bands`` orders the bands along the
+    # axis, not as the pieces were listed)
+    caps: list = [None] * len(plates)
+    for r, p in zip(rings, pieces, strict=True):
+        k = plates.band_of(*r.mean(axis=0))
+        caps[k] = None if p.get("cap") is None else float(p["cap"])
+    caps = tuple(caps)
     return _FramePlates("", plates, origin, heading, tuple(st),
-                        keep=(True,) * len(plates), grade_cap=max(caps) if caps else None,
-                        station_tops=tuple(tops), ends=tuple(ends),
-                        zero_ref=float(rec["zero"]))
+                        keep=(True,) * len(plates), station_tops=tuple(tops),
+                        ends=tuple(ends), zero_ref=float(rec["zero"]), band_caps=caps)
 
 
 def floor_frame_plates(members: _t.Sequence[_t.Any], records: _t.Iterable[_t.Any],
@@ -76,3 +82,16 @@ def floor_frame_plates(members: _t.Sequence[_t.Any], records: _t.Iterable[_t.Any
             counts["trench_band_members"] = counts.get("trench_band_members", 0) + 1
         return fp
     return None
+
+
+def member_frame(trench: "_FramePlates | None", plates: "_FramePlates | None",
+                 landed: "bool | None") -> "tuple[_FramePlates | None, bool | None]":
+    """``(the frame a unit member is cut by, its 14g (3) landed verdict)``
+    (#2396, spec ybbn-trench-review-20261209 §3.1 1c): the trench's bands
+    (``trench``, absolute) win over #2112's ``frame_plates`` (``plates``,
+    relative; D3), and a member cut into them is never "landed" on its
+    authored seat -- its record was read at the authored zero BEFORE the
+    bands cut it, and kept whole it would stand there (D2)."""
+    if trench is not None:
+        return trench, False
+    return plates, landed

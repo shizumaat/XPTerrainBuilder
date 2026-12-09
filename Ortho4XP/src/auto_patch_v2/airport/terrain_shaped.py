@@ -399,8 +399,13 @@ def row_seats(dump: _t.Any, records: _t.Iterable[_t.Mapping[str, _t.Any]],
     skips it, and its face stood 0.8 m over the floor its reader set) and
     ``split`` to be given at all (a body's seat, never the row's blind)."""
     from ..model.placement import MslSeat
+    from .object_floor import BANDS_KEY
     rows = list(getattr(dump, "placements", ()) or ())
-    records = list(records or ())
+    # #2396 M0: a frame row carrying a trench's bands is ``trench_rows``'
+    # (cut into its bands, or whole at the frame's one zero), never seated
+    # whole here at its authored zero
+    records = [r for r in records or () if not (r.get("seat") == FRAME_SEAT
+                                                 and r.get(BANDS_KEY))]
     faces: dict[str, int] = {}
     for r in records:
         if r.get("seat") == ENTRANCE_SEAT:

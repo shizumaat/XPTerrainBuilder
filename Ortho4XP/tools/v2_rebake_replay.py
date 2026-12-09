@@ -539,6 +539,24 @@ def cmd_plan(args: argparse.Namespace) -> int:
             sample.many = sample_many
         return sample, construct, sampler
 
+    def _patch_sampler():
+        # #2396 P3: the emitted patch's FACES (the surface drawn_gate
+        # --predict reads), the mesh sampler (and --mesh-also) off them
+        from patch_faces import PatchAtlas
+        sample0, construct, sampler = _mesh_sampler()
+        patch = args.patch or os.path.join(os.path.dirname(os.path.abspath(args.plan)),
+                                           "%s_auto.patch.osm" % plan_.icao)
+        atlas = PatchAtlas(patch, dem=lambda _la, _lo: float("nan"))
+        print("  patch faces: %s" % patch)
+
+        def sample(la, lo):
+            z = atlas.elevation_at_or_none(la, lo)
+            if z is not None and math.isfinite(z):
+                return (float(z), False)
+            return sample0(la, lo)
+        sample.many = lambda las, los: [sample(a, b) for a, b in zip(las, los, strict=True)]
+        return sample, construct, sampler
+
     def _graded_sampler():
         import numpy as np
         # issue #660: the ONE local interpolator (a raw-degree Delaunay
@@ -716,7 +734,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
     counters = None
     for run in range(args.runs):
         sample, construct, _sampler = (
-            _graded_sampler() if args.sampler == "graded" else _mesh_sampler())
+            _graded_sampler() if args.sampler == "graded"
+            else _patch_sampler() if args.sampler == "patch" else _mesh_sampler())
         counters = collections.Counter()
         make = getattr(_ev2, "_placement_surface", None)
         if make is None:
@@ -1095,9 +1114,17 @@ def _main(argv: list[str] | None = None) -> int:
     pl.add_argument("--runs", type=int, default=3,
                     help="single-run wall times swing +-25%%: never one run "
                          "per side (the standing timing law)")
-    pl.add_argument("--sampler", default="mesh", choices=("mesh", "graded"),
+    pl.add_argument("--sampler", default="mesh", choices=("mesh", "graded", "patch"),
                     help="mesh = what the APP calls (12g); graded = the "
-                         "interpolator the lanes timed the stage on, 60x off")
+                         "interpolator the lanes timed the stage on, 60x off "
+                         "(a Delaunay over the graded VERTICES: NOT a seat "
+                         "instrument at a cut's rim, it triangulates rim to floor "
+                         "across the wall); patch = the emitted patch's faces "
+                         "(tools/patch_faces.PatchAtlas, what drawn_gate --predict "
+                         "reads; #2396 P3), the mesh and --mesh-also off them")
+    pl.add_argument("--patch", default="",
+                    help="--sampler patch: the emitted <ICAO>_auto.patch.osm "
+                         "(default: beside PLAN.json)")
     pl.add_argument("--no-batch", action="store_true",
                     help="withhold the sampler's .many, so surface_many takes "
                          "its per-point fallback — the pre-12g shipped path")

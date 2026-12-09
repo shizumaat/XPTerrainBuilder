@@ -383,6 +383,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.touch_graph",
     "auto_patch_v2.airport.touch_seat",
     "auto_patch_v2.airport.trench_bands",
+    "auto_patch_v2.airport.trench_rows",
     "auto_patch_v2.airport.unpatched_pack",
     "auto_patch_v2.airport.user_roles",
     "auto_patch_v2.airport.user_seats",

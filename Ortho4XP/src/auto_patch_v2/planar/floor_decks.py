@@ -50,8 +50,8 @@ def floor_decks(floors: _t.Sequence[ObjectFloor], objects, cache, classification
     those placements out of its whole-row seats (they are seated by their
     end lines, module doc).  A PACK-DECK TRENCH (``planar/pack_deck_trench``)
     reads each plate the same way, its end lines its sides along the bores
-    where no facing pair stands, graded where its authored tops differ by
-    more than its carried pavement may climb, every other member of its
+    where no facing pair stands, every plate graded between its end lines
+    at its carried pavement's cap (12-09f), every other member of its
     frame and every row standing on a plate riding it (:func:`_trench_decks`;
     ``msl`` the ``OBJECT_MSL`` rows' elevations)."""
     if not floors or classification is None or not classification.cells:
@@ -228,9 +228,11 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
     plate, so no facing pair of contacts stands; the pavement and the roads
     cross from one side to the other), its family the carried route
     (``deck_bridge._routes_across``: a taxi route or runway, else a road),
-    and GRADED (``FloorDeck.grade_cap``, 11-18i (5)-(7)) where its authored
-    tops differ between the two lines by more than that family's
-    longitudinal cap lets the pavement climb over the run between them.
+    seated by its two end lines, each on its own ground, the grade between
+    them held to the family's longitudinal cap (``FloorDeck.grade_cap`` =
+    that cap, always: RULINGS 2026-12-09f, 11-18i (5)-(7)); a plate whose
+    two lines read one zero within the weld stays unwarped
+    (``deck_plates._GRADE_MIN_M``).
     Every other member of the frame (the roof over the gaps, its kerbs and
     fences: 12-08x) and every separate row standing on a plate
     (:func:`_row_riders`, 12-08n) rides the plates (``ObjectFloor.riders``)."""
@@ -272,7 +274,7 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
             ma = [sum(q[i] for q in sa) / len(sa) for i in (0, 1)]
             mb = [sum(q[i] for q in sb) / len(sb) for i in (0, 1)]
             run = math.hypot(mb[0] - ma[0], mb[1] - ma[1])
-            graded = cap if abs(tb - ta) > cap * run else None
+            graded = cap        # every plate rests on its end-line ground (12-09f)
             riders = _row_riders(piece, d, zero, objects, msl, frame, cache, law)
             got.append(FloorDeck(f"{pid}#{k}", pid, d.path, tuple(piece.exterior.coords[:-1]),
                                  sa, sb, ta, tb, graded, riders, thick))
@@ -280,8 +282,7 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
                          f"{piece.area:.0f} m2, its end lines its sides along the bores, "
                          f"carrying a {fam} ({len(routes)} route(s) across): authored tops "
                          f"{ta:+.2f} / {tb:+.2f} over {run:.1f} m"
-                         + (f", GRADED at the {fam} cap {cap:g} (RULINGS 2026-11-18i (7))"
-                            if graded is not None else ", one rigid zero")
+                         + f", GRADED at the {fam} cap {cap:g} (RULINGS 2026-12-09f)"
                          + (f"; {len(riders)} row(s) ride it" if riders else ""))
     if not got:
         return f, notes

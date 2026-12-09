@@ -707,8 +707,12 @@ def predict(args):
         got = DC.run_predict(ns)
         rows = [r for r in got["sites"] if r.get("lat") is None or _near(r, sites)]
         failed = sum(r.get("verdict") == "FAIL" for r in rows)
+        # #2396 P1: a deck trench read off its sidecar alone (no --plan)
+        # has no verdict, and the gate fails CLOSED on it
+        unwritten = sum(r.get("verdict") == "INCOMPLETE" and r.get("unwritten") for r in rows)
         rep["objects"] = {"pack_root": got["pack_root"], "sites": rows, "failed": failed,
-                          "verdict": "FAIL" if failed else "PREDICTED"}
+                          "unwritten": unwritten,
+                          "verdict": "FAIL" if failed or unwritten else "PREDICTED"}
     except SystemExit as exc:
         rep["objects"] = {"verdict": "NOT MEASURED", "why": str(exc), "sites": []}
     side = _sidecar(args.predict)
@@ -731,6 +735,18 @@ def print_predict(rep, top=20):
     if obj.get("pack_root") == "(sidecar frame)":
         print("     no --plan: a floor publishing no decks is not read as a deck trench "
               "(its roles need the written pack's geometry)")
+    if obj.get("unwritten"):
+        print(f"     {obj['unwritten']} deck trench row(s) PUBLISHED, NOT WRITTEN: no "
+              "verdict, the gate fails closed (#2396 P1). Replay the object stage and "
+              "read its WRITTEN rows (spec ybbn-trench-review-20261209 §4):\n"
+              "       venv/bin/python tools/v2_solve_replay.py --replay PKL --from planar "
+              "--emit DIR --rebake-plan --verify --site ...\n"
+              "       venv/bin/python tools/v2_rebake_replay.py plan "
+              "DIR/o4_v2_rebake_<ICAO>.json <tile .mesh> --graded DIR/<ICAO>.graded.json "
+              "--tile LAT LON --runs 1 --sampler patch --write-pack COPY --plan-out "
+              "DIR/o4_v2_placement_<ICAO>.json\n"
+              "       venv/bin/python tools/harness/drawn_gate.py <ICAO> --predict "
+              "DIR/<ICAO>_auto.patch.osm --plan DIR/o4_v2_placement_<ICAO>.json --site ...")
     for r in obj["sites"][:top]:
         if r.get("role") == "DECK_TRENCH" or r.get("verdict") == "FAIL":
             if r.get("role") == "DECK_TRENCH":

@@ -79,6 +79,12 @@ _WALL_REF = "tunnel_wall"
 BLEND = "bank blend"
 RIGID = ("structures.hard-deck bridge: one zero, flush at both end lines "
          "(RULINGS 2026-10-30a (1))")
+#: ``airport/object_floor.DECK_TRENCH`` (not imported: its closure is not
+#: this generator's stage key)
+_DECK_TRENCH = "deck_trench"
+#: #2396 3b: a pack-deck trench's end line over its floor's clearance
+TRENCH_CLEARANCE = ("structures.pack-deck trench clearance over its floor "
+                    "(spec ybbn-trench-review-20261209 §3.3 3b)")
 
 
 def airside_nearest(planar: PlanarMap, law: Law):
@@ -289,6 +295,36 @@ def _floor_deck_rows(planar: PlanarMap, law: Law) -> list[Row]:
         for e in ends:
             rows.extend(_station_rows(pid, [e], flush))
         rows.extend(_graded_rows(pid, ends, [e.line for e in es], cap))
+    rows.extend(_clearance_rows(planar, lines, law, flush))
+    return rows
+
+
+def _clearance_rows(planar: PlanarMap, lines: dict, law: Law, flush: float) -> list[Row]:
+    """THE CLEARANCE IS A ROW (#2396, spec ybbn-trench-review-20261209 §3.3
+    3b): the floor of a pack-deck trench is sized at planar time from the
+    DEM (``planar/pack_deck_trench``: the lowest end-line ground less the
+    slab less ``[tunnel] clearance_m``) and nothing else holds the solved
+    end lines to it.  Every end line of every plate of such a floor stands,
+    over its stations' mean, no lower than ``floor z + slab +
+    clearance_m - deck_flush_m``: with each plate resting on its end lines
+    (RULINGS 2026-12-08y, 12-09f) this IS the clearance under it.  One
+    one-sided row per end line, head :data:`TRENCH_CLEARANCE`."""
+    import math
+
+    clear = float(law.tables.structures.tunnel.clearance_m)
+    floor_of = {d.id: f for f in (getattr(planar, "object_floors", ()) or ())
+                if f.kind == _DECK_TRENCH for d in f.decks}
+    rows: list[Row] = []
+    for pid, es in sorted(lines.items()):
+        f = floor_of.get(pid)
+        if f is None or not math.isfinite(float(f.floor_z)):
+            continue
+        need = float(f.floor_z) + float(getattr(es[0].deck, "thickness_m", 0.0) or 0.0) \
+            + clear - flush
+        for k, e in enumerate(es):
+            if e.terms:
+                rows.append(Linear(tuple(e.terms), need, None,
+                                   Source(GEN, TRENCH_CLEARANCE, (pid, f"clearance end {k}"))))
     return rows
 
 

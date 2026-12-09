@@ -91,6 +91,9 @@ _COLUMN_M = 0.1
 _SIMPLIFY_M = 0.05
 #: a rider's written row stands within this of its pristine anchor
 _RIDER_MATCH_M = 1.0
+#: two rows stand at one point within this (degrees, ~1 cm: a DSF's
+#: coordinate quantum)
+_SAME_POINT_DEG = 1e-7
 
 
 # -- geometry --------------------------------------------------------------
@@ -534,6 +537,27 @@ def _at_line(rd, la, lo, n, step, role) -> float:
     return z1 + g * step
 
 
+def _on_family(rd, la, lo, kind) -> "float | None":
+    """#2396 P5: the mesh AT station ``(la, lo)`` where the patch face there
+    is of the plate's own family ``kind`` (pavement / road, the face the
+    end line seats on), else ``None``."""
+    if kind == "ground":
+        return None
+    role = rd.role_at(la, lo)
+    if role is None or _bar(role, rd.law)[1] != kind:
+        return None
+    z = rd.sample(la, lo)
+    return z if math.isfinite(z) else None
+
+
+def _published_top(t, p, j, s) -> float:
+    """The published top of plate ``p``'s end line ``j`` station ``s``
+    (``zero_m + station_tops``), nan where none is published."""
+    if not p.station_tops or j >= len(p.station_tops) or s >= len(p.station_tops[j]):
+        return float("nan")
+    return float(t.rec.get("zero_m", 0.0)) + float(p.station_tops[j][s])
+
+
 def _t3(t, rd, step) -> tuple[list, list]:
     """T3 rows and fails: each end line's stations, plate top against the
     mesh ``step`` outside."""
@@ -556,8 +580,14 @@ def _t3(t, rd, step) -> tuple[list, list]:
                 if not (math.isfinite(top) and math.isfinite(z)):
                     continue
                 bar, kind = _bar(role, rd.law)
-                d = top - z
-                got.append([round(la, 7), round(lo, 7), round(d, 2), kind])
+                # #2396 P5: AT the station, on a face of the plate's own
+                # family, the mesh there is judged; the extrapolation is
+                # kept where it is not (a wall, a trench face, no face)
+                z_at = _on_family(rd, la, lo, kind)
+                d_out = top - z
+                d = d_out if z_at is None else top - z_at
+                got.append([round(la, 7), round(lo, 7), round(d, 2), kind,
+                            round(d_out, 2), "at" if z_at is not None else "outside"])
                 bar_of[kind] = bar
                 if abs(d) > bar + _MATERIALITY_M:
                     bad += 1
@@ -579,13 +609,35 @@ def _local(lat0, lon0):
             lambda x, y: (lat0 + y / M_PER_DEG, lon0 + x / kx))
 
 
+def _rest_band(ring, p, to_m, rest_m):
+    """#2396 P4: the plate's REST BAND -- within ``rest_m`` (``wall_gap_m``
+    + ``wall_face_max_thickness_m``) of the ring SIDES that carry its end
+    lines, full length (the line through each end line's stations, clipped
+    to the ring), never the stations' own polyline, which stops a station
+    short of the corners."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    x0, y0, x1, y1 = ring.bounds
+    far = 4.0 * math.hypot(x1 - x0, y1 - y0)
+    out = []
+    for e in p.ends:
+        if len(e) < 2:
+            continue
+        a, b = numpy.asarray(to_m(*e[0]), float), numpy.asarray(to_m(*e[-1]), float)
+        u = (b - a) / (numpy.hypot(*(b - a)) or 1.0)
+        out.append(LineString([tuple(a - far * u), tuple(b + far * u)]).buffer(rest_m))
+    return unary_union(out).intersection(ring) if out else None
+
+
 def _under(t, p, rd, to_m, to_ll, rest_m):
-    """``(least clearance off the rest band, where; least anywhere, where)``
-    of the underside of plate ``p`` over the mesh on the grid."""
-    from shapely.geometry import LineString, MultiLineString, Point, Polygon
+    """``(least clearance off the rest band, where; least off it, through
+    read, where)`` of the underside of plate ``p`` over the mesh on the
+    grid: both bars are judged OFF the rest band only (#2396 P4); on it the
+    slab rests on its end-line ground (RULINGS 2026-12-08y (1)), the ground
+    up to the slab's thickness over its underside, and over its top is T3's."""
+    from shapely.geometry import Point, Polygon
     ring = Polygon([to_m(la, lo) for la, lo in p.ring_ll])
-    ends = MultiLineString([LineString([to_m(la, lo) for la, lo in e]) for e in p.ends
-                            if len(e) >= 2])
+    band = _rest_band(ring, p, to_m, rest_m)
     off, every = (math.inf, None), (math.inf, None)
     x0, y0, x1, y1 = ring.bounds
     for gx in numpy.arange(x0 + GRID_M / 2, x1, GRID_M):
@@ -597,9 +649,11 @@ def _under(t, p, rd, to_m, to_ll, rest_m):
             if not math.isfinite(c):
                 continue
             at = [round(float(la), 7), round(float(lo), 7)]
+            if band is not None and band.contains(Point(gx, gy)):
+                continue
             if c < every[0]:
                 every = (c, at)
-            if c < off[0] and (ends.is_empty or ends.distance(Point(gx, gy)) > rest_m):
+            if c < off[0]:
                 off = (c, at)
     return off, every
 
@@ -642,10 +696,17 @@ def _through(rd, prow, hull, to_m) -> tuple[int, float]:
     """``(vertices the mesh stands over by more than THROUGH_M, the worst)``
     of the written member ``prow`` within ``hull`` (local metres)."""
     import shapely
-    j = None if prow is None or rd.drawn is None else _written_row(rd.drawn, prow, rd.stem)
-    w = None if j is None else rd.drawn.vertices(j)
-    if w is None:
+    if prow is None or rd.drawn is None:
         return 0, 0.0
+    # #2396 P6: every band row written at the member's point
+    js = _written_rows(rd.drawn, prow, rd.stem, _RIDER_MATCH_M)
+    if not js:
+        j = _written_row(rd.drawn, prow, rd.stem)
+        js = [] if j is None else [j]
+    ws = [w for w in (rd.drawn.vertices(j) for j in js) if w is not None]
+    if not ws:
+        return 0, 0.0
+    w = tuple(numpy.concatenate([q[k] for q in ws]) for k in range(3))
     xy = numpy.array([to_m(la, lo) for lo, la in zip(w[0], w[1], strict=True)])
     keep = shapely.contains_xy(hull, xy[:, 0], xy[:, 1])
     low: dict = {}
@@ -664,9 +725,21 @@ def _zero(rd, i) -> float:
     return _base(rd.drawn, i) - rd.lifts.get(rd.drawn.rows[i].def_path, 0.0)
 
 
+def _centre(rd, i) -> tuple[float, float]:
+    """#2396 P6: the plan centre ``(lat, lon)`` of written row ``i``'s
+    geometry (its band), else its anchor: a frame row cut into bands is
+    several written rows at ONE point, told apart only by what they hold."""
+    w = rd.drawn.vertices(i)
+    if w is None or not len(w[0]):
+        p = rd.drawn.rows[i]
+        return p.lat, p.lon
+    return float(numpy.mean(w[1])), float(numpy.mean(w[0]))
+
+
 def _t1(t, rd) -> tuple[list, list]:
     """T1 rows and fails: every written body of a roof member against the
-    deck body anchored nearest it."""
+    deck body nearest it -- band for band, by the plan centre of what each
+    written row holds (#2396 P6)."""
     deck = _pristine_row(rd.pristine, rd.tile, t.deck)
     if rd.drawn is None or deck is None or deck.elevation is None:
         return [], []
@@ -684,8 +757,8 @@ def _t1(t, rd) -> tuple[list, list]:
             if rd.stem(p.def_path) != rd.stem(prow.def_path) or math.hypot(
                     *near(p.lat, p.lon)) > _FRAME_REACH_M:
                 continue
-            j = min(decks, key=lambda d: math.hypot(*numpy.subtract(
-                near(rd.drawn.rows[d].lat, rd.drawn.rows[d].lon), near(p.lat, p.lon))))
+            c = near(*_centre(rd, i))
+            j = min(decks, key=lambda d: math.hypot(*numpy.subtract(near(*_centre(rd, d)), c)))
             d = _zero(rd, i) - _zero(rd, j) - want
             rows.append({"roof": pid, "row": i, "deck_row": j, "off": round(d, 3)})
             if abs(d) > T1_BAR_M + _MATERIALITY_M:
@@ -718,35 +791,50 @@ def _riders(t, rd, contact) -> list:
     return out
 
 
+def _written_rows(drawn, prow, stem, reach) -> list:
+    """Every written row of ``prow``'s stem anchored within ``reach``."""
+    kx = M_PER_DEG * math.cos(math.radians(prow.lat))
+    return [i for i, p in enumerate(drawn.rows) if stem(p.def_path) == stem(prow.def_path)
+            and math.hypot((p.lon - prow.lon) * kx, (p.lat - prow.lat) * M_PER_DEG) <= reach]
+
+
+def _rider_state(rd, j, rec, want, fell, off) -> tuple[int, int]:
+    """``rec``'s state for written row ``j`` (``None``: no row)."""
+    from drawn_check import _base
+    if j is None:
+        rec["state"] = "NO ROW"
+        return fell + 1, off
+    w = rd.drawn.rows[j]
+    rec.update(kind=w.kind, drawn=round(_base(rd.drawn, j), 2),
+               off=round(_base(rd.drawn, j) - want, 2))
+    if w.kind != "OBJECT_MSL":
+        rec["state"] = "FELL"
+        return fell + 1, off
+    if math.isfinite(rec["off"]) and abs(rec["off"]) > T1_BAR_M + _MATERIALITY_M:
+        rec["state"] = "OFF"
+        return fell, off + 1
+    rec["state"] = "ON"
+    return fell, off
+
+
 def _t5(t, rd, contact) -> tuple[list, list]:
     """T5 rows and fails: each rider written at its plate's displacement."""
-    from drawn_check import _base
     if rd.drawn is None or t.tops is None:
         return [], []
     rows, fell, off = [], 0, 0
     riders = [(pid, p) for pid, p in _riders(t, rd, contact) if p is not None]
     for pid, p in riders:
-        auth = t.authored.at(p.lat, p.lon) if t.authored is not None else float("nan")
-        want = float(p.elevation) + (t.tops.at(p.lat, p.lon) - auth)
-        j = _written_row(rd.drawn, p, rd.stem, _RIDER_MATCH_M)
-        rec = {"rider": pid, "resource": p.def_path, "lat": round(p.lat, 7),
-               "lon": round(p.lon, 7), "want": round(want, 2)}
-        if j is None:
-            rec["state"] = "NO ROW"
-            fell += 1
-        else:
-            w = rd.drawn.rows[j]
-            rec.update(kind=w.kind, drawn=round(_base(rd.drawn, j), 2),
-                       off=round(_base(rd.drawn, j) - want, 2))
-            if w.kind != "OBJECT_MSL":
-                rec["state"] = "FELL"
-                fell += 1
-            elif math.isfinite(rec["off"]) and abs(rec["off"]) > T1_BAR_M + _MATERIALITY_M:
-                rec["state"] = "OFF"
-                off += 1
-            else:
-                rec["state"] = "ON"
-        rows.append(rec)
+        js = _written_rows(rd.drawn, p, rd.stem, _RIDER_MATCH_M) or [None]
+        for j in js:
+            # #2396 P6: each written band row against the plate under ITS
+            # geometry, read where its pristine row stood (one row: its anchor)
+            la, lo = (p.lat, p.lon) if j is None or len(js) == 1 else _centre(rd, j)
+            auth = t.authored.at(la, lo) if t.authored is not None else float("nan")
+            want = float(p.elevation) + (t.tops.at(la, lo) - auth)
+            rec = {"rider": pid, "resource": p.def_path, "lat": round(p.lat, 7),
+                   "lon": round(p.lon, 7), "want": round(want, 2)}
+            fell, off = _rider_state(rd, j, rec, want, fell, off)
+            rows.append(rec)
     fails = []
     if fell:
         fails.append(f"T5 {fell} of {len(riders)} riders fell into the cut (written as a "
@@ -757,27 +845,93 @@ def _t5(t, rd, contact) -> tuple[list, list]:
     return rows, fails
 
 
+def _unseated(t, rd, ids, tol) -> list:
+    """The frame rows among ``ids`` written as their PRISTINE row (same
+    resource, point and elevation)."""
+    out = []
+    for pid in ids:
+        prow = _pristine_row(rd.pristine, rd.tile, pid)
+        if prow is None or prow.elevation is None:
+            continue
+        if any(p.def_path == prow.def_path and p.kind == prow.kind
+               and abs(p.lat - prow.lat) < _SAME_POINT_DEG
+               and abs(p.lon - prow.lon) < _SAME_POINT_DEG
+               and p.elevation is not None and abs(float(p.elevation) - float(prow.elevation))
+               <= tol for p in rd.drawn.rows):
+            out.append(f"{pid} {os.path.basename(prow.def_path)}")
+    return out
+
+
+def _parity(t, rd, bar) -> tuple[list, list]:
+    """#2396 P2 SEAT PARITY: per plate and end line, the WRITTEN top (the
+    written band rows' geometry) less the PUBLISHED top (``zero_m +
+    station_tops``), bar ``authored_keep_tol_m``; and FAIL "frame row
+    written unseated" for every deck / roof / rider row written as its
+    pristine row while the published tops stand over the bar off the
+    authored ones."""
+    if t.tops is None or rd.drawn is None:
+        return [], []
+    rows, fails, moved = [], [], False
+    for k, p in enumerate(t.plates):
+        for j, (line, normals) in enumerate(zip(p.ends, p.normals, strict=True)):
+            ds, da = [], []
+            for s, (la, lo) in enumerate(line):
+                ia, io = _step(la, lo, normals[s], -_INSIDE_M)
+                pub = _published_top(t, p, j, s)
+                w = t.tops.at(ia, io)
+                if math.isfinite(pub) and math.isfinite(w):
+                    ds.append(w - pub)
+                a = t.authored.at(ia, io) if t.authored is not None else float("nan")
+                if math.isfinite(pub) and math.isfinite(a):
+                    da.append(pub - a)
+            if not ds:
+                continue
+            moved = moved or any(abs(q) > bar for q in da)
+            side = _compass(normals[0]) if normals else "?"
+            lo_, hi_ = min(ds), max(ds)
+            rows.append({"plate": k, "end": side, "lo": round(lo_, 3), "hi": round(hi_, 3),
+                         "stations": len(ds)})
+            if max(abs(lo_), abs(hi_)) > bar + _MATERIALITY_M:
+                fails.append(f"P2 plate {k + 1}/{len(t.plates)} {side} end: written top "
+                             f"{lo_:+.2f}..{hi_:+.2f} off the published (bar {bar})")
+    if moved:
+        bad = _unseated(t, rd, [t.deck, *t.roof, *t.riders], _MATERIALITY_M)
+        if bad:
+            fails.append(f"P2 frame row written unseated: {len(bad)} row(s) at their authored "
+                         f"zero ({'; '.join(bad)})")
+            rows.append({"unseated": bad})
+    return rows, fails
+
+
 def trench_row(t: DeckTrench, rd: Reading) -> dict:
     """The ``deck_trench <record id>`` row of one deck trench (module doc)."""
     st = rd.law.tables.structures
     step = float(st.bridge.abutment_sample_step_m)
     lat = float(numpy.mean([la for p in t.plates for la, _lo in p.ring_ll] or [0.0]))
     lon = float(numpy.mean([lo for p in t.plates for _la, lo in p.ring_ll] or [0.0]))
+    unwritten = bool(rd.predict and t.tops is None)
     t3, f3 = _t3(t, rd, step)
-    t2, f2 = _t2(t, rd, float(st.tunnel.clearance_m), float(st.tunnel.wall_gap_m))
+    t2, f2 = _t2(t, rd, float(st.tunnel.clearance_m),
+                 float(st.tunnel.wall_gap_m) + float(st.tunnel.object.wall_face_max_thickness_m))
     t1, f1 = _t1(t, rd)
     t5, f5 = _t5(t, rd, float(st.rebake.elevated_base_m))
-    fails = f1 + f2 + f3 + f5
+    tp, fp = _parity(t, rd, float(st.placement.authored_keep_tol_m))
+    fails = f1 + f2 + f3 + f5 + fp
     worst = max((r["worst"] for r in t3), key=abs, default=None)
     measured = {k: bool(v) for k, v in (("T1", t1), ("T2", t2), ("T3", t3), ("T5", t5))}
+    if not t.derived and t.tops is not None:
+        measured["P2"] = bool(tp)        # #2396 P2: a published record's parity
     return {"site": f"deck_trench {t.rec.get('id')}", "role": "DECK_TRENCH",
             "mode": "PREDICTED" if rd.predict else "DRAWN", "lat": round(lat, 6),
             "lon": round(lon, 6), "deck": t.deck, "roof": list(t.roof),
             "roles_from": "geometry (no published decks)" if t.derived else "record",
-            "plates": len(t.plates), "t1": t1, "t2": t2, "t3": t3, "t5": t5,
+            "plates": len(t.plates), "t1": t1, "t2": t2, "t3": t3, "t5": t5, "parity": tp,
             "measured": measured, "fails": fails, "objects": [], "relief": None,
             "lowest_any": None, "delta": worst,
-            "verdict": "FAIL" if fails else "PASS" if t3 else "-"}
+            # #2396 P1: a sidecar-only read publishes, it never judges
+            "unwritten": unwritten,
+            "verdict": ("INCOMPLETE" if unwritten else "FAIL" if fails
+                        else "PASS" if t3 else "-")}
 
 
 def print_row(r) -> None:
@@ -785,11 +939,20 @@ def print_row(r) -> None:
     print(f"{r['verdict']:4s} {r['site']} [{r['mode']}] @{r['lat']},{r['lon']} deck {r['deck']} "
           f"roof {r['roof']} ({r['roles_from']}); {r['plates']} plates; measured "
           + ", ".join(k for k, v in r["measured"].items() if v))
+    if r.get("unwritten"):
+        print("       T3 below is PUBLISHED, NOT WRITTEN (no --plan): no verdict (#2396 P1)")
     for e in r["t3"]:
         ds = [s[2] for s in e["stations"]]
+        dx = [s[4] for s in e["stations"] if len(s) > 4]
+        at = sum(1 for s in e["stations"] if len(s) > 5 and s[5] == "at")
         print(f"       T3 plate {e['plate'] + 1} {e['end']} end: {len(ds)} stations, "
-              f"{e['over_bar']} over, top - outside {min(ds, default=0):+.2f}.."
-              f"{max(ds, default=0):+.2f}")
+              f"{e['over_bar']} over, top - mesh {min(ds, default=0):+.2f}.."
+              f"{max(ds, default=0):+.2f} ({at} read at the line; extrapolated from outside "
+              f"{min(dx, default=0):+.2f}..{max(dx, default=0):+.2f})")
+    for e in r.get("parity", ()):
+        if "plate" in e:
+            print(f"       P2 plate {e['plate'] + 1} {e['end']} end: written - published "
+                  f"{e['lo']:+.3f}..{e['hi']:+.3f} ({e['stations']} stations)")
     for e in r["t2"]:
         if "plate" in e:
             print(f"       T2 plate {e['plate'] + 1}: least underside clearance {e['least']} "

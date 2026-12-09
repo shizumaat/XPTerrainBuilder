@@ -820,11 +820,17 @@ def seat_records(floors: _t.Iterable[ObjectFloor], to_ll=None) -> list[dict[str,
     decks.update({pid: (res, f.zero_z) for f in floors for pid, res, _z in f.seats
                   if pid in f.riders and pid not in hidden})
     # #2396 E3: a pack-deck trench's rows keep their own authored zeros and
-    # carry its plates' bands (``trench_bands``)
+    # carry its plates' bands (``trench_bands``); #2396 D1 (spec
+    # ybbn-trench-review-20261209 §3.1 1a): the DECK row too -- the planar
+    # pass drops it from ``f.seats`` (it owns the plates), so its bands are
+    # handed out by the floor's deck ids, at the bands' own zero
     bands = {}
     for f in floors:
         if f.kind == DECK_TRENCH and f.decks and to_ll is not None:
             rec = _trench_bands(f, to_ll)
+            for d in f.decks:
+                decks[d.object_id] = (d.resource, float(rec["zero"]))
+                bands[d.object_id] = rec
             for pid, res, z in f.seats:
                 if pid in decks:
                     decks[pid] = (res, z)

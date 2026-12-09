@@ -1452,7 +1452,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 record = _on_tile(record, m)
                 record, _v = _vacated(record, st,
                                       {body.body_id: range(len(st.raw))})
-                record = _drawn(record, m, _plates or _trench_bands(m))
+                # #2396 D2/D3: trench bands win, and a banded row never lands
+                _fp, landed = _trb.member_frame(_trench_bands(m), _plates, landed)
+                record = _drawn(record, m, _fp)
                 _cut_and_file(record, m, write, counts, splits, kept, whole,
                               landed=None if _v else landed,
                               always_write=True, tilted_whole=tilted_whole,
@@ -1527,7 +1529,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                           m, _clift)
                 record = _on_tile(record, m)
                 record, _v = _vacated(record, st, _grp_of, _carrier_of)
-                record = _drawn(record, m, _plates or _trench_bands(m))
+                # #2396 D2/D3: trench bands win, and a banded row never lands
+                _fp, landed = _trb.member_frame(_trench_bands(m), _plates, landed)
+                record = _drawn(record, m, _fp)
                 _cut_and_file(record, m, write, counts, splits, kept, whole,
                               landed=None if _v else landed,
                               always_write=True, tilted_whole=tilted_whole,
@@ -1571,7 +1575,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 record = _on_tile(record, m)
                 # §9a A1 §3.4: an isolated share is WRITTEN at its own anchor
                 record, _v = _vacated(record, st, _grp_of, _carrier_of)
-                record = _drawn(record, m, _plates or _trench_bands(m))
+                # #2396 D2/D3: trench bands win, and a banded row never lands
+                _fp, landed = _trb.member_frame(_trench_bands(m), _plates, landed)
+                record = _drawn(record, m, _fp)
                 _cut_and_file(record, m, write, counts, splits, kept, whole,
                               landed=None if _v else landed,
                               always_write=off_row or _v, tilted_whole=tilted_whole,

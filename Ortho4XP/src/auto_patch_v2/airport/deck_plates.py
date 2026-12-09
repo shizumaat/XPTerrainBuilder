@@ -167,6 +167,18 @@ class _FramePlates:
     #: their tops, never the frame zero moved by the band's mean off the
     #: frame's (``None``: #2112's relative seat)
     zero_ref: "float | None" = None
+    #: #2396 D4 (spec ybbn-trench-review-20261209 §3.1 1b): per band, its
+    #: OWN grade cap (``None`` a rigid band: no warp, its zero the mean
+    #: over its stations); ``()`` grades every band at :attr:`grade_cap`
+    #: (#2112, 18i)
+    band_caps: tuple = ()
+
+    def cap_of(self, k: int) -> "float | None":
+        """Band ``k``'s grade cap (:attr:`band_caps`, else the frame's)."""
+        if self.band_caps:
+            c = self.band_caps[k]
+            return None if c is None else float(c)
+        return self.grade_cap
 
     def kept(self, k: int) -> bool:
         return not self.keep or bool(self.keep[k])
@@ -401,7 +413,8 @@ def _span_grade(fp: _FramePlates, k: int, mine: list, mean_k: float,
     (``deck_span_over_cap``), the bend is what that leaves; end lines whose
     bend is under the weld (``_GRADE_MIN_M``) stay flat; ``()`` for a flat
     band."""
-    if fp.grade_cap is None or not fp.keep:
+    cap = fp.cap_of(k)
+    if cap is None or not fp.keep:
         return ()
     ux, uz = fp.plates.axis_of(k)
     lo, hi = fp.plates.extent_of(k)
@@ -423,10 +436,10 @@ def _span_grade(fp: _FramePlates, k: int, mine: list, mean_k: float,
            else abs(ux * (xb - xa) + uz * (zb - za)))
     if run <= 0.0 or abs(gb - ga) <= _GRADE_MIN_M:
         return ()
-    if abs(pb - pa) > fp.grade_cap * run:
+    if abs(pb - pa) > cap * run:
         if counts is not None:
             counts["deck_span_over_cap"] = counts.get("deck_span_over_cap", 0) + 1
-        m, rise = 0.5 * (pa + pb), math.copysign(fp.grade_cap * run, pb - pa)
+        m, rise = 0.5 * (pa + pb), math.copysign(cap * run, pb - pa)
         ga, gb = ga + (m - 0.5 * rise) - pa, gb + (m + 0.5 * rise) - pb
     if counts is not None:
         counts["deck_span_graded"] = counts.get("deck_span_graded", 0) + 1

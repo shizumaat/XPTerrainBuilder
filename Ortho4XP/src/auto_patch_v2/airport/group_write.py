@@ -29,7 +29,8 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   measured difference;
 * a non-rigid piece in such a row (a soft or isolated group's parts, parts
   no group reads) RIDES the rigid body its own ground agrees with within
-  ``split_tol_m`` (or whose ground does not read); the rest are cut
+  ``split_tol_m`` (or whose ground does not read), or holds it in the
+  air or buried as authored (``_rider``); the rest are cut
   (``terrain_differs``), one file per set whose own-ground heights agree
   within ``split_tol_m`` and lie within ``coarsen_reach_m``
   (``own_ground_coarsen.walk``);
@@ -56,6 +57,7 @@ import typing as _t
 from ..model.group_record import records_of
 from ..model.placement import Anchor, Body, Kept, MslSeat, PlacementRef, Split
 from .dsf import row_of
+from .touch_graph import VETO_M
 
 __all__ = ["TAG", "MSL_WHY", "GroupWrite", "write_groups", "rest_of", "without_rows",
            "reason_of"]
@@ -178,7 +180,13 @@ def _rider(bodies: _t.Sequence[_Body], ps: list, z: "float | None", tol_m: float
     ground): one whose height agrees with its own ground within ``tol_m``;
     else, a piece its plan-nearest body would hold a storey or more over
     its own ground is IN THE AIR (R2 review §4: a hanging piece of the
-    row, never dropped to the ground) and rides that body; a piece whose
+    row, never dropped to the ground) and rides that body; a piece drawn
+    wholly under the row's zero (its top more than ``touch_graph.VETO_M``
+    under it, the footprint view's buried gap) that its plan-nearest body would hold a
+    storey or more UNDER its own ground is BURIED as authored and rides
+    that body (#2420: an LOD file's cube 51 m under its building; the
+    ground hides it, so no visible gap parts it, RULINGS 2026-12-08l, and
+    it is never surfaced as a file of its own, 12-07b); a piece whose
     ground does not read rides the row's largest body."""
     if z is None:
         return bodies[0]
@@ -187,9 +195,16 @@ def _rider(bodies: _t.Sequence[_Body], ps: list, z: "float | None", tol_m: float
         return near
     box = _box(ps)
     host = min((b for b in bodies if b.gid >= 0), key=lambda b: _gap(_box(b.parts), box))
-    if storey_m > 0.0 and z <= host.z - storey_m:
+    if storey_m > 0.0 and (z <= host.z - storey_m
+                           or (z >= host.z + storey_m and _top(ps) < -VETO_M)):
         return host
     return None
+
+
+def _top(parts: _t.Sequence[_t.Any]) -> float:
+    """The highest authored ``y`` of the parts (``base_y + height_m``, over
+    their row's zero)."""
+    return max(float(p.base_y) + float(getattr(p, "height_m", 0.0) or 0.0) for p in parts)
 
 
 def _settle_rest(bodies: list[_Body], pieces: _t.Sequence[list], zy: float,

@@ -73,7 +73,8 @@ from ..law.agp_schema import AgpLaw
 from ..model.placement import CUT_MARK, AgpSeat
 from . import agp_pieces as _ap
 
-__all__ = ["candidates", "joins", "plan_lifts", "ground_box", "RELIEF_M"]
+__all__ = ["candidates", "joins", "plan_lifts", "ground_box", "floors_placed",
+           "floors_under", "RELIEF_M"]
 
 #: V4: the drawn relief is read within this of the ground point (m)
 RELIEF_M = 2.0
@@ -223,12 +224,33 @@ def _over(pts: np.ndarray, tris: np.ndarray, contact_m: float = _LAW.contact_m
           ) -> list[tuple[float, float, float, float]]:
     """``(y of the point, y of the floor under it, east, north)`` for every point of
     ``pts`` ``(n, 3)`` standing over (or within ``contact_m`` in plan
-    of) a triangle of ``tris`` ``(k, 3, 3)``.  Vectorised over (point,
+    of) a triangle of ``tris`` ``(k, 3, 3)`` (:func:`floors_under`)."""
+    at, yf = floors_under(pts, tris, contact_m)
+    pp = pts[at]
+    return list(zip(pp[:, 2].tolist(), yf.tolist(), pp[:, 0].tolist(), pp[:, 1].tolist(),
+                    strict=True))
+
+
+def floors_placed(m: _Member, lat0: float, lon0: float, memo: dict,
+                  law: AgpLaw = _LAW) -> np.ndarray:
+    """``(k, 3, 3)`` -- every up-facing floor triangle of member ``m``'s
+    pieces, corners ``(east, north, y)`` in the frame at ``(lat0, lon0)``,
+    ``y`` over the member's datum (#2420: what a row inside it stands on)."""
+    return _placed(m, lat0, lon0, lambda obj: _piece_floors(obj, memo, float(law.flat)),
+                   lambda y: np.ones(len(y), dtype=bool), 3)
+
+
+def floors_under(pts: np.ndarray, tris: np.ndarray, contact_m: float = _LAW.contact_m
+                 ) -> tuple[np.ndarray, np.ndarray]:
+    """``(point index, y of the floor under it)`` for every (point, triangle)
+    pair of ``pts`` ``(n, 3)`` standing over (or within ``contact_m`` in
+    plan of) a triangle of ``tris`` ``(k, 3, 3)``.  Vectorised over (point,
     triangle) candidate pairs: the small triangles through a centroid tree
     at their own largest radius, the few large ones against every point
     (D: one huge triangle no longer widens every point's query)."""
+    none = (np.zeros(0, dtype=np.int64), np.zeros(0))
     if not pts.shape[0] or not tris.shape[0]:
-        return []
+        return none
     from scipy.spatial import cKDTree
     xy = tris[:, :, :2]
     cen = xy.mean(axis=1)
@@ -248,10 +270,10 @@ def _over(pts: np.ndarray, tris: np.ndarray, contact_m: float = _LAW.contact_m
         pi.append(near)
         ti.append(np.full(near.size, t))
     if not pi:
-        return []
+        return none
     P, T = np.concatenate(pi), np.concatenate(ti)
     if not P.size:
-        return []
+        return none
     t3 = tris[T]
     a, b, c = t3[:, 0, :2], t3[:, 1, :2], t3[:, 2, :2]
     p2 = pts[P, :2]
@@ -265,10 +287,7 @@ def _over(pts: np.ndarray, tris: np.ndarray, contact_m: float = _LAW.contact_m
     bc /= bc.sum(axis=1, keepdims=True)
     q = (bc[:, :, None] * t3[:, :, :2]).sum(axis=1)
     near = np.hypot(*(q - p2).T) <= contact_m
-    yf = (bc[near] * t3[near][:, :, 2]).sum(axis=1)
-    pp = pts[P[near]]
-    return list(zip(pp[:, 2].tolist(), yf.tolist(), pp[:, 0].tolist(), pp[:, 1].tolist(),
-                    strict=True))
+    return P[near], (bc[near] * t3[near][:, :, 2]).sum(axis=1)
 
 
 def _region(fa: np.ndarray, fb: np.ndarray, contact_m: float = _LAW.contact_m

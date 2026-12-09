@@ -10,6 +10,8 @@ soft-only row is kept whole.  Headless: synthetic plans,
 one hand-built OBJ8."""
 from __future__ import annotations
 
+import dataclasses
+
 import json
 import sys
 from pathlib import Path
@@ -160,6 +162,27 @@ def test_hanging_piece_rides_its_host_ground_piece_leaves():
     (s,) = gw.splits
     assert [b.msl_z for b in s.bodies] == [50.0, 49.0]
     assert [G.reason_of(b.anchor_reason) for b in s.bodies] == ["terrain_differs"] * 2
+
+
+def test_a_buried_piece_rides_its_host_as_authored():
+    """#2420: a piece drawn wholly under the row's zero (an LOD file's cube
+    51 m down) that its host holds a storey or more under its own ground
+    rides it, buried as authored, never a file of its own."""
+    cube = dataclasses.replace(_part(2, 1, feet=((43.5, 16.3, -51.0),)),
+                               base_y=-51.0, height_m=2.0)
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1, area=90.0), cube]),))],
+                 [_rec(1, (1,), z0=50.0, off=((0, 0.0),))])
+    gw = G.write_groups(plan, _dump(1), _flat(40.0), tol_m=0.25, reach_m=50.0,
+                        storey_m=3.0, write=False)
+    assert [s.elevation for s in gw.msl] == [50.0] and not gw.splits
+    assert gw.counts["g4_pieces_carried"] == 1
+    # drawn at its zero, the same piece on ground a storey up leaves
+    up = dataclasses.replace(cube, base_y=0.0, feet=((43.5, 16.3, 0.0),))
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1, area=90.0), up]),))],
+                 [_rec(1, (1,), z0=50.0, off=((0, 0.0),))])
+    gw = G.write_groups(plan, _dump(1), _flat(54.0), tol_m=0.25, reach_m=50.0,
+                        storey_m=3.0, write=False)
+    assert len(gw.splits) == 1
 
 
 def test_two_groups_one_file_cut_once_and_reused(tmp_path):

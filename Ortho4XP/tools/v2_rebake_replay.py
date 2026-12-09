@@ -255,6 +255,16 @@ def _split_bar_law(law):
         return None
 
 
+def _agp_riders_law(law):
+    """#2420: the .agp host riders' law, ``None`` under a src that predates
+    it."""
+    try:
+        from auto_patch_v2.airport import agp_riders as _agr
+        return _agr.law_of(law.tables.structures.placement)
+    except (ImportError, AttributeError):
+        return None
+
+
 def _floor_deck_ends_law(law):
     """RULINGS 2026-11-18c: the floor-deck end-line seat's law, ``None``
     under a src that predates it."""
@@ -710,7 +720,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         touch_seat=_touch_law(law),
         deck_warp=_deck_warp_law(law),
         split_bar=_split_bar_law(law),
-        floor_deck_ends=_floor_deck_ends_law(law))
+        floor_deck_ends=_floor_deck_ends_law(law),
+        agp_riders=_agp_riders_law(law))
     if args.write_pack:
         # #1214 round 3: the WRITTEN acceptance — the app's own plan, cut
         # and written into a pack COPY by ``placement_write.apply_plan``

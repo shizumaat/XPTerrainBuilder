@@ -90,7 +90,8 @@ def foot_mouths(portals: _t.Sequence, cells: _t.Sequence, bores: _t.Sequence,
                 cut_m: float, width_m: float
                 ) -> list[tuple[tuple[int, ...], tuple[float, float], str]]:
     """R3: ``(bore way ids, mouth point, portal object id)`` per crossing of
-    a bore's axis (``bores``: objects with ``.line`` and ``.ways``) with the
+    a bore's mapped ways (``bores``: objects with ``.ways``, each way's
+    ``.points`` its axis -- never a run's clipped chain) with the
     middle of the stand-off gap between the deck ``cells`` and a portal's
     foot -- the deck's edge grown by ``cut_m / 2``, inside the plan."""
     out = []
@@ -103,11 +104,17 @@ def foot_mouths(portals: _t.Sequence, cells: _t.Sequence, bores: _t.Sequence,
             continue
         mid = deck.buffer(0.5 * cut_m, **_MITRE).boundary.intersection(plan)
         for b in bores:
-            for p in shapely.get_parts(b.line.intersection(mid)):
-                if p.geom_type == "Point" and _leaves_onto_plan(b.line, p, deck, plan, cut_m):
-                    out.append((tuple(int(w.id) for w in b.ways),
-                                (round(p.x, 2), round(p.y, 2)), str(cp.object_id)))
-    return out
+            ids = tuple(int(w.id) for w in b.ways)
+            for line in _axes(b):
+                for p in shapely.get_parts(line.intersection(mid)):
+                    if p.geom_type == "Point" and _leaves_onto_plan(line, p, deck, plan, cut_m):
+                        out.append((ids, (round(p.x, 2), round(p.y, 2)), str(cp.object_id)))
+    return list(dict.fromkeys(out))
+
+
+def _axes(bore) -> list:
+    from shapely.geometry import LineString
+    return [LineString(w.points) for w in bore.ways if len(getattr(w, "points", ())) >= 2]
 
 
 def _leaves_onto_plan(line, p: Point, deck, plan, cut_m: float) -> bool:

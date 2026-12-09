@@ -259,8 +259,9 @@ def _bore(deg):
 
     from shapely.geometry import LineString
     c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
-    return types.SimpleNamespace(line=LineString([(-60 * c, 45 - 60 * s), (60 * c, 45 + 60 * s)]),
-                                 ways=(types.SimpleNamespace(id=-1),))
+    pts = ((-60 * c, 45 - 60 * s), (60 * c, 45 + 60 * s))
+    return types.SimpleNamespace(line=LineString(pts),
+                                 ways=(types.SimpleNamespace(id=-1, points=pts),))
 
 
 def _site(pts):

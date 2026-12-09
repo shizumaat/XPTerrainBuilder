@@ -401,8 +401,7 @@ def _wall_line_mouths(claimed: list, classification, law: Law, portals, bores) -
     from .portal_foot import foot_cells, foot_mouths
     from .structure_approach import standing_cover
     cells, _gap, polys = standing_cover(classification)
-    feet = foot_mouths(portals, foot_cells(cells, polys),
-                       list({_bore_id(b): b for b in bores}.values()),
+    feet = foot_mouths(portals, foot_cells(cells, polys), bores,
                        float(law.tables.zones.adjacent_ground.groundside_cutback_m)
                        + snap_margin_m(law), float(law.tables.emit.design.edge_grid_m))
     tol = float(law.tables.emit.identity.min_distinct_spacing_m)

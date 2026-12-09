@@ -264,6 +264,23 @@ class _Cut:
         return H, mine
 
 
+def _root_pieces(R, H) -> tuple[list, int]:
+    """``(pieces, crumbs)``: the pieces of the root region ``R`` the cut's
+    high block ``H`` keeps, and how many it left to the ground:
+    a crumb the cut leaves under a level's floor (``LEVEL_MIN_M2``) is no
+    pad of its own -- it is the ground's, never the root's level welded to
+    the road or ground the cut ran along (lg3bfix, HECA building5: 0.2 m2
+    crumbs along a mapped road held it 9 m up at the root's datum).  A piece
+    the root already had at that size stays."""
+    from ..airport.underside_levels import LEVEL_MIN_M2
+    had = [q for q in nonempty_polygon_parts(R) if q.area < LEVEL_MIN_M2]
+    parts = nonempty_polygon_parts(valid_area(R.intersection(H)))
+    kept = [q for q in parts if q.area >= LEVEL_MIN_M2
+            or any(abs(q.area - o.area) <= 1e-6 * max(o.area, 1.0) and q.intersects(o)
+                   for o in had)]
+    return kept, len(parts) - len(kept)
+
+
 def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                grid: float, counts: dict, *, reg: Registries, seat: _t.Any,
                ground: _t.Sequence = ()) -> list:
@@ -346,8 +363,12 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         y0 = _root_level(c, ix, H, storey)
         k0 = _next_plane(key, [*lands, *(str(r.ref) for r in out)])
         tmpl = roots[key][0]
-        regs = [_dc.replace(r, polygon=q) for r in roots[key]
-                for q in nonempty_polygon_parts(valid_area(r.polygon.intersection(H)))]
+        regs = []
+        for r in roots[key]:
+            kept, crumbs = _root_pieces(r.polygon, H)
+            regs += [_dc.replace(r, polygon=q) for q in kept]
+            if crumbs:
+                counts["low_level_root_crumbs"] = counts.get("low_level_root_crumbs", 0) + crumbs
         for n, (lv, L, S, E, SE) in enumerate(mine):
             ref = plane_ref(key, k0 + n)
             y_lo = round(lv.y - y0, 3)

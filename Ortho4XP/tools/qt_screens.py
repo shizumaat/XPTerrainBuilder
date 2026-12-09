@@ -14,6 +14,10 @@ plugin, the style, the DPR and each widget's size.
 The platform is NOT forced: run it on a desktop session (the Windows
 runner of ``.github/workflows/win-qt-screens.yml``, or a Mac) to see the
 native style.  ``QT_SCALE_FACTOR=1.25`` stands in for a 125 % display.
+``--style NAME`` sets a style before the window exists and ``--brief``
+grabs only the main window, Settings General and a message box (the
+light/dark x style sweep of spec qt-native-platform-20261208 Phase 0);
+``DIR/<tag>-facts.txt`` holds ``tools/qt_platform_facts.py``'s readings.
 A review aid only: it asserts nothing (the Qt tests are the gates).
 """
 
@@ -137,6 +141,20 @@ def _settings(shots, window):
     dialog.close()
 
 
+def _message_box(shots, window):
+    """A question box with the style's own button order (spec 4.3)."""
+    from PySide6.QtWidgets import QMessageBox
+
+    box = QMessageBox(QMessageBox.Icon.Question, "Remove tile",
+                      "Remove this tile from the World pack?",
+                      QMessageBox.StandardButton.Ok
+                      | QMessageBox.StandardButton.Cancel
+                      | QMessageBox.StandardButton.Help, window)
+    box.show()
+    shots.grab(box, "message-box", "QMessageBox Ok | Cancel | Help")
+    box.close()
+
+
 def _export(shots, window):
     import O4_Qt_Tile_Package as QTPKG
 
@@ -155,6 +173,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", required=True)
     parser.add_argument("--tag", default="")
+    parser.add_argument("--style", default="",
+                        help="a QStyleFactory key to set before the window")
+    parser.add_argument("--brief", action="store_true",
+                        help="main window, Settings General, a message box")
     args = parser.parse_args(argv)
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
@@ -166,6 +188,9 @@ def main(argv=None) -> int:
 
     app = QApplication(sys.argv)
     style = app.style().name() or app.style().metaObject().className()
+    if args.style and app.setStyle(args.style) is None:
+        print("no style", args.style, file=sys.__stderr__, flush=True)
+        return 2
     import O4_Qt_Control_Height
     import O4_Qt_GC_Guard
 
@@ -211,6 +236,16 @@ def main(argv=None) -> int:
     _seed_tile(window, data)
     shots.settle(40)
     shots.grab(window, "main-default", "main window, default size")
+    sys.path.insert(0, HERE)
+    import qt_platform_facts as FACTS
+
+    with open(os.path.join(out, "%s-facts.txt" % tag), "w",
+              encoding="utf-8") as fh:
+        fh.write("\n".join(FACTS.platform_facts(app)
+                           + FACTS.window_facts(window)) + "\n")
+    if args.brief:
+        _brief(shots, window)
+        return _finish(shots, window, out, tag)
     window.map.set_scan_status("Scanning Custom Scenery…", 12, 40)
     shots.grab(window.map, "map-scanning",
                "map with a scan in progress (chip above the map key)")
@@ -230,6 +265,22 @@ def main(argv=None) -> int:
     shots.grab(window.statusBar(), "status-bar", "status bar close-up")
     _settings(shots, window)
     _export(shots, window)
+    _message_box(shots, window)
+    return _finish(shots, window, out, tag)
+
+
+def _brief(shots, window):
+    from O4_Qt_Settings import SettingsWindow
+
+    dialog = SettingsWindow(dict(window.prefs), [TILE], window.output_dir(),
+                            window)
+    dialog.show()
+    shots.grab(dialog, "settings-general", "Settings, General")
+    dialog.close()
+    _message_box(shots, window)
+
+
+def _finish(shots, window, out, tag):
     with open(os.path.join(out, "%s-info.txt" % tag), "w",
               encoding="utf-8") as fh:
         fh.write("\n".join(shots.lines) + "\n")

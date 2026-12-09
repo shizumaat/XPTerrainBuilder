@@ -1889,7 +1889,15 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(1, 0)
         split.setCollapsible(0, False)
         split.setCollapsible(1, False)
+        # Only a width the user chose is remembered, never one the
+        # content's minimum forced (1.0.618 follow-up: a column pushed to
+        # 404 px by its floor was saved and reopened at 404, not 320).
+        self._side_width_chosen = None
+        split.splitterMoved.connect(self._side_column_dragged)
         self.setCentralWidget(split)
+
+    def _side_column_dragged(self, *_args):
+        self._side_width_chosen = self.side_panel.width()
 
     def statusBar(self):
         """The status line under the map (see _make_widgets)."""
@@ -1918,6 +1926,7 @@ class MainWindow(QMainWindow):
             return
         width = max(SIDE_COLUMN_MIN_PX, min(SIDE_COLUMN_MAX_PX, int(width)))
         self.column_split.setSizes([max(0, total - width), width])
+        self._side_width_chosen = width
 
     def _make_menus(self):
         file_menu = self.menuBar().addMenu("&File")
@@ -6315,7 +6324,9 @@ class MainWindow(QMainWindow):
             self._sync_console_button()
             if not self._layout_restored and self.console_drawer.isVisible():
                 self._apply_console_height(self._console_default_height())
+            chosen = self._side_width_chosen
             self.set_side_column_width(self._stored_side_column_width())
+            self._side_width_chosen = chosen
 
     def toggle_console(self):
         self.set_console_visible(not self.console_drawer.isVisible())
@@ -6471,7 +6482,8 @@ class MainWindow(QMainWindow):
             self.splitter.saveState().toBase64()
         ).decode("ascii")
         self.prefs["console_visible"] = self.console_drawer.isVisible()
-        self.prefs[SIDE_COLUMN_KEY] = self.side_column_width()
+        if self._side_width_chosen is not None:
+            self.prefs[SIDE_COLUMN_KEY] = self._side_width_chosen
         save_prefs(self.prefs)
         self._closed = True
         self._cancel_deferred()

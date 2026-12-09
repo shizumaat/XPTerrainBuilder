@@ -1647,9 +1647,32 @@ def test_qt_search_is_a_search_field(qapp, window):
     assert edit.placeholderText() == "Airport, tile like +48-006, or lat, lon"
     import O4_Qt_Toolbar as QTTOOLBAR
 
-    # The whole placeholder, up to the toolbar's cap (a wide CI font).
+    # The whole placeholder (no cap: a wide font must not clip it).
     text = edit.fontMetrics().horizontalAdvance(edit.placeholderText())
-    assert edit.width() >= min(QTTOOLBAR.SEARCH_MAX_PX, text)
+    assert edit.width() == QTTOOLBAR._search_field_width(edit) >= text
+
+
+def test_qt_search_placeholder_never_clips_in_a_large_font(qapp, window):
+    """A large platform font (Windows Settings ▸ Accessibility ▸ Text
+    size) widens the field with its placeholder: no cap clips it (1.0.618
+    follow-up: the placeholder was wider than the field's 380 px max)."""
+    _laid_out_at(qapp, window, (1280, 800))
+    edit = window.search_edit
+    before = edit.width()
+    font = edit.font()
+    try:
+        large = edit.font()
+        large.setPointSizeF(font.pointSizeF() * 2)
+        edit.setFont(large)
+        qapp.processEvents()
+        text = edit.fontMetrics().horizontalAdvance(edit.placeholderText())
+        icon = edit.style().pixelMetric(edit.style().PixelMetric.PM_SmallIconSize)
+        assert edit.width() > before
+        assert edit.width() >= text + 2 * icon
+    finally:
+        edit.setFont(font)
+        qapp.processEvents()
+    assert edit.width() == before
 
 
 @pytest.mark.parametrize("size", WINDOW_SIZES)
@@ -1706,6 +1729,17 @@ def test_qt_side_column_width_persists(qapp, window, monkeypatch):
         second._building = False
         second.close()
         second.deleteLater()
+
+
+def test_qt_side_column_saves_only_a_chosen_width(qapp, window):
+    """A width the content's floor forced is never saved as the user's
+    (1.0.618 follow-up: Windows reopened the column at 404 px, not 320)."""
+    _laid_out_at(qapp, window, (1280, 800))
+    window.prefs.pop(GUI.SIDE_COLUMN_KEY, None)
+    window.side_panel.setMinimumWidth(404)        # a floor, not a choice
+    qapp.processEvents()
+    window.close()
+    assert GUI.SIDE_COLUMN_KEY not in window.prefs
 
 
 def test_qt_side_column_content_fits_at_its_narrowest(qapp, window):

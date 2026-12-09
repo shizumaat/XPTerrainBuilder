@@ -21,6 +21,7 @@ import json
 import os
 import stat
 
+import O4_Disk_Memo
 import O4_File_Names as FNAMES
 
 __all__ = ["PREFIX", "CACHE_NAME", "installed_tiles", "write_json"]
@@ -91,12 +92,7 @@ def _cache_path() -> str:
 
 
 def _read_cache(path: str) -> dict:
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return O4_Disk_Memo.read_json_dict(path)
 
 
 def write_json(path: str, data: dict) -> None:

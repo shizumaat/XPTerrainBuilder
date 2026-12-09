@@ -71,7 +71,7 @@ import O4_Imagery_Plan as PLAN
 import O4_Step_Wait as STEP_WAIT
 import O4_Tile_Staging as STAGING
 import O4_UI_Utils as UI
-from O4_Airport_Photos import AIRPORT_MARGIN_M, airport_textures, photo_path
+from O4_Airport_Photos import AIRPORT_MARGIN_M, airport_textures, is_plain_source, photo_path
 
 __all__ = ["candidates", "Prefetch", "open_job",
            "grant_token", "adopt_job", "end_job", "vector_ended",
@@ -151,12 +151,6 @@ def _live_textures(tile):
     return textures
 
 
-def _is_plain_source(provider_code, imagery):
-    return (provider_code in imagery.providers_dict
-            and provider_code not in imagery.combined_providers_dict
-            and provider_code not in imagery.local_combined_providers_dict)
-
-
 def _orthophoto_path(tile, texture, imagery):
     (til_x, til_y, zoom, provider_code) = texture
     return os.path.join(
@@ -190,7 +184,7 @@ def candidates(tile, imagery=None):
     if getattr(tile, "texture_mode", "full_ortho") == "default_xplane":
         return []
     provider = getattr(tile, "default_website", "")
-    if not _is_plain_source(provider, imagery):
+    if not is_plain_source(provider, imagery):
         return []
     live = _live_textures(tile)
     if not live:
@@ -205,7 +199,7 @@ def candidates(tile, imagery=None):
     wanted = set()
     for (til_x, til_y, zoom, source) in live:
         source = provider if source == base_source else source
-        if not _is_plain_source(source, imagery):
+        if not is_plain_source(source, imagery):
             continue
         texture = (til_x, til_y, zoom, source)
         if _texture_is_built(tile, texture):

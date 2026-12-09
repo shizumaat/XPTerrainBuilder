@@ -34,7 +34,7 @@ import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 
-__all__ = ["AIRPORT_MARGIN_M", "airport_textures", "photo_path"]
+__all__ = ["AIRPORT_MARGIN_M", "airport_textures", "is_plain_source", "photo_path"]
 
 #: The witness reads the imagery this far beyond an airport's boundary (a
 #: runway's safety area and its graded band run past the boundary).
@@ -65,7 +65,9 @@ def _window_tiles(window):
             for lon in range(math.floor(west), math.floor(east) + 1)]
 
 
-def _is_plain_source(code, imagery):
+def is_plain_source(code, imagery):
+    """A provider fetched as itself: not a combined (or local combined)
+    source.  Shared with ``O4_Imagery_Prefetch``."""
     return (code in imagery.providers_dict
             and code not in imagery.combined_providers_dict
             and code not in imagery.local_combined_providers_dict)
@@ -121,7 +123,7 @@ def _textures_on(owner, window, dico, imagery):
     found = set()
     for block in _window_blocks(window, owner):
         texture = dico.get(block)
-        if texture is not None and _is_plain_source(texture[3], imagery):
+        if texture is not None and is_plain_source(texture[3], imagery):
             found.add(tuple(texture))
     return found
 

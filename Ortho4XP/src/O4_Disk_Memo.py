@@ -21,7 +21,7 @@ import json
 import os
 import threading
 
-__all__ = ["at", "deferred"]
+__all__ = ["at", "deferred", "read_json_dict"]
 
 _LOCK = threading.Lock()
 _MEMOS: dict = {}
@@ -37,7 +37,9 @@ def _identity(path: str):
         return None
 
 
-def _load(path: str) -> dict:
+def read_json_dict(path: str) -> dict:
+    """The JSON object in ``path``, else ``{}`` (missing, unreadable or not
+    an object).  Shared with ``o4_engine.storage_installed``."""
     try:
         with open(path, encoding="utf-8") as handle:
             doc = json.load(handle)
@@ -60,7 +62,7 @@ class _DiskMemo:
     def _current(self) -> dict:
         identity = _identity(self.path)
         if identity != self._seen:
-            self._doc = _load(self.path)
+            self._doc = read_json_dict(self.path)
             self._doc.update(self._pending)
             self._seen = identity
         return self._doc
@@ -83,7 +85,7 @@ class _DiskMemo:
         with _LOCK:
             if not self._pending:
                 return
-            doc = _load(self.path)
+            doc = read_json_dict(self.path)
             doc.update(self._pending)
             if self.max_entries and len(doc) > self.max_entries:
                 for key in list(doc)[:len(doc) - self.max_entries]:

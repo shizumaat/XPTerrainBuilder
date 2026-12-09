@@ -51,6 +51,13 @@ def scene():
     return tris, colour, mask
 
 
+def test_views_and_cameras():
+    assert C.known_view("bare_lo_se") and C.known_view("top") and not C.known_view("up")
+    assert C.camera("bare_top", 50.0, 64).kind == "ortho"
+    cam = C.camera("lo_n", 50.0, 64)
+    assert cam.kind == "persp" and cam.eye[1] > 0 and cam.H == 40
+
+
 def test_rasterise_nearer_wins():
     far = _quad(0, 0, 10, 10, 0.0)
     near = _quad(0, 0, 10, 10, 3.0)

@@ -11,7 +11,9 @@ eye and absent from every bar.  This tool gives the eye a look:
    draped with the build's orthophoto, and the pack's WRITTEN rows placed
    the way X-Plane places them (``critic_scene``: ``drawn_site``'s reader).
 2. VIEWS -- a top view and oblique views (``critic_render``: numpy z-buffer,
-   sun shadows; every pixel keeps its world point).
+   sun shadows; every pixel keeps its world point); ``bare_`` views hide
+   the objects, so a step in the ground under a roof or a portal deck
+   (the KATL -10688 class) is in sight.
 3. VERDICT -- one request per site to a Claude vision model with a strict
    JSON rubric (``critic_model``): floating / buried objects, steps across
    roads or paths, roads into walls, blocked portals, unsupported people or
@@ -24,7 +26,7 @@ views are rendered and the request sizes estimated, and nothing is sent.
 
     tools/harness/critic.py --tile-dir TILE_DIR --pack PACK [--pack ...]
         [--site NAME=LAT,LON[,R]] [--sites-json GATE.json] [--grid-m 300]
-        --out DIR [--views top,ne,sw,lo_se] [--max-images 40] [--dry-run]
+        --out DIR [--views top,ne,sw,lo_se,bare_ne] [--max-images 40] [--dry-run]
 
 Sites: every ``--site``; every judged / FAIL site of a ``drawn_gate.py
 --json`` (``--sites-json``); a grid over the pack's rows (``--grid-m``).
@@ -99,17 +101,20 @@ def unique(sites: list[DS.Site], lo: float, hi: float) -> list[DS.Site]:
     return out
 
 
-def cameras(views: list[str], r: float, size: int) -> list[tuple[str, CR.Camera]]:
-    out = []
-    for v in views:
-        if v == "top":
-            out.append((v, CR.top_camera(r, size)))
-            continue
-        low = v.startswith("lo_")
-        az = COMPASS[v[3:] if low else v]
-        out.append((v, CR.orbit_camera(r, az, LOW_EL_DEG if low else HIGH_EL_DEG,
-                                       size, int(size * 0.625), 0.0)))
-    return out
+def camera(view: str, r: float, size: int) -> CR.Camera:
+    """``top``, a compass point (35 degrees up), ``lo_`` + one (12 degrees
+    up); a ``bare_`` prefix is the same camera (the objects are hidden)."""
+    v = view.removeprefix("bare_")
+    if v == "top":
+        return CR.top_camera(r, size)
+    low = v.startswith("lo_")
+    return CR.orbit_camera(r, COMPASS[v.removeprefix("lo_")],
+                           LOW_EL_DEG if low else HIGH_EL_DEG, size, int(size * 0.625), 0.0)
+
+
+def known_view(view: str) -> bool:
+    v = view.removeprefix("bare_")
+    return v == "top" or v.removeprefix("lo_") in COMPASS
 
 
 def png(rgb: np.ndarray) -> bytes:
@@ -138,10 +143,17 @@ def critique(sc, views: list[CR.View], answer: dict) -> list[dict]:
 
 def run_site(prod, s: DS.Site, args, client, img_dir: str) -> dict:
     sc = prod.scene(s)
-    shadow = CR.ShadowMap(sc.tris, s.radius_m)
+    layers = {}
     rendered, files = [], []
-    for name, cam in cameras(args.views, s.radius_m, args.size):
-        v = CR.render(name, cam, sc.tris, sc.colour, sc.ground, sc.photo, shadow)
+    for name in args.views:
+        bare = name.startswith("bare_")
+        if bare not in layers:
+            keep = sc.ground if bare else np.ones(len(sc.tris), dtype=bool)
+            layers[bare] = (sc.tris[keep], sc.colour[keep], sc.ground[keep],
+                            CR.ShadowMap(sc.tris[keep], s.radius_m))
+        tris, colour, ground, shadow = layers[bare]
+        v = CR.render(name, camera(name, s.radius_m, args.size), tris, colour, ground,
+                      sc.photo, shadow)
         data = png(v.rgb)
         fn = f"{s.name.replace(':', '_').replace('/', '_')}_{name}.png"
         with open(os.path.join(img_dir, fn), "wb") as fh:
@@ -213,7 +225,7 @@ def main(argv=None) -> int:
     ap.add_argument("--radius", type=float, default=80.0, help="default site radius, m")
     ap.add_argument("--min-radius", type=float, default=40.0)
     ap.add_argument("--max-radius", type=float, default=150.0)
-    ap.add_argument("--views", default="top,ne,sw,lo_se")
+    ap.add_argument("--views", default="top,ne,sw,lo_se,bare_ne")
     ap.add_argument("--size", type=int, default=1024, help="image width, px")
     ap.add_argument("--max-images", type=int, default=40, help="cost guard: images per run")
     ap.add_argument("--model", default=CM.MODEL)
@@ -227,7 +239,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
     args.views = [v.strip() for v in args.views.split(",") if v.strip()]
-    bad = [v for v in args.views if v != "top" and v.removeprefix("lo_") not in COMPASS]
+    bad = [v for v in args.views if not known_view(v)]
     if bad:
         ap.error(f"--views: unknown {bad}")
     import O4_Config_Utils  # noqa: F401

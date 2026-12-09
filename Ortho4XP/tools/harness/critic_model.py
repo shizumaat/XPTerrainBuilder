@@ -47,6 +47,9 @@ How the images are drawn (all views of one site come together):
 - View "top": straight down, north up; the image spans the site's square.
   Oblique views: the camera stands at the named compass point looking at the
   site centre; "lo_" views are low (12 degrees), the others 35 degrees.
+  "bare_" views show the ground ALONE, every object hidden: judge there the
+  terrain under roofs, decks and portals (steps, cliffs, pits across a road);
+  a flat cut-out where a building stood is not a defect.
 
 Defect classes (use exactly these category names):
 - floating_object: a structure whose base hangs visibly above the ground.

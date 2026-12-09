@@ -225,6 +225,17 @@ class DrawnMesh:
             if len(corners):
                 self.samplers[tile] = MeshElevationSampler.from_triangles(corners, box)
 
+    @classmethod
+    def of_triangles(cls, corners: dict[str, np.ndarray], box) -> DrawnMesh:
+        """The mesh over tile triangles already read, ``{tile: (n, 3, 3)}``
+        (``tile_triangles``), sampled over ``box``."""
+        from auto_patch.mesh_sampler import MeshElevationSampler
+        m = cls.__new__(cls)
+        m.sources = {t: f"{len(c)} physical triangles in the box" for t, c in corners.items()}
+        m.samplers = {t: MeshElevationSampler.from_triangles(c, box)
+                      for t, c in corners.items() if len(c)}
+        return m
+
     def z(self, lat, lon) -> np.ndarray:
         lat = np.asarray(lat, float).reshape(-1)
         lon = np.asarray(lon, float).reshape(-1)

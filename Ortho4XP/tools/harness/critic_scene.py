@@ -69,6 +69,7 @@ class Products:
         self.rows = []
         for pack in packs:
             self.rows += DS.pack_rows(pack, tiles, work, self.tool)
+        self._tiles: dict[str, np.ndarray] = {}
 
     def anchors(self) -> np.ndarray:
         """``(m, 2)`` lat/lon of every written row (the airport's extent)."""
@@ -81,8 +82,8 @@ class Products:
         box = (site.lon - g / fr.kx, site.lat - g / DS.K_LAT,
                site.lon + g / fr.kx, site.lat + g / DS.K_LAT)
         picked = DS.select(self.rows, [site], [], {site: fr}, self.res, 3000.0)
-        mesh = DS.DrawnMesh(DS.mesh_box([site], picked), "", self.tool,
-                            cache=self.work, tile_dirs=self.tile_dirs)
+        mbox = DS.mesh_box([site], picked)
+        mesh = DS.DrawnMesh.of_triangles(self.within(mbox), mbox)
         z0 = float(mesh.z([site.lat], [site.lon])[0])
         z0 = 0.0 if not math.isfinite(z0) else z0
         parts, cols, n_obj, n_small = [self._ground(box, fr, z0)], [], 0, 0
@@ -106,19 +107,29 @@ class Products:
         return Scene(site, tris, np.concatenate(cols).astype(np.uint8), ground, photo, z0,
                      n_obj, n_small, src)
 
+    def within(self, box) -> dict[str, np.ndarray]:
+        """``{tile: triangles with a corner in box}`` of the drawn mesh;
+        each tile DSF is streamed once per run."""
+        w, s, e, n = box
+        out = {}
+        for tile in sorted({DS.tile_of(la, lo) for la in (s, n) for lo in (w, e)}):
+            if tile not in self._tiles:
+                path = DS.tile_dsf("", tile, self.tile_dirs)
+                la, lo = int(tile[:3]), int(tile[3:])
+                c = (DS.tile_triangles(path, (lo - 0.01, la - 0.01, lo + 1.01, la + 1.01),
+                                       self.tool, None) if path else np.zeros((0, 3, 3)))
+                self._tiles[tile] = c[(c[..., 2] > -1000.0).all(1)]
+            c = self._tiles[tile]
+            inside = ((c[..., 0] >= w) & (c[..., 0] <= e) & (c[..., 1] >= s)
+                      & (c[..., 1] <= n)).any(1)
+            out[tile] = c[inside]
+        return out
+
     def _ground(self, box, fr: DS.Frame, z0: float) -> np.ndarray:
         """The drawn mesh's physical triangles over ``box``, in the frame."""
-        out = []
-        w, s, e, n = box
-        for tile in sorted({DS.tile_of(la, lo) for la in (s, n) for lo in (w, e)}):
-            path = DS.tile_dsf("", tile, self.tile_dirs)
-            if not path:
-                continue
-            c = DS.tile_triangles(path, box, self.tool, self.work)
-            c = c[(c[..., 2] > -1000.0).all(1)]
-            ee, nn = fr.enter(c[..., 1], c[..., 0])
-            out.append(np.stack([ee, nn, c[..., 2] - z0], -1))
-        return np.concatenate(out) if out else np.zeros((0, 3, 3))
+        c = np.concatenate(list(self.within(box).values()) or [np.zeros((0, 3, 3))])
+        ee, nn = fr.enter(c[..., 1], c[..., 0])
+        return np.stack([ee, nn, c[..., 2] - z0], -1)
 
 
 class Photo:

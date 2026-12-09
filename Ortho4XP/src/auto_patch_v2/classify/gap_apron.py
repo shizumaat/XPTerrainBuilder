@@ -69,7 +69,8 @@ def judge(parts: _t.Sequence[Polygon], airport: Airport, ev: Evidence,
     final = [[role, str(i), p, None, {}, kind] for i, p in enumerate(parts)]
     airside_edge_flip(final, cells, law, rules,
                       [c.line for c in ev.truck_chains], road_class=evidenced,
-                      fences=fence_band(fence_lines(airport, rules), rules))
+                      fences=fence_band(fence_lines(airport, rules), rules),
+                      taxi_routes=[c.line for c in ev.taxi_chains])
     out = []
     for i, f in enumerate(final):
         flipped = f[0] == "apron"

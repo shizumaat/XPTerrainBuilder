@@ -355,11 +355,16 @@ def test_the_class_table_read_on_a_real_map():
     # 31.3962; 30.1033, 31.3948; 30.1027, 31.3948; 30.1095, 31.4048) and the
     # 254 m2 part at 30.1078, 31.4004 (18.6 m along an apron) is gapapron:9,
     # numbered after the base slabs (gap:71)
+    # RE-RECORDED (lane lgap12; la2 merge 99f42ee29, owner RULINGS 2026-12-04g
+    # long thin connector): the connector split re-forms a group's pad, which
+    # gives back ground round it -- gap:0 694,452 -> 692,686 m2 -- and a
+    # 250 m2 groundside piece at 30.1257, 31.3959 clears the area floor as
+    # gap:44; the pack's pieces go 47 -> 48 and the refs after it move up
     n_band = cl.stats["gap_band_pieces"]
     assert n_band == 1
-    assert len(pieces) + len(aprons) == 47 + n_slab + n_band == cl.stats["gap_pieces"]
+    assert len(pieces) + len(aprons) == 48 + n_slab + n_band == cl.stats["gap_pieces"]
     assert sorted(int(c.ref.split(":")[1]) for c in pieces
-                  if c.evidence.get("base_slab")) == list(range(47, 47 + n_slab))
+                  if c.evidence.get("base_slab")) == list(range(48, 48 + n_slab))
     road = sorted(int(c.ref.split(":")[1]) for c in pieces
                   if c.evidence.get("touches_apron") == 1.0)
     # RE-RECORDED (#1876, owner sim read on #1877: road-wide pavement is a
@@ -381,7 +386,10 @@ def test_the_class_table_read_on_a_real_map():
     # groundside, so gapapron:0 / 1 / 3 / 8 (gap:14 / 15 / 21 / 42; 3,792 /
     # 3,568 / 991 / 247 m2) touch no apron and are road pieces; gap refs from
     # 23 move up by one
-    assert road == [0, 2, 4, 7, 12, 14, 15, 16, 19, 21, 31, 35, 36, 40]   # stage 4 re-record
+    # RE-RECORDED (lane lgap12; l2415 a09db9d86, RULINGS 2026-12-09d): a
+    # face that keeps its groundside verdict grows a road piece 871 -> 964
+    # m2, which now sorts before the 940 m2 road piece: gap:21 -> gap:22
+    assert road == [0, 2, 4, 7, 12, 14, 15, 16, 19, 22, 31, 35, 36, 40]   # stage 4 re-record
     assert all(c.evidence["road_evidence"] == 1.0 for c in pieces
                if c.evidence.get("touches_apron") == 1.0)
     by = {False: [], True: []}
@@ -393,7 +401,7 @@ def test_the_class_table_read_on_a_real_map():
     # (#798: the gap refs after gap:36 move up by one — 38 -> 39, 39 -> 40)
     # no road evidence (#1900: 39 -> 40; 10m: 17 -> 16)
     # #2134: gap:16 touches no apron now; #2113 +71; 12-02b 41 -> 42
-    assert sorted(by[False]) == [44, 75]   # stage 4: refs +2
+    assert sorted(by[False]) == [45, 76]   # stage 4: refs +2; 12-04g gap:44 +1
     # (lane xplat399: the §43 opening read on ``cells.opening_grid_m`` cuts
     # different necks/arms at HECA, so the gap pieces between them move —
     # gap:35 -> gap:34 in the share, gap:33 grows; refs only here)

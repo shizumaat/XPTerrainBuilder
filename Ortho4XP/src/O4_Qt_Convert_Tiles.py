@@ -27,13 +27,15 @@ from __future__ import annotations
 import contextlib
 import time
 
+import O4_Platform_Words as WORDS
+import O4_Qt_Ask as ASK
+import O4_Qt_Theme as THEME
 from O4_Qt_Library import emit_from_thread
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QRadioButton,
@@ -70,11 +72,11 @@ CONFIRM_DYNAMIC = ("Tiles made dynamic are drawn by the World pack, draped "
                    "tile. Their links to another drive are removed from "
                    "Custom Scenery (Undo puts them back).")
 FREE_SPACE = "Free space…"
-FREE_TITLE = "Remove the dynamic tiles from this Mac?"
+FREE_TITLE = "Remove the dynamic tiles from %s?" % WORDS.this_machine()
 FREE_TEXT = ("Quit X-Plane first. The folders of the tiles made dynamic "
-             "are deleted from this Mac and Undo can no longer bring them "
+             "are deleted from %s and Undo can no longer bring them "
              "back; they are draped or built when you fly there. Files on "
-             "other drives are never touched.")
+             "other drives are never touched." % WORDS.this_machine())
 MEASURE, CONVERT, STOP, UNDO = "Measure", "Convert…", "Cancel", "Undo…"
 MEASURING = ("Measuring (a few tiles are converted into a temporary folder "
              "to time it)…")
@@ -88,18 +90,17 @@ MEASURED_HOURS = "Measured {n} h ago"
 MEASURED_DAYS = "Measured {n} days ago"
 CONVERTING = "Converting…"
 CONFIRM_TITLE = "Move these tiles into the World pack?"
-CONFIRM_TEXT = ("Quit X-Plane first. Each tile folder on this Mac moves "
+CONFIRM_TEXT = ("Quit X-Plane first. Each tile folder on %s moves "
                 "out of Custom Scenery into the World pack's keeping "
                 "(XPTerrainBuilder_world_migrate, beside Custom Scenery) "
                 "and the World pack draws it (a copy of scenery_packs.ini "
                 "is kept). You can stop at any time and convert again "
-                "later.")
+                "later." % WORDS.this_machine())
 UNDO_TITLE = "Put every converted tile back?"
 UNDO_TEXT = ("Quit X-Plane first. Each tile folder moves back into Custom "
              "Scenery, turned on, and the World pack gives the tile back. "
              "A tile upgraded to XPTerrainBuilder mesh stays: an upgrade "
              "cannot be undone.")
-NOTE_STYLE = "color: gray; font-size: 11px;"
 
 
 def phase_verb(phase: str) -> str:
@@ -168,7 +169,7 @@ class ConvertTilesSection(QWidget):
         layout.addWidget(QLabel("<b>%s</b>" % TITLE))
         intro = QLabel(INTRO)
         intro.setWordWrap(True)
-        intro.setStyleSheet(NOTE_STYLE)
+        THEME.caption(intro)
         layout.addWidget(intro)
         self.choice_group = QButtonGroup(self)
         self.choice_notes = {}
@@ -178,7 +179,7 @@ class ConvertTilesSection(QWidget):
             self.choice_group.addButton(button, number)
             note = QLabel(hint)
             note.setWordWrap(True)
-            note.setStyleSheet(NOTE_STYLE)
+            THEME.caption(note)
             note.setContentsMargins(22, 0, 0, 0)
             self.choice_notes[key] = note
             layout.addWidget(button)
@@ -208,10 +209,10 @@ class ConvertTilesSection(QWidget):
         layout.addWidget(self.bar)
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
-        self.status_label.setStyleSheet(NOTE_STYLE)
+        THEME.caption(self.status_label)
         layout.addWidget(self.status_label)
         self.measured_label = QLabel("")
-        self.measured_label.setStyleSheet(NOTE_STYLE)
+        THEME.caption(self.measured_label)
         layout.addWidget(self.measured_label)
         self.choice_group.idToggled.connect(
             lambda _id, _on: self.convert_btn.setEnabled(
@@ -389,15 +390,15 @@ class ConvertTilesSection(QWidget):
         text = CONFIRM_TEXT
         if self.choice() != CHOICES[0][0]:
             text += " " + CONFIRM_DYNAMIC
-        if QMessageBox.question(self, CONFIRM_TITLE, text) == QMessageBox.Yes:
+        if ASK.confirm(self, CONFIRM_TITLE, text, CONVERT):
             self.run(dry_run=False)
 
     def ask_free(self) -> None:
-        if QMessageBox.question(self, FREE_TITLE, FREE_TEXT) == QMessageBox.Yes:
+        if ASK.confirm(self, FREE_TITLE, FREE_TEXT, FREE_SPACE):
             self.run(dry_run=False, purge=True)
 
     def ask_undo(self) -> None:
-        if QMessageBox.question(self, UNDO_TITLE, UNDO_TEXT) == QMessageBox.Yes:
+        if ASK.confirm(self, UNDO_TITLE, UNDO_TEXT, UNDO):
             self.run(dry_run=False, revert=True)
 
     def _on_finished(self, result) -> None:

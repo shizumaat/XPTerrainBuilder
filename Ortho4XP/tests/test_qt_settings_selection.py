@@ -25,12 +25,11 @@ import pytest  # noqa: E402
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
-
 import O4_Settings_Model as SM  # noqa: E402
 import O4_Settings_Presets as PRESETS  # noqa: E402
 import O4_Settings_Selection as SEL  # noqa: E402
 from O4_Qt_Settings import SettingsWindow  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 A, B = (48, -6), (49, -6)
 #: Sharper airports' config keys (its Detail ICAO keys included, #1985).
@@ -67,9 +66,11 @@ def env(qapp, tmp_path, monkeypatch):
 
     env = Env()
     env.asked = []
+    import O4_Qt_Ask as ASK
+
     monkeypatch.setattr(
-        QMessageBox, "question",
-        lambda *a, **k: env.asked.append(a) or env.answer)
+        ASK, "confirm",
+        lambda *a, **k: env.asked.append(a) or env.answer == QMessageBox.Yes)
     yield env
     for win in env.windows:
         win.close()

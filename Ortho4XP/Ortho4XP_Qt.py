@@ -307,6 +307,12 @@ def main():
     import O4_Qt_GC_Guard
 
     O4_Qt_GC_Guard.install(app)
+    # The platform's own style, light or dark (RULINGS 2026-12-08t): before
+    # the first widget and before the control-height proxy wraps the
+    # style.  The saved Appearance is applied once the prefs are read.
+    import O4_Qt_Theme
+
+    O4_Qt_Theme.install(app)
     # Text fields and pop-ups as tall as a push button draws, in every
     # window (owner 2026-12-08).  Before the first dialog.
     import O4_Qt_Control_Height

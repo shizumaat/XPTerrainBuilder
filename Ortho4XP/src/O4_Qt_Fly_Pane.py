@@ -40,6 +40,7 @@ import O4_Fly_Text as TEXT
 import O4_Glossary as GLOSSARY
 import O4_Imagery_OnDemand_Text as OTEXT
 import O4_Qt_Fly_Divert as DIVERT
+import O4_Qt_Theme as THEME
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -114,7 +115,7 @@ def _caption(text: str = "", gray: bool = False) -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
     if gray:
-        label.setStyleSheet("color: gray;")
+        THEME.tint(label, "secondary")
     return label
 
 
@@ -162,8 +163,7 @@ class FlyPane(QWidget):
         layout.addWidget(self.quick_route_row)
         self.flight_card = self._card()
         layout.addWidget(self.flight_card)
-        self.message_label = _caption()
-        self.message_label.setStyleSheet("color: #d97706;")
+        self.message_label = THEME.tint(_caption(), "warning")
         self.message_label.setVisible(False)
         layout.addWidget(self.message_label)
         self.chk_build_alternate = QCheckBox(TEXT.BUILD_ALTERNATE)

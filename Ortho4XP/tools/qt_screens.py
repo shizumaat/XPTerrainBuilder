@@ -14,7 +14,9 @@ plugin, the style, the DPR and each widget's size.
 The platform is NOT forced: run it on a desktop session (the Windows
 runner of ``.github/workflows/win-qt-screens.yml``, or a Mac) to see the
 native style.  ``QT_SCALE_FACTOR=1.25`` stands in for a 125 % display.
-``--style NAME`` sets a style before the window exists and ``--brief``
+``--style NAME`` sets a style before the window exists (else the app's
+own choice, ``O4_Qt_Theme``), ``--appearance light|dark`` pins Settings ▸
+General ▸ Appearance, and ``--brief``
 grabs only the main window, Settings General and a message box (the
 light/dark x style sweep of spec qt-native-platform-20261208 Phase 0);
 ``DIR/<tag>-facts.txt`` holds ``tools/qt_platform_facts.py``'s readings.
@@ -43,7 +45,7 @@ KINDS = {"kinds": [
      "figures": "about 14.3 MB · recipient downloads only imagery"}]}
 
 
-def _private_root() -> str:
+def _private_root(appearance: str = "system") -> str:
     """A fresh data root and home; must run before any engine import."""
     root = tempfile.mkdtemp(prefix="qt_screens_")
     home = os.path.join(root, "home")
@@ -55,7 +57,8 @@ def _private_root() -> str:
     os.environ["ORTHO4XP_DATA_ROOT"] = data
     # An EXISTING prefs file: an absent one arms the first-run wizard.
     with open(os.path.join(data, ".qt_prefs.json"), "w", encoding="utf-8") as fh:
-        json.dump({"output_dir": os.path.join(data, "Tiles")}, fh)
+        json.dump({"output_dir": os.path.join(data, "Tiles"),
+                   "appearance": appearance}, fh)
     return data
 
 
@@ -175,26 +178,32 @@ def main(argv=None) -> int:
     parser.add_argument("--tag", default="")
     parser.add_argument("--style", default="",
                         help="a QStyleFactory key to set before the window")
+    parser.add_argument("--appearance", default="system",
+                        choices=("system", "light", "dark"),
+                        help="Settings ▸ General ▸ Appearance")
     parser.add_argument("--brief", action="store_true",
                         help="main window, Settings General, a message box")
     args = parser.parse_args(argv)
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
-    data = _private_root()
+    data = _private_root(args.appearance)
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, "src"))
 
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QStyleFactory
 
     app = QApplication(sys.argv)
     style = app.style().name() or app.style().metaObject().className()
-    if args.style and app.setStyle(args.style) is None:
+    if args.style and QStyleFactory.create(args.style) is None:
         print("no style", args.style, file=sys.__stderr__, flush=True)
         return 2
     import O4_Qt_Control_Height
     import O4_Qt_GC_Guard
+    import O4_Qt_Theme
 
     O4_Qt_GC_Guard.install(app)
+    # As the app does (Ortho4XP_Qt.main); --style replaces its choice.
+    O4_Qt_Theme.install(app, style=args.style or None)
     O4_Qt_Control_Height.install(app)
     app.setApplicationName("Ortho4XP")
     import O4_File_Names as FNAMES

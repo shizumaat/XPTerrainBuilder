@@ -37,6 +37,7 @@ import O4_Qt_Map_World as QTWORLD
 import O4_Qt_Rotate_Cursor as ROTATE
 import O4_Qt_Selection_Ring as RING
 import O4_Qt_Text_Scale as QTTEXT
+import O4_Qt_Theme as THEME
 import O4_Qt_Tile_Band as QTBAND
 import O4_Tile_Band as BAND
 import O4_Tile_Texture_Check as TEXCHECK
@@ -1540,7 +1541,7 @@ class MapView(QGraphicsView):
         if selected:
             # Selection: the shared focus ring (#1537) -- solid with a
             # glow on the active tile, dashed on the others.
-            RING.draw(painter, r, active, RING.ring_color(self.palette()),
+            RING.draw(painter, r, active, THEME.color("selection"),
                       1.0 / scale if scale else 0.0)
 
         # Customized settings (#1350): a blue dot in the top-left corner,

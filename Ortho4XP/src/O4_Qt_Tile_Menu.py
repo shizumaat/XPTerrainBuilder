@@ -34,6 +34,9 @@ def tile_menu(parent, lat: int, lon: int, build_dir: str,
     XPTerrainBuilder here" (#2100; ``set_use(checked)``);
     ``export_package`` adds File ▸ Export Package… last (#2014)."""
     menu = QMenu(parent)
+    # Item tooltips show in every mode, as the Mac's menu items' do (the
+    # parity census found them only in patch Edit mode).
+    menu.setToolTipsVisible(True)
     for title, run in extra:
         menu.addAction(title).triggered.connect(lambda _c=False, run=run: run())
     if extra:
@@ -42,8 +45,9 @@ def tile_menu(parent, lat: int, lon: int, build_dir: str,
     action = menu.addAction(REVEAL.menu_label())
     exists = bool(build_dir) and os.path.exists(build_dir)
     action.setEnabled(exists)
-    if not exists:
-        action.setToolTip("This tile has no folder yet: build it first.")
+    action.setToolTip(build_dir if exists else
+                      "Tile %s has no folder yet: build it first."
+                      % FNAMES.short_latlon(lat, lon))
 
     def _reveal():
         try:

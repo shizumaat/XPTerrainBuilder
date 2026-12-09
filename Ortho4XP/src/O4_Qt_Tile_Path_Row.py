@@ -10,6 +10,7 @@ connected." when the folder is on a drive that is away.
 """
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
 import O4_Reveal as REVEAL
 import O4_Tile_Volume as TVOL
 import O4_World_State_Text as WORLD_TEXT
@@ -50,7 +51,7 @@ class TilePathRow(QWidget):
         line.addWidget(self.reveal_button, 0)
         outer.addLayout(line)
         self.note_label = ElidedRowLabel("")
-        self.note_label.setStyleSheet("color: palette(placeholder-text);")
+        THEME.tint(self.note_label, "secondary")
         self.note_label.setVisible(False)
         outer.addWidget(self.note_label)
         self._path = ""

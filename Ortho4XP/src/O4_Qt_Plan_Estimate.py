@@ -14,14 +14,13 @@ from __future__ import annotations
 
 import math
 
+import O4_Qt_Theme as THEME
 from O4_Qt_Icon_Button import FlatButton
 from O4_Qt_Widgets import never_widen, wrap_and_never_widen
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 __all__ = ["PlanEstimatePanel", "gb_text", "time_text", "total_text",
            "tile_text"]
-
-WARN_COLOUR = "#D9822B"
 
 
 def gb_text(pair) -> str:
@@ -85,11 +84,11 @@ class PlanEstimatePanel(QWidget):
         never_widen(self.details_btn)
         layout.addWidget(self.details_btn)
         self.tiles_label = wrap_and_never_widen(QLabel(""))
-        self.tiles_label.setStyleSheet("color: gray;")
+        THEME.tint(self.tiles_label, "secondary")
         self.tiles_label.setVisible(False)
         layout.addWidget(self.tiles_label)
         self.verdict_label = wrap_and_never_widen(QLabel(""))
-        self.verdict_label.setStyleSheet("color: %s;" % WARN_COLOUR)
+        THEME.tint(self.verdict_label, "warning")
         self.verdict_label.setVisible(False)
         layout.addWidget(self.verdict_label)
         self._result = None

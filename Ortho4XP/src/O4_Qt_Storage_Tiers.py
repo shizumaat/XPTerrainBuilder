@@ -11,6 +11,7 @@ finished.
 
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
 import O4_Storage_Text as TEXT
 from O4_Qt_Library import emit_from_thread, fmt_size
 from PySide6.QtCore import Signal
@@ -24,7 +25,6 @@ from PySide6.QtWidgets import (
 
 __all__ = ["TiersBox"]
 
-NOTE_STYLE = "color: gray; font-size: 11px;"
 
 
 class TiersBox(QWidget):
@@ -39,12 +39,12 @@ class TiersBox(QWidget):
         layout.addWidget(QLabel("<b>%s</b>" % TEXT.TIERS_TITLE))
         help_label = QLabel(TEXT.TIERS_HELP)
         help_label.setWordWrap(True)
-        help_label.setStyleSheet(NOTE_STYLE)
+        THEME.caption(help_label)
         layout.addWidget(help_label)
         self.rows_box = QVBoxLayout()
         layout.addLayout(self.rows_box)
         self.status_label = QLabel("")
-        self.status_label.setStyleSheet(NOTE_STYLE)
+        THEME.caption(self.status_label)
         layout.addWidget(self.status_label)
         self.fields = {}
         self.listed.connect(self._show)
@@ -92,7 +92,7 @@ class TiersBox(QWidget):
         else:
             detail = TEXT.TIERS_ABSENT
         note = QLabel(detail)
-        note.setStyleSheet(NOTE_STYLE)
+        THEME.caption(note)
         names.addWidget(note)
         line.addLayout(names, 1)
         field = QDoubleSpinBox()

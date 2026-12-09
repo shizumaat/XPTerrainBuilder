@@ -9,6 +9,7 @@ collapses it whenever its category is shown again (the Mac's
 """
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
 from O4_Qt_Icon_Button import FlatButton
 from O4_Qt_Widgets import wrap_and_never_widen
 from PySide6.QtCore import Signal
@@ -54,6 +55,6 @@ def expert_footer() -> QLabel:
     """The caption under the Expert rows."""
     label = QLabel(FOOTER_TEXT)
     wrap_and_never_widen(label)
-    label.setStyleSheet("color: gray; font-size: 11px;")
+    THEME.caption(label)
     label.setContentsMargins(8, 0, 0, 4)
     return label

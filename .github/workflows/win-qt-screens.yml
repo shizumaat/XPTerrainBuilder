@@ -68,6 +68,15 @@ jobs:
             || echo "exit $? after the shots"
           test -s "$RUNNER_TEMP/shots/win100-info.txt"
 
+      # Phase 1 (O4_Qt_Theme): the whole window again with Settings ▸
+      # General ▸ Appearance pinned to Dark while Windows is light.
+      - name: Screenshots at 100 %, Appearance Dark
+        working-directory: Ortho4XP
+        run: |
+          python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --tag win100-dark \
+            --appearance dark || echo "exit $? after the shots"
+          test -s "$RUNNER_TEMP/shots/win100-dark-info.txt"
+
       - name: Screenshots at 125 %
         working-directory: Ortho4XP
         env:
@@ -77,9 +86,10 @@ jobs:
             || echo "exit $? after the shots"
           test -s "$RUNNER_TEMP/shots/win125-info.txt"
 
-      # Phase 0: each style, light then dark.  Qt reads the app theme from
-      # the registry when the process starts.
-      - name: Styles x light/dark (Phase 0)
+      # Each style the app picks (O4_Qt_Theme: windows11 on Windows 11,
+      # Fusion on Windows 10), Windows light then dark.  Qt reads the app
+      # theme from the registry when the process starts.
+      - name: Styles x light/dark
         working-directory: Ortho4XP
         continue-on-error: true
         run: |
@@ -87,7 +97,7 @@ jobs:
           for scheme in light dark; do
             value=1; [ "$scheme" = dark ] && value=0
             reg add "$key" //v AppsUseLightTheme //t REG_DWORD //d $value //f
-            for style in windows11 windowsvista Fusion; do
+            for style in windows11 Fusion; do
               python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --brief \
                 --style "$style" --tag "win-$style-$scheme" \
                 || echo "exit $? after the $style $scheme shots"
@@ -135,12 +145,18 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --tag linux \
             || echo "exit $? after the shots"
-          for style in Fusion Windows; do
+          # No desktop theme under Xvfb: Light and Dark are the module's
+          # own palettes (O4_Qt_Theme), System stays light.
+          for appearance in light dark; do
             xvfb-run -a -s "-screen 0 1920x1080x24" \
               python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --brief \
-              --style "$style" --tag "linux-$style" \
-              || echo "exit $? after the $style shots"
+              --appearance "$appearance" --tag "linux-Fusion-$appearance" \
+              || echo "exit $? after the $appearance shots"
           done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            python tools/qt_screens.py --out "$RUNNER_TEMP/shots" \
+            --appearance dark --tag linux-dark \
+            || echo "exit $? after the dark shots"
           test -s "$RUNNER_TEMP/shots/linux-info.txt"
 
       - uses: actions/upload-artifact@v4

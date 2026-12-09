@@ -322,8 +322,8 @@ ON_DEMAND_GUARD = "if !buildModel.onDemandBuilds {"
 PLAN_PANEL = ("PlanEstimatePanel(", "plan_panel")
 
 #: Settings ▸ General's app-level sections, top to bottom (#1267), and the
-#: Application section's rows (#1266: the Data Folder chooser).  The Mac's
-#: Appearance picker is a recorded exception: Qt follows the system theme.
+#: Application section's rows (#1266: the Data Folder chooser; RULINGS
+#: 2026-12-08t: the Appearance picker, System / Light / Dark, in both).
 GENERAL_SECTIONS = ("Application", "Build Engine", "Provider Accounts")
 
 #: The console header after its title, left to right (#1226, owner Q139):
@@ -341,7 +341,9 @@ HISTORY_DATE_FILTER = ('Picker("Built"', "range_combo")
 #: The tile pane's "Path" row (#1987), just under "Built by": (Swift
 #: marker in BuildPane.swift, Qt window attribute).
 TILE_PATH_ROW = ("TilePathRow(info:", "tile_path_row")
-APPLICATION_ROWS = ("Version", "X-Plane Folder", "Data Folder")
+APPLICATION_ROWS = ("Version", "X-Plane Folder", "Data Folder", "Appearance")
+#: The Appearance choices, in order (the Mac's ``AppearanceSetting``).
+APPEARANCE_CHOICES = ("System", "Light", "Dark")
 
 #: The Settings sidebar, top to bottom (hotfix 1.0.618 round 6, owner
 #: 2026-12-08): the search field, then General, Selected Overrides (only
@@ -521,8 +523,16 @@ def test_mac_application_rows_are_the_manifest():
     general = _swift_general()
     start = general.index('Section("Application")')
     application = general[start:general.index("Section {", start)]
-    rows = re.findall(r'LabeledContent\("([^"]+)"\)', application)
+    rows = re.findall(r'(?:LabeledContent|Picker)\("([^"]+)"', application)
     assert [row for row in rows if row != "Status"] == list(APPLICATION_ROWS)
+
+
+def test_mac_appearance_choices_are_the_manifest():
+    app = (SWIFT / "XPTerrainBuilderApp.swift").read_text(encoding="utf-8")
+    labels = _block(SWIFT / "XPTerrainBuilderApp.swift",
+                    "enum AppearanceSetting", "func apply()")
+    assert re.findall(r'return "([^"]+)"', labels) == list(APPEARANCE_CHOICES)
+    assert "AppearanceSetting.applyCurrent()" in app
 
 
 def test_mac_console_header_is_the_manifest():
@@ -833,6 +843,9 @@ def test_qt_application_rows_are_the_manifest(window):
             if item is not None and item.itemAt(0).widget() is not None:
                 rows.append(item.itemAt(0).widget().text())
         assert [row for row in rows if row != "Status"] == list(APPLICATION_ROWS)
+        combo = section.appearance_combo
+        assert tuple(combo.itemText(i) for i in range(combo.count())) == \
+            APPEARANCE_CHOICES
     finally:
         section.deleteLater()
 

@@ -2,21 +2,16 @@
 
 A ring, not a fill: a fill tints the very imagery the user is judging.
 The active tile: a solid ring with a soft outer glow; other selected
-tiles: dashed.  The colour is the
-palette's highlight, so it follows the desktop's selection colour (the
+tiles: dashed.  The colour is the selection role of ``O4_Qt_Theme`` (the
+palette's highlight), so it follows the desktop's selection colour (the
 Mac app: the system accent colour, ``TileSelectionRing.swift``).  The
 run list shows the same selection with the view's own highlight
 (``O4_Qt_Activity_List``).
 """
 
-from PySide6.QtGui import QColor, QPalette, QPen
+from PySide6.QtGui import QColor, QPen
 
-__all__ = ["ring_color", "draw"]
-
-
-def ring_color(palette):
-    """The ring's colour: the palette's highlight (selection) colour."""
-    return QColor(palette.color(QPalette.Highlight))
+__all__ = ["draw"]
 
 
 def draw(painter, rect, active, color, px1=1.0):

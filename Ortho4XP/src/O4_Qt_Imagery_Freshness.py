@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import O4_Imagery_Freshness as FRESH
 import O4_Qt_Latest_Probe as QTPROBE
+import O4_Qt_Theme as THEME
 from o4_engine import imagery_commands as CMDS
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
@@ -23,8 +24,6 @@ __all__ = ["ImageryFreshnessRow", "UPDATE_TITLE", "UPDATE_HELP"]
 UPDATE_TITLE = "Update Imagery"
 UPDATE_HELP = ("Download this tile's imagery again from its source and "
                "rebuild the tile with it.")
-NEWER_COLOR = "#D9822B"
-
 
 def _check(tile, info, should_stop):
     return tile, CMDS.freshness_for_info(info, should_stop=should_stop)
@@ -62,7 +61,7 @@ class ImageryFreshnessRow(QWidget):
         not built); the row updates when the answer lands."""
         self._tile = tuple(tile) if tile and info is not None else None
         self.update_button.setVisible(False)
-        self.label.setStyleSheet("")
+        THEME.tint(self.label, None)
         self.label.setToolTip("")
         if self._tile is None:
             self.label.setText("—")
@@ -87,7 +86,7 @@ class ImageryFreshnessRow(QWidget):
         newer = answer.get("status") == FRESH.NEWER
         self.label.setText(str(answer.get("label") or "—"))
         self.label.setToolTip(str(answer.get("detail") or ""))
-        self.label.setStyleSheet("color: %s;" % NEWER_COLOR if newer else "")
+        THEME.tint(self.label, "warning" if newer else None)
         self.update_button.setVisible(newer)
 
     def _update(self) -> None:

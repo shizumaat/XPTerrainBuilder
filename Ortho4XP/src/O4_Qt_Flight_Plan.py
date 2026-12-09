@@ -18,6 +18,7 @@ from __future__ import annotations
 import typing as _t
 
 import O4_Flight_Plan as FP
+import O4_Qt_Theme as THEME
 from O4_Qt_Widgets import SqueezableLineEdit, wrap_and_never_widen
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
@@ -37,7 +38,7 @@ from PySide6.QtWidgets import (
 __all__ = ["FlightPlanDialog", "RouteLayer"]
 
 #: The map's magenta (MapCanvasView.magenta on the Mac).
-ROUTE_COLOR = QColor(199, 64, 120)
+ROUTE_COLOR = QColor(199, 64, 120)  # own color: drawn on the map
 
 PREF_UNIT = "flight_plan_unit"
 PREF_RADIUS = "flight_plan_radius"
@@ -128,7 +129,7 @@ class FlightPlanDialog(QDialog):
         row.addWidget(self.simbrief_button)
         layout.addLayout(row)
         note = QLabel(FP.SIMBRIEF_NOTE)
-        note.setStyleSheet("color: gray;")
+        THEME.tint(note, "secondary")
         wrap_and_never_widen(note)
         layout.addWidget(note)
 
@@ -208,14 +209,14 @@ class FlightPlanDialog(QDialog):
 
     def load_plan(self, plan: FP.FlightPlan) -> None:
         self._plan = plan
-        self.summary.setStyleSheet("")
+        THEME.tint(self.summary, None)
         self.layer.set_parts(FP.route_drawing(plan.points()))
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
         self.refresh()
         self._map.zoom_to_tiles(self._tiles)
 
     def _show_error(self, text: str) -> None:
-        self.summary.setStyleSheet("color: #E5372B;")
+        THEME.tint(self.summary, "error")
         self.summary.setText(text)
 
     # --- the live selection ---------------------------------------------------

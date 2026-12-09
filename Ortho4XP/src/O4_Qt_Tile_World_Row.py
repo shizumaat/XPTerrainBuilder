@@ -20,6 +20,7 @@ from __future__ import annotations
 import threading
 
 import O4_Qt_Reflow as QTREFLOW
+import O4_Qt_Theme as THEME
 import O4_World_State_Text as TEXT
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
@@ -60,7 +61,7 @@ class TileWorldRow(QWidget):
         layout.setSpacing(2)
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
-        self.status_label.setStyleSheet("font-weight: bold;")
+        THEME.heading(self.status_label)
         layout.addWidget(self.status_label)
         self.waiting_label = QLabel("")
         self.waiting_label.setWordWrap(True)
@@ -71,7 +72,7 @@ class TileWorldRow(QWidget):
         layout.addWidget(self.reload_button)
         self.detail_label = QLabel("")
         self.detail_label.setWordWrap(True)
-        self.detail_label.setStyleSheet("color: palette(placeholder-text);")
+        THEME.tint(self.detail_label, "secondary")
         layout.addWidget(self.detail_label)
         # The buttons wrap below each other in a narrow column (#2413:
         # side by side they were wider than the column and clipped).

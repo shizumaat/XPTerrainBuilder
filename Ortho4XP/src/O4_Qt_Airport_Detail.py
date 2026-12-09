@@ -13,6 +13,7 @@ Both are presentation only; the Settings window applies a choice.
 
 import O4_Airport_Detail as AIRPORT_DETAIL
 import O4_Glossary as GLOSSARY
+import O4_Qt_Theme as THEME
 from O4_Qt_Detail_Combo import DetailCombo
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
@@ -45,7 +46,7 @@ class AirportDetailRow(QWidget):
         layout.addLayout(row)
         summary = QLabel(AIRPORT_DETAIL.SUMMARY)
         summary.setWordWrap(True)
-        summary.setStyleSheet("color: gray; font-size: 11px;")
+        THEME.caption(summary)
         layout.addWidget(summary)
 
     def current_key(self):

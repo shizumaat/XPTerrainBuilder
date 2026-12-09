@@ -40,6 +40,7 @@ import O4_Qt_Settings_Expert as EXPERT
 import O4_Qt_Settings_General as GENERAL
 import O4_Qt_Settings_Overrides as OVERRIDES
 import O4_Qt_Settings_Sidebar as SIDEBAR
+import O4_Qt_Theme as THEME
 import O4_Settings_Model as SM
 import O4_Settings_Presets as PRESETS
 import O4_Settings_Selection as SEL
@@ -75,9 +76,6 @@ DETAIL_HELP = ("More detail means sharper imagery and much larger downloads: "
                "one step (one ZL) \u2248 4\u00d7 the data. Most sources top out "
                "below ZL21 \u2014 the map's zoom badge shows each source's "
                "ceiling.")
-CONFLICT_STYLE = "color: #C7861B; font-size: 11px; font-weight: bold;"
-INVALID_STYLE = "border: 1px solid #C03030;"
-WARNING_STYLE = "color: #C7861B; font-size: 11px;"
 PATH_SUFFIXES = ("_dir", "_src", "_path", "_src_alternate")
 #: An empty path field's placeholder (the Mac's words).
 NOT_SET = "Not set"
@@ -144,7 +142,7 @@ class _SettingRow(QWidget):
         top.addWidget(self.name_label, 1)
         # The selected tiles disagree on this setting (#1549).
         self.conflict_tag = QLabel(SEL.CONFLICT_TEXT)
-        self.conflict_tag.setStyleSheet(CONFLICT_STYLE)
+        THEME.heading(THEME.caption(self.conflict_tag, "warning"))
         self.conflict_tag.setToolTip(
             "The selected tiles use different values. A change applies "
             "to all of them, after you confirm.")
@@ -215,14 +213,14 @@ class _SettingRow(QWidget):
             # Word wrap alone still floors the row at the longest
             # unbreakable run (a URL, a path): 156 px on macOS here.
             wrap_and_never_widen(desc)
-            desc.setStyleSheet("color: gray; font-size: 11px;")
+            THEME.caption(desc)
             desc.setContentsMargins(16, 0, 0, 0)
             lay.addWidget(desc)
         # The engine's words for a costly value (Setting.warning_for; the
         # Mac row shows the same field), shown while that value is chosen.
         self.warning_label = QLabel("")
         wrap_and_never_widen(self.warning_label)
-        self.warning_label.setStyleSheet(WARNING_STYLE)
+        THEME.caption(self.warning_label, "warning")
         self.warning_label.setContentsMargins(16, 0, 0, 0)
         self.warning_label.setVisible(False)
         lay.addWidget(self.warning_label)
@@ -321,7 +319,8 @@ class _SettingRow(QWidget):
         self.shown.emit()
 
     def mark_invalid(self, message):
-        self.control.setStyleSheet(INVALID_STYLE)
+        self.control.setStyleSheet(
+            "border: 1px solid %s;" % THEME.role_css("error"))
         self.control.setToolTip(message)
 
     def mark_valid(self):
@@ -481,7 +480,7 @@ class _SignInDialog(QDialog):
 
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet("color: #C03030;")
+        THEME.tint(self.error_label, "error")
         self.error_label.setVisible(False)
         layout.addWidget(self.error_label)
 
@@ -619,8 +618,6 @@ ACTION_LABELS = {
     ACTION_EDIT_API_KEY: "Edit…",
 }
 
-STATUS_OK_STYLE = "color: #2E7D32;"
-STATUS_MUTED_STYLE = "color: gray;"
 
 
 def provider_row_action(api_key_kind, is_stored):
@@ -678,7 +675,7 @@ class _ProviderSignInSection(QWidget):
             "kept alive automatically once you sign in."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: gray; font-size: 11px;")
+        THEME.caption(note)
         layout.addWidget(note)
         self._rows = {}  # session_name -> (definition, status, action btn)
         for definition in self._session_definitions():
@@ -719,11 +716,11 @@ class _ProviderSignInSection(QWidget):
                 for other in self._definitions_sharing_session(session_name)
             )
         )
-        title = QLabel(
-            "%s  <span style='color: gray;'>(%s)</span>"
-            % (definition.get("attribution") or session_name, codes)
-        )
+        name = definition.get("attribution") or session_name
+        title = QLabel()
         title.setTextFormat(Qt.RichText)
+        THEME.render(title, lambda: "%s  <span style='color: %s;'>(%s)</span>"
+                     % (name, THEME.role_css("secondary"), codes))
         # Long attributions wrap rather than forcing the row (and with
         # it the whole settings window) wider than the viewport.  NOT
         # never_widen: this row's law (test_qt_provider_accounts) is
@@ -785,9 +782,7 @@ class _ProviderSignInSection(QWidget):
                     text = "Session saved"
                 else:
                     text = "Not signed in"
-            status.setStyleSheet(
-                STATUS_OK_STYLE if is_stored else STATUS_MUTED_STYLE
-            )
+            THEME.tint(status, "success" if is_stored else "secondary")
             status.set_full_text(text)
             if session_name in self._busy:
                 # In flight: the label stays whatever it said when the
@@ -1001,7 +996,7 @@ class SettingsWindow(SelectionEdits, QDialog):
         self.pane_title.setFont(font)
         detail.addWidget(self.pane_title)
         self.context_label = ElidedRowLabel()
-        self.context_label.setStyleSheet("color: gray;")
+        THEME.tint(self.context_label, "secondary")
         detail.addWidget(self.context_label)
         detail.addSpacing(6)
 
@@ -1149,7 +1144,10 @@ class SettingsWindow(SelectionEdits, QDialog):
         Application, Build Engine, Provider Accounts (only when a provider
         needing one is installed), then the engine defaults (the rows)."""
         self.application_section = GENERAL.ApplicationSection(
-            self.prefs.get("xplane_dir", ""))
+            self.prefs.get("xplane_dir", ""),
+            appearance=self.prefs.get(THEME.PREF_KEY, THEME.appearance()))
+        self.application_section.appearance_changed.connect(
+            self._remember_appearance)
         self.engine_section = GENERAL.BuildEngineSection()
         self._app_sections = [self.application_section, self.engine_section]
         section = _ProviderSignInSection()
@@ -1482,6 +1480,11 @@ class SettingsWindow(SelectionEdits, QDialog):
 
     def _convert_running(self, running):
         self.done_btn.setEnabled(not running)
+
+    def _remember_appearance(self, value):
+        """Settings ▸ General ▸ Appearance: applied already; kept for the
+        next launch with the other prefs."""
+        self.prefs[THEME.PREF_KEY] = value
 
     def result_prefs(self):
         return self.prefs

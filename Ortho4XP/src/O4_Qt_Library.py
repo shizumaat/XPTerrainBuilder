@@ -24,6 +24,7 @@ import threading
 import time
 
 import O4_Imagery_OnDemand_Text as ONDEMAND_TEXT
+import O4_Qt_Ask as ASK
 import O4_Qt_Imagery_OnDemand as QTONDEMAND
 import O4_Qt_Patch_Library as PATCHLIB
 import O4_Scenery_Links as LINKS
@@ -421,7 +422,7 @@ class LibraryTilesSection(QWidget):
             text += ("\n\nThese custom packs stay modified for the deleted "
                      "ground: %s. Use Restore originals first to put them "
                      "back." % ", ".join(packs))
-        if not self.confirm("Delete tiles", text):
+        if not self.confirm("Delete %d tile(s)?" % len(rows), text, "Delete"):
             return
         tiles = [[r["lat"], r["lon"]] for r in rows]
         self.status_label.setText("Deleting…")
@@ -436,8 +437,9 @@ class LibraryTilesSection(QWidget):
         if not packs or self._restore_pack is None:
             return
         names = ", ".join(sorted(p["pack_name"] for p in packs.values()))
-        if not self.confirm("Restore originals",
-                            "Put back the original object files of %s?" % names):
+        if not self.confirm("Restore originals?",
+                            "Put back the original object files of %s." % names,
+                            "Restore"):
             return
 
         def work():
@@ -496,7 +498,8 @@ class LibraryTilesSection(QWidget):
             self._on_changed()
         self.refresh()
 
-    def confirm(self, title, text):
+    def confirm(self, title, text, action):
         """Ask first (a seam: tests answer without a modal)."""
-        return QMessageBox.question(self, title, text) == QMessageBox.Yes
+        return ASK.confirm(self, title, text, action,
+                           destructive=action == "Delete")
 

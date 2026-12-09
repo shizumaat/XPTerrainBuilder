@@ -196,3 +196,18 @@ def test_a_stacked_deck_stands_on_the_lower_ground():
     c = group_contacts(_wide_airport(low, deck), {("k",): 5, ("k2",): 5})[5]
     assert len(c.h) == 140 * H
     assert np.all(c.h[c.e < 100.0] == -11.0) and np.all(c.h[c.e > 100.0] == -8.0)
+
+
+def test_a_crumb_the_cut_leaves_is_the_grounds():
+    """lg3bfix (HECA building5): a cut that runs along a mapped road leaves
+    0.2 m2 crumbs of the root between the cut and the road; held at the
+    root's level they welded the road 9 m up.  A crumb under the level
+    floor goes to the ground; a piece the root already had stays."""
+    from auto_patch_v2.planar.low_slices import _root_pieces
+    from shapely.geometry import box as _b
+    R = _b(0, 0, 80, 60).union(_b(90, 0, 95, 5))           # the root, with a 25 m2 piece
+    H = _b(0, 0, 10, 60).union(_b(11, 0, 80, 0.5)).union(_b(11, 59.5, 80, 60)) \
+        .union(_b(90, 0, 95, 5))                             # two 34.5 m2 rims along the cut
+    kept, crumbs = _root_pieces(R, H)
+    areas = sorted(round(q.area, 1) for q in kept)
+    assert areas == [25.0, 600.0] and crumbs == 2

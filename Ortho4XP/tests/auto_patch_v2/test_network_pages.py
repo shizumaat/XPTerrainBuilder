@@ -2,6 +2,8 @@
 pavement sources do not carry the taxi network (``airport/network_pages``)."""
 from __future__ import annotations
 
+import math
+
 from auto_patch_v2.airport import network_pages as NP
 from auto_patch_v2.law.tables import load_default
 from auto_patch_v2.model.airport import Pavement, Surface, TaxiEdge, TaxiNode
@@ -85,3 +87,45 @@ def test_a_page_that_alone_holds_a_taxiway_is_a_source():
 
 def test_the_unheld_key():
     assert load_default().tables.structures.load.network_page_unheld_min_m == 10.0
+
+
+def test_a_ground_photograph_is_no_pavement_witness():
+    """#2421 (PHNL): at or above the key a page the drape witness reads as a
+    photo leaves the sheets, and where it alone holds a taxiway only the
+    taxiway's band is taken, never the whole tile."""
+    from shapely.geometry import Polygon
+    nodes, edges = _network()
+    pav = (_rect("pav0", 0, -10, 800, 10),)                        # 80 %
+    pages = (_rect("dsf:gapsheet3", 700, -400, 1100, 400, desc="Aerial photo/H4.pol"),
+             _rect("dsf:gapsheet4", 0, 100, 400, 450, desc="Aerial photo/B1.pol"),
+             _rect("dsf:gapsheet5", 0, -60, 100, -30, desc="Ground/lot.pol"))
+    asked = []
+
+    def photos():
+        asked.append(1)
+        return {"Aerial photo/H4.pol", "Aerial photo/B1.pol"}
+
+    dec, taken = NP.decide(pav, pages, nodes, edges, 0.5, (), 10.0,
+                           photos=photos, half_width=lambda c: 11.5 if c == "D" else 7.5)
+    assert dec.photos == ("dsf:gapsheet3", "dsf:gapsheet4")
+    assert dec.ids == () and "ground photograph" in dec.line("TEST")
+    assert [p.id for p in taken] == ["dsf:netpage0"]
+    band = Polygon(taken[0].outer)
+    # the 200 m the sources leave, 2 x 11.5 m wide, rounded at both ends
+    assert abs(band.area - (200 * 23 + math.pi * 11.5 ** 2)) < 5.0
+    assert band.bounds[1] >= -11.5 - 1e-6 and band.bounds[3] <= 11.5 + 1e-6
+    assert taken[0].description == "Aerial photo/H4.pol"
+    # below the key the pages ARE the pavement: the witness is not asked
+    asked.clear()
+    dec, taken = NP.decide((), pages, nodes, edges, 0.5, (), 10.0,
+                           photos=photos, half_width=lambda c: 11.5)
+    assert not asked and dec.photos == () and len(taken) == 3
+
+
+def test_a_photo_with_no_band_rule_is_not_taken_whole():
+    nodes, edges = _network()
+    pav = (_rect("pav0", 0, -10, 800, 10),)
+    pages = (_rect("dsf:gapsheet3", 700, -400, 1100, 400, desc="p/H4.pol"),)
+    dec, taken = NP.decide(pav, pages, nodes, edges, 0.5, (), 10.0,
+                           photos=lambda: {"p/H4.pol"})
+    assert taken == () and dec.photos == ("dsf:gapsheet3",)

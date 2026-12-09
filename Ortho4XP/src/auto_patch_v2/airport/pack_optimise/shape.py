@@ -5,8 +5,13 @@ library object on.
 * the FOOTPRINT — the authored box of every drawn triangle's vertices
   (x east, y up, z south; ``obj8``'s frame) and its height;
 * the TRIANGLES the file draws (its ``POINT_COUNTS`` indices / 3);
-* whether anything MOVES (``ANIM_begin``) — a moving object is never
-  swapped for a still one;
+* whether anything MOVES — a moving object is never swapped for a still
+  one.  Motion is a DATAREF-DRIVEN animation command (``obj8_rest``): an
+  ``ANIM`` block whose transform is constant (its two keys agree, or its
+  dataref is ``none``) only places a part, and the object is read AT REST,
+  its parts where the sim draws them (issue #2421: a pack's 735 parked
+  vans and buses wrap their wheels and doors in constant ``ANIM_trans`` /
+  ``ANIM_rotate`` rows and none was offered for the swap);
 * the LIGHTS: the self-contained light rows (``LIGHT_NAMED``,
   ``LIGHT_PARAM``, ``LIGHT_CUSTOM``, ``LIGHT_SPILL_CUSTOM``) outside any
   animation, which a swapped object keeps through a lights-only copy
@@ -103,7 +108,8 @@ def read_shape(path: str) -> Shape | None:
 
 
 def _read(path: str) -> Shape | None:
-    g = parse_obj8(path)
+    g = parse_obj8(path, at_rest=True)
+    animated = bool(g.animated.any())
     tri = np.concatenate([g.solid, g.draped]) if g.draped.shape[0] else g.solid
     if not tri.shape[0]:
         return None
@@ -112,7 +118,7 @@ def _read(path: str) -> Shape | None:
     box = (float(lo[0]), float(hi[0]), float(lo[1]), float(hi[1]),
            float(lo[2]), float(hi[2]))
     lights, header = [], []
-    uncopyable = animated = False
+    uncopyable = False
     depth = 0
     heads: list[tuple[float, float]] = []
     tails: list[tuple[float, float]] = []
@@ -126,7 +132,6 @@ def _read(path: str) -> Shape | None:
             kw = toks[0]
             if kw == "ANIM_begin":
                 depth += 1
-                animated = True
             elif kw == "ANIM_end":
                 depth = max(0, depth - 1)
             elif kw in ("TEXTURE", "TEXTURE_LIT") and not lights:

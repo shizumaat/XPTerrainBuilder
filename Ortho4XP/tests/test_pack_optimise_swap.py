@@ -23,9 +23,14 @@ from auto_patch_v2.airport import pack_optimise as PO  # noqa: E402
 from auto_patch_v2.airport.pack_optimise import swap as SW  # noqa: E402
 
 
-def obj(x, y, z, tris=12, lights=(), anim=False) -> str:
+#: an animation command a dataref drives (the part turns)
+DRIVEN = "ANIM_rotate 0 1 0 0 360 0 1 sim/time/total_running_time_sec"
+
+
+def obj(x, y, z, tris=12, lights=(), anim: bool | tuple[str, ...] = False) -> str:
     """A box OBJ8 spanning ``x``/``y``/``z`` (min, max) drawing ``tris``
-    triangles (its 12 faces, repeated)."""
+    triangles (its 12 faces, repeated); ``anim`` wraps them in an ``ANIM``
+    block: ``True`` a driven one (:data:`DRIVEN`), else these commands."""
     vt = [f"VT {a} {b} {c} 0 1 0 0 0" for a in x for b in y for c in z]
     faces = [0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
              2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5]
@@ -34,7 +39,7 @@ def obj(x, y, z, tris=12, lights=(), anim=False) -> str:
             f"POINT_COUNTS {len(vt)} 0 0 {len(idx)}", *vt,
             *(f"IDX {i}" for i in idx)]
     if anim:
-        rows += ["ANIM_begin"]
+        rows += ["ANIM_begin", *((DRIVEN,) if anim is True else anim)]
     rows += [f"TRIS 0 {len(idx)}"]
     if anim:
         rows += ["ANIM_end"]
@@ -115,6 +120,25 @@ def test_no_swap_without_every_witness(tmp_path, lib, case):
     n = 10 if case == "few" else 50
     assert SW.plan_swaps(str(tmp_path / "p"), ["BaggageCar1.obj"], {0: n},
                          exports_of) == {}
+
+
+@pytest.mark.parametrize("rows", [
+    ("ANIM_trans 0 0 0 0 0 0 0 1 none",),
+    ("ANIM_rotate 0 1 0 180 180 0 1 sim/flightmodel/position/psi",),
+    ("ANIM_rotate 1 0 0 0 90 0 1 none", "ANIM_hide 1 2 none"),
+    ("ANIM_trans_begin sim/time/total_running_time_sec",
+     "ANIM_trans_key 0 0 0 0", "ANIM_trans_key 1 0 0 0", "ANIM_trans_end"),
+])
+def test_a_constant_animation_is_no_motion(tmp_path, lib, rows):
+    """#2421: a parked van whose parts sit in ANIM blocks that never move
+    (dataref ``none``, or keys that agree) is still and is swapped."""
+    files, add, exports_of = lib
+    add(CART_LIB, LIB_CART)
+    put(tmp_path, "p/BaggageCar1.obj",
+        obj((-0.3, 3.2), (0, 1.8), (-1.5, 0), tris=6000, anim=rows))
+    got = SW.plan_swaps(str(tmp_path / "p"), ["BaggageCar1.obj"], {0: 50},
+                        exports_of)
+    assert got["BaggageCar1.obj"]["to"] == CART_LIB
 
 
 def test_the_head_lights_decide_the_turn_and_the_lights_are_kept(tmp_path, lib):

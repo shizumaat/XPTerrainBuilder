@@ -12,6 +12,7 @@ by the caller's ``on_choose(row, mode)``.
 
 import O4_Custom_Patch_Use as CUSTOM_USE
 import O4_Custom_Patches as CUSTOM_PATCHES
+import O4_Qt_Theme as THEME
 from O4_Qt_Widgets import shrink_in_row, wrap_and_never_widen
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -72,7 +73,7 @@ class CustomPatchUseList(QWidget):
             warning = QLabel(WARNING_MARK + row["warning"]
                              if row.get("warning") else "")
             wrap_and_never_widen(warning)
-            warning.setStyleSheet("color: palette(placeholder-text);")
+            THEME.tint(warning, "secondary")
             warning.setVisible(bool(row.get("warning")))
             self._layout.addWidget(warning)
             self.warnings[row["icao"]] = warning

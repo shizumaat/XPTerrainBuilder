@@ -18,6 +18,7 @@ import threading
 import time
 
 import O4_Qt_Latest_Probe as QTPROBE
+import O4_Qt_Theme as THEME
 from o4_engine import library as LIB
 from O4_Qt_Widgets import wrap_and_never_widen
 from patch_library import scan as SCAN
@@ -150,7 +151,7 @@ def _run(work, signal):
 
 def _caption(text=""):
     label = QLabel(text)
-    label.setStyleSheet("color: gray;")
+    THEME.tint(label, "secondary")
     wrap_and_never_widen(label)
     return label
 

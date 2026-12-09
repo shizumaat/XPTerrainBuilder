@@ -8,9 +8,18 @@ airport indexing.
 
 import os
 import sys
-import O4_Glossary as GLOSSARY
-import O4_Text_Files as TEXT
 
+import O4_Glossary as GLOSSARY
+import O4_Qt_Theme as THEME
+import O4_Settings_Presets as PRESETS
+import O4_Text_Files as TEXT
+from O4_Qt_Detail_Combo import DetailCombo
+from O4_Qt_Preset_Cards import PresetCards
+from O4_Qt_Widgets import (
+    ElidedRowLabel,
+    may_be_squeezed,
+    wrap_and_never_widen,
+)
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
@@ -24,15 +33,6 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QVBoxLayout,
     QWidget,
-)
-
-import O4_Settings_Presets as PRESETS
-from O4_Qt_Detail_Combo import DetailCombo
-from O4_Qt_Preset_Cards import PresetCards
-from O4_Qt_Widgets import (
-    ElidedRowLabel,
-    may_be_squeezed,
-    wrap_and_never_widen,
 )
 
 # No "Folders" step: every build goes into the World folder (RULINGS
@@ -95,6 +95,23 @@ def xplane_problem(path):
 def looks_like_xplane(path):
     return xplane_problem(path) is None
 
+
+
+#: What a valid X-Plane folder unlocks, one line each.
+UNLOCKS = (
+    "Custom Scenery — tiles install with one click",
+    "Global Airports — map search by ICAO, name, city, country",
+    "CIFP — runways, taxiways and aprons graded to their real profiles",
+)
+
+
+def _unlock_html(problem):
+    """The X-Plane page's verdict: a check per unlock, or the problem."""
+    if problem is not None:
+        return "<span style='color: %s;'>%s</span>" % (
+            THEME.role_css("error"), problem)
+    check = "<span style='color: %s;'>✓</span> " % THEME.role_css("success")
+    return "<br>".join(check + line for line in UNLOCKS)
 
 class OnboardingWizard(QDialog):
     """Mockup-faithful wizard: step rail on the left, content right."""
@@ -300,9 +317,8 @@ class OnboardingWizard(QDialog):
     def _set_step(self, index):
         self.stack.setCurrentIndex(index)
         for i, lbl in enumerate(self._step_labels):
-            lbl.setStyleSheet(
-                "font-weight: bold;" if i == index else "color: gray;"
-            )
+            THEME.tint(THEME.heading(lbl, i == index),
+                       None if i == index else "secondary")
         self.back_btn.setVisible(index > 0)
         self.next_btn.setText(
             "Finish" if index == len(STEPS) - 1 else "Continue"
@@ -359,19 +375,7 @@ class OnboardingWizard(QDialog):
 
     def _xplane_changed(self, text):
         problem = xplane_problem(text.strip())
-        if problem is None:
-            self.unlock_label.setText(
-                "<span style='color:green'>✓</span> Custom Scenery — tiles "
-                "install with one click<br>"
-                "<span style='color:green'>✓</span> Global Airports — map "
-                "search by ICAO, name, city, country<br>"
-                "<span style='color:green'>✓</span> CIFP — runways, taxiways "
-                "and aprons graded to their real profiles"
-            )
-        else:
-            self.unlock_label.setText(
-                "<span style='color:#b00'>%s</span>" % problem
-            )
+        THEME.render(self.unlock_label, lambda: _unlock_html(problem))
         if hasattr(self, "next_btn"):
             self.next_btn.setEnabled(
                 self.stack.currentIndex() != STEPS.index("X-Plane")

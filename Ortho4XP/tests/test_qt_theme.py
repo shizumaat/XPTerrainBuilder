@@ -1,0 +1,270 @@
+"""The Qt window's look follows the platform, light and dark (spec
+``docs/specs/qt-native-platform-20261208.md`` Phase 1; owner RULINGS
+2026-12-08t).
+
+1. The census ratchet: no chrome ``O4_Qt_*.py`` names a color, a pixel
+   font size or a font weight; they ask ``O4_Qt_Theme`` for a role.  The
+   overlay files (drawn on the map, the 3D preview or imagery) keep their
+   own colors, and so does a line that says why (``# own color: …``).
+2. Contrast: every role a label can carry reads >= 4.5:1 on the
+   window and the base of both schemes.
+3. A scheme switch re-tints every tagged widget and re-renders rich text.
+4. Notes follow the text size (#827).
+5. Screenshots, light and dark, to ``$O4_QT_SHOTS`` when it is set
+   (offscreen: our palette, not the platform's; the real platforms are
+   ``.github/workflows/win-qt-screens.yml``'s).
+"""
+
+import ast
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+SRC = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC))
+
+import pytest  # noqa: E402
+
+pytest.importorskip("PySide6")
+
+import O4_Qt_Text_Scale as QTTEXT  # noqa: E402
+import O4_Qt_Theme as THEME  # noqa: E402
+from PySide6.QtGui import QColor, QPalette  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox  # noqa: E402
+
+#: Drawn on the map, the 3D preview or imagery: colors of their own
+#: (spec section 3.4), as the Mac's map keeps its own.
+OVERLAY_FILES = {
+    "Map", "Map_Labels", "Map_Key", "Map_Favorite", "Map_World", "Map_Legend",
+    "Map_Controls", "Map_Hint", "Fly_Layer", "Patch_Overlay", "Patch_Gestures",
+    "Patch_Toolbar", "Tile_Band", "Pack_Outlines", "Terrain_Relief", "Reticle",
+    "Selection_Ring", "Rotate_Cursor", "Object_Inspector", "Live_Preview",
+    "Theme",
+}
+OWN_COLOR = "# own color"
+CHROME_LOOK = re.compile(
+    r"""["']\#[0-9a-f]{3,8}["']"""
+    r"""|color:\s*(\#|gray|grey|green|red|orange|white|black|yellow|blue)"""
+    r"""|QColor\(\s*(\d|["']\#|["'][a-z]|0x)"""
+    r"""|rgba?\(|font-size:\s*\d+px|font-weight|<font\s+color"""
+    r"""|["'](gray|grey|green|red|orange)["']""",
+    re.IGNORECASE)
+CONTRAST = 4.5
+
+
+def _docstring_lines(tree) -> set:
+    lines = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(body, list) and body and isinstance(body[0], ast.Expr) \
+                and isinstance(getattr(body[0], "value", None), ast.Constant) \
+                and isinstance(body[0].value.value, str):
+            lines.update(range(body[0].lineno, body[0].end_lineno + 1))
+    return lines
+
+
+def chrome_look_lines() -> list:
+    """``file:line: text`` of every chrome line that names its own look."""
+    found = []
+    for path in sorted(SRC.glob("O4_Qt_*.py")):
+        name = path.stem[len("O4_Qt_"):]
+        if name in OVERLAY_FILES or name.startswith("Preview3D"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        skip = _docstring_lines(ast.parse(text))
+        for number, line in enumerate(text.splitlines(), 1):
+            code = line.strip()
+            if number in skip or code.startswith("#") or OWN_COLOR in line:
+                continue
+            if CHROME_LOOK.search(line):
+                found.append("%s:%d: %s" % (path.name, number, code))
+    return found
+
+
+def test_no_chrome_file_names_a_color_size_or_weight():
+    assert chrome_look_lines() == []
+
+
+def test_the_census_sees_a_literal():
+    assert CHROME_LOOK.search('label.setStyleSheet("color: gray; font-size: 11px;")')
+    assert CHROME_LOOK.search('WARNING = "#D9822B"')
+    assert not CHROME_LOOK.search('line.setStyleSheet("color: palette(mid);")')
+    assert not CHROME_LOOK.search("# issue #827")
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    THEME.install(app)
+    yield app
+    THEME.set_appearance("system")
+
+
+@pytest.fixture
+def appearance(qapp):
+    yield THEME.set_appearance
+    THEME.set_appearance("system")
+
+
+def _luminance(color: QColor) -> float:
+    def channel(value):
+        value /= 255.0
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+    return (0.2126 * channel(color.red()) + 0.7152 * channel(color.green())
+            + 0.0722 * channel(color.blue()))
+
+
+def _contrast(a: QColor, b: QColor) -> float:
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_every_role_reads_on_window_and_base(appearance, scheme):
+    appearance(scheme)
+    assert THEME._scheme() == scheme
+    palette = QApplication.instance().palette()
+    low = {}
+    for role in THEME.ROLES:
+        if role in ("tertiary", "selection"):
+            continue      # the Mac's .tertiary is faint by design; selection is a fill
+        for back in (QPalette.Window, QPalette.Base):
+            ratio = _contrast(THEME.color(role), palette.color(back))
+            if ratio < CONTRAST:
+                low[(role, back.name)] = round(ratio, 2)
+    assert low == {}
+
+
+def test_a_scheme_switch_reaches_every_tagged_widget(appearance):
+    label = THEME.tint(QLabel("warn"), "warning")
+    note = THEME.note("note")
+    rich = THEME.render(QLabel(), lambda: "<span style='color: %s'>x</span>"
+                        % THEME.role_css("error"))
+    seen = []
+    for scheme in ("light", "dark", "light"):
+        appearance(scheme)
+        assert label.palette().color(QPalette.WindowText) == THEME.color("warning")
+        assert note.palette().color(QPalette.WindowText) == THEME.color("secondary")
+        assert THEME.role_css("error") in rich.text()
+        seen.append(THEME.role_css("error"))
+    assert seen[0] != seen[1] and seen[0] == seen[2]
+    THEME.tint(label, None)
+    assert not label.property(THEME.ROLE_PROPERTY) and not label.palette().resolveMask()
+
+
+def test_system_takes_the_module_palette_away(appearance):
+    app = QApplication.instance()
+    appearance("dark")
+    assert app.palette().color(QPalette.Window).lightness() < 128
+    appearance("system")
+    assert THEME.appearance() == "system"
+    assert app.palette().color(QPalette.Window) == app.style().standardPalette().color(
+        QPalette.Window)
+
+
+def test_notes_follow_the_text_size(qapp):
+    note = THEME.note("a note")
+    try:
+        before = note.font().pointSizeF()
+        QTTEXT.apply_text_scale(1.6)
+        assert note.font().pointSizeF() > before
+    finally:
+        QTTEXT.apply_text_scale(1.0)
+    assert note.font().pointSizeF() == pytest.approx(before)
+
+
+def test_a_heading_is_semibold_and_keeps_its_size(qapp):
+    label = THEME.heading(THEME.note("h"))
+    assert label.font().weight() == label.font().Weight.DemiBold
+    assert label.font().pointSizeF() == pytest.approx(THEME._caption_points())
+    THEME.heading(label, False)
+    assert label.font().weight() == label.font().Weight.Normal
+
+
+@pytest.fixture
+def window(qapp, tmp_path, monkeypatch):
+    import O4_Qt_GUI as GUI
+
+    prefs = tmp_path / "prefs.json"
+    prefs.write_text(json.dumps({"output_dir": str(tmp_path)}), encoding="utf-8")
+    monkeypatch.setattr(GUI, "PREFS_FILE", str(prefs))
+    monkeypatch.setattr(GUI.FNAMES, "Tile_dir", str(tmp_path))
+    monkeypatch.setattr(GUI, "TILE_SCAN_CACHE_FILE", str(tmp_path / "scan.json"))
+    saved_stdout = sys.stdout
+    win = GUI.MainWindow()
+    monkeypatch.setattr(win, "refresh_tiles", lambda: None)
+    try:
+        yield win
+    finally:
+        win._building = False
+        win.close()
+        win.deleteLater()
+        sys.stdout = saved_stdout
+        THEME.set_appearance("system")
+
+
+def _shot(widget, name):
+    """``widget``'s picture; saved to ``$O4_QT_SHOTS`` when set."""
+    for _ in range(6):
+        QApplication.processEvents()
+    image = widget.grab().toImage()
+    folder = os.environ.get("O4_QT_SHOTS")
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+        image.save(os.path.join(folder, "%s.png" % name))
+    return image
+
+
+def _window_color(image) -> QColor:
+    """The commonest color along the picture's right edge (window chrome)."""
+    counts = {}
+    for y in range(0, image.height(), 7):
+        rgb = image.pixel(image.width() - 3, y)
+        counts[rgb] = counts.get(rgb, 0) + 1
+    return QColor(max(counts, key=counts.get))
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_window_settings_and_a_box_draw_in_the_scheme(window, scheme):
+    import O4_Qt_Settings as QTSET
+
+    window.show()
+    THEME.set_appearance(scheme)
+    images = {"main": _shot(window, "%s-main" % scheme)}
+    dialog = QTSET.SettingsWindow(window.prefs, [], window.output_dir(), window)
+    try:
+        dialog.show()
+        for key in [k for k in dialog.sidebar._keys if k]:
+            dialog.sidebar.select(key)
+            images["settings-" + key] = _shot(dialog, "%s-settings-%s" % (scheme, key))
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+    box = QMessageBox(QMessageBox.Icon.Question, "Remove tile",
+                      "Remove this tile from the World pack?",
+                      QMessageBox.StandardButton.Cancel, window)
+    box.show()
+    images["box"] = _shot(box, "%s-message-box" % scheme)
+    box.close()
+    for name, image in images.items():
+        assert not image.isNull() and image.width() > 50, name
+        dark = _window_color(image).lightness() < 128
+        assert dark == (scheme == "dark"), name
+
+
+def test_settings_offers_the_appearance_choice(window, appearance):
+    import O4_Qt_Settings as QTSET
+
+    dialog = QTSET.SettingsWindow(window.prefs, [], window.output_dir(), window)
+    try:
+        combo = dialog.application_section.appearance_combo
+        assert [combo.itemText(i) for i in range(combo.count())] == [
+            "System", "Light", "Dark"]
+        combo.setCurrentIndex(2)
+        assert THEME.appearance() == "dark" and THEME._scheme() == "dark"
+        assert dialog.result_prefs()[THEME.PREF_KEY] == "dark"
+    finally:
+        dialog.deleteLater()

@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import O4_Imagery_OnDemand_Text as TEXT
+import O4_Qt_Theme as THEME
 from O4_Qt_Icon_Button import IconButton
 from O4_Qt_Row_Glyphs import star_icon
 from PySide6.QtCore import Signal
@@ -25,7 +26,6 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWi
 
 __all__ = ["FollowStatusLine", "FavoriteStar", "PinRefused", "pin_tile"]
 
-NOTE_STYLE = "color: gray; font-size: 11px;"
 
 
 class PinRefused(Exception):
@@ -83,7 +83,7 @@ class FollowStatusLine(QWidget):
         layout.addLayout(top)
         self.detail = QLabel("")
         self.detail.setWordWrap(True)
-        self.detail.setStyleSheet(NOTE_STYLE)
+        THEME.caption(self.detail)
         self.detail.setVisible(False)
         layout.addWidget(self.detail)
         self.reload_row = QWidget()

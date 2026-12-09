@@ -19,27 +19,32 @@ from __future__ import annotations
 
 import typing as _t
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QVBoxLayout, QWidget)
-
 import O4_Glossary as GLOSSARY
 import O4_Qt_Patch_Elevation_Dialog as ELEVDIALOG
 import O4_Qt_Patch_Reference as REFERENCE
-import O4_Qt_Patch_ShapePick as PICK
 import O4_Qt_Patch_Shape_Alt as SHAPEALT
-import O4_Qt_Text_Scale as QTTEXT
+import O4_Qt_Patch_ShapePick as PICK
+import O4_Qt_Theme as THEME
 import O4_Version
 from O4_Qt_Patch_Controller import PatchController, built_date_text
 from O4_Qt_Patch_Elevation import parse_number
 from O4_Qt_Patch_Geometry import role_name
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 __all__ = ["PatchPanel", "parse_number", "source_line", "node_lat_lon", "FEET_PER_METRE"]
 
 FEET_PER_METRE = 3.280839895
-STALE_COLOR = "#F29419"
-SELECTION_COLOR = "#FFD60A"
 #: How long a "Copied" note stays (ms; the Mac's ``copiedNoteSeconds``).
 COPIED_NOTE_MS = 1500
 
@@ -55,15 +60,6 @@ def source_line(patch, file_mtime: float | None) -> str:
 
 def _plural(n: int, word: str) -> str:
     return "%s %s%s" % (format(n, ","), word, "" if n == 1 else "s")
-
-
-def _note(text: str = "", color: str | None = None) -> QLabel:
-    label = QLabel(text)
-    label.setWordWrap(True)
-    # One point under the app font, following the text scale (#827).
-    QTTEXT.size_text(label, points=max(QTTEXT.base_points() - 1, 8))
-    label.setStyleSheet("color: %s;" % color if color else "color: palette(mid);")
-    return label
 
 
 class _ClickLabel(QLabel):
@@ -82,7 +78,7 @@ def _row(key: str, clickable: bool = False) -> tuple[QWidget, QLabel]:
     h = QHBoxLayout(w)
     h.setContentsMargins(0, 0, 0, 0)
     k = QLabel(key)
-    k.setStyleSheet("color: palette(mid);")
+    THEME.tint(k, "secondary")
     v = _ClickLabel() if clickable else QLabel()
     v.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     if clickable:
@@ -103,7 +99,7 @@ def _field(label: str, placeholder: str, apply: _t.Callable[[float], _t.Any],
     h.setContentsMargins(0, 0, 0, 0)
     h.setSpacing(6)
     k = QLabel(label)
-    k.setStyleSheet("color: palette(mid);")
+    THEME.tint(k, "secondary")
     k.setMinimumWidth(48)
     edit = QLineEdit()
     edit.setPlaceholderText(placeholder)
@@ -154,14 +150,14 @@ class PatchPanel(QGroupBox):
         self.model = controller.model
         v = QVBoxLayout(self)
         v.setSpacing(6)
-        self.status = _note()
+        self.status = THEME.note()
         v.addWidget(self.status)
         self.source_row, self.source_value = _row("Source")
         self.shapes_row, self.shapes_value = _row("Shapes")
         v.addWidget(self.source_row)
         v.addWidget(self.shapes_row)
-        self.mesh_note = _note()
-        self.stale_note = _note(STALE_EDITED, STALE_COLOR)
+        self.mesh_note = THEME.note()
+        self.stale_note = THEME.note(STALE_EDITED, "warning")
         v.addWidget(self.mesh_note)
         v.addWidget(self.stale_note)
         self.inspector = self._make_inspector()
@@ -182,8 +178,9 @@ class PatchPanel(QGroupBox):
         v.setContentsMargins(0, 4, 0, 0)
         v.setSpacing(6)
         m = self.model
-        self.hint = _note("Click a node or a line to select it (a line selects its whole shape); "
-                          "⇧-click or ⇧-drag to select several.")
+        self.hint = THEME.note(
+            "Click a node or a line to select it (a line selects its whole shape); "
+            "⇧-click or ⇧-drag to select several.")
         v.addWidget(self.hint)
         # one node
         self.single = QWidget()
@@ -191,10 +188,10 @@ class PatchPanel(QGroupBox):
         s.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
         self.node_title = QLabel()
-        self.node_title.setStyleSheet("font-weight: 600;")
+        THEME.heading(self.node_title)
         head.addWidget(self.node_title)
         head.addStretch(1)
-        self.node_count_note = _note("1 selected")
+        self.node_count_note = THEME.note("1 selected")
         head.addWidget(self.node_count_note)
         s.addLayout(head)
         self.lat_row, self.lat_value = _row("lat", clickable=True)
@@ -205,9 +202,9 @@ class PatchPanel(QGroupBox):
         s.addWidget(self.lon_row)
         alt_row, self.alt_edit = _field("Elevation", "", m.set_selection_alt, button=False)
         s.addWidget(alt_row)
-        self.alt_note = _note()
+        self.alt_note = THEME.note()
         s.addWidget(self.alt_note)
-        self.used_by = _note()
+        self.used_by = THEME.note()
         s.addWidget(self.used_by)
         self.delete_one = QPushButton("Delete node")
         self.delete_one.clicked.connect(m.delete_selection)
@@ -219,13 +216,13 @@ class PatchPanel(QGroupBox):
         u.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
         self.multi_title = QLabel()
-        self.multi_title.setStyleSheet("font-weight: 600;")
+        THEME.heading(self.multi_title)
         self.multi_range = QLabel()
         head.addWidget(self.multi_title)
         head.addStretch(1)
         head.addWidget(self.multi_range)
         u.addLayout(head)
-        self.multi_note = _note()
+        self.multi_note = THEME.note()
         u.addWidget(self.multi_note)
         set_row, self.set_edit = _field("Set to", "—", m.set_selection_alt, button=True)
         off_row, self.offset_edit = _field("Offset", "+0.50", m.offset_selection_alt, button=True)
@@ -245,8 +242,8 @@ class PatchPanel(QGroupBox):
         s.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
         self.shape_title = QLabel()
-        self.shape_title.setStyleSheet("font-weight: 600;")
-        self.shape_id = _note()
+        THEME.heading(self.shape_title)
+        self.shape_id = THEME.note()
         head.addWidget(self.shape_title)
         head.addStretch(1)
         head.addWidget(self.shape_id)
@@ -258,8 +255,8 @@ class PatchPanel(QGroupBox):
             s.addWidget(row)
         self.shape_alt = SHAPEALT.ShapeAltBox(self.model)   # #2137
         s.addWidget(self.shape_alt)
-        self.shape_mesh_note = _note()
-        self.shape_extra_note = _note()
+        self.shape_mesh_note = THEME.note()
+        self.shape_extra_note = THEME.note()
         s.addWidget(self.shape_mesh_note)
         s.addWidget(self.shape_extra_note)
         copy_row = QHBoxLayout()
@@ -267,13 +264,13 @@ class PatchPanel(QGroupBox):
         self.copy_shape.setToolTip("Copies a text block that identifies this shape, "
                                    "for an issue report.")
         self.copy_shape.clicked.connect(self.copy_shape_reference)
-        self.shape_copied = _note("Copied")
+        self.shape_copied = THEME.note("Copied")
         self.shape_copied.setVisible(False)
         copy_row.addWidget(self.copy_shape)
         copy_row.addWidget(self.shape_copied)
         copy_row.addStretch(1)
         s.addLayout(copy_row)
-        s.addWidget(_note("Drag a selected shape to move it; nodes it shares with other "
+        s.addWidget(THEME.note("Drag a selected shape to move it; nodes it shares with other "
                           "shapes move too."))
         self.set_elevation = QPushButton(ELEVDIALOG.TITLE)
         self.set_elevation.setToolTip("Give every node of the selected shapes one elevation")
@@ -298,17 +295,17 @@ class PatchPanel(QGroupBox):
         v.setContentsMargins(0, 4, 0, 0)
         v.setSpacing(6)
         c = self.controller
-        self.rebuild_note = _note()
+        self.rebuild_note = THEME.note()
         self.rebuild_button = QPushButton("Rebuild tile")
         self.rebuild_button.clicked.connect(c.rebuild_tile)
-        self.hand_made_note = _note()
+        self.hand_made_note = THEME.note()
         v.addWidget(self.rebuild_note)
         v.addWidget(self.rebuild_button)
         v.addWidget(self.hand_made_note)
         self.confirm = QFrame()
-        self.confirm.setStyleSheet("QFrame { background: rgba(242,148,25,30); border-radius: 6px; }")
+        self.confirm.setFrameShape(QFrame.StyledPanel)
         cv = QVBoxLayout(self.confirm)
-        self.confirm_text = _note()
+        self.confirm_text = THEME.note()
         cv.addWidget(self.confirm_text)
         ch = QHBoxLayout()
         ch.addStretch(1)
@@ -320,11 +317,11 @@ class PatchPanel(QGroupBox):
         ch.addWidget(self.confirm_button)
         cv.addLayout(ch)
         v.addWidget(self.confirm)
-        self.error_note = _note("", "orange")
+        self.error_note = THEME.note("", "warning")
         v.addWidget(self.error_note)
         row = QHBoxLayout()
         self.unsaved_label = QLabel()
-        self.unsaved_label.setStyleSheet("color: %s;" % SELECTION_COLOR)
+        THEME.tint(self.unsaved_label, "warning")
         row.addWidget(self.unsaved_label)
         row.addStretch(1)
         self.revert_button = QPushButton(GLOSSARY.TERMS["undo_edits"])
@@ -364,7 +361,7 @@ class PatchPanel(QGroupBox):
                   c.NO_PATCH: ("No ground shape was built for this airport." if c.tile_built
                                else "Build this tile first.")}.get(c.state, "")
         self.status.setText(status)
-        self.status.setStyleSheet("color: orange;" if c.state == c.FAILED else "color: palette(mid);")
+        THEME.tint(self.status, "warning" if c.state == c.FAILED else "secondary")
         self.status.setVisible(bool(status))
         for w in (self.source_row, self.shapes_row):
             w.setVisible(loaded)

@@ -23,7 +23,6 @@ pytest.importorskip("PySide6")
 
 import O4_Qt_Activity_List as QTACT  # noqa: E402
 import O4_Qt_GUI as GUI  # noqa: E402
-import O4_Qt_Selection_Ring as RING  # noqa: E402
 from PySide6.QtCore import QItemSelectionModel  # noqa: E402
 from PySide6.QtGui import QColor, QPalette  # noqa: E402
 from PySide6.QtWidgets import QAbstractItemView, QApplication  # noqa: E402
@@ -67,9 +66,16 @@ def window(qapp, tmp_path, monkeypatch):
 
 
 def test_the_map_ring_is_the_palette_highlight(qapp):
-    palette = QPalette()
+    import O4_Qt_Theme as THEME
+
+    saved = QPalette(qapp.palette())
+    palette = QPalette(saved)
     palette.setColor(QPalette.Highlight, QColor("#123456"))
-    assert RING.ring_color(palette) == QColor("#123456")
+    qapp.setPalette(palette)
+    try:
+        assert THEME.color("selection") == QColor("#123456")
+    finally:
+        qapp.setPalette(saved)
 
 
 def test_the_list_is_a_native_multi_selection_view(window):

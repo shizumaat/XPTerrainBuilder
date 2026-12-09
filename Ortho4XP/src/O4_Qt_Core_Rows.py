@@ -16,6 +16,7 @@ import O4_Activity_Order as ACTORDER
 import O4_File_Names as FNAMES
 import O4_Imagery_OnDemand_Text as TEXT
 import O4_Qt_Text_Scale as QTTEXT
+import O4_Qt_Theme as THEME
 from O4_Qt_Icon_Button import FlatButton
 from O4_Qt_Widgets import ElidedRowLabel
 from PySide6.QtCore import QSize, Qt, Signal
@@ -39,18 +40,18 @@ def _fraction(event):
 
 class CoreRow(QWidget):
     """One tile's row; :meth:`show_progress` repaints it from an
-    ``ImageryCoresProgress``.  ``stop_icon``/``icon_pt``, ``tone_colors``
-    (``O4_Activity_Order.status_tone`` -> colour), ``small_px`` and
+    ``ImageryCoresProgress``.  ``stop_icon``/``icon_pt``, ``tone_roles``
+    (``O4_Activity_Order.status_tone`` -> ``O4_Qt_Theme`` role), ``small_px`` and
     ``margins`` are the build rows' own, so the two kinds of row match."""
 
     #: The user pressed stop: ``(lat, lon)``.
     stop_requested = Signal(object)
 
-    def __init__(self, tile, stop_icon, icon_pt, tone_colors, small_px,
+    def __init__(self, tile, stop_icon, icon_pt, tone_roles, small_px,
                  margins=(0, 0, 0, 0), parent=None):
         super().__init__(parent)
         self.tile = (int(tile[0]), int(tile[1]))
-        self._tones = tone_colors
+        self._tones = tone_roles
         self.running = True
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*margins)
@@ -84,9 +85,9 @@ class CoreRow(QWidget):
         self.running = state == "active"
         self.status.setText(TEXT.cores_row_status(
             state, event.done, event.total, event.failed))
-        self.status.setStyleSheet("color: %s;" % self._tones[
+        THEME.tint(self.status, self._tones[
             ACTORDER.status_tone(state, state, False)])
-        self.title.setStyleSheet("" if self.running else "color: gray;")
+        THEME.tint(self.title, None if self.running else "secondary")
         self.bar.setValue(int(round(_fraction(event) * 1000)))
         self.stop.setVisible(self.running)
 

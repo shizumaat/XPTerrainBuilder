@@ -16,6 +16,7 @@ World folder the app did not make (``world_foreign``: a link) gets
 from __future__ import annotations
 
 import O4_Qt_Convert_Tiles as QTCONVERT
+import O4_Qt_Theme as THEME
 import O4_Storage_Text as STORAGE_TEXT
 from O4_Qt_Library import emit_from_thread
 from PySide6.QtCore import QObject, Signal
@@ -42,7 +43,6 @@ ADVANTAGES = ("One disk budget: everything the app keeps fits the space you "
 NOTE = ("Quit X-Plane first. Not now: ask again from Settings ▸ Storage ▸ "
         "Convert existing tiles.")
 MOVE, NOT_NOW, DONE = "Move…", "Not now", "Done"
-NOTE_STYLE = "color: gray; font-size: 11px;"
 
 
 class OnboardDialog(QDialog):
@@ -64,7 +64,7 @@ class OnboardDialog(QDialog):
             layout.addWidget(label)
         note = QLabel(NOTE)
         note.setWordWrap(True)
-        note.setStyleSheet(NOTE_STYLE)
+        THEME.caption(note)
         layout.addWidget(note)
         self.body = layout
         row = QHBoxLayout()

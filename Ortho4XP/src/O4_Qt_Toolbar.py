@@ -25,7 +25,7 @@ style (Fusion on Linux, windows11 on Windows, macOS):
 from __future__ import annotations
 
 from O4_Qt_Icon_Button import ink, vector_icon
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QImage, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -46,9 +46,10 @@ __all__ = ["BUTTON_QSS", "FilterButton", "SEGMENTED_QSS",
 #: The toolbar glyphs' size, in points (the Mac toolbar's SF Symbols);
 #: every glyph button on the toolbar shows its glyph at this size.
 GLYPH_PT = 16
-#: The search field's width range (its placeholder decides within it).
+#: The search field's narrowest width; its placeholder decides above it
+#: (measured from the style, again on every font change: View ▸ Bigger
+#: Text and the platform font must never clip it).
 SEARCH_MIN_PX = 220
-SEARCH_MAX_PX = 380
 
 #: The toolbar's bordered button look (Build · Fly's segments and the
 #: Filter and side-panel buttons, owner 2026-12-08: "Like the build/fly
@@ -239,10 +240,46 @@ def match_heights(*widgets) -> None:
 
 def decorate_search_field(edit: QLineEdit):
     """The magnifier leading the field and a clear button trailing it; a
-    fixed width that shows the whole placeholder in the platform's font
-    (Mac: 220 pt, which its smaller system font fills the same)."""
+    fixed width that shows the whole placeholder in the field's font
+    (Mac: 220 pt, which its smaller system font fills the same), kept on
+    every font or style change."""
     edit.addAction(search_icon(), QLineEdit.LeadingPosition)
     edit.setClearButtonEnabled(True)
-    text = edit.fontMetrics().horizontalAdvance(edit.placeholderText())
-    edit.setFixedWidth(max(SEARCH_MIN_PX, min(SEARCH_MAX_PX, text + 72)))
+    edit.installEventFilter(_SearchFit(edit))
+    _fit_search_field(edit)
     return edit
+
+
+def _search_field_width(edit: QLineEdit) -> int:
+    """The width that shows ``edit``'s whole placeholder between its
+    magnifier and clear button: the style's line-edit frame around the
+    text, plus both side buttons (Qt's side widget: icon + 6 px, and a
+    quarter icon of margin) and the cursor margins."""
+    style = edit.style()
+    icon = style.pixelMetric(QStyle.PM_SmallIconSize, None, edit)
+    side = icon + 6 + icon // 4
+    metrics = edit.fontMetrics()
+    text = metrics.horizontalAdvance(edit.placeholderText())
+    margins = edit.textMargins()
+    option = QStyleOptionFrame()
+    edit.initStyleOption(option)
+    framed = style.sizeFromContents(
+        QStyle.CT_LineEdit, option,
+        QSize(text + 4 + margins.left() + margins.right(), metrics.height()),
+        edit).width()
+    return max(SEARCH_MIN_PX, framed + 2 * side)
+
+
+def _fit_search_field(edit: QLineEdit) -> None:
+    """Give ``edit`` :func:`_search_field_width`."""
+    width = _search_field_width(edit)
+    if edit.width() != width or edit.minimumWidth() != width:
+        edit.setFixedWidth(width)
+
+
+class _SearchFit(QObject):
+    def eventFilter(self, watched, event):       # noqa: N802 (Qt API)
+        if event.type() in (QEvent.FontChange, QEvent.StyleChange,
+                            QEvent.Show):
+            _fit_search_field(watched)
+        return False

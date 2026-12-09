@@ -62,7 +62,7 @@ def row_margins(style):
 #: a selected row's bar: the fill (``%s``: the selection's text colour)
 #: on a dark translucent track, whatever the accent colour is
 EMPHASIZED_BAR_STYLE = (
-    "QProgressBar { background: rgba(0, 0, 0, 72); border: none;"
+    "QProgressBar { background: rgba(0, 0, 0, 72); border: none;"  # own color: on the selection
     " border-radius: 3px; }"
     "QProgressBar::chunk { background: %s; border-radius: 3px; }")
 

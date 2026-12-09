@@ -23,9 +23,11 @@ card's ``LibraryMatchList``).
 import threading
 
 import O4_Glossary as GLOSSARY
+import O4_Qt_Ask as ASK
 import O4_Qt_Custom_Patch_Use as QTCUSTOMUSE
 import O4_Qt_Patch_Library as PATCHLIB
 import O4_Qt_Row_Glyphs as QTGLYPHS
+import O4_Qt_Theme as THEME
 from O4_Qt_Icon_Button import ICON_PT, FlatButton
 from O4_Qt_Widgets import WrappingCheckBox, never_widen, wrap_and_never_widen
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
@@ -124,11 +126,8 @@ def confirm_fit(parent, question: str) -> bool:
     the default; no question (no custom patch) is a yes."""
     if not question:
         return True
-    box = QMessageBox(QMessageBox.Warning, GLOSSARY.TERMS["fit_buildings"],
-                      question, QMessageBox.Ok | QMessageBox.Cancel, parent)
-    box.button(QMessageBox.Ok).setText("Continue")
-    box.setDefaultButton(QMessageBox.Cancel)
-    return box.exec() == QMessageBox.Ok
+    return ASK.confirm(parent, GLOSSARY.TERMS["fit_buildings"], question,
+                       "Continue", destructive=True)
 
 
 class _Bridge(QObject):
@@ -232,7 +231,7 @@ class AirportsCard(QGroupBox):
     @staticmethod
     def _caption(text):
         label = QLabel(text)
-        label.setStyleSheet("color: gray;")
+        THEME.tint(label, "secondary")
         wrap_and_never_widen(label)
         return label
 

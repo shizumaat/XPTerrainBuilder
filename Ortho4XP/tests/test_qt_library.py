@@ -100,7 +100,7 @@ def test_rebuild_and_restore_follow_the_selection(app):
 def test_delete_asks_first(app):
     dialog = _dialog()
     asked = []
-    dialog.confirm = lambda title, text: asked.append(text) or False
+    dialog.confirm = lambda title, text, action: asked.append(text) or False
     for i in range(dialog.table.rowCount()):
         if dialog._row_of(i)["tile"] == "+47-122":
             dialog.table.selectRow(i)

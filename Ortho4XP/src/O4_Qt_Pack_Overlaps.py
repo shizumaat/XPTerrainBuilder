@@ -36,6 +36,7 @@ arrives after a build and the next one goes on.
 
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
 from O4_Qt_Choice_Dialog import ChoiceDialog
 from O4_Qt_Icon_Button import FlatButton
 from PySide6.QtWidgets import (
@@ -185,7 +186,7 @@ class _PackOverlapsBox(ChoiceDialog):
         self.setFixedWidth(BOX_WIDTH)
         lay = QVBoxLayout(self)
         heading = QLabel(TITLE)
-        heading.setStyleSheet("font-weight: bold")
+        THEME.heading(heading)
         lay.addWidget(heading)
         self.pickers: dict[str, QComboBox] = {}
         self.scroll = None
@@ -242,7 +243,7 @@ class _PackOverlapsBox(ChoiceDialog):
         self.all_tiles.setChecked(bool(getattr(event, "default", "")))
         lay.addWidget(self.all_tiles)
         note = _wrapped(ALL_TILES_NOTE)
-        note.setStyleSheet("color: gray")
+        THEME.tint(note, "secondary")
         lay.addWidget(note)
         self.modes.buttonToggled.connect(lambda *_a: self._follow_mode())
 

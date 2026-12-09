@@ -10,6 +10,7 @@ function the Mac app reaches through the ``tile_staleness`` command.
 from __future__ import annotations
 
 import O4_Qt_Map_Legend as QTLEGEND
+import O4_Qt_Theme as THEME
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -43,13 +44,14 @@ class TileStaleRow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
         self.title_label = QLabel("⚠ %s: changed since the build" % ROW_TITLE)
+        # own color: the map key's stale swatch, as the Mac's row
         self.title_label.setStyleSheet("color: %s;" % QTLEGEND.STALE_COLOR)
         layout.addWidget(self.title_label)
         self.reasons_label = QLabel("")
         self.reasons_label.setWordWrap(True)
         layout.addWidget(self.reasons_label)
         self.note_label = QLabel(REBUILD_NOTE)
-        self.note_label.setStyleSheet("color: palette(placeholder-text);")
+        THEME.tint(self.note_label, "secondary")
         layout.addWidget(self.note_label)
         self.rebuild_button = QPushButton(REBUILD_BUTTON)
         self.rebuild_button.setToolTip(

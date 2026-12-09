@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import typing as _t
 
+import O4_Qt_Theme as THEME
 from o4_engine import patch_shape_alt as SA
 from O4_Qt_Patch_Elevation import parse_number
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -41,19 +42,12 @@ _TITLES = {SA.ABSOLUTE: LEVEL_TITLE, SA.MEAN_OFFSET: MEAN_OFFSET_TITLE,
 
 HIGH_EDGE_WIDTH = 6.0
 ARROW_LINE = 2.0
-LINE = QColor("#F2F4F8")
-HALO = QColor(11, 13, 18, 140)
+LINE = QColor("#F2F4F8")  # own color: drawn on the map
+HALO = QColor(11, 13, 18, 140)  # own color: drawn on the map
 
 
 def _metres(value: float | None) -> str:
     return "" if value is None else "%.2f" % value
-
-
-def _note() -> QLabel:
-    label = QLabel()
-    label.setWordWrap(True)
-    label.setStyleSheet("color: palette(mid); font-size: 11px;")
-    return label
 
 
 class _Field(QWidget):
@@ -64,7 +58,7 @@ class _Field(QWidget):
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         self.title = QLabel()
-        self.title.setStyleSheet("color: palette(mid);")
+        THEME.tint(self.title, "secondary")
         self.edit = QLineEdit()
         self.edit.setFixedWidth(90)
         h.addWidget(self.title)
@@ -100,11 +94,11 @@ class ShapeAltBox(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(4)
         self.slope_title = QLabel(SLOPE_TITLE)
-        self.slope_title.setStyleSheet("font-weight: 600;")
+        THEME.heading(self.slope_title)
         self.level = _Field(lambda x: model.set_shape_level(self.way_id, x))
         self.high = _Field(lambda x: model.set_slope(self.way_id, "high", x))
         self.low = _Field(lambda x: model.set_slope(self.way_id, "low", x))
-        self.notes = _note()
+        self.notes = THEME.note()
         for w in (self.slope_title, self.level, self.high, self.low, self.notes):
             v.addWidget(w)
         self.setVisible(False)
@@ -225,10 +219,12 @@ class SlopeLayer:
                 c = at(*m["%s_label" % side])
                 w, h = fm.horizontalAdvance(text) + 12, fm.height() + 4
                 box = QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
-                painter.setPen(QPen(QColor(255, 255, 255, 204 if editing else 77), 1))
-                painter.setBrush(QColor(0, 0, 0, 153))
+                # own color: the labels are drawn on the map
+                edge = 204 if editing else 77
+                painter.setPen(QPen(QColor(255, 255, 255, edge), 1))  # own color
+                painter.setBrush(QColor(0, 0, 0, 153))  # own color
                 painter.drawRoundedRect(box, h / 2, h / 2)
-                painter.setPen(QColor("white"))
+                painter.setPen(QColor("white"))  # own color
                 painter.drawText(box, Qt.AlignCenter, text)
                 self.labels.append((box, wid, side, value))
         painter.restore()

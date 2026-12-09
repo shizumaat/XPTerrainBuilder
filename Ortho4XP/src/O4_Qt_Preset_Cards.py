@@ -9,6 +9,9 @@ widget only displays and reports a click: the caller applies the preset
 
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
+import O4_Settings_Presets as PRESETS
+from O4_Qt_Widgets import never_widen, wrap_and_never_widen
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -18,9 +21,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
-import O4_Settings_Presets as PRESETS
-from O4_Qt_Widgets import never_widen, wrap_and_never_widen
 
 __all__ = ["PresetCards"]
 
@@ -52,7 +52,7 @@ class PresetCards(QWidget):
         head.addWidget(title)
         head.addStretch(1)
         self.status_label = QLabel("")
-        self.status_label.setStyleSheet("color: gray;")
+        THEME.tint(self.status_label, "secondary")
         head.addWidget(self.status_label)
         root.addLayout(head)
 
@@ -69,7 +69,7 @@ class PresetCards(QWidget):
             summary = wrap_and_never_widen(QLabel(entry.summary))
             lay.addWidget(summary)
             cost = wrap_and_never_widen(QLabel(entry.cost))
-            cost.setStyleSheet("color: gray; font-size: 11px;")
+            THEME.caption(cost)
             lay.addWidget(cost)
             lay.addStretch(1)
             button = QPushButton("Use")
@@ -83,7 +83,7 @@ class PresetCards(QWidget):
             self.buttons[entry.key] = button
         root.addLayout(row)
         self.note_label = wrap_and_never_widen(QLabel(PRESETS.SECTION_NOTE))
-        self.note_label.setStyleSheet("color: gray; font-size: 11px;")
+        THEME.caption(self.note_label)
         root.addWidget(self.note_label)
         self.current_key = None
 

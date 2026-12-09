@@ -15,12 +15,11 @@ from __future__ import annotations
 import threading
 
 import O4_Mesh_Order as MESH
+import O4_Qt_Theme as THEME
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 __all__ = ["MeshOrderRow", "BUTTONS"]
-
-WARNING_COLOR = "#D9822B"
 
 #: ``kind -> [(button title, action, which pack)]`` — ``first`` is the
 #: highest pack named, ``last`` the lowest (the Mac row: the same).
@@ -51,7 +50,7 @@ class MeshOrderRow(QWidget):
             row_layout.setSpacing(6)
             label = QLabel("")
             label.setWordWrap(True)
-            label.setStyleSheet("color: %s;" % WARNING_COLOR)
+            THEME.tint(label, "warning")
             row_layout.addWidget(label, 1)
             for (title, action, which) in buttons:
                 button = QPushButton(title)

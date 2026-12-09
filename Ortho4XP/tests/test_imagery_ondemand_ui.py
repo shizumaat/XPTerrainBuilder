@@ -439,7 +439,7 @@ def test_storage_makes_all_low_res_after_naming_the_space(qapp, monkeypatch):
     monkeypatch.setattr(section, "refresh", lambda: None)
     asked = []
     monkeypatch.setattr(section, "confirm",
-                        lambda title, message: asked.append((title, message)) or True)
+                        lambda title, message, *_action: asked.append((title, message)) or True)
     store = {"kind": STORAGE.ONDEMAND, "label": "Sharp imagery near flown areas",
              "policy": STORAGE.CACHE, "note": "n", "path": "/p", "bytes": 3e9,
              "apparent_bytes": 3e9, "files": 12, "last_used": None,

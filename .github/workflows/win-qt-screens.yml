@@ -1,5 +1,12 @@
 name: Windows Qt screenshots
 
+# Also the Qt native-platform Phase 0 probe (docs/specs/
+# qt-native-platform-20261208.md section 6): the facts each platform gives
+# (tools/qt_platform_facts.py: styles and style plugins, color scheme,
+# palette, font, metrics, standard keys) and the main window under every
+# Windows style, light and dark (AppsUseLightTheme), plus Linux (xcb under
+# Xvfb) and the frozen Windows bundle's style plugins.
+
 # A review aid, never a gate: screenshots of the Qt window on a real
 # Windows desktop session (the `windows` platform plugin and its native
 # style, not offscreen, not Fusion), at 100 % and at 125 %
@@ -61,6 +68,15 @@ jobs:
             || echo "exit $? after the shots"
           test -s "$RUNNER_TEMP/shots/win100-info.txt"
 
+      # Phase 1 (O4_Qt_Theme): the whole window again with Settings ▸
+      # General ▸ Appearance pinned to Dark while Windows is light.
+      - name: Screenshots at 100 %, Appearance Dark
+        working-directory: Ortho4XP
+        run: |
+          python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --tag win100-dark \
+            --appearance dark || echo "exit $? after the shots"
+          test -s "$RUNNER_TEMP/shots/win100-dark-info.txt"
+
       - name: Screenshots at 125 %
         working-directory: Ortho4XP
         env:
@@ -70,8 +86,128 @@ jobs:
             || echo "exit $? after the shots"
           test -s "$RUNNER_TEMP/shots/win125-info.txt"
 
+      # Each style the app picks (O4_Qt_Theme: windows11 on Windows 11,
+      # Fusion on Windows 10), Windows light then dark.  Qt reads the app
+      # theme from the registry when the process starts.
+      - name: Styles x light/dark
+        working-directory: Ortho4XP
+        continue-on-error: true
+        run: |
+          key='HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          for scheme in light dark; do
+            value=1; [ "$scheme" = dark ] && value=0
+            reg add "$key" //v AppsUseLightTheme //t REG_DWORD //d $value //f
+            for style in windows11 Fusion; do
+              python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --brief \
+                --style "$style" --tag "win-$style-$scheme" \
+                || echo "exit $? after the $style $scheme shots"
+            done
+          done
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: win-qt-screens
           path: ${{ runner.temp }}/shots
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      PYTHONUNBUFFERED: "1"
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: Ortho4XP/requirements.txt
+
+      - name: System libraries for Qt, and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libegl1 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 xvfb
+
+      - name: Install engine packages (as ci.yml)
+        working-directory: Ortho4XP
+        run: |
+          python -m pip install --upgrade pip
+          grep -v '^gdal==' requirements.txt > reqs-ci.txt
+          python -m pip install -r reqs-ci.txt
+
+      - name: Screenshots and facts (xcb under Xvfb)
+        working-directory: Ortho4XP
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --tag linux \
+            || echo "exit $? after the shots"
+          # No desktop theme under Xvfb: Light and Dark are the module's
+          # own palettes (O4_Qt_Theme), System stays light.
+          for appearance in light dark; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --brief \
+              --appearance "$appearance" --tag "linux-Fusion-$appearance" \
+              || echo "exit $? after the $appearance shots"
+          done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            python tools/qt_screens.py --out "$RUNNER_TEMP/shots" \
+            --appearance dark --tag linux-dark \
+            || echo "exit $? after the dark shots"
+          test -s "$RUNNER_TEMP/shots/linux-info.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-qt-screens
+          path: ${{ runner.temp }}/shots
+
+  # Phase 0: the frozen Windows bundle ships the windows11 style plugin
+  # (Ortho4XP_Qt.spec, release.yml's freeze steps without the branding).
+  frozen-styles:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install engine packages (as release.yml)
+        working-directory: Ortho4XP
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install Utils/win/*.whl
+          sed '/^# Dev \/ test/,$d' requirements.txt | grep -v '^gdal==' \
+            | grep -v '^scikit-fmm==' > reqs-frozen.txt
+          python -m pip install -r reqs-frozen.txt pyinstaller
+
+      - name: Generate icon and version resource (as release.yml)
+        run: |
+          python scripts/make_icon.py --out Ortho4XP/Utils/icons/generated
+          python scripts/make_version_resource.py Ortho4XP/version_info.txt
+
+      - name: Freeze Qt app
+        working-directory: Ortho4XP
+        run: python -m PyInstaller Ortho4XP_Qt.spec --noconfirm
+
+      - name: Style plugins in the bundle
+        working-directory: Ortho4XP
+        run: |
+          mkdir -p "$RUNNER_TEMP/frozen"
+          find dist/Ortho4XP_Qt -path '*plugins/styles*' -type f \
+            | tee "$RUNNER_TEMP/frozen/frozen-styles.txt"
+          grep -q qmodernwindowsstyle "$RUNNER_TEMP/frozen/frozen-styles.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-styles
+          path: ${{ runner.temp }}/frozen

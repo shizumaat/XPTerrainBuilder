@@ -22,9 +22,11 @@ feeds all of them (its ``scan_shown`` signal).
 
 from __future__ import annotations
 
+import O4_Qt_Ask as ASK
 import O4_Qt_Convert_Tiles as QTCONVERT
 import O4_Qt_Settings_Storage as QTSTORAGE
 import O4_Qt_Storage_Tiers as QTTIERS
+import O4_Qt_Theme as THEME
 import O4_Storage_Text as TEXT
 from O4_Qt_Library import fmt_size
 from PySide6.QtCore import Qt, QTimer
@@ -35,7 +37,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -45,19 +46,10 @@ from PySide6.QtWidgets import (
 
 __all__ = ["StorageRows"]
 
-NOTE_STYLE = "color: gray; font-size: 11px;"
-WARNING_STYLE = "color: #C0392B; font-size: 11px;"
 
 
 def _title(text):
     return QLabel("<b>%s</b>" % text)
-
-
-def _note(style=NOTE_STYLE):
-    label = QLabel("")
-    label.setWordWrap(True)
-    label.setStyleSheet(style)
-    return label
 
 
 class DataFolderRow(QWidget):
@@ -68,7 +60,7 @@ class DataFolderRow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(_title(TEXT.FOLDER_TITLE))
-        self.folder_label = _note()
+        self.folder_label = THEME.note()
         layout.addWidget(self.folder_label)
         storage.scan_shown.connect(lambda scan: self.folder_label.setText(scan["root"]))
 
@@ -77,13 +69,14 @@ class UsageBar(QWidget):
     """What is in use by kind (``O4_Storage_Text.bar_parts``): one
     stacked bar, its legend in :attr:`legend`."""
 
-    COLORS = ("#8E8E93", "#0A84FF", "#FF9F0A", "#30B0C7", "#BF5AF2", "#C7C7CC")
+    # The chart's series: the Mac's system colors, in both schemes.
+    COLORS = ("#8E8E93", "#0A84FF", "#FF9F0A", "#30B0C7", "#BF5AF2", "#C7C7CC")  # own color
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.parts = []
         self.setFixedHeight(10)
-        self.legend = _note()
+        self.legend = THEME.note()
 
     def show_budget(self, budget):
         self.parts = TEXT.bar_parts(budget) if budget else []
@@ -149,21 +142,21 @@ class DiskBudgetBox(QWidget):
         row.addWidget(self.budget_edit)
         layout.addLayout(row)
         ends = QHBoxLayout()
-        self.min_label, self.max_label = _note(), _note()
+        self.min_label, self.max_label = THEME.note(), THEME.note()
         self.max_label.setAlignment(Qt.AlignRight)
         ends.addWidget(self.min_label, 1)
         ends.addWidget(self.max_label, 1)
         layout.addLayout(ends)
-        self.preview_label = _note("font-size: 11px;")
+        self.preview_label = THEME.note(role=None)
         self.preview_label.setVisible(False)
         layout.addWidget(self.preview_label)
-        self.recalc_label = _note()
+        self.recalc_label = THEME.note()
         self.recalc_label.setText(TEXT.BUDGET_RECALCULATING)
         self.recalc_label.setVisible(False)
         layout.addWidget(self.recalc_label)
-        self.held_label = _note()
+        self.held_label = THEME.note()
         layout.addWidget(self.held_label)
-        self.budget_warning = _note(WARNING_STYLE)
+        self.budget_warning = THEME.note(role="error")
         self.budget_warning.setVisible(False)
         layout.addWidget(self.budget_warning)
         buttons = QHBoxLayout()
@@ -252,7 +245,7 @@ class DiskBudgetBox(QWidget):
 
     def confirm(self, title, text):
         """A seam: tests answer without a modal."""
-        return QMessageBox.question(self, title, text) == QMessageBox.Yes
+        return ASK.confirm(self, title, text, TEXT.DOWNGRADE_OK, destructive=True)
 
     def _ask(self, nbytes):
         """Below what is in use: downgrade to fit, asked first; Cancel

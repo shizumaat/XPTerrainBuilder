@@ -632,6 +632,15 @@ def build(airport: Airport, classification: Classification, law: Law,
         sstats.hard_decks.append(f"pack bridge spans kept off the zones: {len(_ps)} "
                                  f"({sum(q.area for q in _ps):.0f} m2), {_pn} groundside "
                                  f"cell(s) cut")
+    # RULINGS 2026-12-09g (2): under a portal in a cut the ground is the
+    # cut's, where the roads run at their floor -- the zones keep off its
+    # plan (as under a pack bridge, 11-20o), so no graded strip carries the
+    # road up the cut's slope under the roof
+    _cp = tuple(getattr(airport, "cut_portals", ()) or ())
+    if _cp:
+        from ..airport.cut_portal import plan_rings
+        classification = _dc.replace(classification, keepouts=(
+            *classification.keepouts, *plan_rings(_cp)))
     airport = _dc.replace(airport, deck_stacks=live_stacks(
         getattr(airport, "deck_stacks", ()) or (),
         types.SimpleNamespace(bridge_stacks=bridge_stacks)))

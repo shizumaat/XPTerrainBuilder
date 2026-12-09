@@ -142,3 +142,29 @@ def test_a_landside_the_ground_does_not_confirm_is_still_an_apron():
     airside_edge_flip(final, [], LAW, load_rules(), storey=storey_band(ap, LAW, [], final),
                       storey_cuts={}, to_xy=XY)
     assert final[1][0] == "apron"
+
+
+def test_a_landside_lot_past_the_units_end_is_apron_where_aircraft_reach():
+    """Owner sim read 2026-12-09T16:37Z (PHLI ``pav63`` past the terminal's
+    south-west end): the landside lot (#2279) also meets the apron past the
+    unit's west end, a 50 x 25 m pocket holding the ramp equipment, joined
+    to the landside behind the unit only by an 8 m drive.  RULINGS 12-02b:
+    the pocket an aircraft (letter C, 15 m) reaches is apron; the drive and
+    the landside stay the lot, kept landside across the storey."""
+    from auto_patch_v2.classify.storey_edge import STOREY_LANDSIDE_KEY
+    ap, final = _landside(_Dem(lambda x, y: 46.0 + 4.6 * (y > 0)))
+    pocket = box(-30.0, 0.0, 20.0, 25.0)
+    lot = box(20.0, 0.0, 256.0, 100.0).union(pocket).union(box(12.0, 25.0, 20.0, 100.0))
+    final[1][2] = lot
+    final.insert(0, ["primary_parallel", "twy", box(-50.0, -125.0, 320.0, -100.0), "C", {},
+                     "taxi"])
+    airside_edge_flip(final, [], LAW, load_rules(), storey=storey_band(ap, LAW, [], final),
+                      storey_cuts={}, to_xy=XY, access_cuts={})
+    roles = {f[1]: f for f in final}
+    assert roles["lot0"][0] == "parking_lot" and roles["lot0"][4][STOREY_LANDSIDE_KEY] == 1.0
+    apron = roles["lot0#apron1"]
+    assert apron[0] == "apron" and apron[4]["airside_edge_past_ends"] == 1.0
+    assert apron[2].area > 0.8 * pocket.area
+    assert apron[2].buffer(1.0).contains(pocket.intersection(apron[2]))
+    assert apron[2].within(box(-31.0, -1.0, 21.0, 33.0))
+    assert abs(apron[2].area + roles["lot0"][2].area - lot.area) < 1.0

@@ -495,3 +495,13 @@ def test_a_paused_pool_is_no_stalled_pool():
     assert last == pytest.approx(now - 5.0, abs=0.1)
     last, woke = POOL._unpaused(now - 1000.0, now - 990.0)
     assert now - last == pytest.approx(11.0, abs=0.5)
+
+
+@posix
+def test_the_watch_runs_from_the_ledger_not_the_starting_tree(launches):
+    """A daemon started from a lane worktree pinned it (``down`` refused)."""
+    WATCH.ensure_running()
+    argv, kw = launches[0]
+    home = os.path.join(MEM.ledger_dir(), "daemon-src")
+    assert kw["cwd"] == home and argv[1] == os.path.join(home, "O4_Machine_Watch.py")
+    assert os.path.isfile(os.path.join(home, "O4_Machine_Shed.py"))

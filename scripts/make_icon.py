@@ -4,13 +4,13 @@
 RELEASES-PLAN.md §E.  ``scripts/make_icon.swift`` is CoreGraphics, so it
 needs a Mac; the Windows exe icon, the Qt window icon and the AppImage's
 hicolor icon all have to be produced on their own runners.  This script is
-that producer, and it does NOT redraw the design: ``Resources/AppIcon.png``
+that producer, and it does NOT redraw the design: ``Ortho4XP/Utils/icons/Ortho4XP.png`` (the Mac app's Ortho4XP.icns art)
 is the design of record (rendered once from the Swift generator and
 committed), and every output here is a resample of it.
 
 Usage::
 
-    python3 scripts/make_icon.py [--source Resources/AppIcon.png]
+    python3 scripts/make_icon.py [--source Ortho4XP/Utils/icons/Ortho4XP.png]
                                  [--out DIR] [--name xpterrainbuilder]
                                  [--quiet]
 
@@ -45,7 +45,7 @@ ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 PNG_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE = REPO_ROOT / "Resources" / "AppIcon.png"
+DEFAULT_SOURCE = REPO_ROOT / "Ortho4XP" / "Utils" / "icons" / "Ortho4XP.png"
 DEFAULT_OUT = REPO_ROOT / "build" / "icons"
 DEFAULT_NAME = "xpterrainbuilder"
 

@@ -2,13 +2,13 @@
 
 The Windows exe icon, the Qt window icon and the AppImage's hicolor icon are
 all produced on their own runners by this script, from the committed design
-of record ``Resources/AppIcon.png``.  Nothing downstream notices a bad icon:
+of record ``Ortho4XP/Utils/icons/Ortho4XP.png``.  Nothing downstream notices a bad icon:
 a missing ICO frame degrades to a blurry Explorer entry, a PNG without an
 alpha channel ships a black square behind the rounded corners, and an
 upscaled 512 is simply blurry.  So the frame list, the per-PNG dimensions,
 the alpha channel, the no-upscale rule and byte determinism are pinned here.
 
-Hermetic: the repo's own AppIcon.png plus synthetic sources, into
+Hermetic: the repo's own Ortho4XP.png plus synthetic sources, into
 ``tmp_path``.  No network, no freeze, no X-Plane install.
 """
 
@@ -23,7 +23,7 @@ import pytest
 ENGINE_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = ENGINE_DIR.parent
 MAKE_ICON = REPO_ROOT / "scripts" / "make_icon.py"
-APP_ICON = REPO_ROOT / "Resources" / "AppIcon.png"
+APP_ICON = REPO_ROOT / "Ortho4XP" / "Utils" / "icons" / "Ortho4XP.png"
 
 pytestmark = pytest.mark.skipif(
     not MAKE_ICON.is_file() or not APP_ICON.is_file(),
@@ -116,3 +116,27 @@ def test_non_square_source_refused(tmp_path):
     with pytest.raises(subprocess.CalledProcessError) as excinfo:
         _run(tmp_path / "icons", source=source)
     assert "square" in excinfo.value.stderr
+
+
+ICNS = REPO_ROOT / "Ortho4XP" / "Utils" / "icons" / "Ortho4XP.icns"
+
+
+@pytest.mark.skipif(not ICNS.is_file(), reason="no Ortho4XP.icns")
+def test_qt_icon_source_is_the_mac_app_icns_art():
+    """Owner 2026-12-09: every app uses the Mac icon.  make_app.sh ships
+    Ortho4XP.icns; make_icon.py's default source (Qt window, About, .ico,
+    AppImage) must be the same artwork, pixel-equal at 64 px."""
+    from PIL import Image, ImageChops
+
+    make_app = (REPO_ROOT / "scripts" / "make_app.sh").read_text()
+    assert "Ortho4XP/Utils/icons/Ortho4XP.icns" in make_app
+    assert f'"{APP_ICON.name}"' in MAKE_ICON.read_text()
+    def flat(image):  # over white: RGB under transparent pixels is noise
+        rgba = image.convert("RGBA").resize((64, 64), Image.LANCZOS)
+        white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        return Image.alpha_composite(white, rgba).convert("RGB")
+
+    with Image.open(ICNS) as mac, Image.open(APP_ICON) as qt:
+        a, b = flat(mac), flat(qt)
+    worst = max(hi for _, hi in ImageChops.difference(a, b).getextrema())
+    assert worst <= 8

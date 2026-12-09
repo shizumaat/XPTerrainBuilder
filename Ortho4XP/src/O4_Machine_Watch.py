@@ -63,6 +63,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -460,11 +461,32 @@ def ensure_running() -> None:
         with contextlib.suppress(OSError):
             if os.path.getsize(log) > _LOG_MAX_BYTES:
                 os.replace(log, log + ".1")
+        home = _stage_sources()
         with open(log, "a", encoding="utf-8") as out:
             subprocess.Popen(                  # close_fds=False: posix_spawn
-                [sys.executable, os.path.abspath(__file__), "--daemon"],
+                [sys.executable, os.path.join(home, os.path.basename(__file__)),
+                 "--daemon"],
                 stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env,
-                close_fds=False)
+                cwd=home, close_fds=False)
+
+
+def _stage_sources() -> str:
+    """A copy of the engine's top-level modules in the ledger directory,
+    the daemon's script and cwd: started from a lane worktree it would
+    pin that tree (``lane_worktree.sh down`` refuses a tree a process
+    holds) and lose its lazy imports when the tree is removed.  Called
+    only when no daemon runs, so the old copy is free to replace."""
+    src = os.path.dirname(os.path.abspath(__file__))
+    home = _path("daemon-src")
+    staging = "%s.%d" % (home, os.getpid())
+    shutil.rmtree(staging, ignore_errors=True)
+    os.makedirs(staging)
+    for name in os.listdir(src):
+        if name.endswith(".py"):
+            shutil.copy2(os.path.join(src, name), staging)
+    shutil.rmtree(home, ignore_errors=True)
+    os.replace(staging, home)
+    return home
 
 
 def _hold_lock(tries: int = 10):

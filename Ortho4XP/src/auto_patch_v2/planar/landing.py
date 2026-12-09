@@ -166,6 +166,19 @@ def _risers(Lu, level, roads, keep_out, airport, law, grid: float, counts: dict)
     return got
 
 
+def _reached_part(target, Lu, law):
+    """The part of a road or lot ``target`` that the fill lens ``Lu`` ran to
+    and no collar may take: ``target`` within the fill's own road reach
+    (``fill_road_reach_m``, the span its riser is read in) of the lens.  The
+    rest of a large lot is no business of this fill: whole, a lot a fill
+    touched at one end barred every landing and run-out collar along it
+    (HECA ``dsf:pol10``, 67,581 m2: the run-out ``building5/landing4`` 500 m
+    from the fill lost its side bank and the lot stood 5 m over the gap
+    beside it, road ``-3979`` stepping 4.45 m, lane lheca3979)."""
+    reach = float(law.tables.structures.building_pad.fill_road_reach_m)
+    return target.intersection(Lu.buffer(reach, join_style=2))
+
+
 def _cut_back(plats, f, law, blocks):
     """Round 3 D2: the ground within ``[design] bank_min_width_m`` of every
     EARLIER landing of ``f``'s block whose level differs from ``f``'s by
@@ -434,7 +447,7 @@ def landing_regions(out: list, split_units: _t.Mapping[str, list],
             # this fill reached; a lot beyond the far kerb is cut under it
             # (``landing_cut``)
             mine = [t for t in targets if t.distance(Lu) <= grid]
-            reached.extend(mine)
+            reached.extend(_reached_part(t, Lu, law) for t in mine)
             got = _risers(Lu, level, mine, unary_union([taken, *mine, *strip_polys]),
                           airport, law, grid, counts)
             if got:

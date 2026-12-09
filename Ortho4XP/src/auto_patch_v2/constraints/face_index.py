@@ -12,6 +12,8 @@ surface there, linear in three vertices' heights.
 """
 from __future__ import annotations
 
+import typing as _t
+
 from shapely.geometry import Point, Polygon
 from shapely.strtree import STRtree
 
@@ -25,13 +27,18 @@ __all__ = ["FaceIndex"]
 class FaceIndex:
     """Point -> (face role, the triangle's barycentric row)."""
 
-    def __init__(self, planar: PlanarMap, law: Law) -> None:
+    def __init__(self, planar: PlanarMap, law: Law,
+                 skip: _t.Callable[[_t.Any], bool] | None = None) -> None:
+        """``skip(face)``: faces the index never answers with (the G3b pads
+        a seat is read blind to, ``constraints/group_publish``)."""
         from .precedence import view
         self.pm = planar
         vw = view(planar, law)
         polys: list[Polygon] = []
         fids: list[int] = []
         for fid, _f in planar.faces.items():
+            if skip is not None and skip(_f):
+                continue
             ring = vw.rings[fid]
             if len(ring) < 3:
                 continue
@@ -87,6 +94,31 @@ class FaceIndex:
             return ((a, w[0]), (b, w[1]), (c, w[2]))
         return None
 
+    def near_terms(self, p: tuple[float, float], reach_m: float
+                   ) -> tuple[tuple[int, float], ...] | None:
+        """The row of the face point NEAREST ``p`` when ``p`` stands off
+        every face but within ``reach_m`` of one (the mesh is continuous
+        across a sliver between faces, #2405 obj 5), else ``None``."""
+        if self._tree is None or reach_m <= 0.0:
+            return None
+        from shapely.ops import nearest_points
+        pt = Point(p)
+        best = None
+        for j in self._tree.query(pt, predicate="dwithin", distance=reach_m):
+            d = self._polys[int(j)].distance(pt)
+            if best is None or d < best[0]:
+                best = (d, int(j))
+        if best is None:
+            return None
+        q = nearest_points(self._polys[best[1]], pt)[0]
+        fid = self._fids[best[1]]
+        self.terms_at((q.x, q.y))  # triangulates the face on first use
+        xy = self.pm.vertices
+        rows = [_clamped(q.coords[0], xy[a].xy, xy[b].xy, xy[c].xy, (a, b, c))
+                for a, b, c in self._tris.get(fid) or ()]
+        rows = [r for r in rows if r is not None]
+        return min(rows)[1] if rows else None
+
 
 #: a point this far outside a triangle in barycentric units still counts
 #: as inside it — a numeric tolerance on the walk, not a law value
@@ -110,3 +142,23 @@ def _bary(p: tuple[float, float], a: tuple[float, float],
     if wa < -_BARY_EPS or wb < -_BARY_EPS or wc < -_BARY_EPS:
         return None
     return (wa, wb, wc)
+
+
+def _clamped(p: tuple[float, float], a: tuple[float, float],
+             b: tuple[float, float], c: tuple[float, float],
+             ids: tuple[int, int, int]):
+    """``(how far outside, the row)`` of ``p`` in triangle ``abc`` with
+    its weights clamped onto the triangle, or ``None`` if degenerate."""
+    v0x, v0y = b[0] - a[0], b[1] - a[1]
+    v1x, v1y = c[0] - a[0], c[1] - a[1]
+    den = v0x * v1y - v1x * v0y
+    if den == 0.0:
+        return None
+    px, py = p[0] - a[0], p[1] - a[1]
+    wb = (px * v1y - v1x * py) / den
+    wc = (v0x * py - px * v0y) / den
+    w = [1.0 - wb - wc, wb, wc]
+    out = -min(0.0, *w)
+    w = [max(0.0, x) for x in w]
+    t = sum(w)
+    return (out, tuple((i, x / t) for i, x in zip(ids, w, strict=True)))

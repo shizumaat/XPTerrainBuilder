@@ -10,12 +10,14 @@ height.  On a sloping apron the median buried 25 of KRNT's 29 footed aircraft
 bodies' wheels more than 5 cm.  13y (5): "a free-standing object (>= 2 m plan
 gap from anything else, 22o) is seated on its lowest contact feet".
 
-THE ISOLATED CLUSTER (:func:`clusters`).  The plan's solid parts joined
-wherever their plan outlines (``Part.rings``, else ``Part.box``) come within
-``[placement] rigid_reach_m``.  A LINE part neither links nor blocks (10bb);
-a part of a sibling plan of the airport (``foreign``) blocks but never
-joins.  A SHARE is the cluster's parts within one plan ``Unit`` (one anchor
-frame).
+THE ISOLATED CLUSTER (owner RULINGS 2026-12-02a, stage 2).  A FOOTPRINT
+GROUP's solid parts (``footprint_view``: the airport seen from underneath,
+joined by anything but a free line); 13y (5)'s ">= 2 m plan gap from
+anything" is the reach: a group another group's part comes within
+``[placement] rigid_reach_m`` of is not isolated (I1).  A LINE part neither
+links nor blocks (10bb); a part of a sibling plan of the airport
+(``foreign``) blocks.  A SHARE is the cluster's parts within one plan
+``Unit`` (one anchor frame).
 
 THE CERTAIN WITNESS (13r: any doubt keeps today's seat).  A share is seated
 here only when ALL hold, and each refusal is counted by reason:
@@ -90,7 +92,7 @@ from . import placement_contact as _pcon
 from .placement_motion import lowest_contact_feet
 
 __all__ = ["REFUSALS", "ISO_PREFIX", "outlines", "shares", "welded", "vacate",
-           "ground_sheet"]
+           "ground_sheet", "group_witness"]
 
 #: every refusal reason, in the order the witness asks them
 REFUSALS = ("not_isolated", "structure", "span", "building_file", "walled",
@@ -267,6 +269,48 @@ def seat(readings: _t.Sequence[tuple[float, float, float, float]],
     return best, zero, med
 
 
+def group_witness(parts: _t.Sequence[_t.Any], members: _t.Sequence[_t.Any],
+                  unit_of: _t.Mapping[str, tuple[str, float]], open_frames: _t.Container[str], *,
+                  adapted: frozenset = frozenset(), span_max_m: float, split_tol_m: float,
+                  step_m: float, wall_min_h_m: float, base_min_fraction: float,
+                  sheet_max_aspect: float, reach_m: float) -> "str | None":
+    """THE SURFACE-FREE WITNESSES of one GROUP record (review
+    beta12-r2-review-20261207 §3; I1's reach is the group view itself):
+    ``None`` when the group stands apart on its lowest contact feet, else
+    the first refusal -- I2 ``structure`` (a member :func:`_structure`
+    names, or one of an OPEN STRUCTURE's frame, ``open_frames`` by member
+    id), I3 ``span``, I8 ``walled`` / I7 ``building_file`` (A1), I4
+    ``no_feet`` / ``off_author_ground`` (each plan unit's share: its lowest
+    authored ``y`` within ``split_tol_m`` of ``-agl``; ``unit_of``: member
+    id -> ``(unit id, agl)``), I9 ``sheet``.  ``parts``: the group's parts, line parts left out
+    here.  The surface witnesses (I5, I6) are the seat's, at publication."""
+    solid = [p for p in parts if not p.line]
+    if not solid:
+        return "no_feet"
+    if any(str(m.id) in open_frames or _structure(m, (), frozenset(), adapted, frozenset())
+           for m in members):
+        return "structure"
+    if span_max_m > 0.0 and _span_m(solid) > span_max_m:
+        return "span"
+    if wall_min_h_m > 0.0 and base_min_fraction > 0.0:
+        if _walled_base(solid, wall_min_h_m, base_min_fraction):
+            return "walled"
+        if building_files(members, reach_m, wall_min_h_m, base_min_fraction):
+            return "building_file"
+    if not any(p.feet for p in solid):
+        return "no_feet"
+    pid_of = {p.pid: str(m.id) for m in members for p in m.parts}
+    lows: dict[tuple, float] = {}
+    for p in solid:
+        u = unit_of.get(pid_of.get(p.pid, ""), ("", 0.0))
+        lows[u] = min(lows.get(u, p.base_y), p.base_y)
+    if any(abs(lo + float(u[1])) > split_tol_m for u, lo in lows.items()):
+        return "off_author_ground"
+    if ground_sheet(solid, step_m, sheet_max_aspect, wall_min_h_m):
+        return "sheet"
+    return None
+
+
 def _refuse(counts: dict, why: str, n: int = 1) -> None:
     counts[f"isolated_refused_{why}"] = counts.get(f"isolated_refused_{why}", 0) + n
 
@@ -278,7 +322,8 @@ def shares(plan: _t.Any, surface: _ar.Surface,
            foreign: _t.Sequence[tuple] = (), counts: "dict | None" = None,
            refused: "dict | None" = None, wall_min_h_m: float = 0.0,
            base_min_fraction: float = 0.0,
-           sheet_max_aspect: float = 0.0) -> dict[int, Share]:
+           sheet_max_aspect: float = 0.0,
+           groups: "_t.Mapping[int, int] | None" = None) -> dict[int, Share]:
     """Every seated share of ``plan`` (module doc), keyed by part id.  Any
     of ``reach_m``, ``split_tol_m`` or ``step_m`` at 0 disarms (``{}``);
     ``wall_min_h_m`` or ``base_min_fraction`` at 0 disarms I7 and I8 both;
@@ -287,7 +332,14 @@ def shares(plan: _t.Any, surface: _ar.Surface,
     older plan) cannot ask I8 and is disarmed whole, counted
     ``isolated_disarmed_no_height``.  ``refused``, when given, is filled
     ``share id -> reason`` for every share refused (the report's ISOLATED
-    block)."""
+    block).
+
+    THE CLUSTER IS A FOOTPRINT GROUP (owner RULINGS 2026-12-02a, stage 2):
+    ``groups`` (part id -> group id, ``footprint_view.plan_groups``) joins
+    the candidates; a part in no group stands alone.  13y (5)'s ">= 2 m from
+    anything" stays the reach: a group any part of another group comes
+    within ``reach_m`` of is refused ``not_isolated``.  With no ``groups``
+    the plan's own are read."""
     counts = counts if counts is not None else {}
     if reach_m <= 0.0 or split_tol_m <= 0.0 or step_m <= 0.0:
         return {}
@@ -338,7 +390,8 @@ def shares(plan: _t.Any, surface: _ar.Surface,
     parts = [c[0] for c in cand]
     if not parts:
         return {}
-    groups, _b = clusters(parts, reach_m, (), ref)
+    groups, crowded = _by_group(parts, groups if groups is not None
+                                else _plan_groups(plan), reach_m, ref)
     outl = [(p.box, p.rings) for p in parts]
     by_struct = _pcon.near_any(outl, doomed, reach_m, ref)
     by_foreign = _pcon.near_any(outl, foreign, reach_m, ref)
@@ -352,7 +405,7 @@ def shares(plan: _t.Any, surface: _ar.Surface,
         # a structure of THIS plan within the reach is in the closure (I2);
         # a sibling plan's part only blocks (I1)
         why = ("structure" if any(by_struct[i] for i in grp) else
-               "not_isolated" if any(by_foreign[i] for i in grp) else
+               "not_isolated" if ci in crowded or any(by_foreign[i] for i in grp) else
                "span" if span_max_m > 0.0 and _span_m([parts[i] for i in grp]) > span_max_m
                else None)
         if why is None and walls:
@@ -371,6 +424,28 @@ def shares(plan: _t.Any, surface: _ar.Surface,
             counts["isolated_shares"] = counts.get("isolated_shares", 0) + 1
             out.update((q, s) for q in s.pids)
     return out
+
+
+def _plan_groups(plan: _t.Any) -> dict[int, int]:
+    from .footprint_view import plan_groups
+    return plan_groups(plan)
+
+
+def _by_group(parts: _t.Sequence[_t.Any], groups: _t.Mapping[int, int], reach_m: float,
+              ref_lat: float) -> tuple[list[list[int]], set[int]]:
+    """``(clusters, crowded)``: the indices of ``parts`` by footprint group
+    (a part in no group alone), in first-part order, and the clusters some
+    part of ANOTHER cluster comes within ``reach_m`` of."""
+    by: dict[_t.Any, list[int]] = {}
+    for i, p in enumerate(parts):
+        g = groups.get(p.pid, -1)
+        by.setdefault(("g", g) if g >= 0 else ("p", i), []).append(i)
+    out = list(by.values())
+    idx = {i: c for c, grp in enumerate(out) for i in grp}
+    pairs, _near = _pcon.gap_pairs([(p.box, p.rings) for p in parts], reach_m, ref_lat)
+    crowded = {idx[a] for a, b in pairs if idx[a] != idx[b]}
+    crowded |= {idx[b] for a, b in pairs if idx[a] != idx[b]}
+    return out, crowded
 
 
 def _walls(grp: _t.Sequence[int], parts: _t.Sequence[_t.Any],

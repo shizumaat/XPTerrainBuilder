@@ -1104,6 +1104,13 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     laps.section("sunk pads")
     from .pad_sunk import hold_sunk_cells
     cells, stats["pads_sunk_held"] = hold_sunk_cells(cells, airport, law, rules.cells.min_area_m2)
+    # G3b (spec beta12-g3-review-20261208 §4 R1): THE GROUPS' OWN PADS, after
+    # every cell above -- LAST-STAGE cells no pass here reads; no base map
+    # carries them (``pipeline/stage_one_map.gap_free``), they are cut and
+    # laid at their group's seat after the car lots (``pipeline/group_pad_stage``)
+    for _ref, _poly in ev.group_pads:
+        add("building", _ref, _poly, "building")
+    stats["group_pads"] = len(ev.group_pads)
     laps.section("cut lines")
     cut: list[CutLine] = []
     for ln, c in taxi_parts:

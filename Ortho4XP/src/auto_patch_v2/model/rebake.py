@@ -354,6 +354,13 @@ class Unit:
     anchor: LL
     agl_m: float
     members: tuple[Member, ...]
+    #: G4 (spec beta12-seating-core §5.2; R2 review R3 flag): the DEM under
+    #: the anchor the partition placed this unit's members on (``obj8.
+    #: PlacedObject.anchor_z``) -- with ``agl_m`` the height its rows'
+    #: ``y = 0`` stood at when the groups were read, so two units of one
+    #: group keep their authored relation (``airport/group_frame``, I1).
+    #: ``None`` in a plan written before the field.
+    anchor_z: "float | None" = None
 
 
 #: A ring of ``(lat, lon)`` points.
@@ -455,6 +462,21 @@ class RebakePlan:
     #: -- read by the tile build's raster grade (``auto_patch/
     #: terrain_cut_stage``).  Empty in an older plan: nothing is graded.
     perimeters: tuple[_t.Mapping[str, _t.Any], ...] = ()
+    #: THE FOOTPRINT GROUPS (owner RULINGS 2026-12-02a; ``airport/
+    #: footprint_view``): ``(pid, group id)`` for every part the load's view
+    #: read, a free line's group id -1.  Stage 1: carried, read by nothing.
+    #: Empty in an older plan.
+    footprint_groups: tuple[tuple[int, int], ...] = ()
+    #: THE GROUP SEATS (owner RULINGS 2026-12-04a/b; ``constraints/
+    #: group_seat.published``): one record per seated object group --
+    #: ``gid``, ``z0`` (MSL of every member's authored y = 0), ``source``,
+    #: ``pids``, the pads pinned at z0 + y_k.  Empty in an older plan.
+    group_seats: tuple[_t.Mapping[str, _t.Any], ...] = ()
+    #: THE GROUP RECORDS (spec beta12-seating-core §2.1; ``model/
+    #: group_record``): one mapping per footprint-view group after connector
+    #: parting, built at the pack stage (``airport/group_record``).  R1:
+    #: carried, read by the scorecard only.  Empty in an older plan.
+    groups: tuple[_t.Mapping[str, _t.Any], ...] = ()
 
     def bounds(self) -> tuple[float, float, float, float]:
         """``(min_lon, min_lat, max_lon, max_lat)`` over every witness."""
@@ -492,8 +514,14 @@ class RebakePlan:
                if self.origin_tile is not None else {}),
             **({"perimeters": [dict(r) for r in self.perimeters]}
                if self.perimeters else {}),
+            **({"footprint_groups": [[p, g] for p, g in self.footprint_groups]}
+               if self.footprint_groups else {}),
+            **({"group_seats": [dict(r) for r in self.group_seats]}
+               if self.group_seats else {}),
+            **({"groups": [dict(r) for r in self.groups]} if self.groups else {}),
             "units": [{
                 "id": u.id, "anchor": [u.anchor[0], u.anchor[1]], "agl_m": u.agl_m,
+                **({"anchor_z": u.anchor_z} if u.anchor_z is not None else {}),
                 "members": [{
                     "id": m.id, "resource": m.resource,
                     "authored_path": m.authored_path, "live_path": m.live_path,
@@ -607,6 +635,7 @@ class RebakePlan:
         units = tuple(Unit(
             id=str(u["id"]), anchor=(float(u["anchor"][0]), float(u["anchor"][1])),
             agl_m=float(u["agl_m"]),
+            anchor_z=None if u.get("anchor_z") is None else float(u["anchor_z"]),
             members=tuple(Member(
                 id=str(m["id"]), resource=str(m["resource"]),
                 authored_path=str(m["authored_path"]), live_path=str(m["live_path"]),
@@ -675,7 +704,11 @@ class RebakePlan:
                    origin_tile=(None if d.get("origin_tile") is None
                                 else (int(d["origin_tile"][0]),
                                       int(d["origin_tile"][1]))),
-                   perimeters=tuple(dict(r) for r in d.get("perimeters", ()) or ()))
+                   perimeters=tuple(dict(r) for r in d.get("perimeters", ()) or ()),
+                   footprint_groups=tuple((int(p), int(g)) for p, g in
+                                          d.get("footprint_groups", ()) or ()),
+                   group_seats=tuple(dict(r) for r in d.get("group_seats", ()) or ()),
+                   groups=tuple(dict(r) for r in d.get("groups", ()) or ()))
 
     @classmethod
     def from_json(cls, text: str) -> "RebakePlan":

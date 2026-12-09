@@ -30,8 +30,9 @@ import typing as _t
 # a constraint generator reads the same plane without the ``airport``
 # package (``constraints/group_level``, #1214 round 7)
 from ..geom.foot_planes import PLANE_BAND_M, PLANE_MIN_FEET, PLANE_SHARE, floor_plane, ground_plane
+from ..law.tables import storey_m  # noqa: F401  (one storey; its readers here name it)
 
-__all__ = ["airside_zeros", "airside_pavement", "floor_plane", "ground_plane", "stands_of", "storey_m",
+__all__ = ["airside_zeros", "airside_pavement", "floor_plane", "ground_plane", "storey_m",
            "stands_in",
            "STAND_M",
            "TOUCH_M",
@@ -134,12 +135,6 @@ def _near_stand(stands: _t.Sequence[tuple[float, float]]
                    for a, b in cells.get((cx + i, cy + j), ()))
     return near
 
-
-def storey_m(law: _t.Any) -> float:
-    """One storey (``[building_pad] low_level_min_step_m``): the feet
-    planes less than this apart are ONE level (#1344, :func:`floor_plane`)."""
-    return float(getattr(law.tables.structures.building_pad,
-                         "low_level_min_step_m", 0.0) or 0.0)
 
 
 def airside_zeros(plan: _t.Any, plan_wide: _t.Mapping[int, tuple],

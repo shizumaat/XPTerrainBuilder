@@ -720,6 +720,7 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
 
     from auto_patch_v2.airport.line_object import ribbon_law as _ribbon_law
     from auto_patch_v2.law.tables import law_tables_digest
+    from auto_patch_v2.law.tables import storey_m as _storey_m
     digest = str(law_tables_digest().get("sha256") or "")
     # issue #1213: the plan below ran 25+ min at KMCI with no line at all —
     # the ONE time-gated heartbeat reads the stages' pulse (``units 12/41``)
@@ -743,6 +744,7 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
             line_ribbon=_ribbon_law(law),
             foot_band_m=law.tables.structures.basin.contact_band_m,
             coarsen_reach_m=law.tables.structures.placement.coarsen_reach_m,
+            storey_m=_storey_m(law),     # G4 (group_write): a piece in the air
             contact_eps_m=law.tables.structures.placement.contact_eps_m,
             rigid_reach_m=law.tables.structures.placement.rigid_reach_m,
             # (A), owner RULINGS 2026-09-12ap: the height a cross-member
@@ -873,6 +875,17 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
                     getattr(mesh_sample, "bounds", None))
 
 
+def _object_defs_line(plan: _t.Any, icao: str) -> None:
+    """RULINGS 2026-12-07b: the plan's definition counter in the build log
+    (``airport/object_defs.summary_line``)."""
+    od = getattr(plan, "object_defs", None)
+    if not od:
+        return
+    import O4_UI_Utils as UI
+    from auto_patch_v2.airport.object_defs import summary_line
+    UI.vprint(1, f"  [v2 placement] {icao}: {summary_line(od)}")
+
+
 def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
                 measure_only: bool, *, omit: _t.Sequence = (),
                 plan_key: str = "") -> dict:
@@ -889,6 +902,7 @@ def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
     siblings, chains, _gd = half.siblings, half.chains, half.graded
     target_root, cache, digest = half.target_root, half.cache, half.digest
     pack_name = half.pack_name
+    _object_defs_line(plan, plan_.icao)
     if not write_enabled or measure_only:
         UI.vprint(1, f"  [v2 placement] {plan_.icao}: MEASURE ONLY — "
                      f"{c['conversions']} conversion(s), {c['splits']} split(s) into "

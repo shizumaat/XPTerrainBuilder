@@ -9,18 +9,44 @@ against TODAY's seat from the last object-stage plan
 and the pad level its anchor reason names, ``on pad X at Z``).
 
 Per unit: rows, stations (airside), ``t``, ``base``, levels, relief,
-interiors, composite; ``D`` and today's zero from the plan; ``z0 = D - t``;
-the S3 verdict (``airport/underside_admission.admit``); 25n (2) the airside
-contact stations still more than 0.5 m off ``t``; 25n (1) the no-pad units
-and their perimeter gaps over 0.5 m (our DEM against today's zero).  Then
-the S3 table per airport (coherent / mis-zeroed / composite / doubt /
-exception, and no-pad) and the derivation seconds.  Reads only; builds
+interiors, composite; ``D`` and today's zero from the plan; 25n (2) the
+airside contact stations still more than 0.5 m off ``t``; 25n (1) the
+no-pad units and their perimeter gaps over 0.5 m (our DEM against today's
+zero).  Then the table per airport (units, no-pad, gaps, airside-off) and
+the derivation seconds.  (The S3 admission verdict and the step-2 seat are
+gone: the group seat is the one zero, spec beta12-seating-core R2.)  Reads only; builds
 nothing; one capture at a time.
 
     venv/bin/python tools/underside_census.py CAP.pkl [...] [--plan P.json] [--json OUT]
     venv/bin/python tools/underside_census.py --registered [--icao ICAO ...]
     venv/bin/python tools/underside_census.py --pack ICAO [...]
     venv/bin/python tools/underside_census.py ... --unit firestation --unit pool_5
+    venv/bin/python tools/underside_census.py CAP.pkl --water [--unit TEXT] [--gid N] [--json OUT]
+
+``--water`` (spec beta12-seating-core §2.3, R1; one-seat-s2d §9 S0): the
+group records (``airport/group_record``) -- per group its class, root, levels
+with their witness verdicts and door line, today's lower slices beside; the
+level-area histogram, the unwitnessed levels, the near-threshold lists; the
+build and reader seconds.
+
+``--pads`` (spec beta12-seating-core §4.2 G3a; library
+``tools/underside_pads.py``): per capture, today's building pads against
+the pads the G3 mint would make from the group records -- count, area,
+groups gaining a pad, airside overlap, overlap between groups, vertex
+growth, pieces under 50 m2, and the STOP verdict.
+
+``--frame`` (architecture review beta12-seating-arch-review-20261208 §7
+S0; library ``tools/underside_frame.py``): anchor families, the
+several-family structures before / after the one frame (I1), I4 failed
+reads, I6 seeds and pieces, I5 bodies on the airside, and the STOPs.
+
+``--connect`` (RULINGS 2026-12-08n (1); library ``tools/underside_connect.py``):
+the groups joined on full geometry (``airport/full_links``), the pieces
+that join a group and those still separate, and the suspect joins.
+
+``--doors`` (review beta12-r2-review-20261207 §6 S0; library
+``tools/underside_doors.py``): per record the old door against the wall
+door, the class and the isolated witness, its place; the groups with no water cell and why.
 
 ``--registered`` reads the newest capture per ICAO in ``docs/frames.jsonl``
 (``tools/sunk_census.registered``); ``--unit`` prints every unit whose
@@ -29,6 +55,7 @@ members' resources contain the text.  Twin: ``tests/test_underside_census.py``.
 from __future__ import annotations
 
 import argparse
+import collections
 import glob
 import json
 import os
@@ -54,7 +81,6 @@ PATCHES = os.environ.get("O4_PATCHES_ROOT", "/Users/noah/XPTerrainBuilderData/Pa
 #: a station this far off is a gap (m; 25n)
 GAP_M = 0.5
 _PAD = re.compile(r"on pad (\S+) at (-?\d+(?:\.\d+)?)")
-COLUMNS = ("coherent", "mis-zeroed", "composite", "doubt", "exception", "no-pad")
 
 
 def plan_path(icao: str) -> "str | None":
@@ -87,14 +113,11 @@ def _mode(xs: list[float]) -> "float | None":
 
 def row_of(m, today: dict, many, to_ll, rsc: dict) -> dict:
     """One unit's census row (module doc)."""
-    import numpy as np
-    from auto_patch_v2.airport.underside_admission import admit
     bodies = [b for r in m.key for b in today.get(r, ())]
     pads = [p for _z, p in bodies if p is not None]
     D = _mode(pads)
     z_today = _mode([z for z, p in bodies if p is not None] or [z for z, _p in bodies])
     g = np.asarray(many(m.e, m.n), dtype=float) if len(m.e) else np.zeros(0)
-    verdict, det = admit(m, D, g)
     air = np.asarray(m.airside, dtype=bool)
     row = {"unit": m.unit, "rows": len([r for r in m.key if not str(r).startswith("@")]),
            "res": sorted({rsc.get(r, "") for r in m.key})[:3],
@@ -103,9 +126,7 @@ def row_of(m, today: dict, many, to_ll, rsc: dict) -> dict:
            "base": None if m.base is None else round(m.base, 3),
            "levels": list(m.levels), "relief": round(m.relief, 2),
            "interiors": [i.kind for i in m.interiors], "composite": m.composite,
-           "D": D, "z_today": z_today, "verdict": verdict, **det,
-           "z0": (det.get("z0") if m.t_from == "airside" or verdict == "mis-zeroed"
-                  else z_today),
+           "D": D, "z_today": z_today,
            "air_off": int(np.sum(np.abs(m.h[air] - m.t) > GAP_M)) if m.t is not None else 0}
     if len(m.e):
         c = to_ll(float(np.mean(m.e)), float(np.mean(m.n)))
@@ -115,51 +136,8 @@ def row_of(m, today: dict, many, to_ll, rsc: dict) -> dict:
     return row
 
 
-def step2_of(airport, law, objects, plan: "str | None") -> list[dict]:
-    """STEP 2 (``airport/underside_seat.seat_records``, the seat the build
-    writes): one row per unit S3 admits -- written whole at ``z0`` (with
-    today's zero from the plan, ``z_today``, and the move) or refused and
-    why -- read on the graded surface beside ``plan``
-    (``<ICAO>.graded.json``) with the rows its rebake plan
-    (``o4_v2_rebake_<ICAO>.json``) seats by another rule taken; ``[]``
-    without a graded surface beside the plan."""
-    from auto_patch_v2.airport import underside_seat as _us
-    from auto_patch_v2.airport.open_frame_seat import TOUCH_M
-    from auto_patch_v2.airport.placement_read import pads_rims_from_graded_doc
-    if not plan or objects is None:
-        return []
-    icao = airport.icao
-    graded = Path(plan).with_name(f"{icao}.graded.json")
-    if not graded.is_file():
-        return []
-    rb = Path(plan).with_name(f"o4_v2_rebake_{icao}.json")
-    taken = set()
-    if rb.is_file():
-        taken = {str(r.get("id")) for r in json.loads(rb.read_text()).get("authored_seats", ())
-                 if r.get("seat") != _us.SEAT}
-    pads = pads_rims_from_graded_doc(json.loads(graded.read_text()))[0]
-    _recs, rep = _us.seat_records(airport, pads, objects, taken, TOUCH_M, float(
-        law.tables.structures.building_pad.low_level_min_step_m))
-    today = today_of(plan)
-    to_ll = airport.frame.transformers()[1]
-    maps = {m.unit: m for m in airport.undersides.values()}
-    for r in rep:
-        zs = [z for z, _p in today.get(r["row"], ())]
-        r["z_today"] = _mode(zs)
-        if "refused" not in r and r["z_today"] is not None:
-            r["move"] = round(r["z0"] - r["z_today"], 3)
-        m = maps.get(r["unit"])
-        if m is not None and len(m.e):
-            c = to_ll(float(np.mean(m.e)), float(np.mean(m.n)))
-            r["lat"], r["lon"] = round(c[0], 6), round(c[1], 6)
-    return rep
-
-
-def census_of(icao: str, airport, law, cache, plan: "str | None",
-              objects=None) -> dict:
-    """The rows of one airport (module doc) and the derivation seconds;
-    with ``objects`` (the pack's placements) the step-2 rows
-    (:func:`step2_of`) too."""
+def census_of(icao: str, airport, law, cache, plan: "str | None") -> dict:
+    """The rows of one airport (module doc) and the derivation seconds."""
     import dataclasses as _dc
 
     from auto_patch_v2.airport.underside_composite import dem_many
@@ -178,8 +156,7 @@ def census_of(icao: str, airport, law, cache, plan: "str | None",
     many, to_ll = dem_many(airport.dem), airport.frame.transformers()[1]
     rows = [row_of(m, today, many, to_ll, rsc) for m in airport.undersides.values()]
     return {"icao": icao, "plan": plan, "seconds": round(warm, 2),
-            "seconds_with_parse": round(cold, 2), "rows": rows,
-            "step2": step2_of(airport, law, objects, plan)}
+            "seconds_with_parse": round(cold, 2), "rows": rows}
 
 
 def from_capture(path: str, plan: "str | None") -> dict:
@@ -193,9 +170,7 @@ def from_capture(path: str, plan: "str | None") -> dict:
     del cap
     law = Law.for_airport(icao)
     cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
-    from auto_patch_v2.planar.basins import read_objects
-    objects = read_objects(airport, law, cache)[0]
-    return census_of(icao, airport, law, cache, plan or plan_path(icao), objects)
+    return census_of(icao, airport, law, cache, plan or plan_path(icao))
 
 
 def from_pack(icao: str, plan: "str | None") -> dict:
@@ -209,30 +184,27 @@ def from_pack(icao: str, plan: "str | None") -> dict:
     inputs = default_inputs()
     airport, lrep = load_with_report(icao, inputs, law)
     ps = pack_stage(icao, airport, law, inputs, lrep, out=lambda _m: None, write_cache=False)
-    return census_of(icao, ps["airport"], law, ps["ocache"], plan or plan_path(icao),
-                     ps["objects"])
+    return census_of(icao, ps["airport"], law, ps["ocache"], plan or plan_path(icao))
 
 
 def table(results: list[dict]) -> list[str]:
-    """The S3 table: per airport the verdict counts, no-pad units with
+    """The table: per airport the units, the no-pad units, those with
     gaps, airside-off units and the derivation seconds."""
-    out = [f"{'ICAO':5} {'units':>6} " + " ".join(f"{c:>10}" for c in COLUMNS)
-           + f" {'gaps>0.5':>8} {'air_off':>7} {'sec':>6}"]
+    out = [f"{'ICAO':5} {'units':>6} {'no-pad':>7} {'gaps>0.5':>8} {'air_off':>7} {'sec':>6}"]
     for r in results:
         rows = r["rows"]
-        n = {c: sum(1 for x in rows if x["verdict"] == c) for c in COLUMNS}
-        n["no-pad"] = sum(1 for x in rows if x.get("D") is None and not x["stations"] == 0)
+        nopad = sum(1 for x in rows if x.get("D") is None and not x["stations"] == 0)
         gaps = sum(1 for x in rows if x.get("no_pad_gaps", 0) > 0)
         off = sum(1 for x in rows if x["air_off"] > 0)
-        out.append(f"{r['icao']:5} {len(rows):>6} " + " ".join(f"{n[c]:>10}" for c in COLUMNS)
-                   + f" {gaps:>8} {off:>7} {r['seconds']:>6.2f}")
+        out.append(f"{r['icao']:5} {len(rows):>6} {nopad:>7} {gaps:>8} {off:>7} "
+                   f"{r['seconds']:>6.2f}")
     return out
 
 
 def _fmt(x: dict) -> str:
     return (f"  {x['unit']:<22} {','.join(x['res'])[:48]:<48} rows {x['rows']:>3} "
             f"st {x['stations']:>5}/{x['airside']:<4} t {x['t']} base {x['base']} "
-            f"D {x['D']} z0 {x.get('z0')} today {x['z_today']} {x['verdict']}"
+            f"D {x['D']} today {x['z_today']}"
             f"{' COMPOSITE' if x['composite'] else ''} air_off {x['air_off']}"
             f" levels {x['levels']} interiors {x['interiors']}")
 
@@ -249,8 +221,7 @@ def perimeter_of(path: str, plan: "str | None" = None) -> dict:
     records = (json.loads(Path(plan).read_text(encoding="utf-8")).get("perimeters") or []
                if plan else None)
     t = time.time()
-    res = judge_solved(solved, law, float(
-        law.tables.structures.building_pad.low_level_min_step_m), records)
+    res = judge_solved(solved, law, records)
     res.update(icao=solved["icao"], path=path, seconds=round(time.time() - t, 1))
     return res
 
@@ -290,6 +261,139 @@ def perimeter_lines(res: dict, units: "list[str]" = ()) -> list[str]:
     return out
 
 
+def water_of(path: str, units: "list[str]" = (), gids: "list[int]" = ()) -> dict:
+    """``--water`` (spec beta12-seating-core §2.3, R1; one-seat-s2d §9 S0):
+    the GROUP RECORDS of one capture (``airport/group_record.build``, the
+    pack stage's own builder, on the captured clusters and maps): per group
+    its class, root and how, levels with their witness verdicts, door line,
+    and TODAY's lower slices of the group's seat cells beside
+    (``underside_levels.flat_levels``); every raw piece off a root with its
+    verdict (the level-area histogram); the upper candidates with their
+    shares; the build and reader seconds."""
+    from auto_patch_v2.airport import group_record as _grec
+    from auto_patch_v2.airport import underside_levels as _ul
+    from auto_patch_v2.airport.group_routing import seat_plan
+    from auto_patch_v2.law import Law
+    with open(path, "rb") as fh:
+        cap = pickle.load(fh)
+    icao, airport = cap["icao"], cap["airport"]
+    del cap
+    law = Law.for_airport(icao)
+    recs, st = _grec.build(airport, law)
+    seat = seat_plan(None, airport, law)
+    kw = _ul.water_law(law)
+    contacts = _ul.group_contacts(airport, _ul.map_groups(airport, seat.groups, seat.skip,
+                                                          seat.adapted))
+    res_of = _group_resources(airport, seat)
+    groups = []
+    for r in recs:
+        named = r.gid in gids or any(u in x for u in units for x in res_of.get(r.gid, ()))
+        if not (named or len(r.levels) > 1):
+            continue
+        sc = contacts.get(r.gid)
+        today = ([x for x in _ul.flat_levels(sc, slope_max=kw["slope_max"], split_m=kw["split_m"])
+                  if x.y <= -kw["split_m"] + 1e-9] if sc is not None and len(sc.h) else [])
+        groups.append({**r.to_dict(), "res": sorted(res_of.get(r.gid, ()))[:6],
+                       "today": [{"y": x.y, "m2": x.area_m2} for x in today]})
+    cands = [{"gid": g, **_dc_dict(u)} for g, u in st["candidates"]]
+    return {"icao": icao, "seconds": st["seconds"], "seconds_reader": st["reader_s"],
+            "classes": st["classes"], "groups": groups, "pieces": st["pieces"],
+            "candidates": cands, "kw": kw,
+            "door_lines": sum(1 for r in recs if r.door_line is not None),
+            "units": list(units), "gids": list(gids)}
+
+
+def _dc_dict(u) -> dict:
+    import dataclasses as _dc
+    return _dc.asdict(u)
+
+
+def _group_resources(airport, seat) -> dict[int, set]:
+    """``gid -> its members' resource file names``."""
+    pid_res = {p.pid: str(m.resource) for u in airport.partition.units for m in u.members
+               for p in m.parts}
+    out: dict[int, set] = {}
+    for p, g in seat.groups.items():
+        if p in pid_res:
+            out.setdefault(g, set()).add(pid_res[p].rsplit("/", 1)[-1])
+    return out
+
+
+#: the level-area histogram's bin edges (m2; spec beta12 §2.3 R1)
+AREA_BINS = (0, 10, 25, 50, 75, 100, 150, 250, 500, 1000, 1e12)
+
+
+def area_histogram(pieces: list) -> list[str]:
+    """Accepted / rejected raw pieces off a root by area (spec §2.3: the
+    master records ``level_min_m2`` from it); a piece is accepted when the
+    reader made it a level (``lower`` / ``upper``)."""
+    rows = []
+    for lo, hi in zip(AREA_BINS[:-1], AREA_BINS[1:], strict=True):
+        got = [p for p in pieces if lo <= p[2] < hi]
+        acc = sum(1 for p in got if p[3] in ("lower", "upper"))
+        why = collections.Counter(p[3] for p in got if p[3] not in ("lower", "upper"))
+        rows.append(f"    {lo:>6g}-{hi if hi < 1e12 else 'inf':<6} accepted {acc:>4} rejected "
+                    f"{len(got) - acc:>5}  " + ", ".join(f"{k} {v}" for k, v in why.most_common()))
+    return rows
+
+
+def _near_shares(res: dict) -> list[str]:
+    """Upper candidates a share decides within a factor of two of its value
+    (spec §2.3: the shares are provisional)."""
+    kw, out = res["kw"], []
+    for c in res["candidates"]:
+        if c["why"] in ("beneath", "small"):
+            continue
+        st, ins = c["standing"], c["inside"]
+        if (kw["standing_min"] / 2 <= st <= kw["standing_min"] * 2
+                or kw["inside_max"] / 2 <= ins < min(1.0, kw["inside_max"] * 2) - 1e-9):
+            out.append(f"    g{c['gid']} y {c['y']:+.2f} {c['m2']:,.0f} m2 standing {st:.0%} "
+                       f"inside {ins:.0%} -> {'LEVEL' if c['piece'] else c['why']}")
+    return out
+
+
+def water_lines(res: dict) -> list[str]:
+    """The ``--water`` report of :func:`water_of`: classes, the area
+    histogram, per group its record, the unwitnessed levels, the levels
+    within 0.5 m of a storey, the shares within a factor of two."""
+    kw = res["kw"]
+    out = [f"== {res['icao']}: {sum(res['classes'].values())} group(s), "
+           f"{len(res['groups'])} with a level; build {res['seconds']} s, reader "
+           f"{res['seconds_reader']} s; door lines {res['door_lines']}",
+           "  CLASSES " + ", ".join(f"{k} {v}" for k, v in res["classes"].items()),
+           "  LEVEL AREA HISTOGRAM (raw pieces off a root; level_min_m2 "
+           f"{kw['level_min_m2']:g}):", *area_histogram(res["pieces"])]
+    unw, near = [], []
+    for g in res["groups"]:
+        d = g["door_line"]
+        today = "; ".join(f"{t['y']:+.2f} {t['m2']:,.0f} m2" for t in g["today"]) or "none"
+        out.append(f"  g{g['gid']} {g['cls']} root {g['levels'][0]['y']:+.2f} [{g['root_how']}] "
+                   f"z0* {g['z0_est']} door "
+                   + (f"{d['y']:+.2f} ({d['length_m']:.0f} m, spread {d['spread_m']:.2f})"
+                      if d else "none") + f" today: {today}  {','.join(g['res'])[:50]}")
+        root = g["levels"][0]["y"]
+        for x in g["levels"][1:]:
+            out.append(f"    {x['kind'].upper():<5} y {x['y']:+.2f} ({x['y'] - root:+.2f}) "
+                       f"{x['area_m2']:,.0f} m2 {x['pieces']} pc lift {x['lift']:.2f}"
+                       + (f" standing {x['standing']:.0%} inside {x['inside']:.0%}"
+                          if x["kind"] == "upper" else "")
+                       + f" move {x['move_m']} {x['witness']} "
+                       + ("ACCEPTED" if x["accepted"] else f"NOT ({x['why']})")
+                       + f" @{x['at'][0]},{x['at'][1]}")
+            if not x["accepted"]:
+                unw.append(f"    g{g['gid']} {x['kind']} y {x['y']:+.2f} {x['area_m2']:,.0f} m2 "
+                           f"move {x['move_m']} @{x['at'][0]},{x['at'][1]}")
+            if x["move_m"] is not None and abs(x["move_m"] - kw["storey"]) <= 0.5:
+                near.append(f"    g{g['gid']} {x['kind']} y {x['y']:+.2f} move {x['move_m']}")
+    out += [f"  UNWITNESSED levels {len(unw)} (left as authored, listed):", *unw,
+            f"  levels within 0.5 m of the storey ({kw['storey']:g} m) move {len(near)}:",
+            *near]
+    sh = _near_shares(res)
+    out += [f"  shares within a factor of two (standing {kw['standing_min']:g}, inside "
+            f"{kw['inside_max']:g}): {len(sh)}", *sh]
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("captures", nargs="*")
@@ -306,7 +410,75 @@ def main(argv=None) -> int:
     ap.add_argument("--perimeter-plan", default=None, metavar="REBAKE.json",
                     help="with --perimeter: the build's own perimeter records (the "
                          "replay's --emit --rebake-plan o4_v2_rebake_<ICAO>.json)")
+    ap.add_argument("--water", action="store_true",
+                    help="spec beta12 R1: the group records over the CAPTURES "
+                         "(airport/group_record; levels, door line, witnesses)")
+    ap.add_argument("--gid", action="append", type=int, default=[],
+                    help="with --water: print this group's record whole")
+    ap.add_argument("--doors", action="store_true",
+                    help="review beta12-r2 S0: the door table (old vs wall door, class, "
+                         "piece) over the CAPTURES (tools/underside_doors)")
+    ap.add_argument("--pads", action="store_true",
+                    help="spec beta12 G3a: the G3 pad mint vs today's pads over the "
+                         "CAPTURES (tools/underside_pads)")
+    ap.add_argument("--frame", action="store_true",
+                    help="arch review beta12 S0: anchor families, several-family "
+                         "structures before/after the one frame, I4, I6, I5 over the "
+                         "CAPTURES (tools/underside_frame)")
+    ap.add_argument("--connect", action="store_true",
+                    help="RULINGS 12-08n (1): separate bodies joined to another group "
+                         "under FULL geometry (tools/underside_connect)")
     a = ap.parse_args(argv)
+    if a.connect:
+        import underside_connect as _uc
+        results = []
+        for path in a.captures:
+            res = _uc.connect_of(path)
+            print("\n".join(_uc.connect_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        return 0
+    if a.frame:
+        import underside_frame as _uf
+        results = []
+        for path in a.captures:
+            res = _uf.frame_of(path)
+            print("\n".join(_uf.frame_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        return 0
+    if a.doors:
+        import underside_doors as _ud
+        results = []
+        for path in a.captures:
+            res = _ud.doors_of(path)
+            print("\n".join(_ud.doors_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        return 0
+    if a.pads:
+        import underside_pads as _up
+        results = []
+        for path in a.captures:
+            res = _up.pads_of(path)
+            print("\n".join(_up.pads_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        print("\n".join(_up.pads_table(results)))
+        return 0
+    if a.water:
+        results = []
+        for path in a.captures:
+            res = water_of(path, a.unit, a.gid)
+            print("\n".join(water_lines(res)), flush=True)
+            results.append(res)
+            if a.json:
+                Path(a.json).write_text(json.dumps(results, indent=1, default=str))
+        return 0
     if a.perimeter:
         results = []
         for path in a.perimeter:
@@ -335,13 +507,6 @@ def main(argv=None) -> int:
         for x in res["rows"]:
             if x["composite"] or any(u in " ".join(x["res"]) for u in a.unit):
                 print(_fmt(x))
-        for r in res.get("step2", ()):
-            print(f"  STEP2 {r['verdict']:<10} {str(r['unit'])[:28]:<28} {r['row']:<13} "
-                  f"rows {r['rows']:>3} pad {r['pad']} D {r['D']} t {r['t']} base {r['base']} "
-                  + (f"REFUSED ({r['refused']})" if "refused" in r else
-                     f"z0 {r['z0']} today {r.get('z_today')} move {r.get('move')} "
-                     f"riders {r.get('riders')}")
-                  + f" @{r.get('lat')},{r.get('lon')}", flush=True)
         results.append(res)
         if a.json:
             Path(a.json).write_text(json.dumps(results, indent=1))

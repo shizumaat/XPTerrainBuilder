@@ -286,7 +286,9 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
          keep_extension: bool = False,
          authored_seats: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
          free_decks: _t.Mapping[str, _t.Mapping[str, _t.Any]] | None = None,
-         perimeters: _t.Sequence[_t.Mapping[str, _t.Any]] = ()) -> RebakePlan:
+         perimeters: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
+         group_seats: _t.Sequence[_t.Mapping[str, _t.Any]] = (),
+         group_records: _t.Sequence[_t.Mapping[str, _t.Any]] = ()) -> RebakePlan:
     """The units and witnesses for ``airport``'s pack (see module doc).
 
     ``objects`` are the planar pass's placed objects (read from the
@@ -354,16 +356,26 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
     units: list[Unit] = []
     for ui, u in enumerate(part.units):
         members: list[Member] = []
+        zs: list[float] = []
         for mi, m in enumerate(u.members):
             oid, _opath = part.member_object.get((ui, mi), (m.id, m.resource))
             o = by_id.get(oid)
+            if o is not None:
+                zs.append(float(o.anchor_z))
             members.append(m if o is None
                            else _with_deck(m, o, to_ll, deck_datum, plates, counts,
                                            law, free_decks, cache, witness))
-        units.append(_dc.replace(u, id=f"unit:{ui}", members=tuple(members)))
+        # G4: the ground the unit's rows were placed on (``Unit.anchor_z``)
+        units.append(_dc.replace(u, id=f"unit:{ui}", members=tuple(members),
+                                 anchor_z=(round(min(zs), 3) if zs else u.anchor_z)))
     flat = _flat_datum(airport, to_ll)
     if flat is not None:
         counts["flat_site"] = int(flat.substitutes)
+    # RULINGS 2026-12-02a stage 1: the load's footprint groups, carried for
+    # the object stage (read by nothing yet)
+    fv = getattr(part, "footprint", None)
+    groups = () if fv is None else tuple(sorted(fv.group_of(
+        {p.pid for u in units for m in u.members for p in m.parts}).items()))
     return RebakePlan(airport.icao, airport.pack.name, part.pack_root, tuple(units),
                       part.skipped, counts, part.contacts, flat, part.abutments,
                       authored_seats=tuple(dict(r) for r in authored_seats),
@@ -372,7 +384,10 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
                       adapted_frame_pids=tuple(sorted(
                           getattr(part, "adapted_frame_pids", ()) or ())),
                       origin_tile=_origin_tile(airport),
-                      perimeters=tuple(dict(r) for r in perimeters))
+                      perimeters=tuple(dict(r) for r in perimeters),
+                      footprint_groups=groups,
+                      group_seats=tuple(dict(r) for r in group_seats),
+                      groups=tuple(dict(r) for r in group_records))
 
 
 def _witness(pack_root: "str | None", airport) -> _t.Callable[..., "str | None"]:

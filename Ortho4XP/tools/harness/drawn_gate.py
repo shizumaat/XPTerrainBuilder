@@ -51,6 +51,13 @@ when a pass re-rings one way.  Several rows on one place compare worst
 when no control FAIL of its role, claiming its object row, within
 ``CLUSTER_M`` was as bad.
 
+5. SCORECARD (V0, RULINGS 2026-12-05g): ``drawn_observer``'s observer
+   card per object group, read from the plans beside the patch on the
+   drawn mesh; with ``--against`` a group worse than the control's by
+   more than its visibility bar is MOVED.  ``--replay DIR`` reads the card
+   alone off a replay's products on the design surface (the lane gate:
+   no tile, no other layer).
+
 ``--site`` also reads the WALL FACES of the site's cuts (#2356,
 ``drawn_walls.py``: ground standing in front of a pack's wall face); a site
 with no walled cut adds no layer.
@@ -63,6 +70,7 @@ Usage (from Ortho4XP/):
     venv/bin/python tools/harness/drawn_gate.py LGAV --tag T [--out DIR]
     venv/bin/python tools/harness/drawn_gate.py LGAV --tile +37+023 \\
         [--patches ROOT] [--custom-scenery DIR]
+    venv/bin/python tools/harness/drawn_gate.py LGAV --replay DIR
     ... [--json OUT] [--top N]
 """
 from __future__ import annotations
@@ -89,10 +97,11 @@ import O4_Console_Encoding as _o4console  # noqa: E402, I001
 _o4console.configure_console_streams()
 
 import drawn_check as DC  # noqa: E402
+import drawn_observer as OBS  # noqa: E402
 from drawn_site import GROUND_BAR_M, PAVEMENT_BAR_M  # noqa: E402
 
 __all__ = ["CLUSTER_M", "XY_TOL_M", "SITE_RADIUS_M", "MOVED_M", "patch_nodes",
-           "mesh_follows_patch", "mesh_layer", "gate", "judge", "after_build",
+           "mesh_follows_patch", "mesh_layer", "gate", "replay_gate", "judge", "after_build",
            "summary_line", "print_gate", "main"]
 
 #: Failing patch nodes within this distance are one site.
@@ -278,6 +287,10 @@ def gate(args):
         patch_nodes(patch), lambda x, y: DC.mesh_z(sampler, x, y),
         (int(tile[:3]), int(tile[3:])), set(pavement_roles(Law.for_airport(args.icao))))
     rep["objects"] = _objects(args, sampler, dsfs)
+    card = OBS.products_card(args.icao, patch, sampler)
+    if card is not None:
+        card["object_defs"] = OBS.object_defs_of(os.path.dirname(patch), args.icao)
+        rep["scorecard"] = card
     _agp_joins(rep, tile, sampler,
                [parse_site(t) for t in getattr(args, "site", None) or ()])
     sites = [parse_site(t) for t in getattr(args, "site", None) or ()]
@@ -300,6 +313,19 @@ def gate(args):
         if getattr(args, "lidar_dev", False):
             rep["lidar"] = _lidar(args, sites, sampler, patch, tile, side)
     return _verdict(rep, t0)
+
+
+def replay_gate(args):
+    """``--replay DIR``: the scorecard alone, off a replay's products."""
+    t0 = time.time()
+    rep = {"icao": args.icao, "tile": "-", "patch": args.replay, "incomplete": [],
+           "scorecard": OBS.replay_card(args.icao, args.replay)}
+    rep["scorecard"]["object_defs"] = OBS.object_defs_of(args.replay, args.icao)
+    for layer in ("mesh", "patch_to_drawn", "objects"):
+        rep[layer] = {"verdict": "NOT JUDGED", "why": "a replay draws nothing",
+                      "dsfs": [], "fails": []}
+    rep["seconds"] = round(time.time() - t0, 1)
+    return judge(rep)
 
 
 def _lidar(args, sites, sampler, patch, tile, side):
@@ -502,6 +528,7 @@ def _moved(rep, base):
                        f"-> {r['max_step_m']:.2f} m step")
     from drawn_walls import moved as walls_moved
     out += walls_moved(rep.get("walls"), base.get("walls"), MOVED_M)
+    out += OBS.moved(rep.get("scorecard"), base.get("scorecard"))
     return out + _moved_objects(rep.get("objects", {}).get("sites", []),
                                 base.get("objects", {}).get("sites", []))
 
@@ -527,9 +554,13 @@ def judge(rep, sites=(), base=None):
         rep["judged_sites"] = [list(s) for s in sites]
     if base is not None:
         rep["moved"] = _moved(rep, base)
+        # riders review §6 B3: new only because the key changed (unit:N ->
+        # g<gid>): counted apart, never MOVED
+        rep["rekeyed"] = OBS.rekeyed(rep.get("scorecard"), base.get("scorecard"))
     layers = [rep["mesh"]["verdict"], rep["patch_to_drawn"]["verdict"],
               rep["objects"]["verdict"]] + ([rep["roads"]["verdict"]] if "roads" in rep else []) \
         + [rep[k]["verdict"] for k in ("lidar", "walls") if k in rep]
+    layers = [v for v in layers if v != "NOT JUDGED"]
     rep["verdict"] = ("FAIL" if "FAIL" in layers or rep.get("moved") else
                       "INCOMPLETE" if "NOT MEASURED" in layers or rep["incomplete"]
                       else "PASS")
@@ -563,17 +594,23 @@ def summary_line(rep):
             + (f"; lidar {rep['lidar']['verdict']} ({rep['lidar'].get('failed', '-')} "
                f"site(s))" if rep.get("lidar") else "")
             + (f"; walls {rep['walls']['verdict']} ({rep['walls']['failed']} cut(s))"
-               if rep.get("walls") else ""))
+               if rep.get("walls") else "")
+            + (f"; scorecard {OBS.counts_line(rep['scorecard'])}"
+               if rep.get("scorecard") else ""))
 
 
 def print_gate(rep, top=20):
+    if rep.get("scorecard"):
+        print("\n".join(OBS.card_lines(rep["scorecard"], min(top, 5))))
+        print("\n".join(OBS.object_defs_lines(rep["scorecard"].get("object_defs"),
+                                               min(top, 5))))
     m = rep["mesh"]
     print(f"DRAWN GATE {rep['icao']} {rep['tile']}  patch {rep['patch']}")
     print(f"  mesh {m['verdict']}: {', '.join(m['dsfs']) or 'no drawn DSF'}")
     for f in m["fails"] + rep["incomplete"]:
         print(f"     {f}")
     p2d = rep["patch_to_drawn"]
-    if "sites" in p2d:
+    if "sites" in p2d and "nodes" in p2d:
         print(f"  patch->drawn {p2d['verdict']}: {p2d['over_bar']} of {p2d['nodes']} "
               f"nodes over the bars (pavement {p2d['pavement_bar_m']} m, ground "
               f"{p2d['ground_bar_m']} m), {len(p2d['sites'])} sites")
@@ -629,6 +666,11 @@ def print_gate(rep, top=20):
               f"{obj.get('elsewhere', 0)} sites, not judged)")
     for m in rep.get("moved", []):
         print(f"     MOVED {m}")
+    if rep.get("rekeyed"):
+        print(f"  new keys (unit:N -> g<gid>, nothing of the control's at the place; not "
+              f"MOVED): {len(rep['rekeyed'])}")
+        for m in rep["rekeyed"][:min(top, 5)]:
+            print(f"     NEW KEY {m}")
     print(summary_line(rep) + f"  [{rep['seconds']} s]")
 
 
@@ -683,15 +725,20 @@ def main(argv=None):
                     help="the objects layer reads a pack COPY's written plan "
                          "(v2_rebake_replay.py plan --write-pack COPY --plan-out PLAN; "
                          "pass --custom-scenery holding the copy)")
+    ap.add_argument("--replay", default=None, metavar="DIR",
+                    help="the lane gate: the scorecard alone off a replay's --emit "
+                         "DIR --rebake-plan products and its placement plan "
+                         "(v2_rebake_replay.py plan --sampler graded --plan-out "
+                         "DIR/o4_v2_placement_<ICAO>.json)")
     ap.add_argument("--json", default=None, help="write the full report here")
     ap.add_argument("--top", type=int, default=20, help="sites printed per layer")
     args = ap.parse_args(argv)
-    if bool(args.tag) == bool(args.tile):
-        ap.error("exactly one of --tag or --tile")
+    if sum(map(bool, (args.tag, args.tile, args.replay))) != 1:
+        ap.error("exactly one of --tag, --tile or --replay")
     if args.tile and args.patches is None:
         import O4_File_Names as FNAMES
         args.patches = FNAMES.Patch_dir
-    full = gate(args)
+    full = replay_gate(args) if args.replay else gate(args)
     base = json.load(open(args.against, encoding="utf-8")) if args.against else None
     rep = judge(copy.deepcopy(full), [parse_site(t) for t in args.site], base)
     print_gate(rep, args.top)

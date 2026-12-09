@@ -97,15 +97,25 @@ def test_column_of_reads_a_tall_thin_lowest_part():
                               box=box)], LAW) is None          # no height: a pre-field plan
 
 
+def _ground_under(plan, base_y):
+    """The ground under the plan part authored at ``base_y`` (its own place,
+    not its placement's anchor)."""
+    p = next(q for u in plan.units for m in u.members for q in m.parts
+             if abs(q.base_y - base_y) < 1e-6)
+    return _slope(p.lat, p.lon)
+
+
 def test_a_free_mast_stands_on_its_own_foot(tmp_path):
     plan = _plan(_obj(tmp_path))
     on = _mast(PP.build_splits(plan, _slope, write=False, free_column=LAW, **ARGS))
     assert FC.FREE_COLUMN in on.anchor.reason
     assert on.anchor.y_zero == pytest.approx(4.44, abs=1e-6)
-    # the foot (authored y 4.44) lands ON the ground under the mast
-    g = _slope(on.anchor.lat, on.anchor.lon)
-    assert on.anchor.surface_z == pytest.approx(g, abs=0.05)
+    # the foot (authored y 4.44) lands ON the ground under the mast; #2405
+    # (owner 2026-12-07T20:08Z, vertically only): the mast keeps its
+    # placement's anchor and stands there by its row's MSL
+    assert on.msl_z == pytest.approx(_ground_under(plan, 4.44), abs=0.05)
     assert on.anchor.offset[1] == pytest.approx(4.44, abs=1e-6)
+    assert on.anchor.offset[0] == 0.0 and on.anchor.offset[2] == 0.0
 
 
 def test_disarmed_the_mast_keeps_its_authored_lift(tmp_path):
@@ -227,8 +237,9 @@ def test_a_lamp_head_of_the_field_stands_on_its_ground(tmp_path):
     head = _head(PP.build_splits(plan, _slope, write=False, free_column=LAW, **ARGS), 85)
     assert FC.FREE_HEAD in head.anchor.reason
     assert head.anchor.y_zero == pytest.approx(10.82, abs=1e-6)
-    assert head.anchor.surface_z == pytest.approx(
-        _slope(head.anchor.lat, head.anchor.lon), abs=0.05)
+    # #2405: on its placement's anchor, stood over the ground under ITSELF
+    # by its row's MSL
+    assert head.msl_z == pytest.approx(_ground_under(plan, 10.82), abs=0.05)
 
 
 def test_a_head_on_its_mast_is_not_free(tmp_path):

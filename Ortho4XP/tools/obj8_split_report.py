@@ -193,7 +193,9 @@ class GradedFaceMask:
         r = 6_378_137.0 * math.pi / 180.0
         self._kla, self._klo = r, r * math.cos(math.radians(self._la0))
         by = {v[0]: (v[1], v[2]) for v in doc["vertices"]}
-        polys = []
+        self._vxy = {i: self._xy(*by[i]) for i in by}
+        self._vz = {v[0]: float(v[3]) for v in doc["vertices"]}
+        polys, self._ids, self._tris = [], [], {}
         for f in doc.get("faces", ()) or ():
             ring = [self._xy(*by[i]) for i in f["ring"] if i in by]
             if len(ring) < 3:
@@ -206,7 +208,10 @@ class GradedFaceMask:
                 poly = poly.buffer(0)
             if not poly.is_empty:
                 polys.append(poly)
+                self._ids.append((tuple(f["ring"]), tuple(tuple(h) for h in
+                                                          f.get("holes", ()) or ())))
         self.n_faces = len(polys)
+        self._polys = polys
         self._tree = STRtree(polys) if polys else None
 
     def _xy(self, la: float, lo: float) -> tuple[float, float]:
@@ -227,10 +232,55 @@ class GradedFaceMask:
         out[np.asarray(hit[0], dtype=np.int64)] = True
         return out
 
+    def face_z(self, las, los):
+        """The height of the FACE under each point, read in that face's own
+        constrained triangulation (``geom.face_triangles``: the mesh the
+        face is emitted as, and ``constraints/group_publish``'s reading);
+        NaN on no face.  #2405 obj 5: KMCI's g14429 stands on a sloped
+        groundside face where a Delaunay across a hole ring read one
+        vertex 0.5 m off the face's own plane."""
+        import shapely
+
+        from auto_patch_v2.geom import face_triangles
+        la = np.asarray(las, dtype=float).reshape(-1)
+        lo = np.asarray(los, dtype=float).reshape(-1)
+        out = np.full(la.shape, np.nan)
+        if self._tree is None or not la.size:
+            return out
+        pts = shapely.points((lo - self._lo0) * self._klo, (la - self._la0) * self._kla)
+        hit = self._tree.query(pts, predicate="intersects")
+        for i, k in zip(hit[0].tolist(), hit[1].tolist(), strict=True):
+            if np.isfinite(out[i]):
+                continue
+            tris = self._tris.get(k)
+            if tris is None:
+                ring, holes = self._ids[k]
+                tris = self._tris[k] = face_triangles(self._vxy, ring, holes)
+            p = (float(pts[i].x), float(pts[i].y))
+            for a, b, c in tris:
+                w = _bary_xy(p, self._vxy[a], self._vxy[b], self._vxy[c])
+                if w is not None:
+                    out[i] = w[0] * self._vz[a] + w[1] * self._vz[b] + w[2] * self._vz[c]
+                    break
+        return out
+
     def mask(self, las, los, z):
         """``z`` with every point off the surface read as NaN (off-sheet)."""
         z = np.asarray(z, dtype=float).reshape(-1)
         return np.where(self.on_surface(las, los), z, np.nan)
+
+
+def _bary_xy(p, a, b, c, eps: float = 1e-9):
+    """``p``'s barycentric weights in triangle ``abc``, ``None`` outside it."""
+    v0x, v0y, v1x, v1y = b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]
+    den = v0x * v1y - v1x * v0y
+    if den == 0.0:
+        return None
+    px, py = p[0] - a[0], p[1] - a[1]
+    wb = (px * v1y - v1x * py) / den
+    wc = (v0x * py - px * v0y) / den
+    wa = 1.0 - wb - wc
+    return None if min(wa, wb, wc) < -eps else (wa, wb, wc)
 
 
 def surface_from_graded(path: str, split_tol_m: float = 0.3):
@@ -341,7 +391,11 @@ def surface_from_graded(path: str, split_tol_m: float = 0.3):
         dv = np.where(same.T, dv, np.inf).T
         j = dv.argmin(axis=1)
         ok = np.isfinite(dv[np.arange(hit.size), j])
-        out[hit] = np.where(ok, zs[vi[np.arange(hit.size), j]], np.nan)
+        near = np.where(ok, zs[vi[np.arange(hit.size), j]], np.nan)
+        # a point ON a graded face reads that face's own plane (#2405
+        # obj 5); the nearest vertex only where no face covers it
+        fz = faces.face_z(la[hit], lo[hit])
+        out[hit] = np.where(np.isfinite(fz), fz, near)
         return out
 
     def sampler(lat: float, lon: float):
@@ -360,6 +414,7 @@ def surface_from_graded(path: str, split_tol_m: float = 0.3):
         return [None if not np.isfinite(q) else float(q) for q in z]
 
     sampler.many = many                       # type: ignore[attr-defined]
+    sampler.face_z = faces.face_z             # type: ignore[attr-defined]
     sampler.roles = roles                     # type: ignore[attr-defined]
     sampler.rolled_on = frozenset(_T.rolled_on_roles(_law))   # type: ignore[attr-defined]
     sampler.holes_struck = (0 if _bad is None      # type: ignore[attr-defined]
@@ -1551,9 +1606,14 @@ def _main() -> int:
             print(line)
         for line in PC.census_outside_box_lines(ob):
             print(line)
+        from row_frame_census import (census_row_frame,
+                                      census_row_frame_lines)
+        rf = census_row_frame(written.get("splits", ()), root)
+        for line in census_row_frame_lines(rf):
+            print(line)
         if a.json:
             with open(a.json, "w", encoding="utf-8") as fh:
-                json.dump({"torn": c, "outside_box": ob}, fh, indent=1)
+                json.dump({"torn": c, "outside_box": ob, "row_frame": rf}, fh, indent=1)
         return 0
 
     from auto_patch_v2.law import Law
@@ -1716,9 +1776,7 @@ def _main() -> int:
                          connector_span_m=_law.tables.structures.placement
                          .connector_span_m,
                          # §9a (#2063 round 3): the isolated seat
-                         **_isolated_kwargs(_law, a.foreign),
-                         # #2075: the boxes of the packs drawn above this one
-                         **_exclusion_kwargs(plan))
+                         **_isolated_kwargs(_law, a.foreign))
     # THE PLAN STAGE, timed where the shipped engine's own call is: this
     # is the number the round budgets quote, and it must not include the
     # graded parse, the Delaunay or the census the tool wraps it in.
@@ -1727,10 +1785,9 @@ def _main() -> int:
     c = ss.counts
     for line in isolated_lines(c):
         print(line)
-    print(f"  #2075 exclude boxes above the pack: re-anchored where drawn "
-          f"{c.get('exclusion_reanchored', 0)}, excluded with their placement "
-          f"{c.get('exclusion_with_placement', 0)}, left (old height unknown) "
-          f"{c.get('exclusion_unmoved', 0)}")
+    print(f"  #2405 bodies put back on their placement's anchor "
+          f"{c.get('row_anchor_bodies', 0)}, left (old height unknown) "
+          f"{c.get('row_anchor_unread', 0)}")
     print(f"\nSPLIT  placements {c['placements']}  split {c['split']} into "
           f"{c['files']} files  kept whole {c['kept']}")
     print(f"  bodies {c['bodies']} (uncoarsened {c.get('bodies_uncoarsened')}; "
@@ -2080,25 +2137,6 @@ def _isolated_kwargs(law, foreign: "list[str] | None") -> dict:
             # #2074 I9: a ground sheet keeps today's seat
             "isolated_sheet_max_aspect": float(
                 law.tables.structures.placement.isolated_sheet_max_aspect)}
-
-
-def _exclusion_kwargs(plan) -> dict:
-    """#2075: ``build_splits``' ``exclusions`` as the app passes them
-    (``placement_write._exclusions``), read on the plan's origin tile or
-    the tile of its first unit's anchor; ``{}`` before the key existed."""
-    import inspect
-    import math
-
-    from auto_patch_v2.airport import placement_write as _pw
-    if "exclusions" not in inspect.signature(PP.build_splits).parameters:
-        return {}
-    tile = getattr(plan, "origin_tile", None)
-    if tile is None and getattr(plan, "units", ()):
-        la, lo = plan.units[0].anchor[:2]
-        tile = (math.floor(la), math.floor(lo))
-    boxes = _pw._exclusions(plan, tile, "") if tile is not None else []
-    print(f"  exclude boxes of the packs above this one: {len(boxes)}")
-    return {"exclusions": boxes}
 
 
 def isolated_lines(counts: dict) -> list[str]:

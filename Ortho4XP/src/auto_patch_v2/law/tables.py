@@ -19,6 +19,7 @@ from .model import (Cockpit, Declared, Family, FlatPack, FlatSite, Law, RunwayEn
 from .reference_code import INSTRUMENT, PRECISION
 
 __all__ = [
+    "storey_m",
     "footprint_touch_m", "LOT_ROLES",
     "DEFAULT_LAW_DIR", "load_default", "law_tables_digest", "resolve_ruleset", "role_cap",
     "role_family", "role_side", "contact_roles", "is_value_role", "is_rigid_role",
@@ -1335,6 +1336,13 @@ def base_slab_law(law: "Law | None") -> SlabLaw:
         plate_ny_min=float(law.tables.structures.bridge.deck_plate_normal_y_min),
         deck_elev_m=float(law.tables.structures.bridge.deck_min_elevation_m),
         elevated_share_max=float(getattr(p, "base_slab_elevated_share_max", 0.0)))
+
+
+def storey_m(law: Law) -> float:
+    """One storey (``[building_pad] low_level_min_step_m``; 12-04e, the one
+    storey key): levels less than this apart are one level."""
+    return float(getattr(law.tables.structures.building_pad,
+                         "low_level_min_step_m", 0.0) or 0.0)
 
 
 def footprint_touch_m(law: Law) -> float:

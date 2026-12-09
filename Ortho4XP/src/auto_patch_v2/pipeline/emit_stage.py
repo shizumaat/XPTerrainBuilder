@@ -471,6 +471,10 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # driver``: ``UI.loud_warning``); this package prints nothing
     from ..constraints.pad_warning import warnings_of
     report["warnings"] = warnings_of(pub.get("platforms"))
+    # owner RULINGS 2026-12-04e (2): a group meeting the airside at two
+    # heights the pavement cannot join within grade -- the same path
+    from ..constraints.group_seat import warnings_of as _seat_warnings
+    report["warnings"] += _seat_warnings((design_rep.reach_seed or {}).get("group_seat"))
     from .publication import gap_pieces, late_stage, pad_touch
     _gap_records = gap_pieces(late_report and late_report["cut"], cl.cells)
     if late_report is not None or _gap_records:
@@ -571,7 +575,8 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
         pieces = tuple(render_tile_pieces(surf_out, law, pub_out,
                                           face_tags(pm, law, airport)).items())
     rebake = _rebake(icao, pm, law, surf, airport, objects_out, patch, pieces, wall,
-                     agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY))
+                     agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY),
+                     seat_report=(design_rep.reach_seed or {}).get("group_seat"))
     published = {k: (len(v) if hasattr(v, "__len__") else v) for k, v in pub_out.items()}
     return Emitted(patch, pieces, tuple(lines), report, published, rebake,
                    _shas(Emitted.bodies(patch, pieces, rebake)),
@@ -630,7 +635,7 @@ def install(icao: str, rec: Emitted, header: _t.Mapping[str, str], out_dir, repo
 
 
 def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFiles,
-            pieces, wall: dict, agp_report=None) -> Rebaked | None:
+            pieces, wall: dict, agp_report=None, seat_report=None) -> Rebaked | None:
     """The rebake SCREEN beside the patch, or the inline plan when no
     partition cache was kept (``None`` without the pack's objects)."""
     # THE RE-BAKE PLAN LEAVES THE PATCH BUILD (owner RULINGS 2026-10-04x
@@ -646,7 +651,7 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
     t = time.perf_counter()
     _pulse.tick("the object re-bake screen")
     _plan_args = _rebake_inputs(pm, law, surf, airport, objects_out[0],
-                                agp_report=agp_report)
+                                agp_report=agp_report, seat_report=seat_report)
     # the patch bodies the screen is keyed on, from the RENDERED bodies
     # (``rebake_screen.patch_body_sha256`` of the files once written)
     bodies = [hashlib.sha256(f.body.encode("utf-8")).hexdigest()

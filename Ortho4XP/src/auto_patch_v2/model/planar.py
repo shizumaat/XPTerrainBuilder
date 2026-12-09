@@ -40,7 +40,7 @@ from .registries import Registries
 from .structures import Basin, Channel, Tunnel
 
 __all__ = ["BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
-           "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier",
+           "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier", "level_pad_ref",
            "COLLAR_SUFFIX", "is_collar_ref", "platform_ref_of", "plane_origin_ref", "BLOCK_SEP",
            "STRIP_SUFFIX", "is_strip_ref", "is_bank_ref", "pad_base_ref",
            "KERB_SUFFIX", "kerb_ref",
@@ -49,7 +49,7 @@ __all__ = ["BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Fa
            "is_agp_ground_ref", "is_agp_bank_ref", "PIT_BANK_PREFIX", "is_pit_bank_ref",
            "block_ref", "unit_ref_of", "block_of", "PLANE_SEP", "plane_ref",
            "plane_of", "FACADE_STRIP_PREFIX", "FACADE_LOT_PREFIX", "CAR_LOT_PREFIX",
-           "is_car_lot_ref",
+           "is_car_lot_ref", "GROUP_PAD_PREFIX", "is_group_pad_ref", "group_pad_gid",
            "is_facade_ref", "is_facade_strip_ref", "facade_strip_host",
            "EDGE_STRIP_PREFIX", "is_edge_strip_ref", "edge_strip_host",
            "FENCE_YARD_PREFIX", "fence_yard_pad",
@@ -202,6 +202,15 @@ def platform_ref_of(ref: object) -> str:
         if r.endswith(suf):
             return r[:-len(suf)]
     return r
+
+
+def level_pad_ref(ref: object) -> "str | None":
+    """THE PAD A FLAT LEVEL IS: its base ref, a surplus piece ``ref#k``
+    with it; a strip, collar, bank or kerb is no flat level (a riser
+    between levels): ``None``.  Read by the seat (``constraints/
+    group_pads``) and the slicer (``planar/low_slices``) alike."""
+    head, _sep, tail = str(ref).partition("#")
+    return head if not tail or tail.isdigit() else None
 
 
 def pad_base_ref(ref: object) -> str:
@@ -956,6 +965,13 @@ class PlanarMap:
     #: published as sidecar ``storey_shells`` and seated whole by the
     #: object stage
     storey_shells: tuple = ()
+    #: THE GROUPS' OWN PADS (G3b, spec ``beta12-g3-review-20261208`` §4 R4;
+    #: additive): one record per G3b pad face the last stage laid
+    #: (``pipeline/group_pad_stage``) -- ``{"ref", "gid", "face", "z0", "y",
+    #: "level", ...}``; publication hands out ``z0`` and lists the face in the
+    #: group's ``seat.pads`` (``constraints/group_seat.published``).  Empty:
+    #: no G3b pad.
+    group_pads: tuple = ()
     #: THE PLANAR STAGE'S REGISTRIES (stage-cache spec §10 step 2, #841):
     #: the held platforms, plateaus, landings, run-outs, platform verdicts,
     #: declared terraces and the pad/airside publication this map's
@@ -1305,6 +1321,27 @@ def is_facade_ref(ref) -> bool:
 #: owner RULINGS 2026-11-16p (#2114): the ref ``classify/car_lot`` spells —
 #: ``carlot:<k>`` for the ground under a group of parked cars
 CAR_LOT_PREFIX = "carlot"
+#: G3b (spec ``beta12-g3-review-20261208`` §4 R4): the ref of a GROUP'S OWN
+#: PAD, ``gpad:<gid>:<k>`` (``classify/group_pad_mint``): a LAST-STAGE cell
+#: of the pad role, in no base map, cut and levelled after the car lots
+#: (``pipeline/group_pad_stage``)
+GROUP_PAD_PREFIX = "gpad"
+
+
+def is_group_pad_ref(ref) -> bool:
+    """A G3b group pad (:data:`GROUP_PAD_PREFIX`)."""
+    return str(ref or "").split(":", 1)[0] == GROUP_PAD_PREFIX
+
+
+def group_pad_gid(ref) -> "int | None":
+    """The group id a G3b pad ref names, else ``None``."""
+    parts = str(ref or "").split("#")[0].split(":")
+    if len(parts) < 2 or parts[0] != GROUP_PAD_PREFIX:
+        return None
+    try:
+        return int(parts[1])
+    except ValueError:
+        return None
 
 
 def is_car_lot_ref(ref) -> bool:

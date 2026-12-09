@@ -977,6 +977,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.pipeline.frontage_publication",
     "auto_patch_v2.pipeline.generated_publication",
     "auto_patch_v2.pipeline.group_pad_stage",
+    "auto_patch_v2.pipeline.group_pad_weld",
     "auto_patch_v2.pipeline.kerb_publication",
     "auto_patch_v2.pipeline.late_records",
     "auto_patch_v2.pipeline.late_stage",

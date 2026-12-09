@@ -27,8 +27,10 @@ seat is only the estimate the witness rules use.
 THE G3b PADS ARE NOT READ (spec ``beta12-g3-review-20261208`` §4 R3): a
 group's own pad is laid AFTER its seat, at ``z0 + y`` (``pipeline/
 group_pad_stage``), so ``S`` is the standing surface without them --
-:class:`SolvedReader` never sees a ``gpad:`` face, and
-:func:`seat_before_pads` is the contacts rule read on it.
+:class:`SolvedReader` never sees a ``gpad:`` face (a pad or the collar
+welding a pad to the groundside pavement it stands in, ``pipeline/
+group_pad_weld``) and reads that pavement as it stood before the collar's
+hole, and :func:`seat_before_pads` is the contacts rule read on it.
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -46,8 +48,8 @@ class SolvedReader:
     def __init__(self, planar: _t.Any, law: _t.Any, surf: _t.Any, airport: _t.Any) -> None:
         from ..model.planar import is_group_pad_ref
         from .face_index import FaceIndex
-        # the G3b pads are laid after the seats (module doc)
-        self.fi = FaceIndex(planar, law, skip=lambda f: is_group_pad_ref(f.ref))
+        # the G3b pads and their collars are laid after the seats (module doc)
+        self.fi = FaceIndex(_unwelded(planar), law, skip=lambda f: is_group_pad_ref(f.ref))
         self.z = {int(v.id): float(v.z) for v in getattr(surf, "vertices", ()) or ()}
         self.to_xy = airport.frame.transformers()[0]
         self.dem = airport.dem
@@ -74,6 +76,25 @@ class SolvedReader:
         except Exception:
             z = None
         return (None if z is None or z != z else float(z)), False, None
+
+
+def _unwelded(planar: _t.Any) -> _t.Any:
+    """``planar`` with every host a welded G3b pad stands in as it stood
+    before it (``pipeline/group_pad_weld``: the collar's hole, ``weld_hole``
+    of the pad's record, dropped), so a seat reads the standing surface."""
+    import dataclasses as _dc
+    holes: dict[int, set] = {}
+    for p in getattr(planar, "group_pads", ()) or ():
+        if p.get("weld_hole"):
+            holes.setdefault(int(p["host_face"]), set()).add(tuple(p["weld_hole"]))
+    if not holes:
+        return planar
+    faces = dict(planar.faces)
+    for fid, drop in holes.items():
+        f = faces.get(fid)
+        if f is not None:
+            faces[fid] = _dc.replace(f, holes=tuple(h for h in f.holes if tuple(h) not in drop))
+    return _dc.replace(planar, faces=faces)
 
 
 def _contacts(rec: _t.Any, read: SolvedReader) -> list[tuple]:

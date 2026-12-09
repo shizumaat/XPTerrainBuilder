@@ -29,7 +29,10 @@ RECORD -- ``groups`` of ``o4_v2_rebake_<ICAO>.json`` -- read on
 * ``pads`` -- the G3b pads (spec ``beta12-g3-review-20261208`` §6 item 3,
   ``<ICAO>.group_pads.json`` beside the patch): per pad its level, seat,
   DEM mean and the largest step to the ground at its rim; totals (pads,
-  m2, ``cut_small``, ``held_ground``, rim steps over 0.5 m, the worst).
+  m2, ``cut_small``, ``held_ground``, rim steps over 0.5 m, the worst);
+  the pads WELDED inside held groundside ground (``pipeline/group_pad_weld``:
+  laid, refused by reason, collar grade, weld step, collar width, host move)
+  and one line per welded pad.
 * ``over`` -- per record its contact samples with ``|z0 + y - S|`` over
   0.5 m, ROOT contacts (``y`` within 0.5 m of the root level) apart from
   the others (§6 item 5); against a control both are summed over the
@@ -266,7 +269,9 @@ def _pads(gp, rows) -> dict | None:
             "worst": worst, "list": pads,
             "root_over_0.05": sorted(k for k, r in rows.items() if r.get("gpad")
                                      and r["over"]["root_max"] > PAVE_M),
-            "padded_records": len(padded)}
+            "padded_records": len(padded),
+            "welded": (gp.get("levels") or {}).get("welded"),
+            "hosted_in": cut.get("hosted", 0)}
 
 
 def over_on_control(card: dict, base: dict) -> dict | None:
@@ -403,6 +408,20 @@ def card_text(card: dict, sites=(), top: int = 8) -> list:
             out.append(f"      {p['ref']:16s} g{p['gid']:<7d} level {p['level']:9.3f} seat "
                        f"{p['z0']:9.3f} y {p['y']:+.2f} DEM mean {p.get('dem_mean')} rim step "
                        f"{p.get('rim_step'):+.2f} {p['m2']} m2")
+        wd = pd.get("welded")
+        if wd:
+            out.append(f"  G3b pads on held groundside ground (welded, owner 2026-12-09T00:58Z): "
+                       f"{wd['laid']} of {pd['hosted_in']} hosted part(s) laid in {wd['hosts']}; "
+                       f"refused {wd['refused']}; collar grade max {wd['grade_max']}, weld step "
+                       f"max {wd['step_max']} m, collar width max {wd['w_max']} m, host move max "
+                       f"{wd['host_move_max']} m")
+            hosted = [p for p in pd["list"] if p.get("host_face") is not None]
+            for p in sorted(hosted, key=lambda p: -abs(p.get("weld_step") or 0.0))[:top]:
+                out.append(f"      {p['ref']:16s} g{p['gid']:<7d} level {p['level']:9.3f} in "
+                           f"{p['host_role']} {p['host_ref']} step {p['weld_step']:.2f} collar "
+                           f"{p['weld_w']} m grade {p['weld_grade']:.3f} (cap {p['cap']}) host "
+                           f"{p['host_grade_old']:.3f}->{p['host_grade_new']:.3f} move "
+                           f"{p['host_move']:.3f} {p['m2']} m2")
     for name, lat, lon, rad in sites:
         out.append(f"  site {name} @{lat},{lon} (r {rad:g} m):")
         out += ["      " + _row_text(k, card["rows"][k]) for k in _near(card, lat, lon, rad)]

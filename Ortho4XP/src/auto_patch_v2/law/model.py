@@ -646,6 +646,11 @@ class BuildingPad:
     #: (``constraints/group_pads.LEVEL_CELLS_MIN``'s value)
     level_cells_min: int = 50
     contact_close_m: float = 3.0
+    #: G3b PADS ON HELD GROUNDSIDE GROUND (owner 2026-12-09T00:58Z; RULINGS
+    #: 2026-12-08o (3)): the roles of a solved face a group's root pad may be
+    #: laid inside, welded to it across a collar of its own grade law
+    #: (``pipeline/group_pad_weld``); empty disarms
+    held_host_roles: tuple[str, ...] = ()
     #: A SPLIT-LEVEL BUILDING (owner 2026-11-05, ``airport/split_level``):
     #: a wall side counts as CLOSED at a height where its wall faces cover
     #: at least this share of the side's length; ``0`` disarms the reader

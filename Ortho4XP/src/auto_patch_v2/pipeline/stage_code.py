@@ -1489,6 +1489,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.constraints.taxi_trend",
         "auto_patch_v2.constraints.taxi_trend_cap",
         "auto_patch_v2.constraints.threshold_seam",
+        "auto_patch_v2.constraints.unrouted_pavement",
         "auto_patch_v2.emit",
         "auto_patch_v2.emit.road_join",
         "auto_patch_v2.geom",
@@ -1898,6 +1899,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.constraints.terrain_shaped",
         "auto_patch_v2.constraints.threshold_seam",
         "auto_patch_v2.constraints.transverse",
+        "auto_patch_v2.constraints.unrouted_pavement",
         "auto_patch_v2.constraints.viaduct_floor",
         "auto_patch_v2.constraints.wall_zone",
         "auto_patch_v2.constraints.walled_plate",
@@ -2190,6 +2192,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.threshold_seam
         constraints.shoulder_crossing constraints.stretches constraints.taxi
         constraints.taxi_route_yield constraints.taxi_trend constraints.taxi_trend_cap
+        constraints.unrouted_pavement
         geom.trend
         geom.base_slab geom.cluster_outline geom.containment geom.core_clamp
         geom.pad_evidence geom.triangulate geom.union_find law.inset_class model.airport
@@ -2730,6 +2733,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     constraints.deck_lines
     constraints.taxi_trend
     constraints.taxi_trend_cap constraints.transverse geom.trend
+    constraints.unrouted_pavement
     constraints.water constraints.weld_floor constraints.zones geom geom.base_slab
     geom.fixed_overlay
     geom.valid_area
@@ -3023,6 +3027,7 @@ CODE_MODULES["solve"] = _mods("""
     constraints.threshold_seam
     constraints.stretches constraints.strips constraints.taxi constraints.taxi_trend
     constraints.taxi_trend_cap constraints.transverse geom.trend
+    constraints.unrouted_pavement
     constraints.weld_floor geom geom.base_slab geom.cluster_outline geom.containment
     geom.core_clamp geom.coverage geom.grid_pickle geom.pad_evidence geom.parts geom.proportions
     geom.ramp_grade geom.ramp_profile geom.rotated_rect geom.triangulate geom.union_find
@@ -3277,6 +3282,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     constraints.viaduct_floor constraints.taxi constraints.taxi_trend
     constraints.deck_lines
     constraints.taxi_trend_cap constraints.transverse geom.trend
+    constraints.unrouted_pavement
     constraints.water constraints.weld_floor constraints.zones emit.graded emit.surface
     geom geom.base_slab geom.cluster_outline geom.containment geom.core_clamp
     geom.coverage geom.grid_pickle geom.feet_graph geom.feet_mst geom.pad_evidence geom.parts
@@ -3508,6 +3514,7 @@ CODE_MODULES["emit"] = _mods("""
     constraints.seams constraints.shoulder_crossing constraints.stretches
     constraints.strips constraints.surface_trend constraints.taxi constraints.taxi_trend
     constraints.taxi_trend_cap constraints.transverse geom.trend
+    constraints.unrouted_pavement
     constraints.weld_floor emit.graded emit.osm_adapter emit.rebake emit.ring_fold emit.road_join
     emit.surface emit.terrain_edge geom geom.base_slab geom.cluster_outline
     geom.fixed_overlay
@@ -3700,6 +3707,7 @@ CODE_MODULES["verify"] = _mods("""
     constraints.seams constraints.shoulder_crossing constraints.stretches
     constraints.strips constraints.taxi constraints.taxi_trend
     constraints.taxi_trend_cap constraints.transverse geom.trend
+    constraints.unrouted_pavement
     constraints.weld_floor emit.ring_fold emit.surface geom geom.base_slab geom.cluster_outline
     geom.fixed_overlay
     geom.valid_area

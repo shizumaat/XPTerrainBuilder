@@ -450,12 +450,20 @@ class TaxiYield:
     cap: float
     table: float
     runway_cap: float
+    #: the face's yielded TRANSVERSE cap, or ``None`` (the table's): only an
+    #: unrouted page on lidar carries one (RULINGS 2026-12-09m,
+    #: ``constraints/unrouted_pavement``); read through
+    #: ``precedence.face_cap`` and published only where set
+    transverse: float | None = None
 
     def as_dict(self) -> dict[str, _t.Any]:
         """The PUBLISHED record (sidecar ``taxi_yield_caps``)."""
-        return {"shape": int(self.face), "cap": round(self.cap, 8),
-                "table": self.table, "ref": self.ref,
-                "runway_cap": round(self.runway_cap, 8)}
+        out = {"shape": int(self.face), "cap": round(self.cap, 8),
+               "table": self.table, "ref": self.ref,
+               "runway_cap": round(self.runway_cap, 8)}
+        if self.transverse is not None:
+            out["transverse"] = round(self.transverse, 8)
+        return out
 
 
 def derive_taxi(pm: PlanarMap, law: Law, airport: Airport | None,

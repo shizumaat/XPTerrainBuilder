@@ -605,6 +605,7 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
     import O4_UI_Utils as UI
     from auto_patch_v2.airport import deck_profile as _dprof
     from auto_patch_v2.airport import dsf as _dsf2
+    from auto_patch_v2.airport import agp_riders as _agr
     from auto_patch_v2.airport import floor_deck_ends as _fde
     from auto_patch_v2.airport import free_column as _fcol
     from auto_patch_v2.airport import ground_frame_riders as _gfr
@@ -848,7 +849,9 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
             # RULINGS 2026-11-19j: a placement split only past the ground bar
             split_bar=_sbar.law_of(law.tables.structures.placement),
             # RULINGS 2026-11-18c: a floor frame's deck seated by its end lines
-            floor_deck_ends=_fde.law_of(law.tables.structures))
+            floor_deck_ends=_fde.law_of(law.tables.structures),
+            # #2420: a row standing on an .agp's floor moves with the .agp
+            agp_riders=_agr.law_of(law.tables.structures.placement))
     _pulse.clear()
     c = dict(plan.counts())
     # §6's CLASSES ride out with the counts (lane v2planfix): they are the

@@ -42,6 +42,19 @@ V2 THE LINKS (12-02a (2)):
   ``[placement] contents_min_fraction`` inside a group's outline grown by
   ``TOUCH_M`` is that group's CONTENTS (09-18r) and links nothing.  A host
   is a group of two or more nodes, or of one solid.
+* THE BURIED GAP (RULINGS 2026-12-08l, 12-08x, 12-07d; #2420): a part
+  drawn wholly under its zero (its top more than ``touch_graph.VETO_M``
+  below it) and wholly under the outline of a part of the SAME anchor
+  family (one unit: one frame, their authored heights comparable before
+  any seat), their height spans (``base_y`` to ``base_y + height_m``)
+  more than ``VETO_M`` apart, are separate however they overlap in plan:
+  no L1/L2 link, no L3 contents.  The ground and the part over it lie
+  between them, so the overlap is no visible touch (KDEN's cargo
+  buildings: an LOD file's 2 m cube 49 m under the floor joined the
+  building and seated it 51 m up).  An open trench's contents beside its
+  rim, and parts above the ground (a canopy over a roof, the owner's open
+  question of 12-08p), are read in plan as before; parts of two families
+  are read in plan alone: their frames meet only at the seat.
 
 A group's id is the ``pid`` of its first part in partition order."""
 from __future__ import annotations
@@ -222,12 +235,15 @@ _BATCH = 4096
 
 
 def _link(polys: np.ndarray, mask: np.ndarray, d: float,
-          edges: list[np.ndarray]) -> np.ndarray:
+          edges: list[np.ndarray],
+          apart: "_t.Callable[[np.ndarray, np.ndarray], np.ndarray] | None" = None
+          ) -> np.ndarray:
     """Add to ``edges`` the pairs of ``mask``'s outlines within ``d`` that
     join two components, and return the components.  The candidates are the
     pairs whose boxes grown by ``d`` meet; a pair already in one component
     is never tested -- which changes no component, and spares the dense
-    terminal its hundreds of thousands of exact distances."""
+    terminal its hundreds of thousands of exact distances.  ``apart(a, c)``
+    vetoes pairs whatever their plan distance (the vertical gap)."""
     import shapely
     n = len(polys)
     root = _components(n, np.vstack(edges))
@@ -239,6 +255,9 @@ def _link(polys: np.ndarray, mask: np.ndarray, d: float,
         shapely.box(b[:, 0] - d, b[:, 1] - d, b[:, 2] + d, b[:, 3] + d))
     k = a < c
     a, c = idx[a[k]], idx[c[k]]
+    if apart is not None and len(a):
+        k = ~apart(a, c)
+        a, c = a[k], c[k]
     at, step = 0, _BATCH
     while at < len(a):
         pa, pc = a[at:at + step], c[at:at + step]
@@ -254,10 +273,13 @@ def _link(polys: np.ndarray, mask: np.ndarray, d: float,
 
 
 def _contents(polys, root: np.ndarray, lone: np.ndarray, host: np.ndarray,
-              reach_m: float, frac: float) -> dict[int, int]:
+              reach_m: float, frac: float,
+              apart: "_t.Callable[[np.ndarray, np.ndarray], np.ndarray] | None" = None
+              ) -> dict[int, int]:
     """L3: ``lone index -> host root`` for each lone piece at least ``frac``
     inside a host group's outline grown by ``reach_m``.  Only the host parts
-    within ``reach_m`` of the piece reach it, so only they are unioned."""
+    within ``reach_m`` of the piece reach it, so only they are unioned;
+    ``apart`` (the vertical gap) keeps a host part from reaching it."""
     import shapely
     cand = np.nonzero(lone)[0]
     hs = np.nonzero(host)[0]
@@ -265,6 +287,9 @@ def _contents(polys, root: np.ndarray, lone: np.ndarray, host: np.ndarray,
         return {}
     ci, hi = shapely.STRtree(polys[hs]).query(polys[cand], predicate="dwithin",
                                               distance=reach_m)
+    if apart is not None and len(ci):
+        k = ~apart(cand[ci], hs[hi])
+        ci, hi = ci[k], hi[k]
     near: dict[int, dict[int, list]] = {}
     for c, h in zip(cand[ci].tolist(), hs[hi].tolist(), strict=False):
         near.setdefault(c, {}).setdefault(int(root[h]), []).append(polys[h])
@@ -331,6 +356,30 @@ def _free_lines(units, ground: set, rings: dict, at: dict, reach_m: float) -> se
     return out
 
 
+def _vertical_gap(frames: _t.Sequence[str], parts: _t.Sequence[_t.Any], h: np.ndarray,
+                  polys: np.ndarray) -> _t.Callable[[np.ndarray, np.ndarray], np.ndarray]:
+    """``apart(a, c)``: per pair of part indices, both of one anchor family
+    (``frames``, the unit id of each part's member), the lower wholly under
+    the zero and under the upper's outline (``polys``), their height spans
+    more than ``touch_graph.VETO_M`` apart (module doc, THE BURIED GAP)."""
+    import shapely
+    from .touch_graph import VETO_M
+    _ids, fam = np.unique(np.asarray(frames, dtype=object).astype(str), return_inverse=True)
+    lo = np.fromiter((float(getattr(p, "base_y", 0.0) or 0.0) for p in parts),
+                     dtype=float, count=len(parts))
+    hi = lo + h
+
+    def apart(a: np.ndarray, c: np.ndarray) -> np.ndarray:
+        gap = np.maximum(lo[c] - hi[a], lo[a] - hi[c])
+        out = (fam[a] == fam[c]) & (gap > VETO_M) & (np.minimum(hi[a], hi[c]) < -VETO_M)
+        k = np.flatnonzero(out)
+        if len(k):
+            up, dn = np.where(lo[a[k]] > lo[c[k]], a[k], c[k]), np.where(lo[a[k]] > lo[c[k]], c[k], a[k])
+            out[k] = shapely.covers(polys[up], polys[dn])
+        return out
+    return apart
+
+
 def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (),
          shaped: "_t.Callable[[_t.Any, _t.Any], bool] | None" = None) -> FootprintView:
     """THE VIEW of ``units`` (``model.rebake.Unit``: members of parts) under
@@ -368,15 +417,17 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
     solid &= ~ring
     leaf = ~solid & ~free
     node = ~free & ~sheet
+    frame_of = {m.id: str(u.id) for u in units for m in u.members}
+    apart = _vertical_gap([frame_of.get(m.id, "") for m in owners], parts, h, polys)
     edges = [np.zeros((0, 2), dtype=np.int64)]
-    _link(polys, node, rules.touch_gap_m, edges)
-    root = _link(polys, solid, rules.reach_m, edges)
+    _link(polys, node, rules.touch_gap_m, edges, apart)
+    root = _link(polys, solid, rules.reach_m, edges, apart)
     size = np.bincount(root[node], minlength=n)
     lone = ~free & (sheet | (leaf & (size[root] == 1)))
     host = node & ~lone & ((size[root] > 1) | solid[root])
     contents = np.zeros(n, dtype=bool)
     for i, k in _contents(polys, root, lone, host, rules.reach_m,
-                          rules.contents_min_fraction).items():
+                          rules.contents_min_fraction, apart).items():
         root[i] = k
         contents[i] = True
     gids = pids[root]
@@ -384,7 +435,6 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
     # #2377 (owner 2026-12-03): a free line in STACKED CONTACT -- a roof on
     # its top, or it on another piece's -- joins THAT piece's group
     from .stacked_contact import stacked
-    frame_of = {m.id: str(u.id) for u in units for m in u.members}
     on = stacked(parts, [frame_of.get(m.id, "") for m in owners], polys, free,
                  node, rules.touch_gap_m)
     take = np.nonzero(on >= 0)[0]

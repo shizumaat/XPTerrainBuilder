@@ -219,6 +219,8 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                # G4 (``group_write``): the one storey (``law.tables.storey_m``);
                # 0 reads no rest piece of a rigid row as in the air
                storey_m: float = 0.0,
+               # #2420: ``agp_riders.law_of([placement])``; ``None`` disarms
+               agp_riders: _t.Any = None,
                ) -> tuple[PlacementPlan, tuple, _pp.SplitSet]:
     """``(plan, cut files, the SplitSet behind it)``.
 
@@ -330,6 +332,14 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
         dump, pack_root, surface if agp_surface is None else agp_surface,
         published=agp_groups,
         riders=frozenset(r.index for r in riders if getattr(r, "strip_id", "")))
+    # #2420: a row standing on an .agp's floor moves with that .agp
+    hseats, hcounts = _host_riders(dump, pack_root, surface if agp_surface is None
+                                   else agp_surface, rebake_plan, ss, splits, kept,
+                                   conversions, msl, riders, aseats, agp_riders)
+    hseats, _same = _agl_rows_kept(dump, hseats, surface, authored_keep_tol_m)  # 14g (2)
+    if hcounts:
+        hcounts["agp_host_riders_written"] = len(hseats)
+    msl = tuple(msl) + hseats
     files = tuple(f for s in ss.splits for f in s.files) + gw.files + tr.files + ffiles + afiles
     counts = dict(ss.counts)
     counts.update(gw.counts)
@@ -338,6 +348,7 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     counts.update(fcounts)
     if aseats:
         counts.update(acounts)
+    counts.update(hcounts)
     plan = PlacementPlan(
         icao=icao, pack_name=pack_name, pack_root=pack_root, dsf_path=dsf_path,
         dsf_backup_path=dsf_path + ".anchor_bak",
@@ -350,6 +361,25 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     from .object_defs import count as _object_defs
     plan = _dc.replace(plan, object_defs=_object_defs(plan, dump, rebake_plan, pack_root))
     return plan, files, ss
+
+
+def _host_riders(dump: _t.Any, pack_root: str, surface: _t.Callable, rebake_plan: _t.Any,
+                 ss: _t.Any, splits: _t.Sequence, kept: _t.Sequence, conversions: tuple,
+                 msl: tuple, riders: _t.Sequence, aseats: tuple,
+                 law: _t.Any) -> tuple[tuple, dict]:
+    """``agp_riders.host_seats`` over the rows no rule of the plan wrote or
+    kept as authored (the settled rows of :func:`dump_rows` among them)."""
+    if law is None:
+        return (), {}
+    from . import agp_riders as _ar
+    from . import terrain_feature as _tf
+    taken = (frozenset(c.index for c in conversions) | frozenset(m.index for m in msl)
+             | frozenset(r.index for r in riders)
+             | frozenset(s.placement.index for s in splits)
+             | frozenset(k.index for k in kept) | frozenset(a.index for a in aseats)
+             | _seat.kept_rows(getattr(rebake_plan, "authored_seats", ()) or ())
+             | landed_keeps(ss) | _tf.feature_rows(dump, pack_root))
+    return _ar.host_seats(dump, pack_root, surface, aseats, taken, law)
 
 
 def _deck_ends_seated(dump: _t.Any, records: tuple, surface: _t.Callable,

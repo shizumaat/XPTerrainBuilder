@@ -44,7 +44,7 @@ import shutil
 import tempfile
 import typing as _t
 
-from ..geom.place_matrix import authored_ll, xplane_m_per_deg
+from ..geom.place_matrix import authored_ll, ll_authored, xplane_m_per_deg
 from ..model.placement import BACKUP_SUFFIX, KIND_MSL, KIND_ON_GROUND
 from . import backup_state as _bs
 from .dsf_additions import def_insert_at
@@ -160,14 +160,11 @@ def _source_anchor(r: _Row, off: _t.Sequence[float]) -> tuple[float, float]:
 
 
 def _offset_from(src: _Row, body: _Row) -> tuple[float, float, float]:
-    """The authored offset that puts ``body``'s anchor at ``src``'s
-    (``placement_file.authored_offset``'s map: east = x cos h - z sin h,
-    north = -(x sin h + z cos h), inverted)."""
-    ml, mo = xplane_m_per_deg(src.lat)
-    e, n = (body.lon - src.lon) * mo, (body.lat - src.lat) * ml
-    h = math.radians(body.hdg)
-    return (e * math.cos(h) - n * math.sin(h), 0.0,
-            -e * math.sin(h) - n * math.cos(h))
+    """The authored offset that puts ``body``'s anchor at ``src``'s: the
+    placement law inverted (``geom.place_matrix.ll_authored``, as
+    ``placement_file.authored_offset`` reads it)."""
+    x, z = ll_authored(src.lat, src.lon, body.hdg, body.lat, body.lon)
+    return (x, 0.0, z)
 
 
 def _radius(pack_root: str, source: str) -> float:

@@ -145,16 +145,15 @@ def _settings(shots, window):
 
 
 def _message_box(shots, window):
-    """A question box with the style's own button order (spec 4.3)."""
-    from PySide6.QtWidgets import QMessageBox
+    """A confirmation as the app asks it (``O4_Qt_Ask``): the action named,
+    Cancel beside it, in the style's own button order (spec 4.3)."""
+    import O4_Qt_Ask as ASK
 
-    box = QMessageBox(QMessageBox.Icon.Question, "Remove tile",
-                      "Remove this tile from the World pack?",
-                      QMessageBox.StandardButton.Ok
-                      | QMessageBox.StandardButton.Cancel
-                      | QMessageBox.StandardButton.Help, window)
+    box, _action = ASK._box(window, "Remove from World Pack",
+                            "Remove this tile from the World pack?",
+                            "Remove", destructive=True)
     box.show()
-    shots.grab(box, "message-box", "QMessageBox Ok | Cancel | Help")
+    shots.grab(box, "message-box", "O4_Qt_Ask confirmation Remove | Cancel")
     box.close()
 
 

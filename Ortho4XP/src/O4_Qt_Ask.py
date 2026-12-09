@@ -16,11 +16,18 @@ __all__ = ["confirm"]
 def confirm(parent, title: str, text: str, action: str,
             destructive: bool = False) -> bool:
     """Ask ``title`` / ``text``; True when the user chose ``action``."""
+    box, chosen = _box(parent, title, text, action, destructive)
+    box.exec()
+    return box.clickedButton() is chosen
+
+
+def _box(parent, title, text, action, destructive):
+    """``(box, action button)``, not yet shown (``tools/qt_screens.py``
+    shows it)."""
     icon = QMessageBox.Warning if destructive else QMessageBox.Question
     box = QMessageBox(icon, title, text, QMessageBox.NoButton, parent)
     chosen = box.addButton(action, QMessageBox.AcceptRole)
     cancel = box.addButton(QMessageBox.Cancel)
     box.setDefaultButton(cancel if destructive else chosen)
     box.setEscapeButton(cancel)
-    box.exec()
-    return box.clickedButton() is chosen
+    return box, chosen

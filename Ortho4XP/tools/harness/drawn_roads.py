@@ -37,6 +37,13 @@ face).  The pair across such a ring -- the last sample before it and the
 first after it -- is that wall's face, reported as ``wall_faces``, never
 judged.
 
+(#2396 G4) A sample INSIDE a claimed deck plate's ring (``decks``:
+``drawn_deck_trench.road_decks``, only the plates a deck-trench T3 row
+judges) is not read, as under a mapped bridge: the mesh there is the cut
+floor under a hard deck, never the road on it, and the crossing is judged
+at the ring by T3.  A sample between the ring and the cut's edge still
+reads the mesh (a slot between a deck and its ground is a step).
+
 The layer reads the road feeds the build read (``OSM_data``), never a
 capture, so it measures an owner install (``--tile``) and a harness build
 (``--tag``) alike.  Nothing here names an airport.
@@ -306,11 +313,12 @@ def road_profile_step(samples, sample, face=None, faces=None):
 
 
 def road_layer(sites, sample, osm_root, bar=ROAD_STEP_M, step=STEP_M, mouths=(), floors=(),
-               walls=()):
+               walls=(), decks=()):
     """The layer over ``sites`` (``(name, lat, lon, r)``); ``sample(lon,
     lat)`` is the drawn mesh height (nan off it); ``mouths``
     (:func:`claimed_mouths`), ``floors`` (:func:`floor_rings`) and
-    ``walls`` (:func:`wall_rings`) the faces never judged.  A site row
+    ``walls`` (:func:`wall_rings`) the faces never judged; ``decks`` the
+    deck plates' rings never read (module doc, G4).  A site row
     names its worst step and, in ``over_bar``, every road run over the bar
     (worst first): one defect never hides another behind it (LEMD
     old terminal, 2026-11-27: a 3.33 m mouth face hid three 0.6-1.4 m pad
@@ -321,10 +329,11 @@ def road_layer(sites, sample, osm_root, bar=ROAD_STEP_M, step=STEP_M, mouths=(),
         roads = road_lines(osm_root, lat, lon, r, bridges)
         under = _under_bridge(bridges, lat, lon)
         in_wall = _in_rings(walls, lat)
+        on_deck = _in_rings(list(decks), lat)
         straddles = _straddles(mouths, lat, floors) if mouths or floors else None
 
-        def drawn(lo, la, _u=under, _w=in_wall):
-            return float("nan") if _u(la, lo) or _w(la, lo) else sample(lo, la)
+        def drawn(lo, la, _u=under, _w=in_wall, _d=on_deck):
+            return float("nan") if _u(la, lo) or _w(la, lo) or _d(la, lo) else sample(lo, la)
         for wid, hw, pts, *tun in roads:
             ends = (tuple(pts[0]), tuple(pts[-1])) if pts else ()
             for run in _clip_runs(pts, lat, lon, r, step):

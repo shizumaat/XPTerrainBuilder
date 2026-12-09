@@ -132,6 +132,7 @@ from . import cut_deck_seat as _cds  # noqa: E402
 from . import entrance_seat as _ens  # noqa: E402
 from . import split_guard as _sg  # noqa: E402
 from . import deck_plates as _dpl  # noqa: E402
+from . import trench_bands as _trb  # noqa: E402
 from . import cut_rise as _rise  # noqa: E402
 from . import drawn_anchor as _da  # noqa: E402
 from . import terrain_shaped as _tsh  # noqa: E402
@@ -1189,6 +1190,12 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         by_mi = {st.mi: st for st in staged}
         # #2112: a frame whose deck is in disjoint plates is cut by plate
         _plates = _dpl.frame_plates([st.m for st in staged], rigid_reach_m, counts)
+
+        def _trench_bands(mm):
+            # #2396 E3: a pack-deck trench's deck and its riders, each cut
+            # into the trench's plates (``trench_bands``)
+            return _trb.floor_frame_plates([mm], getattr(plan, "authored_seats", ()) or (),
+                                           rigid_reach_m, counts)
         # #2077: a roof resting on a terrain-carried body takes its seat
         _terrain_u = _tb.with_hosts(_terrain, _own_ground_bodies(staged, u))
         # owner RULINGS 2026-10-22b (#1214): a frame the law seats on our
@@ -1445,7 +1452,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 record = _on_tile(record, m)
                 record, _v = _vacated(record, st,
                                       {body.body_id: range(len(st.raw))})
-                record = _drawn(record, m, _plates)
+                record = _drawn(record, m, _plates or _trench_bands(m))
                 _cut_and_file(record, m, write, counts, splits, kept, whole,
                               landed=None if _v else landed,
                               always_write=True, tilted_whole=tilted_whole,
@@ -1520,7 +1527,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                           m, _clift)
                 record = _on_tile(record, m)
                 record, _v = _vacated(record, st, _grp_of, _carrier_of)
-                record = _drawn(record, m, _plates)
+                record = _drawn(record, m, _plates or _trench_bands(m))
                 _cut_and_file(record, m, write, counts, splits, kept, whole,
                               landed=None if _v else landed,
                               always_write=True, tilted_whole=tilted_whole,
@@ -1564,7 +1571,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 record = _on_tile(record, m)
                 # §9a A1 §3.4: an isolated share is WRITTEN at its own anchor
                 record, _v = _vacated(record, st, _grp_of, _carrier_of)
-                record = _drawn(record, m, _plates)
+                record = _drawn(record, m, _plates or _trench_bands(m))
                 _cut_and_file(record, m, write, counts, splits, kept, whole,
                               landed=None if _v else landed,
                               always_write=off_row or _v, tilted_whole=tilted_whole,

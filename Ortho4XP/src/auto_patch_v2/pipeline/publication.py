@@ -647,7 +647,7 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # deck-end-anchors spec §1 / §6 (RULINGS 2026-11-03c): every
             # pack hard deck's end-line anchors — LAW INPUT for the
             # ``deck_end_flush`` census family; ``[]`` with no hard deck
-            "deck_anchors": _deck_anchor_records(planar),
+            "deck_anchors": _deck_anchor_records(planar, law),
             # 30ah (1) TAXIWAYS YIELD WITH THEIR RUNWAY (owner RULINGS
             # 2026-09-30ah (1), issue #135): per TIED taxi-family face the
             # cap it was priced at, its table cap and the runway that
@@ -862,7 +862,7 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # #1903 (owner 2026-11-06): each trench object whose own floor is
             # the cut over its footprint — REPORT ONLY (``tools/drawn_check``
             # claims its objects as CUT sites)
-            "object_floors": object_floors(planar, airport, law),
+            "object_floors": object_floors(planar, airport, law, z),
             # 2120-W3 G1: each retaining wall's footprint -- the drawn gate
             # reads no road sample inside it (its fill or slot, 13t / 16n)
             "retaining_walls": retaining_walls(airport),
@@ -883,10 +883,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
     return _doc
 
 
-def _deck_anchor_records(planar: PlanarMap) -> list[dict]:
-    """The sidecar ``deck_anchors`` (``constraints/deck_anchor.sidecar_records``)."""
+def _deck_anchor_records(planar: PlanarMap, law: Law) -> list[dict]:
+    """The sidecar ``deck_anchors`` (``constraints/deck_anchor.sidecar_records``)
+    and a pack-deck trench's plates' (``trench_publication``, #2396 E5)."""
     from ..constraints.deck_anchor import sidecar_records
-    return sidecar_records(planar)
+    from .trench_publication import anchor_records
+    return sidecar_records(planar) + anchor_records(planar, law)
 
 
 def _plateau_rings(planar: PlanarMap, law: Law) -> dict[str, list]:
@@ -1608,14 +1610,16 @@ def object_cuts(planar: PlanarMap, airport: Airport) -> list[dict[str, _t.Any]]:
 
 
 def object_floors(planar: PlanarMap, airport: Airport,
-                  law: Law | None = None) -> list[dict[str, _t.Any]]:
+                  law: Law | None = None, z: _t.Any = None) -> list[dict[str, _t.Any]]:
     """Per trench object floor (``airport/object_floor``, #1903): its id,
     the floor object and its covers, the floor's lowest z, its footprint's
     area and how far the cut stands beneath it (``clearance_m``, RULINGS
     2026-11-06d (4)) — what ``tools/drawn_check`` claims as CUT sites.  A
     deck stack's floor (#1971) adds ``"stack"`` (``model/deck_stack.
-    DeckStack.sidecar``): its decks take the DECK bar."""
+    DeckStack.sidecar``): its decks take the DECK bar.  A pack-deck trench
+    (#2396 E5) adds its plates, roof and riders (``trench_publication``)."""
     from ..airport.object_floor import owns_ground
+    from .trench_publication import floor_keys
     clear = (float(law.tables.structures.tunnel.object.floor_clearance_m)
              if law is not None else 0.0)
     stacks = {st.floor_ref: st for st in getattr(airport, "deck_stacks", ()) or ()}
@@ -1642,6 +1646,8 @@ def object_floors(planar: PlanarMap, airport: Airport,
             rec["stack"] = stacks[f.id].sidecar(to_ll, band_m=0.5 * float(
                 law.tables.structures.tunnel.object.wall_face_max_thickness_m)
                 if law is not None else 0.0)
+        if law is not None:
+            rec.update(floor_keys(f, planar, law, z, to_ll))
         out.append(rec)
     return out
 

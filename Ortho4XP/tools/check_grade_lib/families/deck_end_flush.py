@@ -56,10 +56,13 @@ def check_deck_end_flush(deck_anchors, nodes, ways) -> List[Violation]:
     if not deck_anchors:
         return []
     at = _surface(nodes, ways)
-    # #2112: one zero per object PLATE (``constraints/deck_lines.plate_of``)
-    by_obj: Dict[Tuple[str, int], list] = {}
+    # #2112: one zero per object PLATE (``constraints/deck_lines.plate_of``);
+    # RULINGS 2026-11-18i (b) / 2026-12-08y: one per END LINE of a graded
+    # plate (``verify/deck_flush``)
+    by_obj: Dict[Tuple[str, int, str], list] = {}
     for rec in deck_anchors:
-        by_obj.setdefault((str(rec.get("object")), int(rec.get("plate") or 0)), []).append(rec)
+        by_obj.setdefault((str(rec.get("object")), int(rec.get("plate") or 0),
+                           str(rec.get("end")) if rec.get("graded") else ""), []).append(rec)
     out: List[Violation] = []
     for _oid, recs in sorted(by_obj.items()):
         read = []

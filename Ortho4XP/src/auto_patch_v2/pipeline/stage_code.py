@@ -194,6 +194,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
+        "auto_patch_v2.airport.trench_bands",
         "auto_patch_v2.airport.deck_profile",
         "auto_patch_v2.airport.deck_riders",
         "auto_patch_v2.airport.deck_signature",
@@ -520,6 +521,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
+        "auto_patch_v2.airport.trench_bands",
         "auto_patch_v2.airport.deck_profile",
         "auto_patch_v2.airport.deck_riders",
         "auto_patch_v2.airport.deck_roof",
@@ -930,6 +932,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.planar.object_floor_cells",
         "auto_patch_v2.planar.overlay",
         "auto_patch_v2.planar.overpass_deck",
+        "auto_patch_v2.planar.pack_deck_trench",
+        "auto_patch_v2.planar.deck_trench_runout",
         "auto_patch_v2.planar.pack_reads",
         "auto_patch_v2.geom.pad_base_slope",
         "auto_patch_v2.planar.pad_blocks",
@@ -1061,6 +1065,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
+        "auto_patch_v2.airport.trench_bands",
         "auto_patch_v2.airport.deck_profile",
         "auto_patch_v2.airport.deck_riders",
         "auto_patch_v2.airport.deck_signature",
@@ -1302,6 +1307,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
+        "auto_patch_v2.airport.trench_bands",
         "auto_patch_v2.airport.deck_profile",
         "auto_patch_v2.airport.deck_riders",
         "auto_patch_v2.airport.deck_signature",
@@ -1613,6 +1619,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
+        "auto_patch_v2.airport.trench_bands",
         "auto_patch_v2.airport.deck_profile",
         "auto_patch_v2.airport.deck_riders",
         "auto_patch_v2.airport.deck_signature",
@@ -2765,6 +2772,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.soft_join
     airport.connector_warp airport.tilt_float airport.split_bar
     airport.deck_plates airport.obj8_band classify.apron_gate geom.plate_bands model.floor_ground
+    airport.trench_bands
     constraints.road_bridge_ceiling model.road_clearance
     model.clocks
         constraints.mouth_back geom.plates model.mouth_back
@@ -2868,6 +2876,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.soft_join
     airport.connector_warp airport.tilt_float airport.split_bar
     airport.deck_plates airport.obj8_band geom.plate_bands model.floor_ground
+    airport.trench_bands
 """)
 
 #: THE SOLVE AND THE LAST STAGE (spec §4b.4, §4b.5; #843 step 9b): the solve
@@ -2905,7 +2914,8 @@ CODE_MODULES["solve"] = _mods("""
     airport.old_dem_fill planar.fill_bank
     geom.plane_groups geom.shape_class planar.floor_decks
     airport.object_floor airport.floor_rim geom.author_ground geom.lowest_face
-    planar.object_floor_cells airport.walled_trench
+    planar.object_floor_cells airport.walled_trench planar.pack_deck_trench
+    planar.deck_trench_runout
     airport.visible_cut planar.channel_depth
     pipeline.lot_follow solve.follow_stage
     geom.exact
@@ -3102,6 +3112,7 @@ CODE_MODULES["solve"] = _mods("""
     airport.connector_warp airport.tilt_float airport.split_bar
     planar.deck_pack_cover planar.deck_takeover
     airport.deck_plates airport.obj8_band classify.apron_gate constraints.public_road_release
+    airport.trench_bands
     geom.plate_bands model.floor_ground planar.road_wall_witness
     model.road_clearance
     model.clocks
@@ -3136,7 +3147,8 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.old_dem_fill constraints.fill_bank planar.fill_bank
     geom.plane_groups geom.shape_class planar.floor_decks
     airport.object_floor airport.floor_rim constraints.object_floor
-    planar.object_floor_cells airport.walled_trench
+    planar.object_floor_cells airport.walled_trench planar.pack_deck_trench
+    planar.deck_trench_runout
     geom.author_ground geom.lowest_face
     airport.visible_cut planar.channel_depth
     solve.follow_stage
@@ -3358,6 +3370,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.connector_warp airport.tilt_float airport.split_bar
     planar.deck_pack_cover planar.deck_takeover
     airport.deck_plates airport.obj8_band classify.apron_gate geom.plate_bands
+    airport.trench_bands
     model.floor_ground planar.road_wall_witness
     constraints.road_bridge_ceiling model.road_clearance
     model.clocks
@@ -3504,6 +3517,7 @@ CODE_MODULES["emit"] = _mods("""
     model.platform model.pulse model.rebake model.registries model.structures
     model.threshold_datum pipeline.authored_seats pipeline.emit_stage
     pipeline.publication pipeline.rebake_inputs pipeline.ribbon_steps
+    pipeline.trench_publication
     pipeline.runway_report pipeline.seam_report pipeline.terrace_witness planar.cluster
     planar.shape_airside planar.shape_mouths
     planar.shape_pad_corner planar.shape_parts planar.shapes
@@ -3566,6 +3580,7 @@ CODE_MODULES["emit"] = _mods("""
     planar.structure_underpass planar.underpass_mouth planar.unframed_ramp
     planar.wall_corridor_ramps
     airport.deck_plates airport.obj8_band airport.split_level_forecourt classify.apron_gate
+    airport.trench_bands
     constraints.public_road_release geom.plate_bands model.floor_ground
     model.road_clearance
     model.clocks
@@ -3691,6 +3706,7 @@ CODE_MODULES["verify"] = _mods("""
     model.constraints model.end_area law.inset_class model.frame model.islands model.map_memo
     model.placement model.planar model.platform model.pulse model.rebake
     model.registries model.structures model.threshold_datum pipeline.publication
+    pipeline.trench_publication
     pipeline.ribbon_steps pipeline.verify_stage planar.cluster planar.shape_airside
     planar.shape_mouths
     planar.shape_pad_corner planar.shape_parts planar.shapes planar.strip_keepout
@@ -3732,6 +3748,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.connector_warp airport.tilt_float airport.split_bar
     geom.ramp_profile law.deck_gen_schema model.agp_plate model.deck_ends
     airport.deck_plates airport.obj8_band classify.apron_gate constraints.public_road_release
+    airport.trench_bands
     geom.plate_bands model.floor_ground
     model.road_clearance
     verify.nearest

@@ -1,0 +1,232 @@
+"""Twin of ``tools/drawn_deck_trench.py`` (#2396 Stage G, spec
+``ybbn-trench-review-20261208.md`` §4.1): a synthetic pack hard deck in two
+plates over its own cut, read from DSFTool text -- roles from the geometry
+(deck, roof), the T1 / T2 / T3 / T5 rows, the DECK claim of a published
+clearance-0 floor, the road layer's deck rings and the replay hook."""
+from __future__ import annotations
+
+import math
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+for _p in (ROOT / "src", ROOT / "tools", ROOT / "tools" / "harness"):
+    sys.path.insert(0, str(_p))
+
+import drawn_check as DC  # noqa: E402
+import drawn_deck_trench as DT  # noqa: E402
+import drawn_roads as DR  # noqa: E402
+from auto_patch_v2.airport import dsf as dsf_text  # noqa: E402
+from auto_patch_v2.law import Law  # noqa: E402
+
+LON, LAT = 10.5, 45.5
+TILE = "+45+010"
+#: two slabs 20 m across (x), z -20..-5 and 5..20, top y 0, 1 m thick
+PLATES = ((-20.0, -5.0), (5.0, 20.0))
+
+
+def _slab_obj():
+    vt, idx = [], []
+    for z0, z1 in PLATES:
+        b = len(vt)
+        vt += [(-10, 0, z0), (10, 0, z0), (10, 0, z1), (-10, 0, z1),
+               (-10, -1, z0), (-10, -1, z1), (10, -1, z0), (10, -1, z1)]
+        idx += [b + i for i in (0, 1, 2, 0, 2, 3, 0, 3, 5, 0, 5, 4, 1, 6, 7, 1, 7, 2)]
+    return ("I\n800\nOBJ\n\n" f"POINT_COUNTS {len(vt)} 0 0 {len(idx)}\n"
+            + "".join(f"VT {x} {y} {z} 0 1 0 0 0\n" for x, y, z in vt)
+            + "".join(f"IDX {i}\n" for i in idx) + f"ATTR_hard_deck\nTRIS 0 {len(idx)}\n")
+
+
+def _box_obj(x0, x1, y0, y1, z0, z1):
+    return "I\n800\nOBJ\n\nPOINT_COUNTS 8 0 0 0\n" + "".join(
+        f"VT {x} {y} {z} 0 1 0 0 0\n" for x in (x0, x1) for y in (y0, y1) for z in (z0, z1))
+
+
+def _ll(x, z):
+    """Authored plan (x, z) at heading 0 -> (lat, lon): east = x, north = -z."""
+    return LAT - z / DC.M_PER_DEG, LON + x / (DC.M_PER_DEG * math.cos(math.radians(LAT)))
+
+
+class _Mesh:
+    """Ground ``ground`` beside the cut (|x| > 10), the floor ``floor`` in it."""
+
+    def __init__(self, ground=100.0, floor=94.0):
+        self.ground, self.floor = ground, floor
+
+    def elevation_at_or_none(self, lat, lon):
+        x = (lon - LON) * DC.M_PER_DEG * math.cos(math.radians(LAT))
+        return self.floor if abs(x) <= 10.0 else self.ground
+
+
+def _dump(tmp_path, name, deck, roof, rider):
+    rla, rlo = _ll(0.0, -12.0)
+    p = tmp_path / name
+    p.write_text("OBJECT_DEF objects/deck.obj\nOBJECT_DEF objects/roof.obj\n"
+                 "OBJECT_DEF objects/rider.obj\n"
+                 f"OBJECT_MSL 0 {LON} {LAT} {deck} 0.0\nOBJECT_MSL 1 {LON} {LAT} {roof} 0.0\n"
+                 + (f"OBJECT 2 {rlo} {rla} 0.0\n" if rider is None
+                    else f"OBJECT_MSL 2 {rlo} {rla} {rider} 0.0\n"),
+                 encoding="utf-8", newline="\n")
+    return dsf_text.read_dump(str(p), accept_polygon=lambda _p: False)
+
+
+def _world(tmp_path, deck=100.0, rider=100.0, mesh=None, sidecar_extra=None):
+    root = tmp_path / "pack"
+    (root / "objects").mkdir(parents=True, exist_ok=True)
+    (root / "objects" / "deck.obj").write_text(_slab_obj(), encoding="utf-8", newline="\n")
+    (root / "objects" / "roof.obj").write_text(_box_obj(-10, 10, -0.9, -0.1, -4, 4),
+                                               encoding="utf-8", newline="\n")
+    (root / "objects" / "rider.obj").write_text(_box_obj(-1, 1, 0, 0.5, -0.1, 0.1),
+                                                encoding="utf-8", newline="\n")
+    DT._obj.cache_clear()
+    pristine = _dump(tmp_path, "pristine.txt", 100.0, 100.0, 100.0)
+    written = _dump(tmp_path, "written.txt", deck, deck, rider)
+    mesh = mesh or _Mesh()
+    rec = {"id": "object_floor:deck.obj@trench", "objects": ["dsf:obj0", "dsf:obj1"],
+           "object": "dsf:obj0", "owns_ground": True, "floor_m": 94.0, "clearance_m": 0.0,
+           "outline_ll": [[_ll(-10, -30), _ll(10, -30), _ll(10, 30), _ll(-10, 30)]]}
+    sidecar = dict({"object_floors": [rec]}, **(sidecar_extra or {}))
+    drawn = DC.Drawn(written.placements, str(root), mesh)
+    law = Law.for_airport("ZZZZ")
+    trenches = DT.deck_trenches(sidecar, drawn, {TILE: pristine}, TILE, law, DC.stem)
+    return sidecar, drawn, pristine, trenches, law, mesh
+
+
+def _row(tmp_path, role=None, **kw):
+    sidecar, drawn, pristine, trenches, law, mesh = _world(tmp_path, **kw)
+    rd = DT.Reading(drawn, lambda la, lo: DC.mesh_z(mesh, lo, la), lambda la, lo: role,
+                    {TILE: pristine}, TILE, law, DC.stem)
+    return [DT.trench_row(t, rd) for t in trenches]
+
+
+def test_roles_come_from_the_geometry_never_a_name(tmp_path):
+    _s, _d, _p, trenches, _l, _m = _world(tmp_path)
+    (t,) = trenches
+    assert t.deck == "dsf:obj0" and t.roof == ["dsf:obj1"] and len(t.plates) == 2
+    assert all(len(p.ends) == 2 for p in t.plates)
+    assert abs(t.plates[0].thickness - 1.0) < 1e-6
+    assert DT.claimed_decks(trenches) == {"dsf:obj0", "dsf:obj1"}
+
+
+def test_a_seated_deck_trench_passes_t1_t2_t3_t5(tmp_path):
+    (r,) = _row(tmp_path)
+    assert r["verdict"] == "PASS", r["fails"]
+    assert all(r["measured"].values())
+    assert [e["state"] for e in r["t5"]] == ["ON"]
+    assert abs(r["t1"][0]["off"]) < 1e-6
+
+
+def test_a_deck_seated_low_fails_t3_and_a_converted_rider_fell_into_the_cut(tmp_path):
+    (r,) = _row(tmp_path, deck=99.0, rider=None)
+    text = " ".join(r["fails"])
+    assert "T3 plate 1/2" in text and "T3 plate 2/2" in text
+    assert "T5 1 of 1 riders fell into the cut" in text
+    assert not any(f.startswith("T1") for f in r["fails"])     # one frame: roof moved with it
+    assert r["t5"][0]["state"] == "FELL"
+
+
+def test_t3_reads_the_pavement_bar_on_an_airside_pavement_face(tmp_path):
+    (r,) = _row(tmp_path, role="apron", mesh=_Mesh(ground=100.1))
+    assert any(f.startswith("T3") and "pavement 0.05" in f for f in r["fails"])
+    (r,) = _row(tmp_path, mesh=_Mesh(ground=100.1))             # a ground face: 0.5 m bar
+    assert not any(f.startswith("T3") for f in r["fails"])
+
+
+class _Graded(_Mesh):
+    """The pavement outside the cut climbs away from its edge at ``g``."""
+
+    def __init__(self, g):
+        super().__init__()
+        self.g = g
+
+    def elevation_at_or_none(self, lat, lon):
+        x = (lon - LON) * DC.M_PER_DEG * math.cos(math.radians(LAT))
+        return self.floor if abs(x) <= 10.0 else self.ground + self.g * (abs(x) - 10.0)
+
+
+def test_t3_reads_a_lawfully_graded_taxiway_at_the_end_line(tmp_path):
+    """#2396 Stage E: a taxiway climbing away from a flush deck at its 1.5 %
+    cap stands 0.075 m over it one step out -- read back to the line at its
+    own grade it is flush; a grade past the cap is still read."""
+    (r,) = _row(tmp_path, role="cross_connector", mesh=_Graded(0.015))
+    assert not any(f.startswith("T3") for f in r["fails"]), r["fails"]
+    (r,) = _row(tmp_path, role="cross_connector", mesh=_Graded(0.05))
+    assert any(f.startswith("T3") and "pavement 0.05" in f for f in r["fails"])
+
+
+def test_t2_fails_a_shallow_floor_and_ground_through_the_underside(tmp_path):
+    (r,) = _row(tmp_path, mesh=_Mesh(floor=97.0))
+    assert any("T2 plate" in f and "bar 4.7" in f for f in r["fails"])
+    (r,) = _row(tmp_path, mesh=_Mesh(floor=99.5))
+    assert any("through its underside" in f for f in r["fails"])
+
+
+def test_a_rider_off_its_plate_displacement_fails(tmp_path):
+    (r,) = _row(tmp_path, rider=100.3)
+    assert r["t5"][0]["state"] == "OFF" and any("T5 1 of 1 riders off" in f for f in r["fails"])
+
+
+def test_a_deck_with_published_end_lines_is_the_deck_families(tmp_path):
+    _s, _d, _p, trenches, _l, _m = _world(
+        tmp_path, sidecar_extra={"deck_anchors": [{"object": "dsf:obj0", "end": "A"}]})
+    assert trenches == []
+
+
+def test_the_deck_and_roof_take_the_deck_bar_not_cut_or_foot(tmp_path):
+    sidecar, _d, pristine, trenches, _l, _m = _world(tmp_path)
+    plain = DC.read_claims(sidecar, TILE, {}, {TILE: pristine})
+    assert {c.kind for c in plain} == {"object_floor", "frame_member"}
+    claims = DC.read_claims(sidecar, TILE, {}, {TILE: pristine}, decks=DT.claimed_decks(trenches))
+    assert {c.kind for c in claims} == {DC.DECK_ANCHOR}
+
+
+def test_a_published_record_reads_its_station_tops_on_the_patch(tmp_path):
+    ring = [_ll(-10, -20), _ll(10, -20), _ll(10, -5), _ll(-10, -5)]
+    rec = {"id": "f", "owns_ground": True, "floor_m": 94.0, "zero_m": 100.0,
+           "objects": ["dsf:obj0"],
+           "decks": [{"object": "dsf:obj0", "ring_ll": ring,
+                      "ends": [{"stations": [_ll(-10, -20), _ll(-10, -5)],
+                                "station_tops": [-1.0, -1.0]}]}]}
+    (t,) = DT.deck_trenches({"object_floors": [rec]}, None, {}, "", Law.for_airport("ZZZZ"),
+                            DC.stem)
+    assert not t.derived and t.plates[0].normals[0][0][0] < 0.0       # faces west
+    mesh = _Mesh()
+    rd = DT.Reading(None, lambda la, lo: DC.mesh_z(mesh, lo, la), lambda la, lo: None, {}, "",
+                    Law.for_airport("ZZZZ"), DC.stem, predict=True)
+    r = DT.trench_row(t, rd)
+    assert r["mode"] == "PREDICTED" and r["measured"] == {"T1": False, "T2": False,
+                                                          "T3": True, "T5": False}
+    assert any(f.startswith("T3 plate 1/1") for f in r["fails"])
+
+
+def test_the_road_layer_never_reads_the_mesh_inside_a_judged_deck_ring(monkeypatch):
+    ring = [_ll(-10, -20), _ll(10, -20), _ll(10, -5), _ll(-10, -5)]
+    road = [_ll(-30, -12), _ll(30, -12)]
+    monkeypatch.setattr(DR, "road_lines", lambda *_a, **_k: [(-7, "service", road, False)])
+    mesh = _Mesh()
+
+    def sample(lo, la):
+        return DC.mesh_z(mesh, lo, la)
+    plain = DR.road_layer([("S", LAT, LON, 60.0)], sample, "")
+    assert plain["sites"][0]["verdict"] == "FAIL"                    # reads the cut floor
+    deck = DR.road_layer([("S", LAT, LON, 60.0)], sample, "",
+                         decks=DT.road_decks([types.SimpleNamespace(
+                             plates=[DT.Plate(ring, [[ring[0], ring[3]]], [[(-1.0, 0.0)] * 2])])]))
+    assert deck["sites"][0]["verdict"] == "PASS"
+
+
+def test_the_replay_runs_the_predicted_gate_after_verify(tmp_path, monkeypatch, capsys):
+    import drawn_gate
+    import v2_solve_replay as R
+    (tmp_path / "ABCD_auto.patch.osm").write_text("<osm/>", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(drawn_gate, "main", lambda argv: seen.append(argv) or 1)
+    a = types.SimpleNamespace(emit=str(tmp_path), verify=True, predict_plan=None,
+                              site=["N=1.0,2.0", "3.0,4.0,50"])
+    R._predicted_gate(a)
+    assert seen == [["ABCD", "--predict", str(tmp_path / "ABCD_auto.patch.osm"),
+                     "--site=N=1.0,2.0", "--site=S2=3.0,4.0,50"]]
+    a.site = []
+    R._predicted_gate(a)
+    assert "drawn_gate.py ABCD --predict" in capsys.readouterr().out and len(seen) == 1

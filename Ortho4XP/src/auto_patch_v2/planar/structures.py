@@ -99,6 +99,7 @@ from .channel_claims import add_channel_cells, channel_yields
 from .bore_continuation import deck_gap_ways, walked_m
 from .object_corridor import Group, mouth_covered_by, object_groups, trench_outside_m
 from .object_floor_cells import add_object_floor_cells
+from .pack_deck_trench import DECK_TRENCH
 from .door_ramps import door_note as _door_note, door_profile as _door_profile
 from .viaduct_road import viaduct_road_groups
 from .wall_corridor_ramps import (KIND as WALL_KIND, ROAD_ROLES, OBJECT_FRAMED,
@@ -362,7 +363,9 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                 + [c.footprint for c in corridors],
                                 corridors, deck_bridges,  # 27a (3): never a pack building
                                 portals=portals, grade_ends=grade_ends,
-                                airside=airside_cover(classification, law))
+                                airside=airside_cover(classification, law),
+                                trenches=[f.footprint for f in object_floors
+                                          if f.kind == DECK_TRENCH and owns_ground(f)])
     stats.approach_corridors = len(on_field.corridor or ())
     stats.runway_bands = len(on_field.band or ())
     mouth_list, dropped = (mouths(bores, list(airport.osm_ways), law, reach, on_field)
@@ -409,7 +412,9 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         kept = []
         by_bore: dict[int, list[str | None]] = {}
         for m in mouth_list:
-            cid = mouth_covered_by(m.xy, owners, tol)
+            # (a pack-deck trench's OPEN end is its bore's own mouth, 2026-12-08v)
+            cid = mouth_covered_by(m.xy, [o for o in owners if not any(
+                Point(m.xy).distance(ln) <= tol for ln in getattr(o, "open_ends", ()))], tol)
             by_bore.setdefault(id(m.bore), []).append(cid)
             if cid is None:
                 kept.append(m)

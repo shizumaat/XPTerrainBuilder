@@ -198,6 +198,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.tilt_float",
     "auto_patch_v2.airport.touch_graph",
     "auto_patch_v2.airport.touch_seat",
+    "auto_patch_v2.airport.trench_bands",
     "auto_patch_v2.airport.underside_composite",
     "auto_patch_v2.airport.unit_underside",
     "auto_patch_v2.airport.wall_class",

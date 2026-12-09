@@ -136,26 +136,3 @@ def test_airside_pavement_under_the_portal_is_cut_never_the_runway():
     assert got["pav9"] == pytest.approx((-60.0, 25.0, 60.0, 45.0))
     assert got["09/27"] == pytest.approx((55.0, 46.0, 200.0, 80.0))
     assert stats["portal_airside_cut_m2"] == pytest.approx(120.0 * 15.0)
-
-
-def test_the_zones_keep_off_the_portals_plan():
-    """RULINGS 2026-12-09g (2), #2415 follow-up (lane lportalroad): under the
-    portal the ground is the cut's, so no runway zone strip lies under its
-    plan -- KATL's zone-2 strip carried road -10688 4-8 m up the cut's slope
-    under ``obj36539``'s roof.  The plan is a keep-out (``planar/build``),
-    whatever its parts."""
-    from auto_patch_v2.airport.cut_portal import plan_rings
-    from auto_patch_v2.planar.zones import zone_regions
-    from shapely.geometry import MultiPolygon
-    from shapely.ops import unary_union
-    cells = (_runway(),)
-    plan = _portal().plan
-    bare = unary_union([z.polygon for z in zone_regions(cells, LAW)])
-    assert bare.intersection(plan).area > 0.5 * plan.area    # the band reaches it
-    kept = unary_union([z.polygon for z in zone_regions(cells, LAW, plan_rings([_portal()]))])
-    assert kept.intersection(plan).area == pytest.approx(0.0, abs=1e-6)
-    assert kept.area > 0.5 * bare.area                        # the band stands elsewhere
-    two = CutPortal("dsf:obj2", "objects/portal.obj",
-                    MultiPolygon([box(-60, 45, -10, 70), box(10, 45, 60, 70)]), 20.0,
-                    0.0, 20.5, (-1,), 280.0, 300.0)
-    assert len(plan_rings([two])) == 2

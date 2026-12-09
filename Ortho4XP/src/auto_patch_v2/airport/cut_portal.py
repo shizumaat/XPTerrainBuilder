@@ -72,7 +72,7 @@ from . import obj8 as _obj8
 from .deck_signature import is_tunnel_way
 from .dem import dem_z_many
 
-__all__ = ["CutPortal", "attach_cut_portals", "plan_union", "plan_rings", "log_lines"]
+__all__ = ["CutPortal", "attach_cut_portals", "plan_union", "log_lines"]
 
 #: sampling step along a bore axis inside a frame's hull (metres): the
 #: DEM's own metre posting -- the floor is the lowest of these
@@ -332,21 +332,6 @@ def plan_union(portals: _t.Sequence[CutPortal]):
     """The union of the portals' plans (the shade's share), or ``None``."""
     polys = [p.plan for p in portals if p.plan is not None and not p.plan.is_empty]
     return unary_union(polys) if polys else None
-
-
-def plan_rings(portals: _t.Sequence[CutPortal]) -> tuple[tuple, ...]:
-    """The outer ring of every part of the portals' plans (frame metres,
-    open): the zones' keep-outs (``planar/build``, RULINGS 2026-12-09g (2):
-    under a portal the ground is the cut's)."""
-    out = []
-    for p in portals:
-        g = p.plan
-        if g is None or g.is_empty:
-            continue
-        for part in getattr(g, "geoms", (g,)):
-            if part.geom_type == "Polygon" and not part.is_empty:
-                out.append(tuple(tuple(q) for q in part.exterior.coords)[:-1])
-    return tuple(out)
 
 
 def log_lines(icao: str, portals: _t.Sequence[CutPortal]) -> list[str]:

@@ -9,6 +9,7 @@ import types
 
 import pytest
 
+from auto_patch_v2.classify.gap_forecourt import forecourt_depth_m
 from auto_patch_v2.constraints import gap_follow as gf
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_cap, snap_margin_m
@@ -259,3 +260,30 @@ def test_a_pad_rings_reach_covers_the_stand_off_and_a_roads_does_not():
     rows_r, _ = gf.gap_follow_rows(_pm(coords, [("service_road", "route3", (0, 1, 2, 3)), piece]),
                                    LAW, fixed)
     assert rows_r == []
+
+
+def test_a_forecourt_part_holds_its_platforms_kerb_level_within_the_depth():
+    """RULINGS 2026-12-09o: a part the cut gave a kerb (a raised platform a
+    road reaches) holds the kerb's level across, within the transverse cap
+    times the distance, out to the forecourt depth and no further; a part
+    with no kerb takes no such row."""
+    depth = forecourt_depth_m(LAW)
+    coords = [(0.0, 0.0), (10.0, 0.0), (10.0, 40.0), (0.0, 40.0),          # the pad
+              (11.45, 0.0), (11.45 + depth - 5.0, 0.0),                     # near the kerb
+              (11.45 + depth - 5.0, 40.0), (11.45, 40.0),
+              (11.45 + depth + 20.0, 0.0), (11.45 + depth + 20.0, 40.0)]   # beyond the depth
+    pm = _pm(coords, [("building", "t3", (0, 1, 2, 3)),
+                      ("groundside_pavement", "gap:7/s0", (4, 5, 8, 9, 6, 7))])
+    fixed = {0: 101.0, 1: 101.0, 2: 101.0, 3: 101.0}
+    st = [_st((10.0, 0.0), 101.0, "pad", "building:t3"),
+          _st((10.0, 40.0), 101.0, "pad", "building:t3")]
+    ps = gf.PartStations(st, frozenset({0, 1}), False, frozenset({"building:t3"}))
+    rows, rep = gf.gap_follow_rows(pm, LAW, fixed, {"gap:7/s0": ps})
+    kerb = {r.terms[0][0]: r for r in rows if r.source.ruling == gf.KERB_RULING}
+    c_t = role_cap(LAW, "groundside_pavement").transverse
+    assert sorted(kerb) == [4, 5, 6, 7] and rep["kerb_rows"] == 4
+    assert kerb[5].hi - 101.0 == pytest.approx(c_t * (depth - 5.0), abs=0.2)
+    assert all(rep["lot_targets"][v] == 101.0 for v in kerb)
+    assert ruling_head(kerb[5]) in hard_rulings(LAW)
+    plain = gf.PartStations(st, frozenset({0, 1}), False)
+    assert gf.gap_follow_rows(pm, LAW, fixed, {"gap:7/s0": plain})[1]["kerb_rows"] == 0

@@ -33,6 +33,7 @@ from shapely.geometry import Polygon
 from shapely.strtree import STRtree
 
 from ..classify.gap_mint import _poly
+from ..classify.gap_road_ramp import RAMP_GROUP
 from ..classify.gap_terrace import APRON, PAD, ROAD, Station, terrace_cut
 from ..classify.roles import is_pad_road_cell
 from ..constraints.ceiling import RULING as _CEILING_RULING
@@ -157,13 +158,28 @@ def late_stations(pm_base, z_base, pieces: _t.Sequence[Polygon], law: Law,
     return out
 
 
-def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, dict]:
+def _gap_roads(airport, law: Law, rules) -> list[tuple[_t.Any, float]]:
+    """THE MAPPED ROADS a gap piece's knives may not cross (RULINGS
+    2026-12-09p, ``classify/gap_road_ramp``): every at-grade way of a
+    ribbon class (``rules.osm_roads.ribbon_highways``, the mint's own
+    reading), ``(centreline, ribbon half-width)``."""
+    from ..airport.road_ways import ribbon_half_width_m, road_ways
+    orr = getattr(rules, "osm_roads", None)
+    classes = frozenset(getattr(orr, "ribbon_highways", ()) or ())
+    return [(ln, ribbon_half_width_m(w.tags, law))
+            for w, ln in road_ways(getattr(airport, "osm_ways", ()) or ())
+            if (w.tags or {}).get("highway") in classes]
+
+
+def cut_classification(cl, pm_base, z_base, law: Law, rules,
+                       roads: _t.Sequence[tuple[_t.Any, float]] = ()) -> tuple[_t.Any, dict]:
     """``cl`` with every gap piece REPLACED by its parts (cells only: the
     mint is unchanged), and the per-piece report — ``part_stations`` the
-    cut's stations as each part reads them (``gap_follow.PartStations``)."""
+    cut's stations as each part reads them (``gap_follow.PartStations``).
+    ``roads`` (:func:`_gap_roads`): a road crossing a knife ramps."""
     gap = [c for c in cl.cells if is_gap_ref(c.ref)]
     rep: dict = {"pieces": [], "parts": 0, "knives": 0, "merged": 0, "stations": 0,
-                 "part_stations": {}}
+                 "road_ramps": 0, "forecourts": 0, "part_stations": {}}
     if not gap:
         return cl, rep
     polys = [_poly(c.ring, c.holes) for c in gap]
@@ -173,6 +189,7 @@ def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, di
     stations = late_stations(pm_base, z_base, [p for p in polys if p is not None],
                              law, own_role)
     it = iter(stations)
+    rtree = STRtree([ln for ln, _hw in roads]) if roads else None
     kept = [c for c in cl.cells if not is_gap_ref(c.ref)]
     cells = list(kept)
     nid = max((c.id for c in kept), default=-1) + 1
@@ -180,7 +197,9 @@ def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, di
         if piece is None:
             continue
         st = next(it)
-        cut = terrace_cut(piece, st, law, rules, cap=cap_p)
+        mine = ([roads[i] for i in sorted(rtree.query(piece, predicate="intersects").tolist())]
+                if rtree is not None else [])
+        cut = terrace_cut(piece, st, law, rules, cap=cap_p, roads=mine)
         by_cls: dict[str, int] = {}
         for s in st:
             by_cls[s.cls] = by_cls.get(s.cls, 0) + 1
@@ -188,8 +207,10 @@ def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, di
         grp = {i: g for g, members in enumerate(cut.groups) for i in members}
         for p in cut.parts:
             rep["part_stations"][f"{c.ref}{p.suffix}"] = PartStations(
-                st, frozenset(i for i in p.stations if grp.get(i) == p.group),
-                bool(p.stations) and all(st[i].cls in (ROAD, APRON) for i in p.stations))
+                st, frozenset(i for i in p.stations
+                              if p.group == RAMP_GROUP or grp.get(i) == p.group),
+                bool(p.stations) and all(st[i].cls in (ROAD, APRON) for i in p.stations),
+                frozenset(p.kerb))
             ev = {**dict(c.evidence), "area_m2": float(p.poly.area)}
             cells.append(_dc.replace(
                 c, id=nid, ref=f"{c.ref}{p.suffix}",
@@ -209,6 +230,8 @@ def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, di
                  for k, v in m.items()} for m in cut.merged],
             "knife_dropped_m2": round(cut.dropped_m2, 1)})
         rep["parts"] += len(parts)
+        rep["road_ramps"] += sum(p.group == RAMP_GROUP for p in cut.parts)
+        rep["forecourts"] += sum(bool(p.kerb) for p in cut.parts)
         rep["knives"] += cut.knives
         rep["merged"] += len(cut.merged)
         rep["stations"] += len(st)
@@ -326,12 +349,15 @@ def late_cut(cl, airport, law: Law, base_solution: _t.Mapping[str, _t.Any], *,
         from .car_lot_stage import car_lot_cut
         cl_cut, cut = car_lot_cut(cl, pm_base, law, rules, held)
     else:
-        cl_cut, cut = cut_classification(cl, pm_base, z_base, law, rules)
+        cl_cut, cut = cut_classification(cl, pm_base, z_base, law, rules,
+                                         _gap_roads(airport, law, rules))
     # the stations stay the stage's own (the cut report is a published record)
     part_stations = cut.pop("part_stations")
     t_cut = time.perf_counter() - t0
     out(f"LAST STAGE cut (§55 (2)-(3)) {t_cut:.1f} s: {len(cut['pieces'])} pieces -> "
         f"{cut['parts']} parts, {cut['knives']} knives, {cut['stations']} stations, "
+        f"{cut.get('road_ramps', 0)} road ramps (12-09p), "
+        f"{cut.get('forecourts', 0)} forecourt parts (12-09o), "
         f"{cut['merged']} stations merged by the floors")
     return LateCut(cl_cut, cut, part_stations, exits, t_cut)
 

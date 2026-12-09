@@ -41,6 +41,8 @@ from shapely.strtree import STRtree
 
 from ..law import Law
 from .evidence import polygon_parts
+from .gap_forecourt import forecourt_depth_m, forecourts
+from .gap_road_ramp import RAMP_GROUP, road_ramps
 
 __all__ = ["Station", "Part", "TerraceCut", "knife_m", "consistent",
            "level_groups", "terrace_cut", "ROAD", "APRON", "PAD"]
@@ -71,6 +73,9 @@ class Part:
     kind: str | None         #: "step" | "lot" | "ramp" | None
     group: int
     stations: tuple[int, ...]
+    #: the raised platforms' rings whose kerb level this part holds flat
+    #: across (``classify/gap_forecourt``, RULINGS 2026-12-09o)
+    kerb: tuple[str, ...] = ()
 
 
 @_dc.dataclass(frozen=True)
@@ -203,9 +208,11 @@ def _merge_floors(cands: list[tuple[int, Polygon]], min_m2: float, lane: float,
 
 
 def _knife(parts: list[tuple[int, Polygon]], width: float, grid: float,
-           min_m2: float, lane: float) -> tuple[list[tuple[int, Polygon]], int, float]:
+           min_m2: float, lane: float, weld=None) -> tuple[list[tuple[int, Polygon]], int, float]:
     """The knife strip between every two parts of different groups, half
-    from each side.  ``(parts, knives, m2 left under the floors)``."""
+    from each side, less the ``weld`` zones (a road ramp's ends,
+    ``classify/gap_road_ramp``).  ``(parts, knives, m2 left under the
+    floors)``."""
     lines, knives = [], 0
     for i, (gi, qi) in enumerate(parts):
         for gj, qj in parts[i + 1:]:
@@ -217,8 +224,11 @@ def _knife(parts: list[tuple[int, Polygon]], width: float, grid: float,
                 knives += 1
     if not lines:
         return parts, 0, 0.0
+    cut = shapely.union_all(lines)
+    if weld is not None:
+        cut = cut.difference(weld)
     # the snap may move each rim by half a grid diagonal: the strip carries it
-    strip = shapely.union_all(lines).buffer(
+    strip = cut.buffer(
         0.5 * width + grid, cap_style="square", join_style="mitre", mitre_limit=2.0)
     out, dropped = [], 0.0
     for g, q in parts:
@@ -271,11 +281,16 @@ def _lot_cut(part: Polygon, road: list[Station], apron: list[Station],
 
 
 def terrace_cut(piece: Polygon, stations: _t.Sequence[Station], law: Law,
-                rules, *, cap: float | None = None) -> TerraceCut:
+                rules, *, cap: float | None = None,
+                roads: _t.Sequence[tuple[_t.Any, float]] = ()) -> TerraceCut:
     """THE CUT of one gap piece by its standing neighbours' levels.  ``cap``
     is the piece's own longitudinal cap (default: the stations' own, which
     the caller fills with it); the floor is the law's
-    ``terrace.pad_terrace_floor_m``."""
+    ``terrace.pad_terrace_floor_m``.  ``roads``: the mapped roads drawn over
+    the piece, ``(centreline, ribbon half-width)`` -- where one crosses a
+    knife its corridor is a ramp part (``classify/gap_road_ramp``, RULINGS
+    2026-12-09p), group :data:`~.gap_road_ramp.RAMP_GROUP`, every station
+    its own."""
     st = list(stations)
     if not st:
         return TerraceCut((Part(piece, "", None, 0, ()),), (), 0, ())
@@ -292,22 +307,34 @@ def terrace_cut(piece: Polygon, stations: _t.Sequence[Station], law: Law,
         grp[members] = g
     pts = np.array([s.xy for s in st], dtype=float)
     parts: list[tuple[int, Polygon]] = [(0, piece)]
+    fore: dict = {}
     gone: list[tuple[int, int, Polygon]] = []
     knives, dropped = 0, 0.0
     if len(groups) > 1:
         cands, gone = _merge_floors(_voronoi_candidates(piece, pts, grp, grid),
                                     min_m2, lane, grid)
         if len(cands) > 1:
-            parts, knives, dropped = _knife(cands, knife_m(law), grid, min_m2, lane)
+            cands, fore = forecourts(
+                cands, st, grp, roads, forecourt_depth_m(law),
+                float(law.tables.structures.building_pad.low_level_min_step_m), grid)
+            cands, ramps, weld = road_ramps(cands, roads, st, grp, cap, knife_m(law),
+                                            lane, grid, _shared,
+                                            {g: k for g, (_z, k) in fore.items()})
+            parts, knives, dropped = _knife(
+                cands + [(RAMP_GROUP, r) for r in ramps], knife_m(law), grid,
+                min_m2, lane, weld)
         else:
             parts = [(cands[0][0] if cands else 0, piece)]
     stepped = len(parts) > 1
-    # each station is its nearest part's; one of another group was merged away
-    tree = STRtree([q for _g, q in parts])
+    # each station is its nearest part's (a road ramp's never: every station
+    # is a ramp's own); one of another group was merged away
+    level = [k for k, (g, _q) in enumerate(parts) if g != RAMP_GROUP] or list(range(len(parts)))
+    tree = STRtree([parts[k][1] for k in level])
     near = tree.nearest(shapely.points(pts)) if parts else np.zeros(0, dtype=int)
     own: dict[int, list[int]] = {k: [] for k in range(len(parts))}
     merged: list[dict] = []
     for i, k in enumerate(np.asarray(near).tolist()):
+        k = level[k]
         own[k].append(i)
         if len(groups) > 1 and parts[k][0] != int(grp[i]):
             merged.append({"station": i, "xy": st[i].xy, "z": st[i].z, "cls": st[i].cls,
@@ -316,7 +343,15 @@ def terrace_cut(piece: Polygon, stations: _t.Sequence[Station], law: Law,
     out: list[Part] = []
     for k, (g, q) in enumerate(parts):
         base = f"/s{k}" if stepped else ""
+        if g == RAMP_GROUP:
+            out.append(Part(q, base + "/ramp", "ramp", g, tuple(range(len(st)))))
+            continue
         mine = own[k]
+        if g in fore and q.intersection(fore[g][0]).area > 1.0:
+            # a raised platform's forecourt (12-09o): one part at its kerb
+            out.append(Part(q, base, "step" if stepped else None, g, tuple(mine),
+                            fore[g][1]))
+            continue
         road = [st[i] for i in mine if st[i].cls == ROAD]
         apron = [st[i] for i in mine if st[i].cls == APRON]
         ids = tuple(mine)

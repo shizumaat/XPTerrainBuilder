@@ -9,9 +9,12 @@ import random
 
 import pytest
 
-from shapely.geometry import box
+from shapely.geometry import LineString, Point, box
+from shapely.ops import unary_union
 
 from auto_patch_v2.classify import gap_terrace as gt
+from auto_patch_v2.classify.gap_forecourt import forecourt_depth_m
+from auto_patch_v2.classify.gap_road_ramp import RAMP_GROUP
 from auto_patch_v2.classify.rules import load_rules
 from auto_patch_v2.law import Law
 
@@ -274,3 +277,76 @@ def test_a_gap_part_bears_a_shape_by_kind_and_a_plain_groundside_face_does_not()
     assert bears_shape(face("gap:7/s0"), roles) and bears_shape(face("gap:3"), roles)
     assert not bears_shape(face("dsf:pol10"), roles)
     assert bears_shape(face("pav37", "apron"), roles)
+
+
+def test_a_knife_never_crosses_a_mapped_road_its_corridor_ramps_at_the_cap():
+    # RULINGS 2026-12-09p (R-roadknife): the knife between a low and a high
+    # group falls at x = 30; a road along y = 20 crosses it.  Its corridor is
+    # one ramp part, welded at both ends, knifed along its sides only: the
+    # road's line never meets the knife strip, and the ramp runs |dz| / cap
+    # plus a lane into the LOW part.
+    piece = box(0, 0, 200, 40)
+    st = [gt.Station((100.0, -1.5), 95.0, "pad", CAP, 0.0, "building:hi"),
+          gt.Station((110.0, -1.5), 90.0, "lot", CAP, 0.0, "parking_lot:lo")]
+    road = LineString([(0.0, 20.0), (200.0, 20.0)])
+    cut = gt.terrace_cut(piece, st, LAW, RULES, cap=CAP, roads=[(road, 4.0)])
+    ramps = [p for p in cut.parts if p.group == RAMP_GROUP]
+    assert len(ramps) == 1 and ramps[0].kind == "ramp" and ramps[0].suffix.endswith("/ramp")
+    r = ramps[0].poly
+    lane = float(LAW.tables.emit.road_profile.lane_width_m)
+    x0, _y0, x1, _y1 = r.bounds
+    assert x1 - x0 >= 5.0 / CAP + lane - 1.0            # into the low (x > 105) part
+    assert x0 < 105.0 < x1
+    # the road line lies in parts all along: no knife strip on it
+    covered = [p.poly for p in cut.parts]
+    for x in range(1, 200):
+        assert any(q.buffer(1e-6).contains(Point(x, 20.0)) for q in covered), x
+    # both ends welded: the ramp shares a boundary with a level part at each end
+    lvl = [p.poly for p in cut.parts if p.group != RAMP_GROUP]
+    touch = [q for q in lvl if q.distance(r) < 1e-6]
+    assert len(touch) >= 2
+    # the station bookkeeping never hands a station to the ramp as merged
+    assert not cut.merged and ramps[0].stations == tuple(range(len(st)))
+
+
+def test_without_a_road_the_cut_is_unchanged():
+    piece = box(0, 0, 200, 40)
+    st = [gt.Station((100.0, -1.5), 95.0, "pad", CAP, 0.0, "building:hi"),
+          gt.Station((110.0, -1.5), 90.0, "lot", CAP, 0.0, "parking_lot:lo")]
+    a = gt.terrace_cut(piece, st, LAW, RULES, cap=CAP)
+    b = gt.terrace_cut(piece, st, LAW, RULES, cap=CAP, roads=())
+    assert _canon(a) == _canon(b) and a.knives == b.knives == 1
+
+
+def test_a_raised_platform_a_road_reaches_gives_its_forecourt_to_its_level():
+    # RULINGS 2026-12-09o: a platform 10 m over the lot beyond, a road
+    # arriving at it from the north through a neck of the piece.  The ground
+    # within the forecourt depth of the platform's rim stations near the
+    # road is the platform's group (a part carrying the kerb ring); the knife
+    # stands at its far edge, and the road crossing it ramps (12-09p).
+    piece = unary_union([box(0, 0, 100, 40), box(40, 40, 60, 200)])
+    st = [gt.Station(s.xy, 101.0, "pad", CAP, 0.0, "building:t3")
+          for s in _run(0, 100, -1.5, 101.0, "pad", n=21)]
+    st += [gt.Station(s.xy, 91.0, "lot", CAP, 0.0, "parking_lot:p")
+           for s in _run(0, 38, 41.5, 91.0, "lot", n=8) + _run(62, 100, 41.5, 91.0, "lot", n=8)]
+    road = LineString([(50.0, -5.0), (50.0, 205.0)])
+    cut = gt.terrace_cut(piece, st, LAW, RULES, cap=CAP, roads=[(road, 4.0)])
+    kerb = [p for p in cut.parts if p.kerb]
+    assert kerb and all(p.kerb == ("building:t3",) for p in kerb)
+    depth = forecourt_depth_m(LAW)
+    # the forecourt reaches the depth in front of the rim beside the road
+    assert any(p.poly.buffer(1e-6).contains(Point(30.0, depth - 2.0)) for p in kerb)
+    ramps = [p for p in cut.parts if p.group == RAMP_GROUP]
+    assert ramps                                        # the road crosses the knife
+    covered = [p.poly for p in cut.parts]
+    for y in range(1, 200):
+        assert any(q.buffer(1e-6).contains(Point(50.0, y)) for q in covered), y
+
+
+def test_a_platform_no_road_reaches_has_no_forecourt():
+    piece = box(0, 0, 100, 40)
+    st = (_run(0, 100, -1.5, 101.0, "pad", n=21)
+          + _run(0, 100, 41.5, 91.0, "lot", n=21))
+    road = LineString([(-50.0, 20.0), (-40.0, 20.0)])
+    cut = gt.terrace_cut(piece, st, LAW, RULES, cap=CAP, roads=[(road, 4.0)])
+    assert not any(p.kerb for p in cut.parts)

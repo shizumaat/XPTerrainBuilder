@@ -77,6 +77,7 @@ __all__ = ["GEN", "RULING", "LOT_RULING", "PartStations", "BehindStep",
 GEN = "gap_follow"
 RULING = "gap_piece follows its standing neighbour across the stand-off (owner 2026-10-04o)"
 LOT_RULING = "gap lot terrace holds the road's level across (owner 2026-10-06d)"
+KERB_RULING = "gap forecourt holds its raised platform's kerb level across (owner 2026-12-09o)"
 #: a ring nearer than this is the piece's OWN rim (the apron it welds to)
 _OWN_RIM_M = 0.3
 
@@ -89,6 +90,9 @@ class PartStations(_t.NamedTuple):
     stations: _t.Sequence[_t.Any]   #: the PIECE's stations (``.xy .ring``)
     own: frozenset[int]             #: the stations nearest this part that are in its own group
     lot_rows: bool                  #: Q-G: every station nearest the part is a road's or an apron's
+    #: the raised platforms' rings whose kerb the part holds flat across
+    #: (``classify/gap_forecourt``, RULINGS 2026-12-09o)
+    kerb: frozenset[str] = frozenset()
 
 
 class BehindStep(_t.NamedTuple):
@@ -318,7 +322,38 @@ def gap_follow_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
         rings.lines, rings.meta, rings.road_i,
         float(piece_cap.transverse) if piece_cap else 0.0, rings.drops)
     rep["lot_rows"] = len(lot_rows)
-    return [*rows, *lot_rows], rep
+    kerb_rows, kerb_z = _kerb_rows(planar, law, gap, part_stations, fixed, rings,
+                                   float(piece_cap.transverse) if piece_cap else 0.0)
+    rep["kerb_rows"] = len(kerb_rows)
+    rep["lot_targets"] = {**rep["lot_targets"], **kerb_z}
+    return [*rows, *lot_rows, *kerb_rows], rep
+
+
+def _kerb_rows(planar: PlanarMap, law: Law, gap, part_stations, fixed,
+               rings: "_StandingRings", c_t: float) -> tuple[list[Linear], dict[int, float]]:
+    """THE FORECOURT'S ROWS (RULINGS 2026-12-09o, ``classify/gap_forecourt``):
+    the lot law read from a raised platform's KERB instead of a road -- every
+    unknown vertex of a forecourt part within the forecourt's depth of its
+    kerb rings is held at the nearest kerb's level within ``c_t`` times its
+    distance, and that level is its target."""
+    if not part_stations:
+        return [], {}
+    from ..classify.gap_forecourt import forecourt_depth_m
+    by: dict[frozenset, list] = {}
+    for f in gap:
+        ps = part_stations.get(str(f.ref).split("#")[0])
+        if ps is not None and getattr(ps, "kerb", None):
+            by.setdefault(ps.kerb, []).append(f)
+    rows: list[Linear] = []
+    target: dict[int, float] = {}
+    for kerb, faces in sorted(by.items(), key=lambda kv: sorted(kv[0])):
+        idx = [k for k, m in enumerate(rings.meta) if m[0] in kerb]
+        got, tz = _lot_rows(planar, faces, fixed, rings.lines, rings.meta, idx, c_t,
+                            rings.drops, max_d=forecourt_depth_m(law),
+                            ruling=KERB_RULING)
+        rows.extend(r for r in got if r.terms[0][0] not in target)
+        target.update({v: z for v, z in tz.items() if v not in target})
+    return rows, target
 
 
 def _in_reach(tree: STRtree, pt, reach: float, reach_pad: float,
@@ -361,7 +396,8 @@ def _takes_lot_rows(face, part_stations) -> bool:
 
 
 def _lot_rows(planar: PlanarMap, lots, fixed, lines, meta, road_i: list[int],
-              c_t: float, drops=None) -> tuple[list[Linear], dict[int, float]]:
+              c_t: float, drops=None, max_d: float = float("inf"),
+              ruling: str = LOT_RULING) -> tuple[list[Linear], dict[int, float]]:
     """THE LOT'S ROWS (module docstring): ``|z_v - L(v)| <= cT x d_R(v)`` on
     every unknown vertex of the ``lots`` (the lot parts that take them), ``L`` the level of the nearest
     standing road at its nearest point and ``d_R`` the distance to it.
@@ -395,9 +431,9 @@ def _lot_rows(planar: PlanarMap, lots, fixed, lines, meta, road_i: list[int],
         d_r = float(shapely.distance(line, pts[i]))
         allow = c_t * d_r
         v = todo[i]
-        if v in target or d_drop.get(i, float("inf")) < d_r:
+        if v in target or d_drop.get(i, float("inf")) < d_r or d_r > max_d:
             continue
         target[v] = level
         rows.append(Linear(((v, 1.0),), level - allow, level + allow,
-                           Source(GEN, LOT_RULING, (name,))))
+                           Source(GEN, ruling, (name,))))
     return rows, target

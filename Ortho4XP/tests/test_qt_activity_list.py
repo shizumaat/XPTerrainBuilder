@@ -225,6 +225,22 @@ def test_a_selected_rows_bar_fill_is_the_selection_text_colour(window):
     assert bar_b.property("emphasized") is True
 
 
+def test_a_cell_whose_row_left_is_skipped_not_raised(window):
+    """#2393 (Windows, 1.0.611): a selection change while the list is
+    relaid out reached a cell whose row ``place`` had already taken out
+    (``'NoneType' object has no attribute 'widget'``).  Such a cell has no
+    row; emphasizing the selection skips it."""
+    window._start_run([A, B], dict(SETTINGS))
+    listed = window.activity_list
+    item = listed._items[A]
+    cell = listed.itemWidget(item, 0)
+    cell.row().setParent(None)          # what place() does before relaying
+    assert cell.row() is None
+    listed._emphasize_selected()        # raised AttributeError before
+    window.map.set_selection([A, B])    # a selection change runs it too
+    assert listed.selected_tiles() == {A, B}
+
+
 def test_rows_carry_the_extra_vertical_space(qapp):
     from PySide6.QtWidgets import QStyle, QWidget
     style = QWidget().style()

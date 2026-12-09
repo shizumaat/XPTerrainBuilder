@@ -97,7 +97,11 @@ class _Cell(QWidget):
         self._fit()
 
     def row(self):
-        return self.layout().itemAt(0).widget()
+        """The hosted row widget, or None once :meth:`place` took it out
+        for its next cell (#2393: a selection change while the list is
+        relaid out reached a cell whose row had left)."""
+        item = self.layout().itemAt(0)
+        return item.widget() if item is not None else None
 
     def event(self, event):
         if event.type() == QEvent.LayoutRequest:
@@ -219,8 +223,9 @@ class ActivityList(QTreeWidget):
         kept = [id(row) for row in rows.values()]
         for item in self._items.values():
             cell = self.itemWidget(item, 0)
-            if cell is not None and id(cell.row()) in kept:
-                cell.row().setParent(None)   # the row outlives its cell
+            row = cell.row() if cell is not None else None
+            if row is not None and id(row) in kept:
+                row.setParent(None)   # the row outlives its cell
         self._detach_cores()
         self._syncing = True
         try:
@@ -256,8 +261,9 @@ class ActivityList(QTreeWidget):
     def _detach_cores(self):
         for item in self._core_items:
             cell = self.itemWidget(item, 0)
-            if cell is not None:
-                cell.row().setParent(None)   # the row outlives its cell
+            row = cell.row() if cell is not None else None
+            if row is not None:
+                row.setParent(None)   # the row outlives its cell
             parent = item.parent()
             if parent is not None:
                 parent.removeChild(item)
@@ -318,8 +324,9 @@ class ActivityList(QTreeWidget):
     def _emphasize_selected(self):
         for item in self._items.values():
             cell = self.itemWidget(item, 0)
-            if cell is not None:
-                _emphasize_row(cell.row(), item.isSelected())
+            row = cell.row() if cell is not None else None
+            if row is not None:
+                _emphasize_row(row, item.isSelected())
 
     def _selection_changed(self):
         self._emphasize_selected()

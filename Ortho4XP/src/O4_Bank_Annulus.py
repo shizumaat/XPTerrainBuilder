@@ -46,7 +46,8 @@ BANK_RINGS_STATS = {}
 def patch_paths_read(tile):
     """The patch files the tile's mesh reads, as paths, in
     ``include_patches``' order: the manual patches the build applies
-    (``O4_Custom_Patch_Use.applied_manual_files``, #2179), then each auto
+    (``O4_Custom_Patch_Use.applied_manual_files``, #2179; an airport's
+    edited patch kept in its home tile's folder, RULINGS 2026-12-08h), then each auto
     patch the two auto-patch settings admit
     (``selection.auto_patch_admitted``) and no applied manual patch
     replaces."""
@@ -54,11 +55,12 @@ def patch_paths_read(tile):
     from auto_patch import selection as SELECTION
 
     patch_dir = FNAMES.patch_dir(tile.lat, tile.lon)
-    if not os.path.exists(patch_dir):
-        return []
-    all_files = [f for f in os.listdir(patch_dir) if f[-10:] == ".patch.osm"]
     manual = CUSTOM_USE.applied_manual_files(patch_dir)
-    manual_icao = {f[:-10].split("_")[0].upper() for f in manual}
+    if not os.path.exists(patch_dir) and not manual:
+        return []
+    all_files = [f for f in (os.listdir(patch_dir) if os.path.isdir(patch_dir) else ())
+                 if f[-10:] == ".patch.osm"]
+    manual_icao = {FNAMES.patch_file_icao(f) for f in manual}
     files = manual + [
         f for f in all_files if "_auto.patch.osm" in f
         and SELECTION.auto_patch_admitted(tile, f[:-15].upper())
@@ -84,10 +86,10 @@ def _bank_rings_from_patches(tile):
     """
     from shapely import geometry
 
-    if not os.path.exists(FNAMES.patch_dir(tile.lat, tile.lon)):
+    files = patch_paths_read(tile)
+    if not files and not os.path.exists(FNAMES.patch_dir(tile.lat, tile.lon)):
         BANK_RINGS_STATS.clear()
         return ([], [], [])
-    files = patch_paths_read(tile)
     scalx = cos((tile.lat + 0.5) * pi / 180)
     feet, design = [], []
     open_feet = []                         # §37 (3): load-bearing runs

@@ -1132,6 +1132,12 @@ class ProductionDem:
 
     def _compose(self, lat: int, lon: int) -> _BakedTile | None:
         tile = self._core_tile(lat, lon)
+        # #2384: a tile whose own build is fetching its frame right now
+        # (one press building both tiles of a straddling airport) is
+        # composed once that fetch is done, so both tiles' builds of the
+        # airport read the frame that tile meshes on.
+        import O4_Tile_Frame_Lock as FRAME_LOCK
+        FRAME_LOCK.await_settled(lat, lon)
         expects_inset = self._expects_inset(tile)
         state, problems = frame_state(self.elevation_root, self.osm_root,
                                       lat, lon, self.icao,

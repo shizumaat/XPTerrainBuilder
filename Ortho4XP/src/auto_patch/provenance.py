@@ -689,14 +689,15 @@ FRESHNESS_KEYS = FRESHNESS_COMPARED_KEYS + ("o4_dsf_tiles", "o4_engine",
 def user_roles_identity(tile, icao: str) -> str:
     """``o4_user_roles``: the airport's hand-set pavement roles (#1697,
     ``auto_patch_v2.airport.user_roles.digest``) — a role set or cleared in
-    the patch editor regrades the airport at the next build.  ``"none"``
+    the patch editor regrades the airport at the next build; every tile of
+    the airport reads its one file (owner RULINGS 2026-12-08h).  ``"none"``
     without a tile (nothing to read beside)."""
     lat, lon = getattr(tile, "lat", None), getattr(tile, "lon", None)
     if lat is None or lon is None:
         return "none"
     import O4_File_Names as FNAMES
     from auto_patch_v2.airport import user_roles as _ur
-    return _ur.digest(FNAMES.patch_dir(lat, lon), icao)
+    return _ur.digest(FNAMES.airport_patch_dirs(lat, lon), icao)
 
 
 def terrain_hidden_identity(apt_dat_path: str | None) -> str:

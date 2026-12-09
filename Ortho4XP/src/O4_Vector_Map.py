@@ -19,6 +19,7 @@ import O4_Vector_Utils as VECT
 import O4_ZProv as ZPROV
 import O4_Patch_Voids as PATCH_VOIDS
 import O4_File_Names as FNAMES
+import O4_Tile_Frame_Lock as FRAME_LOCK
 import O4_Rebuild_Cache as REBUILD
 import O4_Geo_Utils as GEO
 import O4_Proj_Runtime as PROJRT
@@ -80,6 +81,8 @@ def _say_custom_patch_use(patch_dir, manual_icaos):
     patch is used; a custom one is used as made, or kept while our auto
     patch builds the airport (#2179, RULINGS 2026-11-23d/f)."""
     customs = CUSTOM_USE.custom_files(patch_dir)
+    for sentence in CUSTOM_USE.edited_patch_conflicts(patch_dir):
+        UI.vprint(0, "   " + sentence + ".")
     for icao in sorted(set(i for i in manual_icaos if i) | set(customs)):
         files = [f + _custom_patch_label(os.path.join(patch_dir, f))
                  for f in _SELECTION.manual_patch_files_for(patch_dir, icao)]
@@ -1669,8 +1672,14 @@ def load_airports_and_prepare_dem(tile):
     # in memory with the cached insets (base;inset1;inset2). No-op -- and a
     # byte-identical build -- when the feature is gated off, no provider
     # covers the tile, or GDAL is unavailable. The user's custom_dem config
-    # value is never rewritten.
-    INSETS.ensure_insets_for_tile(tile, dico_airports)
+    # value is never rewritten.  #2384: every fetch into this tile's frame
+    # holds its frame lock (``O4_Tile_Frame_Lock``), so a straddling
+    # airport's build on a neighbour tile composes this tile from a frame
+    # no one is writing -- never a lock held across the neighbour warm
+    # below, which waits on other tiles' locks.
+    with FRAME_LOCK.holding(tile.lat, tile.lon, lambda: UI.red_flag) as held:
+        if held:
+            INSETS.ensure_insets_for_tile(tile, dico_airports)
     if UI.red_flag:
         # #2399: stopped while the insets were fetched -- the DEM step
         # goes no further (the stop return below, never a zero base).
@@ -1690,6 +1699,22 @@ def load_airports_and_prepare_dem(tile):
                           "warm FAILED (%s: %s); the frame check will "
                           "decide." % (lat, lon, type(error).__name__,
                                        str(error)))
+    with ELEVATION_LEVEL.neighbour_boundaries_read_once():
+        with FRAME_LOCK.holding(tile.lat, tile.lon,
+                                lambda: UI.red_flag) as held:
+            if held:
+                _fetch_tile_frame(tile, dico_airports)
+        _record_coarsened_rings(tile)
+        try:
+            compose_tile_dem_from_disk(tile, dico_airports)
+        except DEM.ElevationReadStopped:
+            return (None, None)
+    return (airport_layer, dico_airports)
+
+
+def _fetch_tile_frame(tile, dico_airports):
+    """The tile's own frame fetches after its insets, in order (run under
+    its frame lock, #2384)."""
     # Tile-wide elevation detail level (docs/specs/elevation-level-spec.md):
     # fetch the whole-tile overlay for a numeric elevation_level, or the
     # coastline lidar band for "coastline" (dico_airports feeds its
@@ -1708,15 +1733,9 @@ def load_airports_and_prepare_dem(tile):
     # No-op -- and a byte-identical build -- when approach_rings is off,
     # no aerodrome on the tile holds an inset, or custom_dem is set.
     # The ring plan is resolved three times here (the fetch twice, the
-    # bake once); its neighbour aerodromes are read once.
-    with ELEVATION_LEVEL.neighbour_boundaries_read_once():
-        ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
-        _record_coarsened_rings(tile)
-        try:
-            compose_tile_dem_from_disk(tile, dico_airports)
-        except DEM.ElevationReadStopped:
-            return (None, None)
-    return (airport_layer, dico_airports)
+    # bake once); its neighbour aerodromes are read once (the caller's
+    # ``neighbour_boundaries_read_once`` block).
+    ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
 
 
 def _record_coarsened_rings(tile):
@@ -1956,7 +1975,7 @@ def ensure_tile_frame(lat, lon, *, reason=""):
 
     ORDERING WITHOUT A SCHEDULER EDGE (§D.2): two tiles can need each
     other's frame, so a dependency edge could cycle.  Instead this holds a
-    per-tile lock on ``<tile>_airport_insets/.frame.lock`` (the ``.lock``
+    per-tile lock (``O4_Tile_Frame_Lock``, the ``.lock``
     family the shared-repo guard records as churn, never contamination):
     whoever arrives first fetches, the other waits and then finds the pass
     settled.  On a lock timeout it logs and proceeds — ``frame_state``
@@ -1964,21 +1983,18 @@ def ensure_tile_frame(lat, lon, *, reason=""):
 
     Returns True when the tile's frame is warm on return.
     """
-    import O4_Download_Manager as DOWNLOADS
-
     stem = "%+03d%+04d" % (lat, lon)
     neighbour = CFG.Tile(lat, lon, "")
     neighbour.read_from_config()
     inset_dir = FNAMES.airport_inset_directory(lat, lon)
     os.makedirs(FNAMES.osm_dir(lat, lon), exist_ok=True)
     os.makedirs(inset_dir, exist_ok=True)
-    lock_path = os.path.join(inset_dir, ".frame.lock")
     UI.lvprint(0, "   Airport insets: tile %s%s — warming its frame "
                   "(airports layer + its own inset selection)"
                % (stem, (" (%s)" % reason) if reason else ""))
     # One warm per tile across processes (O4_Download_Manager): a dead
     # holder releases it, and a Stop ends the wait (census finding 3).
-    with DOWNLOADS.hold_flight(lock_path, lambda: UI.red_flag) as held:
+    with FRAME_LOCK.holding(lat, lon, lambda: UI.red_flag) as held:
         if not held:
             return tile_frame_is_warm(lat, lon)
         layer = OSM.OSM_layer()
@@ -4280,19 +4296,21 @@ def include_patches(vector_map, tile):
     # them silently going in as DUMMY).
     open_breaklines = 0
     patch_dir = FNAMES.patch_dir(tile.lat, tile.lon)
-    if not os.path.exists(patch_dir):
+    # The manual patches this build APPLIES (#2179, RULINGS 2026-11-23d):
+    # a custom patch whose airport uses "Our auto patch" is kept on disk
+    # but is not a patch of this build (``O4_Custom_Patch_Use``, the one
+    # reader every other decider asks too); an airport's edited patch may
+    # be its home tile's, by path (RULINGS 2026-12-08h, #2409).
+    manual_patches = CUSTOM_USE.applied_manual_files(patch_dir)
+    if not os.path.exists(patch_dir) and not manual_patches:
         return (patches_area, patches_list, geometry.Polygon())
     # Sort patch files so manual patches are processed before auto patches.
     # This ensures manual patches take priority: if a manual patch covers an
     # airport, the corresponding _auto patch is skipped.
     all_patch_files = [
-        f for f in os.listdir(patch_dir) if f[-10:] == ".patch.osm"
+        f for f in (os.listdir(patch_dir) if os.path.isdir(patch_dir) else ())
+        if f[-10:] == ".patch.osm"
     ]
-    # The manual patches this build APPLIES (#2179, RULINGS 2026-11-23d):
-    # a custom patch whose airport uses "Our auto patch" is kept on disk
-    # but is not a patch of this build (``O4_Custom_Patch_Use``, the one
-    # reader every other decider asks too).
-    manual_patches = CUSTOM_USE.applied_manual_files(patch_dir)
     auto_patches = [f for f in all_patch_files if "_auto.patch.osm" in f]
     # Track which ICAO codes are covered by manual patches
     manual_icao_codes = {FNAMES.patch_file_icao(f) for f in manual_patches}
@@ -4362,7 +4380,7 @@ def include_patches(vector_map, tile):
             )
         except:
             UI.vprint(1, "     Error in treating", pfile_name, ", skipped.")
-        patches_list.append(pfile_name[:-10])
+        patches_list.append(os.path.basename(pfile_name)[:-10])
         # For auto-patches, also add the bare ICAO code so that
         # encode_runways_taxiways_and_aprons() skips this airport.
         # The auto-patch must handle the full airport surface because

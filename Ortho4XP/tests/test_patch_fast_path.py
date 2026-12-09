@@ -248,7 +248,7 @@ def test_a_missing_log_takes_the_full_vector_step(tile, tmp_path):
 @pytest.mark.parametrize("change, words", [
     ("setting", "setting changed"),
     ("reuse_off", "O4_STEP_REUSE=0"),
-    ("added", "an airport's apt.dat, CIFP or pack changed"),
+    ("added", "a custom patch for TSTC was added (TSTC.patch.osm)"),
 ])
 def test_any_other_change_takes_the_full_vector_step(tile, tmp_path,
                                                      monkeypatch, change,

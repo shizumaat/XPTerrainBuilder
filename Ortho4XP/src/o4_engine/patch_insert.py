@@ -36,6 +36,7 @@ import typing as _t
 
 import O4_File_Names as FNAMES
 
+from . import airport_home
 from . import patch_commands as PC
 from . import patch_edit as PE
 from . import patch_file as PF
@@ -192,7 +193,9 @@ def patch_add_shape(tile: str, icao: str, corners: _t.Sequence[_t.Sequence],
     directory = PC._patch_dir(tile)
     found = PC._effective_patch(directory, icao)
     created = found is None
-    base_path = _new_patch(directory, icao) if created else found[1]
+    # a new edited patch starts where it is kept: the airport's home (12-08h)
+    base_path = (_new_patch(airport_home.home_patch_dir(icao, *PC._tile(tile)), icao)
+                 if created else found[1])
     try:
         base = PF.read_patch(base_path)
         doc = PE.add_shape(PE.PatchDoc.from_wire(base.nodes, base.ways), corners, tags)

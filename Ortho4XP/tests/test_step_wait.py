@@ -369,8 +369,8 @@ def test_the_airport_photo_wait_holds_no_step_slot(tmp_path, monkeypatch):
 
     calls = _Calls()
     seen = []
-    monkeypatch.setattr(PREFETCH, "_orthophoto_path",
-                        lambda tile, texture, imagery: str(tmp_path / "none"))
+    monkeypatch.setattr(PREFETCH, "photo_path",
+                        lambda texture, imagery: str(tmp_path / "none"))
 
     def fetch(tile, texture):
         seen.append(list(calls.log))

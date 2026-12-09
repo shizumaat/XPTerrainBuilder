@@ -9,7 +9,16 @@ regrades the whole airport from the classify stage with it (grading is
 airport-wide: one shape's law moves its neighbours), and it survives every
 rebuild and every pack update that leaves its pavement alone.
 
-The file, beside the patch: ``o4_user_roles_<ICAO>.json``::
+The file, beside the patch: ``o4_user_roles_<ICAO>.json``, ONE per airport
+(owner RULINGS 2026-12-08h): it lives in the patch folder of the airport's
+HOME tile (the tile of its reference point, ``load.tiles_of``'s first),
+which the editor writes, and every tile that builds the airport reads the
+files of its own folder and its eight neighbours' (``O4_File_Names.
+airport_patch_dirs``: an airport's tiles are neighbours), so a
+straddler's tiles read the same rows.  A file an older engine wrote on another tile
+of the airport is read with the home's (the union, the newest ``set_at``
+winning a source two files name, named by ``log``) and folded into the
+home at the editor's next change::
 
     {"version": 1, "icao": "KXYZ",
      "roles": [{"source": "pav131", "ring": "<sha256>", "role": "apron",
@@ -123,18 +132,65 @@ def source_of(ref: str) -> str | None:
     return m.group(1) if m else None
 
 
-def read(patch_dir: str, icao: str) -> dict[str, RoleOverride]:
-    """``{source: override}``; empty when there is no file.  Raises
-    ``ValueError`` on a file this version cannot read."""
-    path = roles_path(patch_dir, icao)
-    if not os.path.isfile(path):
-        return {}
+def _dirs(patch_dirs: "str | _t.Iterable[str]") -> list[str]:
+    """The folders to read, in order, each once (one folder may be given)."""
+    if isinstance(patch_dirs, (str, os.PathLike)):
+        return [os.fspath(patch_dirs)]
+    return list(dict.fromkeys(os.fspath(d) for d in patch_dirs))
+
+
+def _read_one(path: str) -> dict[str, RoleOverride]:
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     if doc.get("version") != _VERSION:
         raise ValueError(f"{os.path.basename(path)}: version {doc.get('version')!r} "
                          f"is not {_VERSION}")
     return {o.source: o for o in (RoleOverride.from_dict(d) for d in doc.get("roles") or ())}
+
+
+def _same(a: RoleOverride, b: RoleOverride) -> bool:
+    return (a.ring, a.pack, a.role) == (b.ring, b.pack, b.role)
+
+
+def _newest(o: RoleOverride) -> tuple:
+    """The conflict order: the row set last, then its content (so the same
+    files read in any folder order keep the same row)."""
+    return (o.set_at, o.role, o.ring, o.pack)
+
+
+def read(patch_dirs: "str | _t.Iterable[str]", icao: str,
+         log: _t.Callable[[str], None] | None = None) -> dict[str, RoleOverride]:
+    """``{source: override}`` of the airport's file in each of
+    ``patch_dirs`` (the home first; one folder may be given), the union;
+    empty when there is none.  A source two files name differently keeps
+    the row set last (:func:`_newest`, whatever the folders' order), and
+    ``log`` names the one dropped.  Raises ``ValueError`` on a file this
+    version cannot read."""
+    rows: dict[str, RoleOverride] = {}
+    for d in _dirs(patch_dirs):
+        path = roles_path(d, icao)
+        if not os.path.isfile(path):
+            continue
+        for source, o in _read_one(path).items():
+            have = rows.get(source)
+            if have is not None and not _same(have, o):
+                keep, drop = sorted((have, o), key=_newest, reverse=True)
+                if log is not None:
+                    log(f"{str(icao).upper()} {source}: two hand-set classifications; kept "
+                        f"{keep.role!r} (set {keep.set_at or '?'}) over {drop.role!r} "
+                        f"(set {drop.set_at or '?'})")
+                rows[source] = keep
+            elif have is None:
+                rows[source] = o
+    return dict(sorted(rows.items()))
+
+
+def _homed_elsewhere(home: str, patch_dirs: _t.Iterable[str], icao: str) -> list[str]:
+    """The airport's files in ``patch_dirs`` outside the ``home`` folder
+    (an older engine's, written on the tile it was edited on)."""
+    return [roles_path(d, icao) for d in _dirs(patch_dirs)
+            if os.path.normpath(d) != os.path.normpath(home)
+            and os.path.isfile(roles_path(d, icao))]
 
 
 def _write(patch_dir: str, icao: str, rows: _t.Mapping[str, RoleOverride]) -> str:
@@ -160,39 +216,46 @@ def _write(patch_dir: str, icao: str, rows: _t.Mapping[str, RoleOverride]) -> st
 
 
 def set_role(patch_dir: str, icao: str, row: RoleOverride | None, *,
-             source: str) -> RoleOverride | None:
-    """Set (``row``) or clear (``None``) ``source``'s hand-set role; returns
-    the row it replaced."""
+             source: str, others: _t.Iterable[str] = (),
+             log: _t.Callable[[str], None] | None = None) -> RoleOverride | None:
+    """Set (``row``) or clear (``None``) ``source``'s hand-set role in the
+    airport's home folder ``patch_dir``; returns the row it replaced.  The
+    airport's files in ``others`` (its other tiles' folders) are folded
+    into the home first and removed: one file per airport."""
     if row is not None and row.role not in _ROLES:
         raise ValueError(f"{row.role!r} is not a pavement role a shape can be given")
-    rows = read(patch_dir, icao)
+    folded = _homed_elsewhere(patch_dir, others, icao)
+    rows = read([patch_dir, *others], icao, log)
     previous = rows.pop(source, None)
     if row is not None:
         rows[source] = row
     _write(patch_dir, icao, rows)
+    for path in folded:
+        os.remove(path)
     return previous
 
 
-def lay_rows(patch_dir: str, icao: str, rows: _t.Iterable[_t.Mapping]) -> int:
+def lay_rows(patch_dir: str, icao: str, rows: _t.Iterable[_t.Mapping],
+             others: _t.Iterable[str] = ()) -> int:
     """Write ``rows`` (``RoleOverride.to_dict`` shapes, a library entry's
     ``role_overrides``) as the airport's hand-set roles where it has none
-    of its own; returns how many were laid (0: none given, or the user's
-    own file stays)."""
+    of its own, here or in ``others`` (its other tiles' folders); returns
+    how many were laid (0: none given, or the user's own file stays)."""
     got = {o.source: o for o in (RoleOverride.from_dict(d) for d in rows or ())
            if o.role in _ROLES}
-    if not got or os.path.isfile(roles_path(patch_dir, icao)):
+    if not got or any(os.path.isfile(roles_path(d, icao)) for d in _dirs([patch_dir, *others])):
         return 0
     _write(patch_dir, icao, got)
     return len(got)
 
 
-def digest(patch_dir: str, icao: str) -> str:
+def digest(patch_dirs: "str | _t.Iterable[str]", icao: str) -> str:
     """``o4_user_roles``, the patch's freshness stamp of its hand-set roles:
     one digest of each row's ``(source, ring, pack, role)`` — what the solve
     reads, not when or why it was set — ``"none"`` for none, ``"unreadable"``
     for a file this version cannot read (the loader applies none)."""
     try:
-        rows = read(patch_dir, icao)
+        rows = read(patch_dirs, icao)
     except (OSError, ValueError, KeyError):
         return "unreadable"
     if not rows:

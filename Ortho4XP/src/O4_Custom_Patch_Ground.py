@@ -63,14 +63,12 @@ def _custom_files(lat, lon):
     """``{ICAO: [path]}`` of the tile's custom patches used "As made"
     (``O4_Custom_Patch_Use``, #2179: an airport on "Our auto patch" keeps
     its lidar).  An airport that also carries the patch editor's
-    ``_edited`` patch is left out: that one was made on this build's own
-    elevation."""
+    ``_edited`` patch (its home's too, RULINGS 2026-12-08h) is left out:
+    that one was made on this build's own elevation."""
     import O4_Custom_Patch_Use as CUSTOM_USE
 
     directory = FNAMES.patch_dir(lat, lon)
-    edited = {FNAMES.patch_file_icao(name)
-              for name in CUSTOM_USE.applied_manual_files(directory)
-              if name == FNAMES.edited_patch_name(FNAMES.patch_file_icao(name))}
+    edited = set(CUSTOM_USE.edited_patches(directory))
     return {icao: [os.path.join(directory, name) for name in names]
             for (icao, names) in CUSTOM_USE.as_made_files(directory).items()
             if icao not in edited}

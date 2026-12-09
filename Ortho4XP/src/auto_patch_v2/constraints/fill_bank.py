@@ -47,15 +47,18 @@ from ..model.planar import (
     is_agp_bank_ref,
     is_fill_bank_ref,
     is_pit_bank_ref,
+    is_portal_foot_ref,
     is_stack_ground_ref,
 )
 from ..model.structures import is_deck_apron_ref
 
 __all__ = ["fill_toe_pins", "GEN", "RULING", "STACK_RULING", "AGP_RULING", "PIT_RULING",
-           "APRON_RULING"]
+           "APRON_RULING", "PORTAL_RULING"]
 
 GEN = "fill_toe_pins"
 RULING = "zones.adjacent_ground old-DEM fill toe"
+PORTAL_RULING = ("spec katl-portal-foot-review-20261209 R2 / RULINGS 2026-12-09g (2): "
+                 "a portal's wall foot stands on the DEM")
 STACK_RULING = "RULINGS 2026-11-13g / 2026-11-11b: a deck stack's ground meets the lidar at its toe"
 #: #2116 R2 E: a stack's bank beside its own run-on road follows the road
 ROAD_RULING = "#2116 R2 E: a deck stack's bank beside its own run-on road follows the road"
@@ -143,6 +146,7 @@ def fill_toe_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
     seen: set[int] = set()
     for is_ref, ruling, toe in ((is_fill_bank_ref, RULING, None),
                                 (is_stack_ground_ref, STACK_RULING, _stack_toe),
+                                (is_portal_foot_ref, PORTAL_RULING, None),
                                 (is_agp_bank_ref, AGP_RULING, _agp_toe),
                                 (is_pit_bank_ref, PIT_RULING, _pit_toe),
                                 (is_deck_apron_ref, APRON_RULING, _apron_toe)):

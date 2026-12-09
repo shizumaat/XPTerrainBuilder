@@ -86,7 +86,7 @@ from ..law.tables import (
 )
 from ..model.airport import Airport
 from ..model.constraints import Linear, Row, Source
-from ..model.planar import PlanarMap
+from ..model.planar import PlanarMap, portal_foot_vertices
 from .end_lip import natural_bank_vertices
 from .precedence import View, view
 from .roads import road_family_roles
@@ -956,6 +956,9 @@ def strip_transverse(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]
     # under a mapped-road ribbon — its own vertices and the strip vertices
     # it shares; the road climbs at the road cap across the strip
     road_cap = planar.road_cap_vertices(airside_stage_roles(law))
+    # spec katl-portal-foot-review-20261209 R2: nor on a portal's wall foot,
+    # pinned on the cut's floor (``constraints/fill_bank.fill_toe_pins``)
+    road_cap = road_cap | portal_foot_vertices(planar)
     for v in sorted(ctx.tie_pop):
         if v in road_cap:
             continue

@@ -1235,6 +1235,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.planar.pit_bank",
     "auto_patch_v2.planar.plate_bays",
     "auto_patch_v2.planar.platform",
+    "auto_patch_v2.planar.portal_foot",
     "auto_patch_v2.planar.portal_level",
     "auto_patch_v2.planar.ramp_carry",
     "auto_patch_v2.planar.reach_after_pads",

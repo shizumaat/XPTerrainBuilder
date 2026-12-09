@@ -46,7 +46,8 @@ __all__ = ["BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Fa
            "pad_base_ref",
            "KERB_SUFFIX", "kerb_ref",
            "FILL_BANK_PREFIX", "is_fill_bank_ref", "STACK_GROUND_PREFIX",
-           "is_stack_ground_ref", "is_stack_apron_ref", "AGP_GROUND_PREFIX",
+           "is_stack_ground_ref", "is_stack_apron_ref", "PORTAL_FOOT_PREFIX",
+           "is_portal_foot_ref", "portal_foot_vertices", "AGP_GROUND_PREFIX",
            "is_agp_ground_ref", "is_agp_bank_ref", "PIT_BANK_PREFIX", "is_pit_bank_ref",
            "block_ref", "unit_ref_of", "block_of", "PLANE_SEP", "plane_ref",
            "plane_of", "FACADE_STRIP_PREFIX", "FACADE_LOT_PREFIX", "CAR_LOT_PREFIX",
@@ -167,6 +168,27 @@ def is_fill_bank_ref(ref: object) -> bool:
 #: a deck stack's own ground (``planar/stack_ground``: its caps, the ground
 #: under its decks and the bank to the lidar) — graded ground, no zone class
 STACK_GROUND_PREFIX = "stack_ground:"
+
+
+#: the face ref of a portal's wall foot (``planar/portal_foot``, spec
+#: ``katl-portal-foot-review-20261209.md`` R2): graded ground on the DEM
+#: beyond the deck's edge on a portal in a cut's plan -- no zone class
+PORTAL_FOOT_PREFIX = "portal_foot:"
+
+
+def is_portal_foot_ref(ref: object) -> bool:
+    """Is this face a piece of a portal's wall foot?"""
+    return str(ref or "").startswith(PORTAL_FOOT_PREFIX)
+
+
+def portal_foot_vertices(planar: "PlanarMap") -> frozenset[int]:
+    """The vertices carried by portal-foot faces alone (no row of the
+    runway-edge tie, ``constraints/zones.strip_transverse``)."""
+    foot = {f.id for f in planar.faces.values() if is_portal_foot_ref(f.ref)}
+    if not foot:
+        return frozenset()
+    return frozenset(v for v, vx in planar.vertices.items()
+                     if vx.incident_faces and set(vx.incident_faces) <= foot)
 
 
 def is_stack_ground_ref(ref: object) -> bool:

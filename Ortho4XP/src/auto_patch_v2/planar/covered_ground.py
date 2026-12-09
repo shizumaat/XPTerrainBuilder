@@ -391,6 +391,34 @@ def _claimed_mouth(b: Bore, seg, cp) -> tuple[tuple[int, ...], tuple[float, floa
             str(cp.object_id))
 
 
+def _wall_line_mouths(claimed: list, classification, law: Law, portals, bores) -> list:
+    """R3 (spec katl-portal-foot-review-20261209): a bore of a portal in a
+    cut is claimed where it leaves the deck onto the portal's foot, in the
+    middle of the stand-off gap (``planar/portal_foot.foot_mouths``); that
+    claim replaces the footprint edge's (:func:`_claimed_mouth`) for the
+    same bore and portal unless the two lie within the identity spacing."""
+    from ..law.tables import snap_margin_m
+    from .portal_foot import foot_cells, foot_mouths
+    from .structure_approach import standing_cover
+    cells, _gap, polys = standing_cover(classification)
+    feet = foot_mouths(portals, foot_cells(cells, polys),
+                       list({_bore_id(b): b for b in bores}.values()),
+                       float(law.tables.zones.adjacent_ground.groundside_cutback_m)
+                       + snap_margin_m(law), float(law.tables.emit.design.edge_grid_m))
+    tol = float(law.tables.emit.identity.min_distinct_spacing_m)
+
+    def same(m, f) -> bool:
+        return (m[0], m[2]) == (f[0], f[2])
+
+    out = []
+    for m in claimed:           # a foot claim of its bore elsewhere replaces it
+        if not any(same(m, f) for f in feet) or any(
+                same(m, f) and math.dist(m[1], f[1]) <= tol for f in feet):
+            out.append(m)
+    return out + [f for f in feet
+                  if not any(same(m, f) and math.dist(m[1], f[1]) <= tol for m in out)]
+
+
 def _portal_depth(cp, sec: _Section, dem) -> float:
     """A portal in a cut's depth at the mouth read by ``sec``: the ground
     beside the cover there less the DEM's floor at the section's foot,
@@ -538,6 +566,9 @@ def covered_ground(airport, classification, law: Law, xs: np.ndarray, ys: np.nda
     rep.mouth_walls = _mouth_walls(paved, pav, objects, float(tn.mouth_depth_m), bridges,
                                    covers, ribs, portals, getattr(airport, "dem", None),
                                    claimed=rep.portal_mouths)
+    if portals:
+        rep.portal_mouths[:] = _wall_line_mouths(rep.portal_mouths, classification, law,
+                                                 portals, [c[0] for c in cuts])
     out = np.array(zs, dtype=float, copy=True)
     minx, miny, maxx, maxy = fp.bounds
     box = (xs >= minx) & (xs <= maxx) & (ys >= miny) & (ys <= maxy)

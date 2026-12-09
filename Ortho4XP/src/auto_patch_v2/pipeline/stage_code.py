@@ -948,6 +948,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.planar.pit_bank",
         "auto_patch_v2.planar.plate_bays",
         "auto_patch_v2.planar.platform",
+        "auto_patch_v2.planar.portal_foot",
         "auto_patch_v2.planar.ramp_carry",
         "auto_patch_v2.planar.reach_after_pads",
         "auto_patch_v2.planar.reach_under_covers",
@@ -2909,7 +2910,7 @@ CODE_MODULES["solve"] = _mods("""
     constraints.airside_top
     airport.facade_seat
     airport.access_road airport.agp_plates geom.agp_plate model.agp_plate planar.agp_ground
-    planar.bank_cut planar.pit_bank planar.deck_skirt
+    planar.bank_cut planar.pit_bank planar.deck_skirt planar.portal_foot
     airport.agp_deck_ends airport.agp_deck_join
     airport.agp_floors airport.agp_ground airport.agp_group airport.agp_pieces
     constraints.deck_runout constraints.agp_level law.agp_schema model.agp_group
@@ -3142,7 +3143,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     airport.facade_seat
     airport.access_road airport.agp_plates constraints.agp_plate geom.agp_plate
     model.agp_plate planar.agp_ground
-    planar.bank_cut planar.pit_bank planar.deck_skirt
+    planar.bank_cut planar.pit_bank planar.deck_skirt planar.portal_foot
     airport.agp_deck_ends airport.agp_deck_join
     airport.agp_floors airport.agp_ground airport.agp_group airport.agp_pieces
     constraints.deck_runout constraints.agp_level law.agp_schema model.agp_group

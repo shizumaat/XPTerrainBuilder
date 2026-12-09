@@ -62,6 +62,7 @@ from .fill_bank import fill_bank_pieces
 from .stack_ground import bridge_corridor_lines, deck_end_road_zone, stack_ground_pieces
 from .agp_ground import agp_ground_pieces
 from .pit_bank import banked_floors, pit_bank_pieces
+from .portal_foot import foot_cells, portal_foot_pieces
 from .deck_skirt import deck_skirt_pieces, is_deck_skirt_ref
 from .ground_chords import near_any, road_ground_densifier
 from ..model.planar import (ROAD_ROLES, is_agp_ground_ref, is_pit_bank_ref,
@@ -436,6 +437,10 @@ def build_arrangement(airport: Airport, classification: Classification,
             2.0 * input_quantum_m(law)):
         regions.append(Region("graded_strip", ref, g, None, None,
                               role_side(law, "graded_strip"), "zone"))
+    # spec katl-portal-foot-review-20261209 R2: the deck's edge on a portal
+    # in a cut's plan has a foot, graded ground on the DEM (``portal_foot``)
+    if getattr(airport, "cut_portals", ()):
+        _portal_feet(airport, classification, law, cells, ribbon_cells, regions)
     # #1971 v2 §3.2: a deck stack's ground (its caps, the ground under its
     # decks and round their ends) is graded ground of its own
     if getattr(airport, "deck_stacks", ()):
@@ -788,6 +793,29 @@ def build_arrangement(airport: Airport, classification: Classification,
 #: Two overlaps within this many m² of each other are ONE overlap (a tie).
 CLAIM_TIE_M2 = 1e-6
 CLAIM_CONTAIN_M = 1e-3
+
+
+def _portal_feet(airport: Airport, classification: Classification, law: Law,
+                 cells, ribbon_cells, regions: "list[Region]") -> None:
+    """Append the portals' wall feet (``planar/portal_foot``) to
+    ``regions``: beside every standing cell but the ribbons, off every other
+    region, ribbon and keep-out but the portals' own plans (R1's)."""
+    from ..airport.cut_portal import plan_rings
+    portals = tuple(airport.cut_portals)
+    own = set(plan_rings(portals))
+    polys = [Polygon(c.ring, c.holes) for c in cells]
+    polys = [g if g.is_valid else g.buffer(0.0) for g in polys]
+    taken = [r.polygon for r in regions] + [Polygon(c.ring, c.holes) for c in ribbon_cells] \
+        + [Polygon(k) for k in classification.keepouts if len(k) >= 3 and tuple(k) not in own]
+    grid = float(law.tables.emit.design.edge_grid_m)
+    pieces = portal_foot_pieces(
+        portals, foot_cells(cells, polys), taken,
+        law.tables.zones.adjacent_ground.groundside_cutback_m + snap_margin_m(law),
+        grid, 2.0 * input_quantum_m(law), grid)
+    for ref, g in pieces:
+        regions.append(Region("graded_strip", ref, g, None, None,
+                              role_side(law, "graded_strip"), "zone"))
+    print(f"    [portal-foot] {len(pieces)} piece(s), {sum(g.area for _r, g in pieces):.0f} m2")
 
 
 def _claiming_region(poly: Polygon, regions: "list[Region]", hits,

@@ -13,7 +13,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import pytest  # noqa: E402
-
 from o4_engine import events as EV  # noqa: E402
 from o4_engine import inset_providers as IP  # noqa: E402
 
@@ -66,9 +65,8 @@ def test_the_command_and_its_flag_are_wired():
 
 def test_the_qt_picker_writes_the_engine_value():
     pytest.importorskip("PySide6")
-    from PySide6.QtWidgets import QApplication
-
     import O4_Qt_Inset_Providers as QTINSETS
+    from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
     picker = QTINSETS.InsetProvidersPicker([(52, -2)])
@@ -86,11 +84,10 @@ def test_the_qt_picker_writes_the_engine_value():
 
 def test_the_qt_settings_row_uses_the_picker():
     pytest.importorskip("PySide6")
-    from PySide6.QtWidgets import QApplication
-
     import O4_Qt_Inset_Providers as QTINSETS
     import O4_Qt_Settings as QTS
     import O4_Settings_Model as SM
+    from PySide6.QtWidgets import QApplication
 
     QApplication.instance() or QApplication([])
     setting = next(s for s in SM.settings()

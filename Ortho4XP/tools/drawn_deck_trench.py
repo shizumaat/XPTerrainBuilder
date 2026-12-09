@@ -248,9 +248,8 @@ def _plates_plan(v, hd, reach_m):
 
 def _long_axis(ring_xz) -> tuple[float, float]:
     """The unit long axis of a plan ring's minimum rotated rectangle."""
-    from shapely.geometry import Polygon
-
     from auto_patch_v2.geom.rotated_rect import rotated_rectangle
+    from shapely.geometry import Polygon
     r = numpy.asarray(rotated_rectangle(Polygon(ring_xz)).exterior.coords)
     a, b = r[1] - r[0], r[2] - r[1]
     u = a if numpy.hypot(*a) >= numpy.hypot(*b) else b

@@ -15,7 +15,6 @@ from auto_patch_v2.airport import one_zero as OZ  # noqa: E402
 from auto_patch_v2.airport import placement_plan as PP  # noqa: E402
 from auto_patch_v2.airport.placement_record import Split  # noqa: E402
 from auto_patch_v2.model.rebake import Member, Part, RebakePlan, Unit  # noqa: E402
-
 from test_v2objsplit import _elev_args, _two_boxes  # noqa: E402
 
 

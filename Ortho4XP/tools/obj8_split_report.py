@@ -63,10 +63,13 @@ from __future__ import annotations
 # other import because a tool's own ``--help`` carries the house spelling
 # (``Δ``, ``ε``, ``≥``, ``→``) and a Windows console RAISES on those
 # rather than mangling them.  Twin: ``tests/test_console_encoding.py``.
-import os as _o4os, sys as _o4sys                                    # noqa: E402
+import os as _o4os  # noqa: E402
+import sys as _o4sys
+
 _o4sys.path.insert(0, _o4os.path.join(_o4os.path.dirname(_o4os.path.dirname(
     _o4os.path.abspath(__file__))), "src"))
-import O4_Console_Encoding as _o4console                             # noqa: E402
+import O4_Console_Encoding as _o4console  # noqa: E402
+
 _o4console.configure_console_streams()
 
 import argparse
@@ -93,13 +96,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "harness"))
 
-import numpy as np                                             # noqa: E402
-
-from auto_patch_v2.airport import anchor_rule as _ar           # noqa: E402
-from auto_patch_v2.airport import frame_entry as _fe           # noqa: E402
-from auto_patch_v2.airport import obj8                         # noqa: E402
-from auto_patch_v2.airport import placement_boxes as PB        # noqa: E402
-from auto_patch_v2.airport import placement_plan as PP         # noqa: E402
+import numpy as np  # noqa: E402
+from auto_patch_v2.airport import anchor_rule as _ar  # noqa: E402
+from auto_patch_v2.airport import frame_entry as _fe  # noqa: E402
+from auto_patch_v2.airport import obj8  # noqa: E402
+from auto_patch_v2.airport import placement_boxes as PB  # noqa: E402
+from auto_patch_v2.airport import placement_plan as PP  # noqa: E402
 
 
 class GradedInterpolator:
@@ -240,7 +242,6 @@ class GradedFaceMask:
         groundside face where a Delaunay across a hole ring read one
         vertex 0.5 m off the face's own plane."""
         import shapely
-
         from auto_patch_v2.geom import face_triangles
         la = np.asarray(las, dtype=float).reshape(-1)
         lo = np.asarray(los, dtype=float).reshape(-1)
@@ -439,8 +440,7 @@ def surface_from_mesh(mesh_path: str, bounds, graded_sampler):
     document's ``roles`` / ``rolled_on`` / ``decks`` from
     ``graded_sampler`` so §17 and §49 read as they do in the app.
     ``bounds`` is the plan's ``(min_lon, min_lat, max_lon, max_lat)``."""
-    from auto_patch.object_stage import (_placement_surface,
-                                         mesh_placement_sampler)
+    from auto_patch.object_stage import _placement_surface, mesh_placement_sampler
     s = _placement_surface(mesh_placement_sampler(mesh_path, bounds))
     for k in ("roles", "rolled_on", "decks"):
         setattr(s, k, getattr(graded_sampler, k, None))
@@ -702,9 +702,9 @@ def feet_in_unit(foot_floats, graded_doc: dict, unit: str,
     0.3 m, floating (≤ −0.3), buried (≥ +0.3), bodies within / sunk /
     floating (a body is within when every judged foot is), the worst
     foot signed with its coordinate and resource."""
+    from auto_patch_v2.model.planar import unit_ref_of
     from shapely.geometry import Point, Polygon
     from shapely.ops import unary_union
-    from auto_patch_v2.model.planar import unit_ref_of
     V = {v[0]: (v[2], v[1]) for v in graded_doc["vertices"]}
     polys = [Polygon([V[i] for i in f["ring"]]).buffer(0)
              for f in graded_doc["faces"]
@@ -917,8 +917,7 @@ def base_profile_report(plan, *, pad_terrace_floor_m: float,
         if roof_support_fraction > 0.0:
             # §1 (3) THE COMPOSED READ, through the planar stage's OWN
             # implementation — never a second one here.
-            from auto_patch_v2.airport.placement_family import (
-                ProfileLaw, cluster_base_profile)
+            from auto_patch_v2.airport.placement_family import ProfileLaw, cluster_base_profile
             rec, how = cluster_base_profile(
                 u, keep,
                 ProfileLaw(pad_terrace_floor_m=float(pad_terrace_floor_m),
@@ -1323,7 +1322,6 @@ def _write_pack(a, plan, ss, sampler) -> None:
     _dw.dump(src, dump_text, tool)
     dump = _dsf.read_dump(dump_text)
     splits, kept = PP.to_placement_records(ss)
-    from auto_patch_v2.model.placement import PlacementPlan, Provenance
     # THE ROW HALF — conversions, §16g (5) rows, riders, and the rows an
     # AUTHORED-TO-THE-CUT seat keeps (§18) — through the SAME
     # ``placement_write.dump_rows`` the engine's ``build_plan`` calls: this
@@ -1331,6 +1329,7 @@ def _write_pack(a, plan, ss, sampler) -> None:
     # rows ("0 rows still carry an elevation" on a run that owed 4,846),
     # then the riders (issue #31, lane ridercensus).
     from auto_patch_v2.law import Law as _L2
+    from auto_patch_v2.model.placement import PlacementPlan, Provenance
     _law2 = _L2.load()
     with open(a.graded, encoding="utf-8") as _fh:
         _gd = json.loads(_fh.read())
@@ -1418,10 +1417,13 @@ def main() -> int:
     block): nothing this tool does is authorised to write the shared
     data repo, so the guard refuses at the call site and the before /
     after snapshot backstops what no Python-level guard can see."""
-    from shared_repo_guard import (SharedRepoWriteGuard,  # noqa: E402
-                                   report_unauthorised_writes,
-                                   require_no_unauthorised_writes,
-                                   shared_repo_snapshot, snapshot_diff)
+    from shared_repo_guard import (  # noqa: E402
+        SharedRepoWriteGuard,
+        report_unauthorised_writes,
+        require_no_unauthorised_writes,
+        shared_repo_snapshot,
+        snapshot_diff,
+    )
     before = shared_repo_snapshot()
     guard = SharedRepoWriteGuard(set(), os.getcwd())
     try:
@@ -1606,8 +1608,7 @@ def _main() -> int:
             print(line)
         for line in PC.census_outside_box_lines(ob):
             print(line)
-        from row_frame_census import (census_row_frame,
-                                      census_row_frame_lines)
+        from row_frame_census import census_row_frame, census_row_frame_lines
         rf = census_row_frame(written.get("splits", ()), root)
         for line in census_row_frame_lines(rf):
             print(line)

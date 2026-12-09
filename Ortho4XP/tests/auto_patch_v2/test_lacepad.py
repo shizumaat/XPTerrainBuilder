@@ -11,9 +11,12 @@ chain; it never draws the cluster's pad outline
 from __future__ import annotations
 
 from auto_patch_v2.airport.placement_family import (
-    FLAT_LINE_MAX_WIDTH_M, POST_MAX_AREA_M2, POST_MAX_EXTENT_M, draws_outline,
-    plan_clusters)
-
+    FLAT_LINE_MAX_WIDTH_M,
+    POST_MAX_AREA_M2,
+    POST_MAX_EXTENT_M,
+    draws_outline,
+    plan_clusters,
+)
 from test_v2connector import _lat, _PMember  # noqa: E402
 from test_v2padcluster import TOUCH, _part, _plan  # noqa: E402
 
@@ -172,6 +175,7 @@ def test_73_2a_a_flat_line_across_open_ground_closes_nothing():
     the lace (holes 32 -> 84).  No plan point of the line lies within
     ``bridge_m`` of both pieces, so nothing closes."""
     import dataclasses as _dc
+
     from auto_patch_v2.geom import cluster_outlines
 
     def sq(la0, la1, lo0, lo1):
@@ -196,6 +200,7 @@ def test_73b_post_bridge_gap_is_per_side_1_25_bridges_2_06_not_2_72():
     shipped 1.25 bridges a plan gap up to 2.5 m: 2.06 m closes, HECA's
     2.72 m lace gap (``Plastic.obj``) does not."""
     import dataclasses as _dc
+
     from auto_patch_v2.geom import cluster_outlines
     from auto_patch_v2.law import Law
     for icao in ("OTHH", "HECA", "KCLT"):
@@ -233,6 +238,7 @@ def test_pad_gap_diff_reports_the_merge_with_its_plan_gap():
     import dataclasses as _dc
     import importlib.util
     from pathlib import Path
+
     from auto_patch_v2.geom import cluster_outlines
     spec = importlib.util.spec_from_file_location(
         "pad_gap_diff", Path(__file__).resolve().parents[2] / "tools" / "pad_gap_diff.py")
@@ -260,6 +266,7 @@ def test_pad_gap_diff_pieces_diff_matches_by_outline_not_by_id():
     same piece; a piece only one side has is GONE / NEW."""
     import importlib.util
     from pathlib import Path
+
     from shapely.geometry import box
     spec = importlib.util.spec_from_file_location(
         "pad_gap_diff", Path(__file__).resolve().parents[2] / "tools" / "pad_gap_diff.py")

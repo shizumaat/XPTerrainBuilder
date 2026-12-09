@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from auto_patch_v2.constraints import group_pads as gp
 from auto_patch_v2.airport import group_routing as gr
+from auto_patch_v2.constraints import group_pads as gp
 from auto_patch_v2.constraints import group_seat as gs
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.constraints import ConstraintSet, Diff, Linear, Pin, Source
@@ -378,11 +378,10 @@ def test_a_contact_in_a_sliver_reads_the_nearest_face_edge():
     stands 3.8 m above the bare DEM read the DEM): a point off every face
     but within the foot tolerance of one reads that face's nearest point;
     farther out it reads the DEM."""
-    from shapely.geometry import Polygon
-    from shapely.strtree import STRtree
-
     from auto_patch_v2.constraints import group_publish as GPB
     from auto_patch_v2.constraints.face_index import FaceIndex
+    from shapely.geometry import Polygon
+    from shapely.strtree import STRtree
     fi = FaceIndex.__new__(FaceIndex)
     xy = {0: (0.0, 0.0), 1: (10.0, 0.0), 2: (10.0, 10.0), 3: (0.0, 10.0)}
     fi.pm = SimpleNamespace(vertices={k: SimpleNamespace(xy=v) for k, v in xy.items()},

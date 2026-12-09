@@ -103,10 +103,9 @@ def test_a_floor_of_several_planes_is_cut_one_face_per_plane():
     planes, so two cut faces — one face spans the crease with chords that
     stand over the concave foot of the ramp.  A floor of one plane stays one
     face, its ring densified as before."""
-    from shapely.geometry import box
-
     from auto_patch_v2.airport.object_floor import ObjectFloor
     from auto_patch_v2.planar.object_floor_cells import add_object_floor_cells
+    from shapely.geometry import box
 
     def quad(x0, x1, z0, z1):
         a, b, c, d = (x0, 0.0, z0), (x1, 0.0, z1), (x1, 10.0, z1), (x0, 10.0, z0)

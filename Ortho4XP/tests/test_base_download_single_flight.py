@@ -21,9 +21,13 @@ import O4_File_Names as FNAMES  # noqa: E402
 import O4_Machine_Slots as SLOTS  # noqa: E402
 import O4_UI_Utils as UI  # noqa: E402
 from elevation_access import registry as ea_registry  # noqa: E402
-
 from test_viewfinder_base_archive import (  # noqa: E402
-    KGEG_ZONE, MEMBER_PAYLOAD, _ArchiveHandler, _definition, _zone_archive)
+    KGEG_ZONE,
+    MEMBER_PAYLOAD,
+    _ArchiveHandler,
+    _definition,
+    _zone_archive,
+)
 
 #: Two cells of the L11 zone (44-48N, 120-114W).
 CELLS = [(47, -118), (46, -117)]

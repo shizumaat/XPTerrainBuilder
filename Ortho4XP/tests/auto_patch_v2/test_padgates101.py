@@ -20,22 +20,22 @@ from __future__ import annotations
 import dataclasses as _dc
 
 import pytest
-from shapely.geometry import box
-
 from auto_patch_v2.airport.placement_contact import m_per_deg_exact
 from auto_patch_v2.airport.placement_family import plan_clusters
-from auto_patch_v2.geom import (cluster_building_evidence, cluster_outlines,
-                                osm_building_evidence)
-from auto_patch_v2.geom.pad_evidence import (PadEvidence,
-                                             has_vertical_structure_evidence,
-                                             member_row, tall_base_fill)
+from auto_patch_v2.geom import cluster_building_evidence, cluster_outlines, osm_building_evidence
+from auto_patch_v2.geom.pad_evidence import (
+    PadEvidence,
+    has_vertical_structure_evidence,
+    member_row,
+    tall_base_fill,
+)
 from auto_patch_v2.law.tables import PadAdmission, load_default, pad_admission
+from shapely.geometry import box
 
 LAT0, LON0 = 41.0, -3.0
 ML, MO = m_per_deg_exact(LAT0)
 
 from test_v2connector import ContactView  # noqa: E402
-
 
 #: the shipped law, so the twins are judged at the values that ship
 LAW = load_default()

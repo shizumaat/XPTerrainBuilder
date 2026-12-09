@@ -73,10 +73,13 @@ from __future__ import annotations
 # other import because a tool's own ``--help`` carries the house spelling
 # (``Δ``, ``ε``, ``≥``, ``→``) and a Windows console RAISES on those
 # rather than mangling them.  Twin: ``tests/test_console_encoding.py``.
-import os as _o4os, sys as _o4sys                                    # noqa: E402
+import os as _o4os  # noqa: E402
+import sys as _o4sys
+
 _o4sys.path.insert(0, _o4os.path.join(_o4os.path.dirname(_o4os.path.dirname(
     _o4os.path.abspath(__file__))), "src"))
-import O4_Console_Encoding as _o4console                             # noqa: E402
+import O4_Console_Encoding as _o4console  # noqa: E402
+
 _o4console.configure_console_streams()
 
 import argparse
@@ -475,8 +478,8 @@ def _capture_guarded(icao: str, out: Path | None, mod_cache_root: str | None = N
     _harness_dir = str(ROOT / "tools" / "harness")
     if _harness_dir not in sys.path:
         sys.path.insert(0, _harness_dir)
-    from build_airport import (arm_shared_repo_protection as _arm,
-                               report_guard_churn as _churn)
+    from build_airport import arm_shared_repo_protection as _arm
+    from build_airport import report_guard_churn as _churn
     _guard, _redirects = _arm(ROOT, work, f"cap_{icao}")
     _guard.__enter__()
     try:
@@ -732,7 +735,7 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     from auto_patch_v2.planar.free_bridge import log_line as _fb_line
     airport = attach_free_bridges(airport, pack_objects, ocache, law)     # #2065
     print(_fb_line(icao, airport.free_bridges))
-    from auto_patch_v2.airport import flat_pack as _flat_pack     # flat-pack spec §1
+    from auto_patch_v2.airport import flat_pack as _flat_pack  # flat-pack spec §1
     airport = _dc.replace(airport, flat_pack=_flat_pack.detect(airport, law))
     print(f"[{icao}] " + _flat_pack.log_line(icao, airport.flat_pack))
     # owner RULINGS 2026-10-27t/u (#1201): the walled plates, as
@@ -1103,7 +1106,7 @@ def _why_hump(icao, pm, law, airport, cs, z, runway: str, s0: float, s1: float,
     from auto_patch_v2.constraints.precedence import view
     from auto_patch_v2.constraints.runway_profile import ridge_chains
     from auto_patch_v2.model.constraints import Diff, Linear
-    from v2_why_solve import Prepared, bindings, chain_trace, solve_with_pressure, _vname, _row_desc
+    from v2_why_solve import Prepared, _row_desc, _vname, bindings, chain_trace, solve_with_pressure
     hump: list[int] = []
     best = None
     chains = ridge_chains(view(pm, law))
@@ -1253,8 +1256,12 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     # arm emitted every sub-spacing vertex the build merges (SPJC 108 extra
     # vertices, 13 on plateau rings; KCLT 307 + 2,381 row-side values off
     # the build), so an ``--emit`` arm never reproduced its own build.
-    from auto_patch_v2.emit.osm_adapter import (WeldReport, merge_sub_spacing,
-                                                shore_edges_of, weld_to_shore)
+    from auto_patch_v2.emit.osm_adapter import (
+        WeldReport,
+        merge_sub_spacing,
+        shore_edges_of,
+        weld_to_shore,
+    )
     wrep = WeldReport()
     shore = shore_edges_of(airport.dem, surf_out)
     surf_out = weld_to_shore(surf_out, law, shore, wrep)
@@ -1707,9 +1714,11 @@ def stage1_population(pkl: Path, drop: list[str], out: Path,
     from auto_patch_v2.law import Law
     from auto_patch_v2.solve.design import assemble, stage_split
     from auto_patch_v2.solve.design_report import DesignReport
-    from auto_patch_v2.solve.design_roles import (airside_stage_roles,
-                                                  airside_stage_vertices,
-                                                  ruling_head)
+    from auto_patch_v2.solve.design_roles import (
+        airside_stage_roles,
+        airside_stage_vertices,
+        ruling_head,
+    )
     from auto_patch_v2.solve.rows import _face_triangles
     t0 = time.perf_counter()
     if from_capture:
@@ -2103,10 +2112,10 @@ def pad_read(icao: str, pm, law, airport, sites: list[tuple[float, float]]) -> d
     * per ``--site``: the face under the point, and for a pad the WHOLE
       ref — faces, area — because a pad is a ref, not a face.
     Prices no law; solves nothing."""
-    from shapely.geometry import Point
     from auto_patch_v2.constraints.cluster_pad import pad_cluster_mismatch
     from auto_patch_v2.law.tables import rolled_on_roles
     from auto_patch_v2.planar.index import face_polygon
+    from shapely.geometry import Point
     rolled = rolled_on_roles(law)
     polys = {fid: face_polygon(pm, fid) for fid in pm.faces}
     bref: dict[str, list[int]] = {}
@@ -2330,8 +2339,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
     from auto_patch_v2.pipeline.build import displacement_by_role
     from auto_patch_v2.pipeline.shapes import joint_steps, shape_constraints, shape_stage
     from auto_patch_v2.planar.build import build as build_planar
-    from auto_patch_v2.solve import Options
-    from auto_patch_v2.solve import solve_design
+    from auto_patch_v2.solve import Options, solve_design
     # REFUSED BEFORE THE (multi-GB) CAPTURE IS READ: a pad key is read at
     # classify / planar, so a replay-time ``--placement`` arm — and the
     # ``--pad-read`` of the arrangement — is honest only when the replay
@@ -2565,7 +2573,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         # re-runs the CLASSIFY stage under the current tree, printing the
         # cluster-outline counters the sidecar publishes, then the planar
         # map as ``--from planar`` does.  Seconds against a capture.
-        from auto_patch_v2.classify import classify as _classify, load_rules as _load_rules
+        from auto_patch_v2.classify import classify as _classify
+        from auto_patch_v2.classify import load_rules as _load_rules
         from auto_patch_v2.classify.evidence import CLUSTER_PADS as _CP
         from auto_patch_v2.planar.cluster import WHY as _WHY
         from auto_patch_v2.planar.cluster import clusters as _derive_clusters
@@ -2634,8 +2643,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                   f"(work-pool budget {pool_budget()})")
             # spec 2068 A4 F1': the yard faces standing, the records they
             # stand on, the yard cells dropped for want of a level
-            from auto_patch_v2.model.yard_run import yard_records as _yrec
             from auto_patch_v2.model.planar import fence_yard_pad as _fyp
+            from auto_patch_v2.model.yard_run import yard_records as _yrec
             _yf: dict = {}
             for _f in pm.faces.values():
                 if _fyp(_f.ref) is not None:
@@ -2923,8 +2932,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     import numpy as np
     from auto_patch_v2.pipeline.build import displacement_by_role
     from auto_patch_v2.pipeline.shapes import joint_steps
-    from auto_patch_v2.solve import Options
-    from auto_patch_v2.solve import solve_design
+    from auto_patch_v2.solve import Options, solve_design
     size: dict = {}
     _late = None
     if late_from is not None:
@@ -3086,6 +3094,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         # arm plus N satisfied ceilings — is solved at the END of this run,
         # from a copy of the stage-1 problem taken BEFORE this solve
         import copy
+
         import replay_null as _null
         _null_in = {"pm": pm, "cs": cs, "stage1": copy.deepcopy(prob.get("stage1"))}
         with _null.PassTrace() as _null_trace:
@@ -3278,8 +3287,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             from auto_patch_v2.emit.graded import graded_surface
             from auto_patch_v2.pipeline.publication import lifted_caps, publication
             from auto_patch_v2.verify import census as run_census
-            from auto_patch_v2.verify.census import (DEFECT_KEYS, defect_gate,
-                                                      under_floor_text)
+            from auto_patch_v2.verify.census import DEFECT_KEYS, defect_gate, under_floor_text
             t = time.perf_counter()
             surf = graded_surface(pm, law, sol, airport.frame.origin, airport.frame.crs,
                                   {"law_ruleset": law.ruleset_key, "pack": airport.pack.name})

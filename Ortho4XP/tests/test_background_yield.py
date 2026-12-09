@@ -62,8 +62,8 @@ def test_placeholder_near_is_the_five_by_five():
 
 
 def test_a_pass_with_nothing_wanted_reads_no_airport(monkeypatch):
-    from o4_engine import world_commands as WORLD
     import O4_Imagery_OnDemand_Cores as CORES
+    from o4_engine import world_commands as WORLD
     monkeypatch.setattr(YIELD, "wait", lambda *a, **k: 0.0)
     monkeypatch.setattr(WORLD, "managed", lambda d: True)
     monkeypatch.setattr(RUN, "_Wanted", lambda d: (lambda tile: False))

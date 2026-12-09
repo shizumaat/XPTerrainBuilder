@@ -4,7 +4,8 @@
 RELEASES-PLAN.md §E.  ``scripts/make_icon.swift`` is CoreGraphics, so it
 needs a Mac; the Windows exe icon, the Qt window icon and the AppImage's
 hicolor icon all have to be produced on their own runners.  This script is
-that producer, and it does NOT redraw the design: ``Ortho4XP/Utils/icons/Ortho4XP.png`` (the Mac app's Ortho4XP.icns art)
+that producer, and it does NOT redraw the design:
+``Ortho4XP/Utils/icons/Ortho4XP.png`` (the Mac app's Ortho4XP.icns art)
 is the design of record (rendered once from the Swift generator and
 committed), and every output here is a resample of it.
 
@@ -128,7 +129,8 @@ def generate(source: Path, out_dir: Path, name: str = DEFAULT_NAME,
 
     if not quiet:
         for path in written:
-            print(f"  wrote {path.relative_to(out_dir.parent) if out_dir.parent in path.parents else path}"
+            shown = path.relative_to(out_dir.parent) if out_dir.parent in path.parents else path
+            print(f"  wrote {shown}"
                   f" ({os.path.getsize(path)} bytes)")
         print(f"icon.ico frames: {', '.join(str(s) for s in ico_sizes)}")
 

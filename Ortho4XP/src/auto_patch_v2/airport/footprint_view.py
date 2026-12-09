@@ -374,7 +374,8 @@ def _vertical_gap(frames: _t.Sequence[str], parts: _t.Sequence[_t.Any], h: np.nd
         out = (fam[a] == fam[c]) & (gap > VETO_M) & (np.minimum(hi[a], hi[c]) < -VETO_M)
         k = np.flatnonzero(out)
         if len(k):
-            up, dn = np.where(lo[a[k]] > lo[c[k]], a[k], c[k]), np.where(lo[a[k]] > lo[c[k]], c[k], a[k])
+            up, dn = (np.where(lo[a[k]] > lo[c[k]], a[k], c[k]),
+                      np.where(lo[a[k]] > lo[c[k]], c[k], a[k]))
             out[k] = shapely.covers(polys[up], polys[dn])
         return out
     return apart

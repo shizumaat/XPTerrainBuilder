@@ -111,8 +111,7 @@ def test_a_split_into_a_read_only_folder_is_written_whole(tmp_path, monkeypatch)
     import os
 
     from auto_patch_v2.airport import placement_write as PW
-    from tests.auto_patch_v2.test_backup_state import (
-        DUMP4, _pack, _stand_in_dsftool, _tncm)
+    from tests.auto_patch_v2.test_backup_state import DUMP4, _pack, _stand_in_dsftool, _tncm
     pack, dsf = _pack(tmp_path, dsf_text=DUMP4, name="+18-064.dsf")
     tool = _stand_in_dsftool(tmp_path, monkeypatch)
     plan, files = _tncm(pack, dsf)

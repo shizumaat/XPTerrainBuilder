@@ -11,11 +11,7 @@ sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "src"))
 
 osgeo = pytest.importorskip("osgeo")
-from osgeo import gdal, osr  # noqa: E402
-
 import numpy  # noqa: E402
-from shapely.geometry import MultiLineString  # noqa: E402
-
 import O4_Airport_Elevation_Insets as INSETS  # noqa: E402
 import O4_Bathymetry_Band as BATHYBAND  # noqa: E402
 import O4_File_Names as FNAMES  # noqa: E402
@@ -24,6 +20,8 @@ import O4_UI_Utils as UI  # noqa: E402
 from elevation_access import warp as WARP  # noqa: E402
 from elevation_access.base import TransientFetchError  # noqa: E402
 from elevation_access.failures import warp_failure_is_transient  # noqa: E402
+from osgeo import gdal, osr  # noqa: E402
+from shapely.geometry import MultiLineString  # noqa: E402
 
 CODE = "REVBATHY"
 COASTLINE = MultiLineString([[(0.15, 0.05), (0.15, 0.35)]])

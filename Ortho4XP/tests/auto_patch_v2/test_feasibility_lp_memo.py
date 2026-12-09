@@ -14,7 +14,6 @@ import types
 import numpy as np
 import pytest
 import scipy.sparse as sp
-
 from auto_patch_v2.solve import feasibility as F
 from auto_patch_v2.solve import project as PRJ
 from tests.auto_patch_v2.test_apronhard import APRON, PAD, TAXI, _problem, law  # noqa: F401
@@ -103,8 +102,10 @@ def test_a_retargeted_stage_one_solve_is_byte_identical(law, monkeypatch):  # no
     off, to the byte."""
     from auto_patch_v2.constraints import taxi_trend as tt
     from auto_patch_v2.solve import solve_design
-    from tests.auto_patch_v2.test_v2trendcap import apron_problem  # noqa: F401
-    from tests.auto_patch_v2.test_v2trendcap import _apron_vertices
+    from tests.auto_patch_v2.test_v2trendcap import (
+        _apron_vertices,
+        apron_problem,  # noqa: F401
+    )
     pm, cs, airport = apron_problem.__wrapped__(law)
     low = {v: float(pm.vertices[v].dem_z) - 2.0 for v in _apron_vertices(pm, law)}
 

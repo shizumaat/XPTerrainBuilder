@@ -26,7 +26,19 @@ import numpy as np
 from ..geom.parts import nonempty_polygon_parts
 from ..model.planar import SHEET_SUFFIX, STRIP_SUFFIX, plane_ref
 
-__all__ = ["Sheets", "sheet_register", "sheet_counts"]
+__all__ = ["Sheets", "sheet_register", "sheet_counts", "walled_gids"]
+
+
+def walled_gids(airport: _t.Any, law: _t.Any) -> frozenset:
+    """The groups a GRADED LEVEL may be cut for: those holding a
+    wall-enclosed pocket (``airport/walled_apron.walled_aprons``, whether
+    or not it rises).  RULINGS 2026-12-09l Q1 answers the pack's shelf and
+    bank at its retaining wall's foot (LDSP); a sloped skin of a group with
+    no retaining wall over the airside -- HECA's terminal curb drive, the
+    roads running 8-10 m under it -- is no ground of ours (lane
+    lgradedwall)."""
+    from ..airport.walled_apron import walled_aprons
+    return frozenset(int(wa.gid) for wa in walled_aprons(airport, law))
 
 
 class Sheets:

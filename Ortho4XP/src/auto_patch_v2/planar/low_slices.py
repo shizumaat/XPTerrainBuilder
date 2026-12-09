@@ -350,7 +350,13 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                        full, owners)
     cut = _Cut(law, float(grid), airport, all_regs, all_tree, list(air_polys), air_tree,
                ground, ground_tree)
-    plan = {g: c for g, c in plan_cells(airport, by_map).items() if g in set(owners)}
+    # graded levels only for a group holding a wall-enclosed pocket
+    # (``sheet_cut.walled_gids``; HECA: a terminal's curb drive read as
+    # its sloped ground lifted the roads beside it 5-9 m, lane lhecabis)
+    from .sheet_cut import walled_gids
+    _walled = walled_gids(airport, law)
+    plan = {g: c for g, c in plan_cells(airport, by_map).items()
+            if g in set(owners) and g in _walled}
     sheets = _Sheets(plan, full, [*(r.polygon for r in all_regs), *air_polys, *ground], owners,
                      sheet_law(law),
                      {g: s for g, s in shade_cells(airport, by_map).items() if g in plan})

@@ -21,15 +21,16 @@ spans every gap the bore crosses between them (the pack's roof).  A gap an
 apt.dat runway or taxi route crosses refuses the trench, named: the pavement
 there is the airport's, never a roof's cover (airside is king; 12-08y E5).
 
-THE TRENCH.  The rotated rectangle of the plates the bores run through: from
+THE TRENCH. The rotated rectangle of the plates the bores run through: from
 the outermost plate's end to the other's, its RIM (the void band's outer
 ring) ``[tunnel] wall_gap_m`` inside the plates' long sides (owner
-2026-12-08T22:44Z Q1, RULINGS 2026-12-08y (1): vertical faces inside the roof's edges, so the slabs and
-the louvres rest on ground).  THE DECKS.  No lift and no rim number: every
-placement of the frame keeps its authored zero here, and each plate is a
-deck of the floor seated by its own END LINES -- its sides along the bores
--- where the pavement and the roads drive onto it (``planar/floor_decks``,
-``constraints/edge_deck``, ``airport/deck_plates``).  THE FLOOR.  Flat, at
+2026-12-08T22:44Z Q1, RULINGS 2026-12-08y (1): vertical faces inside the
+roof's edges, so the slabs and the louvres rest on ground). THE DECKS. No
+lift and no rim number: every placement of the frame keeps its authored zero
+here, and each plate is a deck of the floor seated by its own END LINES --
+its sides along the bores -- where the pavement and the roads drive onto it
+(``planar/floor_decks``, ``constraints/edge_deck``,
+``airport/deck_plates``). THE FLOOR. Flat, at
 the lowest end-line ground of any plate (the median DEM along it) less the
 slab's thickness (the plate top less its lowest hard-deck vertex at one
 plan point) less ``[tunnel] clearance_m`` (RULINGS 2026-10-30g): the
@@ -46,10 +47,11 @@ The bores' mapped mouths inside it are the trench's (``planar/structures``'
 precedence by footprint).  An end with no such run is an OPEN END
 (``ObjectFloor.open_ends``): the mapped mouth there keeps its own ramp,
 seated at this floor (``object_floor_cells.floor_mouths``).  The trench is
-the portal witness of every bore end on it (``end_witness``).  THE RIM holds
-only the ramps' ground (``ObjectFloor.rim_tops`` past the plates): beside a
-plate its end-line rows hold the pavement flush, beside a gap the ground
-keeps its own level.
+the portal witness of every bore end on it (``end_witness``).  THE RIM stands on
+its own ground all round but across an open end (``ObjectFloor.rim_tops``):
+past the plates the ground the ramps climb out to, beside the plates and the
+gaps the ground the slabs and the louvres rest on; a plate's end-line rows
+hold the pavement flush with it.
 
 Every number is a law-table value; nothing here names a pack or an airport.
 """
@@ -282,20 +284,22 @@ def _end_runs(pts: np.ndarray, cut: Polygon, axis, roads, dem_z, step: float,
     return out
 
 
-def _rim_tops(foot: Polygon, axis, dem_z, zero: float, step: float, band: float) -> tuple:
+def _rim_tops(foot: Polygon, dem_z, zero: float, step: float, band: float,
+              open_ends: _t.Sequence[LineString] = ()) -> tuple:
     """``((x, y, dz), ...)`` along the cut's rim (the footprint ``band`` out,
-    every ``step``) PAST the plates: the ground the ramps climb out to
-    (``dz`` over ``zero``).  Beside the plates and the gaps the rim holds
-    nothing: a plate's end-line rows hold the pavement flush with it, and
-    the ground beside a gap keeps its own level (module doc)."""
-    (ox, oy), u, s_lo, s_hi = axis
+    every ``step``): its own ground (``dz`` over ``zero``) all round -- the
+    ground the ramps climb out to past the plates, and beside the plates
+    and the gaps the ground the slabs and the louvres rest on (owner Q1,
+    12-08y (1)).  MEASURED YBBN: with the rim held only past the plates the
+    floor's pins carried the knifed pavement at the rim down with it, the
+    plates and their end lines seated 6 m under their ground.  Never across
+    an OPEN end: the mapped mouth's road runs out there at the floor."""
     ring = foot.buffer(band, join_style="mitre").exterior
     n = max(4, int(ring.length / max(step, 0.1)))
     out = []
     for k in range(n):
         q = ring.interpolate(k / n, normalized=True)
-        s = (q.x - ox) * u[0] + (q.y - oy) * u[1]
-        if s_lo - band <= s <= s_hi + band:
+        if any(q.distance(ln) <= band + 0.5 for ln in open_ends):
             continue
         z = float(dem_z(q.x, q.y))
         if math.isfinite(z):
@@ -458,7 +462,7 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
                 + ", ".join(os.path.basename(q.path) for q in frame))
         notes.append(note)
         seats = tuple((q.id, q.path, zero_of(q, msl)) for q in frame)
-        tops = _rim_tops(foot, axis, dem_z, zero, step, band)
+        tops = _rim_tops(foot, dem_z, zero, step, band, open_ends)
         # the floor IS the road (its clearance under the plates is in
         # ``floor_z``): the cut stands at it, 0 under
         out.append(ObjectFloor(f"{FLOOR_REF}{os.path.basename(d.path)}@deck_trench", d.id,

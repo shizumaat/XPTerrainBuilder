@@ -65,8 +65,14 @@ def test_plates_along_a_bore_are_one_trench_over_its_full_length(tmp_path):
     # no lift: the frame keeps its authored zero (the plates are seated on
     # their own end lines by the object stage, ``airport/trench_bands``)
     assert len(f.seats) == 1 and abs(f.seats[0][2] - 0.9) < 1e-6
-    # nothing stands past the plates: no rim to hold
-    assert f.rim_tops == ()
+    # the rim stands on its ground beside the plates and the gaps (12-08y
+    # (1): the slabs and the louvres rest on ground), never across an open
+    # end, where the mapped mouth's road runs out at the floor
+    from shapely.geometry import Point
+    band = 0.5 * float(tn.object.wall_face_max_thickness_m)
+    assert f.rim_tops and all(abs(dz - (1.1 - 0.9)) < 1e-6 for _x, _y, dz in f.rim_tops)
+    assert not any(Point(x, y).distance(ln) <= band + 0.5
+                   for x, y, _dz in f.rim_tops for ln in f.open_ends)
 
 
 def test_side_stations_run_along_the_bores():

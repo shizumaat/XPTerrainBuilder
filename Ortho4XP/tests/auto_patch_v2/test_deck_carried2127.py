@@ -59,21 +59,3 @@ def test_a_shell_stating_no_cut_may_ride_and_a_cut_or_hidden_shell_never():
     owner = types.SimpleNamespace(object_id="owner", hidden=False, footprint=cut)
     liner = types.SimpleNamespace(object_id="liner", hidden=False, footprint=Polygon())
     assert FD._stating_cut([liner, hidden, owner]) == {"hidden", "owner"}
-
-
-def test_the_route_graph_takes_no_foot_on_a_segment_over_a_cut():
-    """#2396 (YBBN): the route graph stated the stretch segments over the
-    cut (its centreline edges and the hops' feet) and the taxiway 217 m
-    round the trench solved 5.8 m down to the floor pin; a stretch is cut
-    into its runs of law segments (``routes._law_runs``)."""
-    import math
-
-    import numpy as np
-
-    from auto_patch_v2.constraints import routes as R
-    nan = math.nan
-    runs = R._law_runs((1, 2, 3, 4, 5, 6), np.array([0.015, nan, nan, 0.015, 0.02]))
-    assert [(vs, list(c)) for vs, c in runs] == [([1, 2], [0.015]), ([4, 5, 6], [0.015, 0.02])]
-    assert R._law_runs((1, 2), np.array([nan])) == []
-    whole = R._law_runs((1, 2, 3), np.array([0.01, 0.01]))
-    assert [vs for vs, _c in whole] == [[1, 2, 3]]

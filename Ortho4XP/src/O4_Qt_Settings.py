@@ -35,6 +35,7 @@ import O4_Airport_Detail as AIRPORT_DETAIL
 import O4_Cfg_Migrations as CFG_MIGRATIONS
 import O4_File_Names as FNAMES
 import O4_Qt_Airport_Detail as QTDETAIL
+import O4_Qt_Inset_Providers as QTINSETS
 import O4_Qt_Library_Storage as QTLIBSTORE
 import O4_Qt_Settings_Expert as EXPERT
 import O4_Qt_Settings_General as GENERAL
@@ -124,7 +125,7 @@ class _SettingRow(QWidget):
     shown = Signal()                         # the shown value was refreshed
     revert_requested = Signal(str)           # setting name
 
-    def __init__(self, setting, parent=None):
+    def __init__(self, setting, parent=None, tiles=()):
         super().__init__(parent)
         self.setting = setting
         self._mixed = False
@@ -159,7 +160,11 @@ class _SettingRow(QWidget):
             if setting.name == "base_elevation_source"
             else None
         )
-        if setting.vtype is bool:
+        if setting.name == "airport_elevation_providers":
+            # #2395: the engine's inset providers covering the selection.
+            self.control = QTINSETS.InsetProvidersPicker(tiles)
+            self.control.changed.connect(self._commit)
+        elif setting.vtype is bool:
             self.control = QCheckBox()
             self.control.toggled.connect(self._commit)
         elif setting.values or dynamic_values:
@@ -239,6 +244,8 @@ class _SettingRow(QWidget):
 
     # -- value plumbing -------------------------------------------------
     def value(self):
+        if isinstance(self.control, QTINSETS.InsetProvidersPicker):
+            return self.control.value()
         if isinstance(self.control, QCheckBox):
             return "True" if self.control.isChecked() else "False"
         if isinstance(self.control, QComboBox):
@@ -249,7 +256,9 @@ class _SettingRow(QWidget):
         self._mixed = False
         self.conflict_tag.setVisible(False)
         self.control.blockSignals(True)
-        if isinstance(self.control, QCheckBox):
+        if isinstance(self.control, QTINSETS.InsetProvidersPicker):
+            self.control.set_value(text)
+        elif isinstance(self.control, QCheckBox):
             self.control.setTristate(False)
             self.control.setChecked(str(text).strip() in ("True", "true", "1"))
         elif isinstance(self.control, QComboBox):
@@ -290,7 +299,9 @@ class _SettingRow(QWidget):
         self._mixed = True
         self.conflict_tag.setVisible(True)
         self.control.blockSignals(True)
-        if isinstance(self.control, QCheckBox):
+        if isinstance(self.control, QTINSETS.InsetProvidersPicker):
+            self.control.set_mixed()
+        elif isinstance(self.control, QCheckBox):
             self.control.setTristate(True)
             self.control.setCheckState(Qt.PartiallyChecked)
         elif isinstance(self.control, QComboBox):
@@ -1114,7 +1125,7 @@ class SettingsWindow(SelectionEdits, QDialog):
             self._expert[key] = (toggle, footer)
 
     def _make_row(self, setting):
-        row = _SettingRow(setting)
+        row = _SettingRow(setting, tiles=self.tiles)
         row.committed.connect(self._row_committed)
         row.revert_requested.connect(self._revert_one)
         row.elevation_level = self._elevation_level

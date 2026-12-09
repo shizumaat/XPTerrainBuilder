@@ -189,6 +189,7 @@ def _build_handlers(session: EngineSession) -> Dict[str, Callable]:
     from .aircraft_watch import aircraft_watch_handlers
     from .build_airports import set_airport_fit, start_build_airports
     from .elevation_commands import cursor_elevation
+    from .inset_providers import inset_providers
     from .flight_commands import flight_handlers, flight_plan_handlers
     from .imagery_commands import (
         imagery_freshness_discard,
@@ -360,6 +361,11 @@ def _build_handlers(session: EngineSession) -> Dict[str, Callable]:
         # thread: an uncached source loads on a daemon thread and the
         # reply says pending.
         "cursor_elevation": cursor_elevation,
+        # Settings' "Inset providers" picker (#2395, capability
+        # inset_providers): the inset providers covering the selected
+        # tiles, ranked, each checked or not under the current value.
+        # Synchronous and cache-only (declared boxes, cached footprints).
+        "inset_providers": inset_providers,
         # Terrain view (protocol 1.15, #1320): a hillshade-and-contours
         # PNG over a box, from the same sources; drawn off THIS thread,
         # the reply says pending until it is ready.

@@ -99,6 +99,8 @@ public struct O4EngineCapabilities: Equatable, Sendable {
     public static let packTerrainAll = "pack_terrain_all"
     /// #2407: `PackageProgress` during a package save, and `library_cancel`.
     public static let packageProgress = "package_progress"
+    /// Settings' "Inset providers" picker (#2395): `inset_providers`.
+    public static let insetProviders = "inset_providers"
 
     /// The protocol number each pre-freeze flag arrived in.
     static let since: [String: (Int, Int)] = [

@@ -99,7 +99,8 @@ def test_pins_are_hard_and_dead_rows_leave():
     out, rep = gs.pin_pads(pm, Law.load(), [seat], cs, levels={8: 97.0, 4: 98.0, 5: 98.0})
     # 3 is a hard pin's, 4 an apron's: neither is pinned
     assert rep == {"pinned": 2, "rigid": 0, "riser_vertices": 0, "dead_rows": 1,
-                   "constant_off": 0, "unpinned": {"apron": 0, "plateau": 0, "structure": 0,
+                   "constant_off": 0, "sheet_pins": 0,
+                   "unpinned": {"apron": 0, "plateau": 0, "structure": 0,
                                 "runout": 0, "landing": 0, "riser": 0},
                    "datums": {}, "back": {}}
     assert [(d.a, d.b) for d in out.diffs] == [(2, 9)]

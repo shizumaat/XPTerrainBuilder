@@ -66,10 +66,14 @@ def test_a_two_floor_unit_gets_one_slice(law):
     assert "building7/p1" in counts["low_level_underside_list"]
 
 
-def test_a_ramp_gets_none(law):
+def test_a_ramp_gets_no_level_but_a_graded_sheet(law):
+    # RULINGS 2026-12-09l Q1: a sloped floored sheet is no flat level; the
+    # ground follows it as a GRADED LEVEL (``airport/sheet_level``)
     e, _n = _grid()
-    _out, reg, _c = _run(-0.08 * e, law)
-    assert not reg.landings
+    out, reg, counts = _run(-0.08 * e, law)
+    assert not [r for r in reg.landings.values() if r.get("kind") != "sheet_level"]
+    assert counts["low_level_sheets"] == 1
+    assert any(r.ref.endswith("#sheet") for r in out)
 
 
 def test_scattered_fragments_get_none(law):

@@ -143,8 +143,10 @@ def rider_hosts(planar: PlanarMap, law: Law, airport: Airport | None,
     from .pads import _pad_polys
     faces = cluster_pad_faces(planar, law, airport)
     face_cid = {f: cid for cid, fids in faces.items() for f in fids}
+    # a graded level's face is a bank, never a pad a rider stands at
+    graded = _graded_faces(planar)
     polys = [(fid, ref, poly) for fid, ref, _g, poly in _pad_polys(planar, law)
-             if fid in face_cid]
+             if fid in face_cid and ref not in graded]
     if not polys or not candidates:
         return [], face_cid
     tree = STRtree([p for _f, _r, p in polys])
@@ -183,6 +185,18 @@ def rider_hosts(planar: PlanarMap, law: Law, airport: Airport | None,
     return riders, face_cid
 
 
+def _graded_faces(planar: PlanarMap) -> frozenset[str]:
+    """The refs of every GRADED LEVEL's faces (``planar/sheet_cut``: a
+    ``registries.landings`` entry of kind ``airport/sheet_level.SHEET_KIND``
+    -- its ``#sheet`` and ``#strip`` faces)."""
+    from ..airport.sheet_level import SHEET_KIND
+    from ..model.planar import SHEET_SUFFIX, STRIP_SUFFIX
+    lands = getattr(planar.registries, "landings", None) or {}
+    return frozenset(ref + sfx for ref, rec in lands.items()
+                     if rec.get("kind") == SHEET_KIND
+                     for sfx in (SHEET_SUFFIX, STRIP_SUFFIX))
+
+
 def jetway_strips(planar: PlanarMap, law: Law, airport: Airport | None,
                   cs: ConstraintSet | None,
                   candidates: _t.Mapping[str, tuple[float, str]]) -> StripSet:
@@ -205,6 +219,7 @@ def jetway_strips(planar: PlanarMap, law: Law, airport: Airport | None,
     by_face: dict[int, list[RiderAnchor]] = {}
     for r in riders:
         by_face.setdefault(r.host_face, []).append(r)
+    graded = _graded_faces(planar)
     edges_of: dict[str, list[tuple[XY, XY, XY]]] = {}
     riders_of: dict[str, list[RiderAnchor]] = {}
     pad_ref_of: dict[str, tuple[float, str, int]] = {}
@@ -238,12 +253,17 @@ def jetway_strips(planar: PlanarMap, law: Law, airport: Airport | None,
             pad_ref_of[cid] = (area, pad_base_ref(planar.faces[fid].ref),
                                fid)                     # the UNIT (29m (b))
         own = own_of.setdefault(cid, set())
-        for rg in [ring, *vw.holes[fid]]:
-            own.update(rg)
+        if planar.faces[fid].ref not in graded:
+            for rg in [ring, *vw.holes[fid]]:
+                own.update(rg)
     # every face of a cluster is its own pad plate member (§30 (4)): the
-    # host's own vertices are ALL its faces', rider-carrying or not
+    # host's own vertices are ALL its faces', rider-carrying or not -- but a
+    # graded level's face (``planar/sheet_cut``: its ``#sheet`` and ``#strip``)
+    # is a bank, never the pad's plane: its airside contacts are no frontage of it (lane
+    # lldspB: LDSP's sheets handed the planarity gate 33 bank contacts where
+    # the uncut pad had none, and ungated a 1.2 m strip)
     for f, cid in face_cid.items():
-        if cid in own_of:
+        if cid in own_of and planar.faces[f].ref not in graded:
             for rg in [vw.rings[f], *vw.holes[f]]:
                 own_of[cid].update(rg)
     apron_vs: set[int] = set()

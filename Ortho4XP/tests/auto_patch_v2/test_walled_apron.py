@@ -1,0 +1,135 @@
+"""RULINGS 2026-12-09n (owner choice B, lane lldspB): the wall-enclosed
+apron -- its pocket (``airport/walled_apron``), the pre-solve gate, the
+cut (``planar/walled_cut``) and the rise between the stages
+(``constraints/walled_apron_rise``).  Headless, synthetic."""
+from __future__ import annotations
+
+import types
+
+import numpy as np
+import pytest
+from auto_patch_v2.airport import walled_apron as wa_mod
+from auto_patch_v2.constraints import walled_apron_rise as rise_mod
+from auto_patch_v2.law import Law
+from shapely.geometry import Polygon, box
+
+
+@pytest.fixture(scope="module")
+def law():
+    return Law.for_airport("ZZZZ")
+
+
+def _part(pid, base, height, poly):
+    return (types.SimpleNamespace(pid=pid, base_y=base, height_m=height,
+                                  area_m2=poly.area), poly)
+
+
+# an L-shaped wall (S and E sides, 4 m thick) with its walkway top at the
+# door (y 3.2 over a door line at 3.25), a terminal part at door level on
+# the N side (its floor at the door); the airside fills the 100 x 100 square
+AIR = box(0, 0, 100, 100)
+WALL = box(0, 0, 100, 4).union(box(96, 0, 100, 100))
+TERMINAL = box(0, 96, 96, 100)
+
+
+def test_a_retaining_wall_and_its_door_level_neighbour_enclose_a_pocket(law):
+    parts = [_part(1, -0.9, 4.1, WALL), _part(2, 3.0, 12.0, TERMINAL)]
+    got = wa_mod._pockets(parts, 3.25, AIR, law)
+    assert [pid for _a, _w, pid in got] == [1]
+    pocket = got[0][0]
+    # the hull of the wall and the terminal, off both parts
+    assert pocket.area == pytest.approx(96 * 92, rel=0.02)
+    assert not pocket.intersects(WALL.buffer(-0.01))
+
+
+def test_a_building_rising_over_the_door_or_ground_under_it_retains_nothing(law):
+    tall = [_part(1, -0.9, 20.0, WALL), _part(2, 3.0, 12.0, TERMINAL)]
+    low = [_part(1, -2.7, 0.7, WALL), _part(2, 3.0, 12.0, TERMINAL)]
+    shallow = [_part(1, 1.0, 2.2, WALL), _part(2, 3.0, 12.0, TERMINAL)]
+    assert wa_mod._pockets(tall, 3.25, AIR, law) == []
+    assert wa_mod._pockets(low, 3.25, AIR, law) == []
+    assert wa_mod._pockets(shallow, 3.25, AIR, law) == []
+
+
+class _Dem:
+    def __init__(self, z):
+        self.z_ = z
+
+    def z(self, x, y):
+        return self.z_
+
+
+def test_the_gate_reads_the_door_estimate_over_the_dem(law):
+    wa = wa_mod._WalledApron(7, 3.25, box(10, 10, 60, 60), Polygon(), (1,))
+    rec = types.SimpleNamespace(z0_est=10.0)
+    assert wa_mod.rises(wa, rec, _Dem(12.0), law)          # 13.25 - 12.0 > 0.5
+    assert not wa_mod.rises(wa, rec, _Dem(12.9), law)      # 0.35, meets the door
+    assert not wa_mod.rises(wa, types.SimpleNamespace(z0_est=None), _Dem(0.0), law)
+
+
+def _planar(xy):
+    return types.SimpleNamespace(vertices={v: types.SimpleNamespace(xy=p)
+                                           for v, p in xy.items()})
+
+
+def test_the_rise_is_flat_at_the_door_and_grades_down_to_the_mouth():
+    # pocket 0..100 x 0..100, walled on S/E/N, open on the W side (x = 0)
+    pocket = box(0, 0, 100, 100)
+    walls = box(-1, -5, 105, 1).union(box(99, -5, 105, 105)).union(box(-1, 99, 105, 105))
+    wa = wa_mod._WalledApron(7, 3.0, pocket, walls, (1,))
+    xy = {1: (50.0, 50.0), 2: (95.0, 50.0), 3: (5.0, 50.0), 4: (60.0, 99.5),
+          10: (-10.0, 50.0), 11: (120.0, 50.0)}
+    levels = {1: 10.0, 2: 10.0, 3: 10.0, 4: 10.0, 10: 10.0, 11: 5.0}
+    s = 0.015
+    move = {1, 2, 3, 4, 10, 11}
+    got, row = rise_mod._rise(_planar(xy), wa, 11.0, levels, move,
+                              {v: s for v in move}, set())
+    assert row["status"] == "raised"
+    # the mouth's vertex (10, outside, nearer the open side) bounds the rise;
+    # vertex 11 is across a wall and bounds nothing
+    assert got[1] == pytest.approx(min(11.0, 10.0 + s * 60.0))
+    assert got[2] == pytest.approx(11.0)                   # flat at the door
+    assert got[3] == pytest.approx(10.0 + s * 15.0)        # the ramp
+    assert got[4] == pytest.approx(11.0)                   # along the wall
+    assert 10 not in got and 11 not in got                 # nothing outside moves
+
+
+def test_the_rise_never_lowers_and_holds_pins():
+    pocket = box(0, 0, 100, 100)
+    wa = wa_mod._WalledApron(7, 3.0, pocket, box(-5, -5, 105, 1), (1,))
+    xy = {1: (50.0, 50.0), 2: (60.0, 60.0)}
+    levels = {1: 12.0, 2: 10.0}
+    got, _row = rise_mod._rise(_planar(xy), wa, 11.0, levels, {1, 2},
+                               {1: 0.015, 2: 0.015}, {2})
+    assert 1 not in got and 2 not in got
+
+
+def test_the_cut_takes_the_pocket_out_of_an_airside_region(law):
+    from auto_patch_v2.planar.walled_cut import WALLED_SUFFIX, _cut
+    reg = types.SimpleNamespace(role="apron", ref="pav9", polygon=box(0, 0, 200, 100))
+    import dataclasses as _dc
+
+    @_dc.dataclass(frozen=True)
+    class R:
+        role: str
+        ref: str
+        polygon: object
+
+    out, n, m2 = _cut([R("apron", "pav9", reg.polygon), R("runway", "rwy", box(0, 100, 200, 160))],
+                      box(50, 0, 150, 100), frozenset({"apron"}), law, 0.0)
+    assert n == 1 and m2 == pytest.approx(100 * 100, rel=0.01)
+    refs = sorted(r.ref for r in out)
+    assert refs.count("pav9" + WALLED_SUFFIX) == 1 and "rwy" in refs
+    assert sum(r.polygon.area for r in out if r.ref.startswith("pav9")) == \
+        pytest.approx(200 * 100, rel=1e-6)
+
+
+def test_stage_one_never_sees_the_cut(law):
+    from auto_patch_v2.model.stage_one import stage_one
+    from auto_patch_v2.planar.walled_cut import walled_cut
+    ap = types.SimpleNamespace(dem=_Dem(0.0), group_records=())
+    regs = [object()]
+    with stage_one():
+        out, counts = walled_cut(regs, law, ap)
+    assert out is regs and counts["walled_pockets"] == 0
+    np.testing.assert_equal(counts["walled_m2"], 0.0)

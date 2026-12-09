@@ -283,8 +283,8 @@ def top_level(parts, air, airport, law, to_xy, near: float
 
 def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
               grow: bool = True, whole: bool = False, unit_min: "float | None" = None,
-              frontage: bool = False, piece_min: "float | None" = None
-              ) -> "tuple[_t.Any, _t.Any, _t.Any] | None":
+              frontage: bool = False, piece_min: "float | None" = None,
+              air_off: "float | None" = None) -> "tuple[_t.Any, _t.Any, _t.Any] | None":
     """``(high, low, strip)``: the low region ``L0`` cut out of the held pad
     ``P`` as a level -- closed by ``pad_frontage_m``, kept that distance off
     the airside ``air`` and a riser's width off the pads ``others``, at
@@ -300,9 +300,12 @@ def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
     the pad from it on its groundside are on it to the pad's edge
     (``planar/frontage_roads``, spec 2026-11-25 §3.2).  ``piece_min``: the
     least piece of the level kept (default ``[building_pad] min_area_m2``;
-    an underside level's own floor is ~50 m2, RULINGS 2026-12-04a (3))."""
+    an underside level's own floor is ~50 m2, RULINGS 2026-12-04a (3)).
+    ``air_off``: how far the level keeps off the airside (default
+    ``pad_frontage_m``; a graded level meets it, ``planar/sheet_cut``)."""
     from ..law.tables import design as design_law
     near = float(design_law(law).pad_frontage_m)
+    ka = near if air_off is None else float(air_off)
     pmin = (float(law.tables.structures.building_pad.min_area_m2) if piece_min is None
             else float(piece_min))
     L = L0.buffer(near, join_style=2).buffer(-near, join_style=2)
@@ -314,7 +317,7 @@ def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
             from .frontage_roads import frontage_roads
             fr = frontage_roads(L, P, air, airport, law, near, w)
             L = valid_area(unary_union([L, *fr]))
-    L = valid_area(valid_area(L.intersection(P)).difference(air.buffer(near, join_style=2)))
+    L = valid_area(valid_area(L.intersection(P)).difference(air.buffer(ka, join_style=2)))
     if others is not None and not others.is_empty:
         # ANOTHER PAD the low level touches keeps its own floor (two pads
         # may sit at different floors, ``step_exemption_pad_to_pad``): the
@@ -341,7 +344,7 @@ def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
     # a MITRE buffer can come back self-crossing (MEASURED KMCI
     # ``building26/b1``, #1214 round 6: the riser's cut raised ``Ring edge
     # missing`` and cost the block its lower level) -- its valid area
-    L = _with_orphans(L, P, air, others, w, near, grid, grow)
+    L = _with_orphans(L, P, air, others, w, near, grid, grow, ka)
     Lw = valid_area(L.buffer(w, join_style=2))
     S = valid_area(_overlay(valid_area(_overlay(P, Lw, "intersection", grid)), L,
                             "difference", grid))
@@ -382,7 +385,7 @@ def _with_roads(L, P, airport, law, near: float):
 
 
 def _with_orphans(L, P, air, others, w: float, near: float, grid: float,
-                  grow: bool = True):
+                  grow: bool = True, air_off: "float | None" = None):
     """THE BLOCK IS ITS AIRSIDE FRONTAGE (#1291; owner RULINGS 2026-10-24a):
     a piece of the high block the lower level (with its roads) cuts off from
     the frontage -- one that comes no nearer the airside than ``near`` plus
@@ -417,7 +420,7 @@ def _with_orphans(L, P, air, others, w: float, near: float, grid: float,
     if not keep or (grow and len(keep) == len(parts)):
         return L
     cut = [valid_area(unary_union(keep).buffer(w, join_style=2)),
-           valid_area(air.buffer(near, join_style=2))]
+           valid_area(air.buffer(near if air_off is None else air_off, join_style=2))]
     if others is not None and not others.is_empty:
         cut.append(valid_area(valid_area(others).buffer(w, join_style=2)))
     return valid_area(_overlay(P, valid_area(unary_union(cut)), "difference", grid))

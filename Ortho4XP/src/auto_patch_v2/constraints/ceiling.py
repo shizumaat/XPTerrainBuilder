@@ -98,8 +98,12 @@ def pavement_ceiling(rows: _t.Sequence[Row], planar: PlanarMap, law: Law
     road_roles = set(law.tables.families["road_cross_section"].roles)
     pav: set[int] = set()
     road_only: set[int] = set()
+    from ..model.planar import is_sheet_ref
     for f in planar.faces.values():
-        if f.role not in pav_roles:
+        # a GRADED LEVEL (``#sheet``, RULINGS 2026-12-09l Q1) is the pack's
+        # sloped floored GROUND, not a pavement: its own vertices take no
+        # ceiling twin (a vertex another pavement face carries keeps it)
+        if f.role not in pav_roles or is_sheet_ref(f.ref):
             continue
         vs = [v for ring in (f.ring, *f.holes) for v in planar.ring_vertices(ring)]
         pav.update(vs)

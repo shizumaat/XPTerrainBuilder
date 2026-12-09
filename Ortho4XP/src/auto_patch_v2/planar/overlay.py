@@ -598,6 +598,11 @@ def build_arrangement(airport: Airport, classification: Classification,
         base_regions, _plateau = plateau_cut(base_regions, pad_regions, law,
                                              airport, float(grid), reg=reg)
         _pad_clip.update(_plateau)
+        # RULINGS 2026-12-09n (owner choice B): a wall-enclosed apron that
+        # rises to its door is its own faces (``planar/walled_cut``)
+        from .walled_cut import walled_cut
+        base_regions, _walled = walled_cut(base_regions, law, airport, float(grid))
+        _pad_clip.update(_walled)
         # owner RULINGS 2026-11-10a (2) (#1950): a lot at a retaining wall's
         # foot steps down from the held pad it meets at a declared KERB
         # (``planar/foot_kerb``), cut out of the lot here

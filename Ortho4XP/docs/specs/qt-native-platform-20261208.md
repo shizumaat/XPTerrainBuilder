@@ -415,6 +415,41 @@ under each available style, light and dark (Windows: set
 PNGs. Extends an existing probe workflow if one fits (`tools/INDEX.md`),
 else lands with its index row.
 
+#### Phase 0 results (lane `lqtn0`, run 48200254223, 2026-12-09; PySide6 6.11.1)
+
+Artifacts `win-qt-screens`, `linux-qt-screens`, `frozen-styles` of
+`.github/workflows/win-qt-screens.yml` (`<tag>-facts.txt` beside each PNG).
+
+| Fact | Windows (windows-latest, real desktop session) | Linux (ubuntu-22.04, xcb under Xvfb, no desktop) |
+|---|---|---|
+| `QStyleFactory.keys()` | windows11, windowsvista, Windows, Fusion | Windows, Fusion |
+| style plugins (wheel) | `qmodernwindowsstyle.dll` | none (built-ins only) |
+| **frozen bundle** | `_internal/PySide6/plugins/styles/qmodernwindowsstyle.dll` shipped by `Ortho4XP_Qt.spec` | — |
+| default style | windows11 | Fusion |
+| `colorScheme()` | follows `AppsUseLightTheme` at start: Light / Dark | Unknown (no platform theme) |
+| **windows11** dark | own palette flips: Window #1e1e1e, Base #2d2d2d, Text #ffffff, Accent #4cc2ff | — |
+| **Fusion** dark on Windows (the Windows 10 path) | **flips too, same palette as windows11** (Window #1e1e1e, Accent #4cc2ff) — no module palette needed on Windows 10 | stays light (Window #efefef) |
+| **windowsvista** dark | **never flips** (Window #f0f0f0): never used | — |
+| light palette (windows11) | Window #f3f3f3, Base #ffffff, Text #e4000000, Highlight/Accent #0067c0 (runner's accent), Link #003e92 | Window #efefef, Highlight #308cc6 |
+| font | Segoe UI 9 pt; **Segoe UI Variable Text is installed** on the runner | Sans Serif 9 pt |
+| contrast preference | NoPreference | NoPreference |
+| `SH_DialogButtonLayout` | 0 = WinLayout (OK, Cancel, Help: seen in `win-*-message-box.png`) | 0 (no desktop: the KDE/GNOME layouts need their platform theme) |
+| layout metrics | margins 9, spacing 6, scroll bar 12, frame 2 | margins 9, spacing 6, scroll bar 14, frame 1 |
+| button / field height | 26 / 26 | 22 / 22 |
+| `Preferences` key | only the `Settings` media key — **no chord** (the hotfix's explicit Ctrl+, is right) | same |
+| `Quit` key | only the `Exit` media key — no Ctrl+Q (4.1c: "Exit", Alt+F4) | Ctrl+Q |
+| Redo / Refresh / Find / HelpContents | Ctrl+Y (+Ctrl+Shift+Z) / F5 / Ctrl+F / F1 | Ctrl+Shift+Z / F5 / Ctrl+F / F1 |
+| side column at open | 320 px, floor 280 (Build pane content 202, Fly 249) | 320 px, floor 280 |
+
+Consequences for Phase 1: (a) on Windows 11 and Windows 10 the platform
+already supplies a dark palette (windows11 or Fusion); the module palette is
+needed only on Linux without a platform theme and offscreen; (b) on
+Windows 10 the module picks Fusion (vista ignores dark); (c) the hard-coded
+chrome colors are what is wrong in dark today — visible in
+`win-windows11-dark-settings-general.png` (green Status/Runtime rows on
+#1e1e1e); (d) Segoe UI Variable Text exists on Windows Server 2022+ runners,
+so the Phase 3 font decision can be tested in CI.
+
 ### Phase 1 — light/dark correctness + Appearance row (M)
 
 Files: new `src/O4_Qt_Theme.py`; `Ortho4XP_Qt.py` (install); every chrome

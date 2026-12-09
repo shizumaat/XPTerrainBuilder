@@ -46,6 +46,15 @@ def _styles_plugins() -> list:
         return []
 
 
+def _style_name(style) -> str:
+    """The style's name, through our proxies to the platform style."""
+    base = getattr(style, "baseStyle", None)
+    inner = base() if callable(base) else style
+    name = inner.name() or inner.metaObject().className()
+    return name if inner is style else "%s (via %s)" % (
+        name, style.metaObject().className())
+
+
 def _hex(color) -> str:
     return color.name(color.NameFormat.HexArgb) if color.alpha() < 255 \
         else color.name()
@@ -65,7 +74,7 @@ def platform_facts(app) -> list:
         "qt / pyside     %s / %s" % (qVersion(), PySide6.__version__),
         "styles          %s" % ", ".join(QStyleFactory.keys()),
         "style plugins   %s" % (", ".join(_styles_plugins()) or "(none)"),
-        "style           %s" % (style.name() or style.metaObject().className()),
+        "style           %s" % _style_name(style),
         "color scheme    %s" % hints.colorScheme().name,
     ]
     access = getattr(hints, "accessibility", None)

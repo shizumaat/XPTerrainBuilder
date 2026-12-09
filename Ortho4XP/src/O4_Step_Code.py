@@ -813,6 +813,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.constraints.terrain_shaped",
     "auto_patch_v2.constraints.threshold_seam",
     "auto_patch_v2.constraints.transverse",
+    "auto_patch_v2.constraints.unrouted_pavement",
     "auto_patch_v2.constraints.viaduct_floor",
     "auto_patch_v2.constraints.wall_zone",
     "auto_patch_v2.constraints.walled_floor",

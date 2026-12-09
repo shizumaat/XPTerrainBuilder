@@ -475,6 +475,11 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
     face, far, foot = _face_extension(pm, law, fitted, ats,
                                       set(out) | pinned_all, reach, window)
     out.update(face)
+    # RULINGS 2026-12-09m (#2418): a page no route reaches follows its own
+    # smoothed lidar, along and across, in place of its chain's value
+    from .unrouted_pavement import unrouted_targets
+    out.update({v: z for v, z in unrouted_targets(pm, law, airport).items()
+                if v not in pinned_all})
     # THE TARGET IS HELD TO THE TAXI LAW across the network (owner
     # 2026-10-15g; ``constraints/taxi_trend_cap``): into the route reach of
     # every runway contact, so no target asks a grade the law forbids.

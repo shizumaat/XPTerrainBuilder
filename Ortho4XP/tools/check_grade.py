@@ -9879,7 +9879,10 @@ class _StretchBox:
         for entry in stretches_ll or []:
             pts_ll, cap = entry[0], float(entry[1])
             letter = entry[2] if len(entry) > 2 else None
-            ct = law.ruleset.taxi.transverse.value(None, letter)
+            # a fifth member: the stretch's YIELDED transverse cap (an
+            # unrouted page on lidar, RULINGS 2026-12-09m)
+            ct = float(entry[4]) if len(entry) > 4 else \
+                law.ruleset.taxi.transverse.value(None, letter)
             if ct is None or len(pts_ll) < 2:
                 continue
             pts = [ll_to_m(float(la), float(lo)) for la, lo in pts_ll]

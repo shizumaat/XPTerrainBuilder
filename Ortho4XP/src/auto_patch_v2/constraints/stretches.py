@@ -174,13 +174,18 @@ def build_stretches(pm: PlanarMap, law: Law) -> Stretches:
     tied = getattr(pm, "taxi_caps", None) or {}
     if tied:
         lift: dict[int, float] = {}
+        lift_t: dict[int, float] = {}
         for f, sids in faces.items():
             if f in tied:
+                t = getattr(tied[f], "transverse", None)
                 for sid in sids:
                     lift[sid] = max(lift.get(sid, 0.0), float(tied[f].cap))
+                    if t is not None:      # RULINGS 2026-12-09m: an unrouted page
+                        lift_t[sid] = max(lift_t.get(sid, 0.0), float(t))
         for sid, c in lift.items():
             items[sid] = _dc.replace(items[sid],
-                                     cap_l=taxi_cap_for(items[sid].cap_l, c))
+                                     cap_l=taxi_cap_for(items[sid].cap_l, c),
+                                     cap_t=taxi_cap_for(items[sid].cap_t, lift_t.get(sid)))
     # 11-05a THE TAXI ROUTE EXCEPTION (issue #1893): a stretch a yielded
     # route runs over carries that route's cap (``PlanarMap.taxi_routes``,
     # the one record, derived by ``taxi_route_yield``); empty where every

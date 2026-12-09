@@ -678,8 +678,11 @@ def published_axis_index(p: Patch) -> AxisIndex:
         rc = role_cap(law, taxi_role, None, letter)
         if rc is None or len(entry[0]) < 2:
             continue
+        # a published fifth member is the stretch's YIELDED transverse
+        # cap (an unrouted page on lidar, RULINGS 2026-12-09m)
         axes.append(([p.to_m(float(la), float(lo)) for la, lo in entry[0]],
-                     float(entry[1]), rc.transverse))
+                     float(entry[1]),
+                     float(entry[4]) if len(entry) > 4 else rc.transverse))
     return AxisIndex(axes, law.tables.emit.within_shape.withdrawn_chord_min_m)
 
 

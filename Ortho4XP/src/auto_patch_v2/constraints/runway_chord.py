@@ -877,7 +877,11 @@ def with_runway_chord(pm: PlanarMap, law: Law, airport: Airport,
     # RULINGS 2026-11-29a: a helicopter apron's cap rides on the same
     # per-face record; a runway yield steeper than it wins the face
     from .helipad_apron import helicopter_apron_caps
-    for fid, rec in helicopter_apron_caps(pm, law).items():
+    # RULINGS 2026-12-09m (#2418): a taxi page no route reaches follows its
+    # lidar's smoothed grade, on the same record (the steeper one wins)
+    from .unrouted_pavement import unrouted_caps
+    for fid, rec in [*helicopter_apron_caps(pm, law).items(),
+                     *unrouted_caps(pm, law, airport).items()]:
         if fid not in taxi or taxi[fid].cap < rec.cap:
             taxi[fid] = rec
     if taxi:

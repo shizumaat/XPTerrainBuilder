@@ -182,6 +182,13 @@ SERVICE_LANE_TAG = "o4_service_lane"
 RAMP_ROLES = ("tunnel_ramp", "door_ramp", "wall_corridor_ramp", "garage_ramp")
 
 
+
+def _letter_cap_t(law: Law, role: str, letter: str | None) -> float | None:
+    """The taxi letter's own transverse cap (the table's, no yield)."""
+    from ..law.tables import role_cap
+    rc = role_cap(law, role, None, letter)
+    return None if rc is None else float(rc.transverse)
+
 def _neck_pairs(planar: PlanarMap, law: Law) -> list:
     """``pipeline/lot_neck.neck_pair_bounds`` (bound late: one reader)."""
     from .lot_neck import neck_pair_bounds
@@ -503,7 +510,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
     for k, a in enumerate(axes(planar, law)):
         ax_out.append([[ll[v] for v in a.vertices], a.cap_l, a.cap_t, k,
                        bool(a.is_service)])
+    # a stretch whose TRANSVERSE cap yielded (an unrouted page on lidar,
+    # RULINGS 2026-12-09m) publishes it as a fifth member; every other
+    # stretch is the letter's, read off ``code_letter`` as before
+    _t_role = law.tables.precedence.taxi_family.members[0]
     st_out = [[[ll[v] for v in s.vertices], s.cap_l, s.code_letter, s.ref]
+              + ([s.cap_t] if s.cap_t != _letter_cap_t(law, _t_role, s.code_letter) else [])
               for s in stretches(planar, law).items]
     drops = [[ll[v][0], ll[v][1], d] for v, d in
              sorted(crown_drops(planar, law, airport, z).items())]

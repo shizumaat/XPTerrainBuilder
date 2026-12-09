@@ -239,6 +239,21 @@ class Patch:
             return None
         return by.get(sh.key)
 
+    def taxi_yield_t(self, sh: Shape) -> float | None:
+        """RULINGS 2026-12-09m: the published YIELDED transverse cap of an
+        unrouted taxi-family shape (sidecar ``taxi_yield_caps``
+        ``transverse``), or ``None``."""
+        by = self.__dict__.get("_taxi_yield_t_by_shape")
+        if by is None:
+            by = {int(r["shape"]): float(r["transverse"])
+                  for r in (self.publication.get("taxi_yield_caps") or ())
+                  if isinstance(r, dict) and r.get("shape") is not None
+                  and r.get("transverse") is not None}
+            object.__setattr__(self, "_taxi_yield_t_by_shape", by)
+        if not by or role_family(self.law, sh.role) != "taxi":
+            return None
+        return by.get(sh.key)
+
     def runway_curve_k(self, ref: str) -> float | None:
         """RULINGS 2026-10-26n THE PUBLISHED-SIDE ACCESSOR of a steep
         runway's yielded vertical-curve K (``runway_caps[].curve_k_m``), or
@@ -304,6 +319,10 @@ class Patch:
         if rc is None:
             return None
         c = min(rc.transverse, rc.longitudinal)
+        yt = self.taxi_yield_t(sh)
+        if yt is not None:          # RULINGS 2026-12-09m: an unrouted page
+            c = min(taxi_cap_for(rc.transverse, yt),
+                    taxi_cap_for(rc.longitudinal, self.taxi_yield(sh)))
         if sh.law_cap is not None:
             c = min(c, sh.law_cap)
         return c

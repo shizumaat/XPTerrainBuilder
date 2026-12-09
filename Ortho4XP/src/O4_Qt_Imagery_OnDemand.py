@@ -70,7 +70,7 @@ class FollowStatusLine(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setSpacing(THEME.space("line"))
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         self.headline = QLabel(TEXT.FOLLOW_TEMPLATES["stopped"])

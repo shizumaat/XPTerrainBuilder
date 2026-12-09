@@ -92,7 +92,7 @@ class ShapeAltBox(QWidget):
         self.way_id: int | None = None
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(4)
+        v.setSpacing(THEME.space("tight"))
         self.slope_title = QLabel(SLOPE_TITLE)
         THEME.heading(self.slope_title)
         self.level = _Field(lambda x: model.set_shape_level(self.way_id, x))

@@ -82,7 +82,7 @@ class ImageryZoomRow(QWidget):
     def __init__(self, help_text, parent=None):
         super().__init__(parent)
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 4, 0, 4)
+        row.setContentsMargins(*THEME.margins(0, "tight", 0, "tight"))
         row.addWidget(QLabel("%s:" % GLOSSARY.TERMS["imagery_detail"]))
         self.combo = DetailCombo(range(12, 22))
         self.combo.setToolTip(help_text)

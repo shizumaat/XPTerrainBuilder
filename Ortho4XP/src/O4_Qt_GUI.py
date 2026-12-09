@@ -34,6 +34,8 @@ import O4_Imagery_Sources as SOURCES
 import O4_Map_Filter as MAPFILTER
 import O4_Map_Guidance as GUIDE
 import O4_Platform_Words as WORDS
+import O4_Qt_About as QTABOUT
+import O4_Qt_Access_Keys as ACCESS
 import O4_Qt_Activity_List as QTACT
 import O4_Qt_Ask as ASK
 import O4_Qt_Boundary_Dialog as QTBOUND
@@ -145,6 +147,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -186,6 +189,8 @@ ACTIVITY_HANDLE_PX = 9
 ACTIVITY_SETTINGS = ("XPTerrainBuilder", "Ortho4XP")
 #: The product the title bar, About and Help name (the Mac app's).
 APP_NAME = "XPTerrainBuilder"
+#: Edit ▸ Find (the Mac's, XPTerrainBuilderApp.swift).
+FIND_TITLE = "Find"
 
 # RETIRED prefs keys (owner 2026-11-17): the tile selection an earlier
 # version stored and restored at launch.  The app starts with nothing
@@ -1206,10 +1211,13 @@ class MainWindow(QMainWindow):
     def _make_widgets(self):
         self.toolbar = toolbar = QToolBar()
         toolbar.setMovable(False)
-        # Breathing room: keep controls off the window edges and apart.
-        toolbar.setStyleSheet(
-            "QToolBar { padding: 6px 10px; spacing: 6px; }"
-        )
+        # The style draws the toolbar (spec 4.2: a box-model style sheet
+        # made QStyleSheetStyle draw it, and kept View ▸ Bigger Text off
+        # its fields); the gaps are the platform's: Fluent's 8 px between
+        # commands and its window edge on Windows, the style's elsewhere.
+        toolbar.layout().setSpacing(THEME.space("related"))
+        toolbar.setContentsMargins(THEME.space("related"), THEME.space("tight"),
+                                   THEME.space("related"), THEME.space("tight"))
         # A tool button in a toolbar draws its icon at the TOOLBAR's icon
         # size (32 pt on a Mac), whatever its own: the 16 pt glyphs were
         # drawn doubled, "enlarged low res … thick and blurry" (owner
@@ -1337,7 +1345,7 @@ class MainWindow(QMainWindow):
 
         panel = QWidget()
         pv = QVBoxLayout(panel)
-        pv.setContentsMargins(10, 10, 10, 10)
+        pv.setContentsMargins(*THEME.margins("label"))
 
         self.info_group = QGroupBox("Selection")
         ig = QFormLayout(self.info_group)
@@ -1361,7 +1369,7 @@ class MainWindow(QMainWindow):
         self.info_title_row = QWidget()
         title_layout = QHBoxLayout(self.info_title_row)
         title_layout.setContentsMargins(0, 0, 0, 0)
-        title_layout.setSpacing(4)
+        title_layout.setSpacing(THEME.space("tight"))
         title_layout.addWidget(self.info_title, 1)
         self.favorite_star = QTONDEMAND.FavoriteStar()
         self.favorite_star.pin_requested.connect(self._pin_tile)
@@ -1382,7 +1390,7 @@ class MainWindow(QMainWindow):
         imagery_row = QWidget()
         irl = QHBoxLayout(imagery_row)
         irl.setContentsMargins(0, 0, 0, 0)
-        irl.setSpacing(4)
+        irl.setSpacing(THEME.space("tight"))
         self.info_provider = ElidedRowLabel("—")
         irl.addWidget(self.info_provider, 1)
         # An icon push button like the pane's others (owner 2026-12-08).
@@ -1491,7 +1499,7 @@ class MainWindow(QMainWindow):
         self.custom_settings_row = QWidget()
         self._custom_settings_rows = QVBoxLayout(self.custom_settings_row)
         self._custom_settings_rows.setContentsMargins(0, 0, 0, 0)
-        self._custom_settings_rows.setSpacing(2)
+        self._custom_settings_rows.setSpacing(THEME.space("line"))
         self.edit_tile_settings_btn = QPushButton(EDIT_TILE_SETTINGS)
         self.edit_tile_settings_btn.setToolTip(
             "Open Settings for this tile, showing its customized settings."
@@ -1512,7 +1520,7 @@ class MainWindow(QMainWindow):
         self.custom_patch_row = QWidget()
         custom_patch_rows = QVBoxLayout(self.custom_patch_row)
         custom_patch_rows.setContentsMargins(0, 0, 0, 0)
-        custom_patch_rows.setSpacing(2)
+        custom_patch_rows.setSpacing(THEME.space("line"))
         self.custom_patch_label = QLabel()
         _wrap_and_never_widen(self.custom_patch_label)
         custom_patch_rows.addWidget(self.custom_patch_label)
@@ -1527,7 +1535,7 @@ class MainWindow(QMainWindow):
         self.other_scenery_row = QWidget()
         self._other_scenery_rows = QVBoxLayout(self.other_scenery_row)
         self._other_scenery_rows.setContentsMargins(0, 0, 0, 0)
-        self._other_scenery_rows.setSpacing(2)
+        self._other_scenery_rows.setSpacing(THEME.space("line"))
         ig.addRow("Other scenery:", self.other_scenery_row)
         # Custom airport packages whose 3-D objects the auto-patch
         # reseater modified for this tile (reanchor provenance sidecars):
@@ -1537,7 +1545,7 @@ class MainWindow(QMainWindow):
         self.modified_airports_row = QWidget()
         self._modified_airport_rows = QVBoxLayout(self.modified_airports_row)
         self._modified_airport_rows.setContentsMargins(0, 0, 0, 0)
-        self._modified_airport_rows.setSpacing(2)
+        self._modified_airport_rows.setSpacing(THEME.space("line"))
         ig.addRow("Modified airports:", self.modified_airports_row)
         self._info_layout = ig
         self._info_layout.setRowVisible(self.modified_airports_row, False)
@@ -1649,7 +1657,7 @@ class MainWindow(QMainWindow):
         self.advanced_toggle.setCheckable(True)
         self.advanced_box = QWidget()
         advanced = QVBoxLayout(self.advanced_box)
-        advanced.setContentsMargins(12, 0, 0, 0)
+        advanced.setContentsMargins(*THEME.margins("label", 0, 0, 0))
         self.chk_vector = QCheckBox(GLOSSARY.TERMS["terrain_steps"])
         self.chk_vector.setChecked(True)
         self.chk_imagery = QCheckBox(GLOSSARY.TERMS["imagery_and_scenery_file"])
@@ -1982,6 +1990,13 @@ class MainWindow(QMainWindow):
         edit_menu = self.menuBar().addMenu("&Edit")
         edit_menu.addAction(patch_actions["undo"])
         edit_menu.addAction(patch_actions["redo"])
+        # Edit ▸ Find, Ctrl+F: to the toolbar's search (the Mac's Find ⌘F
+        # focuses its ToolbarSearchField).
+        edit_menu.addSeparator()
+        self.find_action = QAction(FIND_TITLE, self)
+        self.find_action.setShortcut(QKeySequence.Find)
+        self.find_action.triggered.connect(self.focus_search)
+        edit_menu.addAction(self.find_action)
 
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(patch_actions["preview"])
@@ -2016,6 +2031,9 @@ class MainWindow(QMainWindow):
 
         help_menu = self.menuBar().addMenu("&Help")
         tips_action = QAction(GUIDE.SHOW_TIPS_TITLE, self)
+        # F1, Windows' and Linux's help key (spec 4.1e): the tips are the
+        # app's help.
+        tips_action.setShortcut(QKeySequence.HelpContents)
         tips_action.triggered.connect(self.show_tips)
         help_menu.addAction(tips_action)
         wizard_action = QAction("Run setup assistant…", self)
@@ -2026,17 +2044,25 @@ class MainWindow(QMainWindow):
         about_action.setMenuRole(QAction.MenuRole.AboutRole)
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
+        # Alt navigation: a key on every item (spec 4.1b).
+        for menu in (file_menu, edit_menu, view_menu, tools_menu, help_menu):
+            ACCESS.follow(menu)
+
+    def focus_search(self):
+        """Edit ▸ Find: the toolbar's search field, its text selected."""
+        self.search_edit.setFocus(Qt.ShortcutFocusReason)
+        self.search_edit.selectAll()
 
     def about_text(self):
-        """The About body: the build triple a bug report must quote.
+        """The About box's credits (the Mac's ``AboutPanel.credits``): the
+        build triple a bug report must quote, then the credits.
 
         App version, engine version and commit are three independent numbers
         (docs/BETA-PLAN-20260916.md §1 B3); a tester reading only "1.0.347"
         off the title bar cannot tell us which build broke.  In a dev tree
         the components with no artifact behind them read "dev".
         """
-        return "%s\n%s\n\nMap-first Qt UI (preview build).\n\n%s\n%s" % (
-            APP_NAME,
+        return "%s\n\n%s\n%s" % (
             O4_Build_Info.build_info().as_lines(),
             # GPL v3 §7(b) attribution for ported code (RULINGS 2026-10-17c
             # (i)); the Mac app's About carries the same line.
@@ -2048,7 +2074,8 @@ class MainWindow(QMainWindow):
         )
 
     def show_about(self):
-        QMessageBox.about(self, "About %s" % APP_NAME, self.about_text())
+        QTABOUT.AboutDialog(self, APP_NAME, O4_Build_Info.build_info().app,
+                            self.about_text()).exec()
 
     # ------------------------------------------------------------------
     # Prefs / settings
@@ -3968,7 +3995,7 @@ class MainWindow(QMainWindow):
             column.setSpacing(0)
             rl = QHBoxLayout()
             rl.setContentsMargins(0, 0, 0, 0)
-            rl.setSpacing(4)
+            rl.setSpacing(THEME.space("tight"))
             rl.addStretch(1)
             objects = pack.get("objects", 0)
             # Wrapped, never widening: a pack name is arbitrarily long
@@ -4150,9 +4177,9 @@ class MainWindow(QMainWindow):
                 THEME.tint(license_label, "secondary")
                 group_layout.addWidget(license_label)
             layout.addWidget(group)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(dialog.accept)
-        layout.addWidget(close_button, alignment=Qt.AlignRight)
+        close_box = QDialogButtonBox(QDialogButtonBox.Close)
+        close_box.rejected.connect(dialog.accept)
+        layout.addWidget(close_box)
         dialog.resize(560, min(220 + 200 * len(entries), 640))
         dialog.exec()
 
@@ -5134,7 +5161,7 @@ class MainWindow(QMainWindow):
             QTSTRIP.show(steps, self._step_strips[tile])
             rl.addWidget(steps)
             line = QHBoxLayout()
-            line.setSpacing(6)
+            line.setSpacing(THEME.space("related"))
             # A finished row's gold or red status reopens the tile's
             # messages (#1341); until then a click is the row's.
             status = ClickableStatus("queued")

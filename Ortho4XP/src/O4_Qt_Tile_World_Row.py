@@ -58,7 +58,7 @@ class TileWorldRow(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setSpacing(THEME.space("line"))
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
         THEME.heading(self.status_label)

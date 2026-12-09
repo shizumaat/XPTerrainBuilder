@@ -235,7 +235,7 @@ class _PackAdjustBox(ChoiceDialog):
     def _add(lay, head, text) -> None:
         detail = QLabel(text)
         detail.setWordWrap(True)
-        detail.setContentsMargins(24, 0, 0, 6)
+        detail.setContentsMargins(*THEME.margins("indent", 0, 0, "related"))
         lay.addWidget(head)
         lay.addWidget(detail)
 
@@ -245,7 +245,7 @@ class _PackAdjustBox(ChoiceDialog):
         lay.addWidget(QLabel(TERRAIN_OBJECTS_HEADING))
         inner = QWidget()
         ilay = QVBoxLayout(inner)
-        ilay.setContentsMargins(24, 0, 0, 0)
+        ilay.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
         for obj in objects:
             path = str(obj.get("path", ""))
             box = QCheckBox(path.replace("\\", "/").rsplit("/", 1)[-1])

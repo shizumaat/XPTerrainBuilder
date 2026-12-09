@@ -145,7 +145,7 @@ class OnboardingWizard(QDialog):
             "QFrame { background: palette(alternate-base); }"
         )
         rail_layout = QVBoxLayout(rail)
-        rail_layout.setContentsMargins(14, 18, 14, 14)
+        rail_layout.setContentsMargins(*THEME.margins("label", "edge", "label", "label"))
         self._step_labels = []
         for i, step in enumerate(STEPS):
             lbl = QLabel("%d.  %s" % (i + 1, step))
@@ -160,7 +160,7 @@ class OnboardingWizard(QDialog):
 
         # Content
         right = QVBoxLayout()
-        right.setContentsMargins(22, 18, 22, 16)
+        right.setContentsMargins(*THEME.margins("edge"))
         self.stack = QStackedWidget()
         self.stack.addWidget(self._page_welcome())
         self.stack.addWidget(self._page_xplane())

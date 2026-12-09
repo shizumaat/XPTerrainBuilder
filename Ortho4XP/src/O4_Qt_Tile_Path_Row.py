@@ -39,10 +39,10 @@ class TilePathRow(QWidget):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(2)
+        outer.setSpacing(THEME.space("line"))
         line = QHBoxLayout()
         line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(4)
+        line.setSpacing(THEME.space("tight"))
         self.path_label = ElidedRowLabel("—")
         line.addWidget(self.path_label, 1)
         # Mac: arrow.up.forward.app, an icon push button (owner 2026-12-08).

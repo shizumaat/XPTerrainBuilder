@@ -24,10 +24,15 @@ from PySide6.QtWidgets import (
 
 __all__ = ["PresetCards"]
 
-_CARD_STYLE = "QFrame#presetCard { border: 1px solid palette(mid); border-radius: 6px; }"
-_CURRENT_STYLE = (
-    "QFrame#presetCard { border: 2px solid palette(highlight); border-radius: 6px; }"
-)
+
+def _card() -> QFrame:
+    """A card the style draws (its own border and corners: 4 px on
+    Windows 11, spec 4.6); a border style sheet made Qt draw it instead."""
+    card = QFrame()
+    card.setObjectName("presetCard")
+    card.setFrameShape(QFrame.StyledPanel)
+    card.setFrameShadow(QFrame.Plain)
+    return card
 
 
 class PresetCards(QWidget):
@@ -48,7 +53,7 @@ class PresetCards(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
-        title = QLabel("<b>%s</b>" % PRESETS.SECTION_TITLE)
+        title = THEME.heading(QLabel(PRESETS.SECTION_TITLE))
         head.addWidget(title)
         head.addStretch(1)
         self.status_label = QLabel("")
@@ -57,15 +62,18 @@ class PresetCards(QWidget):
         root.addLayout(head)
 
         row = QHBoxLayout()
+        row.setSpacing(THEME.space("related"))
         self.cards = {}    # preset key -> QFrame
         self.buttons = {}  # preset key -> QPushButton
+        self.titles = {}   # preset key -> QLabel
         for entry in PRESETS.PRESETS:
-            card = QFrame()
-            card.setObjectName("presetCard")
-            card.setStyleSheet(_CARD_STYLE)
+            card = _card()
             lay = QVBoxLayout(card)
-            lay.setContentsMargins(10, 8, 10, 8)
-            lay.addWidget(wrap_and_never_widen(QLabel("<b>%s</b>" % entry.title)))
+            lay.setContentsMargins(THEME.space("label"), THEME.space("related"),
+                                   THEME.space("label"), THEME.space("related"))
+            title_label = wrap_and_never_widen(
+                THEME.heading(QLabel(entry.title)))
+            lay.addWidget(title_label)
             summary = wrap_and_never_widen(QLabel(entry.summary))
             lay.addWidget(summary)
             cost = wrap_and_never_widen(QLabel(entry.cost))
@@ -81,6 +89,7 @@ class PresetCards(QWidget):
             row.addWidget(card, 1)
             self.cards[entry.key] = card
             self.buttons[entry.key] = button
+            self.titles[entry.key] = title_label
         root.addLayout(row)
         self.note_label = wrap_and_never_widen(QLabel(PRESETS.SECTION_NOTE))
         THEME.caption(self.note_label)
@@ -100,11 +109,12 @@ class PresetCards(QWidget):
         self.note_label.setText(text)
 
     def set_current(self, current: dict) -> None:
-        """Highlight the preset ``current`` matches; "Custom" when none."""
+        """Mark the preset ``current`` matches (its title in the accent,
+        the Mac's accent ring; its Use off); "Custom" when none."""
         entry = PRESETS.matching_preset(current)
         self.current_key = entry.key if entry else None
         self.status_label.setText(PRESETS.status_text(current))
-        for key, card in self.cards.items():
-            card.setStyleSheet(
-                _CURRENT_STYLE if key == self.current_key else _CARD_STYLE)
+        for key in self.cards:
+            THEME.tint(self.titles[key],
+                       "accent" if key == self.current_key else None)
             self.buttons[key].setEnabled(key != self.current_key)

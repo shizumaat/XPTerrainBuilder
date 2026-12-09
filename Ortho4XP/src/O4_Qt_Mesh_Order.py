@@ -41,13 +41,13 @@ class MeshOrderRow(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        layout.setSpacing(THEME.space("tight"))
         self.lines = {}
         for kind, buttons in BUTTONS.items():
             row = QWidget()
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(6)
+            row_layout.setSpacing(THEME.space("related"))
             label = QLabel("")
             label.setWordWrap(True)
             THEME.tint(label, "warning")

@@ -95,7 +95,7 @@ class _GatewayAirportsBox(ChoiceDialog):
             self.item_boxes[row["icao"]] = box
             detail = QLabel(_row_detail(row))
             detail.setWordWrap(True)
-            detail.setContentsMargins(24, 0, 0, 6)
+            detail.setContentsMargins(*THEME.margins("indent", 0, 0, "related"))
             lay.addWidget(box)
             lay.addWidget(detail)
         note = QLabel(DETAIL)

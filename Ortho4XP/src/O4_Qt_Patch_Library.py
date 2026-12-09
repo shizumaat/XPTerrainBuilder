@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -295,8 +296,8 @@ class LibraryMatchList(QWidget):
         probe = self._probe
         self.destroyed.connect(lambda *_: probe.close(timeout=0))
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
+        layout.setSpacing(THEME.space("line"))
         self.title = QLabel("Library patches")
         layout.addWidget(self.title)
         self.rows_box = QVBoxLayout()
@@ -395,21 +396,19 @@ class PublishPatchDialog(QDialog):
         self.status_label = _caption("")
         self.status_label.setOpenExternalLinks(True)
         layout.addWidget(self.status_label)
-        buttons = QHBoxLayout()
-        self.preview_btn = QPushButton("Preview")
+        # Roles, so the style orders them (spec 4.3).
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        self.preview_btn = buttons.addButton(
+            "Preview", QDialogButtonBox.ActionRole)
         self.preview_btn.clicked.connect(self.run_preview)
-        self.signin_btn = QPushButton("Sign in to GitHub…")
+        self.signin_btn = buttons.addButton(
+            "Sign in to GitHub…", QDialogButtonBox.ActionRole)
         self.signin_btn.clicked.connect(self.run_sign_in)
-        self.publish_btn = QPushButton("Publish")
+        self.publish_btn = buttons.addButton(
+            "Publish", QDialogButtonBox.ApplyRole)
         self.publish_btn.clicked.connect(self.run_publish)
-        close = QPushButton("Close")
-        close.clicked.connect(self.reject)
-        for button in (self.preview_btn, self.signin_btn):
-            buttons.addWidget(button)
-        buttons.addStretch(1)
-        buttons.addWidget(close)
-        buttons.addWidget(self.publish_btn)
-        layout.addLayout(buttons)
+        layout.addWidget(buttons)
         self.previewed.connect(self._on_preview)
         self.signed.connect(self._on_signed)
         self.published.connect(self._on_published)

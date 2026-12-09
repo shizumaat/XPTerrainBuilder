@@ -322,7 +322,7 @@ class StorageRows(QWidget):
     def __init__(self, scenery_dir, busy=lambda: False, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setContentsMargins(*THEME.margins(0, "tight", 0, "tight"))
         self.storage = QTSTORAGE.StorageSection(busy=busy)
         self.folder_row = DataFolderRow(self.storage)
         self.budget_box = DiskBudgetBox(self.storage)

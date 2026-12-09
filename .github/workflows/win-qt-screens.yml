@@ -51,6 +51,12 @@ jobs:
             | grep -v '^scikit-fmm==' > reqs-ci.txt
           python -m pip install -r reqs-ci.txt
 
+      # The About box and the window show the app's own icon (as
+      # release.yml generates it before the freeze).
+      - name: App icon
+        continue-on-error: true
+        run: python scripts/make_icon.py --out Ortho4XP/Utils/icons/generated
+
       # The runner's desktop is 1024x768; a 1920x1080 one is what the
       # owner's testers have.  Best effort: the info.txt names the size.
       - name: Desktop at 1920x1080
@@ -76,6 +82,15 @@ jobs:
           python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --tag win100-dark \
             --appearance dark || echo "exit $? after the shots"
           test -s "$RUNNER_TEMP/shots/win100-dark-info.txt"
+
+      # Phase 3: a forced Contrast palette (high contrast); every role
+      # takes the window's text (O4_Qt_Theme).
+      - name: Screenshots at 100 %, high contrast
+        working-directory: Ortho4XP
+        run: |
+          python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --tag win100-contrast \
+            --contrast || echo "exit $? after the shots"
+          test -s "$RUNNER_TEMP/shots/win100-contrast-info.txt"
 
       - name: Screenshots at 125 %
         working-directory: Ortho4XP
@@ -139,6 +154,10 @@ jobs:
           grep -v '^gdal==' requirements.txt > reqs-ci.txt
           python -m pip install -r reqs-ci.txt
 
+      - name: App icon
+        continue-on-error: true
+        run: python scripts/make_icon.py --out Ortho4XP/Utils/icons/generated
+
       - name: Screenshots and facts (xcb under Xvfb)
         working-directory: Ortho4XP
         run: |
@@ -157,6 +176,10 @@ jobs:
             python tools/qt_screens.py --out "$RUNNER_TEMP/shots" \
             --appearance dark --tag linux-dark \
             || echo "exit $? after the dark shots"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            python tools/qt_screens.py --out "$RUNNER_TEMP/shots" --brief \
+            --contrast --tag linux-contrast \
+            || echo "exit $? after the contrast shots"
           test -s "$RUNNER_TEMP/shots/linux-info.txt"
 
       - uses: actions/upload-artifact@v4

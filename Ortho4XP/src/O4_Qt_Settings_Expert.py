@@ -56,5 +56,5 @@ def expert_footer() -> QLabel:
     label = QLabel(FOOTER_TEXT)
     wrap_and_never_widen(label)
     THEME.caption(label)
-    label.setContentsMargins(8, 0, 0, 4)
+    label.setContentsMargins(*THEME.margins("related", 0, 0, "tight"))
     return label

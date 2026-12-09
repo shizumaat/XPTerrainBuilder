@@ -268,3 +268,73 @@ def test_settings_offers_the_appearance_choice(window, appearance):
         assert dialog.result_prefs()[THEME.PREF_KEY] == "dark"
     finally:
         dialog.deleteLater()
+
+
+#: Phase 2 (spec 4.4): chrome layouts space by the platform
+#: (``THEME.space`` / ``THEME.margins``), never by a pixel literal.  The
+#: one left: the empty search's drop from the top of the Settings pane.
+LAYOUT_LITERAL = re.compile(
+    r"set(ContentsMargins|Spacing|HorizontalSpacing|VerticalSpacing)\(\s*\d")
+LAYOUT_LITERALS_KEPT = {"O4_Qt_Settings.py: self.no_results.setContentsMargins(0, 40, 0, 0)"}
+
+
+def test_chrome_layouts_space_by_the_platform():
+    found = set()
+    for path in sorted(SRC.glob("O4_Qt_*.py")):
+        name = path.stem[len("O4_Qt_"):]
+        if name in OVERLAY_FILES or name.startswith("Preview3D"):
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            code = line.strip()
+            if LAYOUT_LITERAL.search(code) and "(0, 0, 0, 0)" not in code \
+                    and not code.endswith("Spacing(0)"):
+                found.add("%s: %s" % (path.name, code))
+    assert found == LAYOUT_LITERALS_KEPT
+
+
+def test_spacing_is_the_grid_or_the_style(qapp):
+    from PySide6.QtWidgets import QStyle
+
+    style = qapp.style()
+    assert THEME.space("tight") == 4 and THEME.space("group") == 12
+    assert THEME.space("indent") == (style.pixelMetric(QStyle.PM_IndicatorWidth)
+                                     + style.pixelMetric(QStyle.PM_CheckBoxLabelSpacing))
+    if sys.platform == "win32":
+        assert THEME.space("related") == 8 and THEME.space("edge") == 16
+    else:
+        assert THEME.space("related") == style.pixelMetric(
+            QStyle.PM_LayoutHorizontalSpacing)
+    assert THEME.margins("tight") == (4, 4, 4, 4)
+    assert THEME.margins(0, "tight", 0, "line") == (0, 4, 0, 2)
+    with pytest.raises(ValueError):
+        THEME.margins("tight", "line")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_a_resting_selection_stays_visible(appearance, scheme):
+    """The Settings sidebar's selection while the search field has the
+    focus: Windows' own inactive selection is the window grey."""
+    from PySide6.QtWidgets import QListWidget
+
+    appearance(scheme)
+    view = THEME.keep_selection_visible(QListWidget())
+    palette = view.palette()
+    base = palette.color(QPalette.Base)
+    resting = palette.color(QPalette.Inactive, QPalette.Highlight)
+    assert _contrast(resting, base) > 1.3
+    assert _contrast(palette.color(QPalette.Inactive, QPalette.HighlightedText),
+                     resting) >= CONTRAST
+    appearance("light" if scheme == "dark" else "dark")    # follows a switch
+    assert view.palette().color(QPalette.Inactive, QPalette.Highlight) != resting
+    view.deleteLater()
+
+
+def test_a_forced_contrast_takes_the_windows_text(qapp):
+    try:
+        THEME.install(qapp, contrast=True)
+        text = qapp.palette().color(QPalette.WindowText)
+        for role in ("secondary", "warning", "error", "success"):
+            assert THEME.color(role).rgb() == THEME._opaque(
+                text, qapp.palette().color(QPalette.Window)).rgb(), role
+    finally:
+        THEME.install(qapp)

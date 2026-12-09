@@ -28,11 +28,13 @@ from typing import Callable, Optional
 import O4_Qt_Text_Scale as QTTEXT
 from PySide6.QtCore import QEvent, QOperatingSystemVersion, Qt
 from PySide6.QtGui import QColor, QFont, QPalette
-from PySide6.QtWidgets import QApplication, QLabel, QStyleFactory, QWidget
+from PySide6.QtWidgets import (QApplication, QLabel, QStyle, QStyleFactory,
+                               QWidget)
 
 __all__ = ["ROLES", "APPEARANCES", "APPEARANCE_LABELS", "PREF_KEY",
-           "ROLE_PROPERTY", "install", "set_appearance", "appearance", "color",
-           "role_css", "tint", "render", "caption", "note", "heading"]
+           "ROLE_PROPERTY", "SPACING", "install", "set_appearance",
+           "appearance", "color", "role_css", "tint", "render", "caption",
+           "note", "heading", "space", "margins", "keep_selection_visible"]
 
 ROLES = ("secondary", "tertiary", "warning", "error", "success",
          "accent", "link", "selection")
@@ -79,9 +81,27 @@ _PALETTES = {
     },
 }
 
+#: Layout spacing on Windows' 4 px grid (Fluent "content basics", spec
+#: 4.4): ``line`` between the lines of one item (the Mac's
+#: ``VStack(spacing: 2)``), ``tight`` within a row, ``related`` between
+#: buttons and from a header to its control, ``label`` from a control to
+#: its label, ``group`` between groups, ``edge`` from a window's edge to
+#: its content, ``indent`` from a check box's or radio button's edge to
+#: its text (a note under one lines up with its words).  macOS and Linux
+#: read ``related`` and ``edge`` off their style, every platform reads
+#: ``indent`` off its style (:func:`space`).
+SPACING = {"line": 2, "tight": 4, "related": 8, "label": 12, "group": 12,
+           "edge": 16, "indent": 24}
+_STYLE_SPACING = {"related": QStyle.PM_LayoutHorizontalSpacing,
+                  "edge": QStyle.PM_LayoutLeftMargin}
+#: An unfocused or inactive selection: the selection over the base at
+#: this opacity (Windows' own is the window grey, #f0f0f0 on white).
+_RESTING_SELECTION_ALPHA = 0.35
+
 #: The dynamic property naming a tinted widget's role (``""``: none).
 ROLE_PROPERTY = "o4_theme_role"
 _RENDER_PROP = "o4_theme_render"
+_SELECTION_PROP = "o4_theme_selection"
 _SCHEMES = {"light": Qt.ColorScheme.Light, "dark": Qt.ColorScheme.Dark}
 
 
@@ -89,6 +109,7 @@ class _State:
     appearance = "system"
     own_palette = False
     sentinel = None
+    contrast = None                   # None: the platform's; True/False forced
 
 
 class _Sentinel(QWidget):
@@ -116,12 +137,15 @@ def _platform_style() -> Optional[str]:
     return None
 
 
-def install(app, appearance: str = "system", style: Optional[str] = None
-            ) -> None:
+def install(app, appearance: str = "system", style: Optional[str] = None,
+            contrast: Optional[bool] = None) -> None:
     """Choose the window's style (``style`` names one; None: the
     platform's, see above), apply ``appearance`` and follow the OS.  Call
     right after the QApplication exists, before the first widget and
-    before any proxy style wraps it."""
+    before any proxy style wraps it.  ``contrast`` True takes the
+    Contrast-theme look whatever the platform says (the screenshot tool's
+    forced high-contrast palette); None follows the platform."""
+    _State.contrast = contrast
     style = style or _platform_style()
     if style:
         if app.setStyle(style) is None:
@@ -200,6 +224,8 @@ def _scheme() -> str:
 
 
 def _high_contrast() -> bool:
+    if _State.contrast is not None:
+        return _State.contrast
     app = QApplication.instance()
     if app is None:
         return False
@@ -262,6 +288,61 @@ def render(label, html: Callable[[], str]):
     return label
 
 
+def space(name: str) -> int:
+    """The spacing ``name`` of :data:`SPACING` in px: the Fluent value on
+    Windows, the style's own layout metric elsewhere where it has one;
+    ``indent`` is the style's check box indicator and its gap."""
+    metric = _STYLE_SPACING.get(name)
+    app = QApplication.instance()
+    if name == "indent" and app is not None:
+        style = app.style()
+        return (style.pixelMetric(QStyle.PM_IndicatorWidth)
+                + style.pixelMetric(QStyle.PM_CheckBoxLabelSpacing))
+    if metric is not None and app is not None and sys.platform != "win32":
+        value = app.style().pixelMetric(metric)
+        if value >= 0:
+            return value
+    return SPACING[name]
+
+
+def margins(*names) -> tuple:
+    """``setContentsMargins`` arguments from :data:`SPACING` names (0 for
+    none): one name for all four sides, else left, top, right, bottom."""
+    if len(names) == 1:
+        names = names * 4
+    if len(names) != 4:
+        raise ValueError("one name or four: %r" % (names,))
+    return tuple(space(name) if name else 0 for name in names)
+
+
+def keep_selection_visible(view):
+    """Keep ``view``'s selection readable while another control has the
+    focus or the window is in the background: Windows' own inactive
+    selection is the window grey (#f0f0f0 on #ffffff light, #1e1e1e on
+    #2d2d2d dark, Fusion and windows11), which reads as no selection.
+    The resting selection is the platform's selection over the base;
+    the text stays the base's.  Follows every scheme change.  Returns
+    ``view``."""
+    view.setProperty(_SELECTION_PROP, True)
+    _apply_selection(view)
+    return view
+
+
+def _apply_selection(view) -> None:
+    palette = _app_palette()
+    selection = palette.color(QPalette.Active, QPalette.Highlight)
+    text = palette.color(QPalette.Active, QPalette.HighlightedText)
+    if not _high_contrast():
+        selection = _opaque(selection, palette.color(QPalette.Active,
+                                                     QPalette.Base),
+                            _RESTING_SELECTION_ALPHA)
+        text = palette.color(QPalette.Active, QPalette.Text)
+    own = QPalette()                   # only these roles; the rest inherit
+    own.setColor(QPalette.Inactive, QPalette.Highlight, selection)
+    own.setColor(QPalette.Inactive, QPalette.HighlightedText, text)
+    view.setPalette(own)
+
+
 def _caption_points() -> float:
     """The note size at Actual Size: the platform's Caption."""
     return max(_CAPTION_FLOOR, QTTEXT.base_points() * _CAPTION_RATIO)
@@ -311,6 +392,8 @@ def _refresh() -> None:
             role = widget.property(ROLE_PROPERTY)
             if role:
                 _apply(widget, role)
+            if widget.property(_SELECTION_PROP):
+                _apply_selection(widget)
             html = widget.property(_RENDER_PROP)
             if callable(html):
                 widget.setText(html())

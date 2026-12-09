@@ -128,8 +128,9 @@ def test_the_loader_stamps_each_end_through_the_threshold_join(tmp_path):
     assert [r.instrument for r in a.runways] == [True, True, False]
     # the stamp (owner RULINGS 2026-11-07a, ``approach.design_letter``): no
     # precision-marked end caps all three at B, the fixture's largest 1301
-    # ramp class C lifts them to C (45.72 m E, 100 ft C, 75 ft B by width)
-    assert [(r.code_number, r.code_letter) for r in a.runways] == [(4, "C"), (4, "C"), (1, "C")]
+    # ramp class C lifts them toward C (45.72 m E, 100 ft C, 75 ft B by
+    # width), never above the width letter (12-09r): the 75 ft one stays B
+    assert [(r.code_number, r.code_letter) for r in a.runways] == [(4, "C"), (4, "C"), (1, "B")]
 
 
 # ── §2.B the RAOA end filter, and the published read ─────────────────────

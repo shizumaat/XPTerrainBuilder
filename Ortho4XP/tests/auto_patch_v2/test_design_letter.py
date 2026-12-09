@@ -4,7 +4,8 @@
 
 * row-100 markings CAP it: no precision-marked end -> at most B;
 * the airport's largest row-1301 ramp-start size class LIFTS it
-  to the same letter (C -> C ... F -> F; master 2026-11-07);
+  toward the same letter (C -> C ... F -> F; master 2026-11-07), never
+  above the runway's own width letter (owner RULINGS 2026-12-09r);
 * pavement width is the tie-breaker; a runway with markings 0 at an
   airport with no 1301 class carries no witness and reads its width;
 * the wide-runway floor (law key, default on): 150 ft never reads below C;
@@ -54,9 +55,11 @@ def test_1301_size_class_rides_on_its_ramp_start():
 @pytest.mark.parametrize("width_m, marks, ramp, want", [
     (100 * FT, (1, 2), ("A",) * 7, "B"),     # KSBS 14/32: NPI, ramp A -> B
     (100 * FT, (2, 3), ("A",), "C"),         # a precision end lifts the cap
-    (75 * FT, (2, 2), ("C",), "C"),          # ramp C lifts a 75 ft runway
-    (60 * FT, (1, 1), ("E",), "E"),          # the same letter (wingspan class)
-    (60 * FT, (0, 0), ("F",), "F"),          # KLAX custom class: markings 0, ramp F
+    (100 * FT, (2, 2), ("C",), "C"),         # ramp C lifts a 100 ft runway
+    (100 * FT, (1, 1), ("E",), "C"),         # ... only up to its width letter (12-09r)
+    (75 * FT, (2, 2), ("D",), "B"),          # KBIL 07/25: 75 ft at a D-ramp airport
+    (60 * FT, (0, 0), ("F",), "A"),          # markings 0, ramp F: width letter A
+    (200 * FT, (0, 0), ("F",), "F"),         # a 200 ft runway takes the F lift
     (150 * FT, (3, 3), ("D",), "E"),         # width breaks the tie above the lift
     (150 * FT, (2, 2), ("B",), "C"),         # the wide-runway floor
     (40.0, (0, 0), (), "D"),                 # no witness: width, uncapped
@@ -73,6 +76,20 @@ def test_ksbs_zone2_is_b_ii_not_c(faa):
     assert zone2_half_width_m(faa, "runway", 3, letter, RC.INSTRUMENT) == 22.9
     assert zone2_half_width_m(faa, "runway", 3, RC.runway_code_letter(faa, 100 * FT),
                               RC.INSTRUMENT) == 76.2
+
+
+def test_ramp_lift_never_above_width_letter(faa):
+    """12-09r: letter = max(capped letter, min(ramp lift, width letter))."""
+    for width_m in (60 * FT, 75 * FT, 100 * FT, 40.0, 150 * FT, 70.0):
+        wl = RC.runway_code_letter(faa, width_m)
+        for prec in (None, False, True):
+            for ramp in ("C", "D", "E", "F"):
+                assert RC.runway_code_letter(faa, width_m, prec, ramp) <= max(
+                    wl, RC.runway_code_letter(faa, width_m, prec, None))
+    # KBIL 07/25 (75 ft, NPI, D ramp): B-II zone 2, not D
+    letter = RC.runway_code_letter(faa, 75 * FT, False, "D")
+    assert letter == "B"
+    assert zone2_half_width_m(faa, "runway", 3, letter, RC.INSTRUMENT) == 22.9
 
 
 def test_floor_is_a_law_key(faa):

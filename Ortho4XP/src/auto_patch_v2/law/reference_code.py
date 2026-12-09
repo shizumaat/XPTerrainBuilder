@@ -64,8 +64,8 @@ class ReferenceCode:
     taxi_width_tolerance_m: float = 0.5
     #: THE DESIGN-LETTER WITNESSES (owner RULINGS 2026-11-07a): the letter a
     #: runway with no precision-marked end is capped at, and the letter the
-    #: airport's largest 1301 ramp-start ICAO size class lifts every runway
-    #: to (a class not listed lifts nothing)
+    #: airport's largest 1301 ramp-start ICAO size class lifts a runway to,
+    #: never above its width letter (12-09r; a class not listed lifts nothing)
     non_precision_cap_letter: str = "B"
     ramp_lift_letter: _t.Mapping[str, str] = _dc.field(default_factory=dict)
     #: THE WIDE-RUNWAY FLOOR (master 2026-11-07, proposed to the owner for
@@ -115,7 +115,9 @@ def runway_code_letter(law: "Law", width_m: float, precision: bool | None = None
     ``non_precision_cap_letter`` where no end carries precision markings
     (``precision`` False — visual / non-precision), then lifted to the
     ``ramp_lift_letter`` of ``ramp_class``, the airport's largest 1301
-    ramp-start size class.  A runway ``wide_runway_floor_width_m`` wide or
+    ramp-start size class, but never above the width letter (owner RULINGS
+    2026-12-09r: a runway too narrow for the ramp's class is not built
+    for it).  A runway ``wide_runway_floor_width_m`` wide or
     wider never reads below ``wide_runway_floor_letter`` where
     ``wide_runway_floor`` is on.  ``precision=None`` states no marking
     witness and reads the width letter uncapped."""
@@ -126,7 +128,7 @@ def runway_code_letter(law: "Law", width_m: float, precision: bool | None = None
     if rc.wide_runway_floor and float(width_m or 0.0) >= float(rc.wide_runway_floor_width_m):
         letter = max(letter, min(width_letter, str(rc.wide_runway_floor_letter)))
     lift = (rc.ramp_lift_letter or {}).get(str(ramp_class or "").upper())
-    return max(letter, str(lift)) if lift else letter
+    return max(letter, min(str(lift), width_letter)) if lift else letter
 
 
 def largest_ramp_class(classes: _t.Iterable[str | None]) -> str | None:

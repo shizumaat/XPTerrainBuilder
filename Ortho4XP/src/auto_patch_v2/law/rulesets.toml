@@ -131,7 +131,10 @@ taxi_width_tolerance_m = 0.5
 # most B) ...
 non_precision_cap_letter = "B"
 # ... and the airport's largest row-1301 ramp-start ICAO size class lifts
-# every runway to the SAME letter (master 2026-11-07, refining 11-07a's
+# each runway toward that letter, but never above the runway's own width
+# letter (owner RULINGS 2026-12-09r: an airport has runways of different
+# sizes for different aircraft; a 75 ft runway at a D-ramp airport stays B)
+# (master 2026-11-07, refining 11-07a's
 # "D or E -> D": the 1301 class is the ICAO wingspan class and the
 # letter-keyed tables — EAT tail height — are wingspan-driven; the FAA RSA
 # table maps C-F to one width).  A or B lifts nothing.

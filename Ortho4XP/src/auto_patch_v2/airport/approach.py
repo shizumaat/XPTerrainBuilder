@@ -71,9 +71,9 @@ def design_letter(law: "Law", rw: _t.Any, ramp_class: str | None) -> str:
     """THE DESIGN LETTER of an apt.dat runway ``rw`` (owner RULINGS
     2026-11-07a; ``reference_code.runway_code_letter``): its width letter,
     capped where no end carries precision markings, lifted by the
-    airport's ``ramp_class``.  A runway whose markings are all 0 (none
-    authored) at an airport with no 1301 class carries NO witness and reads
-    its width letter uncapped."""
+    airport's ``ramp_class`` up to at most its width letter (12-09r).  A
+    runway whose markings are all 0 (none authored) at an airport with no
+    1301 class carries NO witness and reads its width letter uncapped."""
     marks = tuple(int(m) for m in getattr(rw, "markings", (0, 0)) or (0, 0))
     if not any(marks) and not ramp_class:
         return runway_code_letter(law, rw.width_m)

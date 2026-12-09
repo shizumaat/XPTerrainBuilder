@@ -6966,10 +6966,7 @@ def _write_inset_completion_stamp(tile):
         # than re-deriving a second answer.
         stamp["selected"] = sorted(
             getattr(tile, "inset_selection_keys", None) or [])
-        stamp["insets"] = sorted(
-            os.path.basename(path)
-            for path in list_cached_inset_dems(tile.lat, tile.lon)
-        )
+        stamp["insets"] = _cached_inset_names(tile.lat, tile.lon)
         path = inset_completion_stamp_path(tile.lat, tile.lon)
         payload = json.dumps(stamp, indent=2, sort_keys=True)
         try:                   # absent, unreadable or different: write it
@@ -7094,6 +7091,33 @@ def version_stale_capability_free_negatives(lat, lon,
                                              definition))
                 )
     return out
+
+
+def _cached_inset_names(lat, lon):
+    """The sorted file names of the tile's cached inset rasters -- the
+    ``insets`` list the completion stamp records."""
+    return sorted(os.path.basename(path)
+                  for path in list_cached_inset_dems(lat, lon))
+
+
+def inset_completion_stamp_settled(tile) -> bool:
+    """:func:`is_cached`, AND the stamp lists exactly the rasters on disk
+    -- else the next pass REWRITES it (:func:`_write_inset_completion_stamp`
+    compares the same list).  KMSO 2026-12-09: an inset fetched since the
+    stamp (MTMSL1M's own) left ``is_cached`` true, and every build's pass
+    then wrote the shared ``complete.json``."""
+    if not is_cached(tile):
+        return False
+    if not insets_enabled_for_tile(tile):
+        return True
+    try:
+        with open(inset_completion_stamp_path(tile.lat, tile.lon),
+                  "r") as handle:
+            stamp = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    return (sorted(stamp.get("insets") or [])
+            == _cached_inset_names(tile.lat, tile.lon))
 
 
 def is_cached(tile) -> bool:

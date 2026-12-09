@@ -973,7 +973,7 @@ def unsettled_inset_stamp_rows(state, lat, lon) -> list:
         return []
     try:
         import O4_Airport_Elevation_Insets as INSETS
-        if INSETS.is_cached(_configured_tile(lat, lon)):
+        if INSETS.inset_completion_stamp_settled(_configured_tile(lat, lon)):
             return []
         stamp = INSETS.inset_completion_stamp_path(lat, lon)
     except Exception as exc:
@@ -2849,7 +2849,7 @@ def _resettle_inset_stamp(lat, lon, prog) -> list:
     import O4_File_Names as FNAMES
 
     tile = _configured_tile(lat, lon)
-    if INSETS.is_cached(tile):
+    if INSETS.inset_completion_stamp_settled(tile):
         return []
     if not os.path.isfile(FNAMES.osm_cached(lat, lon, "airports")):
         return []           # refused for the layer, by name, elsewhere
@@ -2862,7 +2862,7 @@ def _resettle_inset_stamp(lat, lon, prog) -> list:
               f"completion stamp of {lat:+d}{lon:+d} no longer settles the "
               f"tile — re-running the tile's inset pass as a build would")
     INSETS.ensure_insets_for_tile(tile, dico, refresh=False)
-    if not INSETS.is_cached(tile):
+    if not INSETS.inset_completion_stamp_settled(tile):
         raise SystemExit(
             f"REFUSING: --refresh-data dem re-ran the inset pass of tile "
             f"{lat:+d}{lon:+d} and its completion stamp {stamp} STILL does "

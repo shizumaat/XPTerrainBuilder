@@ -42,18 +42,19 @@ V2 THE LINKS (12-02a (2)):
   ``[placement] contents_min_fraction`` inside a group's outline grown by
   ``TOUCH_M`` is that group's CONTENTS (09-18r) and links nothing.  A host
   is a group of two or more nodes, or of one solid.
-* THE BURIED GAP (RULINGS 2026-12-08l, 12-08x, 12-07d; #2420): a part drawn
-  wholly under its zero (its top more than ``touch_graph.VETO_M`` below
-  it) and a part of the SAME anchor family (one unit: one frame, their
-  authored heights comparable before any seat) whose height spans
-  (``base_y`` to ``base_y + height_m``) lie more than ``VETO_M`` apart are
-  separate however they overlap in plan -- no L1/L2 link, no L3 contents.
-  The ground lies between them where X-Plane draws the row, so their plan
-  overlap is no visible touch (KDEN's cargo buildings: an LOD file's 2 m
-  cube 49 m under the floor joined the building in plan and seated it
-  51 m up).  Parts above the ground are read in plan as before (a canopy
-  over a roof is the owner's open question of 12-08p); parts of two
-  families are read in plan alone: their frames meet only at the seat.
+* THE BURIED GAP (RULINGS 2026-12-08l, 12-08x, 12-07d; #2420): a part
+  drawn wholly under its zero (its top more than ``touch_graph.VETO_M``
+  below it) and wholly under the outline of a part of the SAME anchor
+  family (one unit: one frame, their authored heights comparable before
+  any seat), their height spans (``base_y`` to ``base_y + height_m``)
+  more than ``VETO_M`` apart, are separate however they overlap in plan:
+  no L1/L2 link, no L3 contents.  The ground and the part over it lie
+  between them, so the overlap is no visible touch (KDEN's cargo
+  buildings: an LOD file's 2 m cube 49 m under the floor joined the
+  building and seated it 51 m up).  An open trench's contents beside its
+  rim, and parts above the ground (a canopy over a roof, the owner's open
+  question of 12-08p), are read in plan as before; parts of two families
+  are read in plan alone: their frames meet only at the seat.
 
 A group's id is the ``pid`` of its first part in partition order."""
 from __future__ import annotations
@@ -355,12 +356,13 @@ def _free_lines(units, ground: set, rings: dict, at: dict, reach_m: float) -> se
     return out
 
 
-def _vertical_gap(frames: _t.Sequence[str], parts: _t.Sequence[_t.Any], h: np.ndarray
-                  ) -> _t.Callable[[np.ndarray, np.ndarray], np.ndarray]:
+def _vertical_gap(frames: _t.Sequence[str], parts: _t.Sequence[_t.Any], h: np.ndarray,
+                  polys: np.ndarray) -> _t.Callable[[np.ndarray, np.ndarray], np.ndarray]:
     """``apart(a, c)``: per pair of part indices, both of one anchor family
     (``frames``, the unit id of each part's member), the lower wholly under
-    the zero, their height spans more than ``touch_graph.VETO_M`` apart
-    (module doc, THE BURIED GAP)."""
+    the zero and under the upper's outline (``polys``), their height spans
+    more than ``touch_graph.VETO_M`` apart (module doc, THE BURIED GAP)."""
+    import shapely
     from .touch_graph import VETO_M
     _ids, fam = np.unique(np.asarray(frames, dtype=object).astype(str), return_inverse=True)
     lo = np.fromiter((float(getattr(p, "base_y", 0.0) or 0.0) for p in parts),
@@ -369,7 +371,12 @@ def _vertical_gap(frames: _t.Sequence[str], parts: _t.Sequence[_t.Any], h: np.nd
 
     def apart(a: np.ndarray, c: np.ndarray) -> np.ndarray:
         gap = np.maximum(lo[c] - hi[a], lo[a] - hi[c])
-        return (fam[a] == fam[c]) & (gap > VETO_M) & (np.minimum(hi[a], hi[c]) < -VETO_M)
+        out = (fam[a] == fam[c]) & (gap > VETO_M) & (np.minimum(hi[a], hi[c]) < -VETO_M)
+        k = np.flatnonzero(out)
+        if len(k):
+            up, dn = np.where(lo[a[k]] > lo[c[k]], a[k], c[k]), np.where(lo[a[k]] > lo[c[k]], c[k], a[k])
+            out[k] = shapely.covers(polys[up], polys[dn])
+        return out
     return apart
 
 
@@ -411,7 +418,7 @@ def view(units: _t.Sequence[_t.Any], law: _t.Any, ground: _t.Collection[str] = (
     leaf = ~solid & ~free
     node = ~free & ~sheet
     frame_of = {m.id: str(u.id) for u in units for m in u.members}
-    apart = _vertical_gap([frame_of.get(m.id, "") for m in owners], parts, h)
+    apart = _vertical_gap([frame_of.get(m.id, "") for m in owners], parts, h, polys)
     edges = [np.zeros((0, 2), dtype=np.int64)]
     _link(polys, node, rules.touch_gap_m, edges, apart)
     root = _link(polys, solid, rules.reach_m, edges, apart)

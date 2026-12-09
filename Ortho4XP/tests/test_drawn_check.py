@@ -695,7 +695,7 @@ def test_a_bare_inset_name_resolves_in_the_data_repo_layout(tmp_path, monkeypatc
     monkeypatch.setattr(pf, "ELEVATION_ROOT", tmp_path)
     patch = tmp_path / "X_auto.patch.osm"
     patch.write_text("<osm><bounds o4_dem='spec:ab;insets:XXXX_usgs3dep.tif|cd'/></osm>",
-                     encoding="utf-8")
+                     encoding="utf-8", newline="\n")
     assert pf.inset_path(str(patch)) == str(tif)
 
 

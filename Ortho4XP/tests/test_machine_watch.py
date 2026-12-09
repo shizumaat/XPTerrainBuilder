@@ -499,9 +499,12 @@ def test_a_paused_pool_is_no_stalled_pool():
 
 @posix
 def test_the_watch_runs_from_the_ledger_not_the_starting_tree(launches):
-    """A daemon started from a lane worktree pinned it (``down`` refused)."""
+    """A daemon started from a lane worktree pinned it (``down`` refused).
+    Its script is the staged copy, and it moves there itself (``run``):
+    a ``cwd=`` would make CPython fork, not posix_spawn (#2259)."""
     WATCH.ensure_running()
     argv, kw = launches[0]
     home = os.path.join(MEM.ledger_dir(), "daemon-src")
-    assert kw["cwd"] == home and argv[1] == os.path.join(home, "O4_Machine_Watch.py")
+    assert "cwd" not in kw and kw["close_fds"] is False
+    assert argv[1] == os.path.join(home, "O4_Machine_Watch.py")
     assert os.path.isfile(os.path.join(home, "O4_Machine_Shed.py"))

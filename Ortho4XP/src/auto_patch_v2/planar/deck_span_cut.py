@@ -36,6 +36,7 @@ import math
 import typing as _t
 
 from ..geom.deck_spans import SpanCut, span_cut, span_pieces
+from ..model.planar import DECK_AT_GRADE_MARK
 
 __all__ = ["MARK", "span_split", "at_grade_cells"]
 
@@ -213,7 +214,7 @@ def _on_airside(plan: _t.Any, airport: _t.Any, law: _t.Any, piece: _t.Any) -> _t
 
 
 #: the evidence mark of a cell the at-grade deck plan cut
-MARK = "deck_at_grade"
+MARK = DECK_AT_GRADE_MARK
 
 
 def at_grade_cells(classification: _t.Any, airport: _t.Any, law: _t.Any,

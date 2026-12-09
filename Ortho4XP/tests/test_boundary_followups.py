@@ -121,6 +121,10 @@ def frame_sandbox(monkeypatch, tmp_path):
                         lambda lat, lon: str(tmp_path / "osm"))
     monkeypatch.setattr(VMAP.FNAMES, "airport_inset_directory",
                         lambda lat, lon: str(tmp_path / "insets"))
+    # the frame lock (#2384) sits in the tile's elevation block, the folder
+    # the insets folder lives in (created before the lock is taken)
+    monkeypatch.setattr(VMAP.FRAME_LOCK, "lock_path",
+                        lambda lat, lon: str(tmp_path / ".frame.lock"))
     monkeypatch.setattr(VMAP.OSM, "OSM_layer", lambda: object())
 
     def fake_osm(queries, layer, lat, lon, tags, cached_suffix=""):

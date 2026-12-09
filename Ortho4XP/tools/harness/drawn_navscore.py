@@ -437,6 +437,9 @@ def _surface(args):
 
 
 def main(argv=None) -> int:
+    # the console is UTF-8 before anything prints (#171, #125)
+    import O4_Console_Encoding as _o4console
+    _o4console.configure_console_streams()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("reading", nargs="?", help="a drawn_gate --json reading")
     ap.add_argument("--icao", default=None, help="the law's airport (default: the reading's)")

@@ -140,6 +140,19 @@ BEYOND = "#beyond"
 #: at the sheet's heights (``constraints/sheet_pins``) -- no flat level, so a
 #: bank-class face (:func:`is_bank_ref`): the pad's flatness never reads it
 SHEET_SUFFIX = "#sheet"
+#: the ``kind`` of a graded level's ``registries.landings`` record
+#: (``airport/sheet_level`` mints it; ``planar/sheet_cut`` and the
+#: constraints read it -- here so every layer may)
+SHEET_KIND = "sheet_level"
+#: the evidence mark of a cell the at-grade deck plan cut
+#: (``planar/deck_span_cut.MARK``; read by ``constraints/unrouted_pavement``)
+DECK_AT_GRADE_MARK = "deck_at_grade"
+
+
+def page_of(ref) -> str:
+    """The pavement page a face or cell ref names (a cut piece
+    ``<ref>#<k>`` is its page's)."""
+    return str(ref).partition("#")[0]
 
 
 def is_sheet_ref(ref: object) -> bool:

@@ -66,10 +66,18 @@ def test_a_two_floor_unit_gets_one_slice(law):
     assert "building7/p1" in counts["low_level_underside_list"]
 
 
-def test_a_ramp_gets_no_level_but_a_graded_sheet(law):
+def test_a_ramp_gets_no_level_but_a_graded_sheet(law, monkeypatch):
     # RULINGS 2026-12-09l Q1: a sloped floored sheet is no flat level; the
-    # ground follows it as a GRADED LEVEL (``airport/sheet_level``)
+    # ground follows it as a GRADED LEVEL (``airport/sheet_level``) -- only
+    # for a group holding a wall-enclosed pocket (RULINGS 2026-12-09q,
+    # ``planar/sheet_cut.walled_gids``): without one, no sheet either
+    from auto_patch_v2.planar import sheet_cut
     e, _n = _grid()
+    monkeypatch.setattr(sheet_cut, "walled_gids", lambda airport, law: frozenset())
+    out, reg, counts = _run(-0.08 * e, law)
+    assert not reg.landings and "low_level_sheets" not in counts
+    assert not any(r.ref.endswith("#sheet") for r in out)
+    monkeypatch.setattr(sheet_cut, "walled_gids", lambda airport, law: frozenset({5}))
     out, reg, counts = _run(-0.08 * e, law)
     assert not [r for r in reg.landings.values() if r.get("kind") != "sheet_level"]
     assert counts["low_level_sheets"] == 1

@@ -189,7 +189,8 @@ def window(qapp, tmp_path, monkeypatch):
     import O4_Qt_GUI as GUI
 
     prefs = tmp_path / "prefs.json"
-    prefs.write_text(json.dumps({"output_dir": str(tmp_path)}), encoding="utf-8")
+    prefs.write_text(json.dumps({"output_dir": str(tmp_path)}), encoding="utf-8",
+                     newline="\n")
     monkeypatch.setattr(GUI, "PREFS_FILE", str(prefs))
     monkeypatch.setattr(GUI.FNAMES, "Tile_dir", str(tmp_path))
     monkeypatch.setattr(GUI, "TILE_SCAN_CACHE_FILE", str(tmp_path / "scan.json"))

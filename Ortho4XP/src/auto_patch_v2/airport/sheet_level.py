@@ -51,13 +51,12 @@ import typing as _t
 import numpy as np
 
 from ..geom.underside_map import SHEET_STEP_M
+from ..model.planar import SHEET_KIND
 from .underside_levels import LEVEL_DZ, _Contacts, _flat, _lowest, _shift
 
 __all__ = ["SHEET_KIND", "SOURCE", "SheetGrid", "SheetPiece", "plan_cells",
            "shade_cells", "sheet_pieces", "sheet_law"]
 
-#: the ``kind`` of a graded level's ``registries.landings`` record
-SHEET_KIND = "sheet_level"
 #: its ``source``
 SOURCE = "sheet"
 

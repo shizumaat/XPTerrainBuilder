@@ -13551,7 +13551,8 @@ def run_checks(
                         [w for v in open_features.values() for w in v],
                         proximity_m, wall_lines, exempt=_hair_exempt))
     # RULINGS 2026-12-04l: the same-unit level pairs, counted and printed
-    if family_out is not None:
+    # (only when there are any: the census reads an absent key as none)
+    if family_out is not None and _hair_exempt:
         family_out["_hairline_pair_exempt"] = dict(_hair_exempt)
     if _hair_exempt and not quiet:
         print(f"  ({_hair_exempt.get('base_plane_step', 0)} hairline_pair vertex(es) beside "
@@ -13902,7 +13903,8 @@ def run_checks(
         late_unknown=_late_unknown, late_floor_m=_late_floor_m,
         weld_nodes=_weld_nodes, exempt=_cross_exempt) if not _across(r.pt_a, r.pt_b)])
     # RULINGS 2026-12-04j: the same-unit level pairs, counted and printed
-    if family_out is not None:
+    # (only when there are any: the census reads an absent key as none)
+    if family_out is not None and _cross_exempt:
         family_out["_cross_shape_exempt"] = dict(_cross_exempt)
     if _cross_exempt and not quiet:
         print(f"  ({_cross_exempt.get('base_plane_step', 0)} cross_shape row(s) between "

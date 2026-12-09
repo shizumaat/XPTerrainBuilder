@@ -256,3 +256,20 @@ def test_a_pad_with_no_room_to_weld_is_refused_and_a_road_hosts_none():
         pm, z = _sloped_lot(_box(0, 0, 100, 100), role, **kw)
         _law, _ap, _s, (_pm2, _z2, _c, rep) = _hosted_run(pm, z, _box(30, 30, 60, 60))
         assert rep["cut"]["hosted"] == 0 and rep["cut"]["held_ground"] == 1
+
+
+def test_the_welded_host_is_sampled_by_the_mover_tool():
+    """``tools/standing_movers.host_moves`` (G1 for a weld, which moves no
+    vertex): a planar lot outside the pad and collar does not move; inside
+    them the pad's 0.3 m step shows."""
+    import importlib
+    import pathlib
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+    sm = importlib.import_module("standing_movers")
+    pm, z = _sloped_lot(_box(0, 0, 100, 100))
+    _law, ap, _s, (pm2, sol2, _c, _r) = _hosted_run(pm, z, _box(30, 30, 60, 60))
+    (h,) = sm.host_moves({"icao": "TEST", "pm": pm2, "z": sol2.z, "airport": ap},
+                         {"pm": pm, "z": z}, step=2.0)
+    assert h["host_ref"] == "lot" and h["samples"] > 2000
+    assert abs(h["host"][0]) < 1e-6 and 0.2 < abs(h["weld"][0]) <= 0.31

@@ -15,8 +15,15 @@ Both sides are ``--solved-out`` pickles of one capture (``pm``, ``z``,
 ``airport``); ``tools/v2_solve_replay.py --moved-against CTL`` calls
 :func:`mover_table` on the arm it just solved.
 
+``--hosts STEP`` (lane lb12g3c): a host a G3b pad was WELDED into
+(``pipeline/group_pad_weld``) keeps every vertex, so the vertex table cannot
+see its surface change; this samples each welded host on a ``STEP`` m grid
+on both solves (the faces' own triangulation, ``constraints/face_index``)
+and reports the largest move OUTSIDE the pad and its collar (``host``: the
+host re-drawn round its new hole) and inside them (``weld``).
+
     venv/bin/python tools/standing_movers.py ARM_SOLVED.pkl CTL_SOLVED.pkl
-        [--join 0.05] [--top 8] [--json OUT]
+        [--join 0.05] [--top 8] [--json OUT] [--hosts STEP]
 
 Nothing here names an airport."""
 from __future__ import annotations
@@ -32,7 +39,7 @@ import json  # noqa: E402
 import pickle  # noqa: E402
 import typing as _t  # noqa: E402
 
-__all__ = ["mover_table", "table_lines", "BARS"]
+__all__ = ["mover_table", "table_lines", "host_moves", "BARS"]
 
 #: the move bars (m) the table counts over
 BARS = (0.01, 0.05, 0.1, 0.5)
@@ -124,6 +131,52 @@ def table_lines(tab: dict, label: str = "") -> list[str]:
     return out
 
 
+def host_moves(arm: dict, ctl: dict, step: float = 2.0) -> list[dict]:
+    """``--hosts`` (module doc): per welded pad of the arm, its host's
+    largest surface move outside the pad and collar (``host``) and inside
+    them (``weld``), each ``(dz, lat, lon)``, and the samples read."""
+    import numpy as np
+    from shapely.geometry import Point, Polygon
+
+    from auto_patch_v2.constraints.face_index import FaceIndex
+    from auto_patch_v2.law import Law
+    law = Law.for_airport(arm["icao"])
+    pa, pc = arm["pm"], ctl["pm"]
+    fa, fc = FaceIndex(pa, law), FaceIndex(pc, law)
+    to_ll = arm["airport"].frame.transformers()[1]
+
+    def read(fi, z, p):
+        t = fi.terms_at(p)
+        tot = sum(w for _v, w in t or ())
+        if not t or tot <= 0.0:
+            return None, None
+        return sum(w * float(z[v]) for v, w in t) / tot, fi.pm.faces[fi._face_at(p)]
+    out = []
+    for r in (p for p in getattr(pa, "group_pads", ()) or () if p.get("host_face") is not None):
+        h = pc.faces[int(r["host_face"])]
+        rings = [[pc.vertices[v].xy for v in pc.ring_vertices(c)] for c in (h.ring, *h.holes)]
+        host = Polygon(rings[0], rings[1:]).buffer(0.0)
+        x0, y0, x1, y1 = host.bounds
+        best = {"host": (0.0, None, None), "weld": (0.0, None, None)}
+        n = 0
+        for x in np.arange(x0, x1, step):
+            for y in np.arange(y0, y1, step):
+                if not host.contains(Point(x, y)):
+                    continue
+                zc, _f = read(fc, ctl["z"], (x, y))
+                za, f = read(fa, arm["z"], (x, y))
+                if zc is None or za is None:
+                    continue
+                n += 1
+                key = "weld" if f is not None and f.id in (r["face"], r["collar_face"]) else "host"
+                if abs(za - zc) > abs(best[key][0]):
+                    la, lo = to_ll(x, y)
+                    best[key] = (round(float(za - zc), 3), round(float(la), 7), round(float(lo), 7))
+        out.append({"ref": r["ref"], "host_ref": str(h.ref), "role": h.role,
+                    "m2": round(host.area), "samples": n, **best})
+    return out
+
+
 def _load(path: str) -> dict:
     with open(path, "rb") as fh:
         return pickle.load(fh)
@@ -138,14 +191,21 @@ def main(argv=None) -> int:
     ap.add_argument("--join", type=float, default=0.05)
     ap.add_argument("--top", type=int, default=8)
     ap.add_argument("--json", default=None)
+    ap.add_argument("--hosts", type=float, default=None, metavar="STEP",
+                    help="also sample each welded host's surface on this grid (m)")
     a = ap.parse_args(argv)
     arm = _load(a.arm)
     to_ll = arm["airport"].frame.transformers()[1]
-    pm_a, z_a = arm["pm"], arm["z"]
-    del arm
     ctl = _load(a.control)
-    tab = mover_table(pm_a, z_a, ctl["pm"], ctl["z"], to_ll, a.join, a.top)
+    tab = mover_table(arm["pm"], arm["z"], ctl["pm"], ctl["z"], to_ll, a.join, a.top)
     print("\n".join(table_lines(tab)))
+    if a.hosts:
+        tab["hosts"] = host_moves(arm, ctl, a.hosts)
+        for h in tab["hosts"]:
+            print(f"  WELDED HOST {h['host_ref']} ({h['role']}, {h['m2']} m2) of {h['ref']}: "
+                  f"{h['samples']} samples; outside the pad and collar moved "
+                  f"{h['host'][0]:+.3f} m at {h['host'][1]},{h['host'][2]}; pad and collar "
+                  f"{h['weld'][0]:+.3f} m at {h['weld'][1]},{h['weld'][2]}")
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump(tab, fh, indent=1)

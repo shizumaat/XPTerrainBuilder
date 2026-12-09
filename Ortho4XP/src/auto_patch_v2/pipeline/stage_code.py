@@ -376,6 +376,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.neck_road",
         "auto_patch_v2.classify.pad_sunk",
         "auto_patch_v2.classify.pad_touch",
+        "auto_patch_v2.classify.portal_deck",
         "auto_patch_v2.classify.reachability",
         "auto_patch_v2.classify.retaining_wall",
         "auto_patch_v2.classify.ribbon_mint",
@@ -739,6 +740,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.neck_road",
         "auto_patch_v2.classify.pad_sunk",
         "auto_patch_v2.classify.pad_touch",
+        "auto_patch_v2.classify.portal_deck",
         "auto_patch_v2.classify.ramp_runout",
         "auto_patch_v2.classify.reachability",
         "auto_patch_v2.classify.retaining_wall",
@@ -1803,6 +1805,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.neck_road",
         "auto_patch_v2.classify.pad_sunk",
         "auto_patch_v2.classify.pad_touch",
+        "auto_patch_v2.classify.portal_deck",
         "auto_patch_v2.classify.reachability",
         "auto_patch_v2.classify.retaining_wall",
         "auto_patch_v2.classify.ribbon_mint",
@@ -2695,7 +2698,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     classify.lot_evidence classify.lot_roads
     classify.neck classify.neck_road classify.open_default
     classify.pad_cut_corridor classify.pad_sunk classify.pad_touch classify.retaining_wall
-    airport.wall_sides classify.wall_cutback model.wall_reach
+    airport.wall_sides classify.wall_cutback model.wall_reach classify.portal_deck
     classify.ribbon_mint classify.roles classify.rules classify.sources
     classify.end_pad classify.island_spurs classify.wrap_page
     classify.taxi_letter classify.taxi_shoulder
@@ -3003,7 +3006,7 @@ CODE_MODULES["solve"] = _mods("""
     classify.neck classify.neck_road classify.open_default
     classify.pad_cut_corridor classify.pad_sunk classify.pad_touch classify.ramp_runout
     classify.retaining_wall
-    airport.wall_sides classify.wall_cutback model.wall_reach
+    airport.wall_sides classify.wall_cutback model.wall_reach classify.portal_deck
     classify.ribbon_mint classify.roles classify.rules
     classify.end_pad classify.island_spurs classify.wrap_page
     classify.sources classify.taxi_letter classify.taxi_shoulder classify.throat
@@ -3238,7 +3241,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     classify.lot_roads classify.neck classify.neck_road classify.open_default classify.pad_road_exit
     classify.pad_cut_corridor classify.pad_sunk classify.pad_touch
     classify.ramp_runout classify.retaining_wall
-    airport.wall_sides classify.wall_cutback model.wall_reach classify.ribbon_mint
+    airport.wall_sides classify.wall_cutback model.wall_reach classify.ribbon_mint classify.portal_deck
     classify.roles classify.rules classify.sources classify.taxi_letter classify.taxi_shoulder
     classify.throat
     classify.end_pad classify.island_spurs classify.wrap_page
@@ -3487,7 +3490,7 @@ CODE_MODULES["emit"] = _mods("""
     classify.neck_road classify.open_default
     classify.pad_cut_corridor classify.pad_sunk classify.pad_touch
     classify.retaining_wall
-    airport.wall_sides classify.wall_cutback model.wall_reach classify.ribbon_mint classify.roles
+    airport.wall_sides classify.wall_cutback model.wall_reach classify.ribbon_mint classify.roles classify.portal_deck
     classify.end_pad classify.island_spurs classify.wrap_page
     classify.rules classify.sources classify.taxi_letter classify.taxi_shoulder classify.throat
      classify.wall_clip constraints.apron
@@ -3680,7 +3683,7 @@ CODE_MODULES["verify"] = _mods("""
     classify.lot_evidence classify.lot_roads
     classify.neck classify.neck_road classify.open_default
     classify.pad_cut_corridor classify.pad_sunk classify.pad_touch classify.retaining_wall
-    airport.wall_sides classify.wall_cutback model.wall_reach
+    airport.wall_sides classify.wall_cutback model.wall_reach classify.portal_deck
     classify.ribbon_mint classify.roles classify.rules classify.sources
     classify.end_pad classify.island_spurs classify.wrap_page
     classify.taxi_letter classify.taxi_shoulder classify.throat

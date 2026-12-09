@@ -37,7 +37,6 @@ import shapely
 from shapely.geometry import LineString, Polygon
 
 from ..law import Law
-from ..law.tables import is_structure_role, is_value_role, role_side
 from .structure_approach import carriageway_width_m, standing_cover, under_cover
 
 if _t.TYPE_CHECKING:  # annotations only (PEP 563 is on)
@@ -654,9 +653,8 @@ def airside_cut_roles(law: Law) -> tuple[str, ...]:
     ``tunnel.ramp_crosses_pad``, which STOPS the ramp at the pad's edge
     rather than refusing the corridor, and that machinery
     (``structure_geometry.pad_hit``) is unchanged."""
-    return tuple(r for r in law.tables.precedence.roles
-                 if role_side(law, r) == "airside" and is_value_role(law, r)
-                 and not is_structure_role(law, r) and r != "building")
+    from ..law.tables import airside_paved_roles
+    return airside_paved_roles(law)
 
 
 def deck_witness_for(airport, law: Law, under_ways):

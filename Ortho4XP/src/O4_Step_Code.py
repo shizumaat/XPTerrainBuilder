@@ -702,6 +702,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.classify.pad_road_exit",
     "auto_patch_v2.classify.pad_sunk",
     "auto_patch_v2.classify.pad_touch",
+    "auto_patch_v2.classify.portal_deck",
     "auto_patch_v2.classify.ramp_runout",
     "auto_patch_v2.classify.reachability",
     "auto_patch_v2.classify.retaining_wall",

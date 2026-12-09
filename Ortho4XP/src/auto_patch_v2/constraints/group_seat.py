@@ -738,6 +738,9 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
               if getattr(planar.registries, "held", None) else set())
     at, riser, dev, back = _pins(planar, seats, const, keep_out, levels, soft, runout,
                                  _welds(cs, const), held_v)
+    from .sheet_pins import sheet_pins
+    sheet = sheet_pins(planar, law, seats, keep_out | const | set(at))
+    at.update(sheet)
     pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}
     heads = _pad_heads(law)
 
@@ -768,6 +771,7 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     return _dc.replace(cs, **kept), {
         "pinned": len(pins), "rigid": len(at) - len(pins), "riser_vertices": riser,
         "dead_rows": dead, "constant_off": sum(1 for d in dev if d > SAME_M),
+        "sheet_pins": len(sheet),
         "unpinned": {k: sum(1 for b in back.values() for _f, w in b if w == k)
                      for k in ("apron", "plateau", "structure", "runout", "landing",
                                "riser")},

@@ -42,7 +42,8 @@ from .structures import Basin, Channel, Tunnel
 __all__ = ["BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
            "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier", "level_pad_ref",
            "COLLAR_SUFFIX", "is_collar_ref", "platform_ref_of", "plane_origin_ref", "BLOCK_SEP",
-           "STRIP_SUFFIX", "is_strip_ref", "is_bank_ref", "pad_base_ref",
+           "STRIP_SUFFIX", "is_strip_ref", "SHEET_SUFFIX", "is_sheet_ref", "is_bank_ref",
+           "pad_base_ref",
            "KERB_SUFFIX", "kerb_ref",
            "FILL_BANK_PREFIX", "is_fill_bank_ref", "STACK_GROUND_PREFIX",
            "is_stack_ground_ref", "is_stack_apron_ref", "AGP_GROUND_PREFIX",
@@ -132,10 +133,24 @@ def is_shelf_ref(ref: object) -> bool:
 BEYOND = "#beyond"
 
 
+#: the GRADED LEVEL (owner RULINGS 2026-12-09l Q1, ``airport/sheet_level``):
+#: the ground under a group's own sloped ground sheet, cut from its root
+#: pad as ``<root>/p<k>#sheet`` (``planar/sheet_cut``) and pinned per vertex
+#: at the sheet's heights (``constraints/sheet_pins``) -- no flat level, so a
+#: bank-class face (:func:`is_bank_ref`): the pad's flatness never reads it
+SHEET_SUFFIX = "#sheet"
+
+
+def is_sheet_ref(ref: object) -> bool:
+    """Is this face a graded level's face (:data:`SHEET_SUFFIX`)?"""
+    return str(ref).endswith(SHEET_SUFFIX)
+
+
 def is_bank_ref(ref: object) -> bool:
-    """Is this face a 1:3 BANK of a pad — a collar or an inter-block strip?
-    The readers that skip one (over every cap by law) skip the other."""
-    return is_collar_ref(ref) or is_strip_ref(ref)
+    """Is this face a BANK of a pad -- a collar, an inter-block strip or a
+    graded level's sheet (none is a flat level)?  The readers that skip one
+    (over every cap by law) skip the others."""
+    return is_collar_ref(ref) or is_strip_ref(ref) or is_sheet_ref(ref)
 
 
 #: #1915 (owner RULINGS 2026-11-06a (2)): the face ref of an old-DEM fill's

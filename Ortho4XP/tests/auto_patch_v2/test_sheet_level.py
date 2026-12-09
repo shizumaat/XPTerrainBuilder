@@ -52,3 +52,20 @@ def test_the_grid_holds_under_the_shade_and_banks_down_beyond():
 def test_the_sheet_is_a_bank_ref():
     assert is_sheet_ref("building1/p2#sheet") and is_bank_ref("building1/p2#sheet")
     assert not is_sheet_ref("building1/p2") and not is_sheet_ref("building1/p2#strip")
+
+
+def test_graded_levels_only_for_groups_holding_a_walled_pocket(monkeypatch):
+    """Lane lgradedwall: ``planar/sheet_cut.walled_gids`` is the set of
+    groups a graded level may be cut for -- each group holding a
+    wall-enclosed pocket (``airport/walled_apron``), and no other."""
+    import types
+
+    from auto_patch_v2.airport import walled_apron as wa_mod
+    from auto_patch_v2.planar import sheet_cut
+
+    pockets = (types.SimpleNamespace(gid=61), types.SimpleNamespace(gid=61),
+               types.SimpleNamespace(gid=7))
+    monkeypatch.setattr(wa_mod, "walled_aprons", lambda airport, law: pockets)
+    assert sheet_cut.walled_gids(object(), None) == frozenset({61, 7})
+    monkeypatch.setattr(wa_mod, "walled_aprons", lambda airport, law: ())
+    assert sheet_cut.walled_gids(object(), None) == frozenset()

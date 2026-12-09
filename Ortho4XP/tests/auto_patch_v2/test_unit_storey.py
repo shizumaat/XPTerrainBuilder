@@ -158,8 +158,9 @@ def test_a_landside_lot_past_the_units_end_is_apron_where_aircraft_reach():
     final[1][2] = lot
     final.insert(0, ["primary_parallel", "twy", box(-50.0, -125.0, 320.0, -100.0), "C", {},
                      "taxi"])
+    cuts: dict = {}
     airside_edge_flip(final, [], LAW, load_rules(), storey=storey_band(ap, LAW, [], final),
-                      storey_cuts={}, to_xy=XY, access_cuts={})
+                      storey_cuts=cuts, to_xy=XY, access_cuts={})
     roles = {f[1]: f for f in final}
     assert roles["lot0"][0] == "parking_lot" and roles["lot0"][4][STOREY_LANDSIDE_KEY] == 1.0
     apron = roles["lot0#apron1"]
@@ -168,3 +169,8 @@ def test_a_landside_lot_past_the_units_end_is_apron_where_aircraft_reach():
     assert apron[2].buffer(1.0).contains(pocket.intersection(apron[2]))
     assert apron[2].within(box(-31.0, -1.0, 21.0, 33.0))
     assert abs(apron[2].area + roles["lot0"][2].area - lot.area) < 1.0
+    # the lot stays a storey up: its knife runs along the seam with the new
+    # apron as well as along the storey
+    seam = roles["lot0"][2].boundary.intersection(apron[2].buffer(0.5))
+    i = [f[1] for f in final].index("lot0")
+    assert seam.length > 20.0 and cuts[i].buffer(0.6).contains(seam)

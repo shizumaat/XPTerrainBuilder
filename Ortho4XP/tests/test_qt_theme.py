@@ -152,7 +152,7 @@ def test_a_scheme_switch_reaches_every_tagged_widget(appearance):
         seen.append(THEME.role_css("error"))
     assert seen[0] != seen[1] and seen[0] == seen[2]
     THEME.tint(label, None)
-    assert label.property(THEME.ROLE_PROPERTY) == "" and not label.palette().resolveMask()
+    assert not label.property(THEME.ROLE_PROPERTY) and not label.palette().resolveMask()
 
 
 def test_system_takes_the_module_palette_away(appearance):

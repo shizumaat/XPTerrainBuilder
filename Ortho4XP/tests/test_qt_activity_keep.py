@@ -186,12 +186,12 @@ def test_a_newly_queued_tile_goes_below(window):
     window._start_run([NEW], dict(SETTINGS))
     assert _layout_order(window)[0] == NEW  # the only live row
     assert set(window._tile_rows) == {WARNED, PLAIN, LAST, NEW}
-    assert _title(window, NEW).property(THEME.ROLE_PROPERTY) == ""
+    assert not _title(window, NEW).property(THEME.ROLE_PROPERTY)
     # Building a finished tile again appends it below NEW, live.
     window._queue_into_running_build_now(
         [PLAIN], "BI", 15, True, True, False)
     assert _layout_order(window) == [NEW, PLAIN]
-    assert _title(window, PLAIN).property(THEME.ROLE_PROPERTY) == ""
+    assert not _title(window, PLAIN).property(THEME.ROLE_PROPERTY)
     assert window._tile_rows[PLAIN][1].text() == "queued"
     # The run report and the retry list describe this run only.
     window._on_tile_state(EV.TileState(
@@ -224,7 +224,7 @@ def test_a_requeued_done_row_grows_back(window):
     bar, _status, row, _cancel, _clock = window._tile_rows[PLAIN]
     assert not bar.isHidden()
     assert not row.findChild(QLabel, "tile_steps").isHidden()
-    assert _title(window, PLAIN).property(THEME.ROLE_PROPERTY) == ""
+    assert not _title(window, PLAIN).property(THEME.ROLE_PROPERTY)
 
 
 # ─── #1556: the Completed section ──────────────────────────────────────────

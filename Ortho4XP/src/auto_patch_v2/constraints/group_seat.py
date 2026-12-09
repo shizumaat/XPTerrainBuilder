@@ -48,7 +48,7 @@ replacing core §3.2):
 6. no floor of its own: its own lowest geometry, as 5 (I4).
 
 ``isolated`` (I5: a body on the airside) is seated at publication by
-``isolated_seat.seat`` over its lowest contact feet
+``model/foot_seat.seat`` (the isolated seat's) over its lowest contact feet
 (``constraints/group_publish``).  A seat read at publication carries
 ``read`` and its between-stages estimate; a non-excepted group with no
 estimate is UNSEATED: counted and listed with its place (bar 0).
@@ -79,6 +79,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom import exact as _exact
 from ..law import Law
 from ..model.constraints import Linear, Source
 from ..model.planar import PlanarMap
@@ -233,7 +234,7 @@ class _Surface:
         end = shapely.get_point(spot, 1)
         x, y = shapely.get_x(end), shapely.get_y(end)
         dx, dy = x - e[pi], y - n[pi]
-        d = np.hypot(dx, dy)
+        d = _exact.hypot_array(dx, dy)
         step = np.where(d > 0.0, _INTO_M / np.maximum(d, 1e-9), 0.0)
         return pi, faces, x + dx * step, y + dy * step
 

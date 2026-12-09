@@ -454,6 +454,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model.deck_stack",
         "auto_patch_v2.model.end_area",
         "auto_patch_v2.model.floor_ground",
+        "auto_patch_v2.model.foot_seat",
         "auto_patch_v2.model.frame",
         "auto_patch_v2.model.free_bridge",
         "auto_patch_v2.model.helipad",
@@ -936,6 +937,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.planar.deck_trench_runout",
         "auto_patch_v2.planar.pack_reads",
         "auto_patch_v2.geom.pad_base_slope",
+        "auto_patch_v2.model.foot_seat",
         "auto_patch_v2.planar.pad_blocks",
         "auto_patch_v2.planar.pad_cut",
         "auto_patch_v2.planar.pad_fill",
@@ -1256,6 +1258,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model",
         "auto_patch_v2.model.airport",
         "auto_patch_v2.model.floor_ground",
+        "auto_patch_v2.model.foot_seat",
         "auto_patch_v2.model.frame",
         "auto_patch_v2.model.free_bridge",
         "auto_patch_v2.model.placement",
@@ -1551,6 +1554,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model.deck_ends",
         "auto_patch_v2.model.deck_stack",
         "auto_patch_v2.model.floor_ground",
+        "auto_patch_v2.model.foot_seat",
         "auto_patch_v2.model.frame",
         "auto_patch_v2.model.free_bridge",
         "auto_patch_v2.model.grade_separation",
@@ -1979,6 +1983,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model.deck_stack",
         "auto_patch_v2.model.end_area",
         "auto_patch_v2.model.floor_ground",
+        "auto_patch_v2.model.foot_seat",
         "auto_patch_v2.model.frame",
         "auto_patch_v2.model.free_bridge",
         "auto_patch_v2.model.ground_fit",
@@ -2644,7 +2649,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.bridged_ground airport.ground_shell
     airport.relief_skin airport.file_verdict
     airport.free_column
-    airport.isolated_seat airport.terrain_base geom.diameter
+    airport.isolated_seat model.foot_seat airport.terrain_base geom.diameter
     airport.terrain_shaped airport.pack_ground geom.terrain_deck
     airport.obj8_clip airport.obj8_drape airport.obj8_grade airport.obj8_roof
     airport.obj8_split airport.obj8_warp airport.deck_profile
@@ -2810,7 +2815,7 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.bridged_ground airport.ground_shell
     airport.relief_skin airport.file_verdict
     airport.free_column
-    airport.isolated_seat airport.terrain_base geom.diameter
+    airport.isolated_seat model.foot_seat airport.terrain_base geom.diameter
     airport.terrain_shaped airport.pack_ground geom.terrain_deck
     airport.obj8_clip airport.obj8_drape
     airport.obj8_grade airport.obj8_roof airport.obj8_split airport.obj8_warp airport.deck_profile
@@ -3091,7 +3096,7 @@ CODE_MODULES["solve"] = _mods("""
     constraints.taxi_route_yield
     airport.foot_lot
     planar.foot_kerb planar.ground_chords airport.road_descent
-    airport.isolated_seat airport.terrain_base geom.diameter
+    airport.isolated_seat model.foot_seat airport.terrain_base geom.diameter
     model.storey_shell planar.cell_knife planar.storey_pad planar.storey_floor
     airport.shell_ground planar.basin_author_ground
     airport.bridge_axis airport.bridge_class airport.bridge_frame
@@ -3348,7 +3353,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     constraints.taxi_route_yield
     airport.foot_lot
     planar.foot_kerb planar.ground_chords airport.road_descent
-    airport.isolated_seat airport.terrain_base geom.diameter
+    airport.isolated_seat model.foot_seat airport.terrain_base geom.diameter
     model.storey_shell planar.cell_knife planar.storey_pad planar.storey_floor
     airport.shell_ground planar.basin_author_ground
     airport.bridge_axis airport.bridge_class airport.bridge_frame
@@ -3430,7 +3435,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.bridged_ground airport.ground_shell
     airport.relief_skin airport.file_verdict airport.retaining_seat airport.sunk_frame
     airport.free_column
-    airport.isolated_seat airport.terrain_base geom.diameter
+    airport.isolated_seat model.foot_seat airport.terrain_base geom.diameter
     airport.terrain_shaped airport.pack_ground geom.terrain_deck
     airport.obj8_clip airport.obj8_drape airport.obj8_grade airport.obj8_roof
     airport.below_grade_witness
@@ -3629,7 +3634,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.bridged_ground airport.ground_shell
     airport.relief_skin airport.file_verdict
     airport.free_column
-    airport.isolated_seat airport.terrain_base geom.diameter
+    airport.isolated_seat model.foot_seat airport.terrain_base geom.diameter
     airport.terrain_shaped airport.pack_ground geom.terrain_deck
     airport.obj8_clip airport.obj8_drape airport.obj8_grade airport.obj8_roof
     airport.obj8_split airport.obj8_warp airport.deck_profile

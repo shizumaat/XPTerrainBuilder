@@ -1053,6 +1053,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.model.deck_withheld",
     "auto_patch_v2.model.end_area",
     "auto_patch_v2.model.floor_ground",
+    "auto_patch_v2.model.foot_seat",
     "auto_patch_v2.model.frame",
     "auto_patch_v2.model.free_bridge",
     "auto_patch_v2.model.grade_separation",

@@ -81,7 +81,6 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import math
-import statistics
 import typing as _t
 
 import numpy as _np
@@ -90,6 +89,7 @@ from ..geom.diameter import plan_diameter
 from . import anchor_rule as _ar
 from . import placement_contact as _pcon
 from .placement_motion import lowest_contact_feet
+from ..model.foot_seat import seat
 
 __all__ = ["REFUSALS", "ISO_PREFIX", "outlines", "shares", "welded", "vacate",
            "ground_sheet", "group_witness"]
@@ -252,21 +252,6 @@ def _surface(surface: _ar.Surface, pts: _t.Sequence[tuple]) -> list:
         return [None if z is None or z != z else float(z)
                 for z in many([p[0] for p in pts], [p[1] for p in pts])]
     return [None if (z := surface(p[0], p[1])) is None else float(z) for p in pts]
-
-
-def seat(readings: _t.Sequence[tuple[float, float, float, float]],
-         step_m: float) -> "tuple[tuple[float, float, float, float], float, float]":
-    """THE SEAT of one share over its lowest contact feet ``(lat, lon, y,
-    surface z)``: ``(anchor foot, Z, median)``.  ``Z = max(median(r), max(r)
-    - step_m)`` with ``r = z - y``; the anchor is the foot whose ``r`` is
-    nearest ``Z`` (the highest-``r`` foot when the burial cap binds), ties
-    to the lowest ``|y|`` then south-west — deterministic over a pack."""
-    rs = [z - y for _la, _lo, y, z in readings]
-    med = float(statistics.median(rs))
-    zero = max(med, max(rs) - float(step_m))
-    best = min(readings, key=lambda f: (round(abs(f[3] - f[2] - zero), 9),
-                                        round(abs(f[2]), 6), f[0], f[1]))
-    return best, zero, med
 
 
 def group_witness(parts: _t.Sequence[_t.Any], members: _t.Sequence[_t.Any],

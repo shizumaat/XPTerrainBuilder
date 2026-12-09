@@ -17,8 +17,8 @@ seat is only the estimate the witness rules use.
   door with no reading on a pad-less group; rule 6: no contact cell, its
   lowest footed parts' centres; a FREE seat stage 2 left without a datum):
   ``z0 = median(S - y)`` over the record's ``contacts``.
-* ``isolated`` (§3): ``isolated_seat.seat`` over its lowest contact feet,
-  ``Z = max(median(r), max(r) - motion_step_m)``, ``r = S - y``, once its
+* ``isolated`` (§3): ``model/foot_seat.seat`` (the isolated seat's) over
+  its lowest contact feet, ``Z = max(median(r), max(r) - motion_step_m)``, ``r = S - y``, once its
   surface witnesses hold: every foot on a patch face (I5 ``no_surface``)
   and off every pad (I5 ``pad``), ``r`` spreading no more than
   ``split_tol_m`` (I6 ``spread``).  A refusal seats it by rule 5 and is
@@ -118,7 +118,7 @@ def seat_before_pads(rec: _t.Any, read: SolvedReader) -> "float | None":
 def _isolated(rec: _t.Any, read: SolvedReader, law: _t.Any, pads: _t.Container[str]
               ) -> tuple["float | None", str]:
     """``(zero, "")`` or ``(None, the refused witness)`` (module doc)."""
-    from ..airport.isolated_seat import seat
+    from ..model.foot_seat import seat
     got = _contacts(rec, read)
     if not got or len(got) < len(getattr(rec, "contacts", ()) or ()) \
             or not all(f for *_x, f, _r in got):

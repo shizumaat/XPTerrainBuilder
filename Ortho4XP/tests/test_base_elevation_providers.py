@@ -146,6 +146,8 @@ def test_shipped_definitions_parse(shipped_registry):
         # US HOLDER providers (#154, lane tx154).
         "TEXAS1M",
         "NCPHASE3",
+        # Montana State Library lidar (#2229).
+        "MTMSL1M",
         "NOAATXJLC1M",
         "NOAAKETCHIKAN",
         "NOAAAKCOASTAL",

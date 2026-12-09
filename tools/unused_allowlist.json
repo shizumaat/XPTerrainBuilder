@@ -603,5 +603,10 @@
   "path": "Ortho4XP/src/elevation_access/strategies/inegi_sheets.py",
   "name": "InegiSheetsStrategy",
   "reason": "access strategy: registered by @register_access_strategy and reached by key through elevation_access.registry (named in EXPECTED_STRATEGIES), never imported by name"
+ },
+ {
+  "path": "Ortho4XP/src/elevation_access/strategies/quad_zip_members.py",
+  "name": "QuadZipMembersStrategy",
+  "reason": "access strategy: registered by @register_access_strategy and reached by key through elevation_access.registry (named in EXPECTED_STRATEGIES), never imported by name"
  }
 ]

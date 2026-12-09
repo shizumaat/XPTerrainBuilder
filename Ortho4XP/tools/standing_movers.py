@@ -19,8 +19,8 @@ Both sides are ``--solved-out`` pickles of one capture (``pm``, ``z``,
 (``pipeline/group_pad_weld``) keeps every vertex, so the vertex table cannot
 see its surface change; this samples each welded host on a ``STEP`` m grid
 on both solves (the faces' own triangulation, ``constraints/face_index``)
-and reports the largest move OUTSIDE the pad and its collar (``host``: the
-host re-drawn round its new hole) and inside them (``weld``).
+and reports the largest move OUTSIDE every pad and collar (``host``: the
+host re-drawn round its new holes) and inside them (``weld``).
 
     venv/bin/python tools/standing_movers.py ARM_SOLVED.pkl CTL_SOLVED.pkl
         [--join 0.05] [--top 8] [--json OUT] [--hosts STEP]
@@ -151,7 +151,9 @@ def host_moves(arm: dict, ctl: dict, step: float = 2.0) -> list[dict]:
             return None, None
         return sum(w * float(z[v]) for v, w in t) / tot, fi.pm.faces[fi._face_at(p)]
     out = []
-    for r in (p for p in getattr(pa, "group_pads", ()) or () if p.get("host_face") is not None):
+    welds = [p for p in getattr(pa, "group_pads", ()) or () if p.get("host_face") is not None]
+    mine = {int(f) for p in welds for f in (p["face"], p["collar_face"])}
+    for r in welds:
         h = pc.faces[int(r["host_face"])]
         rings = [[pc.vertices[v].xy for v in pc.ring_vertices(c)] for c in (h.ring, *h.holes)]
         host = Polygon(rings[0], rings[1:]).buffer(0.0)
@@ -167,7 +169,7 @@ def host_moves(arm: dict, ctl: dict, step: float = 2.0) -> list[dict]:
                 if zc is None or za is None:
                     continue
                 n += 1
-                key = "weld" if f is not None and f.id in (r["face"], r["collar_face"]) else "host"
+                key = "weld" if f is not None and f.id in mine else "host"
                 if abs(za - zc) > abs(best[key][0]):
                     la, lo = to_ll(x, y)
                     best[key] = (round(float(za - zc), 3), round(float(la), 7), round(float(lo), 7))

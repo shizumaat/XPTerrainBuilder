@@ -8,7 +8,7 @@ from __future__ import annotations
 from auto_patch_v2.classify.airside_edge import airside_edge_flip
 from auto_patch_v2.classify.rules import load_rules
 from auto_patch_v2.law import Law
-from shapely.geometry import box
+from shapely.geometry import LineString, box
 
 LAW = Law.for_airport("SYNT")
 RULES = load_rules()
@@ -19,7 +19,9 @@ def _flip(neighbour_role, lot_evid):
     final = [[neighbour_role, "pav1", box(0, 0, 100, 100), None, {}, neighbour_role],
              ["parking_lot", "pav2", box(100, 0, 200, 100), None,
               dict({"kind": "lot"}, **lot_evid), "lot"]]
-    n, _r = airside_edge_flip(final, [], LAW, RULES)
+    # #2415: a taxi route reaches the lot (a taxi-hosted flip needs one)
+    n, _r = airside_edge_flip(final, [], LAW, RULES,
+                              taxi_routes=[LineString([(50, 50), (150, 50)])])
     return n, final[1][0]
 
 

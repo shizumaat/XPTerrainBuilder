@@ -33,7 +33,7 @@ from ..model.frame import rectangle_axes
 from .reachability import ACCESS_KEY, Access, cell_pieces, smallest_half_width, split_by_reach
 from .rules import Rules
 
-__all__ = ["airside_edge_flip", "mapped_car_park", "EDGE_CANDIDATES"]
+__all__ = ["airside_edge_flip", "mapped_car_park", "EDGE_CANDIDATES", "TAXI_UNREACHED_KEY"]
 
 
 #: §27 (owner RULINGS 2026-09-12c, Fable 12e): a face this thin — area
@@ -66,6 +66,10 @@ EDGE_CANDIDATES = (
 
 #: #2134: the mark of a face §27 made TAXI FAMILY (its host was no apron)
 _TAXI_HOST_KEY = "airside_edge_taxi_host"
+
+#: #2415: the mark of a face §27 left groundside beside the taxi family
+#: because no taxi route reaches it (its lateral taxi contact, m)
+TAXI_UNREACHED_KEY = "airside_edge_taxi_unreached_m"
 
 #: The FREE ROADS: the only faces that offer a MOUTH (§27 (5)).
 _ROAD_ROLES = ("service_road", "service_junction")
@@ -107,6 +111,22 @@ def _flank_car_park(evid: dict, rules: Rules) -> bool:
     ``airside_edge_flip`` reads its contact with the taxi family apart."""
     return evid.get("source_class") == "lot" and \
         float(evid.get("source_parking_cover", 0.0)) >= float(rules.lot.flank_car_park_cover)
+
+
+def _taxi_route_reaches(face: Polygon, routes: STRtree | None, lines: list,
+                        weld_m: float) -> bool:
+    """#2415 (owner 2026-12-09T00:12Z, CYYZ ``pav100``: "I don't see any
+    airside there ... it's over 150 feet to the edge of the nearest
+    taxiway"): whether a TAXI ROUTE — a taxi centreline (``Evidence.
+    taxi_chains``: the 1202 taxi network and the OSM taxiways) — enters or
+    ends on ``face`` (within the weld spacing).  A taxiway's own centreline
+    runs half its width inside the taxiway, so a lot that merely lies
+    along the taxiway's edge is never reached by it."""
+    if routes is None:
+        return False
+    zone = face.buffer(weld_m)
+    return any(lines[int(j)].intersects(zone)
+               for j in routes.query(zone, predicate="intersects"))
 
 
 def _strip_axis_width(poly: Polygon,
@@ -445,7 +465,8 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                        storey=None, storey_cuts: dict | None = None,
                        to_xy=None, fences=None,
                        stands: _t.Sequence[Polygon] = (),
-                       access_cuts: dict | None = None) -> tuple[int, int]:
+                       access_cuts: dict | None = None,
+                       taxi_routes=()) -> tuple[int, int]:
     """§27 AN AIRSIDE EDGE MAKES A LOT AIRSIDE (owner RULINGS 2026-09-12c:
     "shapeID 81 ... cannot be groundside because it shares a long edge
     with an apron. Something can only be groundside if it has no
@@ -518,6 +539,13 @@ def airside_edge_flip(final: list[list], cells, law: Law,
     a runway or a stand, never across a fence (``_by_access``); a face it
     SLICES lands in ``access_cuts`` (index -> None), for
     ``fence_division.rejoin_unsplit``'s ``keep``.
+
+    #2415: a face whose airside contact is the TAXI FAMILY alone (no
+    apron or runway edge of ``airside_edge_min_m``) becomes ``junction``
+    only where a TAXI ROUTE reaches it (``taxi_routes``, the taxi
+    centrelines: ``_taxi_route_reaches``); a shared edge alone leaves it
+    groundside, marked ``TAXI_UNREACHED_KEY`` (RULINGS 2026-11-17g: the
+    stricter class needs the stronger witness).
     """
     min_m = float(rules.lot.airside_edge_min_m)
     frac = float(rules.lot.road_airside_edge_frac)
@@ -558,6 +586,8 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                     weld_m, None if fences is None else
                     unary_union([ln.buffer(0.05) for ln in fences.lines]))
     access_read = False
+    route_lines = [ln for ln in taxi_routes if ln is not None and not ln.is_empty]
+    route_tree = STRtree(route_lines) if route_lines else None
     grown: list[list] = []
     while True:
         rounds += 1
@@ -642,6 +672,12 @@ def airside_edge_flip(final: list[list], cells, law: Law,
             if not host_apron and was_road[i]:
                 final[i][4] = dict(evid, airside_edge_m=round(float(shared), 1),
                                    airside_edge_road_kept=1.0)
+                continue
+            # #2415: a face that touches the taxi family alone is taxi
+            # family only where a taxi route reaches it
+            if other_m < min_m and not _taxi_route_reaches(face, route_tree, route_lines,
+                                                           weld_m):
+                final[i][4] = dict(evid, **{TAXI_UNREACHED_KEY: round(float(shared), 1)})
                 continue
             new = "apron" if host_apron else "junction"
             flip = dict(evid, kind=new, airside_edge_m=shared, airside_edge_other_m=other_m,

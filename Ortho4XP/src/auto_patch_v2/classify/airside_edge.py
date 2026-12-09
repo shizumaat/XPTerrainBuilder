@@ -459,6 +459,45 @@ def _by_access(final: list[list], i: int, new: str, flip: dict, reached,
     return 1
 
 
+def _past_ends(final: list[list], i: int, evid: dict, plan, access: Access,
+               air: list, tree: STRtree, rules: Rules, was_road: list, grown: list,
+               cuts: dict | None, seams: dict | None = None) -> int:
+    """Owner sim read 2026-12-09T16:37Z (PHLI 21.976334, -159.350449: "that
+    spot is still apron with ramp equipment, graded smooth with the rest of
+    the apron, then the road and lot grade up to the main access road"): a
+    unit's LANDSIDE lot (#2279) that also meets the apron PAST the unit's
+    ends answers RULINGS 2026-12-02b there -- apron where an aircraft
+    reaches it, sliced at the narrowest passage (``_by_access``).  The
+    aircraft is read on the lot LESS the storeys' plan: it never reaches
+    the landside through the unit (the plan's run is #2279's, cut back by
+    ``storey_edge.knife_storeys``).  ``evid`` is the lot's evidence before
+    #2279 marked it landside.  Returns 1 when a piece flipped."""
+    face = final[i][2]
+    open_ = valid_area(face).difference(plan)
+    if open_.is_empty or access.blind:
+        return 0
+    near = [air[int(j)] for j in tree.query(face.buffer(access.r * 3.0 + access.weld))]
+    reached = access.reached(open_, [valid_area(g).difference(plan) for g in near])
+    if reached.is_empty:
+        return 0
+    # all of it reached past the plan: the landside stands (#2279)
+    if not split_by_reach(open_, reached, access.r, 2.0 * access.r * access.r)[1]:
+        return 0
+    flip = dict(evid, kind="apron", airside_edge_flip=1.0, airside_edge_was=final[i][0],
+                airside_edge_past_ends=1.0)
+    if not _by_access(final, i, "apron", flip, reached, access, rules, was_road, grown, cuts):
+        return 0
+    # the lot stays a storey up: knifed back from its new apron as from the
+    # rest of its airside (``storey_edge.knife_storeys``; merged at the end,
+    # each round's ``_keep_across`` rewrites the run)
+    if seams is not None:
+        new = unary_union([g[2] for g in grown if g[0] == "apron"
+                           and g[4].get("apron_access_slice_of") == str(final[i][1])])
+        seam = final[i][2].boundary.intersection(new.buffer(access.weld))
+        seams[i] = seam if i not in seams else seams[i].union(seam)
+    return 1
+
+
 def airside_edge_flip(final: list[list], cells, law: Law,
                        rules: Rules, roads=(),
                        road_class: _t.AbstractSet[int] | None = None,
@@ -589,6 +628,7 @@ def airside_edge_flip(final: list[list], cells, law: Law,
     route_lines = [ln for ln in taxi_routes if ln is not None and not ln.is_empty]
     route_tree = STRtree(route_lines) if route_lines else None
     grown: list[list] = []
+    seams: dict = {}     # lot index -> its seam with the apron past its ends
     while True:
         rounds += 1
         # a face §27 made TAXI FAMILY is no host: propagation roots at
@@ -636,6 +676,14 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                                           road_ctx, storey.plan, across, fences)
                 if _landside_of_storey(final, i, unary_union(across) if across else None,
                                        rest, storey, storey_cuts, to_xy):
+                    if rest >= min_m and access.r > 0.0:
+                        if access.tree is None and not access_read:
+                            access.round([t[0] for t in live], seeds)
+                            access_read = True
+                        moved += _past_ends(final, i, dict(evid, airside_edge_m=rest,
+                                                           airside_edge_round=float(rounds)),
+                                            storey.plan, access, [t[0] for t in air], tree,
+                                            rules, was_road, grown, access_cuts, seams)
                     continue
             # §37 (2) A ROAD FLIPS BY SHARE, A LOT BY EDGE (owner RULINGS
             # 2026-09-13q KCLT item 7, over 13j item 7).  A STRIP-class
@@ -700,4 +748,7 @@ def airside_edge_flip(final: list[list], cells, law: Law,
         grown.clear()
         flipped += moved
         if moved == 0:
+            for i, seam in seams.items():
+                if storey_cuts is not None and i in storey_cuts:
+                    storey_cuts[i] = storey_cuts[i].union(seam)
             return flipped, rounds

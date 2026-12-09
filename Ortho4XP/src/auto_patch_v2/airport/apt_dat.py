@@ -39,9 +39,11 @@ import typing as _t
 
 # TOP-LEVEL on purpose (not a lazy function-level import): PyInstaller
 # only sees what it can read statically, and a lazy third-party import
-# shipped a broken frozen engine on 2026-09-10.  ``O4_Scenery_Packs`` is
+# shipped a broken frozen engine on 2026-09-10.  ``O4_Scenery_Packs`` (and
+# ``O4_Disk_Memo``, #2408) is
 # a stdlib-only top-level module — importing it breaks no v2 law (it is
 # not a v1 ``auto_patch`` module) and costs nothing.
+import O4_Disk_Memo
 import O4_Scenery_Packs as _scenery_packs
 
 LonLat = tuple[float, float]
@@ -512,11 +514,51 @@ def airports_in(path: str) -> tuple[str, ...]:
 def file_has_airport(path: str, icao: str) -> bool:
     """Whether ``path`` starts an airport block for ``icao`` (its header
     ident or its ``1302 icao_code``)."""
-    icao = icao.upper()
-    index = _block_index(path)
-    if index is None:
-        return False
-    return icao in index
+    keys = _airport_keys(path)
+    return keys is not None and icao.upper() in keys
+
+
+#: ``{path: (identity, frozenset of idents)}`` read back from the disk memo
+_KEYS: dict[str, tuple] = {}
+
+
+def _keys_memo():
+    import O4_File_Names as FNAMES
+    return O4_Disk_Memo.at(os.path.join(FNAMES.current_data_root(), "Library",
+                                        "apt_dat_airports.json"), 20000)
+
+
+def _airport_keys(path: str) -> _t.Collection[str] | None:
+    """The idents ``path`` answers (header idents and ``icao_code``
+    aliases: :func:`_block_index`'s keys); ``None`` when the file cannot
+    be read.  Inside a ``listing_snapshot`` block (the stale-tile check)
+    they are kept on disk across engine runs while the file's size and
+    date stand (#2408: the check asks every pack's apt.dat, 1,500 on the
+    owner's install, and indexing them all took 10 s after each app
+    launch); a build keeps them in memory only."""
+    if not _scenery_packs.in_snapshot():
+        lookup = _block_index(path)
+        return None if lookup is None else lookup.keys()
+    identity = _file_identity(path)
+    if identity is None:
+        return None
+    held = _KEYS.get(path)
+    if held is not None and held[0] == identity:
+        return held[1]
+    hit = _keys_memo().get(path)
+    if isinstance(hit, list) and len(hit) == 3 and tuple(hit[:2]) == identity:
+        keys = frozenset(hit[2])
+    else:
+        lookup = _block_index(path)
+        if lookup is None:
+            return None
+        keys = frozenset(lookup)
+        cached = _BLOCK_INDEX.get(path)
+        if cached is None or cached[0] != identity:
+            return keys             # rewritten during the pass: not kept
+        _keys_memo().put(path, [identity[0], identity[1], sorted(keys)])
+    _KEYS[path] = (identity, keys)
+    return keys
 
 
 def read_airport_block(path: str, icao: str) -> list[str] | None:
@@ -653,13 +695,16 @@ def _find_apt_dat(xplane_root: str, icao: str) -> str | None:
     custom_root = os.path.join(xplane_root, "Custom Scenery")
     cands: list[str] = []
     if os.path.isdir(custom_root):
-        for entry in _scenery_packs.load_order(custom_root):
-            if entry == "Global Airports":
-                continue
-            p = os.path.join(_scenery_packs.earth_nav_data(
-                os.path.join(custom_root, entry)), "apt.dat")
-            if os.path.isfile(p) and file_has_airport(p, icao):
-                return p        # RULINGS 2026-11-05: the top pack, pavement or not
+        # RULINGS 2026-11-05: the top pack, pavement or not
+        if _scenery_packs.in_snapshot():    # many airports: one pass (#2408)
+            top = _scenery_packs.snapshot_memo(
+                ("apt carriers", custom_root), lambda: _custom_carriers(custom_root))
+            if icao in top:
+                return top[icao]
+        else:
+            for p in _custom_apt_dats(custom_root):
+                if file_has_airport(p, icao):
+                    return p
     for p in global_candidates(xplane_root):
         if os.path.isfile(p) and file_has_airport(p, icao):
             cands.append(p)
@@ -667,6 +712,30 @@ def _find_apt_dat(xplane_root: str, icao: str) -> str | None:
         if _has_pavement(c, icao):
             return c
     return cands[0] if cands else None
+
+
+def _custom_apt_dats(custom_root: str) -> _t.Iterator[str]:
+    """Every enabled Custom Scenery pack's apt.dat, in X-Plane's priority
+    order (Global Airports' left to :func:`global_candidates`)."""
+    for entry in _scenery_packs.load_order(custom_root):
+        if entry == "Global Airports":
+            continue
+        p = os.path.join(_scenery_packs.earth_nav_data(
+            os.path.join(custom_root, entry)), "apt.dat")
+        if os.path.isfile(p):
+            yield p
+
+
+def _custom_carriers(custom_root: str) -> dict[str, str]:
+    """``{ICAO: the top custom apt.dat answering it}`` in one pass over
+    the packs — what :func:`_find_apt_dat`'s loop answers airport by
+    airport, for a caller asking about hundreds (#2408)."""
+    out: dict[str, str] = {}
+    with O4_Disk_Memo.deferred():
+        for p in _custom_apt_dats(custom_root):
+            for icao in _airport_keys(p) or ():
+                out.setdefault(icao, p)
+    return out
 
 
 def select_apt_dat(xplane_root: str, icao: str) -> str | None:

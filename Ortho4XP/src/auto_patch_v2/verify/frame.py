@@ -250,6 +250,17 @@ class Patch:
               and r.get("curve_k_m") is not None]
         return min(ks) if ks else None
 
+    def runway_pin_bend(self, ref: str) -> float:
+        """RULINGS 2026-12-09a (2) THE PUBLISHED-SIDE ACCESSOR of the change
+        of grade per metre a runway's own hard pins demand
+        (``runway_caps[].pin_bend_per_m``), ``0.0`` where none is
+        published; a crossing (``"A+B"``) reads the largest."""
+        recs = self.publication.get("runway_caps") or ()
+        want = set(str(ref).split("+"))
+        return max((float(r["pin_bend_per_m"]) for r in recs
+                    if isinstance(r, dict) and r.get("ref") in want
+                    and r.get("pin_bend_per_m") is not None), default=0.0)
+
     def runway_yield_cap(self, ref: str) -> float | None:
         """RULINGS 2026-10-30d THE PUBLISHED-SIDE ACCESSOR of a runway's
         YIELDED longitudinal cap (``runway_caps[].cap`` with ``yielded``),

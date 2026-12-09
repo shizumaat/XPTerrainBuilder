@@ -49,7 +49,13 @@ DEFECT row (``reading = "vertical_curve"``, family
 ``runway_vertical_curve``, a ``DEFECT_KEYS`` member): the generator
 states the same bound as a hard runway-tier row.  Stations are the
 generator's own (``constraints.runway_profile.curve_stations``: the
-identity floor drops slivers).
+identity floor drops slivers).  The law is ALSO read over ``[design]
+runway_curve_baseline_m`` (owner RULINGS 2026-12-09a (2): "make the
+verify read K per 100 m"), the generator's own baseline stations
+(``constraints.runway_curve_span``), forgiving the ridge's per-node
+rounding (``noise_m`` of the runway role) rather than the coarse rate
+quantum, which at 12 m hid everything under ~14 pp per 100 m (KMSO 12/30
+built at 2.1 read 0; ``reading = "vertical_curve_baseline"``).
 
 End skirt: ``verify/strips.runway_end_skirt`` — the ground beyond the
 end as v2 emits it (owner RULINGS 2026-10-12q (1) (d)); the reader of a
@@ -60,6 +66,7 @@ from __future__ import annotations
 import math
 
 from ..constraints.geometry import principal_axis, project_to_chain
+from ..constraints.runway_curve_span import baseline_triples, baseline_yields
 from ..constraints.runway_profile import curve_stations
 from ..law.tables import (
     cliff_grade,
@@ -314,6 +321,8 @@ def runway_vertical_curve(p: Patch) -> list[Row]:
     mean spacing; a breach beyond the quantum is one DEFECT row."""
     law = p.law
     q = law.tables.emit.instrument.coarse_noise_m
+    q_base = noise_m(law, "runway")
+    base = float(law.tables.emit.design.runway_curve_baseline_m)
     min_d = law.tables.emit.identity.min_distinct_spacing_m
     code: dict[str, tuple[int | None, str | None]] = {}
     for sh in p.shapes:
@@ -325,28 +334,34 @@ def runway_vertical_curve(p: Patch) -> list[Row]:
             continue
         cn, cl = code.get(sh.ref, (None, None))
         st = curve_stations(sh.xy, [list(range(len(sh.ids)))], lambda i: float(i), min_d)
-        for a, b, c in zip(st, st[1:], st[2:]):
-            d1 = math.dist(sh.xy[a], sh.xy[b])
-            d2 = math.dist(sh.xy[b], sh.xy[c])
-            if d1 <= 0.0 or d2 <= 0.0:
-                continue
-            bound = runway_vertical_curve_bound(law, 0.5 * (d1 + d2), cn, cl,
-                                                # RULINGS 2026-10-26n: the K a
-                                                # steep runway's curves yielded to
-                                                yield_k_m=p.runway_curve_k(sh.ref))
-            if bound is None:
-                continue
-            change = (sh.z[c] - sh.z[b]) / d2 - (sh.z[b] - sh.z[a]) / d1
-            allowed = bound + q * (1.0 / d1 + 1.0 / d2)
-            if abs(change) <= allowed:
-                continue
-            span = 0.5 * (d1 + d2)
-            r = row(FAMILY_VERTICAL_CURVE, ("runway", "runway"), p.side("runway"),
-                    (abs(change) - bound) * span, 100 * change, 100 * bound, span,
-                    sh.xy[a], sh.xy[c], sh.key, sh.key)
-            r.update({"reading": "vertical_curve", "face": sh.ref,
-                      "station": [round(v, 3) for v in sh.xy[b]]})
-            out.append(r)
+        near = [(a, b, c, math.dist(sh.xy[a], sh.xy[b]), math.dist(sh.xy[b], sh.xy[c]))
+                for a, b, c in zip(st, st[1:], st[2:])]
+        yk = p.runway_curve_k(sh.ref)
+        far = ([] if baseline_yields(p.runway_pin_bend(sh.ref), runway_vertical_curve_bound(
+            law, base, cn, cl, yield_k_m=yk), base)    # the K yields to the pins
+               else baseline_triples(st, lambda i, j: math.dist(sh.xy[i], sh.xy[j]), base))
+        for reading, triples, quantum in (
+                ("vertical_curve", near, q),
+                ("vertical_curve_baseline", far, q_base)):
+            for a, b, c, d1, d2 in triples:
+                if d1 <= 0.0 or d2 <= 0.0:
+                    continue
+                bound = runway_vertical_curve_bound(law, 0.5 * (d1 + d2), cn, cl,
+                                                    # RULINGS 2026-10-26n: the K a
+                                                    # steep runway's curves yielded to
+                                                    yield_k_m=yk)
+                if bound is None:
+                    continue
+                change = (sh.z[c] - sh.z[b]) / d2 - (sh.z[b] - sh.z[a]) / d1
+                if abs(change) <= bound + quantum * (1.0 / d1 + 1.0 / d2):
+                    continue
+                span = 0.5 * (d1 + d2)
+                r = row(FAMILY_VERTICAL_CURVE, ("runway", "runway"), p.side("runway"),
+                        (abs(change) - bound) * span, 100 * change, 100 * bound, span,
+                        sh.xy[a], sh.xy[c], sh.key, sh.key)
+                r.update({"reading": reading, "face": sh.ref,
+                          "station": [round(v, 3) for v in sh.xy[b]]})
+                out.append(r)
     return out
 
 

@@ -18,7 +18,14 @@ station bin over the runway-role nodes within 40 m of the axis, for EVERY
 runway with two thresholds — bow, ridge minimum, max |grade|, max grade
 change per 100 m, z − DEM (mean / min / max) — on this patch and, with
 ``--compare``, on the other, plus the station table of both ridges and
-the DEM (v2's production loader, memoised beside the patch)."""
+the DEM (v2's production loader, memoised beside the patch).
+
+The runways and the DEM come from v2's loader, which also reads the pack's
+DSF dump; the dump is none of this read's business, so a STALE one
+(``PackDumpStale``, #2233) no longer kills the tool: it re-reads without the
+pack cache and says what that leaves unread.  ``--capture PKL`` reads the
+runways from a ``v2_solve_replay.py --capture`` instead (the build's own,
+``tools/harness/frames.py latest ICAO --kind capture``)."""
 from __future__ import annotations
 
 # The console is UTF-8 before anything prints (#171, #125): ONE derivation
@@ -43,7 +50,9 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 import check_grade as cg  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
-from auto_patch_v2.airport.load import load_with_report  # noqa: E402
+from auto_patch_v2.airport.load import PackDumpStale, load_with_report  # noqa: E402
+from auto_patch_v2.constraints.runway_trend_gate import trend_gate  # noqa: E402
+from auto_patch_v2.law import inset_class  # noqa: E402
 from auto_patch_v2.pipeline.__main__ import default_inputs  # noqa: E402
 from auto_patch_v2.constraints.runway_chord import _Chord, _Trend  # noqa: E402
 
@@ -63,7 +72,22 @@ def _spine(patch: Path, ref: str):
     return best, ll_to_m
 
 
-def _target_profile(rw, law, stations, dems):
+def _airport(icao: str, law, capture: Path | None):
+    """The airport whose runways and DEM this read uses (module docstring)."""
+    if capture is not None:
+        import pickle
+        with capture.open("rb") as fh:
+            return pickle.load(fh)["airport"]
+    try:
+        return load_with_report(icao, default_inputs(), law)[0]
+    except PackDumpStale as e:
+        print(f"[rwy_profile] {e}\n[rwy_profile] the pack's objects are not this read's "
+              "business: re-reading the runways and DEM WITHOUT the pack cache (objects and "
+              "the end-pin cross-check sources unread; --capture PKL reads the build's own)")
+        return load_with_report(icao, _dc.replace(default_inputs(), mod_cache_root=""), law)[0]
+
+
+def _target_profile(rw, law, stations, dems, klass=None):
     """THE TARGET PROFILE this runway was designed to (spec §21.2 (1)) —
     ``constraints/runway_chord``'s OWN ``_Trend`` / ``_Chord``, never a
     second implementation of the fit (tools/INDEX.md: extend, never fork).
@@ -85,6 +109,11 @@ def _target_profile(rw, law, stations, dems):
         c = _dc.replace(c, trend=_Trend(tuple(s for s, _ in pts),
                                         tuple(d for _, d in pts),
                                         float(law.tables.emit.design.runway_profile_window_m)))
+        # THE BUILD'S OWN GATE (RULINGS 2026-12-09a (1)): where the DEM does
+        # not read the runway, the target is the straight chord
+        why, _bend = trend_gate(c, law, rw.code_number, rw.code_letter, klass)
+        if why:
+            c = _dc.replace(c, trend=None, refused=why)
     return c
 
 
@@ -160,11 +189,14 @@ def _binned(patches: dict[str, Path], airport, law, want_target: bool = False) -
             if want_target:
                 if tgt is None:
                     tgt = _target_profile(rw, law, [r[0] for r in rows],
-                                          [r[2] for r in rows])
+                                          [r[2] for r in rows],
+                                          inset_class.ground_class(airport, law))
                 if tgt is None:
                     print(f"{name}: no target (a threshold elevation is missing)")
                 else:
                     dv = [r[1] - tgt.z(r[0]) for r in rows]
+                    if tgt.refused:
+                        print(f"{name}: trend REFUSED ({tgt.refused})")
                     print(f"{name}: TARGET ({tgt.kind}, window "
                           f"{law.tables.emit.design.runway_profile_window_m:.0f} m): "
                           f"built - target RMS {(sum(d * d for d in dv) / len(dv)) ** 0.5:.3f} m, "
@@ -201,10 +233,13 @@ def main() -> int:
                          "trend through the threshold pins, fitted by constraints/runway_chord's "
                          "own _Trend over this tool's binned DEM read; the straight-chord bow "
                          "above is kept for continuity")
+    ap.add_argument("--capture", type=Path,
+                    help="read the runways and DEM from this v2_solve_replay --capture "
+                         "pickle (the build's own) instead of the loader")
     a = ap.parse_args()
     patch = Path(a.patch)
     law = Law.for_airport(a.icao)
-    airport, _rep = load_with_report(a.icao, default_inputs(), law)
+    airport = _airport(a.icao, law, a.capture)
     if a.binned:
         patches = {"this": patch}
         if a.compare:

@@ -79,7 +79,14 @@ def _solve(law, airport, cells):
 
 @pytest.fixture(scope="module")
 def law():
-    return Law.for_airport("ZZZZ")
+    # THE V VALLEY IS NOT A RUNWAY'S GROUND (owner RULINGS 2026-12-09a): its
+    # kink fails the R2 relief reading (the target would be the straight
+    # chord) and its turn needs more than K.  This module and the twins
+    # that import its law (test_v2ground, test_v2junction) read smoothing,
+    # zone-ring and junction mechanisms on a runway that dips into it, so
+    # they read them under the pre-12-09a runway profile.
+    from tests.auto_patch_v2.test_v2rwycurve import _ungated
+    return _ungated(Law.for_airport("ZZZZ"), k_baseline=False)
 
 
 @pytest.fixture(scope="module")

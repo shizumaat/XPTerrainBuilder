@@ -56,7 +56,10 @@ Rows (all from ``rulesets.<authority>.runway`` and
   two-sided three-term ``Linear`` per interior ridge station, the
   chains of one runway read as ONE station sequence across a crossing
   (HECA 05C/23C on 1.0.288: 2.32 pp per 100 m against K's 0.33; both
-  keys were declared and priced by nothing).
+  keys were declared and priced by nothing).  The same law is ALSO stated
+  over ``[design] runway_curve_baseline_m`` (owner RULINGS 2026-12-09a
+  (2), ``runway_curve_span``): at 12 m the solve's held tolerance let the
+  change of grade run ~8 x K unseen (KMSO 12/30, 2.1 pp per 100 m).
 """
 from __future__ import annotations
 
@@ -85,6 +88,7 @@ from ..model.constraints import Band, Diff, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
 from .geometry import project_to_chain
 from .precedence import View, cap_of, view
+from .runway_curve_span import baseline_triples, baseline_yields
 
 __all__ = ["threshold_pins", "datum_pins", "end_pin_cases", "EndPin", "dem_degraded",
            "runway_profile", "runway_crown", "runway_transverse",
@@ -957,6 +961,7 @@ def runway_vertical_curve(planar: PlanarMap, law: Law, airport: Airport) -> list
     vw = view(planar, law)
     chains = ridge_chains(vw)
     min_d = law.tables.emit.identity.min_distinct_spacing_m
+    base = float(law.tables.emit.design.runway_curve_baseline_m)
     rows: list[Row] = []
     for rw in airport.runways:
         chs = chains.get(rw.id)
@@ -1001,6 +1006,18 @@ def runway_vertical_curve(planar: PlanarMap, law: Law, airport: Airport) -> list
             if g0 is not None and g0 < b and (s_c < end_len or s_c > L - end_len):
                 rows.append(Linear(terms, -g0, g0, src_end,
                                    soft=f"end_zone_curve:{rw.id}", ceiling=b - g0))
+        # THE SAME LAW OVER THE K READING'S BASELINE (RULINGS 2026-12-09a (2)),
+        # unless the runway's own pins demand more (the K yields to them)
+        rc = (getattr(planar, "runway_caps", None) or {}).get(rw.id)
+        if baseline_yields(getattr(rc, "pin_bend", 0.0), runway_vertical_curve_bound(
+                law, base, rw.code_number, rw.code_letter, yield_k_m=yk), base):
+            continue
+        for p, c, n, d1, d2 in baseline_triples(st, vw.dist, base):
+            b = runway_vertical_curve_bound(law, 0.5 * (d1 + d2), rw.code_number,
+                                            rw.code_letter, yield_k_m=yk)
+            if b is not None:
+                rows.append(Linear(((p, 1.0 / d1), (c, -(1.0 / d1 + 1.0 / d2)),
+                                    (n, 1.0 / d2)), -b, b, src))
     return rows
 
 

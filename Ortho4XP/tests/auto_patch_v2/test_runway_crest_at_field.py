@@ -54,7 +54,11 @@ class _OldSlope(_Slope):
 
 @pytest.fixture(scope="module")
 def law():
-    return Law.for_airport("ZZZZ")
+    # the fixture hill is KINKED (a tent), which the R2 gate (owner RULINGS
+    # 2026-12-09a (1)) refuses as not a runway's ground; the crest cap is
+    # read on the fit itself
+    from tests.auto_patch_v2.test_v2rwycurve import _ungated
+    return _ungated(Law.for_airport("ZZZZ"))
 
 
 def _rect(x0, y0, x1, y1):

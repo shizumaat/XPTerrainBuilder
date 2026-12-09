@@ -111,7 +111,11 @@ def test_curve_rows_are_hard_three_term_runway_tier_rows(diagonal, law):
         lambda v: ((vw.xy[v][0] - a_xy[0]) * (b_xy[0] - a_xy[0])
                    + (vw.xy[v][1] - a_xy[1]) * (b_xy[1] - a_xy[1])) / L,
         law.tables.emit.identity.min_distinct_spacing_m)
-    assert len(rows) == len(st) - 2                # one per interior station
+    # one per interior station, and one per station with a station at least
+    # the K reading's baseline either side (RULINGS 2026-12-09a (2))
+    from auto_patch_v2.constraints.runway_curve_span import baseline_triples
+    wide = baseline_triples(st, vw.dist, law.tables.emit.design.runway_curve_baseline_m)
+    assert wide and len(rows) == len(st) - 2 + len(wide)
     tt = T.tiers(law)
     tier_of = {r: k for k, t in enumerate(tt) for r in t}
     assert all(row_tier(pm, r, tier_of, len(tt) - 1) == 0 for r in rows)
@@ -155,6 +159,17 @@ def test_zigzag_refused_k_curve_passes(diagonal, law, solved):
         return z3
     assert _rows_hold(rows, parabola(0.5 * unit / (2.0 * k)))
     assert not _rows_hold(rows, parabola(2.0 * unit / (2.0 * k)))
+    # RULINGS 2026-12-09a (2) (#2233, KMSO 12/30 built at 6 x K, 0 DEFECTs):
+    # held to the solve's tolerance, the consecutive-station rows alone pass
+    # a curve at FOUR times K — the tolerance hides it — and the rows over
+    # the K reading's baseline refuse it
+    base = law.tables.emit.design.runway_curve_baseline_m
+    near = [r for r in rows if max(vw.dist(r.terms[0][0], r.terms[1][0]),
+                                   vw.dist(r.terms[1][0], r.terms[2][0])) < base]
+    tol = law.tables.emit.design.hard_tol_m
+    assert _rows_hold(near, parabola(4.0 * unit / (2.0 * k)), tol=tol)
+    assert not _rows_hold(rows, parabola(4.0 * unit / (2.0 * k)), tol=tol)
+    assert _rows_hold(rows, parabola(0.9 * unit / (2.0 * k)), tol=tol)
 
 
 def test_reader_reads_the_same_law_as_a_defect(diagonal, law, solved):
@@ -173,8 +188,33 @@ def test_reader_reads_the_same_law_as_a_defect(diagonal, law, solved):
         z2[v] += cap * vw.dist(mid, v)          # the zigzag on the ridge
     rows2 = _census(diagonal, law, _dc.replace(sol, z=tuple(z2)))
     got = rows2[FAMILY_VERTICAL_CURVE]
-    assert got and all(r["reading"] == "vertical_curve" for r in got)
+    # both readings see the kink: the consecutive stations and the K
+    # reading's baseline (RULINGS 2026-12-09a (2))
+    assert got and {r["reading"] for r in got} == {"vertical_curve",
+                                                   "vertical_curve_baseline"}
     assert max(r["grade_pct"] for r in got) >= 100 * cap
+
+
+def test_the_baseline_reader_sees_a_curve_the_station_quantum_hides(diagonal, law, solved):
+    """KMSO 12/30 (#2233): built at 2.1 pp per 100 m against K's 0.33 and
+    read 0 DEFECTs — at 12 m stations the rate quantum forgives ~14 pp per
+    100 m.  A parabola at four times K on the ridge reads under the
+    consecutive-station quantum and over the baseline reading."""
+    _cs, sol = solved
+    airport, pm, _ = diagonal
+    vw = view(pm, law)
+    rw = airport.runways[0]
+    k = law.ruleset.runway.vertical_curve_k_m.value(rw.code_number, rw.code_letter)
+    a = 4.0 * law.tables.common.vertical_curve_k_grade_unit / (2.0 * k)
+    a_xy, b_xy = rw.ends[0].xy, rw.ends[1].xy
+    ux, uy = (b_xy[0] - a_xy[0]) / rw.length_m, (b_xy[1] - a_xy[1]) / rw.length_m
+    z2 = list(sol.z)
+    for ch in runway_profile.ridge_chains(vw)[rw.id]:
+        for v in ch:
+            s = (vw.xy[v][0] - a_xy[0]) * ux + (vw.xy[v][1] - a_xy[1]) * uy
+            z2[v] += a * s * s
+    got = _census(diagonal, law, _dc.replace(sol, z=tuple(z2)))[FAMILY_VERTICAL_CURVE]
+    assert got and {r["reading"] for r in got} == {"vertical_curve_baseline"}
 
 
 # ── law 2: the strip tie ─────────────────────────────────────────────────
@@ -304,3 +344,15 @@ def _seg_dist(p, a, b) -> float:
     l2 = vx * vx + vy * vy
     t = 0.0 if l2 < 1e-12 else max(0.0, min(1.0, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2))
     return math.hypot(p[0] - (a[0] + t * vx), p[1] - (a[1] + t * vy))
+
+
+def test_the_k_yields_to_pins_that_demand_more():
+    """RULINGS 2026-12-09a (2), thresholds are truth (§50): a runway whose
+    own consecutive hard pins demand more change of grade over the baseline
+    than K allows states and reads no baseline row; two pins demand none."""
+    from auto_patch_v2.constraints.runway_curve_span import baseline_yields
+    bound = 100.0 / (305.0 * 100.0)                 # K 305 m, 100 m baseline
+    assert not baseline_yields(0.0, bound, 100.0)
+    assert not baseline_yields(0.9 * bound / 100.0, bound, 100.0)
+    assert baseline_yields(1.1 * bound / 100.0, bound, 100.0)
+    assert not baseline_yields(1.0, None, 100.0)

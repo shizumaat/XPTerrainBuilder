@@ -861,11 +861,35 @@ def network_crosscheck(pm, law, airport) -> dict:
     return {"planar": len(planar_net), "reach": len(by_reach), "only_planar": only_planar, "only_reach": only_reach}
 
 
+def _k_reading(rows: list[tuple], base: float) -> tuple[float, float]:
+    """``(largest change of grade in pp per ``base`` metres, its station)``
+    along ridge ``rows`` (``(s, z, ...)``): the grade over ``[s - base, s]``
+    against ``[s, s + base]``, z linear between stations — the K reading
+    of owner RULINGS 2026-12-09a (2) (``rwy_profile.py``'s, per 100 m)."""
+    import bisect
+    pts = sorted((r[0], r[1]) for r in rows)
+    S = [p[0] for p in pts]
+
+    def zat(q: float) -> float:
+        i = min(max(bisect.bisect_left(S, q), 1), len(S) - 1)
+        (sa, za), (sb, zb) = pts[i - 1], pts[i]
+        return za if sb <= sa else za + (zb - za) * (q - sa) / (sb - sa)
+    best = (0.0, 0.0)
+    for q in S:
+        if q - base >= S[0] and q + base <= S[-1]:
+            g = abs(zat(q + base) - 2.0 * zat(q) + zat(q - base)) / base * 100.0
+            best = max(best, (g, q))
+    return best
+
+
 def runway_read(pm, law, airport, z) -> list[dict]:
-    """Per runway with two thresholds: bow, ridge min, z − DEM over the ridge."""
+    """Per runway with two thresholds: bow, ridge min, z − DEM over the
+    ridge, and the K reading (``k_pp``, per ``[design]
+    runway_curve_baseline_m``)."""
     from auto_patch_v2.constraints.precedence import view
     from auto_patch_v2.constraints.runway_profile import ridge_chains
     chains = ridge_chains(view(pm, law))
+    base = float(law.tables.emit.design.runway_curve_baseline_m)
     out = []
     for rw in airport.runways:
         e0, e1 = rw.ends
@@ -886,7 +910,9 @@ def runway_read(pm, law, airport, z) -> list[dict]:
         bow = min(rows, key=lambda r: r[1] - r[2])
         zmin = min(rows, key=lambda r: r[1])
         off = [r[1] - r[3] for r in rows if r[3] is not None]
+        k_pp, k_s = _k_reading(rows, base)
         out.append({"runway": rw.id, "bow_m": round(bow[1] - bow[2], 2), "bow_station_m": round(bow[0]),
+                    "k_pp": round(k_pp, 3), "k_station_m": round(k_s), "k_baseline_m": base,
                     "ridge_min_z": round(zmin[1], 2), "ridge_min_station_m": round(zmin[0]),
                     "z_dem_mean": round(sum(off) / len(off), 2) if off else None,
                     "z_dem_min": round(min(off), 2) if off else None,
@@ -3102,7 +3128,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         for r in result["runways"]:
             print(f"    {r['runway']}: bow {r['bow_m']:+.2f} at s={r['bow_station_m']}  ridge min "
                   f"{r['ridge_min_z']:.2f} at s={r['ridge_min_station_m']}  z-DEM mean "
-                  f"{r['z_dem_mean']:+.2f} min {r['z_dem_min']:+.2f} max {r['z_dem_max']:+.2f}")
+                  f"{r['z_dem_mean']:+.2f} min {r['z_dem_min']:+.2f} max {r['z_dem_max']:+.2f}  "
+                  f"K {r['k_pp']:.3f} pp/{r['k_baseline_m']:.0f} m at s={r['k_station_m']}")
         moved = displacement_by_role(pm, law, sol)
         result["off_dem_by_role"] = moved
         print("    off-DEM by role (max |z-DEM| m, over 0.5 m / vertices): " + ", ".join(

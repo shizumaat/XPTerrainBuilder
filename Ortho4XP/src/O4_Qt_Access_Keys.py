@@ -11,7 +11,7 @@ item whose words change (Undo <action>, Link / Unlink) keeps a key.
 
 from __future__ import annotations
 
-__all__ = ["HEADER_PROPERTY", "follow", "assign", "access_key"]
+__all__ = ["HEADER_PROPERTY", "follow"]
 
 #: An action carrying this dynamic property is a section title (the
 #: Filter menu's Airports / Ortho Tiles / Patch): never a key.
@@ -20,7 +20,7 @@ HEADER_PROPERTY = "o4_menu_header"
 _STANDARD = {"exit": "x"}
 
 
-def access_key(text: str) -> str:
+def _access_key(text: str) -> str:
     """The letter after the single ``&`` of ``text`` (lower case), or ""."""
     index = 0
     while True:
@@ -33,7 +33,7 @@ def access_key(text: str) -> str:
 
 
 def _plain(text: str) -> str:
-    key = access_key(text)
+    key = _access_key(text)
     if not key:
         return text
     index = 0
@@ -66,7 +66,7 @@ def _with_key(text: str, taken: set) -> str:
     return text                          # every letter taken: none
 
 
-def assign(menu) -> None:
+def _assign(menu) -> None:
     """Give every item of ``menu`` (and its submenus' titles) a key of its
     own; a key already set stays when no earlier item has it."""
     taken: set = set()
@@ -75,7 +75,7 @@ def assign(menu) -> None:
         if action.isSeparator() or not action.text() \
                 or action.property(HEADER_PROPERTY):
             continue
-        key = access_key(action.text())
+        key = _access_key(action.text())
         if key and key not in taken:
             taken.add(key)
         else:
@@ -88,7 +88,7 @@ def follow(menu) -> None:
     """Assign ``menu``'s keys each time it opens (Alt and its letter open
     it first), and so for its submenus.  Until then the items read the
     plain words other code and the tests compare."""
-    menu.aboutToShow.connect(lambda: assign(menu))
+    menu.aboutToShow.connect(lambda: _assign(menu))
     for action in menu.actions():
         if action.menu() is not None:
             follow(action.menu())

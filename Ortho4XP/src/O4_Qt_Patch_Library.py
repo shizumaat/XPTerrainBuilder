@@ -57,6 +57,8 @@ def terms_lines(preview):
              for s in preview.get("sources") or []]
     return lines + ([NONCOMMERCIAL_TEXT] if preview.get("noncommercial") else [])
 KINDS = (("freeware", "Free pack"), ("payware", "Paid pack"))
+#: The availability filter's label (the Mac's Picker("Show")).
+FILTER_LABEL = "Show"
 
 
 def command(name):
@@ -175,13 +177,14 @@ class PatchLibraryBox(QGroupBox):
         self.status_label = _caption("Not checked yet.")
         top.addWidget(self.status_label, 1)
         # Available / installed / newer (#1958; Mac: Picker("Show")).
+        top.addWidget(QLabel(FILTER_LABEL))
         self.filter_combo = QComboBox()
         for key, label, _states in SCAN.FILTERS:
             self.filter_combo.addItem(label, key)
         self.filter_combo.currentIndexChanged.connect(
             lambda _i: self.result is not None and self.set_check(self.result))
         top.addWidget(self.filter_combo)
-        self.check_btn = QPushButton("Check now")
+        self.check_btn = QPushButton("Check Now")
         self.check_btn.setToolTip("Read the library's index again")
         self.check_btn.clicked.connect(lambda: self.check(force=True))
         top.addWidget(self.check_btn)
@@ -370,7 +373,7 @@ class PublishPatchDialog(QDialog):
 
     def __init__(self, parent, row, working_dir):
         super().__init__(parent)
-        self.setWindowTitle("Publish patch — %s" % row["tile"])
+        self.setWindowTitle("Publish Patch — %s" % row["tile"])
         self.row, self.working_dir = row, working_dir
         self.preview = None
         layout = QVBoxLayout(self)
@@ -403,7 +406,7 @@ class PublishPatchDialog(QDialog):
             "Preview", QDialogButtonBox.ActionRole)
         self.preview_btn.clicked.connect(self.run_preview)
         self.signin_btn = buttons.addButton(
-            "Sign in to GitHub…", QDialogButtonBox.ActionRole)
+            "Sign In to GitHub…", QDialogButtonBox.ActionRole)
         self.signin_btn.clicked.connect(self.run_sign_in)
         self.publish_btn = buttons.addButton(
             "Publish", QDialogButtonBox.ApplyRole)

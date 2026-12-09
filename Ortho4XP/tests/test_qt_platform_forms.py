@@ -90,6 +90,12 @@ def window(qapp, tmp_path, monkeypatch):
         sys.stdout = saved_stdout
 
 
+def _key(text: str) -> str:
+    """The access key of ``text``: the letter after its single ``&``."""
+    found = re.search(r"(?<!&)&([^&])", text.replace("&&", ""))
+    return found.group(1).lower() if found else ""
+
+
 def _menus(window) -> dict:
     """The menu bar's menus by title (the QMenu objects themselves: a
     wrapper fetched through ``QAction.menu()`` can outlive its C++)."""
@@ -150,7 +156,7 @@ def test_find_goes_to_the_toolbar_search(qapp, window):
 
 def test_every_menu_and_item_has_its_own_access_key(window):
     bar = [a.text() for a in window.menuBar().actions()]
-    keys = [ACCESS.access_key(text) for text in bar]
+    keys = [_key(text) for text in bar]
     assert all(keys) and len(set(keys)) == len(keys), bar
     menus = list(_menus(window).values())
     menus.append(window.map_filter_menu)       # View ▸ Filter
@@ -158,7 +164,7 @@ def test_every_menu_and_item_has_its_own_access_key(window):
         menu.aboutToShow.emit()                # as when Alt opens it
         items = [a for a in menu.actions() if not a.isSeparator()
                  and a.text() and not a.property(ACCESS.HEADER_PROPERTY)]
-        keys = [ACCESS.access_key(a.text()) for a in items]
+        keys = [_key(a.text()) for a in items]
         texts = [a.text() for a in items]
         assert all(keys), (menu.title(), texts)
         assert len(set(keys)) == len(keys), (menu.title(), texts)
@@ -179,7 +185,8 @@ def test_access_keys_follow_words_that_change(qapp):
     file_menu = QMenu("File")
     file_menu.addAction("Export Package…")
     file_menu.addAction("Exit")
-    ACCESS.assign(file_menu)
+    ACCESS.follow(file_menu)
+    file_menu.aboutToShow.emit()
     assert [a.text() for a in file_menu.actions()] == [
         "&Export Package…", "E&xit"]
     menu.deleteLater()

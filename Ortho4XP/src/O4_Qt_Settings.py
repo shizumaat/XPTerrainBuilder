@@ -319,12 +319,14 @@ class _SettingRow(QWidget):
         self.shown.emit()
 
     def mark_invalid(self, message):
-        self.control.setStyleSheet(
-            "border: 1px solid %s;" % THEME.role_css("error"))
+        """The value was not saved: its text in the error role and the
+        reason in the tooltip (a border style sheet made Qt draw the
+        field instead of the style, spec risk 1)."""
+        THEME.tint(self.control, "error")
         self.control.setToolTip(message)
 
     def mark_valid(self):
-        self.control.setStyleSheet("")
+        THEME.tint(self.control, None)
         self.control.setToolTip("")
 
     def matches(self, query):

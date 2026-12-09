@@ -61,6 +61,8 @@ PER_BUILD_TIP = "For this build only. The default is in Settings."
 #: airport whose custom patch is installed.
 FIT_AIRPORT_TIP = "Kept for this airport's later builds."
 CUSTOM_PATCH_TAG = "custom patch"
+#: An ⓘ button's tooltip, closed and open (the Mac card's infoButton).
+INFO_HELP = {False: "What does this do?", True: "Hide the explanation"}
 
 #: The engine keys of the two switches (``Tile.apply_build_overrides``).
 GRADE_KEY = "auto_patch"
@@ -209,9 +211,10 @@ class AirportsCard(QGroupBox):
         button.setIconSize(QSize(ICON_PT, ICON_PT))
         button.setAccessibleName("About this switch")
         button.setCheckable(True)
-        button.setToolTip("What does this do?")
+        button.setToolTip(INFO_HELP[False])
         button.toggled.connect(
             lambda on: button.setIcon(QTGLYPHS.info_icon(on)))
+        button.toggled.connect(lambda on: button.setToolTip(INFO_HELP[on]))
         button.toggled.connect(self._render)
         # Its own width always: a narrow card clips the switch's label,
         # never the "i" (#2413).

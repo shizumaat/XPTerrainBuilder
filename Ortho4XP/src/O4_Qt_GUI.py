@@ -191,6 +191,18 @@ ACTIVITY_SETTINGS = ("XPTerrainBuilder", "Ortho4XP")
 APP_NAME = "XPTerrainBuilder"
 #: Edit ▸ Find (the Mac's, XPTerrainBuilderApp.swift).
 FIND_TITLE = "Find"
+#: The Build box's tooltips (the Mac BuildPane's ``.help`` words).
+TERRAIN_STEPS_HELP = ("Downloads map data (roads, water, airports), shapes the "
+                      "ground and blends coastlines and water — the tile's "
+                      "terrain.")
+IMAGERY_STEPS_HELP = ("Downloads imagery, converts textures and writes the "
+                      "final scenery file (DSF).")
+OVERLAYS_HELP = ("Copies X-Plane's own roads, forests and buildings "
+                 "(overlays) into the yXPTerrainBuilder Overlays pack.")
+BUILD_HELP_EMPTY = "Select tiles on the map first"
+BUILD_HELP = "Build the selected tiles with the steps above"
+BUILD_HELP_QUEUED = ("The selected tiles are already queued or building in "
+                     "the current run")
 
 # RETIRED prefs keys (owner 2026-11-17): the tile selection an earlier
 # version stored and restored at launch.  The app starts with nothing
@@ -1662,6 +1674,8 @@ class MainWindow(QMainWindow):
         self.chk_vector.setChecked(True)
         self.chk_imagery = QCheckBox(GLOSSARY.TERMS["imagery_and_scenery_file"])
         self.chk_imagery.setChecked(True)
+        self.chk_vector.setToolTip(TERRAIN_STEPS_HELP)
+        self.chk_imagery.setToolTip(IMAGERY_STEPS_HELP)
         for c in (self.chk_vector, self.chk_imagery):
             _never_widen(c)
             advanced.addWidget(c)
@@ -1671,6 +1685,7 @@ class MainWindow(QMainWindow):
             GLOSSARY.TERMS["xplane_objects"],
             GLOSSARY.TERMS["xplane_objects_auto"]))
         self.overlays_note.setWordWrap(True)
+        self.overlays_note.setToolTip(OVERLAYS_HELP)
         advanced.addWidget(self.overlays_note)
         self.advanced_box.setVisible(False)
         self.advanced_toggle.toggled.connect(self._advanced_toggled)
@@ -1960,6 +1975,11 @@ class MainWindow(QMainWindow):
         self.flight_plan_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
         self.flight_plan_action.triggered.connect(self.open_flight_plan_dialog)
         file_menu.addAction(self.flight_plan_action)
+        # Then Save, then the packages: the Mac's File order (saveItem
+        # before importExport).
+        file_menu.addSeparator()
+        patch_actions = self.patch_editor.menu_actions(self)
+        file_menu.addAction(patch_actions["save"])
         # .xptb packages (#2014; Mac: File menu too): export the selected
         # tiles' package, install one, combine several.
         import O4_Qt_Tile_Package as QTPKG
@@ -1976,8 +1996,6 @@ class MainWindow(QMainWindow):
         combine.triggered.connect(lambda: QTPKG.combine(self))
         file_menu.addAction(combine)
         file_menu.addSeparator()
-        patch_actions = self.patch_editor.menu_actions(self)
-        file_menu.addAction(patch_actions["save"])
         # File ▸ Exit Alt+F4 on Windows, Quit Ctrl+Q elsewhere (08t).
         quit_action = QAction(WORDS.quit_title(), self)
         quit_action.setMenuRole(QAction.MenuRole.QuitRole)
@@ -3606,10 +3624,7 @@ class MainWindow(QMainWindow):
                 "＋ Queue %d tile%s" % (fresh, "s" if fresh > 1 else "")
                 if fresh else "＋ Queue")
             self.build_btn.setEnabled(fresh > 0)
-            self.build_btn.setToolTip(
-                "" if fresh else
-                "The selected tiles are already queued or building in "
-                "the current run.")
+            self.build_btn.setToolTip(BUILD_HELP if fresh else BUILD_HELP_QUEUED)
             self._show_build_block(None)
         else:
             self.build_btn.setText(
@@ -3618,7 +3633,7 @@ class MainWindow(QMainWindow):
             blocked = (self.xplane_block_reason()
                        or self.plan_panel.blocking_reason())
             self.build_btn.setEnabled(blocked is None)
-            self.build_btn.setToolTip(blocked or "")
+            self.build_btn.setToolTip(self._build_help(blocked, n))
             self._show_build_block(blocked)
 
     # ------------------------------------------------------------------
@@ -3683,8 +3698,17 @@ class MainWindow(QMainWindow):
         blocked = (self.xplane_block_reason()
                    or self.plan_panel.blocking_reason())
         self.build_btn.setEnabled(blocked is None)
-        self.build_btn.setToolTip(blocked or "")
+        self.build_btn.setToolTip(
+            self._build_help(blocked, len(self.map.selection())))
         self._show_build_block(blocked)
+
+    @staticmethod
+    def _build_help(blocked, selected):
+        """Build's tooltip (the Mac's ``buildButtonHelp``): why it is off,
+        else what it does."""
+        if not selected:
+            return BUILD_HELP_EMPTY
+        return blocked or BUILD_HELP
 
     def _show_build_block(self, reason):
         """The Build box's visible why-not line; hidden when Build is on."""

@@ -12,7 +12,7 @@ Folder walks run on a daemon thread; results come back through a queued
 signal (never touch widgets from a worker thread).  A tile built by
 another tool is read-only: it can be linked into X-Plane or out of it,
 never rebuilt or deleted.  Deleting and freeing space ask first.
-"Export library bundle…" and "Import library bundle…" carry a built tile
+"Export Library Bundle…" and "Import Library Bundle…" carry a built tile
 to another installation (#1699 phase 1, ``tile_bundle``; the Mac app's
 Library has the same two buttons).  The "Patch library" box and "Publish
 patch…" are the shared patch library (#1699 phase 2,
@@ -169,12 +169,13 @@ class LibraryTilesSection(QWidget):
         layout = QVBoxLayout(self)
         top = QHBoxLayout()
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Search tiles, airports, imagery…")
+        self.search_edit.setPlaceholderText("Search tiles, airports, imagery")
         self.search_edit.textChanged.connect(self._apply_filter)
         top.addWidget(self.search_edit, 1)
         self.tiles_total_label = QLabel("—")
         top.addWidget(self.tiles_total_label)
         self.refresh_btn = QPushButton("Refresh")
+        self.refresh_btn.setToolTip("Read the tiles folder again")
         self.refresh_btn.clicked.connect(self.refresh)
         top.addWidget(self.refresh_btn)
         layout.addLayout(top)
@@ -205,22 +206,22 @@ class LibraryTilesSection(QWidget):
         self.rebuild_btn.clicked.connect(self._rebuild)
         self.delete_btn = QPushButton("Delete…")
         self.delete_btn.clicked.connect(self._delete)
-        self.restore_btn = QPushButton("Restore originals…")
+        self.restore_btn = QPushButton("Restore Originals…")
         self.restore_btn.setToolTip(
             "Put back the original object files of the custom packs these "
             "tiles' builds modified")
         self.restore_btn.clicked.connect(self._restore_originals)
-        self.export_btn = QPushButton("Export library bundle…")
+        self.export_btn = QPushButton("Export Library Bundle…")
         self.export_btn.setToolTip(
             "Write this tile's mesh, masks and solved airports to a bundle "
             "another installation can import")
         self.export_btn.clicked.connect(self._export_bundle)
-        self.import_btn = QPushButton("Import library bundle…")
+        self.import_btn = QPushButton("Import Library Bundle…")
         self.import_btn.setToolTip(
             "Import a tile bundle: the tile's next build needs only your "
             "imagery")
         self.import_btn.clicked.connect(self._import_bundle)
-        self.publish_btn = QPushButton("Publish patch…")
+        self.publish_btn = QPushButton("Publish Patch…")
         self.publish_btn.setToolTip(
             "Share one airport's solved patch of this tile in the patch library")
         self.publish_btn.clicked.connect(self._publish_patch)

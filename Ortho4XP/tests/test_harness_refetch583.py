@@ -272,7 +272,8 @@ def _own_inset(code, icao="KASE", native_m=1.0, cover=None):
 
 
 @requires_gdal
-def test_a_rung_on_disk_as_its_own_inset_owes_no_recheck(two_providers):
+def test_a_rung_on_disk_as_its_own_inset_owes_no_recheck(
+        two_providers):  # noqa: F811 -- the imported fixture
     """#2229 KMSO 2026-12-09: the MTMSL1M rung of the USGS3DEP ladder
     was fetched as KMSO's OWN inset while USGS 3DEP rested; the ladder
     record still held no listing for that rung, so every pre-flight owed
@@ -286,8 +287,9 @@ def test_a_rung_on_disk_as_its_own_inset_owes_no_recheck(two_providers):
                  "FAKEPIT": {"transient": "index outage", "listing": []},
                  "FAKE3DEP:10": {"valid": 1.0, "listing": ["n1"]}})
     INSETS.ensure_airport_insets(39, -107, {"KASE": BOX}, [_chain], None)
-    owed = lambda: INSETS.ladder_recheck_owed(39, -107, "KASE", "FAKE3DEP",
-                                              BOX)
+    def owed():
+        return INSETS.ladder_recheck_owed(39, -107, "KASE", "FAKE3DEP", BOX)
+
     assert owed() == ["county lidar"]
     _own_inset("FAKEPIT", cover=0.3)          # partial: not held
     assert owed() == ["county lidar"]
@@ -300,7 +302,7 @@ def test_a_rung_on_disk_as_its_own_inset_owes_no_recheck(two_providers):
 
 @requires_gdal
 def test_a_resting_owed_rung_is_respected_only_over_an_equal_inset(
-        ipf, monkeypatch, two_providers):
+        ipf, monkeypatch, two_providers):  # noqa: F811 -- the fixture
     """The pre-flight's ``ladder`` verdict whose owed rungs all REST reads
     ``ladder-resting`` (not refreshable, frame not degraded) only when an
     inset at least as fine is already on disk -- a coarser frame is never
@@ -317,8 +319,10 @@ def test_a_resting_owed_rung_is_respected_only_over_an_equal_inset(
     INSETS.ensure_airport_insets(39, -107, {"KASE": BOX}, [chain], None)
     monkeypatch.setattr(
         INSETS, "airport_inset_frame_problem", lambda *a, **k: None)
-    verdict = lambda: ipf.airport_problem(39, -107, "KASE", BOX,
-                                          ipf.ladder_owed_problem)
+    def verdict():
+        return ipf.airport_problem(39, -107, "KASE", BOX,
+                                   ipf.ladder_owed_problem)
+
     monkeypatch.setattr(REST, "resting_refusal", lambda code, now=None: None)
     assert verdict()[0] == "ladder"
     monkeypatch.setattr(REST, "resting_refusal", lambda code, now=None:

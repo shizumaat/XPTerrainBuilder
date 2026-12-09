@@ -434,6 +434,12 @@ def resolve_resource(def_path: str, pack_root: str | None,
 
 _LIBRARY_TXT: dict[str, tuple[float, dict[str, tuple[str, ...]]]] = {}
 
+#: ``directive -> arguments before the virtual path`` (the ratio, the
+#: season list; ``EXPORT_RATIO_SEASON <seasons> <ratio> ...``)
+_EXPORT_LEAD = {"EXPORT_RATIO": 1, "EXPORT_SEASON": 1,
+                "EXPORT_EXCLUDE_SEASON": 1, "EXPORT_EXTEND_SEASON": 1,
+                "EXPORT_RATIO_SEASON": 2}
+
 
 def library_exports(lib_txt: str) -> dict[str, tuple[str, ...]]:
     """``virtual.lower() -> every physical path`` one ``library.txt``
@@ -454,11 +460,11 @@ def library_exports(lib_txt: str) -> dict[str, tuple[str, ...]]:
                 t = raw.split()
                 if len(t) < 3 or not t[0].startswith("EXPORT"):
                     continue
-                if t[0] in ("EXPORT_RATIO", "EXPORT_SEASON"):
-                    # the ratio / the season list precedes the paths
-                    t = t[1:]
-                    if len(t) < 3:
-                        continue
+                # the ratio / the season list precedes the paths (#2416:
+                # EXPORT_EXCLUDE_SEASON rows were keyed by their seasons)
+                t = t[_EXPORT_LEAD.get(t[0], 0):]
+                if len(t) < 3:
+                    continue
                 phys = os.path.join(root, " ".join(t[2:]).replace("\\", "/"))
                 lst = acc.setdefault(t[1].replace("\\", "/").lower(), [])
                 if phys not in lst:

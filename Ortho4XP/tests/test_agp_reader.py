@@ -681,3 +681,67 @@ def test_a_colon_in_a_physical_path_is_a_directory(tmp_path):
         os.path.join("Lib", "fence", "fence.fac"))
     assert A.resolve_library_path("lib/a/b.obj", str(root)).endswith(
         os.path.join("Lib", "objs", "b.obj"))
+
+
+# ── seasonal variant libraries (#2416) ───────────────────────────────
+_SEASONS = (
+    "EXPORT_EXCLUDE_SEASON spr,sum AS_X/Seasonal/wall.obj\tobjects/Season_Summer/wall.obj\n"
+    "EXPORT_EXCLUDE_SEASON fal,win AS_X/Seasonal/wall.obj\tobjects/Season_Fall/wall.obj\n"
+    "EXPORT_SEASON win AS_X/both.obj objects/both_wi.obj\n"
+    "EXPORT_SEASON sum AS_X/both.obj objects/both_su.obj\n"
+    "EXPORT AS_X/both.obj objects/both.obj\n"
+    "EXPORT_BACKUP AS_X/leaves.obj objects/blank.obj\n"
+    "EXPORT_SEASON fal AS_X/leaves.obj objects/leaves_fa.obj\n"
+    "EXPORT_SEASON sum AS_X/leaves.obj objects/leaves_su.obj\n"
+    "EXPORT_RATIO_SEASON sum 10 AS_X/ratio.obj objects/ratio_su.obj\n"
+    "EXPORT_SEASON win AS_X/winter_only.obj objects/winter_only.obj\n")
+_SEASON_FILES = ("objects/Season_Summer/wall.obj", "objects/Season_Fall/wall.obj",
+                 "objects/both_wi.obj", "objects/both_su.obj", "objects/both.obj",
+                 "objects/blank.obj", "objects/leaves_fa.obj",
+                 "objects/leaves_su.obj", "objects/ratio_su.obj",
+                 "objects/winter_only.obj")
+
+
+def test_a_seasonal_only_export_resolves_to_its_summer_file(tmp_path):
+    """#2416: a pack that exports a name ONLY per season (LDSP's apron
+    retaining wall, ``EXPORT_EXCLUDE_SEASON spr,sum ...``) resolved to
+    nothing; it reads the summer file now, deterministically."""
+    root = _install(tmp_path, {"Airport": _SEASONS}, ini_order=["Airport"])
+    _with_files(root, "Airport", *_SEASON_FILES)
+    got = A.resolve_library_path("AS_X/Seasonal/wall.obj", str(root))
+    assert _fwd(got).endswith("Airport/objects/Season_Summer/wall.obj")
+    # the leading season list is never the virtual path, whatever the lead
+    assert _fwd(A.resolve_library_path("AS_X/ratio.obj", str(root))).endswith(
+        "objects/ratio_su.obj")
+    # a name with no summer row stays unresolved (never another season)
+    assert A.resolve_library_path("AS_X/winter_only.obj", str(root)) is None
+    assert "spr,sum" not in _cold_index(root)
+
+
+def test_a_season_fills_only_where_no_export_serves_every_season(tmp_path):
+    """The summer row never displaces a real export (no existing
+    resolution moves), and is a real export to X-Plane, so it beats a
+    backup placeholder."""
+    root = _install(tmp_path, {"Airport": _SEASONS}, ini_order=["Airport"])
+    _with_files(root, "Airport", *_SEASON_FILES)
+    index = _cold_index(root)
+    assert _fwd(index["AS_X/both.obj"]).endswith("objects/both.obj")
+    assert _fwd(index["AS_X/leaves.obj"]).endswith("objects/leaves_su.obj")
+    assert index == _fresh_parse(root)
+
+
+def test_a_pack_library_keys_excluding_season_rows_by_their_name(tmp_path):
+    """#2416 side bug: ``obj8.library_exports`` (the plan/dump identity)
+    stripped the lead only for EXPORT_RATIO / EXPORT_SEASON, so an
+    EXPORT_EXCLUDE_SEASON row was keyed by its season list."""
+    from auto_patch_v2.airport import obj8
+    lib = tmp_path / "library.txt"
+    lib.write_text(_SEASONS, encoding="utf-8", newline="")
+    got = obj8.library_exports(str(lib))
+    assert "spr,sum" not in got and "fal,win" not in got and "sum" not in got
+    assert {_fwd(p)[len(_fwd(tmp_path)) + 1:]
+            for p in got["as_x/seasonal/wall.obj"]} == {
+        "objects/Season_Summer/wall.obj", "objects/Season_Fall/wall.obj"}
+    assert _fwd(got["as_x/ratio.obj"][0]).endswith("objects/ratio_su.obj")
+    assert obj8.same_resource("AS_X/Seasonal/wall.obj",
+                              "objects/Season_Summer/wall.obj", str(tmp_path))

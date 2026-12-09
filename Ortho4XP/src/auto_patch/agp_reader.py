@@ -78,12 +78,40 @@ def _scenery_pack_order(xplane_root: str) -> list[str]:
     return list(reversed(ordered_high_to_low))
 
 
-#: the directives :func:`_parse_library_txt` merges into the index
+#: the directives :func:`_parse_library_txt` merges into the index.
+#: ``EXPORT_EXCLUDE`` stays out (#2416 census): packs write it under
+#: ``REGION_DREF`` conditions (SAM seasons, simHeaven's regional
+#: ``blank.for``), which a region-blind merge would serve everywhere
 _MERGED_EXPORTS = ("EXPORT", "EXPORT_EXTEND", "EXPORT_BACKUP", "EXPORT_RATIO")
+
+#: THE ONE SEASON geometry reads (MASTER note RULINGS 2026-12-09j, #2416):
+#: a seasonal variant library (``EXPORT_SEASON`` / ``EXPORT_EXCLUDE_SEASON``
+#: / ``EXPORT_EXTEND_SEASON`` / ``EXPORT_RATIO_SEASON``) is resolved to the
+#: row whose season list holds summer, and only where no library exports
+#: the path for every season — a stated default, never a guess (the
+#: census in that note lists the few names whose geometry differs).
+DEFAULT_SEASON = "sum"
+
+#: ``directive -> leading arguments before the virtual path`` of every
+#: seasonal export (``EXPORT_RATIO_SEASON <seasons> <ratio> ...``)
+_SEASONAL_EXPORTS = {"EXPORT_SEASON": 1, "EXPORT_EXCLUDE_SEASON": 1,
+                     "EXPORT_EXTEND_SEASON": 1, "EXPORT_RATIO_SEASON": 2}
+
+
+def _default_season_args(tok: list[str]) -> list[str] | None:
+    """The ``<virtual> <physical...>`` tokens of a seasonal export row that
+    :data:`DEFAULT_SEASON` draws, else ``None``."""
+    lead = _SEASONAL_EXPORTS.get(tok[0])
+    if lead is None or len(tok) < 2:
+        return None
+    if DEFAULT_SEASON not in tok[1].lower().split(","):
+        return None
+    return tok[1 + lead:]
 
 
 def _parse_library_txt(lib_path: str, index: dict[str, str],
-                       backups: dict[str, str] | None = None) -> None:
+                       backups: dict[str, str] | None = None,
+                       seasonal: dict[str, str] | None = None) -> None:
     """Merge the ``EXPORT*`` directives of one ``library.txt`` into
     ``index`` (virtual-path → absolute physical-path).  Later calls
     overwrite earlier ones, so callers must visit lower-priority
@@ -94,7 +122,11 @@ def _parse_library_txt(lib_path: str, index: dict[str, str],
     uses a backup only when NO library exports the path for real, so a
     high-priority pack's placeholder must not shadow a real library
     (issue #950: LEIB's 3,156 ``opensceneryx/placeholder.obj`` backups,
-    a file that does not exist, hid OpenSceneryX's own exports)."""
+    a file that does not exist, hid OpenSceneryX's own exports).
+
+    The :data:`DEFAULT_SEASON` row of a seasonal export goes to
+    ``seasonal`` when it is given (#2416: LDSP's apron retaining wall is
+    exported ONLY per season and resolved to nothing)."""
     lib_dir = os.path.dirname(lib_path)
     try:
         with open(lib_path, "r", encoding="utf-8", errors="replace") as f:
@@ -109,10 +141,15 @@ def _parse_library_txt(lib_path: str, index: dict[str, str],
         directive = tok[0]
         # EXPORT / EXPORT_EXTEND / EXPORT_BACKUP: <virtual> <physical...>
         # EXPORT_RATIO: <ratio> <virtual> <physical...>  (skip the ratio)
+        # *_SEASON: <seasons> [<ratio>] <virtual> <physical...>
         if directive in ("EXPORT", "EXPORT_EXTEND", "EXPORT_BACKUP"):
             args = tok[1:]
         elif directive == "EXPORT_RATIO":
             args = tok[2:]
+        elif seasonal is not None and directive in _SEASONAL_EXPORTS:
+            args = _default_season_args(tok)
+            if args is None:
+                continue
         else:
             continue
         if len(args) < 2:
@@ -131,7 +168,9 @@ def _parse_library_txt(lib_path: str, index: dict[str, str],
         phys_abs = os.path.normpath(os.path.join(
             lib_dir, physical.replace("\\", "/").replace(":", "/")))
         target = (backups if directive == "EXPORT_BACKUP"
-                  and backups is not None else index)
+                  and backups is not None
+                  else seasonal if directive in _SEASONAL_EXPORTS
+                  else index)
         old = target.get(virtual)
         if (old is not None and old != phys_abs
                 and not os.path.isfile(phys_abs) and os.path.isfile(old)):
@@ -144,15 +183,18 @@ def _parse_library_txt(lib_path: str, index: dict[str, str],
 
 def _merge_library_sources(sources: list[str]) -> dict[str, str]:
     """The merged index of ``sources`` (lowest priority first): every real
-    export, then each ``EXPORT_BACKUP`` only where no real export of that
-    path exists in ANY library (X-Plane's rule; issue #950)."""
+    export, then each :data:`DEFAULT_SEASON` seasonal export where no real
+    export of that path exists (#2416), then each ``EXPORT_BACKUP`` only
+    where neither does in ANY library (X-Plane's rule; issue #950)."""
     index: dict[str, str] = {}
     backups: dict[str, str] = {}
+    seasonal: dict[str, str] = {}
     for source in sources:
-        _parse_library_txt(source, index, backups)
-    for virtual, phys in backups.items():
-        if virtual not in index and virtual.lower() not in index:
-            index[virtual] = phys
+        _parse_library_txt(source, index, backups, seasonal)
+    for fill in (seasonal, backups):
+        for virtual, phys in fill.items():
+            if virtual not in index and virtual.lower() not in index:
+                index[virtual] = phys
     return index
 
 
@@ -196,7 +238,8 @@ def _library_source_files(xplane_root: str) -> list[str]:
 # Bump when the parse changes shape in a way that would make an old
 # cached index wrong (e.g. a new EXPORT directive, a different key
 # scheme) — invalidates every sidecar.
-_LIB_INDEX_CACHE_VERSION = 3   # 3: ``:`` is a directory separator (#442)
+_LIB_INDEX_CACHE_VERSION = 4   # 4: the summer season fills (#2416)
+                               # 3: ``:`` is a directory separator (#442)
                                # 2: EXPORT_BACKUP yields to real exports (#950)
 
 # Sidecar name prefix; the full name carries a digest of the absolute
@@ -462,8 +505,9 @@ def other_export_names(xplane_root: str) -> frozenset[str]:
     return _OTHER_EXPORTS_CACHE[key]
 
 
-#: the export directives whose first argument is not the virtual path
-_EXPORTS_WITH_LEAD = ("EXPORT_RATIO", "EXPORT_SEASON", "EXPORT_EXCLUDE_SEASON")
+#: ``directive -> leading arguments before the virtual path`` of every
+#: export whose first argument is not the virtual path
+_EXPORT_LEAD = {"EXPORT_RATIO": 1, **_SEASONAL_EXPORTS}
 #: ``(directive, absolute physical, region, ratio, library folder)``: the
 #: region is ``None`` (everywhere), a ``REGION_RECT`` ``(west, south,
 #: east, north)`` in whole degrees, or ``"bitmap"`` (a ``REGION_BITMAP`` /
@@ -526,7 +570,7 @@ def _export_rows(source: str, rows: dict[str, list[ExportRow]]) -> None:
         elif kw == "REGION" and len(tok) > 1:
             current = regions.get(tok[1])
         elif kw.startswith("EXPORT"):
-            args = tok[2:] if kw in _EXPORTS_WITH_LEAD else tok[1:]
+            args = tok[1 + _EXPORT_LEAD.get(kw, 0):]
             if len(args) < 2:
                 continue
             physical = raw.strip().split(args[0], 1)[1].strip()

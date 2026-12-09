@@ -228,6 +228,12 @@ def fresh_pack_dump(xplane_root: str, icao: str, lat: int, lon: int) -> str | No
         from auto_patch_v2.airport.pack import select_pack
         from . import dsf_reader as _DSFR
         from auto_patch_v2.airport.backup_state import pristine_dsf_path
+        from . import agp_reader as _agp
+        # v2's load reads the merged library index's sidecar READ-ONLY
+        # (``obj8.read_library_index``, no fingerprint): it is brought to
+        # this install and this code's parse first (#2416: a cache-version
+        # bump would otherwise serve the old index until a v1 reader ran)
+        _agp.get_library_index(xplane_root)
         _fresh_object_pack_dumps(xplane_root, icao, lat, lon)
         sel = select_pack(xplane_root, icao)
         if sel is None:

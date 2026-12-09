@@ -136,10 +136,9 @@ def host_moves(arm: dict, ctl: dict, step: float = 2.0) -> list[dict]:
     largest surface move outside the pad and collar (``host``) and inside
     them (``weld``), each ``(dz, lat, lon)``, and the samples read."""
     import numpy as np
-    from shapely.geometry import Point, Polygon
-
     from auto_patch_v2.constraints.face_index import FaceIndex
     from auto_patch_v2.law import Law
+    from shapely.geometry import Point, Polygon
     law = Law.for_airport(arm["icao"])
     pa, pc = arm["pm"], ctl["pm"]
     fa, fc = FaceIndex(pa, law), FaceIndex(pc, law)

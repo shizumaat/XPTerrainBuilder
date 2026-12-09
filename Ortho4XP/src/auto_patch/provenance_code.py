@@ -58,7 +58,8 @@ import sys
 
 __all__ = ["DIGEST_FILENAME", "SOURCE_SUFFIXES", "source_files",
            "freeze_digest", "write_freeze_digest", "frozen_digest",
-           "code_digest", "PATCH_ENTRY_MODULES", "PATCH_CODE_MODULES",
+           "code_digest", "PATCH_ENTRY_MODULES", "PATCH_HANDED_OFF",
+           "PATCH_CODE_MODULES",
            "PATCH_DATA_FILES", "PATCH_DIGEST_FILENAME", "WHOLE_TREE_ENV",
            "patch_freeze_digest", "write_patch_freeze_digest",
            "frozen_patch_digest", "freshness_code_digest"]
@@ -174,6 +175,19 @@ WHOLE_TREE_ENV = "O4_PATCH_FRESHNESS_WHOLE_TREE"
 #: ``auto_patch.engine_v2``, is in its closure).
 PATCH_ENTRY_MODULES: tuple[str, ...] = ("auto_patch.driver",)
 
+#: What the patch build HANDS OFF (#2367): the PACK MEND, ``auto_patch.
+#: resaved_pack``, which ``engine_v2.fresh_pack_dump`` runs before the build
+#: reads a pack DSF that names this app's split bodies.  A mend repairs the
+#: pack ON DISK and cannot shape a patch: what it writes is an INPUT the
+#: patch keys by the file's own identity (``o4_dsf``,
+#: ``provenance.pack_dsf_input_identity``), and on a pack with nothing to
+#: mend it writes nothing.  Its machinery (``derived_dsf`` and the pack
+#: writer behind it) is the object stage's, keyed there
+#: (``O4_Object_Stage_Code``, which mends the same pack); the walk stops at
+#: the call, which stays in the key (``O4_Code_Closure.closure(..., stop=)``).
+#: ``tests/test_patch_code_closure.py`` holds both halves.
+PATCH_HANDED_OFF: tuple[str, ...] = ("auto_patch.resaved_pack",)
+
 
 def _closure_module() -> dict:
     """``src/O4_Code_Closure.py``'s namespace: imported in a checkout, a
@@ -269,7 +283,7 @@ PATCH_DATA_FILES: tuple[str, ...] = (
 
 #: The static import closure of :data:`PATCH_ENTRY_MODULES` under ``src``
 #: with the packages above its modules and their imports (``O4_Code_Closure.closure(...,
-#: packages=True)``), sorted.  Held by ``tests/test_patch_code_closure.py``;
+#: packages=True, stop=PATCH_HANDED_OFF)``), sorted.  Held by ``tests/test_patch_code_closure.py``;
 #: when it fails, the message names the modules to add or drop.
 PATCH_CODE_MODULES: tuple[str, ...] = (
     "O4_Airport_Apt_Identity",
@@ -313,6 +327,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "O4_DSFTool",
     "O4_DSF_Binary",
     "O4_DSF_Header",
+    "O4_Disk_Memo",
     "O4_Download_Manager",
     "O4_Elevation_Ladder",
     "O4_Elevation_Level",
@@ -396,6 +411,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch.provenance_code",
     "auto_patch.provenance_env",
     "auto_patch.provenance_tools",
+    "auto_patch.resaved_pack",
     "auto_patch.selection",
     "auto_patch.slot_gated_pool",
     "auto_patch.terrain_cut_stage",

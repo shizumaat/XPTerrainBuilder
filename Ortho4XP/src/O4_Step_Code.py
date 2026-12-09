@@ -31,7 +31,8 @@ core does not import — and, since #1901, the object stage the mesh step
 hands off (:data:`HANDED_OFF`), which keys itself, and the pack writer
 the patch build no longer imports (it reads pack DSFs through
 ``airport/dsf_dump``, ``dsf_rows``, ``body_files`` and
-``backup_state.pristine_dsf_path``).
+``backup_state.pristine_dsf_path``; the pack mend it runs first is a
+declared hand-off, #2367).
 
 DATA: the whole-tree digest covered the ``.toml`` law tables; every step
 keeps them (:data:`DATA_FILES`, all of them — the law and classifier
@@ -77,7 +78,15 @@ ENTRY_MODULES: dict[str, tuple[str, ...]] = {
 #: the mesh; what the unit does not key (the top-level ``O4_*`` modules
 #: outside its closure prefixes, and the entry itself) stays in the
 #: step's key.  ``tests/test_step_code_closure.py`` holds both halves.
-HANDED_OFF: dict[str, tuple[str, ...]] = {"mesh": ("O4_Object_Stage",)}
+#: Every step also reaches the patch build's PACK MEND (#2367,
+#: ``auto_patch.resaved_pack``, ``provenance_code.PATCH_HANDED_OFF``): it
+#: repairs the pack on disk before the patch reads it, an input the patch
+#: keys by the file's identity; its machinery is the object stage's and
+#: keyed there.
+HANDED_OFF: dict[str, tuple[str, ...]] = {
+    "vector": ("auto_patch.resaved_pack",),
+    "mesh": ("O4_Object_Stage", "auto_patch.resaved_pack"),
+    "masks": ("auto_patch.resaved_pack",)}
 
 #: The reusable steps, in build order (``O4_Step_Reuse.REUSABLE_STEPS``).
 STEPS: tuple[str, ...] = tuple(ENTRY_MODULES)
@@ -296,6 +305,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch.provenance_code",
     "auto_patch.provenance_env",
     "auto_patch.provenance_tools",
+    "auto_patch.resaved_pack",
     "auto_patch.selection",
     "auto_patch.slot_gated_pool",
     "auto_patch.terrain_cut_stage",

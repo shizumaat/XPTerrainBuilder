@@ -33,9 +33,28 @@ from auto_patch import provenance_code as CODE  # noqa: E402
 
 def _drift(src: Path, entries, declared) -> tuple[list, list]:
     """``(missing, extra)``: closure modules the list omits, listed modules
-    outside the closure."""
-    closure = set(CLOSURE.closure(str(src), entries, packages=True))
+    outside the closure (walked up to the declared hand-off, #2367)."""
+    closure = set(CLOSURE.closure(str(src), entries, packages=True,
+                                  stop=CODE.PATCH_HANDED_OFF))
     return sorted(closure - set(declared)), sorted(set(declared) - closure)
+
+
+def test_the_hand_off_is_keyed_by_the_object_stage_or_by_the_patch():
+    """#2367, the #346 guarantee across the hand-off: every module the
+    patch build reaches through the pack mend is keyed by the patch or by
+    the object stage, whose key covers the mend's machinery; the mend's
+    call stays in the patch key, and the pack writer stays out of it."""
+    import O4_Object_Stage_Code as OBJCODE
+    assert CODE.PATCH_HANDED_OFF == ("auto_patch.resaved_pack",)
+    full = set(CLOSURE.closure(str(SRC), CODE.PATCH_ENTRY_MODULES, packages=True))
+    keyed = set(CODE.PATCH_CODE_MODULES) | set(OBJCODE.CODE_MODULES)
+    assert full <= keyed, sorted(full - keyed)
+    assert set(CODE.PATCH_HANDED_OFF) <= set(CODE.PATCH_CODE_MODULES)
+    assert set(CODE.PATCH_HANDED_OFF) <= set(OBJCODE.CODE_MODULES)
+    for writer in ("auto_patch_v2.airport.derived_dsf",
+                   "auto_patch_v2.airport.dsf_write",
+                   "auto_patch_v2.airport.pack_lock"):
+        assert writer in full and writer not in CODE.PATCH_CODE_MODULES, writer
 
 
 def test_every_module_the_patch_build_imports_is_in_its_code_key():
@@ -70,6 +89,8 @@ def test_a_second_walker_lands_inside_the_list_too():
         if module in seen:
             continue
         seen.add(module)
+        if module in CODE.PATCH_HANDED_OFF:         # keyed by the object stage
+            continue
         for name in RETIRED._imports_of(mods[module], module):
             resolved = RETIRED._resolve(name, mods)
             if resolved and resolved not in seen:

@@ -16,8 +16,10 @@ runner of ``.github/workflows/win-qt-screens.yml``, or a Mac) to see the
 native style.  ``QT_SCALE_FACTOR=1.25`` stands in for a 125 % display.
 ``--style NAME`` sets a style before the window exists (else the app's
 own choice, ``O4_Qt_Theme``), ``--appearance light|dark`` pins Settings ▸
-General ▸ Appearance, and ``--brief``
-grabs only the main window, Settings General and a message box (the
+General ▸ Appearance, ``--contrast`` forces a Windows-like Contrast theme
+(black, white text, cyan selection, yellow links) and the
+module's Contrast look (every role the window's text), and ``--brief``
+grabs only the main window, Settings General, a message box and About (the
 light/dark x style sweep of spec qt-native-platform-20261208 Phase 0);
 ``DIR/<tag>-facts.txt`` holds ``tools/qt_platform_facts.py``'s readings.
 A review aid only: it asserts nothing (the Qt tests are the gates).
@@ -43,6 +45,30 @@ KINDS = {"kinds": [
     {"kind": "tile", "title": "Whole tile", "available": True, "why": "",
      "explanation": "Every airport and all data of the tile (largest).",
      "figures": "about 14.3 MB · recipient downloads only imagery"}]}
+
+
+#: A Windows Contrast theme as a palette (black, white text, Aquatic's
+#: cyan selection, yellow links): Qt cannot switch the OS to one.
+CONTRAST_PALETTE = {
+    "Window": "#000000", "WindowText": "#FFFFFF", "Base": "#000000",
+    "AlternateBase": "#000000", "Text": "#FFFFFF", "Button": "#000000",
+    "ButtonText": "#FFFFFF", "Highlight": "#8EE3F0", "HighlightedText": "#263B50",
+    "Accent": "#8EE3F0", "Link": "#FFFF00", "LinkVisited": "#FFFF00",
+    "PlaceholderText": "#A6A6A6", "ToolTipBase": "#000000",
+    "ToolTipText": "#FFFFFF",
+}
+CONTRAST_DISABLED = "#A6A6A6"
+
+
+def _contrast_palette():
+    from PySide6.QtGui import QColor, QPalette
+
+    palette = QPalette()
+    for role, value in CONTRAST_PALETTE.items():
+        palette.setColor(getattr(QPalette.ColorRole, role), QColor(value))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        palette.setColor(QPalette.Disabled, role, QColor(CONTRAST_DISABLED))
+    return palette
 
 
 def _private_root(appearance: str = "system") -> str:
@@ -157,6 +183,35 @@ def _message_box(shots, window):
     box.close()
 
 
+def _about(shots, window):
+    """Help ▸ About XPTerrainBuilder, as the menu opens it."""
+    import O4_Build_Info
+    import O4_Qt_About as QTABOUT
+
+    box = QTABOUT.AboutDialog(window, "XPTerrainBuilder",
+                              O4_Build_Info.build_info().app,
+                              window.about_text())
+    box.show()
+    shots.grab(box, "about", "Help ▸ About XPTerrainBuilder")
+    box.close()
+
+
+def _menus(shots, window):
+    """Each menu of the bar, open, its access keys assigned (Windows
+    underlines them only after Alt, or with "Underline access keys")."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+
+    tops = {action.text() for action in window.menuBar().actions()}
+    for menu in window.menuBar().findChildren(QMenu):
+        if menu.title() not in tops:
+            continue
+        menu.popup(window.mapToGlobal(QPoint(40, 40)))
+        name = menu.title().replace("&", "").lower()
+        shots.grab(menu, "menu-%s" % name, "the %s menu, open" % name)
+        menu.hide()
+
+
 def _export(shots, window):
     import O4_Qt_Tile_Package as QTPKG
 
@@ -180,8 +235,11 @@ def main(argv=None) -> int:
     parser.add_argument("--appearance", default="system",
                         choices=("system", "light", "dark"),
                         help="Settings ▸ General ▸ Appearance")
+    parser.add_argument("--contrast", action="store_true",
+                        help="a forced Contrast theme (high contrast)")
     parser.add_argument("--brief", action="store_true",
-                        help="main window, Settings General, a message box")
+                        help="main window, Settings General, a message "
+                             "box, About")
     args = parser.parse_args(argv)
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
@@ -202,12 +260,18 @@ def main(argv=None) -> int:
 
     O4_Qt_GC_Guard.install(app)
     # As the app does (Ortho4XP_Qt.main); --style replaces its choice.
-    O4_Qt_Theme.install(app, style=args.style or None)
+    O4_Qt_Theme.install(app, style=args.style or None,
+                        contrast=True if args.contrast else None)
+    if args.contrast:
+        app.setPalette(_contrast_palette())
     O4_Qt_Control_Height.install(app)
     app.setApplicationName("Ortho4XP")
     import O4_File_Names as FNAMES
 
     FNAMES.set_data_root(data)
+    import O4_Qt_About
+
+    O4_Qt_About.install_window_icon(app, FNAMES.Utils_dir)
     sys.path.append(FNAMES.Provider_dir)
     import O4_Imagery_Utils as IMG
 
@@ -274,6 +338,8 @@ def main(argv=None) -> int:
     _settings(shots, window)
     _export(shots, window)
     _message_box(shots, window)
+    _about(shots, window)
+    _menus(shots, window)
     return _finish(shots, window, out, tag)
 
 
@@ -286,6 +352,7 @@ def _brief(shots, window):
     shots.grab(dialog, "settings-general", "Settings, General")
     dialog.close()
     _message_box(shots, window)
+    _about(shots, window)
 
 
 def _finish(shots, window, out, tag):

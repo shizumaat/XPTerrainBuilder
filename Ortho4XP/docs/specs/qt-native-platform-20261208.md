@@ -500,6 +500,58 @@ Phase 0; Segoe UI Variable decision from Phase 0's font readout; high
 contrast (Qt 6.10 `accessibility()`), screenshot under a forced high-
 contrast palette.
 
+#### Phases 2-3 results (lane `lqtn2`, 2026-12-09)
+
+Done (offscreen tests; Windows/Linux pictures from `win-qt-screens.yml` on
+`claude/qt-screens/lqtn2`):
+
+- 4.2 toolbar: the `QToolBar { padding; spacing }` style sheet is gone; the
+  style draws it, gaps from `O4_Qt_Theme.space`.
+- 4.4 spacing: `SPACING` (line 2, tight 4, related 8, label 12, group 12,
+  edge 16, indent) with `space(name)` / `margins(*names)`: Fluent values on
+  Windows; `related`/`edge` from the style's `PM_Layout*` elsewhere;
+  `indent` = the style's check box indicator + its label gap on every
+  platform (a note under a check box lines up with its words).  66 literal
+  margins/spacings in chrome files moved to names; one kept (the Settings
+  empty-search drop, 40 px); `test_chrome_layouts_space_by_the_platform`.
+- 4.6 cards: `Preset_Cards` are `StyledPanel` frames the style draws (no
+  radius or border literal); the current card's title takes the accent
+  (the Mac's accent ring).
+- 4.1b access keys: `O4_Qt_Access_Keys.follow` gives every item of every
+  menu (and View ▸ Filter) its own key each time the menu opens, from the
+  words the item already says (Windows' E&xit); section titles carry
+  `HEADER_PROPERTY` and get none.
+- 4.1e F1 = Help ▸ Show Tips; Edit ▸ Find Ctrl+F (the Mac's ⌘F) to the
+  toolbar search; File in the Mac's order (flight plan, Save, packages).
+- About: `O4_Qt_About.AboutDialog`: the window icon (`install_window_icon`,
+  shared with `Ortho4XP_Qt.py`), name, "Version", the Mac's build triple
+  words (`BuildInfo.short_sha` = `shortCommit`) and credits as a centred
+  note; OK closes.
+- 4.3 dialog buttons: every OK / Cancel / Close is a `QDialogButtonBox`
+  role (5 hand-ordered rows converted); `test_dialog_buttons_are_button_box_roles`.
+- Section 5: `PLATFORM_FORMS` lives in `tests/test_qt_platform_forms.py`
+  (`test_qt_layout_parity.py` is 1,846 lines): settings_entry, quit, about,
+  find, help_key, appearance, dialog_buttons.
+- Settings sidebar: the resting (unfocused / inactive) selection was
+  Windows' window grey (#f0f0f0 on #ffffff, #1e1e1e on #2d2d2d);
+  `THEME.keep_selection_visible` sets the view's Inactive Highlight to the
+  selection over the base at 35 % (text = the base's text), from palette
+  roles, re-applied at every scheme change; a Contrast theme keeps the
+  system's own highlight.
+- High contrast: `install(..., contrast=True)` forces the Contrast look;
+  `tools/qt_screens.py --contrast` installs a black / white / cyan / yellow
+  palette (Qt cannot switch the OS into a Contrast theme), Windows and
+  Linux CI steps.
+
+Not done: Segoe UI Variable Text (needs the owner's read of the Windows
+pictures first: the size would not change, the family would); overlay HUD
+`font-size` px → `size_text` (Map 452, Map_Controls 58, Preview3D_Window
+150, 244); the empty-map background review (Map 342); the remaining
+box-model sheets (splitter handles GUI 1780/1903, the segmented mode
+switch, toolbar glyph buttons; the Settings invalid-field border became
+the error role on the field's text);
+GNOME/KDE dark on a real desktop (CI has no desktop theme).
+
 ### Order and size
 
 Phase 1 is the one that fixes visible bugs (unreadable text in dark, #827

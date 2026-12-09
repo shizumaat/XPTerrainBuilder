@@ -56,7 +56,7 @@ class AirportDetailRow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        row.addWidget(QLabel("%s:" % AIRPORT_DETAIL.TITLE))
+        row.addWidget(QLabel(AIRPORT_DETAIL.TITLE))      # the Mac's: no colon
         self.combo = QComboBox()
         for key, title in AIRPORT_DETAIL.CHOICES:
             self.combo.addItem(title, key)
@@ -151,8 +151,8 @@ class ImageryZoomRow(QWidget):
     def __init__(self, help_text, parent=None):
         super().__init__(parent)
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 4, 0, 4)
-        row.addWidget(QLabel("%s:" % GLOSSARY.TERMS["imagery_detail"]))
+        row.setContentsMargins(*THEME.margins(0, "tight", 0, "tight"))
+        row.addWidget(QLabel(GLOSSARY.TERMS["imagery_detail"]))
         self.combo = DetailCombo(range(12, 22))
         self.combo.setToolTip(help_text)
         row.addWidget(self.combo)

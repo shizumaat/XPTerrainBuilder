@@ -144,7 +144,7 @@ class FlyPane(QWidget):
         self.track = LAYERS.AircraftTrack()
         self.plans: list = []
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(*THEME.margins("label"))
         layout.addWidget(QLabel("<b>%s</b>" % GLOSSARY.TERMS["mode_fly"]))
         self.placeholder = _caption(MODES.FLY_PLACEHOLDER, gray=True)
         layout.addWidget(self.placeholder)
@@ -306,7 +306,7 @@ class FlyPane(QWidget):
         card = QFrame()
         card.setFrameShape(QFrame.StyledPanel)
         v = QVBoxLayout(card)
-        v.setContentsMargins(8, 6, 8, 6)
+        v.setContentsMargins(*THEME.margins("related"))
         self.card_label = _caption()
         v.addWidget(self.card_label)
         self.prepare_btn = QPushButton(TEXT.PREPARE)
@@ -364,7 +364,7 @@ class FlyPane(QWidget):
         block = QFrame()
         block.setFrameShape(QFrame.StyledPanel)
         v = QVBoxLayout(block)
-        v.setContentsMargins(8, 6, 8, 6)
+        v.setContentsMargins(*THEME.margins("related"))
         self.here_label = _caption()
         v.addWidget(self.here_label)
         self.here_offer_row, self.here_offer_label = self._button_row(

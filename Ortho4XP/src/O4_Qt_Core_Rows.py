@@ -64,7 +64,7 @@ class CoreRow(QWidget):
         self.bar.setFixedHeight(6)
         layout.addWidget(self.bar)
         line = QHBoxLayout()
-        line.setSpacing(6)
+        line.setSpacing(THEME.space("related"))
         self.status = ElidedRowLabel("")
         self.status.setObjectName("cores_status")
         QTTEXT.size_text(self.status, pixels=small_px)

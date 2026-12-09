@@ -180,7 +180,7 @@ class ConvertTilesSection(QWidget):
             note = QLabel(hint)
             note.setWordWrap(True)
             THEME.caption(note)
-            note.setContentsMargins(22, 0, 0, 0)
+            note.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
             self.choice_notes[key] = note
             layout.addWidget(button)
             layout.addWidget(note)

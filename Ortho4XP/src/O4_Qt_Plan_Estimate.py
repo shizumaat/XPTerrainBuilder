@@ -75,7 +75,7 @@ class PlanEstimatePanel(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setSpacing(THEME.space("line"))
         self.total_label = wrap_and_never_widen(QLabel(""))
         layout.addWidget(self.total_label)
         self.details_btn = FlatButton(_disclosure(False))

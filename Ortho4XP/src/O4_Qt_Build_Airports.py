@@ -61,6 +61,8 @@ PER_BUILD_TIP = "For this build only. The default is in Settings."
 #: airport whose custom patch is installed.
 FIT_AIRPORT_TIP = "Kept for this airport's later builds."
 CUSTOM_PATCH_TAG = "custom patch"
+#: An ⓘ button's tooltip, closed and open (the Mac card's infoButton).
+INFO_HELP = {False: "What does this do?", True: "Hide the explanation"}
 
 #: The engine keys of the two switches (``Tile.apply_build_overrides``).
 GRADE_KEY = "auto_patch"
@@ -153,8 +155,8 @@ class AirportsCard(QGroupBox):
         self._debounce.timeout.connect(self._ask)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
-        layout.setSpacing(3)
+        layout.setContentsMargins(*THEME.margins("related", "tight", "related", "tight"))
+        layout.setSpacing(THEME.space("tight"))
         # Wrapping labels (#2413): a QCheckBox clips mid-word.
         self.chk_grade = WrappingCheckBox(GLOSSARY.TERMS["grade_airports"])
         self.chk_grade.setToolTip(
@@ -174,11 +176,11 @@ class AirportsCard(QGroupBox):
         self.packs_text = self._caption("")
         self.fit_airports_box = QWidget()
         self._fit_airports_layout = QVBoxLayout(self.fit_airports_box)
-        self._fit_airports_layout.setContentsMargins(18, 0, 0, 0)
-        self._fit_airports_layout.setSpacing(1)
+        self._fit_airports_layout.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
+        self._fit_airports_layout.setSpacing(THEME.space("line"))
         self.fit_airport_checks = {}
         self.custom_patch_use = QTCUSTOMUSE.CustomPatchUseList(
-            self._custom_patch_use_chosen, indent=18)
+            self._custom_patch_use_chosen, indent=THEME.space("indent"))
         self.custom_patch_use.setVisible(False)
         self.library_match_list = PATCHLIB.LibraryMatchList()
         # The explanations sit behind a small "i" (owner 2026-10-27; the
@@ -209,9 +211,10 @@ class AirportsCard(QGroupBox):
         button.setIconSize(QSize(ICON_PT, ICON_PT))
         button.setAccessibleName("About this switch")
         button.setCheckable(True)
-        button.setToolTip("What does this do?")
+        button.setToolTip(INFO_HELP[False])
         button.toggled.connect(
             lambda on: button.setIcon(QTGLYPHS.info_icon(on)))
+        button.toggled.connect(lambda on: button.setToolTip(INFO_HELP[on]))
         button.toggled.connect(self._render)
         # Its own width always: a narrow card clips the switch's label,
         # never the "i" (#2413).
@@ -223,7 +226,7 @@ class AirportsCard(QGroupBox):
         # Never Ignored beside a stretch: it got zero width and the switch
         # showed no label (#2413).  The switch wraps, the "i" follows it.
         row = QHBoxLayout()
-        row.setSpacing(4)
+        row.setSpacing(THEME.space("tight"))
         row.addWidget(check, 1)
         row.addWidget(info, 0, Qt.AlignTop)
         return row

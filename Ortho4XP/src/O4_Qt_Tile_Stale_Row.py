@@ -42,7 +42,7 @@ class TileStaleRow(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setSpacing(THEME.space("line"))
         self.title_label = QLabel("⚠ %s: changed since the build" % ROW_TITLE)
         # own color: the map key's stale swatch, as the Mac's row
         self.title_label.setStyleSheet("color: %s;" % QTLEGEND.STALE_COLOR)

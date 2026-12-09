@@ -34,13 +34,23 @@ class BuildInfo(NamedTuple):
     engine: str
     sha: str
 
+    @property
+    def short_sha(self) -> str:
+        """The commit as an About box shows it: seven hex characters (and
+        a ``-dirty`` marker); a non-sha value (``dev``) whole.  The Mac's
+        ``BuildTriple.shortCommit``."""
+        hex_len = 0
+        while hex_len < len(self.sha) and self.sha[hex_len] in "0123456789abcdefABCDEF":
+            hex_len += 1
+        if hex_len < 7:
+            return self.sha
+        return self.sha[:7] + self.sha[hex_len:]
+
     def as_lines(self) -> str:
-        """The three lines an About dialog shows and a bug report pastes."""
-        return (
-            "App version:    %s\n"
-            "Engine version: %s\n"
-            "Commit:         %s" % (self.app, self.engine, self.sha)
-        )
+        """The three lines an About dialog shows and a bug report pastes:
+        the Mac's ``BuildTriple.displayLines``, word for word."""
+        return "App version: %s\nEngine version: %s\nCommit: %s" % (
+            self.app, self.engine, self.short_sha)
 
 
 def _artifact_roots() -> list[str]:

@@ -37,7 +37,7 @@ class CustomPatchUseList(QWidget):
         self._on_choose = on_choose
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(indent, 0, 0, 0)
-        self._layout.setSpacing(2)
+        self._layout.setSpacing(THEME.space("line"))
         self.combos = {}
         self.warnings = {}
         self.rows = []
@@ -53,7 +53,7 @@ class CustomPatchUseList(QWidget):
             line = QWidget()
             h = QHBoxLayout(line)
             h.setContentsMargins(0, 0, 0, 0)
-            h.setSpacing(6)
+            h.setSpacing(THEME.space("related"))
             h.addWidget(QLabel(row["icao"]))
             combo = QComboBox()
             for mode in CUSTOM_USE.MODES:

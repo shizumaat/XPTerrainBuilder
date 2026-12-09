@@ -35,10 +35,10 @@ Behaviour rows without a stable marker have an empty Check.
 | Section | same | different | missing-qt | missing-mac | exception | rows |
 |---|---|---|---|---|---|---|
 | 1. Main window | 48 | 22 | 4 | 5 | 0 | 79 |
-| 2. Build side panel | 69 | 25 | 8 | 5 | 0 | 107 |
-| 3. Settings | 81 | 35 | 5 | 1 | 2 | 124 |
-| 4. Menus | 98 | 27 | 7 | 16 | 0 | 148 |
-| total | 296 | 109 | 24 | 27 | 2 | 458 |
+| 2. Build side panel | 74 | 21 | 7 | 5 | 0 | 107 |
+| 3. Settings | 92 | 24 | 5 | 1 | 2 | 124 |
+| 4. Menus | 102 | 23 | 6 | 15 | 1 | 147 |
+| total | 316 | 90 | 22 | 26 | 3 | 457 |
 ## What matters most (owner-visible, by window)
 
 - **Main window.** Fixed in lane `lqtn1`: the first-visit hint (magnifier,
@@ -67,16 +67,22 @@ Behaviour rows without a stable marker have an empty Check.
 - **Confirmations.** Fixed in lane `lqtn1`: the seven Qt boxes that asked
   Yes / No (or OK) name the action as the Mac does (Downgrade, Convert…,
   Apply, Delete, Restore, Update Imagery, Clear / Make low-res; also Apply
-  to All), through `O4_Qt_Ask.confirm`; several Qt labels are lower case where the Mac's
-  are title case (Check now, Restore originals…, Publish patch…, Sign in to
-  GitHub…, Export / Import library bundle…). Platform words (fixed,
+  to All), through `O4_Qt_Ask.confirm`. Fixed in lane `lqtn2`: the Qt labels
+  that were lower case where the Mac's are title case (Check Now, Restore
+  Originals…, Publish Patch…, Sign In to GitHub…, Export / Import Library
+  Bundle…), and every OK / Cancel / Close is a QDialogButtonBox role, so the
+  style orders it (spec 4.3). Platform words (fixed,
   `lqtn1`): the Convert confirmations say "this PC" / "this computer"
   on Windows / Linux.
 - **Menus.** Fixed in lane `lqtn1`: Help ▸ "About XPTerrainBuilder"; File ▸
-  "Exit" Alt+F4 on Windows, "Quit" Ctrl+Q on Linux (08t). Still: no Edit ▸ Find / Ctrl+F to the
-  search field. Qt alone has a Tools menu, View ▸ Refresh tiles / Toggle
-  console / Filter and Help ▸ Run setup assistant…; File's order differs
-  (Mac: flight plan, Close, Save, packages). These are Phase 2 of the spec.
+  "Exit" Alt+F4 on Windows, "Quit" Ctrl+Q on Linux (08t). Fixed in lane
+  `lqtn2`: Edit ▸ Find / Ctrl+F to the search field, F1 shows the tips,
+  File in the Mac's order (flight plan, Save, packages), an access key on
+  every menu and item, and Help ▸ About as the Mac's panel (icon, name,
+  version, the build triple as the Mac words it). Platform forms are rows
+  of `tests/test_qt_platform_forms.py` PLATFORM_FORMS (spec section 5).
+  Still: Qt alone has a Tools menu, View ▸ Refresh tiles / Toggle console /
+  Filter and Help ▸ Run setup assistant….
 - **Fly.** Three pickers (Sim priority, Drape px, Photo source) and Plan source
   show their label only as a tooltip in Qt; Divert selects a row first in Qt
   where the Mac diverts on click.
@@ -104,8 +110,9 @@ Behaviour rows without a stable marker have an empty Check.
    font or style change (`test_qt_search_placeholder_never_clips_in_a_large_font`).
    Note: the toolbar carries a stylesheet (`QToolBar { padding … }`), and a
    stylesheet stops View ▸ Bigger Text from reaching the toolbar's fields —
-   matching the Mac (its toolbar does not scale either); spec 4.2 deletes
-   that stylesheet in Phase 2.
+   matching the Mac (its toolbar does not scale either). Lane `lqtn2`
+   deleted that stylesheet (spec 4.2): the style draws the toolbar and its
+   gaps are the platform's (`O4_Qt_Theme.space`).
 
 ## 1. Main window: toolbar, map, tile menu, console, status bar
 
@@ -253,7 +260,7 @@ Behaviour rows without a stable marker have an empty Check.
 | Build box | Summary line | BuildPane.swift:527 | O4_Qt_GUI.py:1577 | different | Mac adds "· N already built (skipped)"; Qt adds "· airport lidar available/on all/on N" | swift:"already built (skipped)" qt:"airport lidar available" |
 | Airports card | Heading "Airports" + plane | BuildAirportsCard.swift:102 | O4_Qt_Build_Airports.py:142 | same | | swift:"airplane" qt:"✈ Airports" |
 | Airports card | Grade-airports switch | BuildAirportsCard.swift:45 | O4_Qt_Build_Airports.py:158 | different | tooltip: Qt puts the term before "For this build only…" | swift:"For this build only. The default is in Settings." qt:"+ PER_BUILD_TIP" |
-| Airports card | ⓘ info buttons | BuildAirportsCard.swift:114 | O4_Qt_Build_Airports.py:213 | different | Mac tooltip turns into "Hide the explanation" when open; Qt always says "What does this do?" | swift:"Hide the explanation" qt:"What does this do?" |
+| Airports card | ⓘ info buttons | BuildAirportsCard.swift:114 | O4_Qt_Build_Airports.py:217 | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): "What does this do?" closed, "Hide the explanation" open, as the Mac's. | swift:"Hide the explanation" qt:"INFO_HELP = {False: "What does this do?", True: "Hide the explanation"}" |
 | Airports card | Airport list disclosure + "N airports · adds X to this build" | BuildAirportsCard.swift:134 | O4_Qt_Build_Airports.py:101 | same | | swift:"to this build" qt:"to this build" |
 | Airports card | Reading / error / "No airport … is graded." captions | BuildAirportsCard.swift:132 | O4_Qt_Build_Airports.py:409 | same | | swift:"No airport in the selected tiles is graded." qt:"No airport in the selected tiles is graded." |
 | Airports card | Custom patch use list | BuildAirportsCard.swift:53 | O4_Qt_Build_Airports.py:181 | same | | swift:"customPatchUseList" qt:"self.custom_patch_use" |
@@ -272,9 +279,9 @@ Behaviour rows without a stable marker have an empty Check.
 | Build box | "Install in X-Plane automatically" (gated) | BuildPane.swift:560 | O4_Qt_GUI.py:1631 | different | Qt has a tooltip ("Links each tile… as soon as it finishes building…"); Mac has none | swift:"Install in X-Plane automatically" qt:"finishes building. Unchecked, tiles are installed by hand" |
 | Build box | "Skip tiles already built" (gated) | BuildPane.swift:561 | O4_Qt_GUI.py:1641 | same | | swift:"Skip tiles already built" qt:"Skip tiles already built" |
 | Build box | "Advanced" disclosure | BuildPane.swift:563 | O4_Qt_GUI.py:1643 | same | | swift:"showingAdvanced" qt:"▸ Advanced" |
-| Build box | Advanced: terrain steps switch (gated BUILD_BOX) | BuildPane.swift:566 | O4_Qt_GUI.py:1648 | different | Qt has no tooltip | swift:"Downloads map data (roads, water, airports)" absent:"Downloads map data (roads, water, airports)" |
-| Build box | Advanced: imagery and scenery file switch (gated) | BuildPane.swift:568 | O4_Qt_GUI.py:1650 | different | Qt has no tooltip | swift:"Downloads imagery, converts textures and writes the final scenery file" absent:"Downloads imagery, converts textures and writes the final scenery file" |
-| Build box | Advanced: X-Plane objects line (gated OVERLAYS_LINE) | BuildPane.swift:571 | O4_Qt_GUI.py:1657 | different | Qt has no tooltip | swift:"into the yXPTerrainBuilder Overlays pack." absent:"into the yXPTerrainBuilder Overlays pack" |
+| Build box | Advanced: terrain steps switch (gated BUILD_BOX) | BuildPane.swift:566 | O4_Qt_GUI.py:1677 | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's tooltip. | swift:"Downloads map data (roads, water, airports)" qt:"self.chk_vector.setToolTip(TERRAIN_STEPS_HELP)" |
+| Build box | Advanced: imagery and scenery file switch (gated) | BuildPane.swift:568 | O4_Qt_GUI.py:1678 | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's tooltip. | swift:"Downloads imagery, converts textures and writes the final scenery file" qt:"Downloads imagery, converts textures and writes the " |
+| Build box | Advanced: X-Plane objects line (gated OVERLAYS_LINE) | BuildPane.swift:571 | O4_Qt_GUI.py:1688 | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's tooltip. | swift:"into the yXPTerrainBuilder Overlays pack." qt:"(overlays) into the yXPTerrainBuilder Overlays pack." |
 | Plan estimate | Total line (gated PLAN_PANEL) | PlanEstimatePanel.swift:16 | O4_Qt_Plan_Estimate.py:80 | same | | swift:"PlanEstimateText.total(estimate)" qt:"total_text(self._result)" |
 | Plan estimate | "Estimating…" while pending | — | O4_Qt_Plan_Estimate.py:107 | missing-mac | Mac hides the panel until the estimate arrives | qt:"Estimating…" |
 | Plan estimate | "Per tile" disclosure | PlanEstimatePanel.swift:20 | O4_Qt_Plan_Estimate.py:146 | same | | swift:"Per tile" qt:"Per tile" |
@@ -282,7 +289,7 @@ Behaviour rows without a stable marker have an empty Check.
 | Plan estimate | "No estimate: …" | PlanEstimatePanel.swift:40 | O4_Qt_Plan_Estimate.py:113 | same | | swift:"No estimate: " qt:"No estimate: %s" |
 | Build box | "▶ Build N tiles" / "＋ Queue N tiles" button | BuildPane.swift:1058 | O4_Qt_GUI.py:1692 | different | position: Mac in the bottom bar (right, prominent); Qt last in the Build box under the plan panel | swift:"▶ Build" qt:"▶ Build" |
 | Build box | Why Build is off | BuildPane.swift:1069 | O4_Qt_GUI.py:1697 | different | Mac: tooltip only; Qt: orange text under the button + tooltip | swift:"buildModel.xplaneBlockReason ?? buildModel.planBlockReason" qt:"self.build_block_label = QLabel" |
-| Build box | Build tooltips "Select tiles on the map first" / "Build the selected tiles with the steps above" | BuildPane.swift:1109 | — | missing-qt | Qt tooltip is empty unless blocked or already queued | swift:"Build the selected tiles with the steps above" absent:"Build the selected tiles with the steps above" |
+| Build box | Build tooltips "Select tiles on the map first" / "Build the selected tiles with the steps above" | BuildPane.swift:1109 | O4_Qt_GUI.py:3706 | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's `buildButtonHelp` (empty selection, the block reason, already queued, else what Build does). | swift:"Build the selected tiles with the steps above" qt:"BUILD_HELP = "Build the selected tiles with the steps above"" |
 | Build box | "Build with a different imagery source?" confirmation (keep / delete old imagery / original source / Cancel) | BuildPane.swift:1071 | — | missing-qt | | swift:"Build with a different imagery source?" absent:"Build with a different imagery source" |
 | Build box | "■ Stop" / "Stopping…" | BuildPane.swift:1053 | O4_Qt_GUI.py:1729 | different | position: Mac bottom bar beside Build; Qt run footer under Activity; Qt has no "Stopping…" state | swift:"Stopping…" absent:"Stopping…" |
 | Build side panel | Engine-incomplete bar (label + Details + Repair) | BuildPane.swift:1030 | — | missing-qt | | swift:"EngineSetup.incompleteTitle" absent:"The build engine is incomplete" |
@@ -318,7 +325,7 @@ Behaviour rows without a stable marker have an empty Check.
 | Settings | Close button | — | `O4_Qt_Settings.py:1072` | exception | Qt Close button, Mac window has none; recorded tests/test_qt_layout_parity.py:352 | qt:"QDialogButtonBox(QDialogButtonBox.Close)" |
 | Settings | General: preset cards "Start from" + Current | `SettingsPresets.swift:174` | `O4_Qt_Preset_Cards.py:51` | same |  | swift:"SettingsPresets.sectionTitle" qt:"PRESETS.SECTION_TITLE" |
 | Settings | General: preset Use button + tooltip | `SettingsPresets.swift:201` | `O4_Qt_Preset_Cards.py:77` | same |  | swift:"buildModel.applyPreset(preset" qt:"Use the %s settings" |
-| Settings | General: Airport Detail picker + summary | `SettingsDetailPickers.swift:15` | `O4_Qt_Airport_Detail.py:37` | different | label "Detail" vs "Detail:" (Qt adds a colon) | swift:"AirportDetail.title" qt:"AIRPORT_DETAIL.TITLE" |
+| Settings | General: Airport Detail picker + summary | `SettingsDetailPickers.swift:15` | `O4_Qt_Airport_Detail.py:38` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): "Detail", no colon (the Mac's). | swift:"AirportDetail.title" qt:"QLabel(AIRPORT_DETAIL.TITLE)" |
 | Settings | Application: Version row | `SettingsView.swift:222` | `O4_Qt_Settings_General.py:111` | same |  | swift:"Include this when reporting a problem." qt:"Include this when reporting a problem." |
 | Settings | Application: X-Plane Folder row | `SettingsView.swift:227` | `O4_Qt_Settings_General.py:116` | different | Qt shows the path only; no Choose… button | swift:"showingXPlanePicker.value = true" qt:"X-Plane Folder" |
 | Settings | Application: X-Plane Status row | `SettingsView.swift:236` | `O4_Qt_Settings_General.py:142` | same |  | swift:"Looks like an X-Plane installation" qt:"Looks like an X-Plane installation" |
@@ -342,7 +349,7 @@ Behaviour rows without a stable marker have an empty Check.
 | Settings | Row revert button | `SettingsView.swift:765` | `O4_Qt_Settings_Overrides.py:36` | same |  | swift:"Revert to the global value" qt:"Revert to the global value" |
 | Settings | Row conflict badge | `SettingsView.swift:873` | `O4_Qt_Settings.py:146` | same |  | swift:"SettingsSelection.conflictText" qt:"SEL.CONFLICT_TEXT" |
 | Settings | Path setting row | `SettingsView.swift:912` | `O4_Qt_Settings.py:193` | different | Mac read-only path + Choose…/folder icon + Clear (x); Qt editable field + "…" button, no Clear | swift:"Choose a different one" qt:"browse = QPushButton(" |
-| Settings | Imagery: zoom picker leads | `SettingsView.swift:677` | `O4_Qt_Settings.py:1035` | different | Qt picker label adds a colon (O4_Qt_Airport_Detail.py:85) | swift:"Section { ImageryZoomPicker() }" qt:"QTDETAIL.ImageryZoomRow(DETAIL_HELP)" |
+| Settings | Imagery: zoom picker leads | `SettingsView.swift:677` | `O4_Qt_Settings.py:1035`, `O4_Qt_Airport_Detail.py:86` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the picker label has no colon (the Mac's). | swift:"Section { ImageryZoomPicker() }" qt:"QLabel(GLOSSARY.TERMS["imagery_detail"])" |
 | Settings | Search results / no results | `SettingsView.swift:173` | `O4_Qt_Settings.py:1014` | same |  | swift:"ContentUnavailableView.search" qt:"self.no_results" |
 | Settings ▸ Storage | Rows order: folder, budget, convert, tiers, caches | `LibraryStorage.swift:19` | `O4_Qt_Library_Storage.py:340` | same |  | swift:"Section { DataFolderRow(model: storage) }" qt:"for row in (self.folder_row, self.budget_box, self.convert_box," |
 | Settings ▸ Storage | Data Folder row | `LibraryStorage.swift:33` | `O4_Qt_Library_Storage.py:70` | same |  | swift:"O4StorageText.folderTitle" qt:"TEXT.FOLDER_TITLE" |
@@ -384,30 +391,30 @@ Behaviour rows without a stable marker have an empty Check.
 | Package | Export run: saved result | `TilePackageSheets.swift:532` | `O4_Qt_Tile_Package_Run.py:116` | different | Mac shows the folder path line and Done; Qt box without folder, OK; size Mac ByteCountFormatter vs Qt "%.1f MB" | swift:"O4TilePackageCopy.revealInFinder" qt:"REVEAL.menu_label()" |
 | Package | Export run: failed result | `TilePackageSheets.swift:542` | `O4_Qt_Tile_Package_Run.py:105` | same |  | swift:"O4TilePackageCopy.failedTitle" qt:"QMessageBox.warning(window, FAILED_TITLE, why)" |
 | Library (parked) | Tiles table placement | `LibraryView.swift:7` | `O4_Qt_Library.py:2` | same |  | swift:"PARKED" qt:"PARKED" |
-| Library (parked) | Search field | `LibraryView.swift:249` | `O4_Qt_Library.py:171` | different | placeholder: Qt adds "…" | swift:"Search tiles, airports, imagery" qt:"Search tiles, airports, imagery…" |
+| Library (parked) | Search field | `LibraryView.swift:249` | `O4_Qt_Library.py:172` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's placeholder (no "…"). | swift:"Search tiles, airports, imagery" qt:"setPlaceholderText("Search tiles, airports, imagery")" |
 | Library (parked) | Total label | `LibraryView.swift:251` | `O4_Qt_Library.py:174` | same |  | swift:"model.tilesBytes" qt:"self.tiles_total_label" |
-| Library (parked) | Refresh | `LibraryView.swift:256` | `O4_Qt_Library.py:176` | different | Mac icon arrow.clockwise with tooltip; Qt text "Refresh", no tooltip | swift:"Read the tiles folder again" qt:"self.refresh_btn = QPushButton(" |
+| Library (parked) | Refresh | `LibraryView.swift:256` | `O4_Qt_Library.py:177` | different | Mac icon arrow.clockwise; Qt text "Refresh". The tooltip is the Mac's (lane lqtn2 (Beta 12 Qt Phases 2-3)). | swift:"Read the tiles folder again" qt:"Read the tiles folder again" |
 | Library (parked) | Columns (Tile…Built by, World) | `LibraryView.swift:347` | `O4_Qt_Library.py:63` | same |  | swift:"O4WorldStateText.columnTitle" qt:"WORLD_TEXT.COLUMN_TITLE" |
 | Library (parked) | Install / Uninstall / Rebuild / Delete… | `LibraryView.swift:381` | `O4_Qt_Library.py:205` | same |  | swift:"Delete…" qt:"Delete…" |
-| Library (parked) | Restore Originals… | `LibraryView.swift:383` | `O4_Qt_Library.py:207` | different | label "Restore Originals…" vs "Restore originals…" | swift:"Restore Originals…" qt:"Restore originals…" |
-| Library (parked) | Export Library Bundle… | `LibraryView.swift:386` | `O4_Qt_Library.py:212` | different | label case "Export Library Bundle…" vs "Export library bundle…" | swift:"Export Library Bundle…" qt:"self.export_btn = QPushButton(" |
-| Library (parked) | Import Library Bundle… | `LibraryView.swift:391` | `O4_Qt_Library.py:217` | different | label case "Import Library Bundle…" vs "Import library bundle…" | swift:"Import Library Bundle…" qt:"self.import_btn = QPushButton(" |
-| Library (parked) | Publish Patch… | `LibraryView.swift:394` | `O4_Qt_Library.py:222` | different | label case "Publish Patch…" vs "Publish patch…" | swift:"publishing = selectedRows.first" qt:"Publish patch…" |
+| Library (parked) | Restore Originals… | `LibraryView.swift:383` | `O4_Qt_Library.py:209` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's title case. | swift:"Restore Originals…" qt:"Restore Originals…" |
+| Library (parked) | Export Library Bundle… | `LibraryView.swift:386` | `O4_Qt_Library.py:214` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's title case. | swift:"Export Library Bundle…" qt:"Export Library Bundle…" |
+| Library (parked) | Import Library Bundle… | `LibraryView.swift:391` | `O4_Qt_Library.py:219` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's title case. | swift:"Import Library Bundle…" qt:"Import Library Bundle…" |
+| Library (parked) | Publish Patch… | `LibraryView.swift:394` | `O4_Qt_Library.py:224` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's title case. | swift:"publishing = selectedRows.first" qt:"Publish Patch…" |
 | Library (parked) | Favorite (pin) button | `LibraryView.swift:401` | `O4_Qt_Library.py:227` | same |  | swift:"O4OnDemandText.pinHelp" qt:"ONDEMAND_TEXT.PIN_HELP" |
 | Library (parked) | Tile context menu | `LibraryView.swift:350` | `O4_Qt_Library.py:194` | same |  | swift:".contextMenu(forSelectionType:" qt:"_tile_menu" |
 | Library (parked) | Delete confirmation | `LibraryView.swift:283` | `O4_Qt_Library.py:425` | same | Fixed in lane lqtn1 (Beta 12 Qt Phase 1): title "Delete N tile(s)?" with Delete (Cancel the default). | swift:"tile(s)?" qt:"Delete %d tile(s)?" |
 | Library (parked) | Restore confirmation | `LibraryView.swift:288` | `O4_Qt_Library.py:440` | same | Fixed in lane lqtn1 (Beta 12 Qt Phase 1): "Restore originals?" with Restore; the body ends in ".". | swift:"Restore originals?" qt:"Put back the original object files of %s." |
 | Patch library | Box title | `PatchLibraryView.swift:74` | `O4_Qt_Patch_Library.py:158` | same |  | swift:"PatchLibraryText.title).bold()" qt:"class PatchLibraryBox(QGroupBox)" |
-| Patch library | Show filter | `PatchLibraryView.swift:79` | `O4_Qt_Patch_Library.py:176` | different | Mac picker labelled "Show"; Qt unlabelled combo | swift:"selection: $filter" qt:"self.filter_combo = QComboBox()" |
-| Patch library | Check Now | `PatchLibraryView.swift:86` | `O4_Qt_Patch_Library.py:182` | different | label "Check Now" vs "Check now" | swift:"Check Now" qt:"Check now" |
+| Patch library | Show filter | `PatchLibraryView.swift:79` | `O4_Qt_Patch_Library.py:180` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): labelled "Show" as the Mac's picker. | swift:"Picker("Show", selection: $filter)" qt:"FILTER_LABEL = "Show"" |
+| Patch library | Check Now | `PatchLibraryView.swift:86` | `O4_Qt_Patch_Library.py:187` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's title case. | swift:"Check Now" qt:"Check Now" |
 | Patch library | Row verified / non-commercial marks | `PatchLibraryView.swift:106` | `O4_Qt_Patch_Library.py:226` | different | Mac seal icon (tooltip) + "non-commercial" text; Qt inline text " · verified developer" | swift:"Published by the pack's own developer" qt:" · verified developer" |
 | Patch library | Row Build / Update / Use / Ignore | `PatchLibraryView.swift:123` | `O4_Qt_Patch_Library.py:240` | same |  | swift:"ignorePatchLibraryRow(row)" qt:"ignore = QPushButton(" |
 | Patch library | Airports card "Library patches" list | `PatchLibraryView.swift:140` | `O4_Qt_Patch_Library.py:299` | same |  | swift:"struct LibraryMatchList" qt:"self.title = QLabel(" |
-| Patch library | Publish sheet title | `PatchLibraryView.swift:194` | `O4_Qt_Patch_Library.py:371` | different | label "Publish Patch — T" vs "Publish patch — T" | swift:"Publish Patch — " qt:"Publish patch — " |
+| Patch library | Publish sheet title | `PatchLibraryView.swift:194` | `O4_Qt_Patch_Library.py:376` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's title case. | swift:"Publish Patch — " qt:"Publish Patch — " |
 | Patch library | Publish: Airport / Pack pickers | `PatchLibraryView.swift:200` | `O4_Qt_Patch_Library.py:57` | same |  | swift:"Paid pack" qt:"Paid pack" |
 | Patch library | Publish: licence toggle | `PatchLibraryView.swift:207` | `O4_Qt_Patch_Library.py:388` | same |  | swift:"PatchLibraryText.licence" qt:"QCheckBox(LICENCE_TEXT)" |
-| Patch library | Publish: Sign in to GitHub… | `PatchLibraryView.swift:222` | `O4_Qt_Patch_Library.py:400` | different | label "Sign In to GitHub…" vs "Sign in to GitHub…" | swift:"Sign In to GitHub…" qt:"Sign in to GitHub…" |
-| Patch library | Publish: Preview / Close / Publish | `PatchLibraryView.swift:226` | `O4_Qt_Patch_Library.py:402` | same |  | swift:"runPublish" qt:"self.publish_btn = QPushButton(" |
+| Patch library | Publish: Sign In to GitHub… | `PatchLibraryView.swift:222` | `O4_Qt_Patch_Library.py:409` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's title case; the sheet's buttons are QDialogButtonBox roles (the style orders them, spec 4.3). | swift:"Sign In to GitHub…" qt:"Sign In to GitHub…" |
+| Patch library | Publish: Preview / Close / Publish | `PatchLibraryView.swift:226` | `O4_Qt_Patch_Library.py:411` | same | The buttons are QDialogButtonBox roles in lane lqtn2 (the style orders them, spec 4.3). | swift:"runPublish" qt:"self.publish_btn = buttons.addButton(" |
 | MSFS convert | Convert MSFS airport dialog | — | `O4_Qt_MSFS_Convert.py:53` | same | neither app shows it: Qt Tools-menu entry commented out (O4_Qt_GUI.py:1995) |  |
 | Pack adjust | Title + body | `PackAdjustSheet.swift:29` | `O4_Qt_Pack_Adjust.py:184` | same |  | swift:"adjust.titleText).font(.headline)" qt:"EDIT_BODY if self.edit else BODY" |
 | Pack adjust | Choice toggles + detail; automatic ✓ rows | `PackAdjustSheet.swift:40` | `O4_Qt_Pack_Adjust.py:196` | same |  | swift:"ForEach(adjust.automatic)" qt:"✓ " |
@@ -437,16 +444,16 @@ Behaviour rows without a stable marker have an empty Check.
 | Window | Control | Swift | Qt | Status | Difference | Check |
 |---|---|---|---|---|---|---|
 | Menu bar | About item | `XPTerrainBuilderApp.swift:78` | `O4_Qt_GUI.py:2023` | same | Fixed in lane lqtn1 (Beta 12 Qt Phase 1): Help ▸ "About XPTerrainBuilder" (RULINGS 2026-12-08t; the Mac's app menu item). | swift:"About XPTerrainBuilder" qt:"QAction("About %s" % APP_NAME, self)" |
-| Menu bar | Settings… | `XPTerrainBuilderApp.swift:62` | `O4_Qt_GUI.py:1929` | different | platform form (08t): Mac app menu Settings… ⌘, (Settings scene); Qt File ▸ Settings… Ctrl+, first item, PreferencesRole | swift:"Settings {" qt:"setMenuRole(QAction.MenuRole.PreferencesRole)" |
+| Menu bar | Settings… | `XPTerrainBuilderApp.swift:62` | `O4_Qt_GUI.py:1968` | exception | Platform form (RULINGS 2026-12-08t, owner Q4; `tests/test_qt_platform_forms.py` PLATFORM_FORMS "settings_entry"): Mac app menu Settings… ⌘, (Settings scene); Qt File ▸ Settings… Ctrl+, first item, PreferencesRole | swift:"Settings {" qt:"setMenuRole(QAction.MenuRole.PreferencesRole)" |
 | Menu bar | Quit | — (system app menu, ⌘Q) | `O4_Qt_GUI.py:1972-1977`, `O4_Platform_Words.py` | same | Fixed in lane lqtn1 (Beta 12 Qt Phase 1): the platform form (RULINGS 2026-12-08t): File ▸ "Exit" Alt+F4 on Windows, File ▸ "Quit" Ctrl+Q on Linux; Mac app menu "Quit XPTerrainBuilder" ⌘Q. | qt:"quit_action = QAction(WORDS.quit_title(), self)" |
 | Menu bar | File ▸ Select from flight plan… ⇧⌘O | `XPTerrainBuilderApp.swift:95` | `O4_Qt_GUI.py:1937` | same | | swift:"Button(FlightPlanCopy.menuTitle)" qt:"QAction(FLIGHTPLAN.MENU_TITLE, self)" |
-| Menu bar | File ▸ Save (⌘S, patch) | `PatchSaveBar.swift:129` | `O4_Qt_Patch_Editor.py:115` | different | order: Mac File = flight plan, Close, Save, packages (saveItem before importExport); Qt File = Settings…, flight plan, ─, packages, ─, Save, Quit | swift:"Button(O4Glossary.term(" qt:"save = QAction(GLOSSARY.TERMS" |
+| Menu bar | File ▸ Save (⌘S, patch) | `PatchSaveBar.swift:129` | `O4_Qt_Patch_Editor.py:115`, `O4_Qt_GUI.py:1982` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's order (flight plan, Save, packages; saveItem before importExport); Qt keeps Settings… first and Exit / Quit last (08t), and has no Close (single window). | swift:"Button(O4Glossary.term(" qt:"save = QAction(GLOSSARY.TERMS" |
 | Menu bar | File ▸ Export Package… | `TilePackageSheets.swift:561` | `O4_Qt_GUI.py:1946` | same | | swift:"Button(O4TilePackageCopy.exportTitle)" qt:"QAction(QTPKG.EXPORT_TITLE, self)" |
 | Menu bar | File ▸ Install Package… | `TilePackageSheets.swift:565` | `O4_Qt_GUI.py:1950` | same | | swift:"Install Package…" qt:"Install Package…" |
 | Menu bar | File ▸ Combine Packages… | `TilePackageSheets.swift:566` | `O4_Qt_GUI.py:1953` | same | | swift:"Button(O4TilePackageCopy.combineTitle)" qt:"QAction(QTPKG.COMBINE_TITLE, self)" |
 | Menu bar | File ▸ New Window ⌘N / Close ⌘W | — (WindowGroup default) | — | different | Mac stock items; Qt File has neither (single window) | |
 | Menu bar | Edit ▸ Undo / Redo | — (system Edit menu, patch UndoManager `PatchEditActions.swift:165`) | `O4_Qt_Patch_Editor.py:111` | same | Qt redo = Ctrl+Shift+Z + platform Redo | qt:"stack.createUndoAction(window, " |
-| Menu bar | Edit ▸ Find ⌘F | `XPTerrainBuilderApp.swift:86` | — | missing-qt | Qt has no Find item and no Ctrl+F to focus the toolbar search | swift:"ToolbarSearchField.focusNotification" |
+| Menu bar | Edit ▸ Find ⌘F | `XPTerrainBuilderApp.swift:86` | `O4_Qt_GUI.py:2015` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): Edit ▸ Find, Ctrl+F (QKeySequence.Find) to the toolbar's search field, its text selected. | swift:"ToolbarSearchField.focusNotification" qt:"self.find_action.setShortcut(QKeySequence.Find)" |
 | Menu bar | View ▸ 3D Preview ⌘3 | `XPTerrainBuilderApp.swift:117` | `O4_Qt_Patch_Editor.py:125` | same | (Qt it is View's first item; Mac after the system toolbar items) | swift:"openWindow(id: TerrainPreview.windowID" qt:"preview.setShortcut(QKeySequence(" |
 | Menu bar | View ▸ Refresh tiles (F5) | — | `O4_Qt_GUI.py:1970` | missing-mac | | qt:"refresh_action.setShortcut(QKeySequence.Refresh)" absent:"Refresh tiles" |
 | Menu bar | View ▸ Toggle console | — | `O4_Qt_GUI.py:1974` | missing-mac | | qt:"console_action.triggered.connect(self.toggle_console)" absent:"Toggle console" |
@@ -459,9 +466,8 @@ Behaviour rows without a stable marker have an empty Check.
 | Menu bar | Tools ▸ Allen Coral Atlas reef bathymetry… | — | `O4_Qt_GUI.py:1990` | missing-mac | dialog `O4_Qt_Coral_Atlas.py:44`; no Mac counterpart anywhere in Sources/ | qt:"coral_atlas_action.triggered.connect(self.open_coral_atlas_dialog)" absent:"Allen Coral Atlas reef bathymetry" |
 | Menu bar | Help ▸ Show Tips | `XPTerrainBuilderApp.swift:111` | `O4_Qt_GUI.py:2000` | same | | swift:"Button(MapGuidance.showTipsTitle)" qt:"QAction(GUIDE.SHOW_TIPS_TITLE, self)" |
 | Menu bar | Help ▸ Run setup assistant… | — | `O4_Qt_GUI.py:2003` | missing-mac | Mac has no re-runnable setup | qt:"wizard_action.triggered.connect(self.run_wizard)" absent:"Run setup assistant" |
-| About | Window title / app name | `AboutPanel.swift:16` | `O4_Qt_GUI.py:2049` | different | Mac stock panel: icon + "XPTerrainBuilder" + version; Qt text box titled "About XPTerrainBuilder", first line "XPTerrainBuilder" (lane lqtn1; it said "Ortho4XP"), no icon | swift:"NSApp.orderFrontStandardAboutPanel" qt:"QMessageBox.about(self, " |
-| About | Build triple (App / Engine / Commit) | `AboutPanel.swift:17` | `O4_Qt_GUI.py:2019` | different | same three labels; Qt pads with spaces ("App version:    ") and Mac uses "Commit: <short>" (SceneryKit BuildTriple.swift:62) | swift:"AppVersion.triple(liveEngineVersion: live)" qt:"O4_Build_Info.build_info().as_lines()" |
-| About | "Map-first Qt UI (preview build)." | — | `O4_Qt_GUI.py:2018` | missing-mac | stale Qt-only line | qt:"Map-first Qt UI (preview build)." absent:"Map-first Qt UI" |
+| About | Window title / app name | `AboutPanel.swift:16` | `O4_Qt_About.py:47`, `O4_Qt_GUI.py:2094` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's panel in a platform dialog (`O4_Qt_About.AboutDialog`): the app's icon (the window icon, `install_window_icon`), "XPTerrainBuilder", "Version <app>", then the credits small and secondary, centred; OK closes. | swift:"NSApp.orderFrontStandardAboutPanel" qt:"self.version_label = QLabel("Version %s" % version)" |
+| About | Build triple (App / Engine / Commit) | `AboutPanel.swift:17` | `O4_Build_Info.py:52` | same | Fixed in lane lqtn2 (Beta 12 Qt Phases 2-3): the Mac's `displayLines` word for word, the commit shortened as `shortCommit` (7 hex, a -dirty kept). | swift:"AppVersion.triple(liveEngineVersion: live)" qt:"return "App version: %s\nEngine version: %s\nCommit: %s" % (" |
 | About | Imagery fetcher credit (GPL) | `AboutPanel.swift:26` | `O4_Qt_GUI.py:2021` | same | | swift:"Imagery fetcher based on OrthoStudio XP by radioharris (GPL v3)." qt:"Imagery fetcher based on OrthoStudio XP by radioharris (GPL v3)." |
 | About | FABDEM elevation credit | `AboutPanel.swift:31` | `O4_Qt_GUI.py:2024` | same | Qt splits the literal over two lines | swift:"Elevation: FABDEM, Hawker et al. (2022), University of Bristol" qt:"Elevation: FABDEM, Hawker et al. (2022), University of " |
 | Fly pane | Header "Fly" | `FlyPane.swift:24` | `O4_Qt_Fly_Pane.py:147` | same | | swift:"Text(AppMode.fly.title)" qt:"GLOSSARY.TERMS[" |

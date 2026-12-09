@@ -20,6 +20,7 @@ from __future__ import annotations
 import O4_App_Modes as MODES
 import O4_Glossary as GLOSSARY
 from O4_Qt_Toolbar import SEGMENTED_QSS
+import O4_Qt_Theme as THEME
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -84,7 +85,7 @@ class FlyOfferBanner(QFrame):
         self.setFrameShape(QFrame.StyledPanel)
         self.offer = MODES.FlyOffer()
         row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 8, 6)
+        row.setContentsMargins(*THEME.margins("related"))
         self.text_label = QLabel(MODES.OFFER_TEXT)
         self.text_label.setWordWrap(True)
         row.addWidget(self.text_label, 1)

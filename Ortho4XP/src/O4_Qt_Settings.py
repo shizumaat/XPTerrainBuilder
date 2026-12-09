@@ -128,8 +128,8 @@ class _SettingRow(QWidget):
         self.setting = setting
         self._mixed = False
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 4, 6, 4)
-        lay.setSpacing(1)
+        lay.setContentsMargins(*THEME.margins("related", "tight", "related", "tight"))
+        lay.setSpacing(THEME.space("line"))
 
         top = QHBoxLayout()
         # The row NAME would be the biggest per-row floor (184 px on
@@ -219,14 +219,14 @@ class _SettingRow(QWidget):
             # unbreakable run (a URL, a path): 156 px on macOS here.
             wrap_and_never_widen(desc)
             THEME.caption(desc)
-            desc.setContentsMargins(16, 0, 0, 0)
+            desc.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
             lay.addWidget(desc)
         # The engine's words for a costly value (Setting.warning_for; the
         # Mac row shows the same field), shown while that value is chosen.
         self.warning_label = QLabel("")
         wrap_and_never_widen(self.warning_label)
         THEME.caption(self.warning_label, "warning")
-        self.warning_label.setContentsMargins(16, 0, 0, 0)
+        self.warning_label.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
         self.warning_label.setVisible(False)
         lay.addWidget(self.warning_label)
 
@@ -330,12 +330,14 @@ class _SettingRow(QWidget):
         self.shown.emit()
 
     def mark_invalid(self, message):
-        self.control.setStyleSheet(
-            "border: 1px solid %s;" % THEME.role_css("error"))
+        """The value was not saved: its text in the error role and the
+        reason in the tooltip (a border style sheet made Qt draw the
+        field instead of the style, spec risk 1)."""
+        THEME.tint(self.control, "error")
         self.control.setToolTip(message)
 
     def mark_valid(self):
-        self.control.setStyleSheet("")
+        THEME.tint(self.control, None)
         self.control.setToolTip("")
 
     def matches(self, query):
@@ -495,16 +497,13 @@ class _SignInDialog(QDialog):
         self.error_label.setVisible(False)
         layout.addWidget(self.error_label)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        cancel_button = QPushButton("Cancel")
-        cancel_button.clicked.connect(self.reject)
-        buttons.addWidget(cancel_button)
-        self.sign_in_button = QPushButton("Sign in")
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)  # style's order
+        buttons.rejected.connect(self.reject)
+        self.sign_in_button = buttons.addButton(
+            "Sign in", QDialogButtonBox.AcceptRole)
         self.sign_in_button.setDefault(True)
         self.sign_in_button.clicked.connect(self._start_sign_in)
-        buttons.addWidget(self.sign_in_button)
-        layout.addLayout(buttons)
+        layout.addWidget(buttons)
 
         self._sign_in_finished.connect(self._finish_sign_in)
 
@@ -675,7 +674,7 @@ class _ProviderSignInSection(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         header = QLabel("<b>Provider Accounts</b>")
         header.setTextFormat(Qt.RichText)
-        header.setContentsMargins(0, 14, 0, 2)
+        header.setContentsMargins(*THEME.margins(0, "group", 0, "line"))
         layout.addWidget(header)
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
@@ -1015,7 +1014,7 @@ class SettingsWindow(SelectionEdits, QDialog):
         self.scroll.setWidgetResizable(True)
         content = QWidget()
         self.content_layout = QVBoxLayout(content)
-        self.content_layout.setSpacing(2)
+        self.content_layout.setSpacing(THEME.space("line"))
         # A search that finds nothing (the Mac's ContentUnavailableView).
         self.no_results = QLabel()
         self.no_results.setAlignment(Qt.AlignCenter)

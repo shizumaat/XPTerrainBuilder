@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Dict
 
 import O4_Map_Filter as MAPFILTER
+import O4_Qt_Access_Keys as ACCESS
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QAction, QFont
 from PySide6.QtWidgets import QMenu
@@ -35,6 +36,7 @@ class FilterMenu(QMenu):
             title = self.addAction(header)
             title.setEnabled(False)
             title.setFont(bold)
+            title.setProperty(ACCESS.HEADER_PROPERTY, True)
             self.headers.append(title)
             for key, label in items:
                 action = self.addAction(label)

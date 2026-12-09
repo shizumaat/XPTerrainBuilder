@@ -13,6 +13,7 @@ category key of ``O4_Settings_Model.CATEGORIES``.
 """
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
@@ -40,13 +41,16 @@ class SettingsSidebar(QWidget):
         super().__init__(parent)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(THEME.space("related"))
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText(SEARCH_PLACEHOLDER)
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(self._text_changed)
         lay.addWidget(self.search_edit)
         self.category_list = QListWidget()
+        # The search field usually has the focus: the chosen pane stays
+        # marked (Windows' unfocused selection is the window grey).
+        THEME.keep_selection_visible(self.category_list)
         self._keys = []
         #: The pane chosen before the search (its row while searching).
         self._kept_row = None

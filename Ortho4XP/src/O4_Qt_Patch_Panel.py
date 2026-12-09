@@ -32,6 +32,7 @@ from O4_Qt_Patch_Geometry import role_name
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
+    QDialogButtonBox,
     QFrame,
     QGroupBox,
     QHBoxLayout,
@@ -97,7 +98,7 @@ def _field(label: str, placeholder: str, apply: _t.Callable[[float], _t.Any],
     w = QWidget()
     h = QHBoxLayout(w)
     h.setContentsMargins(0, 0, 0, 0)
-    h.setSpacing(6)
+    h.setSpacing(THEME.space("related"))
     k = QLabel(label)
     THEME.tint(k, "secondary")
     k.setMinimumWidth(48)
@@ -149,7 +150,7 @@ class PatchPanel(QGroupBox):
         self.controller = controller
         self.model = controller.model
         v = QVBoxLayout(self)
-        v.setSpacing(6)
+        v.setSpacing(THEME.space("related"))
         self.status = THEME.note()
         v.addWidget(self.status)
         self.source_row, self.source_value = _row("Source")
@@ -175,8 +176,8 @@ class PatchPanel(QGroupBox):
     def _make_inspector(self) -> QWidget:
         box = QWidget()
         v = QVBoxLayout(box)
-        v.setContentsMargins(0, 4, 0, 0)
-        v.setSpacing(6)
+        v.setContentsMargins(*THEME.margins(0, "tight", 0, 0))
+        v.setSpacing(THEME.space("related"))
         m = self.model
         self.hint = THEME.note(
             "Click a node or a line to select it (a line selects its whole shape); "
@@ -292,8 +293,8 @@ class PatchPanel(QGroupBox):
     def _make_save_bar(self) -> QWidget:
         bar = QWidget()
         v = QVBoxLayout(bar)
-        v.setContentsMargins(0, 4, 0, 0)
-        v.setSpacing(6)
+        v.setContentsMargins(*THEME.margins(0, "tight", 0, 0))
+        v.setSpacing(THEME.space("related"))
         c = self.controller
         self.rebuild_note = THEME.note()
         self.rebuild_button = QPushButton("Rebuild tile")
@@ -307,15 +308,11 @@ class PatchPanel(QGroupBox):
         cv = QVBoxLayout(self.confirm)
         self.confirm_text = THEME.note()
         cv.addWidget(self.confirm_text)
-        ch = QHBoxLayout()
-        ch.addStretch(1)
-        cancel = QPushButton("Cancel")
-        cancel.clicked.connect(lambda: self._confirming(False))
-        self.confirm_button = QPushButton()
+        ch = QDialogButtonBox(QDialogButtonBox.Cancel)   # the style's order
+        ch.rejected.connect(lambda: self._confirming(False))
+        self.confirm_button = ch.addButton("", QDialogButtonBox.AcceptRole)
         self.confirm_button.clicked.connect(self._revert)
-        ch.addWidget(cancel)
-        ch.addWidget(self.confirm_button)
-        cv.addLayout(ch)
+        cv.addWidget(ch)
         v.addWidget(self.confirm)
         self.error_note = THEME.note("", "warning")
         v.addWidget(self.error_note)

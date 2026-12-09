@@ -53,7 +53,7 @@ def app_version():
 
 def _header(layout, title):
     label = QLabel("<b>%s</b>" % title)
-    label.setContentsMargins(0, 14, 0, 2)
+    label.setContentsMargins(*THEME.margins(0, "group", 0, "line"))
     layout.addWidget(label)
     line = QFrame()
     line.setFrameShape(QFrame.HLine)

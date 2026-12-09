@@ -144,7 +144,7 @@ class _PackOptimiseBox(ChoiceDialog):
             box.setChecked(not chosen or row["key"] in chosen)
             detail = QLabel(step_detail(row))
             detail.setWordWrap(True)
-            detail.setContentsMargins(24, 0, 0, 6)
+            detail.setContentsMargins(*THEME.margins("indent", 0, 0, "related"))
             lay.addWidget(box)
             lay.addWidget(detail)
             self.step_boxes[row["key"]] = box

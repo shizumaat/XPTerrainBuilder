@@ -1991,8 +1991,9 @@ def _restore_v2_writes(pack_root: str, record_paths: list[str]) -> int:
         for basename in sorted(entries):
             dsf_path = os.path.join(directory, basename)
             state = _bs.classify_dsf(dsf_path).state
-            if state in (_bs.State.UNPROVEN, _bs.State.ORIGINAL_LOST):
-                continue
+            if state in (_bs.State.UNPROVEN, _bs.State.ORIGINAL_LOST,
+                         _bs.State.DERIVED):
+                continue                    # #2367: its DSF names them
             # the record names the bodies, so remove them BEFORE the
             # entry that names them is dropped — and the files "Optimise
             # pack" wrote beside the vendor's (#1707)
@@ -2047,6 +2048,10 @@ def restore_detail(pack_root: str) -> dict:
             backup_path = os.path.join(directory, filename)
             live_path = backup_path[:-len(BACKUP_SUFFIX)]
             if live_path.lower().endswith(".dsf"):
+                # #2367: an original that names our split bodies is mapped
+                # back first — restoring it would leave the pack unloadable
+                from .resaved_pack import mend_before_read
+                mend_before_read(pack_root, live_path)
                 verdict = _bs.classify_dsf(live_path)
             elif os.path.basename(live_path).lower() == "apt.dat":
                 # #1916: the apt.dat the app stripped of its flatten flag
@@ -2057,7 +2062,7 @@ def restore_detail(pack_root: str) -> dict:
             if verdict.state is _bs.State.PRISTINE:
                 continue
             if verdict.state in (_bs.State.REPLACED, _bs.State.UNPROVEN,
-                                 _bs.State.LIVE_MISSING):
+                                 _bs.State.LIVE_MISSING, _bs.State.DERIVED):
                 kept_changed += 1
                 continue
             shutil.copy2(backup_path, live_path)

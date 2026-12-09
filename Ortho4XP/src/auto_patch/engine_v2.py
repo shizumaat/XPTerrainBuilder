@@ -232,11 +232,16 @@ def fresh_pack_dump(xplane_root: str, icao: str, lat: int, lon: int) -> str | No
         sel = select_pack(xplane_root, icao)
         if sel is None:
             return None
+        # #2367: the user's re-save of our output (or a backup adopted from
+        # one) names our split bodies — mapped back before anything reads it
+        from .resaved_pack import mend_before_read
+        live_dsf = _dsf2.dsf_path_in_pack(sel.root, lat, lon)
+        mend_before_read(sel.root, live_dsf)
         # 11m: the READ FRAME is the PRISTINE DSF — once the object stage
         # has written the pack, the live file carries the bodies it minted
         # and a plan derived from it names placements the write half
         # (which dumps the backup) cannot find.
-        dsf_path = pristine_dsf_path(_dsf2.dsf_path_in_pack(sel.root, lat, lon))
+        dsf_path = pristine_dsf_path(live_dsf)
         if not os.path.isfile(dsf_path):
             return None
         from O4_DSFTool import DsfToolError

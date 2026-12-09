@@ -1474,17 +1474,20 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
     # BEFORE its restore: mid-write the record still names the previous
     # bodies the restore removed, and reading that as torn removed the
     # new bodies of the same names (1.0.468, nearly every airport)
-    mended = None
+    mended = resaved = None
     if mend:
-        # lazy: torn_pack reads this module
+        # lazy: torn_pack and derived_dsf read this module.  #2367 first:
+        # a re-save of our output is mapped back to its source objects
+        from . import derived_dsf as _dd
         from . import torn_pack as _tp
+        resaved = _dd.mend(pack_root, dsf_path, tool)
         mended = _tp.repair(pack_root, dsf_path)
 
     # ── §12a: IS THE BACKUP STILL THE PACK'S? ───────────────────────────
     verdict = _bs.classify_dsf(dsf_path)
     if not verdict.may_write:
         raise BackupUnproven(_stand_down_line(verdict))
-    notes: list[str] = [mended.line()] if mended else []
+    notes: list[str] = [m.line() for m in (resaved, mended) if m]
     superseded = preserved = ""
     if verdict.state is State.REPLACED:
         # D5: THE USER'S NEW FILE.  Retire the old backup under a stamped
@@ -1494,6 +1497,17 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
         notes.append(f"adopted the installed {os.path.basename(dsf_path)} as "
                      f"the new original; the previous backup was kept as "
                      f"{os.path.basename(superseded)}")
+    elif verdict.state is State.DERIVED:
+        # D9 the mapping could not mend (#2367): its bodies are ours, so
+        # it is never the original — keep its bytes and rebuild from the
+        # backup, as D6 does
+        preserved = _bs.preserve_live_copy(verdict, infix=_bs.RESAVED_INFIX)
+        notes.append(
+            f"{os.path.basename(dsf_path)} was re-saved in another program "
+            f"from this app's output and could not be mapped back to its "
+            f"original objects; a copy was kept as "
+            f"{os.path.basename(preserved)} and the DSF was rebuilt from "
+            f"its backup")
     elif verdict.state is State.UNPROVEN:
         # D6 under OWNER Q2 (RULINGS 2026-09-18l): ownership cannot be
         # proven, so ASSUME the file is ours — but keep its bytes first.

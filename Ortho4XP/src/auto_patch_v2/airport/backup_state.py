@@ -68,7 +68,8 @@ from ..model.placement import BACKUP_SUFFIX, PROVENANCE_FILENAME
 from .file_hash import sha256_file_or_none
 
 __all__ = ["State", "Verdict", "BackupUnproven", "OWNERSHIP_PROPERTY",
-           "SUPERSEDED_INFIX", "UNRECOGNISED_INFIX", "RECORD_VERSION",
+           "SUPERSEDED_INFIX", "UNRECOGNISED_INFIX", "RESAVED_INFIX",
+           "RECORD_VERSION", "names_body_files",
            "classify_dsf", "classify_object", "adopt", "carries_our_mark",
            "backup_matches_record", "read_record", "dsf_entry",
            "update_dsf_entry", "record_path_for", "preserve_live_copy",
@@ -93,11 +94,20 @@ SUPERSEDED_INFIX = ".superseded-"
 #: (Q2) — the bytes survive whatever the app decides to do next.
 UNRECOGNISED_INFIX = ".unrecognised-"
 
+#: The stamped COPY of a user's re-save of our output (row D9, #2367)
+#: kept before its split-body rows are mapped back to their originals.
+RESAVED_INFIX = ".resaved-"
+
 #: ``o4_placement_provenance.json`` grew a per-DSF map (§12a (2)).
 RECORD_VERSION = 2
 
 #: only THIS writer mints a body on this name (§4.5)
 _BODY_NAME = re.compile(rb"__b\d+\.obj")
+#: ... and, since 2026-09-14 (14at), on this one — the offset tag.  Every
+#: DSF this writer has encoded since 2026-09-18 also carries the mark, so
+#: a tagged body name WITHOUT the mark is our output re-saved by another
+#: program (WED): row D9 (#2367)
+_TAGGED_BODY_NAME = re.compile(rb"__b\d+_[0-9a-f]{8}\.obj")
 
 
 class BackupUnproven(RuntimeError):
@@ -115,6 +125,7 @@ class State(enum.Enum):
     PRISTINE = "pristine"
     OURS = "ours"
     REPLACED = "replaced"
+    DERIVED = "derived"
     UNPROVEN = "unproven"
     ORIGINAL_LOST = "original_lost"
     LIVE_MISSING = "live_missing"
@@ -152,6 +163,8 @@ _ROW = {
     (State.REPLACED, True): "D5",
     (State.UNPROVEN, True): "D6",
     (State.LIVE_MISSING, True): "D7",
+    (State.DERIVED, True): "D9",
+    (State.DERIVED, False): "D9",
 }
 
 
@@ -186,6 +199,18 @@ def _carries_body_names(dsf_path: str) -> bool:
     an ``OBJECT_DEF`` on a ``__b<digits>.obj`` name — a split body, which
     only this writer mints (§4.5)."""
     return _scan(dsf_path, None, _BODY_NAME)
+
+
+def _names_tagged_bodies(dsf_path: str) -> bool:
+    """Whether the DSF names a split body on the TAGGED name
+    (``__b<k>_<8 hex>.obj``) — a raw byte scan, as for the mark."""
+    return _scan(dsf_path, None, _TAGGED_BODY_NAME)
+
+
+def names_body_files(dsf_path: str) -> bool:
+    """Whether the DSF names a split body on either name this writer has
+    minted (tagged, or the untagged one before 1.0.351)."""
+    return _names_tagged_bodies(dsf_path) or _carries_body_names(dsf_path)
 
 
 def _scan(path: str, needle: bytes | None,
@@ -478,6 +503,10 @@ def _classify_dsf(live: str, backup: str) -> Verdict:
             # ``write_pack`` raises FileNotFoundError on its own
             return Verdict(State.NO_BACKUP, live, "", live, False, "")
         w = _ours_by_stat(live, entry) or _ours_dsf(live, entry, digest)
+        if not w and _names_tagged_bodies(live):
+            # D9 with no backup: our output, re-saved elsewhere, and the
+            # original gone — ``derived_dsf.mend`` maps it back
+            return Verdict(State.DERIVED, live, "", live, True, "tagged-bodies")
         if w:
             # D2: OUR rewrite, the original GONE.  Never back up our own
             # output as "the original" — that is the one act that
@@ -510,6 +539,16 @@ def _classify_dsf(live: str, backup: str) -> Verdict:
     if w:
         # D4: ours.  THE ONLY ROW THE NORMAL BUILD TAKES.
         return Verdict(State.OURS, live, backup, backup, True, w)
+
+    if _names_tagged_bodies(live):
+        # D9 (#2367): no mark, yet it names the split bodies only this
+        # writer mints — OUR OUTPUT RE-SAVED BY ANOTHER PROGRAM (WED).  It
+        # is the user's file (their edits), but it may NEVER become the
+        # original as it stands: the next write removes the bodies it
+        # names.  ``derived_dsf.mend`` maps each body row back to its
+        # source object first; until then readers read the old backup.
+        return Verdict(State.DERIVED, live, backup, backup, True,
+                       "tagged-bodies")
 
     if entry.get("written_sha256") or entry.get("prior_written_sha256") \
             or entry.get("backup_sha256"):
@@ -673,19 +712,22 @@ def _free_name(base: str, infix: str, now: datetime | None) -> str:
     return cand
 
 
-def preserve_live_copy(v: Verdict, *, now: datetime | None = None) -> str:
+def preserve_live_copy(v: Verdict, *, now: datetime | None = None,
+                       infix: str = UNRECOGNISED_INFIX) -> str:
     """OWNER Q2: keep a stamped COPY of a live file whose ownership could
     not be proven, BEFORE anything is rebuilt over it.  Returns the copy's
-    path (``""`` when there is no live file to copy)."""
+    path (``""`` when there is no live file to copy).  ``infix``
+    :data:`RESAVED_INFIX` for a re-save of our output (row D9)."""
     if not v.live or not os.path.isfile(v.live):
         return ""
-    dest = _free_name(v.live, UNRECOGNISED_INFIX, now)
+    dest = _free_name(v.live, infix, now)
     shutil.copy2(v.live, dest)
     invalidate_memo()
     return dest
 
 
-def adopt(v: Verdict, *, now: datetime | None = None) -> str:
+def adopt(v: Verdict, *, now: datetime | None = None,
+          original: str = "") -> str:
     """Retire the superseded backup and (for a DSF) make the user's live
     file the new original.  Returns the SUPERSEDED path.
 
@@ -700,15 +742,18 @@ def adopt(v: Verdict, *, now: datetime | None = None) -> str:
 
     A crash between (1) and (2) leaves no B and the user's L — row D1,
     which is correct.  An OBJECT gets no step (2): v2 never opens an
-    authored ``.obj`` for writing, so the file is simply the pack's."""
+    authored ``.obj`` for writing, so the file is simply the pack's.
+
+    ``original`` names the file step (2) copies instead of the live one:
+    ``derived_dsf.mend``'s mapped-back DSF (row D9, #2367)."""
     if not v.backup or not os.path.isfile(v.backup):
         return ""
     superseded = _free_name(v.backup, SUPERSEDED_INFIX, now)
     os.replace(v.backup, superseded)
-    if (v.state is State.REPLACED and v.live.lower().endswith(".dsf")
-            and os.path.isfile(v.live)):
+    src = original or (v.live if v.state is State.REPLACED else "")
+    if src and v.live.lower().endswith(".dsf") and os.path.isfile(src):
         tmp = v.backup + ".tmp"
-        shutil.copy2(v.live, tmp)
+        shutil.copy2(src, tmp)
         os.replace(tmp, v.backup)
     invalidate_memo()
     return superseded

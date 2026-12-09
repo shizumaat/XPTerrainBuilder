@@ -30,7 +30,7 @@ import O4_Step_Code as STEPCODE  # noqa: E402
 def _drift(src: Path, entries, declared) -> tuple[list, list]:
     """``(missing, extra)``: closure modules the list omits, listed
     modules outside the closure."""
-    closure = set(CLOSURE.closure(str(src), entries))
+    closure = set(CLOSURE._keyed_closure(str(src), entries))
     return sorted(closure - set(declared)), sorted(set(declared) - closure)
 
 
@@ -43,14 +43,14 @@ def _handed_off_keyed(src: Path, step: str) -> set:
     if not off:
         return set()
     entries = STEPCODE.ENTRY_MODULES[step]
-    full = set(CLOSURE.closure(str(src), entries))
-    cut = set(CLOSURE.closure(str(src), entries, stop=off))
+    full = set(CLOSURE._keyed_closure(str(src), entries))
+    cut = set(CLOSURE._keyed_closure(str(src), entries, stop=off))
     return (full - cut) & set(OBJCODE.CODE_MODULES)
 
 
 def _step_drift(src: Path, step: str, declared) -> tuple[list, list]:
     """:func:`_drift` of ``step``'s closure less its keyed hand-off."""
-    expected = set(CLOSURE.closure(str(src), STEPCODE.ENTRY_MODULES[step]))
+    expected = set(CLOSURE._keyed_closure(str(src), STEPCODE.ENTRY_MODULES[step]))
     expected -= _handed_off_keyed(src, step)
     return sorted(expected - set(declared)), sorted(set(declared) - expected)
 
@@ -181,7 +181,7 @@ def test_the_hand_off_is_keyed_by_the_object_stage_or_by_the_step():
     assert STEPCODE.HANDED_OFF == {"vector": mend, "masks": mend,
                                    "mesh": ("O4_Object_Stage",) + mend}
     for step in STEPCODE.STEPS:
-        full = set(CLOSURE.closure(str(SRC), STEPCODE.ENTRY_MODULES[step]))
+        full = set(CLOSURE._keyed_closure(str(SRC), STEPCODE.ENTRY_MODULES[step]))
         keyed = set(STEPCODE.CODE_MODULES[step]) | set(OBJCODE.CODE_MODULES)
         assert full <= keyed, (step, sorted(full - keyed))
         assert set(mend) <= set(STEPCODE.CODE_MODULES[step])  # its call stays

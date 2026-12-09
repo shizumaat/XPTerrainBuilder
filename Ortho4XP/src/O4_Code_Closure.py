@@ -28,7 +28,8 @@ import hashlib
 import os
 import typing as _t
 
-__all__ = ["source_path", "imports_of", "parent_packages", "closure", "digest_of",
+__all__ = [
+           "source_path", "imports_of", "parent_packages", "closure", "digest_of",
            "modules_digest", "NOT_KEYED", "keyed", "write_digest_file", "read_digest",
            "read_digest_table"]
 
@@ -143,6 +144,28 @@ def closure(src_root: str, entry_modules: _t.Iterable[str],
             else:
                 parents |= ups
     return tuple(sorted(seen | parents))
+
+
+#: The MACHINE WATCH (memory admission and shedding: ``O4_Machine_Jobs``,
+#: ``O4_Machine_Watch`` and what it loads, ``o4_engine.step_memory``) that
+#: every pool reaches (``WorkPool``, ``airport/pool``).  It decides WHEN and
+#: HOW MANY workers run, never what they compute, so it cannot shape a tile,
+#: a step or a patch: a declared hand-off that no code key keys — an edit
+#: there never invalidates a reuse.  The walk stops at these modules and
+#: drops them (:func:`_keyed_closure`).
+_MACHINE_WATCH: tuple[str, ...] = ("O4_Machine_Jobs", "O4_Machine_Watch",
+                                  "o4_engine.step_memory")
+
+
+def _keyed_closure(src_root: str, entry_modules: _t.Iterable[str],
+                  prefixes: "_t.Collection[str] | None" = None, *,
+                  packages: bool = False,
+                  stop: _t.Collection[str] = ()) -> tuple[str, ...]:
+    """:func:`closure` less the :data:`_MACHINE_WATCH` hand-off and what is
+    reached only through it — the modules a code key must cover."""
+    walked = closure(src_root, entry_modules, prefixes, packages=packages,
+                     stop=tuple(stop) + _MACHINE_WATCH)
+    return tuple(m for m in walked if m not in _MACHINE_WATCH)
 
 
 def digest_of(sources: _t.Iterable[tuple[str, "str | None"]]) -> str | None:

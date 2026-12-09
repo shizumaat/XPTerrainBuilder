@@ -34,8 +34,8 @@ from auto_patch import provenance_code as CODE  # noqa: E402
 def _drift(src: Path, entries, declared) -> tuple[list, list]:
     """``(missing, extra)``: closure modules the list omits, listed modules
     outside the closure (walked up to the declared hand-off, #2367)."""
-    closure = set(CLOSURE.closure(str(src), entries, packages=True,
-                                  stop=CODE.PATCH_HANDED_OFF))
+    closure = set(CLOSURE._keyed_closure(str(src), entries, packages=True,
+                                        stop=CODE.PATCH_HANDED_OFF))
     return sorted(closure - set(declared)), sorted(set(declared) - closure)
 
 
@@ -46,7 +46,8 @@ def test_the_hand_off_is_keyed_by_the_object_stage_or_by_the_patch():
     call stays in the patch key, and the pack writer stays out of it."""
     import O4_Object_Stage_Code as OBJCODE
     assert CODE.PATCH_HANDED_OFF == ("auto_patch.resaved_pack",)
-    full = set(CLOSURE.closure(str(SRC), CODE.PATCH_ENTRY_MODULES, packages=True))
+    full = set(CLOSURE._keyed_closure(str(SRC), CODE.PATCH_ENTRY_MODULES,
+                                     packages=True))
     keyed = set(CODE.PATCH_CODE_MODULES) | set(OBJCODE.CODE_MODULES)
     assert full <= keyed, sorted(full - keyed)
     assert set(CODE.PATCH_HANDED_OFF) <= set(CODE.PATCH_CODE_MODULES)
@@ -90,6 +91,9 @@ def test_a_second_walker_lands_inside_the_list_too():
             continue
         seen.add(module)
         if module in CODE.PATCH_HANDED_OFF:         # keyed by the object stage
+            continue
+        if module in CLOSURE._MACHINE_WATCH:         # cannot shape a patch
+            seen.discard(module)
             continue
         for name in RETIRED._imports_of(mods[module], module):
             resolved = RETIRED._resolve(name, mods)

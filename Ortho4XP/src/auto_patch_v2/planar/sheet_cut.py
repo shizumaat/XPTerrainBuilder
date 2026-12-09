@@ -47,9 +47,13 @@ class Sheets:
         its lower levels ``mine`` left) less its owner ``gid``'s graded
         levels over ``y_join``, each cut as a level."""
         from ..airport.sheet_level import sheet_pieces
+        from ..model.stage_one import deriving
         from .low_slices import _cell_area
         c = self.plan.get(gid)
-        if c is None:
+        # STAGE 1 NEVER SEES A GRADED LEVEL (lane lldspB): the airside problem
+        # is the uncut root's, so a sheet re-nodes no stage-1 rim (measured,
+        # BIKF building49/p1, 331 m2: apron moved up to 0.65 m when it did)
+        if c is None or deriving():
             return H, []
         ix0 = np.zeros(0, dtype=np.int64)
         ix = np.unique(np.concatenate([self.over.get(i, {}).get(gid, ix0),

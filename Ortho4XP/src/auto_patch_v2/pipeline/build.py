@@ -852,6 +852,16 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         cs2, rep[_GS] = group_seat_rewrite(pm, law, airport, cs2, lv1,
                                            rep.get("stage2_free") or ())
         _say(_gs_line(icao, rep[_GS]), out)
+        # RULINGS 2026-12-09n (owner choice B): a wall-enclosed apron rises
+        # to its group's door level (``constraints/walled_apron_rise``)
+        from ..constraints.walled_apron_rise import REPORT_KEY as _WA
+        from ..constraints.walled_apron_rise import walled_apron_rise
+        wa_fixed, rep[_WA] = walled_apron_rise(pm, law, airport, cs2, lv1,
+                                               rep[_GS].get("seats") or ())
+        if wa_fixed:
+            rep["stage2_fixed"] = {**wa_fixed, **(rep.get("stage2_fixed") or {})}
+        if rep[_WA]["pockets"]:
+            _say(f"[{icao}] walled apron (RULINGS 2026-12-09n): {rep[_WA]}", out)
         if bands:
             cs2 = _dc.replace(cs2, bands=(*cs2.bands, *bands))
         rep["door_blend"] = door

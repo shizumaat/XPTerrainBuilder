@@ -4392,3 +4392,31 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods("geom.water_line")}))
 # lb2s2c/d: the water-line levels (geom/water_line) the underside reader
 # takes, imported where the emit stage reaches it
+
+# lldspB (2026-12-09, RULINGS 2026-12-09l/n): the graded levels
+# (airport/sheet_level, planar/sheet_cut) and the walled apron
+# (airport/walled_apron, planar/walled_cut) widened these closures.
+_GROWN_WALLED: dict[str, str] = {
+    'planar': (
+        "airport.group_frame airport.sheet_level airport.underside_composite "
+        "airport.unit_underside airport.walled_apron geom.water_line "
+        "planar.sheet_cut planar.walled_cut"),
+    'jetway_strip': (
+        "airport.sheet_level airport.underside_levels geom.underside_map"),
+    'solve': (
+        "airport.group_frame airport.sheet_level airport.underside_composite "
+        "airport.unit_underside airport.walled_apron geom.water_line "
+        "planar.sheet_cut planar.walled_cut"),
+    'late_cut': (
+        "airport.group_frame airport.sheet_level airport.underside_composite "
+        "airport.unit_underside airport.walled_apron geom.water_line "
+        "planar.sheet_cut planar.walled_cut"),
+    'late_solve': (
+        "airport.group_frame airport.sheet_level airport.underside_composite "
+        "airport.unit_underside airport.walled_apron geom.water_line "
+        "planar.sheet_cut planar.walled_cut"),
+    'emit': (
+        "airport.sheet_level airport.underside_levels constraints.sheet_pins"),
+}
+for _stage, _names in _GROWN_WALLED.items():
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))

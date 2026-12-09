@@ -683,5 +683,15 @@
   "path": "Ortho4XP/src/O4_Machine_Watch.py",
   "name": "strain",
   "reason": "the memory watch's pressure reading (2026-12-09e), used in-module and by --status; public as the seam test_machine_watch pins"
+ },
+ {
+  "path": "Ortho4XP/src/auto_patch_v2/airport/sheet_level.py",
+  "name": "SheetGrid",
+  "reason": "the graded level's height grid (lane lgraded): sheet_pieces' return carries it into registries.landings and captures; public so a registered capture unpickles"
+ },
+ {
+  "path": "Ortho4XP/src/auto_patch_v2/airport/sheet_level.py",
+  "name": "SheetPiece",
+  "reason": "a graded level's piece (lane lgraded): sheet_pieces' public return type, read by planar/sheet_cut through its fields; pickled into captures"
  }
 ]

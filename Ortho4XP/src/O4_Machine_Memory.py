@@ -37,11 +37,15 @@ its own record counts there, never twice).  Admission (:func:`admits`)::
   headroom is theirs to wait for, never the app's.  The 11-17 guarantee
   holds among the app's steps, X-Plane and every lane or command-line
   admission (they count every booking); a lane step running when the app
-  takes that headroom may still grow into it — it is never stopped — and
-  the pressure rule below is then what stops the lanes' next work.
+  takes that headroom may still grow into it — the pressure rule below
+  then stops the lanes' next work, and the machine watch pauses the
+  running ones if the machine comes under strain.
 * **pressure**: at the kernel's ``warn`` level lane and command-line
-  sessions start nothing new; at ``critical`` no session does.  Running
-  steps are never stopped; they finish and give their memory back.
+  sessions start nothing new; at ``critical`` no session does.  The app's
+  running steps are never stopped; RUNNING lane and command-line jobs are
+  the machine watch's (``O4_Machine_Watch``, started by their first
+  reservation): it pauses them under strain, newest first, and resumes
+  them when it passes (2026-12-09).
 * **the compressor** (#2375, two kernel panics on 2026-12-02 with the
   pressure level normal and ~90 % free): its segment use and swapfile
   count (``O4_Machine_Compressor``) read as a second pressure level by the
@@ -493,6 +497,8 @@ def reserve(gigabytes: float, what: str, pid: "int | None" = None,
     base = _tree_gigabytes(pid, table, stop)
     held = _write_record("r", _body(gigabytes, what=str(what), pid=pid,
                                     base_gb=base or 0.0))
+    if held.gigabytes > 0.0 and role() != "app":
+        _watch_running()                   # a dev job runs: the watch watches it
     if held.gigabytes > 0.0 and not os.environ.get(_ENV_ANNOUNCED):
         os.environ[_ENV_ANNOUNCED] = "1"   # once per process tree
         _say("Machine memory ledger %s: %s reserves %s GB for %s; holding "
@@ -601,6 +607,19 @@ def _sweep() -> None:
     _SWEPT[0] = now
     _live_records("t")
     _sweep_blocks()
+
+
+def _watch_running() -> None:
+    """THE MACHINE WATCH (``O4_Machine_Watch``) sheds running lane and
+    command-line jobs under memory strain; a dev reservation starts it
+    when none runs.  Never in a frozen engine (the app's is never shed)."""
+    if getattr(sys, "frozen", False):
+        return
+    try:
+        import O4_Machine_Watch as watch  # it imports this module
+        watch.ensure_running()
+    except Exception:
+        pass
 
 
 def _sweep_blocks() -> None:

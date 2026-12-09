@@ -1591,26 +1591,62 @@ def _suite_write_audit_out() -> str:
     return f"{os.environ['O4_SUITE_WRITE_AUDIT_OUT']}.{worker}"
 
 
-#: what one xdist worker of this suite is budgeted (owner 2026-11-25: "~1.5 GB")
-XDIST_WORKER_GB = 1.5
+def _xdist_worker_gb() -> float:
+    """What one xdist worker of this suite is budgeted: the workers'
+    MEASURED peak of the last dev sessions with its margin
+    (``O4_Machine_Jobs`` kind ``suite-worker``, recorded by
+    :func:`pytest_sessionfinish`), never below the owner's 1.5 GB
+    (2026-11-25: "~1.5 GB"; a lane's few-test run measures small workers,
+    a whole suite's grew to 2.5 GB on 2026-12-09)."""
+    import O4_Machine_Jobs as _jobs
+    return max(_jobs.DEFAULT_GB["suite-worker"],
+               _jobs._estimate_gigabytes("suite-worker"))
+
+
+#: the xdist workers' peaks this session (GB), gathered by the controller
+_WORKER_PEAKS: list = []
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_xdist_auto_num_workers(config):
     """``-n auto`` asks the machine, not the cores alone (owner 2026-11-25,
     eight lanes' suites and replays at once met macOS's low-swap kills):
-    the workers of :data:`XDIST_WORKER_GB` the machine memory ledger admits
-    now (``O4_Machine_Jobs._admissible_workers``), at most the cores.  An
-    idle machine gets every core, as before.  A CI runner (``CI`` set: a
-    dedicated machine below the gate's headroom for good) and an explicit
-    ``PYTEST_XDIST_AUTO_NUM_WORKERS`` keep xdist's own answer."""
+    the workers of :func:`_xdist_worker_gb` the machine memory ledger
+    admits now (``O4_Machine_Jobs._admissible_workers``), at most the
+    cores.  An idle machine gets every core, as before.  A CI runner
+    (``CI`` set: a dedicated machine below the gate's headroom for good)
+    and an explicit ``PYTEST_XDIST_AUTO_NUM_WORKERS`` keep xdist's own
+    answer."""
     if os.environ.get("CI") or os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
         return None
     try:
         import O4_Machine_Jobs as _jobs
-        return _jobs._admissible_workers(XDIST_WORKER_GB, os.cpu_count() or 1)
+        return _jobs._admissible_workers(_xdist_worker_gb(), os.cpu_count() or 1)
     except Exception:                      # noqa: BLE001 — xdist decides
         return None
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """The controller gathers each xdist worker's peak resident memory
+    (its ``workeroutput``, written by :func:`pytest_sessionfinish`)."""
+    peak = getattr(node, "workeroutput", {}).get("o4_peak_gb")
+    if isinstance(peak, (int, float)) and peak > 0:
+        _WORKER_PEAKS.append(float(peak))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """MEASURED WORKER BUDGETS (2026-12-09): an xdist worker hands its
+    peak resident memory to the controller; a dev session's controller
+    records the largest as the suite's ``suite-worker`` peak
+    (``O4_Machine_Jobs._record_worker_peak``) — the next ``-n auto`` and
+    admission budget each worker by it.  Never on a CI runner."""
+    import O4_Machine_Jobs as _jobs
+    workeroutput = getattr(session.config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput["o4_peak_gb"] = _jobs._peak_gigabytes()
+    elif _WORKER_PEAKS and not os.environ.get("CI"):
+        _jobs._record_worker_peak("suite-worker", max(_WORKER_PEAKS))
 
 
 def _admit_suite(config, slots) -> None:
@@ -1628,7 +1664,7 @@ def _admit_suite(config, slots) -> None:
     workers = len(tx) if tx and all(t == "popen" for t in tx) else 1
     try:
         import O4_Machine_Jobs as _jobs
-        admitted = _jobs._admit_suite_workers(workers, XDIST_WORKER_GB)
+        admitted = _jobs._admit_suite_workers(workers, _xdist_worker_gb())
     except Exception:                      # noqa: BLE001 — the gate never fails a suite
         return
     if tx and admitted < workers:
@@ -1662,6 +1698,9 @@ def pytest_configure(config):
     import O4_Machine_Slots as _slots
     _admit_suite(config, _slots)
     os.environ[_slots.ENV_UNGATED] = "1"
+    # The suite's own admission (above) started the machine watch, which
+    # watches this session; the tests' ledgers are theirs, never watched.
+    os.environ["O4_MACHINE_WATCH"] = "0"
     # #2103: nor is the disk's free-space floor (this machine's free
     # space must not hold a scheduling test); its twins unset it.
     os.environ["O4_DISK_FLOOR_UNGATED"] = "1"

@@ -99,5 +99,5 @@ def test_the_qt_settings_row_uses_the_picker():
     assert isinstance(row.control, QTINSETS.InsetProvidersPicker)
     row.set_value("FABDEM")
     assert row.value() == "FABDEM"
-    row.set_mixed(True)
+    row.set_mixed()
     assert row.control.text() == QTINSETS.MIXED_TITLE

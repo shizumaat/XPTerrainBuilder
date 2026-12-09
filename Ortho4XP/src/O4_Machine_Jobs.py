@@ -26,18 +26,34 @@ module is the same machinery for a whole job — never a second one:
   its whole predicted peak; a sampler (:data:`SAMPLE_S`) tops the lease up
   (``O4_Machine_Memory.Reservation.top_up``) when the job outgrows its
   prediction, and says once when the machine has no room for more — the
-  job goes on, never stopped.
+  job goes on; the machine watch (``O4_Machine_Watch``) pauses it if the
+  machine then comes under strain, and the job says so when it resumes
+  (``O4_Machine_Watch.install_notices``).
+* :func:`admit_library` — THE LIBRARY ENTRY (2026-12-09: four scratch
+  scripts calling the replay code directly held ~12 GB each with no job
+  admission): a process that opens the engine's work pool
+  (``auto_patch_v2.airport.pool.WorkPool``) without a job admission of
+  its own is admitted as a ``library`` job of its script — waits, holds
+  its memory, records its peak — unless the app, a test session, an
+  engine session's step, a pool worker or an admitted job already covers
+  it.  A spawn worker that re-runs an unguarded script at import (the
+  same incident: each worker loaded the capture again) stops there.
 * :func:`_admissible_workers` — how many workers of a pool the machine
   admits now: pools are sized by headroom, never by cores alone.
 * :func:`_admit_suite_workers` — a TEST SESSION is a heavy job too
   (#2375: the second 2026-12-02 panic had pytest-xdist workers among 41
   Python processes holding 463 GB): its controller trims ``-n`` to the
-  workers the machine admits and reserves them before any worker starts.
+  workers the machine admits and reserves them before any worker starts,
+  at the workers' MEASURED peak (``suite-worker``, recorded by
+  :func:`_record_worker_peak` at the end of every dev session; never
+  below the owner's 1.5 GB, which workers outgrew to 2.5 GB on 2026-12-09).
 
 SCALE BACK (owner 2026-11-25T18:12Z: "use all available resources, but
 … scale back if other apps start"): no fixed floor — an idle machine
-admits every job at once; a job that started runs to its end, its pools
-shed workers under pressure (``auto_patch_v2.airport.pool_slots``) and
+admits every job at once; a job that started runs on while the machine
+has room — its pools shed workers under pressure
+(``auto_patch_v2.airport.pool_slots``), the machine watch pauses it under
+strain (newest first) and resumes it when the strain passes — and
 every process runs at the dev nice (``o4_dev_nice.pth``) so the owner's
 apps win the processors.  A session that set
 ``O4_Machine_Slots.ENV_UNGATED`` (the test suite) is admitted at once.
@@ -49,6 +65,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import json
+import multiprocessing
 import os
 import sys
 import tempfile
@@ -58,9 +75,11 @@ from pathlib import Path
 
 import O4_Machine_Memory as _MEM
 import O4_Machine_Slots as _SLOTS
+import O4_Machine_Watch as _WATCH
 from o4_engine import step_memory as _STEP_MEMORY
 
-__all__ = ["DEFAULT_GB", "admit", "admit_process", "claim_lane"]
+__all__ = ["DEFAULT_GB", "ENV_ADMITTED", "admit", "admit_library",
+           "admit_process", "claim_lane"]
 
 #: a job's memory before its first recorded peak (gigabytes), by kind.
 #: ``capture`` / ``replay``: one ``v2_solve_replay`` process measured at
@@ -78,6 +97,8 @@ DEFAULT_GB = {
     "airport": _STEP_MEMORY.VECTOR_AIRPORT_DEFAULT_GB,
     "rebake": _STEP_MEMORY.VECTOR_AIRPORT_DEFAULT_GB,
     "census": _SLOTS.BUDGET["worker_gb"],
+    "library": 10.0,
+    "suite-worker": 1.5,
 }
 
 #: seconds between admission attempts, and between wait lines
@@ -87,6 +108,9 @@ SAY_EVERY_S = 60.0
 SAMPLE_S = 5.0
 
 ENV_PEAKS = "O4_JOB_PEAKS_PATH"
+#: set while an admitted job runs, inherited by its children: the job's
+#: admission covers them (:func:`admit_library` admits nothing again)
+ENV_ADMITTED = "O4_JOB_ADMITTED"
 
 
 def _peaks_path() -> str:
@@ -144,16 +168,22 @@ def _record_peak(kind: str, subject: str, gigabytes: float) -> None:
     if gigabytes <= 0.0 or os.environ.get(_SLOTS.ENV_UNGATED):
         return                             # a test process is no job's peak
     with contextlib.suppress(OSError, ValueError):
-        peaks = _read_peaks()
-        peaks[_key(kind, subject)] = round(gigabytes, 2)
+        _write_peak(_key(kind, subject), gigabytes)
         if "@" in subject:                 # the subject's own last run too
-            peaks[_key(kind, subject.split("@")[0])] = round(gigabytes, 2)
-        path = Path(_peaks_path())
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".job_peaks")
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(peaks, handle, indent=1, sort_keys=True)
-        os.replace(tmp, path)
+            _write_peak(_key(kind, subject.split("@")[0]), gigabytes)
+
+
+def _write_peak(key: str, gigabytes: float) -> None:
+    """Set one peak record (atomic replace; a lost race loses one record,
+    never the file)."""
+    peaks = _read_peaks()
+    peaks[key] = round(gigabytes, 2)
+    path = Path(_peaks_path())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".job_peaks")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(peaks, handle, indent=1, sort_keys=True)
+    os.replace(tmp, path)
 
 
 def claim_lane(root: "str | os.PathLike | None" = None) -> None:
@@ -177,6 +207,7 @@ def admit(kind: str, subject: str = "", *, need_gb: "float | None" = None,
     Yields the gigabytes reserved.  ``give_up()`` true ends a wait with
     ``SystemExit``."""
     claim_lane(Path(__file__).resolve().parents[1])
+    _WATCH.install_notices()
     need = _estimate_gigabytes(kind, subject) if need_gb is None else float(need_gb)
     what = ("%s %s" % (kind, subject)).strip()
     began = clock()
@@ -199,9 +230,15 @@ def admit(kind: str, subject: str = "", *, need_gb: "float | None" = None,
         _say(emit, "Machine gate: %s starts after %.0f s waiting."
              % (what, clock() - began))
     stop = _sample_lease(held, what, emit)
+    covered = os.environ.get(ENV_ADMITTED)
+    os.environ[ENV_ADMITTED] = what or kind
     try:
         yield need
     finally:
+        if covered is None:
+            os.environ.pop(ENV_ADMITTED, None)
+        else:
+            os.environ[ENV_ADMITTED] = covered
         stop.set()
         held.release()
         _record_peak(kind, subject, _peak_gigabytes())
@@ -215,6 +252,60 @@ def admit_process(kind: str, subject: str = "", **kw) -> float:
     need = gate.__enter__()
     atexit.register(gate.__exit__, None, None, None)
     return need
+
+
+_LIBRARY: list = []
+
+
+def admit_library(what: str = "work pool") -> None:
+    """THE LIBRARY ENTRY (module doc): admit this process as a ``library``
+    job of its script for the rest of its life, once, unless something
+    already covers it.  A spawn worker that is still importing its
+    parent's script (``multiprocessing``'s bootstrap) has re-run an
+    unguarded script's work: it stops with a line saying so — its parent's
+    pool falls back to running the stage itself."""
+    if getattr(multiprocessing.current_process(), "_inheriting", False):
+        _say(lambda line: print(line, file=sys.stderr, flush=True),
+             "Machine gate: a spawn worker re-ran %s's work at import (no "
+             "`if __name__ == \"__main__\":` guard) and reached the %s; this "
+             "worker stops, its parent runs the stage." % (_script(), what))
+        raise SystemExit(3)
+    if _LIBRARY or _library_covered():
+        return
+    _LIBRARY.append(admit_process("library", _script()))
+
+
+def _library_covered() -> bool:
+    """Is this process's memory someone else's to book: the app's, a test
+    session's, an engine session's (its steps and pools book their own),
+    an admitted job's, or a pool worker's (its parent's pool booked it)?"""
+    covered = (ENV_ADMITTED, _SLOTS.ENV_UNGATED, _SLOTS.ENV_DIR,
+               _SLOTS.ENV_BUILD_WORKER, _MEM.ENV_STEP_RESERVED)
+    return (_MEM.role() == "app" or any(os.environ.get(k) for k in covered)
+            or multiprocessing.parent_process() is not None)
+
+
+def _script() -> str:
+    """This process's script, by its file's stem (``python`` when none);
+    in a spawn worker's bootstrap, the parent's script it is re-running."""
+    for name in ("__mp_main__", "__main__"):
+        path = getattr(sys.modules.get(name), "__file__", "") or ""
+        if path:
+            return Path(path).stem
+    return "python"
+
+
+def _record_worker_peak(kind: str, gigabytes: float) -> None:
+    """Store a pool's or a suite's measured WORKER peak (the suite runs
+    ungated, so :func:`_record_peak` refuses it): the larger of this
+    reading and the last record less a twentieth, so small runs (``-k``)
+    lower the budget only slowly and a full one raises it at once."""
+    if gigabytes <= 0.0:
+        return
+    with contextlib.suppress(OSError, ValueError):
+        old = _read_peaks().get(kind)
+        old = float(old) if isinstance(old, (int, float)) else 0.0
+        _write_peak(kind, max(float(gigabytes), 0.95 * old))
 
 
 def _admit_suite_workers(workers: int, per_worker_gb: float, **kw) -> int:
@@ -244,7 +335,8 @@ def _sample_lease(held: "_MEM.Reservation", what: str, emit,
                     said = True
                     _say(emit, "Machine gate: %s has grown to its %.1f GB "
                          "lease and the machine has no room for more — it "
-                         "goes on (a running job is never stopped): %s."
+                         "goes on (the machine watch pauses it if the "
+                         "machine comes under strain): %s."
                          % (what, held.gigabytes, verdict.text))
     threading.Thread(target=sample, name="o4-job-lease",
                      daemon=True).start()

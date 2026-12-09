@@ -72,6 +72,7 @@ import O4_Edit_Cache as EDITCACHE
 import O4_File_Names as FNAMES
 import O4_Machine_Memory as MEMORY
 import O4_Machine_Slots
+import O4_Machine_Watch
 import O4_Tile_Failures as FAIL
 import O4_UI_Utils as UI
 
@@ -1065,6 +1066,8 @@ class ParallelBuildRun:
         # the machine ledger's record of each running step (its child's
         # process tree grows into it): (tile, step) -> Reservation
         self._ledger_holds: dict = {}
+        #: the machine watch's last event this run has said (2026-12-09)
+        self._watch_cursor = None
         # #2307: the steps whose lease top-up was refused (said once)
         self._lease_refused: set = set()
         # #2083: each tile's recorded per-step peaks and the airports its
@@ -2811,6 +2814,20 @@ class ParallelBuildRun:
             self._refresh_memory_budget_locked()
             self._dispatch_locked()
         self._top_up_leases(leases)
+        self._say_watch_news()
+
+    def _say_watch_news(self):
+        """What the machine watch did to lane and command-line jobs while
+        this run builds — paused, resumed, ended, reaped — one line each
+        in this run's log, so the app's activity says why the machine
+        changed beside it (``O4_Machine_Watch.news``, 2026-12-09)."""
+        try:
+            lines, self._watch_cursor = O4_Machine_Watch.news(
+                self._watch_cursor)
+        except Exception:
+            return
+        for line in lines:
+            print(line)
 
     def _top_up_leases(self, leases):
         """#2307: a running step that has grown to its ledger lease asks

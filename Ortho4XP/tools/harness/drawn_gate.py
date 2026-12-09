@@ -691,6 +691,11 @@ def main(argv=None):
     if args.tile and args.patches is None:
         import O4_File_Names as FNAMES
         args.patches = FNAMES.Patch_dir
+    # 2026-12-09: the gate reads a built tile's meshes and plans — a lane
+    # job like a replay: it takes its memory on the machine ledger first
+    # (O4_Machine_Jobs; released at exit) and the machine watch sees it
+    import O4_Machine_Jobs as _jobs
+    _jobs.admit_process("drawn_gate", args.icao)
     full = gate(args)
     base = json.load(open(args.against, encoding="utf-8")) if args.against else None
     rep = judge(copy.deepcopy(full), [parse_site(t) for t in args.site], base)

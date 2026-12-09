@@ -345,6 +345,19 @@ def row_base(p, mesh_at_anchor: float) -> float:
     return mesh_at_anchor
 
 
+def seat(q: dict, fr: Frame, mesh: DrawnMesh) -> dict:
+    """The picked row ``q`` (``select``) placed the way X-Plane places it
+    in ``fr``: ``q`` plus its vertices ``V``, ``base`` and the mesh ``g0``
+    under its datum (an .agp piece's is its group's ground point, #2090)."""
+    p = q["p"]
+    g0 = float(mesh.z([getattr(p, "ground_lat", p.lat)],
+                      [getattr(p, "ground_lon", p.lon)])[0])
+    base = row_base(p, g0)
+    e0, n0 = fr.enter(p.lat, p.lon)
+    return dict(q, V=placed_vertices(q["g"], float(e0), float(n0), p.heading_deg, base),
+                base=base, g0=g0)
+
+
 def plan_triangles(V: np.ndarray, tris: np.ndarray) -> np.ndarray:
     """``(m, 3, 3)`` corners of the triangles that cover plan (a vertical
     face covers none)."""
@@ -932,16 +945,7 @@ def measure_site(s: Site, items: list[dict], mesh: DrawnMesh,
     reads each placement's CLEARANCE alone and no component (a whole
     airport of split bodies is thousands of components, hours of reads)."""
     fr = Frame(s.lat, s.lon)
-    placed = []
-    for q in items:
-        p = q["p"]
-        # an .agp piece's datum is read at its group's ground point (#2090)
-        g0 = float(mesh.z([getattr(p, "ground_lat", p.lat)],
-                          [getattr(p, "ground_lon", p.lon)])[0])
-        base = row_base(p, g0)
-        e0, n0 = fr.enter(p.lat, p.lon)
-        placed.append(dict(q, V=placed_vertices(q["g"], float(e0), float(n0), p.heading_deg, base),
-                           base=base, g0=g0))
+    placed = [seat(q, fr, mesh) for q in items]
     others = OtherSurfaces(placed)
     solids = OtherSurfaces(placed, hard_only=False)
     comps_out = []

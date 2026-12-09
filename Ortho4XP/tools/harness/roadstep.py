@@ -76,7 +76,9 @@ def main(argv=None) -> int:
         import O4_File_Names as FNAMES
         a.osm_root = FNAMES.OSM_dir
     side = _sidecar(a.patch)
-    rows = [site_row(a.patch, parse_site(t), a.osm_root, side) for t in a.sites]
+    from drawn_deck_trench import road_decks
+    decks = road_decks((), a.patch)
+    rows = [site_row(a.patch, parse_site(t), a.osm_root, side, decks) for t in a.sites]
     for r in rows:
         print(f"{r['verdict']} {r['site']}: {r['roads']} road run(s), max step "
               f"{r.get('max_step_m', '-')} m"

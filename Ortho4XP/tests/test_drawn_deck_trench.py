@@ -216,6 +216,30 @@ def test_the_road_layer_never_reads_the_mesh_inside_a_judged_deck_ring(monkeypat
     assert deck["sites"][0]["verdict"] == "PASS"
 
 
+def test_the_road_layer_never_reads_the_mesh_inside_a_generated_deck_ring(tmp_path,
+                                                                         monkeypatch):
+    """#2415 KPHX ``pol284``: a generated deck is no ``object_floors``
+    record, so no T3 row carries it; its ring reaches the road layer from
+    the design surface beside the patch, with or without a measured pack."""
+    import json
+    ring = [_ll(-10, -20), _ll(10, -20), _ll(10, -5), _ll(-10, -5)]
+    patch = tmp_path / "ABCD_auto.patch.osm"
+    patch.write_text("<osm/>", encoding="utf-8")
+    assert DT.road_decks((), str(patch)) == []                       # no surface beside it
+    (tmp_path / "ABCD.graded.json").write_text(json.dumps({"provenance": {"generated": {
+        "decks": [{"object_id": "o4gen_x", "ring": [[lo, la] for la, lo in ring]}]}}}),
+        encoding="utf-8")
+    assert DT.road_decks((), str(patch)) == [ring]
+    road = [_ll(-30, -12), _ll(30, -12)]
+    monkeypatch.setattr(DR, "road_lines", lambda *_a, **_k: [(-7, "service", road, False)])
+    mesh = _Mesh()
+
+    def sample(lo, la):
+        return DC.mesh_z(mesh, lo, la)
+    got = DR.road_layer([("S", LAT, LON, 60.0)], sample, "", decks=DT.road_decks((), str(patch)))
+    assert got["sites"][0]["verdict"] == "PASS"
+
+
 def test_the_replay_runs_the_predicted_gate_after_verify(tmp_path, monkeypatch, capsys):
     import drawn_gate
     import v2_solve_replay as R

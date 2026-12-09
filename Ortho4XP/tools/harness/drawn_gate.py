@@ -317,7 +317,7 @@ def gate(args):
                                   FNAMES.OSM_dir, ROAD_STEP_M if step is None else step,
                                   mouths=claimed_mouths(side), floors=floor_rings(side),
                                   walls=wall_rings(side),
-                                  decks=road_decks(getattr(args, "trenches", ())))
+                                  decks=road_decks(getattr(args, "trenches", ()), patch))
         from drawn_walls import layer_for_gate
         walls = layer_for_gate(args, rep, sites, sampler, tile)
         if walls is not None:
@@ -712,7 +712,7 @@ def predict(args):
     except SystemExit as exc:
         rep["objects"] = {"verdict": "NOT MEASURED", "why": str(exc), "sites": []}
     side = _sidecar(args.predict)
-    decks = road_decks(getattr(ns, "trenches", ()))
+    decks = road_decks(getattr(ns, "trenches", ()), args.predict)
     roads = [site_row(args.predict, s, FNAMES.OSM_dir, side, decks) for s in sites]
     rep["roads"] = {"sites": roads, "failed": sum(r["verdict"] == "FAIL" for r in roads),
                     "decks": len(decks)}
@@ -741,7 +741,7 @@ def print_predict(rep, top=20):
                       f"{'; '.join(r['fails'])}")
     roads = rep["roads"]
     print(f"  roads: {roads['failed']} site(s) over the step bar ({roads['decks']} deck "
-          f"plate(s) not read: T3 judges their end lines)")
+          f"plate(s) not read: T3 / deck_flush judge their end lines)")
     for r in roads["sites"]:
         print(f"     {r['verdict']} {r['site']}: {r['roads']} road run(s), max step "
               f"{r.get('max_step_m', '-')} m" + (f" @{r['lat']},{r['lon']} way {r['way']} "

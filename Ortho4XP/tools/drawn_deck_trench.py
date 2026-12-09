@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import json
 import math
 import os
 import sys
@@ -432,11 +433,37 @@ def claimed_decks(trenches) -> set:
     return {m for t in trenches for m in [t.deck, *t.roof] if m}
 
 
-def road_decks(trenches) -> list:
+def road_decks(trenches, patch: "str | None" = None) -> list:
     """``[[(lat, lon), ...]]``: the ring of every plate a T3 row judges --
-    the road layer's decks (G4)."""
+    the road layer's decks (G4) -- and, given the build's ``patch``, the
+    ring of every GENERATED deck its design surface published
+    (:func:`_generated_rings`)."""
     return [list(p.ring_ll) for t in trenches for p in t.plates
-            if p.ends and len(p.ring_ll) >= 3]
+            if p.ends and len(p.ring_ll) >= 3] + _generated_rings(patch)
+
+
+def _generated_rings(patch: "str | None") -> list:
+    """``[[(lat, lon), ...]]``: the ring of every generated deck (spec 2123)
+    in ``provenance.generated.decks`` of the ``<ICAO>.graded.json`` beside
+    ``patch`` (``<ICAO>_auto.patch.osm``; a tile build and a replay's
+    ``--emit`` both write it).  A generated deck is no ``object_floors``
+    record, so no T3 row reads it: its end lines publish ``deck_anchors``
+    and are the deck families' (``verify/deck_flush``).  The mesh inside its
+    ring is the carved cut under the slab X-Plane draws, never a road, in
+    the drawn tile as in the prediction -- read whether or not the objects
+    layer measured a pack (KPHX ``pol284``, #2415: a service road's first
+    metres under ``o4gen_d6f59e04``'s north end read as a 1.44 m step)."""
+    if not patch:
+        return []
+    icao = os.path.basename(patch).split("_auto.patch.osm")[0]
+    path = os.path.join(os.path.dirname(patch), f"{icao}.graded.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            gen = (json.load(fh).get("provenance") or {}).get("generated") or {}
+    except (OSError, ValueError):
+        return []
+    return [[(float(la), float(lo)) for lo, la in d["ring"]]
+            for d in gen.get("decks") or () if len(d.get("ring") or ()) >= 3]
 
 
 # -- the rows --------------------------------------------------------------

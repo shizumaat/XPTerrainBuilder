@@ -191,3 +191,19 @@ def test_a_fill_and_its_collar_never_stand_in_the_water(monkeypatch):
     got2 = LD.landing_regions([pad], {}, [], airport, LAW, 0.0, 15.0, {}, reg=reg2)
     whole = sum(r.polygon.area for r in got2 if str(r.ref) == "b5/landing0")
     assert whole - dry == pytest.approx(30 * 100)
+
+
+def test_a_fill_bars_collars_only_on_the_lot_it_reaches_within_its_road_reach():
+    """Lane lheca3979 (HECA road ``-3979`` 4.45 m): the lot a fill ran to is
+    kept from collars only within the fill's road reach of its lens; the far
+    end of a long lot still takes another landing's or run-out's bank."""
+    from auto_patch_v2.planar import landing as LD
+    reach = float(LAW.tables.structures.building_pad.fill_road_reach_m)
+    lot = box(0, 0, 1000, 50)
+    lens = box(-20, 0, 0, 50)
+    got = LD._reached_part(lot, lens, LAW)
+    assert got.area == pytest.approx(reach * 50, rel=1e-6)
+    assert got.bounds[2] == pytest.approx(reach)
+    assert not got.intersects(box(500, 0, 1000, 50))
+    small = box(0, 0, 40, 50)                  # a lot inside the reach: whole
+    assert LD._reached_part(small, lens, LAW).area == pytest.approx(small.area)

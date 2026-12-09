@@ -5350,9 +5350,15 @@ def _ensure_airport_insets_held(
                     # build of the airport.
                     if airport_record.get(code) in (None, NO_COVERAGE):
                         airport_record[code] = "ok"
-                    _store_acceptance_probes_in_record(
-                        airport_record, destination
-                    )
+                    # One probe list per airport: a sound cached raster
+                    # never displaces the list of ANOTHER of the airport's
+                    # current insets (KMSO 2026-12-09: the warm pass
+                    # stamped MTMSL1M's, every build re-stamped USGS3DEP's).
+                    if not _probes_hold_a_current_inset(
+                            airport_record, lat, lon, icao):
+                        _store_acceptance_probes_in_record(
+                            airport_record, destination
+                        )
                     break
                 UI.vprint(
                     1,
@@ -5819,6 +5825,19 @@ def _store_acceptance_probes_in_record(airport_record, inset_path, refresh=False
         ]
         if identity is not None:
             airport_record["probes_for"] = identity
+
+
+def _probes_hold_a_current_inset(airport_record, lat, lon, icao):
+    """Do ``airport_record``'s stored probes belong to one of ``icao``'s
+    cached insets AS IT IS ON DISK NOW (``"probes_for"`` identity)?"""
+    stored = (airport_record or {}).get("probes_for")
+    if not stored or not airport_record.get("probes"):
+        return False
+    wanted = str(icao).upper()
+    return any(
+        _inset_file_identity(path) == stored
+        for path in list_cached_inset_dems(lat, lon)
+        if _inset_icao_from_path(path).upper() == wanted)
 
 
 def list_cached_inset_dems(lat, lon, provider_codes=None):

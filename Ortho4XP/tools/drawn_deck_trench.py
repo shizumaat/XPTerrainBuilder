@@ -90,6 +90,9 @@ _COLUMN_M = 0.1
 _SIMPLIFY_M = 0.05
 #: a rider's written row stands within this of its pristine anchor
 _RIDER_MATCH_M = 1.0
+#: two rows stand at one point within this (degrees, ~1 cm: a DSF's
+#: coordinate quantum)
+_SAME_POINT_DEG = 1e-7
 
 
 # -- geometry --------------------------------------------------------------
@@ -824,7 +827,8 @@ def _unseated(t, rd, ids, tol) -> list:
         if prow is None or prow.elevation is None:
             continue
         if any(p.def_path == prow.def_path and p.kind == prow.kind
-               and abs(p.lat - prow.lat) < 1e-8 and abs(p.lon - prow.lon) < 1e-8
+               and abs(p.lat - prow.lat) < _SAME_POINT_DEG
+               and abs(p.lon - prow.lon) < _SAME_POINT_DEG
                and p.elevation is not None and abs(float(p.elevation) - float(prow.elevation))
                <= tol for p in rd.drawn.rows):
             out.append(f"{pid} {os.path.basename(prow.def_path)}")
@@ -887,8 +891,9 @@ def trench_row(t: DeckTrench, rd: Reading) -> dict:
     tp, fp = _parity(t, rd, float(st.placement.authored_keep_tol_m))
     fails = f1 + f2 + f3 + f5 + fp
     worst = max((r["worst"] for r in t3), key=abs, default=None)
-    measured = {k: bool(v) for k, v in (("T1", t1), ("T2", t2), ("T3", t3), ("T5", t5),
-                                        ("P2", tp))}
+    measured = {k: bool(v) for k, v in (("T1", t1), ("T2", t2), ("T3", t3), ("T5", t5))}
+    if not t.derived and t.tops is not None:
+        measured["P2"] = bool(tp)        # #2396 P2: a published record's parity
     return {"site": f"deck_trench {t.rec.get('id')}", "role": "DECK_TRENCH",
             "mode": "PREDICTED" if rd.predict else "DRAWN", "lat": round(lat, 6),
             "lon": round(lon, 6), "deck": t.deck, "roof": list(t.roof),

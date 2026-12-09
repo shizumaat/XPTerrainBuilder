@@ -95,7 +95,12 @@ def _world(tmp_path, deck=100.0, rider=100.0, mesh=None, sidecar_extra=None):
 
 def _row(tmp_path, role=None, **kw):
     sidecar, drawn, pristine, trenches, law, mesh = _world(tmp_path, **kw)
-    rd = DT.Reading(drawn, lambda la, lo: DC.mesh_z(mesh, lo, la), lambda la, lo: role,
+    def role_at(la, lo):
+        # the face's role beside the cut; the cut itself is a trench face
+        # (#2396 P5 reads AT a station only on the plate's own family)
+        x = (lo - LON) * DC.M_PER_DEG * math.cos(math.radians(LAT))
+        return role if abs(x) > 10.0 else None
+    rd = DT.Reading(drawn, lambda la, lo: DC.mesh_z(mesh, lo, la), role_at,
                     {TILE: pristine}, TILE, law, DC.stem)
     return [DT.trench_row(t, rd) for t in trenches]
 
@@ -152,7 +157,12 @@ def test_t3_reads_a_lawfully_graded_taxiway_at_the_end_line(tmp_path):
     (r,) = _row(tmp_path, role="cross_connector", mesh=_Graded(0.015))
     assert not any(f.startswith("T3") for f in r["fails"]), r["fails"]
     (r,) = _row(tmp_path, role="cross_connector", mesh=_Graded(0.05))
-    assert any(f.startswith("T3") and "pavement 0.05" in f for f in r["fails"])
+    # the extrapolation from outside still reads a grade past the cap ...
+    assert any(abs(st[4]) > 0.05 for e in r["t3"] for st in e["stations"])
+    # ... but #2396 P5: where the mesh AT the station is the plate's own
+    # family's face, that sample is judged (flush here)
+    assert all(st[5] == "at" for e in r["t3"] for st in e["stations"])
+    assert not any(f.startswith("T3") for f in r["fails"]), r["fails"]
 
 
 def test_t2_fails_a_shallow_floor_and_ground_through_the_underside(tmp_path):
@@ -197,6 +207,8 @@ def test_a_published_record_reads_its_station_tops_on_the_patch(tmp_path):
     r = DT.trench_row(t, rd)
     assert r["mode"] == "PREDICTED" and r["measured"] == {"T1": False, "T2": False,
                                                           "T3": True, "T5": False}
+    # #2396 P1: published, not written -- no verdict
+    assert r["unwritten"] and r["verdict"] == "INCOMPLETE"
     assert any(f.startswith("T3 plate 1/1") for f in r["fails"])
 
 

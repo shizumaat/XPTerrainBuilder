@@ -776,6 +776,11 @@ def require_dem_frame(state: dict, *, allow_degraded: bool = False,
         # either; the line carries the scope that would re-fetch it.
         print(f"  [harness] DECLARED-EMPTY INSET (not a cold frame; the "
               f"airport solves on the base DEM): {inset_problem[1]}")
+    elif inset_problem and inset_problem[0] == "ladder-resting":
+        # A ladder rung owed a re-check rests, and an inset at least as
+        # fine is already on disk: the frame is not degraded (#2229).
+        print(f"  [harness] LADDER RE-CHECK RESTING (frame not degraded): "
+              f"{inset_problem[1]}")
     elif inset_problem:
         # THE PER-AIRPORT COLD FRAME (session ruling 2026-09-17 (3)): the
         # directory is there but THIS airport's inset is missing, or was
@@ -924,13 +929,15 @@ def missing_shared_artifacts(root, lat, lon, icao=None, state=None,
         # A TILE build's inset pass runs over EVERY selected aerodrome of
         # the tile (#583): each one it would re-fetch is named here.
         out.extend(tile_inset_refetch_rows(state, lat, lon))
-    if inset_problem is not None and inset_problem[0] not in ("empty", "resting"):
+    if inset_problem is not None and inset_problem[0] not in (
+            "empty", "resting", "ladder-resting"):
         # "empty" is a DECLARED state, not a missing artifact: the build
         # reads the raster, finds it empty, says so and grades on the
         # base DEM.  Nothing is fetched or regenerated, so listing it
         # here would refuse a build that mutates nothing.  "resting"
         # (#2038): every never-answered provider rests, so nothing is
-        # asked either.  ``require_dem_frame`` names both, with scope.
+        # asked either; "ladder-resting" likewise, with a rung at least
+        # as fine already on disk.  ``require_dem_frame`` names them.
         (kind, text) = inset_problem
         out.append(("dem",
                     f"Elevation_data/**/{state['tile_stem']}_airport_insets/"

@@ -252,6 +252,88 @@ def test_a_rung_that_answered_nothing_new_owes_no_second_recheck(
         39, -107, "KASE", "FAKE3DEP", BOX) == []
 
 
+def _own_inset(code, icao="KASE", native_m=1.0, cover=None):
+    """``icao``'s OWN inset from ``code`` on disk, cut for ``BOX``."""
+    import json
+    import shutil
+
+    import O4_File_Names as FNAMES
+
+    ladder = FNAMES.airport_inset_provenance(39, -107, icao, "FAKE3DEP")
+    sidecar = FNAMES.airport_inset_provenance(39, -107, icao, code)
+    shutil.copyfile(ladder[:-5] + ".tif", sidecar[:-5] + ".tif")
+    meta = {"provider": code, "native_resolution_m": native_m,
+            "resolution_m": native_m, "requested_bounding_box_wgs84":
+            list(BOX), "bounding_box_wgs84": list(BOX)}
+    if cover is not None:
+        meta["airport_valid_fraction"] = cover
+    with open(sidecar, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(meta, handle)
+
+
+@requires_gdal
+def test_a_rung_on_disk_as_its_own_inset_owes_no_recheck(two_providers):
+    """#2229 KMSO 2026-12-09: the MTMSL1M rung of the USGS3DEP ladder
+    was fetched as KMSO's OWN inset while USGS 3DEP rested; the ladder
+    record still held no listing for that rung, so every pre-flight owed
+    a re-check that could only re-fetch what is baked.  A cross-provider
+    rung present on disk (box served, core covered) is held by the
+    ladder; a partial one, or one cut for a smaller box, is not."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    plan, _calls, _chain, _other, _raise = two_providers
+    plan.update({"FAKE3DEP:1": {"valid": None, "listing": []},
+                 "FAKEPIT": {"transient": "index outage", "listing": []},
+                 "FAKE3DEP:10": {"valid": 1.0, "listing": ["n1"]}})
+    INSETS.ensure_airport_insets(39, -107, {"KASE": BOX}, [_chain], None)
+    owed = lambda: INSETS.ladder_recheck_owed(39, -107, "KASE", "FAKE3DEP",
+                                              BOX)
+    assert owed() == ["county lidar"]
+    _own_inset("FAKEPIT", cover=0.3)          # partial: not held
+    assert owed() == ["county lidar"]
+    _own_inset("FAKEPIT", cover=0.99)
+    assert owed() == []
+    wider = (BOX[0] - 0.05, BOX[1], BOX[2], BOX[3])   # cut too small now
+    assert INSETS.ladder_recheck_owed(39, -107, "KASE", "FAKE3DEP",
+                                      wider) == ["county lidar"]
+
+
+@requires_gdal
+def test_a_resting_owed_rung_is_respected_only_over_an_equal_inset(
+        ipf, monkeypatch, two_providers):
+    """The pre-flight's ``ladder`` verdict whose owed rungs all REST reads
+    ``ladder-resting`` (not refreshable, frame not degraded) only when an
+    inset at least as fine is already on disk -- a coarser frame is never
+    accepted by a rest; an awake rung keeps ``ladder``."""
+    import O4_Airport_Elevation_Insets as INSETS
+    import elevation_access.refusal_rest as REST
+
+    plan, _calls, chain, _other, _raise = two_providers
+    monkeypatch.setattr(INSETS, "initialize_elevation_providers_dict",
+                        lambda: INSETS.elevation_providers_dict)
+    plan.update({"FAKE3DEP:1": {"valid": None, "listing": []},
+                 "FAKEPIT": {"transient": "index outage", "listing": []},
+                 "FAKE3DEP:10": {"valid": 1.0, "listing": ["n1"]}})
+    INSETS.ensure_airport_insets(39, -107, {"KASE": BOX}, [chain], None)
+    monkeypatch.setattr(
+        INSETS, "airport_inset_frame_problem", lambda *a, **k: None)
+    verdict = lambda: ipf.airport_problem(39, -107, "KASE", BOX,
+                                          ipf.ladder_owed_problem)
+    monkeypatch.setattr(REST, "resting_refusal", lambda code, now=None: None)
+    assert verdict()[0] == "ladder"
+    monkeypatch.setattr(REST, "resting_refusal", lambda code, now=None:
+                        {"at": 0} if code == "FAKEPIT" else None)
+    # the honest posting of each cached raster (a 1 m fake would be a
+    # 7,000-pixel raster): FAKEOTHER 1 m, the ladder's delivery 10 m
+    monkeypatch.setattr(INSETS, "_honest_inset_resolution_m",
+                        lambda path, *a: 1.0 if "fakeother" in path else 10.0)
+    assert verdict()[0] == "ladder"           # only the 10 m raster on disk
+    _own_inset("FAKEOTHER")                   # an equal 1 m inset present
+    kind, text = verdict()
+    assert kind == "ladder-resting" and "FAKEPIT" in text
+    assert kind not in ipf.REFRESHABLE_KINDS
+
+
 def _warm_tile_root(tmp_path, monkeypatch):
     import O4_File_Names as FNAMES
 

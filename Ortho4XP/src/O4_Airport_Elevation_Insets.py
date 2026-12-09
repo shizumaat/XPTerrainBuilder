@@ -4432,8 +4432,38 @@ def _ladder_recheck_rungs(lat, lon, icao, provider_code, bounding_box):
     # A rung this engine still cannot decode is not asked (#595).
     finer = [(label, rung_definition) for (label, rung_definition) in finer
              if not _rung_stands_without_capability(
-                 stored.get(str(label)), rung_definition)]
+                 stored.get(str(label)), rung_definition)
+             and not _rung_delivered_on_disk(lat, lon, icao, provider_code,
+                                             rung_definition, bounding_box)]
     return (sidecar, meta, ladder, labels, stored, finer)
+
+
+def _rung_delivered_on_disk(lat, lon, icao, provider_code, rung_definition,
+                            bounding_box):
+    """Is a CROSS-PROVIDER rung of ``provider_code``'s ladder already on
+    disk as ``icao``'s OWN inset from that rung's provider (RULINGS
+    2026-12-09b: MTMSL1M is a USGS3DEP rung and also fetches as its own
+    inset while USGS 3DEP rests)?  Then the ladder holds it: re-asking it
+    can only re-fetch what is baked already.  Its own inset must serve
+    today's box (:func:`inset_recut_is_needed`) and, when its sidecar
+    records one, cover the airport core; the ladder's own provider is
+    never counted (its raster IS the coarser delivery)."""
+    code = str(rung_definition.get("code") or "")
+    if not code or code.upper() == str(provider_code).upper():
+        return False
+    path = FNAMES.airport_inset_provenance(lat, lon, icao, code)
+    raster = os.path.splitext(path)[0] + ".tif"
+    if _file_size_or_zero(raster) <= 0:
+        return False
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            meta = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    cover = _parse_float((meta or {}).get("airport_valid_fraction"))
+    if cover is not None and cover < INSET_MIN_AIRPORT_COVER_FRAC:
+        return False
+    return not inset_recut_is_needed(lat, lon, icao, code, bounding_box)
 
 
 def ladder_recheck_owed(lat, lon, icao, provider_code, bounding_box):

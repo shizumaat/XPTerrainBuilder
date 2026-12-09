@@ -265,6 +265,7 @@ def _pads(gp, rows) -> dict | None:
     return {"pads": len(pads), "m2": round(sum(p["m2"] for p in pads), 1),
             "groups": len({p["gid"] for p in pads}),
             "cut_small": cut.get("cut_small", 0), "held_ground": cut.get("held_ground", 0),
+            "held_ground_why": cut.get("held_ground_why"),
             "rim_over_0.5": sum(1 for p in pads if abs(p.get("rim_step") or 0.0) > GROUND_M),
             "worst": worst, "list": pads,
             "root_over_0.05": sorted(k for k, r in rows.items() if r.get("gpad")
@@ -398,7 +399,9 @@ def card_text(card: dict, sites=(), top: int = 8) -> list:
     if pd:
         w = pd["worst"] or {}
         out.append(f"  G3b pads: {pd['pads']} pad(s) for {pd['groups']} group(s), {pd['m2']} m2; "
-                   f"cut_small {pd['cut_small']}, held_ground {pd['held_ground']}; rim step "
+                   f"cut_small {pd['cut_small']}, held_ground {pd['held_ground']}"
+                   + (f" {pd['held_ground_why']}" if pd.get("held_ground_why") else "")
+                   + "; rim step "
                    f"> 0.5 m {pd['rim_over_0.5']}"
                    + (f" (worst {w.get('rim_step', 0):+.2f} m {w.get('ref')} at "
                       f"{','.join(str(q) for q in (w.get('rim_site') or [])[:2])})" if w else "")

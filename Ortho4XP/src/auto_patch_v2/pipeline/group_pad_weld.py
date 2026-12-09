@@ -25,8 +25,9 @@ stage changes its level; the host's surface changes only by the hole
 (its new nodes are on its old surface: ``host_move`` reports how far a
 re-triangulated host triangle stands off the old surface at its centre).
 A part whose collar finds no room in the host (``weld_room``), no grade
-within the cap (``weld_grade``), or a host triangle past the larger of its
-cap and its old steepest plane (``host_grade``) is not laid and counted.
+within the cap (``weld_grade``), or a host triangle the collar's hole
+re-draws steeper than both the host's cap and the steepest old triangle
+under it (``host_grade``) is not laid and counted.
 
 Seats are read BLIND to all of it (``constraints/group_publish.SolvedReader``
 drops the pads, the collars and the collars' holes in their hosts:
@@ -143,17 +144,24 @@ def _collar(part, level: float, host: _Host, grow: float, floor: float,
 def _host_change(host: _Host, xy: _t.Mapping[int, tuple[float, float]], z: _t.Sequence[float],
                  hole: _t.Sequence[int]) -> tuple[float, float, float]:
     """The host re-triangulated with the collar's ring as one more hole:
-    ``(old steepest plane, new steepest plane, largest move)``, the new
-    over the triangles that touch the new hole (``move``: the new plane
-    against the old surface at the triangle's centre)."""
+    ``(old steepest plane, new steepest plane, largest move)`` over the
+    triangles that touch the new hole -- the old over the old triangles
+    under them, so a host's steep plane elsewhere (a declared terrace) never
+    excuses a new one here (``move``: the new plane against the old surface
+    at the triangle's centre)."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
     from ..geom.triangulate import face_triangles
     new = set(hole)
 
     def steepest(tris) -> float:
         return max((_plane_grade([(*xy[a], z[a]), (*xy[b], z[b]), (*xy[c], z[c])])
                     for a, b, c in tris), default=0.0)
-    old = steepest(face_triangles(xy, host.ring, host.holes))
     tris = [t for t in face_triangles(xy, host.ring, [*host.holes, list(hole)]) if new & set(t)]
+    under = unary_union([Polygon([xy[v] for v in t]).buffer(0.0) for t in tris])
+    old = steepest([t for t in face_triangles(xy, host.ring, host.holes)
+                    if Polygon([xy[v] for v in t]).buffer(0.0).intersection(under).area > 0.0])
     move = 0.0
     for a, b, c in tris:
         was = host.read(((xy[a][0] + xy[b][0] + xy[c][0]) / 3.0,

@@ -16,8 +16,10 @@ stand-off, every other face grown by it -- is a HOSTED part ``<ref>/h<n>``
 (``report["hosts"]``: ref -> host face id), laid inside the host and welded
 to it by ``pipeline/group_pad_weld``.  A part under the classify pad floor
 (``[building_pad] min_area_m2``) is dropped and counted (``cut_small``); a
-group left with no part is counted (``held_ground``) and stands as it did
-without the pad.
+group left with no part is counted (``held_ground``, split in
+``held_ground_why``: its pad under the floor before any cut, the cut
+leaving it under the floor with half its area kept, or held ground taking
+more than half) and stands as it did without the pad.
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -63,17 +65,20 @@ def cut_group_pads(cl, pm_base, law: Law, rules, extra: _t.Sequence = ()
     floor = float(law.tables.structures.building_pad.min_area_m2)
     out: list = []
     kept: dict[int, int] = {}
+    area: dict[int, list[float]] = {}           # gid -> [pad m2, m2 the cut left]
     for c in pads:
         gid = group_pad_gid(c.ref)
         kept.setdefault(gid, 0)
         pad = Polygon(c.ring, c.holes).buffer(0.0)
         rep["m2_in"] += pad.area
+        area.setdefault(gid, [0.0, 0.0])[0] += pad.area
         near = tree.query(pad, predicate="dwithin", distance=grow)
         held = unary_union([faces[i] for i in near.tolist()]) if len(near) else Polygon()
         if not held.is_empty:
             held = held.buffer(grow, join_style="mitre", mitre_limit=2.0)
         parts = [p for p in polygon_parts(pad.difference(held) if not held.is_empty else pad)
                  if p.area > 0.0]
+        area[gid][1] += sum(p.area for p in parts)
         small = [p for p in parts if p.area < floor]
         parts = [p for p in parts if p.area >= floor]
         rep["cut_small"] += len(small)
@@ -96,6 +101,12 @@ def cut_group_pads(cl, pm_base, law: Law, rules, extra: _t.Sequence = ()
     rep["groups_in"] = len(kept)
     rep["groups_out"] = sum(1 for n in kept.values() if n)
     rep["held_ground"] = sum(1 for n in kept.values() if not n)
+    # why a group has no part: its pad was under the floor before any cut,
+    # the cut left it under the floor, or held ground took most of it
+    why = [("under_floor" if area[g][0] < floor else
+            "cut_to_floor" if area[g][1] >= 0.5 * area[g][0] else "held")
+           for g, n in kept.items() if not n]
+    rep["held_ground_why"] = {k: why.count(k) for k in sorted(set(why))}
     rep["sites"]["held_ground"] = sorted(g for g, n in kept.items() if not n)[:SITES]
     rep["pads_out"] = len(out)
     rep["m2_in"], rep["m2_out"] = round(rep["m2_in"], 1), round(rep["m2_out"], 1)

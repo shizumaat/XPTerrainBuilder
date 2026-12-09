@@ -71,11 +71,21 @@ def _dump(tmp_path, name, deck, roof, rider):
     return dsf_text.read_dump(str(p), accept_polygon=lambda _p: False)
 
 
-def _world(tmp_path, deck=100.0, rider=100.0, mesh=None, sidecar_extra=None):
+def _solid_obj(x0, x1, y0, y1, z0, z1):
+    """:func:`_box_obj` with its faces drawn (a member the mesh is read under)."""
+    head = _box_obj(x0, x1, y0, y1, z0, z1).replace("POINT_COUNTS 8 0 0 0", "POINT_COUNTS 8 0 0 36")
+    tris = (0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6,
+            0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3)
+    return head + "".join(f"IDX {i}\n" for i in tris) + "TRIS 0 36\n"
+
+
+def _world(tmp_path, deck=100.0, rider=100.0, mesh=None, sidecar_extra=None,
+           roof=None):
     root = tmp_path / "pack"
     (root / "objects").mkdir(parents=True, exist_ok=True)
     (root / "objects" / "deck.obj").write_text(_slab_obj(), encoding="utf-8", newline="\n")
-    (root / "objects" / "roof.obj").write_text(_box_obj(-10, 10, -0.9, -0.1, -4, 4),
+    (root / "objects" / "roof.obj").write_text(_box_obj(-10, 10, -0.9, -0.1, -4, 4)
+                                               if roof is None else _solid_obj(*roof),
                                                encoding="utf-8", newline="\n")
     (root / "objects" / "rider.obj").write_text(_box_obj(-1, 1, 0, 0.5, -0.1, 0.1),
                                                 encoding="utf-8", newline="\n")
@@ -266,3 +276,28 @@ def test_the_replay_runs_the_predicted_gate_after_verify(tmp_path, monkeypatch, 
     a.site = []
     R._predicted_gate(a)
     assert "drawn_gate.py ABCD --predict" in capsys.readouterr().out and len(seen) == 1
+
+
+class _Ledge(_Mesh):
+    """The cut's faces stand 0.6 m inside the plates' sides: a ledge of
+    ground beside it (owner RULINGS 2026-12-08y (1))."""
+
+    def elevation_at_or_none(self, lat, lon):
+        x = (lon - LON) * DC.M_PER_DEG * math.cos(math.radians(LAT))
+        return self.floor if abs(x) <= 9.4 else self.ground
+
+
+def _roof_fails(tmp_path, x, floor=94.0):
+    (r,) = _row(tmp_path, mesh=_Ledge(floor=floor), roof=(-x, x, -0.9, -0.1, -4, 4))
+    return [f for f in r["fails"] if f.startswith("T2 roof")]
+
+
+def test_a_roof_resting_on_the_ledge_by_its_plates_end_lines_is_not_t2s(tmp_path):
+    """#2396 R3 / RULINGS 2026-12-09i: a roof member rests where its plates
+    rest -- its ends on the ledge, within the plates' rest band (their end
+    lines, run on across the gap), are judged as the plates' are (not
+    T2's); off the band the ground over its underside still fails."""
+    for k in "ab":
+        (tmp_path / k).mkdir()
+    assert _roof_fails(tmp_path / "a", 9.9) == []
+    assert _roof_fails(tmp_path / "b", 7.0, floor=99.5)

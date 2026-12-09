@@ -614,7 +614,8 @@ def _rest_band(ring, p, to_m, rest_m):
     + ``wall_face_max_thickness_m``) of the ring SIDES that carry its end
     lines, full length (the line through each end line's stations, clipped
     to the ring), never the stations' own polyline, which stops a station
-    short of the corners."""
+    short of the corners.  ``ring`` may be the plates' hull: the band run
+    on across the gaps (a roof member's, #2396 R3)."""
     from shapely.geometry import LineString
     from shapely.ops import unary_union
     x0, y0, x1, y1 = ring.bounds
@@ -683,8 +684,14 @@ def _t2(t, rd, clearance, rest_m) -> tuple[list, list]:
                          f"ground at {at} (bar {clearance - T2_SLACK_M:g})")
     rings = [Polygon([to_m(la, lo) for la, lo in p.ring_ll]) for p in t.plates]
     hull = unary_union(rings).convex_hull
+    # #2396 R3 / owner RULINGS 2026-12-09i: a roof member over the cut rests
+    # where its plates rest -- the plates' rest band, run on across the
+    # gaps, is not T2's (as :func:`_under`: the ground there stands up to
+    # the deck top, and over it is T3's); off it "never over its underside"
+    bands = [b for p in t.plates if (b := _rest_band(hull, p, to_m, rest_m)) is not None]
+    band = unary_union(bands) if bands else None
     for pid in t.roof:
-        n, worst = _through(rd, _pristine_row(rd.pristine, rd.tile, pid), hull, to_m)
+        n, worst = _through(rd, _pristine_row(rd.pristine, rd.tile, pid), hull, to_m, band)
         rows.append({"roof": pid, "through": n, "worst": round(worst, 2)})
         if n:
             fails.append(f"T2 roof {pid}: the ground stands over {n} of its vertices over the "
@@ -692,9 +699,11 @@ def _t2(t, rd, clearance, rest_m) -> tuple[list, list]:
     return rows, fails
 
 
-def _through(rd, prow, hull, to_m) -> tuple[int, float]:
+def _through(rd, prow, hull, to_m, band=None) -> tuple[int, float]:
     """``(vertices the mesh stands over by more than THROUGH_M, the worst)``
-    of the written member ``prow`` within ``hull`` (local metres)."""
+    of the written member ``prow`` within ``hull`` (local metres) and off
+    ``band`` (the plates' rest band, #2396 R3: there the member rests on
+    the ground its plates rest on), each plan point at its lowest vertex."""
     import shapely
     if prow is None or rd.drawn is None:
         return 0, 0.0
@@ -709,6 +718,8 @@ def _through(rd, prow, hull, to_m) -> tuple[int, float]:
     w = tuple(numpy.concatenate([q[k] for q in ws]) for k in range(3))
     xy = numpy.array([to_m(la, lo) for lo, la in zip(w[0], w[1], strict=True)])
     keep = shapely.contains_xy(hull, xy[:, 0], xy[:, 1])
+    if band is not None:
+        keep &= ~shapely.contains_xy(band, xy[:, 0], xy[:, 1])
     low: dict = {}
     for (x, y), z, la, lo in zip(xy[keep], w[2][keep], w[1][keep], w[0][keep], strict=True):
         key = (round(x * 2), round(y * 2))

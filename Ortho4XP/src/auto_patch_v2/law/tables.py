@@ -20,7 +20,7 @@ from .reference_code import INSTRUMENT, PRECISION
 
 __all__ = [
     "storey_m",
-    "footprint_touch_m", "LOT_ROLES",
+    "footprint_touch_m", "LOT_ROLES", "airside_paved_roles",
     "DEFAULT_LAW_DIR", "load_default", "law_tables_digest", "resolve_ruleset", "role_cap",
     "role_family", "role_side", "contact_roles", "is_value_role", "is_rigid_role",
     "is_structure_role",
@@ -156,6 +156,17 @@ def pavement_roles(law: Law) -> tuple[str, ...]:
     return tuple(r for r in law.tables.precedence.roles
                  if is_value_role(law, r) and not is_structure_role(law, r))
 
+
+def airside_paved_roles(law: Law) -> tuple[str, ...]:
+    """THE AIRSIDE PAVEMENT ROLES: every airside value role that carries a
+    surface of its own and is neither a structure nor the pad (``building``)
+    -- the runway family, the taxi family and the aprons, read off
+    ``precedence.toml``.  ONE derivation site: ``planar/structure_service.
+    airside_cut_roles`` (§34 (12) (3)) returns it, and ``classify/
+    portal_deck`` reads it below the planar layer (RULINGS 2026-12-09g)."""
+    return tuple(r for r in law.tables.precedence.roles
+                 if role_side(law, r) == "airside" and is_value_role(law, r)
+                 and not is_structure_role(law, r) and r != "building")
 
 
 def pavement_fallback_cap(law: Law) -> float:

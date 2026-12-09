@@ -1067,6 +1067,12 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                                         _walls, rules.cells.min_area_m2,
                                         snap_margin_m(law), body_plan(airport))
     stats.update(_wstats)
+    # RULINGS 2026-12-09g: a groundside page between the airside and a portal
+    # in a cut is the tunnel's deck; it ends at the portal's back face
+    from .portal_deck import cut_back_at_portals
+    cells, _pstats = cut_back_at_portals(cells, airport, law, rules.cells.min_area_m2,
+                                         snap_margin_m(law))
+    stats.update(_pstats)
     # #2054 round 2 (R2): a road or lot at a retaining wall's foot takes the
     # ground to the wall's lower face (``classify/edge_line_mint``)
     from .edge_line_mint import grow_feet_to_walls

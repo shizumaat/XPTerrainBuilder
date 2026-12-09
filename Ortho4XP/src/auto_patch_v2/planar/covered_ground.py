@@ -403,6 +403,26 @@ def _portal_depth(cp, sec: _Section, dem) -> float:
     return round(max(0.0, min(max(sec.zl, sec.zr) - floor, solid)), 2)
 
 
+def _portal_deck(classification, law: Law, pav, portals):
+    """THE TUNNEL'S DECK beside the airside (owner RULINGS 2026-12-09g): the
+    deck pages (``classify/portal_deck.deck_pages``) off the portals' plans,
+    grown by the identity tolerance like ``pav``; empty where none."""
+    from ..classify.portal_deck import deck_pages
+    from ..law.tables import road_family_roles
+    from .structure_approach import standing_cover
+    plans = [cp.plan for cp in portals or ()]
+    if not plans:
+        return Polygon()
+    cells, _gap, polys = standing_cover(classification)
+    reach = float(law.tables.structures.tunnel.covered_rim_search_m)
+    got = deck_pages(cells, polys, pav, plans, frozenset(road_family_roles(law)),
+                     reach, _PAVEMENT_TOL_M)
+    if not got:
+        return Polygon()
+    deck = unary_union([polys[i] for i in got]).difference(unary_union(plans))
+    return deck.buffer(_PAVEMENT_TOL_M)
+
+
 def _bore_id(b: Bore) -> str:
     return "+".join(str(w.id) for w in b.ways)
 
@@ -482,6 +502,10 @@ def covered_ground(airport, classification, law: Law, xs: np.ndarray, ys: np.nda
     cuts, pav = covered_cuts(airport, classification, law, decks)
     if not cuts:
         return zs, rep
+    # RULINGS 2026-12-09g: the groundside pages between the airside and a
+    # portal in a cut are the tunnel's deck -- covered ground to the
+    # portal's back face (``classify/portal_deck``)
+    pav = unary_union([pav, _portal_deck(classification, law, pav, portals)])
     # THE COVER ENDS WHERE ITS PAVEMENT ENDS: the cut's ribbon is clipped to
     # the airside pavement over it (grown by the identity grid), so the open
     # cut beyond the deck's edge — the road at its floor, the bank — keeps

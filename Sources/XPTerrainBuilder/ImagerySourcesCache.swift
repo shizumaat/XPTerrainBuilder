@@ -2,10 +2,13 @@ import Foundation
 import SceneryKit
 
 /// The engine's imagery source list (`imagery_sources`, #1345) kept from
-/// the last session, keyed by the engine version that answered (#2301):
-/// the map's live imagery draws from its disk tiles the moment the window
-/// opens instead of after the engine boots; the engine's own answer
-/// replaces it seconds later.
+/// the last session (#2301): the map's live imagery draws from its disk
+/// tiles the moment the window opens instead of after the engine boots;
+/// the engine's own answer replaces it seconds later. NOT keyed by the
+/// engine version: every new app carries a new engine, so a version key
+/// missed on the first launch of each build (measured 2026-12-07: three of
+/// four launches drew no imagery until 4-10 s after the window opened).
+/// A source a newer engine dropped draws for those seconds only.
 enum ImagerySourcesCache {
     private struct Snapshot: Codable {
         let version: Int
@@ -16,11 +19,10 @@ enum ImagerySourcesCache {
     static let version = 1
     static let defaultURL = LaunchCacheFile.url("imagery-sources.json")
 
-    /// The list an engine of `engineVersion` gave, or nil.
-    static func load(engineVersion: String, url: URL = defaultURL) -> [O4ImagerySource]? {
+    /// The list the last engine gave, whichever version it was, or nil.
+    static func load(url: URL = defaultURL) -> [O4ImagerySource]? {
         guard let snap = LaunchCacheFile.read(Snapshot.self, from: url),
-              snap.version == version, snap.engineVersion == engineVersion,
-              !snap.sources.isEmpty
+              snap.version == version, !snap.sources.isEmpty
         else { return nil }
         return snap.sources
     }

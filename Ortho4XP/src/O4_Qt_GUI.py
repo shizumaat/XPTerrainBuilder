@@ -73,6 +73,7 @@ import O4_Qt_Row_Glyphs as QTGLYPHS
 import O4_Qt_Scenery_Watcher as QTSCW
 import O4_Qt_Settings as QTSET
 import O4_Qt_Slow_Step as QTSLOW
+import O4_Qt_Stale_Cache as QTSTALECACHE
 import O4_Qt_Status_Line as QTSTATUSLINE
 import O4_Qt_Step_Strip as QTSTRIP
 import O4_Qt_Text_Scale as QTTEXT
@@ -241,6 +242,8 @@ TILE_SCAN_CACHE_FILE = FNAMES.data_path(".tile_scan_cache.json")
 # 4: the World pack's tile states (#2301; the mac app's v7): without them
 #    every built tile drew as Full until the scan's last phase.
 TILE_SCAN_CACHE_VERSION = 4
+# Last session's stale-tile verdicts, beside it (#2301, O4_Qt_Stale_Cache).
+TILE_STALE_CACHE_FILE = FNAMES.data_path(".tile_stale_cache.json")
 
 # Point size of the per-tile stop / resume glyphs on the Activity rows.
 # Shared, so the button never changes size when a row flips between
@@ -2732,6 +2735,11 @@ class MainWindow(QMainWindow):
         self.map.set_built(self._built)
         self._refresh_empty_state()
         self.map.set_installed(self._installed)
+        # The stale pills too (#2301): their check takes minutes cold.
+        stale = QTSTALECACHE.load(TILE_STALE_CACHE_FILE, self.working_dir(),
+                                  CFG.custom_scenery_dir)
+        if stale:
+            self._on_stale_ready(stale, keep=False)
         # The badges are part of the overlay, not of the scan: a cached
         # tile's textures folder is on disk and can be audited now — and
         # so can Custom Scenery, which the engine never has to boot for.
@@ -3123,8 +3131,10 @@ class MainWindow(QMainWindow):
             return
         self._stale_probe.submit(tiles, scenery)
 
-    def _on_stale_ready(self, stale):
+    def _on_stale_ready(self, stale, keep=True):
         self.map.set_stale(stale)
+        if keep and self._scan_dirs is not None:
+            QTSTALECACHE.save(TILE_STALE_CACHE_FILE, stale, *self._scan_dirs)
         tile = self.map.active_tile()
         self.tile_stale_row.show_verdict(tile, stale.get(tile) if tile else None)
 

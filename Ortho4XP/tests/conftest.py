@@ -328,8 +328,8 @@ def _the_tile_pack_scan_never_reads_the_install():
     adjust_stage.configured_dirs = previous
 
 
-#: The Qt window's user files: its preferences and the tile-scan cache.
-_QT_USER_FILES = ("PREFS_FILE", "TILE_SCAN_CACHE_FILE")
+#: The Qt window's user files: its preferences and the tile-scan caches.
+_QT_USER_FILES = ("PREFS_FILE", "TILE_SCAN_CACHE_FILE", "TILE_STALE_CACHE_FILE")
 
 
 @pytest.fixture(autouse=True)

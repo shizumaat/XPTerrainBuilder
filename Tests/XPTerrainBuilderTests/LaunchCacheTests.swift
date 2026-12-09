@@ -57,15 +57,32 @@ final class LaunchCacheTests: XCTestCase {
         print("tile-scan cache: 18260 World tiles read back in \(Int(seconds * 1000)) ms")
     }
 
-    func testImagerySourcesAreKeptPerEngineVersion() throws {
+    /// Kept across engine versions: every new app carries a new engine, and
+    /// a version key missed on the first launch of each build (#2301).
+    func testImagerySourcesOutliveTheEngineVersion() throws {
         let url = dir.appendingPathComponent("imagery-sources.json")
         let json = Data(#"[{"code":"BI","region":"Global","name":"Bing","combined":false,"members":[],"buildable":true,"previewable":true,"reason":"","preview":{"template":"https://t/{z}/{x}/{y}","referer":""},"attribution":"","max_zl":19}]"#.utf8)
         let sources = try JSONDecoder().decode([O4ImagerySource].self, from: json)
         ImagerySourcesCache.save(sources, engineVersion: "1.50.1902", url: url)
-        XCTAssertEqual(ImagerySourcesCache.load(engineVersion: "1.50.1902", url: url), sources)
-        XCTAssertNil(ImagerySourcesCache.load(engineVersion: "1.50.1903", url: url))
+        XCTAssertEqual(ImagerySourcesCache.load(url: url), sources)
         ImagerySourcesCache.save([], engineVersion: "1.50.1903", url: url)
-        XCTAssertNil(ImagerySourcesCache.load(engineVersion: "1.50.1903", url: url),
-                     "an empty answer never replaces a kept list")
+        XCTAssertEqual(ImagerySourcesCache.load(url: url), sources,
+                       "an empty answer never replaces a kept list")
+    }
+
+    /// The map's tile badges draw at launch from the engine's last answers;
+    /// they describe only the folders they were taken against.
+    func testTileBadgesAreKeptPerFolders() throws {
+        let url = dir.appendingPathComponent("tile-badges.json")
+        let stale = try JSONDecoder().decode(O4StaleTile.self, from: Data(#"{"lat":51,"lon":-1,"checked":true,"stale":true,"airports":[{"icao":"EGKK","reason":"changed","pack":"A","now_pack":"A","text":"t"}],"packs":{"EGKK":"A"}}"#.utf8))
+        let saved = TileBadgeCache.Contents(
+            stale: [stale], customPatch: [.init(lat: 51, lon: -1, files: ["EGKK.patch.osm"])],
+            customized: [[48, -6]])
+        TileBadgeCache.save(saved, workingDir: "/w", customSceneryDir: "/cs", url: url)
+        XCTAssertEqual(TileBadgeCache.load(workingDir: "/w", customSceneryDir: "/cs", url: url),
+                       saved)
+        XCTAssertEqual(TileBadgeCache.load(workingDir: "/w", customSceneryDir: "/cs",
+                                           url: url)?.stale.first?.label, "Stale: EGKK")
+        XCTAssertNil(TileBadgeCache.load(workingDir: "/other", customSceneryDir: "/cs", url: url))
     }
 }

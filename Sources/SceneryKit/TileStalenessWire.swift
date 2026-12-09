@@ -12,7 +12,7 @@ public struct O4TileStaleness: Decodable, Equatable, Sendable {
 }
 
 /// One tile's verdict. `packs` is the pack each airport was built on.
-public struct O4StaleTile: Decodable, Equatable, Sendable {
+public struct O4StaleTile: Codable, Equatable, Sendable {
     public let lat: Int
     public let lon: Int
     public let checked: Bool
@@ -31,7 +31,7 @@ public struct O4StaleTile: Decodable, Equatable, Sendable {
 /// Why the tile is stale for one airport: `gone`, `disabled`,
 /// `superseded` or `changed` (`O4_Tile_Staleness.REASONS`), and the
 /// sentence the tile pane shows.
-public struct O4StaleAirport: Decodable, Equatable, Sendable {
+public struct O4StaleAirport: Codable, Equatable, Sendable {
     public let icao: String
     public let reason: String
     public let pack: String

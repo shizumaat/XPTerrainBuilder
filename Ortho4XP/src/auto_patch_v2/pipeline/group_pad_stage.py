@@ -94,6 +94,21 @@ def _root_y(airport) -> dict[int, float]:
             for lv in r.levels if lv.kind == "root"}
 
 
+def _sits_at(airport, gid: int, part, root: float) -> float:
+    """A WELDED pad's ``y``: where its group's records come down on it --
+    the median ``y`` of the group's contacts inside ``part`` (a building
+    whose base stands 0.09 m over its root level sits 0.09 m over a pad at
+    the root level, lane lb12g3c); ``root`` when none is."""
+    import statistics
+
+    from shapely.geometry import Point
+    to_xy = airport.frame.transformers()[0]
+    ys = [float(c[2]) for r in getattr(airport, "group_records", None) or ()
+          if int(r.gid) == gid for c in getattr(r, "contacts", None) or ()
+          if part.contains(Point(*to_xy(c[1], c[0])))]
+    return statistics.median(ys) if ys else root
+
+
 def _rings(poly, ident: float) -> list[list[tuple[float, float]]]:
     """``poly``'s exterior (counter-clockwise) and holes (clockwise), each
     point at least ``ident`` from the last; a ring left under three points
@@ -222,16 +237,18 @@ def group_pad_levels(cl_cut, pm, z: _t.Sequence[float], airport, law: Law, seat_
     todo = [(r, p, g) for r, p, g in todo if r not in hosts]
     pm2, laid = _lay(pm, [(r, p) for r, p, _g in todo], airport, law)
     zz = list(z) + [0.0] * (len(pm2.vertices) - len(z))
+    sit = {r: _sits_at(airport, g, p, root[g]) for r, p, g in hosted}
     pm2, zz, welds, wrep = weld_pads(
-        pm2, zz, [(r, p, round(z0[g] + root[g], 3), hosts[r]) for r, p, g in hosted], airport, law)
+        pm2, zz, [(r, p, round(z0[g] + sit[r], 3), hosts[r], g) for r, p, g in hosted],
+        airport, law)
     recs = []
     for ref, poly, g in hosted:
         wd = welds.get(ref)
         if wd is None:
             continue
         core = wd.pop("poly")
-        recs.append({"ref": ref, "gid": g, "z0": z0[g], "y": root[g],
-                     "level": round(z0[g] + root[g], 3), "dem_mean": _dem_mean(core, airport),
+        recs.append({"ref": ref, "gid": g, "z0": z0[g], "y": sit[ref],
+                     "level": round(z0[g] + sit[ref], 3), "dem_mean": _dem_mean(core, airport),
                      "rim_step": 0.0, "rim_site": [], **wd})
     for ref, poly, g in todo:
         if ref not in laid:

@@ -9,7 +9,8 @@ A HOSTED part (``classify/group_pad_cut``: a group's root pad inside a solved
 face of a ``[building_pad] held_host_roles`` role) is laid INSIDE its host,
 after every other stage, as two faces and one hole:
 
-- THE PAD, flat at its group's level ``z0 + y`` (``group_pad_stage``, R3);
+- THE PAD, flat at its group's level ``z0 + y``, ``y`` where its group's
+  contacts on it come down (``group_pad_stage._sits_at``, R3);
 - THE COLLAR around it, a face of the HOST'S OWN role, from the pad's rim
   to a ring ``w`` out whose nodes stand ON the host's solved surface (read
   on the host's own triangulation, ``constraints/face_index``): the host
@@ -20,14 +21,20 @@ after every other stage, as two faces and one hole:
 - THE HOST, its rings untouched, with the collar's outer ring as one more
   hole.
 
-Nothing standing moves BY CONSTRUCTION: no vertex of the map before the
-stage changes its level; the host's surface changes only by the hole
-(its new nodes are on its old surface: ``host_move`` reports how far a
-re-triangulated host triangle stands off the old surface at its centre).
+No vertex of the map before the stage changes its level.  The host's
+surface changes by the hole alone, but a face is triangulated off its
+rings, so the hole RE-PLANES every old host triangle it crosses -- in a
+large lot or gap those are long, and ground well off the collar moves
+(``host_move``: how far a re-drawn host triangle stands off the old
+surface at its centre; ``tools/standing_movers.py --hosts`` samples it).
 A part whose collar finds no room in the host (``weld_room``), no grade
 within the cap (``weld_grade``), or a host triangle the collar's hole
 re-draws steeper than both the host's cap and the steepest old triangle
-under it (``host_grade``) is not laid and counted.
+under it (``host_grade``), or a collar or re-drawn host triangle that moves
+the ground under ANOTHER group's contact or post past ``[building_pad]
+held_weld_still_m`` (``weld_neighbour``: a host's old triangles can be
+long, and re-planing one moves ground far off the collar) is not laid and
+counted.
 
 Seats are read BLIND to all of it (``constraints/group_publish.SolvedReader``
 drops the pads, the collars and the collars' holes in their hosts:
@@ -134,6 +141,7 @@ def _collar(part, level: float, host: _Host, grow: float, floor: float,
         if tris and grade <= host.cap:
             under = [q for q in (host.read(p) for p in pad) if q is not None]
             return {"pad": pad, "outer": out, "out_z": out_z, "w": round(w, 2),
+                    "tris": [tuple((*xy[v], zz[v]) for v in t) for t in tris],
                     "grade": round(grade, 4),
                     "step": round(max((abs(level - q) for q in under), default=0.0), 3),
                     "core": core, "outer_poly": outer}, ""
@@ -142,33 +150,82 @@ def _collar(part, level: float, host: _Host, grow: float, floor: float,
 
 
 def _host_change(host: _Host, xy: _t.Mapping[int, tuple[float, float]], z: _t.Sequence[float],
-                 hole: _t.Sequence[int]) -> tuple[float, float, float]:
+                 hole: _t.Sequence[int]) -> tuple[float, float, float, list]:
     """The host re-triangulated with the collar's ring as one more hole:
-    ``(old steepest plane, new steepest plane, largest move)`` over the
-    triangles that touch the new hole -- the old over the old triangles
-    under them, so a host's steep plane elsewhere (a declared terrace) never
-    excuses a new one here (``move``: the new plane against the old surface
-    at the triangle's centre)."""
+    ``(old steepest plane, new steepest plane, largest move, new triangles)``
+    over the triangles the hole RE-DRAWS (every new triangle not in the old
+    triangulation) -- the old over the old triangles under them, so a host's
+    steep plane elsewhere (a declared terrace) never excuses a new one here
+    (``move``: the new plane against the old surface at the triangle's
+    centre; the triangles as ``(x, y, z)`` corners, ``weld_neighbour``)."""
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
 
     from ..geom.triangulate import face_triangles
-    new = set(hole)
 
     def steepest(tris) -> float:
         return max((_plane_grade([(*xy[a], z[a]), (*xy[b], z[b]), (*xy[c], z[c])])
                     for a, b, c in tris), default=0.0)
-    tris = [t for t in face_triangles(xy, host.ring, [*host.holes, list(hole)]) if new & set(t)]
+    was = face_triangles(xy, host.ring, host.holes)
+    kept = {frozenset(t) for t in was}
+    tris = [t for t in face_triangles(xy, host.ring, [*host.holes, list(hole)])
+            if frozenset(t) not in kept]
     under = unary_union([Polygon([xy[v] for v in t]).buffer(0.0) for t in tris])
-    old = steepest([t for t in face_triangles(xy, host.ring, host.holes)
+    old = steepest([t for t in was
                     if Polygon([xy[v] for v in t]).buffer(0.0).intersection(under).area > 0.0])
     move = 0.0
     for a, b, c in tris:
-        was = host.read(((xy[a][0] + xy[b][0] + xy[c][0]) / 3.0,
+        got = host.read(((xy[a][0] + xy[b][0] + xy[c][0]) / 3.0,
                          (xy[a][1] + xy[b][1] + xy[c][1]) / 3.0))
-        if was is not None:
-            move = max(move, abs((z[a] + z[b] + z[c]) / 3.0 - was))
-    return old, steepest(tris), move
+        if got is not None:
+            move = max(move, abs((z[a] + z[b] + z[c]) / 3.0 - got))
+    return old, steepest(tris), move, [tuple((*xy[v], z[v]) for v in t) for t in tris]
+
+
+def _plane_at(tri, x: float, y: float) -> float | None:
+    """The plane of ``tri`` (three ``(x, y, z)``) at ``(x, y)`` if the point
+    is inside it, else ``None``."""
+    (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = tri
+    d = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+    if abs(d) < 1e-12:
+        return None
+    a = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / d
+    b = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / d
+    c = 1.0 - a - b
+    eps = -1e-9
+    return a * z0 + b * z1 + c * z2 if a >= eps and b >= eps and c >= eps else None
+
+
+def _ground_points(airport) -> list[tuple[int, float, float]]:
+    """Every group record's contacts and posts as ``(gid, x, y)``: the
+    ground a weld must leave where it is (``weld_neighbour``)."""
+    to_xy = airport.frame.transformers()[0]
+    return [(int(r.gid), *to_xy(p[1], p[0]))
+            for r in getattr(airport, "group_records", None) or ()
+            for p in (*(getattr(r, "contacts", None) or ()), *(getattr(r, "posts", None) or ()))]
+
+
+def _neighbour_move(tris: list, pts: list, gid: int, read: _t.Callable) -> float:
+    """The largest move of the surface under another group's ground point
+    (``_ground_points``) the new triangles ``tris`` re-plane: each new
+    plane against the old surface ``read``."""
+    if not tris:
+        return 0.0
+    xs = [c[0] for t in tris for c in t]
+    ys = [c[1] for t in tris for c in t]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    worst = 0.0
+    for g, x, y in pts:
+        if g == gid or not (x0 <= x <= x1 and y0 <= y <= y1):
+            continue
+        for t in tris:
+            q = _plane_at(t, x, y)
+            if q is not None:
+                was = read((x, y))
+                if was is not None:
+                    worst = max(worst, abs(q - was))
+                break
+    return worst
 
 
 def _count(rep: dict, why: str, ref: str) -> None:
@@ -180,7 +237,7 @@ def _count(rep: dict, why: str, ref: str) -> None:
 
 def weld_pads(pm, z: _t.Sequence[float], items: _t.Sequence[tuple], airport, law: Law
               ) -> tuple[_t.Any, list[float], dict[str, dict], dict]:
-    """Each HOSTED part ``(ref, polygon, level, host face id)`` of ``items``
+    """Each HOSTED part ``(ref, polygon, level, host face id, gid)`` of ``items``
     laid inside its host (module doc) into ``pm`` (levels ``z``):
     ``(map, levels, {ref: its weld record}, report)``.  Every level of
     ``z`` stands; the new vertices follow it."""
@@ -189,6 +246,8 @@ def weld_pads(pm, z: _t.Sequence[float], items: _t.Sequence[tuple], airport, law
     from ..law.tables import gap_standoff_m, role_side
     grow = gap_standoff_m(law)
     floor = float(law.tables.structures.building_pad.min_area_m2)
+    still = float(law.tables.structures.building_pad.held_weld_still_m)
+    ground = _ground_points(airport)
     ident = float(law.tables.emit.identity.min_distinct_spacing_m)
     vw = view(pm, law)
     fi = FaceIndex(pm, law)
@@ -221,7 +280,8 @@ def weld_pads(pm, z: _t.Sequence[float], items: _t.Sequence[tuple], airport, law
             cyc.append(ne)
             ne += 1
         return tuple(cyc)
-    for ref, poly, level, hid in items:
+    xy_all = dict(vw.xy)
+    for ref, poly, level, hid, gid in items:
         host = hosts.get(hid) or hosts.setdefault(hid, _Host(hid, vw, read, grow))
         got, why = _collar(poly, level, host, grow, floor, ident)
         if got is None:
@@ -235,11 +295,17 @@ def weld_pads(pm, z: _t.Sequence[float], items: _t.Sequence[tuple], airport, law
         n_out = len(got["outer"])
         ids = list(range(nv, nv + len(pts)))
         z_new = [*got["out_z"], *([level] * len(got["pad"]))]
-        old_g, new_g, move = _host_change(host, {**vw.xy, **dict(zip(ids, pts, strict=True))},
-                                          [*zz, *z_new], ids[:n_out])
+        xy_new = dict(zip(ids, pts, strict=True))
+        old_g, new_g, move, redrawn = _host_change(host, {**xy_all, **xy_new}, [*zz, *z_new],
+                                                   ids[:n_out])
         if new_g > max(host.cap, old_g) + 1e-6:
             _count(rep, "host_grade", ref)
             continue
+        if _neighbour_move([*redrawn, *got["tris"]], ground, gid, read) > still:
+            _count(rep, "weld_neighbour", ref)
+            continue
+        xy_all.update(xy_new)
+        host.holes.append(ids[:n_out])
         cf, pf = nf, nf + 1
         nf += 2
         for k, (vid, (x, y)) in enumerate(zip(ids, pts, strict=True)):

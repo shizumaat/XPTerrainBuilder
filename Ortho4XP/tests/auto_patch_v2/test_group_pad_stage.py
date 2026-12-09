@@ -273,3 +273,41 @@ def test_the_welded_host_is_sampled_by_the_mover_tool():
                          {"pm": pm, "z": z}, step=2.0)
     assert h["host_ref"] == "lot" and h["samples"] > 2000
     assert abs(h["host"][0]) < 1e-6 and 0.2 < abs(h["weld"][0]) <= 0.31
+
+
+def _welded(pm, z, recs):
+    law = Law.load()
+    seats = {"seats": [{"gid": 4, "z0": 0.0, "source": "ground", "pids": [1],
+                        "read": "contacts"}]}
+    cl = _cl([_pad(0, 4, _box(30, 30, 60, 60))])
+    return GS.run_group_pads(GS.pad_cells(cl), _cl([]), pm, _Sol(z), _airport(recs), law,
+                             seats, out=lambda m: None)
+
+
+def test_a_welded_pad_stands_where_its_group_comes_down():
+    """The pad's level is where its group's contacts on it stand, ``z0 +
+    y`` of their median (a base 0.09 m over its root level sits on a pad
+    0.09 m over it, never floats 0.09 m over a pad at the root level)."""
+    pm, z = _sloped_lot(_box(0, 0, 100, 100))
+    rec = _rec(4, 0.0, [(40.0, 35.0, 0.09), (40.0, 45.0, 0.09), (40.0, 55.0, 0.09)])
+    pm2, _sol2, _c, rep = _welded(pm, z, [rec])
+    (p,) = pm2.group_pads
+    assert rep["levels"]["welded"]["laid"] == 1
+    assert abs(p["y"] - 0.09) < 1e-9 and abs(p["level"] - 100.9) < 1e-6
+    assert abs(p["z0"] - 100.81) < 1e-6
+
+
+def test_a_weld_that_moves_another_groups_ground_is_refused():
+    """A lot's faces are triangulated off their rings, so the collar's hole
+    re-planes the old triangles it crosses: ground well off the collar moves
+    (here 0.1 m).  Under ANOTHER group's contact that refuses the weld
+    (``weld_neighbour``); ground no other group stands on may move."""
+    ring = ((0, 0), (50, 0), (100, 0), (100, 50), (100, 100), (50, 100), (0, 100), (0, 50))
+    pm = _map([("parking_lot", "lot", ring)])
+    z = tuple(100.0 + (0.6 if v % 2 else 0.0) for v in sorted(pm.vertices))
+    own = _rec(4, 0.0, [(40.0, 35.0, 0.0), (40.0, 45.0, 0.0), (40.0, 55.0, 0.0)])
+    _pm2, sol2, _c, rep = _welded(pm, z, [own, _rec(9, 0.0, [(70.0, 70.0, 0.0)])])
+    assert rep["levels"]["welded"]["refused"] == {"weld_neighbour": 1} and sol2.z == z
+    pm2, _sol2, _c, rep = _welded(pm, z, [own, _rec(9, 0.0, [(5.0, 50.0, 0.0)])])
+    assert rep["levels"]["welded"]["laid"] == 1
+    assert rep["levels"]["welded"]["host_move_max"] > 0.05

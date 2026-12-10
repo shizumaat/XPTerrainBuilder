@@ -6,7 +6,8 @@ Cat II/III status, from the CIFP and the apt.dat row 100 (owner RULINGS
   precision markings (3 / 5).  Non-precision markings (2 / 4) alone do not
   count (15n: authors paint them on visual runways).
 * PRECISION (``pa``): apt.dat precision markings, OR a CIFP ILS / GLS / MLS.
-* APV: a CIFP RNAV / RNP approach (vertical guidance) and no precision one.
+* APV: a CIFP RNAV / RNP approach (vertical guidance) and no precision one;
+  LPV where its PRDAT record lists LPV minima (owner RULINGS 2026-12-10b).
 * Cat II/III: apt.dat ALSF-II (2) or Calvert II/III (4) approach lighting
   WITH touchdown-zone lights, at a precision end.
 

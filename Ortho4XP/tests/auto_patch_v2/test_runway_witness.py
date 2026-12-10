@@ -137,7 +137,7 @@ def test_the_loader_stamps_each_end_through_the_threshold_join(tmp_path):
 
 def test_raoa_binds_before_a_precision_end_only(law):
     icao = Law.for_airport("CYXY")
-    assert [RC.raoa_applies(icao, c) for c in RC.APPROACH_CLASSES] == [False, False, False, True]
+    assert [RC.raoa_applies(icao, c) for c in RC.APPROACH_CLASSES] == [False] * 4 + [True]
     assert not RC.raoa_applies(Law.for_airport("KCLT"), "pa")      # FAA states no RAOA
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))

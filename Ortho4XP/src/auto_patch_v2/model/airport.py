@@ -69,7 +69,7 @@ class RunwayEnd:
     threshold_elev_m: float | None
     cifp_source: str
     #: THE END'S APPROACH CLASS (owner RULINGS 2026-10-15m (2) / 15n;
-    #: ``airport/approach.end_approach``): ``visual`` / ``npa`` / ``apv`` /
+    #: ``airport/approach.end_approach``): ``visual`` / ``npa`` / ``apv`` / ``lpv`` /
     #: ``pa`` (``law.reference_code``).  The RAOA binds before a ``pa`` end.
     approach: str = "visual"
     #: Cat II/III: apt.dat ALSF-II / Calvert II lighting with touchdown-zone

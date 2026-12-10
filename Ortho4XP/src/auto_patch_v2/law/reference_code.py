@@ -27,7 +27,7 @@ from .model_types import CodeTable
 if _t.TYPE_CHECKING:  # pragma: no cover
     from .model import Law
 
-__all__ = ["ReferenceCode", "APPROACH_CLASSES", "VISUAL", "NPA", "APV", "PA",
+__all__ = ["ReferenceCode", "APPROACH_CLASSES", "VISUAL", "NPA", "APV", "LPV", "PA",
            "runway_code_number", "runway_code_letter", "largest_ramp_class",
            "taxi_code_letter", "is_instrument",
            "is_precision", "stronger_class", "raoa_class", "raoa_applies",
@@ -36,15 +36,24 @@ __all__ = ["ReferenceCode", "APPROACH_CLASSES", "VISUAL", "NPA", "APV", "PA",
 
 #: An end's APPROACH CLASS, weakest first (spec §3.4; RULINGS 15m (2), 15n):
 #: no approach, non-precision, approach with vertical guidance (CIFP
-#: RNAV/RNP), precision (ILS/GLS/MLS, or apt.dat precision markings).
-VISUAL, NPA, APV, PA = "visual", "npa", "apv", "pa"
-APPROACH_CLASSES: tuple[str, ...] = (VISUAL, NPA, APV, PA)
+#: RNAV/RNP), an RNAV/RNP approach publishing LPV minima (owner RULINGS
+#: 2026-12-10b: the CIFP path-point record ``PRDAT`` lists ``LPV``),
+#: precision (ILS/GLS/MLS, or apt.dat precision markings).
+VISUAL, NPA, APV, LPV, PA = "visual", "npa", "apv", "lpv", "pa"
+APPROACH_CLASSES: tuple[str, ...] = (VISUAL, NPA, APV, LPV, PA)
+#: The classes whose runway reads the FAA "lower than 3/4 mile" visibility
+#: column (AC 150/5300-13B App. G; :data:`PRECISION` status): precision,
+#: and LPV (owner RULINGS 2026-12-10b — the LPV line of the approach plate
+#: is the one minimum below 3/4 mile an RNAV approach publishes).
+_LOW_MINIMA_CLASSES = frozenset((LPV, PA))
 #: The classes the RAOA binds before (Annex 14 §3.8.1: precision approach
 #: runways only — audit row 8).
 _RAOA_CLASSES = frozenset((PA,))
 #: A RUNWAY's INSTRUMENT STATUS, the key of every law table the standard
 #: states by status (#811; :func:`status_of_classes`).  ``True`` / ``False``
 #: read as 1 / 0, the instrument flag before the precision step.
+#: :data:`PRECISION` is the FAA "lower than 3/4 mile" column: a precision
+#: end, or an LPV end (12-10b); ICAO reads instrument / not only.
 NON_INSTRUMENT, INSTRUMENT, PRECISION = 0, 1, 2
 
 
@@ -182,10 +191,12 @@ def status_of_classes(classes: _t.Iterable[str | None], instrument: bool = False
     precision, :data:`INSTRUMENT` where an end has any approach (or the
     caller's ``instrument`` flag says so), else :data:`NON_INSTRUMENT`.
     The law tables stated by status read it (``tables._by_status``); a
-    ``bool`` instrument flag is the same number (``True`` = 1)."""
+    ``bool`` instrument flag is the same number (``True`` = 1).  An LPV end
+    reads :data:`PRECISION` too (owner RULINGS 2026-12-10b: the FAA "lower
+    than 3/4 mile" column) though it is not a precision approach."""
     status = INSTRUMENT if instrument else NON_INSTRUMENT
     for c in classes:
-        if is_precision(c):
+        if str(c) in _LOW_MINIMA_CLASSES:
             return PRECISION
         if is_instrument(c):
             status = INSTRUMENT

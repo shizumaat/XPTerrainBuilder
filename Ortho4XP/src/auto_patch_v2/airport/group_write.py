@@ -431,20 +431,32 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
 
 def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
     """A soft row's bodies (module doc), or ``None`` where it stays ONE ROW
-    SEAT as authored: X-Plane's landing stands the row's zero within the
-    visibility bar of the ground under every piece (I7), or a ground or the
-    landing does not read (an ``OBJECT_MSL`` row).  The row's zero is its
-    author's ground, so each piece is read on the ground under its own
-    plan with its authored ``y`` kept (:func:`_plan_ground`): a sign's text
-    authored 0.55 m up on its frame stays there, never dropped to its feet
-    (KDEN's taxi sign text rows)."""
+    SEAT as authored: X-Plane's landing stands every piece within the
+    visibility bar of its own ground (I7), or a ground or the landing does
+    not read (an ``OBJECT_MSL`` row).
+
+    A piece stands on its own ground at the landing where EITHER reading
+    agrees: its feet on the ground (:func:`_feet_ground`: PHLI's terminal
+    level authored 4.1 m under its zero, on ground 4.1 m down) or the
+    row's zero on the ground under it, its authored ``y`` kept
+    (:func:`_plan_ground`: KDEN's sign text authored 0.55 m up on its
+    frame).  A piece standing there stays at the landing; one neither
+    reading stands there leaves on the ground under it, authored ``y``
+    kept (HECA's plates a kilometre off their anchor)."""
     land = _landing(row, ctx.surface)
     if land is None:
         return None
     zy = float(getattr(m, "zero_y", 0.0) or 0.0)
     pieces = _pieces(m.parts, ctx.rec_of)
-    zs = [_plan_ground(ps, ctx.surface) for ps in pieces]
-    if any(z is None for z in zs) or all(abs(z - zy - land) <= _BAR_M for z in zs):
+    zs = []
+    for ps in pieces:
+        plan = _plan_ground(ps, ctx.surface)
+        if plan is None:
+            return None
+        feet = _feet_ground(ps, ctx.surface)
+        on = any(z is not None and abs(z - zy - land) <= _BAR_M for z in (feet, plan))
+        zs.append(land + zy if on else plan)
+    if all(z == land + zy for z in zs):
         return None
     ctx.counts["g4_authored_off_ground"] += 1
     return _settle_rest([], pieces, zy, ctx, zs)

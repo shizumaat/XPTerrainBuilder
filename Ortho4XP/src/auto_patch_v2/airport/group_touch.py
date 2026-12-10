@@ -5,8 +5,9 @@ Owner 2026-12-10T15:38Z, on HECA's floating sidewalks and curbs: "Some are
 not connected to anything, so I expected those to be on their local
 ground, and the ones that do connect, should be seated with their
 buildings."  A piece G4 does not seat as part of a group (a soft group's
-parts, a ground sheet, a part no group reads) is held by a rigid group only
-where it TOUCHES that group: a part box of the piece within ``touch_m``
+parts, a ground sheet, a part no group reads) that its host would hold a
+storey or more over its own ground is held by it only where authored up
+there (``group_write._held``) or where it TOUCHES that group: a part box of the piece within ``touch_m``
 (``[placement] touch_gap_m``) in plan of a part of the group, whose height
 span lies within ``touch_graph.VETO_M`` of the piece's.  A piece made only
 of GROUND SHEETS touches nothing: the footprint view's own law (L1, #2074,

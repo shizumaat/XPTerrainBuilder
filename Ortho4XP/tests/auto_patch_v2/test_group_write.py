@@ -161,6 +161,18 @@ def test_soft_row_anchored_far_off_its_plates_goes_to_their_own_ground():
     gw = G.write_groups(plan, _dump(1), _flat(20.0), tol_m=0.3, reach_m=100.0,
                         storey_m=3.0, touch_m=0.1, write=False)
     assert [(k.index, k.reason) for k in gw.kept] == [(0, "g4_row_seat")] and not gw.msl
+    # a level authored 4 m under the zero on ground 4 m down: its feet are
+    # on the ground (PHLI's terminal)
+    low = dataclasses.replace(_part(1, dlat=0.001, feet=((_LL[0] + 0.001, _LL[1], -4.0),)),
+                              base_y=-4.0)
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [low]),))],
+                 [_rec(8, (1,), cls="soft", z0=None)])
+
+    def step(la, lo):
+        return 20.0 if la < _LL[0] + 5e-4 else 16.0
+    gw = G.write_groups(plan, _dump(1), step, tol_m=0.3, reach_m=100.0,
+                        storey_m=3.0, touch_m=0.1, write=False)
+    assert [(k.index, k.reason) for k in gw.kept] == [(0, "g4_row_seat")] and not gw.msl
 
 
 def test_detached_piece_far_below_leaves_a_touching_one_rides():

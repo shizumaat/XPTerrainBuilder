@@ -523,3 +523,75 @@ of the graph, so its kerbs read as dead ends); levels at the nearest ring vertex
 reads its nearest corner); the floor is the base map's vertex DEM, not the clamped DEM; the
 certified airports, KPHX (the only capture of KPHX / KDFW / LFPG / KLAX in the frames) and KLAX
 rail steps: dropped at 14:46Z.
+
+### 11.1 R1 read (lane lgfr0b, 2026-12-10, HECA only; same pickle, same sites)
+
+FIRST: R0's geometry was VOID. `Face.ring` is a cycle of EDGE ids (`model/planar.py`
+`Face`, `face_cycles`, `face_vertex_set`); R0's tool read it as vertex ids, so every face
+polygon, host, "airside" set and level in the R0 table above was a polygon over unrelated
+vertices (1,974 of 3,502 faces had a ring "edge" over 500 m; `building159/landing1` read as
+a 4.96 km2 face spanning 61.7-129.8 m). Findings 1 (proximity kerbs between airside faces),
+the 742 / 361 kerb counts, finding 6 (lot tilts 55-957 %) and the R0 GO table are
+WITHDRAWN; finding 2 (pads carry `side = airside`) and 7 (connectors, read from records)
+stand; finding 3's "network never empty with airside seeds" and finding 4's P0 table were
+read with other code and are not re-checked here. The tool now reads rings through
+`face_cycles`.
+
+Changes made (tool `Ortho4XP/tools/ground_zone_read.py`, R0's proposed round):
+1. KERB = WITNESS (`kerb_witness`): a node within 3.5 m of a held LANDING's EDGE (one kerb
+   per landing ref; a node deeper inside a landing is a RIGID contact, not a kerb), or the
+   end run of a mapped road that ENDS within 3.5 m of a rigid pad. `GroupRecord.door_line`
+   was read as a third witness and names 0 nodes (a door line is the AIRSIDE wall bottom):
+   refuted, deleted. A road on a rigid face that no witness names is a RIGID contact.
+2. G0 seeds are kerbs only (`network`); airside mouths seed nothing.
+3. Mapped road BRIDGES are in the graph as DECK nodes (`drawn_roads.road_lines(bridge_ways=)`):
+   walked, aloft, never the floor. HECA's base map has NO deck faces (`deck_refs` empty,
+   `airport.road_bridges` empty), so a deck end carries no level of its own: the deck is a
+   pass-through whose length counts in the run.
+4. building5's levels: each landing is its own kerb; same-block (`intra`) conflict pairs are
+   counted apart from `cross` pairs. On the corrected geometry T3's kerbs stand at ONE level,
+   the departures landings 101.24-101.58 m (datum_pred 100.67), not five.
+5. Q3: lots the 5 % envelope crosses, their implied along-route tilt, and the one-storey
+   terrace walls a lot over 5 % would need.
+
+R1 table (HECA; rigid set C = seat pads + held blocks + landings; reach 3.5 m; "joinable" as
+R0: the ramp meets the floor OR a rigid contact it can join; "floor" = meets the floor only):
+
+| read | R1 (witness) | attribution: R0 proximity kerb on the corrected geometry |
+|---|---|---|
+| T3 kerb reaches (landing / end) | 68 (53 / 15) | 86 |
+| ... with no free route | 5 | 34 |
+| ... via a deck | 22 | 16 |
+| T3 reaches off floor > 3 m, joinable <= 10 % / <= 20 % | 59/59, 59/59 (100 / 100 %) | 73/73, 73/73 |
+| ... same, free-route only | 54/54, 54/54 | 47/47, 47/47 |
+| ... floor-only, free-route off > 3 m, <= 10 % / <= 20 % | 43/54, 44/54 (80 / 81 %) | 33/47, 35/47 (70 / 74 %) |
+| ... edge met before the floor (Q2) | 0 | 0 |
+| T3 rigid-rigid pairs at 20 %, cross / intra | 0 / 0 | 0 / 0 |
+| T3 rigid-rigid pairs at 10 %, cross / intra | 0 / 0 | 0 / 2 |
+| airport pairs at 10 %, cross / intra | 0 / 1 (`building5/p1`-`landing6`) | 1 / 4 |
+| G0 network at 5 %, thr 3.0 / 4.95 m (kerb seeds) | 12.9 / 11.9 km | 15.9 / 14.6 km |
+| ... of which in patch faces (free pad / ribbon / lot) | 4.6 km (2.5 / 1.7 / 0.5) | 5.4 km |
+| ... of which in patch HOLES (host none) | 8.3 km | 10.5 km |
+| Q3 lots crossed / over 5 % / terrace walls | 4 / 0 / 0 | 5 / 0 / 0 |
+| set B (adds held sheets + airside-touching pads) | 73 reaches; 64/64 joinable; floor 43; T3 pairs 0 cross / 5-7 intra (all `building5` sheets, strips, landings) | - |
+
+Sites gantry / G4319 / AWN / T2glass: 5 / 6 / 6 / 4 reaches, all joinable, floor-joinable
+5/5, 5-6/6, 5-6/6, 2/4.
+
+R0 GO re-read: (a) MET (19-20 kerb-seeded source faces, building5's landings among them);
+(b) MET (100 % / 100 % on R0's definition; the stricter floor-only reading is 80 % / 81 %:
+the 10-11 not floor-joined T3 reaches are kerbs wedged between neighbouring landing kerbs
+at the same level, joined at 4-30 m); (c) MET (0 cross pairs at T3 at 10 % and 20 %; one
+airport-wide intra pair). The attribution column says the R0 misses were the ring defect,
+not the kerb definition: on correct geometry even proximity kerbs meet (b)/(c); the witness
+removes 29 of 34 dead-end kerbs and lifts floor-joins from 74 % to 81 %.
+
+Not read in R1: deck levels (none in the map: a deck end is a pass-through, not a level);
+levels at the nearest ring vertex; the floor is the vertices' DEM, not the clamped DEM;
+the 8.3 km of network in patch holes (the outline fills holes; R2 must pin a route at a
+hole edge as BOUNDARY, which shrinks the network to the in-face 4.6 km); P0's 233-standing
+attribution (other code) not re-checked against the ring defect.
+
+R2 starts with: G0 TRACE in `S/airport/ground_zone.py` on this kerb rule (landing edge, road
+end) and deck pass-through; hole edges as BOUNDARY; then 2.1-2.3 (corridors, contacts,
+envelope) on the 4.6 km in-face network.

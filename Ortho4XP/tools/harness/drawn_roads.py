@@ -221,13 +221,15 @@ def _crosses_ring(rings, a, b, lat0, kx) -> bool:
     return ia != ib
 
 
-def road_lines(osm_root, lat, lon, radius_m, bridges_out=None, kinds=None):
+def road_lines(osm_root, lat, lon, radius_m, bridges_out=None, kinds=None,
+               bridge_ways=None):
     """``[(way id, highway, [(lat, lon), ...], tunnel)]``: the mapped vehicle
     roads (``kinds``: these ``highway`` values instead; ``tunnel`` true for
     a way tagged one)
     with a vertex within ``radius_m`` (plus a margin) of ``(lat, lon)``;
     ``bridges_out`` (a list) receives ``(half width m, [(lat, lon), ...])``
-    of every mapped highway / railway bridge there."""
+    of every mapped highway / railway bridge there; ``bridge_ways`` (a list)
+    the bridges among the vehicle roads, as ``(way id, highway, points)``."""
     from auto_patch_v2.airport.deck_signature import is_bridge_way
     from auto_patch_v2.airport.osm import ROAD_FEEDS, load_feed
     from auto_patch_v2.airport.road_ways import mapped_width_m
@@ -244,6 +246,9 @@ def road_lines(osm_root, lat, lon, radius_m, bridges_out=None, kinds=None):
             if is_bridge_way(tags):
                 if bridges_out is not None:
                     bridges_out.append((0.5 * mapped_width_m(tags, 3.5, 2),
+                                        [tuple(p) for p in w.points]))
+                if bridge_ways is not None and tags.get("highway") in kinds:
+                    bridge_ways.append((w.id, tags.get("highway"),
                                         [tuple(p) for p in w.points]))
                 continue
             if tags.get("highway") in kinds:

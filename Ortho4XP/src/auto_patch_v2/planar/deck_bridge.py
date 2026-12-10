@@ -22,6 +22,13 @@ the object stage's plate):
   the deck — and their stations (every ``[bridge] abutment_sample_step_m``
   along the ring) are the SEATS the deck's zero is graded to (30a (1): one
   zero, flush at both end lines; ``constraints/edge_deck``);
+* A DECK AN AIRCRAFT PASSES UNDER IS NO BRIDGE IT DRIVES ONTO (#2431): a
+  deck whose top, at the zero its author gave it, stands higher than the
+  tallest aircraft tail (``[common.eat] tail_height_m``, code F 24.4 m) over
+  the ground at BOTH end lines spans the pavement "across" its plan -- the
+  pavement runs UNDER it (KPHX's SkyTrain over its taxiway: +28.4 / +30.5
+  m) -- and is refused (:func:`_over_its_ends`); a ROAD deck is asked where
+  its frame's road stands instead (:func:`_elevated`, 11-07b);
 * the DEPTH at each end is the deck top there less the frame's BOTTOM, its
   members' lowest genuine solid (30a (2), 20am "the bottom of the object is
   at the road", Q167);
@@ -74,7 +81,7 @@ from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from ..airport.airside_deck_seat import facing_contacts
+from ..airport.airside_deck_seat import elevated_over_ends, facing_contacts
 from ..classify.roles import Cell
 from ..geom.deck_plan import wall_inset
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
@@ -309,7 +316,8 @@ def _elevated(d, frame, piece, top_y: float, bottom_y: float, ground, law) -> st
     carrying a ROAD only: a runway or taxiway across a deck is itself the
     witness (an aircraft never climbs onto an elevated deck — the deck IS
     the airside ground; LFPG's ``H*`` and EDDF's ``Bridge_2`` frames stand
-    their road 1.7-2.5 m under a DEM that blurs the cut).  A frame stopping
+    their road 1.7-2.5 m under a DEM that blurs the cut) -- whether an
+    aircraft passes under it (:func:`_over_its_ends`, #2431).  A frame stopping
     short of the road states no road level and is not asked (the ladder,
     :func:`_road_floor`)."""
     if ground is None or top_y - bottom_y < law.tables.structures.tunnel.clearance_m:
@@ -323,6 +331,41 @@ def _elevated(d, frame, piece, top_y: float, bottom_y: float, ground, law) -> st
     return (f"an ELEVATED deck — {b.why} < floor_sunken_min_m {floor:g}: its frame stands "
             f"on the ground and clears the road at grade, nothing below grade (RULINGS "
             f"2026-11-07b (1), #1966)")
+
+
+def _over_its_ends(airport, d, top: float, ends, tops) -> str:
+    """Why deck placement ``d`` is an ELEVATED deck over its end lines
+    ``ends`` (frame xy stations; deck tops ``tops``), or ``""``: at the zero
+    its author gave it (``deck_top_z`` less its top ``top``: the anchor's
+    ground plus its AGL) the deck stands higher than the tallest aircraft
+    tail (``airside_deck_seat.aircraft_tail_max_m``) over the design ground
+    (the DEM, median per end) at BOTH end lines
+    (``airside_deck_seat.elevated_over_ends``, the object stage's rule).
+    An aircraft drives onto a hard deck where its end lines meet the
+    ground, and passes under one that clears its tail.  The tail, not a
+    storey: the DEM blurs a road cut under a taxiway deck by metres (LFPG
+    ``H17``-``H19`` read +7.0 / +7.3 m over it at their authored zeros)."""
+    from ..airport.airside_deck_seat import aircraft_tail_max_m
+    dem = getattr(airport, "dem", None)
+    over = aircraft_tail_max_m()
+    if dem is None or d.deck_top_z is None or not over > 0.0:
+        return ""
+    from ..airport.dem import dem_z_many
+    zs = []
+    for e in ends:
+        got = [float(z) for z in dem_z_many(dem, [p[0] for p in e], [p[1] for p in e])
+               if z == z]
+        if not got:
+            return ""
+        zs.append(sorted(got)[len(got) // 2])
+    zero = float(d.deck_top_z) - float(top)
+    if not elevated_over_ends(zero, zs, tops, over):
+        return ""
+    return (f"an ELEVATED deck -- its top at its authored zero {zero:.2f} stands "
+            f"{zero + tops[0] - zs[0]:+.2f} / {zero + tops[1] - zs[1]:+.2f} m over the "
+            f"ground at its end lines, over the tallest aircraft tail {over:g} m "
+            f"([common.eat] tail_height_m): an aircraft passes under it, none drives "
+            f"onto it (#2431)")
 
 
 def deck_bridges(objects, cache, classification, airport, law, trenches=(),
@@ -398,8 +441,10 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
                 # (KIAH's taxiway bridges, #1719: no row-1202 edge reaches
                 # them, the classified taxiway crosses both end lines)
                 fam = "taxi"
-            high = "" if fam != "road" else \
-                _elevated(d, frame, piece, 0.5 * (ta + tb), bottom, ground, law)
+            # a ROAD deck is asked where its frame's road stands (11-07b); an
+            # AIRSIDE deck whether it meets the ground at its end lines (#2431)
+            high = (_elevated(d, frame, piece, 0.5 * (ta + tb), bottom, ground, law)
+                    if fam == "road" else _over_its_ends(airport, d, top, (sa, sb), (ta, tb)))
             if high:
                 notes.append(f"{where}: {high}")
                 continue

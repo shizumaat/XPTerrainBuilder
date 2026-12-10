@@ -378,6 +378,20 @@ def edge_low_in_circle(x, y, z, edges, radius_m):
     return numpy.minimum(za + t0 * dz, za + t1 * dz)[ok]
 
 
+def _face_z_at_origin(x, y, z, tris):
+    """The z of every triangle ``tris`` whose plan holds the origin, on its
+    plane (barycentric); empty where none does."""
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    d = (y[b] - y[c]) * (x[a] - x[c]) + (x[c] - x[b]) * (y[a] - y[c])
+    ok = numpy.abs(d) > 1e-12
+    d = numpy.where(ok, d, 1.0)
+    la = ((y[b] - y[c]) * (-x[c]) + (x[c] - x[b]) * (-y[c])) / d
+    lb = ((y[c] - y[a]) * (-x[c]) + (x[a] - x[c]) * (-y[c])) / d
+    lc = 1.0 - la - lb
+    ok &= (la >= 0.0) & (lb >= 0.0) & (lc >= 0.0)
+    return (la * z[a] + lb * z[b] + lc * z[c])[ok]
+
+
 class Drawn:
     """The written rows, each placed on the drawn mesh, vertices cached."""
 
@@ -385,12 +399,12 @@ class Drawn:
         self.rows = list(placements)
         self.root, self.mesh = pack_root, mesh
         self.anchors = numpy.array([[p.lon, p.lat] for p in self.rows]).reshape(-1, 2)
-        self._geom, self._placed, self._edges = {}, {}, {}
+        self._geom, self._placed, self._edges, self._deck = {}, {}, {}, {}
 
     def _load(self, path):
         if path in self._geom:
             return
-        v, e = None, None
+        v, e, d = None, None, None
         if path.lower().endswith(".obj") and os.path.isfile(path):
             g = load_object_file(path)
             v = numpy.array(g.vertices, dtype=float) if g.vertices else None
@@ -400,7 +414,34 @@ class Drawn:
                 e = numpy.sort(numpy.concatenate([tris[:, [0, 1]], tris[:, [1, 2]],
                                                   tris[:, [2, 0]]]), axis=1)
                 e = numpy.unique(e, axis=0)
-        self._geom[path], self._edges[path] = v, e
+            hd = g.hard_deck_solid_triangles()
+            if v is not None and hd:
+                d = numpy.array(hd, dtype=numpy.int64).reshape(-1, 3)
+        self._geom[path], self._edges[path], self._deck[path] = v, e, d
+
+    def deck_low_near(self, i, lon, lat, radius_m):
+        """The lowest drawn point of row ``i``'s DECK SURFACE (its
+        ``ATTR_hard_deck`` triangles) within ``radius_m`` of the site: its
+        vertices and edges in the circle and the face the site stands on
+        (#2431: a DECK claim reads the deck it claims, never the footings
+        under it), or ``None`` where the row draws no hard deck there."""
+        path = os.path.join(self.root, self.rows[i].def_path)
+        self._load(path)
+        t, v = self._deck[path], self.vertices(i)
+        if t is None or v is None:
+            return None
+        kx = M_PER_DEG * math.cos(math.radians(lat))
+        x, y, z = (v[0] - lon) * kx, (v[1] - lat) * M_PER_DEG, v[2]
+        used = numpy.unique(t)
+        near = used[numpy.hypot(x[used], y[used]) <= radius_m]
+        lows = [z[near]]
+        e = numpy.unique(numpy.sort(numpy.concatenate([t[:, [0, 1]], t[:, [1, 2]],
+                                                       t[:, [2, 0]]]), axis=1), axis=0)
+        lows.append(edge_low_in_circle(x, y, z, e, radius_m))
+        lows.append(_face_z_at_origin(x, y, z, t))
+        got = numpy.concatenate(lows)
+        got = got[~numpy.isnan(got)]
+        return float(got.min()) if len(got) else None
 
     def edges(self, i):
         """``(m, 2)`` vertex index pairs of row ``i``'s triangle edges, or None."""
@@ -521,6 +562,11 @@ def check_site(site, drawn, claims, radius_m, tol, levels=None, zero=None):
         if not cs:
             continue
         is_deck = any(c.kind == DECK_ANCHOR for c in cs)
+        if is_deck:
+            # #2431: a DECK claim reads its deck surface; a row drawing no
+            # hard deck near the site (a signature deck) keeps its bottom
+            top = drawn.deck_low_near(i, site.lon, site.lat, radius_m)
+            z = z if top is None else top
         if not is_deck and all(c.kind == PORTAL_SEAT for c in cs):
             rec = {"row": i, "resource": drawn.rows[i].def_path, "kind": drawn.rows[i].kind,
                    "bottom": round(z, 2), "delta": round(z - floor, 2), "role": "SEAT",

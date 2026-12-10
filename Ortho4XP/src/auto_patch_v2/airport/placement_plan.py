@@ -1209,7 +1209,9 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         # ``free_bridge_seat`` is the last writer of its bodies
         _has_free = any(_free_member(st.m) for st in staged)
         airside = None if _has_free else _airside_frame(
-            staged, decks, surface, counts, abutment_step_m, tuple(u.anchor), _cut_ids)
+            staged, decks, surface, counts, abutment_step_m, tuple(u.anchor), _cut_ids,
+            authored_zero=None if getattr(u, "anchor_z", None) is None
+            else float(u.anchor_z) + float(u.agl_m or 0.0))
         # owner RULINGS 2026-10-27c with 10-22c/d (#1471): a BRIDGE frame
         # class A refuses (no taxiway or apron pavement across its deck)
         # still moves as one, at its deck's own zero, the deck cut first

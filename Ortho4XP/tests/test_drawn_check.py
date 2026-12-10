@@ -143,6 +143,55 @@ def test_deck_claim_bars_clearance_not_floor(tmp_path):
     assert rows[0]["verdict"] == "FAIL"
 
 
+#: a hard-deck bridge: its deck slab (ATTR_hard_deck) at y 0 over a 40 m
+#: square, a pier wall from y -10 under it
+DECK_OBJ = "I\n800\nOBJ\n\nPOINT_COUNTS 8 0 0 12\n" + "".join(
+    f"VT {x} {y} {z} 0 1 0 0 0\n"
+    for x, y, z in ((-20, 0, -20), (20, 0, -20), (20, 0, 20), (-20, 0, 20),
+                    (-1, -10, -1), (1, -10, 1), (1, 0, 1), (-1, 0, -1))) + (
+    "IDX10 0 1 2 0 2 3 4 5 6 4 6 7\nIDX 0\nIDX 0\n"
+    "ATTR_hard_deck\nTRIS 0 6\nATTR_no_hard\nTRIS 6 6\n")
+
+
+def _deck_world(tmp_path, msl_elev):
+    """A DECK claim on a bridge drawn at ``msl_elev`` over a mesh at 100."""
+    root = tmp_path / "pack"
+    (root / "objects").mkdir(parents=True)
+    (root / "objects" / "bridge.obj").write_text(DECK_OBJ, encoding="utf-8", newline="\n")
+    dump = tmp_path / "pack.txt"
+    dump.write_text(f"OBJECT_DEF objects/bridge.obj\nOBJECT_MSL 0 {LON} {LAT} {msl_elev} 0.0\n",
+                    encoding="utf-8", newline="\n")
+    written = dsf_text.read_dump(str(dump), accept_polygon=lambda _p: False)
+    mesh = DC.drawn_mesh([iter(MESH_TEXT.splitlines(True))], (10.49, 45.49, 10.51, 45.51))
+    claims = DC.read_claims({"deck_anchors": [{"object": "dsf:obj0", "end": "A"}]},
+                            "+45+010", {"+45+010": {}}, {"+45+010": written})
+    drawn = DC.Drawn(written.placements, str(root), mesh)
+    site = DC.Site("probe", LON, LAT, float("nan"), float("nan"), "probe")
+    return DC.check_site(site, drawn, claims, 15.0, 0.3), drawn
+
+
+def test_a_deck_claim_reads_its_deck_surface_not_its_footings(tmp_path):
+    """#2431: the DECK bar reads the claimed deck -- the row's ATTR_hard_deck
+    faces at the site -- never the lowest drawn vertex, the pier's foot
+    10 m under it (KPHX's SkyTrain read its footings, ~10 m over-read)."""
+    row, drawn = _deck_world(tmp_path, 100.0)
+    assert drawn.deck_low_near(0, LON, LAT, 15.0) == pytest.approx(100.0)
+    assert row["role"] == "DECK" and row["delta"] == pytest.approx(0.0)
+    assert row["verdict"] == "PASS"
+    row, _ = _deck_world(tmp_path / "b", 99.0)          # the deck 1 m under the floor
+    assert row["delta"] == pytest.approx(-1.0) and row["verdict"] == "FAIL"
+
+
+def test_a_deck_face_with_no_vertex_near_the_site_is_read_on_its_plane():
+    import numpy
+    x = numpy.array([-50.0, 50.0, 0.0])
+    y = numpy.array([-50.0, -50.0, 60.0])
+    z = numpy.array([1.0, 1.0, 12.0])
+    got = DC._face_z_at_origin(x, y, z, numpy.array([[0, 1, 2]]))
+    assert got.tolist() == pytest.approx([1.0 + 11.0 * 50.0 / 110.0])
+    assert not len(DC._face_z_at_origin(x + 200.0, y, z, numpy.array([[0, 1, 2]])))
+
+
 def test_against_flags_moved_sites():
     base = [{"site": "a", "verdict": "PASS", "delta": -0.07},
             {"site": "b", "verdict": "PASS", "delta": 0.0}]

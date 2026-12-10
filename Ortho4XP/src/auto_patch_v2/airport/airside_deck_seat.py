@@ -40,7 +40,8 @@ from .bridge_approach import _median
 
 __all__ = ["deck_owns_its_datum", "airside_zero", "airside_frame",
            "airside_deck", "airside_role", "airside_end_ground", "slab_points",
-           "end_tops", "pavement_runs_across", "facing_contacts", "refused_bridge"]
+           "end_tops", "pavement_runs_across", "facing_contacts", "refused_bridge",
+           "elevated_over_ends", "aircraft_tail_max_m"]
 
 
 def deck_owns_its_datum(m: _t.Any) -> bool:
@@ -337,6 +338,38 @@ def end_tops(m: _t.Any, ends: tuple[list, list], origin, step_m: float
     return out[0], out[1]
 
 
+_TAIL: list[float] = []
+
+
+def aircraft_tail_max_m() -> float:
+    """The TALLEST AIRCRAFT TAIL the law knows: the largest of ``[common.eat]
+    tail_height_m`` (FAA AC 150/5300-13B Table 1-1, code F 24.4 m);
+    memoised, 0 where unread.  An aircraft passes UNDER a deck whose top
+    stands higher than this over the pavement it taxis on (#2431)."""
+    if not _TAIL:
+        from ..law import Law
+        try:
+            got = Law.load().tables.common.eat.tail_height_m.by_letter or {}
+            _TAIL.append(max((float(v) for v in got.values()), default=0.0))
+        except Exception:
+            _TAIL.append(0.0)
+    return _TAIL[0]
+
+
+def elevated_over_ends(zero: float, ends: _t.Sequence[float], tops: _t.Sequence[float],
+                       over_m: float) -> bool:
+    """AN ELEVATED DECK CARRIES NOTHING AT GRADE: at ``zero`` its top stands
+    more than ``over_m`` over the ground at BOTH end lines (``ends``, the
+    deck tops there ``tops``), so nothing drives onto it there -- what runs
+    across its plan at grade runs UNDER it.  Two readers, two numbers: a
+    deck over the pack's cut a storey over (``[deck] elevated_over_ends_m``,
+    #2127, RULINGS 2026-11-16u; LGAV ``Train4`` +12.6 m), and an airside
+    deck over the tallest aircraft tail (:func:`aircraft_tail_max_m`,
+    #2431; KPHX's SkyTrain +28.4 / +30.5 m over the taxiway it spans at its
+    authored zero; LFPG's taxiway decks +8.4 m at most)."""
+    return over_m > 0.0 and all(zero + t - z > over_m for z, t in zip(ends, tops, strict=True))
+
+
 def _airside_witness(m: _t.Any, decks: _t.Sequence, surface: _ar.Surface
                      ) -> "tuple[tuple, float, _t.Any, float | None] | None":
     """22n's witness that a pack deck stands over AIRSIDE: ``(ring, top,
@@ -367,7 +400,8 @@ def _airside_witness(m: _t.Any, decks: _t.Sequence, surface: _ar.Surface
 
 def airside_zero(m: _t.Any, decks: _t.Sequence, surface: _ar.Surface,
                  step_m: float = 0.0, origin: "tuple[float, float] | None" = None,
-                 counts: "dict | None" = None, outside: bool = False) -> "tuple | None":
+                 counts: "dict | None" = None, outside: bool = False,
+                 authored_zero: "float | None" = None) -> "tuple | None":
     """``(zero, where[, seat])`` of an AIRSIDE hard-deck member — the world height
     of its authored ``y = 0`` that puts its deck top on the solved airside
     surface at its end lines — or ``None`` (not class A).  A deck over
@@ -385,7 +419,17 @@ def airside_zero(m: _t.Any, decks: _t.Sequence, surface: _ar.Surface,
     plate's reading carries its ``seat`` (:func:`_plate_zero`).  ``outside``
     (#1903): the deck is a pack cut's OWN roof, the trench under its edge,
     so its end lines are read one step outside it — as the planar frame
-    reads them (``cut_deck_seat.end_ground``, ``planar/cut_frame``)."""
+    reads them (``cut_deck_seat.end_ground``, ``planar/cut_frame``).
+
+    #2431: a deck read off its end lines (no plate) whose top, at
+    ``authored_zero`` (the zero its author gave its frame: the anchor's
+    ground plus its AGL), stands higher than the tallest aircraft tail
+    (:func:`aircraft_tail_max_m`) over the solved surface at BOTH end lines
+    is one an aircraft passes UNDER, never one it drives onto
+    (:func:`elevated_over_ends`): not class A, counted
+    ``airside_deck_elevated``.  The planar stage refuses such a deck the
+    same way (``planar/deck_bridge._over_its_ends``), so it never has a
+    plate."""
     plated = _plate_zero(m, surface, origin)
     if plated is not None:
         return plated
@@ -401,6 +445,11 @@ def airside_zero(m: _t.Any, decks: _t.Sequence, surface: _ar.Surface,
     if ends is not None:
         (z1, z2), lines = ends
         t1, t2 = end_tops(m, lines, origin, step_m)
+        if authored_zero is not None and elevated_over_ends(
+                float(authored_zero), (z1, z2), (t1, t2), aircraft_tail_max_m()):
+            if counts is not None:
+                counts["airside_deck_elevated"] = counts.get("airside_deck_elevated", 0) + 1
+            return None
         return (0.5 * ((z1 - t1) + (z2 - t2)),
                 f"the solved airside surface at its end lines {z1:.2f} / {z2:.2f} "
                 f"(deck top y {t1:+.2f} / {t2:+.2f})")
@@ -514,7 +563,8 @@ def refused_bridge(staged: _t.Sequence[_t.Any], decks: _t.Sequence,
 def airside_frame(staged: _t.Sequence[_t.Any], decks: _t.Sequence,
                   surface: _ar.Surface, counts: dict,
                   step_m: float = 0.0, origin: "tuple[float, float] | None" = None,
-                  cut_ids: _t.AbstractSet[str] = frozenset()
+                  cut_ids: _t.AbstractSet[str] = frozenset(),
+                  authored_zero: "float | None" = None
                   ) -> "tuple[float, str] | None":
     """Owner RULINGS 2026-10-22n (#1214): CLASS A — this frame is an
     AIRSIDE hard-deck BRIDGE: ``(zero, where)`` for every body of it, or
@@ -525,11 +575,13 @@ def airside_frame(staged: _t.Sequence[_t.Any], decks: _t.Sequence,
     deck and a building beside it (KBNA's terminal satellite floor plate)
     is not a bridge: nothing moves, and the census names it.  A frame that
     holds a pack cut's own object (``cut_ids``, the seat records' cut
-    rings) reads its end lines outside the deck (#1903)."""
+    rings) reads its end lines outside the deck (#1903).  ``authored_zero``
+    the frame's authored zero (:func:`airside_zero`, #2431)."""
     deck = None
     own_cut = any(str(getattr(st.m, "id", "")) in cut_ids for st in staged)
     for st in staged:
-        a = airside_zero(st.m, decks, surface, step_m, origin, counts, outside=own_cut)
+        a = airside_zero(st.m, decks, surface, step_m, origin, counts, outside=own_cut,
+                         authored_zero=authored_zero)
         if a is not None:
             deck = (st, a)
             break

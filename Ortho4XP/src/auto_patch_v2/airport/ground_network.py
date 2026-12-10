@@ -1,80 +1,82 @@
-"""THE GROUNDSIDE ROAD NETWORK, TRACED FROM ITS WITNESSED KERBS (spec
-``docs/specs/groundside-free-spec-20261210.md`` §2A G0-G1, §11.1; owner
-RULINGS 2026-12-10c) -- the HECA prototype (lane lgfr2).
+"""THE GROUNDSIDE ROAD NETWORK, TRACED FROM ITS WITNESSED KERBS AND SOLVED
+FIRST (spec ``docs/specs/groundside-network-spec-v2-20261210.md`` §2.1 N0,
+§2.2; v1 ``groundside-free-spec-20261210.md`` §2A G0-G1, §11.1; owner
+RULINGS 2026-12-10c) -- the HECA prototype.
 
 PURE GEOMETRY ON KNOWN CONSTANTS, ONE derivation site: the BASE map (the
 build's solve without its gap pieces, ``pipeline/late_stage``), its solved
-levels, the gap pieces' polygons and the mapped roads -> the NETWORK: every
-route node of a mapped road the last stage owns (inside a gap piece or on a
-ribbon welded to one) that a witnessed KERB reaches, with its design target.
+levels, the gap pieces' polygons and the mapped roads -> the NETWORK and its
+PROFILE, one level per route node, which the last stages take as CONSTANTS
+(``pipeline/ground_network_stage``).  Nothing here is a row.
 
-G0 THE TRACE.  The route graph is the mapped vehicle roads of the ribbon
-classes (tunnels out; bridges IN as DECK nodes: walked, aloft, never the
-floor) sampled at :data:`STEP_M`.  A KERB is a WITNESS, never a distance
-alone (spec §11.1 (1), :func:`kerb_witness`): a node within :data:`REACH_M`
-of a held block's LANDING edge (one kerb per landing ref), or the end run of
-a mapped road that ENDS at a rigid pad.  The RIGID set is the held registry
-(``registries.held``: each block and its landings; never its collars,
-run-outs, strips or sheets -- spec §11 set C).  A node is FREE where the
-last stage owns its level: inside a gap piece (or its stand-off) or on a
-mapped-road ribbon welded to one.  Every other node is a PIN at the level
-the base gave its face (a rigid face, a standing road, lot or pad, airside)
-or, off every face and piece, at the DEM: the patch edge and its holes are
-BOUNDARY.  A SEED is a kerb off its floor by more than one storey
-(``law.tables.storey_m``); THE ZONE (spec §2.0, §2.1 Z1) is every free node
-within ``|dz| / design grade`` of a seeded block: every mapped road there is
-the network's, whatever run it lies on, so a knife of the piece never
-crosses one.  No seed, no zone: an airport whose kerbs sit on their ground
-traces nothing and the last stage is the control's by construction.  A
-zone road leaving the zone is pinned at its own floor there (the zone exit,
-spec §2.2 (4)).
+N0 THE TRACE.  The route graph is the mapped vehicle roads of the ribbon
+classes (tunnels out; bridges IN as DECK nodes) sampled at :data:`STEP_M`.
+Each node has a HOST (the smallest base face covering it, else the gap
+piece it stands in) and ONE CLASS, the first row of :data:`CLASSES` that
+matches (spec §2.1's table, one site: :func:`node_classes`).  A KERB is a
+WITNESS, never a distance alone (:func:`kerb_witness`).  A SEED is a kerb
+off its floor by more than a storey.  The network is walked from the seeds
+through the FREE classes: a pin ends the walk (a BANK pin is passed
+through: the road beyond a collar belongs to the kerb behind it); a base
+ribbon is walked no further than ``max seed stand-off / design grade`` and
+the first ribbon node past it is an EXIT pin at its base level; a gap piece
+the walk enters is ENTERED, every road node in it network.
 
-G1 THE TARGET (§37 (6) read on the traced zone, spec §2.3): from every pin
-along walked route distance ``s``,
-``target = clip(floor, max_p(z_p - b_p), min_p(z_p + b_p))``, ``b_p`` the
-distance weighted by each edge's grade -- the floor (the DEM in a piece, the
-base level on a ribbon) wherever the pins allow it, a ramp where they do
-not.  The grade is the LADDER (design grade, road cap, steep-ground cap:
-5 -> 10 -> 20 %) EDGE BY EDGE (:func:`_ladder`): only the stretch between
-the pins that need it steepens, and the target stays continuous; a node no
-rung opens is a listed RIGID CONFLICT and takes the middle of its window.  The last solve carries the target at
-the law weight with the road's own bending and caps
-(``constraints/ground_network_rows``).
+THE INVARIANT: a pin's level is the surface it stands on READ ON THAT
+SURFACE (the caller's ``surface`` reader: the barycentric read of
+``constraints/face_index``), the landing's for a kerb, the DEM at the
+boundary -- so a step on a network road stands only at a listed conflict.
 
-Not here (spec §2A, deferred by the prototype): the pins are every standing
-face beside a run, not only rigid ones (the base's lots and free pads are
-constants of the last stage; G2 pulls none of them), and G3's wall order."""
+N1 THE PROFILE: ``airport/ground_profile.solve_profile`` (clamp, ladder,
+conflicts, rounding).  No seed: nothing is traced and the last stages are
+the control's by construction."""
+
 from __future__ import annotations
 
 import collections
 import dataclasses as _dc
+import heapq
 import math
 import typing as _t
 
 import numpy as np
 import shapely
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 from ..law import Law
 from ..law.tables import pavement_fallback_cap, road_terrain_cap, storey_m
 from ..model.planar import face_cycles, face_vertex_set, is_osm_ribbon_ref
 from .deck_signature import is_bridge_way, is_tunnel_way
+from .ground_profile import Profile, solve_profile
 
-__all__ = ["GroundNetwork", "trace", "kerb_witness", "is_airside",
-           "face_polygon", "landing_keys", "STEP_M", "REACH_M"]
+__all__ = ["GroundNetwork", "trace", "kerb_witness", "is_airside", "face_polygon",
+           "landing_keys", "STEP_M", "REACH_M", "CLASSES", "FREE", "CORRIDOR", "RIBBON",
+           "BANK"]
 
 #: route sample spacing (m)
 STEP_M = 5.0
 #: a kerb's witness reach (a typical ribbon half-width; spec §11.1 (1))
 REACH_M = 3.5
-#: a mapped-road ribbon this near a piece is welded to it (``late_stage``)
-_WELD_M = 0.3
 #: the route graph reads the ways this far about the pieces' box
 _BOX_M = 300.0
-#: rounds of one ladder rung's spread before the next rung
-_LADDER_ITER = 40
+
+#: THE NODE CLASSES (spec v2 §2.1), in the order the first matching row
+#: wins.  A DECK node is read before its host (a bridge is aloft over the
+#: face it crosses) unless that host is rigid or a structure.
+RIGID, AIRSIDE, STRUCTURE, KERB, BOUNDARY = "rigid", "airside", "structure", "kerb", "boundary"
+CORRIDOR, RIBBON, BANK, DECK, CARRIED = "corridor", "ribbon", "bank", "deck", "carried"
+#: a ribbon node past the walk's reach: a pin at its base level
+EXIT = "exit"
+CLASSES = (RIGID, DECK, AIRSIDE, STRUCTURE, KERB, BOUNDARY, CORRIDOR, RIBBON, BANK, CARRIED)
+#: the classes the walk passes through and the profile owns (a BANK too
+#: once its generated ground yields, spec v2 §2.5)
+FREE = frozenset((CORRIDOR, RIBBON, DECK))
+#: the pin rank of spec v2 §2.2 (4): the JUNIOR (higher) pin of a conflict
+#: is cut out
+_RANK = {AIRSIDE: 0, STRUCTURE: 1, RIGID: 2, KERB: 3, EXIT: 4, BOUNDARY: 5, CARRIED: 6,
+         BANK: 6}
+#: generated ground of a held block (spec v2 §2.1 BANK)
+_BANK_MARKS = ("#collar", "#sheet", "#strip")
 
 
 def is_airside(f) -> bool:
@@ -247,47 +249,6 @@ def _routes(osm_ways, highways: frozenset, box=None) -> _Routes:
                    np.asarray(way_of))
 
 
-@_dc.dataclass(frozen=True)
-class GroundNetwork:
-    """The traced network (module docstring).  ``xy`` every route node,
-    ``target`` its G1 target (nan off the network), ``corridor`` the network
-    nodes whose road the last stage MINTS (in a piece, not a deck),
-    ``way_of`` the way that placed each node, ``grade`` the ladder rung of
-    each node's run (0 off the network), ``conflict`` the nodes no rung
-    met, ``edges`` the route edges."""
-
-    xy: np.ndarray
-    target: np.ndarray
-    corridor: np.ndarray
-    way_of: np.ndarray
-    grade: np.ndarray
-    conflict: np.ndarray
-    edges: tuple
-    report: dict
-
-    def nearest(self, pts, reach_m: float) -> tuple[np.ndarray, np.ndarray]:
-        """Per point ``(node, target)`` of the nearest ROUTE node within
-        ``reach_m``; ``-1`` / nan where none, or where that node is off the
-        network (a vertex nearer another road keeps its own)."""
-        pts = np.asarray(pts, float).reshape(-1, 2)
-        d, k = cKDTree(self.xy).query(pts, distance_upper_bound=reach_m)
-        ok = np.isfinite(d)
-        node = np.where(ok, k, -1)
-        t = np.full(len(pts), np.nan)
-        t[ok] = self.target[k[ok]]
-        node[ok & ~np.isfinite(t)] = -1
-        return node, t
-
-    def corridor_lines(self) -> dict[int, list]:
-        """``{way id: [segments]}``: the route edges both of whose nodes
-        the last stage mints, by the way that placed the far node."""
-        out: dict[int, list] = collections.defaultdict(list)
-        for a, b, _w in self.edges:
-            if self.corridor[a] and self.corridor[b]:
-                out[int(self.way_of[b])].append((tuple(self.xy[a]), tuple(self.xy[b])))
-        return dict(out)
-
-
 def _floor(pm, pts: np.ndarray, bounds) -> np.ndarray:
     """The DEM at ``pts``: the base map's vertex DEM, linearly interpolated
     over the vertices about ``bounds``."""
@@ -309,50 +270,6 @@ def _floor(pm, pts: np.ndarray, bounds) -> np.ndarray:
     return out
 
 
-def _face_level(pm, z_base, faces: _t.Iterable[int], pts: np.ndarray) -> np.ndarray:
-    """The level of ``faces`` at ``pts``: their nearest ring vertex."""
-    ring = [v for f in faces for v in face_vertex_set(pm, pm.faces[int(f)])
-            if v < len(z_base)]
-    if not ring or not len(pts):
-        return np.full(len(pts), np.nan)
-    rxy = np.array([pm.vertices[v].xy for v in ring], float)
-    _d, k = cKDTree(rxy).query(pts)
-    return np.asarray([float(z_base[ring[i]]) for i in k])
-
-
-def _levels(pm, z_base, faces: np.ndarray, pts: np.ndarray) -> np.ndarray:
-    """Per point the base level of its face ``faces[i]`` (nan where -1)."""
-    out = np.full(len(pts), np.nan)
-    for fid in np.unique(faces[faces >= 0]):
-        m = faces == fid
-        out[m] = _face_level(pm, z_base, [int(fid)], pts[m])
-    return out
-
-
-def _envelope(n: int, edges, net: np.ndarray, pins: dict, g: np.ndarray
-              ) -> tuple[np.ndarray, np.ndarray]:
-    """``(lower, upper)`` = ``(max_p z_p - b(p), min_p z_p + b(p))`` over the
-    nodes ``net``, ``b`` the walked route distance from pin ``p`` weighted by
-    each edge's grade ``g`` (``{node: level}`` pins; through ``net`` only:
-    a pin is a terminal)."""
-    rows, cols, ws = [], [], []
-    for (a, b, w), ge in zip(edges, g, strict=False):
-        for u, v in ((a, b), (b, a)):
-            if net[v] and (net[u] or u in pins):
-                rows.append(u)
-                cols.append(v)
-                ws.append(ge * w + 1e-9)
-    zs = np.array(list(pins.values()), float)
-    big = float(np.abs(zs).max()) + 1.0 if len(zs) else 1.0
-    out = []
-    for sign in (1.0, -1.0):
-        m = coo_matrix((ws + [sign * z + big for z in zs],
-                        (rows + [n] * len(pins), cols + list(pins.keys()))),
-                       shape=(n + 1, n + 1)).tocsr()
-        out.append(sign * (dijkstra(m, directed=True, indices=n)[:n] - big))
-    return out[1], out[0]
-
-
 def _hosts(pm, pts: np.ndarray) -> tuple[np.ndarray, dict]:
     """Per point the smallest base face covering it (-1 where none), and
     ``{face id: polygon}``."""
@@ -371,62 +288,188 @@ def _hosts(pm, pts: np.ndarray) -> tuple[np.ndarray, dict]:
     return host, poly_of
 
 
-def _zone(pm, poly_of, kerb, seed, dz, pts, free, design: float):
-    """THE ZONE (spec §2.0, §2.1 Z1): every free node within ``|dz| /
-    design grade`` of a SEEDED rigid block (the union of its rigid faces;
-    ``dz`` its seeds' largest stand off their floor) -- ``(mask, sources)``."""
-    by: dict[str, float] = {}
-    for i in np.nonzero(seed)[0]:
-        b = _base_ref(str(pm.faces[int(kerb[i])].ref))
-        by[b] = max(by.get(b, 0.0), float(dz[i]))
-    zone = np.zeros(len(pts), bool)
-    srcs = []
-    held = _rigid_faces(pm)
-    for b, h in sorted(by.items()):
-        body = shapely.union_all([poly_of[f] for f in held
-                                  if f in poly_of and _base_ref(str(pm.faces[f].ref)) == b])
-        r = h / design
-        near = shapely.dwithin(body, shapely.points(pts), r)
-        zone |= free & near
-        srcs.append({"block": b, "dz_m": round(h, 2), "reach_m": round(r, 1)})
-    return zone, srcs
+def _bank_faces(pm) -> frozenset[int]:
+    """The GENERATED GROUND of the held blocks: their collars, sheets,
+    strips and run-outs (spec v2 §2.1 BANK)."""
+    held = set((getattr(pm.registries, "held", None) or {}).keys())
+    return frozenset(fid for fid, f in pm.faces.items()
+                     if (str(f.ref).startswith("runout:") or str(f.ref).endswith(_BANK_MARKS))
+                     and _base_ref(str(f.ref)) in held)
 
 
-def _ladder(n: int, edges, zone: np.ndarray, pins: dict, rungs):
-    """THE LADDER, STRETCH BY STRETCH (spec §2.3): every edge starts at the
-    design grade; where the pins' window closes (``lower > upper``) the
-    edges of those nodes rise to the next rung until it opens, so a road
-    steepens only between the pins that need it and its target stays
-    continuous.  ``(lower, upper, grade per edge, conflict nodes)``."""
-    g = np.full(len(edges), rungs[0])
-    touch = collections.defaultdict(list)
-    for k, (a, b, _w) in enumerate(edges):
-        touch[a].append(k)
-        touch[b].append(k)
-    sel = np.nonzero(zone)[0]
-    for rung in (*rungs[1:], None):
-        for _it in range(_LADDER_ITER):
-            lo, up = _envelope(n, edges, zone, pins, g)
-            bad = sel[lo[sel] > up[sel] + 0.01]
-            if not len(bad) or rung is None:
-                break
-            ks = [k for v in bad.tolist() for k in touch[v] if g[k] < rung]
-            if not ks:
-                break
-            g[ks] = rung
-        if not len(bad):
-            break
-    return lo, up, g, bad
+def node_classes(pm, host: np.ndarray, in_piece: np.ndarray, deck: np.ndarray,
+                 kerb: np.ndarray, wit: np.ndarray, rig, structure_roles) -> np.ndarray:
+    """THE CLASS OF EVERY ROUTE NODE (spec v2 §2.1): the first row of
+    :data:`CLASSES` that matches its host, one table, one site."""
+    n = len(host)
+    banks = _bank_faces(pm)
+    out = np.full(n, CARRIED, dtype=object)
+    for i in range(n):
+        h = int(host[i])
+        f = pm.faces[h] if h >= 0 else None
+        structure = f is not None and f.role in structure_roles
+        if h in rig:
+            c = RIGID
+        elif deck[i]:
+            c = STRUCTURE if structure else DECK
+        elif f is not None and is_airside(f):
+            c = AIRSIDE
+        elif structure:
+            c = STRUCTURE
+        elif kerb[i] >= 0 and wit[i] != "on_landing":
+            c = KERB
+        elif h < 0:
+            c = CORRIDOR if in_piece[i] >= 0 else BOUNDARY
+        elif f.role == "service_road" and is_osm_ribbon_ref(f.ref):
+            c = RIBBON
+        elif h in banks:
+            c = BANK
+        else:
+            c = CARRIED
+        out[i] = c
+    return out
+
+
+@_dc.dataclass(frozen=True)
+class _Walk:
+    """The walk's result: the network's nodes, the pins it met (``{node:
+    class}``), each node's walked distance and the entered pieces."""
+
+    net: np.ndarray
+    pins: dict
+    dist: np.ndarray
+    entered: frozenset
+
+
+def _walk(R: _Routes, cls: np.ndarray, seeds: np.ndarray, piece: np.ndarray,
+          reach_m: float, free: frozenset) -> _Walk:
+    """THE WALK (spec v2 §2.1): from the seeds through ``free`` nodes; a
+    pin ends it (a BANK pin is passed through); a RIBBON node walks no
+    further than ``reach_m`` (past it: an EXIT pin); the first node of a
+    gap piece ENTERS it (every road node in it starts a walk there)."""
+    n = len(cls)
+    adj = collections.defaultdict(list)
+    for a, b, w in R.edges:
+        adj[a].append((b, w))
+        adj[b].append((a, w))
+    by_piece = collections.defaultdict(list)
+    for v in np.nonzero(piece >= 0)[0]:
+        by_piece[int(piece[v])].append(int(v))
+    dist = np.full(n, np.inf)
+    pins: dict[int, str] = {int(s): KERB for s in seeds}
+    heap = [(0.0, int(s)) for s in seeds]
+    dist[seeds] = 0.0
+    entered: set[int] = set()
+    pass_through = free | {BANK}
+    while heap:
+        d, u = heapq.heappop(heap)
+        if d > dist[u] or (u in pins and pins[u] != KERB and cls[u] != BANK):
+            continue
+        if cls[u] == RIBBON and d > reach_m:
+            continue
+        if cls[u] == CORRIDOR and int(piece[u]) not in entered:
+            entered.add(int(piece[u]))
+            for x in by_piece[int(piece[u])]:
+                if d < dist[x]:
+                    dist[x] = d
+                    heapq.heappush(heap, (d, x))
+        for v, w in adj[u]:
+            c = cls[v]
+            if c not in pass_through:
+                if not (c == KERB and v in pins):
+                    pins.setdefault(v, c)
+                continue
+            if c == BANK and BANK not in free:
+                pins.setdefault(v, BANK)
+            if d + w < dist[v]:
+                dist[v] = d + w
+                heapq.heappush(heap, (d + w, v))
+    net = np.isin(cls, list(free)) & np.isfinite(dist)
+    ribbon_far = (cls == RIBBON) & (dist > reach_m)
+    for v in np.nonzero(net & ribbon_far)[0]:
+        pins[int(v)] = EXIT
+    net &= ~ribbon_far
+    return _Walk(net, pins, dist, frozenset(entered))
+
+
+@_dc.dataclass(frozen=True)
+class GroundNetwork:
+    """The traced network and its profile (module docstring).  ``xy``
+    every route node, ``cls`` its class, ``net`` the network's nodes, ``z``
+    the profile (the pin's level on a pin, nan off both), ``pins`` ``{node:
+    pin class}``, ``ways`` ``{way: node run}``, ``limit`` each edge's grade
+    limit, ``conflicts`` the declared steps."""
+
+    xy: np.ndarray
+    cls: np.ndarray
+    net: np.ndarray
+    z: np.ndarray
+    pins: dict
+    ways: dict
+    edges: tuple
+    limit: np.ndarray
+    conflicts: tuple
+    report: dict
+
+    def level_at(self, way: int, pts) -> np.ndarray:
+        """THE PROFILE AT THE PROJECTION OF EACH POINT ON THAT WAY'S OWN
+        POLYLINE (spec v2 §2.2), linear between its nodes; nan where the
+        way is not traced there (a segment with an end off the profile)."""
+        pts = np.asarray(pts, float).reshape(-1, 2)
+        run = self.ways.get(int(way)) or ()
+        out = np.full(len(pts), np.nan)
+        if len(run) < 2 or not len(pts):
+            return out
+        P, Z = self.xy[list(run)], self.z[list(run)]
+        A, AB = P[:-1], P[1:] - P[:-1]
+        L2 = np.maximum((AB ** 2).sum(1), 1e-12)
+        t = np.clip((((pts[:, None, :] - A[None]) * AB[None]).sum(2)) / L2, 0.0, 1.0)
+        d = np.linalg.norm(pts[:, None, :] - (A[None] + t[..., None] * AB[None]), axis=2)
+        k = d.argmin(1)
+        tk = t[np.arange(len(pts)), k]
+        return Z[k] * (1.0 - tk) + Z[k + 1] * tk
+
+    def corridor_lines(self) -> dict[int, list]:
+        """``{way id: [segments]}``: each way's consecutive node pairs both
+        of which are CORRIDOR nodes of the network (the road the last stage
+        mints in a piece)."""
+        own = self.net & (self.cls == CORRIDOR)
+        out: dict[int, list] = {}
+        for wid, run in self.ways.items():
+            segs = [(tuple(self.xy[a]), tuple(self.xy[b]))
+                    for a, b in zip(run[:-1], run[1:], strict=True) if own[a] and own[b]]
+            if segs:
+                out[int(wid)] = segs
+        return out
+
+
+def _pieces_of(pts: np.ndarray, host: np.ndarray, pieces, standoff_m: float) -> np.ndarray:
+    """Per node the gap piece (index) it stands in or within ``standoff_m``
+    of, where no base face covers it; -1 elsewhere."""
+    out = np.full(len(pts), -1)
+    if not pieces:
+        return out
+    near = [p.buffer(max(standoff_m, 0.0) + 1e-6) for p in pieces]
+    free = np.nonzero(host < 0)[0]
+    if len(free):
+        pi, ti = shapely.STRtree(near).query(shapely.points(pts[free]), predicate="intersects")
+        out[free[pi]] = ti
+    return out
 
 
 def trace(pm_base, z_base, pieces: _t.Sequence, osm_ways, highways: _t.Iterable[str],
-          law: Law, *, reach_m: float = REACH_M,
-          standoff_m: float = 0.0) -> GroundNetwork | None:
-    """G0 + G1 (module docstring) on the base map ``pm_base`` / ``z_base``,
+          law: Law, *, surface: _t.Callable[[np.ndarray], np.ndarray],
+          rigid_level: _t.Callable[[np.ndarray], np.ndarray],
+          structure_roles: frozenset = frozenset(), dem=None, reach_m: float = REACH_M,
+          standoff_m: float = 0.0, bank_free: bool = False) -> GroundNetwork | None:
+    """N0 + N1 (module docstring) on the base map ``pm_base`` / ``z_base``,
     the gap ``pieces`` (polygons) and the mapped ``osm_ways`` of the ribbon
-    ``highways``; ``standoff_m`` the pieces' stand-off (a road node in it is
-    the piece's).  ``None``: no rigid block, no piece, or no kerb off its
-    floor by more than a storey -- nothing is traced."""
+    ``highways``.  ``surface(pts)``: the base's solved surface at each point
+    (nan off every face); ``rigid_level(pts)``: the nearest rigid face's
+    surface within the kerb reach; ``structure_roles``: the STRUCTURE
+    class's roles; ``dem``: the airport's DEM (``z(x, y)``; ``None``: the
+    vertices' DEM interpolated); ``bank_free``: a BANK node is free (spec
+    v2 §2.5, step S3).  ``None``: no rigid block, no piece, or no seed."""
     rig = _rigid_faces(pm_base)
     pieces = [p for p in pieces if p is not None and not p.is_empty]
     if not rig or not pieces:
@@ -439,73 +482,89 @@ def trace(pm_base, z_base, pieces: _t.Sequence, osm_ways, highways: _t.Iterable[
     if n == 0:
         return None
     host, poly_of = _hosts(pm_base, R.xy)
-    near = pu.buffer(max(standoff_m, 0.0) + 1e-6)
-    shapely.prepare(near)
-    in_piece = (host < 0) & shapely.contains_xy(near, R.xy[:, 0], R.xy[:, 1])
-    weld = near.buffer(_WELD_M)
-    welded = [fid for fid, f in pm_base.faces.items() if fid in poly_of
-              and f.role == "service_road" and is_osm_ribbon_ref(f.ref)
-              and poly_of[fid].intersects(weld)]
-    on_ribbon = np.isin(host, welded) & ~R.deck
-    free = in_piece | on_ribbon | R.deck
+    piece = _pieces_of(R.xy, host, pieces, standoff_m)
     kerb, wit = kerb_witness(pm_base, R.xy, R.ends, R.ways, rig, poly_of, reach_m)
-    members = collections.defaultdict(list)
-    for f, rep_f in landing_keys(pm_base, rig).items():
-        members[rep_f].append(f)
-    floor = _floor(pm_base, R.xy, pu.bounds)
-    level = _levels(pm_base, z_base, np.where(free, -1, host), R.xy)
-    edge = (~free) & (host < 0)
-    level[edge] = floor[edge]                                   # BOUNDARY
-    floor[on_ribbon] = _levels(pm_base, z_base, np.where(on_ribbon, host, -1),
-                               R.xy)[on_ribbon]
-    floor[R.deck] = np.nan
-    is_kerb = (kerb >= 0) & (wit != "on_landing") & free & ~R.deck
+    cls = node_classes(pm_base, host, piece, R.deck, kerb, wit, rig, structure_roles)
+    dem_z = _dem(dem, pm_base, R.xy, pu.bounds)
+    surf = np.asarray(surface(R.xy), float)
     kz = np.full(n, np.nan)
-    for fid in np.unique(kerb[is_kerb]):
-        m = is_kerb & (kerb == fid)
-        kz[m] = _face_level(pm_base, z_base, members.get(int(fid), [int(fid)]), R.xy[m])
+    is_kerb = cls == KERB
+    if is_kerb.any():
+        kz[is_kerb] = np.asarray(rigid_level(R.xy[is_kerb]), float)
+        _kerb_fallback(pm_base, z_base, rig, kerb, kz, R.xy, is_kerb & ~np.isfinite(kz))
+    on_ribbon = np.array([h >= 0 and is_osm_ribbon_ref(pm_base.faces[int(h)].ref)
+                          and pm_base.faces[int(h)].role == "service_road" for h in host])
+    ground = np.where(on_ribbon & np.isfinite(surf), surf, dem_z)
     storey = storey_m(law)
-    seed = is_kerb & np.isfinite(kz) & np.isfinite(floor) & (np.abs(kz - floor) > storey)
-    rep: dict = {"route_nodes": n, "free_nodes": int(free.sum()),
-                 "kerb_nodes": int(is_kerb.sum()), "seed_nodes": int(seed.sum()),
-                 "rigid_faces": len(rig), "storey_m": storey}
+    stand = np.abs(kz - ground)
+    seed = is_kerb & np.isfinite(stand) & (stand > storey)
+    rep: dict = {"route_nodes": n, "kerb_nodes": int(is_kerb.sum()),
+                 "seed_nodes": int(seed.sum()), "rigid_faces": len(rig), "storey_m": storey}
     if not seed.any():
         return None
     rungs = _rungs(law)
-    zone, srcs = _zone(pm_base, poly_of, kerb, seed, np.abs(kz - floor), R.xy, free, rungs[0])
-    pins = {int(i): float(kz[i]) for i in np.nonzero(zone & is_kerb & np.isfinite(kz))[0]}
-    for a, b, _w in R.edges:
-        for u, v in ((a, b), (b, a)):
-            if zone[v] and not zone[u]:
-                # the zone's exit: a standing face's level, the DEM at the
-                # patch edge, the route's own floor where it leaves the zone
-                z = level[u] if not free[u] else floor[u]
-                if np.isfinite(z):
-                    pins.setdefault(int(u), float(z))
-    lo, up, g_edge, bad = _ladder(n, R.edges, zone, pins, rungs)
-    target = np.full(n, np.nan)
-    sel = np.nonzero(zone)[0]
-    mid = 0.5 * (lo[sel] + up[sel])
-    fl = floor[sel]
-    t = np.where(np.isfinite(fl), np.clip(fl, lo[sel], np.maximum(lo[sel], up[sel])), mid)
-    t = np.where(np.isin(sel, bad), mid, t)
-    target[sel] = np.where(np.isfinite(t), t, np.nan)
-    grade = np.zeros(n)
-    for (a, b, _w), g in zip(R.edges, g_edge, strict=False):
-        if zone[a] and zone[b]:
-            grade[a], grade[b] = max(grade[a], g), max(grade[b], g)
-    conflict = np.zeros(n, bool)
-    conflict[bad] = True
-    corridor = zone & in_piece & np.isfinite(target)
-    dev = np.abs(target - floor)
-    rep.update({"zone_nodes": int(zone.sum()), "sources": srcs, "pins": len(pins),
-                "corridor_m": round(float(corridor.sum() * STEP_M)),
-                "ribbon_m": round(float((zone & on_ribbon).sum() * STEP_M)),
-                "lifted_m": round(float((zone & (dev > 0.5)).sum() * STEP_M)),
-                "lift_max_m": round(float(np.nanmax(dev[zone])), 2)
-                if np.isfinite(dev[zone]).any() else 0.0,
-                "conflict_nodes": int(conflict.sum()),
-                "by_grade_m": {f"{round(100 * g)}%": round(float((grade[zone] == g).sum()
-                                                                * STEP_M)) for g in rungs}})
-    return GroundNetwork(R.xy, target, corridor, R.way_of, grade, conflict,
-                         tuple(R.edges), rep)
+    reach = float(np.max(stand[seed])) / rungs[0]
+    free = FREE | ({BANK} if bank_free else frozenset())
+    W = _walk(R, cls, np.nonzero(seed)[0], piece, reach, free)
+    level = {RIGID: surf, AIRSIDE: surf, STRUCTURE: surf, CARRIED: surf, BANK: surf,
+             EXIT: surf, KERB: kz, BOUNDARY: dem_z}
+    pins = {v: float(level[c][v]) for v, c in W.pins.items() if np.isfinite(level[c][v])}
+    floor = np.full(n, np.nan)
+    floor[cls == CORRIDOR] = dem_z[cls == CORRIDOR]
+    rib = cls == RIBBON
+    floor[rib] = surf[rib]
+    half = float(law.tables.emit.road_profile.station_m)
+    prof = solve_profile(n, R.edges, W.net, pins, floor, rungs, pavement_fallback_cap(law),
+                         {v: _RANK.get(W.pins[v], 9) for v in pins}, half)
+    conflicts = tuple({**c, "cls": W.pins[c["pin"]], "xy": tuple(map(float, R.xy[c["pin"]]))}
+                      for c in prof.conflicts)
+    rep.update(_report(R, cls, W, seed, host, pm_base, prof, pins, dem_z, reach))
+    return GroundNetwork(R.xy, cls, W.net, prof.z, {v: W.pins[v] for v in pins},
+                         {int(k): tuple(v) for k, v in R.ways.items()}, tuple(R.edges),
+                         prof.limit, conflicts, rep)
+
+
+def _kerb_fallback(pm, z, rig, kerb, kz, xy, miss) -> None:
+    """A kerb the surface read misses (its landing outside the reader's
+    view) takes its witness landing's level at the landing's nearest ring
+    vertex (a held landing is flat: spec v1 §11.1)."""
+    members = collections.defaultdict(list)
+    for f, rep_f in landing_keys(pm, rig).items():
+        members[rep_f].append(f)
+    for i in np.nonzero(miss)[0]:
+        faces = members.get(int(kerb[i]), [int(kerb[i])])
+        ring = [v for f in faces for v in face_vertex_set(pm, pm.faces[f]) if v < len(z)]
+        if ring:
+            d = [math.dist(pm.vertices[v].xy, xy[i]) for v in ring]
+            kz[i] = float(z[ring[int(np.argmin(d))]])
+
+
+def _dem(dem, pm, pts: np.ndarray, bounds) -> np.ndarray:
+    """The DEM at ``pts`` (the airport's, else the vertices' interpolated)."""
+    if dem is None:
+        return _floor(pm, pts, bounds)
+    out = np.array([float(dem.z(float(x), float(y))) for x, y in pts])
+    miss = ~np.isfinite(out)
+    if miss.any():
+        out[miss] = _floor(pm, pts[miss], bounds)
+    return out
+
+
+def _report(R, cls, W, seed, host, pm, prof: Profile, pins, dem_z, reach) -> dict:
+    """The trace's published numbers (spec v2 §2.1 Report)."""
+    net = W.net
+    seed_host = collections.Counter(
+        "none" if host[v] < 0 else
+        ("collar" if str(pm.faces[int(host[v])].ref).endswith("#collar") else
+         str(pm.faces[int(host[v])].role)) for v in np.nonzero(seed)[0])
+    lift = np.abs(prof.z - dem_z)
+    return {"reach_m": round(reach, 1),
+            "network_m": {c: round(float(((cls == c) & net).sum() * STEP_M))
+                          for c in sorted(FREE | {BANK})},
+            "walked_m": {c: round(float(((cls == c) & np.isfinite(W.dist)).sum() * STEP_M))
+                         for c in CLASSES},
+            "seeds_by_host": dict(seed_host), "entered_pieces": len(W.entered),
+            "pins_by_class": dict(collections.Counter(W.pins[v] for v in pins)),
+            "pins_unread": len(W.pins) - len(pins),
+            "lift_max_m": round(float(np.nanmax(lift[net])), 2) if net.any() else 0.0,
+            "profile": prof.report}

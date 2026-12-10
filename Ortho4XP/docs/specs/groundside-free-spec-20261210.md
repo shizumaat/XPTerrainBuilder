@@ -270,6 +270,8 @@ owner. Rows 6-7 miss -> defect, fix, not a verdict.
 
 ## 5. Rounds (Opus lanes, spec-first, narrow; estimates are wall-clock)
 
+SUPERSEDED for the mechanism and the rounds by `docs/specs/groundside-network-spec-v2-20261210.md` (one-miss review of lgfr2; navscore bar ruled RULINGS 2026-12-10f).
+
 | round | effort | work | files | wall |
 |---|---|---|---|---|
 | R0 read | medium | scratch read on `learth1/{base,late}.pkl` + the nine captures (two-pass replay each, sequential, memory-gated): seat `by_source` and the T3 block's source; zone sources and area per airport at 3.0 m and 4.95 m; per kerb reach: run to zone exit / next rigid contact, grade needed; rigid-rigid conflicts; roads in zone without a ribbon (m). Reuse `tools/earthwork_proto/sweeps.py` (branch learth1) on the ROUTE graph only. Report against R0 GO | scratch only | 3-4 h |

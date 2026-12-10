@@ -3687,6 +3687,11 @@ def main() -> int:
                          "no_bridge_arm): the full map withholds its generated decks "
                          "too -- the whole replay is the no-bridge solve the 19s bar "
                          "(airside movers <= 0.05 m) is read against.  Never a build")
+    ap.add_argument("--no-ground-network", action="store_true",
+                    help="spec groundside-network-v2 \u00a74 MEASUREMENT ARM (pipeline/"
+                         "ground_network_stage.no_network_arm): nothing is traced, the "
+                         "last stages are the control's -- the matched control of a "
+                         "--late-from arm.  Never a build")
     ap.add_argument("--gap-free", action="store_true",
                     help="spec \u00a755 (4) THE BASE MAP: drop the \u00a753 gap pieces from the "
                          "classification before the map is built, as the build does "
@@ -3957,13 +3962,14 @@ def _dispatch(a, ap) -> int:
             if a.solved_out is not None:
                 _write_planar_only(res, a.solved_out)
             return 0
-        if a.no_bridge:
-            from auto_patch_v2.planar.deck_airside import no_bridge_arm
-            arm = no_bridge_arm()
-        else:
-            import contextlib
-            arm = contextlib.nullcontext()
-        with arm:
+        import contextlib
+        with contextlib.ExitStack() as arm:
+            if a.no_bridge:
+                from auto_patch_v2.planar.deck_airside import no_bridge_arm
+                arm.enter_context(no_bridge_arm())
+            if a.no_ground_network:
+                from auto_patch_v2.pipeline.ground_network_stage import no_network_arm
+                arm.enter_context(no_network_arm())
             return _replay_main(a, sites, wh, pl)
     ap.error("one of --capture / --replay")
     return 2

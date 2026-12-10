@@ -149,8 +149,13 @@ def _feet_ground(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> "float | N
 
 def _plan_ground(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> "float | None":
     """The ground under the piece's own plan, its authored ``y`` kept
-    (§16 (3), ``placement_boxes.ground_under``): a FOOTLESS piece's own
+    (§16 (3)): the median of the surface at its feet, else
+    ``placement_boxes.ground_under`` its boxes -- a FOOTLESS piece's own
     ground, and a soft row's (:func:`_soft_bodies`)."""
+    vals = [float(g) for p in parts for la, lo, _y in getattr(p, "feet", ()) or ()
+            for g in (surface(float(la), float(lo)),) if g is not None]
+    if vals:
+        return statistics.median(vals)
     from .placement_boxes import ground_under
     return ground_under(surface, [p.box for p in parts] if len(parts) > 1 else (),
                         _box(parts))

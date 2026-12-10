@@ -432,20 +432,19 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
 
 def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
     """A soft row's bodies (module doc), or ``None`` where it stays ONE ROW
-    SEAT as authored: X-Plane's landing stands every piece that stands on
-    the ground within the visibility bar of its own ground (I7), or a
-    ground or the landing does not read (an ``OBJECT_MSL`` row).
+    SEAT as authored: X-Plane's landing stands every piece authored on the
+    ground within the visibility bar of its own ground (I7), or a ground or
+    the landing does not read (an ``OBJECT_MSL`` row).
 
-    A piece STANDS ON THE GROUND where its bottom (its feet, else its
-    lowest ``y``) is authored at most the bar over the row's zero (PHLI's
-    terminal level 4 m under it, on ground 4 m down, stands); its own
-    ground is its feet on the ground (:func:`_feet_ground`), a footless
-    piece's the ground under its plan (:func:`_plan_ground`).  A piece
-    authored higher stands on something else, not on its own ground
-    (KDEN's sign text 0.55 m up on its frame, PHLI's steel 4 m up on the
-    terminal): it stays at the landing with the row's zero.  The pieces
-    the landing stands off their own ground leave on it (HECA's plates a
-    kilometre off their anchor)."""
+    A piece is AUTHORED ON THE GROUND where its bottom (its lowest foot,
+    else its lowest ``y``) lies at most the bar over the row's zero (PHLI's
+    terminal level 4 m under it, on ground 4 m down, is); its own ground
+    puts that bottom on the ground under its plan (:func:`_plan_ground`).
+    A piece authored higher stands on something else (PHLI's steel 4 m up
+    on the terminal) and stays at the landing with the row's zero, as does
+    one the landing already stands within the bar (KDEN's sign text, its
+    bottom 0.28 m up).  The rest leave on their own ground (HECA's plates
+    a kilometre off their anchor)."""
     land = _landing(row, ctx.surface)
     if land is None:
         return None
@@ -453,17 +452,18 @@ def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
     pieces = _pieces(m.parts, ctx.rec_of)
     zs, moved = [], False
     for ps in pieces:
-        feet = [f[2] for p in ps for f in getattr(p, "feet", ()) or ()]
-        bottom = min(feet) if feet else min(float(p.base_y) for p in ps)
+        feet = [float(f[2]) for p in ps for f in getattr(p, "feet", ()) or ()]
+        bottom = (min(feet) if feet else min(float(p.base_y) for p in ps)) - zy
         own = None
-        if bottom - zy <= _BAR_M:
-            own = _feet_ground(ps, ctx.surface) if feet else _plan_ground(ps, ctx.surface)
-            if own is None:
+        if bottom <= _BAR_M:
+            ground = _plan_ground(ps, ctx.surface)
+            if ground is None:
                 return None
-        if own is None or abs(own - zy - land) <= _BAR_M:
+            own = ground - bottom
+        if own is None or abs(own - land) <= _BAR_M:
             zs.append(land + zy)
         else:
-            zs.append(own)
+            zs.append(own + zy)
             moved = True
     if not moved:
         return None

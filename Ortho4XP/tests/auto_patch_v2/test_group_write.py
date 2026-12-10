@@ -153,9 +153,10 @@ def test_soft_row_anchored_far_off_its_plates_goes_to_their_own_ground():
     (s,) = gw.splits
     assert sorted(round(b.msl_z) for b in s.bodies) == [70, 100]
     assert {G.reason_of(b.anchor_reason) for b in s.bodies} == {"terrain_differs"}
-    # a sign's text authored 0.55 m up (its feet there) on level ground: the
-    # row's zero is on the ground under it, kept as authored (KDEN)
-    text = dataclasses.replace(_part(1, feet=((_LL[0], _LL[1], 0.55),)), base_y=0.55)
+    # a sign's text panel, its bottom 0.28 m up and its feet spread up its
+    # face, on level ground: kept as authored (KDEN's taxi sign text)
+    text = dataclasses.replace(_part(1, feet=((_LL[0], _LL[1], 0.275), (_LL[0], _LL[1], 0.578),
+                                              (_LL[0], _LL[1], 1.062))), base_y=0.275)
     plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [text]),))],
                  [_rec(8, (1,), cls="soft", z0=None)])
     gw = G.write_groups(plan, _dump(1), _flat(20.0), tol_m=0.3, reach_m=100.0,

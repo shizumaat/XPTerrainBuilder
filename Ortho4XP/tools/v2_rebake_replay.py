@@ -631,6 +631,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         coarsen_reach_m=getattr(law.tables.structures.placement,
                                 "coarsen_reach_m", 0.0),
         storey_m=_storey_m(law),
+        group_touch_m=getattr(law.tables.structures.placement, "touch_gap_m", 0.0),
         contact_eps_m=getattr(law.tables.structures.placement,
                               "contact_eps_m", 0.0),
         rigid_reach_m=getattr(law.tables.structures.placement,

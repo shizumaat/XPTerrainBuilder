@@ -30,15 +30,25 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
 * a non-rigid piece in such a row (a soft or isolated group's parts, parts
   no group reads) RIDES the rigid body its own ground agrees with within
   ``split_tol_m`` (or whose ground does not read), or holds it in the
-  air or buried as authored (``_rider``); the rest are cut
+  air -- only a piece authored a storey or more over the row's zero or
+  one that TOUCHES that body's groups (``group_touch``; owner RULINGS
+  2026-12-10e, 12-07a (6), 12-08l: a piece with a visible gap is a
+  separate object, a ground sheet links nothing) -- or buried as authored
+  (``_rider``); the rest are cut
   (``terrain_differs``), one file per set whose own-ground heights agree
   within ``split_tol_m`` and lie within ``coarsen_reach_m``
-  (``own_ground_coarsen.walk``);
+  (``own_ground_coarsen.walk``).  A piece with no foot reads the ground
+  under its own plan, its authored ``y`` kept (§16 (3),
+  ``placement_boxes.ground_under``);
 * an authored file spelling a seat-owned directive (``TILTED``) is rewritten
   once per resource without it (``seat_directive``);
 * a row with no rigid part made only of soft pieces and parts no group reads
-  (no line, no excepted class) is ONE ROW SEAT: kept whole as authored, never
-  cut (LDSP's approach-light row was 175 files);
+  (no line, no excepted class) is ONE ROW SEAT, kept whole as authored,
+  where X-Plane's own placement stands the row's zero within the
+  visibility bar of the ground under every piece (I7); else its pieces
+  leave on that ground, authored ``y`` kept, coarsened as above, so the
+  row is one MSL seat where they agree (owner RULINGS 2026-12-10e: HECA's
+  ground plates anchored a kilometre off and 6-37 m over their ground);
 * everything else -- rows holding a connector, bridge, pit or shell part, a
   free line with no rigid part, an isolated group alone, or a building group
   with no published zero -- stays with the per-body chain, counted by why.
@@ -57,6 +67,7 @@ import typing as _t
 from ..model.group_record import records_of
 from ..model.placement import Anchor, Body, Kept, MslSeat, PlacementRef, Split
 from .dsf import row_of
+from .placement_boxes import hull_of
 from .touch_graph import VETO_M
 
 __all__ = ["TAG", "MSL_WHY", "GroupWrite", "write_groups", "rest_of", "without_rows",
@@ -124,7 +135,7 @@ class _Body:
     gid: int
 
 
-def _own_ground(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> "float | None":
+def _feet_ground(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> "float | None":
     """The height the piece's map zero stands at on its own ground: the
     median of ``surface - y`` over its feet; ``None`` with no foot read."""
     vals = []
@@ -136,10 +147,17 @@ def _own_ground(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> "float | No
     return statistics.median(vals) if vals else None
 
 
+def _plan_ground(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> "float | None":
+    """The ground under the piece's own plan, its authored ``y`` kept
+    (§16 (3), ``placement_boxes.ground_under``): a FOOTLESS piece's own
+    ground, and a soft row's (:func:`_soft_bodies`)."""
+    from .placement_boxes import ground_under
+    return ground_under(surface, [p.box for p in parts] if len(parts) > 1 else (),
+                        _box(parts))
+
+
 def _box(parts: _t.Sequence[_t.Any]) -> tuple:
-    bs = [p.box for p in parts]
-    return (min(b[0] for b in bs), min(b[1] for b in bs),
-            max(b[2] for b in bs), max(b[3] for b in bs))
+    return hull_of(p.box for p in parts)
 
 
 def _rigid_bodies(by_gid: _t.Mapping[int, list], zg: _t.Mapping[int, float],
@@ -175,30 +193,50 @@ def _gap(a: tuple, b: tuple) -> float:
 
 
 def _rider(bodies: _t.Sequence[_Body], ps: list, z: "float | None", tol_m: float,
-           storey_m: float) -> "_Body | None":
+           storey_m: float, held: _t.Callable[[_Body, list], bool] = lambda b, ps: True
+           ) -> "_Body | None":
     """The rigid body a rest piece RIDES, or ``None`` (it leaves on its own
     ground): one whose height agrees with its own ground within ``tol_m``;
     else, a piece its plan-nearest body would hold a storey or more over
     its own ground is IN THE AIR (R2 review §4: a hanging piece of the
-    row, never dropped to the ground) and rides that body; a piece drawn
-    wholly under the row's zero (its top more than ``touch_graph.VETO_M``
-    under it, the footprint view's buried gap) that its plan-nearest body would hold a
-    storey or more UNDER its own ground is BURIED as authored and rides
+    row, never dropped to the ground) and rides that body where ``held``
+    says so (:func:`_held`: authored up there, or touching it) -- one
+    standing on its row's zero with a visible gap to the body is a
+    separate object on its own ground (owner RULINGS 2026-12-10e, 12-08l);
+    a piece drawn wholly under the row's zero (its top more than
+    ``touch_graph.VETO_M`` under it, the footprint view's buried gap) that
+    its plan-nearest body would hold a storey or more UNDER its own ground is BURIED as authored and rides
     that body (#2420: an LOD file's cube 51 m under its building; the
     ground hides it, so no visible gap parts it, RULINGS 2026-12-08l, and
     it is never surfaced as a file of its own, 12-07b); a piece whose
-    ground does not read rides the row's largest body."""
+    ground does not read rides the row's largest body.  A row with no
+    rigid body (``bodies`` empty) holds nothing up."""
+    if not bodies:
+        return None
     if z is None:
         return bodies[0]
     near = min(bodies, key=lambda b: abs(b.z - z))
     if abs(near.z - z) <= tol_m:
         return near
-    box = _box(ps)
-    host = min((b for b in bodies if b.gid >= 0), key=lambda b: _gap(_box(b.parts), box))
-    if storey_m > 0.0 and (z <= host.z - storey_m
+    host = _nearest(bodies, ps)
+    if storey_m > 0.0 and ((z <= host.z - storey_m and held(host, ps))
                            or (z >= host.z + storey_m and _top(ps) < -VETO_M)):
         return host
     return None
+
+
+def _held(host: _Body, ps: list, zy: float, ctx: "_Ctx") -> bool:
+    """A piece its host holds up (12-10e): authored a storey or more over
+    its row's zero (a hanging piece, an upper floor), or touching the
+    host's groups (``group_touch``; a ground sheet touches nothing)."""
+    up = min(float(p.base_y) for p in ps) - zy
+    return (ctx.storey_m > 0.0 and up >= ctx.storey_m) or ctx.touches(host, ps)
+
+
+def _nearest(bodies: _t.Sequence[_Body], ps: list) -> _Body:
+    """The rigid body nearest the piece in plan."""
+    box = _box(ps)
+    return min((b for b in bodies if b.gid >= 0), key=lambda b: _gap(_box(b.parts), box))
 
 
 def _top(parts: _t.Sequence[_t.Any]) -> float:
@@ -208,16 +246,31 @@ def _top(parts: _t.Sequence[_t.Any]) -> float:
 
 
 def _settle_rest(bodies: list[_Body], pieces: _t.Sequence[list], zy: float,
-                 ctx: "_Ctx") -> list[_Body]:
+                 ctx: "_Ctx", grounds: "_t.Sequence[float] | None" = None) -> list[_Body]:
     """The rest pieces ride a rigid body (:func:`_rider`) or leave on their
-    own ground, coarsened (module doc)."""
+    own ground, coarsened (module doc); ``grounds`` (a soft row's, one per
+    piece) replaces the reading of each piece's own ground."""
     from .own_ground_coarsen import walk
     tol_m, reach_m = ctx.tol_m, ctx.reach_m
     cand = []
-    for ps in pieces:
-        z = _own_ground(ps, ctx.surface)
+
+    def held(host: _Body, ps: list) -> bool:
+        return _held(host, ps, zy, ctx)
+
+    for k, ps in enumerate(pieces):
+        z = _feet_ground(ps, ctx.surface) if grounds is None else grounds[k]
+        if z is None and bodies:
+            # a footless piece stands on no foot of its own: held by its
+            # body (:func:`_held`), else on the ground under its plan (12-10e)
+            host = _nearest(bodies, ps)
+            if held(host, ps):
+                ctx.counts["g4_pieces_footless_held"] += 1
+                host.parts.extend(ps)
+                continue
+        if z is None:
+            z = _plan_ground(ps, ctx.surface)
         z = None if z is None else z - zy
-        host = _rider(bodies, ps, z, tol_m, ctx.storey_m)
+        host = _rider(bodies, ps, z, tol_m, ctx.storey_m, held)
         if host is not None:
             ctx.counts["g4_pieces_carried" if z is not None and abs(host.z - z) > tol_m
                        else "g4_pieces_ride"] += 1
@@ -296,13 +349,15 @@ def _directive(m: _t.Any, memo: dict) -> bool:
 class _Ctx:
     """The read-once state of one :func:`write_groups` call."""
 
-    def __init__(self, plan, records, surface, tol_m, reach_m, storey_m, write):
+    def __init__(self, plan, records, surface, tol_m, reach_m, storey_m, write,
+                 touch_m=0.0):
         self.rec_of = {int(q): r for r in records for q in r.pids}
         # I2: each row's file origin over its body's frame zero
         self.off = {(str(m.row), int(r.gid)): float(m.offset_m)
                     for r in records for m in r.members}
         self.surface, self.tol_m, self.reach_m, self.write = surface, tol_m, reach_m, write
-        self.storey_m = storey_m
+        self.storey_m, self.touch_m = storey_m, touch_m
+        self.plan, self.groups = plan, None
         self.by_gid = {int(r.gid): r for r in records}
         self.cuts: dict = {}
         self.directives: dict = {}
@@ -316,6 +371,16 @@ class _Ctx:
     def paved(self, gid: int) -> bool:
         r = self.by_gid.get(gid)
         return (getattr(r, "seat", None) or {}).get("source") in _PAVED
+
+    def touches(self, host: "_Body", ps: list) -> bool:
+        """The piece touches a group of ``host`` (``group_touch``), read
+        with its row's file origin at the host's height."""
+        if self.groups is None:
+            from .group_touch import GroupParts
+            self.groups = GroupParts(self.plan, self.by_gid, self.off, self.z0)
+        gids = {int(r.gid) for r in (self.rec_of.get(int(p.pid)) for p in host.parts)
+                if r is not None and r.cls in _SEATED}
+        return self.groups.touches(gids, ps, host.z, self.touch_m)
 
     def bar(self, g: int, h: int) -> float:
         """I3: the visibility bar between two bodies' heights."""
@@ -359,6 +424,27 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
     return bodies
 
 
+def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
+    """A soft row's bodies (module doc), or ``None`` where it stays ONE ROW
+    SEAT as authored: X-Plane's landing stands the row's zero within the
+    visibility bar of the ground under every piece (I7), or a ground or the
+    landing does not read (an ``OBJECT_MSL`` row).  The row's zero is its
+    author's ground, so each piece is read on the ground under its own
+    plan with its authored ``y`` kept (:func:`_plan_ground`): a sign's text
+    authored 0.55 m up on its frame stays there, never dropped to its feet
+    (KDEN's taxi sign text rows)."""
+    land = _landing(row, ctx.surface)
+    if land is None:
+        return None
+    zy = float(getattr(m, "zero_y", 0.0) or 0.0)
+    pieces = _pieces(m.parts, ctx.rec_of)
+    zs = [_plan_ground(ps, ctx.surface) for ps in pieces]
+    if any(z is None for z in zs) or all(abs(z - zy - land) <= _BAR_M for z in zs):
+        return None
+    ctx.counts["g4_authored_off_ground"] += 1
+    return _settle_rest([], pieces, zy, ctx, zs)
+
+
 def _reasons(bodies: _t.Sequence[_Body]) -> None:
     """Each body of a cut row names why the row is cut (§5.3): several
     groups (``multi_group``), a directive (``seat_directive``), else the
@@ -385,9 +471,11 @@ def _seat(idx: int, row: _t.Any, z: float) -> MslSeat:
                    float(row.heading_deg), round(z, 4), MSL_WHY)
 
 
-def _write_row(m: _t.Any, idx: int, row: _t.Any, ctx: _Ctx, out: dict) -> None:
-    """One rigid row: a row seat, or a cut (module doc)."""
-    bodies = _row_bodies(m, ctx)
+def _write_row(m: _t.Any, idx: int, row: _t.Any, ctx: _Ctx, out: dict,
+               bodies: "list[_Body] | None" = None) -> None:
+    """One rigid row (or a soft row's settled ``bodies``): a row seat, or a
+    cut (module doc)."""
+    bodies = bodies or _row_bodies(m, ctx)
     ref = PlacementRef(idx, str(row.def_path), float(row.lon), float(row.lat),
                        float(row.heading_deg))
     out["zeros"][idx] = tuple(round(b.z, 4) for b in bodies)
@@ -452,18 +540,20 @@ def _on_ground(m: _t.Any, idx: int, row: _t.Any, b: _Body, ctx: _Ctx, out: dict)
 
 
 def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: float,
-                 reach_m: float, storey_m: float = 0.0, write: bool = True) -> GroupWrite:
+                 reach_m: float, storey_m: float = 0.0, write: bool = True,
+                 touch_m: float = 0.0) -> GroupWrite:
     """G4 over ``plan`` (a rebake plan narrowed to ``dump``'s tile): the
     rows it writes, cuts or keeps whole, and the plan members it took (the
     caller passes the rest to ``placement_plan.build_splits``).  ``tol_m``
     is ``[placement] split_tol_m``, ``reach_m`` ``coarsen_reach_m`` and
     ``storey_m`` the one storey (``law.tables.storey_m``; 0: no piece is
-    read as in the air)."""
+    read as in the air); ``touch_m`` the touching gap (``[placement]
+    touch_gap_m``) a piece in the air must come within of its host."""
     records = records_of(plan)
     if not records:
         return GroupWrite(counts={"g4_records": 0})
     rows = list(getattr(dump, "placements", ()) or ())
-    ctx = _Ctx(plan, records, surface, tol_m, reach_m, storey_m, write)
+    ctx = _Ctx(plan, records, surface, tol_m, reach_m, storey_m, write, touch_m)
     out: dict[str, _t.Any] = {"msl": [], "splits": [], "frames": [], "kept": [], "zeros": {},
                               "landed": [], "cuts": []}
     taken, ids = set(), set()
@@ -478,11 +568,12 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
             if how.startswith("chain"):
                 continue
             ids.add(m.id)
-            if how == "authored":
+            soft = _soft_bodies(m, rows[idx], ctx) if how == "authored" else None
+            if how == "authored" and soft is None:
                 out["kept"].append(Kept(idx, m.resource, "g4_row_seat"))
             else:
                 n = len(out["kept"])
-                _write_row(m, idx, rows[idx], ctx, out)
+                _write_row(m, idx, rows[idx], ctx, out, soft)
                 if len(out["kept"]) == n:
                     taken.add(idx)
     files = tuple(f for fs in ctx.cuts.values() if fs for f in fs)

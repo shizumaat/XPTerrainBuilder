@@ -1,27 +1,21 @@
-# lt2glass resume (2026-12-09, paused for Mac sleep)
+# lt2glass (2026-12-09, closed)
 
-Branch `claude/lt2glass` from origin/claude/beta12-int (8421470a2).
+(1) DONE: `agp_floors.flush` asks the armed shared-repo guard first; test
+`test_agp_floors2090.py::test_an_armed_guard_refusal_is_asked_not_raised`
+red on the pre-fix file, green with the fix.
 
-## Done
-- (1) `agp_floors.flush` now ASKS the armed shared-repo guard first
-  (`elevation_access.downloads._write_refused_by_armed_guard`, the shared
-  helper the insets/coastline writers use) and drops a refused write,
-  instead of try/catch (the guard's `SharedRepoWriteBlocked` is a
-  RuntimeError, and a swallowed refusal fails the run).
-  Test: `tests/auto_patch_v2/test_agp_floors2090.py::test_an_armed_guard_refusal_is_asked_not_raised`
-  (11 passed with test_agp_riders2420). Not yet verified red-without-fix.
-
-## In flight
-- Nothing running.
-
-## Next (item 2: HECA T2_glass.obj unit:46 at 30.112118,31.412026, O6 -0.337 -> -7.71)
-1. `cd Ortho4XP && venv/bin/python tools/harness/frames.py list HECA` (lbuild12b = 1.0.619 good, lbuild12f/12h bad).
-2. Object-plan replay on this branch:
-   `venv/bin/python tools/v2_rebake_replay.py plan ...` (see `--help`) at the site; record T2_glass unit:46 dy and posts g53916 / g46821.
-3. Repeat with each suspect reverted (`git revert --no-commit`): lkdenfix c45a6d5c7
-   (agp_riders, buried-gap veto in footprint_view, group_write._rider), lldspB
-   (jetway_strip graded faces, walled), lunrouted, lphli. Find merge shas via
-   `git log --merges af73ce9bd..origin/claude/beta12-int`.
-4. Mechanism by intervention; fix if narrow, replay protected airports
-   (KEGE BIKF OMDB LGAV KBIL PHLI KDEN) per RULINGS 12-07d template.
-5. `tools/ratchets.py` before report.
+(2) HECA T2_glass unit:46 O6 -0.337 -> -7.71: ATTRIBUTED, NOT FIXED.
+- Instrument: replay `--sampler patch` reproduces the drawn reading
+  (O1 +35.84 / O6 -7.77 vs drawn +35.75 / -7.71); `--sampler graded` does not.
+- The worst cell is row 291 `Airport/T23/building_2_texture.obj`, a 2 m piece
+  (obj x -1438..-1402) at 30.114161,31.397447 standing at z0 91.26 (the road)
+  under pad building5 at ~98.6.  In 12b that piece was inside body b0 (243
+  verts, class long_connector, excluded from O3/O6 by 12-04c) at zero 91.65;
+  in 12f it is its own non-connector body (b2_421d6e4a, 210 verts) at 91.26.
+  Drawn height moved -0.39 m; the -7.4 m is an UNMASKING of a piece buried
+  in both builds.
+- Interventions (fresh capture, replay, patch-sampler plan): lkdenfix,
+  lunrouted, lphli, lheca3979 reverted -> unchanged; the GOOD sha 679dc1d1a's
+  own capture + replay -> -7.46 (same split).  No merge in the window causes
+  it; the 12b build's 2-body split is not reproduced by its own code's replay.
+- The defect is the ground: pad building5 covers the curb road under T23.

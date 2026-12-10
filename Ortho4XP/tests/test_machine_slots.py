@@ -467,6 +467,7 @@ def test_a_step_retaking_its_lent_slot_says_it_waits_too(session, monkeypatch):
 
 def test_a_queued_airport_is_a_waiter_the_pools_see(session):
     import concurrent.futures as cf
+
     from auto_patch import slot_gated_pool as GATED
     session(1)
     hold = SLOTS.try_take(1, what="airport ZZZA pool")

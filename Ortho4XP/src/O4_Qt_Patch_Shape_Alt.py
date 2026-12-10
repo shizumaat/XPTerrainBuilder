@@ -126,8 +126,9 @@ class ShapeAltBox(QWidget):
             notes.append("The arrow on the map points downhill; click its labels to edit.")
         else:
             self.level.show_value(_TITLES[found["form"]], (way.id, found["key"]), found["value"])
-            notes.append("Tag %s" % found["key"] + ("" if found["form"] == SA.ABSOLUTE
-                                                    else ": metres added to the ground under the shape."))
+            notes.append("Tag %s" % found["key"] + (
+                "" if found["form"] == SA.ABSOLUTE
+                else ": metres added to the ground under the shape."))
             if nodes_with_elevation > 0:
                 notes.append("%s nodes carry their own elevation; the build uses theirs."
                              % format(nodes_with_elevation, ","))

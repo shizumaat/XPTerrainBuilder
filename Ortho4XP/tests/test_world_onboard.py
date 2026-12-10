@@ -240,7 +240,11 @@ def test_both_convert_sections_say_the_same():
                 "dynamic": "dynamic"}[key]
         qt[name + "Title"], qt[name + "Hint"] = title, hint
         assert '("%s", %sTitle, %sHint)' % (key, name, name) in text
-    assert swift == qt
+    # the Qt window names the machine in its platform's word (lqtn1,
+    # ``O4_Platform_Words``); the Mac's words are the Swift ones
+    import O4_Platform_Words as WORDS
+    here, mac = WORDS.this_machine(), WORDS.this_machine("darwin")
+    assert swift == {k: v.replace(here, mac) for k, v in qt.items()}
     for piece in ('"Measuring"', '"Converting"', " of ", " tiles", '" · "'):
         assert piece in text, piece
     assert QTCONVERT.progress_line("move", 1, 4) == "Converting: 1 of 4 tiles"

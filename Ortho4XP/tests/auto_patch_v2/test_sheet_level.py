@@ -3,7 +3,6 @@ Q1): pieces, their grid's hold under the shade, and the bank-ref class."""
 from __future__ import annotations
 
 import numpy as np
-
 from auto_patch_v2.airport.sheet_level import _grid, sheet_pieces
 from auto_patch_v2.airport.underside_levels import _Contacts
 from auto_patch_v2.model.planar import is_bank_ref, is_sheet_ref

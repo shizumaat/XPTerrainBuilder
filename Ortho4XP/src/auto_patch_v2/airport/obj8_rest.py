@@ -66,6 +66,16 @@ def _rotate(axis: np.ndarray, deg: float) -> np.ndarray:
     return m
 
 
+#: the dataref an OBJ8 names for "no dataref": it never changes, so a
+#: command driven by it is a constant transform (issue #2421)
+_NO_DATAREF = (b"none", b"")
+
+
+def _driven(ref: bytes) -> bool:
+    """Whether a command's dataref can change (``none`` cannot)."""
+    return ref.strip().lower() not in _NO_DATAREF
+
+
 def _floats(toks: list[bytes], k: int) -> list[float] | None:
     try:
         return [float(t) for t in toks[1:1 + k]]
@@ -113,7 +123,8 @@ class AnimStack:
                 return
             a, b = np.array(f[0:3]), np.array(f[3:6])
             d = a if len(f) == 6 else _interp([(f[6], a), (f[7], b)], self.value(toks[9]))
-            self.moving |= len(f) == 8 and not np.allclose(a, b)
+            self.moving |= (len(f) == 8 and not np.allclose(a, b)
+                            and _driven(toks[9]))
             self.matrix = self.matrix @ _translate(d)
         elif kw == b"ANIM_rotate":
             f = _floats(toks, 7)
@@ -121,7 +132,7 @@ class AnimStack:
                 return
             deg = _interp([(f[5], np.array([f[3]])), (f[6], np.array([f[4]]))],
                           self.value(toks[8]))[0]
-            self.moving |= f[3] != f[4]
+            self.moving |= f[3] != f[4] and _driven(toks[8])
             self.matrix = self.matrix @ _rotate(np.array(f[0:3]), float(deg))
         elif kw == b"ANIM_trans_begin" and len(toks) >= 2:
             self._table = ("trans", None, toks[1], [])
@@ -136,14 +147,15 @@ class AnimStack:
             kind, axis, ref, keys = self._table
             self._table = None
             if keys:
-                self.moving |= any(not np.allclose(k[1], keys[0][1]) for k in keys)
+                self.moving |= _driven(ref) and any(
+                    not np.allclose(k[1], keys[0][1]) for k in keys)
                 q = _interp(keys, self.value(ref))
                 self.matrix = self.matrix @ (_translate(q) if kind == "trans"
                                              else _rotate(axis, float(q[0])) if axis is not None
                                              else np.eye(4))
         elif kw in (b"ANIM_hide", b"ANIM_show"):
             f = _floats(toks, 2)
-            self.moving = True
+            self.moving |= len(toks) < 4 or _driven(toks[3])
             if f is not None and len(toks) >= 4 and f[0] <= self.value(toks[3]) <= f[1]:
                 self.visible = kw == b"ANIM_show"
 

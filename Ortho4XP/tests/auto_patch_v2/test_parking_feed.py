@@ -22,13 +22,13 @@ for p in (ROOT / "src", ROOT / "tools" / "harness", ROOT / "tools",
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from auto_patch_v2.airport import osm as _osm                  # noqa: E402
-from auto_patch_v2.classify import load_rules                  # noqa: E402
-from auto_patch_v2.classify.evidence import build_evidence      # noqa: E402
-from auto_patch_v2.classify.sources import classify_sources     # noqa: E402
-from auto_patch_v2.law import Law                              # noqa: E402
-from auto_patch_v2.model.airport import OsmWay                 # noqa: E402
-from test_classify import _rect, _synthetic                    # noqa: E402
+from auto_patch_v2.airport import osm as _osm  # noqa: E402
+from auto_patch_v2.classify import load_rules  # noqa: E402
+from auto_patch_v2.classify.evidence import build_evidence  # noqa: E402
+from auto_patch_v2.classify.sources import classify_sources  # noqa: E402
+from auto_patch_v2.law import Law  # noqa: E402
+from auto_patch_v2.model.airport import OsmWay  # noqa: E402
+from test_classify import _rect, _synthetic  # noqa: E402
 
 _FEED = """<?xml version='1.0' encoding='UTF-8'?>
 <osm version="0.6" o4_tag_schema="2026-11-13">

@@ -24,13 +24,18 @@ name:
    ``TEXTURE`` + ``LOAD_CENTER`` + detail decals + ``SURFACE dirt``;
    (4)-(6) and the grid rule then judge it as any photo,
    :func:`image_name`);
-3. it carries NO PAVED ``SURFACE`` (:data:`PAVED_SURFACES`: pavement the
-   aircraft rolls on, drawn on purpose — a photo may carry ``SURFACE
-   grass``, the bumps of the ground it shows: issue #1943, 151 such tiles
-   at one pack) and is NOT ``WEATHER_TRANSPARENT`` (a translucent overlay —
-   dirt, skid marks, cracks — laid over pavement; measured 2026-11-06 on
-   the installed packs: every weathering decal carries it, no WED
-   orthophoto does);
+3. it is NOT ``WEATHER_TRANSPARENT`` (a translucent overlay — dirt, skid
+   marks, cracks — laid over pavement; measured 2026-11-06 on the
+   installed packs: every weathering decal carries it, no WED orthophoto
+   does).  Its ``SURFACE`` does not count against it: a photo's
+   ``SURFACE`` is the physics of the whole picture — grass, buildings,
+   harbour and pavement alike (issue #1943: 151 tiles at one pack carry
+   ``SURFACE grass``; issue #2421: one pack lays its whole field as 53
+   ``Aerial photo/<A..Q><1..4>.pol`` tiles, 32 of them ``SURFACE
+   concrete`` in ``LAYER_GROUP taxiways``, which this clause refused
+   until 2026-12-09, so they were neither offered for hiding nor kept
+   from being read as pavement).  The same photo is NO PAVEMENT WITNESS
+   (``network_pages``, #2421);
 4. its polygons are IMAGE-MAPPED NORTH-UP: every vertex carries its own
    texture coordinate (``BEGIN_POLYGON i 65535 4``, how WED lays an image
    on the ground) and the image's axes run along the meridians and
@@ -49,7 +54,8 @@ name:
    (``image_opacity.opaque_fraction`` at least :data:`MIN_OPAQUE`): a
    weathering overlay laid north-up is still a see-through decal.
 
-MEASURED 2026-11-06 over the 525 packs of the shared mod cache (the
+MEASURED 2026-11-06 (clause (3) then also refused a paved SURFACE) over
+the 525 packs of the shared mod cache (the
 installed packs' cached tile-DSF dumps): of 7,427 definitions passing
 (1)-(3), image-mapped and over an airport, 6,651 photo tiles pass and 5
 of 247 dirt/skid/tyre/shadow decals do; 529 photo tiles fail — 344 the
@@ -143,10 +149,9 @@ def image_name(header: _t.Mapping[str, str]) -> str:
 
 def is_ortho_header(header: _t.Mapping[str, str]) -> bool:
     """Witness (2) and (3): a draped polygon with one photo image
-    (:func:`image_name`), no paved surface, and not a weather-transparent
-    overlay."""
+    (:func:`image_name`) that is not a weather-transparent overlay,
+    whatever its ``SURFACE`` (#2421)."""
     return ("DRAPED_POLYGON" in header and bool(image_name(header))
-            and not paved_header(header)
             and "WEATHER_TRANSPARENT" not in header)
 
 

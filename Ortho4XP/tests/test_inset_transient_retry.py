@@ -19,13 +19,12 @@ import os
 import threading
 import time
 
-import pytest
-
 import O4_Airport_Elevation_Insets as INSETS
 import O4_File_Names as FNAMES
 import O4_Tile_Failures as FAIL
 import O4_UI_Utils as UI
 import O4_Unpatched_Airports as UNPATCHED
+import pytest
 from elevation_access import base as ea_base
 from elevation_access import definitions as ea_definitions
 from elevation_access import failures as ea_failures

@@ -253,3 +253,22 @@ def test_a_footprint_the_route_rule_refused_keeps_its_ground_out_of_the_mint():
     assert piece.distance(ring) == pytest.approx(0.95 + ident, abs=0.02)
     bare, _s, _ = _mint(_airport(box(-20, -20, 120, 140)), [apron])
     assert bare[0][2].intersection(ring).area == pytest.approx(ring.area)
+
+
+def test_the_airport_boundary_bounds_the_sheet():
+    """#2421 (PHNL): a pack page is minted only inside the apt.dat boundary
+    + ``[dsf_pavement] boundary_buffer_m``, the gate a pavement source
+    meets; a photo tile reaching 1 km past it gave 1.15 km2 of apron."""
+    import dataclasses as dc
+    apron = _cell(0, "apron", "pav1", box(0, 0, 100, 50))
+    sheet = box(-20, -20, 120, 1000)
+    ev = dc.replace(_evidence(), boundary=box(-50, -50, 150, 150))
+    out, stats, _ = _mint(_airport(sheet), [apron], ev)
+    reach = 150 + RULES.dsf_pavement.boundary_buffer_m
+    assert out and all(p.bounds[3] <= reach + 1e-6 for _r, _ref, p, *_ in out)
+    assert stats["gap_sheet_outside_boundary_m2"] == pytest.approx(
+        140 * (1000 - reach), rel=0.01)
+    # no boundary: the sheet is minted as it stands
+    out, stats, _ = _mint(_airport(sheet), [apron])
+    assert max(p.bounds[3] for _r, _ref, p, *_ in out) > 900
+    assert "gap_sheet_outside_boundary_m2" not in stats

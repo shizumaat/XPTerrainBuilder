@@ -86,6 +86,12 @@ RUN_ENVIRONMENT: dict[str, str] = {
         "scheduling only",
     "O4_MEMORY_LEDGER_ANNOUNCED":
         "the ledger's log line was printed in this process tree — logs only",
+    "O4_JOB_ADMITTED":
+        "an admitted lane job's children inherit its admission "
+        "(O4_Machine_Jobs) — scheduling only",
+    "O4_MACHINE_WATCH":
+        "0 turns the machine watch off for a process tree (O4_Machine_Watch; "
+        "the test suite) — scheduling only",
     "O4_MACHINE_SLOTS_UNGATED":
         "a slot session that proves mechanics (the pool self-check) skips "
         "the live memory gate — scheduling only",

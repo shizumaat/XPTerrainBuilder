@@ -243,7 +243,8 @@ def test_the_rule_read_on_a_real_map_gives_the_recorded_counts():
     # RE-RECORDED (lane lgap12): (114, 34, 95, 9) -> (119, 34, 99, 9) is
     # grouping stage 4 (103b0cfa7, RULINGS 2026-12-02a: four more parts)
     # and the la2 merge 99f42ee29 (RULINGS 2026-12-04g: the 250 m2 gap:44 at
-    # 30.1257, 31.3959, ``test_gap_apron``, one part more); -> (119, 35, 102, 194) is l2415 (a09db9d86,
+    # 30.1257, 31.3959, ``test_gap_apron``, one part more);
+    # -> (119, 35, 102, 194) is l2415 (a09db9d86,
     # RULINGS 2026-12-09d: the §27 taxi-hosted flip only where a taxi route
     # reaches the face): a reverted face grows the road piece now gap:21
     # 871 -> 964 m2 (the old gap:21, 940 m2, moves to gap:22), and against

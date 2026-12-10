@@ -62,12 +62,13 @@ import dataclasses as _dc
 import math as _math
 import typing as _t
 
-from ..classify.fence_division import page_of
+from ..geom.exact import hypot, sq
+from ..geom.rotated_rect import rotated_rectangle
 from ..geom.trend import Trend, trend_of
 from ..law import Law
 from ..law.inset_class import lidar_credible
 from ..law.tables import is_rigid_role, pavement_fallback_cap, role_cap
-from ..model.planar import PlanarMap
+from ..model.planar import PlanarMap, page_of
 from .runway_profile import dem_degraded
 from .runway_yield import TaxiYield
 
@@ -221,7 +222,7 @@ def _deck_pages(pm: PlanarMap) -> set[str]:
     never the ground the page runs on -- and every cut deck's AT-GRADE plan
     (``planar/deck_span_cut.MARK``: the carried taxiway itself; census
     #2418, EGLL ``obj11750`` read 4.8 % off the road cut beneath it)."""
-    from ..planar.deck_span_cut import MARK
+    from ..model.planar import DECK_AT_GRADE_MARK as MARK
     from .deck_anchor import blind, deck_holes
     out = {page_of(f.ref) for f in pm.faces.values() if f.ref.startswith(MARK)}
     holes = deck_holes(pm)
@@ -255,10 +256,10 @@ def _hosted_pages(pm: PlanarMap, routed: set[str]) -> set[str]:
 def _axis(poly) -> tuple[tuple[float, float], tuple[float, float], float, float]:
     """``(origin, unit, length, width)`` of ``poly``'s minimum rotated
     rectangle, the unit along its long side."""
-    rect = list(poly.minimum_rotated_rectangle.exterior.coords)[:4]
+    rect = list(rotated_rectangle(poly).exterior.coords)[:4]
     (x0, y0), (x1, y1), (x2, y2) = rect[0], rect[1], rect[2]
-    a = _math.hypot(x1 - x0, y1 - y0)
-    b = _math.hypot(x2 - x1, y2 - y1)
+    a = hypot(x1 - x0, y1 - y0)
+    b = hypot(x2 - x1, y2 - y1)
     if a >= b:
         u = ((x1 - x0) / a, (y1 - y0) / a) if a > 0 else (1.0, 0.0)
         return (x0, y0), u, a, b
@@ -299,7 +300,7 @@ def _page_ground(poly, dem, step: float, window: float) -> _PageGround | None:
         zm = _math.fsum(z for _t, z in row) / len(row)
         level.append((s, zm))
         mid.append((s, tm))
-        stt = _math.fsum((t - tm) ** 2 for t, _z in row)
+        stt = _math.fsum(sq(t - tm) for t, _z in row)
         if len(row) >= 2 and stt > 0.0:
             cross.append((s, _math.fsum((t - tm) * (z - zm) for t, z in row) / stt))
     tr = trend_of(level, window)

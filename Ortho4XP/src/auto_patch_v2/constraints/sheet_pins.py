@@ -35,9 +35,8 @@ def sheet_pins(planar: _t.Any, law: _t.Any, seats: _t.Sequence[_t.Any],
     its own law (a road is level across and benches into the sheet's
     bank, spec §6), the sheet's own vertices beside it hold the sheet."""
     from .pads import rigid_roles
-    from ..airport.sheet_level import SHEET_KIND
     from ..geom.terrain_deck import UNDER_M
-    from ..model.planar import SHEET_SUFFIX, face_vertex_set
+    from ..model.planar import SHEET_KIND, SHEET_SUFFIX, face_vertex_set
     lands = getattr(planar.registries, "landings", None) or {}
     recs = {ref + SHEET_SUFFIX: rec for ref, rec in lands.items()
             if rec.get("kind") == SHEET_KIND}

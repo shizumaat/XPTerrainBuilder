@@ -13,7 +13,6 @@ the per-share zero, spec one-seat A2); the §16b census reads no water as
 ground either."""
 from __future__ import annotations
 
-
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import placement_census as PC
 

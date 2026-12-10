@@ -182,8 +182,9 @@ def test_two_anchors_400_m_apart_touch_where_xplane_draws_them(scaled):
 
 
 def test_two_anchors_touch_in_the_unit_frame():
-    from auto_patch_v2.airport.cluster_profile import profile_job
     from types import SimpleNamespace as NS
+
+    from auto_patch_v2.airport.cluster_profile import profile_job
     _m, a, b = _two_plates(True)
     plane = {"planes": [{"y": 0.0}]}
     unit = NS(anchor=a, members=[NS(base_profile=plane, origin=a, heading_deg=0.0, parts=()),

@@ -216,6 +216,9 @@ def sheet(report: dict) -> str:
 
 
 def main(argv=None) -> int:
+    # the console is UTF-8 before anything prints (#171, #125)
+    import O4_Console_Encoding as _o4console
+    _o4console.configure_console_streams()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tile-dir", required=True, help="the built tile (its Earth nav data DSF)")
     ap.add_argument("--pack", action="append", default=[], help="the written airport pack (copy)")

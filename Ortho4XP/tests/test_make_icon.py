@@ -128,9 +128,9 @@ def test_qt_icon_source_is_the_mac_app_icns_art():
     AppImage) must be the same artwork, pixel-equal at 64 px."""
     from PIL import Image, ImageChops
 
-    make_app = (REPO_ROOT / "scripts" / "make_app.sh").read_text()
+    make_app = (REPO_ROOT / "scripts" / "make_app.sh").read_text(encoding="utf-8")
     assert "Ortho4XP/Utils/icons/Ortho4XP.icns" in make_app
-    assert f'"{APP_ICON.name}"' in MAKE_ICON.read_text()
+    assert f'"{APP_ICON.name}"' in MAKE_ICON.read_text(encoding="utf-8")
     def flat(image):  # over white: RGB under transparent pixels is noise
         rgba = image.convert("RGBA").resize((64, 64), Image.LANCZOS)
         white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))

@@ -30,7 +30,7 @@ from shapely.ops import unary_union
 from ..law import Law
 from ..law.tables import storey_m
 
-__all__ = ["TOUCH_M", "walled_aprons", "rises"]
+__all__ = ["TOUCH_M", "walled_aprons", "rising_aprons"]
 
 #: a part touches the airside / another part within this plan distance
 #: (the contact band group records read, ``group_record`` TOUCH)
@@ -75,7 +75,17 @@ def walled_aprons(airport: _t.Any, law: Law) -> tuple[_WalledApron, ...]:
 _DEM_STEP_M = 5.0
 
 
-def rises(wa: _WalledApron, rec: _t.Any, dem: _t.Any, law: Law) -> bool:
+def rising_aprons(airport: _t.Any, law: Law) -> tuple[_WalledApron, ...]:
+    """Every walled apron (:func:`walled_aprons`) the pre-solve gate
+    (:func:`_rises`) admits: the ONE list the cut (``planar/walled_cut``)
+    and the rise (``constraints/walled_apron_rise``, handed it by the
+    pipeline) read."""
+    recs = {r.gid: r for r in getattr(airport, "group_records", ()) or ()}
+    return tuple(wa for wa in walled_aprons(airport, law)
+                 if _rises(wa, recs.get(wa.gid), getattr(airport, "dem", None), law))
+
+
+def _rises(wa: _WalledApron, rec: _t.Any, dem: _t.Any, law: Law) -> bool:
     """THE PRE-SOLVE GATE, read by the cut and the rise alike: the group
     record's estimated door level (``z0_est`` + the door ``y``) over the
     DEM median across the pocket by more than ``floor_split_m``.  Measured

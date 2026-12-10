@@ -854,9 +854,11 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         _say(_gs_line(icao, rep[_GS]), out)
         # RULINGS 2026-12-09n (owner choice B): a wall-enclosed apron rises
         # to its group's door level (``constraints/walled_apron_rise``)
+        from ..airport.walled_apron import rising_aprons
         from ..constraints.walled_apron_rise import REPORT_KEY as _WA
         from ..constraints.walled_apron_rise import walled_apron_rise
-        wa_fixed, rep[_WA] = walled_apron_rise(pm, law, airport, cs2, lv1,
+        wa_fixed, rep[_WA] = walled_apron_rise(pm, law, rising_aprons(airport, law),
+                                               cs2, lv1,
                                                rep[_GS].get("seats") or ())
         if wa_fixed:
             rep["stage2_fixed"] = {**wa_fixed, **(rep.get("stage2_fixed") or {})}

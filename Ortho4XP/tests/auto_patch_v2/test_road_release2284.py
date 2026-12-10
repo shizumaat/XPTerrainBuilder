@@ -69,7 +69,10 @@ def _xy(pm, v):
 
 def test_a_mouth_pair_yields_two_mouths_do_not(law, built):
     from auto_patch_v2.constraints.public_road_release import (
-        RELEASE_SLACK, _release_sets, terrain_release)
+        RELEASE_SLACK,
+        _release_sets,
+        terrain_release,
+    )
     pm, road, shared = built
     rel, mouths = _release_sets(pm, law)
     assert shared and set(shared) <= mouths and not (rel & mouths)
@@ -86,7 +89,10 @@ def test_a_mouth_pair_yields_two_mouths_do_not(law, built):
 
 def test_the_contact_row_off_the_lot_yields_to_the_target(law, built):
     from auto_patch_v2.constraints.public_road_release import (
-        CONTACT_HEAD, RELEASE_SLACK, terrain_release)
+        CONTACT_HEAD,
+        RELEASE_SLACK,
+        terrain_release,
+    )
     pm, road, shared = built
     rel = [v for v in pm.road_ramp_z if _xy(pm, v)[0] > 100.0]
     v = rel[0]

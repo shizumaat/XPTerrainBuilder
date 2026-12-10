@@ -245,7 +245,8 @@ def room_for_copy(ram_gb: float | None, reader: _t.Callable[..., Reading] = _rea
     one (x :data:`COPY_MARGIN`) above the free floor — the question a stage
     asks before it runs a copy of the build's own work in a worker (the
     derive run ahead, ``pipeline/stage_one_ahead``).  ``(answer, the
-    reading as a phrase)``; a reading that cannot be made says yes (the pool's own bounds and the ceilings
+    reading as a phrase)``; a reading that cannot be made says yes (the
+    pool's own bounds and the ceilings
     above still hold)."""
     try:
         r = reader(())

@@ -939,10 +939,19 @@ def admits(need_gb: float, headroom_gb: float, *, idle: bool = False,
     # which is far lower than the available memory"): what builds have
     # booked and not yet grown into is what stands between the free
     # memory and the need; the pressure only when it is what refuses.
+    # #2374: every term of the rule, X-Plane's allowance and the app's
+    # room included ("needs 18 GB, 60 GB free ... yet it waits").
+    xplane = _xplane_reserve(snap)
     text = ("needs %s GB, %s GB free, %s GB kept free, %s GB booked by"
-            " builds and not yet in use; holding: %s%s%s"
+            " builds and not yet in use%s%s; holding: %s%s%s"
             % (_gb(need_gb), _gb(snap.free_gb), _gb(headroom_gb),
-               _gb(booked), holders_text(snap),
+               _gb(booked),
+               ", %s GB set aside for X-Plane to grow to %s GB"
+               % (_gb(xplane), _gb(BUDGET["xplane_expected_gb"]))
+               if xplane > 0.0 else "",
+               ", %s GB left for the app's step" % _gb(room)
+               if room > 0.0 else "",
+               holders_text(snap),
                "; " + strain if strain else "",
                "; the app goes first" if yields else ""))
     return Verdict(ok=ok, spare_gb=spare,

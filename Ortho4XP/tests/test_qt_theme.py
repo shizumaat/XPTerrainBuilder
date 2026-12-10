@@ -95,9 +95,24 @@ def test_the_census_sees_a_literal():
     assert not CHROME_LOOK.search("# issue #827")
 
 
+def _flush_deletes():
+    """Run the deferred deletes: ``deleteLater`` outside an event loop
+    leaves the widget alive, and every scheme change below re-tints
+    every live widget (``THEME._refresh``)."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.fixture(scope="module")
 def qapp():
     app = QApplication.instance() or QApplication([])
+    # the windows earlier test modules left behind: each would be
+    # re-tinted at every appearance change here (264 s of the Linux
+    # runner's Qt step, 384 s of the Windows one's 900 s)
+    for widget in app.topLevelWidgets():
+        widget.close()
+        widget.deleteLater()
+    _flush_deletes()
     THEME.install(app)
     yield app
     THEME.set_appearance("system")
@@ -203,6 +218,7 @@ def window(qapp, tmp_path, monkeypatch):
         win._building = False
         win.close()
         win.deleteLater()
+        _flush_deletes()
         sys.stdout = saved_stdout
         THEME.set_appearance("system")
 

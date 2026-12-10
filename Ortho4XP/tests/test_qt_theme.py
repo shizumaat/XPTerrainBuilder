@@ -239,6 +239,22 @@ def _shot(widget, name):
     return image
 
 
+def _scheme_facts(window, image) -> dict:
+    """What a wrong scheme is read from: the platform's answer, the
+    palettes in force and the widget the edge colour was taken from."""
+    edge = window.childAt(image.width() - 3, image.height() // 2)
+    app = QApplication.instance()
+    return {
+        "style": app.style().name(),
+        "colorScheme": app.styleHints().colorScheme().name,
+        "own_palette": THEME._State.own_palette,
+        "app_window": app.palette().color(QPalette.Window).name(),
+        "window_window": window.palette().color(QPalette.Window).name(),
+        "edge_widget": type(edge).__name__ if edge else None,
+        "edge_drawn": _window_color(image).name(),
+    }
+
+
 def _window_color(image) -> QColor:
     """The commonest color along the picture's right edge (window chrome)."""
     counts = {}
@@ -255,6 +271,7 @@ def test_the_window_settings_and_a_box_draw_in_the_scheme(window, scheme):
     window.show()
     THEME.set_appearance(scheme)
     images = {"main": _shot(window, "%s-main" % scheme)}
+    facts = _scheme_facts(window, images["main"])
     dialog = QTSET.SettingsWindow(window.prefs, [], window.output_dir(), window)
     try:
         dialog.show()
@@ -273,7 +290,7 @@ def test_the_window_settings_and_a_box_draw_in_the_scheme(window, scheme):
     for name, image in images.items():
         assert not image.isNull() and image.width() > 50, name
         dark = _window_color(image).lightness() < 128
-        assert dark == (scheme == "dark"), name
+        assert dark == (scheme == "dark"), (name, facts)
 
 
 def test_settings_offers_the_appearance_choice(window, appearance):

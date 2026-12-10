@@ -44,11 +44,12 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   once per resource without it (``seat_directive``);
 * a row with no rigid part made only of soft pieces and parts no group reads
   (no line, no excepted class) is ONE ROW SEAT, kept whole as authored,
-  where X-Plane's own placement stands the row's zero within the
-  visibility bar of the ground under every piece (I7); else its pieces
-  leave on that ground, authored ``y`` kept, coarsened as above, so the
-  row is one MSL seat where they agree (owner RULINGS 2026-12-10e: HECA's
-  ground plates anchored a kilometre off and 6-37 m over their ground);
+  where X-Plane's own placement stands every piece authored on the
+  ground within the visibility bar of its own ground (I7); else those
+  pieces leave on their own ground, coarsened as above, so the row is one
+  MSL seat where they agree (``_soft_bodies``; owner RULINGS 2026-12-10e:
+  HECA's ground plates anchored a kilometre off and 6-37 m over their
+  ground);
 * everything else -- rows holding a connector, bridge, pit or shell part, a
   free line with no rigid part, an isolated group alone, or a building group
   with no published zero -- stays with the per-body chain, counted by why.
@@ -431,32 +432,40 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
 
 def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
     """A soft row's bodies (module doc), or ``None`` where it stays ONE ROW
-    SEAT as authored: X-Plane's landing stands every piece within the
-    visibility bar of its own ground (I7), or a ground or the landing does
-    not read (an ``OBJECT_MSL`` row).
+    SEAT as authored: X-Plane's landing stands every piece that stands on
+    the ground within the visibility bar of its own ground (I7), or a
+    ground or the landing does not read (an ``OBJECT_MSL`` row).
 
-    A piece stands on its own ground at the landing where EITHER reading
-    agrees: its feet on the ground (:func:`_feet_ground`: PHLI's terminal
-    level authored 4.1 m under its zero, on ground 4.1 m down) or the
-    row's zero on the ground under it, its authored ``y`` kept
-    (:func:`_plan_ground`: KDEN's sign text authored 0.55 m up on its
-    frame).  A piece standing there stays at the landing; one neither
-    reading stands there leaves on the ground under it, authored ``y``
-    kept (HECA's plates a kilometre off their anchor)."""
+    A piece STANDS ON THE GROUND where its bottom (its feet, else its
+    lowest ``y``) is authored at most the bar over the row's zero (PHLI's
+    terminal level 4 m under it, on ground 4 m down, stands); its own
+    ground is its feet on the ground (:func:`_feet_ground`), a footless
+    piece's the ground under its plan (:func:`_plan_ground`).  A piece
+    authored higher stands on something else, not on its own ground
+    (KDEN's sign text 0.55 m up on its frame, PHLI's steel 4 m up on the
+    terminal): it stays at the landing with the row's zero.  The pieces
+    the landing stands off their own ground leave on it (HECA's plates a
+    kilometre off their anchor)."""
     land = _landing(row, ctx.surface)
     if land is None:
         return None
     zy = float(getattr(m, "zero_y", 0.0) or 0.0)
     pieces = _pieces(m.parts, ctx.rec_of)
-    zs = []
+    zs, moved = [], False
     for ps in pieces:
-        plan = _plan_ground(ps, ctx.surface)
-        if plan is None:
-            return None
-        feet = _feet_ground(ps, ctx.surface)
-        on = any(z is not None and abs(z - zy - land) <= _BAR_M for z in (feet, plan))
-        zs.append(land + zy if on else plan)
-    if all(z == land + zy for z in zs):
+        feet = [f[2] for p in ps for f in getattr(p, "feet", ()) or ()]
+        bottom = min(feet) if feet else min(float(p.base_y) for p in ps)
+        own = None
+        if bottom - zy <= _BAR_M:
+            own = _feet_ground(ps, ctx.surface) if feet else _plan_ground(ps, ctx.surface)
+            if own is None:
+                return None
+        if own is None or abs(own - zy - land) <= _BAR_M:
+            zs.append(land + zy)
+        else:
+            zs.append(own)
+            moved = True
+    if not moved:
         return None
     ctx.counts["g4_authored_off_ground"] += 1
     return _settle_rest([], pieces, zy, ctx, zs)

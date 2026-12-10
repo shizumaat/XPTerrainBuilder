@@ -171,13 +171,17 @@ def test_a_scheme_switch_reaches_every_tagged_widget(appearance):
 
 
 def test_system_takes_the_module_palette_away(appearance):
+    # the platform's own palette, whatever it is: the style's standard one
+    # on Fusion, the platform theme's under windows11 (#efefef, not the
+    # style's #d4d0c8 -- the Windows runner, 2026-12-10)
     app = QApplication.instance()
+    appearance("system")
+    platform = app.palette().color(QPalette.Window)
     appearance("dark")
     assert app.palette().color(QPalette.Window).lightness() < 128
     appearance("system")
-    assert THEME.appearance() == "system"
-    assert app.palette().color(QPalette.Window) == app.style().standardPalette().color(
-        QPalette.Window)
+    assert THEME.appearance() == "system" and not THEME._State.own_palette
+    assert app.palette().color(QPalette.Window) == platform
 
 
 def test_notes_follow_the_text_size(qapp):

@@ -86,6 +86,10 @@ class Inputs:
     dem_frame: str = "production"
     #: ``--allow-degraded-dem``: accept a cold production frame KNOWINGLY.
     allow_degraded_dem: bool = False
+    #: Issue #2426: elevation providers resting from a refusal that the
+    #: user chose to build without (the app's "Build now" answer) -- their
+    #: absence is no cold frame; the provenance records the degrade.
+    excused_dem_providers: tuple = ()
     #: PRE-COMPOSED production tile rasters, keyed ``(lat, lon)`` — the
     #: core ``O4_DEM_Utils.DEM`` objects a HOSTING tile build has already
     #: prepared (the tile driver's ``tile.dem``, the very surface
@@ -770,7 +774,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                                         inputs.osm_root, inputs.xplane_root,
                                         allow_degraded=inputs.allow_degraded_dem,
                                         seed_tiles=inputs.production_dem_tiles,
-                                        core_hosted=inputs.core_hosted)
+                                        core_hosted=inputs.core_hosted,
+                                        excused_providers=inputs.excused_dem_providers)
     elif inputs.elevation_root and inputs.dem_frame == "authored":
         dem = _dem.load_dem(frame, inputs.elevation_root, icao, inputs.feather_m)
     elif inputs.elevation_root:

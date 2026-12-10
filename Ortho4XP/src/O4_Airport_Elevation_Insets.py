@@ -9541,8 +9541,39 @@ def unanswered_inset_providers(lat, lon, icao, required_box,
     return unanswered
 
 
+def resting_inset_providers(lat, lon, icao, required_box,
+                            providers_config="auto", now=None):
+    """``(resting, fallback)`` when EVERY provider the frame check finds
+    unanswered for ``icao`` (:func:`unanswered_inset_providers`) is only
+    resting from a refusal (:mod:`elevation_access.refusal_rest`), else
+    ``([], None)``.  ``fallback`` is the provider code of the cached
+    lower-ranked raster the airport would solve on now, ``None`` for the
+    base DEM.  Issue #2426 (RULINGS 2026-12-10d): that state is the
+    user's choice -- wait for the rest to end, or build now on the
+    fallback -- never a hard stop in the app."""
+    unanswered = unanswered_inset_providers(lat, lon, icao, required_box,
+                                            providers_config)
+    resting = [code for code in unanswered
+               if ea_refusal_rest.resting_refusal(code, now) is not None]
+    if not resting or len(resting) != len(unanswered):
+        return ([], None)
+    paths = cached_inset_paths_for_icao(lat, lon, icao, providers_config)
+    return (resting,
+            _inset_provider_code_from_path(paths[0]).upper() if paths
+            else None)
+
+
+def inset_index_boxes(lat, lon):
+    """``{ICAO: bounding_box}`` of the tile's inset index records that
+    carry a four-value box (one JSON read)."""
+    return {str(icao).upper(): record["bounding_box"]
+            for (icao, record) in _read_index(lat, lon).items()
+            if isinstance(record, dict)
+            and len(record.get("bounding_box") or ()) == 4}
+
+
 def airport_inset_frame_problem(lat, lon, icao, required_box,
-                                providers_config="auto"):
+                                providers_config="auto", excused=()):
     """Why THIS airport's elevation inset cannot serve a build over
     ``required_box``, as ``(kind, text)``, or ``None`` when it can.
 
@@ -9568,6 +9599,10 @@ def airport_inset_frame_problem(lat, lon, icao, required_box,
                           refusal: the airport solves on the base DEM.
                           Callers report it and carry on.
 
+    ``excused`` names provider codes the user chose to build without
+    while they rest (issue #2426): their absence is not a problem here,
+    and the caller records the degraded frame.
+
     A raster whose manifest cannot be judged is REUSABLE, so it yields
     ``None``; and the DELIVERY shortfall is NOT judged here at all --
     that arm warns (:func:`warn_if_delivered_inset_clips_airport`) and
@@ -9581,8 +9616,9 @@ def airport_inset_frame_problem(lat, lon, icao, required_box,
             # never answered (its fetch raised: transport, TLS, a crash)
             # leaves no status, and reading that as "no provider covers
             # it" is the silent degrade of issue #121.
-            unanswered = unanswered_inset_providers(
+            unanswered = [code for code in unanswered_inset_providers(
                 lat, lon, icao, required_box, providers_config)
+                if code not in excused]
             if not unanswered:
                 return None        # every provider answered no-coverage
             return ("missing",
@@ -9602,8 +9638,9 @@ def airport_inset_frame_problem(lat, lon, icao, required_box,
     # reaches the cache, and its answer rewrites the tile's index.json --
     # a shared-repo write mid-build.  Named here so the pre-flight refuses
     # it up front with its cure and production's frame_state agrees.
-    unanswered = unanswered_inset_providers(
+    unanswered = [code for code in unanswered_inset_providers(
         lat, lon, icao, required_box, providers_config)
+        if code not in excused]
     if unanswered:
         return ("missing",
                 "airport elevation inset of %s in %s: provider(s) %s rank "

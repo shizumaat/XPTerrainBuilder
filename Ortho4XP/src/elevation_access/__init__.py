@@ -45,6 +45,8 @@ WHAT A STRATEGY MAY USE (the shared modules beside this file)
 ``remote_zip``      one member of a remote zip, found and fetched by range
 ``large_download_ask``  asking before a large download; the answer kept
                     per source
+``resting_provider_ask``  asking, while the preferred provider rests,
+                    to wait for it or build now on coarser data
 ``os_grid``         Ordnance Survey grid square names, both ways
 ``rate_limit``      waiting out a 429; resting a route on a quota
 ``cell_flight``     one flight per graded cell, held data first

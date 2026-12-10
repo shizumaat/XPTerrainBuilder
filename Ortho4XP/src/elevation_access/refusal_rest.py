@@ -45,6 +45,7 @@ __all__ = [
     "is_refusal",
     "note_resting_once",
     "remember_refusal",
+    "rest_ends_at",
     "resting_refusal",
 ]
 
@@ -84,6 +85,13 @@ def remember_refusal(code, error, query=None, now=None):
 def resting_refusal(code, now=None):
     """The refusal provider ``code`` is resting from, or ``None``."""
     return _STORE.live(code, time.time() if now is None else now)
+
+
+def rest_ends_at(code, now=None):
+    """When provider ``code``'s rest ends (epoch seconds), or ``None``
+    when it is not resting."""
+    record = resting_refusal(code, now)
+    return None if record is None else float(record.get("at", 0)) + REST_S
 
 
 def awake(codes, now=None):

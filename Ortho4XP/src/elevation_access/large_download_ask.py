@@ -44,7 +44,9 @@ __all__ = [
     "ANSWERS_FILE",
     "ASK_WAIT_S",
     "LARGE_DOWNLOAD_BYTES",
+    "ask_question",
     "download_allowed",
+    "someone_listening",
 ]
 
 #: A download at least this large is asked about first.
@@ -106,7 +108,7 @@ def _size_text(byte_count):
             else "%d MB" % round(byte_count / 1e6))
 
 
-def _someone_listening():
+def someone_listening():
     try:
         from o4_engine import task_meter
     except Exception:            # the frozen CLI carries no o4_engine
@@ -114,34 +116,40 @@ def _someone_listening():
     return task_meter.questions_reach_someone()
 
 
-def _wait_for_reply(key, wait_s):
-    """The user's reply to the flagged question ``key``, or ``None``."""
+def ask_question(key, words, reason, wait_s):
+    """Show a titled question as the running step's slow-step alert and
+    wait up to ``wait_s`` for the reply: ``"continue"``, ``"coarser"``
+    or ``None`` (no reply, or the build stopped).  ``words``: ``title``,
+    ``what``, ``why``, ``continue_label``, ``coarser_label`` -- every
+    word the front ends show.  The one asking site of this family
+    (#2229, #2426)."""
     from o4_engine import task_meter
 
-    deadline = time.monotonic() + float(wait_s)
-    while time.monotonic() < deadline and not UI.red_flag:
-        reply = task_meter.answer(key)
-        if reply is not None:
-            return DOWNLOAD if reply == "continue" else COARSER
-        time.sleep(_POLL_S)
-    return None
+    task_meter.begin(key, 1, what=words["what"], why=words["why"],
+                     reason=reason, coarser=True,
+                     coarser_label=words["coarser_label"],
+                     continue_label=words["continue_label"])
+    try:
+        task_meter.flag_stuck(key, words["what"], words["why"],
+                              title=words["title"])
+        deadline = time.monotonic() + float(wait_s)
+        while time.monotonic() < deadline and not UI.red_flag:
+            reply = task_meter.answer(key)
+            if reply is not None:
+                return reply
+            time.sleep(_POLL_S)
+        return None
+    finally:
+        task_meter.end(key)
 
 
 def _ask(code, words, wait_s):
     """Show the question; the reply, or ``None``."""
-    from o4_engine import task_meter
-
-    key = "large_download:%s:%s" % (code, words["subject"])
-    task_meter.begin(key, 1, what=words["what"], why=words["why"],
-                     reason="large_download", coarser=True,
-                     coarser_label=words["coarser_label"],
-                     continue_label=words["download_label"])
-    try:
-        task_meter.flag_stuck(key, words["what"], words["why"],
-                              title=words["title"])
-        return _wait_for_reply(key, wait_s)
-    finally:
-        task_meter.end(key)
+    reply = ask_question("large_download:%s:%s" % (code, words["subject"]),
+                         words, "large_download", wait_s)
+    if reply is None:
+        return None
+    return DOWNLOAD if reply == "continue" else COARSER
 
 
 def download_allowed(code, needs_bytes, subject, better, coarser,
@@ -167,10 +175,10 @@ def download_allowed(code, needs_bytes, subject, better, coarser,
                 "builds." % (subject, code, better, size),
         "why": "Without it %s uses %s. Your answer is remembered for %s."
                % (subject, coarser, code),
-        "download_label": "Download %s" % size,
+        "continue_label": "Download %s" % size,
         "coarser_label": "Use %s now" % coarser,
     }
-    reply = (_ask(code, words, wait_s) if _someone_listening() else None)
+    reply = (_ask(code, words, wait_s) if someone_listening() else None)
     if reply is None:
         UI.vprint(1, "   [inset] %s: %s %s needs a %s download; nobody "
                   "answered, so this build uses %s. To download it, answer "

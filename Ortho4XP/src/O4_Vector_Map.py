@@ -31,6 +31,7 @@ import O4_Unpatched_Airports as UNPATCHED
 import O4_Coastline_Vetting as COAST_VET
 import O4_Lidar_Shoreline as LIDAR_SHORE
 from auto_patch import driver as AUTOPATCH
+from elevation_access import resting_provider_ask as RESTING_ASK
 from auto_patch import selection as _SELECTION
 from auto_patch import osm_aeroway as OSMAERO
 from auto_patch.build_support import is_user_edited_patch as _is_user_edited_patch
@@ -1677,9 +1678,13 @@ def load_airports_and_prepare_dem(tile):
     # airport's build on a neighbour tile composes this tile from a frame
     # no one is writing -- never a lock held across the neighbour warm
     # below, which waits on other tiles' locks.
-    with FRAME_LOCK.holding(tile.lat, tile.lon, lambda: UI.red_flag) as held:
-        if held:
-            INSETS.ensure_insets_for_tile(tile, dico_airports)
+    _fetch_tile_insets(tile, dico_airports)
+    # #2426 (RULINGS 2026-12-10d): a preferred provider resting from a
+    # refusal is the user's choice -- wait for it, or build now on the
+    # coarser data -- never a cold-frame stop the user cannot answer.
+    RESTING_ASK.settle_resting_providers(
+        tile, dico_airports,
+        lambda: _fetch_tile_insets(tile, dico_airports))
     if UI.red_flag:
         # #2399: stopped while the insets were fetched -- the DEM step
         # goes no further (the stop return below, never a zero base).
@@ -1710,6 +1715,13 @@ def load_airports_and_prepare_dem(tile):
         except DEM.ElevationReadStopped:
             return (None, None)
     return (airport_layer, dico_airports)
+
+
+def _fetch_tile_insets(tile, dico_airports):
+    """The tile's inset pass under its frame lock (#2384)."""
+    with FRAME_LOCK.holding(tile.lat, tile.lon, lambda: UI.red_flag) as held:
+        if held:
+            INSETS.ensure_insets_for_tile(tile, dico_airports)
 
 
 def _fetch_tile_frame(tile, dico_airports):

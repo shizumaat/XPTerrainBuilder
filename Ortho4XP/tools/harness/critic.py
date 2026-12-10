@@ -1,5 +1,6 @@
-"""THE PLAUSIBILITY CRITIC (lane lcritic, owner 2026-12-09): renders of what
-X-Plane DRAWS at an airport, judged by a Claude vision model.
+"""THE PLAUSIBILITY CRITIC (lane lcritic, owner 2026-12-09; local dev tool
+only, RULINGS 2026-12-10a): renders of what X-Plane DRAWS at an airport,
+judged by a Claude Code session that views the images itself.
 
 The drawn gate measures named bars at named sites; the owner's goal is
 wider -- a PLAUSIBLE, NAVIGABLE airport -- and many of the defects he finds
@@ -11,26 +12,29 @@ eye and absent from every bar.  This tool gives the eye a look:
    draped with the build's orthophoto, and the pack's WRITTEN rows placed
    the way X-Plane places them (``critic_scene``: ``drawn_site``'s reader).
 2. VIEWS -- a top view and oblique views (``critic_render``: numpy z-buffer,
-   sun shadows; every pixel keeps its world point); ``bare_`` views hide
-   the objects, so a step in the ground under a roof or a portal deck
-   (the KATL -10688 class) is in sight.
-3. VERDICT -- one request per site to a Claude vision model with a strict
-   JSON rubric (``critic_model``): floating / buried objects, steps across
-   roads or paths, roads into walls, blocked portals, unsupported people or
-   vehicles, implausible apron slopes; each finding's image box is mapped
-   back to lat/lon through the view's world points.
+   sun shadows; every pixel keeps its world point, saved in ``OUT/world``);
+   ``bare_`` views hide the objects, so a step in the ground under a roof
+   or a portal deck (the KATL -10688 class) is in sight.
+3. REVIEW -- ``OUT/review.md`` (the rubric of ``critic_model``, then per
+   site its images in order and the answer shape) and
+   ``OUT/answers.template.json``.  A Claude Code session reads the PNGs with
+   the Read tool and writes ``answers.json``; NO API call, no key (owner
+   2026-12-10: never paid for per user, never shipped in the app).
+4. INGEST -- ``--answers``: each answer is checked against the schema and
+   each finding's image box mapped back to lat/lon/z through the view's
+   world points; the contact sheet is rewritten.
 
 Output: ``OUT/critic.json`` and ``OUT/index.html`` (a contact sheet), the
-PNGs in ``OUT/img``.  Without ``ANTHROPIC_API_KEY`` (or ``--dry-run``) the
-views are rendered and the request sizes estimated, and nothing is sent.
+PNGs in ``OUT/img``.
 
     tools/harness/critic.py --tile-dir TILE_DIR --pack PACK [--pack ...]
         [--site NAME=LAT,LON[,R]] [--sites-json GATE.json] [--grid-m 300]
-        --out DIR [--views top,ne,sw,lo_se,bare_ne] [--max-images 40] [--dry-run]
+        --out DIR [--views top,ne,sw,lo_se,bare_ne] [--max-images 40]
+    tools/harness/critic.py --answers DIR/answers.json --out DIR
 
 Sites: every ``--site``; every judged / FAIL site of a ``drawn_gate.py
 --json`` (``--sites-json``); a grid over the pack's rows (``--grid-m``).
-Cost guard: sites are taken in that order until ``--max-images`` is spent.
+Reading guard: sites are taken in that order until ``--max-images``.
 """
 from __future__ import annotations
 
@@ -59,6 +63,8 @@ COMPASS = {"n": 0.0, "ne": 45.0, "e": 90.0, "se": 135.0, "s": 180.0, "sw": 225.0
 HIGH_EL_DEG, LOW_EL_DEG = 35.0, 12.0
 #: sites closer than this to an earlier one are the same site
 SAME_SITE_M = 25.0
+#: the world points kept per view: every 4th pixel (a box median needs no more)
+WORLD_STRIDE = 4
 
 
 def gate_sites(path: str, radius: float) -> list[DS.Site]:
@@ -124,9 +130,9 @@ def png(rgb: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def critique(sc, views: list[CR.View], answer: dict) -> list[dict]:
+def critique(site: DS.Site, z0: float, views: list[CR.View], answer: dict) -> list[dict]:
     """The answer's findings, each with the lat/lon its box points at."""
-    fr = DS.Frame(sc.site.lat, sc.site.lon)
+    fr = DS.Frame(site.lat, site.lon)
     by = {v.name: v for v in views}
     out = []
     for f in answer.get("findings") or []:
@@ -136,15 +142,21 @@ def critique(sc, views: list[CR.View], answer: dict) -> list[dict]:
         if p is not None:
             la, lo = fr.leave(p[0], p[1])
             rec.update(lat=round(float(la), 6), lon=round(float(lo), 6),
-                       z_m=round(float(p[2]) + sc.z0, 2))
+                       z_m=round(float(p[2]) + z0, 2))
         out.append(rec)
     return out
 
 
-def run_site(prod, s: DS.Site, args, client, img_dir: str) -> dict:
+def file_stem(name: str) -> str:
+    return name.replace(":", "_").replace("/", "_").replace(" ", "_")
+
+
+def run_site(prod, s: DS.Site, args, out_dir: str) -> dict:
+    """Render ``s``'s views to ``img/``, their world points (every
+    ``WORLD_STRIDE``-th pixel) to ``world/``; the site's record."""
     sc = prod.scene(s)
     layers = {}
-    rendered, files = [], []
+    images, world = {}, {}
     for name in args.views:
         bare = name.startswith("bare_")
         if bare not in layers:
@@ -154,28 +166,55 @@ def run_site(prod, s: DS.Site, args, client, img_dir: str) -> dict:
         tris, colour, ground, shadow = layers[bare]
         v = CR.render(name, camera(name, s.radius_m, args.size), tris, colour, ground,
                       sc.photo, shadow)
-        data = png(v.rgb)
-        fn = f"{s.name.replace(':', '_').replace('/', '_')}_{name}.png"
-        with open(os.path.join(img_dir, fn), "wb") as fh:
-            fh.write(data)
-        rendered.append(v)
-        files.append((name, fn, data, v.rgb.shape[1], v.rgb.shape[0]))
+        rel = f"img/{file_stem(s.name)}_{name}.png"
+        with open(os.path.join(out_dir, rel), "wb") as fh:
+            fh.write(png(v.rgb))
+        images[name] = rel
+        world[name] = v.world[::WORLD_STRIDE, ::WORLD_STRIDE].astype(np.float32)
+    wrel = f"world/{file_stem(s.name)}.npz"
+    np.savez_compressed(os.path.join(out_dir, wrel), **world)
     line = (f"Site {s.name} at {s.lat:.6f},{s.lon:.6f}: square +-{s.radius_m:.0f} m, "
             f"ground {sc.z0:.1f} m MSL, {sc.objects} objects drawn ({sc.small} small), "
             f"photo {sc.photo_src}.")
-    kwargs = CM.request(args.model, args.effort, line, [(n, d) for n, _f, d, _w, _h in files])
-    est = sum(CM.image_tokens(w, h) for *_x, w, h in files) + (len(CM.RUBRIC) + len(line)) // 4
-    rec = {"name": s.name, "lat": s.lat, "lon": s.lon, "radius_m": s.radius_m,
-           "ground_m": round(sc.z0, 2), "objects": sc.objects, "small_objects": sc.small,
-           "triangles": int(len(sc.tris)), "photo": sc.photo_src,
-           "images": {n: f"img/{fn}" for n, fn, *_r in files}, "est_input_tokens": est}
-    if client is None:
-        rec["answer"] = None
-        return rec
-    answer, usage = CM.ask(client, kwargs)
-    rec.update(answer=answer, usage=usage, cost_usd=CM.cost_usd(args.model, usage),
-               findings=critique(sc, rendered, answer))
-    return rec
+    return {"name": s.name, "lat": s.lat, "lon": s.lon, "radius_m": s.radius_m,
+            "ground_m": round(sc.z0, 2), "z0": float(sc.z0), "objects": sc.objects,
+            "small_objects": sc.small, "triangles": int(len(sc.tris)), "photo": sc.photo_src,
+            "line": line, "images": images, "world": wrel, "answer": None}
+
+
+def ingest(answers_path: str, out_dir: str) -> tuple[dict, list[str]]:
+    """``OUT/critic.json`` with each site's answer from ``answers_path``
+    checked and its findings mapped to lat/lon; ``(report, errors)``, the
+    report unchanged when any answer is invalid."""
+    with open(os.path.join(out_dir, "critic.json"), encoding="utf-8") as fh:
+        report = json.load(fh)
+    with open(answers_path, encoding="utf-8") as fh:
+        given = (json.load(fh) or {}).get("sites") or {}
+    names = [s["name"] for s in report["sites"]]
+    errs = [f"sites.{n}: no such site (have {names})" for n in given if n not in names]
+    errs += [f"sites.{n}: no answer" for n in names if n not in given]
+    for s in report["sites"]:
+        if s["name"] in given:
+            errs += CM.check(given[s["name"]], list(s["images"]), f"sites.{s['name']}")
+    if errs:
+        return report, errs
+    for s in report["sites"]:
+        ans = given[s["name"]]
+        with np.load(os.path.join(out_dir, s["world"])) as w:
+            views = [CR.View(n, None, w[n], None) for n in s["images"]]
+        site = DS.Site(s["name"], s["lat"], s["lon"], s["radius_m"])
+        s.update(answer=ans, findings=critique(site, s["z0"], views, ans))
+    report["model_status"] = ("reviewed by a Claude Code session "
+                              f"({os.path.basename(answers_path)})")
+    report["answers"] = os.path.abspath(answers_path)
+    return report, []
+
+
+def write_outputs(report: dict, out_dir: str) -> None:
+    with open(os.path.join(out_dir, "critic.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(report, fh, indent=1)
+    with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(sheet(report))
 
 
 def sheet(report: dict) -> str:
@@ -203,6 +242,7 @@ def sheet(report: dict) -> str:
         rows.append(f'<section><h2>{html.escape(s["name"])} <small>{s["lat"]:.6f},{s["lon"]:.6f} '
                     f'r {s["radius_m"]:.0f} m</small></h2><p>{head}</p>'
                     f'<div class="row">{"".join(imgs)}</div><ol>{items}</ol></section>')
+    tokens = f"; tokens {json.dumps(report['tokens'])}" if report.get("tokens") else ""
     style = ("body{font:13px -apple-system,sans-serif;margin:16px}.row{display:flex;gap:8px;"
              "flex-wrap:wrap}figure{margin:0}.im{position:relative}"
              ".im img{width:380px;display:block}"
@@ -211,8 +251,31 @@ def sheet(report: dict) -> str:
     return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>critic "
             f"{html.escape(report['label'])}</title><style>{style}</style></head><body>"
             f"<h1>Plausibility critic: {html.escape(report['label'])}</h1>"
-            f"<p>{html.escape(report['model_status'])}; {report['images']} images; "
-            f"tokens {json.dumps(report['tokens'])}</p>{''.join(rows)}</body></html>")
+            f"<p>{html.escape(report['model_status'])}; {report['images']} images"
+            f"{tokens}</p>{''.join(rows)}</body></html>")
+
+
+def render_run(prod, sites: list[DS.Site], args) -> dict:
+    """Render the sites (``--max-images`` worth) and write the review."""
+    out = os.path.abspath(args.out)
+    for sub in ("img", "world"):
+        os.makedirs(os.path.join(out, sub), exist_ok=True)
+    take = max(0, args.max_images // max(1, len(args.views)))
+    report = {"label": args.label or os.path.basename(args.tile_dir.rstrip("/")),
+              "tile_dir": args.tile_dir, "packs": args.pack, "views": args.views,
+              "model_status": f"awaiting answers: review {os.path.join(out, 'review.md')}",
+              "skipped_sites": [s.name for s in sites[take:]], "sites": []}
+    for s in sites[:take]:
+        print(f"critic: {s.name} {s.lat:.6f},{s.lon:.6f} r {s.radius_m:.0f} m", flush=True)
+        report["sites"].append(run_site(prod, s, args, out))
+    report["images"] = sum(len(s["images"]) for s in report["sites"])
+    with open(os.path.join(out, "review.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(CM.review_md(report["label"], out, report["sites"]))
+    template = {"sites": {s["name"]: CM.empty_answer() for s in report["sites"]}}
+    with open(os.path.join(out, "answers.template.json"), "w", encoding="utf-8",
+              newline="\n") as fh:
+        json.dump(template, fh, indent=1)
+    return report
 
 
 def main(argv=None) -> int:
@@ -220,7 +283,7 @@ def main(argv=None) -> int:
     import O4_Console_Encoding as _o4console
     _o4console.configure_console_streams()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--tile-dir", required=True, help="the built tile (its Earth nav data DSF)")
+    ap.add_argument("--tile-dir", help="the built tile (its Earth nav data DSF)")
     ap.add_argument("--pack", action="append", default=[], help="the written airport pack (copy)")
     ap.add_argument("--site", action="append", default=[], help="NAME=LAT,LON[,R]")
     ap.add_argument("--sites-json", action="append", default=[], help="a drawn_gate.py --json")
@@ -230,10 +293,9 @@ def main(argv=None) -> int:
     ap.add_argument("--max-radius", type=float, default=150.0)
     ap.add_argument("--views", default="top,ne,sw,lo_se,bare_ne")
     ap.add_argument("--size", type=int, default=1024, help="image width, px")
-    ap.add_argument("--max-images", type=int, default=40, help="cost guard: images per run")
-    ap.add_argument("--model", default=CM.MODEL)
-    ap.add_argument("--effort", default="medium")
-    ap.add_argument("--dry-run", action="store_true", help="render only, send nothing")
+    ap.add_argument("--max-images", type=int, default=40, help="images per run (reading guard)")
+    ap.add_argument("--answers", default=None,
+                    help="INGEST: the reviewer's answers.json for the run in --out")
     ap.add_argument("--imagery", default=None, help="orthophoto cache (default: the data repo's)")
     ap.add_argument("--max-zl", type=int, default=18)
     ap.add_argument("--custom-scenery", default=None)
@@ -241,6 +303,18 @@ def main(argv=None) -> int:
     ap.add_argument("--label", default="")
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
+    if args.answers:
+        report, errs = ingest(args.answers, args.out)
+        if errs:
+            print("critic: answers rejected:\n  " + "\n  ".join(errs), file=sys.stderr)
+            return 2
+        write_outputs(report, args.out)
+        n = sum(len(s.get("findings") or []) for s in report["sites"])
+        print(f"critic: {len(report['sites'])} site(s), {n} finding(s); "
+              f"{os.path.join(args.out, 'index.html')}")
+        return 0
+    if not args.tile_dir:
+        ap.error("--tile-dir is required to render (or give --answers to ingest)")
     args.views = [v.strip() for v in args.views.split(",") if v.strip()]
     bad = [v for v in args.views if not known_view(v)]
     if bad:
@@ -265,34 +339,12 @@ def main(argv=None) -> int:
         sites = unique(sites, args.min_radius, args.max_radius)
         if not sites:
             ap.error("no site: give --site, --sites-json or --grid-m")
-        take = max(0, args.max_images // max(1, len(args.views)))
-        client, why = (None, "--dry-run: rendered only") if args.dry_run else CM.client_or_reason()
-        os.makedirs(os.path.join(args.out, "img"), exist_ok=True)
-        report = {"label": args.label or os.path.basename(args.tile_dir.rstrip("/")),
-                  "tile_dir": args.tile_dir, "packs": args.pack, "model": args.model,
-                  "effort": args.effort, "views": args.views,
-                  "model_status": why or f"{args.model} effort {args.effort}",
-                  "skipped_sites": [s.name for s in sites[take:]], "sites": []}
-        for s in sites[:take]:
-            print(f"critic: {s.name} {s.lat:.6f},{s.lon:.6f} r {s.radius_m:.0f} m", flush=True)
-            report["sites"].append(run_site(prod, s, args, client, os.path.join(args.out, "img")))
+        report = render_run(prod, sites, args)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    report["images"] = sum(len(s["images"]) for s in report["sites"])
-    keys = ("input_tokens", "output_tokens", "cache_read_input_tokens")
-    report["tokens"] = {k: sum((s.get("usage") or {}).get(k, 0) for s in report["sites"])
-                        for k in keys}
-    report["tokens"]["est_input_tokens"] = sum(s["est_input_tokens"] for s in report["sites"])
-    costs = [s.get("cost_usd") for s in report["sites"] if s.get("cost_usd") is not None]
-    report["cost_usd"] = round(sum(costs), 4) if costs else None
-    with open(os.path.join(args.out, "critic.json"), "w", encoding="utf-8") as fh:
-        json.dump(report, fh, indent=1)
-    with open(os.path.join(args.out, "index.html"), "w", encoding="utf-8") as fh:
-        fh.write(sheet(report))
-    n = sum(len(s.get("findings") or []) for s in report["sites"])
-    print(f"critic: {len(report['sites'])} site(s), {report['images']} images, {n} finding(s); "
-          f"{report['model_status']}; tokens {report['tokens']}; cost {report['cost_usd']}; "
-          f"skipped {len(report['skipped_sites'])}; {os.path.join(args.out, 'index.html')}")
+    write_outputs(report, args.out)
+    print(f"critic: {len(report['sites'])} site(s), {report['images']} images; "
+          f"skipped {len(report['skipped_sites'])}; {report['model_status']}")
     return 0
 
 

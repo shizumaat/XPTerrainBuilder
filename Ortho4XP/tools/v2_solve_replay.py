@@ -3020,6 +3020,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                 pass
             try:
                 # RULINGS 2026-12-09n: the build's walled apron rise
+                from auto_patch_v2.airport.walled_apron import rising_aprons
                 from auto_patch_v2.constraints import walled_apron_rise as _wa
                 from auto_patch_v2.airport.walled_apron import rising_aprons
                 _fx, rep2[_wa.REPORT_KEY] = _wa.walled_apron_rise(

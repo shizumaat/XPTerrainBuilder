@@ -136,15 +136,22 @@ class _Body:
     gid: int
 
 
-def _feet_ground(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> "float | None":
-    """The height the piece's map zero stands at on its own ground: the
-    median of ``surface - y`` over its feet; ``None`` with no foot read."""
+def _feet_zeros(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> list[float]:
+    """Per foot of the piece read on the ground, the height its map zero
+    stands at with that foot on the ground (``surface - y``)."""
     vals = []
     for p in parts:
         for la, lo, y in getattr(p, "feet", ()) or ():
             g = surface(float(la), float(lo))
             if g is not None:
                 vals.append(float(g) - float(y))
+    return vals
+
+
+def _feet_ground(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> "float | None":
+    """The height the piece's map zero stands at on its own ground: the
+    median of :func:`_feet_zeros`; ``None`` with no foot read."""
+    vals = _feet_zeros(parts, surface)
     return statistics.median(vals) if vals else None
 
 
@@ -437,33 +444,41 @@ def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
     the landing does not read (an ``OBJECT_MSL`` row).
 
     A piece is AUTHORED ON THE GROUND where its bottom (its lowest foot,
-    else its lowest ``y``) lies at most the bar over the row's zero (PHLI's
-    terminal level 4 m under it, on ground 4 m down, is); its own ground
-    puts that bottom on the ground under its plan (:func:`_plan_ground`).
-    A piece authored higher stands on something else (PHLI's steel 4 m up
-    on the terminal) and stays at the landing with the row's zero, as does
-    one the landing already stands within the bar (KDEN's sign text, its
-    bottom 0.28 m up).  The rest leave on their own ground (HECA's plates
-    a kilometre off their anchor)."""
+    else its lowest ``y``) lies at most the bar over the row's zero; one
+    authored higher stands on something else (PHLI's steel 4 m up on the
+    terminal) and stays at the landing with the row's zero.  The landing
+    stands a piece on its own ground where it lies between the median of
+    its feet's zeros (:func:`_feet_zeros`) and their highest (no foot under
+    the ground), within the bar: KDEN's sign text, its feet spread 0.28 to
+    1.06 m up its face, and PHLI's terminal level authored 4 m under the
+    zero on ground 4 m down, stay.  A footless piece's own ground is the
+    ground under its plan, its authored ``y`` kept (:func:`_plan_ground`).
+    The rest leave on their own ground, the median (HECA's plates a
+    kilometre off their anchor)."""
     land = _landing(row, ctx.surface)
     if land is None:
         return None
     zy = float(getattr(m, "zero_y", 0.0) or 0.0)
+    at = land + zy
     pieces = _pieces(m.parts, ctx.rec_of)
     zs, moved = [], False
     for ps in pieces:
         feet = [float(f[2]) for p in ps for f in getattr(p, "feet", ()) or ()]
-        bottom = (min(feet) if feet else min(float(p.base_y) for p in ps)) - zy
-        own = None
-        if bottom <= _BAR_M:
-            ground = _plan_ground(ps, ctx.surface)
-            if ground is None:
-                return None
-            own = ground - bottom
-        if own is None or abs(own - land) <= _BAR_M:
-            zs.append(land + zy)
+        if (min(feet) if feet else min(float(p.base_y) for p in ps)) - zy > _BAR_M:
+            zs.append(at)
+            continue
+        vals = _feet_zeros(ps, ctx.surface)
+        if vals:
+            own, lo, hi = statistics.median(vals), statistics.median(vals), max(vals)
         else:
-            zs.append(own + zy)
+            own = _plan_ground(ps, ctx.surface)
+            if own is None:
+                return None
+            lo = hi = own
+        if lo - _BAR_M <= at <= hi + _BAR_M:
+            zs.append(at)
+        else:
+            zs.append(own)
             moved = True
     if not moved:
         return None

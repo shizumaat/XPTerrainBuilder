@@ -20,7 +20,7 @@ from O4_Qt_Widgets import (
     may_be_squeezed,
     wrap_and_never_widen,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -116,11 +117,15 @@ def _unlock_html(problem):
 class OnboardingWizard(QDialog):
     """Mockup-faithful wizard: step rail on the left, content right."""
 
+    #: The size the wizard opens at.  Its pages scroll, so the size it
+    #: asks for is never more than this, whatever the platform's font.
+    DEFAULT_SIZE = (640, 400)
+
     def __init__(self, prefs, provider_codes, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Welcome to XPTerrainBuilder")
         self.setModal(True)
-        self.resize(640, 400)
+        self.resize(*self.DEFAULT_SIZE)
         self.prefs = dict(prefs)
         self.skipped = False
         #: The config keys of the preset card picked on the Imagery page
@@ -165,7 +170,15 @@ class OnboardingWizard(QDialog):
         self.stack.addWidget(self._page_welcome())
         self.stack.addWidget(self._page_xplane())
         self.stack.addWidget(self._page_imagery(provider_codes))
-        right.addWidget(self.stack, 1)
+        # The pages scroll, so their height never forces the dialog's:
+        # the wrapped preset cards grow with the platform's font and
+        # control heights (windows11 put the wizard at 570 px).
+        self.pages = QScrollArea()
+        self.pages.setWidgetResizable(True)
+        self.pages.setFrameShape(QFrame.NoFrame)
+        self.pages.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.pages.setWidget(self.stack)
+        right.addWidget(self.pages, 1)
 
         nav = QHBoxLayout()
         self.back_btn = QPushButton("Back")
@@ -181,9 +194,13 @@ class OnboardingWizard(QDialog):
 
         self._set_step(0)
 
+    def sizeHint(self):                          # noqa: N802 (Qt API)
+        return super().sizeHint().boundedTo(QSize(*self.DEFAULT_SIZE))
+
     # ------------------------------------------------------------------
     # Pages
     # ------------------------------------------------------------------
+
     def _page_welcome(self):
         page, lay = self._page("Let's get you building scenery")
         lay.addWidget(self._body(

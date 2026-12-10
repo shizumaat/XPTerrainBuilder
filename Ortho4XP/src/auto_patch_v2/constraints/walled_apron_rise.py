@@ -4,7 +4,7 @@ inside the walls is FLAT and "needs to grade to the containing walls").
 
 Between the stages, after the group seats (``constraints/group_seat``):
 every airside pavement vertex of a group's wall-enclosed apron
-(``airport/walled_apron``) the pre-solve gate admits (``rises``: the door
+(``airport/walled_apron``) the pre-solve gate admits (``_rises``: the door
 more than ``floor_split_m`` over the pocket's DEM; the gate the cut,
 ``planar/walled_cut``, reads) -- runway family and pins excepted -- takes
 the group's door level ``L = z0 + y_door``, never lowered.  Toward the pocket's OPEN
@@ -21,6 +21,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.exact import hypot_array
 from ..law import Law
 from ..law.tables import airside_stage_roles, role_cap
 from ..model.planar import PlanarMap
@@ -35,16 +36,14 @@ REPORT_KEY = "walled_apron"
 _ON_M = 0.05
 
 
-def walled_apron_rise(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
-                      levels: _t.Mapping[int, float],
+def walled_apron_rise(planar: PlanarMap, law: Law, aprons: _t.Sequence[_t.Any],
+                      cs: _t.Any, levels: _t.Mapping[int, float],
                       seats: _t.Iterable[_t.Mapping[str, _t.Any]]
                       ) -> tuple[dict[int, float], dict[str, _t.Any]]:
-    """``(vertex -> stage-2 constant, report)`` (module doc)."""
-    from ..airport.walled_apron import rises, walled_aprons
+    """``(vertex -> stage-2 constant, report)`` (module doc); ``aprons``
+    are the gate-admitted pockets (``airport/walled_apron.rising_aprons``,
+    read by the pipeline: constraints never import ``airport``)."""
     rep: dict[str, _t.Any] = {"pockets": []}
-    recs = {r.gid: r for r in getattr(airport, "group_records", ()) or ()}
-    aprons = [wa for wa in walled_aprons(airport, law)
-              if rises(wa, recs.get(wa.gid), getattr(airport, "dem", None), law)]
     if not aprons:
         return {}, rep
     z0 = {int(s["gid"]): float(s["z0"]) for s in seats if s.get("z0") is not None}
@@ -118,8 +117,8 @@ def _rise(planar: PlanarMap, wa: _t.Any, L: float, levels: _t.Mapping[int, float
     if src[0].size:
         V = np.array([xy[v] for v in vs], dtype=float)
         for j in range(0, len(vs), 1024):
-            d = np.hypot(V[j:j + 1024, None, 0] - src[0][None, :, 0],
-                         V[j:j + 1024, None, 1] - src[0][None, :, 1])
+            d = hypot_array(V[j:j + 1024, None, 0] - src[0][None, :, 0],
+                            V[j:j + 1024, None, 1] - src[0][None, :, 1])
             tgt[j:j + 1024] = np.minimum(L, (src[1][None, :] + s * d).min(axis=1))
     new = np.fmax(z1, tgt)
     got = {v: float(z) for v, z, a in zip(vs, new, z1, strict=True) if not z - a <= 1e-6}

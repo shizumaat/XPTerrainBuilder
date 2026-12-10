@@ -463,11 +463,13 @@ def ensure_running() -> None:
                 os.replace(log, log + ".1")
         home = _stage_sources()
         with open(log, "a", encoding="utf-8", newline="\n") as out:
-            subprocess.Popen(                  # close_fds=False: posix_spawn
+            # close_fds=False and no cwd=: posix_spawn, never fork (#2259);
+            # the daemon moves to ``home`` itself (:func:`run`)
+            subprocess.Popen(
                 [sys.executable, os.path.join(home, os.path.basename(__file__)),
                  "--daemon"],
                 stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env,
-                cwd=home, close_fds=False)
+                close_fds=False)
 
 
 def _stage_sources() -> str:
@@ -532,6 +534,8 @@ def run(say=_say) -> int:
     trees never climb above a reservation's process."""
     with contextlib.suppress(OSError):
         os.setsid()                        # out of its starter's session
+    with contextlib.suppress(OSError):     # its staged sources' home, never
+        os.chdir(os.path.dirname(os.path.abspath(__file__)))  # a lane tree
     fd = _hold_lock()
     if fd is None:
         return 0

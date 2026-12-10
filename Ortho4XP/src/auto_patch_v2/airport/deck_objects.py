@@ -9,7 +9,8 @@ lights all run along the taxiway, #2141 (1)); then:
 * the SLAB (``deck_obj8``) in X-Plane's page for the pavement it carries
   (``deck_pavement``: the apt.dat surface under the ring, runway or
   taxiway page) with the page's normal and weather map (``deck_skin``;
-  never the page's ``DECAL_LIB``: see :data:`_FILM_STEP_M`), and the bridge under it (``deck_structure``: slab,
+  never the page's ``DECAL_LIB``: see :data:`_FILM_STEP_M`), and the bridge
+  under it (``deck_structure``: slab,
   edge beam, beams, kerbs, piers; two LODs);
 * the PAINT overlay: each dropped apt.dat line in X-Plane's own line art
   (``deck_line_art``), the expansion joints across the ends, and the

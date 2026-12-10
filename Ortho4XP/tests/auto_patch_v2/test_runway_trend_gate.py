@@ -16,9 +16,7 @@ from __future__ import annotations
 import math
 
 import pytest
-
-from auto_patch_v2.constraints.runway_chord import (ChordReport, _chords,
-                                                    runway_chord_targets)
+from auto_patch_v2.constraints.runway_chord import ChordReport, _chords, runway_chord_targets
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import runway_vertical_curve_bound
 from tests.auto_patch_v2.test_v2cyxy import RUN_LEN
@@ -107,7 +105,6 @@ def test_a_bend_past_the_limit_is_fitted_under_k_never_the_chord(law):
     the law's, and the ridge still dips toward the valley, nowhere near the
     straight chord."""
     import numpy as np
-
     from auto_patch_v2.constraints import generate
     from auto_patch_v2.constraints.runway_chord import with_runway_chord
     from auto_patch_v2.solve import Status, solve_design

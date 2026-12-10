@@ -189,8 +189,7 @@ def _graded_faces(planar: PlanarMap) -> frozenset[str]:
     """The refs of every GRADED LEVEL's faces (``planar/sheet_cut``: a
     ``registries.landings`` entry of kind ``airport/sheet_level.SHEET_KIND``
     -- its ``#sheet`` and ``#strip`` faces)."""
-    from ..airport.sheet_level import SHEET_KIND
-    from ..model.planar import SHEET_SUFFIX, STRIP_SUFFIX
+    from ..model.planar import SHEET_KIND, SHEET_SUFFIX, STRIP_SUFFIX
     lands = getattr(planar.registries, "landings", None) or {}
     return frozenset(ref + sfx for ref, rec in lands.items()
                      if rec.get("kind") == SHEET_KIND

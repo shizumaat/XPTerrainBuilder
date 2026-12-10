@@ -24,9 +24,8 @@ import dataclasses
 import itertools
 import types
 
-import pytest
-
 import O4_File_Names as FNAMES
+import pytest
 from auto_patch import dsf_reader as DSFR
 from auto_patch import object_stage as ENGINE
 from auto_patch import user_seat_stage as STAGE
@@ -36,9 +35,15 @@ from auto_patch_v2.airport import placement_write as PW
 from auto_patch_v2.airport import user_seats as US
 from auto_patch_v2.model import placement as PM
 from o4_engine import object_seat as OS
-
-from test_backup_state import (DUMP4, _objs, _pack, _plan,  # noqa: E402
-                               _record_doc, _stand_in_dsftool, _tncm)
+from test_backup_state import (  # noqa: E402
+    DUMP4,
+    _objs,
+    _pack,
+    _plan,
+    _record_doc,
+    _stand_in_dsftool,
+    _tncm,
+)
 
 DSF = "+18-064.dsf"
 #: row 3 in the live DSF (TNCM's write dropped b.obj, unused once split:

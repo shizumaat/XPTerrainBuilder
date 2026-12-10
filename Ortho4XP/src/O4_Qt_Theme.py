@@ -107,7 +107,7 @@ _SCHEMES = {"light": Qt.ColorScheme.Light, "dark": Qt.ColorScheme.Dark}
 
 class _State:
     appearance = "system"
-    own_palette = False
+    own_palette = False               # or the scheme ours shows
     sentinel = None
     contrast = None                   # None: the platform's; True/False forced
 
@@ -154,12 +154,15 @@ def install(app, appearance: str = "system", style: Optional[str] = None,
     if _State.sentinel is None:
         _State.sentinel = _Sentinel()
         app.styleHints().colorSchemeChanged.connect(
-            lambda _value: (_sync_palette(), _refresh()))
+            lambda _value: (_sync_palette(recheck=True), _refresh()))
     set_appearance(appearance)
 
 
-def set_appearance(value: str) -> None:
-    """System (follow the OS), Light or Dark; applied at once."""
+def set_appearance(value: str, root=None) -> None:
+    """System (follow the OS), Light or Dark; applied at once.  ``root``
+    (a window being built) re-tints only that window's widgets: a new
+    window never restyles every other live widget (the suite's windows
+    made each new one slower, 9 s a window on the Windows runner)."""
     app = QApplication.instance()
     _State.appearance = value if value in APPEARANCES else "system"
     if app is None:
@@ -170,7 +173,7 @@ def set_appearance(value: str) -> None:
     else:
         hints.setColorScheme(_SCHEMES[_State.appearance])
     _sync_palette()
-    _refresh()
+    _refresh(root)
 
 
 def appearance() -> str:
@@ -178,16 +181,32 @@ def appearance() -> str:
     return _State.appearance
 
 
-def _sync_palette() -> None:
+def _sync_palette(recheck: bool = False) -> None:
     """Install the module's palette where the platform did not give the
-    scheme asked for; take it away where it now does."""
+    scheme asked for; take it away where it now does.
+
+    A platform can take the request (``colorScheme()`` answers it) and
+    still paint the other scheme: a QPA without a real theme (offscreen
+    on the Windows runner) records the scheme but never re-polishes the
+    palette, so the window stayed light in Dark.  The palette in force
+    is the witness, not the answer.  ``recheck``: the platform's scheme
+    changed, so a palette of ours is taken away to see whether the
+    platform's own now shows the scheme."""
     app = QApplication.instance()
-    wanted = _SCHEMES.get(_State.appearance)
-    needed = wanted is not None and app.styleHints().colorScheme() != wanted
-    if needed:
-        _State.own_palette = True
-        app.setPalette(_palette(_State.appearance))
-    elif _State.own_palette:
+    name = _State.appearance if _State.appearance in _SCHEMES else None
+    if _State.own_palette == name and not recheck:
+        return                           # ours already shows it
+    _drop_own_palette(app)               # never judge by our own palette
+    if name is None:
+        return
+    if (app.styleHints().colorScheme() != _SCHEMES[name]
+            or _scheme() != name):
+        _State.own_palette = name
+        app.setPalette(_palette(name))
+
+
+def _drop_own_palette(app) -> None:
+    if _State.own_palette:
         _State.own_palette = False
         app.setPalette(QPalette())       # back to the style's own
 
@@ -372,14 +391,16 @@ def heading(widget, on: bool = True):
     return widget
 
 
-def _refresh() -> None:
-    """Re-tint every tagged widget and re-render every rich-text one.
+def _refresh(root=None) -> None:
+    """Re-tint every tagged widget and re-render every rich-text one
+    (``root`` given: that widget and its descendants only).
 
     First every widget with a style sheet takes it again: under a style
     sheet a widget and its subtree keep the palette they were polished
     with when the application's changes (measured offscreen, PySide6
     6.11.1: the side column stayed light in dark)."""
-    widgets = QApplication.allWidgets()
+    widgets = (QApplication.allWidgets() if root is None
+               else [root, *root.findChildren(QWidget)])
     for widget in widgets:
         try:
             sheet = widget.styleSheet()

@@ -11,7 +11,8 @@ RECORD -- ``groups`` of ``o4_v2_rebake_<ICAO>.json`` -- read on
 * ``R_door`` -- ``z0 + door.y - S`` at the record's door cells: the share
   within 0.05 m, p95 and worst; fails over 0.5 m (12-07a (7) reach).
 * ``R_contact`` -- the MEDIAN ``z0 + y - S`` over the record's own contact
-  samples (``contacts``; RULINGS 2026-12-08b (3), their spread reported): bar 0.05 m on pavement roles, 0.5 m elsewhere; ``+``
+  samples (``contacts``; RULINGS 2026-12-08b (3), their spread reported):
+  bar 0.05 m on pavement roles, 0.5 m elsewhere; ``+``
   floats, ``-`` buried.  Judged where the seat reads them (every source
   but ``airside``, ``held`` and ``groundside``).  No piece rides a
   carrier (RULINGS 2026-12-08p: a separate piece stands on its own ground).

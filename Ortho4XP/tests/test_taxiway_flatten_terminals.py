@@ -16,10 +16,9 @@ from __future__ import annotations
 import types
 from math import cos, pi
 
-from shapely import geometry
-
 import O4_Airport_Utils as APT
 import O4_Vector_Utils as VECT
+from shapely import geometry
 
 LAT, LON = 22, -160
 M = 1.0 / 111320.0  # one metre of latitude, in degrees

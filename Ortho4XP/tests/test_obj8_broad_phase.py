@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import numpy
 import pytest
-
 from auto_patch import obj8_broad_phase
 from auto_patch.obj8_broad_phase import broad_phase_pairs
 

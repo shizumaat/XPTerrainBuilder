@@ -50,6 +50,7 @@ from ..airport.line_solidity import ON_TOP, kind_of
 from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import role_side
+from ..model.planar import page_of
 from .evidence import polygon_parts
 from .rules import Rules
 
@@ -121,12 +122,6 @@ def fence_band(lines: _t.Sequence[tuple[str, LineString]], rules: Rules) -> _Fen
     from .airside_edge import _MOUTH_TRANSVERSE_DEG
     return _FenceBand([ln for _i, ln in lines], rules.edge_lines.host_reach_m,
                      _MOUTH_TRANSVERSE_DEG)
-
-
-def page_of(ref) -> str:
-    """The pavement page a face or cell ref names (a cut piece
-    ``<ref>#<k>`` is its page's)."""
-    return str(ref).partition("#")[0]
 
 
 def born_airside_pages(final: _t.Sequence[list], law: Law) -> set[str]:

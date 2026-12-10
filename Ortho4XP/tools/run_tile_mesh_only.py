@@ -81,11 +81,11 @@ _CACHE_REDIRECTS = redirect_engine_caches(
 import O4_File_Names as FNAMES  # noqa: E402
 
 sys.path.append(FNAMES.Provider_dir)
-import O4_Imagery_Utils as IMG
-import O4_Vector_Map as VMAP
-import O4_Mesh_Utils as MESH
-import O4_Config_Utils as CFG
 import O4_Bathymetry_Band as BATHYBAND
+import O4_Config_Utils as CFG
+import O4_Imagery_Utils as IMG
+import O4_Mesh_Utils as MESH
+import O4_Vector_Map as VMAP
 
 
 def _patches_as_is_generation(tile, airport_layer, dico_airports):
@@ -102,13 +102,16 @@ def _patches_as_is_generation(tile, airport_layer, dico_airports):
 if __name__ == "__main__":
     # (the harness dir is already on sys.path — the redirect above needs
     # it BEFORE the engine import)
-    from shared_repo_guard import (SharedRepoWriteGuard, shared_repo_snapshot,
-                                   snapshot_diff, report_unauthorised_writes,
-                                   require_no_swallowed_write_block,
-                                   require_no_unauthorised_writes,
-                                   tile_input_scope)
-    from build_airport import (apply_xplane_install_paths,
-                               apply_xplane_install_paths_for_preflight)
+    from build_airport import apply_xplane_install_paths, apply_xplane_install_paths_for_preflight
+    from shared_repo_guard import (
+        SharedRepoWriteGuard,
+        report_unauthorised_writes,
+        require_no_swallowed_write_block,
+        require_no_unauthorised_writes,
+        shared_repo_snapshot,
+        snapshot_diff,
+        tile_input_scope,
+    )
 
     IMG.initialize_extents_dict()
     IMG.initialize_color_filters_dict()
@@ -221,13 +224,15 @@ if __name__ == "__main__":
     # already set ``O4_PACK_WRITES=measure_only`` for it; the guard and
     # the snapshot are the other two halves, and both come from the
     # build entry's own implementation, never a second arrangement.
-    from build_airport import (owner_install_roots,        # noqa: E402
-                               xplane_install_roots,
-                               _step_ledger_gigabytes, claim_lane_memory)
-    import O4_Machine_Slots as SLOTS                       # noqa: E402
+    import O4_Machine_Slots as SLOTS  # noqa: E402
+    from build_airport import (  # noqa: E402
+        _step_ledger_gigabytes,
+        claim_lane_memory,
+        owner_install_roots,
+        xplane_install_roots,
+    )
     claim_lane_memory(os.getcwd())
-    from shared_repo_guard import (install_snapshot,       # noqa: E402
-                                   pack_roots_for_tile)
+    from shared_repo_guard import install_snapshot, pack_roots_for_tile  # noqa: E402
     _install = xplane_install_roots()
     pack_roots = (pack_roots_for_tile(latitude, longitude, _install[0])
                   if _install else ())

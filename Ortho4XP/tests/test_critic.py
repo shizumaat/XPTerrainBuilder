@@ -146,7 +146,7 @@ def test_gate_sites_and_unique(tmp_path):
             "roads": {"sites": [{"site": "a", "verdict": "FAIL", "lat": 45.501, "lon": 10.5}]},
             "objects": {"sites": [{"site": "o", "verdict": "PASS", "lat": 45.6, "lon": 10.5}]}}
     p = tmp_path / "g.json"
-    p.write_text(json.dumps(gate))
+    p.write_text(json.dumps(gate), encoding="utf-8", newline="\n")
     sites = C.unique(C.gate_sites(str(p), 80.0), 40.0, 120.0)
     assert [s.name for s in sites] == ["a", "roads:a"]
     assert sites[0].radius_m == 120.0

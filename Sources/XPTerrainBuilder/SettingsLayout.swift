@@ -177,8 +177,6 @@ enum SettingsLayout {
             SettingItem("auto_patch", "Grade airports to official standards (FAA / ICAO / EASA)", .tile, summary: "Shapes runways and taxiways to the slope rules, from X-Plane's runway data."),
             // RULINGS 2026-12-07f: beside "auto_patch", adding to its airports.
             SettingItem("auto_patch_heliports", "Which heliports without runway data should be graded?", .tile, summary: "Adds heliports that X-Plane's runway data does not list."),
-            // #2397: the Detail choice "Only these" writes it (General).
-            SettingItem("detail_airports", "Only these airports (codes)", .tile, expert: true, summary: "Every airport setting then applies to exactly these airports."),
             // App-level, not tile-level: a preference about how the user is
             // asked, not a property of a tile (spec §C.4, RULINGS 18a).
             SettingItem("auto_patch_boundary", "What if an airport crosses a tile edge?", .app, summary: "Its ground shape needs the elevation of the tile next door too."),
@@ -189,6 +187,9 @@ enum SettingsLayout {
             SettingItem("coastline_detail_near_m", "How detailed should the coastline be near airports?", .tile, summary: "For Auto + coastline band, within 10 km of an airport."),
             SettingItem("coastline_detail_mid_m", "How detailed should the coastline be at mid range?", .tile, summary: "For Auto + coastline band, 10 to 30 km from an airport."),
             SettingItem("coastline_detail_far_m", "How detailed should the coastline be far from airports?", .tile, summary: "For Auto + coastline band, beyond 30 km from an airport."),
+            // #2397: the Detail choice "Only these" writes it (General); an
+            // Expert row, so it closes the category with no summary (#823)
+            SettingItem("detail_airports", "Only these airports (codes)", .tile, expert: true),
             SettingItem("elevation_coastline_band_km", "Coastline band width (km)", .tile, expert: true),
             SettingItem("coastline_elevation_level", "Coastline band detail, every tier (older setting)", .tile, expert: true),
             SettingItem("airport_elevation_inset_margin_m", "Lidar extent beyond airport (m)", .tile, expert: true),

@@ -17,9 +17,8 @@ from types import SimpleNamespace as NS
 
 from auto_patch_v2.airport import footprint_unit as FU
 from auto_patch_v2.airport import footprint_view as FV
-from auto_patch_v2.airport.written_group import (follow_carriers, kept_in_written_groups,
-                                                  release)
 from auto_patch_v2.airport.stand_floor import floor_under_walls
+from auto_patch_v2.airport.written_group import follow_carriers, kept_in_written_groups, release
 from auto_patch_v2.geom.deg_metres import m_per_deg_exact
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.rebake import Member, Part, Unit

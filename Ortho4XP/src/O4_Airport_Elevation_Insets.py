@@ -7112,7 +7112,7 @@ def inset_completion_stamp_settled(tile) -> bool:
         return True
     try:
         with open(inset_completion_stamp_path(tile.lat, tile.lon),
-                  "r") as handle:
+                  "r", encoding="utf-8") as handle:
             stamp = json.load(handle)
     except (OSError, ValueError):
         return False
@@ -7134,7 +7134,7 @@ def is_cached(tile) -> bool:
         if not insets_enabled_for_tile(tile):
             return True
         with open(inset_completion_stamp_path(tile.lat, tile.lon),
-                  "r") as handle:
+                  "r", encoding="utf-8") as handle:
             stamp = json.load(handle)
         if not isinstance(stamp, dict):
             return False

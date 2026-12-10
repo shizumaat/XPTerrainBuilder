@@ -2,7 +2,7 @@
 hiding the write carries, and its Undo.
 
 The witness reads the files only: the pack's own ``.pol`` (draped, one
-non-wrapping image, no paved surface, not weather-transparent), its placement
+non-wrapping image, whatever its SURFACE (#2421), not weather-transparent), its placement
 (image-mapped north-up, over an airport, photo-sized) and its image (not
 all see-through).  A draped pavement or marking polygon, a decal turned
 to its runway, a see-through overlay and a library polygon are never
@@ -165,6 +165,32 @@ def test_a_grid_carrying_a_grass_surface_is_a_photo_grid(pack):
     found = {m.path for m in _found(pack, _dump(DEFS[:9] + nice))}
     assert found == {f"nice/nice_0x{k}.pol" for k in range(1, 7)}, \
         "SURFACE grass + DECAL_LIB, no LOAD_CENTER: still a photo grid (#1943)"
+
+
+def test_a_grid_carrying_a_paved_surface_is_a_photo_grid(pack):
+    """#2421 (PHNL): a pack lays its field as aerial-photo tiles in
+    ``LAYER_GROUP taxiways`` with ``SURFACE concrete`` -- the physics of the
+    whole picture.  They cover our imagery and are offered for hiding."""
+    for k in range(1, 7):
+        (pack / f"aerial/A{k}.pol").parent.mkdir(exist_ok=True)
+        (pack / f"aerial/A{k}.pol").write_text(
+            f"A\n850\nDRAPED_POLYGON\nTEXTURE_NOWRAP A{k}.dds\nSCALE 25 25\n"
+            "LAYER_GROUP taxiways 0\nSURFACE concrete\n",
+            encoding="utf-8", newline="")
+        (pack / f"aerial/A{k}.dds").write_bytes(_dds(True))
+    assert PD.is_ortho_header(PD.pol_header(str(pack / "aerial/A1.pol")))
+    tiles = [(f"aerial/A{k + 1}.pol", 0.0, w) for k, (_p, _t, w) in enumerate(GRID)]
+    found = {m.path for m in _found(pack, _dump(DEFS[:9] + tiles))}
+    assert found == {f"aerial/A{k}.pol" for k in range(1, 7)}
+    # the load asks the same witness which pages are no pavement witness
+    import importlib
+    L = importlib.import_module("auto_patch_v2.airport.load")
+    dump = pack.parent / "tile.txt"
+    dump.write_text(_dump(DEFS[:9] + tiles), encoding="utf-8", newline="")
+    sel = types.SimpleNamespace(apt_dat_path=str(pack / "Earth nav data" / "apt.dat"),
+                                pages_root=str(pack))
+    assert L._ground_photos(sel, [((25, 51), None, str(dump), str(dump))],
+                            False) == found
 
 
 def test_single_photos_and_scattered_tiles_are_kept(pack):

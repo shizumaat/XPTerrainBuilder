@@ -53,10 +53,11 @@ def _dry(airport: _t.Any, seat: _t.Any, gid: int) -> str:
                 tuple(np.shape(w.under))) for w in own]
         parts = [p for u in airport.partition.units for m in u.members for p in m.parts
                  if p.pid in pids]
+        plan = sorted({round(abs(p.box[2] - p.box[0]) * 111132, 2) for p in parts})[:3]
         return (f"its own water map(s) read no touch cell (finite under/edge, grid: {fin}; "
                 f"parts {len(parts)}, heights "
                 f"{sorted({round(float(p.height_m), 2) for p in parts})[:4]}, "
-                f"plan {sorted({round(abs(p.box[2] - p.box[0]) * 111132, 2) for p in parts})[:3]} m)")
+                f"plan {plan} m)")
     return ("its clusters voted " + ", ".join(f"g{g} x{n}" for g, n in votes.most_common(3))
             if votes else f"{len(hits)} cluster(s), none voted (adapted/skipped)")
 

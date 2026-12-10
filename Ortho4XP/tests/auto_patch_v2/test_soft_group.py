@@ -4,7 +4,6 @@ that is not a card stays a group.  Told from geometry, never a name."""
 import types
 
 import numpy as np
-
 from auto_patch_v2.airport.footprint_view import FREE
 from auto_patch_v2.airport.obj8 import solid_components
 from auto_patch_v2.airport.soft_group import card_components, soft_pids

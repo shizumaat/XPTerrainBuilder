@@ -678,3 +678,68 @@ def test_a_new_tile_never_takes_the_memory_a_running_tile_waits_for(machine):
         run._dispatch_locked()
     assert first_child.running_step == "mesh"
     assert idle.tile == new
+
+
+# ── #2428: a step is projected from its own GROWTH, not the worker tree ──
+
+def test_a_step_records_its_growth_beside_its_peak():
+    """The record keeps the step's growth (``step_growth_gb``) beside its
+    whole-tree peak; a record written before #2428 has none, and the tile
+    reads no growth for that step."""
+    started = time.time() - 1.0
+    tile_time_model.record_build(10, 10, {}, {"masks": 100.0})
+    assert tile_time_model.step_growths(10, 10) == {}
+    tile_time_model.record_step_peak(10, 10, "masks", 34.5, since=started)
+    assert tile_time_model.step_growths(10, 10) == {}      # an old record
+    tile_time_model.record_step_peak(10, 10, "masks", 34.5, since=started,
+                                     growth=6.0)
+    assert tile_time_model.step_peaks(10, 10) == {"masks": 34.5}
+    assert tile_time_model.step_growths(10, 10) == {"masks": 6.0}
+    peaks, growth = parallel._recorded_step_peaks((10, 10))
+    assert peaks == {"masks": 6.0} and growth == {"masks"}
+
+
+def test_the_sampler_measures_growth_over_the_trees_low_point(monkeypatch):
+    """A worker holding 25 GB its vector step left starts masks; the tree
+    falls to 8 GB (the leftovers freed), then the step climbs to 14 GB:
+    its growth is 6 GB, its whole-tree peak 25."""
+    run = _run(1024.0)
+    child = _Child()
+    child.process = SimpleNamespace(pid=4242)
+    child.tile, child.tree_gb = (10, 10), 25.0
+    child.running_step = "masks"
+    child.step_floor_gb, child.step_growth_gb = 25.0, 0.0   # start_step's
+    run._children.append(child)
+    trees = iter([25.0, 8.0, 11.0, 14.0, 9.0])
+    monkeypatch.setattr(step_memory, "tree_resident_gigabytes",
+                        lambda pids, table=None: {4242: next(trees)})
+    for _ in range(5):
+        run._sample_step_memory()
+    assert child.step_peak_gb == pytest.approx(25.0)
+    assert child.step_growth_gb == pytest.approx(6.0)
+
+
+def test_a_growth_projection_is_needed_whole_and_booked_from_its_start(
+        machine):
+    """A step measured as growth needs its whole charge, whatever the
+    worker already holds (that memory is in use, not the step's), and the
+    run counts it grown into only past the tree it started on."""
+    tile = (10, 10)
+    run, _ = _events_run(1024.0, [tile])
+    run._programs[tile] = ["vector", "masks"]
+    run._recorded_peaks[tile] = {"masks": 6.0}            # 6.9 projected
+    run._growth_steps[tile] = {"masks"}
+    (child,) = _give_children(run, 1)
+    child.tile = tile
+    run._queue.remove(tile)
+    run._next_step_index[tile] = 1
+    child.tree_gb = 7.5                                   # left by vector
+    charge = 6.0 * step_memory.RECORDED_PEAK_MARGIN
+    with run._lock:
+        assert run._step_memory_need_locked(tile, "masks") == pytest.approx(
+            charge)
+        assert run._try_start_step_locked(child) is True
+        assert child.step_base_gb == pytest.approx(7.5)
+        assert run._run_booked_locked() == pytest.approx(charge)
+        child.tree_gb = 7.5 + 4.0                         # grew 4 of 6.9
+        assert run._run_booked_locked() == pytest.approx(charge - 4.0)

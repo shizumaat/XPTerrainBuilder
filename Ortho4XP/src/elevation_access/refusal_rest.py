@@ -40,6 +40,7 @@ from elevation_access.rest_file import RestFile
 
 __all__ = [
     "REST_S",
+    "awake",
     "first_answer_gate",
     "is_refusal",
     "note_resting_once",
@@ -83,6 +84,22 @@ def remember_refusal(code, error, query=None, now=None):
 def resting_refusal(code, now=None):
     """The refusal provider ``code`` is resting from, or ``None``."""
     return _STORE.live(code, time.time() if now is None else now)
+
+
+def awake(codes, now=None):
+    """``codes`` without the providers resting from a refusal -- the ones
+    a build's fetch loop would ask now.  Each resting one is noted once
+    (:func:`note_resting_once`); after its rest it is awake again and the
+    next asking decides (PHNL 2026-12-10: USGS3DEP resting, never asked for
+    PHNL, held the tile's inset stamp unsettled)."""
+    awake_codes = []
+    for code in codes:
+        record = resting_refusal(code, now)
+        if record is None:
+            awake_codes.append(code)
+        else:
+            note_resting_once(code, record, now)
+    return awake_codes
 
 
 def note_resting_once(code, record, now=None):

@@ -636,15 +636,10 @@ def test_no_predicate_opens_a_socket(monkeypatch, tmp_path):
         parallel.tile_inputs_are_cached(tile, step_key)
 
 
-def test_inset_predicate_unsettles_on_a_provider_added_since_the_stamp(
-    monkeypatch, tmp_path
-):
-    """#2219: the stamp names the provider SELECTION ("auto"), not the
-    registry.  A provider added since — covering a stamped airport and
-    ranked above its cached answer — has never been asked, so the tile is
-    NOT settled: as a neighbour frame it read warm and was baked without
-    the new inset (TFFF: 1 m lidar one side of the -61 seam, FABDEM the
-    other).  Once it answers (here: no-coverage) the stamp settles again."""
+def _unasked_provider_world(monkeypatch, tmp_path):
+    """HECA stamped on its cached OLD30M inset, NEW1M ranked above it;
+    returns ``(tile, defs, index)`` -- ``index(record)`` writes HECA's
+    index record."""
     import O4_Airport_Elevation_Insets as INSETS
     import O4_File_Names as FNAMES
 
@@ -680,6 +675,21 @@ def test_inset_predicate_unsettles_on_a_provider_added_since_the_stamp(
                                                           31.2, 30.2])},
                       handle)
 
+    return tile, defs, index
+
+
+def test_inset_predicate_unsettles_on_a_provider_added_since_the_stamp(
+    monkeypatch, tmp_path
+):
+    """#2219: the stamp names the provider SELECTION ("auto"), not the
+    registry.  A provider added since — covering a stamped airport and
+    ranked above its cached answer — has never been asked, so the tile is
+    NOT settled: as a neighbour frame it read warm and was baked without
+    the new inset (TFFF: 1 m lidar one side of the -61 seam, FABDEM the
+    other).  Once it answers (here: no-coverage) the stamp settles again."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    tile, defs, index = _unasked_provider_world(monkeypatch, tmp_path)
     index({"OLD30M": "ok"})                  # NEW1M never asked
     assert INSETS.is_cached(tile) is False
     index({"NEW1M": "no-coverage", "OLD30M": "ok"})
@@ -687,3 +697,32 @@ def test_inset_predicate_unsettles_on_a_provider_added_since_the_stamp(
     # a provider ranked BELOW the cached answer is never asked: lawful
     defs.append({"code": "LATER"})
     assert INSETS.is_cached(tile) is True
+
+
+def test_a_never_asked_provider_in_refusal_rest_settles_the_stamp_for_now(
+    monkeypatch, tmp_path
+):
+    """PHNL 2026-12-10: USGS3DEP refused an unrelated query (TNM 'no
+    items', KAPF) and rested a day, never asked for PHNL; the stamp read
+    unsettled and ``--refresh-data dem``'s pass -- which skips a resting
+    provider (owner 2026-11-04) -- could not settle it.  During the rest
+    the stamp is settled for now; once the rest ends the provider is owed
+    again and the next pass asks it."""
+    import O4_Airport_Elevation_Insets as INSETS
+    import O4_UI_Utils as UI
+    from elevation_access import refusal_rest as REST
+
+    lines = []
+    monkeypatch.setattr(UI, "vprint", lambda level, *a: lines.append(a))
+    monkeypatch.setattr(REST, "_NOTED", set())
+    tile, _defs, index = _unasked_provider_world(monkeypatch, tmp_path)
+    index({"OLD30M": "ok"})                  # NEW1M never asked
+    rest = {"at": 0.0, "reason": "TNM 'no items'", "query": "KAPF"}
+    monkeypatch.setattr(REST, "resting_refusal",
+                        lambda code, now=None:
+                        rest if code == "NEW1M" else None)
+    assert INSETS.is_cached(tile) is True
+    assert INSETS.inset_completion_stamp_settled(tile) is True
+    assert len(lines) == 1 and "NEW1M" in lines[0][0]
+    monkeypatch.setattr(REST, "resting_refusal", lambda code, now=None: None)
+    assert INSETS.is_cached(tile) is False   # the rest is over: re-asked

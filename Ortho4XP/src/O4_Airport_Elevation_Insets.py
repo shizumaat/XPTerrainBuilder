@@ -7188,7 +7188,10 @@ def _stamped_airports_left_unasked(tile, stamp):
     """True when an airport the stamp settled has a provider covering its
     recorded box that ranks above its cached answer and was never asked
     (:func:`unanswered_inset_providers`, the frame check's own reading).
-    Cheap: the tile's index is one JSON read."""
+    A provider RESTING from a refusal does not count: the pass skips it
+    (owner 2026-11-04), so it writes nothing for it -- settled for now,
+    re-asked by the first pass after the rest.  Cheap: the tile's index is
+    one JSON read."""
     selected = {str(icao).upper() for icao in stamp.get("selected") or ()}
     if not selected:
         return False
@@ -7199,8 +7202,8 @@ def _stamped_airports_left_unasked(tile, stamp):
         box = record.get("bounding_box")
         if not box or len(box) != 4:
             continue
-        if unanswered_inset_providers(tile.lat, tile.lon, icao, box,
-                                      providers):
+        if ea_refusal_rest.awake(unanswered_inset_providers(
+                tile.lat, tile.lon, icao, box, providers)):
             return True
     return False
 

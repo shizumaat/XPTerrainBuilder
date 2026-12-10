@@ -31,7 +31,7 @@ import numpy as np
 from .placement_boxes import hull_of
 from .touch_graph import VETO_M
 
-__all__ = ["GroupParts", "is_sheet"]
+__all__ = ["GroupParts"]
 
 
 @_ft.lru_cache(maxsize=1)
@@ -41,7 +41,7 @@ def _sheet_law() -> tuple:
     return free_law(), float(Law.load().tables.structures.placement.isolated_sheet_max_aspect)
 
 
-def is_sheet(p: _t.Any) -> bool:
+def _is_sheet(p: _t.Any) -> bool:
     """A GROUND SHEET as the footprint view reads one (V1): neither solid
     nor a line, its height at most ``[placement] isolated_sheet_max_aspect``
     of its plan diagonal (its box, in metres)."""
@@ -91,7 +91,7 @@ class GroupParts:
         """Does piece ``ps``, its row's file origin at ``z`` (m MSL), touch
         any of the groups ``gids`` (module doc)?"""
         from .placement_contact import boxes_touch
-        if all(is_sheet(p) for p in ps):
+        if all(_is_sheet(p) for p in ps):
             return False
         lo_p = z + min(float(p.base_y) for p in ps)
         hi_p = z + max(float(p.base_y) + float(getattr(p, "height_m", 0.0) or 0.0)

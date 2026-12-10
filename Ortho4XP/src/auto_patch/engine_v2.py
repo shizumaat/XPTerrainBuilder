@@ -671,6 +671,8 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
             lane_width_m=task.get("lane_width"),
             # spec §B.4 (#27): the pack walk the parent took once per tile
             pack_pristine=task.get("pack_pristine"),
+            # #2426: resting providers the user chose to build without
+            excused_dem_providers=tuple(task.get("excused_dem_providers") or ()),
             # #1359 (owner RULINGS 2026-10-26y): the airport's own photos the
             # vector step fetched before the patches, for the terrain witness
             imagery_paths=tuple(task.get("imagery_paths") or ()),

@@ -87,7 +87,7 @@ class ColdDemFrame(RuntimeError):
 
 def frame_state(elevation_root: str, osm_root: str, lat: int, lon: int,
                 icao: str, required_box: tuple | None = None,
-                expects_inset: bool = True
+                expects_inset: bool = True, excused: tuple = ()
                 ) -> tuple[dict, list[str]]:
     """Filesystem-only cache warmth for one tile (``dem_cache_state``):
     ``(state, problems)`` — pure path inspection, never a fetch.
@@ -107,6 +107,11 @@ def frame_state(elevation_root: str, osm_root: str, lat: int, lon: int,
     imported, never copied — so what the app RE-CUTS and what the harness
     REFUSES cannot drift.  Without ``required_box`` the behaviour is
     exactly as before, and the core is not imported at all.
+
+    ``excused``: provider codes the user chose to build without while they
+    rest (issue #2426, RULINGS 2026-12-10d).  Their absence is no problem;
+    ``state["airport_inset_excused"]`` names the ones that WERE owed, for
+    the provenance.
     """
     hgt, tif, _js = resolve_dem_files(elevation_root, lat + 0.5, lon + 0.5, icao)
     stem = hgt_name(lat, lon)
@@ -153,7 +158,12 @@ def frame_state(elevation_root: str, osm_root: str, lat: int, lon: int,
         import O4_Airport_Elevation_Insets as INSETS
         state["airport_inset_required_box"] = [float(v) for v in required_box]
         problem = INSETS.airport_inset_frame_problem(lat, lon, icao,
-                                                     required_box)
+                                                     required_box,
+                                                     excused=excused)
+        owed = set(excused) & set(INSETS.unanswered_inset_providers(
+            lat, lon, icao, required_box)) if excused else ()
+        if owed:
+            state["airport_inset_excused"] = sorted(owed)
         if problem is not None:
             (state["airport_inset_problem_kind"], text) = problem
             if state["airport_inset_problem_kind"] == "empty":
@@ -490,6 +500,7 @@ class ProductionDem:
                  seed_tiles: _t.Mapping[tuple[int, int], _t.Any] | None = None,
                  core_hosted: bool = False,
                  declared_tiles: _t.Iterable[tuple[int, int]] | None = None,
+                 excused_providers: _t.Iterable[str] = (),
                  ) -> None:
         self.frame = frame
         self.icao = icao
@@ -497,6 +508,8 @@ class ProductionDem:
         self.osm_root = osm_root
         self.xplane_root = xplane_root
         self.allow_degraded = bool(allow_degraded)
+        #: Resting providers the user chose to build without (#2426).
+        self.excused_providers = tuple(sorted(excused_providers or ()))
         #: This airport's REQUIRED inset box per tile, kept so the frame
         #: record can state it beside what was requested and delivered.
         self._required_boxes: dict[tuple[int, int], tuple | None] = {}
@@ -1206,9 +1219,11 @@ class ProductionDem:
         self._required_boxes[(lat, lon)] = required_box
         if required_box is not None:
             seen = set(problems)
-            (state, problems) = frame_state(self.elevation_root, self.osm_root,
-                                            lat, lon, self.icao, required_box,
-                                            expects_inset=expects_inset)
+            (state, problems) = frame_state(
+                self.elevation_root, self.osm_root, lat, lon, self.icao,
+                required_box, expects_inset=expects_inset,
+                excused=self.__dict__.get("excused_providers", ()))
+            self._record_excused(stem, state)
             fresh = [p for p in problems if p not in seen]
             if fresh and not self._is_declared(lat, lon):
                 self.provenance[f"context_only:{stem}"] = ", ".join(fresh)
@@ -1288,6 +1303,18 @@ class ProductionDem:
         self._record_base_fallback(stem, state)
         return self._bake(lat, lon, dem, stem, state, tile=None,
                           airports_smoothed=None, how="host-seeded")
+
+    def _record_excused(self, stem: str, state: dict) -> None:
+        """A frame built without a resting provider BY THE USER'S CHOICE
+        (#2426) is degraded on the record, in the provenance and the log."""
+        owed = state.get("airport_inset_excused")
+        if not owed:
+            return
+        text = (f"{stem}: built now without resting provider(s) "
+                f"{', '.join(owed)} (user's choice)")
+        prev = self.provenance.get("degraded", "")
+        self.provenance["degraded"] = (prev + "; " if prev else "") + text
+        self._out(f"  [dem] DEGRADED production frame {text}")
 
     def _record_base_fallback(self, stem: str, state: dict) -> None:
         """Name a base cell read from a fallback source on the provenance
@@ -1467,13 +1494,15 @@ def load_production_dem(frame: Frame, icao: str, elevation_root: str,
                         allow_degraded: bool = False,
                         out: _t.Callable[[str], None] = print,
                         seed_tiles: _t.Mapping[tuple[int, int], _t.Any] | None = None,
-                        core_hosted: bool = False) -> ProductionDem:
+                        core_hosted: bool = False,
+                        excused_providers: _t.Iterable[str] = ()) -> ProductionDem:
     """The production sampler, with the origin tile composed eagerly so a
     cold frame refuses at load time, not mid-planar-build (a seeded
     origin tile is adopted instead — see ``Inputs.production_dem_tiles``)."""
     dem = ProductionDem(frame, icao, elevation_root, osm_root, xplane_root,
                         allow_degraded=allow_degraded, out=out,
-                        seed_tiles=seed_tiles, core_hosted=core_hosted)
+                        seed_tiles=seed_tiles, core_hosted=core_hosted,
+                        excused_providers=excused_providers)
     lat, lon = frame.origin
     dem.tile(int(math.floor(lat)), int(math.floor(lon)))
     return dem

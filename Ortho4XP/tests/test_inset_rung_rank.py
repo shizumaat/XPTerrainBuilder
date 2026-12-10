@@ -44,7 +44,8 @@ def _cache(monkeypatch, tmp_path, usgs_delivered_rung):
         path = FNAMES.airport_inset_dem(LAT, LON, "KMSO", code)
         with open(path, "wb") as handle:
             handle.write(b"synthetic-raster")
-        with open(path[:-4] + ".json", "w") as handle:
+        with open(path[:-4] + ".json", "w", encoding="utf-8",
+                  newline="\n") as handle:
             json.dump(meta, handle)
         paths[code] = path
     return paths

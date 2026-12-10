@@ -259,6 +259,10 @@ def main(argv=None) -> int:
     import sys
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path[:0] = [os.path.join(here, "..", "..", "src"), os.path.join(here, "..")]
+    # The console is UTF-8 before anything prints (#171): a library with a
+    # CLI pins it here, never at import.
+    import O4_Console_Encoding as _o4console
+    _o4console.configure_console_streams()
     ap = argparse.ArgumentParser(description=frame_vs_insets.__doc__)
     ap.add_argument("icao")
     ap.add_argument("--tile", nargs=2, type=int, required=True)

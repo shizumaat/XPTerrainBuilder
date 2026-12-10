@@ -63,7 +63,7 @@ from ..model.planar import face_cycles, face_vertex_set, is_osm_ribbon_ref
 from .deck_signature import is_bridge_way, is_tunnel_way
 
 __all__ = ["GroundNetwork", "trace", "rigid_faces", "kerb_witness", "is_airside",
-           "face_polygon", "ladder", "STEP_M", "REACH_M"]
+           "face_polygon", "ladder", "landing_keys", "STEP_M", "REACH_M"]
 
 #: route sample spacing (m)
 STEP_M = 5.0
@@ -128,7 +128,7 @@ def ladder(law: Law) -> tuple[float, float, float]:
             road_terrain_cap(law))
 
 
-def _landing_keys(pm, rig) -> dict[int, int]:
+def landing_keys(pm, rig) -> dict[int, int]:
     """``{landing face: representative face}``: one kerb per landing ref."""
     by_ref = collections.defaultdict(list)
     for f, k in rig.items():
@@ -163,7 +163,7 @@ def kerb_witness(pm, nxy, ends, ways, rig, poly_of, reach_m: float,
     rigid pad.  (A door line names no node: refuted in R1.)"""
     n = len(nxy)
     face, wit = np.full(n, -1), np.full(n, "", dtype=object)
-    land = _landing_keys(pm, rig)
+    land = landing_keys(pm, rig)
     if "landing" in witnesses:
         lp = {f: poly_of[f] for f in land if f in poly_of}
         inner = _near({f: p.buffer(-reach_m) for f, p in lp.items()
@@ -450,7 +450,7 @@ def trace(pm_base, z_base, pieces: _t.Sequence, osm_ways, highways: _t.Iterable[
     free = in_piece | on_ribbon | R.deck
     kerb, wit = kerb_witness(pm_base, R.xy, R.ends, R.ways, rig, poly_of, reach_m)
     members = collections.defaultdict(list)
-    for f, rep_f in _landing_keys(pm_base, rig).items():
+    for f, rep_f in landing_keys(pm_base, rig).items():
         members[rep_f].append(f)
     floor = _floor(pm_base, R.xy, pu.bounds)
     level = _levels(pm_base, z_base, np.where(free, -1, host), R.xy)

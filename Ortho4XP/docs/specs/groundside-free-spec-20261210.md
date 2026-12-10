@@ -595,3 +595,17 @@ attribution (other code) not re-checked against the ring defect.
 R2 starts with: G0 TRACE in `S/airport/ground_zone.py` on this kerb rule (landing edge, road
 end) and deck pass-through; hole edges as BOUNDARY; then 2.1-2.3 (corridors, contacts,
 envelope) on the 4.6 km in-face network.
+
+## 12. Expansion round (after the HECA prototype; not lgfr2's scope)
+
+- Certified-airport bars (section 4 row 7) and the airports of the owner's 14:36Z scope (KPHX,
+  KDFW, LFPG: below-grade roads, roads crossing bad bridge data) run here.
+- STRUCTURE FOOTPRINTS ARE NO ROAD TARGET (owner 2026-12-10T16:06Z, #2430 KPHX, #2361 KDFW,
+  verbatim: "Another issue I'm hoping our new groundside solve will fix is the case we see at
+  KPHX where the roads jump up under each skybridge (probably following the lidar) but should
+  stay smooth at their lower road level. KDFW has the same issue with roads on a rollercoaster
+  due to bridges being in the lidar data"): in the network solve (G1), the ground under a
+  structure footprint (skybridge, bridge deck, connector) is not a road target: the floor of a
+  route node under one is not read there; the road keeps a smooth profile at its own level
+  through it (the envelope interpolates the floor across the footprint from the route's
+  nodes either side, as a deck pass-through does in G0).

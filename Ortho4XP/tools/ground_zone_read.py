@@ -63,6 +63,10 @@ for _p in (str(_HERE.parent / "src"), str(_HERE), str(_HERE / "harness")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from auto_patch_v2.airport.ground_network import face_polygon as _poly  # noqa: E402
+from auto_patch_v2.airport.ground_network import is_airside, kerb_witness  # noqa: E402
+from auto_patch_v2.airport.ground_network import landing_keys  # noqa: E402
+
 __all__ = ["main", "rigid_faces"]
 
 STEP_M = 5.0
@@ -87,32 +91,9 @@ _LOT = frozenset({"groundside_pavement", "parking_lot"})
 _RIBBON = frozenset({"service_road"})
 
 
-def is_airside(f) -> bool:
-    """A stage-1 face: airside side, not a pad (every pad carries the
-    airside side in the precedence table) nor a wall piece."""
-    return f.side == "airside" and f.role not in ("building", "retaining_wall")
-
-
 def _base(ref: str) -> str:
     r = ref.split(":", 1)[1] if ref.startswith("runout:") else ref
     return r.split("/")[0].split("#")[0]
-
-
-def _poly(pm, f):
-    """The face's polygon: its rings are cycles of EDGE ids, read through
-    ``face_cycles`` (R0 read them as vertex ids: its geometry was void)."""
-    from auto_patch_v2.model.planar import face_cycles
-    V = pm.vertices
-
-    def pts(r):
-        return [V[v].xy for v in r if v in V]
-    ring, *holes = face_cycles(pm, f)
-    sh = pts(ring)
-    if len(sh) < 3:
-        return None
-    p = shapely.make_valid(shapely.Polygon(sh, [h for h in (pts(h) for h in holes)
-                                                if len(h) >= 3]))
-    return None if p.is_empty or p.area < 1e-3 else p
 
 
 ALL_KINDS = ("seat_pad", "held_block", "held_landing", "held_sheet", "airside_touch")
@@ -253,74 +234,6 @@ def _route_nodes(R: Read, osm_root: str):
     return np.array(nxy, float), edges, len(lines) + len(bridges), dk, ends, ways
 
 
-def _landing_keys(pm, rig) -> dict:
-    """``{landing face: representative face}``: one kerb per LANDING (ref),
-    its largest face (spec 11 finding 1, R1 (4))."""
-    by_ref = collections.defaultdict(list)
-    for f, k in rig.items():
-        if k == "held_landing":
-            by_ref[str(pm.faces[f].ref)].append(f)
-    out = {}
-    for fs in by_ref.values():
-        rep = max(fs, key=lambda f: len(pm.faces[f].ring))     # most edges
-        out.update({f: rep for f in fs})
-    return out
-
-
-def _near(polys_of: dict, pts: np.ndarray, reach_m: float) -> np.ndarray:
-    """Per point the face (key of ``polys_of``) within ``reach_m``, else -1."""
-    out = np.full(len(pts), -1)
-    if not polys_of or not len(pts):
-        return out
-    keys = np.array(list(polys_of.keys()))
-    (qi, si), _d = shapely.STRtree(list(polys_of.values())).query_nearest(
-        shapely.points(pts), max_distance=reach_m, return_distance=True, all_matches=False)
-    out[qi] = keys[si]
-    return out
-
-
-def kerb_witness(pm, nxy, ends, ways, rig, poly_of, reach_m: float,
-                 witnesses=WITNESSES) -> tuple[np.ndarray, np.ndarray]:
-    """THE KERB IS A WITNESS, NOT A DISTANCE (spec 11 finding 1; R1 (1)):
-    ``(face, witness)`` per node, ``-1`` / ``""`` where none:
-
-    * ``landing``: the node lies within ``reach_m`` of a held block's LANDING
-      EDGE (the kerb is the landing's, one per landing ref); a node deeper
-      inside the landing is ``on_landing``: a rigid contact, not a kerb;
-    * ``end``: a mapped road ENDS at a rigid pad (its end node within
-      ``reach_m`` of it), with the run of that way still within reach.
-
-    R1 also read ``GroupRecord.door_line`` as a witness: it names 0 route
-    nodes at HECA (a door line is the AIRSIDE wall bottom; no groundside
-    road lies within reach of it off an airside face) -- refuted, deleted."""
-    n = len(nxy)
-    face, wit = np.full(n, -1), np.full(n, "", dtype=object)
-    land = _landing_keys(pm, rig)
-    if "landing" in witnesses:
-        lp = {f: poly_of[f] for f in land if f in poly_of}
-        inner = _near({f: p.buffer(-reach_m) for f, p in lp.items()
-                       if not p.buffer(-reach_m).is_empty}, nxy, 1e-6)
-        hit = _near({f: p.boundary for f, p in lp.items()}, nxy, reach_m)
-        for m, w in ((inner >= 0, "on_landing"), ((hit >= 0) & (inner < 0), "landing")):
-            src = np.where(inner >= 0, inner, hit)
-            face[m] = [land[int(f)] for f in src[m]]
-            wit[m] = w
-    pads = {f: poly_of[f] for f in rig if f in poly_of and f not in land}
-    if "end" in witnesses and pads:
-        ei = np.array([e for e, _w in ends])
-        hit = _near(pads, nxy[ei], reach_m)
-        for (e, wid), f in zip(ends, hit, strict=False):
-            if f < 0 or face[e] >= 0:
-                continue
-            run = ways[wid] if ways[wid][0] == e else ways[wid][::-1]
-            p = poly_of[int(f)]
-            for v in run:
-                if face[v] >= 0 or p.distance(shapely.Point(nxy[v])) > reach_m:
-                    break
-                face[v], wit[v] = f, "end"
-    return face, wit
-
-
 def build(R: Read, osm_root: str, kinds=SET_C, reach_m: float = REACH_M,
           witnesses=WITNESSES) -> dict:
     pm = R.pm
@@ -346,7 +259,7 @@ def build(R: Read, osm_root: str, kinds=SET_C, reach_m: float = REACH_M,
         if polys[t].area < harea[a]:
             host[a], harea[a] = fids[t], polys[t].area
     kerb, wit = kerb_witness(pm, nxy, ends, ways, rig, poly_of, reach_m, witnesses)
-    land = _landing_keys(pm, rig)
+    land = landing_keys(pm, rig)
     kind, sfid = np.zeros(n, int), np.full(n, -1)
     for i in np.nonzero(inside)[0]:
         f = pm.faces.get(int(host[i])) if host[i] >= 0 else None

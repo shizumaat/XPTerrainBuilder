@@ -158,8 +158,11 @@ def install(app, appearance: str = "system", style: Optional[str] = None,
     set_appearance(appearance)
 
 
-def set_appearance(value: str) -> None:
-    """System (follow the OS), Light or Dark; applied at once."""
+def set_appearance(value: str, root=None) -> None:
+    """System (follow the OS), Light or Dark; applied at once.  ``root``
+    (a window being built) re-tints only that window's widgets: a new
+    window never restyles every other live widget (the suite's windows
+    made each new one slower, 9 s a window on the Windows runner)."""
     app = QApplication.instance()
     _State.appearance = value if value in APPEARANCES else "system"
     if app is None:
@@ -170,7 +173,7 @@ def set_appearance(value: str) -> None:
     else:
         hints.setColorScheme(_SCHEMES[_State.appearance])
     _sync_palette()
-    _refresh()
+    _refresh(root)
 
 
 def appearance() -> str:
@@ -372,14 +375,16 @@ def heading(widget, on: bool = True):
     return widget
 
 
-def _refresh() -> None:
-    """Re-tint every tagged widget and re-render every rich-text one.
+def _refresh(root=None) -> None:
+    """Re-tint every tagged widget and re-render every rich-text one
+    (``root`` given: that widget and its descendants only).
 
     First every widget with a style sheet takes it again: under a style
     sheet a widget and its subtree keep the palette they were polished
     with when the application's changes (measured offscreen, PySide6
     6.11.1: the side column stayed light in dark)."""
-    widgets = QApplication.allWidgets()
+    widgets = (QApplication.allWidgets() if root is None
+               else [root, *root.findChildren(QWidget)])
     for widget in widgets:
         try:
             sheet = widget.styleSheet()

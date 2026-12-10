@@ -243,6 +243,12 @@ def _scheme_facts(window, image) -> dict:
     """What a wrong scheme is read from: the platform's answer, the
     palettes in force and the widget the edge colour was taken from."""
     edge = window.childAt(image.width() - 3, image.height() // 2)
+    chain = []
+    widget = edge
+    while widget is not None and widget is not window:
+        chain.append("%s%s" % (type(widget).__name__,
+                               "[sheet]" if widget.styleSheet() else ""))
+        widget = widget.parentWidget()
     app = QApplication.instance()
     return {
         "style": app.style().name(),
@@ -250,7 +256,11 @@ def _scheme_facts(window, image) -> dict:
         "own_palette": THEME._State.own_palette,
         "app_window": app.palette().color(QPalette.Window).name(),
         "window_window": window.palette().color(QPalette.Window).name(),
-        "edge_widget": type(edge).__name__ if edge else None,
+        "edge_chain": "<".join(chain),
+        "edge_palette": (edge.palette().color(edge.backgroundRole()).name()
+                         if edge else None),
+        "middle": QColor(image.pixel(image.width() // 2,
+                                     image.height() // 2)).name(),
         "edge_drawn": _window_color(image).name(),
     }
 
@@ -290,7 +300,8 @@ def test_the_window_settings_and_a_box_draw_in_the_scheme(window, scheme):
     for name, image in images.items():
         assert not image.isNull() and image.width() > 50, name
         dark = _window_color(image).lightness() < 128
-        assert dark == (scheme == "dark"), (name, facts)
+        assert dark == (scheme == "dark"), "%s: %s" % (
+            name, "; ".join("%s=%s" % kv for kv in facts.items()))
 
 
 def test_settings_offers_the_appearance_choice(window, appearance):

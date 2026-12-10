@@ -194,6 +194,7 @@ def test_a_wait_says_what_builds_booked_and_do_not_use(machine, monkeypatch):
     verdict = MEMORY.admits(3.0, HEADROOM)
     assert not verdict.ok
     assert "45 GB booked by builds and not yet in use" in verdict.text
+    assert "set aside for X-Plane" not in verdict.text   # X-Plane not running
     held.release()
 
 
@@ -207,6 +208,9 @@ def test_x_plane_shrinks_admission(machine, monkeypatch):
     verdict = MEMORY.admits(30.0, HEADROOM)
     assert not verdict.ok and verdict.contended
     assert "X-Plane 10 GB" in verdict.text
+    # #2374: the allowance kept for X-Plane is a term of the message:
+    # (32 - 10) + 4 = 26 GB.
+    assert "26 GB set aside for X-Plane to grow to 32 GB" in verdict.text
     assert MEMORY.admits(15.0, HEADROOM).ok              # what still fits
     # An idle lane does not override X-Plane; an idle app step does.
     assert not MEMORY.admits(30.0, HEADROOM, idle=True).ok

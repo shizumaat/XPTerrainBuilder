@@ -40,7 +40,21 @@ where the centreline runs over ground no pavement source holds, "it then
 looks for the pack page that covers it (a misread page, as at KIND)".  So
 each §60 page carrying at least ``[load] network_page_unheld_min_m`` of the
 non-runway network over ground no source and no runway slab holds is a
-pavement source too (``dsf:netpage<k>``); every other page stays a sheet."""
+pavement source too (``dsf:netpage<k>``); every other page stays a sheet.
+
+A GROUND PHOTOGRAPH IS NO PAVEMENT WITNESS (#2421).  At or above the key
+(the sources carry the airport) a page the draped-orthophoto witness reads
+as a photo (``pack_drapes.draped_orthos``: the pack's own image laid
+north-up over the field, whatever its ``SURFACE`` — the physics of the
+whole picture) is neither a sheet nor a 30e page: PHNL's pack lays its
+field as 53 ~750 m aerial-photo tiles, 32 of them ``SURFACE concrete``;
+as sheets they minted an 8.8 km2 apron (``gapapron:0``, 13 % of it past
+the airport boundary) and 30e took a whole 0.56 km2 tile (``dsf:netpage0``)
+for 787 m of taxiway.  Where such a photo alone holds a taxiway (30e), the
+TAXIWAY is taken, not the tile: the page's part within the centreline's own
+band (the centreline no source holds, buffered by its 1202 width class's
+half width, ``law.tables.taxi_half_width_m``).  Below the key (LIME, KBOI)
+the pack's pages ARE its pavement and nothing changes."""
 from __future__ import annotations
 
 import dataclasses as _dc
@@ -72,6 +86,8 @@ class _Decision:
     pages_m2: float = 0.0
     ids: tuple[str, ...] = ()
     unheld_m: float | None = None
+    #: #2421: the photo pages withdrawn from the sheets (their sheet ids)
+    photos: tuple[str, ...] = ()
 
     @property
     def promoted(self) -> bool:
@@ -87,6 +103,9 @@ class _Decision:
         if self.promoted and self.unheld_m is not None:
             verdict += (f": they alone hold {self.unheld_m:,.0f} m of taxi "
                         "centreline (RULINGS 2026-10-30e)")
+        if self.photos:
+            verdict += (f"; {len(self.photos)} ground photograph page(s) are "
+                        "no pavement witness (#2421)")
         return (f"{icao}: the pavement sources carry {self.share:.1%} of the "
                 f"taxi network (key {self.share_max:.0%}) — {verdict} (#1957)")
 
@@ -100,13 +119,21 @@ def _poly(p: Pavement) -> Polygon | None:
     return None if g.is_empty else g
 
 
-def _taxi_lines(taxi_nodes: _t.Mapping[int, TaxiNode],
-                taxi_edges: _t.Sequence[TaxiEdge]) -> list[LineString]:
-    """The non-runway 1202 network, one segment per edge."""
-    return [LineString([taxi_nodes[e.a].xy, taxi_nodes[e.b].xy])
+def _taxi_segments(taxi_nodes: _t.Mapping[int, TaxiNode],
+                   taxi_edges: _t.Sequence[TaxiEdge]
+                   ) -> list[tuple[LineString, str | None]]:
+    """The non-runway 1202 network, one ``(segment, width class)`` per
+    edge."""
+    return [(LineString([taxi_nodes[e.a].xy, taxi_nodes[e.b].xy]), e.width_class)
             for e in taxi_edges
             if not e.is_runway and e.a in taxi_nodes and e.b in taxi_nodes
             and taxi_nodes[e.a].xy != taxi_nodes[e.b].xy]
+
+
+def _taxi_lines(taxi_nodes: _t.Mapping[int, TaxiNode],
+                taxi_edges: _t.Sequence[TaxiEdge]) -> list[LineString]:
+    """The non-runway 1202 network, one segment per edge."""
+    return [ln for ln, _w in _taxi_segments(taxi_nodes, taxi_edges)]
 
 
 def _painting(pavements: _t.Sequence[Pavement]) -> list[Polygon]:
@@ -155,30 +182,84 @@ def _unheld_pages(pavements: _t.Sequence[Pavement], pages: _t.Sequence[Pavement]
     return out
 
 
+def _held(pavements: _t.Sequence[Pavement], slabs: _t.Sequence[Polygon]):
+    """The ground a painting source or a runway slab holds."""
+    held = [*_painting(pavements), *slabs]
+    return unary_union(held) if held else None
+
+
+def _band(page: Pavement, pavements: _t.Sequence[Pavement],
+          taxi_nodes: _t.Mapping[int, TaxiNode],
+          taxi_edges: _t.Sequence[TaxiEdge], slabs: _t.Sequence[Polygon],
+          half_width: _t.Callable[[str | None], float]) -> list[Pavement]:
+    """#2421: the part of a PHOTO page within the band of the centreline
+    it alone holds (each edge buffered by its width class's half width),
+    one :class:`Pavement` per part (its id set by the caller)."""
+    g = _poly(page)
+    if g is None:
+        return []
+    held = _held(pavements, slabs)
+    bands = []
+    for ln, letter in _taxi_segments(taxi_nodes, taxi_edges):
+        free = ln.intersection(g)
+        if held is not None and not free.is_empty:
+            free = free.difference(held)
+        if free.is_empty or free.length <= 0.0:
+            continue
+        bands.append(free.buffer(half_width(letter)))
+    if not bands:
+        return []
+    got = unary_union(bands).intersection(g)
+    parts = [q for q in getattr(got, "geoms", [got])
+             if isinstance(q, Polygon) and not q.is_empty and q.area > 0.0]
+    return [_dc.replace(page, outer=tuple(q.exterior.coords[:-1]),
+                        holes=tuple(tuple(r.coords[:-1]) for r in q.interiors))
+            for q in parts]
+
+
 def decide(pavements: _t.Sequence[Pavement], pages: _t.Sequence[Pavement],
            taxi_nodes: _t.Mapping[int, TaxiNode],
            taxi_edges: _t.Sequence[TaxiEdge], share_max: float,
-           slabs: _t.Sequence[Polygon] = (), unheld_min_m: float = 0.0
+           slabs: _t.Sequence[Polygon] = (), unheld_min_m: float = 0.0,
+           photos: _t.Callable[[], _t.Collection[str]] | None = None,
+           half_width: _t.Callable[[str | None], float] | None = None
            ) -> tuple[_Decision, tuple[Pavement, ...]]:
     """The rule (module docstring).  ``pages`` are the §60 ``.pol`` sheets;
     returns the decision and the pages taken as sources (``()`` when every
     page stays a sheet), re-numbered ``dsf:netpage<k>`` in order: every
     page below the share, else each page that alone holds ``unheld_min_m``
     of the network (``slabs``: the runway slabs, which hold their own
-    ground)."""
+    ground).  ``photos`` (#2421, asked only at or above the key): the
+    definition paths of the pack's ground photographs; a page drawing one
+    (its ``description``) leaves the sheets (``_Decision.photos``) and, if
+    it alone holds the network, gives only its band (``half_width``: a
+    width class's half width in metres)."""
     share = _network_share(pavements, taxi_nodes, taxi_edges)
     if share is None or not pages:
         return _Decision(share, share_max), ()
+    photo_ids: tuple[str, ...] = ()
     if share < share_max:
         picked, unheld = list(range(len(pages))), None
     else:
+        shot = set(photos()) if photos is not None else set()
+        is_photo = [p.description in shot for p in pages]
+        photo_ids = tuple(p.id for p, ph in zip(pages, is_photo, strict=True) if ph)
         hits = _unheld_pages(pavements, pages, taxi_nodes, taxi_edges, slabs,
                              unheld_min_m)
         if not hits:
-            return _Decision(share, share_max), ()
+            return _Decision(share, share_max, photos=photo_ids), ()
         picked, unheld = [k for k, _m in hits], sum(m for _k, m in hits)
-    taken = tuple(_dc.replace(pages[k], id=f"{PAGE_PREFIX}{j}")
-                  for j, k in enumerate(picked))
+        if half_width is None:
+            picked = [k for k in picked if not is_photo[k]]
+    out: list[Pavement] = []
+    for k in picked:
+        if pages[k].id in photo_ids and half_width is not None:
+            out += _band(pages[k], pavements, taxi_nodes, taxi_edges, slabs,
+                         half_width)
+        else:
+            out.append(pages[k])
+    taken = tuple(_dc.replace(p, id=f"{PAGE_PREFIX}{j}") for j, p in enumerate(out))
     m2 = sum(g.area for g in (_poly(p) for p in taken) if g is not None)
-    return _Decision(share, share_max, len(taken), float(m2),
-                     tuple(pages[k].id for k in picked), unheld), taken
+    ids = tuple(pages[k].id for k in picked if pages[k].id not in photo_ids)
+    return _Decision(share, share_max, len(taken), float(m2), ids, unheld,
+                     photo_ids), taken

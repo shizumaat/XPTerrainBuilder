@@ -201,6 +201,16 @@ def mint_gap_pieces(airport: Airport, ev: Evidence, cells: list, law: Law,
                                      round(q.bounds[1], 2)))
     sheet = (unary_union(sheets).simplify(0.5 * ident, preserve_topology=True)
              if sheets else Polygon())
+    # THE AIRPORT BOUNDS THE SHEET (#2421): a pack page is admitted only
+    # inside the apt.dat boundary + ``[dsf_pavement] boundary_buffer_m``,
+    # the gate a pavement SOURCE already meets (``evidence._dsf_pavements``)
+    # -- PHNL's photo tiles minted 1.15 km2 of apron past it
+    gate = getattr(ev, "boundary", None)
+    if gate is not None and not sheet.is_empty:
+        clipped = unary_union(polygon_parts(
+            sheet.intersection(gate.buffer(rules.dsf_pavement.boundary_buffer_m))))
+        stats["gap_sheet_outside_boundary_m2"] = round(sheet.area - clipped.area, 1)
+        sheet = clipped
     before_bands, geom = _cut(sheet)
     sheet_free = before_bands             # the pack sheet's, for ``gap_band``
     if not band_knife.is_empty:

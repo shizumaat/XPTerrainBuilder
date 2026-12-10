@@ -751,11 +751,13 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         pavements, pol_part, taxi_nodes, taxi_edges,
         float(law.tables.structures.load.network_pages_share_max),
         [_shape_of(r.slab_corners) for r in runways],
-        float(law.tables.structures.load.network_page_unheld_min_m))
+        float(law.tables.structures.load.network_page_unheld_min_m),
+        photos=lambda: _ground_photos(sel, reads, split),
+        half_width=lambda c: _taxi_half_width(law, c))
     rep.network_pages_line = netdec.line(icao)
-    if net_pages:
+    if net_pages or netdec.photos:
         pavements = pavements + net_pages
-        taken = set(netdec.ids)
+        taken = set(netdec.ids) | set(netdec.photos)
         gap_sheets = [g for g in gap_sheets if g.id not in taken]
         kept = [g for g in pol_part if g.id not in taken]
         rep.dsf_gap_sheets = len(kept)
@@ -1154,6 +1156,33 @@ def _pack_dump(icao: str, inputs: Inputs, rep: LoadReport, name: str, root: str,
             "each build and re-makes an empty one; with the harness, run "
             "build_airport.py --refresh-data airport_mod_cache.")
     return dump_path
+
+
+def _ground_photos(sel, reads, split: bool) -> set[str]:
+    """#2421: the definition paths of the pack's GROUND PHOTOGRAPHS on the
+    dumps its pavement pages were read from (``pack_drapes.draped_orthos``
+    over the pack's airports, the witness the "hide draped photos"
+    adjustment reads)."""
+    from . import pack_drapes as _pd
+    rows = _pd.airport_boxes(sel.apt_dat_path)
+    if not rows:
+        return set()
+    areas, bounded = [b for b, _ok in rows], [ok for _b, ok in rows]
+    out: set[str] = set()
+    for _tile, _m, dp, pp in reads:
+        path = pp if split else dp
+        if path and os.path.isfile(path):
+            out |= {m.path for m in _pd.draped_orthos(
+                sel.pages_root, path, areas, bounded=bounded)}
+    return out
+
+
+def _taxi_half_width(law, letter: str | None) -> float:
+    """#2421: half a 1202 width class's taxiway width; an edge with no
+    class (or a class the authority states no width for) takes code C's."""
+    from ..law.tables import taxi_half_width_m
+    return (taxi_half_width_m(law, letter) or taxi_half_width_m(law, "C")
+            or 0.0)
 
 
 class _DsfPolygons:

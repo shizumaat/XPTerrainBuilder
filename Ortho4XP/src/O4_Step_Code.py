@@ -1290,6 +1290,7 @@ _SHARED: tuple[str, ...] = (
     "elevation_access.registry",
     "elevation_access.remote_zip",
     "elevation_access.rest_file",
+    "elevation_access.resting_provider_ask",
     "elevation_access.sea_cell",
     "elevation_access.sentinel_smear",
     "elevation_access.stac_assets",

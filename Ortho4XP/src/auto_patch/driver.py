@@ -2071,6 +2071,9 @@ def generate_auto_patches(tile, cifp_path: str,
             # the tile's road clamp knobs (v2 road_profile, RULINGS 04t-4)
             "road_grade_limit": getattr(tile, "road_grade_limit", None),
             "lane_width": getattr(tile, "lane_width", None),
+            # #2426: resting elevation providers the user built without
+            "excused_dem_providers": tuple(
+                getattr(tile, "excused_dem_providers", ()) or ()),
             # the airport's own photos (#1359, 26y), read by the witness
             "imagery_paths": imagery_paths,
             # #2129: the tiles that build this airport themselves (a runway

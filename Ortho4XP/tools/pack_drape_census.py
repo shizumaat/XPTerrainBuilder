@@ -56,9 +56,11 @@ def _tiles(cache_dir: str) -> set[tuple[int, int]]:
     return out
 
 
-def census(cache: str, scenery: str, src: str) -> dict:
-    ds, dsf, dsf_write, pd = _engine(src)
-    rows: dict = {}
+def pack_tiles(cache: str, scenery: str, dsf, dsf_write):
+    """Every ``(name, pack folder, lat, lon, pristine dump)`` of the mod
+    cache ``cache`` whose pack is installed under ``scenery``: the engine's
+    own dump pick (``dsf.find_text_dump`` of the pristine DSF).  Shared by
+    ``pack_swap_census.py``."""
     for name in sorted(os.listdir(cache)):
         pack = os.path.join(scenery, name)
         cdir = os.path.join(cache, name)
@@ -70,25 +72,31 @@ def census(cache: str, scenery: str, src: str) -> dict:
                 continue
             pristine = dsf_write.pristine_dsf_path(dsf_path)
             dump = dsf.find_text_dump(cache, name, lat, lon, pristine)
-            if not dump:
-                continue
-            areas, bounded, _apts = ds._airports(pack, lat, lon)
-            if not areas:
-                continue
-            try:
-                pl = pd.photo_layers(pack, dump, areas)
-                hidden = pd.draped_orthos(pack, dump, areas, bounded=bounded)
-            except Exception as exc:                       # one bad pack
-                rows[f"{name}|{lat:+03d}{lon:+04d}"] = {"error": str(exc)}
-                continue
-            wit = [ly for ly in pl.layers if ly.witness]
-            rows[f"{name}|{lat:+03d}{lon:+04d}"] = {
-                "layers": len(pl.layers), "witness": len(wit),
-                "decal_named": sorted(ly.path for ly in wit
-                                      if _DECAL.search(ly.path + " " + ly.texture)),
-                "hidden": len(hidden),
-                "hidden_paths": sorted(m.path for m in hidden),
-                "hidden_uses": sum(m.uses for m in hidden)}
+            if dump:
+                yield name, pack, lat, lon, dump
+
+
+def census(cache: str, scenery: str, src: str) -> dict:
+    ds, dsf, dsf_write, pd = _engine(src)
+    rows: dict = {}
+    for name, pack, lat, lon, dump in pack_tiles(cache, scenery, dsf, dsf_write):
+        areas, bounded, _apts = ds._airports(pack, lat, lon)
+        if not areas:
+            continue
+        try:
+            pl = pd.photo_layers(pack, dump, areas)
+            hidden = pd.draped_orthos(pack, dump, areas, bounded=bounded)
+        except Exception as exc:                       # one bad pack
+            rows[f"{name}|{lat:+03d}{lon:+04d}"] = {"error": str(exc)}
+            continue
+        wit = [ly for ly in pl.layers if ly.witness]
+        rows[f"{name}|{lat:+03d}{lon:+04d}"] = {
+            "layers": len(pl.layers), "witness": len(wit),
+            "decal_named": sorted(ly.path for ly in wit
+                                  if _DECAL.search(ly.path + " " + ly.texture)),
+            "hidden": len(hidden),
+            "hidden_paths": sorted(m.path for m in hidden),
+            "hidden_uses": sum(m.uses for m in hidden)}
     return rows
 
 

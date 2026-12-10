@@ -15,7 +15,7 @@ from auto_patch_v2.law import Law
 from auto_patch_v2.pipeline import ground_network_stage as gs
 
 LAW = Law.for_airport("HECA")
-RUNGS = gn.ladder(LAW)
+RUNGS = gn._rungs(LAW)
 
 
 def _line(n: int, step: float = 5.0):

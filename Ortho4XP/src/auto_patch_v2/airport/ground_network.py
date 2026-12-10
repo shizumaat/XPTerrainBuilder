@@ -62,8 +62,8 @@ from ..law.tables import pavement_fallback_cap, road_terrain_cap, storey_m
 from ..model.planar import face_cycles, face_vertex_set, is_osm_ribbon_ref
 from .deck_signature import is_bridge_way, is_tunnel_way
 
-__all__ = ["GroundNetwork", "trace", "rigid_faces", "kerb_witness", "is_airside",
-           "face_polygon", "ladder", "landing_keys", "STEP_M", "REACH_M"]
+__all__ = ["GroundNetwork", "trace", "kerb_witness", "is_airside",
+           "face_polygon", "landing_keys", "STEP_M", "REACH_M"]
 
 #: route sample spacing (m)
 STEP_M = 5.0
@@ -104,7 +104,7 @@ def face_polygon(pm, f):
     return None if p.is_empty or p.area < 1e-3 else p
 
 
-def rigid_faces(pm) -> dict[int, str]:
+def _rigid_faces(pm) -> dict[int, str]:
     """``{face id: "held_block" | "held_landing"}``: the held registry's
     blocks and landings (spec §11 set C; collars, run-outs, strips and
     sheets are not rigid levels a road is held to)."""
@@ -121,7 +121,7 @@ def rigid_faces(pm) -> dict[int, str]:
     return out
 
 
-def ladder(law: Law) -> tuple[float, float, float]:
+def _rungs(law: Law) -> tuple[float, float, float]:
     """THE GRADE LADDER (spec §2.3, owner Q2): the design grade, the road
     cap, the steep-ground cap."""
     return (float(law.tables.emit.road_contact.ramp_grade), pavement_fallback_cap(law),
@@ -381,7 +381,7 @@ def _zone(pm, poly_of, kerb, seed, dz, pts, free, design: float):
         by[b] = max(by.get(b, 0.0), float(dz[i]))
     zone = np.zeros(len(pts), bool)
     srcs = []
-    held = rigid_faces(pm)
+    held = _rigid_faces(pm)
     for b, h in sorted(by.items()):
         body = shapely.union_all([poly_of[f] for f in held
                                   if f in poly_of and _base_ref(str(pm.faces[f].ref)) == b])
@@ -427,7 +427,7 @@ def trace(pm_base, z_base, pieces: _t.Sequence, osm_ways, highways: _t.Iterable[
     ``highways``; ``standoff_m`` the pieces' stand-off (a road node in it is
     the piece's).  ``None``: no rigid block, no piece, or no kerb off its
     floor by more than a storey -- nothing is traced."""
-    rig = rigid_faces(pm_base)
+    rig = _rigid_faces(pm_base)
     pieces = [p for p in pieces if p is not None and not p.is_empty]
     if not rig or not pieces:
         return None
@@ -471,7 +471,7 @@ def trace(pm_base, z_base, pieces: _t.Sequence, osm_ways, highways: _t.Iterable[
                  "rigid_faces": len(rig), "storey_m": storey}
     if not seed.any():
         return None
-    rungs = ladder(law)
+    rungs = _rungs(law)
     zone, srcs = _zone(pm_base, poly_of, kerb, seed, np.abs(kz - floor), R.xy, free, rungs[0])
     pins = {int(i): float(kz[i]) for i in np.nonzero(zone & is_kerb & np.isfinite(kz))[0]}
     for a, b, _w in R.edges:

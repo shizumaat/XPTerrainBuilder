@@ -181,7 +181,7 @@ def cut_classification(cl, pm_base, z_base, law: Law, rules,
     cells = list(kept)
     nid = max((c.id for c in kept), default=-1) + 1
     from .ground_network_stage import corridor_split, rest_jobs
-    for c, piece in zip(gap, polys):
+    for c, piece in zip(gap, polys, strict=True):
         if piece is None:
             continue
         st = next(it)

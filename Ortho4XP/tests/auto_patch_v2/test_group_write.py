@@ -208,3 +208,33 @@ def test_two_groups_one_file_cut_once_and_reused(tmp_path):
     od = OD.count(plan_out, dump, plan)
     assert od["written"] == 1 + 2 and od["cut"] == {"multi_group": 2}
     assert od["unmapped_by"] == {}
+
+
+def test_a_neighbour_tile_reads_its_own_record_rows():
+    """#2429 (KPHX on +33-112, ``KeyError(('dsf:obj1300', 2443))``): a plan
+    of a two-tile airport names the NEIGHBOUR tile's rows ``dsf:obj<i>@<tile>``
+    in its members AND its group records.  ``tile_rows.for_tile`` must
+    narrow both, or G4 reads the bare member id against the marked record
+    row; and the origin tile's bare row of the same index never answers for
+    the neighbour's."""
+    from auto_patch_v2.airport.tile_rows import for_tile
+    east = "@+43+017"
+    u = Unit("unit:0", _LL, 0.0, (Member(f"dsf:obj0{east}", "a.obj", "/nonexistent/a.obj",
+                                         "/nonexistent/a.obj", 0.0, (_part(1),)),
+                                  _member(0, [_part(2)])))
+    recs = [M.GroupRecord(5, "building", (1,), (f"dsf:obj0{east}",),
+                          (M.Member(f"dsf:obj0{east}", (1,), "rigid", "exact", 0.25),),
+                          seat={"z0": 100.0, "source": "ground"}),
+            _rec(6, (2,), z0=90.0, off=((0, 0.0),))]
+    plan = dataclasses.replace(_plan([u], recs), origin_tile=(43, 16))
+    narrowed, _ = for_tile(plan, (), (43, 17))
+    # the shape of the failure: members narrowed, records not
+    import pytest
+    with pytest.raises(KeyError, match="dsf:obj0"):
+        G.write_groups(dataclasses.replace(narrowed, groups=plan.groups), _dump(1),
+                       _flat(50.0), tol_m=0.25, reach_m=50.0)
+    gw = G.write_groups(narrowed, _dump(1), _flat(50.0), tol_m=0.25, reach_m=50.0)
+    assert [(s.index, s.elevation) for s in gw.msl] == [(0, 100.25)]
+    assert [g["rows"] for g in narrowed.groups] == [["dsf:obj0"], []]
+    west, _ = for_tile(plan, (), (43, 16))
+    assert [[m["row"] for m in g["members"]] for g in west.groups] == [[], ["dsf:obj0"]]

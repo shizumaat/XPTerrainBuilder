@@ -531,11 +531,17 @@ STEP_MEMORY_SAMPLE_SECONDS = 2.0
 
 
 def _recorded_step_peaks(tile):
-    """The tile's recorded per-step peaks (``{}`` on any problem)."""
+    """``({step: GB}, {steps measured as growth})``: the tile's recorded
+    per-step memory (``({}, set())`` on any problem).  #2428: a step with
+    a recorded GROWTH (what it grew the worker's tree by) is projected
+    from that alone; one whose kept records predate it, from its whole-tree
+    peak as before (the scheduler then subtracts what the worker holds)."""
     try:
-        return tile_time_model.step_peaks(tile[0], tile[1])
+        peaks = tile_time_model.step_peaks(tile[0], tile[1])
+        growths = tile_time_model.step_growths(tile[0], tile[1])
     except Exception:
-        return {}
+        return {}, set()
+    return dict(peaks, **growths), set(growths)
 
 
 # ---------------------------------------------------------------------
@@ -906,6 +912,10 @@ class _WorkerChild:
         self.running_step = step_key
         self.live_remaining = None
         self.step_peak_gb = 0.0
+        # #2428: the step's own growth — its peak over the lowest the tree
+        # stood since it began (memory earlier steps left is not its own)
+        self.step_floor_gb = self.tree_gb
+        self.step_growth_gb = 0.0
         return self.send(dict(
             build_arguments,
             cmd="build",
@@ -1073,6 +1083,7 @@ class ParallelBuildRun:
         # #2083: each tile's recorded per-step peaks and the airports its
         # history plans, read at admission (step_memory.projected_gigabytes)
         self._recorded_peaks: dict = {}   # tile -> {step: gigabytes}
+        self._growth_steps: dict = {}     # tile -> steps recorded as growth
         self._airports_planned: dict = {}  # tile -> planned airports / None
         # #2101: steps held for memory, oldest first — the oldest is a
         # reservation later steps may not take (memory_waits module doc)
@@ -1228,7 +1239,8 @@ class ParallelBuildRun:
             self._mesh_memory_estimates[tile] = (
                 0.0 if "mesh" in (features.get("reused_steps") or ())
                 else self._estimate_mesh_memory(tile, custom_build_dir))
-            self._recorded_peaks[tile] = _recorded_step_peaks(tile)
+            (self._recorded_peaks[tile],
+             self._growth_steps[tile]) = _recorded_step_peaks(tile)
             self._airports_planned[tile] = features.get("airports_planned")
             self._percent_high_water.pop(tile, None)
             self._forget_cache_state_locked(tile)
@@ -1497,8 +1509,10 @@ class ParallelBuildRun:
     def _dispatch_locked(self):
         """Start every step that capacity allows (caller holds the lock).
 
-        Blocked children first, finish-first (later steps before earlier
-        ones), then idle children pick up new tiles from the queue.
+        Blocked children first, in the run's order (#2428, owner
+        2026-12-10: the tile started first goes first — a running tile's
+        next step before a later tile's, and before any new tile), then
+        idle children pick up new tiles from the queue.
         """
         if self._finished or self._cancel_all:
             return
@@ -1506,7 +1520,7 @@ class ParallelBuildRun:
             (child for child in self._children
              if child.tile is not None and child.running_step is None
              and not child.retired and not child.cancelling),
-            key=lambda child: -self._next_step_index.get(child.tile, 0),
+            key=lambda child: self._tile_rank_locked(child.tile),
         )
         for child in blocked:
             self._try_start_step_locked(child)
@@ -1518,6 +1532,17 @@ class ParallelBuildRun:
                 self._start_new_tile_locked(child)
         self._lend_imagery_tokens_locked()
         step_parking.retire_surplus_locked(self)
+
+    def _tile_rank_locked(self, tile):
+        """#2428: the tile's place in the run's order — the tiles already
+        started by when they started (one a child holds and is starting
+        now, after them), then the queued ones in queue order."""
+        started = self._tile_first_started.get(tile)
+        if started is not None:
+            return (0, started)
+        if tile in self._queue:
+            return (1, self._queue.index(tile))
+        return (0, float("inf"))
 
     def _grow_past_parked(self):
         """Start one worker for the queue behind parked children."""
@@ -1623,9 +1648,11 @@ class ParallelBuildRun:
         (a single tile must never deadlock, however big its raster), and
         a running step is never paused or stopped.
 
-        #2101: every refused step is held in FIFO order, and the oldest
-        held step RESERVES its need — no other step that needs more than
-        ``TINY_STEP_GB`` starts unless the run's room still holds both.
+        #2101/#2428: every refused step is held, and the held step FIRST
+        in the run's order (:meth:`_tile_rank_locked`: the tile started
+        first, then the queue) RESERVES its need — no later step that
+        needs more than ``TINY_STEP_GB`` starts unless the run's room and
+        the machine's verdict still hold both.
         When the waiter is the only work the run could start and only
         memory other programs hold stands in its way, it starts: its
         vector step's airport builds take machine slots against live
@@ -1645,18 +1672,29 @@ class ParallelBuildRun:
         if need <= 0.0:
             return True
         key = (tile, step_key)
-        reserved = self._memory_waits.oldest(self._memory_wait_pending_locked)
-        if (reserved is not None and reserved[0] != key
-                and need > TINY_STEP_GB
-                and self._memory_wait_startable_locked(reserved[0])
-                and not self._run_fits_locked(need + reserved[1].needed_gb)):
+        def rank(held):
+            return self._tile_rank_locked(held[0])
+
+        reserved = self._memory_waits.first(
+            self._memory_wait_pending_locked, rank,
+            self._memory_wait_startable_locked)
+        ahead = (reserved is not None and reserved[0] != key
+                 and need > TINY_STEP_GB and rank(reserved[0]) < rank(key))
+        idle = not self._memory_holders
+        machine = O4_Machine_Slots.machine_verdict(need, idle=idle)
+        if ahead and (not self._run_fits_locked(
+                need + reserved[1].needed_gb) or (
+                machine.ok and not O4_Machine_Slots.machine_verdict(
+                    need + reserved[1].needed_gb, idle=idle).ok)):
+            # #2101/#2428: a step later in the run's order starts only
+            # while the run's room AND the machine still hold the first
+            # waiter's need too — it never takes the memory that waiter
+            # is next in line for.
             self._hold_for_memory_locked(
                 key, need, REASON_RUN,
                 behind="%s %s step" % (_short_latlon(reserved[0][0]),
                                        reserved[0][1]))
             return False
-        idle = not self._memory_holders
-        machine = O4_Machine_Slots.machine_verdict(need, idle=idle)
         held = not machine.ok and (
             machine.contended or step_key in step_memory.LIVE_CHECKED_STEPS)
         if not idle and not self._run_fits_locked(need):
@@ -1686,12 +1724,18 @@ class ParallelBuildRun:
         (sampled; nothing for a tile's first step, whose record was
         measured on its own)."""
         charge = self._step_memory_booking(tile, step_key)
-        if not self._next_step_index.get(tile, 0):
+        if (not self._next_step_index.get(tile, 0)
+                or self._measures_growth(tile, step_key)):
             return charge
         held = max([getattr(child, "tree_gb", 0.0) for child in self._children
                     if child.tile == tile and child.running_step is None]
                    or [0.0])
         return max(0.0, charge - held)
+
+    def _measures_growth(self, tile, step_key):
+        """#2428: is the step projected from its recorded GROWTH — its own
+        memory, not the worker tree with what earlier steps left in it?"""
+        return step_key in self._growth_steps.get(tile, ())
 
     def _run_resident_locked(self):
         """What this run's running steps' process trees hold (sampled)."""
@@ -1703,7 +1747,9 @@ class ParallelBuildRun:
         trees have not yet grown into: each holder's charge less its
         child's sampled tree (a step past its charge books nothing)."""
         grown = {(child.tile, child.running_step):
-                 getattr(child, "tree_gb", 0.0) for child in self._children
+                 getattr(child, "tree_gb", 0.0)
+                 - getattr(child, "step_base_gb", 0.0)
+                 for child in self._children
                  if child.running_step is not None}
         return sum(max(0.0, charge - grown.get(key, 0.0))
                    for key, charge in self._memory_holders.items())
@@ -1750,7 +1796,8 @@ class ParallelBuildRun:
         # tree's peak, of which the worker already holds what the tile's
         # earlier steps left (``_step_memory_need_locked``'s rule).
         held = (getattr(child, "tree_gb", 0.0)
-                if self._next_step_index.get(child.tile, 0) else 0.0)
+                if self._next_step_index.get(child.tile, 0)
+                and not self._measures_growth(child.tile, step_key) else 0.0)
         self._ledger_holds[(child.tile, step_key)] = MEMORY.reserve(
             max(0.0, step_memory.ledger_gigabytes(step_key, charged) - held),
             "%s %s step" % (_short_latlon(child.tile), step_key),
@@ -2033,6 +2080,10 @@ class ParallelBuildRun:
                 print("Tile %s has the memory it waited for; its %s step "
                       "starts." % (_short_latlon(child.tile), step_key))
             estimate = self._step_memory_booking(child.tile, step_key)
+            # a growth projection is grown into from the tree it starts on
+            child.step_base_gb = (getattr(child, "tree_gb", 0.0)
+                                  if self._measures_growth(child.tile, step_key)
+                                  else 0.0)
             if estimate > 0.0:
                 self._memory_holders[(child.tile, step_key)] = estimate
                 self._memory_in_use += estimate
@@ -2783,12 +2834,13 @@ class ParallelBuildRun:
         with self._lock:
             tile, step_key = child.tile, child.running_step
             peak = getattr(child, "step_peak_gb", 0.0)
+            growth = getattr(child, "step_growth_gb", None)
             started = self._step_started_at.get((tile, step_key))
         if tile is None or step_key is None or started is None \
                 or peak <= 0.0 or getattr(child, "cancelling", False):
             return
         tile_time_model.record_step_peak(
-            tile[0], tile[1], step_key, peak, since=started)
+            tile[0], tile[1], step_key, peak, since=started, growth=growth)
 
     def _sample_step_memory(self):
         """Sample every running step's process tree and keep each step's
@@ -2810,6 +2862,10 @@ class ParallelBuildRun:
                 child.tree_gb = gigabytes
                 if step_key is not None and child.running_step == step_key:
                     child.step_peak_gb = max(child.step_peak_gb, gigabytes)
+                    child.step_floor_gb = min(child.step_floor_gb, gigabytes)
+                    child.step_growth_gb = max(
+                        child.step_growth_gb,
+                        gigabytes - child.step_floor_gb)
             leases = list(self._ledger_holds.items())
             self._refresh_memory_budget_locked()
             self._dispatch_locked()

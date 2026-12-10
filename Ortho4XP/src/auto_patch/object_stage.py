@@ -1897,10 +1897,13 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                 raise
             except Exception as exc:
                 counts["airports_failed"] += 1
+                # #2429: the type names the failure (a bare KeyError printed
+                # only its key, "('dsf:obj1300', 2443)")
+                why = f"{type(exc).__name__}: {exc}"
                 failed.append(_not_fitted(
                     icao if icao != "?" else _plan_icao(plan_path),
-                    _plan_pack(plan_), f"{exc}"))
-                UI.vprint(0, f"  [v2 rebake] {icao}: placement failed ({exc}); "
+                    _plan_pack(plan_), why))
+                UI.vprint(0, f"  [v2 rebake] {icao}: placement failed ({why}); "
                             f"continuing (a failed write leaves the pack as it was)")
                 UI.vprint(2, traceback.format_exc())
         if only is None and write_enabled and not measure_only:
@@ -1920,8 +1923,8 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
             UI.vprint(1, f"  [v2 rebake] pack {os.path.basename(pr)} was modified "
                          "(originals kept as .anchor_bak) — restart X-Plane, objects are cached")
     except Exception as exc:
-        UI.vprint(1, f"  [v2 rebake] failed: {exc}")
-        failed.append(_not_fitted("", "", f"{exc}"))
+        UI.vprint(1, f"  [v2 rebake] failed: {type(exc).__name__}: {exc}")
+        failed.append(_not_fitted("", "", f"{type(exc).__name__}: {exc}"))
         UI.vprint(2, traceback.format_exc())
     finally:
         if ahead is not None:

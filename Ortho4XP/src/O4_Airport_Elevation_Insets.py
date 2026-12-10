@@ -7231,25 +7231,64 @@ def assemble_inset_composite_source(tile, base_source):
 
 
 def _ranked_for_composite(inset_paths, codes):
-    """``inset_paths`` in COMPOSITE and BAKE order: the lowest-priority
-    provider first, the highest LAST, because a later bake overwrites an
-    earlier one and the composite's last token wins at query time.  ``codes`` rank highest first
-    (:func:`select_provider_definitions`).  The file-name order the
-    listing returns put ``BGGH_arcticdem2m.tif`` (priority 50) BEFORE
-    ``BGGH_copernicusglo30.tif`` (priority 1), so the gap-fill Copernicus
-    inset was baked over the 2 m strips everywhere it reached.  An inset whose
-    code is not ranked sorts lowest; ties keep the file-name order."""
-    suffixes = sorted(((("_" + code.lower() + ".tif"), rank)
-                       for rank, code in enumerate(codes)),
-                      key=lambda item: -len(item[0]))
+    """``inset_paths`` in COMPOSITE and BAKE order: the lowest-ranked
+    inset first, the highest LAST, because a later bake overwrites an
+    earlier one and the composite's last token wins at query time.
+
+    THE RANK IS THE LADDER POSITION OF THE RUNG EACH INSET DELIVERED
+    (owner RULINGS 2026-12-09b, #2427): :func:`_ladder_rung_sort_key` --
+    native resolution ascending, then provider priority, then code --
+    applied to the resolution the inset's sidecar says its delivered
+    rung carries (:func:`_inset_delivered_resolution_m`), never to the
+    provider code alone.  By code, KMSO's USGS3DEP inset (priority 100)
+    baked over its MTMSL1M 1 m lidar (90) although USGS3DEP had
+    delivered only its 1/3 arc-second rung (10 m): the runway and its
+    service roads were drawn on the 1961 survey.  At one resolution the
+    priority still decides ("USGS when USGS has it"), and the BGGH
+    gap-fill Copernicus inset (30 m) still bakes under the 2 m
+    ArcticDEM strips.  ``codes`` are the selected providers, highest
+    first (:func:`select_provider_definitions`); an inset whose code is
+    not among them sorts lowest; ties keep the file-name order."""
+    if not elevation_providers_dict:
+        initialize_elevation_providers_dict()
+    selected = {str(code).lower() for code in codes}
 
     def rank_of(path):
-        for suffix, rank in suffixes:
-            if path.lower().endswith(suffix):
-                return rank
-        return len(codes)
+        code = _inset_provider_code_from_path(path)
+        if selected and code not in selected:
+            return (1, (float("inf"), 0.0, ""))
+        owner = _current_provider_definition(code) or {"code": code.upper()}
+        delivered = {"native_resolution_m":
+                     _inset_delivered_resolution_m(path, owner)}
+        return (0, _ladder_rung_sort_key(delivered, owner))
 
-    return sorted(inset_paths, key=lambda path: (-rank_of(path), path))
+    return sorted(sorted(inset_paths), key=rank_of, reverse=True)
+
+
+def _inset_delivered_resolution_m(inset_path, definition=None):
+    """The native resolution, in metres, of the rung that DELIVERED the
+    cached inset ``inset_path``: the sidecar's ``ladder`` delivered rung,
+    else its ``native_resolution_m`` / ``resolution_m``, else the
+    provider ``definition``'s own; ``None`` when nothing states one."""
+    try:
+        with open(os.path.splitext(inset_path)[0] + ".json", "r") as handle:
+            meta = json.load(handle)
+    except (OSError, ValueError):
+        meta = None
+    meta = meta if isinstance(meta, dict) else {}
+    ladder = meta.get("ladder") if isinstance(meta.get("ladder"), dict) else {}
+    delivered = ladder.get("delivered_rung")
+    for attempt in ladder.get("rungs_tried") or ():
+        if (isinstance(attempt, dict) and isinstance(delivered, int)
+                and attempt.get("rung") == delivered):
+            found = _parse_float(attempt.get("native_resolution_m"))
+            if found is not None and found > 0:
+                return found
+    for key in ("native_resolution_m", "resolution_m"):
+        found = _parse_float(meta.get(key))
+        if found is not None and found > 0:
+            return found
+    return _definition_resolution_m(definition) if definition else None
 
 
 # Feather-ring offset sanity thresholds.  A few metres of median offset
@@ -7558,8 +7597,8 @@ def inset_empty_reason(inset_path, valid_fraction):
 def bake_candidate_inset_paths(tile, keep_declined=False):
     """The cached inset rasters the bake step considers for ``tile``, in
     bake order: every cached ``*.tif`` of a provider the tile's
-    ``airport_elevation_providers`` selects, the highest-priority
-    provider LAST (:func:`_ranked_for_composite`: a later bake overwrites
+    ``airport_elevation_providers`` selects, the finest DELIVERED rung
+    LAST (:func:`_ranked_for_composite`: a later bake overwrites
     an earlier one, and the composite's last token wins).  ONE listing for
     the bake (:func:`bake_airport_insets_into_alt_dem`), the composite
     (:func:`assemble_inset_composite_source`) and for every later reader
@@ -9317,7 +9356,8 @@ def _honest_inset_resolution_m(inset_path, stored_pixel_m=None):
     honest figure is the COARSER of the two.  A warp to a coarser posting
     is real coarsening, so the stored pixel wins there.
 
-    The native resolution comes from the provenance sidecar --
+    The native resolution comes from the provenance sidecar -- its
+    delivered ladder rung's (:func:`_inset_delivered_resolution_m`), else
     ``native_resolution_m``, else its ``resolution_m`` (the warp target
     the fetch actually asked for) -- else from the provider definition
     named in the file name.  When none knows (a hand-dropped raster with
@@ -9337,26 +9377,11 @@ def _honest_inset_resolution_m(inset_path, stored_pixel_m=None):
         if header is None:
             return None
         stored_pixel_m = abs(header[0][5]) * GEO.lat_to_m
-    native_resolution_m = None
-    try:
-        with open(os.path.splitext(inset_path)[0] + ".json", "r") as handle:
-            meta = json.load(handle)
-        if isinstance(meta, dict):
-            for key in ("native_resolution_m", "resolution_m"):
-                native_resolution_m = _parse_float(meta.get(key))
-                if native_resolution_m is not None and native_resolution_m > 0:
-                    break
-                native_resolution_m = None
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
-    if native_resolution_m is None:
-        # Sidecar-less relics still resolve: the file name names the
-        # provider, and the definition declares what it publishes.
-        definition = elevation_providers_dict.get(
-            _inset_provider_code_from_path(inset_path).upper()
-        )
-        if definition:
-            native_resolution_m = _definition_resolution_m(definition)
+    # Sidecar-less relics still resolve: the file name names the
+    # provider, and the definition declares what it publishes.
+    native_resolution_m = _inset_delivered_resolution_m(
+        inset_path, elevation_providers_dict.get(
+            _inset_provider_code_from_path(inset_path).upper()))
     if native_resolution_m is None or native_resolution_m <= 0:
         return stored_pixel_m
     return max(stored_pixel_m, native_resolution_m)
@@ -9387,6 +9412,20 @@ def cached_inset_paths_for_icao(lat, lon, icao, providers_config="auto"):
     # A raster from a provider this config does not select is still ON
     # DISK and still bakes; it ranks last rather than vanishing.
     return ordered + [cached[code] for code in sorted(cached)]
+
+
+def baked_inset_paths_for_icao(lat, lon, icao, providers_config="auto"):
+    """:func:`cached_inset_paths_for_icao` in BAKE order turned round:
+    the inset whose values the airport's ground ends up carrying FIRST
+    -- the finest delivered ladder rung (:func:`_ranked_for_composite`,
+    RULINGS 2026-12-09b, #2427), not the fetch loop's first provider.
+    The reader for "which raster is this airport drawn on" (the drawn
+    gate's lidar witness, a resting provider's fallback)."""
+    codes = [definition["code"] for definition
+             in select_provider_definitions(providers_config)]
+    return list(reversed(_ranked_for_composite(
+        cached_inset_paths_for_icao(lat, lon, icao, providers_config),
+        codes)))
 
 
 def inset_fill_summary(provenance):
@@ -9557,7 +9596,7 @@ def resting_inset_providers(lat, lon, icao, required_box,
                if ea_refusal_rest.resting_refusal(code, now) is not None]
     if not resting or len(resting) != len(unanswered):
         return ([], None)
-    paths = cached_inset_paths_for_icao(lat, lon, icao, providers_config)
+    paths = baked_inset_paths_for_icao(lat, lon, icao, providers_config)
     return (resting,
             _inset_provider_code_from_path(paths[0]).upper() if paths
             else None)

@@ -746,6 +746,7 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
             foot_band_m=law.tables.structures.basin.contact_band_m,
             coarsen_reach_m=law.tables.structures.placement.coarsen_reach_m,
             storey_m=_storey_m(law),     # G4 (group_write): a piece in the air
+            group_touch_m=law.tables.structures.placement.touch_gap_m,
             contact_eps_m=law.tables.structures.placement.contact_eps_m,
             rigid_reach_m=law.tables.structures.placement.rigid_reach_m,
             # (A), owner RULINGS 2026-09-12ap: the height a cross-member

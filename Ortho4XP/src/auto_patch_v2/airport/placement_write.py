@@ -219,6 +219,9 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                # G4 (``group_write``): the one storey (``law.tables.storey_m``);
                # 0 reads no rest piece of a rigid row as in the air
                storey_m: float = 0.0,
+               # G4: ``[placement] touch_gap_m``, the gap a piece held in the
+               # air must come within of its host (RULINGS 2026-12-10e)
+               group_touch_m: float = 0.0,
                # #2420: ``agp_riders.law_of([placement])``; ``None`` disarms
                agp_riders: _t.Any = None,
                ) -> tuple[PlacementPlan, tuple, _pp.SplitSet]:
@@ -248,7 +251,8 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     # group's rows are written on their rows first; the chain reads the rest
     from . import group_write as _gwr
     gw = _gwr.write_groups(rebake_plan, dump, surface, tol_m=split_tol_m,
-                           reach_m=coarsen_reach_m, storey_m=storey_m, write=write_cuts)
+                           reach_m=coarsen_reach_m, storey_m=storey_m, write=write_cuts,
+                           touch_m=group_touch_m)
     ss = _pp.build_splits(_gwr.rest_of(rebake_plan, gw), surface, pads, rims, write=write_cuts,
                           split_tol_m=split_tol_m, elevated_base_m=elevated_base_m,
                           line_segment_m=line_segment_m,

@@ -6,7 +6,8 @@ MSL level"; architecture review 2026-12-08 I2/I3/I7, owner RULINGS
 placement within the bar of ``z0 + Member.offset_m`` leaves it on the
 ground, else it is written OBJECT_MSL there; a row spanning bodies whose
 heights differ by more than the bar is cut once per partition; a
-soft-only row is kept whole.  Headless: synthetic plans,
+soft-only row is kept whole where it lands on its pieces' own ground, else
+they leave on it (RULINGS 2026-12-10e).  Headless: synthetic plans,
 one hand-built OBJ8."""
 from __future__ import annotations
 
@@ -122,6 +123,123 @@ def test_soft_only_row_is_one_row_seat_never_cut():
     assert gw.counts["g4_authored"] == 1 and G.rest_of(plan, gw).units == ()
 
 
+def _slope(la, lo):
+    """30 m of fall over 1.5 km north of the anchor (2 %)."""
+    return 100.0 - (la - _LL[0]) * 111_195.0 * 0.02
+
+
+def test_soft_row_anchored_far_off_its_plates_goes_to_their_own_ground():
+    """RULINGS 2026-12-10e (HECA's ground plates anchored ~1.5 km off and
+    6-37 m over their ground): a soft row X-Plane would stand off its
+    pieces' own ground by more than the bar is not kept whole -- pieces
+    that agree are one OBJECT_MSL seat, the authored file unchanged."""
+    far = 0.0135                                     # ~1.5 km north
+    parts = [_part(1, 0, dlat=far), _part(2, 1, dlat=far + 1e-4)]
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, parts),))],
+                 [_rec(8, (1,), cls="soft", z0=None), _rec(9, (2,), cls="soft", z0=None)])
+    gw = G.write_groups(plan, _dump(1), _slope, tol_m=0.3, reach_m=100.0, storey_m=3.0,
+                        touch_m=0.1, write=False)
+    assert not gw.kept and not gw.splits and gw.taken == {0}
+    (seat,) = gw.msl
+    assert abs(seat.elevation - _slope(_LL[0] + far, _LL[1])) < 0.3
+    assert seat.elevation < 100.0 - 29.0 and seat.resource == "a.obj"
+    assert gw.counts["g4_authored_off_ground"] == 1
+    # one plate at the anchor, one 1.5 km off: two own grounds, cut
+    parts = [_part(1, 0), _part(2, 1, dlat=far)]
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, parts),))],
+                 [_rec(8, (1,), cls="soft", z0=None), _rec(9, (2,), cls="soft", z0=None)])
+    gw = G.write_groups(plan, _dump(1), _slope, tol_m=0.3, reach_m=100.0, storey_m=3.0,
+                        touch_m=0.1, write=False)
+    (s,) = gw.splits
+    assert sorted(round(b.msl_z) for b in s.bodies) == [70, 100]
+    assert {G.reason_of(b.anchor_reason) for b in s.bodies} == {"terrain_differs"}
+    # a sign's text panel, its bottom 0.28 m up and its feet spread up its
+    # face, on level ground: kept as authored (KDEN's taxi sign text)
+    text = dataclasses.replace(_part(1, feet=((_LL[0], _LL[1], 0.275), (_LL[0], _LL[1], 0.578),
+                                              (_LL[0], _LL[1], 1.062))), base_y=0.275)
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [text]),))],
+                 [_rec(8, (1,), cls="soft", z0=None)])
+    gw = G.write_groups(plan, _dump(1), _flat(20.0), tol_m=0.3, reach_m=100.0,
+                        storey_m=3.0, touch_m=0.1, write=False)
+    assert [(k.index, k.reason) for k in gw.kept] == [(0, "g4_row_seat")] and not gw.msl
+    # a level authored 4 m under the zero on ground 4 m down: its feet are
+    # on the ground (PHLI's terminal)
+    low = dataclasses.replace(_part(1, dlat=0.001, feet=((_LL[0] + 0.001, _LL[1], -4.0),)),
+                              base_y=-4.0)
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [low]),))],
+                 [_rec(8, (1,), cls="soft", z0=None)])
+
+    def step(la, lo):
+        return 20.0 if la < _LL[0] + 5e-4 else 16.0
+    gw = G.write_groups(plan, _dump(1), step, tol_m=0.3, reach_m=100.0,
+                        storey_m=3.0, touch_m=0.1, write=False)
+    assert [(k.index, k.reason) for k in gw.kept] == [(0, "g4_row_seat")] and not gw.msl
+
+
+def test_detached_piece_far_below_leaves_a_touching_one_rides():
+    """RULINGS 2026-12-10e / 12-08l: a piece 20 m under its row's building
+    with a visible gap to it is a separate object on its own ground; the
+    same piece touching the building is held by it -- unless it is a
+    ground SHEET, which links nothing (footprint view L1) and lies on its
+    own ground."""
+    def ground(la, lo):
+        return 50.0 if la < _LL[0] + 5e-4 else 30.0
+
+    def plan(dlat):
+        plate = _part(2, 1, dlat=dlat, feet=((_LL[0] + dlat, _LL[1], 0.0),))
+        return _plan([Unit("unit:0", _LL, 0.0,
+                           (_member(0, [_part(1, area=90.0), plate]),))],
+                     [_rec(1, (1,), z0=50.0, off=((0, 0.0),)),
+                      _rec(2, (2,), cls="soft", z0=None)])
+    kw = dict(tol_m=0.3, reach_m=100.0, storey_m=3.0, touch_m=0.1, write=False)
+    gw = G.write_groups(plan(0.001), _dump(1), ground, **kw)       # ~110 m off
+    (s,) = gw.splits
+    assert [b.msl_z for b in s.bodies] == [50.0, 30.0]
+    assert "g4_pieces_carried" not in gw.counts
+
+    def low(la, lo):                 # the touching piece's own ground 20 m down
+        return 30.0 if lo > _LL[1] + 5e-5 else 50.0
+
+    def touching(height_m):
+        side = dataclasses.replace(
+            _part(2, 1), box=(_LL[0], _LL[1] + 1e-4, _LL[0] + 1e-4, _LL[1] + 2e-4),
+            feet=((_LL[0], _LL[1] + 1.5e-4, 0.0),), height_m=height_m)
+        return _plan([Unit("unit:0", _LL, 0.0, (_member(0, [
+            dataclasses.replace(_part(1, area=90.0), height_m=5.0), side]),))],
+            [_rec(1, (1,), z0=50.0, off=((0, 0.0),)), _rec(2, (2,), cls="soft", z0=None)])
+    gw = G.write_groups(touching(2.0), _dump(1), low, **kw)
+    assert [(k.index, k.reason) for k in gw.kept] == [(0, "g4_on_ground")] and not gw.splits
+    assert gw.counts["g4_pieces_carried"] == 1
+    gw = G.write_groups(touching(0.2), _dump(1), low, **kw)        # a sheet
+    (s,) = gw.splits
+    assert [b.msl_z for b in s.bodies] == [50.0, 30.0]
+    # authored a storey up (an upper floor of the row), it is held however far
+    up = dataclasses.replace(_part(2, 1, dlat=0.001, feet=((_LL[0] + 0.001, _LL[1], 6.0),)),
+                             base_y=6.0, height_m=0.3)
+    gw = G.write_groups(_plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1, area=90.0), up]),))],
+                              [_rec(1, (1,), z0=50.0, off=((0, 0.0),))]),
+                        _dump(1), ground, **kw)
+    assert not gw.splits and gw.counts["g4_pieces_carried"] == 1
+
+
+def test_a_piece_touches_its_group_in_another_row():
+    """``group_touch`` reads the group WHOLE: a sign standing against the
+    building's wall, drawn by ANOTHER row of the group (its own row holds
+    only a slab 200 m off), touches it and is held over the ground 20 m
+    down; read on its own row alone it would leave."""
+    wall = dataclasses.replace(_part(1, area=90.0), height_m=8.0)
+    slab = _part(2, area=90.0, dlat=0.002, feet=((_LL[0] + 0.002, _LL[1], 0.0),))
+    sign = dataclasses.replace(_part(3, 1, feet=((_LL[0], _LL[1], 0.0),)), height_m=2.0)
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [wall]), _member(1, [slab, sign])))],
+                 [_rec(1, (1, 2), z0=50.0, off=((0, 0.0), (1, 0.0)))])
+
+    def ground(la, lo):
+        return 30.0 if la < _LL[0] + 5e-4 else 50.0
+    gw = G.write_groups(plan, _dump(2), ground, tol_m=0.3, reach_m=100.0,
+                        storey_m=3.0, touch_m=0.1, write=False)
+    assert not gw.splits and gw.counts["g4_pieces_carried"] == 1
+
+
 def test_unseated_line_and_connector_rows_stay_on_the_chain():
     plan = _plan([Unit("unit:0", _LL, 0.0, (
         _member(0, [_part(1)]), _member(1, [_part(2, line=True)]), _member(2, [_part(3)])))],
@@ -150,7 +268,7 @@ def test_groups_within_the_bar_share_a_body():
 def test_hanging_piece_rides_its_host_ground_piece_leaves():
     """R2 review §4: a piece its host holds a storey or more above its own
     ground is in the air and rides; one standing on lower ground leaves."""
-    hang = _part(2, 1, feet=((43.5, 16.3, 0.0),))
+    hang = dataclasses.replace(_part(2, 1, feet=((43.5, 16.3, 0.0),)), height_m=2.0)
     plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1, area=90.0), hang]),))],
                  [_rec(1, (1,), z0=50.0, off=((0, 0.0),))])
     gw = G.write_groups(plan, _dump(1), _flat(40.0), tol_m=0.25, reach_m=50.0,

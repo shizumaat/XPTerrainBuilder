@@ -80,3 +80,19 @@ def test_hidden_range_has_no_triangles(tmp_path):
     p = _obj(tmp_path, ["ANIM_hide 0 1 some/ref"])
     assert obj8.parse_obj8(p, at_rest=True).solid.shape[0] == 1
     assert obj8.parse_obj8(p).solid.shape[0] == 2
+
+
+@pytest.mark.parametrize("row", [
+    b"ANIM_trans 0 0 0 1 0 0 0 1 none",
+    b"ANIM_rotate 0 1 0 0 90 0 1 none",
+    b"ANIM_hide 1 2 none",
+])
+def test_a_command_on_no_dataref_is_no_motion(row):
+    """#2421: the dataref ``none`` never changes, so whatever its keys, the
+    command is a constant transform (a parked van's wheels and doors)."""
+    st = AnimStack()
+    st.feed([b"ANIM_begin"])
+    st.feed(row.split())
+    assert not st.moving
+    st.feed(row.replace(b"none", b"sim/time/total_running_time_sec").split())
+    assert st.moving

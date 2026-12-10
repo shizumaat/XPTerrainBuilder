@@ -1,29 +1,20 @@
-"""LIBRARY of ``tools/harness/critic.py``: the vision model's rubric and call.
+"""LIBRARY of ``tools/harness/critic.py``: the reviewer's rubric, the
+answer shape and its check.
 
-One request per site: every view of the site in one user turn, a fixed
-rubric as the (cached) system prompt, and a strict JSON schema
-(structured outputs), so the answer is data the tool maps back to lat/lon.
-The goal is a PLAUSIBLE, NAVIGABLE airport (owner 2026-12-09), never a
-centimetre replica: the rubric asks only for what a pilot or driver would
-notice.
-
-The key is read by the SDK from ``ANTHROPIC_API_KEY``; without it (or
-without the ``anthropic`` package) the tool renders and writes the
-requests but sends nothing.
+The reviewer is a Claude Code session that VIEWS the rendered PNGs itself
+(the Read tool, under the subscription) -- never an API call from this
+tool or from the app (owner RULINGS 2026-12-10a: the critic is a local dev
+tool to refine our models, never shipped).  ``review_md`` writes what that
+session reads: the rubric, then per site its images in order and the exact
+answer to write; ``check`` validates the answer it wrote before
+``critic.py --answers`` maps the findings to lat/lon.  The goal is a
+PLAUSIBLE, NAVIGABLE airport (owner 2026-12-09), never a centimetre
+replica: the rubric asks only for what a pilot or driver would notice.
 """
 from __future__ import annotations
 
-import base64
 import json
-import os
 
-MODEL = "claude-opus-5-5"
-#: USD per million tokens (input, output), for the cost line
-PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0),
-          "claude-haiku-5-5": (0.10, 0.50), "claude-fable-5-2": (8.0, 40.0)}
-#: image tokens ~ width x height / 750 (the API's sizing rule)
-PIXELS_PER_TOKEN = 750
-MAX_TOKENS = 16000
 CATEGORIES = ["floating_object", "buried_object", "terrain_step_across_road_or_path",
               "road_into_wall", "blocked_tunnel_or_portal", "unsupported_vehicle_or_person",
               "implausible_apron_slope", "other"]
@@ -99,73 +90,82 @@ SCHEMA = {
 }
 
 
-def image_tokens(width: int, height: int) -> int:
-    return int(round(width * height / PIXELS_PER_TOKEN))
+def empty_answer() -> dict:
+    """The answer of a site that looks plausible (the template's value)."""
+    return {"plausible": True, "summary": "", "findings": []}
 
 
-def content(site_line: str, views: list[tuple[str, bytes]]) -> list[dict]:
-    """The user turn: each view's label and PNG, then the site line."""
-    out: list[dict] = []
-    for name, png in views:
-        out.append({"type": "text", "text": f"view {name}:"})
-        out.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                                 "data": base64.standard_b64encode(png).decode()}})
-    out.append({"type": "text", "text": site_line})
-    return out
+def _type_ok(value, spec: dict) -> bool:
+    t = spec["type"]
+    if t == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if t == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, {"object": dict, "array": list, "string": str,
+                              "boolean": bool}[t])
 
 
-def request(model: str, effort: str, site_line: str, views) -> dict:
-    """The ``beta.messages.create`` keyword arguments for one site."""
-    return {
-        "model": model, "max_tokens": MAX_TOKENS,
-        "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default",
-        "system": [{"type": "text", "text": RUBRIC, "cache_control": {"type": "ephemeral"}}],
-        "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": SCHEMA}},
-        "messages": [{"role": "user", "content": content(site_line, views)}],
-    }
+def _check(value, spec: dict, where: str) -> list[str]:
+    """``SCHEMA``'s own subset (type, enum, required, additionalProperties,
+    items) -- the venv has no jsonschema."""
+    if not _type_ok(value, spec):
+        return [f"{where}: expected {spec['type']}"]
+    if "enum" in spec and value not in spec["enum"]:
+        return [f"{where}: {value!r} not in {spec['enum']}"]
+    errs: list[str] = []
+    if spec["type"] == "object":
+        props = spec["properties"]
+        errs += [f"{where}: missing {k}" for k in spec["required"] if k not in value]
+        errs += [f"{where}: unknown key {k}" for k in value if k not in props]
+        for k, v in value.items():
+            if k in props:
+                errs += _check(v, props[k], f"{where}.{k}")
+    elif spec["type"] == "array":
+        for i, v in enumerate(value):
+            errs += _check(v, spec["items"], f"{where}[{i}]")
+    return errs
 
 
-def client_or_reason():
-    """``(client, None)`` or ``(None, why no call is made)``.  The key is
-    never read here beyond its presence; the SDK reads it."""
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        return None, "ANTHROPIC_API_KEY absent: rendered only, no model call"
-    try:
-        import anthropic
-    except ImportError:
-        return None, ("the anthropic SDK is not in the venv "
-                      "(venv/bin/python -m pip install anthropic)")
-    return anthropic.Anthropic(), None
+def check(answer, views: list[str], where: str = "answer") -> list[str]:
+    """Why ``answer`` is not a valid site answer (empty when it is): the
+    schema, a box of four values in 0..1000, a view the site rendered, a
+    confidence in 0..1."""
+    errs = _check(answer, SCHEMA, where)
+    if errs:
+        return errs
+    for i, f in enumerate(answer["findings"]):
+        at = f"{where}.findings[{i}]"
+        b = f["box"]
+        if len(b) != 4 or not all(0 <= v <= 1000 for v in b):
+            errs.append(f"{at}.box: four values in 0..1000, got {b}")
+        if f["view"] not in views:
+            errs.append(f"{at}.view: {f['view']!r} not rendered ({views})")
+        if not 0.0 <= f["confidence"] <= 1.0:
+            errs.append(f"{at}.confidence: {f['confidence']} not in 0..1")
+    return errs
 
 
-def ask(client, kwargs: dict) -> tuple[dict, dict]:
-    """``(answer, usage)`` for one site's request; a refusal, a truncated
-    answer or an API error is an answer with ``error`` set."""
-    import anthropic
-    try:
-        resp = client.beta.messages.create(**kwargs)
-    except anthropic.APIError as exc:
-        return {"error": f"{type(exc).__name__}: {exc}"}, {}
-    u = resp.usage
-    usage = {"input_tokens": u.input_tokens, "output_tokens": u.output_tokens,
-             "cache_read_input_tokens": getattr(u, "cache_read_input_tokens", 0) or 0,
-             "cache_creation_input_tokens": getattr(u, "cache_creation_input_tokens", 0) or 0,
-             "model": resp.model}
-    if resp.stop_reason in ("refusal", "max_tokens"):
-        return {"error": f"stop_reason {resp.stop_reason}"}, usage
-    text = next((b.text for b in resp.content if b.type == "text"), "")
-    try:
-        return json.loads(text), usage
-    except json.JSONDecodeError as exc:
-        return {"error": f"unparsable answer: {exc}"}, usage
-
-
-def cost_usd(model: str, usage: dict) -> float | None:
-    """Spend of ``usage`` at list prices (cache reads at a tenth, writes at
-    1.25x); ``None`` for a model without a price row."""
-    if model not in PRICES:
-        return None
-    pin, pout = PRICES[model]
-    tin = (usage.get("input_tokens", 0) + 0.1 * usage.get("cache_read_input_tokens", 0)
-           + 1.25 * usage.get("cache_creation_input_tokens", 0))
-    return (tin * pin + usage.get("output_tokens", 0) * pout) / 1e6
+def review_md(label: str, out_dir: str, sites: list[dict]) -> str:
+    """The reviewer's page: what to do, the rubric, the answer schema, then
+    per site its line, its images in order and the answer to write."""
+    answers = f"{out_dir}/answers.json"
+    lines = [f"# Plausibility review: {label}", "",
+             "You are the reviewer. For each site below, view every image with the Read "
+             "tool, in order, and judge it by the rubric. Copy `answers.template.json` to "
+             f"`{answers}`, fill each site's answer, then run",
+             "", "    venv/bin/python tools/harness/critic.py "
+             f"--answers {answers} --out {out_dir}", "",
+             "which validates the answers and maps each box to lat/lon on the contact sheet.",
+             "", "## Rubric", "", RUBRIC, "", "## Answer schema (per site)", "", "```json",
+             json.dumps(SCHEMA, indent=1), "```", ""]
+    for s in sites:
+        lines += [f"## Site `{s['name']}`", "", s["line"], "",
+                  f"- lat/lon {s['lat']:.6f},{s['lon']:.6f}; radius {s['radius_m']:.0f} m",
+                  "- images, in order:"]
+        lines += [f"  {k + 1}. view `{v}`: `{out_dir}/{rel}`"
+                  for k, (v, rel) in enumerate(s["images"].items())]
+        lines += ["", "Answer (the value of `sites[\"" + s["name"] + "\"]`; a finding is "
+                  "`{\"category\", \"view\", \"box\": [x0, y0, x1, y1] in 0..1000, "
+                  "\"severity\", \"confidence\", \"description\"}`):", "", "```json",
+                  json.dumps(empty_answer(), indent=1), "```", ""]
+    return "\n".join(lines)

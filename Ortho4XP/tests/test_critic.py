@@ -5,8 +5,10 @@ A synthetic scene -- a flat 200 m ground square and a 10 m cube floating
 5 m over it -- must rasterise with the nearer surface winning, map an image
 box back to the world point under it (top and oblique views), and cast the
 cube's shadow away from the cube.  The orthophoto mosaic reads the cache's
-own file names; the request carries every view and the strict schema; no
-key means no call; findings map to lat/lon and land on the contact sheet."""
+own file names; the review page carries the rubric and every image; an
+answer is checked against the schema; ingested findings map to lat/lon
+through the saved world points and land on the contact sheet.  No network,
+no ``anthropic`` (owner RULINGS 2026-12-10a)."""
 from __future__ import annotations
 
 import json
@@ -122,23 +124,38 @@ def test_orthophoto_reads_the_cache_names(tmp_path):
     assert none is None and "no cached orthophoto" in why
 
 
-def test_request_carries_views_and_schema():
-    kw = CM.request("claude-opus-5-5", "medium", "Site X", [("top", b"\x89PNG"), ("ne", b"x")])
-    content = kw["messages"][0]["content"]
-    assert [c["type"] for c in content] == ["text", "image", "text", "image", "text"]
-    fmt = kw["output_config"]["format"]
-    assert fmt["type"] == "json_schema"
-    item = fmt["schema"]["properties"]["findings"]["items"]
-    assert set(item["required"]) >= {"category", "view", "box", "severity", "confidence"}
-    assert "blocked_tunnel_or_portal" in item["properties"]["category"]["enum"]
-    assert CM.cost_usd("claude-opus-5-5", {"input_tokens": 1_000_000}) == pytest.approx(4.0)
-    assert CM.cost_usd("no-such-model", {}) is None
+def _answer(**over) -> dict:
+    f = {"category": "floating_object", "view": "top", "box": [480, 480, 520, 520],
+         "severity": "major", "confidence": 0.9, "description": "cube"}
+    f.update(over)
+    return {"plausible": False, "summary": "a cube floats", "findings": [f]}
 
 
-def test_no_key_no_call(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    client, why = CM.client_or_reason()
-    assert client is None and "ANTHROPIC_API_KEY" in why
+def test_check_answers():
+    assert CM.check(CM.empty_answer(), ["top"]) == []
+    assert CM.check(_answer(), ["top", "ne"]) == []
+    assert any("not in" in e for e in CM.check(_answer(category="cube"), ["top"]))
+    assert any("not rendered" in e for e in CM.check(_answer(view="sw"), ["top"]))
+    assert any("0..1000" in e for e in CM.check(_answer(box=[0, 0, 1200, 5]), ["top"]))
+    assert any("box" in e for e in CM.check(_answer(box=[0, 0, 5]), ["top"]))
+    assert any("confidence" in e for e in CM.check(_answer(confidence=2), ["top"]))
+    assert any("missing summary" in e for e in CM.check({"plausible": True, "findings": []}, []))
+    assert any("unknown key" in e for e in CM.check(dict(CM.empty_answer(), x=1), []))
+    assert any("expected boolean" in e
+               for e in CM.check(dict(CM.empty_answer(), plausible="yes"), []))
+
+
+def test_review_page_and_no_api():
+    site = {"name": "s1", "lat": 45.5, "lon": 10.5, "radius_m": 50.0, "line": "Site s1 ...",
+            "images": {"top": "img/s1_top.png", "bare_ne": "img/s1_bare_ne.png"}}
+    page = CM.review_md("t", "/o", [site])
+    assert CM.RUBRIC in page and "blocked_tunnel_or_portal" in page
+    assert page.index("/o/img/s1_top.png") < page.index("/o/img/s1_bare_ne.png")
+    assert "--answers /o/answers.json --out /o" in page and 'sites["s1"]' in page
+    for mod in (C, CM):
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        assert "import anthropic" not in src and "ANTHROPIC_API_KEY" not in src
+    assert "anthropic" not in sys.modules
 
 
 def test_gate_sites_and_unique(tmp_path):
@@ -158,17 +175,30 @@ def test_findings_map_to_latlon_and_sheet(scene, tmp_path):
     tris, colour, mask = scene
     site = DS.Site("s1", 45.5, 10.5, 50.0)
     v = CR.render("top", CR.top_camera(50.0, 200), tris, colour, mask, None, None)
-    sc = CS.Scene(site, tris, colour, mask, None, 100.0, 1, 0, "none")
-    answer = {"plausible": False, "summary": "a cube floats",
-              "findings": [{"category": "floating_object", "view": "top",
-                            "box": [480, 480, 520, 520], "severity": "major",
-                            "confidence": 0.9, "description": "cube"}]}
-    finds = C.critique(sc, [v], answer)
+    answer = _answer()
+    finds = C.critique(site, 100.0, [v], answer)
     assert finds[0]["lat"] == pytest.approx(45.5, abs=2e-5)
     assert finds[0]["z_m"] == pytest.approx(115.0, abs=0.1)
-    rep = {"label": "t", "model_status": "ok", "images": 1, "tokens": {},
-           "sites": [{"name": "s1", "lat": 45.5, "lon": 10.5, "radius_m": 50.0,
-                      "images": {"top": "img/s1_top.png"}, "answer": answer, "findings": finds}]}
-    page = C.sheet(rep)
+    # the ingest path: world points saved every WORLD_STRIDE-th pixel
+    (tmp_path / "world").mkdir()
+    np.savez_compressed(tmp_path / "world" / "s1.npz",
+                        top=v.world[::C.WORLD_STRIDE, ::C.WORLD_STRIDE].astype(np.float32))
+    rep = {"label": "t", "model_status": "awaiting answers", "images": 1,
+           "sites": [{"name": "s1", "lat": 45.5, "lon": 10.5, "radius_m": 50.0, "z0": 100.0,
+                      "images": {"top": "img/s1_top.png"}, "world": "world/s1.npz",
+                      "answer": None}]}
+    (tmp_path / "critic.json").write_text(json.dumps(rep), encoding="utf-8", newline="\n")
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"sites": {"s1": _answer(view="ne"), "s2": {}}}),
+                   encoding="utf-8", newline="\n")
+    assert C.main(["--answers", str(bad), "--out", str(tmp_path)]) == 2
+    good = tmp_path / "answers.json"
+    good.write_text(json.dumps({"sites": {"s1": answer}}), encoding="utf-8", newline="\n")
+    assert C.main(["--answers", str(good), "--out", str(tmp_path)]) == 0
+    out = json.loads((tmp_path / "critic.json").read_text(encoding="utf-8"))
+    f = out["sites"][0]["findings"][0]
+    assert f["lat"] == pytest.approx(45.5, abs=5e-5) and f["z_m"] == pytest.approx(115.0, abs=0.2)
+    page = (tmp_path / "index.html").read_text(encoding="utf-8")
     assert "floating_object" in page and 'class="box major"' in page
+    assert "Claude Code session" in page
     assert len(C.png(v.rgb)) > 100

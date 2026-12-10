@@ -5,7 +5,6 @@ from __future__ import annotations
 import types
 
 import pytest
-
 from auto_patch_v2.constraints import unrouted_pavement as U
 from auto_patch_v2.constraints.precedence import face_cap
 from auto_patch_v2.constraints.runway_yield import TaxiYield

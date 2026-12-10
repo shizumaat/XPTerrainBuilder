@@ -36,7 +36,7 @@ def mend_before_read(pack_root: str, dsf_path: str) -> str:
         if _bs.classify_dsf(dsf_path).state is not _bs.State.DERIVED and \
                 not _bs.names_body_files(dsf_path + BACKUP_SUFFIX):
             return ""                       # the fast path: two scans
-        with _lock.hold(pack_root, allow_live_install=True):
+        with _lock.hold(pack_root, allow_live_install=_copy.write_guard(pack_root)):
             mended = _dd.mend(pack_root, dsf_path, _DSFR._dsftool_path() or "")
     except Exception as exc:                # noqa: BLE001 — never fails a build
         UI.vprint(1, f"  [pack] {dsf_path}: names this app's split object "

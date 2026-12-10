@@ -97,7 +97,6 @@ def test_a_tilted_body_keeps_its_drawn_geometry():
     """``R·(v − offset)`` about the anchor: every written vertex keeps its
     height exactly and its plan place to the cosine of the tilt."""
     import numpy as np
-
     from auto_patch_v2.airport import obj8_split as S
     from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
     grad = (0.02, -0.01)

@@ -11,13 +11,10 @@ from __future__ import annotations
 import random
 
 import pytest
-
 from auto_patch_v2.model import clocks
 from auto_patch_v2.solve import solve_design
 from auto_patch_v2.verify.nearest import SCAN_BELOW, FirstNearest
-
 from test_flatpad128v3 import _arm, built, law  # noqa: F401  (fixtures)
-
 
 # ── 6a ──────────────────────────────────────────────────────────────────
 
@@ -48,9 +45,9 @@ def test_no_collector_records_nothing_and_tags_name_the_purpose():
 
 
 def test_the_planar_build_carries_its_laps(law, built):  # noqa: F811
-    from test_flatpad128v3 import _airport, _cells
     from auto_patch_v2.classify.roles import Classification
     from auto_patch_v2.planar.build import build
+    from test_flatpad128v3 import _airport, _cells
     _pm, st = build(_airport(law), Classification(tuple(_cells()), (), {}, ()), law)
     assert {"objects", "arrangement", "shapes"} <= set(st.step_s)
 

@@ -62,9 +62,9 @@ class _Dem:
 def test_the_gate_reads_the_door_estimate_over_the_dem(law):
     wa = wa_mod._WalledApron(7, 3.25, box(10, 10, 60, 60), Polygon(), (1,))
     rec = types.SimpleNamespace(z0_est=10.0)
-    assert wa_mod.rises(wa, rec, _Dem(12.0), law)          # 13.25 - 12.0 > 0.5
-    assert not wa_mod.rises(wa, rec, _Dem(12.9), law)      # 0.35, meets the door
-    assert not wa_mod.rises(wa, types.SimpleNamespace(z0_est=None), _Dem(0.0), law)
+    assert wa_mod._rises(wa, rec, _Dem(12.0), law)          # 13.25 - 12.0 > 0.5
+    assert not wa_mod._rises(wa, rec, _Dem(12.9), law)      # 0.35, meets the door
+    assert not wa_mod._rises(wa, types.SimpleNamespace(z0_est=None), _Dem(0.0), law)
 
 
 def _planar(xy):

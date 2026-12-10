@@ -246,11 +246,11 @@ def test_the_road_layer_never_reads_the_mesh_inside_a_generated_deck_ring(tmp_pa
     import json
     ring = [_ll(-10, -20), _ll(10, -20), _ll(10, -5), _ll(-10, -5)]
     patch = tmp_path / "ABCD_auto.patch.osm"
-    patch.write_text("<osm/>", encoding="utf-8")
+    patch.write_text("<osm/>", encoding="utf-8", newline="\n")
     assert DT.road_decks((), str(patch)) == []                       # no surface beside it
     (tmp_path / "ABCD.graded.json").write_text(json.dumps({"provenance": {"generated": {
         "decks": [{"object_id": "o4gen_x", "ring": [[lo, la] for la, lo in ring]}]}}}),
-        encoding="utf-8")
+        encoding="utf-8", newline="\n")
     assert DT.road_decks((), str(patch)) == [ring]
     road = [_ll(-30, -12), _ll(30, -12)]
     monkeypatch.setattr(DR, "road_lines", lambda *_a, **_k: [(-7, "service", road, False)])
@@ -265,7 +265,7 @@ def test_the_road_layer_never_reads_the_mesh_inside_a_generated_deck_ring(tmp_pa
 def test_the_replay_runs_the_predicted_gate_after_verify(tmp_path, monkeypatch, capsys):
     import drawn_gate
     import v2_solve_replay as R
-    (tmp_path / "ABCD_auto.patch.osm").write_text("<osm/>", encoding="utf-8")
+    (tmp_path / "ABCD_auto.patch.osm").write_text("<osm/>", encoding="utf-8", newline="\n")
     seen = []
     monkeypatch.setattr(drawn_gate, "main", lambda argv: seen.append(argv) or 1)
     a = types.SimpleNamespace(emit=str(tmp_path), verify=True, predict_plan=None,

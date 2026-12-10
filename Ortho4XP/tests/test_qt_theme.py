@@ -32,8 +32,14 @@ pytest.importorskip("PySide6")
 
 import O4_Qt_Text_Scale as QTTEXT  # noqa: E402
 import O4_Qt_Theme as THEME  # noqa: E402
+from PySide6.QtCore import QPoint  # noqa: E402
 from PySide6.QtGui import QColor, QPalette  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QLabel,
+    QMessageBox,
+    QScrollBar,
+)
 
 #: Drawn on the map, the 3D preview or imagery: colors of their own
 #: (spec section 3.4), as the Mac's map keeps its own.
@@ -95,9 +101,24 @@ def test_the_census_sees_a_literal():
     assert not CHROME_LOOK.search("# issue #827")
 
 
+def _flush_deletes():
+    """Run the deferred deletes: ``deleteLater`` outside an event loop
+    leaves the widget alive, and every scheme change below re-tints
+    every live widget (``THEME._refresh``)."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.fixture(scope="module")
 def qapp():
     app = QApplication.instance() or QApplication([])
+    # the windows earlier test modules left behind: each would be
+    # re-tinted at every appearance change here (264 s of the Linux
+    # runner's Qt step, 384 s of the Windows one's 900 s)
+    for widget in app.topLevelWidgets():
+        widget.close()
+        widget.deleteLater()
+    _flush_deletes()
     THEME.install(app)
     yield app
     THEME.set_appearance("system")
@@ -156,13 +177,17 @@ def test_a_scheme_switch_reaches_every_tagged_widget(appearance):
 
 
 def test_system_takes_the_module_palette_away(appearance):
+    # the platform's own palette, whatever it is: the style's standard one
+    # on Fusion, the platform theme's under windows11 (#efefef, not the
+    # style's #d4d0c8 -- the Windows runner, 2026-12-10)
     app = QApplication.instance()
+    appearance("system")
+    platform = app.palette().color(QPalette.Window)
     appearance("dark")
     assert app.palette().color(QPalette.Window).lightness() < 128
     appearance("system")
-    assert THEME.appearance() == "system"
-    assert app.palette().color(QPalette.Window) == app.style().standardPalette().color(
-        QPalette.Window)
+    assert THEME.appearance() == "system" and not THEME._State.own_palette
+    assert app.palette().color(QPalette.Window) == platform
 
 
 def test_notes_follow_the_text_size(qapp):
@@ -189,7 +214,8 @@ def window(qapp, tmp_path, monkeypatch):
     import O4_Qt_GUI as GUI
 
     prefs = tmp_path / "prefs.json"
-    prefs.write_text(json.dumps({"output_dir": str(tmp_path)}), encoding="utf-8")
+    prefs.write_text(json.dumps({"output_dir": str(tmp_path)}), encoding="utf-8",
+                     newline="\n")
     monkeypatch.setattr(GUI, "PREFS_FILE", str(prefs))
     monkeypatch.setattr(GUI.FNAMES, "Tile_dir", str(tmp_path))
     monkeypatch.setattr(GUI, "TILE_SCAN_CACHE_FILE", str(tmp_path / "scan.json"))
@@ -202,6 +228,7 @@ def window(qapp, tmp_path, monkeypatch):
         win._building = False
         win.close()
         win.deleteLater()
+        _flush_deletes()
         sys.stdout = saved_stdout
         THEME.set_appearance("system")
 
@@ -218,13 +245,59 @@ def _shot(widget, name):
     return image
 
 
-def _window_color(image) -> QColor:
-    """The commonest color along the picture's right edge (window chrome)."""
+def _scheme_facts(window, image) -> dict:
+    """What a wrong scheme is read from: the platform's answer, the
+    palettes in force and the widget the edge colour was taken from."""
+    edge = window.childAt(image.width() - 3, image.height() // 2)
+    chain = []
+    widget = edge
+    while widget is not None and widget is not window:
+        chain.append("%s%s" % (type(widget).__name__,
+                               "[sheet]" if widget.styleSheet() else ""))
+        widget = widget.parentWidget()
+    app = QApplication.instance()
+    return {
+        "style": app.style().name(),
+        "colorScheme": app.styleHints().colorScheme().name,
+        "own_palette": THEME._State.own_palette,
+        "app_window": app.palette().color(QPalette.Window).name(),
+        "window_window": window.palette().color(QPalette.Window).name(),
+        "edge_chain": "<".join(chain),
+        "edge_palette": (edge.palette().color(edge.backgroundRole()).name()
+                         if edge else None),
+        "middle": QColor(image.pixel(image.width() // 2,
+                                     image.height() // 2)).name(),
+        "edge_drawn": _window_color(image).name(),
+        "chrome": _window_color(image, window).name(),
+    }
+
+
+def _window_color(image, widget=None) -> QColor:
+    """The commonest color along the picture's right edge (window chrome).
+
+    Never a scroll bar's: windows11 draws its resting thumb as a thin
+    line in its own grey, and a side column that barely scrolls has a
+    thumb nearly its full height, right on the edge (the dark window
+    read "#9a9a9a").  ``widget`` given, each sample steps left past any
+    scroll bar there onto the chrome behind it."""
     counts = {}
+    ratio = image.devicePixelRatio() or 1.0
     for y in range(0, image.height(), 7):
-        rgb = image.pixel(image.width() - 3, y)
+        x = image.width() - 3
+        while widget is not None and x > 0:
+            under = widget.childAt(int(x / ratio), int(y / ratio))
+            if not isinstance(under, QScrollBar):
+                break
+            x = int(under.mapTo(widget, QPoint(0, 0)).x() * ratio) - 3
+        rgb = image.pixel(max(x, 0), y)
         counts[rgb] = counts.get(rgb, 0) + 1
     return QColor(max(counts, key=counts.get))
+
+
+def _colored(widget, name):
+    """``widget``'s picture and its chrome colour, read while it lives."""
+    image = _shot(widget, name)
+    return image, _window_color(image, widget)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -233,13 +306,15 @@ def test_the_window_settings_and_a_box_draw_in_the_scheme(window, scheme):
 
     window.show()
     THEME.set_appearance(scheme)
-    images = {"main": _shot(window, "%s-main" % scheme)}
+    images = {"main": _colored(window, "%s-main" % scheme)}
+    facts = _scheme_facts(window, images["main"][0])
     dialog = QTSET.SettingsWindow(window.prefs, [], window.output_dir(), window)
     try:
         dialog.show()
         for key in [k for k in dialog.sidebar._keys if k]:
             dialog.sidebar.select(key)
-            images["settings-" + key] = _shot(dialog, "%s-settings-%s" % (scheme, key))
+            images["settings-" + key] = _colored(
+                dialog, "%s-settings-%s" % (scheme, key))
     finally:
         dialog.close()
         dialog.deleteLater()
@@ -247,12 +322,13 @@ def test_the_window_settings_and_a_box_draw_in_the_scheme(window, scheme):
                       "Remove this tile from the World pack?",
                       QMessageBox.StandardButton.Cancel, window)
     box.show()
-    images["box"] = _shot(box, "%s-message-box" % scheme)
+    images["box"] = _colored(box, "%s-message-box" % scheme)
     box.close()
-    for name, image in images.items():
+    for name, (image, chrome) in images.items():
         assert not image.isNull() and image.width() > 50, name
-        dark = _window_color(image).lightness() < 128
-        assert dark == (scheme == "dark"), name
+        dark = chrome.lightness() < 128
+        assert dark == (scheme == "dark"), "%s: %s" % (
+            name, "; ".join("%s=%s" % kv for kv in facts.items()))
 
 
 def test_settings_offers_the_appearance_choice(window, appearance):

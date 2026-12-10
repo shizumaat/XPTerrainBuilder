@@ -80,7 +80,7 @@ def read() -> list:
     """Every process now, ``[]`` on Windows or when ``ps`` fails."""
     if sys.platform == "win32":
         return []
-    out = _ps(["ps", "-A", "-ww", "-o", "pid=,ppid=,rss=,stat=,args="])
+    out = _ps(["/bin/ps", "-A", "-ww", "-o", "pid=,ppid=,rss=,stat=,args="])
     rows = []
     for line in out.splitlines():
         fields = line.split(None, 4)
@@ -104,10 +104,12 @@ def environment(pid: int) -> str:
                     "utf-8", "replace")
         except OSError:
             return ""
-    return _ps(["ps", "-E", "-ww", "-p", str(int(pid)), "-o", "command="])
+    return _ps(["/bin/ps", "-E", "-ww", "-p", str(int(pid)), "-o", "command="])
 
 
 def _ps(command: list) -> str:
+    """``command`` (an absolute ``/bin/ps``: CPython forks for a bare
+    name, #2259) through posix_spawn."""
     try:                                   # close_fds=False: posix_spawn, no fork
         return subprocess.run(
             command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

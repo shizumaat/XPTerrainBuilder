@@ -39,9 +39,9 @@ from auto_patch_v2.airport import skirt as S  # noqa: E402
 from auto_patch_v2.airport import terrain_model as TM  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.law.witness import LawRecorder  # noqa: E402
-
 from test_parpack import _digest, world  # noqa: E402,F401  (the synthetic pack)
-from test_terrain_model import _hill, _write as _write_hill  # noqa: E402
+from test_terrain_model import _hill  # noqa: E402
+from test_terrain_model import _write as _write_hill
 
 LAW = Law.for_airport("")
 THICK = LAW.tables.structures.basin.min_solid_thickness_m

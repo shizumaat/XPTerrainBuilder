@@ -65,6 +65,8 @@ def _takes_posix_spawn(argv, kwargs):
 _PATH_ARGV = {
     "O4_DSFTool.py:head": "the bundled DSFTool path",
     "O4_DSFTool.py:run": "the bundled DSFTool path",
+    "O4_Machine_Trees.py:_ps": "its callers pass /bin/ps",
+    "O4_Machine_Watch.py:ensure_running": "sys.executable",
     "O4_MSFS_XPlane_Pack.py:write_overlay_dsf": "dsftool_path",
     "O4_Mesh_Utils.py:_run_triangulation_process":
         "the bundled Triangle4XP path",

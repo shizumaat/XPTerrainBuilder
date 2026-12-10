@@ -11,7 +11,6 @@ one hand-built OBJ8."""
 from __future__ import annotations
 
 import dataclasses
-
 import json
 import sys
 from pathlib import Path

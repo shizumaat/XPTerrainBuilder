@@ -16,10 +16,9 @@ import math
 
 import numpy as np
 import pytest
-from shapely.geometry import Polygon, box
-
 from auto_patch_v2.law import Law
 from auto_patch_v2.planar.terrain_edge import EdgeReport, clip_to_terrain_edge
+from shapely.geometry import Polygon, box
 
 #: the pavement side the region is graded from
 SEED = box(-40.0, -100.0, 0.0, 100.0)

@@ -10,10 +10,9 @@ import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import pytest  # noqa: E402
-
 import O4_Custom_Patches as CUSTOM  # noqa: E402
 import O4_File_Names as FNAMES  # noqa: E402
+import pytest  # noqa: E402
 from o4_engine import jsonl  # noqa: E402
 from o4_engine import patch_commands as PC  # noqa: E402
 
@@ -215,8 +214,8 @@ def test_a_build_dem_that_is_only_the_base_goes_by_the_base(patches, built,
                                                            monkeypatch):
     """No inset at the airport: the build DEM IS the base raster, and the
     notice names it (the build DEM wins the fit's tie)."""
-    import O4_DEM_Utils as DEM
     import O4_Custom_Patch_Source as REBASE
+    import O4_DEM_Utils as DEM
 
     monkeypatch.setattr(DEM, "base_source_label",
                         lambda dem: "Viewfinderpanoramas")

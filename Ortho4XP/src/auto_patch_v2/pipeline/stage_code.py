@@ -4429,3 +4429,21 @@ _GROWN_WALLED: dict[str, str] = {
 }
 for _stage, _names in _GROWN_WALLED.items():
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))
+
+# beta12-int green (2026-12-09): unrouted pavement (#2418) is read by the
+# runway chord and the taxi trend; the emit stage reaches planar/portal_foot;
+# the graded level's kind and the at-grade deck mark now live in model/planar
+# (constraints never import airport/planar), so the jetway strip and the emit
+# stage no longer reach airport/sheet_level through the constraints.
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if {"auto_patch_v2.constraints.runway_chord",
+            "auto_patch_v2.constraints.taxi_trend"} & set(_mods_of):
+        CODE_MODULES[_stage] = tuple(sorted({
+            *_mods_of, *_mods("constraints.unrouted_pavement")}))
+CODE_MODULES["emit"] = tuple(sorted(
+    {*CODE_MODULES["emit"], *_mods("planar.portal_foot")}
+    - {"auto_patch_v2.airport.sheet_level", "auto_patch_v2.airport.underside_levels"}))
+CODE_MODULES["jetway_strip"] = tuple(sorted(
+    set(CODE_MODULES["jetway_strip"])
+    - {"auto_patch_v2.airport.sheet_level", "auto_patch_v2.airport.underside_levels",
+       "auto_patch_v2.geom.underside_map"}))

@@ -97,7 +97,8 @@ def corpus(tmp_path, monkeypatch):
     xp = str(tmp_path / "X-Plane 12")
     _install(xp)
     gl = os.path.join(xp, "Global Scenery", "Global Airports", "Earth nav data", "apt.dat")
-    tiles = [_tile(xp, 30, -82, {"KAAA": _pack_apt(xp, "P1"), "KEEE": _pack_apt(xp, "P0 unlisted")}),
+    tiles = [_tile(xp, 30, -82, {"KAAA": _pack_apt(xp, "P1"),
+                                 "KEEE": _pack_apt(xp, "P0 unlisted")}),
              _tile(xp, 31, -82, {"KBBB": _pack_apt(xp, "P1"), "KFFF": gl}),
              _tile(xp, 32, -82, {"KCCC": _pack_apt(xp, "P2"), "KDDD": _pack_apt(xp, "P3 off"),
                                  "KGGG": gl})]

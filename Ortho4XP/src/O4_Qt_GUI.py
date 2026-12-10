@@ -1153,7 +1153,7 @@ class MainWindow(QMainWindow):
         # The remembered text size (#827), before anything is shown.
         self.set_text_scale(self.prefs.get(TEXTSCALE.PREF_KEY), save=False)
         # Settings ▸ General ▸ Appearance (RULINGS 2026-12-08t).
-        THEME.set_appearance(self.prefs.get(THEME.PREF_KEY, "system"))
+        THEME.set_appearance(self.prefs.get(THEME.PREF_KEY, "system"), root=self)
         self._apply_prefs(initial=True)
         # Optimistic launch: last session's squares are on the map before
         # the engine has finished booting.  Runs BEFORE the selection

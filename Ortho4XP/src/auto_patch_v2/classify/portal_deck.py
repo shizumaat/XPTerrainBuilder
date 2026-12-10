@@ -94,7 +94,8 @@ def deck_pages(cells: _t.Sequence, polys: _t.Sequence, airside, plans: _t.Sequen
 def cut_back_at_portals(cells: _t.Sequence, airport, law, min_area_m2: float,
                         tol_m: float) -> tuple[list, dict[str, float]]:
     """``cells`` with every DECK PAGE (:func:`deck_pages`) and every airside
-    pavement cell but the runway family's cut back at the portals' plans; parts under ``min_area_m2`` dropped, the ids
+    pavement cell but the runway family's cut back at the portals' plans;
+    parts under ``min_area_m2`` dropped, the ids
     re-numbered (they are positional).  Returns the cells and
     ``{portal_deck_cells, portal_deck_cut_m2, portal_airside_cut_m2}``."""
     from ..law.tables import airside_paved_roles, road_family_roles

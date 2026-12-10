@@ -9,20 +9,17 @@ DEGRADED ``pack_objects_not_fitted`` row beside the tile, the final
 reused mesh step runs the stage again until it fits.
 """
 
-import pytest
-
 import O4_File_Names as FNAMES
 import O4_Object_Stage as OBJECT_STAGE
 import O4_Step_Reuse as REUSE
 import O4_Tile_Failures as FAIL
 import O4_UI_Utils as UI
 import O4_Unpatched_Airports as UNPATCHED
-from auto_patch import object_stage
-from auto_patch import post_mesh
+import pytest
+from auto_patch import object_stage, post_mesh
 from o4_engine import events as EV
 from o4_engine import session as SESSION
 from o4_engine.session import EngineSession
-
 from test_engine_session import _tile_events, install_stub_pipeline, run_build
 
 

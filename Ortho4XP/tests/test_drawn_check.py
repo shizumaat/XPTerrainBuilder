@@ -432,9 +432,8 @@ def test_a_gap_reads_the_face_at_its_edge_not_inside_a_sliver_triangle():
     vertex falls 5.5 m reads the edge's own height (KDEN round 2's predicted
     D5 -0.30 against a drawn -0.24)."""
     import numpy as np
-    import shapely
-
     import patch_faces as pf
+    import shapely
     f = pf.PatchFaces.__new__(pf.PatchFaces)
     f.tris = np.array([[[0.0, -1.0], [0.0, 1.0], [-0.5, 3.0]]])
     f.tz = np.array([[10.0, 10.0, 4.5]])
@@ -696,7 +695,7 @@ def test_a_bare_inset_name_resolves_in_the_data_repo_layout(tmp_path, monkeypatc
     monkeypatch.setattr(pf, "ELEVATION_ROOT", tmp_path)
     patch = tmp_path / "X_auto.patch.osm"
     patch.write_text("<osm><bounds o4_dem='spec:ab;insets:XXXX_usgs3dep.tif|cd'/></osm>",
-                     encoding="utf-8")
+                     encoding="utf-8", newline="\n")
     assert pf.inset_path(str(patch)) == str(tif)
 
 

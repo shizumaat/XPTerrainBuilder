@@ -16,7 +16,7 @@ derived (``model.stage_one.deriving``; the door pads' precedent), so the
 airside problem is the uncut airport's (measured, LDSP: cut on stage 1's
 map moved the runway 0.14 m at 1.5 km); the cut's new vertices carry no
 stage-1 level and the rise fixes the pocket's.  The pre-solve gate
-(``airport/walled_apron.rises``) keeps
+(``airport/walled_apron.rising_aprons``) keeps
 the cut where the rise fires.
 """
 from __future__ import annotations
@@ -38,15 +38,13 @@ def walled_cut(base_regions: list, law: Law, airport: _t.Any, grid: float = 0.0
                ) -> tuple[list, dict]:
     """``(regions, counts)``: ``base_regions`` with every gated pocket cut
     out of the airside regions it covers (module doc)."""
-    from ..airport.walled_apron import rises, walled_aprons
+    from ..airport.walled_apron import rising_aprons
     counts: dict[str, _t.Any] = {"walled_pockets": 0, "walled_pieces": 0,
                                  "walled_m2": 0.0}
     from ..model.stage_one import deriving
     if deriving() or airport is None or getattr(airport, "dem", None) is None:
         return base_regions, counts
-    recs = {r.gid: r for r in getattr(airport, "group_records", ()) or ()}
-    zones = [wa.pocket for wa in walled_aprons(airport, law)
-             if rises(wa, recs.get(wa.gid), airport.dem, law)]
+    zones = [wa.pocket for wa in rising_aprons(airport, law)]
     if not zones:
         return base_regions, counts
     runway = frozenset(law.tables.precedence.runway_family.members)

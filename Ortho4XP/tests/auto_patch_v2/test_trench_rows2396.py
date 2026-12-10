@@ -148,7 +148,7 @@ def _run(tmp_path):
     reach = float(LAW.tables.structures.placement.rigid_reach_m)
     tr = TR.trench_rows(dump, recs, _ground, str(tmp_path), reach)
     for sf in tr.files:
-        (tmp_path / sf.resource).write_text(sf.text, encoding="utf-8")
+        (tmp_path / sf.resource).write_text(sf.text, encoding="utf-8", newline="\n")
     return recs, f, dump, tr
 
 
@@ -235,7 +235,7 @@ def test_a_refused_cut_is_written_whole_at_the_frames_one_zero(tmp_path):
     """(vii) a cut ``split_obj8`` refuses (an unreadable file): the row is
     written WHOLE at the frame's one zero, counted, never authored."""
     recs, _f, dump = _records(tmp_path)
-    (tmp_path / "objects/roof.obj").write_text("not an obj\n", encoding="utf-8")
+    (tmp_path / "objects/roof.obj").write_text("not an obj\n", encoding="utf-8", newline="\n")
     reach = float(LAW.tables.structures.placement.rigid_reach_m)
     tr = TR.trench_rows(dump, recs, _ground, str(tmp_path), reach)
     assert tr.counts["trench_rows_whole"] == 1

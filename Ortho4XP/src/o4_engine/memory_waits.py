@@ -1,4 +1,5 @@
-"""The steps a parallel run holds for memory, oldest first (issue #2101).
+"""The steps a parallel run holds for memory, in the run's order (#2101,
+#2428).
 
 Until #2101 a heavy step the memory gate refused simply lost its turn: the
 next dispatch sweep admitted any later step that fitted, so a 57 GB vector
@@ -6,9 +7,10 @@ step (a tile whose history solved seven airports at once) waited behind a
 stream of smaller steps for as long as the queue kept feeding them — the
 owner's +47+012 sat 50 minutes while KATL, queued later, ran.
 
-This module is the run's book of those waits, in the order each step was
-FIRST refused.  The scheduler (``o4_engine.parallel``) reads the oldest
-pending one as a RESERVATION: while it waits, no other step with a memory
+This module is the run's book of those waits.  The scheduler
+(``o4_engine.parallel``) reads the pending one FIRST IN THE RUN'S ORDER
+(#2428, owner 2026-12-10: the tile started first, then the queue's order —
+not the order of first refusal) as a RESERVATION: while it waits, no other step with a memory
 projection starts unless the memory left over still holds the waiter
 (FIFO).  Running steps are never paused; they finish, the run's committed
 memory drains, and the waiter is admitted — at the latest when nothing
@@ -65,7 +67,7 @@ def wait_message(needed_gb: float, free_gb: float, reason: str,
 
 
 class MemoryWaits:
-    """The run's held steps keyed ``(tile, step_key)``, oldest first."""
+    """The run's held steps keyed ``(tile, step_key)``."""
 
     def __init__(self):
         self._waits: dict = {}     # insertion order = first refusal
@@ -82,15 +84,19 @@ class MemoryWaits:
         """Forget a step (admitted, or no longer pending); True if held."""
         return self._waits.pop(key, None) is not None
 
-    def oldest(self, is_pending):
-        """``(key, _Wait)`` of the oldest step still pending — ``is_pending
-        (key)`` says so — or ``None``.  Steps no longer pending (their tile
-        was stopped or re-planned) are dropped on the way."""
-        for key in list(self._waits):
-            if is_pending(key):
-                return key, self._waits[key]
+    def first(self, is_pending, rank, eligible=lambda key: True):
+        """#2428: ``(key, _Wait)`` of the pending step FIRST in the run's
+        order — ``rank(key)`` ascending: the tile started first, then the
+        queue — among those ``eligible(key)`` says may reserve, or
+        ``None``.  Steps no longer pending (their tile was stopped or
+        re-planned) are dropped on the way."""
+        for key in [k for k in self._waits if not is_pending(k)]:
             del self._waits[key]
-        return None
+        keys = [k for k in self._waits if eligible(k)]
+        if not keys:
+            return None
+        key = min(keys, key=rank)
+        return key, self._waits[key]
 
     def snapshot(self) -> dict:
         """``{key: _Wait}`` now, for the announcer outside the lock."""

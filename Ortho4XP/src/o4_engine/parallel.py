@@ -1497,8 +1497,10 @@ class ParallelBuildRun:
     def _dispatch_locked(self):
         """Start every step that capacity allows (caller holds the lock).
 
-        Blocked children first, finish-first (later steps before earlier
-        ones), then idle children pick up new tiles from the queue.
+        Blocked children first, in the run's order (#2428, owner
+        2026-12-10: the tile started first goes first — a running tile's
+        next step before a later tile's, and before any new tile), then
+        idle children pick up new tiles from the queue.
         """
         if self._finished or self._cancel_all:
             return
@@ -1506,7 +1508,7 @@ class ParallelBuildRun:
             (child for child in self._children
              if child.tile is not None and child.running_step is None
              and not child.retired and not child.cancelling),
-            key=lambda child: -self._next_step_index.get(child.tile, 0),
+            key=lambda child: self._tile_rank_locked(child.tile),
         )
         for child in blocked:
             self._try_start_step_locked(child)
@@ -1518,6 +1520,17 @@ class ParallelBuildRun:
                 self._start_new_tile_locked(child)
         self._lend_imagery_tokens_locked()
         step_parking.retire_surplus_locked(self)
+
+    def _tile_rank_locked(self, tile):
+        """#2428: the tile's place in the run's order — the tiles already
+        started by when they started (one a child holds and is starting
+        now, after them), then the queued ones in queue order."""
+        started = self._tile_first_started.get(tile)
+        if started is not None:
+            return (0, started)
+        if tile in self._queue:
+            return (1, self._queue.index(tile))
+        return (0, float("inf"))
 
     def _grow_past_parked(self):
         """Start one worker for the queue behind parked children."""
@@ -1623,9 +1636,11 @@ class ParallelBuildRun:
         (a single tile must never deadlock, however big its raster), and
         a running step is never paused or stopped.
 
-        #2101: every refused step is held in FIFO order, and the oldest
-        held step RESERVES its need — no other step that needs more than
-        ``TINY_STEP_GB`` starts unless the run's room still holds both.
+        #2101/#2428: every refused step is held, and the held step FIRST
+        in the run's order (:meth:`_tile_rank_locked`: the tile started
+        first, then the queue) RESERVES its need — no later step that
+        needs more than ``TINY_STEP_GB`` starts unless the run's room and
+        the machine's verdict still hold both.
         When the waiter is the only work the run could start and only
         memory other programs hold stands in its way, it starts: its
         vector step's airport builds take machine slots against live
@@ -1645,18 +1660,29 @@ class ParallelBuildRun:
         if need <= 0.0:
             return True
         key = (tile, step_key)
-        reserved = self._memory_waits.oldest(self._memory_wait_pending_locked)
-        if (reserved is not None and reserved[0] != key
-                and need > TINY_STEP_GB
-                and self._memory_wait_startable_locked(reserved[0])
-                and not self._run_fits_locked(need + reserved[1].needed_gb)):
+        def rank(held):
+            return self._tile_rank_locked(held[0])
+
+        reserved = self._memory_waits.first(
+            self._memory_wait_pending_locked, rank,
+            self._memory_wait_startable_locked)
+        ahead = (reserved is not None and reserved[0] != key
+                 and need > TINY_STEP_GB and rank(reserved[0]) < rank(key))
+        idle = not self._memory_holders
+        machine = O4_Machine_Slots.machine_verdict(need, idle=idle)
+        if ahead and (not self._run_fits_locked(
+                need + reserved[1].needed_gb) or (
+                machine.ok and not O4_Machine_Slots.machine_verdict(
+                    need + reserved[1].needed_gb, idle=idle).ok)):
+            # #2101/#2428: a step later in the run's order starts only
+            # while the run's room AND the machine still hold the first
+            # waiter's need too — it never takes the memory that waiter
+            # is next in line for.
             self._hold_for_memory_locked(
                 key, need, REASON_RUN,
                 behind="%s %s step" % (_short_latlon(reserved[0][0]),
                                        reserved[0][1]))
             return False
-        idle = not self._memory_holders
-        machine = O4_Machine_Slots.machine_verdict(need, idle=idle)
         held = not machine.ok and (
             machine.contended or step_key in step_memory.LIVE_CHECKED_STEPS)
         if not idle and not self._run_fits_locked(need):

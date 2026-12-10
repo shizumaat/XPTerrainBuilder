@@ -341,7 +341,8 @@ rsa_length_m         = { by_letter = { "A" = 73.2, "B" = 91.4, "C" = 304.8, "D" 
 # ... on a PRECISION runway (#811, audit row 7): App. G Tables G-2 / G-4,
 # column "Lower than 3/4 mile", RSA length beyond the departure end 600 ft
 # (182.9 m) at A/B-I and A/B-II; C-E 1,000 ft at every visibility.  The
-# status is `law.reference_code.runway_status` (a `pa` end, spec Q2)
+# status is `law.reference_code.runway_status` (a `pa` end, spec Q2, or an
+# `lpv` end: CIFP PRDAT lists LPV minima, owner RULINGS 2026-12-10b)
 rsa_length_precision_m = { by_letter = { "A" = 182.9, "B" = 182.9, "C" = 304.8, "D" = 304.8, "E" = 304.8, "F" = 304.8 }, default = 304.8 }
 near_max_down_grade  = 0.03                              # §3.16.5 item 2: 0 to 3.0 percent, downward only
 max_down_grade       = 0.05                               # §3.16.5 item 4
@@ -356,9 +357,10 @@ rate_provisional     = false
 # non-precision 20:1 from 200 ft (61 m); approach with vertical guidance
 # 20:1 from 200 ft and Table 3-4 surface 6, 30:1 from the threshold;
 # precision 34:1 from 200 ft (< 3/4 sm, the strict reading — no visibility
-# witness, spec Q2) and 30:1.  The ground stays under the LOWEST applicable
+# witness, spec Q2) and 30:1.  An `lpv` end (RULINGS 2026-12-10b) keeps the
+# APV surfaces; 12-10b moves only the RSA width and length.  The ground stays under the LOWEST applicable
 # surface and under the 40:1 `[faa.eat]` surface (`tables.runway_end_profile`).
-approach_surface = { visual = [{ slope = 0.05, from_threshold_m = 0.0 }], npa = [{ slope = 0.05, from_threshold_m = 61.0 }], apv = [{ slope = 0.05, from_threshold_m = 61.0 }, { slope = 0.0333333333, from_threshold_m = 0.0 }], pa = [{ slope = 0.0294117647, from_threshold_m = 61.0 }, { slope = 0.0333333333, from_threshold_m = 0.0 }] }
+approach_surface = { visual = [{ slope = 0.05, from_threshold_m = 0.0 }], npa = [{ slope = 0.05, from_threshold_m = 61.0 }], apv = [{ slope = 0.05, from_threshold_m = 61.0 }, { slope = 0.0333333333, from_threshold_m = 0.0 }], lpv = [{ slope = 0.05, from_threshold_m = 61.0 }, { slope = 0.0333333333, from_threshold_m = 0.0 }], pa = [{ slope = 0.0294117647, from_threshold_m = 61.0 }, { slope = 0.0333333333, from_threshold_m = 0.0 }] }
 
 [faa.resa]
 transverse_near_min = { by_letter = { "A" = 0.015, "B" = 0.015, "C" = 0.015, "D" = 0.015, "E" = 0.015, "F" = 0.015 }, default = 0.015 }  # Table 3-6 S-3

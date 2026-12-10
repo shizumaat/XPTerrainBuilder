@@ -157,10 +157,14 @@ def late_stations(pm_base, z_base, pieces: _t.Sequence[Polygon], law: Law,
     return out
 
 
-def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, dict]:
+def cut_classification(cl, pm_base, z_base, law: Law, rules,
+                       plan=None) -> tuple[_t.Any, dict]:
     """``cl`` with every gap piece REPLACED by its parts (cells only: the
     mint is unchanged), and the per-piece report — ``part_stations`` the
-    cut's stations as each part reads them (``gap_follow.PartStations``)."""
+    cut's stations as each part reads them (``gap_follow.PartStations``).
+    ``plan`` (``pipeline/ground_network_stage.plan_corridors``, RULINGS
+    2026-12-10c): a piece a zone road runs through gives that road its own
+    ribbon cell and is terraced in the parts beside it (``None``: as ever)."""
     gap = [c for c in cl.cells if is_gap_ref(c.ref)]
     rep: dict = {"pieces": [], "parts": 0, "knives": 0, "merged": 0, "stations": 0,
                  "part_stations": {}}
@@ -176,41 +180,53 @@ def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, di
     kept = [c for c in cl.cells if not is_gap_ref(c.ref)]
     cells = list(kept)
     nid = max((c.id for c in kept), default=-1) + 1
+    from .ground_network_stage import corridor_split, rest_jobs
     for c, piece in zip(gap, polys):
         if piece is None:
             continue
         st = next(it)
-        cut = terrace_cut(piece, st, law, rules, cap=cap_p)
+        corr, rest = corridor_split(c, piece, plan)
+        for cc in corr:
+            cells.append(_dc.replace(cc, id=nid))
+            nid += 1
         by_cls: dict[str, int] = {}
         for s in st:
             by_cls[s.cls] = by_cls.get(s.cls, 0) + 1
-        parts = []
-        grp = {i: g for g, members in enumerate(cut.groups) for i in members}
-        for p in cut.parts:
-            rep["part_stations"][f"{c.ref}{p.suffix}"] = PartStations(
-                st, frozenset(i for i in p.stations if grp.get(i) == p.group),
-                bool(p.stations) and all(st[i].cls in (ROAD, APRON) for i in p.stations))
-            ev = {**dict(c.evidence), "area_m2": float(p.poly.area)}
-            cells.append(_dc.replace(
-                c, id=nid, ref=f"{c.ref}{p.suffix}",
-                ring=tuple(p.poly.exterior.coords)[:-1],
-                holes=tuple(tuple(h.coords)[:-1] for h in p.poly.interiors),
-                evidence=ev))
-            nid += 1
-            parts.append({"ref": f"{c.ref}{p.suffix}", "kind": p.kind,
-                          "m2": round(float(p.poly.area), 1), "group": p.group,
-                          "stations": len(p.stations)})
+        parts, groups, knives, merged, dropped = [], 0, 0, [], 0.0
+        for poly, st_j, rename in rest_jobs(piece, st, rest, law):
+            cut = terrace_cut(poly, st_j, law, rules, cap=cap_p)
+            grp = {i: g for g, members in enumerate(cut.groups) for i in members}
+            for p in cut.parts:
+                ref = f"{c.ref}{rename(p.suffix)}"
+                rep["part_stations"][ref] = PartStations(
+                    st_j, frozenset(i for i in p.stations if grp.get(i) == p.group),
+                    bool(p.stations) and all(st_j[i].cls in (ROAD, APRON) for i in p.stations))
+                ev = {**dict(c.evidence), "area_m2": float(p.poly.area)}
+                cells.append(_dc.replace(
+                    c, id=nid, ref=ref,
+                    ring=tuple(p.poly.exterior.coords)[:-1],
+                    holes=tuple(tuple(h.coords)[:-1] for h in p.poly.interiors),
+                    evidence=ev))
+                nid += 1
+                parts.append({"ref": ref, "kind": p.kind,
+                              "m2": round(float(p.poly.area), 1), "group": p.group,
+                              "stations": len(p.stations)})
+            groups += len(cut.groups)
+            knives += cut.knives
+            merged.extend(cut.merged)
+            dropped += cut.dropped_m2
         rep["pieces"].append({
-            "ref": c.ref, "m2": round(float(piece.area), 1), "groups": len(cut.groups),
-            "knives": cut.knives, "stations": by_cls, "parts": parts,
+            "ref": c.ref, "m2": round(float(piece.area), 1), "groups": groups,
+            "knives": knives, "stations": by_cls, "parts": parts,
             "conflicts_merged": [
                 {k: (round(v, 3) if isinstance(v, float) else
                      tuple(round(x, 3) for x in v) if isinstance(v, tuple) else v)
-                 for k, v in m.items()} for m in cut.merged],
-            "knife_dropped_m2": round(cut.dropped_m2, 1)})
+                 for k, v in m.items()} for m in merged],
+            "knife_dropped_m2": round(dropped, 1),
+            **({"corridors": [cc.ref for cc in corr]} if corr else {})})
         rep["parts"] += len(parts)
-        rep["knives"] += cut.knives
-        rep["merged"] += len(cut.merged)
+        rep["knives"] += knives
+        rep["merged"] += len(merged)
         rep["stations"] += len(st)
     return _dc.replace(cl, cells=tuple(cells)), rep
 
@@ -274,6 +290,9 @@ class LateCut:
     part_stations: dict
     exits: _t.Any
     wall_s: float
+    #: the traced groundside network (``ground_network_stage.CorridorPlan``;
+    #: the gap stage's, RULINGS 2026-12-10c), ``None`` where none is traced
+    plan: _t.Any = None
 
 
 def late_cut(cl, airport, law: Law, base_solution: _t.Mapping[str, _t.Any], *,
@@ -290,7 +309,7 @@ def late_cut(cl, airport, law: Law, base_solution: _t.Mapping[str, _t.Any], *,
         rules = load_rules()
     pm_base, z_base = base_solution["pm"], base_solution["z"]
     t0 = time.perf_counter()
-    exits = None
+    exits, plan = None, None
     if roads_only:
         # the ramp is INSIDE the patch (13a (1)/(3)): each pad road runs on
         # from its patch exits until a design-grade profile from its pad's
@@ -326,14 +345,19 @@ def late_cut(cl, airport, law: Law, base_solution: _t.Mapping[str, _t.Any], *,
         from .car_lot_stage import car_lot_cut
         cl_cut, cut = car_lot_cut(cl, pm_base, law, rules, held)
     else:
-        cl_cut, cut = cut_classification(cl, pm_base, z_base, law, rules)
+        from .ground_network_stage import plan_corridors
+        plan = plan_corridors(cl, airport, law, rules, pm_base, z_base)
+        if plan is not None:
+            out(f"LAST STAGE groundside network (12-10c): "
+                f"{ {k: v for k, v in plan.network.report.items() if k != 'sources'} }")
+        cl_cut, cut = cut_classification(cl, pm_base, z_base, law, rules, plan)
     # the stations stay the stage's own (the cut report is a published record)
     part_stations = cut.pop("part_stations")
     t_cut = time.perf_counter() - t0
     out(f"LAST STAGE cut (§55 (2)-(3)) {t_cut:.1f} s: {len(cut['pieces'])} pieces -> "
         f"{cut['parts']} parts, {cut['knives']} knives, {cut['stations']} stations, "
         f"{cut['merged']} stations merged by the floors")
-    return LateCut(cl_cut, cut, part_stations, exits, t_cut)
+    return LateCut(cl_cut, cut, part_stations, exits, t_cut, plan)
 
 
 def late_derive(derive: _t.Callable[[_t.Any], tuple], cut: LateCut) -> tuple[tuple, float]:
@@ -523,8 +547,16 @@ def late_solve(cut: LateCut, derived: tuple, t_derive: float, airport, law: Law,
         from ..constraints.slab_weld import slab_weld_rows
         wrows, grep["slab_weld"] = slab_weld_rows(pm, law, cl_cut, fixed)
         grows = [*grows, *wrows]
-    cs = ConstraintSet.from_rows([*cs.rows(), *grows])
-    cs_full = ConstraintSet.from_rows([*cs_all.rows(), *grows])
+    # THE GROUNDSIDE NETWORK (RULINGS 2026-12-10c): a zone road's vertices
+    # take the traced target (``pipeline/ground_network_stage``)
+    from .ground_network_stage import network_rows
+    rows, grows, net_rep = network_rows(pm, law, cut.plan, fixed, cs.rows(), grows)
+    rows_all, _g, _r = network_rows(pm, law, cut.plan, fixed, cs_all.rows(), ())
+    if net_rep:
+        out(f"LAST STAGE groundside network rows (12-10c): "
+            f"{ {k: v for k, v in net_rep.items() if k != 'trace'} }")
+    cs = ConstraintSet.from_rows([*rows, *grows])
+    cs_full = ConstraintSet.from_rows([*rows_all, *grows])
     # the lot SITS at its road's level: the one published-target channel
     lot_z = grep.get("lot_targets") or {}
     if lot_z:
@@ -583,6 +615,7 @@ def late_solve(cut: LateCut, derived: tuple, t_derive: float, airport, law: Law,
               "dropped": dropped, "follow": grep, "cs": cs, "cs_full": cs_full,
               "fixed": fixed, "strips": strips, "pin_yield": [*_carry_pin_yield(base_solution, pm_base, pm), *pad_joins],
               "design": design, "hard_conflict": hard_conflict,
+              "ground_network": net_rep,
               "withheld": sorted(junior - frozenset(dissolved)),
               "wall_s": {"cut": round(t_cut, 2), "derive": round(t_derive, 2),
                          "solve": round(t_solve, 2)}}

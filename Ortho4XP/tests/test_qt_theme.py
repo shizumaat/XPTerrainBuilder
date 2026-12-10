@@ -32,8 +32,14 @@ pytest.importorskip("PySide6")
 
 import O4_Qt_Text_Scale as QTTEXT  # noqa: E402
 import O4_Qt_Theme as THEME  # noqa: E402
+from PySide6.QtCore import QPoint  # noqa: E402
 from PySide6.QtGui import QColor, QPalette  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QLabel,
+    QMessageBox,
+    QScrollBar,
+)
 
 #: Drawn on the map, the 3D preview or imagery: colors of their own
 #: (spec section 3.4), as the Mac's map keeps its own.
@@ -262,16 +268,36 @@ def _scheme_facts(window, image) -> dict:
         "middle": QColor(image.pixel(image.width() // 2,
                                      image.height() // 2)).name(),
         "edge_drawn": _window_color(image).name(),
+        "chrome": _window_color(image, window).name(),
     }
 
 
-def _window_color(image) -> QColor:
-    """The commonest color along the picture's right edge (window chrome)."""
+def _window_color(image, widget=None) -> QColor:
+    """The commonest color along the picture's right edge (window chrome).
+
+    Never a scroll bar's: windows11 draws its resting thumb as a thin
+    line in its own grey, and a side column that barely scrolls has a
+    thumb nearly its full height, right on the edge (the dark window
+    read "#9a9a9a").  ``widget`` given, each sample steps left past any
+    scroll bar there onto the chrome behind it."""
     counts = {}
+    ratio = image.devicePixelRatio() or 1.0
     for y in range(0, image.height(), 7):
-        rgb = image.pixel(image.width() - 3, y)
+        x = image.width() - 3
+        while widget is not None and x > 0:
+            under = widget.childAt(int(x / ratio), int(y / ratio))
+            if not isinstance(under, QScrollBar):
+                break
+            x = int(under.mapTo(widget, QPoint(0, 0)).x() * ratio) - 3
+        rgb = image.pixel(max(x, 0), y)
         counts[rgb] = counts.get(rgb, 0) + 1
     return QColor(max(counts, key=counts.get))
+
+
+def _colored(widget, name):
+    """``widget``'s picture and its chrome colour, read while it lives."""
+    image = _shot(widget, name)
+    return image, _window_color(image, widget)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -280,14 +306,15 @@ def test_the_window_settings_and_a_box_draw_in_the_scheme(window, scheme):
 
     window.show()
     THEME.set_appearance(scheme)
-    images = {"main": _shot(window, "%s-main" % scheme)}
-    facts = _scheme_facts(window, images["main"])
+    images = {"main": _colored(window, "%s-main" % scheme)}
+    facts = _scheme_facts(window, images["main"][0])
     dialog = QTSET.SettingsWindow(window.prefs, [], window.output_dir(), window)
     try:
         dialog.show()
         for key in [k for k in dialog.sidebar._keys if k]:
             dialog.sidebar.select(key)
-            images["settings-" + key] = _shot(dialog, "%s-settings-%s" % (scheme, key))
+            images["settings-" + key] = _colored(
+                dialog, "%s-settings-%s" % (scheme, key))
     finally:
         dialog.close()
         dialog.deleteLater()
@@ -295,11 +322,11 @@ def test_the_window_settings_and_a_box_draw_in_the_scheme(window, scheme):
                       "Remove this tile from the World pack?",
                       QMessageBox.StandardButton.Cancel, window)
     box.show()
-    images["box"] = _shot(box, "%s-message-box" % scheme)
+    images["box"] = _colored(box, "%s-message-box" % scheme)
     box.close()
-    for name, image in images.items():
+    for name, (image, chrome) in images.items():
         assert not image.isNull() and image.width() > 50, name
-        dark = _window_color(image).lightness() < 128
+        dark = chrome.lightness() < 128
         assert dark == (scheme == "dark"), "%s: %s" % (
             name, "; ".join("%s=%s" % kv for kv in facts.items()))
 

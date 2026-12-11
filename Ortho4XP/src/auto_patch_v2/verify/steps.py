@@ -328,10 +328,27 @@ def vertex_to_edge_step(p: Patch) -> list[Row]:
                       ins.step_contact_tol_m, p.law.tables.emit.materiality.step_m)
 
 
+#: The oracle's mid-edge sampling (``check_grade._check_edge_midpoint_step``):
+#: ``MID_EDGE_SAMPLES`` interior points ``t = k / (N + 1)`` on every edge of at
+#: least ``MID_EDGE_MIN_M``.  The midpoint alone read ONE row where the oracle
+#: reads five on the same edge pair (CYXY edgestrip:0:pav28 | pav28, steps
+#: 0.55-2.22 m along it; lane lcyxytwin): one population, one count.
+MID_EDGE_SAMPLES = 5
+MID_EDGE_MIN_M = 1.0
+
+
+def _mid_edge_probes(edges) -> list:
+    """The ``mid_edge_step`` probes of :func:`_edges` rows: the oracle's
+    interior samples, each with the edge's interpolated value."""
+    n = MID_EDGE_SAMPLES
+    return [(sh, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])), za + t * (zb - za))
+            for sh, a, b, za, zb in edges if math.dist(a, b) >= MID_EDGE_MIN_M
+            for t in (k / (n + 1) for k in range(1, n + 1))]
+
+
 def mid_edge_step(p: Patch) -> list[Row]:
     ins = p.law.tables.emit.instrument
-    probes = [(sh, (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])), 0.5 * (za + zb))
-              for sh, a, b, za, zb in _edges(p)]
+    probes = _mid_edge_probes(_edges(p))
     return _step_rows(p, "mid_edge_step", probes, _edges(p), ins.edge_search_m,
                       ins.step_contact_tol_m, p.law.tables.emit.materiality.step_m)
 

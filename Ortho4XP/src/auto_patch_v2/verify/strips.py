@@ -69,6 +69,7 @@ from .runway_witness import (published_code_letter, published_code_number,
                              published_status)
 from .no_step import rate_breaches
 from .steps import WallSteps
+from .keepout import ZONE_REF_PREFIX, weld_tol_m
 
 __all__ = ["groups", "published_slabs", "end_groups", "strip_longitudinal", "strip_arc", "resa_transverse",
            "runway_end_skirt", "raoa", "adjacent_ground_tear", "strip_seam_tear", "strip_transverse",
@@ -356,7 +357,7 @@ def end_groups(p: Patch):
     out = []
     for rings, unit, code, L, letter, a, b in groups(p):
         ref = next((sh.ref for sh in p.shapes if sh.role == "runway"
-                    and point_in_rect_ring(sh.xy[0][0], sh.xy[0][1], rings[0])), None)
+                    and _station_inside(p, sh.xy[0][0], sh.xy[0][1], rings[0])), None)
         slab = slabs.get(ref) if ref else None
         if slab is not None:
             a, b, width = slab
@@ -375,6 +376,21 @@ def end_groups(p: Patch):
 
 def _strips(p: Patch) -> list[Shape]:
     return [sh for sh in p.shapes if sh.role == "graded_strip" and len(sh.ids) >= 2]
+
+
+def _station_inside(p: Patch, x: float, y: float, ring) -> bool:
+    """IS ``(x, y)`` A STATION OF THE STRIP FOOTPRINT ``ring``?  The oracle's
+    ONE predicate (``check_grade._strip_station_inside``, issue #116):
+    EPSILON-INCLUSIVE, because the zone band's rim vertices sit on the
+    footprint's boundary by construction (up to ~0.5 m off it after the
+    identity snap) and a margin-0 test decides each on the last bit of the
+    frame arithmetic.  MEASURED CYXY (lane lcyxytwin, bec98b0a3): margin 0
+    read ``strip_longitudinal`` 10 / ``strip_arc`` 0 / ``strip_transverse``
+    50 / ``runway_end_skirt`` 35 against the oracle's 58 / 19 / 32 / 40; this
+    predicate reads 58 / 19 / 32 / 40 on the same surface.  The tolerance is
+    :func:`keepout.weld_tol_m` (``SHARED_VERTEX_TOL_M``, the oracle's
+    ``STRIP_STATION_BOUNDARY_EPS_M``)."""
+    return point_in_rect_ring(x, y, ring, -weld_tol_m(p))
 
 
 def _pavement_ids(p: Patch) -> frozenset[int]:
@@ -405,7 +421,8 @@ def strip_longitudinal(p: Patch) -> list[Row]:
             continue
         for sh in _strips(p):
             # ONE population with the generator (05ae-3)
-            for i, j, ds in strip_longitudinal_pairs(sh.ids, sh.xy, unit, rings[0], pav, owned):
+            for i, j, ds in strip_longitudinal_pairs(sh.ids, sh.xy, unit, rings[0], pav, owned,
+                                                     margin=-weld_tol_m(p)):
                 site = tuple(sorted((tuple(round(c, 3) for c in sh.xy[i]),
                                      tuple(round(c, 3) for c in sh.xy[j]))))
                 if site in seen or _in_bank(bank, sh.xy[i], sh.xy[j]):
@@ -432,7 +449,7 @@ def strip_arc(p: Patch) -> list[Row]:
         # yielded curves
         rate = strip_arc_rate_per_m(law, p.runway_curve_k(ref))
         for sh in _strips(p):
-            inside = [point_in_rect_ring(x, y, rings[0]) for x, y in sh.xy]
+            inside = [_station_inside(p, x, y, rings[0]) for x, y in sh.xy]
             if not any(inside):
                 continue
             for run in longitudinal_runs(sh.xy, unit, inside):
@@ -468,7 +485,7 @@ def resa_transverse(p: Patch) -> list[Row]:
         for sh in _strips(p):
             for ring_idx in (1, 2):
                 ring = rings[ring_idx]
-                inside = [point_in_rect_ring(x, y, ring) for x, y in sh.xy]
+                inside = [_station_inside(p, x, y, ring) for x, y in sh.xy]
                 if not any(inside):
                     continue
                 for i in range(len(sh.xy) - 1):
@@ -626,7 +643,7 @@ def runway_end_skirt(p: Patch) -> list[Row]:
             return max(0.0, -s) if ring_idx == 1 else max(0.0, s - L)
 
         def rect_of(end, x, y):
-            return point_in_rect_ring(x, y, rings[end])
+            return _station_inside(p, x, y, rings[end])
 
         edges = _runway_end_edges(p, ref, a0, unit, L, m) if ref else []
         # the TRANSECT pairs (``constraints.strips.end_transect_pairs``)
@@ -637,7 +654,7 @@ def runway_end_skirt(p: Patch) -> list[Row]:
                     if v in pav or v in st:
                         continue
                     x, y = sh.xy[k]
-                    if not point_in_rect_ring(x, y, rings[ring_idx]) or road((x, y)):
+                    if not _station_inside(p, x, y, rings[ring_idx]) or road((x, y)):
                         continue
                     d = beyond((x, y), ring_idx)
                     if d <= 0.0:
@@ -675,7 +692,7 @@ def runway_end_skirt(p: Patch) -> list[Row]:
                                xy, xy, key, key))
         for sh in _strips(p):
             for ring_idx in (1, 2):
-                inside = [point_in_rect_ring(x, y, rings[ring_idx]) for x, y in sh.xy]
+                inside = [_station_inside(p, x, y, rings[ring_idx]) for x, y in sh.xy]
                 if not any(inside):
                     continue
                 for run in longitudinal_runs(sh.xy, unit, inside):
@@ -768,7 +785,7 @@ def raoa(p: Patch) -> list[Row]:
             ring = [(thr[0] + ux * s + px * t, thr[1] + uy * s + py * t) for (s, t) in corners]
             ring.append(ring[0])
             for sh in _strips(p):
-                idx = [i for i, (x, y) in enumerate(sh.xy) if point_in_rect_ring(x, y, ring)]
+                idx = [i for i, (x, y) in enumerate(sh.xy) if _station_inside(p, x, y, ring)]
                 if len(idx) < 3:
                     continue
                 s = [sh.xy[i][0] * ux + sh.xy[i][1] * uy for i in idx]
@@ -833,7 +850,10 @@ def adjacent_ground_step(p: Patch) -> list[Row]:
         return []
     step_m, cliff = ck
     out: list[Row] = []
-    for sh in _strips(p):
+    # keyed on the zone ref, as the oracle is: a ``fill_bank`` ring is a
+    # graded strip too, but a bank, not an adjacent-ground face (CYXY: 32
+    # of 46 rows were fill-bank steps the oracle never reads)
+    for sh in (s for s in _strips(p) if s.ref.startswith(ZONE_REF_PREFIX)):
         n = len(sh.ids)
         for i in range(n):
             j = (i + 1) % n
@@ -985,7 +1005,7 @@ def _ref_of(p: Patch, rings) -> str:
     """The runway ref whose ``runway`` rings lie in ``rings[0]`` (the
     lateral rectangle ``groups`` built from them)."""
     for sh in p.shapes:
-        if sh.role == "runway" and all(point_in_rect_ring(x, y, rings[0]) for x, y in sh.xy[:3]):
+        if sh.role == "runway" and all(_station_inside(p, x, y, rings[0]) for x, y in sh.xy[:3]):
             return sh.ref
     return ""
 

@@ -1267,7 +1267,7 @@ def validate(pm: PlanarMap) -> None:
             raise PlanarError(f"I6 breakline {bid}: id mismatch")
         if not b.edges:
             raise PlanarError(f"I6 breakline {bid}: empty")
-        for e1, e2 in zip(b.edges, b.edges[1:]):
+        for e1, e2 in zip(b.edges, b.edges[1:], strict=False):
             if e1 not in pm.edges or e2 not in pm.edges:
                 raise PlanarError(f"I6 breakline {bid}: unknown edge")
             a, c = pm.edges[e1], pm.edges[e2]

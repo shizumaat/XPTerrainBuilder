@@ -887,7 +887,7 @@ def _innermost(tied: "list[tuple[float, Region]]"
         others = [i for i in range(n) if i != j]
         hit = sets_inside_one_ring([rings[j]], [rings[i] for i in others],
                                    CLAIM_CONTAIN_M)
-        for i, h in zip(others, hit):
+        for i, h in zip(others, hit, strict=True):
             inside[i][j] = h
     keep = [tied[j] for j in range(n)
             if not any(inside[i][j] and not inside[j][i]

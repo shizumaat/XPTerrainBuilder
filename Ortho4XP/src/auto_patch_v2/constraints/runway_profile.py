@@ -511,7 +511,7 @@ def runway_profile(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         soft_hi = lon
         chs = sorted(chs, key=lambda c: min(along(c[0]), along(c[-1])))
         chs = [c if along(c[0]) <= along(c[-1]) else list(reversed(c)) for c in chs]
-        for prev, nxt in zip(chs, chs[1:]):
+        for prev, nxt in zip(chs, chs[1:], strict=False):
             a, b = prev[-1], nxt[0]
             if a != b:
                 d = vw.dist(a, b)
@@ -523,7 +523,7 @@ def runway_profile(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                     else:
                         rows.append(Diff(a, b, lon, d, src))
         for ch in chs:
-            for a, b in zip(ch, ch[1:]):
+            for a, b in zip(ch, ch[1:], strict=False):
                 d = vw.dist(a, b)
                 if d <= 0.0:
                     continue
@@ -990,7 +990,7 @@ def runway_vertical_curve(planar: PlanarMap, law: Law, airport: Airport) -> list
         end_len = runway_end_zone_length_m(law, rw.length_m)
         src_end = Source(GEN, "rulesets.runway.end_zone (no grade change, AC "
                          "150/5300-13B §3.16.1)", (f"rwy:{rw.id}",))
-        for p, c, n in zip(st, st[1:], st[2:]):
+        for p, c, n in zip(st, st[1:], st[2:], strict=False):
             d1 = vw.dist(p, c)
             d2 = vw.dist(c, n)
             if d1 <= 0.0 or d2 <= 0.0:

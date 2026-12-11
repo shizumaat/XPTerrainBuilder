@@ -4456,3 +4456,15 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
 # (``emit/fall_skirt``, RULINGS 2026-12-11b (1)) is the emit's too
 CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"],
                                      *_mods("emit.seam_stations emit.fall_skirt")}))
+
+# lgfr6 (RULINGS 2026-12-11a (7)) + l2434 (12-11b): a part's plan lives in
+# ``geom/part_plan`` (airport/unit_storey re-exports it), the seated groups'
+# plates in ``constraints/group_plate`` (group_seat moves them), and the RESA
+# cross-fall in ``constraints/resa_cross_fall`` (read by constraints/strips)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    _add = {"auto_patch_v2.airport.unit_storey": "geom.part_plan",
+            "auto_patch_v2.constraints.group_seat": "constraints.group_plate",
+            "auto_patch_v2.constraints.strips": "constraints.resa_cross_fall"}
+    _names = " ".join(n for m, n in _add.items() if m in _mods_of)
+    if _names:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(_names)}))

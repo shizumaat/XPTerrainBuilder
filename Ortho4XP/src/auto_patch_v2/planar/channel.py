@@ -324,8 +324,6 @@ def identify_channels(airport: Airport, classification, law: Law,
     """
     stats = ChannelStats()
     ch = law.tables.structures.channel
-    tn = law.tables.structures.tunnel
-    br = law.tables.structures.bridge
     union = _pavement_union(airport)
     # §45 (14) A NOTCH IS A CORRIDOR TOO, **WIRED** under §45 (16)'s ends
     # (Fable 2026-09-16; owner RULINGS 2026-09-15bo).  The corridor of
@@ -487,7 +485,6 @@ def _build_one(airport: Airport, law: Law, cid: str, grp: list[_Cand], union,
     half-width, the FLOOR (§45 (3)), the walls (§45 (5)) and the ends."""
     ch = law.tables.structures.channel
     tn = law.tables.structures.tunnel
-    br = law.tables.structures.bridge
     # THE AXIS is the group's LONGEST member's own centreline: a mapped
     # carriageway is the corridor's real route, and averaging two
     # carriageways 121 m apart would put the axis on the median that is

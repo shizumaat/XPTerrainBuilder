@@ -269,7 +269,7 @@ def strip_longitudinal_pairs(ids: _t.Sequence[int], xy: _t.Sequence[XY], unit: X
         return []
     out: list[tuple[int, int, float]] = []
     for run in longitudinal_runs(xy, unit, inside):
-        for i, j in zip(run, run[1:]):
+        for i, j in zip(run, run[1:], strict=False):
             if ids[i] in pavement and ids[j] in pavement:
                 continue
             if pavement_edge_junction((ids[i], ids[j]), owned):
@@ -653,7 +653,7 @@ def end_corridor_longitudinal(planar: PlanarMap, law: Law, airport: Airport
                     continue
                 beyond = _beyond_of(g, ring_idx)
                 for run in longitudinal_runs(xy, g.unit, inside):
-                    for i, j in zip(run, run[1:]):
+                    for i, j in zip(run, run[1:], strict=False):
                         a, b = ids[i], ids[j]
                         ds = _along(g.unit, xy[i], xy[j])
                         key = (min(a, b), max(a, b))

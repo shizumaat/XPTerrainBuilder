@@ -85,7 +85,7 @@ from ..law.tables import (
 )
 from ..model.airport import PIN_OUTVOTED, Airport
 from ..model.constraints import Band, Diff, Linear, Pin, Row, Source
-from ..model.planar import PlanarMap
+from ..model.planar import RUNWAY_FAMILY, PlanarMap
 from .geometry import project_to_chain
 from .precedence import View, cap_of, view
 from .runway_curve_span import baseline_triples, baseline_yields
@@ -96,7 +96,6 @@ __all__ = ["threshold_pins", "datum_pins", "end_pin_cases", "EndPin", "dem_degra
            "crown_drops", "ridge_chains"]
 
 GEN = "runway_profile"
-RUNWAY_FAMILY = ("runway", "runway_crossing")
 
 
 def ridge_chains(vw: View) -> dict[str, list[list[int]]]:

@@ -116,6 +116,23 @@ def _corner_vertices(vw, g):
     return out
 
 
+def _governed(vw, g):
+    """The corner vertices the RSA CROSS-FALL governs instead of the §35
+    chord (owner RULINGS 2026-12-11b (2), #2434: laterally outside the end
+    edge, with the ridge bracketing their station)."""
+    return strips._cross_fall_vertices(vw, g, 1) | strips._cross_fall_vertices(vw, g, 2)
+
+
+def _cross_rows(pm, law, airport):
+    """``{vertex: [row]}`` of the cross-fall rows (``resa_transverse``)."""
+    from auto_patch_v2.constraints.resa_cross_fall import CROSS_FALL_RULING
+    out = {}
+    for r in strips.resa_transverse(pm, law, airport):
+        if isinstance(r, Linear) and r.source.ruling == CROSS_FALL_RULING:
+            out.setdefault(r.terms[0][0], []).append(r)
+    return out
+
+
 def test_the_corner_quadrant_exists_in_the_fixture(synthetic, law):
     airport, pm = synthetic
     vw, g = _group(pm, law, airport)
@@ -125,17 +142,23 @@ def test_the_corner_quadrant_exists_in_the_fixture(synthetic, law):
 
 def test_the_corner_is_bound_to_the_nearest_point_of_the_end_edge(synthetic, law):
     """§35 (1): every corner vertex carries an end-skirt row, bound over
-    its TRUE PLAN DISTANCE to the nearest point of the end edge."""
+    its TRUE PLAN DISTANCE to the nearest point of the end edge — or, off
+    the end edge's span with the ridge beside it, the RSA cross-fall row
+    against the ridge (owner RULINGS 2026-12-11b (2), #2434)."""
     airport, pm = synthetic
     vw, g = _group(pm, law, airport)
     prof = runway_end_profile(law, g.code_number, g.code_letter)
     q = end_profile_noise_m(law)
     rows = strips.end_corridor_longitudinal(pm, law, airport)
     bound = {t[0] for r in rows if isinstance(r, Linear) for t in r.terms}
-    corners = _corner_vertices(vw, g)
+    governed = _governed(vw, g)
+    cross = _cross_rows(pm, law, airport)
+    corners = [c for c in _corner_vertices(vw, g)]
     assert corners
-    missing = [v for v, _s, _o in corners if v not in bound]
+    missing = [v for v, _s, _o in corners
+               if v not in bound and not (v in governed and v in cross)]
     assert not missing, f"unbound runway-end corner vertices: {missing}"
+    corners = [c for c in corners if c[0] not in governed]
 
     # the row's own arithmetic: the bound is cap × the plan distance to the
     # nearest point of the end edge, and the feet are that edge's two ends
@@ -194,6 +217,20 @@ def test_a_three_metre_diagonal_corner_is_held_within_cap_times_d(synthetic, law
     # the lip ring 3 m out in each direction: 3√2 = 4.24 m off the corner
     assert dc == pytest.approx(3.0 * math.sqrt(2.0), abs=0.5), \
         f"the diagonal vertex is {dc:.2f} m off the corner"
+    if v in _governed(vw, g):
+        # 12-11b (2): off the end edge's span the CROSS-FALL holds it —
+        # |z - z_ridge| <= cap x its offset from the centre line, plus q
+        from auto_patch_v2.constraints.resa_cross_fall import resa_cross_cap
+        cap_rows = _cross_rows(pm, law, airport)[v]
+        x, y = vw.xy[v]
+        t = abs(-(x - g.axis_a[0]) * uy + (y - g.axis_a[1]) * ux)
+        dd = (x - g.axis_a[0]) * ux + (y - g.axis_a[1]) * uy - g.length_m
+        cap = resa_cross_cap(law, dd, g.code_letter)
+        qn = (law.tables.emit.instrument.coarse_noise_m
+              - law.tables.emit.materiality.elevation_m)   # the generator's q
+        assert any(r.hi == pytest.approx(cap * t + qn) and r.lo == pytest.approx(-cap * t - qn)
+                   for r in cap_rows)
+        return
     r = rows[v]
     _, (a, ca), (b, cb) = r.terms
     x, y = vw.xy[v]
@@ -208,8 +245,10 @@ def test_a_three_metre_diagonal_corner_is_held_within_cap_times_d(synthetic, law
 
 def test_the_falling_dem_would_break_the_corner_rows(synthetic, law):
     """The fix BITES: on this fixture the raw DEM — what the corner
-    quadrant held before §35 — breaks its own new rows, so the solve is
-    forced off it (the KCLT 36C class, 4.98 / 5.07 m)."""
+    quadrant held before §35 — breaks the end rows, so the solve is
+    forced off it (the KCLT 36C class, 4.98 / 5.07 m).  Since owner
+    RULINGS 2026-12-11b (2) a corner off the end edge's span carries the
+    cross-fall against the ridge, and the ridge the end profile."""
     airport, pm = synthetic
     vw, g = _group(pm, law, airport)
     rows = {r.terms[0][0]: r
@@ -217,6 +256,14 @@ def test_the_falling_dem_would_break_the_corner_rows(synthetic, law):
             if isinstance(r, Linear) and len(r.terms) == 3
             and r.terms[0][1] == 1.0}
     broken = []
+    # 12-11b (2): the governed corners carry the cross-fall instead; the
+    # falling DEM still breaks the END PROFILE the ridge carries
+    for r in strips.end_corridor_longitudinal(pm, law, airport):
+        if not isinstance(r, Linear):
+            continue
+        dz = sum(c * pm.vertices[k].dem_z for k, c in r.terms)
+        if (r.lo is not None and dz < r.lo) or (r.hi is not None and dz > r.hi):
+            broken.append((r.terms[0][0], round(dz, 3), r.lo))
     for v, _s, _off in _corner_vertices(vw, g):
         r = rows.get(v)
         if r is None:

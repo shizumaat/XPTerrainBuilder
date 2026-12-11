@@ -1305,24 +1305,9 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     _touch = _pad_touch(cells, law, pm)
     if _touch:
         pub["pad_touch"] = _touch
-    # OWNER RULINGS 2026-10-02ag (2) (#100): the vertices the strip tie is
-    # withdrawn under (road cap governs) — the census reads the same set
-    from auto_patch_v2.law.tables import airside_stage_roles as _asr
-    rc_vs = pm.road_cap_vertices(_asr(law))
-    if rc_vs:
-        _to_ll_rc = airport.frame.transformers()[1]
-        pub["road_cap_governs"] = [list(_to_ll_rc(*pm.vertices[v].xy))
-                                   for v in sorted(rc_vs)]
-    # OWNER RULINGS 2026-10-15j: the end-area lip the end laws yield on
-    from auto_patch_v2.pipeline.publication import end_profile_yields as _epy
-    _lip = _epy(pm, law, airport)
-    if _lip:
-        pub["end_profile_yields"] = _lip
-    wedges = getattr(pm, "natural_shore_wedges", ()) or ()
-    if wedges:
-        _to_ll = airport.frame.transformers()[1]
-        pub["natural_shore"] = [[list(_to_ll(x, y)) for x, y in ring]
-                                for ring in wedges]
+    # the readers' withdrawals, as ``pipeline/emit_stage`` publishes them
+    from auto_patch_v2.pipeline.publication import end_exemptions
+    pub.update(end_exemptions(pm, law, airport))
     header = {"o4_apt_dat": airport.pack.apt_dat_path, "o4_pack": airport.pack.name,
               "o4_replay": "v2_solve_replay"}
     paths = write_patch(surf_out, law, emit_dir, walled.published(pub), header,
@@ -3303,11 +3288,13 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             from auto_patch_v2.emit.fall_skirt import with_fall_skirt
             from auto_patch_v2.emit.terrain_edge import edge_lines
             surf = with_fall_skirt(surf, airport, law, None, edge_lines(pm))
-            vrows = run_census(surf, law, publication(pm, law, airport, sol.z, cs,
-                                                      strips=strips,
-                                                      strip_rep=rep.jetway_strip,
-                                                      hard_conflict=hard_conflict,
-                                                      runway_flex=rep.runway_flex),
+            from auto_patch_v2.pipeline.publication import end_exemptions
+            # the build's verify reads the emit's withdrawals too (#2434)
+            vpub = {**publication(pm, law, airport, sol.z, cs, strips=strips,
+                                  strip_rep=rep.jetway_strip, hard_conflict=hard_conflict,
+                                  runway_flex=rep.runway_flex),
+                    **end_exemptions(pm, law, airport)}
+            vrows = run_census(surf, law, vpub,
                                road_law_caps(pm, law, airport),
                                # the build's own reader passes the lifts
                                # (``pipeline/verify_stage``; spec 2068 A3 R5)

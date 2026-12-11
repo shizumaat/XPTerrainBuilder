@@ -70,6 +70,9 @@ from .geometry import (XY, longitudinal_runs, point_in_rect_ring,
                        principal_axis, rect_ring)
 from .end_lip import (end_lip_vertices, natural_bank_vertices, nonrunway_pavement_roles,
                       pavement_edge_junction)
+from .resa_cross_fall import (CROSS_FALL_MIN_RULING, CROSS_FALL_RULING, cross_fall_bounds,
+                              cross_fall_governed, end_box_frame, ground_rises, resa_cross_cap,
+                              ridge_bracket, ridge_tol_m)
 from .precedence import View, curve_k_of, view, yield_cap_of
 
 __all__ = ["RunwayGroup", "runway_groups",
@@ -355,14 +358,6 @@ def _nonrunway_pavement_vertices(vw: View) -> frozenset[int]:
                      for v in vw.face_vertices(f.id))
 
 
-def _resa_max(law: Law, beyond: float, letter: str | None) -> float | None:
-    rs = law.ruleset
-    near = rs.end_skirt.near_zone_m
-    if near is not None and beyond <= near and rs.resa.transverse_near_max is not None:
-        return rs.resa.transverse_near_max.value(None, letter)
-    return rs.resa.transverse_max
-
-
 def resa_transverse(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
     vw = view(planar, law)
     q = law.tables.emit.instrument.coarse_noise_m - law.tables.emit.materiality.elevation_m
@@ -396,7 +391,7 @@ def resa_transverse(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                     s_mid = 0.5 * ((xy[i][0] + xy[j][0] - 2 * g.axis_a[0]) * ux
                                    + (xy[i][1] + xy[j][1] - 2 * g.axis_a[1]) * uy)
                     beyond = abs(s_mid) if ring_idx == 1 else max(0.0, s_mid - g.length_m)
-                    cap = _resa_max(law, beyond, g.code_letter)
+                    cap = resa_cross_cap(law, beyond, g.code_letter)
                     if not cap:
                         continue
                     a, b = ids[i], ids[j]
@@ -411,6 +406,77 @@ def resa_transverse(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                     span = max(1.0, across - law.tables.emit.identity.min_distinct_spacing_m)
                     rows.append(Linear(((a, 1.0), (b, -1.0)), -cap * span - q,
                                        cap * span + q, src))
+        rows.extend(_cross_fall_rows(vw, g, q))
+    return rows
+
+
+def _cross_fall_frame(vw: View, g: RunwayGroup, ring_idx: int):
+    """``(stations, ridge, span)`` of end box ``ring_idx``
+    (:mod:`.resa_cross_fall`): the end stations no other law levels
+    (:func:`_unbound_end_vertices` out), the ridge from the end edge's
+    point at ``t = 0``, and the end edge's lateral ``(t_min, t_max)``."""
+    ux, uy = g.unit
+    unbound = _unbound_end_vertices(vw)
+    st = {v: dt for v, dt in _end_stations(vw, g, ring_idx).items() if v not in unbound}
+
+    def t_of(v: int) -> float:
+        x, y = vw.xy[v]
+        return -(x - g.axis_a[0]) * uy + (y - g.axis_a[1]) * ux
+    ridge, span = end_box_frame(st, ((a, t_of(a), b, t_of(b))
+                                     for a, b, end in _runway_end_edges(vw, g)
+                                     if end == ring_idx), ridge_tol_m(vw.law))
+    return st, ridge, span
+
+
+def _cross_fall_vertices(vw: View, g: RunwayGroup, ring_idx: int) -> set[int]:
+    """The end-box vertices the CROSS-FALL governs instead of the corner
+    chord (``resa_cross_fall.cross_fall_governed``)."""
+    st, ridge, span = _cross_fall_frame(vw, g, ring_idx)
+    return cross_fall_governed([(v, d, t) for v, (d, t) in st.items()], ridge, span,
+                               ridge_tol_m(vw.law))
+
+
+def _cross_fall_rows(vw: View, g: RunwayGroup, q: float) -> list[Row]:
+    """THE CROSS-FALL ROWS of ``g``'s end boxes (owner RULINGS 2026-12-11b
+    (2); :mod:`.resa_cross_fall`): every station off the ridge against the
+    ridge at its own station, ``|Δz| <= cap·|t|``, and in FAA's near zone a
+    FALL of at least the minimum where the real ground does not climb past
+    it (:func:`.resa_cross_fall.ground_rises`).  Two-way (the module
+    docstring)."""
+    law = vw.law
+    tol = ridge_tol_m(law)
+    src = Source(GEN, CROSS_FALL_RULING, (f"rwy:{g.ref}",))
+    src_min = Source(GEN, CROSS_FALL_MIN_RULING, (f"rwy:{g.ref}",))
+    rows: list[Row] = []
+
+    def dem(v: int) -> float | None:
+        z = vw.pm.vertices[v].dem_z
+        return None if z is None else float(z)
+    for ring_idx in (1, 2):
+        st, ridge, _span = _cross_fall_frame(vw, g, ring_idx)
+        if len(ridge) < 2:
+            continue
+        for v, (d, t) in sorted(st.items()):
+            if abs(t) <= tol:
+                continue
+            br = ridge_bracket(ridge, d)
+            if br is None or any(k == v for k, _c in br):
+                continue
+            terms = ((v, 1.0),) + tuple((k, -c) for k, c in br)
+            got = cross_fall_bounds(law, d, t, g.code_letter, q)
+            if got is None:
+                continue
+            rows.append(Linear(terms, got[0], got[1], src))
+            zs = [dem(k) for k, _c in br]
+            zv = dem(v)
+            if zv is None or any(z is None for z in zs):
+                continue
+            if ground_rises(law, d, t, g.code_letter, zv,
+                            sum(c * z for (_k, c), z in zip(br, zs, strict=True))):
+                continue          # rising ground: the cap alone, the datum leads
+            mn = cross_fall_bounds(law, d, t, g.code_letter, q, rises=False)
+            if mn is not None and (mn[0], mn[1]) != got:
+                rows.append(Linear(terms, None, mn[1], src_min))
     return rows
 
 
@@ -715,6 +781,9 @@ def _end_feet(vw: View, g: RunwayGroup, end_edges, seen: set[tuple[int, int]]
     to the foot.  Pavement, wall-crest and road-cap vertices are never
     feet (RULINGS 2026-09-03b L1; 2026-10-02ag (2))."""
     unbound = _unbound_end_vertices(vw)
+    # 12-11b (2): beside the end edge the CROSS-FALL from the ridge is the
+    # law (``resa_cross_fall``), not a chord over a lateral distance
+    unbound = unbound | _cross_fall_vertices(vw, g, 1) | _cross_fall_vertices(vw, g, 2)
     out: list[tuple[int, int, int, float, float, int]] = []
     for fid, ids, xy in _strip_rings(vw):
         for k, v in enumerate(ids):

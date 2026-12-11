@@ -11,7 +11,7 @@ import typing as _t
 if _t.TYPE_CHECKING:
     from ..law import Law
 
-__all__ = ["mapped_width_m", "carriageway_width_m", "design_clearance_m", "deck_at"]
+__all__ = ["mapped_width_m", "ribbon_half_width_m", "carriageway_width_m", "design_clearance_m", "deck_at"]
 
 
 def mapped_width_m(tags, lane_width_m: float, default_lanes: int) -> float:
@@ -59,3 +59,17 @@ def deck_at(levels: tuple[float, float], length: float, s: float) -> float:
     between its two end levels."""
     w = 0.0 if length <= 1e-9 else min(1.0, max(0.0, s / length))
     return levels[0] + w * (levels[1] - levels[0])
+
+
+def ribbon_half_width_m(tags, law) -> float:
+    """THE AT-GRADE RIBBON'S HALF-WIDTH FROM THE MAP (issue #949): half the
+    way's mapped carriageway (:func:`mapped_width_m` at the structures'
+    ``[tunnel] lane_width_m`` / ``default_lanes``, the reading every bore,
+    deck and channel already makes), never less than the core's levelled
+    half-width ``road_profile.lane_width_m``.  A 7-lane way (KBUR's
+    Hollywood Way, ``lanes=7``) is 24.5 m, where the core's half-width
+    alone ribboned 8 m of it; an untagged or two-lane way keeps the core's
+    ribbon unchanged."""
+    tn = law.tables.structures.tunnel
+    core = float(law.tables.emit.road_profile.lane_width_m)
+    return max(core, 0.5 * mapped_width_m(tags, tn.lane_width_m, tn.default_lanes))

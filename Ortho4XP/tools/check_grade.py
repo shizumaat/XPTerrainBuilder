@@ -2870,7 +2870,8 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                                   runway_axes_ll: Optional[list] = None,
                                   road_cap_governs_ll: Optional[list] = None,
                                   end_profile_yields_ll: Optional[list] = None,
-                                  natural_shore_ll: Optional[list] = None
+                                  natural_shore_ll: Optional[list] = None,
+                                  cross_fall_out: Optional[list] = None
                                   ) -> List[Violation]:
     """THE GROUND BEYOND A RUNWAY END, as v2 emits it (owner RULINGS
     2026-10-12q (1) (d); #620): every ``graded_strip`` ring in a runway's
@@ -2898,7 +2899,13 @@ def _check_runway_end_skirt_edges(ways: List[Way],
     the key reads on the fitted axis as before.
 
     Until this ruling the family read ``runway_end_skirt`` rings v2 never
-    emitted and judged nothing (the "0 rows judged" of #620)."""
+    emitted and judged nothing (the "0 rows judged" of #620).
+
+    THE RSA CROSS-FALL (owner RULINGS 2026-12-11b (2), #2434): a station
+    off the end edge's span with the ridge beside it is read against the
+    ridge (``auto_patch_v2.constraints.resa_cross_fall``, verify's
+    ``_cross_fall_reading``) instead of the chord; its breaches go to
+    ``cross_fall_out`` (family ``resa_transverse``)."""
     if _runway_axis_and_width is None:
         return []
     # THE ENGINE'S METRIC (``_engine_metric``): the profile's bounds are
@@ -3011,6 +3018,37 @@ def _check_runway_end_skirt_edges(ways: List[Way],
             law, runway_axes_ll, ref, (x0, y0), (x0 + vx * LL, y0 + vy * LL),
             ll_to_m, code, letter, ins)))
 
+    from auto_patch_v2.constraints.resa_cross_fall import (cross_fall_breaches,
+                                                           cross_fall_governed,
+                                                           end_box_frame, ridge_tol_m)
+    tol_x = ridge_tol_m(law)
+    governed: set = set()
+
+    def _cross_fall(ref, ring_idx, letter, st, frame) -> None:
+        """The end box's cross-fall (12-11b (2)): governed stations leave
+        the chord; breaches of the cap go to ``cross_fall_out``."""
+        a0_, u_, _L, edges_ = frame
+        z = {n: v[2] for n, v in st.items()}
+        pieces = []
+        for i, (pa, za, pb, zb, end) in enumerate(edges_):
+            if end == ring_idx:
+                z[("e", i, 0)], z[("e", i, 1)] = za, zb
+                pieces.append((("e", i, 0), _dt(pa, a0_, u_, _L, ring_idx)[1],
+                               ("e", i, 1), _dt(pb, a0_, u_, _L, ring_idx)[1]))
+        dt = {n: (v[0], v[1]) for n, v in st.items()}
+        ridge, span = end_box_frame(dt, pieces, tol_x)
+        governed.update(_site_key(st[n][3]) for n in cross_fall_governed(
+            [(n, d, t) for n, (d, t) in dt.items()], ridge, span, tol_x))
+        if cross_fall_out is None:
+            return
+        for n, _d, t, dz, cap in cross_fall_breaches(law, dt, ridge, z, letter, qc, tol_x):
+            w, xy = st[n][4], st[n][3]
+            cross_fall_out.append(Violation(
+                grade_pct=100.0 * dz / abs(t), excess_pct=100.0 * (abs(dz) - cap) / abs(t),
+                distance_m=abs(t), de_m=abs(dz), way_a=w, way_b=w,
+                pt_a=to_census(xy), pt_b=to_census(xy), elev_a=st[n][2] - dz,
+                elev_b=st[n][2], cap_pct=100.0 * cap / abs(t)))
+
     for ref, rings, axis, code, length, letter in groups:
         profs = _profiles(ref, code, letter)
         ux, uy = axis
@@ -3034,6 +3072,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                         continue
                     t = -(x - a0[0]) * u[1] + (y - a0[1]) * u[0]
                     st[nid] = (d, t, float(zs[k]), (x, y), w)
+            _cross_fall(ref, ring_idx, letter, st, frame)
             for ni, no in end_transect_pairs([(n, v[0], v[1]) for n, v in st.items()], ident):
                 site = _site_key(st[ni][3], st[no][3])
                 if site in seen:
@@ -3144,7 +3183,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                     continue
                 for k in range(len(pts)):
                     if zs[k] is None or nn[k] in pavement_nids or not inside[k] \
-                            or road(pts[k]):
+                            or road(pts[k]) or _site_key(pts[k]) in governed:
                         continue
                     x, y = pts[k]
                     foot = end_chord_foot(
@@ -13281,13 +13320,15 @@ def run_checks(
     # docs/grade_law_consolidation_handover.md).  Reconstructing G from the
     # shipped OSM to confirm it here is the remaining "purist OSM-path" follow-up.
 
+    cross_fall: List[Violation] = []      # 12-11b (2): resa_transverse's
     skirt_edges = _fam("runway_end_skirt",
                        _band_road_walls_forgive(
                            _check_runway_end_skirt_edges(ways, nodes, ll_to_m,
                                                          runway_axes_ll,
                                                          road_cap_governs_ll,
                                                          end_profile_yields_ll,
-                                                         natural_shore_ll),
+                                                         natural_shore_ll,
+                                                         cross_fall_out=cross_fall),
                            terrace_joints_ll, ll_to_m))
     _pv("RUNWAY-END PROFILE: ground beyond a runway end outside the "
         "ruleset's end profile (strip cap / near-end cap, 5 % beyond, the "
@@ -13799,6 +13840,7 @@ def run_checks(
     resa_tr, n_rt_pairs, n_rt_ways = _check_resa_transverse_grade(
         ways, nodes, ll_to_m, road_cap_governs_ll, end_profile_yields_ll,
         natural_shore_ll)
+    resa_tr = resa_tr + cross_fall      # the RSA cross-fall (12-11b (2))
     _fam("resa_transverse", resa_tr)
     _pv("RESA / END-CORRIDOR TRANSVERSE grade > the per-authority cap "
         "(FAA Table 3-6 S-3 inside 61 m, Fig 3-35 ±5% beyond; ICAO "

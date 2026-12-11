@@ -39,7 +39,7 @@ from .frame import XY, Key
 from .registries import Registries
 from .structures import Basin, Channel, Tunnel
 
-__all__ = ["BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
+__all__ = ["RUNWAY_ZONE_PREFIX", "RUNWAY_FAMILY", "BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
            "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier", "level_pad_ref",
            "COLLAR_SUFFIX", "is_collar_ref", "platform_ref_of", "plane_origin_ref", "BLOCK_SEP",
            "STRIP_SUFFIX", "is_strip_ref", "SHEET_SUFFIX", "is_sheet_ref", "is_bank_ref",
@@ -1440,6 +1440,11 @@ def is_gap_ref(ref) -> bool:
 #: (:func:`is_gap_ref`), NOT late (:func:`is_late_ref`) and bears a shape by
 #: its ROLE: every reader of those three is false / unchanged on it.
 GAP_APRON_PREFIX = "gapapron"
+#: the ref prefix of a RUNWAY's zone faces (``planar/zones.zone_regions``:
+#: ``adjacent_ground:runway:<code>:zone<k>#<n>``)
+RUNWAY_ZONE_PREFIX = "adjacent_ground:runway:"
+#: the runway FAMILY of roles (a runway and its crossing pieces)
+RUNWAY_FAMILY = ("runway", "runway_crossing")
 
 
 def is_gap_apron_ref(ref) -> bool:

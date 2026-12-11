@@ -779,6 +779,14 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         lambda f: [c for c in _ladder_taxi(f) if c.id in ids],   # 03j: never a stand lane
         [p for _rw, p in ev.runway_polys], ev.pavement_union, start_tree, law, rules))
 
+    # ── 09-12c / 06d: a mapped road divides a page's evidence
+    # (``classify/road_division``)
+    from .road_division import divide_at_roads
+    stats.update(divide_at_roads(
+        scored, pav_of, src_of, [c.line for c in ev.truck_chains + ev.road_chains],
+        lambda f, s, e: apron_witness(f, s, e, start_tree, _apron_cover(f, apron_u), rules),
+        lambda f: bool(_touching(f, taxi_tree, taxi_parts, rules)), rules))
+
     laps.section("groundside")
     # ── groundside: the runway touch-chain ─────────────────────────
     demoted = _groundside(scored, ev, rules)

@@ -4543,6 +4543,33 @@ shapes 175 → 68, the 28 remaining all slivers / 789 m²). 3 **MET** (rows with
 inside `pav137` over 1.5 %: 3.572 / 1.887 / 1.869 %, |de| ≤ 0.180 m, all at the
 `building4` frontage). 5 **ATTRIBUTED AND WITHDRAWN as a §27 regression** — see (2).
 
+### §27 (R) A MAPPED ROAD DIVIDES A PAGE'S EVIDENCE (RULINGS 2026-09-12c, 2026-10-06a/06d; lane `lhecayard`, `classify/road_division`)
+
+**Mechanism (HECA, original Tai pack).** apt.dat `pav63` (21,918 m²) is the 25 m strip
+along the Cargo Terminal Apron (OSM apron over 82 % of it) and, across the perimeter
+service road (OSM −4048), the 12,131 m² landside equipment yard. §43 already cuts the
+yard off at the neck's mouth (`neck_new_apron`); the yard face carries no rung of its
+own (OSM apron 0 %, no 1202 route, no stand) but `apron_witness` read the SOURCE rung
+A3 "aeroway=apron covers 36 % of the source", so the apron gate's Q3 made it
+`junction` at the strictest letter and the solve dragged it to taxiway level (CRITICAL
+motion 0.60–0.67 m at 30.115153, 31.410312).
+
+**Rule.** On a page no author's name or helipad covers, the mapped roads
+(`truck_chains` + `road_chains`) that cross it cut it into parts; a part with a rung of
+its own (`apron_witness` on the part, no source) is evidence, the rest is BEYOND the
+road. An `apron`-scored face wholly beyond, whose witness is its source's alone, is
+marked `ROAD_BEYOND_KEY` and `apron_witness` reads it with no source. The face is never
+cut by this rule (the slice or §43 made it a face); what it becomes is the standing
+ladder's: §110 groundside, then §27 (an apron edge still flips it, 12c; a taxi-family
+contact no taxi route reaches leaves it groundside, #2415). No new number, no new
+region class: the mark has one reader (`apron_witness`).
+
+**Measured (classification dry read, both arms in one tree).** HECA 1 face (`pav63`
+yard: `junction` → `groundside_pavement`, §27 taxi-unreached 38.4 m); KATL / LGAV /
+LDSP 0. A variant that also CUT straddling faces at the road was refused: LGAV 7 apron
+faces cut into 9 beyond pieces, 7 of them back to `apron` by the gate's body, 2 moved
+(`pav62` apron → junction 5,173 m², `pav25` junction → groundside 1,269 m²).
+
 ## §28 GROUNDSIDE FRONTAGES TAKE THE PAD'S EDGE LEVEL (owner RULINGS 2026-09-11ai-1 → 2026-09-12r "grade frontages only") — lane `v2frontage`
 
 Owner (11ah/11ai): `building4` (now 132,884 m² after §25) is one flat plateau; its

@@ -52,6 +52,7 @@ import math
 import typing as _t
 
 from ..law import Law
+from ..model.planar import RUNWAY_FAMILY, RUNWAY_ZONE_PREFIX
 from .graded import z_decimals
 from .surface import GradedSurface, SurfaceFace, SurfaceVertex
 
@@ -59,8 +60,6 @@ __all__ = ["SKIRT_PREFIX", "SkirtReport", "with_fall_skirt"]
 
 #: the ref prefix of a skirt face (``graded_strip`` role)
 SKIRT_PREFIX = "fall_skirt:"
-#: the zone faces the skirt falls from: the runway family's
-_RUNWAY_ZONE_PREFIX = "adjacent_ground:runway:"
 #: the margin a skirt face is shrunk by before the keep-out test, so the
 #: crest edge it shares with its own zone face never reads as an overlap
 _TOUCH_M = 0.05
@@ -100,7 +99,7 @@ def _open_edges(surface: GradedSurface) -> dict[tuple[int, int], int]:
                 count[k] = count.get(k, 0) + 1
     out: dict[tuple[int, int], int] = {}
     for fi, f in enumerate(surface.faces):
-        if not str(f.ref).startswith(_RUNWAY_ZONE_PREFIX):
+        if not str(f.ref).startswith(RUNWAY_ZONE_PREFIX):
             continue
         n = len(f.ring)
         for i in range(n):
@@ -171,7 +170,6 @@ def _nominal_zones(surface: GradedSurface, xy_of, airport, law: Law) -> list:
     ref's runway — and each runway's full RSA beyond its ends; all shrunk
     by the identity spacing, so the crest the zone shares reads apart."""
     from shapely.geometry import LineString, Polygon
-    from ..constraints.runway_profile import RUNWAY_FAMILY
     from ..law.reference_code import runway_status
     from ..law.tables import (runway_safety_area_length_m, runway_zone_edge_offset_m,
                               zone2_half_width_m)
@@ -203,7 +201,7 @@ def _nominal_zones(surface: GradedSurface, xy_of, airport, law: Law) -> list:
 def _keep_outs(surface: GradedSurface, xy_of, airport, law: Law) -> list:
     """The keep-out polygons (module docstring)."""
     from shapely.geometry import LineString, Polygon
-    from ..airport.road_ways import ribbon_half_width_m
+    from ..model.road_clearance import ribbon_half_width_m
     cut = float(law.tables.zones.adjacent_ground.groundside_cutback_m)
     geoms = []
     for f in surface.faces:
@@ -212,7 +210,7 @@ def _keep_outs(surface: GradedSurface, xy_of, airport, law: Law) -> list:
         p = Polygon([xy_of[v] for v in f.ring],
                     [[xy_of[v] for v in h] for h in f.holes if len(h) >= 3])
         p = p if p.is_valid else p.buffer(0)
-        geoms.append(p if str(f.ref).startswith(_RUNWAY_ZONE_PREFIX)
+        geoms.append(p if str(f.ref).startswith(RUNWAY_ZONE_PREFIX)
                      else p.buffer(cut, join_style="mitre"))
     for w in getattr(airport, "osm_ways", ()) or ():
         if (w.tags or {}).get("highway") and len(w.points) >= 2:

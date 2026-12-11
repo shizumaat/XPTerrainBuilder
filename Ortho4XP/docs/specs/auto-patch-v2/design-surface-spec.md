@@ -15328,6 +15328,25 @@ both arms rather than hidden.  Suite **1,781 passed / 1 skipped /
 1 xpassed, 0 FAILED** with the keys ON.
 
 
+### §45 (24) A CORRIDOR THE PACK PAVES WITH ITS OWN PAGE IS NO CORRIDOR (lane `lhecaair2`, 2026-12-11; PROPOSED — reading of (1) (b)'s "UNPAVED", for the master to record)
+
+(1) (b) reads the corridor off the apt.dat row-110 union.  HECA's ORIGINAL Tai pack
+leaves the Terminal 1 frontage service road (ways −15995, −3924, 30.1295–30.1304,
+31.4019–31.4061) out of row 110 and paves it with `Airport/ground/asphalt.obj` — the
+04o (a) gap sheet `dsf:gapsheet2`, whose apron-touching remainder IS apron (04o (b));
+the orthophoto shows the GSE lane in the middle of the apron.  Two small row-110
+polygons across it (`pav61`, `pav62`) then read as two necks, and §45 minted
+`channel:3` (neck ×2, datum clearance, floor 62.1–69.7 m, half-width 77 m): a trench
+under the apron — 158 `channel_floor_at_declaration` rows and the 0.67 m apron cliff at
+30.129976, 31.405465.  RULE: a flank's corridor length counts only the station segments
+the pack's own pavement pages (`Airport.gap_sheets`) do not cover
+(`planar/channel_geometry._open_m`, `_page_union`).  Necks are still read off row 110
+alone, so a page can only REMOVE a corridor, never mint a neck.  Dry neck reads: HECA
+original pack — `channel:0` (way −1700) unchanged, −15995/−3924 (and the refused
+single-neck −4033/−3921/−1532) lose their necks; KATL two refused single-neck candidates
+(−2156, −1190) lose theirs (no KATL channel either way); LGAV, KPHX, LDSP have no pages
+and read byte-identically.  Twins `test_24_*` in `tests/auto_patch_v2/test_v2channel.py`.
+
 ## §46 ONE AIRPORT, ONE PROGRAMME ON EVERY PLATFORM — THE INPUT QUANTUM (owner 2026-09-17, Q 17d-1: "let's implement option A now … can we simply standardize everything to the nearest 1 mm?"; Fable 2026-09-17; founded on lanes `xplatdeterminism`, `xplatspread` and the identity census) — lane `xplatquantum`
 
 **(1) THE DEFECT (17d, measured).** One apt.dat, identical library versions, three

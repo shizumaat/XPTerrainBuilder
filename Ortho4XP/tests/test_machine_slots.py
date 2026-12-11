@@ -266,34 +266,47 @@ def _hold(seconds):
 
 
 def test_a_worker_process_starts_only_after_its_slot(session, free_gb):
+    """Each worker process starts with its own slot already held, and never
+    more run than the free slots.  The outside holder lets go at a fixed
+    point (the first worker's teardown), not on a timer: a timer raced the
+    slow ``spawn`` start on Windows CI (#ltestconv)."""
     import concurrent.futures as cf
     import multiprocessing as mp
 
     from auto_patch import slot_gated_pool as GATED
 
     session(2)
-    outside = SLOTS.try_take(1)            # another tile holds one slot
+    outside = [SLOTS.try_take(1)]          # another tile holds one slot
     ctx = mp.get_context("spawn")
-    live, peak, pids = [0], [0], []
+    live, peak, pids = [0], {True: 0, False: 0}, []
+
+    def free_now():
+        probe = SLOTS.try_take(2)
+        count = probe.count
+        probe.release()
+        return count
 
     def start(task):
-        assert SLOTS.try_take(1).count == 0   # the budget is full while it runs
+        held_outside = outside[0] is not None
+        # this task's slot is already taken: free = 2 - running - it - outside
+        assert free_now() == 2 - (live[0] + 1) - held_outside
         live[0] += 1
-        peak[0] = max(peak[0], live[0])
+        peak[held_outside] = max(peak[held_outside], live[0])
         ex = cf.ProcessPoolExecutor(max_workers=1, mp_context=ctx)
         return ex, ex.submit(_hold, 0.2)
 
     def teardown(ex, fut, task):
         ex.shutdown(wait=True)
         live[0] -= 1
+        if outside[0] is not None:         # the other tile finishes now
+            outside[0].release()
+            outside[0] = None
 
-    waited = []
-    threading.Timer(0.5, outside.release).start()
     GATED.run(range(5), width=4, start=start, teardown=teardown,
-              on_done=lambda t, f: pids.append(f.result()),
-              on_wait=lambda: waited.append(1), poll_s=0.05)
+              on_done=lambda t, f: pids.append(f.result()), poll_s=0.05)
     assert len(pids) == 5 and len(set(pids)) == 5      # one process each
-    assert peak[0] <= 2                    # never more than the free slots
+    assert peak[True] == 1                 # one free slot: one at a time
+    assert peak[False] == 2                # never more than the free slots
     assert SLOTS.try_take(2).count == 2    # every slot came back
 
 

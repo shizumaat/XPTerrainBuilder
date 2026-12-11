@@ -66,7 +66,7 @@ from .pit_bank import banked_floors, pit_bank_pieces
 from .portal_foot import foot_cells, portal_foot_pieces
 from .deck_skirt import deck_skirt_pieces, is_deck_skirt_ref
 from .ground_chords import near_any, road_ground_densifier
-from ..model.planar import (ROAD_ROLES, is_agp_ground_ref, is_pit_bank_ref,
+from ..model.planar import (RUNWAY_ZONE_PREFIX, ROAD_ROLES, is_agp_ground_ref, is_pit_bank_ref,
                             is_stack_apron_ref, is_stack_ground_ref)
 from ..airport.old_dem_fill import fill_model_of
 
@@ -1130,6 +1130,13 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
         thawed = _thawed(poly)
         stepped = slot is not None and not slot.is_empty and \
             poly.intersection(slot).area >= 0.5 * poly.area
+        # #2434 (lane l2434b): a RUNWAY zone sliver is never a groundside
+        # face's — the strip tie reads every vertex inside the zone-2 half
+        # width against the runway edge, and a road there holds the road's
+        # law, not the strip's (KTEX 09/27: a 1.9 m sliver between a
+        # shoulder and the narrower RSA edge welded into a service road
+        # 1.4 km long, 0.6 m over the shoulder edge 2 m away); the DEM owns it
+        runway_zone = str(region.ref).startswith(RUNWAY_ZONE_PREFIX)
         key = shapely.normalize(poly).wkb if hosts_seen is not None else None
         want = hosts_seen.get(key) if (hosts_seen is not None and frozen is not None) else None
         for j in tree.query(poly, predicate="intersects"):
@@ -1138,7 +1145,7 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
                 continue
             pj, rj = keep[j]
             if rj.role in refused or (thawed and rj.role in hosts) or \
-                    (stepped and rj.side == "groundside"):
+                    ((stepped or runway_zone) and rj.side == "groundside"):
                 continue
             try:
                 shared = poly.boundary.intersection(pj.boundary).length

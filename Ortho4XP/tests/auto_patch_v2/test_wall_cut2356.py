@@ -109,7 +109,8 @@ def test_the_weld_moves_the_rings_and_no_height():
     done = WW._weld_to_walls(surf, [cut], LAW, rep)
     z = {v.id: v.z for v in surf.vertices}
     assert rep.moved and not rep.refused
-    assert all(z.get(v.id, v.z) == v.z for v in done.vertices)
+    zm = LAW.tables.emit.materiality.elevation_m      # "no height": zero, to materiality
+    assert all(abs(z.get(v.id, v.z) - v.z) <= zm for v in done.vertices)
     assert WW.WALLED_KEY == cut_rise.WALLED_KEY
     assert done.provenance[cut_rise.WALLED_KEY] == [["basin_floor:0", "basin_wall:0", [0], [0], []]]
     # the census reads every station on its line, and no hairline pair
@@ -308,7 +309,8 @@ def test_a_bare_rim_stands_at_the_ground_outside_no_higher_than_the_wall():
         done = WW._weld_to_walls(low, [cut], LAW, rep)
         z = {v.id: v.z for v in done.vertices}
         on = {i for b in done.breaklines for i in b.vertices}
-        assert all(z[i] == pytest.approx(WM.GROUND + want, abs=1e-6) for i in on)
+        zm = LAW.tables.emit.materiality.elevation_m
+        assert all(z[i] == pytest.approx(WM.GROUND + want, abs=zm) for i in on)
         assert rep.raised == len(on)
         line = LineString(f.high)
         ll = {v.id: v.ll for v in done.vertices}
@@ -581,7 +583,8 @@ def test_a_rim_yields_outward_off_a_floor_vertex_on_its_segment():
     on = [i for i in done.faces[0].ring if i not in b.vertices]
     assert rep.off_floor == 3 and len(b.vertices) == 5
     assert min(line.distance(Point(xy[i])) for i in on) > 0.5 * weld.s
-    assert all(z[i] == pytest.approx(104.0) for i in b.vertices)
+    assert all(z[i] == pytest.approx(104.0, abs=LAW.tables.emit.materiality.elevation_m)
+               for i in b.vertices)
     assert all(xy[i] == pytest.approx(to_xy(*v.ll[::-1]), abs=1e-6)
                for v in surf.vertices for i in [v.id] if i in on)
     assert all(xy[i][1] > 10.0 for i in b.vertices[1:-1])

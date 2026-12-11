@@ -1203,3 +1203,34 @@ def test_the_census_judges_a_ledge_crest_against_its_pin():
     pins = CG._channel_ledge_pins([{"ledge_pins": [[37.0, 23.0, 72.5]]}])
     assert CG._check_channel_crest_at_edge([crest, ground], nodes, declared, 1.0, pins) == []
     assert CG._check_channel_crest_at_edge([crest, ground], nodes, declared, 1.0)   # no pin: a step
+
+
+# ── §45 (24) a corridor the pack paves with its own page is no corridor ──
+
+def _page(pid, x0, y0, x1, y1):
+    return Pavement(pid, Surface.ASPHALT, _rect(x0, y0, x1, y1), (), "fixture", "")
+
+
+def test_24_a_corridor_the_pack_paves_with_its_own_page_is_no_channel(law):
+    """§45 (24) (HECA original Tai pack, Terminal 1 frontage road): the
+    row-110 union leaves the corridor out, the pack's draped asphalt page
+    (``Airport.gap_sheets``) paves it, so the two row-110 necks across it
+    are no decks and no channel is minted."""
+    import dataclasses as dc
+    ap = _airport(law, [_pavement_with_corridor()], [_road()])
+    cl = Classification(tuple(_cells()), (), {}, ())
+    assert len(identify_channels(ap, cl, law)[0]) == 1
+    paged = dc.replace(ap, gap_sheets=(_page("dsf:gapsheet0", -30, -360, 30, 360),))
+    chans, st = identify_channels(paged, cl, law)
+    assert chans == [] and st.candidates >= 1
+
+
+def test_24_a_page_away_from_the_corridor_changes_nothing(law):
+    """A pack page that does not cover the corridor's flanks leaves the
+    hole-and-neck read exactly as it was."""
+    import dataclasses as dc
+    ap = _airport(law, [_pavement_with_corridor()], [_road()])
+    cl = Classification(tuple(_cells()), (), {}, ())
+    paged = dc.replace(ap, gap_sheets=(_page("dsf:gapsheet0", 200, -360, 300, 360),))
+    a, b = identify_channels(ap, cl, law)[0], identify_channels(paged, cl, law)[0]
+    assert len(a) == len(b) == 1 and a[0].decks == b[0].decks

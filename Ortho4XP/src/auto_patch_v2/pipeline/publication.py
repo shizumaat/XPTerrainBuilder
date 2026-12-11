@@ -149,7 +149,7 @@ from ..solve.ground_band import ground_envelope
 from ..model.end_area import end_area_lengths
 from ..model.threshold_datum import threshold_datums
 
-__all__ = ["end_profile_yields", "gap_pieces", "pad_touch", "late_stage", "car_lot_terraces",
+__all__ = ["end_exemptions", "end_profile_yields", "gap_pieces", "pad_touch", "late_stage", "car_lot_terraces",
            "publication", "face_tags", "lifted_caps", "LIFTED_CAP_TAG",
            "RAMP_ROLES", "TAXI_YIELD_CAP_TAG", "TAXI_YIELD_REF_TAG"]
 
@@ -1061,6 +1061,30 @@ def end_profile_yields(planar: PlanarMap, law: Law, airport: Airport) -> list[li
         return []
     to_ll = airport.frame.transformers()[1]
     return [list(to_ll(*planar.vertices[v].xy)) for v in sorted(vs)]
+
+
+def end_exemptions(planar: PlanarMap, law: Law, airport: Airport) -> dict[str, list]:
+    """The sidecars the strip and end readers withdraw their rows under —
+    ``road_cap_governs`` (owner RULINGS 2026-10-02ag (2), #100: the
+    vertices the strip tie is withdrawn under), ``end_profile_yields``
+    (2026-10-15j, :func:`end_profile_yields`) and ``natural_shore`` (the
+    §37 (11) (7) wedges) — each only when non-empty.  ONE writer for the
+    build's emit and the replay's emit and verify (#2434, lane l2434b: the
+    replay's verify read none of them and overcounted ``strip_transverse``
+    under a road)."""
+    from ..law.tables import airside_stage_roles
+    to_ll = airport.frame.transformers()[1]
+    out: dict[str, list] = {}
+    rc = planar.road_cap_vertices(airside_stage_roles(law))
+    if rc:
+        out["road_cap_governs"] = [list(to_ll(*planar.vertices[v].xy)) for v in sorted(rc)]
+    lip = end_profile_yields(planar, law, airport)
+    if lip:
+        out["end_profile_yields"] = lip
+    wedges = getattr(planar, "natural_shore_wedges", ()) or ()
+    if wedges:
+        out["natural_shore"] = [[list(to_ll(x, y)) for x, y in ring] for ring in wedges]
+    return out
 
 
 def gap_pieces(cut: _t.Mapping[str, _t.Any] | None,

@@ -32,7 +32,7 @@ from ..airport.dem import dem_z_at
 if _t.TYPE_CHECKING:  # annotations only (PEP 563 is on)
     from .channel import _Cand
 
-__all__ = ['_hole_region', '_field_region', '_runs', '_in_hole', '_across', '_along', '_spread_m', '_span', '_deck_ring', '_sides', '_lidar_floor', '_bank_width', '_walls_half', '_bank_toe_half', '_poly', '_parts', '_ends', '_witness_along', '_lidar_cut', '_confirmed', '_lidar_reach']
+__all__ = ['_hole_region', '_field_region', '_runs', '_page_union', '_open_m', '_in_hole', '_across', '_along', '_spread_m', '_span', '_deck_ring', '_sides', '_lidar_floor', '_bank_width', '_walls_half', '_bank_toe_half', '_poly', '_parts', '_ends', '_witness_along', '_lidar_cut', '_confirmed', '_lidar_reach']
 
 _MITRE = dict(join_style="mitre", mitre_limit=2.0)
 
@@ -109,6 +109,45 @@ def _runs(flags: _t.Sequence[bool]) -> list[tuple[bool, int, int]]:
         else:
             out.append((f, i, i))
     return out
+
+
+def _page_union(airport: Airport):
+    """THE PACK'S OWN PAVEMENT PAGES — ``Airport.gap_sheets``, the draped
+    pavement pages (§60 ``.pol`` sheets, 04o (a) OBJ8 gap bodies) that are
+    not apt.dat row-110 sources.  Prepared for point tests; ``None`` where
+    the pack has none (every site without pages reads what it read)."""
+    from shapely.prepared import prep
+    parts = []
+    for g in getattr(airport, "gap_sheets", ()) or ():
+        if len(g.outer) < 3:
+            continue
+        p = Polygon(list(g.outer), [list(h) for h in g.holes if len(h) >= 3])
+        p = p if p.is_valid else p.buffer(0)
+        if not p.is_empty:
+            parts.append(p)
+    return prep(unary_union(parts)) if parts else None
+
+
+def _open_m(ln: LineString, ss: list[float], run, pages) -> float:
+    """§45 (24) THE UNPAVED METRES OF AN UNPAVED RUN: its length less every
+    station segment whose midpoint the pack's own pavement page covers.
+
+    The row-110 union is the apt.dat's pavement, not the pack's: HECA's
+    original Tai pack leaves the Terminal 1 frontage service road out of
+    row 110 and paves it with ``Airport/ground/asphalt.obj`` (the 04o gap
+    sheet, whose apron-touching remainder IS apron, 04o (b)); two small
+    row-110 polygons across the road then read as two necks and minted a
+    trench under the apron.  A run the pack paints as one pavement is no
+    corridor.  With ``pages`` ``None`` this is the run's length exactly."""
+    _v, i0, i1 = run
+    total = ss[i1] - ss[i0]
+    if pages is None:
+        return total
+    for j in range(i0, i1):
+        m = ln.interpolate((ss[j] + ss[j + 1]) / 2.0)
+        if pages.contains(Point(m.x, m.y)):
+            total -= ss[j + 1] - ss[j]
+    return total
 
 
 def _in_hole(ln: LineString, ss: list[float], run, holes, notch=None,

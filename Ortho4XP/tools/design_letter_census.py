@@ -18,7 +18,10 @@ With ``--cifp DIR`` the status is the loader's instead (``airport/approach.
 end_approach`` over each end's CIFP class, joined by designator): every
 row then also carries the status an ``lpv`` end read before owner RULINGS
 2026-12-10b (as ``apv``), and the zone-2 half-width and RSA length under
-both — the LPV census.
+both — the LPV census — and the status #2434 reads (owner 2026-12-11: a
+``pa`` / ``lpv`` end reads the lower-than-3/4-mile column only with a full
+approach light system, ``approach.end_low_minima``) beside the 12-10b one
+(the class alone): the RSA-size selector census.
 
 Prints counts by letter change and by zone-2 change, per source (global /
 custom), and the rows of ``--spot`` airports.  ``--json OUT`` writes every
@@ -54,6 +57,7 @@ from auto_patch_v2.airport.approach import (  # noqa: E402
     airport_ramp_class,
     design_letter,
     end_approach,
+    end_low_minima,
     precision_markings,
 )
 from auto_patch_v2.airport.cifp import read_cifp_approach_runways  # noqa: E402
@@ -125,16 +129,22 @@ def _cifp_class(approaches: dict[str, str], desig: str) -> str | None:
 def _cifp_columns(law: Law, rw: A.AptRunway, cn: int, letter: str,
                   approaches: dict[str, str]) -> dict:
     """The LPV columns (owner RULINGS 2026-12-10b): the ends' classes, the
-    status before (``lpv`` read as ``apv``) and now, and the zone-2 / RSA
-    figures under each."""
+    status before (``lpv`` read as ``apv``), under 12-10b (the class
+    alone) and now (#2434: each ``pa`` / ``lpv`` end's approach-light
+    witness, ``approach.end_low_minima``), and the zone-2 / RSA figures
+    under each."""
     classes = [end_approach(_cifp_class(approaches, e[0]), m)[0]
-               for e, m in zip(rw.ends, rw.markings)]
+               for e, m in zip(rw.ends, rw.markings, strict=True)]
+    low = [end_low_minima(c, li) for c, li in zip(classes, rw.approach_lights, strict=True)]
     sts = [status_of_classes([APV if c == LPV else c for c in classes]),
-           status_of_classes(classes)]
-    return {"classes": classes, "status_pre": sts[0], "status": sts[1],
+           status_of_classes(classes), status_of_classes(classes, False, low)]
+    return {"classes": classes, "lights": list(rw.approach_lights), "low": low,
+            "status_pre": sts[0], "status_1210b": sts[1], "status": sts[2],
             "zone2_pre_m": zone2_half_width_m(law, "runway", cn, letter, sts[0]),
+            "zone2_1210b_m": zone2_half_width_m(law, "runway", cn, letter, sts[1]),
             "rsa_pre_m": runway_safety_area_length_m(law, cn, letter, sts[0]),
-            "rsa_m": runway_safety_area_length_m(law, cn, letter, sts[1])}
+            "rsa_1210b_m": runway_safety_area_length_m(law, cn, letter, sts[1]),
+            "rsa_m": runway_safety_area_length_m(law, cn, letter, sts[2])}
 
 
 def runway_rows(ap: A.AptAirport, law: Law, source: str,
@@ -215,6 +225,14 @@ def summarise(rows: list[dict]) -> str:
             lines.append(f"  LPV (12-10b) zone-2/RSA changes {len(lp)} at "
                          f"{len({r['icao'] for r in lp})} airports: "
                          + ", ".join(f"{k} {v}" for k, v in bl.most_common(8)))
+            lw = [r for r in rs if "status_1210b" in r and (r["zone2_1210b_m"], r["rsa_1210b_m"])
+                  != (r["zone2_new_m"], r["rsa_m"])]
+            bw = collections.Counter(f"{r['ruleset']} {r['new']} zone2 {r['zone2_1210b_m']}->"
+                                     f"{r['zone2_new_m']} rsa {r['rsa_1210b_m']}->{r['rsa_m']}"
+                                     for r in lw)
+            lines.append(f"  approach-light witness (#2434) zone-2/RSA changes vs 12-10b "
+                         f"{len(lw)} at {len({r['icao'] for r in lw})} airports: "
+                         + ", ".join(f"{k} {v}" for k, v in bw.most_common(8)))
     return "\n".join(lines)
 
 
@@ -222,8 +240,10 @@ def spot_line(r: dict) -> str:
     return (f"  {r['icao']:5} {r['source']:6} {r['rwy']:8} {r['ruleset']} w={r['width_m']} "
             f"mk={r['markings']} ramp={r['ramp_class']} code {r['code']} st {r['status']}: "
             f"{r['old']}->{r['new']}  zone2 {r['zone2_old_m']}->{r['zone2_new_m']}"
-            + (f"  {r['classes']} pre st {r['status_pre']} zone2 {r['zone2_pre_m']} "
-               f"rsa {r['rsa_pre_m']}->{r['rsa_m']}" if "classes" in r else ""))
+            + (f"  {r['classes']} lights {r['lights']} low {r['low']} st pre/12-10b/now "
+               f"{r['status_pre']}/{r['status_1210b']}/{r['status']} zone2 "
+               f"{r['zone2_pre_m']}/{r['zone2_1210b_m']}/{r['zone2_new_m']} rsa "
+               f"{r['rsa_pre_m']}/{r['rsa_1210b_m']}/{r['rsa_m']}" if "classes" in r else ""))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -347,6 +347,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                 approaches.get(rec.designator) if rec is not None else None,
                 *(getattr(rw, f, (0, 0))[k]
                   for f in ("markings", "approach_lights", "tdz_lights")))
+            # #2434: the end's visibility column (a full approach light
+            # system under a ``pa`` / ``lpv`` approach)
+            low = _approach.end_low_minima(cls, getattr(rw, "approach_lights", (0, 0))[k])
             # #1358: a joined CIFP record pins at ITS OWN landing threshold,
             # projected onto the axis (``end_pins.cifp_station``)
             other = rw.ends[1 - k]
@@ -357,13 +360,14 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                 z_line, far = shifted[(i, k)]
                 ends.append(RunwayEnd(desig, to_xy(lon, lat), (lat, lon), disp, over,
                                       z_line, far.source, cls, cat, pin_along_m=None,
-                                      pin_source=_end_pins.SHIFTED))
+                                      pin_source=_end_pins.SHIFTED, low_minima=low))
                 continue
             ends.append(RunwayEnd(desig, to_xy(lon, lat), (lat, lon), disp,
                                   over, rec.elevation_m if rec else None,
                                   rec.source if rec else "", cls, cat,
                                   pin_along_m=along,
-                                  pin_source="cifp" if rec is not None else ""))
+                                  pin_source="cifp" if rec is not None else "",
+                                  low_minima=low))
         # INSTRUMENT: either end has an approach (``Runway.instrument``, the
         # status the RESA and the strip's end length are read by)
         instrument = any(is_instrument(e.approach) for e in ends)

@@ -354,9 +354,9 @@ def end_groups(p: Patch):
     law = p.law
     slabs = published_slabs(p.publication.get("runway_axes"), p.to_m)
     out = []
-    for rings, unit, code, L, letter, a, b in groups(p):
-        ref = next((sh.ref for sh in p.shapes if sh.role == "runway"
-                    and point_in_rect_ring(sh.xy[0][0], sh.xy[0][1], rings[0])), None)
+    # the runway's OWN ref (#2434: a ref guessed from a first vertex in the
+    # rectangle picks a crossing runway's)
+    for ref, rings, unit, code, L, letter, a, b in groups(p, with_ref=True):
         slab = slabs.get(ref) if ref else None
         if slab is not None:
             a, b, width = slab
@@ -946,8 +946,10 @@ def strip_transverse(p: Patch) -> list[Row]:
     # the lateral extent is the class's own zone-2 half width
     axes: dict[str, tuple] = {}
     widths = {ref: w for ref, w in _runway_widths(p).items()}
-    for rings, unit, _code, L, _letter, a, _b in groups(p):
-        ref_ = _ref_of(p, rings)
+    # keyed by the runway's OWN ref (#2434: a crossing runway's first
+    # vertices lie in the other's rectangle, and a ref guessed from them
+    # swapped KBIL's axes — ``check_grade``'s frame keys by ref too)
+    for ref_, _rings, unit, _code, L, _letter, a, _b in groups(p, with_ref=True):
         axes[ref_] = (a, unit, L, widths.get(ref_, 0.0),
                       published_status(p.publication.get("runway_axes"), ref_))
     edges: list[TieEdge] = []
@@ -979,15 +981,6 @@ def strip_transverse(p: Patch) -> list[Row]:
         out.append(r)
     out.sort(key=lambda r: -r["magnitude_m"])
     return out
-
-
-def _ref_of(p: Patch, rings) -> str:
-    """The runway ref whose ``runway`` rings lie in ``rings[0]`` (the
-    lateral rectangle ``groups`` built from them)."""
-    for sh in p.shapes:
-        if sh.role == "runway" and all(point_in_rect_ring(x, y, rings[0]) for x, y in sh.xy[:3]):
-            return sh.ref
-    return ""
 
 
 def road_cap_geometry(points_ll, to_m, law):

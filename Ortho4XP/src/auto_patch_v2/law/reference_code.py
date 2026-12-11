@@ -32,7 +32,7 @@ __all__ = ["ReferenceCode", "APPROACH_CLASSES", "VISUAL", "NPA", "APV", "LPV", "
            "taxi_code_letter", "is_instrument",
            "is_precision", "stronger_class", "raoa_class", "raoa_applies",
            "NON_INSTRUMENT", "INSTRUMENT", "PRECISION", "status_of_classes",
-           "runway_status", "status_by_ref", "ref_status"]
+           "runway_status", "status_by_ref", "ref_status", "low_minima_class"]
 
 #: An end's APPROACH CLASS, weakest first (spec §3.4; RULINGS 15m (2), 15n):
 #: no approach, non-precision, approach with vertical guidance (CIFP
@@ -185,7 +185,15 @@ def is_precision(cls: str | None) -> bool:
     return str(cls) == PA
 
 
-def status_of_classes(classes: _t.Iterable[str | None], instrument: bool = False) -> int:
+def low_minima_class(cls: str | None) -> bool:
+    """A class whose approach can reach the FAA "lower than 3/4 mile"
+    column (precision, or LPV — RULINGS 2026-12-10b); whether the end DOES
+    is ``airport/approach.end_low_minima`` (its approach lights, #2434)."""
+    return str(cls) in _LOW_MINIMA_CLASSES
+
+
+def status_of_classes(classes: _t.Iterable[str | None], instrument: bool = False,
+                      low_minima: _t.Iterable[bool | None] | None = None) -> int:
     """THE RUNWAY'S INSTRUMENT STATUS from its ends' approach classes
     (#811; owner RULINGS 2026-10-15k): :data:`PRECISION` where an end is
     precision, :data:`INSTRUMENT` where an end has any approach (or the
@@ -193,10 +201,20 @@ def status_of_classes(classes: _t.Iterable[str | None], instrument: bool = False
     The law tables stated by status read it (``tables._by_status``); a
     ``bool`` instrument flag is the same number (``True`` = 1).  An LPV end
     reads :data:`PRECISION` too (owner RULINGS 2026-12-10b: the FAA "lower
-    than 3/4 mile" column) though it is not a precision approach."""
+    than 3/4 mile" column) though it is not a precision approach.
+
+    ``low_minima`` (owner 2026-12-11, #2434): each end's visibility witness
+    (``airport/approach.end_low_minima``: a full approach light system),
+    aligned with ``classes``; a ``pa`` / ``lpv`` end whose witness is
+    ``False`` reads :data:`INSTRUMENT` (the 3/4-mile-and-above column).
+    ``None`` (or no sequence: a record written before the witness) reads
+    the class alone."""
     status = INSTRUMENT if instrument else NON_INSTRUMENT
-    for c in classes:
-        if str(c) in _LOW_MINIMA_CLASSES:
+    classes = tuple(classes)
+    lows = tuple(low_minima) if low_minima is not None else ()
+    for k, c in enumerate(classes):
+        low = lows[k] if k < len(lows) else None
+        if low_minima_class(c) and (low is None or bool(low)):
             return PRECISION
         if is_instrument(c):
             status = INSTRUMENT
@@ -205,10 +223,12 @@ def status_of_classes(classes: _t.Iterable[str | None], instrument: bool = False
 
 def runway_status(rw) -> int:
     """:func:`status_of_classes` of a ``model.airport.Runway`` — its ends'
-    ``approach`` and its stamped ``instrument`` flag."""
-    return status_of_classes((getattr(e, "approach", None)
-                              for e in getattr(rw, "ends", ()) or ()),
-                             bool(getattr(rw, "instrument", False)))
+    ``approach``, its stamped ``instrument`` flag and each end's
+    ``low_minima`` witness (#2434)."""
+    ends = tuple(getattr(rw, "ends", ()) or ())
+    return status_of_classes((getattr(e, "approach", None) for e in ends),
+                             bool(getattr(rw, "instrument", False)),
+                             tuple(getattr(e, "low_minima", None) for e in ends))
 
 
 def status_by_ref(runways) -> dict[str, int]:

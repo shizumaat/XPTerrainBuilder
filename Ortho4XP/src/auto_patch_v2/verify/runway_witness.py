@@ -26,6 +26,7 @@ _INSTRUMENT = 10
 _CODE, _LETTER, _CLASS_A, _CLASS_B = 11, 12, 13, 14
 _DISP_A, _DISP_B = 17, 18
 _DATUM_A, _DATUM_B = 20, 21
+_LOW_A, _LOW_B = 22, 23
 
 
 def published_row(rows, ref: str | None) -> list | None:
@@ -39,8 +40,8 @@ def published_row(rows, ref: str | None) -> list | None:
 def published_status(rows, ref: str | None) -> int:
     """THE RUNWAY'S INSTRUMENT STATUS as the sidecar publishes it
     (RULINGS 2026-10-15k (3); #811): ``law.reference_code.status_of_classes``
-    over the ends' classes (slots 13 / 14) and the instrument flag (slot
-    10) — the ONE read verify and the census make, so both price the
+    over the ends' classes (slots 13 / 14), the instrument flag (slot
+    10) and the ends' visibility witnesses (slots 22 / 23, #2434) — the ONE read verify and the census make, so both price the
     strip's end, its half-width and the RSA by the status the generator
     did.  A crossing piece's ref (``a+b``) reads the stronger of its two
     runways (``reference_code.ref_status``).  Non-instrument (0) for a ref
@@ -55,7 +56,10 @@ def _one_status(rows, ref: str) -> int:
     if r is None or len(r) <= _INSTRUMENT:
         return 0
     classes = (r[_CLASS_A], r[_CLASS_B]) if len(r) > _CLASS_B else ()
-    return status_of_classes(classes, bool(r[_INSTRUMENT]))
+    # #2434: each end's visibility witness (slots 22 / 23; absent on a row
+    # written before it — the class alone decides)
+    low = (r[_LOW_A], r[_LOW_B]) if len(r) > _LOW_B else None
+    return status_of_classes(classes, bool(r[_INSTRUMENT]), low)
 
 
 def published_code_number(rows, ref: str | None, length_m: float, law: Law) -> int:

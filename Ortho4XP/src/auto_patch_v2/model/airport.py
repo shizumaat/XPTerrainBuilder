@@ -93,6 +93,12 @@ class RunwayEnd:
     #: ``b``, ``c``), comma-joined; ``""`` = none; :data:`PIN_OUTVOTED` when
     #: the terrain witness dropped the end's CIFP record (#1359, 26v)
     pin_flags: str = ""
+    #: THE VISIBILITY WITNESS (owner 2026-12-11, #2434;
+    #: ``airport/approach.end_low_minima``): a ``pa`` / ``lpv`` end with a
+    #: full approach light system — the FAA "lower than 3/4 mile" RSA
+    #: column.  ``None`` = not read (the class alone decides,
+    #: ``law.reference_code.status_of_classes``)
+    low_minima: bool | None = None
 
     def pin_along(self) -> float:
         """Metres from this end to its pin's station (``pin_along_m``,

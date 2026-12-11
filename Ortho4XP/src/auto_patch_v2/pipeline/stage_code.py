@@ -4464,3 +4464,9 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     _names = " ".join(n for m, n in _add.items() if m in _mods_of)
     if _names:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(_names)}))
+
+# lhecayard (§27 (R)): ``classify/road_division`` is read by ``classify/roles``
+# beside ``classify/fence_division`` — keyed wherever that one is
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.classify.fence_division" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("classify.road_division")}))

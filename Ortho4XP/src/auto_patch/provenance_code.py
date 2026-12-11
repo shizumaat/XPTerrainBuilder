@@ -819,6 +819,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.classify.reachability",
     "auto_patch_v2.classify.retaining_wall",
     "auto_patch_v2.classify.ribbon_mint",
+    "auto_patch_v2.classify.road_division",
     "auto_patch_v2.classify.roles",
     "auto_patch_v2.classify.rules",
     "auto_patch_v2.classify.sources",

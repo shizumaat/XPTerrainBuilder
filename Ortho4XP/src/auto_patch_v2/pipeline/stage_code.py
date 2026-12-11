@@ -4447,3 +4447,12 @@ CODE_MODULES["jetway_strip"] = tuple(sorted(
     set(CODE_MODULES["jetway_strip"])
     - {"auto_patch_v2.airport.sheet_level", "auto_patch_v2.airport.underside_levels",
        "auto_patch_v2.geom.underside_map"}))
+
+# lseamcut (seam-cut carry, RULINGS 2026-12-11): ``planar/seam_carry`` is read
+# by the planar build and the solves that rebuild a map
+for _stage in ("planar", "solve", "late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("planar.seam_carry")}))
+# and ``emit/seam_stations`` by the emit; l2434's fall-away skirt
+# (``emit/fall_skirt``, RULINGS 2026-12-11b (1)) is the emit's too
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"],
+                                     *_mods("emit.seam_stations emit.fall_skirt")}))

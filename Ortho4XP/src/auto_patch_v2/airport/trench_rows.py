@@ -40,7 +40,8 @@ from ..model.placement import Anchor, Body, MslSeat, PlacementRef, Split
 from .dsf import row_of
 from .object_floor import BANDS_KEY, FRAME_SEAT
 
-__all__ = ["BAND_WHY", "WHOLE_WHY", "UNSEATED_WHY", "TrenchRows", "trench_rows"]
+__all__ = ["BAND_WHY", "WHOLE_WHY", "UNSEATED_WHY", "TrenchRows", "trench_rows",
+           "write_bands"]
 
 #: the ``MslSeat.why`` of a band row (one band, no warp) and of a cut body
 BAND_WHY = "trench_band_seat"
@@ -131,12 +132,22 @@ def _write(i: int, row: _t.Any, rec: _t.Mapping, fp: _t.Any, surface: _t.Callabl
     elev = float(rec["elevation"])
     seats = [(elev + dk, fp.plates.band(k), tuple(warp)) for k, (dk, _s, warp) in enumerate(got)]
     path = _pristine(os.path.join(pack_root, str(row.def_path)))
+    return write_bands(i, row, seats, path, elev, counts, out, "trench_rows", BAND_WHY, "#2396")
+
+
+def write_bands(i: int, row: _t.Any, seats: list, path: str, elev: float, counts: dict,
+                out: dict, key: str, why: str, cite: str) -> bool:
+    """Row ``i`` cut into ``seats`` ``[(zero, band, warp)]`` (each band's
+    body ``OBJECT_MSL`` at the row's own point and heading, at its zero;
+    one band with no warp a plain row seat) into ``out``; ``False`` where
+    ``split_obj8`` refuses the cut.  ``key`` prefixes the counts, ``why``
+    the seats' and bodies' reasons."""
     bands = _cut(row, path, seats, counts)
     if bands is None:
         return False
     if len(bands) == 1 and not bands[0][2]:
-        out["msl"].append(_seat(i, row, bands[0][1], BAND_WHY))
-        counts["trench_rows_one_band"] += 1
+        out["msl"].append(_seat(i, row, bands[0][1], why))
+        counts[f"{key}_one_band"] += 1
         return True
     ref = PlacementRef(i, str(row.def_path), float(row.lon), float(row.lat),
                        float(row.heading_deg))
@@ -146,12 +157,12 @@ def _write(i: int, row: _t.Any, rec: _t.Mapping, fp: _t.Any, surface: _t.Callabl
         out["files"].append(_dc.replace(f, resource=name))
         bodies.append(Body(
             f"b{k}", "other", (), Anchor(float(row.lon), float(row.lat), float(row.heading_deg)),
-            f"{BAND_WHY} band {k + 1}/{len(seats)} at {z:.3f} ({z - elev:+.3f} off its authored "
-            f"zero{'; graded between its end lines' if warp else ''}; #2396)", name,
+            f"{why} band {k + 1}/{len(seats)} at {z:.3f} ({z - elev:+.3f} off its authored "
+            f"zero{'; graded between its end lines' if warp else ''}; {cite})", name,
             surface_z=round(z, 4), msl_z=round(z, 4)))
     out["splits"].append(Split(ref, tuple(bodies)))
-    counts["trench_rows_cut"] += 1
-    counts["trench_band_files"] += len(bands)
+    counts[f"{key}_cut"] += 1
+    counts[f"{key.split('_')[0]}_band_files"] += len(bands)
     return True
 
 

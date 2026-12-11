@@ -554,12 +554,35 @@ def test_cyxy_verify_matches_v1_census(tmp_path):
     # each other, and the DEFECT families — the runway laws the solve holds as
     # CONSTRAINTS (RULINGS 2026-09-08v) — read ZERO on both.
     from auto_patch_v2.verify.census import DEFECT_KEYS
+    # EVERY family's pair, printed before any assert (lane lcyxytwin: the
+    # first failing family hid the rest from 11-17 to 12-11)
+    print("v1/v2:", {k: (v1.get(k, 0), v2.get(k, 0)) for k in sorted(set(v1) | set(v2))})
     for k, n in v1.items():
         if k in NOT_IMPLEMENTED:
             continue
         got = v2.get(k, 0)
         if k in DEFECT_KEYS:
             assert got == 0 == n, (k, n, got)
+            continue
+        if k == "strip_seam_tear":
+            # TWO POPULATIONS, RECONCILED ROW FOR ROW (lane lcyxytwin): the
+            # oracle applies the PROVISIONAL open-boundary floor (owner
+            # 2026-08-01: a pair with ungraded ground between its nodes is a
+            # row only past ``STRIP_SEAM_OPEN_BOUNDARY_FLOOR_M``); the v2
+            # reader has no graded-domain test and reads every such pair.
+            # MEASURED CYXY bec98b0a3: oracle 51, v2 89; the oracle with the
+            # floor at 0 reads 89.  So every oracle row is a v2 row (pair
+            # midpoint), and every v2-only row sits under the floor.
+            def _mid(la, lo):
+                return (round(la, 6), round(lo, 6))
+            got_sites = {_mid(r["lat"], r["lon"]): r for r in res.verify_rows.get(k, [])
+                         if not r.get(YIELDED_KEY) and r.get("lat") is not None}
+            want = {_mid(r.lat, r.lon) for r in fam[k]
+                    if getattr(r, "out_of_scope", None) != cg.YIELDED_OUT_OF_SCOPE}
+            assert want <= set(got_sites), (k, sorted(want - set(got_sites))[:5])
+            over = [r["magnitude_m"] for s, r in got_sites.items() if s not in want
+                    and r["magnitude_m"] > cg.STRIP_SEAM_OPEN_BOUNDARY_FLOOR_M]
+            assert not over, (k, over)
             continue
         # ``road_cross_section`` joins ``within_shape`` in the exempt list
         # under RULINGS 2026-09-09b (3) (lane v2ground): the adjacent ground

@@ -250,8 +250,8 @@ def pavement_ring_vertices(faces: _t.Iterable[tuple[object, _t.Sequence[int]]]
 
 def strip_longitudinal_pairs(ids: _t.Sequence[int], xy: _t.Sequence[XY], unit: XY,
                              rect: _t.Sequence[XY], pavement: _t.Container[int],
-                             owned: _t.Container[int] = frozenset()
-                             ) -> list[tuple[int, int, float]]:
+                             owned: _t.Container[int] = frozenset(),
+                             margin: float = 0.0) -> list[tuple[int, int, float]]:
     """THE STRIP-LONGITUDINAL PAIR POPULATION of one strip ring (RULINGS
     2026-09-05ae(3): the generator prices every pair the reader reads):
     consecutive vertices of an along-axis run inside the lateral
@@ -259,8 +259,9 @@ def strip_longitudinal_pairs(ids: _t.Sequence[int], xy: _t.Sequence[XY], unit: X
     at least ``MIN_ALONG_M`` apart along the axis, and not a pavement-edge
     junction with non-runway pavement (``owned``; :func:`end_lip.
     pavement_edge_junction`) — as ``(i, j, ds)`` ring indices with the
-    along-axis distance."""
-    inside = [point_in_rect_ring(x, y, rect) for x, y in xy]
+    along-axis distance.  ``margin``: :func:`geometry.point_in_rect_ring`'s
+    (the census reader passes its epsilon-inclusive one)."""
+    inside = [point_in_rect_ring(x, y, rect, margin) for x, y in xy]
     if not any(inside):
         return []
     out: list[tuple[int, int, float]] = []

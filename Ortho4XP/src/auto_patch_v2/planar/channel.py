@@ -52,7 +52,8 @@ from .channel_witness import (_depth_under_crest, _pack_ids, _pack_witnesses,
                              _res_of)
 from .channel_geometry import (_across, _bank_toe_half, _bank_width, _deck_ring,
                                _ends, _field_region, _hole_region, _in_hole,
-                               _lidar_cut, _lidar_floor, _parts,
+                               _lidar_cut, _lidar_floor, _open_m, _page_union,
+                               _parts,
                                _poly, _runs, _sides, _span, _spread_m,
                                _walls_half)
 from .structure_approach import carriageway_width_m, is_bridge, is_tunnel, unit
@@ -180,13 +181,16 @@ class _Cand:
     synth: bool = False
 
 
-def _read_way(w: OsmWay, law: Law, union, holes, notch=None) -> _Cand | None:
+def _read_way(w: OsmWay, law: Law, union, holes, notch=None,
+              pages=None) -> _Cand | None:
     """§45 (1) (b) THE HOLE AND ITS NECKS, read along ONE way.
 
     A maximal PAVED run under ``[channel] deck_max_width_m`` flanked by
     unpaved runs on both sides is a NECK — the deck, its plan width the
     run's own length along the road (KDFW's four read 29.1–35.0 m, KPHX's
-    two 22.4–23.0 m).  The unpaved runs beside them are the CORRIDOR."""
+    two 22.4–23.0 m).  The unpaved runs beside them are the CORRIDOR —
+    less what ``pages`` (the pack's own pavement pages,
+    ``channel_geometry._page_union``) covers, §45 (24)."""
     ch = law.tables.structures.channel
     ln = LineString(w.points)
     if ln.length < ch.station_m:
@@ -207,8 +211,8 @@ def _read_way(w: OsmWay, law: Law, union, holes, notch=None) -> _Cand | None:
     runs = _runs(inside)
 
     def _run_m(k: int) -> float:
-        _v, i0, i1 = runs[k]
-        return ss[i1] - ss[i0]
+        # §45 (24): a flank the pack paves with its own page is no corridor
+        return _open_m(ln, ss, runs[k], pages)
 
     for k, (val, i0, i1) in enumerate(runs):
         s0, s1 = ss[i0], ss[i1]
@@ -345,6 +349,7 @@ def identify_channels(airport: Airport, classification, law: Law,
     # construction, so every site that had a hole is unchanged
     holes = _hole_region(union)
     notch = _hole_region(union, _field_region(airport, union, law))
+    pages = _page_union(airport)
     cands: list[_Cand] = []
     # §45 (13) (b) JOINED BY FEED, NEVER BY THE BARE ID (owner addendum
     # 2026-09-15): ``claimed_ways`` is a set of ``(feed, id)`` keys from
@@ -371,7 +376,7 @@ def identify_channels(airport: Airport, classification, law: Law,
             # corridor.  Neither ever yields (§45 (20)).
             n_claimed += 1
             continue
-        c = _read_way(w, law, union, holes, notch)
+        c = _read_way(w, law, union, holes, notch, pages)
         if c is None:
             continue
         # §45 (20): a §34 (5) SYNTHESISED bore covers the same crossing a

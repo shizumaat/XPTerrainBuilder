@@ -47,6 +47,7 @@ from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
 from .road_yield import road_carriageways, rsa_carriageways
+from .seam_carry import carry_roles, centre_lines, graticule_xy
 from .terrain_edge import EdgeReport, road_edges
 from .upper_level import off_floor, past_wall
 from .pad_cut import (_drop_rim_midpoints, _renode_counts, _SHARED_TIE_DP,
@@ -675,6 +676,15 @@ def build_arrangement(airport: Airport, classification: Classification,
     lines.extend(s.line for s in sources)
     bands = seam_bands(airport, regions, law.tables.emit.seam.half_width_m)
     lines.extend(LineString(b.exterior.coords) for b in bands)
+    # owner RULINGS 2026-12-11: a structure cut crossing a band is split AT
+    # the graticule line, so its faces carried through the band end on it
+    # in each tile's piece (``planar/seam_carry``)
+    _carry = carry_roles(law)
+    lines.extend(centre_lines(airport, bands, [
+        g for g in [r.polygon for r in regions if r.role in _carry]
+        + [Polygon(c.ring, c.holes) for c in ribbon_cells
+           if getattr(c, "role", None) in _carry]
+        if g.is_valid and not g.is_empty], law))
     # #2065 A3 rule 6: a graded bridge end's corridor CUTS the faces it
     # crosses (its sides and a cross line every sample step), so a cell it
     # runs over (a groundside lot with no vertex in the corridor) carries
@@ -1359,19 +1369,10 @@ def seam_bands(airport: Airport, regions: list[Region], half_width_m: float
     n = max(2, int((max(xmax - xmin, ymax - ymin)) / 25.0) + 1)
 
     def _xy_at(lon: float, lat: float) -> tuple[float, float]:
-        """The frame point that COMES BACK as ``(lat, lon)``.
-
-        ``to_ll(to_xy(...))`` is not the identity — measured at SPLP the
-        meridian round-trips 0.0237 m east, growing to 0.0287 m over 1.1 km
-        of latitude (13an).  The band's edges are a statement about the
-        EMITTED frame (the mesh's tile border sits at the exact graticule
-        value), so they are specified there: one Newton step against the
-        round trip, which the smoothness of the bias closes to well under a
-        millimetre.
-        """
-        x, y = to_xy(lon, lat)
-        la2, lo2 = to_ll(x, y)
-        return to_xy(lon - (lo2 - lon), lat - (la2 - lat))
+        """The frame point that COMES BACK as ``(lat, lon)`` (the band's
+        edges are a statement about the EMITTED frame, 13an;
+        ``seam_carry.graticule_xy``)."""
+        return graticule_xy(to_xy, to_ll, lon, lat)
 
     def _band(pairs: list[tuple[float, float]], along_lon: bool) -> Polygon:
         """``pairs`` are the (lon, lat) samples ON the graticule line."""

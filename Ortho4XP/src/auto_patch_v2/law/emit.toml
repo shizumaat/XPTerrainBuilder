@@ -105,6 +105,14 @@ half_width_m = 5.0
 # 2026-11-04, LOWS: the dense DEM at the pin against the edge's 54 m
 # segments put a ±0.24 m, 7.5 % kink across the 3.2 m strip).
 edge_segments = 2048
+# A STRUCTURE CUT CARRIES ITS SOLVED SURFACE THROUGH THE BAND (owner RULINGS
+# 2026-12-11, amends §38 (1)/(4); spec seam-cut-carry-20261211.md): the faces
+# of a value role that is a structure (``planar/seam_carry.carry_roles``) are
+# kept in the band, split at the graticule line, their band-edge vertices
+# free; every mesh edge station inside the carried span is a patch vertex
+# (``emit/seam_stations``), so both tiles build one edge.  ``false`` restores
+# §38's draped band everywhere (the experiment's off switch).
+carry_structure_cuts = true
 
 # THE BOUNDARY DIALOG'S REACH (spec insets-follow-patch-set-spec.md §C.1,
 # RULINGS 2026-09-18h/18i): an airport whose AIRSIDE CLAIM — apt.dat row

@@ -546,20 +546,9 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
                 r["way_a"] for r in report["ring_folds"][:10]))
     report["shore_weld"] = _dc.asdict(wrep)
     pub["shore_edges"] = shore_edge_records(airport.dem, shore)
-    # OWNER RULINGS 2026-10-02ag (2) (#100): the vertices the strip tie is
-    # withdrawn under (road cap governs) — the census reads the same set
-    from ..law.tables import airside_stage_roles as _asr
-    rc_vs = pm.road_cap_vertices(_asr(law))
-    if rc_vs:
-        _to_ll_rc = airport.frame.transformers()[1]
-        pub["road_cap_governs"] = [list(_to_ll_rc(*pm.vertices[v].xy))
-                                   for v in sorted(rc_vs)]
-    # OWNER RULINGS 2026-10-15j: a non-runway pavement's own lip inside a
-    # runway end area — the end laws yield there; both readers skip it
-    from .publication import end_profile_yields as _epy
-    _lip = _epy(pm, law, airport)
-    if _lip:
-        pub["end_profile_yields"] = _lip
+    # the readers' withdrawals: road cap governs, end-profile yields
+    from .publication import end_exemptions
+    pub.update(end_exemptions(pm, law, airport))
     # OWNER RULINGS 2026-10-03b (#100): the terrace's second witness — a
     # pack fence / wall line along a bordered ribbon run (REPORT ONLY)
     from .terrace_witness import terrace_witness
@@ -572,11 +561,6 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
          + "".join(f"; {w['object']} {w['length_m']} m road {w['road_m']['mean']} m"
                    + (f" dem {w['dem_m']['min']}..{w['dem_m']['max']} m"
                       if 'dem_m' in w else "") for w in _wit[:6]))
-    wedges = getattr(pm, "natural_shore_wedges", ()) or ()
-    if wedges:
-        _to_ll = airport.frame.transformers()[1]
-        pub["natural_shore"] = [[list(_to_ll(x, y)) for x, y in ring]
-                                for ring in wedges]
     pub_out = walled.published(pub)
     patch = render_patch_files(surf_out, law, pub_out, face_tags(pm, law, airport))
     pieces = None

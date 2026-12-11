@@ -43,8 +43,7 @@ from shapely.geometry import Polygon
 
 from ..law import Law
 
-__all__ = ["REPORT_KEY", "flatten_clue", "plate_areas", "plate_pins", "plate_levels",
-           "plate_constants"]
+__all__ = ["REPORT_KEY", "plate_pins", "plate_levels", "plate_constants"]
 
 #: the key of the plates in the group-seat report
 REPORT_KEY = "plates"
@@ -58,7 +57,7 @@ _SAME_M = 0.01
 _BANK_MARKS = ("#collar", "#sheet", "#strip")
 
 
-def flatten_clue(airport: _t.Any) -> bool:
+def _flatten_clue(airport: _t.Any) -> bool:
     """Does the airport's pack ship ``1302 flatten 1`` (module doc)?"""
     return bool(getattr(getattr(airport, "pack", None), "flatten_declared", False))
 
@@ -107,11 +106,11 @@ def _closed(g: _t.Any, close_m: float, margin_m: float) -> _t.Any:
     return out.buffer(margin_m) if margin_m > 0.0 and not out.is_empty else out
 
 
-def plate_areas(planar: _t.Any, law: Law, airport: _t.Any,
+def _plate_areas(planar: _t.Any, law: Law, airport: _t.Any,
                 seats: _t.Sequence[_t.Any]) -> list[tuple[_t.Any, float, _t.Any]]:
     """``[(seat, y, area)]``: each plated seat's plate (module doc), in
     frame metres; empty without the clue."""
-    if not flatten_clue(airport):
+    if not _flatten_clue(airport):
         return []
     from ..law.tables import flat_pack
     cfg = flat_pack(law).plate
@@ -151,7 +150,7 @@ def plate_pins(planar: _t.Any, law: Law, airport: _t.Any, seats: _t.Sequence[_t.
     doc) not in ``skip``, as ``group_seat.pin_pads`` takes a pad's; the
     report carries each plate (``gid``, ``y``, its rings in frame metres,
     its vertex count) and the riser count.  ``({}, {})`` without the clue."""
-    plates = plate_areas(planar, law, airport, seats)
+    plates = _plate_areas(planar, law, airport, seats)
     if not plates:
         return {}, {}
     from ..law.tables import flat_pack

@@ -68,14 +68,14 @@ def test_no_clue_no_plate():
     seat = gs.GroupSeat(7, 100.0, "airside", (1, 2))
     ap = _airport(False, parts, [_rec(7, (1, 2))])
     assert gpl.plate_pins(pm, LAW, ap, [seat], set()) == ({}, {})
-    assert gpl.plate_areas(pm, LAW, ap, [seat]) == []
+    assert gpl._plate_areas(pm, LAW, ap, [seat]) == []
 
 
 def test_the_plate_closes_the_group_and_takes_ground_and_groundside_pavement_only():
     parts, pm = _two_part_group()
     seat = gs.GroupSeat(7, 100.0, "airside", (1, 2))
     ap = _airport(True, parts, [_rec(7, (1, 2))])
-    [(s, y, area)] = gpl.plate_areas(pm, LAW, ap, [seat])
+    [(s, y, area)] = gpl._plate_areas(pm, LAW, ap, [seat])
     assert s is seat and y == 0.0
     # closed across the 20 m gap, grown by the margin, never 25 m out
     assert area.contains(box(10, 1, 30, 9)) and not area.intersects(box(19, 25, 21, 31))
@@ -90,7 +90,7 @@ def test_the_plate_closes_the_group_and_takes_ground_and_groundside_pavement_onl
 def test_an_isolated_body_takes_no_plate():
     parts, pm = _two_part_group()
     ap = _airport(True, parts, [_rec(7, (1, 2))])
-    assert gpl.plate_areas(pm, LAW, ap, [gs.GroupSeat(7, 100.0, "isolated", (1, 2))]) == []
+    assert gpl._plate_areas(pm, LAW, ap, [gs.GroupSeat(7, 100.0, "isolated", (1, 2))]) == []
 
 
 def test_two_plates_asking_two_levels_of_a_vertex_leave_it_a_riser():

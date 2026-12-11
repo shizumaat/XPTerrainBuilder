@@ -20,7 +20,7 @@ from pathlib import Path
 from .flat_site_schema import (Declared, FlatDatum, FlatDetector, FlatSite,  # noqa: F401
                                ReliefFloor, check_flat_site as _check_flat_site)
 # flat_pack.toml's schema likewise (owner direction 2026-10-20, answers 59-66)
-from .flat_pack_schema import (FlatPack, FlatPackDetector,  # noqa: F401
+from .flat_pack_schema import (FlatPack, FlatPackDetector, FlatPackPlate,  # noqa: F401
                                check_flat_pack as _check_flat_pack)
 # runway_ends.toml's schema likewise (owner RULINGS 2026-10-25a / 26a / 26e)
 from .runway_ends_schema import (ByDemClass, RunwayEnds,  # noqa: F401

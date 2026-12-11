@@ -14,7 +14,7 @@ classes (tunnels out; bridges IN as DECK nodes) sampled at :data:`STEP_M`.
 Each node has a HOST (the smallest base face covering it, else the gap
 piece it stands in) and ONE CLASS, the first row of :data:`CLASSES` that
 matches (spec §2.1's table, one site: :func:`node_classes`).  A KERB is a
-WITNESS, never a distance alone (:func:`kerb_witness`).  A SEED is a kerb
+WITNESS, never a distance alone (:func:`_kerb_witness`).  A SEED is a kerb
 off its floor by more than a storey.  The network is walked from the seeds
 through the FREE classes: a pin ends the walk (a BANK pin is passed
 through: the road beyond a collar belongs to the kerb behind it); a base
@@ -49,9 +49,8 @@ from ..model.planar import face_cycles, face_vertex_set, is_osm_ribbon_ref
 from .deck_signature import is_bridge_way, is_tunnel_way
 from .ground_profile import Profile, solve_profile
 
-__all__ = ["GroundNetwork", "trace", "kerb_witness", "is_airside", "face_polygon",
-           "landing_keys", "STEP_M", "REACH_M", "CLASSES", "FREE", "CORRIDOR", "RIBBON",
-           "BANK", "PLATE"]
+__all__ = ["GroundNetwork", "trace", "is_airside", "STEP_M", "REACH_M", "CLASSES", "FREE",
+           "CORRIDOR", "RIBBON", "BANK", "PLATE"]
 
 #: route sample spacing (m)
 STEP_M = 5.0
@@ -95,7 +94,7 @@ def _base_ref(ref: str) -> str:
     return r.split("/")[0].split("#")[0]
 
 
-def face_polygon(pm, f):
+def _face_polygon(pm, f):
     """The face's polygon, its rings read through ``face_cycles`` (a ring is
     a cycle of EDGE ids)."""
     V = pm.vertices
@@ -135,7 +134,7 @@ def _rungs(law: Law) -> tuple[float, float, float]:
             road_terrain_cap(law))
 
 
-def landing_keys(pm, rig) -> dict[int, int]:
+def _landing_keys(pm, rig) -> dict[int, int]:
     """``{landing face: representative face}``: one kerb per landing ref."""
     by_ref = collections.defaultdict(list)
     for f, k in rig.items():
@@ -160,7 +159,7 @@ def _near(polys_of: dict, pts: np.ndarray, reach_m: float) -> np.ndarray:
     return out
 
 
-def kerb_witness(pm, nxy, ends, ways, rig, poly_of, reach_m: float,
+def _kerb_witness(pm, nxy, ends, ways, rig, poly_of, reach_m: float,
                  witnesses=("landing", "end")) -> tuple[np.ndarray, np.ndarray]:
     """THE KERB IS A WITNESS, NOT A DISTANCE (spec §11.1 (1)): ``(face,
     witness)`` per node, ``-1`` / ``""`` where none -- ``landing``: within
@@ -170,7 +169,7 @@ def kerb_witness(pm, nxy, ends, ways, rig, poly_of, reach_m: float,
     rigid pad.  (A door line names no node: refuted in R1.)"""
     n = len(nxy)
     face, wit = np.full(n, -1), np.full(n, "", dtype=object)
-    land = landing_keys(pm, rig)
+    land = _landing_keys(pm, rig)
     if "landing" in witnesses:
         lp = {f: poly_of[f] for f in land if f in poly_of}
         inner = _near({f: p.buffer(-reach_m) for f, p in lp.items()
@@ -280,7 +279,7 @@ def _hosts(pm, pts: np.ndarray) -> tuple[np.ndarray, dict]:
     ``{face id: polygon}``."""
     poly_of = {}
     for fid, f in pm.faces.items():
-        p = face_polygon(pm, f)
+        p = _face_polygon(pm, f)
         if p is not None:
             poly_of[fid] = p
     fids = np.array(list(poly_of.keys()))
@@ -497,7 +496,7 @@ def trace(pm_base, z_base, pieces: _t.Sequence, osm_ways, highways: _t.Iterable[
         return None
     host, poly_of = _hosts(pm_base, R.xy)
     piece = _pieces_of(R.xy, host, pieces, standoff_m)
-    kerb, wit = kerb_witness(pm_base, R.xy, R.ends, R.ways, rig, poly_of, reach_m)
+    kerb, wit = _kerb_witness(pm_base, R.xy, R.ends, R.ways, rig, poly_of, reach_m)
     plate_z = _plate_z(R.xy, plates)
     cls = node_classes(pm_base, host, piece, R.deck, kerb, wit, rig, structure_roles,
                        np.isfinite(plate_z))
@@ -558,7 +557,7 @@ def _kerb_fallback(pm, z, rig, kerb, kz, xy, miss) -> None:
     view) takes its witness landing's level at the landing's nearest ring
     vertex (a held landing is flat: spec v1 §11.1)."""
     members = collections.defaultdict(list)
-    for f, rep_f in landing_keys(pm, rig).items():
+    for f, rep_f in _landing_keys(pm, rig).items():
         members[rep_f].append(f)
     for i in np.nonzero(miss)[0]:
         faces = members.get(int(kerb[i]), [int(kerb[i])])

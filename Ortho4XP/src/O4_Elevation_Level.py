@@ -1105,7 +1105,7 @@ def ensure_coastline_band(tile, dico_airports):
         ),
     )
     # Release the handle so the virtual mosaic is flushed to disk.
-    mosaic = None
+    del mosaic
 
     band_factor = _coastline_band_grid_factor(existing_cells, band_levels)
     stamp = {
@@ -3562,5 +3562,5 @@ def _approach_ring_layer_vrt(tile, layer, paths):
             VRTNodata=-32768,
         ),
     )
-    mosaic = None
+    del mosaic
     return vrt_path if os.path.isfile(vrt_path) else None

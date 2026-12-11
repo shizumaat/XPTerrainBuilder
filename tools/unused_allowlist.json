@@ -615,11 +615,6 @@
   "reason": "GroupSeat between the stages (RULINGS 2026-12-04a-e): group_seat_rewrite calls it in-module; public as the seam test_group_seat pins and the offline seat replays read"
  },
  {
-  "path": "Ortho4XP/src/auto_patch_v2/constraints/group_seat.py",
-  "name": "seat_groups",
-  "reason": "GroupSeat between the stages (RULINGS 2026-12-04a-e): group_seat_rewrite calls it in-module; public as the seam test_group_seat pins and the offline seat replays read"
- },
- {
   "path": "Ortho4XP/src/auto_patch_v2/airport/group_routing.py",
   "name": "seat_groups",
   "reason": "the groups after connector parting: seat_plan calls it in-module for the group records (airport/group_record, spec beta12-seating-core R2); public as the seam test_group_seat pins"

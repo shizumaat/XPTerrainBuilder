@@ -35,7 +35,7 @@ road_ramp``), and the shift between the stages (``constraints/agp_level.
 shift_rows``).
 
 PREDICTED, THEN MOVED.  The plates are laid before the solve, where the
-road ramp is derived, so their seat is read on :func:`predicted_levels` --
+road ramp is derived, so their seat is read on :func:`_predicted_levels` --
 stage 1's vertices at the airside targets the pipeline published -- by the
 one seat (``seat_groups``).  Between the stages the group's seat on stage
 1's levels moves every row its plate minted by :func:`plate_deltas`.
@@ -54,7 +54,7 @@ from ..geom.union_find import find_root
 from ..law import Law
 from ..model.agp_group import SEAT_GROUP_PREFIX, AgpGroup, AgpPlate
 
-__all__ = ["flatten_clue", "predicted_levels", "seat_plates", "plate_deltas"]
+__all__ = ["flatten_clue", "seat_plates", "plate_deltas"]
 
 #: the seats that take a plate, senior first (module doc, ONE LEVEL)
 _PLATED = ("airside", "held", "groundside", "ground")
@@ -65,7 +65,7 @@ def flatten_clue(airport: _t.Any) -> bool:
     return bool(getattr(getattr(airport, "pack", None), "flatten_declared", False))
 
 
-def predicted_levels(planar: _t.Any, law: Law) -> dict[int, float]:
+def _predicted_levels(planar: _t.Any, law: Law) -> dict[int, float]:
     """``{vertex: level}`` over the vertices stage 1 levels (its roles'
     faces and the held datum columns): the highest airside target the
     pipeline published there (``apron_trend_z`` / ``taxi_trend_z`` /
@@ -193,7 +193,7 @@ def seat_plates(planar: _t.Any, law: Law, airport: _t.Any) -> tuple[AgpGroup, ..
               if part is not None else {})
     to_xy = airport.frame.entry()
     seated = []
-    for s in seat_groups(planar, law, airport, predicted_levels(planar, law)):
+    for s in seat_groups(planar, law, airport, _predicted_levels(planar, law)):
         if s.source not in _PLATED:
             continue
         rec = recs.get(int(s.gid))

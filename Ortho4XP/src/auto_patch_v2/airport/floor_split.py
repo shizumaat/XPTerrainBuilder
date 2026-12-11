@@ -38,7 +38,7 @@ def _box_pairs(grp: _t.Sequence[int], shims: _t.Sequence[_t.Any],
     grown = shapely.box(b[:, 1] - dlo, b[:, 0] - dla, b[:, 3] + dlo, b[:, 2] + dla)
     x, y = shapely.STRtree(grown).query(grown, predicate="intersects")
     return {(min(own[s][0], own[t][0]), max(own[s][0], own[t][0]))
-            for s, t in zip(x.tolist(), y.tolist()) if own[s][0] != own[t][0]}
+            for s, t in zip(x.tolist(), y.tolist(), strict=True) if own[s][0] != own[t][0]}
 
 
 def _joins(a: _t.Any, b: _t.Any, floor_split_m: float) -> bool:
@@ -90,7 +90,7 @@ def split_floors(groups: _t.Mapping[_t.Any, list[int]], shims: _t.Sequence[_t.An
             pos = {i: k for k, i in enumerate(idx)}
             hit = polys_touch_many([rings[i] for i in idx],
                                    [(pos[a], pos[b]) for a, b in todo], touch_m)
-            for (a, b), t in zip(todo, hit.tolist()):
+            for (a, b), t in zip(todo, hit.tolist(), strict=True):
                 if t:
                     _join(a, b)
         comp: dict[int, list[int]] = {}

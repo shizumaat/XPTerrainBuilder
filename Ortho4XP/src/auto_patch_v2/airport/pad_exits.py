@@ -136,8 +136,8 @@ def _network(lines, shapes, allpads) -> _Net:
     return _Net(adj, starts, lines)
 
 
-def _walk(net: _Net, start: tuple, need: float, ribbon: _t.Mapping[int, list]
-          ) -> dict[int, float]:
+def _walk(net: _Net, start: tuple, need: float, ribbon: _t.Mapping[int, list],
+          lane: float) -> dict[int, float]:
     """``{ribbon vertex: road distance}`` the walk from ``start`` reaches
     inside ``need`` metres (module doc): a branch stops at the first piece
     whose way the base map ribbons there."""
@@ -152,8 +152,12 @@ def _walk(net: _Net, start: tuple, need: float, ribbon: _t.Mapping[int, list]
             lo, hi = min(sa, sb), max(sa, sb)
             got = [(abs(s - sa), v) for s, v in ribbon.get(i, ()) if lo - 1e-6 <= s <= hi + 1e-6]
             if got:
+                # the road's FIRST station on the base map (within a lane of
+                # the nearest vertex): the descent carries it on from there
+                first = min(ds for ds, _v in got)
                 for ds, v in got:
-                    out[v] = min(out.get(v, float("inf")), d + ds)
+                    if ds <= first + lane and d + ds <= need:
+                        out[v] = min(out.get(v, float("inf")), d + ds)
                 continue                      # the base map carries the road on
             nd = d + (hi - lo)
             if nd < best.get(m, float("inf")):
@@ -207,22 +211,47 @@ def pad_exits(pm, law, airport, pads: "_t.Sequence[LevelPad] | None" = None
         pad = pads[j]
         ground = float(dem.z(*node))
         need = abs(pad.level - ground) / g + lane
-        vs = _walk(net, node, need, ribbon)
+        vs = _walk(net, node, need, ribbon, lane)
         if vs:
             out.append(PadExit(pad, int(getattr(lines[i][0], "id", 0)), node, ground, vs))
     return tuple(out)
 
 
-def exit_seeds(exits: _t.Iterable[PadExit], law) -> dict[int, tuple[float, str]]:
+def exit_seeds(exits: _t.Iterable[PadExit], law, pm=None) -> dict[int, tuple[float, str]]:
     """``{ribbon vertex: (seed level, pad seed id)}``: the pad's level
     carried down (or, for a pad under its ground, up) the walked road at
-    the design grade -- the NEAREST exit's where several reach a vertex."""
+    the design grade -- the highest where several exits reach a vertex
+    (the lowest for a pad under its ground).  Given ``pm``, A SEED UNDER
+    ANOTHER'S DESIGN-GRADE CONE OVER THE BASE MAP'S ROAD GRAPH IS NO SEED
+    (``road_descent.envelope``): the two walks reached one road by routes
+    of different length, and the higher ramp passes over it -- a seed left
+    there would read as a contact the ramp must come down to."""
     from ..model.level_pads import pad_seed_id
     g = float(law.tables.emit.road_contact.ramp_grade)
-    best: dict[int, tuple[float, float, str]] = {}
+    best: dict[int, tuple[float, str]] = {}
+    sign: dict[int, float] = {}
     for e in exits:
         sgn = 1.0 if e.pad.level >= e.ground else -1.0
         for v, s0 in e.vertices.items():
-            if v not in best or s0 < best[v][0]:
-                best[v] = (s0, e.pad.level - sgn * g * s0, pad_seed_id(e.pad.block))
-    return {v: (z, sid) for v, (_s, z, sid) in best.items()}
+            z = e.pad.level - sgn * g * s0
+            # the HIGHER envelope of the exits over a pad (``road_descent``'s
+            # own), the lower one under it
+            if v not in best or (sgn * z > sgn * best[v][0]):
+                best[v], sign[v] = (z, pad_seed_id(e.pad.block)), sgn
+    if pm is None or not best:
+        return best
+    from ..model.planar import ROAD_ROLES
+    from .road_descent import envelope
+    from .road_ramp import _graph
+    nodes = {v for f in pm.faces.values() if f.role in ROAD_ROLES
+             for v in pm.ring_vertices(f.ring)}
+    adj = _graph(pm, nodes)
+    for sgn in (1.0, -1.0):
+        mine = {v: sgn * best[v][0] for v in best if sign[v] == sgn}
+        if not mine:
+            continue
+        lab, _w, src = envelope(adj, mine, g)
+        for v in mine:
+            if src.get(v, v) != v and lab[v] > mine[v] + 1e-6:
+                del best[v]
+    return best

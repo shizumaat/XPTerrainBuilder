@@ -13,6 +13,12 @@ stages (``constraints/agp_level``).
 
 Rows a group's geometry minted carry its id ``agp:<lowest row>`` in their
 ``Source.inputs`` (the datum rewrite moves them by one delta).
+
+A SEATED GROUP'S PLATE (owner RULINGS 2026-12-11a (7)) is the same record:
+``constraints/group_plate`` holds it in an :class:`AgpGroup` whose id is
+``seat:g<gid>`` (:data:`SEAT_GROUP_PREFIX`, no members, no joins), so every
+reader of a plate -- its rows, its road seeds, its ramp, its shift between
+the stages -- is the one #2090 path.
 """
 from __future__ import annotations
 
@@ -20,11 +26,14 @@ import dataclasses as _dc
 import math
 import typing as _t
 
-__all__ = ["AGP_GROUP_PREFIX", "AgpMember", "AgpJoin", "AgpGroup", "AgpPlate", "DeckJoin",
-           "group_of_input"]
+__all__ = ["AGP_GROUP_PREFIX", "SEAT_GROUP_PREFIX", "AgpMember", "AgpJoin", "AgpGroup",
+           "AgpPlate", "DeckJoin", "group_of_input"]
 
 #: a group id, and the ``Source.inputs`` tag of every row its geometry mints
 AGP_GROUP_PREFIX = "agp:"
+#: the id of a seated group's plate holder (module doc), and the tag of
+#: every row its plate mints
+SEAT_GROUP_PREFIX = "seat:g"
 
 
 @_dc.dataclass(frozen=True)
@@ -99,9 +108,10 @@ class AgpGroup:
 
 
 def group_of_input(tag: _t.Any) -> str | None:
-    """The group id a ``Source.inputs`` entry names, or ``None``."""
+    """The group id a ``Source.inputs`` entry names (an AGP group's or a
+    seated group's plate holder's), or ``None``."""
     t = str(tag)
-    return t if t.startswith(AGP_GROUP_PREFIX) else None
+    return t if t.startswith((AGP_GROUP_PREFIX, SEAT_GROUP_PREFIX)) else None
 
 
 @_dc.dataclass(frozen=True)

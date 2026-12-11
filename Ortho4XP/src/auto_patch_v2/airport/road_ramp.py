@@ -2423,13 +2423,14 @@ def _ramp_groups(pm: PlanarMap, airport: Airport, deck_ramp: _t.Mapping[int, tup
     governed vertex on a ramp whose seed is a deck end of a stack riding an
     AGP group's datum (``DeckStack.datum_group``) — the stage-2 datum
     rewrite moves that vertex's target (``constraints/agp_level``)."""
-    from ..model.agp_group import AGP_GROUP_PREFIX
+    from ..model.agp_group import group_of_input
     from ..model.deck_stack import live_stacks
     gid = {str(st.id): str(st.datum_group) for st in
            live_stacks(tuple(getattr(airport, "deck_stacks", ()) or ()), pm)
            if getattr(st, "datum_group", "")}
-    # a plate's seed (part C) names its group itself
-    gid.update({s: s for s in set(seed_stack.values()) if str(s).startswith(AGP_GROUP_PREFIX)})
+    # a plate's seed (part C; a seated group's plate, RULINGS 2026-12-11a
+    # (7)) names its group itself
+    gid.update({s: s for s in set(seed_stack.values()) if group_of_input(s) is not None})
     if not gid:
         return {}
     return {int(v): (gid[seed_stack[m]], float(fl)) for v, (m, fl) in deck_ramp.items()
@@ -2443,10 +2444,10 @@ def _plate_ramp_under_deck(pm: PlanarMap, airport: Airport, deck_ramp, seed_stac
     0.05 m or more over its floor at (the road under the bridge keeps its
     floor, owner Q1 (a))."""
     from ..geom.agp_plate import under_rings
-    from ..model.agp_group import AGP_GROUP_PREFIX
+    from ..model.agp_group import group_of_input
     from ..model.agp_plate import riding_rings
     vs = [(v, pm.vertices[v].xy) for v, (m, _fl) in deck_ramp.items()
-          if str(seed_stack.get(m, "")).startswith(AGP_GROUP_PREFIX)]
+          if group_of_input(seed_stack.get(m, "")) is not None]
     if not vs:
         return []
     under = under_rings(vs, riding_rings(pm, airport))

@@ -2715,7 +2715,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                         CAPTURE_OVERLAY_KEY: _overlay}
         from auto_patch_v2.constraints.runway_chord import with_runway_chord
 
-        def _targets(m):
+        def _targets(m, plates=False):
             """THE BUILD'S OWN TARGET CHANNELS, in ``pipeline/build.py``'s order:
             the runway profile, then the taxi chains' trend (RULINGS 2026-09-10v),
             then the apron bodies' 2-D trend (RULINGS 2026-09-10ar).  The replay
@@ -2768,6 +2768,14 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             # issue #303: the [service] thresholds come from the CALLER
             # (``airport`` may not read ``classify``), so the replay hands
             # them over exactly as the build does.
+            if plates:
+                # RULINGS 2026-12-11a (7): the main map's seated-group plates
+                # before the ramp, as ``pipeline/prefix`` lays them
+                try:
+                    from auto_patch_v2.pipeline.prefix import with_seat_plates
+                    m = with_seat_plates(m, law, airport, print)
+                except ImportError:                   # a tree that predates it
+                    pass
             ramp_rep: dict = {}
             m = with_road_ramp(m, law, airport, ramp_rep, service=_lr().service)
             try:
@@ -2805,10 +2813,10 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             print(f"[{icao}] by shape (id, faces, m2, vertices, roles): {sst.by_shape[:12]}")
         network_crosscheck(pm, law, airport)
         if resume in ("classify", "planar", "shapes"):
-            pm = _targets(pm)                                 # change 1 (build.py order)
+            pm = _targets(pm, True)                           # change 1 (build.py order)
             stage = shape_stage(pm, law, airport, cl)
         else:
-            stage = _dc.replace(stage, pm=_targets(stage.pm))
+            stage = _dc.replace(stage, pm=_targets(stage.pm, True))
         pm = stage.pm
         if design_weights:
             d0 = law.tables.emit.design

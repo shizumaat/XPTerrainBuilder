@@ -42,9 +42,9 @@ import typing as _t
 
 import numpy as np
 import shapely
-from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from ..geom.part_plan import part_footprint  # noqa: F401 (re-exported: its callers' import)
 from .dem import dem_z_or_nan
 
 __all__ = ["FAR", "HELD", "PLINTH_COVER", "SINGLE", "UNCONFIRMED", "Level", "Storey",
@@ -126,20 +126,6 @@ def _steps(a: float, b: float, h: float) -> list:
         out.append(a)
         a += h
     return out
-
-
-def part_footprint(p, to_xy) -> "Polygon | None":
-    """The plan footprint of one pack part (the union of its rings), or
-    ``None`` where it carries no ring of three vertices."""
-    gs = []
-    for rg in getattr(p, "rings", ()) or ():
-        if len(rg) < 3:
-            continue
-        g = Polygon([to_xy(lon, lat) for lat, lon in rg])
-        g = g if g.is_valid else g.buffer(0.0)
-        if not g.is_empty:
-            gs.append(g)
-    return unary_union(gs) if gs else None
 
 
 def unit_floor(parts, near, to_xy) -> "float | None":

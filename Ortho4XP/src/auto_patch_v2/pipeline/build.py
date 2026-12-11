@@ -793,7 +793,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
               else on_full_decks(_s1_early.hand_decks)):
             pre = run_prefix(airport, cl, law, inputs, pack, fc, common=_fc_in,
                              cl_digest=_cl_digest, icao=icao, lrep=lrep, out=out,
-                             after_channels=_stage_one_ahead)
+                             after_channels=_stage_one_ahead, plates=True)
     except BaseException:
         if _s1_early is not None:
             _s1_early.close()

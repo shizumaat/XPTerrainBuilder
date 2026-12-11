@@ -14,3 +14,11 @@ terrace = false         # phase gate (spec §5): true only when phase 2 lands wi
 level_share_min = 0.9   # RULINGS 2026-10-20x (answer 60): "Greater than 90% of objects would all be at the same level for a true flattened airport package" — the share of the pack's grounded objects whose seat lies in ONE seat_spread_max_m window; the witness needs MORE than this
 grounded_band_m = 1.0   # a foot within this of the member's own ground read (base_profile feet_y) is a GROUNDED foot (the S4 below-grade magnitude, flat_site.detector.below_grade_base_y_m)
 min_members     = 3     # fewer grounded objects than this is `no_data`: one or two objects cannot state an airport-wide level
+
+[plate]
+# THE GROUP PLATE (owner RULINGS 2026-12-11a, 13:47Z: "with a flatten airport we start with larger flat areas at each object group first").
+# Read ONLY on a pack whose apt.dat as shipped carries `1302 flatten 1` (pack.flatten_declared); every other pack gets no plate.
+# PROVISIONAL (12-07d principle 19): set at HECA, the one registered capture that ships the flag; to be read across the next flag pack.
+close_m  = 30.0         # a group's own footprint (its grounded parts and pads) closed across this: courtyards, bays and the forecourt ground between its parts lie on its plate
+margin_m = 3.0          # the plate reaches this far past the closed footprint (= [design] pad_frontage_m, the pad's own frontage)
+roles    = ["boundary", "object_pad", "service_road", "service_junction", "groundside_pavement", "parking_lot"]   # a plate carries faces of these roles and the pads only (constraints/group_plate cuts every other face out of it: airside pavement, strips, clearances, structures -- airside is never part of a plate)

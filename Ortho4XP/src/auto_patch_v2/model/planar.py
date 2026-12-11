@@ -609,6 +609,12 @@ class PlanarMap:
     #: ``constraints/agp_level.datum_rewrite`` and published by
     #: ``pipeline/emit_stage``.  Empty = none.
     agp_groups: tuple = ()
+    #: THE SEATED GROUPS' PLATES (owner RULINGS 2026-12-11a (7)): holders
+    #: shaped as :attr:`agp_groups` (``model/agp_group``, id ``seat:g<gid>``)
+    #: whose plates ``constraints/group_plate.seat_plates`` laid before the
+    #: solve on a flatten pack; every plate reader takes them with the AGP
+    #: groups' (``model/agp_plate.plate_groups``).  Empty = none.
+    seat_plates: tuple = ()
     #: #2065 A3: the FREE / KEPT bridge stacks the planar stage kept
     #: (``planar/free_bridge.planar_stacks``: admitted, no plated deck, a
     #: graded end) — what every stack reader after the

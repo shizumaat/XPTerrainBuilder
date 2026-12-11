@@ -28,7 +28,7 @@ from ..law import Law
 from ..model.agp_group import AgpGroup, group_of_input
 from ..model.planar import PlanarMap
 
-__all__ = ["REPORT_KEY", "datum_rewrite", "final_zero", "published_groups",
+__all__ = ["REPORT_KEY", "datum_rewrite", "shift_rows", "final_zero", "published_groups",
            "stack_zero"]
 
 #: the stage-2 report's key (``DesignReport.reach_seed[REPORT_KEY]``)
@@ -84,6 +84,19 @@ def datum_rewrite(planar: PlanarMap, law: Law, cs: _t.Any,
                      "stage1": sorted(m.row for m in g.members if m.row != g.governor
                                       and _read(fi, levels, m.ground_xy) is not None),
                      "moved": 0}
+    return shift_rows(planar, law, cs, delta, rep), {"groups": rep}
+
+
+def shift_rows(planar: PlanarMap, law: Law, cs: _t.Any, delta: _t.Mapping[str, float],
+               rep: "dict[str, dict]") -> _t.Any:
+    """THE ONE SHIFT of a group's rows (A4; a seated group's plate between
+    the stages, RULINGS 2026-12-11a (7)): ``cs`` with every Band / Pin
+    tagged with a group of ``delta`` (its id in the inputs, or a stack
+    riding it) moved by that group's delta, and its road ramp's targets
+    (:func:`_ramp_rewrite`).  ``rep[gid]["moved"]`` / ``["ramp_moved"]``
+    count them (an entry is made for a group ``rep`` lacks)."""
+    for g in delta:
+        rep.setdefault(g, {}).setdefault("moved", 0)
     stacks = {str(st.id): str(st.datum_group)
               for st in getattr(planar, "bridge_stacks", None) or ()
               if getattr(st, "datum_group", None)}
@@ -102,9 +115,9 @@ def datum_rewrite(planar: PlanarMap, law: Law, cs: _t.Any,
         r, lo=None if r.lo is None else r.lo + d, hi=None if r.hi is None else r.hi + d))
     pins = _move(cs.pins, lambda r, d: _dc.replace(r, z=r.z + d))
     linears, bands = _ramp_rewrite(planar, law, cs.linears, bands, delta, rep)
-    if not any(v["moved"] or v.get("ramp_moved") for v in rep.values()):
-        return cs, {"groups": rep}
-    return _dc.replace(cs, bands=bands, pins=pins, linears=linears), {"groups": rep}
+    if not any(rep[g]["moved"] or rep[g].get("ramp_moved") for g in delta):
+        return cs
+    return _dc.replace(cs, bands=bands, pins=pins, linears=linears)
 
 
 def _ramp_rewrite(planar, law, linears, bands, delta: _t.Mapping[str, float], rep: dict):

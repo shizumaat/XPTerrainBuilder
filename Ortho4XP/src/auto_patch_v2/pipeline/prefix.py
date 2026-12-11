@@ -38,7 +38,8 @@ from .constraint_records import constraints_stage, strips_stage
 from .planar_report import say_planar
 from .shapes import shape_stage
 
-__all__ = ["PackRead", "PrefixRecord", "Deriver", "run_prefix", "classified_land"]
+__all__ = ["PackRead", "PrefixRecord", "Deriver", "run_prefix", "classified_land",
+           "with_seat_plates"]
 
 
 class PackRead(_t.NamedTuple):
@@ -115,10 +116,37 @@ def _run(cache, law, stage: str, inputs: _t.Callable[[], dict], fn, view=None):
     return fn(law) if cache is None else cache.run(stage, inputs(), fn, view=view)
 
 
+def with_seat_plates(pm, law, airport, out: _t.Callable[[str], None] | None = None):
+    """``pm`` with the seated groups' plates (owner RULINGS 2026-12-11a (7),
+    ``constraints/group_plate.seat_plates``: a flatten pack's groups on
+    their predicted seats) as ``PlanarMap.seat_plates`` -- laid on the MAIN
+    pass's map only, after the airside targets and before the road ramp,
+    whose seeds read them (``model/agp_plate.plate_road_levels``).  ``pm``
+    unchanged without the clue."""
+    from ..constraints.group_plate import flatten_clue, seat_plates
+    if not flatten_clue(airport):
+        return pm
+    from ..airport.group_record import with_planar
+    t = time.perf_counter()
+    holders = seat_plates(pm, law, airport if not getattr(airport, "group_records", None)
+                          else with_planar(airport, pm, law))
+    if out is not None:
+        ps = [p for h in holders for p in h.plates]
+        out(f"[{airport.icao}] seat plates (RULINGS 2026-12-11a (7)): {len(holders)} plate(s) "
+            f"of {sum(len(h.why.split('groups ', 1)[-1].split()) for h in holders)} group(s), "
+            f"{len(ps)} part(s), {sum(p.area_m2 for p in ps):,.0f} m2, median |L - DEM| "
+            f"up to {max((p.dem_off_m for p in ps), default=0.0):.2f} m; "
+            f"{time.perf_counter() - t:.1f} s")
+    return _dc.replace(pm, seat_plates=holders)
+
+
 def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_s: float,
-              lrep, out: _t.Callable[[str], None]) -> tuple[_t.Any, list]:
+              lrep, out: _t.Callable[[str], None], plates: bool = False
+              ) -> tuple[_t.Any, list]:
     """THE TARGET CHANNELS in their order, and their lines: ``(pm, the §50.4
-    yielded-runway records)``; the reports go into ``lrep``."""
+    yielded-runway records)``; the reports go into ``lrep``.  ``plates``:
+    the main pass lays the seated groups' plates before the road ramp
+    (:func:`with_seat_plates`)."""
     # THE RUNWAY PROFILE (RULINGS 2026-09-08d (1) / 09-10q/10r/10t (3), spec
     # §21; ``constraints/runway_chord.py``): every runway-family vertex of a
     # two-pin runway takes the TARGET PROFILE at weight ``[design] chord`` —
@@ -233,6 +261,8 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
     # apron trend) where it carries one; the ramp target then SUPERSEDES
     # the core's soft road fit for every vertex it governs — the ONE
     # superseding site.  The rows are ``constraints/road_ramp.py``'s.
+    if plates:
+        pm = with_seat_plates(pm, law_c, airport, out)
     ramp_rep: dict = {}
     pm = with_road_ramp(pm, law_c, airport, ramp_rep, road_profiles,
                         service=load_rules().service)
@@ -280,8 +310,8 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
                out: _t.Callable[[str], None] | None = None, heartbeat: str | None = None,
                targets: _t.Callable[[_t.Any], _t.Any] | None = None,
                rows: _t.Callable[[_t.Any], _t.Any] | None = None,
-               after_channels: _t.Callable[[_t.Any, _t.Any], None] | None = None
-               ) -> PrefixRecord:
+               after_channels: _t.Callable[[_t.Any, _t.Any], None] | None = None,
+               plates: bool = False) -> PrefixRecord:
     """THE PREFIX on ``cl`` (module docstring).
 
     ``cache`` is the build's ``FrontCache`` (its planar, flat_site,
@@ -297,7 +327,9 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     tool's arms; ``None`` in a build).  ``after_channels(airport, pm)`` is
     called once the target channels have run — the airport with its
     flat-site verdict, the map with its decks and deck anchors final (the
-    build starts stage 1's derive there, ``pipeline/stage_one_ahead``)."""
+    build starts stage 1's derive there, ``pipeline/stage_one_ahead``).
+    ``plates``: the MAIN pass lays the seated groups' plates
+    (:func:`with_seat_plates`); a re-run lays none."""
     icao = icao or airport.icao
     say = out or (lambda m: None)
     lrep = lrep if lrep is not None else _types.SimpleNamespace()
@@ -369,7 +401,7 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
         pm, yield_records = targets(pm), []
     else:
         pm, yield_records = _channels(icao, pm, law, law_c, airport, road_profiles, road_rep,
-                                      wall["road_profile"], lrep, say)
+                                      wall["road_profile"], lrep, say, plates)
     wall["channels"] = time.perf_counter() - t
     if after_channels is not None:
         t = time.perf_counter()

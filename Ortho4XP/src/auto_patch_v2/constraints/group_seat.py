@@ -804,6 +804,8 @@ def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
         return cs, rep
     cs, counts = pin_pads(planar, law, seats, cs, levels, free)
     datums, back = counts.pop("datums"), counts.pop("back")
+    if getattr(planar, "seat_plates", ()):
+        cs, rep["plates"] = _move_plates(planar, law, seats, cs)
     rep["seats"] = tuple(
         {**_record(s), **({"datum": list(datums[s.gid])} if s.gid in datums else
                           {"read": "contacts"} if s.source in FREE and not s.read else {}),
@@ -813,6 +815,26 @@ def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
                multi=sum(1 for s in seats if s.multi),
                feet=[sum(s.feet[0] for s in seats), sum(s.feet[1] for s in seats)])
     return cs, rep
+
+
+def _move_plates(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.Any
+                 ) -> "tuple[_t.Any, dict]":
+    """RULINGS 2026-12-11a (7): every row a seated group's plate minted
+    (laid before the solve on its predicted seat, ``constraints/
+    group_plate``) moved by its group's seat here (``group_plate.
+    plate_deltas`` -> the one shift, ``agp_level.shift_rows``); the report
+    counts the plates, the rows moved and the largest move."""
+    from .agp_level import shift_rows
+    from .group_plate import plate_deltas
+    delta = plate_deltas(planar, seats)
+    moved: dict[str, dict] = {}
+    cs = shift_rows(planar, law, cs, delta, moved)
+    worst = max(delta.items(), key=lambda kv: (abs(kv[1]), kv[0]), default=(None, 0.0))
+    return cs, {"plates": len(planar.seat_plates), "read": len(delta),
+                "moved": sum(m.get("moved", 0) for m in moved.values()),
+                "ramp_moved": sum(m.get("ramp_moved", 0) for m in moved.values()),
+                "max_delta_m": [worst[0], worst[1]],
+                "over_0_5m": sum(1 for d in delta.values() if abs(d) > 0.5)}
 
 
 def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:

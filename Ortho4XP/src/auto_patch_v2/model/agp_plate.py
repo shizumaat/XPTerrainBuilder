@@ -21,8 +21,11 @@ __all__ = ["plate_groups", "riding_rings", "plate_road_levels"]
 
 
 def plate_groups(planar, airport) -> tuple:
-    """The AGP groups the planar stage carries (else the airport's)."""
-    return tuple(getattr(planar, "agp_groups", ()) or getattr(airport, "agp_groups", ()) or ())
+    """The AGP groups the planar stage carries (else the airport's), then the
+    seated groups' plate holders (``PlanarMap.seat_plates``, RULINGS
+    2026-12-11a (7)): every plate one path reads."""
+    return (*(getattr(planar, "agp_groups", ()) or getattr(airport, "agp_groups", ()) or ()),
+            *(getattr(planar, "seat_plates", ()) or ()))
 
 
 def riding_rings(planar, airport) -> list:

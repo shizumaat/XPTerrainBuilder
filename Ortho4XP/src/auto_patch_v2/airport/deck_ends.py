@@ -4,6 +4,9 @@
 * :func:`ground_footprint` -- the stack's ground (``geom/deck_ground``,
   re-exported here); ``planar/stack_ground`` mints it,
   ``constraints/fill_bank`` pins its toe;
+* the pad exits (``airport/pad_exits``, RULINGS 2026-12-11c): a road
+  leaving a pad of record is seeded at the pad's level carried down the
+  road it walked (:func:`deck_end_seeds`);
 * :func:`end_road_vertices` -- THE ONE selection of a deck end line's road
   vertices (``model/deck_ends``, re-exported here), read by the end-edge
   rows (``constraints/deck_stack``, R1) and by the road ramp's seeds
@@ -56,6 +59,13 @@ def deck_end_seeds(pm, law, airport, stacks: "dict[int, str] | None" = None
     for v, (z, gid) in plate_road_levels(pm, law, airport).items():
         if v not in out:
             out[v], sid[v] = (z, step), gid
+    # RULINGS 2026-12-11c (1): a road leaves a pad of record at the pad's
+    # level -- the pad exits' walked ribbon vertices, no hold; each seed
+    # names its block (``model/level_pads.pad_seed_id``)
+    from .pad_exits import exit_seeds, pad_exits
+    for v, (z, pid) in exit_seeds(pad_exits(pm, law, airport), law).items():
+        if v not in out:
+            out[v], sid[v] = (z, step), pid
     for v, z in _crossing_vertices(pm, law, airport).items():
         out.setdefault(v, (z, 0.0))             # #2065 A3 rule 6: an at-grade crossing
     return out

@@ -2428,8 +2428,11 @@ def _ramp_groups(pm: PlanarMap, airport: Airport, deck_ramp: _t.Mapping[int, tup
     gid = {str(st.id): str(st.datum_group) for st in
            live_stacks(tuple(getattr(airport, "deck_stacks", ()) or ()), pm)
            if getattr(st, "datum_group", "")}
-    # a plate's seed (part C) names its group itself
-    gid.update({s: s for s in set(seed_stack.values()) if str(s).startswith(AGP_GROUP_PREFIX)})
+    # a plate's seed (part C) and a pad exit's (RULINGS 2026-12-11c) name
+    # their group / block themselves
+    from ..model.level_pads import PAD_SEED_PREFIX
+    gid.update({s: s for s in set(seed_stack.values())
+                if str(s).startswith((AGP_GROUP_PREFIX, PAD_SEED_PREFIX))})
     if not gid:
         return {}
     return {int(v): (gid[seed_stack[m]], float(fl)) for v, (m, fl) in deck_ramp.items()
@@ -2496,7 +2499,11 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     gaps = tg.report.pop("_contact_gap", {})
     merged = tg.report.pop("_merged", frozenset())
     route_ways = tg.report.pop("_route_ways", {})
-    on_foot = tg.report.pop("_foot", frozenset())
+    # a pad exit's seed is no foot (RULINGS 2026-12-11c): nothing else
+    # holds that ribbon vertex, so it keeps its ramp target
+    from ..model.level_pads import PAD_SEED_PREFIX
+    on_foot = frozenset(v for v in tg.report.pop("_foot", frozenset())
+                        if not str(seed_stack.get(v, "")).startswith(PAD_SEED_PREFIX))
     # R2 spec R4 (#2128 round 4; RULINGS 2026-11-17d): a road in the
     # surveyed cut takes no level from the pavement beside it -- out of the
     # terrace and the between-levels publication below

@@ -43,7 +43,13 @@ def test_band_ground_behind_an_apron_corridor_is_apron():
     out, stats, _ = _mint(_airport(box(0, 30, 200, 120)), [TAXI, route, gates])
     assert band.contains(Point(100, 37))            # the band's ground in the base
     assert _apron_at(out, 100, 37)
-    assert not _apron_at(out, 100, 32)              # a sliver under the piece floor
+    # the 3 m sliver between the taxi face and the corridor is under the
+    # mint's piece floor: no part minted below it (area and lane core)
+    lane = float(LAW.tables.emit.road_profile.lane_width_m)
+    floor_m2 = LAW.tables.structures.load.object_pavement_min_m2
+    assert all(poly.area >= floor_m2 and not poly.buffer(-0.5 * lane).is_empty
+               for _r, _f, poly, *_ in out)
+    assert not _apron_at(out, 100, 32)
     assert stats["gap_band_apron_m2"] > 0.0
     for _r, _f, poly, *_ in out:
         assert poly.intersection(Polygon(route.ring)).area < 1e-6

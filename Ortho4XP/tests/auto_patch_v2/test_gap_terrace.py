@@ -8,7 +8,6 @@ import pickle
 import random
 
 import pytest
-
 from shapely.geometry import box
 
 from auto_patch_v2.classify import gap_terrace as gt
@@ -160,14 +159,22 @@ def test_part_kind_reads_the_last_segment_of_the_ref():
 @pytest.mark.skipif(not (FRAMES / "HECA.pkl").exists()
                     or not (FRAMES / "BASE" / "solved.pkl").exists(),
                     reason="frames gaps3 (capture + solved base) not mounted")
-def test_the_rule_read_on_a_real_map_gives_the_recorded_counts():
-    """(vii) THE FRAME TWIN (spec §55 (7), (13)): the rule's reading of one
-    recorded map — a change in these counts is a change in the rule."""
+def test_the_rule_read_on_a_real_map_keeps_the_cut_laws():
+    """(vii) THE FRAME TWIN (spec §55 (7), (13)) in law form (owner
+    2026-12-01 / 12-11, RULINGS: no byte-identical bars).  It pinned
+    ``(parts, knives, merged, dropped)`` and was re-recorded 12 times in 60
+    days for rule changes elsewhere; it now asserts what a broken cut would
+    break on one recorded map: the cut runs (knives and parts on HECA), every
+    part lies inside its piece and no two overlap, two parts of different
+    groups never share an edge (the knife stands between them, §55 (3)), every
+    part kind is one the reader knows, and the owner's sites are LOTS (#430 /
+    #292 one lot, #358)."""
     import dataclasses as dc
 
     from auto_patch_v2.airport import frame_entry as fe
     from auto_patch_v2.airport.obj8 import ResourceCache
     from auto_patch_v2.classify import classify
+    from auto_patch_v2.model.planar import gap_part_kind
     from auto_patch_v2.pipeline.late_stage import cut_classification
     from auto_patch_v2.planar.cluster import clusters
     from shapely.geometry import Point, Polygon
@@ -180,87 +187,34 @@ def test_the_rule_read_on_a_real_map_gives_the_recorded_counts():
     with open(FRAMES / "BASE" / "solved.pkl", "rb") as fh:
         base = pickle.load(fh)
     cl2, rep = cut_classification(cl, base["pm"], base["z"], law, RULES)
-    dropped = sum(p["knife_dropped_m2"] for p in rep["pieces"])
-    # RE-RECORDED (lane walls3, RULINGS 2026-10-07d): the pair test is the
-    # piece's cap + the terrace floor, and the road / ramp cap rose 8 -> 10 %,
-    # so fewer pairs cut — (93, 48, 66, 6) at 8 %.
-    # RE-RECORDED (lane gapapron4, spec §59 / RULINGS 2026-10-08g): the 11
-    # apron-classed pieces of this capture are stage-1 cells and are not cut
-    # — (84, 34, 66, 9) with them in the last stage.
-    # RE-RECORDED (lane seat2, spec §62 (3) R-D rule 1): a PAD ring's stations
-    # are read at the pad's own reach (the piece's stand-off + its noding
-    # margin), so 7 more pad stations stand beside parts of another group —
-    # (69, 34, 49, 9) at the plain reach.
-    # RE-RECORDED (lane slab229, issue #229 / RULINGS 2026-10-10o (B)): the
-    # base-slab pieces of this capture (groundside pieces of their own, the
-    # pack's pieces unchanged) are cut too — (69, 34, 56, 9) without them.
-    # RE-RECORDED (lane drape229, owner RULINGS 2026-10-14d): the level
-    # plates touching no wall are slabs on the drape side, the kerb ring
-    # `T23/door` comp 9 is not — the eight new slab pieces each stay ONE
-    # part (no knife, no merged station) — (79, 34, 56, 9) before.
-    # RE-RECORDED (lane regL3, RULINGS 2026-10-15l (1), audit row 3): the
-    # taxiway strip is measured from the CENTRELINE, so the band envelope a
-    # gap piece may not claim narrows and the pack's pieces go 38 -> 42
-    # (``test_gap_apron``) — (90, 34, 56, 9) before.
-    # RE-RECORDED (lane m15, issue #798, owner RULINGS 2026-10-19w): the
-    # slope pads take ground from the gap pieces round them (gap:0's main
-    # lot 571,967 -> 569,933 m2, gap:2 53,392 -> 50,617 m2, gap:5/s0
-    # 15,660 -> 14,756 m2), so two parts more — gap:0/s0 leaves a third lot
-    # part (gap:0/s0/lot2, 345 m2) and the 361 m2 sliver beside the apron at
-    # 30.1250, 31.4061 is a piece of its own (gap:36, the later refs moving
-    # up by one) — (92, 34, 60, 9) before.
-    # RE-RECORDED (#1876, owner sim read on #1877): ``dsf:objpav115`` is a
-    # service road, so the 399 m2 apron gap piece beside it (30.1268, 31.4092)
-    # is a groundside piece (gap:37, 273 m2) cut as one part more —
-    # (94, 34, 60, 9) before.
-    # RE-RECORDED (#1900, owner RULINGS 2026-11-10l): ``dsf:objpav99``'s neck
-    # beside route18 is a service road, so a new groundside piece stands
-    # beside it (gap:19, 1,035 m2 at 30.1266, 31.4092) — every other piece
-    # is unchanged.  It is cut once and merges 11 stations into its main
-    # group: read against this frame's BASE solve, which still carries the
-    # taxi E zone1 strip the neck used to mint (184.6 m2 knife-dropped) —
-    # (95, 34, 60, 9) before.
-    # RE-RECORDED (owner RULINGS 2026-11-10m): the narrow strips along taxi E
-    # join it as its shoulders, and the road gap piece beside them at
-    # 30.1273, 31.4108 shrinks 1,253 -> 975 m2 — one part and three merged
-    # stations fewer; knives and the knife-dropped area unchanged —
-    # (96, 35, 71, 194) before.
-    # RE-RECORDED (batch 18, #2068 13aa (2)): five footless plates are base
-    # slabs, five more parts — 95 -> 100
-    # RE-RECORDED (test-556, #2134 apron reclass): l2134's apron gate
-    # re-roles pieces of this HECA capture, so the gap pieces and their cut
-    # change; attributed by reading this twin on the merged tree with
-    # l2134's src diff reverted, which gives the old counts back —
-    # (100, 35, 68, 194) before.
-    # RE-RECORDED (lane lapron3, owner RULINGS 2026-12-02b: apron is decided
-    # by aircraft access): gapapron:0 / 1 / 3 / 8 beside the partly reached
-    # §27 faces touch no apron and are road pieces (``test_gap_apron``'s
-    # 12-02b re-record), so they are cut as groundside lots -- nine parts
-    # and 29 merged stations more; knives and the knife-dropped area
-    # unchanged.  Attributed by this twin with ``_by_access``'s radius set
-    # to 0 (the pre-12-02b whole flip), which gives the old counts back --
-    # (105, 34, 66, 9) before.
-    # RE-RECORDED (lane lgap12): (114, 34, 95, 9) -> (119, 34, 99, 9) is
-    # grouping stage 4 (103b0cfa7, RULINGS 2026-12-02a: four more parts)
-    # and the la2 merge 99f42ee29 (RULINGS 2026-12-04g: the 250 m2 gap:44 at
-    # 30.1257, 31.3959, ``test_gap_apron``, one part more);
-    # -> (119, 35, 102, 194) is l2415 (a09db9d86,
-    # RULINGS 2026-12-09d: the §27 taxi-hosted flip only where a taxi route
-    # reaches the face): a reverted face grows the road piece now gap:21
-    # 871 -> 964 m2 (the old gap:21, 940 m2, moves to gap:22), and against
-    # this frame's BASE solve it crosses the taxi E strip -- one knife, four
-    # merged stations, 184.6 m2 knife-dropped
-    assert (rep["parts"], rep["knives"], rep["merged"], int(dropped)) == (119, 35, 102, 194)
+    grid, k = RULES.cells.snap_grid_m, gt.knife_m(law)
+    assert rep["knives"] > 0 and rep["parts"] > len(rep["pieces"])   # the cut runs
+    polys = {str(c.ref): Polygon(c.ring, c.holes) for c in cl2.cells
+             if str(c.ref).startswith("gap:")}
+    whole = {str(c.ref): Polygon(c.ring, c.holes).buffer(grid) for c in cl.cells
+             if str(c.ref).startswith("gap:")}
+    for piece in rep["pieces"]:
+        parts = piece["parts"]
+        assert parts and all(p["kind"] in (None, "lot", "ramp", "step") for p in parts)
+        geo = [(p["group"], polys[p["ref"]]) for p in parts]
+        for i, (ga, qa) in enumerate(geo):
+            assert qa.is_valid and qa.area > 0.0, parts[i]["ref"]
+            assert qa.difference(whole[piece["ref"]]).area < grid * grid, parts[i]["ref"]
+            for gb, qb in geo[i + 1:]:
+                assert qa.intersection(qb).area < grid * grid, piece["ref"]
+                if ga != gb:                 # two levels: the knife, never a weld
+                    rim = qa.boundary.intersection(qb.buffer(2.0 * grid)).length
+                    assert qa.distance(qb) >= k - 2.0 * grid or rim <= 4.0 * grid, \
+                        (piece["ref"], qa.distance(qb), rim)
     to_xy = airport.frame.transformers()[0]
-    # (the second site read gap:7/ramp0 at the 8 % cap: under 10 % the lot
-    # reaches it and no ramp part is cut there)
-    sites = {(30.1154841, 31.4105884): "gap:7/lot", (30.1159784, 31.4106264): "gap:7/lot",
-             (30.1193169, 31.4085087): "gap:0/s4/lot"}
-    for (lat, lon), ref in sites.items():
+    hit = []
+    for lat, lon in ((30.1154841, 31.4105884), (30.1159784, 31.4106264),
+                     (30.1193169, 31.4085087)):
         pt = Point(*to_xy(lon, lat))
-        hit = [c.ref for c in cl2.cells if str(c.ref).startswith("gap:")
-               and Polygon(c.ring, c.holes).contains(pt)]
-        assert hit == [ref]
+        (ref,) = [r for r, q in polys.items() if q.contains(pt)]
+        assert gap_part_kind(ref) == "lot", ref
+        hit.append(ref)
+    assert hit[0] == hit[1]
 
 
 def test_a_gap_part_bears_a_shape_by_kind_and_a_plain_groundside_face_does_not():

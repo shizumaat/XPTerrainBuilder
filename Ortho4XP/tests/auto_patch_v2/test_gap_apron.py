@@ -285,8 +285,15 @@ FRAME = pathlib.Path("/Users/noah/XPTerrainBuilderData/.harness/frames/gapapron3
 
 @pytest.mark.skipif(not FRAME.exists(), reason="frames gapapron3 (the capture) not mounted")
 def test_the_class_table_read_on_a_real_map():
-    """A change in this table is a change in the rule.  AS RE-DERIVED on the
-    fresh capture (lane gapapron3 S0): 38 pieces, 19 apron-touching."""
+    """THE CLASS TABLE'S LAWS on one recorded map (§59 (5)).  Law form
+    (owner 2026-12-01 / 12-11, RULINGS: no byte-identical bars): the refs and
+    counts a rule change moves are NOT pinned (they were re-recorded 15 times
+    in 60 days); what is asserted is what a defect would break -- the
+    numbering is one contiguous table with the base slabs and the band
+    pieces after the pack's pieces (none of the pack's refs moves when they
+    come), every apron-touching road piece carries road evidence, every apron
+    part is airside apron, the owner's sites stand in ROAD pieces, and no
+    apron|apron rim stands unwelded within the weld spacing."""
     import dataclasses as dc
     import pickle
 
@@ -304,122 +311,32 @@ def test_the_class_table_read_on_a_real_map():
     cl = classify(airport, law, load_rules(), cache=cache)
     pieces = [c for c in cl.cells if mp.is_gap_ref(c.ref)]
     aprons = [c for c in cl.cells if mp.is_gap_apron_ref(c.ref)]
-    # + the base slabs (issue #229, 10o (B)): groundside pieces of their
-    # own, numbered after the pack's 38 — none of the pack's refs moves
-    n_slab = cl.stats["gap_pieces_base_slab"]
-    # RE-RECORDED (lane drape229, owner RULINGS 2026-10-14d (4)): the
-    # level plates touching no wall are slabs on the drape side, and the
-    # kerb ring `T23/door` comp 9 is not a plate — 10 -> 18
-    # RE-RECORDED (batch 18, #2068 RULINGS 2026-11-13aa (2), lplate2068):
-    # footless pack plates are base slabs too — 21 -> 26
-    # RE-RECORDED (lane lgroup2, stage 4, RULINGS 2026-12-02a): clusters are
-    # the footprint view's groups (one per group), so two more footless
-    # pack plates stand in no building's cluster -- 26 -> 28 -- and the pads
-    # the groups lay give back ground round them: gap:0 700,764 -> 694,443
-    # m2, gap:5 28,543 -> 28,028 m2, and two more pack pieces clear the area
-    # floor (846 / 482 m2 among gap:24 / gap:33-34), so the pack's pieces go
-    # 45 -> 47 and the refs after them move up (measured base 497b33ab6)
-    assert n_slab == 28  # #712: the thin paved plates are slabs too (18 before)
-    # RE-RECORDED (lane regL3, RULINGS 2026-10-15l (1), audit row 3): the
-    # taxiway strip is measured from the CENTRELINE, so the band envelope a
-    # gap piece may not claim (``ribbon_extent``) narrows (code E 19.0 ->
-    # 7.5 m past the edge) and the pack's pieces go 38 -> 42; the owner's
-    # sites below keep their refs
-    # RE-RECORDED (lane m2, issue #808, owner RULINGS 2026-10-19ag): the
-    # reachability rule makes apron ``dsf:objpav383`` (30.1268, 31.3957, the
-    # landside strip beyond ``route11``) groundside; the 1 m seam between it
-    # and ``route11`` that was ``gapapron:4`` (gap:19, 982 m2 on 915 m of
-    # airside edge) now falls under the area floor in two parts, so the
-    # pack's pieces go 42 -> 41 and every later gap ref moves down by one
-    # RE-RECORDED (lane m15, issue #798, owner RULINGS 2026-10-19w): the
-    # slope pads (212 -> 231 building cells) take ground from the gap
-    # pieces round them — gap:0 709,935 -> 706,355 m2 (30.1205, 31.4040),
-    # gap:2 53,392 -> 50,617 m2 (30.1041, 31.3899), gap:5 29,447 -> 28,543 m2
-    # (30.1139, 31.3969) and three base slabs 12-171 m2 each — and the
-    # sliver they leave beside the apron at 30.1250, 31.4061 (361 m2, a
-    # road piece) clears the area floor as gap:36: the pack's pieces go
-    # 41 -> 42, every later gap ref moves up by one (slabs 41.. -> 42..)
-    # RE-RECORDED (#1900, owner RULINGS 2026-11-10l): ``dsf:objpav99``'s
-    # 802 m neck beside route18 is a service road, not taxi E, so its band
-    # envelope no longer keeps the gap out and the pavement beside it at
-    # 30.1266, 31.4092 is a groundside piece of its own (gap:19, 1,035 m2):
-    # the pack's pieces go 42 -> 43, every gap ref from 19 moves up by one
-    # RE-RECORDED (#2134, owner 2026-11-17 Q1-Q3: apron only on a strong
-    # witness): three standing aprons beside gap pieces left apron (no stand
-    # on them), so gap:16 (1,665 m2, no road), gap:22 (1,367 m2) and the
-    # 437 m2 piece at gap:35 touch no apron and are groundside pieces; the
-    # pack's pieces go 43 -> 45 and the refs after them move up
-    # RE-RECORDED (#2113, KBNA owner read 2026-11-17T23:52Z: the band ground
-    # on a gap sheet is apron, ``classify/gap_band``): gapapron:1/2/3/8 take
-    # 133 / 237 / 51 / 7 m2 of taxi-band ground beside them (30.1035,
-    # 31.3962; 30.1033, 31.3948; 30.1027, 31.3948; 30.1095, 31.4048) and the
-    # 254 m2 part at 30.1078, 31.4004 (18.6 m along an apron) is gapapron:9,
-    # numbered after the base slabs (gap:71)
-    # RE-RECORDED (lane lgap12; la2 merge 99f42ee29, owner RULINGS 2026-12-04g
-    # long thin connector): the connector split re-forms a group's pad, which
-    # gives back ground round it -- gap:0 694,452 -> 692,686 m2 -- and a
-    # 250 m2 groundside piece at 30.1257, 31.3959 clears the area floor as
-    # gap:44; the pack's pieces go 47 -> 48 and the refs after it move up
-    n_band = cl.stats["gap_band_pieces"]
-    assert n_band == 1
-    assert len(pieces) + len(aprons) == 48 + n_slab + n_band == cl.stats["gap_pieces"]
-    assert sorted(int(c.ref.split(":")[1]) for c in pieces
-                  if c.evidence.get("base_slab")) == list(range(48, 48 + n_slab))
-    road = sorted(int(c.ref.split(":")[1]) for c in pieces
-                  if c.evidence.get("touches_apron") == 1.0)
-    # RE-RECORDED (#1876, owner sim read on #1877: road-wide pavement is a
-    # service road): ``dsf:objpav115`` beside the 399 m2 apron gap piece at
-    # 30.1268, 31.4092 (gapapron:9, gap:33) is now ``service_road``, so that
-    # piece touches no apron and is the groundside gap:37 (273 m2); the gap
-    # refs after gap:33 move down by one, gapapron:5 (gap:21, 857 -> 844 m2)
-    # gains road evidence, and the apron pieces go 13 -> 12
-    # RE-RECORDED (owner RULINGS 2026-11-10m, taxiway shoulders): the narrow
-    # strips along taxi E join it (``classify/taxi_shoulder``), so the road
-    # piece beside them at 30.1273, 31.4108 shrinks 1,253 -> 975 m2 and
-    # sorts after gap:19 (gap:16 -> gap:20; gap:17-19 move down by one)
-    # (#798: + gap:36; #1876: -> 35; #1900: +1; 10m)
-    # RE-RECORDED (lane lapron, owner RULINGS 2026-12-02b: apron only where
-    # an aircraft of the airport's smallest code -- C, 15 m here -- reaches
-    # it): the §27 faces beside four gap aprons are reached only in part
-    # (``route10`` 30.1264, 31.3955; ``dsf:objpav354`` 30.1018, 31.3920;
-    # ``dsf:objpav113`` 30.1098, 31.4055) and their lot sides stay
-    # groundside, so gapapron:0 / 1 / 3 / 8 (gap:14 / 15 / 21 / 42; 3,792 /
-    # 3,568 / 991 / 247 m2) touch no apron and are road pieces; gap refs from
-    # 23 move up by one
-    # RE-RECORDED (lane lgap12; l2415 a09db9d86, RULINGS 2026-12-09d): a
-    # face that keeps its groundside verdict grows a road piece 871 -> 964
-    # m2, which now sorts before the 940 m2 road piece: gap:21 -> gap:22
-    assert road == [0, 2, 4, 7, 12, 14, 15, 16, 19, 22, 31, 35, 36, 40]   # stage 4 re-record
-    assert all(c.evidence["road_evidence"] == 1.0 for c in pieces
-               if c.evidence.get("touches_apron") == 1.0)
-    by = {False: [], True: []}
+    stats = cl.stats
+    to_xy = airport.frame.transformers()[0]
+    n_slab, n_band = stats["gap_pieces_base_slab"], stats["gap_band_pieces"]
+    # the capture exercises every class this twin reads (#229 / #712 slabs,
+    # #2113 band ground, both apron verdicts below)
+    assert pieces and aprons and n_slab > 0 and n_band > 0
+    # ONE table: every minted part has one gap ref, numbered 0..n-1 with no
+    # hole and no repeat (a gap-apron part keeps its ``gap_ref``)
+    gap_idx = sorted([int(c.ref.split(":")[1]) for c in pieces]
+                     + [int(c.evidence["gap_ref"].split(":")[1]) for c in aprons])
+    assert gap_idx == list(range(stats["gap_pieces"]))
+    # the base slabs are one block after the pack's pieces, and only the
+    # band pieces come after them: adding slabs moves none of the pack's refs
+    slab = sorted(int(c.ref.split(":")[1]) for c in pieces if c.evidence.get("base_slab"))
+    assert len(slab) == n_slab and slab == list(range(slab[0], slab[0] + n_slab))
+    assert sum(i > slab[-1] for i in gap_idx) == n_band
+    # every apron-touching road piece is a road BY EVIDENCE (§59 (2))
+    road = [c for c in pieces if c.evidence.get("touches_apron") == 1.0]
+    assert all(c.evidence["road_evidence"] == 1.0 for c in road)
+    by = {False: 0, True: 0}
     for c in aprons:
         assert c.role == "apron" and c.side == "airside" and c.kind == "gap_apron"
-        by[c.evidence["road_evidence"] == 1.0].append(int(c.evidence["gap_ref"].split(":")[1]))
-    # (regL3 round 2: the taxi faces lettered by their pavement width move
-    # the road evidence of gap:19 / gap:22 / gap:20 / gap:21 — refs only)
-    # (#798: the gap refs after gap:36 move up by one — 38 -> 39, 39 -> 40)
-    # no road evidence (#1900: 39 -> 40; 10m: 17 -> 16)
-    # #2134: gap:16 touches no apron now; #2113 +71; 12-02b 41 -> 42
-    assert sorted(by[False]) == [45, 76]   # stage 4: refs +2; 12-04g gap:44 +1
-    # (lane xplat399: the §43 opening read on ``cells.opening_grid_m`` cuts
-    # different necks/arms at HECA, so the gap pieces between them move —
-    # gap:35 -> gap:34 in the share, gap:33 grows; refs only here)
-    # (lane c948, issue #949: a ribbon at its mapped width takes 44 m2 of the
-    # gap piece at -2751, -156 — that piece and gapapron:7's gap:24 swap
-    # numbers, 24 -> 23; refs only)
-    # (#808: gap:19 is gone; the refs after it move down by one)
-    # §37 (2)'s share (#1900: >= 19 +1; 10m: 18 -> 17)
-    assert sorted(by[True]) == [18, 25, 37, 38]   # stage 4 re-record (refs only)
-    # #2134: 12 -> 9; #2113: 10
-    assert [c.ref for c in aprons] == [f"gapapron:{j}" for j in range(6)]   # 12-02b: 10 -> 6
-    assert (cl.stats["gap_pieces_apron"], cl.stats["gap_pieces_road"]) == (6, 14)
-    # the owner's sites stand in ROAD pieces (#430 / #292: gap:7; #358: gap:0)
-    to_xy = airport.frame.transformers()[0]
-    for (lat, lon), ref in {(30.1154841, 31.4105884): "gap:7", (30.1159784, 31.4106264): "gap:7",
-                            (30.1193169, 31.4085087): "gap:0"}.items():
-        pt = Point(*to_xy(lon, lat))
-        assert [c.ref for c in pieces if Polygon(c.ring, c.holes).contains(pt)] == [ref]
+        by[c.evidence["road_evidence"] == 1.0] += 1
+    assert by[False] and by[True]        # no evidence, and §37 (2)'s share
+    assert [c.ref for c in aprons] == [f"gapapron:{j}" for j in range(len(aprons))]
+    assert (stats["gap_pieces_apron"], stats["gap_pieces_road"]) == (len(aprons), len(road))
     # THE RIM CLOSURE (§59 (2) 4): no apron|apron rim pair of a gap-apron face
     # stands within the weld spacing unwelded — but where §53 (12) keeps the
     # piece out (a standing cell's stand-off, the runway / taxi band envelope).
@@ -452,13 +369,22 @@ def test_the_class_table_read_on_a_real_map():
                            + [flush[int(j)] for j in ftree.query(reach, predicate="intersects")])
         assert _unwelded_m2(part, near, weld, keep) < 1.0, c.ref
         grew += part.area > c.evidence["area_m2"] - 1e-6 and part.is_valid
-    # every apron piece; #1876: 13 -> 12; #2134: 12 -> 9; #2113: 10; 12-02b: 6
-    assert grew == 6
+    assert grew == len(aprons)           # every apron part: valid, never shrunk
+    # THE FRAME'S OWN SITES, last (they read this capture's ground): the
+    # owner's sites stand in ROAD pieces (#430 / #292 one piece; #358)
+    hit = []
+    for lat, lon in ((30.1154841, 31.4105884), (30.1159784, 31.4106264),
+                     (30.1193169, 31.4085087)):
+        pt = Point(*to_xy(lon, lat))
+        assert not [c.ref for c in aprons if Polygon(c.ring, c.holes).contains(pt)]
+        (ref,) = [c.ref for c in pieces if Polygon(c.ring, c.holes).contains(pt)]
+        hit.append(ref)
+    assert hit[0] == hit[1]
     # the spec's sliver site (the census's apron|apron step, gap:30 | pav39
-    # when recorded; gap:32 since the regL3 re-record) is inside the part now
+    # when recorded) is ONE gap cell's ground now: no unowned sliver there
     site = Point(*to_xy(31.4046286, 30.1278259))
-    # #808: 8 -> 7; #2134: 7 -> 5; 12-02b: 5 -> 2
-    assert Polygon(aprons[2].ring, aprons[2].holes).contains(site)
+    assert len([c for c in (*pieces, *aprons)
+                if Polygon(c.ring, c.holes).contains(site)]) == 1
 
 
 # ── S5: the sidecar's ``gap_pieces`` carries both kinds (§59 (4) row 17) ──

@@ -17,12 +17,15 @@ part of a plate) and the ground another level grades (a held block's
 collar, a bank, a deck's ground).  Its level is the group's ground floor ``z0 + y``, ``y``
 the ``y_k`` with the most pad area (its root's ``y``, else 0).
 
-ONE LEVEL.  Under the clue there is one level: plates that overlap are ONE
-plate (their union) at the level of its SENIOR group -- the first by seat
-(``airside``, ``held``, ``groundside``, ``ground``), then the larger area --
-so the ground and the roads between two groups stay at it (14:56Z, "would
-be on one pad so the road stayed at the lower level"); a free group in it
-moves to that level.
+ONE LEVEL.  Under the clue each group stands on one level.  Plates that
+overlap AT ONE LEVEL -- their seats inside the plate's own ground band,
+``visual_m / 2`` (P1, ``constraints/agp_plate``) -- are ONE plate (their
+union) at the level of its SENIOR group -- the first by seat (``airside``,
+``held``, ``groundside``, ``ground``), then the larger area -- so the ground
+and the roads between two groups stay at it (14:56Z, "would be on one pad
+so the road stayed at the lower level"; same-level groups share one pad).
+Plates at different levels stay apart: the junior yields the ground they
+share to the senior, and the road ramp grades the roads between.
 
 THE RECORD is the #2090 plate (``model/agp_group.AgpPlate``, one per polygon
 part) in an ``AgpGroup`` holder whose id is ``seat:g<senior gid>``
@@ -154,13 +157,16 @@ def _off_plate(planar: _t.Any, law: Law, areas: _t.Sequence[_t.Any]) -> _t.Any:
     return shapely.union_all([polys[k] for k in sorted(hit)]) if hit else Polygon()
 
 
-def _components(areas: _t.Sequence[_t.Any]) -> list[list[int]]:
-    """The indices of ``areas`` grouped by overlap (module doc, ONE LEVEL),
-    each in input order."""
+def _components(areas: _t.Sequence[_t.Any], levels: _t.Sequence[float] | None = None,
+                tol: float = float("inf")) -> list[list[int]]:
+    """The indices of ``areas`` grouped by overlap at one level -- their
+    ``levels`` within ``tol`` (module doc, ONE LEVEL), each in input order."""
     parent = list(range(len(areas)))
     tree = shapely.STRtree(list(areas))
     for i, a in enumerate(areas):
         for j in tree.query(a, predicate="intersects"):
+            if levels is not None and abs(levels[i] - levels[int(j)]) > tol:
+                continue
             ri, rj = find_root(parent, i), find_root(parent, int(j))
             if ri != rj:
                 parent[max(ri, rj)] = min(ri, rj)
@@ -208,10 +214,15 @@ def seat_plates(planar: _t.Any, law: Law, airport: _t.Any) -> tuple[AgpGroup, ..
     dem = (np.asarray([p for p, _z in vz], float).reshape(-1, 2),
            np.asarray([z for _p, z in vz], float))
     out = []
-    for comp in _components([a for _s, _y, a in seated]):
-        s, y, _a = min((seated[i] for i in comp),
-                       key=lambda t: (_PLATED.index(t[0].source), -t[2].area, t[0].gid))
-        poly = shapely.union_all([seated[i][2] for i in comp]).difference(off)
+    rank = lambda t: (_PLATED.index(t[0].source), -t[2].area, t[0].gid)  # noqa: E731
+    comps = _components([a for _s, _y, a in seated],
+                        [float(s.z0) + float(y) for s, y, _a in seated],
+                        0.5 * float(law.tables.emit.cockpit.visual_m))
+    taken = off
+    for comp in sorted(comps, key=lambda c: min(rank(seated[i]) for i in c)):
+        s, y, _a = min((seated[i] for i in comp), key=rank)
+        poly = shapely.union_all([seated[i][2] for i in comp]).difference(taken)
+        taken = shapely.union(taken, poly)
         hid, level = f"{SEAT_GROUP_PREFIX}{s.gid}", float(s.z0) + float(y)
         why = f"seat {s.source}; groups " + " ".join(f"g{seated[i][0].gid}" for i in comp)
         plates = tuple(

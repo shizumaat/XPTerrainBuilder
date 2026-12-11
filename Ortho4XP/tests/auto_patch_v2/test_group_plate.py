@@ -49,6 +49,10 @@ def test_components_by_overlap():
     comps = _components([shapely.box(0, 0, 10, 10), shapely.box(50, 0, 60, 10),
                          shapely.box(8, 0, 20, 10)])
     assert sorted(map(sorted, comps)) == [[0, 2], [1]]
+    # one level only: an overlap at another level stays apart (module doc)
+    comps = _components([shapely.box(0, 0, 10, 10), shapely.box(8, 0, 20, 10),
+                         shapely.box(18, 0, 30, 10)], [90.0, 90.2, 99.0], 0.25)
+    assert sorted(map(sorted, comps)) == [[0, 1], [2]]
 
 
 def test_no_clue_no_plate():

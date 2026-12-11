@@ -4,6 +4,7 @@ Everything is numpy; points are ``(..., 2)`` arrays of ``(e, n)`` metres
 in a :class:`Frame` about a reference lat/lon (equirectangular, exact to
 centimetres over an airport).
 """
+
 from __future__ import annotations
 
 import math
@@ -73,8 +74,12 @@ def flatten_nodes(nodes, closed: bool, steps: int = 8) -> list[tuple]:
         c2 = 2 * p3 - np.array(b[2:4], float) if b[2] is not None else p3
         for k in range(steps):
             t = k / steps
-            p = ((1 - t) ** 3) * p0 + 3 * ((1 - t) ** 2) * t * c1 \
-                + 3 * (1 - t) * t * t * c2 + t ** 3 * p3
+            p = (
+                ((1 - t) ** 3) * p0
+                + 3 * ((1 - t) ** 2) * t * c1
+                + 3 * (1 - t) * t * t * c2
+                + t**3 * p3
+            )
             out.append((p[0], p[1], *rest))
     if not closed and n:
         out.append((nodes[-1][0], nodes[-1][1], *nodes[-1][4:]))
@@ -147,8 +152,14 @@ def rect(center, axis, half_len: float, half_w: float, back: float | None = None
     axis = np.asarray(axis, float)
     perp = np.array([-axis[1], axis[0]])
     c = np.asarray(center, float)
-    return np.array([c - axis * back - perp * half_w, c + axis * half_len - perp * half_w,
-                     c + axis * half_len + perp * half_w, c - axis * back + perp * half_w])
+    return np.array(
+        [
+            c - axis * back - perp * half_w,
+            c + axis * half_len - perp * half_w,
+            c + axis * half_len + perp * half_w,
+            c - axis * back + perp * half_w,
+        ]
+    )
 
 
 def overlap_area(a: np.ndarray, b: np.ndarray, grid: float = 0.5) -> float:

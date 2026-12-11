@@ -1,19 +1,19 @@
 """Terrain checks on the DRAWN base mesh: runway grades and steps,
 pavement slopes, cliffs next to pavement."""
+
 from __future__ import annotations
 
 import numpy as np
-
 import regs
 import scene as S
 from findings import finding
 
-STEP_M = 0.5              # a sudden rise a pilot notices (owner bar: ground 0.5 m)
+STEP_M = 0.5  # a sudden rise a pilot notices (owner bar: ground 0.5 m)
 PAVED_SLOPE_MINOR = 0.03
 PAVED_SLOPE_MAJOR = 0.06
-CLIFF_SLOPE = 0.7         # 35 degrees
+CLIFF_SLOPE = 0.7  # 35 degrees
 CLIFF_BUFFER_M = 30.0
-CELL_M = 100.0            # findings of one kind are merged per cell
+CELL_M = 100.0  # findings of one kind are merged per cell
 
 
 def run(sc: S.Scene) -> list:
@@ -38,23 +38,46 @@ def _runways(sc):
         if np.isnan(z).mean() > 0.2:
             continue
         lim = regs.runway_grade_limit(sc.ap, r)
-        win = 3                       # grade over 30 m
+        win = 3  # grade over 30 m
         grade = np.abs(z[win:] - z[:-win]) / (10.0 * win)
         k = int(np.nanargmax(grade)) if np.isfinite(grade).any() else None
         if k is not None and grade[k] > lim["long"]:
             sev = "major" if grade[k] > 2 * lim["long"] else "minor"
             e, n = P[k + win // 2]
-            out.append(finding(sc, "terrain", "runway_longitudinal_grade", sev, e, n,
-                               f"Runway {r.name}: longitudinal grade {grade[k] * 100:.1f}% over 30 m "
-                               f"(limit {lim['long'] * 100:.2f}%)", lim["ref_long"],
-                               grade[k] * 100, lim["long"] * 100))
+            out.append(
+                finding(
+                    sc,
+                    "terrain",
+                    "runway_longitudinal_grade",
+                    sev,
+                    e,
+                    n,
+                    f"Runway {r.name}: longitudinal grade {grade[k] * 100:.1f}% over 30 m "
+                    f"(limit {lim['long'] * 100:.2f}%)",
+                    lim["ref_long"],
+                    grade[k] * 100,
+                    lim["long"] * 100,
+                )
+            )
         dz = np.abs(np.diff(z))
         steps = np.flatnonzero(dz > STEP_M)
         for k in steps[:5]:
             e, n = P[k]
-            out.append(finding(sc, "terrain", "runway_step", "critical" if dz[k] > 2 else "major", e, n,
-                               f"Runway {r.name}: terrain jumps {dz[k]:.2f} m within 10 m along the centreline",
-                               lim["ref_long"], dz[k], STEP_M))
+            out.append(
+                finding(
+                    sc,
+                    "terrain",
+                    "runway_step",
+                    "critical" if dz[k] > 2 else "major",
+                    e,
+                    n,
+                    f"Runway {r.name}: terrain jumps {dz[k]:.2f} m within 10 m along "
+                    "the centreline",
+                    lim["ref_long"],
+                    dz[k],
+                    STEP_M,
+                )
+            )
         perp = np.array([-g["axis"][1], g["axis"][0]])
         off = 0.4 * r.width_m
         zl = sc.ground_z(*(P - perp * off).T)
@@ -65,10 +88,21 @@ def _runways(sc):
             if cross[k] > lim["trans"]:
                 sev = "major" if cross[k] > 2 * lim["trans"] else "minor"
                 e, n = P[k]
-                out.append(finding(sc, "terrain", "runway_transverse_grade", sev, e, n,
-                                   f"Runway {r.name}: cross-slope {cross[k] * 100:.1f}% "
-                                   f"(limit {lim['trans'] * 100:.1f}%)", lim["ref_trans"],
-                                   cross[k] * 100, lim["trans"] * 100))
+                out.append(
+                    finding(
+                        sc,
+                        "terrain",
+                        "runway_transverse_grade",
+                        sev,
+                        e,
+                        n,
+                        f"Runway {r.name}: cross-slope {cross[k] * 100:.1f}% "
+                        f"(limit {lim['trans'] * 100:.1f}%)",
+                        lim["ref_trans"],
+                        cross[k] * 100,
+                        lim["trans"] * 100,
+                    )
+                )
     return out
 
 
@@ -90,14 +124,32 @@ def _paved_triangles(sc):
     out = []
     for lim, sev in ((PAVED_SLOPE_MAJOR, "major"), (PAVED_SLOPE_MINOR, "minor")):
         sel = on & (slope > lim) & (slope <= (PAVED_SLOPE_MAJOR if sev == "minor" else 1e9))
-        out += _clustered(sc, c[sel], slope[sel], area[sel], "paved_slope", sev,
-                          "Pavement surface slopes {v:.1f}% over {a:.0f} m2 (aprons/taxiways should be "
-                          "under ~1.5-2%)", regs.PAVED_SLOPE_REF, 100.0, lim * 100)
+        out += _clustered(
+            sc,
+            c[sel],
+            slope[sel],
+            area[sel],
+            "paved_slope",
+            sev,
+            "Pavement surface slopes {v:.1f}% over {a:.0f} m2 (aprons/taxiways should be "
+            "under ~1.5-2%)",
+            regs.PAVED_SLOPE_REF,
+            100.0,
+            lim * 100,
+        )
     sel = inside & near[i, j] & ~paved[i, j] & (slope > CLIFF_SLOPE) & (area > 1.0)
-    out += _clustered(sc, c[sel], slope[sel], area[sel], "cliff_near_pavement", "major",
-                      "Terrain cliff ({v:.0f}% slope, {a:.0f} m2) within 30 m of pavement",
-                      "Plausibility (graded shoulders/strips: AC 150/5300-13B §3.10, Annex 14 §3.4)",
-                      100.0, CLIFF_SLOPE * 100)
+    out += _clustered(
+        sc,
+        c[sel],
+        slope[sel],
+        area[sel],
+        "cliff_near_pavement",
+        "major",
+        "Terrain cliff ({v:.0f}% slope, {a:.0f} m2) within 30 m of pavement",
+        "Plausibility (graded shoulders/strips: AC 150/5300-13B §3.10, Annex 14 §3.4)",
+        100.0,
+        CLIFF_SLOPE * 100,
+    )
     return out
 
 
@@ -115,9 +167,21 @@ def _clustered(sc, C, v, a, check, sev, msg, reg, scale, limit):
             continue
         w = int(np.argmax(v[m]))
         p = C[m][w]
-        out.append(finding(sc, "terrain", check, sev, p[0], p[1],
-                           msg.format(v=float(v[m][w]) * scale, a=tot), reg, float(v[m][w]) * scale, limit,
-                           confidence=min(1.0, 0.5 + tot / 400.0)))
+        out.append(
+            finding(
+                sc,
+                "terrain",
+                check,
+                sev,
+                p[0],
+                p[1],
+                msg.format(v=float(v[m][w]) * scale, a=tot),
+                reg,
+                float(v[m][w]) * scale,
+                limit,
+                confidence=min(1.0, 0.5 + tot / 400.0),
+            )
+        )
     return out
 
 

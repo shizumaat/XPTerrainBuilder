@@ -6,6 +6,7 @@ Custom Scenery, so a custom pack wins).  ``Assets`` resolves a DSF
 definition name for one pack (pack-relative first, then the library) and
 caches parsed OBJ8 / AGP files.
 """
+
 from __future__ import annotations
 
 import dataclasses as dc
@@ -13,21 +14,82 @@ import json
 import os
 import re
 
-import numpy as np
-
 import geo
+import numpy as np
 
 #: name fragments of things allowed in a runway safety area / near
 #: pavement (fixed-by-function, frangible): lights, signs, navaids
-FRANGIBLE = ("light", "lite", "sign", "papi", "vasi", "ils", "loc", "glide", "gs_", "antenna",
-             "windsock", "wind_sock", "beacon", "approach", "als", "reil", "marker", "edge",
-             "taxi_sign", "taxisign", "/signs/", "runway_", "rwy_", "hold", "stopbar", "guard")
+FRANGIBLE = (
+    "light",
+    "lite",
+    "sign",
+    "papi",
+    "vasi",
+    "ils",
+    "loc",
+    "glide",
+    "gs_",
+    "antenna",
+    "windsock",
+    "wind_sock",
+    "beacon",
+    "approach",
+    "als",
+    "reil",
+    "marker",
+    "edge",
+    "taxi_sign",
+    "taxisign",
+    "/signs/",
+    "runway_",
+    "rwy_",
+    "hold",
+    "stopbar",
+    "guard",
+)
 #: name fragments of vehicles, people and ground equipment
-SMALL_HINT = ("vehicle", "car_", "cars/", "truck", "tug", "people", "person", "pax", "crew", "staff",
-              "baggage", "cart", "loader", "pushback", "gpu", "fuel", "bus", "van", "dolly",
-              "catering", "stairs", "cone", "follow_me", "pedestrian", "human", "worker")
-CIVIL_HINT = ("bridge", "tunnel", "wall", "deck", "ramp", "abutment", "retaining", "portal", "overpass",
-              "underpass", "viaduct", "embank")
+SMALL_HINT = (
+    "vehicle",
+    "car_",
+    "cars/",
+    "truck",
+    "tug",
+    "people",
+    "person",
+    "pax",
+    "crew",
+    "staff",
+    "baggage",
+    "cart",
+    "loader",
+    "pushback",
+    "gpu",
+    "fuel",
+    "bus",
+    "van",
+    "dolly",
+    "catering",
+    "stairs",
+    "cone",
+    "follow_me",
+    "pedestrian",
+    "human",
+    "worker",
+)
+CIVIL_HINT = (
+    "bridge",
+    "tunnel",
+    "wall",
+    "deck",
+    "ramp",
+    "abutment",
+    "retaining",
+    "portal",
+    "overpass",
+    "underpass",
+    "viaduct",
+    "embank",
+)
 JETWAY_HINT = ("jetway", "jet_way", "jetbridge", "boarding_bridge", "airbridge", "pbb")
 SMALL_REACH_M = 4.0
 _NUM = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
@@ -53,7 +115,7 @@ class Library:
             roots += [os.path.join(default, d) for d in sorted(os.listdir(default))]
         custom = os.path.join(xplane_root, "Custom Scenery")
         order = _ini_order(custom)
-        roots += list(reversed(order))          # top of scenery_packs.ini wins: read it last
+        roots += list(reversed(order))  # top of scenery_packs.ini wins: read it last
         for r in roots:
             lib = os.path.join(r, "library.txt")
             if os.path.isfile(lib):
@@ -110,6 +172,7 @@ def _parse_library(lib: str, index: dict) -> None:
 @dc.dataclass
 class Mesh:
     """An OBJ8's LOD-0 triangles, local ``(x east, y up, z south)`` metres."""
+
     tris: np.ndarray
     xmin: float
     xmax: float
@@ -118,7 +181,7 @@ class Mesh:
     zmin: float
     zmax: float
     draped: bool = False
-    hull: np.ndarray | None = None     # plan convex hull, (k, 2) local (east=x, north=-z)
+    hull: np.ndarray | None = None  # plan convex hull, (k, 2) local (east=x, north=-z)
 
     @property
     def reach(self) -> float:
@@ -153,34 +216,41 @@ def read_obj8(path: str) -> Mesh | None:
     if not vt:
         return None
     V = _numbers(vt, 3, float)
-    I = _numbers(idx, 0, np.int64)
-    sel = [I[o:o + c] for o, c in tris_cmds if o + c <= len(I)]
+    ind = _numbers(idx, 0, np.int64)
+    sel = [ind[o : o + c] for o, c in tris_cmds if o + c <= len(ind)]
     T = np.zeros((0, 3, 3))
     if sel:
         ii = np.concatenate(sel)
         ii = ii[(ii >= 0) & (ii < len(V))]
-        ii = ii[:len(ii) // 3 * 3]
+        ii = ii[: len(ii) // 3 * 3]
         T = V[ii].reshape(-1, 3, 3)
     P = T.reshape(-1, 3) if len(T) else V
     lo, hi = P.min(0), P.max(0)
-    return Mesh(T, float(lo[0]), float(hi[0]), float(lo[1]), float(hi[1]),
-                float(lo[2]), float(hi[2]), draped, convex_hull(np.stack([P[:, 0], -P[:, 2]], 1)))
+    return Mesh(
+        T,
+        float(lo[0]),
+        float(hi[0]),
+        float(lo[1]),
+        float(hi[1]),
+        float(lo[2]),
+        float(hi[2]),
+        draped,
+        convex_hull(np.stack([P[:, 0], -P[:, 2]], 1)),
+    )
 
 
-def convex_hull(P: np.ndarray) -> np.ndarray:
-    """Monotone-chain convex hull of plan points, counter-clockwise."""
-    P = np.unique(np.round(P, 2), axis=0)
+def convex_hull(P: np.ndarray, k: int = 48) -> np.ndarray:
+    """Plan hull of points as the extreme point in ``k`` directions
+    (counter-clockwise; exact for boxes, within a few cm for curves)."""
     if len(P) < 3:
         return P
-    def half(pts):
-        h = []
-        for p in pts:
-            while len(h) >= 2 and np.cross(h[-1] - h[-2], p - h[-2]) <= 0:
-                h.pop()
-            h.append(p)
-        return h
-    lower, upper = half(P), half(P[::-1])
-    return np.array(lower[:-1] + upper[:-1])
+    t = np.linspace(0, 2 * np.pi, k, endpoint=False)
+    D = np.stack([np.cos(t), np.sin(t)], 1)
+    idx = np.argmax(P @ D.T, axis=0)
+    idx = idx[np.concatenate([[True], idx[1:] != idx[:-1]])]
+    while len(idx) > 1 and idx[-1] == idx[0]:
+        idx = idx[:-1]
+    return P[idx]
 
 
 def _numbers(rows: list, keep: int, dtype) -> np.ndarray:
@@ -210,8 +280,8 @@ def _numbers(rows: list, keep: int, dtype) -> np.ndarray:
 class Agp:
     path: str
     objects: list
-    pieces: list        # (e, n, rot, height, obj_index, draped)
-    tile: np.ndarray    # footprint ring, local metres about the anchor
+    pieces: list  # (e, n, rot, height, obj_index, draped)
+    tile: np.ndarray  # footprint ring, local metres about the anchor
 
 
 def read_agp(path: str) -> Agp | None:
@@ -305,7 +375,9 @@ def classify(name: str, reach: float | None, mesh: Mesh | None = None) -> str:
     definition name and, when parsed, the OBJ8 (draped or under 1 m tall and
     wider than a vehicle = ground paint / pavement piece)."""
     low = name.lower()
-    if mesh is not None and (mesh.draped or (mesh.ymax - mesh.ymin < 1.0 and mesh.reach > SMALL_REACH_M)):
+    if mesh is not None and (
+        mesh.draped or (mesh.ymax - mesh.ymin < 1.0 and mesh.reach > SMALL_REACH_M)
+    ):
         return "ground"
     if any(h in low for h in JETWAY_HINT):
         return "jetway"
@@ -337,5 +409,15 @@ def placed_tris(mesh: Mesh, heading: float) -> np.ndarray:
     return np.stack([e, n, T[..., 1]], -1)
 
 
-__all__ = ["Library", "Assets", "Mesh", "Agp", "read_obj8", "read_agp", "classify",
-           "footprint", "placed_tris", "FRANGIBLE"]
+__all__ = [
+    "Library",
+    "Assets",
+    "Mesh",
+    "Agp",
+    "read_obj8",
+    "read_agp",
+    "classify",
+    "footprint",
+    "placed_tris",
+    "FRANGIBLE",
+]

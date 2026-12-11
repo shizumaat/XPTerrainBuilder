@@ -5,13 +5,13 @@ flattened (``geo.flatten_nodes``); every linear feature keeps a per-segment
 ``(line_code, light_code)`` so a check can ask "which segments are runway
 hold lines" without re-reading the node rules.
 """
+
 from __future__ import annotations
 
 import dataclasses as dc
 
-import numpy as np
-
 import geo
+import numpy as np
 
 
 @dc.dataclass
@@ -63,11 +63,11 @@ class Runway:
 
 @dc.dataclass
 class Pavement:
-    kind: str           # "pavement" | "line" | "boundary"
+    kind: str  # "pavement" | "line" | "boundary"
     surface: int
     name: str
-    rings: list         # list of lists of (lat, lon, line, light)
-    closed: list        # per ring
+    rings: list  # list of lists of (lat, lon, line, light)
+    closed: list  # per ring
 
 
 @dc.dataclass
@@ -137,8 +137,10 @@ class Airport:
 
     def paved_rings(self) -> list:
         """``[(lat, lon) ring arrays, outer first]`` of every row-110 pavement."""
-        return [[np.array([(n[0], n[1]) for n in ring]) for ring in p.rings if len(ring) >= 3]
-                for p in self.pavements]
+        return [
+            [np.array([(n[0], n[1]) for n in ring]) for ring in p.rings if len(ring) >= 3]
+            for p in self.pavements
+        ]
 
 
 def _f(tok, i, default=0.0):
@@ -221,32 +223,62 @@ def read(path: str, icao: str | None = None) -> dict:
             feat = None
             ring = []
             if code == 100 and len(tok) >= 26:
-                ends = tuple(RunwayEnd(tok[8 + 9 * k], _f(tok, 9 + 9 * k), _f(tok, 10 + 9 * k),
-                                       _f(tok, 11 + 9 * k), _f(tok, 12 + 9 * k), _i(tok, 13 + 9 * k),
-                                       _i(tok, 14 + 9 * k), _i(tok, 15 + 9 * k), _i(tok, 16 + 9 * k))
-                             for k in (0, 1))
-                ap.runways.append(Runway(_f(tok, 1), _i(tok, 2), _i(tok, 3), _i(tok, 5),
-                                         _i(tok, 6), _i(tok, 7), ends))
+                ends = tuple(
+                    RunwayEnd(
+                        tok[8 + 9 * k],
+                        _f(tok, 9 + 9 * k),
+                        _f(tok, 10 + 9 * k),
+                        _f(tok, 11 + 9 * k),
+                        _f(tok, 12 + 9 * k),
+                        _i(tok, 13 + 9 * k),
+                        _i(tok, 14 + 9 * k),
+                        _i(tok, 15 + 9 * k),
+                        _i(tok, 16 + 9 * k),
+                    )
+                    for k in (0, 1)
+                )
+                ap.runways.append(
+                    Runway(
+                        _f(tok, 1), _i(tok, 2), _i(tok, 3), _i(tok, 5), _i(tok, 6), _i(tok, 7), ends
+                    )
+                )
             elif code == 102:
                 ap.helipads.append(Point(code, _f(tok, 2), _f(tok, 3), _f(tok, 4), tok[1:]))
             elif code in (110, 120, 130):
                 kind = {110: "pavement", 120: "line", 130: "boundary"}[code]
                 name = " ".join(tok[4:]) if code == 110 else " ".join(tok[1:])
                 feat = Pavement(kind, _i(tok, 1) if code == 110 else 0, name, [], [])
-                {"pavement": ap.pavements, "line": ap.lines, "boundary": ap.boundaries}[kind].append(feat)
+                {"pavement": ap.pavements, "line": ap.lines, "boundary": ap.boundaries}[
+                    kind
+                ].append(feat)
             elif code == 20:
-                ap.signs.append(Point(code, _f(tok, 1), _f(tok, 2), _f(tok, 3), tok[4:],
-                                      tok[6] if len(tok) > 6 else ""))
+                ap.signs.append(
+                    Point(
+                        code,
+                        _f(tok, 1),
+                        _f(tok, 2),
+                        _f(tok, 3),
+                        tok[4:],
+                        tok[6] if len(tok) > 6 else "",
+                    )
+                )
             elif code == 21:
-                ap.light_objects.append(Point(code, _f(tok, 1), _f(tok, 2), _f(tok, 4), tok[3:],
-                                              " ".join(tok[6:])))
+                ap.light_objects.append(
+                    Point(code, _f(tok, 1), _f(tok, 2), _f(tok, 4), tok[3:], " ".join(tok[6:]))
+                )
             elif code == 18:
                 ap.beacons.append(Point(code, _f(tok, 1), _f(tok, 2), 0.0, tok[3:]))
             elif code == 19:
                 ap.windsocks.append(Point(code, _f(tok, 1), _f(tok, 2), 0.0, tok[3:]))
             elif code == 1300:
-                last_stand = Stand(_f(tok, 1), _f(tok, 2), _f(tok, 3), tok[4] if len(tok) > 4 else "",
-                                   tok[5] if len(tok) > 5 else "", " ".join(tok[6:]))
+                last_stand = Stand(
+                    _f(tok, 1),
+                    _f(tok, 2),
+                    _f(tok, 3),
+                    tok[4] if len(tok) > 4 else "",
+                    tok[5] if len(tok) > 5 else "",
+                    " ".join(tok[6:]),
+                )
                 ap.stands.append(last_stand)
                 continue
             elif code == 1301 and last_stand is not None:
@@ -254,15 +286,24 @@ def read(path: str, icao: str | None = None) -> dict:
                 last_stand.operation = tok[2] if len(tok) > 2 else ""
                 last_stand.airlines = " ".join(tok[3:])
             elif code == 15:
-                ap.stands.append(Stand(_f(tok, 1), _f(tok, 2), _f(tok, 3), "legacy", "", " ".join(tok[4:])))
+                ap.stands.append(
+                    Stand(_f(tok, 1), _f(tok, 2), _f(tok, 3), "legacy", "", " ".join(tok[4:]))
+                )
             elif code == 1500:
                 ap.jetways.append(Point(code, _f(tok, 1), _f(tok, 2), _f(tok, 3), tok[4:]))
             elif code == 1201 and len(tok) >= 5:
                 ap.taxi_nodes[_i(tok, 4)] = (_f(tok, 1), _f(tok, 2), tok[3])
             elif code in (1202, 1206) and len(tok) >= 5:
-                ap.taxi_edges.append({"a": _i(tok, 1), "b": _i(tok, 2), "dir": tok[3],
-                                      "cls": tok[4] if code == 1202 else "vehicle",
-                                      "name": " ".join(tok[5:]), "zones": []})
+                ap.taxi_edges.append(
+                    {
+                        "a": _i(tok, 1),
+                        "b": _i(tok, 2),
+                        "dir": tok[3],
+                        "cls": tok[4] if code == 1202 else "vehicle",
+                        "name": " ".join(tok[5:]),
+                        "zones": [],
+                    }
+                )
             elif code == 1204 and ap.taxi_edges:
                 ap.taxi_edges[-1]["zones"].append((tok[1], tok[2] if len(tok) > 2 else ""))
             elif code == 1302 and len(tok) >= 2:
@@ -280,9 +321,15 @@ def runway_geometry(rwy: Runway, frame: geo.Frame) -> dict:
     L = float(np.linalg.norm(b - a))
     axis = (b - a) / L if L > 0 else np.array([0.0, 1.0])
     thr = [a + axis * rwy.ends[0].displaced_m, b - axis * rwy.ends[1].displaced_m]
-    return {"a": a, "b": b, "axis": axis, "length": L,
-            "rect": geo.rect((a + b) / 2, axis, L / 2, rwy.width_m / 2),
-            "thr": thr, "mid": (a + b) / 2}
+    return {
+        "a": a,
+        "b": b,
+        "axis": axis,
+        "length": L,
+        "rect": geo.rect((a + b) / 2, axis, L / 2, rwy.width_m / 2),
+        "thr": thr,
+        "mid": (a + b) / 2,
+    }
 
 
 def line_segments(ap: Airport, frame: geo.Frame):
@@ -291,7 +338,7 @@ def line_segments(ap: Airport, frame: geo.Frame):
     segment's first node."""
     A, B, LN, LT, FI = [], [], [], [], []
     for fi, f in enumerate(ap.lines + ap.pavements):
-        for ring, closed in zip(f.rings, f.closed):
+        for ring, closed in zip(f.rings, f.closed, strict=False):
             if len(ring) < 2:
                 continue
             arr = np.array([(p[0], p[1]) for p in ring])
@@ -299,25 +346,57 @@ def line_segments(ap: Airport, frame: geo.Frame):
             codes = np.array([(p[2] if len(p) > 2 else 0, p[3] if len(p) > 3 else 0) for p in ring])
             k = len(ring) if closed else len(ring) - 1
             idx = np.arange(k)
-            A.append(en[idx]); B.append(en[(idx + 1) % len(ring)])
-            LN.append(codes[idx, 0]); LT.append(codes[idx, 1]); FI.append(np.full(k, fi))
+            A.append(en[idx])
+            B.append(en[(idx + 1) % len(ring)])
+            LN.append(codes[idx, 0])
+            LT.append(codes[idx, 1])
+            FI.append(np.full(k, fi))
     if not A:
         z = np.zeros((0, 2))
         return z, z, np.zeros(0, int), np.zeros(0, int), np.zeros(0, int)
-    return (np.concatenate(A), np.concatenate(B), np.concatenate(LN).astype(int),
-            np.concatenate(LT).astype(int), np.concatenate(FI))
+    return (
+        np.concatenate(A),
+        np.concatenate(B),
+        np.concatenate(LN).astype(int),
+        np.concatenate(LT).astype(int),
+        np.concatenate(FI),
+    )
 
 
-LINE_NAMES = {1: "taxiway centreline", 2: "broken yellow (misc boundary)", 3: "taxiway edge (double solid)",
-              4: "runway hold (Pattern A)", 5: "other hold (Pattern C)", 6: "ILS hold (Pattern B)",
-              7: "ILS critical-area centreline", 8: "wide broken single", 9: "wide broken double",
-              20: "white solid (road)", 21: "white chequerboard", 22: "white broken (road)"}
-LIGHT_NAMES = {101: "taxiway centreline (green)", 102: "taxiway edge (blue)",
-               103: "hold short (amber)", 104: "hold short flashing (amber)",
-               105: "lead-on/off (green/amber)", 106: "boundary (red)",
-               107: "green unidirectional", 108: "green/amber unidirectional"}
-LIGHT_OBJECT_NAMES = {1: "VASI", 2: "PAPI-4L", 3: "PAPI-4R", 4: "shuttle PAPI", 5: "tri-colour VASI",
-                      6: "runway guard (wig-wag)", 7: "APAPI-L", 8: "APAPI-R"}
+LINE_NAMES = {
+    1: "taxiway centreline",
+    2: "broken yellow (misc boundary)",
+    3: "taxiway edge (double solid)",
+    4: "runway hold (Pattern A)",
+    5: "other hold (Pattern C)",
+    6: "ILS hold (Pattern B)",
+    7: "ILS critical-area centreline",
+    8: "wide broken single",
+    9: "wide broken double",
+    20: "white solid (road)",
+    21: "white chequerboard",
+    22: "white broken (road)",
+}
+LIGHT_NAMES = {
+    101: "taxiway centreline (green)",
+    102: "taxiway edge (blue)",
+    103: "hold short (amber)",
+    104: "hold short flashing (amber)",
+    105: "lead-on/off (green/amber)",
+    106: "boundary (red)",
+    107: "green unidirectional",
+    108: "green/amber unidirectional",
+}
+LIGHT_OBJECT_NAMES = {
+    1: "VASI",
+    2: "PAPI-4L",
+    3: "PAPI-4R",
+    4: "shuttle PAPI",
+    5: "tri-colour VASI",
+    6: "runway guard (wig-wag)",
+    7: "APAPI-L",
+    8: "APAPI-R",
+}
 
 
 def base_line(code: int) -> int:
@@ -352,6 +431,20 @@ def stand_clearance_m(span: float) -> float:
     return 3.0 if span <= 24.0 else (4.5 if span <= 36.0 else 7.5)
 
 
-__all__ = ["read", "Airport", "Runway", "RunwayEnd", "Pavement", "Point", "Stand",
-           "runway_geometry", "line_segments", "LINE_NAMES", "LIGHT_NAMES", "base_line",
-           "sign_size", "wingspan_m", "stand_clearance_m"]
+__all__ = [
+    "read",
+    "Airport",
+    "Runway",
+    "RunwayEnd",
+    "Pavement",
+    "Point",
+    "Stand",
+    "runway_geometry",
+    "line_segments",
+    "LINE_NAMES",
+    "LIGHT_NAMES",
+    "base_line",
+    "sign_size",
+    "wingspan_m",
+    "stand_clearance_m",
+]

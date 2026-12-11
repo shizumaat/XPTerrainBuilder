@@ -1,14 +1,14 @@
 """Object placement checks: float / bury, runway and safety-area
 incursions, stand clearances, jetway alignment, duplicates, overlaps,
 vegetation on pavement."""
+
 from __future__ import annotations
 
 import math
 
-import numpy as np
-
 import aptdat
 import geo
+import numpy as np
 import regs
 from findings import finding
 
@@ -63,7 +63,7 @@ def float_bury(sc) -> list:
         if o.kind == "ground" and o.ymax - o.ymin < 0.01:
             continue
         if o.ymin > 0.3 and not math.isfinite(o.msl):
-            continue                                   # authored above its anchor on purpose
+            continue  # authored above its anchor on purpose
         dat = o.datum or (o.e, o.n)
         zg = float(sc.ground_z(dat[0], dat[1]))
         if not math.isfinite(zg):
@@ -74,7 +74,7 @@ def float_bury(sc) -> list:
         ok = np.isfinite(g)
         if not ok.any():
             continue
-        gap = z_anchor + B[ok, 2] - g[ok]              # + = base above ground
+        gap = z_anchor + B[ok, 2] - g[ok]  # + = base above ground
         small = o.kind == "small"
         lim = FLOAT_SMALL_M if small else FLOAT_M
         k = int(np.argmax(gap))
@@ -83,18 +83,42 @@ def float_bury(sc) -> list:
         if (np.median(gap) if small else gap[k]) > lim:
             sev = "major" if gap[k] > 1.5 or small else "minor"
             p = B[ok][k]
-            out.append(finding(sc, "objects", "unsupported_vehicle_or_person" if small else "floating_object",
-                               sev, p[0], p[1],
-                               f"{_short(o.name)}: a base corner hangs {gap[k]:.1f} m above the drawn ground",
-                               "Plausibility: object seated on the drawn ground", gap[k], lim, object=o.name))
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "unsupported_vehicle_or_person" if small else "floating_object",
+                    sev,
+                    p[0],
+                    p[1],
+                    f"{_short(o.name)}: a base corner hangs {gap[k]:.1f} m above the drawn ground",
+                    "Plausibility: object seated on the drawn ground",
+                    gap[k],
+                    lim,
+                    object=o.name,
+                )
+            )
         k = int(np.argmin(gap))
-        if -gap[k] > BURY_M and not small and o.kind != "civil":     # bridge ends sink into embankments
+        if (
+            -gap[k] > BURY_M and not small and o.kind != "civil"
+        ):  # bridge ends sink into embankments
             p = B[ok][k]
             sev = "major" if -gap[k] > 2 * BURY_M else "minor"
-            out.append(finding(sc, "objects", "buried_object", sev, p[0], p[1],
-                               f"{_short(o.name)}: a base corner is {-gap[k]:.1f} m under the drawn ground",
-                               "Plausibility: object seated on the drawn ground", -gap[k], BURY_M,
-                               object=o.name))
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "buried_object",
+                    sev,
+                    p[0],
+                    p[1],
+                    f"{_short(o.name)}: a base corner is {-gap[k]:.1f} m under the drawn ground",
+                    "Plausibility: object seated on the drawn ground",
+                    -gap[k],
+                    BURY_M,
+                    object=o.name,
+                )
+            )
     return out
 
 
@@ -111,26 +135,54 @@ def safety_areas(sc) -> list:
         inner = geo.rect(mid, ax, L / 2 + sa["inner_len"], sa["inner_hw"])
         outer = geo.rect(mid, ax, L / 2 + sa["outer_len"], sa["outer_hw"])
         flat = pts.reshape(-1, 2)
-        hit = {k: geo.point_in_poly(flat, ring).reshape(-1, 9).any(1) if len(flat) else np.zeros(0, bool)
-               for k, ring in (("paved", g["rect"]), ("inner", inner), ("outer", outer))}
+        hit = {
+            k: geo.point_in_poly(flat, ring).reshape(-1, 9).any(1)
+            if len(flat)
+            else np.zeros(0, bool)
+            for k, ring in (("paved", g["rect"]), ("inner", inner), ("outer", outer))
+        }
         for i in np.flatnonzero(hit["outer"]):
             o, c = obs[i], cent[i]
             if hit["paved"][i]:
                 sev, where = "critical", "on the runway"
             elif hit["inner"][i]:
-                sev, where = ("major" if o.kind != "small" else "minor"), f"inside the {sa['inner']}"
+                sev, where = (
+                    ("major" if o.kind != "small" else "minor"),
+                    f"inside the {sa['inner']}",
+                )
             elif o.kind != "small":
                 sev, where = "minor", f"inside the {sa['outer']}"
             else:
                 continue
-            out.append(finding(sc, "objects", "object_in_runway_safety_area", sev, c[0], c[1],
-                               f"{_short(o.name)} ({o.kind}) {where} of runway {r.name}", sa["ref"],
-                               object=o.name, runway=r.name))
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "object_in_runway_safety_area",
+                    sev,
+                    c[0],
+                    c[1],
+                    f"{_short(o.name)} ({o.kind}) {where} of runway {r.name}",
+                    sa["ref"],
+                    object=o.name,
+                    runway=r.name,
+                )
+            )
         for s, p in stands:
             if geo.point_in_poly(p, outer)[0]:
-                out.append(finding(sc, "objects", "stand_in_runway_safety_area", "major", p[0], p[1],
-                                   f"Parking position '{s.name}' lies inside the {sa['outer']} of runway "
-                                   f"{r.name} (no parked aircraft allowed)", sa["ref"]))
+                out.append(
+                    finding(
+                        sc,
+                        "objects",
+                        "stand_in_runway_safety_area",
+                        "major",
+                        p[0],
+                        p[1],
+                        f"Parking position '{s.name}' lies inside the {sa['outer']} of runway "
+                        f"{r.name} (no parked aircraft allowed)",
+                        sa["ref"],
+                    )
+                )
     return out
 
 
@@ -149,20 +201,43 @@ def stands(sc) -> list:
     for k, s in enumerate(S):
         p = P[k]
         hw = span[k] / 2
-        clr = aptdat.stand_clearance_m(span[k])
-        if not paved[k] and (s.kind in ("gate", "hangar") or "jets" in s.equipment or "heavy" in s.equipment):
-            out.append(finding(sc, "objects", "stand_off_pavement", "major", p[0], p[1],
-                               f"{s.kind} '{s.name}' ({s.width_class or 'class ?'}) is not on any paved "
-                               "surface (apt.dat pavement, .pol drape or runway)",
-                               "Plausibility; parking positions sit on aprons"))
+        if not paved[k] and (
+            s.kind in ("gate", "hangar") or "jets" in s.equipment or "heavy" in s.equipment
+        ):
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "stand_off_pavement",
+                    "major",
+                    p[0],
+                    p[1],
+                    f"{s.kind} '{s.name}' ({s.width_class or 'class ?'}) is not on any paved "
+                    "surface (apt.dat pavement, .pol drape or runway)",
+                    "Plausibility; parking positions sit on aprons",
+                )
+            )
         hit = _obstruction(p, s.heading, span[k], structs)
         if hit is not None:
             o, q, along, lat = hit
             sev = "major" if abs(lat) < 0.5 * hw else "minor"
-            out.append(finding(sc, "objects", "stand_obstructed", sev, q[0], q[1],
-                               f"{_short(o.name)} is inside the parked-aircraft envelope of '{s.name}' "
-                               f"({span[k]:.0f} m span; {along:+.0f} m along, {lat:+.0f} m across the stand "
-                               "heading)", regs.STAND_REF, abs(lat), hw, object=o.name))
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "stand_obstructed",
+                    sev,
+                    q[0],
+                    q[1],
+                    f"{_short(o.name)} is inside the parked-aircraft envelope of '{s.name}' "
+                    f"({span[k]:.0f} m span; {along:+.0f} m along, {lat:+.0f} m across the stand "
+                    "heading)",
+                    regs.STAND_REF,
+                    abs(lat),
+                    hw,
+                    object=o.name,
+                )
+            )
         if len(jet_pts) and s.kind == "gate":
             dj = np.linalg.norm(jet_pts - p, axis=1)
             j = int(np.argmin(dj))
@@ -170,29 +245,60 @@ def stands(sc) -> list:
                 to = jet_pts[j] - p
                 ang = geo.ang_diff(geo.heading_of(to), s.heading)
                 if ang > 115.0:
-                    out.append(finding(sc, "objects", "stand_faces_away_from_jetway", "major", p[0], p[1],
-                                       f"Gate '{s.name}' heading {s.heading:.0f} deg points away from its "
-                                       f"jetway {dj[j]:.0f} m away (bearing {geo.heading_of(to):.0f} deg)",
-                                       "Plausibility: nose-in gate faces its boarding bridge",
-                                       ang, 115.0))
+                    out.append(
+                        finding(
+                            sc,
+                            "objects",
+                            "stand_faces_away_from_jetway",
+                            "major",
+                            p[0],
+                            p[1],
+                            f"Gate '{s.name}' heading {s.heading:.0f} deg points away from its "
+                            f"jetway {dj[j]:.0f} m away (bearing {geo.heading_of(to):.0f} deg)",
+                            "Plausibility: nose-in gate faces its boarding bridge",
+                            ang,
+                            115.0,
+                        )
+                    )
     mars = {_mars_base(s.name) for s in S if _mars_base(s.name) != s.name}
     for i in range(len(S)):
-        d = np.linalg.norm(P[i + 1:] - P[i], axis=1)
-        need = (span[i] + span[i + 1:]) / 2
+        d = np.linalg.norm(P[i + 1 :] - P[i], axis=1)
+        need = (span[i] + span[i + 1 :]) / 2
         for jj in np.flatnonzero(d < need * 0.5):
             j = i + 1 + int(jj)
             if _mars_base(S[i].name) in mars or _mars_base(S[j].name) in mars:
-                continue                     # alternate (MARS) positions overlap by design
-            out.append(finding(sc, "objects", "stands_overlap", "minor", P[i][0], P[i][1],
-                               f"Stands '{S[i].name}' and '{S[j].name}' are {d[jj]:.0f} m apart: two "
-                               f"aircraft of their classes cannot park at once", regs.STAND_REF,
-                               float(d[jj]), float(need[jj])))
+                continue  # alternate (MARS) positions overlap by design
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "stands_overlap",
+                    "minor",
+                    P[i][0],
+                    P[i][1],
+                    f"Stands '{S[i].name}' and '{S[j].name}' are {d[jj]:.0f} m apart: two "
+                    f"aircraft of their classes cannot park at once",
+                    regs.STAND_REF,
+                    float(d[jj]),
+                    float(need[jj]),
+                )
+            )
     for o in jets:
         c = o.ring.mean(0)
         if len(P) and np.min(np.linalg.norm(P - c, axis=1)) > 70.0:
-            out.append(finding(sc, "objects", "jetway_without_stand", "minor", c[0], c[1],
-                               f"{_short(o.name)} has no parking position within 70 m",
-                               "Plausibility (apt.dat 1300 row per served gate)", object=o.name))
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "jetway_without_stand",
+                    "minor",
+                    c[0],
+                    c[1],
+                    f"{_short(o.name)} has no parking position within 70 m",
+                    "Plausibility (apt.dat 1300 row per served gate)",
+                    object=o.name,
+                )
+            )
     return out
 
 
@@ -236,9 +342,19 @@ def duplicates_overlaps(sc) -> list:
             continue
         key = (o.name, round(o.e * 2), round(o.n * 2), round(o.heading / 3))
         if key in seen:
-            out.append(finding(sc, "objects", "duplicate_object", "major", o.e, o.n,
-                               f"{_short(o.name)} placed twice at the same spot (z-fighting)",
-                               "Plausibility", object=o.name))
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "duplicate_object",
+                    "major",
+                    o.e,
+                    o.n,
+                    f"{_short(o.name)} placed twice at the same spot (z-fighting)",
+                    "Plausibility",
+                    object=o.name,
+                )
+            )
         seen[key] = o
     obs = [o for o in sc.objects if o.resolved and o.kind == "structure"]
     if len(obs) < 2:
@@ -254,19 +370,38 @@ def duplicates_overlaps(sc) -> list:
         if j1 <= i + 1:
             continue
         cand = np.arange(i + 1, j1)
-        cand = cand[(lo[cand, 1] < hi[i, 1]) & (hi[cand, 1] > lo[i, 1]) & (np.minimum(area[cand], area[i]) > 20)]
+        cand = cand[
+            (lo[cand, 1] < hi[i, 1])
+            & (hi[cand, 1] > lo[i, 1])
+            & (np.minimum(area[cand], area[i]) > 20)
+        ]
         for j in cand:
             a, b = obs[i], obs[j]
-            if (a.datum is not None and a.datum == b.datum) or (abs(a.e - b.e) < 0.5 and abs(a.n - b.n) < 0.5):
-                continue                           # pieces of one AGP group / one multi-part model
+            if (a.datum is not None and a.datum == b.datum) or (
+                abs(a.e - b.e) < 0.5 and abs(a.n - b.n) < 0.5
+            ):
+                continue  # pieces of one AGP group / one multi-part model
             ar = min(area[i], area[j])
             ov = geo.overlap_area(a.ring, b.ring, grid=max(0.5, float(np.sqrt(ar)) / 30))
             if ov > 0.3 * ar:
                 c = (a.ring.mean(0) + b.ring.mean(0)) / 2
-                out.append(finding(sc, "objects", "intersecting_objects", "minor", c[0], c[1],
-                                   f"{_short(a.name)} and {_short(b.name)} footprints overlap "
-                                   f"{ov:.0f} m2 ({100 * ov / ar:.0f}% of the smaller)",
-                                   "Plausibility", ov, 0.3 * ar, object=a.name, other=b.name))
+                out.append(
+                    finding(
+                        sc,
+                        "objects",
+                        "intersecting_objects",
+                        "minor",
+                        c[0],
+                        c[1],
+                        f"{_short(a.name)} and {_short(b.name)} footprints overlap "
+                        f"{ov:.0f} m2 ({100 * ov / ar:.0f}% of the smaller)",
+                        "Plausibility",
+                        ov,
+                        0.3 * ar,
+                        object=a.name,
+                        other=b.name,
+                    )
+                )
     return out
 
 
@@ -288,10 +423,22 @@ def vegetation(sc) -> list:
         if area > 30:
             rw = any(geo.point_in_poly(G[on], g["rect"]).any() for g in sc.runways)
             p = G[on][len(G[on]) // 2]
-            out.append(finding(sc, "objects", "vegetation_on_pavement", "critical" if rw else "major",
-                               p[0], p[1], f"Forest {_short(name)} covers {area:.0f} m2 of pavement",
-                               "Plausibility; FAA AC 150/5300-13B §3.10 / Annex 14 §3.4 (strips free of trees)",
-                               area, 30, object=name))
+            out.append(
+                finding(
+                    sc,
+                    "objects",
+                    "vegetation_on_pavement",
+                    "critical" if rw else "major",
+                    p[0],
+                    p[1],
+                    f"Forest {_short(name)} covers {area:.0f} m2 of pavement",
+                    "Plausibility; FAA AC 150/5300-13B §3.10 / Annex 14 §3.4 (strips "
+                    "free of trees)",
+                    area,
+                    30,
+                    object=name,
+                )
+            )
     return out
 
 

@@ -9,6 +9,7 @@ Sources (``--ortho DIR``, searched recursively; never downloads):
 Reading JPEG/PNG needs Pillow; without it the photo is absent and every
 check that needs it says so.
 """
+
 from __future__ import annotations
 
 import math
@@ -19,6 +20,7 @@ import numpy as np
 
 try:
     from PIL import Image
+
     Image.MAX_IMAGE_PIXELS = None
 except ImportError:  # pragma: no cover
     Image = None
@@ -31,7 +33,7 @@ WM = 20037508.342789244
 def _mercator_px(lat, lon, zl):
     """Global web-mercator pixel ``(x, y)`` at zoom ``zl`` (256 px tiles)."""
     lat = np.clip(np.asarray(lat, float), -85.05, 85.05)
-    n = 256.0 * 2 ** zl
+    n = 256.0 * 2**zl
     x = (np.asarray(lon, float) + 180.0) / 360.0 * n
     s = np.sin(np.radians(lat))
     y = (0.5 - np.log((1 + s) / (1 - s)) / (4 * math.pi)) * n
@@ -41,8 +43,8 @@ def _mercator_px(lat, lon, zl):
 class Photo:
     def __init__(self, root: str | None):
         self.root = root
-        self.chunks: dict[tuple, list] = {}   # (prov, zl) -> [(x0px, y0px, path)]
-        self.world: list = []                 # (path, affine, crs)
+        self.chunks: dict[tuple, list] = {}  # (prov, zl) -> [(x0px, y0px, path)]
+        self.world: list = []  # (path, affine, crs)
         self._img: dict[str, np.ndarray] = {}
         self.note = ""
         if not root:
@@ -56,7 +58,9 @@ class Photo:
                 m = CHUNK.match(f)
                 if m:
                     ty, tx, prov, zl = int(m.group(1)), int(m.group(2)), m.group(3), int(m.group(4))
-                    self.chunks.setdefault((prov, zl), []).append((tx * 256, ty * 256, os.path.join(d, f)))
+                    self.chunks.setdefault((prov, zl), []).append(
+                        (tx * 256, ty * 256, os.path.join(d, f))
+                    )
                     continue
                 base, ext = os.path.splitext(f)
                 if ext.lower() in WORLD_EXT:
@@ -82,7 +86,7 @@ class Photo:
 
     def best_source(self, lat: float, lon: float):
         """Finest chunk set covering the point: ``(prov, zl)`` or ``None``."""
-        for (prov, zl) in sorted(self.chunks, key=lambda k: (-k[1], "low" in k[0])):
+        for prov, zl in sorted(self.chunks, key=lambda k: (-k[1], "low" in k[0])):
             x, y = _mercator_px(lat, lon, zl)
             for x0, y0, _p in self.chunks[(prov, zl)]:
                 if x0 <= x < x0 + 4096 and y0 <= y < y0 + 4096:

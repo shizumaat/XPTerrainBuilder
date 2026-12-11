@@ -2,26 +2,53 @@
 an apt.dat/DSF overlay drawn over it) and shaded 3-D views of the drawn
 terrain with the placed objects.  Every view records how an image box maps
 back to lat/lon (``geo`` json for plan views, world-point npz for 3-D)."""
+
 from __future__ import annotations
 
 import json
 import math
 import os
 
-import numpy as np
-
 import aptdat
 import canvas as CV
+import numpy as np
 import raster
 
-LINE_COL = {1: (255, 222, 0), 2: (235, 200, 0), 3: (255, 170, 0), 4: (255, 50, 40), 5: (255, 140, 0),
-            6: (255, 0, 210), 7: (200, 255, 0), 8: (235, 200, 0), 9: (235, 200, 0), 20: (255, 255, 255),
-            21: (255, 255, 255), 22: (255, 255, 255)}
+LINE_COL = {
+    1: (255, 222, 0),
+    2: (235, 200, 0),
+    3: (255, 170, 0),
+    4: (255, 50, 40),
+    5: (255, 140, 0),
+    6: (255, 0, 210),
+    7: (200, 255, 0),
+    8: (235, 200, 0),
+    9: (235, 200, 0),
+    20: (255, 255, 255),
+    21: (255, 255, 255),
+    22: (255, 255, 255),
+}
 LINE_W = {4: 4.0, 6: 4.0, 5: 3.0}
-LIGHT_COL = {101: (0, 255, 90), 102: (60, 120, 255), 103: (255, 190, 0), 104: (255, 190, 0),
-             105: (160, 230, 0), 106: (255, 30, 30), 107: (0, 255, 90), 108: (160, 230, 0)}
-OBJ_COL = {"ground": (120, 120, 120), "civil": (200, 200, 170), "structure": (215, 215, 222), "facade": (190, 190, 200), "small": (255, 125, 30),
-           "jetway": (230, 90, 230), "frangible": (90, 230, 120), "agp": (215, 215, 222)}
+LIGHT_COL = {
+    101: (0, 255, 90),
+    102: (60, 120, 255),
+    103: (255, 190, 0),
+    104: (255, 190, 0),
+    105: (160, 230, 0),
+    106: (255, 30, 30),
+    107: (0, 255, 90),
+    108: (160, 230, 0),
+}
+OBJ_COL = {
+    "ground": (120, 120, 120),
+    "civil": (200, 200, 170),
+    "structure": (215, 215, 222),
+    "facade": (190, 190, 200),
+    "small": (255, 125, 30),
+    "jetway": (230, 90, 230),
+    "frangible": (90, 230, 120),
+    "agp": (215, 215, 222),
+}
 SEV_COL = {"critical": (255, 0, 0), "major": (255, 140, 0), "minor": (255, 255, 0)}
 
 
@@ -72,8 +99,12 @@ def _overlay(sc, cv, detail=True):
             cv.text(g["thr"][i], end.name)
     A, B, LN, LT, _FI = sc.segs
     lo, hi = cv.c - cv.half, cv.c + cv.half
-    vis = ((np.maximum(A, B) >= lo) & (np.minimum(A, B) <= hi)).all(1) if len(A) else np.zeros(0, bool)
-    for a, b, ln, lt in zip(A[vis], B[vis], LN[vis], LT[vis]):
+    vis = (
+        ((np.maximum(A, B) >= lo) & (np.minimum(A, B) <= hi)).all(1)
+        if len(A)
+        else np.zeros(0, bool)
+    )
+    for a, b, ln, lt in zip(A[vis], B[vis], LN[vis], LT[vis], strict=False):
         bl = aptdat.base_line(int(ln))
         if bl in LINE_COL:
             dash = (6, 5) if bl in (2, 8, 9, 22) else None
@@ -86,15 +117,27 @@ def _overlay(sc, cv, detail=True):
     for name, line in sc.dsf_lines:
         if not detail or not _in_view(cv, line):
             continue
-        if name.lower().endswith(".str"):
-            col = next((c for code, c in LIGHT_COL.items() if f"/{code}_" in name or name.startswith(f"{code}_")),
-                       (255, 255, 160))
+        if name.lower().endswith(".for"):
+            cv.polyline(line, (40, 170, 40), 1.2, dash=(3, 3))
+        elif name.lower().endswith(".str"):
+            col = next(
+                (
+                    c
+                    for code, c in LIGHT_COL.items()
+                    if f"/{code}_" in name or name.startswith(f"{code}_")
+                ),
+                (255, 255, 160),
+            )
             cv.polyline(line, col, 1.0, dash=(2, 6))
         else:
             cv.polyline(line, (255, 235, 120), 1.0)
     for o in sc.objects:
-        if not _in_view(cv, o.ring) or (not detail and o.kind not in ("structure", "facade", "jetway")):
+        if not _in_view(cv, o.ring) or (
+            not detail and o.kind not in ("structure", "facade", "jetway")
+        ):
             continue
+        if np.ptp(o.ring, axis=0).max() > 3 * cv.half and o.kind != "facade":
+            continue  # a km-long mesh outline only clutters the view
         col = OBJ_COL.get(o.kind, (200, 200, 200))
         if not o.resolved:
             cv.dots(np.array([[o.e, o.n]]), (150, 150, 150), 2)
@@ -105,7 +148,11 @@ def _overlay(sc, cv, detail=True):
         span = aptdat.wingspan_m(s.width_class, s.equipment)
         cv.circle(p, span / 2, (120, 200, 255), 1.0, dash=(4, 4))
         h = math.radians(s.heading)
-        cv.polyline(np.array([p, p + 0.4 * span * np.array([math.sin(h), math.cos(h)])]), (120, 200, 255), 2.0)
+        cv.polyline(
+            np.array([p, p + 0.4 * span * np.array([math.sin(h), math.cos(h)])]),
+            (120, 200, 255),
+            2.0,
+        )
         if detail:
             cv.text(p, s.name[:10], (150, 210, 255))
     for j in sc.ap.jetways:
@@ -114,8 +161,15 @@ def _overlay(sc, cv, detail=True):
     for s in sc.ap.signs:
         p = sc.frame.en(s.lat, s.lon)
         t = s.text
-        col = (255, 40, 40) if "{@R}" in t else (255, 230, 0) if "{@Y}" in t else (30, 30, 30) \
-            if "{@L}" in t else (240, 240, 240)
+        col = (
+            (255, 40, 40)
+            if "{@R}" in t
+            else (255, 230, 0)
+            if "{@Y}" in t
+            else (30, 30, 30)
+            if "{@L}" in t
+            else (240, 240, 240)
+        )
         cv.dots(p[None], (255, 230, 0), 4.5)
         cv.dots(p[None], col, 3.0)
     for lo in sc.ap.light_objects:
@@ -129,11 +183,17 @@ def _overlay(sc, cv, detail=True):
 
 def save_plan(cv, path: str, meta: dict) -> dict:
     cv.save(path)
-    return {"kind": "plan", "centre": [float(cv.c[0]), float(cv.c[1])], "half_m": cv.half,
-            "size": cv.size, **meta}
+    return {
+        "kind": "plan",
+        "centre": [float(cv.c[0]), float(cv.c[1])],
+        "half_m": cv.half,
+        "size": cv.size,
+        **meta,
+    }
 
 
 # --- 3-D -------------------------------------------------------------------
+
 
 def site_tris(sc, centre, radius: float):
     """Ground + object triangles about ``centre`` (site frame), colours, ground mask."""
@@ -168,7 +228,7 @@ def site_tris(sc, centre, radius: float):
         cols.append(np.tile(OBJ_COL.get(o.kind, (200, 200, 200)), (len(t), 1)))
     tris = np.concatenate(parts)
     ground = np.zeros(len(tris), bool)
-    ground[:len(g)] = True
+    ground[: len(g)] = True
     return tris, np.concatenate(cols).astype(np.uint8), ground, c3
 
 
@@ -204,12 +264,18 @@ def render_3d(sc, centre, radius, view: str, size=(1100, 760)):
         tris, col, ground = tris[ground], col[ground], ground[ground]
 
     def photo(e, n):
-        return sc.photo_en(e + c3[0], n + c3[1]) if sc.photo.available else np.full((len(e), 3), np.nan)
+        return (
+            sc.photo_en(e + c3[0], n + c3[1])
+            if sc.photo.available
+            else np.full((len(e), 3), np.nan)
+        )
 
     if v == "top":
         cam = raster.top_camera(radius, size[1])
     else:
-        cam = raster.orbit_camera(radius, COMPASS.get(v, 45), 12.0 if low else 35.0, size[0], size[1], 0.0)
+        cam = raster.orbit_camera(
+            radius, COMPASS.get(v, 45), 12.0 if low else 35.0, size[0], size[1], 0.0
+        )
     shadow = raster.ShadowMap(tris, radius, 1000)
     vw = raster.render(view, cam, tris, col, ground, photo, shadow)
     world = vw.world.copy()
@@ -223,8 +289,13 @@ def save_3d(rgb, world, path: str, meta: dict) -> dict:
     CV.write_png(path, rgb)
     wpath = path[:-4] + ".world.npz"
     np.savez_compressed(wpath, world=world[::4, ::4].astype(np.float32))
-    return {"kind": "3d", "world": os.path.basename(wpath), "stride": 4,
-            "size": [int(rgb.shape[1]), int(rgb.shape[0])], **meta}
+    return {
+        "kind": "3d",
+        "world": os.path.basename(wpath),
+        "stride": 4,
+        "size": [int(rgb.shape[1]), int(rgb.shape[0])],
+        **meta,
+    }
 
 
 def box_to_en(view_meta: dict, box, img_dir: str):
@@ -238,7 +309,7 @@ def box_to_en(view_meta: dict, box, img_dir: str):
     H, W = w.shape[:2]
     i0, i1 = sorted((int(np.clip(y0 * H, 0, H - 1)), int(np.clip(y1 * H, 0, H - 1))))
     j0, j1 = sorted((int(np.clip(x0 * W, 0, W - 1)), int(np.clip(x1 * W, 0, W - 1))))
-    pts = w[i0:i1 + 1, j0:j1 + 1].reshape(-1, 3)
+    pts = w[i0 : i1 + 1, j0 : j1 + 1].reshape(-1, 3)
     pts = pts[np.isfinite(pts).all(1)]
     return np.median(pts[:, :2], axis=0) if len(pts) else None
 

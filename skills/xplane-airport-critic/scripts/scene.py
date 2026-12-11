@@ -1,17 +1,17 @@
 """Load one airport's review scene: apt.dat, the pack's DSF overlay, the
 base-mesh terrain and the orthophoto, all in one local metre frame."""
+
 from __future__ import annotations
 
 import dataclasses as dc
 import math
 import os
 
-import numpy as np
-
 import aptdat
 import assets as A
 import dsf
 import geo
+import numpy as np
 import photo as PH
 import raster
 
@@ -22,33 +22,33 @@ HEIGHT_MPP = 2.0
 @dc.dataclass
 class Obj:
     name: str
-    kind: str            # structure | small | jetway | frangible | facade | agp
+    kind: str  # structure | small | jetway | frangible | facade | agp
     e: float
     n: float
     heading: float
-    msl: float           # NaN = placed on the ground
-    ring: np.ndarray     # plan footprint, local metres (absolute)
+    msl: float  # NaN = placed on the ground
+    ring: np.ndarray  # plan footprint, local metres (absolute)
     ymin: float = 0.0
     ymax: float = 0.0
-    tris: np.ndarray | None = None   # placed (e, n, up) about the anchor
+    tris: np.ndarray | None = None  # placed (e, n, up) about the anchor
     resolved: bool = True
     source: str = "dsf"
-    datum: tuple | None = None       # where X-Plane reads the ground height (AGP group point)
+    datum: tuple | None = None  # where X-Plane reads the ground height (AGP group point)
 
 
 @dc.dataclass
 class Scene:
     ap: aptdat.Airport
     frame: geo.Frame
-    extent: tuple                      # (e0, n0, e1, n1)
+    extent: tuple  # (e0, n0, e1, n1)
     runways: list
-    pavement: list                     # [rings] from apt.dat 110
-    drapes: list                       # [(name, rings)] DSF .pol
-    segs: tuple                        # aptdat.line_segments
+    pavement: list  # [rings] from apt.dat 110
+    drapes: list  # [(name, rings)] DSF .pol
+    segs: tuple  # aptdat.line_segments
     objects: list
-    forests: list                      # [(name, rings)] outer + holes
-    dsf_lines: list                    # [(name, (k,2))] .lin / .str
-    tris: np.ndarray                   # terrain (m, 3, 3) local
+    forests: list  # [(name, rings)] outer + holes
+    dsf_lines: list  # [(name, (k,2))] .lin / .str
+    tris: np.ndarray  # terrain (m, 3, 3) local
     zgrid: np.ndarray | None
     photo: PH.Photo
     notes: list
@@ -89,11 +89,12 @@ class Scene:
             y = ys[rows][:, None]
             cond = (A[None, :, 1] > y) != (B[None, :, 1] > y)
             with np.errstate(divide="ignore", invalid="ignore"):
-                xi = A[None, :, 0] + (y - A[None, :, 1]) * (B[None, :, 0] - A[None, :, 0]) \
-                    / (B[None, :, 1] - A[None, :, 1])
+                xi = A[None, :, 0] + (y - A[None, :, 1]) * (B[None, :, 0] - A[None, :, 0]) / (
+                    B[None, :, 1] - A[None, :, 1]
+                )
             for k, i in enumerate(rows):
                 xs = np.sort(xi[k][cond[k]])
-                for a, b in zip(xs[0::2], xs[1::2]):
+                for a, b in zip(xs[0::2], xs[1::2], strict=False):
                     j0 = int(max(0, math.ceil((a - e0) / HEIGHT_MPP - 0.5)))
                     j1 = int(min(W, math.floor((b - e0) / HEIGHT_MPP - 0.5) + 1))
                     if j1 > j0:
@@ -123,8 +124,15 @@ class Scene:
         return out
 
 
-def load(packs: list[str], icao: str | None, mesh_dirs: list[str], ortho: str | None,
-         xplane: str | None, cifp: str | None, work: str) -> list[Scene]:
+def load(
+    packs: list[str],
+    icao: str | None,
+    mesh_dirs: list[str],
+    ortho: str | None,
+    xplane: str | None,
+    cifp: str | None,
+    work: str,
+) -> list[Scene]:
     aps = []
     for pack in packs:
         p = os.path.join(pack, "Earth nav data", "apt.dat")
@@ -177,14 +185,16 @@ def _scene(pack, packs, ap, mesh_dirs, ph, ast, cifp_path) -> Scene:
             _overlay(d, pk, fr, box_ll, ast, objects, drapes, forests, dsf_lines)
     tris = np.zeros((0, 3, 3))
     for md in mesh_dirs:
-        for path in (dsf.find_dsfs(md, tiles) if os.path.isdir(md) else [md]):
+        for path in dsf.find_dsfs(md, tiles) if os.path.isdir(md) else [md]:
             try:
                 t, _uv, _d, _defs = dsf.mesh_triangles(path, box_ll)
             except dsf.DsfError as ex:
                 notes.append(str(ex))
                 continue
             if len(t) and (t[..., 2] < -30000).all():
-                notes.append(f"{path}: elevations come from a raster DEM (not read): terrain skipped")
+                notes.append(
+                    f"{path}: elevations come from a raster DEM (not read): terrain skipped"
+                )
                 continue
             en = fr.en(t[..., 1], t[..., 0])
             tris = np.concatenate([tris, np.concatenate([en, t[..., 2:3]], -1)])
@@ -198,22 +208,46 @@ def _scene(pack, packs, ap, mesh_dirs, ph, ast, cifp_path) -> Scene:
     if not ph.available:
         notes.append(f"orthophoto: {ph.note}")
     cif = read_cifp(cifp_path, ap.icao) if cifp_path else {}
-    sc = Scene(ap, fr, extent, runways, pavement, drapes, aptdat.line_segments(ap, fr), objects,
-               forests, dsf_lines, tris, zgrid, ph, notes, cif)
+    sc = Scene(
+        ap,
+        fr,
+        extent,
+        runways,
+        pavement,
+        drapes,
+        aptdat.line_segments(ap, fr),
+        objects,
+        forests,
+        dsf_lines,
+        tris,
+        zgrid,
+        ph,
+        notes,
+        cif,
+    )
     return sc
 
 
 def _overlay(d, pack, fr, box_ll, ast, objects, drapes, forests, dsf_lines):
     w, s, e, n = box_ll
-    O = d.objects
-    if len(O):
-        keep = (O[:, 1] >= w) & (O[:, 1] <= e) & (O[:, 2] >= s) & (O[:, 2] <= n)
-        for row in O[keep]:
+    objs = d.objects
+    if len(objs):
+        keep = (objs[:, 1] >= w) & (objs[:, 1] <= e) & (objs[:, 2] >= s) & (objs[:, 2] <= n)
+        for row in objs[keep]:
             di = int(row[0])
             name = d.object_defs[di] if di < len(d.object_defs) else f"#{di}"
             en = fr.en(row[2], row[1])
-            _add_object(objects, ast, pack, name, float(en[0]), float(en[1]), float(row[3]),
-                        float(row[4]), "dsf")
+            _add_object(
+                objects,
+                ast,
+                pack,
+                name,
+                float(en[0]),
+                float(en[1]),
+                float(row[3]),
+                float(row[4]),
+                "dsf",
+            )
     for poly in d.polygons:
         di = poly["def"]
         name = d.polygon_defs[di] if di < len(d.polygon_defs) else f"#{di}"
@@ -228,13 +262,30 @@ def _overlay(d, pack, fr, box_ll, ast, objects, drapes, forests, dsf_lines):
         if ext == ".pol":
             drapes.append((name, rings))
         elif ext == ".for":
-            forests.append((name, rings))
+            if poly["param"] < 256:  # fill mode 0 = area; 1/2 = trees along a line / at points
+                forests.append((name, rings))
+            else:
+                dsf_lines.append((name, rings[0]))
         elif ext in (".lin", ".str"):
             dsf_lines.append((name, rings[0]))
         elif ext == ".fac":
             h = float(poly["param"]) if poly["param"] < 65535 else 10.0
-            objects.append(Obj(name, "facade", float(rings[0][:, 0].mean()), float(rings[0][:, 1].mean()),
-                               0.0, math.nan, rings[0], 0.0, h, None, True, "dsf"))
+            objects.append(
+                Obj(
+                    name,
+                    "facade",
+                    float(rings[0][:, 0].mean()),
+                    float(rings[0][:, 1].mean()),
+                    0.0,
+                    math.nan,
+                    rings[0],
+                    0.0,
+                    h,
+                    None,
+                    True,
+                    "dsf",
+                )
+            )
         elif ext == ".agp":
             _add_agp(objects, ast, pack, name, rings[0][0], float(poly["param"]))
 
@@ -248,8 +299,22 @@ def _add_object(objects, ast, pack, name, e, n, heading, msl, source):
         objects.append(Obj(name, kind, e, n, heading, msl, ring, 0, 0, None, False, source))
         return
     ring = A.footprint(mesh, heading) + np.array([e, n])
-    objects.append(Obj(name, A.classify(name, mesh.reach, mesh), e, n, heading, msl, ring,
-                       mesh.ymin, mesh.ymax, A.placed_tris(mesh, heading), True, source))
+    objects.append(
+        Obj(
+            name,
+            A.classify(name, mesh.reach, mesh),
+            e,
+            n,
+            heading,
+            msl,
+            ring,
+            mesh.ymin,
+            mesh.ymax,
+            A.placed_tris(mesh, heading),
+            True,
+            source,
+        )
+    )
 
 
 def _add_agp(objects, ast, pack, name, en, heading):
@@ -257,16 +322,36 @@ def _add_agp(objects, ast, pack, name, en, heading):
     agp = ast.agp(path)
     e, n = float(en[0]), float(en[1])
     if agp is None:
-        objects.append(Obj(name, "agp", e, n, heading, math.nan,
-                           geo.rect((e, n), np.array([0, 1.0]), 2.0, 2.0), resolved=False, source="agp"))
+        objects.append(
+            Obj(
+                name,
+                "agp",
+                e,
+                n,
+                heading,
+                math.nan,
+                geo.rect((e, n), np.array([0, 1.0]), 2.0, 2.0),
+                resolved=False,
+                source="agp",
+            )
+        )
         return
     for pe, pn, rot, h, i, _draped in agp.pieces:
         if not 0 <= i < len(agp.objects):
             continue
         de, dn = geo.rotate_cw(pe, pn, heading)
         before = len(objects)
-        _add_object(objects, ast, pack, agp.objects[i], e + float(de), n + float(dn),
-                    heading + rot, math.nan, f"agp:{os.path.basename(name)}")
+        _add_object(
+            objects,
+            ast,
+            pack,
+            agp.objects[i],
+            e + float(de),
+            n + float(dn),
+            heading + rot,
+            math.nan,
+            f"agp:{os.path.basename(name)}",
+        )
         if len(objects) > before:
             objects[-1].datum = (e, n)
         if len(objects) > before and h:
@@ -280,6 +365,7 @@ def read_cifp(path: str, icao: str) -> dict:
     """X-Plane CIFP ``RWY:`` records of one airport: ``{"RW09L": (lat, lon)}``
     plus ``"_approaches"``: ``{runway: set(kinds)}`` from ``APPCH:`` rows."""
     import re
+
     if os.path.isdir(path):
         path = os.path.join(path, f"{icao}.dat")
     if not os.path.isfile(path):
@@ -294,7 +380,10 @@ def read_cifp(path: str, icao: str) -> dict:
                 if m:
                     la = int(m.group(2)) + int(m.group(3)) / 60 + int(m.group(4)) / 360000
                     lo = int(m.group(6)) + int(m.group(7)) / 60 + int(m.group(8)) / 360000
-                    out[rid] = (la * (-1 if m.group(1) == "S" else 1), lo * (-1 if m.group(5) == "W" else 1))
+                    out[rid] = (
+                        la * (-1 if m.group(1) == "S" else 1),
+                        lo * (-1 if m.group(5) == "W" else 1),
+                    )
             elif ln.startswith("APPCH:"):
                 f = ln[6:].split(",")
                 if len(f) > 2:

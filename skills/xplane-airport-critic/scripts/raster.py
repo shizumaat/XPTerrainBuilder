@@ -4,6 +4,7 @@ metres and lat/lon exactly, oblique views included).
 
 Frame: ``(e, n, z)`` metres east / north / up about the site.
 """
+
 from __future__ import annotations
 
 import dataclasses as dc
@@ -20,7 +21,7 @@ SKY = (196, 214, 232)
 
 @dc.dataclass
 class Camera:
-    kind: str            # "ortho" | "persp"
+    kind: str  # "ortho" | "persp"
     eye: np.ndarray
     fwd: np.ndarray
     W: int
@@ -41,22 +42,37 @@ class Camera:
         rel = P - self.eye
         x, y, d = rel @ right, rel @ up, rel @ self.fwd
         if self.kind == "ortho":
-            return np.stack([self.W / 2 + x / self.mpp, self.H / 2 - y / self.mpp], -1), -d, np.ones_like(d)
+            return (
+                np.stack([self.W / 2 + x / self.mpp, self.H / 2 - y / self.mpp], -1),
+                -d,
+                np.ones_like(d),
+            )
         f = (self.W / 2) / math.tan(math.radians(self.fov_deg) / 2)
         dd = np.where(d > 1e-3, d, np.nan)
         return np.stack([self.W / 2 + f * x / dd, self.H / 2 - f * y / dd], -1), 1.0 / dd, 1.0 / dd
 
 
 def top_camera(half_m: float, size: int) -> Camera:
-    return Camera("ortho", np.array([0.0, 0.0, 5000.0]), np.array([0.0, 0.0, -1.0]),
-                  size, size, mpp=2.0 * half_m / size)
+    return Camera(
+        "ortho",
+        np.array([0.0, 0.0, 5000.0]),
+        np.array([0.0, 0.0, -1.0]),
+        size,
+        size,
+        mpp=2.0 * half_m / size,
+    )
 
 
 def orbit_camera(radius_m, az_deg, el_deg, W, H, z_look, fov_deg=50.0) -> Camera:
     dist = 1.15 * radius_m / math.tan(math.radians(fov_deg) / 2)
     a, e = math.radians(az_deg), math.radians(el_deg)
-    eye = np.array([dist * math.cos(e) * math.sin(a), dist * math.cos(e) * math.cos(a),
-                    z_look + dist * math.sin(e)])
+    eye = np.array(
+        [
+            dist * math.cos(e) * math.sin(a),
+            dist * math.cos(e) * math.cos(a),
+            z_look + dist * math.sin(e),
+        ]
+    )
     fwd = np.array([0.0, 0.0, z_look]) - eye
     return Camera("persp", eye, fwd / np.linalg.norm(fwd), W, H, fov_deg=fov_deg)
 
@@ -145,6 +161,7 @@ class ShadowMap:
     def __init__(self, tris, radius_m, size=1400):
         s = sun_vector()
         self.cam = Camera("ortho", s * 5000.0, -s, size, size, mpp=3.2 * radius_m / size)
+        self.bias = max(SHADOW_BIAS_M, 1.5 * self.cam.mpp)  # no acne on gentle slopes
         xy, key, _q = self.cam.project(tris)
         ids, lam = rasterise(xy, key, size, size)
         self.depth = np.full(ids.shape, -np.inf)
@@ -155,7 +172,7 @@ class ShadowMap:
         xy, key, _q = self.cam.project(P)
         ix = np.clip(xy[:, 0].astype(np.int64), 0, self.cam.W - 1)
         iy = np.clip(xy[:, 1].astype(np.int64), 0, self.cam.H - 1)
-        return key >= self.depth[iy, ix] - SHADOW_BIAS_M
+        return key >= self.depth[iy, ix] - self.bias
 
 
 @dc.dataclass

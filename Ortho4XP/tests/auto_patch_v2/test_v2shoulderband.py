@@ -19,7 +19,7 @@ from auto_patch_v2.law.tables import cliff_grade
 from auto_patch_v2.verify.census import DEFECT_KEYS, READERS
 from auto_patch_v2.verify.frame import Patch, Shape
 from auto_patch_v2.verify.runway import runway_step
-from auto_patch_v2.verify.steps import _edges, _step_rows, mid_edge_step
+from auto_patch_v2.verify.steps import _edges, _step_rows, _mid_edge_probes, mid_edge_step
 
 LAT0, LON0 = 0.0, 0.0
 
@@ -90,8 +90,7 @@ def test_the_options_are_an_extension_not_a_fork():
     p = _two_faces(0.95)
     ins = p.law.tables.emit.instrument
     edges = _edges(p)
-    probes = [(sh, (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])), 0.5 * (za + zb))
-              for sh, a, b, za, zb in edges]
+    probes = _mid_edge_probes(edges)
     plain = _step_rows(p, "mid_edge_step", probes, edges, ins.edge_search_m,
                        ins.step_contact_tol_m, p.law.tables.emit.materiality.step_m)
     assert plain == mid_edge_step(p)

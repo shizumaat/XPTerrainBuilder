@@ -50,9 +50,14 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   MSL seat where they agree (``_soft_bodies``; owner RULINGS 2026-12-10e:
   HECA's ground plates anchored a kilometre off and 6-37 m over their
   ground);
-* everything else -- rows holding a connector, bridge, pit or shell part, a
-  free line with no rigid part, an isolated group alone, or a building group
-  with no published zero -- stays with the per-body chain, counted by why.
+* everything else -- a pack cut's frame row (its ``object floor frame``
+  seat: the ground was cut to that frame's zero, and the chain seats its
+  bodies there and its decks flush with what they carry, class pit,
+  12-04a (6); #2432: LGAV's trench floor plates read the taxiway deck over
+  them as their airside door line and floated 10 m), rows holding a
+  connector, bridge, pit or shell part, a free line with no rigid part, an
+  isolated group alone, or a building group with no published zero --
+  stays with the per-body chain, counted by why.
 
 Nothing here names a pack, an object or an airport.
 """
@@ -372,6 +377,10 @@ class _Ctx:
         self.storey_m, self.touch_m = storey_m, touch_m
         self.plan, self.groups = plan, None
         self.by_gid = {int(r.gid): r for r in records}
+        # a pack cut's frame row: the chain seats its bodies at the frame's
+        # zero (``placement_plan``'s ``_floor_zero``, class pit, 12-04a (6))
+        from .terrain_shaped import frame_zeros
+        self.frames = frozenset(frame_zeros(getattr(plan, "authored_seats", ()) or ()))
         self.cuts: dict = {}
         self.directives: dict = {}
         self.counts: collections.Counter = collections.Counter()
@@ -406,6 +415,8 @@ def _route(m: _t.Any, ctx: _Ctx) -> str:
     cls = [(ctx.rec_of.get(int(p.pid)), p) for p in m.parts]
     if not cls:
         return "chain_no_parts"
+    if str(m.id) in ctx.frames:
+        return "chain_frame"
     if any(r is not None and r.cls in _CHAIN_CLASSES for r, _p in cls):
         return "chain_excepted"
     rigid = [r for r, _p in cls if r is not None and r.cls in _SEATED]

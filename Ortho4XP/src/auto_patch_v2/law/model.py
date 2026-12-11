@@ -934,6 +934,9 @@ class Seam:
     ask_reach_m: float
     #: the mesh's tile-edge segments per degree (``constraints/seams``)
     edge_segments: int
+    #: owner RULINGS 2026-12-11: a structure cut's faces cross the band
+    #: (``planar/seam_carry``)
+    carry_structure_cuts: bool = True
 
 
 @_dc.dataclass(frozen=True)

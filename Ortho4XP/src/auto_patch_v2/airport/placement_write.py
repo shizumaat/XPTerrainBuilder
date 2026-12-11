@@ -315,6 +315,18 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                       | frozenset(m.index for m in gantry)
                       | frozenset(m.index for m in (getattr(gw, "msl", ()) or ())),
                       write=write_cuts)
+    # #2432 (l2432b): a pack cut's deck row with no parts (its slabs alone)
+    # is seated by its own deck pieces, the seats its riders ride
+    from .frame_deck_rows import frame_deck_rows as _frame_deck_rows
+    fd = _frame_deck_rows(dump, _auth, getattr(rebake_plan, "units", ()) or (), surface,
+                          pack_root, step_m=abutment_step_m, on_fraction=deck_on_fraction,
+                          tol_m=split_tol_m, write=write_cuts,
+                          written=frozenset(s.placement.index for s in splits + tr.splits)
+                          | tr.rows | frozenset(m.index for m in gantry)
+                          | frozenset(m.index for m in (getattr(gw, "msl", ()) or ())))
+    kept = tuple(k for k in kept if k.index not in fd.rows)
+    tr = _dc.replace(tr, splits=tr.splits + fd.splits, msl=tr.msl + fd.msl,
+                     files=tr.files + fd.files, counts={**tr.counts, **fd.counts})
     splits = splits + tr.splits
     conversions, msl, riders, counts_extra = dump_rows(
         dump, rebake_plan, ss, splits, surface, pack_root, tol_m=hard_tol_m,
@@ -492,7 +504,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     # issue #1730: a terrain-shaped hard deck's row is seated at its DEM fit
     from . import terrain_shaped as _ts
     _split_ix = frozenset(s.placement.index for s in splits)
-    terrain = _ts.row_seats(dump, _records, _split_ix)
+    # a row a trench / frame-deck pass seated (``trench``) is that pass's
+    terrain = _ts.row_seats(dump, _records, _split_ix | frozenset(m.index for m in trench))
     # an adapted lifted row moves only where that changes something (14g (2))
     _adapted = tuple(m for m in terrain if m.why == _ts.ADAPTED_WHY)
     terrain = (tuple(m for m in terrain if m.why != _ts.ADAPTED_WHY)

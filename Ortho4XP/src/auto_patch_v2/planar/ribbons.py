@@ -168,14 +168,24 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     faces: list[tuple[Polygon, Region]] = []
     dropped = 0
     dropped_seam = 0
+    # owner RULINGS 2026-12-11: a STRUCTURE CUT's face stands in the band
+    # (``planar/seam_carry``); every other band face is the DEM's (§38)
+    from .seam_carry import carry_roles
+    carry = carry_roles(law) if bands else frozenset()
     for poly in polys:
-        if bands and any(b.contains(poly.representative_point()) for b in bands):
+        in_band = bool(bands) and any(b.contains(poly.representative_point())
+                                      for b in bands)
+        if in_band and not carry:
             dropped_seam += 1
             continue
         hits = tree.query(poly, predicate="intersects")
         if air_f is not None and not air_p.contains(poly.representative_point()):
             hits = [j for j in hits if regions[int(j)].role not in rolled]
         best, best_a = _claiming_region(poly, regions, hits, law)
+        if in_band and (best is None or best_a < 0.5 * poly.area
+                        or best.role not in carry):
+            dropped_seam += 1
+            continue
         if best is None or best_a < 0.5 * poly.area:
             dropped += 1
             continue

@@ -251,6 +251,25 @@ def test_unseated_line_and_connector_rows_stay_on_the_chain():
     assert G.rest_of(plan, gw) is plan
 
 
+def test_a_pack_cuts_frame_row_stays_on_the_chain():
+    """#2432: a row the patch half seats by its frame (``object floor
+    frame``: the ground was cut to that frame's zero) is the chain's, class
+    pit (12-04a (6)), even where its parts are building groups -- LGAV's
+    trench floor plates read the taxiway deck over them as their door line
+    and were written 10 m up; another row of the same groups is G4's."""
+    plan = _plan([Unit("unit:0", _LL, 0.0, (
+        _member(0, [_part(1), _part(2, 1)]), _member(1, [_part(3)])))],
+        [_rec(1, (1,), z0=88.25, source="airside", off=((0, 0.0),)),
+         _rec(2, (2, 3), z0=78.6, off=((0, 0.0), (1, 0.0)))])
+    plan = dataclasses.replace(plan, authored_seats=(
+        {"id": "dsf:obj0", "resource": "a.obj", "datum": "object_floor",
+         "seat": "object floor frame", "elevation": 77.352},))
+    gw = G.write_groups(plan, _dump(2), _flat(66.1), tol_m=0.25, reach_m=50.0)
+    assert gw.counts["g4_chain_frame"] == 1 and gw.taken_ids == {"dsf:obj1"}
+    assert [m.index for m in gw.msl] == [1] and not gw.splits
+    assert [m.id for u in G.rest_of(plan, gw).units for m in u.members] == ["dsf:obj0"]
+
+
 def test_groups_within_the_bar_share_a_body():
     """I3: a row is cut only between bodies whose heights differ by more
     than the visibility bar (0.05 m when both seats are on pavement)."""

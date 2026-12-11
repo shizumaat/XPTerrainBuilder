@@ -91,6 +91,7 @@ from .door_ramps import door_groups, sunken_groups
 from .wall_corridor_ramps import wall_corridor_groups
 from .wall_slope import slope_sides
 from .plate_bays import plate_bays
+from .seam_carry import carried_vertices, exact_keys
 
 __all__ = ["BuildStats", "build", "level_counts"]
 
@@ -788,8 +789,14 @@ def build(airport: Airport, classification: Classification, law: Law,
         print(f"  [planar] {held.line()}")
     dp = frame.identity_dp
     vertices: dict[int, Vertex] = {}
+    # owner RULINGS 2026-12-11: a carried structure cut's vertex on the
+    # graticule line takes its exact value (``planar/seam_carry``)
+    exact = exact_keys(carried_vertices(arr.faces, arr.seam_bands, vertices_xy,
+                                        0.6 * arr.grid_m),
+                       lat, lon, law, 0.6 * arr.grid_m)
     for v, p in enumerate(vertices_xy):
-        key: Key = (round(float(lat[v]), dp), round(float(lon[v]), dp))
+        la_v, lo_v = exact.get(v, (lat[v], lon[v]))
+        key: Key = (round(float(la_v), dp), round(float(lo_v), dp))
         z = targets.get(v, float(zs[v]))
         vertices[v] = Vertex(v, p, key, None if math.isnan(z) else z,
                              tuple(sorted(incident[v])))
@@ -1002,7 +1009,9 @@ def _seam_vertices(arr: Arrangement, vxy: list[XY]) -> frozenset[int]:
         pt = Point(p)
         if any(e.distance(pt) <= tol for e in edges):
             out.add(v)
-    return frozenset(out)
+    # owner RULINGS 2026-12-11: a carried structure cut's vertices are its
+    # own law's, never DEM pins (``planar/seam_carry``)
+    return frozenset(out) - carried_vertices(arr.faces, arr.seam_bands, vxy, tol)
 
 
 def _t_vertices(pm: PlanarMap) -> int:

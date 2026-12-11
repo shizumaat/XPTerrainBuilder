@@ -1282,7 +1282,7 @@ def member_rows(args, patch, sidecar, drawn, claims, pristine, tile, trench=((),
     or not) over ``drawn`` -- the drawn tile or the predicted patch alike;
     ``args.sites`` (``drawn_gate.parse_site`` tuples) limits the site
     rows."""
-    zero = drawn_members.written_zeros(drawn, pristine, tile, stem)
+    zero = drawn_members.written_zeros(drawn, pristine, tile, stem, trench[1])
     levels = level_floors(sidecar)
     sites = read_sites(patch, sidecar, args.radius)
     want = getattr(args, "sites", None)

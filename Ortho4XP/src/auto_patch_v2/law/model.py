@@ -1325,6 +1325,9 @@ def _check_cross_refs(t: LawTables) -> None:
         if r not in roles:
             raise LawError(f"precedence.authority.order: unknown role {r!r}")
     _check_terrace(t.emit.terrace, roles, LawError)
+    for r in t.flat_pack.plate.roles:
+        if r not in roles:
+            raise LawError(f"flat_pack.plate.roles: unknown role {r!r}")
     # §31: thresholds ordered, range real, EVERY family classed
     _check_cockpit(t.emit.cockpit, t.families, LawError, t)
     # THE PROFILE WINDOW IS THE SCALE OF THE K LAW (spec §21.2 (1)): the

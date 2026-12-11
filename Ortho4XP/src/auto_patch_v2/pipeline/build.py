@@ -967,6 +967,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         # against constants.  Everything below reads the full map.
         t = time.perf_counter()
         _pulse.tick("the last stage: the gap pieces")
+        from ..constraints.group_plate import plate_levels
         from .late_stage import run_last_stages
         _base_rep = design_rep
         # the last stage re-mints the held registry (its own prefix run): the
@@ -985,7 +986,10 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
             pm, sol, _late = run_last_stages(
                 cl_gaps, airport, law, derive,
                 {"pm": pm, "z": sol.z, "pin_yield": _pin_yield,
-                 "hard_conflict": hard_conflict, "cs": cs},
+                 "hard_conflict": hard_conflict, "cs": cs,
+                 # RULINGS 2026-12-11a: the group plates at their solved levels
+                 "plates": plate_levels((design_rep.reach_seed or {}).get("group_seat"),
+                                        pm, sol.z)},
                 rules=load_rules(), options=cfg.options,
                 out=lambda m: _say(f"[{icao}] {m}", out), records=_late_records)
         _solve_clk.extend(_late_clk)

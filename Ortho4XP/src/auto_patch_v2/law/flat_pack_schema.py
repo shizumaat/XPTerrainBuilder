@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import dataclasses as _dc
 
-__all__ = ["FlatPackDetector", "FlatPack", "check_flat_pack"]
+__all__ = ["FlatPackDetector", "FlatPackPlate", "FlatPack", "check_flat_pack"]
 
 
 @_dc.dataclass(frozen=True)
@@ -23,12 +23,26 @@ class FlatPackDetector:
 
 
 @_dc.dataclass(frozen=True)
+class FlatPackPlate:
+    """THE GROUP PLATE (owner RULINGS 2026-12-11a): on a pack that ships
+    ``1302 flatten 1`` every seated group's whole area is one flat pad.
+    ``close_m`` closes the group's own footprint (courtyards, bays, the
+    ground between its parts), ``margin_m`` reaches past it, and a vertex
+    whose every face has one of ``roles`` stands on the plate."""
+
+    close_m: float
+    margin_m: float
+    roles: tuple[str, ...]
+
+
+@_dc.dataclass(frozen=True)
 class FlatPack:
     """flat_pack.toml.  ``terrace`` is the phase gate (spec §5): false
-    while the detector only REPORTS."""
+    while the detector only REPORTS; ``plate`` the group plate (12-11a)."""
 
     detector: FlatPackDetector
     terrace: bool
+    plate: FlatPackPlate
 
 
 def check_flat_pack(fp: FlatPack, error: type[Exception]) -> None:
@@ -43,3 +57,6 @@ def check_flat_pack(fp: FlatPack, error: type[Exception]) -> None:
         raise error(f"flat_pack.detector.grounded_band_m {d.grounded_band_m!r} < 0")
     if d.min_members < 1:
         raise error(f"flat_pack.detector.min_members {d.min_members!r} < 1")
+    p = fp.plate
+    if p.close_m < 0.0 or p.margin_m < 0.0:
+        raise error(f"flat_pack.plate close_m {p.close_m!r} / margin_m {p.margin_m!r} < 0")

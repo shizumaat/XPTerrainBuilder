@@ -715,8 +715,8 @@ def _welded(planar: PlanarMap, law: Law, cs: _t.Any, const: _t.Container[int]
 
 
 def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.Any,
-             levels: _t.Mapping[int, float], free: _t.Collection[int] = ()
-             ) -> "tuple[_t.Any, dict]":
+             levels: _t.Mapping[int, float], free: _t.Collection[int] = (),
+             airport: _t.Any = None) -> "tuple[_t.Any, dict]":
     """``cs`` with every pad face of ``seats`` at ``z0 + y_k`` (module doc,
     THE PINS), and the counts.  A seat that STAGE 2 places (:data:`FREE`:
     the level its groundside pavement reaches) is held RIGID instead -- each
@@ -724,7 +724,10 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     ``datums`` (gid -> (vertex, y_k)) -- and keeps its rows.  ``free``:
     stage 1's vertices a rewrite before this one handed to stage 2 (no
     constants).  A vertex an airside face carries (stage 1's roles, a
-    stage-2 apron plateau included) is never pinned: airside is king (23a)."""
+    stage-2 apron plateau included) is never pinned: airside is king (23a).
+    ``airport``: the pack's flatten clue lays each group's PLATE
+    (``constraints/group_plate``, RULINGS 2026-12-11a) as more of its pads;
+    the counts' ``plates`` report it."""
     from ..law.tables import airside_stage_roles
     from ..model.planar import face_vertex_set
     const = {int(v) for v in levels} - {int(v) for v in free}
@@ -741,6 +744,10 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     from .sheet_pins import sheet_pins
     sheet = sheet_pins(planar, law, seats, keep_out | const | set(at))
     at.update(sheet)
+    from .group_plate import plate_pins
+    plate, plates = plate_pins(planar, law, airport, seats,
+                               keep_out | const | set(at) | set(soft))
+    at.update(plate)
     pins = {v: s.z0 + yk for v, (s, yk, _r) in at.items() if s.source not in FREE}
     heads = _pad_heads(law)
 
@@ -759,7 +766,10 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
     dead = sum(len(getattr(cs, f)) - len(r) for f, r in kept.items())
     rows: list[Linear] = []
     datums: dict[int, tuple[int, float]] = {}
-    for v, (s, yk, ref) in sorted(at.items()):
+    # a free group's datum is one of its PADS' vertices where it has one
+    # (a plate vertex may stand where the last stages re-cut the ground)
+    for v, (s, yk, ref) in sorted(at.items(), key=lambda kv: (kv[1][2].startswith("plate:"),
+                                                              kv[0])):
         src = Source(GEN, RULING, (f"group_seat:g{s.gid}", ref))
         if v in pins:
             rows.extend(_two_sided(((v, 1.0),), pins[v], src))
@@ -775,7 +785,7 @@ def pin_pads(planar: PlanarMap, law: Law, seats: _t.Sequence[GroupSeat], cs: _t.
         "unpinned": {k: sum(1 for b in back.values() for _f, w in b if w == k)
                      for k in ("apron", "plateau", "structure", "runout", "landing",
                                "riser")},
-        "datums": datums, "back": back}
+        "datums": datums, "back": back, **({"plates": plates} if plates else {})}
 
 
 def _pad_heads(law: Law) -> frozenset[str]:
@@ -802,8 +812,11 @@ def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
                by_source={k: sum(1 for s in seats if s.source == k) for k in _SOURCES})
     if not seats:
         return cs, rep
-    cs, counts = pin_pads(planar, law, seats, cs, levels, free)
+    cs, counts = pin_pads(planar, law, seats, cs, levels, free, airport)
     datums, back = counts.pop("datums"), counts.pop("back")
+    from .group_plate import REPORT_KEY as _PLATES
+    if _PLATES in counts:
+        rep[_PLATES] = counts.pop(_PLATES)
     rep["seats"] = tuple(
         {**_record(s), **({"datum": list(datums[s.gid])} if s.gid in datums else
                           {"read": "contacts"} if s.source in FREE and not s.read else {}),
@@ -819,9 +832,12 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
     """The say-lines of the rewrite's report: the counts, then one line per
     seat conflict (R6: both zeros, the gap, their cells, where) and per
     unseated group (bar 0: its place)."""
+    from .group_plate import REPORT_KEY as _PLATES
     keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off") else v)
             for k, v in rep.items()
-            if k != "seats"}
+            if k not in ("seats", _PLATES)}
+    if rep.get(_PLATES):
+        keep[_PLATES] = {k: (len(v) if k == "plates" else v) for k, v in rep[_PLATES].items()}
     out = [f"[{icao}] group seats (RULINGS 2026-12-04a/b, 12-07a (4)): {keep}"]
     out.extend(f"[{icao}]   WARNING: {w}" for w in warnings_of(rep))
     out.extend(f"[{icao}]   UNSEATED: object group g{u['gid']} at {u['at']} takes no zero"

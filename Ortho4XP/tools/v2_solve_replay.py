@@ -1249,6 +1249,12 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                            # spec 2123 / RULINGS 2026-11-19s: the generated decks
                            # as the build publishes them (``pipeline/emit_stage``)
                            "generated": _generated(pm, law, airport, sol, generated_tops)})
+    # #2434: the fall-away skirt, as ``pipeline/emit_stage`` draws it
+    from auto_patch_v2.emit.fall_skirt import SkirtReport, with_fall_skirt
+    from auto_patch_v2.emit.terrain_edge import edge_lines
+    _skirt = SkirtReport()
+    surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
+    print("    " + _skirt.line(airport.icao))
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE SHORE WELD + §39 (iii) THE SUB-SPACING MERGE — the build's
     # last two passes before ``write_patch`` (``pipeline/build.py``).  They
@@ -3292,6 +3298,11 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             t = time.perf_counter()
             surf = graded_surface(pm, law, sol, airport.frame.origin, airport.frame.crs,
                                   {"law_ruleset": law.ruleset_key, "pack": airport.pack.name})
+            # #2434: verify reads the surface with its fall-away skirt, as
+            # the build's verify does (``pipeline/emit_stage``)
+            from auto_patch_v2.emit.fall_skirt import with_fall_skirt
+            from auto_patch_v2.emit.terrain_edge import edge_lines
+            surf = with_fall_skirt(surf, airport, law, None, edge_lines(pm))
             vrows = run_census(surf, law, publication(pm, law, airport, sol.z, cs,
                                                       strips=strips,
                                                       strip_rep=rep.jetway_strip,

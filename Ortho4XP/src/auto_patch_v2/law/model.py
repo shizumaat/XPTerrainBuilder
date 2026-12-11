@@ -351,6 +351,13 @@ class AdjacentGround:
     #: through a RUNWAY band's zone 2 is not cut out of it (20c (39) is
     #: for public roads) — it grades with the safety area
     rsa_at_grade_highways: tuple[str, ...]
+    #: THE FALL-AWAY SKIRT (owner 2026-12-11, #2434; ``emit/fall_skirt``):
+    #: a runway-zone crest standing more than ``fall_skirt_min_drop_m`` over
+    #: the DEM falls to it at ``fall_skirt_slope``, its toe sought within
+    #: ``fall_skirt_max_run_m``
+    fall_skirt_slope: float
+    fall_skirt_min_drop_m: float
+    fall_skirt_max_run_m: float
 
 
 @_dc.dataclass(frozen=True)

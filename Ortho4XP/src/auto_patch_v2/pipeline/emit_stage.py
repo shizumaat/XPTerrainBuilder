@@ -505,6 +505,15 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # THE TERRAIN EDGE (owner RULINGS 2026-09-10b/10c, spec §19.3 C12):
     # the edge segments published as open ways over the vertices they
     # already run through — the owner's KML read of where ground ends
+    # THE FALL-AWAY SKIRT (owner 2026-12-11, #2434; amends 15g (B)): beyond
+    # the runway zone's outer edge, where it stands over the DEM, the ground
+    # falls to it at the bank slope — drawn after the solve, no solver row
+    from ..emit.fall_skirt import SkirtReport, with_fall_skirt
+    from ..emit.terrain_edge import edge_lines
+    _skirt = SkirtReport()
+    surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
+    out(_skirt.line(icao))
+    report["fall_skirt"] = _dc.asdict(_skirt)
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE HAIRLINE LAW / THE SHORE WELD (owner RULINGS
     # 2026-09-13bk): the LAST thing done to the surface before it is

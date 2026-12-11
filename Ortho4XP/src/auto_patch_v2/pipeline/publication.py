@@ -625,7 +625,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
                  _mean_caps.get(rw.id),
                  # slots 20 / 21: each end's THRESHOLD height over the end,
                  # the approach surface's datum (``model.threshold_datum``)
-                 *(round(v, 3) for v in threshold_datums(rw))]
+                 *(round(v, 3) for v in threshold_datums(rw)),
+                 # slots 22 / 23 (#2434): each end's visibility witness —
+                 # 1 the FAA "lower than 3/4 mile" column, 0 not, None not
+                 # read (``reference_code.status_of_classes``)
+                 *(None if getattr(e, "low_minima", None) is None
+                   else int(bool(e.low_minima)) for e in rw.ends)]
                 for rw in airport.runways],
             "shoulder_transverse_max":
                 float(law.ruleset.runway.shoulder_transverse_max),

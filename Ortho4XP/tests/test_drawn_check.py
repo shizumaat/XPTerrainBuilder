@@ -12,6 +12,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import numpy
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -568,10 +569,36 @@ def test_feet_rows_fail_a_floating_floor_foot_and_list_the_rest():
     rec = {"id": "channel:0", "member_feet": [
         [LAT, LON, 0.1, "dsf:obj0", "floor"], [LAT, LON, 2.0, "dsf:obj0", "ledge"],
         [LAT, LON, 5.0, "dsf:obj0", "unmet"], [LAT, LON, -2.0, "dsf:obj0", "end"]]}
-    row = DM.check_feet(rec, drawn, lambda _pid: 100.0, 0.3)
+    row = DM.check_feet(rec, drawn, lambda _pid, _at=None: 100.0, 0.3)
     assert row["verdict"] == "FAIL" and row["delta"] == pytest.approx(2.0)
     assert len(row["floating"]) == 1 and row["buried"] == 1
     assert row["counts"] == {"floor": 1, "ledge": 1, "unmet": 1, "end": 1}
+
+
+def test_written_zeros_take_off_a_body_files_re_origin_and_read_the_body_at_the_foot():
+    """#2432 (l2432b): a cut body's row stands at its ORIGIN, the authored
+    point its cut moved there (``authored_offset``); the placement's own
+    zero is the row's less that lift.  LGAV ``Trench_01__b0`` drew at 66.12
+    with a lift of -9.84 (zero 75.96) and the FEET row read its feet 9.84 m
+    low.  Bodies of one placement seated apart answer by the body nearest
+    the foot."""
+    import types
+    rows = [types.SimpleNamespace(def_path="t/T__b0_aa.obj", lon=LON, lat=LAT,
+                                  kind="OBJECT_MSL", elevation=66.12),
+            types.SimpleNamespace(def_path="t/T__b1_aa.obj", lon=LON, lat=LAT,
+                                  kind="OBJECT_MSL", elevation=79.47)]
+    verts = {0: (numpy.array([LON]), numpy.array([LAT]), numpy.array([66.0])),
+             1: (numpy.array([LON + 0.001]), numpy.array([LAT]), numpy.array([79.0]))}
+    drawn = types.SimpleNamespace(rows=rows, vertices=lambda i: verts[i])
+    pristine = {"+45+010": types.SimpleNamespace(placements=[types.SimpleNamespace(
+        def_path="t/T.obj", lon=LON, lat=LAT)])}
+    lifts = {"t/T__b0_aa.obj": -9.84, "t/T__b1_aa.obj": 2.12}
+    zero = DM.written_zeros(drawn, pristine, "+45+010", DC.stem, lifts)
+    assert zero("dsf:obj0", (LAT, LON)) == pytest.approx(75.96)
+    assert zero("dsf:obj0", (LAT, LON + 0.001)) == pytest.approx(77.35)
+    # without lifts the row's own origin, as before
+    assert DM.written_zeros(drawn, pristine, "+45+010", DC.stem)("dsf:obj0") == \
+        pytest.approx(66.12)
 
 
 def _face_patch(path, z=100.0):

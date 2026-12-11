@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 import os
 import sys
+import typing as _t
 
 import numpy
 
@@ -54,6 +55,9 @@ LEVEL_STEP_M = 10.0
 #: inside the plate's edge (its rim is the wall's, not the floor's)
 LEVEL_ACROSS = (0.0, 0.25, -0.25, 0.5, -0.5)
 LEVEL_EDGE_M = 1.0
+#: two written rows of one stem whose anchors stand this close are one
+#: placement's bodies (a cut keeps the placement's own point, 12-08c/e)
+ANCHOR_TIE_M = 0.5
 
 
 def foot_verdict(gap: float, tol: float) -> "tuple[str, str | None]":
@@ -70,20 +74,28 @@ def foot_verdict(gap: float, tol: float) -> "tuple[str, str | None]":
     return "ON", None
 
 
-def written_zeros(drawn, pristine: dict, tile: str, stem) -> dict:
-    """``{"dsf:objN": drawn zero}``: each pristine placement's WRITTEN row
-    (the row of its stem whose anchor stands nearest the pristine anchor)
-    placed as X-Plane places it (``drawn_check._base``)."""
+def written_zeros(drawn, pristine: dict, tile: str, stem, lifts=None) -> _t.Callable:
+    """``zero(pid, at=None)``: the drawn AUTHORED zero of each pristine
+    placement ``dsf:objN``: its WRITTEN row (the row of its stem whose anchor
+    stands nearest the pristine anchor) placed as X-Plane places it
+    (``drawn_check._base``), less the row's body file's re-origin
+    (``lifts``: ``drawn_check.body_offsets_y``, a cut body's origin is the
+    authored point its cut moved there; ``authored_landing.body_zero``) --
+    an authored ``y`` on the placement then stands at ``zero + y``.  A row
+    split into bodies seated apart (a frame's deck piece flush with its
+    taxiway, its other bodies at the frame's zero; #2432) answers, with
+    ``at`` ``(lat, lon)``, the body drawing nearest that point."""
     from drawn_check import _base
+    lifts = lifts or {}
     by_stem: dict = {}
     for i, p in enumerate(drawn.rows):
         by_stem.setdefault(stem(p.def_path), []).append(i)
     cache: dict = {}
 
-    def zero(pid: str):
+    def rows_of(pid: str) -> list:
         if pid in cache:
             return cache[pid]
-        out = None
+        out: list = []
         try:
             i = int(pid.split("obj", 1)[1].split("@")[0])
             t = pid.split("@", 1)[1] if "@" in pid else tile
@@ -91,14 +103,36 @@ def written_zeros(drawn, pristine: dict, tile: str, stem) -> dict:
         except (IndexError, KeyError, ValueError, AttributeError):
             pp = None
         if pp is not None:
+            kx = M_PER_DEG * math.cos(math.radians(pp.lat))
+
+            def d(r):
+                return math.hypot((drawn.rows[r].lon - pp.lon) * kx,
+                                  (drawn.rows[r].lat - pp.lat) * M_PER_DEG)
             rows = by_stem.get(stem(pp.def_path), [])
             if rows:
-                kx = M_PER_DEG * math.cos(math.radians(pp.lat))
-                j = min(rows, key=lambda r: math.hypot((drawn.rows[r].lon - pp.lon) * kx,
-                                                       (drawn.rows[r].lat - pp.lat) * M_PER_DEG))
-                out = _base(drawn, j)
+                near = min(d(r) for r in rows)
+                out = [r for r in rows if d(r) <= near + ANCHOR_TIE_M]
         cache[pid] = out
         return out
+
+    def body_near(rows: list, at) -> int:
+        best, j = math.inf, rows[0]
+        for r in rows:
+            v = drawn.vertices(r)
+            if v is None or not len(v[0]):
+                continue
+            kx = M_PER_DEG * math.cos(math.radians(at[0]))
+            dd = float(numpy.min(numpy.hypot((v[0] - at[1]) * kx, (v[1] - at[0]) * M_PER_DEG)))
+            if dd < best:
+                best, j = dd, r
+        return j
+
+    def zero(pid: str, at=None):
+        rows = rows_of(pid)
+        if not rows:
+            return None
+        j = rows[0] if at is None or len(rows) == 1 else body_near(rows, at)
+        return _base(drawn, j) - float(lifts.get(drawn.rows[j].def_path, 0.0))
     return zero
 
 
@@ -112,7 +146,7 @@ def check_feet(rec: dict, drawn, zero, tol: float) -> dict:
     worst, at = -math.inf, None
     for la, lo, y, pid, kind in rec["member_feet"]:
         row["counts"][kind] = row["counts"].get(kind, 0) + 1
-        z0 = zero(pid)
+        z0 = zero(pid, (la, lo))
         if z0 is None:
             row["no_row"] += 1
             continue

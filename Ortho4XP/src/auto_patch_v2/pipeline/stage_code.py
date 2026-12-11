@@ -4459,3 +4459,10 @@ for _stage, _names in {
                        "pipeline.ground_network_stage planar.index"),
         "emit": "constraints.group_plate"}.items():
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))
+
+# lseamcut (seam-cut carry, RULINGS 2026-12-11): ``planar/seam_carry`` is read
+# by the planar build and the solves that rebuild a map
+for _stage in ("planar", "solve", "late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("planar.seam_carry")}))
+# and ``emit/seam_stations`` by the emit
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods("emit.seam_stations")}))

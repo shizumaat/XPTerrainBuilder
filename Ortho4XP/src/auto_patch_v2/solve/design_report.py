@@ -827,6 +827,11 @@ class DesignReport:
                     f"{bl.get('strip_low_dropped', 0)} high-side floors "
                     f"dropped on the low side; ")
         for gid, g in sorted(((rs.get("agp_level") or {}).get("groups") or {}).items()):
+            if "z_gov" not in g:          # a pad of record's block (12-11c)
+                out += (f"pad datum (12-11c) {gid}: delta {g.get('delta', 0.0):+.3f} m"
+                        + (" unread" if g.get("unread") else "")
+                        + f", {g.get('ramp_moved', 0)} ramp target(s) moved; ")
+                continue
             out += (f"agp datum (#2090 A4) {gid}: z_gov "
                     + ("unread" if g.get("z_gov") is None else f"{g['z_gov']:.3f}")
                     + f" against DEM {g.get('dem_gov')}, delta {g.get('delta', 0.0):+.3f} m, "

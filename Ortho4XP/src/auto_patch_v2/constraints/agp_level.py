@@ -64,12 +64,15 @@ def datum_rewrite(planar: PlanarMap, law: Law, cs: _t.Any,
     "delta", "unread", "stage1": [member rows on stage 1's faces],
     "moved": n}}}``."""
     groups = [g for g in getattr(planar, "agp_groups", ()) or () if g.governor]
+    rep: dict[str, dict] = {}
+    delta: dict[str, float] = _pad_deltas(planar, law, levels, rep)
     if not groups:
-        return cs, {"groups": {}}
+        linears, bands = _ramp_rewrite(planar, law, cs.linears, cs.bands, delta, rep)
+        if not any(v.get("ramp_moved") for v in rep.values()):
+            return cs, {"groups": rep}
+        return _dc.replace(cs, bands=bands, linears=linears), {"groups": rep}
     from .face_index import FaceIndex
     fi = FaceIndex(planar, law)
-    rep: dict[str, dict] = {}
-    delta: dict[str, float] = {}
     for g in groups:
         gm = g.member(g.governor)
         z = _read(fi, levels, gm.ground_xy)
@@ -102,9 +105,31 @@ def datum_rewrite(planar: PlanarMap, law: Law, cs: _t.Any,
         r, lo=None if r.lo is None else r.lo + d, hi=None if r.hi is None else r.hi + d))
     pins = _move(cs.pins, lambda r, d: _dc.replace(r, z=r.z + d))
     linears, bands = _ramp_rewrite(planar, law, cs.linears, bands, delta, rep)
-    if not any(v["moved"] or v.get("ramp_moved") for v in rep.values()):
+    if not any(v.get("moved") or v.get("ramp_moved") for v in rep.values()):
         return cs, {"groups": rep}
     return _dc.replace(cs, bands=bands, pins=pins, linears=linears), {"groups": rep}
+
+
+def _pad_deltas(planar, law, levels: _t.Mapping[int, float], rep: dict) -> dict[str, float]:
+    """RULINGS 2026-12-11c (1): ``{pad seed id: delta}`` of every pad of
+    record's block (``model/level_pads``) -- its stage-1 level at its datum
+    column less its ``datum_pred`` (the level its exits' ramps were seeded
+    from).  A block whose column stage 1 does not solve reads 0."""
+    from ..model.level_pads import level_pads, pad_seed_id
+    from ..model.platform import datum_vertices
+    blocks = {p.block for p in level_pads(planar)}
+    if not blocks:
+        return {}
+    dv = datum_vertices(planar, law)
+    held = planar.registries.held
+    out: dict[str, float] = {}
+    for b in sorted(blocks):
+        v = dv.get(b)
+        d = (float(levels[v]) - float(held[b]["datum_pred"])
+             if v is not None and v in levels else 0.0)
+        out[pad_seed_id(b)] = d
+        rep[pad_seed_id(b)] = {"delta": round(d, 4), "unread": v is None or v not in levels}
+    return out
 
 
 def _ramp_rewrite(planar, law, linears, bands, delta: _t.Mapping[str, float], rep: dict):

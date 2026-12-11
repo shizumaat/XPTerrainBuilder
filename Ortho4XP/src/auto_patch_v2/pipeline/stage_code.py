@@ -4447,3 +4447,15 @@ CODE_MODULES["jetway_strip"] = tuple(sorted(
     set(CODE_MODULES["jetway_strip"])
     - {"auto_patch_v2.airport.sheet_level", "auto_patch_v2.airport.underside_levels",
        "auto_patch_v2.geom.underside_map"}))
+
+# lgfr5 (RULINGS 2026-12-11a): the group plates (``constraints/group_plate``,
+# read by the seat and by the last stages) and lgfr3's groundside network
+# (``airport/ground_network``, ``airport/ground_profile``,
+# ``pipeline/ground_network_stage``) the last stages trace
+for _stage, _names in {
+        "late_cut": ("airport.ground_network airport.ground_profile constraints.group_plate "
+                     "pipeline.ground_network_stage planar.index"),
+        "late_solve": ("airport.ground_network airport.ground_profile constraints.group_plate "
+                       "pipeline.ground_network_stage planar.index"),
+        "emit": "constraints.group_plate"}.items():
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))

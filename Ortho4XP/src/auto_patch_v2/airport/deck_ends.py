@@ -63,7 +63,7 @@ def deck_end_seeds(pm, law, airport, stacks: "dict[int, str] | None" = None
     # level -- the pad exits' walked ribbon vertices, no hold; each seed
     # names its block (``model/level_pads.pad_seed_id``)
     from .pad_exits import exit_seeds, pad_exits
-    for v, (z, pid) in exit_seeds(pad_exits(pm, law, airport), law, pm).items():
+    for v, (z, pid) in exit_seeds(pad_exits(pm, law, airport), law).items():
         if v not in out:
             out[v], sid[v] = (z, step), pid
     for v, z in _crossing_vertices(pm, law, airport).items():

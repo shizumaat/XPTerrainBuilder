@@ -101,7 +101,7 @@ from ..model.grade_separation import crossing_vertices, far_keys, other_side, ro
 from ..model.planar import PlanarMap, is_car_lot_ref
 from ..model.platform import fill_levels, held_levels
 from .foot_lot import foot_vertices, lots_at_foot
-from .road_descent import STAND_M, climb, descend
+from .road_descent import STAND_M, climb, descend, envelope
 
 __all__ = ["deck_refs", "contact_roles", "road_ramp_targets",
            "road_route_frame", "reach_contacts", "merge_routes",
@@ -2458,6 +2458,33 @@ def _plate_ramp_under_deck(pm: PlanarMap, airport: Airport, deck_ramp, seed_stac
                   and float(targets[v]) - float(deck_ramp[v][1]) >= 0.05)
 
 
+def _dominated_pad_seeds(pm: PlanarMap, law: Law, ends: _t.Mapping[int, tuple],
+                         seed_stack: _t.Mapping[int, str]) -> set[int]:
+    """RULINGS 2026-12-11c: the pad-exit seeds (``airport/pad_exits``) that
+    stand under ANOTHER pad seed's design-grade cone over the road's own
+    graph (:func:`road_descent.envelope`; over a pad under its ground, the
+    mirror): two exit walks reached one road by routes of different length,
+    the higher ramp passes over the lower seed, and a seed left there would
+    read as a contact the ramp must come down to."""
+    from ..model.level_pads import PAD_SEED_PREFIX
+    pads = {v: float(z) for v, (z, _o) in ends.items()
+            if str(seed_stack.get(v, "")).startswith(PAD_SEED_PREFIX)}
+    if not pads:
+        return set()
+    g = float(law.tables.emit.road_contact.ramp_grade)
+    roads = _road_roles(law)
+    adj = _graph(pm, {v for f in pm.faces.values() if f.role in roads
+                      for v in pm.ring_vertices(f.ring)})
+    floor = {v: float(pm.vertices[v].dem_z) for v in pads if pm.vertices[v].dem_z is not None}
+    out: set[int] = set()
+    for sgn in (1.0, -1.0):
+        mine = {v: sgn * z for v, z in pads.items() if sgn * (z - floor.get(v, z)) >= 0.0}
+        if mine:
+            lab, _w, src = envelope(adj, mine, g)
+            out |= {v for v in mine if src.get(v, v) != v and lab[v] > mine[v] + 1e-6}
+    return out
+
+
 def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
                    report: dict[str, _t.Any] | None = None,
                    profiles=None, *, service=None) -> PlanarMap:
@@ -2481,9 +2508,12 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     retaining = tuple(w.poly for w in walls if w.retains) + shell_kerbs(pm)
     from .deck_ends import deck_end_seeds
     seed_stack: dict[int, str] = {}
+    ends = deck_end_seeds(pm, law, airport, seed_stack)
+    for v in _dominated_pad_seeds(pm, law, ends, seed_stack):
+        del ends[v]
     tg = road_ramp_targets(pm, law, airport, profiles, retaining,
                            _foot_vertices(pm, law, walls) if walls else None,
-                           deck_ends=deck_end_seeds(pm, law, airport, seed_stack))
+                           deck_ends=ends)
     deck_ramp = tg.report.pop("_deck_ramp", {})
     ramp_group = _ramp_groups(pm, airport, deck_ramp, seed_stack)
     under = _plate_ramp_under_deck(pm, airport, deck_ramp, seed_stack, tg.targets)

@@ -191,6 +191,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_carry",
         "auto_patch_v2.airport.deck_end_read",
         "auto_patch_v2.airport.deck_ends",
+        "auto_patch_v2.airport.pad_exits",
+        "auto_patch_v2.model.level_pads",
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
@@ -520,6 +522,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_carry",
         "auto_patch_v2.airport.deck_end_read",
         "auto_patch_v2.airport.deck_ends",
+        "auto_patch_v2.airport.pad_exits",
+        "auto_patch_v2.model.level_pads",
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
@@ -1310,6 +1314,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_carry",
         "auto_patch_v2.airport.deck_end_read",
         "auto_patch_v2.airport.deck_ends",
+        "auto_patch_v2.airport.pad_exits",
+        "auto_patch_v2.model.level_pads",
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
@@ -1624,6 +1630,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.deck_carry",
         "auto_patch_v2.airport.deck_end_read",
         "auto_patch_v2.airport.deck_ends",
+        "auto_patch_v2.airport.pad_exits",
+        "auto_patch_v2.model.level_pads",
         "auto_patch_v2.airport.deck_family_contact",
         "auto_patch_v2.airport.deck_plane_ring",
         "auto_patch_v2.airport.deck_plates",
@@ -1823,6 +1831,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.wrap_page",
         "auto_patch_v2.constraints",
         "auto_patch_v2.constraints.agp_level",
+        "auto_patch_v2.model.level_pads",
         "auto_patch_v2.constraints.agp_plate",
         "auto_patch_v2.constraints.airside_floor",
         "auto_patch_v2.constraints.airside_top",
@@ -2370,7 +2379,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
     """),
     "ramp_runout": _mods(_GENERATOR_CORE + """
         geom.deck_ground constraints.deck_runout
-    constraints.deck_runout constraints.agp_level model.agp_group
+    constraints.deck_runout constraints.agp_level model.level_pads model.agp_group
         geom.exact
         constraints.wall_zone model.wall_reach constraints.airside_top constraints.edge_floor
         constraints.apron constraints.apron_shelf constraints.cut_kerb constraints.cluster_pad
@@ -2390,7 +2399,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.mouth_back geom.plates model.mouth_back
     """),
     "road_ramp": _mods(_GENERATOR_CORE + """
-    constraints.deck_runout geom.deck_ground constraints.agp_level model.agp_group
+    constraints.deck_runout geom.deck_ground constraints.agp_level model.level_pads model.agp_group
         geom.exact
         constraints.wall_zone model.wall_reach constraints.airside_top constraints.edge_floor
         constraints.apron constraints.apron_shelf constraints.cut_kerb constraints.cluster_pad
@@ -2619,7 +2628,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.floor_rim airport.object_floor airport.walled_pit geom.shape_class geom.plane_groups
     geom.line_walk
     constraints.agp_plate geom.agp_plate model.agp_plate
-    constraints.deck_runout constraints.agp_level law.agp_schema model.agp_group
+    constraints.deck_runout constraints.agp_level model.level_pads law.agp_schema model.agp_group
     model.deck_stack
     airport.hanging_objects airport.object_cut airport.split_level airport.split_level_wings
     airport.wall_geometry
@@ -2772,7 +2781,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     airport.access_road airport.agp_deck_ends airport.agp_deck_join airport.agp_floors
     airport.agp_gap_plates airport.agp_ground airport.agp_group airport.agp_pieces
     airport.agp_plan airport.agp_plates airport.apt_edit airport.bridge_end_state
-    airport.bridge_frame airport.bridge_stack airport.deck_ends airport.deck_stack
+    airport.bridge_frame airport.bridge_stack airport.deck_ends airport.pad_exits model.level_pads airport.deck_stack
     airport.agp_foot_pads airport.floor_deck_ends airport.stack_end_seat
     airport.dsf_heights airport.facade_seat airport.ground_route_ways airport.stack_walls
     airport.touch_graph airport.touch_seat
@@ -2913,14 +2922,14 @@ CODE_MODULES["solve"] = _mods("""
     planar.bank_cut planar.pit_bank planar.deck_skirt planar.portal_foot
     airport.agp_deck_ends airport.agp_deck_join
     airport.agp_floors airport.agp_ground airport.agp_group airport.agp_pieces
-    constraints.deck_runout constraints.agp_level law.agp_schema model.agp_group
+    constraints.deck_runout constraints.agp_level model.level_pads law.agp_schema model.agp_group
     airport.bridge_end_state airport.bridge_stack
     airport.dsf_heights airport.facade airport.line_solidity classify.edge_line_mint
     model.yard_run geom.slope_bound
     classify.fence_yard classify.floor_yard geom.capped_plane solve.project_yard
     airport.deck_carry airport.deck_stack airport.stack_walls model.deck_stack
     airport.agp_foot_pads airport.floor_deck_ends airport.stack_end_seat
-    airport.deck_ends geom.deck_ground geom.end_line model.deck_ends planar.stack_ground
+    airport.deck_ends airport.pad_exits model.level_pads geom.deck_ground geom.end_line model.deck_ends planar.stack_ground
     geom.lowest_face geom.plate_heights
     airport.walled_pit geom.line_walk airport.portal_floor airport.pit_frame
     geom.runway_contact geom.collapsed_spike
@@ -3146,14 +3155,14 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     planar.bank_cut planar.pit_bank planar.deck_skirt planar.portal_foot
     airport.agp_deck_ends airport.agp_deck_join
     airport.agp_floors airport.agp_ground airport.agp_group airport.agp_pieces
-    constraints.deck_runout constraints.agp_level law.agp_schema model.agp_group
+    constraints.deck_runout constraints.agp_level model.level_pads law.agp_schema model.agp_group
     airport.bridge_end_state airport.bridge_stack
     airport.dsf_heights airport.facade airport.line_solidity classify.edge_line_mint
     constraints.yard_edge model.yard_run geom.slope_bound
     classify.fence_yard classify.floor_yard geom.capped_plane solve.project_yard
     airport.deck_carry airport.deck_stack airport.stack_walls model.deck_stack
     airport.agp_foot_pads airport.floor_deck_ends airport.stack_end_seat
-    airport.deck_ends geom.deck_ground geom.end_line model.deck_ends planar.stack_ground
+    airport.deck_ends airport.pad_exits model.level_pads geom.deck_ground geom.end_line model.deck_ends planar.stack_ground
     geom.lowest_face geom.plate_heights
     constraints.deck_stack
     airport.walled_pit geom.line_walk airport.portal_floor airport.pit_frame constraints.airside_top
@@ -3406,12 +3415,12 @@ CODE_MODULES["emit"] = _mods("""
     model.wing_cut
     airport.mouth_group airport.ramp_wing airport.wall_lines
     geom.agp_plate model.agp_plate
-    constraints.deck_runout constraints.agp_level law.agp_schema model.agp_group
+    constraints.deck_runout constraints.agp_level model.level_pads law.agp_schema model.agp_group
     model.deck_stack
     airport.facade airport.line_solidity classify.edge_line_mint
     model.yard_run geom.slope_bound
     classify.fence_yard classify.floor_yard geom.capped_plane solve.project_yard
-    airport.deck_ends geom.deck_ground geom.end_line model.deck_ends
+    airport.deck_ends airport.pad_exits model.level_pads geom.deck_ground geom.end_line model.deck_ends
     geom.lowest_face geom.plate_heights
     airport.walled_pit geom.line_walk airport.pit_frame constraints.airside_top geom.plane_groups
     geom.runway_contact airport.centreline_seat
@@ -3613,7 +3622,7 @@ CODE_MODULES["verify"] = _mods("""
     geom.agp_plate
     constraints.apron_shelf constraints.cut_kerb constraints.road_ramp
     constraints.wall_zone geom.ramp_grade
-    constraints.deck_runout constraints.agp_level law.agp_schema model.agp_group
+    constraints.deck_runout constraints.agp_level model.level_pads law.agp_schema model.agp_group
     geom.deck_ground model.deck_stack
     airport.split_level airport.split_level_wings
     airport.facade airport.line_solidity classify.edge_line_mint
@@ -3752,7 +3761,7 @@ CODE_MODULES["verify"] = _mods("""
     airport.access_road airport.agp_deck_ends airport.agp_deck_join airport.agp_floors
     airport.agp_gap_plates airport.agp_ground airport.agp_group airport.agp_pieces
     airport.agp_plan airport.agp_plates airport.apt_edit airport.bridge_end_state
-    airport.bridge_frame airport.bridge_stack airport.deck_ends airport.deck_stack
+    airport.bridge_frame airport.bridge_stack airport.deck_ends airport.pad_exits model.level_pads airport.deck_stack
     airport.agp_foot_pads airport.floor_deck_ends airport.stack_end_seat
     airport.dsf_heights airport.facade_seat airport.ground_route_ways airport.stack_walls
     airport.touch_graph airport.touch_seat geom.end_line geom.plate_heights
@@ -3776,7 +3785,7 @@ CODE_MODULES["verify"] = _mods("""
 #: #2188: the held terrace's level reads the pads' own derivations
 # #2279 step 2 (lane lphli2): the landside kerb rows and the wall exempt
 _GENERATOR_CLOSURES["kerb_frontage"] = _mods(_GENERATOR_CORE + """
-    constraints.agp_level constraints.airside_top constraints.apron constraints.apron_shelf
+    constraints.agp_level model.level_pads constraints.airside_top constraints.apron constraints.apron_shelf
     constraints.cluster_pad constraints.contiguity constraints.cut_kerb constraints.deck_lines
     constraints.deck_runout constraints.edge_floor constraints.end_lip constraints.face_index
     constraints.geometry constraints.groundside constraints.kerb_frontage

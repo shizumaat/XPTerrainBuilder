@@ -11525,3 +11525,7 @@ MASTER NOTE: the exceptions of 12-12a (HECA -1090 forecourt, dead-end stubs, ins
 ## 2026-12-12f OWNER — EVERYTHING ACTUALLY DRIVABLE HAS A PLAUSIBLE, DRIVABLE SOLUTION (widens 12-12e from roads to all drivable pavement)
 OWNER (Noah, 2026-12-12, verbatim): 13:57:12Z "The airport critics should spot it, since at least one of them as to be able to drive all the roads without crashing a car!" 13:57:37Z "So there has to be a plausible, drivable solution for everything that's actually drivable."
 RULED: the bar of 12-12d/e covers all drivable pavement (roads, lots, forecourts, connected pack pavement), not mapped roads alone. The airport critic gets a driver check that follows every road end to end on the drawn terrain; it reads the same measurement as the build's bar.
+
+## 2026-12-12g OWNER — TESTS ENSURE DRIVABILITY; THE CRITIC ONLY HELPS FIND A PLAUSIBLE FIX FOR UNCLEAR SPOTS (amends 12-12f: no driver check in the critic)
+OWNER (Noah, 2026-12-12T13:58Z, verbatim): "Unless it's more efficient to use tests to ensure it, and only ask the critic to help figure out a solution where there's an unclear area and we need a plausible way to fix it"
+RULED: the whole-airport measurement in the build tests is the one check that everything drivable is drivable. The critic is asked only about the spots that measurement flags as unclear, to propose a plausible fix; the owner reviews the flag list (12-12e (3)).

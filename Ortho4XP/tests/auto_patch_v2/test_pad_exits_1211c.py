@@ -21,7 +21,8 @@ class _Dem:
 
 
 def _pm(verts, faces, held, landings):
-    vs = {v: types.SimpleNamespace(xy=xy, dem_z=100.0, incident_faces=()) for v, xy in verts.items()}
+    vs = {v: types.SimpleNamespace(xy=xy, dem_z=100.0, incident_faces=())
+          for v, xy in verts.items()}
     fs = {f: types.SimpleNamespace(id=f, role=r, ref=ref, ring=tuple(ring), holes=())
           for f, (r, ref, ring) in faces.items()}
     return types.SimpleNamespace(vertices=vs, faces=fs, ring_vertices=lambda ring: list(ring),

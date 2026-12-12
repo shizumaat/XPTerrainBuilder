@@ -44,6 +44,7 @@ Spread the lift for #2: yes. Through the ribbon's own stations, junction vertice
 
 Iteration B (free pads, then what is listed):
 - K4. The #609 pad-road stage takes the run it needs. Its follower ribbons are the mapped road from each free pad's exit for |pad - road at the weld| / design grade, stopped at a fixed level, walked by `pad_exits._walk` (its `need` argument). The pad-road stage runs BEFORE the gap stage (`late_stage.py:647-666`), so pieces follow the final roads (12-12a (a)). This is 13a/13d/13e with enough run, and 12-11c (1) keeps this path for groundside pads. A pad more than one storey from its own estimate is not chased and is listed (12-07a (2); see §6).
+- K4 as built (lane lgfr9, `pipeline/free_pad_run.py`): the run is solved on the BASE map before the three last-stage cuts, since all of them read the base (#2206): after the pad-road stage the gap cut's stations would still have read the old road. The stage order gap -> pad_roads -> car_lots stands, so no reader of it changed. A road join on the run yields, as a pad road's does.
 - Rejected for K4: seeding free pads from `z0_est`. 47 of 179 free groups with pads solve more than 0.5 m from it, 27 more than 1 m, 6 more than 3 m (arm2 rebake).
 - M6 as the first spec wrote it, for runs between two fixed levels. M7 only for ends listed at a patch edge.
 - Before K4: re-read rows 7 and 9 of the first spec's §4 census, and every reader of the stage order (#2206 "gap -> pad_roads -> car_lots").

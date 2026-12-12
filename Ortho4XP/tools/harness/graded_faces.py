@@ -1,0 +1,148 @@
+"""graded_faces.py — WHAT STANDS AT A STEP: a replay's ``ICAO.graded.json``
+read by FACE CLASS (``tools/harness/roadstep.py --graded``; promoted from the
+one-miss review of 2026-12-12 and lane lgfr8).
+
+Three reads over a site: the classes of the faces at a point (a road step is
+attributed to what it crosses), the metres of mapped road per class, and the
+steps of the GROUNDSIDE PAVEMENT off the roads (two faces' rims within
+``REACH_M`` whose levels differ by more than the bar) by the pair of classes
+that meet there.  Classes: ``airside``, ``pad``, ``ribbon`` (a mapped road of
+the base map), ``late road`` (one the last stage solves: the sidecar's
+``late_stage.followers``), ``gap`` (a §53 pack-pavement piece), ``lot``,
+``ground`` (zone bands, structures, the rest)."""
+from __future__ import annotations
+
+import json
+import math
+
+import numpy as np
+from shapely.geometry import LineString, Point, Polygon
+from shapely.strtree import STRtree
+
+from auto_patch_v2.model.planar import is_car_lot_ref, is_gap_ref, is_osm_ribbon_ref
+
+__all__ = ["GradedFaces", "REACH_M", "OFF_ROAD"]
+
+#: two rims this near each other meet (the pad set-back and its snap margin)
+REACH_M = 2.0
+_M_PER_DEG = 111_320.0
+_ROADS = ("service_road", "service_junction")
+_LOTS = ("parking_lot", "groundside_pavement")
+#: the classes of groundside pavement that is no road
+OFF_ROAD = ("gap", "lot")
+
+
+class GradedFaces:
+    """The faces of a graded map, their classes and their vertices' levels."""
+
+    def __init__(self, path: str, side: dict | None = None) -> None:
+        with open(path, encoding="utf-8") as fh:
+            g = json.load(fh)
+        late = {str(r) for r in ((side or {}).get("late_stage") or {}).get("followers") or ()}
+        v0 = g["vertices"][0]
+        self.lat0, self.lon0 = float(v0[1]), float(v0[2])
+        self.kx = _M_PER_DEG * math.cos(math.radians(self.lat0))
+        self.xy = {v[0]: self.local(v[1], v[2]) for v in g["vertices"]}
+        self.z = {v[0]: float(v[3]) for v in g["vertices"]}
+        self.faces = g["faces"]
+        self.cls = [self._class(f, late) for f in self.faces]
+        self.polys = []
+        for f in self.faces:
+            p = Polygon([self.xy[i] for i in f["ring"]],
+                        [[self.xy[i] for i in h] for h in f["holes"] if len(h) >= 3])
+            self.polys.append(p if p.is_valid else p.buffer(0))
+        self.tree = STRtree(self.polys)
+
+    def local(self, lat: float, lon: float) -> tuple[float, float]:
+        return ((lon - self.lon0) * self.kx, (lat - self.lat0) * _M_PER_DEG)
+
+    def ll(self, xy) -> tuple[float, float]:
+        return (round(self.lat0 + xy[1] / _M_PER_DEG, 6), round(self.lon0 + xy[0] / self.kx, 6))
+
+    @staticmethod
+    def _class(f: dict, late: set) -> str:
+        ref, role = str(f["ref"]), f["role"]
+        if f.get("side") == "airside" and role != "building":
+            return "airside"
+        if role == "building":
+            return "pad"
+        if is_gap_ref(ref):
+            return "gap"
+        if role in _ROADS:
+            return "late road" if ref in late and is_osm_ribbon_ref(ref) else "ribbon"
+        return "lot" if role in _LOTS or is_car_lot_ref(ref) else "ground"
+
+    def at(self, lat: float, lon: float, reach_m: float = 3.0) -> dict[str, list[str]]:
+        """``{class: refs}`` of the faces within ``reach_m`` of the point."""
+        p = Point(self.local(lat, lon))
+        out: dict[str, set] = {}
+        for j in self.tree.query(p, predicate="dwithin", distance=reach_m).tolist():
+            out.setdefault(self.cls[j], set()).add(str(self.faces[j]["ref"]))
+        return {k: sorted(v) for k, v in sorted(out.items())}
+
+    def road_metres(self, sites, osm_root: str) -> dict[str, float]:
+        """Metres of mapped road inside the sites' circles (each once) by the
+        class of the face under it; ``none`` where no face stands."""
+        from drawn_roads import road_lines
+        from shapely.ops import unary_union
+        zone = unary_union([Point(self.local(la, lo)).buffer(r) for _n, la, lo, r in sites])
+        ways = {w: pts for _n, la, lo, r in sites for w, _h, pts, _t in
+                road_lines(osm_root, la, lo, r)}
+        out: dict[str, float] = {}
+        for pts in ways.values():
+            ln = LineString([self.local(*p) for p in pts]).intersection(zone)
+            for seg in getattr(ln, "geoms", [ln]):
+                n = max(1, round(seg.length))
+                for k in range(n):
+                    p = seg.interpolate((k + 0.5) / n, normalized=True)
+                    hit = self.tree.query(p, predicate="intersects").tolist()
+                    c = self.cls[hit[0]] if hit else "none"
+                    out[c] = out.get(c, 0.0) + seg.length / n
+        return {k: round(v) for k, v in sorted(out.items(), key=lambda kv: -kv[1])}
+
+    def off_road_steps(self, site, bar_m: float = 1.0) -> list[dict]:
+        """THE STEPS OF THE PAVEMENT THAT IS NO ROAD inside ``site``: per
+        pair of faces, one of them :data:`OFF_ROAD`, whose rims come within
+        :data:`REACH_M`, the worst level difference over ``bar_m`` there."""
+        _n, la, lo, r = site
+        zone = Point(self.local(la, lo)).buffer(r)
+        near = self.tree.query(zone, predicate="intersects").tolist()
+        best: dict[tuple, dict] = {}
+        for i in (i for i in near if self.cls[i] in OFF_ROAD):
+            for j in self.tree.query(self.polys[i], predicate="dwithin",
+                                     distance=REACH_M).tolist():
+                if j == i or self.cls[j] == "ground" or (self.cls[j] in OFF_ROAD and j < i):
+                    continue
+                got = self._worst(i, j, zone)
+                if got is None or got[0] <= bar_m:
+                    continue
+                key = (str(self.faces[i]["ref"]), str(self.faces[j]["ref"]))
+                if key not in best or got[0] > best[key]["step_m"]:
+                    best[key] = {"step_m": round(got[0], 2), "run_m": round(got[1], 2),
+                                 "at": self.ll(got[2]), "z": [round(got[3], 2), round(got[4], 2)],
+                                 "between": sorted((self.cls[i], self.cls[j])), "refs": key}
+        return sorted(best.values(), key=lambda s: -s["step_m"])
+
+    def _worst(self, i: int, j: int, zone):
+        """``(step, run, xy, z_i, z_j)``: the worst of face ``i``'s rim
+        vertices inside ``zone`` against face ``j``'s rim at its foot."""
+        ring = [v for h in (self.faces[j]["ring"], *self.faces[j]["holes"]) for v in
+                zip(h, [*h[1:], h[0]])]
+        a = np.array([self.xy[u] for u, _w in ring])
+        d = np.array([self.xy[w] for _u, w in ring]) - a
+        za = np.array([self.z[u] for u, _w in ring])
+        dz = np.array([self.z[w] for _u, w in ring]) - za
+        l2 = np.maximum((d * d).sum(axis=1), 1e-12)
+        worst = None
+        for v in {v for h in (self.faces[i]["ring"], *self.faces[i]["holes"]) for v in h}:
+            p = np.array(self.xy[v])
+            t = np.clip(((p - a) * d).sum(axis=1) / l2, 0.0, 1.0)
+            run = np.hypot(*(a + t[:, None] * d - p).T)
+            k = int(run.argmin())
+            if run[k] > REACH_M or not zone.contains(Point(p)):
+                continue
+            z_j = float(za[k] + t[k] * dz[k])
+            step = abs(self.z[v] - z_j)
+            if worst is None or step > worst[0]:
+                worst = (step, float(run[k]), (float(p[0]), float(p[1])), self.z[v], z_j)
+        return worst

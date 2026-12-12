@@ -31,7 +31,7 @@ from shapely.strtree import STRtree
 
 from ..classify.open_default import DEFAULT_ROAD_KEY, DEFAULT_ROAD_PLATE
 from ..classify.reachability import SERVICE_LANE_KEY
-from ..classify.roles import Classification, is_late_cell, is_pad_road_cell
+from ..classify.roles import Classification, is_late_cell, is_osm_ribbon, is_pad_road_cell
 from ..geom.containment import sets_inside_one_ring
 from ..geom.proportions import inscribed_width_m
 from ..law import Law
@@ -66,7 +66,8 @@ from .pit_bank import banked_floors, pit_bank_pieces
 from .portal_foot import foot_cells, portal_foot_pieces
 from .deck_skirt import deck_skirt_pieces, is_deck_skirt_ref
 from .ground_chords import near_any, road_ground_densifier
-from ..model.planar import (RUNWAY_ZONE_PREFIX, ROAD_ROLES, is_agp_ground_ref, is_pit_bank_ref,
+from ..model.planar import (RUNWAY_ZONE_PREFIX, ROAD_ROLES, is_agp_ground_ref,
+                            is_collar_ref, is_pit_bank_ref,
                             is_stack_apron_ref, is_stack_ground_ref)
 from ..airport.old_dem_fill import fill_model_of
 
@@ -865,6 +866,12 @@ def _claiming_region(poly: Polygon, regions: "list[Region]", hits,
     rib = [(a, r) for a, r in cands if a >= 0.5 * poly.area and is_late_cell(r)]
     if rib and all(r.source == "zone" or is_late_cell(r) for _a, r in cands):
         return max(rib, key=lambda t: (t[0], str(t[1].ref)))[::-1]
+    # ... and a mapped ROAD from a landing's BANK it runs through
+    # (``planar/ribbons._ribbons_pass_c``'s clip; RULINGS 2026-12-12a)
+    road = [(a, r) for a, r in rib if is_osm_ribbon(r)]
+    if road and all(r.source == "zone" or is_late_cell(r) or is_collar_ref(r.ref)
+                    for _a, r in cands):
+        return max(road, key=lambda t: (t[0], str(t[1].ref)))[::-1]
     top = max(a for a, _ in cands)
     tied = [(a, r) for a, r in cands if top - a <= CLAIM_TIE_M2]
     if len(tied) > 1:

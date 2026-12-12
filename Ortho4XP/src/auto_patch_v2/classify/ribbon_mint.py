@@ -151,8 +151,17 @@ def _way_intervals(line: LineString, inside) -> list[tuple[float, float]]:
         return []
     out = []
     for part in line_parts(line.intersection(inside)):
-        a = line.project(Point(part.coords[0]))
-        b = line.project(Point(part.coords[-1]))
+        if line.is_ring:
+            # a LOOP's seam is both its ends, and a part that starts or ends
+            # there projects to either: the part is placed by its middle
+            # (MEASURED HECA: every loop wholly inside had no interval, 5.5 km
+            # of the terminal's mapped roads)
+            mid = line.project(part.interpolate(0.5, normalized=True))
+            a = max(0.0, mid - 0.5 * part.length)
+            b = min(line.length, mid + 0.5 * part.length)
+        else:
+            a = line.project(Point(part.coords[0]))
+            b = line.project(Point(part.coords[-1]))
         if b < a:
             a, b = b, a
         if b - a > 0.0:

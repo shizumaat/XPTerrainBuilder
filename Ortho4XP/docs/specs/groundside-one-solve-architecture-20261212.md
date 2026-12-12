@@ -65,7 +65,15 @@ Not built: a second solver, a plate, `R = DEM + delta`, a per-airport gate, movi
 | 13 | `classify/wall_cutback.cut_roads_at_walls` | roads cut at retaining walls | must include the carved ribbons (check the order in `roles.classify`) |
 | 14 | `pipeline/publication.py:1173` sidecar `late_stage.followers`; `emit/osm_adapter.py:280`; `tools/check_grade.py:9609,9700`; `tools/harness/census.py:1815` | a pair of two late unknowns is priced at cap x d + floor | followers lose the ribbons: they are priced at the plain road law; groundside counts move for this alone — say so in the report |
 | 15 | `pipeline/car_lot_stage.py:124`, `pipeline/group_pad_stage.py`, `pipeline/lot_follow.py`, `pipeline/seat_carry.py`, `build.py:999-1013` | last / follow / carry | unchanged |
-| 16 | `pipeline/stage_code.py`, `late_records.py`, `derive_ahead.py`; `constraints/pads.py`, `pad_fronting.py`, `planar/zones.py`, `landing.py`, `airport/deck_end_read.py`, `classify/apt_shoulder.py`, `fence_yard.py`, `facade_mint.py`, `edge_line_mint.py`, `centreline_gaps.py` | name a late-stage accessor (1-25 hits each) | NOT READ by this review: the lane reads each before its first edit and adds its row |
+| 16 | (read by lane lgfr8 before its first edit; each asks `is_late_ref`, and a carved ribbon is a mapped-road ref, so late) | | |
+| 16a | `constraints/pads.py:248,302,530`, `constraints/pad_fronting.py:151` | a late face is no pad frontage | unchanged (the carved ribbon is late where the gap piece was) |
+| 16b | `planar/zones.py:425`, `classify/apt_shoulder.py:254` | a late cell keeps no set-back from a zone band or the shoulder | unchanged: a gap piece stands clear of every band (§53 (12)) and the ribbon through it is inside the piece |
+| 16c | `planar/landing.py:603` | the run-out strip is not cut by a late region | unchanged |
+| 16d | `classify/centreline_gaps.py:99 _held_near` | a missed-pavement REPORT: gap pieces and pad roads are no standing cell | a carved ribbon counts as one; a reading only, nothing downstream |
+| 16e | `classify/facade_mint.py`, `edge_line_mint.py`, `fence_yard.py` | docstring only; `facade_mint` runs before the ribbons, the other two on free ground | unchanged |
+| 16f | `pipeline/late_records.py`, `derive_ahead.py` | keyed by stage and code closure, read no cell class | unchanged |
+| 16g | `pipeline/stage_code.py` | closures by module name | `classify.gap_carve` joins every closure that carries `classify.gap_mint` |
+| 16h | `airport/deck_end_read.py` | names no late cell | unchanged |
 
 Emittability: a ribbon is an ordinary face; the drop beside a raised road is the existing road-edge riser (10-20d, `model/planar.drop_edges`).
 

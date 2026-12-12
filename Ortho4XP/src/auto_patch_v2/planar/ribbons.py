@@ -15,7 +15,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..law import Law
-from ..model.planar import is_osm_ribbon_ref
+from ..model.planar import is_collar_ref, is_osm_ribbon_ref
 from ..model.wall_reach import wall_slot
 from ..law.tables import rolled_on_roles
 from .pad_cut import _drop_rim_midpoints, airside_clip, build_rim
@@ -64,21 +64,42 @@ def _ribbons_pass_c(ribbon_cells, noded, noded_a, pad_lines, regions, bands, law
     # node on it (HECA building117 at 30.12298506514, 31.41935756115 —
     # the pad's frontage-hold vertex relocated 13 m)
     from ..law.tables import is_rigid_role
-    clip_f = shapely.set_precision(unary_union(
-        [p for p, r in base_faces if r.role in rolled or is_rigid_role(law, r.role)]),
-        grid)
     nodes_b = _node_coords(noded)
-    rim_f = build_rim(clip_f, law, nodes_b)
+
+    def _clip_of(banks: bool):
+        c = shapely.set_precision(unary_union(
+            [p for p, r in base_faces if r.role in rolled
+             or (is_rigid_role(law, r.role) and (banks or not is_collar_ref(r.ref)))]),
+            grid)
+        return c, build_rim(c, law, nodes_b)
+    clip_f, rim_f = _clip_of(True)
+    # ... LESS, FOR A MAPPED ROAD, THE LANDINGS' BANKS (``#collar``): a bank
+    # is ground graded down from its pad, and the road runs through it on its
+    # own level to the pad it banks (RULINGS 2026-12-12a "roads lead"; a bank
+    # "stops at a road's edge", 2026-11-04).  Cut at the bank, the road fell
+    # to its foot and stood up again beyond it (HECA T3: 11 steps, 4.6 m)
+    roads = [c for c in ribbon_cells if is_osm_ribbon_ref(c.ref)]
+    through = _clip_of(False) if roads and any(
+        is_collar_ref(r.ref) for _p, r in base_faces) else None
     keep_out = unary_union([shapely.set_precision(r.polygon, 0.0) for r in regions
                             if r.source == "cell" and r.role not in rolled
                             and not is_rigid_role(law, r.role)]
                            + [g for g in (wall_slot(walls, grid),) if g is not None])
     cells = _cut_out([cell_region(c) for c in ribbon_cells], cut, grid)
-    ribs, rc = airside_clip(
-        cells,
-        law, air=clip_f, nodes=nodes_b, rim=rim_f, select=lambda r: True,
+    ribs, road_ribs, rc = cells, [], {}
+    if through is not None:
+        road_ribs, rc = airside_clip(
+            [r for r in cells if is_osm_ribbon_ref(r.ref)],
+            law, air=through[0], nodes=nodes_b, rim=through[1], select=lambda r: True,
+            near_m=through[1].band, keep_out=keep_out)
+        ribs = [r for r in cells if not is_osm_ribbon_ref(r.ref)]
+    ribs, rc2 = airside_clip(
+        ribs, law, air=clip_f, nodes=nodes_b, rim=rim_f, select=lambda r: True,
         near_m=rim_f.band, keep_out=keep_out)
-    counts.update({f"ribbon_{k}": v for k, v in rc.items()})
+    ribs = road_ribs + ribs
+    counts.update({f"ribbon_{k}": rc.get(k, 0) + rc2.get(k, 0) for k in {**rc, **rc2}})
+    if through is not None:
+        clip_f, rim_f = through      # the rim no late ring may re-cut, below
     # ON THE IDENTITY GRID, as the noding will put its ring (the pad's own
     # rule, ``apron_cut_to_pads``): a raw ribbon overlaps its own face by
     # less than the zone it lies in does

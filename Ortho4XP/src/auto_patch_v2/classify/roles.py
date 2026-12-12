@@ -1056,6 +1056,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stats["mixed_pad_cutbacks"] += n_cut_rib
     stats["ribbon_pad_welds"] = sum(1 for c in cells[n_before:]
                                     if c.evidence.get(WELD_KEY))
+    from .base_pad_road import keep_base_pad_roads
+    stats["base_pad_roads"] = keep_base_pad_roads(cells, law, airport)
     # §40 (6) (1) THE APT.DAT SHOULDER, LAST (owner RULINGS 2026-10-20n):
     # the runway's graded band reads the row-100 shoulder width as its
     # shoulder where no pavement already covers it — minted after every
@@ -1189,11 +1191,17 @@ def is_late_cell(cell_or_region) -> bool:
     return is_late_ref(getattr(cell_or_region, "ref", ""))
 
 
+#: evidence of a pad road of the BASE map (``classify/base_pad_road``)
+BASE_PAD_ROAD_KEY = "pad_road_base"
+
+
 def is_pad_road_cell(cell) -> bool:
     """A PAD ROAD's cell (issue #609): a mapped-road ribbon admitted for a
     pad, evidence ``pad_road`` — a last-stage cell, solved after the gap
-    pieces against their levels."""
-    return bool((getattr(cell, "evidence", None) or {}).get("pad_road"))
+    pieces against their levels.  One whose pad stage 1 fixes stands in the
+    base map (:data:`BASE_PAD_ROAD_KEY`) and is none."""
+    ev = getattr(cell, "evidence", None) or {}
+    return bool(ev.get("pad_road")) and not ev.get(BASE_PAD_ROAD_KEY)
 
 
 def _mouth_ll(mouth, to_ll) -> str:

@@ -83,12 +83,13 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import split as _split, unary_union
 
 from ..airport.dem import dem_z_or_nan
+from ..geom.pad_front import FRONT_STEP_M, airside_front, ring_stations
 
 __all__ = ["Block", "BlockPlan", "plan_blocks", "reach", "band", "arc_distance",
            "bisect_blocks", "hold_mask", "bay_m", "BLOCK_PLANS"]
 
 #: The frontage sampling step (m): ``platform._STEP_M``'s resolution.
-_STEP_M = 2.0
+_STEP_M = FRONT_STEP_M
 #: The apron edge sampling step for the taxi-edge vertices ``q`` (m) — a
 #: geometric resolution, not a law value.
 _Q_STEP_M = 8.0
@@ -530,11 +531,6 @@ def unit_base(P: Polygon, airport) -> tuple[str, str]:
     return bv, bid
 
 
-def _sample_ring(ring, step: float) -> list[tuple[float, float]]:
-    n = max(4, int(ring.length // step))
-    return [ring.interpolate(i * ring.length / n).coords[0] for i in range(n)]
-
-
 def bay_m(law) -> float:
     """The smallest block's frontage: one jetway BAY — the apron strip a
     gate holds level with the terminal, ``emit.design.jetway_strip_m`` (the
@@ -600,19 +596,14 @@ def plan_blocks(ref: str, P: Polygon, base_regions, law, dem, airport,
                                    ref_status(status_of, getattr(r, "ref", None))) or 0.0
             pins.append(r.polygon.buffer(float(w), join_style=2, mitre_limit=2.0)
                         if w > 0.0 else r.polygon)
-    fronted = [q for q in aprons if q.distance(P) <= near]
-    if not fronted:
+    front = airside_front(P, aprons, near)
+    if front is None:
         return None
-    afr = unary_union(fronted)
-    ring = P.exterior
-    perim = float(ring.length)
-    samp = _sample_ring(ring, _STEP_M)
+    fronted, samp, keep = front
+    perim = float(P.exterior.length)
     step = perim / len(samp)
-    keep = [i for i, xy in enumerate(samp) if afr.distance(Point(xy)) <= near]
     C = np.asarray([samp[i] for i in keep], dtype=float).reshape(-1, 2)
     S = np.asarray([i * step for i in keep], dtype=float)
-    if C.shape[0] < 3:
-        return None
     Cz = np.asarray([dem_z_or_nan(dem, x, y) for x, y in C])
     ok = np.isfinite(Cz)
     C, Cz, S = C[ok], Cz[ok], S[ok]
@@ -623,7 +614,7 @@ def plan_blocks(ref: str, P: Polygon, base_regions, law, dem, airport,
     Qs = []
     for g in fronted:
         for ring in (g.exterior, *g.interiors):
-            for xy in _sample_ring(ring, _Q_STEP_M):
+            for xy in ring_stations(ring, _Q_STEP_M):
                 if tx is not None and tx.distance(Point(xy)) <= _Q_TOUCH_M:
                     Qs.append(xy)
     Q = np.asarray(Qs, dtype=float).reshape(-1, 2)

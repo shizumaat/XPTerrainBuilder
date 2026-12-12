@@ -3,6 +3,7 @@
 ``--emit`` patch before any tile is built.
 
     venv/bin/python tools/harness/roadstep.py PATCH.osm NAME=LAT,LON[,R] [...] [--json OUT]
+        [--graded ICAO.graded.json]
 
 Each site prints the gate's verdict line and every road run over the bar
 (``drawn_roads.road_layer``'s ``over_bar``, worst first), so one defect
@@ -16,7 +17,13 @@ road sample the fallback cannot read turns a PASS into NOT MEASURED
 (``unmeasured`` counts them): a road in a patch hole is judged or the row
 says it was not (lane lpredhole, KATL: predicted 0.22, drawn 2.17).
 Promoted on its second use from a one-miss review's scratch tool
-(lane llemd3)."""
+(lane llemd3).
+
+``--graded`` (``graded_faces.GradedFaces``) says WHAT each step stands on --
+every run over the bar carries ``faces`` ({class: refs} within 3 m) -- and
+adds two reads: the mapped-road metres per class over the sites, and each
+site's steps of groundside pavement that is NO road, by the classes that
+meet (owner 2026-12-12: "we want to solve all the groundside pavement")."""
 from __future__ import annotations
 
 import argparse
@@ -95,12 +102,27 @@ def _mark_face_edges(steps, seq) -> None:
             st["face_edge"] = True
 
 
+def _name_faces(rows, sites, graded: str, side: dict, osm_root: str) -> None:
+    """``--graded`` (module doc): ``faces`` on every step, ``off_road`` on
+    every row, and the mapped-road metres by class printed."""
+    from graded_faces import GradedFaces
+    gf = GradedFaces(graded, side)
+    print(f"mapped road by class (m): {gf.road_metres(sites, osm_root)}")
+    for row, site in zip(rows, sites, strict=True):
+        for st in row.get("over_bar", ()):
+            st["faces"] = gf.at(st["lat"], st["lon"])
+        row["off_road"] = gf.off_road_steps(site)
+        print(f"{row['site']}: {len(row['off_road'])} step(s) > 1 m of pavement off the roads")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("patch")
     ap.add_argument("sites", nargs="+", metavar="NAME=LAT,LON[,R]")
     ap.add_argument("--osm-root", default=None, help="default: the engine's OSM_data")
     ap.add_argument("--json", default=None)
+    ap.add_argument("--graded", default=None, help="the replay's ICAO.graded.json: name the "
+                    "faces at each step, and read the pavement off the roads too")
     ap.add_argument("--dem", default=None, help="GeoTIFF for points no face covers "
                     "(default: the patch ICAO's production tile DEM, else its inset)")
     a = ap.parse_args(argv)
@@ -114,7 +136,10 @@ def main(argv=None) -> int:
     if a.dem:
         from patch_faces import _Dem
         dem = _Dem(a.dem)
-    rows = [site_row(a.patch, parse_site(t), a.osm_root, side, decks, dem) for t in a.sites]
+    sites = [parse_site(t) for t in a.sites]
+    rows = [site_row(a.patch, s, a.osm_root, side, decks, dem) for s in sites]
+    if a.graded:
+        _name_faces(rows, sites, a.graded, side, a.osm_root)
     for r in rows:
         print(f"{r['verdict']} {r['site']}: {r['roads']} road run(s), max step "
               f"{r.get('max_step_m', '-')} m"

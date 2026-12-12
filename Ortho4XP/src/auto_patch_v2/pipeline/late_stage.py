@@ -44,7 +44,7 @@ from ..emit.graded import FLOOR_ROLES
 from ..law import Law
 from ..law.tables import is_rigid_role, role_cap, snap_margin_m
 from ..model.constraints import ConstraintSet
-from ..model.planar import face_edge_ids, is_car_lot_ref, is_gap_ref, is_osm_ribbon_ref
+from ..model.planar import face_edge_ids, is_car_lot_ref, is_gap_ref
 from ..planar.basins import WALL_ROLE
 from ..planar.chords import stations as _chord_stations
 from .late_view import VIEW_FIELDS, dissolved_levels, withheld_vertices, withheld_view
@@ -59,9 +59,6 @@ __all__ = ["late_stations", "cut_classification", "run_late_stage", "run_last_st
 #: follow neighbour of a piece (``constraints/gap_follow``).
 BEHIND_STEP = BehindStep(frozenset(FLOOR_ROLES), WALL_ROLE)
 
-#: a mapped-road ribbon whose ring comes this near a piece is welded to it
-#: (the mint is flush on a ribbon cell) — a follower, never a station
-_WELD_M = 0.3
 _RANK = {ROAD: 0, APRON: 1, PAD: 2, "lot": 3, "band": 4, "structure": 5}
 
 
@@ -85,9 +82,9 @@ def late_stations(pm_base, z_base, pieces: _t.Sequence[Polygon], law: Law,
     with the base's level interpolated on its edge and the PIECE's cap (a
     ring's own cap binds inside the follow reach only, through the follow
     rows).  No station lies on a road's DROP edge
-    (``model/planar.drop_edges``, the fill risers' far kerb).  A mapped-road ribbon welded
-    to a piece is a follower (an unknown), never a station; a ribbon
-    beside no piece is a standing ring."""
+    (``model/planar.drop_edges``, the fill risers' far kerb).  A mapped-road
+    ribbon is a road like any other: the roads lead the pack pavement (owner
+    RULINGS 2026-12-12a), so every one within reach is a station source."""
     from ..constraints.groundside import groundside_face_roles
     from ..constraints.roads import road_family_roles
     from ..solve.design_ground import ground_roles
@@ -105,17 +102,11 @@ def late_stations(pm_base, z_base, pieces: _t.Sequence[Polygon], law: Law,
     # DROP edge — the piece beyond it keeps its own ground
     from ..model.planar import drop_edges
     drop = drop_edges(pm_base)
-    ptree = STRtree(list(pieces)) if pieces else None
     segs, meta = [], []
     for f in sorted(pm_base.faces.values(), key=lambda f: f.id):
         if is_gap_ref(f.ref):
             continue
         es = sorted(face_edge_ids(f))
-        if is_osm_ribbon_ref(f.ref) and ptree is not None:
-            pts = shapely.points([V[v].xy for e in es
-                                  for v in (pm_base.edges[e].a, pm_base.edges[e].b)])
-            if len(ptree.query(pts, predicate="dwithin", distance=_WELD_M)[0]):
-                continue
         cls = _class_of(law, f.role, f.ref, own_role, roles)
         name = f"{f.role}:{str(f.ref).split('#')[0]}"
         for e in es:
@@ -770,7 +761,7 @@ def _gap_then_roads(rep_g: dict, rep: dict) -> dict:
     refs = sorted({*rep_g["stage"]["followers"], *rep["stage"]["followers"]})
     rep["stage"] = {**rep_g["stage"], "followers": refs}
     rep["followers"] = {**rep["followers"], "gap_faces": rep_g["followers"]["gap_faces"],
-                        "follower_ribbon_refs": refs, "follower_ribbons": len(refs)}
+                        "follower_ribbon_refs": refs}
     rep["wall_s"] = _summed(rep_g["wall_s"], rep["wall_s"])
     rep["design"].stages["gap_stage"] = dict(rep_g["design"].stages)
     return rep

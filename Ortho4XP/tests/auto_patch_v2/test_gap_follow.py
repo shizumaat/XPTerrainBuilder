@@ -2,7 +2,7 @@
 within reach of a FIXED standing ring is bound to that ring's level at the
 tighter cap; beside a pad the distance counts from the set-back; two fixed
 neighbours that disagree bind the vertex BETWEEN them and are reported; the
-piece's own rim, a follower ribbon and an unfixed ring bind nothing."""
+piece's own rim and an unfixed ring bind nothing."""
 from __future__ import annotations
 
 import types
@@ -94,26 +94,23 @@ def test_the_own_rim_binds_nothing_and_a_ribbon_beside_no_piece_is_a_standing_ri
               ("service_road", "small_roads:-7", (6, 7, 8, 9))])
     fixed = {0: 92.0, 1: 92.0, 2: 92.0, 3: 92.0, 6: 96.0, 7: 96.0, 8: 96.0, 9: 96.0}
     rows, _ = gf.gap_follow_rows(pm, LAW, fixed)
-    # the own rim (the apron the piece welds to) binds nothing; the ribbon
-    # shares no vertex with the piece, so it is no follower — it is STANDING
-    # ground and binds the piece's vertices 4, 5 one metre from it (spec
-    # §55 (13): a ribbon beside no piece is a ring like any other)
+    # the own rim (the apron the piece welds to) binds nothing; the ribbon is
+    # STANDING ground and binds the piece's vertices 4, 5 one metre from it
     assert sorted(r.terms[0][0] for r in rows) == [4, 5]
     assert {r.source.inputs for r in rows} == {("service_road:small_roads:-7",) * 2}
     assert rows[0].hi == pytest.approx(96.0 + role_cap(LAW, "service_road").longitudinal * 1.0)
 
 
-def test_a_follower_ribbon_takes_the_same_rows():
-    pm = _pm([(0.0, 0.0), (10.0, 0.0), (10.0, 40.0), (0.0, 40.0),
-              (11.45, 0.0), (20.0, 0.0), (20.0, 40.0), (11.45, 40.0),
-              (40.0, 0.0), (40.0, 40.0)],
-             [("parking_lot", "dsf:pol10", (0, 1, 2, 3)),
-              ("service_road", "small_roads:-7", (4, 5, 6, 7)),
-              ("groundside_pavement", "gap:0", (5, 8, 9, 6))])
+def test_a_mapped_road_welded_to_a_piece_leads_it():
+    """Owner RULINGS 2026-12-12a: the road's level is a constant and the
+    piece's far vertices meet it inside the cap; no row is the road's own."""
+    pm = _pm([(10.0, 0.0), (20.0, 0.0), (20.0, 40.0), (10.0, 40.0), (21.5, 0.0), (21.5, 40.0)],
+             [("service_road", "small_roads:-7", (0, 1, 2, 3)),
+              ("groundside_pavement", "gap:0", (1, 4, 5, 2))])
     rows, _ = gf.gap_follow_rows(pm, LAW, {0: 90.0, 1: 90.0, 2: 90.0, 3: 90.0})
-    cap = role_cap(LAW, "parking_lot").longitudinal
-    assert sorted(r.terms[0][0] for r in rows) == [4, 7]          # the RIBBON's vertices
-    assert rows[0].hi == pytest.approx(90.0 + cap * 1.45)
+    cap = role_cap(LAW, "service_road").longitudinal
+    assert sorted(r.terms[0][0] for r in rows) == [4, 5]
+    assert rows[0].hi == pytest.approx(90.0 + cap * 1.5)
 
 
 def test_a_lot_vertex_holds_the_roads_level_within_the_lateral_window():

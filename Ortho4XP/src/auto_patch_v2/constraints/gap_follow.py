@@ -20,7 +20,8 @@ earlier stages, so the row is a one-term ``Linear`` on the follower's vertex
 MEASURED: 168 of 1,511 follow rows stated as ``Band`` were missed by up to
 5.22 m with the hard set reported settled) — between an unknown and a
 constant only, and nothing standing can move for it.  The followers are the
-pieces AND the mapped-road ribbons sharing a ring edge with one.
+pieces alone: a mapped road is standing ground and the piece beside it meets
+it at its level (owner RULINGS 2026-12-12a: the roads lead the pack pavement).
 
 WHERE TWO FIXED NEIGHBOURS DISAGREE by more than the piece can span, no
 level satisfies both: the vertex is bound BETWEEN them (the interval from
@@ -43,7 +44,7 @@ away while the row would hold it within 2 % of the road).
 A PART BESIDE A BELOW-GRADE STRUCTURE FOLLOWS ITS RIM, NEVER ITS FLOOR
 (spec §60 (9) R1).  The cells BEHIND a declared step — a structure's floor
 and ramp cells and its wall void (:class:`BehindStep`, the caller's: the two
-sets live above this layer) — are never follow neighbours of a piece or a follower ribbon: the step is the
+sets live above this layer) — are never follow neighbours of a piece: the step is the
 structure's own and no neighbour inherits a level across it.  What binds is
 the structure's RIM at ground — an edge of the wall void whose other side is
 none of those cells (the foot of the wall, shared with the floor, and the
@@ -54,8 +55,7 @@ part its stations (:class:`PartStations`); a part vertex is bounded only by
 a ring at whose nearest point the nearest station OF THAT RING is one of the
 part's own level group.  A rim vertex beside a knife's end is within reach
 of the other group's ring too — that step is the knife's, never the follow
-row's; each bound so refused is reported (``report["declared"]``).  A
-ribbon vertex's rows are unchanged (a ribbon has no part)."""
+row's; each bound so refused is reported (``report["declared"]``)."""
 from __future__ import annotations
 
 import typing as _t
@@ -68,7 +68,7 @@ from ..law.tables import (gap_standoff_m, is_rigid_role, role_cap,
                           snap_margin_m)
 from ..model.constraints import Linear, Source
 from ..model.planar import (PlanarMap, face_edge_ids as _edges,
-                            face_vertex_set as _vertices, gap_follower_faces,
+                            face_vertex_set as _vertices,
                             gap_part_kind, is_gap_ref)
 
 __all__ = ["GEN", "RULING", "LOT_RULING", "PartStations", "BehindStep",
@@ -279,23 +279,17 @@ def gap_follow_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
     cap_p = float(piece_cap.longitudinal) if piece_cap else 0.0
     reach, reach_pad = reach_m(law), reach_m(law, pad=True)
     V = planar.vertices
-    # THE FOLLOWERS (master 2026-10-04): the pieces, and the mapped-road
-    # ribbons sharing a ring vertex with one — a ribbon is never lifted
-    # above the fixed ground it runs beside.  A ribbon beside NO piece is
-    # standing ground and binds as any ring does (spec §55 (13)).
     # owner RULINGS 2026-10-20d (round 3 D4 (b)): a piece never follows a
     # road's DROP edge (``model/planar.drop_edges``), nor does a
     # lot take its level across one — the low side keeps its own ground
-    _gap, ribbons = gap_follower_faces(planar)
-    follower = {f.id for f in ribbons}
     rings = standing_rings(planar, law, fixed, cap_p,
-                           lambda f: is_gap_ref(f.ref) or f.id in follower, behind_step)
+                           lambda f: is_gap_ref(f.ref), behind_step)
     if rings is None:
         return [], rep
     tree = STRtree(rings.lines)
     drop_tree = STRtree(rings.drops) if rings.drops is not None else None
     rows: list[Linear] = []
-    todo = sorted({v for f in (*gap, *ribbons) for v in _vertices(planar, f)}
+    todo = sorted({v for f in gap for v in _vertices(planar, f)}
                   - set(fixed))
     pts = shapely.points([V[v].xy for v in todo])
     near = 0

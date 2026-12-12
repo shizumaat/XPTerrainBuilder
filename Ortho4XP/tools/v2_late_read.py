@@ -124,10 +124,9 @@ class Late:
         return sorted({_name(self.pa.faces[i]) for i in self.faces_of[v]})
 
     def follower_faces(self) -> list:
-        from auto_patch_v2.model.planar import gap_follower_faces, pad_road_faces
-        gap, rib = gap_follower_faces(self.pa)
-        seen = {f.id for f in (*gap, *rib)}
-        return [*gap, *rib, *(f for f in pad_road_faces(self.pa) if f.id not in seen)]
+        from auto_patch_v2.model.planar import is_gap_ref, pad_road_faces
+        return [*(f for f in self.pa.faces.values() if is_gap_ref(f.ref)),
+                *pad_road_faces(self.pa)]
 
 
 def _poly(pm, f):

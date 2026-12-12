@@ -60,7 +60,7 @@ __all__ = ["RUNWAY_ZONE_PREFIX", "RUNWAY_FAMILY", "BEYOND", "NO_SHAPE", "drop_ed
            "gap_step_part", "shares_gap_part",
            "bears_shape",
            "face_edge_ids",
-           "face_vertex_set", "gap_follower_faces", "pad_road_faces", "is_lead_face",
+           "face_vertex_set", "pad_road_faces", "is_lead_face",
            "ROAD_REACH_KEY", "is_road_reach"]
 
 #: unit-platform spec §1 (3): the ref suffix of a platform pad's COLLAR face
@@ -1534,26 +1534,6 @@ def shares_gap_part(pm, ids: _t.Iterable[int]) -> bool:
         if not common:
             return False
     return bool(common) and any(is_gap_ref(pm.faces[f].ref) for f in common)
-
-
-def gap_follower_faces(pm) -> tuple[list, list]:
-    """THE LAST STAGE'S FOLLOWER FACES (spec §53 (9), (18)) — ONE derivation:
-    ``(gap pieces, follower ribbons)``.  A follower ribbon is a mapped-road
-    ribbon (:func:`is_osm_ribbon_ref`, role ``service_road``) whose ring
-    carries a VERTEX of a gap piece: a road through or along a pavement is
-    that pavement (the free-road ruling).  Contact at one vertex counts —
-    pass C nodes the piece's corner INTO the ribbon's ring, so a ribbon it
-    only touches is re-shaped by it and cannot be standing ground
-    (MEASURED at HECA: ``small_roads:-18892``, one new ring node 0.24 m off
-    its base edge)."""
-    gap = [f for f in pm.faces.values() if is_gap_ref(f.ref)]
-    gv: set[int] = set()
-    for f in gap:
-        gv |= face_vertex_set(pm, f)
-    ribbons = [f for f in pm.faces.values()
-               if f.role == "service_road" and is_osm_ribbon_ref(f.ref)
-               and not gv.isdisjoint(face_vertex_set(pm, f))] if gv else []
-    return gap, ribbons
 
 
 def is_lead_face(face, pad_roads: _t.AbstractSet[str], runouts: _t.AbstractSet[str]) -> bool:

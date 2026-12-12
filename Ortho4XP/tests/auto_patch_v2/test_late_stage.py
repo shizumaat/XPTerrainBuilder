@@ -48,26 +48,28 @@ FACES = [("apron", "pav1", (0, 1, 6, 5)),
          ("service_road", "route3", (4, 9, 10, 13))]
 
 
-def test_followers_are_the_pieces_and_the_ribbons_along_them_less_the_leaders():
-    free, rep = som.late_followers(_pm(COORDS, FACES))
-    # the gap face and the ribbon sharing an edge with it; the apron's and the
-    # lot's vertices are HELD; the far ribbon and the 1206 route never follow
-    assert free == {2, 7}
-    assert rep["gap_faces"] == 1 and rep["follower_ribbon_refs"] == ["small_roads:-7"]
+def test_followers_are_the_pieces_alone_and_a_road_beside_one_leads():
+    """Owner RULINGS 2026-12-12a: the roads lead the pack pavement -- a piece's
+    vertex on a mapped road's ring is HELD, as on the apron's."""
+    coords = COORDS + [(1.5, 2.0)]
+    faces = [f if f[1] != "gap:0" else (f[0], f[1], (1, 14, 2, 7, 6)) for f in FACES]
+    free, rep = som.late_followers(_pm(coords, faces))
+    assert free == {14}                           # the piece's own vertex
+    assert rep["gap_faces"] == 1 and rep["follower_ribbon_refs"] == []
     assert rep["held_on_a_leader"] == 4
 
 
 def test_a_soft_role_does_not_hold_a_vertex():
-    faces = FACES[:3] + [("graded_strip", "adjacent_ground:taxi:E:zone2#1", (3, 4, 9, 8))]
+    faces = FACES[:2] + [("graded_strip", "adjacent_ground:taxi:E:zone2#1", (2, 3, 8, 7))]
     free, _ = som.late_followers(_pm(COORDS, faces), frozenset({"graded_strip"}))
-    assert free == {2, 3, 7, 8}
-    free, _ = som.late_followers(_pm(COORDS, faces))
     assert free == {2, 7}
+    free, _ = som.late_followers(_pm(COORDS, faces))
+    assert free == set()
 
 
 def test_no_gap_piece_no_follower():
     free, rep = som.late_followers(_pm(COORDS, [f for f in FACES if f[1] != "gap:0"]))
-    assert free == set() and rep["follower_ribbons"] == 0
+    assert free == set() and rep["follower_ribbon_refs"] == []
 
 
 def test_the_constants_are_the_base_levels_by_coordinate():
@@ -173,18 +175,6 @@ def test_a_follower_one_emitted_point_with_a_constant_keeps_its_base_level():
     assert fixed0 == {3: 3.0} and rep0["held_at_identity"] == 0
 
 
-def test_a_ribbon_touching_a_piece_at_one_vertex_follows():
-    """Spec §53 (18): pass C nodes a piece's corner into the ring of a
-    ribbon it only touches — that ribbon is re-shaped by the piece, so it is
-    a follower, never standing ground."""
-    #   a second ribbon whose ring carries gap vertex 2 and no gap edge
-    coords = COORDS + [(2.0, 2.0), (3.0, 2.0)]
-    faces = FACES + [("service_road", "small_roads:-8", (2, 15, 14))]
-    free, rep = som.late_followers(_pm(coords, faces))
-    assert rep["follower_ribbon_refs"] == ["small_roads:-7", "small_roads:-8"]
-    assert {14, 15} <= free
-
-
 def test_a_ceiling_between_two_unknowns_is_widened_by_the_floor_and_one_on_a_constant_is_not():
     """Spec §55 (5), §55 (14) Q-F: the two pavement ceilings on rows whose
     vertices are ALL last-stage unknowns carry the pair test's own
@@ -224,8 +214,8 @@ def test_a_ceiling_between_two_unknowns_is_widened_by_the_floor_and_one_on_a_con
 
 def test_stations_are_standing_rings_within_reach_at_the_pieces_cap():
     """Spec §55 (1), (13): a ring within the follow reach of the piece is a
-    station source at the PIECE's cap; a mapped-road ribbon welded to the
-    piece is a follower and is none; one beside no piece is standing."""
+    station source at the PIECE's cap; a mapped-road ribbon is one whether
+    it is welded to the piece or stands off it (RULINGS 2026-12-12a)."""
     from auto_patch_v2.law import Law
     from auto_patch_v2.law.tables import role_cap
     from auto_patch_v2.pipeline.late_stage import late_stations
@@ -257,7 +247,8 @@ def test_stations_are_standing_rings_within_reach_at_the_pieces_cap():
     z = {i: 90.0 + (i // 4) for i in range(16)}
     (st,) = late_stations(pm, z, [box(11.45, 0.0, 40.0, 40.0)], law, "groundside_pavement")
     rings = {s.ring for s in st}
-    assert rings == {"apron:pav1", "service_road:small_roads:-9"}
+    assert rings == {"apron:pav1", "service_road:small_roads:-7",
+                     "service_road:small_roads:-9"}
     cap = role_cap(law, "groundside_pavement").longitudinal
     assert {s.cap for s in st} == {cap}
     assert {s.cls for s in st if s.ring == "apron:pav1"} == {"apron"}

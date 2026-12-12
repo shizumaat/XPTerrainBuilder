@@ -110,30 +110,24 @@ def late_followers(pm_full, soft_roles: _t.AbstractSet[str] = frozenset(),
                    ) -> tuple[set[int], dict]:
     """THE LAST STAGE'S UNKNOWNS (spec §53 (9); owner RULINGS 2026-10-04o/q,
     master 2026-10-04: "pieces follow, never lead"): the vertices of every
-    §53 GAP PIECE, and of every mapped-road RIBBON
-    (``model.planar.is_osm_ribbon_ref``) whose ring carries a vertex of a gap
-    piece (``model.planar.gap_follower_faces``) — a road through or along a
-    pavement is that pavement (the free-road ruling) — LESS every vertex a face that is neither carries:
-    a pad, an airside face, an apt.dat road, an existing lot keeps the level
-    the earlier stages gave it, and the follower grades up to it.  A face of
+    §53 GAP PIECE and of every PAD ROAD (issue #609), LESS every vertex a
+    face that is neither carries: a pad, an airside face, a mapped road
+    (owner RULINGS 2026-12-12a: the roads lead the pack pavement), an
+    existing lot keeps the level the earlier stages gave it, and the
+    follower grades up to it.  A face of
     a ``soft_roles`` role (the adjacent-ground bands, which adopt their
     value) does not hold a vertex.  ``roads_only``: THE PAD ROADS' OWN
-    STAGE (issue #609) — they alone follow, the gap pieces and the ribbons
-    along them stand with everything else.  ``lots_only``: THE CAR LOTS'
+    STAGE (issue #609) — they alone follow, the gap pieces stand with
+    everything else.  ``lots_only``: THE CAR LOTS'
     OWN STAGE (#2114 round 2 P1) — the car lots alone follow; every other
     face, a pad road and a gap piece included, stands.
     ``(vertices, report)``."""
-    from ..model.planar import gap_follower_faces, is_car_lot_ref, pad_road_faces
-    if lots_only:
-        gap, ribbons, pad_roads = [f for f in pm_full.faces.values()
-                                   if is_car_lot_ref(f.ref)], [], []
-    else:
-        gap, ribbons = ([], []) if roads_only else gap_follower_faces(pm_full)
-        # the pad roads (issue #609; 13a (1)): followers as a gap piece is
-        pad_roads = pad_road_faces(pm_full)
-        ribbons = [*ribbons, *(f for f in pad_roads
-                               if f.id not in {r.id for r in ribbons})]
-    follow = {f.id for f in gap} | {f.id for f in ribbons}
+    from ..model.planar import is_car_lot_ref, is_gap_ref, pad_road_faces
+    is_piece = is_car_lot_ref if lots_only else is_gap_ref
+    gap = [] if roads_only else [f for f in pm_full.faces.values() if is_piece(f.ref)]
+    # the pad roads (issue #609; 13a (1)): followers as a gap piece is
+    pad_roads = [] if lots_only else pad_road_faces(pm_full)
+    follow = {f.id for f in (*gap, *pad_roads)}
     # a ramp-foot run-out's 1:3 bank (``classify/ramp_runout``, #1093)
     # follows with its strip
     runs = {} if lots_only else (getattr(pm_full, "ramp_runouts", None) or {})
@@ -148,9 +142,8 @@ def late_followers(pm_full, soft_roles: _t.AbstractSet[str] = frozenset(),
             free |= _face_vertices(pm_full, f)
         elif f.role not in soft_roles:
             held |= _face_vertices(pm_full, f)
-    rep = {"gap_faces": len(gap), "follower_ribbons": len(ribbons),
-           "pad_roads": len(pad_roads),
-           "follower_ribbon_refs": sorted({str(f.ref) for f in ribbons}),
+    rep = {"gap_faces": len(gap), "pad_roads": len(pad_roads),
+           "follower_ribbon_refs": sorted({str(f.ref) for f in pad_roads}),
            "vertices": len(free - held), "held_on_a_leader": len(free & held)}
     return free - held, rep
 

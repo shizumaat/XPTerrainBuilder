@@ -386,6 +386,7 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
                       origin_tile=_origin_tile(airport),
                       perimeters=tuple(dict(r) for r in perimeters),
                       footprint_groups=groups,
+                      footprint_chains=tuple(getattr(fv, "chains", None) or ()),
                       group_seats=tuple(dict(r) for r in group_seats),
                       groups=tuple(dict(r) for r in group_records))
 

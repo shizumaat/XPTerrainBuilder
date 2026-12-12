@@ -357,7 +357,8 @@ def neighbours(plan: _t.Any) -> dict[int, set[int]]:
 
 
 def split_units(units: list, plan: _t.Any, pads: _t.Sequence[_ar.PadRing],
-                counts: "dict | None" = None, level_tol_m: float = 0.0) -> list:
+                counts: "dict | None" = None, level_tol_m: float = 0.0,
+                table: "tuple[dict, dict] | None" = None) -> list:
     """Every §16g unit whose bodies stand on two or more blocks of ONE
     platform unit, split into one unit per block (module docstring); each
     is seated by ``plan_unit_datums``'s one pad rule, the median of its
@@ -371,9 +372,16 @@ def split_units(units: list, plan: _t.Any, pads: _t.Sequence[_ar.PadRing],
     stand more than ``level_tol_m`` apart is one unit per level
     (``<id>/p<k>``), the lowest level first.  It runs before the block cut
     so a block id stays ``<...>/b<k>`` at the end, where
-    :func:`seat_unit` reads it.  0 disarms it."""
+    :func:`seat_unit` reads it.  0 disarms it.
+
+    ``table``: the ``(bodies, part id -> body)`` the units' keys name
+    (``placement_family.parted_bodies`` where connectors were cut; default
+    the plan's own ``bodies_of_plan``)."""
+    if table is None and units:
+        from .placement_family import bodies_of_plan
+        table = bodies_of_plan(plan)
     if level_tol_m > 0.0:
-        units = _split_by_level(units, plan, pads, counts, level_tol_m)
+        units = _split_by_level(units, plan, pads, counts, level_tol_m, table)
     of = part_blocks(plan, pads)
     if not of or not units:
         return units
@@ -381,14 +389,14 @@ def split_units(units: list, plan: _t.Any, pads: _t.Sequence[_ar.PadRing],
     ref_lat = rings[0][2][0][0]
     out: list = []
     n_split = 0
-    bodies = _plan_bodies(plan)
+    bodies = table[0]
     for un in units:
-        per_body, regions = _bodies_regions(un, plan, of, bodies)
+        per_body, regions = _bodies_regions(un, of, bodies)
         if len(regions) < 2 or len({b[0] for b in regions}) != 1:
             out.append(un)
             continue
         n_split += 1
-        out.extend(_cut_unit(un, plan, of, per_body, regions,
+        out.extend(_cut_unit(un, plan, table, of, per_body, regions,
                              _platform_polys(pads), ref_lat, counts,
                              lambda b: f"/b{b[1]}", "block"))
     if counts is not None:
@@ -397,7 +405,7 @@ def split_units(units: list, plan: _t.Any, pads: _t.Sequence[_ar.PadRing],
 
 
 def _split_by_level(units: list, plan: _t.Any, pads: _t.Sequence[_ar.PadRing],
-                    counts: "dict | None", tol_m: float) -> list:
+                    counts: "dict | None", tol_m: float, table: tuple) -> list:
     """The pad-level cut of :func:`split_units`: the unit's bodies voted
     onto the PLAIN pads under their parts, the pads grouped by level
     (:func:`level_groups`), the unit cut per group."""
@@ -408,20 +416,20 @@ def _split_by_level(units: list, plan: _t.Any, pads: _t.Sequence[_ar.PadRing],
     polys_ref = _polys_of(rings)
     out: list = []
     n_split = 0
-    bodies = _plan_bodies(plan)
+    bodies = table[0]
     for un in units:
-        _pb, refs = _bodies_regions(un, plan, of_ref, bodies)
+        _pb, refs = _bodies_regions(un, of_ref, bodies)
         grp = level_groups(pad_levels(pads, refs), tol_m) if len(refs) > 1 else {}
         if len(set(grp.values())) < 2:
             out.append(un)
             continue
         of = {q: ("level", grp[r]) for q, r in of_ref.items() if r in grp}
-        per_body, regions = _bodies_regions(un, plan, of, bodies)
+        per_body, regions = _bodies_regions(un, of, bodies)
         polys: dict = {}
         for r, k in grp.items():
             polys.setdefault(("level", k), []).extend(polys_ref.get(r, ()))
         n_split += 1
-        out.extend(_cut_unit(un, plan, of, per_body, regions, polys,
+        out.extend(_cut_unit(un, plan, table, of, per_body, regions, polys,
                              rings[0][1][0][0], counts,
                              lambda b: f"/p{b[1]}", "pad_level"))
     if counts is not None:
@@ -429,22 +437,13 @@ def _split_by_level(units: list, plan: _t.Any, pads: _t.Sequence[_ar.PadRing],
     return out
 
 
-def _plan_bodies(plan: _t.Any) -> dict:
-    """``placement_family.bodies_of_plan``'s body table, read ONCE per
-    plan by the unit loops (issue #1213: per unit it was 596 whole-plan
-    body cuts, ~80 s at KMCI's 77 k parts)."""
-    from .placement_family import bodies_of_plan
-    return bodies_of_plan(plan)[0]
-
-
-def _bodies_regions(un, plan: _t.Any, of: _t.Mapping[int, _t.Any],
-                    bodies: "dict | None" = None) -> "tuple[dict, set]":
+def _bodies_regions(un, of: _t.Mapping[int, _t.Any],
+                    bodies: dict) -> "tuple[dict, set]":
     """``(body key -> the region most of its parts stand in or None, the
     regions any part of the unit stands in)`` over ``of``
-    (``part id -> region``); ``bodies`` is :func:`_plan_bodies` of
-    ``plan`` when the caller holds it."""
-    if bodies is None:
-        bodies = _plan_bodies(plan)
+    (``part id -> region``); ``bodies`` the body table the unit's keys
+    name, read ONCE per plan (issue #1213: per unit it was 596 whole-plan
+    body cuts, ~80 s at KMCI's 77 k parts)."""
     per_body: dict = {}
     regions: set = set()
     for key in un.bodies:
@@ -459,7 +458,7 @@ def _bodies_regions(un, plan: _t.Any, of: _t.Mapping[int, _t.Any],
     return per_body, regions
 
 
-def _cut_unit(un, plan: _t.Any, of: _t.Mapping[int, _t.Any], per_body: dict,
+def _cut_unit(un, plan: _t.Any, table: tuple, of: _t.Mapping[int, _t.Any], per_body: dict,
               regions: set, polys: _t.Mapping, ref_lat: float,
               counts: "dict | None", suffix, tag: str) -> list:
     """ONE unit cut into one unit per region of ``regions`` (module
@@ -479,8 +478,8 @@ def _cut_unit(un, plan: _t.Any, of: _t.Mapping[int, _t.Any], per_body: dict,
     by name, never silently assigned.  ``counts`` keys carry ``tag``
     (``block`` / ``pad_level``)."""
     from shapely.geometry import Point as _Pt
-    from .placement_family import bodies_of_plan, union_area_m2
-    bodies, _of_pid = bodies_of_plan(plan)
+    from .placement_family import union_area_m2
+    bodies, _of_pid = table
     parts = {p.pid: p for u in plan.units for m in u.members for p in m.parts}
     ky = 111_320.0
     kx = ky * _math.cos(_math.radians(ref_lat))

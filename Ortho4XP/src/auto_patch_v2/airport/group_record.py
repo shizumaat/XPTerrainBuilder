@@ -31,7 +31,8 @@ view, the clusters and the underside and water maps), in this order:
 5. PERIMETER and DOOR LINE: ``airport/group_perimeter``.
 6. WITNESSES: ``airport/level_witness`` on the pre-solve zero (§3.4).
 7. ENDS of each long connector: the parts at the two ends of its long axis
-   and the groups they touch.
+   and the groups the line meets there (:func:`_meets`: a building before a
+   ground sheet or another soft group).
 8. SLOPED BASE: every member's authored bottom one plane the pack's own
    base read admits (``geom/pad_base_slope``, 11-19o (1); spec §4.1).
 9. PIECES (``airport/group_attach``; owner RULINGS 2026-12-08l/p): a
@@ -305,10 +306,20 @@ def _box_xy(part: _t.Any, to_xy: _t.Callable) -> dict[int, tuple[float, float, f
             for k, q in enumerate(pids)}
 
 
+def _verts_xy(p: _t.Any, xy_of: _t.Callable) -> np.ndarray:
+    """Part ``p``'s plan vertices in the frame: its outline rings, else its
+    box corners."""
+    ll = [(float(v[0]), float(v[1])) for r in getattr(p, "rings", ()) or () for v in r]
+    ll = ll or [(p.box[i], p.box[j]) for i in (0, 2) for j in (1, 3)]
+    return np.column_stack(xy_of([a for a, _b in ll], [b for _a, b in ll]))
+
+
 def _ends(gid: int, pids: _t.Sequence[int], base: _t.Mapping[int, float],
           box: _t.Mapping[int, tuple], groups: _t.Mapping[int, int], contacts: _t.Mapping,
-          to_ll: _t.Callable) -> "Ends | None":
-    """A long connector's two ends (module doc, step 7)."""
+          to_ll: _t.Callable, cls: _t.Mapping[int, str], ring: _t.Mapping[int, np.ndarray]
+          ) -> "Ends | None":
+    """A long connector's two ends (module doc, step 7); ``ring``: the
+    connector parts' plan vertices."""
     pids = [q for q in pids if q in box]
     if len(pids) < 1:
         return None
@@ -320,21 +331,38 @@ def _ends(gid: int, pids: _t.Sequence[int], base: _t.Mapping[int, float],
     ax = v[:, -1]
     s = (np.column_stack([cx, cy]) - mu) @ ax
     corner = (pts - mu) @ ax
+    v = np.concatenate([ring[q] for q in pids])
+    sv = (v - mu) @ ax
     out = []
-    for k in (int(np.argmin(s)), int(np.argmax(s))):
+    for k, side in ((int(np.argmin(s)), -1.0), (int(np.argmax(s)), 1.0)):
         q = pids[k]
-        votes = Counter(groups[o] for o in contacts.get(q, ()) if groups.get(o, gid) != gid)
-        if not votes:
-            x0, y0, x1, y1 = box[q]
-            votes = Counter(groups[o] for o, (a0, b0, a1, b1) in box.items()
-                            if o in groups and groups[o] != gid and a0 <= x1 + TOUCH_WALL_M
-                            and a1 >= x0 - TOUCH_WALL_M and b0 <= y1 + TOUCH_WALL_M
-                            and b1 >= y0 - TOUCH_WALL_M)
+        touched = Counter(groups[o] for o in contacts.get(q, ()) if groups.get(o, gid) != gid)
+        tip = v[side * sv >= side * s[k]]
+        tip = np.vstack([np.reshape(box[q], (2, 2)), tip])
         la, lo = to_ll(np.array([cx[k]]), np.array([cy[k]]))
-        out.append(End(votes.most_common(1)[0][0] if votes else -1,
+        out.append(End(_meets(gid, touched, (*tip.min(axis=0), *tip.max(axis=0)), box, groups,
+                              cls),
                        (round(float(la[0]), 7), round(float(lo[0]), 7)),
                        round(float(base.get(q, 0.0)), 3)))
     return Ends(out[0], out[1], round(float(corner.max() - corner.min()), 1), CAP_KEY)
+
+
+def _meets(gid: int, touched: Counter, tip: tuple, box: _t.Mapping[int, tuple],
+           groups: _t.Mapping[int, int], cls: _t.Mapping[int, str]) -> int:
+    """The group a long connector meets at one end (-1 none): most of those
+    its end part touches, else of those standing within the touching value
+    of ``tip`` -- the end part's box and the line beyond it (a guideway
+    runs on past its last pier into the building).  A soft group (a ground
+    sheet, trees) is the end only where nothing else is."""
+    hard = Counter({g: n for g, n in touched.items() if cls.get(g) != "soft"})
+    if not hard:
+        x0, y0, x1, y1 = tip
+        near = Counter(groups[o] for o, (a0, b0, a1, b1) in box.items()
+                       if o in groups and groups[o] != gid and a0 <= x1 + TOUCH_WALL_M
+                       and a1 >= x0 - TOUCH_WALL_M and b0 <= y1 + TOUCH_WALL_M
+                       and b1 >= y0 - TOUCH_WALL_M)
+        hard = Counter({g: n for g, n in near.items() if cls.get(g) != "soft"}) or touched or near
+    return hard.most_common(1)[0][0] if hard else -1
 
 
 def _z0_estimate(door_modal: np.ndarray, door_y: "float | None", c: _t.Any, dem: np.ndarray,
@@ -513,9 +541,11 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     if getattr(fv, "contents", None) is not None:
         contents = {int(q) for q, k in zip(fv.pids.tolist(), fv.contents.tolist(), strict=True)
                     if k}
-    ends = {gid: _ends(gid, [p for _m, ps in members_of[gid] for p in ps], base, box, groups,
-                       pc, to_ll)
-            for gid in members_of if cls[gid] == "long_connector" and box}
+    lines = {gid: [p for _m, ps in members_of[gid] for p in ps]
+             for gid in members_of if cls[gid] == "long_connector" and box}
+    ends = {gid: _ends(gid, ps, base, box, groups, pc, to_ll, cls,
+                       {q: _verts_xy(part_of[q], xy_of) for q in ps})
+            for gid, ps in lines.items()}
     # pass 1: every seated group's read, door line and pre-solve zero
     reads: dict[int, tuple] = {}
     tr = 0.0

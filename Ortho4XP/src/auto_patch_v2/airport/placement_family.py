@@ -67,7 +67,7 @@ from ..geom.pad_evidence import member_row, pad_evidence, resource_rows
 
 __all__ = ["Family", "FAMILY_MIN_MEMBERS", "FAMILY_SHARE_MIN",
            "pad_plurality", "census_families", "census_families_lines",
-           "union_area_m2", "PlanCluster", "plan_clusters", "bodies_of_plan",
+           "union_area_m2", "PlanCluster", "plan_clusters", "bodies_of_plan", "parted_bodies",
            "cluster_plane", "member_is_deck", "ProfileLaw",
            "frame_is_bridge", "member_is_bridge_deck",
            "cluster_base_profile"]
@@ -130,7 +130,8 @@ class Family:
                 f"{len(self.apart)} member(s) cut apart")
 
 
-def bodies_of_plan(plan: _t.Any
+def bodies_of_plan(plan: _t.Any, parted: "_t.Mapping[int, int] | None" = None,
+                   cut: _t.AbstractSet[int] = frozenset()
                    ) -> "tuple[dict[tuple[int, int, int], tuple[int, ...]], dict[int, tuple[int, int, int]]]":
     """``(body -> its part ids, part id -> its body)`` over a whole plan:
     a body is the PLACEMENT x GROUP (owner RULINGS 2026-12-02a V6) -- a
@@ -139,6 +140,14 @@ def bodies_of_plan(plan: _t.Any
     plan's own part order.  ONE derivation: the split writer,
     ``planar/group.py`` (which re-exports this) and §16g's footprint unit cut
     the same bodies or they are not talking about the same object.
+
+    ``parted`` (:func:`parted_bodies`): the groups AFTER the connectors
+    were cut out (``footprint_view.cut_groups``, ``cut`` their part ids).
+    A placement is one material file that may hold parts of every building
+    of a district, so a body of the uncut view can span two parted groups:
+    it is then one body per parted group, its ``cut`` parts one of their
+    own.  (MEASURED HECA: ``Hangar_Tower``'s files chain two halls 400 m
+    apart, and the far hall's walls were read as the near one's perimeter.)
 
     It lives in ``airport`` because §16g needs it at LOAD time and
     ``airport`` may not import ``planar``."""
@@ -151,12 +160,28 @@ def bodies_of_plan(plan: _t.Any
             by: dict[_t.Any, list[int]] = {}
             for p in m.parts:
                 g = FREE if p.line else gid_of.get(p.pid, FREE)
-                by.setdefault(("p", p.pid) if g == FREE else ("g", g), []).append(p.pid)
+                h = None if parted is None or p.pid in cut else parted.get(p.pid, FREE)
+                by.setdefault(("p", p.pid) if g == FREE else ("g", g, h), []).append(p.pid)
             for gi, g in enumerate(by.values()):
                 bodies[(ui, mi, gi)] = tuple(g)
                 for q in g:
                     of_pid[q] = (ui, mi, gi)
     return bodies, of_pid
+
+
+def parted_bodies(plan: _t.Any, cut: _t.AbstractSet[int], touch_m: float
+                  ) -> "tuple[dict, dict, dict[int, int]]":
+    """``(bodies, part id -> body, part id -> group)`` of ``plan`` with the
+    parts ``cut`` out of their groups (:func:`bodies_of_plan`, V3
+    ``footprint_view.cut_groups``): ONE derivation for the design surface's
+    clusters (:func:`plan_clusters`), the footprint units and their block
+    seats.  With nothing cut, the plan's own bodies and groups."""
+    from .footprint_view import cut_groups, plan_groups
+    gid_of = _groups_memo(plan, plan_groups)
+    if not cut:
+        return (*bodies_of_plan(plan), gid_of)
+    gid_of = cut_groups(plan, gid_of, cut, touch_m)
+    return (*bodies_of_plan(plan, gid_of, cut), gid_of)
 
 
 #: one ``part id -> group id`` map per plan object (the view is read once)
@@ -590,12 +615,9 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
     if contact_eps_m <= 0.0 or not getattr(plan, "units", ()):
         return []
     from .floor_split import split_floors
-    from .footprint_view import FREE, cut_groups, plan_groups
-    bodies, _of_pid = bodies_of_plan(plan)
-    gid_of = _groups_memo(plan, plan_groups)
-    deck = _deck_pids(plan, bodies)
-    if cut or deck:
-        gid_of = cut_groups(plan, gid_of, frozenset(cut) | deck, contact_eps_m)
+    from .footprint_view import FREE
+    deck = _deck_pids(plan, bodies_of_plan(plan)[0])
+    bodies, _of_pid, gid_of = parted_bodies(plan, frozenset(cut) | deck, contact_eps_m)
     any_height = any(float(getattr(q, "height_m", 0.0)) > 0.0
                      for u in plan.units for m in u.members for q in m.parts)
     olaw = tuple(outline_law) if outline_law is not None else (

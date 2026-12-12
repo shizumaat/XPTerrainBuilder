@@ -242,7 +242,7 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
     # owner RULINGS 2026-12-04c (1) / 12-04g: a cut long thin connector
     # leaves its chains with its supports, as at the object stage
     from ..airport.connector_track import track_cut
-    tracks = track_cut(part, verdicts) if verdicts else frozenset()
+    tracks = track_cut(part, verdicts, float(pl.connector_span_m)) if verdicts else frozenset()
     cut = cut_pids(verdicts) | tracks | free
     linear = (linear_pids(verdicts) | (tracks - cut_pids(verdicts))
               | free)   # RULINGS 2026-09-29v (1)

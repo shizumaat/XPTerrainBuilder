@@ -108,6 +108,11 @@ class FootprintView:
     #: (``P + y``; ``full_links``), its full-geometry bottom when lower than
     #: its parts'
     bridge_low: tuple = ()
+    #: the part ids each chain of thin, animated or below-grade components
+    #: touches in a group a connector or deck may be cut out of
+    #: (``full_links``, THE CHAINS): what :func:`cut_groups` keeps together;
+    #: ``None`` on a view read before it
+    chains: "tuple[tuple[int, ...], ...] | None" = None
 
     def contacts(self) -> tuple[tuple[int, int], ...]:
         """The links as sorted ``(low pid, high pid)`` pairs."""
@@ -491,47 +496,82 @@ def plan_groups(plan: _t.Any, law: _t.Any = None) -> dict[int, int]:
     return view(plan.units, law, shaped=shaped_by(cache, law)).group_of()
 
 
+def _chains_of(plan: _t.Any) -> "tuple[tuple[int, ...], ...]":
+    """The view's chains: the load partition's own view, or the rebake
+    plan's copy."""
+    return (getattr(plan, "footprint_chains", None)
+            or getattr(getattr(plan, "footprint", None), "chains", None) or ())
+
+
 def cut_groups(plan: _t.Any, groups: _t.Mapping[int, int],
                cut: _t.Collection[int], touch_m: float,
-               own: _t.Sequence[_t.Collection[int]] = ()) -> dict[int, int]:
+               own: _t.Sequence[_t.AbstractSet[int]] = ()) -> dict[int, int]:
     """V3 (owner RULINGS 2026-12-02a): a ``footprint_connector`` CUT verdict
     parts its group AT the connector.  Each group holding a cut part is
     re-read without it: its other parts' components over the plan's contacts
-    (the view's links) and every pair of their plan boxes within ``touch_m``
-    -- the links are a spanning subset, so a pair joined only through the
-    connector is read again by its boxes.  The cut parts leave the map (the
-    connector seats at its own low end); a group with no cut part is
-    unchanged.  ``own`` (the object stage, #2381): each listed connector's
+    (the view's links) and every pair of their plan OUTLINES within
+    ``touch_m``, two solid ones within :data:`open_frame_seat.TOUCH_M`
+    (:func:`_link`, the view's own relation), then the contents
+    (:func:`_contents`) -- the links are a
+    spanning subset, so a pair joined only through the connector is read
+    again.  Never by plan boxes: the box of a long diagonal piece covers the
+    ground beside it, and a walkway along the line joined the station it
+    belongs to and the terminal 80 m away (MEASURED HECA).  What a chain of
+    thin components holds (``FootprintView.chains``) stays together, unless
+    the chain touches a cut part: that one is the connector's own trim.
+    The cut parts leave the map (the connector seats at its own low end); a
+    group with no cut part is unchanged.  ``own`` (the object stage, #2381): each listed connector's
     cut parts are instead a group of their OWN, named so what rides the
     deck is known; the object stage gives that group no zero
-    (``open_frame_seat.group_zero``)."""
+    (``open_frame_seat.group_zero``).  A piece with no foot that only such a
+    connector's own trim still holds (a glass panel on its side) goes with
+    the connector."""
     cut = set(cut)
     hit = {g for p, g in groups.items() if p in cut and g != FREE}
     out = {p: g for p, g in groups.items() if p not in cut and g not in hit}
     if not hit:
         return out
-    import shapely
-    box = {p.pid: p.box for u in plan.units for m in u.members for p in m.parts}
-    rest = [p for p, g in groups.items() if g in hit and p not in cut and p in box]
-    at = {p: i for i, p in enumerate(rest)}
-    lk = [(at[a], at[b]) for a, b in getattr(plan, "contacts", ()) if a in at and b in at]
-    b = np.asarray([box[p] for p in rest], dtype=float).reshape(-1, 4)
-    dla = touch_m / 111_132.0
-    dlo = dla / np.maximum(np.cos(np.radians(b[:, 0])), 1e-6)
-    grown = shapely.box(b[:, 1] - dlo, b[:, 0] - dla, b[:, 3] + dlo, b[:, 2] + dla)
-    i, j = shapely.STRtree(grown).query(grown, predicate="intersects")
-    same = np.fromiter((groups[rest[x]] == groups[rest[y]] for x, y in zip(i, j)),
-                       dtype=bool, count=len(i))
-    k = (i < j) & same
-    edges = np.vstack([np.asarray(lk, dtype=np.int64).reshape(-1, 2),
-                       np.column_stack((i[k], j[k])).astype(np.int64)])
-    root = _components(len(rest), edges)
+    from ..law import Law
+    from .free_line import free_law
+    from .open_frame_seat import TOUCH_M
+    part = {p.pid: p for u in plan.units for m in u.members for p in m.parts}
+    rest = [p for p, g in groups.items() if g in hit and p not in cut and p in part]
+    root = np.zeros(0, dtype=np.int64)
+    if rest:
+        at = {p: i for i, p in enumerate(rest)}
+        lk = [(at[a], at[b]) for a, b in getattr(plan, "contacts", ()) if a in at and b in at]
+        gid = np.fromiter((groups[p] for p in rest), dtype=np.int64, count=len(rest))
+        for ch in _chains_of(plan):
+            if cut.isdisjoint(ch):
+                got = [at[p] for p in ch if p in at]
+                lk += [(a, b) for a, b in zip(got, got[1:]) if gid[a] == gid[b]]
+        polys, _rings = _outlines([part[p] for p in rest], touch_m)
+        edges = [np.asarray(lk, dtype=np.int64).reshape(-1, 2)]
+        solid = np.fromiter(map(free_law().solid, (part[p] for p in rest)), bool, len(rest))
+
+        def other(i: np.ndarray, j: np.ndarray) -> np.ndarray:
+            return gid[i] != gid[j]
+        for mask, d in ((np.ones(len(rest), dtype=bool), touch_m),
+                        (solid, max(touch_m, TOUCH_M))):
+            root = _link(polys, mask, d, edges, other)
+        lone = ~solid & (np.bincount(root, minlength=len(rest))[root] == 1)
+        root = root.copy()
+        for i, k in _contents(polys, root, lone, ~lone, TOUCH_M,
+                              _rules(Law.load()).contents_min_fraction, other).items():
+            root[i] = k                    # L3, the view's own contents rule
     base = max(groups.values(), default=0) + 1
     for p, r in zip(rest, root.tolist()):
         out[p] = base + int(r)
     base = max(out.values(), default=base) + 1
     for k, pids in enumerate(own):
         out.update((p, base + k) for p in pids if p in cut and groups.get(p, FREE) != FREE)
+    if own:
+        stands = {out[p] for p in rest if part[p].feet}
+        for ch in _chains_of(plan):
+            on = next((k for k, pids in enumerate(own) if not pids.isdisjoint(ch)), None)
+            if on is not None:
+                hung = {out[p] for p in ch if p in part} - stands
+                out.update((p, base + on) for p in rest if out[p] in hung)
     return out
 
 
@@ -556,8 +596,8 @@ def cut_view(plan: _t.Any, groups: _t.Mapping[int, int], span_m: float, touch_m:
              counts: "dict | None" = None) -> "tuple[dict[int, int], frozenset[str]]":
     """THE OBJECT STAGE'S GROUPS: ``groups`` (:func:`plan_groups`) with each
     CUT connector (``footprint_connector``'s stamped verdict, RULINGS
-    2026-12-02a V3; a long thin connector of 2026-12-04c/g with the rest of
-    its member, ``connector_track.track_parts``) parted out as a
+    2026-12-02a V3; a long thin connector of 2026-12-04c/g with what rides
+    it and the rest of its member, ``connector_track.track_parts``) parted out as a
     group of its own (:func:`cut_groups`), and those groups' roots (they and
     what their files carry take no group zero,
     ``open_frame_seat.group_zero``); unchanged with none.  The rigidity
@@ -572,7 +612,7 @@ def cut_view(plan: _t.Any, groups: _t.Mapping[int, int], span_m: float, touch_m:
     # 12-04c (1) / 12-04g: a cut long thin connector parts out with its
     # supports (``connector_track``)
     from .connector_track import track_parts
-    own = track_parts(plan, cut, groups)
+    own = track_parts(plan, cut, groups, span_m)
     pids = frozenset().union(*own)
     out = cut_groups(plan, groups, pids, touch_m, own=own)
     return out, frozenset(group_root(out[p]) for p in pids if p in out)

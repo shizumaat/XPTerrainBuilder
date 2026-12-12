@@ -28,8 +28,11 @@ RULINGS 2026-12-04h): any other topology connector is SOLID whatever §2's
 S1/S3/S4 say -- their cuts stop cutting.
 
 A cut long thin connector parts out WITH ITS SUPPORTS (:func:`track_parts`,
-12-04c (1)): every other stretch of its member, each still the body the
-footprint view made of it.
+12-04c (1)): every other stretch of its member in one run with it
+(:func:`_one_run`), each still the body the footprint view made of it -- and with every long piece RIDING it
+(:func:`riding`: rails authored in another file lie on the beam from one
+building to the next, and left behind they chain the two buildings it was
+cut to part; MEASURED HECA).
 """
 from __future__ import annotations
 
@@ -37,9 +40,9 @@ import collections as _cl
 import dataclasses as _dc
 import typing as _t
 
-from .footprint_connector import connector_verdict, plan_shape, tall_runs
+from .footprint_connector import _span_m, connector_verdict, plan_shape, tall_runs
 
-__all__ = ["LongThinLaw", "long_thin", "judge", "track_parts", "track_cut"]
+__all__ = ["LongThinLaw", "long_thin", "judge", "riding", "track_parts", "track_cut"]
 
 #: 12-04g (3) "repeated" supports: more than the two a span needs at its ends.
 SUPPORTS_MIN = 3
@@ -215,12 +218,70 @@ def judge(conns: _t.Iterable[_t.Any], parts: _t.Mapping[int, tuple], ground,
     return out
 
 
+def riding(plan: _t.Any, line: _t.Collection[int], group: _t.Mapping[int, int],
+           span_m: float) -> frozenset[int]:
+    """The part ids that RIDE the cut line whose own part ids are ``line``
+    (owner RULINGS 2026-12-04c: the track is skewed as one thing): a part
+    of the line's group (``group``) and authored unit that is LONG (its
+    plan box's diagonal reaches ``span_m``, the length that makes a
+    connector), carried (no foot of its own), in contact with the line and
+    lying on it -- more than half of its plan footprint inside the line's
+    own.  A building's own part at the line's end, a pier and a walkway
+    beside the line are none."""
+    from .footprint_view import FREE
+    line = frozenset(line)
+    if not line or span_m <= 0.0:
+        return frozenset()
+    gids = {group[q] for q in line if group.get(q, FREE) != FREE}
+    met = {b if a in line else a for a, b in getattr(plan, "contacts", ())
+           if (a in line) != (b in line)}
+    out: set[int] = set()
+    for u in getattr(plan, "units", ()):
+        mine = [p for m in u.members for p in m.parts if p.pid in line]
+        if not mine:
+            continue
+        long_ = [p for m in u.members for p in m.parts
+                 if p.pid in met and group.get(p.pid, FREE) in gids and not p.line
+                 and not p.feet and _span_m([p.box]) >= span_m]
+        shape = plan_shape(mine) if long_ else None
+        if shape is None:
+            continue
+        for p in long_:
+            s = plan_shape([p])
+            if s is not None and 2.0 * float(s.intersection(shape).area) > float(s.area) > 0.0:
+                out.add(p.pid)
+    return frozenset(out)
+
+
+def _one_run(line: _t.Iterable[int], others: _t.Sequence[_t.Collection[int]],
+             box: _t.Mapping[int, tuple], span_m: float) -> "list[frozenset[int]]":
+    """The stretches ``others`` (part ids of one member) that belong to the
+    run of ``line``: a chain of pieces each nearer than ``span_m`` to the
+    next (12-04g (1): two pieces that far apart are two objects).  One
+    object file often holds every wall of one colour of a whole district,
+    and a building 300 m off the line is no stretch of it."""
+    from .placement_boxes import any_gap_within
+    if span_m <= 0.0:
+        return [frozenset(x) for x in others]
+    front, left = [box[q] for q in line if q in box], list(others)
+    out: dict[int, frozenset[int]] = {}
+    while front:
+        near = [x for x in left if any(any_gap_within(box[q], front, span_m) for q in x)]
+        left = [x for x in left if x not in near]
+        out.update((id(x), frozenset(x)) for x in near)
+        front = [box[q] for x in near for q in x]
+    return [out[id(x)] for x in others if id(x) in out]
+
+
 def track_parts(plan: _t.Any, verdicts: _t.Iterable[_t.Any],
-                groups: _t.Mapping[int, int]) -> "list[frozenset[int]]":
+                groups: _t.Mapping[int, int], span_m: float = 0.0) -> "list[frozenset[int]]":
     """12-04c (1) "the connector AND ITS SUPPORTS": what the object stage
     parts out of the footprint view's ``groups``, one entry per new group.
-    A cut connector's own parts; for a cut LONG THIN one, also every other
-    stretch of its member, each still the body the view made of it (a pier
+    A cut connector's own parts; for a cut LONG THIN one, with the long
+    pieces riding it (:func:`riding`, ``span_m`` ``[placement]
+    connector_span_m``) in the SAME group, also every other
+    stretch of its member in the same run (:func:`_one_run`), each still
+    the body the view made of it (a pier
     alone, the deck plate, the span the view joined to a face plate) --
     never one body of the whole line, which would seat kilometres of track
     rigid."""
@@ -234,26 +295,29 @@ def track_parts(plan: _t.Any, verdicts: _t.Iterable[_t.Any],
     for v in verdicts:
         if v.solid:
             continue
-        got = [frozenset(v.pids)]
+        got = [frozenset(v.pids) | (riding(plan, v.pids, groups, span_m) if v.thin
+                                    else frozenset())]
         m = of.get(v.pids[0]) if v.pids else None
         if m is not None and v.thin:
             by: dict[int, set[int]] = {}
             for p in m.parts:
                 g = groups.get(p.pid)
-                if g not in (None, FREE) and p.pid not in v.pids:
+                if g not in (None, FREE) and p.pid not in got[0]:
                     by.setdefault(g, set()).add(p.pid)
-            got += [frozenset(x) for _g, x in sorted(by.items())]
+            got += _one_run(v.pids, [by[g] for g in sorted(by)],
+                            {p.pid: p.box for p in m.parts}, span_m)
         out.extend(x for x in got if x and x not in out)
     return out
 
 
-def track_cut(plan: _t.Any, verdicts: _t.Iterable[_t.Any]) -> frozenset[int]:
+def track_cut(plan: _t.Any, verdicts: _t.Iterable[_t.Any], span_m: float = 0.0
+              ) -> frozenset[int]:
     """Every part id :func:`track_parts` parts out over the plan's own
     footprint view -- the cut set the plan-wide unit reading and the pack's
     clusters take, so a track's supports leave every unit they joined
     (§16g (9) one population with the object stage's ``cut_view``)."""
     from .footprint_view import plan_groups
     from .placement_family import _groups_memo
-    own = track_parts(plan, verdicts, _groups_memo(plan, plan_groups))
+    own = track_parts(plan, verdicts, _groups_memo(plan, plan_groups), span_m)
     return frozenset().union(*own) if own else frozenset()
 

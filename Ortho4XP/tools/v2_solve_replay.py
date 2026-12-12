@@ -2275,11 +2275,11 @@ def _stamp_connectors(airport, law, icao: str):
 def _stamp_full_links(airport, law, icao: str):
     """THE GROUPS JOINED ON FULL GEOMETRY stamped on the partition's view,
     as ``pipeline/build.py`` stamps them after the connectors (RULINGS
-    2026-12-08n (1), ``airport/full_links``); a stamped capture keeps its
-    stamp."""
+    2026-12-08n (1), ``airport/full_links``); a capture stamped with its
+    CHAINS keeps its stamp."""
     part = getattr(airport, "partition", None)
     fv = getattr(part, "footprint", None)
-    if fv is None or getattr(fv, "bridged", False):
+    if fv is None or getattr(fv, "chains", None) is not None:
         return airport
     from auto_patch_v2.airport import frame_entry as _fe
     from auto_patch_v2.airport import full_links as _fl

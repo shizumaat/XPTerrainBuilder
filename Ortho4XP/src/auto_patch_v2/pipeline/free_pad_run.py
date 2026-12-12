@@ -41,15 +41,15 @@ from ..model.level_pads import LevelPad, level_pads
 from ..model.planar import face_vertex_set, is_bank_ref
 from .stage_one_map import late_constraints, row_vertices
 
-__all__ = ["free_pads", "free_pad_targets", "with_free_pad_runs"]
+__all__ = ["with_free_pad_runs"]
 
 #: the road rows a run replaces: its own ramp to the DEM, the ceiling over
 #: it and the core join (``constraints/pad_ramp.pad_ramp_rewrite``'s three)
 _REPLACED = frozenset({RULING, RULING_CEILING, JOIN_RULING})
 
 
-def free_pads(pm, z, law: Law, airport, seats: _t.Iterable[_t.Mapping] = ()
-              ) -> tuple[list[LevelPad], list[dict]]:
+def _free_pads(pm, z, law: Law, airport, seats: _t.Iterable[_t.Mapping] = ()
+               ) -> tuple[list[LevelPad], list[dict]]:
     """``(the free pads at their solved level, the pads off their own
     estimate)``: every rigid pad that is no pad of record (``level_pads``),
     its estimate its group's ``z0_est`` plus the pad's ``y`` (``seats``: the
@@ -80,8 +80,8 @@ def free_pads(pm, z, law: Law, airport, seats: _t.Iterable[_t.Mapping] = ()
     return pads, off
 
 
-def free_pad_targets(pm, z, law: Law, airport, pads: _t.Sequence[LevelPad]
-                     ) -> tuple[dict[int, float], list]:
+def _targets(pm, z, law: Law, airport, pads: _t.Sequence[LevelPad]
+             ) -> tuple[dict[int, float], list]:
     """``({ribbon vertex: its level on the run}, the exits)`` (module doc)."""
     g = float(law.tables.emit.road_contact.ramp_grade)
     exits = pad_exits(pm, law, airport, pads, least_m=storey_m(law) / g) if pads else ()
@@ -126,8 +126,8 @@ def with_free_pad_runs(base: _t.Mapping[str, _t.Any], airport, law: Law, *,
     pm, z, cs = base["pm"], base["z"], base.get("cs")
     if cs is None:
         return base
-    pads, off = free_pads(pm, z, law, airport, (base.get("group_seat") or {}).get("seats"))
-    target, exits = free_pad_targets(pm, z, law, airport, pads)
+    pads, off = _free_pads(pm, z, law, airport, (base.get("group_seat") or {}).get("seats"))
+    target, exits = _targets(pm, z, law, airport, pads)
     to_ll = airport.frame.transformers()[1]
     named = {e.pad.ref for e in pad_exits(pm, law, airport, [o["pad"] for o in off])}
     for o in off:

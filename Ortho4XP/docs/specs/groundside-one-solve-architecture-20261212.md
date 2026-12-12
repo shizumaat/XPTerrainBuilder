@@ -74,6 +74,14 @@ Not built: a second solver, a plate, `R = DEM + delta`, a per-airport gate, movi
 | 16f | `pipeline/late_records.py`, `derive_ahead.py` | keyed by stage and code closure, read no cell class | unchanged |
 | 16g | `pipeline/stage_code.py` | closures by module name | `classify.gap_carve` joins every closure that carries `classify.gap_mint` |
 | 16h | `airport/deck_end_read.py` | names no late cell | unchanged |
+| 17 | (M8, owner RULINGS 2026-12-12b; read by lane lgfr8 before its M8 edit: who reads a gap piece's CLASS) | | |
+| 17a | `classify/gap_mint.py` | every piece minted `groundside_pavement` (10 % / 2 %), a base-slab piece a lot by its PROPORTIONS (14d (2) `slab_role`) | minted one role; `slab_role` deleted -- the class is read after the carve by `lot_evidence.class_gap_pieces` (E1 / E2 through `mapped_evidence`, shared with `sources._record`; E3 `cars_evidence`; the role `open_default.unclassified_groundside_role`) |
+| 17b | `pipeline/late_stage.cut_classification` | the FIRST piece's role cap stood for every piece (stations and knives) | each piece at its own role's cap |
+| 17c | `constraints/gap_follow.gap_follow_rows` | the same, for the follow rows and the lot rows' transverse cap | one pass per class, the stricter first; a vertex of two classes takes the lot's |
+| 17d | `planar/overlay.cell_region` | stands a `default_road` cell on the lot's plate | not reached: a gap piece never carries `DEFAULT_ROAD_KEY` |
+| 17e | `constraints/pavement_cap.py`, the census `pavement_over_road_cap` | read the cap of the face's role | unchanged (a lot piece is measured at 5 %) |
+| 17f | `planar` face map, `is_gap_ref` readers (rows 16a-16h) | the REF, never the role | unchanged |
+| 17g | the 04u step line (`classify/gap_terrace.terrace_cut`) | cut wherever two stations disagree at the cap; not listed | unchanged; `step_lines` lists each with both levels and the distance, and flags one the cap could join |
 
 Emittability: a ribbon is an ordinary face; the drop beside a raised road is the existing road-edge riser (10-20d, `model/planar.drop_edges`).
 

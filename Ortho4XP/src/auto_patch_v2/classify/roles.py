@@ -1014,7 +1014,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stats.update(mint_facade_cells(airport, cells, law, rules, add))
     laps.section("ribbons")
     from .ribbon_mint import (mint_osm_ribbons, mint_pad_roads,   # lazy: it imports this module
-                              mint_reach_ribbons)
+                              mint_reach_ribbons, mint_through_ribbons)
     first: dict = {}
     n_rib, m_rib = mint_osm_ribbons(airport, ev, cells, law, rules, add, first)
     # §53 (RULINGS 2026-10-04o (a)): the gap pieces — after the patch's
@@ -1023,9 +1023,12 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     from .gap_mint import mint_gap_pieces
     stats.update(mint_gap_pieces(airport, ev, cells, law, rules, add, notes))
     # THE ROAD REACH (RULINGS 2026-10-22g): after the gap pieces, so it re-cuts
-    # no gap-apron part (stage-1 airside) and no piece the envelope minted
+    # no gap-apron part (stage-1 airside) and no piece the envelope minted;
+    # then every road THROUGH a gap piece, the piece cut (RULINGS 2026-12-12a)
     n_reach, m_reach = mint_reach_ribbons(airport, ev, cells, law, rules, add, first)
-    n_rib, m_rib = n_rib + n_reach, m_rib + m_reach
+    n_thr, m_thr, carved = mint_through_ribbons(airport, ev, cells, law, rules, add, first)
+    stats.update(carved)
+    n_rib, m_rib = n_rib + n_reach + n_thr, m_rib + m_reach + m_thr
     # THE PAD ROADS, LAST (issue #609; owner RULINGS 2026-10-13a (1), 13d):
     # nothing standing is overlapped or re-cut by them.  Each is read by
     # THE ONE TOUCH WITNESS (09j (2)): a mapped road reaching a pad in

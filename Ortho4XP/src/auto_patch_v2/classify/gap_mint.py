@@ -52,7 +52,7 @@ from .gap_band import attach, band_parts, road_split, runway_knife
 from .gap_stands import holds_stand, startup_tree
 from .rules import Rules
 
-__all__ = ["mint_gap_pieces", "standoff_m", "slab_role", "ROLE", "LOT_ROLE",
+__all__ = ["mint_gap_pieces", "admitted", "standoff_m", "slab_role", "ROLE", "LOT_ROLE",
            "KIND", "APRON_KIND"]
 
 #: every gap piece (04m (3): graded at the road grade cap)
@@ -85,6 +85,14 @@ def standoff_m(law: Law) -> float:
     — the §52 facade strip's own (``facade_mint``'s ``strip_knives``).  The
     value is ``law.tables.gap_standoff_m`` (the follow reach reads it too)."""
     return gap_standoff_m(law)
+
+
+def admitted(part: Polygon, law: Law) -> bool:
+    """A connected remainder that is a gap piece: it reaches ``[load]
+    object_pavement_min_m2`` and holds a disc one lane wide."""
+    lane = float(law.tables.emit.road_profile.lane_width_m)
+    return part.area >= law.tables.structures.load.object_pavement_min_m2 \
+        and not part.buffer(-0.5 * lane).is_empty
 
 
 def _poly(ring, holes=()):
@@ -136,10 +144,8 @@ def mint_gap_pieces(airport: Airport, ev: Evidence, cells: list, law: Law,
     stats["gap_pieces_base_slab"] = 0
     if not sheets and not slabs:
         return stats
-    lw = law.tables.structures.load
     ident = float(law.tables.emit.identity.min_distinct_spacing_m)
     weld_m = float(law.tables.emit.identity.weld_spacing_m)
-    lane = float(law.tables.emit.road_profile.lane_width_m)
     knife_m = float(law.tables.structures.building_pad.groundside_cutback_m) \
         + snap_margin_m(law)                 # the pad set-back (``ribbon_mint``'s)
     min_edge = float(rules.lot.airside_edge_min_m)
@@ -242,8 +248,7 @@ def mint_gap_pieces(airport: Airport, ev: Evidence, cells: list, law: Law,
         parts += extra
     kept: list[tuple[Polygon, float, bool]] = []
     for part in parts:
-        if part.area < lw.object_pavement_min_m2 \
-                or part.buffer(-0.5 * lane).is_empty:
+        if not admitted(part, law):
             stats["gap_pieces_under_floor"] += 1
             continue
         apron_m = _shared_m(part, apron_tree, aprons, weld_m) if apron_tree else 0.0
@@ -289,7 +294,7 @@ def mint_gap_pieces(airport: Airport, ev: Evidence, cells: list, law: Law,
         sheet_free, band_knife, runway_knife(cells, law, airport, off), grid),
         lambda q, a: road_split(q, sheets, a, roads, stand + weld_m),
         lambda q: _shared_m(q, apron_tree, aprons, weld_m) if apron_tree else 0.0,
-        lambda q: q.area >= lw.object_pavement_min_m2 and not q.buffer(-0.5 * lane).is_empty,
+        lambda q: admitted(q, law),
         grid, min_edge, stats)
     taxi_fill = _taxi_fill(cells, polys, airport, law, sheet, flush, off,
                            stand) if judged or stats.get("gap_band_pieces") else None

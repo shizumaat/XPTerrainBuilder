@@ -467,10 +467,16 @@ def pad_welded_vertices(planar: PlanarMap, law: Law) -> frozenset[int]:
         kind[fid] = (1 if f.role in rigid else
                      2 if role_side(law, f.role) == "groundside"
                      and is_value_role(law, f.role) else 0)
+    # a mapped road runs THROUGH a landing's bank and leads it (RULINGS
+    # 2026-12-12a): their shared vertex is the road's, no weld
+    ribbon = {v for f in faces.values() if is_osm_ribbon_ref(f.ref)
+              for r in (f.ring, *f.holes) for v in planar.ring_vertices(r)}
     out: set[int] = set()
     for v, vx in planar.vertices.items():
         got = {kind.get(q, 0) for q in vx.incident_faces}
-        if 1 in got and 2 in got:
+        if 1 in got and 2 in got and not (
+                v in ribbon and all(is_collar_ref(faces[q].ref) for q in vx.incident_faces
+                                    if kind.get(q) == 1)):
             out.add(v)
     # the rim STRIP is part of the weld: its knife-line vertices too
     return frozenset(out | set(rim_strip_ties(planar, law)))

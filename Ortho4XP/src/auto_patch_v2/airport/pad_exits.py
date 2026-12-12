@@ -29,6 +29,7 @@ import heapq
 import typing as _t
 
 from ..model.level_pads import LevelPad, level_pads
+from .deck_carry import _node as _key
 
 __all__ = ["PadExit", "pad_exits", "exit_seeds"]
 
@@ -73,10 +74,6 @@ def _ribbon_vertices(pm) -> dict[int, set[int]]:
         if f.role in ROAD_ROLES and (w := way_of_ref(f.ref)) is not None:
             out.setdefault(w, set()).update(pm.ring_vertices(f.ring))
     return out
-
-
-def _key(p) -> tuple[float, float]:
-    return (round(float(p[0]), 3), round(float(p[1]), 3))
 
 
 class _Net(_t.NamedTuple):
@@ -217,19 +214,16 @@ def pad_exits(pm, law, airport, pads: "_t.Sequence[LevelPad] | None" = None
     return tuple(out)
 
 
-def exit_seeds(exits: _t.Iterable[PadExit], law, pm=None) -> dict[int, tuple[float, str]]:
+def exit_seeds(exits: _t.Iterable[PadExit], law) -> dict[int, tuple[float, str]]:
     """``{ribbon vertex: (seed level, pad seed id)}``: the pad's level
     carried down (or, for a pad under its ground, up) the walked road at
     the design grade -- the highest where several exits reach a vertex
-    (the lowest for a pad under its ground).  Given ``pm``, A SEED UNDER
-    ANOTHER'S DESIGN-GRADE CONE OVER THE BASE MAP'S ROAD GRAPH IS NO SEED
-    (``road_descent.envelope``): the two walks reached one road by routes
-    of different length, and the higher ramp passes over it -- a seed left
-    there would read as a contact the ramp must come down to."""
+    (the lowest for a pad under its ground).  A seed another one's ramp
+    passes over is withdrawn by the road ramp itself
+    (``airport/road_ramp._dominated_pad_seeds``)."""
     from ..model.level_pads import pad_seed_id
     g = float(law.tables.emit.road_contact.ramp_grade)
     best: dict[int, tuple[float, str]] = {}
-    sign: dict[int, float] = {}
     for e in exits:
         sgn = 1.0 if e.pad.level >= e.ground else -1.0
         for v, s0 in e.vertices.items():
@@ -237,21 +231,5 @@ def exit_seeds(exits: _t.Iterable[PadExit], law, pm=None) -> dict[int, tuple[flo
             # the HIGHER envelope of the exits over a pad (``road_descent``'s
             # own), the lower one under it
             if v not in best or (sgn * z > sgn * best[v][0]):
-                best[v], sign[v] = (z, pad_seed_id(e.pad.block)), sgn
-    if pm is None or not best:
-        return best
-    from ..model.planar import ROAD_ROLES
-    from .road_descent import envelope
-    from .road_ramp import _graph
-    nodes = {v for f in pm.faces.values() if f.role in ROAD_ROLES
-             for v in pm.ring_vertices(f.ring)}
-    adj = _graph(pm, nodes)
-    for sgn in (1.0, -1.0):
-        mine = {v: sgn * best[v][0] for v in best if sign[v] == sgn}
-        if not mine:
-            continue
-        lab, _w, src = envelope(adj, mine, g)
-        for v in mine:
-            if src.get(v, v) != v and lab[v] > mine[v] + 1e-6:
-                del best[v]
+                best[v] = (z, pad_seed_id(e.pad.block))
     return best

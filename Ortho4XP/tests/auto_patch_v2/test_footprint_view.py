@@ -201,3 +201,108 @@ def test_a_deck_by_verdict_parts_the_pad_group_and_keeps_the_view():
     assert sorted(len(c.pids) for c in cl) == [1, 1, 1]
     assert FV.cut_groups(plan, g, {deck.pid}, 0.5)[a.pid] != \
         FV.cut_groups(plan, g, {deck.pid}, 0.5)[b.pid]
+
+
+def _line_plan():
+    """Two halls 400 m apart, the beam between them on piers with rails of
+    another file lying on it, and a walkway beside it that stands with hall
+    ``b``: one unit, one footprint group; ``(plan, named parts, groups)``."""
+    import dataclasses as dc
+    p = {"a": _rect(0, 0, 40, 40, h=9.0), "b": _rect(440, 0, 480, 40, h=9.0),
+         "beam": _rect(40, 18, 440, 24, h=1.0, base=8.0),
+         "walk": _rect(250, 25.5, 440.2, 30, h=4.0),
+         "far": _rect(120, 900, 160, 940, h=9.0)}
+    p["rail"] = dc.replace(_rect(38, 20, 442, 21, h=0.0, base=9.0), feet=())
+    p["sign"] = dc.replace(_rect(439, 20, 441, 22, h=1.0, base=9.0), feet=())
+    u = _units(*p.values())[0]
+    # one wall file holds hall ``a``'s walls and a hall's 900 m away
+    m = {k: q for k, q in zip(p, u.members)}
+    both = dc.replace(m["a"], parts=(p["a"], p["far"]))
+    u = dc.replace(u, members=(both, *(m[k] for k in p if k not in ("a", "far"))))
+    lk = [(p["a"], p["beam"]), (p["beam"], p["b"]), (p["beam"], p["rail"]), (p["rail"], p["a"]),
+          (p["rail"], p["b"]), (p["walk"], p["b"]), (p["sign"], p["b"]), (p["sign"], p["beam"])]
+    plan = RebakePlan("ZZZZ", "pack", "/p", (u,), (), {},
+                      tuple(tuple(sorted((x.pid, y.pid))) for x, y in lk),
+                      footprint_groups=tuple((q.pid, 7) for q in p.values()))
+    return plan, p, {q.pid: 7 for q in p.values()}
+
+
+def test_the_rails_on_a_cut_line_are_cut_with_it_and_nothing_else_is():
+    """Owner RULINGS 2026-12-04c: rails of another file lying on the beam
+    from hall to hall ride it; a sign at the end and the walkway standing
+    beside the line stay with their hall."""
+    from auto_patch_v2.airport import connector_track as CT
+    plan, p, g = _line_plan()
+    beam = {p["beam"].pid}
+    assert CT.riding(plan, beam, g, 200.0) == {p["rail"].pid}
+    assert CT.riding(plan, beam, g, 500.0) == frozenset()           # not that long
+    own = [frozenset(beam | {p["rail"].pid})]
+    got = FV.cut_groups(plan, g, set().union(*own), 0.5, own=own)
+    assert got[p["beam"].pid] == got[p["rail"].pid]
+    assert got[p["b"].pid] == got[p["walk"].pid] == got[p["sign"].pid]
+    assert len({got[p[k].pid] for k in ("a", "b", "far", "beam")}) == 4
+    # the rails left behind chain the two halls the beam was cut between
+    left = FV.cut_groups(plan, g, beam, 0.5, own=[frozenset(beam)])
+    assert left[p["a"].pid] == left[p["b"].pid]
+
+
+def test_one_file_over_two_parted_buildings_is_one_body_per_building():
+    """One wall file holds two halls' walls; after the cut each hall's
+    cluster is its own walls (HECA: a hall's perimeter was read on the hall
+    400 m away, and its seat stood on that one's pads)."""
+    from auto_patch_v2.airport import placement_family as PF
+    plan, p, g = _line_plan()
+    cut = frozenset({p["beam"].pid, p["rail"].pid})
+    assert (p["a"].pid, p["far"].pid) in PF.bodies_of_plan(plan)[0].values()
+    bodies, of_pid, gid = PF.parted_bodies(plan, cut, 0.5)
+    assert all(len({gid.get(q) for q in b}) == 1 for b in bodies.values())
+    assert of_pid[p["a"].pid] != of_pid[p["far"].pid]
+    cl = PF.plan_clusters(plan, 0.5, chain_min_height_m=2.5, cut=cut, linear=cut)
+    assert all(len({gid[q] for q in c.pids}) == 1 for c in cl)
+    assert PF.parted_bodies(plan, frozenset(), 0.5)[0] == PF.bodies_of_plan(plan)[0]
+
+
+def test_a_long_diagonal_piece_joins_by_its_outline_never_its_box():
+    """A walkway running diagonally past a hall: its box covers the hall's
+    corner, its outline stands 80 m off."""
+    a, rail = _rect(0, 0, 10, 10), _rect(0, 300, 10, 302)
+    m_lat, m_lon = m_per_deg_exact(LAT0)
+    diag = _part([(LAT0 + y / m_lat, LON0 + x / m_lon) for x, y in
+                  ((-200, 5), (-195, 0), (5, 300), (0, 305))])
+    plan = RebakePlan("ZZZZ", "pack", "/p", tuple(_units(a, rail, diag)), (), {})
+    got = FV.cut_groups(plan, {q.pid: 7 for q in (a, rail, diag)}, {rail.pid}, 0.5)
+    assert got[a.pid] != got[diag.pid]
+
+
+def test_what_a_thin_sheet_holds_stays_together_when_a_connector_is_cut():
+    """``FootprintView.chains``: a door 3 m off its hall, joined to it by a
+    thin canopy the plan holds no part of; a chain touching the line is the
+    line's own trim, and a footless panel only it holds goes with the line."""
+    import dataclasses as dc
+    plan, p, g = _line_plan()
+    door = _rect(43, 30, 45, 31, h=2.0)
+    panel = dc.replace(_rect(100, 30, 101, 31, h=1.0, base=5.0), feet=())
+    u = plan.units[0]
+    plan = dc.replace(plan, units=(dc.replace(u, members=(
+        *u.members, *_units(door, panel)[0].members)),))
+    g = {**g, door.pid: 7, panel.pid: 7}
+    cut = frozenset({p["beam"].pid, p["rail"].pid})
+    bare = FV.cut_groups(plan, g, cut, 0.5, own=[cut])
+    assert bare[door.pid] != bare[p["a"].pid]
+    plan = dc.replace(plan, footprint_chains=(
+        (p["a"].pid, door.pid), tuple(sorted((p["beam"].pid, p["b"].pid, panel.pid)))))
+    plan = RebakePlan.from_json(plan.to_json())
+    got = FV.cut_groups(plan, g, cut, 0.5, own=[cut])
+    assert got[door.pid] == got[p["a"].pid]
+    assert got[panel.pid] == got[p["beam"].pid] != got[p["b"].pid]
+
+
+def test_a_light_inside_the_wall_stays_with_its_building_after_a_cut():
+    """L3 is no link, so the re-read applies it again (MEASURED OMDB: ten
+    lights 0.6 m off their frames left their terminal)."""
+    a, b = _rect(0, 0, 10, 10), _rect(200, 0, 210, 10)
+    rail = _rect(10, 4, 200, 6, h=2.0)
+    light = _rect(10.6, 8, 10.8, 8.2, h=1.0)
+    plan = RebakePlan("ZZZZ", "pack", "/p", tuple(_units(a, b, rail, light)), (), {})
+    got = FV.cut_groups(plan, {q.pid: 7 for q in (a, b, rail, light)}, {rail.pid}, 0.5)
+    assert got[light.pid] == got[a.pid] != got[b.pid]

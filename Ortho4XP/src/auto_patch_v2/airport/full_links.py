@@ -39,6 +39,12 @@ it a line no more, as stacked contact does).  A group with a link of its
 own, or one standing on its ground, is never joined through a sheet or a
 line.
 
+THE CHAINS (:func:`_chains`, ``FootprintView.chains``): a connector or a
+deck may be CUT out of a group later (``footprint_view.cut_groups``), and
+what only a thin sheet holds together must not fall apart with it.  For
+every group holding one, each chain of bridges is kept with ALL the parts it
+touches.
+
 Groups two of whose parts a chain of bridges joins become one group (the
 id: the lowest, as the view names them).  :func:`stamp` writes the joined
 ids on the partition's view once (``FootprintView.bridged``), so the load
@@ -427,6 +433,49 @@ def _joined(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[dict[int, int]
     return out, stats
 
 
+def _chains(airport: _t.Any, law: _t.Any, bx: _Box, pairs: np.ndarray,
+            group: _t.Mapping[int, int]) -> tuple[tuple[int, ...], ...]:
+    """The part ids each chain of bridges (and each resting contact)
+    touches, two or more, in the groups (``group``, pid -> joined gid) a
+    connector or a deck may be cut out of (module doc, THE CHAINS).
+    ``pairs``: the links :func:`_joined` found; its part-to-bridge search
+    stops at what a chain already joins, so that one is read whole here."""
+    import shapely
+
+    from .footprint_connector import verdicts_of
+    from .footprint_view import _components
+    from .placement_family import member_is_deck
+    part = airport.partition
+    held = {q for v in verdicts_of(part) or () for q in v.pids}
+    held |= {int(p.pid) for u in part.units for m in u.members if member_is_deck(m)
+             for p in m.parts}
+    want = {group[q] for q in held if group.get(q, -1) >= 0}
+    if not want:
+        return ()
+    lv = _law(law)
+    n = len(bx.pid)
+    bridge = bx.pid < 0
+    on = np.fromiter((group.get(int(q), -1) in want for q in bx.pid), bool, count=n) & ~bridge
+    links = pairs[bridge[pairs].all(axis=1)] if len(pairs) else pairs
+    root = _components(n, links)
+    pp = _pairs(bx.b, bx.solid, np.nonzero(on & bx.node)[0], np.nonzero(bridge & bx.node)[0], lv)
+    shapes = _ring_shapes(airport, set(bx.pid[pp[:, 0]].tolist())) if len(pp) else {}
+    geo = np.empty(len(pp), dtype=object)
+    geo[:] = [shapes.get(int(q)) for q in bx.pid[pp[:, 0]]]
+    o = bx.b[pp[:, 1]]
+    lim = np.where(bx.solid[pp[:, 0]] & bx.solid[pp[:, 1]], lv[1], lv[0])
+    gap = shapely.distance(geo, shapely.box(o[:, 0], o[:, 1], o[:, 2], o[:, 3]))
+    pp = pp[~(gap > lim)]                  # no outline (nan): its box met
+    out: dict[int, set[int]] = {}
+    for a, c in pp.tolist():
+        out.setdefault(int(root[c]), set()).add(int(bx.pid[a]))
+    for a, c in pairs[on[pairs[:, 1]]].tolist() if len(pairs) else ():
+        # a piece RESTING on a part: its own part, or the chain it is in
+        out.setdefault(int(root[a]), set()).update(
+            int(bx.pid[x]) for x in (a, c) if bx.pid[x] >= 0)
+    return tuple(sorted({tuple(sorted(x)) for x in out.values() if len(x) > 1}))
+
+
 def _resting(airport: _t.Any, bx: _Box, node_of: np.ndarray, root: np.ndarray, n_groups: int,
              lv: tuple) -> tuple[np.ndarray, list[int]]:
     """``((k, 2) box pairs (piece row, part row), the pids of the free lines
@@ -471,14 +520,19 @@ def _resting(airport: _t.Any, bx: _Box, node_of: np.ndarray, root: np.ndarray, n
 
 def stamp(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[_t.Any, dict]:
     """``(partition, stats)``: the partition with its view's groups joined
-    on full geometry (:func:`_joined`), once (``FootprintView.bridged``)."""
+    on full geometry (:func:`_joined`) and their chains (:func:`_chains`),
+    once (``FootprintView.bridged``, ``chains``)."""
     part = getattr(airport, "partition", None)
     fv = getattr(part, "footprint", None)
-    if fv is None or getattr(fv, "bridged", False):
+    if fv is None or (getattr(fv, "bridged", False) and getattr(fv, "chains", None) is not None):
         return part, {}
     got, stats = _joined(airport, law, cache)
+    if getattr(fv, "bridged", False):      # joined before the chains were kept
+        return _dc.replace(part, footprint=_dc.replace(fv, chains=_chains(
+            airport, law, stats["box"], stats["pairs"], fv.group_of()))), {}
     low = stats.get("bridge_low", {})
     lines = stats.get("lines", {})
+    bx, pairs = stats["box"], stats["pairs"]
     stats = {k: v for k, v in stats.items() if k not in ("box", "pairs", "bridge_low", "lines")}
     stats["lines"] = len(lines)
     gids = fv.gids.copy()
@@ -494,6 +548,8 @@ def stamp(airport: _t.Any, law: _t.Any, cache: _t.Any) -> tuple[_t.Any, dict]:
         kind[at] = THIN
     return _dc.replace(part, footprint=_dc.replace(
         fv, gids=gids, kind=kind, bridged=True,
+        chains=_chains(airport, law, bx, pairs,
+                       dict(zip(fv.pids.tolist(), gids.tolist(), strict=True))),
         bridge_low=tuple(sorted((int(g), round(y, 3)) for g, y in low.items())))), stats
 
 

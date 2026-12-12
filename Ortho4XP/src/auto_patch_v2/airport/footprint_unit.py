@@ -42,7 +42,7 @@ from .footprint_connector import (CONNECTOR_BOXES_MAX, ClusterTopology,
 from .placement_family import (FAMILY_CONTACTS_MAX, Family, _all_on_pavement,
                                member_is_bridge_deck, member_is_deck,
                                _clusters, _contacts_of, _median,
-                               bodies_of_plan, cluster_plane, pad_plurality,
+                               cluster_plane, pad_plurality, parted_bodies,
                                union_area_m2)
 from .hung_wall_seat import WALL_TOP_PLATE
 from .open_frame_seat import UNIT_FREE_PLATES, WALLED_SRC, walled_unit_zero
@@ -355,12 +355,8 @@ def plan_units_and_connectors(plan: _t.Any, touch_m: float,
     large unit's contact sweep there."""
     if touch_m <= 0.0 or not getattr(plan, "units", ()):
         return [], []
-    from .footprint_view import FREE, cut_groups, plan_groups
-    from .placement_family import _groups_memo
-    bodies, _of_pid = bodies_of_plan(plan)
-    gid_of = _groups_memo(plan, plan_groups)
-    if cut:
-        gid_of = cut_groups(plan, gid_of, cut, touch_m)
+    from .footprint_view import FREE
+    bodies, _of_pid, gid_of = parted_bodies(plan, cut, touch_m)
     parts_of = {p.pid: p for u in plan.units for m in u.members
                 for p in m.parts}
     any_height = any(float(getattr(q, "height_m", 0.0)) > 0.0

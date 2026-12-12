@@ -467,6 +467,10 @@ class RebakePlan:
     #: read, a free line's group id -1.  Stage 1: carried, read by nothing.
     #: Empty in an older plan.
     footprint_groups: tuple[tuple[int, int], ...] = ()
+    #: the view's CHAINS (``FootprintView.chains``): the part ids each chain
+    #: of thin components holds together when a connector is cut.  Empty in
+    #: an older plan.
+    footprint_chains: tuple[tuple[int, ...], ...] = ()
     #: THE GROUP SEATS (owner RULINGS 2026-12-04a/b; ``constraints/
     #: group_seat.published``): one record per seated object group --
     #: ``gid``, ``z0`` (MSL of every member's authored y = 0), ``source``,
@@ -516,6 +520,8 @@ class RebakePlan:
                if self.perimeters else {}),
             **({"footprint_groups": [[p, g] for p, g in self.footprint_groups]}
                if self.footprint_groups else {}),
+            **({"footprint_chains": [list(c) for c in self.footprint_chains]}
+               if self.footprint_chains else {}),
             **({"group_seats": [dict(r) for r in self.group_seats]}
                if self.group_seats else {}),
             **({"groups": [dict(r) for r in self.groups]} if self.groups else {}),
@@ -707,6 +713,8 @@ class RebakePlan:
                    perimeters=tuple(dict(r) for r in d.get("perimeters", ()) or ()),
                    footprint_groups=tuple((int(p), int(g)) for p, g in
                                           d.get("footprint_groups", ()) or ()),
+                   footprint_chains=tuple(tuple(int(p) for p in c) for c in
+                                          d.get("footprint_chains", ()) or ()),
                    group_seats=tuple(dict(r) for r in d.get("group_seats", ()) or ()),
                    groups=tuple(dict(r) for r in d.get("groups", ()) or ()))
 

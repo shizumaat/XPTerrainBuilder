@@ -92,10 +92,40 @@ def test_only_a_long_thin_connector_is_ever_cut():
 
 
 def test_a_cut_long_thin_connector_parts_out_with_each_stretch_of_its_member():
-    ps = [types.SimpleNamespace(pid=q, line=False) for q in (1, 2, 3, 4, 5)]
+    ps = [_bar(q, 90.0 * q, 90.0 * q + 80.0, 0.5) for q in (1, 2, 3, 4, 5)]
     plan = types.SimpleNamespace(units=[types.SimpleNamespace(members=[_member(ps)])])
     groups = {1: 10, 2: 10, 3: 20, 4: 30, 5: FREE}
     got = CT.track_parts(plan, [_verdict((1, 2))], groups)
     assert got == [frozenset({1, 2}), frozenset({3}), frozenset({4})]
     assert CT.track_parts(plan, [_verdict((1, 2), thin=False)], groups) == [frozenset({1, 2})]
     assert CT.track_parts(plan, [_verdict((1, 2), solid=True)], groups) == []
+
+
+def test_a_stretch_of_the_member_far_off_the_run_is_no_stretch_of_the_track():
+    """One file holds the track, its next span 30 units on, and a building's
+    columns 900 units away: the building keeps its columns."""
+    ps = [_bar(1, 0.0, 400.0, 0.5), _bar(2, 430.0, 500.0, 0.5), _bar(3, 1400.0, 1404.0, 8.0)]
+    plan = types.SimpleNamespace(units=[types.SimpleNamespace(members=[_member(ps)])])
+    got = CT.track_parts(plan, [_verdict((1,))], {1: 10, 2: 20, 3: 30}, 200.0)
+    assert got == [frozenset({1}), frozenset({2})]
+
+
+def test_a_line_ends_in_the_building_past_its_last_pier_not_on_the_lawn():
+    """The end is read out to the line's tip: the deck runs 15 m past its
+    last pier into the hall; the ground sheet under the pier is no end."""
+    import numpy as np
+    from auto_patch_v2.airport.group_record import _ends
+    box = {1: (0, 0, 2, 2), 2: (300, 0, 302, 2), 3: (0, 0, 317, 2),
+           7: (-9, -9, 3, 9), 8: (317.5, -9, 340, 9), 9: (200, -60, 340, 60)}
+    box = {k: tuple(float(x) for x in v) for k, v in box.items()}
+    ring = {k: np.array([(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])])
+            for k, b in box.items()}
+    groups = {1: 5, 2: 5, 3: 5, 7: 70, 8: 80, 9: 90}
+    cls = {5: "long_connector", 70: "building", 80: "building", 90: "soft"}
+
+    def ends():
+        return _ends(5, [1, 2, 3], {}, box, groups, {1: {3}, 2: {3}}, lambda e, n: (n, e), cls,
+                     ring)
+    assert {ends().a.gid, ends().b.gid} == {70, 80}
+    del box[8], groups[8]
+    assert {ends().a.gid, ends().b.gid} == {70, 90}         # nothing else there: the sheet

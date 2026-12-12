@@ -985,7 +985,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
             pm, sol, _late = run_last_stages(
                 cl_gaps, airport, law, derive,
                 {"pm": pm, "z": sol.z, "pin_yield": _pin_yield,
-                 "hard_conflict": hard_conflict, "cs": cs},
+                 "hard_conflict": hard_conflict, "cs": cs,
+                 "group_seat": (_base_rep.reach_seed or {}).get("group_seat")},
                 rules=load_rules(), options=cfg.options,
                 out=lambda m: _say(f"[{icao}] {m}", out), records=_late_records)
         _solve_clk.extend(_late_clk)

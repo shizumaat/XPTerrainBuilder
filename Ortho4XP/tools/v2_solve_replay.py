@@ -2934,7 +2934,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                           "hard_conflict": _base.get("hard_conflict", ()),
                           # the rows standing under the base's levels (the
                           # car lots' stage carries them, #2114 round 2)
-                          "cs": _base.get("cs")},
+                          "cs": _base.get("cs"),
+                          "group_seat": _base.get("group_seat")},
                  # the base's group seats (lane lb12g3b: the last stages'
                  # report has none; ``pipeline/seat_carry``)
                  "group_seat": _base.get("group_seat"),

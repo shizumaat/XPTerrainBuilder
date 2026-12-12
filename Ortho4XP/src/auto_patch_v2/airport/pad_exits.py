@@ -168,10 +168,12 @@ def _walk(net: _Net, start: tuple, need: float, ribbon: _t.Mapping[int, list],
     return out
 
 
-def pad_exits(pm, law, airport, pads: "_t.Sequence[LevelPad] | None" = None
-              ) -> tuple[PadExit, ...]:
+def pad_exits(pm, law, airport, pads: "_t.Sequence[LevelPad] | None" = None,
+              least_m: float = 0.0) -> tuple[PadExit, ...]:
     """Every exit of every pad of record and the base ribbon its ramp
-    reaches (module doc)."""
+    reaches (module doc).  ``pads``: other pads at a known level (the free
+    pads once solved, ``pipeline/free_pad_run``); ``least_m``: the least run
+    walked, where the road itself may stand off the ground at the exit."""
     import shapely
     from shapely.geometry import Point
     from shapely.ops import unary_union
@@ -191,8 +193,9 @@ def pad_exits(pm, law, airport, pads: "_t.Sequence[LevelPad] | None" = None
     g = float(law.tables.emit.road_contact.ramp_grade)
     lane = float(law.tables.emit.road_profile.lane_width_m)
     # the farthest any ramp may run: the highest offset of a pad over its ground
-    near = allpads.buffer(max(abs(pads[k].level - float(dem.z(*shapes[k].centroid.coords[0])))
-                              for k in live) / g + 50.0 * lane)
+    near = allpads.buffer(max(least_m, max(
+        abs(pads[k].level - float(dem.z(*shapes[k].centroid.coords[0]))) for k in live) / g)
+        + 50.0 * lane)
     lines = [(w, ln) for w, ln in road_ways(getattr(airport, "osm_ways", ()))
              if getattr(w, "kind", "") in OSM_RIBBON_FEEDS and ln.intersects(near)]
     net = _network(lines, [shapes[k] if shapes[k] is not None else Point(0, 0).buffer(0)
@@ -213,7 +216,7 @@ def pad_exits(pm, law, airport, pads: "_t.Sequence[LevelPad] | None" = None
     for node, j, i in sorted(net.starts):
         pad = pads[j]
         ground = float(dem.z(*node))
-        need = abs(pad.level - ground) / g + lane
+        need = max(least_m, abs(pad.level - ground) / g) + lane
         vs = _walk(net, node, need, ribbon, lane)
         if vs:
             out.append(PadExit(pad, int(getattr(lines[i][0], "id", 0)), node, ground, vs))

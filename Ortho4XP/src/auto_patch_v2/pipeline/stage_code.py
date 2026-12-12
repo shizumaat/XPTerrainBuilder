@@ -4499,3 +4499,9 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 for _stage in ("classify", "shapes", "constraints.assembly", "verify"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "airport.road_descent geom.ramp_grade")}))
+# ... and its K4, the last stage's run of the mapped roads off the free pads
+# (``pipeline/free_pad_run``: the pad exits and the road ramp's own graph)
+for _stage in ("late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.band_run airport.bridge_span airport.lot_level airport.public_road "
+        "airport.riser_wall airport.road_joint airport.road_ramp pipeline.free_pad_run")}))

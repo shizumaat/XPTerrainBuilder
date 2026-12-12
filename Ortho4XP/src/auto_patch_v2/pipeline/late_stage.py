@@ -707,6 +707,12 @@ def run_last_stages(cl, airport, law: Law, derive: _t.Callable[[_t.Any], tuple],
     constants (the stage before it's ``cs_full``, or ``base_solution
     ["cs"]`` with no stage before it)."""
     from .car_lot_stage import lot_cells
+    from .free_pad_run import with_free_pad_runs
+    # spec closing K4: the roads at the free pads take their run off the solved
+    # pads first, on the base map, so the three cuts and stages read the
+    # finished mapped road (RULINGS 2026-12-12a: the roads lead)
+    base_solution = with_free_pad_runs(base_solution, airport, law, options=options,
+                                       out=out, **solve_kw)
     lots = lot_cells(cl)
     roads = [c for c in cl.cells if is_pad_road_cell(c)]
     plain = _dc.replace(cl, cells=tuple(c for c in cl.cells

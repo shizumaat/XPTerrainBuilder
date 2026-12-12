@@ -1009,6 +1009,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.pipeline.derive_ahead",
     "auto_patch_v2.pipeline.emit_records",
     "auto_patch_v2.pipeline.emit_stage",
+    "auto_patch_v2.pipeline.free_pad_run",
     "auto_patch_v2.pipeline.front_cache",
     "auto_patch_v2.pipeline.frontage_publication",
     "auto_patch_v2.pipeline.generated_publication",

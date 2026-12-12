@@ -288,6 +288,12 @@ def reach_contacts(pm: PlanarMap, law: Law, owned: _t.Mapping[int, str],
     airside and pad contacts are unchanged (13cs).  MEASURED KDEN: the
     junction of ridge roads -3642/-18149 was bound to the corner of lot
     ``dsf:pol32`` 11 m away (the lot's 1639.7 against a 1645 ridge).
+
+    AN END INSIDE A PAD'S BANK KEEPS ITS RAMP (RULINGS 2026-12-11c (1), spec
+    closing K2a): the road leads the bank there, so the bank's edge is the
+    road's own kerb and no contact.  MEASURED HECA ``small_roads:-19777#1``
+    (one of 80 ends): it read the collar edge between its own two kerbs, lost
+    its target to it and stood 1.6 m under the landing 4 m away.
     """
     from shapely.geometry import LineString, Point
     from shapely.strtree import STRtree
@@ -297,6 +303,8 @@ def reach_contacts(pm: PlanarMap, law: Law, owned: _t.Mapping[int, str],
     segs: list[LineString] = []
     ends: list[tuple[int, int]] = []
     lot_seg: list[bool] = []
+    bank_seg: list[bool] = []
+    on_bank: set[int] = set()
     for fid, f in pm.faces.items():
         # a #2114 CAR LOT is no road's contact: it is solved last, alone,
         # against the roads (``pipeline/car_lot_stage``) — read as one on
@@ -305,6 +313,9 @@ def reach_contacts(pm: PlanarMap, law: Law, owned: _t.Mapping[int, str],
             continue
         for cyc in (f.ring, *f.holes):
             vs = pm.ring_vertices(cyc)
+            bank = is_bank_ref(f.ref)
+            if bank:
+                on_bank.update(vs)
             for a, b in zip(vs, list(vs[1:]) + [vs[0]]):
                 pa, pb = pm.vertices[a].xy, pm.vertices[b].xy
                 if exact.dist(pa, pb) < 1e-6:
@@ -312,6 +323,7 @@ def reach_contacts(pm: PlanarMap, law: Law, owned: _t.Mapping[int, str],
                 segs.append(LineString([pa, pb]))
                 ends.append((a, b))
                 lot_seg.append(f.role in groundside)
+                bank_seg.append(bank)
     out: dict[int, tuple[int, int, float, float]] = {}
     named: list[dict[str, _t.Any]] = []
     if not segs:
@@ -373,6 +385,8 @@ def reach_contacts(pm: PlanarMap, law: Law, owned: _t.Mapping[int, str],
                 continue
             _key, _d, _i, at_v, _ = best
             a, b = ends[_i]
+            if bank_seg[_i] and not on_bank.isdisjoint(group):
+                continue                          # the bank it runs through
             if (adj is not None and lot_seg[_i] and _d > end_m
                     and _carries_on(group, r, adj, frame)):
                 if junctions_out is not None:  # #2116 (d): a junction, no end

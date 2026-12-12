@@ -269,3 +269,12 @@ not run. The 1,881 s baseline and "+2 % spent" are taken from the architecture s
 - The two-way reading of §0 is confirmed: 12-12c ("like airside, every connected piece solved") with road rows ranked above sheet rows.
 - §10 Q1: keep the 0.5 m pad shift cap (existing law); flag what needs more. §10 Q2: to the owner; until answered, report both classes on the flag list and do not count them as passes.
 - Added bar: OMDB `road_cross_section` rose 337 → 847 from 448417d0b to bb4f8ccdb (frames int625/OMDBctl, int625/OMDB). Trace the cause; no airport's count may rise with this change.
+
+### Round 1 result (lane lallpave, 2026-12-12): STOPPED at F1, nothing built
+
+46 to 119 road vertices forced > 1 m at pads of record (bar 20), worst 13.4 m: building5 (T3) is one flat pad at 101.60 and its landside ground is 86 to 98 m. Code `network_windows` on branch lallpave 6b5e6355a. OMDB `road_cross_section` rise: pad-road last stage, roads cutting through building11's landing banks, one side held at the bank rim; likely 68680fb0f (not confirmed by a revert).
+
+Master's direction for the review (application of 12-07d principle 10 and 12-11c (2)):
+1. A contact welds only where the pad stands within one storey (3.0 m, the existing number) of the ground at THAT contact, pads of record and free pads alike. Beyond it the pavement meets the building's lower storey: it keeps the terrain, the building's side is the wall, listed, not a drivable path into the pad.
+2. Where it welds, the roads lifting or lowering as far as needed within grade is what the owner asked for (12-11c (2), 12-12a): the count bar of F1 ("more than 20 vertices > 1 m") is withdrawn; the moved roads are listed instead. A road is never moved more than one storey by a pavement contact.
+3. §2.4's test must use evidence known between the stages.

@@ -18,6 +18,7 @@ from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import Boundary, OsmWay, Pavement, Surface
 from auto_patch_v2.model.planar import is_gap_ref
 from auto_patch_v2.pipeline.stage_one_map import ribbon_free
+from auto_patch_v2.planar.overlay import Region, _claiming_region
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 from test_classify import _rect, _synthetic
@@ -125,3 +126,16 @@ def test_a_road_of_a_pad_that_fronts_airside_stands_in_the_base(law):
         == [4, 5]
     assert unheld_base_pads(cells, {"building1"}) == []
     assert unheld_base_pads(cells, ()) == ["building1"]
+
+
+def test_a_mapped_road_takes_its_ground_from_a_landings_bank(law):
+    """The bank of a landing is ground beside the road (HECA T3: cut at the
+    bank, eleven roads fell up to 4.6 m to its foot); a pad keeps its own."""
+    def region(role, ref, b):
+        return Region(role, ref, b, None, None, "groundside", "cell")
+    face = box(0, 0, 10, 10)
+    bank = region("building", "building1/landing2#collar", box(-50, -50, 50, 50))
+    road = region("service_road", "small_roads:-7", box(0.2, 0, 10, 10))
+    pad = region("building", "building1", box(-50, -50, 50, 50))
+    assert _claiming_region(face, [bank, road], [0, 1], law)[0] is road
+    assert _claiming_region(face, [pad, road], [0, 1], law)[0] is pad

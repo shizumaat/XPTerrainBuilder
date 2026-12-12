@@ -193,14 +193,15 @@ def pad_exits(pm, law, airport, pads: "_t.Sequence[LevelPad] | None" = None
     net = _network(lines, [shapes[k] if shapes[k] is not None else Point(0, 0).buffer(0)
                            for k in range(len(pads))], allpads)
     by_way = _ribbon_vertices(pm)
+    shapely.prepare(allpads)
     ribbon: dict[int, list[tuple[float, int]]] = {}
     for i, (w, ln) in enumerate(lines):
         reach = ribbon_half_width_m(getattr(w, "tags", None), law) + lane
         for v in by_way.get(int(getattr(w, "id", 0)), ()):
-            xy = pm.vertices[v].xy
-            if shapely.contains_xy(allpads, xy[0], xy[1]):
+            p = Point(pm.vertices[v].xy)
+            # inside a pad, or on its rim (a road welded to it): the pad's own
+            if shapely.dwithin(allpads, p, 0.05):
                 continue
-            p = Point(xy)
             if ln.distance(p) <= reach:
                 ribbon.setdefault(i, []).append((float(ln.project(p)), v))
     out: list[PadExit] = []

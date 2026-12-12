@@ -98,7 +98,7 @@ from ..law.tables import (
 from ..model.airport import Airport
 from ..model.frame import rotated_rectangle
 from ..model.grade_separation import crossing_vertices, far_keys, other_side, road_key
-from ..model.planar import PlanarMap, is_car_lot_ref
+from ..model.planar import PlanarMap, is_car_lot_ref, is_collar_ref, is_osm_ribbon_ref
 from ..model.platform import fill_levels, held_levels
 from .foot_lot import foot_vertices, lots_at_foot
 from .road_descent import STAND_M, climb, descend, envelope
@@ -171,8 +171,8 @@ def _owned(pm: PlanarMap, roads: _t.AbstractSet[str], law: Law) -> dict[int, str
             if v in out or v in kerb:
                 continue
             sr = senior_role(law, pm.roles_at(v))
-            if sr in roads:
-                out[v] = sr
+            if sr in roads or (is_osm_ribbon_ref(f.ref) and _only_bank(pm, law, v)):
+                out[v] = sr if sr in roads else f.role
     # a vertex the deck SHARES with the road beside it is the deck's (its
     # ring vertices ARE the corridor rim's — ``constraints/structures.py``)
     for v in on_deck:
@@ -420,6 +420,28 @@ def _only_band_ground(pm: PlanarMap, law: Law, v: int) -> bool:
     so the road left it 4.8 m under its edge."""
     from ..model.road_yield import is_band_zone_ref
     return _airside_all(pm, law, v, is_band_zone_ref)
+
+
+def _only_bank(pm: PlanarMap, law: Law, v: int) -> bool:
+    """Every airside-side face at ``v`` is a landing's BANK (``#collar``): a
+    mapped road running through it leads it (RULINGS 2026-12-12a), so the
+    vertex is the road's and no contact."""
+    return _airside_all(pm, law, v, is_collar_ref)
+
+
+def _welded_pad_levels(pm: PlanarMap) -> dict[int, float]:
+    """``{v: the level of the pad of record there}`` over the rim vertices a
+    mapped road of the base map is welded to (``classify/base_pad_road``)."""
+    from ..model.level_pads import level_pads
+    out: dict[int, float] = {}
+    for pad in level_pads(pm):
+        for fid in pad.faces:
+            f = pm.faces[fid]
+            for v in {v for cyc in (f.ring, *f.holes) for v in pm.ring_vertices(cyc)}:
+                if any(is_osm_ribbon_ref(pm.faces[q].ref)
+                       for q in pm.vertices[v].incident_faces if q in pm.faces):
+                    out[v] = max(out.get(v, pad.level), pad.level)
+    return out
 
 
 def _airside_all(pm: PlanarMap, law: Law, v: int, is_ref) -> bool:
@@ -983,6 +1005,12 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
     for rec in fill_levels(pm).values():
         for v in rec["vertices"] & mouths.keys():
             mouths[v] = max(mouths[v], rec["z_hi"])
+    # RULINGS 2026-12-11c (1) "they must start at the pad": so does a mouth
+    # on the rim of a pad of record a mapped road is welded to -- at its DEM
+    # it stood under the road as a contact to come down to at once
+    for v, z in _welded_pad_levels(pm).items():
+        if v in mouths:
+            mouths[v] = max(mouths[v], z)
     walled = _on_retaining(pm, mouths, retaining)
     mouths = {v: z for v, z in mouths.items() if v not in walled}
     # #1531, THE MIRROR: the level a CUT leaves from.  A mouth on a held pad
@@ -1628,7 +1656,6 @@ def road_terrace(pm: PlanarMap, law: Law, owned: _t.Mapping[int, str],
     # held beside ``building12`` sank 2.8 m (95.6 -> 92.8, DEM 103.6) and
     # the pad and lot ``pav57`` followed it; its bare and pad-bordered runs
     # keep their own §37 (6) targets.
-    from ..model.planar import is_osm_ribbon_ref
     rib_v = {v for f in pm.faces.values()
              if f.role in roads and is_osm_ribbon_ref(f.ref)
              for cyc in (f.ring, *f.holes) for v in pm.ring_vertices(cyc)}
@@ -1811,7 +1838,6 @@ def _beside_ribbon(pm: PlanarMap, roads: _t.AbstractSet[str],
     rows of 0.55-1.37 m along the seam of one road."""
     import bisect
 
-    from ..model.planar import is_osm_ribbon_ref
     spans: dict[int, list[tuple[float, float]]] = {}
     for f in pm.faces.values():
         if f.role not in roads or f.ref in decks or not is_osm_ribbon_ref(f.ref):

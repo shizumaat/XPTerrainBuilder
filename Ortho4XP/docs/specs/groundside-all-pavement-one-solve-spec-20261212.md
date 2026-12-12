@@ -274,6 +274,8 @@ not run. The 1,881 s baseline and "+2 % spent" are taken from the architecture s
 
 46 to 119 road vertices forced > 1 m at pads of record (bar 20), worst 13.4 m: building5 (T3) is one flat pad at 101.60 and its landside ground is 86 to 98 m. Code `network_windows` on branch lallpave 6b5e6355a. OMDB `road_cross_section` rise: pad-road last stage, roads cutting through building11's landing banks, one side held at the bank rim; likely 68680fb0f (not confirmed by a revert).
 
+**Directions 1 and the last sentence of 2 below are OVERRULED by the owner, RULINGS 2026-12-12i: a flat pack object lifts the terrain however much; only an object that models the terrain keeps it.**
+
 Master's direction for the review (application of 12-07d principle 10 and 12-11c (2)):
 1. A contact welds only where the pad stands within one storey (3.0 m, the existing number) of the ground at THAT contact, pads of record and free pads alike. Beyond it the pavement meets the building's lower storey: it keeps the terrain, the building's side is the wall, listed, not a drivable path into the pad.
 2. Where it welds, the roads lifting or lowering as far as needed within grade is what the owner asked for (12-11c (2), 12-12a): the count bar of F1 ("more than 20 vertices > 1 m") is withdrawn; the moved roads are listed instead. A road is never moved more than one storey by a pavement contact.

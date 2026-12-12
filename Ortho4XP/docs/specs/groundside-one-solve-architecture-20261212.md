@@ -25,86 +25,86 @@ The stage-2 road ramp (`S/airport/road_ramp.py:890`, `S/airport/road_descent.py`
 
 | Cells | Put there by | Reason given | Under 12-11a/c |
 |---|---|---|---|
-| Gap pieces | 04o (a), 04q (i), 04u, 06d; master 10-04 "pieces follow, never lead" (`S/pipeline/stage_one_map.py:108`) | the sheet may not move airside, pads, lots or roads | HOLDS for the non-road sheet; airside and stage-1 pads are safe by staging (stage 1's map has no ribbon and no gap piece) |
-| Ribbons sharing a vertex with a gap piece (followers) | master 10-04 reading (`S/model/planar.py:1539`; `S/constraints/gap_follow.py:283`) | "a ribbon is never lifted above the fixed ground it runs beside" | DOES NOT HOLD: road network is primary (12-11a (3)); lift runs through gap-piece road stretches (12-11c (2)); 06d and 10-20d put the terrace at the road's edge |
-| No reach ribbon through a gap piece | `S/classify/ribbon_mint.py:511-519` | minted first, the reach re-cut LGAV `gapapron` cells (81 airside nodes, 0.26 m) | HOLDS for `gapapron` only |
-| Pad roads | 13a (1), 13d, 13e, 13f (`planar.py:1569`; `S/classify/pad_road_exit.py:11-14`) | free pads dragged up to 4.53 m; pad level unknown before the solve | HOLDS for pads stage 2 solves; NOT for pads stage 1 fixes |
-| Car lots | #2114 round 2 (`S/pipeline/car_lot_stage.py`) | cut against solved ground | HOLDS; no HECA step on one |
+| Gap pieces | 04o (a), 04q (i), 04u, 06d; master 10-04 "pieces follow, never lead" (`S/pipeline/stage_one_map.py:108`) | the sheet may not move airside, pads, lots or roads the airport has without it | HOLDS for the non-road sheet. Airside and stage-1 pads are safe by staging itself (stage 1's map has no ribbon and no gap piece, `stage_one_map.py:1-23`) |
+| Ribbons sharing a vertex with a gap piece (followers) | master 10-04 reading of the free-road ruling (`S/model/planar.py:1539`; `S/constraints/gap_follow.py:283`) | "a ribbon is never lifted above the fixed ground it runs beside" | DOES NOT HOLD: the road network is the primary model (12-11a (3)), the lift runs through gap-piece road stretches (12-11c (2)); 06d and 10-20d put the terrace at the road's edge |
+| No reach ribbon through a gap piece | `S/classify/ribbon_mint.py:511-519` | minted first, the reach re-cut LGAV `gapapron` cells (81 airside nodes, 0.26 m) | HOLDS for `gapapron` (stage-1 airside) only |
+| Pad roads | 13a (1), 13d, 13e, 13f (`planar.py:1569`; `S/classify/pad_road_exit.py:11-14`) | solved with free pads a road dragged 92 HECA pads up to 4.53 m; the pad's level is unknown before the solve | HOLDS for pads stage 2 solves (12-11c (1)). NOT for pads stage 1 fixes: their level is a stage-2 constant |
+| Car lots | #2114 round 2 (`S/pipeline/car_lot_stage.py`) | cut against solved ground | HOLDS; not a road; no HECA step sits on one |
 
 ## 3. The change
 
 Iteration 1:
-- M1 (mint). `S/classify/ribbon_mint.py:511 mint_reach_ribbons`: a mapped road of a ribbon class is ribboned THROUGH every late gap piece it crosses (`gap_mint.KIND`, never `APRON_KIND`); the piece is replaced by itself minus the ribbon, remainders admitted by the gap mint's own test (area floor, one-lane disc), each still an `is_gap_ref` cell. Mint order of `S/classify/roles.py:1016-1038` stays; no non-late-gap cell touched.
-- M3 (seed). Cherry-pick lgfr7 (650e39c48, 46461af51, 46c2751a3, 266a9124c): `level_pads`, `pad_exits`, `exit_seeds`, `deck_end_seeds`, `road_ramp._dominated_pad_seeds`, the `agp_level` shift. No edit.
-- M4 (gap stage follows roads). `S/model/planar.py:1539 gap_follower_faces` returns no ribbon; `S/pipeline/late_stage.py:80 late_stations` drops the weld skip (:110-118), so every ribbon is a ROAD station; `S/constraints/gap_follow.py:283-291` binds the pieces to them (06d). A pass-C node on a ribbon ring takes its base edge's level (`stage_one_map.late_rim_levels`).
-- `road_ramp.py` / `road_descent.py`: no edit.
+- M1 (mint). `S/classify/ribbon_mint.py:511 mint_reach_ribbons`: a mapped road of a ribbon class is ribboned THROUGH every late gap piece it crosses (`gap_mint.KIND`, never `APRON_KIND`), inside the boundary reach or on the piece itself (the piece is patch); the piece is replaced by itself minus the ribbon, its remainders admitted by the gap mint's own test (area floor, one-lane disc), each still an `is_gap_ref` cell. The mint order of `S/classify/roles.py:1016-1038` stays; no cell that is not a late gap piece is touched. This is what the envelope already does (865 follower-ribbon faces at HECA): no new cell class.
+- M3 (seed). Cherry-pick lgfr7 (650e39c48, 46461af51, 46c2751a3, 266a9124c): `L/model/level_pads.py:46 level_pads`, `L/airport/pad_exits.py:166 pad_exits`, `:217 exit_seeds`, `deck_end_seeds`, `road_ramp._dominated_pad_seeds`, the `agp_level` shift. No edit: with M1 the exit's walk reaches a ribbon at once.
+- M4 (the gap stage follows roads). `S/model/planar.py:1539 gap_follower_faces` returns no ribbon; `S/pipeline/late_stage.py:80 late_stations` drops the weld skip (:110-118), so every ribbon is a ROAD station; `S/constraints/gap_follow.py:283-291` binds the pieces to them (06d's lot terrace at the road's level exists). A node pass C adds on a ribbon's ring takes its base edge's level (`stage_one_map.late_rim_levels`), as on every standing ring.
+- `S/airport/road_ramp.py` and `road_descent.py`: no edit. `_owned`, `_contacts`, `_graph` read the map; the new ribbons join their graph.
 
-Iteration 2 (by the leftover list; M2 by default):
-- M2. Pad roads welded to a stage-1 pad stay in the base: `stage_one_map.py:91 gap_free` keeps them; one predicate beside `roles.is_pad_road_cell` (frontage test hoisted, not copied); readers of `PlanarMap.pad_roads` then mean last-stage pad roads. Guard: each such pad in `level_pads`, mismatch = STOP.
-- M6. A run between two stage-1 constants the cap cannot close: `constraints/pad_road_reach.pad_grade_release` called from the between-stage rewrite (`pipeline/build.py:835`) with stage-1 levels as `fixed` (13e; one utility, two callers).
-- M7. Patch growth only for listed patch-edge steps: one term in `ribbon_mint.road_extent` (:110).
+Iteration 2 (by the leftover list; M2 by default, 12-11c (1)):
+- M2. Pad roads welded to a pad stage 1 fixes stay in the base: `S/pipeline/stage_one_map.py:91 gap_free` keeps them; one predicate beside `roles.is_pad_road_cell` (the pad fronts airside by `law.tables.frontage_roles`, the planar planner's own test hoisted, not copied); every reader of `PlanarMap.pad_roads` (§4 row 9) then means "last-stage pad roads". Guard after the planar stage: each such pad is in `level_pads`; a mismatch is counted and is a STOP.
+- M6. A run between two stage-1 constants that the cap does not close: `S/constraints/pad_road_reach.pad_grade_release` called from the between-stage rewrite (`S/pipeline/build.py:835`) with stage 1's levels as `fixed` (13e; one utility, two callers).
+- M7. Patch growth only for listed patch-edge steps: one more term in `ribbon_mint.road_extent` (:110), as `bridge_reach` / `agp_reach` are.
 
-Not built: a second solver, a plate, `R = DEM + delta`, a per-airport gate, moving car lots or group pads, #609 changes for groundside pads.
+Not built: a second solver, a plate, `R = DEM + delta`, a per-airport gate, moving car lots or group pads, any change to #609 for groundside pads.
 
-## 4. Consumer census (08-30l)
+## 4. Consumer census (08-30l): every reader of "late" against "base"
 
 | # | Reader | Today | After |
 |---|---|---|---|
-| 1 | `stage_one_map.py:91 gap_free` (`build.py:733`, `tools/v2_solve_replay.py:2876`, `tools/prefix_twice_arm.py:76`) | drops gap, pad-road, car-lot, group-pad cells | it1 unchanged; M2 keeps stage-1 pads' roads |
-| 2 | `stage_one_map.py:76 ribbon_free`, `roles.py:1182 is_late_cell`, `planar/overlay.py:350,359,865` | stage 1 and pass C without ribbons | unchanged (new ribbons are late refs) |
-| 3 | `classify/gap_mint.py:111` | appends only | unchanged; re-cut after by M1 |
+| 1 | `stage_one_map.py:91 gap_free` (callers `pipeline/build.py:733`, `tools/v2_solve_replay.py:2876`, `tools/prefix_twice_arm.py:76`) | drops gap, pad-road, car-lot, group-pad cells | iteration 1 unchanged; M2: keeps stage-1 pads' roads |
+| 2 | `stage_one_map.py:76 ribbon_free`, `classify/roles.py:1182 is_late_cell`, `planar/overlay.py:350,359,865` | stage 1 and pass C without ribbons | unchanged; the new ribbons are late refs (stage-1 identity) |
+| 3 | `classify/gap_mint.py:111` | appends only | unchanged; its late cells are re-cut after it by M1 |
 | 4 | `planar.py:1539 gap_follower_faces` (`gap_follow.py:289`, `stage_one_map.py:131`, `tools/v2_late_read.py:128`) | ribbons at a piece follow | no ribbon follows |
-| 5 | `late_stage.py:80 late_stations` | welded ribbon no station | every ribbon a station |
+| 5 | `late_stage.py:80 late_stations` | a welded ribbon is no station | every ribbon is a station |
 | 6 | `stage_one_map.py:163 late_fixed`, `:217 late_rim_levels` | ribbons free | ribbons fixed; report `unjoined`, `off_edge` |
-| 7 | `late_stage.py:647 _junior_faces`, `:666 run_last_stages` | gap, pad roads, car lots | same order |
-| 8 | `classify/gap_terrace.terrace_cut`, `late_stage.py:160 cut_classification` | knives between frozen stations | stations include roads; a knife ends at a road |
-| 9 | `planar.py:1569 pad_road_faces` (`pad_ramp.py:112,170`, `pad_road_reach.py:89,229`, `foot_road.py:113`, `neck_release.py:61`, `late_stage.py:380,659`, `overlay.py:635`, `tools/road_necks.py`) | all pad roads | it1 unchanged; M2 late ones only |
+| 7 | `late_stage.py:647 _junior_faces`, `:666 run_last_stages` | gap, pad roads, car lots | same order; M2 shrinks the pad roads' stage |
+| 8 | `classify/gap_terrace.terrace_cut`, `late_stage.py:160 cut_classification` | knives between frozen stations | same code; stations now include the roads, so a knife ends at a road |
+| 9 | `planar.py:1569 pad_road_faces` (`constraints/pad_ramp.py:112,170`, `pad_road_reach.py:89,229`, `foot_road.py:113`, `pipeline/neck_release.py:61`, `late_stage.py:380,659`, `planar/overlay.py:635`, `tools/road_necks.py`) | all pad roads | iteration 1 unchanged; M2: the late ones only |
 | 10 | `airport/road_ramp.py:151,433,495,890`; `airport/deck_ends.py:32` | base ribbons | more ribbons, same code |
-| 11 | `constraints/road_ramp.py:637,1327` (`build.py:841`) | ribbon mouths on stage-1 edges | a carved ribbon at an apron rim is a mouth at the apron's level (04q (i)) |
-| 12 | `planar/structure_approach.py` (`is_road_reach`) | reach ribbon never leads a structure | carved ribbons carry `ROAD_REACH_KEY` |
-| 13 | `classify/wall_cutback.cut_roads_at_walls` | roads cut at walls | must include carved ribbons (check order in `roles.classify`) |
-| 14 | `publication.py:1173` followers sidecar; `emit/osm_adapter.py:280`; `tools/check_grade.py:9609,9700`; `tools/harness/census.py:1815` | late pair priced cap x d + floor | followers lose ribbons; groundside counts move for this alone — say so |
-| 15 | `car_lot_stage.py:124`, `group_pad_stage.py`, `lot_follow.py`, `seat_carry.py`, `build.py:999-1013` | last / follow / carry | unchanged |
-| 16 | `stage_code.py`, `late_records.py`, `derive_ahead.py`; `constraints/pads.py`, `pad_fronting.py`, `planar/zones.py`, `landing.py`, `airport/deck_end_read.py`, `classify/apt_shoulder.py`, `fence_yard.py`, `facade_mint.py`, `edge_line_mint.py`, `centreline_gaps.py` | name a late accessor | NOT READ: the lane reads each before its first edit and adds its row |
+| 11 | `constraints/road_ramp.py:637,1327` reach seed (`build.py:841`) | ribbon mouths on stage-1 edges | same; a carved ribbon reaching an apron rim is a mouth at the apron's level (04q (i)) |
+| 12 | `planar/structure_approach.py` (`is_road_reach`) | a reach ribbon never leads a structure | same; carved ribbons carry `ROAD_REACH_KEY` |
+| 13 | `classify/wall_cutback.cut_roads_at_walls` | roads cut at retaining walls | must include the carved ribbons (check the order in `roles.classify`) |
+| 14 | `pipeline/publication.py:1173` sidecar `late_stage.followers`; `emit/osm_adapter.py:280`; `tools/check_grade.py:9609,9700`; `tools/harness/census.py:1815` | a pair of two late unknowns is priced at cap x d + floor | followers lose the ribbons: they are priced at the plain road law; groundside counts move for this alone — say so in the report |
+| 15 | `pipeline/car_lot_stage.py:124`, `pipeline/group_pad_stage.py`, `pipeline/lot_follow.py`, `pipeline/seat_carry.py`, `build.py:999-1013` | last / follow / carry | unchanged |
+| 16 | `pipeline/stage_code.py`, `late_records.py`, `derive_ahead.py`; `constraints/pads.py`, `pad_fronting.py`, `planar/zones.py`, `landing.py`, `airport/deck_end_read.py`, `classify/apt_shoulder.py`, `fence_yard.py`, `facade_mint.py`, `edge_line_mint.py`, `centreline_gaps.py` | name a late-stage accessor (1-25 hits each) | NOT READ by this review: the lane reads each before its first edit and adds its row |
 
 Emittability: a ribbon is an ordinary face; the drop beside a raised road is the existing road-edge riser (10-20d, `model/planar.drop_edges`).
 
 ## 5. How the lift spreads
 
-Through the ribbon graph: `road_descent.descend` gives each run 5 %, steepens toward the 10 % cap only where the run is short, takes the higher envelope across junctions, stops at the first meet with the floor. Today the run ends where a gap piece begins. Airside contact: the road takes the airside's level (airside is king; 04q (i)). Two immovable levels closer than the cap allows: 13e (steepen over the whole run, no step, listed) — M6, toy count 3. A dead-end stub shorter than its ramp is listed. Patch edge: steepen in what it has; leftovers listed; M7 grows the reach only for those ways.
+Through the ribbon graph: `road_descent.descend` gives each run the design grade (5 %), steepens toward the cap (10 %) only where the run it has is short, takes the higher envelope across junctions and stops at the first meet with the floor. Today the "run it has" ends where a gap piece begins. Airside contact: the road takes the airside's level (airside is king; 04q (i)); no airside row yields. Two immovable levels closer than the cap allows: 13e (steepen over the whole run, no step, listed) — M6, toy count 3. A dead-end stub shorter than its ramp stays a road that ends at the pad (`pad_road_exit.py`, KCLT) and is listed. Patch edge: the run steepens in what it has; what is left is listed, and M7 grows the reach only for those ways.
 
 ## 6. Size, time, risk
 
-- +25-30 km of ribbon, about +4,000-5,000 stage-2 unknowns on 40,325 (+10-12 %); predicted +40-80 s on HECA's 1,881 s (+2-4 %), NOT measured; over the 1 % line (owner §9 d). More than +5 % at the first replay = STOP.
-- Airside: stage 1 is derived without late cells; M1 only adds/re-cuts late cells. Prediction: stage-1 identical; a difference is a STOP.
-- Other airports (same code): LGAV (`gapapron` byte-identical; trench roads), KATL (walls at pad roads, #2435-#2437), LDSP, KMSO, PHNL (flatten), KPHX (way -21842 at Terminal 3 stays welded; two tiles). Breaks reported, never gated per airport.
-- Shredding: 414 `service` ways near T3, no aisle tag; F-D counts it first.
+- Size: +25-30 km of ribbon at 115-190 vertices/km, about +4,000-5,000 stage-2 unknowns on 40,325 (+10-12 %); the gap sheet is cut into more parts (166 today). Predicted +40-80 s on HECA's 1,881 s auto-patch (+2-4 %). Not measured. HECA is over the 60 s budget, so more than 1 % needs the owner's approval (§9 d). Read the stage clocks of the first replay against the control; more than +5 % is a STOP.
+- Airside: stage 1 is derived on the classification without late cells, and M1 adds or re-cuts late cells only. Prediction: stage-1 population and levels identical; a difference is a STOP.
+- Other airports (same code; base slabs are gap sheets, so the carve runs wherever a pack is installed): LGAV (`gapapron` must stay byte-identical; trench roads), KATL (walls at pad roads, garages #2435-#2437; the largest prefix cost), LDSP, KMSO, PHNL (flatten pack), KPHX (way -21842 at Terminal 3 must stay welded; two tiles). A break is reported, never gated per airport (12-11a (3)).
+- Shredding: near T3 there are 414 mapped `service` ways and the feed keeps no aisle tag; ribbons through a car-park page cut it into strips. F-D counts it before any solve.
 
-## 7. Falsification first
+## 7. Falsification first (before any src edit unless noted)
 
-- F-A (run, 10 s): share of mapped-road metres at the 14 sites on last-stage cells 72.2 %. STOP under 30 % on a fresh control.
-- F-B (run, 6 s): toy of §1. STOP if more than 25 % of branches fail inside the patch at the cap (measured 5 %).
-- F-C (lane, minutes, base pickle): `road_descent.descend` on the ribbon graph joined through the mapped centrelines across gap pieces at T3, seeds from `exit_seeds`. STOP if more than 10 runs stay up or fewer than 25 of the 35 late-cell steps are covered.
-- F-D (lane, after M1, one classify replay ~100 s): new ribbon cells, gap parts, sheet area dropped. STOP if a non-late cell differs, parts > 4x control, or > 5 % of sheet dropped.
+- F-A (run by this review, 10 s). Share of mapped-road metres at the 14 sites on last-stage cells: 72.2 %. STOP under 30 % on a fresh control.
+- F-B (run, 6 s). Toy of §1. STOP if more than 25 % of branches fail to close inside the patch at the cap (measured 5 %).
+- F-C (lane, minutes, base pickle). Hand `road_descent.descend` the ribbon graph joined through the mapped centrelines across gap pieces at T3, seeds from `exit_seeds`, floors from the route clamp. Count runs the cap does not bring down (lgfr7 arm: 25) and how many of the 35 late-cell steps lie on a covered stretch. STOP if more than 10 runs stay up or fewer than 25 steps are covered.
+- F-D (lane, after M1 only; one classify replay, about 100 s). New ribbon cells, gap parts, sheet area dropped as slivers; every non-late cell identical to the control's. STOP if a non-late cell differs, if parts exceed 4x the control's, or if more than 5 % of the sheet is dropped.
 
-## 8. Acceptance (12-07d; replay evidence; integration builds each touched airport once)
+## 8. Acceptance (12-07d template; evidence is replay; the integration builds each touched airport once)
 
-1. Roadstep at the 14 sites: zero steps > 1 m attributable to road grade (none on a gap-piece terrace line, none between a pad road and a ribbon); every leftover listed by cause (inside a pad of record; dead-end stub; patch edge; 13e release; -1090 per 12-10h (c)); no site worse than control by > 0.5 m worst step.
-2. Airside: stage-1 dump identical (control columns 15,729, hard rows 342,663); movers <= 0.5 m; no new airside violation; `airside_for_acceptance` reported (control 3,508).
-3. Seat agreement: 0.05 m airside contact, 0.5 m elsewhere.
-4. Reported: groundside rows (row 14 note); relaxed rows by head (arm 385 + 790 + 734); ramp table; road height over DEM by site; `unjoined`/`off_edge`; object-count counter. Total relaxed > control + 25 % = STOP.
-5. Other airports: control and arm replay at LGAV, KATL, PHNL, KPHX (LDSP, KMSO if time): stage-1 identity; roadstep not worse by > 0.5 m; CRITICAL not up.
+1. Road steps (owner "no steps"): `roadstep.py` at the 14 sites. Zero steps > 1 m attributable to road grade: none on a terrace line of a gap piece, none between a pad road and a ribbon. Every step left is listed with its cause from: inside a pad of record; dead-end stub; patch edge; 13e release (grade, run); -1090 (12-10h (c)). No site worse than the control by more than 0.5 m in worst step.
+2. Airside: stage-1 dump identical (control: columns 15,729, hard rows 342,663); movers <= 0.5 m; no new airside violation; thresholds on pins; `airside_for_acceptance` reported (control 3,508).
+3. Seat agreement per group: 0.05 m at an airside contact, 0.5 m elsewhere.
+4. Reported, not gated: groundside rows (with row 14's note); relaxed rows by head, base + last stages (arm 385 + 790 + 734); the ramp table; road height over the DEM by site (max, p90); `unjoined` / `off_edge`; object-count counter (12-07b). Tripwire: total relaxed above the control's by 25 % is a STOP.
+5. Other airports: control and arm replay at LGAV, KATL, PHNL, KPHX (LDSP, KMSO if time): stage-1 identity; roadstep at their registered sites not worse by more than 0.5 m; census CRITICAL not up.
 6. Time: §6.
 
-Lane brief: Opus high. Branch from origin/claude/beta12-int c2d79a0ac; cherry-pick the four lgfr7 src commits. Control: `F/lgfr7/ctl`; capture `F/lhecactl/HECA.pkl`. Arm: `tools/v2_solve_replay.py --replay CAP --from classify --gap-free --solved-out BASE`, then `--replay CAP --from classify --late-from BASE --emit DIR --rebake-plan`, `--stage1-dump`, `tools/harness/roadstep.py` at `F/lgfr7/sites.txt`, `tools/harness/census.py`. One HECA replay at a time (~25 GB). Order: F-C, M1, F-D, M3, M4, arm. `tools/blast.py` per file; `--find gap_follower` / `reach_ribbon` first. Twins in `tests/auto_patch_v2/`: road across a late gap piece ribboned and the piece cut, `gapapron` not; stage-1 classification identical with/without the carve; a ribbon at a piece fixed in the gap stage and the piece meets it (06d); a pad on 8 m fill with 200 m road through a sheet gives one 5 % ramp, no step. Gates: `ratchets.py dupes --near`, `unused`, `layers`; `test_stage_code_closure`; `test_no_airport_specific_code`; CI registry gates. Promote the step-to-face and road-class reads into `roadstep.py` with an INDEX row. Two iterations max; further need = report to owner. Never raise the lane cap; delete scratch on report. Report: sites first, leftovers by cause, stage-1 identity, bar-4 tables, stage clocks, net lines, new public symbols, Process.
+Lane brief. Opus, effort high. Branch from origin/claude/beta12-int c2d79a0ac; cherry-pick the four lgfr7 src commits. Control: reuse `F/lgfr7/ctl` (no src or tools change since its base); capture `F/lhecactl/HECA.pkl`. Arm: `tools/v2_solve_replay.py --replay CAP --from classify --gap-free --solved-out BASE`, then `--replay CAP --from classify --late-from BASE --emit DIR --rebake-plan`, `--stage1-dump`, `tools/harness/roadstep.py` at `F/lgfr7/sites.txt`, `tools/harness/census.py`. A HECA replay reserves about 25 GB: one at a time. Order: F-C, M1, F-D, M3, M4, arm. `tools/blast.py` on each file; `tools/blast.py --find gap_follower` / `reach_ribbon` before adding. Twins in `tests/auto_patch_v2/`: a road across a late gap piece is ribboned and the piece cut, a `gapapron` piece is not; the stage-1 classification is the same with and without the carve; a ribbon at a piece is fixed in the gap stage and the piece meets it (06d); a pad on 8 m of fill with 200 m of road through a sheet gives one 5 % ramp and no step. Gates: `ratchets.py dupes --near`, `unused`, `layers`; `test_stage_code_closure`; `test_no_airport_specific_code`; the CI registry gates. Promote the step-to-face and road-class reads into `roadstep.py` with their INDEX row. Two iterations at most (§3); a further need is a report to the owner. Never raise the lane cap; delete scratch builds on report. Report: site numbers first, the leftover list by cause, stage-1 identity, the tables of bar 4, stage clocks, net lines and new public symbols, a Process line.
 
 ## 9. Owner decisions (recommendation: yes to each)
 
-a. Roads lead the pack pavement: 04q/04u bind the non-road remainder only; "a ribbon along a gap piece follows it" is withdrawn?
+a. Roads lead the pack pavement: 04q/04u bind the non-road remainder only, and "a ribbon along a gap piece follows it" is withdrawn?
 b. Between two immovable levels closer than 10 % allows, 13e applies (steepen, no step, listed)?
-c. Listed, not counted as road-grade steps: inside a pad of record, dead-end stubs, -1090?
-d. Up to +5 % HECA auto-patch time?
+c. Listed and not counted as road-grade steps: inside a pad of record, dead-end stubs, -1090?
+d. Up to +5 % HECA auto-patch time for this change?
 
 ## 10. Not verified
 
-Every prediction of the toy (raw DEM floor, exits independent, lots and groundside pads not fixed); time and size estimates; F-C, F-D; the M2 witness; §4 row 16; road metres beyond the boundary reach; group-seat pad pins against a welded road; lgfr7's patch-edge and airside-contact counts; all other airports. Probes ran lgfr7 code (266a9124c) on a base pickle from e347b8424.
+Every prediction of §1's toy (raw DEM floor, exits independent, lots and groundside pads not fixed); the time and size estimates; F-C and F-D; the M2 witness against `registries.held`; row 16 of §4; road metres on gap pieces beyond the boundary reach; that group-seat pad pins hold against a welded road (read from one log line); lgfr7's "-21052 / -19152 leave the patch" and "3 airside-contact conflicts" (not re-derived); all other airports. Probes ran lgfr7 code (266a9124c) on a base pickle from e347b8424.

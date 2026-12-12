@@ -1,6 +1,6 @@
 # Groundside, one road solve: every mapped road stretch is a stage-2 ribbon; the pack pavement follows
 
-Architecture review (Fable scout; RULINGS 2026-12-07a (8), third miss: lgfr5, lgfr6, lgfr7), 2026-12-12. Owner: "Run it" (2026-12-12T00:12Z). Status: PROPOSED; §9 lists the owner's open decisions. Nothing was built or replayed; §1 is offline reads of existing frames. Law: RULINGS 2026-12-11a (sequence; 15:00Z one utility), 12-11c, 12-10h, 12-07d, 10-13a/d/e (#609), 10-04o/q/u, 10-06d, 10-20d, 08-30l, airside is king. `S/` = `Ortho4XP/src/auto_patch_v2/` at origin/claude/beta12-int c2d79a0ac; `L/` = the same tree at origin/claude/lgfr7 266a9124c; `F/` = `/Users/noah/XPTerrainBuilderData/.harness/frames/`.
+Architecture review (Fable scout; RULINGS 2026-12-07a (8), third miss: lgfr5, lgfr6, lgfr7), 2026-12-12. Owner: "Run it" (2026-12-12T00:12Z). Status: APPROVED by the owner 2026-12-12T01:06Z (RULINGS 2026-12-12a: yes to §9 a-d). Nothing was built or replayed; §1 is offline reads of existing frames. Law: RULINGS 2026-12-11a (sequence; 15:00Z one utility), 12-11c, 12-10h, 12-07d, 10-13a/d/e (#609), 10-04o/q/u, 10-06d, 10-20d, 08-30l, airside is king. `S/` = `Ortho4XP/src/auto_patch_v2/` at origin/claude/beta12-int c2d79a0ac; `L/` = the same tree at origin/claude/lgfr7 266a9124c; `F/` = `/Users/noah/XPTerrainBuilderData/.harness/frames/`.
 
 ## 0. Finding
 

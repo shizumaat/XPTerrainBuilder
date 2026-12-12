@@ -367,7 +367,11 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.group_pad_mint",
         "auto_patch_v2.model.group_record",
         "auto_patch_v2.classify.gap_band",
+        "auto_patch_v2.classify.base_pad_road",
+        "auto_patch_v2.classify.gap_carve",
         "auto_patch_v2.classify.gap_mint",
+        "auto_patch_v2.geom.pad_base_slope",
+        "auto_patch_v2.geom.pad_front",
         "auto_patch_v2.classify.gap_stands",
         "auto_patch_v2.classify.island_spurs",
         "auto_patch_v2.classify.lot_evidence",
@@ -733,7 +737,10 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.group_pad_mint",
         "auto_patch_v2.model.group_record",
         "auto_patch_v2.classify.gap_band",
+        "auto_patch_v2.classify.base_pad_road",
+        "auto_patch_v2.classify.gap_carve",
         "auto_patch_v2.classify.gap_mint",
+        "auto_patch_v2.geom.pad_front",
         "auto_patch_v2.classify.gap_stands",
         "auto_patch_v2.classify.island_spurs",
         "auto_patch_v2.classify.lot_evidence",
@@ -1804,7 +1811,10 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.classify.group_pad_mint",
         "auto_patch_v2.model.group_record",
         "auto_patch_v2.classify.gap_band",
+        "auto_patch_v2.classify.base_pad_road",
+        "auto_patch_v2.classify.gap_carve",
         "auto_patch_v2.classify.gap_mint",
+        "auto_patch_v2.geom.pad_front",
         "auto_patch_v2.classify.gap_stands",
         "auto_patch_v2.classify.island_spurs",
         "auto_patch_v2.classify.lot_evidence",
@@ -2707,6 +2717,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     classify.car_lot
     classify.gap_apron classify.group_pad_mint model.group_record
     classify.fence_division classify.gap_band
+    classify.base_pad_road classify.gap_carve geom.pad_front
     classify.gap_mint classify.gap_stands
     classify.lot_evidence classify.lot_roads
     classify.neck classify.neck_road classify.open_default
@@ -3015,6 +3026,7 @@ CODE_MODULES["solve"] = _mods("""
     classify.car_lot
     classify.gap_apron classify.group_pad_mint model.group_record
     classify.fence_division classify.gap_band
+    classify.base_pad_road classify.gap_carve geom.pad_front
     classify.gap_mint classify.gap_stands
     classify.lot_evidence classify.lot_roads
     classify.neck classify.neck_road classify.open_default
@@ -3250,6 +3262,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     classify.car_lot
     classify.gap_apron classify.group_pad_mint model.group_record
     classify.fence_division classify.gap_band
+    classify.base_pad_road classify.gap_carve geom.pad_front
     classify.gap_mint classify.gap_stands
     classify.gap_terrace
     classify.lot_evidence
@@ -3502,6 +3515,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.user_roles
     classify.car_lot
     classify.gap_band
+    classify.base_pad_road classify.gap_carve geom.pad_front
     classify.gap_mint classify.gap_stands classify.lot_evidence classify.lot_roads classify.neck
     classify.neck_road classify.open_default
     classify.pad_cut_corridor classify.pad_sunk classify.pad_touch
@@ -3696,6 +3710,7 @@ CODE_MODULES["verify"] = _mods("""
     classify.car_lot
     classify.gap_apron classify.group_pad_mint model.group_record
     classify.fence_division classify.gap_band
+    classify.base_pad_road classify.gap_carve geom.pad_front
     classify.gap_mint classify.gap_stands
     classify.lot_evidence classify.lot_roads
     classify.neck classify.neck_road classify.open_default

@@ -43,7 +43,7 @@ from ..law import Law
 from .evidence import polygon_parts
 
 __all__ = ["Station", "Part", "TerraceCut", "knife_m", "consistent",
-           "level_groups", "terrace_cut", "ROAD", "APRON", "PAD"]
+           "level_groups", "terrace_cut", "step_lines", "ROAD", "APRON", "PAD"]
 
 ROAD, APRON, PAD = "road", "apron", "pad"
 
@@ -268,6 +268,35 @@ def _lot_cut(part: Polygon, road: list[Station], apron: list[Station],
                    if not _under_floor(p, min_m2, lane)), key=_key)
     ramps = sorted(polygon_parts(ramp_all), key=_key)
     return lots, ramps, merged
+
+
+def step_lines(cut: TerraceCut, st: _t.Sequence[Station], law: Law, cap: float) -> list[dict]:
+    """THE STEPS THE CUT LEFT (04u): per two parts of different groups with a
+    knife between them, the two stations the cap misses by most -- ``parts``,
+    ``z``, ``rings``, ``d`` (the run between them, less the set-backs),
+    ``xy`` (their midpoint) -- and ``joinable``: no pair of theirs is over
+    the cap, so the step stands on no neighbour's level."""
+    floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
+    reach = knife_m(law) + 2.0
+    out = []
+    for i, a in enumerate(cut.parts):
+        for b in cut.parts[i + 1:]:
+            if a.group == b.group or not a.stations or not b.stations \
+                    or a.poly.distance(b.poly) > reach:
+                continue
+            (sa, sb) = ([st[k] for k in p.stations] for p in (a, b))
+            d = np.hypot(*(np.array([s.xy for s in sa])[:, None, :]
+                           - np.array([s.xy for s in sb])[None, :, :]).transpose(2, 0, 1))
+            kn = np.array([s.knife for s in sa])[:, None] + np.array([s.knife for s in sb])
+            dz = np.abs(np.array([s.z for s in sa])[:, None] - np.array([s.z for s in sb]))
+            over = dz - cap * np.maximum(0.0, d - kn) - floor
+            p, q = np.unravel_index(int(over.argmax()), over.shape)
+            s, t = sa[p], sb[q]
+            out.append({"parts": (a.suffix, b.suffix), "z": (round(s.z, 3), round(t.z, 3)),
+                        "rings": (s.ring, t.ring), "d": round(float(d[p, q] - kn[p, q]), 2),
+                        "xy": (0.5 * (s.xy[0] + t.xy[0]), 0.5 * (s.xy[1] + t.xy[1])),
+                        "joinable": bool(over[p, q] <= 0.0)})
+    return out
 
 
 def terrace_cut(piece: Polygon, stations: _t.Sequence[Station], law: Law,

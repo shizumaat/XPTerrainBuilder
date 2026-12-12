@@ -25,6 +25,7 @@ from auto_patch_v2.law.tables import road_terrain_cap, role_cap
 from auto_patch_v2.model.airport import OsmWay
 from auto_patch_v2.model.constraints import Diff, Linear, Source
 from tests.auto_patch_v2.test_pad_touch import _rect
+from tests.auto_patch_v2.test_public_road_release import along_x
 from tests.auto_patch_v2.test_roads609e import _map
 
 GRADE = 0.16
@@ -57,7 +58,7 @@ def built(law):
     shared = ring & set(pm.ring_vertices(lot.ring))
     target = {v: 700.0 + GRADE * pm.vertices[v].xy[0] for v in ring - shared}
     pm = dc.replace(pm, road_ramp_z=target)
-    lifted = public_road_lifts(pm, law, public_road_faces(pm, law, airport), target)
+    lifted = public_road_lifts(pm, law, public_road_faces(pm, law, airport), target, along_x(pm))
     assert road.id in lifted
     pm = dc.replace(pm, public_road_lifted=lifted)
     return pm, road, sorted(shared)

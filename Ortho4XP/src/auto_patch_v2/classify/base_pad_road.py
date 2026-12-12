@@ -11,7 +11,10 @@ their own they met a network already solved without the pad, and the
 difference was a step.
 
 A pad road belongs to the base when it touches such pads alone, or touches
-none and is connected to one that does.  A road on a groundside pad too, a
+none and is connected to one that does -- or to no pad road of a groundside
+pad either: a piece that only joins two mapped roads waits for no pad, and in
+a stage of its own the network round it was solved without it (HECA
+``small_roads:-19779#1``).  A road on a groundside pad too, a
 frontage road (``classify/frontage_road``) and a run-out keep the last stage.
 """
 from __future__ import annotations
@@ -62,17 +65,23 @@ def keep_base_pad_roads(cells: list, law: Law, airport) -> int:
         return 0
     held = _airside_pads(cells, law, airport)
     touch = {i: set(cells[i].evidence.get(EVIDENCE_KEY) or ()) for i in roads}
-    roads = [i for i in roads if touch[i] <= held]
     polys = [_polygon(cells[i]) for i in roads]
     tree = STRtree(polys)
-    front = [k for k, i in enumerate(roads) if touch[i]]
-    kept = set(front)
-    while front:
-        k = front.pop()
-        for j in tree.query(polys[k], predicate="dwithin", distance=_JOIN_M).tolist():
-            if j not in kept:
-                kept.add(j)
-                front.append(j)
+    open_ = {k for k, i in enumerate(roads) if not touch[i]}
+
+    def _network(front: set[int]) -> set[int]:
+        """``front`` and every piece on no pad connected to it through such."""
+        out, todo = set(front), list(front)
+        while todo:
+            near = tree.query(polys[todo.pop()], predicate="dwithin", distance=_JOIN_M)
+            fresh = (set(near.tolist()) & open_) - out
+            out |= fresh
+            todo += fresh
+        return out
+
+    kept = _network({k for k, i in enumerate(roads) if touch[i] and touch[i] <= held})
+    late = _network({k for k, i in enumerate(roads) if not touch[i] <= held})
+    kept |= open_ - late
     for k in kept:
         c = cells[roads[k]]
         cells[roads[k]] = _dc.replace(

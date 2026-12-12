@@ -33,7 +33,7 @@ from shapely.geometry import Polygon
 from shapely.strtree import STRtree
 
 from ..classify.gap_mint import _poly
-from ..classify.gap_terrace import APRON, PAD, ROAD, Station, terrace_cut
+from ..classify.gap_terrace import APRON, PAD, ROAD, Station, step_lines, terrace_cut
 from ..classify.roles import is_pad_road_cell
 from ..constraints.ceiling import RULING as _CEILING_RULING
 from ..constraints.gap_follow import GEN as _GAP_GEN
@@ -154,7 +154,7 @@ def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, di
     cut's stations as each part reads them (``gap_follow.PartStations``)."""
     gap = [c for c in cl.cells if is_gap_ref(c.ref)]
     rep: dict = {"pieces": [], "parts": 0, "knives": 0, "merged": 0, "stations": 0,
-                 "part_stations": {}}
+                 "part_stations": {}, "step_lines": []}
     if not gap:
         return cl, rep
     polys = [_poly(c.ring, c.holes) for c in gap]
@@ -172,6 +172,8 @@ def cut_classification(cl, pm_base, z_base, law: Law, rules) -> tuple[_t.Any, di
             continue
         st = next(it)
         cut = terrace_cut(piece, st, law, rules, cap=cap_p)
+        rep["step_lines"] += [{"ref": c.ref, "cap": cap_p, **q}
+                              for q in step_lines(cut, st, law, cap_p)]
         by_cls: dict[str, int] = {}
         for s in st:
             by_cls[s.cls] = by_cls.get(s.cls, 0) + 1
@@ -324,7 +326,25 @@ def late_cut(cl, airport, law: Law, base_solution: _t.Mapping[str, _t.Any], *,
     out(f"LAST STAGE cut (§55 (2)-(3)) {t_cut:.1f} s: {len(cut['pieces'])} pieces -> "
         f"{cut['parts']} parts, {cut['knives']} knives, {cut['stations']} stations, "
         f"{cut['merged']} stations merged by the floors")
+    _say_step_lines(cut.pop("step_lines", ()), airport, out)
     return LateCut(cl_cut, cut, part_stations, exits, t_cut)
+
+
+def _say_step_lines(lines, airport, out: _t.Callable[[str], None]) -> None:
+    """Every step line a piece was cut at (04u), with the two levels it
+    stands between and their distance; one the piece's cap could have joined
+    is a DEFECT (owner RULINGS 2026-12-12b, the master's reading (3))."""
+    if not lines:
+        return
+    to_ll = airport.frame.transformers()[1]
+    bad = sum(q["joinable"] for q in lines)
+    out(f"LAST STAGE step lines inside pieces (04u): {len(lines)}, {bad} the cap could join")
+    for q in sorted(lines, key=lambda q: -abs(q["z"][0] - q["z"][1])):
+        lat, lon = to_ll(*q["xy"])
+        out(f"  step line {q['ref']} {q['parts'][0]}|{q['parts'][1]} at {lat:.6f},{lon:.6f}: "
+            f"{q['z'][0]:.2f} ({q['rings'][0]}) | {q['z'][1]:.2f} ({q['rings'][1]}) "
+            f"{q['d']:.1f} m apart, cap {100.0 * q['cap']:.0f} %"
+            + ("; THE CAP COULD JOIN THEM" if q["joinable"] else ""))
 
 
 def late_derive(derive: _t.Callable[[_t.Any], tuple], cut: LateCut) -> tuple[tuple, float]:

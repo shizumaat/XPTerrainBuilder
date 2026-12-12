@@ -1342,7 +1342,9 @@ def _reach_seed(planar: PlanarMap, law: Law, cs: ConstraintSet,
     down to their own targets (RULINGS 2026-10-09c (2b), :func:`_run_grade`),
     and the vertex's §37 (6) DESIGN TARGET and HARD CEILING (``+ visual_m``)
     are raised to it where it stands above them — ``max(target, seed)``,
-    the same higher envelope a touching mouth makes.  Both terms are
+    the same higher envelope a touching mouth makes.  A vertex the road's
+    graph carries the contact to past that route (a fifth entry) takes the
+    same ramp: it sizes no grade, it continues one.  Both terms are
     cap-Lipschitz in the route station, so a section still cannot tilt
     (§37 (8)).  A seed whose edge stage 1 did not level is skipped and
     counted.  Returns the rewritten set and the report (``seeded``,
@@ -1365,11 +1367,12 @@ def _reach_seed(planar: PlanarMap, law: Law, cs: ConstraintSet,
     target = {_vertex(r.source): float(r.hi) for r in cs.linears
               if r.source.generator == GEN and r.source.ruling == RULING}
     runs: dict[tuple, list[tuple[float, int]]] = {}
-    for v, (a, b, u, s) in seed.items():
+    carried: dict[tuple, list[tuple[float, int]]] = {}
+    for v, (a, b, u, s, *past) in seed.items():
         if a not in levels or b not in levels:
             rep["unlevelled"] += 1
             continue
-        runs.setdefault((a, b, u), []).append((float(s), v))
+        (carried if past else runs).setdefault((a, b, u), []).append((float(s), v))
     design = float(law.tables.emit.road_contact.ramp_grade)
     lane = float(law.tables.emit.road_profile.lane_width_m)
     lift: dict[int, float] = {}
@@ -1380,7 +1383,7 @@ def _reach_seed(planar: PlanarMap, law: Law, cs: ConstraintSet,
         g = _run_grade(z_e, _far_end([(s, min(z_e, target[v])) for s, v in run
                                       if v in target], lane), design, cap, lane)
         rep["steepened"] += g > design + 1e-9
-        for s, v in run:
+        for s, v in (*run, *carried.get((a, b, u), ())):
             lift[v] = z_e - g * s
     if not lift:
         return cs, rep

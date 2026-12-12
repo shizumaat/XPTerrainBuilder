@@ -20,8 +20,13 @@ through, so the ramp starts where the road does on the base map, at the
 pad's level less the design grade times the road distance walked.  Per
 exit the ribbon vertices reached are listed with that distance ``s0``; the
 road ramp seeds there (``airport/deck_ends.deck_end_seeds``) and its
-descent carries the lift on over the base map's own road graph.  Nothing
-here names an airport.
+descent carries the lift on over the base map's own road graph.
+
+A road that runs through a landing's BANK (its ``#collar``) leads the bank
+(RULINGS 2026-12-12a), but the bank's 1:3 rows still hold its rim near the
+pad: :func:`bank_seeds` gives each such ribbon vertex the LEAST level those
+rows allow, so the ramp stands where the solve will hold it.  Nothing here
+names an airport.
 """
 from __future__ import annotations
 
@@ -31,7 +36,7 @@ import typing as _t
 from ..model.level_pads import LevelPad, level_pads
 from .deck_carry import _node as _key
 
-__all__ = ["PadExit", "pad_exits", "exit_seeds"]
+__all__ = ["PadExit", "pad_exits", "exit_seeds", "bank_seeds"]
 
 
 class PadExit(_t.NamedTuple):
@@ -234,3 +239,39 @@ def exit_seeds(exits: _t.Iterable[PadExit], law) -> dict[int, tuple[float, str]]
             if v not in best or (sgn * z > sgn * best[v][0]):
                 best[v] = (z, pad_seed_id(e.pad.block))
     return best
+
+
+def bank_seeds(pm, law, pads: "_t.Sequence[LevelPad] | None" = None
+               ) -> dict[int, tuple[float, str]]:
+    """``{ribbon vertex: (least level, pad seed id)}`` over the vertices a
+    mapped road shares with a pad of record's bank (a landing's collar, the
+    strip between two blocks), where the bank stands on fill there: the pad's
+    level less the bank's slope (``[design] bank_slope``) times the way to
+    the pad's flat faces.  The highest where two banks meet."""
+    from shapely.geometry import Point
+
+    from ..model.level_pads import pad_seed_id
+    from ..model.planar import is_bank_ref, is_osm_ribbon_ref, platform_ref_of
+    from .road_descent import STAND_M
+    pads = {p.ref: p for p in (level_pads(pm) if pads is None else pads)}
+    if not pads:
+        return {}
+    slope = float(law.tables.emit.design.bank_slope)
+    shapes: dict[str, _t.Any] = {}
+    out: dict[int, tuple[float, str]] = {}
+    for f in pm.faces.values():
+        pad = pads.get(platform_ref_of(f.ref)) if is_bank_ref(f.ref) else None
+        if pad is None:
+            continue
+        if pad.ref not in shapes:
+            shapes[pad.ref] = _pad_shapes(pm, [pad])[0]
+        for v in {v for ring in (f.ring, *f.holes) for v in pm.ring_vertices(ring)}:
+            vx = pm.vertices[v]
+            if vx.dem_z is None or shapes[pad.ref] is None or not any(
+                    is_osm_ribbon_ref(pm.faces[q].ref)
+                    for q in vx.incident_faces if q in pm.faces):
+                continue
+            z = pad.level - slope * float(shapes[pad.ref].distance(Point(vx.xy)))
+            if z > float(vx.dem_z) + STAND_M and (v not in out or z > out[v][0]):
+                out[v] = (z, pad_seed_id(pad.block))
+    return out

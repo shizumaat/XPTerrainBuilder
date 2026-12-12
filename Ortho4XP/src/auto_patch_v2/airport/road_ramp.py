@@ -98,7 +98,7 @@ from ..law.tables import (
 from ..model.airport import Airport
 from ..model.frame import rotated_rectangle
 from ..model.grade_separation import crossing_vertices, far_keys, other_side, road_key
-from ..model.planar import PlanarMap, is_car_lot_ref, is_collar_ref, is_osm_ribbon_ref
+from ..model.planar import PlanarMap, is_bank_ref, is_car_lot_ref, is_collar_ref, is_osm_ribbon_ref
 from ..model.platform import fill_levels, held_levels
 from .foot_lot import foot_vertices, lots_at_foot
 from .road_descent import STAND_M, climb, descend, envelope
@@ -425,22 +425,28 @@ def _only_band_ground(pm: PlanarMap, law: Law, v: int) -> bool:
 def _only_bank(pm: PlanarMap, law: Law, v: int) -> bool:
     """Every airside-side face at ``v`` is a landing's BANK (``#collar``): a
     mapped road running through it leads it (RULINGS 2026-12-12a), so the
-    vertex is the road's and no contact."""
+    vertex is the road's; its ramp is seeded at the level the bank's rows
+    hold it at (``airport/pad_exits.bank_seeds``)."""
     return _airside_all(pm, law, v, is_collar_ref)
 
 
-def _welded_pad_levels(pm: PlanarMap) -> dict[int, float]:
-    """``{v: the level of the pad of record there}`` over the rim vertices a
-    mapped road of the base map is welded to (``classify/base_pad_road``)."""
-    from ..model.level_pads import level_pads
-    out: dict[int, float] = {}
+def _welded_pad_levels(pm: PlanarMap) -> dict[int, tuple[float, str]]:
+    """``{v: (the level of the pad of record there, its seed id)}`` over the
+    rim vertices a mapped road of the base map is welded to
+    (``classify/base_pad_road``) -- the block's plateau apron with it (the
+    block's hold set, ``model.platform.plateau_vertices``)."""
+    from ..model.level_pads import level_pads, pad_seed_id
+    from ..model.platform import plateau_vertices
+    plateaus = plateau_vertices(pm)
+    out: dict[int, tuple[float, str]] = {}
     for pad in level_pads(pm):
-        for fid in pad.faces:
-            f = pm.faces[fid]
-            for v in {v for cyc in (f.ring, *f.holes) for v in pm.ring_vertices(cyc)}:
-                if any(is_osm_ribbon_ref(pm.faces[q].ref)
-                       for q in pm.vertices[v].incident_faces if q in pm.faces):
-                    out[v] = max(out.get(v, pad.level), pad.level)
+        rec = (pad.level, pad_seed_id(pad.block))
+        rim = {v for fid in pad.faces for cyc in (pm.faces[fid].ring, *pm.faces[fid].holes)
+               for v in pm.ring_vertices(cyc)}
+        for v in rim | (plateaus.get(pad.ref) or set()):
+            if any(is_osm_ribbon_ref(pm.faces[q].ref)
+                   for q in pm.vertices[v].incident_faces if q in pm.faces):
+                out[v] = max(out.get(v, rec), rec)
     return out
 
 
@@ -868,11 +874,9 @@ def _route_cap(items: _t.Sequence[tuple[float, int]], floor_of: _t.Mapping[int, 
     a cut follows its floor's rise (:func:`road_descent.climb`'s
     ``follow``), and the lower envelope must not cut those labels back to
     the cap.  ``items`` the route's sorted ``(station, vertex)``."""
-    pts = [(s_, floor_of[v]) for s_, v in items if v in floor_of]
-    for (s0, z0), (s1, z1) in zip(pts, pts[1:], strict=False):
-        if s1 - s0 >= 1.0 and abs(z1 - z0) > cap * (s1 - s0) + 1e-9:
-            return max(follow, cap)
-    return cap
+    from .public_road import steepest_run
+    run = steepest_run((s_, floor_of[v]) for s_, v in items if v in floor_of)
+    return max(follow, cap) if run > cap + 1e-9 else cap
 
 
 def _carried_on_end(adj, frame, route_end, by_route, lane: float):
@@ -904,9 +908,11 @@ def _carried_on_end(adj, frame, route_end, by_route, lane: float):
 def _carries_on(group: _t.Iterable[int], r, adj, frame) -> bool:
     """The road CARRIES ON past a route end (#2090 B7, RULINGS 2026-11-14e;
     #2116 (d)): a vertex of the end's ``group`` has a neighbour in the
-    road's own graph ``adj`` on ANOTHER route of ``frame``."""
-    return any(frame.get(u) is not None and frame[u][0] != r
-               for w in group for u, _d in adj.get(w, ()))
+    road's own graph ``adj`` on ANOTHER route of ``frame`` -- or, on a loop,
+    across the seam its two ends meet at."""
+    return any(frame.get(u) is not None and frame.get(w) is not None and (
+                   frame[u][0] != r or abs(frame[u][1] - frame[w][1]) > 10.0 * (d + 1.0))
+               for w in group for u, d in adj.get(w, ()))
 
 
 def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
@@ -1005,12 +1011,24 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
     for rec in fill_levels(pm).values():
         for v in rec["vertices"] & mouths.keys():
             mouths[v] = max(mouths[v], rec["z_hi"])
-    # RULINGS 2026-12-11c (1) "they must start at the pad": so does a mouth
-    # on the rim of a pad of record a mapped road is welded to -- at its DEM
-    # it stood under the road as a contact to come down to at once
-    for v, z in _welded_pad_levels(pm).items():
-        if v in mouths:
-            mouths[v] = max(mouths[v], z)
+    # RULINGS 2026-12-11c (1) "they must start at the pad": a mouth on the rim
+    # of a pad of record a mapped road is welded to is at the PAD's level, the
+    # one its other seeds read (``airport/pad_exits``), and moves with the
+    # block (``road_ramp_group``) -- at its DEM it stood under the road as a
+    # contact to come down to at once, at a fill's highest estimate its ramp
+    # stood over every other seed of the pad (HECA 2.5 m)
+    welded = {v: z for v, (z, _pid) in _welded_pad_levels(pm).items() if v in mouths}
+    mouths.update(welded)
+    # a mouth on a pad's BANK alone is no contact at its DEM: the bank holds
+    # it up beside the pad (``pad_exits.bank_seeds``), so it is the walk's
+    # node, and a mouth only where its own seed stands
+    from .pad_exits import bank_seeds
+    on_bank = {v: z for v, (z, _pid) in bank_seeds(pm, law).items()}
+    toe = {v for v in mouths.keys() & on_bank.keys() if v not in welded
+           and _airside_all(pm, law, v, is_bank_ref)}
+    kerb |= toe
+    mouths = {v: z for v, z in mouths.items() if v not in toe}
+    mouths.update({v: float(deck_ends[v][0]) for v in toe & (deck_ends or {}).keys()})
     walled = _on_retaining(pm, mouths, retaining)
     mouths = {v: z for v, z in mouths.items() if v not in walled}
     # #1531, THE MIRROR: the level a CUT leaves from.  A mouth on a held pad
@@ -1146,7 +1164,10 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
     rep["_foot"] = frozenset(feet) | frozenset(ends)
 
     def _level(v: int) -> float | None:
-        return seeds[v] if v in seeds else floor_of.get(v)
+        if v in seeds:
+            return seeds[v]
+        fl = floor_of.get(v)                  # ... nor lower than its bank holds it
+        return max(fl, on_bank.get(v, fl)) if fl is not None else None
 
     def _route_end(v: int) -> tuple | None:
         """(route, which end) where ``v`` stands within a lane width of its
@@ -1162,10 +1183,12 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
     design = float(rc.ramp_grade)
     # #2090 B7 (RULINGS 2026-11-14e): a deck end's ramp follows its road to
     # the bridge whatever its length — a route end another route carries on
-    # from is no end of that road
+    # from is no end of that road; nor is it one for a ramp off a pad's rim
+    # (RULINGS 2026-12-11c (2): through the junctions, as far as needed)
     carried_end = _carried_on_end(adj, frame, _route_end, by_route, lane)
     dsc = descend(adj, seeds, _level, floor_of, design, cap, lane, _route_end,
-                  end_of_for={v: carried_end for v in ends if v in seeds and v not in mouths})
+                  end_of_for={v: carried_end for v in seeds
+                              if v in welded or (v in ends and v not in mouths)})
     g, reach, ramps = dsc.label, dsc.walked, dsc.ramps
     # #2090 G2-B′: every deck-end ramp's record (grade, steepest, why)
     rep["deck_end_ramps"] = [{**r, "xy": tuple(round(float(c), 2) for c in pm.vertices[
@@ -1251,7 +1274,8 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
                 rep["max_below_dem_m"], rep["_deepest_cut"] = dem_route - t, v
         elif ramp >= floor + STAND_M:
             rep["on_ramp"] += 1
-            if dsc.src.get(v) in ends:          # #2090 B8: a deck end's ramp
+            if dsc.src.get(v) in ends or dsc.src.get(v) in welded:
+                # #2090 B8: a deck end's ramp; a pad's
                 rep["_deck_ramp"][v] = (int(dsc.src[v]), float(floor))
             rep["max_above_dem_m"] = max(rep["max_above_dem_m"], t - dem_route)
             rep["max_reach_m"] = max(rep["max_reach_m"], reach.get(v, 0.0))
@@ -1267,6 +1291,7 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
     rep["_contact_edge"] = contact
     rep["_contact_gap"] = gaps
     rep["_in_cut"] = in_cut
+    rep["_floor"] = floor_of
     return RampTargets(targets, rep, frame)
 
 
@@ -2491,12 +2516,14 @@ def _dominated_pad_seeds(pm: PlanarMap, law: Law, ends: _t.Mapping[int, tuple],
     graph (:func:`road_descent.envelope`; over a pad under its ground, the
     mirror): two exit walks reached one road by routes of different length,
     the higher ramp passes over the lower seed, and a seed left there would
-    read as a contact the ramp must come down to."""
+    read as a contact the ramp must come down to.  A road welded to the pad's
+    rim (:func:`_welded_pad_levels`) leaves from there: its cone counts."""
     from ..model.level_pads import PAD_SEED_PREFIX
     pads = {v: float(z) for v, (z, _o) in ends.items()
             if str(seed_stack.get(v, "")).startswith(PAD_SEED_PREFIX)}
     if not pads:
         return set()
+    pads = {**{v: z for v, (z, _pid) in _welded_pad_levels(pm).items()}, **pads}
     g = float(law.tables.emit.road_contact.ramp_grade)
     roads = _road_roles(law)
     adj = _graph(pm, {v for f in pm.faces.values() if f.role in roads
@@ -2508,7 +2535,23 @@ def _dominated_pad_seeds(pm: PlanarMap, law: Law, ends: _t.Mapping[int, tuple],
         if mine:
             lab, _w, src = envelope(adj, mine, g)
             out |= {v for v in mine if src.get(v, v) != v and lab[v] > mine[v] + 1e-6}
-    return out
+    return out & ends.keys()
+
+
+def _carried_seed(pm: PlanarMap, seed: _t.Mapping[int, tuple],
+                  targets: _t.Collection[int],
+                  paved: _t.Callable[[int], bool]) -> dict[int, tuple]:
+    """``seed`` carried past its routes over the road's graph, the nearest
+    contact on airside pavement (``paved``, stage 1's) first: ``{v: (a, b,
+    u, s, True)}`` beside a route's own ``(a, b, u, s)``.  The level across
+    a gap is no one route's: raised alone, the route stood off the road it
+    joins (HECA ``small_roads:-18780``, 3.7 m in one 3 m step)."""
+    own = {v: -float(q[3]) for v, q in seed.items() if paved(q[0]) and paved(q[1])}
+    if not own:
+        return dict(seed)
+    far, _w, src = envelope(_graph(pm, set(targets) | set(own)), own, 1.0)
+    return {**seed, **{v: (*seed[src[v]][:3], -float(d), True) for v, d in far.items()
+                       if v in targets and src[v] != v}}
 
 
 def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
@@ -2537,6 +2580,8 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     ends = deck_end_seeds(pm, law, airport, seed_stack)
     for v in _dominated_pad_seeds(pm, law, ends, seed_stack):
         del ends[v]
+    for v, (_z, pid) in _welded_pad_levels(pm).items():
+        seed_stack.setdefault(v, pid)
     tg = road_ramp_targets(pm, law, airport, profiles, retaining,
                            _foot_vertices(pm, law, walls) if walls else None,
                            deck_ends=ends)
@@ -2555,6 +2600,7 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     gaps = tg.report.pop("_contact_gap", {})
     merged = tg.report.pop("_merged", frozenset())
     route_ways = tg.report.pop("_route_ways", {})
+    floor_of = tg.report.pop("_floor", {})
     # a pad exit's seed is no foot (RULINGS 2026-12-11c): nothing else
     # holds that ribbon vertex, so it keeps its ramp target
     from ..model.level_pads import PAD_SEED_PREFIX
@@ -2601,10 +2647,20 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     # edge and route distance and applied BETWEEN §20b's stages
     # (``constraints/road_ramp.reach_seed_rewrite``), where the airside
     # edge's level is a constant: every governed vertex's ramp target and
-    # its hard ceiling become ``max(target, z_edge - cap * s)``.  A gap
-    # over one lane width stays §37 (10)'s one-way row alone.
-    seed = {v: contact[v] for v in targets
-            if v in contact and gaps.get(v, math.inf) <= lane}
+    # its hard ceiling become ``max(target, z_edge - cap * s)``.  ACROSS A
+    # STAND-OFF of airside pavement the same (RULINGS 2026-12-12a): its
+    # contact row alone met the road's own ceiling a lane width on, and the
+    # end hung 3 m under the apron (HECA ``small_roads:-3932``).  A lot or a
+    # pad over a lane width away stays §37 (10)'s row alone.
+    from ..law.tables import airside_stage_roles
+    stage1 = airside_stage_roles(law)
+
+    def _pavement(a: int) -> bool:
+        return any(pm.faces[f].role in stage1 for f in pm.vertices[a].incident_faces)
+    seed = {v: contact[v] for v in targets if v in contact
+            and (gaps.get(v, math.inf) <= lane
+                 or (_pavement(contact[v][0]) and _pavement(contact[v][1])))}
+    seed = _carried_seed(pm, seed, targets, _pavement)
     if report is not None:
         report["reach_seeded"] = len(seed)
     keep = {v: z for v, z in pm.preferred_z.items() if v not in tg.targets}
@@ -2688,14 +2744,19 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     # objective alone held them (MEASURED KLAX 33.94757, -118.39978: 0.89 m
     # under the DEM, no row binding).  Each takes its own ground; the band's
     # ceiling caps it between the stages (``constraints/cut_kerb``)
-    targets = {**_cut_kerb_ground(pm, law, targets), **targets}
-    lifted = public_road_lifts(pm, law, public_road_faces(pm, law, airport), targets)
+    cut_ground = _cut_kerb_ground(pm, law, targets)
+    targets = {**cut_ground, **targets}
+    # the two lifts below are THE GROUND'S (RULINGS 2026-11-17 "when terrain
+    # demands it"): read off the road's floor, never off a ramp over it
+    ground = {**cut_ground, **floor_of}
+    lifted = public_road_lifts(pm, law, public_road_faces(pm, law, airport), ground,
+                               frame)
     if report is not None:
         report["public_road_lifted"] = len(lifted)
         report["public_road_steepest"] = max(lifted.values(), default=0.0)
     # 2026-11-17 (#2122): the other mapped roads on ground steeper than the
     # road cap — their cap rises with the ground, to the steep-ground cap
-    steep = steep_road_lifts(pm, law, steep_road_faces(pm, law, airport), targets)
+    steep = steep_road_lifts(pm, law, steep_road_faces(pm, law, airport), ground, frame)
     if report is not None:
         report["steep_road_lifted"] = len(steep)
     if steep:

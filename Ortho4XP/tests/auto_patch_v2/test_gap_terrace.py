@@ -229,3 +229,17 @@ def test_a_gap_part_bears_a_shape_by_kind_and_a_plain_groundside_face_does_not()
     assert bears_shape(face("gap:7/s0"), roles) and bears_shape(face("gap:3"), roles)
     assert not bears_shape(face("dsf:pol10"), roles)
     assert bears_shape(face("pav37", "apron"), roles)
+
+
+@pytest.mark.parametrize("run, joinable", [(5.0, False), (60.0, True)])
+def test_a_step_line_the_cap_could_have_joined_is_told(run, joinable):
+    """Two levels 2 m apart: 5 m of run cannot join them at 5 %, 60 m can
+    (closing spec M8a: the list, at today's cap)."""
+    st = [gt.Station((0.0, 0.0), 100.0, "road", 0.05, 0.0, "a"),
+          gt.Station((run, 0.0), 102.0, "road", 0.05, 0.0, "b")]
+    mid = run / 2
+    cut = gt.TerraceCut((gt.Part(box(0, 0, mid, 10), "/s0", "step", 0, (0,)),
+                      gt.Part(box(mid, 0, run, 10), "/s1", "step", 1, (1,))), ((0,), (1,)), 1, ())
+    (q,) = gt.step_lines(cut, st, LAW, 0.05)
+    assert q["z"] == (100.0, 102.0) and q["d"] == pytest.approx(run)
+    assert q["joinable"] is joinable

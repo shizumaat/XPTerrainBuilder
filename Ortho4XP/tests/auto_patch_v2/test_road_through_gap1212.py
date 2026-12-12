@@ -120,10 +120,12 @@ def test_a_road_of_a_pad_that_fronts_airside_stands_in_the_base(law):
              road(6, box(100, 150, 108, 400), "building1", "building2"),
              road(7, box(150, 360, 158, 400), "building2"),
              road(8, box(300, 10, 308, 60), "building3"),
-             road(9, box(50, 300, 58, 350))]                              # of no pad's network
-    assert keep_base_pad_roads(cells, law, None) == 2
+             road(9, box(50, 300, 58, 350)),                              # of no pad's network
+             road(10, box(158, 380, 250, 388))]                           # building2's, on from 7
+    assert keep_base_pad_roads(cells, law, None) == 3
+    # a piece that serves no pad waits for none (closing spec K3)
     assert [c.id for c in cells if c.evidence.get("pad_road") and not is_pad_road_cell(c)] \
-        == [4, 5]
+        == [4, 5, 9]
     assert unheld_base_pads(cells, {"building1"}) == []
     assert unheld_base_pads(cells, ()) == ["building1"]
 

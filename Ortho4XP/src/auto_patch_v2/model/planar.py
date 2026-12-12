@@ -786,10 +786,12 @@ class PlanarMap:
         _dc.field(default_factory=dict)
     #: OWNER RULINGS 2026-09-27a (11): the ``road_contact_edge`` entries
     #: whose route END stands within one lane width of the airside edge —
-    #: vertex -> ``(a, b, u, s)``.  Such a contact SEEDS the §37 (6) ramp
+    #: vertex -> ``(a, b, u, s)`` -- and, RULINGS 2026-12-12a, the airside
+    #: ones across a stand-off; a vertex the road's graph carries one to past
+    #: its route has a fifth entry, ``True``.  Such a contact SEEDS the §37 (6) ramp
     #: from stage 1's SOLVED level of that edge (applied between §20b's
     #: stages by ``constraints/road_ramp.reach_seed_rewrite``).
-    road_reach_seed: _t.Mapping[int, tuple[int, int, float, float]] = \
+    road_reach_seed: _t.Mapping[int, tuple] = \
         _dc.field(default_factory=dict)
     #: OWNER RULINGS 2026-09-29x (Q-97 (b), issue #97): A GROUNDSIDE ROAD
     #: BETWEEN TWO AIRSIDE PAVEMENTS AT DIFFERENT LEVELS takes the LOWER

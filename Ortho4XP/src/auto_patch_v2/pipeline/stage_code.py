@@ -4494,3 +4494,8 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.classify.fence_division" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("classify.road_division")}))
+# the closing spec (2026-12-12): a pad's bank seeds a road's ramp, read by
+# every stage that reads the pad exits
+for _stage in ("classify", "shapes", "constraints.assembly", "verify"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.road_descent geom.ramp_grade")}))

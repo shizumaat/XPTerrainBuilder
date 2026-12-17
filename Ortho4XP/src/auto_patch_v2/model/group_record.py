@@ -49,7 +49,7 @@ class Member:
     MSL-authored row; ``assumed``: a separately placed on-ground row) and
     ``offset_m``, the height of the row's file origin over the group's
     frame zero (architecture review I1/I2 on the flat frame of owner RULINGS
-    2026-12-13d, ``airport/group_frame.flat_lifts``: the row's authored lift
+    2026-12-13d, ``airport/group_frame._flat_lifts``: the row's authored lift
     over the reference's, less the group's ONE datum): the row stands at
     ``z0 + offset_m``."""
 

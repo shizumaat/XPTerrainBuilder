@@ -26,10 +26,10 @@ def test_p_is_the_anchor_ground_plus_the_authored_lift():
 def test_the_reference_is_the_family_holding_most_part_area():
     p_of = {1: 100.0, 2: 100.0, 3: 97.5}
     u_of = {1: 0, 2: 0, 3: 1}
-    assert gf.reference([1, 2, 3], {1: 10.0, 2: 10.0, 3: 30.0}, p_of, u_of) == 97.5
-    assert gf.reference([1, 3], {1: 30.0, 3: 30.0}, p_of, u_of) == 100.0  # tie: lowest unit
-    assert gf.reference([9], {}, p_of, u_of) is None
-    assert gf.references({1: 7, 3: 7, 2: 8}, {1: 1.0, 3: 5.0, 2: 1.0}, p_of, u_of) == {
+    assert gf._reference([1, 2, 3], {1: 10.0, 2: 10.0, 3: 30.0}, p_of, u_of) == 97.5
+    assert gf._reference([1, 3], {1: 30.0, 3: 30.0}, p_of, u_of) == 100.0  # tie: lowest unit
+    assert gf._reference([9], {}, p_of, u_of) is None
+    assert gf._references({1: 7, 3: 7, 2: 8}, {1: 1.0, 3: 5.0, 2: 1.0}, p_of, u_of) == {
         7: 97.5, 8: 100.0}
 
 
@@ -96,7 +96,7 @@ def test_the_flat_frame_keeps_the_authors_heights_on_one_datum():
     p_of, u_of = gf.pid_p(None, units)
     area = {1: 1000.0, 2: 10.0, 3: 10.0}
     steps: dict = {}
-    lift = gf.flat_lifts([1, 2, 3], area, p_of, u_of, gf.member_zeros(units), steps)
+    lift = gf._flat_lifts([1, 2, 3], area, p_of, u_of, gf.member_zeros(units), steps)
     off = {q: round(lift[q] - (15.0 if q == 1 else 0.0), 3) for q in lift}
     assert off == {1: -15.0, 2: -19.572, 3: -19.812}
     assert {u: s for u, (s, _m) in steps.items()} == {1: 0.0, 2: 15.0}
@@ -114,11 +114,11 @@ def test_one_datum_for_every_row_of_a_group():
         types.SimpleNamespace(parts=[types.SimpleNamespace(pid=2)], zero_y=0.0,
                               floor_zero=False)])]
     p_of, u_of = gf.pid_p(None, units)
-    lift = gf.flat_lifts([1, 2], {1: 9.0, 2: 1.0}, p_of, u_of, gf.member_zeros(units))
+    lift = gf._flat_lifts([1, 2], {1: 9.0, 2: 1.0}, p_of, u_of, gf.member_zeros(units))
     assert lift[1] - 15.0 == lift[2] - 0.0 == -15.0
     units = [_fam(309.0, 0.0, [1]), _fam(304.0, 0.0, [2])]
     p_of, u_of = gf.pid_p(None, units)
-    lift = gf.flat_lifts([1, 2], {1: 9.0, 2: 1.0}, p_of, u_of, gf.member_zeros(units))
+    lift = gf._flat_lifts([1, 2], {1: 9.0, 2: 1.0}, p_of, u_of, gf.member_zeros(units))
     assert lift == {1: 0.0, 2: 0.0}
 
 

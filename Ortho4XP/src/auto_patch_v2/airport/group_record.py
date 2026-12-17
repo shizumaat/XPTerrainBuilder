@@ -509,12 +509,12 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     members_of, _agl, feet = _members_of(part, groups)
     cls = _classes(airport, seat, members_of)
     from .author_ground import AuthorGround
-    from .group_frame import frames_of, member_zeros, pid_p, reference_lift
+    from .group_frame import GroupFrames, frames_of, member_zeros, pid_p, reference_lift
     p_of, u_of = pid_p(airport)
     area = {int(p.pid): float(p.area_m2) for u in part.units for m in u.members for p in m.parts}
     # THE GROUPS' ONE FRAME, read once with the maps (``group_frame.frames_of``;
     # spec group-relative-heights §5): the rows here, the cluster maps there
-    frames = getattr(airport, "group_frames", None)
+    frames: "GroupFrames | None" = getattr(airport, "group_frames", None)
     if frames is None or dict(frames.gid) != {int(q): int(g) for q, g in groups.items()}:
         frames = frames_of(airport, law, groups)
     refs = dict(frames.ref)

@@ -35,7 +35,7 @@ stands on (lane lb12r2d: KMCI's 772 at 12.9 m off the routed apron took
 a fuselage door line and sank 5.45 m).
 
 THE FLAT FRAME (owner RULINGS 2026-12-13d (1), spec
-``outline-groups-spec-20261213.md`` §3.4; :func:`flat_lifts`): inside a
+``outline-groups-spec-20261213.md`` §3.4; :func:`_flat_lifts`): inside a
 group the heights are the PACK'S -- our ground under separate placement
 points never sets an object's height.  A family's origin stands at its own
 authored lift over the reference family's authored ground; the group has
@@ -54,8 +54,8 @@ import collections
 import dataclasses as _dc
 import typing as _t
 
-__all__ = ["pid_p", "reference", "references", "self_placed", "member_zeros", "flat_lifts",
-           "reference_lift", "GroupFrames", "frames_of", "cluster_lifts"]
+__all__ = ["pid_p", "self_placed", "member_zeros", "reference_lift", "GroupFrames", "frames_of",
+           "cluster_lifts"]
 
 
 def _dem_at(airport: _t.Any, lat: float, lon: float) -> "float | None":
@@ -118,7 +118,7 @@ def _reference_part(pids: _t.Iterable[int], area: _t.Mapping[int, float],
     return first[min(k for k, v in by.items() if v == top)]
 
 
-def reference(pids: _t.Iterable[int], area: _t.Mapping[int, float],
+def _reference(pids: _t.Iterable[int], area: _t.Mapping[int, float],
               p_of: _t.Mapping[int, float], u_of: _t.Mapping[int, int]) -> "float | None":
     """``P_ref`` of a set of parts: the ``P`` of the family holding most of
     their part area (ties: the lowest unit index); ``None`` with no part
@@ -140,7 +140,7 @@ def member_zeros(units: _t.Sequence[_t.Any]) -> dict[int, tuple[float, float, bo
     return out
 
 
-def flat_lifts(pids: _t.Iterable[int], area: _t.Mapping[int, float],
+def _flat_lifts(pids: _t.Iterable[int], area: _t.Mapping[int, float],
                p_of: _t.Mapping[int, float], u_of: _t.Mapping[int, int],
                zeros: _t.Mapping[int, tuple[float, float, bool]],
                steps: "dict | None" = None) -> dict[int, float]:
@@ -202,7 +202,7 @@ def reference_lift(pids: _t.Iterable[int], area: _t.Mapping[int, float],
     return 0.0 if r is None else sum(_reference_zero(pids, area, u_of, zeros, r))
 
 
-def references(groups: _t.Mapping[int, int], area: _t.Mapping[int, float],
+def _references(groups: _t.Mapping[int, int], area: _t.Mapping[int, float],
                p_of: _t.Mapping[int, float], u_of: _t.Mapping[int, int]) -> dict[int, float]:
     """``gid -> P_ref`` of every group of ``groups`` (``pid -> gid``)."""
     pids: dict[int, list[int]] = collections.defaultdict(list)
@@ -210,7 +210,7 @@ def references(groups: _t.Mapping[int, int], area: _t.Mapping[int, float],
         pids[int(g)].append(int(q))
     out = {}
     for g, qs in pids.items():
-        r = reference(qs, area, p_of, u_of)
+        r = _reference(qs, area, p_of, u_of)
         if r is not None:
             out[g] = r
     return out
@@ -253,7 +253,7 @@ class GroupFrames:
     """THE FRAME OF EVERY GROUP, read ONCE (spec
     ``group-relative-heights-architecture-20261217.md`` §5): ``lift`` (pid
     -> the move of the part's ``y`` over its member's ``zero_y`` into its
-    group's frame, :func:`flat_lifts`), ``ref`` (gid -> ``P_ref``), ``gid``
+    group's frame, :func:`_flat_lifts`), ``ref`` (gid -> ``P_ref``), ``gid``
     (pid -> its seat group) and ``steps`` (unit -> ``(step, margin_m)``).
     The rows (``group_record``) and the cluster maps (``unit_underside``)
     read this one record, so a family's map stands where its rows do."""
@@ -294,8 +294,8 @@ def frames_of(airport: _t.Any, law: _t.Any,
     lift: dict[int, float] = {}
     steps: dict = {}
     for _g, qs in _by_group(groups).items():
-        lift.update(flat_lifts(qs, area, p_of, u_of, zeros, steps))
-    return GroupFrames(lift, references(groups, area, p_of, u_of),
+        lift.update(_flat_lifts(qs, area, p_of, u_of, zeros, steps))
+    return GroupFrames(lift, _references(groups, area, p_of, u_of),
                        {int(q): int(g) for q, g in groups.items()}, steps)
 
 
@@ -314,6 +314,6 @@ def cluster_lifts(qs: _t.Sequence[int], area: _t.Mapping[int, float],
     if r is None:
         return 0.0, {}, None
     if frames is None or r not in frames.gid:
-        return float(p_of[r]), flat_lifts(qs, area, p_of, u_of, zeros), r
+        return float(p_of[r]), _flat_lifts(qs, area, p_of, u_of, zeros), r
     zero = frames.base(r, p_of)
     return zero, {int(q): frames.base(int(q), p_of) - zero for q in qs if int(q) in p_of}, r

@@ -52,6 +52,18 @@ On one group's mask on the ``[outline_groups] link_grid_m`` grid:
   however near in height its two stations, it joins them only within
   ``link_min_gap_m`` (a station keeps its stub: §3 C).  No flag, no name,
   no unit shape reads it.
+* A GUIDEWAY RUN (guideway misses spec 2026-12-17 rule H; RULINGS
+  2026-12-17b (3) "touches down"): a support longer than
+  ``link_min_gap_m`` is a GROUND STRETCH (track at grade, an embankment),
+  not a pier; with the ground stretches and what they enclose taken out,
+  each piece left is a RUN, read as a span is.  A link is a guideway span
+  read whole OR along any run longer than the min gap.
+* A LINE NODE (rule I; 12-17a AMENDED (7)): a CORE open under on a line
+  of piers (``pier_line.on_piers``, the same reading on its cells), with a
+  long plan (``deck_profile.long_plan``), met by two or more guideway
+  links over the min gap and within the min gap of no core that is not
+  one, is a piece of the line: :func:`split` returns its label, it keeps
+  no outline and is seated at its authored zero (``outline_groups``).
 
 The prototype the owner reviewed (``frames/planoutline/links.py``) gave
 two cut links of one group ONE label; here each is its own group (13a:

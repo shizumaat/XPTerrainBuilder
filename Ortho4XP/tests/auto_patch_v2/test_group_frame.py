@@ -23,9 +23,9 @@ def test_p_is_the_anchor_ground_plus_the_authored_lift():
     assert u_of == {1: 0, 2: 0, 3: 1}
 
 
-def test_the_root_part_is_the_largest_part_of_the_root_node():
+def test_the_root_part_is_the_first_part_of_the_root_node():
     """With no geometry read every node stands on one ground (rule 5,
-    listed); the frame's zero is the root node's largest part's ``P``."""
+    listed); the frame's zero is the root node's first part's ``P``."""
     units = [_unit(100.0, 0.0, [1, 2]), _unit(96.0, 1.5, [3])]
     for u, a in zip(units, ({1: 10.0, 2: 10.0}, {3: 30.0}), strict=True):
         for p in u.members[0].parts:

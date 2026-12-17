@@ -188,7 +188,10 @@ def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, t
         found = ({k: _gb.Node(k, sum(a for _h, _z, a, _d in v)) for k, v in rows.items()},
                  set(), {})
     ch = _gb.choose(*found, r, never_root=_never_root(qs, node, area, never))
-    rp = max((q for q in qs if node.get(q) == ch.root), key=lambda q: (area.get(q, 0.0), -q))
+    # the root part: the root node's FIRST part (the flat frame's
+    # ``_reference_part`` convention: a node's rows carry their own zeros,
+    # so another part of the same node would move the frame by its zero_y)
+    rp = next(q for q in qs if node.get(q) == ch.root)
     base = ch.offset[ch.root] + zero[rp]
     return ({q: ch.offset[node[q]] + zero[q] - base for q in qs if q in node}, rp, ch)
 

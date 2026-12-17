@@ -449,6 +449,9 @@ class Outline:
     #: carried)``, the hanging lines' own cells (keys) and the bodies'
     #: columns (``outline_support.columns``); ``()``: not read
     support: tuple = ()
+    #: per body part of a linked group its cells by plan area
+    #: (:func:`_part_cells`; rule L (1)); ``()``: not read
+    part_cells: tuple = ()
 
     def mask(self, gid: int) -> "tuple[int, int, np.ndarray] | None":
         """``(r0, c0, bool mask)`` of group ``gid`` on the link grid."""
@@ -651,6 +654,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         off += len(blk)
     lone = np.zeros(n, dtype=bool)
     loose = np.zeros(n, dtype=bool)             # a hanging line no group takes
+    body_node = np.full(n, -1, np.int64)
     for i, (p, m) in enumerate(zip(parts, owners, strict=True)):
         k = at.get(str(m.id))
         kd = int(kind[i])
@@ -659,6 +663,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         if kd == _on.BODY:
             j = node_of.get((k, int(p.comp)))
             if j is not None:
+                body_node[i] = j
                 lab[i] = node_lab[j]
                 r, c = grid.cells(nd.pick[j:j + 1, 0], nd.pick[j:j + 1, 1], grid.step)
                 cells[i] = (int(r[0]), int(c[0]))
@@ -744,28 +749,63 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
     from .outline_decks import _key
     from .outline_support import columns, lift
     hang = np.setdiff1d(_key(hr, hc), _key(ras.rows[keep], ras.cols[keep]))
-    lr, lc = _link_cells(masks, law)
+    lr, lc, linked = _link_cells(masks, law)
+    pick = np.flatnonzero(np.isin(gids, sorted(linked)) & (body_node >= 0))
     out = Outline(grid, masks, area, level.astype(np.float32), cells,
                   np.asarray(rcells, np.int64).reshape(-1, 2),
                   crs=str(getattr(airport.frame, "crs", "") or ""),
-                  support=(*lift(nd, cache, law, grid), hang, columns(nd, grid, lr, lc)))
+                  support=(*lift(nd, cache, law, grid), hang, columns(nd, grid, lr, lc)),
+                  part_cells=_part_cells(nd, grid, pick, body_node[pick]))
     return FootprintView(pids, gids, kd, np.zeros(n, bool), contents, n_ground,
                          time.perf_counter() - t0, _star(pids, gids), bridged=True,
                          chains=(), outline=out, riders=tuple(riders))
 
 
-def _link_cells(masks: _t.Mapping[int, tuple], law: _t.Any) -> tuple[np.ndarray, np.ndarray]:
-    """``(rows, cols)``: every group's link cells
-    (``outline_links.link_cells``) on the global link grid."""
+def _link_cells(masks: _t.Mapping[int, tuple], law: _t.Any
+                ) -> tuple[np.ndarray, np.ndarray, set[int]]:
+    """``(rows, cols, groups)``: every group's link cells
+    (``outline_links.link_cells``) on the global link grid, and the groups
+    that have any."""
     from .outline_links import link_cells, link_rules
     r = link_rules(law)
     rr, cc = [np.zeros(0, np.int64)], [np.zeros(0, np.int64)]
-    for r0, c0, h, w, bits in masks.values():
+    linked = set()
+    for gid, (r0, c0, h, w, bits) in masks.items():
         m = np.unpackbits(np.frombuffer(bits, np.uint8), count=h * w).reshape(h, w)
         a, b = link_cells(m.astype(bool), r0, c0, r)
+        if len(a):
+            linked.add(int(gid))
         rr.append(a)
         cc.append(b)
-    return np.concatenate(rr), np.concatenate(cc)
+    return np.concatenate(rr), np.concatenate(cc), linked
+
+
+def _part_cells(nd: "_on._Nodes", grid: Grid, parts: np.ndarray, nodes: np.ndarray
+                ) -> tuple:
+    """``(parts, offsets, cell keys, weights)``: per part of ``parts`` (view
+    indices, sorted; ``nodes`` their body nodes) the link-grid cells its
+    triangles' centroids fall in, weighted by plan area -- what
+    :func:`split_links` assigns a part by (rule L (1)); ``()`` for none."""
+    from .outline_decks import _key
+    if not len(parts):
+        return ()
+    o = np.argsort(nd.owner, kind="stable")
+    own = nd.owner[o]
+    lo, hi = np.searchsorted(own, nodes), np.searchsorted(own, nodes + 1)
+    offs, keys, wts = [0], [], []
+    for a, b in zip(lo.tolist(), hi.tolist(), strict=True):
+        t = nd.tri[o[a:b]]
+        cx, cy = (t[:, 0] + t[:, 2] + t[:, 4]) / 3.0, (t[:, 1] + t[:, 3] + t[:, 5]) / 3.0
+        w = 0.5 * np.abs((t[:, 2] - t[:, 0]) * (t[:, 5] - t[:, 1])
+                         - (t[:, 4] - t[:, 0]) * (t[:, 3] - t[:, 1])) + 1e-6
+        r, c = grid.cells(cx, cy, grid.step)
+        u, inv = np.unique(_key(r, c), return_inverse=True)
+        keys.append(u)
+        wts.append(np.bincount(inv.ravel(), weights=w, minlength=len(u)).astype(np.float32))
+        offs.append(offs[-1] + len(u))
+    return (np.asarray(parts, np.int64), np.asarray(offs, np.int64),
+            np.concatenate(keys) if keys else np.zeros(0, np.int64),
+            np.concatenate(wts) if wts else np.zeros(0, np.float32))
 
 
 def _star(pids: np.ndarray, gids: np.ndarray) -> np.ndarray:
@@ -777,7 +817,7 @@ def _star(pids: np.ndarray, gids: np.ndarray) -> np.ndarray:
 
 def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: _t.Any
                 ) -> dict[int, tuple]:
-    """``gid -> (map, links)`` of ``outline_links.split`` over each group
+    """``gid -> (map, links, line nodes)`` of ``outline_links.split`` over each group
     of ``gids`` big enough to hold a link (module doc), on ``airport``'s
     DEM."""
     from . import outline_links as _ol
@@ -803,10 +843,52 @@ def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: 
         r0, c0, m = got
         if m.sum() <= r.group_min:
             continue
-        lm, links = _ol.split(m, r0, c0, level, ground, r, support, column)
+        lm, links, nodes = _ol.split(m, r0, c0, level, ground, r, support, column)
         if links or lm is not None:
-            out[int(gid)] = (lm, links)
+            out[int(gid)] = (lm, links, nodes)
     return out
+
+
+#: a part whose plan is under this share in one split piece CROSSES a cut
+#: (rule L (1))
+CROSSING_SHARE = 0.8
+
+
+def _majority(pc: tuple, at: np.ndarray, sub: np.ndarray, lm: np.ndarray, near: tuple,
+              r0: int, c0: int, guide: _t.AbstractSet[int]) -> tuple[np.ndarray, list[int]]:
+    """``(labels, crossing)``: each part of ``at`` (view indices; ``sub``
+    its label by its one cell) labelled by the MAJORITY of its plan
+    (``Outline.part_cells``) among the split pieces of ``lm``; a part under
+    :data:`CROSSING_SHARE` in one piece that covers a GUIDEWAY cut piece
+    (``guide``) goes to the line's span and is listed CROSSING (rule L
+    (1)/(2), module doc)."""
+    from .outline_decks import _rc
+    sub = np.asarray(sub).copy()
+    cross: list[int] = []
+    if not pc:
+        return sub, cross
+    parts, offs, keys, wts = pc
+    i = np.searchsorted(parts, at)
+    ok = (i < len(parts)) & (parts[np.minimum(i, len(parts) - 1)] == at)
+    for n in np.flatnonzero(ok).tolist():
+        k = int(i[n])
+        a, b = int(offs[k]), int(offs[k + 1])
+        rr, cc = _rc(keys[a:b])
+        rr = np.clip(rr - r0, 0, lm.shape[0] - 1)
+        cc = np.clip(cc - c0, 0, lm.shape[1] - 1)
+        labs = lm[near[0][rr, cc], near[1][rr, cc]]
+        tot = np.bincount(labs, weights=wts[a:b].astype(float))
+        if not tot.sum():
+            continue
+        best = int(tot.argmax())
+        if tot[best] < CROSSING_SHARE * tot.sum():
+            on = [g for g in guide if g < len(tot) and tot[g] > 0]
+            if on:
+                sub[n] = max(on, key=lambda g: tot[g])
+                cross.append(int(at[n]))
+                continue
+        sub[n] = best
+    return sub, cross
 
 
 def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
@@ -831,8 +913,10 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
     area = dict(out.area)
     links: list = []
     cut_parts: list[tuple[int, list[int], tuple]] = []
+    node_parts: list[int] = []
+    crossing: set[int] = set()
     nxt = FREE - 1                      # -1 is FREE: a piece labelled it lost its group
-    for gid, (lm, lk) in sorted(found.items()):
+    for gid, (lm, lk, nodes) in sorted(found.items()):
         links += [(gid, q) for q in lk]
         if lm is None:
             continue
@@ -843,6 +927,9 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         rr = np.clip(out.cells[at, 0] - r0, 0, lm.shape[0] - 1)
         cc = np.clip(out.cells[at, 1] - c0, 0, lm.shape[1] - 1)
         sub = lm[near[0][rr, cc], near[1][rr, cc]]
+        gw = {q.label for q in lk if q.label and getattr(q, "guideway", False)}
+        sub, cross = _majority(out.part_cells, at, sub, lm, near, r0, c0, gw)
+        crossing.update(int(view.pids[i]) for i in cross)
         tmp: dict[int, int] = {}
         for s in np.unique(sub).tolist():
             tmp[s] = nxt
@@ -853,7 +940,9 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         # a cut link keeps no outline (owner 2026-12-15T13:40Z: each group
         # keeps its station; the road or rail follows the terrain between):
         # its CUT verdict stands, it takes no mask and so no pad
-        cut = {q.label for q in lk if q.label}
+        # a LINE NODE (rule I) is a piece of the line: no outline, no pad,
+        # as a cut span
+        cut = {q.label for q in lk if q.label} | set(nodes)
         for s, tg in tmp.items():
             r, c = np.nonzero(lm == s)
             if s not in cut:
@@ -864,6 +953,7 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         for q in lk:
             if q.label and q.label in tmp:
                 cut_parts.append((tmp[q.label], [tmp.get(q.a, 0), tmp.get(q.b, 0)], q))
+        node_parts += [tmp[s] for s in nodes if s in tmp]
     # rename the new groups by their first part (the view's convention)
     rename: dict[int, int] = {}
     for i, g in enumerate(gids.tolist()):
@@ -882,7 +972,14 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
             pids, "", round(q.gap_m, 3), f"g{rename.get(ends[0], ends[0])}",
             f"g{rename.get(ends[1], ends[1])}",
             round(abs(q.dz), 3) if q.dz is not None else 0.0, 0.0, False, False, False,
-            guideway=bool(getattr(q, "guideway", False))))
+            guideway=bool(getattr(q, "guideway", False)),
+            crossing=tuple(p for p in pids if p in crossing)))
+    for tg in node_parts:
+        g = rename.get(tg)
+        if g is not None:
+            verdicts.append(ConnectorVerdict(
+                tuple(int(p) for p in view.pids[gids == g].tolist()), f"line_node:g{g}", 0.0,
+                "", "", 0.0, 0.0, False, False, False, line_node=True))
     rid = list(view.riders)
     for j, (row, g) in enumerate(view.riders):
         if g in found and found[g][0] is not None and j < len(out.rider_cells):

@@ -606,3 +606,95 @@ def test_a_wide_bridge_deck_is_a_building_core(tmp_path):
     v, verdicts, g, links = _split(tmp_path, [("bridge", [deck, *wings])], 0.0)
     assert not verdicts and not any(q.guideway for q in links)
     assert g[0] == g[max(g)]
+
+
+# ── GUIDEWAY RUNS AND LINE NODES (guideway misses spec 2026-12-17 rules H,
+# I; RULINGS 2026-12-17b (3) "touches down", 12-17a AMENDED (7)) ──────────
+
+def _line(tmp_path, objs, step_m=1.0, at_x=150.0):
+    """``objs`` ``(name, boxes)`` at one anchor; our ground ``step_m``
+    higher east of ``at_x``; split."""
+    ap, units, _w, cache = _scene(tmp_path, [(n, b, (), (0, 0)) for n, b in objs],
+                                  lambda x, y: np.where(x > at_x, step_m, 0.0))
+    v, verdicts = _groups(ap, units, cache, split=True)
+    return v, verdicts, v.group_of(), [q for _g, q in v.outline.links]
+
+
+def _pier_row(x0, x1, z=-21.0):
+    return [(x, x + 1.0, -15.0, 8.0, z, z + 1.0) for x in np.arange(x0, x1, 10.0)]
+
+
+def test_h_a_track_touching_down_between_two_runs_cuts(tmp_path):
+    # CYVR REG411: the track lands on an at-grade stretch longer than the
+    # min gap between two elevated runs; read whole its supports cover
+    # more than deck_pier_footprint_max, read per run it is a guideway
+    sta_b = (200.0, 240.0, 0.0, 10.0, -40.0, 0.0)
+    objs = [("a", [STA_A]), ("deck", [(40.0, 85.0, 9.0, 10.0, -22.0, -18.0),
+                                      (120.0, 200.0, 9.0, 10.0, -22.0, -18.0)]),
+            ("grade", [(85.0, 120.0, 0.0, 10.0, -22.0, -18.0)]),
+            ("piers", _pier_row(45.0, 85.0) + _pier_row(125.0, 200.0)), ("b", [sta_b])]
+    v, verdicts, g, links = _line(tmp_path, objs)
+    q = next(q for q in links if q.gap_m > 30.0)
+    assert q.column[2] > 0.2                          # whole: not open under
+    assert any(run[4] for run in q.column[5])         # a guideway run
+    assert q.guideway and q.split and not q.sunk
+    assert len(verdicts) == 1 and verdicts[0].guideway
+
+
+def test_h_a_region_all_ground_stretch_is_no_guideway(tmp_path):
+    # rule H: a track at grade end to end is one ground stretch, no run
+    track = [("deck", [(40.0, 100.0, 0.0, 1.0, -22.0, -18.0)])]
+    v, verdicts, g, links = _split(tmp_path, track, 1.0)
+    q = next(q for q in links if q.gap_m > 30.0)
+    assert not any(run[4] for run in q.column[5]) and not q.guideway
+    assert not verdicts and g[0] == g[max(g)]
+
+
+def test_h_a_short_run_keeps_the_whole_region_reading():
+    # the OR: a region with no ground stretch is read whole (KLAX REG140,
+    # KATL REG93, KDFW REG216 keep their verdicts)
+    from auto_patch_v2.airport import outline_links as ol
+    r = ol.link_rules(Law.load())
+    assert ol._guideway((24, 0.0, 0.05, 2, 8.0, ()), r)
+    assert not ol._guideway((60, 0.0, 0.4, 2, 8.0, ()), r)
+    assert ol._guideway((60, 0.0, 0.4, 2, 8.0, ((40.0, 3, 0.05, 30, True),)), r)
+
+
+def test_i_a_core_on_piers_between_two_spans_is_a_line_node(tmp_path):
+    # KPHX g48491/g48490: a wide track stretch on piers between two cut
+    # guideway spans is a LINE NODE: its own group, no outline, a
+    # line_node verdict (seated at its authored zero, never a root)
+    node = [(100.0, 190.0, 9.0, 10.0, -32.0, -10.0)]
+    node_piers = [(x, x + 1.0, -15.0, 8.0, -21.0, -20.0) for x in np.arange(105.0, 190.0, 15.0)]
+    sta_b = (250.0, 290.0, 0.0, 10.0, -40.0, 0.0)
+    objs = [("a", [STA_A]), ("deck", [(40.0, 100.0, 9.0, 10.0, -22.0, -18.0),
+                                      (190.0, 250.0, 9.0, 10.0, -22.0, -18.0)]),
+            ("node", node), ("piers", _pier_row(45.0, 100.0) + node_piers
+                             + _pier_row(195.0, 250.0)), ("b", [sta_b])]
+    v, verdicts, g, links = _line(tmp_path, objs, at_x=220.0)
+    spans = [x for x in verdicts if x.guideway]
+    nodes = [x for x in verdicts if x.line_node]
+    assert len(spans) == 2 and len(nodes) == 1
+    from auto_patch_v2.airport.pier_line import guideway_members
+    plan = types.SimpleNamespace(connectors=verdicts)
+    members = guideway_members(plan)
+    assert set(nodes[0].pids) <= members and set(spans[0].pids) <= members
+    g_node = int(nodes[0].resource.split(":g")[1])
+    assert g_node not in v.outline.masks                                # no outline, no pad
+
+
+def test_i_a_core_on_piers_beside_a_building_is_no_line_node(tmp_path):
+    # rule I (4): within the min gap of a building it is that building's
+    # stub, not a piece of the line
+    node = [(100.0, 190.0, 9.0, 10.0, -32.0, -10.0)]
+    node_piers = [(x, x + 1.0, -15.0, 8.0, -21.0, -20.0) for x in np.arange(105.0, 190.0, 15.0)]
+    sta_b = (250.0, 290.0, 0.0, 10.0, -40.0, 0.0)
+    shed = (120.0, 160.0, 0.0, 10.0, -80.0, -45.0)     # 13 m off the node ...
+    walk = (138.0, 142.0, 9.0, 10.0, -45.0, -32.0)     # ... a walkway to it
+    objs = [("a", [STA_A]), ("deck", [(40.0, 100.0, 9.0, 10.0, -22.0, -18.0),
+                                      (190.0, 250.0, 9.0, 10.0, -22.0, -18.0)]),
+            ("node", node), ("piers", _pier_row(45.0, 100.0) + node_piers
+                             + _pier_row(195.0, 250.0)), ("b", [sta_b]), ("shed", [shed]),
+            ("walk", [walk])]
+    v, verdicts, g, links = _line(tmp_path, objs, at_x=220.0)
+    assert not any(x.line_node for x in verdicts)

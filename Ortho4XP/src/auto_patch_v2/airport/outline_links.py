@@ -52,6 +52,18 @@ On one group's mask on the ``[outline_groups] link_grid_m`` grid:
   however near in height its two stations, it joins them only within
   ``link_min_gap_m`` (a station keeps its stub: §3 C).  No flag, no name,
   no unit shape reads it.
+* A GUIDEWAY RUN (guideway misses spec 2026-12-17 rule H; RULINGS
+  2026-12-17b (3) "touches down"): a support longer than
+  ``link_min_gap_m`` is a GROUND STRETCH (track at grade, an embankment),
+  not a pier; with the ground stretches and what they enclose taken out,
+  each piece left is a RUN, read as a span is.  A link is a guideway span
+  read whole OR along any run longer than the min gap.
+* A LINE NODE (rule I; 12-17a AMENDED (7)): a CORE open under on a line
+  of piers (``pier_line.on_piers``, the same reading on its cells), with a
+  long plan (``deck_profile.long_plan``), met by two or more guideway
+  links over the min gap and within the min gap of no core that is not
+  one, is a piece of the line: :func:`split` returns its label, it keeps
+  no outline and is seated at its authored zero (``outline_groups``).
 
 The prototype the owner reviewed (``frames/planoutline/links.py``) gave
 two cut links of one group ONE label; here each is its own group (13a:
@@ -63,6 +75,8 @@ import math
 import typing as _t
 
 import numpy as np
+
+from .pier_line import on_piers
 
 __all__ = ["link_rules", "link_cells", "split"]
 
@@ -208,14 +222,56 @@ def _reads(rl: np.ndarray, regs: _t.Iterable[int], oy: int, ox: int, ground: _t.
         sz = np.bincount(lab.ravel())[1:] if n else np.zeros(0)
         out[reg] = (body, float((m & stand).sum()) / body if body else 0.0,
                     float((m & has & held).sum()) / body if body else 1.0, int(n),
-                    float(np.median(sz)) * cell if n else 0.0)
+                    float(np.median(sz)) * cell if n else 0.0,
+                    _runs(m, has, held, lab, n, r))
     return out
+
+
+def _runs(m: np.ndarray, has: np.ndarray, held: np.ndarray, lab: np.ndarray, n: int,
+          r: _LinkRules) -> tuple:
+    """GUIDEWAY RUNS (spec 2026-12-17 rule H): a region's supports longer
+    than ``link_min_gap_m`` are GROUND STRETCHES (track at grade, an
+    embankment, an abutment), not piers; with them and what they enclose
+    taken out, each 8-connected piece left is a RUN ``(length m, piers,
+    support share, body cells, guideway)``.  ``()`` when the region has no
+    ground stretch: it is one run, read whole."""
+    from scipy import ndimage as ndi
+
+    from .deck_profile import plan_extent
+    if not n:
+        return ()
+    ground = np.zeros(m.shape, bool)
+    for k, sl in enumerate(ndi.find_objects(lab), start=1):
+        if sl is None:
+            continue
+        ys, xs = np.nonzero(lab[sl] == k)
+        if plan_extent(np.column_stack((ys, xs)))[0] > r.min_gap:
+            ground[sl] |= lab[sl] == k
+    if not ground.any():
+        return ()
+    rl2, k2 = ndi.label(m & ~ndi.binary_fill_holes(ground), np.ones((3, 3)))
+    out = []
+    for j, sl in enumerate(ndi.find_objects(rl2), start=1):
+        if sl is None:
+            continue
+        run = rl2[sl] == j
+        ys, xs = np.nonzero(run)
+        length = plan_extent(np.column_stack((ys, xs)))[0]
+        piers = len(np.setdiff1d(np.unique(lab[sl][run]), [0]))
+        body = int((run & has[sl]).sum())
+        share = float((run & has[sl] & held[sl]).sum()) / body if body else 1.0
+        col = (body, 0.0, share, piers)
+        out.append((round(length * r.grid_m, 1), piers, round(share, 3), body,
+                    length > r.min_gap and on_piers(col, r.pier_max)))
+    return tuple(out)
 
 
 def _guideway(col: tuple, r: _LinkRules) -> bool:
     """A link's columns read a GUIDEWAY span: on a line of piers, open
-    under (module doc; its narrowness and length are the link's)."""
-    return bool(col) and col[0] > 0 and col[3] >= 2 and col[2] <= r.pier_max
+    under, read whole or along one of its elevated RUNS (rule H, module
+    doc; its narrowness and length are the link's)."""
+    return bool(col) and (on_piers(col, r.pier_max)
+                          or any(run[4] for run in (col[5] if len(col) > 5 else ())))
 
 
 def _sunk(rl: np.ndarray, regs: _t.Mapping[int, "float | None"], r: _LinkRules, oy: int,
@@ -238,6 +294,49 @@ def _sunk(rl: np.ndarray, regs: _t.Mapping[int, "float | None"], r: _LinkRules, 
         stands = bool(c) and c[1] > 0.5
         out[reg] = (need[reg], b, deep and not 2 * (b[1] + b[2]) > b[0] and not stands
                     and not _guideway(c, r))
+    return out
+
+
+def _node_candidates(ol: np.ndarray, ids: _t.Sequence[int],
+                     touch: _t.Mapping[int, _t.AbstractSet[int]], r: _LinkRules) -> set[int]:
+    """The cores that may be LINE NODES (rule I, module doc) by their plan
+    alone: met by two or more links, a long plan
+    (``deck_profile.long_plan``)."""
+    from .deck_profile import long_plan
+    met: dict[int, int] = {}
+    for t in touch.values():
+        if len(t) >= 2:
+            for i in t:
+                met[i] = met.get(i, 0) + 1
+    out = set()
+    for i in ids:
+        if met.get(i, 0) >= 2:
+            ys, xs = np.nonzero(ol == i)
+            if long_plan(np.column_stack((ys, xs)) * r.grid_m):
+                out.add(int(i))
+    return out
+
+
+def _line_nodes(ol: np.ndarray, ids: _t.Sequence[int], cand: _t.AbstractSet[int],
+                thin: _t.Sequence[tuple], guide: _t.AbstractSet[int],
+                cols: _t.Mapping[int, tuple], r: _LinkRules) -> set[int]:
+    """The LINE NODES among ``cand`` (rule I, module doc): open under on a
+    line of piers (``cols``, the column reading on the core), met by two
+    or more GUIDEWAY links over the min gap, and within the min gap of no
+    core that is not one."""
+    from scipy import ndimage as ndi
+    met: dict[int, set[int]] = {}
+    for gap, reg, i, j in thin:
+        if reg in guide and gap > r.min_gap:
+            met.setdefault(i, set()).add(reg)
+            met.setdefault(j, set()).add(reg)
+    first = {i for i in cand if len(met.get(i, ())) >= 2
+             and on_piers(cols.get(i, ()), r.pier_max)}
+    out = set()
+    for i in sorted(first):
+        far = ndi.distance_transform_edt(ol != i)
+        if all(j in first or float(far[ol == j].min()) > r.min_gap for j in ids if j != i):
+            out.add(i)
     return out
 
 
@@ -281,11 +380,12 @@ def link_cells(mask: np.ndarray, oy: int, ox: int, r: _LinkRules
     got = _regions(mask, r) if mask.sum() > r.group_min else None
     if got is None:
         return np.zeros(0, np.int64), np.zeros(0, np.int64)
-    pad, _mk, _ol, _ids, _keep, rl, touch = got
+    pad, _mk, ol, ids, _keep, rl, touch = got
     regs = [reg for reg, t in touch.items() if len(t) >= 2]
     if not regs:
         return np.zeros(0, np.int64), np.zeros(0, np.int64)
     m = ndi.binary_dilation(np.isin(rl, regs), np.ones((3, 3)), iterations=r.touch + 2)
+    m |= np.isin(ol, sorted(_node_candidates(ol, ids, touch, r)))
     ys, xs = np.nonzero(m)
     return ys + oy - pad, xs + ox - pad
 
@@ -294,8 +394,8 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
           ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
           r: _LinkRules, support: "_t.Callable | None" = None,
           column: "_t.Callable | None" = None
-          ) -> "tuple[np.ndarray | None, list[_Link]]":
-    """``(map, links)`` of one group's ``mask`` (its box on the global
+          ) -> "tuple[np.ndarray | None, list[_Link], tuple[int, ...]]":
+    """``(map, links, line nodes)`` of one group's ``mask`` (its box on the global
     grid, top-left cell ``(oy, ox)``): ``map`` the box's cells labelled
     1.. by the new groups (0 outside the mask) or ``None`` when the group
     does not split; ``level`` the pack's own level on the global
@@ -304,11 +404,12 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
     (``outline_support.reader``; ``None``: no link reads elevated);
     ``column(rows, cols)`` the bodies' columns there
     (``outline_support.column_reader``; ``None``: no link stands, none is a
-    guideway) (module doc)."""
+    guideway) (module doc); ``line nodes`` the labels of ``map`` that are
+    LINE NODES (rule I)."""
     from scipy import ndimage as ndi
     got = _regions(mask, r)
     if got is None:
-        return None, []
+        return None, [], ()
     pad, mk, ol, ids, keep, rl, touch = got
     oy, ox = oy - pad, ox - pad
     need = _needs(ol, ids, r, oy, ox, level, ground)
@@ -316,6 +417,7 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
            for reg, t in touch.items() if len(t) >= 2}
     cols = _reads(rl, low, oy, ox, ground, column, r)
     guide = {reg for reg, c in cols.items() if _guideway(c, r)}
+    cand = _node_candidates(ol, ids, touch, r)
     read = _sunk(rl, low, r, oy, ox, level, ground, support, cols)
     sunk = {reg for reg, v in read.items() if v[2]}
     par = {i: i for i in ids}
@@ -343,7 +445,13 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
         if gap <= r.min_gap or (reg not in guide and (dz is None or abs(dz) <= r.storey_m
                                                       or reg in sunk)):
             par[f(i)] = f(j)
+    nodes = _line_nodes(ol, ids, cand, thin, guide,
+                        _reads(ol, sorted(cand), oy, ox, ground, column, r) if cand else {},
+                        r)
     roots = sorted({f(i) for i in ids})
+    # a line node is a group of line nodes only (rule I): one joined to a
+    # building by the storey rule is that building's
+    nodes = {i for i in nodes if all(j in nodes for j in ids if f(j) == f(i))}
     cut = sorted({reg for gap, reg, i, j in thin if gap > r.min_gap and f(i) != f(j)})
     cut_label = {reg: len(roots) + 1 + n for n, reg in enumerate(cut)}
     links = []
@@ -360,7 +468,7 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
                           own, (b[0] * a, b[1] * a, b[2] * a), deep,
                           cols.get(reg, ()), reg in guide))
     if len(roots) < 2 and not sunk:
-        return None, links
+        return None, links, ()
     lm = np.zeros(mk.shape, np.int32)
     for i in ids:
         lm[ol == i] = 1 + roots.index(f(i))
@@ -373,4 +481,5 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
     for reg, lab in cut_label.items():
         lm[rl == reg] = lab
     lm[~mk | gone] = 0
-    return lm[pad:pad + mask.shape[0], pad:pad + mask.shape[1]], links
+    return (lm[pad:pad + mask.shape[0], pad:pad + mask.shape[1]], links,
+            tuple(sorted({1 + roots.index(f(i)) for i in nodes})))

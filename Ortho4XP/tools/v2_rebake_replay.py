@@ -832,6 +832,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         sys.path.insert(0, HERE)
         import group_census
         group_census.seat_census(plan_, _ss.splits, watched, law, args.groups)
+    for ln in guideway_lines(getattr(_ss, "touch_table", {}) or {}):
+        print(ln)
     if args.touch_out:
         # #2110 R3: the touch pass's group table (``SplitSet.touch_table``)
         with open(args.touch_out, "w") as fh:
@@ -846,6 +848,24 @@ def cmd_plan(args: argparse.Namespace) -> int:
     if args.oracle_check:
         return _oracle_check(args, plan_)
     return 0
+
+
+def guideway_lines(table: dict) -> list[str]:
+    """THE GUIDEWAY TABLE of one plan run (guideway misses spec 2026-12-17
+    §5 bar 4, report only): per guideway warp group its bodies, nodes
+    ``D name``, grade and result (warped / held one node / refused +
+    reason)."""
+    out = []
+    for r in table.get("deck_warp", ()) or ():
+        if not r.get("guideway"):
+            continue
+        res = (f"refused {r['refused']}" if r.get("refused") else
+               f"held ({r['held']})" if r.get("held") else "warped")
+        nodes = " ".join(f"{d:+.3f}:{str(n)[:28]}" for d, n in r.get("nodes", ()))
+        out.append(f"  GUIDEWAY {r.get('group')}: bodies {r.get('bodies', 0)} zero "
+                   f"{r.get('zero', '-')} nodes [{nodes}] grade {r.get('grade', '-')} "
+                   f"riders {r.get('riders', 0)}: {res}")
+    return out
 
 
 def _kept_from(screen_path: str, plan_, law):

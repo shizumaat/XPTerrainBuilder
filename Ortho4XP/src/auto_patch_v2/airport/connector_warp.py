@@ -145,10 +145,14 @@ def guideway_spans(plan: _t.Any, groups: _t.Mapping[int, int]) -> list[tuple]:
         own = groups.get(int(v.pids[0]))
         ends = []
         for e in (v.end_a, v.end_b):
+            # an end is named by its first part (``outline_groups``): the
+            # object stage's group holding that part, a line node parted
+            # out on its own included (rule J)
             try:
-                ends.append(frozenset(by.get(int(str(e).lstrip("g")), ())))
+                g = groups.get(int(str(e).lstrip("g")))
             except ValueError:
-                ends.append(frozenset())
+                g = None
+            ends.append(frozenset(by.get(g, ())) if g is not None else frozenset())
         if own is not None:
             out.append((f"guideway:g{own}", frozenset(by.get(own, ())), tuple(ends)))
     return out
@@ -181,13 +185,25 @@ def _end_nodes(pieces: _t.Sequence[_t.Any], ks: _t.Sequence[int], end: _t.Abstra
         at = _contact(pc, _polys_of(pc, xy), tree, deck, pieces, law.reach_m, authored=True)
         if at:
             seats.setdefault(round(pc.zero, 3), []).append((c, at))
-    out = []
-    for hits in seats.values():
-        cs = [c for c, _a in hits]
-        d = (float(np.median([pieces[c].zero - pieces[c].datum[2] for c in cs]))
-             - (z0 - datum[2]))
-        out.append((d, unary_union([g for _c, a in hits for g in a]), cs[0]))
-    return out
+    if not seats:
+        return []
+    # rule J: ONE node per station -- the seat holding a stub of the
+    # line's own file, else the seat the span touches most
+    files = {_file(pieces[k]) for k in ks}
+
+    def rank(hits: list) -> tuple:
+        at = unary_union([g for _c, a in hits for g in a])
+        return (any(_file(pieces[c]) in files for c, _a in hits), at.area), at
+    best = max(seats.values(), key=lambda h: rank(h)[0])
+    cs = [c for c, _a in best]
+    d = (float(np.median([pieces[c].zero - pieces[c].datum[2] for c in cs]))
+         - (z0 - datum[2]))
+    return [(d, rank(best)[1], cs[0])]
+
+
+def _file(pc: _t.Any) -> str:
+    """The pack file a piece was cut from."""
+    return str(getattr(pc.member, "resource", "") or getattr(pc.member, "path", "") or pc.name)
 
 
 def guideway_groups(pieces: _t.Sequence[_t.Any], spans: _t.Sequence[tuple], xy: _t.Callable,

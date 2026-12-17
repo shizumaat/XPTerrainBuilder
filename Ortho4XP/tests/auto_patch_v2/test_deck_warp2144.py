@@ -340,3 +340,45 @@ def test_a_station_of_another_anchor_gives_the_span_no_node():
     (_gid, _ks, nodes, _r, _z0), = guideway_groups(ps, _gw_spans(), local_metres(_LA0, _LO0),
                                                     _gw_law(), set())
     assert [c for _d, _g, c in nodes] == [0]       # warp_decks lists it: refused "nodes"
+
+
+# ── guideway misses spec 2026-12-17 rule J: one node per station; a line
+# with one station is held; an end read by its first part's group ──────
+
+def test_j_two_seats_at_one_station_give_one_node():
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps = _gw_pieces(102.0)
+    body = NS(body_class="other", merged_into=None, anchor=NS(reason=""), band=None,
+              seat=NS(applied=False))
+    ps.append(DP._Piece((3, 0), "unit:1", "station_a2.obj", 100.253,
+                        [_gw_part(4, 36, 40, 0.0, 12.0)], True, True, body, NS(),
+                        datum=(_LA0, _LO0, 0.0)))
+    spans = [("guideway:g2", frozenset({2}), (frozenset({1, 4}), frozenset({3})))]
+    (_gid, _ks, nodes, _r, _z0), = guideway_groups(ps, spans, local_metres(_LA0, _LO0),
+                                                    _gw_law(), set())
+    assert sorted(round(d, 3) for d, _g, _c in nodes) == [-1.0, 1.0]   # not 4 m apart twice
+
+
+def test_j_a_line_with_one_station_is_held_at_its_displacement():
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps, law = _gw_pieces(102.0), _gw_law()
+    ps[2] = dataclasses.replace(ps[2], datum=(_LA0 + 0.001, _LO0, 0.0))
+    xy = local_metres(_LA0, _LO0)
+    (_gid, ks, nodes, _r, _z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    track = DP._track(nodes, ps, ks, xy, law)
+    assert len(nodes) == 1 and np.allclose(track[:, 2], -1.0)   # rigid at station A
+
+
+def test_j_an_end_is_read_by_the_group_holding_its_first_part():
+    # a line node parted out by the object stage is renumbered; the span's
+    # end still names it by its first part (outline_groups)
+    from auto_patch_v2.airport.connector_warp import guideway_spans
+    from auto_patch_v2.airport.footprint_connector import ConnectorVerdict
+    v = ConnectorVerdict((2,), "", 200.0, "g10", "g3", 0.0, 0.0, False, False, False,
+                         guideway=True)
+    plan = NS(connectors=(v,))
+    groups = {2: 50, 10: 77, 11: 77, 3: 3}
+    ((name, span, ends),) = guideway_spans(plan, groups)
+    assert span == {2} and ends == (frozenset({10, 11}), frozenset({3}))

@@ -578,6 +578,13 @@ class ConnectorVerdict:
     #: a GUIDEWAY span (``outline_links``, guideway spec 2026-12-17): its
     #: track is warped to meet both stations (``deck_profile``)
     guideway: bool = False
+    #: a LINE NODE (``outline_links`` rule I, guideway misses spec
+    #: 2026-12-17): a piece of the line on piers between two guideway
+    #: spans -- seated at its authored zero, never a group's root
+    line_node: bool = False
+    #: the parts of a guideway span that CROSS its cut (rule L): the line's,
+    #: bent by its field across the cut
+    crossing: tuple[int, ...] = ()
 
     @property
     def verdict(self) -> str:
@@ -599,7 +606,8 @@ class ConnectorVerdict:
                 "solid": self.solid,
                 "own_a": [list(b) for b in self.own_a],
                 "own_b": [list(b) for b in self.own_b],
-                "thin": self.thin, "guideway": self.guideway}
+                "thin": self.thin, "guideway": self.guideway,
+                "line_node": self.line_node, "crossing": list(self.crossing)}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping[str, _t.Any]) -> "ConnectorVerdict":
@@ -612,7 +620,9 @@ class ConnectorVerdict:
                    bool(d.get("solid", False)),
                    tuple(tuple(float(x) for x in b) for b in d.get("own_a", ())),
                    tuple(tuple(float(x) for x in b) for b in d.get("own_b", ())),
-                   bool(d.get("thin", False)), bool(d.get("guideway", False)))
+                   bool(d.get("thin", False)), bool(d.get("guideway", False)),
+                   bool(d.get("line_node", False)),
+                   tuple(int(q) for q in d.get("crossing", ())))
 
 
 def tall_runs(parts: _t.Sequence[_t.Any], chain_min_height_m: float

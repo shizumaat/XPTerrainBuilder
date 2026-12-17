@@ -2371,6 +2371,9 @@ def _outline_groups(airport, law, icao: str):
           f"(outline groups, stamped on the partition)")
     for ln in link_lines(fv.outline, airport.frame):
         print(f"[{icao}] [connectors]   {ln}")
+    for v in got:
+        if getattr(v, "line_node", False):
+            print(f"[{icao}] [connectors]   LINE NODE {v.resource} ({len(v.pids)} parts; rule I)")
     return _dc.replace(airport, partition=_dc.replace(part, footprint=fv, connectors=got))
 
 
@@ -2393,6 +2396,12 @@ def link_lines(outline, frame) -> list[str]:
         col = getattr(q, "column", ()) or ()
         cs = (f", columns {col[0]} cells stand {col[1]:.2f} supports {col[2]:.2f} "
               f"piers {col[3]} (median {col[4]:.0f} m2)" if col else "")
+        # rule H (guideway misses spec 2026-12-17): the elevated runs between
+        # ground stretches, ``length/piers/share`` and G for a guideway run
+        runs = col[5] if len(col) > 5 else ()
+        if runs:
+            cs += ", runs " + " ".join(f"{a:.0f}m/{b}/{c:.2f}{'G' if e else ''}"
+                                       for a, b, c, _d, e in runs)
         out.append(f"g{gid} link at {lat:.6f},{lon:.6f}: needs {f(q.need_a)} / {f(q.need_b)}, "
                    f"own {f(getattr(q, 'need', None))}, gap {q.gap_m:.0f} m, BODY {body:,.0f} m2 "
                    f"(raised {up:,.0f}, carried {on:,.0f}, other {body - up - on:,.0f}){cs}: "

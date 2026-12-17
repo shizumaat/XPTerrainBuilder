@@ -12,7 +12,7 @@ from auto_patch_v2.airport import group_frame as gf
 def _unit(anchor_z, agl, pids):
     part = [types.SimpleNamespace(pid=q) for q in pids]
     return types.SimpleNamespace(anchor=(0.0, 0.0), anchor_z=anchor_z, agl_m=agl,
-                                 members=[types.SimpleNamespace(parts=part)])
+                                 members=[types.SimpleNamespace(id=f"m{pids[0]}", parts=part)])
 
 
 def test_p_is_the_anchor_ground_plus_the_authored_lift():
@@ -23,14 +23,19 @@ def test_p_is_the_anchor_ground_plus_the_authored_lift():
     assert u_of == {1: 0, 2: 0, 3: 1}
 
 
-def test_the_reference_is_the_family_holding_most_part_area():
-    p_of = {1: 100.0, 2: 100.0, 3: 97.5}
-    u_of = {1: 0, 2: 0, 3: 1}
-    assert gf._reference([1, 2, 3], {1: 10.0, 2: 10.0, 3: 30.0}, p_of, u_of) == 97.5
-    assert gf._reference([1, 3], {1: 30.0, 3: 30.0}, p_of, u_of) == 100.0  # tie: lowest unit
-    assert gf._reference([9], {}, p_of, u_of) is None
-    assert gf._references({1: 7, 3: 7, 2: 8}, {1: 1.0, 3: 5.0, 2: 1.0}, p_of, u_of) == {
-        7: 97.5, 8: 100.0}
+def test_the_root_part_is_the_largest_part_of_the_root_node():
+    """With no geometry read every node stands on one ground (rule 5,
+    listed); the frame's zero is the root node's largest part's ``P``."""
+    units = [_unit(100.0, 0.0, [1, 2]), _unit(96.0, 1.5, [3])]
+    for u, a in zip(units, ({1: 10.0, 2: 10.0}, {3: 30.0}), strict=True):
+        for p in u.members[0].parts:
+            p.area_m2 = a[p.pid]
+            u.members[0].zero_y = 0.0
+    fr = gf.frames_of(types.SimpleNamespace(partition=types.SimpleNamespace(units=units)),
+                      None, {1: 7, 2: 7, 3: 7})
+    assert fr.root[7] == 3 and fr.ref == {7: 97.5}
+    assert fr.lift == {1: -1.5, 2: -1.5, 3: 0.0}      # each family on its own agl_m
+    assert {k: v[:2] for k, v in fr.steps.items()} == {(7, ("unit", 0)): (0.0, "none")}
 
 
 def test_a_seat_contact_is_the_bodys_own_floor_never_a_larger_underside():
@@ -80,46 +85,45 @@ def test_a_self_placed_family_is_one_row_on_its_own_geometry_at_its_ground_line(
 def _fam(anchor_z, agl, pids, zero_y=0.0, floor=False):
     part = [types.SimpleNamespace(pid=q) for q in pids]
     return types.SimpleNamespace(anchor=(0.0, 0.0), anchor_z=anchor_z, agl_m=agl,
-                                 members=[types.SimpleNamespace(parts=part, zero_y=zero_y,
+                                 members=[types.SimpleNamespace(id=f"m{pids[0]}", parts=part, zero_y=zero_y,
                                                                 floor_zero=floor)])
 
 
-def test_the_flat_frame_keeps_the_authors_heights_on_one_datum():
-    """Spec outline-groups §3.4 test 6 (owner RULINGS 2026-12-13d (1)), the
-    KATL wall as a synthetic: a reference with a floor zero of 15.0, a plate
-    family at lift -4.572 on low ground and one at -19.812 on high ground.
-    Offsets (``lift - zero_y``) -15.000, -19.572 (step 0) and -19.812 (step
-    15.0): both plates (y = 20) stand 0.43 and 0.19 over the airside floor;
-    our ground under the anchors (299.101 / 290.517 / 301.080) sets none."""
-    units = [_fam(299.101, 0.0, [1], zero_y=15.0, floor=True),
-             _fam(290.517, -4.572, [2]), _fam(301.080, -19.812, [3])]
-    p_of, u_of = gf.pid_p(None, units)
-    area = {1: 1000.0, 2: 10.0, 3: 10.0}
-    steps: dict = {}
-    lift = gf._flat_lifts([1, 2, 3], area, p_of, u_of, gf.member_zeros(units), steps)
-    off = {q: round(lift[q] - (15.0 if q == 1 else 0.0), 3) for q in lift}
-    assert off == {1: -15.0, 2: -19.572, 3: -19.812}
-    assert {u: s for u, (s, _m) in steps.items()} == {1: 0.0, 2: 15.0}
-    assert round(20.0 + off[2], 2) == 0.43 and round(20.0 + off[3], 2) == 0.19
-
-
-def test_one_datum_for_every_row_of_a_group():
-    """A row of the reference family without the floor zero stands its
-    origin where the floor-zero rows stand theirs (one datum: before
-    2026-12-13 it subtracted only its own zero and stood 15 m higher); two
-    families on ground 5 m apart, both on the ground, share one height."""
+def test_one_datum_for_every_row_of_a_node():
+    """A row of a family without the floor zero stands its origin where the
+    floor-zero rows stand theirs (one datum: before 2026-12-13 it subtracted
+    only its own zero and stood 15 m higher); two families on ground 5 m
+    apart with nothing read between them share one height (listed)."""
     units = [types.SimpleNamespace(anchor=(0.0, 0.0), anchor_z=100.0, agl_m=0.0, members=[
-        types.SimpleNamespace(parts=[types.SimpleNamespace(pid=1)], zero_y=15.0,
+        types.SimpleNamespace(id="a", parts=[types.SimpleNamespace(pid=1, area_m2=9.0)], zero_y=15.0,
                               floor_zero=True),
-        types.SimpleNamespace(parts=[types.SimpleNamespace(pid=2)], zero_y=0.0,
+        types.SimpleNamespace(id="b", parts=[types.SimpleNamespace(pid=2, area_m2=1.0)], zero_y=0.0,
                               floor_zero=False)])]
-    p_of, u_of = gf.pid_p(None, units)
-    lift = gf._flat_lifts([1, 2], {1: 9.0, 2: 1.0}, p_of, u_of, gf.member_zeros(units))
-    assert lift[1] - 15.0 == lift[2] - 0.0 == -15.0
+    fr = gf.frames_of(types.SimpleNamespace(partition=types.SimpleNamespace(units=units)),
+                      None, {1: 7, 2: 7})
+    assert fr.lift[1] - 15.0 == fr.lift[2] - 0.0 == -15.0
     units = [_fam(309.0, 0.0, [1]), _fam(304.0, 0.0, [2])]
-    p_of, u_of = gf.pid_p(None, units)
-    lift = gf._flat_lifts([1, 2], {1: 9.0, 2: 1.0}, p_of, u_of, gf.member_zeros(units))
-    assert lift == {1: 0.0, 2: 0.0}
+    fr = gf.frames_of(_part_area(units, {1: 9.0, 2: 1.0}), None, {1: 7, 2: 7})
+    assert fr.lift == {1: 0.0, 2: 0.0}
+
+
+def test_a_guideway_node_is_never_the_root():
+    """RULINGS 2026-12-17a AMENDED (7): a node most of whose area the line
+    reader flags is never the root, whatever its area."""
+    node = {1: ("unit", 0), 2: ("unit", 0), 3: ("unit", 1)}
+    area = {1: 50.0, 2: 50.0, 3: 5.0}
+    assert gf._never_root([1, 2, 3], node, area, frozenset()) == frozenset()
+    assert gf._never_root([1, 2, 3], node, area, frozenset({1, 2})) == {("unit", 0)}
+    assert gf._never_root([1, 2, 3], node, area, frozenset({1})) == frozenset()
+
+
+def test_the_build_log_names_who_chose_each_step():
+    fr = gf.GroupFrames({}, {}, {}, {(4, ("unit", 2)): (6.75, "contact/margin",
+                                                        (6.75, 6.75, 3.18, 0.39)),
+                                     (4, ("unit", 3)): (0.0, "none", None)}, {4: 11})
+    (line,) = gf.step_lines("XXXX", fr)
+    assert "unit 2 contact/margin +6.75 (files +6.75 want +3.18 margin 0.39)" in line
+    assert "unit 3 none +0.00" in line
 
 
 def _part_area(units, area):

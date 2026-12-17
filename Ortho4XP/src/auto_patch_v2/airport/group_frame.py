@@ -36,14 +36,17 @@ a fuselage door line and sank 5.45 m).
 
 THE STEPS INSIDE A GROUP (owner RULINGS 2026-12-17a as amended 20:38Z;
 spec ``group-relative-heights-architecture-20261217.md`` Addendum A;
-:func:`frames_of`): inside a group the heights are the PACK'S -- our ground
-never sets one.  A family's rows stand at their own authored lift over
-their NODE's declared ground (an anchor family, or the group's
-``OBJECT_MSL`` rows together at their MSL differences), and the step
-between two nodes' grounds is chosen once by the files
-(``airport/group_blocks``): the same road, the same apron (a split frame's
-``{0, D}``), an airside block's ground line on a landside block's main
-upper floor.  The frame's zero is the ROOT's (its lowest node that reaches
+owner 2026-12-17T22:02Z; :func:`frames_of`): inside a group the heights
+are the PACK'S -- our ground never sets one.  A family's rows stand at
+their own authored lift over their NODE's declared ground (an anchor
+family, or the group's ``OBJECT_MSL`` rows together at their MSL
+differences), and the step between two nodes' grounds is chosen once
+(``airport/group_blocks``) from the levels the FILES offer: the same road,
+the same apron (a split frame's ``{0, D}``), an airside block's ground
+line on a landside block's main upper floor.  The ground only PICKS
+between those levels, and only on a credible lidar DEM
+(``law.inset_class.lidar_credible``, :func:`_credible_dem`); elsewhere
+the files choose.  The frame's zero is the ROOT's (its lowest node that reaches
 the ground, never one on piers): ``P_ref`` is the root part's ``P``, and
 the group then moves by one displacement.
 
@@ -173,27 +176,65 @@ def _rows(qs: _t.Sequence[int], where: _t.Mapping[int, tuple], area: _t.Mapping[
 
 def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, tuple],
                  zero: _t.Mapping[int, float], area: _t.Mapping[int, float],
-                 found: "tuple | None", r: _t.Any) -> tuple[dict[int, float], int, _t.Any]:
+                 found: "tuple | None", r: _t.Any,
+                 never: "frozenset[int]" = frozenset()) -> tuple[dict[int, float], int, _t.Any]:
     """``(pid -> lift, root part, Choice)`` of one group: every part's member
     zero at its node's step plus its own zero, less the root part's
     (``group_blocks.choose``; ``found`` its ``(nodes, touches, contents)``,
-    ``None`` with no geometry read: every node on one ground)."""
+    ``None`` with no geometry read: every node on one ground; ``never``
+    the part ids no root may hold, :func:`_never_root`)."""
     from . import group_blocks as _gb
     if found is None:
         found = ({k: _gb.Node(k, sum(a for _h, _z, a, _d in v)) for k, v in rows.items()},
                  set(), {})
-    ch = _gb.choose(*found, r, never_root=_never_root(found[0]))
+    ch = _gb.choose(*found, r, never_root=_never_root(qs, node, area, never))
     rp = max((q for q in qs if node.get(q) == ch.root), key=lambda q: (area.get(q, 0.0), -q))
     base = ch.offset[ch.root] + zero[rp]
     return ({q: ch.offset[node[q]] + zero[q] - base for q in qs if q in node}, rp, ch)
 
 
-def _never_root(nodes: _t.Mapping) -> frozenset:
-    """The nodes the line reader flags as guideway members or LINE NODES
-    (RULINGS 2026-12-17a AMENDED (7): never a root).  The ONE switch point:
-    lane lguideway3 exports that predicate from ``connector_warp`` (spec
-    ``guideway-misses-spec-20261217`` rule I); until it lands, none."""
-    return frozenset()
+def _never_root(qs: _t.Sequence[int], node: _t.Mapping[int, tuple],
+                area: _t.Mapping[int, float], never: "frozenset[int]") -> frozenset:
+    """The nodes most of whose part area the line reader flags as guideway
+    members or LINE NODES (RULINGS 2026-12-17a AMENDED (7): never a root;
+    ``never`` from :func:`_line_members`).  The ONE switch point."""
+    if not never:
+        return frozenset()
+    tot: collections.Counter = collections.Counter()
+    on: collections.Counter = collections.Counter()
+    for q in qs:
+        if q in node:
+            tot[node[q]] += float(area.get(q, 0.0))
+            on[node[q]] += float(area.get(q, 0.0)) if q in never else 0.0
+    return frozenset(k for k, a in tot.items() if on[k] > 0.5 * a)
+
+
+def _line_members(airport: _t.Any) -> frozenset[int]:
+    """The part ids of every guideway span and LINE NODE stamped on the
+    airport's partition (``pier_line.guideway_members``, lane lguideway3,
+    spec ``guideway-misses-spec-20261217`` rule I); none until that module
+    lands in this tree."""
+    try:
+        from .pier_line import guideway_members
+    except ImportError:
+        return frozenset()
+    return guideway_members(getattr(airport, "partition", None))
+
+
+def _credible_dem(airport: _t.Any, law: _t.Any) -> "_t.Callable | None":
+    """``dem(e, n) -> MSL`` for THE GROUND'S PICK (``group_blocks``) where
+    the airport's DEM is credible lidar (``law.inset_class.lidar_credible``),
+    else ``None``: the files choose."""
+    dem = getattr(airport, "dem", None)
+    if law is None or dem is None:
+        return None
+    from ..law.inset_class import lidar_credible
+    if not lidar_credible(airport, law):
+        return None
+    many = getattr(dem, "z_many", None)
+    if callable(many):
+        return lambda e, n: np.asarray(many(np.asarray(e, float), np.asarray(n, float)), float)
+    return lambda e, n: np.array([dem.z(float(x), float(y)) for x, y in zip(e, n, strict=True)])
 
 
 def _geometry(airport: _t.Any, law: _t.Any) -> "_t.Callable | None":
@@ -278,8 +319,9 @@ class GroupFrames:
     -> the move of the part's ``y`` over its member's ``zero_y`` into its
     group's frame), ``ref`` (gid -> ``P_ref``, the ROOT part's ``P``),
     ``gid`` (pid -> its seat group), ``steps`` (``(gid, node)`` -> ``(step,
-    rule)`` of every node the files placed off the root's ground or could
-    not decide, ``group_blocks.choose``), ``root`` (gid -> root part),
+    rule, the ground's pick or None)`` of every node placed off the root's
+    ground, picked by the ground or listed undecided,
+    ``group_blocks.choose``), ``root`` (gid -> root part),
     ``over`` (gid -> the frame's zero over the root's declared ground: the
     pack author's ground, ``airport/author_ground``) and ``msl`` (pid ->
     the MSL height of its member's origin, an ``OBJECT_MSL`` row's, for a
@@ -332,6 +374,8 @@ def frames_of(airport: _t.Any, law: _t.Any,
     r = _gb.rules_of(law)
     geometry = geometry if geometry is not None else _geometry(airport, law)
     outline, near = _plan(airport) if geometry is not None else (None, None)
+    dem = _credible_dem(airport, law) if geometry is not None else None
+    never = _line_members(airport)
     lift: dict[int, float] = {}
     ref, root, over, steps = {}, {}, {}, {}
     for g, qs in sorted(_by_group(groups).items()):
@@ -339,28 +383,31 @@ def frames_of(airport: _t.Any, law: _t.Any,
         if not qs:
             continue
         rows, node, z = _rows(qs, where, area, msl, g)
-        found = (_gb.nodes_of(rows, geometry, near, outline, r)
+        found = (_gb.nodes_of(rows, geometry, near, outline, r, dem)
                  if len(rows) > 1 and geometry is not None else None)
-        lf, rp, ch = _group_lifts(qs, rows, node, z, area, found, r)
+        lf, rp, ch = _group_lifts(qs, rows, node, z, area, found, r, never)
         lift.update(lf)
         ref[g], root[g], over[g] = p_of[rp], rp, z[rp]
-        steps.update({(g, k): (ch.offset[k], ch.rule[k]) for k in ch.offset
-                      if ch.rule.get(k) == "none" or abs(ch.offset[k]) > 1e-6})
+        steps.update({(g, k): (ch.offset[k], ch.rule[k], ch.picks.get(k)) for k in ch.offset
+                      if ch.rule.get(k) == "none" or abs(ch.offset[k]) > 1e-6
+                      or k in ch.picks})
     return GroupFrames(lift, ref, {int(q): int(g) for q, g in groups.items()}, steps,
                        root, over, {q: msl[str(w[1].id)] for q, w in where.items()
                                     if str(w[1].id) in msl})
 
 
 def step_lines(icao: str, frames: "GroupFrames | None") -> list[str]:
-    """The build log's lines on the files' steps (RULINGS 2026-12-17a (2)
+    """The build log's lines on the group steps (RULINGS 2026-12-17a (2)
     as amended: every pair the files decided, with its rule; every pair
-    they could not, LISTED), one per group with any."""
+    the ground picked or was asked to, with the files' step, its want and
+    margin; every pair nothing decided, LISTED), one per group with any."""
     if frames is None:
         return []
     by: dict[int, list] = collections.defaultdict(list)
-    for (g, k), (s, rule) in sorted(frames.steps.items(), key=str):
-        by[g].append(f"{k[0]} {k[1]} {rule} {s:+.2f}")
-    return [f"[{icao}] [groups] g{g} root pid {frames.root.get(g)}: files' steps "
+    for (g, k), (s, rule, pick) in sorted(frames.steps.items(), key=str):
+        why = "" if pick is None else f" (files {pick[0]:+.2f} want {pick[2]:+.2f} margin {pick[3]:.2f})"
+        by[g].append(f"{k[0]} {k[1]} {rule} {s:+.2f}{why}")
+    return [f"[{icao}] [groups] g{g} root pid {frames.root.get(g)}: steps "
             + "; ".join(v[:12]) + (f" (+{len(v) - 12} more)" if len(v) > 12 else "")
             for g, v in sorted(by.items())]
 

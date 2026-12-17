@@ -8,8 +8,11 @@ partition's ``Unit``: its rows are exact to each other) or the group's
 carries its own heights ``h`` over its DECLARED GROUND: an AGL row's
 ``y = 0`` stands ``agl_m`` over it, an MSL node's ground is the origin of
 its largest row.  Between two nodes the step is chosen ONCE, from the
-models' own levels, and the ground (any DEM, lidar included) never chooses
-it -- so the choice is the same on every DEM, coarse or none.
+models' own levels: the FILES offer the candidate steps (0, the same
+ground, or the levels below), and the ground only PICKS between them, where
+the elevation data is credible lidar (owner 2026-12-17T22:02Z, RULINGS
+2026-12-17a AMENDED (2')): see THE GROUND'S PICK.  Elsewhere the files
+choose, so a coarse DEM, or none, gives the files' steps.
 
 THE CLASS of a node (:func:`kind`), read on its own geometry:
 
@@ -49,6 +52,17 @@ parent's), in this order of trust:
    (landside, else airside or split);
 5. ``none``: nothing decides (no touch, no level): 0, LISTED in the log.
 
+THE GROUND'S PICK (:func:`_pick`).  A step with more than one candidate
+(next to a split frame ``{0, D}``; the contact ``{0, upper floor}``) is
+picked by the ground only where the caller handed the nodes their ground
+samples (``Node.own_z`` / ``apron_z``: the caller samples only a credible
+lidar DEM): ``want`` = the ground under the child's own cells less the
+ground under the parent's (an airside node reads the apron at its airside
+contacts, the design surface's ground), and the candidate nearest ``want``
+wins when it beats the runner-up by ``[building_pad] group_step_margin_m``;
+inside that margin the files' choice stands.  The contact is ONE pick for
+the group's whole apron (every airside node pooled: one apron, one level).
+
 THE ROOT (amendment (7)): the group's lowest node that reaches the ground,
 ties to an AGL node over MSL rows, then the most grounded share, then the
 most part area; with no grounded node, the node of most part
@@ -62,6 +76,9 @@ import typing as _t
 import numpy as np
 
 __all__ = ["Node", "Rules", "Choice", "rules_of", "kind", "choose", "nodes_of"]
+
+#: at most this many ground samples per node (a deterministic stride)
+SAMPLES_MAX = 4000
 
 #: the levels' bin (m): ``underside_levels.LEVEL_DZ``
 LEVEL_DZ = 0.25
@@ -86,7 +103,9 @@ class Node:
     ``edge`` (the share of that plan's boundary within
     :data:`AIRSIDE_REACH_M` of the routed airside pavement) and ``cover``
     (level -> the share of its face under a surface a storey or more over
-    it: a floor under a roof)."""
+    it: a floor under a roof); ``own_z`` the ground (MSL) under its plan
+    cells that reach its ground and ``apron_z`` the ground at its airside
+    contacts, both empty unless the caller sampled a credible DEM."""
 
     key: _t.Hashable
     area: float
@@ -97,6 +116,8 @@ class Node:
     outline: _t.Any = None
     edge: float = 0.0
     cover: _t.Mapping[float, float] = _dc.field(default_factory=dict)
+    own_z: tuple = ()
+    apron_z: tuple = ()
 
 
 @_dc.dataclass(frozen=True)
@@ -107,6 +128,7 @@ class Rules:
     storey: float = 3.0
     touch_m: float = 0.5
     band: float = 0.6
+    margin: float = 1.0
 
 
 def rules_of(law: _t.Any) -> Rules:
@@ -115,8 +137,10 @@ def rules_of(law: _t.Any) -> Rules:
         return Rules()
     from ..law.tables import footprint_touch_m
     s = law.tables.structures
-    return Rules(float(s.building_pad.level_min_m2), float(s.building_pad.low_level_min_step_m),
-                 footprint_touch_m(law), float(s.basin.contact_band_m))
+    bp = s.building_pad
+    return Rules(float(bp.level_min_m2), float(bp.low_level_min_step_m),
+                 footprint_touch_m(law), float(s.basin.contact_band_m),
+                 float(bp.group_step_margin_m))
 
 
 def _ground_line(n: Node, r: Rules) -> "float | None":
@@ -166,12 +190,15 @@ def _upper(nodes: _t.Sequence[Node], r: Rules) -> "float | None":
 class Choice:
     """The files' choice for one group: ``offset`` (node -> the height of its
     ground in the group's frame, the root's ground 0), ``rule`` (node -> the
-    rule that placed it, ``root`` for the root), ``root`` and ``kinds``."""
+    rule that placed it, ``root`` for the root), ``root``, ``kinds`` and ``picks`` (node
+    -> ``(files' step, chosen step, want, margin)`` of every step the
+    ground was asked to pick, :func:`_pick`)."""
 
     offset: _t.Mapping[_t.Hashable, float]
     rule: _t.Mapping[_t.Hashable, str]
     root: _t.Hashable
     kinds: _t.Mapping[_t.Hashable, str]
+    picks: _t.Mapping[_t.Hashable, tuple] = _dc.field(default_factory=dict)
 
     def listed(self) -> list:
         """The nodes the files could not decide (rule ``none``)."""
@@ -187,6 +214,7 @@ class _Comps:
         self.members = {k: [k] for k in self.of}
         self.rule: dict = {}
         self.edges: list = []
+        self.picks: dict = {}
 
     def join(self, a: _t.Hashable, b: _t.Hashable, s: float, rule: str) -> bool:
         """Move ``b``'s component so that ``b``'s ground stands ``s`` over
@@ -220,20 +248,70 @@ class _Comps:
         return out
 
 
-def _same(a: Node, ka: str, b: Node, kb: str, r: Rules) -> "tuple[float, str] | None":
-    """Rules 1-2 (module doc) for a touching pair, or ``None``."""
+def _same(a: Node, ka: str, b: Node, kb: str, r: Rules
+          ) -> "tuple[float, str, frozenset] | None":
+    """Rules 1-2 (module doc) for a touching pair: ``(the files' step, rule,
+    the candidates)``, or ``None``.  Next to a split frame the candidates
+    are its ``{0, D}`` (the road, or its floor); else only 0."""
     road = {"landside", "split"}
     apron = {"airside", "split"}
+    da = float(a.split) if ka == "split" else 0.0
+    db = float(b.split) if kb == "split" else 0.0
+    cands = frozenset({0.0, da, -db, da - db})
     if ka in road and kb in road:
-        return 0.0, "road"
+        return 0.0, "road", cands
     if ka not in apron or kb not in apron:
         return None
     if "split" not in (ka, kb):
-        return 0.0, "apron"
-    da = float(a.split) if ka == "split" else 0.0
-    db = float(b.split) if kb == "split" else 0.0
+        return 0.0, "apron", cands
     want = (da if ka == "split" else _apron_of(a, r)) - (db if kb == "split" else _apron_of(b, r))
-    return min({0.0, da, -db, da - db}, key=lambda c: (abs(want - c), abs(c))), "apron"
+    return min(cands, key=lambda c: (abs(want - c), abs(c))), "apron", cands
+
+
+def _ground_of(keys: _t.Iterable[_t.Hashable], nodes: _t.Mapping, kinds: _t.Mapping,
+               c: "_Comps") -> "float | None":
+    """The ground under ``keys`` (grounded nodes only), read at their
+    component's zero: the median of every sample less its node's offset;
+    an airside node's samples are the apron at its contacts.  ``None``
+    with no sample."""
+    got = []
+    for k in keys:
+        if kinds[k] == "elevated":
+            continue
+        n = nodes[k]
+        z = n.apron_z if kinds[k] == "airside" and len(n.apron_z) else n.own_z
+        if len(z):
+            got.append(np.asarray(z, dtype=float) - c.off[k])
+    return float(np.median(np.concatenate(got))) if got else None
+
+
+def _pick(files: float, cands: _t.Iterable[float], want: "float | None",
+          r: Rules) -> tuple[float, "float | None"]:
+    """THE GROUND'S PICK (module doc): ``(step, margin)`` -- the candidate
+    nearest ``want`` when it beats the runner-up by ``r.margin``, else the
+    files' step; ``margin`` ``None`` where the ground was not asked (one
+    candidate, or no ground read)."""
+    cs = sorted({round(float(x), 6) for x in cands} | {round(float(files), 6)})
+    if want is None or len(cs) < 2:
+        return files, None
+    d = sorted((abs(want - x), abs(x), x) for x in cs)
+    margin = d[1][0] - d[0][0]
+    return (d[0][2] if margin >= r.margin else files), round(margin, 3)
+
+
+def _decide(c: "_Comps", a: _t.Hashable, b: _t.Hashable, files: float, cands: _t.Iterable[float],
+            rule: str, want: "float | None", r: Rules) -> bool:
+    """Join ``b`` over ``a`` at the files' step or the ground's pick
+    (:func:`_pick`); the rule says who chose: ``rule/ground`` (the ground,
+    off the files' step), ``rule/margin`` (the ground inside the margin:
+    the files' step stands), else ``rule``."""
+    if c.of[a] == c.of[b]:
+        return False
+    s, margin = _pick(files, cands, want, r)
+    if margin is not None:
+        rule = rule + ("/ground" if s != files else "/margin" if margin < r.margin else "/agree")
+        c.picks[b] = (files, s, round(float(want), 3), margin)
+    return c.join(a, b, s, rule)
 
 
 def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
@@ -255,7 +333,9 @@ def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
     for a, b in pairs:                                     # rules 1-2
         got = _same(nodes[a], kinds[a], nodes[b], kinds[b], r)
         if got is not None:
-            c.join(a, b, got[0], got[1])
+            ga, gb = (_ground_of([k], nodes, kinds, c) for k in (a, b))
+            want = None if ga is None or gb is None else (gb + c.off[b]) - (ga + c.off[a])
+            _decide(c, a, b, got[0], got[2], got[1], want, r)
     _contact(nodes, kinds, nb, c, r)                       # rule 3
     _elevated(kinds, nb, contents, c)                      # rule 4
     root = _root(nodes, kinds, c, never_root)
@@ -263,7 +343,8 @@ def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
         c.join(root, k, 0.0, "none")
     base = c.off[root]
     rule = c.rules_from(root)
-    return Choice({k: round(c.off[k] - base, 6) for k in keys}, rule, root, kinds)
+    return Choice({k: round(c.off[k] - base, 6) for k in keys}, rule, root, kinds,
+                  dict(c.picks))
 
 
 def _contact(nodes, kinds, nb, c: _Comps, r: Rules) -> None:
@@ -291,10 +372,13 @@ def _contact(nodes, kinds, nb, c: _Comps, r: Rules) -> None:
         for m in land:
             if rd is not None:
                 c.join(rd, m, 0.0 if kinds[rd] != "split" else 0.0, "road")
+        d = float(nodes[ap].split or 0.0) if ap is not None and kinds[ap] == "split" else 0.0
         for m in air:
             if ap is not None:
-                c.join(ap, m, float(nodes[ap].split or 0.0) if kinds[ap] == "split" else 0.0,
-                       "apron")
+                ga = _ground_of([ap], nodes, kinds, c)
+                gb = _ground_of(c.members[m], nodes, kinds, c)
+                want = None if ga is None or gb is None else gb - (ga + c.off[ap])
+                _decide(c, ap, m, d, {0.0, d}, "apron", want, r)
         return
     if not land:
         for m in air[1:]:
@@ -310,9 +394,15 @@ def _contact(nodes, kinds, nb, c: _Comps, r: Rules) -> None:
     touch = sorted({b for a in an for b in nb[a] if b in ln}, key=str)
     u = _upper([nodes[b] for b in touch], r) if touch else None
     met = {c.of[a] for a in an if any(b in ln for b in nb[a])}
+    # ONE apron, one level: the ground's pick is read once, on every
+    # airside node pooled, against the landside nodes they touch
+    gl = _ground_of(touch or ln, nodes, kinds, c)
+    ga = _ground_of(an, nodes, kinds, c)
+    want = None if gl is None or ga is None else ga - gl
+    files = 0.0 if u is None else u
     for m in sorted(air, key=lambda m: (m not in met, str(m))):
         rule = "none" if u is None else "contact" if m in met else "apron"
-        c.join(land[0], m, 0.0 if u is None else u, rule)
+        _decide(c, land[0], m, files, {0.0, files}, rule, want, r)
 
 
 def _elevated(kinds, nb, contents, c: _Comps) -> None:
@@ -354,13 +444,16 @@ def _root(nodes, kinds, c: _Comps, never_root: _t.Container = frozenset()) -> _t
 
 def nodes_of(members: _t.Mapping[_t.Hashable, _t.Sequence[tuple]],
              geometry: "_t.Callable | None", near: "_t.Callable | None",
-             outline: "_t.Callable | None", r: Rules) -> tuple[dict, set, dict]:
+             outline: "_t.Callable | None", r: Rules,
+             dem: "_t.Callable | None" = None) -> tuple[dict, set, dict]:
     """``(nodes, touches, contents)`` of one group (module doc):
     ``members`` node -> rows ``(member, lift, area, split D or None)``, the
     lift taking the member's ``y`` (over its zero) to the node's ``h``;
     ``geometry(member)`` its placed triangles ``(n, 3, 3)`` east / north /
     ``y`` over its zero (``unit_underside._Placer``) or ``None``;
-    ``near(e, n)`` the airside test; ``outline(member)`` its plan."""
+    ``near(e, n)`` the airside test; ``outline(member)`` its plan;
+    ``dem(e, n)`` the ground the pick reads (MSL arrays), passed only on a
+    credible lidar DEM (THE GROUND'S PICK), else ``None``."""
     import shapely
     nodes: dict = {}
     for key, rows in members.items():
@@ -376,12 +469,14 @@ def nodes_of(members: _t.Mapping[_t.Hashable, _t.Sequence[tuple]],
         shp = [g for m, _h, _a, _d in rows if outline is not None
                and (g := outline(m)) is not None]
         ol = shapely.union_all(shp) if shp else None
-        edge = _edge(ol, near)
+        edge, at = _edge(ol, near)
+        apron = _sample(dem, at)
         if not tris:
-            nodes[key] = Node(key, area, split=split, outline=ol, edge=edge)
+            nodes[key] = Node(key, area, split=split, outline=ol, edge=edge, apron_z=apron)
             continue
-        lv, nr, grounded, cover = _read(np.concatenate(tris), near, r)
-        nodes[key] = Node(key, area, lv, nr, grounded, split, ol, edge, cover)
+        lv, nr, grounded, cover, cells = _read(np.concatenate(tris), near, r)
+        nodes[key] = Node(key, area, lv, nr, grounded, split, ol, edge, cover,
+                          _sample(dem, cells), apron)
     return nodes, *_touches(nodes, r)
 
 
@@ -404,21 +499,35 @@ def _touches(nodes: _t.Mapping, r: Rules) -> tuple[set, dict]:
     return touches, contents
 
 
-def _edge(outline: _t.Any, near: "_t.Callable | None") -> float:
-    """The share of ``outline``'s boundary (sampled every metre) within the
-    airside reach (``near``); 0 without either."""
+def _edge(outline: _t.Any, near: "_t.Callable | None") -> tuple[float, np.ndarray]:
+    """``(share, points)``: the share of ``outline``'s boundary (sampled
+    every metre) within the airside reach (``near``), and those boundary
+    points (its airside contacts); 0 and none without either."""
     import shapely
     if outline is None or near is None or outline.is_empty:
-        return 0.0
+        return 0.0, np.zeros((0, 2))
     b = outline.boundary
     n = max(int(b.length), 1)
     pts = shapely.get_coordinates(shapely.line_interpolate_point(b, np.linspace(0.0, 1.0, n),
                                                                  normalized=True))
-    return round(float(np.mean(np.asarray(near(pts[:, 0], pts[:, 1]), dtype=bool))), 4)
+    ok = np.asarray(near(pts[:, 0], pts[:, 1]), dtype=bool)
+    return round(float(np.mean(ok)), 4), pts[ok]
 
 
-def _read(t: np.ndarray, near: "_t.Callable | None", r: Rules) -> tuple[dict, dict, float, dict]:
-    """``(levels, near levels, grounded share, cover)`` of triangles ``t``."""
+def _sample(dem: "_t.Callable | None", pts: np.ndarray) -> tuple:
+    """The finite ground ``dem`` reads at ``pts`` (at most
+    :data:`SAMPLES_MAX`, a deterministic stride); ``()`` without a DEM."""
+    if dem is None or not len(pts):
+        return ()
+    pts = pts[::max(1, -(-len(pts) // SAMPLES_MAX))]
+    z = np.asarray(dem(pts[:, 0], pts[:, 1]), dtype=float)
+    return tuple(round(float(v), 3) for v in z[np.isfinite(z)])
+
+
+def _read(t: np.ndarray, near: "_t.Callable | None", r: Rules
+          ) -> tuple[dict, dict, float, dict, np.ndarray]:
+    """``(levels, near levels, grounded share, cover, grounded cell
+    centres)`` of triangles ``t``."""
     from ..geom import underside_map as _um
     d1, d2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
     n = np.cross(d1, d2)
@@ -436,11 +545,14 @@ def _read(t: np.ndarray, near: "_t.Callable | None", r: Rules) -> tuple[dict, di
         for y, a in zip(h[ok].tolist(), ar[ok].tolist(), strict=True):
             nr[float(y)] += a
     g = _um.rasterise_layers(t, np.ones(len(t), dtype=bool), np.full(len(t), -np.inf))
-    low = np.asarray(g.low, dtype=float).ravel() if g is not None else np.zeros(0)
-    low = low[np.isfinite(low)]
-    grounded = float(np.mean(low <= r.storey)) if len(low) else 0.0
+    low = np.asarray(g.low, dtype=float) if g is not None else np.zeros((0, 0))
+    fin = np.isfinite(low)
+    grounded = float(np.mean(low[fin] <= r.storey)) if fin.any() else 0.0
+    ii, jj = np.nonzero(fin & (np.where(fin, low, np.inf) <= r.storey))
+    cells = (np.column_stack([g.e0 + (jj + 0.5) * g.step, g.n0 + (ii + 0.5) * g.step])
+             if len(ii) else np.zeros((0, 2)))
     return ({k: round(v, 3) for k, v in lv.items()}, {k: round(v, 3) for k, v in nr.items()},
-            round(grounded, 4), _cover(g, t[hz, :, :2].mean(axis=1), h, ar, r))
+            round(grounded, 4), _cover(g, t[hz, :, :2].mean(axis=1), h, ar, r), cells)
 
 
 def _cover(g: _t.Any, cen: np.ndarray, h: np.ndarray, ar: np.ndarray, r: Rules) -> dict:

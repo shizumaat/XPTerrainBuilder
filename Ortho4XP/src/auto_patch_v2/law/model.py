@@ -638,6 +638,10 @@ class BuildingPad:
     #: from this area (m2; PROVISIONAL until the R1 census is recorded; the
     #: values are ``structures.toml``'s, the defaults here disarm) ...
     level_min_m2: float = 0.0
+    #: THE GROUND'S PICK of a group step (owner 2026-12-17T22:02Z,
+    #: ``airport/group_blocks``): the margin the nearest candidate must beat
+    #: the runner-up by on credible lidar, else the files' step (m)
+    group_step_margin_m: float = 1.0
     #: ... more than ``underside_levels.MANY_LEVELS`` lower heights, and
     #: every upper level (E3), read from this area (m2)
     level_many_min_m2: float = 0.0

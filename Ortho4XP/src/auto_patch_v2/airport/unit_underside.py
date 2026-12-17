@@ -65,7 +65,7 @@ __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
 AIRSIDE_NEAR_M = 3.0
 #: the companion cache's suffix beside the partition's file; bump the
 #: number when the record's shape changes
-SUFFIX = ".under6"
+SUFFIX = ".under7"
 LABEL = "undersides"
 
 
@@ -409,8 +409,10 @@ def _with(m, **kw):
 def _digest(airport, law) -> str:
     """What the maps read beyond the partition's fingerprint (which keys
     this code, the law and the pack: ``partition_code.ENTRY_MODULES``):
-    the clusters' part sets."""
+    the clusters' part sets, and whether the DEM is credible lidar (the
+    group frames' ground pick reads it only then, ``group_frame``)."""
     h = hashlib.sha256()
+    h.update(f"lidar:{_gf._credible_dem(airport, law) is not None}|".encode())
     for c in getattr(airport, "clusters", None) or ():
         h.update(f"{c.id}|{sorted(getattr(c, 'pids', ()) or ())}".encode())
     return h.hexdigest()

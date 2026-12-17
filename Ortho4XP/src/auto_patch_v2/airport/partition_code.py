@@ -109,7 +109,9 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.free_column",
     "auto_patch_v2.airport.free_line",
     "auto_patch_v2.airport.ground_shell",
+    "auto_patch_v2.airport.group_blocks",  # group_frame.frames_of: the group steps (lgroupheights3)
     "auto_patch_v2.airport.group_frame",
+    "auto_patch_v2.airport.group_perimeter",  # group_frame._plan: the airside test (lgroupheights3)
     "auto_patch_v2.airport.group_routing",  # group_frame.frames_of reads the seat groups (lgroupheights S2)
     "auto_patch_v2.airport.hanging_objects",
     "auto_patch_v2.airport.hung_rows",
@@ -208,6 +210,8 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.touch_seat",
     "auto_patch_v2.airport.trench_bands",
     "auto_patch_v2.airport.underside_composite",
+    "auto_patch_v2.airport.underside_levels",  # group_frame.frames_of (lgroupheights3)
+    "auto_patch_v2.airport.unit_perimeter",  # group_frame.frames_of (lgroupheights3)
     "auto_patch_v2.airport.unit_underside",
     "auto_patch_v2.airport.wall_class",
     "auto_patch_v2.airport.wall_geometry",
@@ -261,6 +265,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.law.eat_schema",
     "auto_patch_v2.law.flat_pack_schema",
     "auto_patch_v2.law.flat_site_schema",
+    "auto_patch_v2.law.inset_class",  # group_frame.frames_of (lgroupheights3)
     "auto_patch_v2.law.model",
     "auto_patch_v2.law.model_types",
     "auto_patch_v2.law.outline_groups_schema",
@@ -281,6 +286,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.model.foot_seat",
     "auto_patch_v2.model.frame",
     "auto_patch_v2.model.free_bridge",
+    "auto_patch_v2.model.group_record",  # group_frame.frames_of (lgroupheights3)
     "auto_patch_v2.model.placement",
     "auto_patch_v2.model.planar",
     "auto_patch_v2.model.pulse",

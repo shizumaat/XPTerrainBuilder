@@ -36,6 +36,22 @@ On one group's mask on the ``[outline_groups] link_grid_m`` grid:
   storey) or CARRIED OVER THEIR ZERO (a deck on piers, its plate over a
   storey) -- a viaduct's piers hang under our ground as a trench does; it
   stands over our ground and cuts by the storey rule (13a (3), 14d).
+* A LINK THAT STANDS IS NO TRENCH (guideway spec 2026-12-17 §3 B): more
+  than half of its body cells (``outline_support.columns``: the lowest and
+  highest surface over each cell, absolute) top out more than a storey over
+  our ground there -- a wall or a deck standing over the ground -- and it
+  is not sunk: the storey rule decides.
+* A GUIDEWAY SPAN (spec §2, owner 2026-12-17T15:38Z "they can only be
+  elevated by a line of piers, and their narrow width should be a strong
+  clue"): a link (narrow, long) ON A LINE OF PIERS -- at least two separate
+  supports along it (8-connected pieces of cells whose lowest surface comes
+  within a storey of our ground) -- and OPEN UNDER: its supports (those
+  cells and the cells they enclose) cover at most ``[bridge]
+  deck_pier_footprint_max`` of its body cells.  A guideway span is never a
+  trench and ALWAYS CUTS (RULINGS 2026-12-14d "never joins two groups"):
+  however near in height its two stations, it joins them only within
+  ``link_min_gap_m`` (a station keeps its stub: §3 C).  No flag, no name,
+  no unit shape reads it.
 
 The prototype the owner reviewed (``frames/planoutline/links.py``) gave
 two cut links of one group ONE label; here each is its own group (13a:
@@ -48,7 +64,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["link_rules", "split"]
+__all__ = ["link_rules", "link_cells", "split"]
 
 
 @_dc.dataclass(frozen=True)
@@ -66,6 +82,9 @@ class _LinkRules:
     level_step: int
     piece_max_m2: float
     storey_m: float
+    #: a guideway's supports cover at most this share of its body cells
+    #: (``[bridge] deck_pier_footprint_max``)
+    pier_max: float = 0.2
 
 
 def link_rules(law: _t.Any) -> _LinkRules:
@@ -80,7 +99,8 @@ def link_rules(law: _t.Any) -> _LinkRules:
                      int(round(float(og.link_touch_m) / g)),
                      int(round(float(og.link_ring_m) / g)),
                      max(1, int(round(float(og.link_level_grid_m) / g))),
-                     float(og.link_level_piece_max_m2), float(storey_m(law)))
+                     float(og.link_level_piece_max_m2), float(storey_m(law)),
+                     float(law.tables.structures.bridge.deck_pier_footprint_max))
 
 
 @_dc.dataclass(frozen=True)
@@ -104,6 +124,11 @@ class _Link:
     need: "float | None" = None
     body_m2: tuple[float, float, float] = (0.0, 0.0, 0.0)
     sunk: bool = False
+    #: its columns (:func:`_reads`): ``(body cells, share standing over a
+    #: storey, share of supports, supports, median support m²)``, and
+    #: whether it is a GUIDEWAY span (module doc)
+    column: tuple = ()
+    guideway: bool = False
 
     @property
     def dz(self) -> "float | None":
@@ -148,50 +173,94 @@ def _body(cells: np.ndarray, oy: int, ox: int, support: "_t.Callable | None",
     return int(body.sum()), int(up.sum()), int(on.sum())
 
 
+def _reads(rl: np.ndarray, regs: _t.Iterable[int], oy: int, ox: int, ground: _t.Callable,
+           column: "_t.Callable | None", r: _LinkRules) -> dict[int, tuple]:
+    """Per link of ``regs`` its columns ``(body cells, share standing over a
+    storey, share of supports, supports, median support m²)`` (module doc;
+    ``outline_support.column_reader``); none without ``column``."""
+    from scipy import ndimage as ndi
+    regs = list(regs)
+    if column is None or not regs:
+        return {}
+    box = np.isin(rl, regs)
+    ys, xs = np.nonzero(box)
+    y0, y1 = max(int(ys.min()) - 2, 0), int(ys.max()) + 3
+    x0, x1 = max(int(xs.min()) - 2, 0), int(xs.max()) + 3
+    gy, gx = np.mgrid[y0:y1, x0:x1]
+    has, low, top = column((gy + oy).ravel(), (gx + ox).ravel())
+    shape = gy.shape
+    has = has.reshape(shape)
+    g = np.full(has.size, np.nan)
+    at = has.ravel()
+    g[at] = np.asarray(ground((gy + oy).ravel()[at], (gx + ox).ravel()[at]), dtype=float)
+    g = g.reshape(shape)
+    low, top = low.reshape(shape), top.reshape(shape)
+    reach = has & (low - g <= r.storey_m)
+    held = ndi.binary_fill_holes(reach)            # supports and what they enclose
+    stand = has & (top - g > r.storey_m)
+    sub = rl[y0:y1, x0:x1]
+    cell = r.grid_m * r.grid_m
+    out: dict[int, tuple] = {}
+    for reg in regs:
+        m = sub == reg
+        body = int((m & has).sum())
+        lab, n = ndi.label(m & reach, np.ones((3, 3)))
+        sz = np.bincount(lab.ravel())[1:] if n else np.zeros(0)
+        out[reg] = (body, float((m & stand).sum()) / body if body else 0.0,
+                    float((m & has & held).sum()) / body if body else 1.0, int(n),
+                    float(np.median(sz)) * cell if n else 0.0)
+    return out
+
+
+def _guideway(col: tuple, r: _LinkRules) -> bool:
+    """A link's columns read a GUIDEWAY span: on a line of piers, open
+    under (module doc; its narrowness and length are the link's)."""
+    return bool(col) and col[0] > 0 and col[3] >= 2 and col[2] <= r.pier_max
+
+
 def _sunk(rl: np.ndarray, regs: _t.Mapping[int, "float | None"], r: _LinkRules, oy: int,
           ox: int, level: np.ndarray, ground: _t.Callable,
-          support: "_t.Callable | None" = None) -> dict[int, tuple]:
+          support: "_t.Callable | None" = None,
+          cols: "_t.Mapping[int, tuple] | None" = None) -> dict[int, tuple]:
     """Per link of ``regs`` (link -> the lower readable need of the buildings
     it touches) ``(own need, (BODY, raised, carried) cells, sunk)`` (module
     doc): sunk when its own need is over that need by a storey and it is
-    not elevated (more than half its BODY cells raised or carried)."""
+    not elevated (more than half its BODY cells raised or carried), does
+    not stand (more than half its body cells topping out over a storey,
+    ``cols``) and is no guideway."""
     need = _needs(rl, list(regs), r, oy, ox, level, ground)
+    cols = cols or {}
     out: dict[int, tuple] = {}
     for reg, base in regs.items():
         b = _body(rl == reg, oy, ox, support, r.storey_m)
         deep = need[reg] is not None and base is not None and need[reg] - base > r.storey_m
-        out[reg] = (need[reg], b, deep and not 2 * (b[1] + b[2]) > b[0])
+        c = cols.get(reg, ())
+        stands = bool(c) and c[1] > 0.5
+        out[reg] = (need[reg], b, deep and not 2 * (b[1] + b[2]) > b[0] and not stands
+                    and not _guideway(c, r))
     return out
 
 
-def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
-          ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
-          r: _LinkRules, support: "_t.Callable | None" = None
-          ) -> "tuple[np.ndarray | None, list[_Link]]":
-    """``(map, links)`` of one group's ``mask`` (its box on the global
-    grid, top-left cell ``(oy, ox)``): ``map`` the box's cells labelled
-    1.. by the new groups (0 outside the mask) or ``None`` when the group
-    does not split; ``level`` the pack's own level on the global
-    ``level_step`` grid; ``ground(rows, cols)`` our ground at global cells;
-    ``support(rows, cols)`` the bodies' ``(body, raised, carried)`` there
-    (``outline_support.reader``; ``None``: no link reads elevated)
-    (module doc)."""
+def _regions(mask: np.ndarray, r: _LinkRules) -> "tuple | None":
+    """``(pad, padded mask, building labels, building ids, building cells,
+    thin region labels, thin region -> the buildings it touches)`` of one
+    group's ``mask`` (module doc); ``None`` with fewer than two
+    buildings."""
     from scipy import ndimage as ndi
     pad = int(math.ceil(max(r.half_w, r.ring, r.touch))) + 2
     mk = np.pad(mask, pad)
-    oy, ox = oy - pad, ox - pad
     d = ndi.distance_transform_edt(mk)
     core = d > r.half_w
     op = (ndi.distance_transform_edt(~core) <= r.half_w) & mk
     ol, k = ndi.label(op, np.ones((3, 3)))
     if k < 2:
-        return None, []
+        return None
     idx = np.arange(1, k + 1)
     sz = np.bincount(ol.ravel(), minlength=k + 1)[1:]
     deep = np.asarray(ndi.maximum(d, ol, idx), dtype=float)
     ids = [int(i) for i, s, q in zip(idx, sz, deep, strict=True) if s >= r.core_min and q >= r.core_radius]
     if len(ids) < 2:
-        return None, []
+        return None
     keep = np.isin(ol, ids)
     rest = mk & ~keep
     rl, _rk = ndi.label(rest, np.ones((3, 3)))
@@ -200,10 +269,54 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
     touch: dict[int, set[int]] = {}
     for a, b in set(zip(rl[q].tolist(), grown[q].tolist(), strict=True)):
         touch.setdefault(a, set()).add(b)
+    return pad, mk, ol, ids, keep, rl, touch
+
+
+def link_cells(mask: np.ndarray, oy: int, ox: int, r: _LinkRules
+               ) -> tuple[np.ndarray, np.ndarray]:
+    """``(rows, cols)``: the global link-grid cells of one group's links --
+    its thin regions touching two buildings -- and ``r.touch`` + 2 cells
+    around them: the cells :func:`split` reads columns at."""
+    from scipy import ndimage as ndi
+    got = _regions(mask, r) if mask.sum() > r.group_min else None
+    if got is None:
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
+    pad, _mk, _ol, _ids, _keep, rl, touch = got
+    regs = [reg for reg, t in touch.items() if len(t) >= 2]
+    if not regs:
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
+    m = ndi.binary_dilation(np.isin(rl, regs), np.ones((3, 3)), iterations=r.touch + 2)
+    ys, xs = np.nonzero(m)
+    return ys + oy - pad, xs + ox - pad
+
+
+def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
+          ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
+          r: _LinkRules, support: "_t.Callable | None" = None,
+          column: "_t.Callable | None" = None
+          ) -> "tuple[np.ndarray | None, list[_Link]]":
+    """``(map, links)`` of one group's ``mask`` (its box on the global
+    grid, top-left cell ``(oy, ox)``): ``map`` the box's cells labelled
+    1.. by the new groups (0 outside the mask) or ``None`` when the group
+    does not split; ``level`` the pack's own level on the global
+    ``level_step`` grid; ``ground(rows, cols)`` our ground at global cells;
+    ``support(rows, cols)`` the bodies' ``(body, raised, carried)`` there
+    (``outline_support.reader``; ``None``: no link reads elevated);
+    ``column(rows, cols)`` the bodies' columns there
+    (``outline_support.column_reader``; ``None``: no link stands, none is a
+    guideway) (module doc)."""
+    from scipy import ndimage as ndi
+    got = _regions(mask, r)
+    if got is None:
+        return None, []
+    pad, mk, ol, ids, keep, rl, touch = got
+    oy, ox = oy - pad, ox - pad
     need = _needs(ol, ids, r, oy, ox, level, ground)
     low = {reg: min((need[i] for i in t if need[i] is not None), default=None)
            for reg, t in touch.items() if len(t) >= 2}
-    read = _sunk(rl, low, r, oy, ox, level, ground, support)
+    cols = _reads(rl, low, oy, ox, ground, column, r)
+    guide = {reg for reg, c in cols.items() if _guideway(c, r)}
+    read = _sunk(rl, low, r, oy, ox, level, ground, support, cols)
     sunk = {reg for reg, v in read.items() if v[2]}
     par = {i: i for i in ids}
 
@@ -227,7 +340,8 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
                 thin.append((gap, reg, t[x], t[y]))
     for gap, reg, i, j in thin:
         dz = None if need[i] is None or need[j] is None else need[i] - need[j]
-        if gap <= r.min_gap or dz is None or abs(dz) <= r.storey_m or reg in sunk:
+        if gap <= r.min_gap or (reg not in guide and (dz is None or abs(dz) <= r.storey_m
+                                                      or reg in sunk)):
             par[f(i)] = f(j)
     roots = sorted({f(i) for i in ids})
     cut = sorted({reg for gap, reg, i, j in thin if gap > r.min_gap and f(i) != f(j)})
@@ -243,7 +357,8 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
                           gap * r.grid_m, f(i) != f(j),
                           (float(ys.mean() + oy), float(xs.mean() + ox)),
                           cut_label.get(reg, 0) if f(i) != f(j) else 0,
-                          own, (b[0] * a, b[1] * a, b[2] * a), deep))
+                          own, (b[0] * a, b[1] * a, b[2] * a), deep,
+                          cols.get(reg, ()), reg in guide))
     if len(roots) < 2 and not sunk:
         return None, links
     lm = np.zeros(mk.shape, np.int32)

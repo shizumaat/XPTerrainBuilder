@@ -2390,10 +2390,13 @@ def link_lines(outline, frame) -> list[str]:
         lat, lon = to_ll(float(e), float(n))
         body, up, on = getattr(q, "body_m2", (0.0, 0.0, 0.0))
         verdict = "cut" if q.split else "sunk" if getattr(q, "sunk", False) else "joined"
+        col = getattr(q, "column", ()) or ()
+        cs = (f", columns {col[0]} cells stand {col[1]:.2f} supports {col[2]:.2f} "
+              f"piers {col[3]} (median {col[4]:.0f} m2)" if col else "")
         out.append(f"g{gid} link at {lat:.6f},{lon:.6f}: needs {f(q.need_a)} / {f(q.need_b)}, "
                    f"own {f(getattr(q, 'need', None))}, gap {q.gap_m:.0f} m, BODY {body:,.0f} m2 "
-                   f"(raised {up:,.0f}, carried {on:,.0f}, other {body - up - on:,.0f}): "
-                   f"{verdict}")
+                   f"(raised {up:,.0f}, carried {on:,.0f}, other {body - up - on:,.0f}){cs}: "
+                   f"{verdict}{' GUIDEWAY' if getattr(q, 'guideway', False) else ''}")
     return out
 
 

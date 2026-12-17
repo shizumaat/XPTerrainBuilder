@@ -83,7 +83,9 @@ class _FileShape:
     point on it ``(x, z)``; ``same`` whether the components are the
     authored file's (``obj8.ResourceCache.components``) index for index (a
     railing carries its plan triangles too: where it stands);
-    ``lights`` a light-only file's light points ``(k, 2)`` authored ``x z``."""
+    ``lights`` a light-only file's light points ``(k, 2)`` authored ``x z``;
+    ``ys`` per component its plan triangles' authored ``y`` range ``(m, 2)``
+    (``_plan``)."""
 
     kind: np.ndarray
     min_y: np.ndarray
@@ -92,6 +94,7 @@ class _FileShape:
     pick: np.ndarray
     same: bool
     lights: np.ndarray
+    ys: tuple = ()
 
 
 _LIGHT3 = (b"LIGHT_NAMED", b"LIGHT_PARAM")
@@ -162,22 +165,40 @@ def _classes(g: _t.Any, comps: _t.Sequence[_t.Any], r: _Rules) -> np.ndarray:
     return out
 
 
-def _plan(g: _t.Any, c: _t.Any, face_m2: float) -> tuple[np.ndarray, np.ndarray]:
-    """``(triangles (m, 6), a point on the outline)``: the component's plan
-    triangles, a face of less plan area as its plan line (each once)."""
-    t = np.asarray(g.vertices)[np.asarray(c.tris)][:, :, [0, 2]]
+def _once(t: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(plan triangles (m, 6) each once, the lowest and highest y of the
+    triangles drawn there (m, 2))``."""
+    if not len(t):
+        return np.zeros((0, 6)), np.zeros((0, 2))
+    u, inv = np.unique(t, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    lo, hi = np.full(len(u), np.inf), np.full(len(u), -np.inf)
+    np.minimum.at(lo, inv, y.min(axis=1))
+    np.maximum.at(hi, inv, y.max(axis=1))
+    return u, np.column_stack((lo, hi))
+
+
+def _plan(g: _t.Any, c: _t.Any, face_m2: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(triangles (m, 6), their y range (m, 2), a point on the outline)``:
+    the component's plan triangles, a face of less plan area as its plan
+    line (each once), each with the lowest and highest authored ``y`` of
+    the triangles drawn there (a pier's wall is its plan line: its foot
+    and its head)."""
+    v = np.asarray(g.vertices)[np.asarray(c.tris)]
+    t, y = v[:, :, [0, 2]], v[:, :, 1]
     a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
     area = 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
     keep = area > face_m2
-    tri = np.unique(t[keep].reshape(-1, 6), axis=0) if keep.any() else np.zeros((0, 6))
+    tri, ys = _once(t[keep].reshape(-1, 6), y[keep])
     if (~keep).any():
-        tri = np.vstack((tri, np.unique(np.round(t[~keep].reshape(-1, 6), 2), axis=0)))
+        lt, ly = _once(np.round(t[~keep].reshape(-1, 6), 2), y[~keep])
+        tri, ys = np.vstack((tri, lt)), np.vstack((ys, ly))
     if keep.any():
         k = int(np.argmax(area))
         pick = t[k].mean(axis=0)
     else:
         pick = t[0, 0]
-    return tri, np.asarray(pick, dtype=float)
+    return tri, ys, np.asarray(pick, dtype=float)
 
 
 def _file_shape(path: str, cache: _t.Any, r: _Rules, memo: dict) -> "_FileShape | None":
@@ -190,17 +211,19 @@ def _file_shape(path: str, cache: _t.Any, r: _Rules, memo: dict) -> "_FileShape 
     if got is not None:
         g, comps, same, raw = got
         kind = _classes(g, comps, r)
-        tris, pick = [], np.zeros((len(comps), 2))
+        tris, ys, pick = [], [], np.zeros((len(comps), 2))
         for i, c in enumerate(comps):
             if kind[i] in (BODY, RAILING, HANGING):
-                t, pick[i] = _plan(g, c, r.face_m2)
+                t, y, pick[i] = _plan(g, c, r.face_m2)
                 tris.append(t)
+                ys.append(y)
             else:
                 tris.append(np.zeros((0, 6)))
+                ys.append(np.zeros((0, 2)))
         lights = _lights(raw) if not comps and not len(g.draped) else np.zeros((0, 2))
         out = _FileShape(kind, np.array([c.min_y for c in comps], dtype=float),
                         np.array([c.max_y for c in comps], dtype=float), tuple(tris),
-                        pick, bool(same), lights)
+                        pick, bool(same), lights, tuple(ys))
     memo[path] = out
     return out
 
@@ -278,8 +301,10 @@ class _Nodes:
     placement, component, frame plan box ``e0 n0 e1 n1``, a frame point on
     its outline, and its bottom over its anchor's ground in the pack's own
     frame (authored ``min_y`` + lift); ``tri`` the frame triangles ``(t, 6)``
-    of every body, ``owner`` each one's node.  ``shapes`` per placement its
-    :class:`_FileShape` (``None``: unreadable)."""
+    of every body, ``owner`` each one's node, ``tri_y`` each one's lowest and
+    highest ``y`` over its anchor's ground in the pack's own frame (authored
+    + lift).  ``shapes`` per placement its :class:`_FileShape` (``None``:
+    unreadable)."""
 
     rows: _Rows
     shapes: tuple
@@ -290,6 +315,7 @@ class _Nodes:
     bottom: np.ndarray
     tri: np.ndarray
     owner: np.ndarray
+    tri_y: np.ndarray = _dc.field(default_factory=lambda: np.zeros((0, 2)))
 
 
 def nodes(airport: _t.Any, cache: _t.Any, law: _t.Any,
@@ -301,7 +327,7 @@ def nodes(airport: _t.Any, cache: _t.Any, law: _t.Any,
     rows = _rows_of(airport, ground)
     memo = {} if memo is None else memo
     shapes = tuple(_file_shape(p, cache, r, memo) for p in rows.path)
-    place_i, comp_i, picks, bottoms, tris, owners = [], [], [], [], [], []
+    place_i, comp_i, picks, bottoms, tris, owners, tys = [], [], [], [], [], [], []
     n = 0
     for k, fs in enumerate(shapes):
         if fs is None:
@@ -311,6 +337,7 @@ def nodes(airport: _t.Any, cache: _t.Any, law: _t.Any,
             continue
         cnt = np.fromiter((len(fs.tris[i]) for i in body), dtype=np.int64, count=len(body))
         t = np.concatenate([fs.tris[i] for i in body])
+        tys.append(np.concatenate([fs.ys[i] for i in body]) + rows.lift[k])
         xy, h = rows.xy[k], float(rows.heading[k])
         e, nn = place(xy, h, t[:, 0::2], t[:, 1::2])
         pe, pn = place(xy, h, fs.pick[body, 0], fs.pick[body, 1])
@@ -339,4 +366,5 @@ def nodes(airport: _t.Any, cache: _t.Any, law: _t.Any,
     np.maximum.at(hi_n, owner, ys.max(axis=1))
     box = np.column_stack((lo_e, lo_n, hi_e, hi_n))
     return _Nodes(rows, shapes, np.concatenate(place_i), np.concatenate(comp_i), box,
-                 np.concatenate(picks), np.concatenate(bottoms), tri, owner)
+                 np.concatenate(picks), np.concatenate(bottoms), tri, owner,
+                 np.concatenate(tys))

@@ -575,6 +575,9 @@ class ConnectorVerdict:
     #: owner RULINGS 2026-12-04g: a LONG THIN connector (``connector_track``)
     #: -- parted with its supports when cut, rigid when the slope needs no cut
     thin: bool = False
+    #: a GUIDEWAY span (``outline_links``, guideway spec 2026-12-17): its
+    #: track is warped to meet both stations (``deck_profile``)
+    guideway: bool = False
 
     @property
     def verdict(self) -> str:
@@ -596,7 +599,7 @@ class ConnectorVerdict:
                 "solid": self.solid,
                 "own_a": [list(b) for b in self.own_a],
                 "own_b": [list(b) for b in self.own_b],
-                "thin": self.thin}
+                "thin": self.thin, "guideway": self.guideway}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping[str, _t.Any]) -> "ConnectorVerdict":
@@ -609,7 +612,7 @@ class ConnectorVerdict:
                    bool(d.get("solid", False)),
                    tuple(tuple(float(x) for x in b) for b in d.get("own_a", ())),
                    tuple(tuple(float(x) for x in b) for b in d.get("own_b", ())),
-                   bool(d.get("thin", False)))
+                   bool(d.get("thin", False)), bool(d.get("guideway", False)))
 
 
 def tall_runs(parts: _t.Sequence[_t.Any], chain_min_height_m: float

@@ -6,7 +6,12 @@ cut and read back through the engine's own reader.
 """
 from __future__ import annotations
 
+import dataclasses
+import math
+from types import SimpleNamespace as NS
+
 import numpy as np
+from auto_patch_v2.airport import deck_profile as DP
 from auto_patch_v2.airport import obj8
 from auto_patch_v2.airport import obj8_split as OS
 from auto_patch_v2.airport import obj8_warp as OW
@@ -255,3 +260,83 @@ def test_no_feet_or_no_radius_keeps_the_straight_grade():
     out3, rep3 = DB.bend(st, d3, kn3, [(50.0, 3.0)], grade_max=0.035, radius_m=1000.0,
                          stretch_m=3.0)
     assert rep3["infeasible"] == 1 and np.array_equal(out3, d3)
+
+
+# ── guideway spec 2026-12-17 rule D/E: a cut guideway span between stations ──
+
+_LA0, _LO0 = 33.0, -112.0
+_ML, _MO = 111132.0, 111320.0 * math.cos(math.radians(_LA0))
+
+
+def _gw_part(pid, x0, x1, base_y, height):
+    ring = [(_LA0 + y / _ML, _LO0 + x / _MO) for x, y in ((x0, -3), (x1, -3), (x1, 3), (x0, 3))]
+    return NS(pid=pid, rings=[ring], box=None, base_y=base_y, height_m=height)
+
+
+def _gw_pieces(zero_b):
+    """Station A (x 0..40, zero 100), the span (x 40..240, its own seat
+    101, authored 8..10 m up), station B (x 240..280, zero ``zero_b``):
+    one anchor, one authored datum -- seated apart by the cut."""
+    def pc(k, name, zero, part, cls="other"):
+        body = NS(body_class=cls, merged_into=None, anchor=NS(reason=""), band=None,
+                  seat=NS(applied=False))
+        return DP._Piece((k, 0), "unit:1", name, zero, [part], True, True, body, NS(),
+                         datum=(_LA0, _LO0, 0.0))
+    return [pc(0, "station_a.obj", 100.0, _gw_part(1, 0, 40, 0.0, 12.0)),
+            pc(1, "span.obj", 101.0, _gw_part(2, 40, 240, 8.0, 2.0)),
+            pc(2, "station_b.obj", zero_b, _gw_part(3, 240, 280, 0.0, 12.0))]
+
+
+def _gw_law():
+    return DP._WarpLaw(0.035, 0.5, 2.0, 0.05, 0.05, 3.0, 0.0, 0.0)
+
+
+def _gw_spans():
+    return [("guideway:g2", frozenset({2}), (frozenset({1}), frozenset({3})))]
+
+
+def test_a_guideway_span_reads_one_node_at_each_station_seat():
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps = _gw_pieces(102.0)
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), local_metres(_LA0, _LO0),
+                                                     _gw_law(), set())
+    assert ks == [1] and z0 == 101.0 and riders == []
+    assert sorted(round(d, 3) for d, _g, _c in nodes) == [-1.0, 1.0]
+    assert sorted(c for _d, _g, c in nodes) == [0, 2]
+
+
+def test_the_span_meets_both_stations_on_a_grade_under_the_rail_cap():
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps, law = _gw_pieces(102.0), _gw_law()
+    xy = local_metres(_LA0, _LO0)
+    (_gid, ks, nodes, _r, _z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    track = DP._track(nodes, ps, ks, xy, law)
+    # each end meets its station's seat (the field is exact inside a node)
+    assert abs(track[0, 2] - (-1.0)) <= 0.05 and abs(track[-1, 2] - 1.0) <= 0.05
+    assert DP._grade(track) <= law.grade_max
+
+
+def test_a_span_steeper_than_the_rail_cap_is_refused_and_listed():
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps, law = _gw_pieces(110.0), _gw_law()
+    xy = local_metres(_LA0, _LO0)
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    counts, table = {}, []
+    ctx = DP._Pass([], ps, xy, None, None, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
+    (row,) = table
+    assert row["refused"] == "grade" and counts == {"warp_refused_grade": 1}
+    assert sorted(d for d, _n in row["nodes"]) == [-1.0, 9.0]      # the end steps, listed
+
+
+def test_a_station_of_another_anchor_gives_the_span_no_node():
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps = _gw_pieces(102.0)
+    ps[2] = dataclasses.replace(ps[2], datum=(_LA0 + 0.001, _LO0, 0.0))
+    (_gid, _ks, nodes, _r, _z0), = guideway_groups(ps, _gw_spans(), local_metres(_LA0, _LO0),
+                                                    _gw_law(), set())
+    assert [c for _d, _g, c in nodes] == [0]       # warp_decks lists it: refused "nodes"

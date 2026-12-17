@@ -394,7 +394,7 @@ def _drawn(nd: "_on._Nodes", grid: Grid, q: np.ndarray, units: _t.Sequence[_t.An
     2026-12-14c)."""
     from . import outline_decks as _od
     reach = float(law.tables.structures.outline_groups.stray_reach_m)
-    deck = _od.deck_nodes(nd, units) if units else np.zeros(len(nd.place), bool)
+    deck = _od.deck_nodes(nd, units, grid, law) if units else np.zeros(len(nd.place), bool)
     if not deck.any():
         ras = _raster(nd, grid, q)
         return ras, _strays(nd, ras, grid, reach)

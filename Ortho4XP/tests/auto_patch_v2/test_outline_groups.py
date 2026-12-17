@@ -294,9 +294,11 @@ BIG = (0.0, 40.0, 0.0, 10.0, -40.0, 0.0)             # 40 x 40 m: a building
 
 @pytest.mark.parametrize("kind", ["flag", "signature", None])
 def test_a_people_mover_deck_does_not_join_two_buildings(tmp_path, kind):
-    """The author's hard-deck object spanning 150 m between two buildings
-    cuts; a building the signature pass found a deck plate in is a building
-    and joins (outline_decks doc)."""
+    """A long deck 8 m up spanning 150 m of open ground between two
+    buildings cuts: the author's hard-deck object, and a GUIDEWAY read on
+    the plan whatever the object stage called it (owner 2026-12-17: "very
+    long geometry ... generally elevated on piers"; KPHX's SkyTrain carries
+    no hard deck)."""
     ap, units, _w, cache = _scene(tmp_path, [("a", [BIG], (), (0, 0)),
                                              ("b", [BIG], (), (190, 0)),
                                              ("apm", [GUIDEWAY], (), (0, 0))],
@@ -304,7 +306,42 @@ def test_a_people_mover_deck_does_not_join_two_buildings(tmp_path, kind):
                                   kind=kind or "flag")
     v, _ = _groups(ap, units, cache)
     g = v.group_of()
-    assert (g[0] != g[1]) is (kind == "flag")
+    assert g[0] != g[1]
+
+
+#: a hall under the guideway, its walls down to the ground (a 0.3 m line in
+#: plan each): the KATL Terminal F drive deck, inside its terminal's walls
+HALL = [(8.0, 192.0, 0.0, 8.0, -15.0, -14.7), (8.0, 192.0, 0.0, 8.0, 4.7, 5.0),
+        (8.0, 8.3, 0.0, 8.0, -15.0, 5.0), (191.7, 192.0, 0.0, 8.0, -15.0, 5.0)]
+#: ...and piers under it: a few blobs over open ground
+PIERS = [(x, x + 2.0, 0.0, 8.0, -6.0, -4.0) for x in (60.0, 100.0, 140.0)]
+
+
+@pytest.mark.parametrize("under, cut", [(HALL, False), (PIERS, True), ((), True)])
+def test_a_guideway_is_a_deck_over_open_ground(tmp_path, under, cut):
+    """The guideway test reads what stands at its zero under a long raised
+    deck, each placement's plan trace hole-filled (``elevated_deck``'s pier
+    law across placements): a hall's walls fill the deck's plan and the
+    deck is the building's (it joins); piers are blobs and it spans."""
+    objs = [("a", [BIG], (), (0, 0)), ("b", [BIG], (), (190, 0)),
+            ("apm", [GUIDEWAY], (), (0, 0))]
+    if under:
+        objs.append(("under", list(under), (), (0, 0)))
+    ap, units, _w, cache = _scene(tmp_path, objs)
+    v, _ = _groups(ap, units, cache)
+    g = v.group_of()
+    assert (g[0] != g[1]) is cut
+
+
+def test_a_short_raised_deck_is_no_guideway(tmp_path):
+    """A raised deck whose plan is not long (``deck_profile.long_plan``)
+    stays a body drawn with the rest: it joins the buildings it meets."""
+    wide = (38.0, 82.0, 8.0, 9.0, -40.0, 0.0)          # 44 x 40 m
+    ap, units, _w, cache = _scene(tmp_path, [("a", [BIG], (), (0, 0)),
+                                             ("b", [BIG], (), (80, 0)),
+                                             ("deck", [wide], (), (0, 0))])
+    v, _ = _groups(ap, units, cache)
+    assert _same(v, 0, 1)
 
 
 def test_a_deck_meeting_one_building_rides_it(tmp_path):

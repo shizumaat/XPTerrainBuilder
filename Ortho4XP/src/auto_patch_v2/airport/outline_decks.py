@@ -10,19 +10,35 @@ underside 8.3 m over the ground) was the ONLY link between Terminal 1 and
 Concourse D, and with the metro deck it made one 6.3 km group whose pad the
 airport gate dropped (the Concourse D apron rose 1.64 m).
 
-WHICH DECK: the rail system's own recognition, read on the plan -- a member
-the object stage names a deck (``placement_family.member_is_deck``, the
-test ``deck_profile`` reads as ``body_class == "deck"``) whose drawn plan is
-LONG (``deck_profile.long_plan``: the deck warp's own length and
-elongation) -- and whose verdict is the author's hard-deck OBJECT
-(``deck_kind == "flag"``, the ``ATTR_hard_deck`` surface
-``overpass_deck`` reads), never a building the signature pass found a deck
-plate in (``"signature"``): a building carrying a deck is a building, and
-joins.  MEASURED: with the signature verdict in, KATL's Terminal F models
-(380-446 bodies each, a drive deck inside) were cut from their terminal (a
-new 15 m seat disagreement, post bottoms -10.5 m at 33.64100,-84.41682);
-KPHX shows the split the rule wants (``SkyTrain`` flag, ``Terminal4``
-signature).
+WHICH DECK (:func:`deck_nodes`), read on the plan and the authored
+heights -- no DEM, no mesh (the outline groups are drawn before the terrain
+is): a deck's drawn plan is LONG (``deck_profile.long_plan``: the deck
+warp's own length and elongation) and it is either
+
+* the author's hard-deck OBJECT (a member ``placement_family.member_is_deck``
+  calls a deck of verdict ``deck_kind == "flag"``, the ``ATTR_hard_deck``
+  surface ``overpass_deck`` reads): every body of the placement; or
+* a GUIDEWAY (owner 2026-12-17T14:05Z: "very long geometry ... generally
+  elevated on piers"): the bodies of one model (a unit: its files at one
+  anchor; a converted model is one file per texture) that stand OVER
+  THEIR ZERO -- a bottom a storey (``storey_m``) up, or a file the pier
+  reading calls a plate on piers (``Member.elevated_deck``,
+  ``deck_signature.elevated_deck``) -- whose plan is long and stands MOST
+  of its length (more than half its link-grid cells, the majority
+  ``deck_profile`` reads a deck on piers by) over OPEN GROUND: no other
+  model crossing the section halfway between their zero and their
+  underside (``elevated_deck``'s section, read across models; each
+  placement's plan trace hole-filled, so a wall ring fills to its
+  building's plan and a pier's outline to the pier).  The guideway's
+  stations stand in their buildings; the runs between them do not.
+
+A deck inside a building's walls is the building's and joins.  MEASURED:
+admitting every ``"signature"`` verdict cut KATL's Terminal F models
+(380-446 bodies each, a drive deck inside) from their terminal (a new 15 m
+seat disagreement, post bottoms -10.5 m at 33.64100,-84.41682); their
+raised pieces stand over the terminal's own walls.  KPHX's SkyTrain
+(converted, no ``ATTR_hard_deck`` in any of its files, most of them no
+deck verdict at all) is read by the guideway test alone.
 
 THE RULE (:func:`join`; owner 2026-12-14T23:22Z: "the station is part of
 the main terminal group"): such decks are drawn on their own, and a deck
@@ -59,27 +75,127 @@ import numpy as np
 __all__ = ["deck_nodes", "subset", "merged", "join"]
 
 
-def deck_nodes(nd: _t.Any, units: _t.Sequence[_t.Any]) -> np.ndarray:
+def deck_nodes(nd: _t.Any, units: _t.Sequence[_t.Any], grid: _t.Any = None,
+               law: _t.Any = None) -> np.ndarray:
     """Per node of ``nd`` (``outline_nodes._Nodes``): is it a body of a
-    long elevated deck (module doc)?"""
+    long elevated deck -- a flag deck's, or a guideway's (module doc;
+    ``grid``, ``law``: the outline grid and the law the guideway test
+    reads, without them only the flag is read)?"""
     from .deck_profile import long_plan
     from .placement_family import member_is_deck
-    decks = {str(m.id) for u in units for m in u.members
-             if member_is_deck(m) and getattr(m, "deck_kind", "") == "flag"}
     out = np.zeros(len(nd.place), dtype=bool)
-    if not decks or not len(out):
+    flag, piers, unit_of = set(), set(), {}
+    for i, u in enumerate(units):
+        for m in u.members:
+            unit_of[str(m.id)] = i
+            if member_is_deck(m) and getattr(m, "deck_kind", "") == "flag":
+                flag.add(str(m.id))
+            elif getattr(m, "elevated_deck", False):
+                piers.add(str(m.id))
+    if not len(out) or not (flag or law is not None):
         return out
-    row_id = np.asarray(nd.rows.ids, dtype=object)[nd.rows.row[nd.place]]
-    cand = np.flatnonzero([str(r) in decks for r in row_id.tolist()])
-    if not len(cand):
+    rid = np.asarray(nd.rows.ids, dtype=object)[nd.rows.row[nd.place]].tolist()
+    is_flag = np.fromiter((str(r) in flag for r in rid), dtype=bool, count=len(out))
+    o = np.argsort(nd.owner, kind="stable")
+    own = nd.owner[o]
+
+    def tris(js: np.ndarray) -> np.ndarray:
+        lo, hi = np.searchsorted(own, js), np.searchsorted(own, js + 1)
+        return nd.tri[np.concatenate([o[a:b] for a, b in zip(lo.tolist(), hi.tolist(),
+                                                              strict=True)])]
+
+    def long_(js: np.ndarray) -> bool:
+        t = tris(js)
+        return bool(len(t)) and long_plan(np.column_stack((t[:, 0::2].ravel(),
+                                                           t[:, 1::2].ravel())))
+    for k in np.unique(nd.place[is_flag]).tolist():
+        mine = np.flatnonzero(is_flag & (nd.place == k))
+        out[mine] = long_(mine)
+    if law is None or grid is None:
         return out
-    tri_of = nd.owner
-    for k in np.unique(nd.place[cand]).tolist():
-        mine = cand[nd.place[cand] == k]
-        t = nd.tri[np.isin(tri_of, mine)]
-        if long_plan(np.column_stack((t[:, 0::2].ravel(), t[:, 1::2].ravel()))):
+    from ..law.tables import storey_m
+    carried = np.fromiter((str(r) in piers for r in rid), dtype=bool, count=len(out))
+    storey = storey_m(law)
+    top = np.fromiter((float(nd.shapes[k].max_y[c]) for k, c in
+                       zip(nd.place.tolist(), nd.comp.tolist(), strict=True)),
+                      dtype=float, count=len(out)) + nd.rows.lift[nd.place]
+    # one model is one UNIT (its placements at one anchor: a converted
+    # model is one file per texture); a row in none is its own
+    key = np.fromiter((unit_of.get(str(r), len(units) + int(k)) for r, k in
+                       zip(rid, nd.place.tolist(), strict=True)), dtype=np.int64, count=len(out))
+    memo: dict = {}
+    for mine in _guideways(nd, ((nd.bottom >= storey) | carried) & ~is_flag, key, long_):
+        # THE SECTION HALFWAY UP (``elevated_deck``): between its zero and
+        # its underside (a storey, for a model whose plate stands on its
+        # own piers), what another model crosses it with stands under the
+        # deck (its own piers are the guideway's)
+        y = 0.5 * max(float(nd.bottom[mine].min()), storey)
+        cross = (nd.bottom <= y) & (top >= y) & (key != key[mine[0]])
+        # MOST of its plan over open ground ("more than half", as
+        # ``deck_profile`` reads a deck on piers): its stations stand in
+        # their buildings, the runs between them over the ground
+        if _open_under(nd, mine, cross, tris, grid, memo) < 0.5:
             out[mine] = True
     return out
+
+
+def _guideways(nd: _t.Any, up: np.ndarray, key: np.ndarray, long_: _t.Callable
+               ) -> list[np.ndarray]:
+    """Per model (``key``: its unit), its nodes ``up`` (over their zero)
+    when their plan is long (``long_``); a plan box shorter than the deck's
+    least length is not read."""
+    from .deck_profile import DECK_MIN_LENGTH_M
+    out = []
+    cand = np.flatnonzero(up)
+    for k in np.unique(key[cand]).tolist():
+        mine = cand[key[cand] == k]
+        b = nd.box[mine]
+        if np.hypot(b[:, 2].max() - b[:, 0].min(), b[:, 3].max() - b[:, 1].min()) < DECK_MIN_LENGTH_M:
+            continue
+        # each body long on its own: a guideway is its beams, never a roof
+        # or a hall a long model also holds
+        bd = np.hypot(b[:, 2] - b[:, 0], b[:, 3] - b[:, 1])
+        mine = np.asarray([j for j, d in zip(mine.tolist(), bd.tolist(), strict=True)
+                           if d >= DECK_MIN_LENGTH_M and long_(np.array([j]))], dtype=np.int64)
+        if len(mine) and long_(mine):
+            out.append(mine)
+    return out
+
+
+def _open_under(nd: _t.Any, mine: np.ndarray, ground: np.ndarray, tris: _t.Callable,
+                grid: _t.Any, memo: dict) -> float:
+    """The share of the link-grid cells of the nodes ``mine`` under which
+    the nodes ``ground`` (crossing its section) stand: each placement's
+    plan trace HOLE-FILLED, as ``elevated_deck`` reads one file's (a wall
+    is a line in plan; its ring fills to the building's plan, a pier's
+    outline to the pier).  ``memo``: (placement, its nodes) -> filled
+    cells."""
+    keys = _cells_of(tris(mine), grid)
+    if not len(keys):
+        return 1.0
+    b, bx = nd.box[mine], nd.box
+    near = np.flatnonzero(ground & (bx[:, 0] <= b[:, 2].max()) & (bx[:, 2] >= b[:, 0].min())
+                          & (bx[:, 1] <= b[:, 3].max()) & (bx[:, 3] >= b[:, 1].min()))
+    under = np.zeros(len(keys), dtype=bool)
+    for k in np.unique(nd.place[near]).tolist():
+        js = np.flatnonzero(ground & (nd.place == k))
+        at = (k, js.tobytes())
+        if at not in memo:
+            memo[at] = _filled(_cells_of(tris(js), grid))
+        under |= np.isin(keys, memo[at])
+    return float(under.mean())
+
+
+def _filled(keys: np.ndarray) -> np.ndarray:
+    """The cells ``keys`` with the holes they enclose."""
+    from scipy import ndimage as ndi
+    if not len(keys):
+        return keys
+    r, c = _rc(keys)
+    img = np.zeros((int(r.max() - r.min()) + 3, int(c.max() - c.min()) + 3), bool)
+    img[r - r.min() + 1, c - c.min() + 1] = True
+    rr, cc = np.nonzero(ndi.binary_fill_holes(img))
+    return _key(rr + r.min() - 1, cc + c.min() - 1)
 
 
 def subset(nd: _t.Any, keep: np.ndarray) -> _t.Any:

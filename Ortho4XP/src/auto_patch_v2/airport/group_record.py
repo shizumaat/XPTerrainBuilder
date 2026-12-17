@@ -509,25 +509,26 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     members_of, _agl, feet = _members_of(part, groups)
     cls = _classes(airport, seat, members_of)
     from .author_ground import AuthorGround
-    from .group_frame import flat_lifts, member_zeros, pid_p, reference_lift, references
+    from .group_frame import frames_of, member_zeros, pid_p, reference_lift
     p_of, u_of = pid_p(airport)
     area = {int(p.pid): float(p.area_m2) for u in part.units for m in u.members for p in m.parts}
-    refs = references(groups, area, p_of, u_of)
+    # THE GROUPS' ONE FRAME, read once with the maps (``group_frame.frames_of``;
+    # spec group-relative-heights §5): the rows here, the cluster maps there
+    frames = getattr(airport, "group_frames", None)
+    if frames is None or dict(frames.gid) != {int(q): int(g) for q, g in groups.items()}:
+        frames = frames_of(airport, law, groups)
+    refs = dict(frames.ref)
     ref = refs if framed else None
-    # THE FLAT FRAME, ONE DATUM (owner RULINGS 2026-12-13d (1); ``group_frame``)
     zeros = member_zeros(part.units)
-    steps: dict = {}
-    lifts = {gid: flat_lifts(qs, area, p_of, u_of, zeros, steps)
-             for gid, qs in _pids_by_group(groups).items()}
     # the pack author's own ground (one-pad review 2026-12-15 §3 witness (1))
     author = AuthorGround(airport) if framed else None
     over_pack = ({gid: reference_lift(qs, area, u_of, zeros)
                   for gid, qs in _pids_by_group(groups).items()} if author else {})
-    stats["steps"] = steps
+    stats["steps"] = dict(frames.steps)
 
     def lift(gid: int, q: int) -> float:
-        """Part ``q``'s move into group ``gid``'s frame (I1, flat: 13d)."""
-        return lifts.get(gid, {}).get(q, 0.0) if framed else 0.0
+        """Part ``q``'s move into group ``gid``'s frame (I1; ``frames``)."""
+        return float(frames.lift.get(q, 0.0)) if framed else 0.0
     kw = _ul.water_law(law)
     split, storey = float(kw["split_m"]), float(kw["storey"])
     pkw = {"split_m": split, "storey": storey, "min_m2": float(kw["level_min_m2"]),
@@ -543,6 +544,7 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     ukeys = _keys_of(by_map)
     contacts = _ul.group_contacts(airport, by_map, ref)
     water = _ul._water_cells(airport, by_water, ref)
+    stats["frame_agree"] = _frame_agree(airport, by_water, groups, refs, lift)
     to_ll = _projector(airport.frame)
     to_xy = None
     if getattr(airport.frame, "crs", None):
@@ -768,6 +770,33 @@ def _seeds(members_of: _t.Mapping[int, list], cls: _t.Mapping[int, str],
     return seeds
 
 
+def _frame_agree(airport: _t.Any, by_water: _t.Mapping[tuple, int],
+                 groups: _t.Mapping[int, int], refs: _t.Mapping[int, float],
+                 lift: _t.Callable[[int, int], float]) -> dict:
+    """THE FRAME AGREEMENT COUNTER (spec group-relative-heights §5): per
+    water map of a group, the height its reference part's row stands at in
+    the map (``zero - P_ref``) less where the group's rows stand it
+    (``lift``); ``off`` the maps over 0.01 m, ``foreign`` those read in
+    another group's frame (their reference in no group or another)."""
+    water = getattr(airport, "water", None) or {}
+    out = {"maps": 0, "off": 0, "foreign": 0, "worst": []}
+    for key, gid in by_water.items():
+        w = water.get(key)
+        r = int(getattr(w, "ref_pid", -1))
+        if w is None or w.zero is None or gid not in refs:
+            continue
+        out["maps"] += 1
+        if groups.get(r) != gid:
+            out["foreign"] += 1
+            continue
+        d = float(w.zero) - float(refs[gid]) - lift(gid, r)
+        if abs(d) > 0.01:
+            out["off"] += 1
+            out["worst"].append((round(d, 3), gid, str(key)[:60]))
+    out["worst"] = sorted(out["worst"], key=lambda t: -abs(t[0]))[:10]
+    return out
+
+
 def _families(members_of: _t.Mapping[int, list], reads: _t.Mapping[int, tuple],
               p_of: _t.Mapping[int, float], u_of: _t.Mapping[int, int],
               refs: _t.Mapping[int, float]) -> dict:
@@ -953,4 +982,13 @@ def log_line(icao: str, records: _t.Sequence[GroupRecord], stats: _t.Mapping) ->
             + f"); levels lower {lv[('lower', True)]}+{lv[('lower', False)]} unwitnessed, "
               f"upper {lv[('upper', True)]}+{lv[('upper', False)]} unwitnessed; door lines "
               f"{sum(1 for r in records if r.door_line is not None)}; "
+              f"{_agree_text(stats.get('frame_agree'))}"
               f"{stats.get('seconds', 0.0):.2f} s (reader {stats.get('reader_s', 0.0):.2f} s)")
+
+
+def _agree_text(fa: "_t.Mapping | None") -> str:
+    """The log's frame-agreement clause (:func:`_frame_agree`)."""
+    if not fa:
+        return ""
+    return (f"frames: {fa['off']} of {fa['maps']} map(s) off their rows over 0.01 m, "
+            f"{fa['foreign']} foreign; ")

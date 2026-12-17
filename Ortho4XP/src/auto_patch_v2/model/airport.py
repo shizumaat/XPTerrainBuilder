@@ -626,6 +626,11 @@ class Airport:
     #: keyed as :attr:`undersides`; the seat groups' levels are read off it
     #: (``airport/underside_levels.water_levels``).  ``None`` = not derived.
     water: "dict | None" = None
+    #: THE FRAME OF EVERY GROUP (spec group-relative-heights-architecture
+    #: -20261217 §5; ``airport/group_frame.GroupFrames``), read once with
+    #: the maps; the group records write their rows in it.  ``None`` = not
+    #: derived (the records read it themselves).
+    group_frames: _t.Any = None
     #: THE GROUP RECORDS (spec beta12-seating-core §2; ``model/group_record``,
     #: built once at the pack stage by ``airport/group_record.build``): one
     #: per footprint-view group after connector parting.  ``None`` = not

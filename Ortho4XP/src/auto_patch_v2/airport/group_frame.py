@@ -51,10 +51,11 @@ Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
 
 import collections
+import dataclasses as _dc
 import typing as _t
 
 __all__ = ["pid_p", "reference", "references", "self_placed", "member_zeros", "flat_lifts",
-           "reference_lift"]
+           "reference_lift", "GroupFrames", "frames_of", "cluster_lifts"]
 
 
 def _dem_at(airport: _t.Any, lat: float, lon: float) -> "float | None":
@@ -245,3 +246,74 @@ def self_placed(units: _t.Sequence[_t.Any], box: _t.Mapping[int, tuple],
         if gap <= reach_m:
             out.add(ui)
     return frozenset(out)
+
+
+@_dc.dataclass(frozen=True)
+class GroupFrames:
+    """THE FRAME OF EVERY GROUP, read ONCE (spec
+    ``group-relative-heights-architecture-20261217.md`` §5): ``lift`` (pid
+    -> the move of the part's ``y`` over its member's ``zero_y`` into its
+    group's frame, :func:`flat_lifts`), ``ref`` (gid -> ``P_ref``), ``gid``
+    (pid -> its seat group) and ``steps`` (unit -> ``(step, margin_m)``).
+    The rows (``group_record``) and the cluster maps (``unit_underside``)
+    read this one record, so a family's map stands where its rows do."""
+
+    lift: _t.Mapping[int, float]
+    ref: _t.Mapping[int, float]
+    gid: _t.Mapping[int, int]
+    steps: _t.Mapping[int, tuple]
+
+    def base(self, q: int, p_of: _t.Mapping[int, float]) -> float:
+        """The height the zero of part ``q``'s member stands at: its
+        group's ``P_ref`` plus its lift, else (no group) its own ``P``."""
+        g = self.gid.get(q)
+        if g is None or g not in self.ref:
+            return float(p_of[q])
+        return float(self.ref[g]) + float(self.lift.get(q, 0.0))
+
+
+def _by_group(groups: _t.Mapping[int, int]) -> dict[int, list[int]]:
+    out: dict[int, list[int]] = collections.defaultdict(list)
+    for q, g in groups.items():
+        out[int(g)].append(int(q))
+    return out
+
+
+def frames_of(airport: _t.Any, law: _t.Any,
+              groups: "_t.Mapping[int, int] | None" = None) -> GroupFrames:
+    """:class:`GroupFrames` of ``airport``'s seat groups
+    (``group_routing.seat_groups``, or ``groups``: pid -> gid)."""
+    part = getattr(airport, "partition", None)
+    units = getattr(part, "units", ()) or ()
+    if groups is None:
+        from .group_routing import seat_groups
+        groups = seat_groups(airport, law)[0]
+    p_of, u_of = pid_p(airport, units)
+    area = {int(p.pid): float(p.area_m2) for u in units for m in u.members for p in m.parts}
+    zeros = member_zeros(units)
+    lift: dict[int, float] = {}
+    steps: dict = {}
+    for _g, qs in _by_group(groups).items():
+        lift.update(flat_lifts(qs, area, p_of, u_of, zeros, steps))
+    return GroupFrames(lift, references(groups, area, p_of, u_of),
+                       {int(q): int(g) for q, g in groups.items()}, steps)
+
+
+def cluster_lifts(qs: _t.Sequence[int], area: _t.Mapping[int, float],
+                  p_of: _t.Mapping[int, float], u_of: _t.Mapping[int, int],
+                  zeros: _t.Mapping[int, tuple[float, float, bool]],
+                  frames: "GroupFrames | None") -> tuple[float, dict[int, float], "int | None"]:
+    """``(zero, pid -> lift, reference part)`` of one cluster's map (spec §5):
+    the map is read in its reference part's group frame, its zero the height
+    that part's member zero stands at (:meth:`GroupFrames.base`), every part
+    moved by its own base less that zero -- so ``zero - P_ref`` plus a
+    part's in-map lift is its row's lift, the frame the rows are written in.
+    A cluster whose reference stands in no group keeps the flat frame of its
+    own parts on its reference's ``P``."""
+    r = _reference_part(qs, area, u_of)
+    if r is None:
+        return 0.0, {}, None
+    if frames is None or r not in frames.gid:
+        return float(p_of[r]), flat_lifts(qs, area, p_of, u_of, zeros), r
+    zero = frames.base(r, p_of)
+    return zero, {int(q): frames.base(int(q), p_of) - zero for q in qs if int(q) in p_of}, r

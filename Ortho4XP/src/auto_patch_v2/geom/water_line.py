@@ -83,6 +83,9 @@ class WaterLayers:
     #: (``geom/underside_map.underside``), the group record's seat cells;
     #: ``None`` where the cluster's own map is already in it
     seat: object = None
+    #: the part whose member zero stands at :attr:`zero`
+    #: (``group_frame.cluster_lifts``; ``-1``: unset)
+    ref_pid: int = -1
 
     @property
     def wl(self) -> np.ndarray:

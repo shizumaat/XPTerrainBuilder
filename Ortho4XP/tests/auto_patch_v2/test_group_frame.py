@@ -120,3 +120,34 @@ def test_one_datum_for_every_row_of_a_group():
     p_of, u_of = gf.pid_p(None, units)
     lift = gf.flat_lifts([1, 2], {1: 9.0, 2: 1.0}, p_of, u_of, gf.member_zeros(units))
     assert lift == {1: 0.0, 2: 0.0}
+
+
+def _part_area(units, area):
+    for u in units:
+        for m in u.members:
+            for p in m.parts:
+                p.area_m2 = area[p.pid]
+    return types.SimpleNamespace(partition=types.SimpleNamespace(units=units))
+
+
+def test_a_clusters_map_stands_where_its_rows_do():
+    """Spec group-relative-heights §5 (S2): a one-family cluster inside a
+    several-family group is read in the GROUP's frame -- its map's zero
+    less ``P_ref`` is its rows' lift (0 on the flat frame), never its own
+    anchor's ground less the reference's (the -4 m the maps stood at)."""
+    units = [_fam(100.0, 0.0, [1, 2]), _fam(96.0, 0.0, [3]), _fam(90.0, 0.0, [4])]
+    ap = _part_area(units, {1: 50.0, 2: 50.0, 3: 20.0, 4: 5.0})
+    fr = gf.frames_of(ap, None, {1: 7, 2: 7, 3: 7})
+    assert fr.ref == {7: 100.0} and fr.lift == {1: 0.0, 2: 0.0, 3: 0.0}
+    p_of, u_of = gf.pid_p(ap)
+    zeros = gf.member_zeros(units)
+    area = {1: 50.0, 2: 50.0, 3: 20.0, 4: 5.0}
+    zero, lift, r = gf.cluster_lifts([3], area, p_of, u_of, zeros, fr)
+    assert (zero, lift, r) == (100.0, {3: 0.0}, 3)
+    assert zero - fr.ref[7] == fr.lift[3]
+    # a cluster with an ungrouped part keeps that part on its own ground
+    zero, lift, r = gf.cluster_lifts([3, 4], area, p_of, u_of, zeros, fr)
+    assert (zero, lift) == (100.0, {3: 0.0, 4: -10.0})
+    # a cluster whose reference is in no group keeps its own flat frame
+    zero, lift, r = gf.cluster_lifts([4], area, p_of, u_of, zeros, fr)
+    assert (zero, lift, r) == (90.0, {4: 0.0}, 4)

@@ -120,6 +120,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.isolated_seat",
     "auto_patch_v2.airport.level_base",
     "auto_patch_v2.airport.line_bend",
+    "auto_patch_v2.airport.line_node_seat",  # group_frame._line_members: the root rule (lgroupheights3)
     "auto_patch_v2.airport.line_object",
     "auto_patch_v2.airport.line_solidity",
     "auto_patch_v2.airport.msl_feet",
@@ -158,6 +159,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.pack_work",
     "auto_patch_v2.airport.pad_block_seat",
     "auto_patch_v2.airport.pavement_end_plate",
+    "auto_patch_v2.airport.pier_line",  # group_frame._line_members: the root rule (lgroupheights3)
     "auto_patch_v2.airport.pit_decks",
     "auto_patch_v2.airport.pit_frame",
     "auto_patch_v2.airport.placement_atom",

@@ -4685,9 +4685,16 @@ for _stages, _names in (
 # lgroupheights3 (RULINGS 2026-12-17a AMENDED (2')): group_frame.frames_of
 # reads the group steps (airport/group_blocks) on the plans and the airside
 # (airport/group_perimeter, airport/unit_perimeter) and the DEM's class
-# (law/inset_class), all imported inside it, wherever group_frame is reached
+# (law/inset_class) and the guideway members no root may hold
+# (airport/pier_line), all imported inside it, wherever group_frame is reached
 for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.airport.group_frame" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
             "airport.group_blocks airport.group_perimeter airport.unit_perimeter "
             "law.inset_class")}))
+# lguideway3 (RULINGS 2026-12-17b rules H, I): the pier predicate
+# (airport/pier_line) outline_links reads, and the line-node seat it reaches
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if {"auto_patch_v2.airport.group_frame", "auto_patch_v2.airport.outline_links"} & set(_mods_of):
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+            "airport.pier_line airport.line_node_seat")}))

@@ -212,12 +212,8 @@ def _never_root(qs: _t.Sequence[int], node: _t.Mapping[int, tuple],
 def _line_members(airport: _t.Any) -> frozenset[int]:
     """The part ids of every guideway span and LINE NODE stamped on the
     airport's partition (``pier_line.guideway_members``, lane lguideway3,
-    spec ``guideway-misses-spec-20261217`` rule I); none until that module
-    lands in this tree."""
-    try:
-        from .pier_line import guideway_members
-    except ImportError:
-        return frozenset()
+    spec ``guideway-misses-spec-20261217`` rule I)."""
+    from .pier_line import guideway_members
     return guideway_members(getattr(airport, "partition", None))
 
 

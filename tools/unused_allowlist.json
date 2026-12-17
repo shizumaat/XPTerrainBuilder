@@ -693,10 +693,5 @@
   "path": "Ortho4XP/src/O4_Qt_Map_Host.py",
   "name": "MapHostLayers",
   "reason": "the SceneryMapKit host protocol (#2444, owner 2026-12-16): the Qt mirror of the map-host seam XPAirportBuilder implements; typed against, never called"
- },
- {
-  "path": "Ortho4XP/src/auto_patch_v2/airport/pier_line.py",
-  "name": "guideway_members",
-  "reason": "RULINGS 2026-12-17a AMENDED (7) / 12-17b I: the ONE membership a group root choice excludes (guideway spans and line nodes); its production reader is the root choice of lane lgroupheights2, landing with or after this lane; test_outline_groups pins it"
  }
 ]

@@ -1646,9 +1646,11 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     if deck_warp is not None and splits:
         # #2144 P2: ONE pass over the final bodies, after the touch pass
         from . import deck_profile as _dpf
+        from .connector_warp import guideway_spans
         splits, _touch["deck_warp"] = _dpf.warp_decks(
             splits, plan, counts, law=deck_warp, surface=surface,
-            cut_log=_cut_log, write=write, connectors=_touch.get("connectors", ()))
+            cut_log=_cut_log, write=write, connectors=_touch.get("connectors", ()),
+            guideways=guideway_spans(plan, _groups))
     if line_ribbon is not None and splits:
         # RULINGS 2026-12-01g: ONE pass over the final bodies, before the bar
         from . import line_bend as _lbend

@@ -403,17 +403,20 @@ def _span(zero: float, p: _t.Any) -> tuple[float, float]:
 
 
 def _contact(pc: _Piece, polys: _t.Sequence[tuple], tree: _t.Any, deck: _t.Sequence[tuple],
-             pieces: _t.Sequence[_Piece], reach_m: float) -> list:
+             pieces: _t.Sequence[_Piece], reach_m: float, authored: bool = False) -> list:
     """Where ``pc`` touches the deck: each deck part ring within ``reach_m``
     of one of its part rings in plan, the two DRAWN height spans no more
     than ``touch_graph.VETO_M`` apart -- that deck part's plan within
-    ``reach_m`` of the building part."""
+    ``reach_m`` of the building part.  ``authored``: the two AUTHORED
+    spans (one anchor: each frame's lift), for two pieces seated apart."""
     from .touch_graph import VETO_M
     out = []
     for g, p in polys:
         for di in tree.query(g, predicate="dwithin", distance=reach_m).tolist():
             dg, dp, dk = deck[di]
-            (a0, a1), (b0, b1) = _span(pieces[dk].zero, dp), _span(pc.zero, p)
+            za, zb = ((pieces[dk].datum[2], pc.datum[2]) if authored
+                      else (pieces[dk].zero, pc.zero))
+            (a0, a1), (b0, b1) = _span(za, dp), _span(zb, p)
             if max(a0, b0) - min(a1, b1) <= VETO_M:
                 part = dg.intersection(g.buffer(reach_m))
                 out.append(part if not part.is_empty else g)
@@ -737,11 +740,14 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
                law: _WarpLaw, surface: "_t.Callable | None" = None,
                cut_log: "_t.Mapping[int, tuple] | None" = None,
                write: bool = False,
-               connectors: _t.Sequence[tuple[int, str]] = ()) -> tuple[list, list]:
+               connectors: _t.Sequence[tuple[int, str]] = (),
+               guideways: _t.Sequence[tuple] = ()) -> tuple[list, list]:
     """``(splits, table)``: every connected group touching buildings at two
-    levels warped (module doc), and every CONNECTOR the touch pass found
-    between two seats (``connectors``: ``(record, body id)``,
-    ``connector_warp``); one table row per group it read."""
+    levels warped (module doc), every cut GUIDEWAY span between the
+    stations it meets (``guideways``: ``connector_warp.guideway_spans``)
+    and every CONNECTOR the touch pass found between two seats
+    (``connectors``: ``(record, body id)``, ``connector_warp``); one table
+    row per group it read."""
     from .touch_graph import local_metres
     from .touch_seat import _recut, _renamed_riders
     splits = list(splits)
@@ -774,6 +780,21 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
             continue
         grouped.update(ks)
         _warp_group(ctx, gid, ks, nodes + feet, riders, feet, z0, law)
+    # guideway spec 2026-12-17 rule D (12-04c restored): a cut GUIDEWAY span
+    # tilts between the stations it meets, under the rail cap
+    if guideways:
+        from .connector_warp import guideway_groups
+        for gid, ks, nodes, riders, z0 in guideway_groups(pieces, guideways, xy, law,
+                                                          grouped):
+            grouped.update(ks)
+            if len(nodes) < 2:          # rule E: listed, never silent
+                table.append({"group": gid, "bodies": len(ks), "zero": round(z0, 3),
+                              "nodes": [[round(d, 3), pieces[c].name] for d, _g, c in nodes],
+                              "guideway": True, "refused": "nodes"})
+                counts["warp_refused_nodes"] = counts.get("warp_refused_nodes", 0) + 1
+                continue
+            _warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
+            table[-1]["guideway"] = True
     # RULINGS 2026-11-18h (3): a connector between two seats, under the shear cap
     if law.connector_grade_max > 0.0 and connectors:
         from .connector_warp import connector_groups

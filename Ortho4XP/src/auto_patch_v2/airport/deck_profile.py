@@ -788,10 +788,12 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
                                                           grouped):
             grouped.update(ks)
             if len(nodes) < 2:          # rule E: listed, never silent
-                table.append({"group": gid, "bodies": len(ks), "zero": round(z0, 3),
+                why = "nodes" if ks else "bodies"
+                table.append({"group": gid, "bodies": len(ks), "guideway": True,
                               "nodes": [[round(d, 3), pieces[c].name] for d, _g, c in nodes],
-                              "guideway": True, "refused": "nodes"})
-                counts["warp_refused_nodes"] = counts.get("warp_refused_nodes", 0) + 1
+                              **({"zero": round(z0, 3)} if ks else {"touching": int(z0)}),
+                              "refused": why})
+                counts[f"warp_refused_{why}"] = counts.get(f"warp_refused_{why}", 0) + 1
                 continue
             _warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
             table[-1]["guideway"] = True

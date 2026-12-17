@@ -195,11 +195,14 @@ def guideway_groups(pieces: _t.Sequence[_t.Any], spans: _t.Sequence[tuple], xy: 
     """``(group id, [piece], nodes, riders, zero)`` of every guideway span
     of ``spans`` (:func:`guideway_spans`) not already in a deck group
     (``skip``), whatever its nodes (the caller lists a span with fewer
-    than two: rule E)."""
+    than two: rule E).  A span with no body of its own here (its file
+    kept whole, or its bodies in a deck group) yields ``ks`` empty and
+    ``zero`` the count of bodies touching it, so the caller lists it."""
     for name, span, ends in spans:
         ks = [k for k, pc in enumerate(pieces)
               if k not in skip and _pids(pc) and _pids(pc) <= span]
         if not ks:
+            yield (name, [], [], [], float(sum(1 for pc in pieces if _pids(pc) & span)))
             continue
         files = {(pieces[k].frame, pieces[k].name) for k in ks}
         riders = [k for k, pc in enumerate(pieces) if k not in skip and k not in ks

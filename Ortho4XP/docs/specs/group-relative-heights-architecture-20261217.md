@@ -331,3 +331,78 @@ Not verified in this review:
 - `tools/harness/frames.py` and `tools/docq.py` are not under `Ortho4XP/tools` in the worktree this
   scout ran in (`tools/docq.py` at the repo root was used); frames were read from `docs/frames.jsonl`
   diffs on the two lane branches.
+
+## Addendum A — 2026-12-17, owner 16:16Z (RULINGS 2026-12-17a): the DEM-free chooser; S1 measured
+
+O3 ("else flat") is REPLACED. There is no flat-frame fallback and no step 0 by default.
+
+### A.1 The chooser (replaces the "otherwise step 0" branch of §4.3)
+
+For child block B touching parent A, the candidates are unchanged: the models' own floor
+levels. The choice is made by:
+1. **The ground**, only on credible lidar (`law.inset_class.lidar_credible`) and only when the
+   nearest candidate to `want = G(B) − G(A)` beats the runner-up by `step_margin_m` (1.0).
+2. **Otherwise the FILES**, with no elevation read at all:
+   - (a) where the blocks' floors meet or stack — one block's ground line edge to edge with the
+     other's floor (the E4 EDGE reading with one dominant mode) — the step is that level;
+   - (b) else by contact: an airside-contact block (most of its ground-line faces within 1 m of
+     the routed airside pavement, `group_perimeter.airside_near`) stands its ground line on a
+     landside block's MAIN UPPER floor. That is the level holding the most floor area a storey
+     (`low_level_min_step_m`) or more above the landside block's ground line. Two blocks of one
+     contact class are stepped 0 only by (a);
+   - (c) the pads then shape the ground under every building to the chosen levels, coarse DEM or
+     none.
+3. The choice is made once and frozen (O1). Every pair that the files decided is listed in the
+   build log with its rule ((a) or (b)).
+
+### A.2 S1 measured (lane lgroupheights, `tools/group_blocks_probe.py`, frames `lgroupheights/s/`)
+
+KPHX g399 (92 nodes, 71,698 parts). Forced blocks:
+- central = T4CenterEast/West + T4LandsideTermNorth/South;
+- north = TERMINALPIER_A*/B*;
+- south = TERMINALPIER_C*/D*.
+
+G = median DEM under the block's ground-line faces (|y| ≤ 0.6 m). This is NOT the airside
+design surface of §4.2, which is not available before the solve.
+
+| block | airside share | G prod | G 3DEP 1 m | G base .hgt | main upper floor |
+|---|---|---|---|---|---|
+| central | 0.002 | 341.15 | 340.90 | 342.00 | +6.75 |
+| north | 0.945 | 345.40 | 345.53 | 342.58 | +14.25 |
+| south | 0.883 | 343.97 | 344.03 | 342.00 | +9.75 |
+
+Step against central, candidates {0, +6.75}:
+
+| block | production | raw 3DEP | base .hgt (no lidar → files) | DEM withheld (files) |
+|---|---|---|---|---|
+| north | +6.75 (ground, margin 1.75) | +6.75 (ground, 2.51) | +6.75 (files (b)) | +6.75 (files (b)) |
+| south | **0 (ground, margin 1.11)** | +6.75 (files: margin 0.49) | +6.75 (files (b)) | +6.75 (files (b)) |
+
+- **Stop rule fired: the T4 margin is < 1.0 m.** On ground-line G, the south row's margin is
+  0.49 on raw 3DEP. Production passes at 1.11 but picks the OTHER level (0). §3's +5.9 and
+  "3 m of margin" were anchor reads, not ground-line reads.
+- The file chooser alone gives the same two levels {0, +6.75} in all four columns. The ground
+  chooser disagrees with it on the production DEM for the south row.
+
+**Stop rule fired: KPHX does not give the three blocks.** Seam readings (E4) on the engine's
+placed solid geometry, `--pairs`:
+- Central internal pairs: CenterEast|LandsideTermNorth +0.25 dom 3.11; CenterWest|LTN +0.25
+  dom 1.99; LandsideTermSouth|CenterEast +5.50 dom 1.41; LTS|CenterWest 0.00 dom 1.09. The
+  central block does not form.
+- False locks pass dominance:
+  - T4_A1_interior|PIER_A1 −5.50 dom 2.73 (REG, vertex registration: +5.25 at 14 %, no
+    dominant mode);
+  - T4MainGarage|CenterWest 0.00 dom 5.33 on 58 samples.
+- REG on engine solids registers only repeated copies of one model (corridors, bridge spans:
+  0.00 at 54–100 %). Across distinct models it never exceeds 59 % (T4_C2_interior|PIER_C2 0.00).
+- Draped geometry does not change any reading (all vs solid identical).
+
+KATL g124446 was NOT re-measured under the generalised chooser: no S3 code landed, so production
+choices are unchanged (15, 15, 0 per `lkphxlvl/s/steps.txt`). OMDB/LGAV several-family groups
+were not tabulated.
+
+**Next round (a spec decision, not a tuning):**
+- Blocks need a reader other than E4 on engine geometry, or the owner's E3/E5 sources.
+- The ground needs the design surface (§4.2) at airside contacts, not the DEM under ground-line
+  faces, before its margin can be trusted.
+- Until then the files' rule (b) alone meets the owner's "same two levels" bar at T4.

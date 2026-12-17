@@ -2373,7 +2373,7 @@ def _outline_groups(airport, law, icao: str):
         print(f"[{icao}] [connectors]   {ln}")
     for v in got:
         if getattr(v, "line_node", False):
-            print(f"[{icao}] [connectors]   LINE NODE {v.end_a} ({len(v.pids)} parts; rule I)")
+            print(f"[{icao}] [connectors]   LINE NODE {v.resource} ({len(v.pids)} parts; rule I)")
     return _dc.replace(airport, partition=_dc.replace(part, footprint=fv, connectors=got))
 
 

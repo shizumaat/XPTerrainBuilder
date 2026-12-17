@@ -978,8 +978,8 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         g = rename.get(tg)
         if g is not None:
             verdicts.append(ConnectorVerdict(
-                tuple(int(p) for p in view.pids[gids == g].tolist()), "", 0.0, f"g{g}",
-                f"g{g}", 0.0, 0.0, False, False, False, line_node=True))
+                tuple(int(p) for p in view.pids[gids == g].tolist()), f"line_node:g{g}", 0.0,
+                "", "", 0.0, 0.0, False, False, False, line_node=True))
     rid = list(view.riders)
     for j, (row, g) in enumerate(view.riders):
         if g in found and found[g][0] is not None and j < len(out.rider_cells):

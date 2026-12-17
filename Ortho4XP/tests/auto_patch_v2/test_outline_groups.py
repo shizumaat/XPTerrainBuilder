@@ -679,7 +679,8 @@ def test_i_a_core_on_piers_between_two_spans_is_a_line_node(tmp_path):
     plan = types.SimpleNamespace(connectors=verdicts)
     members = guideway_members(plan)
     assert set(nodes[0].pids) <= members and set(spans[0].pids) <= members
-    assert nodes[0].end_a not in {f"g{k}" for k in v.outline.masks}   # no outline, no pad
+    g_node = int(nodes[0].resource.split(":g")[1])
+    assert g_node not in v.outline.masks                                # no outline, no pad
 
 
 def test_i_a_core_on_piers_beside_a_building_is_no_line_node(tmp_path):

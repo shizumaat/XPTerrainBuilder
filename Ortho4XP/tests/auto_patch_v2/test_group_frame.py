@@ -85,7 +85,8 @@ def test_a_self_placed_family_is_one_row_on_its_own_geometry_at_its_ground_line(
 def _fam(anchor_z, agl, pids, zero_y=0.0, floor=False):
     part = [types.SimpleNamespace(pid=q) for q in pids]
     return types.SimpleNamespace(anchor=(0.0, 0.0), anchor_z=anchor_z, agl_m=agl,
-                                 members=[types.SimpleNamespace(id=f"m{pids[0]}", parts=part, zero_y=zero_y,
+                                 members=[types.SimpleNamespace(id=f"m{pids[0]}", parts=part,
+                                                                zero_y=zero_y,
                                                                 floor_zero=floor)])
 
 
@@ -95,7 +96,8 @@ def test_one_datum_for_every_row_of_a_node():
     only its own zero and stood 15 m higher); two families on ground 5 m
     apart with nothing read between them share one height (listed)."""
     units = [types.SimpleNamespace(anchor=(0.0, 0.0), anchor_z=100.0, agl_m=0.0, members=[
-        types.SimpleNamespace(id="a", parts=[types.SimpleNamespace(pid=1, area_m2=9.0)], zero_y=15.0,
+        types.SimpleNamespace(id="a", parts=[types.SimpleNamespace(pid=1, area_m2=9.0)],
+                              zero_y=15.0,
                               floor_zero=True),
         types.SimpleNamespace(id="b", parts=[types.SimpleNamespace(pid=2, area_m2=1.0)], zero_y=0.0,
                               floor_zero=False)])]

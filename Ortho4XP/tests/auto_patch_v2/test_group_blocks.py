@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from auto_patch_v2.airport import group_blocks as gb
 
-R = gb.Rules(min_m2=50.0, storey=3.0, touch_m=0.5, band=0.6, margin=1.0)
+R = gb._Rules(min_m2=50.0, storey=3.0, touch_m=0.5, band=0.6, margin=1.0)
 LAND, AIR, AIR2 = ("unit", 0), ("unit", 1), ("unit", 2)
 
 

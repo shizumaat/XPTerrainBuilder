@@ -13,8 +13,8 @@ below our ground is accepted when the author's ground agrees with it:
   group_frame``): a terrain model's surface stands at ``y + lift`` over the
   pack's ground (its authored plan surfaces, ``terrain_model.plan_grid``:
   the lowest and the highest per cell), the level at ``y + offset`` (the
-  group's frame zero over the pack's ground, ``group_frame.
-  reference_lift``) -- never our DEM, never a model's seat on it;
+  group's frame zero over the pack's ground, ``GroupFrames.over``: the
+  root's) -- never our DEM, never a model's seat on it;
 * the level's cells lie at least :data:`COVER_MIN` over terrain models, and
   over them the median distance from the level to the nearest authored
   surface is within the witness bar (``level_witness.AGREE_M``).

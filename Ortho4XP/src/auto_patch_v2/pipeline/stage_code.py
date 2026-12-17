@@ -4695,6 +4695,7 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 # lguideway3 (RULINGS 2026-12-17b rules H, I): the pier predicate
 # (airport/pier_line) outline_links reads, and the line-node seat it reaches
 for _stage, _mods_of in list(CODE_MODULES.items()):
-    if {"auto_patch_v2.airport.group_frame", "auto_patch_v2.airport.outline_links"} & set(_mods_of):
+    if {"auto_patch_v2.airport.group_frame",
+            "auto_patch_v2.airport.outline_links"} & set(_mods_of):
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
             "airport.pier_line airport.line_node_seat")}))

@@ -14,7 +14,7 @@ the elevation data is credible lidar (owner 2026-12-17T22:02Z, RULINGS
 2026-12-17a AMENDED (2')): see THE GROUND'S PICK.  Elsewhere the files
 choose, so a coarse DEM, or none, gives the files' steps.
 
-THE CLASS of a node (:func:`kind`), read on its own geometry:
+THE CLASS of a node (:func:`_kind`), read on its own geometry:
 
 * ``split``: a frame the airside-floor reader re-zeroed (``floor_zero``,
   spec 2120-F R1): its road at its ground and its apron at its floor ``D``;
@@ -75,7 +75,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Node", "Rules", "Choice", "rules_of", "kind", "choose", "nodes_of"]
+__all__ = ["Node", "rules_of", "choose", "nodes_of"]
 
 #: at most this many ground samples per node (a deterministic stride)
 SAMPLES_MAX = 4000
@@ -121,7 +121,7 @@ class Node:
 
 
 @_dc.dataclass(frozen=True)
-class Rules:
+class _Rules:
     """The law's numbers the chooser reads (:func:`rules_of`)."""
 
     min_m2: float = 50.0
@@ -131,25 +131,25 @@ class Rules:
     margin: float = 1.0
 
 
-def rules_of(law: _t.Any) -> Rules:
-    """:class:`Rules` from the law (module doc's keys); defaults without one."""
+def rules_of(law: _t.Any) -> _Rules:
+    """:class:`_Rules` from the law (module doc's keys); defaults without one."""
     if law is None:
-        return Rules()
+        return _Rules()
     from ..law.tables import footprint_touch_m
     s = law.tables.structures
     bp = s.building_pad
-    return Rules(float(bp.level_min_m2), float(bp.low_level_min_step_m),
+    return _Rules(float(bp.level_min_m2), float(bp.low_level_min_step_m),
                  footprint_touch_m(law), float(s.basin.contact_band_m),
                  float(bp.group_step_margin_m))
 
 
-def _ground_line(n: Node, r: Rules) -> "float | None":
+def _ground_line(n: Node, r: _Rules) -> "float | None":
     """The node's ground line: its lowest level of at least ``min_m2``."""
     got = [h for h, a in n.levels.items() if a >= r.min_m2]
     return min(got) if got else None
 
 
-def kind(n: Node, r: Rules) -> str:
+def _kind(n: Node, r: _Rules) -> str:
     """The node's class (module doc)."""
     if n.split is not None:
         return "split"
@@ -159,7 +159,7 @@ def kind(n: Node, r: Rules) -> str:
     return "airside" if n.edge > AIRSIDE_EDGE_MIN else "landside"
 
 
-def _apron_of(n: Node, r: Rules) -> float:
+def _apron_of(n: Node, r: _Rules) -> float:
     """The node's own airside level: its lowest level whose face lies mostly
     near the airside (a wall's top, a deck), else its ground line, else 0."""
     for h in sorted(n.levels):
@@ -170,7 +170,7 @@ def _apron_of(n: Node, r: Rules) -> float:
     return 0.0 if g is None else float(g)
 
 
-def _upper(nodes: _t.Sequence[Node], r: Rules) -> "float | None":
+def _upper(nodes: _t.Sequence[Node], r: _Rules) -> "float | None":
     """THE MAIN UPPER FLOOR of landside nodes (module doc, rule 3), pooled:
     the level of most face a storey or more over their ground line, read
     over that ground line, with a level a storey or more over it (a floor
@@ -187,7 +187,7 @@ def _upper(nodes: _t.Sequence[Node], r: Rules) -> "float | None":
 
 
 @_dc.dataclass(frozen=True)
-class Choice:
+class _Choice:
     """The files' choice for one group: ``offset`` (node -> the height of its
     ground in the group's frame, the root's ground 0), ``rule`` (node -> the
     rule that placed it, ``root`` for the root), ``root``, ``kinds`` and ``picks`` (node
@@ -248,9 +248,9 @@ class _Comps:
         return out
 
 
-def _same(a: Node, ka: str, b: Node, kb: str, r: Rules
+def _same(a: Node, ka: str, b: Node, kb: str, r: _Rules
           ) -> "tuple[float, str, frozenset] | None":
-    """Rules 1-2 (module doc) for a touching pair: ``(the files' step, rule,
+    """_Rules 1-2 (module doc) for a touching pair: ``(the files' step, rule,
     the candidates)``, or ``None``.  Next to a split frame the candidates
     are its ``{0, D}`` (the road, or its floor); else only 0."""
     road = {"landside", "split"}
@@ -286,7 +286,7 @@ def _ground_of(keys: _t.Iterable[_t.Hashable], nodes: _t.Mapping, kinds: _t.Mapp
 
 
 def _pick(files: float, cands: _t.Iterable[float], want: "float | None",
-          r: Rules) -> tuple[float, "float | None"]:
+          r: _Rules) -> tuple[float, "float | None"]:
     """THE GROUND'S PICK (module doc): ``(step, margin)`` -- the candidate
     nearest ``want`` when it beats the runner-up by ``r.margin``, else the
     files' step; ``margin`` ``None`` where the ground was not asked (one
@@ -300,7 +300,7 @@ def _pick(files: float, cands: _t.Iterable[float], want: "float | None",
 
 
 def _decide(c: "_Comps", a: _t.Hashable, b: _t.Hashable, files: float, cands: _t.Iterable[float],
-            rule: str, want: "float | None", r: Rules) -> bool:
+            rule: str, want: "float | None", r: _Rules) -> bool:
     """Join ``b`` over ``a`` at the files' step or the ground's pick
     (:func:`_pick`); the rule says who chose: ``rule/ground`` (the ground,
     off the files' step), ``rule/margin`` (the ground inside the margin:
@@ -315,14 +315,14 @@ def _decide(c: "_Comps", a: _t.Hashable, b: _t.Hashable, files: float, cands: _t
 
 
 def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
-           contents: _t.Mapping[_t.Hashable, _t.Hashable], r: Rules,
-           never_root: _t.Container = frozenset()) -> Choice:
+           contents: _t.Mapping[_t.Hashable, _t.Hashable], r: _Rules,
+           never_root: _t.Container = frozenset()) -> _Choice:
     """THE STEP between the nodes of one group and its ROOT (module doc);
     ``touches`` the touching node pairs, ``contents`` elevated node -> the
     grounded node whose plan holds it, ``never_root`` the nodes the line
     reader flags (guideway members, line nodes: 12-17a AMENDED (7))."""
     keys = sorted(nodes, key=str)
-    kinds = {k: kind(nodes[k], r) for k in keys}
+    kinds = {k: _kind(nodes[k], r) for k in keys}
     pairs = sorted({tuple(sorted(p, key=str)) for p in touches if p[0] != p[1]
                     and p[0] in nodes and p[1] in nodes}, key=str)
     nb: dict = collections.defaultdict(set)
@@ -343,11 +343,11 @@ def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
         c.join(root, k, 0.0, "none")
     base = c.off[root]
     rule = c.rules_from(root)
-    return Choice({k: round(c.off[k] - base, 6) for k in keys}, rule, root, kinds,
+    return _Choice({k: round(c.off[k] - base, 6) for k in keys}, rule, root, kinds,
                   dict(c.picks))
 
 
-def _contact(nodes, kinds, nb, c: _Comps, r: Rules) -> None:
+def _contact(nodes, kinds, nb, c: _Comps, r: _Rules) -> None:
     """Rule 3: the group's road and apron.  Every pure-landside component
     stands on the road (the largest one's ground), every pure-airside one on
     the apron: the main upper floor of the landside nodes the airside nodes
@@ -444,7 +444,7 @@ def _root(nodes, kinds, c: _Comps, never_root: _t.Container = frozenset()) -> _t
 
 def nodes_of(members: _t.Mapping[_t.Hashable, _t.Sequence[tuple]],
              geometry: "_t.Callable | None", near: "_t.Callable | None",
-             outline: "_t.Callable | None", r: Rules,
+             outline: "_t.Callable | None", r: _Rules,
              dem: "_t.Callable | None" = None) -> tuple[dict, set, dict]:
     """``(nodes, touches, contents)`` of one group (module doc):
     ``members`` node -> rows ``(member, lift, area, split D or None)``, the
@@ -480,7 +480,7 @@ def nodes_of(members: _t.Mapping[_t.Hashable, _t.Sequence[tuple]],
     return nodes, *_touches(nodes, r)
 
 
-def _touches(nodes: _t.Mapping, r: Rules) -> tuple[set, dict]:
+def _touches(nodes: _t.Mapping, r: _Rules) -> tuple[set, dict]:
     """``(touching node pairs, contents)`` on the nodes' plans (module doc)."""
     import shapely
     ks = [k for k in sorted(nodes, key=str)
@@ -489,11 +489,11 @@ def _touches(nodes: _t.Mapping, r: Rules) -> tuple[set, dict]:
                if shapely.dwithin(nodes[a].outline, nodes[b].outline, r.touch_m)}
     contents: dict = {}
     for a in ks:
-        if kind(nodes[a], r) != "elevated":
+        if _kind(nodes[a], r) != "elevated":
             continue
         oa = nodes[a].outline
         best = max(((float(shapely.area(shapely.intersection(oa, nodes[b].outline))), str(b), b)
-                    for b in ks if b != a and kind(nodes[b], r) != "elevated"), default=None)
+                    for b in ks if b != a and _kind(nodes[b], r) != "elevated"), default=None)
         if best is not None and best[0] >= 0.5 * max(float(shapely.area(oa)), 1e-9):
             contents[a] = best[2]
     return touches, contents
@@ -524,7 +524,7 @@ def _sample(dem: "_t.Callable | None", pts: np.ndarray) -> tuple:
     return tuple(round(float(v), 3) for v in z[np.isfinite(z)])
 
 
-def _read(t: np.ndarray, near: "_t.Callable | None", r: Rules
+def _read(t: np.ndarray, near: "_t.Callable | None", r: _Rules
           ) -> tuple[dict, dict, float, dict, np.ndarray]:
     """``(levels, near levels, grounded share, cover, grounded cell
     centres)`` of triangles ``t``."""
@@ -555,7 +555,7 @@ def _read(t: np.ndarray, near: "_t.Callable | None", r: Rules
             round(grounded, 4), _cover(g, t[hz, :, :2].mean(axis=1), h, ar, r), cells)
 
 
-def _cover(g: _t.Any, cen: np.ndarray, h: np.ndarray, ar: np.ndarray, r: Rules) -> dict:
+def _cover(g: _t.Any, cen: np.ndarray, h: np.ndarray, ar: np.ndarray, r: _Rules) -> dict:
     """level -> the share of its faces (by area) whose plan cell in ``g``
     rises a storey or more over it."""
     if g is None or not len(h):

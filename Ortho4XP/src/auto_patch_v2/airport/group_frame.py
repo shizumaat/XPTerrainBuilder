@@ -178,7 +178,7 @@ def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, t
                  zero: _t.Mapping[int, float], area: _t.Mapping[int, float],
                  found: "tuple | None", r: _t.Any,
                  never: "frozenset[int]" = frozenset()) -> tuple[dict[int, float], int, _t.Any]:
-    """``(pid -> lift, root part, Choice)`` of one group: every part's member
+    """``(pid -> lift, root part, _Choice)`` of one group: every part's member
     zero at its node's step plus its own zero, less the root part's
     (``group_blocks.choose``; ``found`` its ``(nodes, touches, contents)``,
     ``None`` with no geometry read: every node on one ground; ``never``
@@ -401,7 +401,8 @@ def step_lines(icao: str, frames: "GroupFrames | None") -> list[str]:
         return []
     by: dict[int, list] = collections.defaultdict(list)
     for (g, k), (s, rule, pick) in sorted(frames.steps.items(), key=str):
-        why = "" if pick is None else f" (files {pick[0]:+.2f} want {pick[2]:+.2f} margin {pick[3]:.2f})"
+        why = ("" if pick is None else
+               f" (files {pick[0]:+.2f} want {pick[2]:+.2f} margin {pick[3]:.2f})")
         by[g].append(f"{k[0]} {k[1]} {rule} {s:+.2f}{why}")
     return [f"[{icao}] [groups] g{g} root pid {frames.root.get(g)}: steps "
             + "; ".join(v[:12]) + (f" (+{len(v) - 12} more)" if len(v) > 12 else "")

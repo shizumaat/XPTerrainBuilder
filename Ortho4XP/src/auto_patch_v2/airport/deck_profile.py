@@ -796,6 +796,12 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
         for gid, ks, nodes, riders, z0 in guideway_groups(pieces, guideways, xy, law,
                                                           grouped):
             grouped.update(ks)
+            if len(nodes) == 1 and ks:
+                # rule J: a line with one station only is HELD at that
+                # station's displacement, listed "one node"
+                _warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
+                table[-1].update(guideway=True, held="one node")
+                continue
             if len(nodes) < 2:          # rule E: listed, never silent
                 why = "nodes" if ks else "bodies"
                 table.append({"group": gid, "bodies": len(ks), "guideway": True,

@@ -531,6 +531,10 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # V3 (#2381): a CUT connector parts its group here as in the patch half
     # (``footprint_unit``, ``placement_family``); it takes no group zero
     _groups, _decks = _fview.cut_view(plan, _groups, connector_span_m, touch_m, counts)
+    # guideway rule I: the line nodes' roots, seated at their authored zero
+    from .line_node_seat import line_roots as _line_roots_of
+    from .line_node_seat import seat_at_authored as _ln_seat
+    _line_roots = _line_roots_of(plan, _groups)
     _pulse.tick("placement: isolated shares")
     _iso = _iso_seat.shares(plan, surface, pads, rims, decks, groups=_groups,
                             reach_m=rigid_reach_m, span_max_m=isolated_span_max_m,
@@ -1322,7 +1326,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             return "soft" if r in _soft_roots else ""    # 12-04a (6), 12-03d
 
         def _seat_chain(record, mm, st_, _brf=_bridge_frame, _air=airside,
-                        _of=open_frame, _fr=free):
+                        _of=open_frame, _fr=free, _agl=float(u.agl_m)):
             """One record's seats (spec one-seat A1/A2).  The class seats
             first -- an airside deck, an open frame, a pack cut's decks, a
             bridge (12-04a (5)/(6)); a bridge frame's record ends there.
@@ -1345,11 +1349,15 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             record = _group_zero(record, mm, _gw, _gz1, counts, _oz.ANY_FRAME,
                                  tol_m=_oz.TOL_M, surface=surface, solo=_gz1_solo,
                                  led=_gz_led, root_of=_rt)
+
+            def _on_line(b, _m=mm):
+                return bool(_line_roots) and _member_root(b, _m) in _line_roots
+            record = _ln_seat(record, mm, _on_line, _agl)               # rule I
             if _of and not _plate_led(mm):
                 return record
             return _weld_own_ground(                                     # #1146
                 record, mm, st_.cutter, counts, follow_own=_follow_own(mm),  # 12-03d
-                fixed=lambda b, _m=mm: _rigid(b, _m))
+                fixed=lambda b, _m=mm: _rigid(b, _m) or _on_line(b, _m))
 
         def _tag_own(record, mm):
             """The grouped bodies routed by class marked as such (census)."""
@@ -1631,6 +1639,14 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         if r.placement_id in _mem and _member_root(b, _mem[r.placement_id]) in _one
         and not _oz.tag_of(b.anchor.reason))
     counts["one_zero_rigid_bodies"] = len(_rigid_keys)
+    # guideway rule I: a line node's bodies stay at their authored zero
+    _line_keys = frozenset(
+        (str(r.placement_id), int(b.body_id)) for r in splits for b in r.bodies
+        if _line_roots and r.placement_id in _mem
+        and _member_root(b, _mem[r.placement_id]) in _line_roots)
+    if _line_keys:
+        counts["line_node_bodies"] = len(_line_keys)
+        _rigid_keys = _rigid_keys | _line_keys
     for _s in _one.values():                    # every source, the chain's included
         _k = f"one_zero_groups_{_s.source.split(':', 1)[0]}"
         counts[_k] = counts.get(_k, 0) + (_s.source == "first_seat")

@@ -342,8 +342,8 @@ lgroupheights2, not after, or the root choice will re-derive it.
 - Whether the 13 m float is visible in the handed-over KPHX build: needs
   the integration build (`tools/harness/build_airport.py KPHX --tile 33
   -113`, then `drawn_gate.py KPHX --site` at 33.43570,-112.02077) or a
-  sim read at the SkyTrain's wide stretch east of the 44th Street
-  station. Not built (scout).
+  sim read at the two wide SkyTrain track stretches on piers west of
+  Terminal 3 (landmark name not verified). Not built (scout).
 - KATL, LGAV placement replays were not rerun; KMCI, CYYZ, HECA only
   through the rule H/I simulation.
 - The first spec's five link-law twin names were not re-checked.

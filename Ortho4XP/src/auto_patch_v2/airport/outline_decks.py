@@ -92,7 +92,7 @@ def subset(nd: _t.Any, keep: np.ndarray) -> _t.Any:
     t = keep[nd.owner]
     return _dc.replace(nd, place=nd.place[idx], comp=nd.comp[idx], box=nd.box[idx],
                        pick=nd.pick[idx], bottom=nd.bottom[idx], tri=nd.tri[t],
-                       owner=new[nd.owner[t]])
+                       owner=new[nd.owner[t]], tri_y=nd.tri_y[t])
 
 
 def merged(a: _t.Any, b: _t.Any, keep: np.ndarray, deck: np.ndarray) -> tuple:
@@ -144,16 +144,18 @@ def _around(tab: tuple, keys: np.ndarray) -> np.ndarray:
     return np.stack([_look(tab, keys + o) for o in _OFFS], axis=1).reshape(len(keys), 9)
 
 
-def _cells_of(tri: np.ndarray, grid: _t.Any) -> np.ndarray:
-    """The link-grid cells (keys) of points every ``grid.step`` / 2 over
-    the frame triangles ``tri`` ``(t, 6)``, corners included."""
+def samples_of(tri: np.ndarray, grid: _t.Any) -> tuple[np.ndarray, np.ndarray]:
+    """``(cell keys, triangle index)`` of points every ``grid.step`` / 2
+    over the frame triangles ``tri`` ``(t, 6)``, corners included, on the
+    link grid (a cell may repeat)."""
     if not len(tri):
-        return np.zeros(0, np.int64)
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
     h = grid.step / 2.0
     a, b, c = tri[:, 0:2], tri[:, 2:4], tri[:, 4:6]
     edge = np.max([np.hypot(*(b - a).T), np.hypot(*(c - a).T), np.hypot(*(c - b).T)], axis=0)
     n = np.maximum(1, np.ceil(edge / h).astype(np.int64))
-    pts = [a, b, c]
+    ti = np.arange(len(tri))
+    pts, own = [a, b, c], [ti, ti, ti]
     for k in np.unique(n[n >= 2]).tolist():
         i, j = np.meshgrid(np.arange(k + 1), np.arange(k + 1), indexing="ij")
         ok = i + j <= k
@@ -162,9 +164,15 @@ def _cells_of(tri: np.ndarray, grid: _t.Any) -> np.ndarray:
         aa, ba, ca = a[at], (b - a)[at], (c - a)[at]
         pts.append((aa[:, None, :] + u[None, :, None] * ba[:, None, :]
                     + v[None, :, None] * ca[:, None, :]).reshape(-1, 2))
+        own.append(np.repeat(ti[at], len(u)))
     p = np.concatenate(pts)
     r, cc = grid.cells(p[:, 0], p[:, 1], grid.step)
-    return np.unique(_key(r, cc))
+    return _key(r, cc), np.concatenate(own)
+
+
+def _cells_of(tri: np.ndarray, grid: _t.Any) -> np.ndarray:
+    """The link-grid cells (keys) of :func:`samples_of` (each once)."""
+    return np.unique(samples_of(tri, grid)[0])
 
 
 def _body_cells(nd: _t.Any, js: _t.Sequence[int], grid: _t.Any) -> dict[int, np.ndarray]:

@@ -20,14 +20,27 @@ body) stand for:
 highest raised bottom and the highest carried plate of the bodies there
 (``-inf``: none); :func:`reader` reads them, and the hanging lines' own
 cells, back at grid cells.  The storey is applied by the reader's caller.
-Nothing here names a pack, an object or an airport."""
+
+THE COLUMN OVER EACH CELL (guideway spec 2026-12-17 §2, the per-cell
+reading): a per-body or per-file reading fails on a model split over many
+files at one anchor (pieces from far under to far over the unit's zero),
+so :func:`columns` keeps, per link-grid cell and per placement ANCHOR, the
+lowest and the highest ``y`` (over the anchor's ground, lift included:
+``outline_nodes._Nodes.tri_y``) of every body triangle sampled there;
+:func:`column_reader` adds each anchor's ground on the DEM it is handed
+and reads, per cell, the lowest and the highest surface in absolute
+height -- an X-Plane single-file model and an msfs2xp per-texture split
+read the same.  Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
 
 import typing as _t
 
 import numpy as np
 
-__all__ = ["lift", "reader"]
+__all__ = ["lift", "reader", "columns", "column_reader"]
+
+#: the triangles one :func:`columns` pass samples at once
+_CHUNK = 200_000
 
 
 def _node_heights(nd: _t.Any, cache: _t.Any, law: _t.Any) -> tuple[np.ndarray, np.ndarray]:
@@ -87,7 +100,7 @@ def reader(support: tuple) -> "_t.Callable | None":
     if not support:
         return None
     from .outline_decks import _key
-    keys, ry, cy, hang = support
+    keys, ry, cy, hang = support[:4]
 
     def read(rows: np.ndarray, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         k = _key(rows, cols)
@@ -98,4 +111,91 @@ def reader(support: tuple) -> "_t.Callable | None":
         i = np.clip(np.searchsorted(keys, k), 0, len(keys) - 1)
         hit = keys[i] == k
         return body, np.where(hit, ry[i], -np.inf), np.where(hit, cy[i], -np.inf)
+    return read
+
+
+def _fold(k: np.ndarray, a: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> tuple:
+    """``(k, a, lo, hi)`` once per ``(k, a)``: the lowest ``lo``, the
+    highest ``hi``."""
+    if not len(k):
+        return k, a, lo, hi
+    o = np.lexsort((a, k))
+    k, a, lo, hi = k[o], a[o], lo[o], hi[o]
+    at = np.flatnonzero(np.r_[True, (k[1:] != k[:-1]) | (a[1:] != a[:-1])])
+    return k[at], a[at], np.minimum.reduceat(lo, at), np.maximum.reduceat(hi, at)
+
+
+def _near(tri: np.ndarray, grid: _t.Any, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
+    """The triangles ``tri`` ``(t, 6)`` whose plan box holds one of the
+    cells ``(rows, cols)`` (a summed table over the cells' box)."""
+    r0, c0 = int(rows.min()), int(cols.min())
+    sat = np.zeros((int(rows.max()) - r0 + 2, int(cols.max()) - c0 + 2), np.int32)
+    sat[rows - r0 + 1, cols - c0 + 1] = 1
+    sat = sat.cumsum(0).cumsum(1)
+    r, c = grid.cells(tri[:, 0::2].ravel(), tri[:, 1::2].ravel(), grid.step)
+    r, c = r.reshape(-1, 3) - r0, c.reshape(-1, 3) - c0
+    hi_r, hi_c = sat.shape[0] - 2, sat.shape[1] - 2
+    a0 = np.clip(r.min(1), 0, hi_r + 1)
+    a1 = np.clip(r.max(1) + 1, 0, hi_r + 1)
+    b0 = np.clip(c.min(1), 0, hi_c + 1)
+    b1 = np.clip(c.max(1) + 1, 0, hi_c + 1)
+    return np.flatnonzero(sat[a1, b1] - sat[a0, b1] - sat[a1, b0] + sat[a0, b0] > 0)
+
+
+def columns(nd: _t.Any, grid: _t.Any, rows: np.ndarray, cols: np.ndarray) -> tuple:
+    """``(cell keys, anchor index, lowest y, highest y, anchor rows, anchor
+    cols)``: per link-grid cell of ``(rows, cols)`` (the cells the link
+    test reads, ``outline_links.link_cells``) and placement anchor the body
+    triangles' ``y`` range there over the anchor's ground (module doc),
+    sorted by cell; ``()`` for nodes read without their heights or no
+    cell."""
+    from .outline_decks import _key, samples_of
+    if not len(nd.tri) or len(nd.tri_y) != len(nd.tri) or not len(rows):
+        return ()
+    want = np.unique(_key(rows, cols))
+    xy = np.asarray(nd.rows.xy, dtype=float).reshape(-1, 2)
+    ar, ac = grid.cells(xy[:, 0], xy[:, 1], grid.step)
+    ua, a_of = np.unique(_key(ar, ac), return_inverse=True)
+    a_node = a_of.ravel()[nd.place]
+    near = _near(nd.tri, grid, np.asarray(rows, np.int64), np.asarray(cols, np.int64))
+    out = [(np.zeros(0, np.int64),) * 2 + (np.zeros(0),) * 2]
+    for s in range(0, len(near), _CHUNK):
+        ts = near[s:s + _CHUNK]
+        k, t = samples_of(nd.tri[ts], grid)
+        t = ts[t]
+        i = np.clip(np.searchsorted(want, k), 0, len(want) - 1)
+        ok = want[i] == k
+        k, t = k[ok], t[ok]
+        out.append(_fold(k, a_node[nd.owner[t]], nd.tri_y[t, 0], nd.tri_y[t, 1]))
+    k, a, lo, hi = _fold(*(np.concatenate(x) for x in zip(*out, strict=True)))
+    from .outline_decks import _rc
+    rr, cc = _rc(ua)
+    return k, a.astype(np.int32), lo.astype(np.float32), hi.astype(np.float32), rr, cc
+
+
+def column_reader(support: tuple, ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray]
+                  ) -> "_t.Callable | None":
+    """``f(rows, cols) -> (has a body, lowest, highest)`` in absolute height
+    at global link-grid cells (``nan`` where no body stands), each
+    anchor's ground read by ``ground(rows, cols)`` (module doc); ``None``
+    for an outline drawn without :func:`columns`."""
+    if len(support) < 5 or not support[4]:
+        return None
+    from .outline_decks import _key
+    k, a, lo, hi, ar, ac = support[4]
+    g = np.asarray(ground(ar, ac), dtype=float)[a]
+    lo, hi = lo + g, hi + g
+    at = np.flatnonzero(np.r_[True, k[1:] != k[:-1]]) if len(k) else np.zeros(0, np.int64)
+    keys = k[at]
+    low = np.minimum.reduceat(lo, at) if len(k) else lo
+    top = np.maximum.reduceat(hi, at) if len(k) else hi
+
+    def read(rows: np.ndarray, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        q = _key(rows, cols)
+        if not len(keys):
+            none = np.full(len(q), np.nan)
+            return np.zeros(len(q), bool), none, none.copy()
+        i = np.clip(np.searchsorted(keys, q), 0, len(keys) - 1)
+        hit = keys[i] == q
+        return hit, np.where(hit, low[i], np.nan), np.where(hit, top[i], np.nan)
     return read

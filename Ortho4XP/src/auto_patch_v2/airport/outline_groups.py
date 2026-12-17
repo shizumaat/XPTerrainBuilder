@@ -446,7 +446,8 @@ class Outline:
     #: the frame's CRS (``model.frame.Frame.crs``): :meth:`rings_ll`
     crs: str = ""
     #: what carries each cell: ``outline_support.lift``'s ``(keys, raised,
-    #: carried)`` and the hanging lines' own cells (keys); ``()``: not read
+    #: carried)``, the hanging lines' own cells (keys) and the bodies'
+    #: columns (``outline_support.columns``); ``()``: not read
     support: tuple = ()
 
     def mask(self, gid: int) -> "tuple[int, int, np.ndarray] | None":
@@ -741,15 +742,30 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
     n_c = (int(ras.cols.max()) + 1 if len(ras.cols) else 1) // grid.level + 1
     level = _level(nd, grid, (n_r, n_c), float(og.link_level_piece_max_m2))
     from .outline_decks import _key
-    from .outline_support import lift
+    from .outline_support import columns, lift
     hang = np.setdiff1d(_key(hr, hc), _key(ras.rows[keep], ras.cols[keep]))
+    lr, lc = _link_cells(masks, law)
     out = Outline(grid, masks, area, level.astype(np.float32), cells,
                   np.asarray(rcells, np.int64).reshape(-1, 2),
                   crs=str(getattr(airport.frame, "crs", "") or ""),
-                  support=(*lift(nd, cache, law, grid), hang))
+                  support=(*lift(nd, cache, law, grid), hang, columns(nd, grid, lr, lc)))
     return FootprintView(pids, gids, kd, np.zeros(n, bool), contents, n_ground,
                          time.perf_counter() - t0, _star(pids, gids), bridged=True,
                          chains=(), outline=out, riders=tuple(riders))
+
+
+def _link_cells(masks: _t.Mapping[int, tuple], law: _t.Any) -> tuple[np.ndarray, np.ndarray]:
+    """``(rows, cols)``: every group's link cells
+    (``outline_links.link_cells``) on the global link grid."""
+    from .outline_links import link_cells, link_rules
+    r = link_rules(law)
+    rr, cc = [np.zeros(0, np.int64)], [np.zeros(0, np.int64)]
+    for r0, c0, h, w, bits in masks.values():
+        m = np.unpackbits(np.frombuffer(bits, np.uint8), count=h * w).reshape(h, w)
+        a, b = link_cells(m.astype(bool), r0, c0, r)
+        rr.append(a)
+        cc.append(b)
+    return np.concatenate(rr), np.concatenate(cc)
 
 
 def _star(pids: np.ndarray, gids: np.ndarray) -> np.ndarray:
@@ -765,7 +781,7 @@ def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: 
     of ``gids`` big enough to hold a link (module doc), on ``airport``'s
     DEM."""
     from . import outline_links as _ol
-    from .outline_support import reader
+    from .outline_support import column_reader, reader
     r = _ol.link_rules(law)
     support = reader(getattr(outline, "support", ()))
     g = outline.grid
@@ -778,6 +794,7 @@ def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: 
             return np.asarray(many(e, n), dtype=float)
         return np.array([dem.z(float(a), float(b)) for a, b in zip(e, n, strict=True)])
     level = np.asarray(outline.level, dtype=float)
+    column = column_reader(getattr(outline, "support", ()) or (), ground)
     out: dict[int, tuple] = {}
     for gid in gids:
         got = outline.mask(gid)
@@ -786,7 +803,7 @@ def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: 
         r0, c0, m = got
         if m.sum() <= r.group_min:
             continue
-        lm, links = _ol.split(m, r0, c0, level, ground, r, support)
+        lm, links = _ol.split(m, r0, c0, level, ground, r, support, column)
         if links or lm is not None:
             out[int(gid)] = (lm, links)
     return out
@@ -864,7 +881,8 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         verdicts.append(ConnectorVerdict(
             pids, "", round(q.gap_m, 3), f"g{rename.get(ends[0], ends[0])}",
             f"g{rename.get(ends[1], ends[1])}",
-            round(abs(q.dz), 3) if q.dz is not None else 0.0, 0.0, False, False, False))
+            round(abs(q.dz), 3) if q.dz is not None else 0.0, 0.0, False, False, False,
+            guideway=bool(getattr(q, "guideway", False))))
     rid = list(view.riders)
     for j, (row, g) in enumerate(view.riders):
         if g in found and found[g][0] is not None and j < len(out.rider_cells):

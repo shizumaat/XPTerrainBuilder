@@ -509,3 +509,100 @@ def test_a_hanging_line_no_group_takes_is_free(tmp_path):
     ap, units, _w, cache = _scene(tmp_path, [("a", [BLD], (), (0, 0)), ("slab", [far], (), (0, 0))])
     v, _ = _groups(ap, units, cache)
     assert v.group_of()[1] == FREE
+
+
+# ── GUIDEWAY SPANS (spec guideway-recognition-20261217 §2, §3 A/B/F; owner
+# 2026-12-17T15:38Z "they can only be elevated by a line of piers, and
+# their narrow width should be a strong clue") ──────────────────────────
+
+STA_A = (0.0, 40.0, 0.0, 10.0, -40.0, 0.0)
+STA_B = (100.0, 140.0, 0.0, 10.0, -40.0, 0.0)
+
+
+def _stations(tmp_path, track, step_m):
+    """Two 40 x 40 m stations 60 m apart, our ground under the second
+    ``step_m`` higher; ``track`` the files ``(name, boxes)`` between them,
+    each at the stations' anchor (one model split over several files)."""
+    objs = [("a", [STA_A], (), (0, 0)), *((n, b, (), (0, 0)) for n, b in track),
+            ("b", [STA_B], (), (0, 0))]
+    return _scene(tmp_path, objs, lambda x, y: np.where(x > 70.0, step_m, 0.0))
+
+
+def _piers(y0, y1):
+    return [(x, x + 1.0, y0, y1, -21.0, -20.0) for x in np.arange(45.0, 96.0, 10.0)]
+
+
+def _split(tmp_path, track, step_m):
+    ap, units, _w, cache = _stations(tmp_path, track, step_m)
+    v, verdicts = _groups(ap, units, cache, split=True)
+    g = v.group_of()
+    return v, verdicts, g, [q for _g, q in v.outline.links]
+
+
+def test_a_guideway_on_piers_cuts_between_stations_a_metre_apart(tmp_path):
+    # the KPHX SkyTrain shape: the track split over three files at one
+    # anchor, its deck clear over the ground on a line of piers whose feet
+    # reach 15 m under the ground (the pack's own level there reads a
+    # trench).  Two stations a metre apart join by the storey rule; a
+    # guideway span never joins two groups (12-14d): cut
+    track = [("deck", [(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]),
+             ("beam", [(40.0, 100.0, 8.0, 9.0, -21.0, -19.0)]),
+             ("piers", _piers(-15.0, 8.0))]
+    v, verdicts, g, links = _split(tmp_path, track, 1.0)
+    assert len(verdicts) == 1 and verdicts[0].guideway and not verdicts[0].solid
+    q = next(q for q in links if q.split)
+    assert q.guideway and not q.sunk and abs(q.dz) < 3.0
+    assert q.need - min(q.need_a, q.need_b) > 3.0        # its level reads a trench
+    assert q.column[3] >= 2 and q.column[2] <= 0.2       # a line of piers, open under
+    assert g[0] != g[max(g)]
+
+
+def test_the_same_track_at_grade_is_no_guideway(tmp_path):
+    # §3 rule B / owner call 3: a track on the ground is no guideway; within
+    # a storey its stations stay one group
+    track = [("deck", [(40.0, 100.0, 0.0, 1.0, -22.0, -18.0)])]
+    v, verdicts, g, links = _split(tmp_path, track, 1.0)
+    assert not verdicts and not any(q.guideway for q in links)
+    assert g[0] == g[max(g)]
+
+
+def test_a_wall_standing_between_two_cores_a_storey_apart_cuts(tmp_path):
+    # the KPHX taxiway bridge wing wall (REG206): its foot hangs under our
+    # ground (the pack's level reads a trench) but it stands 9 m over the
+    # ground: no trench, the storey rule cuts it; no guideway (no piers)
+    track = [("wall", [(40.0, 100.0, -10.0, 9.0, -21.0, -17.0)])]
+    v, verdicts, g, links = _split(tmp_path, track, 5.0)
+    q = next(q for q in links if q.gap_m > 30.0)
+    assert q.split and not q.sunk and not q.guideway and q.column[1] > 0.5
+    assert len(verdicts) == 1 and not verdicts[0].guideway
+
+
+def test_a_pierless_high_link_keeps_the_storey_rule(tmp_path):
+    # OMDB REG26 (d_6): a link clear over the ground with no support at all
+    # is no guideway: within a storey its buildings join
+    track = [("deck", [(40.0, 100.0, 10.0, 11.0, -22.0, -18.0)])]
+    v, verdicts, g, links = _split(tmp_path, track, 1.0)
+    assert not verdicts and not any(q.guideway for q in links)
+    assert g[0] == g[max(g)]
+
+
+def test_a_sky_bridge_on_walls_keeps_the_storey_rule(tmp_path):
+    # KPHX REG212 (the T4 sky bridge, supports 0.37): a span whose supports
+    # cover more than [bridge] deck_pier_footprint_max of it is no guideway
+    walls = [(x, x + 6.0, 0.0, 8.0, -22.0, -18.0) for x in (45.0, 60.0, 75.0, 88.0)]
+    track = [("deck", [(40.0, 100.0, 8.0, 9.0, -22.0, -18.0)]), ("walls", walls)]
+    v, verdicts, g, links = _split(tmp_path, track, 1.0)
+    q = next(q for q in links if q.gap_m > 30.0)
+    assert not q.guideway and q.column[2] > 0.2
+    assert not verdicts and g[0] == g[max(g)]
+
+
+def test_a_wide_bridge_deck_is_a_building_core(tmp_path):
+    # §3 F: a taxiway bridge (30 m wide, wing walls) fails NARROW: it is a
+    # core of its own, abutting both stations at one level -- no link, no
+    # guideway, one group
+    deck = (40.0, 100.0, 6.0, 7.0, -36.0, -4.0)
+    wings = [(40.0, 100.0, 0.0, 6.0, -36.0, -35.0), (40.0, 100.0, 0.0, 6.0, -5.0, -4.0)]
+    v, verdicts, g, links = _split(tmp_path, [("bridge", [deck, *wings])], 0.0)
+    assert not verdicts and not any(q.guideway for q in links)
+    assert g[0] == g[max(g)]

@@ -367,3 +367,26 @@ def test_a_free_pad_no_level_serves_is_named_with_its_two_rows(law):
     assert (b, both) == ("b", [floor, roof])
     assert (lo, hi) == (pytest.approx(10.8), pytest.approx(9.6))
     assert unserved_pads(groups, {7, 8}, [], [_dc.replace(floor, lo=9.7), roof, *near], 0.01) == []
+
+
+def test_a_weld_reads_the_pad_it_meets_never_the_pad_sharing_its_corner(law):
+    """HECA building71/74 (lhecakey): free pads ``b`` and ``d`` share a
+    corner; way 1 serves ``b``, only a pack piece no road touches meets ``d``
+    at that corner.  The weld is ``d``'s: it votes for ``d``, and holds
+    nothing while ``d`` has no served level (was ``KeyError`` on ``d``'s far
+    rim vertex, the corner reading ``b``)."""
+    from auto_patch_v2.constraints.free_pads import free_groups, touched_groups, weld_groups
+    from auto_patch_v2.model.planar import pad_block
+    airport, pm = _world(law, [("building", "b", box(200, 300, 300, 400)),
+                               ("building", "d", box(100, 400, 200, 500)),
+                               ("service_road", "small_roads:-1", box(300, 346, 500, 354)),
+                               ("groundside_pavement", "gap:0", box(160, 360, 198, 398))],
+                         {1: ((500.0, 350.0), (250.0, 350.0))})
+    assert _of(pm, "b") & _of(pm, "d")
+    _got, rep, _t = _join(law, airport, pm, {})
+    d = [c for c in rep["welds"] if pad_block(pm.faces[c.other].ref) == "d"]
+    assert d and rep["served"].keys() == {"b"}
+    groups = free_groups(pm, law, rep["fixed"], ())
+    assert {g.blocks for g, c in weld_groups(pm, groups, d)} == {("d",)}
+    touched = touched_groups(pm, groups, (), rep["welds"])
+    assert sorted((v, f) for _p, v, f in touched["d"]) == sorted((c.v, c.face) for c in d)

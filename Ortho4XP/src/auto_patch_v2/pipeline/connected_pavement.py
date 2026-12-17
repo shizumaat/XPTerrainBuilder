@@ -36,7 +36,7 @@ import typing as _t
 from ..airport.pad_exits import road_touch
 from ..constraints.agp_level import pad_deltas
 from ..constraints.free_pads import (free_groups, served_levels, touched_groups,
-                                     unserved_pads)
+                                     unserved_pads, weld_groups)
 from ..constraints.gap_follow import (BehindStep, connected_pavement, contact_rows,
                                       reach_m)
 from ..constraints.pad_frontage_gs import GEN_GS
@@ -240,9 +240,11 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     served = served_levels(pm, groups, touched, target, whole)
     pads = {v: z + y for b, z in served.items() for v, y in groups[b].at.items()}
     n = len(rep["holds"])
+    welds = weld_groups(pm, groups, rep["welds"])
     built = pavement_windows(pm, law, {**fixed, **pads}, {**rep, "holds": [*rep["holds"], *(
-        (c.v, (1.0 - c.t) * pads[c.a] + c.t * pads[c.b], c.cap * c.d, pm.faces[c.other].ref)
-        for c in rep["welds"] if c.a in pads)]}, chords, grade, touch.stubs)
+        (c.v, served[g.blocks[0]] + (1.0 - c.t) * g.at[c.a] + c.t * g.at[c.b], c.cap * c.d,
+         pm.faces[c.other].ref) for g, c in welds if g.blocks[0] in served)]},
+        chords, grade, touch.stubs)
     lift: dict[int, float] = {}
     for v, t in target.items():
         w, b = whole.get(v), built.get(v)
@@ -263,7 +265,7 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     rep["windows"], rep["stubs"], rep["fixed"] = whole, touch.stubs, fixed
     rep["design_tol_m"] = float(design(law).hard_tol_m)
     rep["unserved"] = unserved_pads(
-        groups, rep["followers"], rep["welds"],
+        groups, rep["followers"], welds,
         (r for r in cs.rows() if ruling_head(r) in heads), rep["design_tol_m"])
     return (ConstraintSet.from_rows([*cs.rows(), *rows]),
             _lot_targets(pm, law, rep, target), rep)

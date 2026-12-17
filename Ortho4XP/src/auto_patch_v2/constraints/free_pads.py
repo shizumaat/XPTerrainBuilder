@@ -30,8 +30,8 @@ from ..model.planar import PlanarMap, face_vertex_set, is_bank_ref, pad_block
 from .group_seat import FREE
 from .pads import pad_fronts_airside
 
-__all__ = ["FreeGroup", "free_groups", "touched_groups", "served_levels",
-           "unserved_pads"]
+__all__ = ["FreeGroup", "free_groups", "weld_groups", "touched_groups",
+           "served_levels", "unserved_pads"]
 
 
 class FreeGroup(_t.NamedTuple):
@@ -75,6 +75,20 @@ def free_groups(planar: PlanarMap, law: Law, fixed: _t.Container[int],
     return out
 
 
+def weld_groups(planar: PlanarMap, groups: _t.Mapping[str, FreeGroup],
+                welds: _t.Iterable) -> list[tuple[FreeGroup, _t.Any]]:
+    """``[(the free group, the contact)]`` of every ``welds`` contact
+    (``gap_follow.Contact``): the group of the pad face it meets
+    (``other``), never of a rim vertex -- two free pads share a corner, and
+    the corner reads both."""
+    out = []
+    for c in welds:
+        g = groups.get(pad_block(planar.faces[c.other].ref))
+        if g is not None:
+            out.append((g, c))
+    return out
+
+
 def touched_groups(planar: PlanarMap, groups: _t.Mapping[str, FreeGroup], pavement,
                    welds: _t.Iterable) -> dict[str, list[tuple[int, int, int]]]:
     """``{the group's first block: [(pad vertex, pavement vertex, pavement
@@ -86,8 +100,8 @@ def touched_groups(planar: PlanarMap, groups: _t.Mapping[str, FreeGroup], paveme
         for v in sorted(face_vertex_set(planar, f)):
             if v in at:
                 out.setdefault(at[v], []).append((v, v, f.id))
-    for c in welds:
-        out.setdefault(at[c.a], []).append((c.a if c.t <= 0.5 else c.b, c.v, c.face))
+    for g, c in weld_groups(planar, groups, welds):
+        out.setdefault(g.blocks[0], []).append((c.a if c.t <= 0.5 else c.b, c.v, c.face))
     return out
 
 
@@ -136,7 +150,8 @@ def unserved_pads(groups: _t.Mapping[str, FreeGroup], followers: _t.Container[in
                   welds: _t.Iterable, rows: _t.Iterable, tol_m: float) -> list[tuple]:
     """``[(the group's first block, lo, hi, lo row, hi row)]`` of every free
     pad NO LEVEL serves: the one-vertex bounds of ``rows`` (the hard rows) on
-    its rim, at its ``welds`` (each within ``cap x d``) and one grade cap
+    its rim, at its ``welds`` (:func:`weld_groups`'s pairs, each within
+    ``cap x d``) and one grade cap
     beyond either, read at the group's datum, leave it no interval.  Two rows
     derived on both sides of one pad are a defect of one of them, never the
     pad's."""
@@ -147,10 +162,9 @@ def unserved_pads(groups: _t.Mapping[str, FreeGroup], followers: _t.Container[in
             if v in followers:
                 at.setdefault(v, set()).add((g.blocks[0], y, 0.0))
     rim = {v: next(iter(q)) for v, q in at.items()}
-    for c in welds:
-        if c.a in rim:
-            b, y, _a = rim[c.a]
-            at.setdefault(c.v, set()).add((b, y, c.cap * c.d))
+    for g, c in welds:
+        if c.a in followers:
+            at.setdefault(c.v, set()).add((g.blocks[0], g.at[c.a], c.cap * c.d))
     rows, touch = list(rows), {v: tuple(q) for v, q in at.items()}
     for r in [q for q in rows if isinstance(q, Diff)]:
         for v, n, rel in ((r.a, r.b, float(r.rel)), (r.b, r.a, -float(r.rel))):

@@ -1,0 +1,461 @@
+"""THE FILES CHOOSE THE STEP BETWEEN THE NODES OF A GROUP (owner RULINGS
+2026-12-17a as AMENDED 20:38Z; spec
+``docs/specs/group-relative-heights-architecture-20261217.md`` Addendum A).
+
+A seat group is a rigid assembly of NODES: an anchor family (the
+partition's ``Unit``: its rows are exact to each other) or the group's
+``OBJECT_MSL`` rows (exact to each other by their MSL heights).  Every node
+carries its own heights ``h`` over its DECLARED GROUND: an AGL row's
+``y = 0`` stands ``agl_m`` over it, an MSL node's ground is the origin of
+its largest row.  Between two nodes the step is chosen ONCE, from the
+models' own levels, and the ground (any DEM, lidar included) never chooses
+it -- so the choice is the same on every DEM, coarse or none.
+
+THE CLASS of a node (:func:`kind`), read on its own geometry:
+
+* ``split``: a frame the airside-floor reader re-zeroed (``floor_zero``,
+  spec 2120-F R1): its road at its ground and its apron at its floor ``D``;
+* ``elevated``: no more than ``[bridge] deck_pier_footprint_max`` of its
+  plan cells have their lowest surface within a storey
+  (``[building_pad] low_level_min_step_m``) of its ground -- it stands on
+  piers or over other things and reaches no ground of its own (amendment
+  (7): never a root);
+* else by its PLAN EDGE: ``airside`` when more than
+  :data:`AIRSIDE_EDGE_MIN` of its outline's boundary lies within
+  :data:`AIRSIDE_REACH_M` of the routed airside pavement
+  (``group_perimeter.airside_near``: a concourse ringed by apron),
+  ``landside`` else (a terminal, garage or curb building with the road on
+  its other faces; a flat pack's terminal is one).
+
+THE STEP (:func:`choose`; ``s`` lifts the child's ground over the
+parent's), in this order of trust:
+
+1. ``road``: two touching nodes with a road level (landside, split)
+   stand on the same ground, 0;
+2. ``apron``: two touching nodes with an apron level (airside, split)
+   stand on the same apron; next to a split frame, the candidate of
+   ``{0, D}`` nearest to where the child's own airside level (its lowest
+   level lying mostly near the apron: a wall's top) meets the split's
+   floor;
+3. ``contact``: the group's road (its largest landside component) and
+   its apron components (ONE apron per group) -- the airside ground line
+   on the MAIN UPPER FLOOR of the landside nodes the airside ones touch:
+   the level of most horizontal face a storey or more over their ground
+   line with a level a storey over it (a floor, never the roof), pooled;
+   no such floor: 0, listed;
+4. ``contents`` / ``elevated``: an elevated node lying inside a grounded
+   node's plan stands with it; the rest join their elevated neighbours and
+   stand on the ground of the class most of their touches meet
+   (landside, else airside or split);
+5. ``none``: nothing decides (no touch, no level): 0, LISTED in the log.
+
+THE ROOT (amendment (7)): the group's lowest node that reaches the ground,
+ties to an AGL node over MSL rows, then the most grounded share, then the
+most part area; with no grounded node, the node of most part
+area.  Nothing here names a pack, an object or an airport."""
+from __future__ import annotations
+
+import collections
+import dataclasses as _dc
+import typing as _t
+
+import numpy as np
+
+__all__ = ["Node", "Rules", "Choice", "rules_of", "kind", "choose", "nodes_of"]
+
+#: the levels' bin (m): ``underside_levels.LEVEL_DZ``
+LEVEL_DZ = 0.25
+#: a face is HORIZONTAL when its unit normal's vertical part is at least this
+HORIZONTAL_NY = 0.97
+#: a ground line with at most this share of its face near the airside meets
+#: no apron (``landside``); MEASURED by lane lgroupheights2 on every
+#: several-node group of its nine replay airports (KPHX T4 central 0.00)
+AIRSIDE_EDGE_MIN = 0.5
+#: the airside reach of a face (m): the Addendum's 1 m
+AIRSIDE_REACH_M = 1.0
+
+
+@_dc.dataclass(frozen=True)
+class Node:
+    """One node of a group (module doc): ``levels`` (``h`` bin -> horizontal
+    face area), ``near`` (bin -> that area within reach of the airside),
+    ``grounded`` (the share of its plan cells whose lowest surface is
+    within a storey of its ground; ``None`` with no geometry read),
+    ``split`` (``D`` of a floor-zero frame, else ``None``), ``area`` (its
+    parts' area), ``outline`` (its plan, a shapely geometry, or ``None``)
+    ``edge`` (the share of that plan's boundary within
+    :data:`AIRSIDE_REACH_M` of the routed airside pavement) and ``cover``
+    (level -> the share of its face under a surface a storey or more over
+    it: a floor under a roof)."""
+
+    key: _t.Hashable
+    area: float
+    levels: _t.Mapping[float, float] = _dc.field(default_factory=dict)
+    near: _t.Mapping[float, float] = _dc.field(default_factory=dict)
+    grounded: "float | None" = None
+    split: "float | None" = None
+    outline: _t.Any = None
+    edge: float = 0.0
+    cover: _t.Mapping[float, float] = _dc.field(default_factory=dict)
+
+
+@_dc.dataclass(frozen=True)
+class Rules:
+    """The law's numbers the chooser reads (:func:`rules_of`)."""
+
+    min_m2: float = 50.0
+    storey: float = 3.0
+    touch_m: float = 0.5
+    band: float = 0.6
+
+
+def rules_of(law: _t.Any) -> Rules:
+    """:class:`Rules` from the law (module doc's keys); defaults without one."""
+    if law is None:
+        return Rules()
+    from ..law.tables import footprint_touch_m
+    s = law.tables.structures
+    return Rules(float(s.building_pad.level_min_m2), float(s.building_pad.low_level_min_step_m),
+                 footprint_touch_m(law), float(s.basin.contact_band_m))
+
+
+def _ground_line(n: Node, r: Rules) -> "float | None":
+    """The node's ground line: its lowest level of at least ``min_m2``."""
+    got = [h for h, a in n.levels.items() if a >= r.min_m2]
+    return min(got) if got else None
+
+
+def kind(n: Node, r: Rules) -> str:
+    """The node's class (module doc)."""
+    if n.split is not None:
+        return "split"
+    g = _ground_line(n, r)
+    if g is None or g > r.storey:
+        return "elevated"
+    return "airside" if n.edge > AIRSIDE_EDGE_MIN else "landside"
+
+
+def _apron_of(n: Node, r: Rules) -> float:
+    """The node's own airside level: its lowest level whose face lies mostly
+    near the airside (a wall's top, a deck), else its ground line, else 0."""
+    for h in sorted(n.levels):
+        a = float(n.levels[h])
+        if a > 0 and float(n.near.get(h, 0.0)) > 0.5 * a:
+            return float(h)
+    g = _ground_line(n, r)
+    return 0.0 if g is None else float(g)
+
+
+def _upper(nodes: _t.Sequence[Node], r: Rules) -> "float | None":
+    """THE MAIN UPPER FLOOR of landside nodes (module doc, rule 3), pooled:
+    the level of most face a storey or more over their ground line, read
+    over that ground line, with a level a storey or more over it (a floor
+    under a roof, never the roof itself)."""
+    pool: collections.Counter = collections.Counter()
+    for n in nodes:
+        g = _ground_line(n, r) or 0.0
+        for h, a in n.levels.items():
+            if h - g >= r.storey:
+                pool[float(h)] += float(a)
+    floors = sorted(h for h, a in pool.items() if a >= r.min_m2)
+    got = [(pool[h], -h) for h in floors if floors[-1] - h >= r.storey]
+    return -max(got)[1] if got else None
+
+
+@_dc.dataclass(frozen=True)
+class Choice:
+    """The files' choice for one group: ``offset`` (node -> the height of its
+    ground in the group's frame, the root's ground 0), ``rule`` (node -> the
+    rule that placed it, ``root`` for the root), ``root`` and ``kinds``."""
+
+    offset: _t.Mapping[_t.Hashable, float]
+    rule: _t.Mapping[_t.Hashable, str]
+    root: _t.Hashable
+    kinds: _t.Mapping[_t.Hashable, str]
+
+    def listed(self) -> list:
+        """The nodes the files could not decide (rule ``none``)."""
+        return sorted((k for k, v in self.rule.items() if v == "none"), key=str)
+
+
+class _Comps:
+    """Components of nodes with each node's ground offset in its component."""
+
+    def __init__(self, keys: _t.Iterable[_t.Hashable]) -> None:
+        self.of = {k: k for k in keys}
+        self.off = {k: 0.0 for k in self.of}
+        self.members = {k: [k] for k in self.of}
+        self.rule: dict = {}
+        self.edges: list = []
+
+    def join(self, a: _t.Hashable, b: _t.Hashable, s: float, rule: str) -> bool:
+        """Move ``b``'s component so that ``b``'s ground stands ``s`` over
+        ``a``'s; ``False`` when they are one component already."""
+        ca, cb = self.of[a], self.of[b]
+        if ca == cb:
+            return False
+        shift = self.off[a] + s - self.off[b]
+        for k in self.members[cb]:
+            self.of[k] = ca
+            self.off[k] += shift
+        self.members[ca].extend(self.members.pop(cb))
+        self.rule[b] = rule
+        self.edges.append((a, b, rule))
+        return True
+
+    def rules_from(self, root: _t.Hashable) -> dict:
+        """node -> the rule of the edge that reaches it from ``root``."""
+        nb: dict = collections.defaultdict(list)
+        for a, b, rule in self.edges:
+            nb[a].append((b, rule))
+            nb[b].append((a, rule))
+        out = {root: "root"}
+        todo = [root]
+        while todo:
+            a = todo.pop()
+            for b, rule in nb[a]:
+                if b not in out:
+                    out[b] = rule
+                    todo.append(b)
+        return out
+
+
+def _same(a: Node, ka: str, b: Node, kb: str, r: Rules) -> "tuple[float, str] | None":
+    """Rules 1-2 (module doc) for a touching pair, or ``None``."""
+    road = {"landside", "split"}
+    apron = {"airside", "split"}
+    if ka in road and kb in road:
+        return 0.0, "road"
+    if ka not in apron or kb not in apron:
+        return None
+    if "split" not in (ka, kb):
+        return 0.0, "apron"
+    da = float(a.split) if ka == "split" else 0.0
+    db = float(b.split) if kb == "split" else 0.0
+    want = (da if ka == "split" else _apron_of(a, r)) - (db if kb == "split" else _apron_of(b, r))
+    return min({0.0, da, -db, da - db}, key=lambda c: (abs(want - c), abs(c))), "apron"
+
+
+def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
+           contents: _t.Mapping[_t.Hashable, _t.Hashable], r: Rules,
+           never_root: _t.Container = frozenset()) -> Choice:
+    """THE STEP between the nodes of one group and its ROOT (module doc);
+    ``touches`` the touching node pairs, ``contents`` elevated node -> the
+    grounded node whose plan holds it, ``never_root`` the nodes the line
+    reader flags (guideway members, line nodes: 12-17a AMENDED (7))."""
+    keys = sorted(nodes, key=str)
+    kinds = {k: kind(nodes[k], r) for k in keys}
+    pairs = sorted({tuple(sorted(p, key=str)) for p in touches if p[0] != p[1]
+                    and p[0] in nodes and p[1] in nodes}, key=str)
+    nb: dict = collections.defaultdict(set)
+    for a, b in pairs:
+        nb[a].add(b)
+        nb[b].add(a)
+    c = _Comps(keys)
+    for a, b in pairs:                                     # rules 1-2
+        got = _same(nodes[a], kinds[a], nodes[b], kinds[b], r)
+        if got is not None:
+            c.join(a, b, got[0], got[1])
+    _contact(nodes, kinds, nb, c, r)                       # rule 3
+    _elevated(kinds, nb, contents, c)                      # rule 4
+    root = _root(nodes, kinds, c, never_root)
+    for k in keys:                                         # rule 5
+        c.join(root, k, 0.0, "none")
+    base = c.off[root]
+    rule = c.rules_from(root)
+    return Choice({k: round(c.off[k] - base, 6) for k in keys}, rule, root, kinds)
+
+
+def _contact(nodes, kinds, nb, c: _Comps, r: Rules) -> None:
+    """Rule 3: the group's road and apron.  Every pure-landside component
+    stands on the road (the largest one's ground), every pure-airside one on
+    the apron: the main upper floor of the landside nodes the airside nodes
+    touch (else of the landside node nearest to them; the outline joined
+    them).  A component holding both levels already (a split frame) lends
+    its own road and apron."""
+    def cls(comp):
+        ks = {kinds[k] for k in c.members[comp]} - {"elevated"}
+        return "land" if ks == {"landside"} else "air" if ks == {"airside"} else (
+            "both" if ks else "none")
+    comps = {m: cls(m) for m in c.members}
+    land = [m for m, v in comps.items() if v == "land"]
+    air = [m for m, v in comps.items() if v == "air"]
+    both = sorted((m for m, v in comps.items() if v == "both"),
+                  key=lambda m: (-sum(nodes[k].area for k in c.members[m]), str(m)))
+    if both:
+        hold = both[0]
+        rd = next((k for k in sorted(c.members[hold], key=str)
+                   if kinds[k] in ("landside", "split")), None)
+        ap = next((k for k in sorted(c.members[hold], key=str) if kinds[k] in ("airside", "split")),
+                  None)
+        for m in land:
+            if rd is not None:
+                c.join(rd, m, 0.0 if kinds[rd] != "split" else 0.0, "road")
+        for m in air:
+            if ap is not None:
+                c.join(ap, m, float(nodes[ap].split or 0.0) if kinds[ap] == "split" else 0.0,
+                       "apron")
+        return
+    if not land:
+        for m in air[1:]:
+            c.join(air[0], m, 0.0, "apron")
+        return
+    land.sort(key=lambda m: (-sum(nodes[k].area for k in c.members[m]), str(m)))
+    for m in land[1:]:
+        c.join(land[0], m, 0.0, "road")
+    if not air:
+        return
+    an = [k for m in air for k in c.members[m] if kinds[k] == "airside"]
+    ln = [k for k in c.members[land[0]] if kinds[k] == "landside"]
+    touch = sorted({b for a in an for b in nb[a] if b in ln}, key=str)
+    u = _upper([nodes[b] for b in touch], r) if touch else None
+    met = {c.of[a] for a in an if any(b in ln for b in nb[a])}
+    for m in sorted(air, key=lambda m: (m not in met, str(m))):
+        rule = "none" if u is None else "contact" if m in met else "apron"
+        c.join(land[0], m, 0.0 if u is None else u, rule)
+
+
+def _elevated(kinds, nb, contents, c: _Comps) -> None:
+    """Rule 4 (module doc)."""
+    for k, host in sorted(contents.items(), key=str):
+        if kinds.get(k) == "elevated" and kinds.get(host) not in (None, "elevated"):
+            c.join(host, k, 0.0, "contents")
+    free = [k for k in sorted(kinds, key=str)
+            if kinds[k] == "elevated" and c.rule.get(k) != "contents"]
+    for a in free:
+        for b in sorted(nb[a], key=str):
+            if b in free:
+                c.join(a, b, 0.0, "elevated")
+    for comp in sorted({c.of[k] for k in free}, key=str):
+        if comp not in c.members or any(k not in free for k in c.members[comp]):
+            continue
+        touch = sorted((str(b), str(a), a, b) for a in c.members[comp] for b in nb[a]
+                       if c.of[b] != comp and kinds[b] != "elevated")
+        if not touch:
+            continue
+        road = [t for t in touch if kinds[t[3]] == "landside"]
+        apron = [t for t in touch if kinds[t[3]] != "landside"]
+        _sb, _sa, a, b = (road if len(road) > len(apron) else apron)[0]
+        c.join(b, a, 0.0, "elevated")
+
+
+def _root(nodes, kinds, c: _Comps, never_root: _t.Container = frozenset()) -> _t.Hashable:
+    """THE ROOT (module doc), in the component of the most part area."""
+    comp = max(c.members, key=lambda m: (sum(nodes[k].area for k in c.members[m]), str(m)))
+    ks = c.members[comp]
+    grounded = [k for k in ks if kinds[k] != "elevated" and k not in never_root]
+    if not grounded:
+        return max(ks, key=lambda k: (nodes[k].area, str(k)))
+    low = min(c.off[k] for k in grounded)
+    return max((k for k in grounded if c.off[k] <= low + 0.01),
+               key=lambda k: (k[0] != "msl" if isinstance(k, tuple) else True,
+                              round(nodes[k].grounded or 0.0, 2), nodes[k].area, str(k)))
+
+
+def nodes_of(members: _t.Mapping[_t.Hashable, _t.Sequence[tuple]],
+             geometry: "_t.Callable | None", near: "_t.Callable | None",
+             outline: "_t.Callable | None", r: Rules) -> tuple[dict, set, dict]:
+    """``(nodes, touches, contents)`` of one group (module doc):
+    ``members`` node -> rows ``(member, lift, area, split D or None)``, the
+    lift taking the member's ``y`` (over its zero) to the node's ``h``;
+    ``geometry(member)`` its placed triangles ``(n, 3, 3)`` east / north /
+    ``y`` over its zero (``unit_underside._Placer``) or ``None``;
+    ``near(e, n)`` the airside test; ``outline(member)`` its plan."""
+    import shapely
+    nodes: dict = {}
+    for key, rows in members.items():
+        area = float(sum(a for _m, _h, a, _d in rows))
+        split = next((d for _m, _h, _a, d in rows if d is not None), None)
+        tris = []
+        for m, lift, _a, _d in rows:
+            got = geometry(m) if geometry is not None else None
+            if got is not None and len(got):
+                t = np.array(got, dtype=float)
+                t[:, :, 2] += lift
+                tris.append(t)
+        shp = [g for m, _h, _a, _d in rows if outline is not None
+               and (g := outline(m)) is not None]
+        ol = shapely.union_all(shp) if shp else None
+        edge = _edge(ol, near)
+        if not tris:
+            nodes[key] = Node(key, area, split=split, outline=ol, edge=edge)
+            continue
+        lv, nr, grounded, cover = _read(np.concatenate(tris), near, r)
+        nodes[key] = Node(key, area, lv, nr, grounded, split, ol, edge, cover)
+    return nodes, *_touches(nodes, r)
+
+
+def _touches(nodes: _t.Mapping, r: Rules) -> tuple[set, dict]:
+    """``(touching node pairs, contents)`` on the nodes' plans (module doc)."""
+    import shapely
+    ks = [k for k in sorted(nodes, key=str)
+          if nodes[k].outline is not None and not nodes[k].outline.is_empty]
+    touches = {(a, b) for i, a in enumerate(ks) for b in ks[i + 1:]
+               if shapely.dwithin(nodes[a].outline, nodes[b].outline, r.touch_m)}
+    contents: dict = {}
+    for a in ks:
+        if kind(nodes[a], r) != "elevated":
+            continue
+        oa = nodes[a].outline
+        best = max(((float(shapely.area(shapely.intersection(oa, nodes[b].outline))), str(b), b)
+                    for b in ks if b != a and kind(nodes[b], r) != "elevated"), default=None)
+        if best is not None and best[0] >= 0.5 * max(float(shapely.area(oa)), 1e-9):
+            contents[a] = best[2]
+    return touches, contents
+
+
+def _edge(outline: _t.Any, near: "_t.Callable | None") -> float:
+    """The share of ``outline``'s boundary (sampled every metre) within the
+    airside reach (``near``); 0 without either."""
+    import shapely
+    if outline is None or near is None or outline.is_empty:
+        return 0.0
+    b = outline.boundary
+    n = max(int(b.length), 1)
+    pts = shapely.get_coordinates(shapely.line_interpolate_point(b, np.linspace(0.0, 1.0, n),
+                                                                 normalized=True))
+    return round(float(np.mean(np.asarray(near(pts[:, 0], pts[:, 1]), dtype=bool))), 4)
+
+
+def _read(t: np.ndarray, near: "_t.Callable | None", r: Rules) -> tuple[dict, dict, float, dict]:
+    """``(levels, near levels, grounded share, cover)`` of triangles ``t``."""
+    from ..geom import underside_map as _um
+    d1, d2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+    n = np.cross(d1, d2)
+    a2 = np.linalg.norm(n, axis=1)
+    hz = (a2 > 1e-9) & (np.abs(n[:, 2]) >= HORIZONTAL_NY * np.maximum(a2, 1e-12))
+    h = np.round(t[hz, :, 2].mean(axis=1) / LEVEL_DZ) * LEVEL_DZ
+    ar = a2[hz] / 2.0
+    lv: collections.Counter = collections.Counter()
+    nr: collections.Counter = collections.Counter()
+    for y, a in zip(h.tolist(), ar.tolist(), strict=True):
+        lv[float(y)] += a
+    if near is not None and len(ar):
+        cen = t[hz, :, :2].mean(axis=1)
+        ok = np.asarray(near(cen[:, 0], cen[:, 1]), dtype=bool)
+        for y, a in zip(h[ok].tolist(), ar[ok].tolist(), strict=True):
+            nr[float(y)] += a
+    g = _um.rasterise_layers(t, np.ones(len(t), dtype=bool), np.full(len(t), -np.inf))
+    low = np.asarray(g.low, dtype=float).ravel() if g is not None else np.zeros(0)
+    low = low[np.isfinite(low)]
+    grounded = float(np.mean(low <= r.storey)) if len(low) else 0.0
+    return ({k: round(v, 3) for k, v in lv.items()}, {k: round(v, 3) for k, v in nr.items()},
+            round(grounded, 4), _cover(g, t[hz, :, :2].mean(axis=1), h, ar, r))
+
+
+def _cover(g: _t.Any, cen: np.ndarray, h: np.ndarray, ar: np.ndarray, r: Rules) -> dict:
+    """level -> the share of its faces (by area) whose plan cell in ``g``
+    rises a storey or more over it."""
+    if g is None or not len(h):
+        return {}
+    top = np.nan_to_num(np.asarray(g.top, dtype=float), nan=-np.inf)
+    nrow, ncol = top.shape
+    jj = np.clip(np.floor((cen[:, 0] - g.e0) / g.step).astype(np.int64), 0, ncol - 1)
+    ii = np.clip(np.floor((cen[:, 1] - g.n0) / g.step).astype(np.int64), 0, nrow - 1)
+    over = top[ii, jj] >= h + r.storey
+    tot: collections.Counter = collections.Counter()
+    cov: collections.Counter = collections.Counter()
+    for y, a, o in zip(h.tolist(), ar.tolist(), over.tolist(), strict=True):
+        tot[float(y)] += a
+        cov[float(y)] += a if o else 0.0
+    return {k: round(cov[k] / v, 3) for k, v in tot.items() if v > 0}

@@ -34,18 +34,18 @@ wheels or feet) is left on the ground as authored, whatever pavement it
 stands on (lane lb12r2d: KMCI's 772 at 12.9 m off the routed apron took
 a fuselage door line and sank 5.45 m).
 
-THE FLAT FRAME (owner RULINGS 2026-12-13d (1), spec
-``outline-groups-spec-20261213.md`` §3.4; :func:`_flat_lifts`): inside a
-group the heights are the PACK'S -- our ground under separate placement
-points never sets an object's height.  A family's origin stands at its own
-authored lift over the reference family's authored ground; the group has
-ONE datum, the reference's floor zero (``Member.floor_zero``), so a row
-without that zero stands its origin where the reference's origin stands
-(before 12-13 each row subtracted only its OWN zero).  Where the reference
-stands on two levels (a floor zero ``D``), another family's authored ground
-is the reference's low ground or its floor, whichever our ground at its
-anchor is nearer (``step``).  A converted ``OBJECT_MSL`` row keeps the
-drawn reading (``P_u - P_ref``) on the one datum.
+THE STEPS INSIDE A GROUP (owner RULINGS 2026-12-17a as amended 20:38Z;
+spec ``group-relative-heights-architecture-20261217.md`` Addendum A;
+:func:`frames_of`): inside a group the heights are the PACK'S -- our ground
+never sets one.  A family's rows stand at their own authored lift over
+their NODE's declared ground (an anchor family, or the group's
+``OBJECT_MSL`` rows together at their MSL differences), and the step
+between two nodes' grounds is chosen once by the files
+(``airport/group_blocks``): the same road, the same apron (a split frame's
+``{0, D}``), an airside block's ground line on a landside block's main
+upper floor.  The frame's zero is the ROOT's (its lowest node that reaches
+the ground, never one on piers): ``P_ref`` is the root part's ``P``, and
+the group then moves by one displacement.
 
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
@@ -54,8 +54,10 @@ import collections
 import dataclasses as _dc
 import typing as _t
 
-__all__ = ["pid_p", "self_placed", "member_zeros", "reference_lift", "GroupFrames", "frames_of",
-           "cluster_lifts"]
+import numpy as np
+
+__all__ = ["pid_p", "self_placed", "member_zeros", "GroupFrames", "frames_of",
+           "cluster_lifts", "step_lines"]
 
 
 def _dem_at(airport: _t.Any, lat: float, lon: float) -> "float | None":
@@ -118,15 +120,6 @@ def _reference_part(pids: _t.Iterable[int], area: _t.Mapping[int, float],
     return first[min(k for k, v in by.items() if v == top)]
 
 
-def _reference(pids: _t.Iterable[int], area: _t.Mapping[int, float],
-              p_of: _t.Mapping[int, float], u_of: _t.Mapping[int, int]) -> "float | None":
-    """``P_ref`` of a set of parts: the ``P`` of the family holding most of
-    their part area (ties: the lowest unit index); ``None`` with no part
-    placed."""
-    q = _reference_part(pids, area, u_of)
-    return None if q is None else p_of[q]
-
-
 def member_zeros(units: _t.Sequence[_t.Any]) -> dict[int, tuple[float, float, bool]]:
     """``pid -> (its unit's agl_m, its member's zero_y, floor_zero)``."""
     out: dict[int, tuple[float, float, bool]] = {}
@@ -140,80 +133,111 @@ def member_zeros(units: _t.Sequence[_t.Any]) -> dict[int, tuple[float, float, bo
     return out
 
 
-def _flat_lifts(pids: _t.Iterable[int], area: _t.Mapping[int, float],
-               p_of: _t.Mapping[int, float], u_of: _t.Mapping[int, int],
-               zeros: _t.Mapping[int, tuple[float, float, bool]],
-               steps: "dict | None" = None) -> dict[int, float]:
-    """THE FLAT FRAME of one group (module doc): ``pid -> lift``, the move
-    of the part's ``y`` (over its member's ``zero_y``) into the group's
-    frame, whose zero is the reference's floor.  A row's file origin then
-    stands at ``z0 + lift - zero_y``.  ``steps`` (optional) collects
-    ``unit -> (step, margin_m)`` for every family the datum's two levels
-    were chosen for (the margin: how much nearer the chosen level is)."""
-    pids = [int(q) for q in pids]
-    r = _reference_part(pids, area, u_of)
-    if r is None:
-        return {}
-    ru = u_of[r]
-    agl_ref, datum = _reference_zero(pids, area, u_of, zeros, r)
-    low = p_of[r] - datum                         # the reference's low ground + its lift
-    step_of: dict[int, float] = {}
-    out: dict[int, float] = {}
-    for q in pids:
-        if q not in u_of:
-            continue
-        agl, zy, fl = zeros.get(q, (0.0, 0.0, False))
-        if zy and not fl:                         # a converted OBJECT_MSL row
-            out[q] = p_of[q] - p_of[r] - datum
-            continue
-        u = u_of[q]
-        if u not in step_of:
-            step_of[u] = 0.0
-            if datum and u != ru:
-                want = (p_of[q] - agl) - (low - agl_ref)
-                step_of[u] = datum if abs(want - datum) < abs(want) else 0.0
-                if steps is not None:
-                    steps[u] = (step_of[u], round(abs(abs(want) - abs(want - datum)), 3))
-        out[q] = agl - agl_ref + zy - datum + step_of[u]
-    return out
 
 
-def _reference_zero(pids: _t.Sequence[int], area: _t.Mapping[int, float],
-                    u_of: _t.Mapping[int, int], zeros: _t.Mapping[int, tuple[float, float, bool]],
-                    r: int) -> tuple[float, float]:
-    """``(agl_ref, datum)`` of the reference family of ``r`` (its largest
-    part's authored lift and floor zero): the flat frame's zero over the
-    pack's ground is their sum."""
-    ru = u_of[r]
-    ref = max((q for q in pids if u_of.get(q) == ru), key=lambda q: (area.get(q, 0.0), -q))
-    agl_ref, zy_ref, fl_ref = zeros.get(ref, (0.0, 0.0, False))
-    return float(agl_ref), float(zy_ref if fl_ref else 0.0)
+def _msl_of(airport: _t.Any) -> dict[str, float]:
+    """``member id -> MSL height of its origin`` of every ``OBJECT_MSL`` row."""
+    return {str(o.id): float(o.y_offset_m) for o in getattr(airport, "dsf_objects", ()) or ()
+            if getattr(o, "kind", "") == "OBJECT_MSL"}
 
 
-def reference_lift(pids: _t.Iterable[int], area: _t.Mapping[int, float],
-                   u_of: _t.Mapping[int, int],
-                   zeros: _t.Mapping[int, tuple[float, float, bool]]) -> float:
-    """THE FLAT FRAME'S ZERO OVER THE PACK'S GROUND (module doc): a height
-    ``y`` in the group's frame stands ``y + reference_lift`` over the
-    ground the pack author laid (``airport/author_ground``); ``0.0`` with
-    no part placed."""
-    pids = [int(q) for q in pids]
-    r = _reference_part(pids, area, u_of)
-    return 0.0 if r is None else sum(_reference_zero(pids, area, u_of, zeros, r))
+def _rows(qs: _t.Sequence[int], where: _t.Mapping[int, tuple], area: _t.Mapping[int, float],
+          msl: _t.Mapping[str, float], gid: "int | None") -> tuple[dict, dict, dict]:
+    """``(node -> rows, pid -> node, pid -> zero)`` of one group's parts
+    (``group_blocks.nodes_of``'s rows): a part's NODE is its anchor family,
+    or the group's ``OBJECT_MSL`` rows together; its ZERO the height its
+    member's zero stands over its node's declared ground (an AGL row: its
+    ``agl_m`` plus ``zero_y``; an MSL row: its origin over the origin of the
+    node's largest row, plus ``zero_y``)."""
+    big: dict[str, float] = collections.defaultdict(float)
+    for q in qs:
+        ui, m, _p, _agl = where[q]
+        if str(m.id) in msl:
+            big[str(m.id)] += float(area.get(q, 0.0))
+    msl0 = msl[max(big, key=lambda i: (big[i], i))] if big else 0.0
+    rows: dict = collections.defaultdict(list)
+    node: dict[int, tuple] = {}
+    zero: dict[int, float] = {}
+    for q in sorted(qs):
+        ui, m, p, agl = where[q]
+        zy = float(getattr(m, "zero_y", 0.0) or 0.0)
+        if str(m.id) in msl:
+            k, z = ("msl", -1 if gid is None else int(gid)), msl[str(m.id)] - msl0 + zy
+        else:
+            k, z = ("unit", int(ui)), agl + zy
+        node[q], zero[q] = k, z
+        rows[k].append(((m, p), z, float(area.get(q, 0.0)),
+                        z if bool(getattr(m, "floor_zero", False)) else None))
+    return rows, node, zero
 
 
-def _references(groups: _t.Mapping[int, int], area: _t.Mapping[int, float],
-               p_of: _t.Mapping[int, float], u_of: _t.Mapping[int, int]) -> dict[int, float]:
-    """``gid -> P_ref`` of every group of ``groups`` (``pid -> gid``)."""
-    pids: dict[int, list[int]] = collections.defaultdict(list)
-    for q, g in groups.items():
-        pids[int(g)].append(int(q))
-    out = {}
-    for g, qs in pids.items():
-        r = _reference(qs, area, p_of, u_of)
-        if r is not None:
-            out[g] = r
-    return out
+def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, tuple],
+                 zero: _t.Mapping[int, float], area: _t.Mapping[int, float],
+                 found: "tuple | None", r: _t.Any) -> tuple[dict[int, float], int, _t.Any]:
+    """``(pid -> lift, root part, Choice)`` of one group: every part's member
+    zero at its node's step plus its own zero, less the root part's
+    (``group_blocks.choose``; ``found`` its ``(nodes, touches, contents)``,
+    ``None`` with no geometry read: every node on one ground)."""
+    from . import group_blocks as _gb
+    if found is None:
+        found = ({k: _gb.Node(k, sum(a for _h, _z, a, _d in v)) for k, v in rows.items()},
+                 set(), {})
+    ch = _gb.choose(*found, r, never_root=_never_root(found[0]))
+    rp = max((q for q in qs if node.get(q) == ch.root), key=lambda q: (area.get(q, 0.0), -q))
+    base = ch.offset[ch.root] + zero[rp]
+    return ({q: ch.offset[node[q]] + zero[q] - base for q in qs if q in node}, rp, ch)
+
+
+def _never_root(nodes: _t.Mapping) -> frozenset:
+    """The nodes the line reader flags as guideway members or LINE NODES
+    (RULINGS 2026-12-17a AMENDED (7): never a root).  The ONE switch point:
+    lane lguideway3 exports that predicate from ``connector_warp`` (spec
+    ``guideway-misses-spec-20261217`` rule I); until it lands, none."""
+    return frozenset()
+
+
+def _geometry(airport: _t.Any, law: _t.Any) -> "_t.Callable | None":
+    """``(member, part) -> placed triangles`` (``unit_underside._Placer``)."""
+    if law is None or getattr(airport, "frame", None) is None:
+        return None
+    from . import frame_entry as _fe
+    from .obj8 import ResourceCache
+    from .unit_underside import _law, _Placer
+    ny, band, _s, _w = _law(law)
+    placer = _Placer(ResourceCache(law.tables.structures.basin.min_solid_thickness_m,
+                                   _fe.quantum(law)), airport.frame.entry(), ny, band)
+
+    def geometry(h):
+        got = placer.placed(*h)
+        return None if got is None else got[0]
+    return geometry
+
+
+def _plan(airport: _t.Any) -> "tuple[_t.Callable | None, _t.Callable | None]":
+    """``(outline(member, part), near(e, n))``: a part's plan in the frame
+    and the airside test (``group_perimeter.airside_near``), or ``None``."""
+    if not getattr(getattr(airport, "frame", None), "crs", None):
+        return None, None
+    import shapely
+
+    from .group_blocks import AIRSIDE_REACH_M
+    from .group_perimeter import airside_near
+    from .unit_perimeter import projector
+    to_xy = projector(airport.frame)[0]
+
+    def outline(h):
+        polys = []
+        for ring in getattr(h[1], "rings", ()) or ():
+            a = np.asarray(ring, dtype=float)
+            if len(a) >= 3:
+                g = shapely.Polygon(np.column_stack(to_xy(a[:, 1], a[:, 0])))
+                polys.append(g if g.is_valid else g.buffer(0.0))
+        return shapely.union_all(polys) if polys else None
+    try:
+        near = airside_near(airport, AIRSIDE_REACH_M)
+    except Exception:
+        near = None
+    return outline, near
 
 
 def self_placed(units: _t.Sequence[_t.Any], box: _t.Mapping[int, tuple],
@@ -223,7 +247,6 @@ def self_placed(units: _t.Sequence[_t.Any], box: _t.Mapping[int, tuple],
     (``box``: pid -> ``(e0, n0, e1, n1)`` in the frame of ``to_xy(lon,
     lat)``) and the lowest solid part's ``base_y`` within ``bar_m`` of
     ``-agl_m``."""
-    import numpy as np
     out = set()
     for ui, u in enumerate(units):
         if len(u.members) != 1:
@@ -253,15 +276,24 @@ class GroupFrames:
     """THE FRAME OF EVERY GROUP, read ONCE (spec
     ``group-relative-heights-architecture-20261217.md`` §5): ``lift`` (pid
     -> the move of the part's ``y`` over its member's ``zero_y`` into its
-    group's frame, :func:`_flat_lifts`), ``ref`` (gid -> ``P_ref``), ``gid``
-    (pid -> its seat group) and ``steps`` (unit -> ``(step, margin_m)``).
-    The rows (``group_record``) and the cluster maps (``unit_underside``)
-    read this one record, so a family's map stands where its rows do."""
+    group's frame), ``ref`` (gid -> ``P_ref``, the ROOT part's ``P``),
+    ``gid`` (pid -> its seat group), ``steps`` (``(gid, node)`` -> ``(step,
+    rule)`` of every node the files placed off the root's ground or could
+    not decide, ``group_blocks.choose``), ``root`` (gid -> root part),
+    ``over`` (gid -> the frame's zero over the root's declared ground: the
+    pack author's ground, ``airport/author_ground``) and ``msl`` (pid ->
+    the MSL height of its member's origin, an ``OBJECT_MSL`` row's, for a
+    cluster outside every group).  The rows (``group_record``) and the cluster maps
+    (``unit_underside``) read this one record, so a family's map stands
+    where its rows do."""
 
     lift: _t.Mapping[int, float]
     ref: _t.Mapping[int, float]
     gid: _t.Mapping[int, int]
-    steps: _t.Mapping[int, tuple]
+    steps: _t.Mapping[tuple, tuple]
+    root: _t.Mapping[int, int] = _dc.field(default_factory=dict)
+    over: _t.Mapping[int, float] = _dc.field(default_factory=dict)
+    msl: _t.Mapping[int, float] = _dc.field(default_factory=dict)
 
     def base(self, q: int, p_of: _t.Mapping[int, float]) -> float:
         """The height the zero of part ``q``'s member stands at: its
@@ -280,23 +312,57 @@ def _by_group(groups: _t.Mapping[int, int]) -> dict[int, list[int]]:
 
 
 def frames_of(airport: _t.Any, law: _t.Any,
-              groups: "_t.Mapping[int, int] | None" = None) -> GroupFrames:
+              groups: "_t.Mapping[int, int] | None" = None,
+              geometry: "_t.Callable | None" = None) -> GroupFrames:
     """:class:`GroupFrames` of ``airport``'s seat groups
-    (``group_routing.seat_groups``, or ``groups``: pid -> gid)."""
+    (``group_routing.seat_groups``, or ``groups``: pid -> gid); the steps
+    between a group's nodes read on ``geometry(member, part)`` (placed
+    triangles; default: the pack's files through ``unit_underside``)."""
+    from . import group_blocks as _gb
     part = getattr(airport, "partition", None)
     units = getattr(part, "units", ()) or ()
     if groups is None:
         from .group_routing import seat_groups
         groups = seat_groups(airport, law)[0]
-    p_of, u_of = pid_p(airport, units)
+    p_of, _u_of = pid_p(airport, units)
     area = {int(p.pid): float(p.area_m2) for u in units for m in u.members for p in m.parts}
-    zeros = member_zeros(units)
+    where = {int(p.pid): (ui, m, p, float(getattr(u, "agl_m", 0.0) or 0.0))
+             for ui, u in enumerate(units) for m in u.members for p in m.parts}
+    msl = _msl_of(airport)
+    r = _gb.rules_of(law)
+    geometry = geometry if geometry is not None else _geometry(airport, law)
+    outline, near = _plan(airport) if geometry is not None else (None, None)
     lift: dict[int, float] = {}
-    steps: dict = {}
-    for _g, qs in _by_group(groups).items():
-        lift.update(_flat_lifts(qs, area, p_of, u_of, zeros, steps))
-    return GroupFrames(lift, _references(groups, area, p_of, u_of),
-                       {int(q): int(g) for q, g in groups.items()}, steps)
+    ref, root, over, steps = {}, {}, {}, {}
+    for g, qs in sorted(_by_group(groups).items()):
+        qs = [q for q in qs if q in where]
+        if not qs:
+            continue
+        rows, node, z = _rows(qs, where, area, msl, g)
+        found = (_gb.nodes_of(rows, geometry, near, outline, r)
+                 if len(rows) > 1 and geometry is not None else None)
+        lf, rp, ch = _group_lifts(qs, rows, node, z, area, found, r)
+        lift.update(lf)
+        ref[g], root[g], over[g] = p_of[rp], rp, z[rp]
+        steps.update({(g, k): (ch.offset[k], ch.rule[k]) for k in ch.offset
+                      if ch.rule.get(k) == "none" or abs(ch.offset[k]) > 1e-6})
+    return GroupFrames(lift, ref, {int(q): int(g) for q, g in groups.items()}, steps,
+                       root, over, {q: msl[str(w[1].id)] for q, w in where.items()
+                                    if str(w[1].id) in msl})
+
+
+def step_lines(icao: str, frames: "GroupFrames | None") -> list[str]:
+    """The build log's lines on the files' steps (RULINGS 2026-12-17a (2)
+    as amended: every pair the files decided, with its rule; every pair
+    they could not, LISTED), one per group with any."""
+    if frames is None:
+        return []
+    by: dict[int, list] = collections.defaultdict(list)
+    for (g, k), (s, rule) in sorted(frames.steps.items(), key=str):
+        by[g].append(f"{k[0]} {k[1]} {rule} {s:+.2f}")
+    return [f"[{icao}] [groups] g{g} root pid {frames.root.get(g)}: files' steps "
+            + "; ".join(v[:12]) + (f" (+{len(v) - 12} more)" if len(v) > 12 else "")
+            for g, v in sorted(by.items())]
 
 
 def cluster_lifts(qs: _t.Sequence[int], area: _t.Mapping[int, float],
@@ -308,12 +374,30 @@ def cluster_lifts(qs: _t.Sequence[int], area: _t.Mapping[int, float],
     that part's member zero stands at (:meth:`GroupFrames.base`), every part
     moved by its own base less that zero -- so ``zero - P_ref`` plus a
     part's in-map lift is its row's lift, the frame the rows are written in.
-    A cluster whose reference stands in no group keeps the flat frame of its
-    own parts on its reference's ``P``."""
+    A cluster whose reference stands in no group keeps its parts on one
+    ground, the reference's (:func:`_own_zeros`)."""
     r = _reference_part(qs, area, u_of)
     if r is None:
         return 0.0, {}, None
     if frames is None or r not in frames.gid:
-        return float(p_of[r]), _flat_lifts(qs, area, p_of, u_of, zeros), r
+        z = _own_zeros([int(q) for q in qs if int(q) in u_of], area, zeros,
+                       getattr(frames, "msl", None) or {})
+        return float(p_of[r]), {q: z[q] - z[r] for q in z}, r
     zero = frames.base(r, p_of)
     return zero, {int(q): frames.base(int(q), p_of) - zero for q in qs if int(q) in p_of}, r
+
+
+def _own_zeros(qs: _t.Sequence[int], area: _t.Mapping[int, float],
+               zeros: _t.Mapping[int, tuple[float, float, bool]],
+               msl: _t.Mapping[int, float]) -> dict[int, float]:
+    """``pid -> its member zero over its node's declared ground`` (:func:`_rows`'
+    zero) of parts outside every group: ``agl_m`` plus ``zero_y``; an MSL
+    row's origin over the origin of the cluster's largest MSL row, plus
+    ``zero_y``."""
+    ms = [q for q in qs if q in msl]
+    m0 = msl[max(ms, key=lambda q: (area.get(q, 0.0), -q))] if ms else 0.0
+    out = {}
+    for q in qs:
+        agl, zy, _fl = zeros.get(q, (0.0, 0.0, False))
+        out[q] = (float(msl[q]) - m0 if q in msl else float(agl)) + float(zy)
+    return out

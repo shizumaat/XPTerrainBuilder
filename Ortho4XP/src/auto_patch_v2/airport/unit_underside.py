@@ -65,7 +65,7 @@ __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
 AIRSIDE_NEAR_M = 3.0
 #: the companion cache's suffix beside the partition's file; bump the
 #: number when the record's shape changes
-SUFFIX = ".under5"
+SUFFIX = ".under6"
 LABEL = "undersides"
 
 
@@ -372,7 +372,8 @@ def _derive(airport, law, cache) -> dict:
     p_of, u_of = _gf.pid_p(airport)
     zeros = _gf.member_zeros(part.units)
     area = {q: float(getattr(p, "area_m2", 0.0) or 0.0) for q, p in parts.items()}
-    frames = _gf.frames_of(airport, law)
+    frames = _gf.frames_of(airport, law, geometry=lambda h: (
+        None if (g := placer.placed(*h)) is None else g[0]))
     for key, cid, pids in unit_population(airport):
         pair = [(q, g) for q in sorted(pids) if (g := placer.placed(*by_pid[q])) is not None]
         qs, got = [q for q, _g in pair], [g for _q, g in pair]

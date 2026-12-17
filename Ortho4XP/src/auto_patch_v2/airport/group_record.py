@@ -278,14 +278,6 @@ def _classes(airport: _t.Any, seat: _t.Any, members_of: _t.Mapping[int, list]) -
     return out
 
 
-def _pids_by_group(groups: _t.Mapping[int, int]) -> dict[int, list[int]]:
-    """``gid -> [pid]`` of a ``pid -> gid`` relation."""
-    out: dict[int, list[int]] = {}
-    for q, g in groups.items():
-        out.setdefault(int(g), []).append(int(q))
-    return out
-
-
 def _members_of(part: _t.Any, groups: _t.Mapping[int, int]
                 ) -> tuple[dict[int, list], dict[int, float], dict[int, bool]]:
     """``(gid -> [(member, its pids in the group)], pid -> its unit's AGL,
@@ -509,9 +501,8 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
     members_of, _agl, feet = _members_of(part, groups)
     cls = _classes(airport, seat, members_of)
     from .author_ground import AuthorGround
-    from .group_frame import GroupFrames, frames_of, member_zeros, pid_p, reference_lift
+    from .group_frame import GroupFrames, frames_of, pid_p
     p_of, u_of = pid_p(airport)
-    area = {int(p.pid): float(p.area_m2) for u in part.units for m in u.members for p in m.parts}
     # THE GROUPS' ONE FRAME, read once with the maps (``group_frame.frames_of``;
     # spec group-relative-heights §5): the rows here, the cluster maps there
     frames: "GroupFrames | None" = getattr(airport, "group_frames", None)
@@ -519,12 +510,11 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         frames = frames_of(airport, law, groups)
     refs = dict(frames.ref)
     ref = refs if framed else None
-    zeros = member_zeros(part.units)
     # the pack author's own ground (one-pad review 2026-12-15 §3 witness (1))
     author = AuthorGround(airport) if framed else None
-    over_pack = ({gid: reference_lift(qs, area, u_of, zeros)
-                  for gid, qs in _pids_by_group(groups).items()} if author else {})
+    over_pack = dict(frames.over) if author else {}
     stats["steps"] = dict(frames.steps)
+    stats["group_frames"] = frames
 
     def lift(gid: int, q: int) -> float:
         """Part ``q``'s move into group ``gid``'s frame (I1; ``frames``)."""

@@ -521,6 +521,9 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     airport, _gst = _grec.attach_group_records(airport, law)
     _sub["group_records"] = time.perf_counter() - _t
     _say("  " + _grec.log_line(icao, airport.group_records, _gst), out)
+    from ..airport.group_frame import step_lines as _step_lines
+    for _ln in _step_lines(icao, _gst.get("group_frames")):
+        _say("  " + _ln, out)
     # §16g (8)/(9) (owner RULINGS 2026-09-14w): the cluster count, SAID.
     # HECA's round-5 build priced 0 cluster cross-links while
     # ``plan_clusters`` on the same plan returned 2, and nothing in the

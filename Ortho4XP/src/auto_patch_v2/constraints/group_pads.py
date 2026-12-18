@@ -27,7 +27,7 @@ neighbour: unwitnessed, it stands at its group's ROOT level (the record's
 group pad has (``classify/group_pad_mint``), never the tread plurality of
 cells a storey up nor the level of a pad across the group.  Two pads of one
 group sharing a vertex are ONE level (the one with more evidence; listed
-``no_riser``): a riser between them is B2's.  A registered level reads its ``y`` as
+``no_riser``) unless a storey or more apart: a riser between them is B2's.  A registered level reads its ``y`` as
 ``platform.landing_rows`` holds it: a lower level its block's ``y_k`` +
 ``y_lo``; an upper level or a ramp landing its block's ``y_k`` + ``y``."""
 from __future__ import annotations
@@ -223,10 +223,14 @@ def _on_floor(hs: "np.ndarray | None", floors: _t.Sequence[float]) -> "float | N
     return float(floors[i]) if n[i] >= LEVEL_CELLS_MIN else None
 
 
-def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, set]
-              ) -> dict[str, tuple[float, int, str]]:
+def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, set],
+              storey: float = 0.0) -> dict[str, tuple[float, int, str]]:
     """Pads of one group sharing a vertex are one level: each joined set
-    takes the level of its pad with the most evidence (module doc)."""
+    takes the level of its pad with the most evidence (module doc).  Two
+    floors a ``storey`` or more apart are two levels (12-04e; the step
+    between them is lawful, 12-04b (1)): they never join (MEASURED KPHX
+    T4: the central building's pads at 0 beside the concourses' at
+    +6.75)."""
     keys = sorted(levels)
     root = {k: k for k in keys}
 
@@ -238,10 +242,10 @@ def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, 
     owner: dict[int, str] = {}
     for k in keys:
         for v in verts.get(k, ()):
-            if v in owner:
-                root[find(k)] = find(owner[v])
-            else:
+            if v not in owner:
                 owner[v] = k
+            elif storey <= 0.0 or abs(levels[k][0] - levels[owner[v]][0]) < storey:
+                root[find(k)] = find(owner[v])
     comp: dict[str, list[str]] = {}
     for k in keys:
         comp.setdefault(find(k), []).append(k)
@@ -363,7 +367,7 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
                 {k: v for k, v in own.items() if k in pk},
                 {k: unary_union(shapes[k]) for k in pk}, mine, storey, adds,
                 None if root is None else _ground_line(root, storey)),
-                {k: verts[k] for k in pk}))
+                {k: verts[k] for k in pk}, storey))
         # a level piece stands at its level (``classify/level_pieces``), never
         # at the root its outline neighbours join it to
         lv.update({k: (round(float(piece_y[k]), 3), lv.get(k, (0.0, 0))[1], "level")

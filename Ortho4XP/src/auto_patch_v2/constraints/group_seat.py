@@ -357,13 +357,15 @@ def _door_seat(surf: _Surface, rec: _t.Any, held_d: _t.Mapping[int, float]
 
 
 def _aloft(y: float, own: _t.Sequence[_t.Any], rec: _t.Any, storey: float) -> bool:
-    """Is the door line's wall level ``y`` more than one ``storey`` from
-    every floor of the group -- each pad's ``y_k`` and the record's root
-    level (RULINGS 2026-12-18b (6): the storey bound)?"""
+    """Does the door line's wall level ``y`` stand more than one ``storey``
+    over every floor of the group -- each pad's ``y_k`` and the record's
+    root level (RULINGS 2026-12-18b (6): the storey bound)?  Walls reaching
+    DOWN to the apron under a raised floor are its door (KPHX g40133:
+    floor +4.4, walls at 0)."""
     ys = [float(p.yk) for p in own]
     if getattr(rec, "root_y", None) is not None:
         ys.append(float(rec.root_y))
-    return storey > 0.0 and bool(ys) and min(abs(y - q) for q in ys) > storey
+    return storey > 0.0 and bool(ys) and y - max(ys) > storey
 
 
 def _floor_door(door: tuple, rec: _t.Any, f: float) -> "tuple | None":
@@ -596,7 +598,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 y_door += door[0] - on[0]
                 door = on
         if door is not None and _aloft(y_door, own, rec, storey):
-            # a door line more than a storey from every floor of the group
+            # a door line more than a storey over every floor of the group
             # (its pads, its root) is a wall over the apron, never its floor
             # (RULINGS 2026-12-18b (6), 12-18e (2)): rules 2-3b seat it
             door_aloft.append({"gid": gid, "y": round(y_door, 3), "z0": round(door[0], 3),
@@ -1021,7 +1023,7 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
                f"{h['held']} at {h['at']}" for h in rep.get("held_off", ()))
     out.extend(f"[{icao}]   floor zero off every wall level: g{h['gid']} z0 {h['z0']} floor "
                f"{h['floor']} at {h['at']}" for h in rep.get("floor_off", ()))
-    out.extend(f"[{icao}]   door line aloft (no floor within a storey): g{h['gid']} y {h['y']} "
+    out.extend(f"[{icao}]   door line aloft (a storey over every floor): g{h['gid']} y {h['y']} "
                f"z0 {h['z0']} at {h['at']}" for h in rep.get("door_aloft", ()))
     return "\n".join(out)
 

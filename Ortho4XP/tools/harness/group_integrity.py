@@ -42,8 +42,8 @@ Lines (hard unless marked):
   bar; NOT MEASURED without it.
 * ``G8`` one group, one relation across tiles (owner 2026-12-18T07:01Z) --
   a group written on two or more tiles whose G4 rows disagree with the plan
-  on any tile by more than the visibility bar G4 itself writes a row within
-  (I3: 0.05 m paved, else 0.5 m; G2 lists every row over :data:`RIGID_M`),
+  by more than :data:`RIGID_M` on any tile (master 2026-12-18: a group
+  across a tile boundary seats identically on both tiles; never loosened),
   or with any of its rows left to the per-body chain on a tile (that tile
   seats them by its own mesh).
 * ``G9`` the build's own check (RULINGS 2026-12-18b (4)) -- the groups a
@@ -74,7 +74,6 @@ for _p in (_HERE, os.path.join(_HERE, "..", "..", "src")):
 
 from auto_patch_v2.airport import group_integrity as _gi  # noqa: E402  (the build's own check)
 from auto_patch_v2.airport.group_integrity import RIGID_M  # noqa: E402
-from auto_patch_v2.airport.group_write import _BAR_M  # noqa: E402  (I3's outer bar: G8)
 
 #: ``group_write._SEATED``: the record classes G4 writes at one zero
 from auto_patch_v2.airport.group_write import _SEATED as SEATED  # noqa: E402
@@ -188,9 +187,12 @@ def _g2_g3(pr: Products, rows: list) -> tuple:
         for s in q.get("msl_seats", ()):
             rid = pr.row_id(tile, int(s["index"]))
             if s.get("why") == "group" and want.get(rid):
-                d = max(abs(float(s["elevation"]) - x) for x in want[rid].values())
-                res.append((d, rid))
-                for g in want[rid]:
+                off = {g: abs(float(s["elevation"]) - x) for g, x in want[rid].items()}
+                res.append((max(off.values()), rid))
+                for g, d in off.items():
+                    # G8 reads each group's OWN offset: a row G4 wrote ONE
+                    # row where its groups agree within I3's bar is that
+                    # row's G2, never the spanning group's disagreement
                     t = tiles[g][tile]
                     t[0] = max(t[0], d)
         for sp in q.get("splits", ()):
@@ -225,7 +227,7 @@ def _g2_g3(pr: Products, rows: list) -> tuple:
     bad8 = [{"gid": g, "tiles": {k: {"max_dz_m": round(v[0], 3), "chain_rows": v[1]}
                                  for k, v in sorted(t.items())}}
             for g, t in sorted(span.items())
-            if any(v[1] for v in t.values()) or any(v[0] > _BAR_M for v in t.values())]
+            if any(v[1] for v in t.values()) or any(v[0] > RIGID_M for v in t.values())]
     g8 = {"n": len(bad8), "measured": len(pr.placements) > 1, "spanning": len(span),
           "worst": bad8[:10]}
     return g2, g3, g8

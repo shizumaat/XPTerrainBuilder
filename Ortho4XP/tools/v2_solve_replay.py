@@ -1220,7 +1220,7 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                late_stage: dict | None = None, cells=(),
                hard_conflict=(), runway_flex=(), agp_report=None, objects=None,
                rebake_plan: bool = False, car_lot_terraces=None,
-               generated_tops=None, seat_report=None) -> dict:
+               generated_tops=None, seat_report=None, pub=None) -> dict:
     """THE BUILD'S EMIT HALF on a replay arm (``pipeline/build.py:780-795``):
     the graded surface, the terrain-edge
     ways and the patch — so a same-frame divergence
@@ -1239,7 +1239,11 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     these same rebake inputs over the capture's LOAD partition (the build's
     call, ``rebake_screen.build_plan``'s inputs) -- for
     ``tools/v2_rebake_replay.py plan`` over a built mesh, so an object seat
-    is replayed before a tile build."""
+    is replayed before a tile build.
+
+    ``pub``: the solved surface's publication already read
+    (:func:`_publication`; ``--judge-stage2`` reads it once for the emit and
+    its census), copied here before the emit adds its keys."""
     from auto_patch_v2.emit.graded import graded_surface
     from auto_patch_v2.emit.osm_adapter import write_patch
     from auto_patch_v2.emit.terrain_edge import with_terrain_edges
@@ -1288,9 +1292,9 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     _folds = ring_folds(surf_out)
     print(f"    [{icao}] emitted rings NOT simple: {len(_folds)}"
           + "".join(f"; {r['way_a']}" for r in _folds[:10]))
-    pub = publication(pm, law, airport, sol.z, cs, strips=strips,
-                      strip_rep=strip_rep, hard_conflict=hard_conflict,
-                      runway_flex=runway_flex)
+    pub = (dict(pub) if pub is not None
+           else publication(pm, law, airport, sol.z, cs, strips=strips, strip_rep=strip_rep,
+                            hard_conflict=hard_conflict, runway_flex=runway_flex))
     # spec §56 (3): the lines the build would WARN the user with
     from auto_patch_v2.constraints.pad_warning import warnings_of
     for _w in warnings_of(pub.get("platforms")):
@@ -3235,7 +3239,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
            null_change: int | None = None, rule: dict | None = None,
            hand_role: dict | None = None, prefix_twice: str | None = None,
            moved_against: Path | None = None, judge: Path | None = None,
-           judge_against: Path | None = None) -> int:
+           judge_against: Path | None = None, judge_stage2: bool = False) -> int:
     import numpy as np
     from auto_patch_v2.pipeline.build import displacement_by_role
     from auto_patch_v2.pipeline.shapes import joint_steps
@@ -3396,7 +3400,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         pass
     if prob.get("stage1") is not None:
         _kw["stage1"] = prob["stage1"]          # #100 option (c)
-    if judge is not None:
+    if judge is not None and not judge_stage2:
         # --judge (#2440): stage 0 and stage 1, the groups seated between the
         # stages by the build's own rewrite, then STOP (``tools/replay_judge``)
         import replay_judge as _judge
@@ -3603,34 +3607,22 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                 print(f"    site {srec['lat']:.6f},{srec['lon']:.6f}: {srec['vertices']} vertices within {site_radius_m:g} m, "
                       f"z-DEM mean {srec['z_dem_mean']} min {srec['z_dem_min']} max {srec['z_dem_max']} "
                       f"roles {srec['roles']} shapes {srec['shapes']} max step over a short edge {srec['max_step_m']} m")
+        _pub0 = None
+        if judge_stage2:
+            # --judge-stage2: ONE publication read for the emit and the census(es)
+            t = time.perf_counter()
+            _pub0 = _publication(pm, law, airport, sol, cs, strips, rep, hard_conflict)
+            print(f"[{icao}] [judge2] publication {time.perf_counter() - t:.1f} s")
         if verify:
             # THE VERIFY CENSUS on the solved surface (the build's own reader,
             # ``pipeline/build.py``): the rows per family and the DEFECT
             # families the app's driver gates on
-            from auto_patch_v2.constraints.roads import road_law_caps
-            from auto_patch_v2.emit.graded import graded_surface
-            from auto_patch_v2.pipeline.publication import lifted_caps, publication
             from auto_patch_v2.verify import census as run_census
             from auto_patch_v2.verify.census import DEFECT_KEYS, defect_gate, under_floor_text
             t = time.perf_counter()
-            surf = graded_surface(pm, law, sol, airport.frame.origin, airport.frame.crs,
-                                  {"law_ruleset": law.ruleset_key, "pack": airport.pack.name})
-            # #2434: verify reads the surface with its fall-away skirt, as
-            # the build's verify does (``pipeline/emit_stage``)
-            from auto_patch_v2.emit.fall_skirt import with_fall_skirt
-            from auto_patch_v2.emit.terrain_edge import edge_lines
-            surf = with_fall_skirt(surf, airport, law, None, edge_lines(pm))
-            from auto_patch_v2.pipeline.publication import end_exemptions
-            # the build's verify reads the emit's withdrawals too (#2434)
-            vpub = {**publication(pm, law, airport, sol.z, cs, strips=strips,
-                                  strip_rep=rep.jetway_strip, hard_conflict=hard_conflict,
-                                  runway_flex=rep.runway_flex),
-                    **end_exemptions(pm, law, airport)}
-            vrows = run_census(surf, law, vpub,
-                               road_law_caps(pm, law, airport),
-                               # the build's own reader passes the lifts
-                               # (``pipeline/verify_stage``; spec 2068 A3 R5)
-                               lifted_caps(pm, law))
+            surf, vpub, vcaps, vlifts = _verify_frame(pm, law, airport, sol, cs, strips, rep,
+                                                      hard_conflict, pub=_pub0)
+            vrows = run_census(surf, law, vpub, vcaps, vlifts)
             summary = {k: len(v) for k, v in vrows.items() if v}
             # ONE READING OF THE GATE (RULINGS 2026-09-14bx): the same
             # ``defect_gate`` the build and the app driver use — a row under
@@ -3745,7 +3737,20 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                                      car_lot_terraces=(
                                          (prob["late"]["rep"].get("car_lots") or {})
                                          .get("follow", {}).get("terraces")
-                                         if late_from is not None else None)))
+                                         if late_from is not None else None),
+                                     pub=_pub0))
+        if judge_stage2:
+            # --judge-stage2: the contract's checks on the solved products
+            # (``tools/replay_judge.stage2_read``)
+            import replay_judge as _judge
+            t = time.perf_counter()
+            _vs, _vp, _vc, _vl = _verify_frame(pm, law, airport, sol, cs, strips, rep,
+                                               hard_conflict, pub=_pub0)
+            print(f"[{icao}] [judge2] verify frame {time.perf_counter() - t:.1f} s")
+            result["judge2"] = _judge.stage2_read(
+                icao, emit_dir, _vs, law, _vp, _vc, _vl, cache=prob.get("stage_cache"),
+                against=judge_against)
+            print(f"[{icao}] [judge2] total {time.perf_counter() - _T_START:.1f} s")
     if emit_dir is not None or verify:
         # object-placement spec §18 (6): the seat per wall / pit placement,
         # as the build's rebake plan publishes it (``authored_seats``)
@@ -3765,6 +3770,35 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     if json_out is not None:
         json_out.write_text(json.dumps(result, indent=1, default=str))
     return 0
+
+
+def _publication(pm, law, airport, sol, cs, strips, rep, hard_conflict) -> dict:
+    """The solved surface's publication as the build's verify and emit read
+    it (``pipeline/publication.publication``)."""
+    from auto_patch_v2.pipeline.publication import publication
+    return publication(pm, law, airport, sol.z, cs, strips=strips, strip_rep=rep.jetway_strip,
+                       hard_conflict=hard_conflict, runway_flex=rep.runway_flex)
+
+
+def _verify_frame(pm, law, airport, sol, cs, strips, rep, hard_conflict, pub=None) -> tuple:
+    """The build's verify inputs on the solved surface (``pipeline/
+    emit_stage``, ``pipeline/verify_stage``): the graded surface with its
+    fall-away skirt (#2434), the publication (``pub``, else
+    :func:`_publication`) with the emit's withdrawals, the road-law caps
+    and their lifts (spec 2068 A3 R5) -- read by ``--verify`` and by
+    ``--judge-stage2``'s airside census."""
+    from auto_patch_v2.constraints.roads import road_law_caps
+    from auto_patch_v2.emit.fall_skirt import with_fall_skirt
+    from auto_patch_v2.emit.graded import graded_surface
+    from auto_patch_v2.emit.terrain_edge import edge_lines
+    from auto_patch_v2.pipeline.publication import end_exemptions, lifted_caps
+    surf = graded_surface(pm, law, sol, airport.frame.origin, airport.frame.crs,
+                          {"law_ruleset": law.ruleset_key, "pack": airport.pack.name})
+    surf = with_fall_skirt(surf, airport, law, None, edge_lines(pm))
+    if pub is None:
+        pub = _publication(pm, law, airport, sol, cs, strips, rep, hard_conflict)
+    vpub = {**pub, **end_exemptions(pm, law, airport)}
+    return surf, vpub, road_law_caps(pm, law, airport), lifted_caps(pm, law)
 
 
 def _null_twin(_null, held: dict, trace, sol, rep, law, strips, n: int, method: str,
@@ -3978,12 +4012,21 @@ def main() -> int:
                          "the stages, the link / pad / seat tables, the airside surface's "
                          "census; prints what is valid without stage 2 and what needs the "
                          "full replay (tools/replay_judge.py); --json writes it")
+    ap.add_argument("--judge-stage2", action="store_true",
+                    help="the FAST CHECK THROUGH STAGE 2 (SEATING-CONTRACT C1-C3, C5, C6): "
+                         "with --from classify --emit DIR, the --judge prelude and stage "
+                         "cache, the whole solve, the --rebake-plan products in DIR (byte "
+                         "for byte a full replay's), the seat table (every z0 final), the "
+                         "pad levels per group, and the build's verify census over the "
+                         "AIRSIDE faces of the solved surface -- the whole-surface census "
+                         "only with --verify (tools/replay_judge.stage2_read)")
     ap.add_argument("--judge-cache", type=Path, default=ROOT / "tmp" / "judge_cache",
                     metavar="DIR", help="the judge's stage-cache folder (default "
                                         "tmp/judge_cache, lane-local)")
     ap.add_argument("--judge-against", type=Path, metavar="DIR",
                     help="with --judge: a full replay's --emit folder (rebake plan + graded "
-                         "surface): seats, airside surface and airside census compared")
+                         "surface): seats, airside surface and airside census compared; with "
+                         "--judge-stage2: every seat's z0 and the products, byte for byte")
     ap.add_argument("--workers", type=int, default=None, metavar="N",
                     help="pin the work-pool budget of this replay (1 = one core; "
                          "default: every core) — the serial / pooled arms of one "
@@ -4161,7 +4204,7 @@ def main() -> int:
         # §51 (5) T2's offender dump: v2 reads no environment, the ENTRY arms it
         from auto_patch_v2.airport import frame_entry as _frame_entry
         _frame_entry.set_offender_dump_dir(os.environ["O4_FRAME_ENTRY_DUMP"])
-    if a.judge and os.environ.get("PYTHONHASHSEED") != "0":
+    if (a.judge or a.judge_stage2) and os.environ.get("PYTHONHASHSEED") != "0":
         # --judge (#2440): ONE hash seed, so a set's order -- and every float
         # summed over one (an underside map's levels) -- repeats run to run
         # and the judge's stage-cache keys hold across processes
@@ -4173,8 +4216,15 @@ def main() -> int:
         ap.error("--judge reads a --replay PKL --from classify up to stage 1: not with "
                  "--emit / --verify / --rebake-plan (they read stage 2's surface) or "
                  "another mode")
-    if a.judge_against and not a.judge:
-        ap.error("--judge-against needs --judge")
+    if a.judge_stage2 and (a.judge or not a.replay or a.resume != "classify" or not a.emit
+                           or a.late_from or a.pad_read or a.null_change or a.gap_free
+                           or a.prefix_twice):
+        ap.error("--judge-stage2 reads a --replay PKL --from classify into --emit DIR: not "
+                 "with --judge (stage 1 alone) or another mode")
+    if a.judge_stage2:
+        a.rebake_plan = True                 # its products are the plan's readers' inputs
+    if a.judge_against and not (a.judge or a.judge_stage2):
+        ap.error("--judge-against needs --judge or --judge-stage2")
     if a.null_change is not None and (
             not a.replay or a.null_change < 1 or a.late_from or a.pad_read
             or a.rim_diagnostics or a.stage1_dump or a.stage1_diff or a.why_from
@@ -4366,7 +4416,8 @@ def _replay_run(a, sites, wh, pl) -> int:
                       rule=dict(it.split("=", 1) for it in a.rule) or None,
                       hand_role=dict(it.split("=", 1) for it in a.hand_role) or None,
                       prefix_twice=a.prefix_twice, moved_against=a.moved_against,
-                      judge=a.judge_cache if a.judge else None, judge_against=a.judge_against)
+                      judge=a.judge_cache if a.judge or a.judge_stage2 else None,
+                      judge_against=a.judge_against, judge_stage2=a.judge_stage2)
 
 
 if __name__ == "__main__":

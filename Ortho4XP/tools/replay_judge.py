@@ -44,7 +44,8 @@ __all__ = ["VALID", "NEEDS_FULL", "StageOneDone", "stopping", "without_clocks", 
            "seat_table", "seat_lines", "compare_seats", "known_heights",
            "airside_surface", "with_heights", "compare_surface", "airside_census",
            "census_diff", "validity_lines", "load_full", "judge_read", "said", "prelude_key",
-           "code_witness", "prelude_load", "prelude_save"]
+           "code_witness", "prelude_load", "prelude_save", "PRODUCTS", "PAD_LEVELS_MAX",
+           "final_seats", "pad_levels", "compare_products", "stage2_read"]
 
 #: what the judge read publishes, each with WHY it needs no stage-2 solve
 VALID: tuple[tuple[str, str], ...] = (
@@ -160,7 +161,8 @@ def compare_seats(table: _t.Sequence[dict], plan: _t.Sequence[_t.Mapping[str, _t
     ``group_seats``: groups on one side only, part sets, sources and
     stations that differ, and the stage-1 ``z0`` MOVERS (``|dz| > tol_m``:
     the plan rounds to the millimetre); stage-2 seats are counted, never
-    compared by height, and a seat publication reads keeps the source
+    compared by height unless the table gives their ``z0``
+    (:func:`final_seats`), and a seat publication reads keeps the source
     publication names (``republished``: counted, not a difference)."""
     full = {int(s["gid"]): s for s in plan or ()}
     mine = {s["gid"]: s for s in table}
@@ -178,10 +180,9 @@ def compare_seats(table: _t.Sequence[dict], plan: _t.Sequence[_t.Mapping[str, _t
                 [gid, a["source"], b.get("source")])
         if a["stations"] != int(b.get("stations") or 0):
             rep["stations"].append([gid, a["stations"], b.get("stations")])
-        if a["stage"] == 2:
-            rep["stage2"] += 1
+        rep["stage2" if a["stage"] == 2 else "stage1"] += 1
+        if a["z0"] is None:
             continue
-        rep["stage1"] += 1
         dz = float(b["z0"]) - a["z0"]
         if abs(dz) > tol_m:
             rep["movers"].append([gid, a["z0"], float(b["z0"]), round(dz, 3)])
@@ -249,12 +250,16 @@ def compare_surface(judge: _t.Any, graded: _t.Any, tol_m: float = 0.0005) -> dic
 
 
 def airside_census(surface: _t.Any, law: _t.Any, publication: _t.Mapping[str, _t.Any],
-                   say: _t.Callable[[str], None] = lambda m: None) -> dict[str, int]:
+                   say: _t.Callable[[str], None] = lambda m: None, caps: _t.Any = None,
+                   lifts: _t.Any = None, rows_out: "dict | None" = None) -> dict[str, int]:
     """The verify census (``verify/census``, the build's reader) over an
     :func:`airside_surface`: rows per family, the families with none left
-    out."""
+    out.  ``caps`` / ``lifts``: the road-law caps and lifts the build's
+    verify passes (``--judge-stage2``); ``rows_out`` takes the rows."""
     from auto_patch_v2.verify.census import census_frame
-    _p, rows = census_frame(surface, law, publication, None, None, say=say)
+    _p, rows = census_frame(surface, law, publication, caps, lifts, say=say)
+    if rows_out is not None:
+        rows_out.update({k: list(v) for k, v in rows.items() if v})
     return {k: len(v) for k, v in sorted(rows.items()) if v}
 
 
@@ -369,6 +374,116 @@ def judge_read(icao: str, pm: _t.Any, law: _t.Any, airport: _t.Any, done: StageO
             + (", ".join(f"{k} {n}" for k, n in fams_full.items()) or "no rows")
             + f"; differ {out['against']['census_diff'] or 'none'} -> "
             + ("IDENTICAL" if not out["against"]["census_diff"] else "DIFFER"))
+    if json_out is not None:
+        Path(json_out).write_text(json.dumps(out, indent=1, default=str))
+    return out
+
+
+# ── --judge-stage2: the read once every stage has solved ────────────────
+#: what ``--judge-stage2`` writes (the full replay's ``--emit --rebake-plan``
+#: products, which C1 / C2 / C3 / C6's instruments read) and
+#: :func:`compare_products` holds to a full replay's, byte for byte
+PRODUCTS = ("o4_v2_rebake_{icao}.json", "{icao}.graded.json", "{icao}_auto.patch.osm",
+            "{icao}.authored_seats.json", "{icao}.plate_seats.json")
+
+#: SEATING-CONTRACT C6: pad levels per group over this are listed
+PAD_LEVELS_MAX = 5
+
+
+def final_seats(plan_seats: _t.Iterable[_t.Mapping[str, _t.Any]]) -> list[dict]:
+    """:func:`seat_table`'s rows off a rebake plan's ``group_seats`` once
+    stage 2 has solved: every ``z0`` final (``stage`` 1: "final now")."""
+    return sorted(({"gid": int(r["gid"]), "source": str(r.get("source")), "read": False,
+                    "stations": int(r.get("stations") or 0),
+                    "pids": sorted(int(p) for p in r.get("pids") or ()), "stage": 1,
+                    "z0": None if r.get("z0") is None else round(float(r["z0"]), 3),
+                    "estimate": None} for r in plan_seats or ()), key=lambda s: s["gid"])
+
+
+def pad_levels(plan_seats: _t.Iterable[_t.Mapping[str, _t.Any]],
+               most: int = PAD_LEVELS_MAX) -> dict[int, int]:
+    """C6: the groups whose pad pieces (``faces``: ``[face, ref, y_k]``)
+    stand at more than ``most`` distinct levels, ``{gid: levels}``."""
+    out = {}
+    for r in plan_seats or ():
+        n = len({round(float(f[2]), 3) for f in r.get("faces") or ()})
+        if n > most:
+            out[int(r["gid"])] = n
+    return out
+
+
+def compare_products(mine: "str | Path", full: "str | Path", icao: str) -> dict[str, str]:
+    """Each of :data:`PRODUCTS` in ``mine`` against ``full``, by sha256:
+    ``identical``, ``differ`` or ``missing`` (on either side)."""
+    import hashlib
+
+    def sha(p: Path) -> "str | None":
+        return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None
+    out = {}
+    for name in (n.format(icao=icao) for n in PRODUCTS):
+        a, b = sha(Path(mine) / name), sha(Path(full) / name)
+        out[name] = "missing" if a is None or b is None else "identical" if a == b else "differ"
+    return out
+
+
+def stage2_read(icao: str, folder: "str | Path", surf: _t.Any, law: _t.Any,
+                pub: _t.Mapping[str, _t.Any], caps: _t.Any = None, lifts: _t.Any = None, *,
+                cache: _t.Any = None, against: "Path | None" = None,
+                json_out: "Path | None" = None,
+                say: _t.Callable[[str], None] = print) -> dict[str, _t.Any]:
+    """THE ``--judge-stage2`` REPORT once every stage has solved and the
+    products are written to ``folder``: the stage cache's states, the seat
+    table off the rebake plan (every ``z0`` final), C6 (pad levels per
+    group), C5 (the build's verify census over the AIRSIDE faces of the
+    solved graded surface ``surf``, with the build's publication ``pub``
+    and caps); with ``against`` (a full replay's ``--emit`` folder) the
+    seats and :func:`compare_products`.  C1 / C2 / C3's instruments read
+    the products (named, not run)."""
+    import time
+    folder = Path(folder)
+    out: dict[str, _t.Any] = {"icao": icao, "folder": str(folder)}
+    if cache is not None:
+        rep = cache.finish()
+        out["stage_cache"] = {k: v.get("state") for k, v in rep.get("stages", {}).items()}
+        say(f"[{icao}] [judge2] stage cache: " + ", ".join(
+            f"{k} {v}" for k, v in out["stage_cache"].items()))
+    plan = json.loads((folder / PRODUCTS[0].format(icao=icao)).read_text())
+    seats = final_seats(plan.get("group_seats"))
+    out["seats"] = seats
+    by: dict[str, int] = {}
+    for s in seats:
+        by[s["source"]] = by.get(s["source"], 0) + 1
+    say(f"[{icao}] [judge2] seats {len(seats)} (every z0 final): "
+        + ", ".join(f"{k} {n}" for k, n in sorted(by.items())))
+    out["pad_levels_over"] = pad_levels(plan.get("group_seats"))
+    say(f"[{icao}] [judge2] C6 pad levels per group > {PAD_LEVELS_MAX}: "
+        + (", ".join(f"g{g} {n}" for g, n in sorted(out["pad_levels_over"].items()))
+           or "none"))
+    t = time.perf_counter()
+    air = airside_surface(surf, {v.id for v in surf.vertices})
+    rows: dict = {}
+    fams = airside_census(air, law, pub, caps=caps, lifts=lifts, rows_out=rows)
+    out["airside"] = {"vertices": len(air.vertices), "faces": len(air.faces), "census": fams,
+                      "rows": {k: v[:200] for k, v in rows.items()},
+                      "census_s": round(time.perf_counter() - t, 1)}
+    say(f"[{icao}] [judge2] C5 airside census on the solved surface ({len(air.faces)} faces, "
+        f"{out['airside']['census_s']} s): "
+        + (", ".join(f"{k} {n}" for k, n in fams.items()) or "no rows"))
+    if against is not None:
+        full = json.loads((Path(against) / PRODUCTS[0].format(icao=icao)).read_text())
+        cmp_s = compare_seats(seats, full.get("group_seats") or ())
+        prods = compare_products(folder, against, icao)
+        out["against"] = {"folder": str(against), "seats": cmp_s, "products": prods}
+        say(f"[{icao}] [judge2] AGAINST {against}: seats {cmp_s['judge']} / {cmp_s['full']}, "
+            f"z0 movers {len(cmp_s['movers'])} {cmp_s['movers'][:10]}, part sets differ "
+            f"{cmp_s['parts'][:10]}, sources differ {cmp_s['source'][:10]} -> "
+            + ("IDENTICAL" if cmp_s["identical"] else "DIFFER"))
+        say(f"[{icao}] [judge2]   products: " + ", ".join(f"{k} {v}" for k, v in prods.items()))
+    say(f"[{icao}] [judge2] C1 / C2 / C3 read these products as they read a full replay's: "
+        f"plan {folder / PRODUCTS[0].format(icao=icao)}, graded "
+        f"{folder / PRODUCTS[1].format(icao=icao)}, patch {folder / PRODUCTS[2].format(icao=icao)} "
+        "(tools/v2_rebake_replay.py plan -> harness/group_integrity.py; harness/drawn_gate.py "
+        "--predict PATCH --site)")
     if json_out is not None:
         Path(json_out).write_text(json.dumps(out, indent=1, default=str))
     return out

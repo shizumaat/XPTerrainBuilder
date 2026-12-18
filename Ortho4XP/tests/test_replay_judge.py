@@ -154,3 +154,33 @@ def test_code_witness_names_this_module():
     w = J.code_witness()
     assert "tools/replay_judge.py" in w and all(len(v) == 64 for v in w.values())
     assert J._witness_holds(w) is None
+
+
+def test_final_seats_compare_every_z0_and_pad_levels():
+    """--judge-stage2: the plan's seats carry every z0, so a stage-2 seat's
+    move is a mover; C6 lists a group over the pad-level cap."""
+    plan = [{"gid": 9, "z0": 6.1, "source": "groundside", "stations": 0, "pids": [2],
+             "faces": [[1, "b1", 0.0], [2, "b1", 3.0]]},
+            {"gid": 7, "z0": 12.346, "source": "airside", "stations": 4, "pids": [3, 1],
+             "faces": [[k, "b2", float(k)] for k in range(7)]}]
+    t = J.final_seats(plan)
+    assert [s["gid"] for s in t] == [7, 9] and all(s["z0"] is not None for s in t)
+    assert J.compare_seats(t, plan)["identical"]
+    moved = [{**plan[0], "z0": 6.4}, plan[1]]
+    assert J.compare_seats(t, moved)["movers"] == [[9, 6.1, 6.4, 0.3]]
+    assert J.pad_levels(plan) == {7: 7} and J.pad_levels(plan, most=7) == {}
+
+
+def test_compare_products(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    names = [n.format(icao="XXXX") for n in J.PRODUCTS]
+    for d in (a, b):
+        for n in names:
+            (d / n).write_text(n)
+    (b / names[1]).write_text("other")
+    (a / names[2]).unlink()
+    rep = J.compare_products(a, b, "XXXX")
+    assert rep[names[0]] == "identical" and rep[names[1]] == "differ"
+    assert rep[names[2]] == "missing"

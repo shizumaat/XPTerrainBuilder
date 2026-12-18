@@ -90,8 +90,9 @@ NOT_ARMS = {
     # or written) — the same records, so the same product
     "--stage-cache", "--replay-cache", "--why-miss",
     # #2440: the pad / seat JUDGE (a mode selector: stops after the stage-2
-    # rewrite, no stage-2 solve), its record folder and its full-replay read
-    "--judge", "--judge-cache", "--judge-against",
+    # rewrite, no stage-2 solve; --judge-stage2 the same records through the
+    # whole solve into --emit), its record folder and its full-replay read
+    "--judge", "--judge-stage2", "--judge-cache", "--judge-against",
     # #1359: the terrain witness's dry read of a capture and its inputs
     "--witness", "--witness-labels", "--imagery-dir",
     # #2206: a READ — the build's prefix twice (clocks, memo outcomes)

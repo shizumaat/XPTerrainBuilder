@@ -43,7 +43,9 @@ module reads the geometry:
 * THE SPANNING EVIDENCE decides: a plate is a deck only when it spans
   something the terrain cannot carry — a mapped bridge way (highway /
   railway with ``bridge != no``) RUNNING ALONG the family's plates
-  (``deck_way_cover_min`` of a plate's length, and the carried plates
+  (``deck_way_cover_min`` of a plate's length -- one way, or the bridge
+  ways together where none alone does: a ramp leaving a viaduct, its own
+  way on the ramp and the viaduct's on the merge lane -- and the carried plates
   holding ``deck_way_carried_area_min`` of the family's deck plane: the
   way carries THE DECK, not a 90 m kerb road beside 50,000 m² of
   parking slabs and a mosque — OTHH Terminal_Parking), or an emitted
@@ -551,30 +553,53 @@ def _plate(o, f: _Faces, inplane: np.ndarray, floor: float, br, comps,
                      float(f.area[inplane].sum()), top, 0.0, top - floor, prof, ev, tuple(st_f))
 
 
+def _along(pl: DeckPlate, line: LineString) -> list[tuple[float, float]]:
+    """The axis intervals ``(s0, s1)`` the pieces of ``line`` inside the
+    plate's rectangle project onto (empty for a plate with no axis)."""
+    if pl.ends is None or pl.length_m <= 0.0 or pl.rect is None:
+        # §51 Law A: ``frame_entry.enter`` hands back ``None`` for a plate
+        # rectangle it could not repair — a degenerate plate runs along
+        # no way (measured SPJC 2026-09-21, lane tunnelwitness: the dry
+        # ``--stage structures`` read died here on ``None.is_empty``).
+        return []
+    seg = line.intersection(pl.rect)
+    if seg.is_empty:
+        return []
+    (ox, oy), (ux, uy) = pl.axis
+    out = []
+    for part in shapely.get_parts(seg):
+        if part.geom_type != "LineString":
+            continue
+        s = [(x - ox) * ux + (y - oy) * uy for x, y in part.coords]
+        out.extend((min(a, b), max(a, b)) for a, b in zip(s[:-1], s[1:]))
+    return out
+
+
 def way_cover(pl: DeckPlate, line: LineString) -> float:
     """How much of the plate's length a mapped way RUNS ALONG: the sum
     of the axis projections of the way's pieces inside the plate's
     rectangle, over the plate length (a way crossing a terminal slab
     transversally projects ~0 along the slab's axis; the trunk road on
     OTHH Bridge_05 reads 0.97)."""
-    if pl.ends is None or pl.length_m <= 0.0 or pl.rect is None:
-        # §51 Law A: ``frame_entry.enter`` hands back ``None`` for a plate
-        # rectangle it could not repair — a degenerate plate runs along
-        # no way (measured SPJC 2026-09-21, lane tunnelwitness: the dry
-        # ``--stage structures`` read died here on ``None.is_empty``).
+    if pl.length_m <= 0.0:
         return 0.0
-    seg = line.intersection(pl.rect)
-    if seg.is_empty:
+    return sum(b - a for a, b in _along(pl, line)) / pl.length_m
+
+
+def _ways_cover(pl: DeckPlate, lines: _t.Sequence[LineString]) -> float:
+    """How much of the plate's length the mapped ways TOGETHER run along:
+    the union of their axis intervals over the plate length.  A deck whose
+    route is mapped as several bridge ways (a ramp leaving a viaduct: the
+    ramp's own way on one part, the viaduct's on the merge lane beside it)
+    is carried as a whole although no one way covers enough of it alone."""
+    if pl.length_m <= 0.0:
         return 0.0
-    (ox, oy), (ux, uy) = pl.axis
-    total = 0.0
-    for part in shapely.get_parts(seg):
-        if part.geom_type != "LineString":
-            continue
-        c = list(part.coords)
-        for (x0, y0), (x1, y1) in zip(c[:-1], c[1:]):
-            total += abs((x1 - x0) * ux + (y1 - y0) * uy)
-    return total / pl.length_m
+    tot, hi = 0.0, -math.inf
+    for a, b in sorted(i for ln in lines for i in _along(pl, ln)):
+        if b > hi:
+            tot += b - max(a, hi)
+            hi = b
+    return tot / pl.length_m
 
 
 def _spans(plates: dict[str, DeckPlate], bridges, below_grade, cover_min: float,
@@ -585,11 +610,21 @@ def _spans(plates: dict[str, DeckPlate], bridges, below_grade, cover_min: float,
     spans: list[str] = []
     carried: list[tuple[int, str, float]] = []
     carried_ids: set[str] = set()
-    for wid, ln in bridges:
-        for oid, p in plates.items():
+    for oid, p in plates.items():
+        mine = []
+        for wid, ln in bridges:
             c = way_cover(p, ln)
             if c >= cover_min:
                 carried.append((wid, p.path.rsplit("/", 1)[-1], c))
+                carried_ids.add(oid)
+            elif c > 0.0:
+                mine.append((wid, ln, c))
+        # the ways together (:func:`_ways_cover`), when no one way alone does
+        if oid not in carried_ids and len(mine) > 1:
+            c = _ways_cover(p, [ln for _w, ln, _c in mine])
+            if c >= cover_min:
+                carried.append(("+".join(str(w) for w, _l, _c in mine),
+                                p.path.rsplit("/", 1)[-1], c))
                 carried_ids.add(oid)
     total = sum(p.area_m2 for p in plates.values())
     share = sum(plates[i].area_m2 for i in carried_ids) / total if total > 0 else 0.0

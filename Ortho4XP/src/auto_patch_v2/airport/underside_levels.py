@@ -747,6 +747,39 @@ def _pad_read(c: _Water, gr: _Ground, ix: np.ndarray,
     return _Read(root, tuple(levels), tuple(rows), tuple(said))
 
 
+def _root_off_small(c: _Water, hs: np.ndarray, kw: _t.Mapping) -> tuple[float, int]:
+    """:func:`root_level` of the seat heights ``hs``, never on a PIER FOOT
+    (RULINGS 2026-12-04a (3), applied by the master 2026-12-18 with 12-17a
+    AMENDED (7): a floored level under ~50 m2 joins its neighbour's; a
+    pier's foot is never the root).  A pier foot is the seat's plurality
+    plane (read before the ground line) when it stands under the authored
+    ground by more than ``split_m`` and holds less than ``level_min_m2`` of
+    the group's cells within ``split_m`` while the group's other cells hold
+    the minimum (one small piece -- a car, a kiosk -- has no neighbour and
+    keeps its read).  It is dropped and the seat over it re-read; with
+    no seat height left the root is the authored ground (0, no evidence).
+    A small piece AT or over the authored ground -- posts, columns, a
+    canopy's feet -- is the group's lowest level and stays its root."""
+    storey, split = float(kw["storey"]), float(kw["split_m"])
+    area = np.asarray(c.step, dtype=float) ** 2
+    small = float(kw["level_min_m2"]) - 1e-9
+    got = root_level(hs, storey)
+    while True:
+        # the plurality plane itself (``root_level`` with no storey: the
+        # ground line may have moved the root off it) is the piece read
+        plane = root_level(hs, 0.0)[0]
+        near = np.abs(c.h - plane) <= split
+        if (plane >= -split or float(area[near].sum()) >= small
+                or float(area[~near].sum()) < small):
+            return got
+        # a deeper seat is a deeper foot: only what stands over it is re-read
+        left = hs[hs > plane + split]
+        if not len(left):
+            return 0.0, 0
+        hs = left
+        got = root_level(hs, storey)
+
+
 def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,
                cells_min: int) -> tuple[_Read, str, int]:
     """THE GROUP'S LEVELS (spec beta12-seating-core §2.3): :func:`_pad_read`
@@ -768,7 +801,7 @@ def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,
                                            for p in held]), seat.e, seat.n)
                if held else np.zeros(len(seat.h), bool))
         hs = seat.h[~hit] if (~hit).any() else seat.h
-        got[:] = root_level(hs, float(kw["storey"]))
+        got[:] = _root_off_small(c, hs, kw)
         return got[0]
     rd = _pad_read(c, gr, np.arange(len(c.h)), root_of, kw)
     how = ("none" if seat is None or not len(seat.h) else

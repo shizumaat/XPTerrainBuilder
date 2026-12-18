@@ -158,10 +158,14 @@ def test_held_pad_seats_first():
     assert got == (18.7, "held", [(9, 15.0)], 84)
 
 
-def test_the_door_line_seats_before_a_held_pad():
+def test_the_group_datum_seats_before_the_door_line():
+    """Spec airside-serves-groups §3.3: stage 1 solves one datum per group
+    (its held blocks tied), so the seat READS it; the door line is reported
+    beside it, never picked over it."""
     door = (310.7, "airside", 40, [(0.0, 0.0)])
     got = gs._seat_of(SimpleNamespace(), [], [], door, [(309.9, 84)])
-    assert got == (310.7, "airside", [(84, 309.9)], 40)
+    assert got == (309.9, "held", [(40, 310.7)], 84)
+    assert gs._seat_of(SimpleNamespace(), [], [], door, []) == (310.7, "airside", [], 40)
 
 
 def test_a_door_line_a_storey_over_every_floor_is_aloft():

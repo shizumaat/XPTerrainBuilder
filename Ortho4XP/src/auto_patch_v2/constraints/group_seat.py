@@ -110,7 +110,7 @@ from .group_pads import FEET_M, LEVEL_DZ
 
 __all__ = ["TOUCH_M", "LEVEL_DZ", "REPORT_KEY", "GroupSeat", "seat_groups",
            "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published", "record_seat",
-           "warnings_of"]
+           "warnings_of", "held_groups"]
 
 #: the airside / pavement touch (``group_level.TOUCH_M``, the object stage's)
 TOUCH_M = 1.0
@@ -388,10 +388,14 @@ def _seat_of(surf: _Surface, st: list, cs: list, door: "tuple | None", held: lis
     stations rule 3b reads; ``body(e, n)``: the stations standing on a body
     of the group's floor (``airport/group_floor._floor_body``; ``None``: every station)."""
     held = sorted(held, key=lambda r: -r[1])
-    if door is not None:
-        return door[0], door[1], [(c, z) for z, c in held], door[2]
     if held:
-        return held[0][0], "held", [(c, z) for z, c in held[1:]], held[0][1]
+        # a held block's datum IS the group's (stage 1 solves one datum per
+        # group, ``platform.datum_groups``): the seat reads it, never picks
+        # (spec airside-serves-groups §3.3); the door line is reported
+        return held[0][0], "held", [(c, z) for z, c in held[1:]] + (
+            [(door[2], door[0])] if door is not None else []), held[0][1]
+    if door is not None:
+        return door[0], door[1], [], door[2]
     e, n, h = (np.concatenate(a) for a in zip(*st, strict=True))
     if len(e):
         hit, x, y = surf.touching(e, n, surf.gs)
@@ -525,6 +529,56 @@ def _record_maps(airport: _t.Any, recs: _t.Sequence[_t.Any]
     return cells, stations, groups
 
 
+def _owned(planar: PlanarMap, law: Law, airport: _t.Any, recs: _t.Sequence[_t.Any],
+           voted: "dict | None" = None) -> tuple:
+    """``(seated records, excepted gids, cells, stations, gid -> its pads)``:
+    the records' maps (:func:`_record_maps`) and the pads they own
+    (``group_pads.owned_pads``) -- the ONE reading the seat and the
+    stage-1 group hold (:func:`held_groups`) share."""
+    from .group_pads import owned_pads
+    seat = [r for r in recs if not r.excepted]
+    skip = frozenset(r.gid for r in recs if r.excepted)
+    cells, stations, groups = _record_maps(airport, seat)
+    pads = owned_pads(planar, law, airport, groups, skip, cells, root_levels(seat),
+                      voted) if cells else {}
+    return seat, skip, cells, stations, pads
+
+
+def held_groups(planar: PlanarMap, law: Law, airport: _t.Any,
+                dv_of: _t.Mapping[str, int]) -> dict[str, tuple[int, float]]:
+    """``held ref -> (gid, y_k)``: the group owning each held block's pad --
+    a pad face carrying the block's datum column ``dv_of[ref]`` (as
+    :func:`_held` reads it) -- and the group's level over that pad (spec
+    ``airside-serves-groups-20261218`` §3.2: ONE datum per rigid group; owner
+    RULINGS 2026-12-18e).  Read before stage 1 solves; a record set the
+    planar stage has not read yet (no ``under_keys``) is read through
+    ``planar`` here (``airport/group_record.with_planar``)."""
+    from ..model.planar import face_vertex_set, is_bank_ref
+    recs = tuple(getattr(airport, "group_records", None) or ())
+    if not recs or not dv_of:
+        return {}
+    if not any(getattr(r, "under_keys", ()) for r in recs):
+        from ..airport.group_record import with_planar
+        airport = with_planar(airport, planar, law)
+        recs = tuple(airport.group_records)
+    pads = _owned(planar, law, airport, recs)[4]
+    col = {int(dv): str(ref) for ref, dv in dv_of.items()}
+    got: dict[str, tuple[int, float, int]] = {}
+    for gid, ps in pads.items():
+        for p in ps:
+            if p.how == "registered":
+                continue
+            for f, _r in p.faces:
+                face = planar.faces.get(f)
+                if face is None or is_bank_ref(face.ref):
+                    continue
+                for v in face_vertex_set(planar, face) & col.keys():
+                    old = got.get(col[v])
+                    if old is None or (old[2], -old[0]) < (p.cells, -int(gid)):
+                        got[col[v]] = (int(gid), float(p.yk), int(p.cells))
+    return {ref: (g, y) for ref, (g, y, _c) in got.items()}
+
+
 def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 levels: _t.Mapping[int, float], out_rep: "dict | None" = None,
                 floor_reads: "tuple | None" = None) -> list[GroupSeat]:
@@ -542,7 +596,6 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     from ..law.tables import storey_m
     from ..model.group_record import class_counts
     from ..model.planar import face_vertex_set
-    from .group_pads import owned_pads
     from .precedence import view
     rep = out_rep if out_rep is not None else {}
     recs = tuple(getattr(airport, "group_records", None) or ())
@@ -555,13 +608,9 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     door_aloft = rep.setdefault("door_aloft", [])
     if not recs:
         return []
-    seat = [r for r in recs if not r.excepted]
     iso = [r for r in recs if r.cls == "isolated"]
-    skip = frozenset(r.gid for r in recs if r.excepted)
-    cells, stations, groups = _record_maps(airport, seat)
     voted: dict = {}
-    pads = owned_pads(planar, law, airport, groups, skip, cells, root_levels(seat),
-                      voted) if cells else {}
+    seat, skip, cells, stations, pads = _owned(planar, law, airport, recs, voted)
     held_d = _held(planar, law, levels)
     surf = _Surface(planar, law, airport, levels)
     storey = storey_m(law)

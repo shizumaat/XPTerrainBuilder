@@ -185,12 +185,13 @@ def install(derive, res: _t.Mapping[str, _t.Any]) -> tuple:
     """The worker's prefix run as ``derive``'s own next run: its run count,
     ``last`` (airport with the worker's flat-site verdict, hold re-bound)
     and its cache report; returns ``(pm, cs, strips, hold)``."""
+    from ..constraints.group_seat import airside_contacts
     from ..constraints.no_step import hold_pass
     airport = _dc.replace(derive.airport, flat_site=res["flat_site"])
     rec = _dc.replace(res["record"], airport=airport)
     derive.runs += 1
     t = time.perf_counter()
-    hold = hold_pass(rec.pm, derive.law, airport)
+    hold = hold_pass(rec.pm, derive.law, airport, airside_contacts)
     # the hold is bound again here, off the worker's clock (#2206 step 0)
     derive.last = _dc.replace(rec, hold=hold, wall={**(rec.wall or {}),
                                                     "hold_here": time.perf_counter() - t})

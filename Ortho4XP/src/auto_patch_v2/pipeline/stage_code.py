@@ -2375,23 +2375,24 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.runway_contact
         geom.exact
         law.inset_class
-        constraints.apron constraints.ceiling constraints.cluster_pad
-        constraints.contiguity constraints.end_lip constraints.geometry
-        constraints.groundside constraints.no_step constraints.pad_frontage_gs
+        constraints.apron constraints.cluster_pad
+        constraints.geometry
+        constraints.no_step
         constraints.pad_relief constraints.pad_warning constraints.pads
-        constraints.platform constraints.precedence constraints.roads constraints.route_work
+        constraints.platform constraints.precedence constraints.route_work
         constraints.routes
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
         constraints.runway_profile constraints.shoulder_crossing constraints.stretches
         constraints.threshold_seam
-        constraints.strips constraints.transverse geom.trend
+        geom.trend
         constraints.weld_floor geom.base_slab geom.cluster_outline geom.containment
-        geom.pad_evidence geom.triangulate geom.union_find model.airport model.end_area
+        geom.pad_evidence geom.triangulate geom.union_find model.airport
         law.inset_class
-        model.islands model.map_memo model.platform model.threshold_datum
+        model.islands model.map_memo model.platform
         geom.slope_pad
         constraints.taxi constraints.taxi_route_yield
         model.outline_pad geom.outline_pads geom.parts model.group_record model.planar
+    
     """),
     "pad_frontage_gs": _mods(_GENERATOR_CORE + """
         geom.exact
@@ -4699,3 +4700,36 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
             "auto_patch_v2.airport.outline_links"} & set(_mods_of):
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
             "airport.pier_line airport.line_node_seat")}))
+# lairgroup (spec airside-serves-groups §3.2, RULINGS 2026-12-18e): stage 1's
+# hold reads the groups' airside contacts (constraints/group_seat.
+# airside_contacts, bound by pipeline/prefix), which reads the records through
+# the planar map (airport/group_record.with_planar) and their contact table
+# (airport/group_contacts)
+for _stage in ("solve", "late_cut", "late_solve", "emit"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.author_ground airport.group_contacts airport.group_identity "
+        "airport.group_record airport.level_witness")}))
+# ... and the over-cap weld is retired (RULINGS 2026-12-18e (1)): the hold no
+# longer reaches the pavement-row widening (constraints/weld_floor keeps the
+# seal only), so the airside generators' stages and emit leave these
+for _stages, _names in (("constraints.no_step_pairs constraints.no_step_rate "
+                         "constraints.reach_bands", "constraints.road_kerb"),
+                        ("emit", "constraints.ceiling")):
+    for _stage in _stages.split():
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage]}
+                                            - {"auto_patch_v2." + _n for _n in _names.split()}))
+# the identity read (airport/group_identity, RULINGS 2026-12-18b (3)) the
+# group records reach wherever they are built
+for _stage in ("classify", "planar", "road_profile", "channels", "shapes", "jetway_strip",
+               "constraints.assembly", "verify"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
+                                         *_mods("airport.group_identity")}))
+for _stages, _names in (("jetway_strip", "constraints.ceiling constraints.contiguity "
+                         "constraints.end_lip constraints.groundside constraints.pad_frontage_gs "
+                         "constraints.resa_cross_fall constraints.road_kerb constraints.roads "
+                         "constraints.strips constraints.transverse model.end_area "
+                         "model.threshold_datum"),
+                        ("verify", "constraints.ceiling")):
+    for _stage in _stages.split():
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage]}
+                                            - {"auto_patch_v2." + _n for _n in _names.split()}))

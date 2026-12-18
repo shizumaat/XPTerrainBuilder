@@ -460,12 +460,6 @@ def _storey_off(groups: _t.Mapping[str, list], blocks: _t.Mapping[str, dict],
     return out, off
 
 
-def _group_read(planar: PlanarMap, law: Law, airport: Airport,
-                dv_of: _t.Mapping[str, int]) -> tuple[dict, dict]:
-    from .group_seat import airside_contacts
-    return airside_contacts(planar, law, airport, dv_of)
-
-
 def _door_rows(doors: _t.Mapping[int, tuple], lead_of: _t.Mapping[int, tuple],
                dv_of: _t.Mapping[str, int], cols: _t.Container[int],
                never: _t.Container[int]) -> tuple[list, dict]:
@@ -532,7 +526,8 @@ def _group_pull(blocks: dict, lead: str, members: _t.Sequence[tuple[str, float]]
 def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
                   z1a: _t.Mapping[int, float],
                   rw_cols: _t.Mapping[int, int],
-                  airport: Airport | None = None) -> HoldInterval | None:
+                  airport: Airport | None = None,
+                  contacts: "_t.Callable | None" = None) -> HoldInterval | None:
     """THE FEASIBILITY INTERVAL OF EVERY HELD BLOCK AND THE RUNWAY'S FLEX
     BUDGET (flat-pad spec v2 §1 / §2, owner RULINGS 2026-09-30y (2) /
     30as) — the ONE derivation site of ``[design] runway_flex_share``.
@@ -722,20 +717,21 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # exactly as a single block's is — never two datums
     from .platform import datum_group_rows, datum_groups
     dv_of = {p: b["dv"] for p, b in blocks.items()}
-    held, doors = ({}, {}) if airport is None else _group_read(planar, law, airport, dv_of)
+    held, doors = (({}, {}) if airport is None or contacts is None
+                   else contacts(planar, law, airport, dv_of))
     groups = datum_groups(held, {p: len(b["weld"]) for p, b in blocks.items()})
     groups, off = _storey_off(groups, blocks, storey_m(law))
     group_rows = datum_group_rows(groups, dv_of)
     lead_of = {held[lead][0]: (lead, held[lead][1]) for lead in groups}
     door_rows, door_st = _door_rows(doors, lead_of, dv_of, cols, rw_all)
     for lead, members in groups.items():
-        g = held[lead][0]
-        y = doors.get(g, (None, ()))[0]
-        if not members and not door_st.get(g):
+        gid = held[lead][0]
+        y = doors.get(gid, (None, ()))[0]
+        if not members and not door_st.get(gid):
             continue                   # one block, no door row: its own hold, as before
         _group_pull(blocks, lead, members, zof, cols,
                     [sum(w * zof(v) for v, w in t) - (y - held[lead][1])
-                     for t in door_st.get(g, ())])
+                     for t in door_st.get(gid, ())])
     group_rows = [*group_rows, *door_rows]
     # Λ_c and R(c) → β_R: ZERO — nothing pulls the airside any more, so no
     # runway earns a flex budget (every runway column is held at its
@@ -961,6 +957,9 @@ class HoldPass:
     result: HoldInterval | None = None
     #: the airport the reach bands are derived for (``hold_interval``)
     airport: Airport | None = None
+    #: the groups' airside contacts (``group_seat.airside_contacts``, bound by
+    #: the caller: ``constraints.no_step`` keys no group record)
+    contacts: "_t.Callable | None" = None
 
     def strip(self, cs: ConstraintSet) -> ConstraintSet | None:
         from .platform import GROUP_TIE_RULING, HOLD_DATUM_RULING, HOLD_RULING
@@ -974,7 +973,7 @@ class HoldPass:
     def derive(self, cs1a: ConstraintSet, z1a: _t.Mapping[int, float],
                rw_cols: _t.Mapping[int, int]) -> ConstraintSet | None:
         self.result = hold_interval(self.planar, self.law, cs1a, z1a, rw_cols,
-                                    self.airport)
+                                    self.airport, self.contacts)
         if self.result is None:
             return None
         return ConstraintSet.from_rows([*cs1a.rows(), *self.result.rows])
@@ -1076,11 +1075,14 @@ class HoldPass:
         return out
 
 
-def hold_pass(planar: PlanarMap, law: Law, airport: Airport | None = None) -> HoldPass:
+def hold_pass(planar: PlanarMap, law: Law, airport: Airport | None = None,
+              contacts: "_t.Callable | None" = None) -> HoldPass:
     """The caller's binding of the hold's two passes (``pipeline/build``,
     ``tools/v2_solve_replay``).  ``airport`` is what the seat's reach bands
-    are derived for (spec §57 (3))."""
-    return HoldPass(planar, law, airport=airport)
+    are derived for (spec §57 (3)); ``contacts`` reads its groups' airside
+    contacts (``group_seat.airside_contacts``, spec airside-serves-groups
+    §3.2), ``None``: every held block holds alone."""
+    return HoldPass(planar, law, airport=airport, contacts=contacts)
 
 
 def reach_bands(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:

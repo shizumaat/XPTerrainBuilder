@@ -111,6 +111,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.ground_shell",
     "auto_patch_v2.airport.group_blocks",  # group steps
     "auto_patch_v2.airport.group_frame",
+    "auto_patch_v2.airport.group_identity",
     "auto_patch_v2.airport.group_perimeter",  # group steps
     "auto_patch_v2.airport.group_routing",  # group_frame.frames_of reads the seat groups (lgroupheights S2)
     "auto_patch_v2.airport.hanging_objects",

@@ -3393,8 +3393,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         pass
     try:
         # flat-pad spec v2 §1 / §2: the build's own hold binding
+        from auto_patch_v2.constraints.group_seat import airside_contacts
         from auto_patch_v2.constraints.no_step import hold_pass
-        _kw["hold"] = hold_pass(pm, law, airport)
+        _kw["hold"] = hold_pass(pm, law, airport, airside_contacts)
     except ImportError:
         pass
     if prob.get("stage1") is not None:

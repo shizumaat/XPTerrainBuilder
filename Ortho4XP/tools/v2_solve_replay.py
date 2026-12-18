@@ -3752,8 +3752,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                                                hard_conflict, pub=_pub0)
             print(f"[{icao}] [judge2] verify frame {time.perf_counter() - t:.1f} s")
             result["judge2"] = _judge.stage2_read(
-                icao, emit_dir, _vs, law, _vp, _vc, _vl, cache=prob.get("stage_cache"),
-                against=judge_against)
+                icao, emit_dir, _vs, law, _vp, _vc, _vl, pm=pm, cs=cs,
+                cache=prob.get("stage_cache"), against=judge_against)
             print(f"[{icao}] [judge2] total {time.perf_counter() - _T_START:.1f} s")
     if emit_dir is not None or verify:
         # object-placement spec §18 (6): the seat per wall / pit placement,
@@ -4021,9 +4021,9 @@ def main() -> int:
                          "with --from classify --emit DIR, the --judge prelude and stage "
                          "cache, the whole solve, the --rebake-plan products in DIR (byte "
                          "for byte a full replay's), the seat table (every z0 final), the "
-                         "pad levels per group, and the build's verify census over the "
-                         "AIRSIDE faces of the solved surface -- the whole-surface census "
-                         "only with --verify (tools/replay_judge.stage2_read)")
+                         "pad levels per group, and the airside and mixed rows of the "
+                         "build's verify census, grouped by site "
+                         "(tools/replay_judge.stage2_read)")
     ap.add_argument("--judge-cache", type=Path, default=ROOT / "tmp" / "judge_cache",
                     metavar="DIR", help="the judge's stage-cache folder (default "
                                         "tmp/judge_cache, lane-local)")

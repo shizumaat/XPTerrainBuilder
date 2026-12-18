@@ -184,3 +184,37 @@ def test_compare_products(tmp_path):
     rep = J.compare_products(a, b, "XXXX")
     assert rep[names[0]] == "identical" and rep[names[1]] == "differ"
     assert rep[names[2]] == "missing"
+
+
+def test_census_sites_group_rows_and_name_the_solver_row():
+    """One vertex in two rows is one site; every row is kept; the size is
+    the excess over the cap; the pair's solver row says hard or priced."""
+    import types
+
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.constraints import ConstraintSet, Diff, Source
+    from auto_patch_v2.solve.design_roles import hard_rulings
+    from auto_patch_v2.verify.frame import row
+    law = Law.for_airport("XXXX")
+    xy = {1: (0.0, 0.0), 2: (10.0, 0.0), 3: (20.0, 0.0), 4: (500.0, 0.0), 5: (510.0, 0.0)}
+    patch = types.SimpleNamespace(xy=xy, to_ll=lambda x, y: (y, x))
+
+    def r(a, b, mag, cap=1.5):
+        return row("within_shape", ("apron", "apron"), "airside", mag,
+                   None if cap is None else mag * 10.0, cap, 10.0, xy[a], xy[b], 7, 7)
+    rows = {"within_shape": [r(4, 5, 0.185), r(1, 2, 0.16), r(2, 3, 0.376)],
+            "runway_crown": [r(1, 2, 0.4, None)]}
+    head = sorted(hard_rulings(law))[0]
+    cs = ConstraintSet(diffs=(Diff(3, 2, 0.015, 10.0, Source("g", head, ())),
+                              Diff(4, 5, 0.015, 10.0, Source("g", "a priced law", ()))))
+    got = J.census_sites(rows, patch, types.SimpleNamespace(faces={}), law, cs)
+    a, b = got["within_shape"]
+    assert (a["over_m"], a["over_grade_pct"], a["rows"], a["vertices"]) == (0.226, 2.26, 2, 3)
+    assert (b["over_m"], b["rows"], b["extent_m"]) == (0.035, 1, 10.0)
+    assert [q["how"] for q in a["solver"]] == ["hard"]
+    assert [q["how"] for q in b["solver"]] == ["priced"]
+    crown = got["runway_crown"][0]
+    assert not crown["limit"] and crown["over_m"] == 0.4 and crown["solver"] == []
+    assert {k: sum(s["rows"] for s in v) for k, v in got.items()} == {
+        k: len(v) for k, v in rows.items()}
+    assert "3 rows at 2 sites" in " ".join(J.site_lines("XXXX", "judge", got))

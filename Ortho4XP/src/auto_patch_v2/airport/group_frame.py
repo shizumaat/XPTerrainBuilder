@@ -188,13 +188,13 @@ def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, t
         found = ({k: _gb.Node(k, sum(a for _h, _z, a, _d in v)) for k, v in rows.items()},
                  set(), {})
     ch = _gb.choose(*found, r, never_root=_never_root(qs, node, area, never))
-    # the root part: the root node's FIRST part (the flat frame's
-    # ``_reference_part`` convention: a node's rows carry their own zeros,
-    # so another part of the same node would move the frame by its zero_y)
-    # its zero less its family's authored lift: the ROOT NODE'S GROUND is
-    # the frame's floor, so a buried or raised root keeps its own agl_m
+    # the root part: the root node's FIRST part.  THE FRAME'S FLOOR is the
+    # root node's GROUND plus its floor datum (:func:`_over`): every row
+    # keeps its own authored lift over it, so a buried or raised root family
+    # (an AGL wall, a sunk tunnel) or a converted MSL row's zero_y never
+    # moves the rest of the group
     rp = next(q for q in qs if node.get(q) == ch.root)
-    base = ch.offset[ch.root] + zero[rp] - _root_agl(rp, node, where)
+    base = ch.offset[ch.root] + _over(qs, node, area, where, ch.root)
     return ({q: ch.offset[node[q]] + zero[q] - base for q in qs if q in node}, rp, ch)
 
 
@@ -204,16 +204,15 @@ def _root_agl(rp: int, node: _t.Mapping[int, tuple], where: _t.Mapping[int, tupl
     return float(where[rp][3]) if node[rp][0] == "unit" else 0.0
 
 
-def _over(qs: _t.Sequence[int], node: _t.Mapping[int, tuple], zero: _t.Mapping[int, float],
-          area: _t.Mapping[int, float], where: _t.Mapping[int, tuple], root: _t.Hashable) -> float:
-    """THE FRAME'S ZERO OVER THE PACK'S GROUND (``GroupFrames.over``, read by
-    ``airport/author_ground``): the root node's largest part's lift over its
-    node's ground, its member's zero counted only where it is a floor zero
-    (the flat frame's ``reference_lift`` on the root node)."""
+def _over(qs: _t.Sequence[int], node: _t.Mapping[int, tuple], area: _t.Mapping[int, float],
+          where: _t.Mapping[int, tuple], root: _t.Hashable) -> float:
+    """THE FRAME'S ZERO OVER THE ROOT NODE'S GROUND (``GroupFrames.over``,
+    read by ``airport/author_ground``): the floor datum of the root node's
+    largest part (its member's ``zero_y`` where that is a floor zero, else
+    0; the flat frame's ``reference_lift`` less the reference's ``agl_m``)."""
     q = max((q for q in qs if node.get(q) == root), key=lambda q: (area.get(q, 0.0), -q))
     m = where[q][1]
-    zy = float(getattr(m, "zero_y", 0.0) or 0.0)
-    return float(zero[q]) - zy + (zy if bool(getattr(m, "floor_zero", False)) else 0.0)
+    return float(getattr(m, "zero_y", 0.0) or 0.0) if bool(getattr(m, "floor_zero", False)) else 0.0
 
 
 def _never_root(qs: _t.Sequence[int], node: _t.Mapping[int, tuple],
@@ -406,9 +405,8 @@ def frames_of(airport: _t.Any, law: _t.Any,
                  if len(rows) > 1 and geometry is not None else None)
         lf, rp, ch = _group_lifts(qs, rows, node, z, area, where, found, r, never)
         lift.update(lf)
-        sh = _root_agl(rp, node, where)
-        ref[g], root[g] = p_of[rp] - sh, rp
-        over[g] = _over(qs, node, z, area, where, ch.root) - sh
+        ref[g], root[g] = p_of[rp] - _root_agl(rp, node, where), rp
+        over[g] = _over(qs, node, area, where, ch.root)
         steps.update({(g, k): (ch.offset[k], ch.rule[k], ch.picks.get(k)) for k in ch.offset
                       if ch.rule.get(k) == "none" or abs(ch.offset[k]) > 1e-6
                       or k in ch.picks})

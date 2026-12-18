@@ -261,6 +261,7 @@ def _rows_of(airport: _t.Any, ground: _t.Collection[str] = ()) -> _Rows:
     """Every drawn placement of ``airport.dsf_objects`` (module doc): an
     ``.obj`` row itself, an ``.agp`` row (not ``OBJECT_MSL``) its pieces;
     the rows of ``ground`` (terrain models) left out."""
+    from .pack import live_path_of
     gset = set(ground)
     to_ll = airport.frame.transformers()[1]
     place_at = airport.frame.placer()
@@ -272,7 +273,11 @@ def _rows_of(airport: _t.Any, ground: _t.Collection[str] = ()) -> _Rows:
         if not res or str(o.id) in gset:
             continue
         agl = float(o.y_offset_m or 0.0) if o.kind == "OBJECT_AGL" else 0.0
-        low = res.lower()
+        # the kind by the pack's own file name: a re-baked pack resolves to
+        # the authored ``<name>.obj.anchor_bak`` (``pack.authored_source``),
+        # which is still that ``.obj`` (#2445: SPJC's every body was skipped,
+        # so no group was drawn and each part seated on its own)
+        low = live_path_of(res).lower()
         if low.endswith(".agp"):
             if o.kind == "OBJECT_MSL":
                 continue

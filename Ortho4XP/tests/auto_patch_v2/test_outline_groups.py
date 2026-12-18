@@ -121,6 +121,23 @@ def test_1_a_deck_over_a_building_is_one_group(tmp_path):
     assert _same(v, 0, 1)
 
 
+def test_1b_a_rebaked_pack_read_from_its_backups_is_still_drawn(tmp_path):
+    """#2445: a pack a previous build re-baked resolves every row to its
+    authored ``<name>.obj.anchor_bak``; those are still ``.obj`` files and
+    are drawn (SPJC: no body was, every part its own group)."""
+    import shutil
+    deck = (5.0, 25.0, 6.0, 7.0, -8.0, -2.0)
+    ap, units, _w, cache = _scene(tmp_path, [("bld", [BLD], (), (0, 0)),
+                                             ("deck", [deck], (), (0, 0))])
+    rows = []
+    for o in ap.dsf_objects:
+        shutil.copyfile(o.resolved_path, o.resolved_path + ".anchor_bak")
+        rows.append(_dc.replace(o, resolved_path=o.resolved_path + ".anchor_bak"))
+    ap = types.SimpleNamespace(frame=ap.frame, dsf_objects=tuple(rows), dem=ap.dem)
+    v, _ = _groups(ap, units, cache)
+    assert _same(v, 0, 1)
+
+
 def test_2_a_fence_between_two_buildings_links_nothing(tmp_path):
     fence = (10.0, 50.0, 0.0, 2.0, -5.05, -4.95)
     ap, units, _w, cache = _scene(tmp_path, [("a", [BLD], (), (0, 0)),

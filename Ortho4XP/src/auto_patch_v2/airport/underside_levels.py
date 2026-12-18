@@ -747,6 +747,32 @@ def _pad_read(c: _Water, gr: _Ground, ix: np.ndarray,
     return _Read(root, tuple(levels), tuple(rows), tuple(said))
 
 
+def _root_off_small(c: _Water, g: "_Grid", hs: np.ndarray, kw: _t.Mapping
+                    ) -> tuple[float, int]:
+    """:func:`root_level` of the seat heights ``hs``, never on a piece under
+    ``level_min_m2`` (RULINGS 2026-12-04a (3), applied by the master
+    2026-12-18 with 12-17a AMENDED (7): a floored level under ~50 m2 joins
+    its neighbour's; a pier's foot is never the root).  A root whose cells
+    (the group's cells within ``split_m`` of it, as the record's root area
+    counts them) hold less is dropped and the rest re-read; with no seat
+    height left the root is the authored ground (0, no evidence).  A group
+    whose whole plan is under ``level_min_m2`` has no neighbour and keeps
+    its read."""
+    storey, split = float(kw["storey"]), float(kw["split_m"])
+    cell = g.s * g.s
+    small = float(kw["level_min_m2"]) - 1e-9
+    got = root_level(hs, storey)
+    if len(c.h) * cell < small:
+        return got
+    while len(hs):
+        if int(np.sum(np.abs(c.h - got[0]) <= split)) * cell >= small:
+            return got
+        hs = hs[np.abs(hs - got[0]) > split]
+        if len(hs):
+            got = root_level(hs, storey)
+    return 0.0, 0
+
+
 def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,
                cells_min: int) -> tuple[_Read, str, int]:
     """THE GROUP'S LEVELS (spec beta12-seating-core §2.3): :func:`_pad_read`
@@ -768,7 +794,7 @@ def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,
                                            for p in held]), seat.e, seat.n)
                if held else np.zeros(len(seat.h), bool))
         hs = seat.h[~hit] if (~hit).any() else seat.h
-        got[:] = root_level(hs, float(kw["storey"]))
+        got[:] = _root_off_small(c, gr.g, hs, kw)
         return got[0]
     rd = _pad_read(c, gr, np.arange(len(c.h)), root_of, kw)
     how = ("none" if seat is None or not len(seat.h) else

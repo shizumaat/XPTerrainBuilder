@@ -41,6 +41,9 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
   to write a new spec (never implements; no per-launch yes); a fresh Opus
   lane runs it. The cap counts per OBJECTIVE, not per spec: two misses on
   one objective → an architecture review, then the owner (RULINGS 2026-12-07a (8)).
+  Seating work has ONE objective, "groups stay whole and sit on their ground";
+  after two misses the review REMOVES code or rules before it adds any
+  (RULINGS 2026-12-18r).
 - LANES ARE RESOURCE-AWARE (owner 2026-11-25T18:11-18:12Z, after a 217 GB
   swap-out): use all available resources but scale back when other apps
   need them — heavy jobs (capture/replay/build/census) admit by memory
@@ -67,9 +70,22 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
 - Sim reads: check the app version in the build log; hand over as "quit the
   app and open XPTerrainBuilder-<v>.app". Time matters: earliest correct result.
 - Plan of record: airside `Ortho4XP/docs/specs/zero-airside-plan-20260903.md`;
-  object seating `Ortho4XP/docs/specs/seating-architecture-review-20261205.md`
-  + the Beta 12 seating spec (to come). Seating briefs cite RULINGS 2026-12-07d
-  (principles, numbers, bar template); never "0 movers" or "count ≤ control".
+  object seating, grouping, pads, bridges, rail and groundside:
+  `Ortho4XP/docs/SEATING-CONTRACT.md` (owner 2026-12-18, RULINGS 2026-12-18r;
+  hook-enforced in lane briefs). Its absolute checks C1-C7 are the pass bar;
+  "no worse than the control" is reported, never the pass; never "0 movers".
+- GOAL CARD (RULINGS 2026-12-18r): every new objective starts with a goal
+  card the owner approves before any spec or lane (`Ortho4XP/docs/GOAL-CARD.md`).
+  Questions to the owner ask intent, not mechanism, each with a picture, a
+  recommendation and its effect at other airports; a one-airport rule is run
+  on every test airport before it is asked. A RULINGS entry is the owner's
+  words plus one plain rule; mechanism goes in the spec.
+- HANDOVER (RULINGS 2026-12-18b (5), 18r): no app without one build per
+  touched airport on the exact merged code and the contract checks on its
+  products; a build the owner asks for sooner names what is unverified in
+  one line. A replacement mechanism deletes the path it replaces in the same
+  round; a fallback that changes grouping or seating is a counted warning
+  and fails the integration build.
 
 ## Issues and beta gate
 
@@ -119,8 +135,13 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
   (`LAW_FAMILIES`, `run_checks`, `run_checks_law_true`, …); new checks
   register in `LAW_FAMILIES` (`tests/test_harness.py`).
 - Drawn gate (RULINGS 2026-11-13g, run at integration per 17r): tile build with `--pack-copy`;
-  bar = `drawn_gate.py` PASS at the `--site`s `--against` the control (no
-  MOVED). Replay/census alone is not a pass; neighbour-tile claims need both tiles.
+  `drawn_gate.py` at the `--site`s `--against` the control is REPORTED; the
+  pass bar is the absolute checks of `Ortho4XP/docs/SEATING-CONTRACT.md`
+  (`tools/harness/group_integrity.py` and the rest) on the products at every
+  touched airport and the `SEATING-REGRESSIONS.md` set (RULINGS 2026-12-18r).
+  Lanes iterate on `tools/v2_solve_replay.py --replay CAP --from classify
+  --judge` (1-4 min), never a full build per test run. Neighbour-tile claims
+  need both tiles.
 - Data repo `/Users/noah/XPTerrainBuilderData` (RULINGS `e9daef5`), mounted
   by the ritual; refresh only via `build_airport.py --refresh-data <scope>`.
   `Patches`/`Tiles`/`Previews`/`tmp` stay lane-local.

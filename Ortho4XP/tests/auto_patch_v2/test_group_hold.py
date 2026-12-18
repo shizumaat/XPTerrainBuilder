@@ -5,13 +5,14 @@ toward the median of every block's frontage.  Hermetic."""
 from __future__ import annotations
 
 from auto_patch_v2.constraints.no_step import _group_pull
-from auto_patch_v2.constraints.platform import HOLD_RULING, datum_group_rows
+from auto_patch_v2.constraints.platform import datum_group_rows
+from auto_patch_v2.model.platform import GROUP_TIE_RULING
 
 
 def test_the_tie_holds_the_members_datum_at_the_groups_own_difference():
     rows = datum_group_rows({"a": [("b", 6.75), ("c", 0.0)]}, {"a": 1, "b": 2, "c": 3})
     assert len(rows) == 4
-    assert all(r.source.ruling.startswith(HOLD_RULING) for r in rows)
+    assert all(r.source.ruling.startswith(GROUP_TIE_RULING) for r in rows)
     z = {1: 100.0, 2: 106.75, 3: 100.0}
     for r in rows:                      # every one-sided row holds at the tie
         assert sum(c * z[v] for v, c in r.terms) <= r.hi + 1e-12
@@ -33,3 +34,49 @@ def test_the_group_pull_is_one_median_shifted_by_each_blocks_level():
     assert abs(blocks["a"]["D"] - 100.25) < 1e-9
     assert abs(blocks["b"]["D"] - 107.0) < 1e-9
     assert blocks["a"]["group"] == blocks["b"]["group"] == "a"
+
+
+def test_one_datum_per_group_led_by_its_most_welded_block():
+    from auto_patch_v2.constraints.platform import datum_groups
+    held = {"a": (7, 0.0), "b": (7, 6.75), "c": (9, 0.0), "d": (7, 6.75)}
+    got = datum_groups(held, {"a": 5, "b": 40, "c": 3, "d": 12, "e": 9})
+    assert got == {"b": [("a", -6.75), ("d", 0.0)], "c": []}
+
+
+def test_a_door_spot_meets_the_leaders_datum_at_the_door_level():
+    from auto_patch_v2.constraints.no_step import _door_rows
+    spots = [((1, 0.5), (2, 0.5)), ((2, 1.0),), ((99, 1.0),)]
+    rows, used = _door_rows({7: (6.75, spots)}, {7: ("b", 6.75)}, {"b": 10},
+                            cols={1, 2, 10}, never=set())
+    assert len(rows) == 4 and len(used[7]) == 2              # vertex 99 is no column
+    z = {1: 100.0, 2: 100.0, 10: 100.0}
+    for r in rows:
+        assert abs(sum(c * z[v] for v, c in r.terms) - (r.hi or 0.0)) < 1e-12
+
+
+def test_a_door_only_group_is_held_level_with_its_first_spot():
+    from auto_patch_v2.constraints.no_step import _door_rows
+    spots = [((1, 1.0),), ((2, 1.0),), ((3, 0.5), (4, 0.5)), ((5, 1.0),)]
+    rows, used = _door_rows({4: (0.0, spots)}, {}, {}, cols={1, 2, 3, 4, 5}, never={5})
+    assert len(rows) == 4 and len(used[4]) == 2               # 5 is runway: left out
+    assert {frozenset(v for v, _c in r.terms) for r in rows} == {
+        frozenset({1, 2}), frozenset({1, 3, 4})}
+
+
+def test_a_block_a_storey_off_its_groups_level_keeps_its_own_datum():
+    """12-07a (4) / 12-18b (6): a held block whose frontage stands more than a
+    storey off where the group's level puts it is listed, never tied."""
+    from auto_patch_v2.constraints.no_step import _storey_off
+    blocks = {"a": {"med": 343.7}, "b": {"med": 343.2}, "c": {"med": 342.6}}
+    got, off = _storey_off({"a": [("b", 0.0), ("c", -10.5)]}, blocks, 3.0)
+    assert got == {"a": [("b", 0.0)]} and off == [("c", "a", 9.4)]
+
+
+def test_the_group_tie_ranks_over_the_pad_tier():
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import design
+    from auto_patch_v2.model.platform import GROUP_TIE_RULING, HOLD_RULING
+    d = design(Law.load())
+    tier = {h: t for t, hs in zip(d.hard_conflict_tiers, d.hard_conflict_ranks) for h in hs}
+    assert tier[GROUP_TIE_RULING] == "apron" and tier[HOLD_RULING] == "pad"
+    assert GROUP_TIE_RULING in d.hard_rulings

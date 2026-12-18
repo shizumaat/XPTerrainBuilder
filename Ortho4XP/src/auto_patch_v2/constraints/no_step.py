@@ -88,7 +88,7 @@ import typing as _t
 
 from ..geom import exact
 from ..law import Law, LawError
-from ..law.tables import airside_rate_per_m, is_rigid_role, role_family
+from ..law.tables import airside_rate_per_m, is_rigid_role, role_family, storey_m
 from ..model.airport import Airport
 from ..model.constraints import REACH_GENERATOR, Band, ConstraintSet, Diff, Linear, Row, Source
 from ..model.planar import PlanarMap
@@ -438,8 +438,82 @@ class HoldInterval:
     pinned: frozenset = frozenset()
 
 
+def _storey_off(groups: _t.Mapping[str, list], blocks: _t.Mapping[str, dict],
+                storey: float) -> tuple[dict, list]:
+    """A held block whose own frontage (pass 1a's median) stands more than
+    one ``storey`` off where its group's level puts it against the leader's
+    is NOT tied: it keeps its own datum and is listed (12-07a (4): a held
+    pad a storey off its group's seat is listed, ``held_off``; 12-18b (6) the
+    storey bound) -- the frame's step there is not the airside's to serve.
+    ``(groups without them, [(ref, leader, how far off)])``."""
+    out: dict[str, list] = {}
+    off: list = []
+    for lead, members in groups.items():
+        keep = []
+        for ref, dy in members:
+            d = (blocks[ref]["med"] - dy) - blocks[lead]["med"]
+            if storey > 0.0 and abs(d) > storey:
+                off.append((ref, lead, round(d, 3)))
+            else:
+                keep.append((ref, dy))
+        out[lead] = keep
+    return out, off
+
+
+def _group_read(planar: PlanarMap, law: Law, airport: Airport,
+                dv_of: _t.Mapping[str, int]) -> tuple[dict, dict]:
+    from .group_seat import airside_contacts
+    return airside_contacts(planar, law, airport, dv_of)
+
+
+def _door_rows(doors: _t.Mapping[int, tuple], lead_of: _t.Mapping[int, tuple],
+               dv_of: _t.Mapping[str, int], cols: _t.Container[int],
+               never: _t.Container[int]) -> tuple[list, dict]:
+    """THE DOOR LINE IS A CONTACT OF ITS GROUP'S ONE DATUM (spec
+    airside-serves-groups §3.2): per door spot (``group_seat.
+    airside_contacts``) one HARD two-sided row at the pad tier (head
+    ``HOLD_RULING``: pass 1a strips it, pass 1b carries it, the elastic LP
+    releases it before any airside cap) -- the spot ``y_door - y_lead`` over
+    the leader's datum column, or, for a group with no held block, level
+    with the group's first spot.  A spot on a vertex stage 1 does not solve
+    or on the runway family (its share is the flex Band's) is left out.
+    ``(rows, gid -> the spots written)``."""
+    from .pads import _two_sided
+    from .platform import GEN as PGEN
+    from .platform import HOLD_RULING
+    rows: list = []
+    used: dict[int, list] = {}
+    for gid, (y, spots) in sorted(doors.items()):
+        ok = [t for t in spots if all(int(v) in cols and int(v) not in never for v, _w in t)]
+        lead = lead_of.get(gid)
+        if not ok or (lead is None and len(ok) < 2):
+            continue
+        src = Source(PGEN, HOLD_RULING + " (door: the door line meets its group's one "
+                     "datum -- spec airside-serves-groups §3.2, owner RULINGS 2026-12-18e)",
+                     (f"group:{gid}", "door"))
+        if lead is not None:
+            base, rhs = ((dv_of[lead[0]], -1.0),), float(y) - float(lead[1])
+        else:
+            base, rhs, ok = tuple((int(v), -float(w)) for v, w in ok[0]), 0.0, ok[1:]
+        for t in ok:
+            terms: dict[int, float] = {}
+            for v, w in (*((int(v), float(w)) for v, w in t), *base):
+                terms[v] = terms.get(v, 0.0) + w
+            tt = tuple((v, c) for v, c in sorted(terms.items()) if abs(c) > 1e-12)
+            if not tt:
+                continue
+            if rhs:
+                rows += [Linear(tt, None, rhs, src),
+                         Linear(tuple((v, -c) for v, c in tt), None, -rhs, src)]
+            else:
+                rows += _two_sided(tt, src, None)
+        used[gid] = ok
+    return rows, used
+
+
 def _group_pull(blocks: dict, lead: str, members: _t.Sequence[tuple[str, float]],
-                zof: _t.Callable[[int], float], cols: _t.Container[int]) -> None:
+                zof: _t.Callable[[int], float], cols: _t.Container[int],
+                extra: _t.Sequence[float] = ()) -> None:
     """THE GROUP'S PULL (spec airside-serves-groups §3.2): one soft
     preference of the group datum toward the median, over EVERY held
     block's frontage contacts, of pass 1a's level less the block's level in
@@ -448,6 +522,7 @@ def _group_pull(blocks: dict, lead: str, members: _t.Sequence[tuple[str, float]]
     dy = {lead: 0.0, **{r: float(d) for r, d in members}}
     vals = [zof(c) - dy[r] for r in dy
             for c in (blocks[r]["front_c"] or [c for c in blocks[r]["weld"] if c in cols])]
+    vals += list(extra)
     d0 = _median(vals) if vals else blocks[lead]["D"]
     for r, d in dy.items():
         blocks[r]["group"] = lead
@@ -647,11 +722,21 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # exactly as a single block's is — never two datums
     from .platform import datum_group_rows, datum_groups
     dv_of = {p: b["dv"] for p, b in blocks.items()}
-    groups = datum_groups(planar, law, airport,
-                          {p: len(b["weld"]) for p, b in blocks.items()}, dv_of)
+    held, doors = ({}, {}) if airport is None else _group_read(planar, law, airport, dv_of)
+    groups = datum_groups(held, {p: len(b["weld"]) for p, b in blocks.items()})
+    groups, off = _storey_off(groups, blocks, storey_m(law))
     group_rows = datum_group_rows(groups, dv_of)
+    lead_of = {held[lead][0]: (lead, held[lead][1]) for lead in groups}
+    door_rows, door_st = _door_rows(doors, lead_of, dv_of, cols, rw_all)
     for lead, members in groups.items():
-        _group_pull(blocks, lead, members, zof, cols)
+        g = held[lead][0]
+        y = doors.get(g, (None, ()))[0]
+        if not members and not door_st.get(g):
+            continue                   # one block, no door row: its own hold, as before
+        _group_pull(blocks, lead, members, zof, cols,
+                    [sum(w * zof(v) for v, w in t) - (y - held[lead][1])
+                     for t in door_st.get(g, ())])
+    group_rows = [*group_rows, *door_rows]
     # Λ_c and R(c) → β_R: ZERO — nothing pulls the airside any more, so no
     # runway earns a flex budget (every runway column is held at its
     # pass-1a value, A1 (c)); the lift records stay for the report
@@ -849,7 +934,12 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
     fref = {v: (float(z1a[v]) if v in z1a else float(pins[v]))
             for v in fronting if v in z1a or v in pins}
     stats.update(datum_reach_bands=sum(1 for b in blocks.values() if b.get("reach_cuts")))
-    stats.update(group_held_blocks=sum(1 for b in blocks.values() if b.get("group")))
+    stats.update(group_held_blocks=sum(1 for b in blocks.values() if b.get("group")),
+                 group_ties=len(group_rows) - len(door_rows),
+                 group_storey_off=off,
+                 door_groups=len(door_st), door_spots=sum(len(v) for v in door_st.values()),
+                 door_spots_left=sum(len(s) for _y, s in doors.values())
+                 - sum(len(v) for v in door_st.values()))
     welds = tuple((int(o), int(b["dv"]), pref) for pref, b in blocks.items()
                   for o in b["weld"]
                   if o not in set(held_reg[pref].get("plateau_vertices") or ())
@@ -873,10 +963,10 @@ class HoldPass:
     airport: Airport | None = None
 
     def strip(self, cs: ConstraintSet) -> ConstraintSet | None:
-        from .platform import HOLD_DATUM_RULING, HOLD_RULING
+        from .platform import GROUP_TIE_RULING, HOLD_DATUM_RULING, HOLD_RULING
         keep = [r for r in cs.rows()
-                if r.source.ruling.split(" (")[0].strip() not in (HOLD_RULING,
-                                                                   HOLD_DATUM_RULING)]
+                if r.source.ruling.split(" (")[0].strip() not in (
+                    HOLD_RULING, HOLD_DATUM_RULING, GROUP_TIE_RULING)]
         if len(keep) == len(cs.rows()):
             return None
         return ConstraintSet.from_rows(keep)

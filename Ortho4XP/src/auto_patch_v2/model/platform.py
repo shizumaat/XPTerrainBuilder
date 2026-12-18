@@ -20,7 +20,7 @@ __all__ = ["structure_vertices", "Platform", "LANDING_SEP",
            "HOLD_REPORT_KEYS", "hold_report",
            "install_hold_report",
            "datum_vertices", "stage_air_vertices", "stage_air_of",
-           "HOLD_RULING", "HOLD_DATUM_RULING", "FILL_KINDS", "fill_levels", "held_levels",
+           "HOLD_RULING", "HOLD_DATUM_RULING", "GROUP_TIE_RULING", "FILL_KINDS", "fill_levels", "held_levels",
            "widest_reach"]
 
 #: The head of the FRONTAGE HOLD rows (flat-pad spec §1 (2); RULINGS
@@ -37,6 +37,14 @@ HOLD_RULING = "structures.building_pad frontage_hold"
 #: the pad's flat rows and the apron's caps are the hard set that decides D
 #: jointly; a weld is released only when no single D serves the block
 HOLD_DATUM_RULING = "structures.building_pad frontage_hold datum"
+#: The head of the GROUP TIE (spec airside-serves-groups §3.2; owner RULINGS
+#: 2026-12-18e, 12-04a (4): a group is rigid): a held block's datum column at
+#: its group's own level difference from the leader's.  HARD in pass 1b and
+#: ranked ABOVE the pad tier (``[design] hard_conflict_ranks``, the apron
+#: tier): the elastic LP releases a frontage weld, never the tie -- the
+#: ties of one group form a tree over datum columns no other hard row
+#: names, so they are always satisfiable together and never cost an apron row
+GROUP_TIE_RULING = "structures.building_pad group datum tie"
 
 
 @_dc.dataclass(frozen=True)

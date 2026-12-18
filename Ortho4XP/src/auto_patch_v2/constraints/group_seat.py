@@ -110,7 +110,7 @@ from .group_pads import FEET_M, LEVEL_DZ
 
 __all__ = ["TOUCH_M", "LEVEL_DZ", "REPORT_KEY", "GroupSeat", "seat_groups",
            "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published", "record_seat",
-           "warnings_of", "held_groups"]
+           "warnings_of", "airside_contacts"]
 
 #: the airside / pavement touch (``group_level.TOUCH_M``, the object stage's)
 TOUCH_M = 1.0
@@ -544,26 +544,38 @@ def _owned(planar: PlanarMap, law: Law, airport: _t.Any, recs: _t.Sequence[_t.An
     return seat, skip, cells, stations, pads
 
 
-def held_groups(planar: PlanarMap, law: Law, airport: _t.Any,
-                dv_of: _t.Mapping[str, int]) -> dict[str, tuple[int, float]]:
-    """``held ref -> (gid, y_k)``: the group owning each held block's pad --
-    a pad face carrying the block's datum column ``dv_of[ref]`` (as
-    :func:`_held` reads it) -- and the group's level over that pad (spec
-    ``airside-serves-groups-20261218`` §3.2: ONE datum per rigid group; owner
-    RULINGS 2026-12-18e).  Read before stage 1 solves; a record set the
-    planar stage has not read yet (no ``under_keys``) is read through
-    ``planar`` here (``airport/group_record.with_planar``)."""
+def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
+                     dv_of: _t.Mapping[str, int]) -> tuple[dict, dict]:
+    """THE GROUPS' AIRSIDE CONTACTS STAGE 1 SERVES (spec
+    ``airside-serves-groups-20261218`` §3.1-3.2; owner RULINGS 2026-12-18e:
+    the airside serves each group as ONE rigid set): ``(held, doors)``.
+
+    ``held``: ``held ref -> (gid, y_k)``, the group owning each held block's
+    pad (a pad face carrying the block's datum column ``dv_of[ref]``, as
+    :func:`_held` reads it) and its level there.  ``doors``: ``gid -> (y,
+    [terms])``, the group's door line at its wall level ``y`` read as the
+    barycentric row of the airside face spot nearest each door cell (within
+    :data:`_DOOR_NEAR_M`, the spots :func:`_door_seat` reads) -- only a door
+    line at one of the group's pad levels (a pad-less group's door is its
+    one contact) and never one aloft (``airport/group_contacts``: a door
+    line at no pad level is LISTED, 12-18e (2)).  A cell nearest a held pad
+    reads that pad's datum, which the block's own welds serve.  Read before
+    stage 1 solves; a record set the planar stage has not read yet (no
+    ``under_keys``) is read through ``planar`` here
+    (``airport/group_record.with_planar``)."""
+    from ..law.tables import storey_m
     from ..model.planar import face_vertex_set, is_bank_ref
     recs = tuple(getattr(airport, "group_records", None) or ())
-    if not recs or not dv_of:
-        return {}
+    if not recs:
+        return {}, {}
     if not any(getattr(r, "under_keys", ()) for r in recs):
         from ..airport.group_record import with_planar
         airport = with_planar(airport, planar, law)
         recs = tuple(airport.group_records)
-    pads = _owned(planar, law, airport, recs)[4]
+    seat, _skip, _cells, _st, pads = _owned(planar, law, airport, recs)
     col = {int(dv): str(ref) for ref, dv in dv_of.items()}
     got: dict[str, tuple[int, float, int]] = {}
+    held_f: set[int] = set()
     for gid, ps in pads.items():
         for p in ps:
             if p.how == "registered":
@@ -573,10 +585,38 @@ def held_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 if face is None or is_bank_ref(face.ref):
                     continue
                 for v in face_vertex_set(planar, face) & col.keys():
+                    held_f.add(int(f))
                     old = got.get(col[v])
                     if old is None or (old[2], -old[0]) < (p.cells, -int(gid)):
                         got[col[v]] = (int(gid), float(p.yk), int(p.cells))
-    return {ref: (g, y) for ref, (g, y, _c) in got.items()}
+    held = {ref: (g, y) for ref, (g, y, _c) in got.items()}
+    return held, _door_spots(planar, law, airport, seat, pads, held_f, storey_m(law))
+
+
+def _door_spots(planar: PlanarMap, law: Law, airport: _t.Any, seat: _t.Sequence[_t.Any],
+                pads: _t.Mapping[int, list], held_f: _t.Container[int], storey: float
+                ) -> dict[int, tuple[float, list]]:
+    """:func:`airside_contacts`'s ``doors``."""
+    from ..airport.group_contacts import contacts_of
+    surf = _Surface(planar, law, airport, {})
+    held = np.fromiter((f in held_f for f in surf.fi._fids), bool, len(surf.fi._fids))
+    out: dict[int, tuple[float, list]] = {}
+    for rec in seat:
+        line, xy = getattr(rec, "door_line", None), getattr(rec, "door_xy", ()) or ()
+        own = pads.get(int(rec.gid), ())
+        if line is None or not xy or _aloft(float(line.y), own, rec, storey):
+            continue
+        if any(c.listed for c in contacts_of(rec, [(p.key, p.yk) for p in own],
+                                             float(line.y), LEVEL_DZ)):
+            continue
+        e = np.asarray([p[0] for p in xy], float)
+        n = np.asarray([p[1] for p in xy], float)
+        _pi, faces, x, y = surf.nearest(e, n, surf.air | held, _DOOR_NEAR_M)
+        rows = [t for k in range(len(faces)) if not held[int(faces[k])]
+                and (t := surf.fi.terms_at((float(x[k]), float(y[k]))))]
+        if rows:
+            out[int(rec.gid)] = (float(line.y), rows)
+    return out
 
 
 def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,

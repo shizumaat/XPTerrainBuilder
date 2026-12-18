@@ -3307,13 +3307,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         from auto_patch_v2.constraints.road_ramp import reach_seed_rewrite
 
         def _rewrite(lv):
-            lv1, bands, pref = dict(lv), [], {}
-            try:
-                from auto_patch_v2.constraints.door_pad import blend_release
-                _door, bands, pref = blend_release(pm, law, airport, lv, cs)
-                print(f"[{icao}] door-pad blend release: {_door}")
-            except ImportError:                   # a tree that predates it
-                pass
+            lv1, pref = dict(lv), {}
             cs2, rep2 = reach_seed_rewrite(pm, law, cs, lv1)
             try:
                 from auto_patch_v2.constraints.deck_floor_follow import floor_follow_rewrite
@@ -3349,8 +3343,6 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                 print(f"[{icao}] walled apron (RULINGS 2026-12-09n): {rep2[_wa.REPORT_KEY]}")
             except ImportError:                   # a tree that predates it
                 pass
-            if bands:
-                cs2 = _dc.replace(cs2, bands=(*cs2.bands, *bands))
             try:
                 # RULINGS 2026-12-12a-n: the build's connected pavement
                 from auto_patch_v2.pipeline import connected_pavement as _cp
@@ -3451,8 +3443,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                      else rep.hard_conflict)
     try:                                   # #798 round 3 (D3): the build's own line
         from auto_patch_v2.constraints.door_pad import door_line_failures
-        for _line in door_line_failures(hard_conflict, float(getattr(
-                law.tables.structures.placement, "door_airside_give_m", 0.0))):
+        for _line in door_line_failures(hard_conflict):
             print(f"[{icao}] {_line}")
         from auto_patch_v2.pipeline.wide_place import pad_held_lines
         for _line in pad_held_lines(hard_conflict):
@@ -3688,8 +3679,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                              "cs": cs_w, "z": z,
                              "pin_yield": list(getattr(rep, "pin_yield", ()) or ()),
                              "hard_conflict": [dict(r) for r in hard_conflict],
-                             # #798 round 3: stage 2's own Bands (the door
-                             # pads' airside give), for tools/door_line_read.py
+                             # stage 2's own Bands
                              "stage2_bands": list(getattr(_stage2.get("cs"), "bands", ())),
                              "hold_report": _hold_report_now(pm_w),
                              # issue #1899: read by --rederive-from

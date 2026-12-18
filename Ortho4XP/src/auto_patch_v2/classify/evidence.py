@@ -104,11 +104,10 @@ class Evidence:
     #: the taxi chains per letter source (``classify/taxi_letter``):
     #: ``1202`` / ``width`` / ``default``
     taxi_letter_sources: dict[str, int] = _dc.field(default_factory=dict)
-    #: MAIN'S PAD SET (master 2026-10-20 on owner RULINGS 2026-10-19w):
-    #: the pads minted with the slope witness disarmed — the set stage 1's
-    #: map carries (``pipeline/stage_one_map.base_pad_map``), so the 19w
-    #: pads, their reshaped outlines, the door lines and the blend are all
-    #: stage 2's.  ``None`` where the witness changed no pad.
+    #: STAGE 1'S PAD SET (spec group-pads-respec R1/R3): the ROOT pads, the
+    #: outline additions left out -- the set stage 1's map carries
+    #: (``pipeline/stage_one_map.base_pad_map``).  ``None`` where no pad is
+    #: an addition.
     base_pads: list[tuple[str, Polygon]] | None = None
     #: THE JETWAY GROUND (issue #802): the PAVEMENT a terminal pad took in
     #: when it grew over its jetways (owner RULINGS 2026-10-16b (1),
@@ -381,25 +380,16 @@ def build_evidence(airport: Airport, rules: Rules,
                              len(taxi_chains) + len(truck_chains))
     parking = parking_polys(airport)
 
-    # main's pad set FIRST, so the module's report state is the lane's
-    base_pads = None
-    if slope_witness(airport, law) is not None:
-        base_pads = _pads(airport, rules, pad_min_area_m2, boundary,
-                          pavement_union, runway_union, law, cache,
-                          slope=False)[0]
-        base_pads = _roots_only(base_pads)
     gained: list = []
     pads, dropped, skirted = _pads(airport, rules, pad_min_area_m2, boundary,
                                    pavement_union, runway_union, law, cache,
                                    gained=gained)
-    if base_pads is not None and _same_pads(base_pads, pads):
-        base_pads = None
     # spec group-pads-respec R1/R3: stage 1 is the airside's problem with
     # the ROOT pads alone -- an outline addition is stage 2's ground, so a
-    # held root's rim carries no node of an addition beside it
-    adds = outline_refs(pads)
-    if adds and base_pads is None:
-        base_pads = [(r, q) for r, q in pads if r not in adds]
+    # held root's rim carries no node of an addition beside it.  The 19w
+    # slope pads are roots: on stage 1's map since spec airside-serves-groups
+    # §3.4 (owner RULINGS 2026-12-18e), no second pad set minted without them
+    base_pads = _roots_only(pads) if outline_refs(pads) else None
     refused_ground = list(_ROUTE_OVER_GROUND)
     jetway_ground = [q for g in gained
                      for q in polygon_parts(g.intersection(pavement_union))
@@ -608,12 +598,6 @@ _OUTLINE_POLYS: list[Polygon] = []
 
 
 
-
-
-def _same_pads(a: list, b: list) -> bool:
-    """Two pad lists are the same set (ref and outline alike)."""
-    return len(a) == len(b) and all(
-        ra == rb and ga.equals_exact(gb, 1e-9) for (ra, ga), (rb, gb) in zip(a, b, strict=True))
 
 
 def _cluster_pads(airport: Airport, law, airside=None, slope: bool = True,

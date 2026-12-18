@@ -978,7 +978,6 @@ hard_rulings = [
   # (constraints/steep_apron.py), its level the junction mouth's
   "rulesets.apron terrace plane at a steep runway",
   "rulesets.common.helipad_max_tilt pad plane",          # owner RULINGS 2026-11-29c (#2324): a helipad is ONE plane tilting at most 1.5 % (constraints/helipad)
-  "door airside give",                                   # #798 round 3 (owner RULINGS 2026-10-19ac): an airside vertex a door pad's hard rows reach is solved in stage 2 within door_airside_give_m of its stage-1 level (constraints/door_pad.blend_release)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
   "rulesets.runway.first_hold",                          # owner RULINGS 2026-11-02a (4) (#1742): each runway column within runway_first_slack_m of its stage-0 value (solve/runway_first) - the LAST conflict tier, so it yields to every airside hard law
 ]
@@ -1015,7 +1014,6 @@ hard_conflict_ranks = [
    "rulesets.taxi.longitudinal centreline", "rulesets.taxi.transverse lateral hop, chain",
    "rulesets.taxi.transverse raw pair", "rulesets.taxi.transverse",
    "rulesets.common.pavement_max_grade ceiling", "rulesets.common.road_max_grade pavement fallback",
-   "door airside give",                                               # #798: the airside give ranks with the taxi caps (19ac)
    "structures.hard-deck bridge: one zero, flush at both end lines"],  # 30a (1): ranks with the taxi caps; a conflict is a finding
   ["common.roles.apron ring edge", "common.roles.apron frontage chord",
    "common.roles.apron on the shared edge portion",

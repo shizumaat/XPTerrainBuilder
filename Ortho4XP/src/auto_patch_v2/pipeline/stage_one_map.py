@@ -51,20 +51,13 @@ __all__ = ["StageOne", "base_pad_map", "ribbon_free", "stage_one_classification"
 
 
 def base_pad_map(cl):
-    """``cl`` with MAIN'S PAD SET in place of its own (``Classification.
-    base_pads``: the pads minted with the 19w slope witness disarmed), or
-    ``None`` when the witness changed no pad.  PADS FOLLOW THE SOLVED
-    AIRSIDE, THEY NEVER LEAD IT (master 2026-10-20 on owner RULINGS
-    2026-10-19w): stage 1 is the airside's problem with the pads the airport
-    had before 19w — the aprons cut back to THOSE pads (23a) — and the 19w
-    pads, their cluster outlines, the door lines and the blend
-    (``constraints/door_pad``, not armed on this map) are stage 2's,
-    against stage 1's constants.  MEASURED (HECA replay against no slope
-    pads): leading the airside, 19w moved 1,902 airside vertices up to
-    0.74 m and the door pads 1,974 more up to 2.27 m, far from any pad;
-    dropping the pads from stage 1 instead (main's 69 footprint pads on
-    the slope region among them) re-cut the aprons and still moved 545 up
-    to 1.10 m."""
+    """``cl`` with STAGE 1'S PAD SET in place of its own (``Classification.
+    base_pads``: the root pads, the outline additions left out, spec
+    group-pads-respec R1/R3), or ``None`` when no pad is an addition.  The
+    19w slope pads and their door lines are ON stage 1's map (spec
+    airside-serves-groups §3.4, owner RULINGS 2026-12-18e, reversing the
+    master's 2026-10-20 "pads never lead" on 12-18r (3)): their levels are
+    stage-1 columns like any group datum."""
     base = getattr(cl, "base_pads", None)
     if base is None:
         return None
@@ -556,9 +549,9 @@ class StageOne:
 
 def stage_one_classification(cl, full=None) -> tuple | None:
     """``(cl0, cl_b, cl_r)``: the classification stage 1 is derived on
-    (main's pad set, :func:`base_pad_map`, then no ribbon,
+    (the root pads, :func:`base_pad_map`, then no ribbon,
     :func:`ribbon_free`) and the two steps' own results, or ``None`` when
-    ``cl`` carries no ribbon and no 19w pad -- unless ``full`` (the full
+    ``cl`` carries no ribbon and no outline addition -- unless ``full`` (the full
     map) carries a GENERATED deck: stage 1 is then the no-bridge airside
     on ``cl`` itself (RULINGS 2026-11-19s (1), ``planar/deck_airside``)."""
     cl_b = base_pad_map(cl)
@@ -588,12 +581,12 @@ def stage_one_problem(cl, derive: _t.Callable[[_t.Any], tuple],
     if split is None:
         return None
     cl0, cl_b, cl_r = split
-    from ..constraints.door_pad import stage_one as _no_door_pads
+    from ..model.stage_one import stage_one as _stage_one
     from ..model.stage_one import from_full
     from . import capture_state as _cs
     saved = _cs.collect(caller) if caller is not None else None
     try:
-        with _no_door_pads(), \
+        with _stage_one(), \
                 (from_full(full) if full is not None else contextlib.nullcontext()):
             pm0, cs0, strips0, hold0 = derive(cl0)
         state0 = _cs.collect(pm0.registries)
@@ -606,4 +599,4 @@ def stage_one_problem(cl, derive: _t.Callable[[_t.Any], tuple],
                     report={"ribbon_cells": 0 if cl_r is None else
                             len(cl_b.cells if cl_b is not None else cl.cells)
                             - len(cl_r.cells),
-                            "pads_main": n_base, "pads_19w": n_pads})
+                            "pads_roots": n_base, "pads_full": n_pads})

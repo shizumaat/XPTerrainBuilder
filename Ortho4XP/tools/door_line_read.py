@@ -10,10 +10,9 @@ over the line's own distance) against the apron cap it keeps, the pad's
 z-SPREAD (one level: 0), and the steepest RIM EDGE — every edge of the
 apron faces' own triangulation from a pad vertex to one off the pad, with
 its site.
-Then the stage-2 AIRSIDE GIVE (the ``door airside give`` Bands the pickle's
-``stage2_bands`` carry): how many, the worst |z - stage-1 level| and how
-many exceed the give; and every ``hard_conflict`` record whose head is the
-door line's or the give's (§5a relaxed it: the named failure).
+Then every ``hard_conflict`` record whose head is the door line's (§5a
+relaxed it: the named failure).  The pads are on stage 1's map since spec
+airside-serves-groups §3.4 (owner RULINGS 2026-12-18e): no airside give.
 
 It measures the door law only; it counts no census defect and moves no
 value.  For the population read (did airside move) use
@@ -35,9 +34,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import O4_Console_Encoding as _o4console  # noqa: E402
 
 _o4console.configure_console_streams()
-
-#: a give exceeded by less than this is the solver's tolerance, not a miss
-_TOL_M = 1e-3
 
 
 def _rim_edges(pm, own: set[int]):
@@ -96,20 +92,9 @@ def read(sv: dict) -> dict:
                      "spread_m": round(max(zs) - min(zs), 4),
                      "rim_edge_pct": round(100 * worst[0], 3), "rim_edge_at": worst[1],
                      "rim_edge_to": worst[2]})
-    give_m = float(getattr(law.tables.structures.placement, "door_airside_give_m", 0.0))
-    bands = [b for b in sv.get("stage2_bands") or ()
-             if b.source.ruling.split(" (")[0].strip() == DP.GIVE_HEAD]
-    dz = [(abs(float(z[b.v]) - 0.5 * (b.lo + b.hi)), b.v) for b in bands]
-    worst_give = max(dz, default=(0.0, None))
-    conf = [c for c in sv.get("hard_conflict") or ()
-            if c.get("row") in (DP.DOOR_HEAD, DP.GIVE_HEAD)]
-    return {"pads": pads,
-            "give": {"give_m": give_m, "vertices": len(bands),
-                     "worst_m": round(worst_give[0], 4),
-                     "worst_at": None if worst_give[1] is None else ll(worst_give[1]),
-                     "over_give": sum(1 for d, _v in dz if d > give_m + _TOL_M)},
-            "door_conflicts": conf,
-            "failures": DP.door_line_failures(conf, give_m)}
+    conf = [c for c in sv.get("hard_conflict") or () if c.get("row") == DP.DOOR_HEAD]
+    return {"pads": pads, "door_conflicts": conf,
+            "failures": DP.door_line_failures(conf)}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -124,10 +109,7 @@ def main(argv: list[str] | None = None) -> int:
               f"{p['door_line_pct']:.2f} % (cap {p['cap_pct']:.2f} %, {p['door_m']:.0f} m), "
               f"pad spread {p['spread_m']:.3f} m, steepest rim edge "
               f"{p['rim_edge_pct']:.2f} % at {p['rim_edge_at']}")
-    g = got["give"]
-    print(f"airside give {g['give_m']:g} m: {g['vertices']} vertices, worst |dz| "
-          f"{g['worst_m']:.3f} m at {g['worst_at']}, {g['over_give']} over the give")
-    print(f"hard_conflict door/give rows: {len(got['door_conflicts'])}")
+    print(f"hard_conflict door-line rows: {len(got['door_conflicts'])}")
     for line in got["failures"]:
         print("  " + line)
     if a.json:

@@ -2,10 +2,10 @@
 flag the pieces that are stage 2's read to stay off stage 1's map.
 
 ``pipeline/stage_one_map.stage_one_problem`` derives stage 1's map under
-:func:`stage_one`; a reader asks :func:`deriving`.  The door-line pads
-(``constraints/door_pad``) and a group's lower level
-(``planar/group_low``) are stage 2's, priced against stage 1's solved
-airside: neither may lead it.
+:func:`stage_one`; a reader asks :func:`deriving`.  A group's lower level
+(``planar/group_low``) is stage 2's, priced against stage 1's solved
+airside.  The door-line pads (``constraints/door_pad``) are on stage 1's
+map since spec airside-serves-groups §3.4 (owner RULINGS 2026-12-18e).
 
 The pack decks go the other way (deck redesign §1, ONE derivation for both
 maps): stage 1's map is derived under :func:`from_full`, and its planar

@@ -43,12 +43,12 @@ THE RULE.
   The apron away from the pad keeps its own cap between its own vertices;
   the apron's preference and trend rows are untouched, so the ramps stay
   as gentle as the levels allow.  Taxi and runway rows are never relaxed.
-* THE AIRSIDE GIVE (owner RULINGS 2026-10-19ac, ``[placement]
-  door_airside_give_m``): between the stages (:func:`blend_release`) the
-  pad's taxi-shared vertices and the far end of every hard row touching
-  the pad leave stage 1's levels, each held within the give of its stage-1
-  level by a HARD Band (:data:`GIVE_RULING`, taxi tier) and preferring it.
-  A door line the give cannot satisfy is relaxed by §5a and NAMED
+* ON STAGE 1'S MAP (spec airside-serves-groups §3.4, owner RULINGS
+  2026-12-18e (4), 12-18r (3)): the pad is a one-building group whose level
+  is a stage-1 column like any group datum, so the airside around it is
+  free under its own rows -- no release between the stages and no give
+  band (the 0.5 m ``door_airside_give_m`` of 10-19ac is retired).  A door
+  line grade law cannot serve is relaxed by §5a and NAMED
   (:func:`door_line_failures`).
 """
 from __future__ import annotations
@@ -61,23 +61,17 @@ from shapely.ops import nearest_points, unary_union
 
 from ..geom.slope_pad import seat_float_m
 from ..law import Law
-from ..law.tables import design as design_law
 from ..model.airport import Airport
-from ..model.constraints import Band, ConstraintSet, Diff, Flat, Offset, Row, Source
+from ..model.constraints import Diff, Flat, Row, Source
 from ..model.planar import PlanarMap
-from ..model.stage_one import deriving, stage_one  # no door pad on stage 1's map
-
-__all__ = ["DoorPad", "door_pads", "stage_one", "blend_release", "door_pad_level",
-           "relax_apron_caps", "door_line_failures", "GEN", "DOOR_HEAD", "GIVE_HEAD"]
+__all__ = ["DoorPad", "door_pads", "door_pad_level",
+           "relax_apron_caps", "door_line_failures", "GEN", "DOOR_HEAD"]
 
 GEN = "door_pad_level"
 RULING = "a sloping building's pad is ONE level (owner 2026-10-20, #798)"
 #: the door line's own law: a HARD row (``[design] hard_rulings``, apron tier)
 DOOR_HEAD = "door line keeps the apron cap"
 DOOR_RULING = DOOR_HEAD + " (owner 2026-10-20, #798)"
-#: the airside give's Band: HARD (``[design] hard_rulings``, taxi tier)
-GIVE_HEAD = "door airside give"
-GIVE_RULING = GIVE_HEAD + " (owner RULINGS 2026-10-19ac, #798)"
 
 STATS: dict[str, _t.Any] = {}
 #: the last map's door-line pad refs, for the report
@@ -111,7 +105,7 @@ def door_pads(planar: PlanarMap, law: Law, airport: Airport) -> list[DoorPad]:
     for k, pm, got in _MEMO:
         if k == id(planar) and pm is planar:
             return got
-    got = [] if deriving() else _derive(planar, law, airport)
+    got = _derive(planar, law, airport)
     _MEMO.append((id(planar), planar, got))
     del _MEMO[:-2]
     return got
@@ -245,94 +239,7 @@ def _corridor(door: LineString, tp: Point, share: float) -> Polygon:
     return door.interpolate(0.5, normalized=True).buffer(0.5 * share * door.length)
 
 
-def blend_release(planar: PlanarMap, law: Law, airport: Airport | None,
-                  levels: _t.MutableMapping[int, float],
-                  cs: ConstraintSet | None = None
-                  ) -> tuple[dict[str, _t.Any], list[Band], dict[int, float]]:
-    """THE BLEND'S ROOM AND THE AIRSIDE GIVE, between the stages (bound with
-    ``road_ramp.reach_seed_rewrite``): stage 1 solved the airside without
-    the 19w pads (``pipeline/stage_one_map.base_pad_map``).  Leaving
-    ``levels`` so stage 2 solves them with the pad:
-
-    * the pad's own vertices and the apron vertices within ``[placement]
-      door_blend_reach_m`` of a door-line pad, none of them shared with the
-      runway or taxi family (the blend's room);
-    * THE GIVE (owner RULINGS 2026-10-19ac, ``[placement]
-      door_airside_give_m``; 0 disarms): the pad's taxi-shared vertices
-      and the far end of every HARD row of ``cs`` touching a pad vertex,
-      within the same reach and never a runway-family vertex.  MEASURED
-      (KASE replay, every far end): a long route pair or body chord
-      reached 38 vertices up to 404 m off, which drifted up to 0.036 m and
-      flipped marginal census rows there; a far end that distant meets
-      the pad over a long run, its bound loose.  Each is returned with a HARD
-      ``Band`` within the give of its stage-1 level and that level as its
-      preferred value, so the airside moves no more than the give and as
-      little as the pad allows.  MEASURED (KASE round 7): with the airside
-      frozen Hangar1's door line needed the pad >= 2356.558 against a
-      tower pad and junction constants allowing <= 2356.347.
-
-    Returns ``(report, bands, preferred_z)``."""
-    st = law.tables.structures.placement
-    reach = float(getattr(st, "door_blend_reach_m", 0.0) or 0.0)
-    give_m = float(getattr(st, "door_airside_give_m", 0.0) or 0.0)
-    pads = door_pads(planar, law, airport) if reach > 0.0 else []
-    if not pads:
-        return {"pads": 0, "released": 0}, [], {}
-    p = law.tables.precedence
-    king = set(p.runway_family.members) | set(p.taxi_family.members)
-    rwy_roles = set(p.runway_family.members)
-    held: set[int] = set()
-    rwy: set[int] = set()
-    for f in planar.faces.values():
-        if f.role in king:
-            vs = _face_vertices(planar, f)
-            held.update(vs)
-            if f.role in rwy_roles:
-                rwy.update(vs)
-    zone = unary_union([Polygon([planar.vertices[v].xy for v in d.group]).convex_hull
-                        for d in pads]).buffer(reach)
-    # the pad's own vertices too: one the stage-1 map also carries (an apron
-    # vertex the 23a weld put on the rim) would hold the whole level there
-    # (MEASURED, KASE: Hangar1's door vertex held 0.21 m off its door line)
-    own = {v for d in pads for v in d.group}
-    out = [v for v in list(levels)
-           if v not in held and v in planar.vertices
-           and (v in own or (zone.contains(Point(planar.vertices[v].xy))
-                             and any(planar.faces[f].role == "apron"
-                                     for f in planar.vertices[v].incident_faces)))]
-    give = sorted(v for v in _give_set(own, held, cs, law) - rwy
-                  if v in levels and (v in own or zone.contains(Point(planar.vertices[v].xy)))) \
-        if give_m > 0.0 else []
-    bands = [Band(v, levels[v] - give_m, levels[v] + give_m,
-                  Source(GEN, GIVE_RULING, (f"vertex:{v}", f"give_m:{give_m:g}")))
-             for v in give]
-    pref = {v: float(levels[v]) for v in give}
-    for v in {*out, *give}:
-        del levels[v]
-    return ({"pads": len(pads), "released": len(out), "reach_m": reach,
-             "give": len(give), "give_m": give_m}, bands, pref)
-
-
-def _give_set(own: set[int], held: set[int], cs: ConstraintSet | None,
-              law: Law) -> set[int]:
-    """The pad's taxi-shared vertices and the far end of every HARD row of
-    ``cs`` touching a pad vertex (:func:`blend_release`)."""
-    got = own & held
-    if cs is None:
-        return got
-    d = design_law(law)
-    heads = {*d.hard_rulings, *d.fronting_hard_rulings, *d.apron_hard_rulings}
-    for r in (*cs.diffs, *cs.offsets, *cs.linears):
-        if r.source.ruling.split(" (")[0].strip() not in heads:
-            continue
-        vs = (r.a, r.b) if isinstance(r, (Diff, Offset)) else \
-            tuple(v for v, _c in r.terms)
-        if any(v in own for v in vs):
-            got.update(v for v in vs if v not in own)
-    return got
-
-
-def door_line_failures(conflicts: _t.Iterable[dict], give_m: float) -> list[str]:
+def door_line_failures(conflicts: _t.Iterable[dict]) -> list[str]:
     """THE NAMED FAILURE (round-3 spec D3): one line per DOOR LINE row §5a
     relaxed (``hard_conflict``, the sidecar's own records)."""
     out = []
@@ -342,8 +249,7 @@ def door_line_failures(conflicts: _t.Iterable[dict], give_m: float) -> list[str]
         ref = (c.get("inputs") or ["?"])[0]
         site = c.get("site") or [float("nan"), float("nan")]
         out.append(f"DOOR LINE {ref} at {float(site[0]):.7f},{float(site[1]):.7f} "
-                   f"INFEASIBLE by {float(c.get('s_m', 0.0)):.3f} m with "
-                   f"{give_m:g} m airside give")
+                   f"INFEASIBLE by {float(c.get('s_m', 0.0)):.3f} m under grade law")
     return out
 
 

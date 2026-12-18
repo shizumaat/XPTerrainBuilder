@@ -135,6 +135,13 @@ class FootprintView:
     blocks: _t.Mapping = _dc.field(default_factory=dict)
     merged: tuple = ()
 
+    def __setstate__(self, state: dict) -> None:
+        """A view pickled before ``blocks`` / ``merged`` existed (a
+        registered capture) reads them empty: no block merged yet."""
+        state.setdefault("blocks", {})
+        state.setdefault("merged", ())
+        self.__dict__.update(state)
+
     def contacts(self) -> tuple[tuple[int, int], ...]:
         """The links as sorted ``(low pid, high pid)`` pairs."""
         if self.links is None or not len(self.links):

@@ -440,7 +440,7 @@ interval_pair_rulings = [
 # fixed vertex only (flat-pad spec v2 §5, RULINGS 2026-09-30y (3)), and the
 # junction's mesh never: KLAX's junction at 33.940055,-118.395673 gave
 # 0.10-0.23 m to a pad's door line.  The APRON's caps are hard in every pass.
-taxi_hard_rulings = [
+fronting_hard_rulings = [
   "airside_no_step §1.1 route pairs",
   "short-pair box |dz| <= cL*|ds| + cT*|dt| vs the nearest stretch axis",
   "rulesets.taxi.longitudinal centreline",
@@ -999,7 +999,7 @@ apron_hard_roles   = ["apron"]
 # ``hard_tol_m`` short is a LAW CONFLICT, and the LOWEST-ranked laws of it are
 # the rows relaxed: runway (pins, K, caps, flex Bands) > taxi caps > apron cap
 # > pad hold / plateau.  Each tier is a list of ruling HEADS; every head of
-# ``hard_rulings`` / ``taxi_hard_rulings`` / ``apron_hard_rulings`` must
+# ``hard_rulings`` / ``fronting_hard_rulings`` / ``apron_hard_rulings`` must
 # stand in exactly one tier (schema-checked).  The FIRST tier is the RUNWAY:
 # a runway row the LP must relax is a STOP (raised, never priced).  The
 # common pavement / road ceilings, the road cross-section, the groundside

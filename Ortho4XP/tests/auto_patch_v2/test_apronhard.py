@@ -199,15 +199,15 @@ def test_apron_heads_are_hard_and_every_hard_head_is_ranked(law):
               "common.roles.apron on the shared edge portion",
               "apron body chord, stationed across the face"):
         assert h in d.hard_rulings
-        assert h not in d.taxi_hard_rulings
+        assert h not in d.fronting_hard_rulings
     assert STRICT not in d.hard_rulings and STRICT in d.apron_promote_on_miss_rulings
     assert "plane_gradient" in d.apron_hard_rulings
     # a taxi plane is hard in pass 1b, where pass 1a holds it (12-18e (1))
-    assert "plane_gradient" not in d.hard_rulings and "plane_gradient" in d.taxi_hard_rulings
+    assert "plane_gradient" not in d.hard_rulings and "plane_gradient" in d.fronting_hard_rulings
     tiers = F.tier_of(law)
     assert tiers[RUNWAY] == 0 and tiers[APRON] > tiers[TAXI]
     assert tiers[PAD] > tiers[APRON]
-    for h in (*d.hard_rulings, *d.taxi_hard_rulings, *d.apron_hard_rulings):
+    for h in (*d.hard_rulings, *d.fronting_hard_rulings, *d.apron_hard_rulings):
         assert h in tiers
 
 

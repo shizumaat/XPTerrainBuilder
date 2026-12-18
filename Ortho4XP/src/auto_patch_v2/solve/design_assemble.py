@@ -386,7 +386,7 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # every taxi cap pass 1a holds joins pass 1b's hard set, so a pad's hold
     # never spends one; ``is_hard`` and every generator are unchanged
     ref_1a = getattr(planar, "pass1a_ref", None) or {}
-    taxi_heads = frozenset(design_law(law).taxi_hard_rulings) if ref_1a else frozenset()
+    taxi_heads = frozenset(design_law(law).fronting_hard_rulings) if ref_1a else frozenset()
     tol_ref = float(design_law(law).hard_tol_m)
     rep.taxi_promoted, rep.taxi_promoted_by = 0, {}
     ap_hard = apron_hard_rows(planar, law)   # §5: the apron cap HARD (30be/30bf)

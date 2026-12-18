@@ -695,7 +695,7 @@ class PlanarMap:
     taxi_routes: tuple = ()
     #: PASS 1a'S VALUES (``constraints/no_step.hold_interval``; RULINGS
     #: 2026-09-30bb F2): vertex -> the airside solved with no pad.  Every
-    #: taxi cap (``[design] taxi_hard_rulings``) they hold within
+    #: taxi cap (``[design] fronting_hard_rulings``) they hold within
     #: ``hard_tol_m`` is HARD in pass 1b (``solve.design.assemble``; owner
     #: RULINGS 2026-12-18e (1), (3)).  Empty: pass 1a, or no held block.
     pass1a_ref: _t.Mapping[int, float] = _dc.field(default_factory=dict)

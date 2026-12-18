@@ -9,7 +9,7 @@ may not import ``constraints``, M0 §1) derives the pair-graph feasibility
 interval of every held block and the runway's hard deviation budget;
 PASS 1b is stage 1 again with the holds, the datum Bands and the runway
 Bands, on the map pass 1a's values are published on (every taxi cap they
-hold is HARD, ``[design] taxi_hard_rulings``).  No hold
+hold is HARD, ``[design] fronting_hard_rulings``).  No hold
 row = pass 1a IS stage 1 and nothing else runs (byte-identical).
 """
 from __future__ import annotations

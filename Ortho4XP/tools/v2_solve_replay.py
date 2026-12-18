@@ -3748,8 +3748,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                                                hard_conflict, pub=_pub0)
             print(f"[{icao}] [judge2] verify frame {time.perf_counter() - t:.1f} s")
             result["judge2"] = _judge.stage2_read(
-                icao, emit_dir, _vs, law, _vp, _vc, _vl, cache=prob.get("stage_cache"),
-                against=judge_against)
+                icao, emit_dir, _vs, law, _vp, _vc, _vl, pm=pm, cs=cs,
+                cache=prob.get("stage_cache"), against=judge_against)
             print(f"[{icao}] [judge2] total {time.perf_counter() - _T_START:.1f} s")
     if emit_dir is not None or verify:
         # object-placement spec §18 (6): the seat per wall / pit placement,

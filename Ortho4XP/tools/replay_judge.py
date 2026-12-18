@@ -43,7 +43,8 @@ from pathlib import Path
 __all__ = ["VALID", "NEEDS_FULL", "StageOneDone", "stopping", "without_clocks", "judge_cache",
            "seat_table", "seat_lines", "compare_seats", "known_heights",
            "airside_surface", "with_heights", "compare_surface", "airside_census",
-           "census_diff", "validity_lines", "load_full", "judge_read", "said", "prelude_key",
+           "census_diff", "solver_rows", "census_sites", "site_lines",
+           "validity_lines", "load_full", "judge_read", "said", "prelude_key",
            "code_witness", "prelude_load", "prelude_save", "PRODUCTS", "PAD_LEVELS_MAX",
            "final_seats", "pad_levels", "compare_products", "stage2_read"]
 
@@ -251,16 +252,127 @@ def compare_surface(judge: _t.Any, graded: _t.Any, tol_m: float = 0.0005) -> dic
 
 def airside_census(surface: _t.Any, law: _t.Any, publication: _t.Mapping[str, _t.Any],
                    say: _t.Callable[[str], None] = lambda m: None, caps: _t.Any = None,
-                   lifts: _t.Any = None, rows_out: "dict | None" = None) -> dict[str, int]:
+                   lifts: _t.Any = None, detail: "dict | None" = None) -> dict[str, int]:
     """The verify census (``verify/census``, the build's reader) over an
     :func:`airside_surface`: rows per family, the families with none left
     out.  ``caps`` / ``lifts``: the road-law caps and lifts the build's
-    verify passes (``--judge-stage2``); ``rows_out`` takes the rows."""
+    verify passes (``--judge-stage2``); ``detail`` takes the ``patch`` read
+    and its ``rows`` (:func:`census_sites`)."""
     from auto_patch_v2.verify.census import census_frame
-    _p, rows = census_frame(surface, law, publication, caps, lifts, say=say)
-    if rows_out is not None:
-        rows_out.update({k: list(v) for k, v in rows.items() if v})
+    patch, rows = census_frame(surface, law, publication, caps, lifts, say=say)
+    if detail is not None:
+        detail.update(patch=patch, rows={k: list(v) for k, v in rows.items() if v})
     return {k: len(v) for k, v in sorted(rows.items()) if v}
+
+
+def solver_rows(pairs: _t.Container[tuple[int, int]], pm: _t.Any, law: _t.Any,
+                cs: _t.Any) -> dict[tuple[int, int], list[dict]]:
+    """The solver's pair rows (``Diff``) on each wanted vertex pair (ids
+    ascending): the ruling's head, its cap and how the solve prices it, by
+    ``solve/design_assemble``'s own registers -- ``hard``, ``hard if
+    fronting`` (hard only where pass 1a held the row) or ``priced``."""
+    from auto_patch_v2.law.tables import design
+    from auto_patch_v2.solve.design_roles import hard_rulings, ruling_head
+    from auto_patch_v2.solve.feasibility import apron_hard_rows
+    hard, front = hard_rulings(law), frozenset(design(law).fronting_hard_rulings)
+    apron = apron_hard_rows(pm, law)
+    out: dict[tuple[int, int], list[dict]] = {}
+    for d in cs.diffs:
+        key = (d.a, d.b) if d.a < d.b else (d.b, d.a)
+        if key not in pairs:
+            continue
+        head = ruling_head(d)
+        how = ("hard" if head in hard or apron(d)
+               else "hard if fronting" if head in front else "priced")
+        rec = {"how": how, "ruling": head, "cap_pct": round(100.0 * d.cap, 4)}
+        if rec not in out.setdefault(key, []):
+            out[key].append(rec)
+    return out
+
+
+def census_sites(rows: _t.Mapping[str, _t.Sequence[dict]], patch: _t.Any, pm: _t.Any,
+                 law: _t.Any, cs: _t.Any = None) -> dict[str, list[dict]]:
+    """Each family's rows grouped by SITE (no row added or dropped): rows
+    of one family that share an endpoint vertex, transitively -- so
+    ``extent_m`` rides on every site.  A site carries its worst row: the
+    size over the limit in metres (``verify/census.defect_excess_m``) and
+    in grade, roles, lat/lon, and the solver's pair rows on its two
+    vertices (:func:`solver_rows`; empty: no such row in ``cs``; ``None``:
+    no ``cs`` given).  ``limit`` False: the row states no cap it breaks, so
+    ``over_m`` is its whole magnitude, not an excess; a capped row leads its
+    site before one of these.  Worst first."""
+    import math
+
+    from auto_patch_v2.geom.union_find import find_root
+    from auto_patch_v2.verify.census import RELAXED_KEY, YIELDED_KEY, defect_excess_m
+    # a row's ``site_m`` is its vertices' census xy at 2 dp (``verify/frame.row``)
+    vid = {(round(x, 2), round(y, 2)): v for v, (x, y) in patch.xy.items()}
+
+    def over(r: dict) -> tuple[bool, float]:
+        g, c = r.get("grade_pct"), r.get("cap_pct")
+        capped = g is not None and c is not None and abs(float(g)) > float(c)
+        return capped, defect_excess_m(r) if capped else abs(float(r["magnitude_m"]))
+    out: dict[str, list[dict]] = {}
+    worst_pair: list[tuple[dict, tuple]] = []
+    for fam, fam_rows in rows.items():
+        ends = [[tuple(p) for p in r.get("site_m") or ()] or [("row", i)]
+                for i, r in enumerate(fam_rows)]
+        parent = {p: p for e in ends for p in e}
+        for e in ends:
+            parent[find_root(parent, e[0])] = find_root(parent, e[-1])
+        groups: dict[_t.Any, list[int]] = {}
+        for i, e in enumerate(ends):
+            groups.setdefault(find_root(parent, e[0]), []).append(i)
+        sites = []
+        for idx in groups.values():
+            i = max(idx, key=lambda j, fr=fam_rows: over(fr[j]))
+            r, pts = fam_rows[i], {p for j in idx for p in ends[j] if p[0] != "row"}
+            (capped, size), g, c = over(r), r.get("grade_pct"), r.get("cap_pct")
+            at = patch.to_ll(*ends[i][0]) if pts and ends[i][0] in pts else (r["lat"], r["lon"])
+            xs, ys = [p[0] for p in pts] or [0.0], [p[1] for p in pts] or [0.0]
+            site = {"over_m": round(size, 4), "limit": capped,
+                    "over_grade_pct": round(abs(float(g)) - float(c), 4) if capped else None,
+                    "magnitude_m": r["magnitude_m"], "grade_pct": g, "cap_pct": c,
+                    "distance_m": r.get("distance_m"), "roles": r["roles"],
+                    "lat": None if at[0] is None else round(float(at[0]), 7),
+                    "lon": None if at[1] is None else round(float(at[1]), 7),
+                    "rows": len(idx), "vertices": len(pts),
+                    "extent_m": round(math.hypot(max(xs) - min(xs), max(ys) - min(ys)), 1),
+                    "relaxed": r.get(RELAXED_KEY) or r.get(YIELDED_KEY),
+                    "solver": None if cs is None else []}
+            a, b = vid.get(ends[i][0]), vid.get(ends[i][-1])
+            if a is not None and b is not None and a != b:
+                worst_pair.append((site, (min(a, b), max(a, b))))
+            sites.append(site)
+        out[fam] = sorted(sites, key=lambda q: (not q["limit"], -q["over_m"]))
+    if cs is not None and worst_pair:
+        found = solver_rows({k for _s, k in worst_pair}, pm, law, cs)
+        for site, key in worst_pair:
+            site["solver"] = found.get(key, [])
+    return out
+
+
+def site_lines(icao: str, tag: str, sites: _t.Mapping[str, _t.Sequence[dict]],
+               top: int = 5) -> list[str]:
+    """Per family the row count beside the site count, then its ``top``
+    worst sites (``--json`` carries them all)."""
+    out = []
+    for fam, ss in sorted(sites.items()):
+        out.append(f"[{icao}] [{tag}]   {fam}: {sum(s['rows'] for s in ss)} rows at "
+                   f"{len(ss)} sites")
+        for s in ss[:top]:
+            over = (f"over by {s['over_m']:.3f} m" if s["limit"]
+                    else f"{s['over_m']:.3f} m whole height, no cap stated")
+            if s["over_grade_pct"] is not None:
+                over += (f" / {s['over_grade_pct']:+.2f} % ({abs(s['grade_pct']):.2f} against "
+                         f"{s['cap_pct']:.2f} over {s['distance_m']} m)")
+            how = "not read" if s["solver"] is None else "; ".join(
+                f"{q['how']} {q['cap_pct']:g} % [{q['ruling'][:60]}]"
+                for q in s["solver"]) or "no pair row found"
+            out.append(f"[{icao}] [{tag}]     {over} {s['roles']} at {s['lat']}, {s['lon']}; "
+                       f"{s['rows']} rows, {s['vertices']} vertices, extent {s['extent_m']} m; "
+                       f"solver: {how}" + (f"; relaxed {s['relaxed']}" if s["relaxed"] else ""))
+    return out
 
 
 def census_diff(a: _t.Mapping[str, int], b: _t.Mapping[str, int]) -> dict[str, list[int]]:
@@ -338,12 +450,18 @@ def judge_read(icao: str, pm: _t.Any, law: _t.Any, airport: _t.Any, done: StageO
     # drops, cluster pads, platforms, landings, terrace joints) read pads and
     # ground stage 2 solves, so the judge publishes them unsolved
     pub = publication(pm, law, airport, None, cs, strips=strips)
-    fams = airside_census(air, law, pub)
+    det: dict = {}
+    fams = airside_census(air, law, pub, detail=det)
+    sites = census_sites(det["rows"], det["patch"], pm, law, cs)
     out["airside"] = {"vertices": len(air.vertices), "faces": len(air.faces),
-                      "census": fams, "census_s": round(time.perf_counter() - t, 1)}
+                      "census": fams, "sites": sites,
+                      "census_s": round(time.perf_counter() - t, 1)}
     say(f"[{icao}] [judge] airside surface: {len(air.faces)} faces, {len(air.vertices)} "
         f"vertices at stage 1's heights; census ({out['airside']['census_s']} s): "
-        + (", ".join(f"{k} {n}" for k, n in fams.items()) or "no rows"))
+        + (", ".join(f"{k} {n} at {len(sites[k])} sites" for k, n in fams.items())
+           or "no rows"))
+    for ln in site_lines(icao, "judge", sites):
+        say(ln)
     for ln in validity_lines(icao):
         say(ln)
     if against is not None:
@@ -428,7 +546,7 @@ def compare_products(mine: "str | Path", full: "str | Path", icao: str) -> dict[
 
 def stage2_read(icao: str, folder: "str | Path", surf: _t.Any, law: _t.Any,
                 pub: _t.Mapping[str, _t.Any], caps: _t.Any = None, lifts: _t.Any = None, *,
-                cache: _t.Any = None, against: "Path | None" = None,
+                pm: _t.Any = None, cs: _t.Any = None, cache: _t.Any = None, against: "Path | None" = None,
                 json_out: "Path | None" = None,
                 say: _t.Callable[[str], None] = print) -> dict[str, _t.Any]:
     """THE ``--judge-stage2`` REPORT once every stage has solved and the
@@ -461,14 +579,18 @@ def stage2_read(icao: str, folder: "str | Path", surf: _t.Any, law: _t.Any,
            or "none"))
     t = time.perf_counter()
     air = airside_surface(surf, {v.id for v in surf.vertices})
-    rows: dict = {}
-    fams = airside_census(air, law, pub, caps=caps, lifts=lifts, rows_out=rows)
+    det: dict = {}
+    fams = airside_census(air, law, pub, caps=caps, lifts=lifts, detail=det)
+    sites = census_sites(det["rows"], det["patch"], pm, law, cs)
     out["airside"] = {"vertices": len(air.vertices), "faces": len(air.faces), "census": fams,
-                      "rows": {k: v[:200] for k, v in rows.items()},
+                      "rows": det["rows"], "sites": sites,
                       "census_s": round(time.perf_counter() - t, 1)}
     say(f"[{icao}] [judge2] C5 airside census on the solved surface ({len(air.faces)} faces, "
         f"{out['airside']['census_s']} s): "
-        + (", ".join(f"{k} {n}" for k, n in fams.items()) or "no rows"))
+        + (", ".join(f"{k} {n} at {len(sites[k])} sites" for k, n in fams.items())
+           or "no rows"))
+    for ln in site_lines(icao, "judge2", sites):
+        say(ln)
     if against is not None:
         full = json.loads((Path(against) / PRODUCTS[0].format(icao=icao)).read_text())
         cmp_s = compare_seats(seats, full.get("group_seats") or ())

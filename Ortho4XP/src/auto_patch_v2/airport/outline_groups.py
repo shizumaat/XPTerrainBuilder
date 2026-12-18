@@ -739,10 +739,15 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
             rcells.append((int(r[0]), int(c[0])))
     mlab = final[ras.lab]
     keep = np.isin(mlab, list(gid_of_lab))
+    # a hanging part and a standing wall (its node undrawn) give their plan
+    # to the group they ride -- its outline, so its pad and collar -- and
+    # link nothing (master ruling 2026-12-18 (c))
     hr, hc, hl = _hanging_cells(nd, grid, [(at.get(str(m.id)), int(p.comp), int(lab[i]))
                                            for i, (p, m) in enumerate(zip(parts, owners,
                                                                           strict=True))
-                                           if kind[i] == _on.HANGING and lab[i] > 0],
+                                           if (kind[i] == _on.HANGING
+                                               or (walls[i] and kind[i] == _on.BODY))
+                                           and lab[i] > 0],
                                 ras.rows[keep], ras.cols[keep])
     masks = {gid_of_lab[int(lb)]: v for lb, v in masks_of(
         np.concatenate((ras.rows[keep], hr)), np.concatenate((ras.cols[keep], hc)),
@@ -1088,4 +1093,7 @@ def _merge_blocks(airport: _t.Any, view: FootprintView, gids: np.ndarray, joints
     from .group_identity import merge
     if units is None:
         units = getattr(getattr(airport, "partition", None), "units", ()) or ()
-    return merge(_dc.replace(view, gids=gids), units, joints, footprint_touch_m(law), carriers)
+    pits = frozenset(str(i) for wp in getattr(airport, "walled_plates", ()) or ()
+                     for i in getattr(wp, "ids", ()) or ())
+    return merge(_dc.replace(view, gids=gids), units, joints, footprint_touch_m(law), carriers,
+                 pits)

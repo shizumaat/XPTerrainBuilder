@@ -103,3 +103,19 @@ def test_a_merge_shares_the_seat_never_the_pads():
     unmerged = FV.FootprintView(np.array([1]), np.array([4]), np.array([SOLID]),
                                 np.zeros(1, bool), np.zeros(1, bool))
     assert unmerged.piece_of() == unmerged.group_of() == {1: 4}
+
+
+def test_a_structure_row_joins_no_groups():
+    """Master ruling 2026-12-18 (a) on RULINGS 2026-12-04a (5)/(6), 12-18a: a
+    bridge's rows (a frame whose every member is a deck by the object
+    stage's verdict) and a pit's (a walled plate's rows) never join groups,
+    as a wall does not -- KLAX's people-mover tracks (one flag-deck file
+    across five groups) joined the terminals into one group."""
+    a, s, b = _part(1, 0, 10), _part(2, 10, 20), _part(3, 20, 30)
+    deck = NS(members=(NS(id="obj1", deck_kind="flag", parts=(a, s, b)),))
+    mg = GI.merge(_view([a, s, b], [1, 1, 3]), [deck], set(), 0.5)
+    assert not mg.into
+    pit = NS(members=(NS(id="obj2", deck_kind="", parts=(a, s, b)),))
+    assert GI.merge(_view([a, s, b], [1, 1, 3]), [pit], set(), 0.5).into == {3: 1}
+    assert not GI.merge(_view([a, s, b], [1, 1, 3]), [pit], set(), 0.5,
+                        pits={"obj2"}).into

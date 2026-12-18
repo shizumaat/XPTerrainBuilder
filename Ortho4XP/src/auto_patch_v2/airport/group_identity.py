@@ -26,7 +26,14 @@ so never joins two groups:
   (``free_line.FreeLaw.stands``), however thick or tall its own component
   is -- a line held up off its ground (a rail on its piers, a deck) is a
   piece of its model like any solid;
-* a ground sheet and a thin part (``SHEET``, ``THIN``): they link nothing.
+* a ground sheet and a thin part (``SHEET``, ``THIN``): they link nothing;
+* a STRUCTURE ROW (master ruling 2026-12-18 on RULINGS 2026-12-04a (5)/(6)
+  and 12-18a: a structure row never joins groups): a bridge's row -- a
+  frame whose every member is a deck by the object stage's own verdict
+  (``placement_family.frame_is_bridge``, the kept bridge the class reads,
+  ``group_record._classes``) -- or a pit's (a walled plate's row,
+  ``Airport.walled_plates``).  A building that meets another group only
+  through a structure row stays its own group.
 
 :func:`merge` (run at the end of ``split_links``, so on every caller's
 view): a block whose parts lie in two or more groups merges them
@@ -99,12 +106,20 @@ def _links(p: _t.Any, kd: int) -> bool:
     return int(kd) == SOLID
 
 
+def _structure(u: _t.Any, m: _t.Any, pits: _t.AbstractSet[str]) -> bool:
+    """Is the member a STRUCTURE ROW, which joins no groups (module doc)?"""
+    from .placement_family import frame_is_bridge
+    return frame_is_bridge(u) or str(getattr(m, "id", "")) in pits
+
+
 def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
-          touch_m: float, carriers: _t.AbstractSet[int] = frozenset()) -> _Merge:
+          touch_m: float, carriers: _t.AbstractSet[int] = frozenset(),
+          pits: _t.AbstractSet[str] = frozenset()) -> _Merge:
     """The groups one block spans, merged (module doc).  ``view`` the split
     footprint view, ``units`` the partition's units in partition order (the
     frame's ``unit:<i>``), ``joints`` the joint bodies' group ids, of which
-    ``carriers`` (the non-guideway cut links) carry their pieces."""
+    ``carriers`` (the non-guideway cut links) carry their pieces; ``pits``
+    the walled plates' row ids (structure rows)."""
     at = {int(p): i for i, p in enumerate(view.pids.tolist())}
     gids, kind = view.gids, view.kind
     carry = set(carriers) & set(joints)
@@ -117,7 +132,9 @@ def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
         g_of = {int(p.pid): int(gids[at[int(p.pid)]]) for p in rows}
         if len(set(g_of.values()) - no - carry) < 2:
             continue
-        solid = [p for p in rows if g_of[int(p.pid)] not in no
+        joins = {int(p.pid) for m in un.members if not _structure(un, m, pits)
+                 for p in m.parts}
+        solid = [p for p in rows if g_of[int(p.pid)] not in no and int(p.pid) in joins
                  and _links(p, SOLID if g_of[int(p.pid)] in carry else kind[at[int(p.pid)]])]
         seen: dict[int, int] = {}
         for p, k in zip(solid, _pieces(solid, touch_m), strict=True):

@@ -792,5 +792,18 @@ def test_a_standing_wall_joins_no_buildings_in_the_labels(tmp_path):
     v = _walled(tmp_path)
     g = v.group_of()
     assert g[0] != g[1] and g[2] != FREE          # it rides a group, joins none
+    # master ruling 2026-12-18 (c): a wall of a building's own file still
+    # gives its plan to that building's outline (so its pad and collar)
+    wall = (10.0, 40.0, 0.0, 4.0, -6.0, -4.0)
+    ap, units, w, cache = _scene(tmp_path, [("a", [BLD, wall], (), (0, 0)),
+                                            ("b", [BLD], (), (40, 0))])
+    m = units[0].members[0]
+    ps = tuple(_dc.replace(p, line=True, feet=((p.lat, p.lon, 0.0),)) if w[p.pid][1] == 1
+               else p for p in m.parts)
+    units = (_dc.replace(units[0], members=(_dc.replace(m, parts=ps),)), *units[1:])
+    v = _groups(ap, units, cache)[0]
+    ga, gb = (v.group_of()[next(p for p, (nm, k) in w.items() if nm == x and k == 0)]
+              for x in ("a", "b"))
+    assert ga != gb and v.outline.mask(ga)[2].sum() > v.outline.mask(gb)[2].sum()
     v = _walled(tmp_path, base=6.0)
     assert v.group_of()[2] != FREE

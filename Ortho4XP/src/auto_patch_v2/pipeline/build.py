@@ -334,8 +334,11 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         _pulse.tick("splitting the groups at their links")
         _stamped = getattr(_part, "connectors", None)
         _fv0 = getattr(_part, "footprint", None)
-        _fv1, _verdicts = (_split_links(airport, _fv0, law, _part.units) if _fv0 is not None
-                           else (None, ()))
+        # a walled plate's rows are structure rows: they join no groups
+        # (``group_identity``); the plates travel on the airport below
+        from ..airport import walled_plate as _walled_plate
+        _fv1, _verdicts = (_split_links(_dc.replace(airport, walled_plates=_walled_plate.plates_of(
+            pack_objects)), _fv0, law, _part.units) if _fv0 is not None else (None, ()))
         _sub["connectors"] = time.perf_counter() - _t
         for _ln in _pcache.companion_notes():       # [topology] cache HIT|MISS
             _say("  " + _ln, out)

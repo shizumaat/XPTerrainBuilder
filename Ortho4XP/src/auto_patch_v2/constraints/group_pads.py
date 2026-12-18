@@ -239,6 +239,39 @@ def _registered(lands: _t.Mapping[str, dict], rec: dict, block_yk: "float | None
     return None if y is None else round(block_yk + float(y), 3)
 
 
+def _pieces_of(airport, polys: list, keys: list, owner: _t.Mapping[str, int]
+               ) -> dict[str, int]:
+    """``pad key -> the view piece it is under`` (``model/outline_pad.
+    pad_pieces``) for the owned pads: a merged group shares its seat, each
+    piece its own pads (master ruling 2026-12-18 (b))."""
+    from ..model.outline_pad import pad_pieces
+    view = getattr(getattr(airport, "partition", None), "footprint", None)
+    if getattr(view, "pieces", None) is None:
+        return {}
+    merged = {int(g) for g, _f in view.merged}
+    of = {int(p): int(g) for p, g in zip(view.pieces.tolist(), view.gids.tolist(), strict=True)
+          if int(g) in merged}
+    got = pad_pieces(airport, ((k, p[3]) for p, k in zip(polys, keys, strict=True)
+                               if owner.get(k) in merged), of)
+    out = {k: min(c.items(), key=lambda kv: (-kv[1], kv[0]))[0] for k, c in got.items()}
+    return {k: q for k, q in out.items() if of[q] == owner[k]}
+
+
+def _by_piece(keys: _t.Sequence[str], piece: _t.Mapping[str, int]) -> list[list[str]]:
+    """``keys`` parted by the piece each is under (a pad under no outline
+    joins its group's largest piece, in key order); one list where the
+    group has one piece."""
+    by: dict[int, list[str]] = {}
+    for k in keys:
+        if k in piece:
+            by.setdefault(piece[k], []).append(k)
+    if len(by) < 2:
+        return [list(keys)]
+    big = max(by, key=lambda g: (len(by[g]), -g))
+    by[big] += [k for k in keys if k not in piece]
+    return [ks for _g, ks in sorted(by.items())]
+
+
 def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Container[int],
                cells: _t.Mapping[int, list],
                roots: _t.Mapping[int, float] = _t.cast(_t.Mapping[int, float], {}),
@@ -293,15 +326,20 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     by_gid: dict[int, list[str]] = {}
     for k, g in owner.items():
         by_gid.setdefault(g, []).append(k)
+    piece = _pieces_of(airport, polys, keys, owner)
     out: dict[int, list[_Pad]] = {}
     for g, ks in sorted(by_gid.items()):
         plain = [k for k in ks if k not in lands]
         mine = {k: over[k][g] for k in plain if g in over.get(k, {})}
         own = {k: _level(hs, storey) for k, hs in mine.items()}
         root = roots.get(g)
-        lv = _no_riser(_levels(own, {k: unary_union(shapes[k]) for k in plain}, mine, storey,
-                               adds, None if root is None else _ground_line(root, storey)),
-                       {k: verts[k] for k in plain})
+        lv = {}
+        for pk in _by_piece(plain, piece):
+            lv.update(_no_riser(_levels(
+                {k: v for k, v in own.items() if k in pk},
+                {k: unary_union(shapes[k]) for k in pk}, mine, storey, adds,
+                None if root is None else _ground_line(root, storey)),
+                {k: verts[k] for k in pk}))
         # a level piece stands at its level (``classify/level_pieces``), never
         # at the root its outline neighbours join it to
         lv.update({k: (round(float(piece_y[k]), 3), lv.get(k, (0.0, 0))[1], "level")

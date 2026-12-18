@@ -31,7 +31,7 @@ from __future__ import annotations
 import typing as _t
 from collections import Counter
 
-__all__ = ["OUTLINE_PAD_KEY", "armed", "outline_arm", "group_outlines", "fronting",
+__all__ = ["OUTLINE_PAD_KEY", "armed", "outline_arm", "group_outlines", "pad_pieces", "fronting",
            "keep_off_m", "apart_m"]
 
 #: the cell evidence key of an outline addition's pad cell
@@ -112,6 +112,40 @@ def group_outlines(airport: _t.Any) -> tuple:
     got = tuple(out)
     _GROUPS_MEMO.append(((key, view, recs, cl), got))
     del _GROUPS_MEMO[:-2]
+    return got
+
+
+def pad_pieces(airport: _t.Any, pads: _t.Iterable[tuple[str, _t.Any]],
+               among: "_t.Container[int] | None" = None) -> dict[str, Counter]:
+    """``key -> Counter(view piece -> m2)``: each pad polygon of ``pads``
+    (``(key, frame polygon)``) on the view piece (:func:`group_outlines`,
+    ``FootprintView.piece_of``; of ``among`` when given) whose outline holds
+    more than half of it.  A merged group's pieces keep their own pads
+    (master ruling 2026-12-18 (b)): the pad stamp and the pad seat read the
+    piece a pad is under."""
+    from shapely.strtree import STRtree
+
+    from ..geom.outline_pads import outline_polygon
+    pads = list(pads)
+    if not pads:
+        return {}
+    to_xy = airport.frame.entry()
+    outs = [(int(o.gid), outline_polygon(o.rings, to_xy)) for o in group_outlines(airport)
+            if among is None or int(o.gid) in among]
+    outs = [(g, q) for g, q in outs if q is not None and not q.is_empty]
+    if not outs:
+        return {}
+    polys = [q for _g, q in outs]
+    tree = STRtree(polys)
+    got: dict[str, Counter] = {}
+    for key, q in pads:
+        best, area = None, 0.0
+        for j in tree.query(q, predicate="intersects"):
+            a = polys[int(j)].intersection(q).area
+            if a > area:
+                best, area = int(j), a
+        if best is not None and area > 0.5 * q.area:
+            got.setdefault(key, Counter())[outs[best][0]] += q.area
     return got
 
 

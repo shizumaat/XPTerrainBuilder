@@ -460,8 +460,6 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.airport.group_frame",
     "auto_patch_v2.airport.group_contacts",
     "auto_patch_v2.airport.group_identity",
-    "auto_patch_v2.airport.line_node_seat",
-    "auto_patch_v2.airport.pier_line",
     "auto_patch_v2.airport.group_perimeter",
     "auto_patch_v2.airport.group_pieces",
     "auto_patch_v2.airport.group_record",

@@ -817,7 +817,7 @@ def _star(pids: np.ndarray, gids: np.ndarray) -> np.ndarray:
 
 def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: _t.Any
                 ) -> dict[int, tuple]:
-    """``gid -> (map, links, line nodes)`` of ``outline_links.split`` over each group
+    """``gid -> (map, links, line nodes, ground stretches)`` of ``outline_links.split`` over each group
     of ``gids`` big enough to hold a link (module doc), on ``airport``'s
     DEM."""
     from . import outline_links as _ol
@@ -843,9 +843,9 @@ def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: 
         r0, c0, m = got
         if m.sum() <= r.group_min:
             continue
-        lm, links, nodes = _ol.split(m, r0, c0, level, ground, r, support, column)
+        lm, links, nodes, flat = _ol.split(m, r0, c0, level, ground, r, support, column)
         if links or lm is not None:
-            out[int(gid)] = (lm, links, nodes)
+            out[int(gid)] = (lm, links, nodes, flat)
     return out
 
 
@@ -855,11 +855,14 @@ CROSSING_SHARE = 0.8
 
 
 def _majority(pc: tuple, at: np.ndarray, sub: np.ndarray, lm: np.ndarray, near: tuple,
-              r0: int, c0: int, guide: _t.AbstractSet[int]) -> tuple[np.ndarray, list[int]]:
+              r0: int, c0: int, guide: _t.AbstractSet[int],
+              flat: "np.ndarray | None" = None) -> tuple[np.ndarray, list[int]]:
     """``(labels, crossing)``: each GUIDEWAY part of ``at`` (view indices;
     ``sub`` its label by its one cell) -- a part with plan in a guideway
-    cut piece (``guide``); any other part keeps its one cell -- labelled by
-    the MAJORITY of its plan
+    cut piece (``guide``); any other part, and one whose plan lies MOST in
+    a GROUND STRETCH (``flat``, rule H: at grade, with its station; master
+    2026-12-18, mechanism refinement of rule L), keeps its one cell --
+    labelled by the MAJORITY of its plan
     (``Outline.part_cells``) among the split pieces of ``lm``; a part under
     :data:`CROSSING_SHARE` in one piece that covers a GUIDEWAY cut piece
     (``guide``) goes to the line's span and is listed CROSSING (rule L
@@ -883,6 +886,12 @@ def _majority(pc: tuple, at: np.ndarray, sub: np.ndarray, lm: np.ndarray, near: 
         on = [g for g in guide if g < len(tot) and tot[g] > 0]
         if not tot.sum() or not on:
             continue                     # not a guideway part: its one cell stands
+        if flat is not None:
+            at_grade = flat[rr, cc]
+            w = wts[a:b].astype(float)
+            rest = np.bincount(labs[~at_grade], weights=w[~at_grade])
+            if w[at_grade].sum() > (rest.max() if len(rest) else 0.0):
+                continue                 # at grade (rule H): with its station
         best = int(tot.argmax())
         if tot[best] < CROSSING_SHARE * tot.sum():
             sub[n] = max(on, key=lambda g: tot[g])
@@ -917,7 +926,7 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
     node_parts: list[int] = []
     crossing: set[int] = set()
     nxt = FREE - 1                      # -1 is FREE: a piece labelled it lost its group
-    for gid, (lm, lk, nodes) in sorted(found.items()):
+    for gid, (lm, lk, nodes, flat) in sorted(found.items()):
         links += [(gid, q) for q in lk]
         if lm is None:
             continue
@@ -929,7 +938,7 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         cc = np.clip(out.cells[at, 1] - c0, 0, lm.shape[1] - 1)
         sub = lm[near[0][rr, cc], near[1][rr, cc]]
         gw = {q.label for q in lk if q.label and getattr(q, "guideway", False)}
-        sub, cross = _majority(out.part_cells, at, sub, lm, near, r0, c0, gw)
+        sub, cross = _majority(out.part_cells, at, sub, lm, near, r0, c0, gw, flat)
         crossing.update(int(view.pids[i]) for i in cross)
         tmp: dict[int, int] = {}
         for s in np.unique(sub).tolist():

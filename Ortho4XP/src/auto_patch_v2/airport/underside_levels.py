@@ -53,7 +53,7 @@ import numpy as np
 from ..geom.underside_map import ground_line, root_level  # noqa: F401
 
 __all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2",
-           "flat_levels", "ground_line", "group_contacts", "group_read",
+           "flat_levels", "framed_map", "ground_line", "group_contacts", "group_read",
            "map_groups", "root_level", "water_law"]
 
 #: the ``source`` of a low level the slicer registers (``planar/low_slices``)
@@ -144,20 +144,31 @@ def _shift(airport: _t.Any, key: tuple, gid: int,
     return float(w.zero) - float(ref[gid])
 
 
+def framed_map(airport: _t.Any, key: tuple, gid: int,
+               ref: "_t.Mapping[int, float] | None") -> tuple[_t.Any, float]:
+    """``(map, dz)``: underside map ``key`` and the move of its heights into
+    group ``gid``'s ONE frame (``airport/group_frame``, architecture review
+    I1; ``ref`` gid -> ``P_ref``, ``None``: the map's own frame, dz 0) -- a
+    several-family cluster read off its own framed map
+    (``WaterLayers.seat``).  The record's reads and the seat's
+    (``constraints/group_seat``) read one frame."""
+    m = (getattr(airport, "undersides", None) or {}).get(key)
+    if ref is None:
+        return m, 0.0
+    framed = getattr((getattr(airport, "water", None) or {}).get(key), "seat", None)
+    return (framed if framed is not None else m), _shift(airport, key, gid, ref)
+
+
 def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int],
                    ref: "_t.Mapping[int, float] | None" = None) -> dict[int, _Contacts]:
     """``gid -> its contact cells`` over the maps ``by_map`` assigns
     (:func:`map_groups`); ``ref`` (gid -> ``P_ref``): every height in its
-    group's ONE frame (``airport/group_frame``), a several-family cluster
-    read off its own framed map (``WaterLayers.seat``)."""
-    maps = getattr(airport, "undersides", None) or {}
-    water = getattr(airport, "water", None) or {}
+    group's ONE frame (:func:`framed_map`)."""
     got: dict[int, list] = {}
     for key, gid in sorted(by_map.items(), key=lambda kv: str(kv[0])):
-        framed = getattr(water.get(key), "seat", None) if ref is not None else None
-        cells = _map_cells(framed if framed is not None else maps[key])
+        m, dz = framed_map(airport, key, gid, ref)
+        cells = _map_cells(m)
         if cells is not None:
-            dz = _shift(airport, key, gid, ref)
             if dz:
                 cells = (cells[0], cells[1], cells[2] + dz, *cells[3:])
             got.setdefault(gid, []).append(cells)

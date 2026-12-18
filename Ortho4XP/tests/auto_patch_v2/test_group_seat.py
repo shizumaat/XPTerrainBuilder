@@ -164,6 +164,41 @@ def test_the_door_line_seats_before_a_held_pad():
     assert got == (310.7, "airside", [(84, 309.9)], 40)
 
 
+def test_a_door_line_a_storey_over_every_floor_is_aloft():
+    """RULINGS 2026-12-18b (6): a wall level more than a storey from every
+    pad and the root is no floor (MEASURED KLAX g12327: door +22.42, pads
+    and root -0.2); one at a pad level a storey over the root is (KPHX T4:
+    door +6.75, concourse pads +6.75)."""
+    rec = SimpleNamespace(root_y=-0.2)
+    assert gs._aloft(22.424, [SimpleNamespace(yk=-0.2)], rec, 3.0)
+    assert not gs._aloft(6.746, [SimpleNamespace(yk=0.0), SimpleNamespace(yk=6.75)],
+                         SimpleNamespace(root_y=0.0), 3.0)
+    assert not gs._aloft(2.7, [], rec, 3.0)
+    # walls down to the apron under a raised floor are its door (KPHX g40133)
+    assert not gs._aloft(0.015, [], SimpleNamespace(root_y=4.403), 3.0)
+
+
+def test_record_maps_read_every_map_in_its_group_frame():
+    """12-17a: a block's cells stand at its step in the group's frame (the
+    record's), never at its own anchor's ground (MEASURED KPHX T4: the
+    concourse pads read 0, their door line +6.75)."""
+    from auto_patch_v2.geom.underside_map import Layers
+    lay = Layers.__new__(Layers)
+    object.__setattr__(lay, "e0", 0.0)
+    object.__setattr__(lay, "n0", 0.0)
+    object.__setattr__(lay, "step", 1.0)
+    object.__setattr__(lay, "tread", np.zeros((1, 2)))
+    object.__setattr__(lay, "foot", np.zeros((1, 2)))
+    m = SimpleNamespace(layers=lay, plan=np.ones((1, 2), bool), e=np.zeros(1), n=np.zeros(1),
+                        h=np.zeros(1))
+    ap = SimpleNamespace(undersides={("k",): m}, water={("k",): SimpleNamespace(zero=106.75)},
+                         group_frames=SimpleNamespace(ref={7: 100.0}))
+    rec = SimpleNamespace(gid=7, under_keys=(("k",),), pids=(1,))
+    cells, st, groups = gs._record_maps(ap, [rec])
+    assert np.allclose(cells[7][0][2], 6.75) and np.allclose(st[7][0][2], 6.75)
+    assert groups == {1: 7}
+
+
 def test_the_door_line_reads_stage_one_at_its_cells_less_its_y():
     """§3.1: ``z0 = A - door_line.y``, ``A`` the median of stage 1's level
     at the airside face nearest each door cell within the record's reach (a
@@ -306,6 +341,10 @@ def test_six_and_four_cells_on_two_pads_are_one_level():
     lv = gp._no_riser({"a": (1.0, 80, "own"), "b": (3.0, 60, "own"), "c": (5.0, 70, "own")},
                       {"a": {1, 2}, "b": {2, 3}, "c": {9}})
     assert lv == {"a": (1.0, 80, "own"), "b": (1.0, 60, "no_riser"), "c": (5.0, 70, "own")}
+    # ... unless a storey or more apart (KPHX T4: central 0, concourse +6.75)
+    lv = gp._no_riser({"a": (0.0, 80, "own"), "b": (6.75, 60, "own")}, {"a": {1, 2}, "b": {2, 3}},
+                      3.0)
+    assert lv == {"a": (0.0, 80, "own"), "b": (6.75, 60, "own")}
 
 
 def test_a_pad_belongs_to_the_group_its_cluster_was_minted_for(monkeypatch):

@@ -248,11 +248,7 @@ def _sample(idx: np.ndarray, c: _t.Any, y: np.ndarray, to_ll: _t.Callable
 def _classes(airport: _t.Any, seat: _t.Any, members_of: _t.Mapping[int, list]) -> dict[int, str]:
     """``gid -> class`` (module doc, step 2)."""
     from .placement_family import frame_is_bridge
-    # a FREE bridge, and a KEPT one (an all-deck frame: a deck with its
-    # piers or the structure riding it, ``planar/free_bridge``): the bridge
-    # code seats it (12-04a (5)), never a group's zero
-    bridge = {str(m) for k in ("free_bridges", "kept_bridges")
-              for fb in getattr(airport, k, ()) or ()
+    bridge = {str(m) for fb in getattr(airport, "free_bridges", ()) or ()
               for m in getattr(fb, "members", ()) or ()}
     decks = {id(m) for u in airport.partition.units if frame_is_bridge(u) for m in u.members}
     pit = {str(i) for wp in getattr(airport, "walled_plates", ()) or ()

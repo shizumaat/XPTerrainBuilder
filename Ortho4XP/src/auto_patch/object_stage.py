@@ -882,12 +882,18 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
 def _object_defs_line(plan: _t.Any, icao: str) -> None:
     """RULINGS 2026-12-07b: the plan's definition counter in the build log
     (``airport/object_defs.summary_line``)."""
-    od = getattr(plan, "object_defs", None)
-    if not od:
-        return
     import O4_UI_Utils as UI
-    from auto_patch_v2.airport.object_defs import summary_line
-    UI.vprint(1, f"  [v2 placement] {icao}: {summary_line(od)}")
+    od = getattr(plan, "object_defs", None)
+    if od:
+        from auto_patch_v2.airport.object_defs import summary_line
+        UI.vprint(1, f"  [v2 placement] {icao}: {summary_line(od)}")
+    gi = getattr(plan, "group_integrity", None)
+    if gi:
+        # RULINGS 2026-12-18b (4): the build's own group-integrity card, its
+        # held groups named (``airport/group_integrity.lines``)
+        from auto_patch_v2.airport.group_integrity import lines as _gi_lines
+        for ln in _gi_lines(gi):
+            UI.vprint(1, f"  [v2 placement] {icao}: {ln}")
 
 
 def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,

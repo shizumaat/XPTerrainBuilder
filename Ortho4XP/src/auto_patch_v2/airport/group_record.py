@@ -561,6 +561,7 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         return (np.array([q[0] for q in pts], float), np.array([q[1] for q in pts], float))
     contents = set()
     fv = part.footprint
+    ib = {int(q): str(b) for q, b in (getattr(fv, "blocks", None) or {}).items()}
     if getattr(fv, "contents", None) is not None:
         contents = {int(q) for q, k in zip(fv.pids.tolist(), fv.contents.tolist(), strict=True)
                     if k}
@@ -645,9 +646,12 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
             # group's ONE datum (``lift - zero_y``): it stands at ``z0 + offset_m``
             blk = (getattr(frames, "block", None) or {}).get(int(ps[0]))
             prov, ex = (getattr(frames, "provenance", None) or {}).get((gid, blk), (None, None))
+            # the published BLOCK: the row's connected piece where its model
+            # spans groups (``group_identity``), else its frame node
+            pub = next((ib[q] for q in ps if "." in ib.get(q, "")), ib.get(int(ps[0]), blk))
             members.append(Member(str(m.id), tuple(ps), rel,
                                   "exact" if len(rows) == 1 or zy != 0.0 else "assumed",
-                                  round(lift(gid, ps[0]) - zy, 4), blk, prov,
+                                  round(lift(gid, ps[0]) - zy, 4), pub, prov,
                                   None if ex is None else round(float(ex), 4)))
         parts = [part_of[q] for q in pids if q in part_of]
         rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),

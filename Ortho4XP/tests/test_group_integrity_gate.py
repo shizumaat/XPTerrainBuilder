@@ -111,6 +111,6 @@ def test_the_group_seat_is_a_witness():
             (2, "r4", "unit:4", 4.0, 0.0, {"provenance": "contact/margin", "excess_m": 3.5}),
             (2, "r5", "unit:5", 4.0, 0.0, {"provenance": "contact/ground", "excess_m": 3.5}),
             (2, "r6", "unit:6", 4.0, 0.0, {"provenance": "root", "excess_m": 0.0})]
-    g5 = GI._g5(rows, 3.0)
+    g5 = GI._gi.g5(rows, 3.0)
     assert g5["by_why"] == {"undecided": 1, "unwitnessed": 1}
     assert sorted(w["row"] for w in g5["worst"]) == ["r2", "r4"]

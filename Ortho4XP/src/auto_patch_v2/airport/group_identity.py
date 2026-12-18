@@ -16,9 +16,12 @@ so never joins two groups:
 * a JOINT body: a part of a cut link's own group or of a line node
   (``outline_groups.split_links``: the guideway span, the long thin link --
   the span is tilted between its stations, the stations stay apart);
-* a wall or a fence: a part of a line-shaped file (``Part.line``,
-  ``line_object``) or one the view reads as a free line (``LINE``,
-  ``FREE``), however thick or tall its own component is;
+* a wall or a fence: a part the view reads as a free line (``FREE``: the
+  outline nodes' FENCE, ``free_line``), or a part of a line-shaped file
+  (``Part.line``, ``line_object``) STANDING on its own ground
+  (``free_line.FreeLaw.stands``), however thick or tall its own component
+  is -- a line held up off its ground (a rail on its piers, a deck) is a
+  piece of its model like any solid;
 * a ground sheet and a thin part (``SHEET``, ``THIN``): they link nothing.
 
 :func:`merge` (run at the end of ``split_links``, so on every caller's
@@ -102,6 +105,14 @@ def _rides(b: str, into: _t.Mapping[int, int]) -> str:
     return f"{fam}@g{into.get(int(g), int(g))}"
 
 
+def _links(p: _t.Any, kd: int) -> bool:
+    """Is the part one a block is made of (module doc)?"""
+    from .free_line import free_law
+    if getattr(p, "line", False):
+        return not free_law().stands(p)
+    return int(kd) == SOLID
+
+
 def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
           touch_m: float) -> Merge:
     """The groups one block spans, merged (module doc).  ``view`` the split
@@ -118,8 +129,7 @@ def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
         g_of = {int(p.pid): int(gids[at[int(p.pid)]]) for p in rows}
         if len(set(g_of.values()) - no) < 2:
             continue
-        solid = [p for p in rows if g_of[int(p.pid)] not in no
-                 and int(kind[at[int(p.pid)]]) == SOLID and not getattr(p, "line", False)]
+        solid = [p for p in rows if g_of[int(p.pid)] not in no and _links(p, kind[at[int(p.pid)]])]
         seen: dict[int, int] = {}
         for p, k in zip(solid, _pieces(solid, touch_m), strict=True):
             g = g_of[int(p.pid)]

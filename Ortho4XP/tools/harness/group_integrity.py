@@ -44,6 +44,9 @@ Lines (hard unless marked):
   a group written on two or more tiles whose G4 rows disagree with the plan
   by more than :data:`RIGID_M` on any tile, or with any of its rows left to
   the per-body chain on a tile (that tile seats them by its own mesh).
+* ``G9`` the build's own check (RULINGS 2026-12-18b (4)) -- the groups a
+  tile's G4 write failed and the build left as authored
+  (``airport/group_integrity``; a strict build raises instead).
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
@@ -67,14 +70,15 @@ for _p in (_HERE, os.path.join(_HERE, "..", "..", "src")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from drawn_observer import RIGID_M, zero_of  # noqa: E402  (review §4.4 G2's bar)
+from auto_patch_v2.airport import group_integrity as _gi  # noqa: E402  (the build's own check)
+from auto_patch_v2.airport.group_integrity import RIGID_M  # noqa: E402
 
 #: ``group_write._SEATED``: the record classes G4 writes at one zero
-SEATED = frozenset({"building", "isolated"})
-LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8")
-_PICKED = ("/ground", "/agree")
+from auto_patch_v2.airport.group_write import _SEATED as SEATED  # noqa: E402
+from drawn_observer import zero_of  # noqa: E402
+
+LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9")
 HARD = frozenset(LINES) - {"G6"}
-_BREAKS = (0.1, 0.5)
 _STEP_RE = re.compile(r"\[groups\] g(\d+) root pid (\d+): steps (.*)$")
 _NODE_RE = re.compile(r"(\w+) (\d+) (\S+) ([+-][\d.]+)")
 _G4_RE = re.compile(r"G4 \S+ g(\d+) at ")
@@ -139,26 +143,12 @@ def load(icao: str, dirs: list) -> Products:
 # -- the plan's relations ----------------------------------------------------
 
 def _seated(rebake: dict) -> list:
-    return [g for g in rebake.get("groups", ())
-            if g.get("cls") in SEATED and (g.get("seat") or {}).get("z0") is not None]
+    return _gi._seated(rebake.get("groups", ()))
 
 
 def _group_rows(pr: Products) -> list:
-    """``[(gid, row, block, displacement, want, member)]`` for every group
-    row whose family the plan names; ``want = z0 + offset_m``."""
-    um = {m["id"]: u for u in pr.rebake.get("units", ()) for m in u.get("members", ())}
-    out = []
-    for g in _seated(pr.rebake):
-        z0 = float(g["seat"]["z0"])
-        for m in g.get("members", ()):
-            u = um.get(m["row"])
-            if u is None:
-                continue
-            land = float(u["anchor_z"]) + float(u.get("agl_m") or 0.0)
-            want = z0 + float(m.get("offset_m") or 0.0)
-            out.append((int(g["gid"]), m["row"], str(m.get("block") or u["id"]),
-                        want - land, want, m))
-    return out
+    """The plan's group rows (``group_integrity.group_rows``)."""
+    return _gi.group_rows(pr.rebake.get("groups", ()), pr.rebake.get("units", ()))
 
 
 # -- the lines ---------------------------------------------------------------
@@ -180,18 +170,6 @@ def _g0(pr: Products) -> dict:
                  if str(m.get("authored_path", "")).lower().endswith(".anchor_bak"))
     return {"n": len(bak), "measured": "proxy", "backup_rows": len(bak),
             "rows": bak[:10], **info}
-
-
-def _g1(rows: list, storey: float) -> dict:
-    by = collections.defaultdict(list)
-    for gid, row, block, dz, _w, _m in rows:
-        by[block].append((dz, gid, row))
-    spread = {b: max(v)[0] - min(v)[0] for b, v in by.items() if len(v) > 1}
-    bad = sorted(((s, b) for b, s in spread.items() if s > RIGID_M), reverse=True)
-    over = {f"over_{t}": sum(1 for s, _b in bad if s > t) for t in (*_BREAKS, storey)}
-    worst = [{"block": b, "spread_m": round(s, 3), "groups": len({g for _d, g, _r in by[b]}),
-              "lo_hi": [min(by[b])[2], max(by[b])[2]]} for s, b in bad[:10]]
-    return {"n": len(bad), "measured": True, "blocks": len(by), **over, "worst": worst}
 
 
 def _g2_g3(pr: Products, rows: list) -> tuple:
@@ -266,43 +244,6 @@ def _g4(pr: Products) -> dict:
             "cuts_without_joint": len(unjoint), "continuous_steps": len(steps)}
 
 
-def _bounded(dz: float, m: dict, storey: float) -> "str | None":
-    """Why group row ``m`` (displacement ``dz``) fails the storey bound
-    (module doc, G5; RULINGS 2026-12-18b (6) as the master applies it,
-    (i)), else ``None``.  The group's SEAT is a witness: a decided row that
-    moves with its group's seat holds; an UNDECIDED row (``authored`` /
-    ``none``) fails only where its group's seat moved it over a storey
-    (``dz`` less its ``excess_m``); a step neither the ground picked nor
-    the files' rule witnessed fails where it stands over a storey off the
-    pack's own relation (``excess_m``).  An older plan's row (no
-    provenance) is bounded whole."""
-    p, ex = m.get("provenance"), m.get("excess_m")
-    if p is None:
-        return "unwitnessed" if abs(dz) > storey else None
-    p = str(p)
-    if p == "none" or p.startswith("authored"):
-        seat = dz - float(ex or 0.0)
-        return "undecided" if abs(seat) > storey else None
-    if p == "root" or p.endswith(_PICKED):
-        return None
-    return "unwitnessed" if ex is not None and abs(float(ex)) > storey else None
-
-
-def _g5(rows: list, storey: float) -> dict:
-    why = [(_bounded(dz, m, storey), abs(dz), row, gid) for gid, row, _b, dz, _w, m in rows]
-    bad = sorted(((d, r, g, w) for w, d, r, g in why if w), reverse=True)
-    held = sum(1 for _g, _r, _b, _dz, _w, m in rows
-               if m.get("excess_m") is not None and abs(float(m["excess_m"])) > storey
-               and not str(m.get("provenance", "")).startswith("authored"))
-    return {"n": len(bad), "measured": True, "rows": len(rows),
-            "over_0.5": sum(1 for r in rows if abs(r[3]) > 0.5),
-            "over_2_storeys": sum(1 for d, *_x in bad if d > 2 * storey),
-            "by_why": dict(collections.Counter(w for *_x, w in bad)),
-            "held_file_steps": held,
-            "worst": [{"row": r, "gid": g, "dz_m": round(d, 2), "why": w}
-                      for d, r, g, w in bad[:10]]}
-
-
 def _g6(pr: Products) -> dict:
     mems = [(m, g["gid"]) for g in _seated(pr.rebake) for m in g.get("members", ())]
     if any("provenance" in m for m, _g in mems):
@@ -328,13 +269,25 @@ def _g7(pr: Products, storey: float) -> dict:
     return {"n": len(bad), "measured": True, "pairs": len(cc), "worst": bad[:10]}
 
 
+def _g9(pr: Products) -> dict:
+    """G9: the groups the build's OWN check held as authored (each tile's
+    placement plan ``group_integrity``, ``airport/group_integrity.hold``)."""
+    cards = {t: q.get("group_integrity") for t, q in pr.placements.items()}
+    if not any(cards.values()):
+        return {"n": None, "measured": False, "why": "plan predates the build's check"}
+    held = sorted({g for c in cards.values() if c for g in c.get("failed", ())})
+    return {"n": len(held), "measured": True,
+            "worst": [{"tile": t, "verdict": c["verdict"], "failed": c["failed"][:10]}
+                      for t, c in sorted(cards.items()) if c and c.get("failed")]}
+
+
 def card(pr: Products, storey: "float | None" = None) -> dict:
     storey = _storey_m() if storey is None else float(storey)
     rows = _group_rows(pr)
     g2, g3, g8 = _g2_g3(pr, rows)
-    lines = {"G0": _g0(pr), "G1": _g1(rows, storey), "G2": g2, "G3": g3,
-             "G4": _g4(pr), "G5": _g5(rows, storey), "G6": _g6(pr), "G7": _g7(pr, storey),
-             "G8": g8}
+    lines = {"G0": _g0(pr), "G1": _gi.g1(rows, storey), "G2": g2, "G3": g3,
+             "G4": _g4(pr), "G5": _gi.g5(rows, storey), "G6": _g6(pr), "G7": _g7(pr, storey),
+             "G8": g8, "G9": _g9(pr)}
     fail = [k for k in LINES if k in HARD and lines[k]["measured"] and lines[k]["n"]]
     return {"icao": pr.icao, "storey_m": storey, "rigid_m": RIGID_M,
             "plan_version": pr.rebake.get("version"), "tiles": sorted(pr.placements),

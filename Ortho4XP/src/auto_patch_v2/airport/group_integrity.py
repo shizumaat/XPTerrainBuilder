@@ -1,0 +1,230 @@
+"""THE GROUP-INTEGRITY CHECK (review
+``docs/specs/group-integrity-architecture-review-20261218.md`` §4.4, stage
+S5; owner RULINGS 2026-12-18b (4), (6)).
+
+One check, two readers: the object stage calls :func:`check` once per tile
+in ``placement_write.build_plan`` right after G4 (``group_write``) and
+before the per-body chain, and the products gate
+(``tools/harness/group_integrity.py``) reads the same line functions off a
+build's products.  A GROUP ROW is one (seated record, member row) pair --
+:func:`group_rows`; its DISPLACEMENT is ``z0 + offset_m - P_u``, ``P_u =
+anchor_z + agl_m`` where the pack itself lands the row's anchor family.
+
+Lines the build reads (the gate adds G0, G4, G6-G8 off its products):
+
+* G1 ATOMIC BLOCK -- a block (``Member.block``, ``group_identity``) whose
+  rows stand at more than one displacement (spread over :data:`RIGID_M`);
+* G2 RIGID WRITE -- a G4 row seat or G4 body written off ``z0 + offset_m``
+  by more than :data:`RIGID_M`;
+* G3 ONE WRITER -- a row holding a seated group's part left to the chain
+  (``GroupWrite.chained``);
+* G5 STOREY BOUND (12-18b (6) as the master applies it, (i)) -- the group's
+  seat is a witness: an undecided row (``authored`` / ``none``) whose
+  group's seat moved it over a storey is LISTED; a step no witness placed
+  standing over a storey off the pack's relation fails.
+
+Owner call 4 ("4. Yes"): in a user's build a group a hard line names is left
+exactly as the pack authored it (:func:`hold`) and named in the build log;
+in a strict build (``O4_AUTO_PATCH_STRICT``, every harness build: the
+integration) the airport's object stage fails (:class:`GroupIntegrityError`).
+
+Nothing here names a pack, an object or an airport.
+"""
+from __future__ import annotations
+
+import collections
+import dataclasses as _dc
+import os
+import typing as _t
+
+__all__ = ["RIGID_M", "PICKED", "GroupIntegrityError", "group_rows", "bounded", "g1",
+           "g5", "check", "hold", "lines"]
+
+#: review §4.4 G2: the rigid-write bar (the drawn observer's O1 bar)
+RIGID_M = 0.01
+#: the provenance suffixes the ground witnessed (``group_blocks.WITNESSED``)
+PICKED = ("/ground", "/agree")
+_BREAKS = (0.1, 0.5)
+_STRICT_ENV = "O4_AUTO_PATCH_STRICT"
+
+
+class GroupIntegrityError(RuntimeError):
+    """A strict build's hard group-integrity line (owner call 4)."""
+
+
+def _seated(groups: _t.Iterable[_t.Mapping]) -> list:
+    from .group_write import _SEATED
+    return [g for g in groups
+            if g.get("cls") in _SEATED and (g.get("seat") or {}).get("z0") is not None]
+
+
+def group_rows(groups: _t.Iterable[_t.Mapping], units: _t.Iterable[_t.Mapping]) -> list:
+    """``[(gid, row, block, displacement, want, member)]`` of every seated
+    group row whose family ``units`` names (record and unit mappings as the
+    rebake plan publishes them); ``want = z0 + offset_m``."""
+    um = {m["id"]: u for u in units for m in u.get("members", ())}
+    out = []
+    for g in _seated(groups):
+        z0 = float(g["seat"]["z0"])
+        for m in g.get("members", ()):
+            u = um.get(m["row"])
+            if u is None:
+                continue
+            land = float(u["anchor_z"]) + float(u.get("agl_m") or 0.0)
+            want = z0 + float(m.get("offset_m") or 0.0)
+            out.append((int(g["gid"]), m["row"], str(m.get("block") or u["id"]),
+                        want - land, want, m))
+    return out
+
+
+def g1(rows: list, storey: float) -> dict:
+    """G1 (module doc): blocks at more than one displacement."""
+    by = collections.defaultdict(list)
+    for gid, row, block, dz, _w, _m in rows:
+        by[block].append((dz, gid, row))
+    spread = {b: max(v)[0] - min(v)[0] for b, v in by.items() if len(v) > 1}
+    bad = sorted(((s, b) for b, s in spread.items() if s > RIGID_M), reverse=True)
+    over = {f"over_{t}": sum(1 for s, _b in bad if s > t) for t in (*_BREAKS, storey)}
+    worst = [{"block": b, "spread_m": round(s, 3), "groups": sorted({g for _d, g, _r in by[b]}),
+              "lo_hi": [min(by[b])[2], max(by[b])[2]]} for s, b in bad]
+    return {"n": len(bad), "measured": True, "blocks": len(by), **over, "worst": worst}
+
+
+def bounded(dz: float, m: _t.Mapping, storey: float) -> "str | None":
+    """Why group row ``m`` (displacement ``dz``) meets the storey bound
+    (module doc, G5): ``undecided`` (listed), ``unwitnessed`` (fails), else
+    ``None``.  An older plan's row (no provenance) is bounded whole."""
+    p, ex = m.get("provenance"), m.get("excess_m")
+    if p is None:
+        return "unwitnessed" if abs(dz) > storey else None
+    p = str(p)
+    if p == "none" or p.startswith("authored"):
+        return "undecided" if abs(dz - float(ex or 0.0)) > storey else None
+    if p == "root" or p.endswith(PICKED):
+        return None
+    return "unwitnessed" if ex is not None and abs(float(ex)) > storey else None
+
+
+def g5(rows: list, storey: float) -> dict:
+    """G5 (module doc)."""
+    why = [(bounded(dz, m, storey), abs(dz), row, gid) for gid, row, _b, dz, _w, m in rows]
+    bad = sorted(((d, r, g, w) for w, d, r, g in why if w), reverse=True)
+    held = sum(1 for _g, _r, _b, _dz, _w, m in rows
+               if m.get("excess_m") is not None and abs(float(m["excess_m"])) > storey
+               and not str(m.get("provenance", "")).startswith("authored"))
+    return {"n": len(bad), "measured": True, "rows": len(rows),
+            "over_0.5": sum(1 for r in rows if abs(r[3]) > 0.5),
+            "over_2_storeys": sum(1 for d, *_x in bad if d > 2 * storey),
+            "by_why": dict(collections.Counter(w for *_x, w in bad)),
+            "held_file_steps": held,
+            "worst": [{"row": r, "gid": g, "dz_m": round(d, 2), "why": w}
+                      for d, r, g, w in bad]}
+
+
+# -- the build's check ---------------------------------------------------
+
+def _plan_maps(plan: _t.Any) -> tuple[list, list]:
+    from ..model.group_record import records_of
+    groups = [r.to_dict() for r in records_of(plan)]
+    units = [{"id": str(u.id), "anchor_z": u.anchor_z, "agl_m": u.agl_m,
+              "members": [{"id": str(m.id)} for m in u.members]}
+             for u in getattr(plan, "units", ()) or () if u.anchor_z is not None]
+    return groups, units
+
+
+def _g2(rows: list, gw: _t.Any) -> dict:
+    from .dsf import row_of
+    from .group_write import MSL_WHY, reason_of
+    want: dict = collections.defaultdict(dict)
+    for gid, row, _b, _dz, w, m in rows:
+        if m.get("relation") != "structure":
+            want[row][gid] = w
+    by_idx = {row_of(r)[1]: r for r in want if row_of(r)[0] is None}
+    bad = []
+    for s in getattr(gw, "msl", ()) or ():
+        r = by_idx.get(int(s.index))
+        if r is not None and s.why == MSL_WHY:
+            bad += [(abs(float(s.elevation) - x), r, g) for g, x in want[r].items()
+                    if abs(float(s.elevation) - x) > RIGID_M]
+    for sp in getattr(gw, "splits", ()) or ():
+        r = by_idx.get(int(sp.placement.index))
+        for b in sp.bodies if r is not None else ():
+            why = reason_of(b.anchor_reason)
+            g = int(str(b.anchor_reason).split()[2][1:]) if why else -1
+            if g in want[r] and b.msl_z is not None and abs(float(b.msl_z) - want[r][g]) > RIGID_M:
+                bad.append((abs(float(b.msl_z) - want[r][g]), r, g))
+    bad.sort(reverse=True)
+    return {"n": len(bad), "measured": True,
+            "worst": [{"row": r, "gid": g, "dz_m": round(d, 3)} for d, r, g in bad]}
+
+
+def check(plan: _t.Any, gw: _t.Any, storey_m: float) -> dict:
+    """The card of one tile's G4 write (module doc): ``lines`` and the gids
+    a hard line names (``failed``)."""
+    from .dsf import row_of
+    groups, units = _plan_maps(plan)
+    here = {str(m.id) for u in getattr(plan, "units", ()) or () for m in u.members
+            if row_of(str(m.id))[0] is None}
+    rows = [r for r in group_rows(groups, units) if r[1] in here]
+    gid_of = collections.defaultdict(set)
+    for gid, row, *_x in rows:
+        gid_of[row].add(gid)
+    L = {"G1": g1(rows, storey_m), "G2": _g2(rows, gw), "G5": g5(rows, storey_m)}
+    chained = [(r, why) for r, why in getattr(gw, "chained", ()) or () if r in gid_of]
+    L["G3"] = {"n": len(chained), "measured": True,
+               "worst": [{"row": r, "route": w} for r, w in chained]}
+    failed: set = set()
+    for w in L["G1"]["worst"]:
+        failed |= set(w["groups"])
+    failed |= {w["gid"] for w in L["G2"]["worst"]}
+    failed |= {g for r, _w in chained for g in gid_of[r]}
+    # an older plan's row (no provenance) is listed, never held
+    failed |= {gid for gid, _r, _b, dz, _w, m in rows if storey_m > 0.0
+               and m.get("provenance") is not None
+               and bounded(dz, m, storey_m) == "unwitnessed"}
+    return {"lines": L, "failed": sorted(failed), "rows": len(rows),
+            "verdict": "FAIL" if failed else "PASS"}
+
+
+def hold(plan: _t.Any, gw: _t.Any, card: _t.Mapping) -> _t.Any:
+    """Owner call 4 in a user's build: every row of a group the card names
+    is left as the pack authored it (``Kept`` ``group_integrity``) and
+    stays out of the chain; a strict build raises instead."""
+    if not card.get("failed"):
+        return gw
+    if os.environ.get(_STRICT_ENV) == "1":
+        raise GroupIntegrityError("group integrity: " + "; ".join(lines(card)[1:]))
+    from ..model.placement import Kept
+    from .dsf import row_of
+    bad = set(card["failed"])
+    groups, _u = _plan_maps(plan)
+    ids = {m["row"] for g in groups if int(g["gid"]) in bad for m in g.get("members", ())}
+    res = {str(m.id): m.resource for u in plan.units for m in u.members}
+    idx = {row_of(i)[1]: i for i in ids if row_of(i)[0] is None and row_of(i)[1] is not None}
+    keep = lambda i: i not in idx                      # noqa: E731
+    splits = tuple(s for s in gw.splits if keep(s.placement.index))
+    names = {b.new_resource for s in splits for b in s.bodies}
+    kept = tuple(k for k in gw.kept if keep(k.index)) + tuple(
+        Kept(i, res.get(r, ""), "group_integrity") for i, r in sorted(idx.items()))
+    return _dc.replace(gw, msl=tuple(m for m in gw.msl if keep(m.index)), splits=splits,
+                       files=tuple(f for f in gw.files if f.resource in names), kept=kept,
+                       taken=frozenset(i for i in gw.taken if keep(i)),
+                       taken_ids=frozenset(gw.taken_ids | set(idx.values())),
+                       frames=tuple(f for f in gw.frames if keep(f.placement.index)),
+                       counts={**gw.counts, "g4_held_group_integrity": len(idx)})
+
+
+def lines(card: _t.Mapping) -> list[str]:
+    """The build log's lines of the card (owner call 4: the groups named)."""
+    L = card["lines"]
+    out = [f"[group integrity] {card['verdict']}: {card['rows']} group row(s); G1 "
+           f"{L['G1']['n']} block(s) torn, G2 {L['G2']['n']} row(s) off their zero, G3 "
+           f"{L['G3']['n']} row(s) on the chain, G5 {L['G5']['by_why'].get('unwitnessed', 0)} "
+           f"unwitnessed, {L['G5']['by_why'].get('undecided', 0)} undecided listed"]
+    if card["failed"]:
+        out.append("[group integrity] left as authored (owner RULINGS 2026-12-18b (4)): "
+                   + ", ".join(f"g{g}" for g in card["failed"][:20])
+                   + (f" (+{len(card['failed']) - 20})" if len(card["failed"]) > 20 else ""))
+    for k in ("G1", "G2", "G3"):
+        out += [f"[group integrity]   {k} {w}" for w in L[k]["worst"][:5]]
+    return out

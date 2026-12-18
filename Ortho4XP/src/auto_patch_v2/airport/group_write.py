@@ -128,6 +128,9 @@ class GroupWrite:
     #: I3: ``(row index, (height, ...))`` of every cut row, its bodies'
     #: measured heights
     cuts: tuple = ()
+    #: ``(member id, why)`` of every row holding a seated group's part that
+    #: G4 left to the per-body chain (``group_integrity`` G3)
+    chained: tuple = ()
 
 
 def reason_of(anchor_reason: str) -> "str | None":
@@ -653,6 +656,7 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
     out: dict[str, _t.Any] = {"msl": [], "splits": [], "frames": [], "kept": [], "zeros": {},
                               "landed": [], "cuts": []}
     taken, ids = set(), set()
+    chained: list = []
     for u in plan.units:
         for m in u.members:
             tile, idx = row_of(m.id)
@@ -662,6 +666,9 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
             how = _route(m, ctx)
             ctx.counts[f"g4_{how}"] += 1
             if how.startswith("chain"):
+                if any((r := ctx.rec_of.get(int(p.pid))) is not None and r.cls in _SEATED
+                       for p in m.parts):
+                    chained.append((str(m.id), how))
                 continue
             ids.add(m.id)
             soft = _soft_bodies(m, rows[idx], ctx) if how == "authored" else None
@@ -677,7 +684,7 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
     return GroupWrite(tuple(out["msl"]), tuple(out["splits"]), files, tuple(out["kept"]),
                       frozenset(taken), frozenset(ids), tuple(out["frames"]),
                       dict(sorted(ctx.counts.items())), out["zeros"], tuple(out["landed"]),
-                      tuple(out["cuts"]))
+                      tuple(out["cuts"]), tuple(chained))
 
 
 def rest_of(plan: _t.Any, gw: GroupWrite) -> _t.Any:

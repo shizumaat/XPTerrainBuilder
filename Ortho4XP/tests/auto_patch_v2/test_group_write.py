@@ -17,6 +17,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from auto_patch_v2.airport import group_write as G  # noqa: E402
@@ -389,3 +391,32 @@ def test_a_neighbour_tile_reads_its_own_record_rows():
     assert [g["rows"] for g in narrowed.groups] == [["dsf:obj0"], []]
     west, _ = for_tile(plan, (), (43, 16))
     assert [[m["row"] for m in g["members"]] for g in west.groups] == [[], ["dsf:obj0"]]
+
+
+def test_the_group_integrity_check_holds_a_torn_group(monkeypatch):
+    """RULINGS 2026-12-18b (4) (``airport/group_integrity``): the check on
+    G4's write passes a whole group; a group a hard line names is left as
+    the pack authored it (``Kept`` ``group_integrity``, out of the chain) in
+    a user's build, and a strict build fails."""
+    from auto_patch_v2.airport import group_integrity as GI
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1)]), _member(1, [_part(2)])),
+                       anchor_z=20.0)],
+                 [_rec(1, (1, 2), z0=50.0, off=((0, 0.0), (1, 0.0)))])
+    gw = G.write_groups(plan, _dump(2), _flat(20.0), tol_m=0.25, reach_m=50.0)
+    card = GI.check(plan, gw, 3.0)
+    assert card["verdict"] == "PASS" and card["rows"] == 2
+    assert GI.hold(plan, gw, card) is gw
+    # the same block at two displacements (one row 2 m off the other)
+    torn = _plan(plan.units, [_rec(1, (1, 2), z0=50.0, off=((0, 0.0), (1, 2.0)))])
+    gw = G.write_groups(torn, _dump(2), _flat(20.0), tol_m=0.25, reach_m=50.0)
+    card = GI.check(torn, gw, 3.0)
+    assert card["failed"] == [1] and card["lines"]["G1"]["n"] == 1
+    monkeypatch.delenv("O4_AUTO_PATCH_STRICT", raising=False)
+    held = GI.hold(torn, gw, card)
+    assert not held.msl and sorted(k.index for k in held.kept) == [0, 1]
+    assert {k.reason for k in held.kept} == {"group_integrity"}
+    assert G.rest_of(torn, held).units == ()
+    assert any("left as authored" in ln and "g1" in ln for ln in GI.lines(card))
+    monkeypatch.setenv("O4_AUTO_PATCH_STRICT", "1")
+    with pytest.raises(GI.GroupIntegrityError):
+        GI.hold(torn, gw, card)

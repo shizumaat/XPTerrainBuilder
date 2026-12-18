@@ -332,6 +332,30 @@ def test_a_span_steeper_than_the_rail_cap_is_refused_and_listed():
     assert sorted(d for d, _n in row["nodes"]) == [-1.0, 9.0]      # the end steps, listed
 
 
+def test_a_guideway_span_steeper_than_the_rail_cap_tilts_to_its_stations_and_is_listed(
+        monkeypatch):
+    # RULINGS 2026-12-17b AMENDED (owner 2026-12-18T07:01Z: "we should allow
+    # the steeper grade"): a guideway span (to_ground) meets both stations
+    # whatever the grade; any other deck over the cap is still refused
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    monkeypatch.setattr(DP, "_has_anim", lambda m: False)
+    monkeypatch.setattr(DP, "named_body", lambda m, b, **k: k)
+    ps, law = _gw_pieces(110.0), _gw_law()
+    xy = local_metres(_LA0, _LO0)
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    counts, table = {}, []
+    splits = [_Rec(_LA0, _LO0, 0.0, (None,)) for _ in range(3)]
+    ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
+                   None, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True)
+    (row,) = table
+    assert "refused" not in row and row["over_cap"] and row["grade"] > law.grade_max
+    assert counts["warp_guideway_over_cap"] == 1 and counts["deck_warp_groups"] == 1
+    track = dict(splits[1].bodies[0]["warp"])["track"]
+    assert abs(track[0][2] - (-1.0)) <= 0.05 and abs(track[-1][2] - 9.0) <= 0.05
+
+
 @dataclasses.dataclass(frozen=True)
 class _Rec:
     lat: float

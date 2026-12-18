@@ -101,7 +101,12 @@ GRADE CAP.  The track's steepest grade, along it vertex to vertex, may
 not exceed ``grade_max`` (the rail ramp
 cap, ``[tunnel] rail_ramp_max_grade``, and never above ``[deck]
 shear_max_grade``); over it the group is not warped, keeps the zero its
-group gave it, and is listed.
+group gave it, and is listed.  A GUIDEWAY span is the exception (RULINGS
+2026-12-17b AMENDED, owner 2026-12-18T07:01Z: "the terrain does have a big
+change, and the objects are not designed accurately, so we should allow the
+steeper grade"): it tilts to its station nodes whatever the grade and is
+listed ``over_cap`` (``warp_guideway_over_cap``); between two nodes the
+bend keeps the cap where it can.
 
 FEET (owner 2026-11-17T20:43Z: "a pier foot may stretch by at most
 3 m").  After the warp a group member's ground-contact foot floating more
@@ -905,7 +910,12 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
     if not why:
         g = _grade(track)
         row["grade"] = round(g, 4)
-        if g > law.grade_max:
+        if g > law.grade_max and to_ground:
+            # 12-17b AMENDED (owner 2026-12-18T07:01Z): a guideway span
+            # tilts to its station nodes whatever the grade; listed over it
+            row["over_cap"] = True
+            counts["warp_guideway_over_cap"] = counts.get("warp_guideway_over_cap", 0) + 1
+        elif g > law.grade_max:
             why = "grade"
     if why:
         row["refused"] = why

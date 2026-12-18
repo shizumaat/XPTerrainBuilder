@@ -30,7 +30,19 @@ lowest and the highest ``y`` (over the anchor's ground, lift included:
 :func:`column_reader` adds each anchor's ground on the DEM it is handed
 and reads, per cell, the lowest and the highest surface in absolute
 height -- an X-Plane single-file model and an msfs2xp per-texture split
-read the same.  Nothing here names a pack, an object or an airport."""
+read the same.
+
+ON THE GROUND THE PACK WAS DRAWN ON (owner RULINGS 2026-12-04c "where the
+pack expects level ground, but we have a slope"; ``airport/flat_pack``):
+X-Plane draws an OBJ's ``y = 0`` at the terrain under its origin, so a
+pack built for a level airport (the flat-pack verdict ``flat_assumed``)
+stands its piers on its anchor's zero, however far our ground under the
+pier lies from the anchor's.  For such a pack :func:`column_reader` also
+gives, per cell, the lowest ``y`` over the anchor's own ground (its
+authored zero); the link test reads a pier reaching EITHER ground.  A pack
+that follows the terrain is read on our ground alone (its pieces under
+the anchor's zero follow the real slope).  Nothing here names a pack, an
+object or an airport."""
 from __future__ import annotations
 
 import typing as _t
@@ -173,12 +185,15 @@ def columns(nd: _t.Any, grid: _t.Any, rows: np.ndarray, cols: np.ndarray) -> tup
     return k, a.astype(np.int32), lo.astype(np.float32), hi.astype(np.float32), rr, cc
 
 
-def column_reader(support: tuple, ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray]
-                  ) -> "_t.Callable | None":
-    """``f(rows, cols) -> (has a body, lowest, highest)`` in absolute height
-    at global link-grid cells (``nan`` where no body stands), each
-    anchor's ground read by ``ground(rows, cols)`` (module doc); ``None``
-    for an outline drawn without :func:`columns`."""
+def column_reader(support: tuple, ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
+                  level: bool = False) -> "_t.Callable | None":
+    """``f(rows, cols) -> (has a body, lowest, highest, drawn)`` at global
+    link-grid cells (``nan`` where no body stands): the lowest and highest
+    surface in absolute height, each anchor's ground read by
+    ``ground(rows, cols)``, and -- for a pack drawn for level ground
+    (``level``, module doc) -- the lowest ``y`` over its anchor's own ground
+    (``nan`` otherwise); ``None`` for an outline drawn without
+    :func:`columns`."""
     if len(support) < 5 or not support[4]:
         return None
     from .outline_decks import _key
@@ -189,13 +204,15 @@ def column_reader(support: tuple, ground: _t.Callable[[np.ndarray, np.ndarray], 
     keys = k[at]
     low = np.minimum.reduceat(lo, at) if len(k) else lo
     top = np.maximum.reduceat(hi, at) if len(k) else hi
+    own = (np.minimum.reduceat(lo - g, at) if len(k) else lo) if level else np.full(len(at), np.nan)
 
-    def read(rows: np.ndarray, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def read(rows: np.ndarray, cols: np.ndarray) -> tuple[np.ndarray, ...]:
         q = _key(rows, cols)
         if not len(keys):
             none = np.full(len(q), np.nan)
-            return np.zeros(len(q), bool), none, none.copy()
+            return np.zeros(len(q), bool), none, none.copy(), none.copy()
         i = np.clip(np.searchsorted(keys, q), 0, len(keys) - 1)
         hit = keys[i] == q
-        return hit, np.where(hit, low[i], np.nan), np.where(hit, top[i], np.nan)
+        return (hit, np.where(hit, low[i], np.nan), np.where(hit, top[i], np.nan),
+                np.where(hit, own[i], np.nan))
     return read

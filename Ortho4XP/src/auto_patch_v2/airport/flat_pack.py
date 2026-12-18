@@ -3,7 +3,9 @@
 the pack's author build for a FLAT airport?  A pure MEASUREMENT at load over
 the pack partition (``Airport.partition``) and the DEM; PHASE 1 only
 REPORTS it (``law/flat_pack.toml`` ``terrace = false``): nothing grades by
-the verdict.
+the verdict.  One reader frames a reading by it (:func:`drawn_level`): the
+link test reads a guideway's piers on the ground a level-built pack stood
+them on (RULINGS 2026-12-04c, ``outline_support``).
 
 X-Plane draws an OBJ from its origin: the object's ``y = 0`` is the terrain
 at its placement point, so a grounded foot is DRAWN at ``DEM(origin) +
@@ -47,7 +49,7 @@ from ..law.inset_class import dem_source_class
 from ..law.tables import flat_pack, flat_relief_floor_m, flat_site
 from ..model.airport import Airport, FlatPackVerdict
 
-__all__ = ["VERDICTS", "detect", "record", "log_line"]
+__all__ = ["VERDICTS", "detect", "drawn_level", "record", "log_line"]
 
 FLAT_ASSUMED = "flat_assumed"
 FOLLOWS_TERRAIN = "follows_terrain"
@@ -159,6 +161,17 @@ def detect(airport: Airport, law: Law) -> FlatPackVerdict:
     witness = "+".join(w for w, on in (("seats", seats), ("flatten_flag", flag)) if on)
     return FlatPackVerdict(FLAT_ASSUMED if witness else FOLLOWS_TERRAIN, witness,
                            round(share, 4), round(level, 2), round(relief, 2), signals)
+
+
+def drawn_level(airport: Airport, law: Law) -> bool:
+    """The pack was DRAWN FOR A LEVEL AIRPORT (``flat_assumed``): the one
+    reader of the verdict outside the report -- the link test reads a
+    pier on the ground the pack stood it on (owner RULINGS 2026-12-04c,
+    ``outline_support``).  The airport's verdict, else detected here."""
+    v = getattr(airport, "flat_pack", None)
+    if v is None and getattr(airport, "partition", None) is not None:
+        v = detect(airport, law)
+    return v is not None and v.verdict == FLAT_ASSUMED
 
 
 def record(v: FlatPackVerdict) -> dict:

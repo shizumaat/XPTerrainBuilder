@@ -45,7 +45,8 @@ On one group's mask on the ``[outline_groups] link_grid_m`` grid:
   elevated by a line of piers, and their narrow width should be a strong
   clue"): a link (narrow, long) ON A LINE OF PIERS -- at least two separate
   supports along it (8-connected pieces of cells whose lowest surface comes
-  within a storey of our ground) -- and OPEN UNDER: its supports (those
+  within a storey of our ground, or of the ground a pack built for a level
+  airport was drawn on: ``outline_support``) -- and OPEN UNDER: its supports (those
   cells and the cells they enclose) cover at most ``[bridge]
   deck_pier_footprint_max`` of its body cells.  A guideway span is never a
   trench and ALWAYS CUTS (RULINGS 2026-12-14d "never joins two groups"):
@@ -205,15 +206,16 @@ def _reads(rl: np.ndarray, regs: _t.Iterable[int], oy: int, ox: int, ground: _t.
     y0, y1 = max(int(ys.min()) - 2, 0), int(ys.max()) + 3
     x0, x1 = max(int(xs.min()) - 2, 0), int(xs.max()) + 3
     gy, gx = np.mgrid[y0:y1, x0:x1]
-    has, low, top = column((gy + oy).ravel(), (gx + ox).ravel())
+    has, low, top, own = column((gy + oy).ravel(), (gx + ox).ravel())
     shape = gy.shape
     has = has.reshape(shape)
     g = np.full(has.size, np.nan)
     at = has.ravel()
     g[at] = np.asarray(ground((gy + oy).ravel()[at], (gx + ox).ravel()[at]), dtype=float)
     g = g.reshape(shape)
-    low, top = low.reshape(shape), top.reshape(shape)
-    reach = has & (low - g <= r.storey_m)
+    low, top, own = low.reshape(shape), top.reshape(shape), own.reshape(shape)
+    with np.errstate(invalid="ignore"):              # nan: no drawn-ground reading
+        reach = has & ((low - g <= r.storey_m) | (own <= r.storey_m))
     held = ndi.binary_fill_holes(reach)            # supports and what they enclose
     stand = has & (top - g > r.storey_m)
     sub = rl[y0:y1, x0:x1]

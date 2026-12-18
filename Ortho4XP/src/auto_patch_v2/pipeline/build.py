@@ -330,6 +330,12 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         # build from the cached labels; a cached cluster set derived under
         # different verdicts is re-derived.
         from ..airport.outline_groups import split_links as _split_links
+        # THE FLAT-PACK WITNESS is read before the links: the link test
+        # reads a level-built pack's piers on the ground it drew them on
+        # (``flat_pack.drawn_level``, RULINGS 2026-12-04c)
+        from ..airport import flat_pack as _flat_pack
+        airport = _dc.replace(airport, flat_pack=_flat_pack.detect(
+            _dc.replace(airport, partition=_part), law))
         _t = time.perf_counter()
         _pulse.tick("splitting the groups at their links")
         _stamped = getattr(_part, "connectors", None)
@@ -507,11 +513,10 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     for _n in _fb_notes:
         _say(f"  [free-bridge] {_n}", out)
     # THE FLAT-PACK WITNESS (owner direction 2026-10-20, answers 59-66; spec
-    # ``flat-pack-terracing-spec.md`` §1): read once the partition is, a
-    # REPORT in phase 1 (``law/flat_pack.toml`` ``terrace = false``).
-    from ..airport import flat_pack as _flat_pack
-    _fpv = _flat_pack.detect(airport, law)
-    airport = _dc.replace(airport, flat_pack=_fpv)
+    # ``flat-pack-terracing-spec.md`` §1): read with the partition, before
+    # the links (above); a REPORT in phase 1 (``law/flat_pack.toml``
+    # ``terrace = false``) but for ``flat_pack.drawn_level``.
+    _fpv = airport.flat_pack
     lrep.flat_pack = _flat_pack.record(_fpv)
     _say("  " + _flat_pack.log_line(icao, _fpv), out)
     # spec beta12-seating-core §2.2 (G1): THE GROUP RECORDS, built ONCE here

@@ -1330,8 +1330,10 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 return "pit"                             # 12-04a (6)
             return "soft" if r in _soft_roots else ""    # 12-04a (6), 12-03d
 
+        _uz_u = _unit_zero(u)
+
         def _seat_chain(record, mm, st_, _brf=_bridge_frame, _air=airside,
-                        _of=open_frame, _fr=free, _uz=_unit_zero(u)):
+                        _of=open_frame, _fr=free, _uz=_uz_u):
             """One record's seats (spec one-seat A1/A2).  The class seats
             first -- an airside deck, an open frame, a pack cut's decks, a
             bridge (12-04a (5)/(6)); a bridge frame's record ends there.
@@ -1355,15 +1357,15 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                                  tol_m=_oz.TOL_M, surface=surface, solo=_gz1_solo,
                                  led=_gz_led, root_of=_rt)
 
-            def _on_line(b, _m=mm):
-                return bool(_line_roots) and _member_root(b, _m) in _line_roots
+            def _on_line(rec_b, _m=mm):
+                return bool(_line_roots) and _member_root(rec_b, _m) in _line_roots
             if _uz is not None and _line_roots:                         # rule I
                 record = _ln_seat(record, mm, _uz, _on_line, _LN_WHY)
             if _of and not _plate_led(mm):
                 return record
             return _weld_own_ground(                                     # #1146
                 record, mm, st_.cutter, counts, follow_own=_follow_own(mm),  # 12-03d
-                fixed=lambda b, _m=mm: _rigid(b, _m) or _on_line(b, _m))
+                fixed=lambda rec_b, _m=mm: _rigid(rec_b, _m) or _on_line(rec_b, _m))
 
         def _tag_own(record, mm):
             """The grouped bodies routed by class marked as such (census)."""

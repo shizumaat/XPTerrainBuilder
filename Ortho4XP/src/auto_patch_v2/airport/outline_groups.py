@@ -817,7 +817,8 @@ def _star(pids: np.ndarray, gids: np.ndarray) -> np.ndarray:
 
 def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: _t.Any
                 ) -> dict[int, tuple]:
-    """``gid -> (map, links, line nodes, ground stretches)`` of ``outline_links.split`` over each group
+    """``gid -> (map, links, line nodes, ground stretches)`` of
+    ``outline_links.split`` over each group
     of ``gids`` big enough to hold a link (module doc), on ``airport``'s
     DEM."""
     from . import outline_links as _ol

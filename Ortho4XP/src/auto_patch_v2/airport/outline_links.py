@@ -372,7 +372,8 @@ def _regions(mask: np.ndarray, r: _LinkRules) -> "tuple | None":
     idx = np.arange(1, k + 1)
     sz = np.bincount(ol.ravel(), minlength=k + 1)[1:]
     deep = np.asarray(ndi.maximum(d, ol, idx), dtype=float)
-    ids = [int(i) for i, s, q in zip(idx, sz, deep, strict=True) if s >= r.core_min and q >= r.core_radius]
+    ids = [int(i) for i, s, q in zip(idx, sz, deep, strict=True)
+           if s >= r.core_min and q >= r.core_radius]
     if len(ids) < 2:
         return None
     keep = np.isin(ol, ids)

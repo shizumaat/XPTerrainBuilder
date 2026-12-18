@@ -332,24 +332,44 @@ def test_a_span_steeper_than_the_rail_cap_is_refused_and_listed():
     assert sorted(d for d, _n in row["nodes"]) == [-1.0, 9.0]      # the end steps, listed
 
 
-def test_a_span_leaving_a_pier_foot_past_the_stretch_is_refused_and_listed(monkeypatch):
-    # master decision 2026-12-18 (b) (owner asked): a guideway warp that
-    # would leave a pier foot floating past pier_foot_stretch_max_m is
-    # refused and listed; the span keeps its pre-warp seat
+@dataclasses.dataclass(frozen=True)
+class _Rec:
+    lat: float
+    lon: float
+    heading: float
+    bodies: tuple
+
+
+def test_a_guideway_span_keeps_its_tilt_and_its_piers_reach_the_ground(monkeypatch):
+    # owner 2026-12-18T02:07Z: "Keep the tilt and grade, extend the piers to
+    # reach the ground if needed": a guideway span's foot 11 m over the
+    # ground stretches the whole way (past pier_foot_stretch_max_m 3.0),
+    # the span is warped, nothing is left floating
     from auto_patch_v2.airport.connector_warp import guideway_groups
     from auto_patch_v2.airport.touch_graph import local_metres
     monkeypatch.setattr(DP, "_has_anim", lambda m: False)
+    monkeypatch.setattr(DP, "named_body", lambda m, b, **k: k)
     ps, law = _gw_pieces(102.0), _gw_law()
     foot = (_LA0, _LO0 + 140.0 / _MO, -10.0)        # mid-span, authored 10 m under
     ps[1] = dataclasses.replace(ps[1], body=NS(**{**vars(ps[1].body), "feet": (foot,)}))
     xy = local_metres(_LA0, _LO0)
     (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
     counts, table = {}, []
-    ctx = DP._Pass([], ps, xy, None, lambda la, lo: 80.0, counts, table, set())
-    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, refuse_float=True)
+    splits = [_Rec(_LA0, _LO0, 0.0, (None,)) for _ in range(3)]
+    ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
+                   lambda la, lo: 80.0, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True)
     (row,) = table
-    assert row["refused"] == "stretch" and counts == {"warp_refused_stretch": 1}
-    assert len(row["feet_over_stretch"]) == 1 and row["feet_over_stretch"][0][2] > 3.0
+    assert "refused" not in row and row["feet_floating"] == []
+    assert row["feet_extended"]["over_cap"] == 1 and row["feet_extended"]["longest"][0] > 10.0
+    foot_items = [t for t in splits[1].bodies[0]["warp"] if t[0] == "foot"]
+    assert len(foot_items) == 1 and foot_items[0][-1] > 10.0
+    # any other deck keeps the cap: the same foot is lowered 3 m and listed
+    counts, table = {}, []
+    ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
+                   lambda la, lo: 80.0, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
+    assert len(table[0]["feet_floating"]) == 1 and "feet_extended" not in table[0]
 
 
 def test_a_station_of_another_anchor_gives_the_span_no_node():

@@ -109,11 +109,12 @@ than ``float_tol_m`` over the surface has its bottom vertices lowered to
 the surface by at most ``[deck] pier_foot_stretch_max_m``
 (``obj8_warp.Foot``; counted ``warp_feet_stretched``); one still floating
 past the bar is counted (``warp_feet_floating``) and listed.  Sinking is
-free; the terrain is never regraded for a pier.  A GUIDEWAY span's warp
-(RULINGS 2026-12-17b (5)/(6)) that would leave any foot floating past the
-stretch is REFUSED (``refused: "stretch"``, its feet listed): the span
-keeps its pre-warp seat, with no larger stretch (master decision
-2026-12-18 (b), owner asked).
+free; the terrain is never regraded for a pier.  A GUIDEWAY span keeps
+its tilt and grade and its pier feet reach the ground however far
+(owner 2026-12-18T02:07Z: "Keep the tilt and grade, extend the piers to
+reach the ground if needed"): its feet stretch with no
+``pier_foot_stretch_max_m`` cap (``feet_extended``, the longest listed);
+every other deck keeps the cap.
 
 Nothing here names an airport, a pack or a resource.
 """
@@ -868,7 +869,7 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
                           "zero": round(z0, 3), "refused": "nodes"})
             counts["warp_refused_nodes"] = counts.get("warp_refused_nodes", 0) + 1
             continue
-        _warp_group(ctx, gid, ks, nodes, riders, [], z0, law, refuse_float=True)
+        _warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True)
         table[-1]["guideway"] = True
         if held:
             table[-1]["held"] = held
@@ -877,11 +878,11 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
 
 
 def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet: list,
-                z0: float, law: _WarpLaw, refuse_float: bool = False) -> None:
+                z0: float, law: _WarpLaw, to_ground: bool = False) -> None:
     """One group read and, unless refused, warped (module doc): its table
     row appended, its bodies written with their track in ``ctx.splits``;
-    ``refuse_float`` (a guideway span): refused when a foot would still
-    float past the stretch."""
+    ``to_ground`` (a guideway span): its feet stretch to the ground with no
+    cap (module doc, FEET)."""
     splits, pieces, xy, xy_inv = ctx.splits, ctx.pieces, ctx.xy, ctx.xy_inv
     surface, counts, table, changed = ctx.surface, ctx.counts, ctx.table, ctx.changed
     row = {"group": gid, "bodies": len(ks), "zero": round(z0, 3),
@@ -906,10 +907,6 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
         row["grade"] = round(g, 4)
         if g > law.grade_max:
             why = "grade"
-    if not why and refuse_float and surface is not None:
-        over = _floating(pieces, warped, track, xy, surface, law, z0)
-        if over:
-            why, row["feet_over_stretch"] = "stretch", over
     if why:
         row["refused"] = why
         counts[f"warp_refused_{why}"] = counts.get(f"warp_refused_{why}", 0) + 1
@@ -924,8 +921,15 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
                                           + bent["infeasible"])
     ks = allk
     row["riders"] = len(riders)
-    stretch = (_stretches(pieces, warped, track, xy, surface, law, z0)
+    feet_law = _dc.replace(law, stretch_max_m=math.inf) if to_ground else law
+    stretch = (_stretches(pieces, warped, track, xy, surface, feet_law, z0)
                if surface is not None else {})
+    if to_ground and stretch:
+        drops = sorted((q[3] for v in stretch.values() for q in v), reverse=True)
+        over = [d for d in drops if d > law.stretch_max_m]
+        if over:
+            row["feet_extended"] = {"over_cap": len(over), "longest": drops[:5]}
+            counts["warp_feet_extended"] = counts.get("warp_feet_extended", 0) + len(over)
     for k in ks:
         pc = pieces[k]
         if out_of[k]:
@@ -948,7 +952,7 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
     counts["deck_warped"] = counts.get("deck_warped", 0) + len(warped)
     counts["deck_warp_groups"] = counts.get("deck_warp_groups", 0) + 1
     if surface is not None:
-        row["feet_floating"] = _floating(pieces, warped, track, xy, surface, law, z0)
+        row["feet_floating"] = _floating(pieces, warped, track, xy, surface, feet_law, z0)
         row["feet_floating_before"] = sum(
             1 for *_r, fl in _foot_floats(pieces, warped, None, xy, surface, z0)
             if fl > law.float_tol_m)

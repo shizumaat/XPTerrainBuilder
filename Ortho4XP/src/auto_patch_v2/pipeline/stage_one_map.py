@@ -532,8 +532,6 @@ class StageOne:
         if self.hold is None or res is None:
             return cs_full
         base = self.hold.strip(cs_full) or cs_full
-        if hasattr(self.hold, "widened"):
-            base = self.hold.widened(base, self.to_full)   # 08d (2), by the join
         rows, lost = self.rows_to_full(res.rows)
         if free:
             from ..solve.pin_yield import row_vertices

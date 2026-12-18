@@ -37,7 +37,7 @@ from ..model.constraints import Diff, Linear, Row, Source
 from ..model.planar import (PlanarMap, face_vertex_set, is_bank_ref, is_collar_ref,
                             is_strip_ref, pad_base_ref, plane_origin_ref,
                             platform_ref_of, unit_ref_of)
-from ..model.platform import HOLD_DATUM_RULING, HOLD_RULING, datum_vertices
+from ..model.platform import GROUP_TIE_RULING, HOLD_DATUM_RULING, HOLD_RULING, datum_vertices
 from .pad_warning import stamp_warning
 
 __all__ = ["platform_collar_rows", "platform_plane_rows", "coplanar_rows", "frontage_hold_rows",
@@ -1004,54 +1004,54 @@ def hold_row(o: int, dv: int, pref: str, residual: bool = False,
     return list(_two_sided(((o, 1.0), (dv, -1.0)), src, None))
 
 
-def datum_groups(planar: PlanarMap, law: Law, airport: Airport | None,
-                 prefs: _t.Iterable[str]) -> dict[str, list[str]]:
-    """THE HELD BLOCKS OF ONE CONNECTED COMPLEX SHARE ONE LEVEL (owner
-    RULINGS 2026-10-12l (1), applying 10n (1) at the design surface; #608):
-    ``{leader ref: [the other held refs of its plane entry]}`` over
-    ``prefs``, the plane entries being ``cluster_pad.plane_groups`` — the
-    pieces of one cluster (buildings joined by a walkway, road deck or
-    elevated connector, ``geom/cluster_outline`` rule 2) re-united as one
-    entry, the flat blocks of a cut unit kept apart.  Each listed ref's
-    datum column is tied to the leader's by :func:`datum_group_rows`, so
-    the stage-1 solve seats the complex at ONE level its aprons can reach
-    and every frontage welds to that level (the contacts' hold rows are
-    the blocks' own, unchanged).  Empty without an airport (no cluster
-    relation) or where every entry holds at most one held block."""
-    if airport is None:
-        return {}
-    from .cluster_pad import plane_groups
-    want = set(prefs)
-    out: dict[str, list[str]] = {}
-    for _fid, _ref, _group, fids in plane_groups(planar, law, airport):
-        refs = sorted({str(planar.faces[q].ref) for q in fids
-                       if q in planar.faces} & want)
-        if len(refs) > 1:
-            out[refs[0]] = refs[1:]
+def datum_groups(held: _t.Mapping[str, tuple[int, float]],
+                 weld_of: _t.Mapping[str, int]) -> dict[str, list[tuple[str, float]]]:
+    """THE HELD BLOCKS OF ONE OBJECT GROUP TAKE ONE DATUM (spec
+    ``airside-serves-groups-20261218`` §3.2; owner RULINGS 2026-12-18e:
+    "airside moves as much as it can within grade law to serve the whole
+    group"; 12-04a (4): a group is rigid): ``{leader ref: [(ref, y_ref -
+    y_lead)]}`` over the held blocks ``weld_of`` (ref -> welded contacts),
+    ``held`` each block's group and level (``group_seat.airside_contacts``).
+    The leader is the group's block with the most welded contacts; a
+    group of one block is listed with no member.  Each member's datum
+    column is tied to the leader's at the group's own difference
+    (:func:`datum_group_rows`), so stage 1 seats the group at ONE datum and
+    every frontage welds to it; a weld no datum can hold within the caps is
+    released by the elastic LP (pad tier) and warned -- never two datums."""
+    by: dict[int, list[tuple[str, float]]] = {}
+    for ref, (gid, y) in held.items():
+        if ref in weld_of:
+            by.setdefault(gid, []).append((ref, y))
+    out: dict[str, list[tuple[str, float]]] = {}
+    for _gid, ms in sorted(by.items()):
+        lead, yl = max(sorted(ms), key=lambda m: weld_of[m[0]])
+        out[lead] = [(r, round(y - yl, 6)) for r, y in sorted(ms) if r != lead]
     return out
 
 
-def datum_group_rows(groups: _t.Mapping[str, _t.Sequence[str]],
+def datum_group_rows(groups: _t.Mapping[str, _t.Sequence[tuple[str, float]]],
                      dv_of: _t.Mapping[str, int]) -> list[Row]:
-    """The HARD two-sided rows ``z[dv_b] − z[dv_a] = 0`` tying every
+    """The HARD two-sided rows ``z[dv_b] − z[dv_a] = y_b − y_a`` tying every
     member's datum column to its leader's (:func:`datum_groups`); head
-    :data:`HOLD_RULING`, so pass 1a strips them with the holds and pass 1b
-    carries them (``no_step.HoldPass``)."""
-    from .pads import _two_sided
+    :data:`GROUP_TIE_RULING` (ranked over the pad tier: a weld gives, never
+    the tie), stripped in pass 1a with the holds and carried by pass 1b
+    (``no_step.HoldPass``)."""
     rows: list[Row] = []
     for lead, members in sorted(groups.items()):
         da = dv_of.get(lead)
         if da is None:
             continue
-        for ref in members:
+        for ref, dy in members:
             db = dv_of.get(ref)
             if db is None or db == da:
                 continue
-            src = Source(GEN, HOLD_RULING + " (group: the held blocks of one "
-                         "connected complex take ONE level — owner RULINGS "
-                         "2026-10-12l (1), 10n (1); #608)",
+            src = Source(GEN, GROUP_TIE_RULING + " (the held blocks of one object "
+                         "group take ONE datum at the group's own levels -- spec "
+                         "airside-serves-groups §3.2, owner RULINGS 2026-12-18e)",
                          (ref, f"platform:{ref}", f"platform:{lead}"))
-            rows.extend(_two_sided(((db, 1.0), (da, -1.0)), src, None))
+            t = ((db, 1.0), (da, -1.0))
+            rows += [Linear(t, None, float(dy), src),
+                     Linear(tuple((v, -c) for v, c in t), None, -float(dy), src)]
     return rows
 
 

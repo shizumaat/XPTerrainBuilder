@@ -431,9 +431,10 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     # flat-pad spec v2 §1 / §2 (RULINGS 2026-09-30as): the hold's pass 1a /
     # interval / pass 1b, bound here because ``solve`` may not import
     # ``constraints``
+    from ..constraints.group_seat import airside_contacts
     from ..constraints.no_step import hold_pass
     t = time.perf_counter()
-    hold = hold_pass(pm, law, airport)
+    hold = hold_pass(pm, law, airport, airside_contacts)
     wall["hold"] = time.perf_counter() - t
     return PrefixRecord(
         airport=airport, planar_pm=planar_pm, pstats=pstats, planar_record=planar_record,

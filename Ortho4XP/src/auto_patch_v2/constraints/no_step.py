@@ -88,7 +88,7 @@ import typing as _t
 
 from ..geom import exact
 from ..law import Law, LawError
-from ..law.tables import airside_rate_per_m, is_rigid_role, role_family
+from ..law.tables import airside_rate_per_m, is_rigid_role, role_family, storey_m
 from ..model.airport import Airport
 from ..model.constraints import REACH_GENERATOR, Band, ConstraintSet, Diff, Linear, Row, Source
 from ..model.planar import PlanarMap
@@ -338,8 +338,7 @@ def pair_graph(planar: PlanarMap, cs: ConstraintSet,
                cols: _t.AbstractSet[int],
                heads: _t.AbstractSet[str] | None = None,
                ref: "_t.Mapping[int, float] | None" = None, tol: float = 0.0,
-               honoured: "list | None" = None,
-               bump: "tuple | None" = None) -> "RouteGraph":
+               honoured: "list | None" = None) -> "RouteGraph":
     """THE PAIR GRAPH (flat-pad spec v2 §2): one edge per ``Diff`` cap row
     of ``cs`` between two vertices of ``cols`` (stage 1's columns and its
     pins), budget ``cap · d`` — the rows themselves, so a datum inside the
@@ -361,13 +360,6 @@ def pair_graph(planar: PlanarMap, cs: ConstraintSet,
             continue
         k = (a, b) if a < b else (b, a)
         bud = float(d.cap) * float(d.d)
-        # spec §57 (3) (ii-b): ``bump = (face vertices, never, delta, heads)``
-        # — a pavement row inside a misfit block's fronted faces read at
-        # ``cap + delta`` (the same rows ``weld_floor.widen_face_rows`` widens)
-        if (bump is not None and a in bump[0] and b in bump[0]
-                and a not in bump[1] and b not in bump[1]
-                and d.source.ruling.split(" (")[0].strip() in bump[3]):
-            bud += float(bump[2]) * float(d.d)
         # THE METRIC HONOURS THE REFERENCE (RULINGS 2026-09-30bb F1): an edge
         # pass 1a already spans by more than its cap stays as pass 1a has it
         # (+ hard_tol_m) — the anchors are consistent by construction
@@ -435,11 +427,7 @@ class HoldInterval:
     fronting: frozenset = frozenset()
     #: pass 1a's values the promotion is tested at (``fronting_ref``)
     fronting_ref: dict = _dc.field(default_factory=dict)
-    #: the frontage contacts that CLOSE a misfit block's set and what each
-    #: is short by (``constraints/weld_floor``, owner RULINGS 2026-10-08d (2))
-    #: — the give of the pavement rows naming it
-    widen: dict = _dc.field(default_factory=dict)
-    #: the terrace floor the misfit is read against (the law's)
+    #: the terrace floor a sealed weld's record carries (the law's)
     floor_m: float = 0.0
     #: the runway-family vertices (a row naming one is never widened, a
     #: contact that is one is never sealed)
@@ -448,15 +436,98 @@ class HoldInterval:
     welds: tuple = ()
     #: the pinned vertices (a pinned contact is never sealed: its pin leads)
     pinned: frozenset = frozenset()
-    #: block -> (the vertices of the pavement faces its closing contacts
-    #: front, the block's one over-cap grade ``delta_b``) — spec §57 (3) (ii-b)
-    face_widen: dict = _dc.field(default_factory=dict)
+
+
+def _storey_off(groups: _t.Mapping[str, list], blocks: _t.Mapping[str, dict],
+                storey: float) -> tuple[dict, list]:
+    """A held block whose own frontage (pass 1a's median) stands more than
+    one ``storey`` off where its group's level puts it against the leader's
+    is NOT tied: it keeps its own datum and is listed (12-07a (4): a held
+    pad a storey off its group's seat is listed, ``held_off``; 12-18b (6) the
+    storey bound) -- the frame's step there is not the airside's to serve.
+    ``(groups without them, [(ref, leader, how far off)])``."""
+    out: dict[str, list] = {}
+    off: list = []
+    for lead, members in groups.items():
+        keep = []
+        for ref, dy in members:
+            d = (blocks[ref]["med"] - dy) - blocks[lead]["med"]
+            if storey > 0.0 and abs(d) > storey:
+                off.append((ref, lead, round(d, 3)))
+            else:
+                keep.append((ref, dy))
+        out[lead] = keep
+    return out, off
+
+
+def _door_rows(doors: _t.Mapping[int, tuple], lead_of: _t.Mapping[int, tuple],
+               dv_of: _t.Mapping[str, int], cols: _t.Container[int],
+               never: _t.Container[int]) -> tuple[list, dict]:
+    """THE DOOR LINE IS A CONTACT OF ITS GROUP'S ONE DATUM (spec
+    airside-serves-groups §3.2): per door spot (``group_seat.
+    airside_contacts``) one HARD two-sided row at the pad tier (head
+    ``HOLD_RULING``: pass 1a strips it, pass 1b carries it, the elastic LP
+    releases it before any airside cap) -- the spot ``y_door - y_lead`` over
+    the leader's datum column, or, for a group with no held block, level
+    with the group's first spot.  A spot on a vertex stage 1 does not solve
+    or on the runway family (its share is the flex Band's) is left out.
+    ``(rows, gid -> the spots written)``."""
+    from .pads import _two_sided
+    from .platform import GEN as PGEN
+    from .platform import HOLD_RULING
+    rows: list = []
+    used: dict[int, list] = {}
+    for gid, (y, spots) in sorted(doors.items()):
+        ok = [t for t in spots if all(int(v) in cols and int(v) not in never for v, _w in t)]
+        lead = lead_of.get(gid)
+        if not ok or (lead is None and len(ok) < 2):
+            continue
+        src = Source(PGEN, HOLD_RULING + " (door: the door line meets its group's one "
+                     "datum -- spec airside-serves-groups §3.2, owner RULINGS 2026-12-18e)",
+                     (f"group:{gid}", "door"))
+        if lead is not None:
+            base, rhs = ((dv_of[lead[0]], -1.0),), float(y) - float(lead[1])
+        else:
+            base, rhs, ok = tuple((int(v), -float(w)) for v, w in ok[0]), 0.0, ok[1:]
+        for t in ok:
+            terms: dict[int, float] = {}
+            for v, w in (*((int(v), float(w)) for v, w in t), *base):
+                terms[v] = terms.get(v, 0.0) + w
+            tt = tuple((v, c) for v, c in sorted(terms.items()) if abs(c) > 1e-12)
+            if not tt:
+                continue
+            if rhs:
+                rows += [Linear(tt, None, rhs, src),
+                         Linear(tuple((v, -c) for v, c in tt), None, -rhs, src)]
+            else:
+                rows += _two_sided(tt, src, None)
+        used[gid] = ok
+    return rows, used
+
+
+def _group_pull(blocks: dict, lead: str, members: _t.Sequence[tuple[str, float]],
+                zof: _t.Callable[[int], float], cols: _t.Container[int],
+                extra: _t.Sequence[float] = ()) -> None:
+    """THE GROUP'S PULL (spec airside-serves-groups §3.2): one soft
+    preference of the group datum toward the median, over EVERY held
+    block's frontage contacts, of pass 1a's level less the block's level in
+    the group -- each block's datum preference that median shifted by its
+    own level, so the blocks' soft rows agree with their hard tie."""
+    dy = {lead: 0.0, **{r: float(d) for r, d in members}}
+    vals = [zof(c) - dy[r] for r in dy
+            for c in (blocks[r]["front_c"] or [c for c in blocks[r]["weld"] if c in cols])]
+    vals += list(extra)
+    d0 = _median(vals) if vals else blocks[lead]["D"]
+    for r, d in dy.items():
+        blocks[r]["group"] = lead
+        blocks[r]["D"] = d0 + d
 
 
 def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
                   z1a: _t.Mapping[int, float],
                   rw_cols: _t.Mapping[int, int],
-                  airport: Airport | None = None) -> HoldInterval | None:
+                  airport: Airport | None = None,
+                  contacts: "_t.Callable | None" = None) -> HoldInterval | None:
     """THE FEASIBILITY INTERVAL OF EVERY HELD BLOCK AND THE RUNWAY'S FLEX
     BUDGET (flat-pad spec v2 §1 / §2, owner RULINGS 2026-09-30y (2) /
     30as) — the ONE derivation site of ``[design] runway_flex_share``.
@@ -594,20 +665,11 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
          if b[0] <= b[1]} if airport is not None else
         {int(bd.v): (bd.lo, bd.hi) for bd in cs.bands
          if bd.source.generator == REACH_GENERATOR})
-    # A MISFIT UNDER THE TERRACE FLOOR IS WELDED BY THE PAVEMENT (owner
-    # RULINGS 2026-10-08d (2); ``constraints/weld_floor``): the floor is the
-    # law's own, the one §55's last stage widens by
-    from ..law.tables import pavement_fallback_cap
-    from ..law.tables import pavement_roles as _pav_roles
-    from .weld_floor import contact_gives, least_allowance, pavement_heads, seat_misfit
+    # THE OVER-CAP WELD IS RETIRED (owner RULINGS 2026-12-18e (1), retiring
+    # 2026-10-08d (2)): the slope limits hold everywhere; a contact no datum
+    # can reach within them is released (pad tier) and listed
     floor_m = float(law.tables.emit.terrace.pad_terrace_floor_m)
-    widen: dict[int, float] = {}
-    face_widen: dict[str, tuple] = {}
     rw_all = frozenset(runway_membership(planar, law, set(planar.vertices)))
-    pav_heads = pavement_heads(law)
-    pav_r = {r for r in _pav_roles(law) if not is_rigid_role(law, r)}
-    ipr = frozenset(design_law(law).interval_pair_rulings)
-    ref_z = {**{int(v): float(z) for v, z in z1a.items()}, **pins}
     blocks: dict[str, dict] = {}
     for pref, dv, weld, n_all, n_ramp in sets:
         if not weld:
@@ -639,96 +701,38 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
         bands_c = {c: reach_c[c] for c in front_c if c in reach_c}
         r_lo = max((b[0] for b in bands_c.values() if b[0] is not None), default=-math.inf)
         r_hi = min((b[1] for b in bands_c.values() if b[1] is not None), default=math.inf)
-        # THE ADMISSIBLE SET of one flat level: the pair-graph interval met
-        # with the reach intersection.  Empty => the MISFIT is half the gap
-        # (the least any one level leaves its worst contact short by) and the
-        # level that achieves it is the gap's middle.
-        misfit, widened, d_fit = seat_misfit(lo, hi, r_lo, r_hi, floor_m, tol_h)
-        widened = widened and bool(front_c)
-        gives: dict[int, float] = {}
-        d_t: float | None = None
-        if widened:
-            # only the contacts that close the set give, each by what it is
-            # short of the level (at most the misfit: under the floor)
-            gives = contact_gives(d_fit, front_c, lo_c, hi_c, bands_c, tol_h)
-            # A FIXED CLOSING CONTACT DICTATES THE LEVEL (owner RULINGS
-            # 2026-10-09c (2a); spec §57 (3) (ii-d)): a stage-1 pin or a
-            # runway column cannot give — the pad takes ITS level and the
-            # other pavement welds to it under the same allowance.  Two fixed
-            # contacts that disagree are left to the solve and the warning
-            # (the owner reads it in the sim).
-            fixed = sorted(c for c in gives if c in pins or c in rw_v)
-            if fixed:
-                fz = [zof(c) for c in fixed]
-                if max(fz) - min(fz) > tol_h:
-                    widened, gives = False, {}
-                else:
-                    d_t = sum(fz) / len(fz)
-                    fx = set(fixed)
-                    gives = {c: g for c, g in contact_gives(
-                        d_t, [c for c in front_c if c not in fx], lo_c, hi_c,
-                        bands_c, tol_h).items() if c not in pins and c not in rw_v}
-                    if not gives or max(gives.values()) >= floor_m + tol_h:
-                        # nothing can give to it, or one would give the floor
-                        widened, gives = False, {}
-        if widened:
-            # spec §57 (3) (ii-b): ONE over-cap grade on the pavement faces
-            # the closing contacts front — the least that opens the
-            # admissible set (to the fixed level, where one dictates), read
-            # on the pair graph itself
-            fids = sorted({q for c in gives for q in planar.vertices[c].incident_faces
-                           if planar.faces[q].role in pav_r})
-            fv = frozenset(v for q in fids
-                           for ring in (planar.faces[q].ring, *planar.faces[q].holes)
-                           for v in planar.ring_vertices(ring))
-            free_c = [c for c in front_c if not (c in pins or c in rw_v)] \
-                if d_t is not None else front_c
-            got_i: dict[float, tuple] = {}
-
-            def _opens(delta: float, _fv=fv, _fc=free_c, _dt=d_t) -> bool:
-                g2 = pair_graph(planar, cs, cols, ipr, ref=ref_z, tol=tol_h,
-                                bump=(_fv, rw_all, delta, pav_heads))
-                l2, h2, _lc, _hc = interval(reach_anchored(g2, anchors({}),
-                                                           transit=False), _fc)
-                a_lo, a_hi = max(l2, r_lo), min(h2, r_hi)
-                got_i[delta] = (a_lo, a_hi)
-                if _dt is not None:
-                    return a_lo - tol_h <= _dt <= a_hi + tol_h
-                return a_lo <= a_hi
-            delta = least_allowance(_opens, pavement_fallback_cap(law)) if fv else None
-            if delta is None:
-                # no grade under the law's steepest cap opens the set: the
-                # block is left to the solve (the warning stands)
-                widened, gives = False, {}
-            else:
-                a_lo, a_hi = got_i[delta]
-                D = d_t if d_t is not None else 0.5 * (a_lo + a_hi)
-                face_widen[pref] = (fv, float(delta))
         blocks[pref] = {"dv": dv, "weld": weld, "n_all": n_all, "n_ramp": n_ramp,
                         "I0": (lo, hi), "empty0": lo > hi, "med": med, "D": D,
-                        "misfit": misfit, "widened": widened, "front_c": front_c,
-                        "closing": dict(gives), "gives": {},
-                        "fixed_level": d_t if widened else None,
-                        "delta": face_widen.get(pref, (None, None))[1],
-                        "faces": (sorted({str(planar.faces[q].ref) for q in fids})
-                                  if widened else []),
+                        "front_c": front_c,
                         "reach_isect": (r_lo, r_hi), "reach_bands_c": bands_c,
                         "unreached": sum(1 for c in weld if c not in lo_c and c not in hi_c)}
     if not blocks:
         return None
-    # ONE CONNECTED COMPLEX, ONE LEVEL (owner RULINGS 2026-10-12l (1); #608):
-    # the held blocks that are pieces of one cluster (``platform.
-    # datum_groups``) have their datum columns tied, hard, so the welds of
-    # EVERY frontage hold to one level and the aprons grade to it; a weld
-    # no one level can hold within the caps is released by the elastic LP
-    # and warned exactly as a single block's is — never two levels
+    # ONE OBJECT GROUP, ONE DATUM (spec airside-serves-groups §3.2; owner
+    # RULINGS 2026-12-18e, 12-04a (4)): the held blocks of one group
+    # (``platform.datum_groups``) have their datum columns tied, hard, at the
+    # group's own level differences, so the welds of EVERY frontage hold to
+    # one rigid group and the aprons grade to it; a weld no datum can hold
+    # within the caps is released by the elastic LP (pad tier) and warned
+    # exactly as a single block's is — never two datums
     from .platform import datum_group_rows, datum_groups
-    groups = datum_groups(planar, law, airport, blocks)
-    group_rows = datum_group_rows(groups, {p: b["dv"] for p, b in blocks.items()})
+    dv_of = {p: b["dv"] for p, b in blocks.items()}
+    held, doors = (({}, {}) if airport is None or contacts is None
+                   else contacts(planar, law, airport, dv_of))
+    groups = datum_groups(held, {p: len(b["weld"]) for p, b in blocks.items()})
+    groups, off = _storey_off(groups, blocks, storey_m(law))
+    group_rows = datum_group_rows(groups, dv_of)
+    lead_of = {held[lead][0]: (lead, held[lead][1]) for lead in groups}
+    door_rows, door_st = _door_rows(doors, lead_of, dv_of, cols, rw_all)
     for lead, members in groups.items():
-        blocks[lead]["group"] = lead
-        for ref in members:
-            blocks[ref]["group"] = lead
+        gid = held[lead][0]
+        y = doors.get(gid, (None, ()))[0]
+        if not members and not door_st.get(gid):
+            continue                   # one block, no door row: its own hold, as before
+        _group_pull(blocks, lead, members, zof, cols,
+                    [sum(w * zof(v) for v, w in t) - (y - held[lead][1])
+                     for t in door_st.get(gid, ())])
+    group_rows = [*group_rows, *door_rows]
     # Λ_c and R(c) → β_R: ZERO — nothing pulls the airside any more, so no
     # runway earns a flex budget (every runway column is held at its
     # pass-1a value, A1 (c)); the lift records stay for the report
@@ -770,8 +774,8 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
                                 (pref, f"platform:{pref}"))))
         r_lo, r_hi = b["reach_isect"]
         b["reach_cuts"] = False
-        if b["widened"]:
-            continue           # the pavement gives to the datum (08d (2)), not the datum to a band
+        if b.get("group"):
+            continue           # a group's datum: its contacts' bands are the group's
         # spec §57 (3) (ii-e) (seat review D4): the Band is stated ONLY where
         # the reach intersection CUTS the pair-graph interval — then, and
         # only then, it carries law the pair graph does not.  A Band that
@@ -866,23 +870,8 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
         h["reach_bands_contacts"] = {str(c): [(_r(float(x)) if x is not None else None) for x in bb]
                                      for c, bb in list(b["reach_bands_c"].items())[:40]}
         h["residual"] = list(b.get("residual") or ())
-        h["misfit_m"] = round(float(b["misfit"]), 3)
-        h["weld_widened"] = ({"floor_m": floor_m,
-                              "delta_pct": round(100.0 * float(b["delta"]), 3),
-                              "faces": list(b["faces"]),
-                              # the vertices of those faces — the set the
-                              # allowance is stated on, which the census
-                              # joins by identity (a ``ref`` names more
-                              # faces than the contacts touch)
-                              "face_nodes": sorted(
-                                  [round(float(k[0]), 11), round(float(k[1]), 11)]
-                                  for k in (planar.vertices[v].key
-                                            for v in face_widen[pref][0])),
-                              "closing_contacts": len(b["closing"]),
-                              "fixed_level_m": (round(float(b["fixed_level"]), 3)
-                                                if b["fixed_level"] is not None else None),
-                              "contacts": []}
-                             if b["widened"] else None)
+        h["datum_group"] = b.get("group")
+        h["weld_widened"] = None
         # the binding anchors of the (final) interval
         ar = ar1 if (b["eval"] != "i" and ar1 is not None) else ar0
         for side, pick in (("lo", max), ("hi", min)):
@@ -941,16 +930,18 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
     fref = {v: (float(z1a[v]) if v in z1a else float(pins[v]))
             for v in fronting if v in z1a or v in pins}
     stats.update(datum_reach_bands=sum(1 for b in blocks.values() if b.get("reach_cuts")))
-    stats.update(misfit_blocks=sum(1 for b in blocks.values() if b["misfit"] > tol_h),
-                 widened_blocks=sum(1 for b in blocks.values() if b["widened"]),
-                 widened_contacts=len(widen))
+    stats.update(group_held_blocks=sum(1 for b in blocks.values() if b.get("group")),
+                 group_ties=len(group_rows) - len(door_rows),
+                 group_storey_off=off,
+                 door_groups=len(door_st), door_spots=sum(len(v) for v in door_st.values()),
+                 door_spots_left=sum(len(s) for _y, s in doors.values())
+                 - sum(len(v) for v in door_st.values()))
     welds = tuple((int(o), int(b["dv"]), pref) for pref, b in blocks.items()
                   for o in b["weld"]
                   if o not in set(held_reg[pref].get("plateau_vertices") or ())
                   and o not in set(b.get("residual") or ()))
     return HoldInterval(rows, blocks, runways, columns, stats, fronting, fref,
-                        dict(widen), floor_m, rw_all,
-                        welds, frozenset(pins), face_widen)
+                        floor_m, rw_all, welds, frozenset(pins))
 
 
 @_dc.dataclass
@@ -966,12 +957,15 @@ class HoldPass:
     result: HoldInterval | None = None
     #: the airport the reach bands are derived for (``hold_interval``)
     airport: Airport | None = None
+    #: the groups' airside contacts (``group_seat.airside_contacts``, bound by
+    #: the caller: ``constraints.no_step`` keys no group record)
+    contacts: "_t.Callable | None" = None
 
     def strip(self, cs: ConstraintSet) -> ConstraintSet | None:
-        from .platform import HOLD_DATUM_RULING, HOLD_RULING
+        from .platform import GROUP_TIE_RULING, HOLD_DATUM_RULING, HOLD_RULING
         keep = [r for r in cs.rows()
-                if r.source.ruling.split(" (")[0].strip() not in (HOLD_RULING,
-                                                                   HOLD_DATUM_RULING)]
+                if r.source.ruling.split(" (")[0].strip() not in (
+                    HOLD_RULING, HOLD_DATUM_RULING, GROUP_TIE_RULING)]
         if len(keep) == len(cs.rows()):
             return None
         return ConstraintSet.from_rows(keep)
@@ -979,88 +973,10 @@ class HoldPass:
     def derive(self, cs1a: ConstraintSet, z1a: _t.Mapping[int, float],
                rw_cols: _t.Mapping[int, int]) -> ConstraintSet | None:
         self.result = hold_interval(self.planar, self.law, cs1a, z1a, rw_cols,
-                                    self.airport)
+                                    self.airport, self.contacts)
         if self.result is None:
             return None
-        return ConstraintSet.from_rows([*self.widened(cs1a).rows(), *self.result.rows])
-
-    def widened(self, cs: ConstraintSet,
-                to_full: "_t.Callable[[int], int | None] | None" = None) -> ConstraintSet:
-        """``cs`` with a misfit block's pavement rows stated over their cap
-        (``constraints/weld_floor``, owner RULINGS 2026-10-08d (2); spec §57
-        (3) (ii-b)/(ii-c)): every pavement-tier row inside the faces the
-        block's closing contacts front at ``cap + delta_b``
-        (``widen_face_rows``), and the rows naming a contact the LP relaxed
-        widened by what it was off (``widen_weld_rows``).  ``to_full`` maps
-        this pass's vertex ids onto ``cs``'s map (the ribbon-free join).
-        Writes the row counts into the blocks' records."""
-        res = self.result
-        if res is None or not (res.widen or res.face_widen):
-            return cs
-        held_reg = self.planar.registries.held
-        from .weld_floor import pavement_heads, widen_face_rows, widen_weld_rows
-        m = to_full or (lambda v: v)
-        heads = pavement_heads(self.law)
-        never = frozenset(j for v in res.never if (j := m(v)) is not None)
-        out = cs
-        if res.face_widen:
-            pv = self.planar.vertices
-            prefs = sorted(res.face_widen)
-            xy = {j: pv[v].xy for p in prefs for v in res.face_widen[p][0]
-                  if (j := m(v)) is not None}
-            faces = [(frozenset(j for v in res.face_widen[p][0] if (j := m(v)) is not None),
-                      res.face_widen[p][1]) for p in prefs]
-            out, fst = widen_face_rows(out, faces, heads, never, xy)
-            if to_full is None and out is not cs:
-                for p, st in zip(prefs, fst):
-                    w = held_reg.get(p, {}).get("weld_widened")
-                    if w is not None:
-                        w["rows"], w["runway_rows_kept"] = st["rows"], st["runway_rows_kept"]
-        if res.widen:
-            con = {j: g for c, g in res.widen.items() if (j := m(c)) is not None}
-            base = out
-            out, st = widen_weld_rows(out, con, heads, never)
-            if to_full is None and out is not base:
-                for pref, b in res.blocks.items():
-                    w = held_reg.get(pref, {}).get("weld_widened")
-                    if b["widened"] and w is not None and b["gives"]:
-                        w["rows"] = int(w.get("rows", 0)) + sum(
-                            st.get(c, {}).get("rows", 0) for c in b["gives"])
-                        w["runway_rows_kept"] = int(w.get("runway_rows_kept", 0)) + sum(
-                            st.get(c, {}).get("runway_rows_kept", 0) for c in b["gives"])
-        return out
-
-    def rewiden(self, levels: _t.Mapping) -> int:
-        """Spec §57 (3) (ii-c): the welds pass 1b left off by more than the
-        seal's bound and under the floor (``weld_floor.welds_off`` — the
-        feasibility LP relaxed them) join :attr:`HoldInterval.widen` with
-        what each is off as its give; the count.  The caller re-derives the
-        widened set and solves pass 1b ONCE more."""
-        res = self.result
-        if res is None or not res.welds:
-            return 0
-        from ..law.tables import design as design_law
-        held_reg = self.planar.registries.held
-        from .weld_floor import welds_off
-        dl = design_law(self.law)
-        off = welds_off(res.welds, levels, float(dl.seal_max_m), res.floor_m,
-                        float(dl.hard_tol_m), set(res.never) | set(res.pinned))
-        blk = {int(c): p for c, _dv, p in res.welds}
-        for c, g in off.items():
-            res.widen[c] = max(g, res.widen.get(c, 0.0))
-            b = res.blocks.get(blk[c])
-            if b is not None:
-                b["widened"] = True
-                b.setdefault("gives", {})[c] = max(g, b.get("gives", {}).get(c, 0.0))
-                h = held_reg.get(blk[c])
-                if h is not None:
-                    w = h.get("weld_widened") or {"floor_m": res.floor_m, "contacts": []}
-                    w["contacts"] = [x for x in w["contacts"]
-                                     if tuple(x[:2]) != tuple(self.planar.vertices[c].key)]
-                    w["contacts"].append([*self.planar.vertices[c].key, round(g, 4)])
-                    w["relaxed"] = int(w.get("relaxed", 0)) + 1
-                    h["weld_widened"] = w
-        return len(off)
+        return ConstraintSet.from_rows([*cs1a.rows(), *self.result.rows])
 
     def seal(self, levels: dict, z: _t.Any = None, rep: _t.Any = None) -> dict:
         """THE WELD PROJECTION on pass 1b's answer (``weld_floor.seal_welds``):
@@ -1121,7 +1037,7 @@ class HoldPass:
         derived interval."""
         if self.result is None:
             return cs
-        base = self.widened(self.strip(cs) or cs)
+        base = self.strip(cs) or cs
         return ConstraintSet.from_rows([*base.rows(), *self.result.rows])
 
     def planar_of(self, planar: PlanarMap) -> PlanarMap:
@@ -1159,11 +1075,14 @@ class HoldPass:
         return out
 
 
-def hold_pass(planar: PlanarMap, law: Law, airport: Airport | None = None) -> HoldPass:
+def hold_pass(planar: PlanarMap, law: Law, airport: Airport | None = None,
+              contacts: "_t.Callable | None" = None) -> HoldPass:
     """The caller's binding of the hold's two passes (``pipeline/build``,
     ``tools/v2_solve_replay``).  ``airport`` is what the seat's reach bands
-    are derived for (spec §57 (3))."""
-    return HoldPass(planar, law, airport=airport)
+    are derived for (spec §57 (3)); ``contacts`` reads its groups' airside
+    contacts (``group_seat.airside_contacts``, spec airside-serves-groups
+    §3.2), ``None``: every held block holds alone."""
+    return HoldPass(planar, law, airport=airport, contacts=contacts)
 
 
 def reach_bands(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:

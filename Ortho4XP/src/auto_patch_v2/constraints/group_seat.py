@@ -110,7 +110,7 @@ from .group_pads import FEET_M, LEVEL_DZ
 
 __all__ = ["TOUCH_M", "LEVEL_DZ", "REPORT_KEY", "GroupSeat", "seat_groups",
            "FREE", "pin_pads", "group_seat_rewrite", "log_line", "published", "record_seat",
-           "warnings_of"]
+           "warnings_of", "airside_contacts"]
 
 #: the airside / pavement touch (``group_level.TOUCH_M``, the object stage's)
 TOUCH_M = 1.0
@@ -133,9 +133,6 @@ _SOURCES = ("airside", "held", "groundside", "ground", "isolated")
 REPORT_KEY = "group_seat"
 #: two pins on one vertex further apart than this leave it unpinned (m)
 SAME_M = 0.01
-#: a wall level confirms the group's floor zero within the visibility bar
-#: on ground and objects (owner RULINGS 2026-09-12y, 12-07d)
-_FLOOR_DOOR_M = 0.5
 GEN = "group_seat"
 #: a HARD head at the pad's own tier (``[design] hard_rulings``, the relax
 #: order's pad row): the head ``group_level``'s pins carry
@@ -369,15 +366,13 @@ def _aloft(y: float, own: _t.Sequence[_t.Any], rec: _t.Any, storey: float) -> bo
 
 
 def _floor_door(door: tuple, rec: _t.Any, f: float) -> "tuple | None":
-    """:func:`_door_seat`'s seat re-read on the airside-facing wall level
-    (the door line or one of its ``others`` of :data:`MULTI_MIN` cells) that
-    stands ``z0`` within :data:`_FLOOR_DOOR_M` of the floor zero ``f``
-    (module doc, rule 1), or ``None`` when none does."""
-    line = rec.door_line
-    a = door[0] + float(line.y)
-    ys = [float(line.y)] + [float(y) for y, k in (line.others or ()) if int(k) >= MULTI_MIN]
-    y = min(ys, key=lambda v: abs(a - v - f))
-    return None if abs(a - y - f) > _FLOOR_DOOR_M else (a - y, *door[1:])
+    """:func:`_door_seat`'s seat re-read on the wall level
+    ``airport/group_contacts.door_y`` picks for the floor zero ``f`` (module
+    doc, rule 1), or ``None`` when no wall level confirms it."""
+    from ..airport.group_contacts import door_y
+    a = door[0] + float(rec.door_line.y)
+    y = door_y(rec.door_line, a, f, MULTI_MIN)
+    return None if y is None else (a - y, *door[1:])
 
 
 def _seat_of(surf: _Surface, st: list, cs: list, door: "tuple | None", held: list,
@@ -393,10 +388,14 @@ def _seat_of(surf: _Surface, st: list, cs: list, door: "tuple | None", held: lis
     stations rule 3b reads; ``body(e, n)``: the stations standing on a body
     of the group's floor (``airport/group_floor._floor_body``; ``None``: every station)."""
     held = sorted(held, key=lambda r: -r[1])
-    if door is not None:
-        return door[0], door[1], [(c, z) for z, c in held], door[2]
     if held:
-        return held[0][0], "held", [(c, z) for z, c in held[1:]], held[0][1]
+        # a held block's datum IS the group's (stage 1 solves one datum per
+        # group, ``platform.datum_groups``): the seat reads it, never picks
+        # (spec airside-serves-groups §3.3); the door line is reported
+        return held[0][0], "held", [(c, z) for z, c in held[1:]] + (
+            [(door[2], door[0])] if door is not None else []), held[0][1]
+    if door is not None:
+        return door[0], door[1], [], door[2]
     e, n, h = (np.concatenate(a) for a in zip(*st, strict=True))
     if len(e):
         hit, x, y = surf.touching(e, n, surf.gs)
@@ -530,6 +529,96 @@ def _record_maps(airport: _t.Any, recs: _t.Sequence[_t.Any]
     return cells, stations, groups
 
 
+def _owned(planar: PlanarMap, law: Law, airport: _t.Any, recs: _t.Sequence[_t.Any],
+           voted: "dict | None" = None) -> tuple:
+    """``(seated records, excepted gids, cells, stations, gid -> its pads)``:
+    the records' maps (:func:`_record_maps`) and the pads they own
+    (``group_pads.owned_pads``) -- the ONE reading the seat and the
+    stage-1 group hold (:func:`held_groups`) share."""
+    from .group_pads import owned_pads
+    seat = [r for r in recs if not r.excepted]
+    skip = frozenset(r.gid for r in recs if r.excepted)
+    cells, stations, groups = _record_maps(airport, seat)
+    pads = owned_pads(planar, law, airport, groups, skip, cells, root_levels(seat),
+                      voted) if cells else {}
+    return seat, skip, cells, stations, pads
+
+
+def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
+                     dv_of: _t.Mapping[str, int]) -> tuple[dict, dict]:
+    """THE GROUPS' AIRSIDE CONTACTS STAGE 1 SERVES (spec
+    ``airside-serves-groups-20261218`` §3.1-3.2; owner RULINGS 2026-12-18e:
+    the airside serves each group as ONE rigid set): ``(held, doors)``.
+
+    ``held``: ``held ref -> (gid, y_k)``, the group owning each held block's
+    pad (a pad face carrying the block's datum column ``dv_of[ref]``, as
+    :func:`_held` reads it) and its level there.  ``doors``: ``gid -> (y,
+    [terms])``, the group's door line at its wall level ``y`` read as the
+    barycentric row of the airside face spot nearest each door cell (within
+    :data:`_DOOR_NEAR_M`, the spots :func:`_door_seat` reads) -- only a door
+    line at one of the group's pad levels (a pad-less group's door is its
+    one contact) and never one aloft (``airport/group_contacts``: a door
+    line at no pad level is LISTED, 12-18e (2)).  A cell nearest a held pad
+    reads that pad's datum, which the block's own welds serve.  Read before
+    stage 1 solves; a record set the planar stage has not read yet (no
+    ``under_keys``) is read through ``planar`` here
+    (``airport/group_record.with_planar``)."""
+    from ..law.tables import storey_m
+    from ..model.planar import face_vertex_set, is_bank_ref
+    recs = tuple(getattr(airport, "group_records", None) or ())
+    if not recs:
+        return {}, {}
+    if not any(getattr(r, "under_keys", ()) for r in recs):
+        from ..airport.group_record import with_planar
+        airport = with_planar(airport, planar, law)
+        recs = tuple(airport.group_records)
+    seat, _skip, _cells, _st, pads = _owned(planar, law, airport, recs)
+    col = {int(dv): str(ref) for ref, dv in dv_of.items()}
+    got: dict[str, tuple[int, float, int]] = {}
+    held_f: set[int] = set()
+    for gid, ps in pads.items():
+        for p in ps:
+            if p.how == "registered":
+                continue
+            for f, _r in p.faces:
+                face = planar.faces.get(f)
+                if face is None or is_bank_ref(face.ref):
+                    continue
+                for v in face_vertex_set(planar, face) & col.keys():
+                    held_f.add(int(f))
+                    old = got.get(col[v])
+                    if old is None or (old[2], -old[0]) < (p.cells, -int(gid)):
+                        got[col[v]] = (int(gid), float(p.yk), int(p.cells))
+    held = {ref: (g, y) for ref, (g, y, _c) in got.items()}
+    return held, _door_spots(planar, law, airport, seat, pads, held_f, storey_m(law))
+
+
+def _door_spots(planar: PlanarMap, law: Law, airport: _t.Any, seat: _t.Sequence[_t.Any],
+                pads: _t.Mapping[int, list], held_f: _t.Container[int], storey: float
+                ) -> dict[int, tuple[float, list]]:
+    """:func:`airside_contacts`'s ``doors``."""
+    from ..airport.group_contacts import contacts_of
+    surf = _Surface(planar, law, airport, {})
+    held = np.fromiter((f in held_f for f in surf.fi._fids), bool, len(surf.fi._fids))
+    out: dict[int, tuple[float, list]] = {}
+    for rec in seat:
+        line, xy = getattr(rec, "door_line", None), getattr(rec, "door_xy", ()) or ()
+        own = pads.get(int(rec.gid), ())
+        if line is None or not xy or _aloft(float(line.y), own, rec, storey):
+            continue
+        if any(c.listed for c in contacts_of(rec, [(p.key, p.yk) for p in own],
+                                             float(line.y), LEVEL_DZ)):
+            continue
+        e = np.asarray([p[0] for p in xy], float)
+        n = np.asarray([p[1] for p in xy], float)
+        _pi, faces, x, y = surf.nearest(e, n, surf.air | held, _DOOR_NEAR_M)
+        rows = [t for k in range(len(faces)) if not held[int(faces[k])]
+                and (t := surf.fi.terms_at((float(x[k]), float(y[k]))))]
+        if rows:
+            out[int(rec.gid)] = (float(line.y), rows)
+    return out
+
+
 def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 levels: _t.Mapping[int, float], out_rep: "dict | None" = None,
                 floor_reads: "tuple | None" = None) -> list[GroupSeat]:
@@ -547,7 +636,6 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     from ..law.tables import storey_m
     from ..model.group_record import class_counts
     from ..model.planar import face_vertex_set
-    from .group_pads import owned_pads
     from .precedence import view
     rep = out_rep if out_rep is not None else {}
     recs = tuple(getattr(airport, "group_records", None) or ())
@@ -556,16 +644,13 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     unseated = rep.setdefault("unseated", [])
     held_off = rep.setdefault("held_off", [])
     floor_off = rep.setdefault("floor_off", [])
+    listed = rep.setdefault("listed", [])
     door_aloft = rep.setdefault("door_aloft", [])
     if not recs:
         return []
-    seat = [r for r in recs if not r.excepted]
     iso = [r for r in recs if r.cls == "isolated"]
-    skip = frozenset(r.gid for r in recs if r.excepted)
-    cells, stations, groups = _record_maps(airport, seat)
     voted: dict = {}
-    pads = owned_pads(planar, law, airport, groups, skip, cells, root_levels(seat),
-                      voted) if cells else {}
+    seat, skip, cells, stations, pads = _owned(planar, law, airport, recs, voted)
     held_d = _held(planar, law, levels)
     surf = _Surface(planar, law, airport, levels)
     storey = storey_m(law)
@@ -619,6 +704,11 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
             held_off.append({"gid": gid, "z0": round(door[0], 3),
                              "held": [round(z, 3) for z, _c in held],
                              "at": _place(rec, [], to_ll)})
+        if door is not None:
+            # the group's airside contacts (``airport/group_contacts``, spec
+            # airside-serves-groups S1): a door line at no pad level is listed
+            # (owner RULINGS 2026-12-18e (2)); the seat is unchanged
+            _contacts_listed(listed, rec, y_door, own, to_ll)
         paved = (any(s.face == "pavement" for s in rec.perimeter)
                  or any(face_vertex_set(planar, planar.faces[f]) & surf.gs_vertices
                         for p in own for f, _r in p.faces))
@@ -683,6 +773,20 @@ def _later(rec: _t.Any, pids: tuple, how: str, surf: _Surface, to_xy: _t.Callabl
     z = _estimate(rec, surf, to_xy)
     return GroupSeat(int(rec.gid), float("nan") if z is None else round(float(z), 3),
                      source or how, pids, read=how)
+
+
+def _contacts_listed(listed: list, rec: _t.Any, y_door: float, own: _t.Sequence[_t.Any],
+                     to_ll: _t.Callable) -> None:
+    """Append the group's LISTED airside contacts (``airport/group_contacts``:
+    a door line at no pad level, owner RULINGS 2026-12-18e (2)) to ``listed``;
+    ``y_door`` the wall level its seat reads the door line at."""
+    from ..airport.group_contacts import contacts_of
+    for c in contacts_of(rec, [(p.key, p.yk) for p in own], y_door, LEVEL_DZ):
+        if c.listed:
+            listed.append({"gid": int(rec.gid), "kind": c.kind, "y": round(c.y, 3),
+                           "length_m": round(c.length_m, 1), "why": c.listed,
+                           "pads": sorted({round(float(p.yk), 3) for p in own}),
+                           "at": _place(rec, [], to_ll)})
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:
@@ -1011,7 +1115,8 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
     """The say-lines of the rewrite's report: the counts, then one line per
     seat conflict (R6: both zeros, the gap, their cells, where) and per
     unseated group (bar 0: its place)."""
-    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off", "floor_off", "door_aloft")
+    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off", "floor_off", "listed",
+                                  "door_aloft")
                  else v)
             for k, v in rep.items()
             if k != "seats"}
@@ -1023,6 +1128,9 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
                f"{h['held']} at {h['at']}" for h in rep.get("held_off", ()))
     out.extend(f"[{icao}]   floor zero off every wall level: g{h['gid']} z0 {h['z0']} floor "
                f"{h['floor']} at {h['at']}" for h in rep.get("floor_off", ()))
+    out.extend(f"[{icao}]   airside contact listed: g{h['gid']} {h['kind']} y {h['y']} "
+               f"{h['length_m']} m, pads {h['pads']}: {h['why']} at {h['at']}"
+               for h in rep.get("listed", ()))
     out.extend(f"[{icao}]   door line aloft (a storey over every floor): g{h['gid']} y {h['y']} "
                f"z0 {h['z0']} at {h['at']}" for h in rep.get("door_aloft", ()))
     return "\n".join(out)

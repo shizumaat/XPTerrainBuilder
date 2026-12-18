@@ -221,6 +221,10 @@ def test_a_pier_foot_under_the_floor_area_is_never_the_root():
     assert U._root_off_small(c, feet, {**KW, "level_min_m2": 10.0})[0] == -20.13
     car = _cells(_box(0, 0, 8, 5, -0.1, 1.5))               # one small piece: no neighbour
     assert U._root_off_small(car, np.full(9, -0.1), KW)[0] == -0.1
+    # a group standing high on its zero (all of it over 13 m): the small
+    # seat piece joins its neighbour's level, never the authored ground
+    high = _cells(_box(0, 0, 2, 2, 13.65, 14), _box(4, 0, 14, 10, 15.0, 17))
+    assert U._root_off_small(high, np.full(4, 13.65), KW) == (15.0, 0)
 
 
 def test_a_ground_lined_root_is_judged_on_its_own_plane():

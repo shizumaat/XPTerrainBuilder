@@ -561,7 +561,9 @@ def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
     one contact) and never one aloft (``airport/group_contacts``: a door
     line at no pad level is LISTED, 12-18e (2)); which it is, is read ONCE,
     off the map the seat reads its pads on (``full``, where stage 1 solves a
-    map of its own) -- and never of a bridge (every part of it the bridge
+    map of its own; its pads' levels are ``held``'s too: CYYZ Terminal 1's
+    block read -6.0 off the stage-1 map, 0.0 off the full one) -- and never
+    of a bridge (every part of it the bridge
     code's, ``with_planar``): its deck seats it.  A cell nearest a held pad
     reads that pad's datum, which the block's own welds serve.  Read before
     stage 1 solves; a record set the planar stage has not read yet (no
@@ -580,6 +582,10 @@ def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
         airport = with_planar(airport, planar, law)
     seat, _skip, _cells, _st, pads = _owned(planar, law, airport,
                                             tuple(airport.group_records))
+    if said is not None:
+        yk = {(g, p.key): p.yk for g, ps in said.items() for p in ps}
+        pads = {g: [_dc.replace(p, yk=yk.get((g, p.key), p.yk)) for p in ps]
+                for g, ps in pads.items()}
     col = {int(dv): str(ref) for ref, dv in dv_of.items()}
     got: dict[str, tuple[int, float, int]] = {}
     held_f: set[int] = set()

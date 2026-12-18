@@ -133,9 +133,6 @@ _SOURCES = ("airside", "held", "groundside", "ground", "isolated")
 REPORT_KEY = "group_seat"
 #: two pins on one vertex further apart than this leave it unpinned (m)
 SAME_M = 0.01
-#: a wall level confirms the group's floor zero within the visibility bar
-#: on ground and objects (owner RULINGS 2026-09-12y, 12-07d)
-_FLOOR_DOOR_M = 0.5
 GEN = "group_seat"
 #: a HARD head at the pad's own tier (``[design] hard_rulings``, the relax
 #: order's pad row): the head ``group_level``'s pins carry
@@ -357,15 +354,13 @@ def _door_seat(surf: _Surface, rec: _t.Any, held_d: _t.Mapping[int, float]
 
 
 def _floor_door(door: tuple, rec: _t.Any, f: float) -> "tuple | None":
-    """:func:`_door_seat`'s seat re-read on the airside-facing wall level
-    (the door line or one of its ``others`` of :data:`MULTI_MIN` cells) that
-    stands ``z0`` within :data:`_FLOOR_DOOR_M` of the floor zero ``f``
-    (module doc, rule 1), or ``None`` when none does."""
-    line = rec.door_line
-    a = door[0] + float(line.y)
-    ys = [float(line.y)] + [float(y) for y, k in (line.others or ()) if int(k) >= MULTI_MIN]
-    y = min(ys, key=lambda v: abs(a - v - f))
-    return None if abs(a - y - f) > _FLOOR_DOOR_M else (a - y, *door[1:])
+    """:func:`_door_seat`'s seat re-read on the wall level
+    ``airport/group_contacts.door_y`` picks for the floor zero ``f`` (module
+    doc, rule 1), or ``None`` when no wall level confirms it."""
+    from ..airport.group_contacts import door_y
+    a = door[0] + float(rec.door_line.y)
+    y = door_y(rec.door_line, a, f, MULTI_MIN)
+    return None if y is None else (a - y, *door[1:])
 
 
 def _seat_of(surf: _Surface, st: list, cs: list, door: "tuple | None", held: list,
@@ -539,6 +534,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     unseated = rep.setdefault("unseated", [])
     held_off = rep.setdefault("held_off", [])
     floor_off = rep.setdefault("floor_off", [])
+    listed = rep.setdefault("listed", [])
     if not recs:
         return []
     seat = [r for r in recs if not r.excepted]
@@ -569,6 +565,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
         held = [(next(held_d[f] for f, _r in p.faces if f in held_d) - p.yk, p.cells)
                 for p in hp]
         door = _door_seat(surf, rec, held_d)
+        y_shift = 0.0                  # the floor zero's wall level less the modal one
         if door is not None and gid in floor:
             on = _floor_door(door, rec, floor[gid])
             if on is None:
@@ -576,6 +573,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                                   "at": _place(rec, [], to_ll)})
             else:
                 rep["floor_door"] += int(abs(on[0] - door[0]) > 1e-9)
+                y_shift = door[0] - on[0]
                 door = on
         if door is None:
             bad = _conflict(gid, _witnesses(None, [
@@ -592,6 +590,11 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
             held_off.append({"gid": gid, "z0": round(door[0], 3),
                              "held": [round(z, 3) for z, _c in held],
                              "at": _place(rec, [], to_ll)})
+        if door is not None:
+            # the group's airside contacts (``airport/group_contacts``, spec
+            # airside-serves-groups S1): a door line at no pad level is listed
+            # (owner RULINGS 2026-12-18e (2)); the seat is unchanged
+            _contacts_listed(listed, rec, float(rec.door_line.y) + y_shift, own, to_ll)
         paved = (any(s.face == "pavement" for s in rec.perimeter)
                  or any(face_vertex_set(planar, planar.faces[f]) & surf.gs_vertices
                         for p in own for f, _r in p.faces))
@@ -656,6 +659,20 @@ def _later(rec: _t.Any, pids: tuple, how: str, surf: _Surface, to_xy: _t.Callabl
     z = _estimate(rec, surf, to_xy)
     return GroupSeat(int(rec.gid), float("nan") if z is None else round(float(z), 3),
                      source or how, pids, read=how)
+
+
+def _contacts_listed(listed: list, rec: _t.Any, y_door: float, own: _t.Sequence[_t.Any],
+                     to_ll: _t.Callable) -> None:
+    """Append the group's LISTED airside contacts (``airport/group_contacts``:
+    a door line at no pad level, owner RULINGS 2026-12-18e (2)) to ``listed``;
+    ``y_door`` the wall level its seat reads the door line at."""
+    from ..airport.group_contacts import contacts_of
+    for c in contacts_of(rec, [(p.key, p.yk) for p in own], y_door, LEVEL_DZ):
+        if c.listed:
+            listed.append({"gid": int(rec.gid), "kind": c.kind, "y": round(c.y, 3),
+                           "length_m": round(c.length_m, 1), "why": c.listed,
+                           "pads": sorted({round(float(p.yk), 3) for p in own}),
+                           "at": _place(rec, [], to_ll)})
 
 
 def _row_vertices(row: _t.Any) -> tuple[int, ...]:
@@ -984,7 +1001,7 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
     """The say-lines of the rewrite's report: the counts, then one line per
     seat conflict (R6: both zeros, the gap, their cells, where) and per
     unseated group (bar 0: its place)."""
-    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off", "floor_off") else v)
+    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off", "floor_off", "listed") else v)
             for k, v in rep.items()
             if k != "seats"}
     out = [f"[{icao}] group seats (RULINGS 2026-12-04a/b, 12-07a (4)): {keep}"]
@@ -995,6 +1012,9 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
                f"{h['held']} at {h['at']}" for h in rep.get("held_off", ()))
     out.extend(f"[{icao}]   floor zero off every wall level: g{h['gid']} z0 {h['z0']} floor "
                f"{h['floor']} at {h['at']}" for h in rep.get("floor_off", ()))
+    out.extend(f"[{icao}]   airside contact listed: g{h['gid']} {h['kind']} y {h['y']} "
+               f"{h['length_m']} m, pads {h['pads']}: {h['why']} at {h['at']}"
+               for h in rep.get("listed", ()))
     return "\n".join(out)
 
 

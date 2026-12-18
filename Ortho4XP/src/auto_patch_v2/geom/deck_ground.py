@@ -188,6 +188,15 @@ def end_inner_strip(e, depth: float, ring) -> Polygon:
     return band if ring is None else band.intersection(ring.buffer(depth, join_style="mitre"))
 
 
+def under_end_bank(e, law, ring) -> Polygon:
+    """The bank under a GRADED end's own deck end (:func:`_free_footprint`):
+    :func:`end_inner_strip` as deep as the end's bank is wide outside it,
+    ``max(bank_min_width_m, gap / bank_slope)`` (``[design]``)."""
+    de = law.tables.emit.design
+    w = max(float(de.bank_min_width_m), float(e.gap) / float(de.bank_slope))
+    return end_inner_strip(e, w, ring)
+
+
 def _end_band(e, depth: float, half: float) -> Polygon:
     """The band ``-0.5 .. depth + 0.5`` m along an end's outward tangent,
     ``half`` metres each side of its end line's middle (rule 4: no toe
@@ -249,7 +258,7 @@ def _free_footprint(st, law) -> dict:
                 # off it at the bank's slope both ways, never a cliff of the
                 # end's gap under the deck's end edge (KATL Bridge1 end b once
                 # no pad stands under it, 12-18a B8); its toe is on the DEM
-                under.append(end_inner_strip(e, w, ring))
+                under.append(under_end_bank(e, law, ring))
             banks.append(end_corridor(e, line, hw + w))
         apron = apron.difference(taken)
         # the ground off the end line's own ends (the bank's edge along the

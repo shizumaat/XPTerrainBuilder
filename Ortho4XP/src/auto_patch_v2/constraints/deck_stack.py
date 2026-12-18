@@ -40,7 +40,8 @@ the path's and the path's from the end line's middle) at path distance
 ``s`` that no road
 ramp owns (no road ribbon, no airside, no structure, no slab) stands in
 ``[P(s) - deck_flush_m, P(s)]``, ``P(s) = zero + top - grade (s - step)``,
-dropped where ``P(s) <= DEM + deck_flush_m``: the slab's own R1 band carried
+dropped where ``P(s) <= DEM + deck_flush_m``, and under the deck's own end
+at ``[design] bank_slope`` (:func:`_under_end_rows`): the slab's own R1 band carried
 down the ramp at the design grade (#2065 R6 knee, KBNA XB 2026-11-15: a
 ``visual_m / 2`` floor let the solve drop the whole 0.125 m in the first
 metres past the slab -- 7.3-8.5 % over s = 5-10 m against the ruled 5 %,
@@ -206,6 +207,49 @@ def _road_or_hard(planar: PlanarMap, law: Law, roads: bool = True) -> set[int]:
     return out
 
 
+def _under_end_rows(planar: PlanarMap, law: Law, st, axy, allv, skip) -> list[Row]:
+    """R6 under the deck: every vertex of a GRADED end's bank under its own
+    deck end (``geom/deck_ground.under_end_bank``) ``t`` metres in from
+    the end line stands in ``[P - deck_flush_m, P]``, ``P = zero + top -
+    bank_slope t`` (``[design]``), dropped where ``P <= DEM + deck_flush_m``:
+    the ground comes off the end at the bank's slope, never the end's gap
+    in one step (owner 2026-12-18 "grading meets bridge ends smoothly")."""
+    import shapely
+    from shapely.geometry import Polygon
+
+    from ..geom.deck_ground import under_end_bank
+    br = law.tables.structures.bridge
+    flush = float(br.deck_flush_m)
+    grid = float(law.tables.emit.identity.min_distinct_spacing_m)
+    slope = float(law.tables.emit.design.bank_slope)
+    decks = {d.object_id: d for d in st.decks if len(d.ring) >= 3}
+    best: dict[int, tuple[float, str]] = {}
+    for e in st.graded_ends():
+        d = decks.get(e.object_id)
+        if d is None or getattr(e, "airside_run", 0.0) or len(e.stations) < 1:
+            continue
+        zone = under_end_bank(e, law, Polygon(d.ring))
+        if zone.is_empty:
+            continue
+        mx = sum(p[0] for p in e.stations) / len(e.stations)
+        my = sum(p[1] for p in e.stations) / len(e.stations)
+        ox, oy = float(e.out[0]), float(e.out[1])
+        inside = shapely.contains_xy(zone.buffer(grid), axy[:, 0], axy[:, 1])
+        for k in np.flatnonzero(inside).tolist():
+            v = allv[k]
+            vx = planar.vertices[v]
+            if v in skip or vx.dem_z is None:
+                continue
+            t = max(0.0, -((vx.xy[0] - mx) * ox + (vx.xy[1] - my) * oy))
+            p = float(st.zero_z) + float(e.top) - slope * t
+            if p <= float(vx.dem_z) + flush:
+                continue
+            if v not in best or p > best[v][0]:
+                best[v] = (p, f"{e.object_id} end {e.side} under its end")
+    return [Band(v, p - flush, p, Source(GEN, RIGID, (st.id, part.split(" ")[0], part)))
+            for v, (p, part) in sorted(best.items())]
+
+
 def _bridge_rows(planar: PlanarMap, law: Law, st, roads) -> list[Row]:
     """A FREE / KEPT stack's R1, R3 and R6 (module doc)."""
     import shapely
@@ -327,6 +371,7 @@ def _bridge_rows(planar: PlanarMap, law: Law, st, roads) -> list[Row]:
     for v, (p, part) in sorted(r6.items()):
         rows.append(Band(v, p - flush, p, Source(GEN, RIGID, (st.id, part.split(" ")[0],
                                                               part))))
+    rows += _under_end_rows(planar, law, st, axy, allv, skip | set(r6))
     # #2062 R5: a road run out past an end line over the airside
     from .deck_runout import runout_rows
     rows += runout_rows(planar, law, st, GEN, RIGID, skip | set(r6))

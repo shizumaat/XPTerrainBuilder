@@ -200,6 +200,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.outline_decks",
         "auto_patch_v2.airport.outline_groups",
         "auto_patch_v2.airport.outline_links",
+        "auto_patch_v2.airport.flat_pack",
+        "auto_patch_v2.airport.written_pieces",
         "auto_patch_v2.airport.outline_nodes",
         "auto_patch_v2.airport.outline_support",
         "auto_patch_v2.airport.trench_bands",
@@ -548,6 +550,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.outline_decks",
         "auto_patch_v2.airport.outline_groups",
         "auto_patch_v2.airport.outline_links",
+        "auto_patch_v2.airport.flat_pack",
+        "auto_patch_v2.airport.written_pieces",
         "auto_patch_v2.airport.outline_nodes",
         "auto_patch_v2.airport.outline_support",
         "auto_patch_v2.airport.trench_bands",
@@ -1108,6 +1112,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.outline_decks",
         "auto_patch_v2.airport.outline_groups",
         "auto_patch_v2.airport.outline_links",
+        "auto_patch_v2.airport.flat_pack",
+        "auto_patch_v2.airport.written_pieces",
         "auto_patch_v2.airport.outline_nodes",
         "auto_patch_v2.airport.outline_support",
         "auto_patch_v2.airport.trench_bands",
@@ -1362,6 +1368,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.outline_decks",
         "auto_patch_v2.airport.outline_groups",
         "auto_patch_v2.airport.outline_links",
+        "auto_patch_v2.airport.flat_pack",
+        "auto_patch_v2.airport.written_pieces",
         "auto_patch_v2.airport.outline_nodes",
         "auto_patch_v2.airport.outline_support",
         "auto_patch_v2.airport.trench_bands",
@@ -1689,6 +1697,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.outline_decks",
         "auto_patch_v2.airport.outline_groups",
         "auto_patch_v2.airport.outline_links",
+        "auto_patch_v2.airport.flat_pack",
+        "auto_patch_v2.airport.written_pieces",
         "auto_patch_v2.airport.outline_nodes",
         "auto_patch_v2.airport.outline_support",
         "auto_patch_v2.airport.trench_bands",
@@ -4353,6 +4363,8 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
                                                     "airport.outline_links "
                                                     "airport.outline_nodes airport.agp_pieces "
                                                     "airport.outline_support "
+                                                    "airport.flat_pack law.inset_class "
+                                                    "airport.written_pieces "
                                                     "law.outline_groups_schema")}))
 # #2324 (RULINGS 2026-11-29a/c): the helicopter apron (constraints/helipad_apron)
 # is read by the airside frames, so every stage that reaches them keys on it and

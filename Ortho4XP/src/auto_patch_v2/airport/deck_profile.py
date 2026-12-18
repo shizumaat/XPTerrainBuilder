@@ -106,7 +106,11 @@ group gave it, and is listed.  A GUIDEWAY span is the exception (RULINGS
 change, and the objects are not designed accurately, so we should allow the
 steeper grade"): it tilts to its station nodes whatever the grade and is
 listed ``over_cap`` (``warp_guideway_over_cap``); between two nodes the
-bend keeps the cap where it can.
+bend keeps the cap where it can.  The exception is for RAIL members only
+(master ruling 2026-12-18 on lane lhecarail2): a span whose plan lies
+mostly on BUILDING bodies (an enclosed walkway or a terminal wing the link
+law read as a guideway, :func:`_rail_span`) keeps the cap and is refused
+over it, as every other deck.
 
 FEET (owner 2026-11-17T20:43Z: "a pier foot may stretch by at most
 3 m").  After the warp a group member's ground-contact foot floating more
@@ -883,7 +887,8 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
                           "zero": round(z0, 3), "refused": "nodes"})
             counts["warp_refused_nodes"] = counts.get("warp_refused_nodes", 0) + 1
             continue
-        _warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True)
+        _warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True,
+                    over_cap=_rail_span(pieces, ks, xy))
         table[-1]["guideway"] = True
         if held:
             table[-1]["held"] = held
@@ -891,12 +896,24 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
                 table[-1]["held_d"] = round(nodes[0][0], 3)
 
 
+def _rail_span(pieces: _t.Sequence[_Piece], ks: _t.Sequence[int], xy: _t.Callable) -> bool:
+    """A guideway span of RAIL members (module doc, GRADE CAP): the larger
+    share of its bodies' plan is on bodies that are not ``building``."""
+    area = {True: 0.0, False: 0.0}
+    for k in ks:
+        a = sum(g.area for g, _p in _polys_of(pieces[k], xy))
+        area[pieces[k].body.body_class == "building"] += a
+    return area[False] > area[True]
+
+
 def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet: list,
-                z0: float, law: _WarpLaw, to_ground: bool = False) -> None:
+                z0: float, law: _WarpLaw, to_ground: bool = False,
+                over_cap: bool = False) -> None:
     """One group read and, unless refused, warped (module doc): its table
     row appended, its bodies written with their track in ``ctx.splits``;
     ``to_ground`` (a guideway span): its feet stretch to the ground with no
-    cap (module doc, FEET)."""
+    cap (module doc, FEET); ``over_cap`` (a guideway span of rail members,
+    :func:`_rail_span`): tilted to its nodes over the grade cap, listed."""
     splits, pieces, xy, xy_inv = ctx.splits, ctx.pieces, ctx.xy, ctx.xy_inv
     surface, counts, table, changed = ctx.surface, ctx.counts, ctx.table, ctx.changed
     row = {"group": gid, "bodies": len(ks), "zero": round(z0, 3),
@@ -919,7 +936,7 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
     if not why:
         g = _grade(track)
         row["grade"] = round(g, 4)
-        if g > law.grade_max and to_ground:
+        if g > law.grade_max and over_cap:
             # 12-17b AMENDED (owner 2026-12-18T07:01Z): a guideway span
             # tilts to its station nodes whatever the grade; listed over it
             row["over_cap"] = True

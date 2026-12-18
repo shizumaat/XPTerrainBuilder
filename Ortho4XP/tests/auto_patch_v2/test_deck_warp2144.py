@@ -348,12 +348,38 @@ def test_a_guideway_span_steeper_than_the_rail_cap_tilts_to_its_stations_and_is_
     splits = [_Rec(_LA0, _LO0, 0.0, (None,)) for _ in range(3)]
     ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
                    None, counts, table, set())
-    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True)
+    assert DP._rail_span(ps, ks, xy)
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True,
+                   over_cap=DP._rail_span(ps, ks, xy))
     (row,) = table
     assert "refused" not in row and row["over_cap"] and row["grade"] > law.grade_max
     assert counts["warp_guideway_over_cap"] == 1 and counts["deck_warp_groups"] == 1
     track = dict(splits[1].bodies[0]["warp"])["track"]
     assert abs(track[0][2] - (-1.0)) <= 0.05 and abs(track[-1][2] - 9.0) <= 0.05
+
+
+def test_a_guideway_span_of_building_bodies_keeps_the_rail_cap(monkeypatch):
+    # master ruling 2026-12-18 (lane lhecarail2): the over-cap tilt is for
+    # RAIL members only; a span whose plan is mostly building bodies (a
+    # terminal wing the link law read as a guideway) is refused over the cap
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    monkeypatch.setattr(DP, "_has_anim", lambda m: False)
+    monkeypatch.setattr(DP, "named_body", lambda m, b, **k: k)
+    ps, law = _gw_pieces(110.0), _gw_law()
+    ps[1] = dataclasses.replace(ps[1], body=NS(**{**vars(ps[1].body), "body_class": "building"}))
+    xy = local_metres(_LA0, _LO0)
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    assert not DP._rail_span(ps, ks, xy)
+    counts, table = {}, []
+    splits = [_Rec(_LA0, _LO0, 0.0, (None,)) for _ in range(3)]
+    ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
+                   None, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True,
+                   over_cap=DP._rail_span(ps, ks, xy))
+    (row,) = table
+    assert row["refused"] == "grade" and "over_cap" not in row
+    assert counts == {"warp_refused_grade": 1}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -404,6 +430,7 @@ def test_a_station_of_another_anchor_gives_the_span_no_node():
     (_gid, _ks, nodes, _r, _z0), = guideway_groups(ps, _gw_spans(), local_metres(_LA0, _LO0),
                                                     _gw_law(), set())
     assert [c for _d, _g, c in nodes] == [0]       # warp_decks lists it: refused "nodes"
+
 
 
 # ── guideway misses spec 2026-12-17 rule J: one node per station; a line

@@ -683,6 +683,22 @@ def test_i_a_core_on_piers_between_two_spans_is_a_line_node(tmp_path):
     assert g_node not in v.outline.masks                                # no outline, no pad
 
 
+def test_i_a_terminus_on_piers_met_by_one_span_is_a_line_node(tmp_path):
+    # master decision 2026-12-18 (a) (owner asked): a TERMINUS -- a core on
+    # piers at the end of the line, met by ONE guideway span -- is a line
+    # node too, seated level at its authored zero, never by its deep piers
+    node = [(100.0, 190.0, 9.0, 10.0, -32.0, -10.0)]
+    node_piers = [(x, x + 1.0, -15.0, 8.0, -21.0, -20.0) for x in np.arange(105.0, 190.0, 15.0)]
+    objs = [("a", [STA_A]), ("deck", [(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]),
+            ("node", node), ("piers", _pier_row(45.0, 100.0) + node_piers)]
+    v, verdicts, g, links = _line(tmp_path, objs, at_x=150.0)
+    spans = [x for x in verdicts if x.guideway]
+    nodes = [x for x in verdicts if x.line_node]
+    assert len(spans) == 1 and len(nodes) == 1
+    g_node = int(nodes[0].resource.split(":g")[1])
+    assert g_node not in v.outline.masks                                # no outline, no pad
+
+
 def test_i_a_core_on_piers_beside_a_building_is_no_line_node(tmp_path):
     # rule I (4): within the min gap of a building it is that building's
     # stub, not a piece of the line

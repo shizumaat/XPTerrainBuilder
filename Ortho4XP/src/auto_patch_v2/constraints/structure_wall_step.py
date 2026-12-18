@@ -15,7 +15,8 @@ north wall to its floor, holding the floor at 339.75 m against the 5.1 m
 clearance's 337.55 m).
 
 A row is ACROSS the wall when one end is on the structure's floor (its
-ramp faces' vertices) and the other is not, and the segment between them
+ramp faces' vertices) and the other is not, neither end on airside
+pavement (airside is king), and the segment between them
 runs inside one of its wall faces -- through the band, or along its end
 from crest to floor.  Such a row keeps its kind and its source but is
 bounded at the WALL'S OWN HEIGHT (the bore's depth, ``Tunnel.depth_m``, else the bore law's
@@ -81,6 +82,12 @@ def structure_wall_step(planar: PlanarMap, law: Law, cs: ConstraintSet
     from shapely.geometry import LineString
     from shapely.strtree import STRtree
     tree = STRtree([g for g, _f, _h in walls])
+    # airside is king: a row with an end on airside pavement (a runway,
+    # taxi or apron family face) is never touched
+    roles = law.tables.precedence.roles
+    paved = {r for r, v in roles.items() if v.side == "airside" and v.family != "none"}
+    airside = {v for f in planar.faces.values() if f.role in paved
+               for v in planar.ring_vertices(f.ring)}
     #: a segment "runs inside" a wall face past the identity grid's half
     reach = 0.5 * float(law.tables.emit.identity.min_distinct_spacing_m)
     vx = planar.vertices
@@ -89,7 +96,8 @@ def structure_wall_step(planar: PlanarMap, law: Law, cs: ConstraintSet
         best = None
         for i, a in enumerate(vs):
             for b in vs[i + 1:]:
-                if a not in vx or b not in vx or vx[a].xy == vx[b].xy:
+                if a not in vx or b not in vx or vx[a].xy == vx[b].xy \
+                        or a in airside or b in airside:
                     continue
                 seg = LineString([vx[a].xy, vx[b].xy])
                 for k in tree.query(seg, predicate="intersects"):

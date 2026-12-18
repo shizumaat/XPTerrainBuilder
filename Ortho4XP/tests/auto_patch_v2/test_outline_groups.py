@@ -696,25 +696,6 @@ def test_i_a_terminus_on_piers_met_by_one_span_is_no_line_node(tmp_path):
     assert not any(x.line_node for x in verdicts)
 
 
-def test_l_a_part_mostly_on_a_ground_stretch_keeps_its_cell():
-    # master 2026-12-18 (rule L refinement): a part whose plan lies most on
-    # a GROUND STRETCH (rule H, at grade) of a cut guideway piece stays with
-    # its own cell's group (the station); one mostly on the elevated piece
-    # goes to the span
-    from auto_patch_v2.airport.outline_decks import _key
-    from auto_patch_v2.airport.outline_groups import _majority
-    lm = np.ones((4, 10), np.int32)
-    lm[:, 3:] = 2                                   # 1 station, 2 the cut span
-    flat = np.zeros(lm.shape, bool)
-    flat[:, 3:6] = True                             # its at-grade stretch
-    near = np.indices(lm.shape)
-    cells = [[(1, 2), (1, 3), (1, 4), (1, 5)], [(1, 2), (1, 6), (1, 7), (1, 8), (1, 9)]]
-    keys = np.array([_key(np.array([r]), np.array([c]))[0] for p in cells for r, c in p])
-    pc = (np.array([10, 11]), np.array([0, 4, 9]), keys, np.ones(9))
-    sub, cross = _majority(pc, np.array([10, 11]), np.array([1, 1]), lm, near, 0, 0, {2}, flat)
-    assert sub.tolist() == [1, 2] and not cross
-
-
 def test_i_a_core_on_piers_beside_a_building_is_no_line_node(tmp_path):
     # rule I (4): within the min gap of a building it is that building's
     # stub, not a piece of the line

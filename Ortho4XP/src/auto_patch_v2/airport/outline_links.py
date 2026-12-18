@@ -68,10 +68,6 @@ On one group's mask on the ``[outline_groups] link_grid_m`` grid:
   2026-12-18, mechanism refinement of decision (a): a building met by one
   sky bridge passes every other test of the rule, and no target terminus
   was a node).
-* A GROUND STRETCH's parts stay with their building (rule L, master
-  2026-12-18): :func:`split` returns the stretches' cells, and a part
-  whose plan lies there keeps the group of its own cell
-  (``outline_groups._majority``).
 
 The prototype the owner reviewed (``frames/planoutline/links.py``) gave
 two cut links of one group ONE label; here each is its own group (13a:
@@ -196,13 +192,10 @@ def _body(cells: np.ndarray, oy: int, ox: int, support: "_t.Callable | None",
 
 
 def _reads(rl: np.ndarray, regs: _t.Iterable[int], oy: int, ox: int, ground: _t.Callable,
-           column: "_t.Callable | None", r: _LinkRules,
-           stretch: "np.ndarray | None" = None) -> dict[int, tuple]:
+           column: "_t.Callable | None", r: _LinkRules) -> dict[int, tuple]:
     """Per link of ``regs`` its columns ``(body cells, share standing over a
-    storey, share of supports, supports, median support m², runs)`` (module
-    doc; ``outline_support.column_reader``); none without ``column``.  Each
-    link's GROUND STRETCHES (rule H) are or-ed into ``stretch`` (``rl``'s
-    shape) when given."""
+    storey, share of supports, supports, median support m²)`` (module doc;
+    ``outline_support.column_reader``); none without ``column``."""
     from scipy import ndimage as ndi
     regs = list(regs)
     if column is None or not regs:
@@ -231,30 +224,27 @@ def _reads(rl: np.ndarray, regs: _t.Iterable[int], oy: int, ox: int, ground: _t.
         body = int((m & has).sum())
         lab, n = ndi.label(m & reach, np.ones((3, 3)))
         sz = np.bincount(lab.ravel())[1:] if n else np.zeros(0)
-        runs, flat = _runs(m, has, held, lab, n, r)
-        if stretch is not None:
-            stretch[y0:y1, x0:x1] |= flat
         out[reg] = (body, float((m & stand).sum()) / body if body else 0.0,
                     float((m & has & held).sum()) / body if body else 1.0, int(n),
-                    float(np.median(sz)) * cell if n else 0.0, runs)
+                    float(np.median(sz)) * cell if n else 0.0,
+                    _runs(m, has, held, lab, n, r))
     return out
 
 
 def _runs(m: np.ndarray, has: np.ndarray, held: np.ndarray, lab: np.ndarray, n: int,
-          r: _LinkRules) -> tuple[tuple, np.ndarray]:
-    """``(runs, stretches)``: GUIDEWAY RUNS (spec 2026-12-17 rule H): a
-    region's supports longer than ``link_min_gap_m`` are GROUND STRETCHES
-    (track at grade, an embankment, an abutment), not piers; with them and
-    what they enclose taken out (``stretches``, cells of ``m``), each
-    8-connected piece left is a RUN ``(length m, piers, support share, body
-    cells, guideway)``.  ``()`` when the region has no ground stretch: it is
-    one run, read whole."""
+          r: _LinkRules) -> tuple:
+    """GUIDEWAY RUNS (spec 2026-12-17 rule H): a region's supports longer
+    than ``link_min_gap_m`` are GROUND STRETCHES (track at grade, an
+    embankment, an abutment), not piers; with them and what they enclose
+    taken out, each 8-connected piece left is a RUN ``(length m, piers,
+    support share, body cells, guideway)``.  ``()`` when the region has no
+    ground stretch: it is one run, read whole."""
     from scipy import ndimage as ndi
 
     from .deck_profile import plan_extent
-    ground = np.zeros(m.shape, bool)
     if not n:
-        return (), ground
+        return ()
+    ground = np.zeros(m.shape, bool)
     for k, sl in enumerate(ndi.find_objects(lab), start=1):
         if sl is None:
             continue
@@ -262,9 +252,8 @@ def _runs(m: np.ndarray, has: np.ndarray, held: np.ndarray, lab: np.ndarray, n: 
         if plan_extent(np.column_stack((ys, xs)))[0] > r.min_gap:
             ground[sl] |= lab[sl] == k
     if not ground.any():
-        return (), ground
-    flat = m & ndi.binary_fill_holes(ground)
-    rl2, k2 = ndi.label(m & ~flat, np.ones((3, 3)))
+        return ()
+    rl2, k2 = ndi.label(m & ~ndi.binary_fill_holes(ground), np.ones((3, 3)))
     out = []
     for j, sl in enumerate(ndi.find_objects(rl2), start=1):
         if sl is None:
@@ -278,7 +267,7 @@ def _runs(m: np.ndarray, has: np.ndarray, held: np.ndarray, lab: np.ndarray, n: 
         col = (body, 0.0, share, piers)
         out.append((round(length * r.grid_m, 1), piers, round(share, 3), body,
                     length > r.min_gap and on_piers(col, r.pier_max)))
-    return tuple(out), flat
+    return tuple(out)
 
 
 def _guideway(col: tuple, r: _LinkRules) -> bool:
@@ -410,8 +399,8 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
           ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
           r: _LinkRules, support: "_t.Callable | None" = None,
           column: "_t.Callable | None" = None
-          ) -> "tuple[np.ndarray | None, list[_Link], tuple[int, ...], np.ndarray | None]":
-    """``(map, links, line nodes, ground stretches)`` of one group's ``mask`` (its box on the global
+          ) -> "tuple[np.ndarray | None, list[_Link], tuple[int, ...]]":
+    """``(map, links, line nodes)`` of one group's ``mask`` (its box on the global
     grid, top-left cell ``(oy, ox)``): ``map`` the box's cells labelled
     1.. by the new groups (0 outside the mask) or ``None`` when the group
     does not split; ``level`` the pack's own level on the global
@@ -421,19 +410,17 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
     ``column(rows, cols)`` the bodies' columns there
     (``outline_support.column_reader``; ``None``: no link stands, none is a
     guideway) (module doc); ``line nodes`` the labels of ``map`` that are
-    LINE NODES (rule I); ``ground stretches`` the box's cells of the links'
-    GROUND STRETCHES (rule H; ``None`` with no map)."""
+    LINE NODES (rule I)."""
     from scipy import ndimage as ndi
     got = _regions(mask, r)
     if got is None:
-        return None, [], (), None
+        return None, [], ()
     pad, mk, ol, ids, keep, rl, touch = got
     oy, ox = oy - pad, ox - pad
     need = _needs(ol, ids, r, oy, ox, level, ground)
     low = {reg: min((need[i] for i in t if need[i] is not None), default=None)
            for reg, t in touch.items() if len(t) >= 2}
-    flat = np.zeros(mk.shape, bool)
-    cols = _reads(rl, low, oy, ox, ground, column, r, flat)
+    cols = _reads(rl, low, oy, ox, ground, column, r)
     guide = {reg for reg, c in cols.items() if _guideway(c, r)}
     cand = _node_candidates(ol, ids, touch, r)
     read = _sunk(rl, low, r, oy, ox, level, ground, support, cols)
@@ -486,7 +473,7 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
                           own, (b[0] * a, b[1] * a, b[2] * a), deep,
                           cols.get(reg, ()), reg in guide))
     if len(roots) < 2 and not sunk:
-        return None, links, (), None
+        return None, links, ()
     lm = np.zeros(mk.shape, np.int32)
     for i in ids:
         lm[ol == i] = 1 + roots.index(f(i))
@@ -499,6 +486,5 @@ def split(mask: np.ndarray, oy: int, ox: int, level: np.ndarray,
     for reg, lab in cut_label.items():
         lm[rl == reg] = lab
     lm[~mk | gone] = 0
-    box = (slice(pad, pad + mask.shape[0]), slice(pad, pad + mask.shape[1]))
-    return (lm[box], links, tuple(sorted({1 + roots.index(f(i)) for i in nodes})),
-            flat[box] & (lm[box] > 0))
+    return (lm[pad:pad + mask.shape[0], pad:pad + mask.shape[1]], links,
+            tuple(sorted({1 + roots.index(f(i)) for i in nodes})))

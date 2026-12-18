@@ -381,9 +381,8 @@ class _Ctx:
                     for r in records for m in r.members}
         # owner RULINGS 2026-12-18a B4: the free-standing structure rows of
         # mixed groups (``airport/structure_rows``) the bridge code seats
-        from .structure_rows import FREE_RELATION
-        self.structure = frozenset(str(m.row) for r in records for m in r.members
-                                   if m.relation == FREE_RELATION)
+        from .structure_rows import free_rows
+        self.structure = free_rows(records)
         self.surface, self.tol_m, self.reach_m, self.write = surface, tol_m, reach_m, write
         self.storey_m, self.touch_m = storey_m, touch_m
         self.plan, self.groups = plan, None

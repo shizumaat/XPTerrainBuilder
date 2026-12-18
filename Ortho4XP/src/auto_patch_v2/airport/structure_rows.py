@@ -26,7 +26,7 @@ import dataclasses as _dc
 import typing as _t
 
 __all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "kinds", "free_standing",
-           "apply"]
+           "apply", "free_rows"]
 
 #: the plate kinds a bridge reader publishes (``rebake_inputs`` deck,
 #: overpass and edge plates, ``cut_portal_seat`` cut bridge, ``free_bridge``)
@@ -123,3 +123,11 @@ def apply(records: _t.Sequence, structure: _t.Mapping[str, str],
             r = _dc.replace(r, members=mem)
         out.append(r)
     return tuple(out), classes, tuple(sorted(routed))
+
+
+def free_rows(records: _t.Iterable) -> frozenset[str]:
+    """The rows B4 routed out of their mixed group (the published records'
+    :data:`FREE_RELATION` members): G4 leaves them to the chain, and the
+    chain seats them by their own class, never by that group's zero."""
+    return frozenset(str(m.row) for r in records for m in r.members
+                     if m.relation == FREE_RELATION)

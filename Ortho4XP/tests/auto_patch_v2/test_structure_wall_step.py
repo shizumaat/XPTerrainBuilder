@@ -19,7 +19,8 @@ _XY = {0: (5.0, 10.0), 1: (15.0, 10.0), 2: (5.0, 25.0), 3: (15.0, 25.0), 4: (15.
 
 
 def _run(rows, monkeypatch):
-    monkeypatch.setattr(sws, "_walls", lambda planar, law: [(box(9.8, 0.0, 10.2, 20.0), _FLOOR, 5.1)])
+    wall = (box(9.8, 0.0, 10.2, 20.0), _FLOOR, 5.1)
+    monkeypatch.setattr(sws, "_walls", lambda planar, law: [wall])
     planar = SimpleNamespace(vertices={v: SimpleNamespace(xy=p) for v, p in _XY.items()})
     return sws.structure_wall_step(planar, LAW, ConstraintSet.from_rows(rows))
 

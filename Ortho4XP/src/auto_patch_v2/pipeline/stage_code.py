@@ -4712,7 +4712,9 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 # structure rows' reader and the records it reads
 for _stage in ("road_profile", "channels", "classify", "shapes", "planar", "jetway_strip",
                "constraints.assembly", "verify", "emit", "solve", "late_solve", "late_cut"):
-    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
-        "airport.structure_rows" + (" model.deck_stack" if _stage in ("road_profile", "jetway_strip")
-                                    else "") + (" model.group_record" if _stage == "road_profile"
-                                                else ""))}))
+    _more = "airport.structure_rows"
+    if _stage in ("road_profile", "jetway_strip"):
+        _more += " model.deck_stack"
+    if _stage == "road_profile":
+        _more += " model.group_record"
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_more)}))

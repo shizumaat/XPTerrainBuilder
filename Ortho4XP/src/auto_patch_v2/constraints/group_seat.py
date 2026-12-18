@@ -545,7 +545,8 @@ def _owned(planar: PlanarMap, law: Law, airport: _t.Any, recs: _t.Sequence[_t.An
 
 
 def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
-                     dv_of: _t.Mapping[str, int]) -> tuple[dict, dict]:
+                     dv_of: _t.Mapping[str, int],
+                     full: "PlanarMap | None" = None) -> tuple[dict, dict]:
     """THE GROUPS' AIRSIDE CONTACTS STAGE 1 SERVES (spec
     ``airside-serves-groups-20261218`` §3.1-3.2; owner RULINGS 2026-12-18e:
     the airside serves each group as ONE rigid set): ``(held, doors)``.
@@ -558,21 +559,27 @@ def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
     :data:`_DOOR_NEAR_M`, the spots :func:`_door_seat` reads) -- only a door
     line at one of the group's pad levels (a pad-less group's door is its
     one contact) and never one aloft (``airport/group_contacts``: a door
-    line at no pad level is LISTED, 12-18e (2)).  A cell nearest a held pad
+    line at no pad level is LISTED, 12-18e (2)); which it is, is read ONCE,
+    off the map the seat reads its pads on (``full``, where stage 1 solves a
+    map of its own) -- and never of a bridge (every part of it the bridge
+    code's, ``with_planar``): its deck seats it.  A cell nearest a held pad
     reads that pad's datum, which the block's own welds serve.  Read before
     stage 1 solves; a record set the planar stage has not read yet (no
     ``under_keys``) is read through ``planar`` here
     (``airport/group_record.with_planar``)."""
     from ..law.tables import storey_m
     from ..model.planar import face_vertex_set, is_bank_ref
-    recs = tuple(getattr(airport, "group_records", None) or ())
-    if not recs:
+    from ..airport.group_record import with_planar
+    if not (getattr(airport, "group_records", None) or ()):
         return {}, {}
-    if not any(getattr(r, "under_keys", ()) for r in recs):
-        from ..airport.group_record import with_planar
+    said = None
+    if full is not None and full is not planar:
+        read = with_planar(airport, full, law)
+        said = _owned(full, law, read, tuple(read.group_records))[4]
+    if not any(getattr(r, "under_keys", ()) for r in airport.group_records):
         airport = with_planar(airport, planar, law)
-        recs = tuple(airport.group_records)
-    seat, _skip, _cells, _st, pads = _owned(planar, law, airport, recs)
+    seat, _skip, _cells, _st, pads = _owned(planar, law, airport,
+                                            tuple(airport.group_records))
     col = {int(dv): str(ref) for ref, dv in dv_of.items()}
     got: dict[str, tuple[int, float, int]] = {}
     held_f: set[int] = set()
@@ -590,7 +597,8 @@ def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
                     if old is None or (old[2], -old[0]) < (p.cells, -int(gid)):
                         got[col[v]] = (int(gid), float(p.yk), int(p.cells))
     held = {ref: (g, y) for ref, (g, y, _c) in got.items()}
-    return held, _door_spots(planar, law, airport, seat, pads, held_f, storey_m(law))
+    return held, _door_spots(planar, law, airport, seat, pads if said is None else said,
+                             held_f, storey_m(law))
 
 
 def _door_spots(planar: PlanarMap, law: Law, airport: _t.Any, seat: _t.Sequence[_t.Any],
@@ -604,7 +612,8 @@ def _door_spots(planar: PlanarMap, law: Law, airport: _t.Any, seat: _t.Sequence[
     for rec in seat:
         line, xy = getattr(rec, "door_line", None), getattr(rec, "door_xy", ()) or ()
         own = pads.get(int(rec.gid), ())
-        if line is None or not xy or _aloft(float(line.y), own, rec, storey):
+        if line is None or not xy or _aloft(float(line.y), own, rec, storey) \
+                or set(rec.pids) <= set(rec.adapted_pids):
             continue
         if any(c.listed for c in contacts_of(rec, [(p.key, p.yk) for p in own],
                                              float(line.y), LEVEL_DZ)):

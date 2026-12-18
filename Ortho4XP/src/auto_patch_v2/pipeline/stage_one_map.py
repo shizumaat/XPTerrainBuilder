@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses as _dc
+import functools
 import typing as _t
 
 from ..model.planar import face_vertex_set as _face_vertices
@@ -473,6 +474,11 @@ class StageOne:
     def bind(self, pm_full) -> "StageOne":
         """The canonical join to the full map (vertex coordinate)."""
         self.full = pm_full.registries
+        # which of a group's door lines is LISTED is read once, on the map
+        # its seat reads (``constraints/group_seat.airside_contacts``)
+        if getattr(self.hold, "contacts", None) is not None:
+            self.hold = _dc.replace(self.hold, contacts=functools.partial(
+                self.hold.contacts, full=pm_full))
         at = {tuple(v.xy): i for i, v in _items(pm_full.vertices)}
         self.vmap = {}
         miss = 0

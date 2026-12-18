@@ -80,3 +80,33 @@ def test_the_group_tie_ranks_over_the_pad_tier():
     tier = {h: t for t, hs in zip(d.hard_conflict_tiers, d.hard_conflict_ranks) for h in hs}
     assert tier[GROUP_TIE_RULING] == "apron" and tier[HOLD_RULING] == "pad"
     assert GROUP_TIE_RULING in d.hard_rulings
+
+
+def test_a_door_line_is_listed_by_the_pads_of_the_map_its_seat_reads(monkeypatch):
+    """The stage-1 map and the full map can give a group different pads; the
+    list is decided once, on the full map, and a group that is all bridge
+    code's parts has no door row at all (owner RULINGS 2026-12-18a, 12-18e)."""
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+
+    from auto_patch_v2.airport import group_record as GR
+    from auto_patch_v2.constraints import group_seat as GS
+    line = NS(y=0.25, length_m=8.0, others=())
+    rec = NS(gid=3, pids=(1, 2), adapted_pids=(), excepted=False, door_line=line,
+             door_xy=((0.0, 0.0),), under_keys=("k",))
+    bridge = NS(**{**vars(rec), "gid": 4, "adapted_pids": (1, 2)})
+    pad = {"own": NS(faces=(), yk=0.25, how="own", key="a", cells=9),
+           "full": NS(faces=(), yk=-1.6, how="own", key="a", cells=9)}
+    surf = NS(fi=NS(_fids=[7], terms_at=lambda _p: ((5, 1.0),)), air=np.ones(1, bool),
+              nearest=lambda e, n, _k, _r: (np.arange(len(e)), np.zeros(len(e), int), e, n))
+    monkeypatch.setattr(GR, "with_planar", lambda a, _p, _l: a)
+    monkeypatch.setattr(GS, "_Surface", lambda *_a: surf)
+    monkeypatch.setattr(GS, "_aloft", lambda *_a: False)
+    monkeypatch.setattr(GS, "_owned", lambda pm, *_a: (
+        [rec, bridge], frozenset(), None, None, {3: [pad[pm.name]], 4: [pad[pm.name]]}))
+    from auto_patch_v2.law import Law
+    ap, own, full = NS(group_records=(rec, bridge)), NS(name="own", faces={}), \
+        NS(name="full", faces={})
+    assert GS.airside_contacts(own, Law.load(), ap, {})[1] == {3: (0.25, [((5, 1.0),)])}
+    assert GS.airside_contacts(own, Law.load(), ap, {}, full)[1] == {}

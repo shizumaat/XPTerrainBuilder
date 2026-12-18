@@ -144,7 +144,7 @@ def test_a_line_long_part_names_the_group_met_at_each_end():
             for k, b in box.items()}
     groups = {1: 5, 2: 5, 7: 70, 8: 80, 9: 90}
     cls = {5: "long_connector", 70: "building", 80: "building", 90: "building"}
-    got = _ends(5, [1, 2], {}, box, groups, {1: {7, 8, 9, 9, 2}}, lambda e, n: (n, e), cls,
+    got = _ends(5, [1, 2], {}, box, groups, {1: {7, 8, 9, 2}}, lambda e, n: (n, e), cls,
                 ring)
     assert {got.a.gid, got.b.gid} == {70, 80}
     assert abs(abs(got.a.at[1] - got.b.at[1]) - 4000.0) < 2.0     # each end at its tip

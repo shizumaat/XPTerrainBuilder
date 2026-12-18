@@ -856,8 +856,10 @@ CROSSING_SHARE = 0.8
 
 def _majority(pc: tuple, at: np.ndarray, sub: np.ndarray, lm: np.ndarray, near: tuple,
               r0: int, c0: int, guide: _t.AbstractSet[int]) -> tuple[np.ndarray, list[int]]:
-    """``(labels, crossing)``: each part of ``at`` (view indices; ``sub``
-    its label by its one cell) labelled by the MAJORITY of its plan
+    """``(labels, crossing)``: each GUIDEWAY part of ``at`` (view indices;
+    ``sub`` its label by its one cell) -- a part with plan in a guideway
+    cut piece (``guide``); any other part keeps its one cell -- labelled by
+    the MAJORITY of its plan
     (``Outline.part_cells``) among the split pieces of ``lm``; a part under
     :data:`CROSSING_SHARE` in one piece that covers a GUIDEWAY cut piece
     (``guide``) goes to the line's span and is listed CROSSING (rule L
@@ -878,15 +880,14 @@ def _majority(pc: tuple, at: np.ndarray, sub: np.ndarray, lm: np.ndarray, near: 
         cc = np.clip(cc - c0, 0, lm.shape[1] - 1)
         labs = lm[near[0][rr, cc], near[1][rr, cc]]
         tot = np.bincount(labs, weights=wts[a:b].astype(float))
-        if not tot.sum():
-            continue
+        on = [g for g in guide if g < len(tot) and tot[g] > 0]
+        if not tot.sum() or not on:
+            continue                     # not a guideway part: its one cell stands
         best = int(tot.argmax())
         if tot[best] < CROSSING_SHARE * tot.sum():
-            on = [g for g in guide if g < len(tot) and tot[g] > 0]
-            if on:
-                sub[n] = max(on, key=lambda g: tot[g])
-                cross.append(int(at[n]))
-                continue
+            sub[n] = max(on, key=lambda g: tot[g])
+            cross.append(int(at[n]))
+            continue
         sub[n] = best
     return sub, cross
 
@@ -952,7 +953,9 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         area.pop(gid, None)
         for q in lk:
             if q.label and q.label in tmp:
-                cut_parts.append((tmp[q.label], [tmp.get(q.a, 0), tmp.get(q.b, 0)], q))
+                # an end region left with no part (its parts went where most
+                # of them is, rule L) names no group: never a stray pid
+                cut_parts.append((tmp[q.label], [tmp.get(q.a), tmp.get(q.b)], q))
         node_parts += [tmp[s] for s in nodes if s in tmp]
     # rename the new groups by their first part (the view's convention)
     rename: dict[int, int] = {}
@@ -969,8 +972,8 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
             continue
         pids = tuple(int(p) for p in view.pids[gids == g].tolist())
         verdicts.append(ConnectorVerdict(
-            pids, "", round(q.gap_m, 3), f"g{rename.get(ends[0], ends[0])}",
-            f"g{rename.get(ends[1], ends[1])}",
+            pids, "", round(q.gap_m, 3), *(f"g{rename[e]}" if e in rename else ""
+                                            for e in ends),
             round(abs(q.dz), 3) if q.dz is not None else 0.0, 0.0, False, False, False,
             guideway=bool(getattr(q, "guideway", False)),
             crossing=tuple(p for p in pids if p in crossing)))

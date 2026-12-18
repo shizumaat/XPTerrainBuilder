@@ -332,6 +332,46 @@ def test_a_span_steeper_than_the_rail_cap_is_refused_and_listed():
     assert sorted(d for d, _n in row["nodes"]) == [-1.0, 9.0]      # the end steps, listed
 
 
+@dataclasses.dataclass(frozen=True)
+class _Rec:
+    lat: float
+    lon: float
+    heading: float
+    bodies: tuple
+
+
+def test_a_guideway_span_keeps_its_tilt_and_its_piers_reach_the_ground(monkeypatch):
+    # owner 2026-12-18T02:07Z: "Keep the tilt and grade, extend the piers to
+    # reach the ground if needed": a guideway span's foot 11 m over the
+    # ground stretches the whole way (past pier_foot_stretch_max_m 3.0),
+    # the span is warped, nothing is left floating
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    monkeypatch.setattr(DP, "_has_anim", lambda m: False)
+    monkeypatch.setattr(DP, "named_body", lambda m, b, **k: k)
+    ps, law = _gw_pieces(102.0), _gw_law()
+    foot = (_LA0, _LO0 + 140.0 / _MO, -10.0)        # mid-span, authored 10 m under
+    ps[1] = dataclasses.replace(ps[1], body=NS(**{**vars(ps[1].body), "feet": (foot,)}))
+    xy = local_metres(_LA0, _LO0)
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    counts, table = {}, []
+    splits = [_Rec(_LA0, _LO0, 0.0, (None,)) for _ in range(3)]
+    ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
+                   lambda la, lo: 80.0, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True)
+    (row,) = table
+    assert "refused" not in row and row["feet_floating"] == []
+    assert row["feet_extended"]["over_cap"] == 1 and row["feet_extended"]["longest"][0] > 10.0
+    foot_items = [t for t in splits[1].bodies[0]["warp"] if t[0] == "foot"]
+    assert len(foot_items) == 1 and foot_items[0][-1] > 10.0
+    # any other deck keeps the cap: the same foot is lowered 3 m and listed
+    counts, table = {}, []
+    ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
+                   lambda la, lo: 80.0, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
+    assert len(table[0]["feet_floating"]) == 1 and "feet_extended" not in table[0]
+
+
 def test_a_station_of_another_anchor_gives_the_span_no_node():
     from auto_patch_v2.airport.connector_warp import guideway_groups
     from auto_patch_v2.airport.touch_graph import local_metres
@@ -382,3 +422,52 @@ def test_j_an_end_is_read_by_the_group_holding_its_first_part():
     groups = {2: 50, 10: 77, 11: 77, 3: 3}
     ((name, span, ends),) = guideway_spans(plan, groups)
     assert span == {2} and ends == (frozenset({10, 11}), frozenset({3}))
+
+
+# ── rule J/K: a span with no node of its own is held with its LINE, else at
+# its unit's authored zero -- never on its own ground ────────────────────
+
+def test_jk_spans_meeting_at_one_end_group_are_one_line():
+    from auto_patch_v2.airport.connector_warp import guideway_lines
+    a, b, c = frozenset({1}), frozenset({3}), frozenset({9})
+    spans = [("g2", frozenset({2}), (a, b)), ("g4", frozenset({4}), (b, frozenset())),
+             ("g8", frozenset({8}), (c, frozenset()))]
+    ln = guideway_lines(spans)
+    assert ln[0] == ln[1] != ln[2]
+
+
+def _held(monkeypatch, ps, spans, surface):
+    from auto_patch_v2.airport.touch_graph import local_metres
+    got = []
+    monkeypatch.setattr(DP, "_warp_group", lambda ctx, gid, ks, nodes, *a, **k: (
+        got.append((gid, [round(d, 3) for d, _g, _c in nodes])),
+        ctx.table.append({"group": gid})))
+    ctx = DP._Pass([], ps, local_metres(_LA0, _LO0), None, surface, {}, [], set())
+    DP._guideways(ctx, spans, set(), _gw_law())
+    return got, ctx.table
+
+
+def test_jk_a_span_without_a_node_is_held_at_its_lines_node(monkeypatch):
+    ps = _gw_pieces(102.0)
+    ps[2] = dataclasses.replace(ps[2], datum=(_LA0 + 0.001, _LO0, 0.0))  # B gives no node
+    body = NS(body_class="other", merged_into=None, anchor=NS(reason=""), band=None,
+              seat=NS(applied=False))
+    ps.append(DP._Piece((3, 0), "unit:1", "span2.obj", 107.0,
+                        [_gw_part(5, -200, -10, 8.0, 2.0)], True, True, body, NS(),
+                        datum=(_LA0, _LO0, 0.0)))
+    spans = [("guideway:g2", frozenset({2}), (frozenset({1}), frozenset({3}))),
+             ("guideway:g5", frozenset({5}), (frozenset({1}), frozenset({77})))]
+    got, table = _held(monkeypatch, ps, spans, None)
+    # span 2 meets station A (-1); span 5 meets no seat but shares A: one line
+    assert got == [("unit:1|guideway:g2", [-1.0]), ("unit:1|guideway:g5", [-1.0])]
+    assert table[0]["held"] == "one node" and table[1]["held"] == "line"
+
+
+def test_jk_a_line_with_no_node_is_held_at_its_authored_zero(monkeypatch):
+    ps = _gw_pieces(102.0)
+    spans = [("guideway:g2", frozenset({2}), (frozenset({77}), frozenset({78})))]
+    got, table = _held(monkeypatch, ps, spans, lambda la, lo: 95.0)
+    # the unit's authored zero is 95 + 0 (agl): the span (zero 101) drops 6
+    assert got == [("unit:1|guideway:g2", [-6.0])] and table[0]["held"] == "authored"
+    got, table = _held(monkeypatch, ps, spans, None)
+    assert got == [] and table[0]["refused"] == "nodes"

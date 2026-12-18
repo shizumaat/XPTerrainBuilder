@@ -51,7 +51,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["bridges", "connector_groups", "guideway_spans", "guideway_groups"]
+__all__ = ["bridges", "connector_groups", "guideway_spans", "guideway_groups", "guideway_lines"]
 
 
 def _is_deck(b: _t.Any) -> bool:
@@ -148,14 +148,38 @@ def guideway_spans(plan: _t.Any, groups: _t.Mapping[int, int]) -> list[tuple]:
             # an end is named by its first part (``outline_groups``): the
             # object stage's group holding that part, a line node parted
             # out on its own included (rule J)
+            # (a group is named by its first part's pid: read the name as
+            # the group first -- a first part the plan does not hold still
+            # names its group -- then as a part)
             try:
-                g = groups.get(int(str(e).lstrip("g")))
+                n = int(str(e).lstrip("g"))
             except ValueError:
-                g = None
+                n = None
+            g = n if n in by else (groups.get(n) if n is not None else None)
             ends.append(frozenset(by.get(g, ())) if g is not None else frozenset())
         if own is not None:
             out.append((f"guideway:g{own}", frozenset(by.get(own, ())), tuple(ends)))
     return out
+
+
+def guideway_lines(spans: _t.Sequence[tuple]) -> list[int]:
+    """The LINE of each span of ``spans`` (:func:`guideway_spans`), in
+    order: spans that meet at one end group (a station or a line node) are
+    one line (rule J); a span is its own line otherwise."""
+    root = list(range(len(spans)))
+
+    def find(i: int) -> int:
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+    at: dict[frozenset, int] = {}
+    for i, (_n, _s, ends) in enumerate(spans):
+        for e in ends:
+            if e:
+                j = at.setdefault(e, i)
+                root[find(i)] = find(j)
+    return [find(i) for i in range(len(spans))]
 
 
 def _pids(pc: _t.Any) -> set[int]:

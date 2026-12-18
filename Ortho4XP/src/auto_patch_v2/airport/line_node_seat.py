@@ -6,17 +6,16 @@ guideway spans, stamped as a ``line_node`` connector verdict) is parted out
 by the object stage as a cut group of its own and takes no group zero.  Its
 bodies would then seat by their lowest feet -- and a pack's piers are often
 authored far under the unit's zero so they bury on slopes (KPHX: 13.23 m),
-which stood the node 13 m over the track it carries.  Instead each body
-stands where its author put it: the model's ``y = 0`` at the ground under
-the body's anchor plus the unit's ``OBJECT_AGL`` lift -- the route a cut
-span's footless pieces take ("authored y kept").  Nothing here names an
+which stood the node 13 m over the track it carries.  Instead the node
+stands LEVEL where its author put it: every body's ``y = 0`` at the
+unit's authored zero (:func:`unit_zero`: the ground at the unit's anchor
+plus its ``OBJECT_AGL`` lift), seated by ``open_frame_seat.at_zero``.  Nothing here names an
 airport, a pack or a resource."""
 from __future__ import annotations
 
-import dataclasses as _dc
 import typing as _t
 
-__all__ = ["line_roots", "seat_at_authored"]
+__all__ = ["line_roots", "unit_zero"]
 
 #: the reason head a line node's seated bodies carry
 REASON = "line node at its authored zero (guideway rule I)"
@@ -36,20 +35,11 @@ def line_roots(plan: _t.Any, groups: _t.Mapping[int, int]) -> frozenset[str]:
     return frozenset(out)
 
 
-def seat_at_authored(record: _t.Any, m: _t.Any, take: _t.Callable[[_t.Any], bool],
-                     agl_m: float) -> _t.Any:
-    """``record`` with every body ``take`` accepts seated at its authored
-    zero: ``y = 0`` at its anchor's surface plus ``agl_m`` (module doc)."""
-    from .placement_file import named_body
-    out = []
-    for b in record.bodies:
-        a = b.anchor
-        if a.surface_z is None or not take(b):
-            out.append(b)
-            continue
-        y0 = -float(agl_m)
-        off = tuple(a.offset)
-        a2 = _dc.replace(a, y_zero=y0, offset=(off[0], y0, off[2]),
-                         reason=f"{REASON}; was: {a.reason}")
-        out.append(named_body(m, b, anchor=a2))
-    return _dc.replace(record, bodies=tuple(out))
+def unit_zero(u: _t.Any, surface: _t.Any) -> "float | None":
+    """The unit's AUTHORED zero: the ground at its anchor plus its
+    ``OBJECT_AGL`` lift -- the one level every line node of the unit stands
+    at (owner call 2: "level line nodes at authored height")."""
+    if surface is None:
+        return None
+    z = surface(float(u.anchor[0]), float(u.anchor[1]))
+    return None if z is None else float(z) + float(getattr(u, "agl_m", 0.0) or 0.0)

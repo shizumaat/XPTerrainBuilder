@@ -24,7 +24,13 @@ Lines (failing groups, each with a landmark and coordinates):
 
 * ``O1_rigidity`` -- spread of the written zero over a group's rigid
   bodies (``seat_feet_census.declared_class``: the long connector is out,
-  RULINGS 2026-12-04c; a basin is a pit); bar :data:`RIGID_M`.
+  RULINGS 2026-12-04c; a basin is a pit; a RAIL PIECE -- a body the object
+  stage warped onto its guideway line or stood at its authored zero as a
+  line node -- is a long connector, master ruling 2026-12-18 (d)); bar
+  :data:`RIGID_M`.  A DECK piece whose lowest written sample stands more
+  than ``elevated_base_m`` over its zero (the deck alone, its piers in
+  another body) has no contact cells (ruling (d): a deck is never read as
+  feet).
 * ``O2_airside_flush`` -- at each airside perimeter station of the rebake
   plan (``airport/unit_perimeter``): the edge's lowest surface at the
   row's written zero against the surface there; bar 0.05 m.
@@ -92,9 +98,14 @@ NOT_MEASURED = {
 # -- the groups --------------------------------------------------------------
 
 def zero_of(body: dict) -> "float | None":
-    """The body's written zero in world height, or ``None`` off-sheet."""
+    """The body's written zero in world height (its AUTHORED y = 0), or
+    ``None`` off-sheet.  The file's vertices are written less the authored
+    offset ``(0, y_zero, 0)`` (``placement_file.authored_offset``), so an
+    ``OBJECT_MSL`` row at ``msl_z`` stands its authored zero at ``msl_z -
+    y_zero`` -- a cut piece seated by its own zero plane (``y_zero`` over
+    the model's) is not read that much higher than it is."""
     if body.get("msl_z") is not None:
-        return float(body["msl_z"])
+        return float(body["msl_z"]) - float(body.get("y_zero", 0.0) or 0.0)
     if body.get("surface_z") is None:
         return None
     return (float(body["surface_z"]) - float(body.get("y_zero", 0.0))
@@ -155,7 +166,12 @@ def groups(placement: dict, rebake: dict) -> dict:
         res = str(rec["placement"].get("resource", "?"))
         warped = bool(mem.get(idx, (0, 0, False))[2])
         for b in rec.get("bodies", ()):
-            cls = declared_class(b, warped) or ("pit" if b.get("class") == "basin" else "")
+            # a RAIL PIECE (master ruling 2026-12-18 (d)): a body the object
+            # stage warped onto its line (``warp``) or stood at its authored
+            # zero as a line node is a deliberate rail move, a long
+            # connector here -- its deck is never read as feet
+            cls = (declared_class(b, warped or bool(b.get("warp")))
+                   or ("pit" if b.get("class") == "basin" else ""))
             out[_group_key(b, idx, mem, gid)].append((idx, res, b, cls))
     return out
 
@@ -187,7 +203,10 @@ def _contacts(members: list, elevated_m: float):
         if z0 is None or c in _OUT or not b.get("feet"):
             continue
         pts = b.get("geom_pts") or ()
-        top = max(0.0, min((float(q[2]) for q in pts), default=0.0)) + elevated_m
+        low = min((float(q[2]) for q in pts), default=0.0)
+        if b.get("class") == "deck" and low > elevated_m:
+            continue        # a deck-only piece (its piers are another body's): no feet
+        top = max(0.0, low) + elevated_m
         for la, lo, y in pts:
             if float(y) <= top:
                 yield float(la), float(lo), z0 + float(y)

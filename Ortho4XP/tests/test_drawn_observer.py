@@ -189,3 +189,40 @@ def test_a_group_new_only_by_its_key_is_counted_apart():
     gv = gctl["lines"]["O1_rigidity"]["values"]
     gv["g3"] = gv.pop("unit:0")
     assert len(OBS.moved(arm, gctl)) == 1 and OBS.rekeyed(arm, gctl) == []
+
+
+def test_a_rail_piece_is_no_foot():
+    # master ruling 2026-12-18 (d): a body the object stage warped onto
+    # its guideway line, or stood at its authored zero as a line node, is a
+    # deliberate rail move -- its deck-only cells are never read as feet
+    p, r = _plans()
+    deck = _body(45.01, 10.0, 120.0, ys=(8.0, 9.0))         # 28 m over the ground
+    p["splits"][2]["bodies"].append(deck)
+    assert OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"] == ["row:13"]
+    deck["warp"] = {"d": [0.5, 1.5], "feet": 0}
+    assert not OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"]
+    del deck["warp"]
+    deck["anchor_reason"] = "line node at its authored zero (guideway rule I) 120.00"
+    assert not OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"]
+
+
+def test_an_msl_row_stands_its_authored_zero_at_msl_less_its_offset():
+    # a cut piece seated by its own zero plane is written less the offset
+    # (0, y_zero, 0) on an OBJECT_MSL row at msl_z: its authored y = 0
+    # stands at msl_z - y_zero, as a surface row's does (OMDB t1_10 pieces
+    # read 2.2 m high before)
+    body = _body(45.0, 10.0, 105.0, y_zero=2.0)
+    body["msl_z"] = 105.0
+    assert OBS.zero_of(body) == 103.0
+    assert OBS.zero_of({**body, "msl_z": None}) == 103.0
+
+
+def test_a_deck_only_piece_has_no_feet():
+    # ruling (d): a rail span's deck cut away from its piers is never read
+    # as a foot standing over the ground (KPHX row 6121 read +23 m)
+    p, r = _plans()
+    deck = _body(45.01, 10.0, 100.0, ys=(20.0, 21.0), cls="deck")
+    p["splits"][2]["bodies"] = [deck]
+    assert not OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"]
+    deck["class"] = "building"                  # a cut piece of a building still reads
+    assert OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"] == ["row:13"]

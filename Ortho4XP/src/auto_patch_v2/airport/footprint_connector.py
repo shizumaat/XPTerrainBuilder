@@ -585,6 +585,11 @@ class ConnectorVerdict:
     #: the parts of a guideway span that CROSS its cut (rule L): the line's,
     #: bent by its field across the cut
     crossing: tuple[int, ...] = ()
+    #: the pack was drawn for a LEVEL airport (``flat_pack.drawn_level``,
+    #: stamped on a guideway span): heights of different anchors are exact
+    #: to each other, so its end node may come from another anchor's piece
+    #: (RULINGS 2026-12-18f, amending 12-17b (K))
+    level_built: bool = False
 
     @property
     def verdict(self) -> str:
@@ -607,7 +612,8 @@ class ConnectorVerdict:
                 "own_a": [list(b) for b in self.own_a],
                 "own_b": [list(b) for b in self.own_b],
                 "thin": self.thin, "guideway": self.guideway,
-                "line_node": self.line_node, "crossing": list(self.crossing)}
+                "line_node": self.line_node, "crossing": list(self.crossing),
+                "level_built": self.level_built}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping[str, _t.Any]) -> "ConnectorVerdict":
@@ -622,7 +628,8 @@ class ConnectorVerdict:
                    tuple(tuple(float(x) for x in b) for b in d.get("own_b", ())),
                    bool(d.get("thin", False)), bool(d.get("guideway", False)),
                    bool(d.get("line_node", False)),
-                   tuple(int(q) for q in d.get("crossing", ())))
+                   tuple(int(q) for q in d.get("crossing", ())),
+                   bool(d.get("level_built", False)))
 
 
 def tall_runs(parts: _t.Sequence[_t.Any], chain_min_height_m: float

@@ -432,6 +432,44 @@ def test_a_station_of_another_anchor_gives_the_span_no_node():
     assert [c for _d, _g, c in nodes] == [0]       # warp_decks lists it: refused "nodes"
 
 
+def test_18f_on_a_level_built_pack_another_anchor_gives_the_end_node():
+    # RULINGS 2026-12-18f (owner 2026-12-18T17:44Z "Yes"): on a pack drawn
+    # for a level airport the heights of different anchors are exact to
+    # each other -- the far station of another anchor gives its node
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps = _gw_pieces(102.0)
+    ps[2] = dataclasses.replace(ps[2], frame="unit:2", datum=(_LA0 + 0.001, _LO0, 0.0))
+    (_gid, _ks, nodes, _r, _z0), = guideway_groups(ps, _gw_spans(), local_metres(_LA0, _LO0),
+                                                    _gw_law(), set(), level=True)
+    assert sorted((round(d, 3), c) for d, _g, c in nodes) == [(-1.0, 0), (1.0, 2)]
+
+
+def test_18f_an_end_with_no_node_takes_the_seat_of_another_anchor_it_runs_into():
+    # the span runs into a terminal of another unit that its far end group
+    # does not hold (the verdict names a stub there): on a level-built pack
+    # that terminal gives the far node; on any other pack the span is held
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps = _gw_pieces(105.0)
+    ps[2] = dataclasses.replace(ps[2], frame="unit:2")
+    spans = [("guideway:g2", frozenset({2}), (frozenset({1}), frozenset({99})))]
+    xy = local_metres(_LA0, _LO0)
+    (_gid, _ks, nodes, _r, _z0), = guideway_groups(ps, spans, xy, _gw_law(), set())
+    assert [c for _d, _g, c in nodes] == [0]
+    (_gid, _ks, nodes, _r, _z0), = guideway_groups(ps, spans, xy, _gw_law(), set(), level=True)
+    assert sorted((round(d, 3), c) for d, _g, c in nodes) == [(-1.0, 0), (4.0, 2)]
+
+
+def test_18f_a_guideway_verdict_carries_the_level_built_stamp():
+    from auto_patch_v2.airport.footprint_connector import ConnectorVerdict
+    v = ConnectorVerdict((1, 2), "", 40.0, "g1", "g3", 1.0, 0.0, False, False, False,
+                         guideway=True, level_built=True)
+    back = ConnectorVerdict.from_dict(v.to_dict())
+    assert back == v and back.level_built
+    assert not ConnectorVerdict.from_dict({k: x for k, x in v.to_dict().items()
+                                           if k != "level_built"}).level_built
+
 
 # ── guideway misses spec 2026-12-17 rule J: one node per station; a line
 # with one station is held; an end read by its first part's group ──────

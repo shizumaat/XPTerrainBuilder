@@ -911,6 +911,8 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         view = _dc.replace(view, gids=g0, riders=r0_)
         out = _dc.replace(out, masks=m0, area=a0, links=(), split=False, unsplit=())
     found = split_masks(out, sorted(out.masks), airport, law)
+    from .flat_pack import drawn_level
+    level = drawn_level(airport, law)
     gids = view.gids.copy()
     masks = dict(out.masks)
     area = dict(out.area)
@@ -978,7 +980,10 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
                                             for e in ends),
             round(abs(q.dz), 3) if q.dz is not None else 0.0, 0.0, False, False, False,
             guideway=bool(getattr(q, "guideway", False)),
-            crossing=tuple(p for p in pids if p in crossing)))
+            crossing=tuple(p for p in pids if p in crossing),
+            # RULINGS 2026-12-18f: a level-built pack's anchors are exact
+            # to each other (a span's end node from another anchor)
+            level_built=bool(getattr(q, "guideway", False)) and level))
     for tg in node_parts:
         g = rename.get(tg)
         if g is not None:

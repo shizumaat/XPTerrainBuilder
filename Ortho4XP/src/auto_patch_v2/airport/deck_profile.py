@@ -809,8 +809,10 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
     # guideway spec 2026-12-17 rule D (12-04c restored): a cut GUIDEWAY span
     # tilts between the stations it meets, under the rail cap
     if guideways:
+        from .footprint_connector import verdicts_of
         from .written_pieces import pieces as _written
-        _guideways(ctx, guideways, grouped, law, _written(written, law.walled_m))
+        level = any(v.guideway and v.level_built for v in verdicts_of(plan) or ())
+        _guideways(ctx, guideways, grouped, law, _written(written, law.walled_m), level)
     # RULINGS 2026-11-18h (3): a connector between two seats, under the shear cap
     if law.connector_grade_max > 0.0 and connectors:
         from .connector_warp import connector_groups
@@ -841,7 +843,7 @@ class _Pass:
 
 
 def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _WarpLaw,
-               stations: _t.Sequence[_Piece] = ()) -> None:
+               stations: _t.Sequence[_Piece] = (), level: bool = False) -> None:
     """Every cut GUIDEWAY span (rule D) warped between the nodes its ends
     give; with one node HELD there (rule J "one node"); with none, HELD
     with its LINE (rule J/K): at the median displacement of the nodes the
@@ -849,7 +851,9 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
     the unit's anchor plus its ``OBJECT_AGL``) -- never on its own ground;
     a span with no body here is listed (rule E).  ``stations``: the rows G4
     wrote (``written_pieces``), read-only pieces after the chain's, so an
-    end G4 wrote gives its node."""
+    end G4 wrote gives its node.  ``level``: the pack was drawn for a level
+    airport -- another anchor's piece may give a node (RULINGS 2026-12-18f,
+    ``connector_warp`` ANOTHER ANCHOR)."""
     from shapely.ops import unary_union
 
     from .connector_warp import guideway_groups, guideway_lines
@@ -857,7 +861,7 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
         ctx = _dc.replace(ctx, pieces=list(ctx.pieces) + list(stations))
     pieces, xy, table, counts = ctx.pieces, ctx.xy, ctx.table, ctx.counts
     rows = []
-    for row in guideway_groups(pieces, guideways, xy, law, grouped):
+    for row in guideway_groups(pieces, guideways, xy, law, grouped, level):
         grouped.update(row[1])
         rows.append(row)
     line = guideway_lines(guideways)

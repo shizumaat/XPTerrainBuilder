@@ -43,6 +43,15 @@ pier feet are the deck warp's (``[tunnel] rail_ramp_max_grade``, 17t);
 over the cap the span keeps its seat and is listed with its end steps
 (owner 2026-12-17 call 2).
 
+ANOTHER ANCHOR (RULINGS 2026-12-18f, owner 2026-12-18T17:44Z "Yes",
+amending 12-17b (K)): on a pack drawn for a LEVEL airport (the verdicts'
+``level_built``, ``flat_pack.drawn_level``) the heights of different
+anchors are exact to each other: an end group's pieces of another anchor
+give its node, and an end that gives none takes it from the seat of
+another anchor (a unit other than the span's) the span touches most,
+outside every end group -- the terminal the span runs into
+(:func:`_foreign_node`).  On every other pack (K) is unchanged.
+
 Nothing here names an airport, a pack or a resource.
 """
 from __future__ import annotations
@@ -198,23 +207,42 @@ def _pids(pc: _t.Any) -> set[int]:
 
 
 def _end_nodes(pieces: _t.Sequence[_t.Any], ks: _t.Sequence[int], end: _t.AbstractSet[int],
-               xy: _t.Callable, law: _t.Any) -> list:
+               xy: _t.Callable, law: _t.Any, level: bool = False) -> list:
     """The nodes one end group gives a span (module doc): ``(D, contact,
-    piece)`` per seat of its bodies at the span's anchor touching it."""
+    piece)`` per seat of its bodies at the span's anchor touching it
+    (``level``: of any anchor, RULINGS 2026-12-18f)."""
+    datum = pieces[ks[0]].datum if ks else None
+    return _seat_node(pieces, ks, xy, law, lambda c, pc: bool(_pids(pc) & end) and (
+        level or pc.datum[:2] == datum[:2]))
+
+
+def _foreign_node(pieces: _t.Sequence[_t.Any], ks: _t.Sequence[int],
+                  ends: _t.Sequence[_t.AbstractSet[int]], xy: _t.Callable, law: _t.Any) -> list:
+    """The node another anchor gives a span on a level-built pack (module
+    doc, RULINGS 2026-12-18f): the seat of a unit other than the span's,
+    in no end group, the span touches most."""
+    frame = pieces[ks[0]].frame
+    return _seat_node(pieces, ks, xy, law, lambda c, pc: pc.frame != frame and not any(
+        _pids(pc) & e for e in ends))
+
+
+def _seat_node(pieces: _t.Sequence[_t.Any], ks: _t.Sequence[int], xy: _t.Callable, law: _t.Any,
+               admit: _t.Callable) -> list:
+    """``[(D, contact, piece)]``: ONE node (rule J) from the seats of the
+    pieces ``admit`` takes that touch the span ``ks`` (authored spans)."""
     from shapely.ops import unary_union
     from shapely.strtree import STRtree
 
     from .deck_profile import _contact, _polys_of
     deck = [(g, p, k) for k in ks for g, p in _polys_of(pieces[k], xy)]
-    if not deck or not end:
+    if not deck:
         return []
     tree = STRtree([g for g, _p, _k in deck])
     z0 = float(np.median([pieces[k].zero for k in ks]))
     datum = pieces[ks[0]].datum
     seats: dict[float, list] = {}
     for c, pc in enumerate(pieces):
-        if (c in ks or pc.datum[:2] != datum[:2] or not _pids(pc) & end
-                or pc.body.body_class in ("basin", "line_segment")):
+        if c in ks or pc.body.body_class in ("basin", "line_segment") or not admit(c, pc):
             continue
         at = _contact(pc, _polys_of(pc, xy), tree, deck, pieces, law.reach_m, authored=True)
         if at:
@@ -241,13 +269,16 @@ def _file(pc: _t.Any) -> str:
 
 
 def guideway_groups(pieces: _t.Sequence[_t.Any], spans: _t.Sequence[tuple], xy: _t.Callable,
-                    law: _t.Any, skip: _t.AbstractSet[int]) -> _t.Iterator[tuple]:
+                    law: _t.Any, skip: _t.AbstractSet[int], level: bool = False
+                    ) -> _t.Iterator[tuple]:
     """``(group id, [piece], nodes, riders, zero)`` of every guideway span
     of ``spans`` (:func:`guideway_spans`) not already in a deck group
     (``skip``), whatever its nodes (the caller lists a span with fewer
     than two: rule E).  A span with no body of its own here (its file
     kept whole, or its bodies in a deck group) yields ``ks`` empty and
-    ``zero`` the count of bodies touching it, so the caller lists it."""
+    ``zero`` the count of bodies touching it, so the caller lists it.
+    ``level``: the pack was drawn for a level airport (module doc,
+    ANOTHER ANCHOR)."""
     for name, span, ends in spans:
         # a read-only piece (key ``(-1, n)``: a row G4 wrote,
         # ``written_pieces``) is a station, never a body of the span
@@ -260,6 +291,9 @@ def guideway_groups(pieces: _t.Sequence[_t.Any], spans: _t.Sequence[tuple], xy: 
         riders = [k for k, pc in enumerate(pieces) if k not in skip and k not in ks
                   and pc.key[0] >= 0
                   and (pc.frame, str(getattr(pc.body, "merged_into", "") or "")) in files]
-        nodes = [n for e in ends for n in _end_nodes(pieces, ks, e, xy, law)]
+        per = [_end_nodes(pieces, ks, e, xy, law, level) for e in ends]
+        nodes = [n for got in per for n in got]
+        if level and not all(per):
+            nodes += _foreign_node(pieces, ks, ends, xy, law)
         yield (f"{pieces[ks[0]].frame}|{name}", ks, nodes, riders,
                float(np.median([pieces[k].zero for k in ks])))

@@ -10,7 +10,7 @@ import types
 import numpy as np
 import pytest
 from auto_patch_v2.airport import outline_groups as og
-from auto_patch_v2.airport.footprint_view import FREE, LINE, SHEET
+from auto_patch_v2.airport.footprint_view import FREE, SHEET
 from auto_patch_v2.airport.obj8 import ResourceCache
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import DsfObject
@@ -787,10 +787,10 @@ def test_a_standing_wall_joins_no_buildings_in_the_labels(tmp_path):
     """RULINGS 2026-12-18b (3): "a wall or fence does not count as
     connecting two buildings into one group" -- in the outline labels as in
     the merge (``group_identity._links``): a line part standing on its own
-    ground is a FENCE however thick its component; one held up off its
-    ground is a body of its model."""
+    ground draws no body however thick its component (it rides a group);
+    one held up off its ground is a body of its model."""
     v = _walled(tmp_path)
     g = v.group_of()
-    assert g[0] != g[1] and g[2] == FREE and v.kind[2] == LINE
+    assert g[0] != g[1] and g[2] != FREE          # it rides a group, joins none
     v = _walled(tmp_path, base=6.0)
     assert v.group_of()[2] != FREE

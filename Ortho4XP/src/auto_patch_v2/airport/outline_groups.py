@@ -621,7 +621,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         fs = nd.shapes[k] if k is not None else None
         if fs is None or not fs.same or not 0 <= int(p.comp) < len(fs.kind):
             continue
-        kind[i] = _on.FENCE if walls[i] else fs.kind[int(p.comp)]
+        kind[i] = fs.kind[int(p.comp)]
         if kind[i] in (_on.RAILING, _on.HANGING):
             pts = _railing_points(nd, k, int(p.comp))
             qs.append(pts)
@@ -661,7 +661,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         kd = int(kind[i])
         if kd == _on.FENCE:
             continue
-        if kd == _on.BODY:
+        if kd == _on.BODY and not walls[i]:
             j = node_of.get((k, int(p.comp)))
             if j is not None:
                 body_node[i] = j
@@ -670,6 +670,12 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
                 cells[i] = (int(r[0]), int(c[0]))
             continue
         mine = row_labs.get(nd.rows.row[k], set()) if k is not None else set()
+        if walls[i] and kd == _on.BODY:
+            # a standing wall (its node undrawn, :func:`_without_walls`)
+            # rides its FILE's group, else the group it stands in: it moves
+            # with a group and joins none
+            lab[i] = next(iter(mine)) if len(mine) == 1 else q_lab[i]
+            continue
         if kd == _on.HANGING and len(mine) == 1:
             lab[i] = next(iter(mine))           # its file's group first
             contents[i] = True
@@ -769,11 +775,12 @@ def _without_walls(nd: "_on._Nodes", parts: _t.Sequence[_t.Any], owners: _t.Sequ
     """``(nodes, wall[part])``: A STANDING WALL JOINS NO BUILDINGS (owner
     RULINGS 2026-12-18b (3), "a wall or fence does not count as connecting
     two buildings into one group"; ``group_identity._links`` in the merge):
-    a part of a line-shaped file (``Part.line``) standing on its own ground
-    (``free_line.FreeLaw.stands``) is read as a FENCE however thick or tall
-    its own component -- its body node is not drawn, so its outline links
-    nothing.  A line held up off its ground (a rail on its piers, a deck)
-    stays a body."""
+    a line part (``Part.line``) standing on its own ground
+    (``free_line.FreeLaw.stands``), however thick or tall its own component,
+    draws no body node, so its outline links nothing; :func:`labels` lets
+    it ride its file's group (else the group it stands in).  A FENCE stays
+    free; a line held up off its ground (a rail on its piers, a deck) stays
+    a body."""
     from . import outline_decks as _od
     wall = np.fromiter((bool(getattr(p, "line", False)) and flaw.stands(p) for p in parts),
                        dtype=bool, count=len(parts))

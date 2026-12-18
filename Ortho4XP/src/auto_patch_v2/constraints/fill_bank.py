@@ -88,32 +88,51 @@ def _apron_toe(planar: PlanarMap, law: Law, airport: Airport):
 
 
 def _stack_toe(planar: PlanarMap, law: Law, airport: Airport):
-    """``xy -> bool``: on a stack's toe (its ground outline's edge, off the
-    floor's keep and off every rowed end's slab), within the identity grid.
-    The end line's flush band (``constraints/deck_stack`` R1) holds the slab:
-    a toe pin there held a corner at the lidar under a band it cannot meet
-    (MEASURED KATL Bridge6 kept stack dsf:obj31935, vertices 32192 / 32218
-    pinned 1.1 m under their end's band, the corner sag of 33.641493,
-    -84.449690)."""
+    """``(xy, dem) -> bool``: on a stack's toe (its ground outline's edge,
+    off the floor's keep and off every rowed end's slab, within the identity
+    grid), and not where a graded end's run-out profile stands over the
+    ground there.  The end line's flush bands (``constraints/deck_stack`` R1
+    on the slab; R6 along the run-out, where its profile ``P(s)`` is over
+    the DEM by more than the deck flush) hold those vertices: a toe pin
+    there held a corner at the lidar under a band it cannot meet (MEASURED
+    KATL Bridge6 kept stack dsf:obj31935, vertices 32192 / 32218 on its end
+    a corridor's side pinned 1.1 m under the profile band, the corner sag of
+    33.641493, -84.449690)."""
     import shapely
+    from shapely.geometry import Point
 
-    from ..geom.deck_ground import end_slab, ground_footprint
+    from ..geom.deck_ground import end_corridor, end_slab, ground_footprint, path_line
     from ..model.deck_stack import live_stacks
     stacks = live_stacks(tuple(getattr(airport, "deck_stacks", ()) or ()), planar)
     if not stacks:
-        return lambda _xy: False
+        return lambda _xy, _dem=None: False
     grid = float(law.tables.emit.identity.min_distinct_spacing_m)
     step = float(law.tables.structures.bridge.abutment_sample_step_m)
-    lines = []
+    flush = float(law.tables.structures.bridge.deck_flush_m)
+    lines, runs = [], []
     for st in stacks:
         fp = ground_footprint(st, law)
         held = [fp["keep"]] + [end_slab(e, step) for e in st.rowed_ends()] \
             + [slab for *_x, slab in fp["aprons"]]
         lines.append(fp["outline"].boundary.difference(
             shapely.union_all([g for g in held if not g.is_empty]).buffer(2.0 * grid)))
+        for e in st.graded_ends():
+            line = path_line(e, e.run)
+            if line is not None:
+                zone = end_corridor(e, line, e.half_width).buffer(grid)
+                shapely.prepare(zone)
+                runs.append((zone, line, e, float(st.zero_z)))
     toe = shapely.union_all(lines).buffer(grid)
     shapely.prepare(toe)
-    return lambda xy: bool(shapely.contains_xy(toe, xy[0], xy[1]))
+
+    def on(xy, dem=None) -> bool:
+        if not shapely.contains_xy(toe, xy[0], xy[1]):
+            return False
+        return dem is None or not any(
+            shapely.contains_xy(zone, xy[0], xy[1])
+            and e.profile(z0, line.project(Point(xy)), step) > float(dem) + flush
+            for zone, line, e, z0 in runs)
+    return on
 
 
 def _agp_toe(planar: PlanarMap, law: Law, airport: Airport):
@@ -172,7 +191,8 @@ def fill_toe_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                 vx = planar.vertices[v]
                 if v in seen or vx.dem_z is None or not set(vx.incident_faces) <= bank:
                     continue
-                if on_toe is not None and not on_toe(vx.xy):
+                if on_toe is not None and not (on_toe(vx.xy, vx.dem_z) if is_ref is is_stack_ground_ref
+                                               else on_toe(vx.xy)):
                     continue
                 seen.add(v)
                 rows.append(Pin(v, float(vx.dem_z), Source(GEN, ruling, (f"vertex:{v}",))))

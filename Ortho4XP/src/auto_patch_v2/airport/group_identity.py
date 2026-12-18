@@ -52,8 +52,8 @@ import collections
 import dataclasses as _dc
 import typing as _t
 
+from ..geom.union_find import find_root
 from .footprint_view import FREE, SOLID
-from .outline_decks import _Union
 
 __all__ = ["merge"]
 
@@ -75,6 +75,13 @@ class _Merge:
                 "multi_group_families": len(fam)}
 
 
+def _join(up: dict[int, int], a: int, b: int) -> None:
+    """``a`` and ``b`` into one set of the forest ``up``: the smallest label
+    is its root."""
+    ra, rb = find_root(up, up.setdefault(a, a)), find_root(up, up.setdefault(b, b))
+    up[max(ra, rb)] = min(ra, rb)
+
+
 def _pieces(parts: _t.Sequence[_t.Any], touch_m: float) -> list[int]:
     """Each part's piece (0..): parts whose plans
     (``footprint_view._outlines``) come within ``touch_m`` are one piece."""
@@ -85,11 +92,11 @@ def _pieces(parts: _t.Sequence[_t.Any], touch_m: float) -> list[int]:
         return [0] * len(parts)
     polys, _r = _outlines(parts, touch_m)
     a, b = shapely.STRtree(polys).query(polys, predicate="dwithin", distance=touch_m)
-    u = _Union()
+    up = {i: i for i in range(len(parts))}
     for i, j in zip(a.tolist(), b.tolist(), strict=True):
-        u.union(i, j)
+        _join(up, i, j)
     first: dict[int, int] = {}
-    return [first.setdefault(u.find(i), len(first)) for i in range(len(parts))]
+    return [first.setdefault(find_root(up, i), len(first)) for i in range(len(parts))]
 
 
 def _rides(b: str, into: _t.Mapping[int, int]) -> str:
@@ -124,7 +131,7 @@ def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
     gids, kind = view.gids, view.kind
     carry = set(carriers) & set(joints)
     no = (set(joints) - carry) | {FREE}
-    u = _Union()
+    up: dict[int, int] = {}
     blocks: dict[int, str] = {}
     by: dict[int, set] = collections.defaultdict(set)
     for ui, un in enumerate(units):
@@ -143,15 +150,15 @@ def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
             if g in carry:
                 continue
             if seen.setdefault(k, g) != g:
-                u.union(seen[k], g)
+                _join(up, seen[k], g)
                 by[seen[k]].add(f"unit:{ui}")
                 by[g].add(f"unit:{ui}")
         for p in rows:
             blocks.setdefault(int(p.pid), f"unit:{ui}@g{g_of[int(p.pid)]}")
-    into = {g: u.find(g) for g in list(u.up) if u.find(g) != g}
+    into = {g: r for g in list(up) if (r := find_root(up, g)) != g}
     merged: dict[int, set] = collections.defaultdict(set)
     for g, fams in by.items():
-        merged[u.find(g)] |= fams
+        merged[find_root(up, g)] |= fams
     blocks = {p: (_rides(b, into) if "@g" in b else b) for p, b in blocks.items()}
     return _Merge(into, blocks, {g: tuple(sorted(v)) for g, v in merged.items()})
 

@@ -438,7 +438,7 @@ def code_witness() -> dict[str, str]:
              if getattr(m, "__file__", None)}
     files = {f for f in files if _ENGINE in f.parents and f.suffix == ".py"}
     files |= {f.resolve() for f in (_ENGINE / "src").rglob("*.toml")}
-    return {str(f.relative_to(_ENGINE)): hashlib.sha256(f.read_bytes()).hexdigest()
+    return {f.relative_to(_ENGINE).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
             for f in sorted(files) if f.exists()}
 
 

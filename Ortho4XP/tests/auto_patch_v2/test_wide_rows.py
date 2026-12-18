@@ -60,8 +60,10 @@ def test_bordered_equals_multiplied(monkeypatch):
         with monkeypatch.context() as m:
             old = _solve(prob, m, False)
         # rounding level may move a backoff try across ``F``'s comparison
-        # (a solve more or less); the minimiser is the same
-        assert new.status == old.status == "optimal"
+        # (a solve more or less) and so name the exit either converged
+        # status, by platform (``test_round_normal``; ``solve/design`` reads
+        # both as converged); the minimiser is the same
+        assert {new.status, old.status} <= {"optimal", "no_descent"}
         assert np.abs(new.x - old.x).max() < 1e-6
         assert abs(new.objective - old.objective) <= 1e-9 * abs(old.objective)
         # the mean rows bind: the pad's level is held near its target

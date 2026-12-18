@@ -136,4 +136,26 @@ if subagent_type == "lane" and "REUSE FIRST" not in prompt:
     )
     sys.exit(2)
 
+# Owner 2026-12-18T14:27Z (RULINGS 2026-12-18r, after two weeks of seating
+# rounds judged against a broken control at hand-picked sites): every lane
+# brief on seating, grouping, pads, bridges, rail or groundside cites the
+# one-page contract, whose absolute checks are the bar.
+SEATING = re.compile(
+    r"\b(seat(?:s|ed|ing)?|object groups?|group (?:seat|pad|height|integrity)s?|"
+    r"pads?|underside|guideway|people.mover|bridge deck|groundside)\b",
+    re.I,
+)
+if subagent_type == "lane" and SEATING.search(prompt) and "SEATING-CONTRACT" not in prompt:
+    print(
+        "BLOCKED (owner 2026-12-18, RULINGS 2026-12-18r): a seating / grouping / "
+        "pad / bridge / rail / groundside lane brief must cite "
+        "Ortho4XP/docs/SEATING-CONTRACT.md and give its bar as the contract's "
+        "absolute checks (C1-C7) at every touched airport plus the "
+        "SEATING-REGRESSIONS.md rows, measured on the fast check "
+        "(v2_solve_replay.py --replay CAP --from classify --judge). A control "
+        "comparison is reported, never the pass.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
 sys.exit(0)

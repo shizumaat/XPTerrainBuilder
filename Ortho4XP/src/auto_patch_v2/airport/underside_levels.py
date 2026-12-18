@@ -752,10 +752,11 @@ def _root_off_small(c: _Water, g: "_Grid", hs: np.ndarray, kw: _t.Mapping
     """:func:`root_level` of the seat heights ``hs``, never on a piece under
     ``level_min_m2`` (RULINGS 2026-12-04a (3), applied by the master
     2026-12-18 with 12-17a AMENDED (7): a floored level under ~50 m2 joins
-    its neighbour's; a pier's foot is never the root).  A root whose cells
-    (the group's cells within ``split_m`` of it, as the record's root area
-    counts them) hold less is dropped and the rest re-read; with no seat
-    height left the root is the authored ground (0, no evidence).  A group
+    its neighbour's; a pier's foot is never the root).  A root whose plane
+    (the seat's plurality before the ground line) holds less of the
+    group's cells within ``split_m`` of it is dropped and the rest re-read;
+    with no seat height left the root is the authored ground (0, no
+    evidence).  A group
     whose whole plan is under ``level_min_m2`` has no neighbour and keeps
     its read."""
     storey, split = float(kw["storey"]), float(kw["split_m"])
@@ -764,13 +765,19 @@ def _root_off_small(c: _Water, g: "_Grid", hs: np.ndarray, kw: _t.Mapping
     got = root_level(hs, storey)
     if len(c.h) * cell < small:
         return got
-    while len(hs):
-        if int(np.sum(np.abs(c.h - got[0]) <= split)) * cell >= small:
+    while True:
+        # the plurality plane itself (``root_level`` with no storey: the
+        # ground line may have moved the root off it) is the piece read
+        plane = root_level(hs, 0.0)[0]
+        if int(np.sum(np.abs(c.h - plane) <= split)) * cell >= small:
             return got
-        hs = hs[np.abs(hs - got[0]) > split]
-        if len(hs):
-            got = root_level(hs, storey)
-    return 0.0, 0
+        left = hs[np.abs(hs - plane) > split]
+        if not len(left):
+            return 0.0, 0
+        if len(left) == len(hs):
+            return got
+        hs = left
+        got = root_level(hs, storey)
 
 
 def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,

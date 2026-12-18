@@ -220,3 +220,14 @@ def test_a_pier_foot_under_the_floor_area_is_never_the_root():
     assert U._root_off_small(c, g, feet, {**KW, "level_min_m2": 50.0}) == (0.0, 0)
     assert U._root_off_small(c, g, np.r_[feet, np.zeros(60)], KW)[0] == 0.0
     assert U._root_off_small(c, g, feet, {**KW, "level_min_m2": 10.0})[0] == -20.13
+
+
+def test_a_ground_lined_root_is_judged_on_its_own_plane():
+    """A seat read 1.5 m up (under a storey) is read at the ground line 0:
+    its area is the 1.5 m plane's (kept, its evidence too); a small such
+    plane is dropped and the read ends."""
+    c = _cells(_box(0, 0, 40, 30, 1.5, 6))
+    g = U._Grid(c)
+    assert U._root_off_small(c, g, np.full(30, 1.5), KW) == (0.0, 30)
+    c = _cells(_box(0, 0, 40, 30, 0, 6), _box(2, 2, 6, 6, 1.5, 1.7))
+    assert U._root_off_small(c, U._Grid(c), np.full(9, 1.5), KW) == (0.0, 0)

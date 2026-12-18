@@ -586,6 +586,11 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     _softp = _soft.soft_pids(plan, _groups, _free_law().solid)
     _soft_roots = frozenset(_fview.group_root(_groups[q]) for q in _softp
                             if _groups.get(q, _fview.FREE) != _fview.FREE)
+    # owner RULINGS 2026-12-18a B4: a free-standing structure row the
+    # outline joined to a group is the bridge code's, never that group's zero
+    from .structure_rows import free_rows as _free_rows
+    from ..model.group_record import records_of as _records_of
+    _structure_free = _free_rows(_records_of(plan))
     def _reanchor(r, mm):
         # #2405 (owner 2026-12-07T20:08Z): the LAST anchor of every written
         # body is its placement's own point, seated by its row
@@ -1321,8 +1326,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                 return ""
             if r in _decks or _file_root.get(getattr(b, "merged_into", "") or "") in _decks:
                 return "long_connector"                  # 12-04c
-            if _brf and not _plate_led(mm):
-                return "bridge"                          # 12-04a (5)
+            if (_brf and not _plate_led(mm)) or str(getattr(mm, "id", "")) in _structure_free:
+                return "bridge"                          # 12-04a (5), 12-18a B4
             if (_plate_led(mm) or getattr(mm, "plate_kind", "") == _PORTAL_PLATE
                     or str(getattr(mm, "id", "")) in _floor_zero
                     or str(getattr(mm, "id", "")) in _cut_ids

@@ -420,3 +420,15 @@ def test_the_group_integrity_check_holds_a_torn_group(monkeypatch):
     monkeypatch.setenv("O4_AUTO_PATCH_STRICT", "1")
     with pytest.raises(RuntimeError, match="group integrity"):
         GI.hold(torn, gw, card)
+
+
+def test_a_free_standing_structure_row_of_a_mixed_group_goes_to_the_chain():
+    """Owner RULINGS 2026-12-18a B4: a free-standing bridge the outline joined
+    to a group (``relation`` ``structure``) is the bridge code's; the
+    group's other row is G4's as before."""
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1)]), _member(1, [_part(2)])))],
+                 [dataclasses.replace(_rec(1, (1, 2), z0=88.0), members=(
+                     M.Member("dsf:obj0", (1,), "structure", "exact", 0.0),
+                     M.Member("dsf:obj1", (2,), "rigid", "exact", 0.0)))])
+    gw = G.write_groups(plan, _dump(2), _flat(80.0), tol_m=0.25, reach_m=50.0)
+    assert gw.counts["g4_chain_structure"] == 1 and gw.taken_ids == {"dsf:obj1"}

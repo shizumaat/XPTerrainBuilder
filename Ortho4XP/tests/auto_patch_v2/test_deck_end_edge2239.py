@@ -39,3 +39,14 @@ def test_the_bank_hangs_from_the_full_edge():
     assert _bank_drop(es, Point(5.0, 0.0), 0.5) == 0.0
     assert abs(_bank_drop(es, Point(5.0, 2.0), 0.5) - 1.0) < 1e-9
     assert _bank_drop(es, Point(30.0, 20.0), 0.5) == 7.5
+
+
+def test_a_station_round_the_corner_takes_no_side_that_turns_away():
+    # KPHX TaxiwayBridgeA: the north end line's last station stood 2.5 m
+    # down the 153 m west side; that side ran over the trench's wall and
+    # was welded to the deck top as "end edge"
+    ring = [(0.0, 0.0), (65.0, 0.0), (65.0, 153.0), (0.0, 153.0)]
+    line = [(x, 153.0) for x in range(5, 65, 5)] + [(0.0, 153.0), (0.0, 150.5)]
+    e = end_edge(ring, line)
+    assert {e[0], e[-1]} == {(65.0, 153.0), (0.0, 153.0)}
+    assert not on_edge((0.0, 80.0), e, 0.35)

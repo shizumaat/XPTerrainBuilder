@@ -630,6 +630,33 @@ def _group_zeros(airport, seats) -> dict:
             for k in getattr(r, "under_keys", ()) or ()}
 
 
+def _structure_records(airport, pm, plates, free_decks, authored) -> tuple:
+    """The pack stage's group records with the structure rows' authority
+    (owner RULINGS 2026-12-18a; ``airport/structure_rows``): ``(records,
+    {gid: class} of the groups made only of free-standing structure rows)``;
+    each change is printed."""
+    from ..airport import structure_rows as _sr
+    from ..airport import terrain_shaped as _ts
+    from ..model.deck_stack import live_stacks
+    bridges = (tuple(getattr(pm, "free_bridges", ()) or ())
+               + tuple(getattr(airport, "kept_bridges", ()) or ()))
+    structure = _sr.kinds(plates, free_decks, authored, bridges,
+                          (_ts.PORTAL_SEAT, _ts.ENTRANCE_SEAT))
+    free = _sr.free_standing(plates, live_stacks(getattr(airport, "deck_stacks", ()) or (),
+                                                 pm))
+    records, classes, routed = _sr.apply(tuple(getattr(airport, "group_records", None) or ()),
+                                         structure, free)
+    icao = getattr(airport, "icao", "")
+    if classes:
+        print(f"[{icao}] structure groups seated by their own rule, no group zero "
+              f"(RULINGS 2026-12-18a B2): " + "; ".join(f"g{g} -> {c}"
+                                                       for g, c in sorted(classes.items())))
+    if routed:
+        print(f"[{icao}] free-standing structure rows routed out of their group "
+              f"(RULINGS 2026-12-18a B4): {', '.join(routed)}")
+    return records, classes
+
+
 def _elsewhere(plates, free_decks, authored) -> frozenset[str]:
     """The rows a rule seats AFTER the groups (``unit_perimeter``'s
     ``elsewhere``, #2363 R1 (a)): the plates, the free decks and every
@@ -796,6 +823,11 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None,
     if read_by:
         print(f"[{getattr(airport, 'icao', '')}] group seats read on the solved surface "
               f"(review beta12-r2 §4 rules 0, 4-6, isolated): {read_by}")
+    elsewhere = _elsewhere(plates, free_decks, authored)
+    records, structure = _structure_records(airport, pm, plates, free_decks, authored)
+    from ..airport.structure_rows import hold_kept
+    free_decks = hold_kept(free_decks, records)
+    group_seats = [r for r in group_seats if int(r["gid"]) not in structure]
     seat_of = {int(r["gid"]): r for r in group_seats}
     clash = {int(c["gid"]): c for c in (seat_report or {}).get("conflicts", ())}
     return {
@@ -807,10 +839,9 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None,
         # built, each with its seat (§3.3)
         "group_records": [{**r.to_dict(), "seat": record_seat(seat_of.get(r.gid),
                                                               clash.get(r.gid))}
-                          for r in getattr(airport, "group_records", None) or ()],
+                          for r in records],
         # RULINGS 2026-11-25m (2): the tile raster's half of the grade
-        "perimeters": _perimeters(airport, law, group_seats, taken,
-                                  _elsewhere(plates, free_decks, authored), storey_m),
+        "perimeters": _perimeters(airport, law, group_seats, taken, elsewhere, storey_m),
         "tunnel_objects": plates,
         # one authority per row (``terrain_shaped.row_seats``): a storey
         # shell's row takes its shell's seat alone

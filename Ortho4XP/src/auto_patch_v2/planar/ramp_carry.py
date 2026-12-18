@@ -7,7 +7,9 @@ corridor lies under OBJECT DECKS (``obj_ivals``: the pack's hard-deck
 footprints crossing it) is the deck's road, carried OVER the ramp -- but
 only by a deck that is a BRIDGE: one with a bridge read (a deck of a free
 or kept stack of ``Airport.deck_stacks``, or of ``Airport.kept_candidates``,
-every end of it on land) whose top (the stack's zero plus the deck's
+every end of it on land; or a hard-deck bridge of the map,
+``planar/deck_bridge``'s ``DeckBridge``, seated at both of its end lines)
+whose top (the stack's zero plus the deck's
 authored top) stands at least ``[bridge] clearance_m`` over the ramp floor
 under it.  Otherwise the stop stands (today's clip), noted
 ``deck_without_bridge_read`` or ``deck_too_low``.
@@ -24,9 +26,12 @@ __all__ = ["DeckReads", "carried_part", "carry_of"]
 
 class DeckReads:
     """deck object id -> ``(stack, deck top)`` for every deck with a bridge
-    read, every end of it on land (module doc)."""
+    read, every end of it on land (module doc).  ``bridges`` are the map's
+    hard-deck bridges (``PlanarMap.decks``): a piece seated at both end
+    lines is a bridge read at its pre-solve deck top (``DeckBridge.deck_z``,
+    the estimate its mouths plan from); its stack is ``None``."""
 
-    def __init__(self, airport, objects) -> None:
+    def __init__(self, airport, objects, bridges: _t.Sequence = ()) -> None:
         from ..model.deck_stack import FREE, KEPT
         by_id = {str(o.id): o for o in objects or ()}
         self._top: dict[str, tuple[_t.Any, float]] = {}
@@ -45,6 +50,10 @@ class DeckReads:
                     continue
                 y = float(o.deck_top_z) - float(o.anchor_z) - float(o.agl_m)
                 self._top[oid] = (st, float(st.zero_z) + y)
+        for db in bridges or ():
+            oid = str(db.object_id)
+            if db.seats_a and db.seats_b and oid in by_id and oid not in self._top:
+                self._top[oid] = (None, float(db.deck_z))
 
     def top(self, oid: str) -> "float | None":
         """The deck's top on its stack's zero, or ``None`` (no bridge read)."""

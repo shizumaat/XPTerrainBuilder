@@ -83,6 +83,11 @@ def test_an_addition_stands_on_the_group_floor_its_cells_stand_on():
             "ax": np.full(80, -4.0)}
     lv = gp._levels(own, geom, over, 3.0, {"a0", "a6", "ax"}, 0.0)
     assert {k: v[0] for k, v in lv.items()} == {"c": 6.75, "a0": 0.0, "a6": 6.75, "ax": 6.75}
+    # a pad within a storey of the frame's zero IS that floor (KLAX g4221:
+    # its root pad at -0.2, its addition's cells at 0 stay at -0.2)
+    lv = gp._levels({"c": (-0.2, 300), "a0": (0.0, 80)}, {"c": geom["c"], "a0": geom["a0"]},
+                    {"c": np.full(300, -0.2), "a0": np.full(80, 0.0)}, 3.0, {"a0"}, 0.0)
+    assert lv["a0"][0] == -0.2
 
 
 def test_t3_owned_pads_reads_the_addition_off_the_census(monkeypatch):

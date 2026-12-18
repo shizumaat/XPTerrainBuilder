@@ -83,13 +83,14 @@ class Design:
     #: the ruling HEADS whose stage-1 ``Diff`` cap rows are the pair
     #: graph's edges (flat-pad spec v2 §2; ``constraints/no_step.pair_graph``)
     interval_pair_rulings: tuple[str, ...]
-    #: the ruling HEADS promoted to HARD on the fronting set (flat-pad spec
-    #: v2 §5; ``solve.design.assemble``'s one filter)
-    fronting_hard_rulings: tuple[str, ...]
+    #: the taxi caps' ruling HEADS, HARD in pass 1b wherever pass 1a holds
+    #: them (``solve.design.assemble``'s one filter; owner RULINGS
+    #: 2026-12-18e (1), (3))
+    taxi_hard_rulings: tuple[str, ...]
     #: flat-pad spec v2 §5 (owner RULINGS 2026-09-30be/30bf): ruling HEADS
     #: that are HARD on a face whose role is in ``apron_hard_roles`` (the
     #: role-agnostic ``plane_gradient``: the apron's cap is hard everywhere,
-    #: the taxi's only on the fronting set) — ``solve.design.assemble``
+    #: the taxi's where pass 1a holds it) — ``solve.design.assemble``
     apron_hard_rulings: tuple[str, ...]
     apron_hard_roles: tuple[str, ...]
     #: §5a THE LAW HIERARCHY (owner RULINGS 2026-09-30be/30bf): the tier
@@ -554,7 +555,7 @@ def check_design(d: Design, err: type[Exception],
     if dup:
         raise err(f"emit.design.hard_conflict_ranks {dup}: a head in two "
                   "tiers — every hard law has ONE rank (§5a)")
-    unranked = sorted({*d.hard_rulings, *d.fronting_hard_rulings,
+    unranked = sorted({*d.hard_rulings, *d.taxi_hard_rulings,
                        *d.apron_hard_rulings, *d.apron_promote_on_miss_rulings}
                       - set(ranked))
     if unranked:

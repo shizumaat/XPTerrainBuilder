@@ -114,6 +114,21 @@ def test_the_taxi_centreline_yields_first(law):
     assert rep.by_head == {CENTRELINE: 1} and rep.by_tier == {"taxi": 1}
 
 
+def test_the_pad_weld_gives_before_the_taxi_centreline(law):
+    """Owner RULINGS 2026-12-18e (1) "the slope limits hold everywhere", (3)
+    "a taxiway may move within its own limits": in the pass that carries a
+    pad's hold the centreline is over the pads (the weld gives, the step is
+    listed), still under the apron (11-05 15:09Z)."""
+    one, A, b, pl = _problem([(CENTRELINE, {1: 1.0, 0: -1.0}, 1.5),
+                              (PAD, {0: 1.0}, 0.0), (PAD, {1: -1.0}, -5.0)])
+    demote, rep = F.check_hard_set(pl, law, one, np.arange(3), A, b)
+    assert set(int(k) for k in demote) <= {1, 2} and rep.by_tier == {"pad": rep.relaxed}
+    one, A, b, pl = _problem([(CENTRELINE, {0: 1.0, 1: -1.0}, -4.0),
+                              (APRON, {1: 1.0, 0: -1.0}, 1.5), (PAD, {0: 1.0}, 50.0)])
+    demote, rep = F.check_hard_set(pl, law, one, np.arange(3), A, b)
+    assert rep.by_head == {CENTRELINE: 1}
+
+
 def test_runway_row_is_never_relaxed(law):
     # the runway holds x0 = 0 .. the apron yields to it
     one, A, b, pl = _problem([(RUNWAY, {0: 1.0}, 0.0), (RUNWAY, {0: -1.0}, 0.0),
@@ -184,14 +199,15 @@ def test_apron_heads_are_hard_and_every_hard_head_is_ranked(law):
               "common.roles.apron on the shared edge portion",
               "apron body chord, stationed across the face"):
         assert h in d.hard_rulings
-        assert h not in d.fronting_hard_rulings
+        assert h not in d.taxi_hard_rulings
     assert STRICT not in d.hard_rulings and STRICT in d.apron_promote_on_miss_rulings
     assert "plane_gradient" in d.apron_hard_rulings
-    assert "plane_gradient" not in d.hard_rulings      # taxi / road planes stay priced
+    # a taxi plane is hard in pass 1b, where pass 1a holds it (12-18e (1))
+    assert "plane_gradient" not in d.hard_rulings and "plane_gradient" in d.taxi_hard_rulings
     tiers = F.tier_of(law)
     assert tiers[RUNWAY] == 0 and tiers[APRON] > tiers[TAXI]
     assert tiers[PAD] > tiers[APRON]
-    for h in (*d.hard_rulings, *d.fronting_hard_rulings, *d.apron_hard_rulings):
+    for h in (*d.hard_rulings, *d.taxi_hard_rulings, *d.apron_hard_rulings):
         assert h in tiers
 
 

@@ -423,10 +423,8 @@ class HoldInterval:
     columns: dict[str, dict[int, float]]
     #: the pair graph's size and the precondition read (§2)
     stats: dict = _dc.field(default_factory=dict)
-    #: §5 the fronting set's vertices (``PlanarMap.fronting_vertices``)
-    fronting: frozenset = frozenset()
-    #: pass 1a's values the promotion is tested at (``fronting_ref``)
-    fronting_ref: dict = _dc.field(default_factory=dict)
+    #: pass 1a's values and the pins (``PlanarMap.pass1a_ref``)
+    ref: dict = _dc.field(default_factory=dict)
     #: the terrace floor a sealed weld's record carries (the law's)
     floor_m: float = 0.0
     #: the runway-family vertices (a row naming one is never widened, a
@@ -887,35 +885,6 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
                     "anchor": list(planar.vertices[path[0]].key),
                     "anchor_runway": list(member.get(path[0], ())),
                     "hops": len(path) - 1}
-    # §5 THE FRONTING SET (RULINGS 2026-09-30bb F2/F3): the TAXI-family
-    # faces on the least-budget route from each held contact to its nearest
-    # fixed vertex — no apron body row is ever promoted (a steep shape's
-    # grade is lawful inside it, 08k (3)), and a taxi face beside the
-    # fronting apron but off the route stays priced.  The faces on a path
-    # joining two anchors the metric still calls inconsistent are left out.
-    from ..law.tables import role_family as _rf
-    infeasible: set[int] = set()
-    for _ex, v in bad:
-        for side in ("lo", "hi"):
-            infeasible.update(diag.binding(v, side))
-    nearest_fixed = reach_anchored(g, {v: (0.0, 0.0) for v in anchors({})},
-                                   transit=False)
-    faces = planar.faces
-    front_f: set[int] = set()
-    for b in blocks.values():
-        path_v: set[int] = set()
-        for c in b["weld"]:
-            if c in g.nodes:
-                path = nearest_fixed.binding(c, "hi")
-                path_v.update(path)
-        front_f |= {fid for v in path_v - infeasible
-                    for fid in planar.vertices[v].incident_faces
-                    if _rf(law, faces[fid].role) == "taxi"}
-    fronting = frozenset(v for fid in front_f
-                         for ring in (faces[fid].ring, *faces[fid].holes)
-                         for v in planar.ring_vertices(ring)) - frozenset(infeasible)
-    stats.update(fronting_faces=len(front_f), fronting_vertices=len(fronting),
-                 fronting_cap_infeasible_vertices=len(infeasible))
     stats.update(blocks=len(blocks),
                  datum_groups=len(groups), datum_group_rows=len(group_rows),
                  held=sum(1 for b in blocks.values() if b["held"]),
@@ -927,8 +896,6 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
                  runway_bands=sum(len(c) for c in columns.values()),
                  runway_bands_unpulled=sum(len(c) for r, c in columns.items()
                                            if beta.get(r, 0.0) <= 0.0))
-    fref = {v: (float(z1a[v]) if v in z1a else float(pins[v]))
-            for v in fronting if v in z1a or v in pins}
     stats.update(datum_reach_bands=sum(1 for b in blocks.values() if b.get("reach_cuts")))
     stats.update(group_held_blocks=sum(1 for b in blocks.values() if b.get("group")),
                  group_ties=len(group_rows) - len(door_rows),
@@ -940,7 +907,8 @@ def hold_interval(planar: PlanarMap, law: Law, cs: ConstraintSet,
                   for o in b["weld"]
                   if o not in set(held_reg[pref].get("plateau_vertices") or ())
                   and o not in set(b.get("residual") or ()))
-    return HoldInterval(rows, blocks, runways, columns, stats, fronting, fref,
+    return HoldInterval(rows, blocks, runways, columns, stats,
+                        {v: zof(v) for v in sorted(cols)},
                         floor_m, rw_all, welds, frozenset(pins))
 
 
@@ -1041,11 +1009,9 @@ class HoldPass:
         return ConstraintSet.from_rows([*base.rows(), *self.result.rows])
 
     def planar_of(self, planar: PlanarMap) -> PlanarMap:
-        """``planar`` with the fronting set published (§5), as pass 1b."""
-        fr = getattr(self.result, "fronting", None)
-        return (_dc.replace(planar, fronting_vertices=frozenset(fr),
-                            fronting_ref=dict(self.result.fronting_ref))
-                if fr else planar)
+        """``planar`` with pass 1a's values published, as pass 1b."""
+        ref = getattr(self.result, "ref", None)
+        return _dc.replace(planar, pass1a_ref=dict(ref)) if ref else planar
 
     def finish(self, z1b: _t.Mapping[int, float], z1b_all: _t.Any = None,
                caps_held: bool = True) -> list[dict]:

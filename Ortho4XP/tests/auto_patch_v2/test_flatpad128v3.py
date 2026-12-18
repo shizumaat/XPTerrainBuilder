@@ -16,7 +16,7 @@ INTERVAL, THE FRONTING SET'S CAPS ARE HARD.
    ``hard_tol_m``; with no held block pass 1b never runs and the solve is
    the hold-less solve exactly.
 4. THE FRONTING PROMOTION is the one filter: an airside pair cap whose
-   every foot is on ``PlanarMap.fronting_vertices`` joins the hard set.
+   pass 1a (``PlanarMap.pass1a_ref``) holds joins the hard set.
 """
 from __future__ import annotations
 
@@ -297,9 +297,9 @@ def test_evaluation_ii_runs_at_most_once(law, built, monkeypatch):
     assert len(calls) <= 5, len(calls)
 
 
-# ── 4. the fronting promotion ────────────────────────────────────────────
+# ── 4. the taxi caps' promotion ────────────────────────────────────────────
 
-def test_the_fronting_set_promotes_its_caps(law, built):
+def test_every_taxi_cap_pass_1a_holds_is_hard(law, built):
     from auto_patch_v2.solve.design import assemble, stage_split
     from auto_patch_v2.solve.design_report import DesignReport
     pm, cs = built
@@ -307,24 +307,22 @@ def test_the_fronting_set_promotes_its_caps(law, built):
     drop, fixed = stage_split(pm, cs, lw)
     r0 = DesignReport()
     assemble(pm, cs, lw, r0, drop=drop, fixed=fixed)
-    assert r0.fronting_promoted == 0                   # nothing published
-    apron = {v for f in pm.faces.values() if f.role == "apron"
-             for ring in (f.ring, *f.holes) for v in pm.ring_vertices(ring)}
+    assert r0.taxi_promoted == 0                   # nothing published
     # the promotion reads pass 1a's values (RULINGS 2026-09-30bb F2): a
     # cap is promoted only where the reference already holds it
     z1a, _ = _solve(pm, _strip(cs), lw, hold=False)
-    pm1 = _dc.replace(pm, fronting_vertices=frozenset(apron),
-                      fronting_ref={v: float(z1a[v]) for v in apron})
-    pm_none = _dc.replace(pm, fronting_vertices=frozenset(apron))
-    rn = DesignReport()
-    assemble(pm_none, cs, lw, rn, drop=drop, fixed=fixed)
-    assert rn.fronting_promoted == 0          # no reference: nothing promoted
+    pm1 = _dc.replace(pm, pass1a_ref={v: float(z1a[v]) for v in pm.vertices})
     r1 = DesignReport()
     b1 = assemble(pm1, cs, lw, r1, drop=drop, fixed=fixed)
-    assert r1.fronting_promoted > 0
+    assert r1.taxi_promoted > 0
+    # a cap the reference breaks stays priced: never a hard row by itself
+    far = _dc.replace(pm, pass1a_ref={v: 100.0 * i for i, v in enumerate(pm.vertices)})
+    rf = DesignReport()
+    assemble(far, cs, lw, rf, drop=drop, fixed=fixed)
+    assert rf.taxi_promoted < r1.taxi_promoted
     r0b = DesignReport()
     b0 = assemble(pm, cs, lw, r0b, drop=drop, fixed=fixed)
-    assert len(b1.hard) - len(b0.hard) >= r1.fronting_promoted
+    assert len(b1.hard) - len(b0.hard) >= r1.taxi_promoted
 
 
 def test_pass_1a_has_no_free_datum_column(law, built):

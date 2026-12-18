@@ -431,23 +431,25 @@ interval_pair_rulings = [
   "junction mesh edge at the nearest stretch cap",
   "rulesets.runway.longitudinal crossing, chain",
 ]
-# THE FRONTING SET'S CAPS ARE HARD (flat-pad spec v2 §5, owner RULINGS
-# 2026-09-30y (3)): the heads `solve.design.assemble` promotes to HARD where
-# every foot of the row is on the published fronting set
-# (`PlanarMap.fronting_vertices`, `constraints/no_step.hold_interval`) —
-# the TAXI family's caps and the no-step pairs ONLY (RULINGS 2026-09-30bb
-# F2).  The APRON's caps are not here: since RULINGS 2026-09-30be/30bf they
-# are HARD EVERYWHERE (`hard_rulings` / `apron_hard_rulings`), the terrain
-# conforming at the apron's edge; the 1 % tier still prices smoothness
-# (`apron_over_preference`).  A row is promoted only where pass 1a already
-# holds it within `hard_tol_m`.
-fronting_hard_rulings = [
+# THE TAXI CAPS ARE HARD BESIDE A PAD (owner RULINGS 2026-12-18e (1), "the
+# slope limits hold everywhere", and (3), "a taxiway may move within its own
+# limits"): in pass 1b every row of these heads that PASS 1a holds within
+# `hard_tol_m` is HARD (`solve.design.assemble`, `PlanarMap.pass1a_ref`), so a
+# pad's weld gives and its step is listed, never a taxiway's slope.  Until
+# 2026-12-18 they were hard on the route from a held contact to its nearest
+# fixed vertex only (flat-pad spec v2 §5, RULINGS 2026-09-30y (3)), and the
+# junction's mesh never: KLAX's junction at 33.940055,-118.395673 gave
+# 0.10-0.23 m to a pad's door line.  The APRON's caps are hard in every pass.
+taxi_hard_rulings = [
   "airside_no_step §1.1 route pairs",
   "short-pair box |dz| <= cL*|ds| + cT*|dt| vs the nearest stretch axis",
   "rulesets.taxi.longitudinal centreline",
   "rulesets.taxi.transverse lateral hop, chain",
   "rulesets.taxi.transverse raw pair",
   "rulesets.taxi.transverse",
+  "junction mesh edge at the nearest stretch cap",
+  "junction triangle plane box along the serving stretch",
+  "plane_gradient",
 ]
 # THE RUNWAY PROFILE FOLLOWS THE AIRPORT (owner RULINGS 2026-09-10q/10r,
 # ruled 10t (3); spec §21).  SPJC: the built ridge reproduced the straight
@@ -985,8 +987,8 @@ hard_rulings = [
 # THE APRON'S PLANE ROW IS HARD ON THE APRON ONLY (flat-pad spec v2 §5, owner
 # RULINGS 2026-09-30be/30bf): ``plane_gradient`` is minted on EVERY governed
 # triangle face (``constraints/taxi.triangle_planes``) — taxi, road and apron —
-# and §5 makes only the APRON's cap hard everywhere (the taxi caps are hard on
-# the fronting set alone).  A row whose head is listed here is HARD when its
+# and §5 makes only the APRON's cap hard everywhere (the taxi caps are hard
+# where pass 1a holds them).  A row whose head is listed here is HARD when its
 # source face (``face:<id>``) has a role in ``apron_hard_roles``
 # (``solve.design.assemble``); elsewhere it keeps its own price.
 apron_hard_rulings = ["plane_gradient"]
@@ -997,7 +999,7 @@ apron_hard_roles   = ["apron"]
 # ``hard_tol_m`` short is a LAW CONFLICT, and the LOWEST-ranked laws of it are
 # the rows relaxed: runway (pins, K, caps, flex Bands) > taxi caps > apron cap
 # > pad hold / plateau.  Each tier is a list of ruling HEADS; every head of
-# ``hard_rulings`` / ``fronting_hard_rulings`` / ``apron_hard_rulings`` must
+# ``hard_rulings`` / ``taxi_hard_rulings`` / ``apron_hard_rulings`` must
 # stand in exactly one tier (schema-checked).  The FIRST tier is the RUNWAY:
 # a runway row the LP must relax is a STOP (raised, never priced).  The
 # common pavement / road ceilings, the road cross-section, the groundside
@@ -1014,6 +1016,8 @@ hard_conflict_ranks = [
    "short-pair box |dz| <= cL*|ds| + cT*|dt| vs the nearest stretch axis",
    "rulesets.taxi.longitudinal centreline", "rulesets.taxi.transverse lateral hop, chain",
    "rulesets.taxi.transverse raw pair", "rulesets.taxi.transverse",
+   "junction mesh edge at the nearest stretch cap",
+   "junction triangle plane box along the serving stretch",
    "rulesets.common.pavement_max_grade ceiling", "rulesets.common.road_max_grade pavement fallback",
    "door airside give",                                               # #798: the airside give ranks with the taxi caps (19ac)
    "structures.hard-deck bridge: one zero, flush at both end lines"],  # 30a (1): ranks with the taxi caps; a conflict is a finding
@@ -1057,7 +1061,10 @@ hard_conflict_tier_ratio = 1000.0
 # a runway held on its profile, a route over the 2 % ceiling) the taxiway
 # exceeds its grade and §5a names it; the runway is never pulled off its
 # profile to save it (MEASURED: test_runway_first, a 1 m pull 40 m up a stub
-# bent 09/27 0.63 m through 82 relaxed hold rows).
+# bent 09/27 0.63 m through 82 relaxed hold rows).  It yields before the
+# RUNWAY, never before a PAD (owner RULINGS 2026-12-18e (1)): in the pass that
+# carries a pad's hold (1b: the runway is held by its flex Bands) it is
+# priced half a tier over the pads (`feasibility.cap_seniority`).
 # THE CONNECTED PAVEMENT YIELDS BEFORE A ROAD (owner RULINGS 2026-12-12c/f,
 # "the roads rise"): where two fixed holders leave no surface within grade,
 # the cut falls in the piece and at its contact, never in a road.

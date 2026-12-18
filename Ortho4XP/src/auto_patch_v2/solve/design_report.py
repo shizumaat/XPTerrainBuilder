@@ -372,9 +372,9 @@ class DesignReport:
     #: ``registries.held`` after the solve — what a later stage that
     #: re-mints the held registry carries over it (spec §3b / §4b.4)
     hold_report: dict = _dc.field(default_factory=dict)
-    #: §5: one-sided pair-cap rows promoted to HARD on the fronting set
-    fronting_promoted: int = 0
-    fronting_promoted_by: dict = _dc.field(default_factory=dict)
+    #: the one-sided taxi cap rows pass 1a holds, HARD in pass 1b
+    taxi_promoted: int = 0
+    taxi_promoted_by: dict = _dc.field(default_factory=dict)
     #: §5a (owner RULINGS 2026-09-30be/30bf): the hard set's feasibility
     #: check before the QP — ``solve.feasibility.ConflictReport`` (``None``
     #: when the stage carried no hard row)
@@ -696,8 +696,8 @@ class DesignReport:
                 "facade_strip": dict(self.facade_strip),
                 "follow_stage": dict(self.follow_stage),
                 "runway_flex": self.runway_flex,
-                "fronting_promoted": self.fronting_promoted,
-                "fronting_promoted_by": self.fronting_promoted_by,
+                "taxi_promoted": self.taxi_promoted,
+                "taxi_promoted_by": self.taxi_promoted_by,
                 "hard_feasibility": (self.hard_feasibility.as_dict()
                                      if self.hard_feasibility is not None
                                      else None),

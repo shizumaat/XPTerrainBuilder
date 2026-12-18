@@ -321,7 +321,7 @@ def _give_set(own: set[int], held: set[int], cs: ConstraintSet | None,
     if cs is None:
         return got
     d = design_law(law)
-    heads = {*d.hard_rulings, *d.fronting_hard_rulings, *d.apron_hard_rulings}
+    heads = {*d.hard_rulings, *d.taxi_hard_rulings, *d.apron_hard_rulings}
     for r in (*cs.diffs, *cs.offsets, *cs.linears):
         if r.source.ruling.split(" (")[0].strip() not in heads:
             continue

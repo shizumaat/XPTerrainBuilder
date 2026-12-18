@@ -381,16 +381,14 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
         if head in runway_led and isinstance(fv, int) and fv in led_v:
             return False
         return bool(conform) and (fv is not None or head in conform)
-    # §5 THE FRONTING SET'S CAPS ARE HARD (flat-pad spec v2, RULINGS
-    # 2026-09-30y (3)): the ONE filter — an airside pair cap whose every
-    # foot is on the published fronting set joins the hard set; ``is_hard``
-    # and every generator are unchanged
-    front = frozenset(getattr(planar, "fronting_vertices", None) or ())
-    front_heads = (frozenset(design_law(law).fronting_hard_rulings)
-                   if front else frozenset())
-    front_ref = getattr(planar, "fronting_ref", None) or {}
+    # THE TAXI CAPS ARE HARD BESIDE A PAD (owner RULINGS 2026-12-18e (1),
+    # (3): the slope limits hold everywhere, a taxiway moves within its own):
+    # every taxi cap pass 1a holds joins pass 1b's hard set, so a pad's hold
+    # never spends one; ``is_hard`` and every generator are unchanged
+    ref_1a = getattr(planar, "pass1a_ref", None) or {}
+    taxi_heads = frozenset(design_law(law).taxi_hard_rulings) if ref_1a else frozenset()
     tol_ref = float(design_law(law).hard_tol_m)
-    rep.fronting_promoted, rep.fronting_promoted_by = 0, {}
+    rep.taxi_promoted, rep.taxi_promoted_by = 0, {}
     ap_hard = apron_hard_rows(planar, law)   # §5: the apron cap HARD (30be/30bf)
     # RULINGS 2026-09-30aa rule 1 (#100; owner 30z (1): a road never moves
     # the airside): a row MINTED by a WELDED road face (the mapped-road
@@ -457,14 +455,13 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
         # The test is the REDUCED row's, not the raw terms': two feet of one
         # rigid ``Flat`` group share a column and a ±1 pair cancels to
         # nothing, which is the same constant by another route.
-        promoted = bool(front_heads) and head in front_heads \
-            and vs <= front and _held_at_ref(terms, hi, front_ref, tol_ref)
+        promoted = head in taxi_heads and _held_at_ref(terms, hi, ref_1a, tol_ref)
         hard_head = head in heads or (      # ``is_hard(heads, row)``
             bool(lot_cap_v) and isinstance(row, Diff) and not vs.isdisjoint(lot_cap_v))
         if (hard_head or promoted or ap_row) and _carries_a_column(red, terms):
             if promoted and not hard_head:
-                rep.fronting_promoted += 1
-                rep.fronting_promoted_by[head] = rep.fronting_promoted_by.get(head, 0) + 1
+                rep.taxi_promoted += 1
+                rep.taxi_promoted_by[head] = rep.taxi_promoted_by.get(head, 0) + 1
             hi_hard = hi
             ceil = getattr(row, "ceiling", None)
             if getattr(row, "soft", None) is not None and ceil is not None:

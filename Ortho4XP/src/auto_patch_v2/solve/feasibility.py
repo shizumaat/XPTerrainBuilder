@@ -157,6 +157,9 @@ SIDE_RANKED_HEADS = ("rulesets.common.pavement_max_grade ceiling",
 #: the tier of ``[design] hard_conflict_tiers`` a groundside row of a
 #: :data:`SIDE_RANKED_HEADS` head takes
 GROUNDSIDE_TIER = "groundside"
+#: a pad's hold (``constraints/platform.HOLD_RULING``): pass 1b only, where
+#: every runway column is held by its flex Band
+PAD_HOLD_HEAD = "structures.building_pad frontage_hold"
 
 
 def row_tiers(planar: PlanarMap, law: Law, one: list, rows: np.ndarray,
@@ -238,15 +241,24 @@ def cap_seniority(law: Law, heads: _t.Sequence[str], tiers: np.ndarray
     2026-11-05a; the 11-05 15:09Z yield order "runway is #1 (last to
     bend)") is priced HALF A TIER UNDER THE LAST TIER, whatever its own:
     under the runway's first hold, so the taxi centreline exceeds its grade
-    before a runway is pulled off its profile to spare it."""
+    before a runway is pulled off its profile to spare it.  In the pass
+    that carries a pad's hold (:data:`PAD_HOLD_HEAD`, pass 1b: the runway is
+    held by its own flex Bands) a taxi head of that list is priced half a
+    tier over the PADS instead -- still under the apron and the runway: the
+    pad's weld gives before a taxiway's slope (owner RULINGS 2026-12-18e (1))"""
     d = design_law(law)
     gs = list(d.hard_conflict_tiers).index(GROUNDSIDE_TIER)
     n_t = len(d.hard_conflict_tiers)
     side_ranked = frozenset(SIDE_RANKED_HEADS)
     first = frozenset(d.hard_conflict_yield_first)
-    return np.array([-(n_t - 1 - int(t)) - 0.5 if h in first
-                     else 0.5 if (h in side_ranked and int(t) == gs) else 0.0
-                     for h, t in zip(heads, tiers)], dtype=float)
+    pad = list(d.hard_conflict_tiers).index("pad")
+    holds = PAD_HOLD_HEAD in heads
+
+    def senior(h: str, t: int) -> float:
+        if h in first:
+            return t - pad + 0.5 if holds and t < pad else -(n_t - 1 - t) - 0.5
+        return 0.5 if h in side_ranked and t == gs else 0.0
+    return np.array([senior(h, int(t)) for h, t in zip(heads, tiers)], dtype=float)
 
 
 def _site(planar: PlanarMap, terms: _t.Sequence[tuple[int, float]]) -> list[float]:

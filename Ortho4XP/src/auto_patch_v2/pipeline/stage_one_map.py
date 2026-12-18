@@ -24,7 +24,7 @@ site (owner RULINGS 2026-08-30l) — there is nothing to veto.
 THE JOIN between the two maps is CANONICAL: by vertex coordinate, which
 pass C keeps byte-identical for every airside and pad vertex (the round-6
 bar ``ribbon_airside_added / _removed`` 0 / 0).  Stage 1's levels, its
-released pins, its fronting set and its hold rows cross by that join; a
+released pins, pass 1a's values and its hold rows cross by that join; a
 vertex the full map does not carry is COUNTED (``unmapped``), never guessed.
 
 THE REGISTRIES the planar stage fills and the generators read
@@ -542,16 +542,13 @@ class StageOne:
         return ConstraintSet.from_rows([*base.rows(), *rows])
 
     def planar_of_full(self, pm_full):
-        """``HoldPass.planar_of`` on the FULL map: the fronting set pass 1b
-        published, carried by the join."""
-        res = getattr(self.hold, "result", None)
-        fr = getattr(res, "fronting", None)
-        if not fr:
+        """``HoldPass.planar_of`` on the FULL map: pass 1a's values,
+        carried by the join."""
+        ref = getattr(getattr(self.hold, "result", None), "ref", None)
+        if not ref:
             return pm_full
-        fv = frozenset(j for j in (self.to_full(v) for v in fr) if j is not None)
-        fref = {j: z for v, z in dict(res.fronting_ref).items()
-                if (j := self.to_full(v)) is not None}
-        return _dc.replace(pm_full, fronting_vertices=fv, fronting_ref=fref)
+        return _dc.replace(pm_full, pass1a_ref={
+            j: z for v, z in ref.items() if (j := self.to_full(v)) is not None})
 
 
 def stage_one_classification(cl, full=None) -> tuple | None:

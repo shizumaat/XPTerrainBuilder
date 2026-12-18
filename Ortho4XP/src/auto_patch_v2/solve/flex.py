@@ -6,9 +6,10 @@ PASS 1a is §20b stage 1 with every frontage-hold row DROPPED: the runway's
 UNPULLED profile (the one the sw1002 references carry).  Between the passes
 the caller's ``hold`` binding (``constraints/no_step.HoldPass``: ``solve``
 may not import ``constraints``, M0 §1) derives the pair-graph feasibility
-interval of every held block, the runway's hard deviation budget and the
-fronting set; PASS 1b is stage 1 again with the holds, the datum Bands and
-the runway Bands, on the map the fronting set is published on.  No hold
+interval of every held block and the runway's hard deviation budget;
+PASS 1b is stage 1 again with the holds, the datum Bands and the runway
+Bands, on the map pass 1a's values are published on (every taxi cap they
+hold is HARD, ``[design] taxi_hard_rulings``).  No hold
 row = pass 1a IS stage 1 and nothing else runs (byte-identical).
 """
 from __future__ import annotations
@@ -29,7 +30,7 @@ def _held_at_ref(terms, hi: float, ref: _t.Mapping[int, float],
                  tol: float) -> bool:
     """Does the one-sided row ``Σ c z ≤ hi`` hold at ``ref`` within ``tol``
     metres (``2 / Σ|c|`` scaling)?  A foot ``ref`` lacks: no (RULINGS
-    2026-09-30bb F2: a fronting cap is promoted only where pass 1a holds it)."""
+    2026-09-30bb F2: a taxi cap is promoted only where pass 1a holds it)."""
     try:
         v = sum(c * float(ref[t]) for t, c in terms) - hi
     except KeyError:
@@ -142,11 +143,11 @@ def stage_one(planar: PlanarMap, cs: ConstraintSet, law: Law, hold: _t.Any,
         return planar, cs1a, got, rec, y1
     res = getattr(hold, "result", None)
     rec["interval"] = dict(getattr(res, "stats", None) or {})
-    # §5: the fronting set is published on the map pass 1b solves
-    fr = getattr(res, "fronting", None)
-    if fr:
-        planar = _dc.replace(planar, fronting_vertices=frozenset(fr),
-                             fronting_ref=getattr(res, "fronting_ref", {}) or {})
+    # pass 1a's values, published on the map pass 1b solves: every taxi cap
+    # they hold is HARD there (``design_assemble``)
+    ref = getattr(res, "ref", None)
+    if ref:
+        planar = _dc.replace(planar, pass1a_ref=ref)
     cs1b, got, y1b = yield_stage_one(planar, cs1b, law, solve1(planar, cs1b), solve1)
     if hasattr(hold, "seal"):
         # THE WELD PROJECTION (owner RULINGS 2026-10-08c (4) / 08d (2);

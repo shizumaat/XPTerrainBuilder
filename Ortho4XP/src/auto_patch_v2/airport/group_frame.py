@@ -176,7 +176,7 @@ def _rows(qs: _t.Sequence[int], where: _t.Mapping[int, tuple], area: _t.Mapping[
 
 def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, tuple],
                  zero: _t.Mapping[int, float], area: _t.Mapping[int, float],
-                 found: "tuple | None", r: _t.Any,
+                 where: _t.Mapping[int, tuple], found: "tuple | None", r: _t.Any,
                  never: "frozenset[int]" = frozenset()) -> tuple[dict[int, float], int, _t.Any]:
     """``(pid -> lift, root part, _Choice)`` of one group: every part's member
     zero at its node's step plus its own zero, less the root part's
@@ -191,9 +191,17 @@ def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, t
     # the root part: the root node's FIRST part (the flat frame's
     # ``_reference_part`` convention: a node's rows carry their own zeros,
     # so another part of the same node would move the frame by its zero_y)
+    # its zero less its family's authored lift: the ROOT NODE'S GROUND is
+    # the frame's floor, so a buried or raised root keeps its own agl_m
     rp = next(q for q in qs if node.get(q) == ch.root)
-    base = ch.offset[ch.root] + zero[rp]
+    base = ch.offset[ch.root] + zero[rp] - _root_agl(rp, node, where)
     return ({q: ch.offset[node[q]] + zero[q] - base for q in qs if q in node}, rp, ch)
+
+
+def _root_agl(rp: int, node: _t.Mapping[int, tuple], where: _t.Mapping[int, tuple]) -> float:
+    """The authored lift of the root part's family (``0.0`` for the MSL node,
+    whose zeros are origins over its largest row)."""
+    return float(where[rp][3]) if node[rp][0] == "unit" else 0.0
 
 
 def _over(qs: _t.Sequence[int], node: _t.Mapping[int, tuple], zero: _t.Mapping[int, float],
@@ -396,9 +404,11 @@ def frames_of(airport: _t.Any, law: _t.Any,
         rows, node, z = _rows(qs, where, area, msl, g)
         found = (_gb.nodes_of(rows, geometry, near, outline, r, dem)
                  if len(rows) > 1 and geometry is not None else None)
-        lf, rp, ch = _group_lifts(qs, rows, node, z, area, found, r, never)
+        lf, rp, ch = _group_lifts(qs, rows, node, z, area, where, found, r, never)
         lift.update(lf)
-        ref[g], root[g], over[g] = p_of[rp], rp, _over(qs, node, z, area, where, ch.root)
+        sh = _root_agl(rp, node, where)
+        ref[g], root[g] = p_of[rp] - sh, rp
+        over[g] = _over(qs, node, z, area, where, ch.root) - sh
         steps.update({(g, k): (ch.offset[k], ch.rule[k], ch.picks.get(k)) for k in ch.offset
                       if ch.rule.get(k) == "none" or abs(ch.offset[k]) > 1e-6
                       or k in ch.picks})

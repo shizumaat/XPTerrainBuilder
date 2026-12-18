@@ -25,7 +25,9 @@ def test_p_is_the_anchor_ground_plus_the_authored_lift():
 
 def test_the_root_part_is_the_first_part_of_the_root_node():
     """With no geometry read every node stands on one ground (rule 5,
-    listed); the frame's zero is the root node's first part's ``P``."""
+    listed); the root part is the root node's first part, and the frame's
+    floor is the root node's GROUND (its ``P`` less its ``agl_m``), so a
+    raised or buried root keeps its own authored lift."""
     units = [_unit(100.0, 0.0, [1, 2]), _unit(96.0, 1.5, [3])]
     for u, a in zip(units, ({1: 10.0, 2: 10.0}, {3: 30.0}), strict=True):
         for p in u.members[0].parts:
@@ -33,8 +35,8 @@ def test_the_root_part_is_the_first_part_of_the_root_node():
             u.members[0].zero_y = 0.0
     fr = gf.frames_of(types.SimpleNamespace(partition=types.SimpleNamespace(units=units)),
                       None, {1: 7, 2: 7, 3: 7})
-    assert fr.root[7] == 3 and fr.ref == {7: 97.5}
-    assert fr.lift == {1: -1.5, 2: -1.5, 3: 0.0}      # each family on its own agl_m
+    assert fr.root[7] == 3 and fr.ref == {7: 96.0}
+    assert fr.lift == {1: 0.0, 2: 0.0, 3: 1.5}        # each family on its own agl_m
     assert {k: v[:2] for k, v in fr.steps.items()} == {(7, ("unit", 0)): (0.0, "none")}
 
 

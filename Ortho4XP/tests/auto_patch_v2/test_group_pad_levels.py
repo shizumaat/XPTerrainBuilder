@@ -72,6 +72,33 @@ def test_t3_a_rootless_groups_addition_stands_at_its_root_level():
     assert lv["building2"] == (-4.0, 80, "own")
 
 
+def test_an_addition_stands_on_the_group_floor_its_cells_stand_on():
+    # KPHX T4 (12-17a blocks): the busiest root pad is a concourse at +6.75;
+    # an addition whose own cells stand at the frame's zero (the central
+    # building's ground) stays there, one at +6.75 rides the concourse, one
+    # on no floor of the group stands at the busiest pad's level
+    geom = {k: box(i * 20, 0, i * 20 + 10, 10) for i, k in enumerate(("c", "a0", "a6", "ax"))}
+    own = {"c": (6.75, 300), "a0": (0.0, 80), "a6": (6.75, 80), "ax": (-4.0, 80)}
+    over = {"c": np.full(300, 6.75), "a0": np.full(80, 0.0), "a6": np.full(80, 6.75),
+            "ax": np.full(80, -4.0)}
+    lv = gp._levels(own, geom, over, 3.0, {"a0", "a6", "ax"}, 0.0)
+    assert {k: v[0] for k, v in lv.items()} == {"c": 6.75, "a0": 0.0, "a6": 6.75, "ax": 6.75}
+    # a pad within a storey of the frame's zero IS that floor (KLAX g4221:
+    # its root pad at -0.2, its addition's cells at 0 stay at -0.2)
+    lv = gp._levels({"c": (-0.2, 300), "a0": (0.0, 80)}, {"c": geom["c"], "a0": geom["a0"]},
+                    {"c": np.full(300, -0.2), "a0": np.full(80, 0.0)}, 3.0, {"a0"}, 0.0)
+    assert lv["a0"][0] == -0.2
+    # a few contact cells pick the floor too (KPHX building78: 5 of 9 at 0)
+    lv = gp._levels({"c": (6.75, 300), "a0": (0.0, 5)}, {"c": geom["c"], "a0": geom["a0"]},
+                    {"c": np.full(300, 6.75), "a0": np.r_[np.zeros(5), np.full(4, -1.5)]}, 3.0,
+                    {"a0"}, 0.0)
+    assert lv["a0"][0] == 0.0
+    # ... and so is a rootless group's record root (KLAX g4221)
+    lv = gp._levels({"a0": (0.0, 80)}, {"a0": geom["a0"]}, {"a0": np.full(80, 0.0)}, 3.0,
+                    {"a0"}, -0.2)
+    assert lv["a0"][0] == -0.2
+
+
 def test_t3_owned_pads_reads_the_addition_off_the_census(monkeypatch):
     e = np.linspace(1, 9, 6)
     faces = {1: ("building2", [1, 2, 3, 4], box(0, 0, 10, 10))}
@@ -222,3 +249,26 @@ def test_g2_a_nominal_root_gives_an_addition_no_level():
     for r in recs:
         r.root_y = GroupRecord.root_y.fget(r)
     assert root_levels(recs) == {2: -1.5}
+
+
+def test_a_merged_groups_pieces_keep_their_own_pad_levels(monkeypatch):
+    """Master ruling 2026-12-18 (b): a merge shares the group id and the
+    seat only -- each piece's pads stand at that piece's own underside: two
+    pads of two pieces sharing a vertex keep their two levels, and an
+    unwitnessed pad reads its own piece's witness, never the other's."""
+    e = np.linspace(1, 9, 60)
+    faces = {1: ("building1", [1, 2, 3, 4], box(0, 0, 10, 10)),
+             2: ("building5", [4, 3, 7, 8], box(10, 0, 20, 10)),
+             3: ("building6", [9, 10, 11, 12], box(30, 0, 40, 10)),
+             4: ("building7", [13, 14, 15, 16], box(-40, 0, -30, 10))}
+    cells = {1: [(e, e, np.full(60, -1.5)), (e + 10, e, np.full(60, 0.0))]}
+    by_ref = {"building1": ["c1"], "building5": ["c1"], "building6": ["c1"],
+              "building7": ["c1"]}
+    got = _owned(monkeypatch, faces, by_ref, cells, {1: 0.0})
+    lv = {p.key: p.yk for p in got[1]}
+    assert lv["building1"] == lv["building5"]           # one piece: one level (no riser)
+    piece = {"building1": 100, "building7": 100, "building5": 200, "building6": 200}
+    monkeypatch.setattr(gp, "_pieces_of", lambda *_a: piece)
+    lv = {p.key: (p.yk, p.how) for p in _owned(monkeypatch, faces, by_ref, cells, {1: 0.0})[1]}
+    assert lv == {"building1": (-1.5, "own"), "building7": (-1.5, "nearest"),
+                  "building5": (0.0, "own"), "building6": (0.0, "nearest")}

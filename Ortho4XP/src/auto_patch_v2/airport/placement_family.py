@@ -131,7 +131,8 @@ class Family:
 
 
 def bodies_of_plan(plan: _t.Any, parted: "_t.Mapping[int, int] | None" = None,
-                   cut: _t.AbstractSet[int] = frozenset()
+                   cut: _t.AbstractSet[int] = frozenset(),
+                   read: "_t.Callable[[_t.Any], dict] | None" = None
                    ) -> "tuple[dict[tuple[int, int, int], tuple[int, ...]], dict[int, tuple[int, int, int]]]":
     """``(body -> its part ids, part id -> its body)`` over a whole plan:
     a body is the PLACEMENT x GROUP (owner RULINGS 2026-12-02a V6) -- a
@@ -148,11 +149,14 @@ def bodies_of_plan(plan: _t.Any, parted: "_t.Mapping[int, int] | None" = None,
     it is then one body per parted group, its ``cut`` parts one of their
     own.  (MEASURED HECA: ``Hangar_Tower``'s files chain two halls 400 m
     apart, and the far hall's walls were read as the near one's perimeter.)
+    ``read``: the reader of the plan's groups (default
+    ``footprint_view.plan_groups``; :func:`parted_bodies` ``by_piece``
+    passes ``plan_pieces``).
 
     It lives in ``airport`` because §16g needs it at LOAD time and
     ``airport`` may not import ``planar``."""
     from .footprint_view import FREE, plan_groups
-    gid_of = _groups_memo(plan, plan_groups)
+    gid_of = _groups_memo(plan, read or plan_groups)
     bodies: dict[tuple[int, int, int], tuple[int, ...]] = {}
     of_pid: dict[int, tuple[int, int, int]] = {}
     for ui, u in enumerate(plan.units):
@@ -169,33 +173,39 @@ def bodies_of_plan(plan: _t.Any, parted: "_t.Mapping[int, int] | None" = None,
     return bodies, of_pid
 
 
-def parted_bodies(plan: _t.Any, cut: _t.AbstractSet[int], touch_m: float
-                  ) -> "tuple[dict, dict, dict[int, int]]":
+def parted_bodies(plan: _t.Any, cut: _t.AbstractSet[int], touch_m: float,
+                  by_piece: bool = False) -> "tuple[dict, dict, dict[int, int]]":
     """``(bodies, part id -> body, part id -> group)`` of ``plan`` with the
     parts ``cut`` out of their groups (:func:`bodies_of_plan`, V3
     ``footprint_view.cut_groups``): ONE derivation for the design surface's
     clusters (:func:`plan_clusters`), the footprint units and their block
-    seats.  With nothing cut, the plan's own bodies and groups."""
-    from .footprint_view import cut_groups, plan_groups
-    gid_of = _groups_memo(plan, plan_groups)
+    seats.  With nothing cut, the plan's own bodies and groups.
+    ``by_piece`` (the clusters): the view's PIECES
+    (``footprint_view.plan_pieces``) -- a merged group (RULINGS 2026-12-18b
+    (3)) shares its seat, never its pads."""
+    from .footprint_view import cut_groups, plan_groups, plan_pieces
+    read = plan_pieces if by_piece else plan_groups
+    gid_of = _groups_memo(plan, read)
     if not cut:
-        return (*bodies_of_plan(plan), gid_of)
+        return (*bodies_of_plan(plan, read=read), gid_of)
     gid_of = cut_groups(plan, gid_of, cut, touch_m)
-    return (*bodies_of_plan(plan, gid_of, cut), gid_of)
+    return (*bodies_of_plan(plan, gid_of, cut, read), gid_of)
 
 
-#: one ``part id -> group id`` map per plan object (the view is read once)
-_GROUPS_MEMO: list[tuple[int, _t.Any, dict]] = []
+#: one ``part id -> group id`` map per plan object and reader (the view
+#: is read once)
+_GROUPS_MEMO: list[tuple[int, _t.Any, _t.Any, dict]] = []
 
 
 def _groups_memo(plan: _t.Any, read: _t.Callable[[_t.Any], dict]) -> dict:
-    """``read(plan)``, memoised on the plan object (two entries)."""
-    for k, pl, got in _GROUPS_MEMO:
-        if k == id(plan) and pl is plan:
+    """``read(plan)``, memoised on the plan object and the reader (four
+    entries: the groups and the pieces of two plans)."""
+    for k, pl, rd, got in _GROUPS_MEMO:
+        if k == id(plan) and pl is plan and rd is read:
             return got
     got = read(plan)
-    _GROUPS_MEMO.append((id(plan), plan, got))
-    del _GROUPS_MEMO[:-2]
+    _GROUPS_MEMO.append((id(plan), plan, read, got))
+    del _GROUPS_MEMO[:-4]
     return got
 
 
@@ -622,7 +632,10 @@ def plan_clusters(plan: _t.Any, contact_eps_m: float, min_m2: float = 0.0,
         return []
     from .footprint_view import FREE
     deck = _deck_pids(plan, bodies_of_plan(plan)[0])
-    bodies, _of_pid, gid_of = parted_bodies(plan, frozenset(cut) | deck, contact_eps_m)
+    # a merged group's pieces keep their own cluster and pad (RULINGS
+    # 2026-12-18b (3): the merge shares the seat and the group id only)
+    bodies, _of_pid, gid_of = parted_bodies(plan, frozenset(cut) | deck, contact_eps_m,
+                                            by_piece=True)
     any_height = any(float(getattr(q, "height_m", 0.0)) > 0.0
                      for u in plan.units for m in u.members for q in m.parts)
     olaw = tuple(outline_law) if outline_law is not None else (

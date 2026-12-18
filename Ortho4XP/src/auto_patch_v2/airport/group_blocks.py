@@ -50,7 +50,27 @@ parent's), in this order of trust:
    node's plan stands with it; the rest join their elevated neighbours and
    stand on the ground of the class most of their touches meet
    (landside, else airside or split);
-5. ``none``: nothing decides (no touch, no level): 0, LISTED in the log.
+5. ``authored``: nothing decides (no touch, no level): the node keeps the
+   relation the PACK gives it when X-Plane draws it unaided -- its own
+   declared ground (``Node.land``) against the root's -- moved with the
+   group and LISTED in the log; never step 0 on the root's ground (review
+   ``group-integrity-architecture-review-20261218`` §4.2 (4), owner call 1
+   as recommended).  ``none`` (0, listed) only where a node's ground is
+   unread.
+
+A level the files DECIDE holds, and the ground is shaped to it (owner
+2026-12-18T07:01Z, RULINGS 2026-12-18b (2): "hold and cut"), within THE
+STOREY BOUND (RULINGS 2026-12-07a (2); owner call 6, 12-18b (6)): a node
+whose step stands it more than one storey (``low_level_min_step_m``) off
+its authored relation to the root, with no second witness (the ground's
+pick: ``/ground``, or the files' step the ground confirmed: ``/agree``),
+refuses that step and takes its authored relation: ``authored/bound``,
+listed.  MEASURED KPHX T4 (capture lkphxlvl, replay lgroupint A_KPHX): the
+concourses' +6.75 (contact/apron) stands within 2.9 m of their authored
+relation and holds; the corridors' ``contents`` / ``elevated`` step 0 stood
+them 4.4-6.0 m under it (7.5-9.4 m under their landing) and is refused.
+Every node's offset less its authored relation is published
+(``_Choice.excess``) for the products gate.
 
 THE GROUND'S PICK (:func:`_pick`).  A step with more than one candidate
 (next to a split frame ``{0, D}``; the contact ``{0, upper floor}``) is
@@ -59,8 +79,10 @@ samples (``Node.own_z`` / ``apron_z``: the caller samples only a credible
 lidar DEM): ``want`` = the ground under the child's own cells less the
 ground under the parent's (an airside node reads the apron at its airside
 contacts, the design surface's ground), and the candidate nearest ``want``
-wins when it beats the runner-up by ``[building_pad] group_step_margin_m``;
-inside that margin the files' choice stands.  The contact is ONE pick for
+wins when it beats the runner-up by ``[building_pad] group_step_margin_m``
+AND lies itself within that margin of ``want`` (review §4.2 (3): a pick
+needs a NEAR candidate, not merely a nearer one: ``/far`` else); otherwise
+the files' choice stands.  The contact is ONE pick for
 the group's whole apron (every airside node pooled: one apron, one level).
 
 THE ROOT (amendment (7)): the group's lowest node that reaches the ground,
@@ -75,7 +97,10 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Node", "rules_of", "choose", "nodes_of"]
+__all__ = ["Node", "rules_of", "choose", "nodes_of", "WITNESSED"]
+
+#: the rule suffixes that carry a second witness (THE STOREY BOUND)
+WITNESSED = ("/ground", "/agree")
 
 #: at most this many ground samples per node (a deterministic stride)
 SAMPLES_MAX = 4000
@@ -118,6 +143,10 @@ class Node:
     cover: _t.Mapping[float, float] = _dc.field(default_factory=dict)
     own_z: tuple = ()
     apron_z: tuple = ()
+    #: the node's DECLARED GROUND (MSL) where the pack lands it: an anchor
+    #: family's ``anchor_z``, the MSL node's largest row's origin; ``None``
+    #: unread (rule 5's ``authored`` relation)
+    land: "float | None" = None
 
 
 @_dc.dataclass(frozen=True)
@@ -199,10 +228,15 @@ class _Choice:
     root: _t.Hashable
     kinds: _t.Mapping[_t.Hashable, str]
     picks: _t.Mapping[_t.Hashable, tuple] = _dc.field(default_factory=dict)
+    #: node -> its offset less its AUTHORED relation to the root (the pack's
+    #: own grounds), ``None`` where a ground is unread
+    excess: _t.Mapping[_t.Hashable, "float | None"] = _dc.field(default_factory=dict)
 
     def listed(self) -> list:
-        """The nodes the files could not decide (rule ``none``)."""
-        return sorted((k for k, v in self.rule.items() if v == "none"), key=str)
+        """The nodes the files could not decide (rules ``none``,
+        ``authored``, ``authored/bound``)."""
+        return sorted((k for k, v in self.rule.items() if v == "none" or v.startswith("authored")),
+                      key=str)
 
 
 class _Comps:
@@ -296,7 +330,8 @@ def _pick(files: float, cands: _t.Iterable[float], want: "float | None",
         return files, None
     d = sorted((abs(want - x), abs(x), x) for x in cs)
     margin = d[1][0] - d[0][0]
-    return (d[0][2] if margin >= r.margin else files), round(margin, 3)
+    near = d[0][0] <= r.margin
+    return (d[0][2] if margin >= r.margin and near else files), round(margin, 3)
 
 
 def _decide(c: "_Comps", a: _t.Hashable, b: _t.Hashable, files: float, cands: _t.Iterable[float],
@@ -309,7 +344,9 @@ def _decide(c: "_Comps", a: _t.Hashable, b: _t.Hashable, files: float, cands: _t
         return False
     s, margin = _pick(files, cands, want, r)
     if margin is not None:
-        rule = rule + ("/ground" if s != files else "/margin" if margin < r.margin else "/agree")
+        far = min(abs(float(want) - float(x)) for x in {*cands, files}) > r.margin
+        rule = rule + ("/ground" if s != files else "/margin" if margin < r.margin
+                       else "/far" if far else "/agree")
         c.picks[b] = (files, s, round(float(want), 3), margin)
     return c.join(a, b, s, rule)
 
@@ -339,12 +376,45 @@ def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
     _contact(nodes, kinds, nb, c, r)                       # rule 3
     _elevated(kinds, nb, contents, c)                      # rule 4
     root = _root(nodes, kinds, c, never_root)
-    for k in keys:                                         # rule 5
-        c.join(root, k, 0.0, "none")
-    base = c.off[root]
+    _authored(nodes, keys, root, c)                        # rule 5
     rule = c.rules_from(root)
+    _bound(nodes, keys, root, c, rule, r)                  # THE STOREY BOUND
+    base = c.off[root]
+    lr = nodes[root].land
+    excess = {k: (None if lr is None or nodes[k].land is None else
+                  round(c.off[k] - base - (float(nodes[k].land) - float(lr)), 6))
+              for k in keys}
     return _Choice({k: round(c.off[k] - base, 6) for k in keys}, rule, root, kinds,
-                  dict(c.picks))
+                  dict(c.picks), excess)
+
+
+def _authored(nodes, keys, root, c: _Comps) -> None:
+    """Rule 5 (module doc): every component nothing joined to the root's
+    keeps the pack's own relation -- its largest node's declared ground
+    over the root's -- else (a ground unread) 0, ``none``."""
+    lr = nodes[root].land
+    for comp in sorted({c.of[k] for k in keys} - {c.of[root]}, key=str):
+        k = max(c.members[comp], key=lambda q: (nodes[q].land is not None, nodes[q].area,
+                                                str(q)))
+        if lr is None or nodes[k].land is None:
+            c.join(root, k, 0.0, "none")
+        else:
+            c.join(root, k, float(nodes[k].land) - float(lr), "authored")
+
+
+def _bound(nodes, keys, root, c: _Comps, rule: dict, r: _Rules) -> None:
+    """THE STOREY BOUND (module doc): a node standing more than a storey
+    off its authored relation with no second witness takes that relation."""
+    lr = nodes[root].land
+    if lr is None:
+        return
+    for k in keys:
+        if k == root or nodes[k].land is None or rule.get(k, "").endswith(WITNESSED):
+            continue
+        auth = c.off[root] + float(nodes[k].land) - float(lr)
+        if abs(c.off[k] - auth) > r.storey:
+            c.off[k] = auth
+            rule[k] = "authored/bound"
 
 
 def _contact(nodes, kinds, nb, c: _Comps, r: _Rules) -> None:

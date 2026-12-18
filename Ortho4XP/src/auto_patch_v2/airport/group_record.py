@@ -329,48 +329,58 @@ def _ends(gid: int, pids: _t.Sequence[int], base: _t.Mapping[int, float],
           to_ll: _t.Callable, cls: _t.Mapping[int, str], ring: _t.Mapping[int, np.ndarray]
           ) -> "Ends | None":
     """A long connector's two ends (module doc, step 7); ``ring``: the
-    connector parts' plan vertices."""
+    connector parts' plan vertices.  Each end is read at the line's TIP:
+    the vertices within the touching value of its extreme along the long
+    axis (never a part's whole box: one line-long track mesh would put
+    both ends at the same group); its part the tip's lowest-reaching part,
+    its touches only those standing at the tip."""
     pids = [q for q in pids if q in box]
     if len(pids) < 1:
         return None
     b = np.asarray([box[q] for q in pids], float)
-    cx, cy = 0.5 * (b[:, 0] + b[:, 2]), 0.5 * (b[:, 1] + b[:, 3])
     pts = np.column_stack([np.r_[b[:, 0], b[:, 2]], np.r_[b[:, 1], b[:, 3]]])
     mu = pts.mean(axis=0)
     _w, v = np.linalg.eigh(np.cov((pts - mu).T) if len(pts) > 2 else np.eye(2))
     ax = v[:, -1]
-    s = (np.column_stack([cx, cy]) - mu) @ ax
     corner = (pts - mu) @ ax
-    v = np.concatenate([ring[q] for q in pids])
+    vs = [np.asarray(ring[q], float).reshape(-1, 2) for q in pids]
+    v = np.concatenate(vs)
+    own = np.repeat(np.arange(len(pids)), [len(x) for x in vs])
     sv = (v - mu) @ ax
     out = []
-    for k, side in ((int(np.argmin(s)), -1.0), (int(np.argmax(s)), 1.0)):
-        q = pids[k]
-        touched = Counter(groups[o] for o in contacts.get(q, ()) if groups.get(o, gid) != gid)
-        tip = v[side * sv >= side * s[k]]
-        tip = np.vstack([np.reshape(box[q], (2, 2)), tip])
-        la, lo = to_ll(np.array([cx[k]]), np.array([cy[k]]))
-        out.append(End(_meets(gid, touched, (*tip.min(axis=0), *tip.max(axis=0)), box, groups,
-                              cls),
+    for side in (-1.0, 1.0):
+        at_tip = side * sv >= side * sv[int(np.argmax(side * sv))] - TOUCH_WALL_M
+        tip = v[at_tip]
+        tb = (*tip.min(axis=0), *tip.max(axis=0))
+        here = [pids[k] for k in sorted(set(own[at_tip].tolist()))]
+        q = min(here, key=lambda p: (base.get(p, 0.0), p))
+        touched = Counter(groups[o] for p in here for o in contacts.get(p, ())
+                          if groups.get(o, gid) != gid and o in box
+                          and _near(box[o], tb, TOUCH_WALL_M))
+        la, lo = to_ll(np.array([0.5 * (tb[0] + tb[2])]), np.array([0.5 * (tb[1] + tb[3])]))
+        out.append(End(_meets(gid, touched, tb, box, groups, cls),
                        (round(float(la[0]), 7), round(float(lo[0]), 7)),
                        round(float(base.get(q, 0.0)), 3)))
     return Ends(out[0], out[1], round(float(corner.max() - corner.min()), 1), CAP_KEY)
 
 
+def _near(b: tuple, tip: tuple, reach: float) -> bool:
+    """Box ``b`` stands within ``reach`` of box ``tip`` (both ``e0, n0, e1, n1``)."""
+    return (b[0] <= tip[2] + reach and b[2] >= tip[0] - reach and b[1] <= tip[3] + reach
+            and b[3] >= tip[1] - reach)
+
+
 def _meets(gid: int, touched: Counter, tip: tuple, box: _t.Mapping[int, tuple],
            groups: _t.Mapping[int, int], cls: _t.Mapping[int, str]) -> int:
     """The group a long connector meets at one end (-1 none): most of those
-    its end part touches, else of those standing within the touching value
-    of ``tip`` -- the end part's box and the line beyond it (a guideway
-    runs on past its last pier into the building).  A soft group (a ground
+    its tip's parts touch there, else of those standing within the touching
+    value of ``tip`` -- the line's last metre (a guideway runs on past its
+    last pier into the building).  A soft group (a ground
     sheet, trees) is the end only where nothing else is."""
     hard = Counter({g: n for g, n in touched.items() if cls.get(g) != "soft"})
     if not hard:
-        x0, y0, x1, y1 = tip
-        near = Counter(groups[o] for o, (a0, b0, a1, b1) in box.items()
-                       if o in groups and groups[o] != gid and a0 <= x1 + TOUCH_WALL_M
-                       and a1 >= x0 - TOUCH_WALL_M and b0 <= y1 + TOUCH_WALL_M
-                       and b1 >= y0 - TOUCH_WALL_M)
+        near = Counter(groups[o] for o, bo in box.items()
+                       if o in groups and groups[o] != gid and _near(bo, tip, TOUCH_WALL_M))
         hard = Counter({g: n for g, n in near.items() if cls.get(g) != "soft"}) or touched or near
     return hard.most_common(1)[0][0] if hard else -1
 
@@ -561,6 +571,7 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
         return (np.array([q[0] for q in pts], float), np.array([q[1] for q in pts], float))
     contents = set()
     fv = part.footprint
+    ib = {int(q): str(b) for q, b in (getattr(fv, "blocks", None) or {}).items()}
     if getattr(fv, "contents", None) is not None:
         contents = {int(q) for q, k in zip(fv.pids.tolist(), fv.contents.tolist(), strict=True)
                     if k}
@@ -643,9 +654,15 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
                    f"rides:{rides}" if rides is not None else "rigid")
             # I1/I2 on the flat frame (13d): the row's file origin over the
             # group's ONE datum (``lift - zero_y``): it stands at ``z0 + offset_m``
+            blk = (getattr(frames, "block", None) or {}).get(int(ps[0]))
+            prov, ex = (getattr(frames, "provenance", None) or {}).get((gid, blk), (None, None))
+            # the published BLOCK: the row's connected piece where its model
+            # spans groups (``group_identity``), else its frame node
+            pub = next((ib[q] for q in ps if "." in ib.get(q, "")), ib.get(int(ps[0]), blk))
             members.append(Member(str(m.id), tuple(ps), rel,
                                   "exact" if len(rows) == 1 or zy != 0.0 else "assumed",
-                                  round(lift(gid, ps[0]) - zy, 4)))
+                                  round(lift(gid, ps[0]) - zy, 4), pub, prov,
+                                  None if ex is None else round(float(ex), 4)))
         parts = [part_of[q] for q in pids if q in part_of]
         rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),
                           tuple(sorted(p for p in pids if p in seat.adapted)), ends=en,

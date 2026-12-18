@@ -156,7 +156,7 @@ def test_b_each_pad_is_stamped_with_its_group(monkeypatch):
     ring = ((0.0, 0.0), (0.0, 50.0), (50.0, 50.0), (50.0, 0.0))
     monkeypatch.setattr(OP, "group_outlines", lambda ap: [SimpleNamespace(gid=3, rings=(ring,))])
     monkeypatch.setattr(GO, "outline_polygon", lambda rings, to_xy: box(0, 0, 50, 50))
-    view = SimpleNamespace(outline=True, group_of=lambda: {1: 3, 2: 3, 5: 9})
+    view = SimpleNamespace(outline=True, piece_of=lambda: {1: 3, 2: 3, 5: 9})
     ap = SimpleNamespace(partition=SimpleNamespace(footprint=view),
                          group_records=(SimpleNamespace(gid=70, pids=(1, 2)),
                                         SimpleNamespace(gid=71, pids=(5,))),

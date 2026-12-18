@@ -2374,6 +2374,9 @@ def _outline_groups(airport, law, icao: str):
     for v in got:
         if getattr(v, "line_node", False):
             print(f"[{icao}] [connectors]   LINE NODE {v.resource} ({len(v.pids)} parts; rule I)")
+    for g, fams in getattr(fv, "merged", ()) or ():
+        print(f"[{icao}] [identity] g{g}: one model's pieces joined its groups "
+              f"({', '.join(fams[:8])}; RULINGS 2026-12-18b (3))")
     return _dc.replace(airport, partition=_dc.replace(part, footprint=fv, connectors=got))
 
 

@@ -61,9 +61,14 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   bodies there and its decks flush with what they carry, class pit,
   12-04a (6); #2432: LGAV's trench floor plates read the taxiway deck over
   them as their airside door line and floated 10 m), rows holding a
-  connector, bridge, pit or shell part, a free line with no rigid part, an
-  isolated group alone, or a building group with no published zero --
-  stays with the per-body chain, counted by why.
+  connector, bridge, pit or shell part and no rigid part, a free line with
+  no rigid part, an isolated group alone, or a building group with no
+  published zero -- stays with the per-body chain, counted by why;
+* THE WRITER CONTRACT (review group-integrity-architecture-review-20261218
+  §4.3, owner RULINGS 2026-12-18b (3)): routing is per PART -- a row holding
+  a rigid group's parts and a connector, bridge, pit or shell piece is G4's:
+  each such JOINT piece is pinned to the rigid body nearest it in plan
+  (``g4_pieces_joint``), so the chain never writes a rigid part.
 
 Nothing here names a pack, an object or an airport.
 """
@@ -123,6 +128,9 @@ class GroupWrite:
     #: I3: ``(row index, (height, ...))`` of every cut row, its bodies'
     #: measured heights
     cuts: tuple = ()
+    #: ``(member id, why)`` of every row holding a seated group's part that
+    #: G4 left to the per-body chain (``group_integrity`` G3)
+    chained: tuple = ()
 
 
 def reason_of(anchor_reason: str) -> "str | None":
@@ -419,9 +427,9 @@ def _route(m: _t.Any, ctx: _Ctx) -> str:
         return "chain_no_parts"
     if str(m.id) in ctx.frames:
         return "chain_frame"
-    if any(r is not None and r.cls in _CHAIN_CLASSES for r, _p in cls):
-        return "chain_excepted"
     rigid = [r for r, _p in cls if r is not None and r.cls in _SEATED]
+    if not rigid and any(r is not None and r.cls in _CHAIN_CLASSES for r, _p in cls):
+        return "chain_excepted"
     if any(ctx.z0(r) is None for r in rigid):
         return "chain_unseated"
     if rigid:
@@ -435,16 +443,26 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
     """The bodies of a rigid row (module doc), largest first."""
     zy = float(getattr(m, "zero_y", 0.0) or 0.0)
     by_gid: dict[int, list] = collections.defaultdict(list)
-    rest = []
+    rest, joint = [], []
     for p in m.parts:
         r = ctx.rec_of.get(int(p.pid))
         if r is not None and r.cls in _SEATED:
             by_gid[int(r.gid)].append(p)
+        elif r is not None and r.cls in _CHAIN_CLASSES:
+            joint.append(p)
         else:
             rest.append(p)
     zg = {g: ctx.z0(ctx.rec_of[int(ps[0].pid)]) + ctx.off[(m.id, g)]
           for g, ps in by_gid.items()}
     bodies = _rigid_bodies(by_gid, zg, ctx.bar, ctx.reach_m)
+    for ps in _pieces(joint, ctx.rec_of):
+        # THE WRITER CONTRACT (review group-integrity §4.3; RULINGS
+        # 2026-12-18b (3)): a row is one model; a connector, bridge, pit
+        # or shell piece of a row holding a rigid group's parts is pinned
+        # to the rigid body nearest it in plan -- the chain never writes a
+        # rigid part, and the joint meets its side at that side's zero
+        _nearest(bodies, ps).parts.extend(ps)
+        ctx.counts["g4_pieces_joint"] += 1
     if rest:
         bodies = _settle_rest(bodies, _inside(bodies, _pieces(rest, ctx.rec_of), ctx), zy, ctx)
     return bodies
@@ -638,6 +656,7 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
     out: dict[str, _t.Any] = {"msl": [], "splits": [], "frames": [], "kept": [], "zeros": {},
                               "landed": [], "cuts": []}
     taken, ids = set(), set()
+    chained: list = []
     for u in plan.units:
         for m in u.members:
             tile, idx = row_of(m.id)
@@ -647,6 +666,9 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
             how = _route(m, ctx)
             ctx.counts[f"g4_{how}"] += 1
             if how.startswith("chain"):
+                if any((r := ctx.rec_of.get(int(p.pid))) is not None and r.cls in _SEATED
+                       for p in m.parts):
+                    chained.append((str(m.id), how))
                 continue
             ids.add(m.id)
             soft = _soft_bodies(m, rows[idx], ctx) if how == "authored" else None
@@ -662,7 +684,7 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
     return GroupWrite(tuple(out["msl"]), tuple(out["splits"]), files, tuple(out["kept"]),
                       frozenset(taken), frozenset(ids), tuple(out["frames"]),
                       dict(sorted(ctx.counts.items())), out["zeros"], tuple(out["landed"]),
-                      tuple(out["cuts"]))
+                      tuple(out["cuts"]), tuple(chained))
 
 
 def rest_of(plan: _t.Any, gw: GroupWrite) -> _t.Any:

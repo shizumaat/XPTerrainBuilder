@@ -600,6 +600,9 @@ class PlacementPlan:
     #: RULINGS 2026-12-07b: the definition counter
     #: (``airport/object_defs.count``) -- read off the plan, never an edit
     object_defs: "_t.Mapping[str, _t.Any] | None" = _dc.field(default=None, compare=False)
+    #: RULINGS 2026-12-18b (4): the group-integrity card of this tile's G4
+    #: write (``airport/group_integrity.check``) -- read off the write
+    group_integrity: "_t.Mapping[str, _t.Any] | None" = _dc.field(default=None, compare=False)
 
     # ── views the writers use ───────────────────────────────────────────
     def conversion_indices(self) -> frozenset[int]:
@@ -740,7 +743,9 @@ class PlacementPlan:
                 **({"guests": [s.to_dict() for s in self.guests]}
                    if self.guests else {}),
                 **({"object_defs": dict(self.object_defs)}
-                   if self.object_defs else {})}
+                   if self.object_defs else {}),
+                **({"group_integrity": dict(self.group_integrity)}
+                   if self.group_integrity else {})}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
@@ -768,7 +773,8 @@ class PlacementPlan:
                    riders=tuple(Rider.from_dict(r) for r in d.get("riders", ())),
                    jetway_strips=tuple(dict(j) for j in d.get("jetway_strips", ())),
                    guests=tuple(Split.from_dict(s) for s in d.get("guests", ())),
-                   object_defs=d.get("object_defs") or None)
+                   object_defs=d.get("object_defs") or None,
+                   group_integrity=d.get("group_integrity") or None)
 
     @classmethod
     def from_json(cls, text: str) -> "PlacementPlan":

@@ -253,6 +253,12 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     gw = _gwr.write_groups(rebake_plan, dump, surface, tol_m=split_tol_m,
                            reach_m=coarsen_reach_m, storey_m=storey_m, write=write_cuts,
                            touch_m=group_touch_m)
+    # RULINGS 2026-12-18b (4)/(6): THE GROUP-INTEGRITY CHECK, once, on G4's
+    # write; a group a hard line names is left as authored (a strict build
+    # fails), before the chain reads the rest
+    from . import group_integrity as _gint
+    gi_card = _gint.check(rebake_plan, gw, storey_m)
+    gw = _gint.hold(rebake_plan, gw, gi_card)
     ss = _pp.build_splits(_gwr.rest_of(rebake_plan, gw), surface, pads, rims, write=write_cuts,
                           split_tol_m=split_tol_m, elevated_base_m=elevated_base_m,
                           line_segment_m=line_segment_m,
@@ -375,7 +381,8 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
         facade_seats=fseats, agp_seats=aseats)
     # RULINGS 2026-12-07b: the definition counter, read off the plan
     from .object_defs import count as _object_defs
-    plan = _dc.replace(plan, object_defs=_object_defs(plan, dump, rebake_plan, pack_root))
+    plan = _dc.replace(plan, object_defs=_object_defs(plan, dump, rebake_plan, pack_root),
+                       group_integrity=gi_card)
     return plan, files, ss
 
 

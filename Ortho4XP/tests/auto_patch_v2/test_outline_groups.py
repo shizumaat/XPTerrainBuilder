@@ -121,6 +121,41 @@ def test_1_a_deck_over_a_building_is_one_group(tmp_path):
     assert _same(v, 0, 1)
 
 
+def test_1b_a_rebaked_pack_read_from_its_backups_is_still_drawn(tmp_path):
+    """#2445: a pack a previous build re-baked resolves every row to its
+    authored ``<name>.obj.anchor_bak``; those are still ``.obj`` files and
+    are drawn (SPJC: no body was, every part its own group)."""
+    import shutil
+    deck = (5.0, 25.0, 6.0, 7.0, -8.0, -2.0)
+    ap, units, _w, cache = _scene(tmp_path, [("bld", [BLD], (), (0, 0)),
+                                             ("deck", [deck], (), (0, 0))])
+    rows = []
+    for o in ap.dsf_objects:
+        shutil.copyfile(o.resolved_path, o.resolved_path + ".anchor_bak")
+        rows.append(_dc.replace(o, resolved_path=o.resolved_path + ".anchor_bak"))
+    ap = types.SimpleNamespace(frame=ap.frame, dsf_objects=tuple(rows), dem=ap.dem)
+    v, _ = _groups(ap, units, cache)
+    assert _same(v, 0, 1)
+    assert v.undrawn_rows == () and v.unlabelled_parts == 0     # G0 accounting
+
+
+def test_1c_a_solid_row_the_node_reader_skips_is_counted_not_a_group_of_one(tmp_path):
+    """G0 ACCOUNTING (review group-integrity-architecture-review-20261218
+    §4.1): a row whose geometry the partition read but which drew no node
+    (here: resolved to a name the node reader does not draw) is counted in
+    ``undrawn_rows``, never silently its own group."""
+    import shutil
+    ap, units, _w, cache = _scene(tmp_path, [("bld", [BLD], (), (0, 0)),
+                                             ("b2", [BLD], (), (60, 0))])
+    o = ap.dsf_objects[1]
+    shutil.copyfile(o.resolved_path, o.resolved_path + ".old")
+    rows = (ap.dsf_objects[0], _dc.replace(o, resolved_path=o.resolved_path + ".old"))
+    ap = types.SimpleNamespace(frame=ap.frame, dsf_objects=rows, dem=ap.dem)
+    v, _ = _groups(ap, units, cache)
+    assert v.undrawn_rows == (str(o.id),)
+    assert v.counts()["undrawn_rows"] == 1
+
+
 def test_2_a_fence_between_two_buildings_links_nothing(tmp_path):
     fence = (10.0, 50.0, 0.0, 2.0, -5.05, -4.95)
     ap, units, _w, cache = _scene(tmp_path, [("a", [BLD], (), (0, 0)),
@@ -557,6 +592,26 @@ def test_a_guideway_on_piers_cuts_between_stations_a_metre_apart(tmp_path):
     assert g[0] != g[max(g)]
 
 
+def test_a_guideway_anchored_west_of_the_drawn_grid_is_still_read(tmp_path):
+    # #2445 (SPJC): every file of the scene anchored 200 m west of its
+    # geometry, off the drawn grid -- the anchors' cells under -2 wrapped in
+    # the cell key and read their ground 4e9 m away (NaN): the same span
+    # reads the same guideway
+    shift = 200.0
+
+    def moved(boxes):
+        return [(x0 + shift, x1 + shift, *rest) for x0, x1, *rest in boxes]
+    objs = [("a", moved([STA_A]), (), (-shift, 0)),
+            ("deck", moved([(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]), (), (-shift, 0)),
+            ("piers", moved(_piers(-15.0, 8.0)), (), (-shift, 0)),
+            ("b", moved([STA_B]), (), (-shift, 0))]
+    # the DEM reads nothing far off the airport (NaN), as the production one
+    ap, units, _w, cache = _scene(tmp_path, objs, lambda x, y: np.where(
+        np.abs(x) > 1e5, np.nan, np.where(x > 70.0, 1.0, 0.0)))
+    v, verdicts = _groups(ap, units, cache, split=True)
+    assert len(verdicts) == 1 and verdicts[0].guideway
+
+
 def test_the_same_track_at_grade_is_no_guideway(tmp_path):
     # §3 rule B / owner call 3: a track on the ground is no guideway; within
     # a storey its stations stay one group
@@ -683,20 +738,17 @@ def test_i_a_core_on_piers_between_two_spans_is_a_line_node(tmp_path):
     assert g_node not in v.outline.masks                                # no outline, no pad
 
 
-def test_i_a_terminus_on_piers_met_by_one_span_is_a_line_node(tmp_path):
-    # master decision 2026-12-18 (a) (owner asked): a TERMINUS -- a core on
-    # piers at the end of the line, met by ONE guideway span -- is a line
-    # node too, seated level at its authored zero, never by its deep piers
+def test_i_a_terminus_on_piers_met_by_one_span_is_no_line_node(tmp_path):
+    # master 2026-12-18, mechanism refinement of decision (a): a core on
+    # piers met by ONE guideway span (a building met by one sky bridge
+    # passes every other rule-I test) is no line node: it keeps its outline
     node = [(100.0, 190.0, 9.0, 10.0, -32.0, -10.0)]
     node_piers = [(x, x + 1.0, -15.0, 8.0, -21.0, -20.0) for x in np.arange(105.0, 190.0, 15.0)]
     objs = [("a", [STA_A]), ("deck", [(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]),
             ("node", node), ("piers", _pier_row(45.0, 100.0) + node_piers)]
     v, verdicts, g, links = _line(tmp_path, objs, at_x=150.0)
-    spans = [x for x in verdicts if x.guideway]
-    nodes = [x for x in verdicts if x.line_node]
-    assert len(spans) == 1 and len(nodes) == 1
-    g_node = int(nodes[0].resource.split(":g")[1])
-    assert g_node not in v.outline.masks                                # no outline, no pad
+    assert len([x for x in verdicts if x.guideway]) == 1
+    assert not any(x.line_node for x in verdicts)
 
 
 def test_i_a_core_on_piers_beside_a_building_is_no_line_node(tmp_path):
@@ -714,3 +766,44 @@ def test_i_a_core_on_piers_beside_a_building_is_no_line_node(tmp_path):
             ("walk", [walk])]
     v, verdicts, g, links = _line(tmp_path, objs, at_x=220.0)
     assert not any(x.line_node for x in verdicts)
+
+
+def _walled(tmp_path, base=0.0):
+    """Two buildings 30 m apart with a 2 m thick, 4 m tall wall of a
+    line-shaped file between them (``Part.line``), standing on its ground
+    on its own feet (``base`` 0) or held up ``base`` m off it."""
+    wall = (10.0, 40.0, base, base + 4.0, -6.0, -4.0)
+    ap, units, _w, cache = _scene(tmp_path, [("a", [BLD], (), (0, 0)),
+                                             ("b", [BLD], (), (40, 0)),
+                                             ("wall", [wall], (), (0, 0))])
+    u = units[2]
+    m = u.members[0]
+    ps = tuple(_dc.replace(p, line=True, feet=((p.lat, p.lon, 0.0),)) for p in m.parts)
+    units = (*units[:2], _dc.replace(u, members=(_dc.replace(m, parts=ps),)))
+    return _groups(ap, units, cache)[0]
+
+
+def test_a_standing_wall_joins_no_buildings_in_the_labels(tmp_path):
+    """RULINGS 2026-12-18b (3): "a wall or fence does not count as
+    connecting two buildings into one group" -- in the outline labels as in
+    the merge (``group_identity._links``): a line part standing on its own
+    ground draws no body however thick its component (it rides a group);
+    one held up off its ground is a body of its model."""
+    v = _walled(tmp_path)
+    g = v.group_of()
+    assert g[0] != g[1] and g[2] != FREE          # it rides a group, joins none
+    # master ruling 2026-12-18 (c): a wall of a building's own file still
+    # gives its plan to that building's outline (so its pad and collar)
+    wall = (10.0, 40.0, 0.0, 4.0, -6.0, -4.0)
+    ap, units, w, cache = _scene(tmp_path, [("a", [BLD, wall], (), (0, 0)),
+                                            ("b", [BLD], (), (40, 0))])
+    m = units[0].members[0]
+    ps = tuple(_dc.replace(p, line=True, feet=((p.lat, p.lon, 0.0),)) if w[p.pid][1] == 1
+               else p for p in m.parts)
+    units = (_dc.replace(units[0], members=(_dc.replace(m, parts=ps),)), *units[1:])
+    v = _groups(ap, units, cache)[0]
+    ga, gb = (v.group_of()[next(p for p, (nm, k) in w.items() if nm == x and k == 0)]
+              for x in ("a", "b"))
+    assert ga != gb and v.outline.mask(ga)[2].sum() > v.outline.mask(gb)[2].sum()
+    v = _walled(tmp_path, base=6.0)
+    assert v.group_of()[2] != FREE

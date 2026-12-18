@@ -205,3 +205,33 @@ def test_a_deck_raised_on_piers_below_the_root_is_no_lower_level():
         _box(x, 4, x + 1, 5, -8, -3.0) for x in (5, 15, 25, 35)])
     assert _levels(deck_on_piers) == []
     assert _levels(_box(0, 0, 40, 10, -3.0, -2.8)) == [("lower", -2.8)]   # resting: a level
+
+
+def test_a_pier_foot_under_the_floor_area_is_never_the_root():
+    """RULINGS 2026-12-04a (3) as applied 2026-12-18: a station hall on the
+    ground at 0 whose piers' feet run 20 m down; its seat heights are the
+    feet (under 50 m2 in all): the root is not the feet, and a big enough
+    read stays."""
+    hall = _box(0, 0, 40, 30, 0, 6)
+    piers = [_box(x, 12, x + 2, 14, -20.13, 0) for x in (2, 12, 22, 32)]
+    c = _cells(hall, *piers)
+    feet = np.full(16, -20.13)
+    assert U._root_off_small(c, feet, {**KW, "level_min_m2": 50.0}) == (0.0, 0)
+    assert U._root_off_small(c, np.r_[feet, np.zeros(60)], KW)[0] == 0.0
+    assert U._root_off_small(c, feet, {**KW, "level_min_m2": 10.0})[0] == -20.13
+    car = _cells(_box(0, 0, 8, 5, -0.1, 1.5))               # one small piece: no neighbour
+    assert U._root_off_small(car, np.full(9, -0.1), KW)[0] == -0.1
+    # a deeper seat is a deeper foot, never the root
+    assert U._root_off_small(c, np.r_[feet, np.full(4, -25.0)], KW) == (0.0, 0)
+    # posts at the authored ground under a deck: the posts stay the root
+    posts = _cells(_box(0, 0, 2, 2, 0.0, 4), _box(4, 0, 14, 10, 4.0, 6))
+    assert U._root_off_small(posts, np.full(4, 0.0), KW)[0] == 0.0
+
+
+def test_a_small_piece_over_the_authored_ground_stays_the_root():
+    """A seat read 1.5 m up, large or small, is no pier foot: it stays
+    (ground-lined to 0 under a storey, its evidence kept)."""
+    c = _cells(_box(0, 0, 40, 30, 1.5, 6))
+    assert U._root_off_small(c, np.full(30, 1.5), KW) == (0.0, 30)
+    c = _cells(_box(0, 0, 40, 30, 3, 6), _box(2, 2, 6, 6, 1.5, 1.7))
+    assert U._root_off_small(c, np.full(9, 1.5), KW) == (0.0, 9)

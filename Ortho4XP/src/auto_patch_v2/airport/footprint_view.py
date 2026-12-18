@@ -70,7 +70,8 @@ import typing as _t
 import numpy as np
 
 __all__ = ["FREE", "SOLID", "THIN", "SHEET", "LINE", "view",
-           "shaped_by", "log_line", "ROOT", "group_root", "plan_groups", "group_seats",
+           "shaped_by", "log_line", "ROOT", "group_root", "plan_groups", "plan_pieces",
+           "group_seats",
            "cut_groups", "cut_view"]
 
 #: the group id of a free line: no group
@@ -122,6 +123,33 @@ class FootprintView:
     #: ``(DSF row id, gid)``: light-only objects that ride a group
     #: (``outline_groups``, spec §2.4); the writer moves them with it
     riders: tuple = ()
+    #: G0 ACCOUNTING (``outline_groups._accounting``): member rows with
+    #: solid geometry that drew no node, and solid parts of drawn rows no
+    #: node or outline took; both 0 on a sound reading
+    undrawn_rows: tuple = ()
+    unlabelled_parts: int = 0
+    #: ONE IDENTITY (RULINGS 2026-12-18b (3), ``group_identity.merge``):
+    #: pid -> its BLOCK, for the parts of a family the split left over
+    #: several groups (``unit:<i>.<k>`` a connected piece, ``unit:<i>@g<gid>``
+    #: a part riding its group); and ``(group, families)`` of each group a
+    #: block merged
+    blocks: _t.Mapping = _dc.field(default_factory=dict)
+    merged: tuple = ()
+    #: THE PIECES a merge joined (``gids`` before ``group_identity.merge``,
+    #: the view's order; ``None``: nothing merged).  A merge shares the
+    #: SEAT and the group id only: each piece keeps its own outline
+    #: (``Outline.masks`` keyed by piece), its own cluster and its own pad
+    #: (:meth:`piece_of`), so a group pulls no airside geometry
+    pieces: "np.ndarray | None" = None
+
+    def __setstate__(self, state: dict) -> None:
+        """A view pickled before ``blocks`` / ``merged`` / ``pieces``
+        existed (a registered capture) reads them empty: no block merged
+        yet."""
+        state.setdefault("blocks", {})
+        state.setdefault("merged", ())
+        state.setdefault("pieces", None)
+        self.__dict__.update(state)
 
     def contacts(self) -> tuple[tuple[int, int], ...]:
         """The links as sorted ``(low pid, high pid)`` pairs."""
@@ -137,6 +165,12 @@ class FootprintView:
         keep = np.isin(self.pids, np.fromiter(pids, dtype=np.int64))
         return dict(zip(self.pids[keep].tolist(), self.gids[keep].tolist(), strict=False))
 
+    def piece_of(self) -> dict[int, int]:
+        """``pid -> piece id``: the group a part's outline, cluster and pad
+        are drawn per (:attr:`pieces`); the group id where nothing merged."""
+        g = self.gids if self.pieces is None else self.pieces
+        return dict(zip(self.pids.tolist(), g.tolist(), strict=False))
+
     def counts(self) -> dict[str, int]:
         """The classes and the groups, counted."""
         _ids, n = np.unique(self.gids[self.gids != FREE], return_counts=True)
@@ -147,7 +181,9 @@ class FootprintView:
                 "sheets": int((self.kind == SHEET).sum()),
                 "free_lines": int((self.kind == LINE).sum()),
                 "wall_rings": int(self.ring.sum()),
-                "contents": int(self.contents.sum()), "ground": int(self.ground)}
+                "contents": int(self.contents.sum()), "ground": int(self.ground),
+                "undrawn_rows": len(self.undrawn_rows),
+                "unlabelled_parts": int(self.unlabelled_parts)}
 
 
 @_dc.dataclass(frozen=True)
@@ -464,7 +500,13 @@ def log_line(icao: str, v: "FootprintView | None") -> str:
             f"largest {c['largest']}) over {c['parts']} part(s): {c['solid']} solid, "
             f"{c['thin']} thin, {c['sheets']} ground sheet(s), {c['free_lines']} free "
             f"line(s) ({c['wall_rings']} closed wall ring(s)), {c['contents']} contents; "
-            f"{c['ground']} ground part(s) left out; {v.seconds:.2f} s")
+            f"{c['ground']} ground part(s) left out; accounting {c['undrawn_rows']} "
+            f"undrawn row(s), {c['unlabelled_parts']} unlabelled part(s)"
+            + (f" (FAIL G0: {', '.join(v.undrawn_rows[:5])})" if v.undrawn_rows else "")
+            + (f"; one model's pieces joined {len(v.merged)} group(s) ("
+               + ", ".join(f"g{g} <- {len(f)} model(s)" for g, f in v.merged[:6]) + ")"
+               if v.merged else "")
+            + f"; {v.seconds:.2f} s")
 
 
 def group_root(gid: int) -> str:
@@ -491,6 +533,15 @@ def plan_groups(plan: _t.Any, law: _t.Any = None) -> dict[int, int]:
         law = Law.load()
     cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
     return view(plan.units, law, shaped=shaped_by(cache, law)).group_of()
+
+
+def plan_pieces(plan: _t.Any) -> dict[int, int]:
+    """``part id -> piece id`` (:meth:`FootprintView.piece_of`): the load
+    partition's own view's pieces, which the design surface's clusters and
+    pads are drawn per; :func:`plan_groups` for a plan that carries no view
+    (a rebake plan: the object stage seats groups)."""
+    v = getattr(plan, "footprint", None)
+    return v.piece_of() if v is not None else plan_groups(plan)
 
 
 def _chains_of(plan: _t.Any) -> "tuple[tuple[int, ...], ...]":

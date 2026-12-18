@@ -155,7 +155,10 @@ def columns(nd: _t.Any, grid: _t.Any, rows: np.ndarray, cols: np.ndarray) -> tup
     want = np.unique(_key(rows, cols))
     xy = np.asarray(nd.rows.xy, dtype=float).reshape(-1, 2)
     ar, ac = grid.cells(xy[:, 0], xy[:, 1], grid.step)
-    ua, a_of = np.unique(_key(ar, ac), return_inverse=True)
+    # the anchors' own cells are returned as read, never decoded from their
+    # keys: an anchor west or south of the grid (a cell under -2) wraps in
+    # ``_key`` and read the ground 4e9 m away, NaN (SPJC, #2445)
+    ua, first, a_of = np.unique(_key(ar, ac), return_index=True, return_inverse=True)
     a_node = a_of.ravel()[nd.place]
     near = _near(nd.tri, grid, np.asarray(rows, np.int64), np.asarray(cols, np.int64))
     out = [(np.zeros(0, np.int64),) * 2 + (np.zeros(0),) * 2]
@@ -168,8 +171,7 @@ def columns(nd: _t.Any, grid: _t.Any, rows: np.ndarray, cols: np.ndarray) -> tup
         k, t = k[ok], t[ok]
         out.append(_fold(k, a_node[nd.owner[t]], nd.tri_y[t, 0], nd.tri_y[t, 1]))
     k, a, lo, hi = _fold(*(np.concatenate(x) for x in zip(*out, strict=True)))
-    from .outline_decks import _rc
-    rr, cc = _rc(ua)
+    rr, cc = np.asarray(ar, np.int64)[first], np.asarray(ac, np.int64)[first]
     return k, a.astype(np.int32), lo.astype(np.float32), hi.astype(np.float32), rr, cc
 
 

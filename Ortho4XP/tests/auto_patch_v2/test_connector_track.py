@@ -129,3 +129,22 @@ def test_a_line_ends_in_the_building_past_its_last_pier_not_on_the_lawn():
     assert {ends().a.gid, ends().b.gid} == {70, 80}
     del box[8], groups[8]
     assert {ends().a.gid, ends().b.gid} == {70, 90}         # nothing else there: the sheet
+
+
+def test_a_line_long_part_names_the_group_met_at_each_end():
+    """One track mesh runs the whole line (it touches a hall at each end
+    and a third building half way): each end names the hall it meets
+    there, never the same group at both ends."""
+    import numpy as np
+    from auto_patch_v2.airport.group_record import _ends
+    box = {1: (0, 0, 4000, 4), 2: (1990, 0, 1994, 4), 7: (-50, -20, 0.5, 20),
+           8: (3999.5, -20, 4050, 20), 9: (1900, 4, 2100, 80)}
+    box = {k: tuple(float(x) for x in v) for k, v in box.items()}
+    ring = {k: np.array([(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])])
+            for k, b in box.items()}
+    groups = {1: 5, 2: 5, 7: 70, 8: 80, 9: 90}
+    cls = {5: "long_connector", 70: "building", 80: "building", 90: "building"}
+    got = _ends(5, [1, 2], {}, box, groups, {1: {7, 8, 9, 2}}, lambda e, n: (n, e), cls,
+                ring)
+    assert {got.a.gid, got.b.gid} == {70, 80}
+    assert abs(abs(got.a.at[1] - got.b.at[1]) - 4000.0) < 2.0     # each end at its tip

@@ -53,7 +53,7 @@ import numpy as np
 from ..geom.underside_map import ground_line, root_level  # noqa: F401
 
 __all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2",
-           "flat_levels", "ground_line", "group_contacts", "group_read",
+           "flat_levels", "framed_map", "ground_line", "group_contacts", "group_read",
            "map_groups", "root_level", "water_law"]
 
 #: the ``source`` of a low level the slicer registers (``planar/low_slices``)
@@ -144,20 +144,31 @@ def _shift(airport: _t.Any, key: tuple, gid: int,
     return float(w.zero) - float(ref[gid])
 
 
+def framed_map(airport: _t.Any, key: tuple, gid: int,
+               ref: "_t.Mapping[int, float] | None") -> tuple[_t.Any, float]:
+    """``(map, dz)``: underside map ``key`` and the move of its heights into
+    group ``gid``'s ONE frame (``airport/group_frame``, architecture review
+    I1; ``ref`` gid -> ``P_ref``, ``None``: the map's own frame, dz 0) -- a
+    several-family cluster read off its own framed map
+    (``WaterLayers.seat``).  The record's reads and the seat's
+    (``constraints/group_seat``) read one frame."""
+    m = (getattr(airport, "undersides", None) or {}).get(key)
+    if ref is None:
+        return m, 0.0
+    framed = getattr((getattr(airport, "water", None) or {}).get(key), "seat", None)
+    return (framed if framed is not None else m), _shift(airport, key, gid, ref)
+
+
 def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int],
                    ref: "_t.Mapping[int, float] | None" = None) -> dict[int, _Contacts]:
     """``gid -> its contact cells`` over the maps ``by_map`` assigns
     (:func:`map_groups`); ``ref`` (gid -> ``P_ref``): every height in its
-    group's ONE frame (``airport/group_frame``), a several-family cluster
-    read off its own framed map (``WaterLayers.seat``)."""
-    maps = getattr(airport, "undersides", None) or {}
-    water = getattr(airport, "water", None) or {}
+    group's ONE frame (:func:`framed_map`)."""
     got: dict[int, list] = {}
     for key, gid in sorted(by_map.items(), key=lambda kv: str(kv[0])):
-        framed = getattr(water.get(key), "seat", None) if ref is not None else None
-        cells = _map_cells(framed if framed is not None else maps[key])
+        m, dz = framed_map(airport, key, gid, ref)
+        cells = _map_cells(m)
         if cells is not None:
-            dz = _shift(airport, key, gid, ref)
             if dz:
                 cells = (cells[0], cells[1], cells[2] + dz, *cells[3:])
             got.setdefault(gid, []).append(cells)
@@ -747,6 +758,39 @@ def _pad_read(c: _Water, gr: _Ground, ix: np.ndarray,
     return _Read(root, tuple(levels), tuple(rows), tuple(said))
 
 
+def _root_off_small(c: _Water, hs: np.ndarray, kw: _t.Mapping) -> tuple[float, int]:
+    """:func:`root_level` of the seat heights ``hs``, never on a PIER FOOT
+    (RULINGS 2026-12-04a (3), applied by the master 2026-12-18 with 12-17a
+    AMENDED (7): a floored level under ~50 m2 joins its neighbour's; a
+    pier's foot is never the root).  A pier foot is the seat's plurality
+    plane (read before the ground line) when it stands under the authored
+    ground by more than ``split_m`` and holds less than ``level_min_m2`` of
+    the group's cells within ``split_m`` while the group's other cells hold
+    the minimum (one small piece -- a car, a kiosk -- has no neighbour and
+    keeps its read).  It is dropped and the seat over it re-read; with
+    no seat height left the root is the authored ground (0, no evidence).
+    A small piece AT or over the authored ground -- posts, columns, a
+    canopy's feet -- is the group's lowest level and stays its root."""
+    storey, split = float(kw["storey"]), float(kw["split_m"])
+    area = np.asarray(c.step, dtype=float) ** 2
+    small = float(kw["level_min_m2"]) - 1e-9
+    got = root_level(hs, storey)
+    while True:
+        # the plurality plane itself (``root_level`` with no storey: the
+        # ground line may have moved the root off it) is the piece read
+        plane = root_level(hs, 0.0)[0]
+        near = np.abs(c.h - plane) <= split
+        if (plane >= -split or float(area[near].sum()) >= small
+                or float(area[~near].sum()) < small):
+            return got
+        # a deeper seat is a deeper foot: only what stands over it is re-read
+        left = hs[hs > plane + split]
+        if not len(left):
+            return 0.0, 0
+        hs = left
+        got = root_level(hs, storey)
+
+
 def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,
                cells_min: int) -> tuple[_Read, str, int]:
     """THE GROUP'S LEVELS (spec beta12-seating-core §2.3): :func:`_pad_read`
@@ -768,7 +812,7 @@ def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,
                                            for p in held]), seat.e, seat.n)
                if held else np.zeros(len(seat.h), bool))
         hs = seat.h[~hit] if (~hit).any() else seat.h
-        got[:] = root_level(hs, float(kw["storey"]))
+        got[:] = _root_off_small(c, hs, kw)
         return got[0]
     rd = _pad_read(c, gr, np.arange(len(c.h)), root_of, kw)
     how = ("none" if seat is None or not len(seat.h) else

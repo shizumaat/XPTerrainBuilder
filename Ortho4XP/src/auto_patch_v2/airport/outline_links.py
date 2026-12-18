@@ -60,12 +60,14 @@ On one group's mask on the ``[outline_groups] link_grid_m`` grid:
   read whole OR along any run longer than the min gap.
 * A LINE NODE (rule I; 12-17a AMENDED (7)): a CORE open under on a line
   of piers (``pier_line.on_piers``, the same reading on its cells), with a
-  long plan (``deck_profile.long_plan``), met by one or more guideway
-  links over the min gap -- a TERMINUS met by one is a node too (master
-  decision 2026-12-18 (a), owner asked) -- and within the min gap of no
-  core that is not one, is a piece of the line: :func:`split` returns its
-  label, it keeps no outline and is seated level at its authored zero
-  (``outline_groups``, ``line_node_seat``).
+  long plan (``deck_profile.long_plan``), met by two or more guideway
+  links over the min gap and within the min gap of no core that is not
+  one, is a piece of the line: :func:`split` returns its label, it keeps
+  no outline and is seated level at its authored zero (``outline_groups``,
+  ``line_node_seat``).  A TERMINUS met by ONE link is not a node (master
+  2026-12-18, mechanism refinement of decision (a): a building met by one
+  sky bridge passes every other test of the rule, and no target terminus
+  was a node).
 
 The prototype the owner reviewed (``frames/planoutline/links.py``) gave
 two cut links of one group ONE label; here each is its own group (13a:
@@ -302,7 +304,7 @@ def _sunk(rl: np.ndarray, regs: _t.Mapping[int, "float | None"], r: _LinkRules, 
 def _node_candidates(ol: np.ndarray, ids: _t.Sequence[int],
                      touch: _t.Mapping[int, _t.AbstractSet[int]], r: _LinkRules) -> set[int]:
     """The cores that may be LINE NODES (rule I, module doc) by their plan
-    alone: met by a link (one is a terminus), a long plan
+    alone: met by two or more links, a long plan
     (``deck_profile.long_plan``)."""
     from .deck_profile import long_plan
     met: dict[int, int] = {}
@@ -312,7 +314,7 @@ def _node_candidates(ol: np.ndarray, ids: _t.Sequence[int],
                 met[i] = met.get(i, 0) + 1
     out = set()
     for i in ids:
-        if met.get(i, 0) >= 1:
+        if met.get(i, 0) >= 2:
             ys, xs = np.nonzero(ol == i)
             if long_plan(np.column_stack((ys, xs)) * r.grid_m):
                 out.add(int(i))
@@ -323,16 +325,16 @@ def _line_nodes(ol: np.ndarray, ids: _t.Sequence[int], cand: _t.AbstractSet[int]
                 thin: _t.Sequence[tuple], guide: _t.AbstractSet[int],
                 cols: _t.Mapping[int, tuple], r: _LinkRules) -> set[int]:
     """The LINE NODES among ``cand`` (rule I, module doc): open under on a
-    line of piers (``cols``, the column reading on the core), met by a
-    GUIDEWAY link over the min gap (one: a terminus), and within the min
-    gap of no core that is not one."""
+    line of piers (``cols``, the column reading on the core), met by two
+    or more GUIDEWAY links over the min gap, and within the min gap of no
+    core that is not one."""
     from scipy import ndimage as ndi
     met: dict[int, set[int]] = {}
     for gap, reg, i, j in thin:
         if reg in guide and gap > r.min_gap:
             met.setdefault(i, set()).add(reg)
             met.setdefault(j, set()).add(reg)
-    first = {i for i in cand if met.get(i)
+    first = {i for i in cand if len(met.get(i, ())) >= 2
              and on_piers(cols.get(i, ()), r.pier_max)}
     out = set()
     for i in sorted(first):
@@ -359,7 +361,8 @@ def _regions(mask: np.ndarray, r: _LinkRules) -> "tuple | None":
     idx = np.arange(1, k + 1)
     sz = np.bincount(ol.ravel(), minlength=k + 1)[1:]
     deep = np.asarray(ndi.maximum(d, ol, idx), dtype=float)
-    ids = [int(i) for i, s, q in zip(idx, sz, deep, strict=True) if s >= r.core_min and q >= r.core_radius]
+    ids = [int(i) for i, s, q in zip(idx, sz, deep, strict=True)
+           if s >= r.core_min and q >= r.core_radius]
     if len(ids) < 2:
         return None
     keep = np.isin(ol, ids)

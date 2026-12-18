@@ -27,8 +27,9 @@ neighbour: unwitnessed, it stands at its group's ROOT level (the record's
 group pad has (``classify/group_pad_mint``), never the tread plurality of
 cells a storey up nor the level of a pad across the group.  Two pads of one
 group sharing a vertex are ONE level (the one with more evidence; listed
-``no_riser``): a riser between them is B2's.  A registered level reads its ``y`` as
-``platform.landing_rows`` holds it: a lower level its block's ``y_k`` +
+``no_riser``) unless a storey or more apart: a riser between them is
+B2's.  A registered level reads its ``y`` as ``platform.landing_rows``
+holds it: a lower level its block's ``y_k`` +
 ``y_lo``; an upper level or a ramp landing its block's ``y_k`` + ``y``."""
 from __future__ import annotations
 
@@ -167,8 +168,13 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
             ) -> dict[str, tuple[float, int, str]]:
     """``key -> (y_k, evidence, how)`` over one group's pads (module doc,
     ITS LEVEL); ``own``: key -> (y_k, evidence) read on its own cells;
-    ``adds`` the outline additions: each stands at the level of the
-    group's root pad with the most evidence, else at the record's ``root``
+    ``adds`` the outline additions: each stands on the group floor (a
+    witnessed pad's level, its default, or, a ``storey`` from each, the
+    frame's zero) most of its own contact cells stand on (:func:`_on_floor`;
+    MEASURED KPHX T4: the concourse pads at +6.75 m, the central
+    building's additions at 0, building78's nine cells at 0),
+    else at the level of the group's root pad with the most evidence, else
+    at the record's ``root``
     (MEASURED LGAV g4576: the record's root reads 5.95 m, an upper floor;
     its root pads stand at 0) -- witnessed or not: the floors its own cells
     read under that level are its pit, cut as its slices at that level
@@ -181,7 +187,20 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
         wit = {k: v for k, v in wit.items() if k not in adds}
     out: dict[str, tuple[float, int, str]] = {k: (y, c, "own") for k, (y, c) in wit.items()}
     if at is not None:
-        out.update({k: (at, own.get(k, (0.0, 0))[1], "root") for k in geom if k in adds})
+        # a group of several floors (12-17a blocks): an addition whose own
+        # cells stand on one of the group's floors -- a witnessed pad's
+        # level or, a storey or more from every one of them, the frame's
+        # zero, the root block's ground (12-17a (7)) -- stands there, never
+        # on the busiest pad's floor across the group
+        on = sorted({float(at), *(v[0] for v in wit.values())})
+        if all(abs(y) >= storey for y in on):
+            on = sorted({*on, 0.0})
+        for k in geom:
+            if k in adds:
+                y = _on_floor(over.get(k), on)
+                out[k] = (at if y is None else y, own.get(k, (0.0, 0))[1], "root")
+                if y is not None:
+                    wit[k] = (y, own.get(k, (0.0, 0))[1])
     rest = [k for k in geom if k not in out]
     if not rest:
         return out
@@ -199,10 +218,25 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
     return out
 
 
-def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, set]
-              ) -> dict[str, tuple[float, int, str]]:
+def _on_floor(hs: "np.ndarray | None", floors: _t.Sequence[float]) -> "float | None":
+    """The floor of ``floors`` most of the contact heights ``hs`` stand on
+    (within :data:`LEVEL_DZ`): the objects over the pad stand there (C3);
+    ``None`` when none does."""
+    if hs is None or not len(hs) or not len(floors):
+        return None
+    n = [int(np.sum(np.abs(hs - y) <= LEVEL_DZ)) for y in floors]
+    i = int(np.argmax(n))
+    return float(floors[i]) if n[i] else None
+
+
+def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, set],
+              storey: float = 0.0) -> dict[str, tuple[float, int, str]]:
     """Pads of one group sharing a vertex are one level: each joined set
-    takes the level of its pad with the most evidence (module doc)."""
+    takes the level of its pad with the most evidence (module doc).  Two
+    floors a ``storey`` or more apart are two levels (12-04e; the step
+    between them is lawful, 12-04b (1)): they never join (MEASURED KPHX
+    T4: the central building's pads at 0 beside the concourses' at
+    +6.75)."""
     keys = sorted(levels)
     root = {k: k for k in keys}
 
@@ -214,10 +248,10 @@ def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, 
     owner: dict[int, str] = {}
     for k in keys:
         for v in verts.get(k, ()):
-            if v in owner:
-                root[find(k)] = find(owner[v])
-            else:
+            if v not in owner:
                 owner[v] = k
+            elif storey <= 0.0 or abs(levels[k][0] - levels[owner[v]][0]) < storey:
+                root[find(k)] = find(owner[v])
     comp: dict[str, list[str]] = {}
     for k in keys:
         comp.setdefault(find(k), []).append(k)
@@ -237,6 +271,39 @@ def _registered(lands: _t.Mapping[str, dict], rec: dict, block_yk: "float | None
         return None
     y = rec.get("y_lo") if rec.get("kind") == "low_level" else rec.get("y")
     return None if y is None else round(block_yk + float(y), 3)
+
+
+def _pieces_of(airport, polys: list, keys: list, owner: _t.Mapping[str, int]
+               ) -> dict[str, int]:
+    """``pad key -> the view piece it is under`` (``model/outline_pad.
+    pad_pieces``) for the owned pads: a merged group shares its seat, each
+    piece its own pads (master ruling 2026-12-18 (b))."""
+    from ..model.outline_pad import pad_pieces
+    view = getattr(getattr(airport, "partition", None), "footprint", None)
+    if getattr(view, "pieces", None) is None:
+        return {}
+    merged = {int(g) for g, _f in view.merged}
+    of = {int(p): int(g) for p, g in zip(view.pieces.tolist(), view.gids.tolist(), strict=True)
+          if int(g) in merged}
+    got = pad_pieces(airport, ((k, p[3]) for p, k in zip(polys, keys, strict=True)
+                               if owner.get(k) in merged), of)
+    out = {k: min(c.items(), key=lambda kv: (-kv[1], kv[0]))[0] for k, c in got.items()}
+    return {k: q for k, q in out.items() if of[q] == owner[k]}
+
+
+def _by_piece(keys: _t.Sequence[str], piece: _t.Mapping[str, int]) -> list[list[str]]:
+    """``keys`` parted by the piece each is under (a pad under no outline
+    joins its group's largest piece, in key order); one list where the
+    group has one piece."""
+    by: dict[int, list[str]] = {}
+    for k in keys:
+        if k in piece:
+            by.setdefault(piece[k], []).append(k)
+    if len(by) < 2:
+        return [list(keys)]
+    big = max(by, key=lambda g: (len(by[g]), -g))
+    by[big] += [k for k in keys if k not in piece]
+    return [ks for _g, ks in sorted(by.items())]
 
 
 def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Container[int],
@@ -293,15 +360,20 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
     by_gid: dict[int, list[str]] = {}
     for k, g in owner.items():
         by_gid.setdefault(g, []).append(k)
+    piece = _pieces_of(airport, polys, keys, owner)
     out: dict[int, list[_Pad]] = {}
     for g, ks in sorted(by_gid.items()):
         plain = [k for k in ks if k not in lands]
         mine = {k: over[k][g] for k in plain if g in over.get(k, {})}
         own = {k: _level(hs, storey) for k, hs in mine.items()}
         root = roots.get(g)
-        lv = _no_riser(_levels(own, {k: unary_union(shapes[k]) for k in plain}, mine, storey,
-                               adds, None if root is None else _ground_line(root, storey)),
-                       {k: verts[k] for k in plain})
+        lv = {}
+        for pk in _by_piece(plain, piece):
+            lv.update(_no_riser(_levels(
+                {k: v for k, v in own.items() if k in pk},
+                {k: unary_union(shapes[k]) for k in pk}, mine, storey, adds,
+                None if root is None else _ground_line(root, storey)),
+                {k: verts[k] for k in pk}, storey))
         # a level piece stands at its level (``classify/level_pieces``), never
         # at the root its outline neighbours join it to
         lv.update({k: (round(float(piece_y[k]), 3), lv.get(k, (0.0, 0))[1], "level")

@@ -51,22 +51,36 @@ class Member:
     frame zero (architecture review I1/I2; owner RULINGS 2026-12-17a as
     amended, ``airport/group_frame.frames_of``: the row's authored lift over
     its node's ground plus that node's step, less the root's): the row
-    stands at ``z0 + offset_m``."""
+    stands at ``z0 + offset_m``.  ``block`` (the frame's node: ``unit:<i>``
+    or ``msl:<gid>``), ``provenance`` (the rule that placed it,
+    ``group_blocks.choose``) and ``excess_m`` (its step less the pack's own
+    relation) are the products gate's reading (review
+    group-integrity-architecture-review-20261218 §4.4); ``None`` on a record
+    read before them."""
 
     row: str
     pids: tuple[int, ...]
     relation: str
     strength: str
     offset_m: float
+    block: "str | None" = None
+    provenance: "str | None" = None
+    excess_m: "float | None" = None
 
     def to_dict(self) -> dict:
-        return {"row": self.row, "pids": list(self.pids), "relation": self.relation,
-                "strength": self.strength, "offset_m": self.offset_m}
+        out = {"row": self.row, "pids": list(self.pids), "relation": self.relation,
+               "strength": self.strength, "offset_m": self.offset_m}
+        for k in ("block", "provenance", "excess_m"):
+            if getattr(self, k) is not None:
+                out[k] = getattr(self, k)
+        return out
 
     @classmethod
     def from_dict(cls, d: _t.Mapping) -> "Member":
+        ex = d.get("excess_m")
         return cls(str(d["row"]), tuple(int(p) for p in d["pids"]), str(d["relation"]),
-                   str(d["strength"]), float(d["offset_m"]))
+                   str(d["strength"]), float(d["offset_m"]), d.get("block"),
+                   d.get("provenance"), None if ex is None else float(ex))
 
 
 @_dc.dataclass(frozen=True)

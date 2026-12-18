@@ -15,7 +15,9 @@ Lines the build reads (the gate adds G0, G4, G6-G8 off its products):
 * G1 ATOMIC BLOCK -- a block (``Member.block``, ``group_identity``) whose
   rows stand at more than one displacement (spread over :data:`RIGID_M`);
 * G2 RIGID WRITE -- a G4 row seat or G4 body written off ``z0 + offset_m``
-  by more than :data:`RIGID_M`;
+  by more than :data:`RIGID_M` (listed); a build holds only the groups off
+  by more than the visibility bar G4 joins a row's bodies within (I3,
+  RULINGS 2026-12-08b (3));
 * G3 ONE WRITER -- a row holding a seated group's part left to the chain
   (``GroupWrite.chained``);
 * G5 STOREY BOUND (12-18b (6) as the master applies it, (i)) -- the group's
@@ -132,9 +134,12 @@ def _plan_maps(plan: _t.Any) -> tuple[list, list]:
     return groups, units
 
 
-def _g2(rows: list, gw: _t.Any) -> dict:
+def _g2(rows: list, gw: _t.Any, paved: _t.AbstractSet[int]) -> dict:
+    """G2 (module doc); ``over_bar``: the rows off by more than the
+    visibility bar G4 itself joins a row's bodies within (``group_write``
+    I3: 0.05 m between paved seats, else 0.5 m) -- the ones a build holds."""
     from .dsf import row_of
-    from .group_write import MSL_WHY, reason_of
+    from .group_write import _BAR_M, _BAR_PAVE_M, MSL_WHY, reason_of
     want: dict = collections.defaultdict(dict)
     for gid, row, _b, _dz, w, m in rows:
         if m.get("relation") != "structure":
@@ -154,8 +159,10 @@ def _g2(rows: list, gw: _t.Any) -> dict:
             if g in want[r] and b.msl_z is not None and abs(float(b.msl_z) - want[r][g]) > RIGID_M:
                 bad.append((abs(float(b.msl_z) - want[r][g]), r, g))
     bad.sort(reverse=True)
-    return {"n": len(bad), "measured": True,
-            "worst": [{"row": r, "gid": g, "dz_m": round(d, 3)} for d, r, g in bad]}
+    over = [(d, r, g) for d, r, g in bad if d > (_BAR_PAVE_M if g in paved else _BAR_M)]
+    return {"n": len(bad), "measured": True, "over_bar": len(over),
+            "worst": [{"row": r, "gid": g, "dz_m": round(d, 3)} for d, r, g in bad],
+            "held": sorted({g for _d, _r, g in over})}
 
 
 def check(plan: _t.Any, gw: _t.Any, storey_m: float) -> dict:
@@ -169,14 +176,16 @@ def check(plan: _t.Any, gw: _t.Any, storey_m: float) -> dict:
     gid_of = collections.defaultdict(set)
     for gid, row, *_x in rows:
         gid_of[row].add(gid)
-    L = {"G1": g1(rows, storey_m), "G2": _g2(rows, gw), "G5": g5(rows, storey_m)}
+    from .group_write import _PAVED
+    paved = {int(g["gid"]) for g in groups if (g.get("seat") or {}).get("source") in _PAVED}
+    L = {"G1": g1(rows, storey_m), "G2": _g2(rows, gw, paved), "G5": g5(rows, storey_m)}
     chained = [(r, why) for r, why in getattr(gw, "chained", ()) or () if r in gid_of]
     L["G3"] = {"n": len(chained), "measured": True,
                "worst": [{"row": r, "route": w} for r, w in chained]}
     failed: set = set()
     for w in L["G1"]["worst"]:
         failed |= set(w["groups"])
-    failed |= {w["gid"] for w in L["G2"]["worst"]}
+    failed |= set(L["G2"]["held"])
     failed |= {g for r, _w in chained for g in gid_of[r]}
     # an older plan's row (no provenance) is listed, never held
     failed |= {gid for gid, _r, _b, dz, _w, m in rows if storey_m > 0.0

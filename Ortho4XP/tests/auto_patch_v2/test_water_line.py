@@ -221,6 +221,8 @@ def test_a_pier_foot_under_the_floor_area_is_never_the_root():
     assert U._root_off_small(c, feet, {**KW, "level_min_m2": 10.0})[0] == -20.13
     car = _cells(_box(0, 0, 8, 5, -0.1, 1.5))               # one small piece: no neighbour
     assert U._root_off_small(car, np.full(9, -0.1), KW)[0] == -0.1
+    # a deeper seat is a deeper foot, never the root
+    assert U._root_off_small(c, np.r_[feet, np.full(4, -25.0)], KW) == (0.0, 0)
     # posts at the authored ground under a deck: the posts stay the root
     posts = _cells(_box(0, 0, 2, 2, 0.0, 4), _box(4, 0, 14, 10, 4.0, 6))
     assert U._root_off_small(posts, np.full(4, 0.0), KW)[0] == 0.0

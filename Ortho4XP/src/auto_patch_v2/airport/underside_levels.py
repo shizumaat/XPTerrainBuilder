@@ -756,7 +756,7 @@ def _root_off_small(c: _Water, hs: np.ndarray, kw: _t.Mapping) -> tuple[float, i
     ground by more than ``split_m`` and holds less than ``level_min_m2`` of
     the group's cells within ``split_m`` while the group's other cells hold
     the minimum (one small piece -- a car, a kiosk -- has no neighbour and
-    keeps its read).  It is dropped and the rest of the seat re-read; with
+    keeps its read).  It is dropped and the seat over it re-read; with
     no seat height left the root is the authored ground (0, no evidence).
     A small piece AT or over the authored ground -- posts, columns, a
     canopy's feet -- is the group's lowest level and stays its root."""
@@ -772,11 +772,10 @@ def _root_off_small(c: _Water, hs: np.ndarray, kw: _t.Mapping) -> tuple[float, i
         if (plane >= -split or float(area[near].sum()) >= small
                 or float(area[~near].sum()) < small):
             return got
-        left = hs[np.abs(hs - plane) > split]
+        # a deeper seat is a deeper foot: only what stands over it is re-read
+        left = hs[hs > plane + split]
         if not len(left):
             return 0.0, 0
-        if len(left) == len(hs):
-            return got
         hs = left
         got = root_level(hs, storey)
 

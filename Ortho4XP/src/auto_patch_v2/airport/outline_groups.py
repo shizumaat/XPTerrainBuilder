@@ -952,7 +952,9 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
         area.pop(gid, None)
         for q in lk:
             if q.label and q.label in tmp:
-                cut_parts.append((tmp[q.label], [tmp.get(q.a, 0), tmp.get(q.b, 0)], q))
+                # an end region left with no part (its parts went where most
+                # of them is, rule L) names no group: never a stray pid
+                cut_parts.append((tmp[q.label], [tmp.get(q.a), tmp.get(q.b)], q))
         node_parts += [tmp[s] for s in nodes if s in tmp]
     # rename the new groups by their first part (the view's convention)
     rename: dict[int, int] = {}
@@ -969,8 +971,8 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
             continue
         pids = tuple(int(p) for p in view.pids[gids == g].tolist())
         verdicts.append(ConnectorVerdict(
-            pids, "", round(q.gap_m, 3), f"g{rename.get(ends[0], ends[0])}",
-            f"g{rename.get(ends[1], ends[1])}",
+            pids, "", round(q.gap_m, 3), *(f"g{rename[e]}" if e in rename else ""
+                                            for e in ends),
             round(abs(q.dz), 3) if q.dz is not None else 0.0, 0.0, False, False, False,
             guideway=bool(getattr(q, "guideway", False)),
             crossing=tuple(p for p in pids if p in crossing)))

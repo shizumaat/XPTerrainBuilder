@@ -792,26 +792,7 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
     # guideway spec 2026-12-17 rule D (12-04c restored): a cut GUIDEWAY span
     # tilts between the stations it meets, under the rail cap
     if guideways:
-        from .connector_warp import guideway_groups
-        for gid, ks, nodes, riders, z0 in guideway_groups(pieces, guideways, xy, law,
-                                                          grouped):
-            grouped.update(ks)
-            if len(nodes) == 1 and ks:
-                # rule J: a line with one station only is HELD at that
-                # station's displacement, listed "one node"
-                _warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
-                table[-1].update(guideway=True, held="one node")
-                continue
-            if len(nodes) < 2:          # rule E: listed, never silent
-                why = "nodes" if ks else "bodies"
-                table.append({"group": gid, "bodies": len(ks), "guideway": True,
-                              "nodes": [[round(d, 3), pieces[c].name] for d, _g, c in nodes],
-                              **({"zero": round(z0, 3)} if ks else {"touching": int(z0)}),
-                              "refused": why})
-                counts[f"warp_refused_{why}"] = counts.get(f"warp_refused_{why}", 0) + 1
-                continue
-            _warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
-            table[-1]["guideway"] = True
+        _guideways(ctx, guideways, grouped, law)
     # RULINGS 2026-11-18h (3): a connector between two seats, under the shear cap
     if law.connector_grade_max > 0.0 and connectors:
         from .connector_warp import connector_groups
@@ -839,6 +820,56 @@ class _Pass:
     counts: dict
     table: list
     changed: set
+
+
+def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _WarpLaw) -> None:
+    """Every cut GUIDEWAY span (rule D) warped between the nodes its ends
+    give; with one node HELD there (rule J "one node"); with none, HELD
+    with its LINE (rule J/K): at the median displacement of the nodes the
+    rest of its line gives, else at its unit's authored zero (the ground at
+    the unit's anchor plus its ``OBJECT_AGL``) -- never on its own ground;
+    a span with no body here is listed (rule E)."""
+    from shapely.ops import unary_union
+
+    from .connector_warp import guideway_groups, guideway_lines
+    pieces, xy, table, counts = ctx.pieces, ctx.xy, ctx.table, ctx.counts
+    rows = []
+    for row in guideway_groups(pieces, guideways, xy, law, grouped):
+        grouped.update(row[1])
+        rows.append(row)
+    line = guideway_lines(guideways)
+    line_d: dict[int, list] = {}
+    for (_gid, ks, nodes, _r, _z0), li in zip(rows, line):
+        if ks:
+            line_d.setdefault(li, []).extend(d for d, _g, _c in nodes)
+    for (gid, ks, nodes, riders, z0), li in zip(rows, line):
+        if not ks:                       # rule E: listed, never silent
+            table.append({"group": gid, "bodies": 0, "guideway": True, "nodes": [],
+                          "touching": int(z0), "refused": "bodies"})
+            counts["warp_refused_bodies"] = counts.get("warp_refused_bodies", 0) + 1
+            continue
+        held = "one node" if len(nodes) == 1 else ""
+        if not nodes:
+            here = unary_union([g for k in ks for g, _p in _polys_of(pieces[k], xy)])
+            datum = pieces[ks[0]].datum
+            if line_d.get(li):
+                nodes, held = [(float(np.median(line_d[li])), here, -1)], "line"
+            elif ctx.surface is not None and any(datum[:2]):
+                zs = ctx.surface(float(datum[0]), float(datum[1]))
+                if zs is not None:
+                    nodes = [(float(zs) + float(datum[2]) - z0, here, -1)]
+                    held = "authored"
+        if not nodes:
+            table.append({"group": gid, "bodies": len(ks), "guideway": True, "nodes": [],
+                          "zero": round(z0, 3), "refused": "nodes"})
+            counts["warp_refused_nodes"] = counts.get("warp_refused_nodes", 0) + 1
+            continue
+        _warp_group(ctx, gid, ks, nodes, riders, [], z0, law)
+        table[-1]["guideway"] = True
+        if held:
+            table[-1]["held"] = held
+            if held in ("line", "authored"):
+                table[-1]["held_d"] = round(nodes[0][0], 3)
 
 
 def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet: list,

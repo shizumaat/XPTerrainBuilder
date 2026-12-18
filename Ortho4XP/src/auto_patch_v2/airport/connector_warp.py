@@ -129,16 +129,20 @@ def connector_groups(pieces: _t.Sequence[_t.Any], keys: _t.Iterable[tuple[int, s
 
 
 def guideway_spans(plan: _t.Any, groups: _t.Mapping[int, int]) -> list[tuple]:
-    """``[(name, span pids, (end a pids, end b pids))]``: every cut
-    GUIDEWAY verdict stamped on ``plan`` (module doc), its parts the object
-    stage's group of the cut link (``groups``: ``footprint_view.cut_view``'s,
-    the link with its supports) and each end the parts of the group the
-    verdict names there."""
+    """``[(name, span pids, (end pids, ...))]``: every cut GUIDEWAY span
+    stamped on ``plan`` (module doc), its parts the object stage's group of
+    the cut link (``groups``: ``footprint_view.cut_view``'s, the link with
+    its supports) and each end the parts of the group a verdict names
+    there.  A link region meeting more than two stations is cut once per
+    pair of them, all into ONE group: that group is one span with every
+    station those verdicts name as its ends (rule J: one node per station,
+    never the first pair's alone)."""
     from .footprint_connector import verdicts_of
     by: dict[int, set[int]] = {}
     for p, g in groups.items():
         by.setdefault(int(g), set()).add(int(p))
-    out = []
+    out: list[tuple] = []
+    at: dict[int, int] = {}
     for v in verdicts_of(plan) or ():
         if v.solid or not getattr(v, "guideway", False) or not v.pids:
             continue
@@ -157,8 +161,14 @@ def guideway_spans(plan: _t.Any, groups: _t.Mapping[int, int]) -> list[tuple]:
                 n = None
             g = n if n in by else (groups.get(n) if n is not None else None)
             ends.append(frozenset(by.get(g, ())) if g is not None else frozenset())
-        if own is not None:
-            out.append((f"guideway:g{own}", frozenset(by.get(own, ())), tuple(ends)))
+        if own is None:
+            continue
+        if own in at:
+            name, span, had = out[at[own]]
+            out[at[own]] = (name, span, had + tuple(e for e in ends if e not in had))
+            continue
+        at[own] = len(out)
+        out.append((f"guideway:g{own}", frozenset(by.get(own, ())), tuple(ends)))
     return out
 
 

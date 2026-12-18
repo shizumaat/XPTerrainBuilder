@@ -424,6 +424,23 @@ def test_j_an_end_is_read_by_the_group_holding_its_first_part():
     assert span == {2} and ends == (frozenset({10, 11}), frozenset({3}))
 
 
+def test_j_a_region_meeting_four_stations_is_one_span_with_every_end():
+    # HECA (#2447): one link region touching four cores is cut once per
+    # pair, all into ONE group; the span keeps every station the verdicts
+    # name, never the first pair's alone (rule J: one node per station)
+    from auto_patch_v2.airport.connector_warp import guideway_spans
+    from auto_patch_v2.airport.footprint_connector import ConnectorVerdict
+
+    def v(a, b):
+        return ConnectorVerdict((2,), "", 200.0, a, b, 0.0, 0.0, False, False, False,
+                                guideway=True)
+    plan = NS(connectors=(v("g10", "g3"), v("g10", "g5"), v("g3", "g5"), v("g5", "g7")))
+    groups = {2: 50, 10: 10, 3: 3, 5: 5, 7: 7}
+    ((name, span, ends),) = guideway_spans(plan, groups)
+    assert name == "guideway:g50" and span == {2}
+    assert ends == (frozenset({10}), frozenset({3}), frozenset({5}), frozenset({7}))
+
+
 # ── rule J/K: a span with no node of its own is held with its LINE, else at
 # its unit's authored zero -- never on its own ground ────────────────────
 

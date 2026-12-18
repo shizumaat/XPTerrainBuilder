@@ -210,15 +210,17 @@ def _free_footprint(st, law) -> dict:
     flat caps, and that path laid from the end line's middle
     (:func:`end_corridor`: corner to corner; it follows the road; no length
     cap, 14e) — and the BANK, the
-    apron grown by ``max(bank_min_width_m, gap / bank_slope)``.  No bank
-    beside the deck's sides, no caps, no floor; the decks' rings are no
-    ground.  ``keep``: the rings and the slabs, whose edges are no toe."""
+    apron grown by ``max(bank_min_width_m, gap / bank_slope)``, run on as
+    far under the deck's own end (:func:`end_inner_strip`).  No bank
+    beside the deck's sides, no caps, no floor; the decks' rings past
+    that are no ground.  ``keep``: those rings and the slabs, whose edges
+    are no toe."""
     de = law.tables.emit.design
     H = float(law.tables.structures.bridge.abutment_sample_step_m)
     rings = unary_union([ring_polygon(d.ring) for d in st.decks
                          if (d.end_a or d.end_b) and ring_polygon(d.ring)])
     deck_of = {d.object_id: d for d in st.decks}
-    aprons, banks, slabs = [], [], []
+    aprons, banks, slabs, under = [], [], [], []
     taken = Polygon()
     for e in st.rowed_ends():
         d = deck_of.get(e.object_id)
@@ -237,9 +239,17 @@ def _free_footprint(st, law) -> dict:
             # line stands on the stack's ground both sides
             w = float(law.tables.structures.bridge.airside_run_bank_m) if run_out > 0.0 \
                 else max(float(de.bank_min_width_m), float(e.gap) / float(de.bank_slope))
+            ring = ring_polygon(d.ring)
             if run_out > 0.0:
-                ring = ring_polygon(d.ring)
                 apron = unary_union([apron, end_inner_strip(e, w, ring)])
+            else:
+                # a GRADED end's bank runs on under its own deck end (owner
+                # 2026-12-18 "grading meets bridge ends smoothly", RULINGS
+                # 2026-11-27a (4)): the ground the end line stands on comes
+                # off it at the bank's slope both ways, never a cliff of the
+                # end's gap under the deck's end edge (KATL Bridge1 end b once
+                # no pad stands under it, 12-18a B8); its toe is on the DEM
+                under.append(end_inner_strip(e, w, ring))
             banks.append(end_corridor(e, line, hw + w))
         apron = apron.difference(taken)
         # the ground off the end line's own ends (the bank's edge along the
@@ -248,10 +258,11 @@ def _free_footprint(st, law) -> dict:
         slabs.append(slab)
         aprons.append((d, e.side, float(e.top), apron, slab))
         taken = taken.union(apron)
-    bank = _areal(unary_union(banks).difference(taken).difference(rings)) if banks \
-        else Polygon()
+    inner = _areal(unary_union(under).difference(taken)) if under else Polygon()
+    bank = _areal(unary_union([unary_union(banks).difference(rings), inner])
+                  .difference(taken)) if banks else Polygon()
     outline = _areal(unary_union([taken, bank]))
-    keep = _areal(unary_union([rings, *slabs]))
+    keep = _areal(unary_union([rings.difference(inner), *slabs]))
     return {"caps": Polygon(), "shadows": [], "bank": bank, "outline": outline, "keep": keep,
             "aprons": [(d, sd, t, _areal(a), _areal(sl)) for d, sd, t, a, sl in aprons]}
 

@@ -196,8 +196,15 @@ def test_a_floorless_stack_has_aprons_that_follow_a_curved_way_and_a_bank():
     assert side == "b" and top == 0.0 and not apron.is_empty and slab.area > 0.0
     # the apron follows the way: its far part bends up (+y), not along +x
     assert apron.bounds[3] > 10.0 and not apron.contains(Point(35.0, 0.0))
-    assert not fp["bank"].is_empty and not fp["bank"].intersects(Polygon(_deck().ring)
-                                                                  .buffer(-0.01))
+    # the bank runs on under the deck's own graded end, its bank width deep
+    # (owner 2026-12-18 "grading meets bridge ends smoothly"), never further
+    w = max(float(LAW.tables.emit.design.bank_min_width_m),
+            1.0 / float(LAW.tables.emit.design.bank_slope))
+    under = fp["bank"].intersection(Polygon(_deck().ring).buffer(-0.01))
+    assert not fp["bank"].is_empty and not under.is_empty
+    assert under.bounds[0] >= -w - 1e-6
+    # its far edge under the deck is a TOE (no keep there)
+    assert not fp["keep"].contains(Point(-w + 0.5, 0.0))
     # a FREE flush end gets the slab alone, no bank
     flat = ground_footprint(_stack([dc.replace(_curved_end(), state="flush", run=0.0)]), LAW)
     assert flat["bank"].is_empty and abs(flat["aprons"][0][3].area - 8.0 * STEP) < 1e-6

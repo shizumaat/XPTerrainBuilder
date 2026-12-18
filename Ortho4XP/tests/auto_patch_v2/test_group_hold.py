@@ -113,5 +113,5 @@ def test_a_door_line_is_listed_by_the_pads_of_the_map_its_seat_reads(monkeypatch
     own, full = NS(name="own", faces=faces), NS(name="full", faces=faces)
     held, spots = GS.airside_contacts(own, Law.load(), ap, {"b": 9})
     assert held == {"b": (3, 0.25)} and spots == {3: (0.25, [((5, 1.0),)])}
-    # the pad's level too: one reading, the full map's
-    assert GS.airside_contacts(own, Law.load(), ap, {"b": 9}, full) == ({"b": (3, -1.6)}, {})
+    # the pad keeps the level of the map it stands on; its names are that map's
+    assert GS.airside_contacts(own, Law.load(), ap, {"b": 9}, full) == ({"b": (3, 0.25)}, {})

@@ -553,22 +553,20 @@ def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
 
     ``held``: ``held ref -> (gid, y_k)``, the group owning each held block's
     pad (a pad face carrying the block's datum column ``dv_of[ref]``, as
-    :func:`_held` reads it) and its level there.  ``doors``: ``gid -> (y,
+    :func:`_held` reads it) and its level there. ``doors``: ``gid -> (y,
     [terms])``, the group's door line at its wall level ``y`` read as the
     barycentric row of the airside face spot nearest each door cell (within
     :data:`_DOOR_NEAR_M`, the spots :func:`_door_seat` reads) -- only a door
-    line at one of the group's pad levels (a pad-less group's door is its
-    one contact) and never one aloft (``airport/group_contacts``: a door
-    line at no pad level is LISTED, 12-18e (2)); which it is, is read ONCE,
-    off the map the seat reads its pads on (``full``, where stage 1 solves a
-    map of its own; its pads' levels are ``held``'s too: CYYZ Terminal 1's
-    block read -6.0 off the stage-1 map, 0.0 off the full one) -- and never
-    of a bridge (every part of it the bridge
-    code's, ``with_planar``): its deck seats it.  A cell nearest a held pad
-    reads that pad's datum, which the block's own welds serve.  Read before
-    stage 1 solves; a record set the planar stage has not read yet (no
-    ``under_keys``) is read through ``planar`` here
-    (``airport/group_record.with_planar``)."""
+    line at one of the group's pad levels (a pad-less group's door is its one
+    contact) and never one aloft (``airport/group_contacts``: a door line at no
+    pad level is LISTED, 12-18e (2)); which it is, is read ONCE, off the map
+    the seat reads its pads on (``full``, where stage 1 solves a map of its
+    own) -- and never of a bridge (every part of it adapted or the bridge
+    code's): its deck seats it. A cell nearest a held pad reads that pad's
+    datum, which the block's own welds serve. Read before stage 1 solves, so
+    the records are completed with ``planar``'s adapted and bridge parts here
+    (``airport/group_record.with_planar``): the pack stage's own keys read CYYZ
+    Terminal 1's block at -6.0, its floor is 0."""
     from ..law.tables import storey_m
     from ..model.planar import face_vertex_set, is_bank_ref
     from ..airport.group_record import with_planar
@@ -578,14 +576,9 @@ def airside_contacts(planar: PlanarMap, law: Law, airport: _t.Any,
     if full is not None and full is not planar:
         read = with_planar(airport, full, law)
         said = _owned(full, law, read, tuple(read.group_records))[4]
-    if not any(getattr(r, "under_keys", ()) for r in airport.group_records):
-        airport = with_planar(airport, planar, law)
+    airport = with_planar(airport, planar, law)
     seat, _skip, _cells, _st, pads = _owned(planar, law, airport,
                                             tuple(airport.group_records))
-    if said is not None:
-        yk = {(g, p.key): p.yk for g, ps in said.items() for p in ps}
-        pads = {g: [_dc.replace(p, yk=yk.get((g, p.key), p.yk)) for p in ps]
-                for g, ps in pads.items()}
     col = {int(dv): str(ref) for ref, dv in dv_of.items()}
     got: dict[str, tuple[int, float, int]] = {}
     held_f: set[int] = set()

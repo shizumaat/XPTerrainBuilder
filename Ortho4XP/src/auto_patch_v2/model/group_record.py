@@ -30,7 +30,7 @@ CLASSES = ("building", "long_connector", "free_line", "soft", "pit", "shell", "b
 #: the classes that take no group zero (12-04a (5)/(6), 12-04c/d, 12-03d, 12-04b (3))
 EXCEPTED = CLASSES[1:]
 #: how a member row stands in its group (§2.1 ``members``)
-RELATIONS = ("rigid", "rides", "connects", "bends", "inside")
+RELATIONS = ("rigid", "rides", "connects", "bends", "inside", "structure")
 #: what may witness a level (§3.4; ``none``: the model alone)
 WITNESSES = ("none", "terrain", "pavement", "airside", "connector", "author")
 
@@ -45,7 +45,8 @@ def _ll(v: _t.Any) -> LL:
 class Member:
     """One placement row of the group: ``row`` (``Member.id``), its part ids,
     ``relation`` (:data:`RELATIONS`; ``rides:<gid>`` / ``connects:<a>,<b>``
-    carry the other groups), ``strength`` (``exact``: one file or an
+    carry the other groups; ``structure``: a free-standing structure row the
+    bridge code seats, RULINGS 2026-12-18a), ``strength`` (``exact``: one file or an
     MSL-authored row; ``assumed``: a separately placed on-ground row) and
     ``offset_m``, the height of the row's file origin over the group's
     frame zero (architecture review I1/I2; owner RULINGS 2026-12-17a as

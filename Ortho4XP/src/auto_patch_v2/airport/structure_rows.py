@@ -1,0 +1,125 @@
+"""THE STRUCTURE ROWS IN THE OUTLINE GROUPS (owner RULINGS 2026-12-18a; spec
+``docs/specs/bridge-group-seat-spec-20261218.md`` B1-B4): one authority per
+row, read once where the planar stage publishes its seats
+(``pipeline/rebake_inputs``) and carried on the published group records.
+
+* B1 A STRUCTURE ROW is a row a structure reader ADMITTED with a seat: a
+  plate of a bridge kind (:data:`BRIDGE_PLATES`), a published free or kept
+  deck, or a member of such a bridge's record (the frame the chain seats
+  with it) -- kind ``bridge``; a portal's cut plate or a portal floor seat
+  -- kind ``pit``.  Never a deck signature, never ``elevated_deck``.
+* B3 In a group with a non-structure row a structure row is FREE-STANDING
+  when the bridge code read its ends and every one is a land end
+  (:data:`LAND_ENDS`), or it is a taxiway deck plate (airside is king);
+  any other is ATTACHED: it stays rigid with its group, as written today.
+* B2 A ``building`` group whose every row is a structure row and none of
+  them ATTACHED anywhere takes the structure's class (``bridge`` /
+  ``pit``): no group zero; the per-body chain seats each row by its rule.
+* B4 A FREE-STANDING row's member in a mixed group takes the relation
+  :data:`FREE_RELATION`: G4 routes it to the chain (``group_write._route``)
+  and every other row of the group stays as written.
+
+Nothing here names an airport, a pack or a resource; no threshold."""
+from __future__ import annotations
+
+import dataclasses as _dc
+import typing as _t
+
+__all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "kinds", "free_standing",
+           "apply"]
+
+#: the plate kinds a bridge reader publishes (``rebake_inputs`` deck,
+#: overpass and edge plates, ``cut_portal_seat`` cut bridge, ``free_bridge``)
+BRIDGE_PLATES = frozenset({"deck", "overpass", "edge", "cut_bridge", "free"})
+#: the plate kind of a portal in a cut (``cut_portal_seat.PORTAL_PLATE``)
+_PIT_PLATES = frozenset({"portal_cut"})
+#: the taxiway bridge's plate (``rebake_inputs.DECK_PLATE``): always free-standing
+_AIRSIDE_DECK = "deck"
+#: the end states of a LAND end (``model/deck_stack.END_STATES``): the bridge
+#: code welds the ground and the road to it; ``held`` / ``joined`` and a
+#: listed stub run into something else
+LAND_ENDS = frozenset({"flush", "graded", "governing", "unread"})
+#: the stub end that runs on past every road (``bridge_end_state``)
+_STUB = "end_beyond_reach"
+#: a free-standing structure row's relation in a mixed group (B4)
+FREE_RELATION = "structure"
+
+
+def _plate_kind(v: _t.Any) -> str:
+    return str(v[3]) if isinstance(v, (tuple, list)) and len(v) > 3 else ""
+
+
+def kinds(plates: _t.Mapping, free_decks: _t.Iterable, authored: _t.Iterable,
+          bridges: _t.Iterable = (), portal_seat: str = "") -> dict[str, str]:
+    """B1: ``row -> "bridge" | "pit"`` of every structure row.  ``bridges``:
+    the free and kept bridge records (``members``, ``deck_ids()``) whose
+    decks ``free_decks`` publishes; ``portal_seat``: the authored seat of a
+    portal's floor (``terrain_shaped.PORTAL_SEAT``)."""
+    out: dict[str, str] = {}
+    for oid, v in plates.items():
+        k = _plate_kind(v)
+        if k in BRIDGE_PLATES:
+            out[str(oid)] = "bridge"
+        elif k in _PIT_PLATES:
+            out.setdefault(str(oid), "pit")
+    pub = {str(k) for k in free_decks}
+    out.update(dict.fromkeys(pub, "bridge"))
+    for fb in bridges:
+        if pub & {str(i) for i in fb.deck_ids()}:
+            out.update(dict.fromkeys((str(m) for m in getattr(fb, "members", ()) or ()),
+                                     "bridge"))
+    if portal_seat:
+        for r in authored:
+            if r.get("seat") == portal_seat:
+                out.setdefault(str(r.get("id")), "pit")
+    return out
+
+
+def free_standing(plates: _t.Mapping, stacks: _t.Iterable, bridges: _t.Iterable
+                  ) -> frozenset[str]:
+    """B3: the structure rows whose every end the bridge code read is a land
+    end (a stub listed past every road is not), and every taxiway deck
+    plate.  A row whose ends nobody read is not proven free-standing."""
+    ends: dict[str, list] = {}
+    for st in stacks:
+        for e in getattr(st, "ends", ()) or ():
+            ends.setdefault(str(st.bridge), []).append(e)
+    out = {str(k) for k, v in plates.items() if _plate_kind(v) == _AIRSIDE_DECK}
+    for fb in bridges:
+        es = ends.get(str(fb.id))
+        if es and all(e.state in LAND_ENDS and _STUB not in str(e.why) for e in es):
+            out |= {str(m) for m in getattr(fb, "members", ()) or ()}
+            out |= {str(i) for i in fb.deck_ids()}
+    return frozenset(out)
+
+
+def apply(records: _t.Sequence, structure: _t.Mapping[str, str],
+          free: frozenset[str]) -> tuple[tuple, dict[int, str], tuple[str, ...]]:
+    """B2/B4 over the pack stage's group records: ``(records, {gid: new
+    class}, free-standing rows routed out of a mixed group)``.  A row read
+    ATTACHED in any mixed group keeps every group it stands in as today
+    (one authority per row)."""
+    mixed = [r for r in records if r.cls == "building"
+             and any(str(x) not in structure for x in r.rows)
+             and any(str(x) in structure for x in r.rows)]
+    mixed_ids = {id(r) for r in mixed}
+    attached = {str(x) for r in mixed for x in r.rows
+                if str(x) in structure and str(x) not in free}
+    classes: dict[int, str] = {}
+    routed: set[str] = set()
+    out = []
+    for r in records:
+        rows = {str(x) for x in r.rows}
+        if r.cls == "building" and rows and rows <= set(structure) and not rows & attached:
+            classes[int(r.gid)] = ("bridge" if any(structure[x] == "bridge" for x in rows)
+                                   else "pit")
+            out.append(_dc.replace(r, cls=classes[int(r.gid)]))
+            continue
+        if id(r) in mixed_ids:
+            mem = tuple(_dc.replace(m, relation=FREE_RELATION)
+                        if str(m.row) in structure and str(m.row) in free else m
+                        for m in r.members)
+            routed |= {str(m.row) for m in mem if m.relation == FREE_RELATION}
+            r = _dc.replace(r, members=mem)
+        out.append(r)
+    return tuple(out), classes, tuple(sorted(routed))

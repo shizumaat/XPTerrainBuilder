@@ -379,6 +379,11 @@ class _Ctx:
         # I2: each row's file origin over its body's frame zero
         self.off = {(str(m.row), int(r.gid)): float(m.offset_m)
                     for r in records for m in r.members}
+        # owner RULINGS 2026-12-18a B4: the free-standing structure rows of
+        # mixed groups (``airport/structure_rows``) the bridge code seats
+        from .structure_rows import FREE_RELATION
+        self.structure = frozenset(str(m.row) for r in records for m in r.members
+                                   if m.relation == FREE_RELATION)
         self.surface, self.tol_m, self.reach_m, self.write = surface, tol_m, reach_m, write
         self.storey_m, self.touch_m = storey_m, touch_m
         self.plan, self.groups = plan, None
@@ -421,6 +426,8 @@ def _route(m: _t.Any, ctx: _Ctx) -> str:
         return "chain_frame"
     if any(r is not None and r.cls in _CHAIN_CLASSES for r, _p in cls):
         return "chain_excepted"
+    if str(m.id) in ctx.structure:
+        return "chain_structure"
     rigid = [r for r, _p in cls if r is not None and r.cls in _SEATED]
     if any(ctx.z0(r) is None for r in rigid):
         return "chain_unseated"

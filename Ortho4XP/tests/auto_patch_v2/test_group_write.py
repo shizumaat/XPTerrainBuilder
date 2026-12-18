@@ -375,3 +375,15 @@ def test_a_neighbour_tile_reads_its_own_record_rows():
     assert [g["rows"] for g in narrowed.groups] == [["dsf:obj0"], []]
     west, _ = for_tile(plan, (), (43, 16))
     assert [[m["row"] for m in g["members"]] for g in west.groups] == [[], ["dsf:obj0"]]
+
+
+def test_a_free_standing_structure_row_of_a_mixed_group_goes_to_the_chain():
+    """Owner RULINGS 2026-12-18a B4: a free-standing bridge the outline joined
+    to a group (``relation`` ``structure``) is the bridge code's; the
+    group's other row is G4's as before."""
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1)]), _member(1, [_part(2)])))],
+                 [dataclasses.replace(_rec(1, (1, 2), z0=88.0), members=(
+                     M.Member("dsf:obj0", (1,), "structure", "exact", 0.0),
+                     M.Member("dsf:obj1", (2,), "rigid", "exact", 0.0)))])
+    gw = G.write_groups(plan, _dump(2), _flat(80.0), tol_m=0.25, reach_m=50.0)
+    assert gw.counts["g4_chain_structure"] == 1 and gw.taken_ids == {"dsf:obj1"}

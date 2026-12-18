@@ -88,6 +88,11 @@ def test_an_addition_stands_on_the_group_floor_its_cells_stand_on():
     lv = gp._levels({"c": (-0.2, 300), "a0": (0.0, 80)}, {"c": geom["c"], "a0": geom["a0"]},
                     {"c": np.full(300, -0.2), "a0": np.full(80, 0.0)}, 3.0, {"a0"}, 0.0)
     assert lv["a0"][0] == -0.2
+    # a few contact cells pick the floor too (KPHX building78: 5 of 9 at 0)
+    lv = gp._levels({"c": (6.75, 300), "a0": (0.0, 5)}, {"c": geom["c"], "a0": geom["a0"]},
+                    {"c": np.full(300, 6.75), "a0": np.r_[np.zeros(5), np.full(4, -1.5)]}, 3.0,
+                    {"a0"}, 0.0)
+    assert lv["a0"][0] == 0.0
     # ... and so is a rootless group's record root (KLAX g4221)
     lv = gp._levels({"a0": (0.0, 80)}, {"a0": geom["a0"]}, {"a0": np.full(80, 0.0)}, 3.0,
                     {"a0"}, -0.2)

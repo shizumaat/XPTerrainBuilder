@@ -169,10 +169,9 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
     ITS LEVEL); ``own``: key -> (y_k, evidence) read on its own cells;
     ``adds`` the outline additions: each stands on the group floor (a
     witnessed pad's level, its default, or, a ``storey`` from each, the
-    frame's zero)
-    :data:`LEVEL_CELLS_MIN` of
-    its own cells stand on (:func:`_on_floor`; MEASURED KPHX T4: the
-    concourse pads at +6.75 m, the central building's additions at 0),
+    frame's zero) most of its own contact cells stand on (:func:`_on_floor`;
+    MEASURED KPHX T4: the concourse pads at +6.75 m, the central
+    building's additions at 0, building78's nine cells at 0),
     else at the level of the group's root pad with the most evidence, else
     at the record's ``root``
     (MEASURED LGAV g4576: the record's root reads 5.95 m, an upper floor;
@@ -219,13 +218,14 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
 
 
 def _on_floor(hs: "np.ndarray | None", floors: _t.Sequence[float]) -> "float | None":
-    """The floor of ``floors`` most of the heights ``hs`` stand on (within
-    :data:`LEVEL_DZ`), when :data:`LEVEL_CELLS_MIN` do; else ``None``."""
-    if hs is None or not len(hs):
+    """The floor of ``floors`` most of the contact heights ``hs`` stand on
+    (within :data:`LEVEL_DZ`): the objects over the pad stand there (C3);
+    ``None`` when none does."""
+    if hs is None or not len(hs) or not len(floors):
         return None
     n = [int(np.sum(np.abs(hs - y) <= LEVEL_DZ)) for y in floors]
     i = int(np.argmax(n))
-    return float(floors[i]) if n[i] >= LEVEL_CELLS_MIN else None
+    return float(floors[i]) if n[i] else None
 
 
 def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, set],

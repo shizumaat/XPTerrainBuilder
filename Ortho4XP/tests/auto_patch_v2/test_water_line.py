@@ -225,6 +225,10 @@ def test_a_pier_foot_under_the_floor_area_is_never_the_root():
     # seat piece joins its neighbour's level, never the authored ground
     high = _cells(_box(0, 0, 2, 2, 13.65, 14), _box(4, 0, 14, 10, 15.0, 17))
     assert U._root_off_small(high, np.full(4, 13.65), KW) == (15.0, 0)
+    # ... its LOWEST level holding the minimum, never an upper deck's plurality
+    deck = _cells(_box(0, 0, 2, 2, -5, 0), _box(4, 0, 14, 8, 0, 8),
+                  _box(4, 10, 24, 30, 8.0, 12))
+    assert U._root_off_small(deck, np.full(4, -5.0), KW) == (0.0, 0)
 
 
 def test_a_ground_lined_root_is_judged_on_its_own_plane():

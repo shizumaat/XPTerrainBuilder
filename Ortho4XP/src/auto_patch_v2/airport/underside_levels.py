@@ -757,8 +757,10 @@ def _root_off_small(c: _Water, hs: np.ndarray, kw: _t.Mapping) -> tuple[float, i
     other cells hold the minimum (a NEIGHBOUR: a car or a kiosk, all one
     small piece, has none and keeps its read), the plane is dropped and
     the rest of the seat re-read; with no seat height left the root is the
-    neighbour's level: :func:`root_level` of the touches of the group's
-    cells off every dropped plane (no evidence)."""
+    neighbour's level: the LOWEST plane of the group's other touches
+    (off every dropped plane) holding the minimum, at the ground line (no
+    evidence; the root is the group's lowest level, never an upper deck's
+    plurality)."""
     storey, split = float(kw["storey"]), float(kw["split_m"])
     area = np.asarray(c.step, dtype=float) ** 2
     small = float(kw["level_min_m2"]) - 1e-9
@@ -774,7 +776,11 @@ def _root_off_small(c: _Water, hs: np.ndarray, kw: _t.Mapping) -> tuple[float, i
         gone |= near
         left = hs[np.abs(hs - plane) > split]
         if not len(left):
-            return root_level(c.h[~gone], storey)[0], 0
+            rest, a = c.h[~gone], area[~gone]
+            for y in np.unique(np.round(rest, 2)):
+                if float(a[np.abs(rest - y) <= split].sum()) >= small:
+                    return root_level(np.array([y]), storey)[0], 0
+            return got
         if len(left) == len(hs):
             return got
         hs = left

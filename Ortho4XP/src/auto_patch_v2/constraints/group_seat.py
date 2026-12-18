@@ -356,6 +356,16 @@ def _door_seat(surf: _Surface, rec: _t.Any, held_d: _t.Mapping[int, float]
     return a - float(door.y), "airside", len(got), [p for _z, _h, p in got]
 
 
+def _aloft(y: float, own: _t.Sequence[_t.Any], rec: _t.Any, storey: float) -> bool:
+    """Is the door line's wall level ``y`` more than one ``storey`` from
+    every floor of the group -- each pad's ``y_k`` and the record's root
+    level (RULINGS 2026-12-18b (6): the storey bound)?"""
+    ys = [float(p.yk) for p in own]
+    if getattr(rec, "root_y", None) is not None:
+        ys.append(float(rec.root_y))
+    return storey > 0.0 and bool(ys) and min(abs(y - q) for q in ys) > storey
+
+
 def _floor_door(door: tuple, rec: _t.Any, f: float) -> "tuple | None":
     """:func:`_door_seat`'s seat re-read on the airside-facing wall level
     (the door line or one of its ``others`` of :data:`MULTI_MIN` cells) that
@@ -497,18 +507,23 @@ def _ground_at(surf: _Surface, rec: _t.Any, to_xy: _t.Callable) -> "float | None
 def _record_maps(airport: _t.Any, recs: _t.Sequence[_t.Any]
                  ) -> tuple[dict, dict, dict]:
     """``(cells, stations, pid -> gid)`` of the seated groups' underside
-    maps (``GroupRecord.under_keys``)."""
-    maps = getattr(airport, "undersides", None) or {}
+    maps (``GroupRecord.under_keys``), every height in its group's ONE
+    frame, the record's (``underside_levels.framed_map``; RULINGS
+    2026-12-04a pads from undersides, 12-17a: a block's floor stands at its
+    step in the group, never at its own anchor's ground)."""
+    from ..airport.underside_levels import framed_map
+    ref = getattr(getattr(airport, "group_frames", None), "ref", None)
     cells: dict[int, list] = {}
     stations: dict[int, list] = {}
     for r in recs:
         for key in getattr(r, "under_keys", ()) or ():
-            m = maps.get(key)
+            m, dz = framed_map(airport, key, int(r.gid), ref)
             if m is None:
                 continue
-            cells.setdefault(r.gid, []).append(_cells(m))
+            e, n, h = _cells(m)
+            cells.setdefault(r.gid, []).append((e, n, h + dz))
             stations.setdefault(r.gid, []).append(
-                (np.asarray(m.e, float), np.asarray(m.n, float), np.asarray(m.h, float)))
+                (np.asarray(m.e, float), np.asarray(m.n, float), np.asarray(m.h, float) + dz))
     groups = {int(p): int(r.gid) for r in recs for p in r.pids}
     return cells, stations, groups
 
@@ -539,6 +554,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     unseated = rep.setdefault("unseated", [])
     held_off = rep.setdefault("held_off", [])
     floor_off = rep.setdefault("floor_off", [])
+    door_aloft = rep.setdefault("door_aloft", [])
     if not recs:
         return []
     seat = [r for r in recs if not r.excepted]
@@ -569,6 +585,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
         held = [(next(held_d[f] for f, _r in p.faces if f in held_d) - p.yk, p.cells)
                 for p in hp]
         door = _door_seat(surf, rec, held_d)
+        y_door = None if door is None else float(rec.door_line.y)
         if door is not None and gid in floor:
             on = _floor_door(door, rec, floor[gid])
             if on is None:
@@ -576,7 +593,15 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                                   "at": _place(rec, [], to_ll)})
             else:
                 rep["floor_door"] += int(abs(on[0] - door[0]) > 1e-9)
+                y_door += door[0] - on[0]
                 door = on
+        if door is not None and _aloft(y_door, own, rec, storey):
+            # a door line more than a storey from every floor of the group
+            # (its pads, its root) is a wall over the apron, never its floor
+            # (RULINGS 2026-12-18b (6), 12-18e (2)): rules 2-3b seat it
+            door_aloft.append({"gid": gid, "y": round(y_door, 3), "z0": round(door[0], 3),
+                               "at": _place(rec, [], to_ll)})
+            door = None
         if door is None:
             bad = _conflict(gid, _witnesses(None, [
                 (z, c, set().union(*(face_vertex_set(planar, planar.faces[f])
@@ -984,7 +1009,8 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
     """The say-lines of the rewrite's report: the counts, then one line per
     seat conflict (R6: both zeros, the gap, their cells, where) and per
     unseated group (bar 0: its place)."""
-    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off", "floor_off") else v)
+    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off", "floor_off", "door_aloft")
+                 else v)
             for k, v in rep.items()
             if k != "seats"}
     out = [f"[{icao}] group seats (RULINGS 2026-12-04a/b, 12-07a (4)): {keep}"]
@@ -995,6 +1021,8 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
                f"{h['held']} at {h['at']}" for h in rep.get("held_off", ()))
     out.extend(f"[{icao}]   floor zero off every wall level: g{h['gid']} z0 {h['z0']} floor "
                f"{h['floor']} at {h['at']}" for h in rep.get("floor_off", ()))
+    out.extend(f"[{icao}]   door line aloft (no floor within a storey): g{h['gid']} y {h['y']} "
+               f"z0 {h['z0']} at {h['at']}" for h in rep.get("door_aloft", ()))
     return "\n".join(out)
 
 

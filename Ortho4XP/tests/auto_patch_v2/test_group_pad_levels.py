@@ -72,6 +72,19 @@ def test_t3_a_rootless_groups_addition_stands_at_its_root_level():
     assert lv["building2"] == (-4.0, 80, "own")
 
 
+def test_an_addition_stands_on_the_group_floor_its_cells_stand_on():
+    # KPHX T4 (12-17a blocks): the busiest root pad is a concourse at +6.75;
+    # an addition whose own cells stand at the frame's zero (the central
+    # building's ground) stays there, one at +6.75 rides the concourse, one
+    # on no floor of the group stands at the busiest pad's level
+    geom = {k: box(i * 20, 0, i * 20 + 10, 10) for i, k in enumerate(("c", "a0", "a6", "ax"))}
+    own = {"c": (6.75, 300), "a0": (0.0, 80), "a6": (6.75, 80), "ax": (-4.0, 80)}
+    over = {"c": np.full(300, 6.75), "a0": np.full(80, 0.0), "a6": np.full(80, 6.75),
+            "ax": np.full(80, -4.0)}
+    lv = gp._levels(own, geom, over, 3.0, {"a0", "a6", "ax"}, 0.0)
+    assert {k: v[0] for k, v in lv.items()} == {"c": 6.75, "a0": 0.0, "a6": 6.75, "ax": 6.75}
+
+
 def test_t3_owned_pads_reads_the_addition_off_the_census(monkeypatch):
     e = np.linspace(1, 9, 6)
     faces = {1: ("building2", [1, 2, 3, 4], box(0, 0, 10, 10))}

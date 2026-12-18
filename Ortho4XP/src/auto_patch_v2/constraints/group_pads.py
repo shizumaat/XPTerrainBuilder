@@ -167,8 +167,12 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
             ) -> dict[str, tuple[float, int, str]]:
     """``key -> (y_k, evidence, how)`` over one group's pads (module doc,
     ITS LEVEL); ``own``: key -> (y_k, evidence) read on its own cells;
-    ``adds`` the outline additions: each stands at the level of the
-    group's root pad with the most evidence, else at the record's ``root``
+    ``adds`` the outline additions: each stands on the group floor (a
+    witnessed pad's level or the frame's zero) :data:`LEVEL_CELLS_MIN` of
+    its own cells stand on (:func:`_on_floor`; MEASURED KPHX T4: the
+    concourse pads at +6.75 m, the central building's additions at 0),
+    else at the level of the group's root pad with the most evidence, else
+    at the record's ``root``
     (MEASURED LGAV g4576: the record's root reads 5.95 m, an upper floor;
     its root pads stand at 0) -- witnessed or not: the floors its own cells
     read under that level are its pit, cut as its slices at that level
@@ -181,7 +185,17 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
         wit = {k: v for k, v in wit.items() if k not in adds}
     out: dict[str, tuple[float, int, str]] = {k: (y, c, "own") for k, (y, c) in wit.items()}
     if at is not None:
-        out.update({k: (at, own.get(k, (0.0, 0))[1], "root") for k in geom if k in adds})
+        # a group of several floors (12-17a blocks): an addition whose own
+        # cells stand on one of the group's floors -- a witnessed pad's
+        # level or the frame's zero, the root block's ground (12-17a (7))
+        # -- stands there, never on the busiest pad's floor across the group
+        on = sorted({v[0] for v in wit.values()} | {0.0})
+        for k in geom:
+            if k in adds:
+                y = _on_floor(over.get(k), on)
+                out[k] = (at if y is None else y, own.get(k, (0.0, 0))[1], "root")
+                if y is not None:
+                    wit[k] = (y, own.get(k, (0.0, 0))[1])
     rest = [k for k in geom if k not in out]
     if not rest:
         return out
@@ -197,6 +211,16 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
     for k in rest:
         out[k] = (yk, own.get(k, (0.0, 0))[1], "group")
     return out
+
+
+def _on_floor(hs: "np.ndarray | None", floors: _t.Sequence[float]) -> "float | None":
+    """The floor of ``floors`` most of the heights ``hs`` stand on (within
+    :data:`LEVEL_DZ`), when :data:`LEVEL_CELLS_MIN` do; else ``None``."""
+    if hs is None or not len(hs):
+        return None
+    n = [int(np.sum(np.abs(hs - y) <= LEVEL_DZ)) for y in floors]
+    i = int(np.argmax(n))
+    return float(floors[i]) if n[i] >= LEVEL_CELLS_MIN else None
 
 
 def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, set]

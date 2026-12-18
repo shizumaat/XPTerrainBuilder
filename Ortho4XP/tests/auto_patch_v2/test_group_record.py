@@ -275,3 +275,16 @@ def test_a_group_all_in_a_floors_frame_is_a_pit_a_mixed_one_stays_a_building():
     got = GR._classes(ap, seat, {1: [(mem(id="dsf:obj1"), [1]), (mem(id="dsf:obj2"), [2])],
                                  2: [(mem(id="dsf:obj1"), [3]), (mem(id="dsf:obj9"), [4])]})
     assert got == {1: "pit", 2: "building"}
+
+
+def test_a_kept_bridges_frame_is_a_bridge_not_a_building():
+    # RULINGS 2026-12-04a (5): a kept bridge (an all-deck frame: its deck and
+    # the piers it carries, ``Airport.kept_bridges``) is seated by the bridge
+    # code -- its group is class bridge, never a building the group zero writes
+    mem = SimpleNamespace
+    ap = mem(free_bridges=(), kept_bridges=(mem(members=("dsf:obj7", "dsf:obj8")),),
+             walled_plates=(), cut_portals=(), partition=mem(units=()), floor_frame_ids=())
+    seat = mem(adapted=(), routed={}, connectors=())
+    got = GR._classes(ap, seat, {1: [(mem(id="dsf:obj7"), [1]), (mem(id="dsf:obj8"), [2])],
+                                 2: [(mem(id="dsf:obj9"), [3])]})
+    assert got == {1: "bridge", 2: "building"}

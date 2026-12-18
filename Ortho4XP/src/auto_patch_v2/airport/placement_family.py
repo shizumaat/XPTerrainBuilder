@@ -131,7 +131,8 @@ class Family:
 
 
 def bodies_of_plan(plan: _t.Any, parted: "_t.Mapping[int, int] | None" = None,
-                   cut: _t.AbstractSet[int] = frozenset()
+                   cut: _t.AbstractSet[int] = frozenset(),
+                   read: "_t.Callable[[_t.Any], dict] | None" = None
                    ) -> "tuple[dict[tuple[int, int, int], tuple[int, ...]], dict[int, tuple[int, int, int]]]":
     """``(body -> its part ids, part id -> its body)`` over a whole plan:
     a body is the PLACEMENT x GROUP (owner RULINGS 2026-12-02a V6) -- a
@@ -148,11 +149,14 @@ def bodies_of_plan(plan: _t.Any, parted: "_t.Mapping[int, int] | None" = None,
     it is then one body per parted group, its ``cut`` parts one of their
     own.  (MEASURED HECA: ``Hangar_Tower``'s files chain two halls 400 m
     apart, and the far hall's walls were read as the near one's perimeter.)
+    ``read``: the reader of the plan's groups (default
+    ``footprint_view.plan_groups``; :func:`parted_bodies` ``by_piece``
+    passes ``plan_pieces``).
 
     It lives in ``airport`` because §16g needs it at LOAD time and
     ``airport`` may not import ``planar``."""
     from .footprint_view import FREE, plan_groups
-    gid_of = _groups_memo(plan, plan_groups)
+    gid_of = _groups_memo(plan, read or plan_groups)
     bodies: dict[tuple[int, int, int], tuple[int, ...]] = {}
     of_pid: dict[int, tuple[int, int, int]] = {}
     for ui, u in enumerate(plan.units):
@@ -180,12 +184,12 @@ def parted_bodies(plan: _t.Any, cut: _t.AbstractSet[int], touch_m: float,
     (``footprint_view.plan_pieces``) -- a merged group (RULINGS 2026-12-18b
     (3)) shares its seat, never its pads."""
     from .footprint_view import cut_groups, plan_groups, plan_pieces
-    gid_of = _groups_memo(plan, plan_pieces if by_piece else plan_groups)
-    if not cut and not by_piece:
-        return (*bodies_of_plan(plan), gid_of)
-    if cut:
-        gid_of = cut_groups(plan, gid_of, cut, touch_m)
-    return (*bodies_of_plan(plan, gid_of, cut), gid_of)
+    read = plan_pieces if by_piece else plan_groups
+    gid_of = _groups_memo(plan, read)
+    if not cut:
+        return (*bodies_of_plan(plan, read=read), gid_of)
+    gid_of = cut_groups(plan, gid_of, cut, touch_m)
+    return (*bodies_of_plan(plan, gid_of, cut, read), gid_of)
 
 
 #: one ``part id -> group id`` map per plan object and reader (the view

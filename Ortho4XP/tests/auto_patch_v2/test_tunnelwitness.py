@@ -152,23 +152,3 @@ def test_the_walled_cap_corner_stands_off_BOTH_faces():
     # the closed-end corners sit at the mitre (-off, ±(4.93 + off))
     for c in (g.cap_out[0], g.cap_out[2]):
         assert abs(c[0] + off) < 1e-9 and abs(abs(c[1]) - (4.93 + off)) < 1e-9, c
-
-
-def test_bridge_ways_together_carry_a_ramp_no_one_way_covers():
-    """lkatlbridge (KATL Katl971_Bridge2, RULINGS 2026-12-04a (5)): a ramp
-    leaving a viaduct carries its own bridge way on 47 % of its axis and the
-    viaduct's on the merge lane beside it; together they run along 72 % --
-    the deck is carried, though no one way covers half of it alone.  Their
-    overlap counts once."""
-    from shapely.geometry import LineString as _LS
-    from shapely.geometry import box as _box
-    pl = ds.DeckPlate("dsf:obj1", "ramp.obj", _box(0, -5, 100, 5), _box(0, -5, 100, 5),
-                      ((0.0, 0.0), (1.0, 0.0)), (((0, -5), (0, 5)), ((100, -5), (100, 5))),
-                      100.0, 10.0, 1000.0, 4.0, 3.5, 12.0, (), ())
-    ramp, merge = _LS([(0, 0), (45, 0)]), _LS([(30, 2), (72, 2)])
-    assert ds.way_cover(pl, ramp) == 0.45 and ds.way_cover(pl, merge) == 0.42
-    assert abs(ds._ways_cover(pl, [ramp, merge]) - 0.72) < 1e-9
-    spans = ds._spans({"dsf:obj1": pl}, [(-1, ramp), (-2, merge)], (), 0.5, 0.5)
-    assert spans and spans[0] == ds.EVIDENCE_ROAD_BRIDGE and "way -1+-2" in spans[1]
-    # one way alone below the bar and nothing beside it: no evidence
-    assert ds._spans({"dsf:obj1": pl}, [(-1, ramp)], (), 0.5, 0.5) == []

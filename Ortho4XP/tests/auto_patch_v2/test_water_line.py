@@ -221,21 +221,15 @@ def test_a_pier_foot_under_the_floor_area_is_never_the_root():
     assert U._root_off_small(c, feet, {**KW, "level_min_m2": 10.0})[0] == -20.13
     car = _cells(_box(0, 0, 8, 5, -0.1, 1.5))               # one small piece: no neighbour
     assert U._root_off_small(car, np.full(9, -0.1), KW)[0] == -0.1
-    # a group standing high on its zero (all of it over 13 m): the small
-    # seat piece joins its neighbour's level, never the authored ground
-    high = _cells(_box(0, 0, 2, 2, 13.65, 14), _box(4, 0, 14, 10, 15.0, 17))
-    assert U._root_off_small(high, np.full(4, 13.65), KW) == (15.0, 0)
-    # ... its LOWEST level holding the minimum, never an upper deck's plurality
-    deck = _cells(_box(0, 0, 2, 2, -5, 0), _box(4, 0, 14, 8, 0, 8),
-                  _box(4, 10, 24, 30, 8.0, 12))
-    assert U._root_off_small(deck, np.full(4, -5.0), KW) == (0.0, 0)
+    # posts at the authored ground under a deck: the posts stay the root
+    posts = _cells(_box(0, 0, 2, 2, 0.0, 4), _box(4, 0, 14, 10, 4.0, 6))
+    assert U._root_off_small(posts, np.full(4, 0.0), KW)[0] == 0.0
 
 
-def test_a_ground_lined_root_is_judged_on_its_own_plane():
-    """A seat read 1.5 m up (under a storey) is read at the ground line 0:
-    its area is the 1.5 m plane's (kept, its evidence too); a small such
-    plane is dropped and the read ends."""
+def test_a_small_piece_over_the_authored_ground_stays_the_root():
+    """A seat read 1.5 m up, large or small, is no pier foot: it stays
+    (ground-lined to 0 under a storey, its evidence kept)."""
     c = _cells(_box(0, 0, 40, 30, 1.5, 6))
     assert U._root_off_small(c, np.full(30, 1.5), KW) == (0.0, 30)
-    c = _cells(_box(0, 0, 40, 30, 0, 6), _box(2, 2, 6, 6, 1.5, 1.7))
-    assert U._root_off_small(c, np.full(9, 1.5), KW) == (0.0, 0)
+    c = _cells(_box(0, 0, 40, 30, 3, 6), _box(2, 2, 6, 6, 1.5, 1.7))
+    assert U._root_off_small(c, np.full(9, 1.5), KW) == (0.0, 9)

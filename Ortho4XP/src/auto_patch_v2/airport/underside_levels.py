@@ -748,39 +748,33 @@ def _pad_read(c: _Water, gr: _Ground, ix: np.ndarray,
 
 
 def _root_off_small(c: _Water, hs: np.ndarray, kw: _t.Mapping) -> tuple[float, int]:
-    """:func:`root_level` of the seat heights ``hs``, never on a piece under
-    ``level_min_m2`` (RULINGS 2026-12-04a (3), applied by the master
-    2026-12-18 with 12-17a AMENDED (7): a floored level under ~50 m2 joins
-    its neighbour's; a pier's foot is never the root).  The root's piece is
-    the group's cells within ``split_m`` of the seat's plurality plane
-    (read before the ground line).  Under the minimum, while the group's
-    other cells hold the minimum (a NEIGHBOUR: a car or a kiosk, all one
-    small piece, has none and keeps its read), the plane is dropped and
-    the rest of the seat re-read; with no seat height left the root is the
-    neighbour's level: the LOWEST plane of the group's other touches
-    (off every dropped plane) holding the minimum, at the ground line (no
-    evidence; the root is the group's lowest level, never an upper deck's
-    plurality)."""
+    """:func:`root_level` of the seat heights ``hs``, never on a PIER FOOT
+    (RULINGS 2026-12-04a (3), applied by the master 2026-12-18 with 12-17a
+    AMENDED (7): a floored level under ~50 m2 joins its neighbour's; a
+    pier's foot is never the root).  A pier foot is the seat's plurality
+    plane (read before the ground line) when it stands under the authored
+    ground by more than ``split_m`` and holds less than ``level_min_m2`` of
+    the group's cells within ``split_m`` while the group's other cells hold
+    the minimum (one small piece -- a car, a kiosk -- has no neighbour and
+    keeps its read).  It is dropped and the rest of the seat re-read; with
+    no seat height left the root is the authored ground (0, no evidence).
+    A small piece AT or over the authored ground -- posts, columns, a
+    canopy's feet -- is the group's lowest level and stays its root."""
     storey, split = float(kw["storey"]), float(kw["split_m"])
     area = np.asarray(c.step, dtype=float) ** 2
     small = float(kw["level_min_m2"]) - 1e-9
     got = root_level(hs, storey)
-    gone = np.zeros(len(c.h), dtype=bool)
     while True:
         # the plurality plane itself (``root_level`` with no storey: the
         # ground line may have moved the root off it) is the piece read
         plane = root_level(hs, 0.0)[0]
-        near = ~gone & (np.abs(c.h - plane) <= split)
-        if float(area[near].sum()) >= small or float(area[~gone & ~near].sum()) < small:
+        near = np.abs(c.h - plane) <= split
+        if (plane >= -split or float(area[near].sum()) >= small
+                or float(area[~near].sum()) < small):
             return got
-        gone |= near
         left = hs[np.abs(hs - plane) > split]
         if not len(left):
-            rest, a = c.h[~gone], area[~gone]
-            for y in np.unique(np.round(rest, 2)):
-                if float(a[np.abs(rest - y) <= split].sum()) >= small:
-                    return root_level(np.array([y]), storey)[0], 0
-            return got
+            return 0.0, 0
         if len(left) == len(hs):
             return got
         hs = left

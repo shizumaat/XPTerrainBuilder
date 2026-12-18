@@ -40,7 +40,11 @@ and grouping", doc https://claude.ai/artifact/AaLQmFjZFUhCEWBwjQC1T7.
 Absolute bars on the products, never "no worse than the control". A control
 comparison is reported beside them, never the pass. Lanes run them on the
 fast pad and seat check (`tools/v2_solve_replay.py --replay CAP --from
-classify --judge`, 1-4 min) while iterating; full builds run once per touched
+classify --judge`, 1-4 min; it stops before stage 2) while iterating, and on
+`--from classify --judge-stage2 --emit DIR` when the change acts in stage 2
+or later (walls, structure rows, pads and welds, airside-serves-groups): the
+whole solve into the full replay's products, byte for byte, about 8 min warm
+at KPHX against about 30 for the full replay; full builds run once per touched
 airport, in parallel, only before an app goes to the owner (RULINGS
 2026-12-18b (5)).
 

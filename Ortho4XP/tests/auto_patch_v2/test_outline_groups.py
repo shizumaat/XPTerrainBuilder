@@ -574,6 +574,26 @@ def test_a_guideway_on_piers_cuts_between_stations_a_metre_apart(tmp_path):
     assert g[0] != g[max(g)]
 
 
+def test_a_guideway_anchored_west_of_the_drawn_grid_is_still_read(tmp_path):
+    # #2445 (SPJC): every file of the scene anchored 200 m west of its
+    # geometry, off the drawn grid -- the anchors' cells under -2 wrapped in
+    # the cell key and read their ground 4e9 m away (NaN): the same span
+    # reads the same guideway
+    shift = 200.0
+
+    def moved(boxes):
+        return [(x0 + shift, x1 + shift, *rest) for x0, x1, *rest in boxes]
+    objs = [("a", moved([STA_A]), (), (-shift, 0)),
+            ("deck", moved([(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]), (), (-shift, 0)),
+            ("piers", moved(_piers(-15.0, 8.0)), (), (-shift, 0)),
+            ("b", moved([STA_B]), (), (-shift, 0))]
+    # the DEM reads nothing far off the airport (NaN), as the production one
+    ap, units, _w, cache = _scene(tmp_path, objs, lambda x, y: np.where(
+        np.abs(x) > 1e5, np.nan, np.where(x > 70.0, 1.0, 0.0)))
+    v, verdicts = _groups(ap, units, cache, split=True)
+    assert len(verdicts) == 1 and verdicts[0].guideway
+
+
 def test_the_same_track_at_grade_is_no_guideway(tmp_path):
     # §3 rule B / owner call 3: a track on the ground is no guideway; within
     # a storey its stations stay one group

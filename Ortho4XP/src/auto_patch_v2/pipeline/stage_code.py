@@ -4699,3 +4699,20 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
             "auto_patch_v2.airport.outline_links"} & set(_mods_of):
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
             "airport.pier_line airport.line_node_seat")}))
+# lane lretwall (RULINGS 2026-12-18c): ``constraints/road_ramp.wall_release``
+# bounds the rows through a structure's own wall (constraints/
+# structure_wall_step, which joins the walls to their tunnels through
+# constraints/structures)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.constraints.road_ramp" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+            "constraints.structure_wall_step constraints.structures constraints.airside_floor "
+            "constraints.entrance_skirt constraints.survey_floor constraints.viaduct_floor")}))
+# (found by lane lretwall: stale since the 12-18a S2 bridge rows) the
+# structure rows' reader and the records it reads
+for _stage in ("road_profile", "channels", "classify", "shapes", "planar", "jetway_strip",
+               "constraints.assembly", "verify", "emit", "solve", "late_solve", "late_cut"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.structure_rows" + (" model.deck_stack" if _stage in ("road_profile", "jetway_strip")
+                                    else "") + (" model.group_record" if _stage == "road_profile"
+                                                else ""))}))

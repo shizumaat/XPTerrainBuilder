@@ -532,9 +532,14 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
     # (``footprint_unit``, ``placement_family``); it takes no group zero
     _groups, _decks = _fview.cut_view(plan, _groups, connector_span_m, touch_m, counts)
     # guideway rule I: the line nodes' roots, seated at their authored zero
+    from .line_node_seat import REASON as _LN_WHY
     from .line_node_seat import line_roots as _line_roots_of
-    from .line_node_seat import seat_at_authored as _ln_seat
+    from .line_node_seat import unit_zero as _unit_zero_of
+    from .open_frame_seat import at_zero as _ln_seat
     _line_roots = _line_roots_of(plan, _groups)
+
+    def _unit_zero(uu):
+        return _unit_zero_of(uu, surface) if _line_roots else None
     _pulse.tick("placement: isolated shares")
     _iso = _iso_seat.shares(plan, surface, pads, rims, decks, groups=_groups,
                             reach_m=rigid_reach_m, span_max_m=isolated_span_max_m,
@@ -1326,7 +1331,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
             return "soft" if r in _soft_roots else ""    # 12-04a (6), 12-03d
 
         def _seat_chain(record, mm, st_, _brf=_bridge_frame, _air=airside,
-                        _of=open_frame, _fr=free, _agl=float(u.agl_m)):
+                        _of=open_frame, _fr=free, _uz=_unit_zero(u)):
             """One record's seats (spec one-seat A1/A2).  The class seats
             first -- an airside deck, an open frame, a pack cut's decks, a
             bridge (12-04a (5)/(6)); a bridge frame's record ends there.
@@ -1352,7 +1357,8 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
 
             def _on_line(b, _m=mm):
                 return bool(_line_roots) and _member_root(b, _m) in _line_roots
-            record = _ln_seat(record, mm, _on_line, _agl)               # rule I
+            if _uz is not None and _line_roots:                         # rule I
+                record = _ln_seat(record, mm, _uz, _on_line, _LN_WHY)
             if _of and not _plate_led(mm):
                 return record
             return _weld_own_ground(                                     # #1146

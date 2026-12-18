@@ -122,7 +122,11 @@ def load(icao: str, dirs: list) -> Products:
             rebake = _json(rp)
         pp = os.path.join(d, f"o4_v2_placement_{icao}.json")
         if os.path.isfile(pp):
-            placements[tile] = _json(pp)
+            q = _json(pp)
+            # the plan's own DSF names its tile (a replay folder does not)
+            dsf = os.path.splitext(os.path.basename(str(q.get("dsf_path") or "")))[0]
+            tile = dsf if re.fullmatch(r"[+-]\d{2}[+-]\d{3}", dsf) else tile
+            placements[tile] = q
         lp = os.path.join(d, "auto_patch_verify_debug.log")
         if os.path.isfile(lp):
             with open(lp, encoding="utf-8", errors="replace") as fh:

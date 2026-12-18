@@ -59,9 +59,18 @@ parent's), in this order of trust:
    unread.
 
 A level the files DECIDE holds, and the ground is shaped to it (owner
-2026-12-18T07:01Z, RULINGS 2026-12-18b (2): "hold and cut"; the review's
-storey bound on a decided step is not law).  Every node's offset less its
-authored relation is published (``_Choice.excess``) for the products gate.
+2026-12-18T07:01Z, RULINGS 2026-12-18b (2): "hold and cut"), within THE
+STOREY BOUND (RULINGS 2026-12-07a (2); owner call 6, 12-18b (6)): a node
+whose step stands it more than one storey (``low_level_min_step_m``) off
+its authored relation to the root, with no second witness (the ground's
+pick: ``/ground``, or the files' step the ground confirmed: ``/agree``),
+refuses that step and takes its authored relation: ``authored/bound``,
+listed.  MEASURED KPHX T4 (capture lkphxlvl, replay lgroupint A_KPHX): the
+concourses' +6.75 (contact/apron) stands within 2.9 m of their authored
+relation and holds; the corridors' ``contents`` / ``elevated`` step 0 stood
+them 4.4-6.0 m under it (7.5-9.4 m under their landing) and is refused.
+Every node's offset less its authored relation is published
+(``_Choice.excess``) for the products gate.
 
 THE GROUND'S PICK (:func:`_pick`).  A step with more than one candidate
 (next to a split frame ``{0, D}``; the contact ``{0, upper floor}``) is
@@ -88,7 +97,10 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Node", "rules_of", "choose", "nodes_of"]
+__all__ = ["Node", "rules_of", "choose", "nodes_of", "WITNESSED"]
+
+#: the rule suffixes that carry a second witness (THE STOREY BOUND)
+WITNESSED = ("/ground", "/agree")
 
 #: at most this many ground samples per node (a deterministic stride)
 SAMPLES_MAX = 4000
@@ -221,7 +233,8 @@ class _Choice:
     excess: _t.Mapping[_t.Hashable, "float | None"] = _dc.field(default_factory=dict)
 
     def listed(self) -> list:
-        """The nodes the files could not decide (rules ``none``, ``authored``)."""
+        """The nodes the files could not decide (rules ``none``,
+        ``authored``, ``authored/bound``)."""
         return sorted((k for k, v in self.rule.items() if v == "none" or v.startswith("authored")),
                       key=str)
 
@@ -365,6 +378,7 @@ def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
     root = _root(nodes, kinds, c, never_root)
     _authored(nodes, keys, root, c)                        # rule 5
     rule = c.rules_from(root)
+    _bound(nodes, keys, root, c, rule, r)                  # THE STOREY BOUND
     base = c.off[root]
     lr = nodes[root].land
     excess = {k: (None if lr is None or nodes[k].land is None else
@@ -386,6 +400,21 @@ def _authored(nodes, keys, root, c: _Comps) -> None:
             c.join(root, k, 0.0, "none")
         else:
             c.join(root, k, float(nodes[k].land) - float(lr), "authored")
+
+
+def _bound(nodes, keys, root, c: _Comps, rule: dict, r: _Rules) -> None:
+    """THE STOREY BOUND (module doc): a node standing more than a storey
+    off its authored relation with no second witness takes that relation."""
+    lr = nodes[root].land
+    if lr is None:
+        return
+    for k in keys:
+        if k == root or nodes[k].land is None or rule.get(k, "").endswith(WITNESSED):
+            continue
+        auth = c.off[root] + float(nodes[k].land) - float(lr)
+        if abs(c.off[k] - auth) > r.storey:
+            c.off[k] = auth
+            rule[k] = "authored/bound"
 
 
 def _contact(nodes, kinds, nb, c: _Comps, r: _Rules) -> None:

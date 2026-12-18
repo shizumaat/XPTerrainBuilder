@@ -116,9 +116,22 @@ def test_an_undecided_node_keeps_the_packs_own_relation():
     assert c.offset[AIR] == 0.0 and c.rule[AIR] == "none" and c.listed() == [AIR]
 
 
-def test_a_decided_file_level_holds_and_publishes_its_excess():
+def test_a_decided_file_level_holds_within_a_storey_of_the_pack():
     """Owner 2026-12-18 call 2 ("hold and cut"): the contact's +6.75 holds
-    whatever the authored grounds say; the excess over them is published."""
+    where it stands within a storey of the pack's own relation (KPHX T4:
+    the concourse's ground 4.5 m over the central building's); the excess
+    is published."""
+    c = _choose([_dc.replace(_land(), land=339.8), _dc.replace(_air(AIR), land=344.3)],
+                {(LAND, AIR)})
+    assert c.offset[AIR] == 6.75 and c.rule[AIR] == "contact"
+    assert c.excess[AIR] == pytest.approx(2.25)
+
+
+def test_an_unwitnessed_step_over_a_storey_takes_the_packs_relation():
+    """THE STOREY BOUND (RULINGS 2026-12-07a (2), owner call 6): the files'
+    +6.75 would stand the node 6.35 m off the pack's relation with no
+    second witness; it takes that relation, listed."""
     c = _choose([_dc.replace(_land(), land=339.8), _dc.replace(_air(AIR), land=340.2)],
                 {(LAND, AIR)})
-    assert c.offset[AIR] == 6.75 and c.excess[AIR] == pytest.approx(6.35)
+    assert c.offset[AIR] == pytest.approx(0.4) and c.rule[AIR] == "authored/bound"
+    assert c.listed() == [AIR] and c.excess[AIR] == pytest.approx(0.0)

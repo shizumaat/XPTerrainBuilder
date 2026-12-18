@@ -27,7 +27,10 @@ Lines (failing groups, each with a landmark and coordinates):
   RULINGS 2026-12-04c; a basin is a pit; a RAIL PIECE -- a body the object
   stage warped onto its guideway line or stood at its authored zero as a
   line node -- is a long connector, master ruling 2026-12-18 (d)); bar
-  :data:`RIGID_M`.
+  :data:`RIGID_M`.  A DECK piece whose lowest written sample stands more
+  than ``elevated_base_m`` over its zero (the deck alone, its piers in
+  another body) has no contact cells (ruling (d): a deck is never read as
+  feet).
 * ``O2_airside_flush`` -- at each airside perimeter station of the rebake
   plan (``airport/unit_perimeter``): the edge's lowest surface at the
   row's written zero against the surface there; bar 0.05 m.
@@ -200,7 +203,10 @@ def _contacts(members: list, elevated_m: float):
         if z0 is None or c in _OUT or not b.get("feet"):
             continue
         pts = b.get("geom_pts") or ()
-        top = max(0.0, min((float(q[2]) for q in pts), default=0.0)) + elevated_m
+        low = min((float(q[2]) for q in pts), default=0.0)
+        if b.get("class") == "deck" and low > elevated_m:
+            continue        # a deck-only piece (its piers are another body's): no feet
+        top = max(0.0, low) + elevated_m
         for la, lo, y in pts:
             if float(y) <= top:
                 yield float(la), float(lo), z0 + float(y)

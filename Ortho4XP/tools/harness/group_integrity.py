@@ -29,13 +29,13 @@ Lines (hard unless marked):
   by the per-body chain (no ``G4`` body); rows and bodies.
 * ``G4`` joints -- cuts with no joint (plan ``joints``); NOT MEASURED on a
   plan without them (the ``object_defs`` cut counts are printed).
-* ``G5`` storey bound -- group rows over one storey
-  (``[building_pad] low_level_min_step_m``) from their authored landing with
-  no witness: a ground-picked step (provenance ``/ground`` or ``/agree``)
-  is witnessed; a step the FILES decided holds (owner RULINGS 2026-12-18b
-  (2), "hold and cut") so only its group's seat move (displacement less
-  ``excess_m``) is bounded; an undecided (``authored`` / ``none``) or an
-  older plan's row is bounded whole.
+* ``G5`` storey bound (RULINGS 2026-12-18b (6), master's application (i))
+  -- the group's seat is a second witness: the UNDECIDED rows (``authored``
+  / ``none``) of groups whose seat moved them over one storey
+  (``[building_pad] low_level_min_step_m``; displacement less ``excess_m``),
+  plus the steps no witness placed (neither ``root`` nor ``/ground`` /
+  ``/agree``) standing over a storey off the pack's relation
+  (``excess_m``); an older plan's row (no provenance) is bounded whole.
 * ``G6`` undecided (LISTED) -- members on ``authored`` provenance; on an
   older plan, the verify log's ``none`` steps.
 * ``G7`` contact closure -- plan ``contact_closure`` pairs over the storey
@@ -265,17 +265,24 @@ def _g4(pr: Products) -> dict:
 
 def _bounded(dz: float, m: dict, storey: float) -> "str | None":
     """Why group row ``m`` (displacement ``dz``) fails the storey bound
-    (module doc, G5), else ``None``."""
-    if abs(dz) <= storey:
-        return None
+    (module doc, G5; RULINGS 2026-12-18b (6) as the master applies it,
+    (i)), else ``None``.  The group's SEAT is a witness: a decided row that
+    moves with its group's seat holds; an UNDECIDED row (``authored`` /
+    ``none``) fails only where its group's seat moved it over a storey
+    (``dz`` less its ``excess_m``); a step neither the ground picked nor
+    the files' rule witnessed fails where it stands over a storey off the
+    pack's own relation (``excess_m``).  An older plan's row (no
+    provenance) is bounded whole."""
     p, ex = m.get("provenance"), m.get("excess_m")
     if p is None:
-        return "unwitnessed"
-    if str(p).endswith(_PICKED):
+        return "unwitnessed" if abs(dz) > storey else None
+    p = str(p)
+    if p == "none" or p.startswith("authored"):
+        seat = dz - float(ex or 0.0)
+        return "undecided" if abs(seat) > storey else None
+    if p == "root" or p.endswith(_PICKED):
         return None
-    if p == "none" or str(p).startswith("authored") or ex is None:
-        return "undecided"
-    return "seat_move" if abs(dz - float(ex)) > storey else None
+    return "unwitnessed" if ex is not None and abs(float(ex)) > storey else None
 
 
 def _g5(rows: list, storey: float) -> dict:

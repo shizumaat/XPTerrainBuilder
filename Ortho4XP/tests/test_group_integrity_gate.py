@@ -100,12 +100,17 @@ def test_witnessed_storey_and_plan_counters(tmp_path):
     assert GI.card_lines(c)[-1].startswith("  verdict FAIL")
 
 
-def test_a_held_file_step_bounds_only_its_groups_seat_move():
-    """Owner RULINGS 2026-12-18b (2) "hold and cut": a step the files
-    decided holds (its excess is listed, not failed); the group's seat move
-    (displacement less the excess) is still bounded by a storey."""
-    rows = [(1, "r1", "unit:1", 4.0, 0.0, {"provenance": "contact/margin", "excess_m": 3.5}),
-            (1, "r2", "unit:2", 4.0, 0.0, {"provenance": "contact", "excess_m": 0.5}),
-            (1, "r3", "unit:3", 4.0, 0.0, {"provenance": "authored", "excess_m": 0.0})]
+def test_the_group_seat_is_a_witness():
+    """RULINGS 2026-12-18b, master's application (i): a decided row moving
+    with its group's seat holds; an undecided row fails only where its
+    group's seat moved it over a storey; an unwitnessed step over a storey
+    off the pack's relation fails; a ground-picked one holds."""
+    rows = [(1, "r1", "unit:1", 4.0, 0.0, {"provenance": "contact", "excess_m": 0.5}),
+            (1, "r2", "unit:2", 4.0, 0.0, {"provenance": "authored", "excess_m": 0.0}),
+            (2, "r3", "unit:3", 4.0, 0.0, {"provenance": "authored/bound", "excess_m": 2.0}),
+            (2, "r4", "unit:4", 4.0, 0.0, {"provenance": "contact/margin", "excess_m": 3.5}),
+            (2, "r5", "unit:5", 4.0, 0.0, {"provenance": "contact/ground", "excess_m": 3.5}),
+            (2, "r6", "unit:6", 4.0, 0.0, {"provenance": "root", "excess_m": 0.0})]
     g5 = GI._g5(rows, 3.0)
-    assert g5["by_why"] == {"seat_move": 1, "undecided": 1} and g5["held_file_steps"] == 1
+    assert g5["by_why"] == {"undecided": 1, "unwitnessed": 1}
+    assert sorted(w["row"] for w in g5["worst"]) == ["r2", "r4"]

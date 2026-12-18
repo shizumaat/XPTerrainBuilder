@@ -581,6 +581,24 @@ def _hanging_cells(nd: "_on._Nodes", grid: Grid, hang: _t.Sequence[tuple],
     return r, c, ll[i]
 
 
+def _touching(nd: "_on._Nodes", grid: Grid, k: "int | None", comp: int, drawn: tuple) -> int:
+    """The drawn group label (``drawn``: the raster's cell -> label
+    table) the plan of placement ``k``'s component ``comp`` touches most
+    (its link-grid cells and their eight neighbours); 0 where it touches
+    none."""
+    from .outline_decks import _M, _cells_of, _look
+    if k is None:
+        return 0
+    pts = _railing_points(nd, k, comp)
+    if not len(pts):
+        return 0
+    own = _cells_of(pts.reshape(-1, 6), grid)
+    near = np.concatenate([own + dr * _M + dc for dr in (-1, 0, 1) for dc in (-1, 0, 1)])
+    got = _look(drawn, near)
+    got = got[got > 0]
+    return int(np.bincount(got).argmax()) if len(got) else 0
+
+
 def _light_points(nd: "_on._Nodes", k: int) -> np.ndarray:
     """A light-only placement's anchor and light points (frame)."""
     from ..geom.place_matrix import place
@@ -653,6 +671,8 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
             got = q_lab[off:off + len(blk)]
             rail[int(blk[0])] = got[got > 0].tolist()
         off += len(blk)
+    from .outline_decks import _key, _table
+    drawn = _table(_key(ras.rows, ras.cols), final[ras.lab]) if walls.any() else None
     lone = np.zeros(n, dtype=bool)
     loose = np.zeros(n, dtype=bool)             # a hanging line no group takes
     body_node = np.full(n, -1, np.int64)
@@ -672,9 +692,11 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         mine = row_labs.get(nd.rows.row[k], set()) if k is not None else set()
         if walls[i] and kd == _on.BODY:
             # a standing wall (its node undrawn, :func:`_without_walls`)
-            # rides its FILE's group, else the group it stands in: it moves
-            # with a group and joins none
-            lab[i] = next(iter(mine)) if len(mine) == 1 else q_lab[i]
+            # rides its FILE's group, else the group it stands in, else the
+            # one its plan touches most: it moves with a group, joins none
+            # and is never torn off the building it stood on
+            lab[i] = (next(iter(mine)) if len(mine) == 1 else q_lab[i]
+                      or _touching(nd, grid, k, int(p.comp), drawn))
             continue
         if kd == _on.HANGING and len(mine) == 1:
             lab[i] = next(iter(mine))           # its file's group first

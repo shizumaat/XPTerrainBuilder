@@ -209,13 +209,13 @@ def _road_or_hard(planar: PlanarMap, law: Law, roads: bool = True) -> set[int]:
 
 def _under_end_rows(planar: PlanarMap, law: Law, st, axy, allv, skip) -> list[Row]:
     """R6 under the deck: every vertex of a GRADED end's bank under its own
-    deck end (``geom/deck_ground.under_end_bank``) ``t`` metres in from
-    the end line stands in ``[P - deck_flush_m, P]``, ``P = zero + top -
+    deck end (``geom/deck_ground.under_end_bank``) ``t`` metres from the
+    end line (its stations) stands in ``[P - deck_flush_m, P]``, ``P = zero + top -
     bank_slope t`` (``[design]``), dropped where ``P <= DEM + deck_flush_m``:
     the ground comes off the end at the bank's slope, never the end's gap
     in one step (owner 2026-12-18 "grading meets bridge ends smoothly")."""
     import shapely
-    from shapely.geometry import Polygon
+    from shapely.geometry import LineString, Point, Polygon
 
     from ..geom.deck_ground import under_end_bank
     br = law.tables.structures.bridge
@@ -231,16 +231,18 @@ def _under_end_rows(planar: PlanarMap, law: Law, st, axy, allv, skip) -> list[Ro
         zone = under_end_bank(e, law, Polygon(d.ring))
         if zone.is_empty:
             continue
-        mx = sum(p[0] for p in e.stations) / len(e.stations)
-        my = sum(p[1] for p in e.stations) / len(e.stations)
-        ox, oy = float(e.out[0]), float(e.out[1])
+        # ``t`` is the run in from the end LINE itself (a skewed end's
+        # stations are no square to its tangent: measured along the tangent
+        # from their middle, KATL Bridge6's corner stood 1.14 m under the
+        # apron 0.5 m away), round its ends on the bank's wings
+        end = LineString(e.stations) if len(e.stations) > 1 else Point(e.stations[0])
         inside = shapely.contains_xy(zone.buffer(grid), axy[:, 0], axy[:, 1])
         for k in np.flatnonzero(inside).tolist():
             v = allv[k]
             vx = planar.vertices[v]
             if v in skip or vx.dem_z is None:
                 continue
-            t = max(0.0, -((vx.xy[0] - mx) * ox + (vx.xy[1] - my) * oy))
+            t = end.distance(Point(vx.xy))
             p = float(st.zero_z) + float(e.top) - slope * t
             if p <= float(vx.dem_z) + flush:
                 continue

@@ -196,6 +196,18 @@ def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, t
     return ({q: ch.offset[node[q]] + zero[q] - base for q in qs if q in node}, rp, ch)
 
 
+def _over(qs: _t.Sequence[int], node: _t.Mapping[int, tuple], zero: _t.Mapping[int, float],
+          area: _t.Mapping[int, float], where: _t.Mapping[int, tuple], root: _t.Hashable) -> float:
+    """THE FRAME'S ZERO OVER THE PACK'S GROUND (``GroupFrames.over``, read by
+    ``airport/author_ground``): the root node's largest part's lift over its
+    node's ground, its member's zero counted only where it is a floor zero
+    (the flat frame's ``reference_lift`` on the root node)."""
+    q = max((q for q in qs if node.get(q) == root), key=lambda q: (area.get(q, 0.0), -q))
+    m = where[q][1]
+    zy = float(getattr(m, "zero_y", 0.0) or 0.0)
+    return float(zero[q]) - zy + (zy if bool(getattr(m, "floor_zero", False)) else 0.0)
+
+
 def _never_root(qs: _t.Sequence[int], node: _t.Mapping[int, tuple],
                 area: _t.Mapping[int, float], never: "frozenset[int]") -> frozenset:
     """The nodes most of whose part area the line reader flags as guideway
@@ -386,7 +398,7 @@ def frames_of(airport: _t.Any, law: _t.Any,
                  if len(rows) > 1 and geometry is not None else None)
         lf, rp, ch = _group_lifts(qs, rows, node, z, area, found, r, never)
         lift.update(lf)
-        ref[g], root[g], over[g] = p_of[rp], rp, z[rp]
+        ref[g], root[g], over[g] = p_of[rp], rp, _over(qs, node, z, area, where, ch.root)
         steps.update({(g, k): (ch.offset[k], ch.rule[k], ch.picks.get(k)) for k in ch.offset
                       if ch.rule.get(k) == "none" or abs(ch.offset[k]) > 1e-6
                       or k in ch.picks})

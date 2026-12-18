@@ -286,3 +286,24 @@ def test_the_end_inner_strip_runs_past_the_end_lines_ends():
     minx, miny, maxx, maxy = strip.bounds
     assert minx == pytest.approx(-2.0) and maxx == pytest.approx(0.0)
     assert miny == pytest.approx(-6.0) and maxy == pytest.approx(6.0)
+
+
+def test_a_hard_deck_bridge_seated_at_both_end_lines_is_a_bridge_read():
+    """RULINGS 2026-12-18a (KPHX taxiway bridges): a map hard-deck bridge
+    (``DeckBridge``) with both seat lines carries a stop at its deck top;
+    one with a single seat line has no bridge read."""
+    from auto_patch_v2.planar.ramp_carry import DeckReads
+    ap = types.SimpleNamespace(deck_stacks=(), kept_candidates=())
+    objs = [types.SimpleNamespace(id="o1"), types.SimpleNamespace(id="o2")]
+    both = types.SimpleNamespace(object_id="o1", seats_a=((0.0, 0.0),), seats_b=((9.0, 0.0),),
+                                 deck_z=12.5)
+    one = types.SimpleNamespace(object_id="o2", seats_a=((0.0, 0.0),), seats_b=(), deck_z=9.0)
+    r = DeckReads(ap, objs, (both, one))
+    assert r.top("o1") == pytest.approx(12.5) and r.stack("o1") is None
+    assert r.top("o2") is None
+    assert DeckReads(ap, objs).top("o1") is None
+    ivals = [("o1", 0.0, 10.0, box(-1, -1, 1, 1), 0.0)]
+    stops = [(box(-0.5, -0.5, 0.5, 0.5), "r")]
+    ids, note = carry_of("r", box(-0.4, -0.4, 0.4, 0.4), stops, ivals, 0.5,
+                         lambda s0, s1: 5.0, float(BR.clearance_m), r)
+    assert ids == ("o1",) and note == ""

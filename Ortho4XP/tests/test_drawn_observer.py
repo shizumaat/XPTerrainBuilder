@@ -204,3 +204,14 @@ def test_a_rail_piece_is_no_foot():
     del deck["warp"]
     deck["anchor_reason"] = "line node at its authored zero (guideway rule I) 120.00"
     assert not OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"]
+
+
+def test_an_msl_row_stands_its_authored_zero_at_msl_less_its_offset():
+    # a cut piece seated by its own zero plane is written less the offset
+    # (0, y_zero, 0) on an OBJECT_MSL row at msl_z: its authored y = 0
+    # stands at msl_z - y_zero, as a surface row's does (OMDB t1_10 pieces
+    # read 2.2 m high before)
+    body = _body(45.0, 10.0, 105.0, y_zero=2.0)
+    body["msl_z"] = 105.0
+    assert OBS.zero_of(body) == 103.0
+    assert OBS.zero_of({**body, "msl_z": None}) == 103.0

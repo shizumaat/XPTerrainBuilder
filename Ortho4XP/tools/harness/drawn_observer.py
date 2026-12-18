@@ -95,9 +95,14 @@ NOT_MEASURED = {
 # -- the groups --------------------------------------------------------------
 
 def zero_of(body: dict) -> "float | None":
-    """The body's written zero in world height, or ``None`` off-sheet."""
+    """The body's written zero in world height (its AUTHORED y = 0), or
+    ``None`` off-sheet.  The file's vertices are written less the authored
+    offset ``(0, y_zero, 0)`` (``placement_file.authored_offset``), so an
+    ``OBJECT_MSL`` row at ``msl_z`` stands its authored zero at ``msl_z -
+    y_zero`` -- a cut piece seated by its own zero plane (``y_zero`` over
+    the model's) is not read that much higher than it is."""
     if body.get("msl_z") is not None:
-        return float(body["msl_z"])
+        return float(body["msl_z"]) - float(body.get("y_zero", 0.0) or 0.0)
     if body.get("surface_z") is None:
         return None
     return (float(body["surface_z"]) - float(body.get("y_zero", 0.0))

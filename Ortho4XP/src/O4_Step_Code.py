@@ -458,6 +458,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.airport.group_blocks",
     "auto_patch_v2.airport.group_floor",
     "auto_patch_v2.airport.group_frame",
+    "auto_patch_v2.airport.group_identity",
     "auto_patch_v2.airport.group_perimeter",
     "auto_patch_v2.airport.group_pieces",
     "auto_patch_v2.airport.group_record",
@@ -638,6 +639,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.airport.stage_cache",
     "auto_patch_v2.airport.stand_floor",
     "auto_patch_v2.airport.storey_seat",
+    "auto_patch_v2.airport.structure_rows",
     "auto_patch_v2.airport.sunk_frame",
     "auto_patch_v2.airport.sunken_ramp",
     "auto_patch_v2.airport.sunken_roads",
@@ -829,6 +831,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.constraints.steep_apron",
     "auto_patch_v2.constraints.stretches",
     "auto_patch_v2.constraints.strips",
+    "auto_patch_v2.constraints.structure_wall_step",
     "auto_patch_v2.constraints.structures",
     "auto_patch_v2.constraints.surface_trend",
     "auto_patch_v2.constraints.survey_floor",
@@ -1396,6 +1399,9 @@ _BEYOND_SHARED: dict[str, tuple[str, ...]] = {
         "O4_Step_Overlap",
         "O4_Triangle_Binary",
         "O4_Triangle_IO",
+        # the object stage's group-integrity report lines (RULINGS
+        # 2026-12-18b (4)), outside its auto_patch-only key (#1901)
+        "auto_patch_v2.airport.group_integrity",
         # the object stage's pack-author choice (RULINGS 2026-11-11m (3)),
         # outside its auto_patch-only key (#1901)
         "o4_engine.xplane_root",

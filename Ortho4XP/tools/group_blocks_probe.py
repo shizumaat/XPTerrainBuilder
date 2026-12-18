@@ -34,6 +34,12 @@ _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abs
                                   "src"))
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 
+# The console is UTF-8 before anything prints (#171, #125): ONE derivation
+# site, ``src/O4_Console_Encoding.py``.  Twin: ``tests/test_console_encoding.py``.
+import O4_Console_Encoding as _o4console  # noqa: E402, I001
+
+_o4console.configure_console_streams()
+
 import argparse  # noqa: E402
 import collections  # noqa: E402
 import itertools  # noqa: E402

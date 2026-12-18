@@ -316,6 +316,10 @@ def card_lines(c: dict) -> list:
 
 
 def main(argv=None) -> int:
+    # the console is UTF-8 before anything prints (#171, #125): a library
+    # with a CLI pins in its entry.  Twin: tests/test_console_encoding.py
+    import O4_Console_Encoding as _o4console
+    _o4console.configure_console_streams()
     ap = argparse.ArgumentParser(description="group-integrity products gate (review §6)")
     ap.add_argument("icao")
     ap.add_argument("dirs", nargs="+", help="each tile's Patches/<10x10>/<tile> folder")

@@ -945,6 +945,10 @@ def with_planar(airport: _t.Any, planar: _t.Any, law: _t.Any) -> _t.Any:
     if not recs:
         return airport
     sp = seat_plan(planar, airport, law)
+    # owner RULINGS 2026-12-18a B1/B5: a bridge row's parts are the bridge
+    # code's -- out of its group's contacts and maps, like an adapted part's
+    from .structure_rows import bridge_pids
+    sp = _dc.replace(sp, adapted=sp.adapted | bridge_pids(airport, planar))
     # RULINGS 2026-12-07g: the record's class is the class -- an excepted
     # group holds no map, a building group every map it carries the vote of
     from ..model.group_record import EXCEPTED

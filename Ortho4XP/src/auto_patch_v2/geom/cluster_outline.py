@@ -188,13 +188,27 @@ def pad_shade_extra(airport):
     never a flat pad) and #1747's tunnel mouths (``Airport.entrance_shade``:
     a mouth's walls are no building) and #1971's deck stacks
     (``Airport.stack_shade``: a stack's floor and walls are no pad) and
-    RULINGS 2026-12-15f (2)'s floorless ramps (``Airport.ramp_shade``).  The
-    ``extra`` every pad reader hands ``base_slab.pad_shades``; ``None``
-    where there is none."""
-    return with_shade(with_shade(with_shade(with_shade(
+    RULINGS 2026-12-15f (2)'s floorless ramps (``Airport.ramp_shade``) and
+    owner RULINGS 2026-12-18a B8's free-standing bridges
+    (:func:`_free_bridge_shade`).  The ``extra`` every pad reader hands
+    ``base_slab.pad_shades``; ``None`` where there is none."""
+    return with_shade(with_shade(with_shade(with_shade(with_shade(
         getattr(airport, "sunken_ramps", None), getattr(airport, "wall_shade", None)),
         getattr(airport, "entrance_shade", None)), getattr(airport, "stack_shade", None)),
-        getattr(airport, "ramp_shade", None))
+        getattr(airport, "ramp_shade", None)), _free_bridge_shade(airport))
+
+
+def _free_bridge_shade(airport):
+    """Owner RULINGS 2026-12-18a B8 (O2: no pad past the first abutment,
+    the piers reach the ground): the plan of every FREE-STANDING bridge
+    (a free or kept deck stack whose every end is a land end,
+    ``DeckStack.free_standing``) -- its decks' rings -- is no pad, whatever
+    group the outline joins it to; ``None`` where there is none."""
+    rings = [Polygon(d.ring) for st in getattr(airport, "deck_stacks", ()) or ()
+             if getattr(st, "free_standing", False)
+             for d in getattr(st, "decks", ()) or () if len(d.ring) >= 3]
+    got = unary_union([p if p.is_valid else p.buffer(0) for p in rings]) if rings else None
+    return None if got is None or got.is_empty else got
 
 
 #: v1's EVIDENCE SOURCE (a) population: which ``model.airport.Building``

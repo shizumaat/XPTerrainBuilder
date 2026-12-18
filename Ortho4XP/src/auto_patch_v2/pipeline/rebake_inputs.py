@@ -825,6 +825,8 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None,
               f"(review beta12-r2 §4 rules 0, 4-6, isolated): {read_by}")
     elsewhere = _elsewhere(plates, free_decks, authored)
     records, structure = _structure_records(airport, pm, plates, free_decks, authored)
+    from ..airport.structure_rows import hold_kept
+    free_decks = hold_kept(free_decks, records)
     group_seats = [r for r in group_seats if int(r["gid"]) not in structure]
     seat_of = {int(r["gid"]): r for r in group_seats}
     clash = {int(c["gid"]): c for c in (seat_report or {}).get("conflicts", ())}

@@ -186,6 +186,19 @@ def _plate(cache, decks) -> list[tuple[float, float, float]]:
     return out
 
 
+def _signature_plate(decks) -> list[tuple[float, float, float]]:
+    """A SIGNATURE deck's plate (``deck_kind == "signature"``: the deck
+    plane ``airport/deck_signature`` read, no ``ATTR_hard_deck`` triangle
+    of its own) as ``(x, y, top y)`` in the frame: its plate's stations
+    (``DeckPlate.stations``, the near-horizontal faces of the deck plane
+    along its axis).  Without it :func:`_frames` admitted a signature deck
+    and the reading dropped it unread (KPHX's taxiway bridges, owner
+    2026-12-18T07:01Z)."""
+    return [(float(x), float(y), float(h)) for d in decks
+            if str(getattr(d, "deck_kind", "") or "") == "signature"
+            for (x, y), h in getattr(getattr(d, "deck_plate", None), "stations", ()) or ()]
+
+
 def _hard_plate(cache, decks) -> bool:
     """A deck placement's plate is the ``ATTR_hard`` plate
     (``ObjGeometry.hard_plate``; ``ATTR_hard_deck`` only on its edge-on
@@ -395,6 +408,10 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
         d = decks[0]
         u = unary_union([q.hard_deck for q in decks])
         plate = _plate(cache, decks)
+        # a signature deck's plate admits an AIRSIDE deck only (below): a
+        # road deck the deck plane read is the bridge readers' (#2065)
+        sig = not plate
+        plate = plate or _signature_plate(decks)
         solid = _hard_plate(cache, decks)
         slab = slab_faces(cache, decks, float(law.tables.structures.bridge.deck_plate_normal_y_min))
         top = max((y for _x, _y, y in plate), default=None)
@@ -441,6 +458,10 @@ def deck_bridges(objects, cache, classification, airport, law, trenches=(),
                 # (KIAH's taxiway bridges, #1719: no row-1202 edge reaches
                 # them, the classified taxiway crosses both end lines)
                 fam = "taxi"
+            if sig and fam == "road":
+                notes.append(f"{where}: a signature deck carrying no airside route -- "
+                             f"the bridge readers' (#2065), not a hard-deck bridge")
+                continue
             # a ROAD deck is asked where its frame's road stands (11-07b); an
             # AIRSIDE deck whether it meets the ground at its end lines (#2431)
             high = (_elevated(d, frame, piece, 0.5 * (ta + tb), bottom, ground, law)

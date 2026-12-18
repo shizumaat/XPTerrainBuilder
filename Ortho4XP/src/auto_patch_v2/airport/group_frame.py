@@ -393,7 +393,9 @@ def frames_of(airport: _t.Any, law: _t.Any,
     geometry = geometry if geometry is not None else _geometry(airport, law)
     outline, near = _plan(airport) if geometry is not None else (None, None)
     dem = _credible_dem(airport, law) if geometry is not None else None
-    never = _line_members(airport)
+    # owner RULINGS 2026-12-18a B5 (12-17a (7)): a bridge row is never a root
+    from .structure_rows import bridge_pids
+    never = _line_members(airport) | bridge_pids(airport)
     lift: dict[int, float] = {}
     ref, root, over, steps = {}, {}, {}, {}
     for g, qs in sorted(_by_group(groups).items()):

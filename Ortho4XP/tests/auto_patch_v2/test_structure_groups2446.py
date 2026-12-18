@@ -50,9 +50,13 @@ def test_b1_only_admitted_rows_are_structure_rows():
 
 
 def test_b3_free_standing_by_land_ends_and_taxiway_plates():
+    from auto_patch_v2.model.deck_stack import KEPT, DeckStack
+
     def st(rows, *ends):
-        return NS(members=tuple((r, "") for r in rows), ends=ends,
-                  decks=(NS(object_id=rows[-1]),))
+        s = NS(members=tuple((r, "") for r in rows), ends=ends, kind=KEPT,
+               decks=(NS(object_id=rows[-1]),))
+        s.free_standing = DeckStack.free_standing.fget(s)
+        return s
     stacks = (st(["a2", "a"], _end("governing"), _end("graded")),
               st(["b"], _end("graded"), _end("listed", "end_beyond_reach")),
               st(["c"], _end("held")), st(["d"]))           # d: no end read
@@ -75,3 +79,39 @@ def test_b2_b4_one_authority_per_row():
     assert by[3].cls == by[4].cls == by[5].cls == "building" and by[6].cls == "soft"
     assert [m.relation for m in by[5].members] == [SR.FREE_RELATION, "rigid"]
     assert [m.relation for m in by[4].members] == ["rigid", "rigid"]
+
+
+def test_s2_bridge_pids_hold_kept_and_free_bridge_shade():
+    """12-18a S2: a bridge row's parts (free / kept records, hard-deck
+    frames) are never a root or a seat contact; a routed kept deck keeps its
+    published zero; a free-standing stack's deck ring is no pad (B8)."""
+    from auto_patch_v2.geom.cluster_outline import pad_shade_extra
+    from auto_patch_v2.model.deck_stack import KEPT, DeckStack
+    part = NS(units=(NS(members=(NS(id="k", parts=(NS(pid=1), NS(pid=2))),
+                                 NS(id="t", parts=(NS(pid=3),)),
+                                 NS(id="b", parts=(NS(pid=4),)))),), member_object={})
+    kept = NS(members=("k",), deck_ids=lambda: ("k",))
+    ap = NS(partition=part, kept_bridges=(kept,), free_bridges=())
+    assert SR.bridge_pids(ap) == {1, 2}
+    assert SR.bridge_pids(ap, NS(decks=(NS(object_id="t", members=("t",)),))) == {1, 2, 3}
+    rec = NS(members=(NS(row="k", relation=SR.FREE_RELATION),))
+    fd = {"k": {"mode": "kept", "route_mids": [[1, 2], [3, 4]], "graded": [[3, 4]], "zero": 5.0},
+          "x": {"mode": "kept", "route_mids": [[1, 2], [3, 4]], "graded": [], "zero": 1.0}}
+    got = SR.hold_kept(fd, (rec,))
+    assert got["k"]["graded"] == [[1, 2], [3, 4]] and got["x"]["graded"] == []
+    end = lambda st, why="": NS(state=st, why=why)                      # noqa: E731
+    ring = ((0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0))
+
+    def stack(*ends):
+        s = NS(kind=KEPT, ends=ends, decks=(NS(ring=ring),))
+        s.free_standing = DeckStack.free_standing.fget(s)
+        return s
+    shade = pad_shade_extra(NS(deck_stacks=(stack(end("governing"), end("graded")),)))
+    assert abs(shade.area - 40.0) < 1e-6
+    assert pad_shade_extra(NS(deck_stacks=(stack(end("graded"), end("held")),))) is None
+
+
+def test_s2_signature_plate_reads_the_deck_plane_stations():
+    from auto_patch_v2.planar.deck_bridge import _signature_plate
+    d = NS(deck_kind="signature", deck_plate=NS(stations=(((1.0, 2.0), 5.7), ((3.0, 4.0), 5.6))))
+    assert _signature_plate([d, NS(deck_kind="flag")]) == [(1.0, 2.0, 5.7), (3.0, 4.0, 5.6)]

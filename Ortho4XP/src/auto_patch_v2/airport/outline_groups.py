@@ -856,8 +856,10 @@ CROSSING_SHARE = 0.8
 
 def _majority(pc: tuple, at: np.ndarray, sub: np.ndarray, lm: np.ndarray, near: tuple,
               r0: int, c0: int, guide: _t.AbstractSet[int]) -> tuple[np.ndarray, list[int]]:
-    """``(labels, crossing)``: each part of ``at`` (view indices; ``sub``
-    its label by its one cell) labelled by the MAJORITY of its plan
+    """``(labels, crossing)``: each GUIDEWAY part of ``at`` (view indices;
+    ``sub`` its label by its one cell) -- a part with plan in a guideway
+    cut piece (``guide``); any other part keeps its one cell -- labelled by
+    the MAJORITY of its plan
     (``Outline.part_cells``) among the split pieces of ``lm``; a part under
     :data:`CROSSING_SHARE` in one piece that covers a GUIDEWAY cut piece
     (``guide``) goes to the line's span and is listed CROSSING (rule L
@@ -878,15 +880,14 @@ def _majority(pc: tuple, at: np.ndarray, sub: np.ndarray, lm: np.ndarray, near: 
         cc = np.clip(cc - c0, 0, lm.shape[1] - 1)
         labs = lm[near[0][rr, cc], near[1][rr, cc]]
         tot = np.bincount(labs, weights=wts[a:b].astype(float))
-        if not tot.sum():
-            continue
+        on = [g for g in guide if g < len(tot) and tot[g] > 0]
+        if not tot.sum() or not on:
+            continue                     # not a guideway part: its one cell stands
         best = int(tot.argmax())
         if tot[best] < CROSSING_SHARE * tot.sum():
-            on = [g for g in guide if g < len(tot) and tot[g] > 0]
-            if on:
-                sub[n] = max(on, key=lambda g: tot[g])
-                cross.append(int(at[n]))
-                continue
+            sub[n] = max(on, key=lambda g: tot[g])
+            cross.append(int(at[n]))
+            continue
         sub[n] = best
     return sub, cross
 

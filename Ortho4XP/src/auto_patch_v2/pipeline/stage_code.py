@@ -4733,3 +4733,7 @@ for _stages, _names in (("jetway_strip", "constraints.ceiling constraints.contig
     for _stage in _stages.split():
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage]}
                                             - {"auto_patch_v2." + _n for _n in _names.split()}))
+# ... and the door pads are on stage 1's map (spec §3.4): the solve no
+# longer releases their blend room between the stages (door_pad.blend_release)
+CODE_MODULES["solve"] = tuple(sorted({*CODE_MODULES["solve"]}
+                                     - {"auto_patch_v2.constraints.door_pad"}))

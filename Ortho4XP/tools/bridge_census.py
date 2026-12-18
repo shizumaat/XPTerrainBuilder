@@ -8,6 +8,7 @@ the witness values (``bridge_witness`` W1-W6) and the first witness it fails.
         [--frames docs/frames.jsonl] [--patches DATA/Patches] [--jsonl OUT]
         [--only-plans]
     venv/bin/python tools/bridge_census.py --ends CAPTURE.pkl [...] [--jsonl OUT]
+    venv/bin/python tools/bridge_census.py --groups REBAKE.json [...] [--jsonl OUT]
 
 PLANS: the latest (by mtime) rebake plan per airport among every plan the
 frames register (``docs/frames.jsonl`` ``path`` entries: a plan file, or a
@@ -522,7 +523,19 @@ def main(argv=None) -> int:
                     help="#2090 B′ G2-B′: the group-seeded ramp table (per route its "
                          "stations, solved level, target, floor and steepest grade) on "
                          "each v2_solve_replay.py --solved-out pickle (tools/agp_census.py)")
+    ap.add_argument("--groups", nargs="*", default=None, metavar="REBAKE.json",
+                    help="RULINGS 2026-12-18a S0: every structure row per outline group "
+                         "(class, ALL/MIXn, relation, G4 origin vs its own zero) on each "
+                         "rebake plan (tools/bridge_group_census.py)")
     a = ap.parse_args(argv)
+    if a.groups is not None:
+        from bridge_group_census import group_rows, print_groups
+        out = [r for p in a.groups for r in group_rows(p)]
+        print_groups(out)
+        if a.jsonl:
+            with open(a.jsonl, "w", encoding="utf-8") as fh:
+                fh.writelines(json.dumps(r) + "\n" for r in out)
+        return 0
     if a.agp_ramps is not None:
         from agp_census import print_ramps, ramp_rows
         out = []

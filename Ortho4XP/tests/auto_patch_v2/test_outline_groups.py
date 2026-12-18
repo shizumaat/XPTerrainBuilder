@@ -121,6 +121,23 @@ def test_1_a_deck_over_a_building_is_one_group(tmp_path):
     assert _same(v, 0, 1)
 
 
+def test_1b_a_rebaked_pack_read_from_its_backups_is_still_drawn(tmp_path):
+    """#2445: a pack a previous build re-baked resolves every row to its
+    authored ``<name>.obj.anchor_bak``; those are still ``.obj`` files and
+    are drawn (SPJC: no body was, every part its own group)."""
+    import shutil
+    deck = (5.0, 25.0, 6.0, 7.0, -8.0, -2.0)
+    ap, units, _w, cache = _scene(tmp_path, [("bld", [BLD], (), (0, 0)),
+                                             ("deck", [deck], (), (0, 0))])
+    rows = []
+    for o in ap.dsf_objects:
+        shutil.copyfile(o.resolved_path, o.resolved_path + ".anchor_bak")
+        rows.append(_dc.replace(o, resolved_path=o.resolved_path + ".anchor_bak"))
+    ap = types.SimpleNamespace(frame=ap.frame, dsf_objects=tuple(rows), dem=ap.dem)
+    v, _ = _groups(ap, units, cache)
+    assert _same(v, 0, 1)
+
+
 def test_2_a_fence_between_two_buildings_links_nothing(tmp_path):
     fence = (10.0, 50.0, 0.0, 2.0, -5.05, -4.95)
     ap, units, _w, cache = _scene(tmp_path, [("a", [BLD], (), (0, 0)),
@@ -555,6 +572,26 @@ def test_a_guideway_on_piers_cuts_between_stations_a_metre_apart(tmp_path):
     assert q.need - min(q.need_a, q.need_b) > 3.0        # its level reads a trench
     assert q.column[3] >= 2 and q.column[2] <= 0.2       # a line of piers, open under
     assert g[0] != g[max(g)]
+
+
+def test_a_guideway_anchored_west_of_the_drawn_grid_is_still_read(tmp_path):
+    # #2445 (SPJC): every file of the scene anchored 200 m west of its
+    # geometry, off the drawn grid -- the anchors' cells under -2 wrapped in
+    # the cell key and read their ground 4e9 m away (NaN): the same span
+    # reads the same guideway
+    shift = 200.0
+
+    def moved(boxes):
+        return [(x0 + shift, x1 + shift, *rest) for x0, x1, *rest in boxes]
+    objs = [("a", moved([STA_A]), (), (-shift, 0)),
+            ("deck", moved([(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]), (), (-shift, 0)),
+            ("piers", moved(_piers(-15.0, 8.0)), (), (-shift, 0)),
+            ("b", moved([STA_B]), (), (-shift, 0))]
+    # the DEM reads nothing far off the airport (NaN), as the production one
+    ap, units, _w, cache = _scene(tmp_path, objs, lambda x, y: np.where(
+        np.abs(x) > 1e5, np.nan, np.where(x > 70.0, 1.0, 0.0)))
+    v, verdicts = _groups(ap, units, cache, split=True)
+    assert len(verdicts) == 1 and verdicts[0].guideway
 
 
 def test_the_same_track_at_grade_is_no_guideway(tmp_path):

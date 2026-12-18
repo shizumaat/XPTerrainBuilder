@@ -74,10 +74,10 @@ for _p in (_HERE, os.path.join(_HERE, "..", "..", "src")):
 
 from auto_patch_v2.airport import group_integrity as _gi  # noqa: E402  (the build's own check)
 from auto_patch_v2.airport.group_integrity import RIGID_M  # noqa: E402
+from auto_patch_v2.airport.group_write import _BAR_M  # noqa: E402  (I3's outer bar: G8)
 
 #: ``group_write._SEATED``: the record classes G4 writes at one zero
 from auto_patch_v2.airport.group_write import _SEATED as SEATED  # noqa: E402
-from auto_patch_v2.airport.group_write import _BAR_M  # noqa: E402  (I3's outer bar: G8)
 from drawn_observer import zero_of  # noqa: E402
 
 LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9")

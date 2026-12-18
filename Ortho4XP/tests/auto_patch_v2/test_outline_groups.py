@@ -10,7 +10,7 @@ import types
 import numpy as np
 import pytest
 from auto_patch_v2.airport import outline_groups as og
-from auto_patch_v2.airport.footprint_view import FREE, SHEET
+from auto_patch_v2.airport.footprint_view import FREE, LINE, SHEET
 from auto_patch_v2.airport.obj8 import ResourceCache
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import DsfObject
@@ -766,3 +766,31 @@ def test_i_a_core_on_piers_beside_a_building_is_no_line_node(tmp_path):
             ("walk", [walk])]
     v, verdicts, g, links = _line(tmp_path, objs, at_x=220.0)
     assert not any(x.line_node for x in verdicts)
+
+
+def _walled(tmp_path, base=0.0):
+    """Two buildings 30 m apart with a 2 m thick, 4 m tall wall of a
+    line-shaped file between them (``Part.line``), standing on its ground
+    on its own feet (``base`` 0) or held up ``base`` m off it."""
+    wall = (10.0, 40.0, base, base + 4.0, -6.0, -4.0)
+    ap, units, _w, cache = _scene(tmp_path, [("a", [BLD], (), (0, 0)),
+                                             ("b", [BLD], (), (40, 0)),
+                                             ("wall", [wall], (), (0, 0))])
+    u = units[2]
+    m = u.members[0]
+    ps = tuple(_dc.replace(p, line=True, feet=((p.lat, p.lon, 0.0),)) for p in m.parts)
+    units = (*units[:2], _dc.replace(u, members=(_dc.replace(m, parts=ps),)))
+    return _groups(ap, units, cache)[0]
+
+
+def test_a_standing_wall_joins_no_buildings_in_the_labels(tmp_path):
+    """RULINGS 2026-12-18b (3): "a wall or fence does not count as
+    connecting two buildings into one group" -- in the outline labels as in
+    the merge (``group_identity._links``): a line part standing on its own
+    ground is a FENCE however thick its component; one held up off its
+    ground is a body of its model."""
+    v = _walled(tmp_path)
+    g = v.group_of()
+    assert g[0] != g[1] and g[2] == FREE and v.kind[2] == LINE
+    v = _walled(tmp_path, base=6.0)
+    assert v.group_of()[2] != FREE

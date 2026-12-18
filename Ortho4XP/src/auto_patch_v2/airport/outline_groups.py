@@ -609,6 +609,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
     memo: dict = {}
     nd = _on.nodes(airport, cache, law, ground, memo)
     at = _placements(nd)
+    nd, walls = _without_walls(nd, parts, owners, at, free_law())
     node_of = {(int(k), int(c)): i for i, (k, c) in enumerate(zip(nd.place.tolist(),
                                                                    nd.comp.tolist(), strict=True))}
     own = _part_points(parts, airport.frame)
@@ -620,7 +621,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         fs = nd.shapes[k] if k is not None else None
         if fs is None or not fs.same or not 0 <= int(p.comp) < len(fs.kind):
             continue
-        kind[i] = fs.kind[int(p.comp)]
+        kind[i] = _on.FENCE if walls[i] else fs.kind[int(p.comp)]
         if kind[i] in (_on.RAILING, _on.HANGING):
             pts = _railing_points(nd, k, int(p.comp))
             qs.append(pts)
@@ -761,6 +762,29 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
                          time.perf_counter() - t0, _star(pids, gids), bridged=True,
                          chains=(), outline=out, riders=tuple(riders),
                          undrawn_rows=undrawn, unlabelled_parts=unlabelled)
+
+
+def _without_walls(nd: "_on._Nodes", parts: _t.Sequence[_t.Any], owners: _t.Sequence[_t.Any],
+                   at: _t.Mapping[str, int], flaw: _t.Any) -> tuple["_on._Nodes", np.ndarray]:
+    """``(nodes, wall[part])``: A STANDING WALL JOINS NO BUILDINGS (owner
+    RULINGS 2026-12-18b (3), "a wall or fence does not count as connecting
+    two buildings into one group"; ``group_identity._links`` in the merge):
+    a part of a line-shaped file (``Part.line``) standing on its own ground
+    (``free_line.FreeLaw.stands``) is read as a FENCE however thick or tall
+    its own component -- its body node is not drawn, so its outline links
+    nothing.  A line held up off its ground (a rail on its piers, a deck)
+    stays a body."""
+    from . import outline_decks as _od
+    wall = np.fromiter((bool(getattr(p, "line", False)) and flaw.stands(p) for p in parts),
+                       dtype=bool, count=len(parts))
+    if not wall.any():
+        return nd, wall
+    drop = {(at[str(m.id)], int(p.comp)) for p, m, w in zip(parts, owners, wall, strict=True)
+            if w and str(m.id) in at}
+    keep = np.fromiter(((int(k), int(c)) not in drop
+                        for k, c in zip(nd.place.tolist(), nd.comp.tolist(), strict=True)),
+                       dtype=bool, count=len(nd.place))
+    return (nd if keep.all() else _od.subset(nd, keep)), wall
 
 
 def _accounting(airport: _t.Any, owners: _t.Sequence[_t.Any], at: _t.Mapping[str, int],

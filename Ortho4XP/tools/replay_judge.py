@@ -292,9 +292,12 @@ def solver_rows(pairs: _t.Container[tuple[int, int]], pm: _t.Any, law: _t.Any,
 
 def census_sites(rows: _t.Mapping[str, _t.Sequence[dict]], patch: _t.Any, pm: _t.Any,
                  law: _t.Any, cs: _t.Any = None) -> dict[str, list[dict]]:
-    """Each family's rows grouped by SITE (no row added or dropped): rows
-    of one family that share an endpoint vertex, transitively -- so
-    ``extent_m`` rides on every site.  A site carries its worst row: the
+    """Each family's rows grouped by SITE (no row added or dropped).
+    Worst row first, a row joins the worst site whose LEAD row has one of
+    its endpoint vertices, else it leads a site of its own: no two sites'
+    leads share a vertex, and a site never chains down a taxiway (sharing
+    any vertex transitively read 4.7 km of HECA as one site).  A site
+    carries its lead, the worst row: the
     size over the limit in metres (``verify/census.defect_excess_m``) and
     in grade, roles, lat/lon, and the solver's pair rows on its two
     vertices (:func:`solver_rows`; empty: no such row in ``cs``; ``None``:
@@ -303,7 +306,6 @@ def census_sites(rows: _t.Mapping[str, _t.Sequence[dict]], patch: _t.Any, pm: _t
     site before one of these.  Worst first."""
     import math
 
-    from auto_patch_v2.geom.union_find import find_root
     from auto_patch_v2.verify.census import RELAXED_KEY, YIELDED_KEY, defect_excess_m
     # a row's ``site_m`` is its vertices' census xy at 2 dp (``verify/frame.row``)
     vid = {(round(x, 2), round(y, 2)): v for v, (x, y) in patch.xy.items()}
@@ -317,15 +319,19 @@ def census_sites(rows: _t.Mapping[str, _t.Sequence[dict]], patch: _t.Any, pm: _t
     for fam, fam_rows in rows.items():
         ends = [[tuple(p) for p in r.get("site_m") or ()] or [("row", i)]
                 for i, r in enumerate(fam_rows)]
-        parent = {p: p for e in ends for p in e}
-        for e in ends:
-            parent[find_root(parent, e[0])] = find_root(parent, e[-1])
-        groups: dict[_t.Any, list[int]] = {}
-        for i, e in enumerate(ends):
-            groups.setdefault(find_root(parent, e[0]), []).append(i)
+        lead: dict[_t.Any, int] = {}        # an endpoint of a lead row -> its site
+        groups: list[list[int]] = []
+        for i in sorted(range(len(fam_rows)), key=lambda j, fr=fam_rows: over(fr[j]),
+                        reverse=True):
+            near = [lead[p] for p in ends[i] if p in lead]
+            if near:
+                groups[min(near)].append(i)
+                continue
+            lead.update((p, len(groups)) for p in ends[i])
+            groups.append([i])
         sites = []
-        for idx in groups.values():
-            i = max(idx, key=lambda j, fr=fam_rows: over(fr[j]))
+        for idx in groups:
+            i = idx[0]
             r, pts = fam_rows[i], {p for j in idx for p in ends[j] if p[0] != "row"}
             (capped, size), g, c = over(r), r.get("grade_pct"), r.get("cap_pct")
             at = patch.to_ll(*ends[i][0]) if pts and ends[i][0] in pts else (r["lat"], r["lon"])
@@ -344,7 +350,7 @@ def census_sites(rows: _t.Mapping[str, _t.Sequence[dict]], patch: _t.Any, pm: _t
             if a is not None and b is not None and a != b:
                 worst_pair.append((site, (min(a, b), max(a, b))))
             sites.append(site)
-        out[fam] = sorted(sites, key=lambda q: (not q["limit"], -q["over_m"]))
+        out[fam] = sites
     if cs is not None and worst_pair:
         found = solver_rows({k for _s, k in worst_pair}, pm, law, cs)
         for site, key in worst_pair:
@@ -362,7 +368,7 @@ def site_lines(icao: str, tag: str, sites: _t.Mapping[str, _t.Sequence[dict]],
                    f"{len(ss)} sites")
         for s in ss[:top]:
             over = (f"over by {s['over_m']:.3f} m" if s["limit"]
-                    else f"{s['over_m']:.3f} m whole height, no cap stated")
+                    else f"{s['over_m']:.3f} m magnitude, not an excess (no cap)")
             if s["over_grade_pct"] is not None:
                 over += (f" / {s['over_grade_pct']:+.2f} % ({abs(s['grade_pct']):.2f} against "
                          f"{s['cap_pct']:.2f} over {s['distance_m']} m)")
@@ -546,17 +552,19 @@ def compare_products(mine: "str | Path", full: "str | Path", icao: str) -> dict[
 
 def stage2_read(icao: str, folder: "str | Path", surf: _t.Any, law: _t.Any,
                 pub: _t.Mapping[str, _t.Any], caps: _t.Any = None, lifts: _t.Any = None, *,
-                pm: _t.Any = None, cs: _t.Any = None, cache: _t.Any = None, against: "Path | None" = None,
+                pm: _t.Any = None, cs: _t.Any = None, cache: _t.Any = None,
+                against: "Path | None" = None,
                 json_out: "Path | None" = None,
                 say: _t.Callable[[str], None] = print) -> dict[str, _t.Any]:
     """THE ``--judge-stage2`` REPORT once every stage has solved and the
     products are written to ``folder``: the stage cache's states, the seat
     table off the rebake plan (every ``z0`` final), C6 (pad levels per
-    group), C5 (the build's verify census over the AIRSIDE faces of the
-    solved graded surface ``surf``, with the build's publication ``pub``
-    and caps); with ``against`` (a full replay's ``--emit`` folder) the
-    seats and :func:`compare_products`.  C1 / C2 / C3's instruments read
-    the products (named, not run)."""
+    group), C5 (the airside and mixed rows of the build's verify census
+    over the solved graded surface ``surf``, with the build's publication
+    ``pub`` and caps, grouped by site: :func:`census_sites`); with ``against``
+    (a full replay's ``--emit`` folder) the seats and
+    :func:`compare_products`.  C1 / C2 / C3's instruments read the
+    products (named, not run)."""
     import time
     folder = Path(folder)
     out: dict[str, _t.Any] = {"icao": icao, "folder": str(folder)}
@@ -578,15 +586,20 @@ def stage2_read(icao: str, folder: "str | Path", surf: _t.Any, law: _t.Any,
         + (", ".join(f"g{g} {n}" for g, n in sorted(out["pad_levels_over"].items()))
            or "none"))
     t = time.perf_counter()
-    air = airside_surface(surf, {v.id for v in surf.vertices})
+    # the WHOLE surface is read and the rows kept by side: cut to its airside
+    # faces, the surface counts other rows (KATL strip_longitudinal 223
+    # against 214), because a family reads a face's neighbours
     det: dict = {}
-    fams = airside_census(air, law, pub, caps=caps, lifts=lifts, detail=det)
-    sites = census_sites(det["rows"], det["patch"], pm, law, cs)
-    out["airside"] = {"vertices": len(air.vertices), "faces": len(air.faces), "census": fams,
-                      "rows": det["rows"], "sites": sites,
-                      "census_s": round(time.perf_counter() - t, 1)}
-    say(f"[{icao}] [judge2] C5 airside census on the solved surface ({len(air.faces)} faces, "
-        f"{out['airside']['census_s']} s): "
+    whole = airside_census(surf, law, pub, caps=caps, lifts=lifts, detail=det)
+    rows = {k: kept for k, v in det["rows"].items()
+            if (kept := [r for r in v if r["side"] != "groundside"])}
+    fams = {k: len(v) for k, v in sorted(rows.items())}
+    mixed = sum(r["side"] == "mixed" for v in rows.values() for r in v)
+    sites = census_sites(rows, det["patch"], pm, law, cs)
+    out["airside"] = {"census": fams, "census_whole": whole, "mixed": mixed, "rows": rows,
+                      "sites": sites, "census_s": round(time.perf_counter() - t, 1)}
+    say(f"[{icao}] [judge2] C5 the build's verify census, its airside and mixed rows "
+        f"({mixed} mixed; {out['airside']['census_s']} s): "
         + (", ".join(f"{k} {n} at {len(sites[k])} sites" for k, n in fams.items())
            or "no rows"))
     for ln in site_lines(icao, "judge2", sites):

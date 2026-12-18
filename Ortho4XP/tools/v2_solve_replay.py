@@ -4017,9 +4017,9 @@ def main() -> int:
                          "with --from classify --emit DIR, the --judge prelude and stage "
                          "cache, the whole solve, the --rebake-plan products in DIR (byte "
                          "for byte a full replay's), the seat table (every z0 final), the "
-                         "pad levels per group, and the build's verify census over the "
-                         "AIRSIDE faces of the solved surface -- the whole-surface census "
-                         "only with --verify (tools/replay_judge.stage2_read)")
+                         "pad levels per group, and the airside and mixed rows of the "
+                         "build's verify census, grouped by site "
+                         "(tools/replay_judge.stage2_read)")
     ap.add_argument("--judge-cache", type=Path, default=ROOT / "tmp" / "judge_cache",
                     metavar="DIR", help="the judge's stage-cache folder (default "
                                         "tmp/judge_cache, lane-local)")

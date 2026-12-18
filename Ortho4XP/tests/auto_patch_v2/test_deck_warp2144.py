@@ -332,6 +332,26 @@ def test_a_span_steeper_than_the_rail_cap_is_refused_and_listed():
     assert sorted(d for d, _n in row["nodes"]) == [-1.0, 9.0]      # the end steps, listed
 
 
+def test_a_span_leaving_a_pier_foot_past_the_stretch_is_refused_and_listed(monkeypatch):
+    # master decision 2026-12-18 (b) (owner asked): a guideway warp that
+    # would leave a pier foot floating past pier_foot_stretch_max_m is
+    # refused and listed; the span keeps its pre-warp seat
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    monkeypatch.setattr(DP, "_has_anim", lambda m: False)
+    ps, law = _gw_pieces(102.0), _gw_law()
+    foot = (_LA0, _LO0 + 140.0 / _MO, -10.0)        # mid-span, authored 10 m under
+    ps[1] = dataclasses.replace(ps[1], body=NS(**{**vars(ps[1].body), "feet": (foot,)}))
+    xy = local_metres(_LA0, _LO0)
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    counts, table = {}, []
+    ctx = DP._Pass([], ps, xy, None, lambda la, lo: 80.0, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, refuse_float=True)
+    (row,) = table
+    assert row["refused"] == "stretch" and counts == {"warp_refused_stretch": 1}
+    assert len(row["feet_over_stretch"]) == 1 and row["feet_over_stretch"][0][2] > 3.0
+
+
 def test_a_station_of_another_anchor_gives_the_span_no_node():
     from auto_patch_v2.airport.connector_warp import guideway_groups
     from auto_patch_v2.airport.touch_graph import local_metres
@@ -399,7 +419,7 @@ def test_jk_spans_meeting_at_one_end_group_are_one_line():
 def _held(monkeypatch, ps, spans, surface):
     from auto_patch_v2.airport.touch_graph import local_metres
     got = []
-    monkeypatch.setattr(DP, "_warp_group", lambda ctx, gid, ks, nodes, *a: (
+    monkeypatch.setattr(DP, "_warp_group", lambda ctx, gid, ks, nodes, *a, **k: (
         got.append((gid, [round(d, 3) for d, _g, _c in nodes])),
         ctx.table.append({"group": gid})))
     ctx = DP._Pass([], ps, local_metres(_LA0, _LO0), None, surface, {}, [], set())

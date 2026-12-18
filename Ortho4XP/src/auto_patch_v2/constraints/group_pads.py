@@ -168,7 +168,8 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
     """``key -> (y_k, evidence, how)`` over one group's pads (module doc,
     ITS LEVEL); ``own``: key -> (y_k, evidence) read on its own cells;
     ``adds`` the outline additions: each stands on the group floor (a
-    witnessed pad's level or, a ``storey`` from each, the frame's zero)
+    witnessed pad's level, its default, or, a ``storey`` from each, the
+    frame's zero)
     :data:`LEVEL_CELLS_MIN` of
     its own cells stand on (:func:`_on_floor`; MEASURED KPHX T4: the
     concourse pads at +6.75 m, the central building's additions at 0),
@@ -191,7 +192,7 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
         # level or, a storey or more from every one of them, the frame's
         # zero, the root block's ground (12-17a (7)) -- stands there, never
         # on the busiest pad's floor across the group
-        on = sorted({v[0] for v in wit.values()})
+        on = sorted({float(at), *(v[0] for v in wit.values())})
         if all(abs(y) >= storey for y in on):
             on = sorted({*on, 0.0})
         for k in geom:

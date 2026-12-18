@@ -88,6 +88,10 @@ def test_an_addition_stands_on_the_group_floor_its_cells_stand_on():
     lv = gp._levels({"c": (-0.2, 300), "a0": (0.0, 80)}, {"c": geom["c"], "a0": geom["a0"]},
                     {"c": np.full(300, -0.2), "a0": np.full(80, 0.0)}, 3.0, {"a0"}, 0.0)
     assert lv["a0"][0] == -0.2
+    # ... and so is a rootless group's record root (KLAX g4221)
+    lv = gp._levels({"a0": (0.0, 80)}, {"a0": geom["a0"]}, {"a0": np.full(80, 0.0)}, 3.0,
+                    {"a0"}, -0.2)
+    assert lv["a0"][0] == -0.2
 
 
 def test_t3_owned_pads_reads_the_addition_off_the_census(monkeypatch):

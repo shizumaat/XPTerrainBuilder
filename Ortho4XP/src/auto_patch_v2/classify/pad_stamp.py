@@ -32,12 +32,12 @@ LEVEL_KEY = "group_level_y"
 
 
 def _record_of_view(airport: _t.Any) -> dict[int, int]:
-    """``view gid -> record gid``: the record holding most of the view
-    group's parts."""
+    """``view piece -> record gid``: the record holding most of the view
+    piece's parts (``FootprintView.piece_of``)."""
     view = getattr(getattr(airport, "partition", None), "footprint", None)
     if view is None or getattr(view, "outline", None) is None:
         return {}
-    gof = view.group_of()
+    gof = view.piece_of()            # the outlines are the pieces' (group_outlines)
     votes: dict[int, Counter] = {}
     for rec in getattr(airport, "group_records", None) or ():
         for p in rec.pids:

@@ -45,12 +45,10 @@ import collections
 import dataclasses as _dc
 import typing as _t
 
-import numpy as np
-
 from .footprint_view import FREE, SOLID
 from .outline_decks import _Union
 
-__all__ = ["merge", "union_masks"]
+__all__ = ["merge"]
 
 
 @_dc.dataclass(frozen=True)
@@ -140,16 +138,3 @@ def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
     blocks = {p: (_rides(b, into) if "@g" in b else b) for p, b in blocks.items()}
     return _Merge(into, blocks, {g: tuple(sorted(v)) for g, v in merged.items()})
 
-
-def union_masks(masks: _t.Sequence[tuple]) -> tuple:
-    """One ``outline_groups.Outline`` mask ``(r0, c0, h, w, packed bits)``
-    of several."""
-    r0 = min(m[0] for m in masks)
-    c0 = min(m[1] for m in masks)
-    r1 = max(m[0] + m[2] for m in masks)
-    c1 = max(m[1] + m[3] for m in masks)
-    out = np.zeros((r1 - r0, c1 - c0), bool)
-    for a, b, h, w, bits in masks:
-        m = np.unpackbits(np.frombuffer(bits, np.uint8), count=h * w).reshape(h, w)
-        out[a - r0:a - r0 + h, b - c0:b - c0 + w] |= m.astype(bool)
-    return r0, c0, out.shape[0], out.shape[1], np.packbits(out.ravel()).tobytes()

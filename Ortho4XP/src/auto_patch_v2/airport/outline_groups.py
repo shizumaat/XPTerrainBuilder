@@ -53,7 +53,6 @@ flat pad (13b; :meth:`Outline.polygon`).  Nothing here names a pack, an
 object or an airport."""
 from __future__ import annotations
 
-import collections
 import dataclasses as _dc
 import math
 import time
@@ -1007,8 +1006,9 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any,
         rename[tg] for tg in node_parts if tg in rename}
     carriers = {rename[tg] for tg, _e, q in cut_parts
                 if tg in rename and not getattr(q, "guideway", False)}
-    mg = _merge_blocks(airport, view, gids, masks, area, joints, law, units, carriers)
+    mg = _merge_blocks(airport, view, gids, joints, law, units, carriers)
     into = dict(mg.into)
+    pieces = gids if into else None
     gids = np.array([into.get(g, g) for g in gids.tolist()], dtype=np.int64)
     rename = {k: into.get(v, v) for k, v in rename.items()}       # joints never merge
     verdicts = []
@@ -1043,25 +1043,18 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any,
                       unsplit=(view.gids, view.riders, out.masks, out.area))
     return _dc.replace(view, gids=gids, links=_star(view.pids, gids), outline=new,
                        riders=tuple(rid), blocks=dict(mg.blocks),
-                       merged=tuple(sorted(mg.by.items()))), tuple(verdicts)
+                       merged=tuple(sorted(mg.by.items())), pieces=pieces), tuple(verdicts)
 
 
-def _merge_blocks(airport: _t.Any, view: FootprintView, gids: np.ndarray, masks: dict,
-                  area: dict, joints: set, law: _t.Any,
-                  units: "_t.Sequence[_t.Any] | None", carriers: set) -> _t.Any:
-    """``group_identity.merge`` over the split ``gids``: the merged groups'
-    masks and areas folded into the group they join (in place)."""
+def _merge_blocks(airport: _t.Any, view: FootprintView, gids: np.ndarray, joints: set,
+                  law: _t.Any, units: "_t.Sequence[_t.Any] | None", carriers: set) -> _t.Any:
+    """``group_identity.merge`` over the split ``gids``.  The merge shares
+    the seat and the group id only: each piece keeps its own mask and area
+    (keyed by its piece id, ``FootprintView.pieces``), so its outline, its
+    cluster and its pad are its own (airside is king: a group pulls no
+    airside geometry)."""
     from ..law.tables import footprint_touch_m
-    from .group_identity import merge, union_masks
+    from .group_identity import merge
     if units is None:
         units = getattr(getattr(airport, "partition", None), "units", ()) or ()
-    mg = merge(_dc.replace(view, gids=gids), units, joints, footprint_touch_m(law), carriers)
-    keep: dict[int, list[int]] = collections.defaultdict(list)
-    for g, h in mg.into.items():
-        keep[h].append(g)
-    for h, gs in keep.items():
-        got = [masks.pop(g) for g in [h, *gs] if g in masks]
-        if got:
-            masks[h] = union_masks(got)
-        area[h] = sum(area.pop(g, 0.0) for g in [*gs]) + area.get(h, 0.0)
-    return mg
+    return merge(_dc.replace(view, gids=gids), units, joints, footprint_touch_m(law), carriers)

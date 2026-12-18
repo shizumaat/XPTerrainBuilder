@@ -80,10 +80,3 @@ def test_a_skybridge_of_the_file_carries_its_buildings_together():
     mg = GI.merge(_view([a, s, b], [1, 9, 3]), [_unit(a, s, b)], {9}, 0.5, carriers=set())
     assert not mg.into
 
-
-def test_union_masks():
-    m1 = (0, 0, 1, 2, np.packbits(np.array([1, 0], bool)).tobytes())
-    m2 = (1, 1, 1, 1, np.packbits(np.array([1], bool)).tobytes())
-    r0, c0, h, w, bits = GI.union_masks([m1, m2])
-    got = np.unpackbits(np.frombuffer(bits, np.uint8), count=h * w).reshape(h, w)
-    assert (r0, c0, h, w) == (0, 0, 2, 2) and got.tolist() == [[1, 0], [0, 1]]

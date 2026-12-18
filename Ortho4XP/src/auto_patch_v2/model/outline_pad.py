@@ -89,7 +89,7 @@ def group_outlines(airport: _t.Any) -> tuple:
     for k, got in _GROUPS_MEMO:
         if k[0] == key and k[1] is view and k[2] is recs and k[3] is cl:
             return got
-    gof = view.group_of()
+    gof = view.piece_of()            # a merged group's pieces keep their own outline
     votes: dict[int, Counter] = {}
     for rec in recs:
         for p in rec.pids:

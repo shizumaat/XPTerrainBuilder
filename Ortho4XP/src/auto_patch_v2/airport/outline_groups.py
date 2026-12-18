@@ -53,6 +53,7 @@ flat pad (13b; :meth:`Outline.polygon`).  Nothing here names a pack, an
 object or an airport."""
 from __future__ import annotations
 
+import collections
 import dataclasses as _dc
 import math
 import time
@@ -924,12 +925,17 @@ def _majority(pc: tuple, at: np.ndarray, sub: np.ndarray, lm: np.ndarray, near: 
     return sub, cross
 
 
-def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
+def split_links(airport: _t.Any, view: FootprintView, law: _t.Any,
+                units: "_t.Sequence[_t.Any] | None" = None
                 ) -> tuple[FootprintView, tuple]:
     """``(view, connector verdicts)``: the outline groups split at their
     long thin links (module doc), and one CUT verdict per cut link that
-    holds a part.  A view already split, or one with no outline, comes
-    back as it is with no verdict."""
+    holds a part; then ONE MODEL'S CONNECTED PIECES NEVER PART (owner
+    RULINGS 2026-12-18b (3), ``group_identity.merge``): the groups a block
+    of ``units`` (the partition's, in its order; default
+    ``airport.partition.units``) spans are one, the cut links and line
+    nodes (the joints) apart.  A view already split, or one with no
+    outline, comes back as it is with no verdict."""
     from scipy import ndimage as ndi
 
     from .footprint_connector import ConnectorVerdict
@@ -997,6 +1003,12 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
     gids = np.array([rename.get(g, g) for g in gids.tolist()], dtype=np.int64)
     masks = {rename.get(k, k): v for k, v in masks.items() if k >= 0 or k in rename}
     area = {rename.get(k, k): v for k, v in area.items() if k >= 0 or k in rename}
+    joints = {rename[tg] for tg, _e, _q in cut_parts if tg in rename} | {
+        rename[tg] for tg in node_parts if tg in rename}
+    mg = _merge_blocks(airport, view, gids, masks, area, joints, law, units)
+    into = dict(mg.into)
+    gids = np.array([into.get(g, g) for g in gids.tolist()], dtype=np.int64)
+    rename = {k: into.get(v, v) for k, v in rename.items()}       # joints never merge
     verdicts = []
     for tg, ends, q in cut_parts:
         g = rename.get(tg)
@@ -1024,7 +1036,30 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any
             v = int(lm[min(max(r - r0, 0), lm.shape[0] - 1), min(max(c - c0, 0), lm.shape[1] - 1)])
             hit = [rename.get(x) for x in np.unique(gids[view.gids == g]).tolist()]
             rid[j] = (row, next((h for h in hit if h is not None and v), g))
+    rid = [(row, into.get(g, g)) for row, g in rid]
     new = _dc.replace(out, masks=masks, area=area, links=tuple(links), split=True,
                       unsplit=(view.gids, view.riders, out.masks, out.area))
     return _dc.replace(view, gids=gids, links=_star(view.pids, gids), outline=new,
-                       riders=tuple(rid)), tuple(verdicts)
+                       riders=tuple(rid), blocks=dict(mg.blocks),
+                       merged=tuple(sorted(mg.by.items()))), tuple(verdicts)
+
+
+def _merge_blocks(airport: _t.Any, view: FootprintView, gids: np.ndarray, masks: dict,
+                  area: dict, joints: set, law: _t.Any,
+                  units: "_t.Sequence[_t.Any] | None") -> _t.Any:
+    """``group_identity.merge`` over the split ``gids``: the merged groups'
+    masks and areas folded into the group they join (in place)."""
+    from ..law.tables import footprint_touch_m
+    from .group_identity import merge, union_masks
+    if units is None:
+        units = getattr(getattr(airport, "partition", None), "units", ()) or ()
+    mg = merge(_dc.replace(view, gids=gids), units, joints, footprint_touch_m(law))
+    keep: dict[int, list[int]] = collections.defaultdict(list)
+    for g, h in mg.into.items():
+        keep[h].append(g)
+    for h, gs in keep.items():
+        got = [masks.pop(g) for g in [h, *gs] if g in masks]
+        if got:
+            masks[h] = union_masks(got)
+        area[h] = sum(area.pop(g, 0.0) for g in [*gs]) + area.get(h, 0.0)
+    return mg

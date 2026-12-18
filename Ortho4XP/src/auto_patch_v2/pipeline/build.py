@@ -334,7 +334,7 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         _pulse.tick("splitting the groups at their links")
         _stamped = getattr(_part, "connectors", None)
         _fv0 = getattr(_part, "footprint", None)
-        _fv1, _verdicts = (_split_links(airport, _fv0, law) if _fv0 is not None
+        _fv1, _verdicts = (_split_links(airport, _fv0, law, _part.units) if _fv0 is not None
                            else (None, ()))
         _sub["connectors"] = time.perf_counter() - _t
         for _ln in _pcache.companion_notes():       # [topology] cache HIT|MISS

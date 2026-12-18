@@ -196,8 +196,11 @@ def _g1(rows: list, storey: float) -> dict:
 
 def _g2_g3(pr: Products, rows: list) -> tuple:
     want = collections.defaultdict(dict)        # row -> {gid: want}
-    for gid, row, _b, _dz, w, _m in rows:
-        want[row][gid] = w
+    for gid, row, _b, _dz, w, m in rows:
+        # a free-standing structure row is the bridge code's (RULINGS
+        # 2026-12-18a B4, relation ``structure``): no G4 row of its group
+        if m.get("relation") != "structure":
+            want[row][gid] = w
     res, rows3, bodies3, why3 = [], [], 0, collections.Counter()
     tiles: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: [0.0, 0]))
     for tile, q in sorted(pr.placements.items()):

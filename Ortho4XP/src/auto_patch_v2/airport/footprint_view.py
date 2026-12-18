@@ -127,6 +127,13 @@ class FootprintView:
     #: node or outline took; both 0 on a sound reading
     undrawn_rows: tuple = ()
     unlabelled_parts: int = 0
+    #: ONE IDENTITY (RULINGS 2026-12-18b (3), ``group_identity.merge``):
+    #: pid -> its BLOCK, for the parts of a family the split left over
+    #: several groups (``unit:<i>.<k>`` a connected piece, ``unit:<i>@g<gid>``
+    #: a part riding its group); and ``(group, families)`` of each group a
+    #: block merged
+    blocks: _t.Mapping = _dc.field(default_factory=dict)
+    merged: tuple = ()
 
     def contacts(self) -> tuple[tuple[int, int], ...]:
         """The links as sorted ``(low pid, high pid)`` pairs."""
@@ -474,6 +481,9 @@ def log_line(icao: str, v: "FootprintView | None") -> str:
             f"{c['ground']} ground part(s) left out; accounting {c['undrawn_rows']} "
             f"undrawn row(s), {c['unlabelled_parts']} unlabelled part(s)"
             + (f" (FAIL G0: {', '.join(v.undrawn_rows[:5])})" if v.undrawn_rows else "")
+            + (f"; one model's pieces joined {len(v.merged)} group(s) ("
+               + ", ".join(f"g{g} <- {len(f)} model(s)" for g, f in v.merged[:6]) + ")"
+               if v.merged else "")
             + f"; {v.seconds:.2f} s")
 
 

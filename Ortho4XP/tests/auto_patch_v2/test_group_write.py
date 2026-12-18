@@ -247,6 +247,20 @@ def test_unseated_line_and_connector_rows_stay_on_the_chain():
     assert G.rest_of(plan, gw) is plan
 
 
+def test_a_rows_joint_piece_is_pinned_to_its_rigid_body():
+    """The writer contract (review group-integrity §4.3, RULINGS 2026-12-18b
+    (3)): a row holding a building group's parts and a connector's piece is
+    G4's -- one row seat at the group's zero, the joint piece pinned to it;
+    the chain never writes the rigid part."""
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1), _part(2, 1)]),))],
+                 [_rec(1, (1,), z0=50.0, off=((0, 0.0),)),
+                  _rec(2, (2,), cls="long_connector", z0=None)])
+    gw = G.write_groups(plan, _dump(1), _flat(20.0), tol_m=0.25, reach_m=50.0)
+    assert gw.counts["g4_rigid"] == 1 and gw.counts["g4_pieces_joint"] == 1
+    assert [m.elevation for m in gw.msl] == [50.0] and not gw.splits
+    assert G.rest_of(plan, gw).units == ()
+
+
 def test_a_pack_cuts_frame_row_stays_on_the_chain():
     """#2432: a row the patch half seats by its frame (``object floor
     frame``: the ground was cut to that frame's zero) is the chain's, class

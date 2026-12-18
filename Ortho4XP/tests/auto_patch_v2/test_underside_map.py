@@ -150,8 +150,9 @@ def _airport():
     dem = SimpleNamespace(z_many=lambda x, y: np.full(len(x), 100.0))
     law = SimpleNamespace(tables=SimpleNamespace(structures=SimpleNamespace(
         basin=SimpleNamespace(floor_plate_normal_y_min=0.7, contact_band_m=1.0),
-        building_pad=SimpleNamespace(low_level_min_step_m=3.0),
-        placement=SimpleNamespace(chain_min_height_m=2.0))))
+        building_pad=SimpleNamespace(low_level_min_step_m=3.0, level_min_m2=50.0,
+                                  group_step_margin_m=1.0),
+        placement=SimpleNamespace(chain_min_height_m=2.0, footprint_touch_m=0.5))))
     ap = SimpleNamespace(partition=part, clusters=tuple(cl), frame=frame, pavements=(pav,),
                          taxi_nodes={}, taxi_edges=(), dem=dem)
     return ap, law, _Cache(files)

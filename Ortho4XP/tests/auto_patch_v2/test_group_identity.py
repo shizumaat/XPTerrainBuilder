@@ -80,3 +80,26 @@ def test_a_skybridge_of_the_file_carries_its_buildings_together():
     mg = GI.merge(_view([a, s, b], [1, 9, 3]), [_unit(a, s, b)], {9}, 0.5, carriers=set())
     assert not mg.into
 
+
+
+def test_a_merge_shares_the_seat_never_the_pads():
+    """RULINGS 2026-12-18b (3) under 'airside is king': a merged group is one
+    group to the seat (``plan_groups``) while each piece keeps its own
+    cluster bodies (``plan_pieces``, ``parted_bodies(by_piece=True)``) --
+    KATL Terminal D's south piece joined its pad to the main one's (35 -> 89
+    pad nodes, a new apron step) when the clusters read the merged group."""
+    from auto_patch_v2.airport import footprint_view as FV
+    from auto_patch_v2.airport.placement_family import parted_bodies
+    a, b = _part(1, 0, 10), _part(2, 10, 20)
+    view = FV.FootprintView(np.array([1, 2]), np.array([1, 1]), np.array([SOLID, SOLID]),
+                            np.zeros(2, bool), np.zeros(2, bool), pieces=np.array([1, 2]))
+    plan = NS(units=(_unit(a, b),), footprint=view)
+    assert FV.plan_groups(plan) == {1: 1, 2: 1}
+    assert FV.plan_pieces(plan) == view.piece_of() == {1: 1, 2: 2}
+    seat, _o, _g = parted_bodies(plan, frozenset(), 0.5)
+    pads, _o, gid_of = parted_bodies(plan, frozenset(), 0.5, by_piece=True)
+    assert sorted(seat.values()) == [(1, 2)] and sorted(pads.values()) == [(1,), (2,)]
+    assert gid_of == {1: 1, 2: 2}
+    unmerged = FV.FootprintView(np.array([1]), np.array([4]), np.array([SOLID]),
+                                np.zeros(1, bool), np.zeros(1, bool))
+    assert unmerged.piece_of() == unmerged.group_of() == {1: 4}

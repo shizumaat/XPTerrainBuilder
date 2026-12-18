@@ -512,3 +512,32 @@ def test_jk_a_line_with_no_node_is_held_at_its_authored_zero(monkeypatch):
     assert got == [("unit:1|guideway:g2", [-6.0])] and table[0]["held"] == "authored"
     got, table = _held(monkeypatch, ps, spans, None)
     assert got == [] and table[0]["refused"] == "nodes"
+
+
+# ── #2447: a station G4 wrote (``written_pieces``) is read, never moved ──
+
+def test_a_station_g4_wrote_gives_its_node_and_is_never_a_span_body():
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps = _gw_pieces(102.0)
+    ps[2] = dataclasses.replace(ps[2], key=(-1, 0))      # station B: a row G4 wrote
+    spans = [("guideway:g2", frozenset({2, 3}), (frozenset({1}), frozenset({3})))]
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, spans, local_metres(_LA0, _LO0),
+                                                     _gw_law(), set())
+    assert ks == [1] and riders == []
+    assert sorted(round(d, 3) for d, _g, _c in nodes) == [-1.0, 1.0]
+
+
+def test_written_pieces_read_every_row_g4_wrote_at_its_written_zero():
+    from auto_patch_v2.airport import written_pieces as WP
+    parts = [NS(pid=7, comp=0, height_m=12.0, line=False, rings=[], base_y=0.0),
+             NS(pid=8, comp=1, height_m=1.0, line=False, rings=[], base_y=0.0)]
+    m = NS(id="dsf:obj5", resource="Airport/station.obj", parts=parts)
+    u = NS(id="unit:1", anchor=(_LA0, _LO0), agl_m=0.0, members=(m,))
+    seat = NS(placement=NS(index=5), bodies=(NS(components=(0, 1), surface_z=90.5, y_zero=0.0),))
+    cut = NS(placement=NS(index=5), bodies=(NS(components=(1,), surface_z=None, y_zero=0.0),))
+    rows = WP.seats(NS(units=(u,)), NS(frames=(seat,), splits=(cut,)))
+    assert [(r[2], [p.pid for p in r[3]]) for r in rows] == [(90.5, [7, 8])]
+    (pc,) = WP.pieces(rows, 2.0)
+    assert pc.key == (-1, 0) and pc.zero == 90.5 and pc.walled and pc.frame == "unit:1"
+    assert WP.seats(NS(units=(u,)), None) == ()

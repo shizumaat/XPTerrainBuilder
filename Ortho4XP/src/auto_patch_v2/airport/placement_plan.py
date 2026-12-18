@@ -328,7 +328,10 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                  # RULINGS 2026-11-19j: ``split_bar.law_of([placement])`` -- a
                  # placement whose bodies' seats agree within the ground bar
                  # is written whole; ``None`` disarms
-                 split_bar: _t.Any = None
+                 split_bar: _t.Any = None,
+                 # #2447: the rows G4 wrote (``written_pieces.seats``), the
+                 # stations a guideway span's end reads
+                 written: _t.Sequence[tuple] = ()
                  ) -> SplitSet:
     """Every placement of ``plan`` cut into its bodies (module doc), the
     bodies COARSENED by ``split_tol_m`` (``[placement] split_tol_m``, 11e
@@ -1674,7 +1677,7 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         splits, _touch["deck_warp"] = _dpf.warp_decks(
             splits, plan, counts, law=deck_warp, surface=surface,
             cut_log=_cut_log, write=write, connectors=_touch.get("connectors", ()),
-            guideways=guideway_spans(plan, _groups))
+            guideways=guideway_spans(plan, _groups), written=written)
     if line_ribbon is not None and splits:
         # RULINGS 2026-12-01g: ONE pass over the final bodies, before the bar
         from . import line_bend as _lbend

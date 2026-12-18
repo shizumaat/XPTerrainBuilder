@@ -250,6 +250,7 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     # G4 (spec beta12-seating-core §5; RULINGS 2026-12-07b/e): a rigid
     # group's rows are written on their rows first; the chain reads the rest
     from . import group_write as _gwr
+    from . import written_pieces as _wpieces
     gw = _gwr.write_groups(rebake_plan, dump, surface, tol_m=split_tol_m,
                            reach_m=coarsen_reach_m, storey_m=storey_m, write=write_cuts,
                            touch_m=group_touch_m)
@@ -291,6 +292,7 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                           isolated_base_min_fraction=isolated_base_min_fraction,
                           isolated_sheet_max_aspect=isolated_sheet_max_aspect,
                           touch_seat=touch_seat, deck_warp=deck_warp,
+                          written=_wpieces.seats(rebake_plan, gw) if deck_warp else (),
                           split_bar=split_bar)
     # RULINGS 2026-11-30c (#2243): a sunk approach gantry is seated whole, by
     # its top beam plane, before anything reads where its frame stands

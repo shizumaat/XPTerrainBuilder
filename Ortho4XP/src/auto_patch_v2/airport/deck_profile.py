@@ -760,13 +760,16 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
                cut_log: "_t.Mapping[int, tuple] | None" = None,
                write: bool = False,
                connectors: _t.Sequence[tuple[int, str]] = (),
-               guideways: _t.Sequence[tuple] = ()) -> tuple[list, list]:
+               guideways: _t.Sequence[tuple] = (),
+               written: _t.Sequence[tuple] = ()) -> tuple[list, list]:
     """``(splits, table)``: every connected group touching buildings at two
     levels warped (module doc), every cut GUIDEWAY span between the
     stations it meets (``guideways``: ``connector_warp.guideway_spans``)
     and every CONNECTOR the touch pass found between two seats
     (``connectors``: ``(record, body id)``, ``connector_warp``); one table
-    row per group it read."""
+    row per group it read.  ``written``: the rows G4 wrote
+    (``written_pieces.seats``), read as stations a span's end names, never
+    moved."""
     from .touch_graph import local_metres
     from .touch_seat import _recut, _renamed_riders
     splits = list(splits)
@@ -802,7 +805,8 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
     # guideway spec 2026-12-17 rule D (12-04c restored): a cut GUIDEWAY span
     # tilts between the stations it meets, under the rail cap
     if guideways:
-        _guideways(ctx, guideways, grouped, law)
+        from .written_pieces import pieces as _written
+        _guideways(ctx, guideways, grouped, law, _written(written, law.walled_m))
     # RULINGS 2026-11-18h (3): a connector between two seats, under the shear cap
     if law.connector_grade_max > 0.0 and connectors:
         from .connector_warp import connector_groups
@@ -832,16 +836,21 @@ class _Pass:
     changed: set
 
 
-def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _WarpLaw) -> None:
+def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _WarpLaw,
+               stations: _t.Sequence[_Piece] = ()) -> None:
     """Every cut GUIDEWAY span (rule D) warped between the nodes its ends
     give; with one node HELD there (rule J "one node"); with none, HELD
     with its LINE (rule J/K): at the median displacement of the nodes the
     rest of its line gives, else at its unit's authored zero (the ground at
     the unit's anchor plus its ``OBJECT_AGL``) -- never on its own ground;
-    a span with no body here is listed (rule E)."""
+    a span with no body here is listed (rule E).  ``stations``: the rows G4
+    wrote (``written_pieces``), read-only pieces after the chain's, so an
+    end G4 wrote gives its node."""
     from shapely.ops import unary_union
 
     from .connector_warp import guideway_groups, guideway_lines
+    if stations:
+        ctx = _dc.replace(ctx, pieces=list(ctx.pieces) + list(stations))
     pieces, xy, table, counts = ctx.pieces, ctx.xy, ctx.table, ctx.counts
     rows = []
     for row in guideway_groups(pieces, guideways, xy, law, grouped):

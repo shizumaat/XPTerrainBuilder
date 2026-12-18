@@ -249,13 +249,16 @@ def guideway_groups(pieces: _t.Sequence[_t.Any], spans: _t.Sequence[tuple], xy: 
     kept whole, or its bodies in a deck group) yields ``ks`` empty and
     ``zero`` the count of bodies touching it, so the caller lists it."""
     for name, span, ends in spans:
+        # a read-only piece (key ``(-1, n)``: a row G4 wrote,
+        # ``written_pieces``) is a station, never a body of the span
         ks = [k for k, pc in enumerate(pieces)
-              if k not in skip and _pids(pc) and _pids(pc) <= span]
+              if k not in skip and pc.key[0] >= 0 and _pids(pc) and _pids(pc) <= span]
         if not ks:
             yield (name, [], [], [], float(sum(1 for pc in pieces if _pids(pc) & span)))
             continue
         files = {(pieces[k].frame, pieces[k].name) for k in ks}
         riders = [k for k, pc in enumerate(pieces) if k not in skip and k not in ks
+                  and pc.key[0] >= 0
                   and (pc.frame, str(getattr(pc.body, "merged_into", "") or "")) in files]
         nodes = [n for e in ends for n in _end_nodes(pieces, ks, e, xy, law)]
         yield (f"{pieces[ks[0]].frame}|{name}", ks, nodes, riders,

@@ -80,10 +80,15 @@ def group_rows(groups: _t.Iterable[_t.Mapping], units: _t.Iterable[_t.Mapping]) 
 
 
 def g1(rows: list, storey: float) -> dict:
-    """G1 (module doc): blocks at more than one displacement."""
+    """G1 (module doc): blocks at more than one displacement.  A group's
+    ``OBJECT_MSL`` block (``msl:<gid>``) is exact by its files (the frame
+    sets its rows' offsets from their authored heights,
+    ``group_frame._rows``) and the plan publishes no authored MSL height
+    to measure it against (a unit's ``anchor_z`` is not one): not read."""
     by = collections.defaultdict(list)
     for gid, row, block, dz, _w, _m in rows:
-        by[block].append((dz, gid, row))
+        if not block.startswith("msl:"):
+            by[block].append((dz, gid, row))
     spread = {b: max(v)[0] - min(v)[0] for b, v in by.items() if len(v) > 1}
     bad = sorted(((s, b) for b, s in spread.items() if s > RIGID_M), reverse=True)
     over = {f"over_{t}": sum(1 for s, _b in bad if s > t) for t in (*_BREAKS, storey)}
@@ -159,7 +164,9 @@ def _g2(rows: list, gw: _t.Any, paved: _t.AbstractSet[int]) -> dict:
             if g in want[r] and b.msl_z is not None and abs(float(b.msl_z) - want[r][g]) > RIGID_M:
                 bad.append((abs(float(b.msl_z) - want[r][g]), r, g))
     bad.sort(reverse=True)
-    over = [(d, r, g) for d, r, g in bad if d > (_BAR_PAVE_M if g in paved else _BAR_M)]
+    # I3's bar between a row's groups: 0.05 m where every one is paved
+    over = [(d, r, g) for d, r, g in bad
+            if d > (_BAR_PAVE_M if set(want[r]) <= paved else _BAR_M)]
     return {"n": len(bad), "measured": True, "over_bar": len(over),
             "worst": [{"row": r, "gid": g, "dz_m": round(d, 3)} for d, r, g in bad],
             "held": sorted({g for _d, _r, g in over})}

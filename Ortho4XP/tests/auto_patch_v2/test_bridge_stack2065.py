@@ -203,8 +203,9 @@ def test_a_floorless_stack_has_aprons_that_follow_a_curved_way_and_a_bank():
     under = fp["bank"].intersection(Polygon(_deck().ring).buffer(-0.01))
     assert not fp["bank"].is_empty and not under.is_empty
     assert under.bounds[0] >= -w - 1e-6
-    # its far edge under the deck is a TOE (no keep there)
-    assert not fp["keep"].contains(Point(-w + 0.5, 0.0))
+    # inside the ring alone, and no toe under the deck (the ring is kept)
+    assert not fp["bank"].contains(Point(-2.0, 5.0)) and not fp["bank"].contains(Point(-2.0, -5.0))
+    assert fp["keep"].contains(Point(-w + 0.5, 0.0))
     # a FREE flush end gets the slab alone, no bank
     flat = ground_footprint(_stack([dc.replace(_curved_end(), state="flush", run=0.0)]), LAW)
     assert flat["bank"].is_empty and abs(flat["aprons"][0][3].area - 8.0 * STEP) < 1e-6

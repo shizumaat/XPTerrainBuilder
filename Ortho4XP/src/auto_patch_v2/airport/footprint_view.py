@@ -122,6 +122,11 @@ class FootprintView:
     #: ``(DSF row id, gid)``: light-only objects that ride a group
     #: (``outline_groups``, spec §2.4); the writer moves them with it
     riders: tuple = ()
+    #: G0 ACCOUNTING (``outline_groups._accounting``): member rows with
+    #: solid geometry that drew no node, and solid parts of drawn rows no
+    #: node or outline took; both 0 on a sound reading
+    undrawn_rows: tuple = ()
+    unlabelled_parts: int = 0
 
     def contacts(self) -> tuple[tuple[int, int], ...]:
         """The links as sorted ``(low pid, high pid)`` pairs."""
@@ -147,7 +152,9 @@ class FootprintView:
                 "sheets": int((self.kind == SHEET).sum()),
                 "free_lines": int((self.kind == LINE).sum()),
                 "wall_rings": int(self.ring.sum()),
-                "contents": int(self.contents.sum()), "ground": int(self.ground)}
+                "contents": int(self.contents.sum()), "ground": int(self.ground),
+                "undrawn_rows": len(self.undrawn_rows),
+                "unlabelled_parts": int(self.unlabelled_parts)}
 
 
 @_dc.dataclass(frozen=True)
@@ -464,7 +471,10 @@ def log_line(icao: str, v: "FootprintView | None") -> str:
             f"largest {c['largest']}) over {c['parts']} part(s): {c['solid']} solid, "
             f"{c['thin']} thin, {c['sheets']} ground sheet(s), {c['free_lines']} free "
             f"line(s) ({c['wall_rings']} closed wall ring(s)), {c['contents']} contents; "
-            f"{c['ground']} ground part(s) left out; {v.seconds:.2f} s")
+            f"{c['ground']} ground part(s) left out; accounting {c['undrawn_rows']} "
+            f"undrawn row(s), {c['unlabelled_parts']} unlabelled part(s)"
+            + (f" (FAIL G0: {', '.join(v.undrawn_rows[:5])})" if v.undrawn_rows else "")
+            + f"; {v.seconds:.2f} s")
 
 
 def group_root(gid: int) -> str:

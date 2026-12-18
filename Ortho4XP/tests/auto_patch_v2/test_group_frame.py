@@ -24,8 +24,9 @@ def test_p_is_the_anchor_ground_plus_the_authored_lift():
 
 
 def test_the_root_part_is_the_first_part_of_the_root_node():
-    """With no geometry read every node stands on one ground (rule 5,
-    listed); the root part is the root node's first part, and the frame's
+    """With no geometry read every node keeps the pack's own relation to the
+    root (rule 5 ``authored``, listed; owner 2026-12-18 call 1: never one
+    ground by default); the root part is the root node's first part, and the frame's
     floor is the root node's GROUND (its ``P`` less its ``agl_m``), so a
     raised or buried root keeps its own authored lift."""
     units = [_unit(100.0, 0.0, [1, 2]), _unit(96.0, 1.5, [3])]
@@ -36,8 +37,12 @@ def test_the_root_part_is_the_first_part_of_the_root_node():
     fr = gf.frames_of(types.SimpleNamespace(partition=types.SimpleNamespace(units=units)),
                       None, {1: 7, 2: 7, 3: 7})
     assert fr.root[7] == 3 and fr.ref == {7: 96.0}
-    assert fr.lift == {1: 0.0, 2: 0.0, 3: 1.5}        # each family on its own agl_m
-    assert {k: v[:2] for k, v in fr.steps.items()} == {(7, ("unit", 0)): (0.0, "none")}
+    # each family on its own ground (100 over the root's 96) and agl_m
+    assert fr.lift == {1: 4.0, 2: 4.0, 3: 1.5}
+    assert {k: v[:2] for k, v in fr.steps.items()} == {(7, ("unit", 0)): (4.0, "authored")}
+    assert fr.block == {1: "unit:0", 2: "unit:0", 3: "unit:1"}
+    assert fr.provenance[(7, "unit:0")] == ("authored", 0.0)
+    assert fr.provenance[(7, "unit:1")] == ("root", 0.0)
 
 
 def test_a_seat_contact_is_the_bodys_own_floor_never_a_larger_underside():
@@ -96,7 +101,8 @@ def test_one_datum_for_every_row_of_a_node():
     """A row of a family without the floor zero stands its origin where the
     floor-zero rows stand theirs (one datum: before 2026-12-13 it subtracted
     only its own zero and stood 15 m higher); two families on ground 5 m
-    apart with nothing read between them share one height (listed)."""
+    apart with nothing read between them keep the pack's own 5 m (listed,
+    owner 2026-12-18 call 1)."""
     units = [types.SimpleNamespace(anchor=(0.0, 0.0), anchor_z=100.0, agl_m=0.0, members=[
         types.SimpleNamespace(id="a", parts=[types.SimpleNamespace(pid=1, area_m2=9.0)],
                               zero_y=15.0,
@@ -108,7 +114,7 @@ def test_one_datum_for_every_row_of_a_node():
     assert fr.lift[1] - 15.0 == fr.lift[2] - 0.0 == -15.0
     units = [_fam(309.0, 0.0, [1]), _fam(304.0, 0.0, [2])]
     fr = gf.frames_of(_part_area(units, {1: 9.0, 2: 1.0}), None, {1: 7, 2: 7})
-    assert fr.lift == {1: 0.0, 2: 0.0}
+    assert fr.lift == {1: 0.0, 2: -5.0}
 
 
 def test_a_guideway_node_is_never_the_root():
@@ -141,21 +147,21 @@ def _part_area(units, area):
 def test_a_clusters_map_stands_where_its_rows_do():
     """Spec group-relative-heights §5 (S2): a one-family cluster inside a
     several-family group is read in the GROUP's frame -- its map's zero
-    less ``P_ref`` is its rows' lift (0 on the flat frame), never its own
-    anchor's ground less the reference's (the -4 m the maps stood at)."""
+    less ``P_ref`` is its rows' lift (here the pack's own -4 m: nothing read
+    joins the families, owner 2026-12-18 call 1)."""
     units = [_fam(100.0, 0.0, [1, 2]), _fam(96.0, 0.0, [3]), _fam(90.0, 0.0, [4])]
     ap = _part_area(units, {1: 50.0, 2: 50.0, 3: 20.0, 4: 5.0})
     fr = gf.frames_of(ap, None, {1: 7, 2: 7, 3: 7})
-    assert fr.ref == {7: 100.0} and fr.lift == {1: 0.0, 2: 0.0, 3: 0.0}
+    assert fr.ref == {7: 100.0} and fr.lift == {1: 0.0, 2: 0.0, 3: -4.0}
     p_of, u_of = gf.pid_p(ap)
     zeros = gf.member_zeros(units)
     area = {1: 50.0, 2: 50.0, 3: 20.0, 4: 5.0}
     zero, lift, r = gf.cluster_lifts([3], area, p_of, u_of, zeros, fr)
-    assert (zero, lift, r) == (100.0, {3: 0.0}, 3)
+    assert (zero, lift, r) == (96.0, {3: 0.0}, 3)
     assert zero - fr.ref[7] == fr.lift[3]
     # a cluster with an ungrouped part keeps that part on its own ground
     zero, lift, r = gf.cluster_lifts([3, 4], area, p_of, u_of, zeros, fr)
-    assert (zero, lift) == (100.0, {3: 0.0, 4: -10.0})
+    assert (zero, lift) == (96.0, {3: 0.0, 4: -6.0})
     # a cluster whose reference is in no group keeps its own flat frame
     zero, lift, r = gf.cluster_lifts([4], area, p_of, u_of, zeros, fr)
     assert (zero, lift, r) == (90.0, {4: 0.0}, 4)

@@ -72,7 +72,9 @@ def test_red_products_fail_every_hard_line(tmp_path):
     assert L["G5"]["n"] == 1 and L["G5"]["worst"][0]["row"] == "dsf:obj4"
     assert L["G6"]["n"] == 1 and L["G6"]["listed"] == ["g1 unit 2"]
     assert L["G4"]["measured"] is False and L["G7"]["measured"] is False
-    assert c["verdict"] == "FAIL" and set(c["fail"]) == {"G0", "G1", "G2", "G3", "G5"}
+    # group 1 is written on both tiles, one of its rows by the chain
+    assert L["G8"]["n"] == 1 and L["G8"]["worst"][0]["gid"] == 1
+    assert c["verdict"] == "FAIL" and set(c["fail"]) == {"G0", "G1", "G2", "G3", "G5", "G8"}
 
 
 def test_repaired_products_pass(tmp_path):
@@ -87,7 +89,8 @@ def test_witnessed_storey_and_plan_counters(tmp_path):
     for d in dirs:
         p = Path(d) / "o4_v2_rebake_XTST.json"
         plan = json.loads(p.read_text())
-        plan["groups"][0]["members"][2]["witness"] = "terrain"
+        # a ground-picked step is witnessed (provenance ``/ground``)
+        plan["groups"][0]["members"][2].update(provenance="contact/ground", excess_m=4.0)
         plan["counts"] = {"undrawn_rows": 0, "unlabelled_parts": 2}
         p.write_text(json.dumps(plan))
     c = GI.card(GI.load("XTST", dirs), storey=3.0)

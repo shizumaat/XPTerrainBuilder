@@ -136,6 +136,24 @@ def test_1b_a_rebaked_pack_read_from_its_backups_is_still_drawn(tmp_path):
     ap = types.SimpleNamespace(frame=ap.frame, dsf_objects=tuple(rows), dem=ap.dem)
     v, _ = _groups(ap, units, cache)
     assert _same(v, 0, 1)
+    assert v.undrawn_rows == () and v.unlabelled_parts == 0     # G0 accounting
+
+
+def test_1c_a_solid_row_the_node_reader_skips_is_counted_not_a_group_of_one(tmp_path):
+    """G0 ACCOUNTING (review group-integrity-architecture-review-20261218
+    §4.1): a row whose geometry the partition read but which drew no node
+    (here: resolved to a name the node reader does not draw) is counted in
+    ``undrawn_rows``, never silently its own group."""
+    import shutil
+    ap, units, _w, cache = _scene(tmp_path, [("bld", [BLD], (), (0, 0)),
+                                             ("b2", [BLD], (), (60, 0))])
+    o = ap.dsf_objects[1]
+    shutil.copyfile(o.resolved_path, o.resolved_path + ".old")
+    rows = (ap.dsf_objects[0], _dc.replace(o, resolved_path=o.resolved_path + ".old"))
+    ap = types.SimpleNamespace(frame=ap.frame, dsf_objects=rows, dem=ap.dem)
+    v, _ = _groups(ap, units, cache)
+    assert v.undrawn_rows == (str(o.id),)
+    assert v.counts()["undrawn_rows"] == 1
 
 
 def test_2_a_fence_between_two_buildings_links_nothing(tmp_path):

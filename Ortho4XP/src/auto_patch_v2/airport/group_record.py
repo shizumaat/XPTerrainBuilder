@@ -643,9 +643,12 @@ def build(airport: _t.Any, law: _t.Any, *, framed: bool = True
                    f"rides:{rides}" if rides is not None else "rigid")
             # I1/I2 on the flat frame (13d): the row's file origin over the
             # group's ONE datum (``lift - zero_y``): it stands at ``z0 + offset_m``
+            blk = (getattr(frames, "block", None) or {}).get(int(ps[0]))
+            prov, ex = (getattr(frames, "provenance", None) or {}).get((gid, blk), (None, None))
             members.append(Member(str(m.id), tuple(ps), rel,
                                   "exact" if len(rows) == 1 or zy != 0.0 else "assumed",
-                                  round(lift(gid, ps[0]) - zy, 4)))
+                                  round(lift(gid, ps[0]) - zy, 4), blk, prov,
+                                  None if ex is None else round(float(ex), 4)))
         parts = [part_of[q] for q in pids if q in part_of]
         rec = GroupRecord(gid, cls[gid], pids, rows, tuple(members),
                           tuple(sorted(p for p in pids if p in seat.adapted)), ends=en,

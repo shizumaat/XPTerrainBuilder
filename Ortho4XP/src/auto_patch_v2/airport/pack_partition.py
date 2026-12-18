@@ -880,6 +880,8 @@ def partition_pack(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
     counts["abutments"] = 0
     counts["pools"] = part.pools
     counts["structures"] = int(view.counts()["groups"])
+    counts["undrawn_rows"] = len(view.undrawn_rows)
+    counts["unlabelled_parts"] = int(view.unlabelled_parts)
     counts["pairs_tested"] = 0
     counts["pairs_unproved"] = 0
     geom = _LoadGeom(len(part.parts), MemberGeometries(recipes, cache),

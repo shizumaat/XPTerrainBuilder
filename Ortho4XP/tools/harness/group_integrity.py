@@ -31,11 +31,19 @@ Lines (hard unless marked):
   plan without them (the ``object_defs`` cut counts are printed).
 * ``G5`` storey bound -- group rows over one storey
   (``[building_pad] low_level_min_step_m``) from their authored landing with
-  no witness (member ``witness``; none on older plans).
+  no witness: a ground-picked step (provenance ``/ground`` or ``/agree``)
+  is witnessed; a step the FILES decided holds (owner RULINGS 2026-12-18b
+  (2), "hold and cut") so only its group's seat move (displacement less
+  ``excess_m``) is bounded; an undecided (``authored`` / ``none``) or an
+  older plan's row is bounded whole.
 * ``G6`` undecided (LISTED) -- members on ``authored`` provenance; on an
   older plan, the verify log's ``none`` steps.
 * ``G7`` contact closure -- plan ``contact_closure`` pairs over the storey
   bar; NOT MEASURED without it.
+* ``G8`` one group, one relation across tiles (owner 2026-12-18T07:01Z) --
+  a group written on two or more tiles whose G4 rows disagree with the plan
+  by more than :data:`RIGID_M` on any tile, or with any of its rows left to
+  the per-body chain on a tile (that tile seats them by its own mesh).
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
@@ -63,7 +71,8 @@ from drawn_observer import RIGID_M, zero_of  # noqa: E402  (review §4.4 G2's ba
 
 #: ``group_write._SEATED``: the record classes G4 writes at one zero
 SEATED = frozenset({"building", "isolated"})
-LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7")
+LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8")
+_PICKED = ("/ground", "/agree")
 HARD = frozenset(LINES) - {"G6"}
 _BREAKS = (0.1, 0.5)
 _STEP_RE = re.compile(r"\[groups\] g(\d+) root pid (\d+): steps (.*)$")
@@ -186,12 +195,16 @@ def _g2_g3(pr: Products, rows: list) -> tuple:
     for gid, row, _b, _dz, w, _m in rows:
         want[row][gid] = w
     res, rows3, bodies3, why3 = [], [], 0, collections.Counter()
+    tiles: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: [0.0, 0]))
     for tile, q in sorted(pr.placements.items()):
         for s in q.get("msl_seats", ()):
             rid = pr.row_id(tile, int(s["index"]))
             if s.get("why") == "group" and want.get(rid):
-                res.append((max(abs(float(s["elevation"]) - x) for x in want[rid].values()),
-                            rid))
+                d = max(abs(float(s["elevation"]) - x) for x in want[rid].values())
+                res.append((d, rid))
+                for g in want[rid]:
+                    t = tiles[g][tile]
+                    t[0] = max(t[0], d)
         for sp in q.get("splits", ()):
             rid = pr.row_id(tile, int(sp["placement"]["index"]))
             if rid not in want:
@@ -205,7 +218,11 @@ def _g2_g3(pr: Products, rows: list) -> tuple:
                 z, w = zero_of(b), want[rid].get(int(m.group(1)))
                 if z is not None and w is not None:
                     res.append((abs(z - w), f"{rid}:{b.get('body_id')}"))
+                    t = tiles[int(m.group(1))][tile]
+                    t[0] = max(t[0], abs(z - w))
             if not g4:
+                for g in want[rid]:
+                    tiles[g][tile][1] += 1
                 rows3.append(rid)
                 bodies3 += len(sp.get("bodies", ()))
                 for b in sp.get("bodies", ()):
@@ -216,7 +233,14 @@ def _g2_g3(pr: Products, rows: list) -> tuple:
           "worst": [{"row": k, "dz_m": round(v, 3)} for v, k in bad[:10]]}
     g3 = {"n": len(rows3), "measured": True, "bodies": bodies3,
           "by_seat": dict(why3.most_common(8)), "rows": rows3[:10]}
-    return g2, g3
+    span = {g: t for g, t in tiles.items() if len(t) > 1}
+    bad8 = [{"gid": g, "tiles": {k: {"max_dz_m": round(v[0], 3), "chain_rows": v[1]}
+                                 for k, v in sorted(t.items())}}
+            for g, t in sorted(span.items())
+            if any(v[1] for v in t.values()) or any(v[0] > RIGID_M for v in t.values())]
+    g8 = {"n": len(bad8), "measured": len(pr.placements) > 1, "spanning": len(span),
+          "worst": bad8[:10]}
+    return g2, g3, g8
 
 
 def _g4(pr: Products) -> dict:
@@ -235,19 +259,41 @@ def _g4(pr: Products) -> dict:
             "cuts_without_joint": len(unjoint), "continuous_steps": len(steps)}
 
 
+def _bounded(dz: float, m: dict, storey: float) -> "str | None":
+    """Why group row ``m`` (displacement ``dz``) fails the storey bound
+    (module doc, G5), else ``None``."""
+    if abs(dz) <= storey:
+        return None
+    p, ex = m.get("provenance"), m.get("excess_m")
+    if p is None:
+        return "unwitnessed"
+    if str(p).endswith(_PICKED):
+        return None
+    if p == "none" or str(p).startswith("authored") or ex is None:
+        return "undecided"
+    return "seat_move" if abs(dz - float(ex)) > storey else None
+
+
 def _g5(rows: list, storey: float) -> dict:
-    bad = sorted(((abs(dz), row, gid) for gid, row, _b, dz, _w, m in rows
-                  if abs(dz) > storey and not m.get("witness")), reverse=True)
+    why = [(_bounded(dz, m, storey), abs(dz), row, gid) for gid, row, _b, dz, _w, m in rows]
+    bad = sorted(((d, r, g, w) for w, d, r, g in why if w), reverse=True)
+    held = sum(1 for _g, _r, _b, _dz, _w, m in rows
+               if m.get("excess_m") is not None and abs(float(m["excess_m"])) > storey
+               and not str(m.get("provenance", "")).startswith("authored"))
     return {"n": len(bad), "measured": True, "rows": len(rows),
             "over_0.5": sum(1 for r in rows if abs(r[3]) > 0.5),
-            "over_2_storeys": sum(1 for d, _r, _g in bad if d > 2 * storey),
-            "worst": [{"row": r, "gid": g, "dz_m": round(d, 2)} for d, r, g in bad[:10]]}
+            "over_2_storeys": sum(1 for d, *_x in bad if d > 2 * storey),
+            "by_why": dict(collections.Counter(w for *_x, w in bad)),
+            "held_file_steps": held,
+            "worst": [{"row": r, "gid": g, "dz_m": round(d, 2), "why": w}
+                      for d, r, g, w in bad[:10]]}
 
 
 def _g6(pr: Products) -> dict:
     mems = [(m, g["gid"]) for g in _seated(pr.rebake) for m in g.get("members", ())]
     if any("provenance" in m for m, _g in mems):
-        prov = [f"g{g} {m['row']}" for m, g in mems if m.get("provenance") == "authored"]
+        prov = [f"g{g} {m['row']} {m['provenance']}" for m, g in mems
+                if m.get("provenance") == "none" or str(m.get("provenance")).startswith("authored")]
         return {"n": len(prov), "measured": True, "listed": prov[:20]}
     last = {}
     for lines in pr.logs.values():
@@ -271,9 +317,10 @@ def _g7(pr: Products, storey: float) -> dict:
 def card(pr: Products, storey: "float | None" = None) -> dict:
     storey = _storey_m() if storey is None else float(storey)
     rows = _group_rows(pr)
-    g2, g3 = _g2_g3(pr, rows)
+    g2, g3, g8 = _g2_g3(pr, rows)
     lines = {"G0": _g0(pr), "G1": _g1(rows, storey), "G2": g2, "G3": g3,
-             "G4": _g4(pr), "G5": _g5(rows, storey), "G6": _g6(pr), "G7": _g7(pr, storey)}
+             "G4": _g4(pr), "G5": _g5(rows, storey), "G6": _g6(pr), "G7": _g7(pr, storey),
+             "G8": g8}
     fail = [k for k in LINES if k in HARD and lines[k]["measured"] and lines[k]["n"]]
     return {"icao": pr.icao, "storey_m": storey, "rigid_m": RIGID_M,
             "plan_version": pr.rebake.get("version"), "tiles": sorted(pr.placements),

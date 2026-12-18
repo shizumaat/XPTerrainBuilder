@@ -177,7 +177,8 @@ def _rows(qs: _t.Sequence[int], where: _t.Mapping[int, tuple], area: _t.Mapping[
 def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, tuple],
                  zero: _t.Mapping[int, float], area: _t.Mapping[int, float],
                  where: _t.Mapping[int, tuple], found: "tuple | None", r: _t.Any,
-                 never: "frozenset[int]" = frozenset()) -> tuple[dict[int, float], int, _t.Any]:
+                 never: "frozenset[int]" = frozenset(),
+                 land: "_t.Mapping | None" = None) -> tuple[dict[int, float], int, _t.Any]:
     """``(pid -> lift, root part, _Choice)`` of one group: every part's member
     zero at its node's step plus its own zero, less the root part's
     (``group_blocks.choose``; ``found`` its ``(nodes, touches, contents)``,
@@ -187,6 +188,9 @@ def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, t
     if found is None:
         found = ({k: _gb.Node(k, sum(a for _h, _z, a, _d in v)) for k, v in rows.items()},
                  set(), {})
+    if land:
+        found = ({k: _dc.replace(n, land=land.get(k)) for k, n in found[0].items()},
+                 *found[1:])
     ch = _gb.choose(*found, r, never_root=_never_root(qs, node, area, never))
     # the root part: the root node's FIRST part.  THE FRAME'S FLOOR is the
     # root node's GROUND plus its floor datum (:func:`_over`): every row
@@ -354,6 +358,15 @@ class GroupFrames:
     root: _t.Mapping[int, int] = _dc.field(default_factory=dict)
     over: _t.Mapping[int, float] = _dc.field(default_factory=dict)
     msl: _t.Mapping[int, float] = _dc.field(default_factory=dict)
+    #: pid -> its BLOCK, the node it stands in (``unit:<i>`` an anchor
+    #: family, ``msl:<gid>`` the group's MSL rows; review
+    #: group-integrity-architecture-review-20261218 §4.1/§4.2)
+    block: _t.Mapping[int, str] = _dc.field(default_factory=dict)
+    #: ``(gid, block)`` -> ``(rule, excess)``: who placed the node
+    #: (``group_blocks.choose``: ``root``, a files' rule, ``/ground``,
+    #: ``authored``, ``authored/bound``) and its offset less its authored
+    #: relation to the root (m; ``None`` unread)
+    provenance: _t.Mapping[tuple, tuple] = _dc.field(default_factory=dict)
 
     def base(self, q: int, p_of: _t.Mapping[int, float]) -> float:
         """The height the zero of part ``q``'s member stands at: its
@@ -396,6 +409,8 @@ def frames_of(airport: _t.Any, law: _t.Any,
     never = _line_members(airport)
     lift: dict[int, float] = {}
     ref, root, over, steps = {}, {}, {}, {}
+    block: dict[int, str] = {}
+    prov: dict[tuple, tuple] = {}
     for g, qs in sorted(_by_group(groups).items()):
         qs = [q for q in qs if q in where]
         if not qs:
@@ -403,16 +418,42 @@ def frames_of(airport: _t.Any, law: _t.Any,
         rows, node, z = _rows(qs, where, area, msl, g)
         found = (_gb.nodes_of(rows, geometry, near, outline, r, dem)
                  if len(rows) > 1 and geometry is not None else None)
-        lf, rp, ch = _group_lifts(qs, rows, node, z, area, where, found, r, never)
+        lf, rp, ch = _group_lifts(qs, rows, node, z, area, where, found, r, never,
+                                  _lands(qs, node, where, p_of, msl, area))
         lift.update(lf)
         ref[g], root[g] = p_of[rp] - _root_agl(rp, node, where), rp
         over[g] = _over(qs, node, area, where, ch.root)
         steps.update({(g, k): (ch.offset[k], ch.rule[k], ch.picks.get(k)) for k in ch.offset
-                      if ch.rule.get(k) == "none" or abs(ch.offset[k]) > 1e-6
-                      or k in ch.picks})
+                      if ch.rule.get(k) == "none" or ch.rule.get(k, "").startswith("authored")
+                      or abs(ch.offset[k]) > 1e-6 or k in ch.picks})
+        block.update({q: f"{node[q][0]}:{node[q][1]}" for q in qs if q in node})
+        prov.update({(g, f"{k[0]}:{k[1]}"): (ch.rule.get(k, "none"), ch.excess.get(k))
+                     for k in ch.offset})
     return GroupFrames(lift, ref, {int(q): int(g) for q, g in groups.items()}, steps,
                        root, over, {q: msl[str(w[1].id)] for q, w in where.items()
-                                    if str(w[1].id) in msl})
+                                    if str(w[1].id) in msl}, block, prov)
+
+
+def _lands(qs: _t.Sequence[int], node: _t.Mapping[int, tuple], where: _t.Mapping[int, tuple],
+           p_of: _t.Mapping[int, float], msl: _t.Mapping[str, float],
+           area: _t.Mapping[int, float]) -> dict:
+    """node -> its DECLARED GROUND in MSL where the pack lands it
+    (``group_blocks.Node.land``): an anchor family's ``P - agl_m`` (its
+    ``anchor_z``), the MSL node's largest row's origin (:func:`_rows`' ``msl0``)."""
+    out: dict = {}
+    big: dict = collections.defaultdict(lambda: collections.defaultdict(float))
+    for q in qs:
+        k = node.get(q)
+        if k is None:
+            continue
+        _ui, m, _p, agl = where[q]
+        if k[0] == "msl":
+            big[k][str(m.id)] += float(area.get(q, 0.0))
+        elif q in p_of:
+            out.setdefault(k, float(p_of[q]) - float(agl))
+    for k, by in big.items():
+        out[k] = float(msl[max(by, key=lambda i: (by[i], i))])
+    return out
 
 
 def step_lines(icao: str, frames: "GroupFrames | None") -> list[str]:

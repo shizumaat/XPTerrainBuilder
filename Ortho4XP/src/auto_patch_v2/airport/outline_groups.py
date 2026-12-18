@@ -704,6 +704,9 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
                                   float(pl.contents_min_fraction)).items():
             lab[i] = lab[h]
             contents[i] = True
+    flaw = free_law()
+    solid = np.fromiter((flaw.solid(p) for p in parts), dtype=bool, count=n)
+    undrawn, unlabelled = _accounting(airport, owners, at, kind, lab, solid)
     # group ids: the pid of each group's first part
     key = np.where(lab > 0, lab, -(np.arange(n) + 1))
     first_of: dict[int, int] = {}
@@ -711,9 +714,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         first_of.setdefault(kk, i)
     gids = np.array([pids[first_of[kk]] for kk in key.tolist()], dtype=np.int64)
     gids[fence] = FREE
-    flaw = free_law()
     kd = np.full(n, THIN, dtype=np.int8)
-    solid = np.fromiter((flaw.solid(p) for p in parts), dtype=bool, count=n)
     kd[(kind != _on.RAILING) & (kind != _on.HANGING) & (kind != _on.SHEET) & solid] = SOLID
     kd[kind == _on.SHEET] = SHEET
     kd[fence] = LINE
@@ -758,7 +759,38 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
                   part_cells=_part_cells(nd, grid, pick, body_node[pick]))
     return FootprintView(pids, gids, kd, np.zeros(n, bool), contents, n_ground,
                          time.perf_counter() - t0, _star(pids, gids), bridged=True,
-                         chains=(), outline=out, riders=tuple(riders))
+                         chains=(), outline=out, riders=tuple(riders),
+                         undrawn_rows=undrawn, unlabelled_parts=unlabelled)
+
+
+def _accounting(airport: _t.Any, owners: _t.Sequence[_t.Any], at: _t.Mapping[str, int],
+                kind: np.ndarray, lab: np.ndarray, solid: np.ndarray
+                ) -> tuple[tuple[str, ...], int]:
+    """G0 ACCOUNTING (review group-integrity-architecture-review-20261218
+    §4.1): the member rows holding a SOLID part that drew no node -- a row
+    the node reader skipped though the partition read its geometry (#2445:
+    every re-baked ``.obj.anchor_bak`` row), an ``.agp`` ``OBJECT_MSL`` row
+    (left out by design) excepted -- and the solid parts of DRAWN rows no
+    node and no outline took (``kind`` unread, label 0).  Either would be a
+    group of one by the fallback below; the partition publishes both
+    (``counts``) and the products gate fails on them."""
+    from .pack import live_path_of
+    rows = {str(o.id): o for o in getattr(airport, "dsf_objects", ()) or ()}
+    undrawn: dict[str, None] = {}
+    unlabelled = 0
+    for i, m in enumerate(owners):
+        if not solid[i]:
+            continue
+        mid = str(m.id)
+        if mid not in at:
+            o = rows.get(mid)
+            res = str(getattr(o, "resolved_path", "") or "")
+            if not (getattr(o, "kind", "") == "OBJECT_MSL"
+                    and live_path_of(res).lower().endswith(".agp")):
+                undrawn.setdefault(mid)
+        elif kind[i] < 0 and lab[i] <= 0:
+            unlabelled += 1
+    return tuple(undrawn), unlabelled
 
 
 def _link_cells(masks: _t.Mapping[int, tuple], law: _t.Any

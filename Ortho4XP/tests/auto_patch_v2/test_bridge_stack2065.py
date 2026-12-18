@@ -640,3 +640,26 @@ def test_a_solid_the_carried_route_crosses_is_part_of_the_route_whatever_its_wid
     assert e.state == "graded" and "end_through_route_solid: H" in e.why
     short = [_way(-1, [(-20, 0), (0, 0), (20, 0)], railway="rail")]
     assert _end(_Obs(short, solids=[hider]), zero=5.0).state == "held"
+
+
+def test_a_graded_end_grades_off_under_its_own_deck_end():
+    """Owner 2026-12-18 "grading meets bridge ends smoothly" (KATL Bridge1
+    end b, 6.92 m over the DEM once no pad stands under it): under a KEPT
+    deck the ground comes off a graded end line at ``[design] bank_slope``
+    as far as the bank is wide outside it, never the gap in one step."""
+    end = StackEnd("D", "b", ((0.0, -4.0), (0.0, 4.0)), 0.0, (1.0, 0.0), 8.0, 2.0, "graded", "",
+                   ((0.0, 0.0), (60.0, 0.0)), 45.0, 0.05)
+    st = _stack([end], kind=KEPT, bridge="kept:D")
+    verts, faces = {}, {}
+    for x in (-1.5, -3.0, -20.0):
+        verts[len(verts)] = types.SimpleNamespace(xy=(x, 0.0), incident_faces=[0], dem_z=0.0)
+    faces[0] = types.SimpleNamespace(role="graded_strip", ref="stack_ground:x",
+                                     ring=tuple(verts), holes=())
+    pm = types.SimpleNamespace(faces=faces, vertices=verts, ring_vertices=lambda r: list(r),
+                               bridge_stacks=(st,))
+    rows = deck_stack_rows(pm, LAW, types.SimpleNamespace(deck_stacks=(st,)))
+    under = {pm.vertices[r.v].xy[0]: r for r in rows if "under its end" in r.source.inputs[2]}
+    slope, flush = float(LAW.tables.emit.design.bank_slope), float(BR.deck_flush_m)
+    assert sorted(under) == [-3.0, -1.5]
+    for x, r in under.items():
+        assert abs(r.hi - (10.0 + slope * x)) < 1e-9 and abs(r.hi - r.lo - flush) < 1e-9

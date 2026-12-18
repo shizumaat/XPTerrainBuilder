@@ -14,8 +14,11 @@ pavement ``pav202``'s within-shape pairs ran from 340.5 m over the bore's
 north wall to its floor, holding the floor at 339.75 m against the 5.1 m
 clearance's 337.55 m).
 
-Such a row keeps its kind and its source but is bounded at the WALL'S OWN
-HEIGHT (the bore's depth, ``Tunnel.depth_m``, else the bore law's
+A row is ACROSS the wall when one end is on the structure's floor (its
+ramp faces' vertices) and the other is not, and the segment between them
+runs inside one of its wall faces -- through the band, or along its end
+from crest to floor.  Such a row keeps its kind and its source but is
+bounded at the WALL'S OWN HEIGHT (the bore's depth, ``Tunnel.depth_m``, else the bore law's
 ``tunnel.mouth_depth_m``): the step across the wall may be up to the wall,
 never more.  A row through the MOUTH (the open end of the wall's U) crosses
 no wall face and is untouched: the road through the mouth is the ramp
@@ -33,63 +36,66 @@ from ..model.planar import PlanarMap
 __all__ = ["structure_wall_step", "GENERATORS"]
 
 #: the road, pavement and ribbon generators whose pair rows the wall
-#: separates (grade, cross-section, follower); a structure's own rows, the
-#: wall terrace's and the edge deck's state the step and are never touched
-GENERATORS = frozenset({"roads", "pavement_ceiling", "pavement_road_cap", "gap_follow",
-                        "proximity", "junction_mesh", "no_step"})
-#: how far inside a wall face a segment must reach to run through it (the
-#: identity grid's half, ``airport/wall_sides.WallSides.core``'s rule)
-_CORE_SHARE = 0.5
+#: separates (grade, cross-section, follower); airside rows (airside is
+#: king), a structure's own rows, the wall terrace's and the edge deck's are
+#: never touched
+GENERATORS = frozenset({"roads", "pavement_ceiling", "pavement_road_cap", "gap_follow"})
 
 
-def _walls(planar: PlanarMap, law: Law) -> list[tuple[_t.Any, float]]:
-    """``(core polygon, height m)`` per tunnel wall face (module doc)."""
+def _walls(planar: PlanarMap, law: Law) -> list[tuple[_t.Any, frozenset[int], float]]:
+    """``(wall face polygon, the structure's floor vertices, height m)``
+    per tunnel wall face (module doc)."""
     from shapely.geometry import Polygon
 
-    from .structures import wall_faces_of
+    from .structures import ramp_faces_of, wall_faces_of
     tunnels = tuple(getattr(planar, "structures", ()) or ())
     if not tunnels:
         return []
     bore = float(law.tables.structures.tunnel.mouth_depth_m)
-    grid = float(law.tables.emit.identity.min_distinct_spacing_m)
     by_id = {tn.id: tn for tn in tunnels}
+    floors = {tid: frozenset(v for f in faces for v in planar.ring_vertices(f.ring))
+              for tid, faces in ramp_faces_of(planar, tunnels).items()}
     out = []
     for tid, faces in wall_faces_of(planar, tunnels).items():
+        floor = floors.get(tid) or frozenset()
+        if not floor:
+            continue
         h = float(getattr(by_id[tid], "depth_m", 0.0) or 0.0) or bore
         for f in faces:
             ring = [planar.vertices[v].xy for v in planar.ring_vertices(f.ring)]
-            if len(ring) < 3:
-                continue
-            g = Polygon(ring)
-            core = (g if g.is_valid else g.buffer(0.0)).buffer(-_CORE_SHARE * grid)
-            if not core.is_empty:
-                out.append((core, h))
+            if len(ring) >= 3:
+                g = Polygon(ring)
+                out.append((g if g.is_valid else g.buffer(0.0), floor, h))
     return out
 
 
 def structure_wall_step(planar: PlanarMap, law: Law, cs: ConstraintSet
                         ) -> tuple[ConstraintSet, dict[str, int]]:
-    """Every :data:`GENERATORS` pair row through a structure's wall face,
-    bounded at the wall's height (module doc)."""
+    """Every :data:`GENERATORS` pair row from a structure's floor to a
+    vertex off it whose segment runs inside one of its wall faces, bounded
+    at the wall's height (module doc)."""
     walls = _walls(planar, law)
     rep = {"walls": len(walls), "bounded": 0}
     if not walls:
         return cs, rep
     from shapely.geometry import LineString
     from shapely.strtree import STRtree
-    tree = STRtree([g for g, _h in walls])
+    tree = STRtree([g for g, _f, _h in walls])
+    #: a segment "runs inside" a wall face past the identity grid's half
+    reach = 0.5 * float(law.tables.emit.identity.min_distinct_spacing_m)
     vx = planar.vertices
 
     def height(vs) -> float | None:
-        pts = [vx[v].xy for v in vs if v in vx]
         best = None
-        for i, a in enumerate(pts):
-            for b in pts[i + 1:]:
-                if a == b:
+        for i, a in enumerate(vs):
+            for b in vs[i + 1:]:
+                if a not in vx or b not in vx or vx[a].xy == vx[b].xy:
                     continue
-                for k in tree.query(LineString([a, b]), predicate="intersects"):
-                    h = walls[int(k)][1]
-                    best = h if best is None else max(best, h)
+                seg = LineString([vx[a].xy, vx[b].xy])
+                for k in tree.query(seg, predicate="intersects"):
+                    g, floor, h = walls[int(k)]
+                    if (a in floor) != (b in floor) and seg.intersection(g).length > reach:
+                        best = h if best is None else max(best, h)
         return best
     diffs = []
     for r in cs.diffs:

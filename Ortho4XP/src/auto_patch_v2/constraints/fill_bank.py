@@ -89,19 +89,28 @@ def _apron_toe(planar: PlanarMap, law: Law, airport: Airport):
 
 def _stack_toe(planar: PlanarMap, law: Law, airport: Airport):
     """``xy -> bool``: on a stack's toe (its ground outline's edge, off the
-    floor's keep), within the identity grid."""
+    floor's keep and off every rowed end's slab), within the identity grid.
+    The end line's flush band (``constraints/deck_stack`` R1) holds the slab:
+    a toe pin there held a corner at the lidar under a band it cannot meet
+    (MEASURED KATL Bridge6 kept stack dsf:obj31935, vertices 32192 / 32218
+    pinned 1.1 m under their end's band, the corner sag of 33.641493,
+    -84.449690)."""
     import shapely
 
-    from ..geom.deck_ground import ground_footprint
+    from ..geom.deck_ground import end_slab, ground_footprint
     from ..model.deck_stack import live_stacks
     stacks = live_stacks(tuple(getattr(airport, "deck_stacks", ()) or ()), planar)
     if not stacks:
         return lambda _xy: False
     grid = float(law.tables.emit.identity.min_distinct_spacing_m)
+    step = float(law.tables.structures.bridge.abutment_sample_step_m)
     lines = []
     for st in stacks:
         fp = ground_footprint(st, law)
-        lines.append(fp["outline"].boundary.difference(fp["keep"].buffer(grid)))
+        held = [fp["keep"]] + [end_slab(e, step) for e in st.rowed_ends()] \
+            + [slab for *_x, slab in fp["aprons"]]
+        lines.append(fp["outline"].boundary.difference(
+            shapely.union_all([g for g in held if not g.is_empty]).buffer(2.0 * grid)))
     toe = shapely.union_all(lines).buffer(grid)
     shapely.prepare(toe)
     return lambda xy: bool(shapely.contains_xy(toe, xy[0], xy[1]))

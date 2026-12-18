@@ -202,19 +202,11 @@ def _end_nodes(pieces: _t.Sequence[_t.Any], ks: _t.Sequence[int], end: _t.Abstra
     z0 = float(np.median([pieces[k].zero for k in ks]))
     datum = pieces[ks[0]].datum
     seats: dict[float, list] = {}
-    import os as _os
-    _dbg = _os.environ.get("O4_DBG_GW")
     for c, pc in enumerate(pieces):
         if (c in ks or pc.datum[:2] != datum[:2] or not _pids(pc) & end
                 or pc.body.body_class in ("basin", "line_segment")):
-            if _dbg and _pids(pc) & end and c not in ks:
-                print("DBGGW skip", pieces[ks[0]].name[-40:], pc.name[-40:], pc.body.body_class,
-                      "datum", pc.datum[:2] != datum[:2], round(pc.zero, 2), round(pc.datum[2], 2), round(z0, 2), round(datum[2], 2))
             continue
         at = _contact(pc, _polys_of(pc, xy), tree, deck, pieces, law.reach_m, authored=True)
-        if _dbg:
-            print("DBGGW cand", pieces[ks[0]].name[-40:], pc.name[-40:], pc.body.body_class, bool(at),
-                  round(pc.zero, 2), round(pc.datum[2], 2), round(z0, 2), round(datum[2], 2), _file(pc)[-30:])
         if at:
             seats.setdefault(round(pc.zero, 3), []).append((c, at))
     if not seats:
@@ -256,10 +248,5 @@ def guideway_groups(pieces: _t.Sequence[_t.Any], spans: _t.Sequence[tuple], xy: 
         riders = [k for k, pc in enumerate(pieces) if k not in skip and k not in ks
                   and (pc.frame, str(getattr(pc.body, "merged_into", "") or "")) in files]
         nodes = [n for e in ends for n in _end_nodes(pieces, ks, e, xy, law)]
-        import os as _os
-        if _os.environ.get("O4_DBG_GW"):
-            print("DBGGW span", name, "ks", len(ks), "ends", [len(e) for e in ends],
-                  "end pieces", [sum(1 for pc in pieces if _pids(pc) & e) for e in ends],
-                  "nodes", [(round(d, 2), pieces[c].name[-40:]) for d, _g, c in nodes])
         yield (f"{pieces[ks[0]].frame}|{name}", ks, nodes, riders,
                float(np.median([pieces[k].zero for k in ks])))

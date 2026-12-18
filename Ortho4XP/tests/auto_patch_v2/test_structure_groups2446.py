@@ -33,17 +33,20 @@ def _end(state, why=""):
 
 PLATES = {"deck1": (7.5, [], 0.0, "deck"), "wing1": (7.6, [], 0.0, "deck"),
           "over1": (0.0, [], 0.0, "overpass"), "portal": (0.1, [], 0.0, "portal_cut"),
-          "wall": (0.1, [], 0.0, "retaining"), "floor": (0.2, [], 0.0)}
+          "wall": (0.1, [], 0.0, "retaining"), "floor": (0.2, [], 0.0),
+          "wedge": (0.0, [], 0.0, "wall_top")}
 
 
 def test_b1_only_admitted_rows_are_structure_rows():
     kept = _fb("k1", ["kept1", "kept1_rider"], ["kept1"])
     other = _fb("k2", ["x"], ["x"])                    # its deck not published
     k = SR.kinds(PLATES, {"kept1": {}}, ({"id": "mouth", "seat": "portal floor"},
+                                         {"id": "face", "seat": "entrance face"},
                                          {"id": "fl", "seat": "object floor"}),
-                 (kept, other), "portal floor")
+                 (kept, other), ("portal floor", "entrance face"))
     assert k == {"deck1": "bridge", "wing1": "bridge", "over1": "bridge", "portal": "pit",
-                 "kept1": "bridge", "kept1_rider": "bridge", "mouth": "pit"}
+                 "wedge": "pit", "kept1": "bridge", "kept1_rider": "bridge", "mouth": "pit",
+                 "face": "pit"}
 
 
 def test_b3_free_standing_by_land_ends_and_taxiway_plates():

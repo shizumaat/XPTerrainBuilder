@@ -31,8 +31,10 @@ __all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "kinds", "free_standin
 #: the plate kinds a bridge reader publishes (``rebake_inputs`` deck,
 #: overpass and edge plates, ``cut_portal_seat`` cut bridge, ``free_bridge``)
 BRIDGE_PLATES = frozenset({"deck", "overpass", "edge", "cut_bridge", "free"})
-#: the plate kind of a portal in a cut (``cut_portal_seat.PORTAL_PLATE``)
-_PIT_PLATES = frozenset({"portal_cut"})
+#: the plate kinds of a tunnel's mouth: a portal in a cut
+#: (``cut_portal_seat.PORTAL_PLATE``) and a hung wedge wall flush with the
+#: airside over it (``hung_wall_seat.WALL_TOP_PLATE``)
+_PIT_PLATES = frozenset({"portal_cut", "wall_top"})
 #: the taxiway bridge's plate (``rebake_inputs.DECK_PLATE``): always free-standing
 _AIRSIDE_DECK = "deck"
 #: the end states of a LAND end (``model/deck_stack.END_STATES``): the bridge
@@ -50,11 +52,13 @@ def _plate_kind(v: _t.Any) -> str:
 
 
 def kinds(plates: _t.Mapping, free_decks: _t.Iterable, authored: _t.Iterable,
-          bridges: _t.Iterable = (), portal_seat: str = "") -> dict[str, str]:
+          bridges: _t.Iterable = (), pit_seats: _t.Collection[str] = ()) -> dict[str, str]:
     """B1: ``row -> "bridge" | "pit"`` of every structure row.  ``bridges``:
     the free and kept bridge records (``members``, ``deck_ids()``) whose
-    decks ``free_decks`` publishes; ``portal_seat``: the authored seat of a
-    portal's floor (``terrain_shaped.PORTAL_SEAT``)."""
+    decks ``free_decks`` publishes; ``pit_seats``: the authored seats of a
+    portal's floor and an entrance's face (``terrain_shaped.PORTAL_SEAT``,
+    ``ENTRANCE_SEAT``).  A trench object's floor is not one: its frame is
+    already the chain's (``group_write`` ``chain_frame``)."""
     out: dict[str, str] = {}
     for oid, v in plates.items():
         k = _plate_kind(v)
@@ -68,10 +72,9 @@ def kinds(plates: _t.Mapping, free_decks: _t.Iterable, authored: _t.Iterable,
         if pub & {str(i) for i in fb.deck_ids()}:
             out.update(dict.fromkeys((str(m) for m in getattr(fb, "members", ()) or ()),
                                      "bridge"))
-    if portal_seat:
-        for r in authored:
-            if r.get("seat") == portal_seat:
-                out.setdefault(str(r.get("id")), "pit")
+    for r in authored:
+        if r.get("seat") in pit_seats:
+            out.setdefault(str(r.get("id")), "pit")
     return out
 
 

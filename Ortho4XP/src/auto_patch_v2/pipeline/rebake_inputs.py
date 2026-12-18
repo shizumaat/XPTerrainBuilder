@@ -640,7 +640,8 @@ def _structure_records(airport, pm, plates, free_decks, authored) -> tuple:
     from ..model.deck_stack import live_stacks
     bridges = (tuple(getattr(pm, "free_bridges", ()) or ())
                + tuple(getattr(airport, "kept_bridges", ()) or ()))
-    structure = _sr.kinds(plates, free_decks, authored, bridges, _ts.PORTAL_SEAT)
+    structure = _sr.kinds(plates, free_decks, authored, bridges,
+                          (_ts.PORTAL_SEAT, _ts.ENTRANCE_SEAT))
     free = _sr.free_standing(plates, live_stacks(getattr(airport, "deck_stacks", ()) or (),
                                                  pm), bridges)
     records, classes, routed = _sr.apply(tuple(getattr(airport, "group_records", None) or ()),

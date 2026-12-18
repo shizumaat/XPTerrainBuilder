@@ -15,14 +15,15 @@ import json
 __all__ = ["group_rows", "print_groups"]
 
 _BRIDGE = frozenset({"deck", "overpass", "edge", "cut_bridge", "free"})
-_PIT = frozenset({"portal_cut"})
+_PIT = frozenset({"portal_cut", "wall_top"})
+_PIT_SEATS = frozenset({"portal floor", "entrance face"})
 
 
-def _kind(m: dict) -> "str | None":
+def _kind(m: dict, seat: str = "") -> "str | None":
     pk = m.get("plate_kind") or ""
     if pk in _BRIDGE or m.get("anchor_zero") is not None or m.get("free_bridge"):
         return "bridge"
-    return "pit" if pk in _PIT else None
+    return "pit" if pk in _PIT or seat in _PIT_SEATS else None
 
 
 def group_rows(path: str) -> list[dict]:
@@ -30,10 +31,11 @@ def group_rows(path: str) -> list[dict]:
     with open(path, encoding="utf-8") as fh:
         d = json.load(fh)
     by = {m["id"]: m for u in d.get("units", ()) for m in u["members"]}
+    seat = {str(r.get("id")): str(r.get("seat")) for r in d.get("authored_seats", ())}
     n_groups = collections.Counter(r for g in d.get("groups", ()) for r in g["rows"])
     out = []
     for g in d.get("groups", ()):
-        ks = {r: _kind(by.get(r, {})) for r in g["rows"]}
+        ks = {r: _kind(by.get(r, {}), seat.get(r, "")) for r in g["rows"]}
         if not any(ks.values()):
             continue
         rest = sum(1 for v in ks.values() if not v)

@@ -332,6 +332,56 @@ def test_a_span_steeper_than_the_rail_cap_is_refused_and_listed():
     assert sorted(d for d, _n in row["nodes"]) == [-1.0, 9.0]      # the end steps, listed
 
 
+def test_a_guideway_span_steeper_than_the_rail_cap_tilts_to_its_stations_and_is_listed(
+        monkeypatch):
+    # RULINGS 2026-12-17b AMENDED (owner 2026-12-18T07:01Z: "we should allow
+    # the steeper grade"): a guideway span (to_ground) meets both stations
+    # whatever the grade; any other deck over the cap is still refused
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    monkeypatch.setattr(DP, "_has_anim", lambda m: False)
+    monkeypatch.setattr(DP, "named_body", lambda m, b, **k: k)
+    ps, law = _gw_pieces(110.0), _gw_law()
+    xy = local_metres(_LA0, _LO0)
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    counts, table = {}, []
+    splits = [_Rec(_LA0, _LO0, 0.0, (None,)) for _ in range(3)]
+    ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
+                   None, counts, table, set())
+    assert DP._rail_span(ps, ks, xy)
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True,
+                   over_cap=DP._rail_span(ps, ks, xy))
+    (row,) = table
+    assert "refused" not in row and row["over_cap"] and row["grade"] > law.grade_max
+    assert counts["warp_guideway_over_cap"] == 1 and counts["deck_warp_groups"] == 1
+    track = dict(splits[1].bodies[0]["warp"])["track"]
+    assert abs(track[0][2] - (-1.0)) <= 0.05 and abs(track[-1][2] - 9.0) <= 0.05
+
+
+def test_a_guideway_span_of_building_bodies_keeps_the_rail_cap(monkeypatch):
+    # master ruling 2026-12-18 (lane lhecarail2): the over-cap tilt is for
+    # RAIL members only; a span whose plan is mostly building bodies (a
+    # terminal wing the link law read as a guideway) is refused over the cap
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    monkeypatch.setattr(DP, "_has_anim", lambda m: False)
+    monkeypatch.setattr(DP, "named_body", lambda m, b, **k: k)
+    ps, law = _gw_pieces(110.0), _gw_law()
+    ps[1] = dataclasses.replace(ps[1], body=NS(**{**vars(ps[1].body), "body_class": "building"}))
+    xy = local_metres(_LA0, _LO0)
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, _gw_spans(), xy, law, set())
+    assert not DP._rail_span(ps, ks, xy)
+    counts, table = {}, []
+    splits = [_Rec(_LA0, _LO0, 0.0, (None,)) for _ in range(3)]
+    ctx = DP._Pass(splits, ps, xy, lambda x, y: (_LA0 + y / _ML, _LO0 + x / _MO),
+                   None, counts, table, set())
+    DP._warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True,
+                   over_cap=DP._rail_span(ps, ks, xy))
+    (row,) = table
+    assert row["refused"] == "grade" and "over_cap" not in row
+    assert counts == {"warp_refused_grade": 1}
+
+
 @dataclasses.dataclass(frozen=True)
 class _Rec:
     lat: float
@@ -382,6 +432,7 @@ def test_a_station_of_another_anchor_gives_the_span_no_node():
     assert [c for _d, _g, c in nodes] == [0]       # warp_decks lists it: refused "nodes"
 
 
+
 # ── guideway misses spec 2026-12-17 rule J: one node per station; a line
 # with one station is held; an end read by its first part's group ──────
 
@@ -422,6 +473,23 @@ def test_j_an_end_is_read_by_the_group_holding_its_first_part():
     groups = {2: 50, 10: 77, 11: 77, 3: 3}
     ((name, span, ends),) = guideway_spans(plan, groups)
     assert span == {2} and ends == (frozenset({10, 11}), frozenset({3}))
+
+
+def test_j_a_region_meeting_four_stations_is_one_span_with_every_end():
+    # HECA (#2447): one link region touching four cores is cut once per
+    # pair, all into ONE group; the span keeps every station the verdicts
+    # name, never the first pair's alone (rule J: one node per station)
+    from auto_patch_v2.airport.connector_warp import guideway_spans
+    from auto_patch_v2.airport.footprint_connector import ConnectorVerdict
+
+    def v(a, b):
+        return ConnectorVerdict((2,), "", 200.0, a, b, 0.0, 0.0, False, False, False,
+                                guideway=True)
+    plan = NS(connectors=(v("g10", "g3"), v("g10", "g5"), v("g3", "g5"), v("g5", "g7")))
+    groups = {2: 50, 10: 10, 3: 3, 5: 5, 7: 7}
+    ((name, span, ends),) = guideway_spans(plan, groups)
+    assert name == "guideway:g50" and span == {2}
+    assert ends == (frozenset({10}), frozenset({3}), frozenset({5}), frozenset({7}))
 
 
 # ── rule J/K: a span with no node of its own is held with its LINE, else at
@@ -471,3 +539,32 @@ def test_jk_a_line_with_no_node_is_held_at_its_authored_zero(monkeypatch):
     assert got == [("unit:1|guideway:g2", [-6.0])] and table[0]["held"] == "authored"
     got, table = _held(monkeypatch, ps, spans, None)
     assert got == [] and table[0]["refused"] == "nodes"
+
+
+# ── #2447: a station G4 wrote (``written_pieces``) is read, never moved ──
+
+def test_a_station_g4_wrote_gives_its_node_and_is_never_a_span_body():
+    from auto_patch_v2.airport.connector_warp import guideway_groups
+    from auto_patch_v2.airport.touch_graph import local_metres
+    ps = _gw_pieces(102.0)
+    ps[2] = dataclasses.replace(ps[2], key=(-1, 0))      # station B: a row G4 wrote
+    spans = [("guideway:g2", frozenset({2, 3}), (frozenset({1}), frozenset({3})))]
+    (gid, ks, nodes, riders, z0), = guideway_groups(ps, spans, local_metres(_LA0, _LO0),
+                                                     _gw_law(), set())
+    assert ks == [1] and riders == []
+    assert sorted(round(d, 3) for d, _g, _c in nodes) == [-1.0, 1.0]
+
+
+def test_written_pieces_read_every_row_g4_wrote_at_its_written_zero():
+    from auto_patch_v2.airport import written_pieces as WP
+    parts = [NS(pid=7, comp=0, height_m=12.0, line=False, rings=[], base_y=0.0),
+             NS(pid=8, comp=1, height_m=1.0, line=False, rings=[], base_y=0.0)]
+    m = NS(id="dsf:obj5", resource="Airport/station.obj", parts=parts)
+    u = NS(id="unit:1", anchor=(_LA0, _LO0), agl_m=0.0, members=(m,))
+    seat = NS(placement=NS(index=5), bodies=(NS(components=(0, 1), surface_z=90.5, y_zero=0.0),))
+    cut = NS(placement=NS(index=5), bodies=(NS(components=(1,), surface_z=None, y_zero=0.0),))
+    rows = WP.seats(NS(units=(u,)), NS(frames=(seat,), splits=(cut,)))
+    assert [(r[2], [p.pid for p in r[3]]) for r in rows] == [(90.5, [7, 8])]
+    (pc,) = WP.pieces(rows, 2.0)
+    assert pc.key == (-1, 0) and pc.zero == 90.5 and pc.walled and pc.frame == "unit:1"
+    assert WP.seats(NS(units=(u,)), None) == ()

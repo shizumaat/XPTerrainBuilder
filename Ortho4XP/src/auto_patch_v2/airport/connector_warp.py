@@ -129,16 +129,20 @@ def connector_groups(pieces: _t.Sequence[_t.Any], keys: _t.Iterable[tuple[int, s
 
 
 def guideway_spans(plan: _t.Any, groups: _t.Mapping[int, int]) -> list[tuple]:
-    """``[(name, span pids, (end a pids, end b pids))]``: every cut
-    GUIDEWAY verdict stamped on ``plan`` (module doc), its parts the object
-    stage's group of the cut link (``groups``: ``footprint_view.cut_view``'s,
-    the link with its supports) and each end the parts of the group the
-    verdict names there."""
+    """``[(name, span pids, (end pids, ...))]``: every cut GUIDEWAY span
+    stamped on ``plan`` (module doc), its parts the object stage's group of
+    the cut link (``groups``: ``footprint_view.cut_view``'s, the link with
+    its supports) and each end the parts of the group a verdict names
+    there.  A link region meeting more than two stations is cut once per
+    pair of them, all into ONE group: that group is one span with every
+    station those verdicts name as its ends (rule J: one node per station,
+    never the first pair's alone)."""
     from .footprint_connector import verdicts_of
     by: dict[int, set[int]] = {}
     for p, g in groups.items():
         by.setdefault(int(g), set()).add(int(p))
-    out = []
+    out: list[tuple] = []
+    at: dict[int, int] = {}
     for v in verdicts_of(plan) or ():
         if v.solid or not getattr(v, "guideway", False) or not v.pids:
             continue
@@ -157,8 +161,14 @@ def guideway_spans(plan: _t.Any, groups: _t.Mapping[int, int]) -> list[tuple]:
                 n = None
             g = n if n in by else (groups.get(n) if n is not None else None)
             ends.append(frozenset(by.get(g, ())) if g is not None else frozenset())
-        if own is not None:
-            out.append((f"guideway:g{own}", frozenset(by.get(own, ())), tuple(ends)))
+        if own is None:
+            continue
+        if own in at:
+            name, span, had = out[at[own]]
+            out[at[own]] = (name, span, had + tuple(e for e in ends if e not in had))
+            continue
+        at[own] = len(out)
+        out.append((f"guideway:g{own}", frozenset(by.get(own, ())), tuple(ends)))
     return out
 
 
@@ -239,13 +249,16 @@ def guideway_groups(pieces: _t.Sequence[_t.Any], spans: _t.Sequence[tuple], xy: 
     kept whole, or its bodies in a deck group) yields ``ks`` empty and
     ``zero`` the count of bodies touching it, so the caller lists it."""
     for name, span, ends in spans:
+        # a read-only piece (key ``(-1, n)``: a row G4 wrote,
+        # ``written_pieces``) is a station, never a body of the span
         ks = [k for k, pc in enumerate(pieces)
-              if k not in skip and _pids(pc) and _pids(pc) <= span]
+              if k not in skip and pc.key[0] >= 0 and _pids(pc) and _pids(pc) <= span]
         if not ks:
             yield (name, [], [], [], float(sum(1 for pc in pieces if _pids(pc) & span)))
             continue
         files = {(pieces[k].frame, pieces[k].name) for k in ks}
         riders = [k for k, pc in enumerate(pieces) if k not in skip and k not in ks
+                  and pc.key[0] >= 0
                   and (pc.frame, str(getattr(pc.body, "merged_into", "") or "")) in files]
         nodes = [n for e in ends for n in _end_nodes(pieces, ks, e, xy, law)]
         yield (f"{pieces[ks[0]].frame}|{name}", ks, nodes, riders,

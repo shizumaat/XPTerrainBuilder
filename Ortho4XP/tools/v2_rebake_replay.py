@@ -860,7 +860,8 @@ def guideway_lines(table: dict) -> list[str]:
         if not r.get("guideway"):
             continue
         res = (f"refused {r['refused']}" if r.get("refused") else
-               f"held ({r['held']})" if r.get("held") else "warped")
+               f"held ({r['held']})" if r.get("held") else
+               "warped over cap" if r.get("over_cap") else "warped")
         nodes = " ".join(f"{d:+.3f}:{str(n)[:28]}" for d, n in r.get("nodes", ()))
         out.append(f"  GUIDEWAY {r.get('group')}: bodies {r.get('bodies', 0)} zero "
                    f"{r.get('zero', '-')} nodes [{nodes}] grade {r.get('grade', '-')} "

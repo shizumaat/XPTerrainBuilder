@@ -924,7 +924,9 @@ def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: 
             return np.asarray(many(e, n), dtype=float)
         return np.array([dem.z(float(a), float(b)) for a, b in zip(e, n, strict=True)])
     level = np.asarray(outline.level, dtype=float)
-    column = column_reader(getattr(outline, "support", ()) or (), ground)
+    from .flat_pack import drawn_level
+    column = column_reader(getattr(outline, "support", ()) or (), ground,
+                           drawn_level(airport, law))
     out: dict[int, tuple] = {}
     for gid in gids:
         got = outline.mask(gid)

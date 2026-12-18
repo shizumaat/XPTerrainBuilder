@@ -101,7 +101,16 @@ GRADE CAP.  The track's steepest grade, along it vertex to vertex, may
 not exceed ``grade_max`` (the rail ramp
 cap, ``[tunnel] rail_ramp_max_grade``, and never above ``[deck]
 shear_max_grade``); over it the group is not warped, keeps the zero its
-group gave it, and is listed.
+group gave it, and is listed.  A GUIDEWAY span is the exception (RULINGS
+2026-12-17b AMENDED, owner 2026-12-18T07:01Z: "the terrain does have a big
+change, and the objects are not designed accurately, so we should allow the
+steeper grade"): it tilts to its station nodes whatever the grade and is
+listed ``over_cap`` (``warp_guideway_over_cap``); between two nodes the
+bend keeps the cap where it can.  The exception is for RAIL members only
+(master ruling 2026-12-18 on lane lhecarail2): a span whose plan lies
+mostly on BUILDING bodies (an enclosed walkway or a terminal wing the link
+law read as a guideway, :func:`_rail_span`) keeps the cap and is refused
+over it, as every other deck.
 
 FEET (owner 2026-11-17T20:43Z: "a pier foot may stretch by at most
 3 m").  After the warp a group member's ground-contact foot floating more
@@ -755,13 +764,16 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
                cut_log: "_t.Mapping[int, tuple] | None" = None,
                write: bool = False,
                connectors: _t.Sequence[tuple[int, str]] = (),
-               guideways: _t.Sequence[tuple] = ()) -> tuple[list, list]:
+               guideways: _t.Sequence[tuple] = (),
+               written: _t.Sequence[tuple] = ()) -> tuple[list, list]:
     """``(splits, table)``: every connected group touching buildings at two
     levels warped (module doc), every cut GUIDEWAY span between the
     stations it meets (``guideways``: ``connector_warp.guideway_spans``)
     and every CONNECTOR the touch pass found between two seats
     (``connectors``: ``(record, body id)``, ``connector_warp``); one table
-    row per group it read."""
+    row per group it read.  ``written``: the rows G4 wrote
+    (``written_pieces.seats``), read as stations a span's end names, never
+    moved."""
     from .touch_graph import local_metres
     from .touch_seat import _recut, _renamed_riders
     splits = list(splits)
@@ -797,7 +809,8 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
     # guideway spec 2026-12-17 rule D (12-04c restored): a cut GUIDEWAY span
     # tilts between the stations it meets, under the rail cap
     if guideways:
-        _guideways(ctx, guideways, grouped, law)
+        from .written_pieces import pieces as _written
+        _guideways(ctx, guideways, grouped, law, _written(written, law.walled_m))
     # RULINGS 2026-11-18h (3): a connector between two seats, under the shear cap
     if law.connector_grade_max > 0.0 and connectors:
         from .connector_warp import connector_groups
@@ -827,16 +840,21 @@ class _Pass:
     changed: set
 
 
-def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _WarpLaw) -> None:
+def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _WarpLaw,
+               stations: _t.Sequence[_Piece] = ()) -> None:
     """Every cut GUIDEWAY span (rule D) warped between the nodes its ends
     give; with one node HELD there (rule J "one node"); with none, HELD
     with its LINE (rule J/K): at the median displacement of the nodes the
     rest of its line gives, else at its unit's authored zero (the ground at
     the unit's anchor plus its ``OBJECT_AGL``) -- never on its own ground;
-    a span with no body here is listed (rule E)."""
+    a span with no body here is listed (rule E).  ``stations``: the rows G4
+    wrote (``written_pieces``), read-only pieces after the chain's, so an
+    end G4 wrote gives its node."""
     from shapely.ops import unary_union
 
     from .connector_warp import guideway_groups, guideway_lines
+    if stations:
+        ctx = _dc.replace(ctx, pieces=list(ctx.pieces) + list(stations))
     pieces, xy, table, counts = ctx.pieces, ctx.xy, ctx.table, ctx.counts
     rows = []
     for row in guideway_groups(pieces, guideways, xy, law, grouped):
@@ -869,7 +887,8 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
                           "zero": round(z0, 3), "refused": "nodes"})
             counts["warp_refused_nodes"] = counts.get("warp_refused_nodes", 0) + 1
             continue
-        _warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True)
+        _warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True,
+                    over_cap=_rail_span(pieces, ks, xy))
         table[-1]["guideway"] = True
         if held:
             table[-1]["held"] = held
@@ -877,12 +896,24 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
                 table[-1]["held_d"] = round(nodes[0][0], 3)
 
 
+def _rail_span(pieces: _t.Sequence[_Piece], ks: _t.Sequence[int], xy: _t.Callable) -> bool:
+    """A guideway span of RAIL members (module doc, GRADE CAP): the larger
+    share of its bodies' plan is on bodies that are not ``building``."""
+    area = {True: 0.0, False: 0.0}
+    for k in ks:
+        a = sum(g.area for g, _p in _polys_of(pieces[k], xy))
+        area[pieces[k].body.body_class == "building"] += a
+    return area[False] > area[True]
+
+
 def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet: list,
-                z0: float, law: _WarpLaw, to_ground: bool = False) -> None:
+                z0: float, law: _WarpLaw, to_ground: bool = False,
+                over_cap: bool = False) -> None:
     """One group read and, unless refused, warped (module doc): its table
     row appended, its bodies written with their track in ``ctx.splits``;
     ``to_ground`` (a guideway span): its feet stretch to the ground with no
-    cap (module doc, FEET)."""
+    cap (module doc, FEET); ``over_cap`` (a guideway span of rail members,
+    :func:`_rail_span`): tilted to its nodes over the grade cap, listed."""
     splits, pieces, xy, xy_inv = ctx.splits, ctx.pieces, ctx.xy, ctx.xy_inv
     surface, counts, table, changed = ctx.surface, ctx.counts, ctx.table, ctx.changed
     row = {"group": gid, "bodies": len(ks), "zero": round(z0, 3),
@@ -905,7 +936,12 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
     if not why:
         g = _grade(track)
         row["grade"] = round(g, 4)
-        if g > law.grade_max:
+        if g > law.grade_max and over_cap:
+            # 12-17b AMENDED (owner 2026-12-18T07:01Z): a guideway span
+            # tilts to its station nodes whatever the grade; listed over it
+            row["over_cap"] = True
+            counts["warp_guideway_over_cap"] = counts.get("warp_guideway_over_cap", 0) + 1
+        elif g > law.grade_max:
             why = "grade"
     if why:
         row["refused"] = why

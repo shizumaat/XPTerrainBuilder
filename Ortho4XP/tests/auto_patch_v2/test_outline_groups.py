@@ -807,3 +807,31 @@ def test_a_standing_wall_joins_no_buildings_in_the_labels(tmp_path):
     assert ga != gb and v.outline.mask(ga)[2].sum() > v.outline.mask(gb)[2].sum()
     v = _walled(tmp_path, base=6.0)
     assert v.group_of()[2] != FREE
+
+
+@pytest.mark.parametrize("verdict", ["flat_assumed", "follows_terrain"])
+def test_a_level_built_packs_piers_reach_the_ground_they_were_drawn_on(tmp_path, verdict):
+    # owner RULINGS 2026-12-04c ("the pack expects level ground, but we have
+    # a slope"; HECA, issue #2447): the pack stood its piers on its anchor's
+    # zero; our ground under the track lies 15 m lower than under the
+    # stations, so on our ground every pier floats.  A pack built for a
+    # level airport (``flat_assumed``) reads them on the ground it drew them
+    # on: a line of piers, a guideway, cut; a pack that follows the terrain
+    # does not (its piers would have followed the slope)
+    from auto_patch_v2.model.airport import FlatPackVerdict
+    track = [("deck", [(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]),
+             ("piers", _piers(0.0, 9.0))]
+    objs = [("a", [STA_A], (), (0, 0)), *((n, b, (), (0, 0)) for n, b in track),
+            ("b", [STA_B], (), (0, 0))]
+    ap, units, _w, cache = _scene(tmp_path, objs,
+                                  lambda x, y: np.where((x > 42.0) & (x < 98.0), -15.0, 0.0))
+    ap.flat_pack = FlatPackVerdict(verdict, "seats", 0.95, 0.0, 15.0, {})
+    v, verdicts = _groups(ap, units, cache, split=True)
+    links = [q for _g, q in v.outline.links]
+    if verdict == "flat_assumed":
+        assert len(verdicts) == 1 and verdicts[0].guideway and not verdicts[0].solid
+        q = next(q for q in links if q.split)
+        assert q.column[3] >= 2 and q.column[2] <= 0.2       # a line of piers, open under
+    else:
+        assert not any(q.guideway for q in links)
+        assert all(q.column[3] == 0 for q in links if q.column)   # every pier floats

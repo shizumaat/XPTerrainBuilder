@@ -28,7 +28,7 @@ Lines the build reads (the gate adds G0, G4, G6-G8 off its products):
 Owner call 4 ("4. Yes"): in a user's build a group a hard line names is left
 exactly as the pack authored it (:func:`hold`) and named in the build log;
 in a strict build (``O4_AUTO_PATCH_STRICT``, every harness build: the
-integration) the airport's object stage fails (:class:`GroupIntegrityError`).
+integration) the airport's object stage fails (a ``RuntimeError``).
 
 Nothing here names a pack, an object or an airport.
 """
@@ -39,7 +39,7 @@ import dataclasses as _dc
 import os
 import typing as _t
 
-__all__ = ["RIGID_M", "PICKED", "GroupIntegrityError", "group_rows", "bounded", "g1",
+__all__ = ["RIGID_M", "PICKED", "group_rows", "g1",
            "g5", "check", "hold", "lines"]
 
 #: review §4.4 G2: the rigid-write bar (the drawn observer's O1 bar)
@@ -50,7 +50,7 @@ _BREAKS = (0.1, 0.5)
 _STRICT_ENV = "O4_AUTO_PATCH_STRICT"
 
 
-class GroupIntegrityError(RuntimeError):
+class _IntegrityError(RuntimeError):
     """A strict build's hard group-integrity line (owner call 4)."""
 
 
@@ -97,7 +97,7 @@ def g1(rows: list, storey: float) -> dict:
     return {"n": len(bad), "measured": True, "blocks": len(by), **over, "worst": worst}
 
 
-def bounded(dz: float, m: _t.Mapping, storey: float) -> "str | None":
+def _bounded(dz: float, m: _t.Mapping, storey: float) -> "str | None":
     """Why group row ``m`` (displacement ``dz``) meets the storey bound
     (module doc, G5): ``undecided`` (listed), ``unwitnessed`` (fails), else
     ``None``.  An older plan's row (no provenance) is bounded whole."""
@@ -114,7 +114,7 @@ def bounded(dz: float, m: _t.Mapping, storey: float) -> "str | None":
 
 def g5(rows: list, storey: float) -> dict:
     """G5 (module doc)."""
-    why = [(bounded(dz, m, storey), abs(dz), row, gid) for gid, row, _b, dz, _w, m in rows]
+    why = [(_bounded(dz, m, storey), abs(dz), row, gid) for gid, row, _b, dz, _w, m in rows]
     bad = sorted(((d, r, g, w) for w, d, r, g in why if w), reverse=True)
     held = sum(1 for _g, _r, _b, _dz, _w, m in rows
                if m.get("excess_m") is not None and abs(float(m["excess_m"])) > storey
@@ -197,7 +197,7 @@ def check(plan: _t.Any, gw: _t.Any, storey_m: float) -> dict:
     # an older plan's row (no provenance) is listed, never held
     failed |= {gid for gid, _r, _b, dz, _w, m in rows if storey_m > 0.0
                and m.get("provenance") is not None
-               and bounded(dz, m, storey_m) == "unwitnessed"}
+               and _bounded(dz, m, storey_m) == "unwitnessed"}
     return {"lines": L, "failed": sorted(failed), "rows": len(rows),
             "verdict": "FAIL" if failed else "PASS"}
 
@@ -209,7 +209,7 @@ def hold(plan: _t.Any, gw: _t.Any, card: _t.Mapping) -> _t.Any:
     if not card.get("failed"):
         return gw
     if os.environ.get(_STRICT_ENV) == "1":
-        raise GroupIntegrityError("group integrity: " + "; ".join(lines(card)[1:]))
+        raise _IntegrityError("group integrity: " + "; ".join(lines(card)[1:]))
     from ..model.placement import Kept
     from .dsf import row_of
     bad = set(card["failed"])

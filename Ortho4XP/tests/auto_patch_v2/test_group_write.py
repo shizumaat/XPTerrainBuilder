@@ -418,5 +418,5 @@ def test_the_group_integrity_check_holds_a_torn_group(monkeypatch):
     assert G.rest_of(torn, held).units == ()
     assert any("left as authored" in ln and "g1" in ln for ln in GI.lines(card))
     monkeypatch.setenv("O4_AUTO_PATCH_STRICT", "1")
-    with pytest.raises(GI.GroupIntegrityError):
+    with pytest.raises(RuntimeError, match="group integrity"):
         GI.hold(torn, gw, card)

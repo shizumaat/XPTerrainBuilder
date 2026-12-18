@@ -44,12 +44,13 @@ import typing as _t
 import numpy as np
 
 from .footprint_view import FREE, SOLID
+from .outline_decks import _Union
 
-__all__ = ["Merge", "merge", "union_masks"]
+__all__ = ["merge", "union_masks"]
 
 
 @_dc.dataclass(frozen=True)
-class Merge:
+class _Merge:
     """What :func:`merge` did: ``gid -> the group it joined`` (absent:
     kept), the parts' blocks (families over several groups only) and, per
     surviving merged group, the families that joined it (``unit:<i>``)."""
@@ -65,23 +66,6 @@ class Merge:
                 "multi_group_families": len(fam)}
 
 
-class _Union:
-    def __init__(self) -> None:
-        self.up: dict[int, int] = {}
-
-    def find(self, a: int) -> int:
-        self.up.setdefault(a, a)
-        while self.up[a] != a:
-            self.up[a] = self.up[self.up[a]]
-            a = self.up[a]
-        return a
-
-    def join(self, a: int, b: int) -> None:
-        ra, rb = self.find(a), self.find(b)
-        if ra != rb:
-            self.up[max(ra, rb)] = min(ra, rb)
-
-
 def _pieces(parts: _t.Sequence[_t.Any], touch_m: float) -> list[int]:
     """Each part's piece (0..): parts whose plans
     (``footprint_view._outlines``) come within ``touch_m`` are one piece."""
@@ -94,7 +78,7 @@ def _pieces(parts: _t.Sequence[_t.Any], touch_m: float) -> list[int]:
     a, b = shapely.STRtree(polys).query(polys, predicate="dwithin", distance=touch_m)
     u = _Union()
     for i, j in zip(a.tolist(), b.tolist(), strict=True):
-        u.join(i, j)
+        u.union(i, j)
     first: dict[int, int] = {}
     return [first.setdefault(u.find(i), len(first)) for i in range(len(parts))]
 
@@ -114,7 +98,7 @@ def _links(p: _t.Any, kd: int) -> bool:
 
 
 def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
-          touch_m: float) -> Merge:
+          touch_m: float) -> _Merge:
     """The groups one block spans, merged (module doc).  ``view`` the split
     footprint view, ``units`` the partition's units in partition order (the
     frame's ``unit:<i>``), ``joints`` the joint bodies' group ids."""
@@ -135,7 +119,7 @@ def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
             g = g_of[int(p.pid)]
             blocks[int(p.pid)] = f"unit:{ui}.{k}"
             if seen.setdefault(k, g) != g:
-                u.join(seen[k], g)
+                u.union(seen[k], g)
                 by[seen[k]].add(f"unit:{ui}")
                 by[g].add(f"unit:{ui}")
         for p in rows:
@@ -145,7 +129,7 @@ def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
     for g, fams in by.items():
         merged[u.find(g)] |= fams
     blocks = {p: (_rides(b, into) if "@g" in b else b) for p, b in blocks.items()}
-    return Merge(into, blocks, {g: tuple(sorted(v)) for g, v in merged.items()})
+    return _Merge(into, blocks, {g: tuple(sorted(v)) for g, v in merged.items()})
 
 
 def union_masks(masks: _t.Sequence[tuple]) -> tuple:

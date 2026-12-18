@@ -299,7 +299,7 @@ def census(stage: str, proto_dir: str, sites=(), probes=(), radius: float = 15.0
             links = []
             sub = raw.copy() * 0
             nxt = int(raw.max()) + 1 if len(raw) else 1
-            for g, (_lm, lk) in found.items():
+            for g, (_lm, lk, *_rest) in found.items():
                 for q in lk:
                     e, n = d.grid.centre(np.array([q.at[0]]), np.array([q.at[1]]), d.grid.step)
                     la, lo = to_ll(float(e[0]), float(n[0]))

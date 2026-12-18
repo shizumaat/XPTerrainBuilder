@@ -844,10 +844,10 @@ def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _Wa
         rows.append(row)
     line = guideway_lines(guideways)
     line_d: dict[int, list] = {}
-    for (_gid, ks, nodes, _r, _z0), li in zip(rows, line):
+    for (_gid, ks, nodes, _r, _z0), li in zip(rows, line, strict=False):
         if ks:
             line_d.setdefault(li, []).extend(d for d, _g, _c in nodes)
-    for (gid, ks, nodes, riders, z0), li in zip(rows, line):
+    for (gid, ks, nodes, riders, z0), li in zip(rows, line, strict=False):
         if not ks:                       # rule E: listed, never silent
             table.append({"group": gid, "bodies": 0, "guideway": True, "nodes": [],
                           "touching": int(z0), "refused": "bodies"})

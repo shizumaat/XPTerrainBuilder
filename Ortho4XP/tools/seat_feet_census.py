@@ -878,7 +878,8 @@ def declared_class(body: dict, warped: bool = False, strict: bool = False) -> st
     if strict:
         return "long_connector" if warped else ""
     if (warped or body.get("family_of") is not None or body.get("bridge_of") is not None
-            or "line segment" in why or "line bend" in why):
+            or "line segment" in why or "line bend" in why
+            or "line node" in why):
         return "long_connector"
     if body.get("connector_of") is not None:
         return "connector"

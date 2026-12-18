@@ -189,3 +189,18 @@ def test_a_group_new_only_by_its_key_is_counted_apart():
     gv = gctl["lines"]["O1_rigidity"]["values"]
     gv["g3"] = gv.pop("unit:0")
     assert len(OBS.moved(arm, gctl)) == 1 and OBS.rekeyed(arm, gctl) == []
+
+
+def test_a_rail_piece_is_no_foot():
+    # master ruling 2026-12-18 (d): a body the object stage warped onto
+    # its guideway line, or stood at its authored zero as a line node, is a
+    # deliberate rail move -- its deck-only cells are never read as feet
+    p, r = _plans()
+    deck = _body(45.01, 10.0, 120.0, ys=(8.0, 9.0))         # 28 m over the ground
+    p["splits"][2]["bodies"].append(deck)
+    assert OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"] == ["row:13"]
+    deck["warp"] = {"d": [0.5, 1.5], "feet": 0}
+    assert not OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"]
+    del deck["warp"]
+    deck["anchor_reason"] = "line node at its authored zero (guideway rule I) 120.00"
+    assert not OBS.card(p, r, _surface, _role)["lines"]["O6_foot_residual"]["failing"]

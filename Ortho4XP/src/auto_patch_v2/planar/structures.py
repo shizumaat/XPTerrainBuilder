@@ -261,8 +261,9 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     tid_deck: dict[str, _t.Any] = {}
     stats = StructureStats()
     odecks = object_decks(objects)
-    # #2062 R5 E′1: the decks with a bridge read (a stop is carried only by one)
-    deck_reads = DeckReads(airport, objects)
+    # #2062 R5 E′1: the decks with a bridge read (a stop is carried only by one),
+    # the map's hard-deck bridges among them
+    deck_reads = DeckReads(airport, objects, deck_bridges)
     clearance_m = float(law.tables.structures.bridge.clearance_m)
     tn = law.tables.structures.tunnel
     co = law.tables.structures.cutout

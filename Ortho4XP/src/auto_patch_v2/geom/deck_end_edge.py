@@ -66,32 +66,6 @@ def _run(hit: list[int], n: int) -> tuple[int, int]:
     return lo, hi
 
 
-def _line_normal(pts: list[XY], on: dict[int, list[XY]], ccw: bool):
-    """The end line's outward normal: its hit ring edges' normals, each
-    weighted by the run of the line's stations ALONG it (a lone station
-    round a corner runs nowhere), by the ring edge's length where no edge
-    carries a run; ``(None, None)`` where degenerate."""
-    n = len(pts)
-    acc = {"run": [0.0, 0.0], "len": [0.0, 0.0]}
-    for i, qs in on.items():
-        a, b = pts[i], pts[(i + 1) % n]
-        m = _normal(a, b, ccw)
-        if m is None:
-            continue
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        L = math.hypot(dx, dy)
-        ts = [((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L for q in qs]
-        for key, w in (("run", max(ts) - min(ts)), ("len", L)):
-            acc[key][0] += m[0] * w
-            acc[key][1] += m[1] * w
-    for key in ("run", "len"):
-        nx, ny = acc[key]
-        L = math.hypot(nx, ny)
-        if L > 1e-9:
-            return nx / L, ny / L
-    return None, None
-
-
 def end_edge(ring: _t.Sequence[XY], line: _t.Sequence[XY]) -> list[XY]:
     """The polyline of ``ring``'s side that end line ``line`` (its stations,
     in the ring's frame) lies on, corner to corner (module doc); ``[]``
@@ -103,23 +77,24 @@ def end_edge(ring: _t.Sequence[XY], line: _t.Sequence[XY]) -> list[XY]:
     area = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1]
                for i in range(n))
     ccw = area > 0.0
-    on: dict[int, list[XY]] = {}
-    for q in line:
-        i = min(range(n), key=lambda i, q=q: point_segment_m(q, pts[i], pts[(i + 1) % n]))
-        on.setdefault(i, []).append(q)
-    hit = sorted(on)
-    nx, ny = _line_normal(pts, on, ccw)
-    if nx is None:
+    hit = sorted({min(range(n), key=lambda i, q=q: point_segment_m(q, pts[i], pts[(i + 1) % n]))
+                  for q in line})
+    nx = ny = 0.0
+    for i in hit:
+        a, b = pts[i], pts[(i + 1) % n]
+        m = _normal(a, b, ccw)
+        if m is not None:
+            w = math.hypot(b[0] - a[0], b[1] - a[1])
+            nx, ny = nx + m[0] * w, ny + m[1] * w
+    L = math.hypot(nx, ny)
+    if L <= 1e-9:
         return []
+    nx, ny = nx / L, ny / L
 
     def facing(i: int) -> bool:
         m = _normal(pts[i % n], pts[(i + 1) % n], ccw)
         return m is None or m[0] * nx + m[1] * ny >= _FACING
 
-    # a station round the corner on a side that turns away is no side of
-    # the line's (KPHX TaxiwayBridgeA: one station 2.5 m down the west
-    # side took the whole 153 m side over the trench's wall as end edge)
-    hit = [i for i in hit if facing(i)] or hit
     lo, hi = _run(hit, n)
     steps = hi - lo
     while steps < n - 1 and facing(lo - 1):

@@ -1005,7 +1005,9 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any,
     area = {rename.get(k, k): v for k, v in area.items() if k >= 0 or k in rename}
     joints = {rename[tg] for tg, _e, _q in cut_parts if tg in rename} | {
         rename[tg] for tg in node_parts if tg in rename}
-    mg = _merge_blocks(airport, view, gids, masks, area, joints, law, units)
+    carriers = {rename[tg] for tg, _e, q in cut_parts
+                if tg in rename and not getattr(q, "guideway", False)}
+    mg = _merge_blocks(airport, view, gids, masks, area, joints, law, units, carriers)
     into = dict(mg.into)
     gids = np.array([into.get(g, g) for g in gids.tolist()], dtype=np.int64)
     rename = {k: into.get(v, v) for k, v in rename.items()}       # joints never merge
@@ -1046,14 +1048,14 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any,
 
 def _merge_blocks(airport: _t.Any, view: FootprintView, gids: np.ndarray, masks: dict,
                   area: dict, joints: set, law: _t.Any,
-                  units: "_t.Sequence[_t.Any] | None") -> _t.Any:
+                  units: "_t.Sequence[_t.Any] | None", carriers: set) -> _t.Any:
     """``group_identity.merge`` over the split ``gids``: the merged groups'
     masks and areas folded into the group they join (in place)."""
     from ..law.tables import footprint_touch_m
     from .group_identity import merge, union_masks
     if units is None:
         units = getattr(getattr(airport, "partition", None), "units", ()) or ()
-    mg = merge(_dc.replace(view, gids=gids), units, joints, footprint_touch_m(law))
+    mg = merge(_dc.replace(view, gids=gids), units, joints, footprint_touch_m(law), carriers)
     keep: dict[int, list[int]] = collections.defaultdict(list)
     for g, h in mg.into.items():
         keep[h].append(g)

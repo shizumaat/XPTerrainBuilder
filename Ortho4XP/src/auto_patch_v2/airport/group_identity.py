@@ -13,9 +13,13 @@ the family's SOLID parts (``footprint_view.SOLID``) whose plans come within
 ``[placement] footprint_touch_m`` of each other.  What never makes a block,
 so never joins two groups:
 
-* a JOINT body: a part of a cut link's own group or of a line node
-  (``outline_groups.split_links``: the guideway span, the long thin link --
-  the span is tilted between its stations, the stations stay apart);
+* a JOINT body that is a span: a part of a GUIDEWAY cut link's group or of
+  a line node (``outline_groups.split_links``; RULINGS 2026-12-17b: the
+  span is tilted between its stations, the stations stay apart).  Any
+  other cut link of the family (a skybridge, a walkway between two of its
+  buildings) CARRIES its pieces: its parts join the piece they touch, so
+  the groups at its two ends merge; the link keeps its own group (its cut
+  verdict) and rides the merged one;
 * a wall or a fence: a part the view reads as a free line (``FREE``: the
   outline nodes' FENCE, ``free_line``), or a part of a line-shaped file
   (``Part.line``, ``line_object``) STANDING on its own ground
@@ -98,26 +102,31 @@ def _links(p: _t.Any, kd: int) -> bool:
 
 
 def merge(view: _t.Any, units: _t.Sequence[_t.Any], joints: _t.AbstractSet[int],
-          touch_m: float) -> _Merge:
+          touch_m: float, carriers: _t.AbstractSet[int] = frozenset()) -> _Merge:
     """The groups one block spans, merged (module doc).  ``view`` the split
     footprint view, ``units`` the partition's units in partition order (the
-    frame's ``unit:<i>``), ``joints`` the joint bodies' group ids."""
+    frame's ``unit:<i>``), ``joints`` the joint bodies' group ids, of which
+    ``carriers`` (the non-guideway cut links) carry their pieces."""
     at = {int(p): i for i, p in enumerate(view.pids.tolist())}
     gids, kind = view.gids, view.kind
-    no = set(joints) | {FREE}
+    carry = set(carriers) & set(joints)
+    no = (set(joints) - carry) | {FREE}
     u = _Union()
     blocks: dict[int, str] = {}
     by: dict[int, set] = collections.defaultdict(set)
     for ui, un in enumerate(units):
         rows = [p for m in un.members for p in m.parts if int(p.pid) in at]
         g_of = {int(p.pid): int(gids[at[int(p.pid)]]) for p in rows}
-        if len(set(g_of.values()) - no) < 2:
+        if len(set(g_of.values()) - no - carry) < 2:
             continue
-        solid = [p for p in rows if g_of[int(p.pid)] not in no and _links(p, kind[at[int(p.pid)]])]
+        solid = [p for p in rows if g_of[int(p.pid)] not in no
+                 and _links(p, SOLID if g_of[int(p.pid)] in carry else kind[at[int(p.pid)]])]
         seen: dict[int, int] = {}
         for p, k in zip(solid, _pieces(solid, touch_m), strict=True):
             g = g_of[int(p.pid)]
             blocks[int(p.pid)] = f"unit:{ui}.{k}"
+            if g in carry:
+                continue
             if seen.setdefault(k, g) != g:
                 u.union(seen[k], g)
                 by[seen[k]].add(f"unit:{ui}")

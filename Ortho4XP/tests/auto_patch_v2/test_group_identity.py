@@ -68,6 +68,19 @@ def test_a_visible_gap_a_joint_a_wall_join_nothing():
     assert mg.into == {3: 1}
 
 
+def test_a_skybridge_of_the_file_carries_its_buildings_together():
+    """A non-guideway cut link of the family (a skybridge between two of its
+    buildings) carries its pieces: the end groups merge, the link keeps its
+    own group; a guideway span (a joint, no carrier) does not."""
+    a, s, b = _part(1, 0, 10), _part(2, 10, 20), _part(3, 20, 30)
+    mg = GI.merge(_view([a, s, b], [1, 9, 3], [SOLID, THIN, SOLID]), [_unit(a, s, b)],
+                  {9}, 0.5, carriers={9})
+    assert mg.into == {3: 1} and 9 not in mg.into
+    assert mg.blocks[1] == mg.blocks[2] == mg.blocks[3] == "unit:0.0"
+    mg = GI.merge(_view([a, s, b], [1, 9, 3]), [_unit(a, s, b)], {9}, 0.5, carriers=set())
+    assert not mg.into
+
+
 def test_union_masks():
     m1 = (0, 0, 1, 2, np.packbits(np.array([1, 0], bool)).tobytes())
     m2 = (1, 1, 1, 1, np.packbits(np.array([1], bool)).tobytes())

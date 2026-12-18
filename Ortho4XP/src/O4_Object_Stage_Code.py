@@ -242,6 +242,8 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.generated_tile",     # #2178: one tile's share of the recipe
     "auto_patch_v2.airport.ground_frame_riders",
     "auto_patch_v2.airport.ground_shell",
+    "auto_patch_v2.airport.group_identity",
+    "auto_patch_v2.airport.group_integrity",
     "auto_patch_v2.airport.group_write",       # beta12 G4: the rigid group writer
     "auto_patch_v2.airport.hanging_objects",
     "auto_patch_v2.airport.hung_rows",
@@ -377,6 +379,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.split_guard",
     "auto_patch_v2.airport.stage_cache",
     "auto_patch_v2.airport.stand_floor",
+    "auto_patch_v2.airport.structure_rows",
     "auto_patch_v2.airport.sunk_frame",
     "auto_patch_v2.airport.sunken_ramp",
     "auto_patch_v2.airport.terrain_base",
@@ -469,6 +472,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.model",
     "auto_patch_v2.model.airport",
     "auto_patch_v2.model.deck_piece",
+    "auto_patch_v2.model.deck_stack",
     "auto_patch_v2.model.floor_ground",
     "auto_patch_v2.model.foot_seat",
     "auto_patch_v2.model.frame",

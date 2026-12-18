@@ -55,10 +55,13 @@ def _products(tmp: Path, torn=True, off=True, chain=True, far=True, bak=True):
     for tile, plan in (("+33-113", t113), ("+33-112", t112)):
         d = tmp / tile
         d.mkdir(parents=True, exist_ok=True)
-        (d / "o4_v2_rebake_XTST.json").write_text(json.dumps(rebake))
-        (d / "o4_v2_placement_XTST.json").write_text(json.dumps(plan))
+        (d / "o4_v2_rebake_XTST.json").write_text(
+            json.dumps(rebake), encoding="utf-8", newline="\n")
+        (d / "o4_v2_placement_XTST.json").write_text(
+            json.dumps(plan), encoding="utf-8", newline="\n")
         (d / "auto_patch_verify_debug.log").write_text(
-            "  [XTST] [groups] g1 root pid 0: steps unit 2 none +0.00; unit 1 contents +0.00\n")
+            "  [XTST] [groups] g1 root pid 0: steps unit 2 none +0.00; unit 1 contents +0.00\n",
+            encoding="utf-8", newline="\n")
     return [str(tmp / "+33-112"), str(tmp / "+33-113")]
 
 
@@ -88,11 +91,11 @@ def test_witnessed_storey_and_plan_counters(tmp_path):
     dirs = _products(tmp_path, torn=False, off=False, chain=False, bak=False)
     for d in dirs:
         p = Path(d) / "o4_v2_rebake_XTST.json"
-        plan = json.loads(p.read_text())
+        plan = json.loads(p.read_text(encoding="utf-8"))
         # a ground-picked step is witnessed (provenance ``/ground``)
         plan["groups"][0]["members"][2].update(provenance="contact/ground", excess_m=4.0)
         plan["counts"] = {"undrawn_rows": 0, "unlabelled_parts": 2}
-        p.write_text(json.dumps(plan))
+        p.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
     c = GI.card(GI.load("XTST", dirs), storey=3.0)
     assert c["lines"]["G5"]["n"] == 0
     assert c["lines"]["G0"]["measured"] is True and c["lines"]["G0"]["n"] == 2
@@ -124,11 +127,11 @@ def test_g8_reads_each_groups_own_offset(tmp_path):
     dirs = _products(tmp_path, torn=False, off=False, chain=False, far=False, bak=False)
     for d in dirs:
         p = Path(d) / "o4_v2_rebake_XTST.json"
-        plan = json.loads(p.read_text())
+        plan = json.loads(p.read_text(encoding="utf-8"))
         plan["units"][0]["members"][0]["parts"].append([9, 0])
         plan["footprint_groups"].append([9, 7])
         plan["groups"].append(_group(7, 100.46, [("dsf:obj1", 0.0, [9])]))
-        p.write_text(json.dumps(plan))
+        p.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
     L = GI.card(GI.load("XTST", dirs), storey=3.0)["lines"]
     assert L["G8"]["n"] == 0 and L["G8"]["spanning"] == 1
     assert L["G2"]["n"] == 1 and L["G2"]["worst"][0]["dz_m"] == 0.46

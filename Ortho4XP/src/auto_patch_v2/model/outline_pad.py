@@ -123,9 +123,7 @@ def pad_pieces(airport: _t.Any, pads: _t.Iterable[tuple[str, _t.Any]],
     more than half of it.  A merged group's pieces keep their own pads
     (master ruling 2026-12-18 (b)): the pad stamp and the pad seat read the
     piece a pad is under."""
-    from shapely.strtree import STRtree
-
-    from ..geom.outline_pads import outline_polygon
+    from ..geom.outline_pads import outline_polygon, pads_on_pieces
     pads = list(pads)
     if not pads:
         return {}
@@ -135,18 +133,7 @@ def pad_pieces(airport: _t.Any, pads: _t.Iterable[tuple[str, _t.Any]],
     outs = [(g, q) for g, q in outs if q is not None and not q.is_empty]
     if not outs:
         return {}
-    polys = [q for _g, q in outs]
-    tree = STRtree(polys)
-    got: dict[str, Counter] = {}
-    for key, q in pads:
-        best, area = None, 0.0
-        for j in tree.query(q, predicate="intersects"):
-            a = polys[int(j)].intersection(q).area
-            if a > area:
-                best, area = int(j), a
-        if best is not None and area > 0.5 * q.area:
-            got.setdefault(key, Counter())[outs[best][0]] += q.area
-    return got
+    return pads_on_pieces(outs, pads)
 
 
 def outline_arm(airport: _t.Any, law: _t.Any, airside: _t.Any, to_xy: _t.Callable,

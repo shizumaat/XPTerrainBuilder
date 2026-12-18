@@ -4721,10 +4721,12 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
             "constraints.structure_wall_step constraints.structures constraints.airside_floor "
             "constraints.entrance_skirt constraints.survey_floor constraints.viaduct_floor")}))
 # (found by lane lretwall: stale since the 12-18a S2 bridge rows) the
-# structure rows' reader and the records it reads
+# structure rows' reader and the records it reads; (1.0.630 landing) the
+# group identity merge the outline groups read (RULINGS 2026-12-18b (3),
+# airport/group_identity)
 for _stage in ("road_profile", "channels", "classify", "shapes", "planar", "jetway_strip",
                "constraints.assembly", "verify", "emit", "solve", "late_solve", "late_cut"):
-    _more = "airport.structure_rows"
+    _more = "airport.structure_rows airport.group_identity"
     if _stage in ("road_profile", "jetway_strip"):
         _more += " model.deck_stack"
     if _stage == "road_profile":

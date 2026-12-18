@@ -112,6 +112,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.ground_shell",
     "auto_patch_v2.airport.group_blocks",  # group steps
     "auto_patch_v2.airport.group_frame",
+    "auto_patch_v2.airport.group_identity",
     "auto_patch_v2.airport.group_perimeter",  # group steps
     "auto_patch_v2.airport.group_routing",  # group_frame.frames_of reads the seat groups (lgroupheights S2)
     "auto_patch_v2.airport.hanging_objects",
@@ -198,6 +199,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.split_bar",
     "auto_patch_v2.airport.split_guard",
     "auto_patch_v2.airport.stand_floor",
+    "auto_patch_v2.airport.structure_rows",
     "auto_patch_v2.airport.sunk_frame",
     "auto_patch_v2.airport.sunken_ramp",
     "auto_patch_v2.airport.terrain_base",
@@ -286,6 +288,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.model",
     "auto_patch_v2.model.airport",
     "auto_patch_v2.model.deck_piece",
+    "auto_patch_v2.model.deck_stack",
     "auto_patch_v2.model.floor_ground",
     "auto_patch_v2.model.foot_seat",
     "auto_patch_v2.model.frame",

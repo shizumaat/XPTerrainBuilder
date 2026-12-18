@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import typing as _t
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
@@ -55,7 +55,7 @@ from shapely.strtree import STRtree
 from .parts import nonempty_polygon_parts
 
 __all__ = ["TAG", "COVER", "GroupOutline", "OutlineArm", "is_addition", "outline_additions",
-           "outline_polygon"]
+           "outline_polygon", "pads_on_pieces"]
 
 #: the id infix of an addition piece (``<cluster id>/+<k>``)
 TAG = "/+"
@@ -354,3 +354,22 @@ def keep_off_cells(pads: _t.Sequence[tuple], refs: _t.Collection[str], air: _t.S
         dropped += 1 if not keep else 0
         out.extend((ref if j == 0 else f"{ref}#{j}", q) for j, q in enumerate(keep))
     return out, dropped
+
+
+def pads_on_pieces(outs: _t.Sequence[tuple[int, _t.Any]],
+                   pads: _t.Iterable[tuple[str, _t.Any]]) -> dict[str, Counter]:
+    """``key -> Counter(piece -> m2)``: each pad polygon of ``pads`` on the
+    piece of ``outs`` (``(piece, outline polygon)``) that holds more than
+    half of it (``model/outline_pad.pad_pieces``, the geometry half)."""
+    polys = [q for _g, q in outs]
+    tree = STRtree(polys)
+    got: dict[str, Counter] = {}
+    for key, q in pads:
+        best, area = None, 0.0
+        for j in tree.query(q, predicate="intersects"):
+            a = polys[int(j)].intersection(q).area
+            if a > area:
+                best, area = int(j), a
+        if best is not None and area > 0.5 * q.area:
+            got.setdefault(key, Counter())[outs[best][0]] += q.area
+    return got

@@ -61,7 +61,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["CELL_M", "MAX_CELLS", "SKIN_M", "SHEET_STEP_M", "BEHIND_M", "WALL_M",
+__all__ = ["framed_map", "CELL_M", "MAX_CELLS", "SKIN_M", "SHEET_STEP_M", "BEHIND_M", "WALL_M",
            "SKIRT_M", "FLOOR_SUNKEN_MIN_M", "ROOFED_COVER_MIN", "FLAT_M",
            "KINDS", "Layers", "UndersideMap", "rasterise_layers",
            "cell_samples", "compose", "plan_grid", "ground_sheet", "interior_cells",
@@ -558,3 +558,29 @@ def underside(g: Layers, key: _t.Sequence[str], unit: str,
     return UndersideMap(tuple(key), str(unit), g, P, st["e"], st["n"], st["lo"], st["hi"],
                         st["h"], st["kind"], st["levels"], air, _interiors(g, P, st),
                         s["t"], s["t_from"], s["levels"], s["relief"], s["flat"])
+
+
+def _shift(airport: _t.Any, key: tuple, gid: int,
+           ref: "_t.Mapping[int, float] | None") -> float:
+    """The move of map ``key``'s heights into group ``gid``'s frame
+    (``airport/group_frame``, architecture review I1): its water layers'
+    frame ``zero`` less the group's ``P_ref``; 0 with either unread."""
+    w = (getattr(airport, "water", None) or {}).get(key)
+    if ref is None or gid not in ref or w is None or getattr(w, "zero", None) is None:
+        return 0.0
+    return float(w.zero) - float(ref[gid])
+
+
+def framed_map(airport: _t.Any, key: tuple, gid: int,
+               ref: "_t.Mapping[int, float] | None") -> tuple[_t.Any, float]:
+    """``(map, dz)``: underside map ``key`` and the move of its heights into
+    group ``gid``'s ONE frame (``airport/group_frame``, architecture review
+    I1; ``ref`` gid -> ``P_ref``, ``None``: the map's own frame, dz 0) -- a
+    several-family cluster read off its own framed map
+    (``WaterLayers.seat``).  The record's reads and the seat's
+    (``constraints/group_seat``) read one frame."""
+    m = (getattr(airport, "undersides", None) or {}).get(key)
+    if ref is None:
+        return m, 0.0
+    framed = getattr((getattr(airport, "water", None) or {}).get(key), "seat", None)
+    return (framed if framed is not None else m), _shift(airport, key, gid, ref)

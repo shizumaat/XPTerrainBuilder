@@ -510,10 +510,10 @@ def _record_maps(airport: _t.Any, recs: _t.Sequence[_t.Any]
                  ) -> tuple[dict, dict, dict]:
     """``(cells, stations, pid -> gid)`` of the seated groups' underside
     maps (``GroupRecord.under_keys``), every height in its group's ONE
-    frame, the record's (``underside_levels.framed_map``; RULINGS
+    frame, the record's (``geom/underside_map.framed_map``; RULINGS
     2026-12-04a pads from undersides, 12-17a: a block's floor stands at its
     step in the group, never at its own anchor's ground)."""
-    from ..airport.underside_levels import framed_map
+    from ..geom.underside_map import framed_map
     ref = getattr(getattr(airport, "group_frames", None), "ref", None)
     cells: dict[int, list] = {}
     stations: dict[int, list] = {}

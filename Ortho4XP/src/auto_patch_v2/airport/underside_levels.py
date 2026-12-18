@@ -50,7 +50,8 @@ import numpy as np
 
 # C1's ground line and the seat's root read live in ``geom/underside_map``
 # (the constraint layer reads them too); named here for this module's readers
-from ..geom.underside_map import ground_line, root_level  # noqa: F401
+# and so does a map in its group's frame (``framed_map``, the seat reads it)
+from ..geom.underside_map import _shift, framed_map, ground_line, root_level  # noqa: F401
 
 __all__ = ["SOURCE", "LEVEL_DZ", "LEVEL_MIN_M2", "MANY_LEVELS", "MANY_MIN_M2",
            "flat_levels", "framed_map", "ground_line", "group_contacts", "group_read",
@@ -131,32 +132,6 @@ def _map_cells(m: _t.Any) -> "tuple[np.ndarray, ...] | None":
     e, n = g.centres(ii, jj)
     return (np.asarray(e, float), np.asarray(n, float), np.asarray(h[ii, jj], float),
             tread[ii, jj], np.full(len(ii), float(g.step)))
-
-
-def _shift(airport: _t.Any, key: tuple, gid: int,
-           ref: "_t.Mapping[int, float] | None") -> float:
-    """The move of map ``key``'s heights into group ``gid``'s frame
-    (``airport/group_frame``, architecture review I1): its water layers'
-    frame ``zero`` less the group's ``P_ref``; 0 with either unread."""
-    w = (getattr(airport, "water", None) or {}).get(key)
-    if ref is None or gid not in ref or w is None or getattr(w, "zero", None) is None:
-        return 0.0
-    return float(w.zero) - float(ref[gid])
-
-
-def framed_map(airport: _t.Any, key: tuple, gid: int,
-               ref: "_t.Mapping[int, float] | None") -> tuple[_t.Any, float]:
-    """``(map, dz)``: underside map ``key`` and the move of its heights into
-    group ``gid``'s ONE frame (``airport/group_frame``, architecture review
-    I1; ``ref`` gid -> ``P_ref``, ``None``: the map's own frame, dz 0) -- a
-    several-family cluster read off its own framed map
-    (``WaterLayers.seat``).  The record's reads and the seat's
-    (``constraints/group_seat``) read one frame."""
-    m = (getattr(airport, "undersides", None) or {}).get(key)
-    if ref is None:
-        return m, 0.0
-    framed = getattr((getattr(airport, "water", None) or {}).get(key), "seat", None)
-    return (framed if framed is not None else m), _shift(airport, key, gid, ref)
 
 
 def group_contacts(airport: _t.Any, by_map: _t.Mapping[tuple, int],

@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import collections
 import dataclasses as _dc
-import os
 import typing as _t
 
 __all__ = ["RIGID_M", "PICKED", "group_rows", "g1",
@@ -47,7 +46,6 @@ RIGID_M = 0.01
 #: the provenance suffixes the ground witnessed (``group_blocks.WITNESSED``)
 PICKED = ("/ground", "/agree")
 _BREAKS = (0.1, 0.5)
-_STRICT_ENV = "O4_AUTO_PATCH_STRICT"
 
 
 class _IntegrityError(RuntimeError):
@@ -208,7 +206,10 @@ def hold(plan: _t.Any, gw: _t.Any, card: _t.Mapping) -> _t.Any:
     stays out of the chain; a strict build raises instead."""
     if not card.get("failed"):
         return gw
-    if os.environ.get(_STRICT_ENV) == "1":
+    # the ONE strict reader (``O4_Unpatched_Airports.strict``, its env
+    # ``O4_AUTO_PATCH_STRICT``): v2 reads no environment itself
+    from O4_Unpatched_Airports import strict
+    if strict():
         raise _IntegrityError("group integrity: " + "; ".join(lines(card)[1:]))
     from ..model.placement import Kept
     from .dsf import row_of

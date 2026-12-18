@@ -1399,9 +1399,6 @@ _BEYOND_SHARED: dict[str, tuple[str, ...]] = {
         "O4_Step_Overlap",
         "O4_Triangle_Binary",
         "O4_Triangle_IO",
-        # the object stage's group-integrity report lines (RULINGS
-        # 2026-12-18b (4)), outside its auto_patch-only key (#1901)
-        "auto_patch_v2.airport.group_integrity",
         # the object stage's pack-author choice (RULINGS 2026-11-11m (3)),
         # outside its auto_patch-only key (#1901)
         "o4_engine.xplane_root",

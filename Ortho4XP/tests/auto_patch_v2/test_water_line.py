@@ -215,11 +215,12 @@ def test_a_pier_foot_under_the_floor_area_is_never_the_root():
     hall = _box(0, 0, 40, 30, 0, 6)
     piers = [_box(x, 12, x + 2, 14, -20.13, 0) for x in (2, 12, 22, 32)]
     c = _cells(hall, *piers)
-    g = U._Grid(c)
     feet = np.full(16, -20.13)
-    assert U._root_off_small(c, g, feet, {**KW, "level_min_m2": 50.0}) == (0.0, 0)
-    assert U._root_off_small(c, g, np.r_[feet, np.zeros(60)], KW)[0] == 0.0
-    assert U._root_off_small(c, g, feet, {**KW, "level_min_m2": 10.0})[0] == -20.13
+    assert U._root_off_small(c, feet, {**KW, "level_min_m2": 50.0}) == (0.0, 0)
+    assert U._root_off_small(c, np.r_[feet, np.zeros(60)], KW)[0] == 0.0
+    assert U._root_off_small(c, feet, {**KW, "level_min_m2": 10.0})[0] == -20.13
+    car = _cells(_box(0, 0, 8, 5, -0.1, 1.5))               # one small piece: no neighbour
+    assert U._root_off_small(car, np.full(9, -0.1), KW)[0] == -0.1
 
 
 def test_a_ground_lined_root_is_judged_on_its_own_plane():
@@ -227,7 +228,6 @@ def test_a_ground_lined_root_is_judged_on_its_own_plane():
     its area is the 1.5 m plane's (kept, its evidence too); a small such
     plane is dropped and the read ends."""
     c = _cells(_box(0, 0, 40, 30, 1.5, 6))
-    g = U._Grid(c)
-    assert U._root_off_small(c, g, np.full(30, 1.5), KW) == (0.0, 30)
+    assert U._root_off_small(c, np.full(30, 1.5), KW) == (0.0, 30)
     c = _cells(_box(0, 0, 40, 30, 0, 6), _box(2, 2, 6, 6, 1.5, 1.7))
-    assert U._root_off_small(c, U._Grid(c), np.full(9, 1.5), KW) == (0.0, 0)
+    assert U._root_off_small(c, np.full(9, 1.5), KW) == (0.0, 0)

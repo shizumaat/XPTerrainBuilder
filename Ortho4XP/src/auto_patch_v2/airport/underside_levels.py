@@ -747,29 +747,27 @@ def _pad_read(c: _Water, gr: _Ground, ix: np.ndarray,
     return _Read(root, tuple(levels), tuple(rows), tuple(said))
 
 
-def _root_off_small(c: _Water, g: "_Grid", hs: np.ndarray, kw: _t.Mapping
-                    ) -> tuple[float, int]:
+def _root_off_small(c: _Water, hs: np.ndarray, kw: _t.Mapping) -> tuple[float, int]:
     """:func:`root_level` of the seat heights ``hs``, never on a piece under
     ``level_min_m2`` (RULINGS 2026-12-04a (3), applied by the master
     2026-12-18 with 12-17a AMENDED (7): a floored level under ~50 m2 joins
-    its neighbour's; a pier's foot is never the root).  A root whose plane
-    (the seat's plurality before the ground line) holds less of the
-    group's cells within ``split_m`` of it is dropped and the rest re-read;
-    with no seat height left the root is the authored ground (0, no
-    evidence).  A group
-    whose whole plan is under ``level_min_m2`` has no neighbour and keeps
-    its read."""
+    its neighbour's; a pier's foot is never the root).  The root's piece is
+    the group's cells within ``split_m`` of the seat's plurality plane
+    (read before the ground line).  Under the minimum, while the group's
+    other cells hold the minimum (a NEIGHBOUR: a car or a kiosk, all one
+    small piece, has none and keeps its read), the plane is dropped and
+    the rest of the seat re-read; with no seat height left the root is the
+    authored ground (0, no evidence)."""
     storey, split = float(kw["storey"]), float(kw["split_m"])
-    cell = g.s * g.s
+    area = np.asarray(c.step, dtype=float) ** 2
     small = float(kw["level_min_m2"]) - 1e-9
     got = root_level(hs, storey)
-    if len(c.h) * cell < small:
-        return got
     while True:
         # the plurality plane itself (``root_level`` with no storey: the
         # ground line may have moved the root off it) is the piece read
         plane = root_level(hs, 0.0)[0]
-        if int(np.sum(np.abs(c.h - plane) <= split)) * cell >= small:
+        near = np.abs(c.h - plane) <= split
+        if float(area[near].sum()) >= small or float(area[~near].sum()) < small:
             return got
         left = hs[np.abs(hs - plane) > split]
         if not len(left):
@@ -801,7 +799,7 @@ def group_read(c: _Water, seat: "_Contacts | None", kw: _t.Mapping,
                                            for p in held]), seat.e, seat.n)
                if held else np.zeros(len(seat.h), bool))
         hs = seat.h[~hit] if (~hit).any() else seat.h
-        got[:] = _root_off_small(c, gr.g, hs, kw)
+        got[:] = _root_off_small(c, hs, kw)
         return got[0]
     rd = _pad_read(c, gr, np.arange(len(c.h)), root_of, kw)
     how = ("none" if seat is None or not len(seat.h) else

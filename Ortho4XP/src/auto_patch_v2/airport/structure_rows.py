@@ -78,21 +78,18 @@ def kinds(plates: _t.Mapping, free_decks: _t.Iterable, authored: _t.Iterable,
     return out
 
 
-def free_standing(plates: _t.Mapping, stacks: _t.Iterable, bridges: _t.Iterable
-                  ) -> frozenset[str]:
-    """B3: the structure rows whose every end the bridge code read is a land
-    end (a stub listed past every road is not), and every taxiway deck
-    plate.  A row whose ends nobody read is not proven free-standing."""
-    ends: dict[str, list] = {}
-    for st in stacks:
-        for e in getattr(st, "ends", ()) or ():
-            ends.setdefault(str(st.bridge), []).append(e)
+def free_standing(plates: _t.Mapping, stacks: _t.Iterable) -> frozenset[str]:
+    """B3: the rows of every free or kept bridge stack whose every end the
+    bridge code read is a land end (a stub listed past every road is not),
+    and every taxiway deck plate.  A row whose ends nobody read is not
+    proven free-standing."""
     out = {str(k) for k, v in plates.items() if _plate_kind(v) == _AIRSIDE_DECK}
-    for fb in bridges:
-        es = ends.get(str(fb.id))
+    for st in stacks:
+        es = tuple(getattr(st, "ends", ()) or ())
         if es and all(e.state in LAND_ENDS and _STUB not in str(e.why) for e in es):
-            out |= {str(m) for m in getattr(fb, "members", ()) or ()}
-            out |= {str(i) for i in fb.deck_ids()}
+            out |= {str(m[0] if isinstance(m, (tuple, list)) else m)
+                    for m in getattr(st, "members", ()) or ()}
+            out |= {str(d.object_id) for d in getattr(st, "decks", ()) or ()}
     return frozenset(out)
 
 

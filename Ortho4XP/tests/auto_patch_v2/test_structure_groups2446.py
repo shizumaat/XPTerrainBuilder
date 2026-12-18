@@ -50,12 +50,13 @@ def test_b1_only_admitted_rows_are_structure_rows():
 
 
 def test_b3_free_standing_by_land_ends_and_taxiway_plates():
-    stacks = (NS(bridge="k1", ends=(_end("governing"), _end("graded"))),
-              NS(bridge="k2", ends=(_end("graded"), _end("listed", "end_beyond_reach"))),
-              NS(bridge="k3", ends=(_end("held"),)))
-    fbs = (_fb("k1", ["a", "a2"], ["a"]), _fb("k2", ["b"], ["b"]), _fb("k3", ["c"], ["c"]),
-           _fb("k4", ["d"], ["d"]))                    # k4: no end read
-    assert SR.free_standing(PLATES, stacks, fbs) == {"a", "a2", "deck1", "wing1"}
+    def st(rows, *ends):
+        return NS(members=tuple((r, "") for r in rows), ends=ends,
+                  decks=(NS(object_id=rows[-1]),))
+    stacks = (st(["a2", "a"], _end("governing"), _end("graded")),
+              st(["b"], _end("graded"), _end("listed", "end_beyond_reach")),
+              st(["c"], _end("held")), st(["d"]))           # d: no end read
+    assert SR.free_standing(PLATES, stacks) == {"a", "a2", "deck1", "wing1"}
 
 
 def test_b2_b4_one_authority_per_row():

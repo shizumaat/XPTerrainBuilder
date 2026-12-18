@@ -643,7 +643,7 @@ def _structure_records(airport, pm, plates, free_decks, authored) -> tuple:
     structure = _sr.kinds(plates, free_decks, authored, bridges,
                           (_ts.PORTAL_SEAT, _ts.ENTRANCE_SEAT))
     free = _sr.free_standing(plates, live_stacks(getattr(airport, "deck_stacks", ()) or (),
-                                                 pm), bridges)
+                                                 pm))
     records, classes, routed = _sr.apply(tuple(getattr(airport, "group_records", None) or ()),
                                          structure, free)
     icao = getattr(airport, "icao", "")

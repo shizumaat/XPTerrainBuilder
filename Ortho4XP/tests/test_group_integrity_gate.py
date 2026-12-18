@@ -98,3 +98,14 @@ def test_witnessed_storey_and_plan_counters(tmp_path):
     assert c["lines"]["G0"]["measured"] is True and c["lines"]["G0"]["n"] == 2
     assert c["fail"] == ["G0"]
     assert GI.card_lines(c)[-1].startswith("  verdict FAIL")
+
+
+def test_a_held_file_step_bounds_only_its_groups_seat_move():
+    """Owner RULINGS 2026-12-18b (2) "hold and cut": a step the files
+    decided holds (its excess is listed, not failed); the group's seat move
+    (displacement less the excess) is still bounded by a storey."""
+    rows = [(1, "r1", "unit:1", 4.0, 0.0, {"provenance": "contact/margin", "excess_m": 3.5}),
+            (1, "r2", "unit:2", 4.0, 0.0, {"provenance": "contact", "excess_m": 0.5}),
+            (1, "r3", "unit:3", 4.0, 0.0, {"provenance": "authored", "excess_m": 0.0})]
+    g5 = GI._g5(rows, 3.0)
+    assert g5["by_why"] == {"seat_move": 1, "undecided": 1} and g5["held_file_steps"] == 1

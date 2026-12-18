@@ -191,7 +191,8 @@ def fill_toe_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                 vx = planar.vertices[v]
                 if v in seen or vx.dem_z is None or not set(vx.incident_faces) <= bank:
                     continue
-                if on_toe is not None and not (on_toe(vx.xy, vx.dem_z) if is_ref is is_stack_ground_ref
+                stack = is_ref is is_stack_ground_ref
+                if on_toe is not None and not (on_toe(vx.xy, vx.dem_z) if stack
                                                else on_toe(vx.xy)):
                     continue
                 seen.add(v)

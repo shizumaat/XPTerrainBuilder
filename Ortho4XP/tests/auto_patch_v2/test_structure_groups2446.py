@@ -170,3 +170,16 @@ def test_a_floor_beside_an_airside_deck_leaves_the_bridge_to_its_deck():
     assert got.seats == (("road", "r.obj", 1.0),) and got.footprint is beside.footprint
     assert all(a is b for a, b in zip(rest, keep, strict=True)) and len(notes) == 1
     assert decks_frame_off([beside], [deck("road")], law)[0][0] is beside
+
+
+def test_a_row_in_no_group_with_a_taxiway_decks_plate_follows_the_deck():
+    """KPHX's bridge shadow sheets: in no group, they kept their own ground and
+    stood up to 4.5 m over the taxiway their deck carries."""
+    from auto_patch_v2.airport import group_write as GW
+    ctx = NS(rec_of={}, owned={})
+
+    def row(kind, line=False):
+        return NS(id="r", plate_kind=kind, parts=(NS(pid=1, line=line),))
+    assert GW._route(row("deck"), ctx) == GW._route(row("deck", True), ctx) == "chain_structure"
+    assert GW._route(row(""), ctx) == GW._route(row("overpass"), ctx) == "authored"
+    assert GW._route(row("", True), ctx) == "chain_line"

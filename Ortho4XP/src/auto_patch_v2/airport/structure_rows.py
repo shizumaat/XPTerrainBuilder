@@ -28,7 +28,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
-__all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "kinds", "free_standing",
+__all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "TAXIWAY_DECK", "kinds", "free_standing",
            "apply", "free_rows", "owned_rows", "bridge_pids", "row_pids",
            "hold_kept"]
 
@@ -40,9 +40,11 @@ BRIDGE_PLATES = frozenset({"deck", "overpass", "edge", "cut_bridge", "free"})
 #: airside over it (``hung_wall_seat.WALL_TOP_PLATE``); a retaining wall
 #: (``retaining_seat.RETAINING_PLATE``)
 _PIT_PLATES = frozenset({"portal_cut", "wall_top", "retaining"})
-#: always free-standing: the taxiway bridge's plate (``rebake_inputs.DECK_PLATE``)
-#: and a retaining wall's
-_FREE_PLATES = frozenset({"deck", "retaining"})
+#: the taxiway bridge's plate (``rebake_inputs.DECK_PLATE``): the frame of an
+#: airside hard-deck bridge, every row of it
+TAXIWAY_DECK = "deck"
+#: always free-standing: the taxiway bridge's plate and a retaining wall's
+_FREE_PLATES = frozenset({TAXIWAY_DECK, "retaining"})
 from ..model.deck_stack import LAND_ENDS  # noqa: E402  (B3's land ends, one reading)
 #: a free-standing structure row's relation in a mixed group (B4)
 FREE_RELATION = "structure"

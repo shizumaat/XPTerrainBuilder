@@ -92,6 +92,7 @@ from ..model.placement import Anchor, Body, Kept, MslSeat, PlacementRef, Split
 from .dsf import row_of
 from .group_integrity import RIGID_M
 from .placement_boxes import hull_of
+from .structure_rows import TAXIWAY_DECK
 from .touch_graph import VETO_M
 
 __all__ = ["TAG", "MSL_WHY", "GroupWrite", "write_groups", "rest_of", "without_rows",
@@ -446,6 +447,9 @@ def _route(m: _t.Any, ctx: _Ctx) -> str:
         return "chain_unseated"
     if rigid:
         return "rigid"
+    if getattr(m, "plate_kind", "") == TAXIWAY_DECK:
+        # B4 for a row in no group: the bridge's own sheet hangs under its deck
+        return "chain_structure"
     if any(p.line for _r, p in cls):
         return "chain_line"
     return "authored"

@@ -122,9 +122,12 @@ def apply(records: _t.Sequence, structure: _t.Mapping[str, str],
 def free_rows(records: _t.Iterable) -> frozenset[str]:
     """The rows B4 routed out of their mixed group (the published records'
     :data:`FREE_RELATION` members): G4 leaves them to the chain, and the
-    chain seats them by their own class, never by that group's zero."""
-    return frozenset(str(m.row) for r in records for m in r.members
-                     if m.relation == FREE_RELATION)
+    chain seats them by their own class, never by that group's zero.
+    ``records``: the group records, or their published mappings."""
+    def get(o: _t.Any, k: str) -> _t.Any:
+        return o.get(k) if isinstance(o, _t.Mapping) else getattr(o, k)
+    return frozenset(str(get(m, "row")) for r in records for m in get(r, "members") or ()
+                     if get(m, "relation") == FREE_RELATION)
 
 
 def bridge_pids(airport: _t.Any, planar: _t.Any = None) -> frozenset[int]:

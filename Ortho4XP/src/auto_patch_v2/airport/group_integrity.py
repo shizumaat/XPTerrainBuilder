@@ -19,7 +19,7 @@ Lines the build reads (the gate adds G0, G4, G6-G8 off its products):
   by more than the visibility bar G4 joins a row's bodies within (I3,
   RULINGS 2026-12-08b (3));
 * G3 ONE WRITER -- a row holding a seated group's part left to the chain
-  (``GroupWrite.chained``);
+  (``GroupWrite.chained``), a free-standing structure row (B4) aside;
 * G5 STOREY BOUND (12-18b (6) as the master applies it, (i)) -- the group's
   seat is a witness: an undecided row (``authored`` / ``none``) whose
   group's seat moved it over a storey is LISTED; a step no witness placed
@@ -61,14 +61,19 @@ def _seated(groups: _t.Iterable[_t.Mapping]) -> list:
 def group_rows(groups: _t.Iterable[_t.Mapping], units: _t.Iterable[_t.Mapping]) -> list:
     """``[(gid, row, block, displacement, want, member)]`` of every seated
     group row whose family ``units`` names (record and unit mappings as the
-    rebake plan publishes them); ``want = z0 + offset_m``."""
+    rebake plan publishes them); ``want = z0 + offset_m``.  A free-standing
+    structure row (``structure_rows.free_rows``, owner RULINGS 2026-12-18a
+    B4) is no group row: the bridge code seats it, never the group's zero."""
+    from .structure_rows import free_rows
+    groups = list(groups)
+    free = free_rows(groups)
     um = {m["id"]: u for u in units for m in u.get("members", ())}
     out = []
     for g in _seated(groups):
         z0 = float(g["seat"]["z0"])
         for m in g.get("members", ()):
             u = um.get(m["row"])
-            if u is None:
+            if u is None or m["row"] in free:
                 continue
             land = float(u["anchor_z"]) + float(u.get("agl_m") or 0.0)
             want = z0 + float(m.get("offset_m") or 0.0)
@@ -144,9 +149,8 @@ def _g2(rows: list, gw: _t.Any, paved: _t.AbstractSet[int]) -> dict:
     from .dsf import row_of
     from .group_write import _BAR_M, _BAR_PAVE_M, MSL_WHY, reason_of
     want: dict = collections.defaultdict(dict)
-    for gid, row, _b, _dz, w, m in rows:
-        if m.get("relation") != "structure":
-            want[row][gid] = w
+    for gid, row, _b, _dz, w, _m in rows:
+        want[row][gid] = w
     by_idx = {row_of(r)[1]: r for r in want if row_of(r)[0] is None}
     bad = []
     for s in getattr(gw, "msl", ()) or ():
@@ -213,9 +217,11 @@ def hold(plan: _t.Any, gw: _t.Any, card: _t.Mapping) -> _t.Any:
         raise _IntegrityError("group integrity: " + "; ".join(lines(card)[1:]))
     from ..model.placement import Kept
     from .dsf import row_of
+    from .structure_rows import free_rows
     bad = set(card["failed"])
     groups, _u = _plan_maps(plan)
-    ids = {m["row"] for g in groups if int(g["gid"]) in bad for m in g.get("members", ())}
+    ids = ({m["row"] for g in groups if int(g["gid"]) in bad for m in g.get("members", ())}
+           - free_rows(groups))        # B4: the bridge code's, whatever its group does
     res = {str(m.id): m.resource for u in plan.units for m in u.members}
     idx = {row_of(i)[1]: i for i in ids if row_of(i)[0] is None and row_of(i)[1] is not None}
     keep = lambda i: i not in idx                      # noqa: E731

@@ -432,3 +432,33 @@ def test_a_free_standing_structure_row_of_a_mixed_group_goes_to_the_chain():
                      M.Member("dsf:obj1", (2,), "rigid", "exact", 0.0)))])
     gw = G.write_groups(plan, _dump(2), _flat(80.0), tol_m=0.25, reach_m=50.0)
     assert gw.counts["g4_chain_structure"] == 1 and gw.taken_ids == {"dsf:obj1"}
+
+
+def test_g3_leaves_a_free_standing_structure_row_and_no_other(monkeypatch):
+    """G3 and B4 agree (owner 2026-12-19T01:17Z, KPHX's taxiway decks: the
+    strict build wrote no object at all): a free-standing structure row on
+    the chain is no hard line and is never held with its group; any other
+    row of a seated group left to the chain still fails it."""
+    from auto_patch_v2.airport import group_integrity as GI
+    unit = Unit("unit:0", _LL, 0.0, (_member(0, [_part(1)]), _member(1, [_part(2)])),
+                anchor_z=80.0)
+    rec = _rec(1, (1, 2), z0=88.0, off=((0, 0.0), (1, 0.0)))
+    free = _plan([unit], [dataclasses.replace(rec, members=(
+        M.Member("dsf:obj0", (1,), "structure", "exact", 0.0),
+        M.Member("dsf:obj1", (2,), "rigid", "exact", 0.0)))])
+    kw = dict(tol_m=0.25, reach_m=50.0)
+    gw = G.write_groups(free, _dump(2), _flat(80.0), **kw)
+    assert gw.chained == (("dsf:obj0", "chain_structure"),)
+    card = GI.check(free, gw, 3.0)
+    assert card["verdict"] == "PASS" and card["rows"] == 1 and card["lines"]["G3"]["n"] == 0
+    # its group held for another line: the bridge row stays the chain's
+    monkeypatch.delenv("O4_AUTO_PATCH_STRICT", raising=False)
+    held = GI.hold(free, gw, {**card, "failed": [1]})
+    assert [k.index for k in held.kept] == [1] and "dsf:obj0" not in held.taken_ids
+    # a pack cut's frame row of the same group, not free-standing, on the chain
+    framed = dataclasses.replace(_plan([unit], [rec]), authored_seats=(
+        {"id": "dsf:obj0", "elevation": 79.0, "seat": "object floor frame"},))
+    gw = G.write_groups(framed, _dump(2), _flat(80.0), **kw)
+    assert gw.chained == (("dsf:obj0", "chain_frame"),)
+    card = GI.check(framed, gw, 3.0)
+    assert card["failed"] == [1] and card["lines"]["G3"]["n"] == 1

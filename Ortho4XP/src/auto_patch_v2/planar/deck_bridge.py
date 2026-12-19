@@ -193,10 +193,19 @@ def _signature_plate(decks) -> list[tuple[float, float, float]]:
     (``DeckPlate.stations``, the near-horizontal faces of the deck plane
     along its axis).  Without it :func:`_frames` admitted a signature deck
     and the reading dropped it unread (KPHX's taxiway bridges, owner
-    2026-12-18T07:01Z)."""
-    return [(float(x), float(y), float(h)) for d in decks
-            if str(getattr(d, "deck_kind", "") or "") == "signature"
-            for (x, y), h in getattr(getattr(d, "deck_plate", None), "stations", ()) or ()]
+    2026-12-18T07:01Z).  A face standing over the deck plane is a kerb or a
+    parapet, no driven top (KPHX TaxiwayBridgeC: the deck at y 5.73, its
+    kerb 6.45); a deck authored on a grade (``DeckPlate.surface``, #2086) has
+    no one plane and keeps every station."""
+    out = []
+    for d in decks:
+        pl = getattr(d, "deck_plate", None)
+        if pl is None or str(getattr(d, "deck_kind", "") or "") != "signature":
+            continue
+        top = math.inf if pl.surface is not None else float(pl.deck_top_y)
+        out += [(float(x), float(y), float(h)) for (x, y), h in pl.stations or ()
+                if float(h) <= top + 1e-6]
+    return out
 
 
 def _hard_plate(cache, decks) -> bool:

@@ -18,6 +18,9 @@ row, read once where the planar stage publishes its seats
 * B4 A FREE-STANDING row's member in a mixed group takes the relation
   :data:`FREE_RELATION`: G4 routes it to the chain (``group_write._route``)
   and every other row of the group stays as written.
+* A RETAINING WALL's row (``retaining_seat``'s plate: its retained line on
+  the ground it holds back) is kind ``pit`` and always free-standing: no
+  group moves it (``docs/specs/retaining-wall-seat-spec-20261219.md`` §3 O).
 
 Nothing here names an airport, a pack or a resource; no threshold."""
 from __future__ import annotations
@@ -33,10 +36,12 @@ __all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "kinds", "free_standin
 BRIDGE_PLATES = frozenset({"deck", "overpass", "edge", "cut_bridge", "free"})
 #: the plate kinds of a tunnel's mouth: a portal in a cut
 #: (``cut_portal_seat.PORTAL_PLATE``) and a hung wedge wall flush with the
-#: airside over it (``hung_wall_seat.WALL_TOP_PLATE``)
-_PIT_PLATES = frozenset({"portal_cut", "wall_top"})
-#: the taxiway bridge's plate (``rebake_inputs.DECK_PLATE``): always free-standing
-_AIRSIDE_DECK = "deck"
+#: airside over it (``hung_wall_seat.WALL_TOP_PLATE``); a retaining wall
+#: (``retaining_seat.RETAINING_PLATE``)
+_PIT_PLATES = frozenset({"portal_cut", "wall_top", "retaining"})
+#: always free-standing: the taxiway bridge's plate (``rebake_inputs.DECK_PLATE``)
+#: and a retaining wall's
+_FREE_PLATES = frozenset({"deck", "retaining"})
 from ..model.deck_stack import LAND_ENDS  # noqa: E402  (B3's land ends, one reading)
 #: a free-standing structure row's relation in a mixed group (B4)
 FREE_RELATION = "structure"
@@ -76,9 +81,9 @@ def kinds(plates: _t.Mapping, free_decks: _t.Iterable, authored: _t.Iterable,
 def free_standing(plates: _t.Mapping, stacks: _t.Iterable) -> frozenset[str]:
     """B3: the rows of every free or kept bridge stack whose every end the
     bridge code read is a land end (a stub listed past every road is not),
-    and every taxiway deck plate.  A row whose ends nobody read is not
+    and every taxiway deck and retaining wall plate.  A row whose ends nobody read is not
     proven free-standing."""
-    out = {str(k) for k, v in plates.items() if _plate_kind(v) == _AIRSIDE_DECK}
+    out = {str(k) for k, v in plates.items() if _plate_kind(v) in _FREE_PLATES}
     for st in stacks:
         if getattr(st, "free_standing", False):
             out |= {str(m[0] if isinstance(m, (tuple, list)) else m)

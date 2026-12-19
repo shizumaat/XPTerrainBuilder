@@ -142,3 +142,40 @@ def test_a_wall_in_a_frame_of_several_keeps_its_upper_ground():
     got = R.retaining_seats(ap, CFG, 0.5, 5.0, comps=[_comp()], level_break=_break)
     assert {w.oid for w in got} == {"w", "stand"}
     assert all(not w.footing and w.y == 0.0 for w in got)
+
+
+def test_a_wall_row_of_a_building_group_stands_at_its_own_plate(tmp_path):
+    """Spec retaining-wall-seat-spec-20261219 §6 twin 2: the row of a wall
+    the outline joined to a building goes to the chain, which seats it with
+    its retained line (``plate_y``) on the ground at the plate's stations;
+    the building's row is written at the group's zero as before."""
+    import dataclasses
+
+    import test_group_write as TG
+    from auto_patch_v2.airport import group_write as G
+    from auto_patch_v2.airport import placement_plan as PP
+    from auto_patch_v2.airport import structure_rows as SR
+    from auto_patch_v2.model.group_record import Member as RecMember
+
+    verts, tris = TG._box(0.0, 0.0)
+    TG._write_obj(tmp_path / "w.obj", verts, [("", tris)])
+    path = str(tmp_path / "w.obj")
+    la, lo = TG._LL
+    stations = ((la + 3e-4, lo), (la + 3e-4, lo + 1e-4), (la + 3e-4, lo + 2e-4))
+    wall = dataclasses.replace(TG._member(0, [TG._part(1, feet=((la, lo, 0.0),))], path=path),
+                               plate_y=19.8, plate_stations=stations, plate_kind=R.RETAINING_PLATE)
+    plates = {"dsf:obj0": (19.8, stations, 0.0, R.RETAINING_PLATE)}
+    rec = dataclasses.replace(TG._rec(1, (1, 2), z0=88.0), rows=("dsf:obj0", "dsf:obj1"),
+                              members=(RecMember("dsf:obj0", (1,), "rigid", "exact", 0.0),
+                                       RecMember("dsf:obj1", (2,), "rigid", "exact", 0.0)))
+    recs, _c, routed = SR.apply((rec,), SR.kinds(plates, {}, ()), SR.free_standing(plates, ()))
+    assert routed == ("dsf:obj0",)
+    plan = TG._plan([TG.Unit("unit:0", TG._LL, 0.0, (wall, TG._member(1, [TG._part(2)])))], recs)
+
+    def surface(a, _o):
+        return 101.0 if a > la + 2e-4 else 80.0        # the ground held back: 101
+    gw = G.write_groups(plan, TG._dump(2), surface, tol_m=0.25, reach_m=50.0)
+    assert gw.counts["g4_chain_structure"] == 1 and gw.taken_ids == {"dsf:obj1"}
+    ss = PP.build_splits(G.rest_of(plan, gw), surface, write=False, split_tol_m=0.25)
+    zeros = [b.anchor.surface_z - b.anchor.y_zero for rec_ in ss.splits for b in rec_.bodies]
+    assert zeros == [pytest.approx(101.0 - 19.8)]

@@ -11752,3 +11752,10 @@ RULED: (1) `docs/SEATING-CONTRACT.md` is the one page every seating, grouping, p
 Owner 2026-12-18T13:32Z, verbatim: "Yes, roads do not tie together across a retaining wall, which can carry a step up to the full height of the wall, KPHX has at least two of these maybe more, a ramp between two walls goes from one level to the other"
 
 RULED: A road, pavement or ribbon row is never held level across a retaining wall (a declared pack wall, or a tunnel or bore's own trench or portal wall); the step across it may be up to that wall's height. The road through a ramp's mouth, between its two walls, grades from one level to the other under road grade law.
+
+## 2026-12-19c — OWNER: A RETAINING WALL STANDS WITH ITS TOP AT THE GROUND IT HOLDS BACK; NO GROUP MOVES IT (SEATING-CONTRACT items 3 and 6, lane lwallseat)
+
+Asked, verbatim: "One rule needs your yes: 'A retaining wall stands with its top at the ground it holds back; no group moves it.' It would go on your seating contract's list of things with their own rule, next to bridges, rail and fences."
+Owner 2026-12-19T04:12:08Z, verbatim: "Yes to retaining walls rule."
+
+RULED: A retaining wall is seated by the ground on its high side, whether that is pavement or grass, and never by the group an outline put it in. (The owner had been told that the wall by the KATL control tower, with only grass behind it, would sit on that ground.) Mechanism: `docs/specs/retaining-wall-seat-spec-20261219.md`.

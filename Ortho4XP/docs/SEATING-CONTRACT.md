@@ -19,7 +19,8 @@ and grouping", doc https://claude.ai/artifact/AaLQmFjZFUhCEWBwjQC1T7.
    above. Fences, walls, hedges and flat ground sheets never join buildings.
    One model's (one anchor's) connected pieces are never in two groups.
 3. **Rigid.** A group keeps the pack's relative heights and moves by one
-   offset. Nothing inside it is seated on its own, vehicles included.
+   offset. Nothing inside it is seated on its own, vehicles included; only
+   item 6's exceptions keep their own rule.
 4. **Seat.** A group whose floor touches apron sits at apron level. The
    airside moves as far as grade law allows to serve the whole group; grade
    law is the ONLY limit, with no fixed distance cap (owner 2026-12-18T14:26Z,
@@ -31,8 +32,9 @@ and grouping", doc https://claude.ai/artifact/AaLQmFjZFUhCEWBwjQC1T7.
 6. **Exceptions, each on its EXISTING code.** Bridges and tunnels: deck flush
    with what it carries, ends meeting the road or taxiway (bridge code).
    Rail and people-mover spans: tilted between stations, piers stretched to
-   the ground (deck warp). Fences: skewed to the terrain. Trees and lone
-   objects: on their own ground.
+   the ground (deck warp). Fences: skewed to the terrain. A retaining
+   wall stands with its top at the ground it holds back; no group moves it.
+   Trees and lone objects: on their own ground.
 7. **Checked on every build, at every touched airport** (table below).
 
 ## The checks (the pass bar)

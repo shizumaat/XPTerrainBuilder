@@ -313,11 +313,11 @@ def test_the_bar_is_the_surfaces_own():
     """Spec airside-groups-after-two-misses A1: a satisfiable row fails over
     the cockpit bar of the surface it governs, an infeasible one never."""
     from auto_patch_v2.law import Law
-    from auto_patch_v2.solve.feasibility import unsettled_over_bar
+    from auto_patch_v2.solve.feasibility import PAD_EDGE, unsettled_over_bar
     law = Law.for_airport("ZZZZ")
     bar = law.tables.emit.cockpit
     over_m, under_v = bar.motion_step_m + 0.01, bar.visual_m - 0.01
-    fail = [_row(t, over_m) for t in ("runway", "taxi", "apron")] \
+    fail = [_row(t, over_m) for t in ("runway", "taxi", "apron", PAD_EDGE)] \
         + [_row("pad", bar.visual_m + 0.01)]
     held = [_row("taxi", bar.motion_step_m), _row("pad", under_v),
             _row("groundside", under_v), _row("runway", 2.0, infeasible=True)]

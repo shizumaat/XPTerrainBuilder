@@ -103,6 +103,19 @@ def test_an_airside_ceiling_keeps_its_taxi_rank(law):
     assert list(got) == [taxi, taxi, gs, gs, F.tier_of(law)[PLANE]]
 
 
+def test_a_rows_name_is_the_surface_it_governs(law):
+    """A pad rim under the universal ceiling keeps the taxi RANK (the LP's
+    price) and is NAMED a pad: no aircraft rolls on it (lane lrowscale)."""
+    roles = {0: ("apron",), 1: ("building", "apron"), 2: ("building",), 3: ("parking_lot",),
+             4: ("building",)}
+    rows = [(CEIL, {0: 1.0, 1: -1.0}, 0.5), (CEIL, {1: 1.0, 2: -1.0}, 0.5),
+            (APRON, {0: 1.0, 1: -1.0}, 0.5), (CEIL, {2: 1.0, 3: -1.0}, 0.5),
+            (PLANE, {2: 1.0, 4: -1.0}, 0.0)]
+    one, _A, _b, pl = _problem(rows, roles)
+    assert F.tier_names(pl, law, one, np.arange(len(rows))) == [
+        "taxi", F.PAD_EDGE, "apron", "groundside", "pad"]
+
+
 # ── owner RULINGS 2026-10-10a (2): a landside pad MOVES; a pad airside holds
 #    stays and the ROAD welded to it takes the grade required ─────────────
 

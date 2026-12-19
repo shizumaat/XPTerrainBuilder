@@ -154,6 +154,9 @@ def tier_of(law: Law) -> dict[str, int]:
 #: (``pad_slope_max ceiling`` 3 -> 20 relaxed rows) instead of its own cap.
 SIDE_RANKED_HEADS = ("rulesets.common.pavement_max_grade ceiling",
                      "rulesets.common.road_max_grade pavement fallback")
+#: the NAME :func:`tier_names` gives a pad's row where the pad meets rolled-on
+#: pavement (judged at the pavement's bar, :func:`unsettled_over_bar`)
+PAD_EDGE = "pad at pavement"
 #: the tier of ``[design] hard_conflict_tiers`` a groundside row of a
 #: :data:`SIDE_RANKED_HEADS` head takes
 GROUNDSIDE_TIER = "groundside"
@@ -218,10 +221,21 @@ def row_tiers(planar: PlanarMap, law: Law, one: list, rows: np.ndarray,
 
 def tier_names(planar: PlanarMap, law: Law, one: list, rows: np.ndarray
                ) -> list[str]:
-    """Each of ``rows`` -> the NAME of its :func:`row_tiers` tier."""
+    """Each of ``rows`` -> the NAME of the surface it governs: its
+    :func:`row_tiers` tier, but a pavement row with a vertex no rolled-on
+    pavement touches is the PAD's (a building's rim under the universal
+    ceiling, whose head ranks with the taxi family for the LP's price), and
+    a pad's row with a vertex the pavement touches is :data:`PAD_EDGE`."""
+    from ..law.tables import airside_stage_roles
     names = list(design_law(law).hard_conflict_tiers)
     heads = [ruling_head(one[int(k)][2]) for k in rows]
-    return [names[t] for t in row_tiers(planar, law, one, rows, heads)]
+    rolled = airside_stage_roles(law)
+    out = []
+    for k, t in zip(rows, row_tiers(planar, law, one, rows, heads), strict=True):
+        on = [bool(rolled & set(planar.roles_at(int(v)))) for v, _c in one[int(k)][0]]
+        name = "pad" if names[t] in ("taxi", "apron") and not all(on) else names[t]
+        out.append(PAD_EDGE if name == "pad" and any(on) else name)
+    return out
 
 
 def unsettled_over_bar(law: Law, failure: _t.Mapping[str, _t.Any]
@@ -229,10 +243,10 @@ def unsettled_over_bar(law: Law, failure: _t.Mapping[str, _t.Any]
     """THE ROWS THE SOLVE OWED AND MISSED VISIBLY (spec airside-groups-after-
     two-misses A1): of a stage's ``DesignReport.hard_failure``, those in no
     infeasible set and over the §31 cockpit bar of the surface they govern —
-    ``motion_step_m`` on the rolled-on tiers (runway, taxi, apron),
-    ``visual_m`` on pads and groundside."""
+    ``motion_step_m`` on the rolled-on tiers (runway, taxi, apron) and where
+    a pad meets them, ``visual_m`` on pads off the pavement and groundside."""
     bar = law.tables.emit.cockpit
-    rolled = frozenset(("runway", "taxi", "apron"))
+    rolled = frozenset(("runway", "taxi", "apron", PAD_EDGE))
     return [r for r in failure.get("rows_named") or ()
             if not r["infeasible"] and r["violation_m"]
             > float(bar.motion_step_m if r["tier"] in rolled else bar.visual_m)]

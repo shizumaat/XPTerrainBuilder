@@ -318,6 +318,10 @@ class DesignReport:
     #: the worst violation beside it.
     hard_active: int = 0
     hard_rounds: int = 0
+    #: the multiplier rounds' readings (``feasibility.HardRounds.trace``)
+    hard_trace: list[dict[str, _t.Any]] = _dc.field(default_factory=list)
+    #: the rounds met ``active_set_max_rounds`` while still improving
+    hard_runaway: bool = False
     hard_max_violation_m: float = 0.0
     hard_settled: bool = True
     #: the ruling of the worst-held hard row (empty where every row is held)
@@ -680,6 +684,7 @@ class DesignReport:
                 "bank_rows": self.bank_rows,
                 "hard_rows": self.hard_rows, "hard_active": self.hard_active,
                 "hard_rounds": self.hard_rounds, "hard_settled": self.hard_settled,
+                "hard_trace": self.hard_trace, "hard_runaway": self.hard_runaway,
                 "hard_max_violation_m": round(self.hard_max_violation_m, 6),
                 "hard_worst": self.hard_worst,
                 "runway_projection": self.runway_projection.as_dict(),
@@ -869,6 +874,7 @@ class DesignReport:
                 f"terrain edge, {self.hard_active}/{self.hard_rows} hard rows violated "
                 f"(max violation {self.hard_max_violation_m:.4f} m in "
                 f"{self.hard_rounds} polish round(s)"
+                + (" — RUNAWAY GUARD HIT" if self.hard_runaway else "")
                 + (', HARD SET SETTLED' if self.hard_settled
                    else ', ' + (self.hard_failure_line() or 'HARD SET NOT SETTLED'))
                 + "), "

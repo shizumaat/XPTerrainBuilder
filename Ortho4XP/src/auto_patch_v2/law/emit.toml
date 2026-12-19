@@ -1130,17 +1130,13 @@ hard_weight     = 300000.0 # the CONSTRAINT weight a hard row is priced at (1000
 #    ruling head in both registers (`structures.building_pad airside skirt`)
 #    can produce one — so the measurement is per-configuration, not a proof.
 #
-# THE HARD SET MUST SETTLE (owner RULINGS 2026-09-09r (3)): a shipped patch
-# never carries "HARD SET NOT SETTLED".  The polish iterates the multipliers
-# until every hard row is within ``hard_tol_m`` or until these rounds are
-# spent (then the report names the failure).  A round that buys less than one
-# tolerance of violation NO LONGER ENDS THE LOOP — round 1 stopped there and
-# shipped CYXY with a vertical-curve row 15x its bound.  Measured, the
-# multiplier sequence is not monotone: it oscillates while the one-sided
-# active set around it re-forms (0.050, 0.039, 0.058, 0.040, 0.019 m on the
-# m3c road fixture), so the first flat round is nowhere near the answer, and
-# the BEST iterate is the one returned.
-polish_rounds_max = 2      # MEASURED (lane v2cyxy round 2, three HECA builds and five CYXY replays): beyond TWO rounds the polish buys no law and costs surface.  HECA at 2 rounds is BYTE-IDENTICAL to round 1 (body_sha 87b241d8319b), solve 43.4 s, 05C/23C bow -2.28 m; at 12 rounds the worst hard row moves 0.1488 -> 0.1270 m and the SAME bow goes to -2.76 m for +90 s of solve; at 12 rounds with hard_weight 1e7 it reaches 0.0276 m for +237 s and STILL does not settle.  The augmented-Lagrangian polish does NOT converge on a real airport at any weight measured — the multiplier sequence oscillates while the one-sided active set re-forms under it — so the loop's job here is to report the NAMED FAILURE, which is what 09r (3) asks of it when the cap is reached
+# THE HARD SET MUST SETTLE (owner RULINGS 2026-09-09r (3)): the multiplier
+# rounds run until every hard row is within ``hard_tol_m``, or until this many
+# in a row have not bettered the best surface seen; that surface, airside
+# first, is returned and what is left is NAMED
+# (``solve/feasibility.HardRounds``).  ``active_set_max_rounds`` is the
+# runaway guard, and a hit is reported.
+polish_patience_rounds = 3
 # THE FINAL PROJECTION (owner RULINGS 2026-09-09y, closing 09v (3)).  The
 # augmented Lagrangian above CANNOT CERTIFY the hard set: measured on real
 # airports at every weight, the multiplier sequence oscillates while the
@@ -1262,7 +1258,7 @@ runway_led_rulings = [
 # leader motion, cost SIX TIMES the violated hard rows and +90 % of the
 # solve — against a +10 % wall bar.  So the cap stays at the measured
 # HECA value and the failure is REPORTED instead; raising it is not a
-# lever, exactly as ``polish_rounds_max`` is not (12u, 13ac).
+# lever (12u, 13ac).
 one_way_max_rounds = 3     # the lag rounds, each one damped active-set solve (measured HECA: the leader move falls 0.29 m -> under the materiality by round 3; more rounds bought 0.00 m of surface and 12 s.  LEMD 2026-09-13: 20 rounds do not converge either and cost +90 % — see the §20a block above)
 one_way_relax      = 0.5   # UNDER-RELAXATION of the lag: the plain fixed point does not contract (measured HECA: the worst leader move sat at 0.25-0.29 m over six rounds)
 one_way_tol_m      = 0.01  # the lag has settled when no leader foot moved this far (the elevation materiality)

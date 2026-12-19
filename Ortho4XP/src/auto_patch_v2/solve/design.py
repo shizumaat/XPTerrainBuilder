@@ -72,7 +72,7 @@ from .design_report import (DesignReport, foot_row_diagnostic, hard_exceeds,
                             residual, settled_flip)
 from .design_qp import DEFAULT_SOLVER, SOLVERS, solve_one_sided
 from .warm_seed import WarmSeed
-from .feasibility import (LpMemo, _carries_a_column, apron_hard_rows, demote_conflicts,  # noqa: F401
+from .feasibility import (HardRounds, LpMemo, _carries_a_column, apron_hard_rows, demote_conflicts,  # noqa: F401
                           promote_missed, published, publish_stages, runway_after,
                           shipped_conflicts, tier_names, unsettled_over_bar)
 from .flex import _held_at_ref, runway_columns, runway_stage_roles, stage_one  # noqa: F401
@@ -401,6 +401,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                               "hard_active": rep2.hard_active,
                               "hard_max_violation_m": round(rep2.hard_max_violation_m, 6),
                               **rep2.settle_record(),
+                              "hard_rounds": rep2.hard_rounds, "hard_trace": rep2.hard_trace,
                               "rounds": rep2.rounds, "wall_s": round(w2, 3)}}
     if pass1a is not None:
         rep2.stages["stage1a"] = pass1a
@@ -417,6 +418,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.hard_rows += rep1.hard_rows
     rep2.hard_active += rep1.hard_active
     rep2.hard_rounds += rep1.hard_rounds
+    rep2.hard_runaway = rep1.hard_runaway or rep2.hard_runaway
     if rep1.hard_max_violation_m > rep2.hard_max_violation_m:
         rep2.hard_max_violation_m = rep1.hard_max_violation_m
         rep2.hard_worst = rep1.hard_worst
@@ -868,35 +870,32 @@ def _solve_stage(planar: PlanarMap, cs: ConstraintSet, law: Law,
         w_row[miss] = rho
         sw = np.sqrt(w_row)
     # PHASE C — THE HARD ROWS' MULTIPLIERS, the lag now FROZEN (spec §6
-    # deviation 7; owner RULINGS 2026-09-09r (3)).  Runs to ``hard_tol_m``
-    # or ``polish_rounds_max``; the sequence is NOT monotone (it oscillates
-    # while the one-sided set re-forms), so a flat round ends nothing, the
-    # BEST iterate is returned, and the cap's hit is a NAMED failure.
-    # ``law/emit.toml`` [design] carries the measurements.
+    # deviation 7; owner RULINGS 2026-09-09r (3)), to ``hard_tol_m`` or until
+    # the rounds stop bettering the surface; the best one, airside first, is
+    # returned (``feasibility.HardRounds``).
     if hard_i.size:
         Ah, bh = A1[hard_i], b1[hard_i]
         mu = np.zeros(hard_i.size)
         tol_h = float(d.hard_tol_m)
-        worst = float(np.max(np.maximum(Ah @ x - bh, 0.0)))
-        best_x, best_worst = x, worst
-        for pr in range(1, int(d.polish_rounds_max) + 1):
-            if not hard_exceeds(worst, tol_h):
+        rounds = HardRounds(law, lambda ks: tier_names(planar, law, one, hard_i[ks]))
+        going = rounds.take(x, np.maximum(Ah @ x - bh, 0.0))
+        while going:
+            if rep.hard_rounds >= int(d.active_set_max_rounds):
+                rep.hard_runaway = True
+                print(f"    [design] HARD SET RUNAWAY GUARD: still improving after "
+                      f"{rep.hard_rounds} multiplier round(s), stopped")
                 break
-            rep.hard_rounds = pr
+            rep.hard_rounds += 1
             mu = np.maximum(0.0, mu + rho * (Ah @ x - bh))
             shift[hard_i] = mu / rho
             x = _inner(x)
-            worst = float(np.max(np.maximum(Ah @ x - bh, 0.0)))
-            if worst < best_worst:
-                best_x, best_worst = x, worst
+            going = rounds.take(x, np.maximum(Ah @ x - bh, 0.0))
             if opt.verbose:
-                print(f"    [design/hard] multiplier round {pr}: "
+                print(f"    [design/hard] multiplier round {rep.hard_rounds}: "
                       f"{int(np.count_nonzero(mu > 0.0))} hard rows carry a "
-                      f"multiplier, max hard violation {worst:.5f} m")
-            if not hard_exceeds(worst, tol_h):
-                break
-        if best_worst < worst:
-            x, worst = best_x, best_worst      # never return a worse surface
+                      f"multiplier, max hard violation {rounds.trace[-1]['worst_m']:.5f} m")
+        x, worst = rounds.kept, rounds.worst
+        rep.hard_trace = rounds.trace
         rep.hard_active = int(np.count_nonzero(mu > 0.0))
         rep.hard_max_violation_m = worst
         rep.hard_settled = not hard_exceeds(worst, tol_h)

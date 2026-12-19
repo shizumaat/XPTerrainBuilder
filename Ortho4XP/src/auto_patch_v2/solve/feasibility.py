@@ -51,7 +51,7 @@ from .design_roles import HeadTest, ruling_head
 from .rows import live_columns, metre_scales, row_metre_scale
 
 __all__ = ["ConflictReport", "LpMemo", "tier_of", "row_tiers", "cap_seniority",
-           "SIDE_RANKED_HEADS", "tier_names", "unsettled_over_bar",
+           "SIDE_RANKED_HEADS", "tier_names", "unsettled_over_bar", "HardRounds",
            "check_hard_set", "canonical_rank",
            "shipped_conflicts", "publish_stages", "demote_conflicts",
            "apron_hard_rows", "source_face", "published",
@@ -157,6 +157,8 @@ SIDE_RANKED_HEADS = ("rulesets.common.pavement_max_grade ceiling",
 #: the NAME :func:`tier_names` gives a pad's row where the pad meets rolled-on
 #: pavement (judged at the pavement's bar, :func:`unsettled_over_bar`)
 PAD_EDGE = "pad at pavement"
+#: the :func:`tier_names` an aircraft rolls on: the airside bar's rows
+ROLLED_TIERS = frozenset(("runway", "taxi", "apron", PAD_EDGE))
 #: the tier of ``[design] hard_conflict_tiers`` a groundside row of a
 #: :data:`SIDE_RANKED_HEADS` head takes
 GROUNDSIDE_TIER = "groundside"
@@ -246,10 +248,71 @@ def unsettled_over_bar(law: Law, failure: _t.Mapping[str, _t.Any]
     ``motion_step_m`` on the rolled-on tiers (runway, taxi, apron) and where
     a pad meets them, ``visual_m`` on pads off the pavement and groundside."""
     bar = law.tables.emit.cockpit
-    rolled = frozenset(("runway", "taxi", "apron", PAD_EDGE))
     return [r for r in failure.get("rows_named") or ()
             if not r["infeasible"] and r["violation_m"]
-            > float(bar.motion_step_m if r["tier"] in rolled else bar.visual_m)]
+            > float(bar.motion_step_m if r["tier"] in ROLLED_TIERS else bar.visual_m)]
+
+
+class HardRounds:
+    """WHEN THE MULTIPLIER ROUNDS END, and which round's surface is returned.
+
+    Each surface is RANKED (:meth:`_rank`): the AIRSIDE rows
+    (:data:`ROLLED_TIERS`) over the rolled-on bar (``[cockpit]
+    motion_step_m``) and the worst of them, then the pad and groundside rows
+    over theirs (``visual_m``), then the worst miss, then how many rows miss
+    ``hard_tol_m``.  ``kept`` is the best-ranked surface, so no round gains on
+    groundside by pushing an airside row past its bar.  The rounds run until
+    every hard row is within ``hard_tol_m``, or until ``[design]
+    polish_patience_rounds`` in a row have not bettered ``kept``.  Two worst
+    misses within ``active_set_tol_m`` are equal.  ``names``: hard-row
+    positions -> their :func:`tier_names`, asked only of rows over the lower
+    bar.  ``trace`` is one record per reading, the surface before the first
+    round included."""
+
+    def __init__(self, law: Law, names: _t.Callable[[np.ndarray], list[str]]) -> None:
+        d, bar = design_law(law), law.tables.emit.cockpit
+        self.tol, self.least = float(d.hard_tol_m), float(d.active_set_tol_m)
+        self.patience = int(d.polish_patience_rounds)
+        self.air_bar, self.ground_bar = float(bar.motion_step_m), float(bar.visual_m)
+        self._names = names
+        self._air: dict[int, bool] = {}
+        self._best: tuple[float, ...] = ()
+        self._flat = 0
+        self.kept: np.ndarray | None = None
+        self.worst = float("inf")
+        self.trace: list[dict[str, _t.Any]] = []
+
+    def _rank(self, viol: np.ndarray) -> tuple[float, ...]:
+        from .design_report import hard_exceeds
+        over = np.flatnonzero(viol > min(self.air_bar, self.ground_bar))
+        new = np.array([k for k in over.tolist() if k not in self._air], dtype=np.int64)
+        if new.size:
+            self._air.update(zip(new.tolist(), (n in ROLLED_TIERS for n in self._names(new)),
+                                 strict=True))
+        air = [float(viol[k]) for k in over.tolist()
+               if self._air[k] and viol[k] > self.air_bar]
+        ground = sum(viol[k] > self.ground_bar for k in over.tolist() if not self._air[k])
+        return (len(air), max(air, default=0.0), int(ground),
+                float(np.max(viol, initial=0.0)),
+                int(np.count_nonzero(hard_exceeds(viol, self.tol))))
+
+    def _betters(self, rank: tuple[float, ...]) -> bool:
+        for a, b in zip(rank, self._best, strict=True):
+            if abs(a - b) > self.least:
+                return a < b
+        return False
+
+    def take(self, x: np.ndarray, viol: np.ndarray) -> bool:
+        """Read one surface; whether another round is wanted."""
+        rank = self._rank(viol)
+        keep = self.kept is None or self._betters(rank)
+        self._flat = 0 if keep else self._flat + 1
+        if keep:
+            self.kept, self.worst, self._best = x, rank[3], rank
+        self.trace.append({"air_over": rank[0], "air_worst_m": rank[1],
+                           "ground_over": rank[2], "worst_m": rank[3],
+                           "over": rank[4], "kept": keep})
+        return rank[4] > 0 and self._flat < self.patience
 
 
 def cap_seniority(law: Law, heads: _t.Sequence[str], tiers: np.ndarray

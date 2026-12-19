@@ -35,7 +35,7 @@ feasibility LP relaxed after the solve gives per contact
 
 THE WELD IS SEALED, WITHIN A BOUND (:func:`seal_welds`; spec §57 (3)
 (ii-c)).  The solve holds a hard row within its tolerance and cannot certify
-more (``[design] polish_rounds_max``: the residual is the solve's, not the
+more (``[design] hard_tol_m``: the residual is the solve's, not the
 law's), so a weld can stand a few centimetres off its datum.  A weld row
 governs ONE contact against a datum column stage 1 has solved, so its
 feasible set is a point and the projection onto it is an assignment — the

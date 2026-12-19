@@ -338,15 +338,9 @@ class Design:
     #: class contains an airside vertex is not groundside.  May be empty.
     groundside_pin_rulings: tuple[str, ...]
     hard_weight: float
-    #: THE HARD SET MUST SETTLE (owner RULINGS 2026-09-09r (3)): the polish
-    #: iterates the augmented-Lagrangian multipliers until EVERY hard row is
-    #: within ``hard_tol_m``, or until ``polish_rounds_max`` rounds are
-    #: spent — in which case the report names the failure, never "not
-    #: settled" in a shipped patch.  A round that buys less than one
-    #: tolerance no longer ENDS the loop (round 1's rule): the multiplier
-    #: sequence oscillates while the one-sided active set re-forms, so the
-    #: first flat round is nowhere near the answer.
-    polish_rounds_max: int
+    #: the multiplier rounds end after this many in a row without a better
+    #: surface (``solve/feasibility.HardRounds``)
+    polish_patience_rounds: int
     hard_tol_m: float
     #: THE WELD PROJECTION'S BOUND (spec §57 (3) (ii-c), seat review D2):
     #: ``constraints/weld_floor.seal_welds`` assigns a frontage weld its
@@ -578,8 +572,8 @@ def check_design(d: Design, err: type[Exception],
     if not d.hard_rulings:
         raise err("emit.design.hard_rulings: at least one ruling "
                   "(RULINGS 2026-09-08v: the runway family's laws are hard)")
-    if d.polish_rounds_max < 1:
-        raise err(f"emit.design.polish_rounds_max {d.polish_rounds_max}: at least 1")
+    if d.polish_patience_rounds < 1:
+        raise err(f"emit.design.polish_patience_rounds {d.polish_patience_rounds}: at least 1")
     if not d.hard_tol_m > 0.0:
         raise err(f"emit.design.hard_tol_m {d.hard_tol_m}: positive metres")
     if not d.seal_max_m >= d.hard_tol_m:

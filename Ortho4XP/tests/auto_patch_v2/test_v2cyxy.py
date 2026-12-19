@@ -494,15 +494,15 @@ def test_the_hard_set_settles_at_the_crossing(runway_crossing, law):
         f"HARD SET NOT SETTLED: {rep.hard_max_violation_m:.5f} m of "
         f"{rep.hard_worst} after {rep.hard_rounds} polish round(s)")
     assert rep.hard_max_violation_m <= d.hard_tol_m
-    assert rep.hard_rounds <= d.polish_rounds_max
+    assert not rep.hard_runaway
     assert "HARD SET SETTLED" in rep.line()
 
 
 def test_a_flat_polish_round_no_longer_ends_the_loop(law, monkeypatch):
     """09r (3)'s mechanism.  Round 1 stopped the polish on the FIRST round
     that bought less than a tolerance and shipped whatever it had.  The
-    loop now runs to ``polish_rounds_max`` and, where the set still is not
-    held, says so BY NAME — the crossing whose conflict its secondary
+    loop runs while a round lowers the count or the worst miss and, where
+    the set still is not held, says so BY NAME — the crossing whose conflict its secondary
     cannot climb inside its own laws leaves a vertical-curve row over its
     bound, and the report NAMES that ruling instead of reading settled.
 
@@ -530,8 +530,8 @@ def test_a_flat_polish_round_no_longer_ends_the_loop(law, monkeypatch):
     airport, _r, cells = _crossing_airport(law, _PlaneDem(),
                                            secondary=(690.0, 690.0))
     _pm, _z, rep = _solve(law, airport, cells, unsettled=True)
-    assert rep.hard_rounds == d.polish_rounds_max, \
-        "the loop runs its rounds instead of stopping on the first flat one"
+    assert rep.hard_rounds >= 1 and not rep.hard_runaway
+    assert any(t["worst_m"] > d.hard_tol_m for t in rep.stages["stage1"]["hard_trace"])
     assert not rep.hard_settled and rep.hard_max_violation_m > d.hard_tol_m
     assert rep.hard_worst, "an unsettled hard set is named, never silent"
     assert "HARD SET NOT SETTLED" in rep.line()
@@ -553,7 +553,7 @@ def test_a_reachable_crossing_settles_its_hard_set(law):
     assert rep.hard_settled and not hard_exceeds(rep.hard_max_violation_m,
                                                  d.hard_tol_m), (
         f"{rep.hard_max_violation_m:.5f} m of {rep.hard_worst}")
-    assert rep.hard_rounds <= d.polish_rounds_max
+    assert not rep.hard_runaway
     assert "HARD SET SETTLED" in rep.line()
 
 

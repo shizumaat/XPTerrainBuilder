@@ -45,8 +45,8 @@ def test_b1_only_admitted_rows_are_structure_rows():
                                          {"id": "fl", "seat": "object floor"}),
                  (kept, other), ("portal floor", "entrance face"))
     assert k == {"deck1": "bridge", "wing1": "bridge", "over1": "bridge", "portal": "pit",
-                 "wedge": "pit", "wall": "pit", "kept1": "bridge", "kept1_rider": "bridge", "mouth": "pit",
-                 "face": "pit"}
+                 "wedge": "pit", "wall": "pit", "kept1": "bridge", "kept1_rider": "bridge",
+                 "mouth": "pit", "face": "pit"}
 
 
 def test_b3_free_standing_by_land_ends_and_taxiway_plates():

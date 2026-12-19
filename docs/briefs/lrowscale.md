@@ -88,3 +88,5 @@ on a quiet machine; the solver tests on the loop (see the WIP commit message).
   folder (`S=`) holding the trees `ctl`, `lc`, `new`: set it first.
 
 They are pickles of engine classes: they load only with code close to this base.
+
+**Next week: take the loop alone and drop the scaling fix (the master's decision, from the OMDB result).**

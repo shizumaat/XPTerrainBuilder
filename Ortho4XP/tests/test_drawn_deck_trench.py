@@ -419,7 +419,8 @@ def test_a_bodys_zero_is_read_off_the_file_it_was_written_to(tmp_path):
     """#1102: a member planned against its own zero has it restored in the
     file, so the plan's offset is not the drawn one (KPHX TaxiwayBridgeA)."""
     import drawn_check as DC
-    (tmp_path / "a.obj").write_text("I\n800\nOBJ\n# o4 split of x.obj body b0 offset 0 5.749 0\n")
+    (tmp_path / "a.obj").write_text("I\n800\nOBJ\n# o4 split of x.obj body b0 offset 0 5.749 0\n",
+                                    encoding="utf-8", newline="")
     plan = {"pack_root": str(tmp_path), "splits": [{"bodies": [
         {"new_resource": "a.obj", "authored_offset": [0.0, 1.283, 0.0]},
         {"new_resource": "gone.obj", "authored_offset": [0.0, 2.0, 0.0]}]}]}

@@ -298,6 +298,60 @@ def test_groups_within_the_bar_share_a_body():
         assert cuts(50.4, source) == ([], ((0, (50.0, 50.4)),))
 
 
+def _ring_wall(x0, z0, x1, z1, w=0.2):
+    """Four boxes' top faces: a closed wall ``w`` wide round the rectangle."""
+    v, t = [], []
+    for a, b, c, d in ((x0, z0, x1, z0 + w), (x0, z1 - w, x1, z1),
+                       (x0, z0, x0 + w, z1), (x1 - w, z0, x1, z1)):
+        k = len(v)
+        v += [(a, 1.0, b), (c, 1.0, b), (c, 1.0, d), (a, 1.0, d)]
+        t += [(k, k + 1, k + 2), (k, k + 2, k + 3)]
+    return v, t
+
+
+@pytest.mark.parametrize(("strip", "moves"), [
+    ((-20.0, -20.0, -5.1, -19.5), True),         # along the hall's own wall
+    ((-9.0, -9.0, 9.0, 9.0), False),             # a fence in its open court
+    ((-24.0, -24.0, 24.0, 24.0), False)])        # a fence round it
+def test_a_loose_piece_on_the_whole_buildings_plan_moves_with_it(tmp_path, strip, moves):
+    """RULINGS 2026-12-13f (1) / 13d (2) (CYYZ Jazz hangar): the hall is a
+    ring round an open court drawn by ANOTHER file; the row holds one far
+    part of the building and a loose piece on lower ground.  On the hall's
+    plan it moves with the building; in the court or round it, it stays."""
+    from auto_patch_v2.airport import obj8_memo
+    from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
+    ml, mo = xplane_m_per_deg(_LL[0])
+    hv, ht = _ring_wall(-20.0, -20.0, 20.0, 20.0, w=8.0)
+    hall = _write_obj(tmp_path / "hall.obj", hv, [("", ht)])
+    fv, ft = _box(60.0, 60.0)                    # the row's own part, 40 m off
+    x0, z0, x1, z1 = strip
+    sv, st = (_ring_wall(*strip) if not moves else
+              ([(x0, 1.0, z0), (x1, 1.0, z0), (x1, 1.0, z1), (x0, 1.0, z1)],
+               [(0, 1, 2), (0, 2, 3)]))
+    wall = _write_obj(tmp_path / "wall.obj", fv + sv,
+                      [("", ft + [tuple(i + len(fv) for i in q) for q in st])])
+
+    def part(pid, path, comp, dx=0.0):
+        c = obj8_memo.components(obj8_memo.parse(str(path)))[comp]
+        g = obj8_memo.parse(str(path)).vertices[c.tris].reshape(-1, 3)
+        la, lo = _LL[0] - g[:, 2] / ml, _LL[1] + g[:, 0] / mo
+        y = float(g[:, 1].min())
+        return Part(pid, comp, float(la.mean()), float(lo.mean()), y, 10.0,
+                    (la.min(), lo.min(), la.max(), lo.max()),
+                    feet=((float(la.mean()), float(lo.mean()), y),), height_m=0.2)
+    n = len(obj8_memo.components(obj8_memo.parse(str(hall))))
+    far, piece = sorted((part(90 + k, wall, k) for k in range(2)), key=lambda p: p.base_y)
+    halls = [part(k, hall, k) for k in range(n)]
+    plan = _plan([Unit("unit:0", _LL, 0.0, (
+        _member(0, halls, path=str(hall), res="hall.obj"),
+        _member(1, [far, piece], path=str(wall), res="wall.obj")))],
+        [_rec(1, (*range(n), far.pid), z0=50.0, off=((0, 0.0), (1, 0.0)))])
+    gw = G.write_groups(plan, _dump(2), _flat(48.5), tol_m=0.25, reach_m=50.0, storey_m=3.0,
+                        touch_m=0.5, inside_frac=0.95, write=False)
+    assert bool(gw.counts.get("g4_pieces_inside")) is moves
+    assert (1 in dict(gw.cuts)) is not moves
+
+
 def test_a_piece_on_its_bodys_plan_moves_with_it_one_off_it_leaves():
     """RULINGS 2026-12-13a/d/f: a piece of the row in no group whose plan
     lies on the body's is IN it, whatever its own ground (nothing inside a

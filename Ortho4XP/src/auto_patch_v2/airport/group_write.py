@@ -34,7 +34,10 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   measured difference;
 * a piece of such a row in no group (a fence, a part no group reads) lying
   on a rigid body's plan is IN that body (owner RULINGS 2026-12-13a/d/f:
-  nothing inside a group is cut from it, :func:`_inside`);
+  nothing inside a group is cut from it, :func:`_inside`); so is one
+  lying on the plan of that body's WHOLE building, drawn by another file
+  (a hangar's base strip in its wall file, 13f (1) / 13d (2);
+  :func:`_on_building`) -- never one around it or in its court;
 * any other non-rigid piece in such a row (a soft group's parts, a piece off
   every body's plan) RIDES the rigid body its own ground agrees with within
   ``split_tol_m`` (or whose ground does not read), or holds it in the
@@ -386,7 +389,7 @@ class _Ctx:
     """The read-once state of one :func:`write_groups` call."""
 
     def __init__(self, plan, records, surface, tol_m, reach_m, storey_m, write,
-                 touch_m=0.0):
+                 touch_m=0.0, inside_frac=0.0):
         self.rec_of = {int(q): r for r in records for q in r.pids}
         # I2: each row's file origin over its body's frame zero
         self.off = {(str(m.row), int(r.gid)): float(m.offset_m)
@@ -399,7 +402,10 @@ class _Ctx:
         from .structure_rows import owned_rows
         self.owned = owned_rows(records, getattr(plan, "authored_seats", ()))
         self.surface, self.tol_m, self.reach_m, self.write = surface, tol_m, reach_m, write
-        self.storey_m, self.touch_m = storey_m, touch_m
+        self.storey_m, self.touch_m, self.inside_frac = storey_m, touch_m, inside_frac
+        self.at = {int(p.pid): (m, p) for u in plan.units for m in u.members for p in m.parts}
+        self.rows: _t.Sequence = ()
+        self.plans: dict = {}
         self.plan, self.groups = plan, None
         self.by_gid = {int(r.gid): r for r in records}
         self.cuts: dict = {}
@@ -485,13 +491,76 @@ def _inside(bodies: _t.Sequence[_Body], pieces: _t.Sequence[list], ctx: _Ctx) ->
         host = None
         if ctx.rec_of.get(int(ps[0].pid)) is None:
             box = _box(ps)
-            host = next((b for b in bodies if _gap_m(_box(b.parts), box) <= ctx.touch_m), None)
+            host = (next((b for b in bodies if _gap_m(_box(b.parts), box) <= ctx.touch_m), None)
+                    or next((b for b in bodies if _on_building(b, ps, box, ctx)), None))
         if host is None:
             out.append(ps)
         else:
             host.parts.extend(ps)
             ctx.counts["g4_pieces_inside"] += 1
     return out
+
+
+def _on_building(b: _Body, ps: list, box: tuple, ctx: _Ctx) -> bool:
+    """The piece ``ps`` lies on the plan of a building ``b`` is part of:
+    ``inside_frac`` (``[placement] contents_min_fraction``) of its drawn
+    edges within ``touch_m`` of what the building's parts cover from above,
+    in whatever file they are.  The real plan with its open courts: a fence
+    round a building or inside its court is on none of it."""
+    if ctx.inside_frac <= 0.0:
+        return False
+    import numpy as np
+    import shapely
+    lat0, lon0 = float(ps[0].lat), float(ps[0].lon)
+    edges = [g for p in ps if (g := _drawn_plan(ctx, int(p.pid), lat0, lon0)[0]) is not None]
+    if not edges or (length := float(shapely.length(edges := np.concatenate(edges)).sum())) <= 0.0:
+        return False
+    for gid in {int(ctx.rec_of[int(p.pid)].gid) for p in b.parts if int(p.pid) in ctx.rec_of}:
+        cover = [g for q in ctx.by_gid[gid].pids if int(q) in ctx.at
+                 and _gap_m(tuple(ctx.at[int(q)][1].box), box) <= ctx.touch_m
+                 and (g := _drawn_plan(ctx, int(q), lat0, lon0)[1]) is not None]
+        if cover:
+            area = shapely.buffer(shapely.union_all(cover), ctx.touch_m)
+            # edge by edge: an overlay of them all merges a shared edge's twins
+            on = float(shapely.length(shapely.intersection(edges, area)).sum())
+            if on >= ctx.inside_frac * length:
+                return True
+    return False
+
+
+def _drawn_plan(ctx: _Ctx, pid: int, lat0: float, lon0: float) -> tuple:
+    """Part ``pid`` seen from above, in metres about ``(lat0, lon0)``: its
+    triangles' edges (a standing wall covers no area) and the area they
+    cover, holes kept (``Part.rings`` are outer rings); ``None`` each where
+    its file does not read."""
+    import numpy as np
+    import shapely
+
+    from ..geom.place_matrix import authored_ll, xplane_m_per_deg
+    from . import obj8_memo
+    from .obj8_clip import _union_rings
+    from .placement_cut import pristine_path
+    m, p = ctx.at[pid]
+    _tile, idx = row_of(m.id)
+    key = (m.id, int(p.comp))
+    if key not in ctx.plans:
+        try:
+            geom = obj8_memo.parse(pristine_path(m))
+            comps = obj8_memo.components(geom)
+            tri = geom.vertices[comps[int(p.comp)].tris][:, :, [0, 2]]
+            row = ctx.rows[idx]
+        except (OSError, ValueError, IndexError, TypeError):
+            ctx.plans[key] = None
+        else:
+            la, lo = authored_ll(float(row.lat), float(row.lon), float(row.heading_deg),
+                                 tri[:, :, 0], tri[:, :, 1])
+            ctx.plans[key] = np.stack((lo, la), axis=-1)
+    ll = ctx.plans[key]
+    if ll is None or not len(ll):
+        return None, None
+    ml, mo = xplane_m_per_deg(lat0)
+    xy = (ll - (lon0, lat0)) * (mo, ml)
+    return shapely.linestrings(xy[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2, 2)), _union_rings(xy)
 
 
 def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
@@ -645,19 +714,23 @@ def _on_ground(m: _t.Any, idx: int, row: _t.Any, b: _Body, ctx: _Ctx, out: dict)
 
 def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: float,
                  reach_m: float, storey_m: float = 0.0, write: bool = True,
-                 touch_m: float = 0.0) -> GroupWrite:
+                 touch_m: float = 0.0, inside_frac: float = 0.0) -> GroupWrite:
     """G4 over ``plan`` (a rebake plan narrowed to ``dump``'s tile): the
     rows it writes, cuts or keeps whole, and the plan members it took (the
     caller passes the rest to ``placement_plan.build_splits``).  ``tol_m``
     is ``[placement] split_tol_m``, ``reach_m`` ``coarsen_reach_m`` and
     ``storey_m`` the one storey (``law.tables.storey_m``; 0: no piece is
     read as in the air); ``touch_m`` the touching gap (``[placement]
-    touch_gap_m``) a piece in the air must come within of its host."""
+    touch_gap_m``) a piece in the air must come within of its host;
+    ``inside_frac`` ``[placement] contents_min_fraction``
+    (:func:`_on_building`; 0 disarms)."""
     records = records_of(plan)
     if not records:
         return GroupWrite(counts={"g4_records": 0})
     rows = list(getattr(dump, "placements", ()) or ())
-    ctx = _Ctx(plan, records, surface, tol_m, reach_m, storey_m, write, touch_m)
+    ctx = _Ctx(plan, records, surface, tol_m, reach_m, storey_m, write, touch_m,
+               inside_frac)
+    ctx.rows = rows
     out: dict[str, _t.Any] = {"msl": [], "splits": [], "frames": [], "kept": [], "zeros": {},
                               "landed": [], "cuts": []}
     taken, ids = set(), set()

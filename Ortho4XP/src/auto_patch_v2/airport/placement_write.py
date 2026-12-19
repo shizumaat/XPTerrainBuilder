@@ -253,7 +253,7 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     from . import written_pieces as _wpieces
     gw = _gwr.write_groups(rebake_plan, dump, surface, tol_m=split_tol_m,
                            reach_m=coarsen_reach_m, storey_m=storey_m, write=write_cuts,
-                           touch_m=group_touch_m)
+                           touch_m=group_touch_m, inside_frac=contents_min_fraction or 0.0)
     # RULINGS 2026-12-18b (4)/(6): THE GROUP-INTEGRITY CHECK, once, on G4's
     # write; a group a hard line names is left as authored (a strict build
     # fails), before the chain reads the rest

@@ -193,6 +193,10 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     "road_cap_governs": "road_cap_governs_ll",
     # RULINGS 2026-10-15j: a non-runway pavement's own lip in an end area
     "end_profile_yields": "end_profile_yields_ll",
+    # the walls' plans with their own foot and top (``pipeline/wing_wall_joints``):
+    # what the strip families read a wall's step from
+    "retaining_walls": "retaining_walls_ll",
+    "wing_walls": "wing_walls_ll",
     # §33 (6): the object cuts the emitted patch must answer to
     "object_cuts": "object_cuts_ll",
     # RULINGS 2026-10-26k: a pack portal's cut may stand in the runway strip
@@ -724,6 +728,8 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     # §39 (1)/(2): the emitter's own foreign-water population
     ctx["shore_edges_ll"] = data.get("shore_edges") or None
     ctx["natural_shore_ll"] = data.get("natural_shore") or None
+    ctx["retaining_walls_ll"] = data.get("retaining_walls") or None
+    ctx["wing_walls_ll"] = data.get("wing_walls") or None
     ctx["road_cap_governs_ll"] = data.get("road_cap_governs") or None
     ctx["end_profile_yields_ll"] = data.get("end_profile_yields") or None
     # §33 (6) (owner RULINGS 2026-09-15e/15g): the object cuts

@@ -69,14 +69,15 @@ from .frame import Patch, Row, Shape, pair_side, row
 from .runway_witness import (published_code_letter, published_code_number,
                              published_end_classes, published_end_profiles,
                              published_status)
-from .no_step import rate_breaches
-from .steps import WallSteps
+from ..model.planar import is_portal_foot_ref
+from .no_step import rate_breaches, rate_excess_m
+from .steps import STEP_MIN_GRADE, covered_rate, patch_walls
 from .keepout import ZONE_REF_PREFIX, weld_tol_m
 
 __all__ = ["groups", "published_slabs", "end_groups", "strip_longitudinal", "strip_arc", "resa_transverse",
            "runway_end_skirt", "raoa", "adjacent_ground_tear", "strip_seam_tear", "strip_transverse",
            "runway_edge_tie", "TiePoint", "TieEdge", "TieHit",
-           "natural_shore_geometry", "road_cap_geometry"]
+           "natural_shore_geometry", "road_cap_geometry", "portal_foot_ids"]
 
 FAMILY_STRIP_TRANSVERSE = "strip_transverse"
 RUNWAY_FAMILY = ("runway", "runway_crossing")
@@ -233,7 +234,7 @@ def runway_edge_tie(points: _t.Iterable[TiePoint], edges: _t.Sequence[TieEdge],
 #: The census's seam-tear knobs (``strip_seam_law``): the instrument's own.
 SEAM_RADIUS_M = 6.0
 SEAM_MIN_STEP_M = 1.0
-SEAM_MIN_GRADE = 0.5
+SEAM_MIN_GRADE = STEP_MIN_GRADE
 SEAM_MIN_DISTANCE_M = 0.01
 TEAR_MAX_EDGE_M = 1.0
 TEAR_MIN_JUMP_M = 1.0
@@ -408,8 +409,22 @@ def _nonrunway_pavement_ids(p: Patch) -> frozenset[int]:
     return frozenset(v for sh in p.shapes if sh.role in roles for v in sh.vertex_ids)
 
 
+def portal_foot_ids(rings: _t.Iterable[tuple[object, _t.Iterable]]) -> set:
+    """The node ids only a portal's wall foot carries (``rings``: every
+    ring's ``(ref, ids)``) -- ``model.planar.portal_foot_vertices`` read off
+    the patch: ground pinned on the cut's floor behind the portal, which no
+    strip slope governs (``constraints/zones.strip_transverse``)."""
+    foot: set = set()
+    other: set = set()
+    for ref, ids in rings:
+        (foot if is_portal_foot_ref(ref) else other).update(ids)
+    return foot - other
+
+
 def strip_longitudinal(p: Patch) -> list[Row]:
     law = p.law
+    walls = patch_walls(p)
+    feet = portal_foot_ids((sh.ref, sh.ids) for sh in p.shapes)
     q = law.tables.emit.instrument.coarse_noise_m
     pav = _pavement_ids(p)
     owned = _nonrunway_pavement_ids(p)
@@ -431,7 +446,9 @@ def strip_longitudinal(p: Patch) -> list[Row]:
                     continue
                 seen.add(site)
                 dz = abs(sh.z[j] - sh.z[i])
-                if dz <= cap * ds + q:
+                if dz <= cap * ds + q or sh.ids[i] in feet or sh.ids[j] in feet \
+                        or walls.covers(sh.xy[i], sh.z[i], sh.xy[j], sh.z[j],
+                                        STEP_MIN_GRADE):
                     continue
                 out.append(row("strip_longitudinal", ("graded_strip",) * 2,
                                p.side("graded_strip"), dz, 100 * dz / ds, 100 * cap,
@@ -441,6 +458,8 @@ def strip_longitudinal(p: Patch) -> list[Row]:
 
 def strip_arc(p: Patch) -> list[Row]:
     law = p.law
+    walls = patch_walls(p)
+    feet = portal_foot_ids((sh.ref, sh.ids) for sh in p.shapes)
     q = law.tables.emit.instrument.coarse_noise_m
     owned = _nonrunway_pavement_ids(p)
     bank = natural_shore_geometry(p.publication.get("natural_shore"), p.to_m, law)
@@ -465,6 +484,11 @@ def strip_arc(p: Patch) -> list[Row]:
                             (sh.ids[A], sh.ids[B], sh.ids[C]), owned) or _in_bank(
                             bank, sh.xy[A], sh.xy[B], sh.xy[C]):
                         continue
+                    if feet.intersection((sh.ids[A], sh.ids[B], sh.ids[C])) or covered_rate(
+                            walls, (sh.xy[A], sh.xy[B], sh.xy[C]), (sh.z[A], sh.z[B], sh.z[C]),
+                            (dp, dn), allowed + q * (1.0 / dp + 1.0 / dn)
+                            + law.tables.emit.materiality.grade):
+                        continue      # the portal's wall foot; a declared wall's step
                     seen.add(site)
                     out.append(row("strip_arc", ("graded_strip",) * 2, p.side("graded_strip"),
                                    abs(sh.z[C] - sh.z[A]), 100 * change, None,
@@ -800,7 +824,8 @@ def runway_end_skirt(p: Patch) -> list[Row]:
                                 continue      # a pavement station, or one another law levels
                             seen.add(site)
                             out.append(end_row(FAMILY_RUNWAY_END_SKIRT, ("graded_strip",) * 2,
-                                           p.side("graded_strip"), abs(sh.z[C] - sh.z[A]),
+                                           p.side("graded_strip"),
+                                           rate_excess_m(change, allowed, dp, dn),
                                            100 * change, None, 0.5 * (dp + dn),
                                            sh.xy[A], sh.xy[C], sh.key, sh.key))
             if not edges:
@@ -919,6 +944,7 @@ def adjacent_ground_step(p: Patch) -> list[Row]:
     if ck is None:
         return []
     step_m, cliff = ck
+    walls = patch_walls(p)
     out: list[Row] = []
     # keyed on the zone ref, as the oracle is: a ``fill_bank`` ring is a
     # graded strip too, but a bank, not an adjacent-ground face (CYXY: 32
@@ -933,7 +959,7 @@ def adjacent_ground_step(p: Patch) -> list[Row]:
             if de <= step_m:
                 continue
             g = de / d if d > 1e-9 else float("inf")
-            if g <= cliff:
+            if g <= cliff or walls.covers(sh.xy[i], sh.z[i], sh.xy[j], sh.z[j]):
                 continue
             out.append(row("adjacent_ground_step", ("graded_strip",) * 2,
                            p.side("graded_strip"), de, 100 * g, None, d,
@@ -952,6 +978,7 @@ def _cockpit(p: Patch):
 
 def strip_seam_tear(p: Patch) -> list[Row]:
     strips = _strips(p)
+    walls = patch_walls(p)
     pts: list[tuple[float, float, float, int, int]] = []
     for sh in strips:
         for k, vid in enumerate(sh.ids):
@@ -975,7 +1002,8 @@ def strip_seam_tear(p: Patch) -> list[Row]:
                     if d > SEAM_RADIUS_M:
                         continue
                     de = abs(z2 - z)
-                    if de <= SEAM_MIN_STEP_M or de / max(d, SEAM_MIN_DISTANCE_M) < SEAM_MIN_GRADE:
+                    if de <= SEAM_MIN_STEP_M or de / max(d, SEAM_MIN_DISTANCE_M) < SEAM_MIN_GRADE \
+                            or walls.covers((x, y), z, (x2, y2), z2):
                         continue
                     # THE ROW CARRIES THE PAIR MIDPOINT (spec §32 (3);
                     # RULINGS 2026-09-12ag) — the twin of
@@ -1060,8 +1088,7 @@ def strip_transverse(p: Patch) -> list[Row]:
     road_cap = road_cap_geometry(p.publication.get("road_cap_governs"), p.to_m, law)
     for h in runway_edge_tie(pts, edges, axes, law, q, edge_tol,
                              natural_shore=shore, road_cap=road_cap,
-                             declared_walls=WallSteps(p.publication.get("terrace_joints"),
-                                                      p.to_m)):
+                             declared_walls=patch_walls(p)):
         role = str(h.label)
         r = row(FAMILY_STRIP_TRANSVERSE, (role, "runway"),
                 p.side(role) if role in law.tables.precedence.roles else p.side("graded_strip"),

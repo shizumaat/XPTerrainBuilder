@@ -31,7 +31,7 @@ import pytest
 from auto_patch_v2.classify.roles import Cell, Classification
 from auto_patch_v2.constraints import generate
 from auto_patch_v2.constraints.pads import (CEILING_RULING, pad_flats,
-                                            pad_slope_ceiling)
+                                            pad_slope_ceiling, solved_relief_offsets)
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import design as design_law
 from auto_patch_v2.model.airport import Airport, Runway, RunwayEnd, SceneryPack
@@ -132,6 +132,8 @@ def test_the_ceiling_rows_carry_rel_zero_while_the_flat_target_carries_it(
     ceil = pad_slope_ceiling(pm, law, airport)
     flat = pad_flats(pm, law, airport)
     assert ceil and flat
+    # the plate reads it, so the sidecar states it
+    assert solved_relief_offsets(pm, law, airport) == off
     assert {round(float(r.rel), 9) for r in ceil} == {0.0}, "the ceiling is bare"
     assert max(abs(float(r.rel)) for r in flat) == pytest.approx(2.20, abs=1e-9)
     # the ROW SET is unchanged: same pairs, same caps, same count
@@ -167,6 +169,9 @@ def test_on_a_platform_neither_the_ceiling_nor_the_flat_target_carries_relief(
     assert {round(float(r.rel), 9) for r in ceil} == {0.0}
     # the cap-0 plate over a held unit pad carries no relief either
     assert flat and {round(float(r.rel), 9) for r in flat} == {0.0}
+    # ... and the sidecar states no target the solve did not use: a reader
+    # that subtracted it read this flat pad as a 2.20 m step
+    assert solved_relief_offsets(pm, law, airport) == {}
 
 
 def test_the_ceilings_ruling_head_still_names_the_hard_register(law):

@@ -255,6 +255,43 @@ def _root_pieces(R, H) -> tuple[list, int]:
     return kept, len(parts) - len(kept)
 
 
+def _fallen(H, mine: list, gid: int, contacts: _t.Mapping[int, _t.Any], y0: float,
+            storey: float, split: float, cut: _Cut, law) -> list:
+    """``[(piece, index in mine)]``: the pieces the cuts left off the root's
+    block ``H`` that stand on a lower level.  A piece the lower level (with
+    its riser) leaves apart from the block, with no airside to stand level
+    with (``low_level._with_orphans``' frontage read) and no contact of its
+    own at the root's level ``y0`` or over it, is the pad of the lower level it lies
+    beside: the nearest within ``[design] pad_fronting_reach_m``, the
+    distance across which a pad takes the level it faces (MEASURED KATL
+    Terminal F: 211 m2 of such pieces stood 11 m over the pit's floor and
+    lifted the service road beside them).  A contact of another group holds
+    a piece, and the block itself always stays."""
+    import shapely
+
+    from ..airport.underside_levels import ground_line
+    from ..law.tables import design as design_law
+    parts = sorted(nonempty_polygon_parts(H), key=lambda q: -q.area)
+    if not mine or len(parts) < 2:
+        return []
+    reach = float(design_law(law).pad_fronting_reach_m)
+    out: list = []
+    for q in parts[1:]:
+        d, n = min((q.distance(m[1]), n) for n, m in enumerate(mine))
+        if d > reach or q.distance(cut._air(q.buffer(cut.near + cut.w))) <= cut.near + cut.w:
+            continue
+        for g, c in contacts.items():
+            if not len(c.h):
+                continue
+            h = c.h[shapely.contains_xy(q.buffer(0.5 * float(np.max(c.step))), c.e, c.n)]
+            if len(h) and (g != gid or any(
+                    ground_line(float(v), storey) >= y0 - split for v in np.unique(h))):
+                break
+        else:
+            out.append((q, n))
+    return out
+
+
 def _ramps(ramps: list, c: _t.Any, y0: float, kw: _t.Mapping, shade: _t.Any) -> list:
     """The piece table's ramps cut with their lower levels
     (``piece_lows.split_sheets``: ``(plan, upper, lower)`` over the pad's
@@ -371,7 +408,7 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     skw = sheet_law(law)
     shades = shade_cells(airport, by_map)
     done: dict[str, list] = {}
-    made, refused, log = [], [], []
+    made, refused, log, fell = [], [], [], []
     pad_y: dict[int, tuple[int, float]] = {}       # gid -> (cells, root key's y0)
     for i, key in sorted(enumerate(keys), key=lambda t: (t[1] in adds, t[0])):
         gid = owners[i]
@@ -405,9 +442,17 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         k0 = _next_plane(key, [*lands, *(str(r.ref) for r in out)])
         tmpl = roots[key][0]
         regs = []
+        falls = _fallen(H, mine, gid, contacts, y0, storey, split, cut, law)
         for r in roots[key]:
             kept, crumbs = _root_pieces(r.polygon, H)
-            regs += [_dc.replace(r, polygon=q) for q in kept]
+            for q in kept:
+                at = q.representative_point()
+                n = next((n for g, n in falls if g.contains(at)), None)
+                regs.append(_dc.replace(r, polygon=q) if n is None else
+                            _dc.replace(tmpl, ref=plane_ref(key, k0 + n), polygon=q))
+                if n is not None:
+                    fell.append(f"{plane_ref(key, k0 + n)} {q.area:.1f} m2 "
+                                f"{mine[n][0].y - y0:+.2f} at {at.x:.1f},{at.y:.1f}")
             if crumbs:
                 counts["low_level_root_crumbs"] = counts.get("low_level_root_crumbs", 0) + crumbs
         for n, (lv, L, S, E, SE) in enumerate(mine):
@@ -447,6 +492,9 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         for k, v in sorted(lands.items()) if v.get("source") == SOURCE)
     counts["low_level_underside_refused"] = "; ".join(refused)
     counts.update(sheet_counts(lands))
+    if fell:
+        counts["low_level_fallen"] = len(fell)
+        counts["low_level_fallen_list"] = "; ".join(fell)
     if log:
         counts["low_level_underside_many"] = len(log)
     return res

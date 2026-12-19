@@ -36,11 +36,12 @@ class _PM:
         return tuple(cycle)
 
 
-def _owned(monkeypatch, faces, by_ref, cells, roots):
+def _owned(monkeypatch, faces, by_ref, cells, roots, lands=None):
     """``owned_pads`` over stub pads: ``faces`` {fid: (ref, verts, polygon)},
     ``by_ref`` the census's pad -> cluster reading."""
     from auto_patch_v2.constraints import cluster_pad, pads
     pm = _PM({k: (r, v) for k, (r, v, _p) in faces.items()})
+    pm.registries.landings.update(lands or {})
     monkeypatch.setattr(pads, "_pad_polys",
                         lambda _p, _l: [(k, r, v, p) for k, (r, v, p) in faces.items()])
     monkeypatch.setattr(cluster_pad, "_face_map", lambda *_a: ({}, by_ref, {}))
@@ -272,3 +273,32 @@ def test_a_merged_groups_pieces_keep_their_own_pad_levels(monkeypatch):
     lv = {p.key: (p.yk, p.how) for p in _owned(monkeypatch, faces, by_ref, cells, {1: 0.0})[1]}
     assert lv == {"building1": (-1.5, "own"), "building7": (-1.5, "nearest"),
                   "building5": (0.0, "own"), "building6": (0.0, "nearest")}
+
+
+def _slice(**kw):
+    return {"building2/p1": {"block": "building2", "kind": "low_level", "source": "underside",
+                             "gid": 1, "y": -11.0, "y_lo": -11.0, "y_root": 0.5, **kw}}
+
+
+def test_a_slice_whose_block_has_no_face_left_keeps_its_recorded_level(monkeypatch):
+    """KATL Terminal F: every piece under the block's own ref went down to the
+    lower level, and the level lost its owner and height with the block's
+    last face -- the floor followed the ground (289.4 to 290.7 m).  It keeps
+    the slicer's record: one level, the recorded root's plus ``y_lo``."""
+    low = {1: ("building2/p1", [1, 2, 3, 4], box(0, 0, 10, 10)),
+           2: ("building2/p1", [5, 6, 7, 8], box(14, 0, 16, 2))}
+    got = _owned(monkeypatch, low, {}, {}, {}, _slice())
+    assert [(p.key, p.yk, p.how, [f for f, _r in p.faces]) for p in got[1]] == \
+        [("building2/p1", -10.5, "registered", [1, 2])]
+    # a landing the slicer did not cut has no such record: no level, as before
+    assert _owned(monkeypatch, low, {}, {}, {}, _slice(y_root=None)) == {}
+
+
+def test_a_slice_whose_block_has_a_face_reads_its_block(monkeypatch):
+    """The block's own level (its cells', -2.0) holds over the record's root."""
+    e = np.linspace(21, 29, 60)
+    faces = {1: ("building2/p1", [1, 2, 3, 4], box(0, 0, 10, 10)),
+             2: ("building2", [5, 6, 7, 8], box(20, 0, 30, 10))}
+    got = _owned(monkeypatch, faces, {"building2": ["c1/+0"]},
+                 {1: [(e, np.full(60, 5.0), np.full(60, -2.0))]}, {}, _slice())
+    assert {p.key: p.yk for p in got[1]} == {"building2": -2.0, "building2/p1": -13.0}

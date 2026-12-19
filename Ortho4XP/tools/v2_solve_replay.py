@@ -1023,6 +1023,7 @@ def why_hard(icao, pm, law, cs, z, limit: int = 40, out=print,
     from auto_patch_v2.law.tables import design as design_law
     from auto_patch_v2.solve.design import assemble, stage_split
     from auto_patch_v2.solve.design_report import DesignReport, hard_exceeds
+    from auto_patch_v2.solve.rows import row_metre_scale
     if stage == 1:
         drop, fixed = stage_split(pm, cs, law)
         base = assemble(pm, cs, law, DesignReport(), drop=drop, fixed=fixed)
@@ -1036,10 +1037,8 @@ def why_hard(icao, pm, law, cs, z, limit: int = 40, out=print,
     rows = []
     for k in sorted(base.hard):
         terms, bound, row = base.one[k]
-        s = sum(abs(c) for _v, c in terms)
-        sc = 2.0 / s if s > 0 else 1.0
         val = sum(c * float(z[v]) for v, c in terms)
-        v = (val - float(bound)) * sc
+        v = (val - float(bound)) * row_metre_scale(terms)
         # ONE settle derivation with the report (``design_report.hard_exceeds``):
         # the runway projection lands its own rows AT the bar, and a strict
         # ``>`` on a 2e-14 m solver residual reported 6 HELD runway rows as
@@ -3415,8 +3414,11 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             _judge.judge_read(icao, pm, law, airport, done, cs=cs, strips=strips,
                               cache=prob.get("stage_cache"), against=judge_against,
                               json_out=json_out)
-            print(f"[{icao}] [judge] total {time.perf_counter() - _T_START:.1f} s")
-            return 0
+            _s1 = getattr(_kw.get("stage1"), "report", {}).get("hard_failure")
+            _hs, _failed = _judge.unsettled_lines(icao, law, {"stage 1": _s1 or {}})
+            print("\n".join(_hs + [f"[{icao}] [judge] total "
+                                   f"{time.perf_counter() - _T_START:.1f} s"]))
+            return int(_failed)
         raise SystemExit(f"[{icao}] --judge: the solve ran past stage 1 without the "
                          "stage-2 rewrite (a tree with no group seat?)")
     if late_from is not None:
@@ -3573,7 +3575,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
               "design": rep.as_dict(), "counts": {k: v for k, v in counts.items()
                                                if not k.startswith("joint_dropped")},
               "joint_dropped": {k[14:]: v for k, v in counts.items() if k.startswith("joint_dropped.")}}
-    if sol.status.value in ("optimal", "feasible"):
+    if sol.status.solved:
         z = np.asarray(sol.z, float)
         result["runways"] = runway_read(pm, law, airport, z)
         for r in result["runways"]:
@@ -3767,7 +3769,14 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         print(f"[{icao}] {_null.null_line(result['null_change'])}")
     if json_out is not None:
         json_out.write_text(json.dumps(result, indent=1, default=str))
-    return 0
+    from replay_judge import unsettled_lines
+    _s1 = (getattr(rep, "stages", None) or {}).get("stage1") or {}
+    _hs, _failed = unsettled_lines(icao, law, {
+        "stage 1": _s1.get("hard_failure") or {},
+        "stage 2": getattr(rep, "hard_failure", None) or {}})
+    for ln in _hs:
+        print(ln)
+    return int(_failed)
 
 
 def _null_twin(_null, held: dict, trace, sol, rep, law, strips, n: int, method: str,

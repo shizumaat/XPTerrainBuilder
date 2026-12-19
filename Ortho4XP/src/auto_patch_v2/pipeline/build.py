@@ -1141,7 +1141,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     companion_plans: tuple[Path, ...] = ()
     #: the verify work pool's account (``report["pool"]["verify"]``)
     _vpool: list[dict] = []
-    if sol.status.value in ("optimal", "feasible"):
+    if sol.status.solved:
         # THE EMIT (spec §4b.6; ``pipeline/emit_stage.py``) through its
         # record (``pipeline/emit_records.py``; the header is not keyed)
         # its key names the final map, ``z``, design and constraint set by

@@ -179,7 +179,9 @@ def test_the_report_and_the_surface_read_one_number(pinned_pair_map):
     assert f["worst_m"] == pytest.approx(max(true), abs=1e-6)
     # the pair cannot hold: 3.0 m between the pins, 1.0 m allowed
     assert f["certificate"]["infeasible"]
-    assert f["certificate"]["total_slack_m"] == pytest.approx(2.0, abs=1e-3)
+    # (the shortfall beyond the residual each of the two rows may keep)
+    assert f["certificate"]["total_slack_m"] == pytest.approx(2.0 - 2 * tol, abs=1e-3)
+    assert all(r["infeasible"] for r in f["rows_named"])
 
 
 # ── #22: the SOLID height is local ───────────────────────────────────────
@@ -299,3 +301,41 @@ def test_a_ramp_and_a_roof_stay_sheets():
     roof = np.array([[0, 0, 0], [10, 10 * np.tan(np.radians(30)), 0],
                      [10, 10 * np.tan(np.radians(30)), 10], [0, 0, 10.0]])
     assert wall_chord_height(roof, tris) == 0.0
+
+
+def _row(tier, violation, infeasible=False):
+    at = {"lat": 60.5, "lon": -135.5}
+    return {"tier": tier, "violation_m": violation, "infeasible": infeasible,
+            "ruling": "a cap", "vertices": [at, at]}
+
+
+def test_the_bar_is_the_surfaces_own():
+    """Spec airside-groups-after-two-misses A1: a satisfiable row fails over
+    the cockpit bar of the surface it governs, an infeasible one never."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.solve.feasibility import unsettled_over_bar
+    law = Law.for_airport("ZZZZ")
+    bar = law.tables.emit.cockpit
+    over_m, under_v = bar.motion_step_m + 0.01, bar.visual_m - 0.01
+    fail = [_row(t, over_m) for t in ("runway", "taxi", "apron")] \
+        + [_row("pad", bar.visual_m + 0.01)]
+    held = [_row("taxi", bar.motion_step_m), _row("pad", under_v),
+            _row("groundside", under_v), _row("runway", 2.0, infeasible=True)]
+    assert unsettled_over_bar(law, {"rows_named": held + fail}) == fail
+    assert unsettled_over_bar(law, {}) == []
+
+
+def test_an_owed_row_names_the_status(monkeypatch, pinned_pair_map):
+    """The status says so and the surface is still emitted; the infeasible
+    pair of the fixture is no debt of the solve."""
+    from auto_patch_v2.solve import Options, design
+    from auto_patch_v2.solve.api import Status
+    law, pm, cs = pinned_pair_map
+    sol, rep = design._solve_stage(pm, cs, law, Options())
+    assert sol.status is not Status.HARD_UNSETTLED
+    assert {r["tier"] for r in rep.hard_failure["rows_named"]} == {"runway"}
+    monkeypatch.setattr("auto_patch_v2.solve.design_report._infeasible_set",
+                        lambda *a, **k: {"feasible": True, "infeasible": False})
+    sol, _rep = design._solve_stage(pm, cs, law, Options())
+    assert sol.status is Status.HARD_UNSETTLED
+    assert sol.status.solved and not Status.ERROR.solved

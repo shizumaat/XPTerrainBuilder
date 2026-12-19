@@ -154,3 +154,19 @@ def test_code_witness_names_this_module():
     w = J.code_witness()
     assert "tools/replay_judge.py" in w and all(len(v) == 64 for v in w.values())
     assert J._witness_holds(w) is None
+
+
+def test_the_judge_fails_on_a_limit_the_solve_could_have_met():
+    """Spec airside-groups-after-two-misses A1: an infeasible set is listed
+    with its coordinates; only a satisfiable row over the bar fails."""
+    from auto_patch_v2.law import Law
+    law = Law.for_airport("ZZZZ")
+    row = {"tier": "taxi", "violation_m": 0.2, "infeasible": True, "ruling": "a cap",
+           "vertices": [{"lat": 60.5, "lon": -135.5}]}
+    lines, failed = J.unsettled_lines(
+        "ZZZZ", law, {"stage 1": {"rows_named": [row]}, "stage 2": {}})
+    assert not failed and len(lines) == 2
+    assert "infeasible taxi 0.200 m at 60.5000000,-135.5000000" in lines[1]
+    lines, failed = J.unsettled_lines(
+        "ZZZZ", law, {"stage 1": {"rows_named": [{**row, "infeasible": False}]}})
+    assert failed and lines[0].endswith("FAIL")

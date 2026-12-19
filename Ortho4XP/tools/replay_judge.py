@@ -43,7 +43,8 @@ from pathlib import Path
 __all__ = ["VALID", "NEEDS_FULL", "StageOneDone", "stopping", "without_clocks", "judge_cache",
            "seat_table", "seat_lines", "compare_seats", "known_heights",
            "airside_surface", "with_heights", "compare_surface", "airside_census",
-           "census_diff", "validity_lines", "load_full", "judge_read", "said", "prelude_key",
+           "census_diff", "validity_lines", "load_full", "unsettled_lines", "judge_read",
+           "said", "prelude_key",
            "code_witness", "prelude_load", "prelude_save"]
 
 #: what the judge read publishes, each with WHY it needs no stage-2 solve
@@ -301,6 +302,34 @@ def _surface(pm: _t.Any, law: _t.Any, airport: _t.Any, z: _t.Mapping[int, float]
     sol = types.SimpleNamespace(z=full, iterations=0, residual=None,
                                 status=types.SimpleNamespace(value="stage1"))
     return graded_surface(pm, law, sol, airport.frame.origin, airport.frame.crs), full
+
+
+def unsettled_lines(icao: str, law: _t.Any, failures: _t.Mapping[str, _t.Mapping[str, _t.Any]]
+                    ) -> tuple[list[str], bool]:
+    """THE HARD SET'S VERDICT (spec airside-groups-after-two-misses A1) over
+    each stage's ``DesignReport.hard_failure``: the lines, and whether the
+    read FAILS -- a limit some surface could have held, missed over its
+    visibility bar (``feasibility.unsettled_over_bar``).  Infeasible rows
+    are listed with their coordinates and fail nothing here."""
+    from auto_patch_v2.solve.feasibility import unsettled_over_bar
+    out, failed = [], False
+    for stage, fail in failures.items():
+        rows = list(fail.get("rows_named") or ())
+        if not rows:
+            continue
+        over = unsettled_over_bar(law, fail)
+        failed = failed or bool(over)
+        bad = [r for r in rows if r["infeasible"]]
+        out.append(f"[{icao}] HARD SET {stage}: {len(rows)} row(s) unsettled, "
+                   f"{len(bad)} infeasible, {len(over)} satisfiable over the bar -> "
+                   + ("FAIL" if over else "pass"))
+        for r in over + bad:
+            v = r["vertices"]
+            out.append(f"[{icao}]     {'infeasible' if r['infeasible'] else 'satisfiable'} "
+                       f"{r['tier']} {r['violation_m']:.3f} m at "
+                       + " / ".join(f"{t['lat']:.7f},{t['lon']:.7f}" for t in v[:2])
+                       + f"  {r['ruling']}")
+    return out, failed
 
 
 def judge_read(icao: str, pm: _t.Any, law: _t.Any, airport: _t.Any, done: StageOneDone, *,

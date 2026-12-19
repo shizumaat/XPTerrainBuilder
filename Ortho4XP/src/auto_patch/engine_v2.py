@@ -717,7 +717,7 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
             prog.__exit__(None, None, None)
 
     status = res.solution.status.value
-    if status not in ("optimal", "feasible") or res.paths is None:
+    if not res.solution.status.solved or res.paths is None:
         return {"icao": icao, "ok": False, "stage": "solve", "engine": ENGINE_V2,
                 "error": (f"[v2] the solve for {icao} ended {status!r} — "
                           f"{res.solution.message}; the IIS is in "

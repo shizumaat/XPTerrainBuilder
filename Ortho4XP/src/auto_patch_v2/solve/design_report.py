@@ -39,9 +39,12 @@ HARD_READ_EPS = 1e-9
 
 def _infeasible_set(hard_i: np.ndarray, bad: np.ndarray, one: list,
                     red: _t.Any, z: np.ndarray, limit: int = 12,
-                    max_rows: int = 4000) -> dict[str, _t.Any]:
+                    max_rows: int = 4000, tol: float = 0.0
+                    ) -> dict[str, _t.Any]:
     """IS THE LAW SATISFIABLE WHERE THE HARD SET DID NOT SETTLE? (lane
-    ``v2settle``, spec §20a.)
+    ``v2settle``, spec §20a.)  ``tol`` is the residual a held row may keep
+    (``hard_tol_m``): the question is whether a surface exists that the
+    reader would call settled, as the §5a LP asks it.
 
     Around the surviving rows, flood over the hard rows that SHARE A COLUMN
     with them (``limit`` hops, capped at ``max_rows`` rows so a pathological
@@ -90,6 +93,7 @@ def _infeasible_set(hard_i: np.ndarray, bad: np.ndarray, one: list,
 
     # 2. the rows, reduced onto the component's columns; everything else at z
     import numpy as _np
+    at: list[int] = []
     rowsA: list[list[tuple[int, float]]] = []
     rhs: list[float] = []
     for i in idx:
@@ -109,7 +113,8 @@ def _infeasible_set(hard_i: np.ndarray, bad: np.ndarray, one: list,
         # over the component's columns, which read a pinned-side row double
         sc = row_metre_scale(terms)
         rowsA.append([(j, w * sc) for j, w in acc.items()])
-        rhs.append(b * sc)
+        rhs.append(b * sc + tol)
+        at.append(i)
     if not rowsA:
         return {}
 
@@ -138,13 +143,18 @@ def _infeasible_set(hard_i: np.ndarray, bad: np.ndarray, one: list,
     h.run()
     if h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
         return {}
-    sol = _np.asarray(h.getSolution().col_value, float)
-    slack = sol[nx:]
+    sol = h.getSolution()
+    slack = _np.asarray(sol.col_value, float)[nx:]
+    held = _np.abs(_np.asarray(sol.row_dual, float)) > 1e-9
     total = float(slack.sum())
     tight = int(_np.count_nonzero(slack > 1e-7))
     return {"rows_considered": len(rowsA), "columns": nx,
             "total_slack_m": round(total, 6),
             "rows_in_set": tight,
+            # the rows that cannot hold together, as positions in ``hard_i``:
+            # those left short and those the shortfall leans on (their dual)
+            "conflict": ([at[r] for r in range(ns) if slack[r] > 1e-7 or held[r]]
+                         if total > 1e-6 else []),
             "infeasible": bool(total > 1e-6),
             "feasible": bool(total <= 1e-6)}
 
@@ -508,7 +518,9 @@ class DesignReport:
     def read_hard_failure(self, hard_i: np.ndarray, viol: np.ndarray,
                           one: list, planar: _t.Any, red: _t.Any,
                           tol: float, z: np.ndarray,
-                          limit: int = 12) -> dict[str, _t.Any]:
+                          limit: int = 12,
+                          tiers: "_t.Callable[[np.ndarray], list[str]] | None" = None
+                          ) -> dict[str, _t.Any]:
         """§20a: NAME THE HARD SET'S FAILURE, AND SAY WHETHER THE LAW IS
         INFEASIBLE THERE (lane ``v2settle``; the first-ranked standing debt,
         RULINGS 13y (B) / 13ab / 14as; the brief's (b) "name the pair as a
@@ -532,16 +544,25 @@ class DesignReport:
         infeasible set, named — and ``Σ s = 0`` is a proof that they can,
         which makes the residual the solve's and not the law's.  HiGHS, the
         same solver the projections use.
+
+        EVERY surviving row is recorded with its sites, its ``tiers`` name
+        (``feasibility.tier_names`` over ``one`` indices) and whether it is
+        in the infeasible set — what :func:`feasibility.unsettled_over_bar`
+        judges (spec airside-groups-after-two-misses A1).
         """
         bad = np.flatnonzero(hard_exceeds(viol, tol))
         if not bad.size:
             self.hard_failure = {}
             return self.hard_failure
 
-        def _row(i: int) -> dict[str, _t.Any]:
+        cert = _infeasible_set(hard_i, bad, one, red, z, limit, tol=tol)
+        conflict = frozenset(cert.pop("conflict", ()))
+
+        def _row(i: int, tier: str) -> dict[str, _t.Any]:
             terms, hi, r = one[int(hard_i[i])]
             val = sum(c * float(z[v]) for v, c in terms)
             return {"row": int(hard_i[i]), "violation_m": round(float(viol[i]), 6),
+                    "tier": tier, "infeasible": i in conflict,
                     "generator": r.source.generator,
                     "ruling": r.source.ruling[:120],
                     "demanded": round(val, 6), "allowed": round(float(hi), 6),
@@ -551,8 +572,8 @@ class DesignReport:
                                  for v, c in terms]}
 
         order = bad[np.argsort(-viol[bad])]
-        rows = [_row(int(i)) for i in order[:limit]]
-        cert = _infeasible_set(hard_i, bad, one, red, z, limit)
+        names = tiers(hard_i[order]) if tiers is not None else [""] * order.size
+        rows = [_row(int(i), t) for i, t in zip(order, names, strict=True)]
         self.hard_failure = {
             "rows_violated": int(bad.size), "rows": int(hard_i.size),
             "tol_m": tol, "worst_m": round(float(viol[bad].max()), 6),

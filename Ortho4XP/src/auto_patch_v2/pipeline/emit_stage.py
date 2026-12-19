@@ -232,7 +232,7 @@ def post_solve(icao: str, pm, law: Law, airport, sol, cs, design_rep, tt_rep, fv
              f"{_envelope[1]:.2f}] m — worst {w['z_m']:.2f} m over a DEM of "
              f"{w['dem_m']} m at ({w['lat']}, {w['lon']}); the app build "
              f"fails this airport (issue #623)")
-    if sol.status.value in ("optimal", "feasible") and pm.seam_vertices:
+    if sol.status.solved and pm.seam_vertices:
         tol = law.tables.emit.materiality.elevation_m
         from ..constraints.seams import seam_pin_z  # the value each pin holds
         res_seam = sorted(((abs(sol.z[v] - z), v)
@@ -256,7 +256,7 @@ def post_solve(icao: str, pm, law: Law, airport, sol, cs, design_rep, tt_rep, fv
     else:
         report_seam = None
     road_agree = None
-    if sol.status.value in ("optimal", "feasible") and pm.preferred_z:
+    if sol.status.solved and pm.preferred_z:
         from ..verify.roads import road_profile_agreement
         road_agree = road_profile_agreement(pm, law, sol.z)
         out(f"[{icao}] roads vs core profile: {road_agree['vertices']} vertices, "

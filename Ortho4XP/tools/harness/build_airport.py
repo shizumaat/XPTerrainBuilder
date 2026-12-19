@@ -4588,7 +4588,7 @@ def build_patch_v2(icao: str, root: Path, out_dir: Path, tag: str,
         allow_degraded=allow_degraded, prog=prog)
     report_guard_churn(guard, prog)
     status = res.solution.status.value
-    if status not in ("optimal", "feasible") or res.paths is None:
+    if not res.solution.status.solved or res.paths is None:
         raise SystemExit(
             f"REFUSING to report this build: the v2 solve for {icao} ended "
             f"{status!r} ({res.solution.message}); no patch was written.  The "

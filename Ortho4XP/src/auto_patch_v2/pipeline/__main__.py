@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[{args.icao.upper()}] REFUSED: {len(blocked)} write(s) into the "
               f"shared data repo were blocked during the build: {blocked[:5]}")
         return 2
-    return 0 if res.solution.status.value in ("optimal", "feasible") else 1
+    return 0 if res.solution.status.solved else 1
 
 
 def shared_repo_guard():

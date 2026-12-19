@@ -51,7 +51,7 @@ from .design_roles import HeadTest, ruling_head
 from .rows import live_columns, metre_scales, row_metre_scale
 
 __all__ = ["ConflictReport", "LpMemo", "tier_of", "row_tiers", "cap_seniority",
-           "SIDE_RANKED_HEADS",
+           "SIDE_RANKED_HEADS", "tier_names", "unsettled_over_bar",
            "check_hard_set", "canonical_rank",
            "shipped_conflicts", "publish_stages", "demote_conflicts",
            "apron_hard_rows", "source_face", "published",
@@ -214,6 +214,28 @@ def row_tiers(planar: PlanarMap, law: Law, one: list, rows: np.ndarray,
                 t = gs
         out[i] = t
     return out
+
+
+def tier_names(planar: PlanarMap, law: Law, one: list, rows: np.ndarray
+               ) -> list[str]:
+    """Each of ``rows`` -> the NAME of its :func:`row_tiers` tier."""
+    names = list(design_law(law).hard_conflict_tiers)
+    heads = [ruling_head(one[int(k)][2]) for k in rows]
+    return [names[t] for t in row_tiers(planar, law, one, rows, heads)]
+
+
+def unsettled_over_bar(law: Law, failure: _t.Mapping[str, _t.Any]
+                       ) -> list[dict[str, _t.Any]]:
+    """THE ROWS THE SOLVE OWED AND MISSED VISIBLY (spec airside-groups-after-
+    two-misses A1): of a stage's ``DesignReport.hard_failure``, those in no
+    infeasible set and over the §31 cockpit bar of the surface they govern —
+    ``motion_step_m`` on the rolled-on tiers (runway, taxi, apron),
+    ``visual_m`` on pads and groundside."""
+    bar = law.tables.emit.cockpit
+    rolled = frozenset(("runway", "taxi", "apron"))
+    return [r for r in failure.get("rows_named") or ()
+            if not r["infeasible"] and r["violation_m"]
+            > float(bar.motion_step_m if r["tier"] in rolled else bar.visual_m)]
 
 
 def cap_seniority(law: Law, heads: _t.Sequence[str], tiers: np.ndarray

@@ -20,7 +20,16 @@ class Status(str, enum.Enum):
 
     OPTIMAL = "optimal"            # the active set settled
     FEASIBLE = "feasible"          # solved, the active set had not settled at the cap
+    #: solved, but a hard row a surface COULD have held is missed over its
+    #: visibility bar (``feasibility.unsettled_over_bar``): the patch is
+    #: emitted and named; the replay judge fails on it
+    HARD_UNSETTLED = "hard_unsettled"
     ERROR = "error"                # solver failure; message in ``Solution.message``
+
+    @property
+    def solved(self) -> bool:
+        """There is a surface to emit."""
+        return self is not Status.ERROR
 
 
 @_dc.dataclass(frozen=True)

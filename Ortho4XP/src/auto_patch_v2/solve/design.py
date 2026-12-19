@@ -74,7 +74,7 @@ from .design_qp import DEFAULT_SOLVER, SOLVERS, solve_one_sided
 from .warm_seed import WarmSeed
 from .feasibility import (LpMemo, _carries_a_column, apron_hard_rows, demote_conflicts,  # noqa: F401
                           promote_missed, published, publish_stages, runway_after,
-                          shipped_conflicts)
+                          shipped_conflicts, tier_names, unsettled_over_bar)
 from .flex import _held_at_ref, runway_columns, runway_stage_roles, stage_one  # noqa: F401
 from .project import ProjectionReport, ZoneClampReport, project_after_solve
 from .rows import (_cotangent_laplacian, _face_triangles, _law_sides, _level_free_columns,
@@ -297,6 +297,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     seed_rep: dict = {}
     planar2 = planar
     fixed2, free2, follow2 = levels, frozenset(), frozenset()
+    if stage1 is not None:      # read by the judge, which stops in the rewrite
+        stage1.report["hard_failure"] = rep1.hard_failure
     if stage2_rewrite is not None:
         cs, seed_rep = stage2_rewrite(levels)
         # #798 round 3: the airside give's stage-1 levels, STAGE 2's targets
@@ -404,7 +406,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         rep2.stages["stage1a"] = pass1a
     rep2.stages["stage0"] = first.bend(levels if stage1 is None else levels1)
     if stage1 is not None:
-        rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
+        rep2.stages["stage1_map"] = {k: v for k, v in stage1.report.items()
+                                     if k != "hard_failure"}   # #100 option (c)
     rep2.stages["stage1"]["hard_feasibility"] = publish_stages(rep1, rep2, pass1a=pass1a, law=law)
     rep2.hard_conflict = shipped_conflicts(rep1, rep2)
     # THE HARD SET IS THE COMBINATION (§20b's census table): an airside hard
@@ -465,9 +468,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         size_out.update({"stage1_columns": size1.get("columns", 0),
                          "stage1_rows": size1.get("rows", 0),
                          "stage1_fixed_into_stage2": len(levels)})
-    status = (Status.ERROR if Status.ERROR in (sol1.status, sol2.status)
-              else Status.FEASIBLE if Status.FEASIBLE in (sol1.status, sol2.status)
-              else sol2.status)
+    status = next((st for st in (Status.ERROR, Status.HARD_UNSETTLED, Status.FEASIBLE)
+                   if st in (sol1.status, sol2.status)), sol2.status)
     sol = _dc.replace(sol2, status=status,
                       iterations=sol1.iterations + sol2.iterations,
                       wall_s=time.perf_counter() - t_all,
@@ -934,7 +936,8 @@ def _solve_stage(planar: PlanarMap, cs: ConstraintSet, law: Law,
                 z_now = np.where(red.col >= 0, x[np.clip(red.col, 0, None)],
                                  red.value)
                 rep.read_hard_failure(hard_i, viol_h, one, planar, red,
-                                      float(d.hard_tol_m), z_now)
+                                      float(d.hard_tol_m), z_now,
+                                      tiers=lambda ks: tier_names(planar, law, one, ks))
     if x is not None:
         z = np.where(red.col >= 0, x[np.clip(red.col, 0, None)], red.value)
         runway_after(rep, one, z, law)     # RULINGS 2026-09-30bj (1)
@@ -1038,7 +1041,9 @@ def _solve_stage(planar: PlanarMap, cs: ConstraintSet, law: Law,
     _clocks.note({**clk, "rows": rep.rows, "report_s": round(time.perf_counter() - t_rep, 3),
                   "total_s": round(wall, 3)})
     return (Solution(z=tuple(float(v) for v in z),
-                     status=Status.OPTIMAL if rep.converged else Status.FEASIBLE,
+                     status=(Status.HARD_UNSETTLED
+                             if unsettled_over_bar(law, rep.hard_failure)
+                             else Status.OPTIMAL if rep.converged else Status.FEASIBLE),
                      residual=cert, iterations=rep.rounds, wall_s=wall,
                      message=f"design surface: {rep.rounds} active-set round(s), "
                              f"{red.n_cols} unknowns, {rep.rows} rows, "

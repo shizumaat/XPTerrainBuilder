@@ -494,7 +494,7 @@ def relax_family(prep: Prepared, family: str, verts: _t.Sequence[int]
     t = time.perf_counter()
     sol, _rep = _solve(prep.pm, ConstraintSet.from_rows(rows), prep.law, prep.fixed)
     wall = time.perf_counter() - t
-    if sol.status.value not in ("optimal", "feasible"):
+    if not sol.status.solved:
         return RelaxResult(family, dropped, sol.status.value, math.nan, math.nan,
                            math.nan, math.nan, wall)
     z2 = np.asarray(sol.z, float)

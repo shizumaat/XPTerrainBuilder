@@ -778,18 +778,78 @@ def read_triangle_attribute(text):
 # THE LAW: such a vertex takes its altitude INTERPOLATED FROM THE
 # PATCH-VALUED VERTICES of its face.  Implemented as the discrete
 # HARMONIC extension over the INTERP_ALT sub-mesh: the authored vertices
-# are Dirichlet data, every free vertex is the (uniformly) weighted mean
-# of its neighbours, solved exactly as one sparse linear system.  That
-# is planar on a face whose authored boundary is planar (it reproduces
-# the plane exactly), smooth across a face whose boundary is not,
-# deterministic, and costs one solve over the free vertices alone.
+# are Dirichlet data, every free vertex is the MEAN VALUE weighted mean of
+# its neighbours (``mean_value_weights``: by POSITION, never by count — a
+# count average slides towards whichever side has more vertices, 1 m
+# beside KPHX's runway), solved exactly as one sparse linear system.
+# That reproduces a planar face exactly, never leaves the range of the
+# authored data, is deterministic, and costs one solve over the free
+# vertices alone.
 # No new marker, no new attribute, nothing written for any vertex the
 # vector map authored.
 _INTERPOLATED_INTERIOR_REPORT = {}
 
+#: Half angles are held this far (radians) from 0 and from pi/2, so every
+#: edge weight is finite and strictly positive on a degenerate triangle.
+_HALF_ANGLE_MARGIN = 1.0e-6
+
+
+def mean_value_weights(xy, tri):
+    """``(i, j, weight)`` arrays of the mean value weights (Floater 2003) of
+    the triangulation ``tri`` over the ISOTROPIC plan coordinates ``xy``.
+
+    A triangle with the angle ``a`` at ``i`` gives both its edges there
+    ``tan(a / 2) / |ij|``.  All weights are positive, and round a closed fan
+    the weighted mean of the neighbours is exact on any plane.
+
+    The fan of a vertex on the sub-mesh's RIM is open.  Where the missing
+    angle is at most a straight one it is closed as if one more triangle
+    spanned it, which keeps both properties (a vertex on a straight rim is
+    interpolated between its two rim neighbours).  At a corner sticking OUT
+    no positive weights are exact on a plane: the open fan stands, so the
+    vertex stays within its neighbours' range.
+
+    A zero-area triangle gives (almost) nothing at its zero angles and
+    (almost) everything at its straight one, the vertex lying between the
+    two others.
+    """
+    def weigh(half_angle, i, j):
+        half_angle = numpy.clip(
+            half_angle, _HALF_ANGLE_MARGIN, pi / 2 - _HALF_ANGLE_MARGIN)
+        length = numpy.hypot(*(xy[j] - xy[i]).T)
+        return numpy.tan(half_angle) / numpy.maximum(length, 1.0e-12)
+
+    rows, cols, weights = [], [], []
+    angle_sum = numpy.zeros(len(xy))
+    for k in range(3):
+        i, j, other = tri[:, k], tri[:, (k + 1) % 3], tri[:, (k + 2) % 3]
+        u, v = xy[j] - xy[i], xy[other] - xy[i]
+        angle = numpy.arctan2(
+            numpy.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]),
+            (u * v).sum(axis=1))
+        numpy.add.at(angle_sum, i, angle)
+        for end in (j, other):
+            rows.append(i)
+            cols.append(end)
+            weights.append(weigh(angle / 2, i, end))
+    edges = numpy.sort(tri[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    edges, uses = numpy.unique(edges, axis=0, return_counts=True)
+    rim = edges[uses == 1]
+    i, j = numpy.vstack([rim, rim[:, ::-1]]).T
+    missing = 2 * pi - angle_sum
+    # Two rim edges = ONE open fan; more than one gap has no single angle.
+    closable = ((numpy.bincount(i, minlength=len(xy)) == 2)
+                & (missing <= pi + _HALF_ANGLE_MARGIN))[i]
+    i, j = i[closable], j[closable]
+    rows.append(i)
+    cols.append(j)
+    weights.append(weigh(missing[i] / 2, i, j))
+    return (numpy.concatenate(rows), numpy.concatenate(cols),
+            numpy.concatenate(weights))
+
 
 def interpolate_free_interior_altitudes(
-    vertices, triangles, patch_valued_indices, report=None,
+    vertices, triangles, patch_valued_indices, report=None, scalx=1.0,
 ):
     """Harmonic-extend the PATCH-VALUED altitudes over everything else.
 
@@ -818,6 +878,9 @@ def interpolate_free_interior_altitudes(
                      words, "on a patch ring / constrained edge carrying
                      a patch value".
 
+    ``scalx``      — the tile's ``cos(latitude)``: columns 0/1 are degrees,
+                     and the weights need true angles and length ratios.
+
     A free vertex in a component that reaches NO patch-valued vertex has
     no data to interpolate from and keeps its own value — reported,
     never silent, as a legitimate survivor.  That is also what leaves a
@@ -827,134 +890,66 @@ def interpolate_free_interior_altitudes(
     """
     if patch_valued_indices is None or not triangles:
         return 0
-    import numpy as _np
-    from scipy.sparse import coo_matrix
+    from scipy.sparse import coo_matrix, diags, identity
+    from scipy.sparse.csgraph import connected_components
     from scipy.sparse.linalg import spsolve
 
-    # The sub-mesh: every vertex an INTERP_ALT triangle touches, and
-    # every edge of those triangles.
-    tri = _np.asarray(sorted(triangles), dtype=_np.int64)
-    edges = _np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
-    edges.sort(axis=1)
-    edges = _np.unique(edges, axis=0)
-    touched = _np.unique(tri)
-    patch_valued = _np.zeros(int(touched.max()) + 1, dtype=bool)
-    fixed = _np.asarray(sorted(patch_valued_indices), dtype=_np.int64)
-    fixed = fixed[(fixed >= 0) & (fixed < patch_valued.size)]
-    if fixed.size == 0:
+    # Compact indexing over the sub-mesh: every vertex an INTERP_ALT
+    # triangle touches.  Sorted, so the input's order cannot matter.
+    touched, tri = numpy.unique(
+        numpy.asarray(sorted(triangles), dtype=numpy.int64),
+        return_inverse=True)
+    tri = tri.reshape(-1, 3)
+    authored = numpy.isin(touched, numpy.asarray(
+        sorted(patch_valued_indices), dtype=numpy.int64))
+    free = numpy.flatnonzero(~authored)
+    if not patch_valued_indices or free.size == 0:
         if report is not None:
             report.update({"free": 0, "solved": 0, "isolated": 0,
                            "non_finite": 0})
         return 0
-    patch_valued[fixed] = True
-    free = touched[~patch_valued[touched]]
-    if free.size == 0:
-        if report is not None:
-            report.update({"free": 0, "solved": 0, "isolated": 0})
-        return 0
 
-    # Compact indexing over the free vertices; patch-valued vertices
-    # stay in the right-hand side as Dirichlet data.
-    position = _np.full(int(touched.max()) + 1, -1, dtype=_np.int64)
-    position[free] = _np.arange(free.size)
-    a, b = edges[:, 0], edges[:, 1]
-    a_free = position[a] >= 0
-    b_free = position[b] >= 0
-
-    rows, cols, data = [], [], []
-    rhs = _np.zeros(free.size)
-    # Degree (the diagonal) counts EVERY incident edge, so a patch-valued
-    # neighbour pulls exactly as hard as a free one — that is what makes
-    # the result the harmonic extension rather than a free-only average.
-    degree = _np.zeros(free.size)
-    both = a_free & b_free
-    _np.add.at(degree, position[a[both]], 1.0)
-    _np.add.at(degree, position[b[both]], 1.0)
-    rows.extend(position[a[both]])
-    cols.extend(position[b[both]])
-    data.extend([-1.0] * int(both.sum()))
-    rows.extend(position[b[both]])
-    cols.extend(position[a[both]])
-    data.extend([-1.0] * int(both.sum()))
-
-    # MIXED edges (one patch-valued endpoint, one free) carry the
-    # Dirichlet data.  ONE branch, written without assuming which side is
-    # which — a two-branch version leaves half of it permanently
-    # unexecuted, and unexecuted code is code no twin can check.
-    #
-    # ``authored_neighbours`` is counted SEPARATELY from ``rhs`` on
-    # purpose: a patch-valued neighbour whose altitude is exactly 0.0 m
-    # contributes nothing to the right-hand side, so "rhs is still zero"
-    # cannot mean "no Dirichlet data" — an airport at sea level would
-    # have had its whole interior declared isolated and left on the DEM.
-    authored_neighbours = _np.zeros(free.size)
-    mixed = a_free ^ b_free
-    free_side = _np.where(a_free[mixed], a[mixed], b[mixed])
-    authored_side = _np.where(a_free[mixed], b[mixed], a[mixed])
-    _np.add.at(degree, position[free_side], 1.0)
-    _np.add.at(authored_neighbours, position[free_side], 1.0)
-    _np.add.at(rhs, position[free_side], vertices[6 * authored_side + 5])
+    xy = numpy.column_stack([vertices[6 * touched] * scalx,
+                             vertices[6 * touched + 1]])
+    rows, cols, weights = mean_value_weights(xy, tri)
+    mean = coo_matrix((weights, (rows, cols)),
+                      shape=(touched.size, touched.size)).tocsr()[free]
+    mean = diags(1.0 / numpy.asarray(mean.sum(axis=1)).ravel()) @ mean
 
     # A free vertex whose component never touches a patch-valued vertex has
-    # no Dirichlet data at all.  Pin it to its own current value: the
-    # system stays non-singular and the vertex is reported untouched.
-    reachable = authored_neighbours > 0
-    isolated = _np.zeros(free.size, dtype=bool)
-    if not reachable.all():
-        # Propagate reachability along free-free edges (the component
-        # test) — a few sparse sweeps, bounded by the component diameter.
-        adjacency = coo_matrix(
-            (_np.ones(int(both.sum()) * 2),
-             (_np.concatenate([position[a[both]], position[b[both]]]),
-              _np.concatenate([position[b[both]], position[a[both]]]))),
-            shape=(free.size, free.size)).tocsr()
-        seen = reachable.copy()
-        while True:
-            grown = seen | (adjacency.dot(seen.astype(float)) > 0)
-            if grown.sum() == seen.sum():
-                break
-            seen = grown
-        isolated = ~seen
-        if isolated.any():
-            index = _np.nonzero(isolated)[0]
-            degree[index] += 1.0
-            rhs[index] += vertices[6 * free[index] + 5]
-
-    rows.extend(range(free.size))
-    cols.extend(range(free.size))
-    data.extend(degree + 1e-12)          # keeps a 0-degree row solvable
-    laplacian = coo_matrix(
-        (data, (rows, cols)), shape=(free.size, free.size)).tocsr()
-    solution = spsolve(laplacian, rhs)
-    solution = _np.asarray(solution).ravel()
-    good = _np.isfinite(solution)
-    changed = good & ~isolated
-    vertices[6 * free[changed] + 5] = solution[changed]
-    isolated_components = 0
-    if report is not None and isolated.any():
-        # RULINGS 2026-09-13cp: the report NAMES the components with no
-        # authored vertex, not only the vertex count — 371 of them at
-        # LEMD on 1.0.329 was the signature nobody could see.
-        from scipy.sparse.csgraph import connected_components as _cc
-        adj = coo_matrix(
-            (_np.ones(int(both.sum()) * 2),
-             (_np.concatenate([position[a[both]], position[b[both]]]),
-              _np.concatenate([position[b[both]], position[a[both]]]))),
-            shape=(free.size, free.size)).tocsr()
-        n_comp, labels = _cc(adj, directed=False)
-        isolated_components = int(len(set(labels[isolated].tolist())))
+    # no Dirichlet data at all: it stays out of the solve and is reported
+    # untouched.  Judged on the CONNECTIVITY, never on a zero right-hand
+    # side — an airport at sea level has authored altitudes of exactly 0.0.
+    to_free, to_authored = mean[:, free].tocsr(), mean[:, authored].tocsr()
+    n_comp, labels = connected_components(to_free, directed=False)
+    reached = numpy.zeros(n_comp, dtype=bool)
+    reached[labels[numpy.diff(to_authored.indptr) > 0]] = True
+    isolated = ~reached[labels]
+    solved = numpy.flatnonzero(~isolated)
+    rhs = to_authored @ vertices[6 * touched[authored] + 5]
+    # The weights are not symmetric (``w_ij != w_ji``); spsolve is general.
+    solution = numpy.atleast_1d(spsolve(
+        (identity(solved.size) - to_free[solved][:, solved]).tocsc(),
+        rhs[solved])) if solved.size else numpy.zeros(0)
+    good = numpy.isfinite(solution)
+    changed = touched[free[solved[good]]]
+    vertices[6 * changed + 5] = solution[good]
     if report is not None:
         report.update({"free": int(free.size),
-                       "solved": int(changed.sum()),
+                       "solved": int(changed.size),
                        "isolated": int(isolated.sum()),
-                       "isolated_components": isolated_components,
+                       # RULINGS 2026-09-13cp: the report NAMES the
+                       # components with no authored vertex, not only the
+                       # vertex count — 371 of them at LEMD on 1.0.329 was
+                       # the signature nobody could see.
+                       "isolated_components": int((~reached).sum()),
                        "non_finite": int((~good).sum()),
                        # The vertices this call MOVED, for the leak
                        # detector below: a containment claim has to be
                        # checked against what actually moved, never
                        # against what the caller believes it passed in.
-                       "changed_indices": free[changed]})
-    return int(changed.sum())
+                       "changed_indices": changed})
+    return int(changed.size)
 
 
 # PATCH_RING_MARKER, mirrored from ``O4_Vector_Map`` (importing it here
@@ -1177,8 +1172,9 @@ def patch_segment_split_values(tile, vertices, triangles, patch_valued,
 # closed ``o4_feature=bank_foot`` ring ON the DEM, 1:3 down (or up) from
 # the design ring at its daylight point.  The ground between the two —
 # the BANK ANNULUS — is a RULED surface: linear in plan distance from the
-# ring to the foot.  ``interpolate_free_interior_altitudes`` is a GRAPH-
-# harmonic extension, not a metric one, so with the few free vertices
+# ring to the foot.  ``interpolate_free_interior_altitudes`` was then a
+# GRAPH-harmonic extension, not a metric one (it is weighted by position
+# since lmeshweights, 2026-12-19), so with the few free vertices
 # Triangle4XP puts in the annulus its isolines crowd against the shorter
 # (inner) boundary: measured on the HECA transect at 111 % of grade
 # against the ring where the authored bank is 33 %, then 46 %, then 104 %.
@@ -1540,7 +1536,7 @@ def bank_annulus_blend_values(tile, vertices, triangles, patch_valued,
     except Exception as error:
         UI.lvprint(
             1, "WARNING: could not read the bank rings — the bank annulus "
-               "keeps the graph-harmonic treatment (RULINGS 2026-09-09t):",
+               "keeps the harmonic treatment (RULINGS 2026-09-09t):",
             str(error))
         return None
     if annulus is None or annulus.is_empty or not edges or not feet:
@@ -2363,7 +2359,7 @@ def post_process_nodes_altitudes(tile):
             blend = None
             UI.lvprint(
                 1, "WARNING: the bank annulus blend (RULINGS 2026-09-09t) "
-                   "failed; the annulus keeps the graph-harmonic "
+                   "failed; the annulus keeps the harmonic "
                    "treatment:", str(error))
         if blend:
             for index, value in blend.items():
@@ -2392,7 +2388,8 @@ def post_process_nodes_altitudes(tile):
         audit_bank_annulus(tile, vertices, _interp_alt_only_tris, blend)
         try:
             n_interpolated = interpolate_free_interior_altitudes(
-                vertices, _interp_alt_only_tris, patch_valued, report=report)
+                vertices, _interp_alt_only_tris, patch_valued, report=report,
+                scalx=cos((tile.lat + 0.5) * pi / 180))
         except Exception as error:
             # Never break a mesh build over a refinement: the historical
             # per-vertex copy below still runs.

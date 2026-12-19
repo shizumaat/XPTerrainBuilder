@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import shapely
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from auto_patch_v2.airport import structure_rows as SR  # noqa: E402
@@ -143,3 +145,28 @@ def test_s2_signature_plate_reads_the_deck_plane_stations():
     assert _signature_plate([kerb]) == [(1.0, 2.0, 5.7)]
     kerb.deck_plate.surface = object()
     assert len(_signature_plate([kerb])) == 2
+
+
+def test_a_floor_beside_an_airside_deck_leaves_the_bridge_to_its_deck():
+    """KPHX TaxiwayBridgeC: the portal floor beside the deck gave the bridge's
+    walls a second zero; it keeps its own road alone."""
+    from auto_patch_v2.airport.object_floor import ObjectFloor
+    from auto_patch_v2.model.structures import DeckBridge
+    from auto_patch_v2.planar.object_floor_cells import decks_frame_off
+    law = NS(tables=NS(structures=NS(tunnel=NS(object=NS(bore_end_tolerance_m=2.0)))))
+    ring = ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+
+    def floor(pid, x, covers=()):
+        return ObjectFloor(f"object_floor:{pid}", pid, "r.obj", covers, 1.0, 1.0,
+                           shapely.box(x, 0.0, x + 5.0, 10.0), None,
+                           seats=((pid, "r.obj", 1.0), (f"{pid}_wall", "w.obj", 1.0)))
+
+    def deck(family):
+        return DeckBridge("deck", "d.obj", ("deck", "far_wall", "road_wall"), ring, (), (),
+                          5.0, 5.0, 0.0, None, family=family)
+    beside = floor("road", 11.0)
+    keep = [floor("far", 500.0), floor("other", 11.0), floor("road", 11.0, ("w",))]
+    (got, *rest), notes = decks_frame_off([beside, *keep], [deck("taxi")], law)
+    assert got.seats == (("road", "r.obj", 1.0),) and got.footprint is beside.footprint
+    assert all(a is b for a, b in zip(rest, keep, strict=True)) and len(notes) == 1
+    assert decks_frame_off([beside], [deck("road")], law)[0][0] is beside

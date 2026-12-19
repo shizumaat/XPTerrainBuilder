@@ -45,7 +45,13 @@ from .overlay import Arrangement, build_arrangement
 from .shapes import ShapeStats, build_shapes
 from .weld import WeldStats
 from .basins import RUNWAY_FAMILY, BasinStats, build_basins, read_objects
-from .object_floor_cells import floor_mouths, not_floors, object_floor_stage, pit_group
+from .object_floor_cells import (
+    decks_frame_off,
+    floor_mouths,
+    not_floors,
+    object_floor_stage,
+    pit_group,
+)
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
 from .cut_feet import footed
@@ -464,6 +470,8 @@ def build(airport: Airport, classification: Classification, law: Law,
         # owner 2026-11-21T07:36Z: what the decision hid leaves every pass
         # after it, as stage 1's map never reads it (``full_hidden``)
         objects = without_hidden(objects, decks, cache)
+    floors, own_notes = decks_frame_off(floors, decks, law)
+    deck_notes = [*deck_notes, *own_notes]
     # owner RULINGS 2026-11-19s (1): stage 1 solves the airside with NO
     # generated bridge -- its decks withheld, their rings filled with the
     # pavement they carry (``planar/deck_airside``); the full map builds them

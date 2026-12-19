@@ -555,3 +555,20 @@ def test_23b_the_stands_are_read_from_the_packs_apt_dat(tmp_path):
     assert (40.0001, -3.0002) in got and (40.0005, -3.0006) in got
     assert (40.0003, -3.0004) not in got          # a hangar is no stand
     assert stands_of(types.SimpleNamespace(pack_root="", icao="ZZZZ")) == []
+
+
+def test_a_row_published_with_the_decks_plate_is_the_bridges():
+    """KPHX TaxiwayBridgeC: a pad minted under the bridge's own covered road
+    read the frame as a building's and the deck as a floor plate."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.airport import airside_deck_seat as ADS
+    from auto_patch_v2.airport.placement_read import PAD_FACE_ROLE
+    surface = NS(roles=NS(roles_many=lambda a, o: [PAD_FACE_ROLE]))
+    deck = NS(m=NS(resource="d.obj", plate_kind="deck"))
+
+    def wall(kind):
+        return NS(m=NS(resource="w.obj", plate_kind=kind), bridge=["w.obj#0"],
+                  boxes=[(0.0, 0.0, 1.0, 1.0)])
+    assert ADS._is_the_bridge([deck, wall("deck")], deck, surface)
+    assert not ADS._is_the_bridge([deck, wall("")], deck, surface)

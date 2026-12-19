@@ -528,10 +528,16 @@ def _is_the_bridge(staged: _t.Sequence[_t.Any], deck: _t.Any,
     taxiway-L frame (six placements, one flag deck over two roads, its
     approach walls 60-86 m past the ring) was refused as a building frame
     and its every body sat at the strip's median ground, the deck 6 m over
-    the taxiway (#1671)."""
+    the taxiway (#1671).
+
+    A member published with the deck's own plate (``rebake_inputs.DECK_PLATE``)
+    is the bridge's: ``planar/deck_bridge`` read the frame there and refused
+    one with a building beside it, and a pad minted under the bridge's own
+    covered road is no building (KPHX TaxiwayBridgeC)."""
     res = str(deck.m.resource)
     for st in staged:
-        if st is deck:
+        if st is deck or (getattr(deck.m, "plate_kind", "") == "deck"
+                          and getattr(st.m, "plate_kind", "") == "deck"):
             continue
         keys = list(getattr(st, "bridge", ()) or ())
         if not keys and surface is None:    # nothing to clear it by

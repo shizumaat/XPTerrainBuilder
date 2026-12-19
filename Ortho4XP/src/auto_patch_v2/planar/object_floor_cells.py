@@ -49,7 +49,8 @@ from ..geom.parts import densified_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
 from .floor_decks import floor_decks
 
-__all__ = ["add_object_floor_cells", "floor_mouths", "not_floors", "object_floor_stage",
+__all__ = ["add_object_floor_cells", "decks_frame_off", "floor_mouths", "not_floors",
+           "object_floor_stage",
            "pit_group"]
 
 _RUNWAY_FAMILY = ("runway", "runway_crossing")
@@ -331,6 +332,36 @@ def not_floors(records: _t.Sequence, floors: _t.Sequence) -> list:
     y, 173.30, outside the floor's footprint, 0.38 m under the floor)."""
     ids = {pid for f in floors for pid, _r, _z in f.seats}
     return [r for r in records if not (set(getattr(r, "objects", ()) or ()) & ids)]
+
+
+def decks_frame_off(floors: _t.Sequence, decks: _t.Sequence, law) -> tuple[list, list[str]]:
+    """``(floors, notes)``: a bare floor (no cover, no deck of its own: a
+    portal's road, ``airport/portal_floor``) read BESIDE an airside hard-deck
+    bridge of its frame (``planar/deck_bridge``; it meets the deck within
+    ``bore_end_tolerance_m``, the reach the portal's frame grows by) seats its
+    own placement alone, on the road it cuts.  The frame's other placements,
+    the bridge's walls, rims and deck panels, are the deck's ``members`` and
+    move with it: one bridge, one zero, flush with its taxiway (KPHX
+    TaxiwayBridgeC, whose walls stood 0.8 m off its deck; a floor UNDER the
+    deck is refused where it is read, KBNA taxiway L).  Being in the frame
+    alone is not enough: a shared datum hangs a whole airport off one origin
+    (#2266)."""
+    reach = float(law.tables.structures.tunnel.object.bore_end_tolerance_m)
+    out, notes = [], []
+    for f in floors:
+        ids = {str(pid) for pid, _r, _z in f.seats}
+        led = {} if f.covers or f.decks else {
+            d.object_id: ids & set(d.members) - {str(f.object_id)} for d in decks
+            if d.family in ("taxi", "runway")
+            and shapely.Polygon(d.ring).distance(f.footprint) <= reach}
+        rows = set().union(*led.values())
+        if rows:
+            f = _dc.replace(f, seats=tuple(s for s in f.seats if str(s[0]) not in rows))
+            notes.append(f"{f.id}: {len(rows)} placement(s) of its frame are the hard-deck "
+                         f"bridge {min(k for k, v in led.items() if v)}'s and move with its "
+                         f"deck; the floor keeps its own")
+        out.append(f)
+    return out, notes
 
 
 def pit_group(floors: _t.Sequence, objects: _t.Sequence) -> frozenset[str]:

@@ -19,7 +19,10 @@ Lines the build reads (the gate adds G0, G4, G6-G8 off its products):
   by more than the visibility bar G4 joins a row's bodies within (I3,
   RULINGS 2026-12-08b (3));
 * G3 ONE WRITER -- a row holding a seated group's part left to the chain
-  (``GroupWrite.chained``), a free-standing structure row (B4) aside;
+  (``GroupWrite.chained``) that no other authority owns
+  (``structure_rows.owned_rows``, ``_route``'s own definition), or a pack
+  cut's frame row whose zero stands off a group it shares with rows the
+  group's zero writes by more than I3's bar (:func:`torn`);
 * G5 STOREY BOUND (12-18b (6) as the master applies it, (i)) -- the group's
   seat is a witness: an undecided row (``authored`` / ``none``) whose
   group's seat moved it over a storey is LISTED; a step no witness placed
@@ -131,6 +134,37 @@ def g5(rows: list, storey: float) -> dict:
                       for d, r, g, w in bad]}
 
 
+def torn(rows: list, chained: _t.Iterable, owned: _t.Mapping,
+         paved: _t.AbstractSet[int]) -> list:
+    """G3 (module doc): ``[(row, route, gids, off_m)]`` of the ``chained``
+    ``(row, route)`` pairs ``owned`` does not explain (``off_m`` ``None``),
+    and of the owned ones standing apart from their building."""
+    from .group_write import _BAR_M, _BAR_PAVE_M
+    want = collections.defaultdict(dict)
+    for gid, row, _b, _dz, w, _m in rows:
+        want[row][gid] = w
+    written = {gid for gid, row, *_x in rows if row not in owned}
+    out = []
+    for row, route in chained:
+        if row not in want:
+            continue
+        if row not in owned:
+            out.append((row, route, sorted(want[row]), None))
+            continue
+        off = {g: abs(float(owned[row]) - w) for g, w in want[row].items()
+               if g in written and owned[row] is not None}
+        bad = [g for g, d in off.items() if d > (_BAR_PAVE_M if g in paved else _BAR_M)]
+        if bad:
+            out.append((row, route, sorted(bad), round(max(off[g] for g in bad), 3)))
+    return out
+
+
+def paved_gids(groups: _t.Iterable[_t.Mapping]) -> set:
+    """The groups whose seat's contact is pavement (``group_write._PAVED``)."""
+    from .group_write import _PAVED
+    return {int(g["gid"]) for g in groups if (g.get("seat") or {}).get("source") in _PAVED}
+
+
 # -- the build's check ---------------------------------------------------
 
 def _plan_maps(plan: _t.Any) -> tuple[list, list]:
@@ -182,20 +216,19 @@ def check(plan: _t.Any, gw: _t.Any, storey_m: float) -> dict:
     here = {str(m.id) for u in getattr(plan, "units", ()) or () for m in u.members
             if row_of(str(m.id))[0] is None}
     rows = [r for r in group_rows(groups, units) if r[1] in here]
-    gid_of = collections.defaultdict(set)
-    for gid, row, *_x in rows:
-        gid_of[row].add(gid)
-    from .group_write import _PAVED
-    paved = {int(g["gid"]) for g in groups if (g.get("seat") or {}).get("source") in _PAVED}
+    from .structure_rows import owned_rows
+    paved = paved_gids(groups)
     L = {"G1": g1(rows, storey_m), "G2": _g2(rows, gw, paved), "G5": g5(rows, storey_m)}
-    chained = [(r, why) for r, why in getattr(gw, "chained", ()) or () if r in gid_of]
+    chained = torn(rows, getattr(gw, "chained", ()) or (),
+                   owned_rows(groups, getattr(plan, "authored_seats", ())), paved)
     L["G3"] = {"n": len(chained), "measured": True,
-               "worst": [{"row": r, "route": w} for r, w in chained]}
+               "worst": [{"row": r, "route": w, "groups": g, "off_m": d}
+                         for r, w, g, d in chained]}
     failed: set = set()
     for w in L["G1"]["worst"]:
         failed |= set(w["groups"])
     failed |= set(L["G2"]["held"])
-    failed |= {g for r, _w in chained for g in gid_of[r]}
+    failed |= {g for _r, _w, gs, _d in chained for g in gs}
     # an older plan's row (no provenance) is listed, never held
     failed |= {gid for gid, _r, _b, dz, _w, m in rows if storey_m > 0.0
                and m.get("provenance") is not None
@@ -217,11 +250,11 @@ def hold(plan: _t.Any, gw: _t.Any, card: _t.Mapping) -> _t.Any:
         raise _IntegrityError("group integrity: " + "; ".join(lines(card)[1:]))
     from ..model.placement import Kept
     from .dsf import row_of
-    from .structure_rows import free_rows
+    from .structure_rows import owned_rows
     bad = set(card["failed"])
     groups, _u = _plan_maps(plan)
     ids = ({m["row"] for g in groups if int(g["gid"]) in bad for m in g.get("members", ())}
-           - free_rows(groups))        # B4: the bridge code's, whatever its group does
+           - set(owned_rows(groups, getattr(plan, "authored_seats", ()))))
     res = {str(m.id): m.resource for u in plan.units for m in u.members}
     idx = {row_of(i)[1]: i for i in ids if row_of(i)[0] is None and row_of(i)[1] is not None}
     keep = lambda i: i not in idx                      # noqa: E731

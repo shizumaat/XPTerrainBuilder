@@ -462,3 +462,14 @@ def test_g3_leaves_a_free_standing_structure_row_and_no_other(monkeypatch):
     assert gw.chained == (("dsf:obj0", "chain_frame"),)
     card = GI.check(framed, gw, 3.0)
     assert card["failed"] == [1] and card["lines"]["G3"]["n"] == 1
+    assert card["lines"]["G3"]["worst"][0]["off_m"] == 9.0
+    # the same frame row at its group's own zero: the cut and the building agree
+    near = dataclasses.replace(framed, authored_seats=(
+        {"id": "dsf:obj0", "elevation": 88.002, "seat": "object floor frame"},))
+    card = GI.check(near, G.write_groups(near, _dump(2), _flat(80.0), **kw), 3.0)
+    assert card["verdict"] == "PASS"
+    # a group of nothing but the cut's own frame rows has no building to leave
+    alone = dataclasses.replace(framed, authored_seats=tuple(
+        {"id": f"dsf:obj{i}", "elevation": 79.0, "seat": "object floor frame"} for i in (0, 1)))
+    gw = G.write_groups(alone, _dump(2), _flat(80.0), **kw)
+    assert len(gw.chained) == 2 and GI.check(alone, gw, 3.0)["verdict"] == "PASS"

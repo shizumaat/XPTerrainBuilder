@@ -389,16 +389,15 @@ class _Ctx:
                     for r in records for m in r.members}
         # owner RULINGS 2026-12-18a B4: the free-standing structure rows of
         # mixed groups (``airport/structure_rows``) the bridge code seats
-        from .structure_rows import free_rows
-        self.structure = free_rows(records)
+        # ... and the pack cuts' frame rows: the chain seats their bodies at
+        # the frame's zero (``placement_plan``'s ``_floor_zero``, class pit,
+        # 12-04a (6)) -- one definition with G3's
+        from .structure_rows import owned_rows
+        self.owned = owned_rows(records, getattr(plan, "authored_seats", ()))
         self.surface, self.tol_m, self.reach_m, self.write = surface, tol_m, reach_m, write
         self.storey_m, self.touch_m = storey_m, touch_m
         self.plan, self.groups = plan, None
         self.by_gid = {int(r.gid): r for r in records}
-        # a pack cut's frame row: the chain seats its bodies at the frame's
-        # zero (``placement_plan``'s ``_floor_zero``, class pit, 12-04a (6))
-        from .terrain_shaped import frame_zeros
-        self.frames = frozenset(frame_zeros(getattr(plan, "authored_seats", ()) or ()))
         self.cuts: dict = {}
         self.directives: dict = {}
         self.counts: collections.Counter = collections.Counter()
@@ -429,12 +428,12 @@ def _route(m: _t.Any, ctx: _Ctx) -> str:
     cls = [(ctx.rec_of.get(int(p.pid)), p) for p in m.parts]
     if not cls:
         return "chain_no_parts"
-    if str(m.id) in ctx.frames:
+    if ctx.owned.get(str(m.id)) is not None:
         return "chain_frame"
     rigid = [r for r, _p in cls if r is not None and r.cls in _SEATED]
     if not rigid and any(r is not None and r.cls in _CHAIN_CLASSES for r, _p in cls):
         return "chain_excepted"
-    if str(m.id) in ctx.structure:
+    if str(m.id) in ctx.owned:
         return "chain_structure"
     if any(ctx.z0(r) is None for r in rigid):
         return "chain_unseated"

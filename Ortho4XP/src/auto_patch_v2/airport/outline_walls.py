@@ -34,7 +34,7 @@ import typing as _t
 
 import numpy as np
 
-from .outline_decks import Draw, _anchors, _around, _body_cells, _pieces, by_node
+from .outline_decks import _OFFS, Draw, _anchors, _around, _body_cells, _pieces, by_node
 
 __all__ = ["wall_file", "wall_nodes", "settle"]
 
@@ -86,6 +86,23 @@ def wall_nodes(nd: _t.Any, law: _t.Any, lines: _t.Collection[tuple[int, int]] = 
     return out, line
 
 
+def _own_groups(nd: _t.Any, draw: Draw, ours: np.ndarray, of: _t.Callable
+                ) -> _t.Callable[[_t.Iterable[np.ndarray]], set[int]]:
+    """Cells -> the groups of one model's bodies (nodes ``ours``) at them or
+    beside them, each body read for itself: the drawn raster keeps ONE group
+    a link-grid cell, and a sign on a panel shares its cell with the building
+    behind it."""
+    cells = _body_cells(nd, ours.tolist(), draw.grid, of)
+    group = draw.final()[draw.node[list(cells)]]
+    keys = np.concatenate([np.zeros(0, np.int64), *cells.values()])
+    groups = np.repeat(group, [len(k) for k in cells.values()])
+
+    def at(run: _t.Iterable[np.ndarray]) -> set[int]:
+        reach = np.concatenate([k + o for k in run for o in _OFFS])
+        return set(groups[np.isin(keys, reach)].tolist())
+    return at
+
+
 def settle(nd: _t.Any, wall: np.ndarray, line: np.ndarray, draw: Draw, first: int) -> None:
     """The wall runs of ``draw`` (raw labels ``>= first``) placed (module
     doc); ``line``: the standing line parts among them, never a panel."""
@@ -98,9 +115,11 @@ def settle(nd: _t.Any, wall: np.ndarray, line: np.ndarray, draw: Draw, first: in
         near = {j: _around(tab, k) for j, k in cells.items()}
         to: dict[int, int] = {}                          # body -> its group
         for m in np.unique(model[js]).tolist():
+            at = None
             for run in _pieces({j: k for j, k in cells.items() if model[j] == m and not line[j]}):
+                at = at or _own_groups(nd, draw, np.flatnonzero(drawn & (model == m)), of)
                 own = sorted({int(g) for j in run for g in np.unique(near[j]).tolist()
-                              if (int(g), m) in holds})
+                              if (int(g), m) in holds} | at(cells[j] for j in run))
                 for g in own:
                     draw.uf.union(own[0], g)
                 to.update(dict.fromkeys(run, own[0]) if own else {})

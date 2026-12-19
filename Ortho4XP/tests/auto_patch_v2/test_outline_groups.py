@@ -907,6 +907,22 @@ def test_the_facade_panels_of_one_model_hold_its_pieces(tmp_path):
     assert g["next"][0] != g["floors"][0]
 
 
+@pytest.mark.parametrize("off", [0.05, 0.15, 0.5])
+def test_a_raised_sign_on_its_models_panel_stays_with_the_building(tmp_path, off):
+    """Raised signs on the facade panel of their own model, so near the
+    building behind it that one link-grid cell holds both (the raster shows
+    one group a cell; ``off`` shifts them on the grid): the panel holds them to the
+    building, and another model's sign on the same panel to nothing."""
+    def sign(x):
+        return (x, x + 1.0, 3.6, 5.3, -off - 0.8, -off - 0.75)
+    objs = [("floors", [(0.0, 40.0, 0.0, 10.0, -off, 40.0)]),
+            ("facade", _wall_run(0.0, 40.0, -off - 0.7, 1, thick=0.7)),
+            *((f"sign{x}", [sign(float(x))]) for x in (5, 15, 25)), ("other", [sign(33.0)])]
+    _v, _verdicts, g = _scene_groups(tmp_path, objs, own=("other",))
+    assert {g[n][0] for n in ("floors", "facade", "sign5", "sign15", "sign25")} == {g["floors"][0]}
+    assert g["other"][0] != g["floors"][0]
+
+
 def test_a_groups_own_retaining_wall_stays_in_it(tmp_path):
     """RULINGS 2026-12-15a: a wall run that meets one group is that group's,
     to its last wall, and its plan is in the group's outline."""

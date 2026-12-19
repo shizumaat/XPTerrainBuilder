@@ -98,3 +98,21 @@ def test_the_open_stretch_past_the_run_on_takes_the_grounds_datum():
     walled = _pm(XY, FACES, BOTH_WALLS)
     assert not banked(walled.decks[0])
     assert {7, 8, 9} <= DG._deck_ground_vertices(walled, ground, LAW)
+
+
+def test_a_vertex_on_a_trench_objects_floor_takes_no_level_of_the_deck(monkeypatch):
+    """KPHX bridge C: the ground under a deck that is the floor of a trench
+    object (``constraints/object_floor`` pins it on the road the pack laid)
+    is never also held level with the deck's seats -- that pair dragged the
+    taxiway on the deck down toward the road 11 m under it."""
+    from auto_patch_v2.constraints import deck_lines as DL
+    pm = _pm({**XY, 5: (20.0, 10.0)}, {**FACES, 23: ("tunnel_trench", "object_floor:x", (5, 7, 1))},
+             BOTH_WALLS)
+    pm.roles_at = lambda v: tuple(pm.faces[f].role for f in pm.vertices[v].incident_faces)
+    es = [types.SimpleNamespace(terms=((v, 1.0),), deck=pm.decks[0], depth=6.0,
+                                line=[(x, 0.0), (x, 20.0)]) for v, x in ((1, 0.0), (2, 40.0))]
+    monkeypatch.setattr(DL, "end_lines", lambda *_a: {"o4gen_d": es})
+    held = {r.terms[0][0] for r in ED._deck_rows(pm, LAW, [], set())
+            if r.source.ruling == ED.RULING}
+    assert {8, 9} <= held               # the deck's own ground is level with it
+    assert not {5, 7} & held            # the road's floor under it is not

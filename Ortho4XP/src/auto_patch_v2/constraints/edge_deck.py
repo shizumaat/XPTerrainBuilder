@@ -138,6 +138,12 @@ def edge_deck_rows(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
 #: the role of an edge trench's FLOOR: never part of its span (the rim
 #: along the back is — it is the objects' top edge)
 _FLOOR_ROLES = frozenset({"tunnel_ramp"})
+#: every cut floor a deck's span never ties to its seats: a corridor's, and
+#: a trench object's (``constraints/object_floor`` pins it on the floor the
+#: pack laid).  MEASURED KPHX bridge C: ten rim vertices of its road object's
+#: floor, pinned at the road, also took the span's pair to the deck's seats
+#: 11 m over them; the taxiway was pulled 5 m down between the two
+_CUT_ROLES = _FLOOR_ROLES | {"tunnel_trench"}
 #: ``runway_profile.RUNWAY_FAMILY`` (not imported: its closure is not this
 #: generator's stage key)
 _RUNWAY_FAMILY = frozenset({"runway", "runway_crossing"})
@@ -200,10 +206,10 @@ def _deck_rows(planar: PlanarMap, law: Law, tunnels, air) -> list[Row]:
         # it enters a tunnel (its floor) -- roads are not skipped on the edge;
         # #2239 R4: and the deck's apron is flush over its run-on band
         welded = {} if graded or all(is_generated(e.deck) for e in es) else edge_vertices(
-            planar, es, tol, _FLOOR_ROLES | _RUNWAY_FAMILY, seats_of[oid],
+            planar, es, tol, _CUT_ROLES | _RUNWAY_FAMILY, seats_of[oid],
             apron=bank_past_m(law), keep=air_roles)
         rows.extend(_span_rows(planar, oid, es, under, air, ends, flush, sorted(pool), done,
-                               _FLOOR_ROLES | roads, tops, _bank_slope(law, es), bank_past_m(law),
+                               _CUT_ROLES | roads, tops, _bank_slope(law, es), bank_past_m(law),
                                welded=frozenset(welded)))
         if all(is_generated(e.deck) for e in es):
             # RULINGS 2026-11-19s (1): a generated deck's end lines are stage
@@ -287,7 +293,7 @@ def _floor_deck_rows(planar: PlanarMap, law: Law) -> list[Row]:
         own = None if cap is None else {v: t for e in ends
                                          for t in (_station_tops([e]),) for v in t}
         rows.extend(_span_rows(planar, pid, es, (), air, ends, flush, None, done,
-                               _FLOOR_ROLES | {"tunnel_trench"}, plate_tops=own))
+                               _CUT_ROLES, plate_tops=own))
         if cap is None:
             rows.extend(_station_rows(pid, ends, flush))
             rows.extend(_rigid_rows(pid, ends))

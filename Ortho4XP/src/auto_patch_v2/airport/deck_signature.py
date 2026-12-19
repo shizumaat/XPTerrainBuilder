@@ -78,7 +78,7 @@ from . import obj8 as _obj8
 from .deck_surface import grown_plate
 
 __all__ = ["DeckPlate", "DeckFamily", "DeckReport", "classify", "promote", "is_tunnel_way", "DEFAULT_TUNNEL_VALUES",
-           "is_bridge_way", "is_enclosure_way", "bridge_lines", "family_key", "PierReading",
+           "is_bridge_way", "is_aeroway_bridge", "TAXIED_AEROWAYS", "is_enclosure_way", "bridge_lines", "family_key", "PierReading",
            "elevated_deck", "WeldedDeck", "welded_deck", "deck_plate_y", "dominant_plate"]
 
 EVIDENCE_ROAD_BRIDGE = "road_bridge"
@@ -157,7 +157,7 @@ def is_bridge_way(tags: _t.Mapping[str, str]) -> bool:
 
     §34 (5) NARROWED (Fable 2026-09-13; RULINGS 2026-09-13bm item 1): an
     ``aeroway=jet_bridge`` is EXCLUDED, symmetrically with
-    ``planar/structure_underpass.is_aeroway_bridge``.  SPJC's 63 jetways
+    ``is_aeroway_bridge``.  SPJC's 63 jetways
     are tagged ``highway=footway`` beside their ``aeroway``, so they
     passed this test too and minted FOUR ``bridge_deck:`` apron faces —
     terrain decks at jetway level across a live apron.  A passenger
@@ -169,6 +169,49 @@ def is_bridge_way(tags: _t.Mapping[str, str]) -> bool:
     if str(tags.get("aeroway", "")).strip() == "jet_bridge":
         return False
     return "highway" in tags or "railway" in tags
+
+
+#: §34 (5) NARROWED (Fable 2026-09-13; RULINGS 2026-09-13bm (i)): the only
+#: aeroways a TAXIING AIRCRAFT uses.  A ``jet_bridge`` is a passenger
+#: walkway on stilts and a ``parking_position`` is a painted point; neither
+#: is a structure an aircraft crosses, and neither states a cutting under
+#: what it spans.
+TAXIED_AEROWAYS: frozenset[str] = frozenset(("taxiway", "runway", "apron"))
+
+
+def is_aeroway_bridge(tags: _t.Mapping[str, str]) -> bool:
+    """AN AEROWAY A TAXIING AIRCRAFT USES, tagged ``bridge`` (not ``no``)
+    — spec §34 (5) as NARROWED (Fable 2026-09-13; RULINGS 2026-09-13bm
+    item 1).
+
+    ``is_bridge_way`` — the predicate every deck
+    pass uses — requires ``highway`` or ``railway``, so an AEROWAY bridge
+    is invisible to all of it: LEMD's taxiway F-6 (way −1230,
+    ``aeroway=taxiway bridge=yes layer=1``) and KCLT's taxiway U (−1560)
+    mint no deck and seed nothing, which is exactly the gap §34 (5)
+    closes.  The predicate stays ITS OWN: widening the shared one would mint
+    a terrain deck at ROAD level from every aeroway bridge across every
+    corridor, where the taxi surface over an underpass is the pavement
+    cell's own (``pavement_deck_intervals``, 2026-09-06f) under taxi
+    law — which is what "level across the cutting under taxi law" means.
+
+    THE NARROWING, measured at SPJC (owner 1.0.327, 13bi): the first
+    reading was ANY ``aeroway=*`` with ``bridge``, and SPJC's OSM carries
+    63 ways ``{aeroway=jet_bridge, bridge=yes, highway=footway,
+    layer=1}`` — the passenger jetways — each of which passed
+    ``underpass_min_layer`` and bored every apron service road beneath it:
+    19 underpasses, 86 roads bored, 11 of 18 tunnel records.  A jetway
+    states nothing about the ground: the apron under it is apron.  So the
+    aeroway must be one an aircraft ROLLS ON (``TAXIED_AEROWAYS``), and a
+    way tagged ``highway=footway`` is refused whatever its aeroway says —
+    a footway is not a crossing an aircraft makes.
+    """
+    b = tags.get("bridge")
+    if not b or b == "no":
+        return False
+    if str(tags.get("highway", "")).strip() == "footway":
+        return False
+    return str(tags.get("aeroway", "")).strip() in TAXIED_AEROWAYS
 
 
 #: spec §26 (RULINGS 2026-09-11aq item A) — the fallback when no law is in
@@ -219,10 +262,12 @@ def is_enclosure_way(tags: _t.Mapping[str, str],
     return None
 
 
-def bridge_lines(osm_ways) -> list[tuple[int, LineString]]:
+def bridge_lines(osm_ways, admits: _t.Callable = is_bridge_way) -> list[tuple[int, LineString]]:
+    """``(way id, line)`` of the ways ``admits`` (a road or rail bridge;
+    :func:`is_aeroway_bridge`: a taxied one)."""
     out = []
     for w in osm_ways:
-        if is_bridge_way(w.tags) and len(w.points) >= 2:
+        if admits(w.tags) and len(w.points) >= 2:
             try:
                 out.append((w.id, LineString(w.points)))
             except (ValueError, TypeError):
@@ -349,9 +394,12 @@ def _profile(f: _Faces, near: np.ndarray, origin: XY, unit: XY, length: float,
 
 def classify(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.ResourceCache, law,
              bridges: _t.Sequence[tuple[int, LineString]] = (),
-             below_grade: _t.Sequence = ()) -> tuple[list[_obj8.PlacedObject], DeckReport]:
+             below_grade: _t.Sequence = (),
+             taxied: _t.Sequence[tuple[int, LineString]] = ()
+             ) -> tuple[list[_obj8.PlacedObject], DeckReport]:
     """The objects with the signature applied (see module doc) and the
-    report.  ``bridges`` are ``(way id, LineString)`` in the frame;
+    report.  ``bridges`` are ``(way id, LineString)`` in the frame,
+    ``taxied`` the mapped taxied aeroway bridges (:func:`lies_on`);
     ``below_grade`` frame polygons of emitted below-grade regions."""
     br = law.tables.structures.bridge
     rep = DeckReport()
@@ -382,7 +430,7 @@ def classify(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.ResourceCach
         if fam is None:
             continue
         spans = _spans(plates, bridges, below_grade, br.deck_way_cover_min,
-                       br.deck_way_carried_area_min)
+                       br.deck_way_carried_area_min, taxied)
         accepted = bool(set(spans) & set(br.deck_spanning_evidence))
         rec = DeckFamily(key, tuple(o.id for o in members), tuple(sorted(plates)),
                          fam[0], fam[1], tuple(spans), accepted,
@@ -579,17 +627,28 @@ def way_cover(pl: DeckPlate, line: LineString) -> float:
     return total / pl.length_m
 
 
+def lies_on(pl: DeckPlate, line: LineString) -> float:
+    """How much of a mapped way's OWN length lies on the plate's rectangle:
+    the reading of a TAXIED bridge way, mapped over its bridge alone and
+    running across a deck wider than it is long (KPHX TaxiwayBridgeC, 98 %
+    and 100 %), where :func:`way_cover` reads a road along a long deck."""
+    if pl.ends is None or pl.rect is None or line.length <= 0.0:
+        return 0.0
+    return float(line.intersection(pl.rect).length / line.length)
+
+
 def _spans(plates: dict[str, DeckPlate], bridges, below_grade, cover_min: float,
-           carried_area_min: float) -> list[str]:
+           carried_area_min: float, taxied: _t.Sequence = ()) -> list[str]:
     if not plates:
         return []
     fp = _fe.union([p.footprint for p in plates.values()], "deck_signature.family")
     spans: list[str] = []
     carried: list[tuple[int, str, float]] = []
     carried_ids: set[str] = set()
-    for wid, ln in bridges:
+    for wid, ln, read in (*((w, g, way_cover) for w, g in bridges),
+                          *((w, g, lies_on) for w, g in taxied)):
         for oid, p in plates.items():
-            c = way_cover(p, ln)
+            c = read(p, ln)
             if c >= cover_min:
                 carried.append((wid, p.path.rsplit("/", 1)[-1], c))
                 carried_ids.add(oid)

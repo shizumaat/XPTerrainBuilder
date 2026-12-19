@@ -43,7 +43,7 @@ from ..model.structures import UNDERPASS_NOTE as _UNDERPASS_NOTE
 from shapely.geometry import Point
 from shapely.strtree import STRtree
 
-from ..airport.deck_signature import DEFAULT_TUNNEL_VALUES
+from ..airport.deck_signature import DEFAULT_TUNNEL_VALUES, TAXIED_AEROWAYS, is_aeroway_bridge  # noqa: F401
 from ..geom.union_find import find_root
 from .structure_approach import approach, carriageway_width_m, is_bridge, is_tunnel_way, unit
 from .structure_service import airside_cut_roles
@@ -95,48 +95,6 @@ def strip_half_width_m(law: Law, cell, status: int = 0) -> float:
 #: planar stage and the constraint generator may read it.
 UNDERPASS_NOTE = _UNDERPASS_NOTE
 
-
-#: §34 (5) NARROWED (Fable 2026-09-13; RULINGS 2026-09-13bm (i)): the only
-#: aeroways a TAXIING AIRCRAFT uses.  A ``jet_bridge`` is a passenger
-#: walkway on stilts and a ``parking_position`` is a painted point; neither
-#: is a structure an aircraft crosses, and neither states a cutting under
-#: what it spans.
-TAXIED_AEROWAYS: frozenset[str] = frozenset(("taxiway", "runway", "apron"))
-
-
-def is_aeroway_bridge(tags: _t.Mapping[str, str]) -> bool:
-    """AN AEROWAY A TAXIING AIRCRAFT USES, tagged ``bridge`` (not ``no``)
-    — spec §34 (5) as NARROWED (Fable 2026-09-13; RULINGS 2026-09-13bm
-    item 1).
-
-    ``airport/deck_signature.is_bridge_way`` — the predicate every deck
-    pass uses — requires ``highway`` or ``railway``, so an AEROWAY bridge
-    is invisible to all of it: LEMD's taxiway F-6 (way −1230,
-    ``aeroway=taxiway bridge=yes layer=1``) and KCLT's taxiway U (−1560)
-    mint no deck and seed nothing, which is exactly the gap §34 (5)
-    closes.  The predicate stays LOCAL: widening the shared one would mint
-    a terrain deck at ROAD level from every aeroway bridge across every
-    corridor, where the taxi surface over an underpass is the pavement
-    cell's own (``pavement_deck_intervals``, 2026-09-06f) under taxi
-    law — which is what "level across the cutting under taxi law" means.
-
-    THE NARROWING, measured at SPJC (owner 1.0.327, 13bi): the first
-    reading was ANY ``aeroway=*`` with ``bridge``, and SPJC's OSM carries
-    63 ways ``{aeroway=jet_bridge, bridge=yes, highway=footway,
-    layer=1}`` — the passenger jetways — each of which passed
-    ``underpass_min_layer`` and bored every apron service road beneath it:
-    19 underpasses, 86 roads bored, 11 of 18 tunnel records.  A jetway
-    states nothing about the ground: the apron under it is apron.  So the
-    aeroway must be one an aircraft ROLLS ON (``TAXIED_AEROWAYS``), and a
-    way tagged ``highway=footway`` is refused whatever its aeroway says —
-    a footway is not a crossing an aircraft makes.
-    """
-    b = tags.get("bridge")
-    if not b or b == "no":
-        return False
-    if str(tags.get("highway", "")).strip() == "footway":
-        return False
-    return str(tags.get("aeroway", "")).strip() in TAXIED_AEROWAYS
 
 #: The tag a synthesised UNDERPASS bore carries, so the reports and the
 #: approach walk can tell it from a mapped ``tunnel=yes`` way.

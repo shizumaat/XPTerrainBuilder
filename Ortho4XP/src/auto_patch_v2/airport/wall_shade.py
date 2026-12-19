@@ -56,8 +56,8 @@ def attach_wall_shade(airport, cfg, cache=None):
     :attr:`Airport.retaining_walls` (``airport/wall_sides``) and
     :attr:`Airport.wall_rows` (``wall_class.wall_family_rows``) derived — one
     wall-class reading, called once before the groups' frames are read
-    (``unit_underside.attach_undersides``; ``pipeline/build``, the replay); ``cache`` the build's ``ResourceCache`` (the walls' tops,
-    ``airport/wall_top``)."""
+    (``unit_underside.attach_undersides``; ``pipeline/build``, the replay);
+    ``cache`` the build's ``ResourceCache`` (the walls' tops, ``airport/wall_top``)."""
     if getattr(airport, "frame", None) is None:
         return airport
     comps, rows = None, frozenset()

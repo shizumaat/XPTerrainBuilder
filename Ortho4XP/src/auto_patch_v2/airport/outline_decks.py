@@ -58,7 +58,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["deck_nodes", "subset", "merged", "join"]
+__all__ = ["Draw", "by_node", "deck_nodes", "subset", "join"]
 
 
 def deck_nodes(nd: _t.Any, units: _t.Sequence[_t.Any]) -> np.ndarray:
@@ -93,22 +93,6 @@ def subset(nd: _t.Any, keep: np.ndarray) -> _t.Any:
     return _dc.replace(nd, place=nd.place[idx], comp=nd.comp[idx], box=nd.box[idx],
                        pick=nd.pick[idx], bottom=nd.bottom[idx], tri=nd.tri[t],
                        owner=new[nd.owner[t]], tri_y=nd.tri_y[t])
-
-
-def merged(a: _t.Any, b: _t.Any, keep: np.ndarray, deck: np.ndarray) -> tuple:
-    """``(raster, first deck label)``: raster ``a`` of the nodes ``keep``
-    and raster ``b`` of the nodes ``deck`` as one, ``b``'s labels after
-    ``a``'s; a query point takes ``a``'s group, else ``b``'s."""
-    off = len(a.area) - 1
-    node = np.zeros(len(keep), dtype=np.int64)
-    node[keep] = a.node
-    node[deck] = np.where(b.node > 0, b.node + off, 0)
-    blab = np.where(b.lab > 0, b.lab + off, 0)
-    query = np.where(a.query > 0, a.query, np.where(b.query > 0, b.query + off, 0))
-    return _dc.replace(a, node=node, area=np.concatenate((a.area, b.area[1:])),
-                       rows=np.concatenate((a.rows, b.rows)),
-                       cols=np.concatenate((a.cols, b.cols)),
-                       lab=np.concatenate((a.lab, blab)), query=query), off + 1
 
 
 _M = 1 << 32
@@ -175,15 +159,22 @@ def _cells_of(tri: np.ndarray, grid: _t.Any) -> np.ndarray:
     return np.unique(samples_of(tri, grid)[0])
 
 
-def _body_cells(nd: _t.Any, js: _t.Sequence[int], grid: _t.Any) -> dict[int, np.ndarray]:
-    """Node -> its link-grid cells (keys), for the nodes ``js`` (none
-    dropped)."""
+def by_node(nd: _t.Any) -> _t.Callable[[int], np.ndarray]:
+    """``node -> its triangles' indices`` (one sort of ``nd``'s, shared by
+    every call)."""
     o = np.argsort(nd.owner, kind="stable")
-    own = nd.owner[o]
+    at = np.searchsorted(nd.owner[o], np.arange(len(nd.place) + 1))
+    return lambda j: o[at[j]:at[j + 1]]
+
+
+def _body_cells(nd: _t.Any, js: _t.Sequence[int], grid: _t.Any,
+                of: "_t.Callable | None" = None) -> dict[int, np.ndarray]:
+    """Node -> its link-grid cells (keys), for the nodes ``js`` (none
+    dropped); ``of``: :func:`by_node`'s, where the caller holds it."""
+    of = of or by_node(nd)
     out = {}
     for j in js:
-        a, b = np.searchsorted(own, (j, j + 1))
-        k = _cells_of(nd.tri[o[a:b]], grid)
+        k = _cells_of(nd.tri[of(j)], grid)
         if len(k):
             out[int(j)] = k
     return out
@@ -247,7 +238,7 @@ def _building(ras: _t.Any, final: np.ndarray, first: int, g: int, grid: _t.Any,
         return seen[g]
     from scipy import ndimage as ndi
     raw = np.flatnonzero(final[:first] == g)
-    ok = float(ras.area[raw].sum()) >= rules.core_min * rules.grid_m ** 2
+    ok = float(np.asarray(ras.area)[raw].sum()) >= rules.core_min * rules.grid_m ** 2
     if ok:
         m = np.isin(ras.lab, raw[raw > 0])
         r, c = ras.rows[m], ras.cols[m]
@@ -306,8 +297,79 @@ class _Union:
             self.up[max(ra, rb)] = min(ra, rb)
 
 
+class Draw:
+    """THE GROUPS AS DRAWN SO FAR: the bodies' raster, and the kinds drawn
+    apart from them (walls, long decks, tracks) added one after the other
+    (:meth:`add`) and settled into the groups.  ``node``, ``rows``,
+    ``cols``, ``lab``, ``query`` and ``area`` are ``outline_groups.Raster``'s
+    over every label; ``fin`` each raw label's group, joined through
+    ``uf``."""
+
+    def __init__(self, n: int, grid: _t.Any, q: np.ndarray) -> None:
+        self.grid, self.q = grid, q
+        self.node = np.zeros(n, np.int64)
+        self.rows = self.cols = self.lab = np.zeros(0, np.int64)
+        self.query = np.zeros(len(q), np.int64)
+        self.area: list[float] = [0.0]
+        self.fin: list[int] = [0]
+        self.uf = _Union()
+
+    def add(self, ras: _t.Any, mask: np.ndarray) -> int:
+        """The raster ``ras`` of the nodes ``mask``, its labels after the
+        ones drawn (a query point keeps the group it has); returns its first
+        label."""
+        off = len(self.fin) - 1
+        self.node[mask] = np.where(ras.node > 0, ras.node + off, 0)
+        self.rows = np.concatenate((self.rows, ras.rows))
+        self.cols = np.concatenate((self.cols, ras.cols))
+        self.lab = np.concatenate((self.lab, np.where(ras.lab > 0, ras.lab + off, 0)))
+        self.query = np.where(self.query > 0, self.query,
+                              np.where(ras.query > 0, ras.query + off, 0))
+        self.area += [float(a) for a in ras.area[1:]]
+        self.fin += list(range(off + 1, off + len(ras.area)))
+        return off + 1
+
+    def new(self) -> int:
+        """A new raw label, a group of its own."""
+        self.fin.append(len(self.fin))
+        self.area.append(0.0)
+        return len(self.fin) - 1
+
+    def final(self) -> np.ndarray:
+        """``group[raw label]`` now."""
+        return np.array([self.uf.find(f) for f in self.fin], dtype=np.int64)
+
+    def table(self, first: int) -> tuple:
+        """The link-grid cells of the labels under ``first`` -> their groups
+        (:func:`_table`)."""
+        own = (self.lab > 0) & (self.lab < first)
+        return _table(_key(self.rows[own], self.cols[own]), self.final()[self.lab[own]])
+
+    def relabel(self, nd: _t.Any, lb: int, cells: _t.Mapping[int, np.ndarray],
+                to: _t.Mapping[int, int]) -> None:
+        """The raw label ``lb`` handed to its bodies' labels ``to`` (node ->
+        raw label; ``cells`` node -> its cells): its nodes, cells, query
+        points and area; a cell no body covers takes its nearest's."""
+        cov = _table(np.concatenate([cells[j] for j in cells]),
+                     np.concatenate([np.full(len(cells[j]), to[j]) for j in cells]))
+        idx = np.flatnonzero(self.lab == lb)
+        self.lab[idx] = _fill(cov, _key(self.rows[idx], self.cols[idx]))
+        step = self.grid.step
+        for j in np.flatnonzero(self.node == lb).tolist():
+            r, c = self.grid.cells(nd.pick[j:j + 1, 0], nd.pick[j:j + 1, 1], step)
+            self.node[j] = to[j] if j in to else _fill(cov, _key(r, c))[0]
+        qi = np.flatnonzero(self.query == lb)
+        if len(qi):
+            r, c = self.grid.cells(self.q[qi, 0], self.q[qi, 1], step)
+            self.query[qi] = _fill(cov, _key(r, c))
+        whole, self.area[lb] = self.area[lb], 0.0
+        labs, cnt = np.unique(self.lab[idx], return_counts=True)
+        for g, k in zip(labs.tolist(), cnt.tolist(), strict=True):
+            self.area[g] += whole * k / max(1, len(idx))
+
+
 def _split_spans(cells: dict, near: dict, spans: list[int], buildings: set[int], lb: int,
-                 fin: list, area: list, uf: _Union) -> dict[int, int]:
+                 draw: Draw) -> dict[int, int]:
     """Node -> raw label for the deck group ``lb`` that has ``spans``
     (module doc): each span a new label; each other piece joining the
     groups it meets (a new label), else riding the span it meets most,
@@ -315,20 +377,16 @@ def _split_spans(cells: dict, near: dict, spans: list[int], buildings: set[int],
     that span (``near``: the 3 x 3 final groups of each body's cells)."""
     to: dict[int, int] = {}
     for j in spans:
-        to[j] = len(fin)
-        fin.append(to[j])
-        area.append(0.0)
+        to[j] = draw.new()
     stab = _table(np.concatenate([cells[j] for j in spans]),
                   np.concatenate([np.full(len(cells[j]), to[j]) for j in spans]))
     by_piece: set[int] = set()
     for piece in _pieces({j: cells[j] for j in cells if j not in to}):
         got = {int(v) for j in piece for v in np.unique(near[j]).tolist() if v}
         if got:
-            label = len(fin)
-            fin.append(label)
-            area.append(0.0)
+            label = draw.new()
             for g in sorted(got):
-                uf.union(label, g)
+                draw.uf.union(label, g)
             by_piece |= got
         else:
             pk = np.unique(np.concatenate([cells[j] for j in piece]))
@@ -342,57 +400,30 @@ def _split_spans(cells: dict, near: dict, spans: list[int], buildings: set[int],
         if g in by_piece or g in buildings:
             continue
         hits = [(-int((near[s] == g).any(axis=1).sum()), to[s]) for s in spans]
-        uf.union(min(hits)[1], g)
+        draw.uf.union(min(hits)[1], g)
     return to
 
 
-def join(nd: _t.Any, deck: np.ndarray, ras: _t.Any, final: np.ndarray, first: int,
-         grid: _t.Any, rules: _t.Any, q: "np.ndarray | None" = None
-         ) -> tuple[_t.Any, np.ndarray]:
-    """``(raster, final)``: each deck group (raw label ``>= first``) joined
-    to the groups it meets, but its SPANS (module doc), each a group of its
-    own with its supports.  A deck group with a span is relabelled: new raw
-    labels are appended and ``node``, ``lab``, ``area`` and ``query``
-    (``q``: the frame query points) rewritten.  ``rules``:
-    ``outline_links.link_rules``."""
-    if first >= len(final):
-        return ras, final
-    met = _met(final, ras, first)
-    uf = _Union()
-    fin, area = [int(f) for f in final], [float(a) for a in ras.area]
-    node, lab, query = ras.node.copy(), ras.lab.copy(), ras.query.copy()
-    own = (ras.lab > 0) & (ras.lab < first)
-    otab = _table(_key(ras.rows[own], ras.cols[own]), final[ras.lab[own]])
+def join(nd: _t.Any, deck: np.ndarray, draw: Draw, first: int, rules: _t.Any) -> None:
+    """Each deck group of ``draw`` (raw label ``>= first``) joined to the
+    groups it meets, but its SPANS (module doc), each a group of its own with
+    its supports: a deck group with a span is relabelled
+    (:meth:`Draw.relabel`).  ``rules``: ``outline_links.link_rules``."""
+    final = draw.final()
+    met = _met(final, draw, first)
     seen: dict[int, bool] = {}
     gap_m = float(rules.min_gap) * float(rules.grid_m)
     for lb, got in sorted(met.items()):
-        builds = {g for g in got if _building(ras, final, first, g, grid, rules, seen)}
+        builds = {g for g in got if _building(draw, final, first, g, draw.grid, rules, seen)}
         spans: list[int] = []
         if len(builds) >= 2:
-            js = np.flatnonzero(deck & (ras.node == lb)).tolist()
-            cells = _body_cells(nd, js, grid)
+            js = np.flatnonzero(deck & (draw.node == lb)).tolist()
+            cells = _body_cells(nd, js, draw.grid)
+            otab = draw.table(first)
             near = {j: _around(otab, k) for j, k in cells.items()}
-            spans = [j for j in cells if _is_span(cells[j], near[j], builds, grid, gap_m)]
+            spans = [j for j in cells if _is_span(cells[j], near[j], builds, draw.grid, gap_m)]
         if not spans:
             for g in sorted(got):
-                uf.union(lb, g)
+                draw.uf.union(lb, g)
             continue
-        to = _split_spans(cells, near, spans, builds, lb, fin, area, uf)
-        cov = _table(np.concatenate([cells[j] for j in cells]),
-                     np.concatenate([np.full(len(cells[j]), to[j]) for j in cells]))
-        idx = np.flatnonzero(ras.lab == lb)
-        lab[idx] = _fill(cov, _key(ras.rows[idx], ras.cols[idx]))
-        for j in js:
-            r, c = grid.cells(nd.pick[j:j + 1, 0], nd.pick[j:j + 1, 1], grid.step)
-            node[j] = to[j] if j in to else _fill(cov, _key(r, c))[0]
-        qi = np.flatnonzero(ras.query == lb) if q is not None else np.zeros(0, np.int64)
-        if len(qi):
-            r, c = grid.cells(q[qi, 0], q[qi, 1], grid.step)
-            query[qi] = _fill(cov, _key(r, c))
-        whole, area[lb] = area[lb], 0.0
-        labs, cnt = np.unique(lab[idx], return_counts=True)
-        for g, k in zip(labs.tolist(), cnt.tolist(), strict=True):
-            area[g] = whole * k / max(1, len(idx))
-    out = np.array([uf.find(f) for f in fin], dtype=np.int64)
-    return _dc.replace(ras, node=node, area=np.asarray(area, dtype=float), lab=lab,
-                       query=query), out
+        draw.relabel(nd, lb, cells, _split_spans(cells, near, spans, builds, lb, draw))

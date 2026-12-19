@@ -39,6 +39,18 @@ class OutlineGroupsLaw:
     fence_min_h_m: float = 0.3
     #: a line starting this high or higher stands on a deck: a railing (m)
     fence_base_max_m: float = 1.5
+    #: a WALL FILE's every component (``airport/outline_walls``): at least
+    #: this tall (m) ...
+    wall_min_h_m: float = 2.0
+    #: ... this long (m) ...
+    wall_min_len_m: float = 10.0
+    #: ... and no thicker than this (m) ...
+    wall_max_w_m: float = 1.0
+    #: ... or than this share of its height
+    wall_w_per_h: float = 0.5
+    #: a deck on piers this tall from its underside to its top is a closed
+    #: passage (a corridor), no track (m)
+    passage_h_m: float = 4.0
     #: the link test's grid (m); a whole multiple of ``outline_cell_m``
     link_grid_m: float = 1.0
     #: a link is narrower than twice this (m)

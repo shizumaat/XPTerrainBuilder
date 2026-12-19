@@ -1842,6 +1842,11 @@ sheet_aspect_cap_m      = 1.0     # cap on the thickness [placement] isolated_sh
 fence_min_len_m         = 30.0    # a mixed file's line component is a fence from this length
 fence_min_h_m           = 0.3     # a lower line is a kerb or a marking
 fence_base_max_m        = 1.5     # a line starting this high stands on a deck (a railing)
+wall_min_h_m            = 2.0     # a WALL FILE (airport/outline_walls; owner 2026-12-19 "the wall should mark the trench edge"): every component a standing slab at least this tall (classify/rules.toml [service] retaining_wall_min_height_m's figure) ...
+wall_min_len_m          = 10.0    # ... this long (retaining_wall_min_length_m's) ...
+wall_max_w_m            = 1.0     # ... and no thicker than this (retaining_wall_max_width_m's) ...
+wall_w_per_h            = 0.5     # ... or than this share of its height (retaining_wall_thick_width_per_height's)
+passage_h_m             = 4.0     # a deck on piers this tall, underside to top, is a closed passage (a floor, a 3 m storey and a roof), no track: KPHX corridors 5.4-11 m, skytrain decks 1.5-3.3 m
 link_grid_m             = 1.0     # the link test's grid (prototype links.py F = 4 cells)
 link_half_width_m       = 6.0     # a link is under 12 m wide (13a first pass)
 link_min_gap_m          = 30.0    # a link is over 30 m long (13a first pass)

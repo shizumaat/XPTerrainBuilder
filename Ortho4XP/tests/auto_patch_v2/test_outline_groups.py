@@ -432,6 +432,14 @@ def test_a_sunk_link_is_a_trench_and_keeps_its_buildings_one_group(tmp_path):
     assert _cells(out, g[0]) < whole           # the trench's cells left the outline
 
 
+def _short(box, n=3):
+    """``box`` authored in ``n`` pieces along x (2 cm apart: no shared
+    vertex), each under a link's min gap: no piece is a girder
+    (``outline_track``), so the link test reads it."""
+    x = np.linspace(box[0], box[1], n + 1)
+    return [(float(a), float(b) - 0.02, *box[2:]) for a, b in zip(x[:-1], x[1:], strict=True)]
+
+
 def _carried(tmp_path, link, foot_y, top_y):
     """Two 40 x 40 m buildings 60 m apart, our ground under the second 5 m
     higher (a storey apart), joined by ``link`` (a box ``(x0, x1, y0, y1,
@@ -442,7 +450,7 @@ def _carried(tmp_path, link, foot_y, top_y):
     b = (100.0, 140.0, 0.0, 10.0, -40.0, 0.0)
     feet = [(x, x + 1.0, foot_y, top_y, z, z + 1.0)
             for x in np.arange(45.0, 96.0, 5.0) for z in (-8.0, -3.0)]
-    return _scene(tmp_path, [("a", [a], (), (0, 0)), ("link", [link, *feet], (), (0, 0)),
+    return _scene(tmp_path, [("a", [a], (), (0, 0)), ("link", [*_short(link), *feet], (), (0, 0)),
                              ("b", [b], (), (0, 0))],
                   lambda x, y: np.where(x > 70.0, 5.0, 0.0))
 
@@ -580,8 +588,8 @@ def test_a_guideway_on_piers_cuts_between_stations_a_metre_apart(tmp_path):
     # reach 15 m under the ground (the pack's own level there reads a
     # trench).  Two stations a metre apart join by the storey rule; a
     # guideway span never joins two groups (12-14d): cut
-    track = [("deck", [(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]),
-             ("beam", [(40.0, 100.0, 8.0, 9.0, -21.0, -19.0)]),
+    track = [("deck", _short((40.0, 100.0, 9.0, 10.0, -22.0, -18.0))),
+             ("beam", _short((40.0, 100.0, 8.0, 9.0, -21.0, -19.0))),
              ("piers", _piers(-15.0, 8.0))]
     v, verdicts, g, links = _split(tmp_path, track, 1.0)
     assert len(verdicts) == 1 and verdicts[0].guideway and not verdicts[0].solid
@@ -624,8 +632,10 @@ def test_the_same_track_at_grade_is_no_guideway(tmp_path):
 def test_a_wall_standing_between_two_cores_a_storey_apart_cuts(tmp_path):
     # the KPHX taxiway bridge wing wall (REG206): its foot hangs under our
     # ground (the pack's level reads a trench) but it stands 9 m over the
-    # ground: no trench, the storey rule cuts it; no guideway (no piers)
-    track = [("wall", [(40.0, 100.0, -10.0, 9.0, -21.0, -17.0)])]
+    # ground: no trench, the storey rule cuts it; no guideway (no piers).  The
+    # file holds a floor too, so it is no wall file (``outline_walls``)
+    track = [("wall", [(40.0, 100.0, -10.0, 9.0, -21.0, -17.0),
+                       (60.0, 70.0, 0.0, 1.0, -22.0, -16.0)])]
     v, verdicts, g, links = _split(tmp_path, track, 5.0)
     q = next(q for q in links if q.gap_m > 30.0)
     assert q.split and not q.sunk and not q.guideway and q.column[1] > 0.5
@@ -684,9 +694,10 @@ def test_h_a_track_touching_down_between_two_runs_cuts(tmp_path):
     # min gap between two elevated runs; read whole its supports cover
     # more than deck_pier_footprint_max, read per run it is a guideway
     sta_b = (200.0, 240.0, 0.0, 10.0, -40.0, 0.0)
-    objs = [("a", [STA_A]), ("deck", [(40.0, 85.0, 9.0, 10.0, -22.0, -18.0),
-                                      (120.0, 200.0, 9.0, 10.0, -22.0, -18.0)]),
-            ("grade", [(85.0, 120.0, 0.0, 10.0, -22.0, -18.0)]),
+    objs = [("a", [STA_A]), ("deck", _short((40.0, 85.0, 9.0, 10.0, -22.0, -18.0))
+                             + _short((120.0, 200.0, 9.0, 10.0, -22.0, -18.0), 4)),
+            ("grade", [(84.0, 121.0, 0.0, 10.0, -22.0, -18.0), (84.0, 121.0, 0.0, 0.1, -20.0,
+                                                                -19.0)]),
             ("piers", _pier_row(45.0, 85.0) + _pier_row(125.0, 200.0)), ("b", [sta_b])]
     v, verdicts, g, links = _line(tmp_path, objs)
     q = next(q for q in links if q.gap_m > 30.0)
@@ -819,7 +830,7 @@ def test_a_level_built_packs_piers_reach_the_ground_they_were_drawn_on(tmp_path,
     # on: a line of piers, a guideway, cut; a pack that follows the terrain
     # does not (its piers would have followed the slope)
     from auto_patch_v2.model.airport import FlatPackVerdict
-    track = [("deck", [(40.0, 100.0, 9.0, 10.0, -22.0, -18.0)]),
+    track = [("deck", _short((40.0, 100.0, 9.0, 10.0, -22.0, -18.0))),
              ("piers", _piers(0.0, 9.0))]
     objs = [("a", [STA_A], (), (0, 0)), *((n, b, (), (0, 0)) for n, b in track),
             ("b", [STA_B], (), (0, 0))]
@@ -835,3 +846,166 @@ def test_a_level_built_packs_piers_reach_the_ground_they_were_drawn_on(tmp_path,
     else:
         assert not any(q.guideway for q in links)
         assert all(q.column[3] == 0 for q in links if q.column)   # every pier floats
+
+
+# ── A WALL AND A TRACK JOIN NO GROUPS (owner 2026-12-19T03:17:41Z: "The wall
+# should mark the trench edge, and the rail ... not to let it tie objects
+# together"; ``outline_walls``, ``outline_track``) ────────────────────────────
+
+def _scene_groups(tmp_path, objs, parted=None, step_m=0.0, at_x=70.0):
+    """``name -> the groups of its parts`` and the verdicts of ``objs``
+    ``(name, boxes)`` at one anchor, split, our ground ``step_m`` higher
+    east of ``at_x``."""
+    ap, units, w, cache = _scene(tmp_path, [(n, b, (), (0, 0)) for n, b in objs],
+                                 lambda x, y: np.where(x > at_x, step_m, 0.0), parted)
+    v, verdicts = _groups(ap, units, cache, split=True)
+    g, out = v.group_of(), {}
+    for p, (n, k) in w.items():
+        out.setdefault(n, {})[k] = g[p]
+    return v, verdicts, out
+
+
+#: a taxiway bridge over a trench, 60 m east of STA_A: a slab on two abutments
+BRIDGE = [(100.0, 140.0, 0.0, 1.0, -60.0, 20.0), (100.0, 102.0, -7.0, 0.0, -60.0, 20.0),
+          (138.0, 140.0, -7.0, 0.0, -60.0, 20.0)]
+
+
+def _wall_run(x0, x1, z, n, thick=2.2):
+    """``n`` side walls end to end along x (2 cm apart), each a solid slab
+    7 m tall."""
+    return [(a, a + (x1 - x0) / n - 0.02, -7.0, 0.0, z, z + thick)
+            for a in np.linspace(x0, x1, n, endpoint=False).tolist()]
+
+
+@pytest.mark.parametrize("in_partition", [True, False])
+def test_a_side_wall_touching_a_bridge_and_a_building_joins_neither(tmp_path, in_partition):
+    """The trench's side walls run from the terminal to the taxiway bridge
+    (a solid slab, too thick and tall for a fence): each is a wall, and a
+    wall the partition keeps no part of (placed many times) is one too."""
+    objs = [("term", [STA_A]), ("bridge", BRIDGE), ("walls", _wall_run(39.0, 101.0, -12.0, 4))]
+    _v, verdicts, g = _scene_groups(tmp_path, objs,
+                                    None if in_partition else ("term", "bridge"))
+    assert len(set(g["bridge"].values())) == 1 and not verdicts
+    assert g["term"][0] != g["bridge"][0]
+    if in_partition:
+        w = g["walls"]
+        assert w[0] == g["term"][0] and w[3] == g["bridge"][0]      # each rides what it touches
+        assert w[1] == w[2] and w[1] not in (w[0], w[3])            # between: joins neither
+
+
+def test_a_groups_own_retaining_wall_stays_in_it(tmp_path):
+    """RULINGS 2026-12-15a: a wall run that meets one group is that group's,
+    to its last wall, and its plan is in the group's outline."""
+    objs = [("term", [STA_A]), ("walls", _wall_run(39.0, 101.0, -12.0, 4))]
+    v, _verdicts, g = _scene_groups(tmp_path, objs)
+    assert set(g["walls"].values()) == {g["term"][0]}
+    alone, _x, h = _scene_groups(tmp_path, objs[:1])
+    assert v.outline.mask(g["term"][0])[2].sum() > alone.outline.mask(h["term"][0])[2].sum()
+
+
+def test_a_building_with_long_walls_is_still_a_building(tmp_path):
+    """A file that holds more than walls is drawn: its long wall joins the
+    building it reaches."""
+    objs = [("term", [STA_A, *_wall_run(39.0, 101.0, -12.0, 4)]),
+            ("hall", [(100.0, 140.0, 0.0, 10.0, -40.0, 0.0)])]
+    _v, _verdicts, g = _scene_groups(tmp_path, objs)
+    assert g["term"][0] == g["hall"][0]
+
+
+def _rail(x0, x1, piers, z=-21.0):
+    """A track with no hard deck: an 8 m wide girder 8 m up, a rail on it and
+    a pier every 10 m at ``piers``."""
+    return [(x0, x1, 8.0, 9.0, z - 4.0, z + 4.0), (x0, x1, 9.0, 9.4, z - 0.5, z + 0.5),
+            *((float(x), float(x) + 1.0, 0.0, 8.0, z, z + 1.0) for x in piers)]
+
+
+def test_a_track_over_two_stations_and_a_bridge_ties_none_together(tmp_path):
+    """One girder from over the first station, clear over the taxiway bridge,
+    to over the second: two stations, a bridge and a line, four groups.  The
+    platform under the girder is its station's; the line's verdict names the
+    two stations, never the bridge."""
+    sta = [(0.0, 40.0, 0.0, 7.5, -40.0, 0.0)]
+    far = [(200.0, 240.0, 0.0, 7.5, -40.0, 0.0)]
+    # the platform beside and under the girder, on the first station's roof
+    platform = [(5.0, 35.0, 7.5, 10.0, -33.0, -9.0)]
+    piers = [*range(50, 100, 10), *range(150, 191, 10)]
+    v, verdicts, g = _scene_groups(tmp_path, [
+        ("a", sta), ("platform", platform), ("bridge", BRIDGE), ("b", far),
+        ("rail", _rail(2.0, 238.0, piers))])
+    a, b, c = g["a"][0], g["b"][0], g["bridge"][0]
+    line = g["rail"][0]
+    assert len({a, b, c, line}) == 4 and set(g["bridge"].values()) == {c}
+    assert g["platform"][0] == a
+    assert set(g["rail"].values()) == {line}                # its piers and rail with it
+    assert len(verdicts) == 1 and verdicts[0].guideway and not verdicts[0].solid
+    assert {verdicts[0].end_a, verdicts[0].end_b} == {f"g{a}", f"g{b}"}
+    assert line not in v.outline.masks                      # no outline, so no pad
+
+
+def test_the_tracks_pieces_at_a_station_ride_the_station(tmp_path):
+    """What of the track's own file stands at a station (a pier in its hall)
+    is that station's; the girder is the line's."""
+    sta = [(0.0, 40.0, 0.0, 7.5, -40.0, 0.0)]
+    rail = _rail(2.0, 140.0, [20, *range(45, 140, 10)])
+    _v, verdicts, g = _scene_groups(tmp_path, [("a", sta), ("rail", rail)])
+    assert g["rail"][2] == g["a"][0] and g["rail"][0] == g["rail"][5] != g["a"][0]
+    assert len(verdicts) == 1 and verdicts[0].end_a == f"g{g['a'][0]}" and not verdicts[0].end_b
+
+
+def test_a_short_corridor_on_piers_still_joins_its_buildings(tmp_path):
+    """A corridor whose free run is within ``link_min_gap_m`` is no track:
+    the concourses it joins stay one group (RULINGS 2026-12-13a (3))."""
+    hall = [(68.0, 108.0, 0.0, 10.0, -40.0, 0.0)]
+    corridor = [(38.0, 70.0, 6.0, 9.0, -22.0, -18.0),
+                *((x, x + 1.0, 0.0, 6.0, -21.0, -20.0) for x in (46.0, 60.0))]
+    _v, verdicts, g = _scene_groups(tmp_path, [("a", [STA_A]), ("corridor", corridor),
+                                               ("b", hall)])
+    assert g["a"][0] == g["b"][0] == g["corridor"][0] and not verdicts
+
+
+def test_a_floor_on_posts_in_a_trench_is_no_track(tmp_path):
+    """RULINGS 2026-12-14c: pits and tunnels stay with their group -- a long
+    floor under our ground on posts joins the two ends as drawn."""
+    trench = [(39.0, 101.0, -5.5, -3.5, -24.0, -16.0),
+              *((float(x), x + 1.0, -12.0, -5.5, -21.0, -20.0) for x in range(45, 96, 10))]
+    _v, verdicts, g = _scene_groups(tmp_path, [
+        ("a", [STA_A]), ("trench", trench), ("b", [STA_B])])
+    assert g["a"][0] == g["b"][0] and not any(x.guideway for x in verdicts)
+
+
+def test_a_canopy_on_posts_is_an_ordinary_group(tmp_path):
+    """A long roof on a line of posts no building reaches has no station:
+    a group of its own, drawn (its outline seats it), with no verdict."""
+    _v, verdicts, g = _scene_groups(tmp_path, [
+        ("a", [STA_A]), ("canopy", _rail(60.0, 120.0, range(62, 119, 10)))])
+    line = g["canopy"][0]
+    assert set(g["canopy"].values()) == {line} != {g["a"][0]}
+    assert line in _v.outline.masks and not verdicts
+
+
+@pytest.mark.parametrize("pieces", [1, 3])
+def test_a_closed_corridor_on_piers_joins_its_concourses(tmp_path, pieces):
+    """Owner 2026-12-18T06:28Z "one group, corridors meet the concourses":
+    a floor, a storey of room and a roof on a line of piers is a corridor,
+    whole (no girder) or in pieces (no guideway link)."""
+    deck = [(39.0, 101.0, 4.0, 4.5, -23.0, -18.0), (39.0, 101.0, 10.0, 10.5, -23.0, -18.0)]
+    corridor = [p for d in deck for p in _short(d, pieces)]
+    corridor += [(float(x), x + 1.0, 0.0, 4.0, -21.0, -20.0) for x in range(45, 96, 10)]
+    _v, verdicts, g = _scene_groups(tmp_path, [
+        ("a", [STA_A]), ("corridor", corridor), ("b", [STA_B])])
+    assert g["a"][0] == g["b"][0] == g["corridor"][0] and not verdicts
+
+
+def test_a_track_exported_in_files_per_texture_goes_together(tmp_path):
+    """The girder in one file, its piers and crossheads in another at the
+    same anchor: what reaches the girder in its plan is the line's, so none
+    of it is drawn onto the bridge it passes over; a low box under it is
+    not."""
+    rail = _rail(2.0, 238.0, [*range(50, 100, 10), 120, *range(150, 191, 10)])
+    _v, _verdicts, g = _scene_groups(tmp_path, [
+        ("a", [(0.0, 40.0, 0.0, 7.5, -40.0, 0.0)]), ("bridge", BRIDGE),
+        ("b", [(200.0, 240.0, 0.0, 7.5, -40.0, 0.0)]), ("girder", rail[:1]),
+        ("piers", [(x0, x1, max(y0, 1.2), *rest) for x0, x1, y0, *rest in rail[2:]]),
+        ("box", [(160.5, 165.0, 0.0, 1.0, -22.0, -20.0)])])
+    assert set(g["piers"].values()) == {g["girder"][0]} and g["girder"][0] != g["bridge"][0]
+    assert g["box"][0] != g["girder"][0]

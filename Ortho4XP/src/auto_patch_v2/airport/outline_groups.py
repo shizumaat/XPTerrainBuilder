@@ -29,6 +29,11 @@ their seams.  Then, per part:
   2026-12-14c; ``outline_decks``) is drawn on its own and joins the groups
   it meets, but a SPAN (a long free run between two buildings) is a group
   of its own;
+* A STANDING WALL (``outline_walls``) and a TRACK on piers
+  (``outline_track``) JOIN NO GROUPS (owner 2026-12-19T03:17:41Z): both are
+  left out when the groups are drawn; a wall then rides the group it stands
+  in, a track is a line of its own and its pieces at a station that
+  station's;
 * A LOOSE PIECE (spec §2.5 as RULINGS 2026-12-13d (2) answered it:
   "everything in the group stays together"): a group whose bodies are all
   one file's rides that file's largest group (same file, never cut) when
@@ -300,7 +305,7 @@ class _Derived:
     queries: np.ndarray
 
 
-def _strays(nd: "_on._Nodes", ras: Raster, grid: Grid, reach_m: float) -> np.ndarray:
+def _strays(nd: "_on._Nodes", ras: _t.Any, grid: Grid, reach_m: float) -> np.ndarray:
     """``final[raw]`` (module doc, A LOOSE PIECE, RULINGS 2026-12-13d (2)):
     a group whose bodies are all one file's joins that file's largest
     group when it lies within ``reach_m`` of it in plan (``[outline_groups]
@@ -352,7 +357,7 @@ def _decks(nd: "_on._Nodes", grid: Grid, host_of: _t.Mapping[int, int]
     return out
 
 
-def _within(ras: Raster, grid: Grid, rides: _t.Sequence[tuple[int, int]], reach_m: float,
+def _within(ras: _t.Any, grid: Grid, rides: _t.Sequence[tuple[int, int]], reach_m: float,
             decks: "_t.Mapping[int, _t.Sequence[np.ndarray]] | None" = None
             ) -> list[tuple[int, int]]:
     """The ``(stray, host)`` pairs of ``rides`` whose link-grid cells come
@@ -387,22 +392,88 @@ def _within(ras: Raster, grid: Grid, rides: _t.Sequence[tuple[int, int]], reach_
 
 
 def _drawn(nd: "_on._Nodes", grid: Grid, q: np.ndarray, units: _t.Sequence[_t.Any],
-           law: _t.Any) -> tuple[Raster, np.ndarray]:
-    """``(raster, final[raw])``: every body drawn and labelled, the stray
-    rule applied; a long elevated deck of ``units`` drawn on its own and
-    joined to the groups it meets but at a span (``outline_decks``, RULINGS
-    2026-12-14c)."""
+           law: _t.Any, airport: _t.Any, lines: _t.Collection[tuple[int, int]] = ()
+           ) -> tuple[Raster, np.ndarray, _Apart]:
+    """``(raster, final[raw], what was drawn apart)``: the bodies drawn and
+    labelled, the stray rule applied, then what JOINS NO GROUPS placed among
+    them: the walls (``outline_walls``; ``lines``: the standing line parts),
+    the long elevated decks of ``units`` (``outline_decks``, RULINGS
+    2026-12-14c) and the tracks (``outline_track``)."""
     from . import outline_decks as _od
-    reach = float(law.tables.structures.outline_groups.stray_reach_m)
-    deck = _od.deck_nodes(nd, units) if units else np.zeros(len(nd.place), bool)
-    if not deck.any():
-        ras = _raster(nd, grid, q)
-        return ras, _strays(nd, ras, grid, reach)
-    ras, first = _od.merged(_raster(_od.subset(nd, ~deck), grid, q),
-                            _raster(_od.subset(nd, deck), grid, q), ~deck, deck)
+    from . import outline_track as _ot
+    from . import outline_walls as _ow
     from .outline_links import link_rules
-    return _od.join(nd, deck, ras, _strays(nd, ras, grid, reach), first, grid,
-                    link_rules(law), q)
+    reach = float(law.tables.structures.outline_groups.stray_reach_m)
+    rules = link_rules(law)
+    wall, line = _ow.wall_nodes(nd, law, lines)
+    deck = (_od.deck_nodes(nd, units) if units else np.zeros(len(nd.place), bool)) & ~wall
+    track, girder = _ot.track_nodes(nd, grid, rules, CROSSING_SHARE)
+    track &= ~wall & ~deck
+    ground = zero = None
+    if track.any():
+        ground = _ground(airport.dem)
+        zero = _zeros(nd, airport, ground)
+
+    def add(mask: np.ndarray) -> int:
+        return draw.add(_raster(_od.subset(nd, mask), grid, q), mask)
+    while True:
+        body = ~wall & ~deck & ~track
+        draw = _od.Draw(len(nd.place), grid, q)
+        add(body)
+        first = add(deck) if deck.any() else 0
+        for raw, host in enumerate(_strays(nd, draw, grid, reach).tolist()):
+            draw.uf.union(raw, host)
+        if first:
+            _od.join(nd, deck, draw, first, rules)
+        if wall.any():
+            _ow.settle(nd, wall, line, draw, add(wall))
+        if not track.any():
+            ends, line_nodes = {}, set()
+            break
+        ends, line_nodes, back = _ot.settle(nd, track, girder, add(track), _ot.World(
+            draw, body | deck, zero, ground, rules, CROSSING_SHARE))
+        if not back.any():
+            break
+        track &= ~back                  # no track after all: drawn with the rest
+    final = draw.final()
+    lines_at = np.array([int(final[lb]) for lb in ends], np.int64)
+    track &= np.isin(final[draw.node], lines_at)         # a candidate drawn with the rest is none
+    return (Raster(draw.node, np.asarray(draw.area), draw.rows, draw.cols, draw.lab, draw.query),
+            final, _Apart(wall, track, {int(final[lb]): tuple((int(final[g]), a, b)
+                                                              for g, a, b, _n in v)
+                                        for lb, v in ends.items()},
+                          frozenset(int(g) for g in line_nodes)))
+
+
+@_dc.dataclass(frozen=True)
+class _Apart:
+    """What :func:`_drawn` drew apart: the wall and the track nodes, and per
+    track line its stations along it ``(group, link-grid row, col)``."""
+
+    wall: np.ndarray
+    track: np.ndarray
+    lines: dict
+    #: the groups that are a line's own nodes (``outline_track``)
+    nodes: frozenset
+
+
+def _ground(dem: _t.Any) -> _t.Callable[[np.ndarray, np.ndarray], np.ndarray]:
+    """``(east, north) -> our ground`` on ``dem``."""
+    many = getattr(dem, "z_many", None)
+    if many is not None:
+        return lambda e, n: np.asarray(many(e, n), dtype=float)
+    return lambda e, n: np.array([dem.z(float(a), float(b)) for a, b in zip(e, n, strict=True)],
+                                 dtype=float)
+
+
+def _zeros(nd: "_on._Nodes", airport: _t.Any, ground: _t.Callable) -> np.ndarray:
+    """Each placement's zero, absolute: its row's MSL elevation, else the
+    ground at its anchor (``nd``'s heights are over that zero)."""
+    xy = np.asarray(nd.rows.xy, dtype=float).reshape(-1, 2)
+    z = np.nan_to_num(ground(xy[:, 0], xy[:, 1]))
+    msl = {str(o.id): float(o.y_offset_m or 0.0) for o in airport.dsf_objects
+           if o.kind == "OBJECT_MSL"}
+    return np.array([msl.get(nd.rows.ids[i], z[k]) for k, i in enumerate(nd.rows.row.tolist())])
 
 
 def derive(airport: _t.Any, cache: _t.Any, law: _t.Any, ground: _t.Collection[str] = (),
@@ -416,7 +487,7 @@ def derive(airport: _t.Any, cache: _t.Any, law: _t.Any, ground: _t.Collection[st
     nd = _on.nodes(airport, cache, law, ground, memo)
     grid = _grid(nd.tri, law)
     q = np.zeros((0, 2)) if queries is None else np.asarray(queries, float).reshape(-1, 2)
-    ras, final = _drawn(nd, grid, q, units, law)
+    ras, final, _apart = _drawn(nd, grid, q, units, law, airport)
     n_r = (int(ras.rows.max()) + 1 if len(ras.rows) else 1) // grid.level + 1
     n_c = (int(ras.cols.max()) + 1 if len(ras.cols) else 1) // grid.level + 1
     level = _level(nd, grid, (n_r, n_c), float(og.link_level_piece_max_m2))
@@ -452,6 +523,11 @@ class Outline:
     #: per body part of a linked group its cells by plan area
     #: (:func:`_part_cells`; rule L (1)); ``()``: not read
     part_cells: tuple = ()
+    #: the TRACK LINES (``outline_track``): ``(its group, ((station group,
+    #: link-grid row, col), ...) along it)``; a line has no mask
+    tracks: tuple = ()
+    #: the groups that are LINE NODES of those lines (no mask either)
+    line_nodes: tuple = ()
 
     def mask(self, gid: int) -> "tuple[int, int, np.ndarray] | None":
         """``(r0, c0, bool mask)`` of group ``gid`` on the link grid."""
@@ -581,20 +657,23 @@ def _hanging_cells(nd: "_on._Nodes", grid: Grid, hang: _t.Sequence[tuple],
     return r, c, ll[i]
 
 
-def _touching(nd: "_on._Nodes", grid: Grid, k: "int | None", comp: int, drawn: tuple) -> int:
-    """The drawn group label (``drawn``: the raster's cell -> label
-    table) the plan of placement ``k``'s component ``comp`` touches most
-    (its link-grid cells and their eight neighbours); 0 where it touches
-    none."""
-    from .outline_decks import _M, _cells_of, _look
-    if k is None:
-        return 0
+def _line_table(ras: Raster, final: np.ndarray, lines: _t.Collection[int]) -> tuple:
+    """The track lines' link-grid cells -> their group."""
+    from .outline_decks import _key, _table
+    lab = final[ras.lab]
+    m = np.isin(lab, sorted(lines))
+    return _table(_key(ras.rows[m], ras.cols[m]), lab[m])
+
+
+def _touching(nd: "_on._Nodes", grid: Grid, k: int, comp: int, tab: tuple) -> int:
+    """The group of ``tab`` (cell -> group) the plan of placement ``k``'s
+    component ``comp`` touches most (its link-grid cells and their eight
+    neighbours); 0 where it touches none."""
+    from .outline_decks import _around, _cells_of
     pts = _railing_points(nd, k, comp)
-    if not len(pts):
+    if not len(pts) or not len(tab[0]):
         return 0
-    own = _cells_of(pts.reshape(-1, 6), grid)
-    near = np.concatenate([own + dr * _M + dc for dr in (-1, 0, 1) for dc in (-1, 0, 1)])
-    got = _look(drawn, near)
+    got = _around(tab, _cells_of(pts.reshape(-1, 6), grid))
     got = got[got > 0]
     return int(np.bincount(got).argmax()) if len(got) else 0
 
@@ -627,7 +706,9 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
     memo: dict = {}
     nd = _on.nodes(airport, cache, law, ground, memo)
     at = _placements(nd)
-    nd, walls = _without_walls(nd, parts, owners, at, free_law())
+    flaw = free_law()
+    lines = {(at[str(m.id)], int(p.comp)) for p, m in zip(parts, owners, strict=True)
+             if getattr(p, "line", False) and flaw.stands(p) and str(m.id) in at}
     node_of = {(int(k), int(c)): i for i, (k, c) in enumerate(zip(nd.place.tolist(),
                                                                    nd.comp.tolist(), strict=True))}
     own = _part_points(parts, airport.frame)
@@ -652,7 +733,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         qown.append(np.full(len(pts), n + len(qown)))     # placeholder owner, below
     grid = _grid(nd.tri, law)
     q = np.concatenate(qs) if qs else np.zeros((0, 2))
-    ras, final = _drawn(nd, grid, q, units, law)
+    ras, final, apart = _drawn(nd, grid, q, units, law, airport, lines)
     node_lab = final[ras.node]
     q_lab = final[ras.query]
     lab = np.zeros(n, np.int64)
@@ -671,8 +752,8 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
             got = q_lab[off:off + len(blk)]
             rail[int(blk[0])] = got[got > 0].tolist()
         off += len(blk)
-    from .outline_decks import _key, _table
-    drawn = _table(_key(ras.rows, ras.cols), final[ras.lab]) if walls.any() else None
+    tracked = set(nd.place[apart.track].tolist())
+    lines_at = _line_table(ras, final, apart.lines)
     lone = np.zeros(n, dtype=bool)
     loose = np.zeros(n, dtype=bool)             # a hanging line no group takes
     body_node = np.full(n, -1, np.int64)
@@ -681,7 +762,7 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
         kd = int(kind[i])
         if kd == _on.FENCE:
             continue
-        if kd == _on.BODY and not walls[i]:
+        if kd == _on.BODY:
             j = node_of.get((k, int(p.comp)))
             if j is not None:
                 body_node[i] = j
@@ -690,18 +771,15 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
                 cells[i] = (int(r[0]), int(c[0]))
             continue
         mine = row_labs.get(nd.rows.row[k], set()) if k is not None else set()
-        if walls[i] and kd == _on.BODY:
-            # a standing wall (its node undrawn, :func:`_without_walls`)
-            # rides its FILE's group, else the group it stands in, else the
-            # one its plan touches most: it moves with a group, joins none
-            # and is never torn off the building it stood on
-            lab[i] = (next(iter(mine)) if len(mine) == 1 else q_lab[i]
-                      or _touching(nd, grid, k, int(p.comp), drawn))
-            continue
         if kd == _on.HANGING and len(mine) == 1:
             lab[i] = next(iter(mine))           # its file's group first
             contents[i] = True
             continue
+        if kd == _on.RAILING and k in tracked:
+            lab[i] = _touching(nd, grid, k, int(p.comp), lines_at)
+            if lab[i]:                          # a track's own rail is the line's
+                contents[i] = True
+                continue
         if kd in (_on.RAILING, _on.HANGING):
             got = rail.get(i, [])
             if got:
@@ -733,7 +811,6 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
                                   float(pl.contents_min_fraction)).items():
             lab[i] = lab[h]
             contents[i] = True
-    flaw = free_law()
     solid = np.fromiter((flaw.solid(p) for p in parts), dtype=bool, count=n)
     undrawn, unlabelled = _accounting(airport, owners, at, kind, lab, solid)
     # group ids: the pid of each group's first part
@@ -745,6 +822,8 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
     gids[fence] = FREE
     kd = np.full(n, THIN, dtype=np.int8)
     kd[(kind != _on.RAILING) & (kind != _on.HANGING) & (kind != _on.SHEET) & solid] = SOLID
+    has = np.flatnonzero(body_node >= 0)
+    kd[has[apart.wall[body_node[has]]]] = THIN               # a wall links nothing
     kd[kind == _on.SHEET] = SHEET
     kd[fence] = LINE
     gid_of_lab = {int(lb): int(gids[i]) for lb, i in first_of.items() if lb > 0}
@@ -760,16 +839,15 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
             r, c = grid.cells(pts[:1, 0], pts[:1, 1], grid.step)
             rcells.append((int(r[0]), int(c[0])))
     mlab = final[ras.lab]
-    keep = np.isin(mlab, list(gid_of_lab))
-    # a hanging part and a standing wall (its node undrawn) give their plan
-    # to the group they ride -- its outline, so its pad and collar -- and
-    # link nothing (master ruling 2026-12-18 (c))
+    # a track keeps no outline, as a cut link keeps none (:func:`split_links`)
+    keep = np.isin(mlab, [lb for lb in gid_of_lab
+                          if lb not in apart.lines and lb not in apart.nodes])
+    # a hanging part gives its plan to the group it rides -- its outline, so
+    # its pad and collar -- and links nothing (master ruling 2026-12-18 (c))
     hr, hc, hl = _hanging_cells(nd, grid, [(at.get(str(m.id)), int(p.comp), int(lab[i]))
                                            for i, (p, m) in enumerate(zip(parts, owners,
                                                                           strict=True))
-                                           if (kind[i] == _on.HANGING
-                                               or (walls[i] and kind[i] == _on.BODY))
-                                           and lab[i] > 0],
+                                           if kind[i] == _on.HANGING and lab[i] > 0],
                                 ras.rows[keep], ras.cols[keep])
     masks = {gid_of_lab[int(lb)]: v for lb, v in masks_of(
         np.concatenate((ras.rows[keep], hr)), np.concatenate((ras.cols[keep], hc)),
@@ -780,45 +858,27 @@ def labels(airport: _t.Any, units: _t.Sequence[_t.Any], objects: _t.Sequence[_t.
             area[gid_of_lab[fin]] = area.get(gid_of_lab[fin], 0.0) + float(ras.area[raw])
     n_r = (int(ras.rows.max()) + 1 if len(ras.rows) else 1) // grid.level + 1
     n_c = (int(ras.cols.max()) + 1 if len(ras.cols) else 1) // grid.level + 1
-    level = _level(nd, grid, (n_r, n_c), float(og.link_level_piece_max_m2))
-    from .outline_decks import _key
+    from .outline_decks import _key, subset
     from .outline_support import columns, lift
+    under = subset(nd, ~apart.track)            # the groups' own bodies, no track over them
+    level = _level(under, grid, (n_r, n_c), float(og.link_level_piece_max_m2))
     hang = np.setdiff1d(_key(hr, hc), _key(ras.rows[keep], ras.cols[keep]))
     lr, lc, linked = _link_cells(masks, law)
     pick = np.flatnonzero(np.isin(gids, sorted(linked)) & (body_node >= 0))
     out = Outline(grid, masks, area, level.astype(np.float32), cells,
                   np.asarray(rcells, np.int64).reshape(-1, 2),
                   crs=str(getattr(airport.frame, "crs", "") or ""),
-                  support=(*lift(nd, cache, law, grid), hang, columns(nd, grid, lr, lc)),
-                  part_cells=_part_cells(nd, grid, pick, body_node[pick]))
+                  support=(*lift(under, cache, law, grid), hang, columns(under, grid, lr, lc)),
+                  part_cells=_part_cells(nd, grid, pick, body_node[pick]),
+                  tracks=tuple((gid_of_lab[lb], tuple((gid_of_lab[g], a, b) for g, a, b in ends
+                                                      if g in gid_of_lab))
+                               for lb, ends in sorted(apart.lines.items()) if lb in gid_of_lab),
+                  line_nodes=tuple(sorted(gid_of_lab[lb] for lb in apart.nodes
+                                          if lb in gid_of_lab)))
     return FootprintView(pids, gids, kd, np.zeros(n, bool), contents, n_ground,
                          time.perf_counter() - t0, _star(pids, gids), bridged=True,
                          chains=(), outline=out, riders=tuple(riders),
                          undrawn_rows=undrawn, unlabelled_parts=unlabelled)
-
-
-def _without_walls(nd: "_on._Nodes", parts: _t.Sequence[_t.Any], owners: _t.Sequence[_t.Any],
-                   at: _t.Mapping[str, int], flaw: _t.Any) -> tuple["_on._Nodes", np.ndarray]:
-    """``(nodes, wall[part])``: A STANDING WALL JOINS NO BUILDINGS (owner
-    RULINGS 2026-12-18b (3), "a wall or fence does not count as connecting
-    two buildings into one group"; ``group_identity._links`` in the merge):
-    a line part (``Part.line``) standing on its own ground
-    (``free_line.FreeLaw.stands``), however thick or tall its own component,
-    draws no body node, so its outline links nothing; :func:`labels` lets
-    it ride its file's group (else the group it stands in).  A FENCE stays
-    free; a line held up off its ground (a rail on its piers, a deck) stays
-    a body."""
-    from . import outline_decks as _od
-    wall = np.fromiter((bool(getattr(p, "line", False)) and flaw.stands(p) for p in parts),
-                       dtype=bool, count=len(parts))
-    if not wall.any():
-        return nd, wall
-    drop = {(at[str(m.id)], int(p.comp)) for p, m, w in zip(parts, owners, wall, strict=True)
-            if w and str(m.id) in at}
-    keep = np.fromiter(((int(k), int(c)) not in drop
-                        for k, c in zip(nd.place.tolist(), nd.comp.tolist(), strict=True)),
-                       dtype=bool, count=len(nd.place))
-    return (nd if keep.all() else _od.subset(nd, keep)), wall
 
 
 def _accounting(airport: _t.Any, owners: _t.Sequence[_t.Any], at: _t.Mapping[str, int],
@@ -915,14 +975,10 @@ def split_masks(outline: Outline, gids: _t.Iterable[int], airport: _t.Any, law: 
     r = _ol.link_rules(law)
     support = reader(getattr(outline, "support", ()))
     g = outline.grid
-    dem = airport.dem
-    many = getattr(dem, "z_many", None)
+    at = _ground(airport.dem)
 
     def ground(rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
-        e, n = g.centre(rows, cols, g.step)
-        if many is not None:
-            return np.asarray(many(e, n), dtype=float)
-        return np.array([dem.z(float(a), float(b)) for a, b in zip(e, n, strict=True)])
+        return at(*g.centre(rows, cols, g.step))
     level = np.asarray(outline.level, dtype=float)
     from .flat_pack import drawn_level
     column = column_reader(getattr(outline, "support", ()) or (), ground,
@@ -1062,8 +1118,10 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any,
     gids = np.array([rename.get(g, g) for g in gids.tolist()], dtype=np.int64)
     masks = {rename.get(k, k): v for k, v in masks.items() if k >= 0 or k in rename}
     area = {rename.get(k, k): v for k, v in area.items() if k >= 0 or k in rename}
+    tracks = getattr(out, "tracks", ())
     joints = {rename[tg] for tg, _e, _q in cut_parts if tg in rename} | {
-        rename[tg] for tg in node_parts if tg in rename}
+        rename[tg] for tg in node_parts if tg in rename} | {g for g, _e in tracks} | set(
+        getattr(out, "line_nodes", ()))
     carriers = {rename[tg] for tg, _e, q in cut_parts
                 if tg in rename and not getattr(q, "guideway", False)}
     mg = _merge_blocks(airport, view, gids, joints, law, units, carriers)
@@ -1083,8 +1141,8 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any,
             round(abs(q.dz), 3) if q.dz is not None else 0.0, 0.0, False, False, False,
             guideway=bool(getattr(q, "guideway", False)),
             crossing=tuple(p for p in pids if p in crossing)))
-    for tg in node_parts:
-        g = rename.get(tg)
+    verdicts += _track_verdicts(view, gids, out, tracks)
+    for g in [rename.get(tg) for tg in node_parts] + list(getattr(out, "line_nodes", ())):
         if g is not None:
             verdicts.append(ConnectorVerdict(
                 tuple(int(p) for p in view.pids[gids == g].tolist()), f"line_node:g{g}", 0.0,
@@ -1104,6 +1162,30 @@ def split_links(airport: _t.Any, view: FootprintView, law: _t.Any,
     return _dc.replace(view, gids=gids, links=_star(view.pids, gids), outline=new,
                        riders=tuple(rid), blocks=dict(mg.blocks),
                        merged=tuple(sorted(mg.by.items())), pieces=pieces), tuple(verdicts)
+
+
+def _track_verdicts(view: FootprintView, gids: np.ndarray, out: Outline,
+                    tracks: _t.Sequence[tuple]) -> list:
+    """The GUIDEWAY verdicts of the track lines (``outline_track``): one per
+    pair of stations next to each other along a line, one for a line with a
+    single station or none (``gids``: the groups now; a station is the group
+    holding the part nearest the place the line meets it)."""
+    from .footprint_connector import ConnectorVerdict
+    found = []
+    for line, ends in tracks:
+        pids = tuple(int(p) for p in view.pids[gids == line].tolist())
+        names: list[str] = []
+        for g, a, b in ends:
+            at = np.flatnonzero(view.gids == g)
+            d = np.hypot(out.cells[at, 0] - a, out.cells[at, 1] - b)
+            name = f"g{int(gids[at[int(d.argmin())]])}"
+            if names[-1:] != [name]:
+                names.append(name)
+        names += [""] * (2 - len(names))
+        found += [ConnectorVerdict(pids, "", 0.0, a, b, 0.0, 0.0, False, False, False,
+                                   guideway=True)
+                  for a, b in zip(names, names[1:], strict=False) if pids]
+    return found
 
 
 def _merge_blocks(airport: _t.Any, view: FootprintView, gids: np.ndarray, joints: set,

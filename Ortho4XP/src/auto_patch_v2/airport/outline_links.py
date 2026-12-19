@@ -52,7 +52,11 @@ On one group's mask on the ``[outline_groups] link_grid_m`` grid:
   trench and ALWAYS CUTS (RULINGS 2026-12-14d "never joins two groups"):
   however near in height its two stations, it joins them only within
   ``link_min_gap_m`` (a station keeps its stub: §3 C).  No flag, no name,
-  no unit shape reads it.
+  no unit shape reads it.  A CLOSED PASSAGE is none: more than half of its
+  open cells ``passage_h_m`` or more from their underside to their top (a
+  floor, a storey of room and a roof; a track's deck and parapets are
+  lower).  A corridor on piers joins its concourses (owner 2026-12-18T06:28Z
+  "one group, corridors meet the concourses").
 * A GUIDEWAY RUN (guideway misses spec 2026-12-17 rule H; RULINGS
   2026-12-17b (3) "touches down"): a support longer than
   ``link_min_gap_m`` is a GROUND STRETCH (track at grade, an embankment),
@@ -104,6 +108,8 @@ class _LinkRules:
     #: a guideway's supports cover at most this share of its body cells
     #: (``[bridge] deck_pier_footprint_max``)
     pier_max: float = 0.2
+    #: a deck this tall from underside to top is a closed passage (m)
+    passage_m: float = 4.0
 
 
 def link_rules(law: _t.Any) -> _LinkRules:
@@ -119,7 +125,8 @@ def link_rules(law: _t.Any) -> _LinkRules:
                      int(round(float(og.link_ring_m) / g)),
                      max(1, int(round(float(og.link_level_grid_m) / g))),
                      float(og.link_level_piece_max_m2), float(storey_m(law)),
-                     float(law.tables.structures.bridge.deck_pier_footprint_max))
+                     float(law.tables.structures.bridge.deck_pier_footprint_max),
+                     float(og.passage_h_m))
 
 
 @_dc.dataclass(frozen=True)
@@ -195,7 +202,8 @@ def _body(cells: np.ndarray, oy: int, ox: int, support: "_t.Callable | None",
 def _reads(rl: np.ndarray, regs: _t.Iterable[int], oy: int, ox: int, ground: _t.Callable,
            column: "_t.Callable | None", r: _LinkRules) -> dict[int, tuple]:
     """Per link of ``regs`` its columns ``(body cells, share standing over a
-    storey, share of supports, supports, median support m²)`` (module doc;
+    storey, share of supports, supports, median support m², runs, share of
+    its open cells a closed passage)`` (module doc;
     ``outline_support.column_reader``); none without ``column``."""
     from scipy import ndimage as ndi
     regs = list(regs)
@@ -217,6 +225,7 @@ def _reads(rl: np.ndarray, regs: _t.Iterable[int], oy: int, ox: int, ground: _t.
     with np.errstate(invalid="ignore"):              # nan: no drawn-ground reading
         reach = has & ((low - g <= r.storey_m) | (own <= r.storey_m))
     held = ndi.binary_fill_holes(reach)            # supports and what they enclose
+    tall = has & ~held & (top - low >= r.passage_m)
     stand = has & (top - g > r.storey_m)
     sub = rl[y0:y1, x0:x1]
     cell = r.grid_m * r.grid_m
@@ -229,7 +238,8 @@ def _reads(rl: np.ndarray, regs: _t.Iterable[int], oy: int, ox: int, ground: _t.
         out[reg] = (body, float((m & stand).sum()) / body if body else 0.0,
                     float((m & has & held).sum()) / body if body else 1.0, int(n),
                     float(np.median(sz)) * cell if n else 0.0,
-                    _runs(m, has, held, lab, n, r))
+                    _runs(m, has, held, lab, n, r),
+                    float((m & tall).sum()) / max(1, int((m & has & ~held).sum())))
     return out
 
 
@@ -275,7 +285,9 @@ def _runs(m: np.ndarray, has: np.ndarray, held: np.ndarray, lab: np.ndarray, n: 
 def _guideway(col: tuple, r: _LinkRules) -> bool:
     """A link's columns read a GUIDEWAY span: on a line of piers, open
     under, read whole or along one of its elevated RUNS (rule H, module
-    doc; its narrowness and length are the link's)."""
+    doc; its narrowness and length are the link's), and no closed passage."""
+    if len(col) > 6 and col[6] > 0.5:
+        return False
     return bool(col) and (on_piers(col, r.pier_max)
                           or any(run[4] for run in (col[5] if len(col) > 5 else ())))
 

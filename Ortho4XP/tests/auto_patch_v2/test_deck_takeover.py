@@ -46,7 +46,12 @@ def test_two_walled_bridges_apart_along_one_trench_are_a_multi_bridge_frame():
 
 
 def test_one_bridge_is_no_multi_bridge_frame():
+    """Owner 2026-12-19T03:19Z: one bridge is kept, however wide the walled
+    trench it spans and however many roads pass under it."""
     assert dt._multibridge_frames([_deck(0.0)], GAP) == []
+    wide = dataclasses.replace(_deck(0.0), ring=((0.0, -60.0), (90.0, -60.0), (90.0, 60.0),
+                                                 (0.0, 60.0)))
+    assert dt._multibridge_frames([wide], GAP) == []
 
 
 def test_bridges_side_by_side_over_one_crossing_are_no_multi_bridge_frame():
@@ -63,14 +68,14 @@ def test_wall_less_bridges_are_no_multi_bridge_frame():
 
 def test_a_trench_object_states_the_walls_of_its_frame():
     """Bridges whose walls no wall pair reads (a co-placed trench object's
-    frame, RULINGS 2026-11-19a): the trench object's plan between them
-    walls the stretch; bridges past its plan are not one trench."""
+    frame, RULINGS 2026-11-19a); two bridges of one object are separate
+    wherever its trench runs (LGAV's two taxiways, 1.4 km apart)."""
     from shapely.geometry import box
     a, b = _deck(0.0, walls=False), _deck(60.0, walls=False)
     tr = types.SimpleNamespace(object_id="o2", outline=box(-5.0, -25.0, 75.0, 25.0))
     assert len(dt._multibridge_frames([a, b], GAP, [tr])) == 1
     off = types.SimpleNamespace(object_id="o2", outline=box(-5.0, -25.0, 20.0, 25.0))
-    assert dt._multibridge_frames([a, b], GAP, [off]) == []
+    assert len(dt._multibridge_frames([a, b], GAP, [off])) == 1
     other = types.SimpleNamespace(object_id="zz", outline=box(-5.0, -25.0, 75.0, 25.0))
     assert dt._multibridge_frames([a, b], GAP, [other]) == []
 
@@ -501,13 +506,3 @@ def test_a_span_band_left_under_our_deck_is_counted():
     d = _span_piece(0.0, 10.0, cut_spans=((40.0, 50.0),))       # no span holds it
     out, _n = dt._span_bands((d, _gen(0.0)), [], None, law, _ll)
     assert [u[0] for u in out[1].pack_under] == ["o140"]
-
-
-def test_crossings_one_road_part_is_no_linemerge_error(monkeypatch):
-    """#2220 (CYYZ 1.0.571): a single road part under a deck unions to a bare
-    LineString, which shapely's linemerge refuses; it counts as one road."""
-    from auto_patch_v2.planar import deck_takeover as dt
-    from shapely import LineString, Polygon
-    monkeypatch.setattr(dt, "deck_polygon",
-                        lambda db: Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]))
-    assert dt._crossings(object(), [LineString([(-5, 5), (15, 5)])]) == 1

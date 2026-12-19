@@ -17,14 +17,15 @@ points, which carry no area).  A valid floating shape is returned as is.
 parts' valid areas — for a shape whose parts overlap or nest, where
 ``make_valid`` would read a nested part as a HOLE.  :func:`minus` is the
 difference that cannot abort a build: the exact overlay, and only where
-GEOS refuses it, the covered areas of both operands.
+GEOS refuses it, the covered areas of both operands; :func:`common` is the
+intersection read the same way.
 """
 from __future__ import annotations
 
 import shapely
 from shapely.geometry import Polygon
 
-__all__ = ["minus", "valid_area"]
+__all__ = ["common", "minus", "valid_area"]
 
 
 def valid_area(geom):
@@ -70,3 +71,13 @@ def minus(a, b):
         return a.difference(b)
     except shapely.errors.GEOSException:
         return _covered_area(a).difference(_covered_area(b))
+
+
+def common(a, b):
+    """``a.intersection(b)``, read as :func:`minus` reads a difference
+    where GEOS refuses it (MEASURED KSEA: a snap-rounded pad region against
+    its cut block, ``Ring edge missing``)."""
+    try:
+        return a.intersection(b)
+    except shapely.errors.GEOSException:
+        return _covered_area(a).intersection(_covered_area(b))

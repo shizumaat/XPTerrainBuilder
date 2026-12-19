@@ -9,13 +9,16 @@ pieces``) holds the same group's levels read once, with what RIDES each
 RAMPS between two levels (sheets).  Over each root pad:
 
 * a LEVEL PIECE of the owner (its plan inside the pad, from
-  ``LEVEL_MIN_M2``) is one lower level of the pad: every own level whose
+  ``LEVEL_MIN_M2``) under the group's root or the pad's own level is one
+  lower level of the pad: every own level whose
   cells lie mostly on it is that level (a platform slab read as its own
   level a storey over the station floor is the station's), its footprint
   the piece's plan with theirs.  Its height is the own read where one of
   them agrees with the piece's floor within ``split_m`` (the slicer's
   number, unchanged), else the piece's ground (``group_pieces.
-  level_ground``): ONE number with the level piece and its ``y_k``;
+  level_ground``): ONE number with the level piece and its ``y_k``.
+  Both are read in the group's ONE frame (``geom/underside_map.
+  framed_map``), so they compare and cut as they stand;
 * a SHEET PIECE whose lower level is such a level is cut WITH it -- one
   footprint, one ``#strip`` round the two -- and split from it after the
   cut (:func:`split_sheets`): the ramp meets its landing and its upper
@@ -36,15 +39,13 @@ __all__ = ["TableLow", "table_lows", "split_sheets"]
 @_dc.dataclass(frozen=True, eq=False)
 class TableLow:
     """One lower level of a root pad read from the piece table: ``y`` in
-    the slicer's frame, ``area_m2`` (its footprint's), ``cells`` (none of
+    the group's frame, ``area_m2`` (its footprint's), ``cells`` (none of
     its own) and the plans of the sheets cut with it."""
 
     y: float
     area_m2: float
     cells: np.ndarray
-    #: its height over the pad's level (the piece's ground); ``None``: the own read's
-    rel: "float | None" = None
-    #: ``(plan, upper, lower)`` of each sheet cut with it, heights over the pad's level
+    #: ``(plan, upper, lower)`` of each sheet cut with it (the group's frame)
     sheets: tuple = ()
     #: its own plan (the level's, without its sheets)
     plan: _t.Any = None
@@ -73,9 +74,9 @@ def table_lows(rec: _t.Any, P, to_xy: _t.Callable, lows: list, c: _t.Any, y0: fl
                cell_area: _t.Callable, *, split: float, storey: float, min_m2: float
                ) -> tuple[list, dict]:
     """``(lows, area0)``: the root pad ``P``'s lower levels (module doc) --
-    ``lows`` its own (cells into ``c``, ``y`` in its frame over the pad's
-    level ``y0``), ``cell_area(cells)`` their footprints -- with the owner
-    record ``rec``'s level and sheet pieces read in."""
+    ``lows`` its own (cells into ``c``; every height in the group's frame,
+    ``y0`` the pad's own level), ``cell_area(cells)`` their footprints --
+    with the owner record ``rec``'s level and sheet pieces read in."""
     import shapely
 
     from ..geom.underside_map import ground_line
@@ -84,7 +85,7 @@ def table_lows(rec: _t.Any, P, to_xy: _t.Callable, lows: list, c: _t.Any, y0: fl
     pieces = getattr(rec, "pieces", ()) or ()
     if not pieces or rec.root_y is None:
         return lows, area0
-    top = ground_line(float(rec.root_y), storey)
+    top = max(ground_line(float(rec.root_y), storey), float(y0))
     held: dict[int, list] = {}
     out: list = []
     taken: set = set()
@@ -101,18 +102,17 @@ def table_lows(rec: _t.Any, P, to_xy: _t.Callable, lows: list, c: _t.Any, y0: fl
             taken.add(id(lv))
     for k, p, Q in levels:
         mine = held.get(k, [])
-        floor = _surface(rec, p.y, storey) - top
-        agree = [lv for lv in mine if abs((lv.y - y0) - floor) <= split]
-        rel = None if agree else round(p.y - top, 3)
-        y = max(agree, key=lambda lv: lv.area_m2).y if agree else y0 + rel
-        sheets = tuple((S, round(q.y - top, 3), round(q.y_floor - top, 3))
+        floor = _surface(rec, p.y, storey)
+        agree = [lv for lv in mine if abs(lv.y - floor) <= split]
+        y = max(agree, key=lambda lv: lv.area_m2).y if agree else p.y
+        sheets = tuple((S, round(float(q.y), 3), round(float(q.y_floor), 3))
                        for q in pieces if q.kind == "sheet" and abs(q.y_floor - p.y) <= 1e-6
                        for S in [valid_area(_plan(q.rings, to_xy).intersection(P))]
                        if S.area >= min_m2)
         own = valid_area(shapely.union_all([Q, *(area0[id(lv)] for lv in mine)]))
         foot = valid_area(shapely.union_all([own, *(sh[0] for sh in sheets)]))
         low = TableLow(round(float(y), 3), round(float(foot.area), 1),
-                       np.zeros(0, dtype=np.int64), rel, sheets, own)
+                       np.zeros(0, dtype=np.int64), sheets, own)
         area0[id(low)] = foot
         out.append(low)
     out += [lv for lv in lows if id(lv) not in taken]
@@ -122,8 +122,7 @@ def table_lows(rec: _t.Any, P, to_xy: _t.Callable, lows: list, c: _t.Any, y0: fl
 def split_sheets(mine: list) -> tuple[list, list]:
     """``(mine, sheets)``: each cut ``(level, L, S, E, SE)`` with its
     sheets' plans taken out of ``L``, and those as ``(part, upper, lower)``
-    (heights over the pad's level) -- the ramp between its two levels, cut
-    with its lower one."""
+    -- the ramp between its two levels, cut with its lower one."""
     from shapely.ops import unary_union
 
     from ..airport.underside_levels import LEVEL_MIN_M2

@@ -61,7 +61,8 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["framed_map", "CELL_M", "MAX_CELLS", "SKIN_M", "SHEET_STEP_M", "BEHIND_M", "WALL_M",
+__all__ = ["framed_map", "in_group_frame", "group_floor", "CELL_M", "MAX_CELLS", "SKIN_M",
+           "SHEET_STEP_M", "BEHIND_M", "WALL_M",
            "SKIRT_M", "FLOOR_SUNKEN_MIN_M", "ROOFED_COVER_MIN", "FLAT_M",
            "KINDS", "Layers", "UndersideMap", "rasterise_layers",
            "cell_samples", "compose", "plan_grid", "ground_sheet", "interior_cells",
@@ -521,6 +522,23 @@ def root_level(hs: np.ndarray, storey: float = 0.0, dz: float = 0.25) -> tuple[f
     return round(ground_line(y, storey), 3), int(np.sum(np.abs(hs - y) <= dz))
 
 
+def group_floor(hs: "np.ndarray | None", floors: _t.Collection[float], storey: float,
+                dz: float = 0.25) -> "float | None":
+    """The floor of a group (``floors``: its pads' levels and, a ``storey``
+    from each of them, its frame's zero, the root block's ground) most of
+    the contact heights ``hs`` of one outline addition stand on (within
+    ``dz``); ``None`` when none does.  The seat (``constraints/group_pads``)
+    and the slicer (``planar/low_slices``) read one floor."""
+    if hs is None or not len(hs) or not len(floors):
+        return None
+    on = sorted({float(y) for y in floors})
+    if all(abs(y) >= storey for y in on):
+        on = sorted({*on, 0.0})
+    n = [int(np.sum(np.abs(hs - y) <= dz)) for y in on]
+    i = int(np.argmax(n))
+    return on[i] if n[i] else None
+
+
 def _summarise(h: np.ndarray, e: np.ndarray, n: np.ndarray, air_feet: np.ndarray,
               storey_m: float, feet: np.ndarray) -> dict[str, _t.Any]:
     """THE SCALARS (module doc): ``t``, ``t_from``, ``levels``, ``relief``,
@@ -584,3 +602,17 @@ def framed_map(airport: _t.Any, key: tuple, gid: int,
         return m, 0.0
     framed = getattr((getattr(airport, "water", None) or {}).get(key), "seat", None)
     return (framed if framed is not None else m), _shift(airport, key, gid, ref)
+
+
+def in_group_frame(airport: _t.Any, by_map: _t.Mapping[tuple, int],
+                   ref: "_t.Mapping[int, float] | None"
+                   ) -> tuple[dict[tuple, int], list[tuple]]:
+    """``(framed, unread)`` of the maps ``by_map`` (key -> gid) assigns:
+    those whose move into their group's frame is KNOWN (:func:`_shift`),
+    and the keys of those it is not.  Two anchors' heights are never read
+    together on an assumed 0 between them (``docs/SEATING-CONTRACT.md`` 3);
+    the caller counts and warns of the unread."""
+    water = getattr(airport, "water", None) or {}
+    ok = {k: g for k, g in by_map.items()
+          if ref is not None and g in ref and getattr(water.get(k), "zero", None) is not None}
+    return ok, sorted((k for k in by_map if k not in ok), key=str)

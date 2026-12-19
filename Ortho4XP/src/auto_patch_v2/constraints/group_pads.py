@@ -39,6 +39,7 @@ from collections import Counter
 
 import numpy as np
 
+from ..geom.underside_map import group_floor
 from ..model.planar import level_pad_ref
 
 __all__ = ["LEVEL_DZ", "LEVEL_CELLS_MIN", "FEET_M", "owned_pads"]
@@ -170,7 +171,7 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
     ITS LEVEL); ``own``: key -> (y_k, evidence) read on its own cells;
     ``adds`` the outline additions: each stands on the group floor (a
     witnessed pad's level, its default, or, a ``storey`` from each, the
-    frame's zero) most of its own contact cells stand on (:func:`_on_floor`;
+    frame's zero) most of its own contact cells stand on (``group_floor``;
     MEASURED KPHX T4: the concourse pads at +6.75 m, the central
     building's additions at 0, building78's nine cells at 0),
     else at the level of the group's root pad with the most evidence, else
@@ -192,12 +193,10 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
         # level or, a storey or more from every one of them, the frame's
         # zero, the root block's ground (12-17a (7)) -- stands there, never
         # on the busiest pad's floor across the group
-        on = sorted({float(at), *(v[0] for v in wit.values())})
-        if all(abs(y) >= storey for y in on):
-            on = sorted({*on, 0.0})
+        on = {float(at), *(v[0] for v in wit.values())}
         for k in geom:
             if k in adds:
-                y = _on_floor(over.get(k), on)
+                y = group_floor(over.get(k), on, storey, LEVEL_DZ)
                 out[k] = (at if y is None else y, own.get(k, (0.0, 0))[1], "root")
                 if y is not None:
                     wit[k] = (y, own.get(k, (0.0, 0))[1])
@@ -216,17 +215,6 @@ def _levels(own: dict[str, tuple], geom: _t.Mapping[str, _t.Any],
     for k in rest:
         out[k] = (yk, own.get(k, (0.0, 0))[1], "group")
     return out
-
-
-def _on_floor(hs: "np.ndarray | None", floors: _t.Sequence[float]) -> "float | None":
-    """The floor of ``floors`` most of the contact heights ``hs`` stand on
-    (within :data:`LEVEL_DZ`): the objects over the pad stand there (C3);
-    ``None`` when none does."""
-    if hs is None or not len(hs) or not len(floors):
-        return None
-    n = [int(np.sum(np.abs(hs - y) <= LEVEL_DZ)) for y in floors]
-    i = int(np.argmax(n))
-    return float(floors[i]) if n[i] else None
 
 
 def _no_riser(levels: dict[str, tuple[float, int, str]], verts: _t.Mapping[str, set],

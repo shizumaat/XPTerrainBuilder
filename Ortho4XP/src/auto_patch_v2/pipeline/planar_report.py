@@ -35,6 +35,9 @@ def say_planar(icao: str, pm, pstats, airport, lrep, planar_s: float,
         out(f"[{icao}] pad levels: " + "  ".join(
             f"{k} {v if not isinstance(v, list) else '; '.join(map(str, v[:12]))}"
             for k, v in lv.items()))
+    if lv.get("low_level_unframed_maps"):
+        out(f"[{icao}]   WARNING: {lv['low_level_unframed_maps']} underside map(s) with no "
+            f"group height frame are cut into no pad level: {lv['low_level_unframed_list']}")
     # §41 (4) (owner RULINGS 2026-09-14c item 4): the sliver ZONE strips
     if pstats.zone_slivers_dissolved or pstats.zone_slivers_dropped:
         out(f"[{icao}] zone slivers (41-4): "

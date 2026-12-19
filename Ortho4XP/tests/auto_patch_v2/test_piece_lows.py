@@ -14,7 +14,7 @@ from auto_patch_v2.planar.piece_lows import TableLow, split_sheets
 
 
 def _low(sheet, plan):
-    return TableLow(-4.0, 0.0, (), -4.0, ((sheet, 0.0, -4.0),), plan)
+    return TableLow(-4.0, 0.0, (), ((sheet, 0.0, -4.0),), plan)
 
 
 def test_a_sheet_leaves_its_level_with_its_plan():

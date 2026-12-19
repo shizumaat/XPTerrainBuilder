@@ -32,7 +32,17 @@ def _airport(tread: np.ndarray) -> SimpleNamespace:
     nan = np.full(tread.shape, np.nan)
     layers = Layers(0.0, 0.0, 1.0, np.zeros(tread.shape), nan, nan, nan, tread)
     m = SimpleNamespace(unit="u1", plan=np.isfinite(tread), layers=layers)
-    return SimpleNamespace(undersides={("k",): m}, clusters=[SimpleNamespace(id="u1", pids=(1,))])
+    return _framed(SimpleNamespace(undersides={("k",): m},
+                                   clusters=[SimpleNamespace(id="u1", pids=(1,))]))
+
+
+def _framed(airport, zero=(100.0,), ref: float = 100.0):
+    """``airport`` with its maps' frames: each map's water zero (``zero`` in
+    key order) and group 5's ``P_ref``."""
+    airport.water = {k: SimpleNamespace(zero=z) for k, z in zip(
+        airport.undersides, list(zero) * len(airport.undersides), strict=False)}
+    airport.group_frames = SimpleNamespace(ref={5: ref})
+    return airport
 
 
 def _pad() -> list:
@@ -175,7 +185,8 @@ def _wide_airport(tread: np.ndarray, extra: "np.ndarray | None" = None) -> Simpl
     maps = {("k",): one(tread)}
     if extra is not None:
         maps[("k2",)] = one(extra)
-    return SimpleNamespace(undersides=maps, clusters=[SimpleNamespace(id="u1", pids=(1,))])
+    return _framed(SimpleNamespace(undersides=maps,
+                                   clusters=[SimpleNamespace(id="u1", pids=(1,))]))
 
 
 def test_a_slice_takes_no_ground_outside_its_pad(law):
@@ -205,7 +216,7 @@ def test_a_stacked_deck_stands_on_the_lower_ground():
     e = jj + 0.5
     low = np.where(e < 100.0, -11.0, np.nan)
     deck = np.full(low.shape, -8.0)
-    c = group_contacts(_wide_airport(low, deck), {("k",): 5, ("k2",): 5})[5]
+    c = group_contacts(_wide_airport(low, deck), {("k",): 5, ("k2",): 5}, {5: 100.0})[5]
     assert len(c.h) == 140 * H
     assert np.all(c.h[c.e < 100.0] == -11.0) and np.all(c.h[c.e > 100.0] == -8.0)
 
@@ -223,3 +234,111 @@ def test_a_crumb_the_cut_leaves_is_the_grounds():
     kept, crumbs = _root_pieces(R, H)
     areas = sorted(round(q.area, 1) for q in kept)
     assert areas == [25.0, 600.0] and crumbs == 2
+
+
+# ---------------------------------------------------------------------------
+# ONE HEIGHT FRAME (SEATING-CONTRACT 3 and 5; MEASURED KSEA building11): a
+# group of two anchors whose zeros stand 8.6 m apart
+# ---------------------------------------------------------------------------
+
+UP = 8.6
+
+
+def _two_anchors(low: np.ndarray, high: np.ndarray, **kw) -> SimpleNamespace:
+    """The group's landside block ``low`` (its own zero the group's) and its
+    apron block ``high`` (its zero ``UP`` over it), each read in its own
+    anchor's frame."""
+    ap = _framed(_wide_airport(low, high), (100.0, 100.0 + UP))
+    for k, v in kw.items():
+        setattr(ap, k, v)
+    return ap
+
+
+def _cut(ap, law):
+    reg, counts = Registries(), {}
+    out = slice_pads(_pad(), [], ap, law, 0.5, counts, reg=reg, seat=_seat())
+    return out, reg.landings, counts
+
+
+def test_two_floors_that_read_zero_in_their_own_frames_are_two_pad_pieces(law):
+    """Both floors read 0 in their own anchor's frame: the apron floor is the
+    pad's level, the landside floor its own piece ``UP`` under it."""
+    e, _n = _grid()
+    ap = _two_anchors(np.where(e < 30.0, 0.0, np.nan), np.where(e >= 30.0, 0.0, np.nan))
+    out, lands, _c = _cut(ap, law)
+    (ref, rec), = lands.items()
+    assert (rec["y_level"], rec["y_root"], rec["y_lo"]) == (0.0, UP, -UP)
+    piece = unary_union([r.polygon for r in out if r.ref == ref])
+    assert piece.bounds[2] <= 30.5 and piece.area > 0.8 * 30 * H
+    # the ground under the apron block stays the root's
+    root = unary_union([r.polygon for r in out if r.ref == "building7"])
+    assert root.contains(box(40, 5, 75, 55))
+
+
+def test_a_sheet_is_pinned_in_its_groups_frame(law, monkeypatch):
+    """The apron block's sloped sheet, read 0..-2.4 m in its own frame, is
+    a graded level over the landside floor at its height in the GROUP
+    (MEASURED KSEA building11/p6: pinned 8.585 m under the pack)."""
+    from auto_patch_v2.constraints.sheet_pins import _root_yk
+    from auto_patch_v2.planar import sheet_cut
+    monkeypatch.setattr(sheet_cut, "walled_gids", lambda airport, law: frozenset({5}))
+    e, _n = _grid()
+    ap = _two_anchors(np.where(e < 50.0, 0.0, np.nan),
+                      np.where(e >= 50.0, -0.08 * (e - 50.0), np.nan))
+    _out, lands, _c = _cut(ap, law)
+    (rec,) = (r for r in lands.values() if r["kind"] == "sheet_level")
+    assert rec["y_join"] == 0.0
+    assert rec["y_hi"] == pytest.approx(UP, abs=0.1)
+    assert rec["y_lo"] == pytest.approx(UP - 2.4, abs=0.1)
+    assert float(rec["grid"].at(60.0, 30.0)[0]) == pytest.approx(UP - 0.8, abs=0.1)
+    seat = SimpleNamespace(faces=((1, "building7", 0.0),))
+    assert _root_yk(seat, rec["block"]) == rec["y_join"]
+
+
+def test_a_floored_ramp_runs_between_its_levels_in_the_groups_frame(law):
+    """The apron block's own lower floor 4 m down and the ramp to it (the
+    piece table's level and sheet, the record's heights the group's): the
+    floor is cut 4 m under the pad, the ramp from the pad to it."""
+    from auto_patch_v2.model.group_record import Piece
+    e, _n = _grid()
+    t = np.interp(e, (30.0, 70.0), (-4.0, 0.0))
+    lo, hi = UP - 4.0, UP
+
+    def ring(x0, x1):
+        return ((0.0, x0), (0.0, x1), (float(H), x1), (float(H), x0), (0.0, x0))
+    pieces = (Piece("level", lo, lo, 1800.0, (ring(0.0, 30.0),), (0, 0)),
+              Piece("sheet", hi, lo, 2400.0, (ring(30.0, 70.0),), (0, 0)))
+    rec = SimpleNamespace(gid=5, pieces=pieces, root_y=UP, levels=(), excepted=False,
+                          door_line=None)
+    low = np.full(e.shape, np.nan)
+    ap = _two_anchors(low, t, group_records=(rec,),
+                      frame=SimpleNamespace(entry=lambda: (lambda lon, lat: (lon, lat))))
+    _out, lands, _c = _cut(ap, law)
+    (flat,) = (r for r in lands.values() if r["kind"] == "low_level")
+    (ramp,) = (r for r in lands.values() if r["kind"] == "sheet_level")
+    assert flat["y_lo"] == pytest.approx(-4.0, abs=0.26)
+    assert flat["y_root"] == pytest.approx(UP, abs=0.26)
+    assert (ramp["y_join"], ramp["y_floor"]) == (pytest.approx(hi), pytest.approx(lo))
+    assert float(ramp["grid"].at(50.0, 30.0)[0]) == pytest.approx(UP - 2.0, abs=0.2)
+
+
+def test_an_addition_on_the_lower_floor_is_cut_from_that_floor(law):
+    """KPHX T4's shape: the group's root pad on the apron block; an outline
+    addition whose cells stand on the landside floor is AT that floor (the
+    seat's read, ``group_floor``), never a slice ``UP`` under it."""
+    e, _n = _grid()
+    ap = _two_anchors(np.where(e < 30.0, 0.0, np.nan), np.where(e >= 30.0, 0.0, np.nan))
+    pads = [Region("building", "building7", box(30, 0, W, H), None, None, "groundside", "cell"),
+            Region("building", "building9", box(0, 0, 30, H), None, None, "groundside", "cell")]
+    reg = Registries()
+    slice_pads(pads, [], ap, law, 0.5, {}, reg=reg, seat=_seat(), adds={"building9"})
+    assert not reg.landings
+
+
+def test_a_map_with_no_group_frame_is_counted_and_never_read(law):
+    e, _n = _grid()
+    ap = _two_anchors(np.where(e < 30.0, -4.0, np.nan), np.where(e >= 30.0, 0.0, np.nan))
+    ap.water[("k",)].zero = None
+    _out, lands, counts = _cut(ap, law)
+    assert not lands and counts["low_level_unframed_maps"] == 1
+    assert counts["low_level_unframed_list"] == "u1"

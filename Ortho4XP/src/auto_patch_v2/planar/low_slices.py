@@ -16,9 +16,10 @@ seat_plan``: no routed group is sliced, seat before slice, 12-04a (0)):
    registered levels (``airport/underside_levels``); the slice's record
    carries that ``gid`` and ``constraints/group_pads`` honours it for the
    slice and its block (one owner derivation);
-2. the owner's flat levels there (``underside_levels.flat_levels``) at or
-   under ``-floor_split_m`` are its LOWER levels; a level above that is the
-   root's own ground (no slice);
+2. the owner's flat levels there (``underside_levels.flat_levels``) more
+   than ``floor_split_m`` under the pad's own level (:func:`_under_root`)
+   are its LOWER levels; a level above that is the root's own ground (no
+   slice);
 3. each lower level is cut with ``low_level.level_cut(grow=False,
    unit_min=LEVEL_MIN_M2, piece_min=LEVEL_MIN_M2)`` (a level's piece is
    kept from ~50 m2, 12-04a (3)) -- frontage closing, airside keep-off, the
@@ -26,6 +27,15 @@ seat_plan``: no routed group is sliced, seat before slice, 12-04a (0)):
    ``source = "underside"``, ``y_lo`` its ``y`` less the root's own level
    (the block's level on the ground line, C1): block-relative, so the seat
    pins it at its block's level + ``y_lo``.
+
+ONE HEIGHT FRAME (``docs/SEATING-CONTRACT.md`` 3 and 5): every level, sheet
+and ramp here is read in the GROUP's frame (``geom/underside_map.framed_map``
+with ``Airport.group_frames``), the one the seat pins them in
+(``constraints/group_seat._record_maps``).  A group of two anchors whose zeros
+stand apart has one floor per height, never one at two heights (MEASURED KSEA
+building11: an apron floor and the landside floor 8.585 m under it both read
+``0`` in their own frames and merged into one pad).  A map whose frame is
+unread is left out, counted (``low_level_unframed_maps``) and warned of.
 
 A SLICE STAYS IN ITS GROUP'S PAD (owner RULINGS 2026-12-15b: one pad per
 group, roads only outside it; one-pad review 2026-12-15 row 33): a level is
@@ -39,7 +49,9 @@ AN OUTLINE ADDITION STANDS AT ITS GROUP'S ROOT (spec ``group-pads-
 architecture-review-20261215`` G3, the pit): an addition (``adds``,
 ``geom/outline_pads``) is cut at its owner's lower levels like a root, but
 its own level is its group's root pad's (the level this cut reads on the
-owner's root key with the most cells), else the group record's witnessed
+owner's root key with the most cells) -- or, in a group of several floors,
+the one most of its cells stand on, as the seat reads it
+(``geom/underside_map.group_floor``) -- else the group record's witnessed
 root (``model/group_record.root_levels``), never the plurality of its own
 cells: those are the group's lower floors where the addition takes the
 footprint the root pad left (MEASURED KATL g124446: read on its own cells
@@ -66,7 +78,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..geom.parts import nonempty_polygon_parts
-from ..geom.valid_area import valid_area
+from ..geom.valid_area import common, valid_area
 from ..model.planar import STRIP_SUFFIX, plane_of, plane_ref
 from ..model.planar import level_pad_ref as _root
 from ..model.registries import Registries
@@ -136,29 +148,31 @@ def _root_level(c: _t.Any, ix: np.ndarray, H, storey: float,
     return round(ground_line(round(_floor_plane(c.h[inside], 0.0), 3), storey), 3)
 
 
-def _under_root(lows: list, c: _t.Any, ix: np.ndarray, P, split: float, storey: float,
-                root: "float | None" = None) -> list:
-    """The levels a slice under the root: more than ``split`` under the
-    root's own level -- the plurality floor (on the ground line) of the
-    owner's cells over ``P`` no lower level holds; with fewer than
-    :data:`ROOT_CELLS_MIN` of those the largest lower level IS the root's;
+def _under_root(levels: list, c: _t.Any, ix: np.ndarray, P, split: float, storey: float,
+                root: "float | None" = None) -> tuple[list, float]:
+    """``(lows, top)``: the flat ``levels`` a slice under the root, more than
+    ``split`` under ``top``, the root's own level -- the plurality floor (on
+    the ground line) of the owner's cells over ``P`` no level under the
+    group's ground (``-split``) holds; with fewer than
+    :data:`ROOT_CELLS_MIN` of those the largest such level IS the root's;
     ``root`` (an addition's record root) where it is given."""
     import shapely
 
     from ..airport.underside_levels import ground_line
     from ..geom.underside_map import _floor_plane
+    under = [lv for lv in levels if lv.y <= -split + 1e-9]
     held = np.zeros(len(ix), dtype=bool)
-    for lv in lows:
+    for lv in under:
         held[lv.cells] = True
     rest = ix[~held]
     rest = rest[shapely.contains_xy(P, c.e[rest], c.n[rest])] if len(rest) else rest
     if root is not None:
         top = ground_line(root, storey)
-    elif len(rest) >= ROOT_CELLS_MIN:
+    elif len(rest) >= ROOT_CELLS_MIN or (len(rest) and not under):
         top = ground_line(round(_floor_plane(c.h[rest], 0.0), 3), storey)
     else:
-        top = max(lows, key=lambda lv: (lv.area_m2, lv.y)).y
-    return [lv for lv in lows if lv.y < top - split]
+        top = max(under, key=lambda lv: (lv.area_m2, lv.y)).y if under else 0.0
+    return [lv for lv in levels if lv.y < top - split], top
 
 
 class _Cut:
@@ -248,18 +262,18 @@ def _root_pieces(R, H) -> tuple[list, int]:
     the root already had at that size stays."""
     from ..airport.underside_levels import LEVEL_MIN_M2
     had = [q for q in nonempty_polygon_parts(R) if q.area < LEVEL_MIN_M2]
-    parts = nonempty_polygon_parts(valid_area(R.intersection(H)))
+    parts = nonempty_polygon_parts(valid_area(common(R, H)))
     kept = [q for q in parts if q.area >= LEVEL_MIN_M2
             or any(abs(q.area - o.area) <= 1e-6 * max(o.area, 1.0) and q.intersects(o)
                    for o in had)]
     return kept, len(parts) - len(kept)
 
 
-def _ramps(ramps: list, c: _t.Any, y0: float, kw: _t.Mapping, shade: _t.Any) -> list:
+def _ramps(ramps: list, c: _t.Any, kw: _t.Mapping, shade: _t.Any) -> list:
     """The piece table's ramps cut with their lower levels
-    (``piece_lows.split_sheets``: ``(plan, upper, lower)`` over the pad's
-    level ``y0``) as graded levels ``(piece, L, S, E, SE)`` on the owner's
-    plan cells ``c`` (``sheet_level.plan_cells``)."""
+    (``piece_lows.split_sheets``: ``(plan, upper, lower)``) as graded levels
+    ``(piece, L, S, E, SE)`` on the owner's plan cells ``c``
+    (``sheet_level.plan_cells``), every height in the group's frame."""
     import shapely
 
     from ..airport.sheet_level import ramp_piece
@@ -268,7 +282,7 @@ def _ramps(ramps: list, c: _t.Any, y0: float, kw: _t.Mapping, shade: _t.Any) -> 
         return out
     for part, up, lo in ramps:
         ix = np.nonzero(shapely.contains_xy(part, c.e, c.n))[0]
-        p = ramp_piece(c, ix, y0 + up, y0 + lo, kw, shade)
+        p = ramp_piece(c, ix, up, lo, kw, shade)
         if p is not None:
             out.append((p, part, Polygon(), Polygon(), Polygon()))
     return out
@@ -291,11 +305,18 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         map_groups,
     )
     from ..airport.sheet_level import plan_cells, shade_cells, sheet_law
+    from ..geom.underside_map import group_floor, in_group_frame
     from .low_level import LOW_KIND
     if seat is None or not getattr(airport, "undersides", None) or not out:
         return out
     by_map = map_groups(airport, seat.groups, seat.skip, seat.adapted)
-    contacts = group_contacts(airport, by_map)
+    ref = getattr(getattr(airport, "group_frames", None), "ref", None)
+    by_map, unread = in_group_frame(airport, by_map, ref)
+    if unread:
+        maps = airport.undersides
+        counts["low_level_unframed_maps"] = len(unread)
+        counts["low_level_unframed_list"] = "; ".join(str(maps[k].unit) for k in unread)
+    contacts = group_contacts(airport, by_map, ref)
     if not contacts:
         return out
     lands = reg.landings
@@ -360,34 +381,36 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     # its sloped ground lifted the roads beside it 5-9 m, lane lhecabis)
     from .sheet_cut import walled_gids
     _walled = walled_gids(airport, law)
-    every = plan_cells(airport, by_map)
+    every = plan_cells(airport, by_map, ref)
     plan = {g: c for g, c in every.items() if g in set(owners) and g in _walled}
+    shades = shade_cells(airport, by_map, ref)
     sheets = _Sheets(plan, full, [*(r.polygon for r in all_regs), *air_polys, *ground], owners,
-                     sheet_law(law),
-                     {g: s for g, s in shade_cells(airport, by_map).items() if g in plan})
+                     sheet_law(law), {g: s for g, s in shades.items() if g in plan})
     # the PIECE TABLE (``planar/piece_lows``): the owner record's levels,
     # what rides them and the ramps between them
     from .piece_lows import split_sheets, table_lows
     skw = sheet_law(law)
-    shades = shade_cells(airport, by_map)
     done: dict[str, list] = {}
     made, refused, log = [], [], []
     pad_y: dict[int, tuple[int, float]] = {}       # gid -> (cells, root key's y0)
+    floors: dict[int, set] = {}                    # gid -> its root pads' levels
     for i, key in sorted(enumerate(keys), key=lambda t: (t[1] in adds, t[0])):
         gid = owners[i]
         if gid is None:
             continue
         c = contacts[gid]
         ix = np.unique(over[i][gid])
-        lows = [lv for lv in flat_levels(c.take(ix), slope_max=slope, split_m=split, log=log)
-                if lv.y <= -split + 1e-9]
+        levels = flat_levels(c.take(ix), slope_max=slope, split_m=split, log=log)
         P = valid_area(unary_union([r.polygon for r in roots[key]]))
-        alone = None if key not in adds else \
-            pad_y[gid][1] if gid in pad_y else rooty.get(gid)    # G3: an addition
-        lows = _under_root(lows, c, ix, P, split, storey, alone) if lows else []
+        alone = None
+        if key in adds:                                          # G3: an addition
+            alone = pad_y[gid][1] if gid in pad_y else rooty.get(gid)
+            if alone is not None:
+                on = group_floor(c.h[ix], {alone, *floors.get(gid, ())}, storey)
+                alone = alone if on is None else on
+        lows, top = _under_root(levels, c, ix, P, split, storey, alone)
         cx = c.take(ix)
-        lows, area0 = table_lows(recs.get(gid), P, to_xy, lows, cx,
-                                 _root_level(c, ix, P, storey, alone),
+        lows, area0 = table_lows(recs.get(gid), P, to_xy, lows, cx, top,
                                  lambda cells, cx=cx: _cell_area(cx, cells), split=split,
                                  storey=storey, min_m2=LEVEL_MIN_M2)
         H, mine = P, []
@@ -397,8 +420,10 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
         y0 = _root_level(c, ix, H, storey, alone)
         if key not in adds and len(ix) > pad_y.get(gid, (-1, 0.0))[0]:
             pad_y[gid] = (len(ix), y0)
+        if key not in adds and len(ix) >= ROOT_CELLS_MIN:
+            floors.setdefault(gid, set()).add(y0)
         H, graded = sheets.cut(cut, i, key, roots[key], P, H, mine, gid, y0, refused)
-        graded = _ramps(ramps, every.get(gid), y0, skw, shades.get(gid)) + graded
+        graded = _ramps(ramps, every.get(gid), skw, shades.get(gid)) + graded
         if not mine and not graded:
             continue
         made += mine
@@ -412,8 +437,7 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                 counts["low_level_root_crumbs"] = counts.get("low_level_root_crumbs", 0) + crumbs
         for n, (lv, L, S, E, SE) in enumerate(mine):
             ref = plane_ref(key, k0 + n)
-            rel = getattr(lv, "rel", None)
-            y_lo = round(lv.y - y0, 3) if rel is None else rel
+            y_lo = round(lv.y - y0, 3)
             regs += [_dc.replace(tmpl, ref=ref, polygon=q) for g in (L, E)
                      for q in nonempty_polygon_parts(g)]
             regs += [_dc.replace(tmpl, ref=ref + STRIP_SUFFIX, polygon=q) for g in (S, SE)

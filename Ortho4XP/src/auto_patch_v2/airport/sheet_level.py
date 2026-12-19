@@ -50,9 +50,9 @@ import typing as _t
 
 import numpy as np
 
-from ..geom.underside_map import SHEET_STEP_M
+from ..geom.underside_map import SHEET_STEP_M, framed_map
 from ..model.planar import SHEET_KIND
-from .underside_levels import LEVEL_DZ, _Contacts, _flat, _lowest, _shift
+from .underside_levels import LEVEL_DZ, _Contacts, _flat, _lowest
 
 __all__ = ["SHEET_KIND", "SOURCE", "SheetGrid", "SheetPiece", "plan_cells",
            "shade_cells", "sheet_pieces", "ramp_piece", "sheet_law"]
@@ -121,16 +121,19 @@ def _map_plan(m: _t.Any) -> "tuple[np.ndarray, ...] | None":
             floored, np.full(len(ii), float(g.step)))
 
 
-def plan_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Contacts]:
+def plan_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int],
+               ref: _t.Mapping[int, float]) -> dict[int, _Contacts]:
     """``gid -> its plan cells`` (module doc) over the maps ``by_map``
-    assigns (``underside_levels.map_groups``), in the frame
-    ``group_contacts`` reads them (no group frame shift)."""
-    maps = getattr(airport, "undersides", None) or {}
+    assigns (``underside_levels.map_groups``), every height in its group's
+    ONE frame (``geom/underside_map.framed_map``; ``ref`` gid -> ``P_ref``):
+    the frame the seat pins the sheet in (``constraints/sheet_pins``).
+    MEASURED KSEA building11: read in each anchor's own frame its sheets
+    were pinned 8.585 m under the pack's floor."""
     got: dict[int, list] = {}
     for key, gid in sorted(by_map.items(), key=lambda kv: str(kv[0])):
-        cells = _map_plan(maps[key])
+        m, dz = framed_map(airport, key, gid, ref)
+        cells = _map_plan(m)
         if cells is not None:
-            dz = _shift(airport, key, gid, None)
             if dz:
                 cells = (cells[0], cells[1], cells[2] + dz, *cells[3:])
             got.setdefault(gid, []).append(cells)
@@ -138,17 +141,18 @@ def plan_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Co
             for g, cs in got.items()}
 
 
-def shade_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]
-                ) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-    """``gid -> (e, n)`` of its maps' SHADE: the cells a member stands on
-    off the plan (a wall's own footprint, a structure's) -- the sheet runs
-    on under them at its level (:func:`_grid`), never banked down in a gap
-    the wall's own thickness leaves between two of its cells."""
-    maps = getattr(airport, "undersides", None) or {}
+def shade_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int],
+                ref: _t.Mapping[int, float]) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """``gid -> (e, n)`` of its maps' SHADE (the maps :func:`plan_cells`
+    reads): the cells a member stands on off the plan (a wall's own
+    footprint, a structure's) -- the sheet runs on under them at its level
+    (:func:`_grid`), never banked down in a gap the wall's own thickness
+    leaves between two of its cells."""
     got: dict[int, list] = {}
     for key, gid in sorted(by_map.items(), key=lambda kv: str(kv[0])):
-        g = maps[key].layers
-        ii, jj = np.nonzero(~np.asarray(maps[key].plan, dtype=bool) & np.isfinite(g.top))
+        m, _dz = framed_map(airport, key, gid, ref)
+        g = m.layers
+        ii, jj = np.nonzero(~np.asarray(m.plan, dtype=bool) & np.isfinite(g.top))
         if len(ii):
             e, n = g.centres(ii, jj)
             got.setdefault(gid, []).append((np.asarray(e, float), np.asarray(n, float)))

@@ -62,6 +62,10 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   MSL seat where they agree (``_soft_bodies``; owner RULINGS 2026-12-10e:
   HECA's ground plates anchored a kilometre off and 6-37 m over their
   ground);
+* a row with NO PART at all (a light, a sheet, an invisible file) has no
+  ground of its own to read: it stands with its ANCHOR-MATES, the rows the
+  pack placed at exactly its point and elevation, at their building's zero
+  (:func:`_bare_rows`);
 * everything else -- a pack cut's frame row (its ``object floor frame``
   seat: the ground was cut to that frame's zero, and the chain seats its
   bodies there and its decks flush with what they carry, class pit,
@@ -140,6 +144,10 @@ class GroupWrite:
     #: ``(member id, why)`` of every row holding a seated group's part that
     #: G4 left to the per-body chain (``group_integrity`` G3)
     chained: tuple = ()
+    #: ``(row index, gid, m off)`` of every row with no part (module doc):
+    #: the building whose zero it took, or ``-1`` where it stays as it is, and
+    #: how far from its anchor-mates' nearest zero it was placed
+    bare: tuple = ()
 
 
 def reason_of(anchor_reason: str) -> "str | None":
@@ -724,6 +732,50 @@ def _on_ground(m: _t.Any, idx: int, row: _t.Any, b: _Body, ctx: _Ctx, out: dict)
     return True
 
 
+def _bare_rows(bare: _t.Sequence[tuple], ctx: _Ctx, out: dict) -> tuple[list, set]:
+    """The rows with no part (module doc): ``bare`` ``(member, row index)``.
+    A row takes its building's zero where its anchor-mates hold exactly ONE
+    building group with a zero (a loose piece's group, ``isolated`` or soft,
+    is no building) and stand there at one height; mates of two buildings, of
+    none, or of a structure the bridge code or a pack cut owns leave it to
+    the chain.  Returns ``GroupWrite.bare`` and the member ids written."""
+    def key(row: _t.Any) -> tuple:
+        return (float(row.lon), float(row.lat), str(getattr(row, "kind", "OBJECT")),
+                float(getattr(row, "elevation", 0.0) or 0.0))
+    at: dict = {key(ctx.rows[idx]): set() for _m, idx in bare}
+    owned = set()
+    for u in ctx.plan.units if at else ():
+        for m in u.members:
+            tile, idx = row_of(m.id)
+            if tile is not None or idx is None or not 0 <= idx < len(ctx.rows):
+                continue
+            k = key(ctx.rows[idx])
+            if k not in at:
+                continue
+            if str(m.id) in ctx.owned or getattr(m, "plate_kind", ""):
+                owned.add(k)
+            at[k] |= {(int(r.gid), round(ctx.z0(r) + ctx.off.get((str(m.id), int(r.gid)), 0.0), 4))
+                      for p in m.parts for r in (ctx.rec_of.get(int(p.pid)),)
+                      if r is not None and r.cls == "building" and ctx.z0(r) is not None}
+    got, ids = [], set()
+    for m, idx in bare:
+        row = ctx.rows[idx]
+        mates = at[key(row)]
+        stands = (float(row.elevation) if str(getattr(row, "kind", "")) == "OBJECT_MSL"
+                  else _landing(row, ctx.surface))
+        off = (min((abs(stands - z) for _g, z in mates), default=0.0)
+               if stands is not None else 0.0)
+        if len(mates) != 1 or key(row) in owned or _directive(m, ctx.directives):
+            got.append((idx, -1, round(off, 3)))
+            continue
+        (gid, z), = mates
+        out["msl"].append(_seat(idx, row, z))
+        ids.add(m.id)
+        got.append((idx, gid, round(off, 3)))
+    ctx.counts["g4_bare_rows_with_mates"] += len(ids)
+    return got, ids
+
+
 def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: float,
                  reach_m: float, storey_m: float = 0.0, write: bool = True,
                  touch_m: float = 0.0, inside_frac: float = 0.0) -> GroupWrite:
@@ -747,6 +799,7 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
                               "landed": [], "cuts": []}
     taken, ids = set(), set()
     chained: list = []
+    bare: list = []
     for u in plan.units:
         for m in u.members:
             tile, idx = row_of(m.id)
@@ -759,6 +812,8 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
                 if any((r := ctx.rec_of.get(int(p.pid))) is not None and r.cls in _SEATED
                        for p in m.parts):
                     chained.append((str(m.id), how))
+                if how == "chain_no_parts" and not getattr(m, "plate_kind", ""):
+                    bare.append((m, idx))
                 continue
             ids.add(m.id)
             soft = _soft_bodies(m, rows[idx], ctx) if how == "authored" else None
@@ -769,12 +824,15 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
                 _write_row(m, idx, rows[idx], ctx, out, soft)
                 if len(out["kept"]) == n:
                     taken.add(idx)
+    stood, with_mates = _bare_rows(bare, ctx, out)
+    ids |= with_mates
+    taken |= {idx for idx, gid, _off in stood if gid >= 0}
     files = tuple(f for fs in ctx.cuts.values() if fs for f in fs)
     ctx.counts["g4_records"] = len(records)
     return GroupWrite(tuple(out["msl"]), tuple(out["splits"]), files, tuple(out["kept"]),
                       frozenset(taken), frozenset(ids), tuple(out["frames"]),
                       dict(sorted(ctx.counts.items())), out["zeros"], tuple(out["landed"]),
-                      tuple(out["cuts"]), tuple(chained))
+                      tuple(out["cuts"]), tuple(chained), tuple(stood))
 
 
 def rest_of(plan: _t.Any, gw: GroupWrite) -> _t.Any:

@@ -218,7 +218,13 @@ def check(plan: _t.Any, gw: _t.Any, storey_m: float) -> dict:
     failed |= {gid for gid, _r, _b, dz, _w, m in rows if storey_m > 0.0
                and m.get("provenance") is not None
                and _bounded(dz, m, storey_m) == "unwitnessed"}
+    bare = getattr(gw, "bare", ()) or ()
     return {"lines": L, "failed": sorted(failed), "rows": len(rows),
+            # rows with no part (``group_write._bare_rows``): a count, no line
+            "bare": {"with_mates": sum(g >= 0 for _i, g, _d in bare),
+                     "stay": sum(g < 0 for _i, g, _d in bare),
+                     "stay_over_0.5": [f"dsf:obj{i} {d:.2f} m" for i, g, d in bare
+                                       if g < 0 and d > _BREAKS[1]]},
             "verdict": "FAIL" if failed else "PASS"}
 
 
@@ -241,6 +247,8 @@ def hold(plan: _t.Any, gw: _t.Any, card: _t.Mapping) -> _t.Any:
     ids = ({m["row"] for g in groups if int(g["gid"]) in bad for m in g.get("members", ())}
            - set(owned_rows(groups, getattr(plan, "authored_seats", ()))))
     res = {str(m.id): m.resource for u in plan.units for m in u.members}
+    # a row with no part stands with its building: held with it
+    ids |= {f"dsf:obj{i}" for i, g, _d in gw.bare if g in bad}
     idx = {row_of(i)[1]: i for i in ids if row_of(i)[0] is None and row_of(i)[1] is not None}
     keep = lambda i: i not in idx                      # noqa: E731
     splits = tuple(s for s in gw.splits if keep(s.placement.index))
@@ -262,6 +270,12 @@ def lines(card: _t.Mapping) -> list[str]:
            f"{L['G1']['n']} block(s) torn, G2 {L['G2']['n']} row(s) off their zero, G3 "
            f"{L['G3']['n']} row(s) on the chain, G5 {L['G5']['by_why'].get('unwitnessed', 0)} "
            f"unwitnessed, {L['G5']['by_why'].get('undecided', 0)} undecided listed"]
+    b = card.get("bare") or {}
+    if b.get("with_mates") or b.get("stay"):
+        far = b["stay_over_0.5"]
+        out.append(f"[group integrity] rows with no part: {b['with_mates']} at their anchor-mates' "
+                   f"zero, {b['stay']} as placed, {len(far)} of them over 0.5 m off their mates"
+                   + (": " + ", ".join(far[:5]) if far else ""))
     if card["failed"]:
         out.append("[group integrity] left as authored (owner RULINGS 2026-12-18b (4)): "
                    + ", ".join(f"g{g}" for g in card["failed"][:20])

@@ -531,3 +531,42 @@ def test_g3_leaves_a_free_standing_structure_row_and_no_other(monkeypatch):
         {"id": f"dsf:obj{i}", "elevation": 79.0, "seat": "object floor frame"} for i in (0, 1)))
     gw = G.write_groups(alone, _dump(2), _flat(80.0), **kw)
     assert len(gw.chained) == 2 and GI.check(alone, gw, 3.0)["verdict"] == "PASS"
+
+
+def _bare(recs, *members, lift=0.0):
+    """Row 0 has no part; the other rows stand at its anchor."""
+    plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, []), *members))], recs)
+    dump = _dump(len(members) + 1)
+    dump.placements[0].kind, dump.placements[0].elevation = "OBJECT_AGL", lift
+    for p in dump.placements[1:]:
+        p.kind, p.elevation = "OBJECT_AGL", 0.0
+    gw = G.write_groups(plan, dump, _flat(301.5), tol_m=0.25, reach_m=50.0, write=False)
+    return plan, gw, {s.index: s.elevation for s in gw.msl}
+
+
+def test_a_row_with_no_part_takes_its_anchor_mates_building_zero():
+    """KATL Concourse F: four files with no solid part stood on the ground
+    under the anchor, 15 m over the other 60 files of their model.  A loose
+    piece's own group is no second building."""
+    recs = [_rec(7, (1, 2), z0=301.5, off=((1, -15.0), (2, -15.0))),
+            _rec(8, (3,), cls="isolated", z0=301.4, off=((2, -15.0),))]
+    plan, gw, z = _bare(recs, _member(1, [_part(1)]), _member(2, [_part(2), _part(3, 1)]))
+    assert z[0] == 286.5 and 0 in gw.taken and gw.bare == ((0, 7, 15.0),)
+    assert G.rest_of(plan, gw).units == ()
+    card = GI.check(plan, gw, 3.0)
+    assert card["bare"] == {"with_mates": 1, "stay": 0, "stay_over_0.5": []}
+
+
+def test_a_row_with_no_part_stays_with_two_buildings_none_or_another_anchor():
+    one, two = _rec(7, (1,), z0=286.5, off=((1, 0.0),)), _rec(8, (2,), z0=290.0, off=((2, 0.0),))
+    mates = (_member(1, [_part(1)]), _member(2, [_part(2)]))
+    plan, gw, z = _bare([one, two], *mates)
+    assert 0 not in z and gw.bare == ((0, -1, 11.5),)
+    card = GI.check(plan, gw, 3.0)
+    assert card["bare"]["stay_over_0.5"] == ["dsf:obj0 11.50 m"]
+    assert any("1 as placed, 1 of them over 0.5 m" in x for x in GI.lines(card))
+    soft = _rec(7, (1,), cls="long_connector", z0=None, off=((1, 0.0),))
+    assert 0 not in _bare([soft], mates[0])[2]
+    assert 0 not in _bare([one], mates[0], lift=4.0)[2]                # another elevation
+    deck = dataclasses.replace(mates[0], plate_kind="deck")
+    assert 0 not in _bare([one], deck)[2]                              # the bridge code's

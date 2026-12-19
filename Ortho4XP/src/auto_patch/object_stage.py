@@ -1716,7 +1716,8 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
             plans, screens, patch_dir, mesh_path, tile, write_enabled=write_enabled,
             measure_only=measure_only, sib_outlines=sib_outlines, reuse=reuse)
             if only is None else []).start()
-        for plan_path in plans:
+        served: dict[str, dict] = {}
+        for plan_path in _then_released(plans, reuse, served):
             icao = "?"
             try:
                 screen = plan_ = None
@@ -1873,14 +1874,16 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                         tile, patch_dir, write_enabled, measure_only,
                         omit=omit, plan_key=key, foreign=foreign)
                 pc = {}
-                served = reuse.reused if reuse is not None else 0
+                before = reuse.reused if reuse is not None else 0
+                again = _take_back(counts, served.pop(plan_path, None))
                 try:
                     recipe = _reuse_recipe(reuse, plan_, tile, patch_dir,
                                            writes=(write_enabled, measure_only),
                                            omit=omit, foreign=foreign,
                                            neighbours=_guests.neighbour_marks(
                                                tile, _sampler_bounds(plan_, patch_dir)))
-                    pc = (reuse.run(icao, _reuse_folder(plan_), recipe, _compute)
+                    pc = (reuse.run(icao, _reuse_folder(plan_), recipe, _compute,
+                                    tag=plan_path, again=again)
                           if recipe is not None else _compute())
                 finally:
                     # #433: the art decision, finished with what the
@@ -1895,8 +1898,10 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                     counts["placement_" + k] = counts.get("placement_" + k, 0) + int(v)
                 if pc.get("packs_written"):
                     written_packs.add(plan_.pack_root)
-                    if reuse is None or reuse.reused == served:
+                    if reuse is None or reuse.reused <= before:
                         ran_packs.add(plan_.pack_root)
+                if reuse is not None and reuse.reused > before:
+                    served[plan_path] = pc
             except FileNotFoundError:
                 # a ground file (the .mesh) vanished mid-step (storage
                 # offload, #2129): fail the step so step_inputs reruns it,
@@ -1997,6 +2002,31 @@ def _stage_reuse(tile, mesh_path: str):
             say=lambda line: UI.vprint(1, line))
     except Exception:
         return None
+
+
+def _then_released(plans: _t.Sequence[str], reuse,
+                   served: _t.Mapping[str, dict]) -> _t.Iterator[str]:
+    """The stage's plans in order, then ONCE more each plan ``served`` from
+    its record whose rows of a shared pack DSF the airports written after it
+    left with no owner (``StageReuse.released``): a full build always
+    writes the owner of every row."""
+    yield from plans
+    if reuse is not None:
+        for plan_path in reuse.released():
+            if plan_path in served:
+                yield plan_path
+
+
+def _take_back(counts: dict, pc: "dict | None") -> bool:
+    """A plan about to run a second time: its first counts ``pc`` come off
+    ``counts``.  ``False`` (nothing to take back) on its first run."""
+    if pc is None:
+        return False
+    counts["airports"] -= 1
+    for k, v in pc.items():
+        if k != "packs_written":
+            counts["placement_" + k] -= int(v)
+    return True
 
 
 def _reuse_folder(plan_) -> str:

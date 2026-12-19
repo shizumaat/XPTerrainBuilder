@@ -29,6 +29,12 @@ composition) holds what the stage left on disk.  A pack file the user, a
 stopped build's restore or another tool changed is a re-run, never a
 wrong hit.
 
+AN AIRPORT SERVED FROM ITS RECORD CAN STILL LOSE ITS SEATING: one pack DSF
+serves several airports and each row has one owner (``row_owner``).  When
+the airport that owned a row is written without it, only the airport that
+had yielded the row can seat it again; :meth:`StageReuse.released` names
+those among the served, and the stage runs them (``run(again=True)``).
+
 The switch is ``O4_OBJECT_STAGE_REUSE`` (``0`` = off; a run-environment
 variable, ``provenance_env``), READ BY THE CALLER — the v1 object
 stage's ``reuse_enabled`` — and handed here as ``on`` (``auto_patch_v2``
@@ -43,7 +49,10 @@ import os
 import time
 import typing as _t
 
+from ..model.placement import PROVENANCE_FILENAME
+from . import backup_state as _bs
 from . import file_witness as _fw
+from . import row_owner as _ro
 from . import stage_cache as _sc
 from .file_hash import sha256_file_or_none
 
@@ -67,6 +76,7 @@ class _Entry(_t.NamedTuple):
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
     stored: "dict | None"          # the witness served (a reuse), else None
+    tag: str = ""                  # the caller's name of the run
 
 
 class StageReuse:
@@ -167,9 +177,11 @@ class StageReuse:
 
     # ── the run ─────────────────────────────────────────────────────────
     def run(self, icao: str, folder: str, recipe: dict,
-            compute: _t.Callable[[], _t.Any]) -> _t.Any:
+            compute: _t.Callable[[], _t.Any], *, tag: str = "",
+            again: bool = False) -> _t.Any:
         """``compute()``'s result for ``icao``, or its record's when that
-        holds; says which, and how long it took."""
+        holds; says which, and how long it took.  ``tag`` names the run in
+        :meth:`released`; ``again`` runs one that was served (module doc)."""
         t0 = time.monotonic()
         key = _sc.key_of(self.stage, recipe)
         path = _sc.entry_path(folder, icao, self.stage, key)
@@ -177,13 +189,17 @@ class StageReuse:
             reason = f"reuse off ({ENV_SWITCH}=0)"
         elif not self.code:
             reason = "no code digest"
+        elif again:
+            reason = "rows of a shared pack DSF no airport owns any more"
+            self._entries = [e for e in self._entries if e.path != path]
+            self.reused -= 1
         else:
             served, reason = self._serve(path, key, folder, icao, recipe)
             if reason is None:
                 payload, stored = served
                 self._entries.append(_Entry(icao, path, key, recipe, payload,
                                             tuple(stored["reads"]),
-                                            tuple(stored["outputs"]), stored))
+                                            tuple(stored["outputs"]), stored, tag))
                 self.reused += 1
                 self._say(f"  [v2 rebake] {icao}: object stage reused "
                           f"({time.monotonic() - t0:.1f} s)")
@@ -199,10 +215,22 @@ class StageReuse:
             reads = tuple(p for p in rec.record() if self._kept(p))
             outputs = tuple(p for p in rec.written() if self._kept(p))
             self._entries.append(_Entry(icao, path, key, recipe, payload,
-                                        reads, outputs, None))
+                                        reads, outputs, None, tag))
         self._say(f"  [v2 rebake] {icao}: object stage ran: {reason} "
                   f"({time.monotonic() - t0:.1f} s)")
         return payload
+
+    def released(self) -> list[str]:
+        """The tags of the airports served so far that lost a row of a
+        shared pack DSF which no airport edits now (module doc)."""
+        out = []
+        for e in self._entries:
+            records = [p for p in e.outputs if e.stored is not None
+                       and os.path.basename(p) == PROVENANCE_FILENAME]
+            if any(_ro.released(entry, e.icao) for p in records
+                   for entry in (_bs.read_record(p).get("dsfs") or {}).values()):
+                out.append(e.tag)
+        return out
 
     def would_serve(self, icao: str, folder: str, recipe: dict) -> bool:
         """Would :meth:`run` serve ``icao`` from its record NOW?  Reads

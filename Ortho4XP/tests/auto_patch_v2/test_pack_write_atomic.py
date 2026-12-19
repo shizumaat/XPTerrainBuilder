@@ -17,7 +17,10 @@ objects; the build "continued".  Pinned here:
   beside a stale record;
 * the round-trip verifier pairs a dense cluster of one object by a
   maximum matching (KLGB: 9,012 grass rows failed an untouched round
-  trip, "heading drift 106.6 deg").
+  trip, "heading drift 106.6 deg");
+* an airport losing its patch, and two DSFs of one pack sharing a body
+  file, leave no DSF naming a file that is gone (``row_owner``,
+  ``body_files.other_dsf_files``).
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ from auto_patch_v2.airport import dsf_heights as DH
 from auto_patch_v2.airport import dsf_write as DW
 from auto_patch_v2.airport import placement_write as PW
 from auto_patch_v2.airport import torn_pack as TP
+from auto_patch_v2.airport import unpatched_pack as UP
 from auto_patch_v2.model import placement as PM
 from test_backup_state import DUMP4, _Cut, _plan, _split, _tncm  # noqa: E402
 from test_pack_journal import _bytes  # noqa: E402
@@ -192,3 +196,83 @@ def test_a_rewrite_with_a_new_cut_writes_its_bodies(world):
     assert TP.missing_bodies(str(world.pack), str(world.dsf)) == {}
     text = world.dsf.read_text(encoding="utf-8")
     assert "objects/b__c1.obj" in text and "objects/b__b1.obj" not in text
+
+
+# ── one owner per row: the restore, and two DSFs sharing a body ─────────
+
+def _tffg_takes_row_1(pack, dsf):
+    """TFFG splits TNCM's row 1 as well, into TNCM's own first body."""
+    plan = _plan(pack, dsf, icao="TFFG", conversions=(), splits=(
+        _split(1, "objects/b.obj", -63.11, 18.041, 20.0,
+               ["objects/b__b0.obj", "objects/b__t1.obj"]),))
+    return plan, [_Cut("objects/b__b0.obj"), _Cut("objects/b__t1.obj")]
+
+
+def _absent(world, dsf=None) -> list:
+    text = (dsf or world.dsf).read_text(encoding="utf-8")
+    return [line for line in text.splitlines() if line.startswith("OBJECT_DEF")
+            and "__" in line and not (world.pack / line.split()[1]).is_file()]
+
+
+@pytest.mark.parametrize("leaves, kept", [("TNCM", "TFFG"), ("TFFG", "TNCM")])
+def test_an_airport_losing_its_patch_leaves_no_absent_file(world, leaves, kept):
+    # on base TNCM's restore removed b__b0, which TFFG's rows still name
+    world.write(_tncm, "w1")
+    world.write(_tffg_takes_row_1, "w2")
+
+    out = UP.restore_airport(str(world.pack), str(world.dsf), leaves, world.tool)
+
+    assert out.state == UP.RECOMPOSED and out.kept == (kept,)
+    assert _absent(world) == []
+    assert TP.missing_bodies(str(world.pack), str(world.dsf)) == {}
+    text = world.dsf.read_text(encoding="utf-8")
+    assert ("objects/b__t1.obj" in text) is (kept == "TFFG")
+
+
+def test_two_dsfs_of_one_pack_sharing_a_body_file(world):
+    """A body is named for its object and baked offset, so two tiles' DSFs
+    can name one file: neither write, restore, repair nor rollback of one
+    may remove what the other names."""
+    far = world.dsf.parent / "+18-065.dsf"
+    far.write_text(DUMP4, encoding="utf-8", newline="")
+
+    def far_tncm(pack, _dsf):
+        return _tncm(pack, far)
+
+    def none_left(pack, dsf):
+        return _plan(pack, dsf, icao="TNCM", splits=()), []
+
+    world.write(_tncm, "w1")
+    world.write(far_tncm, "w2")
+    world.write(none_left, "w3")                  # this tile cuts nothing now
+    assert _absent(world, far) == []
+    assert TP.missing_bodies(str(world.pack), str(far)) == {}
+
+    world.write(_tncm, "w4")
+    UP.restore_airport(str(world.pack), str(world.dsf), "TNCM", world.tool)
+    assert _absent(world, far) == []
+
+    world.write(_tncm_recut, "w5")                # b__b0 shared, b__c1 its own
+    (world.pack / "objects" / "b__c1.obj").unlink()
+    assert TP.repair(str(world.pack), str(world.dsf)) is not None
+    assert _absent(world, far) == []
+
+    UP.restore_airport(str(world.pack), str(far), "TNCM", world.tool)
+    assert not [n for n in _bytes(world.pack) if "__" in n], "nobody names them"
+
+
+def test_a_failed_write_keeps_the_body_another_dsf_names(world, monkeypatch):
+    far = world.dsf.parent / "+18-065.dsf"
+    far.write_text(DUMP4, encoding="utf-8", newline="")
+    world.write(lambda pack, _dsf: _tncm(pack, far), "w1")
+    before = _bytes(world.pack)
+
+    def refused(*_a, **_k):
+        raise DW.DsfToolError("ERROR: no")
+
+    monkeypatch.setattr(DW, "encode", refused)
+    with pytest.raises(DW.DsfToolError):
+        world.write(_tncm, "w2")
+    after = _bytes(world.pack)
+    assert {n: b for n, b in after.items() if "__" in n} == \
+        {n: b for n, b in before.items() if "__" in n}

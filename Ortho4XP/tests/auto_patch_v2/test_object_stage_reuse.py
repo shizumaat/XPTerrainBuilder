@@ -215,3 +215,55 @@ def test_records_use_the_stage_cache_store(world):
     head = SC.read_header(str(rec))
     assert head["stage"] == "objects+10+020" and head["version"] == SC.CACHE_VERSION
     assert set(head["recipe"]["inputs"]) == set(R.INPUTS)
+
+
+def test_a_served_airport_whose_row_no_one_owns_any_more_runs_again(world):
+    """One row, two airports (``row_owner``): XAAA yielded it to XBBB and is
+    served; XBBB runs, without the row; XAAA is named, and runs again."""
+    import json
+
+    from auto_patch import object_stage as STAGE
+    from auto_patch_v2.model.placement import PROVENANCE_FILENAME
+    record = world.pack / PROVENANCE_FILENAME
+    unowned: list = []
+
+    def place(icao):
+        out = world.place(icao)
+        record.write_text(json.dumps({"dsfs": {"tile.dsf": {"airports": {
+            "XAAA": {"yielded": {"rows": [["row", 1]], "unowned": unowned}}}}}}),
+            encoding="utf-8", newline="")
+        return out
+
+    def stage(units_b):
+        reuse = R.StageReuse("+10+020", str(world.mesh), code="c" * 64,
+                             env={"python": "3"}, say=world.said.append)
+        counts = {"airports": 0, "placement_bodies": 0}
+        served: dict = {}
+        ran = []
+        for tag in STAGE._then_released(["XAAA", "XBBB"], reuse, served):
+            recipe = reuse.recipe({"icao": tag, "units": units_b if tag == "XBBB" else 1},
+                                  graded_path=str(world.graded),
+                                  pristine_path=str(world.pristine),
+                                  objects=[], params=world.params)
+            again = STAGE._take_back(counts, served.pop(tag, None))
+            before = reuse.reused
+            pc = reuse.run(tag, str(world.cache), recipe, lambda t=tag: place(t),
+                           tag=tag, again=again)
+            counts["airports"] += 1
+            counts["placement_bodies"] += pc["bodies"]
+            if reuse.reused > before:
+                served[tag] = pc
+            else:
+                ran.append(tag)
+        reuse.finish()
+        return ran, counts
+
+    assert stage(1)[0] == ["XAAA", "XBBB"]
+    assert stage(1)[0] == [], "both served, and nothing is released"
+    unowned.append(["row", 1])
+    real, world.place = world.place, lambda icao: (
+        unowned.clear() if icao == "XAAA" else None, real(icao))[1]
+    ran, counts = stage(2)
+    assert ran == ["XBBB", "XAAA"]
+    assert counts == {"airports": 2, "placement_bodies": 2}
+    assert stage(2)[0] == [], "settled"

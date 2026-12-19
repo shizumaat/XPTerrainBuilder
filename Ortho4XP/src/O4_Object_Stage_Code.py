@@ -365,6 +365,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.riders",
     "auto_patch_v2.airport.ring_contact_batch",
     "auto_patch_v2.airport.rock_witness",
+    "auto_patch_v2.airport.row_owner",
     "auto_patch_v2.airport.scatter",
     "auto_patch_v2.airport.shell_ground",
     "auto_patch_v2.airport.shell_seat",

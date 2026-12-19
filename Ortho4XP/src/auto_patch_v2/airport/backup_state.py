@@ -71,7 +71,7 @@ __all__ = ["State", "Verdict", "BackupUnproven", "OWNERSHIP_PROPERTY",
            "SUPERSEDED_INFIX", "UNRECOGNISED_INFIX", "RESAVED_INFIX",
            "RECORD_VERSION", "names_body_files",
            "classify_dsf", "classify_object", "adopt", "carries_our_mark",
-           "backup_matches_record", "read_record", "dsf_entry",
+           "backup_matches_record", "read_record", "dsf_entry", "pack_entries",
            "update_dsf_entry", "record_path_for", "preserve_live_copy",
            "stamp", "invalidate_memo", "drop_dsf_entry", "restore_record",
            "pristine_dsf_path"]
@@ -270,6 +270,28 @@ def dsf_entry(record: _t.Mapping, basename: str) -> dict:
     if record.get("dsf") == basename:
         return dict(record)
     return {}
+
+
+def pack_entries(pack_root: str) -> _t.Iterator[tuple[str, dict]]:
+    """``(dsf path, its entry)`` for every DSF any record of the pack holds
+    (one ``listdir`` of ``Earth nav data`` and one record per folder)."""
+    nav = os.path.join(pack_root, "Earth nav data")
+    try:
+        folders = [""] + sorted(os.listdir(nav))
+    except OSError:
+        return
+    for folder in folders:
+        where = os.path.join(nav, folder) if folder else nav
+        if not os.path.isdir(where):
+            continue
+        record = read_record(os.path.join(where, "_.dsf"))
+        dsfs = record.get("dsfs")
+        names = (sorted(dsfs) if isinstance(dsfs, dict)
+                 else [record["dsf"]] if isinstance(record.get("dsf"), str) else [])
+        for base in names:
+            entry = dsf_entry(record, base)
+            if entry:
+                yield os.path.join(where, base), entry
 
 
 def update_dsf_entry(dsf_path: str, fields: _t.Mapping,

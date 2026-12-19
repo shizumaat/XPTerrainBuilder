@@ -149,10 +149,12 @@ from . import pack_drapes as _pd
 from . import pack_forests as _pf
 from . import pack_health as _ph
 from . import pack_optimise as _po
+from . import row_owner as _ro
 from . import split_guard as _sg
 from . import user_seats as _us
 from .backup_state import BackupUnproven, State, pristine_dsf_path
-from .body_files import _body_paths, remove_cut_files, written_body_files
+from .body_files import (_body_paths, other_dsf_files, remove_cut_files,
+                         written_body_files)
 from .dsf_dump import dump
 from .dsf_rows import duplicate_rows, placement_rows
 from .file_hash import sha256_file
@@ -1259,15 +1261,27 @@ def _sibling_plans(entry: _t.Mapping, plan: PlacementPlan, text: str,
     #1884) is a row of its own — another tile's build wrote it — and is
     dropped only by its own name; one that cannot be re-applied is also
     added to ``stale`` (:func:`write_pack` takes its home DSF back).
-    Sorted by ICAO so the composition is deterministic."""
+    Sorted by ICAO so the composition is deterministic.
+
+    ONE OWNER PER ROW (``row_owner``): each plan comes back without the
+    edits of a row this plan or a sibling written later edits, and without
+    those whose file the pack no longer holds, and its record row holds
+    exactly what is left; every drop is a WARNING note.  A guest body with
+    no file is drawn by neither tile, so its whole row is stale."""
     airports = entry.get("airports")
     if not isinstance(airports, dict):
         return [], {}
     key, printed = _dk.dump_key(text), _dk.printed_sha(text)
     path_key = _dk.path_dump_key(text)
-    plans: list[PlacementPlan] = []
+    dups = _ro.duplicates(text)
+    taken = _ro.claims(plan, dups)
+    plans: dict[str, PlacementPlan] = {}
     keep: dict[str, dict] = {}
-    for icao in sorted(airports):
+    gone: dict[str, set] = {}
+    # the latest written first: a record from before this rule can hold one
+    # row twice, and the live DSF draws it as its last writer does
+    for icao in sorted(airports, reverse=True, key=lambda a: (
+            str((airports[a] or {}).get("time") or ""), a)):
         if icao == plan.icao or icao in drop:
             continue
         guest = _dsf.owner_of(icao) != icao
@@ -1291,18 +1305,38 @@ def _sibling_plans(entry: _t.Mapping, plan: PlacementPlan, text: str,
             if guest and stale is not None:
                 stale.append(icao)
             continue
-        plans.append(sib)
+        sib, lost, absent = _ro.owned(sib, taken, dups)
+        if (lost or absent) and notes is not None:
+            notes.append(_ro.dropped_line(icao, lost, absent))
+        if guest and absent:
+            if stale is not None:
+                stale.append(icao)
+            continue
+        taken |= _ro.claims(sib, dups)
+        gone[icao] = lost | absent
+        plans[icao] = sib
         keep[icao] = {**row, _dk.KEY_FIELD: key}
-    return plans, keep
+        if gone[icao]:
+            keep[icao]["edits"] = sib.edit_rows()
+    for icao, row in keep.items():
+        row.update(_ro.yielded(row, gone[icao], taken))
+    return [plans[k] for k in sorted(plans)], {k: keep[k] for k in sorted(keep)}
+
+
+def _resources(plan: _t.Any) -> dict[str, None]:
+    """Every file of ours the plan's edits name, in first-appearance order:
+    the split bodies, the lowered facades (#2042), the lifted ``.agp``
+    copies (#2090)."""
+    return dict.fromkeys(r.replace("\\", "/") for views in (
+        plan.new_resources, getattr(plan, "new_facades", tuple),
+        getattr(plan, "new_agps", tuple)) for r in views())
 
 
 def missing_body_files(pack_root: str, plan: _t.Any) -> list[str]:
     """Every ``new_resource`` the plan writes an ``OBJECT_DEF`` for that is
     not a file in the pack — the DSF would reference art nothing wrote
     (#1214 round 3, R1: the owner's 1.0.417 LFPG and KMCI DSFs named 21)."""
-    facades = getattr(plan, "new_facades", tuple)()           # #2042
-    facades = tuple(facades) + tuple(getattr(plan, "new_agps", tuple)())  # #2090
-    return [r for r in tuple(plan.new_resources()) + tuple(facades)
+    return [r for r in _resources(plan)
             if not os.path.isfile(os.path.join(pack_root, *r.replace("\\", "/").split("/")))]
 
 
@@ -1392,6 +1426,7 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
                engine_version: str = "",
                law_digest: str = "",
                body_files: _t.Sequence[str] = (),
+               keep: _t.Sequence[str] = (),
                omit: _t.Sequence[_pa.MissingDef] = (),
                drop: _t.Collection[str] = (),
                forests: _t.Mapping[str, str] | None = None,
@@ -1410,6 +1445,10 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
 
     ``allow_live_install`` is the lane-safety switch of §3.5: without it
     a pack under a live X-Plane install is REFUSED.
+
+    ``keep`` is the body files (absolute paths) a later write of the same
+    transaction names (a body that moved to a neighbour tile's DSF, #1884):
+    never removed here as orphans.
 
     ``omit`` (owner RULINGS 2026-10-06c, #433) is the missing art the
     USER ACCEPTED to build without: the edited text loses those
@@ -1668,27 +1707,24 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
         for f in body_files)
     # #1703: a split a hand-set seat stands over keeps its bodies — the
     # record still names them, and clearing the seat writes them again
-    live_res = set(composed.new_resources()) | set(composed.new_facades()) \
-        | set(composed.new_agps())
+    live_res = set(_resources(composed))
     undone_res = asked - set(plan.new_resources())       # #1246
     orphaned: list[str] = [b for b in own_bodies if b in undone_res]
     own_bodies = [b for b in own_bodies if b not in undone_res]
     # #25: the record keeps ONE row per airport — its compact edit set
     # (what ``edit_dump`` reads), its bodies and the dump it was built
     # against.  A sibling's bodies survive only where the composed edit
-    # still names them; the rest (and every body of a sibling row that
-    # was dropped as stale) are orphans.
-    airports: dict[str, dict] = {}
-    for icao, row in sibling_rows.items():
-        names = [b for b in (row.get("body_files") or []) if isinstance(b, str)]
-        kept_b = [b for b in names if b.replace("\\", "/") in live_res]
-        orphaned.extend(b for b in names if b not in kept_b)
-        airports[icao] = {**row, "body_files": sorted(kept_b)}
+    # still names them; whatever else a row of the previous record named
+    # (a row dropped as stale, this airport's own last write) is an orphan.
+    airports: dict[str, dict] = {
+        sib.icao: {**sibling_rows[sib.icao],
+                   "body_files": sorted(_resources(sib))} for sib in siblings}
     old_airports = prior_entry.get("airports")
     if isinstance(old_airports, dict):
-        for icao, row in old_airports.items():
-            if icao != plan.icao and icao not in airports and isinstance(row, dict):
-                orphaned.extend(b for b in (row.get("body_files") or [])
+        for row in old_airports.values():
+            if isinstance(row, dict):
+                orphaned.extend(b.replace("\\", "/")
+                                for b in (row.get("body_files") or [])
                                 if isinstance(b, str))
     if plan.icao:
         airports[plan.icao] = {
@@ -1701,8 +1737,8 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
             # #2129: a guest row's ground (``tile_route.guest_mark``)
             **({"ground": plan.ground} if getattr(plan, "ground", "") else {}),
         }
-    orphaned = sorted(set(orphaned) - set(own_bodies))
     bodies = sorted({b for a in airports.values() for b in a["body_files"]})
+    orphaned = sorted(set(orphaned) - set(bodies) - live_res)
     bak_stat = os.stat(backup)
     prior = _bs.dsf_entry(_bs.read_record(dsf_path), base).get("written_sha256")
     adopted_rows = list(
@@ -1796,7 +1832,8 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
     # #25: the sibling bodies the composed DSF no longer references go
     # AFTER the move (the live DSF never names a missing file), under
     # 11m's own CUT_MARK guard.
-    removed = remove_cut_files(_body_paths(pack_root, orphaned))
+    removed = remove_cut_files(_body_paths(pack_root, orphaned),
+                               keep=(*keep, *other_dsf_files(pack_root, dsf_path)))
     # #1978: a repaired copy the new write no longer names (the vendor
     # fixed the object) goes the same way
     _ph.objects.remove(pack_root, set(_ph.generated_of(prior_entry)) - set(fixed))

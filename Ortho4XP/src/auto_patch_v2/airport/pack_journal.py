@@ -290,7 +290,8 @@ def _put_back(journal: str, entry: dict,
         shutil.copyfile(saved, dsf_path + ".o4tmp")
         os.replace(dsf_path + ".o4tmp", dsf_path)
     _dw.remove_cut_files(_stale_bodies(
-        pack_root, recorded, entry.get("minted") or [], [*before, *kept]))
+        pack_root, recorded, entry.get("minted") or [], [*before, *kept]),
+        keep=_dw.other_dsf_files(pack_root, dsf_path))
     record = None
     if entry.get("record_copy"):
         with open(os.path.join(journal, entry["record_copy"]), "rb") as fh:

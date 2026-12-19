@@ -236,7 +236,8 @@ def _restore_one(pack_root: str, dsf_path: str, icao: str, tool: str, *,
             shutil.copy2(verdict.backup, dsf_path)
             _bs.invalidate_memo()
         removed = _dw.remove_cut_files(
-            _dw.written_body_files(pack_root, dsf_path))
+            _dw.written_body_files(pack_root, dsf_path),
+            keep=_dw.other_dsf_files(pack_root, dsf_path))
         _bs.drop_dsf_entry(dsf_path)
         return Outcome(RESTORED, dsf_path, (), removed)
     plan = PlacementPlan("", os.path.basename(os.path.normpath(pack_root)),

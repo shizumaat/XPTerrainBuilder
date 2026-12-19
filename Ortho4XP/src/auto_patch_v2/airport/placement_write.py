@@ -876,7 +876,8 @@ def restore_pack_objects(pack_root: str, *, allow_live_install: bool = False,
     removed: tuple[str, ...] = ()
     if dsf_path:
         removed = _dw.remove_cut_files(
-            _dw.written_body_files(pack_root, dsf_path, icao))
+            _dw.written_body_files(pack_root, dsf_path, icao),
+            keep=_dw.other_dsf_files(pack_root, dsf_path))
     return RestoreResult(tuple(sorted(backups)), tuple(sorted(restored)),
                          removed,
                          tuple(sorted(p for p in adopted if p)),
@@ -1051,7 +1052,8 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
                                        icao=own.plan.icao)
         for w in writes[1:]:
             _dw.remove_cut_files(_dw.written_body_files(
-                pack_root, w.plan.dsf_path, w.plan.icao))
+                pack_root, w.plan.dsf_path, w.plan.icao),
+                keep=_dw.other_dsf_files(pack_root, w.plan.dsf_path))
         written = write_files(pack_root, [f for w in writes for f in w.files],
                               allow_live_install=allow_live_install)
         dsfs = [_dw.write_pack(pack_root, w.plan, tool,
@@ -1059,6 +1061,8 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
                                work_dir=work_dir, engine_version=engine_version,
                                law_digest=law_digest,
                                body_files=_bodies_of(w, written), omit=w.omit,
+                               keep=[p for o in writes if o is not w
+                                     for p in _bodies_of(o, written)],
                                seats=w.seats, mend=False,
                                gen_recipe=gen_recipe if w is own else None)
                 for w in writes]

@@ -341,21 +341,7 @@ def tile_of_key(key: str) -> Tile | None:
 
 
 def guest_dsfs(pack_root: str, key: str) -> list[str]:
-    """Every DSF of the pack whose record holds the guest rows ``key``
-    (one ``listdir`` of ``Earth nav data`` and one record per folder)."""
+    """Every DSF of the pack whose record holds the guest rows ``key``."""
     from . import backup_state as _bs
-    nav = os.path.join(pack_root, "Earth nav data")
-    try:
-        folders = [""] + sorted(os.listdir(nav))
-    except OSError:
-        return []
-    out: list[str] = []
-    for folder in folders:
-        where = os.path.join(nav, folder)
-        if not os.path.isdir(where):
-            continue
-        dsfs = _bs.read_record(os.path.join(where, "_.dsf")).get("dsfs")
-        for base, entry in sorted((dsfs or {}).items()):
-            if isinstance(entry, dict) and key in (entry.get("airports") or {}):
-                out.append(os.path.join(where, base))
-    return out
+    return [dsf for dsf, entry in _bs.pack_entries(pack_root)
+            if key in (entry.get("airports") or {})]

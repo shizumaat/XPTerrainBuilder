@@ -112,7 +112,9 @@ def repair(pack_root: str, dsf_path: str) -> Repaired | None:
     kept = {k: v for k, v in rows.items() if k not in torn}
     still = {b for names in kept.values() for b in names}
     dropped = sorted({b for k in torn for b in rows[k]} - still)
-    removed = _dw.remove_cut_files(_dw._body_paths(pack_root, dropped))
+    removed = _dw.remove_cut_files(
+        _dw._body_paths(pack_root, dropped),
+        keep=_dw.other_dsf_files(pack_root, dsf_path))
     fields: dict[str, _t.Any] = {"body_files": sorted(still)}
     if isinstance(entry.get("airports"), dict):
         fields["airports"] = {k: v for k, v in entry["airports"].items()

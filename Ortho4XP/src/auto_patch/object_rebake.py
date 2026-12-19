@@ -1998,7 +1998,8 @@ def _restore_v2_writes(pack_root: str, record_paths: list[str]) -> int:
             # entry that names them is dropped — and the files "Optimise
             # pack" wrote beside the vendor's (#1707)
             removed += len(_bf.remove_cut_files(
-                _bf.written_body_files(pack_root, dsf_path)))
+                _bf.written_body_files(pack_root, dsf_path),
+                keep=_bf.other_dsf_files(pack_root, dsf_path)))
             removed += len(_po.remove_generated(
                 pack_root, _po.generated_of(entries[basename])))
             # #1978: the health check's repaired object copies

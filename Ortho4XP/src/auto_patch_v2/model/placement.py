@@ -792,7 +792,10 @@ def _edit_split(s: Split) -> dict[str, _t.Any]:
                         # 14g (1): the row's kept lift
                         **({"lift_m": b.lift_m} if b.lift_m else {}),
                         # #1903: the row's MSL seat
-                        **({"msl_z": b.msl_z} if b.msl_z is not None else {})}
+                        **({"msl_z": b.msl_z} if b.msl_z is not None else {}),
+                        # V5: a stage-5 body's seat is on its row too
+                        **({"row_agl": b.row_agl}
+                           if b.row_agl is not None else {})}
                        for b in s.bodies]}
 
 

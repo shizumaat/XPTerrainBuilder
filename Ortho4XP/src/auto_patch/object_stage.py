@@ -1910,8 +1910,8 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                 failed.append(_not_fitted(
                     icao if icao != "?" else _plan_icao(plan_path),
                     _plan_pack(plan_), why))
-                UI.vprint(0, f"  [v2 rebake] {icao}: placement failed ({why}); "
-                            f"continuing (a failed write leaves the pack as it was)")
+                UI.vprint(0, f"  [v2 rebake] {icao}: object stage FAILED, objects not "
+                            f"fitted ({why}); the pack is left as it was")
                 UI.vprint(2, traceback.format_exc())
         if only is None and write_enabled and not measure_only:
             # #2129: the guest rows other tiles' builds seated on another

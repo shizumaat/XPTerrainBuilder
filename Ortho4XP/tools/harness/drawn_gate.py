@@ -297,6 +297,12 @@ def gate(args):
         patch_nodes(patch), lambda x, y: DC.mesh_z(sampler, x, y),
         (int(tile[:3]), int(tile[3:])), set(pavement_roles(Law.for_airport(args.icao))))
     rep["objects"] = _objects(args, sampler, dsfs)
+    ends = _bridge_ends(args, sampler, dsfs)
+    if ends is not None:
+        rep["bridge_ends"] = ends
+    # no silent failure: the stage's own refusal and its held groups
+    build_dir = os.path.dirname(os.path.dirname(os.path.dirname(dsfs[0])))
+    rep["stage_fails"] = stage_fails(build_dir, args.icao) + _held(patch, args.icao)
     card = OBS.products_card(args.icao, patch, sampler)
     if card is not None:
         card["object_defs"] = OBS.object_defs_of(os.path.dirname(patch), args.icao)
@@ -369,6 +375,53 @@ def _lidar(args, sites, sampler, patch, tile, side):
                       airside_pavement(patch, args.icao), FNAMES.OSM_dir)
     rep["inset"] = path
     return rep
+
+
+def stage_fails(build_dir, icao=None):
+    """One line per airport (``icao``'s, else every one) whose objects the
+    tile's object stage did not fit (its published ``degraded`` rows,
+    ``object_stage.NOT_FITTED_CODE``; a row naming no airport is the whole
+    tile's): a failed stage is a FAIL, never a layer not measured."""
+    import O4_Unpatched_Airports as UNP
+    from auto_patch.object_stage import NOT_FITTED_CODE
+    rows = UNP.read_degraded(argparse.Namespace(build_dir=str(build_dir)))
+    return [f"object stage FAILED for {r.get('airport') or 'every airport'} "
+            f"({r.get('pack') or 'pack not named'}): {r.get('detail')}" for r in rows
+            if r.get("code") == NOT_FITTED_CODE
+            and (icao is None or r.get("airport") in (None, "", icao))]
+
+
+def _held(patch, icao):
+    """The groups the object stage held as authored (owner RULINGS
+    2026-12-18b (4)), one line per tile plan of ``icao``."""
+    out = []
+    for tile, plan in sorted(DC.load_plans(os.path.dirname(patch), icao).items()):
+        bad = (plan.get("group_integrity") or {}).get("failed") or ()
+        if bad:
+            out.append(f"object stage HELD {len(bad)} group(s) as authored on {tile}: "
+                       + ", ".join(f"g{g}" for g in bad))
+    return out
+
+
+def _bridge_ends(args, sampler, dsfs):
+    """SEATING-CONTRACT C4 (``drawn_check.bridge_ends``): every recognised
+    bridge's deck, as the pack on disk draws it, at its ends' way.  Read
+    without the placement plan, so a failed object stage is measured too;
+    ``None`` where the plan recognises no bridge here."""
+    ns = argparse.Namespace(**{**vars(args), "margin": 0.012, "sampler": sampler,
+                               "sampler_dsfs": dsfs, "mesh": None})
+    try:
+        rows, _root = DC.bridge_ends(ns)
+    except SystemExit as exc:
+        return {"verdict": "NOT MEASURED", "why": str(exc), "sites": [], "failed": 0}
+    return _ends_layer(rows) if rows else None
+
+
+def _ends_layer(rows):
+    got = {r["verdict"] for r in rows}
+    return {"sites": rows, "failed": sum(r["verdict"] == "FAIL" for r in rows),
+            "unread": sum(r["verdict"] == "NOT MEASURED" for r in rows),
+            "verdict": next((v for v in ("FAIL", "NOT MEASURED") if v in got), "PASS")}
 
 
 def _objects(args, sampler, dsfs):
@@ -578,6 +631,10 @@ def judge(rep, sites=(), base=None):
             else:
                 rep[layer]["over_bar"] = sum(r["nodes"] for r in kept)
             rep[layer]["verdict"] = "FAIL" if bad else "PASS"
+        if rep.get("bridge_ends", {}).get("sites"):
+            kept = [r for r in rep["bridge_ends"]["sites"] if _near(r, sites)]
+            rep["bridge_ends"] = {**_ends_layer(kept), "elsewhere":
+                                  len(rep["bridge_ends"]["sites"]) - len(kept)}
         rep["judged_sites"] = [list(s) for s in sites]
     if base is not None:
         rep["moved"] = _moved(rep, base)
@@ -586,7 +643,8 @@ def judge(rep, sites=(), base=None):
         rep["rekeyed"] = OBS.rekeyed(rep.get("scorecard"), base.get("scorecard"))
     layers = [rep["mesh"]["verdict"], rep["patch_to_drawn"]["verdict"],
               rep["objects"]["verdict"]] + ([rep["roads"]["verdict"]] if "roads" in rep else []) \
-        + [rep[k]["verdict"] for k in ("lidar", "walls", "authored") if k in rep]
+        + [rep[k]["verdict"] for k in ("lidar", "walls", "authored", "bridge_ends") if k in rep] \
+        + (["FAIL"] if rep.get("stage_fails") else [])
     layers = [v for v in layers if v != "NOT JUDGED"]
     rep["verdict"] = ("FAIL" if "FAIL" in layers or rep.get("moved") else
                       "INCOMPLETE" if "NOT MEASURED" in layers or rep["incomplete"]
@@ -616,7 +674,11 @@ def summary_line(rep):
             f"{rep['mesh']['verdict']}; patch->drawn {p2d.get('verdict')} "
             f"({p2d.get('over_bar', '-')} of {p2d.get('nodes', '-')} nodes over the "
             f"bars, {len(p2d.get('sites', []))} sites); objects {obj.get('verdict')}"
-            + tail + (f"; roads {rep['roads']['verdict']} ({rep['roads']['failed']} "
+            + tail + (f"; {'; '.join(rep['stage_fails'])}" if rep.get("stage_fails") else "")
+            + (f"; bridge ends {rep['bridge_ends']['verdict']} ({rep['bridge_ends']['failed']} "
+               f"of {len(rep['bridge_ends']['sites'])} off their way)"
+               if rep.get("bridge_ends") else "")
+            + (f"; roads {rep['roads']['verdict']} ({rep['roads']['failed']} "
                       f"site(s) over {rep['roads']['bar_m']} m)" if rep.get("roads") else "")
             + (f"; lidar {rep['lidar']['verdict']} ({rep['lidar'].get('failed', '-')} "
                f"site(s))" if rep.get("lidar") else "")
@@ -660,6 +722,14 @@ def print_gate(rep, top=20):
         print(f"     {s['verdict']} {s['site']} @{s['lat']},{s['lon']}: joined floors "
               f"{apart} (datums {s['datums'][0]:.2f} / "
               f"{s['datums'][1]:.2f}, step {s['step']:+.2f}; .agp, #2090)")
+    for f in rep.get("stage_fails", ()):
+        print(f"  FAIL {f}")
+    if rep.get("bridge_ends"):
+        ends = rep["bridge_ends"]
+        print(f"  bridge ends {ends['verdict']}: {ends['failed']} of {len(ends['sites'])} "
+              f"off their way" + (f" ({ends['why']})" if ends.get("why") else ""))
+        for s in ends["sites"][:top]:
+            DC.DT.print_row(s)
     roads = rep.get("roads")
     if roads:
         print(f"  roads {roads['verdict']}: {roads['failed']} site(s) over a "

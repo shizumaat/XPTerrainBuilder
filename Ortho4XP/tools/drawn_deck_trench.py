@@ -578,16 +578,44 @@ def _published_top(t, p, j, s) -> float:
     return float(t.rec.get("zero_m", 0.0)) + float(p.station_tops[j][s])
 
 
+def _corner_slope(way, bar) -> "dict | None":
+    """RULINGS 2026-12-19b: the proof that the WAY'S OWN SLOPE along one
+    rigid deck end puts its corners off.  ``way``: per station of the end in
+    order ``(point, deck top - way, the way's lawful grade)``.  ``None``
+    where one height of the deck brings every station within ``bar``, or
+    where the way leaves the deck's line between two stations more steeply
+    than its own lawful grade (a step or a dip, no slope); else that best
+    height (``shift`` from the one drawn), its worst station and the way's
+    slope against the deck between the two extremes."""
+    if len(way) < 2:
+        return None
+    d = [q[1] for q in way]
+    best = 0.5 * (max(d) - min(d))
+    if best <= bar:
+        return None
+    to_m, _ll = _local(*way[0][0])
+    at = [numpy.array(to_m(*q[0])) for q in way]
+    for a, b, p, q in zip(way, way[1:], at, at[1:], strict=False):
+        if abs(b[1] - a[1]) > min(a[2], b[2]) * float(numpy.hypot(*(q - p))):
+            return None
+    lo, hi = d.index(min(d)), d.index(max(d))
+    run = float(numpy.hypot(*(at[hi] - at[lo])))
+    return {"shift": round(-0.5 * (max(d) + min(d)), 3), "worst": round(best, 3),
+            "at": list(way[hi][0]), "slope": round(2.0 * best / run, 4)}
+
+
 def _t3(t, rd, step, way_bar=None) -> tuple[list, list]:
     """T3 rows and fails: each end line's stations, plate top against the
     mesh ``step`` outside; ``way_bar``: the bar on every way (pavement and
     road alike), judged where the plate's own way (``p.way``; any way, none
     named) meets the end -- the rest of the line is listed ``beside``, and
-    a line no way meets has no station (never a pass on the ground bar)."""
+    a line no way meets has no station (never a pass on the ground bar).
+    Only an end :func:`_corner_slope` proves takes ``DECK_CORNER_BAR_M``."""
+    from drawn_site import DECK_CORNER_BAR_M
     rows, fails = [], []
     for k, p in enumerate(t.plates):
         for j, (line, normals) in enumerate(zip(p.ends, p.normals, strict=True)):
-            got, worst, bad, bar_of, raw = [], 0.0, 0, {}, {}
+            got, worst, bad, bar_of, raw, cap, slope = [], 0.0, 0, {}, {}, {}, None
             for s, (la, lo) in enumerate(line):
                 n = normals[s]
                 ia, io = _step(la, lo, n, -_INSIDE_M)
@@ -613,6 +641,7 @@ def _t3(t, rd, step, way_bar=None) -> tuple[list, list]:
                             round(d_out, 2), "at" if z_at is not None else "outside"])
                 bar_of[kind] = bar
                 raw[(got[-1][0], got[-1][1])] = d
+                cap[(got[-1][0], got[-1][1])] = _lawful_grade(role, rd.law)
                 if abs(d) > bar + _MATERIALITY_M:
                     bad += 1
                 if abs(d) > abs(worst):
@@ -623,13 +652,15 @@ def _t3(t, rd, step, way_bar=None) -> tuple[list, list]:
                 got = [g for g in got if g[3] in way]
             if way_bar is not None:
                 # one bar, no slack: |step| <= way_bar on the read itself
-                bar_of = {g[3]: way_bar for g in got}
+                slope = _corner_slope([(tuple(g[:2]), raw[tuple(g[:2])], cap[tuple(g[:2])])
+                                       for g in got], way_bar)
+                bar_of = {g[3]: DECK_CORNER_BAR_M if slope else way_bar for g in got}
                 bad = sum(abs(raw[tuple(g[:2])]) > bar_of[g[3]] for g in got)
                 worst = max((raw[tuple(g[:2])] for g in got), key=abs, default=0.0)
             side = _compass(normals[0]) if normals else "?"
             rows.append({"plate": k, "end": side, "stations": got, "over_bar": bad,
                          "worst": round(worst, 2 if way_bar is None else 3), "beside": beside,
-                         **({} if way_bar is None else {"off": [
+                         **({} if way_bar is None else {"slope": slope, "off": [
                              [*g[:2], round(raw[tuple(g[:2])], 3)] for g in got
                              if abs(raw[tuple(g[:2])]) > bar_of[g[3]]]})})
             if bad:
@@ -1101,6 +1132,7 @@ def bridge_end_rows(sidecar: dict, rebake: dict, rd: Reading, zero) -> list:
                     "median": round(float(numpy.median([q[2] for q in read])), 3) if read else None,
                     "stations": read or [], "beside": t3[0]["beside"] if t3 else [],
                     "off": t3[0]["off"] if t3 else [],
+                    "slope": t3[0]["slope"] if t3 else None,
                     "objects": [], "relief": None, "lowest_any": None,
                     "fails": [f"C4 {f[3:]}" for f in fails] if read
                     else [],
@@ -1121,6 +1153,11 @@ def print_row(r) -> None:
         if r["off"]:
             print("       over the bar: " + ", ".join(f"{d:+.3f} @{la},{lo}"
                                                        for la, lo, d in r["off"]))
+        if r.get("slope"):
+            e = r["slope"]
+            print(f"       the way slopes {100 * e['slope']:.2f} % along this end against the "
+                  f"deck: at its best height ({e['shift']:+.3f}) the worst station is still "
+                  f"{e['worst']:.3f} off @{e['at'][0]},{e['at'][1]} (corner bar, RULINGS 2026-12-19b)")
         if r["beside"]:
             print(f"       not this deck's way, not judged: {len(r['beside'])} stations ("
                   f"{'/'.join(sorted({q[3] for q in r['beside']}))}) deck top - surface "

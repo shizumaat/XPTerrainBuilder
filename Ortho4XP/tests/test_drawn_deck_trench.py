@@ -324,7 +324,9 @@ def _bridge(tmp_path, kind, elevation=None, ground=100.0, role="stub"):
 
     class Mesh:                              # the cut under the deck, 5.8 m down
         def elevation_at_or_none(self, lat, lon):
-            return 94.2 if abs(LAT - lat) * DC.M_PER_DEG < 6.0 else ground
+            x = (lon - LON) * DC.M_PER_DEG * math.cos(math.radians(LAT))
+            return (94.2 if abs(LAT - lat) * DC.M_PER_DEG < 6.0
+                    else ground(x) if callable(ground) else ground)
     pristine = {TILE: dump("p.txt", f"OBJECT 0 {LON} {LAT} 0.0\n")}
     drawn = DC.Drawn(dump("w.txt", row).placements, str(tmp_path), Mesh())
     # the published stations crowd one corner of each end line: the axis is
@@ -354,6 +356,25 @@ def test_c4_passes_a_flush_bridge_deck_and_fails_one_six_centimetres_off(tmp_pat
     assert [r["verdict"] for r in off] == ["FAIL", "FAIL"]       # one bar: 0.05 m, no slack
     assert all(len(r["off"]) == len(r["stations"]) for r in off)
     assert all(r["delta"] == pytest.approx(0.06) for r in off)
+
+
+def test_c4_a_corner_takes_8_cm_only_where_the_ways_own_slope_proves_it(tmp_path, capsys):
+    """RULINGS 2026-12-19b: at a level 60 m end no height of the rigid deck
+    serves a way sloping 0.2 % along it; a way one height serves, a deck
+    worse than 8 cm and a step in the way all stay on 0.05 m."""
+    def ends(tilt, deck):
+        return _bridge(tmp_path, "OBJECT_MSL", 95.0 + deck, ground=lambda x: 100.0 + tilt(x))
+    proven = ends(lambda x: 0.002 * x, 0.01)                     # 0.06 at best, 0.07 as set
+    assert [r["verdict"] for r in proven] == ["PASS", "PASS"]
+    assert all(r["delta"] == pytest.approx(0.07) for r in proven)
+    assert all(r["slope"]["worst"] == pytest.approx(0.06) and r["slope"]["slope"] == 0.002
+               and r["slope"]["shift"] == pytest.approx(-0.01) for r in proven)
+    DC.DT.print_row(proven[0])
+    assert "slopes 0.20 % along this end" in capsys.readouterr().out
+    for tilt, deck in ((lambda x: 0.001 * x, 0.04),              # 0.03 at best: set wrong
+                       (lambda x: 0.002 * x, 0.03),              # 0.09 > 8 cm
+                       (lambda x: 0.06 if x > 1.0 else -0.06, 0.0)):     # a 12 cm step
+        assert [r["verdict"] for r in ends(tilt, deck)] == ["FAIL", "FAIL"]
 
 
 def test_c4_reads_a_deck_kept_as_authored_as_x_plane_drapes_it(tmp_path, capsys):

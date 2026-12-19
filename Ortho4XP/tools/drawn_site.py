@@ -95,6 +95,10 @@ _o4console.configure_console_streams()
 
 #: owner visibility bars (memory judge-by-visibility-bars, 2026-10-15)
 PAVEMENT_BAR_M = 0.05
+#: the same step at a corner of a rigid deck's end whose way slopes along it
+#: so far that no height of the deck keeps the end within PAVEMENT_BAR_M
+#: (owner 2026-12-19T03:54:44Z, RULINGS 2026-12-19b)
+DECK_CORNER_BAR_M = 0.08
 GROUND_BAR_M = 0.5
 #: metres per degree of latitude (obj8_reader's constant)
 K_LAT = 111320.0

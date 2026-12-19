@@ -88,3 +88,96 @@ bit-identical z.
 - Drawn gate at `kphx_seam_e=33.43495,-111.99992,30` and
   `kphx_seam_w=33.43495,-112.00025,30` on both tiles (integration).
 - Single-tile airports: nothing changes (no band).
+
+## Airside pavement and the pads it holds (#1645, lanes `lseamair`, `lseamair2`, 2026-12-19)
+
+Owner, 2026-12-19T04:12:08Z, told that KPHX's apron cannot be legal where lon
+-112 crosses it and that the fix would carry the graded apron across the line
+"as allowed for tunnel ramps", verbatim: "We previous did allow trenches at the
+tile edge and had success at matching them so should be on". READ AS yes to the
+same treatment for apron and taxiways (the master told him so; he may correct
+it). It reverses, for that pavement only, "tile seams stay locked to the DEM
+(no seam-strip grading)" of the 2026-11 #1645 answer.
+
+PROBLEM. The DEM along lon -112 climbs 1.27 m in 13 m (33.43637 to 33.43648,
+-111.99995) and 0.82 m in 13 m (33.43461 to 33.43472). Beside pins on that
+ground no apron or taxi limit can be met with any scenery pack.
+
+RULE. `carry_roles` is the structure cuts AND the pavement aircraft roll on
+(`law.tables.rolled_on_roles`: apron and the taxi family) BUT THE RUNWAY
+FAMILY. Rules (1)-(5) above then hold for it word for word. Two additions:
+
+6. THE RUNWAY STAYS PINNED. Its law reads the pins: the chord takes them as
+   knots, a CIFP threshold yields to them (RULINGS 2026-10-26b). Its band
+   faces are dropped as before, and a vertex a runway face shares with carried
+   pavement stays a pin (`carried_vertices`).
+7. NO SLIVER MERGE ACROSS THE LINE. Pavement grazing the line leaves slivers;
+   `overlay.merge_slivers` refuses a neighbour whose shared run lies on the
+   line, so no face straddles two tiles.
+
+8. A BUILDING THE AIRSIDE HOLDS IS CARRIED WHOLE (`seam_carry.carries`). Every
+   pad part (a rigid role: blocks, strips, collars, lower levels, ramp
+   landings) of a building with a pad in `Registries.held`. A held block is one
+   flat level set by its apron frontage, and its other parts are stated from
+   that level; a band pin on any of them is a second level. KPHX Terminal 4: 38
+   pins on its pad held the terminal 2.4 m low. The pad is split at the line in
+   the pads' own pass (a pad moves no airside node) and
+   `merge_platform_faces` keeps one face per side.
+
+Pads no airside holds, strips, roads, lots and clearances are not carried:
+their band is the DEM's and their band-edge vertices are pins.
+
+BOTH TILES, ONE EDGE. Every tile with a runway threshold builds the airport
+(`driver._one_flight_build`, one at a time); a tile without one is given its
+piece (`engine_v2._install_neighbour_pieces`). The second build takes the
+first's solve from the stage records (`pipeline/solve_record`), in the app and
+the harness alike, WHEN the solve's inputs are the same bytes. They need not
+be: each build hands in its own tile's raster and composes the neighbour's
+from disk, and a tile rebuilt later, or by another version, has other inputs.
+So after placing its patch each build compares it with the neighbour's
+installed one on the line (`emit/seam_stations.line_gap`) and WARNS with the
+largest gap and its place. Nothing reuses a piece across inputs.
+
+OPEN (a miss of the equal-edges bar, KPHX, 33.435102,-112). One solve, yet the
+two pieces differ by up to 0.91 m over 2 m of the line, inside Terminal 4's
+footprint. A road that passes under the held building cuts the building's
+collar, and the road itself is not carried: its band face is dropped, so one
+side of the line has a collar face where the other drapes the DEM, and a line
+vertex of one piece is in no ring of the other. `line_gap` names it at the
+build. LFPG's lat 49 shows the small form: hairline faces ending on the line leave
+seven vertices in one piece only (0.11 m at most). Law still to write: a road's cut in a CARRIED pad is the pad's in the
+band (carry the road there, or do not cut the collar inside the band).
+
+WHERE THE CARRIED EDGE MEETS PINNED GROUND. Inside the band the pavement's
+lateral edge stands at the solved level and the ground beside it is the tile's
+drape, so the difference (solved level less DEM) is taken by the mesh between
+that edge and its next ground vertex. No face stands there, so no census row
+prices it; the visibility bar for ground (0.5 m, RULINGS 2026-09-12y) is the
+bar it is read against, in the drawn gate. At the band's edge the strip face's
+next vertex is a pin, and the zone band between it and the pavement yields to
+the pin (`constraints.seam_exempt`, section 38 (2)), named in the design report.
+
+### Consumer census of the carried pavement
+
+| Reader | today | after |
+|---|---|---|
+| `planar/overlay.seam_bands` | +-5 m band cut | unchanged |
+| `planar/seam_carry.centre_lines` (noding) | clipped to structure cuts | clipped to structure cuts and pavement; held pads in their own pass |
+| `planar/ribbons._faces_of` (band drop) | keeps structure cuts | keeps pavement and held buildings too; runway, other pads, zones, roads dropped |
+| `planar/overlay.merge_slivers` | merges across the line | refuses across the line (7) |
+| `planar/platform.merge_platform_faces` | one pad, one face | one face per side of the line (8) |
+| `seam_carry.carried_vertices` | faces whose point is in the band | faces REACHING into it (a merged pad runs on past it) |
+| pad flat, weld and hold rows (`constraints/platform`, `pads`, `pad_relief`, `group_seat`) | the pad's band vertices are pins beside its datum | free: one datum by ref, both sides |
+| `constraints/object_floor`, `edge_deck`, `door_pad`, `riser` | never read the band | unchanged |
+| ribbon clip (`_ribbons_pass_c`) | band is no airside: a road may claim it, then is dropped | the carried airside clips the road there, as anywhere |
+| `planar/build._seam_vertices` | pins of every band edge but a structure cut's | also not the pavement's, unless a runway holds the vertex (6) |
+| `planar/build` identity keys | structure cuts exact on the line | pavement too |
+| `constraints/seams` pins; `assembly.seam_exempt` | every band vertex | the smaller set |
+| `runway_chord`, `runway_yield`, `threshold_seam`, `runway_profile` | runway pins | unchanged (6) |
+| `deck_anchor`, `viaduct_floor`, `airport/bridge_ground`, `road_bridge_ground` | `seam_vertices` | the smaller set; pavement vertices are airside's own there already |
+| no-step, apron, taxi and shape rows | two bodies 10 m apart | one body: the rows run across the line |
+| `emit/seam_stations`, `render_tile_pieces` | stations in structure cuts | in every carried face; breaklines still cut at the band |
+| sidecar `seam_pins`, census `seam_residual` | every pin | the smaller set |
+| census `bank_across_seam` (bank feet in the band) | none | unchanged |
+| mesh glue (`GLUE_SEGMENTS`), `-Y` border | DEM at every station | meets the patch's station vertices (first producer wins) |
+| object stage | objects in the band sit on the drape | on the carried pavement |

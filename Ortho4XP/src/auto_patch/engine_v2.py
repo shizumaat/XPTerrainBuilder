@@ -827,6 +827,8 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
                 else f"[v2] {icao}: patch piece for tile {name} laid in that "
                      f"tile's Patches (it builds no {icao} patch of its own); "
                      f"its terrain takes the piece at its next build")
+        line_warnings = _line_warnings(
+            icao, dest, pieces, (lat, lon), int(law.tables.emit.seam.edge_segments))
     except Exception as exc:
         return {"icao": icao, "ok": False, "stage": "write", "engine": ENGINE_V2,
                 "error": f"[v2] {exc}", "auto_patch_file": task["auto_patch_file"],
@@ -875,7 +877,7 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
             # spec §56 (3): the fixed lines the user is WARNED with (a
             # building pad whose frontage the apron cannot be welded to
             # within the caps) — said by the parent, ``driver``
-            "warnings": list(res.report.get("warnings") or ()),
+            "warnings": [*(res.report.get("warnings") or ()), *line_warnings],
             # #1362: the pack supplies its own ground and no companion
             # terrain mesh was found -- named by the parent (``driver``)
             "pack_ground_no_mesh": (res.report.get("load") or {}).get(
@@ -920,6 +922,36 @@ def _install_neighbour_pieces(task: dict, icao: str, pieces, here) -> list[str]:
             continue
         laid.append(FNAMES.short_latlon(a, b))
     return laid
+
+
+def _line_warnings(icao: str, patch: str, pieces, here, segments: int) -> list[str]:
+    """#1645: one line per neighbour tile whose INSTALLED patch of the airport
+    does not meet this tile's just placed ``patch`` on their shared line.
+    Each threshold tile builds the airport; the second reads the first's solve
+    only while its inputs are the same, and a tile built earlier, or by an
+    earlier version, keeps the edge it had."""
+    import O4_File_Names as FNAMES
+    from auto_patch_v2.emit.seam_stations import line_gap
+    out = []
+    for a, b in sorted(pieces or ()):
+        other = os.path.join(FNAMES.patch_dir(a, b), f"{icao}_auto.patch.osm")
+        if (a, b) == tuple(here) or not os.path.isfile(other):
+            continue
+        try:
+            g = line_gap(patch, tuple(here), other, (a, b), segments)
+        except (OSError, SyntaxError, ValueError) as exc:   # never costs the tile
+            out.append(f"the edge to tile {FNAMES.short_latlon(a, b)} was not "
+                       f"compared ({exc})")
+            continue
+        if g is None or (g.gap_m < 0.005 and not g.lacking):
+            continue
+        out.append(
+            f"the ground of tiles {FNAMES.short_latlon(*here)} and "
+            f"{FNAMES.short_latlon(a, b)} does not meet on their shared edge: "
+            f"largest gap {g.gap_m:.2f} m at {g.lat:.6f}, {g.lon:.6f}, "
+            f"{g.lacking} point(s) only one of them has. Build "
+            f"{FNAMES.short_latlon(a, b)} again to match")
+    return out
 
 
 def _place_graded_surface(task: dict, paths, icao: str) -> str | None:

@@ -987,11 +987,14 @@ def test_a_floor_on_posts_in_a_trench_is_no_track(tmp_path):
     assert g["a"][0] == g["b"][0] and not any(x.guideway for x in verdicts)
 
 
-def test_a_canopy_on_posts_is_an_ordinary_group(tmp_path):
+@pytest.mark.parametrize("floor", [[], [(60.0, 120.0, 0.0, 1.0, -36.0, -4.0)],
+                                   [(60.0, 120.0, 9.5, 10.0, -36.0, -4.0)]])
+def test_a_canopy_on_posts_is_an_ordinary_group(tmp_path, floor):
     """A long roof on a line of posts no building reaches has no station:
-    a group of its own, drawn (its outline seats it), with no verdict."""
+    a group of its own, drawn (its outline seats it), with no verdict -- a
+    shed too, whose own floor or roof is as large as a building."""
     _v, verdicts, g = _scene_groups(tmp_path, [
-        ("a", [STA_A]), ("canopy", _rail(60.0, 120.0, range(62, 119, 10)))])
+        ("a", [STA_A]), ("canopy", [*_rail(60.0, 120.0, range(62, 119, 10)), *floor])])
     line = g["canopy"][0]
     assert set(g["canopy"].values()) == {line} != {g["a"][0]}
     assert line in _v.outline.masks and not verdicts
@@ -1057,7 +1060,8 @@ def test_a_track_over_a_bridge_with_no_station_is_not_the_bridges(tmp_path):
     bridge it stays a line of its own, untilted, with no outline."""
     v, verdicts, g = _scene_groups(tmp_path, [
         ("bridge", BRIDGE), ("rail", _rail(40.0, 200.0, [*range(45, 100, 10),
-                                                         *range(145, 200, 10)]))])
+                                                         *range(145, 200, 10)]))],
+        own=("bridge",))
     assert g["rail"][0] != g["bridge"][0] and g["rail"][0] not in v.outline.masks
     assert len(verdicts) == 1 and not verdicts[0].end_a and not verdicts[0].end_b
 
@@ -1066,6 +1070,7 @@ def test_a_platform_its_line_carries_is_the_lines(tmp_path):
     """Two platform strips beside the girder, in the track's own model with
     nothing of their own on the ground: pieces of the line, no station."""
     strips = [(60.0, 150.0, 8.5, 10.0, z, z + 14.0) for z in (-32.0, -16.0)]
+    strips += [(200.0, 202.0, 13.0, 14.0, -24.0, -18.0)]              # a sign over the rails
     _v, verdicts, g = _scene_groups(tmp_path, [
         ("far", [(400.0, 440.0, 0.0, 10.0, -40.0, 0.0)]),
         ("rail", [*_rail(2.0, 258.0, range(5, 256, 10)), *strips])])

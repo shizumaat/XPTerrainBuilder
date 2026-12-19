@@ -43,16 +43,18 @@ meet):
 * any other line is a group of its own, and the groups that reach it where
   it stands over a storey over our ground are its STATIONS (never a bridge it
   runs down under, nor the walls of the trench it runs in).  With no station
-  it keeps the line it was authored on -- and is an ordinary group, drawn, if
-  it passes over and carries no building-sized group either
-  (``link_core_min_m2``: a canopy, a shelter, a carport on posts).  A body of the line (never a
+  it keeps the line it was authored on -- and is no track, drawn with the
+  rest, unless it passes over a building-sized group of another model, or
+  carries one of its own (``link_core_min_m2``), and runs on free past it (a
+  canopy, a shelter, a shed on posts does not). A body of the line (never a
   girder) standing at a station rides that station's group, and
   ``split_links`` names the stations as the ends of the line's guideway
   verdict (``deck_profile`` tilts it between them).
   A group at the line's own anchor that reaches it is the line's when it
-  stands under it or is smaller than a building (its piers), or when no body
-  of it comes within a storey of the ground (a platform the line carries:
-  RULINGS 2026-12-17a AMENDED (7), a piece of the line);
+  stands under it or is smaller than a building (its piers); one over the
+  line's plan no body of which comes within a storey of the ground is the
+  line's too (a platform it carries: RULINGS 2026-12-17a AMENDED (7); a sign
+  or a roof over the rails);
 * a station two or more runs of track meet (two lines, or one that runs on
   past it both ways) that is itself a long body on a line of
   piers, however wide, is a LINE NODE (RULINGS 2026-12-17a AMENDED (7);
@@ -295,19 +297,18 @@ def _under(nd: _t.Any, js: _t.Iterable[int], of: _t.Callable, zero: np.ndarray,
     return out
 
 
-def _supports(draw: Draw, keys: np.ndarray, got: _t.Iterable[int], share: float, small: float,
-              own: _t.Callable[[int], bool], hung: _t.Callable[[int], bool]) -> set[int]:
-    """The groups of ``got`` that are the line's anchor's own (``own``) and
-    stand under it (``share`` of their cells in its plan), cover fewer than
-    ``small`` cells or stand on nothing else (``hung``)."""
+def _supports(draw: Draw, keys: np.ndarray, got: _t.Iterable[int], share: float, small: float
+              ) -> set[int]:
+    """The groups of ``got`` (the line's anchor's own) that stand under it
+    (``share`` of their cells in its plan) or cover fewer than ``small``
+    cells."""
     out = set()
     fin = np.asarray([draw.uf.find(f) for f in draw.fin])
     lab = fin[draw.lab]
     tab = _table(keys, np.ones(len(keys), np.int64))
     for g in got:
         m = lab == g
-        if own(g) and (m.sum() < small or hung(g)
-                       or _inside(tab, _key(draw.rows[m], draw.cols[m])) >= share):
+        if m.sum() < small or _inside(tab, _key(draw.rows[m], draw.cols[m])) >= share:
             out.add(int(g))
     return out
 
@@ -392,36 +393,41 @@ def _settle_line(nd: _t.Any, cells: dict[int, np.ndarray], girder: np.ndarray,
                  track: np.ndarray, w: World, of: _t.Callable, tops: tuple, here: np.ndarray,
                  to: dict[int, int], out: dict[int, list[tuple[int, int, int, int]]]) -> bool:
     """One line (module doc): its bodies' labels into ``to``, its stations
-    into ``out`` (no entry: an ordinary group); ``False``, both untouched,
-    where it is drawn with the rest.  ``tops``: :func:`_tops` of the other
-    bodies; ``here``: the placements at its anchor."""
+    into ``out``; ``False``, both untouched, where it is drawn with the rest.
+    ``tops``: :func:`_tops` of the other bodies; ``here``: the placements at
+    its anchor."""
     draw, r = w.draw, w.r
     keys = np.unique(np.concatenate(list(cells.values())))
     lab = draw.final()[draw.node]
     lab[track] = 0
     js = [j for j in cells if girder[j]]
-    ends: list[tuple[int, np.ndarray]] = []
-    props: set[int] = set()
-    real = bool(js) and _stands(nd, js, of, w)
-    if real:
-        under = _under(nd, js, of, w.zero, keys, draw.grid)
-        at, who = _reaching(tops, lab, keys, under, r)
-        with np.errstate(invalid="ignore"):
-            over = under - w.ground(*draw.grid.centre(*_rc(keys), draw.grid.step)) > r.storey_m
-        props = _supports(draw, keys, np.unique(who).tolist(), w.share, r.core_min,
-                          lambda g: bool(here[nd.place[lab == g]].all()),
-                          lambda g: bool(nd.bottom[lab == g].min() > r.storey_m))
-        on = ~np.isin(who, sorted(props))
-        wide = _half_width(keys)
-        met = _stretches(keys, at[on], who[on], wide)
-        real = _free_run(keys, np.unique(np.concatenate([i for _g, i in met])) if met
-                         else np.zeros(0, np.int64), r)
-        on &= over[at]
-        ends = _stretches(keys, at[on], who[on], wide)
-    if not real:
+    if not js or not _stands(nd, js, of, w):
         return False
-    over_g = np.setdiff1d(lab[tops[2][np.isin(tops[0], keys)]], [0, *props])     # passed over
-    size = np.bincount(draw.final()[draw.lab], minlength=len(draw.fin))
+
+    def own(g: int) -> bool:
+        return bool(here[nd.place[lab == g]].all())
+    under = _under(nd, js, of, w.zero, keys, draw.grid)
+    at, who = _reaching(tops, lab, keys, under, r)
+    with np.errstate(invalid="ignore"):
+        over = under - w.ground(*draw.grid.centre(*_rc(keys), draw.grid.step)) > r.storey_m
+    passed = np.setdiff1d(lab[tops[2][np.isin(tops[0], keys)]], [0]).tolist()
+    mine = {g for g in {*passed, *who.tolist()} if own(g)}
+    hung = {g for g in mine if nd.bottom[lab == g].min() > r.storey_m}
+    props = hung | _supports(draw, keys, mine.intersection(who.tolist()), w.share, r.core_min)
+    on = ~np.isin(who, sorted(props))
+    wide = _half_width(keys)
+    met = _stretches(keys, at[on], who[on], wide)
+    if not _free_run(keys, np.unique(np.concatenate([i for _g, i in met])) if met
+                     else np.zeros(0, np.int64), r):
+        return False
+    on &= over[at]
+    ends = _stretches(keys, at[on], who[on], wide)
+    if not ends:
+        size = np.bincount(draw.final()[draw.lab], minlength=len(draw.fin))
+        big = [g for g in hung | set(passed).difference(mine) if size[g] >= r.core_min]
+        under = np.isin(keys, tops[0][np.isin(lab[tops[2]], big)])
+        if not big or not _free_run(keys, np.flatnonzero(under), r):
+            return False
     label = draw.new()
     for g in sorted(props):
         draw.uf.union(label, g)
@@ -437,12 +443,11 @@ def _settle_line(nd: _t.Any, cells: dict[int, np.ndarray], girder: np.ndarray,
         n = int(np.argmin([x.mean() for x in d]))
         if (d[n] <= r.half_w).mean() >= w.share:
             to[j] = ends[n][0]
-    if ends or (size[[*over_g, *props]] >= r.core_min).any():
-        run = rc @ axis
-        out[label] = [(g, *(int(v) for v in rc[i[len(i) // 2]]),
-                       sum(d > r.min_gap for d in (run[i].min() - run.min(),
-                                                   run.max() - run[i].max())))
-                      for g, i in ends]
+    run = rc @ axis
+    out[label] = [(g, *(int(v) for v in rc[i[len(i) // 2]]),
+                   sum(d > r.min_gap for d in (run[i].min() - run.min(),
+                                               run.max() - run[i].max())))
+                  for g, i in ends]
     return True
 
 

@@ -30,7 +30,10 @@ group sharing a vertex are ONE level (the one with more evidence; listed
 ``no_riser``) unless a storey or more apart: a riser between them is
 B2's.  A registered level reads its ``y`` as ``platform.landing_rows``
 holds it: a lower level its block's ``y_k`` +
-``y_lo``; an upper level or a ramp landing its block's ``y_k`` + ``y``."""
+``y_lo``; an upper level or a ramp landing its block's ``y_k`` + ``y``.  A level
+the slicer cut whose block has no face left (every piece under the block's
+own ref went down, KATL Terminal F) keeps the slicer's record: its ``gid``
+owns it and its block stands at the recorded ``y_root``."""
 from __future__ import annotations
 
 import dataclasses as _dc
@@ -340,11 +343,15 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
             g = g if len(hs) >= OWN_CELLS_MIN else None
         if g is not None:
             owner[k] = g
-    for rec in lands.values():
+    for k, rec in lands.items():
         g = rec.get("gid")          # only the slicer's levels name their group
         blk = str(_pad_key(rec.get("block")) or "")
-        if g is not None and int(g) not in skip and blk in keys and blk not in lands:
+        if g is None or int(g) in skip or blk in lands:
+            continue
+        if blk in keys:
             owner[blk] = int(g)
+        elif k in keys and rec.get("y_root") is not None:
+            owner[k] = int(g)       # the block has no face left (module doc)
     for k in lands:
         g = owner.get(str(_pad_key(lands[k].get("block")) or ""))
         if g is not None and k in keys:
@@ -384,7 +391,8 @@ def owned_pads(planar, law, airport, groups: _t.Mapping[int, int], skip: _t.Cont
                 for k, (y, c, how) in sorted(lv.items())]
         for k in sorted(set(ks) - set(plain)):
             blk = str(_pad_key(lands[k].get("block")) or "")
-            yk = _registered(lands, lands[k], lv[blk][0] if blk in lv else None)
+            yk = _registered(lands, lands[k], lv[blk][0] if blk in lv else
+                             None if blk in keys else lands[k].get("y_root"))
             if yk is not None:
                 pads.append(_Pad(k, tuple(faces[k]), yk, len(over.get(k, {}).get(g, ())),
                                 0, "registered", blk))

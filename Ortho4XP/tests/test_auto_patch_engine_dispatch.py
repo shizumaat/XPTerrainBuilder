@@ -98,7 +98,8 @@ def _stub_v2(monkeypatch, *, status="optimal", pieces_tiles=None, raise_exc=None
     per tile at the adapter's own ``<block>/<tile>/`` path) and returns
     the fields ``build_write_verify_one_v2`` reads."""
     class _Status:
-        def __init__(self, v): self.value = v
+        def __init__(self, v):
+            self.value, self.solved = v, v in ("optimal", "feasible")
 
     class _Sol:
         def __init__(self, v):

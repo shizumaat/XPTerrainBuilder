@@ -79,7 +79,7 @@ def _airport(law, dem, *, thresholds=(700.0, 700.0)):
                    (), (), (), (), (), (), pack, dem, law.ruleset_key), r
 
 
-def _solve(law, airport, cells, cuts=(), taxi_trend=False):
+def _solve(law, airport, cells, cuts=(), taxi_trend=False, unsettled=False):
     from auto_patch_v2.constraints.runway_chord import with_runway_chord
     pm, _st = build(airport, Classification(tuple(cells), tuple(cuts), {}, ()), law)
     pm = with_runway_chord(pm, law, airport)
@@ -96,7 +96,8 @@ def _solve(law, airport, cells, cuts=(), taxi_trend=False):
         pm = with_taxi_trend(pm, law, airport)
     cs, _c, _w = generate(pm, law, airport)
     sol, rep = solve_design(pm, cs, law)
-    assert sol.status in (Status.OPTIMAL, Status.FEASIBLE)
+    assert (sol.status is Status.HARD_UNSETTLED if unsettled
+            else sol.status in (Status.OPTIMAL, Status.FEASIBLE))
     return pm, np.asarray(sol.z, float), rep
 
 
@@ -528,7 +529,7 @@ def test_a_flat_polish_round_no_longer_ends_the_loop(law, monkeypatch):
     monkeypatch.setattr(_ry, "derive", lambda pm, law, airport: {})
     airport, _r, cells = _crossing_airport(law, _PlaneDem(),
                                            secondary=(690.0, 690.0))
-    _pm, _z, rep = _solve(law, airport, cells)
+    _pm, _z, rep = _solve(law, airport, cells, unsettled=True)
     assert rep.hard_rounds == d.polish_rounds_max, \
         "the loop runs its rounds instead of stopping on the first flat one"
     assert not rep.hard_settled and rep.hard_max_violation_m > d.hard_tol_m

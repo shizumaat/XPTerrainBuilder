@@ -455,7 +455,8 @@ def test_two_route_contacts_in_one_shape_make_no_joint_and_the_apron_grades_thro
     # set SETTLED, and this fixture's does not (32 rows still flip at 0.031 m,
     # against a 2·tol band).  It used to read True off the objective-stall
     # exit.  What the twin needs is a SOLVED surface with the flip REPORTED.
-    assert sol.status in (Status.OPTIMAL, Status.FEASIBLE), rep.line()
+    # (two pins at 4 % leave hard rows missed: the status names it, 2026-12-19)
+    assert sol.status is Status.HARD_UNSETTLED, rep.line()
     assert rep.converged or rep.set_flips > 0, rep.line()
     # 08t: the yield machinery is deleted — the apron rows the pinned pair
     # forces over their cap are the design report's own MISSED TARGETS

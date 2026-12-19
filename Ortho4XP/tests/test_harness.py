@@ -8583,7 +8583,8 @@ def _stub_v2_pipeline(monkeypatch, *, status="optimal", sidecar=True,
     import types
 
     class _Status:
-        def __init__(self, v): self.value = v
+        def __init__(self, v):
+            self.value, self.solved = v, v in ("optimal", "feasible")
 
     class _Sol:
         def __init__(self, v):

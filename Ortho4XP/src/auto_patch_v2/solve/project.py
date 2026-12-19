@@ -78,7 +78,7 @@ from ..law.tables import design as design_law
 from ..model import speed_cuts as _cuts
 from ..model.planar import PlanarMap
 from . import small_ipm as _ipm
-from .rows import _law_sides, _one_matrix, _Reduction, _Side, _violation
+from .rows import _law_sides, _one_matrix, _Reduction, _Side, _violation, metre_scales
 
 __all__ = ["ProjectionReport", "ZoneClampReport", "ZONE_GENERATOR",
            "ZONE_RULING", "runway_family_vertices", "free_columns",
@@ -223,19 +223,13 @@ def _row_record(planar: PlanarMap, red: _Reduction, S: _t.AbstractSet[int],
             "slack_m": round(slack, 4), "feet": feet}
 
 
-def _scaled(A: sp.csr_matrix, b: np.ndarray, sel: np.ndarray
-            ) -> tuple[sp.csr_matrix, np.ndarray]:
-    """The selected rows in METRES of surface: a law row is stated in its
-    own units (a Δz row in metres, a vertical-curve row in grade change, a
-    rate row in curvature), so each row and its target are divided by
-    ``Σ|c| / 2`` — the same normalisation the design solve's hard rows
-    carry, so "0.02 m" means one thing in both places."""
-    As = A[sel]
-    rowsum = np.asarray(abs(As).sum(axis=1)).ravel()
-    sc = np.ones(As.shape[0])
-    good = rowsum > 0.0
-    sc[good] = 2.0 / rowsum[good]
-    return (sp.diags(sc) @ As).tocsr(), sc * b[sel]
+def _scaled(one: _t.Sequence[_Side], A: sp.csr_matrix, b: np.ndarray,
+            sel: np.ndarray) -> tuple[sp.csr_matrix, np.ndarray]:
+    """The selected rows in METRES of surface, each in its own
+    :func:`rows.row_metre_scale` — the scale the design solve's hard rows
+    and their reader carry, so "0.02 m" means one thing everywhere."""
+    sc = metre_scales(one, sel)
+    return (sp.diags(sc) @ A[sel]).tocsr(), sc * b[sel]
 
 
 #: THE ACTIVE NEIGHBOURHOOD: a row further inside its bound than this
@@ -560,10 +554,10 @@ def project_runway(planar: PlanarMap, law: Law, base: _t.Any, x: np.ndarray,
         A_eq, b_eq = _one_matrix(one[raw[2]:], red)
         A1 = sp.vstack([raw[0], A_eq], format="csr")
         b1 = np.concatenate([raw[1], b_eq])
-        Ah, bh = _scaled(A1, b1, hard)
+        Ah, bh = _scaled(one, A1, b1, hard)
     else:
         A1, b1 = _one_matrix(one, red)
-        Ah, bh = _scaled(A1, b1, hard)
+        Ah, bh = _scaled(one, A1, b1, hard)
     # the rows this projection OWNS: those carrying at least one free column
     touch = np.asarray((abs(Ah)[:, free] > 0).sum(axis=1)).ravel()
     sel = np.flatnonzero(touch > 0)

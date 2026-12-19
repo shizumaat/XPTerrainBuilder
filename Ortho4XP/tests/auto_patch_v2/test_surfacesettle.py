@@ -1,7 +1,7 @@
 """Twins for lane ``surfacesettle`` (issues #21 GEML / #22 TFFJ): THE HARD
 SET IS READ IN THE ROW'S OWN METRES.
 
-The design solve scales every hard row by ``2 / Σ|c|`` over its REDUCED
+The design solve scaled every hard row by ``2 / Σ|c|`` over its REDUCED
 terms — the free columns only — and the design report's post-projection
 re-read and its infeasibility certificate read the violation off that
 same scaled matrix.  A row with one PINNED side (a §37 (9) coverage-edge
@@ -13,9 +13,11 @@ surface misses 17 / 1.5744 m (the worst named row, 29184, misses by
 0.1719 m: its only free coefficient is 0.0972); TFFJ reported 263 /
 13.6115 m against 256 / 6.8058 m; CYXY 15 / 0.7278 against 14 / 0.3639.
 ``v2_solve_replay --why-hard`` has always read the full term sum; the
-report now reads through the same derivation
-(``design_report.row_metre_scale``).  The SOLVE is unchanged: the three
-captures' solved ``z`` are array-identical before and after.
+report reads through the same derivation (``rows.row_metre_scale``) and,
+since spec airside-groups-after-two-misses D1, so do the QP and the
+projection: divided by the reduced sum, a pad's door row whose weights
+cancel to 1e-16 on the pad's one column was solved as "this pad is at 0 m"
+(CYYZ building33, 8.8 m low, 1,267 hard rows unsettled).
 """
 from __future__ import annotations
 
@@ -23,8 +25,11 @@ import numpy as np
 import pytest
 
 from auto_patch_v2.model.constraints import ConstraintSet, Diff, Pin, Source
-from auto_patch_v2.solve.design_report import (_infeasible_set, hard_metres,
-                                               row_metre_scale)
+from auto_patch_v2.solve.design_report import _infeasible_set
+from auto_patch_v2.solve.feasibility import _carries_a_column
+from auto_patch_v2.solve.project import _scaled
+from auto_patch_v2.solve.rows import (_one_matrix, live_columns, metre_scales,
+                                      row_metre_scale)
 
 
 class _Red:
@@ -43,8 +48,44 @@ def test_the_metre_scale_is_the_rows_own_term_sum():
         == pytest.approx(1.0)
     one = [(((0, 1.0), (1, -1.0)), 0.0, None),
            (((2, -1.0), (3, 0.902798), (4, 0.097202)), 0.0, None)]
-    out = hard_metres(one, np.array([0, 1]), np.array([0.5, 0.1719]))
-    assert out == pytest.approx([0.5, 0.1719])
+    assert metre_scales(one, np.array([0, 1])) == pytest.approx([1.0, 1.0])
+
+
+#: CYYZ stage 2 row 4093241: a door foot interpolated on the pad's rim
+#: against the pad itself, every vertex on the pad's one column
+_DOOR = ((0, 0.576577), (1, 0.351351), (2, 0.072072), (3, -1.0))
+
+
+def test_a_cancelled_column_is_no_column():
+    """The weights cancel to rounding, so the row is a constant: it reads as
+    one in the matrix, in the hard-set filter and in the certificate."""
+    assert 0.0 < abs(sum(c for _v, c in _DOOR)) < 1e-15      # the trap
+    one_col = _Red([5, 5, 5, 5], [0.0] * 4)
+    one_col.n_cols = 6
+    assert live_columns(_DOOR, one_col.col) == {}
+    assert not _carries_a_column(one_col, _DOOR)
+    A, b = _one_matrix([(_DOOR, 0.0, None)], one_col)
+    assert A.nnz == 0 and b[0] == 0.0
+
+
+def test_a_small_weight_is_a_column():
+    """Only a SUM can leave residue: a foot's own small weight stays, and so
+    does a partial cancellation."""
+    red = _Red([0, 1, 1], [0.0] * 3)
+    assert live_columns(((0, 1e-12), (1, -1.0)), red.col) == {0: 1e-12, 1: -1.0}
+    assert live_columns(((1, 1.0), (2, -0.999)), red.col) \
+        == pytest.approx({1: 0.001})
+
+
+def test_the_projection_scales_by_the_rows_own_terms():
+    """A row with one pinned side is one metre per metre, not two."""
+    one = [(((0, 1.0), (1, -1.0)), 0.3, None)]
+    red = _Red([0, -1], [0.0, 2.0])
+    red.n_cols = 1
+    A, b = _one_matrix(one, red)
+    Ah, bh = _scaled(one, A, b, np.array([0]))
+    assert Ah.toarray() == pytest.approx(np.array([[1.0]]))
+    assert bh == pytest.approx([2.3])
 
 
 def test_the_certificate_reads_the_shortfall_in_metres():

@@ -19,9 +19,10 @@ from .api import Residual
 from .project import ProjectionReport, ZoneClampReport
 from .project_strip import StripReport
 from .linear import DEFAULT_METHOD
+from .rows import live_columns, row_metre_scale
 
 __all__ = ["DesignReport", "residual", "settled_flip", "hard_exceeds",
-           "hard_metres", "row_metre_scale", "HARD_READ_EPS"]
+           "HARD_READ_EPS"]
 
 #: THE SETTLE TEST'S NUMERICAL FLOOR (lane ``v2settle``, spec §20a).  The
 #: runway projection is a QP that solves its own rows TO ``hard_tol_m``, so
@@ -34,28 +35,6 @@ __all__ = ["DesignReport", "residual", "settled_flip", "hard_exceeds",
 #: readers rounding opposite ways; ONE derivation ends that.  Absolute, not
 #: relative to the row: it is the solver's floor, not the surface's.
 HARD_READ_EPS = 1e-9
-
-
-def row_metre_scale(terms: _t.Iterable[tuple[int, float]]) -> float:
-    """THE METRE SCALE OF ONE LAW ROW: ``2 / Σ|c|`` over the row's OWN
-    terms — every vertex it names, pinned or free (1 for a two-vertex Δz
-    row, ``≈ d/2`` for a vertical-curve row).  The ONE derivation the
-    design report, its infeasibility certificate and ``v2_solve_replay
-    --why-hard`` read a hard row's violation in (lane ``surfacesettle``,
-    issues #21/#22): scaled by the REDUCED sum instead, a row with a pinned
-    side read double and one whose free term was a 0.097 interpolation
-    weight read 20x (GEML 3.5369 m reported, 0.1719 m on the surface)."""
-    s = sum(abs(float(c)) for _v, c in terms)
-    return 2.0 / s if s > 0.0 else 1.0
-
-
-def hard_metres(one: list, hard_i: np.ndarray, raw: np.ndarray) -> np.ndarray:
-    """``raw`` (each hard row's ``Σ c·z − bound`` in the row's own units,
-    positionally over ``hard_i``) in METRES of surface — :func:`row_metre_scale`
-    per row."""
-    sc = np.fromiter((row_metre_scale(one[int(k)][0]) for k in hard_i),
-                     dtype=float, count=len(hard_i))
-    return np.asarray(raw, dtype=float) * sc
 
 
 def _infeasible_set(hard_i: np.ndarray, bad: np.ndarray, one: list,
@@ -86,13 +65,7 @@ def _infeasible_set(hard_i: np.ndarray, bad: np.ndarray, one: list,
     # 1. the rows, by column adjacency
     cols_of: list[frozenset[int]] = []
     for k in hard_i:
-        terms = one[int(k)][0]
-        acc: dict[int, float] = {}
-        for v, c in terms:
-            col = int(red.col[v])
-            if col >= 0:
-                acc[col] = acc.get(col, 0.0) + c
-        cols_of.append(frozenset(c for c, w in acc.items() if w != 0.0))
+        cols_of.append(frozenset(live_columns(one[int(k)][0], red.col)))
     by_col: dict[int, list[int]] = {}
     for i, cs_ in enumerate(cols_of):
         for c in cs_:
@@ -121,17 +94,15 @@ def _infeasible_set(hard_i: np.ndarray, bad: np.ndarray, one: list,
     rhs: list[float] = []
     for i in idx:
         terms, hi, _r = one[int(hard_i[i])]
-        acc: dict[int, float] = {}
         b = float(hi)
         for v, c in terms:
             col = int(red.col[v])
             if col < 0:
                 b -= c * float(red.value[v])
-            elif col in pos:
-                acc[pos[col]] = acc.get(pos[col], 0.0) + c
-            else:                       # outside the component: held at z
+            elif col not in pos:        # outside the component: held at z
                 b -= c * float(z[v])
-        acc = {j: w for j, w in acc.items() if w != 0.0}
+        acc = {pos[c]: w for c, w in live_columns(terms, red.col).items()
+               if c in pos}
         if not acc:
             continue
         # the row's OWN metres (:func:`row_metre_scale`) — never the sum

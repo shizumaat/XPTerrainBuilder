@@ -29,7 +29,8 @@ from ..geom.union_find import find_root
 
 __all__ = ["_Reduction", "_reduce", "_face_triangles", "_cotangent_laplacian",
            "_Rows", "_Side", "_law_sides", "_violation", "_zone_weights",
-           "_one_matrix", "_sheet_components", "_role_bodies", "_plane_targets",
+           "_one_matrix", "live_columns",
+           "row_metre_scale", "metre_scales", "_sheet_components", "_role_bodies", "_plane_targets",
            "_plane_rows", "_level_free_columns", "_level_row_columns",
            "apply_level_belt"]
 
@@ -345,6 +346,50 @@ def _zone_weights(pm: PlanarMap, law: Law, pav: _t.AbstractSet[int]
 
 
 
+#: one rounding of a double: the relative error of one term or one addition
+_EPS = float(np.finfo(float).eps)
+
+
+def row_metre_scale(terms: _t.Iterable[tuple[int, float]]) -> float:
+    """THE METRE SCALE OF ONE LAW ROW: ``2 / Σ|c|`` over the row's OWN
+    terms — every vertex it names, pinned or free (1 for a two-vertex Δz
+    row, ``≈ d/2`` for a vertical-curve row).  The ONE derivation the LP,
+    the QP, the projection, the report, its infeasibility certificate and
+    ``v2_solve_replay --why-hard`` read a hard row in (lane
+    ``surfacesettle``, issues #21/#22; the QP and the projection since spec
+    airside-groups-after-two-misses D1): scaled by the REDUCED sum instead,
+    a row with a pinned side read double and one whose free term was a
+    small interpolation weight read 20x to 457x."""
+    s = sum(abs(float(c)) for _v, c in terms)
+    return 2.0 / s if s > 0.0 else 1.0
+
+
+def metre_scales(one: _t.Sequence[_Side], rows: _t.Iterable[int]) -> np.ndarray:
+    """:func:`row_metre_scale` of each row of ``one`` named by ``rows``."""
+    return np.fromiter((row_metre_scale(one[int(k)][0]) for k in rows), dtype=float)
+
+
+def live_columns(terms: _t.Sequence[tuple[int, float]], col_of: _t.Any
+                 ) -> dict[int, float]:
+    """One law row's coefficients over the REDUCED columns.
+
+    Feet that share a column (one rigid ``Flat`` body) add up, and weights
+    that cancel in the law cancel here only to rounding: 0.5766 + 0.3514 +
+    0.0721 - 1 leaves 1.1e-16.  That residue is no coefficient — a sum no
+    larger than the rounding of its own ``n`` terms (``n eps Σ|c|``) is
+    dropped, so the row is the constant it is in the law."""
+    acc: dict[int, float] = {}
+    free = 0
+    for v, c in terms:
+        col = int(col_of[v])
+        if col >= 0:
+            free += 1
+            acc[col] = acc.get(col, 0.0) + c
+    floor = (len(terms) * _EPS * sum(abs(c) for _v, c in terms)
+             if len(acc) < free else 0.0)
+    return {col: c for col, c in acc.items() if abs(c) > floor}
+
+
 def _one_matrix(one: _t.Sequence[_Side], red: _Reduction
                 ) -> tuple[sp.csr_matrix, np.ndarray]:
     """Every one-sided law target as ONE sparse matrix over the REDUCED
@@ -358,16 +403,10 @@ def _one_matrix(one: _t.Sequence[_Side], red: _Reduction
     col_of, value_of = red.col.tolist(), red.value.tolist()   # #1951: list reads
     for k, (terms, hi, _row) in enumerate(one):
         rhs = float(hi)
-        acc: dict[int, float] = {}
         for vid, coef in terms:
-            col = col_of[vid]
-            if col < 0:
+            if col_of[vid] < 0:
                 rhs -= coef * value_of[vid]
-            else:
-                acc[col] = acc.get(col, 0.0) + coef
-        for col, coef in acc.items():
-            if coef == 0.0:
-                continue
+        for col, coef in live_columns(terms, col_of).items():
             r.append(k)
             c.append(col)
             v.append(coef)

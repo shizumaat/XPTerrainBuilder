@@ -64,7 +64,8 @@ from ..law import Law
 from ..law.tables import design as design_law
 from ..model.planar import PlanarMap
 from .api import Solution
-from .design_report import DesignReport, row_metre_scale
+from .design_report import DesignReport
+from .rows import row_metre_scale
 from .design_roles import hard_rulings, ruling_head
 
 __all__ = ["row_vertices", "hard_violated", "release_pins", "stage1_read_pins",

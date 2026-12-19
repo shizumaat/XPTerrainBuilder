@@ -47,8 +47,8 @@ from ..law import Law
 from ..law.tables import design as design_law
 from ..law.tables import is_rigid_role
 from ..model.planar import PlanarMap, pad_block
-from .design_report import row_metre_scale
 from .design_roles import HeadTest, ruling_head
+from .rows import live_columns, metre_scales, row_metre_scale
 
 __all__ = ["ConflictReport", "LpMemo", "tier_of", "row_tiers", "cap_seniority",
            "SIDE_RANKED_HEADS",
@@ -370,8 +370,7 @@ def check_hard_set(planar: PlanarMap, law: Law, one: list, hard_i: np.ndarray,
     if not rows.size:
         rep.status = "no hard row carries a column"
         return np.zeros(0, dtype=np.int64), rep
-    sc = np.fromiter((row_metre_scale(one[int(k)][0]) for k in rows),
-                     dtype=float, count=rows.size)
+    sc = metre_scales(one, rows)
     Am = (sp.diags(sc) @ Ah).tocsr()
     bm = sc * np.asarray(b, float)[rows]
     n_t = len(d.hard_conflict_tiers)
@@ -591,12 +590,7 @@ def _carries_a_column(red: _t.Any, terms: _t.Sequence[tuple[int, float]]) -> boo
     the row's residual is a CONSTANT of the surface: it can be reported,
     never enforced.  Same accumulation as :meth:`_Rows.add`, which is what
     decides whether the row reaches the matrix at all."""
-    acc: dict[int, float] = {}
-    for vid, coef in terms:
-        col = int(red.col[vid])
-        if col >= 0:
-            acc[col] = acc.get(col, 0.0) + coef
-    return any(c != 0.0 for c in acc.values())
+    return bool(live_columns(terms, red.col))
 
 
 def promote_missed(one: list, hard_i: np.ndarray, A: sp.csr_matrix, b: np.ndarray,
@@ -624,15 +618,16 @@ def promote_missed(one: list, hard_i: np.ndarray, A: sp.csr_matrix, b: np.ndarra
     raw = np.asarray(A[cand] @ x).ravel() - b[cand]
     if lead is not None:
         raw = raw + np.asarray(lead[cand] @ x).ravel()
-    sc = np.fromiter((row_metre_scale(one[int(k)][0]) for k in cand), float, cand.size)
+    sc = metre_scales(one, cand)
     rowsum = np.asarray(abs(A[cand]).sum(axis=1)).ravel()
-    miss = cand[(raw * sc > float(d.hard_tol_m)) & (rowsum > 0.0)]
+    over = (raw * sc > float(d.hard_tol_m)) & (rowsum > 0.0)
+    miss = cand[over]
     f = getattr(rep, "hard_feasibility", None)
     if f is not None:
         f.promoted_on_miss = int(miss.size)
     out = np.ones(A.shape[0])
     if miss.size:
-        out[miss] = 2.0 / np.asarray(abs(A[miss]).sum(axis=1)).ravel()
+        out[miss] = sc[over]
     return miss, out
 
 

@@ -68,7 +68,7 @@ from ..model.planar import PlanarMap
 from .api import Options, Solution, Status
 from .linear import (DEFAULT_LOW_RANK, DEFAULT_METHOD, LOW_RANK_MODES,
                      METHODS, _linear_solve, _objective, _term_energies)
-from .design_report import (DesignReport, foot_row_diagnostic, hard_exceeds, hard_metres,
+from .design_report import (DesignReport, foot_row_diagnostic, hard_exceeds,
                             residual, settled_flip)
 from .design_qp import DEFAULT_SOLVER, SOLVERS, solve_one_sided
 from .warm_seed import WarmSeed
@@ -78,7 +78,7 @@ from .feasibility import (LpMemo, _carries_a_column, apron_hard_rows, demote_con
 from .flex import _held_at_ref, runway_columns, runway_stage_roles, stage_one  # noqa: F401
 from .project import ProjectionReport, ZoneClampReport, project_after_solve
 from .rows import (_cotangent_laplacian, _face_triangles, _law_sides, _level_free_columns,
-                   _one_matrix,
+                   _one_matrix, metre_scales,
                    apply_level_belt, _plane_rows, _plane_targets, _reduce, _Reduction, _role_bodies,
                    _role_bodies_faced, _Rows, _shape_bodies,
                    _sheet_components, _Side, _violation, _zone_weights)
@@ -655,32 +655,19 @@ def _solve_stage(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # units: a grade cap's row is a Δz (metres), but a VERTICAL CURVE row is a
     # difference of grades (dimensionless), and a rate row a curvature.  One
     # constraint weight and one tolerance can only price them together if the
-    # residual means the same thing, so each hard row (and its target) is
-    # divided by ``Σ|c| / 2`` — 1 for a two-vertex Δz row, ``≈ d/2`` for a K
-    # row, so every hard violation the report and the multipliers see is
-    # METRES of surface.  Measured: without it a K row's penalty was ~1/d²
-    # weaker than a transverse row's and the K law never closed (CYXY 0.0093
-    # left at ρ = 3e6; spec §6 deviation 9).
+    # residual means the same thing, so each hard row, its leader terms and
+    # its target take the row's ``row_metre_scale`` (measured: without it a K
+    # row's penalty was ~1/d² weaker than a transverse row's and the K law
+    # never closed; CYXY, spec §6 deviation 9).  The scale is the row's OWN
+    # terms', as the LP and the report read it: the REDUCED sum this divided
+    # by weighed a pinned-side row double, an interpolated one up to 457x,
+    # and a column that cancels to 1e-16 as "this pad is at 0 m".
     if hard_i.size:
-        rowsum = np.asarray(abs(A1).sum(axis=1)).ravel()
         sc = np.ones(A1.shape[0])
-        good = rowsum[hard_i] > 0.0
-        sc[hard_i[good]] = 2.0 / rowsum[hard_i[good]]
-        # THE READING IS THE ROW'S OWN METRES (lane ``surfacesettle``,
-        # issues #21/#22).  ``sc`` above divides by the REDUCED row sum —
-        # the free columns only, leaders split off — and that is the
-        # solve's weight, left as it is.  But a row with one PINNED side
-        # (a coverage-edge join, a stage-1 airside level) reduces to one
-        # free term and reads DOUBLE, and a row whose free term is a
-        # small interpolation weight reads up to 20x: GEML's worst row
-        # read 3.5369 m where the surface misses it by 0.1719 m, TFFJ's
-        # 13.6115 where it misses by 6.8058.  ``why-hard`` has always
-        # scaled by the FULL term sum; the report's re-read now does too,
-        # through :func:`hard_metres`, so the two readers are ONE.
-        sc_red = sc.copy()
-        A1 = sp.diags(sc) @ A1
-        b1 = sc * b1
-        A1 = A1.tocsr()
+        sc[hard_i] = metre_scales(one, hard_i)
+        A1, b1 = (sp.diags(sc) @ A1).tocsr(), sc * b1
+        if A1_lead is not None:
+            A1_lead = (sp.diags(sc) @ A1_lead).tocsr()
     rho = float(d.hard_weight)
     w_row = np.full(len(one), float(d.law))
     # THE PAD TARGETS FLAT (owner RULINGS 2026-09-09c): its flatness rows are
@@ -873,7 +860,8 @@ def _solve_stage(planar: PlanarMap, cs: ConstraintSet, law: Law,
     miss, sc_m = promote_missed(one, hard_i, A1, b1, A1_lead, x, law, rep)
     if miss.size:          # RULINGS 2026-09-30bj: a missed body chord joins the hard set
         A1, b1 = (sp.diags(sc_m) @ A1).tocsr(), sc_m * b1
-        sc_red = (sc_red if hard_i.size else np.ones(len(one))) * sc_m
+        if A1_lead is not None:
+            A1_lead = (sp.diags(sc_m) @ A1_lead).tocsr()
         hard_i, base_p.hard = np.concatenate([hard_i, miss]), [*base_p.hard, *miss.tolist()]
         w_row[miss] = rho
         sw = np.sqrt(w_row)
@@ -928,13 +916,12 @@ def _solve_stage(planar: PlanarMap, cs: ConstraintSet, law: Law,
         # RE-READ AFTER THE PROJECTION (§30 (3b), ``rep.read_hard_set``): its
         # own rows are held exactly now; what is left is what it does not own.
         if hard_i.size:
-            # in the row's OWN metres (``hard_metres``): un-scale the
-            # solve's reduced reading, put the lagged leader terms back
-            # (the matrix the solve factorises holds only the followers)
-            raw_h = (A1[hard_i] @ x - b1[hard_i]) / sc_red[hard_i]
+            # the lagged leader terms are back for the reading (the matrix
+            # the solve factorises holds only the followers)
+            raw_h = A1[hard_i] @ x - b1[hard_i]
             if A1_lead is not None:
                 raw_h = raw_h + np.asarray(A1_lead[hard_i] @ x).ravel()
-            viol_h = np.maximum(hard_metres(one, hard_i, raw_h), 0.0)
+            viol_h = np.maximum(raw_h, 0.0)
             worst = rep.read_hard_set(
                 viol_h, float(d.hard_tol_m),
                 lambda k: one[int(hard_i[k])][2].source.ruling[:70])

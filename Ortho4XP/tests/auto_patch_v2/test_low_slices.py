@@ -223,3 +223,52 @@ def test_a_crumb_the_cut_leaves_is_the_grounds():
     kept, crumbs = _root_pieces(R, H)
     areas = sorted(round(q.area, 1) for q in kept)
     assert areas == [25.0, 600.0] and crumbs == 2
+
+
+def _leftover(law, piece, tread_at=None, air=()):
+    """Where the pad piece ``piece`` beside a -4 m level ends: the 60 m wide
+    pad is the root to e = 30 and the level past it; ``tread_at`` is the
+    group's contact height on the piece (``None``: no contact there)."""
+    jj, ii = np.meshgrid(np.arange(140), np.arange(H))
+    e, n = jj + 0.5, ii + 0.5
+    t = np.where(e < 30.0, 0.0, np.where(e < 60.0, -4.0, np.nan))
+    if tread_at is not None:
+        x0, y0, x1, y1 = piece.bounds
+        t = np.where((e > x0) & (e < x1) & (n > y0) & (n < y1), tread_at, t)
+    pads = [Region("building", "building7", box(0, 0, 60, H), None, None, "groundside", "cell"),
+            Region("building", "building7", piece, None, None, "groundside", "cell")]
+    reg, counts = Registries(), {}
+    out = slice_pads(pads, list(air), _wide_airport(t), law, 0.5, counts, reg=reg, seat=_seat())
+    assert reg.landings["building7/p1"]["y_lo"] == -4.0
+    at = [r for r in out if r.polygon.contains(piece.representative_point())]
+    assert len(at) == 1 and at[0].polygon.area == pytest.approx(piece.area)
+    return at[0].ref, counts
+
+
+@pytest.mark.parametrize("piece", [box(64, 20, 74, 30), box(64, 20, 66, 21)])
+def test_a_leftover_piece_beside_the_lower_level_goes_down(law, piece):
+    """A pad piece with no root contact, apart from the root's block and
+    beside the lower level, is that level's (KATL Terminal F: it stood 11 m
+    over the pit); a sliver the pad already had is no exception."""
+    ref, counts = _leftover(law, piece)
+    assert ref == "building7/p1" and counts["low_level_fallen"] == 1
+
+
+def test_a_leftover_piece_on_lower_contact_goes_down(law):
+    assert _leftover(law, box(64, 20, 74, 24), -4.0)[0].startswith("building7/p")
+
+
+def test_a_leftover_piece_the_pack_stands_on_at_the_root_stays(law):
+    ref, counts = _leftover(law, box(64, 20, 74, 30), 0.0)
+    assert ref == "building7" and "low_level_fallen" not in counts
+
+
+def test_a_leftover_piece_far_from_the_lower_level_stays(law):
+    far = 60.0 + float(law.tables.emit.design.pad_fronting_reach_m) + 5.0
+    ref, counts = _leftover(law, box(far, 20, far + 10, 30))
+    assert ref == "building7" and "low_level_fallen" not in counts
+
+
+def test_a_leftover_piece_on_the_airside_frontage_stays(law):
+    ref, counts = _leftover(law, box(64, 20, 74, 30), air=[box(74, 0, 120, H)])
+    assert ref == "building7" and "low_level_fallen" not in counts

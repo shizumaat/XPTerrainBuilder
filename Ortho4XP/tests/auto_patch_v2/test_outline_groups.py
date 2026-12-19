@@ -852,11 +852,13 @@ def test_a_level_built_packs_piers_reach_the_ground_they_were_drawn_on(tmp_path,
 # should mark the trench edge, and the rail ... not to let it tie objects
 # together"; ``outline_walls``, ``outline_track``) ────────────────────────────
 
-def _scene_groups(tmp_path, objs, parted=None, step_m=0.0, at_x=70.0):
+def _scene_groups(tmp_path, objs, parted=None, step_m=0.0, at_x=70.0, own=()):
     """``name -> the groups of its parts`` and the verdicts of ``objs``
     ``(name, boxes)`` at one anchor, split, our ground ``step_m`` higher
-    east of ``at_x``."""
-    ap, units, w, cache = _scene(tmp_path, [(n, b, (), (0, 0)) for n, b in objs],
+    east of ``at_x``; ``own``: the objects at an anchor of their own."""
+    objs = [(n, [(b[0] - 5.0, b[1] - 5.0, *b[2:]) for b in bs], (), (5.0, 0)) if n in own
+            else (n, bs, (), (0, 0)) for n, bs in objs]
+    ap, units, w, cache = _scene(tmp_path, objs,
                                  lambda x, y: np.where(x > at_x, step_m, 0.0), parted)
     v, verdicts = _groups(ap, units, cache, split=True)
     g, out = v.group_of(), {}
@@ -884,13 +886,25 @@ def test_a_side_wall_touching_a_bridge_and_a_building_joins_neither(tmp_path, in
     wall the partition keeps no part of (placed many times) is one too."""
     objs = [("term", [STA_A]), ("bridge", BRIDGE), ("walls", _wall_run(39.0, 101.0, -12.0, 4))]
     _v, verdicts, g = _scene_groups(tmp_path, objs,
-                                    None if in_partition else ("term", "bridge"))
+                                    None if in_partition else ("term", "bridge"), own=("walls",))
     assert len(set(g["bridge"].values())) == 1 and not verdicts
     assert g["term"][0] != g["bridge"][0]
     if in_partition:
         w = g["walls"]
         assert w[0] == g["term"][0] and w[3] == g["bridge"][0]      # each rides what it touches
         assert w[1] == w[2] and w[1] not in (w[0], w[3])            # between: joins neither
+
+
+def test_the_facade_panels_of_one_model_hold_its_pieces(tmp_path):
+    """A building exported one file per texture: the file of its facade panels
+    is all standing slabs, yet a piece of its model, and one model's touching
+    pieces never part (RULINGS 2026-12-18b (3)); no other model joins them."""
+    objs = [("floors", [STA_A, (100.0, 140.0, 0.0, 10.0, -40.0, 0.0)]),
+            ("facade", _wall_run(39.0, 101.0, -12.0, 4)),
+            ("next", [(60.0, 80.0, 0.0, 10.0, -9.0, 20.0)])]
+    _v, _verdicts, g = _scene_groups(tmp_path, objs, own=("next",))
+    assert len({*g["floors"].values(), *g["facade"].values()}) == 1
+    assert g["next"][0] != g["floors"][0]
 
 
 def test_a_groups_own_retaining_wall_stays_in_it(tmp_path):

@@ -93,6 +93,12 @@ def subset(nd: _t.Any, keep: np.ndarray) -> _t.Any:
                        owner=new[nd.owner[t]], tri_y=nd.tri_y[t])
 
 
+def _anchors(nd: _t.Any) -> np.ndarray:
+    """Per placement the index of its anchor (one point, one index)."""
+    xy = np.round(np.asarray(nd.rows.xy, dtype=float).reshape(-1, 2), 2)
+    return np.unique(xy, axis=0, return_inverse=True)[1].ravel()
+
+
 _M = 1 << 32
 _OFFS = tuple(dr * _M + dc for dr in (-1, 0, 1) for dc in (-1, 0, 1))
 

@@ -405,28 +405,34 @@ def _drawn(nd: "_on._Nodes", grid: Grid, q: np.ndarray, units: _t.Sequence[_t.An
     from .outline_links import link_rules
     reach = float(law.tables.structures.outline_groups.stray_reach_m)
     rules = link_rules(law)
-    wall = _ow.wall_nodes(nd, law, lines)
+    wall, line = _ow.wall_nodes(nd, law, lines)
     deck = (_od.deck_nodes(nd, units) if units else np.zeros(len(nd.place), bool)) & ~wall
     track, girder = _ot.track_nodes(nd, grid, rules, CROSSING_SHARE)
     track &= ~wall & ~deck
-    body = ~wall & ~deck & ~track
-    draw = _od.Draw(len(nd.place), grid, q)
+    ground = _ground(airport.dem)
+    zero = _zeros(nd, airport, ground)
 
     def add(mask: np.ndarray) -> int:
         return draw.add(_raster(_od.subset(nd, mask), grid, q), mask)
-    add(body)
-    first = add(deck) if deck.any() else 0
-    for raw, host in enumerate(_strays(nd, draw, grid, reach).tolist()):
-        draw.uf.union(raw, host)
-    if first:
-        _od.join(nd, deck, draw, first, rules)
-    if wall.any():
-        _ow.settle(nd, wall, draw, add(wall))
-    ends, line_nodes = {}, set()
-    if track.any():
-        ground = _ground(airport.dem)
-        ends, line_nodes = _ot.settle(nd, track, girder, add(track), _ot.World(
-            draw, body | deck, _zeros(nd, airport, ground), ground, rules, CROSSING_SHARE))
+    while True:
+        body = ~wall & ~deck & ~track
+        draw = _od.Draw(len(nd.place), grid, q)
+        add(body)
+        first = add(deck) if deck.any() else 0
+        for raw, host in enumerate(_strays(nd, draw, grid, reach).tolist()):
+            draw.uf.union(raw, host)
+        if first:
+            _od.join(nd, deck, draw, first, rules)
+        if wall.any():
+            _ow.settle(nd, wall, line, draw, add(wall))
+        if not track.any():
+            ends, line_nodes = {}, set()
+            break
+        ends, line_nodes, back = _ot.settle(nd, track, girder, add(track), _ot.World(
+            draw, body | deck, zero, ground, rules, CROSSING_SHARE))
+        if not back.any():
+            break
+        track &= ~back                  # no track after all: drawn with the rest
     final = draw.final()
     lines_at = np.array([int(final[lb]) for lb in ends], np.int64)
     track &= np.isin(final[draw.node], lines_at)         # a candidate drawn with the rest is none

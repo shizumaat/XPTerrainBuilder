@@ -16,8 +16,13 @@ WHICH BODIES (:func:`wall_nodes`):
   partition keeps no part of, is read too (KPHX's trench walls).  A file
   with anything else in it is a building with walls: it is drawn.
 
-WHERE THEY GO (:func:`settle`): the walls are drawn apart; a run of walls
-that meets ONE group is that group's (15a); of a run that meets several, each
+WHERE THEY GO (:func:`settle`): the walls are drawn apart.  A PANEL -- a
+wall file's body beside other bodies of its own model (one anchor; a
+building exported one file per texture has files of nothing but facade) --
+is a piece of that model, and one model's touching pieces never part (RULINGS
+2026-12-18b (3)): a touching run of one model's panels joins the groups it
+meets that hold that model's bodies, and no other.  Of the rest, a run that
+meets ONE group is that group's (15a); of a run that meets several, each
 wall rides the group it touches most and the rest are a group of their own;
 a run that meets none is a group of its own.
 
@@ -29,7 +34,7 @@ import typing as _t
 
 import numpy as np
 
-from .outline_decks import Draw, _around, _body_cells, by_node
+from .outline_decks import Draw, _anchors, _around, _body_cells, _pieces, by_node
 
 __all__ = ["wall_file", "wall_nodes", "settle"]
 
@@ -65,33 +70,45 @@ def wall_file(shape: _t.Any, og: _t.Any, base_m: float) -> bool:
 
 
 def wall_nodes(nd: _t.Any, law: _t.Any, lines: _t.Collection[tuple[int, int]] = ()
-               ) -> np.ndarray:
-    """Per node of ``nd``: is it a wall (module doc)?  ``lines``: the
-    ``(placement, component)`` of every standing line part."""
+               ) -> tuple[np.ndarray, np.ndarray]:
+    """Per node of ``nd``: is it a wall (module doc), and is it one of the
+    standing line parts ``lines`` (their ``(placement, component)``)?"""
     from .free_line import free_law
     og, base_m = law.tables.structures.outline_groups, free_law().elevated_base_m
     memo: dict[str, bool] = {}
-    out = np.zeros(len(nd.place), bool)
+    out, line = np.zeros(len(nd.place), bool), np.zeros(len(nd.place), bool)
     for j, (k, c) in enumerate(zip(nd.place.tolist(), nd.comp.tolist(), strict=True)):
         p = nd.rows.path[k]
         if p not in memo:
             memo[p] = wall_file(nd.shapes[k], og, base_m)
-        out[j] = memo[p] or (k, c) in lines
-    return out
+        line[j] = (k, c) in lines
+        out[j] = memo[p] or line[j]
+    return out, line
 
 
-def settle(nd: _t.Any, wall: np.ndarray, draw: Draw, first: int) -> None:
+def settle(nd: _t.Any, wall: np.ndarray, line: np.ndarray, draw: Draw, first: int) -> None:
     """The wall runs of ``draw`` (raw labels ``>= first``) placed (module
-    doc)."""
-    of, tab = by_node(nd), draw.table(first)
+    doc); ``line``: the standing line parts among them, never a panel."""
+    of, tab, model = by_node(nd), draw.table(first), _anchors(nd)[nd.place]
+    fin, drawn = draw.final(), ~wall & (draw.node > 0)
+    holds = set(zip(fin[draw.node[drawn]].tolist(), model[drawn].tolist(), strict=True))
     for lb in range(first, len(draw.fin)):
         js = np.flatnonzero(wall & (draw.node == lb)).tolist()
         cells = _body_cells(nd, js, draw.grid, of)
         near = {j: _around(tab, k) for j, k in cells.items()}
+        to: dict[int, int] = {}                          # body -> its group
+        for m in np.unique(model[js]).tolist():
+            for run in _pieces({j: k for j, k in cells.items() if model[j] == m and not line[j]}):
+                own = sorted({int(g) for j in run for g in np.unique(near[j]).tolist()
+                              if (int(g), m) in holds})
+                for g in own:
+                    draw.uf.union(own[0], g)
+                to.update(dict.fromkeys(run, own[0]) if own else {})
+        near = {j: v for j, v in near.items() if j not in to}
         met = {int(g) for v in near.values() for g in np.unique(v).tolist() if g}
-        if len(met) == 1:
-            draw.uf.union(lb, met.pop())
-        elif met:
-            to = {j: int(np.bincount(v[v > 0]).argmax()) if v.any() else lb
-                  for j, v in near.items()}
-            draw.relabel(nd, lb, cells, to)
+        if not to and not met:
+            continue
+        for j, v in near.items():
+            to[j] = (met.copy().pop() if len(met) == 1 else
+                     int(np.bincount(v[v > 0]).argmax()) if v.any() else lb)
+        draw.relabel(nd, lb, cells, to)

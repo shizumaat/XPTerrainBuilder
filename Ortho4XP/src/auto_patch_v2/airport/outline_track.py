@@ -69,6 +69,7 @@ from scipy.spatial import cKDTree
 
 from .outline_decks import (
     Draw,
+    _anchors,
     _around,
     _body_cells,
     _key,
@@ -95,12 +96,6 @@ class World:
     ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray]
     r: _t.Any
     share: float
-
-
-def _anchors(nd: _t.Any) -> np.ndarray:
-    """Per placement the index of its anchor (one point, one index)."""
-    xy = np.round(np.asarray(nd.rows.xy, dtype=float).reshape(-1, 2), 2)
-    return np.unique(xy, axis=0, return_inverse=True)[1].ravel()
 
 
 def _edge(nd: _t.Any, tris: np.ndarray, grid: _t.Any, r0: int, c0: int,
@@ -334,58 +329,33 @@ def _stands(nd: _t.Any, js: _t.Sequence[int], of: _t.Callable, w: World) -> bool
 
 
 def settle(nd: _t.Any, track: np.ndarray, girder: np.ndarray, first: int, w: World
-           ) -> tuple[dict[int, list[tuple[int, int, int, int]]], set[int]]:
+           ) -> tuple[dict[int, list[tuple[int, int, int, int]]], set[int], np.ndarray]:
     """The track groups of ``w.draw`` (raw labels ``>= first``) placed (module
     doc); returns ``(line label -> [(station label, link-grid row, col, ways
-    the line runs on from it)], line nodes' labels)``, the stations in the
-    order they stand along the line."""
+    the line runs on from it)], line nodes' labels, the bodies that are no
+    track after all)``, the stations in the order they stand along the line."""
     of, anchor, draw = by_node(nd), _anchors(nd), w.draw
     out: dict[int, list[tuple[int, int, int, int]]] = {}
-    if not track.any():
-        return out, set()
     every = _body_cells(nd, np.flatnonzero(track).tolist(), draw.grid, of)
     tops = _tops(nd, w.body, np.unique(np.concatenate(list(every.values()))), w.zero, draw.grid)
-    back = np.zeros(len(nd.place), bool)                 # no track after all
+    back = np.zeros(len(nd.place), bool)
     for lb in range(first, len(draw.fin)):
         js = np.flatnonzero(track & (draw.node == lb))
         if not len(js):
             continue
         cells = {j: every[j] for j in js.tolist() if j in every}
         to: dict[int, int] = {}
-        rest: dict[int, np.ndarray] = {}
+        rest: list[int] = []
         for a in np.unique(anchor[nd.place[js]]).tolist():
             mine = {j: k for j, k in cells.items() if anchor[nd.place[j]] == a}
             for line in _pieces(mine):
                 own = {j: mine[j] for j in line}
                 if not _settle_line(nd, own, girder, track, w, of, tops, anchor == a, to, out):
-                    rest.update(own)
-        for j in rest:
-            to[j], back[j] = draw.new(), True
+                    rest += own
+        back[rest] = True
+        to.update(dict.fromkeys(rest, lb))
         draw.relabel(nd, lb, cells, to)
-    _rejoin(nd, back, w.body, draw)
-    return out, _nodes(nd, track, of, anchor[nd.place], out, w)
-
-
-def _rejoin(nd: _t.Any, back: np.ndarray, body: np.ndarray, draw: Draw) -> None:
-    """The bodies ``back`` drawn with the rest after all: redrawn with the
-    bodies ``body`` near them, what is one outline is one group."""
-    from shapely import STRtree, box
-
-    from .outline_decks import subset
-    from .outline_groups import _raster
-    at, others = np.flatnonzero(back), np.flatnonzero(body & (draw.node > 0))
-    if not len(at):
-        return
-    hit = STRtree(box(*nd.box[others].T)).query(box(*(nd.box[at] + draw.grid.step
-                                                      * np.array([-1, -1, 1, 1])).T))[1]
-    mask = back.copy()
-    mask[others[np.unique(hit)]] = True
-    lab = _raster(subset(nd, mask), draw.grid, np.zeros((0, 2))).node
-    group = draw.node[mask]
-    for lb in np.unique(lab[back[mask]]).tolist():
-        one = np.unique(group[(lab == lb) & (group > 0)]).tolist()
-        for g in one[1:] if lb else ():
-            draw.uf.union(one[0], g)
+    return out, _nodes(nd, track, of, anchor[nd.place], out, w), back
 
 
 def _nodes(nd: _t.Any, track: np.ndarray, of: _t.Callable, anchor: np.ndarray,

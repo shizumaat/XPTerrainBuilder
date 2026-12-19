@@ -68,14 +68,14 @@ def test_wall_less_bridges_are_no_multi_bridge_frame():
 
 def test_a_trench_object_states_the_walls_of_its_frame():
     """Bridges whose walls no wall pair reads (a co-placed trench object's
-    frame, RULINGS 2026-11-19a); two bridges of one object are separate
-    wherever its trench runs (LGAV's two taxiways, 1.4 km apart)."""
+    frame, RULINGS 2026-11-19a): the trench object's plan between them
+    walls the stretch; bridges past its plan are not one trench."""
     from shapely.geometry import box
     a, b = _deck(0.0, walls=False), _deck(60.0, walls=False)
     tr = types.SimpleNamespace(object_id="o2", outline=box(-5.0, -25.0, 75.0, 25.0))
     assert len(dt._multibridge_frames([a, b], GAP, [tr])) == 1
     off = types.SimpleNamespace(object_id="o2", outline=box(-5.0, -25.0, 20.0, 25.0))
-    assert len(dt._multibridge_frames([a, b], GAP, [off])) == 1
+    assert dt._multibridge_frames([a, b], GAP, [off]) == []
     other = types.SimpleNamespace(object_id="zz", outline=box(-5.0, -25.0, 75.0, 25.0))
     assert dt._multibridge_frames([a, b], GAP, [other]) == []
 

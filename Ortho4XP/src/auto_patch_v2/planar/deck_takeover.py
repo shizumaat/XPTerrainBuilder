@@ -15,8 +15,10 @@ THE RULE (general: no airport, pack, resource or coordinate is named):
    RULINGS 2026-10-27c) whose road the frame's own walls line
    (``deck_bridge.is_walled``) or a trench object of the frame states
    (``airport/trench_objects``, RULINGS 2026-11-19a), carrying a taxiway or
-   runway, two of them SEPARATE (:func:`_apart`: their spans along the road
-   disjoint); or one rigid deck cut to two or more spans
+   runway, two of them standing APART along that trench (their spans along
+   the road disjoint, the stretch between walled: the frame's walls run on
+   along it, ``deck_bridge._walled_trench`` toward the other, or its trench
+   object stands there); or one rigid deck cut to two or more spans
    (:func:`_combined`: bridges and the ground between them in one object).
    ONE bridge is no such frame, however many roads pass under it (owner
    2026-12-19T03:19Z, RULINGS 2026-12-19a: it is kept and seated flush),
@@ -93,12 +95,24 @@ class _Takeover:
     bodies: tuple = ()
 
 
-def _apart(a: DeckBridge, b: DeckBridge) -> bool:
-    """``a`` and ``b`` are SEPARATE bridges: their spans along either's road
-    do not overlap.  Pieces side by side at one station (one taxiway over a
-    dual carriageway) are one crossing."""
-    return any(min(a1, b1) <= max(a0, b0) for r in (_road_dir(a), _road_dir(b))
-               for (a0, a1), (b0, b1) in [(project_span(a.ring, r), project_span(b.ring, r))])
+def _apart(a: DeckBridge, b: DeckBridge, gap: float, trench=None) -> bool:
+    """``a`` and ``b`` stand APART along one walled trench: their spans along
+    ``a``'s road do not overlap while their reaches across it do, and the
+    stretch between them is walled -- ``a``'s walls run on along it
+    (``deck_bridge._walled_trench`` toward ``b`` is wider than ``a``'s own)
+    or the frame's trench object (``trench``, its plan) stands there."""
+    r = _road_dir(a)
+    n = (r[1], -r[0])
+    (a0, a1), (b0, b1) = project_span(a.ring, r), project_span(b.ring, r)
+    (c0, c1), (d0, d1) = project_span(a.ring, n), project_span(b.ring, n)
+    if min(a1, b1) > max(a0, b0) or min(c1, d1) <= max(c0, d0):
+        return False
+    if trench is not None:
+        pa, pb = deck_polygon(a).centroid, deck_polygon(b).centroid
+        if trench.contains(shapely.Point(0.5 * (pa.x + pb.x), 0.5 * (pa.y + pb.y))):
+            return True
+    own, both = _walled_trench(a, gap), _walled_trench(a, gap, b)
+    return own is not None and both is not None and both[0].area > own[0].area + 1.0
 
 
 def _combined(pieces: _t.Sequence[DeckBridge]) -> bool:
@@ -128,10 +142,11 @@ def _multibridge_frames(decks: _t.Sequence[DeckBridge], gap: float, trenches=()
     out = []
     for pieces in by.values():
         ids = set(pieces[0].members)
-        trench = any(str(t.object_id) in ids and getattr(t, "outline", None) is not None
-                     for t in trenches or ())
-        walled = [p for p in pieces
-                  if trench or (p.walls and _walled_trench(p, gap) is not None)]
+        tr = [t.outline for t in trenches or () if str(t.object_id) in ids
+              and getattr(t, "outline", None) is not None]
+        trench = unary_union(tr).buffer(0.0) if tr else None
+        walled = [p for p in pieces if trench is not None
+                  or (p.walls and _walled_trench(p, gap) is not None)]
         if _combined(pieces):
             # owner 2026-11-20T23:53Z: a pack object combining several
             # bridges that cannot follow the real terrain is dropped whole
@@ -139,7 +154,8 @@ def _multibridge_frames(decks: _t.Sequence[DeckBridge], gap: float, trenches=()
             continue
         if not any(p.family != "road" for p in walled):
             continue
-        if any(_apart(a, b) for a, b in itertools.combinations(walled, 2)):
+        if any(_apart(a, b, gap, trench) or _apart(b, a, gap, trench)
+               for a, b in itertools.combinations(walled, 2)):
             out.append(tuple(pieces))
     return out
 

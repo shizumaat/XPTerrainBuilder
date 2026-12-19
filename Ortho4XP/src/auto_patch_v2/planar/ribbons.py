@@ -29,7 +29,7 @@ __all__ = ["_ribbons_pass_c", "_faces_of", "_grid_parts", "airside_vertex_set"]
 
 def _ribbons_pass_c(ribbon_cells, noded, noded_a, pad_lines, regions, bands, law: Law,
                     keeps: bool, grid: float, ring_lines_of, counts: dict, reg,
-                    air_nodes=None, cut=None, walls=None):
+                    air_nodes=None, cut=None, walls=None, tile_line=None):
     """RULINGS 2026-09-30aa rules 2, 9-10 (#100) — THE MAPPED-ROAD RIBBONS
     JOIN THE FINISHED AIRSIDE.  The arrangement WITHOUT them (pass A and
     the pads, ``noded``) is finished first — claimed, merged, absorbed and
@@ -52,7 +52,8 @@ def _ribbons_pass_c(ribbon_cells, noded, noded_a, pad_lines, regions, bands, law
     from ..law.tables import rolled_on_roles
     hosts_seen: dict = {}
     got = _faces_of(noded, regions, bands, law, keeps, None, hosts_seen=hosts_seen,
-                    reg=reg, air_nodes=air_nodes, walls=walls)
+                    reg=reg, air_nodes=air_nodes, walls=walls,
+                    tile_line=tile_line)
     base_faces = got[0]
     base_order = ({shapely.normalize(g).wkb: k for k, g in enumerate(got[-1])},
                   hosts_seen, airside_vertex_set(base_faces, law))
@@ -164,7 +165,7 @@ _RIM_GUARD_PASSES = 4
 
 def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
               air_f=None, order=None, hosts_seen=None, *, reg, air_nodes=None,
-              walls=None):
+              walls=None, tile_line=None):
     """Polygonise ``noded`` and give every face its region, then the
     derivation-site merges (§41 (1)/(4), 08d (4a), 10h (1)).  ``air_f``
     (30aa, the ribbons' pass): the FINISHED airside — a face outside it is
@@ -174,7 +175,8 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     the airside's own node set (pass A0, #770) — see
     ``overlay.dissolve_sliver_zones``.  ``walls``: the retaining walls'
     footprints (``Airport.wall_shade``): a zone sliver in a wall's slot is
-    never dissolved into a groundside host (#1934 R3)."""
+    never dissolved into a groundside host (#1934 R3).  ``tile_line``: the
+    line carried faces are split at (``overlay.merge_slivers``)."""
     if air_f is not None:
         from ..law.tables import rolled_on_roles
         rolled = rolled_on_roles(law)
@@ -189,8 +191,9 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     faces: list[tuple[Polygon, Region]] = []
     dropped = 0
     dropped_seam = 0
-    # owner RULINGS 2026-12-11: a STRUCTURE CUT's face stands in the band
-    # (``planar/seam_carry``); every other band face is the DEM's (§38)
+    # owner RULINGS 2026-12-11, #1645: a STRUCTURE CUT's face and AIRSIDE
+    # PAVEMENT's stand in the band (``planar/seam_carry``); every other band
+    # face is the DEM's (§38)
     from .seam_carry import carry_roles
     carry = carry_roles(law) if bands else frozenset()
     for poly in polys:
@@ -225,7 +228,8 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     ident = law.tables.emit.identity.min_distinct_spacing_m
     faces, merged = merge_slivers(faces,
                                   (ident * law.tables.emit.terrace.sliver_area_factor) ** 2,
-                                  law.tables.emit.identity.weld_spacing_m)
+                                  law.tables.emit.identity.weld_spacing_m,
+                                  tile_line)
     # §41 (1): an enclosed pavement face is its host's hole — absorbed HERE,
     # at the single derivation site, so every consumer downstream reads one
     # body with one law (owner RULINGS 2026-08-30l: trim at the derivation

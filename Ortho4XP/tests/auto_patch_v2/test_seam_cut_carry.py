@@ -83,9 +83,11 @@ def _pieces():
     return {k: _parse(patch_text(f.attrs, None, f.body)) for k, f in files.items()}
 
 
-def test_the_structure_cuts_are_the_value_structure_roles():
-    assert carry_roles(LAW) == {"tunnel_ramp", "door_ramp", "wall_corridor_ramp",
-                                "garage_ramp"}
+def test_the_carried_roles_are_the_structure_cuts_and_the_pavement_but_the_runway():
+    assert carry_roles(LAW) == {
+        "tunnel_ramp", "door_ramp", "wall_corridor_ramp", "garage_ramp",
+        "apron", "junction", "stub", "cross_connector", "primary_parallel",
+        "secondary_parallel"}
     assert carry_roles(_law_off()) == frozenset()
 
 
@@ -124,7 +126,7 @@ def test_both_pieces_carry_identical_nodes_on_the_line():
     assert lats == sorted([LO, MID, HI, *_stations()])
 
 
-def _edge_of_tile(tile, nodes, ways, dem_of):
+def _tile_edge(tile, nodes, ways, dem_of, lat_lo, lat_hi):
     """The tile's own mesh edge on lon −112: the piece's rings as the patch
     step encodes them, then the gluing network over this tile's DEM — the
     production order (patches first, first producer keeps its z)."""
@@ -142,9 +144,13 @@ def _edge_of_tile(tile, nodes, ways, dem_of):
     glue = geometry.LineString([(edge_x, y) for y in numpy.arange(0, segs + 1) / segs])
     vm.encode_MultiLineString(glue, dem_of, "DUMMY", check=True, skip_cut=True)
     vm.snap_to_grid(9)
-    lo, hi = LO - tile[0], HI - tile[0]
+    lo, hi = lat_lo - tile[0], lat_hi - tile[0]
     return {round(y, 9): vm.data_nodes[i] for i, (x, y) in vm.nodes_dico.items()
             if x == edge_x and lo - 1e-9 <= y <= hi + 1e-9}
+
+
+def _edge_of_tile(tile, nodes, ways, dem_of):
+    return _tile_edge(tile, nodes, ways, dem_of, LO, HI)
 
 
 def _dems():
@@ -198,6 +204,6 @@ def test_carried_vertices_are_the_band_faces_vertices():
     outside = geometry.box(5.0, 0.0, 30.0, 20.0)
     faces = [(inside, None), (outside, None)]
     vxy = [(-5.0, 0.0), (5.0, 20.0), (30.0, 0.0), (0.0, 0.0), (5.0, 50.0)]
-    assert carried_vertices(faces, [band], vxy, 0.3) == {0, 1, 3}
-    assert carried_vertices([(outside, None)], [band], vxy, 0.3) == frozenset()
-    assert carried_vertices(faces, [], vxy, 0.3) == frozenset()
+    assert carried_vertices(faces, [band], vxy, 0.3, LAW) == {0, 1, 3}
+    assert carried_vertices([(outside, None)], [band], vxy, 0.3, LAW) == frozenset()
+    assert carried_vertices(faces, [], vxy, 0.3, LAW) == frozenset()

@@ -792,7 +792,7 @@ def build(airport: Airport, classification: Classification, law: Law,
     if bruns:
         zs, stats.bridge_ground = bridge_ground(bruns, xs, ys, zs,
                                                 _airside_vertices(faces, face_vs),
-                                                _seam_vertices(arr, vertices_xy))
+                                                _seam_vertices(arr, vertices_xy, law))
         print(f"  [planar] {stats.bridge_ground.line()}")
     # #2141 item 5: a generated road bridge's ends stand on their
     # embankments and the lower roads are cut to its clearance
@@ -800,7 +800,7 @@ def build(airport: Airport, classification: Classification, law: Law,
     cribs = clearance_ribbons(airport)
     if cribs:
         zs, _cg = clearance_ground(cribs, xs, ys, zs, _airside_vertices(faces, face_vs),
-                                   _seam_vertices(arr, vertices_xy))
+                                   _seam_vertices(arr, vertices_xy, law))
         print(f"  [planar] {_cg.line()}")
     # #2053 round 3: under a held object (a ground object on its bridges'
     # ends) the vertices no airside face carries read the cut ground
@@ -811,10 +811,10 @@ def build(airport: Airport, classification: Classification, law: Law,
         print(f"  [planar] {held.line()}")
     dp = frame.identity_dp
     vertices: dict[int, Vertex] = {}
-    # owner RULINGS 2026-12-11: a carried structure cut's vertex on the
-    # graticule line takes its exact value (``planar/seam_carry``)
+    # owner RULINGS 2026-12-11: a carried face's vertex on the graticule
+    # line takes its exact value (``planar/seam_carry``)
     exact = exact_keys(carried_vertices(arr.faces, arr.seam_bands, vertices_xy,
-                                        0.6 * arr.grid_m),
+                                        0.6 * arr.grid_m, law),
                        lat, lon, law, 0.6 * arr.grid_m)
     for v, p in enumerate(vertices_xy):
         la_v, lo_v = exact.get(v, (lat[v], lon[v]))
@@ -823,7 +823,7 @@ def build(airport: Airport, classification: Classification, law: Law,
         vertices[v] = Vertex(v, p, key, None if math.isnan(z) else z,
                              tuple(sorted(incident[v])))
 
-    seam = _seam_vertices(arr, vertices_xy)
+    seam = _seam_vertices(arr, vertices_xy, law)
     pm = PlanarMap(airport.icao, vertices, {e.id: e for e in edge_list},
                    faces, {b.id: b for b in breaklines}, seam, tunnels, basins,
                    channels=tuple(channels), object_floors=tuple(floors),
@@ -1018,7 +1018,7 @@ def _breaklines(arr: Arrangement, edge_list: list[Edge], vxy: list[XY]
     return out, kinds, dropped, split
 
 
-def _seam_vertices(arr: Arrangement, vxy: list[XY]) -> frozenset[int]:
+def _seam_vertices(arr: Arrangement, vxy: list[XY], law: Law) -> frozenset[int]:
     """Vertices on a seam band's edge (the band boundary was noded and
     snapped with everything else, so the test is exact up to the grid)."""
     if not arr.seam_bands:
@@ -1030,9 +1030,9 @@ def _seam_vertices(arr: Arrangement, vxy: list[XY]) -> frozenset[int]:
         pt = Point(p)
         if any(e.distance(pt) <= tol for e in edges):
             out.add(v)
-    # owner RULINGS 2026-12-11: a carried structure cut's vertices are its
-    # own law's, never DEM pins (``planar/seam_carry``)
-    return frozenset(out) - carried_vertices(arr.faces, arr.seam_bands, vxy, tol)
+    # owner RULINGS 2026-12-11, #1645: a carried face's vertices are its own
+    # law's, never DEM pins (``planar/seam_carry``)
+    return frozenset(out) - carried_vertices(arr.faces, arr.seam_bands, vxy, tol, law)
 
 
 def _t_vertices(pm: PlanarMap) -> int:

@@ -685,15 +685,17 @@ def build_arrangement(airport: Airport, classification: Classification,
     lines.extend(s.line for s in sources)
     bands = seam_bands(airport, regions, law.tables.emit.seam.half_width_m)
     lines.extend(LineString(b.exterior.coords) for b in bands)
-    # owner RULINGS 2026-12-11: a structure cut crossing a band is split AT
-    # the graticule line, so its faces carried through the band end on it
-    # in each tile's piece (``planar/seam_carry``)
+    # owner RULINGS 2026-12-11: a structure cut or airside pavement (#1645)
+    # crossing a band is split AT the graticule line, so its faces carried
+    # through the band end on it in each tile's piece (``planar/seam_carry``)
     _carry = carry_roles(law)
-    lines.extend(centre_lines(airport, bands, [
+    _centre = centre_lines(airport, bands, [
         g for g in [r.polygon for r in regions if r.role in _carry]
         + [Polygon(c.ring, c.holes) for c in ribbon_cells
            if getattr(c, "role", None) in _carry]
-        if g.is_valid and not g.is_empty], law))
+        if g.is_valid and not g.is_empty], law)
+    lines.extend(_centre)
+    tile_line = unary_union(_centre).buffer(float(grid)) if _centre else None
     # #2065 A3 rule 6: a graded bridge end's corridor CUTS the faces it
     # crosses (its sides and a cross line every sample step), so a cell it
     # runs over (a groundside lot with no vertex in the corridor) carries
@@ -775,7 +777,7 @@ def build_arrangement(airport: Airport, classification: Classification,
             ribbon_cells, noded, noded, [], regions, bands, law, keeps,
             float(grid), _ring_lines_of, _pad_clip, reg, air_nodes=air_nodes,
             cut=covered_cut_taken(airport, law, pad_regions, reg),
-            walls=getattr(airport, "wall_shade", None))
+            walls=getattr(airport, "wall_shade", None), tile_line=tile_line)
         if frozen is not None:
             _pad_clip.update({f"ribbon_{k}": v for k, v in _renode_counts(
                 nodes_b, _node_coords(noded),
@@ -789,7 +791,8 @@ def build_arrangement(airport: Airport, classification: Classification,
         air_f if frozen is not None else None,
         base_order[0] if frozen is not None else None,
         base_order[1] if frozen is not None else None, reg=reg,
-        air_nodes=air_nodes, walls=getattr(airport, "wall_shade", None))
+        air_nodes=air_nodes, walls=getattr(airport, "wall_shade", None),
+        tile_line=tile_line)
     if frozen is not None:
         # 30aa rule 10 / 30z (1) AT THE DERIVATION SITE: the airside's own
         # vertex set (aircraft pavement + pads) with the ribbons against the
@@ -978,7 +981,7 @@ def _holds_a_face(hole: Polygon, faces: list[tuple[Polygon, Region]],
 
 
 def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
-                  width_max: float = 0.0
+                  width_max: float = 0.0, tile_line=None
                   ) -> tuple[list[tuple[Polygon, Region]], int]:
     """THE SLIVER MERGE (RULINGS 2026-09-08d (4a); spec heca-v1-parity §4 /
     §6.3): a face under ``area_max`` (``(identity.min_distinct_spacing_m ×
@@ -1005,7 +1008,11 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
     the sliver the weld exists to prevent, read after the noding.  The
     inscribed circle is computed only for a face whose mean width
     (``2A/P``) is already under twice the bound, so the pass costs
-    nothing on the faces that are not candidates."""
+    nothing on the faces that are not candidates.
+
+    ``tile_line``: the graticule lines carried faces are split at
+    (``seam_carry.centre_lines``), widened by the grid — two faces meeting
+    ON one belong to two tiles and are never one face (#1645)."""
     if (area_max <= 0.0 and width_max <= 0.0) or len(faces) < 2:
         return faces, 0
 
@@ -1033,7 +1040,10 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
             pj, rj = keep[j]
             if rj.role != region.role or rj.ref != region.ref:
                 continue
-            shared = poly.boundary.intersection(pj.boundary).length
+            run = poly.boundary.intersection(pj.boundary)
+            shared = run.length
+            if tile_line is not None and shared > 0.0 and tile_line.contains(run):
+                continue
             if shared > best_len:
                 best, best_len = j, shared
         if best is None or best_len <= 0.0:

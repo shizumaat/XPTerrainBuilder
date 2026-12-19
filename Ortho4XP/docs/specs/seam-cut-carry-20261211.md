@@ -88,3 +88,68 @@ bit-identical z.
 - Drawn gate at `kphx_seam_e=33.43495,-111.99992,30` and
   `kphx_seam_w=33.43495,-112.00025,30` on both tiles (integration).
 - Single-tile airports: nothing changes (no band).
+
+## Airside pavement (#1645, lane `lseamair`, 2026-12-19)
+
+STATUS: STOPPED, NOT PROVEN, NOT MERGED. The two tiles still solve the airport
+separately, and their solves differ (KPHX, old pack: 5 of about 74,000 vertices,
+at most 0.02 m, none within 14 m of the line). Equal edges therefore rest on
+the two solves agreeing at the line; nothing guarantees it. No KPHX replay of
+this rule exists.
+
+Owner, 2026-12-19T04:12:08Z, told that KPHX's apron cannot be legal where lon
+-112 crosses it and that the fix would carry the graded apron across the line
+"as allowed for tunnel ramps", verbatim: "We previous did allow trenches at the
+tile edge and had success at matching them so should be on". READ AS yes to the
+same treatment for apron and taxiways (the master told him so; he may correct
+it). It reverses, for that pavement only, "tile seams stay locked to the DEM
+(no seam-strip grading)" of the 2026-11 #1645 answer.
+
+PROBLEM. The DEM along lon -112 climbs 1.27 m in 13 m (33.43637 to 33.43648,
+-111.99995) and 0.82 m in 13 m (33.43461 to 33.43472). Beside pins on that
+ground no apron or taxi limit can be met with any scenery pack.
+
+RULE. `carry_roles` is the structure cuts AND the pavement aircraft roll on
+(`law.tables.rolled_on_roles`: apron and the taxi family) BUT THE RUNWAY
+FAMILY. Rules (1)-(5) above then hold for it word for word. Two additions:
+
+6. THE RUNWAY STAYS PINNED. Its law reads the pins: the chord takes them as
+   knots, a CIFP threshold yields to them (RULINGS 2026-10-26b). Its band
+   faces are dropped as before, and a vertex a runway face shares with carried
+   pavement stays a pin (`carried_vertices`).
+7. NO SLIVER MERGE ACROSS THE LINE. Pavement grazing the line leaves slivers;
+   `overlay.merge_slivers` refuses a neighbour whose shared run lies on the
+   line, so no face straddles two tiles.
+
+Pads, strips, roads, lots and clearances are not carried: their band is the
+DEM's and their band-edge vertices are pins.
+
+WHERE THE CARRIED EDGE MEETS PINNED GROUND. Inside the band the pavement's
+lateral edge stands at the solved level and the ground beside it is the tile's
+drape, so the difference (solved level less DEM) is taken by the mesh between
+that edge and its next ground vertex. No face stands there, so no census row
+prices it; the visibility bar for ground (0.5 m, RULINGS 2026-09-12y) is the
+bar it is read against, in the drawn gate. At the band's edge the strip face's
+next vertex is a pin, and the zone band between it and the pavement yields to
+the pin (`constraints.seam_exempt`, section 38 (2)), named in the design report.
+
+### Consumer census of the carried pavement
+
+| Reader | today | after |
+|---|---|---|
+| `planar/overlay.seam_bands` | +-5 m band cut | unchanged |
+| `planar/seam_carry.centre_lines` (noding) | clipped to structure cuts | clipped to structure cuts and pavement |
+| `planar/ribbons._faces_of` (band drop) | keeps structure cuts | keeps pavement too; runway, pads, zones, roads dropped |
+| `planar/overlay.merge_slivers` | merges across the line | refuses across the line (7) |
+| ribbon clip (`_ribbons_pass_c`) | band is no airside: a road may claim it, then is dropped | the carried airside clips the road there, as anywhere |
+| `planar/build._seam_vertices` | pins of every band edge but a structure cut's | also not the pavement's, unless a runway holds the vertex (6) |
+| `planar/build` identity keys | structure cuts exact on the line | pavement too |
+| `constraints/seams` pins; `assembly.seam_exempt` | every band vertex | the smaller set |
+| `runway_chord`, `runway_yield`, `threshold_seam`, `runway_profile` | runway pins | unchanged (6) |
+| `deck_anchor`, `viaduct_floor`, `airport/bridge_ground`, `road_bridge_ground` | `seam_vertices` | the smaller set; pavement vertices are airside's own there already |
+| no-step, apron, taxi and shape rows | two bodies 10 m apart | one body: the rows run across the line |
+| `emit/seam_stations`, `render_tile_pieces` | stations in structure cuts | in every carried face; breaklines still cut at the band |
+| sidecar `seam_pins`, census `seam_residual` | every pin | the smaller set |
+| census `bank_across_seam` (bank feet in the band) | none | unchanged |
+| mesh glue (`GLUE_SEGMENTS`), `-Y` border | DEM at every station | meets the patch's station vertices (first producer wins) |
+| object stage | objects in the band sit on the drape | on the carried pavement |

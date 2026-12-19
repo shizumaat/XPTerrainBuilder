@@ -1,9 +1,9 @@
 """EVERY MESH EDGE STATION INSIDE A CARRIED SPAN IS A PATCH VERTEX (owner
 RULINGS 2026-12-11; spec ``docs/specs/seam-cut-carry-20261211.md`` (5)).
 
-A structure cut carried through the tile-seam band (``planar/seam_carry``)
-ends ON the graticule line in both tile pieces.  The mesh builds each tile's
-edge from ``[emit.seam] edge_segments`` stations per degree at its own DEM
+A structure cut or airside pavement carried through the tile-seam band
+(``planar/seam_carry``) ends ON the graticule line in both tile pieces.  The
+mesh builds each tile's edge from ``[emit.seam] edge_segments`` stations per degree at its own DEM
 (``O4_Vector_Map.GLUE_SEGMENTS``); a station falling inside the carried span
 would land a DEM node in the patch edge — the dam again, one vertex wide.
 So every face edge lying on a graticule line gains a vertex at each station

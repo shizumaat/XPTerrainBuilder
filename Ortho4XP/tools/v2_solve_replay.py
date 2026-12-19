@@ -366,6 +366,19 @@ def install_capture_state(rec: dict, icao: str, stage: str, source: str,
     return installed
 
 
+def lost_footprints(missing, pack_name: str, fresh_root: str) -> list[str]:
+    """THE BUILDING FOOTPRINTS THIS CAPTURE LOST: of the pack DSFs the load
+    found no footprint sidecar for (``LoadReport.footprints_missing``), those
+    whose sidecar with rings stands under ``fresh_root``, where this capture's
+    own pack refresh has just written it.  A pack with no object building has
+    none there either, so it is never named."""
+    from auto_patch_v2.airport import dsf as _dsf
+    return [p for p in missing
+            if os.path.isfile(q := os.path.join(_dsf.mod_cache_dir(fresh_root, pack_name),
+                                                _dsf.footprint_cache_name(p)))
+            and _dsf.read_footprint_cache(q)]
+
+
 def capture_has_groups(cap: dict) -> bool:
     """IS THIS CAPTURE THE BUILD'S WHOLE PRE-SOLVE HALF? (owner RULINGS
     2026-09-12u, spec \u00a730 (3a)).  A capture written before the pack
@@ -664,6 +677,19 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
         print(f"  pack dump refresh skipped for {icao}: {exc}")
     t = time.perf_counter()
     airport, _lrep = load_with_report(icao, inputs, law)
+    import O4_File_Names as _FN
+    from auto_patch_v2.airport.load import footprint_warning as _fp_warning
+    if _fp_warning(_lrep):
+        print(f"[{icao}] {_fp_warning(_lrep)}")
+    _lost = lost_footprints(_lrep.footprints_missing, airport.pack.name,
+                            _FN.airport_mod_cache_root())
+    if _lost:
+        raise SystemExit(
+            f"[{icao}] REFUSED: the building footprints of {len(_lost)} pack tile(s) are not "
+            f"under the cache folder this capture reads ({inputs.mod_cache_root}): "
+            + ", ".join(os.path.basename(p) for p in _lost)
+            + " -- their buildings would be missing; copy the pack's "
+              "o4_object_footprints_*.cache there, or leave out --mod-cache-root")
     # THE PACK PARTITION AND THE GROUPS (build.py:288-318, verbatim in
     # kind — the pad law's bodies, feet and abutments, and the feasibility
     # verdict priced against the DEM's own fall, RULINGS 09-11j / 09-11q).

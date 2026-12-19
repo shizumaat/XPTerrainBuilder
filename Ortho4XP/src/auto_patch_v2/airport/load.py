@@ -54,7 +54,7 @@ from . import riders as _riders
 _log = logging.getLogger(__name__)
 
 __all__ = ["Inputs", "LoadReport", "load", "load_with_report", "join_cifp",
-           "normalise_surface", "read_apt", "tiles_of"]
+           "footprint_warning", "normalise_surface", "read_apt", "tiles_of"]
 
 #: OSM tags that make a closed way a building footprint (v1
 #: ``_extract_osm_terminals`` / ``_is_building_evidence_tags``).
@@ -215,6 +215,9 @@ class LoadReport:
     object_pavements: _objpav.ObjectPavementReport = _dc.field(
         default_factory=_objpav.ObjectPavementReport)
     footprint_cache_path: str | None = None
+    #: the pack DSFs whose objects this load read while their footprint
+    #: sidecar was not on disk (:func:`footprint_warning`)
+    footprints_missing: tuple[str, ...] = ()
     unresolved_objects: int = 0
     objects_resolved: int = 0
     #: #1653: ``.obj`` / ``.agp`` placements of the dump outside the
@@ -300,6 +303,22 @@ def normalise_surface(code: int) -> Surface:
 def load(icao: str, inputs: Inputs, law: Law | None = None) -> Airport:
     """The airport, loaded once."""
     return load_with_report(icao, inputs, law)[0]
+
+
+def footprint_warning(rep: LoadReport) -> "str | None":
+    """The line of a load that read a pack's objects and found no footprint
+    sidecar for them, else ``None``.  ``engine_v2.fresh_object_footprints``
+    writes it before every load; it writes none for a pack no object of which
+    stands as a building, so the file's absence alone is said, not refused
+    (``tools/v2_solve_replay.py`` tells the two apart).  MEASURED KPHX: a
+    capture on an empty cache folder kept 16 of 279 buildings in silence."""
+    n = len(rep.footprints_missing)
+    if not n:
+        return None
+    return (f"WARNING: no building-footprint file for {n} scenery pack tile(s) ("
+            + ", ".join(os.path.basename(p) for p in rep.footprints_missing)
+            + "): either none of the pack's objects is a building, or the file is lost "
+              "and their buildings get no pad")
 
 
 def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
@@ -654,13 +673,15 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     # that file's stem: ``+30+031`` before the object stage first writes
     # the pack, ``+30+031.dsf`` (the ``.anchor_bak``'s) after
     # (#1645: one sidecar per tile DSF read, the origin's first)
-    for t, mark, _dp, _pp in reads:
+    for t, mark, dp, _pp in reads:
         pack_dsf = pristine_dsf_path(_dsf.dsf_path_in_pack(sel.root, *t))
         cache_path = (inputs.footprint_cache_path if mark is None else None) or (
             os.path.join(_dsf.mod_cache_dir(inputs.mod_cache_root, sel.name),
                          _dsf.footprint_cache_name(pack_dsf))
             if inputs.mod_cache_root else None)
         if not (cache_path and os.path.isfile(cache_path)):
+            if _is(dp):
+                rep.footprints_missing += (pack_dsf,)
             continue
         rep.footprint_cache_path = rep.footprint_cache_path or cache_path
         for i, (ring, kind) in enumerate(_dsf.read_footprint_cache(cache_path)):

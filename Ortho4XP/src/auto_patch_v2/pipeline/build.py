@@ -15,7 +15,7 @@ import typing as _t
 from pathlib import Path
 
 from ..airport import pack_local as _pack_local
-from ..airport.load import Inputs, load_with_report
+from ..airport.load import Inputs, footprint_warning, load_with_report
 from ..classify import classify, load_rules
 from ..constraints.routes import RIDGE_KIND  # noqa: F401
 from ..constraints.runway_profile import RUNWAY_FAMILY  # noqa: F401
@@ -656,6 +656,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
          + ("" if lrep.osm_shore_feeds else
             " — NOT FILLED: every coast reads natural "
             "(build_airport.py --refresh-data shore)"), out)
+    if footprint_warning(lrep):
+        _say(f"  [load] {footprint_warning(lrep)}", out)
     # §44 (4) THE PAVEMENT BORROW (owner RULINGS 2026-09-15f): ONE line,
     # only when the pack's own pavement did not stand.
     for _line in lrep.cifp_coordinate_joins:     # #119: named, every one

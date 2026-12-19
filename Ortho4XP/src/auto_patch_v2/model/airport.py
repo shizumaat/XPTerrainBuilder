@@ -509,6 +509,10 @@ class Airport:
     #: deck shade.  Same reader rule as ``sunken_ramps``; ``None`` = none,
     #: or not derived (a capture written before it).
     wall_shade: _t.Any = None
+    #: the object ids of the WALL FAMILIES (``wall_class.wall_family_rows``,
+    #: owner RULINGS 2026-12-19c), derived with ``wall_shade``: their own
+    #: plates seat them, no group reads them.  Empty = none, or not derived.
+    wall_rows: frozenset = frozenset()
     #: #1747 (owner RULINGS 2026-11-06b (6)) THE TUNNEL MOUTHS' WALLS
     #: (``airport/entrance_shade``): an entrance object's mouth components
     #: are no building, so their plan leaves every pad outline like a deck

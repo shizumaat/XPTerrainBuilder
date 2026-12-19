@@ -188,6 +188,26 @@ def test_a_second_cluster_on_the_same_rows_takes_its_id():
     assert keys[0] == keys[1][:-1] and keys[1][-1] == f"@{c.id}x"
 
 
+def test_a_wall_sharing_a_cluster_with_building_pieces_is_in_no_map():
+    """Owner RULINGS 2026-12-19c (MEASURED KATL ``unit:304#124472``: wall
+    katl126 and seven Terminal F pieces in one cluster): the map is the
+    building's alone, and the cache key follows the wall rows."""
+    ap, law, cache = _airport()
+    a, b = ap.clusters
+    ap.clusters = (_dc.replace(a, pids=a.pids | b.pids),)
+    both = uu._derive(ap, law, cache)["maps"]
+    assert set(both) == {("dsf:obj1", "dsf:obj2")}
+    key = uu._digest(ap, law)
+    ap.wall_rows = frozenset({"dsf:obj2"})
+    got = uu._derive(ap, law, cache)
+    ((rows, m),) = got["maps"].items()
+    assert rows == ("dsf:obj1",) and m.unit == a.id
+    alone = uu._derive(SimpleNamespace(**{**vars(ap), "clusters": (a,)}), law, cache)["maps"]
+    assert np.array_equal(m.plan, alone[rows].plan) and m.t == alone[rows].t
+    assert set(got["water"]) <= {rows}
+    assert uu._digest(ap, law) != key
+
+
 def test_no_composite_without_a_sheet_and_the_log_line():
     ap, law, cache = _airport()
     got = uu._derive(ap, law, cache)

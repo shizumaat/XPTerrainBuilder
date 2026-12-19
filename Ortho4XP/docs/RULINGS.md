@@ -11767,3 +11767,10 @@ MASTER'S APPLICATION (2026-12-19): the owner named KRDU, KORD and KPHX; every ot
 The master's question 1: "Is up to 8 cm at a sloping deck corner OK?" Owner 2026-12-19T03:54:44Z, verbatim: "Yes to questions 1 and 2".
 
 RULED: C4 stays 0.05 m. An end of a rigid bridge deck may reach 0.08 m only where the way's own slope along that end is the cause: no height of the deck keeps the end's stations within 0.05 m. The read proves it per end and prints the proof (the best height, the worst station at that height, the slope along the end); a way that leaves the deck's line between two stations more steeply than its own lawful grade is a step or a dip, no slope, and stays on 0.05 m. Never a blanket bar: an end at the wrong height still fails at 0.05 m. No seat changes with it.
+
+## 2026-12-19c — OWNER: A RETAINING WALL STANDS WITH ITS TOP AT THE GROUND IT HOLDS BACK; NO GROUP MOVES IT (SEATING-CONTRACT items 3 and 6, lane lwallseat)
+
+Asked, verbatim: "One rule needs your yes: 'A retaining wall stands with its top at the ground it holds back; no group moves it.' It would go on your seating contract's list of things with their own rule, next to bridges, rail and fences."
+Owner 2026-12-19T04:12:08Z, verbatim: "Yes to retaining walls rule."
+
+RULED: A retaining wall is seated by the ground on its high side, whether that is pavement or grass, and never by the group an outline put it in. (The owner had been told that the wall by the KATL control tower, with only grass behind it, would sit on that ground.) Mechanism: `docs/specs/retaining-wall-seat-spec-20261219.md`.

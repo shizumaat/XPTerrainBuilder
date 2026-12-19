@@ -63,3 +63,44 @@ def test_every_pad_reader_takes_the_one_path():
         text = (SRC / rel).read_text(encoding="utf-8")
         assert "pad_shade_extra(airport)" in text, rel
         assert 'getattr(airport, "sunken_ramps", None),' not in text, rel
+
+
+def test_the_walls_are_read_once_before_the_groups_frames(monkeypatch):
+    """Spec retaining-wall-seat §3 P: ``attach_wall_shade`` is called once and
+    before ``attach_undersides``, so both derivation sites of the groups'
+    frames see the same wall families, off one wall-class reading."""
+    import dataclasses as dc
+
+    from auto_patch_v2.airport import wall_class, wall_shade as ws, wall_sides
+    for rel in (SRC / "pipeline" / "build.py", SRC.parents[1] / "tools" / "v2_solve_replay.py"):
+        text = rel.read_text(encoding="utf-8")
+        assert 0 < text.index("attach_wall_shade(airport") < text.index(
+            "attach_undersides("), rel
+    assert (SRC / "pipeline" / "build.py").read_text(encoding="utf-8").count(
+        "attach_wall_shade(airport") == 1
+    reads: list = []
+    derive = wall_class._derive
+    monkeypatch.setattr(wall_class, "_derive", lambda *a: reads.append(1) or derive(*a))
+    monkeypatch.setattr(wall_sides, "wall_sides", lambda *a: ())
+
+    @dc.dataclass
+    class _Ap:
+        partition: object
+        frame: object
+        dem: object
+        osm_ways: object = None
+        wall_reseats: object = None
+        pavements: object = ()
+        wall_shade: object = None
+        retaining_walls: tuple = ()
+        wall_rows: frozenset = frozenset()
+        undersides: object = None
+    src = _airport(3.46, 10.65, 10.6)
+    src.partition.units[0].members[0].id = "w"
+
+    class _Part:                                   # weakly referable: held
+        units = src.partition.units
+    ap = ws.attach_wall_shade(_Ap(_Part(), src.frame, src.dem), CFG)
+    assert ap.wall_shade is not None and ap.wall_rows == {"w"}
+    wall_class.wall_class_components(dc.replace(ap, undersides={}), CFG)
+    assert reads == [1]

@@ -29,7 +29,8 @@ What the hook can read of those members is the PLANAR half of the rebake
 inputs' ``exclude`` (``pipeline/rebake_inputs._rebake_inputs``): the
 structure families (door wells, sunken roads, wall corridors), the basins,
 the trench objects' floors (``airport/object_floor``) and the terrain-
-shaped decks (``airport/terrain_shaped``).  The storey and underside seats
+shaped decks (``airport/terrain_shaped``), with the retaining wall
+families (``Airport.wall_rows``).  The storey and underside seats
 the solved surface admits are read after the solve and are not here."""
 from __future__ import annotations
 
@@ -77,6 +78,7 @@ def _excluded_members(planar: _t.Any, airport: _t.Any) -> frozenset[str]:
         out |= {str(r["id"]) for r in _of.seat_records(floors)
                 if r.get("seat") != _of.FRAME_SEAT}
     out |= {str(r["id"]) for r in _ts.seat_records(airport)}
+    out |= getattr(airport, "wall_rows", frozenset())
     return frozenset(out)
 
 

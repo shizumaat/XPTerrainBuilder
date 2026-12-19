@@ -71,14 +71,20 @@ LABEL = "undersides"
 
 def unit_population(airport) -> list[tuple[tuple[str, ...], str, frozenset]]:
     """``(key, cluster id, part ids)`` per footprint unit with parts
-    (module doc, THE POPULATION), in the clusters' order."""
+    (module doc, THE POPULATION), in the clusters' order; a retaining wall
+    family's parts (``Airport.wall_rows``) are in none, also where the wall
+    shares a cluster with a building's pieces: its plan is no floor of the
+    group (MEASURED KATL: katl126's plan was cut as Terminal F's pad)."""
+    from .structure_rows import row_pids
     part = getattr(airport, "partition", None)
     if part is None:
         return []
     member_of = {p.pid: m.id for u in part.units for m in u.members for p in m.parts}
+    walls = row_pids(airport, getattr(airport, "wall_rows", frozenset()))
     out, seen = [], set()
     for c in getattr(airport, "clusters", None) or ():
-        pids = frozenset(q for q in getattr(c, "pids", ()) or () if q in member_of)
+        pids = frozenset(q for q in getattr(c, "pids", ()) or ()
+                         if q in member_of and q not in walls)
         if not pids:
             continue
         key = tuple(sorted({str(member_of[q]) for q in pids}))
@@ -409,10 +415,11 @@ def _with(m, **kw):
 def _digest(airport, law) -> str:
     """What the maps read beyond the partition's fingerprint (which keys
     this code, the law and the pack: ``partition_code.ENTRY_MODULES``):
-    the clusters' part sets, and whether the DEM is credible lidar (the
+    the clusters' part sets, the wall families, and whether the DEM is credible lidar (the
     group frames' ground pick reads it only then, ``group_frame``)."""
     h = hashlib.sha256()
     h.update(f"lidar:{_gf._credible_dem(airport, law) is not None}|".encode())
+    h.update(f"walls:{sorted(getattr(airport, 'wall_rows', ()) or ())}|".encode())
     for c in getattr(airport, "clusters", None) or ():
         h.update(f"{c.id}|{sorted(getattr(c, 'pids', ()) or ())}".encode())
     return h.hexdigest()

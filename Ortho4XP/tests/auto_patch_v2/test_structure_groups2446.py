@@ -45,8 +45,8 @@ def test_b1_only_admitted_rows_are_structure_rows():
                                          {"id": "fl", "seat": "object floor"}),
                  (kept, other), ("portal floor", "entrance face"))
     assert k == {"deck1": "bridge", "wing1": "bridge", "over1": "bridge", "portal": "pit",
-                 "wedge": "pit", "kept1": "bridge", "kept1_rider": "bridge", "mouth": "pit",
-                 "face": "pit"}
+                 "wedge": "pit", "wall": "pit", "kept1": "bridge", "kept1_rider": "bridge",
+                 "mouth": "pit", "face": "pit"}
 
 
 def test_b3_free_standing_by_land_ends_and_taxiway_plates():
@@ -60,7 +60,7 @@ def test_b3_free_standing_by_land_ends_and_taxiway_plates():
     stacks = (st(["a2", "a"], _end("governing"), _end("graded")),
               st(["b"], _end("graded"), _end("listed", "end_beyond_reach")),
               st(["c"], _end("held")), st(["d"]))           # d: no end read
-    assert SR.free_standing(PLATES, stacks) == {"a", "a2", "deck1", "wing1"}
+    assert SR.free_standing(PLATES, stacks) == {"a", "a2", "deck1", "wing1", "wall"}
 
 
 def test_b2_b4_one_authority_per_row():
@@ -79,6 +79,27 @@ def test_b2_b4_one_authority_per_row():
     assert by[3].cls == by[4].cls == by[5].cls == "building" and by[6].cls == "soft"
     assert [m.relation for m in by[5].members] == [SR.FREE_RELATION, "rigid"]
     assert [m.relation for m in by[4].members] == ["rigid", "rigid"]
+
+
+def test_a_retaining_walls_row_is_its_own_seats_never_its_groups():
+    """Spec retaining-wall-seat-spec-20261219 §6 twin 1: a ``retaining``
+    plate's row leaves a mixed group (the building row as written), a group
+    made only of walls is class ``pit``; the verdict of a ``walled``,
+    ``cut_bridge`` or ``split_level`` plate is what it was."""
+    from auto_patch_v2.airport.retaining_seat import RETAINING_PLATE
+    plates = {"wall": (19.8, [], 0.0, RETAINING_PLATE), "rail": (19.8, [], 0.0, RETAINING_PLATE),
+              "shell": (0.0, [], 0.0, "walled"), "cut": (0.0, [], 0.0, "cut_bridge"),
+              "split": (0.0, [], 0.0, "split_level")}
+    structure, free = SR.kinds(plates, {}, ()), SR.free_standing(plates, ())
+    assert structure == {"wall": "pit", "rail": "pit", "cut": "bridge"}
+    assert free == {"wall", "rail"}
+    recs = (_rec(1, ["wall", "terminal"]), _rec(2, ["wall", "rail"]), _rec(3, ["cut", "wall"]),
+            _rec(4, ["shell", "split"]))
+    out, classes, routed = SR.apply(recs, structure, free)
+    by = {r.gid: r for r in out}
+    assert [m.relation for m in by[1].members] == [SR.FREE_RELATION, "rigid"]
+    assert by[1].cls == "building" and classes[2] == by[2].cls == "pit" and "wall" in routed
+    assert by[4] is recs[3]
 
 
 def test_s2_bridge_pids_hold_kept_and_free_bridge_shade():

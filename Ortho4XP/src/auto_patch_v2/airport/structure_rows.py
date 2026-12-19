@@ -18,6 +18,9 @@ row, read once where the planar stage publishes its seats
 * B4 A FREE-STANDING row's member in a mixed group takes the relation
   :data:`FREE_RELATION`: G4 routes it to the chain (``group_write._route``)
   and every other row of the group stays as written.
+* A RETAINING WALL's row (``retaining_seat``'s plate: its retained line on
+  the ground it holds back) is kind ``pit`` and always free-standing: no
+  group moves it (``docs/specs/retaining-wall-seat-spec-20261219.md`` §3 O).
 
 Nothing here names an airport, a pack or a resource; no threshold."""
 from __future__ import annotations
@@ -26,17 +29,20 @@ import dataclasses as _dc
 import typing as _t
 
 __all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "kinds", "free_standing",
-           "apply", "free_rows", "owned_rows", "bridge_pids", "hold_kept"]
+           "apply", "free_rows", "owned_rows", "bridge_pids", "row_pids",
+           "hold_kept"]
 
 #: the plate kinds a bridge reader publishes (``rebake_inputs`` deck,
 #: overpass and edge plates, ``cut_portal_seat`` cut bridge, ``free_bridge``)
 BRIDGE_PLATES = frozenset({"deck", "overpass", "edge", "cut_bridge", "free"})
 #: the plate kinds of a tunnel's mouth: a portal in a cut
 #: (``cut_portal_seat.PORTAL_PLATE``) and a hung wedge wall flush with the
-#: airside over it (``hung_wall_seat.WALL_TOP_PLATE``)
-_PIT_PLATES = frozenset({"portal_cut", "wall_top"})
-#: the taxiway bridge's plate (``rebake_inputs.DECK_PLATE``): always free-standing
-_AIRSIDE_DECK = "deck"
+#: airside over it (``hung_wall_seat.WALL_TOP_PLATE``); a retaining wall
+#: (``retaining_seat.RETAINING_PLATE``)
+_PIT_PLATES = frozenset({"portal_cut", "wall_top", "retaining"})
+#: always free-standing: the taxiway bridge's plate (``rebake_inputs.DECK_PLATE``)
+#: and a retaining wall's
+_FREE_PLATES = frozenset({"deck", "retaining"})
 from ..model.deck_stack import LAND_ENDS  # noqa: E402  (B3's land ends, one reading)
 #: a free-standing structure row's relation in a mixed group (B4)
 FREE_RELATION = "structure"
@@ -76,9 +82,9 @@ def kinds(plates: _t.Mapping, free_decks: _t.Iterable, authored: _t.Iterable,
 def free_standing(plates: _t.Mapping, stacks: _t.Iterable) -> frozenset[str]:
     """B3: the rows of every free or kept bridge stack whose every end the
     bridge code read is a land end (a stub listed past every road is not),
-    and every taxiway deck plate.  A row whose ends nobody read is not
+    and every taxiway deck and retaining wall plate.  A row whose ends nobody read is not
     proven free-standing."""
-    out = {str(k) for k, v in plates.items() if _plate_kind(v) == _AIRSIDE_DECK}
+    out = {str(k) for k, v in plates.items() if _plate_kind(v) in _FREE_PLATES}
     for st in stacks:
         if getattr(st, "free_standing", False):
             out |= {str(m[0] if isinstance(m, (tuple, list)) else m)
@@ -145,14 +151,20 @@ def bridge_pids(airport: _t.Any, planar: _t.Any = None) -> frozenset[int]:
     """B1 before the rebake inputs (B5's follower clause, census rows 2, 3
     and 5): the part ids of every row of a bridge a reader admitted -- the
     free and kept bridge records' members and decks, and with the planar
-    map every hard-deck bridge's frame (``DeckBridge.members``).  Never a
-    group's root, never a contact of its group's seat: the bridge code
-    seats them (one authority per row)."""
+    map every hard-deck bridge's frame (``DeckBridge.members``) -- and of
+    every retaining wall family (``Airport.wall_rows``).  Never a group's
+    root, never a contact of its group's seat: the bridge code, or the
+    wall's plate, seats them (one authority per row)."""
     rows = {str(m) for fb in (*(getattr(airport, "free_bridges", ()) or ()),
                               *(getattr(airport, "kept_bridges", ()) or ()))
             for m in (*(getattr(fb, "members", ()) or ()), *fb.deck_ids())}
     rows |= {str(m) for d in getattr(planar, "decks", ()) or ()
              for m in (d.object_id, *(getattr(d, "members", ()) or ()))}
+    return row_pids(airport, rows | getattr(airport, "wall_rows", frozenset()))
+
+
+def row_pids(airport: _t.Any, rows: _t.Collection[str]) -> frozenset[int]:
+    """The part ids of the placement ``rows``."""
     part = getattr(airport, "partition", None)
     if not rows or part is None:
         return frozenset()

@@ -1052,6 +1052,12 @@ def _published_ends(m: dict, anchors: list) -> list:
             for q, (_st, y) in zip(pts, ends.values(), strict=True):
                 side = min((numpy.array(sd) for sd, _n in sides), key=lambda sd, q=q: abs(
                     float(numpy.median(q @ off) - numpy.median(sd @ off))))
+                # the side's own line: a rail's stub on the deck's flank faces
+                # the same way
+                a, b = max(zip(side[::2], side[1::2], strict=True),
+                           key=lambda e: float(numpy.hypot(*(e[1] - e[0]))))
+                t = (b - a) / numpy.hypot(*(b - a))
+                side = side[abs((side - a) @ numpy.array([-t[1], t[0]])) <= _INSIDE_M]
                 side = side[numpy.argsort(side @ across)]
                 out.append((p["ring"], [to_ll(*side[0]), to_ll(*side[-1])], y, way))
         return out

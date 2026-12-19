@@ -383,7 +383,7 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
                 _dc.replace(airport, partition=_part, clusters=clusters), law, ocache,
                 write_cache=write_cache)
             _sub["undersides"] = time.perf_counter() - _t
-            return got.undersides, st, got.water
+            return got, st
         if _cached_clusters is not None:
             _clusters = _cached_clusters
             _maps = _undersides(_clusters)
@@ -404,9 +404,13 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
                 _say("  " + _ln, out)
     finally:
         _wpool.close()
-    airport = _dc.replace(airport, partition=_part, groups=_groups,
-                          clusters=_clusters, undersides=_maps[0], water=_maps[2])
-    _say("  " + _under.log_line(icao, _maps[0], _sub.get("undersides", 0.0), _maps[1]), out)
+    # the airport as ``attach_undersides`` returned it (partition and clusters
+    # with it): EVERYTHING it set, never a list of fields picked here -- the
+    # groups' frames were left off one (bc6e48ea8) and the seat read every
+    # block's floor at its own zero, in builds only
+    airport = _dc.replace(_maps[0], groups=_groups)
+    _say("  " + _under.log_line(icao, airport.undersides, _sub.get("undersides", 0.0),
+                                _maps[1]), out)
     _say("  " + _walled_plate.log_line(icao, airport.walled_plates), out)
     # issue #1730: the terrain-shaped decks the pack reading recognised
     from ..airport import terrain_shaped as _terrain_shaped

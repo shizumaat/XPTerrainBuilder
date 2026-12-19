@@ -199,6 +199,19 @@ def test_record_maps_read_every_map_in_its_group_frame():
     assert groups == {1: 7}
 
 
+def test_a_group_with_no_frame_is_said_never_read_in_silence():
+    """The guard: maps with a zero of their own and no group frame."""
+    ws = {("k",): SimpleNamespace(zero=106.75), ("n",): SimpleNamespace(zero=None)}
+    recs = [SimpleNamespace(gid=7, under_keys=(("k",),)),
+            SimpleNamespace(gid=8, under_keys=(("n",),)), SimpleNamespace(gid=9, under_keys=())]
+    ap = SimpleNamespace(water=ws, group_frames=None)
+    assert gs._unframed(ap, recs) == [7]
+    (line,) = gs.warnings_of({"unframed": [7]})
+    assert line.startswith("1 object group(s) were seated without their group frame (g7 first)")
+    ap.group_frames = SimpleNamespace(ref={7: 100.0})
+    assert gs._unframed(ap, recs) == [] and gs.warnings_of({"unframed": []}) == []
+
+
 def test_the_door_line_reads_stage_one_at_its_cells_less_its_y():
     """§3.1: ``z0 = A - door_line.y``, ``A`` the median of stage 1's level
     at the airside face nearest each door cell within the record's reach (a

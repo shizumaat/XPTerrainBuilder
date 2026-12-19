@@ -472,8 +472,13 @@ def _witnesses(door: "tuple | None", held: _t.Sequence[tuple],
 def warnings_of(rep: "_t.Mapping[str, _t.Any] | None") -> list[str]:
     """The WARNING lines of a rewrite's seat conflicts (owner RULINGS
     2026-12-04e (2)): the engine's warning path (``auto_patch/driver``,
-    ``UI.loud_warning``) says each once -- a defect report, never a mode."""
-    return [f"object group g{c['gid']} meets the airside at {c['zeros'][0]} m "
+    ``UI.loud_warning``) says each once -- a defect report, never a mode --
+    after the count of groups seated with no frame (:func:`_unframed`)."""
+    bare = list((rep or {}).get("unframed", ()))
+    lead = [f"{len(bare)} object group(s) were seated without their group frame (g{bare[0]} "
+            f"first): the floors of a stepped building are read at one level -- an engine "
+            f"fault, report it"] if bare else []
+    return lead + [f"object group g{c['gid']} meets the airside at {c['zeros'][0]} m "
             f"({c['by'][0]}, {c['at'][0]}) and {c['zeros'][1]} m ({c['by'][1]}, "
             f"{c['at'][1]}): {c['gap']} m apart over {c['dist_m']} m, more than the "
             f"pavement can join within grade -- the group is not seated (RULINGS "
@@ -530,6 +535,18 @@ def _record_maps(airport: _t.Any, recs: _t.Sequence[_t.Any]
     return cells, stations, groups
 
 
+def _unframed(airport: _t.Any, recs: _t.Sequence[_t.Any]) -> list[int]:
+    """The groups of ``recs`` whose maps stand in a frame of their own
+    (``Airport.water``'s ``zero``) that no group frame (``Airport.
+    group_frames``) relates to the group: each would be read at its blocks'
+    own zeros, a stepped group's floors all at one level."""
+    ref = getattr(getattr(airport, "group_frames", None), "ref", None) or {}
+    water = getattr(airport, "water", None) or {}
+    return [int(r.gid) for r in recs if r.gid not in ref
+            and any(getattr(water.get(k), "zero", None) is not None
+                    for k in getattr(r, "under_keys", ()) or ())]
+
+
 def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 levels: _t.Mapping[int, float], out_rep: "dict | None" = None,
                 floor_reads: "tuple | None" = None) -> list[GroupSeat]:
@@ -563,6 +580,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     iso = [r for r in recs if r.cls == "isolated"]
     skip = frozenset(r.gid for r in recs if r.excepted)
     cells, stations, groups = _record_maps(airport, seat)
+    rep["unframed"] = _unframed(airport, seat)
     voted: dict = {}
     pads = owned_pads(planar, law, airport, groups, skip, cells, root_levels(seat),
                       voted) if cells else {}
@@ -1011,7 +1029,8 @@ def log_line(icao: str, rep: _t.Mapping[str, _t.Any]) -> str:
     """The say-lines of the rewrite's report: the counts, then one line per
     seat conflict (R6: both zeros, the gap, their cells, where) and per
     unseated group (bar 0: its place)."""
-    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off", "floor_off", "door_aloft")
+    keep = {k: (len(v) if k in ("unseated", "conflicts", "held_off", "floor_off", "door_aloft",
+                                   "unframed")
                  else v)
             for k, v in rep.items()
             if k != "seats"}

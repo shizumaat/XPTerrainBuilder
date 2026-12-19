@@ -126,6 +126,7 @@ def _stub_v2(monkeypatch, *, status="optimal", pieces_tiles=None, raise_exc=None
     class _Law:
         ruleset_key = "icao"
         tables = types.SimpleNamespace(emit=types.SimpleNamespace(     # o4_neighbours' reach
+            seam=types.SimpleNamespace(edge_segments=2048),       # the edge comparison
             cockpit=types.SimpleNamespace(approach_km=5.0)))
 
         @classmethod

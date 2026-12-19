@@ -1419,7 +1419,7 @@ def _in_seam_band(ll: _t.Sequence[float], half_m: float) -> bool:
 def tile_of_face(surface: GradedSurface, face) -> tuple[int, int]:
     """The 1° tile holding a face: the mean of its ring vertices (a face
     never straddles a tile line — the seam band is cut out of the map, and
-    a structure cut carried through it is split on the line (RULINGS
+    a surface carried through it is split on the line (RULINGS
     2026-12-11) — so the mean of points inside one square is inside it)."""
     import math
     vs = {v.id: v for v in surface.vertices}
@@ -1456,9 +1456,9 @@ def render_tile_pieces(surface: GradedSurface, law: Law,
     import math
     from .seam_stations import with_edge_stations
     half = float(law.tables.emit.seam.half_width_m)
-    # owner RULINGS 2026-12-11: a structure cut carried through the band
-    # ends on the tile line in both pieces; every mesh edge station inside
-    # it is a vertex BOTH pieces carry (``emit/seam_stations``)
+    # owner RULINGS 2026-12-11: a surface carried through the band ends on
+    # the tile line in both pieces; every mesh edge station inside it is a
+    # vertex BOTH pieces carry (``emit/seam_stations``)
     surface = with_edge_stations(surface, law)
     by_tile: dict[tuple[int, int], list] = {}
     for f in surface.faces:

@@ -33,6 +33,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
+import shapely
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -516,8 +517,19 @@ def _merge_group(polys: list[Polygon]) -> "list[Polygon] | None":
 MERGE_READ: dict[str, tuple[int, "int | None"]] = {}
 
 
-def merge_platform_faces(faces: list, platforms: _t.Sequence[Platform]
-                          ) -> tuple[list, int]:
+def _sides(polys: list[Polygon], tile_line) -> list[int]:
+    """Which side of the tile line each of one pad's faces lies on: the index
+    of the piece of their union, cut by ``tile_line``, it overlaps most."""
+    if tile_line is None or not tile_line.intersects(shapely.GeometryCollection(polys)):
+        return [0] * len(polys)
+    parts = shapely.get_parts(unary_union(polys).difference(tile_line))
+    if not len(parts):
+        return list(range(len(polys)))
+    return [int(shapely.area(shapely.intersection(parts, p)).argmax()) for p in polys]
+
+
+def merge_platform_faces(faces: list, platforms: _t.Sequence[Platform],
+                         tile_line=None) -> tuple[list, int]:
     """ONE PAD, ONE FACE (owner RULINGS 2026-09-29n (4), issue #94).
 
     A unit pad is ONE region, but the arrangement nodes every ring it is
@@ -529,7 +541,9 @@ def merge_platform_faces(faces: list, platforms: _t.Sequence[Platform]
     every unit pad / block ref, and of its strip, are merged back along
     the edges they share (:func:`_merge_group`); the dividing edge becomes
     interior and is dropped with any vertex it alone carried.  Pieces that
-    share no edge stay separate faces.  Returns ``(faces, merged)``: faces
+    share no edge stay separate faces, and so do the two sides of a pad
+    carried across a TILE LINE (``tile_line``, ``overlay.merge_slivers``;
+    #1645).  Returns ``(faces, merged)``: faces
     removed."""
     MERGE_READ.clear()
     refs = {p.ref for p in platforms if not p.refused}
@@ -540,6 +554,12 @@ def merge_platform_faces(faces: list, platforms: _t.Sequence[Platform]
     for i, (_poly, reg) in enumerate(faces):
         if str(reg.ref) in keys:
             groups.setdefault((str(reg.ref), reg.role), []).append(i)
+    for k, ix in list(groups.items()):
+        side = _sides([faces[i][0] for i in ix], tile_line) if len(ix) > 1 else [0]
+        if len(set(side)) > 1:
+            del groups[k]
+            for s, i in zip(side, ix, strict=True):
+                groups.setdefault((*k, s), []).append(i)
     drop: set[int] = set()
     add: dict[int, list] = {}
     for _k, ix in groups.items():

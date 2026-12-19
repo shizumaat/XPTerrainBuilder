@@ -287,6 +287,13 @@ shell_raster_cells    = 40000
 # shell (O4_Mesh_Utils.interpolate_free_interior_altitudes reproduces a
 # planar ring exactly).  LGAV Trench_06: 855 planes at 0.5 deg.
 crease_deg            = 0.5
+# ONE PLANE WITHIN A FIT (owner 2026-12-16T19:52Z "simpler creation";
+# RULINGS 2026-10-08e (B)): neighbouring planes whose corners lie within this
+# of one plane are one face, and a face within it carries its corners only
+# (never densified).  HALF the 12y pavement bar (0.05 m): the ring stands
+# within this of the plane and the floor within this of it, so the mesh
+# stands within the bar of the floor everywhere.
+floor_plane_fit_m     = 0.025
 # A7 (#1914, owner 2026-11-06T16:13Z "Yes, let's hide cut shells"): a shell
 # that is the deepest stated surface, its rim within shell_rim_ground_m of the
 # design ground over shell_rim_ground_share of its outline, is left out of the
@@ -566,12 +573,10 @@ bank_slope            = 0.5    # §45 (5) "Witness first, 1:2 default": rise/run
 deck_max_width_m      = 120.0  # §45 (1) (b): a paved NECK longer than this ALONG the road is the field, not a crossing.  KDFW's necks read 29.1-35.0 m and KPHX's 22.4-23.0 m (scout `channelscout` §4a/§4b); the widest taxiway-bridge SPAN measured anywhere in the three packs is 148 m ACROSS the road, which is the corridor width, not this
 corridor_min_length_m = 50.0   # §45 (1): the unpaved run ON EACH SIDE of a neck — under this the paved run is a road crossing a taxiway, not a deck over a channel.  KDFW's corridor is 2,518 m and KPHX's gap between its two 22-23 m necks is 58 m (scout `channelscout` §4a/§4b), so the floor sits between them
 corridor_max_half_width_m = 120.0  # §45 (1): the corridor never reaches wider than this from the axis.  MEASURED DEVIATION, reported to the owner: §45 (1) reads the corridor width off the HOLE ("the hole's two edges are the corridor edges"), and at KDFW the hole is 2,518 x ~1,150 m — the whole gap between the terminal horseshoes — while the cut the 1 m DTM actually measures is 84.3-105.8 m wall to wall at the six bridges (scout `channelscout` §2a/§4a).  The hole over-reads by an order of magnitude at the ONE site where the cut is measured, so the width here is the carriageways (+) lane_width_m with the banks beyond, capped at this; it can only ever UNDER-cut
-min_decks_without_depth = 2    # §45 (12) (the lane names or refuses `channel:0`): a channel whose ONLY witness is a paved neck and whose floor therefore comes from §45 (3) (iii) alone needs this many crossings.  With one deck "Cut the road down" has a single anchor and the floor ramps away from it at ramp_max_grade for the whole axis — LGAV way -4003 (highway=service, 416 m, ends 37.9454668,23.9599033 -> 37.9459659,23.9645912, one 40 m neck at 37.9458237,23.9631716 on the borrowed Global pavements pav8 + pav18) read a floor 80.24..103.44 m, a 23 m ramp under a service road that crosses an apron.  A single neck is a CROSSING; a channel runs between crossings.  A pack-wall or lidar witness states the depth itself and is never subject to this
 station_m             = 10.0   # the floor profile and the banks are sampled this far apart along the axis
 object_min_depth_m    = 3.0    # §45 (1) (c): a pack solid along the axis whose deepest genuine solid stands this far under the crest is a wall/floor WITNESS (the 05k-1 authority: seat = floor).  Reuses tunnel.object.skirt_min_depth_m's reading of "a real wall", stated here because a channel wall need not carry a skirt
 lidar_floor_window_m  = 20.0   # §45 (3) (ii): the DTM floor per station is the MINIMUM across this window on the axis normal — the bank toes lie inside the corridor and the floor is what stands between them (KDFW's banks run 1:4 over ~35-45 m)
 toe_rise_m            = 0.5    # §45 (19) (owner RULINGS 2026-09-16g): the BANK TOE on the axis normal is the FIRST offset where the DTM stands this far above the station's own DTM floor.  The same reading as (7)'s "does the DEM see the cut" test, at the resolution a 1 m DTM answers: KDFW's banks run ~1:4, so 0.5 m is 2 m out of the floor and the toe lands where the bank starts, not where it ends
-foot_margin_m         = 1.0    # spec object-gate-member-floors-20261113 §4.2 (#1918): a visible cut's floor edge runs this far past the farthest member foot standing on the floor (M2: a foot exactly on the floor's edge stood over the falling void band, +3.05..+3.14 m at LGAV stations 77-80)
 toe_confirm_m         = 10.0   # §45 (19): ...and STAYS above it for this far outward (or to the backstop).  Without the confirmation a kerb, a sign gantry or one noisy DTM pixel inside the cut reads as the bank top
 
 [bridge]
@@ -767,6 +772,12 @@ fill_road_reach_m         = 100.0  # THE FILL RUNS TO THE ROAD (owner RULINGS 20
 frontage_hold             = true   # flat-pad spec §1 (owner RULINGS 2026-09-30f; 30k Q5 hold ON; 30r Q-111b option (1); #111): every minted platform is TESTED at the mint (planar/pad_blocks.py) and a unit that fails is CUT into flat blocks at its necks (<ref>/b<k>); each block's welded frontage is held at its flat datum in stage 1 (constraints/platform.frontage_hold_rows) and the object stage seats each block on its own floor; false = 29s contact-led tilt
 frontage_hold_margin_m    = 0.3    # flat-pad spec §2 (1): the DEM proxy's allowance in the mint-time feasibility test (= the §17 body float bar)
 low_level_min_step_m      = 3.0    # owner RULINGS 2026-10-19ai (#809; amends 30r): a held block whose pack unit has parts authored at least this far (one storey) below its frontage level gets a second, LOWER level over their footprint, tied to the block's datum by the ground's step within the object's storey (planar/low_level.py, <block>/p1, its riser <block>/p1#strip); landside roads meet it.  KATL terminal_F: frontage parts at y 0, landside parts at -13.  The same storey ABOVE the airside floor is a unit's UPPER storey (airport/unit_storey.py; owner answer 47 2026-10-20, #1101): a lot meeting the apron across it stays groundside (classify/storey_edge.py) and meets the pad's upper level <pad>/p1 (planar/low_level.plan_up).  LPHR terminal: floor y 0, forecourt parapet +6; the low region's DEM median must also lie this far under the high block's (#1115: EDDF T1's piers over level ground mint none; KATL 11.6 m down)
+level_min_m2              = 50.0   # spec beta12-seating-core §2.3, RULINGS 2026-12-07a (6) (PROVISIONAL, principle 19): a floor piece of the water-line reader (airport/underside_levels.water_law) founds a level from this area; ONE minimum floor area, to be measured from the captures (R1 census histogram); 12-04a (3)'s ~50 m2
+group_step_margin_m       = 1.0    # owner 2026-12-17T22:02Z (RULINGS 2026-12-17a AMENDED (2')): on a credible lidar DEM the ground PICKS a group step between the levels the files offer only when the candidate nearest the ground beats the runner-up by this much (m); inside it the files' choice stands (spec group-relative-heights §4.3 / Addendum A.1 (1): 1.0, not tuned)
+level_many_min_m2         = 250.0  # ... more than four lower heights in one group, and every upper level (s2d §4 D backstop, E3), read from this area (the old [building_pad] min_area_m2's 250)
+level_narrow_m            = 3.0    # ... a floor piece's parts narrower than this are no level (RULINGS 2026-12-05e (1))
+level_cells_min           = 50     # ... a group's root is its OWN read from this many seat cells (constraints/group_pads LEVEL_CELLS_MIN)
+contact_close_m           = 3.0    # THE PAD FOOTPRINT (owner RULINGS 2026-12-08q (1)-(3), 12-08p (A); PROVISIONAL until a built read, 12-07d principle 19): a group's root pad is the outline of where it comes down to its root (wall bottoms, column feet, a floor on the ground), closed across this (a door in a wall, the bay between two feet), the holes its own plan covers filled, never past its plan (airport/group_record._contact_footprint); an eave, a balcony or a canopy past its feet is no part of it
 split_level_wall_cover    = 0.5    # A SPLIT-LEVEL BUILDING (owner 2026-11-05: "closed at the upper level, at least one open or untextured wall on the lower level(s) that would be inside terrain; it gets a pad at the lower level so the upper level sits at the graded upper height"; airport/split_level.py, planar/split_level_pit.py): a wall side is CLOSED at a height where its wall faces cover at least this share of its length; a side open for low_level_min_step_m or more above the building's lowest closed floor, facing ground that stands at least half that step above the closed side's, is the OPEN side; the building is a pit cut to its lower floor, its floor following the open side's rim.  MEASURED SBSP Hangar1 (-23.6209, -46.6560): the side facing the apron is open from y 0 to 15.7, the other sides closed from y 0.  0 disarms
 split_level_probe_m       = 3.0    # ... read on the wall faces within this of the side's line (the footprint's rotated rectangle)
 split_level_back_cut_m    = 5.0    # ... THE BACK IS CUT DOWN (owner sim read 2026-11-05T23:55Z, SBSP/KLAX #1909: "the apron should extend up to the building face on the airside, while the outside retaining wall and building floors should be exposed by cutting the terrain down around the back"): the pit reaches this far outside every TALL side (walls down to the lower floor), its floor at the lower floor there; the open (airside) side stays the rim, held flush at the upper floor.  0 = the old pit (the footprint alone)
@@ -879,6 +890,8 @@ rim_protrusion_max_fraction = 0.05
 # object's own datum instead of the terrain.
 authored_depth_min_m = 2.5
 contact_band_m      = 1.0          # the ground-contact band half width: geometry above +this over the region is COVER (GROUND_CONTACT_BAND_HALF_WIDTH_M; founding spec §2.1); ALSO the seat's FACILITY depth (RULINGS 2026-09-05p): a member whose feet stand deeper than this below the built mesh never founds its anchor family and keeps its authored y (emit/rebake._facility; OTHH unit:21's sunken TerminalRoads/Parking lifted the 399-member terminal +1.888 m)
+level_standing_min  = 0.05         # PROVISIONAL (audit R7 principle 19; spec beta12-seating-core §2.3: measured at one positive site, the R1 census lists every piece within a factor of two). RULINGS 2026-12-05e (2)/f (4), spec one-seat-s2d §4 E4: a raised floor is a LEVEL only where at least this share of its cells lies under an upright rising more than a storey above it (a room standing on it); a roof or a bare slab reads none.  Measured (s2d scout): roofs 0-1 %, the PHLI terrace 8-16 %
+level_inside_max    = 0.5          # PROVISIONAL (as level_standing_min). spec one-seat-s2d §4 E5: a raised floor lying this share or more inside the group ground outline under it (touches lower than the floor less contact_band_m, closed by pad_frontage_m, holes filled) is a hall roof inside its own walls, never a level.  Measured: 0 % (PHLI terrace) and 100 % (HECA +17.08)
 footprint_close_m   = 2.0          # the below-grade union is morphologically closed at this (AT_GRADE_FOOTPRINT_CLOSE_M; 08-26)
 min_area_m2         = 1000.0       # DIAGNOSTIC ONLY (04i): v1's facility floor (TRENCH_SPINE_MIN_FOOTPRINT_AREA_M2; 08-26 recipe step 5); a basin under it is admitted and NOTED — it refused OTHH's six Drainage bowls (closed regions 54–544 m² under the 2.5 m clip), which the owner ruled a defect
 rim_sample_step_m   = 10.0         # R_est = the MEDIAN DEM sampled this far apart along the region ring (rim-flush spec §2.1 item 2; _BASIN_RIM_SAMPLE_STEP_M)
@@ -953,16 +966,11 @@ deck_datum          = "deck_top"   # a hard-deck object seats its deck TOP on th
 # THE PARTITION (v1 object_anchor.discover_object_pools / partition_structures, obj8_partition.contact_graph)
 pool_overlap_m      = 0.25         # placements whose placed solid footprints overlap within this pool (transitively) — a pool bounds the contact search (DSF_OBJECT_CONTACT_EPSILON_M: v1 pools by the same ε)
 contact_epsilon_m   = 0.25         # two welded parts within this of each other (3-D, surface to surface) are ONE structure (DSF_OBJECT_CONTACT_EPSILON_M)
-contact_weld_m      = 0.001        # two parts sharing a vertex POSITION to this are welded (v1 weld_parts / obj8_reader.VERTEX_WELD_DECIMALS = 3: the millimetre) — pass 1 of the contact graph, before any triangle test
-contact_narrow_budget = 400000     # point × triangle operations per part pair after which the pair cannot be proved apart and KEEPS its contact (obj8_partition.NARROW_PHASE_POINT_TRIANGLE_BUDGET; I-20 merge on doubt)
-contact_batch_rows  = 50000        # point × triangle rows stacked per numpy call in the narrow phase (a performance knob: memory ≈ rows × 200 B; smaller batches union contacts sooner, so more pairs skip as already joined)
 elevated_base_m     = 0.5          # a part whose lowest authored y is above this is ELEVATED: it never votes on the cut and inherits the cluster it contacts most (DSF_OBJECT_ELEVATED_BASE_M; v1 I-8)
 foot_samples_max    = 4            # RULINGS 2026-09-09s (2): a ground part's SEAT TARGET is the median over its own FEET of (mesh z at the foot - the foot's authored y); the feet are its lowest solid vertices within basin.contact_band_m of the component's own minimum, at most this many, spread by farthest-point over the plan (the plan carries them: 1 = the pre-09s single centroid sample)
 # THE CUT AND THE SEAT (per-cluster seating spec §3.2 / §4)
 cluster_seat_tolerance_m = 0.5     # a ground-to-ground contact edge whose two ends' seat targets differ by more than this is CUT; the connected components of what remains are the clusters (DSF_OBJECT_CLUSTER_SEAT_TOLERANCE_M)
 body_feet_span_m    = 100.0        # RULINGS 2026-09-10i (2): a BODY (one touching set of parts) wider than this must carry at least one MEASURED foot per that span; short of it the seat SAMPLES the design surface under every ground-contact part's footprint centroid and those samples join the median (LEMD k1: 4,202 parts over 982 m decided by ONE foot at -6.507 against neighbours +2.8).  0 = the pre-10i reading (whatever feet the body happens to have)
-plate_gap_max_m     = 4.0          # RULINGS 2026-09-10u (2): a free component (a roof / floor PLANE) with no carrier within the identity spacing joins the wall whose PLAN FOOTPRINT it overlaps and whose TOP lies within this of its own bottom - a roof over a wall top with an eave or parapet gap - instead of falling straight to the nearest carrier in 3-D (LEMD: 332 plate-above-wall pairs authored 0.5-4 m clear of their wall).  Beyond it, nearest as before (reported).  0 = the pre-10u pure-nearest fallback
-abutment_extent_min_m = 1.0        # owner RULINGS 2026-09-10ay (spec §17): the minimum plan EXTENT along which two parts of ONE ANCHOR PLANE (one plan unit: every placement of it carries the same anchor_z + agl, so their authored relation is exact) must MEET to ABUT - plan boxes within emit.identity.min_distinct_spacing_m on BOTH axes, meeting over at least this on one of them (a corner graze is not an abutment), authored z intervals within plate_gap_max_m, and NO epsilon-contact edge.  An abutment binds no body; it GROUPS the two bodies, which then take the SENIOR body's delta (largest plan footprint, then the most measured feet).  LEMD T4: the departures viaduct (Terminal4_green-STRT4, deck top +11.85) runs 2.24 m under the terminal kerb (Terminal4-LEMD01, bottom +14.09) it was authored to meet, with no contact edge at all - it was seated on its own piers and rose 6.77 m over the building; the strict plan-OVERLAP reading left its outer 4 bodies (end-to-end deck slabs, overlap 0) 0.60-0.83 m behind.  0 = the pre-10ay reading (no grouping)
 line_object_ratio   = 20.0         # RULINGS 2026-09-10bb (spec §16): a component is LINE-SHAPED when its plan-box DIAGONAL over its plan-area width (plan-projected triangle area / diagonal) exceeds this and its height is under line_object_max_h; a RESOURCE every genuine component of which is line-shaped, and which carries no structure seat, is a LINE OBJECT - a fence, a kerb, a jet-blast line, a light string.  It forms NO rigid body with what it touches, founds NO foot, and DRAPES (the segment seat below).  Measured at LEMD: the box-SIDES reading is refuted (Munoza-LEMDzaun is the whole perimeter in one component, box 4,463 x 2,583 m, ratio 1.7; the diagonal reading gives 3.4e6).  0 = the pre-10bb reading (no line class)
 line_object_max_h   = 6.0          # ...and low.  10bb proposed 3.0; REFUTED at LEMD - its fences stand 3.07-5.90 m (OldTerminal_FSX-ZAUN 5.90).  What keeps building walls out of the class is the whole-FILE test, not this number: per COMPONENT at 6 m, 4,207 of 9,423 LEMD ground parts classify (the T4 terminals' own walls among them); per FILE, 54 of 300 resources
 line_ribbon_min_panel_m = 1.5      # spec 2068 A3 R4 THE GROUND RIBBON: a zero-plan-width component reads its TALLEST COLUMN as its height (not its y extent) only when every column carries a foot and a head, the tallest is under line_object_max_h, the SHORTEST is over this, neither foot nor head climbs steeper than emit.design.bank_slope between two joined columns, and the lowest foot is at or under elevated_base_m - a fence that climbs a slope on its own panels.  Population (Fable review of l2068a2, 264 files the literal column reading flipped): literal 264, vertical hull 124, ribbon 90, ground ribbon 8 (LPPI lppi_terminal_10 + variant, Orbx KBVS fence x2, LICR Terminal_19, EGCC car_park_metal, KIND KHUPHU1A x2); nearest miss EGGW Fence2019 (foot slope 0.39)
@@ -1472,6 +1480,14 @@ connector_solid_gap_m = 20.0
 # collar is deleted); the value is the one it always had, the former
 # `platform_collar_max_m` 15 m x `emit.design.bank_slope` 0.33.
 connector_step_max_m = 4.95
+# owner RULINGS 2026-12-04g (1): a LONG THIN CONNECTOR is at least this many
+# times as long as it is wide (its long axis over its plan area per metre of
+# that axis); with (2) two ends in different units, (3) discrete supports,
+# (4) no floor and roof, and (5) held rigid it would leave a support or an end
+# off the ground (or its end clusters' own seats differ) by more than
+# [cockpit] visual_m, it is parted from its group (airport/connector_track.py).
+# 0 disarms the class.
+connector_thin_ratio = 8.0
 
 # ── §16g (10) (12) THE TWO PAD-ADMISSION GATES, PORTED FROM v1 ──────────
 # (issue #101; owner RULINGS 2026-10-02v (3), verbatim: "We definitely don't
@@ -1817,6 +1833,36 @@ plate_max_off_m    = 3.0    # C1: a plate whose median level stands further from
 pad_cover_min      = 0.5    # #2116 R2 G1: a footprint this share inside a governed group's follower plan mints no pad
 plate_gap_max_m    = 30.0   # #2116 R2 C1b: an open strip this wide or less between two ground-floor parts of one follower is a plate part
 
+[outline_groups]                    # owner RULINGS 2026-12-13a/b (spec docs/specs/outline-groups-spec-20261213.md §3.5): objects whose plan outlines overlap or touch are ONE rigid group; one key per number of the owner-reviewed prototype (frames/planoutline), the owner's map corrections land here
+outline_cell_m          = 0.25    # plan grid; shapes in cells that touch, corners included, are one group (prototype plan_groups.py CELL)
+vertical_face_area_m2   = 1e-4    # a face with less plan area is drawn as its plan line
+sheet_top_max_m         = 0.5     # a ground sheet's top stands no higher (authored y)
+sheet_thin_max_m        = 0.3     # a ground sheet is no thicker
+sheet_aspect_cap_m      = 1.0     # cap on the thickness [placement] isolated_sheet_max_aspect x length allows
+fence_min_len_m         = 30.0    # a mixed file's line component is a fence from this length
+fence_min_h_m           = 0.3     # a lower line is a kerb or a marking
+fence_base_max_m        = 1.5     # a line starting this high stands on a deck (a railing)
+wall_min_h_m            = 2.0     # a WALL FILE (airport/outline_walls; owner 2026-12-19 "the wall should mark the trench edge"): every component a standing slab at least this tall (classify/rules.toml [service] retaining_wall_min_height_m's figure) ...
+wall_min_len_m          = 10.0    # ... this long (retaining_wall_min_length_m's) ...
+wall_max_w_m            = 1.0     # ... and no thicker than this (retaining_wall_max_width_m's) ...
+wall_w_per_h            = 0.5     # ... or than this share of its height (retaining_wall_thick_width_per_height's)
+passage_h_m             = 4.0     # a deck on piers this tall, underside to top, is a closed passage (a floor, a 3 m storey and a roof), no track: KPHX corridors 5.4-11 m, skytrain decks 1.5-3.3 m
+link_grid_m             = 1.0     # the link test's grid (prototype links.py F = 4 cells)
+link_half_width_m       = 6.0     # a link is under 12 m wide (13a first pass)
+link_min_gap_m          = 30.0    # a link is over 30 m long (13a first pass)
+link_group_min_m2       = 800.0   # smaller groups are not tested for links
+link_core_min_m2        = 1000.0  # a building's core is at least this large ...
+link_core_min_radius_m  = 10.0    # ... with an inner radius of at least this
+link_touch_m            = 2.0     # a thin region reaches a building within this (5 x 5 dilation)
+link_ring_m             = 5.0     # a building's need is read on this ring inside its edge
+link_level_grid_m       = 5.0     # the grid of the pack's own level
+link_level_piece_max_m2 = 2500.0  # larger pieces (plan box) do not vote for the pack's level
+stray_reach_m           = 30.0    # 13d (2) loose piece: a group of one file's bodies rides that file's largest group only within this plan distance (link grid); farther it is a thing of its own unless its file's own deck (a RAILING line) reaches it (a bridge's piers, KATL katl414 33 m spans; lbridgegrp) (an approach-light bar, a taxi sign, a car of a car-park file: LGAV g4155 welded 121 bodies over 2.9 km), its own group on its own ground (13f (2)); the link law's link_min_gap_m: farther apart, two things
+railing_links           = false   # 13a first pass: a railing on a deck moves with the group it stands in and links nothing; true = a body, as the prototype drew it
+light_contents          = true    # spec §2.4: a light-only object inside ONE group's outline moves with that group
+frame                   = "flat"  # spec §3.4 (owner question 1, lane L2): "flat" = the pack's own relative heights inside a group; "drawn" = each family on our ground under its own anchor
+pad_outline             = true    # EXPERIMENT KNOB (spec group-pads-respec-20261214 R7; RULINGS 2026-12-13b, 14a, 14b), removed once adjudicated: a group's outline beyond every root pad is extra pad pieces of its cluster, kept [design] pad_frontage_m + [building_pad] frontage_near_miss_m off the airside (geom/outline_pads); false = the root pads alone
+
 [deck_gen]                          # spec docs/specs/2123.md Part A (#2123; owner RULINGS 2026-11-16y): a taxiway over a road the pack draws only as pavement gets a GENERATED deck
 max_cover_m       = 100.0   # A1 (3) / Q2: a road covered longer than this is a tunnel (its covered length, not the deck's)
 bearing_m         = 2.0     # A2: the cut grows by this before the pavement over it is read
@@ -1842,8 +1888,6 @@ lod_m             = 6000.0  # A2: draw distance
 light_spacing_m   = 15.0    # Q4: OBJ8 taxi_g / taxi_g_rev every this many metres on the deck
 concrete_pol      = "lib/airport/pavement/concrete_4D.pol"      # #2132 (owner 2026-11-17 "realistic concrete, with dirt and tire marks ... reference some laminar texture resources the user will already have installed"): the slab is drawn in this X-Plane pavement page's own art (its TEXTURE, TEXTURE_NORMAL and SCALE), linked from the user's install like the cliff overlay (airport/deck_skin); unresolved -> the generated atlas
 line_lib          = "lib/airport/lines/1_single_taxi.lin"        # #2141 (3) ("use X-Plane line types if possible"): the dropped apt.dat lines drawn on the deck in the install's own line pages (this page's folder, <type>_*.lin; airport/deck_line_art); unresolved -> the generated atlas
-film_lift_m       = 0.001   # owner 2026-11-20T15:17Z (lane lcross20): "Markings like wear, tire tracks, and painted lines need to be as close as possible to the pavement so they don't float, but still draw on top ... try only 1mm if we can't get them to actually paint on the object" -- the pack author's films (airport/deck_author_art) 1 mm over the top; they draw on top by DRAW ORDER (each overlay a separate OBJ in ATTR_layer_group objects 1 / 2 after the slab, airport/deck_objects _FILM_LAYER), not by height (was 0.02, #2183 (2))
-paint_lift_m      = 0.001   # owner 2026-11-20T15:17Z (lane lcross20): the paint, lines and marks 1 mm over the top, over the films by draw order (ATTR_layer_group objects 2), their layers in batch order at one height (was 0.03, layers 0.01 m apart)
 slab_m            = 0.25    # #2132 structure (spec 2132-design section 4; owner 2026-11-17 "kerb only (0.30 x 0.40 m, side edges), no blast screen"; airport/deck_structure): the slab under the top
 beam_spacing_m    = 2.4     # beams along the route, one every this across it
 beam_width_m      = 0.9

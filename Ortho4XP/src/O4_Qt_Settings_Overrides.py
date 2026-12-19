@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import O4_Qt_Row_Glyphs as GLYPHS
 from O4_Qt_Icon_Button import ICON_PT, FlatButton
+import O4_Qt_Theme as THEME
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -53,8 +54,8 @@ def section_header(title: str) -> QWidget:
     ``.label`` is the title."""
     box = QWidget()
     lay = QVBoxLayout(box)
-    lay.setContentsMargins(0, 14, 0, 0)
-    lay.setSpacing(2)
+    lay.setContentsMargins(*THEME.margins(0, "group", 0, 0))
+    lay.setSpacing(THEME.space("line"))
     label = QLabel("<b>%s</b>" % title)
     label.setTextFormat(Qt.RichText)
     lay.addWidget(label)
@@ -78,13 +79,13 @@ class OverridesSection(QWidget):
         self._sync_twin = sync_twin          # row -> None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(2)
+        lay.setSpacing(THEME.space("line"))
         self._body = QVBoxLayout()
         self._body.setContentsMargins(0, 0, 0, 0)
-        self._body.setSpacing(2)
+        self._body.setSpacing(THEME.space("line"))
         lay.addLayout(self._body)
         buttons = QHBoxLayout()
-        buttons.setContentsMargins(6, 4, 6, 4)
+        buttons.setContentsMargins(*THEME.margins("related", "tight", "related", "tight"))
         self.reset_all_button = QPushButton(RESET_ALL_TEXT)
         self.reset_all_button.setAutoDefault(False)
         self.reset_all_button.clicked.connect(

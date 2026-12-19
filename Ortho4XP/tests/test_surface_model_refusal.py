@@ -3,14 +3,13 @@ at its blunders (:mod:`elevation_access.surface_model_refusal`)."""
 import types
 
 import numpy
-from shapely.geometry import box
-
 import O4_Airport_Elevation_Insets as INSETS
 from elevation_access.surface_model_refusal import (
     BLUNDER_M,
     _blunder_cells,
     refuse_surface_model_cells,
 )
+from shapely.geometry import box
 
 ND = -32768.0
 # 1 m per degree both ways: the synthetic frames below are in metres.

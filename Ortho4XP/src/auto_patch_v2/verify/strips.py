@@ -53,6 +53,8 @@ import typing as _t
 from ..constraints.geometry import (longitudinal_runs, point_in_rect_ring,
                                     principal_axis, rect_ring)
 from ..constraints.end_lip import nonrunway_pavement_roles, pavement_edge_junction
+from ..constraints.resa_cross_fall import (cross_fall_breaches, cross_fall_governed,
+                                           end_box_frame, resa_cross_cap, ridge_tol_m)
 from ..constraints.strips import (end_pair_bounds, end_transect_foot, end_transect_pairs,
                                   pavement_ring_vertices, strip_longitudinal_pairs)
 from shapely.geometry import Point as _ShPoint
@@ -67,13 +69,15 @@ from .frame import Patch, Row, Shape, pair_side, row
 from .runway_witness import (published_code_letter, published_code_number,
                              published_end_classes, published_end_profiles,
                              published_status)
-from .no_step import rate_breaches
-from .steps import WallSteps
+from ..model.planar import is_portal_foot_ref
+from .no_step import rate_breaches, rate_excess_m
+from .steps import STEP_MIN_GRADE, covered_rate, patch_walls
+from .keepout import ZONE_REF_PREFIX, weld_tol_m
 
 __all__ = ["groups", "published_slabs", "end_groups", "strip_longitudinal", "strip_arc", "resa_transverse",
            "runway_end_skirt", "raoa", "adjacent_ground_tear", "strip_seam_tear", "strip_transverse",
            "runway_edge_tie", "TiePoint", "TieEdge", "TieHit",
-           "natural_shore_geometry", "road_cap_geometry"]
+           "natural_shore_geometry", "road_cap_geometry", "portal_foot_ids"]
 
 FAMILY_STRIP_TRANSVERSE = "strip_transverse"
 RUNWAY_FAMILY = ("runway", "runway_crossing")
@@ -230,7 +234,7 @@ def runway_edge_tie(points: _t.Iterable[TiePoint], edges: _t.Sequence[TieEdge],
 #: The census's seam-tear knobs (``strip_seam_law``): the instrument's own.
 SEAM_RADIUS_M = 6.0
 SEAM_MIN_STEP_M = 1.0
-SEAM_MIN_GRADE = 0.5
+SEAM_MIN_GRADE = STEP_MIN_GRADE
 SEAM_MIN_DISTANCE_M = 0.01
 TEAR_MAX_EDGE_M = 1.0
 TEAR_MIN_JUMP_M = 1.0
@@ -354,9 +358,9 @@ def end_groups(p: Patch):
     law = p.law
     slabs = published_slabs(p.publication.get("runway_axes"), p.to_m)
     out = []
-    for rings, unit, code, L, letter, a, b in groups(p):
-        ref = next((sh.ref for sh in p.shapes if sh.role == "runway"
-                    and point_in_rect_ring(sh.xy[0][0], sh.xy[0][1], rings[0])), None)
+    # the runway's OWN ref (#2434: a ref guessed from a first vertex in the
+    # rectangle picks a crossing runway's)
+    for ref, rings, unit, code, L, letter, a, b in groups(p, with_ref=True):
         slab = slabs.get(ref) if ref else None
         if slab is not None:
             a, b, width = slab
@@ -377,6 +381,21 @@ def _strips(p: Patch) -> list[Shape]:
     return [sh for sh in p.shapes if sh.role == "graded_strip" and len(sh.ids) >= 2]
 
 
+def _station_inside(p: Patch, x: float, y: float, ring) -> bool:
+    """IS ``(x, y)`` A STATION OF THE STRIP FOOTPRINT ``ring``?  The oracle's
+    ONE predicate (``check_grade._strip_station_inside``, issue #116):
+    EPSILON-INCLUSIVE, because the zone band's rim vertices sit on the
+    footprint's boundary by construction (up to ~0.5 m off it after the
+    identity snap) and a margin-0 test decides each on the last bit of the
+    frame arithmetic.  MEASURED CYXY (lane lcyxytwin, bec98b0a3): margin 0
+    read ``strip_longitudinal`` 10 / ``strip_arc`` 0 / ``strip_transverse``
+    50 / ``runway_end_skirt`` 35 against the oracle's 58 / 19 / 32 / 40; this
+    predicate reads 58 / 19 / 32 / 40 on the same surface.  The tolerance is
+    :func:`keepout.weld_tol_m` (``SHARED_VERTEX_TOL_M``, the oracle's
+    ``STRIP_STATION_BOUNDARY_EPS_M``)."""
+    return point_in_rect_ring(x, y, ring, -weld_tol_m(p))
+
+
 def _pavement_ids(p: Patch) -> frozenset[int]:
     """The generator's own pavement population (``constraints.strips.
     pavement_ring_vertices``, RULINGS 2026-09-05ae(3))."""
@@ -390,8 +409,22 @@ def _nonrunway_pavement_ids(p: Patch) -> frozenset[int]:
     return frozenset(v for sh in p.shapes if sh.role in roles for v in sh.vertex_ids)
 
 
+def portal_foot_ids(rings: _t.Iterable[tuple[object, _t.Iterable]]) -> set:
+    """The node ids only a portal's wall foot carries (``rings``: every
+    ring's ``(ref, ids)``) -- ``model.planar.portal_foot_vertices`` read off
+    the patch: ground pinned on the cut's floor behind the portal, which no
+    strip slope governs (``constraints/zones.strip_transverse``)."""
+    foot: set = set()
+    other: set = set()
+    for ref, ids in rings:
+        (foot if is_portal_foot_ref(ref) else other).update(ids)
+    return foot - other
+
+
 def strip_longitudinal(p: Patch) -> list[Row]:
     law = p.law
+    walls = patch_walls(p)
+    feet = portal_foot_ids((sh.ref, sh.ids) for sh in p.shapes)
     q = law.tables.emit.instrument.coarse_noise_m
     pav = _pavement_ids(p)
     owned = _nonrunway_pavement_ids(p)
@@ -405,14 +438,17 @@ def strip_longitudinal(p: Patch) -> list[Row]:
             continue
         for sh in _strips(p):
             # ONE population with the generator (05ae-3)
-            for i, j, ds in strip_longitudinal_pairs(sh.ids, sh.xy, unit, rings[0], pav, owned):
+            for i, j, ds in strip_longitudinal_pairs(sh.ids, sh.xy, unit, rings[0], pav, owned,
+                                                     margin=-weld_tol_m(p)):
                 site = tuple(sorted((tuple(round(c, 3) for c in sh.xy[i]),
                                      tuple(round(c, 3) for c in sh.xy[j]))))
                 if site in seen or _in_bank(bank, sh.xy[i], sh.xy[j]):
                     continue
                 seen.add(site)
                 dz = abs(sh.z[j] - sh.z[i])
-                if dz <= cap * ds + q:
+                if dz <= cap * ds + q or sh.ids[i] in feet or sh.ids[j] in feet \
+                        or walls.covers(sh.xy[i], sh.z[i], sh.xy[j], sh.z[j],
+                                        STEP_MIN_GRADE):
                     continue
                 out.append(row("strip_longitudinal", ("graded_strip",) * 2,
                                p.side("graded_strip"), dz, 100 * dz / ds, 100 * cap,
@@ -422,6 +458,8 @@ def strip_longitudinal(p: Patch) -> list[Row]:
 
 def strip_arc(p: Patch) -> list[Row]:
     law = p.law
+    walls = patch_walls(p)
+    feet = portal_foot_ids((sh.ref, sh.ids) for sh in p.shapes)
     q = law.tables.emit.instrument.coarse_noise_m
     owned = _nonrunway_pavement_ids(p)
     bank = natural_shore_geometry(p.publication.get("natural_shore"), p.to_m, law)
@@ -432,7 +470,7 @@ def strip_arc(p: Patch) -> list[Row]:
         # yielded curves
         rate = strip_arc_rate_per_m(law, p.runway_curve_k(ref))
         for sh in _strips(p):
-            inside = [point_in_rect_ring(x, y, rings[0]) for x, y in sh.xy]
+            inside = [_station_inside(p, x, y, rings[0]) for x, y in sh.xy]
             if not any(inside):
                 continue
             for run in longitudinal_runs(sh.xy, unit, inside):
@@ -446,6 +484,11 @@ def strip_arc(p: Patch) -> list[Row]:
                             (sh.ids[A], sh.ids[B], sh.ids[C]), owned) or _in_bank(
                             bank, sh.xy[A], sh.xy[B], sh.xy[C]):
                         continue
+                    if feet.intersection((sh.ids[A], sh.ids[B], sh.ids[C])) or covered_rate(
+                            walls, (sh.xy[A], sh.xy[B], sh.xy[C]), (sh.z[A], sh.z[B], sh.z[C]),
+                            (dp, dn), allowed + q * (1.0 / dp + 1.0 / dn)
+                            + law.tables.emit.materiality.grade):
+                        continue      # the portal's wall foot; a declared wall's step
                     seen.add(site)
                     out.append(row("strip_arc", ("graded_strip",) * 2, p.side("graded_strip"),
                                    abs(sh.z[C] - sh.z[A]), 100 * change, None,
@@ -456,7 +499,6 @@ def strip_arc(p: Patch) -> list[Row]:
 def resa_transverse(p: Patch) -> list[Row]:
     law = p.law
     q = law.tables.emit.instrument.coarse_noise_m
-    rs = law.ruleset
     out: list[Row] = []
     # ROAD CAP GOVERNS (owner RULINGS 2026-10-02ag (2)): the published set
     cap_geom = end_exempt_geometry(p.publication.get("road_cap_governs"),
@@ -468,7 +510,7 @@ def resa_transverse(p: Patch) -> list[Row]:
         for sh in _strips(p):
             for ring_idx in (1, 2):
                 ring = rings[ring_idx]
-                inside = [point_in_rect_ring(x, y, ring) for x, y in sh.xy]
+                inside = [_station_inside(p, x, y, ring) for x, y in sh.xy]
                 if not any(inside):
                     continue
                 for i in range(len(sh.xy) - 1):
@@ -485,11 +527,7 @@ def resa_transverse(p: Patch) -> list[Row]:
                     s_mid = 0.5 * ((sh.xy[i][0] + sh.xy[j][0] - 2 * a0[0]) * ux
                                    + (sh.xy[i][1] + sh.xy[j][1] - 2 * a0[1]) * uy)
                     beyond = abs(s_mid) if ring_idx == 1 else max(0.0, s_mid - L)
-                    near = rs.end_skirt.near_zone_m
-                    if near is not None and beyond <= near and rs.resa.transverse_near_max:
-                        cap = rs.resa.transverse_near_max.value(None, letter)
-                    else:
-                        cap = rs.resa.transverse_max
+                    cap = resa_cross_cap(law, beyond, letter)
                     if not cap:
                         continue
                     dz = abs(sh.z[j] - sh.z[i])
@@ -498,6 +536,73 @@ def resa_transverse(p: Patch) -> list[Row]:
                     out.append(row("resa_transverse", ("graded_strip",) * 2,
                                    p.side("graded_strip"), dz, 100 * dz / across,
                                    100 * cap, across, sh.xy[i], sh.xy[j], sh.key, sh.key))
+    return out + _cross_fall_reading(p, cap_geom)
+
+
+def _cross_fall_frames(p: Patch, ref, rings, unit, L, a0, road) -> dict:
+    """Per end box ``ring_idx``: ``(stations, ridge, span, z)`` in the
+    generator's reading (``constraints.strips._cross_fall_frame``, the
+    shared :func:`..constraints.resa_cross_fall.end_box_frame`) — strip
+    vertices off pavement and off the exempt set beyond the end; the runway
+    end edge's pieces keyed ``("e", i, 0|1)``."""
+    ux, uy = unit
+    m = p.law.tables.emit.identity.min_distinct_spacing_m
+    pav = _pavement_ids(p)
+    edges = _runway_end_edges(p, ref, a0, unit, L, m) if ref else []
+
+    def t_of(xy) -> float:
+        return -(xy[0] - a0[0]) * uy + (xy[1] - a0[1]) * ux
+    out = {}
+    for ring_idx in (1, 2):
+        st: dict = {}
+        z: dict = {}
+        for sh in _strips(p):
+            for k, v in enumerate(sh.ids):
+                if v in pav or v in st:
+                    continue
+                x, y = sh.xy[k]
+                if not _station_inside(p, x, y, rings[ring_idx]) or road((x, y)):
+                    continue
+                s_ = (x - a0[0]) * ux + (y - a0[1]) * uy
+                d = max(0.0, -s_) if ring_idx == 1 else max(0.0, s_ - L)
+                if d > 0.0:
+                    st[v] = (d, t_of((x, y)))
+                    z[v] = sh.z[k]
+        pieces = []
+        for i, (xa, za, xb, zb, end) in enumerate(edges):
+            if end == ring_idx:
+                z[("e", i, 0)], z[("e", i, 1)] = za, zb
+                pieces.append((("e", i, 0), t_of(xa), ("e", i, 1), t_of(xb)))
+        ridge, span = end_box_frame(st, pieces, ridge_tol_m(p.law))
+        out[ring_idx] = (st, ridge, span, z)
+    return out
+
+
+def _cross_fall_reading(p: Patch, cap_geom) -> list[Row]:
+    """THE CROSS-FALL read on the built surface (owner RULINGS 2026-12-11b
+    (2); :func:`..constraints.resa_cross_fall.cross_fall_breaches`): every
+    end-box station off the ridge against the ridge at its own station,
+    over ``cap·|t|`` — family ``resa_transverse``, reading ``cross_fall``,
+    in the engine's metric."""
+    p, back = p.in_metric_frame()
+    law = p.law
+    q = law.tables.emit.instrument.coarse_noise_m
+    tol = ridge_tol_m(law)
+    face_of = {v: sh.key for sh in _strips(p) for v in sh.ids}
+
+    def road(xy) -> bool:
+        return cap_geom is not None and cap_geom.covers(_ShPoint(*back(xy)))
+    out: list[Row] = []
+    for ref, rings, unit, _code, L, letter, a0, _b in end_groups(p):
+        for st, ridge, _span, z in _cross_fall_frames(p, ref, rings, unit, L, a0,
+                                                      road).values():
+            for v, _d, t, dz, cap in cross_fall_breaches(law, st, ridge, z, letter, q, tol):
+                xy = back(p.xy[v])
+                r = row("resa_transverse", ("graded_strip",) * 2, p.side("graded_strip"),
+                        abs(dz), 100 * dz / abs(t), 100 * cap / abs(t), abs(t), xy, xy,
+                        face_of.get(v), face_of.get(v))
+                r["reading"] = "cross_fall"
+                out.append(r)
     return out
 
 
@@ -626,10 +731,16 @@ def runway_end_skirt(p: Patch) -> list[Row]:
             return max(0.0, -s) if ring_idx == 1 else max(0.0, s - L)
 
         def rect_of(end, x, y):
-            return point_in_rect_ring(x, y, rings[end])
+            return _station_inside(p, x, y, rings[end])
 
         edges = _runway_end_edges(p, ref, a0, unit, L, m) if ref else []
-        # the TRANSECT pairs (``constraints.strips.end_transect_pairs``)
+        # 12-11b (2): a station the CROSS-FALL governs has no corner chord
+        # (``constraints.strips._end_feet``; ``resa_cross_fall``)
+        governed = set()
+        for st_, ridge_, span_, _z in _cross_fall_frames(p, ref, rings, unit, L, a0,
+                                                         road).values():
+            governed |= cross_fall_governed([(v, d, t) for v, (d, t) in st_.items()],
+                                            ridge_, span_, ridge_tol_m(law))
         for ring_idx in (1, 2):
             st: dict = {}
             for sh in _strips(p):
@@ -637,7 +748,7 @@ def runway_end_skirt(p: Patch) -> list[Row]:
                     if v in pav or v in st:
                         continue
                     x, y = sh.xy[k]
-                    if not point_in_rect_ring(x, y, rings[ring_idx]) or road((x, y)):
+                    if not _station_inside(p, x, y, rings[ring_idx]) or road((x, y)):
                         continue
                     d = beyond((x, y), ring_idx)
                     if d <= 0.0:
@@ -675,7 +786,7 @@ def runway_end_skirt(p: Patch) -> list[Row]:
                                xy, xy, key, key))
         for sh in _strips(p):
             for ring_idx in (1, 2):
-                inside = [point_in_rect_ring(x, y, rings[ring_idx]) for x, y in sh.xy]
+                inside = [_station_inside(p, x, y, rings[ring_idx]) for x, y in sh.xy]
                 if not any(inside):
                     continue
                 for run in longitudinal_runs(sh.xy, unit, inside):
@@ -713,13 +824,14 @@ def runway_end_skirt(p: Patch) -> list[Row]:
                                 continue      # a pavement station, or one another law levels
                             seen.add(site)
                             out.append(end_row(FAMILY_RUNWAY_END_SKIRT, ("graded_strip",) * 2,
-                                           p.side("graded_strip"), abs(sh.z[C] - sh.z[A]),
+                                           p.side("graded_strip"),
+                                           rate_excess_m(change, allowed, dp, dn),
                                            100 * change, None, 0.5 * (dp + dn),
                                            sh.xy[A], sh.xy[C], sh.key, sh.key))
             if not edges:
                 continue
             for k, v in enumerate(sh.ids):
-                if v in pav or road(sh.xy[k]):
+                if v in pav or v in governed or road(sh.xy[k]):
                     continue
                 x, y = sh.xy[k]
                 foot = end_chord_foot(x, y, edges, rect_of)
@@ -768,7 +880,7 @@ def raoa(p: Patch) -> list[Row]:
             ring = [(thr[0] + ux * s + px * t, thr[1] + uy * s + py * t) for (s, t) in corners]
             ring.append(ring[0])
             for sh in _strips(p):
-                idx = [i for i, (x, y) in enumerate(sh.xy) if point_in_rect_ring(x, y, ring)]
+                idx = [i for i, (x, y) in enumerate(sh.xy) if _station_inside(p, x, y, ring)]
                 if len(idx) < 3:
                     continue
                 s = [sh.xy[i][0] * ux + sh.xy[i][1] * uy for i in idx]
@@ -832,8 +944,12 @@ def adjacent_ground_step(p: Patch) -> list[Row]:
     if ck is None:
         return []
     step_m, cliff = ck
+    walls = patch_walls(p)
     out: list[Row] = []
-    for sh in _strips(p):
+    # keyed on the zone ref, as the oracle is: a ``fill_bank`` ring is a
+    # graded strip too, but a bank, not an adjacent-ground face (CYXY: 32
+    # of 46 rows were fill-bank steps the oracle never reads)
+    for sh in (s for s in _strips(p) if s.ref.startswith(ZONE_REF_PREFIX)):
         n = len(sh.ids)
         for i in range(n):
             j = (i + 1) % n
@@ -843,7 +959,7 @@ def adjacent_ground_step(p: Patch) -> list[Row]:
             if de <= step_m:
                 continue
             g = de / d if d > 1e-9 else float("inf")
-            if g <= cliff:
+            if g <= cliff or walls.covers(sh.xy[i], sh.z[i], sh.xy[j], sh.z[j]):
                 continue
             out.append(row("adjacent_ground_step", ("graded_strip",) * 2,
                            p.side("graded_strip"), de, 100 * g, None, d,
@@ -862,6 +978,7 @@ def _cockpit(p: Patch):
 
 def strip_seam_tear(p: Patch) -> list[Row]:
     strips = _strips(p)
+    walls = patch_walls(p)
     pts: list[tuple[float, float, float, int, int]] = []
     for sh in strips:
         for k, vid in enumerate(sh.ids):
@@ -885,7 +1002,8 @@ def strip_seam_tear(p: Patch) -> list[Row]:
                     if d > SEAM_RADIUS_M:
                         continue
                     de = abs(z2 - z)
-                    if de <= SEAM_MIN_STEP_M or de / max(d, SEAM_MIN_DISTANCE_M) < SEAM_MIN_GRADE:
+                    if de <= SEAM_MIN_STEP_M or de / max(d, SEAM_MIN_DISTANCE_M) < SEAM_MIN_GRADE \
+                            or walls.covers((x, y), z, (x2, y2), z2):
                         continue
                     # THE ROW CARRIES THE PAIR MIDPOINT (spec §32 (3);
                     # RULINGS 2026-09-12ag) — the twin of
@@ -946,8 +1064,10 @@ def strip_transverse(p: Patch) -> list[Row]:
     # the lateral extent is the class's own zone-2 half width
     axes: dict[str, tuple] = {}
     widths = {ref: w for ref, w in _runway_widths(p).items()}
-    for rings, unit, _code, L, _letter, a, _b in groups(p):
-        ref_ = _ref_of(p, rings)
+    # keyed by the runway's OWN ref (#2434: a crossing runway's first
+    # vertices lie in the other's rectangle, and a ref guessed from them
+    # swapped KBIL's axes — ``check_grade``'s frame keys by ref too)
+    for ref_, _rings, unit, _code, L, _letter, a, _b in groups(p, with_ref=True):
         axes[ref_] = (a, unit, L, widths.get(ref_, 0.0),
                       published_status(p.publication.get("runway_axes"), ref_))
     edges: list[TieEdge] = []
@@ -968,8 +1088,7 @@ def strip_transverse(p: Patch) -> list[Row]:
     road_cap = road_cap_geometry(p.publication.get("road_cap_governs"), p.to_m, law)
     for h in runway_edge_tie(pts, edges, axes, law, q, edge_tol,
                              natural_shore=shore, road_cap=road_cap,
-                             declared_walls=WallSteps(p.publication.get("terrace_joints"),
-                                                      p.to_m)):
+                             declared_walls=patch_walls(p)):
         role = str(h.label)
         r = row(FAMILY_STRIP_TRANSVERSE, (role, "runway"),
                 p.side(role) if role in law.tables.precedence.roles else p.side("graded_strip"),
@@ -979,15 +1098,6 @@ def strip_transverse(p: Patch) -> list[Row]:
         out.append(r)
     out.sort(key=lambda r: -r["magnitude_m"])
     return out
-
-
-def _ref_of(p: Patch, rings) -> str:
-    """The runway ref whose ``runway`` rings lie in ``rings[0]`` (the
-    lateral rectangle ``groups`` built from them)."""
-    for sh in p.shapes:
-        if sh.role == "runway" and all(point_in_rect_ring(x, y, rings[0]) for x, y in sh.xy[:3]):
-            return sh.ref
-    return ""
 
 
 def road_cap_geometry(points_ll, to_m, law):

@@ -10,13 +10,12 @@ one it replaces, bit for bit.
 from __future__ import annotations
 
 import numpy as np
-from shapely.geometry import Point, Polygon
-
 from auto_patch_v2.airport import wall_class
 from auto_patch_v2.airport.dem_production import _BakedTile
 from auto_patch_v2.model.frame import Frame
 from auto_patch_v2.planar import low_level as _ll
 from auto_patch_v2.planar.low_level import unit_share
+from shapely.geometry import Point, Polygon
 
 FRAME = Frame("TEST", (33.64, -84.42), 16)
 
@@ -115,10 +114,9 @@ def test_the_wall_class_reading_is_held_per_census(monkeypatch):
 
 
 def test_floor_pads_pre_selection_equals_on():
-    from shapely.strtree import STRtree
-
     from auto_patch_v2.airport.unit_storey import _on
     from auto_patch_v2.classify.floor_yard import _on_near
+    from shapely.strtree import STRtree
     rng = np.random.default_rng(13)
     parts = [(_Obj(base_y=float(k)),
               Point(*rng.uniform(0.0, 500.0, 2)).buffer(rng.uniform(2, 40), 2))

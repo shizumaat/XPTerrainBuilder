@@ -25,6 +25,7 @@ pytest.importorskip("PySide6")
 
 import O4_Activity_Order as ACTORDER  # noqa: E402
 import O4_Qt_GUI as GUI  # noqa: E402
+import O4_Qt_Theme as THEME  # noqa: E402
 import O4_Qt_Tile_Failures as QTFAIL  # noqa: E402
 import O4_Tile_Failures as FAIL  # noqa: E402
 from o4_engine import events as EV  # noqa: E402
@@ -123,8 +124,8 @@ def test_finished_rows_stay_dimmed_in_finish_order(window):
     assert _layout_order(
         window, ACTORDER.COMPLETED) == [WARNED, PLAIN, LAST]
     for tile in (WARNED, PLAIN, LAST):
-        # Built rows: the dimmed gray brightened toward white (#1542).
-        assert GUI.COMPLETED_TITLE_COLOR in _title(window, tile).styleSheet()
+        # Built rows: fainter than a finished row (#1542).
+        assert _title(window, tile).property(THEME.ROLE_PROPERTY) == GUI.COMPLETED_TITLE_ROLE
     # Nothing is left in Activity once the run is over.
     assert window.activity_list.activity_item.isHidden()
     assert not window.activity_list.completed_item.isHidden()
@@ -156,7 +157,7 @@ def test_the_warning_status_is_gold_and_reopens_the_dialog(window,
     _three_tile_run_one_warned(window)
     status = window._tile_rows[WARNED][1]
     assert status.text() == QTFAIL.BUILT_WITH_WARNINGS
-    assert GUI.WARNING_COLOR in status.styleSheet()
+    assert status.property(THEME.ROLE_PROPERTY) == "warning"
     assert status.is_clickable()
     assert not window._tile_rows[PLAIN][1].is_clickable()
     assert window._tile_rows[PLAIN][1].text() == "done ✓"
@@ -185,12 +186,12 @@ def test_a_newly_queued_tile_goes_below(window):
     window._start_run([NEW], dict(SETTINGS))
     assert _layout_order(window)[0] == NEW  # the only live row
     assert set(window._tile_rows) == {WARNED, PLAIN, LAST, NEW}
-    assert _title(window, NEW).styleSheet() == ""
+    assert not _title(window, NEW).property(THEME.ROLE_PROPERTY)
     # Building a finished tile again appends it below NEW, live.
     window._queue_into_running_build_now(
         [PLAIN], "BI", 15, True, True, False)
     assert _layout_order(window) == [NEW, PLAIN]
-    assert _title(window, PLAIN).styleSheet() == ""
+    assert not _title(window, PLAIN).property(THEME.ROLE_PROPERTY)
     assert window._tile_rows[PLAIN][1].text() == "queued"
     # The run report and the retry list describe this run only.
     window._on_tile_state(EV.TileState(
@@ -200,22 +201,19 @@ def test_a_newly_queued_tile_goes_below(window):
 
 
 def test_a_done_row_is_compact(window):
-    """#1542: a built tile's row is its title, brightened 50 % toward
-    white, then "done" and its clock -- no bar, no steps.  #1537: the
-    list's own selection shows it selected."""
-    from PySide6.QtGui import QColor
+    """#1542: a built tile's row is its title, fainter than a finished
+    row's (the Mac's completedTitle: tertiary), then "done" and its clock
+    -- no bar, no steps.  #1537: the list's own selection shows it
+    selected."""
     _three_tile_run_one_warned(window)
     bar, status, row, _cancel, clock = window._tile_rows[PLAIN]
     assert bar.isHidden()
     assert row.findChild(QLabel, "tile_steps").isHidden()
     assert status.text().startswith("done")
     assert not clock.isHidden()
-    assert GUI.COMPLETED_TITLE_COLOR in _title(window, PLAIN).styleSheet()
-    gray, mid = QColor(GUI.FINISHED_TITLE_COLOR), QColor(
-        GUI.COMPLETED_TITLE_COLOR)
-    for a, b in ((gray.red(), mid.red()), (gray.green(), mid.green()),
-                 (gray.blue(), mid.blue())):
-        assert abs(b - (a + 255) / 2) <= 1
+    title = _title(window, PLAIN)
+    assert title.property(THEME.ROLE_PROPERTY) == GUI.COMPLETED_TITLE_ROLE == "tertiary"
+    assert GUI.FINISHED_TITLE_ROLE == "secondary"
     window.map.set_selection([PLAIN, WARNED])
     assert window.activity_list.selected_tiles() == {PLAIN, WARNED}
 
@@ -226,7 +224,7 @@ def test_a_requeued_done_row_grows_back(window):
     bar, _status, row, _cancel, _clock = window._tile_rows[PLAIN]
     assert not bar.isHidden()
     assert not row.findChild(QLabel, "tile_steps").isHidden()
-    assert "color" not in _title(window, PLAIN).styleSheet()
+    assert not _title(window, PLAIN).property(THEME.ROLE_PROPERTY)
 
 
 # ─── #1556: the Completed section ──────────────────────────────────────────

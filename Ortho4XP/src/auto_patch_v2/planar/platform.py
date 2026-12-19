@@ -33,6 +33,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
+import shapely
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -187,11 +188,14 @@ def _shell_held(pr, P, tree, air_polys, near: float, dem, slope_max: float, plat
 def platform_split(base_regions, pad_regions, law: Law,
                    grid: float = 0.0, dem=None, airport=None, *,
                    reg: Registries, storey: _t.Mapping[str, float] | None = None,
-                   seeds: _t.Sequence = (), shells: _t.Sequence = (),
-                   upper: _t.Mapping[str, tuple] | None = None, past=None
-                   ) -> tuple[list, dict]:
+                   shells: _t.Sequence = (),
+                   upper: _t.Mapping[str, tuple] | None = None, past=None,
+                   seat=None, adds: _t.Collection[str] = ()) -> tuple[list, dict]:
     """THE BLOCK PLANNER (module docstring).  Returns ``(pad_regions,
-    counts)``.  ``past``: ``planar/upper_level.past_wall``'s reading.
+    counts)``.  ``past``: ``planar/upper_level.past_wall``'s reading;
+    ``seat``: the one seat's groups (``airport/group_routing.seat_plan``),
+    whose underside levels slice the pads last (``planar/low_slices``;
+    ``adds`` the outline additions' refs, cut with their group's root).
 
     Flat-pad spec §2 (RULINGS 2026-09-30f): with ``[building_pad]
     frontage_hold`` on, every unit pad is TESTED and PARTITIONED per rigid
@@ -307,7 +311,8 @@ def platform_split(base_regions, pad_regions, law: Law,
                                  "samples_xy": bplan.blocks[0].samples_xy if one else None,
                                  "samples_held": bplan.blocks[0].samples_held if one else None,
                                  "samples_reach": bplan.blocks[0].samples_reach if one else None,
-                                 "samples_ramp": bplan.blocks[0].samples_ramp if one else None}
+                                 "samples_ramp": bplan.blocks[0].samples_ramp if one else None,
+                                 "level_band": bplan.blocks[0].level_band if one else None}
         unit_ids.add(id(pr))
         out.append(pr)
     if split_units:
@@ -373,13 +378,10 @@ def platform_split(base_regions, pad_regions, law: Law,
         # #1938: a structure face (a tunnel ramp, its walls) is no collar's
         structures=[r.polygon for r in base_regions if r.polygon is not None
                     and _is_structure(law, r.role)]))
-    # owner RULINGS 2026-10-19ai (#809): a held block whose unit carries
-    # its own one-storey step gets a second, LOWER level along it, tied to
-    # the block's datum (``planar/low_level``); after the landings, which
-    # clear the registry it is recorded in
-    from ..law.tables import is_structure_role
+    # the held blocks' covered cuts, storey shells' kerbs and upper levels
+    # (``planar/low_level``); after the landings, which clear the registry
+    # they are recorded in
     from .low_level import low_level_split
-    from .reach_after_pads import BEYOND
     from .unit_levels_read import publish_levels, read_levels
     # RULINGS 2026-11-25g: the units' two floors, read once (C7, C12)
     levels = read_levels(base_regions, air_polys, airport, law, shells)
@@ -387,21 +389,14 @@ def platform_split(base_regions, pad_regions, law: Law,
                           storey_lots=[(r.polygon, float(storey[str(r.ref)]))
                                        for r in base_regions if storey
                                        and str(r.ref) in storey and r.polygon is not None],
-                          air_all=[r for r in base_regions if r.polygon is not None
-                                   and not r.polygon.is_empty
-                                   and (_side(law, r.role) == "airside"
-                                        or is_structure_role(law, r.role))],
-                          beyond=[r.polygon for r in base_regions if r.polygon is not None
-                                  and BEYOND in str(r.ref)],
-                          # the pavement no aircraft reaches is offered to the
-                          # lower levels as their own ground (``beyond``), never
-                          # a lot one stands on fill above (MEASURED LFPG T2,
-                          # #1717: the corridor level lost 29-50 k m2 as "fill
-                          # along" its own unreachable apron)
-                          lots=[r.polygon for r in base_regions if r.polygon is not None
-                                and r.role in LOT_ROLES and BEYOND not in str(r.ref)],
-                          seeds=seeds, shells=shells, upper=upper, levels=levels, past=past)
+                          shells=shells, upper=upper, past=past)
     publish_levels(levels, out, reg, airport, counts)
+    # RULINGS 2026-12-04f/k (spec one-seat-b2b C3, stage S1): each group's
+    # lower underside levels slice its pads, after every registered level
+    from .low_slices import slice_pads
+    out = slice_pads(out, air_polys, airport, law, float(grid), counts, reg=reg, seat=seat,
+                     ground=[r.polygon for r in base_regions if r.polygon is not None],
+                     adds=adds)
     counts["platforms"] = sum(1 for p in platforms if not p.refused)
     counts["platforms_refused"] = sum(1 for p in platforms if p.refused)
     counts["platform_list"] = "; ".join(
@@ -449,7 +444,7 @@ def _mint_blocks(pr, P: Polygon, bplan, law: Law, pmin: float, nw: int,
                      "datum_pred": b.datum, "verdict": bplan.verdict,
                      "samples_xy": b.samples_xy, "samples_held": b.samples_held,
                      "samples_reach": b.samples_reach,
-                     "samples_ramp": b.samples_ramp}
+                     "samples_ramp": b.samples_ramp, "level_band": b.level_band}
     return face_regs, strip_regs
 
 
@@ -523,8 +518,19 @@ def _merge_group(polys: list[Polygon]) -> "list[Polygon] | None":
 MERGE_READ: dict[str, tuple[int, "int | None"]] = {}
 
 
-def merge_platform_faces(faces: list, platforms: _t.Sequence[Platform]
-                          ) -> tuple[list, int]:
+def _sides(polys: list[Polygon], tile_line) -> list[int]:
+    """Which side of the tile line each of one pad's faces lies on: the index
+    of the piece of their union, cut by ``tile_line``, it overlaps most."""
+    if tile_line is None or not tile_line.intersects(shapely.GeometryCollection(polys)):
+        return [0] * len(polys)
+    parts = shapely.get_parts(unary_union(polys).difference(tile_line))
+    if not len(parts):
+        return list(range(len(polys)))
+    return [int(shapely.area(shapely.intersection(parts, p)).argmax()) for p in polys]
+
+
+def merge_platform_faces(faces: list, platforms: _t.Sequence[Platform],
+                         tile_line=None) -> tuple[list, int]:
     """ONE PAD, ONE FACE (owner RULINGS 2026-09-29n (4), issue #94).
 
     A unit pad is ONE region, but the arrangement nodes every ring it is
@@ -536,7 +542,9 @@ def merge_platform_faces(faces: list, platforms: _t.Sequence[Platform]
     every unit pad / block ref, and of its strip, are merged back along
     the edges they share (:func:`_merge_group`); the dividing edge becomes
     interior and is dropped with any vertex it alone carried.  Pieces that
-    share no edge stay separate faces.  Returns ``(faces, merged)``: faces
+    share no edge stay separate faces, and so do the two sides of a pad
+    carried across a TILE LINE (``tile_line``, ``overlay.merge_slivers``;
+    #1645).  Returns ``(faces, merged)``: faces
     removed."""
     MERGE_READ.clear()
     refs = {p.ref for p in platforms if not p.refused}
@@ -547,6 +555,12 @@ def merge_platform_faces(faces: list, platforms: _t.Sequence[Platform]
     for i, (_poly, reg) in enumerate(faces):
         if str(reg.ref) in keys:
             groups.setdefault((str(reg.ref), reg.role), []).append(i)
+    for k, ix in list(groups.items()):
+        side = _sides([faces[i][0] for i in ix], tile_line) if len(ix) > 1 else [0]
+        if len(set(side)) > 1:
+            del groups[k]
+            for s, i in zip(side, ix, strict=True):
+                groups.setdefault((*k, s), []).append(i)
     drop: set[int] = set()
     add: dict[int, list] = {}
     for _k, ix in groups.items():

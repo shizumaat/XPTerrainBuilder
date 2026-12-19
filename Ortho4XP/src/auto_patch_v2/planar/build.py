@@ -27,7 +27,7 @@ from shapely.strtree import STRtree
 
 from ..classify.open_default import DEFAULT_ROAD_PLATE
 from ..classify.pad_sunk import sunk_levels
-from ..classify.roles import Classification
+from ..classify.roles import Classification, is_pad_road_cell
 from ..law import Law
 from ..law.reference_code import status_by_ref
 from ..law.tables import snap_margin_m
@@ -45,7 +45,13 @@ from .overlay import Arrangement, build_arrangement
 from .shapes import ShapeStats, build_shapes
 from .weld import WeldStats
 from .basins import RUNWAY_FAMILY, BasinStats, build_basins, read_objects
-from .object_floor_cells import floor_mouths, not_floors, object_floor_stage, pit_group
+from .object_floor_cells import (
+    decks_frame_off,
+    floor_mouths,
+    not_floors,
+    object_floor_stage,
+    pit_group,
+)
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
 from .cut_feet import footed
@@ -91,6 +97,7 @@ from .door_ramps import door_groups, sunken_groups
 from .wall_corridor_ramps import wall_corridor_groups
 from .wall_slope import slope_sides
 from .plate_bays import plate_bays
+from .seam_carry import carried_vertices, exact_keys
 
 __all__ = ["BuildStats", "build", "level_counts"]
 
@@ -163,6 +170,27 @@ class BuildStats:
     step_s: dict = _dc.field(default_factory=dict)
 
 
+def _pad_groups(cells) -> dict[str, int]:
+    """Each pad's group stamp (``classify/pad_stamp``), by base ref."""
+    from ..classify.pad_stamp import STAMP_KEY
+    from ..model.planar import pad_base_ref
+    return {pad_base_ref(c.ref): int(c.evidence[STAMP_KEY]) for c in cells
+            if c.role == "building" and STAMP_KEY in (c.evidence or {})}
+
+
+def _pad_levels(cells) -> dict[str, float]:
+    """Each level piece's level (``classify/level_pieces``), by base ref."""
+    from ..classify.pad_stamp import LEVEL_KEY
+    from ..model.planar import pad_base_ref
+    return {pad_base_ref(c.ref): float(c.evidence[LEVEL_KEY]) for c in cells
+            if c.role == "building" and LEVEL_KEY in (c.evidence or {})}
+
+
+def _addition_refs(cells) -> frozenset:
+    """The outline additions' and level pieces' base refs."""
+    from ..classify.outline_cells import addition_refs
+    return addition_refs(cells)
+
 def level_counts(pad_airside: _t.Mapping[str, _t.Any]) -> dict:
     """The ``levels`` block of the report: every ``low_level*`` /
     ``upper_levels`` count ``planar/low_level`` left in the arrangement's
@@ -174,7 +202,7 @@ def level_counts(pad_airside: _t.Mapping[str, _t.Any]) -> dict:
 
 def channels_after_basins(airport, classification, law, objects, corridors, extra,
                          plates, cache, orep, claimed_ways, shell_claimed,
-                         synth_ways=frozenset(), reads=None, cuts=(),
+                         synth_ways=frozenset(), reads=None,
                          skip_split=frozenset(), floor_group=frozenset()):
     """§45 (13) (d) AMENDED — A MEMBER OF A *BUILT* BASIN, BASINS BEFORE
     CHANNELS (owner RULINGS 2026-09-15aw).  THE ONE ORDERING SITE; the
@@ -209,7 +237,7 @@ def channels_after_basins(airport, classification, law, objects, corridors, extr
     same exclusion, known before either call.
     """
     ch0, st0 = identify_channels(airport, classification, law, objects, claimed_ways,
-                                 frozenset(floor_group), synth_ways=synth_ways, cuts=cuts)
+                                 frozenset(floor_group), synth_ways=synth_ways)
     if not any(c.witness_ids for c in ch0):
         st0.notes.append("§45 (13) (d): no channel took a pack wall/floor witness — "
                          "the BUILT-basin exclusion cannot change this airport's reading "
@@ -222,7 +250,7 @@ def channels_after_basins(airport, classification, law, objects, corridors, extr
                                        skip_split=skip_split)
     pit = frozenset(str(i) for b in basins0 for i in (b.member_ids or ())) | floor_group
     channels, stats = identify_channels(airport, classification, law, objects,
-                                        claimed_ways, pit, synth_ways, cuts=cuts)
+                                        claimed_ways, pit, synth_ways)
     stats.notes.append(
         f"§45 (13) (d): the basin pass ran FIRST and built {len(basins0)} basin(s); their "
         f"{len(pit)} member placement(s) are the exclusion (a pit CANDIDATE that never "
@@ -260,11 +288,13 @@ def _pad_terraces(terraces) -> dict[str, frozenset]:
 
 def _runouts(classification) -> dict[str, tuple]:
     """``PlanarMap.ramp_runouts`` from the cells ``classify/ramp_runout``
-    minted (issue #669): ref -> ``(x0, y0, dx, dy, z0)``."""
+    minted (issue #669): ref -> ``(x0, y0, dx, dy, z0)``; a mapped road run on
+    past the patch's edge (``classify/pad_road_exit``) -> ``()``."""
+    from ..classify.pad_road_exit import ROAD_RUN
     from ..classify.ramp_runout import runout_of
     out = {}
     for c in classification.cells:
-        r = runout_of(c)
+        r = () if c.evidence.get(ROAD_RUN) else runout_of(c)
         if r is not None:
             out[str(c.ref)] = r
     return out
@@ -337,7 +367,7 @@ def build(airport: Airport, classification: Classification, law: Law,
         tstats.plates = pstats.plates
         # A TRENCH OBJECT'S OWN FLOOR IS THE CUT (#1903, owner 2026-11-06):
         # read ONCE, here and in the structures replay alike
-        floors, corridors, cuts = object_floor_stage(airport, objects, cache, law, corridors,
+        floors, corridors = object_floor_stage(airport, objects, cache, law, corridors,
                                                      tstats, cl_ag)
         roads, wells = not_floors(roads, floors), not_floors(wells, floors)
         floor_frame = {pid for f in floors for pid in (f.object_id, *f.covers)}
@@ -391,7 +421,7 @@ def build(airport: Airport, classification: Classification, law: Law,
     shell_ids = pit_skip(shells)
     channels, chstats = channels_after_basins(
         airport, classification, law, objects, corridors, extra, plates, cache, orep,
-        hard_claims, frozenset(tstats.shell_claimed), synth_claims, reads=rings, cuts=cuts,
+        hard_claims, frozenset(tstats.shell_claimed), synth_claims, reads=rings,
         skip_split=shell_ids, floor_group=pit_group(floors, objects))
     laps.lap("channels")
     # THE EDGE BRIDGES, read ONCE (owner RULINGS 2026-10-27l / 27r / 28d,
@@ -440,6 +470,8 @@ def build(airport: Airport, classification: Classification, law: Law,
         # owner 2026-11-21T07:36Z: what the decision hid leaves every pass
         # after it, as stage 1's map never reads it (``full_hidden``)
         objects = without_hidden(objects, decks, cache)
+    floors, own_notes = decks_frame_off(floors, decks, law)
+    deck_notes = [*deck_notes, *own_notes]
     # owner RULINGS 2026-11-19s (1): stage 1 solves the airside with NO
     # generated bridge -- its decks withheld, their rings filled with the
     # pavement they carry (``planar/deck_airside``); the full map builds them
@@ -493,7 +525,6 @@ def build(airport: Airport, classification: Classification, law: Law,
     sstats.hard_decks.extend(frame_notes)
     tunnels, mouth_notes = floor_mouths(tunnels, floors, law)
     sstats.object_floors.extend(mouth_notes)
-    sstats.object_floors.extend(n for c in cuts for n in c.notes)
     decks = with_cuts(decks, tunnels)
     # #2239: the floor runs under what stands in a deck's cut (``cut_feet``)
     tunnels, feet_notes = footed(tunnels, objects, cache, law, decks)
@@ -632,14 +663,28 @@ def build(airport: Airport, classification: Classification, law: Law,
         sstats.hard_decks.append(f"pack bridge spans kept off the zones: {len(_ps)} "
                                  f"({sum(q.area for q in _ps):.0f} m2), {_pn} groundside "
                                  f"cell(s) cut")
+    # RULINGS 2026-12-09g (2): under a portal in a cut the ground is the
+    # cut's, where the roads run at their floor -- the zones keep off its
+    # plan (as under a pack bridge, 11-20o), so no graded strip carries the
+    # road up the cut's slope under the roof
+    _cp = tuple(getattr(airport, "cut_portals", ()) or ())
+    if _cp:
+        from ..airport.cut_portal import plan_rings
+        classification = _dc.replace(classification, keepouts=(
+            *classification.keepouts, *plan_rings(_cp)))
     airport = _dc.replace(airport, deck_stacks=live_stacks(
         getattr(airport, "deck_stacks", ()) or (),
         types.SimpleNamespace(bridge_stacks=bridge_stacks)))
     laps.lap("stacks")
     _pulse.tick("building the planar arrangement")
+    # spec one-seat-b2b C4 (RULINGS 2026-12-04a (0)): the seat's groups and
+    # routing, read before the arrangement, so a routed group is never sliced
+    from ..airport.group_routing import seat_plan
+    seat = seat_plan(types.SimpleNamespace(structures=tuple(tunnels), basins=tuple(basins),
+                                           object_floors=tuple(floors)), airport, law)
     arr = build_arrangement(airport, classification, law, grid_m, level_b=level_b,
-                            level_seeds=seeds, shells=storeys, floors=floors,
-                            decks=tuple(decks))
+                            shells=storeys, floors=floors,
+                            decks=tuple(decks), seat=seat)
     laps.lap("arrangement")
     stats = BuildStats(grid_m=arr.grid_m, dropped_faces=arr.dropped_faces,
                        structures=sstats, basins=bstats, weld=arr.weld, tunnel_objects=tstats,
@@ -755,7 +800,7 @@ def build(airport: Airport, classification: Classification, law: Law,
     if bruns:
         zs, stats.bridge_ground = bridge_ground(bruns, xs, ys, zs,
                                                 _airside_vertices(faces, face_vs),
-                                                _seam_vertices(arr, vertices_xy))
+                                                _seam_vertices(arr, vertices_xy, law))
         print(f"  [planar] {stats.bridge_ground.line()}")
     # #2141 item 5: a generated road bridge's ends stand on their
     # embankments and the lower roads are cut to its clearance
@@ -763,7 +808,7 @@ def build(airport: Airport, classification: Classification, law: Law,
     cribs = clearance_ribbons(airport)
     if cribs:
         zs, _cg = clearance_ground(cribs, xs, ys, zs, _airside_vertices(faces, face_vs),
-                                   _seam_vertices(arr, vertices_xy))
+                                   _seam_vertices(arr, vertices_xy, law))
         print(f"  [planar] {_cg.line()}")
     # #2053 round 3: under a held object (a ground object on its bridges'
     # ends) the vertices no airside face carries read the cut ground
@@ -774,13 +819,20 @@ def build(airport: Airport, classification: Classification, law: Law,
         print(f"  [planar] {held.line()}")
     dp = frame.identity_dp
     vertices: dict[int, Vertex] = {}
+    # owner RULINGS 2026-12-11: a carried face's vertex on the graticule
+    # line takes its exact value (``planar/seam_carry``)
+    exact = exact_keys(carried_vertices(arr.faces, arr.seam_bands, vertices_xy,
+                                        0.6 * arr.grid_m, law),
+                       lat, lon, law, 0.6 * arr.grid_m,
+                       [(e.a, e.b) for e in edge_list])
     for v, p in enumerate(vertices_xy):
-        key: Key = (round(float(lat[v]), dp), round(float(lon[v]), dp))
+        la_v, lo_v = exact.get(v, (lat[v], lon[v]))
+        key: Key = (round(float(la_v), dp), round(float(lo_v), dp))
         z = targets.get(v, float(zs[v]))
         vertices[v] = Vertex(v, p, key, None if math.isnan(z) else z,
                              tuple(sorted(incident[v])))
 
-    seam = _seam_vertices(arr, vertices_xy)
+    seam = _seam_vertices(arr, vertices_xy, law)
     pm = PlanarMap(airport.icao, vertices, {e.id: e for e in edge_list},
                    faces, {b.id: b for b in breaklines}, seam, tunnels, basins,
                    channels=tuple(channels), object_floors=tuple(floors),
@@ -819,12 +871,11 @@ def build(airport: Airport, classification: Classification, law: Law,
                    shore_verdicts=_shore_verdicts(arr.regions),
                    pad_terraces=_pad_terraces(arr.registries.terraces),
                    pad_roads=frozenset(
-                       c.ref for c in classification.cells
-                       if (getattr(c, "evidence", None) or {}).get("pad_road")),
-                   frontage_roads=frozenset(
-                       c.ref for c in classification.cells
-                       if (getattr(c, "evidence", None) or {}).get("frontage_road")),
+                       c.ref for c in classification.cells if is_pad_road_cell(c)),
                    sunk_pads=sunk_levels(classification.cells),
+                   pad_groups=_pad_groups(classification.cells),
+                   pad_levels=_pad_levels(classification.cells),
+                   pad_additions=_addition_refs(classification.cells),
                    ramp_runouts=_runouts(classification),
                    jetway_ground=tuple(getattr(classification, "jetway_ground", ())),
                    storey_shells=tuple(storeys),
@@ -976,7 +1027,7 @@ def _breaklines(arr: Arrangement, edge_list: list[Edge], vxy: list[XY]
     return out, kinds, dropped, split
 
 
-def _seam_vertices(arr: Arrangement, vxy: list[XY]) -> frozenset[int]:
+def _seam_vertices(arr: Arrangement, vxy: list[XY], law: Law) -> frozenset[int]:
     """Vertices on a seam band's edge (the band boundary was noded and
     snapped with everything else, so the test is exact up to the grid)."""
     if not arr.seam_bands:
@@ -988,7 +1039,9 @@ def _seam_vertices(arr: Arrangement, vxy: list[XY]) -> frozenset[int]:
         pt = Point(p)
         if any(e.distance(pt) <= tol for e in edges):
             out.add(v)
-    return frozenset(out)
+    # owner RULINGS 2026-12-11, #1645: a carried face's vertices are its own
+    # law's, never DEM pins (``planar/seam_carry``)
+    return frozenset(out) - carried_vertices(arr.faces, arr.seam_bands, vxy, tol, law)
 
 
 def _t_vertices(pm: PlanarMap) -> int:

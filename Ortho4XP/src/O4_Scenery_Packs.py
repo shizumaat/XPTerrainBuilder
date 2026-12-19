@@ -55,6 +55,8 @@ __all__ = [
     "disabled_pack_names",
     "enabled_pack_names",
     "pack_enabled",
+    "in_snapshot",
+    "snapshot_memo",
     "custom_scenery_dir_for",
     "pack_state",
     "filter_enabled",
@@ -231,7 +233,7 @@ def earth_nav_data(pack_root: str) -> str:
     (Linux) answers only the one on disk, so the directory is LISTED.
     The canonical spelling is returned when nothing matches (the caller's
     ``isfile`` then answers False)."""
-    return _snapshot(("earth", pack_root), lambda: _earth_nav_data(pack_root))
+    return snapshot_memo(("earth", pack_root), lambda: _earth_nav_data(pack_root))
 
 
 def _earth_nav_data(pack_root: str) -> str:
@@ -272,7 +274,15 @@ def listing_snapshot():
             _SNAPSHOT.memo = None
 
 
-def _snapshot(key: tuple, compute):
+def in_snapshot() -> bool:
+    """Whether this thread is inside a :func:`listing_snapshot` block."""
+    return getattr(_SNAPSHOT, "memo", None) is not None
+
+
+def snapshot_memo(key: tuple, compute):
+    """``compute()``, once per :func:`listing_snapshot` block on this
+    thread for ``key`` (every call outside one): the pack selector's
+    per-install answers ride the same block as the listing (#2408)."""
     memo = getattr(_SNAPSHOT, "memo", None)
     if memo is None:
         return compute()
@@ -300,7 +310,7 @@ def enabled_pack_names(custom_scenery_dir: str) -> set[str]:
     An entry listed but missing from disk (a removed pack, a dangling
     symlink onto an unmounted volume) simply is not in the set.
     """
-    return set(_snapshot(("enabled", custom_scenery_dir),
+    return set(snapshot_memo(("enabled", custom_scenery_dir),
                          lambda: _enabled_pack_names(custom_scenery_dir)))
 
 

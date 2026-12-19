@@ -12,6 +12,7 @@ Ctrl/⌘Z step (``O4_Qt_Object_Seat.SeatStep``), which is not an unsaved patch e
 """
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
 from auto_patch_v2.airport.user_roles import source_of
 from O4_Qt_Object_Seat import SeatStep
 from O4_Qt_Patch_Model import MODE_EDIT
@@ -35,7 +36,7 @@ class RoleRow(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         key = QLabel(TITLE)
-        key.setStyleSheet("color: gray;")
+        THEME.tint(key, "secondary")
         row.addWidget(key)
         row.addStretch(1)
         self.button = QPushButton()
@@ -47,7 +48,7 @@ class RoleRow(QWidget):
         v.addLayout(row)
         self.note = QLabel()
         self.note.setWordWrap(True)
-        self.note.setStyleSheet("color: gray; font-size: 11px;")
+        THEME.caption(self.note)
         v.addWidget(self.note)
         model.selection_changed.connect(self.refresh)
         model.document_changed.connect(self.refresh)

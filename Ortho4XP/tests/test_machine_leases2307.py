@@ -228,3 +228,74 @@ def test_a_record_whose_holder_exited_is_dead_though_locked(machine,
     snap = MEMORY.snapshot()
     assert snap.outstanding_gb == 0.0 and not os.path.exists(orphan)
     held.release()
+
+
+def test_a_lease_gives_its_top_ups_back_when_its_tree_falls(machine,
+                                                            monkeypatch):
+    """#2428 (app 1.0.622: two vector steps leased 14.6 and 29.2 GB over
+    trees of 0.2 and 4.6 GB, ~45 GB "booked and not yet in use"): a lease
+    topped up to a peak gives the top-ups back once its tree falls, to one
+    ``lease_step_gb`` above the tree and never below its up-front booking;
+    the machine's other steps are admitted into what it gave back."""
+    step = MEMORY.BUDGET["lease_step_gb"]
+    machine.free = 100.0
+    machine.rss = {ME: 1.0, 604: 0.2}
+    _as(monkeypatch, "A", "app")
+    lease = MEMORY.reserve(3.0, "+49+002 vector step", pid=604)
+    for grown in (2.8, 4.6, 6.4, 8.2, 10.0, 11.8, 13.6, 15.4, 17.2, 19.0,
+                  20.8, 22.6, 24.4, 26.2):            # an airport solve's peak
+        machine.rss[604] = 0.2 + grown
+        lease.top_up(HEADROOM)
+    assert lease.gigabytes == pytest.approx(26.2 + step)
+    machine.rss[604] = 0.2 + 4.4                       # the pool finished
+    machine.free = 72.0
+    assert MEMORY.snapshot().outstanding_gb == pytest.approx(26.2 + step - 4.4)
+    assert not MEMORY.admits(40.0, HEADROOM).ok        # the passed peak
+    assert lease.top_up(HEADROOM) is None               # no ask, a give-back
+    assert lease.gigabytes == pytest.approx(4.4 + step)
+    body = json.loads(Path(lease.path).read_text(encoding="utf-8"))
+    assert body["gb"] == pytest.approx(lease.gigabytes, abs=1e-3)
+    assert MEMORY.snapshot().outstanding_gb == pytest.approx(step)
+    assert MEMORY.admits(40.0, HEADROOM).ok             # 72-40-19.2-2 >= 0
+    machine.rss[604] = 0.2 + 0.1                        # never below booking
+    lease.top_up(HEADROOM)
+    assert lease.gigabytes == pytest.approx(3.0)
+    lease.release()
+
+
+def test_a_lease_near_its_tree_keeps_its_top_ups(machine, monkeypatch):
+    """No churn: a tree within two ``lease_step_gb`` of its lease keeps
+    the lease as it is, and a booking never topped up is never cut."""
+    machine.free = 100.0
+    machine.rss = {ME: 1.0, 605: 1.0}
+    _as(monkeypatch, "A", "app")
+    lease = MEMORY.reserve(4.0, "+44-124 masks step", pid=605)
+    machine.rss[605] = 1.0 + 3.8
+    assert lease.top_up(HEADROOM).ok                    # 5.8 leased
+    machine.rss[605] = 1.0 + 2.0                        # 3.8 under: < 2 steps
+    assert lease.top_up(HEADROOM) is None
+    assert lease.gigabytes == pytest.approx(5.8)
+    untouched = MEMORY.reserve(12.0, "+45-124 mesh step", pid=ME)
+    assert untouched.top_up(HEADROOM) is None           # grown 0 of 12
+    assert untouched.gigabytes == pytest.approx(12.0)
+    untouched.release()
+    lease.release()
+
+
+def test_a_lane_leaves_the_app_its_booked_step_not_its_grown_lease(
+        machine, monkeypatch):
+    """#2428: the room a lane leaves for the app's next step is the app's
+    largest UP-FRONT booking — a 3 GB vector step whose lease grew to
+    follow its airport solve is still a 3 GB step."""
+    machine.free = 100.0
+    machine.rss = {ME: 1.0, 606: 0.2}
+    _as(monkeypatch, "A", "app")
+    lease = MEMORY.reserve(3.0, "+48+002 vector step", pid=606)
+    for grown in (2.8, 4.6, 6.4, 8.2, 10.0, 11.8):
+        machine.rss[606] = 0.2 + grown
+        lease.top_up(HEADROOM)
+    assert lease.gigabytes == pytest.approx(11.8 + MEMORY.BUDGET["lease_step_gb"])
+    _as(monkeypatch, "L", "lane")
+    verdict = MEMORY.admits(2.0, HEADROOM)
+    assert "3.0 GB left for the app's step" in verdict.text
+    lease.release()

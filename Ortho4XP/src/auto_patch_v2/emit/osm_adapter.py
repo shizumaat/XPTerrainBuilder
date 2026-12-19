@@ -159,6 +159,9 @@ SIDECAR_KEYS: tuple[str, ...] = (
     # RULINGS 2026-11-25e (2) (#2283): the lot pairs the road law prices
     # and their bound (``pipeline/lot_neck``) -- LAW INPUT
     "lot_neck_pairs",
+    # RULINGS 2026-12-12o: a wide place's pairs (``pipeline/wide_place``), the
+    # same record -- LAW INPUT, read before the road's frame
+    "wide_place_pairs",
     "airside_no_step_edges", "pad_pavement_no_step_edges", "mesh_edges",
     "pair_caps", "seam_pins", "station_caps",
     "pair_caps", "seam_pins", "station_caps", "stretches",
@@ -227,7 +230,10 @@ SIDECAR_KEYS: tuple[str, ...] = (
     "object_floors",
     # 2120-W3 G1: each retaining wall's footprint (``publication.
     # retaining_walls``; tools/harness/drawn_roads reads no road inside it)
+    # and its top and foot levels: the strip families' wall step
     "retaining_walls",
+    # #2099: the wing walls' plans, the same record (``pipeline/wing_wall_joints``)
+    "wing_walls",
     # #2065 A3: the free / kept bridge stacks' land ends (``publication.bridge_rows``)
     "free_bridges",
     # #2090 A5: the AGP groups' published datum (``constraints/agp_level.
@@ -258,11 +264,9 @@ SIDECAR_KEYS: tuple[str, ...] = (
     "deck_shades",  # issue #14 (``welded-deck-spec.md`` §3, additive, informational): the welded decks the load read (``airport/deck_signature.welded_deck``), each member's pier ratio and DECK verdict, and the shade area that left every cluster outline (``planar/cluster.deck_shades``)
     "pad_refusals",  # §16g (10) (12) (issue #101; owner RULINGS 2026-10-02v (3)): one row per footprint v1's two PORTED pad-admission gates refused — its ref, the gate (`min_tall_base_fill` / `building_evidence`), the measured value, the hull area and the footprint's length/width (which issue #229 reads) — plus the per-gate counts and the fallback half's (``pipeline/publication._pad_refusals``)
     "cluster_pads",  # §30 (4) (owner RULINGS 2026-09-13bj item 1): one record per TERMINAL CLUSTER — its members, the emitted `building` faces its footprint union stands on, the ONE level the solve gave that plane, and the apron vertices the reach targeted (with how many reached it).  The object stage's §16g seats the cluster on this level (``pipeline/publication.cluster_pads``)
-    # spec §55 (4) (owner RULINGS 2026-10-04u / 06d): one record per PART of
-    # a cut gap piece — ref, kind, area, the piece's level groups, its
-    # stations by class and the stations the floors merged
-    # (``pipeline/publication.gap_pieces``).  EVIDENCE, not law input;
-    # written only by a build that ran the last stage.
+    # one record per pack pavement piece (ref, its class, area) and per piece
+    # classed apron (``pipeline/publication.gap_pieces``).  EVIDENCE, not law
+    # input.
     "gap_pieces",
     # spec §63 (3) Rule T (owner RULINGS 2026-10-09j): per pad the
     # groundside cells TOUCHING it in the source geometry and the GAPPED
@@ -1414,8 +1418,9 @@ def _in_seam_band(ll: _t.Sequence[float], half_m: float) -> bool:
 
 def tile_of_face(surface: GradedSurface, face) -> tuple[int, int]:
     """The 1° tile holding a face: the mean of its ring vertices (a face
-    never straddles a tile line — the seam band is cut out of the map —
-    so the mean of points inside one square is inside it)."""
+    never straddles a tile line — the seam band is cut out of the map, and
+    a surface carried through it is split on the line (RULINGS
+    2026-12-11) — so the mean of points inside one square is inside it)."""
     import math
     vs = {v.id: v for v in surface.vertices}
     lat = sum(vs[i].ll[0] for i in face.ring) / len(face.ring)
@@ -1449,7 +1454,12 @@ def render_tile_pieces(surface: GradedSurface, law: Law,
     (``emit/bank.py`` cuts the bank by the band at its own site) is visible
     rather than silently trimmed."""
     import math
+    from .seam_stations import with_edge_stations
     half = float(law.tables.emit.seam.half_width_m)
+    # owner RULINGS 2026-12-11: a surface carried through the band ends on
+    # the tile line in both pieces; every mesh edge station inside it is a
+    # vertex BOTH pieces carry (``emit/seam_stations``)
+    surface = with_edge_stations(surface, law)
     by_tile: dict[tuple[int, int], list] = {}
     for f in surface.faces:
         by_tile.setdefault(tile_of_face(surface, f), []).append(f)

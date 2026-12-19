@@ -255,6 +255,16 @@ def _split_bar_law(law):
         return None
 
 
+def _agp_riders_law(law):
+    """#2420: the .agp host riders' law, ``None`` under a src that predates
+    it."""
+    try:
+        from auto_patch_v2.airport import agp_riders as _agr
+        return _agr.law_of(law.tables.structures.placement)
+    except (ImportError, AttributeError):
+        return None
+
+
 def _floor_deck_ends_law(law):
     """RULINGS 2026-11-18c: the floor-deck end-line seat's law, ``None``
     under a src that predates it."""
@@ -380,6 +390,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     from auto_patch_v2.airport import placement_plan as _pp
     from auto_patch_v2.airport import dsf as _dsf2
     from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import storey_m as _storey_m
     from auto_patch import dsf_reader as _DSFR
     from auto_patch import object_stage as _ev2
     from auto_patch_v2.airport.dsf_write import pristine_dsf_path
@@ -538,6 +549,24 @@ def cmd_plan(args: argparse.Namespace) -> int:
             sample.many = sample_many
         return sample, construct, sampler
 
+    def _patch_sampler():
+        # #2396 P3: the emitted patch's FACES (the surface drawn_gate
+        # --predict reads), the mesh sampler (and --mesh-also) off them
+        from patch_faces import PatchAtlas
+        sample0, construct, sampler = _mesh_sampler()
+        patch = args.patch or os.path.join(os.path.dirname(os.path.abspath(args.plan)),
+                                           "%s_auto.patch.osm" % plan_.icao)
+        atlas = PatchAtlas(patch, dem=lambda _la, _lo: float("nan"))
+        print("  patch faces: %s" % patch)
+
+        def sample(la, lo):
+            z = atlas.elevation_at_or_none(la, lo)
+            if z is not None and math.isfinite(z):
+                return (float(z), False)
+            return sample0(la, lo)
+        sample.many = lambda las, los: [sample(a, b) for a, b in zip(las, los, strict=True)]
+        return sample, construct, sampler
+
     def _graded_sampler():
         import numpy as np
         # issue #660: the ONE local interpolator (a raw-degree Delaunay
@@ -601,6 +630,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
                                  "carrier_fill_min", None),
         coarsen_reach_m=getattr(law.tables.structures.placement,
                                 "coarsen_reach_m", 0.0),
+        storey_m=_storey_m(law),
+        group_touch_m=getattr(law.tables.structures.placement, "touch_gap_m", 0.0),
         contact_eps_m=getattr(law.tables.structures.placement,
                               "contact_eps_m", 0.0),
         rigid_reach_m=getattr(law.tables.structures.placement,
@@ -690,7 +721,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         touch_seat=_touch_law(law),
         deck_warp=_deck_warp_law(law),
         split_bar=_split_bar_law(law),
-        floor_deck_ends=_floor_deck_ends_law(law))
+        floor_deck_ends=_floor_deck_ends_law(law),
+        agp_riders=_agp_riders_law(law))
     if args.write_pack:
         # #1214 round 3: the WRITTEN acceptance — the app's own plan, cut
         # and written into a pack COPY by ``placement_write.apply_plan``
@@ -714,7 +746,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
     counters = None
     for run in range(args.runs):
         sample, construct, _sampler = (
-            _graded_sampler() if args.sampler == "graded" else _mesh_sampler())
+            _graded_sampler() if args.sampler == "graded"
+            else _patch_sampler() if args.sampler == "patch" else _mesh_sampler())
         counters = collections.Counter()
         make = getattr(_ev2, "_placement_surface", None)
         if make is None:
@@ -793,6 +826,14 @@ def cmd_plan(args: argparse.Namespace) -> int:
         with open(args.plan_out, "w") as fh:
             fh.write(last_plan.to_json())
         print("  plan ->", args.plan_out)
+    if args.groups:
+        # RULINGS 2026-12-02a (spec stage 0): the footprint groups seated on
+        # one zero each, against today's bodies, over this run's surface
+        sys.path.insert(0, HERE)
+        import group_census
+        group_census.seat_census(plan_, _ss.splits, watched, law, args.groups)
+    for ln in guideway_lines(getattr(_ss, "touch_table", {}) or {}):
+        print(ln)
     if args.touch_out:
         # #2110 R3: the touch pass's group table (``SplitSet.touch_table``)
         with open(args.touch_out, "w") as fh:
@@ -807,6 +848,25 @@ def cmd_plan(args: argparse.Namespace) -> int:
     if args.oracle_check:
         return _oracle_check(args, plan_)
     return 0
+
+
+def guideway_lines(table: dict) -> list[str]:
+    """THE GUIDEWAY TABLE of one plan run (guideway misses spec 2026-12-17
+    §5 bar 4, report only): per guideway warp group its bodies, nodes
+    ``D name``, grade and result (warped / held one node / refused +
+    reason)."""
+    out = []
+    for r in table.get("deck_warp", ()) or ():
+        if not r.get("guideway"):
+            continue
+        res = (f"refused {r['refused']}" if r.get("refused") else
+               f"held ({r['held']})" if r.get("held") else
+               "warped over cap" if r.get("over_cap") else "warped")
+        nodes = " ".join(f"{d:+.3f}:{str(n)[:28]}" for d, n in r.get("nodes", ()))
+        out.append(f"  GUIDEWAY {r.get('group')}: bodies {r.get('bodies', 0)} zero "
+                   f"{r.get('zero', '-')} nodes [{nodes}] grade {r.get('grade', '-')} "
+                   f"riders {r.get('riders', 0)}: {res}")
+    return out
 
 
 def _kept_from(screen_path: str, plan_, law):
@@ -1087,9 +1147,17 @@ def _main(argv: list[str] | None = None) -> int:
     pl.add_argument("--runs", type=int, default=3,
                     help="single-run wall times swing +-25%%: never one run "
                          "per side (the standing timing law)")
-    pl.add_argument("--sampler", default="mesh", choices=("mesh", "graded"),
+    pl.add_argument("--sampler", default="mesh", choices=("mesh", "graded", "patch"),
                     help="mesh = what the APP calls (12g); graded = the "
-                         "interpolator the lanes timed the stage on, 60x off")
+                         "interpolator the lanes timed the stage on, 60x off "
+                         "(a Delaunay over the graded VERTICES: NOT a seat "
+                         "instrument at a cut's rim, it triangulates rim to floor "
+                         "across the wall); patch = the emitted patch's faces "
+                         "(tools/patch_faces.PatchAtlas, what drawn_gate --predict "
+                         "reads; #2396 P3), the mesh and --mesh-also off them")
+    pl.add_argument("--patch", default="",
+                    help="--sampler patch: the emitted <ICAO>_auto.patch.osm "
+                         "(default: beside PLAN.json)")
     pl.add_argument("--no-batch", action="store_true",
                     help="withhold the sampler's .many, so surface_many takes "
                          "its per-point fallback — the pre-12g shipped path")
@@ -1117,6 +1185,10 @@ def _main(argv: list[str] | None = None) -> int:
                          "(rebake_plan.with_kept) before the replay")
     pl.add_argument("--touch-out", default="",
                     help="#2110 R3: write the touch pass's group table here")
+    pl.add_argument("--groups", default="", metavar="OUT.json",
+                    help="the GROUP CENSUS on this run (tools/group_census.py, "
+                         "RULINGS 2026-12-02a): the footprint groups on one zero each "
+                         "against today's bodies")
     pl.add_argument("--plan-out", default="",
                     help="write the replayed o4_v2_placement_<ICAO>.json here "
                          "(lane-local) to diff against the shipped one")

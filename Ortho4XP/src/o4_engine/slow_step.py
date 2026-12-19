@@ -31,6 +31,15 @@ and answer with the ``slow_step_choice`` command.
   The ``slow_step_alert_minutes`` app setting is the on/off switch (0 =
   off, any other value on).  No per-airport or per-region number exists
   here.  An open alert closes by itself when its condition clears.
+* **Questions (#2229).** A phase that flags itself with a TITLE asks a
+  question rather than reporting a stall (the large-download ask of
+  :mod:`elevation_access.large_download_ask`): the alert carries the
+  phase's title and words with no estimate, its "continue" button in
+  the phase's words ("Download 207 MB"), and the answer reaches the
+  phase (:func:`o4_engine.task_meter.answer`).  An answered question
+  leaves the step open to the next one.  A watched step registers as a
+  listener (:func:`o4_engine.task_meter.listen`): without one, nobody
+  would see a question.
 * **ETA.** The session's live remaining-time estimate for the step.
 * **Options.** "Continue" (never ask again for this step) and "Cancel
   this tile" always; "Use coarser data" only while the running phase
@@ -54,7 +63,14 @@ import O4_File_Names as FNAMES
 
 from . import download_meter
 from .events import SlowStep
-from .task_meter import flagged_phase, idlest_phase, request_coarser, slowest_phase
+from .task_meter import (
+    flagged_phase,
+    idlest_phase,
+    listen,
+    request_coarser,
+    request_continue,
+    slowest_phase,
+)
 
 __all__ = ["CRAWL_BYTES_PER_SECOND", "CRAWL_SECONDS", "DEFAULT_ALERT_MINUTES",
            "DISK_FREE_MIN_BYTES", "LOCK_WAIT_SECONDS", "NO_PROGRESS_SECONDS",
@@ -232,24 +248,29 @@ def _disk_paths():
     return tuple(paths)
 
 
-def _words(step, stuck, coarser, remaining):
-    """``(title, message, options)`` of one alert."""
+def _words(step, stuck, coarser, remaining, question_title=""):
+    """``(title, message, options)`` of one alert; a phase's question
+    (#2229) has its own title and no estimate."""
     (_reason, what, why) = stuck
+    options = ["continue"] + (["coarser"] if coarser else []) + ["cancel"]
+    if question_title:
+        return question_title, "\n\n".join((what, why)), tuple(options)
     title = "Tile %s: the %s step is stuck" % (
         FNAMES.short_latlon(*step["tile"]), step["name"])
     eta = ("At the current rate it should finish in %s."
            % _spoken_duration(remaining) if remaining is not None
            else "There is no estimate of when it will finish yet.")
-    options = ["continue"] + (["coarser"] if coarser else []) + ["cancel"]
     return title, "\n\n".join((what, why, eta)), tuple(options)
 
 
 def _option_labels(options, phase):
     """The button words of ``options``: :data:`OPTION_LABELS`, the
-    "coarser" answer in the phase's own words when it gave them."""
+    "coarser" and "continue" answers in the phase's own words when it
+    gave them."""
     labels = dict(OPTION_LABELS)
-    if phase and phase.get("coarser_label"):
-        labels["coarser"] = phase["coarser_label"]
+    for option in ("coarser", "continue"):
+        if phase and phase.get(option + "_label"):
+            labels[option] = phase[option + "_label"]
     return tuple(labels[option] for option in options)
 
 
@@ -284,11 +305,13 @@ class SlowStepWatch:
                 "disk_paths": _disk_paths(), "disk_checked": float("-inf"),
                 "disk_verdict": None,
             }
+        listen(self, bool(enabled))
 
     def end(self):
         """The step ended: close its alert if one is open."""
         with self._lock:
             step, self._step = self._step, None
+        listen(self, False)
         if step and step["alerted"] and not step["answered"]:
             self._resolved(step)
 
@@ -301,7 +324,8 @@ class SlowStepWatch:
             step["samples"].pop(0)
         flagged = flagged_phase()
         if flagged:
-            return ("phase_flagged", flagged["what"], flagged["why"]), flagged
+            reason = "phase_asks" if flagged.get("title") else "phase_flagged"
+            return (reason, flagged["what"], flagged["why"]), flagged
         idle = idlest_phase()
         hung = _no_progress(step, now, idle)
         if hung:
@@ -329,6 +353,7 @@ class SlowStepWatch:
                 cleared = None
                 step["alerted"], step["last"] = stuck[0], now
                 step["phase"] = phase["key"] if phase else None
+                step["question"] = bool(phase and phase.get("title"))
         if stuck is None:
             if cleared:
                 self._resolved(step)
@@ -338,7 +363,8 @@ class SlowStepWatch:
         except Exception:
             remaining = None
         title, message, options = _words(
-            step, stuck, bool(phase and phase["coarser"]), remaining)
+            step, stuck, bool(phase and phase["coarser"]), remaining,
+            (phase or {}).get("title", ""))
         event = SlowStep(
             lat=step["tile"][0], lon=step["tile"][1], step_key=step["key"],
             title=title, message=message, reason=stuck[0], options=options,
@@ -368,7 +394,13 @@ class SlowStepWatch:
             with self._lock:
                 step["answered"] = False
             return False
+        if choice == "continue" and phase:
+            request_continue(phase)
         self._resolved(step)
+        if step.get("question"):
+            # An answered question leaves the step open to the next one.
+            with self._lock:
+                step["answered"], step["alerted"] = False, None
         return True
 
     def _resolved(self, step):

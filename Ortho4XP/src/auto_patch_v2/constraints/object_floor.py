@@ -15,8 +15,21 @@ other structure carries is pinned at the frame's top there
 (``ObjectFloor.rim_tops``, ``airport/floor_rim``): the taxiway crossing a
 tunnel roof is held flush with the roof's edge and the ground meets the
 walls' top edge; the solve grades what lies beyond to them.
+
+NEVER A LEVEL THE PAD CANNOT HOLD: a held pad and its plateau apron stand at
+the datum their airside frontage sets (``constraints/platform.
+frontage_hold_rows``), so ONE pinned rim vertex seats the whole pad.  A pin
+outside the levels the pad's frontage contacts can be graded to
+(``planar/pad_blocks.Block.level_band``) is left out there and the trench
+meets the pad at the pad's own level.  MEASURED KPHX Terminal 4: 41 rim pins
+of an open road helix at 340.48, against contacts that hold 343.0-345.5,
+held the pad, and through its frontage the apron round it, 5 m under the
+ground.  A tunnel roof near its pad's level keeps its pins (EGLL, #1921:
+all 73 on held pads).
 """
 from __future__ import annotations
+
+import typing as _t
 
 import numpy as np
 
@@ -25,7 +38,8 @@ from ..law import Law
 from ..law.tables import road_family_roles
 from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
-from ..model.planar import PlanarMap
+from ..model.planar import PlanarMap, plateau_block_of
+from ..model.platform import datum_vertices
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 
@@ -77,21 +91,23 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     keep = set(_KEEP_ROLES) | set(road_family_roles(law))
     pinned = {r.v for r in rows}
     own = {fid: w for w, fid in wall_of.items()}
+    bands = _held_bands(planar, law) if rim_of else {}
     for fid, vs in sorted(rim_of.items()):
-        got = _rim_pins(planar, floors[fid], own[fid], sorted(vs - pinned), keep, law)
+        got = _rim_pins(planar, floors[fid], own[fid], sorted(vs - pinned), keep, law, bands)
         pinned.update(r.v for r in got)
         rows.extend(got)
     return rows
 
 
 def _rim_pins(planar: PlanarMap, fl, wall_ref: str, rim: list[int], keep: set[str],
-              law: Law) -> list[Row]:
+              law: Law, bands: _t.Mapping[str, tuple[float, float]]) -> list[Row]:
     """The rim vertices ``rim`` of floor ``fl`` pinned at its frame's top
     (module doc): the nearest ``rim_tops`` sample within one
     ``wall_sample_m``; a vertex a ``keep`` role shares, or another
     structure's void band (``retaining_wall`` of any ref but ``wall_ref``,
-    the floor's own), is left to it, and one no surface shares is left
-    alone."""
+    the floor's own), is left to it, as is one on a held pad or its plateau
+    whose ``bands`` the top lies outside of, and one no surface shares is
+    left alone."""
     tops = getattr(fl, "rim_tops", ()) or ()
     if not tops or not rim:
         return []
@@ -114,6 +130,16 @@ def _rim_pins(planar: PlanarMap, fl, wall_ref: str, rim: list[int], keep: set[st
             # 1-4.3 m under it, the drawn gate's patch->drawn rows)
             continue
         d, k = tree.query(planar.vertices[v].xy)
-        if d <= reach:
-            rows.append(Pin(v, float(fl.zero_z + T[k, 2]), src))
+        z = float(fl.zero_z + T[k, 2])
+        pads = {plateau_block_of(f.ref) or f.ref for f in faces} & bands.keys()
+        if d <= reach and all(bands[p][0] <= z <= bands[p][1] for p in pads):
+            rows.append(Pin(v, z, src))
     return rows
+
+
+def _held_bands(planar: PlanarMap, law: Law) -> dict[str, tuple[float, float]]:
+    """``{held pad ref: its level_band}`` of the pads their airside frontage
+    holds (module doc); a pad with no predicted datum has none."""
+    held = planar.registries.held
+    return {ref: band for ref in datum_vertices(planar, law)
+            if (band := held[ref].get("level_band")) is not None}

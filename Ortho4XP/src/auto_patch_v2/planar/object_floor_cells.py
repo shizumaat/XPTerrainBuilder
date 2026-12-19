@@ -11,9 +11,14 @@ own walls stand.
 A CONCAVE CUT SHELL's footprint (``ObjectFloor.kind == "shell"``, #1883
 round 3 A5) is cut into one face per PLANE of the shell
 (``geom/plane_groups``: its faces meeting without a crease of more than
-``crease_deg`` or a step of more than ``hollow_m``): a planar ring is
-reproduced exactly by the mesh's harmonic interior, so the faces carry the
-shell's floor, banks and lips, never a membrane spanned over them.  A floor
+``crease_deg`` or a step of more than ``hollow_m``, and neighbours lying
+within ``floor_plane_fit_m`` of one plane): a planar ring is reproduced
+exactly by the mesh's harmonic interior, so the faces carry the shell's
+floor, banks and lips, never a membrane spanned over them.  A face that is
+one plane carries its corners only (owner 2026-12-16T19:52Z "simpler
+creation"; RULINGS 2026-10-08e (B)): a vertex on a straight edge of a
+plane adds nothing the mesh does not already make; only a face that is
+NOT one plane is densified every ``wall_sample_m``.  A floor
 that owns no ground (A4: a shallower one inside a deeper; a hidden shell,
 2026-11-06d (1)) enters no cell.
 
@@ -40,15 +45,19 @@ from ..airport.object_floor import (
     owns_ground,
     read_object_floors,
 )
-from ..airport.visible_cut import visible_cuts
 from ..geom.parts import densified_parts, polygon_parts_with_area
-from ..geom.plane_groups import plane_groups
+from ..geom.plane_groups import plane_fit_m, plane_groups
 from .floor_decks import floor_decks
 
-__all__ = ["add_object_floor_cells", "floor_mouths", "not_floors", "object_floor_stage",
+__all__ = ["add_object_floor_cells", "decks_frame_off", "floor_mouths", "not_floors",
+           "object_floor_stage",
            "pit_group"]
 
 _RUNWAY_FAMILY = ("runway", "runway_crossing")
+#: a ring vertex this near (m) the line through its neighbours stands ON
+#: it: the floor's triangulation samples its ring on its straight edges
+#: exactly, and a coordinate carries ~1e-12 m of rounding
+_ON_LINE_M = 1e-6
 
 
 def _parts(geom) -> list:
@@ -112,28 +121,59 @@ def add_object_floor_cells(floors: _t.Sequence[ObjectFloor], law, new_cells: lis
 
 
 def _floor_faces(fl: ObjectFloor, foot, parts, law) -> list:
-    """A floor's cut faces, each ring densified every ``wall_sample_m`` so it
-    carries the floor's own profile.  A floor of ONE plane is one face per
-    part; a floor of several (a road and the ramp up to its open end, a pit
-    floor and its ramps) is cut one face per PLANE, as a shell's (A5): one
-    face's interior spans its creases with chords, and on a concave crease
-    the chord stands OVER the floor (#1949 OMDB ``tunner_5_1``: the drawn
-    mesh 0.09 m over its ramp) — the cut lies under the floor everywhere
-    only when every face is one of its planes."""
+    """A floor's cut faces: one face per part of a floor of ONE plane, its
+    corners only; a floor of several (a road and the ramp up to its open
+    end, a pit floor and its ramps) is cut one face per PLANE, as a
+    shell's (A5): one face's interior spans its creases with chords, and on
+    a concave crease the chord stands OVER the floor (#1949 OMDB
+    ``tunner_5_1``: the drawn mesh 0.09 m over its ramp) — the cut lies
+    under the floor everywhere only when every face is one of its planes.
+    A face that is not one plane within ``floor_plane_fit_m`` is densified
+    every ``wall_sample_m`` so its ring carries the floor's own profile."""
     ob = law.tables.structures.tunnel.object
-    step = float(ob.wall_sample_m)
-    if len(plane_groups(fl.faces, float(ob.crease_deg), float(ob.hollow_m))) > 1:
-        parts = _planes(fl, foot, law)
-    return [d for q in parts for d in densified_parts(q, step)]
+    groups = _groups(fl, law)
+    if len(groups) > 1:
+        cells = _plane_cells(fl, foot, groups)
+    else:
+        fit = plane_fit_m(fl.faces[groups[0]]) if groups else None
+        cells = [(q, fit) for q in parts]
+    tol, step = float(ob.floor_plane_fit_m), float(ob.wall_sample_m)
+    return [d for q, fit in cells
+            for d in (_corners(q) if fit is not None and fit <= tol
+                      else densified_parts(q, step))]
+
+
+def _groups(fl: ObjectFloor, law) -> list:
+    """The floor's planes (``geom/plane_groups``, module doc)."""
+    ob = law.tables.structures.tunnel.object
+    return plane_groups(fl.faces, float(ob.crease_deg), float(ob.hollow_m),
+                        float(ob.floor_plane_fit_m))
+
+
+def _corners(q) -> list:
+    """``q`` without the vertices standing ON a straight edge of it (the
+    floor's own triangulation leaves its ring samples there): its
+    corners."""
+    return _parts(shapely.simplify(q, _ON_LINE_M)) or [q]
 
 
 def _planes(fl: ObjectFloor, foot, law) -> list:
     """A5: the shell's footprint as one polygon per plane of the shell
-    (module doc), largest first, each disjoint from those before it."""
-    ob = law.tables.structures.tunnel.object
+    (module doc), largest first, each disjoint from those before it, a
+    face that is one plane with its corners only."""
+    tol = float(law.tables.structures.tunnel.object.floor_plane_fit_m)
+    return [d for q, fit in _plane_cells(fl, foot, _groups(fl, law))
+            for d in (_corners(q) if fit is not None and fit <= tol else [q])]
+
+
+def _plane_cells(fl: ObjectFloor, foot, groups) -> list:
+    """``(polygon, fit)`` per plane in ``groups`` (largest first, each
+    disjoint from those before it; ``fit`` its faces' distance off their
+    plane, ``geom/plane_groups.plane_fit_m``), then the footprint no face
+    covers (``fit`` ``None``)."""
     taken = None
     out = []
-    for g in plane_groups(fl.faces, float(ob.crease_deg), float(ob.hollow_m)):
+    for g in groups:
         tris = shapely.polygons(fl.faces[g][:, :, :2])
         poly = shapely.union_all(tris[shapely.area(tris) > 1e-6]).intersection(foot)
         if taken is not None:
@@ -141,10 +181,11 @@ def _planes(fl: ObjectFloor, foot, law) -> list:
         parts = _parts(poly)
         if not parts:
             continue
-        out.extend(parts)
+        fit = plane_fit_m(fl.faces[g])
+        out.extend((q, fit) for q in parts)
         taken = unary_union(parts) if taken is None else taken.union(unary_union(parts))
     rest = _parts(foot.difference(taken)) if taken is not None else _parts(foot)
-    return out + rest
+    return out + [(q, None) for q in rest]
 
 
 def _bores(airport, law) -> list:
@@ -159,15 +200,14 @@ def _bores(airport, law) -> list:
 
 
 def object_floor_stage(airport, objects, cache, law, corridors, tstats,
-                       classification=None) -> tuple[list, list, list]:
-    """``(floors, corridors, cuts)``: every trench object's floor read ONCE
+                       classification=None) -> tuple[list, list]:
+    """``(floors, corridors)``: every trench object's floor read ONCE
     (``airport/object_floor``), the axis corridors they supersede dropped (a
     split shell's floor read as a corridor), their placements claimed out of
     the basin intake like a shell's, the refusals noted, and every pack
     portal on a floor pinned at that floor's own height (``tstats`` is
-    updated in place); each HIDDEN shell's visible cut
-    (``airport/visible_cut``, 2026-11-06d (6)) is returned in ``cuts``, the
-    channels' depth witness.  ``planar.build.build`` and the
+    updated in place).  A hidden shell standing in for a trench states no
+    cut (owner RULINGS 2026-12-12m (1)).  ``planar.build.build`` and the
     ``--stage structures`` replay share it."""
     msl = {o.id: o.y_offset_m for o in airport.dsf_objects if o.kind == "OBJECT_MSL"}
     cover_of = dict(getattr(tstats, "shell_covers", ()) or ())
@@ -213,6 +253,20 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
                                          ways=getattr(airport, "osm_ways", ()) or ())
     floors = floors + more
     notes.extend(w_notes)
+    # #2396 (RULINGS 2026-12-08v): a pack-deck tunnel is one trench over its
+    # full length (``planar/pack_deck_trench``)
+    from .pack_deck_trench import pack_deck_trench_floors
+    more, t_notes = pack_deck_trench_floors(objects, cache, law, airport.dem.z,
+                                            getattr(airport, "osm_ways", ()) or (),
+                                            taken={pid for f in floors for pid, _r, _z in f.seats},
+                                            msl=msl, airport=airport,
+                                            classification=classification)
+    notes.extend(t_notes)
+    # ... each of its plates a deck of the floor, seated by its end lines
+    # (``planar/floor_decks``, RULINGS 2026-12-08y)
+    more, deck_notes = floor_decks(more, objects, cache, classification, airport, law, msl=msl)
+    notes.extend(f"object floor {n}" for n in deck_notes)
+    floors = floors + more
     floor_ids = {i for f in floors for i in (f.object_id, *f.covers)}
     # #1918: an object cut stated by a placement the terrain reading hides
     # owns no ground either (``ground_shell.hidden_by_pack``)
@@ -223,8 +277,7 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
         tstats.shell_claimed = tuple(sorted(set(tstats.shell_claimed) | floor_ids))
     tstats.refused.extend(n for n in notes if not n.startswith("object floor"))
     tstats.portals = floor_portals(tstats.portals, floors)
-    cuts = visible_cuts(floors, objects, cache, law)
-    return floors, list(corridors), cuts
+    return floors, list(corridors)
 
 
 def floor_mouths(tunnels: _t.Sequence, floors: _t.Sequence, law) -> tuple[list, list[str]]:
@@ -279,6 +332,36 @@ def not_floors(records: _t.Sequence, floors: _t.Sequence) -> list:
     y, 173.30, outside the floor's footprint, 0.38 m under the floor)."""
     ids = {pid for f in floors for pid, _r, _z in f.seats}
     return [r for r in records if not (set(getattr(r, "objects", ()) or ()) & ids)]
+
+
+def decks_frame_off(floors: _t.Sequence, decks: _t.Sequence, law) -> tuple[list, list[str]]:
+    """``(floors, notes)``: a bare floor (no cover, no deck of its own: a
+    portal's road, ``airport/portal_floor``) read BESIDE an airside hard-deck
+    bridge of its frame (``planar/deck_bridge``; it meets the deck within
+    ``bore_end_tolerance_m``, the reach the portal's frame grows by) seats its
+    own placement alone, on the road it cuts.  The frame's other placements,
+    the bridge's walls, rims and deck panels, are the deck's ``members`` and
+    move with it: one bridge, one zero, flush with its taxiway (KPHX
+    TaxiwayBridgeC, whose walls stood 0.8 m off its deck; a floor UNDER the
+    deck is refused where it is read, KBNA taxiway L).  Being in the frame
+    alone is not enough: a shared datum hangs a whole airport off one origin
+    (#2266)."""
+    reach = float(law.tables.structures.tunnel.object.bore_end_tolerance_m)
+    out, notes = [], []
+    for f in floors:
+        ids = {str(pid) for pid, _r, _z in f.seats}
+        led = {} if f.covers or f.decks else {
+            d.object_id: ids & set(d.members) - {str(f.object_id)} for d in decks
+            if d.family in ("taxi", "runway")
+            and shapely.Polygon(d.ring).distance(f.footprint) <= reach}
+        rows = set().union(*led.values())
+        if rows:
+            f = _dc.replace(f, seats=tuple(s for s in f.seats if str(s[0]) not in rows))
+            notes.append(f"{f.id}: {len(rows)} placement(s) of its frame are the hard-deck "
+                         f"bridge {min(k for k, v in led.items() if v)}'s and move with its "
+                         f"deck; the floor keeps its own")
+        out.append(f)
+    return out, notes
 
 
 def pit_group(floors: _t.Sequence, objects: _t.Sequence) -> frozenset[str]:

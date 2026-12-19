@@ -5,10 +5,11 @@ The load reads the DSF of every tile the airport touches, so one rebake
 plan names rows of several dumps: the ORIGIN tile's as ``dsf:obj<i>``, a
 neighbour's as ``dsf:obj<i>@<tile>`` (``airport/dsf.row_of``).  The object
 stage writes ONE tile's DSF per tile build.  :func:`for_tile` turns the
-plan and the published riders into that tile's own rows — its members and
-seat records with bare ids, every other tile's left out — so every reader
-downstream (the split, the row half, the rider join) keeps reading a bare
-``dsf:obj<i>`` as a row of the dump in hand.
+plan and the published riders into that tile's own rows — its members,
+seat records and group records' rows (``RebakePlan.groups``, the G4 row
+offsets, #2429) with bare ids, every other tile's left out — so every
+reader downstream (the split, the row half, the group write, the rider
+join) keeps reading a bare ``dsf:obj<i>`` as a row of the dump in hand.
 
 A plan with no ``origin_tile`` (written before #1645) and a call with no
 tile are returned unchanged: their bare ids already are the dump's rows.
@@ -53,9 +54,26 @@ def for_tile(plan: _t.Any, strips: _t.Sequence, tile: "tuple[int, int] | None"
                 if r.get("members") else {})})
     # ``origin_tile`` cleared: the ids are now this dump's rows, so a second
     # call is a no-op
+    groups = ({"groups": tuple(_group_for(g, local) for g in plan.groups or ())}
+              if hasattr(plan, "groups") else {})
     plan = _dc.replace(plan, units=tuple(units), authored_seats=tuple(seats),
-                       origin_tile=None)
+                       origin_tile=None, **groups)
     return plan, tuple(_strip_for(s, here, tuple(origin)) for s in strips)
+
+
+def _group_for(g: _t.Mapping, local: _t.Callable[[str], "str | None"]) -> dict:
+    """A group record (``GroupRecord.to_dict``) with its ``rows`` and
+    ``members`` narrowed to this tile's rows (#2429: the neighbour tile's
+    G4 read a record row ``dsf:obj<i>@<tile>`` against the bare member id
+    and raised a KeyError).  Its seat, pids and levels stay: the group is
+    one body on every tile."""
+    g = dict(g)
+    if g.get("rows") is not None:
+        g["rows"] = [i for i in (local(str(r)) for r in g["rows"]) if i is not None]
+    if g.get("members") is not None:
+        g["members"] = [{**m, "row": i} for m in g["members"]
+                        if (i := local(str(m.get("row")))) is not None]
+    return g
 
 
 def _strip_for(strip: _t.Mapping, here: tuple[int, int], origin: tuple[int, int]

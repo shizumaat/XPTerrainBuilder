@@ -174,8 +174,29 @@ def member_icao(name: str) -> str:
 def user_files(lat: int, lon: int, airports=None) -> list:
     """The tile's user's own airport files (module doc; of ``airports``
     only, when given): hand-made patches with their editor sidecars, and
-    hand-set roles and seats.  Never an auto patch."""
+    hand-set roles and seats.  Never an auto patch.  With them, what its
+    airports keep once per airport in a neighbour tile's folder, their
+    home (owner RULINGS 2026-12-08h, #2409): the edited patch the tile
+    applies, and the hand-set roles."""
+    import O4_Custom_Patch_Use as CUSTOM_USE
+    from auto_patch_v2.airport import user_roles
     folder = FNAMES.patch_dir(lat, lon)
+    out = _folder_user_files(folder, airports)
+    edited = CUSTOM_USE.edited_patches(folder)
+    mine = set(edited) | {FNAMES.patch_file_icao(n) for n in (
+        os.listdir(folder) if os.path.isdir(folder) else ())} - {None}
+    if airports is not None:
+        mine &= set(airports)
+    homed = [edited[icao] for icao in sorted(mine & set(edited))]
+    homed += [p + ".axes.json" for p in homed]
+    homed += [user_roles.roles_path(d, icao) for d in CUSTOM_USE.airport_dirs(folder)[1:]
+              for icao in sorted(mine)]
+    out += [p for p in homed if os.path.dirname(p) != folder and os.path.isfile(p)]
+    return sorted(set(out))
+
+
+def _folder_user_files(folder: str, airports) -> list:
+    """:func:`user_files` of one patch folder's own files."""
     try:
         names = sorted(os.listdir(folder))
     except OSError:
@@ -212,6 +233,13 @@ def _keep_elevation(path: str, lat: int, lon: int, airports, regions) -> bool:
     return True
 
 
+def _patch_member(path: str, lat: int, lon: int) -> str:
+    """``patches/<tile>/<name>``: the tile whose folder holds the file (an
+    airport's home files land in their home), else tile (lat, lon)."""
+    tile = FNAMES.patch_dir_tile(os.path.dirname(path)) or (lat, lon)
+    return "patches/%s/%s" % (FNAMES.short_latlon(*tile), os.path.basename(path))
+
+
 def files(lat: int, lon: int, airports=None, kind=None) -> list:
     """``[(member name, local path)]`` of tile (lat, lon), sorted; with
     ``airports`` (ICAOs) an airport package's of ``kind``
@@ -220,9 +248,7 @@ def files(lat: int, lon: int, airports=None, kind=None) -> list:
     if airports is not None:
         airports = {str(a).upper() for a in airports}
     kind = _kinds.resolve(kind, airports)
-    key = FNAMES.short_latlon(lat, lon)
-    out = [("patches/%s/%s" % (key, os.path.basename(p)), p)
-           for p in user_files(lat, lon, airports)]
+    out = [(_patch_member(p, lat, lon), p) for p in user_files(lat, lon, airports)]
     if kind == _kinds.PATCH:
         return sorted(set(out))
     out += [(_data_member(p, "OSM_data"), p)

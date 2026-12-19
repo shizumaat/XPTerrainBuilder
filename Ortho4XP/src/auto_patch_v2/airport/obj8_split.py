@@ -126,7 +126,8 @@ from .pack_health import light_records as _lr
 __all__ = ["BodyCut", "SplitFile", "SplitResult", "split_obj8",
            "body_resource_name", "offset_tag", "tilt_matrix", "NO_TILT",
            "SEAT_OWNED_DIRECTIVES", "is_seat_owned", "strip_seat_owned",
-           "seat_owned_in_file", "SEAT_HEADER_BYTES", "is_minted_body"]
+           "seat_owned_in_file", "SEAT_HEADER_BYTES", "is_minted_body",
+           "head_offset"]
 
 #: :attr:`BodyCut.tilt` for a body that is NOT tilted — the identity, and
 #: the value every caller that knows nothing of the seat tilt passes.
@@ -416,6 +417,29 @@ def body_resource_name(resource: str, k: int,
 
 #: The NAME :func:`body_resource_name` mints, tagged or not.
 _BODY_NAME = re.compile(r"__b\d+(?:_[0-9a-f]{8})?\.obj$", re.I)
+
+
+#: the ``offset`` the cut writes in a body's head (``split_obj8``)
+_HEAD_OFFSET = re.compile(r"^# o4 split of .* offset (\S+) (\S+) (\S+)")
+
+
+def head_offset(path: str) -> "tuple[float, float, float] | None":
+    """The anchor offset a body file's head names — the authored ``(x, y,
+    z)`` the cut subtracted from every vertex (``placement_file.
+    authored_offset``) — or ``None`` (no file, not a body of ours)."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    for line in head.splitlines():
+        m = _HEAD_OFFSET.match(line)
+        if m:
+            try:
+                return (float(m.group(1)), float(m.group(2)), float(m.group(3)))
+            except ValueError:
+                return None
+    return None
 
 
 def is_minted_body(path: str, head_path: str | None = None) -> bool:

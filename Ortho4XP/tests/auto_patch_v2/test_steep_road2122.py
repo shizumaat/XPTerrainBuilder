@@ -25,7 +25,7 @@ import O4_Vector_Utils as VECT
 import pytest
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.constraints import Diff, Source
-from tests.auto_patch_v2.test_public_road_release import GRADE, _built
+from tests.auto_patch_v2.test_public_road_release import GRADE, _built, along_x
 
 
 @pytest.fixture(scope="module")
@@ -72,14 +72,14 @@ def test_a_service_road_on_steep_ground_takes_the_steep_cap(law):
     airport, pm, road = _built(law, "service")
     faces = steep_road_faces(pm, law, airport)
     assert road.id in faces and road.id not in public_road_faces(pm, law, airport)
-    lifted = steep_road_lifts(pm, law, faces, pm.road_ramp_z)
+    lifted = steep_road_lifts(pm, law, faces, pm.road_ramp_z, along_x(pm))
     assert GRADE > 0.10 and lifted == {road.id: road_terrain_cap(law)}
     # gentle ground: nothing named, nothing changes
     gentle = {v: 700.0 + 0.04 * pm.vertices[v].xy[0] for v in pm.road_ramp_z}
-    assert steep_road_lifts(pm, law, faces, gentle) == {}
+    assert steep_road_lifts(pm, law, faces, gentle, along_x(pm)) == {}
     # a ramp built AT the old cap reads a hair over it: not steep ground
     at_cap = {v: 700.0 + 0.1004 * pm.vertices[v].xy[0] for v in pm.road_ramp_z}
-    assert steep_road_lifts(pm, law, faces, at_cap) == {}
+    assert steep_road_lifts(pm, law, faces, at_cap, along_x(pm)) == {}
     # a public road is 22h's, never this ruling's
     airport, pm, road = _built(law, "residential")
     assert road.id not in steep_road_faces(pm, law, airport)
@@ -94,7 +94,7 @@ def test_the_longitudinal_rows_rise_to_the_steep_cap_the_cross_section_does_not(
     )
     from auto_patch_v2.pipeline.publication import lifted_caps
     airport, pm, road = _built(law, "service")
-    lifted = steep_road_lifts(pm, law, steep_road_faces(pm, law, airport), pm.road_ramp_z)
+    lifted = steep_road_lifts(pm, law, steep_road_faces(pm, law, airport), pm.road_ramp_z, along_x(pm))
     pm = dc.replace(pm, steep_road_lifted=lifted)
     caps = steep_vertex_caps(pm, law)
     assert caps and set(caps.values()) == {0.20}

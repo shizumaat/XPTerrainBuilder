@@ -7037,6 +7037,20 @@ def test_a_stamp_missing_an_inset_IS_rewritten(tmp_path, monkeypatch):
     assert stamp["selected"] == ["LEMD"]
 
 
+def test_a_stamp_missing_an_inset_is_not_settled(tmp_path, monkeypatch):
+    """KMSO 2026-12-09: an inset fetched since the stamp (MTMSL1M's own)
+    left ``is_cached`` true while the pass rewrote ``complete.json`` --
+    a shared-repo write every build made.  ``inset_completion_stamp_
+    settled`` asks the writer's own list, and the rewrite settles it."""
+    tile, stamp_path, _legacy = _stamp_writer_fixture(
+        tmp_path, monkeypatch,
+        ["LEMD_copernicusglo30.tif", "LEMD_spain5m.tif", "LEMD_x.tif"])
+    assert INSETS.is_cached(tile) is True
+    assert INSETS.inset_completion_stamp_settled(tile) is False
+    INSETS._write_inset_completion_stamp(tile)
+    assert INSETS.inset_completion_stamp_settled(tile) is True
+
+
 def test_a_stamp_with_a_changed_key_field_IS_rewritten(tmp_path, monkeypatch):
     tile, stamp_path, legacy = _stamp_writer_fixture(
         tmp_path, monkeypatch,

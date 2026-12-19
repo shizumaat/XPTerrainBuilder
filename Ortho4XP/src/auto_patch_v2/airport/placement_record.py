@@ -111,12 +111,42 @@ class Body:
     lift_m: float = 0.0
     #: #1903: the row's ``OBJECT_MSL`` elevation (``model.placement.Body``)
     msl_z: float | None = None
+    #: #2405: ``msl_z`` is only ``drawn_anchor.at_row``'s row for a body
+    #: its ZERO seated (the ground under its old anchor plus its lift) --
+    #: the passes joining bodies by zero (``split_bar``, ``soft_join``)
+    #: read it as the zero seat it is, not as an MSL seat of its own
+    zero_row: bool = False
     #: #2112: the deck-plate band this body keeps (``deck_plates``;
     #: ``obj8_split.BodyCut.band``), None for a whole body
     band: "tuple[float, float, float, float] | None" = None
     #: #2144: the deck warp this body bakes -- its track and pier feet
     #: (``deck_profile``; ``obj8_split.BodyCut.warp``), () for none
     warp: tuple = ()
+    #: stage 5 (V5, RULINGS 2026-12-02a): a file keeping the PRISTINE y,
+    #: its row lifting it (:meth:`row_agl`).  The member's ``zero_y`` the
+    #: row takes off, or ``None`` for a file that bakes its y.  Nothing
+    #: sets it since #2405 retired V5's group point (a body stands on its
+    #: placement's own anchor, ``drawn_anchor``)
+    unbaked_zero_y: float | None = None
+
+    def keeps_y(self) -> bool:
+        """V5: is the file written with the pristine y, its seat on the
+        row?  Only while nothing later bakes into its vertices (a seat
+        tilt, a deck warp, a plate band) or seats it by ``msl_z``."""
+        s = self.seat
+        return (self.unbaked_zero_y is not None and self.msl_z is None
+                and not self.warp and self.band is None
+                and not (s is not None and getattr(s, "applied", False)))
+
+    def row_agl(self) -> float | None:
+        """V5: the ``OBJECT_AGL`` elevation of a :meth:`keeps_y` body's row
+        -- ``lift - y_zero - zero_y``, so the zero the plan decided stands
+        at ``surface_z - y_zero + lift`` over the anchor's ground; else
+        ``None`` (the row is as before)."""
+        if not self.keeps_y():
+            return None
+        return (float(self.lift_m or 0.0) - float(self.anchor.y_zero)
+                - float(self.unbaked_zero_y or 0.0))
 
     def to_dict(self) -> dict[str, _t.Any]:
         d = self._dict()
@@ -126,6 +156,8 @@ class Body:
             d["msl_z"] = self.msl_z
         if self.band is not None:
             d["band"] = list(self.band)
+        if self.keeps_y():
+            d["row_agl"] = self.row_agl()             # V5
         if self.warp:
             # #2144: the track's displacement range and the feet stretched
             # (the plan geometry stays in the file)
@@ -246,10 +278,6 @@ class SplitSet:
     #: over the whole pack, and a placement that stays whole is still an
     #: AGL placement standing on its anchor's surface
     whole: tuple[Split, ...] = ()
-    #: §16f (3): the object FAMILIES derived from this plan, each with
-    #: its members, its one zero plane and the pad or ground it took —
-    #: a censused fact, published beside the splits
-    families: tuple[_t.Any, ...] = ()
     #: §16g (5) (owner RULINGS 2026-09-13bw): the PLAN-WIDE footprint
     #: units as ``(lat0, lon0, lat1, lon1, zero)`` — the plane a placement
     #: standing inside one is seated at by its DSF row.  Published here
@@ -345,14 +373,6 @@ class Staged:
     #: and not a body since §16b (2): the carrier question is asked per
     #: terrain group, so the answer "nobody" is given per group too.
     own_ground: list[list[int]] = _dc.field(default_factory=list)
-    #: issue #31 (§16g (11)): ``(body indices, the UNIT that carries
-    #: them)`` — the footless pieces no footed body of the plan would
-    #: carry but whose own §16g unit does, each written as ONE file on
-    #: that unit's datum (``footprint_unit.UNIT_CARRY``).  A GROUP for
-    #: the same reason ``own_ground`` is one: §16b (2) asks the carrier
-    #: question per terrain group, so the unit answers per group too.
-    unit_carried: list[tuple[list[int], _t.Any]] = \
-        _dc.field(default_factory=list)
     #: §16e (3): one BRIDGE key per raw body — the deck whose model
     #: footprint contains it, or ``""``.  §16e (3) is WITHDRAWN (RULINGS
     #: 2026-09-13ae): nothing BINDS or FILTERS on it, and it is carried

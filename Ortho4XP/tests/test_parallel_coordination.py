@@ -250,20 +250,23 @@ def test_step_dispatch_respects_class_capacity():
     assert run._class_active["osm"] == 4
 
 
-def test_blocked_children_dispatch_finish_first():
+def test_blocked_children_dispatch_in_the_runs_order():
+    """#2428 (owner 2026-12-10: "the first tile started, should get
+    priority over the 2nd"): the tile started first takes the one compute
+    slot, though the other tile is further along (pre-#2428: finish-first
+    gave it to the masks step)."""
     run = _bare_run([(10, 10), (11, 11)], 2)
-    ahead, behind = _FakeChild(), _FakeChild()
-    ahead.tile, behind.tile = (10, 10), (11, 11)
-    run._children = [behind, ahead]
+    further, first = _FakeChild(), _FakeChild()
+    further.tile, first.tile = (10, 10), (11, 11)
+    run._children = [further, first]
     run._next_step_index = {(10, 10): 2, (11, 11): 1}  # masks vs mesh
+    run._tile_first_started = {(11, 11): 100.0, (10, 10): 200.0}
     run._queue.clear()
-    # Compute capacity of exactly one (slots=2): only the LATER step
-    # (ahead, masks) may start.
     run._class_limits = {"osm": 2, "imagery": 2, "compute": 1}
     with run._lock:
         run._dispatch_locked()
-    assert ahead.running_step == "masks"
-    assert behind.running_step is None
+    assert first.running_step == "mesh"
+    assert further.running_step is None
 
 
 def test_osm_and_imagery_budgets_are_independent():

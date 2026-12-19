@@ -198,8 +198,29 @@ def test_the_built_ridge_reaches_the_sag_target_and_mints_no_defect(law):
 
 # ── 2. THE NOISE NEVER REACHES THE TARGET ────────────────────────────────
 
+def _ungated(law, *, k_baseline: bool = True):
+    """``law`` with the R2 gate's relief and bend readings out of reach
+    (owner RULINGS 2026-12-09a (1)): a twin that measures the FIT itself —
+    its attenuation of a DEM artefact, or its shape over a kinked fixture
+    ground — on a DEM the gate would refuse outright (a DEM this noisy or
+    kinked does not read a runway: ``test_runway_trend_gate``).
+
+    ``k_baseline=False`` also withdraws the K rows over the K reading's
+    baseline (RULINGS 2026-12-09a (2)): for a fixture whose runway must bend
+    past K for the twin's OWN subject to show (a 25 m V valley turning the
+    grade at a junction, a taxi ceiling pulling a ridge down).  The K law
+    itself is twinned in ``test_heca_read``."""
+    import dataclasses as _dc
+    over = dict(runway_trend_relief_max_m=1e9, runway_trend_bend_max_k=1e9)
+    if not k_baseline:
+        over["runway_curve_baseline_m"] = 1e9
+    return _dc.replace(law, tables=_dc.replace(law.tables, emit=_dc.replace(
+        law.tables.emit, design=_dc.replace(law.tables.emit.design, **over))))
+
+
 def _noise_leak(law, dem):
     """How far a noisy DEM moves the target off the clean DEM's target."""
+    law = _ungated(law)
     clean_ap, clean_pm = _one_runway(law, _SagDem())
     noisy_ap, noisy_pm = _one_runway(law, dem)
     cc, cpts = _ridge(clean_pm, law, clean_ap)
@@ -245,8 +266,10 @@ def test_the_extreme_noise_twin_is_attenuated_but_not_to_the_specs_bar(law):
 def test_the_noisy_targets_curvature_is_the_trends_not_the_noises(law):
     """The same twin, read as curvature: the target's second difference
     along the ridge stays with the SAG's, orders under the noise's own."""
+    law = _ungated(law)
     _ap, pm = _one_runway(law, _NoisySagDem())
     c, pts = _ridge(pm, law, _one_runway(law, _NoisySagDem())[0])
+    assert c.kind == "trend"
     zs = [c.z(s) for s, _v in pts]
     dem = [pm.vertices[v].dem_z for _s, v in pts]
     d2_t = max(abs(zs[i + 1] - 2 * zs[i] + zs[i - 1]) for i in range(1, len(zs) - 1))

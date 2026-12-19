@@ -530,9 +530,12 @@ def test_t22_the_toe_is_the_outline_edge(tmp_path):
     on = _stack_toe(None, LAW, a)
     fp = DE.ground_footprint(a.deck_stacks[0], LAW)
     # a point of the outline's edge off the floor's keep (where the edge
-    # crosses the keep, at the run-outs, is no toe)
+    # crosses the keep, at the run-outs, is no toe) and off the end lines'
+    # slabs (R1's flush band holds those, t22b)
     import shapely
-    edge = shapely.line_merge(fp["outline"].exterior.difference(fp["keep"].buffer(1.0)))
+    slabs = shapely.union_all([s for *_x, s in fp["aprons"]]).buffer(2.0)
+    edge = shapely.line_merge(fp["outline"].exterior.difference(fp["keep"].buffer(1.0))
+                              .difference(slabs))
     edge = max(shapely.get_parts(edge), key=lambda g: g.length)
     p = edge.interpolate(0.37, normalized=True)
     assert on((p.x, p.y)) and not on((9.0, 50.0))
@@ -799,3 +802,28 @@ def test_b4_one_floors_ends_on_two_roads_are_two_lines():
     assert sorted(len(v) for v in lines.values()) == [1, 1, 2]   # far ends: no road joins them
     ap = types.SimpleNamespace(deck_stacks=tuple(every))
     assert sorted(access_road_vertices(pm, LAW, ap)) == [2, 3]
+
+
+def test_t22b_the_end_lines_flush_band_wins_over_the_toe(tmp_path):
+    """Lane lretwall (KATL Bridge6 corner, 33.641493,-84.449690): an outline
+    edge point inside a rowed end's slab (R1's flush band) is no toe -- a
+    toe pin there held the corner at the lidar under the band."""
+    import shapely
+
+    from auto_patch_v2.constraints.fill_bank import _stack_toe
+    from auto_patch_v2.geom.deck_ground import end_slab
+    a, _o, _c = _attach(tmp_path)
+    st = a.deck_stacks[0]
+    on = _stack_toe(None, LAW, a)
+    fp = DE.ground_footprint(st, LAW)
+    step = float(LAW.tables.structures.bridge.abutment_sample_step_m)
+    held = [end_slab(e, step) for e in st.rowed_ends()] + [s for *_x, s in fp["aprons"]]
+    seen = 0
+    for g in held:
+        cut = fp["outline"].boundary.intersection(g)
+        for part in shapely.get_parts(cut):
+            if part.length > 0.0:
+                p = part.interpolate(0.5, normalized=True)
+                assert not on((p.x, p.y))
+                seen += 1
+    assert seen

@@ -17,7 +17,6 @@ import pathlib
 import random
 
 import numpy as np
-
 from auto_patch_v2.geom import exact
 
 _V2 = pathlib.Path(exact.__file__).resolve().parents[1]

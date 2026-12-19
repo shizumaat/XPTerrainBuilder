@@ -40,6 +40,7 @@ import O4_Fly_Text as TEXT
 import O4_Glossary as GLOSSARY
 import O4_Imagery_OnDemand_Text as OTEXT
 import O4_Qt_Fly_Divert as DIVERT
+import O4_Qt_Theme as THEME
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -114,7 +115,7 @@ def _caption(text: str = "", gray: bool = False) -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
     if gray:
-        label.setStyleSheet("color: gray;")
+        THEME.tint(label, "secondary")
     return label
 
 
@@ -143,7 +144,7 @@ class FlyPane(QWidget):
         self.track = LAYERS.AircraftTrack()
         self.plans: list = []
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(*THEME.margins("label"))
         layout.addWidget(QLabel("<b>%s</b>" % GLOSSARY.TERMS["mode_fly"]))
         self.placeholder = _caption(MODES.FLY_PLACEHOLDER, gray=True)
         layout.addWidget(self.placeholder)
@@ -162,8 +163,7 @@ class FlyPane(QWidget):
         layout.addWidget(self.quick_route_row)
         self.flight_card = self._card()
         layout.addWidget(self.flight_card)
-        self.message_label = _caption()
-        self.message_label.setStyleSheet("color: #d97706;")
+        self.message_label = THEME.tint(_caption(), "warning")
         self.message_label.setVisible(False)
         layout.addWidget(self.message_label)
         self.chk_build_alternate = QCheckBox(TEXT.BUILD_ALTERNATE)
@@ -306,7 +306,7 @@ class FlyPane(QWidget):
         card = QFrame()
         card.setFrameShape(QFrame.StyledPanel)
         v = QVBoxLayout(card)
-        v.setContentsMargins(8, 6, 8, 6)
+        v.setContentsMargins(*THEME.margins("related"))
         self.card_label = _caption()
         v.addWidget(self.card_label)
         self.prepare_btn = QPushButton(TEXT.PREPARE)
@@ -364,7 +364,7 @@ class FlyPane(QWidget):
         block = QFrame()
         block.setFrameShape(QFrame.StyledPanel)
         v = QVBoxLayout(block)
-        v.setContentsMargins(8, 6, 8, 6)
+        v.setContentsMargins(*THEME.margins("related"))
         self.here_label = _caption()
         v.addWidget(self.here_label)
         self.here_offer_row, self.here_offer_label = self._button_row(

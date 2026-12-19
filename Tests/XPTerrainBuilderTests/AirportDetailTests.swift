@@ -35,6 +35,24 @@ struct AirportDetailTests {
         #expect(AirportDetail.fromStates(["icao", nil, "icao", "icao"]) == nil)
     }
 
+    @Test func onlyTheseWritesTheListAndShowsWhileSet() {
+        // #2397: from None everything on plus the list; from ICAO or All
+        // the list alone; leaving Only these clears it.
+        let only = AirportDetail.choices[3]
+        #expect(only.key == AirportDetail.only)
+        let fromNone = AirportDetail.writes(only, from: "none", states: [], codes: ["egbb"]).values
+        #expect(fromNone["auto_patch"] == "ICAO")
+        #expect(fromNone[AirportDetail.listKey] == "EGBB")
+        #expect(fromNone[SettingsPresets.zoomKey] == "16")
+        let icao: [String?] = ["icao", "icao", "icao", "icao"]
+        #expect(AirportDetail.writes(only, from: "all", states: icao, codes: ["EGNX", "EGBB"]).values
+                == [AirportDetail.listKey: "EGBB,EGNX"])
+        let back = AirportDetail.writes(AirportDetail.choices[1], from: "only", states: icao).values
+        #expect(back[AirportDetail.listKey] == "")
+        #expect(AirportDetail.fromStates(icao, listed: true) == "only")
+        #expect(AirportDetail.fromStates(["none", "none", "none", "none"], listed: true) == "none")
+    }
+
     @Test func everyScopeKeyFollowsTheSelection() {
         for name in AirportDetail.scopeKeys {
             #expect(BuildModel.tileScopeNames.contains(name))

@@ -21,6 +21,7 @@ import time
 import O4_File_Names as FNAMES
 import O4_Tile_Build_Log as TILELOG
 from O4_Qt_Icon_Button import FlatButton
+import O4_Qt_Theme as THEME
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
@@ -208,7 +209,7 @@ class BuildHistoryPanel(QWidget):
         # the cells' titles: the Activity rows' (#2199), else the coordinate
         self._title = title
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setContentsMargins(*THEME.margins("related", "tight", "related", "tight"))
         top = QHBoxLayout()
         title = QLabel("<b>Build History</b>")
         top.addWidget(title)
@@ -290,11 +291,11 @@ class ConsoleDrawer(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         header = QHBoxLayout()
-        header.setContentsMargins(8, 2, 8, 2)
+        header.setContentsMargins(*THEME.margins("related", "line", "related", "line"))
         header.addWidget(QLabel("<b>Build Console</b>"))
         self.chip = QWidget()
         chip_layout = QHBoxLayout(self.chip)
-        chip_layout.setContentsMargins(6, 0, 2, 0)
+        chip_layout.setContentsMargins(*THEME.margins("related", 0, "line", 0))
         self.chip_label = QLabel("")
         chip_layout.addWidget(self.chip_label)
         self.chip_clear_btn = FlatButton("✕")

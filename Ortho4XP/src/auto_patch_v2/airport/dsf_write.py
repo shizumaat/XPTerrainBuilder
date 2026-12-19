@@ -372,7 +372,10 @@ def _body_row(toks: _t.Sequence[str], b: _t.Any, def_index: int) -> str:
     author's lift (owner RULINGS 2026-10-14g (1), ``Body.lift_m``): then
     ``OBJECT_AGL`` with the authored row's elevation token copied verbatim
     — which must be the lift the plan decided on.  A body the plan seats
-    by its ROW (#1903, ``Body.msl_z``) is ``OBJECT_MSL`` at that height."""
+    by its ROW (#1903, ``Body.msl_z``) is ``OBJECT_MSL`` at that height.
+    A stage-5 body (V5, ``Body.row_agl``: its file keeps the pristine y)
+    is ``OBJECT_AGL`` at ``row_agl``; an authored lift's token is still
+    checked against the dump row."""
     head = (KIND_ON_GROUND, str(def_index), _num(b.anchor.lon, 9),
             _num(b.anchor.lat, 9))
     hdg = _num(b.anchor.heading_deg, 6)
@@ -380,26 +383,32 @@ def _body_row(toks: _t.Sequence[str], b: _t.Any, def_index: int) -> str:
     if msl is not None:
         return " ".join((KIND_MSL,) + head[1:] + (_num(float(msl), 4), hdg))
     lift = float(getattr(b, "lift_m", 0.0) or 0.0)
+    agl = getattr(b, "row_agl", None)
     if not lift:
+        if agl is not None:          # stage 5 (V5): the row carries the seat
+            return " ".join((KIND_AGL,) + head[1:] + (_num(float(agl), 4), hdg))
         return " ".join(head + (hdg,))
     if toks[0] != KIND_AGL or len(toks) < 5 or abs(float(toks[4]) - lift) > 1e-6:
         raise ValueError(f"body {b.new_resource}: plan keeps lift {lift} but the "
                          f"dump row is {' '.join(toks[:5])!r}")
-    return " ".join((KIND_AGL,) + head[1:] + (toks[4], hdg))
+    tok = toks[4] if agl is None else _num(float(agl), 4)
+    return " ".join((KIND_AGL,) + head[1:] + (tok, hdg))
 
 
 def _guest_row(b: _t.Any, def_index: int) -> str:
     """One GUEST body's row (#1884): its placement is a row of another
     tile's DSF, so there is no authored row to copy a token from.
-    On-ground, unless the plan seats it by its row (``msl_z``) or keeps the
-    author's lift (``lift_m``), written as the number itself."""
+    On-ground, unless the plan seats it by its row (``msl_z``), keeps the
+    author's lift (``lift_m``) or lifts a stage-5 body (``row_agl``),
+    written as the number itself."""
     head = (str(def_index), _num(b.anchor.lon, 9), _num(b.anchor.lat, 9))
     hdg = _num(b.anchor.heading_deg, 6)
     msl = getattr(b, "msl_z", None)
     if msl is not None:
         return " ".join((KIND_MSL,) + head + (_num(float(msl), 4), hdg))
-    lift = float(getattr(b, "lift_m", 0.0) or 0.0)
-    if lift:
+    agl = getattr(b, "row_agl", None)
+    lift = float(agl if agl is not None else (getattr(b, "lift_m", 0.0) or 0.0))
+    if lift or agl is not None:
         return " ".join((KIND_AGL,) + head + (_num(lift, 4), hdg))
     return " ".join((KIND_ON_GROUND,) + head + (hdg,))
 
@@ -1474,17 +1483,20 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
     # BEFORE its restore: mid-write the record still names the previous
     # bodies the restore removed, and reading that as torn removed the
     # new bodies of the same names (1.0.468, nearly every airport)
-    mended = None
+    mended = resaved = None
     if mend:
-        # lazy: torn_pack reads this module
+        # lazy: torn_pack and derived_dsf read this module.  #2367 first:
+        # a re-save of our output is mapped back to its source objects
+        from . import derived_dsf as _dd
         from . import torn_pack as _tp
+        resaved = _dd.mend(pack_root, dsf_path, tool)
         mended = _tp.repair(pack_root, dsf_path)
 
     # ── §12a: IS THE BACKUP STILL THE PACK'S? ───────────────────────────
     verdict = _bs.classify_dsf(dsf_path)
     if not verdict.may_write:
         raise BackupUnproven(_stand_down_line(verdict))
-    notes: list[str] = [mended.line()] if mended else []
+    notes: list[str] = [m.line() for m in (resaved, mended) if m]
     superseded = preserved = ""
     if verdict.state is State.REPLACED:
         # D5: THE USER'S NEW FILE.  Retire the old backup under a stamped
@@ -1494,6 +1506,17 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
         notes.append(f"adopted the installed {os.path.basename(dsf_path)} as "
                      f"the new original; the previous backup was kept as "
                      f"{os.path.basename(superseded)}")
+    elif verdict.state is State.DERIVED:
+        # D9 the mapping could not mend (#2367): its bodies are ours, so
+        # it is never the original — keep its bytes and rebuild from the
+        # backup, as D6 does
+        preserved = _bs.preserve_live_copy(verdict, infix=_bs.RESAVED_INFIX)
+        notes.append(
+            f"{os.path.basename(dsf_path)} was re-saved in another program "
+            f"from this app's output and could not be mapped back to its "
+            f"original objects; a copy was kept as "
+            f"{os.path.basename(preserved)} and the DSF was rebuilt from "
+            f"its backup")
     elif verdict.state is State.UNPROVEN:
         # D6 under OWNER Q2 (RULINGS 2026-09-18l): ownership cannot be
         # proven, so ASSUME the file is ours — but keep its bytes first.

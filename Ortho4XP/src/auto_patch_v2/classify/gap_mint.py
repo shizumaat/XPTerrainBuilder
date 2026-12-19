@@ -36,7 +36,6 @@ from shapely.strtree import STRtree
 from ..law import Law
 from ..airport.slab_faces import witness_faces
 from ..geom.base_slab import base_slabs
-from ..geom.proportions import road_proportioned
 from ..law.tables import (
     base_slab_law,
     family,
@@ -50,9 +49,10 @@ from .evidence import Evidence, polygon_parts
 from .gap_apron import Verdict, close_rim, fill_to_taxi, judge
 from .gap_band import attach, band_parts, road_split, runway_knife
 from .gap_stands import holds_stand, startup_tree
+from .outline_cells import is_addition_cell
 from .rules import Rules
 
-__all__ = ["mint_gap_pieces", "standoff_m", "slab_role", "ROLE", "LOT_ROLE",
+__all__ = ["mint_gap_pieces", "admitted", "standoff_m", "ROLE",
            "KIND", "APRON_KIND"]
 
 #: every gap piece (04m (3): graded at the road grade cap)
@@ -60,23 +60,6 @@ ROLE = "groundside_pavement"
 KIND = "gap_piece"
 #: a piece classed APRON (spec §59): a stage-1 apron cell
 APRON_KIND = "gap_apron"
-#: a BASE-SLAB piece with LOT proportions (owner RULINGS 2026-10-14d (2))
-LOT_ROLE = "parking_lot"
-
-
-def slab_role(part: Polygon, rules: Rules) -> str:
-    """THE GROUND UNDER A BASE SLAB IS GRADED BY ITS PROPORTIONS (owner
-    RULINGS 2026-10-14d (2)): a ROAD-proportioned piece (long and narrow,
-    ``geom.proportions.road_proportioned`` at the free-road width
-    ``[service] free_max_width_m`` and the path elongation ``[apron]
-    arm_min_aspect``) keeps the gap piece's road-limit role; every other
-    slab piece is a LOT (``parking_lot``, the lot law).  GROUNDSIDE ONLY:
-    a gap piece is a late cell, absent from the stage-1 map, so the
-    airside never sees the choice (RULINGS 2026-10-02n's #110 lesson)."""
-    if road_proportioned(part, float(rules.service.free_max_width_m),
-                         float(rules.apron.arm_min_aspect)):
-        return ROLE
-    return LOT_ROLE
 
 
 def standoff_m(law: Law) -> float:
@@ -85,6 +68,14 @@ def standoff_m(law: Law) -> float:
     — the §52 facade strip's own (``facade_mint``'s ``strip_knives``).  The
     value is ``law.tables.gap_standoff_m`` (the follow reach reads it too)."""
     return gap_standoff_m(law)
+
+
+def admitted(part: Polygon, law: Law) -> bool:
+    """A connected remainder that is a gap piece: it reaches ``[load]
+    object_pavement_min_m2`` and holds a disc one lane wide."""
+    lane = float(law.tables.emit.road_profile.lane_width_m)
+    return part.area >= law.tables.structures.load.object_pavement_min_m2 \
+        and not part.buffer(-0.5 * lane).is_empty
 
 
 def _poly(ring, holes=()):
@@ -136,17 +127,19 @@ def mint_gap_pieces(airport: Airport, ev: Evidence, cells: list, law: Law,
     stats["gap_pieces_base_slab"] = 0
     if not sheets and not slabs:
         return stats
-    lw = law.tables.structures.load
     ident = float(law.tables.emit.identity.min_distinct_spacing_m)
     weld_m = float(law.tables.emit.identity.weld_spacing_m)
-    lane = float(law.tables.emit.road_profile.lane_width_m)
     knife_m = float(law.tables.structures.building_pad.groundside_cutback_m) \
         + snap_margin_m(law)                 # the pad set-back (``ribbon_mint``'s)
     min_edge = float(rules.lot.airside_edge_min_m)
     grid = rules.cells.snap_grid_m
     p = law.tables.precedence
     rolling = set(p.runway_family.members) | set(p.taxi_family.members)
-    polys = [(c, q) for c, q in ((c, _poly(c.ring, c.holes)) for c in cells)
+    # a group outline addition is NOT standing here: an apron the mint
+    # makes wins it, a lot it makes yields to it after the mint
+    # (``outline_cells.yield_to_gap_aprons``, spec group-pads-respec 14a)
+    polys = [(c, q) for c, q in ((c, _poly(c.ring, c.holes)) for c in cells
+                                 if not is_addition_cell(c))
              if q is not None]
     # THE STAND-OFF (spec §53 (12), master 2026-10-04): a piece welds ONLY to
     # the APRON rim (pass C's own rim rule) and shares its rim with the
@@ -242,8 +235,7 @@ def mint_gap_pieces(airport: Airport, ev: Evidence, cells: list, law: Law,
         parts += extra
     kept: list[tuple[Polygon, float, bool]] = []
     for part in parts:
-        if part.area < lw.object_pavement_min_m2 \
-                or part.buffer(-0.5 * lane).is_empty:
+        if not admitted(part, law):
             stats["gap_pieces_under_floor"] += 1
             continue
         apron_m = _shared_m(part, apron_tree, aprons, weld_m) if apron_tree else 0.0
@@ -289,7 +281,7 @@ def mint_gap_pieces(airport: Airport, ev: Evidence, cells: list, law: Law,
         sheet_free, band_knife, runway_knife(cells, law, airport, off), grid),
         lambda q, a: road_split(q, sheets, a, roads, stand + weld_m),
         lambda q: _shared_m(q, apron_tree, aprons, weld_m) if apron_tree else 0.0,
-        lambda q: q.area >= lw.object_pavement_min_m2 and not q.buffer(-0.5 * lane).is_empty,
+        lambda q: admitted(q, law),
         grid, min_edge, stats)
     taxi_fill = _taxi_fill(cells, polys, airport, law, sheet, flush, off,
                            stand) if judged or stats.get("gap_band_pieces") else None
@@ -332,18 +324,14 @@ def mint_gap_pieces(airport: Airport, ev: Evidence, cells: list, law: Law,
         else:
             evid = {"gap_piece": 1.0, "area_m2": float(part.area),
                     "touches_apron": float(touches), "apron_shared_m": float(apron_m)}
-            role = ROLE
             if k in slabby:
                 evid["base_slab"] = 1.0
                 if not _deck.is_empty and part.intersection(_deck).area > 0.5 * part.area:
                     evid["base_slab_deck"] = 1.0
-                role = slab_role(part, rules)
-                stats["gap_pieces_base_slab_lot"] = \
-                    stats.get("gap_pieces_base_slab_lot", 0) + int(role == LOT_ROLE)
             if v is not None:
                 evid["road_evidence"] = 1.0
                 stats["gap_pieces_road"] += 1
-            add(role, ref, part, KIND, None, None, evid)
+            add(ROLE, ref, part, KIND, None, None, evid)
         stats["gap_piece_m2"] += float(part.area)
     return stats
 

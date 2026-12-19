@@ -146,6 +146,8 @@ def test_shipped_definitions_parse(shipped_registry):
         # US HOLDER providers (#154, lane tx154).
         "TEXAS1M",
         "NCPHASE3",
+        # Montana State Library lidar (#2229).
+        "MTMSL1M",
         "NOAATXJLC1M",
         "NOAAKETCHIKAN",
         "NOAAAKCOASTAL",
@@ -1122,3 +1124,18 @@ def test_islandsdem_reads_the_wfs_download_grid(
     assert asked == [definition["index_url"]]
     assert [entry["url"] for entry in sources] == [
         "https://tiles.test/IslandsDEMv1.0_2x2m_zmasl_isn2016_56.tif"]
+
+
+def test_a_coverage_box_that_only_touches_the_edge_is_not_coverage():
+    """RULINGS 2026-12-08k (#2411): a box starting at 60.0 N covers no
+    part of the 59.9-60.0 row; positive area is coverage; a point on the
+    box is inside it."""
+    from elevation_access.definitions import _coverage_bbox_intersects
+
+    arctic = {"coverage_bbox": (-180.0, 60.0, 180.0, 84.0)}
+    assert not _coverage_bbox_intersects(arctic, (-1.4, 59.9, -1.3, 60.0))
+    assert not _coverage_bbox_intersects(arctic, (-2.0, 59.0, -1.0, 60.0))
+    assert _coverage_bbox_intersects(arctic, (-2.0, 59.0, -1.0, 60.01))
+    assert not _coverage_bbox_intersects(arctic, (180.0, 60.0, 181.0, 61.0))
+    assert _coverage_bbox_intersects(arctic, (-1.0, 60.0, -1.0, 60.0))
+    assert _coverage_bbox_intersects({}, (-1.4, 59.9, -1.3, 60.0))

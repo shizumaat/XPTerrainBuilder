@@ -21,6 +21,12 @@ words and offers "Use coarser data" only when the phase said it can;
 :func:`request_coarser` is the user's answer, which the phase polls with
 :func:`coarser_requested` before each remaining unit.
 
+A phase may also ASK (#2229: a large download): it flags itself with a
+``title`` (:func:`flag_stuck`), the alert shows the question in the
+phase's own words with ``continue_label`` on the "continue" button, and
+:func:`answer` reads which button the user pressed ("continue" through
+:func:`request_continue`, "coarser" through :func:`request_coarser`).
+
 Same contract as download_meter: stdlib only, safe from any thread,
 never raises.
 """
@@ -46,12 +52,17 @@ _lock = threading.Lock()
 _active: dict = {}
 # Phases whose remaining units the user asked to finish on coarser data.
 _coarser: set = set()
+# Asking phases (#2229) whose question the user answered "continue".
+_continued: set = set()
+# Who would SEE a question now: ids of the slow-step watches of this
+# process running a step with the alert on (:func:`listen`).
+_listeners: set = set()
 
 
 def begin(key: str, total_units: int,
           predicted_seconds: Optional[float] = None, *, what: str = "",
           why: str = "", reason: str = "", coarser: bool = False,
-          coarser_label: str = "") -> None:
+          coarser_label: str = "", continue_label: str = "") -> None:
     """Register an active phase of ``total_units`` similar work units.
 
     ``predicted_seconds`` (optional) prices the whole phase until the
@@ -61,7 +72,8 @@ def begin(key: str, total_units: int,
     ``reason`` its short reason code, and ``coarser`` whether it can
     finish its remaining units on coarser data -- or on another source:
     ``coarser_label`` is then the answer's own button words (the base
-    download's "Use FABDEM instead", #2211).
+    download's "Use FABDEM instead", #2211), ``continue_label`` the
+    "continue" answer's (an asking phase's "Download 207 MB", #2229).
     """
     try:
         if total_units <= 0:
@@ -69,12 +81,14 @@ def begin(key: str, total_units: int,
         now = time.time()
         with _lock:
             _coarser.discard(key)
+            _continued.discard(key)
             _active[key] = [
                 now, 0, int(total_units),
                 float(predicted_seconds) if predicted_seconds else None,
                 {"what": str(what), "why": str(why), "reason": str(reason),
                  "coarser": bool(coarser),
-                 "coarser_label": str(coarser_label)},
+                 "coarser_label": str(coarser_label),
+                 "continue_label": str(continue_label)},
                 now,
             ]
     except Exception:
@@ -95,36 +109,45 @@ def advance(key: str, done_units: int) -> None:
         pass
 
 
-def flag_stuck(key: str, what: str = "", why: str = "") -> None:
+def flag_stuck(key: str, what: str = "", why: str = "",
+               title: str = "") -> None:
     """The phase says it is stuck NOW, in its own words (#2211: the base
     download below the throughput floor): the slow-step alert reads it
     through :func:`flagged_phase` and asks at once, before any of its
     own thresholds.  Empty ``what`` takes the flag down (the transfer
-    recovered or the attempt ended)."""
+    recovered or the attempt ended).  A ``title`` makes the flag a
+    QUESTION (#2229): the alert shows it as its title, with no estimate,
+    and :func:`answer` reads the reply."""
     try:
         with _lock:
             entry = _active.get(key)
             if entry is not None:
-                entry[4]["flag"] = (str(what), str(why)) if what else None
+                entry[4]["flag"] = ((str(what), str(why), str(title))
+                                    if what else None)
     except Exception:
         pass
 
 
 def flagged_phase() -> Optional[dict]:
     """An active phase that :func:`flag_stuck` flagged: ``{"key",
-    "what", "why", "coarser", "coarser_label"}`` with the FLAG's words,
-    or ``None``."""
+    "what", "why", "title", "coarser", "coarser_label",
+    "continue_label"}`` with the FLAG's words, or ``None``.  A question
+    already answered is not flagged any more."""
     try:
         with _lock:
             for key, entry in sorted(_active.items()):
                 words = entry[4]
-                if words.get("flag"):
-                    return {"key": key, "what": words["flag"][0],
-                            "why": words["flag"][1],
-                            "coarser": (words["coarser"]
-                                        and key not in _coarser),
-                            "coarser_label": words.get("coarser_label",
-                                                       "")}
+                flag = words.get("flag")
+                if not flag or (flag[2] and (key in _coarser
+                                             or key in _continued)):
+                    continue
+                return {"key": key, "what": flag[0], "why": flag[1],
+                        "title": flag[2],
+                        "coarser": (words["coarser"]
+                                    and key not in _coarser),
+                        "coarser_label": words.get("coarser_label", ""),
+                        "continue_label": words.get("continue_label",
+                                                    "")}
         return None
     except Exception:
         return None
@@ -135,6 +158,7 @@ def end(key: str) -> None:
         with _lock:
             _active.pop(key, None)
             _coarser.discard(key)
+            _continued.discard(key)
     except Exception:
         pass
 
@@ -234,6 +258,47 @@ def request_coarser(key: str) -> bool:
         return False
 
 
+def request_continue(key: str) -> bool:
+    """The user's "continue" to an ASKING phase (#2229): True when the
+    phase is active and flagged a question."""
+    try:
+        with _lock:
+            entry = _active.get(key)
+            flag = entry[4].get("flag") if entry is not None else None
+            if not flag or not flag[2]:
+                return False
+            _continued.add(key)
+            return True
+    except Exception:
+        return False
+
+
+def listen(listener, on: bool) -> None:
+    """A front end's watch of a running step starts (``on``) or stops
+    seeing questions (:mod:`o4_engine.slow_step`)."""
+    with _lock:
+        (_listeners.add if on else _listeners.discard)(id(listener))
+
+
+def questions_reach_someone() -> bool:
+    """Would a question be shown now?  False in the CLI, a harness build,
+    or with the alert switched off: nobody watches a step."""
+    with _lock:
+        return bool(_listeners)
+
+
+def answer(key: str) -> Optional[str]:
+    """An asking phase's reply: ``"continue"``, ``"coarser"`` or
+    ``None`` (not answered yet)."""
+    try:
+        with _lock:
+            if key in _continued:
+                return "continue"
+            return "coarser" if key in _coarser else None
+    except Exception:
+        return None
+
+
 def coarser_requested(key: str) -> bool:
     """Whether the user asked phase ``key`` to finish on coarser data."""
     try:
@@ -270,3 +335,5 @@ def _reset_for_tests() -> None:
     with _lock:
         _active.clear()
         _coarser.clear()
+        _continued.clear()
+        _listeners.clear()

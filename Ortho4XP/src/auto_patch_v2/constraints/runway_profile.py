@@ -56,7 +56,10 @@ Rows (all from ``rulesets.<authority>.runway`` and
   two-sided three-term ``Linear`` per interior ridge station, the
   chains of one runway read as ONE station sequence across a crossing
   (HECA 05C/23C on 1.0.288: 2.32 pp per 100 m against K's 0.33; both
-  keys were declared and priced by nothing).
+  keys were declared and priced by nothing).  The same law is ALSO stated
+  over ``[design] runway_curve_baseline_m`` (owner RULINGS 2026-12-09a
+  (2), ``runway_curve_span``): at 12 m the solve's held tolerance let the
+  change of grade run ~8 x K unseen (KMSO 12/30, 2.1 pp per 100 m).
 """
 from __future__ import annotations
 
@@ -82,9 +85,10 @@ from ..law.tables import (
 )
 from ..model.airport import PIN_OUTVOTED, Airport
 from ..model.constraints import Band, Diff, Linear, Pin, Row, Source
-from ..model.planar import PlanarMap
+from ..model.planar import RUNWAY_FAMILY, PlanarMap
 from .geometry import project_to_chain
 from .precedence import View, cap_of, view
+from .runway_curve_span import baseline_triples, baseline_yields
 
 __all__ = ["threshold_pins", "datum_pins", "end_pin_cases", "EndPin", "dem_degraded",
            "runway_profile", "runway_crown", "runway_transverse",
@@ -92,7 +96,6 @@ __all__ = ["threshold_pins", "datum_pins", "end_pin_cases", "EndPin", "dem_degra
            "crown_drops", "ridge_chains"]
 
 GEN = "runway_profile"
-RUNWAY_FAMILY = ("runway", "runway_crossing")
 
 
 def ridge_chains(vw: View) -> dict[str, list[list[int]]]:
@@ -508,7 +511,7 @@ def runway_profile(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         soft_hi = lon
         chs = sorted(chs, key=lambda c: min(along(c[0]), along(c[-1])))
         chs = [c if along(c[0]) <= along(c[-1]) else list(reversed(c)) for c in chs]
-        for prev, nxt in zip(chs, chs[1:]):
+        for prev, nxt in zip(chs, chs[1:], strict=False):
             a, b = prev[-1], nxt[0]
             if a != b:
                 d = vw.dist(a, b)
@@ -520,7 +523,7 @@ def runway_profile(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                     else:
                         rows.append(Diff(a, b, lon, d, src))
         for ch in chs:
-            for a, b in zip(ch, ch[1:]):
+            for a, b in zip(ch, ch[1:], strict=False):
                 d = vw.dist(a, b)
                 if d <= 0.0:
                     continue
@@ -957,6 +960,7 @@ def runway_vertical_curve(planar: PlanarMap, law: Law, airport: Airport) -> list
     vw = view(planar, law)
     chains = ridge_chains(vw)
     min_d = law.tables.emit.identity.min_distinct_spacing_m
+    base = float(law.tables.emit.design.runway_curve_baseline_m)
     rows: list[Row] = []
     for rw in airport.runways:
         chs = chains.get(rw.id)
@@ -986,7 +990,7 @@ def runway_vertical_curve(planar: PlanarMap, law: Law, airport: Airport) -> list
         end_len = runway_end_zone_length_m(law, rw.length_m)
         src_end = Source(GEN, "rulesets.runway.end_zone (no grade change, AC "
                          "150/5300-13B §3.16.1)", (f"rwy:{rw.id}",))
-        for p, c, n in zip(st, st[1:], st[2:]):
+        for p, c, n in zip(st, st[1:], st[2:], strict=False):
             d1 = vw.dist(p, c)
             d2 = vw.dist(c, n)
             if d1 <= 0.0 or d2 <= 0.0:
@@ -1001,6 +1005,18 @@ def runway_vertical_curve(planar: PlanarMap, law: Law, airport: Airport) -> list
             if g0 is not None and g0 < b and (s_c < end_len or s_c > L - end_len):
                 rows.append(Linear(terms, -g0, g0, src_end,
                                    soft=f"end_zone_curve:{rw.id}", ceiling=b - g0))
+        # THE SAME LAW OVER THE K READING'S BASELINE (RULINGS 2026-12-09a (2)),
+        # unless the runway's own pins demand more (the K yields to them)
+        rc = (getattr(planar, "runway_caps", None) or {}).get(rw.id)
+        if baseline_yields(getattr(rc, "pin_bend", 0.0), runway_vertical_curve_bound(
+                law, base, rw.code_number, rw.code_letter, yield_k_m=yk), base):
+            continue
+        for p, c, n, d1, d2 in baseline_triples(st, vw.dist, base):
+            b = runway_vertical_curve_bound(law, 0.5 * (d1 + d2), rw.code_number,
+                                            rw.code_letter, yield_k_m=yk)
+            if b is not None:
+                rows.append(Linear(((p, 1.0 / d1), (c, -(1.0 / d1 + 1.0 / d2)),
+                                    (n, 1.0 / d2)), -b, b, src))
     return rows
 
 

@@ -58,6 +58,7 @@ from ..model.placement import (CUT_MARK, PLAN_FILENAME, PlacementPlan,
                                Provenance)
 from . import authored_seat as _seat
 from . import backup_state as _bs
+from . import derived_dsf as _dd
 from . import dsf as _dsf
 from . import dsf_write as _dw
 from . import obj8_memo as _obj8_memo
@@ -215,6 +216,14 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                # #2293: the built mesh over the sunk rows (``buried_sink.
                # sinks_box``); ``None`` reads ``surface``
                sink_surface: _t.Callable | None = None,
+               # G4 (``group_write``): the one storey (``law.tables.storey_m``);
+               # 0 reads no rest piece of a rigid row as in the air
+               storey_m: float = 0.0,
+               # G4: ``[placement] touch_gap_m``, the gap a piece held in the
+               # air must come within of its host (RULINGS 2026-12-10e)
+               group_touch_m: float = 0.0,
+               # #2420: ``agp_riders.law_of([placement])``; ``None`` disarms
+               agp_riders: _t.Any = None,
                ) -> tuple[PlacementPlan, tuple, _pp.SplitSet]:
     """``(plan, cut files, the SplitSet behind it)``.
 
@@ -238,7 +247,20 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
     # #1710: the tree objects the recorded 3D upgrade turns into forests
     # leave the DSF, bodies and all — never seated, never cut
     rebake_plan = without_converted(rebake_plan, converted_objects(dsf_path))
-    ss = _pp.build_splits(rebake_plan, surface, pads, rims, write=write_cuts,
+    # G4 (spec beta12-seating-core §5; RULINGS 2026-12-07b/e): a rigid
+    # group's rows are written on their rows first; the chain reads the rest
+    from . import group_write as _gwr
+    from . import written_pieces as _wpieces
+    gw = _gwr.write_groups(rebake_plan, dump, surface, tol_m=split_tol_m,
+                           reach_m=coarsen_reach_m, storey_m=storey_m, write=write_cuts,
+                           touch_m=group_touch_m, inside_frac=contents_min_fraction or 0.0)
+    # RULINGS 2026-12-18b (4)/(6): THE GROUP-INTEGRITY CHECK, once, on G4's
+    # write; a group a hard line names is left as authored (a strict build
+    # fails), before the chain reads the rest
+    from . import group_integrity as _gint
+    gi_card = _gint.check(rebake_plan, gw, storey_m)
+    gw = _gint.hold(rebake_plan, gw, gi_card)
+    ss = _pp.build_splits(_gwr.rest_of(rebake_plan, gw), surface, pads, rims, write=write_cuts,
                           split_tol_m=split_tol_m, elevated_base_m=elevated_base_m,
                           line_segment_m=line_segment_m,
                           line_stations_max=line_stations_max,
@@ -269,7 +291,6 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                           drape=drape, drape_law=drape_law,
                           tile_box=_sg.box_of_tile(tile, dsf_path),
                           routable=_route.routable(pack_root, tile),
-                          exclusions=_exclusions(rebake_plan, tile, dsf_path),
                           free_column=free_column,
                           motion_step_m=motion_step_m,
                           isolated_span_max_m=isolated_span_max_m,
@@ -277,6 +298,7 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
                           isolated_base_min_fraction=isolated_base_min_fraction,
                           isolated_sheet_max_aspect=isolated_sheet_max_aspect,
                           touch_seat=touch_seat, deck_warp=deck_warp,
+                          written=_wpieces.seats(rebake_plan, gw) if deck_warp else (),
                           split_bar=split_bar)
     # RULINGS 2026-11-30c (#2243): a sunk approach gantry is seated whole, by
     # its top beam plane, before anything reads where its frame stands
@@ -289,9 +311,34 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
         law=ground_rider_law, skip=_seat.kept_rows(_auth),
         authored=authored_zeros(_auth))
     ss = without_rows(ss, frozenset(m.index for m in gantry))
+    gw = _gwr.without_rows(gw, frozenset(m.index for m in gantry))
     splits, kept = _pp.to_placement_records(ss)
+    splits, kept = splits + gw.splits, kept + gw.kept
+    # #2396 M0 (spec ybbn-trench-review-20261209 §3.1 1c): a pack-deck
+    # trench's frame rows are in no unit; they are cut into their bands here
+    from .trench_rows import trench_rows as _trench_rows
+    tr = _trench_rows(dump, _auth, surface, pack_root, rigid_reach_m,
+                      frozenset(s.placement.index for s in splits)
+                      | frozenset(k.index for k in kept)
+                      | frozenset(m.index for m in gantry)
+                      | frozenset(m.index for m in (getattr(gw, "msl", ()) or ())),
+                      write=write_cuts)
+    # #2432 (l2432b): a pack cut's deck row with no parts (its slabs alone)
+    # is seated by its own deck pieces, the seats its riders ride
+    from .frame_deck_rows import frame_deck_rows as _frame_deck_rows
+    fd = _frame_deck_rows(dump, _auth, getattr(rebake_plan, "units", ()) or (), surface,
+                          pack_root, step_m=abutment_step_m, on_fraction=deck_on_fraction,
+                          tol_m=split_tol_m, write=write_cuts,
+                          written=frozenset(s.placement.index for s in splits + tr.splits)
+                          | tr.rows | frozenset(m.index for m in gantry)
+                          | frozenset(m.index for m in (getattr(gw, "msl", ()) or ())))
+    kept = tuple(k for k in kept if k.index not in fd.rows)
+    tr = _dc.replace(tr, splits=tr.splits + fd.splits, msl=tr.msl + fd.msl,
+                     files=tr.files + fd.files, counts={**tr.counts, **fd.counts})
+    splits = splits + tr.splits
     conversions, msl, riders, counts_extra = dump_rows(
         dump, rebake_plan, ss, splits, surface, pack_root, tol_m=hard_tol_m,
+        group=gw, trench=tr.msl,
         pads=pads, jetway_strips=jetway_strips, gate_m=jetway_strip_m,
         keep_tol_m=authored_keep_tol_m, feet_tol_m=split_tol_m,
         elevated_m=elevated_base_m, runway_ends=runway_ends,
@@ -309,12 +356,23 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
         dump, pack_root, surface if agp_surface is None else agp_surface,
         published=agp_groups,
         riders=frozenset(r.index for r in riders if getattr(r, "strip_id", "")))
-    files = tuple(f for s in ss.splits for f in s.files) + ffiles + afiles
+    # #2420: a row standing on an .agp's floor moves with that .agp
+    hseats, hcounts = _host_riders(dump, pack_root, surface if agp_surface is None
+                                   else agp_surface, rebake_plan, ss, splits, kept,
+                                   conversions, msl, riders, aseats, agp_riders)
+    hseats, _same = _agl_rows_kept(dump, hseats, surface, authored_keep_tol_m)  # 14g (2)
+    if hcounts:
+        hcounts["agp_host_riders_written"] = len(hseats)
+    msl = tuple(msl) + hseats
+    files = tuple(f for s in ss.splits for f in s.files) + gw.files + tr.files + ffiles + afiles
     counts = dict(ss.counts)
+    counts.update(gw.counts)
+    counts.update(tr.counts)
     counts.update(counts_extra)
     counts.update(fcounts)
     if aseats:
         counts.update(acounts)
+    counts.update(hcounts)
     plan = PlacementPlan(
         icao=icao, pack_name=pack_name, pack_root=pack_root, dsf_path=dsf_path,
         dsf_backup_path=dsf_path + ".anchor_bak",
@@ -323,21 +381,30 @@ def build_plan(rebake_plan: _t.Any, dump: _t.Any, surface: _t.Callable,
         riders=tuple(riders),
         jetway_strips=tuple(dict(j) for j in (jetway_strips or ())),
         facade_seats=fseats, agp_seats=aseats)
+    # RULINGS 2026-12-07b: the definition counter, read off the plan
+    from .object_defs import count as _object_defs
+    plan = _dc.replace(plan, object_defs=_object_defs(plan, dump, rebake_plan, pack_root),
+                       group_integrity=gi_card)
     return plan, files, ss
 
 
-def _exclusions(rebake_plan: _t.Any, tile: "tuple[int, int] | None",
-                dsf_path: str) -> list:
-    """#2075: the ``sim/exclude_obj`` boxes of every pack X-Plane draws
-    above the plan's AUTHORED pack on this DSF's tile
-    (``exclusion.boxes_above``; a pack copy is read as the pack it
-    copies).  ``[]`` when the tile or the pack cannot be named."""
-    from .exclusion import boxes_above
-    box = _sg.box_of_tile(tile, dsf_path)
-    root = str(getattr(rebake_plan, "pack_root", "") or "")
-    if box is None or not root:
-        return []
-    return boxes_above(root, int(box[1]), int(box[0]))
+def _host_riders(dump: _t.Any, pack_root: str, surface: _t.Callable, rebake_plan: _t.Any,
+                 ss: _t.Any, splits: _t.Sequence, kept: _t.Sequence, conversions: tuple,
+                 msl: tuple, riders: _t.Sequence, aseats: tuple,
+                 law: _t.Any) -> tuple[tuple, dict]:
+    """``agp_riders.host_seats`` over the rows no rule of the plan wrote or
+    kept as authored (the settled rows of :func:`dump_rows` among them)."""
+    if law is None:
+        return (), {}
+    from . import agp_riders as _ar
+    from . import terrain_feature as _tf
+    taken = (frozenset(c.index for c in conversions) | frozenset(m.index for m in msl)
+             | frozenset(r.index for r in riders)
+             | frozenset(s.placement.index for s in splits)
+             | frozenset(k.index for k in kept) | frozenset(a.index for a in aseats)
+             | _seat.kept_rows(getattr(rebake_plan, "authored_seats", ()) or ())
+             | landed_keeps(ss) | _tf.feature_rows(dump, pack_root))
+    return _ar.host_seats(dump, pack_root, surface, aseats, taken, law)
 
 
 def _deck_ends_seated(dump: _t.Any, records: tuple, surface: _t.Callable,
@@ -378,7 +445,9 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
               shell_surface: _t.Callable | None = None,
               sink_buried_m: float = 0.0,
               sink_surface: _t.Callable | None = None,
-              gantry: _t.Sequence = ()) -> tuple[tuple, tuple, tuple, dict]:
+              gantry: _t.Sequence = (),
+              group: _t.Any = None,
+              trench: _t.Sequence = ()) -> tuple[tuple, tuple, tuple, dict]:
     """THE ROW HALF of the plan — ``(conversions, msl seats, riders,
     counts)``: what becomes of every DSF row the SPLIT did not replace.
     ONE implementation, two callers (:func:`build_plan` and
@@ -415,7 +484,12 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     * #2293: an unsettled ``OBJECT_AGL`` SINK that buries its building on
       every side, with the hill it was sunk for beside it, converts like a
       §18 re-seated row (``buried_sink.buried_rows``; ``sink_buried_m`` 0
-      disarms)."""
+      disarms);
+    * G4 (``group``, ``group_write.GroupWrite``): the rows a rigid group's
+      writer seated or cut are settled, its row seats are in the returned
+      seats, and the frame riders read its rows as frames;
+    * #2396 M0 (``trench``, ``trench_rows``): a pack-deck trench's frame
+      rows seated by their bands are settled and in the returned seats."""
     _records = getattr(rebake_plan, "authored_seats", ()) or ()
     # #1949: a walled pit's frame raised to the airside rail group meeting it
     _records = _pit_shifted(_records, getattr(ss, "pit_shifts", None) or {})
@@ -439,14 +513,17 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     # issue #1730: a terrain-shaped hard deck's row is seated at its DEM fit
     from . import terrain_shaped as _ts
     _split_ix = frozenset(s.placement.index for s in splits)
-    terrain = _ts.row_seats(dump, _records, _split_ix)
+    # a row a trench / frame-deck pass seated (``trench``) is that pass's
+    terrain = _ts.row_seats(dump, _records, _split_ix | frozenset(m.index for m in trench))
     # an adapted lifted row moves only where that changes something (14g (2))
     _adapted = tuple(m for m in terrain if m.why == _ts.ADAPTED_WHY)
     terrain = (tuple(m for m in terrain if m.why != _ts.ADAPTED_WHY)
                + _agl_rows_kept(dump, _adapted, surface, keep_tol_m)[0])
     _terrain_ix = frozenset(m.index for m in terrain)
+    _g_msl = tuple(getattr(group, "msl", ()) or ())
     settled = (_split_ix | kept_idx | features | landed | _terrain_ix
-               | frozenset(m.index for m in gantry))
+               | frozenset(m.index for m in gantry) | frozenset(m.index for m in _g_msl)
+               | frozenset(m.index for m in trench))
     _rows = list(getattr(dump, "placements", ()) or ())
     authored_rows = sum(1 for i in kept_idx | landed if 0 <= i < len(_rows)
                         and _rows[i].kind in _dw.CONVERTIBLE_KINDS)
@@ -489,7 +566,7 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     feet, conversions = _mf.feet_seats(dump, conversions, surface, pack_root,
                                        ss.unit_seats, tol_m=feet_tol_m,
                                        drape_tol_m=tol_m, counts=msl_counts)
-    msl = tuple(msl) + ends_seated + feet + terrain + tuple(gantry)
+    msl = tuple(msl) + ends_seated + feet + terrain + tuple(gantry) + _g_msl + tuple(trench)
     # owner RULINGS 2026-10-22f (#1214): a lifted row inside a re-seated
     # frame moves with the frame (KMCI's 614 terminal seats)
     from .frame_riders import frame_rider_seats
@@ -500,7 +577,8 @@ def dump_rows(dump: _t.Any, rebake_plan: _t.Any, ss: _t.Any, splits: _t.Sequence
     # the rest of an adapted row's anchor family stands at its zero too
     msl = msl + family_seats(dump, _auth, _taken, surface, keep_tol_m)
     _taken = _taken | frozenset(m.index for m in msl)
-    msl = msl + frame_rider_seats(dump, splits, surface, _taken, msl_counts, _auth)
+    msl = msl + frame_rider_seats(dump, tuple(splits) + tuple(getattr(group, "frames", ()) or ()),
+                                  surface, _taken, msl_counts, _auth)
     # #1252: a stock row the plan never sees, standing on a re-seated
     # OBJECT_MSL frame's deck, moves with that frame instead of converting
     msl, conversions = deck_riders_of_pack(dump, pack_root, splits, msl,
@@ -950,8 +1028,10 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
     the rest its guests in neighbour DSFs (none for :func:`apply_plan`)."""
     own = writes[0]
     pack_root = own.plan.pack_root
-    # a TORN pack (its DSF names bodies that are gone) is put back on its
-    # original first, so neither the write nor its rollback keeps it torn
+    # #2367: a re-save of our output is mapped back to its source objects;
+    # then a TORN pack (its DSF names bodies that are gone) is put back on
+    # its original, so neither the write nor its rollback keeps it torn
+    resaved = _dd.mend(pack_root, own.plan.dsf_path, tool)
     mended = _tp.repair(pack_root, own.plan.dsf_path)
     for w in writes:
         v = _bs.classify_dsf(w.plan.dsf_path)
@@ -984,8 +1064,9 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
                 for w in writes]
     dsf = dsfs[0]
     plan = own.plan
-    if mended is not None:
-        dsf = _dc.replace(dsf, notes=(mended.line(),) + tuple(dsf.notes))
+    said = tuple(m.line() for m in (resaved, mended) if m is not None)
+    if said:
+        dsf = _dc.replace(dsf, notes=said + tuple(dsf.notes))
     if getattr(dsf, "plan", None) is not None:
         plan = dsf.plan          # #1246: a split the DSF refused is undone
     refreshed = None

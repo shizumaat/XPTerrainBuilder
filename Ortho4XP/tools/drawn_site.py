@@ -95,6 +95,10 @@ _o4console.configure_console_streams()
 
 #: owner visibility bars (memory judge-by-visibility-bars, 2026-10-15)
 PAVEMENT_BAR_M = 0.05
+#: the same step at a corner of a rigid deck's end whose way slopes along it
+#: so far that no height of the deck keeps the end within PAVEMENT_BAR_M
+#: (owner 2026-12-19T03:54:44Z, RULINGS 2026-12-19b)
+DECK_CORNER_BAR_M = 0.08
 GROUND_BAR_M = 0.5
 #: metres per degree of latitude (obj8_reader's constant)
 K_LAT = 111320.0
@@ -225,6 +229,17 @@ class DrawnMesh:
             if len(corners):
                 self.samplers[tile] = MeshElevationSampler.from_triangles(corners, box)
 
+    @classmethod
+    def of_triangles(cls, corners: dict[str, np.ndarray], box) -> DrawnMesh:
+        """The mesh over tile triangles already read, ``{tile: (n, 3, 3)}``
+        (``tile_triangles``), sampled over ``box``."""
+        from auto_patch.mesh_sampler import MeshElevationSampler
+        m = cls.__new__(cls)
+        m.sources = {t: f"{len(c)} physical triangles in the box" for t, c in corners.items()}
+        m.samplers = {t: MeshElevationSampler.from_triangles(c, box)
+                      for t, c in corners.items() if len(c)}
+        return m
+
     def z(self, lat, lon) -> np.ndarray:
         lat = np.asarray(lat, float).reshape(-1)
         lon = np.asarray(lon, float).reshape(-1)
@@ -343,6 +358,19 @@ def row_base(p, mesh_at_anchor: float) -> float:
     if p.kind == "OBJECT_AGL":
         return mesh_at_anchor + float(p.elevation or 0.0)
     return mesh_at_anchor
+
+
+def seat(q: dict, fr: Frame, mesh: DrawnMesh) -> dict:
+    """The picked row ``q`` (``select``) placed the way X-Plane places it
+    in ``fr``: ``q`` plus its vertices ``V``, ``base`` and the mesh ``g0``
+    under its datum (an .agp piece's is its group's ground point, #2090)."""
+    p = q["p"]
+    g0 = float(mesh.z([getattr(p, "ground_lat", p.lat)],
+                      [getattr(p, "ground_lon", p.lon)])[0])
+    base = row_base(p, g0)
+    e0, n0 = fr.enter(p.lat, p.lon)
+    return dict(q, V=placed_vertices(q["g"], float(e0), float(n0), p.heading_deg, base),
+                base=base, g0=g0)
 
 
 def plan_triangles(V: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -932,16 +960,7 @@ def measure_site(s: Site, items: list[dict], mesh: DrawnMesh,
     reads each placement's CLEARANCE alone and no component (a whole
     airport of split bodies is thousands of components, hours of reads)."""
     fr = Frame(s.lat, s.lon)
-    placed = []
-    for q in items:
-        p = q["p"]
-        # an .agp piece's datum is read at its group's ground point (#2090)
-        g0 = float(mesh.z([getattr(p, "ground_lat", p.lat)],
-                          [getattr(p, "ground_lon", p.lon)])[0])
-        base = row_base(p, g0)
-        e0, n0 = fr.enter(p.lat, p.lon)
-        placed.append(dict(q, V=placed_vertices(q["g"], float(e0), float(n0), p.heading_deg, base),
-                           base=base, g0=g0))
+    placed = [seat(q, fr, mesh) for q in items]
     others = OtherSurfaces(placed)
     solids = OtherSurfaces(placed, hard_only=False)
     comps_out = []

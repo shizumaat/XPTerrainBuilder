@@ -345,13 +345,16 @@ def record_build(lat: int, lon: int, features: dict, step_seconds: dict) -> None
 
 
 def record_step_peak(lat: int, lon: int, step_key: str, gigabytes: float,
-                     since: float) -> None:
+                     since: float, growth: "float | None" = None) -> None:
     """Add a step's measured peak resident memory (``gigabytes``, the step
     process and its workers, sampled by the parallel scheduler) to the
     record that step wrote — the newest record holding ``step_key`` that
     finished at or after ``since`` (the step's start).  A step that wrote
     no record (it failed, or ran outside the store) records nothing.  The
     scheduler projects the tile's next build of that step from it (#2083).
+    ``growth`` (#2428): what the step itself grew the tree by — its peak
+    over the lowest the tree stood before it, so memory earlier steps left
+    in the worker is not counted — kept as ``step_growth_gb``.
     Advisory: failures are swallowed, like :func:`record_build`."""
     try:
         gigabytes = float(gigabytes)
@@ -365,10 +368,10 @@ def record_step_peak(lat: int, lon: int, step_key: str, gigabytes: float,
                 continue
             if float(record.get("finished_at") or 0.0) < since:
                 return
-            peaks = dict(record.get("step_peak_gb") or {})
-            peaks[step_key] = round(max(gigabytes,
-                                        float(peaks.get(step_key) or 0.0)), 2)
-            record["step_peak_gb"] = peaks
+            _merge_step_value(record, "step_peak_gb", step_key, gigabytes)
+            if growth is not None and math.isfinite(growth) and growth >= 0:
+                _merge_step_value(record, "step_growth_gb", step_key,
+                                  float(growth))
             path = _tile_record_path(lat, lon)
             temporary_path = path + ".tmp"
             with open(temporary_path, "w", encoding="utf-8",
@@ -380,18 +383,38 @@ def record_step_peak(lat: int, lon: int, step_key: str, gigabytes: float,
         pass
 
 
-def step_peaks(lat: int, lon: int) -> dict:
-    """``{step_key: gigabytes}``: the largest peak each step reached over
-    this tile's kept records (``{}`` when none was measured)."""
-    peaks: dict = {}
+def _merge_step_value(record: dict, field: str, step_key: str,
+                      gigabytes: float) -> None:
+    values = dict(record.get(field) or {})
+    values[step_key] = round(max(gigabytes,
+                                 float(values.get(step_key) or 0.0)), 2)
+    record[field] = values
+
+
+def _largest_per_step(lat: int, lon: int, field: str) -> dict:
+    out: dict = {}
     for record in _load_tile_records(lat, lon):
         if not isinstance(record, dict):
             continue
-        for step_key, value in (record.get("step_peak_gb") or {}).items():
+        for step_key, value in (record.get(field) or {}).items():
             if isinstance(value, (int, float)) and math.isfinite(value) \
                     and value > 0:
-                peaks[step_key] = max(float(value), peaks.get(step_key, 0.0))
-    return peaks
+                out[step_key] = max(float(value), out.get(step_key, 0.0))
+    return out
+
+
+def step_peaks(lat: int, lon: int) -> dict:
+    """``{step_key: gigabytes}``: the largest peak each step reached over
+    this tile's kept records (``{}`` when none was measured) — the WHOLE
+    worker tree, memory earlier steps left in it included."""
+    return _largest_per_step(lat, lon, "step_peak_gb")
+
+
+def step_growths(lat: int, lon: int) -> dict:
+    """``{step_key: gigabytes}``: the largest GROWTH each step made over
+    this tile's kept records (#2428, ``record_step_peak``'s ``growth``);
+    records written before it carry none."""
+    return _largest_per_step(lat, lon, "step_growth_gb")
 
 
 def _median(values):

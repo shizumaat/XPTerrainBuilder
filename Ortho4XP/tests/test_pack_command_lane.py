@@ -14,8 +14,10 @@ import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from o4_engine import jsonl  # noqa: E402
-from o4_engine import view_lane  # noqa: E402
+from o4_engine import (
+    jsonl,  # noqa: E402
+    view_lane,  # noqa: E402
+)
 
 
 class _Capture(io.StringIO):

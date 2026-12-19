@@ -228,15 +228,26 @@ def fresh_pack_dump(xplane_root: str, icao: str, lat: int, lon: int) -> str | No
         from auto_patch_v2.airport.pack import select_pack
         from . import dsf_reader as _DSFR
         from auto_patch_v2.airport.backup_state import pristine_dsf_path
+        from . import agp_reader as _agp
+        # v2's load reads the merged library index's sidecar READ-ONLY
+        # (``obj8.read_library_index``, no fingerprint): it is brought to
+        # this install and this code's parse first (#2416: a cache-version
+        # bump would otherwise serve the old index until a v1 reader ran)
+        _agp.get_library_index(xplane_root)
         _fresh_object_pack_dumps(xplane_root, icao, lat, lon)
         sel = select_pack(xplane_root, icao)
         if sel is None:
             return None
+        # #2367: the user's re-save of our output (or a backup adopted from
+        # one) names our split bodies — mapped back before anything reads it
+        from .resaved_pack import mend_before_read
+        live_dsf = _dsf2.dsf_path_in_pack(sel.root, lat, lon)
+        mend_before_read(sel.root, live_dsf)
         # 11m: the READ FRAME is the PRISTINE DSF — once the object stage
         # has written the pack, the live file carries the bodies it minted
         # and a plan derived from it names placements the write half
         # (which dumps the backup) cannot find.
-        dsf_path = pristine_dsf_path(_dsf2.dsf_path_in_pack(sel.root, lat, lon))
+        dsf_path = pristine_dsf_path(live_dsf)
         if not os.path.isfile(dsf_path):
             return None
         from O4_DSFTool import DsfToolError
@@ -589,16 +600,20 @@ def _iis_text(report: dict, log_lines: list[str]) -> str:
     return "\n".join(out)
 
 
-def user_role_inputs(patch_dir: str, icao: str, out, xp_root: str, lat: int, lon: int
-                     ) -> tuple:
-    """#1697: the hand-set pavement roles beside the patch
+def user_role_inputs(icao: str, out, xp_root: str, lat: int, lon: int) -> tuple:
+    """#1697: the hand-set pavement roles of the airport
     (``airport/user_roles``), as the loader's input — the ONE reader, for
-    the tile build and the harness's patch-only build alike.  A row keyed
+    the tile build and the harness's patch-only build alike.  Every tile of
+    the airport reads the same rows: its one file wherever it lies around
+    the tile (owner RULINGS 2026-12-08h, ``FNAMES.airport_patch_dirs``; two
+    rows for one pavement: the newest, named).  A row keyed
     by pack (a DSF pavement) is kept only while the installed pack has the
     signature it was set on; an unreadable file or a dropped row is named."""
+    import O4_File_Names as FNAMES
     from auto_patch_v2.airport import user_roles as _ur
     try:
-        rows = tuple(_ur.read(patch_dir, icao).values())
+        rows = tuple(_ur.read(FNAMES.airport_patch_dirs(lat, lon), icao,
+                              lambda why: out(f"  [load] {why}")).values())
     except (OSError, ValueError) as exc:
         out(f"  [load] {icao}: hand-set classifications unreadable ({exc}); none applied")
         return ()
@@ -656,12 +671,13 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
             lane_width_m=task.get("lane_width"),
             # spec §B.4 (#27): the pack walk the parent took once per tile
             pack_pristine=task.get("pack_pristine"),
+            # #2426: resting providers the user chose to build without
+            excused_dem_providers=tuple(task.get("excused_dem_providers") or ()),
             # #1359 (owner RULINGS 2026-10-26y): the airport's own photos the
             # vector step fetched before the patches, for the terrain witness
             imagery_paths=tuple(task.get("imagery_paths") or ()),
             # #1697: the pavements the user classified in the patch editor
-            role_overrides=user_role_inputs(FNAMES.patch_dir(lat, lon), icao, _out,
-                                            task["xp_root"], lat, lon))
+            role_overrides=user_role_inputs(icao, _out, task["xp_root"], lat, lon))
         law = Law.for_airport(icao)
         scratch = _scratch_dir(task)
         os.makedirs(scratch, exist_ok=True)
@@ -811,6 +827,8 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
                 else f"[v2] {icao}: patch piece for tile {name} laid in that "
                      f"tile's Patches (it builds no {icao} patch of its own); "
                      f"its terrain takes the piece at its next build")
+        line_warnings = _line_warnings(
+            icao, dest, pieces, (lat, lon), int(law.tables.emit.seam.edge_segments))
     except Exception as exc:
         return {"icao": icao, "ok": False, "stage": "write", "engine": ENGINE_V2,
                 "error": f"[v2] {exc}", "auto_patch_file": task["auto_patch_file"],
@@ -859,7 +877,7 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
             # spec §56 (3): the fixed lines the user is WARNED with (a
             # building pad whose frontage the apron cannot be welded to
             # within the caps) — said by the parent, ``driver``
-            "warnings": list(res.report.get("warnings") or ()),
+            "warnings": [*(res.report.get("warnings") or ()), *line_warnings],
             # #1362: the pack supplies its own ground and no companion
             # terrain mesh was found -- named by the parent (``driver``)
             "pack_ground_no_mesh": (res.report.get("load") or {}).get(
@@ -904,6 +922,36 @@ def _install_neighbour_pieces(task: dict, icao: str, pieces, here) -> list[str]:
             continue
         laid.append(FNAMES.short_latlon(a, b))
     return laid
+
+
+def _line_warnings(icao: str, patch: str, pieces, here, segments: int) -> list[str]:
+    """#1645: one line per neighbour tile whose INSTALLED patch of the airport
+    does not meet this tile's just placed ``patch`` on their shared line.
+    Each threshold tile builds the airport; the second reads the first's solve
+    only while its inputs are the same, and a tile built earlier, or by an
+    earlier version, keeps the edge it had."""
+    import O4_File_Names as FNAMES
+    from auto_patch_v2.emit.seam_stations import line_gap
+    out = []
+    for a, b in sorted(pieces or ()):
+        other = os.path.join(FNAMES.patch_dir(a, b), f"{icao}_auto.patch.osm")
+        if (a, b) == tuple(here) or not os.path.isfile(other):
+            continue
+        try:
+            g = line_gap(patch, tuple(here), other, (a, b), segments)
+        except (OSError, SyntaxError, ValueError) as exc:   # never costs the tile
+            out.append(f"the edge to tile {FNAMES.short_latlon(a, b)} was not "
+                       f"compared ({exc})")
+            continue
+        if g is None or (g.gap_m < 0.005 and not g.lacking):
+            continue
+        out.append(
+            f"the ground of tiles {FNAMES.short_latlon(*here)} and "
+            f"{FNAMES.short_latlon(a, b)} does not meet on their shared edge: "
+            f"largest gap {g.gap_m:.2f} m at {g.lat:.6f}, {g.lon:.6f}, "
+            f"{g.lacking} point(s) only one of them has. Build "
+            f"{FNAMES.short_latlon(a, b)} again to match")
+    return out
 
 
 def _place_graded_surface(task: dict, paths, icao: str) -> str | None:

@@ -17,6 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -103,19 +104,17 @@ class MSFSConvertDialog(QDialog):
         self.log_view.setMaximumHeight(160)
         layout.addWidget(self.log_view)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        self.convert_button = QPushButton("Convert")
+        # Roles, so the style orders them (spec 4.3); Cancel stops a
+        # running conversion, Close closes the window.
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.close)
+        self.convert_button = buttons.addButton(
+            "Convert", QDialogButtonBox.AcceptRole)
         self.convert_button.clicked.connect(self._start_conversion)
-        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button = buttons.addButton(QDialogButtonBox.Cancel)
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self._cancel)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.close)
-        buttons.addWidget(self.convert_button)
-        buttons.addWidget(self.cancel_button)
-        buttons.addWidget(close_button)
-        layout.addLayout(buttons)
+        layout.addWidget(buttons)
 
         self.progress_update.connect(self._on_progress)
         self.conversion_finished.connect(self._on_finished)

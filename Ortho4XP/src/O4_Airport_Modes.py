@@ -16,7 +16,9 @@ __all__ = ["MODES", "MODE_RANK", "LEGACY_TRUE", "LEGACY_FALSE", "DEFAULT_MODE",
            "normalize_mode", "mode_admits", "resolved_auto_patch_mode",
            "resolved_inset_mode", "inset_keys", "INSET_EXCLUDED",
            "tile_inset_keys", "inset_admits", "patched_heliports",
-           "tile_icao_keys", "GRADED_HELIPORT", "grades_heliport"]
+           "tile_icao_keys", "GRADED_HELIPORT", "grades_heliport",
+           "DETAIL_AIRPORTS", "detail_codes", "detail_airports",
+           "tile_admits", "detail_restrict"]
 
 #: Ordered weakest → strongest.  ``None`` < ``ICAO`` < ``All``.
 MODES = ("None", "ICAO", "All")
@@ -129,14 +131,16 @@ def resolved_inset_mode(tile) -> str:
 INSET_EXCLUDED = "inset_excluded"
 
 
-def inset_keys(dico_airports, mode: str, heliports=()) -> list:
+def inset_keys(dico_airports, mode: str, heliports=(), only=None) -> list:
     """The ``dico_airports`` keys the inset selection *mode* admits.
 
     Tuple-keyed unnamed strips are skipped before the predicate, as the
     box builder already does; so is a record marked
     :data:`INSET_EXCLUDED`.  *heliports* (codes, see
     :func:`patched_heliports`) are admitted whatever their code unless
-    *mode* is ``"None"`` (RULINGS 2026-12-08a).
+    *mode* is ``"None"`` (RULINGS 2026-12-08a).  *only* (codes, see
+    :func:`detail_airports`) replaces the mode's code filter: exactly
+    those codes, unless *mode* is ``"None"`` (#2397).
     """
     if mode not in MODES:
         mode = normalize_mode(mode, "airport_elevation_insets",
@@ -151,9 +155,63 @@ def inset_keys(dico_airports, mode: str, heliports=()) -> list:
         if isinstance(record, dict) and record.get(INSET_EXCLUDED):
             continue
         code = str(key).strip().upper()
-        if code in extra or mode_admits(code, mode):
+        if code in extra or _admits(code, mode, only):
             out.append(key)
     return out
+
+
+# ── THE AIRPORTS TO BUILD IN DETAIL (#2397, stage 1) ─────────────────
+#: The tile setting naming the airports to build in detail ("Only these"
+#: of the Detail choice): comma-separated airport codes, or empty (the
+#: default: no list, each setting's own mode decides).  When it names any,
+#: EVERY airport-population reader admits exactly those codes wherever its
+#: own setting is on -- the patch, the elevation inset and the approach
+#: rings that follow it, the coastline band's tiers, the bathymetry
+#: anchors, the sharper-imagery cover and flat-site prep -- and nothing
+#: else on the tile: the rest builds at base detail with no airport fetch.
+#: A setting that is off stays off.
+DETAIL_AIRPORTS = "detail_airports"
+
+
+def detail_codes(value) -> frozenset:
+    """The upper-cased codes a ``detail_airports`` value names (commas or
+    whitespace between them); empty for an empty or absent value."""
+    text = str(value or "").replace(",", " ")
+    return frozenset(token.strip().upper() for token in text.split()
+                     if token.strip())
+
+
+def detail_airports(tile):
+    """The tile's airports to build in detail (:data:`DETAIL_AIRPORTS`),
+    or ``None`` when it names none (each mode decides alone)."""
+    return detail_codes(getattr(tile, DETAIL_AIRPORTS, "")) or None
+
+
+def _admits(code, mode: str, only) -> bool:
+    """*mode*'s code filter, or membership of *only* when it is a list."""
+    if only is None:
+        return mode_admits(code, mode)
+    return mode != "None" and str(code or "").strip().upper() in only
+
+
+def tile_admits(tile, code, mode: str) -> bool:
+    """THE per-tile admit of one airport *code* under a setting's *mode*:
+    ``"None"`` admits nothing; with the tile's :func:`detail_airports`,
+    exactly those codes; else :func:`mode_admits`."""
+    if mode not in MODES:
+        mode = normalize_mode(mode, "auto_patch", warn=_ui_warn)
+    return _admits(code, mode, detail_airports(tile))
+
+
+def detail_restrict(tile, keys) -> list:
+    """*keys* (airport codes or ``dico_airports`` keys) the tile's
+    :func:`detail_airports` keeps: all of them when it names none, else
+    the string keys it lists."""
+    only = detail_airports(tile)
+    if only is None:
+        return list(keys)
+    return [key for key in keys
+            if isinstance(key, str) and key.strip().upper() in only]
 
 
 def grades_heliport(candidate) -> bool:
@@ -185,14 +243,14 @@ def tile_inset_keys(tile, dico_airports) -> list:
     """THE tile's inset selection: :func:`inset_keys` under the tile's
     inset mode, plus the heliports its patch selection grades."""
     return inset_keys(dico_airports or {}, resolved_inset_mode(tile),
-                      patched_heliports(tile))
+                      patched_heliports(tile), detail_airports(tile))
 
 
 def inset_admits(tile, code) -> bool:
     """Does the tile's inset selection admit the airport *code*?"""
     mode = resolved_inset_mode(tile)
     code = str(code or "").strip().upper()
-    return mode != "None" and (mode_admits(code, mode)
+    return mode != "None" and (tile_admits(tile, code, mode)
                                or code in patched_heliports(tile))
 
 
@@ -208,7 +266,11 @@ def tile_icao_keys(tile, dico_airports) -> list:
     (the sharper-imagery cover, RULINGS 2026-12-08d): the keys whose
     ``key_type`` is ``"icao"``, plus the heliports the tile grades
     (:func:`patched_heliports`, or a record stamped
-    :data:`GRADED_HELIPORT`)."""
+    :data:`GRADED_HELIPORT`); with :func:`detail_airports`, the listed
+    keys instead."""
+    if detail_airports(tile) is not None:
+        # "Only these" (#2397): the listed airports, whatever their code.
+        return detail_restrict(tile, dico_airports or {})
     heliports = patched_heliports(tile)
     return [key for (key, record) in (dico_airports or {}).items()
             if (isinstance(record, dict)

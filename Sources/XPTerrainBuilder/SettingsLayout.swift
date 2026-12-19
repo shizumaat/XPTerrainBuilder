@@ -187,6 +187,9 @@ enum SettingsLayout {
             SettingItem("coastline_detail_near_m", "How detailed should the coastline be near airports?", .tile, summary: "For Auto + coastline band, within 10 km of an airport."),
             SettingItem("coastline_detail_mid_m", "How detailed should the coastline be at mid range?", .tile, summary: "For Auto + coastline band, 10 to 30 km from an airport."),
             SettingItem("coastline_detail_far_m", "How detailed should the coastline be far from airports?", .tile, summary: "For Auto + coastline band, beyond 30 km from an airport."),
+            // #2397: the Detail choice "Only these" writes it (General); an
+            // Expert row, so it closes the category with no summary (#823)
+            SettingItem("detail_airports", "Only these airports (codes)", .tile, expert: true),
             SettingItem("elevation_coastline_band_km", "Coastline band width (km)", .tile, expert: true),
             SettingItem("coastline_elevation_level", "Coastline band detail, every tier (older setting)", .tile, expert: true),
             SettingItem("airport_elevation_inset_margin_m", "Lidar extent beyond airport (m)", .tile, expert: true),

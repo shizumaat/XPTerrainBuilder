@@ -4543,6 +4543,33 @@ shapes 175 → 68, the 28 remaining all slivers / 789 m²). 3 **MET** (rows with
 inside `pav137` over 1.5 %: 3.572 / 1.887 / 1.869 %, |de| ≤ 0.180 m, all at the
 `building4` frontage). 5 **ATTRIBUTED AND WITHDRAWN as a §27 regression** — see (2).
 
+### §27 (R) A MAPPED ROAD DIVIDES A PAGE'S EVIDENCE (RULINGS 2026-09-12c, 2026-10-06a/06d; lane `lhecayard`, `classify/road_division`)
+
+**Mechanism (HECA, original Tai pack).** apt.dat `pav63` (21,918 m²) is the 25 m strip
+along the Cargo Terminal Apron (OSM apron over 82 % of it) and, across the perimeter
+service road (OSM −4048), the 12,131 m² landside equipment yard. §43 already cuts the
+yard off at the neck's mouth (`neck_new_apron`); the yard face carries no rung of its
+own (OSM apron 0 %, no 1202 route, no stand) but `apron_witness` read the SOURCE rung
+A3 "aeroway=apron covers 36 % of the source", so the apron gate's Q3 made it
+`junction` at the strictest letter and the solve dragged it to taxiway level (CRITICAL
+motion 0.60–0.67 m at 30.115153, 31.410312).
+
+**Rule.** On a page no author's name or helipad covers, the mapped roads
+(`truck_chains` + `road_chains`) that cross it cut it into parts; a part with a rung of
+its own (`apron_witness` on the part, no source) is evidence, the rest is BEYOND the
+road. An `apron`-scored face wholly beyond, whose witness is its source's alone, is
+marked `ROAD_BEYOND_KEY` and `apron_witness` reads it with no source. The face is never
+cut by this rule (the slice or §43 made it a face); what it becomes is the standing
+ladder's: §110 groundside, then §27 (an apron edge still flips it, 12c; a taxi-family
+contact no taxi route reaches leaves it groundside, #2415). No new number, no new
+region class: the mark has one reader (`apron_witness`).
+
+**Measured (classification dry read, both arms in one tree).** HECA 1 face (`pav63`
+yard: `junction` → `groundside_pavement`, §27 taxi-unreached 38.4 m); KATL / LGAV /
+LDSP 0. A variant that also CUT straddling faces at the road was refused: LGAV 7 apron
+faces cut into 9 beyond pieces, 7 of them back to `apron` by the gate's body, 2 moved
+(`pav62` apron → junction 5,173 m², `pav25` junction → groundside 1,269 m²).
+
 ## §28 GROUNDSIDE FRONTAGES TAKE THE PAD'S EDGE LEVEL (owner RULINGS 2026-09-11ai-1 → 2026-09-12r "grade frontages only") — lane `v2frontage`
 
 Owner (11ah/11ai): `building4` (now 132,884 m² after §25) is one flat plateau; its
@@ -12579,8 +12606,14 @@ the engine could NOT otherwise model. A pack-wall or lidar witness does not over
 this: at LGAV the trench ways carry no `tunnel` tag and no object corridor, so nothing
 competes.
 
-(c) **A depth witness or two necks.** With (a) and (b), a channel needs a pack or lidar
-witness, or a neck witness with ≥ `min_decks_without_depth` (2) decks (§45 (12) ratified).
+(c) **A depth witness or a mapped bridge** (AMENDED, owner RULINGS 2026-12-12v; it said "or
+two necks", §45 (12)). With (a) and (b), a channel needs a pack or lidar witness, or a
+mapped `bridge=yes` aeroway beside its neck. A paved neck alone never makes one, at any
+count: a road crossing pavement is no evidence of a cut. `min_decks_without_depth` and the
+neck-only refusals it left standing (a credible survey reading no cut #742, a runway strip
+#2038, a building on the floor #2266) are deleted with it. A MAPPED `tunnel=yes` way is a
+bore and is dug only where both ends of the tunnel are lawful mouths
+(`planar/whole_tunnel`, 2026-12-12v (b)).
 
 BAR: the six dry replays byte-identical in `Tunnel` / `Basin` records AND in
 `replaced_ways` (OTHH's provenance field included); LGAV unchanged from round 2 once
@@ -15327,6 +15360,25 @@ its own trend), on a fixture with none it is 3–4 m.  It is now twinned on
 both arms rather than hidden.  Suite **1,781 passed / 1 skipped /
 1 xpassed, 0 FAILED** with the keys ON.
 
+
+### §45 (24) A CORRIDOR THE PACK PAVES WITH ITS OWN PAGE IS NO CORRIDOR (lane `lhecaair2`, 2026-12-11; PROPOSED — reading of (1) (b)'s "UNPAVED", for the master to record)
+
+(1) (b) reads the corridor off the apt.dat row-110 union.  HECA's ORIGINAL Tai pack
+leaves the Terminal 1 frontage service road (ways −15995, −3924, 30.1295–30.1304,
+31.4019–31.4061) out of row 110 and paves it with `Airport/ground/asphalt.obj` — the
+04o (a) gap sheet `dsf:gapsheet2`, whose apron-touching remainder IS apron (04o (b));
+the orthophoto shows the GSE lane in the middle of the apron.  Two small row-110
+polygons across it (`pav61`, `pav62`) then read as two necks, and §45 minted
+`channel:3` (neck ×2, datum clearance, floor 62.1–69.7 m, half-width 77 m): a trench
+under the apron — 158 `channel_floor_at_declaration` rows and the 0.67 m apron cliff at
+30.129976, 31.405465.  RULE: a flank's corridor length counts only the station segments
+the pack's own pavement pages (`Airport.gap_sheets`) do not cover
+(`planar/channel_geometry._open_m`, `_page_union`).  Necks are still read off row 110
+alone, so a page can only REMOVE a corridor, never mint a neck.  Dry neck reads: HECA
+original pack — `channel:0` (way −1700) unchanged, −15995/−3924 (and the refused
+single-neck −4033/−3921/−1532) lose their necks; KATL two refused single-neck candidates
+(−2156, −1190) lose theirs (no KATL channel either way); LGAV, KPHX, LDSP have no pages
+and read byte-identically.  Twins `test_24_*` in `tests/auto_patch_v2/test_v2channel.py`.
 
 ## §46 ONE AIRPORT, ONE PROGRAMME ON EVERY PLATFORM — THE INPUT QUANTUM (owner 2026-09-17, Q 17d-1: "let's implement option A now … can we simply standardize everything to the nearest 1 mm?"; Fable 2026-09-17; founded on lanes `xplatdeterminism`, `xplatspread` and the identity census) — lane `xplatquantum`
 

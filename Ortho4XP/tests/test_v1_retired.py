@@ -99,6 +99,8 @@ KEEP = frozenset({
     "auto_patch.optimise_stage",
     "auto_patch.pack_copy",
     "auto_patch.pack_rewrite",
+    # ... and a re-saved pack mapped back to its source objects (#2367)
+    "auto_patch.resaved_pack",
     # ... and the hand-set object seats the patch editor stores (#1703)
     "auto_patch.user_seat_stage",
     # ... and the terrain models' cut in the tile build (#2036 (c), #2040,

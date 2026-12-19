@@ -154,32 +154,40 @@ def test_plan_and_screen_carry_perimeters():
     assert "perimeters" not in bare.to_dict()
 
 
-def _map(t, t_from, base, h, composite=False):
+def _airport_of(maps, ground=0.0):
+    return types.SimpleNamespace(
+        icao="XXXX", undersides=maps, osm_ways=(),
+        dem=types.SimpleNamespace(z_many=lambda x, y: np.full(len(x), ground)),
+        frame=types.SimpleNamespace(origin=(49.0, 6.0), crs="+proj=tmerc +lat_0=49 +lon_0=6",
+                                    transformers=lambda: (None, None)))
+
+
+def _umap(unit, row, h, footless=False):
     n = len(h)
-    return types.SimpleNamespace(footless=False, t=t, t_from=t_from, base=base,
-                                 composite=composite, airside=np.zeros(n, bool),
+    return types.SimpleNamespace(unit=unit, key=(row,), footless=footless,
+                                 e=np.arange(n, dtype=float), n=np.zeros(n),
                                  h=np.asarray(h, float), lo=np.asarray(h, float) - 0.2,
-                                 hi=np.asarray(h, float))
+                                 hi=np.asarray(h, float), airside=np.zeros(n, bool))
 
 
-def test_population_doubt_keeps_todays_zero_only_near_its_base():
-    # t 0.2 m off today's base: today's zero is known within the grade's tolerance
-    m = _map(0.2, "feet", 0.0, [0.0, 0.1, 0.2])
-    assert _up._zero(m, 344.28, 344.28 + m.h) == (pytest.approx(344.28), "today's zero")
-    # t read off its feet 6 m under its base: neither zero is known, no grade
-    far = _map(-6.0, "feet", 0.0, [0.0, 0.1, 0.2])
-    assert _up._zero(far, 344.28, 344.28 + far.h) is None
-
-
-def test_population_coherent_and_no_pad_problem_spots():
-    m = _map(0.01, "airside", 0.0, [0.0, 0.0, 0.0])
-    assert _up._zero(m, 100.0, 100.0 + m.h) == (pytest.approx(100.0), "coherent")
-    # off every pad: graded only where a station stands over GAP_M off
-    flat = _map(0.0, "feet", 0.0, [0.0, 0.0, 0.0])
-    assert _up._zero(flat, None, np.array([50.0, 50.0, 50.0])) is None
-    bumpy = _map(0.0, "feet", 0.0, [0.0, 0.0, 0.0])
-    got = _up._zero(bumpy, None, np.array([50.0, 50.0, 52.0]))
-    assert got is not None and got[1] == "no pad" and got[0] == pytest.approx(50.0)
+def test_population_is_the_group_seat_and_a_padless_seat_grades_problem_spots(monkeypatch):
+    import dataclasses as _dc
+    monkeypatch.setattr(_up, "_perimeter", lambda m, z, why, *a: _dc.replace(
+        _per([0.0], [0.0], [z], [z], z0=z), unit=m.unit, why=why))
+    maps = {"a": _umap("u:1#0", "r1", [0.0, 0.0]), "b": _umap("u:2#0", "r2", [0.0, 0.0]),
+            "c": _umap("u:3#0", "r3", [0.0, 0.0]), "d": _umap("u:4#0", "r4", [0.0]),
+            "e": _umap("u:5#0", "r5", [0.0], footless=True)}
+    ap = _airport_of(maps, ground=50.0)
+    zeros = {"a": (49.0, "airside", True), "b": (50.0, "ground", False),
+             "c": (48.0, "ground", False), "e": (1.0, "ground", True)}
+    got = {p.unit: (p.z0, p.why) for p in _up.perimeters(ap, zeros, taken={"r4"})}
+    # the seat's zero, its source; a pad-less seat on our ground is not graded
+    # (no station over GAP_M off), one 2 m off is; no zero, a footless map: none
+    assert got == {"u:1#0": (49.0, "airside"), "u:3#0": (48.0, "ground, no pad")}
+    dropped = {}
+    out = _up.perimeters(ap, zeros, elsewhere={"r1"}, dropped=dropped)
+    assert [p.why for p in out if p.unit == "u:1#0"] == [_up.ELSEWHERE]
+    assert "r1" in dropped["u:1#0"]
 
 
 def test_the_cut_stage_grades_a_record_in_its_own_frame():
@@ -194,37 +202,7 @@ def test_the_cut_stage_grades_a_record_in_its_own_frame():
     assert moved > 0 and r.sample(np.array([lon]), np.array([lat]))[0] == pytest.approx(2.0)
 
 
-# #2363 R1: the rows another rule seats, the road out of a bore's mouth
-def _found(*rows):
-    return [(types.SimpleNamespace(unit=u, key=(r,), e=np.zeros(1), n=np.zeros(1)), z,
-             "coherent", None) for u, r, z in rows]
-
-
-def _away(found, zeros=None, mouths=(), decks=()):
-    return sorted(_up._seated_elsewhere(found, _up.Seated(zeros or {}, mouths, frozenset(decks))))
-
-
-def test_a_seated_row_is_dropped_unless_its_zero_is_ours():
-    f = _found(("u:1#0", "a", 12.89), ("u:2#0", "b", 5.0), ("u:3#0", "c", 2.0), ("u:4#0", "d", 1.0),
-               ("u:5#0", "e", 5.0))
-    assert _away(f, {"a": (0.89, 0.0), "b": (5.4, 0.0), "c": None, "e": (5.8, 0.5)}) == [
-        "u:1#0", "u:3#0"]
-
-
-def test_only_the_body_at_its_mouth_is_the_entrance_s():
-    f = _found(("u:1#0", "house", 5.0), ("u:1#1", "house", 9.0))
-    f[1][0].e = np.array([300.0])
-    assert _away(f, mouths=(("house", 0.0, 8.0, 10.0),)) == ["u:1#0"]
-
-
-def test_a_deck_family_row_is_graded_only_where_its_set_agrees():
-    f = _found(("u:1#0", "deck", 2.37), ("u:1#1", "x", 4.0), ("u:1#2", "y", 4.2),
-               ("u:2#0", "deck2", 4.1), ("u:2#1", "z", 4.3), ("u:3#0", "alone", 1.0))
-    assert _away(f, decks=("deck", "deck2", "alone")) == ["u:1#0", "u:3#0"]
-    # a known seat outranks the set's reading
-    assert _away(f, {"deck": (2.4, 0.0)}, decks=("deck",)) == []
-
-
+# #2363 R1: the road out of a bore's mouth
 def _way(pts, **tags):
     return types.SimpleNamespace(points=pts, tags={"highway": "motorway", **tags}, id=1)
 
@@ -279,54 +257,20 @@ def test_hold_round_trip():
     assert "hold" not in _per([10.0], [5.0], [1.0], [3.0]).to_dict(to_ll)
 
 
-def _surface(*pts):
-    return types.SimpleNamespace(vertices=[types.SimpleNamespace(ll=(y, x), z=z)
-                                           for x, y, z in pts])
-
-
-def test_the_build_reads_every_rule_s_zero():
-    from auto_patch_v2.pipeline import rebake_inputs as _ri
-    airport = types.SimpleNamespace(
-        undersides={"u": types.SimpleNamespace(key=("wall", "deck", "lost"))},
-        frame=types.SimpleNamespace(transformers=lambda: (lambda lo, la: (lo, la), None)))
-    plates = {"deck": (6.0, [(0, 0)], 0.0, "deck", 0.89), "wall": (2.0, [(0, 0)], 0.0, "wall_top"),
-              "lost": (2.0, [(500, 0)], 0.0, "wall_top"), "other": (2.0, [(0, 0)])}
-    got = _ri._seated(airport, _surface((0.0, 0.0, 10.0)), (types.SimpleNamespace(
-        id="d", deck_kind="flag"), types.SimpleNamespace(id="e", deck_kind="candidate")), plates,
-        {"free": {"zero": 3.0}, "open": {}},
-        ({"id": "portal", "elevation": -4.9, "seat": "portal floor"},
-         {"id": "face", "elevation": 2.0, "seat": "entrance face", "end": [7.0, 8.0],
-          "reach_m": 10.0}, {"id": "lifted", "elevation": 4.5, "seat": "adapted row"}))
-    assert got.zeros == {"deck": (0.89, 0.0), "wall": (8.0, _up.GAP_M), "lost": None,
-                         "other": None, "free": (3.0, 0.0), "open": None, "portal": None,
-                         "lifted": (4.5, 0.0)}
-    assert got.mouths == (("face", 8.0, 7.0, 10.0),) and got.decks == {"d"}
-
-
-def test_the_build_grades_no_group_another_rule_seats(monkeypatch, capsys):
+def test_the_build_grades_each_group_at_its_seat(monkeypatch, capsys):
     import dataclasses as _dc
 
-    from auto_patch_v2.airport import underside_seat as _us
     from auto_patch_v2.pipeline import rebake_inputs as _ri
-    m = types.SimpleNamespace(unit="u:1#0", key=("r1",), footless=False, t=0.0, e=np.zeros(1),
-                              n=np.zeros(1))
-    monkeypatch.setattr(_us, "_unit_pad", lambda *a: ("p", 5.0))
-    monkeypatch.setattr(_up, "_zero", lambda *a: (5.0, "coherent"))
-    monkeypatch.setattr(_up, "_perimeter", lambda m, z, *a: _dc.replace(
-        _per([0.0], [0.0], [z], [z], z0=z), unit=m.unit))
-    airport = types.SimpleNamespace(
-        icao="XXXX", undersides={"u": m}, osm_ways=(),
-        dem=types.SimpleNamespace(z_many=lambda x, y: np.zeros(len(x))),
-        frame=types.SimpleNamespace(origin=(49.0, 6.0), crs="+proj=tmerc +lat_0=49 +lon_0=6",
-                                    transformers=lambda: (None, None)))
-
-    def run(**seated):
-        return _ri._perimeters(airport, _law(), (), [], {"t"}, _up.Seated(**seated), 3.0)
-    assert [r["z0"] for r in run()] == [5.0]
-    assert [r["z0"] for r in run(zeros={"r1": (5.2, 0.0)})] == [5.0]
-    got, = run(zeros={"r1": (0.9, 0.0)})
-    assert got["why"] == _up.ELSEWHERE and "not graded" in capsys.readouterr().out
-    assert [r["why"] for r in run(decks=frozenset({"r1"}))] == [_up.ELSEWHERE]
+    monkeypatch.setattr(_up, "_perimeter", lambda m, z, why, *a: _dc.replace(
+        _per([0.0], [0.0], [z], [z], z0=z), unit=m.unit, why=why))
+    airport = _airport_of({"u": _umap("u:1#0", "r1", [0.0])})
+    airport.group_records = (types.SimpleNamespace(gid=7, under_keys=("u",)),)
+    seats = [{"gid": 7, "z0": 5.0, "source": "airside", "feet": [3, 3]}]
+    assert _ri._group_zeros(airport, seats) == {"u": (5.0, "airside", True)}
+    assert _ri._elsewhere({"p": ()}, {"f": {}}, ({"id": "a"},)) == {"p", "f", "a"}
+    got = _ri._perimeters(airport, _law(), seats, {"t"}, frozenset({"r1"}), 3.0)
+    assert [r["why"] for r in got] == [_up.ELSEWHERE] and "not graded" in capsys.readouterr().out
+    assert _ri._perimeters(_airport_of({}), _law(), seats, set(), frozenset(), 3.0) == []
 
 
 def test_a_group_seated_elsewhere_keeps_its_ground_from_its_neighbour_s_bank():

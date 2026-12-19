@@ -15,7 +15,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import O4_Qt_Settings as QTSET
 import O4_Settings_Model as SM
 import pytest
 from O4_Qt_Settings import SettingsWindow
@@ -240,9 +239,8 @@ def multi_window(qapp, tmp_path, monkeypatch):
     SM.write_tile(48, -6, build_dir, {"road_level": "5"})  # one overrides
     # The tiles disagree: every change asks first (#1549); say yes.
     asked = []
-    monkeypatch.setattr(
-        QTSET.QMessageBox, "question",
-        lambda *a, **k: asked.append(a) or QTSET.QMessageBox.Yes)
+    import O4_Qt_Ask as ASK
+    monkeypatch.setattr(ASK, "confirm", lambda *a, **k: asked.append(a) or True)
     win = SettingsWindow(
         prefs={}, tiles=[(48, -6), (49, -6)], custom_build_dir=build_dir
     )

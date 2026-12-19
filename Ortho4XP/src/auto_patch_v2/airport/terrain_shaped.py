@@ -107,11 +107,7 @@ MODEL_SEAT = "terrain model"
 #: #2062: a storey shell's rigid-set row at the building's zero plus its
 #: own lift (``airport/storey_seat.seat_records``)
 STOREY_SEAT = "storey shell"
-#: owner RULINGS 2026-11-25m (4): an admitted unit's row at its underside
-#: zero ``D - t`` (``airport/underside_seat.seat_records``)
-UNDERSIDE_SEAT = "underside map"
 _WHY = {SEAT: "terrain_fit", MODEL_SEAT: "terrain_model", STOREY_SEAT: "storey_shell",
-        UNDERSIDE_SEAT: "underside_map",
         PORTAL_SEAT: "portal_floor", ENTRANCE_SEAT: "entrance_face",
         OBJECT_FLOOR_SEAT: "object_floor", HIDDEN_SEAT: "hidden", ADAPTED_SEAT: ADAPTED_WHY,
         FRAME_SEAT: "object_floor_frame", DECK_ENDS_SEAT: "object_floor_deck_ends"}
@@ -403,8 +399,13 @@ def row_seats(dump: _t.Any, records: _t.Iterable[_t.Mapping[str, _t.Any]],
     skips it, and its face stood 0.8 m over the floor its reader set) and
     ``split`` to be given at all (a body's seat, never the row's blind)."""
     from ..model.placement import MslSeat
+    from .object_floor import BANDS_KEY
     rows = list(getattr(dump, "placements", ()) or ())
-    records = list(records or ())
+    # #2396 M0: a frame row carrying a trench's bands is ``trench_rows``'
+    # (cut into its bands, or whole at the frame's one zero), never seated
+    # whole here at its authored zero
+    records = [r for r in records or () if not (r.get("seat") == FRAME_SEAT
+                                                 and r.get(BANDS_KEY))]
     faces: dict[str, int] = {}
     for r in records:
         if r.get("seat") == ENTRANCE_SEAT:

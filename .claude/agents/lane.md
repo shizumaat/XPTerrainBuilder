@@ -35,9 +35,16 @@ yours at the end (`frames.py register …`) so the next lane does not hunt.
   2026-11-17r). Report the `drawn_gate.py --site` list; the integration
   builds each touched airport ONCE on the merged code. Never the
   five-airport sweep.
-- Seating work: bars and principles are RULINGS 2026-12-07d (bar template;
-  never "0 movers" or "count <= control"). A miss is reported; the round
-  cap counts per objective (12-07a (8)), not per spec.
+- Seating, grouping, pads, bridges, rail, groundside: the law is
+  `Ortho4XP/docs/SEATING-CONTRACT.md` (RULINGS 2026-12-18r). Your bar is its
+  absolute checks (C1-C7) at EVERY touched airport plus the
+  `SEATING-REGRESSIONS.md` rows, measured on the fast check
+  (`v2_solve_replay.py --replay CAP --from classify --judge`) while you
+  iterate; a control comparison is reported, never the pass. A mechanism
+  you replace is deleted in the same round; a fallback that changes grouping
+  or seating is a counted warning, never silent. Before adding a rule or a
+  mechanism, show that nothing can be removed instead. A miss is reported;
+  the round cap counts per objective (12-07a (8)), not per spec.
 - Controls are shared through the artifact ledger; never rebuild one.
 - Attribution before fix; report site numbers first; refuted mechanisms
   are deleted; chip/lane branches are merged by the spawner — report your
@@ -57,7 +64,13 @@ yours at the end (`frames.py register …`) so the next lane does not hunt.
   `tools/blast.py --find <keyword>` and `tools/blast.py --map <package>`
   (your brief pack carries the map of each package it names) and extend
   it — `[shared N]` marks the implementation others already use; a
-  new family member is a new file in its package, never an append. Write
+  new family member is a new file in its package, never an append.
+  A NEW MODULE is never the lane's call (owner 2026-12-16T14:25Z,
+  RULINGS 2026-12-16d: lspan6/7 wrote ~1,150 lines of `station_cut` for
+  a cut the existing passes make): when no existing pass seems to fit,
+  STOP and report the `--find` / `--map` evidence; the master asks the
+  owner. A miss on an objective is fixed by finding what blocks the
+  existing path, not by a parallel mechanism. Write
   for the next reader: one responsibility per module, functions short
   enough to read whole. 1,000 lines is a guide and a warning, not a gate —
   split because a file does two things, never to make a number. The

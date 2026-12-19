@@ -166,17 +166,21 @@ def airport_uses(lat: int, lon: int) -> list[dict]:
 
 def set_use(lat: int, lon: int, icao: str, mode: str) -> dict:
     """Use *icao*'s custom patch *mode* (``"as_made"``, ``"auto_patch"``,
-    or ``"default"``) for the tile's next builds; returns its row
+    or ``"default"``) for the next builds of every tile of the airport:
+    the choice is kept once, in its home tile's folder (owner RULINGS
+    2026-12-08h, #2409; ``o4_engine.airport_home``); returns its row
     (:func:`airport_uses`).  Nothing is renamed.
 
     :raises ValueError: for an airport without a custom patch in the tile,
         or an unknown mode (the user's sentence)."""
+    from o4_engine.airport_home import home_patch_dir
     icao = str(icao).strip().upper()
     directory = FNAMES.patch_dir(lat, lon)
     if icao not in CUSTOM_USE.custom_files(directory):
         raise ValueError("tile %s has no custom patch for %s"
                          % (FNAMES.short_latlon(lat, lon), icao or "?"))
-    CUSTOM_USE.set_use(directory, icao, mode)
+    CUSTOM_USE.set_use(home_patch_dir(icao, lat, lon), icao, mode,
+                       others=FNAMES.airport_patch_dirs(lat, lon))
     return next(row for row in airport_uses(lat, lon) if row["icao"] == icao)
 
 

@@ -3,15 +3,13 @@
 contact plan, the perimeter stations, the interiors and ``t``
 (``geom/underside_map``); the population twin against ``plan_clusters``
 (U2) through ``airport/unit_underside``; the composite test
-(``airport/underside_composite``); admission S3
-(``airport/underside_admission``)."""
+(``airport/underside_composite``)."""
 from __future__ import annotations
 
 import dataclasses as _dc
 from types import SimpleNamespace
 
 import numpy as np
-from auto_patch_v2.airport import underside_admission as adm
 from auto_patch_v2.airport import underside_composite as uc
 from auto_patch_v2.airport import unit_underside as uu
 from auto_patch_v2.airport.obj8 import Component
@@ -152,8 +150,9 @@ def _airport():
     dem = SimpleNamespace(z_many=lambda x, y: np.full(len(x), 100.0))
     law = SimpleNamespace(tables=SimpleNamespace(structures=SimpleNamespace(
         basin=SimpleNamespace(floor_plate_normal_y_min=0.7, contact_band_m=1.0),
-        building_pad=SimpleNamespace(low_level_min_step_m=3.0),
-        placement=SimpleNamespace(chain_min_height_m=2.0))))
+        building_pad=SimpleNamespace(low_level_min_step_m=3.0, level_min_m2=50.0,
+                                  group_step_margin_m=1.0),
+        placement=SimpleNamespace(chain_min_height_m=2.0, footprint_touch_m=0.5))))
     ap = SimpleNamespace(partition=part, clusters=tuple(cl), frame=frame, pavements=(pav,),
                          taxi_nodes={}, taxi_edges=(), dem=dem)
     return ap, law, _Cache(files)
@@ -189,6 +188,26 @@ def test_a_second_cluster_on_the_same_rows_takes_its_id():
     assert keys[0] == keys[1][:-1] and keys[1][-1] == f"@{c.id}x"
 
 
+def test_a_wall_sharing_a_cluster_with_building_pieces_is_in_no_map():
+    """Owner RULINGS 2026-12-19c (MEASURED KATL ``unit:304#124472``: wall
+    katl126 and seven Terminal F pieces in one cluster): the map is the
+    building's alone, and the cache key follows the wall rows."""
+    ap, law, cache = _airport()
+    a, b = ap.clusters
+    ap.clusters = (_dc.replace(a, pids=a.pids | b.pids),)
+    both = uu._derive(ap, law, cache)["maps"]
+    assert set(both) == {("dsf:obj1", "dsf:obj2")}
+    key = uu._digest(ap, law)
+    ap.wall_rows = frozenset({"dsf:obj2"})
+    got = uu._derive(ap, law, cache)
+    ((rows, m),) = got["maps"].items()
+    assert rows == ("dsf:obj1",) and m.unit == a.id
+    alone = uu._derive(SimpleNamespace(**{**vars(ap), "clusters": (a,)}), law, cache)["maps"]
+    assert np.array_equal(m.plan, alone[rows].plan) and m.t == alone[rows].t
+    assert set(got["water"]) <= {rows}
+    assert uu._digest(ap, law) != key
+
+
 def test_no_composite_without_a_sheet_and_the_log_line():
     ap, law, cache = _airport()
     got = uu._derive(ap, law, cache)
@@ -208,26 +227,6 @@ def test_a_paved_skirt_on_our_ground_is_a_composite():
     assert uc._is_composite(g, flat) is None
 
 
-# ── admission S3 ─────────────────────────────────────────────────────────
-
-def _m(t, base, t_from="airside", composite=False, h=None):
-    h = np.zeros(4) if h is None else np.asarray(h, float)
-    return SimpleNamespace(t=t, base=base, t_from=t_from, composite=composite,
-                           footless=False, h=h, airside=np.array([1, 0, 0, 0], bool))
-
-
-def test_admission_verdicts():
-    assert adm.admit(_m(0.0, 0.01), 100.0)[0] == "coherent"
-    assert adm.admit(_m(0.0, 0.0), None)[0] == "exception"
-    v, d = adm.admit(_m(-7.0, 0.0, composite=True), 366.0)
-    assert v == "composite" and d["z0"] == 373.0
-    g = np.full(4, 366.0)            # our ground confirms the floor 7 m down
-    v, d = adm.admit(_m(-7.0, 0.0, h=[-7, -7, -7, -7]), 366.0, g)
-    assert v == "mis-zeroed" and d["z0"] == 373.0
-    v, d = adm.admit(_m(-7.0, 0.0, t_from="feet", composite=True), 366.0)
-    assert v == "doubt" and d["z0"] == 366.0        # never welded but by airside
-
-
 # ── the sidecar records (U25) ────────────────────────────────────────────
 
 def test_the_sidecar_records_read_the_pad_under_the_unit():
@@ -245,7 +244,18 @@ def test_the_sidecar_records_read_the_pad_under_the_unit():
     by = {r["row"]: r for r in out["unit_undersides"]}
     west, east = by["dsf:obj1"], by["dsf:obj2"]
     assert west["pad"] == "building1" and west["D"] == 200.0
-    assert west["verdict"] == "coherent" and west["z0"] == 200.0 and west["t_from"] == "airside"
-    assert east["pad"] is None and east["verdict"] == "exception"
+    assert west["t_from"] == "airside" and "verdict" not in west
+    assert east["pad"] is None
     assert underside_records(planar, SimpleNamespace(undersides=None), z=None) == \
         {"unit_undersides": [], "perimeter_unserved": []}
+
+
+def test_levels_never_negative_zero():
+    """#2440: a 0.5 m bin holding -0.0 and 0.0 is ONE level, written 0.0
+    (the unstable sort may leave either first; the stage cache names a map
+    by its bytes)."""
+    import math
+
+    from auto_patch_v2.geom.underside_map import _levels
+    got = _levels(np.array([-0.1, -0.0, 0.0, 0.1, -0.2]), 3.0)
+    assert got == (0.0,) and math.copysign(1.0, got[0]) == 1.0

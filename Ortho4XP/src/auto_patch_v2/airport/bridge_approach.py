@@ -117,6 +117,13 @@ def approach_seat(datum: _t.Any, surface: Surface, *,
         return None
     from .rebake_plan import end_line_stations
     water = getattr(surface, "water", None)
+    gr = tuple(getattr(datum, "graded", ()) or ()) if graded is None else tuple(graded)
+    zero = getattr(datum, "zero", None)
+    # #2090 with owner RULINGS 2026-12-18a: a kept deck every end of which
+    # was graded up to its predicted seat keeps that seat where an end line
+    # reads no ground at the object stage (KATL Bridge1: its far end off
+    # every patch face once no pad stands under it)
+    held = zero is not None and len(gr) >= len(datum.ends) and all(gr[:len(datum.ends)])
     reads = []
     for a, b in datum.ends:
         line = end_line_stations([(a, b)], datum.step_m)
@@ -126,6 +133,8 @@ def approach_seat(datum: _t.Any, surface: Surface, *,
             # OTHH's canal bridges) reads where it meets the graded road
             return None
         g = end_ground(line, surface, water)
+        if g is None and held:
+            g = (float(zero) + float(datum.y), "unread")
         if g is None:
             return None
         mid = (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]))
@@ -143,9 +152,7 @@ def approach_seat(datum: _t.Any, surface: Surface, *,
         g0 = None             # an anchor off the deck reads no road under it
     lift = float(authored_agl_m or 0.0)
     clearance = lift + float(datum.y)
-    gr = tuple(getattr(datum, "graded", ()) or ()) if graded is None else tuple(graded)
     live = [i for i in range(len(reads)) if not (i < len(gr) and gr[i])]
-    zero = getattr(datum, "zero", None)
     if not live and zero is not None:
         # #2090: EVERY end graded up to the seat the pack stage predicted —
         # that seat, never 22p's road under the span (KDEN's Mid bridges: the

@@ -110,15 +110,15 @@ def test_the_row_words():
 
 
 def test_the_qt_row_sits_under_the_tiles_and_is_not_selectable(qapp):  # noqa: F811
+    import O4_Qt_GUI as GUI
     from O4_Qt_Activity_List import ActivityList
     from O4_Qt_Core_Rows import CoreRow, CoreRowSet
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QLabel
 
-    tones = {"live": "gray", "done": "green", "warning": "gold",
-             "failed": "red", "stopped": "orange"}
-    rows = CoreRowSet(lambda tile: CoreRow(tile, QIcon(), 16, tones, 11))
+    rows = CoreRowSet(
+        lambda tile: CoreRow(tile, QIcon(), 16, GUI.TONE_ROLES, 11))
     listed = ActivityList()
     tile_row = QLabel("tile")
     listed.place([((1, 2), "activity")], {(1, 2): tile_row}, set())

@@ -676,6 +676,7 @@ FRESHNESS_COMPARED_KEYS = (
     "o4_imagery",
     "o4_user_roles",
     "o4_terrain_hidden",
+    "o4_neighbours",
 )
 
 # Every stamp key written, in the order they appear on the root element.
@@ -689,14 +690,15 @@ FRESHNESS_KEYS = FRESHNESS_COMPARED_KEYS + ("o4_dsf_tiles", "o4_engine",
 def user_roles_identity(tile, icao: str) -> str:
     """``o4_user_roles``: the airport's hand-set pavement roles (#1697,
     ``auto_patch_v2.airport.user_roles.digest``) — a role set or cleared in
-    the patch editor regrades the airport at the next build.  ``"none"``
+    the patch editor regrades the airport at the next build; every tile of
+    the airport reads its one file (owner RULINGS 2026-12-08h).  ``"none"``
     without a tile (nothing to read beside)."""
     lat, lon = getattr(tile, "lat", None), getattr(tile, "lon", None)
     if lat is None or lon is None:
         return "none"
     import O4_File_Names as FNAMES
     from auto_patch_v2.airport import user_roles as _ur
-    return _ur.digest(FNAMES.patch_dir(lat, lon), icao)
+    return _ur.digest(FNAMES.airport_patch_dirs(lat, lon), icao)
 
 
 def terrain_hidden_identity(apt_dat_path: str | None) -> str:
@@ -711,6 +713,15 @@ def terrain_hidden_identity(apt_dat_path: str | None) -> str:
     if not paths:
         return "none"
     return hashlib.sha256("\n".join(paths).encode("utf-8")).hexdigest()[:16]
+
+
+def neighbours_identity(icao: str, xp_root: str | None) -> str:
+    """``o4_neighbours``: the apt.dat of every airport within this one's
+    approach corridor (``airport/neighbour_ground``; RULINGS 2026-12-12v)."""
+    from auto_patch_v2.airport.neighbour_ground import neighbour_stamp
+    from auto_patch_v2.law import Law
+    cockpit = Law.for_airport(icao).tables.emit.cockpit
+    return neighbour_stamp(icao, xp_root, cockpit.approach_km * 1000.0)
 
 
 def imagery_identity(paths) -> str:
@@ -755,13 +766,14 @@ DEM_TILE_SETTINGS = (
     "airport_elevation_providers", "airport_elevation_level",
     "airport_elevation_inset_margin_m",
     "airport_elevation_inset_feather_m", "airport_inset_water",
-    "working_grid_arc_seconds",
+    "working_grid_arc_seconds", "detail_airports",
 )
 #: DEM knobs added after stamps existed: recorded only off this default.
 _STAMPED_WHEN_SET = {"coastline_elevation_level": "auto",
                      "coastline_detail_near_m": "auto",
                      "coastline_detail_mid_m": "auto",
-                     "coastline_detail_far_m": "auto"}
+                     "coastline_detail_far_m": "auto",
+                     "detail_airports": ""}
 #: Solve knobs handed to the v2 build (``Inputs.road_grade_limit`` /
 #: ``Inputs.lane_width_m``, RULINGS 04t-4) — folded into ``o4_solve_cfg``.
 SOLVE_TILE_SETTINGS = ("road_grade_limit", "lane_width")

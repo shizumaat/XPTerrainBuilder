@@ -37,6 +37,13 @@ face).  The pair across such a ring -- the last sample before it and the
 first after it -- is that wall's face, reported as ``wall_faces``, never
 judged.
 
+(#2396 G4) A sample INSIDE a claimed deck plate's ring (``decks``:
+``drawn_deck_trench.road_decks``, only the plates a deck-trench T3 row
+judges) is not read, as under a mapped bridge: the mesh there is the cut
+floor under a hard deck, never the road on it, and the crossing is judged
+at the ring by T3.  A sample between the ring and the cut's edge still
+reads the mesh (a slot between a deck and its ground is a step).
+
 The layer reads the road feeds the build read (``OSM_data``), never a
 capture, so it measures an owner install (``--tile``) and a harness build
 (``--tag``) alike.  Nothing here names an airport.
@@ -46,7 +53,8 @@ from __future__ import annotations
 import math
 
 __all__ = ["ROAD_STEP_M", "STEP_M", "UNDER_BRIDGE_M", "MOUTH_FACE_M", "road_lines",
-           "road_profile_step", "road_layer", "claimed_mouths", "floor_rings", "wall_rings"]
+           "masked_sampler", "road_profile_step", "road_layer", "claimed_mouths", "floor_rings",
+           "wall_rings"]
 
 #: the default FAIL bar between consecutive samples (owner ground bar)
 ROAD_STEP_M = 0.5
@@ -213,9 +221,10 @@ def _crosses_ring(rings, a, b, lat0, kx) -> bool:
     return ia != ib
 
 
-def road_lines(osm_root, lat, lon, radius_m, bridges_out=None):
+def road_lines(osm_root, lat, lon, radius_m, bridges_out=None, kinds=None):
     """``[(way id, highway, [(lat, lon), ...], tunnel)]``: the mapped vehicle
-    roads (``tunnel`` true for a way tagged one)
+    roads (``kinds``: these ``highway`` values instead; ``tunnel`` true for
+    a way tagged one)
     with a vertex within ``radius_m`` (plus a margin) of ``(lat, lon)``;
     ``bridges_out`` (a list) receives ``(half width m, [(lat, lon), ...])``
     of every mapped highway / railway bridge there."""
@@ -223,7 +232,7 @@ def road_lines(osm_root, lat, lon, radius_m, bridges_out=None):
     from auto_patch_v2.airport.osm import ROAD_FEEDS, load_feed
     from auto_patch_v2.airport.road_ways import mapped_width_m
     from auto_patch_v2.classify.rules import load_rules
-    kinds = set(load_rules().osm_roads.ribbon_highways)
+    kinds = set(load_rules().osm_roads.ribbon_highways if kinds is None else kinds)
     rad = (radius_m + 200.0) / _M_PER_DEG / max(0.2, math.cos(math.radians(lat)))
     out, seen = [], set()
     for feed in ROAD_FEEDS:
@@ -281,6 +290,21 @@ def _clip_runs(pts, lat0, lon0, radius_m, step):
     return runs
 
 
+def masked_sampler(sample, lat, lon, bridges=(), walls=(), decks=()):
+    """``(lon, lat) -> z`` of ``sample`` read nan under a mapped bridge
+    (``bridges`` as :func:`road_lines` fills them), inside a retaining wall
+    ring or a claimed deck plate ring (module doc): the samples a road layer
+    never reads.  Also returns the wall test, for :func:`_ring_faces`."""
+    under = _under_bridge(list(bridges), lat, lon)
+    in_wall = _in_rings(walls, lat)
+    on_deck = _in_rings(list(decks), lat)
+
+    def drawn(lo, la):
+        return float("nan") if under(la, lo) or in_wall(la, lo) or on_deck(la, lo) \
+            else sample(lo, la)
+    return drawn, in_wall
+
+
 def road_profile_step(samples, sample, face=None, faces=None):
     """``(max |dz| between consecutive drawn samples, (lat, lon) of its
     first sample, drawn z there, drawn z next)``; a sample off the mesh
@@ -306,11 +330,12 @@ def road_profile_step(samples, sample, face=None, faces=None):
 
 
 def road_layer(sites, sample, osm_root, bar=ROAD_STEP_M, step=STEP_M, mouths=(), floors=(),
-               walls=()):
+               walls=(), decks=()):
     """The layer over ``sites`` (``(name, lat, lon, r)``); ``sample(lon,
     lat)`` is the drawn mesh height (nan off it); ``mouths``
     (:func:`claimed_mouths`), ``floors`` (:func:`floor_rings`) and
-    ``walls`` (:func:`wall_rings`) the faces never judged.  A site row
+    ``walls`` (:func:`wall_rings`) the faces never judged; ``decks`` the
+    deck plates' rings never read (module doc, G4).  A site row
     names its worst step and, in ``over_bar``, every road run over the bar
     (worst first): one defect never hides another behind it (LEMD
     old terminal, 2026-11-27: a 3.33 m mouth face hid three 0.6-1.4 m pad
@@ -319,12 +344,8 @@ def road_layer(sites, sample, osm_root, bar=ROAD_STEP_M, step=STEP_M, mouths=(),
     for name, lat, lon, r in sites:
         worst, n, bridges, faces, wall_faces, over = None, 0, [], [], [], []
         roads = road_lines(osm_root, lat, lon, r, bridges)
-        under = _under_bridge(bridges, lat, lon)
-        in_wall = _in_rings(walls, lat)
+        drawn, in_wall = masked_sampler(sample, lat, lon, bridges, walls, decks)
         straddles = _straddles(mouths, lat, floors) if mouths or floors else None
-
-        def drawn(lo, la, _u=under, _w=in_wall):
-            return float("nan") if _u(la, lo) or _w(la, lo) else sample(lo, la)
         for wid, hw, pts, *tun in roads:
             ends = (tuple(pts[0]), tuple(pts[-1])) if pts else ()
             for run in _clip_runs(pts, lat, lon, r, step):

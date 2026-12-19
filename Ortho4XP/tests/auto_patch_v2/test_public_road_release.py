@@ -39,6 +39,11 @@ def _cells(hw_ref: str = "small_roads:-1"):
                  None, None, "groundside", "service_road", {"osm_ribbon": 1.0})]
 
 
+def along_x(pm):
+    """The route frame of a road running along x: one route, station x."""
+    return {v: (0, vx.xy[0], 0.0) for v, vx in pm.vertices.items()}
+
+
 def _built(law, highway: str):
     airport, pm = _map(law, _cells(), only=[])
     way = OsmWay(-1, "airport_small_roads", ((0.0, 96.0), (300.0, 96.0)), False,
@@ -56,14 +61,14 @@ def test_a_public_road_on_steep_terrain_is_lifted_a_service_road_is_not(law):
         airport, pm, road = _built(law, highway)
         faces = public_road_faces(pm, law, airport)
         assert (road.id in faces) is public, highway
-        lifted = public_road_lifts(pm, law, faces, pm.road_ramp_z)
+        lifted = public_road_lifts(pm, law, faces, pm.road_ramp_z, along_x(pm))
         assert (road.id in lifted) is public, highway
         if public:
             assert lifted[road.id] == pytest.approx(GRADE, rel=1e-3)
     # on gentle terrain nothing is lifted
     airport, pm, road = _built(law, "residential")
     gentle = {v: 700.0 + 0.04 * pm.vertices[v].xy[0] for v in pm.road_ramp_z}
-    assert public_road_lifts(pm, law, public_road_faces(pm, law, airport), gentle) == {}
+    assert public_road_lifts(pm, law, public_road_faces(pm, law, airport), gentle, along_x(pm)) == {}
 
 
 def test_the_longitudinal_rows_yield_the_cross_section_does_not(law):
@@ -76,7 +81,7 @@ def test_the_longitudinal_rows_yield_the_cross_section_does_not(law):
     from auto_patch_v2.law.tables import road_terrain_cap
     from auto_patch_v2.pipeline.publication import lifted_caps
     airport, pm, road = _built(law, "residential")
-    lifted = public_road_lifts(pm, law, public_road_faces(pm, law, airport), pm.road_ramp_z)
+    lifted = public_road_lifts(pm, law, public_road_faces(pm, law, airport), pm.road_ramp_z, along_x(pm))
     pm = dc.replace(pm, public_road_lifted=lifted)
     rel = released_vertices(pm, law)
     assert rel

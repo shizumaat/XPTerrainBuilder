@@ -130,7 +130,13 @@ def test_kclt_renumbered_parallels_carry_two_pins_each():
     for rw in ("18R", "36L", "18C", "36C"):
         assert by[rw] is not None, (rw, missing)
     assert {by[r].designator for r in ("18R", "36L", "18C", "36C")} == {"19R", "01L", "19L", "01R"}
-    assert missing == [] and len(joins) == 4
+    assert missing == []
+    # The installed CIFP cycle may rename other runways too (KCLT 18L/36R ->
+    # 18/36 in later cycles): every join must land on a record, and the four
+    # renumbered parallels must each be among them.
+    joined = {j.split(" KCLT ", 1)[1].split(" -> ", 1)[0] for j in joins}
+    assert {"18R", "36L", "18C", "36C"} <= joined, joins
+    assert all(by[e] is not None for e in joined) and len(joined) == len(joins)
 
 
 # ── #1238: THE THRESHOLD IS WHATEVER THE AIRPORT DATA SAYS ─────────────

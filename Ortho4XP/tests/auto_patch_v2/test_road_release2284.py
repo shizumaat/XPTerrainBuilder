@@ -25,6 +25,7 @@ from auto_patch_v2.law.tables import road_terrain_cap, role_cap
 from auto_patch_v2.model.airport import OsmWay
 from auto_patch_v2.model.constraints import Diff, Linear, Source
 from tests.auto_patch_v2.test_pad_touch import _rect
+from tests.auto_patch_v2.test_public_road_release import along_x
 from tests.auto_patch_v2.test_roads609e import _map
 
 GRADE = 0.16
@@ -57,7 +58,7 @@ def built(law):
     shared = ring & set(pm.ring_vertices(lot.ring))
     target = {v: 700.0 + GRADE * pm.vertices[v].xy[0] for v in ring - shared}
     pm = dc.replace(pm, road_ramp_z=target)
-    lifted = public_road_lifts(pm, law, public_road_faces(pm, law, airport), target)
+    lifted = public_road_lifts(pm, law, public_road_faces(pm, law, airport), target, along_x(pm))
     assert road.id in lifted
     pm = dc.replace(pm, public_road_lifted=lifted)
     return pm, road, sorted(shared)
@@ -69,7 +70,10 @@ def _xy(pm, v):
 
 def test_a_mouth_pair_yields_two_mouths_do_not(law, built):
     from auto_patch_v2.constraints.public_road_release import (
-        RELEASE_SLACK, _release_sets, terrain_release)
+        RELEASE_SLACK,
+        _release_sets,
+        terrain_release,
+    )
     pm, road, shared = built
     rel, mouths = _release_sets(pm, law)
     assert shared and set(shared) <= mouths and not (rel & mouths)
@@ -86,7 +90,10 @@ def test_a_mouth_pair_yields_two_mouths_do_not(law, built):
 
 def test_the_contact_row_off_the_lot_yields_to_the_target(law, built):
     from auto_patch_v2.constraints.public_road_release import (
-        CONTACT_HEAD, RELEASE_SLACK, terrain_release)
+        CONTACT_HEAD,
+        RELEASE_SLACK,
+        terrain_release,
+    )
     pm, road, shared = built
     rel = [v for v in pm.road_ramp_z if _xy(pm, v)[0] > 100.0]
     v = rel[0]

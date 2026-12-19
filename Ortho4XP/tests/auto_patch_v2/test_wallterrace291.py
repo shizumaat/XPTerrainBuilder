@@ -115,7 +115,9 @@ def test_a_1206_route_beside_an_apron_across_a_bank_keeps_its_own_target(law, so
     z = sol1.z
     tgt = {v: pm1.road_ramp_z[v] for v in beside if v in pm1.road_ramp_z}
     assert tgt, "the route carries no §37 (6) target beside the apron"
-    assert max(abs(z[v] - t) for v, t in tgt.items()) <= 0.6
+    # on its target within the ground visibility bar (§31 (1) VISUAL, 12y);
+    # the defect held it at the apron's level, 1.5 m+ under its ground
+    assert max(abs(z[v] - t) for v, t in tgt.items()) <= law.tables.emit.cockpit.visual_m
     # on its ground: never the 1.5 m+ cut the adjacency weld made (the
     # uphill kerb's bench on the 30 % cross slope is the cross-section's)
     assert max(pm1.vertices[v].dem_z - z[v] for v in beside) <= 1.2
@@ -165,7 +167,7 @@ def test_the_airside_is_untouched_by_the_1206_terrace(law, solved):
     common = [xy for xy in z0 if xy in at1]
     assert len(common) > 0.8 * len(z0)
     worst = max(abs(sol1.z[at1[xy]] - z0[xy]) for xy in common)
-    assert worst <= 0.02, worst
+    assert worst <= law.tables.emit.materiality.elevation_m, worst   # zero, to materiality
 
 
 class _LotDem:
@@ -243,7 +245,8 @@ def test_a_wall_between_the_apron_and_a_lower_lot_is_a_declared_terrace(law, mon
     assert feet and all(p0 - 0.15 <= sol1.z[v] <= p1 + 0.15 for v in feet), \
         ([round(float(sol1.z[v]), 2) for v in feet], (p0, p1))
     # the apron is unchanged by the wall
-    assert _span(pm1, sol1, apron) == pytest.approx(_span(pm0, sol0, apron), abs=1e-6)
+    assert _span(pm1, sol1, apron) == pytest.approx(
+        _span(pm0, sol0, apron), abs=law.tables.emit.materiality.elevation_m)
     # without the wall: no declaration, no row, the lot follows its ground
     assert not pm0.road_terrace.get("wall")
     assert not [j for j in terrace_joints_ll(pm0, law, sol0.z) if j["kind"] == "wall_terrace"]

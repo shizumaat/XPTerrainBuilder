@@ -83,12 +83,13 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import split as _split, unary_union
 
 from ..airport.dem import dem_z_or_nan
+from ..geom.pad_front import FRONT_STEP_M, airside_front, ring_stations
 
 __all__ = ["Block", "BlockPlan", "plan_blocks", "reach", "band", "arc_distance",
            "bisect_blocks", "hold_mask", "bay_m", "BLOCK_PLANS"]
 
 #: The frontage sampling step (m): ``platform._STEP_M``'s resolution.
-_STEP_M = 2.0
+_STEP_M = FRONT_STEP_M
 #: The apron edge sampling step for the taxi-edge vertices ``q`` (m) — a
 #: geometric resolution, not a law value.
 _Q_STEP_M = 8.0
@@ -130,6 +131,10 @@ class Block:
     #: between two blocks' frontages there) — the ONLY welded contacts the
     #: hard hold leaves free (RULINGS 2026-09-30y, #128)
     samples_ramp: _t.Any = None
+    #: the levels ``(lo, hi)`` no contact misses by more than ``margin``
+    #: (:func:`_interval`) — what a level from elsewhere (a trench's rim
+    #: pin, ``constraints/object_floor``) must lie in to be the pad's
+    level_band: "tuple[float, float] | None" = None
 
     def to_dict(self) -> dict:
         d = _dc.asdict(self)
@@ -247,15 +252,21 @@ def band(z: np.ndarray, r: np.ndarray, S: np.ndarray, perim: float, a: float
     return L, U
 
 
+def _interval(L: np.ndarray, U: np.ndarray) -> "tuple[float, float] | None":
+    """The ``(lo, hi)`` one block's bands share (``lo > hi``: none do);
+    contacts no level serves (``L > U``) do not vote, ``None`` if none does."""
+    ok = L <= U
+    return (float(np.max(L[ok])), float(np.min(U[ok]))) if ok.any() else None
+
+
 def _datum(L: np.ndarray, U: np.ndarray, z: np.ndarray) -> tuple[float, float]:
     """``(D, worst miss)`` for one block: the level of the block's band
     nearest its contacts' median ground (the least apron moves for it); an
-    empty band takes its midpoint and misses by half its width.  Contacts no
-    level serves (``L > U``) do not vote."""
-    ok = L <= U
-    if not ok.any():
+    empty band takes its midpoint and misses by half its width."""
+    iv = _interval(L, U)
+    if iv is None:
         return float(np.median(z)), float("inf")
-    lo, hi = float(np.max(L[ok])), float(np.min(U[ok]))
+    lo, hi = iv
     if lo <= hi:
         return float(min(max(float(np.median(z)), lo), hi)), 0.0
     return 0.5 * (lo + hi), 0.5 * (lo - hi)
@@ -530,11 +541,6 @@ def unit_base(P: Polygon, airport) -> tuple[str, str]:
     return bv, bid
 
 
-def _sample_ring(ring, step: float) -> list[tuple[float, float]]:
-    n = max(4, int(ring.length // step))
-    return [ring.interpolate(i * ring.length / n).coords[0] for i in range(n)]
-
-
 def bay_m(law) -> float:
     """The smallest block's frontage: one jetway BAY — the apron strip a
     gate holds level with the terminal, ``emit.design.jetway_strip_m`` (the
@@ -600,19 +606,14 @@ def plan_blocks(ref: str, P: Polygon, base_regions, law, dem, airport,
                                    ref_status(status_of, getattr(r, "ref", None))) or 0.0
             pins.append(r.polygon.buffer(float(w), join_style=2, mitre_limit=2.0)
                         if w > 0.0 else r.polygon)
-    fronted = [q for q in aprons if q.distance(P) <= near]
-    if not fronted:
+    front = airside_front(P, aprons, near)
+    if front is None:
         return None
-    afr = unary_union(fronted)
-    ring = P.exterior
-    perim = float(ring.length)
-    samp = _sample_ring(ring, _STEP_M)
+    fronted, samp, keep = front
+    perim = float(P.exterior.length)
     step = perim / len(samp)
-    keep = [i for i, xy in enumerate(samp) if afr.distance(Point(xy)) <= near]
     C = np.asarray([samp[i] for i in keep], dtype=float).reshape(-1, 2)
     S = np.asarray([i * step for i in keep], dtype=float)
-    if C.shape[0] < 3:
-        return None
     Cz = np.asarray([dem_z_or_nan(dem, x, y) for x, y in C])
     ok = np.isfinite(Cz)
     C, Cz, S = C[ok], Cz[ok], S[ok]
@@ -623,7 +624,7 @@ def plan_blocks(ref: str, P: Polygon, base_regions, law, dem, airport,
     Qs = []
     for g in fronted:
         for ring in (g.exterior, *g.interiors):
-            for xy in _sample_ring(ring, _Q_STEP_M):
+            for xy in ring_stations(ring, _Q_STEP_M):
                 if tx is not None and tx.distance(Point(xy)) <= _Q_TOUCH_M:
                     Qs.append(xy)
     Q = np.asarray(Qs, dtype=float).reshape(-1, 2)
@@ -678,6 +679,7 @@ def plan_blocks(ref: str, P: Polygon, base_regions, law, dem, airport,
         lo, hi = L[m], U[m]
         missv = np.maximum(0.0, np.maximum(lo - D[k], D[k] - hi))
         rmask = m & ~held & ~ramp
+        iv = _interval(lo, hi)
         plan.blocks.append(Block(
             k, int(m.sum()), float(D[k]), held=int((held & m).sum()),
             residual=int(rmask.sum()),
@@ -688,7 +690,8 @@ def plan_blocks(ref: str, P: Polygon, base_regions, law, dem, airport,
             contact_median=float(np.median(z)) if z.size else 0.0,
             area_m2=float(g.area), frontage_m=float(m.sum() * _STEP_M), polygon=g,
             samples_xy=C[m], samples_held=held[m], samples_reach=R[m],
-            samples_ramp=ramp[m]))
+            samples_ramp=ramp[m],
+            level_band=None if iv is None else (min(iv) - margin, max(iv) + margin)))
     plan.cuts = list(cuts)
     plan.neck_m = list(necks)
     for s in cuts:

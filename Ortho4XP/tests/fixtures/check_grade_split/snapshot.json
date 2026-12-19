@@ -661,12 +661,10 @@
   "_fan_ramp_zones_to_m",
   "_field_by_nid",
   "_frame_datum_points",
-  "_gap_parts_across_knife",
   "_grade_context_from_osm",
   "_hairline_segments",
   "_hav_m",
   "_in_disconnected_ring",
-  "_is_gap_ref",
   "_is_groundside",
   "_is_mouth_wall_joint",
   "_is_platform_collar",
@@ -870,7 +868,7 @@
   ],
   "runway_end_skirt": [
    6,
-   "b7170506e70aa04b4869a0281d9ca5c8c55c18b05bfeaa15bb4db2e9f6351423"
+   "efb976bb654e24fd2dc9acaa4ecfb5618a81b6927d89188fceb409503e4f31ee"
   ],
   "terrace_joint_route": [
    0,

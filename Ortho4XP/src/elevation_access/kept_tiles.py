@@ -28,6 +28,7 @@ from elevation_access.fetch_slots import _held_provider_fetch_slot
 __all__ = [
     "KEPT_TILES_DIR",
     "TILES_ROUTE",
+    "kept_tile_if_held",
     "obtain_kept_tile",
 ]
 
@@ -53,12 +54,21 @@ def _usable(path, validate):
         validate is None or validate(path) is None)
 
 
-def obtain_kept_tile(definition, url, file_name, validate=None, label=""):
+def kept_tile_if_held(definition, file_name, validate=None):
+    """The kept tile's path when it is on disk and usable, else ``None``
+    (asks nothing: what a strategy reads before pricing a download)."""
+    path = _kept_tile_path(definition.get("code"), file_name)
+    return path if _usable(path, validate) else None
+
+
+def obtain_kept_tile(definition, url, file_name, validate=None, label="",
+                     source_extra=None):
     """The kept tile of ``url`` on disk: its path, downloaded first when
     it is not kept yet; ``None`` when the server answers 404 (no tile
     there).  Raises :class:`TransientFetchError` (a died or rejected
     transfer) and ``rate_limit.ProviderRateLimited`` (a 429, or a route
-    resting from one)."""
+    resting from one).  ``source_extra`` joins the download's source
+    (``byte_range`` / ``inflate``: one member of a remote zip, #2229)."""
     code = definition.get("code")
     path = _kept_tile_path(code, file_name)
     if _usable(path, validate):
@@ -70,7 +80,8 @@ def obtain_kept_tile(definition, url, file_name, validate=None, label=""):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             present = download_whole(
-                definition, {"download_url": url, "source_id": file_name},
+                definition, dict(source_extra or {}, download_url=url,
+                                 source_id=file_name),
                 path, ("%s %s tile %s" % (label, code, file_name)).strip(),
                 validate=validate)
         except TransientFetchError as error:

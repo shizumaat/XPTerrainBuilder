@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import types
 
+from auto_patch_v2.airport import airside_deck_seat as ADS
 from auto_patch_v2.airport import anchor_rule as AR
 from auto_patch_v2.airport import cut_deck_seat as CDS
 from auto_patch_v2.airport.placement_record import Body, Split
@@ -322,6 +323,6 @@ def test_an_elevated_deck_keeps_its_groups_zero(tmp_path):
 
 
 def test_elevated_needs_both_end_lines_over_a_storey():
-    assert CDS._elevated_deck(90.0, (78.0, 78.0), (0.5, 0.5), 3.0)
-    assert not CDS._elevated_deck(90.0, (78.0, 88.0), (0.5, 0.5), 3.0)
-    assert not CDS._elevated_deck(90.0, (78.0, 78.0), (0.5, 0.5), 0.0)
+    assert ADS.elevated_over_ends(90.0, (78.0, 78.0), (0.5, 0.5), 3.0)
+    assert not ADS.elevated_over_ends(90.0, (78.0, 88.0), (0.5, 0.5), 3.0)
+    assert not ADS.elevated_over_ends(90.0, (78.0, 78.0), (0.5, 0.5), 0.0)

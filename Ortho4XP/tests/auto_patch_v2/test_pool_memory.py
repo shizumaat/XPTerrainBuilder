@@ -14,11 +14,9 @@ import time
 
 import numpy as np
 import pytest
-
 from auto_patch_v2.airport import obj8_grade as G
 from auto_patch_v2.airport import pool as P
 from auto_patch_v2.airport import pool_memory as M
-
 
 # ── module-level tasks (a spawned worker imports them by name) ───────────
 

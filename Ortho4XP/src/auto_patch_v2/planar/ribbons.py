@@ -15,7 +15,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..law import Law
-from ..model.planar import is_osm_ribbon_ref
+from ..model.planar import is_collar_ref, is_osm_ribbon_ref
 from ..model.wall_reach import wall_slot
 from ..law.tables import rolled_on_roles
 from .pad_cut import _drop_rim_midpoints, airside_clip, build_rim
@@ -29,7 +29,7 @@ __all__ = ["_ribbons_pass_c", "_faces_of", "_grid_parts", "airside_vertex_set"]
 
 def _ribbons_pass_c(ribbon_cells, noded, noded_a, pad_lines, regions, bands, law: Law,
                     keeps: bool, grid: float, ring_lines_of, counts: dict, reg,
-                    air_nodes=None, cut=None, walls=None):
+                    air_nodes=None, cut=None, walls=None, tile_line=None):
     """RULINGS 2026-09-30aa rules 2, 9-10 (#100) — THE MAPPED-ROAD RIBBONS
     JOIN THE FINISHED AIRSIDE.  The arrangement WITHOUT them (pass A and
     the pads, ``noded``) is finished first — claimed, merged, absorbed and
@@ -52,7 +52,8 @@ def _ribbons_pass_c(ribbon_cells, noded, noded_a, pad_lines, regions, bands, law
     from ..law.tables import rolled_on_roles
     hosts_seen: dict = {}
     got = _faces_of(noded, regions, bands, law, keeps, None, hosts_seen=hosts_seen,
-                    reg=reg, air_nodes=air_nodes, walls=walls)
+                    reg=reg, air_nodes=air_nodes, walls=walls,
+                    tile_line=tile_line)
     base_faces = got[0]
     base_order = ({shapely.normalize(g).wkb: k for k, g in enumerate(got[-1])},
                   hosts_seen, airside_vertex_set(base_faces, law))
@@ -64,21 +65,42 @@ def _ribbons_pass_c(ribbon_cells, noded, noded_a, pad_lines, regions, bands, law
     # node on it (HECA building117 at 30.12298506514, 31.41935756115 —
     # the pad's frontage-hold vertex relocated 13 m)
     from ..law.tables import is_rigid_role
-    clip_f = shapely.set_precision(unary_union(
-        [p for p, r in base_faces if r.role in rolled or is_rigid_role(law, r.role)]),
-        grid)
     nodes_b = _node_coords(noded)
-    rim_f = build_rim(clip_f, law, nodes_b)
+
+    def _clip_of(banks: bool):
+        c = shapely.set_precision(unary_union(
+            [p for p, r in base_faces if r.role in rolled
+             or (is_rigid_role(law, r.role) and (banks or not is_collar_ref(r.ref)))]),
+            grid)
+        return c, build_rim(c, law, nodes_b)
+    clip_f, rim_f = _clip_of(True)
+    # ... LESS, FOR A MAPPED ROAD, THE LANDINGS' BANKS (``#collar``): a bank
+    # is ground graded down from its pad, and the road runs through it on its
+    # own level to the pad it banks (RULINGS 2026-12-12a "roads lead"; a bank
+    # "stops at a road's edge", 2026-11-04).  Cut at the bank, the road fell
+    # to its foot and stood up again beyond it (HECA T3: 11 steps, 4.6 m)
+    roads = [c for c in ribbon_cells if is_osm_ribbon_ref(c.ref)]
+    through = _clip_of(False) if roads and any(
+        is_collar_ref(r.ref) for _p, r in base_faces) else None
     keep_out = unary_union([shapely.set_precision(r.polygon, 0.0) for r in regions
                             if r.source == "cell" and r.role not in rolled
                             and not is_rigid_role(law, r.role)]
                            + [g for g in (wall_slot(walls, grid),) if g is not None])
     cells = _cut_out([cell_region(c) for c in ribbon_cells], cut, grid)
-    ribs, rc = airside_clip(
-        cells,
-        law, air=clip_f, nodes=nodes_b, rim=rim_f, select=lambda r: True,
+    ribs, road_ribs, rc = cells, [], {}
+    if through is not None:
+        road_ribs, rc = airside_clip(
+            [r for r in cells if is_osm_ribbon_ref(r.ref)],
+            law, air=through[0], nodes=nodes_b, rim=through[1], select=lambda r: True,
+            near_m=through[1].band, keep_out=keep_out)
+        ribs = [r for r in cells if not is_osm_ribbon_ref(r.ref)]
+    ribs, rc2 = airside_clip(
+        ribs, law, air=clip_f, nodes=nodes_b, rim=rim_f, select=lambda r: True,
         near_m=rim_f.band, keep_out=keep_out)
-    counts.update({f"ribbon_{k}": v for k, v in rc.items()})
+    ribs = road_ribs + ribs
+    counts.update({f"ribbon_{k}": rc.get(k, 0) + rc2.get(k, 0) for k in {**rc, **rc2}})
+    if through is not None:
+        clip_f, rim_f = through      # the rim no late ring may re-cut, below
     # ON THE IDENTITY GRID, as the noding will put its ring (the pad's own
     # rule, ``apron_cut_to_pads``): a raw ribbon overlaps its own face by
     # less than the zone it lies in does
@@ -143,7 +165,7 @@ _RIM_GUARD_PASSES = 4
 
 def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
               air_f=None, order=None, hosts_seen=None, *, reg, air_nodes=None,
-              walls=None):
+              walls=None, tile_line=None):
     """Polygonise ``noded`` and give every face its region, then the
     derivation-site merges (§41 (1)/(4), 08d (4a), 10h (1)).  ``air_f``
     (30aa, the ribbons' pass): the FINISHED airside — a face outside it is
@@ -153,7 +175,8 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     the airside's own node set (pass A0, #770) — see
     ``overlay.dissolve_sliver_zones``.  ``walls``: the retaining walls'
     footprints (``Airport.wall_shade``): a zone sliver in a wall's slot is
-    never dissolved into a groundside host (#1934 R3)."""
+    never dissolved into a groundside host (#1934 R3).  ``tile_line``: the
+    line carried faces are split at (``overlay.merge_slivers``)."""
     if air_f is not None:
         from ..law.tables import rolled_on_roles
         rolled = rolled_on_roles(law)
@@ -168,14 +191,22 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     faces: list[tuple[Polygon, Region]] = []
     dropped = 0
     dropped_seam = 0
+    # owner RULINGS 2026-12-11, #1645: the face of a STRUCTURE CUT, of
+    # AIRSIDE PAVEMENT and of a pad the airside holds stands in the band
+    # (``planar/seam_carry``); every other band face is the DEM's (§38)
+    from .seam_carry import carries
+    carried = carries(law, reg.held)
     for poly in polys:
-        if bands and any(b.contains(poly.representative_point()) for b in bands):
-            dropped_seam += 1
-            continue
+        in_band = bool(bands) and any(b.contains(poly.representative_point())
+                                      for b in bands)
         hits = tree.query(poly, predicate="intersects")
         if air_f is not None and not air_p.contains(poly.representative_point()):
             hits = [j for j in hits if regions[int(j)].role not in rolled]
         best, best_a = _claiming_region(poly, regions, hits, law)
+        if in_band and (best is None or best_a < 0.5 * poly.area
+                        or not carried(best)):
+            dropped_seam += 1
+            continue
         if best is None or best_a < 0.5 * poly.area:
             dropped += 1
             continue
@@ -184,7 +215,7 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
         # RULINGS 2026-09-29n (4), #94: ONE platform, ONE face — a foreign
         # ring edge noded through the pad is dropped at this derivation site
         from .platform import merge_platform_faces
-        faces, _plat_merged = merge_platform_faces(faces, reg.platforms)
+        faces, _plat_merged = merge_platform_faces(faces, reg.platforms, tile_line)
         reg.pad_airside["platform_faces_merged"] = _plat_merged
         from .platform import MERGE_READ
         if MERGE_READ:
@@ -194,7 +225,8 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     ident = law.tables.emit.identity.min_distinct_spacing_m
     faces, merged = merge_slivers(faces,
                                   (ident * law.tables.emit.terrace.sliver_area_factor) ** 2,
-                                  law.tables.emit.identity.weld_spacing_m)
+                                  law.tables.emit.identity.weld_spacing_m,
+                                  tile_line)
     # §41 (1): an enclosed pavement face is its host's hole — absorbed HERE,
     # at the single derivation site, so every consumer downstream reads one
     # body with one law (owner RULINGS 2026-08-30l: trim at the derivation

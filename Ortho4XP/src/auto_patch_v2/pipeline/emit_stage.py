@@ -471,9 +471,13 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # driver``: ``UI.loud_warning``); this package prints nothing
     from ..constraints.pad_warning import warnings_of
     report["warnings"] = warnings_of(pub.get("platforms"))
+    # owner RULINGS 2026-12-04e (2): a group meeting the airside at two
+    # heights the pavement cannot join within grade -- the same path
+    from ..constraints.group_seat import warnings_of as _seat_warnings
+    report["warnings"] += _seat_warnings((design_rep.reach_seed or {}).get("group_seat"))
     from .publication import gap_pieces, late_stage, pad_touch
-    _gap_records = gap_pieces(late_report and late_report["cut"], cl.cells)
-    if late_report is not None or _gap_records:
+    _gap_records = gap_pieces(cl.cells)
+    if _gap_records:
         pub["gap_pieces"] = _gap_records
     if late_report is not None:
         pub["late_stage"] = late_stage(late_report["stage"])
@@ -501,6 +505,15 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # THE TERRAIN EDGE (owner RULINGS 2026-09-10b/10c, spec §19.3 C12):
     # the edge segments published as open ways over the vertices they
     # already run through — the owner's KML read of where ground ends
+    # THE FALL-AWAY SKIRT (owner 2026-12-11, #2434; amends 15g (B)): beyond
+    # the runway zone's outer edge, where it stands over the DEM, the ground
+    # falls to it at the bank slope — drawn after the solve, no solver row
+    from ..emit.fall_skirt import SkirtReport, with_fall_skirt
+    from ..emit.terrain_edge import edge_lines
+    _skirt = SkirtReport()
+    surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
+    out(_skirt.line(icao))
+    report["fall_skirt"] = _dc.asdict(_skirt)
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE HAIRLINE LAW / THE SHORE WELD (owner RULINGS
     # 2026-09-13bk): the LAST thing done to the surface before it is
@@ -533,20 +546,9 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
                 r["way_a"] for r in report["ring_folds"][:10]))
     report["shore_weld"] = _dc.asdict(wrep)
     pub["shore_edges"] = shore_edge_records(airport.dem, shore)
-    # OWNER RULINGS 2026-10-02ag (2) (#100): the vertices the strip tie is
-    # withdrawn under (road cap governs) — the census reads the same set
-    from ..law.tables import airside_stage_roles as _asr
-    rc_vs = pm.road_cap_vertices(_asr(law))
-    if rc_vs:
-        _to_ll_rc = airport.frame.transformers()[1]
-        pub["road_cap_governs"] = [list(_to_ll_rc(*pm.vertices[v].xy))
-                                   for v in sorted(rc_vs)]
-    # OWNER RULINGS 2026-10-15j: a non-runway pavement's own lip inside a
-    # runway end area — the end laws yield there; both readers skip it
-    from .publication import end_profile_yields as _epy
-    _lip = _epy(pm, law, airport)
-    if _lip:
-        pub["end_profile_yields"] = _lip
+    # the readers' withdrawals: road cap governs, end-profile yields
+    from .publication import end_exemptions
+    pub.update(end_exemptions(pm, law, airport))
     # OWNER RULINGS 2026-10-03b (#100): the terrace's second witness — a
     # pack fence / wall line along a bordered ribbon run (REPORT ONLY)
     from .terrace_witness import terrace_witness
@@ -559,11 +561,6 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
          + "".join(f"; {w['object']} {w['length_m']} m road {w['road_m']['mean']} m"
                    + (f" dem {w['dem_m']['min']}..{w['dem_m']['max']} m"
                       if 'dem_m' in w else "") for w in _wit[:6]))
-    wedges = getattr(pm, "natural_shore_wedges", ()) or ()
-    if wedges:
-        _to_ll = airport.frame.transformers()[1]
-        pub["natural_shore"] = [[list(_to_ll(x, y)) for x, y in ring]
-                                for ring in wedges]
     pub_out = walled.published(pub)
     patch = render_patch_files(surf_out, law, pub_out, face_tags(pm, law, airport))
     pieces = None
@@ -571,7 +568,8 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
         pieces = tuple(render_tile_pieces(surf_out, law, pub_out,
                                           face_tags(pm, law, airport)).items())
     rebake = _rebake(icao, pm, law, surf, airport, objects_out, patch, pieces, wall,
-                     agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY))
+                     agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY),
+                     seat_report=(design_rep.reach_seed or {}).get("group_seat"))
     published = {k: (len(v) if hasattr(v, "__len__") else v) for k, v in pub_out.items()}
     return Emitted(patch, pieces, tuple(lines), report, published, rebake,
                    _shas(Emitted.bodies(patch, pieces, rebake)),
@@ -630,7 +628,7 @@ def install(icao: str, rec: Emitted, header: _t.Mapping[str, str], out_dir, repo
 
 
 def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFiles,
-            pieces, wall: dict, agp_report=None) -> Rebaked | None:
+            pieces, wall: dict, agp_report=None, seat_report=None) -> Rebaked | None:
     """The rebake SCREEN beside the patch, or the inline plan when no
     partition cache was kept (``None`` without the pack's objects)."""
     # THE RE-BAKE PLAN LEAVES THE PATCH BUILD (owner RULINGS 2026-10-04x
@@ -646,7 +644,7 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
     t = time.perf_counter()
     _pulse.tick("the object re-bake screen")
     _plan_args = _rebake_inputs(pm, law, surf, airport, objects_out[0],
-                                agp_report=agp_report)
+                                agp_report=agp_report, seat_report=seat_report)
     # the patch bodies the screen is keyed on, from the RENDERED bodies
     # (``rebake_screen.patch_body_sha256`` of the files once written)
     bodies = [hashlib.sha256(f.body.encode("utf-8")).hexdigest()

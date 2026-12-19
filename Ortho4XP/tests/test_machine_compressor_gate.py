@@ -155,6 +155,8 @@ def test_a_missing_sysctl_reads_nothing(machine):
 ENTRY_POINTS = {
     "tools/harness/build_airport.py": ("admit", "claim_lane"),
     "tools/harness/census.py": ("admit_process",),
+    "tools/harness/drawn_gate.py": ("admit_process",),
+    "src/auto_patch_v2/airport/pool.py": ("admit_library",),
     "tools/harness/oracle.py": ("admit",),
     "tools/v2_solve_replay.py": ("admit",),
     "tools/v2_rebake_replay.py": ("admit",),

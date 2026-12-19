@@ -43,6 +43,7 @@ in the middle of a build and the build goes on.
 from __future__ import annotations
 
 import O4_Qt_Pack_Optimise as QTOPT
+import O4_Qt_Theme as THEME
 from O4_Qt_Choice_Dialog import ChoiceDialog
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -179,7 +180,7 @@ class _PackAdjustBox(ChoiceDialog):
                          parent)
         lay = QVBoxLayout(self)
         heading = QLabel(self._title)
-        heading.setStyleSheet("font-weight: bold")
+        THEME.heading(heading)
         lay.addWidget(heading)
         body = QLabel(EDIT_BODY if self.edit else BODY)
         body.setWordWrap(True)
@@ -234,7 +235,7 @@ class _PackAdjustBox(ChoiceDialog):
     def _add(lay, head, text) -> None:
         detail = QLabel(text)
         detail.setWordWrap(True)
-        detail.setContentsMargins(24, 0, 0, 6)
+        detail.setContentsMargins(*THEME.margins("indent", 0, 0, "related"))
         lay.addWidget(head)
         lay.addWidget(detail)
 
@@ -244,7 +245,7 @@ class _PackAdjustBox(ChoiceDialog):
         lay.addWidget(QLabel(TERRAIN_OBJECTS_HEADING))
         inner = QWidget()
         ilay = QVBoxLayout(inner)
-        ilay.setContentsMargins(24, 0, 0, 0)
+        ilay.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
         for obj in objects:
             path = str(obj.get("path", ""))
             box = QCheckBox(path.replace("\\", "/").rsplit("/", 1)[-1])

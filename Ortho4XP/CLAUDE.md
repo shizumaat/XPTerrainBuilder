@@ -49,8 +49,8 @@ A brief demanding more verification than this section is invalid.
   statement. Agents never change a public interface; blocked → report.
 - Convergence guards (2026-08-02): materiality floor (default 0.01 m /
   0.01 pp → PASS-with-residual); acceptance bars use the visibility bars
-  (0.05 m pavement, 0.5 m ground; seating: RULINGS 2026-12-07d bar
-  template); in a lane at most 2 fix iterations per target, then stop and
+  (0.05 m pavement, 0.5 m ground; seating: the absolute checks of
+  `docs/SEATING-CONTRACT.md`, RULINGS 2026-12-18r); in a lane at most 2 fix iterations per target, then stop and
   report (kept by the owner 2026-11-17 beside the round cap); the round cap
   counts per objective (2026-12-07a (8)); long work writes `.progress`
   START/step/EXIT stamps.

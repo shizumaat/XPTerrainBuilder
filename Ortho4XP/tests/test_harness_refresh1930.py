@@ -152,15 +152,15 @@ def test_the_refreshable_verdicts_are_the_preflights_own(build_mod):
 
 # (2) ---------------------------------------------------------------------
 def _stamp_world(build_mod, tmp_path, monkeypatch, answers, selected=("A",)):
-    import O4_Config_Utils as CFG
     import auto_patch.selection as SEL
+    import O4_Config_Utils as CFG
     monkeypatch.setattr(SEL, "resolved_inset_mode", lambda tile: "ICAO")
     monkeypatch.setattr(SEL, "inset_keys", lambda dico, mode: list(selected))
     layer = tmp_path / "airports.osm"
     layer.write_text("", encoding="utf-8", newline="\n")
     monkeypatch.setattr(FNAMES, "osm_cached", lambda *a: str(layer))
     monkeypatch.setattr(CFG.Tile, "read_from_config", lambda self: None)
-    monkeypatch.setattr(INSETS, "is_cached", lambda tile: answers.pop(0))
+    monkeypatch.setattr(INSETS, "inset_completion_stamp_settled", lambda tile: answers.pop(0))
     passes = []
     monkeypatch.setattr(INSETS, "ensure_insets_for_tile",
                         lambda tile, dico, refresh=False:
@@ -207,7 +207,8 @@ def test_a_refused_run_frees_its_explicit_tag(build_mod, tmp_path):
     def refused(argv):
         tag = build_mod.claim_tag(tmp_path, "XXXX", "T1930")
         build_mod._CLAIMED_TAGS.append((tmp_path, tag))
-        (tmp_path / f"{tag}.progress").write_text("REFUSING: test\n", encoding="utf-8", newline="\n")
+        (tmp_path / f"{tag}.progress").write_text("REFUSING: test\n", encoding="utf-8",
+                                                  newline="\n")
         raise SystemExit("REFUSING: test")
 
     for _ in range(2):                    # the re-run no longer collides
@@ -312,11 +313,11 @@ def test_an_unsettled_stamp_is_named_before_the_build(
     layer.write_text("", encoding="utf-8", newline="\n")
     monkeypatch.setattr(FNAMES, "osm_cached", lambda *a: str(layer))
     monkeypatch.setattr(build_mod, "_configured_tile", lambda lat, lon: None)
-    monkeypatch.setattr(INSETS, "is_cached", lambda tile: False)
+    monkeypatch.setattr(INSETS, "inset_completion_stamp_settled", lambda tile: False)
     rows = build_mod.unsettled_inset_stamp_rows(WARM, LAT, LON)
     assert [(scope, art.rsplit("/", 1)[-1]) for (scope, art, _) in rows] \
         == [("dem", "complete.json")]
-    monkeypatch.setattr(INSETS, "is_cached", lambda tile: True)
+    monkeypatch.setattr(INSETS, "inset_completion_stamp_settled", lambda tile: True)
     assert build_mod.unsettled_inset_stamp_rows(WARM, LAT, LON) == []
     cold = dict(WARM, airport_insets=False)
     assert build_mod.unsettled_inset_stamp_rows(cold, LAT, LON) == []

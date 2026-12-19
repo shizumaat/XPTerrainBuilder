@@ -491,3 +491,29 @@ def test_2224_a_reload_alias_in_the_build_folder_publishes(tmp_path):
     assert WP.rewrite_ter(
         "BASE_TEX ../../textures/+45+007/.xp_reload/a_b~1z.dds\n",
         "+45+007")[0] == "BASE_TEX ../../textures/+45+007/a_b.dds\n"
+
+
+def test_2370_an_earlier_sources_texture_is_not_staged(tmp_path):
+    """#2370: a rebuild with another source leaves the old source's
+    texture in the build folder; only textures a ``.ter`` names go to the
+    pack, so a square never has two photos there (and a merge's ``stale``
+    list then names the old one for removal)."""
+    lat, lon = 45, 7
+    build = _build_dir(tmp_path, os.path.join(FIXTURES, "full_ortho.dsf"),
+                       lat, lon)
+    with open(os.path.join(build, "textures", "21040_21648_GO216.dds"),
+              "wb") as h:
+        h.write(b"DDS ")
+    staged = str(tmp_path / "staged")
+    counts = WP.relayout_tile(build, staged, lat, lon)
+    got = sorted(os.listdir(os.path.join(staged, "textures",
+                                         WP.tile_name(lat, lon))))
+    assert got == ["21040_21648_BI16.dds", "21040_21648_ZL16.png"]
+    assert counts["textures"] == 2 and counts["unnamed"] == 1
+    pack = str(tmp_path / "pack")
+    _old_name(pack, lat, lon, "21040_21648_GO216.dds")
+    res = WP.swap_in(pack, staged, lat, lon, merge=True)
+    tile = WP.tile_name(lat, lon)
+    assert res["stale"] == [os.path.join("textures", tile,
+                                         "21040_21648_GO216.dds")]
+    assert WP._remove_stale(pack, res["stale"]) == 1

@@ -5,8 +5,10 @@ Record grammar::
 
     RWY:RW14R,+0432,      ,02277, ,    , ,   ;N60431814,W135043590,0000;
 
-Before the first ``;`` (comma fields): designator, magnetic bearing,
-reserved, threshold elevation FEET, reserved, ILS ident, ILS category.
+Before the first ``;`` (comma fields): designator, runway GRADIENT
+(signed, hundredths of a percent: ``+0432`` is +0.432 %, ARINC 424 5.212;
+not a bearing, and nothing here reads it), reserved, threshold elevation
+FEET, reserved, ILS ident, ILS category.
 After it: latitude ``N60431814`` (DDMMSSss), longitude ``W135043590``
 (DDDMMSSss), displaced-threshold distance in feet.
 
@@ -24,7 +26,7 @@ import logging
 import os
 import re
 
-from ..law.reference_code import NPA, stronger_class
+from ..law.reference_code import APV, LPV, NPA, stronger_class
 
 FT_TO_M = 0.3048
 
@@ -232,26 +234,38 @@ def read_cifp_approach_runways(path: str) -> dict[str, str]:
     (3), 15m (2)): ``{bare designator: approach class}`` (``RWY:`` keys of
     :func:`read_cifp_runways`) for every runway some ``APPCH:`` procedure
     of this airport's CIFP file is flown TO, the strongest class of its
-    procedures (``pa`` > ``apv`` > ``npa``; ``law.reference_code``).  A
-    runway absent from it has no procedure.  An unreadable file witnesses
-    nothing (an empty mapping)."""
+    procedures (``pa`` > ``lpv`` > ``apv`` > ``npa``; ``law.reference_code``).
+    An RNAV / RNP procedure whose path-point record (``PRDAT:``, the line
+    after one of its legs) lists ``LPV`` minima reads ``lpv`` (owner
+    RULINGS 2026-12-10b).  A runway absent from it has no procedure.  An
+    unreadable file witnesses nothing (an empty mapping)."""
     out: dict[str, str] = {}
     try:
         fh = open(path, "r", encoding="utf-8", errors="replace")
     except OSError:
         return {}
+    rwy = cls = None
     with fh:
         for raw in fh:
+            if raw.startswith("PRDAT:"):
+                if rwy is not None and cls == APV and _lists_lpv(raw):
+                    out[rwy] = stronger_class(out.get(rwy), LPV)
+                continue
             if not raw.startswith("APPCH:"):
                 continue
             fields = raw[6:].split(",")
-            if len(fields) < 3:
-                continue
-            m = _APPROACH_RUNWAY.match(fields[2].strip())
+            m = _APPROACH_RUNWAY.match(fields[2].strip()) if len(fields) >= 3 else None
+            rwy = m.group(2) if m else None
+            cls = _ROUTE_TYPE_CLASS.get(m.group(1), NPA) if m else None
             if m:
-                cls = _ROUTE_TYPE_CLASS.get(m.group(1), NPA)
-                out[m.group(2)] = stronger_class(out.get(m.group(2)), cls)
+                out[rwy] = stronger_class(out.get(rwy), cls)
     return out
+
+
+def _lists_lpv(prdat: str) -> bool:
+    """A CIFP ``PRDAT:`` record (the SBAS final-approach path point) whose
+    level-of-service names include ``LPV``."""
+    return any(f.strip() == "LPV" for f in prdat[6:].split(","))
 
 
 def match_designator(apt_desig: str, cifp: dict[str, CifpRunway]

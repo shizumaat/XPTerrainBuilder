@@ -15,9 +15,14 @@ replay's patch (PREDICTED) as on the built tile (DRAWN).
   the emitter leaves between two faces) reads the faces round it, inverse
   distance over their nearest edge points: the mesh triangulates across
   such a gap from the nodes on both sides, never from the DEM under it.
-* A point further from every face reads the build's DEM (the inset the
-  patch header names, bilinear) and is UNCOVERED; :meth:`PatchFaces.gap_m`
-  is its distance to the nearest face (the coverage bar's stand-off).
+* A point further from every face reads the build's DEM
+  (:func:`fallback_dem`: the production tile DEM of the header's
+  ``o4_icao``, the very raster the mesh drapes there, else the inset the
+  header's ``o4_dem`` names) and is UNCOVERED; :meth:`PatchFaces.gap_m`
+  is its distance to the nearest face (the coverage bar's stand-off).  A
+  DEM read that yields nothing is recorded in :attr:`PatchFaces.unmeasured`
+  -- the caller's NOT MEASURED, never a silent pass (lane lpredhole: KATL
+  roads in patch holes read NaN and were never judged).
 
 Parsing is the harness library's (``check_grade._parse_osm``).  Only the
 faces within ``radius_m`` of the centre are triangulated.
@@ -30,6 +35,8 @@ fixed-radius ``PatchFaces``.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import math
 import os
 import re
@@ -45,8 +52,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 M_PER_DEG = 111320.0
 #: the feature rings that ARE faces of the drawn patch (the void band)
 FACE_FEATURES = ("structure_rim",)
+#: the data repo's elevation tree (mounted into the engine tree)
+ELEVATION_ROOT = Path(__file__).resolve().parents[1] / "Elevation_data"
 
-__all__ = ["PatchFaces", "PatchAtlas", "inset_path"]
+__all__ = ["PatchFaces", "PatchAtlas", "inset_path", "fallback_dem"]
 
 
 def inset_path(patch_path) -> "str | None":
@@ -60,9 +69,87 @@ def inset_path(patch_path) -> "str | None":
     p = urllib.parse.unquote(m.group(1))
     if os.path.isfile(p):
         return p
+    root = ELEVATION_ROOT
     rel = p.split("Elevation_data/", 1)[-1]
-    here = Path(__file__).resolve().parents[1] / "Elevation_data" / rel
-    return str(here) if here.is_file() else None
+    if (root / rel).is_file():
+        return str(root / rel)
+    # a bare name (``insets:KATL_usgs3dep.tif``): the data repo's layout,
+    # ``<10-degree dir>/<cell>_airport_insets/<name>``
+    hits = sorted(root.glob(f"*/*_airport_insets/{os.path.basename(rel)}"))
+    return str(hits[0]) if hits else None
+
+
+def _header_icao(patch_path) -> "str | None":
+    with open(patch_path, encoding="utf-8", errors="replace") as fh:
+        m = re.search(r"o4_icao='([A-Za-z0-9]+)'", fh.read(4096))
+    return m.group(1).upper() if m else None
+
+
+class _ProductionDem:
+    """The production tile DEM of one airport (``auto_patch_v2.airport.
+    dem_production``: the composed, baked working grid the mesh renders),
+    composed on the first read; ``(lat, lon) -> z``, nan where no tile
+    composes.  A cold frame raises at that read (the caller falls back)."""
+
+    def __init__(self, icao: str) -> None:
+        self.icao, self._dem = icao, None
+
+    def __call__(self, lat: float, lon: float) -> float:
+        if self._dem is None:
+            src = str(Path(__file__).resolve().parents[1] / "src")
+            if src not in sys.path:
+                sys.path.insert(0, src)
+            from auto_patch_v2.airport.dem_production import ProductionDem
+            from auto_patch_v2.model.frame import Frame
+            from auto_patch_v2.planar.__main__ import default_inputs
+            inp = default_inputs()
+            self._dem = ProductionDem(Frame(self.icao, (lat, lon), 7), self.icao,
+                                      inp.elevation_root, inp.osm_root, inp.xplane_root,
+                                      out=lambda _m: None)
+        key = (math.floor(lat), math.floor(lon))
+        if key not in self._dem._tiles:
+            print(f"patch_faces: uncovered points read {self.icao}'s production DEM "
+                  f"{key} (composing, ~30 s)", file=sys.stderr)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self._dem.tile(*key)
+        t = self._dem.tile(*key)
+        return t.sample_one(lat, lon) if t is not None else float("nan")
+
+
+class _FirstOf:
+    """The first sampler of ``chain`` that reads at all (one whose read
+    raises -- a cold production frame -- is dropped, loudly, once)."""
+
+    def __init__(self, chain: list) -> None:
+        self.chain = chain
+
+    def __call__(self, lat: float, lon: float) -> float:
+        while self.chain:
+            name, f = self.chain[0]
+            try:
+                return f(lat, lon)
+            except Exception as e:  # noqa: BLE001 -- any refusal drops the source
+                print(f"patch_faces: uncovered fallback {name} refused "
+                      f"({type(e).__name__}: {e}); next source", file=sys.stderr)
+                self.chain.pop(0)
+        return float("nan")
+
+
+_FALLBACKS: dict = {}
+
+
+def fallback_dem(patch_path):
+    """The sampler for points no face covers (module doc), memoised per
+    (ICAO, inset): the header ICAO's production DEM, else the header's
+    inset; with neither, every read is nan (recorded as unmeasured)."""
+    icao, inset = _header_icao(patch_path), inset_path(patch_path)
+    key = (icao, inset)
+    if key not in _FALLBACKS:
+        chain = [(f"{icao} production DEM", _ProductionDem(icao))] if icao else []
+        if inset:
+            chain.append((inset, _Dem(inset)))
+        _FALLBACKS[key] = _FirstOf(chain)
+    return _FALLBACKS[key]
 
 
 class _Dem:
@@ -161,12 +248,11 @@ class PatchFaces:
         self.owner = numpy.asarray(owner, int)
         self._tree = shapely.STRtree(shapely.polygons(self.tris)) if len(self.tris) else None
         self._ftree = shapely.STRtree([f[2] for f in self.faces]) if self.faces else None
-        if dem is None:
-            p = inset_path(patch_path)
-            dem = _Dem(p) if p else (lambda _la, _lo: float("nan"))
-        self.dem = dem
+        self.dem = fallback_dem(patch_path) if dem is None else dem
         self.standoff = float(standoff)
         self.uncovered: list[tuple[float, float]] = []
+        #: uncovered points the DEM gave no height for (module doc)
+        self.unmeasured: list[tuple[float, float]] = []
 
     @staticmethod
     def _nearest(zs: dict, x: float, y: float) -> float:
@@ -256,7 +342,10 @@ class PatchFaces:
             return z
         self.uncovered.append((lat, lon))
         z = self.dem(lat, lon)
-        return None if z != z else z
+        if z != z:
+            self.unmeasured.append((lat, lon))
+            return None
+        return z
 
 
 class PatchAtlas:
@@ -269,12 +358,10 @@ class PatchAtlas:
                  standoff: float = 0.0) -> None:
         self.path, self.cell, self.standoff = patch_path, float(cell_m), float(standoff)
         self.parsed = parse_faces(patch_path)
-        if dem is None:
-            p = inset_path(patch_path)
-            dem = _Dem(p) if p else (lambda _la, _lo: float("nan"))
-        self.dem = dem
+        self.dem = fallback_dem(patch_path) if dem is None else dem
         self.cells: dict = {}
         self.uncovered: list[tuple[float, float]] = []
+        self.unmeasured: list[tuple[float, float]] = []
 
     def _cell(self, lat: float, lon: float) -> PatchFaces:
         kx = M_PER_DEG * math.cos(math.radians(lat))
@@ -300,8 +387,10 @@ class PatchAtlas:
     def elevation_at_or_none(self, lat: float, lon: float) -> "float | None":
         """:meth:`PatchFaces.elevation_at_or_none` of the cell holding the point."""
         f = self._cell(lat, lon)
-        n = len(f.uncovered)
+        n, k = len(f.uncovered), len(f.unmeasured)
         z = f.elevation_at_or_none(lat, lon)
         if len(f.uncovered) > n:
             self.uncovered.append((lat, lon))
+        if len(f.unmeasured) > k:
+            self.unmeasured.append((lat, lon))
         return z

@@ -99,31 +99,79 @@ def airport_problem(lat, lon, icao, required, ladder_problem):
     import O4_Airport_Elevation_Insets as INSETS
 
     problem = INSETS.airport_inset_frame_problem(lat, lon, icao, required)
-    if problem is not None:
-        return resting_verdict(INSETS, lat, lon, icao, required, problem)
-    return ladder_problem(INSETS, lat, lon, icao, required)
+    if problem is None:
+        problem = ladder_problem(INSETS, lat, lon, icao, required)
+    if problem is None:
+        return None
+    return resting_verdict(INSETS, lat, lon, icao, required, problem)
 
 
 def resting_verdict(INSETS, lat, lon, icao, required, problem):
-    """A ``missing`` verdict whose never-answered providers ALL REST
-    (``elevation_access.refusal_rest``: a provider that refused a query —
-    USGS 3DEP's TNM 504 on 2026-11-12 — is not asked again for a day)
-    reads ``("resting", ...)``: the build's fetch loop does not ask a
+    """A verdict whose providers ALL REST (``elevation_access.
+    refusal_rest``: a provider that refused a query — USGS 3DEP's TNM 504
+    on 2026-11-12 — is not asked again for a day) reads ``("resting",
+    ...)``: the build's fetch loop and its ladder re-check do not ask a
     resting provider, so nothing would be fetched and it is NOT a
-    side-effect fetch (#2038).  The frame is the degraded one the app
-    builds on during the rest; ``--allow-degraded-dem`` still has to
-    accept it (``dem_production.frame_state`` keeps calling it cold).
+    side-effect fetch (#2038).
+
+    * ``missing``: every never-answered provider rests.  The frame is the
+      degraded one the app builds on during the rest;
+      ``--allow-degraded-dem`` still has to accept it
+      (``dem_production.frame_state`` keeps calling it cold).
+    * ``ladder`` reads ``("ladder-resting", ...)``: every rung the
+      re-check owes (disk state) rests AND an inset at least as fine as
+      each of them is already on disk for the airport, so the frame is
+      NOT degraded and nothing is refused -- never a coarser frame
+      accepted by a rest.
+
     Any other verdict is returned unchanged."""
-    if problem[0] != "missing":
-        return problem
     from elevation_access.refusal_rest import resting_refusal
 
-    codes = INSETS.unanswered_inset_providers(lat, lon, icao, required)
-    if not codes or not all(resting_refusal(c) is not None for c in codes):
+    kind = "resting"
+    if problem[0] == "ladder":
+        kind = "ladder-resting"
+        codes = _resting_owed_rung_codes(INSETS, lat, lon, icao, required)
+    elif problem[0] == "missing":
+        codes = INSETS.unanswered_inset_providers(lat, lon, icao, required)
+        if codes and not all(resting_refusal(c) is not None for c in codes):
+            codes = []
+    else:
         return problem
-    return ("resting", f"{problem[1]} — RESTING: {', '.join(codes)} refused a "
+    if not codes:
+        return problem
+    return (kind, f"{problem[1]} — RESTING: {', '.join(codes)} refused a "
             f"query and is not asked again for a day, so the build fetches "
             f"nothing for it (#2038)")
+
+
+def _resting_owed_rung_codes(INSETS, lat, lon, icao, required) -> list:
+    """The provider codes of the ladder rungs ``icao``'s cached inset owes
+    a re-check (disk state), when EVERY one of them rests and is no finer
+    than the finest inset already cached for the airport; else ``[]``."""
+    from elevation_access.refusal_rest import resting_refusal
+
+    paths = INSETS.cached_inset_paths_for_icao(lat, lon, icao)
+    if not paths:
+        return []
+    code = INSETS._inset_provider_code_from_path(paths[0])
+    owed = INSETS.ladder_recheck_owed(lat, lon, icao, code, required)
+    definition = next(
+        (d for c, d in INSETS.initialize_elevation_providers_dict().items()
+         if c.lower() == code.lower()), None)
+    if not owed or definition is None:
+        return []
+    rungs = dict(INSETS._ladder_rung_definitions(definition, required))
+    present = min((INSETS._honest_inset_resolution_m(path) or float("inf")
+                   for path in paths), default=float("inf"))
+    codes = []
+    for label in owed:
+        rung = rungs.get(label)
+        metres = INSETS._definition_resolution_m(rung) if rung else None
+        if (rung is None or resting_refusal(rung.get("code")) is None
+                or metres is None or metres < present):
+            return []
+        codes.append(str(rung.get("code")))
+    return sorted(set(codes))
 
 
 def ladder_owed_problem(INSETS, lat, lon, icao, required):

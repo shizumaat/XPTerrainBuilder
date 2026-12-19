@@ -101,7 +101,16 @@ GRADE CAP.  The track's steepest grade, along it vertex to vertex, may
 not exceed ``grade_max`` (the rail ramp
 cap, ``[tunnel] rail_ramp_max_grade``, and never above ``[deck]
 shear_max_grade``); over it the group is not warped, keeps the zero its
-group gave it, and is listed.
+group gave it, and is listed.  A GUIDEWAY span is the exception (RULINGS
+2026-12-17b AMENDED, owner 2026-12-18T07:01Z: "the terrain does have a big
+change, and the objects are not designed accurately, so we should allow the
+steeper grade"): it tilts to its station nodes whatever the grade and is
+listed ``over_cap`` (``warp_guideway_over_cap``); between two nodes the
+bend keeps the cap where it can.  The exception is for RAIL members only
+(master ruling 2026-12-18 on lane lhecarail2): a span whose plan lies
+mostly on BUILDING bodies (an enclosed walkway or a terminal wing the link
+law read as a guideway, :func:`_rail_span`) keeps the cap and is refused
+over it, as every other deck.
 
 FEET (owner 2026-11-17T20:43Z: "a pier foot may stretch by at most
 3 m").  After the warp a group member's ground-contact foot floating more
@@ -109,7 +118,12 @@ than ``float_tol_m`` over the surface has its bottom vertices lowered to
 the surface by at most ``[deck] pier_foot_stretch_max_m``
 (``obj8_warp.Foot``; counted ``warp_feet_stretched``); one still floating
 past the bar is counted (``warp_feet_floating``) and listed.  Sinking is
-free; the terrain is never regraded for a pier.
+free; the terrain is never regraded for a pier.  A GUIDEWAY span keeps
+its tilt and grade and its pier feet reach the ground however far
+(owner 2026-12-18T02:07Z: "Keep the tilt and grade, extend the piers to
+reach the ground if needed"): its feet stretch with no
+``pier_foot_stretch_max_m`` cap (``feet_extended``, the longest listed);
+every other deck keeps the cap.
 
 Nothing here names an airport, a pack or a resource.
 """
@@ -127,7 +141,7 @@ from .placement_file import named_body
 from .placement_targets import _zero
 
 __all__ = ["law_of", "warp_decks", "GRID_M", "END_M", "DECK_MIN_LENGTH_M",
-           "DECK_ELONGATION"]
+           "DECK_ELONGATION", "long_plan", "plan_extent"]
 
 #: the centreline's raster step over the group's plan, metres
 GRID_M = 2.0
@@ -200,8 +214,15 @@ def _root(reason: str) -> str:
     return unit_root(head[len(GROUP_REASON) + 1:].split(" ", 1)[0])
 
 
+#: the last member's ``comp -> part`` map (``_parts`` is asked once per
+#: body, a member's bodies in a row: MMUN 48 k asks, 57 s rebuilding it)
+_BY_COMP: list = [None, {}]
+
+
 def _parts(m: _t.Any, b: _t.Any) -> list:
-    by = {p.comp: p for p in m.parts}
+    if _BY_COMP[0] is not m:
+        _BY_COMP[:] = [m, {p.comp: p for p in m.parts}]
+    by = _BY_COMP[1]
     return [by[c] for c in b.components if c in by]
 
 
@@ -320,16 +341,33 @@ def _groups(pieces: _t.Sequence[_Piece], walled_m: float) -> dict[str, list[int]
 
 def _is_long(pieces: _t.Sequence[_Piece], ks: _t.Sequence[int], xy: _t.Callable) -> bool:
     """The deck's sampled plan is long (module doc)."""
-    pts = np.asarray([xy(float(q[0]), float(q[1])) for k in ks
-                      for q in getattr(pieces[k].body, "geom_pts", ()) or ()])
+    return long_plan(np.asarray([xy(float(q[0]), float(q[1])) for k in ks
+                                 for q in getattr(pieces[k].body, "geom_pts", ()) or ()]))
+
+
+def long_plan(pts: np.ndarray) -> bool:
+    """A plan (metre points ``(k, 2)``) is a DECK'S: at least
+    :data:`DECK_MIN_LENGTH_M` along its principal axis and
+    :data:`DECK_ELONGATION` times its spread across it (module doc; the
+    outline groups' deck link reads the same, ``outline_decks``)."""
+    pts = np.asarray(pts, dtype=float).reshape(-1, 2)
     if pts.shape[0] < 3:
         return False
+    length, spread = plan_extent(pts)
+    return length >= DECK_MIN_LENGTH_M and length >= DECK_ELONGATION * spread
+
+
+def plan_extent(pts: np.ndarray) -> tuple[float, float]:
+    """``(length, spread)`` of a plan (points ``(k, 2)``): its extent along
+    its principal axis and across it (``(0, 0)`` under two points)."""
+    pts = np.asarray(pts, dtype=float).reshape(-1, 2)
+    if pts.shape[0] < 2:
+        return 0.0, 0.0
     c = pts - pts.mean(axis=0)
     _u, _s, vt = np.linalg.svd(c, full_matrices=False)
-    along, across = c @ vt[0], c @ vt[1]
-    length = float(along.max() - along.min())
-    spread = float(across.max() - across.min())
-    return length >= DECK_MIN_LENGTH_M and length >= DECK_ELONGATION * spread
+    along = c @ vt[0]
+    across = c @ vt[1] if vt.shape[0] > 1 else np.zeros(1)
+    return float(along.max() - along.min()), float(across.max() - across.min())
 
 
 def _refusal(pieces: _t.Sequence[_Piece], ks: _t.Sequence[int]) -> str:
@@ -388,17 +426,20 @@ def _span(zero: float, p: _t.Any) -> tuple[float, float]:
 
 
 def _contact(pc: _Piece, polys: _t.Sequence[tuple], tree: _t.Any, deck: _t.Sequence[tuple],
-             pieces: _t.Sequence[_Piece], reach_m: float) -> list:
+             pieces: _t.Sequence[_Piece], reach_m: float, authored: bool = False) -> list:
     """Where ``pc`` touches the deck: each deck part ring within ``reach_m``
     of one of its part rings in plan, the two DRAWN height spans no more
     than ``touch_graph.VETO_M`` apart -- that deck part's plan within
-    ``reach_m`` of the building part."""
+    ``reach_m`` of the building part.  ``authored``: the two AUTHORED
+    spans (one anchor: each frame's lift), for two pieces seated apart."""
     from .touch_graph import VETO_M
     out = []
     for g, p in polys:
         for di in tree.query(g, predicate="dwithin", distance=reach_m).tolist():
             dg, dp, dk = deck[di]
-            (a0, a1), (b0, b1) = _span(pieces[dk].zero, dp), _span(pc.zero, p)
+            za, zb = ((pieces[dk].datum[2], pc.datum[2]) if authored
+                      else (pieces[dk].zero, pc.zero))
+            (a0, a1), (b0, b1) = _span(za, dp), _span(zb, p)
             if max(a0, b0) - min(a1, b1) <= VETO_M:
                 part = dg.intersection(g.buffer(reach_m))
                 out.append(part if not part.is_empty else g)
@@ -722,11 +763,17 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
                law: _WarpLaw, surface: "_t.Callable | None" = None,
                cut_log: "_t.Mapping[int, tuple] | None" = None,
                write: bool = False,
-               connectors: _t.Sequence[tuple[int, str]] = ()) -> tuple[list, list]:
+               connectors: _t.Sequence[tuple[int, str]] = (),
+               guideways: _t.Sequence[tuple] = (),
+               written: _t.Sequence[tuple] = ()) -> tuple[list, list]:
     """``(splits, table)``: every connected group touching buildings at two
-    levels warped (module doc), and every CONNECTOR the touch pass found
-    between two seats (``connectors``: ``(record, body id)``,
-    ``connector_warp``); one table row per group it read."""
+    levels warped (module doc), every cut GUIDEWAY span between the
+    stations it meets (``guideways``: ``connector_warp.guideway_spans``)
+    and every CONNECTOR the touch pass found between two seats
+    (``connectors``: ``(record, body id)``, ``connector_warp``); one table
+    row per group it read.  ``written``: the rows G4 wrote
+    (``written_pieces.seats``), read as stations a span's end names, never
+    moved."""
     from .touch_graph import local_metres
     from .touch_seat import _recut, _renamed_riders
     splits = list(splits)
@@ -759,6 +806,11 @@ def warp_decks(splits: _t.Sequence[_t.Any], plan: _t.Any, counts: dict, *,
             continue
         grouped.update(ks)
         _warp_group(ctx, gid, ks, nodes + feet, riders, feet, z0, law)
+    # guideway spec 2026-12-17 rule D (12-04c restored): a cut GUIDEWAY span
+    # tilts between the stations it meets, under the rail cap
+    if guideways:
+        from .written_pieces import pieces as _written
+        _guideways(ctx, guideways, grouped, law, _written(written, law.walled_m))
     # RULINGS 2026-11-18h (3): a connector between two seats, under the shear cap
     if law.connector_grade_max > 0.0 and connectors:
         from .connector_warp import connector_groups
@@ -788,10 +840,80 @@ class _Pass:
     changed: set
 
 
+def _guideways(ctx: _Pass, guideways: _t.Sequence[tuple], grouped: set, law: _WarpLaw,
+               stations: _t.Sequence[_Piece] = ()) -> None:
+    """Every cut GUIDEWAY span (rule D) warped between the nodes its ends
+    give; with one node HELD there (rule J "one node"); with none, HELD
+    with its LINE (rule J/K): at the median displacement of the nodes the
+    rest of its line gives, else at its unit's authored zero (the ground at
+    the unit's anchor plus its ``OBJECT_AGL``) -- never on its own ground;
+    a span with no body here is listed (rule E).  ``stations``: the rows G4
+    wrote (``written_pieces``), read-only pieces after the chain's, so an
+    end G4 wrote gives its node."""
+    from shapely.ops import unary_union
+
+    from .connector_warp import guideway_groups, guideway_lines
+    if stations:
+        ctx = _dc.replace(ctx, pieces=list(ctx.pieces) + list(stations))
+    pieces, xy, table, counts = ctx.pieces, ctx.xy, ctx.table, ctx.counts
+    rows = []
+    for row in guideway_groups(pieces, guideways, xy, law, grouped):
+        grouped.update(row[1])
+        rows.append(row)
+    line = guideway_lines(guideways)
+    line_d: dict[int, list] = {}
+    for (_gid, ks, nodes, _r, _z0), li in zip(rows, line, strict=False):
+        if ks:
+            line_d.setdefault(li, []).extend(d for d, _g, _c in nodes)
+    for (gid, ks, nodes, riders, z0), li in zip(rows, line, strict=False):
+        if not ks:                       # rule E: listed, never silent
+            table.append({"group": gid, "bodies": 0, "guideway": True, "nodes": [],
+                          "touching": int(z0), "refused": "bodies"})
+            counts["warp_refused_bodies"] = counts.get("warp_refused_bodies", 0) + 1
+            continue
+        held = "one node" if len(nodes) == 1 else ""
+        if not nodes:
+            here = unary_union([g for k in ks for g, _p in _polys_of(pieces[k], xy)])
+            datum = pieces[ks[0]].datum
+            if line_d.get(li):
+                nodes, held = [(float(np.median(line_d[li])), here, -1)], "line"
+            elif ctx.surface is not None and any(datum[:2]):
+                zs = ctx.surface(float(datum[0]), float(datum[1]))
+                if zs is not None:
+                    nodes = [(float(zs) + float(datum[2]) - z0, here, -1)]
+                    held = "authored"
+        if not nodes:
+            table.append({"group": gid, "bodies": len(ks), "guideway": True, "nodes": [],
+                          "zero": round(z0, 3), "refused": "nodes"})
+            counts["warp_refused_nodes"] = counts.get("warp_refused_nodes", 0) + 1
+            continue
+        _warp_group(ctx, gid, ks, nodes, riders, [], z0, law, to_ground=True,
+                    over_cap=_rail_span(pieces, ks, xy))
+        table[-1]["guideway"] = True
+        if held:
+            table[-1]["held"] = held
+            if held in ("line", "authored"):
+                table[-1]["held_d"] = round(nodes[0][0], 3)
+
+
+def _rail_span(pieces: _t.Sequence[_Piece], ks: _t.Sequence[int], xy: _t.Callable) -> bool:
+    """A guideway span of RAIL members (module doc, GRADE CAP): the larger
+    share of its bodies' plan is on bodies that are not ``building``."""
+    area = {True: 0.0, False: 0.0}
+    for k in ks:
+        a = sum(g.area for g, _p in _polys_of(pieces[k], xy))
+        area[pieces[k].body.body_class == "building"] += a
+    return area[False] > area[True]
+
+
 def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet: list,
-                z0: float, law: _WarpLaw) -> None:
+                z0: float, law: _WarpLaw, to_ground: bool = False,
+                over_cap: bool = False) -> None:
     """One group read and, unless refused, warped (module doc): its table
-    row appended, its bodies written with their track in ``ctx.splits``."""
+    row appended, its bodies written with their track in ``ctx.splits``;
+    ``to_ground`` (a guideway span): its feet stretch to the ground with no
+    cap (module doc, FEET); ``over_cap`` (a guideway span of rail members,
+    :func:`_rail_span`): tilted to its nodes over the grade cap, listed."""
     splits, pieces, xy, xy_inv = ctx.splits, ctx.pieces, ctx.xy, ctx.xy_inv
     surface, counts, table, changed = ctx.surface, ctx.counts, ctx.table, ctx.changed
     row = {"group": gid, "bodies": len(ks), "zero": round(z0, 3),
@@ -814,7 +936,12 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
     if not why:
         g = _grade(track)
         row["grade"] = round(g, 4)
-        if g > law.grade_max:
+        if g > law.grade_max and over_cap:
+            # 12-17b AMENDED (owner 2026-12-18T07:01Z): a guideway span
+            # tilts to its station nodes whatever the grade; listed over it
+            row["over_cap"] = True
+            counts["warp_guideway_over_cap"] = counts.get("warp_guideway_over_cap", 0) + 1
+        elif g > law.grade_max:
             why = "grade"
     if why:
         row["refused"] = why
@@ -830,8 +957,15 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
                                           + bent["infeasible"])
     ks = allk
     row["riders"] = len(riders)
-    stretch = (_stretches(pieces, warped, track, xy, surface, law, z0)
+    feet_law = _dc.replace(law, stretch_max_m=math.inf) if to_ground else law
+    stretch = (_stretches(pieces, warped, track, xy, surface, feet_law, z0)
                if surface is not None else {})
+    if to_ground and stretch:
+        drops = sorted((q[3] for v in stretch.values() for q in v), reverse=True)
+        over = [d for d in drops if d > law.stretch_max_m]
+        if over:
+            row["feet_extended"] = {"over_cap": len(over), "longest": drops[:5]}
+            counts["warp_feet_extended"] = counts.get("warp_feet_extended", 0) + len(over)
     for k in ks:
         pc = pieces[k]
         if out_of[k]:
@@ -854,7 +988,7 @@ def _warp_group(ctx: _Pass, gid: str, ks: list, nodes: list, riders: list, feet:
     counts["deck_warped"] = counts.get("deck_warped", 0) + len(warped)
     counts["deck_warp_groups"] = counts.get("deck_warp_groups", 0) + 1
     if surface is not None:
-        row["feet_floating"] = _floating(pieces, warped, track, xy, surface, law, z0)
+        row["feet_floating"] = _floating(pieces, warped, track, xy, surface, feet_law, z0)
         row["feet_floating_before"] = sum(
             1 for *_r, fl in _foot_floats(pieces, warped, None, xy, surface, z0)
             if fl > law.float_tol_m)

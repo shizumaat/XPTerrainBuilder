@@ -29,6 +29,8 @@ access_strategy=degree_named_cog
 
 url_template=https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{latitude_token}_00_{longitude_token}_00_DEM/Copernicus_DSM_COG_10_{latitude_token}_00_{longitude_token}_00_DEM.tif
 
+# The Settings picker's name for it (#2395).
+display_name=Copernicus GLO-30
 native_resolution_m=30
 
 # Global coverage; per-cell existence is probed against the bucket.

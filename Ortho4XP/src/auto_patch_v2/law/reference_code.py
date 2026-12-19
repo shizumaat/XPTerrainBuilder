@@ -27,24 +27,33 @@ from .model_types import CodeTable
 if _t.TYPE_CHECKING:  # pragma: no cover
     from .model import Law
 
-__all__ = ["ReferenceCode", "APPROACH_CLASSES", "VISUAL", "NPA", "APV", "PA",
+__all__ = ["ReferenceCode", "APPROACH_CLASSES", "VISUAL", "NPA", "APV", "LPV", "PA",
            "runway_code_number", "runway_code_letter", "largest_ramp_class",
            "taxi_code_letter", "is_instrument",
            "is_precision", "stronger_class", "raoa_class", "raoa_applies",
            "NON_INSTRUMENT", "INSTRUMENT", "PRECISION", "status_of_classes",
-           "runway_status", "status_by_ref", "ref_status"]
+           "runway_status", "status_by_ref", "ref_status", "low_minima_class"]
 
 #: An end's APPROACH CLASS, weakest first (spec §3.4; RULINGS 15m (2), 15n):
 #: no approach, non-precision, approach with vertical guidance (CIFP
-#: RNAV/RNP), precision (ILS/GLS/MLS, or apt.dat precision markings).
-VISUAL, NPA, APV, PA = "visual", "npa", "apv", "pa"
-APPROACH_CLASSES: tuple[str, ...] = (VISUAL, NPA, APV, PA)
+#: RNAV/RNP), an RNAV/RNP approach publishing LPV minima (owner RULINGS
+#: 2026-12-10b: the CIFP path-point record ``PRDAT`` lists ``LPV``),
+#: precision (ILS/GLS/MLS, or apt.dat precision markings).
+VISUAL, NPA, APV, LPV, PA = "visual", "npa", "apv", "lpv", "pa"
+APPROACH_CLASSES: tuple[str, ...] = (VISUAL, NPA, APV, LPV, PA)
+#: The classes whose runway reads the FAA "lower than 3/4 mile" visibility
+#: column (AC 150/5300-13B App. G; :data:`PRECISION` status): precision,
+#: and LPV (owner RULINGS 2026-12-10b — the LPV line of the approach plate
+#: is the one minimum below 3/4 mile an RNAV approach publishes).
+_LOW_MINIMA_CLASSES = frozenset((LPV, PA))
 #: The classes the RAOA binds before (Annex 14 §3.8.1: precision approach
 #: runways only — audit row 8).
 _RAOA_CLASSES = frozenset((PA,))
 #: A RUNWAY's INSTRUMENT STATUS, the key of every law table the standard
 #: states by status (#811; :func:`status_of_classes`).  ``True`` / ``False``
 #: read as 1 / 0, the instrument flag before the precision step.
+#: :data:`PRECISION` is the FAA "lower than 3/4 mile" column: a precision
+#: end, or an LPV end (12-10b); ICAO reads instrument / not only.
 NON_INSTRUMENT, INSTRUMENT, PRECISION = 0, 1, 2
 
 
@@ -64,8 +73,8 @@ class ReferenceCode:
     taxi_width_tolerance_m: float = 0.5
     #: THE DESIGN-LETTER WITNESSES (owner RULINGS 2026-11-07a): the letter a
     #: runway with no precision-marked end is capped at, and the letter the
-    #: airport's largest 1301 ramp-start ICAO size class lifts every runway
-    #: to (a class not listed lifts nothing)
+    #: airport's largest 1301 ramp-start ICAO size class lifts a runway to,
+    #: never above its width letter (12-09r; a class not listed lifts nothing)
     non_precision_cap_letter: str = "B"
     ramp_lift_letter: _t.Mapping[str, str] = _dc.field(default_factory=dict)
     #: THE WIDE-RUNWAY FLOOR (master 2026-11-07, proposed to the owner for
@@ -115,7 +124,9 @@ def runway_code_letter(law: "Law", width_m: float, precision: bool | None = None
     ``non_precision_cap_letter`` where no end carries precision markings
     (``precision`` False — visual / non-precision), then lifted to the
     ``ramp_lift_letter`` of ``ramp_class``, the airport's largest 1301
-    ramp-start size class.  A runway ``wide_runway_floor_width_m`` wide or
+    ramp-start size class, but never above the width letter (owner RULINGS
+    2026-12-09r: a runway too narrow for the ramp's class is not built
+    for it).  A runway ``wide_runway_floor_width_m`` wide or
     wider never reads below ``wide_runway_floor_letter`` where
     ``wide_runway_floor`` is on.  ``precision=None`` states no marking
     witness and reads the width letter uncapped."""
@@ -126,7 +137,7 @@ def runway_code_letter(law: "Law", width_m: float, precision: bool | None = None
     if rc.wide_runway_floor and float(width_m or 0.0) >= float(rc.wide_runway_floor_width_m):
         letter = max(letter, min(width_letter, str(rc.wide_runway_floor_letter)))
     lift = (rc.ramp_lift_letter or {}).get(str(ramp_class or "").upper())
-    return max(letter, str(lift)) if lift else letter
+    return max(letter, min(str(lift), width_letter)) if lift else letter
 
 
 def largest_ramp_class(classes: _t.Iterable[str | None]) -> str | None:
@@ -174,16 +185,36 @@ def is_precision(cls: str | None) -> bool:
     return str(cls) == PA
 
 
-def status_of_classes(classes: _t.Iterable[str | None], instrument: bool = False) -> int:
+def low_minima_class(cls: str | None) -> bool:
+    """A class whose approach can reach the FAA "lower than 3/4 mile"
+    column (precision, or LPV — RULINGS 2026-12-10b); whether the end DOES
+    is ``airport/approach.end_low_minima`` (its approach lights, #2434)."""
+    return str(cls) in _LOW_MINIMA_CLASSES
+
+
+def status_of_classes(classes: _t.Iterable[str | None], instrument: bool = False,
+                      low_minima: _t.Iterable[bool | None] | None = None) -> int:
     """THE RUNWAY'S INSTRUMENT STATUS from its ends' approach classes
     (#811; owner RULINGS 2026-10-15k): :data:`PRECISION` where an end is
     precision, :data:`INSTRUMENT` where an end has any approach (or the
     caller's ``instrument`` flag says so), else :data:`NON_INSTRUMENT`.
     The law tables stated by status read it (``tables._by_status``); a
-    ``bool`` instrument flag is the same number (``True`` = 1)."""
+    ``bool`` instrument flag is the same number (``True`` = 1).  An LPV end
+    reads :data:`PRECISION` too (owner RULINGS 2026-12-10b: the FAA "lower
+    than 3/4 mile" column) though it is not a precision approach.
+
+    ``low_minima`` (owner 2026-12-11, #2434): each end's visibility witness
+    (``airport/approach.end_low_minima``: a full approach light system),
+    aligned with ``classes``; a ``pa`` / ``lpv`` end whose witness is
+    ``False`` reads :data:`INSTRUMENT` (the 3/4-mile-and-above column).
+    ``None`` (or no sequence: a record written before the witness) reads
+    the class alone."""
     status = INSTRUMENT if instrument else NON_INSTRUMENT
-    for c in classes:
-        if is_precision(c):
+    classes = tuple(classes)
+    lows = tuple(low_minima) if low_minima is not None else ()
+    for k, c in enumerate(classes):
+        low = lows[k] if k < len(lows) else None
+        if low_minima_class(c) and (low is None or bool(low)):
             return PRECISION
         if is_instrument(c):
             status = INSTRUMENT
@@ -192,10 +223,12 @@ def status_of_classes(classes: _t.Iterable[str | None], instrument: bool = False
 
 def runway_status(rw) -> int:
     """:func:`status_of_classes` of a ``model.airport.Runway`` — its ends'
-    ``approach`` and its stamped ``instrument`` flag."""
-    return status_of_classes((getattr(e, "approach", None)
-                              for e in getattr(rw, "ends", ()) or ()),
-                             bool(getattr(rw, "instrument", False)))
+    ``approach``, its stamped ``instrument`` flag and each end's
+    ``low_minima`` witness (#2434)."""
+    ends = tuple(getattr(rw, "ends", ()) or ())
+    return status_of_classes((getattr(e, "approach", None) for e in ends),
+                             bool(getattr(rw, "instrument", False)),
+                             tuple(getattr(e, "low_minima", None) for e in ends))
 
 
 def status_by_ref(runways) -> dict[str, int]:

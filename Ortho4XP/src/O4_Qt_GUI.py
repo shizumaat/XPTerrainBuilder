@@ -33,7 +33,11 @@ import O4_Glossary as GLOSSARY
 import O4_Imagery_Sources as SOURCES
 import O4_Map_Filter as MAPFILTER
 import O4_Map_Guidance as GUIDE
+import O4_Platform_Words as WORDS
+import O4_Qt_About as QTABOUT
+import O4_Qt_Access_Keys as ACCESS
 import O4_Qt_Activity_List as QTACT
+import O4_Qt_Ask as ASK
 import O4_Qt_Boundary_Dialog as QTBOUND
 import O4_Qt_Build_Airports as QTAIRPORTS
 import O4_Qt_Build_History as QTHIST
@@ -73,9 +77,11 @@ import O4_Qt_Row_Glyphs as QTGLYPHS
 import O4_Qt_Scenery_Watcher as QTSCW
 import O4_Qt_Settings as QTSET
 import O4_Qt_Slow_Step as QTSLOW
+import O4_Qt_Stale_Cache as QTSTALECACHE
 import O4_Qt_Status_Line as QTSTATUSLINE
 import O4_Qt_Step_Strip as QTSTRIP
 import O4_Qt_Text_Scale as QTTEXT
+import O4_Qt_Theme as THEME
 import O4_Qt_Tile_Failures as QTFAIL
 import O4_Qt_Tile_Menu as QTTILEMENU
 import O4_Qt_Tile_Path_Row as QTPATHROW
@@ -142,6 +148,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -181,6 +188,22 @@ PLAN_ESTIMATE_DEBOUNCE_MS = 250
 ACTIVITY_SPLIT_KEY = "panel/activity_split"
 ACTIVITY_HANDLE_PX = 9
 ACTIVITY_SETTINGS = ("XPTerrainBuilder", "Ortho4XP")
+#: The product the title bar, About and Help name (the Mac app's).
+APP_NAME = "XPTerrainBuilder"
+#: Edit ▸ Find (the Mac's, XPTerrainBuilderApp.swift).
+FIND_TITLE = "Find"
+#: The Build box's tooltips (the Mac BuildPane's ``.help`` words).
+TERRAIN_STEPS_HELP = ("Downloads map data (roads, water, airports), shapes the "
+                      "ground and blends coastlines and water — the tile's "
+                      "terrain.")
+IMAGERY_STEPS_HELP = ("Downloads imagery, converts textures and writes the "
+                      "final scenery file (DSF).")
+OVERLAYS_HELP = ("Copies X-Plane's own roads, forests and buildings "
+                 "(overlays) into the yXPTerrainBuilder Overlays pack.")
+BUILD_HELP_EMPTY = "Select tiles on the map first"
+BUILD_HELP = "Build the selected tiles with the steps above"
+BUILD_HELP_QUEUED = ("The selected tiles are already queued or building in "
+                     "the current run")
 
 # RETIRED prefs keys (owner 2026-11-17): the tile selection an earlier
 # version stored and restored at launch.  The app starts with nothing
@@ -241,6 +264,8 @@ TILE_SCAN_CACHE_FILE = FNAMES.data_path(".tile_scan_cache.json")
 # 4: the World pack's tile states (#2301; the mac app's v7): without them
 #    every built tile drew as Full until the scan's last phase.
 TILE_SCAN_CACHE_VERSION = 4
+# Last session's stale-tile verdicts, beside it (#2301, O4_Qt_Stale_Cache).
+TILE_STALE_CACHE_FILE = FNAMES.data_path(".tile_stale_cache.json")
 
 # Point size of the per-tile stop / resume glyphs on the Activity rows.
 # Shared, so the button never changes size when a row flips between
@@ -251,7 +276,7 @@ STOP_ICON_PT = 16
 ROW_SMALL_PX = 11
 # Search-popup item role carrying an airport row's code (#667 tag).
 _SEARCH_CODE_ROLE = Qt.UserRole + 1
-STOP_SIGN_COLOR = "#E5372B"
+STOP_SIGN_COLOR = "#E5372B"  # own color: an icon, white on red
 # The tile pane's customized-settings section (#1350); BuildPane.swift
 # uses the same words.
 CUSTOM_SETTINGS = "Custom settings"
@@ -260,18 +285,16 @@ EDIT_TILE_SETTINGS = "Edit settings…"
 # (owner 2026-11-12T21:55Z); BuildPane.swift uses the same words.
 TILE_AIRPORT_ELEVATION_TITLE = "Airport elevation"
 TILE_AIRPORTS_TITLE = "Graded airports"
-RESUME_COLOR = "#2E9E5B"
-STOPPED_COLOR = QTMAP.STOPPED_COLOR
-# Gold for a tile built with warnings (#1341; the Mac app's
-# ActivityBox.warningGold).
-WARNING_COLOR = "#D4A017"
-# A status tone (O4_Activity_Order.status_tone) as the row paints it.
-TONE_COLORS = {"live": "gray", "done": "green", "warning": WARNING_COLOR,
-               "failed": "red", "stopped": STOPPED_COLOR}
-#: A finished row's dimmed title (#1341), and a built tile's (#1542): that
-#: gray taken 50 % of the way to white (the Mac app's completedTitle).
-FINISHED_TITLE_COLOR = "gray"   # #808080
-COMPLETED_TITLE_COLOR = "#c0c0c0"
+RESUME_COLOR = "#2E9E5B"  # own color: an icon, white on green
+# A status tone (O4_Activity_Order.status_tone) as the row tints it
+# (O4_Qt_Theme roles; a tile built with warnings is the Mac's
+# ActivityBox.warningGold, #1341, and a stopped one its orange).
+TONE_ROLES = {"live": "secondary", "done": "success", "warning": "warning",
+              "failed": "error", "stopped": "warning"}
+#: A finished row's dimmed title (#1341), and a built tile's (#1542,
+#: fainter still: the Mac app's completedTitle).
+FINISHED_TITLE_ROLE = "secondary"
+COMPLETED_TITLE_ROLE = "tertiary"
 
 def _xplane_above_custom_scenery():
     """The X-Plane folder holding the configured Custom Scenery folder
@@ -482,7 +505,7 @@ def stop_sign_icon(size=STOP_ICON_PT):
     painter.fillPath(path, QColor(STOP_SIGN_COLOR))
     side = size * 0.38
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor("#FFFFFF"))
+    painter.setBrush(QColor("#FFFFFF"))  # own color: the icon's glyph
     painter.drawRoundedRect(
         QRectF(center - side / 2, center - side / 2, side, side), 0.75, 0.75
     )
@@ -506,7 +529,7 @@ def resume_icon(size=STOP_ICON_PT):
     triangle.lineTo(QPointF(size * 0.38, size * 0.73))
     triangle.lineTo(QPointF(size * 0.75, size * 0.50))
     triangle.closeSubpath()
-    painter.fillPath(triangle, QColor("#FFFFFF"))
+    painter.fillPath(triangle, QColor("#FFFFFF"))  # own color: the icon's glyph
     painter.end()
     return QIcon(pixmap)
 
@@ -891,7 +914,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("XPTerrainBuilder " + O4_Version.version)
+        self.setWindowTitle(APP_NAME + " " + O4_Version.version)
         self.resize(1180, 780)
 
         self.prefs = load_prefs()
@@ -1129,6 +1152,8 @@ class MainWindow(QMainWindow):
         self._make_menus()
         # The remembered text size (#827), before anything is shown.
         self.set_text_scale(self.prefs.get(TEXTSCALE.PREF_KEY), save=False)
+        # Settings ▸ General ▸ Appearance (RULINGS 2026-12-08t).
+        THEME.set_appearance(self.prefs.get(THEME.PREF_KEY, "system"), root=self)
         self._apply_prefs(initial=True)
         # Optimistic launch: last session's squares are on the map before
         # the engine has finished booting.  Runs BEFORE the selection
@@ -1201,10 +1226,13 @@ class MainWindow(QMainWindow):
     def _make_widgets(self):
         self.toolbar = toolbar = QToolBar()
         toolbar.setMovable(False)
-        # Breathing room: keep controls off the window edges and apart.
-        toolbar.setStyleSheet(
-            "QToolBar { padding: 6px 10px; spacing: 6px; }"
-        )
+        # The style draws the toolbar (spec 4.2: a box-model style sheet
+        # made QStyleSheetStyle draw it, and kept View ▸ Bigger Text off
+        # its fields); the gaps are the platform's: Fluent's 8 px between
+        # commands and its window edge on Windows, the style's elsewhere.
+        toolbar.layout().setSpacing(THEME.space("related"))
+        toolbar.setContentsMargins(THEME.space("related"), THEME.space("tight"),
+                                   THEME.space("related"), THEME.space("tight"))
         # A tool button in a toolbar draws its icon at the TOOLBAR's icon
         # size (32 pt on a Mac), whatever its own: the 16 pt glyphs were
         # drawn doubled, "enlarged low res … thick and blurry" (owner
@@ -1332,7 +1360,7 @@ class MainWindow(QMainWindow):
 
         panel = QWidget()
         pv = QVBoxLayout(panel)
-        pv.setContentsMargins(10, 10, 10, 10)
+        pv.setContentsMargins(*THEME.margins("label"))
 
         self.info_group = QGroupBox("Selection")
         ig = QFormLayout(self.info_group)
@@ -1356,7 +1384,7 @@ class MainWindow(QMainWindow):
         self.info_title_row = QWidget()
         title_layout = QHBoxLayout(self.info_title_row)
         title_layout.setContentsMargins(0, 0, 0, 0)
-        title_layout.setSpacing(4)
+        title_layout.setSpacing(THEME.space("tight"))
         title_layout.addWidget(self.info_title, 1)
         self.favorite_star = QTONDEMAND.FavoriteStar()
         self.favorite_star.pin_requested.connect(self._pin_tile)
@@ -1377,7 +1405,7 @@ class MainWindow(QMainWindow):
         imagery_row = QWidget()
         irl = QHBoxLayout(imagery_row)
         irl.setContentsMargins(0, 0, 0, 0)
-        irl.setSpacing(4)
+        irl.setSpacing(THEME.space("tight"))
         self.info_provider = ElidedRowLabel("—")
         irl.addWidget(self.info_provider, 1)
         # An icon push button like the pane's others (owner 2026-12-08).
@@ -1486,7 +1514,7 @@ class MainWindow(QMainWindow):
         self.custom_settings_row = QWidget()
         self._custom_settings_rows = QVBoxLayout(self.custom_settings_row)
         self._custom_settings_rows.setContentsMargins(0, 0, 0, 0)
-        self._custom_settings_rows.setSpacing(2)
+        self._custom_settings_rows.setSpacing(THEME.space("line"))
         self.edit_tile_settings_btn = QPushButton(EDIT_TILE_SETTINGS)
         self.edit_tile_settings_btn.setToolTip(
             "Open Settings for this tile, showing its customized settings."
@@ -1507,7 +1535,7 @@ class MainWindow(QMainWindow):
         self.custom_patch_row = QWidget()
         custom_patch_rows = QVBoxLayout(self.custom_patch_row)
         custom_patch_rows.setContentsMargins(0, 0, 0, 0)
-        custom_patch_rows.setSpacing(2)
+        custom_patch_rows.setSpacing(THEME.space("line"))
         self.custom_patch_label = QLabel()
         _wrap_and_never_widen(self.custom_patch_label)
         custom_patch_rows.addWidget(self.custom_patch_label)
@@ -1522,7 +1550,7 @@ class MainWindow(QMainWindow):
         self.other_scenery_row = QWidget()
         self._other_scenery_rows = QVBoxLayout(self.other_scenery_row)
         self._other_scenery_rows.setContentsMargins(0, 0, 0, 0)
-        self._other_scenery_rows.setSpacing(2)
+        self._other_scenery_rows.setSpacing(THEME.space("line"))
         ig.addRow("Other scenery:", self.other_scenery_row)
         # Custom airport packages whose 3-D objects the auto-patch
         # reseater modified for this tile (reanchor provenance sidecars):
@@ -1532,7 +1560,7 @@ class MainWindow(QMainWindow):
         self.modified_airports_row = QWidget()
         self._modified_airport_rows = QVBoxLayout(self.modified_airports_row)
         self._modified_airport_rows.setContentsMargins(0, 0, 0, 0)
-        self._modified_airport_rows.setSpacing(2)
+        self._modified_airport_rows.setSpacing(THEME.space("line"))
         ig.addRow("Modified airports:", self.modified_airports_row)
         self._info_layout = ig
         self._info_layout.setRowVisible(self.modified_airports_row, False)
@@ -1560,7 +1588,7 @@ class MainWindow(QMainWindow):
         # pick one, and how to start when nothing is built yet.
         self.empty_state = QLabel("")
         self.empty_state.setObjectName("empty_state")
-        self.empty_state.setStyleSheet("color: gray;")
+        THEME.tint(self.empty_state, "secondary")
         _wrap_and_never_widen(self.empty_state)
         pv.addWidget(self.empty_state)
         self._refresh_empty_state()
@@ -1623,7 +1651,7 @@ class MainWindow(QMainWindow):
         # (#818) — the Mac app's BuildPane order
         # (tests/test_qt_layout_parity.py).
         self.build_done_label = QLabel("When it's done")
-        self.build_done_label.setStyleSheet("color: gray; font-weight: bold;")
+        THEME.heading(THEME.tint(self.build_done_label, "secondary"))
         bg.addWidget(self.build_done_label)
         # Auto-install (mac-app parity: BuildModel.linkTiles): every tile
         # that finishes OK is linked into Custom Scenery as it lands, so a
@@ -1644,11 +1672,13 @@ class MainWindow(QMainWindow):
         self.advanced_toggle.setCheckable(True)
         self.advanced_box = QWidget()
         advanced = QVBoxLayout(self.advanced_box)
-        advanced.setContentsMargins(12, 0, 0, 0)
+        advanced.setContentsMargins(*THEME.margins("label", 0, 0, 0))
         self.chk_vector = QCheckBox(GLOSSARY.TERMS["terrain_steps"])
         self.chk_vector.setChecked(True)
         self.chk_imagery = QCheckBox(GLOSSARY.TERMS["imagery_and_scenery_file"])
         self.chk_imagery.setChecked(True)
+        self.chk_vector.setToolTip(TERRAIN_STEPS_HELP)
+        self.chk_imagery.setToolTip(IMAGERY_STEPS_HELP)
         for c in (self.chk_vector, self.chk_imagery):
             _never_widen(c)
             advanced.addWidget(c)
@@ -1658,6 +1688,7 @@ class MainWindow(QMainWindow):
             GLOSSARY.TERMS["xplane_objects"],
             GLOSSARY.TERMS["xplane_objects_auto"]))
         self.overlays_note.setWordWrap(True)
+        self.overlays_note.setToolTip(OVERLAYS_HELP)
         advanced.addWidget(self.overlays_note)
         self.advanced_box.setVisible(False)
         self.advanced_toggle.toggled.connect(self._advanced_toggled)
@@ -1696,7 +1727,7 @@ class MainWindow(QMainWindow):
         # build box shows it; a tooltip alone was never seen).
         self.build_block_label = QLabel("")
         self.build_block_label.setWordWrap(True)
-        self.build_block_label.setStyleSheet("color: #D9822B;")
+        THEME.tint(self.build_block_label, "warning")
         self.build_block_label.setVisible(False)
         bg.addWidget(self.build_block_label)
 
@@ -1889,7 +1920,15 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(1, 0)
         split.setCollapsible(0, False)
         split.setCollapsible(1, False)
+        # Only a width the user chose is remembered, never one the
+        # content's minimum forced (1.0.618 follow-up: a column pushed to
+        # 404 px by its floor was saved and reopened at 404, not 320).
+        self._side_width_chosen = None
+        split.splitterMoved.connect(self._side_column_dragged)
         self.setCentralWidget(split)
+
+    def _side_column_dragged(self, *_args):
+        self._side_width_chosen = self.side_panel.width()
 
     def statusBar(self):
         """The status line under the map (see _make_widgets)."""
@@ -1918,6 +1957,7 @@ class MainWindow(QMainWindow):
             return
         width = max(SIDE_COLUMN_MIN_PX, min(SIDE_COLUMN_MAX_PX, int(width)))
         self.column_split.setSizes([max(0, total - width), width])
+        self._side_width_chosen = width
 
     def _make_menus(self):
         file_menu = self.menuBar().addMenu("&File")
@@ -1938,6 +1978,11 @@ class MainWindow(QMainWindow):
         self.flight_plan_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
         self.flight_plan_action.triggered.connect(self.open_flight_plan_dialog)
         file_menu.addAction(self.flight_plan_action)
+        # Then Save, then the packages: the Mac's File order (saveItem
+        # before importExport).
+        file_menu.addSeparator()
+        patch_actions = self.patch_editor.menu_actions(self)
+        file_menu.addAction(patch_actions["save"])
         # .xptb packages (#2014; Mac: File menu too): export the selected
         # tiles' package, install one, combine several.
         import O4_Qt_Tile_Package as QTPKG
@@ -1954,16 +1999,25 @@ class MainWindow(QMainWindow):
         combine.triggered.connect(lambda: QTPKG.combine(self))
         file_menu.addAction(combine)
         file_menu.addSeparator()
-        patch_actions = self.patch_editor.menu_actions(self)
-        file_menu.addAction(patch_actions["save"])
-        quit_action = QAction("Quit", self)
-        quit_action.setShortcut(QKeySequence.Quit)
+        # File ▸ Exit Alt+F4 on Windows, Quit Ctrl+Q elsewhere (08t).
+        quit_action = QAction(WORDS.quit_title(), self)
+        quit_action.setMenuRole(QAction.MenuRole.QuitRole)
+        quit_key = WORDS.quit_shortcut()
+        quit_action.setShortcut(QKeySequence(quit_key) if quit_key
+                                else QKeySequence(QKeySequence.Quit))
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
 
         edit_menu = self.menuBar().addMenu("&Edit")
         edit_menu.addAction(patch_actions["undo"])
         edit_menu.addAction(patch_actions["redo"])
+        # Edit ▸ Find, Ctrl+F: to the toolbar's search (the Mac's Find ⌘F
+        # focuses its ToolbarSearchField).
+        edit_menu.addSeparator()
+        self.find_action = QAction(FIND_TITLE, self)
+        self.find_action.setShortcut(QKeySequence.Find)
+        self.find_action.triggered.connect(self.focus_search)
+        edit_menu.addAction(self.find_action)
 
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(patch_actions["preview"])
@@ -1998,24 +2052,38 @@ class MainWindow(QMainWindow):
 
         help_menu = self.menuBar().addMenu("&Help")
         tips_action = QAction(GUIDE.SHOW_TIPS_TITLE, self)
+        # F1, Windows' and Linux's help key (spec 4.1e): the tips are the
+        # app's help.
+        tips_action.setShortcut(QKeySequence.HelpContents)
         tips_action.triggered.connect(self.show_tips)
         help_menu.addAction(tips_action)
         wizard_action = QAction("Run setup assistant…", self)
         wizard_action.triggered.connect(self.run_wizard)
         help_menu.addAction(wizard_action)
-        about_action = QAction("About Ortho4XP", self)
+        # The Mac's app menu says so (RULINGS 2026-12-08t).
+        about_action = QAction("About %s" % APP_NAME, self)
+        about_action.setMenuRole(QAction.MenuRole.AboutRole)
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
+        # Alt navigation: a key on every item (spec 4.1b).
+        for menu in (file_menu, edit_menu, view_menu, tools_menu, help_menu):
+            ACCESS.follow(menu)
+
+    def focus_search(self):
+        """Edit ▸ Find: the toolbar's search field, its text selected."""
+        self.search_edit.setFocus(Qt.ShortcutFocusReason)
+        self.search_edit.selectAll()
 
     def about_text(self):
-        """The About body: the build triple a bug report must quote.
+        """The About box's credits (the Mac's ``AboutPanel.credits``): the
+        build triple a bug report must quote, then the credits.
 
         App version, engine version and commit are three independent numbers
         (docs/BETA-PLAN-20260916.md §1 B3); a tester reading only "1.0.347"
         off the title bar cannot tell us which build broke.  In a dev tree
         the components with no artifact behind them read "dev".
         """
-        return "Ortho4XP\n%s\n\nMap-first Qt UI (preview build).\n\n%s\n%s" % (
+        return "%s\n\n%s\n%s" % (
             O4_Build_Info.build_info().as_lines(),
             # GPL v3 §7(b) attribution for ported code (RULINGS 2026-10-17c
             # (i)); the Mac app's About carries the same line.
@@ -2027,7 +2095,8 @@ class MainWindow(QMainWindow):
         )
 
     def show_about(self):
-        QMessageBox.about(self, "Ortho4XP", self.about_text())
+        QTABOUT.AboutDialog(self, APP_NAME, O4_Build_Info.build_info().app,
+                            self.about_text()).exec()
 
     # ------------------------------------------------------------------
     # Prefs / settings
@@ -2732,6 +2801,11 @@ class MainWindow(QMainWindow):
         self.map.set_built(self._built)
         self._refresh_empty_state()
         self.map.set_installed(self._installed)
+        # The stale pills too (#2301): their check takes minutes cold.
+        stale = QTSTALECACHE.load(TILE_STALE_CACHE_FILE, self.working_dir(),
+                                  CFG.custom_scenery_dir)
+        if stale:
+            self._on_stale_ready(stale, keep=False)
         # The badges are part of the overlay, not of the scan: a cached
         # tile's textures folder is on disk and can be audited now — and
         # so can Custom Scenery, which the engine never has to boot for.
@@ -2843,7 +2917,7 @@ class MainWindow(QMainWindow):
             # detail line ("DSF modified … · disabled in X-Plane") is
             # wider than the panel on any generous platform font.
             note = ElidedRowLabel(detail)
-            note.setStyleSheet("color: gray; font-size: 11px;")
+            THEME.caption(note)
             rl.addWidget(note)
             self._other_scenery_rows.addWidget(row)
         self._info_layout.setRowVisible(self.other_scenery_row, True)
@@ -3123,8 +3197,10 @@ class MainWindow(QMainWindow):
             return
         self._stale_probe.submit(tiles, scenery)
 
-    def _on_stale_ready(self, stale):
+    def _on_stale_ready(self, stale, keep=True):
         self.map.set_stale(stale)
+        if keep and self._scan_dirs is not None:
+            QTSTALECACHE.save(TILE_STALE_CACHE_FILE, stale, *self._scan_dirs)
         tile = self.map.active_tile()
         self.tile_stale_row.show_verdict(tile, stale.get(tile) if tile else None)
 
@@ -3263,7 +3339,7 @@ class MainWindow(QMainWindow):
         """A background core sharpening's row (#2039), the build rows'
         icon, colours and margins."""
         row = QTCORES.CoreRow(tile, stop_sign_icon(), STOP_ICON_PT,
-                              TONE_COLORS, ROW_SMALL_PX,
+                              TONE_ROLES, ROW_SMALL_PX,
                               QTACT.row_margins(self.style()))
         row.stop_requested.connect(self._stop_imagery_cores)
         return row
@@ -3558,10 +3634,7 @@ class MainWindow(QMainWindow):
                 "＋ Queue %d tile%s" % (fresh, "s" if fresh > 1 else "")
                 if fresh else "＋ Queue")
             self.build_btn.setEnabled(fresh > 0)
-            self.build_btn.setToolTip(
-                "" if fresh else
-                "The selected tiles are already queued or building in "
-                "the current run.")
+            self.build_btn.setToolTip(BUILD_HELP if fresh else BUILD_HELP_QUEUED)
             self._show_build_block(None)
         else:
             self.build_btn.setText(
@@ -3570,7 +3643,7 @@ class MainWindow(QMainWindow):
             blocked = (self.xplane_block_reason()
                        or self.plan_panel.blocking_reason())
             self.build_btn.setEnabled(blocked is None)
-            self.build_btn.setToolTip(blocked or "")
+            self.build_btn.setToolTip(self._build_help(blocked, n))
             self._show_build_block(blocked)
 
     # ------------------------------------------------------------------
@@ -3635,8 +3708,17 @@ class MainWindow(QMainWindow):
         blocked = (self.xplane_block_reason()
                    or self.plan_panel.blocking_reason())
         self.build_btn.setEnabled(blocked is None)
-        self.build_btn.setToolTip(blocked or "")
+        self.build_btn.setToolTip(
+            self._build_help(blocked, len(self.map.selection())))
         self._show_build_block(blocked)
+
+    @staticmethod
+    def _build_help(blocked, selected):
+        """Build's tooltip (the Mac's ``buildButtonHelp``): why it is off,
+        else what it does."""
+        if not selected:
+            return BUILD_HELP_EMPTY
+        return blocked or BUILD_HELP
 
     def _show_build_block(self, reason):
         """The Build box's visible why-not line; hidden when Build is on."""
@@ -3947,7 +4029,7 @@ class MainWindow(QMainWindow):
             column.setSpacing(0)
             rl = QHBoxLayout()
             rl.setContentsMargins(0, 0, 0, 0)
-            rl.setSpacing(4)
+            rl.setSpacing(THEME.space("tight"))
             rl.addStretch(1)
             objects = pack.get("objects", 0)
             # Wrapped, never widening: a pack name is arbitrarily long
@@ -4126,12 +4208,12 @@ class MainWindow(QMainWindow):
                     "Licence: %s" % entry["license"]
                 )
                 license_label.setWordWrap(True)
-                license_label.setStyleSheet("color: palette(mid);")
+                THEME.tint(license_label, "secondary")
                 group_layout.addWidget(license_label)
             layout.addWidget(group)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(dialog.accept)
-        layout.addWidget(close_button, alignment=Qt.AlignRight)
+        close_box = QDialogButtonBox(QDialogButtonBox.Close)
+        close_box.rejected.connect(dialog.accept)
+        layout.addWidget(close_box)
         dialog.resize(560, min(220 + 200 * len(entries), 640))
         dialog.exec()
 
@@ -5077,9 +5159,9 @@ class MainWindow(QMainWindow):
                 bar.setValue(0)
                 bar.setVisible(True)   # a compact row grows back (#1542)
                 status.setText("queued")
-                status.setStyleSheet("color: gray;")
+                THEME.tint(status, "secondary")
                 status.set_clickable(False)
-                _row.findChild(QLabel, "tile_title").setStyleSheet("")
+                THEME.tint(_row.findChild(QLabel, "tile_title"), None)
                 clock.setText("")
                 cancel.setEnabled(True)
                 cancel.setVisible(True)
@@ -5113,20 +5195,20 @@ class MainWindow(QMainWindow):
             QTSTRIP.show(steps, self._step_strips[tile])
             rl.addWidget(steps)
             line = QHBoxLayout()
-            line.setSpacing(6)
+            line.setSpacing(THEME.space("related"))
             # A finished row's gold or red status reopens the tile's
             # messages (#1341); until then a click is the row's.
             status = ClickableStatus("queued")
             status.setObjectName("tile_status")
             status.clicked.connect(
                 lambda t=tile: self._reopen_tile_issues(t))
-            status.setStyleSheet("color: gray;")
+            THEME.tint(status, "secondary")
             QTTEXT.size_text(status, pixels=ROW_SMALL_PX)
             line.addWidget(status, 1)
             # Per-tile clock (elapsed · ~remaining), fed by TileClocks.
             clock = QLabel("")
             clock.setObjectName("tile_clock")
-            clock.setStyleSheet("color: gray;")
+            THEME.tint(clock, "secondary")
             QTTEXT.size_text(clock, pixels=ROW_SMALL_PX)
             clock.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             line.addWidget(clock)
@@ -5148,7 +5230,7 @@ class MainWindow(QMainWindow):
             detail = QLabel("")
             detail.setObjectName("tile_detail")
             detail.setWordWrap(True)
-            detail.setStyleSheet("color: gray;")
+            THEME.tint(detail, "secondary")
             QTTEXT.size_text(detail, pixels=ROW_SMALL_PX)
             detail.setVisible(False)
             rl.addWidget(detail)
@@ -5463,16 +5545,15 @@ class MainWindow(QMainWindow):
         else:
             bar.setValue(int(pct))
             status.setText(label or "queued")
-        status.setStyleSheet("color: %s;" % TONE_COLORS[
+        THEME.tint(status, TONE_ROLES[
             ACTORDER.status_tone(state, label, warned or bool(badge))])
         status.set_clickable(has_issues or bool(badge),
                              badge_why or QTFAIL.REOPEN_TOOLTIP)
         title = row_widget.findChild(QLabel, "tile_title")
         compact = ACTORDER.section(state) == ACTORDER.COMPLETED
         if title is not None:
-            title.setStyleSheet(
-                "color: %s;" % COMPLETED_TITLE_COLOR if compact
-                else "color: %s;" % FINISHED_TITLE_COLOR if finished else "")
+            THEME.tint(title, COMPLETED_TITLE_ROLE if compact
+                       else FINISHED_TITLE_ROLE if finished else None)
         bar.setVisible(not compact)
         self._fold_row_steps(tile)
         if state in ("done", "error"):
@@ -6182,7 +6263,7 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.stop()
         self.stop_btn.setEnabled(False)
         self.stop_btn.setText("■ Stop")
-        self.setWindowTitle("XPTerrainBuilder " + O4_Version.version)
+        self.setWindowTitle(APP_NAME + " " + O4_Version.version)
         total_seconds = (
             time.time() - self._build_t0
             if self._build_t0 is not None else None
@@ -6315,7 +6396,9 @@ class MainWindow(QMainWindow):
             self._sync_console_button()
             if not self._layout_restored and self.console_drawer.isVisible():
                 self._apply_console_height(self._console_default_height())
+            chosen = self._side_width_chosen
             self.set_side_column_width(self._stored_side_column_width())
+            self._side_width_chosen = chosen
 
     def toggle_console(self):
         self.set_console_visible(not self.console_drawer.isVisible())
@@ -6379,10 +6462,8 @@ class MainWindow(QMainWindow):
             self._status("Wait for the current run to finish, then update the imagery.")
             return
         import O4_Imagery_Freshness as FRESH
-        answer = QMessageBox.question(
-            self, FRESH.UPDATE_CONFIRM_TITLE, FRESH.UPDATE_CONFIRM_TEXT,
-            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
-        if answer != QMessageBox.StandardButton.Ok:
+        if not ASK.confirm(self, FRESH.UPDATE_CONFIRM_TITLE,
+                           FRESH.UPDATE_CONFIRM_TEXT, QTFRESH.UPDATE_TITLE):
             return
         from o4_engine.imagery_commands import discard_for_info
         reason = self.rebuild_patch_tile(
@@ -6471,7 +6552,8 @@ class MainWindow(QMainWindow):
             self.splitter.saveState().toBase64()
         ).decode("ascii")
         self.prefs["console_visible"] = self.console_drawer.isVisible()
-        self.prefs[SIDE_COLUMN_KEY] = self.side_column_width()
+        if self._side_width_chosen is not None:
+            self.prefs[SIDE_COLUMN_KEY] = self._side_width_chosen
         save_prefs(self.prefs)
         self._closed = True
         self._cancel_deferred()

@@ -30,6 +30,8 @@ access_strategy=degree_zipped_cog
 url_template=https://data.bris.ac.uk/datasets/s5hqmjcdj8yo2ibzi9b4ew3sn/{block_latitude_token}{block_longitude_token}-{block_end_latitude_token}{block_end_longitude_token}_FABDEM_V1-2.zip
 member_template={latitude_token}{longitude_token}_FABDEM_V1-2.tif
 
+# The Settings picker's name for it (#2395).
+display_name=FABDEM
 native_resolution_m=30
 
 coverage_bbox=-180.0,-60.0,180.0,80.0

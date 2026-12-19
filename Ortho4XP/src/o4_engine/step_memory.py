@@ -11,7 +11,9 @@ HECA 6.6, KIAH 6.3, LFPG 5.9, KHOU 4.7) and filled a 128 GB Mac's swap.
 Two answers live here:
 
 * :func:`projected_gigabytes` — a step's projection: the tile's own
-  recorded peak for that step (``tile_time_model.step_peaks``) times
+  recorded peak for that step (``tile_time_model.step_peaks``; #2428: its
+  GROWTH, ``step_growths``, where one is recorded — the whole-tree peak
+  counted what earlier steps left in the worker) times
   :data:`RECORDED_PEAK_MARGIN` when one exists; otherwise the default
   (:data:`VECTOR_AIRPORT_DEFAULT_GB` for a vector step that may solve
   airports).  A mesh step never projects below its elevation-level size,

@@ -79,6 +79,12 @@ _WALL_REF = "tunnel_wall"
 BLEND = "bank blend"
 RIGID = ("structures.hard-deck bridge: one zero, flush at both end lines "
          "(RULINGS 2026-10-30a (1))")
+#: ``airport/object_floor.DECK_TRENCH`` (not imported: its closure is not
+#: this generator's stage key)
+_DECK_TRENCH = "deck_trench"
+#: #2396 3b: a pack-deck trench's end line over its floor's clearance
+TRENCH_CLEARANCE = ("structures.pack-deck trench clearance over its floor "
+                    "(spec ybbn-trench-review-20261209 §3.3 3b)")
 
 
 def airside_nearest(planar: PlanarMap, law: Law):
@@ -132,6 +138,12 @@ def edge_deck_rows(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
 #: the role of an edge trench's FLOOR: never part of its span (the rim
 #: along the back is — it is the objects' top edge)
 _FLOOR_ROLES = frozenset({"tunnel_ramp"})
+#: every cut floor a deck's span never ties to its seats: a corridor's, and
+#: a trench object's (``constraints/object_floor`` pins it on the floor the
+#: pack laid).  MEASURED KPHX bridge C: ten rim vertices of its road object's
+#: floor, pinned at the road, also took the span's pair to the deck's seats
+#: 11 m over them; the taxiway was pulled 5 m down between the two
+_CUT_ROLES = _FLOOR_ROLES | {"tunnel_trench"}
 #: ``runway_profile.RUNWAY_FAMILY`` (not imported: its closure is not this
 #: generator's stage key)
 _RUNWAY_FAMILY = frozenset({"runway", "runway_crossing"})
@@ -194,10 +206,10 @@ def _deck_rows(planar: PlanarMap, law: Law, tunnels, air) -> list[Row]:
         # it enters a tunnel (its floor) -- roads are not skipped on the edge;
         # #2239 R4: and the deck's apron is flush over its run-on band
         welded = {} if graded or all(is_generated(e.deck) for e in es) else edge_vertices(
-            planar, es, tol, _FLOOR_ROLES | _RUNWAY_FAMILY, seats_of[oid],
+            planar, es, tol, _CUT_ROLES | _RUNWAY_FAMILY, seats_of[oid],
             apron=bank_past_m(law), keep=air_roles)
         rows.extend(_span_rows(planar, oid, es, under, air, ends, flush, sorted(pool), done,
-                               _FLOOR_ROLES | roads, tops, _bank_slope(law, es), bank_past_m(law),
+                               _CUT_ROLES | roads, tops, _bank_slope(law, es), bank_past_m(law),
                                welded=frozenset(welded)))
         if all(is_generated(e.deck) for e in es):
             # RULINGS 2026-11-19s (1): a generated deck's end lines are stage
@@ -259,7 +271,11 @@ def _floor_deck_rows(planar: PlanarMap, law: Law) -> list[Row]:
     under the deck outside the cut flush with its seats, an airside vertex
     there never through it (:func:`_span_rows`) — the pavement flattens to
     the deck end, the deck never tilts.  The cut under it is the floor's:
-    its pinned faces are never spanned."""
+    its pinned faces are never spanned.  A piece GRADED by its cap
+    (``FloorDeck.grade_cap``, RULINGS 2026-11-18i (5)-(7) / 2026-12-08y)
+    has no one zero: each end line flush across itself and the pavement's
+    rise between them within the cap (:func:`_graded_rows`); every other
+    piece's rows are as they were."""
     from .deck_lines import floor_end_lines
     lines = floor_end_lines(planar, law)
     if not lines:
@@ -271,10 +287,50 @@ def _floor_deck_rows(planar: PlanarMap, law: Law) -> list[Row]:
     done: set[int] = set()
     for pid, es in sorted(lines.items()):
         ends = [(e.terms, e.depth) for e in es]
+        cap = getattr(es[0].deck, "grade_cap", None)
+        # a graded piece's pavement under its ring reads its nearest seat's
+        # OWN end line (as a plate of #2112 reads its plate's)
+        own = None if cap is None else {v: t for e in ends
+                                         for t in (_station_tops([e]),) for v in t}
         rows.extend(_span_rows(planar, pid, es, (), air, ends, flush, None, done,
-                               _FLOOR_ROLES | {"tunnel_trench"}))
-        rows.extend(_station_rows(pid, ends, flush))
-        rows.extend(_rigid_rows(pid, ends))
+                               _CUT_ROLES, plate_tops=own))
+        if cap is None:
+            rows.extend(_station_rows(pid, ends, flush))
+            rows.extend(_rigid_rows(pid, ends))
+            continue
+        for e in ends:
+            rows.extend(_station_rows(pid, [e], flush))
+        rows.extend(_graded_rows(pid, ends, [e.line for e in es], cap))
+    rows.extend(_clearance_rows(planar, lines, law, flush))
+    return rows
+
+
+def _clearance_rows(planar: PlanarMap, lines: dict, law: Law, flush: float) -> list[Row]:
+    """THE CLEARANCE IS A ROW (#2396, spec ybbn-trench-review-20261209 §3.3
+    3b): the floor of a pack-deck trench is sized at planar time from the
+    DEM (``planar/pack_deck_trench``: the lowest end-line ground less the
+    slab less ``[tunnel] clearance_m``) and nothing else holds the solved
+    end lines to it.  Every end line of every plate of such a floor stands,
+    over its stations' mean, no lower than ``floor z + slab +
+    clearance_m - deck_flush_m``: with each plate resting on its end lines
+    (RULINGS 2026-12-08y, 12-09f) this IS the clearance under it.  One
+    one-sided row per end line, head :data:`TRENCH_CLEARANCE`."""
+    import math
+
+    clear = float(law.tables.structures.tunnel.clearance_m)
+    floor_of = {d.id: f for f in (getattr(planar, "object_floors", ()) or ())
+                if f.kind == _DECK_TRENCH for d in f.decks}
+    rows: list[Row] = []
+    for pid, es in sorted(lines.items()):
+        f = floor_of.get(pid)
+        if f is None or not math.isfinite(float(f.floor_z)):
+            continue
+        need = float(f.floor_z) + float(getattr(es[0].deck, "thickness_m", 0.0) or 0.0) \
+            + clear - flush
+        for k, e in enumerate(es):
+            if e.terms:
+                rows.append(Linear(tuple(e.terms), need, None,
+                                   Source(GEN, TRENCH_CLEARANCE, (pid, f"clearance end {k}"))))
     return rows
 
 

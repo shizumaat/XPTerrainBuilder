@@ -22,14 +22,21 @@ declared population, one number.
 from __future__ import annotations
 
 import math
+import typing as _t
+
+from shapely import STRtree
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import nearest_points, unary_union
 
 from ..constraints.roads import road_family_roles
 from ..geom.deck_end_edge import point_segment_m
+from ..geom.parts import polygon_parts_with_area
 from ..law.tables import role_cap
 from .frame import Patch, Row, Shape, pair_side, row
 
 __all__ = ["cross_shape", "vertex_to_edge_step", "mid_edge_step", "stacked_nodes",
-           "terrace_joints_m", "JointIndex", "joint_index", "WallSteps"]
+           "terrace_joints_m", "JointIndex", "joint_index", "WallSteps", "WallPlans",
+           "patch_walls", "covered_rate", "line_covers"]
 
 
 def _designed_separation(p: Patch, ra: str, rb: str) -> bool:
@@ -198,6 +205,10 @@ WALL_TERRACE_KIND = "wall_terrace"
 #: mouth_wall_pieces``; the census's ``MOUTH_WALL_LABEL_SUFFIX``)
 MOUTH_LABEL_SUFFIX = "#mouth"
 
+#: the least grade a drop is a STEP at, not a slope (m/m; the strip-seam
+#: reader's ``strips.SEAM_MIN_GRADE``)
+STEP_MIN_GRADE = 0.5
+
 
 def wall_step_m(rec) -> float:
     """The step a declared wall joint forgives — the census's
@@ -213,6 +224,90 @@ def wall_step_m(rec) -> float:
     return max(step, round(float(h) + 0.01, 4))
 
 
+#: the patch writes elevations to the centimetre (``publication._EMIT_Z_ROUND_M``)
+_EMIT_Z_ROUND_M = 0.01
+
+
+class _Levels:
+    """A wall's level along a face: ``at(point)`` linear between stations,
+    ``None`` beside a station that states none."""
+
+    def __init__(self, rows, to_m) -> None:
+        self.z = [None if r[2] is None else float(r[2]) for r in rows]
+        self.pts = [to_m(float(r[0]), float(r[1])) for r in rows]
+        self.segs = [LineString(p) for p in zip(self.pts, self.pts[1:], strict=False)]
+
+    def at(self, p: Point) -> "float | None":
+        if not self.segs:
+            return None
+        k = min(range(len(self.segs)), key=lambda i: self.segs[i].distance(p))
+        za, zb = self.z[k], self.z[k + 1]
+        if za is None or zb is None:
+            return None
+        n = self.segs[k].length
+        return za if n <= 0.0 else za + (zb - za) * self.segs[k].project(p) / n
+
+
+class WallPlans:
+    """A STEP STANDING IN A WALL'S OWN PLAN, between its foot and its top
+    there (owner RULINGS 2026-10-03c, 2026-12-18c: a step across a retaining
+    wall may be up to the wall's height), over ``records`` in the frame
+    ``to_m`` gives.
+
+    The published walls (sidecar ``retaining_walls`` and ``wing_walls``; records:
+    ``pipeline/wing_wall_joints``) read by the census's ``DeclaredWallSteps`` and
+    verify's ``steps.WallSteps`` alike.  The declared LINE reading cannot see two
+    nodes that both stand inside a wall's footprint, nor what the wall's levels
+    are; this one covers exactly what the wall covers: the pair's chord runs
+    through the plan, its high end no higher than the wall's top and its low end
+    no lower than the wall's foot where it does.  Ground above the top, below the
+    foot, beside the plan or past its end is ground, and reports in full; so does
+    a stretch where the wall states no level.
+    """
+
+    def __init__(self, records: _t.Iterable[dict], to_m) -> None:
+        self._walls: list[tuple] = []
+        for rec in records or ():
+            if not rec.get("top") or not rec.get("foot"):
+                continue
+            holes = _rings(rec.get("holes_ll"), to_m)
+            plan = unary_union(_rings(rec.get("outline_ll"), to_m))
+            if holes:
+                plan = plan.difference(unary_union(holes))
+            if polygon_parts_with_area(plan):
+                self._walls.append((plan, _Levels(rec["top"], to_m), _Levels(rec["foot"], to_m)))
+        self._tree = STRtree([w[0] for w in self._walls]) if self._walls else None
+
+    def covers(self, xa: float, ya: float, za: float, xb: float, yb: float, zb: float) -> bool:
+        """Does one wall hold the whole step from ``za`` at ``(xa, ya)`` to
+        ``zb`` at ``(xb, yb)``?"""
+        if self._tree is None:
+            return False
+        ends = sorted(((zb, (xb, yb)), (za, (xa, ya))))
+        (lo, p_lo), (hi, p_hi) = ends
+        chord = LineString([p_lo, p_hi])
+        for i in sorted(self._tree.query(chord, predicate="intersects").tolist()):
+            plan, top, foot = self._walls[i]
+            inside = plan.intersection(chord)
+            if inside.length <= 0.0:
+                continue                  # the chord only touches the outline
+            t = top.at(nearest_points(inside, Point(p_hi))[0])
+            f = foot.at(nearest_points(inside, Point(p_lo))[0])
+            if t is not None and f is not None \
+                    and hi <= t + _EMIT_Z_ROUND_M and lo >= f - _EMIT_Z_ROUND_M:
+                return True
+        return False
+
+
+def _rings(rings_ll, to_m) -> list[Polygon]:
+    """Published rings as valid polygons in the frame ``to_m`` gives."""
+    out = []
+    for ring in rings_ll or ():
+        if len(ring) >= 4:
+            out.append(Polygon([to_m(float(la), float(lo)) for la, lo in ring]).buffer(0.0))
+    return out
+
+
 class WallSteps:
     """THE DECLARED WALL STEP, verify's reading — the census's
     ``tools/check_grade.DeclaredWallSteps`` (owner RULINGS 2026-10-15b):
@@ -221,13 +316,17 @@ class WallSteps:
     ``to_m`` gives; ``allowance(xa, ya, xb, yb)`` is the LARGEST declared
     step a chord crosses (never the sum) — or starts or ends ON, within
     :attr:`ON_LINE_M` (#1633 round 3 spec §4: the wall's own outline vertex
-    is on the line, and a chord from it crosses the step it declares)."""
+    is on the line, and a chord from it crosses the step it declares).
+
+    ``plans``: the published walls' plans (:class:`WallPlans`),
+    which :meth:`covers` reads beside the lines."""
 
     #: the identity lattice (``emit.identity``, 0.5 m) — the census's
     #: ``DeclaredWallSteps.ON_LINE_M``
     ON_LINE_M = 0.5
 
-    def __init__(self, records, to_m) -> None:
+    def __init__(self, records, to_m, plans=()) -> None:
+        self._plans = WallPlans(plans, to_m)
         joints = []
         for rec in records or []:
             if rec.get("kind") != WALL_TERRACE_KIND:
@@ -239,6 +338,40 @@ class WallSteps:
 
     def allowance(self, xa: float, ya: float, xb: float, yb: float) -> float:
         return self._index.allowance((xa, ya), (xb, yb), self.ON_LINE_M)
+
+    def covers(self, a, za: float, b, zb: float, min_grade: float = 0.0) -> bool:
+        """Is the step from ``za`` at ``a`` to ``zb`` at ``b`` a declared
+        wall's: a line's (:func:`line_covers`), or inside a wall's plan
+        between its foot and its top?"""
+        return (line_covers(self.allowance(*a, *b), a, za, b, zb, min_grade)
+                or self._plans.covers(*a, za, *b, zb))
+
+
+def patch_walls(p: Patch) -> WallSteps:
+    """The patch's published walls, lines and plans."""
+    pub = p.publication
+    return WallSteps(pub.get("terrace_joints"), p.to_m,
+                     [*(pub.get("retaining_walls") or ()), *(pub.get("wing_walls") or ())])
+
+
+def line_covers(allowance_m: float, a, za: float, b, zb: float,
+                min_grade: float = 0.0) -> bool:
+    """Is the drop between ``a`` and ``b`` the step of a wall LINE of
+    ``allowance_m``?  The line states a height and no foot or top, so a
+    reader whose edges run long asks ``min_grade``: ground that falls gently
+    across the line (measured KATL: 1.30 m in 38 m over 11.9 m) is a slope."""
+    de = abs(zb - za)
+    return de <= allowance_m and de >= min_grade * math.hypot(b[0] - a[0], b[1] - a[1])
+
+
+def covered_rate(walls, pts, zs, runs, bound: float) -> bool:
+    """Is a three-station grade change a declared wall's step?  Each leg the
+    wall covers (``walls.covers``) is read level -- the wall's rise is no
+    grade -- and the change left over the ``runs`` is within ``bound``."""
+    rises = [zs[1] - zs[0], zs[2] - zs[1]]
+    left = [0.0 if rises[k] and walls.covers(pts[k], zs[k], pts[k + 1], zs[k + 1],
+                                             STEP_MIN_GRADE) else rises[k] for k in (0, 1)]
+    return left != rises and abs(left[1] / runs[1] - left[0] / runs[0]) <= bound
 
 
 def joint_index(p: Patch) -> JointIndex:
@@ -328,10 +461,27 @@ def vertex_to_edge_step(p: Patch) -> list[Row]:
                       ins.step_contact_tol_m, p.law.tables.emit.materiality.step_m)
 
 
+#: The oracle's mid-edge sampling (``check_grade._check_edge_midpoint_step``):
+#: ``MID_EDGE_SAMPLES`` interior points ``t = k / (N + 1)`` on every edge of at
+#: least ``MID_EDGE_MIN_M``.  The midpoint alone read ONE row where the oracle
+#: reads five on the same edge pair (CYXY edgestrip:0:pav28 | pav28, steps
+#: 0.55-2.22 m along it; lane lcyxytwin): one population, one count.
+MID_EDGE_SAMPLES = 5
+MID_EDGE_MIN_M = 1.0
+
+
+def _mid_edge_probes(edges) -> list:
+    """The ``mid_edge_step`` probes of :func:`_edges` rows: the oracle's
+    interior samples, each with the edge's interpolated value."""
+    n = MID_EDGE_SAMPLES
+    return [(sh, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])), za + t * (zb - za))
+            for sh, a, b, za, zb in edges if math.dist(a, b) >= MID_EDGE_MIN_M
+            for t in (k / (n + 1) for k in range(1, n + 1))]
+
+
 def mid_edge_step(p: Patch) -> list[Row]:
     ins = p.law.tables.emit.instrument
-    probes = [(sh, (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])), 0.5 * (za + zb))
-              for sh, a, b, za, zb in _edges(p)]
+    probes = _mid_edge_probes(_edges(p))
     return _step_rows(p, "mid_edge_step", probes, _edges(p), ins.edge_search_m,
                       ins.step_contact_tol_m, p.law.tables.emit.materiality.step_m)
 

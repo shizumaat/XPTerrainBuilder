@@ -55,6 +55,26 @@ def test_way_cover_reads_a_None_rect_as_no_cover():
     assert ds.way_cover(_plate(rect), ln) == pytest.approx(1.0)
 
 
+def test_a_taxied_bridge_way_on_its_deck_is_spanning_evidence_and_a_road_is_not():
+    """KPHX TaxiwayBridgeC (owner 2026-12-19): a deck wider than it is long,
+    its taxiway mapped across it.  The way's OWN length lies on the plate;
+    a road or rail bridge keeps the reading along the plate, and a way only
+    grazing the deck is none."""
+    deck = {"dsf:obj1": ds.DeckPlate(
+        "dsf:obj1", "x.obj", Polygon([(0, 0), (60, 0), (60, 20), (0, 20)]),
+        Polygon([(0, 0), (60, 0), (60, 20), (0, 20)]), ((0.0, 10.0), (1.0, 0.0)),
+        (((0.0, 0.0), (0.0, 20.0)), ((60.0, 0.0), (60.0, 20.0))),
+        60.0, 20.0, 1200.0, 5.0, 5.0, 5.0, (), ())}
+    across, graze = LineString([(30, -1), (30, 21)]), LineString([(30, 15), (30, 90)])
+    assert ds.EVIDENCE_ROAD_BRIDGE in ds._spans(deck, (), (), 0.5, 0.5, [(1, across)])
+    assert not ds._spans(deck, (), (), 0.5, 0.5, [(1, graze)])
+    assert not ds._spans(deck, [(1, across)], (), 0.5, 0.5)
+    ways = [OsmWay(1, "x", ((0, 0), (1, 0)), False, t) for t in (
+        {"aeroway": "taxiway", "bridge": "yes"}, {"highway": "primary", "bridge": "yes"},
+        {"aeroway": "jet_bridge", "bridge": "yes", "highway": "footway"})]
+    assert len(ds.bridge_lines(ways, ds.is_aeroway_bridge)) == 1
+
+
 # ── #5: an OSM bore inside the fence under nothing at grade ─────────────
 
 class _FallDem:
@@ -89,8 +109,9 @@ def _run(law, extra_cells=()):
     cells = [Cell(0, "runway", "16/34", _rect(-122, -600, -78, 600), (), 4, "E",
                   "airside", "runway", {}),
              # the nearest classified cell stands off the bore, as SPJC's
-             # building5 does (147.8 m there; the mouth gate still admits)
-             Cell(1, "apron", "pav49", _rect(360, -140, 460, -60), (), None, None,
+             # building5 does (147.8 m there; the mouth gate still admits),
+             # north of the east mouth's ramp: both ends come up
+             Cell(1, "apron", "pav49", _rect(360, -60, 460, 20), (), None, None,
                   "airside", "apron", {})]
     cells += list(extra_cells)
     return build_structures(airport, Classification(tuple(cells), (), {}, ()), law)
@@ -117,7 +138,7 @@ def test_the_same_bore_under_a_pack_PAD_is_built(law):
     pad = Cell(2, "building", "building_hotel", _rect(310, -115, 328, -85), (), None,
                None, "groundside", "building", {})
     _cl, tunnels, st = _run(law, (pad,))
-    assert st.tunnels == 1, st.mouths_off_field_nearest
+    assert st.tunnels == 2, st.mouths_off_field_nearest      # both ends
 
 
 # ── #16 [OTHH-5]: the walled cap corner is the MITRE ─────────────────────

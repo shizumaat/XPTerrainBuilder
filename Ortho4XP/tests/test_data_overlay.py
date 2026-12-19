@@ -255,7 +255,7 @@ def test_the_capture_and_the_replay_wire_the_record():
     cap = inspect.getsource(R.capture)
     assert "inputs, _overlay = arm_data_overlay(inputs, _overlay)" in cap
     assert "_data_overlay().write_sidecar(out, _overlay)" in cap
-    rep = inspect.getsource(R.replay_problem)
+    rep = inspect.getsource(R._replay_prelude)      # the capture read, split out (#2440)
     assert "overlay_stale(_overlay)" in rep and "STALE" in rep
 
 

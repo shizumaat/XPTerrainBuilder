@@ -16,8 +16,12 @@ A free line also STANDS on its frame's ground (its lowest ``y`` within
 it, a trench wall and a sunken track are under it) and is no wider than the
 touch reach itself (a road, a track or a deck, however long, is a surface).
 
-Two readers: the links of a frame's units (``open_frame_seat``: a free line
-is no node and lends no box) and the bend of a fence onto its ground
+A CLOSED WALL RING is a free line too (owner RULINGS 2026-12-02a (3): a
+free-standing or compound wall is a fence): a ring of wall round open
+ground, read where the caller can open the files (:func:`closed_wall_rings`).
+
+Two readers: the footprint view (``footprint_view``: a free line is no node
+and no link of a group) and the bend of a fence onto its ground
 (``line_bend``)."""
 from __future__ import annotations
 
@@ -29,7 +33,7 @@ import numpy as np
 
 from . import line_object as _lo
 
-__all__ = ["FreeLaw", "Solids", "free_line_pids", "polygons"]
+__all__ = ["FreeLaw", "Solids", "free_line_pids", "closed_wall_rings", "polygons"]
 
 
 @_dc.dataclass(frozen=True)
@@ -108,28 +112,84 @@ def _width_m(g: _t.Any) -> float:
     return float(g.area) / max(float(np.hypot(x1 - x0, y1 - y0)), 1e-9)
 
 
-def free_line_pids(u: _t.Any, reach_m: float) -> frozenset[int]:
+def free_line_pids(u: _t.Any, reach_m: float,
+                   outlines: "_t.Callable[[_t.Any], list] | None" = None) -> frozenset[int]:
     """The part ids of the plan unit ``u`` that are FREE LINES: every part of
     a line file, and of a mixed one a standing part every ring of which is
     line-shaped (``line_object.is_line_outline``), no wider than ``reach_m``
-    and stands free (module doc)."""
-    from .touch_graph import local_metres
+    and stands free (module doc).  ``outlines`` serves a caller that holds
+    the parts' ring polygons in metres already (``footprint_view``); by
+    default they are read here, about the unit's anchor (:func:`polygons`)."""
     law = free_law()
     parts = [p for m in getattr(u, "members", ()) or () for p in getattr(m, "parts", ()) or ()]
     out = {p.pid for p in parts if getattr(p, "line", False)}
-    xy = local_metres(float(u.anchor[0]), float(u.anchor[1]))
+    if outlines is None:
+        from .touch_graph import local_metres
+        xy = local_metres(float(u.anchor[0]), float(u.anchor[1]))
+
+        def outlines(p: _t.Any) -> list:
+            return polygons(p, xy)
     cand = {}
     for p in parts:
         if p.pid in out or not law.stands(p) or not (
                 0.0 < float(getattr(p, "height_m", 0.0) or 0.0) < law.line.line_object_max_h):
             continue
-        gs = polygons(p, xy)
+        gs = outlines(p)
         if gs and all(_lo.is_line_outline(g, float(p.height_m), law.line)
                       and _width_m(g) <= reach_m for g in gs):
             cand[p.pid] = gs
     if cand:
         solids = Solids([g for p in parts if p.pid not in cand and law.solid(p)
-                         for g in polygons(p, xy)])
+                         for g in outlines(p)])
         out.update(q for q, gs in cand.items()
                    if all(solids.free_shape(g, reach_m) for g in gs))
     return frozenset(out)
+
+
+def _rim_stations(g: _t.Any, step_m: float) -> np.ndarray:
+    """Stations every ``step_m`` along the outline's outer rims."""
+    import shapely
+    rims = [g.exterior] if g.geom_type == "Polygon" else [q.exterior for q in g.geoms]
+    return np.vstack([shapely.get_coordinates(shapely.segmentize(r, step_m))[:-1]
+                      for r in rims])
+
+
+def closed_wall_rings(parts: _t.Sequence[_t.Any], owners: _t.Sequence[_t.Any],
+                      polys: np.ndarray, node: np.ndarray, solid: np.ndarray,
+                      flaw: FreeLaw, reach_m: float,
+                      shaped: "_t.Callable[[_t.Any, _t.Any], bool] | None") -> np.ndarray:
+    """THE CLOSED WALL RINGS (owner RULINGS 2026-12-02a (3): a free-standing
+    or compound wall is a fence): of ``parts`` (each with its member in
+    ``owners`` and its plan outline in ``polys``, one metre frame), the
+    ringed standing ``node`` parts under the line height whose surface
+    (``Part.area_m2``) is less than the ground their outline surely encloses
+    (the outline less ``contact.OUTWARD_TOL_MAX_M``: a frame round open
+    ground), whose own triangles are line-shaped (``shaped``,
+    ``line_object.is_line_shaped``: a canopy on posts is not) and which
+    stand free of the ``solid`` parts along at least half their rim
+    (:meth:`Solids.free`).  A part read by its box encloses nothing it can
+    show (a turned sign's box is mostly air); with no ``shaped`` nothing is
+    a ring.  One mask over ``parts``."""
+    import shapely
+
+    from .contact import OUTWARD_TOL_MAX_M
+    out = np.zeros(len(parts), dtype=bool)
+    cand = [i for i, p in enumerate(parts)
+            if node[i] and getattr(p, "rings", ()) and not p.line and flaw.stands(p)
+            and 0.0 < float(getattr(p, "height_m", 0.0) or 0.0) < flaw.line.line_object_max_h]
+    if not cand or shaped is None:
+        return out
+    # the ground the outline surely encloses: an outline is grown outward
+    # by at most OUTWARD_TOL_MAX_M
+    inner = shapely.area(shapely.buffer(polys[cand], -OUTWARD_TOL_MAX_M))
+    cand = [i for i, a in zip(cand, inner, strict=False) if float(parts[i].area_m2) < float(a)
+            and shaped(owners[i], parts[i])]
+    sol = np.nonzero(solid)[0]
+    tree = shapely.STRtree(polys[sol]) if len(sol) else None
+    for i in cand:
+        near = [] if tree is None else [
+            int(sol[k]) for k in tree.query(polys[i], predicate="dwithin", distance=reach_m)
+            if sol[k] != i]
+        out[i] = not near or Solids(list(polys[near])).free(
+            _rim_stations(polys[i], reach_m), reach_m)
+    return out

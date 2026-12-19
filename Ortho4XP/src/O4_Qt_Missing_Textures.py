@@ -14,14 +14,12 @@ from __future__ import annotations
 
 import threading
 
+import O4_Qt_Theme as THEME
+import O4_Tile_Texture_Check as CHECK
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
-import O4_Tile_Texture_Check as CHECK
-
 __all__ = ["MissingTexturesRow"]
-
-WARNING_COLOR = "#D9822B"
 
 
 class MissingTexturesRow(QWidget):
@@ -36,10 +34,10 @@ class MissingTexturesRow(QWidget):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(THEME.space("related"))
         self.label = QLabel("")
         self.label.setWordWrap(True)
-        self.label.setStyleSheet("color: %s;" % WARNING_COLOR)
+        THEME.tint(self.label, "warning")
         layout.addWidget(self.label, 1)
         self.rebuild_button = QPushButton("Rebuild Tile")
         self.rebuild_button.setToolTip(

@@ -165,6 +165,14 @@ class FlatButton(QPushButton):
         self.initStyleOption(bevel)
         bevel.state &= ~QStyle.State_On
         label = QStyleOptionButton(bevel)
+        # The words in the window's own text colour, named outright:
+        # windows11 writes a label in ITS scheme's colour unless the
+        # palette sets ButtonText, and its scheme is a guess where the
+        # platform reports none (offscreen: white words on a light
+        # window, nothing visible).
+        for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+            label.palette.setBrush(group, QPalette.ButtonText,
+                                   label.palette.brush(group, QPalette.ButtonText))
         slack = self.width()
         label.rect = self.rect().adjusted(-slack, 0, slack, 0)
         return bevel, label

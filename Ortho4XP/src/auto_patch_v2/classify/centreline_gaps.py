@@ -30,6 +30,7 @@ from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
 from ..model.planar import is_gap_ref
+from .roles import is_pad_road_cell
 
 __all__ = ["centreline_pavement_gaps"]
 
@@ -96,8 +97,7 @@ def _held_near(cells, lines) -> Polygon:
     base map stands on that lie within :data:`ON_TOL_M` of ``lines``."""
     polys = []
     for c in cells:
-        if is_gap_ref(getattr(c, "ref", "")) or \
-                (getattr(c, "evidence", None) or {}).get("pad_road"):
+        if is_gap_ref(getattr(c, "ref", "")) or is_pad_road_cell(c):
             continue
         if len(c.ring) < 3:
             continue

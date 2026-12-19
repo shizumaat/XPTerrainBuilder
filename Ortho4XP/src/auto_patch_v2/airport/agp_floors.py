@@ -228,13 +228,19 @@ def _record(path: str, flat: float, mod_cache_root: str | None = None) -> dict:
 def flush() -> int:
     """Write every cache a read added to (temp file + ``os.replace``);
     returns the files written.  A refused write is dropped silently: the
-    next read computes."""
+    next read computes.  An ARMED shared-repo write guard (a replay or
+    build on a lane worktree whose mod cache is the shared corpus) is
+    ASKED first, never tried-and-caught: its refusal is a
+    ``RuntimeError`` and a swallowed one fails the run."""
+    from elevation_access.downloads import _write_refused_by_armed_guard
     n = 0
     with _LOCK:
         for cpath, rec in _OPEN.items():
             if not rec["dirty"]:
                 continue
             rec["dirty"] = False
+            if _write_refused_by_armed_guard(cpath):
+                continue
             tmp = None
             try:
                 os.makedirs(os.path.dirname(cpath), exist_ok=True)

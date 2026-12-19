@@ -61,11 +61,11 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["CELL_M", "MAX_CELLS", "SKIN_M", "SHEET_STEP_M", "BEHIND_M", "WALL_M",
+__all__ = ["framed_map", "CELL_M", "MAX_CELLS", "SKIN_M", "SHEET_STEP_M", "BEHIND_M", "WALL_M",
            "SKIRT_M", "FLOOR_SUNKEN_MIN_M", "ROOFED_COVER_MIN", "FLAT_M",
            "KINDS", "Layers", "UndersideMap", "rasterise_layers",
-           "compose", "ground_sheet", "interior_cells",
-           "relief", "underside"]
+           "cell_samples", "compose", "plan_grid", "ground_sheet", "interior_cells",
+           "relief", "underside", "ground_line", "root_level"]
 
 #: the plan grid (m); a grid that would exceed :data:`MAX_CELLS` coarsens
 CELL_M = 1.0
@@ -177,6 +177,62 @@ def _grid(lo: np.ndarray, hi: np.ndarray, step: float, max_cells: int
     return e0, n0, step, int((hi[0] - e0) // step) + 1, int((hi[1] - n0) // step) + 1
 
 
+def plan_grid(p: np.ndarray, feet: "np.ndarray | None" = None, step: float = CELL_M,
+              max_cells: int = MAX_CELLS, max_samples: "float | None" = MAX_SAMPLES
+              ) -> tuple[float, float, float, int, int]:
+    """``(e0, n0, step, ncol, nrow)``: the grid :func:`rasterise_layers`
+    reads the triangles ``p`` (and the ``feet``) on -- :func:`_grid` over
+    their plan box, coarsened by THE SAMPLE BUDGET: each triangle samples
+    its box's cells, so a plan of wide ground plates coarsens until
+    ``max_samples`` cells are read."""
+    xy = p[:, :, :2].reshape(-1, 2)
+    if feet is not None and len(feet):
+        xy = np.concatenate([xy, feet[:, :2]])
+    lo, hi = xy.min(0), xy.max(0)
+    e0, n0, step, ncol, nrow = _grid(lo, hi, step, max_cells)
+    ext = p[:, :, :2].max(1) - p[:, :, :2].min(1)
+    need = float(np.sum((ext[:, 0] / step + 1.0) * (ext[:, 1] / step + 1.0)))
+    if max_samples is not None and need > max_samples:
+        e0, n0, step, ncol, nrow = _grid(lo, hi, step * math.sqrt(need / max_samples),
+                                         max_cells)
+    return e0, n0, step, ncol, nrow
+
+
+def cell_samples(p: np.ndarray, e0: float, n0: float, step: float, ncol: int, nrow: int,
+                 sel: "np.ndarray | None" = None, chunk: int = 4_000_000
+                 ) -> _t.Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """THE ONE SAMPLER of :func:`rasterise_layers` (and ``geom/water_line``):
+    ``(triangle, flat cell, y)`` of every cell centre inside a triangle of
+    ``p`` ``(n, 3, 3)`` (``sel``: the triangle indices read, default all),
+    in chunks of at most ``chunk`` candidate cells."""
+    x, y, z = p[:, :, 0], p[:, :, 1], p[:, :, 2]
+    d = (y[:, 1] - y[:, 2]) * (x[:, 0] - x[:, 2]) + (x[:, 2] - x[:, 1]) * (y[:, 0] - y[:, 2])
+    c0 = np.maximum(np.ceil((x.min(1) - e0) / step - 0.5).astype(np.int64), 0)
+    c1 = np.minimum(np.floor((x.max(1) - e0) / step - 0.5).astype(np.int64), ncol - 1)
+    r0 = np.maximum(np.ceil((y.min(1) - n0) / step - 0.5).astype(np.int64), 0)
+    r1 = np.minimum(np.floor((y.max(1) - n0) / step - 0.5).astype(np.int64), nrow - 1)
+    nc, nr = c1 - c0 + 1, r1 - r0 + 1
+    ok = (np.abs(d) > 1e-12) & (nc > 0) & (nr > 0)
+    live = np.flatnonzero(ok) if sel is None else np.asarray(sel, np.int64)[ok[sel]]
+    cnt = (nc * nr)[live]
+    starts = np.r_[0, np.cumsum(cnt)]
+    k0 = 0
+    while k0 < len(live):
+        k1 = max(int(np.searchsorted(starts, starts[k0] + chunk, side="right")) - 1, k0 + 1)
+        t = np.repeat(live[k0:k1], cnt[k0:k1])
+        off = np.arange(len(t)) - np.repeat(starts[k0:k1] - starts[k0], cnt[k0:k1])
+        cc = c0[t] + off % nc[t]
+        rr = r0[t] + off // nc[t]
+        cx, cy = e0 + (cc + 0.5) * step, n0 + (rr + 0.5) * step
+        w1 = ((y[t, 1] - y[t, 2]) * (cx - x[t, 2]) + (x[t, 2] - x[t, 1]) * (cy - y[t, 2])) / d[t]
+        w2 = ((y[t, 2] - y[t, 0]) * (cx - x[t, 2]) + (x[t, 0] - x[t, 2]) * (cy - y[t, 2])) / d[t]
+        inn = (w1 >= -1e-9) & (w2 >= -1e-9) & (1.0 - w1 - w2 >= -1e-9)
+        t, w1, w2 = t[inn], w1[inn], w2[inn]
+        zz = w1 * z[t, 0] + w2 * z[t, 1] + (1.0 - w1 - w2) * z[t, 2]
+        yield t, (rr * ncol + cc)[inn], zz
+        k0 = k1
+
+
 def rasterise_layers(p: np.ndarray, floor_ok: np.ndarray, foot_max: np.ndarray,
                      step: float = CELL_M, max_cells: int = MAX_CELLS,
                      max_samples: "float | None" = MAX_SAMPLES,
@@ -193,48 +249,14 @@ def rasterise_layers(p: np.ndarray, floor_ok: np.ndarray, foot_max: np.ndarray,
     terminal never holds 10^8 samples at once)."""
     if not len(p):
         return None
-    xy = p[:, :, :2].reshape(-1, 2)
-    if feet is not None and len(feet):
-        xy = np.concatenate([xy, feet[:, :2]])
-    lo, hi = xy.min(0), xy.max(0)
-    e0, n0, step, ncol, nrow = _grid(lo, hi, step, max_cells)
-    # THE SAMPLE BUDGET: each triangle samples its box's cells, so a plan of
-    # wide ground plates coarsens until :data:`MAX_SAMPLES` cells are read
-    ext = p[:, :, :2].max(1) - p[:, :, :2].min(1)
-    need = float(np.sum((ext[:, 0] / step + 1.0) * (ext[:, 1] / step + 1.0)))
-    if max_samples is not None and need > max_samples:
-        e0, n0, step, ncol, nrow = _grid(lo, hi, step * math.sqrt(need / max_samples),
-                                         max_cells)
+    e0, n0, step, ncol, nrow = plan_grid(p, feet, step, max_cells, max_samples)
     size = nrow * ncol
     top = np.full(size, -np.inf)
     low = np.full(size, np.inf)
     flo = np.full(size, np.inf)
     foot = np.full(size, np.inf)
     tread = np.full(size, -np.inf)
-    x, y, z = p[:, :, 0], p[:, :, 1], p[:, :, 2]
-    d = (y[:, 1] - y[:, 2]) * (x[:, 0] - x[:, 2]) + (x[:, 2] - x[:, 1]) * (y[:, 0] - y[:, 2])
-    c0 = np.maximum(np.ceil((x.min(1) - e0) / step - 0.5).astype(np.int64), 0)
-    c1 = np.minimum(np.floor((x.max(1) - e0) / step - 0.5).astype(np.int64), ncol - 1)
-    r0 = np.maximum(np.ceil((y.min(1) - n0) / step - 0.5).astype(np.int64), 0)
-    r1 = np.minimum(np.floor((y.max(1) - n0) / step - 0.5).astype(np.int64), nrow - 1)
-    nc, nr = c1 - c0 + 1, r1 - r0 + 1
-    live = np.flatnonzero((np.abs(d) > 1e-12) & (nc > 0) & (nr > 0))
-    cnt = (nc * nr)[live]
-    starts = np.r_[0, np.cumsum(cnt)]
-    k0 = 0
-    while k0 < len(live):
-        k1 = max(int(np.searchsorted(starts, starts[k0] + chunk, side="right")) - 1, k0 + 1)
-        t = np.repeat(live[k0:k1], cnt[k0:k1])
-        off = np.arange(len(t)) - np.repeat(starts[k0:k1] - starts[k0], cnt[k0:k1])
-        cc = c0[t] + off % nc[t]
-        rr = r0[t] + off // nc[t]
-        cx, cy = e0 + (cc + 0.5) * step, n0 + (rr + 0.5) * step
-        w1 = ((y[t, 1] - y[t, 2]) * (cx - x[t, 2]) + (x[t, 2] - x[t, 1]) * (cy - y[t, 2])) / d[t]
-        w2 = ((y[t, 2] - y[t, 0]) * (cx - x[t, 2]) + (x[t, 0] - x[t, 2]) * (cy - y[t, 2])) / d[t]
-        inn = (w1 >= -1e-9) & (w2 >= -1e-9) & (1.0 - w1 - w2 >= -1e-9)
-        t, w1, w2 = t[inn], w1[inn], w2[inn]
-        zz = w1 * z[t, 0] + w2 * z[t, 1] + (1.0 - w1 - w2) * z[t, 2]
-        cell = (rr * ncol + cc)[inn]
+    for t, cell, zz in cell_samples(p, e0, n0, step, ncol, nrow, chunk=chunk):
         np.maximum.at(top, cell, zz)
         np.minimum.at(low, cell, zz)
         fl = floor_ok[t]
@@ -243,7 +265,6 @@ def rasterise_layers(p: np.ndarray, floor_ok: np.ndarray, foot_max: np.ndarray,
         np.minimum.at(foot, cell[ft], zz[ft])
         ft &= fl
         np.maximum.at(tread, cell[ft], zz[ft])
-        k0 = k1
     if feet is not None and len(feet):
         fc = np.clip(np.floor((feet[:, 0] - e0) / step).astype(np.int64), 0, ncol - 1)
         fr = np.clip(np.floor((feet[:, 1] - n0) / step).astype(np.int64), 0, nrow - 1)
@@ -469,7 +490,10 @@ def _levels(h: np.ndarray, storey_m: float, min_share: float = 0.1) -> tuple[flo
         if cnt[k] < min_share * len(h):
             break
         if all(abs(float(vals[k]) - w) >= storey_m for w in out):
-            out.append(float(vals[k]))
+            # ``+ 0.0``: a bin holding both -0.0 and 0.0 is named by whichever
+            # the unstable sort left first; one level, ONE value (#2440: the
+            # stage cache names a map by its bytes)
+            out.append(float(vals[k]) + 0.0)
     return tuple(sorted(out))
 
 
@@ -480,6 +504,21 @@ def _floor_plane(h: np.ndarray, storey_m: float) -> float:
     vals, cnt = np.unique(np.round(np.asarray(h) * 2.0) / 2.0, return_counts=True)
     mode = float(vals[int(np.argmax(cnt))])
     return float(np.median(h[np.abs(h - mode) <= SHEET_STEP_M]))
+
+
+def ground_line(y: float, storey: float) -> float:
+    """C1 (12-04i): a raised at-grade floor ``0 < y < storey`` stands over
+    the ground line ``0``; any other ``y`` is kept."""
+    return 0.0 if 0.0 < float(y) < float(storey) else float(y)
+
+
+def root_level(hs: np.ndarray, storey: float = 0.0, dz: float = 0.25) -> tuple[float, int]:
+    """``(y, evidence)`` of a group's seat cells' contact heights ``hs`` (the
+    seat's own read, ``airport/underside_levels`` rule 1): the floor plane's
+    plurality (:func:`_floor_plane`), the evidence counted within ``dz`` of
+    it, then the ground line (C1) applied."""
+    y = round(_floor_plane(hs, 0.0), 3)
+    return round(ground_line(y, storey), 3), int(np.sum(np.abs(hs - y) <= dz))
 
 
 def _summarise(h: np.ndarray, e: np.ndarray, n: np.ndarray, air_feet: np.ndarray,
@@ -519,3 +558,29 @@ def underside(g: Layers, key: _t.Sequence[str], unit: str,
     return UndersideMap(tuple(key), str(unit), g, P, st["e"], st["n"], st["lo"], st["hi"],
                         st["h"], st["kind"], st["levels"], air, _interiors(g, P, st),
                         s["t"], s["t_from"], s["levels"], s["relief"], s["flat"])
+
+
+def _shift(airport: _t.Any, key: tuple, gid: int,
+           ref: "_t.Mapping[int, float] | None") -> float:
+    """The move of map ``key``'s heights into group ``gid``'s frame
+    (``airport/group_frame``, architecture review I1): its water layers'
+    frame ``zero`` less the group's ``P_ref``; 0 with either unread."""
+    w = (getattr(airport, "water", None) or {}).get(key)
+    if ref is None or gid not in ref or w is None or getattr(w, "zero", None) is None:
+        return 0.0
+    return float(w.zero) - float(ref[gid])
+
+
+def framed_map(airport: _t.Any, key: tuple, gid: int,
+               ref: "_t.Mapping[int, float] | None") -> tuple[_t.Any, float]:
+    """``(map, dz)``: underside map ``key`` and the move of its heights into
+    group ``gid``'s ONE frame (``airport/group_frame``, architecture review
+    I1; ``ref`` gid -> ``P_ref``, ``None``: the map's own frame, dz 0) -- a
+    several-family cluster read off its own framed map
+    (``WaterLayers.seat``).  The record's reads and the seat's
+    (``constraints/group_seat``) read one frame."""
+    m = (getattr(airport, "undersides", None) or {}).get(key)
+    if ref is None:
+        return m, 0.0
+    framed = getattr((getattr(airport, "water", None) or {}).get(key), "seat", None)
+    return (framed if framed is not None else m), _shift(airport, key, gid, ref)

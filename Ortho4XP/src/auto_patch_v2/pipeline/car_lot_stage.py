@@ -3,8 +3,8 @@ the last of the last stages (``pipeline/late_stage.run_last_stages``).
 
 A car lot (``classify/car_lot``) is in neither the base map nor the base
 solve (``pipeline/stage_one_map.gap_free``).  It is cut, mapped and solved
-AFTER every other stage — the gap pieces and the pad roads included — with
-every level they gave a CONSTANT, through the same machinery a gap piece
+AFTER every other stage — the pad roads included — with
+every level they gave a CONSTANT, through the same machinery a pad road
 is: the caller's own prefix on the full classification
 (``late_stage.late_derive``), the followers (``late_followers``
 ``lots_only``), the constants by the canonical join (``late_fixed``,
@@ -47,7 +47,7 @@ from .stage_one_map import (
     row_vertices,
 )
 
-__all__ = ["car_lot_cut", "car_lot_solve", "lot_cells"]
+__all__ = ["car_lot_cut", "car_lot_solve", "carry_published", "lot_cells"]
 
 
 def lot_cells(cl) -> list:
@@ -64,8 +64,7 @@ def car_lot_cut(cl, pm_base, law: Law, rules, extra: _t.Sequence = ()) -> tuple[
     rest = _dc.replace(cl, cells=tuple(c for c in cl.cells if not is_car_lot_ref(c.ref)))
     from .late_stage import with_cells
     parts, rep = cut_car_lots(lots, pm_base, law, rules, extra)
-    return with_cells(rest, parts), {"pieces": [], "parts": 0, "knives": 0, "merged": 0,
-                                     "stations": 0, "part_stations": {}, "car_lots": rep}
+    return with_cells(rest, parts), {"car_lots": rep}
 
 
 def _carry_rows(cs: ConstraintSet, pm_from, pm_to) -> tuple[list, int]:
@@ -83,11 +82,12 @@ def _carry_rows(cs: ConstraintSet, pm_from, pm_to) -> tuple[list, int]:
     return out, lost
 
 
-def _carry_published(pm_from, pm_to):
+def carry_published(pm_from, pm_to):
     """``pm_to`` with what the stages before PUBLISHED on their map and no
     derive re-mints — the pad roads' released grades (13e,
-    ``pad_road_released``, by face: same ref, same ring) and the published
-    targets (``preferred_z``, the gap lots' road level, by the canonical
+    ``pad_road_released``, by face: same ref, same ring), the wide places'
+    pairs (``wide_pairs``, by vertex) and the published
+    targets (``preferred_z``, the lot pieces' road level, by the canonical
     join).  MEASURED (KBNA replay, before this): the fresh map dropped
     ``small_roads:-2919#1``'s released grade and the census judged 19 rows
     on it at the road cap."""
@@ -105,7 +105,10 @@ def _carry_published(pm_from, pm_to):
         by_key = {key(pm_to, f): f.id for f in pm_to.faces.values()}
         released = {by_key[k]: rec for fid, rec in released.items()
                     if (k := key(pm_from, pm_from.faces[fid])) in by_key}
-    return _dc.replace(pm_to, preferred_z=pref, pad_road_released=released)
+    to = {v: at.get(tuple(pm_from.vertices[v].xy)) for ab in pm_from.wide_pairs for v in ab}
+    wide = {(min(to[a], to[b]), max(to[a], to[b])): g for (a, b), g in pm_from.wide_pairs.items()
+            if to[a] is not None and to[b] is not None}
+    return _dc.replace(pm_to, preferred_z=pref, pad_road_released=released, wide_pairs=wide)
 
 
 def car_lot_solve(cut, derived: tuple, t_derive: float, airport, law: Law,
@@ -117,10 +120,11 @@ def car_lot_solve(cut, derived: tuple, t_derive: float, airport, law: Law,
     the stage's own records under ``car_lots``."""
     from ..law.tables import design as _design_law
     from ..solve.design import solve_late_stage
-    from .late_stage import BEHIND_STEP, _carry_pin_yield
+    from .connected_pavement import BEHIND_STEP
+    from .late_stage import _carry_pin_yield
     pm_base, z_base = base_solution["pm"], base_solution["z"]
     pm, cs, strips, _hold = derived
-    pm = _carry_published(pm_base, pm)
+    pm = carry_published(pm_base, pm)
     free, frep = late_followers(pm, lots_only=True)
     ident = float(law.tables.emit.identity.min_distinct_spacing_m)
     # the stages before withheld the lots (#2206): no level of theirs
@@ -136,7 +140,7 @@ def car_lot_solve(cut, derived: tuple, t_derive: float, airport, law: Law,
     carried, lost = _carry_rows(base_solution["cs"], pm_base, pm)
     cs_full = ConstraintSet.from_rows([*carried, *cs_stage.rows()])
     out(f"LAST STAGE car lots (#2114 round 2): cut {cut.report['car_lots']}; "
-        f"followers {frep['vertices']} vertices on {frep['gap_faces']} faces "
+        f"followers {frep['vertices']} vertices on {frep['car_lot_faces']} faces "
         f"({frep['held_on_a_leader']} held on a standing ring); join {jrep}; "
         f"rows dropped {dropped}; standing rows carried {len(carried)} (lost {lost})")
     out(f"LAST STAGE car lots follow (P3): {follow['rows']} rows, "
@@ -151,10 +155,10 @@ def car_lot_solve(cut, derived: tuple, t_derive: float, airport, law: Law,
         f"{sum(1 for d in off if d > 0.02)} of {len(off)} (worst {max(off, default=0.0):.3f} m)")
     base_conf = [dict(r) for r in (base_solution.get("hard_conflict") or ())]
     report = {"cut": cut.report, "cl": cut.cl, "followers": frep, "join": jrep,
-              "pad_ramp": {}, "pad_exits": None, "wall_release": {},
+              "runouts": {}, "wall_release": {},
               "stage": {"floor_m": float(law.tables.emit.terrace.pad_terrace_floor_m),
                         "followers": []},
-              "dropped": dropped, "follow": {"rows": 0, "conflicts": [], "declared": []},
+              "dropped": dropped,
               "car_lots": {"cut": cut.report["car_lots"], "follow": follow,
                            "carried_lost": lost},
               "cs": cs_stage, "cs_full": cs_full, "fixed": fixed, "strips": strips,

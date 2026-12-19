@@ -73,10 +73,13 @@ from __future__ import annotations
 # other import because a tool's own ``--help`` carries the house spelling
 # (``Δ``, ``ε``, ``≥``, ``→``) and a Windows console RAISES on those
 # rather than mangling them.  Twin: ``tests/test_console_encoding.py``.
-import os as _o4os, sys as _o4sys                                    # noqa: E402
+import os as _o4os  # noqa: E402
+import sys as _o4sys
+
 _o4sys.path.insert(0, _o4os.path.join(_o4os.path.dirname(_o4os.path.dirname(
     _o4os.path.abspath(__file__))), "src"))
-import O4_Console_Encoding as _o4console                             # noqa: E402
+import O4_Console_Encoding as _o4console  # noqa: E402
+
 _o4console.configure_console_streams()
 
 import argparse
@@ -91,6 +94,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+#: the process's start (``--judge`` prints its total from it)
+_T_START = time.perf_counter()
 sys.path.insert(0, str(ROOT / "src"))
 
 #: THE LANE-LOCAL DATA OVERLAY (issue #156).  Two provider lanes
@@ -361,6 +366,19 @@ def install_capture_state(rec: dict, icao: str, stage: str, source: str,
     return installed
 
 
+def lost_footprints(missing, pack_name: str, fresh_root: str) -> list[str]:
+    """THE BUILDING FOOTPRINTS THIS CAPTURE LOST: of the pack DSFs the load
+    found no footprint sidecar for (``LoadReport.footprints_missing``), those
+    whose sidecar with rings stands under ``fresh_root``, where this capture's
+    own pack refresh has just written it.  A pack with no object building has
+    none there either, so it is never named."""
+    from auto_patch_v2.airport import dsf as _dsf
+    return [p for p in missing
+            if os.path.isfile(q := os.path.join(_dsf.mod_cache_dir(fresh_root, pack_name),
+                                                _dsf.footprint_cache_name(p)))
+            and _dsf.read_footprint_cache(q)]
+
+
 def capture_has_groups(cap: dict) -> bool:
     """IS THIS CAPTURE THE BUILD'S WHOLE PRE-SOLVE HALF? (owner RULINGS
     2026-09-12u, spec \u00a730 (3a)).  A capture written before the pack
@@ -475,8 +493,8 @@ def _capture_guarded(icao: str, out: Path | None, mod_cache_root: str | None = N
     _harness_dir = str(ROOT / "tools" / "harness")
     if _harness_dir not in sys.path:
         sys.path.insert(0, _harness_dir)
-    from build_airport import (arm_shared_repo_protection as _arm,
-                               report_guard_churn as _churn)
+    from build_airport import arm_shared_repo_protection as _arm
+    from build_airport import report_guard_churn as _churn
     _guard, _redirects = _arm(ROOT, work, f"cap_{icao}")
     _guard.__enter__()
     try:
@@ -659,6 +677,19 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
         print(f"  pack dump refresh skipped for {icao}: {exc}")
     t = time.perf_counter()
     airport, _lrep = load_with_report(icao, inputs, law)
+    import O4_File_Names as _FN
+    from auto_patch_v2.airport.load import footprint_warning as _fp_warning
+    if _fp_warning(_lrep):
+        print(f"[{icao}] {_fp_warning(_lrep)}")
+    _lost = lost_footprints(_lrep.footprints_missing, airport.pack.name,
+                            _FN.airport_mod_cache_root())
+    if _lost:
+        raise SystemExit(
+            f"[{icao}] REFUSED: the building footprints of {len(_lost)} pack tile(s) are not "
+            f"under the cache folder this capture reads ({inputs.mod_cache_root}): "
+            + ", ".join(os.path.basename(p) for p in _lost)
+            + " -- their buildings would be missing; copy the pack's "
+              "o4_object_footprints_*.cache there, or leave out --mod-cache-root")
     # THE PACK PARTITION AND THE GROUPS (build.py:288-318, verbatim in
     # kind — the pad law's bodies, feet and abutments, and the feasibility
     # verdict priced against the DEM's own fall, RULINGS 09-11j / 09-11q).
@@ -683,6 +714,8 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     _groups = _derive_groups(_part, _span_max(law), _bank,
                              dem_at=_dem_at, bank_slope=_bank)
     airport = _dc.replace(airport, partition=_part, groups=_groups)
+    airport = _outline_groups(airport, law, icao)
+    airport = _stamp_connectors(airport, law, icao)
     # THE CLUSTERS, beside the partition and the groups (``pipeline/
     # build.py:370-380``, the same call on the same input).  Without them
     # ``Airport.clusters`` is empty in every replay of the capture, so
@@ -693,6 +726,18 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     from auto_patch_v2.planar.cluster import clusters as _derive_clusters
     _cl_t = time.perf_counter()
     airport = _dc.replace(airport, clusters=_derive_clusters(airport, law))
+    # owner RULINGS 2026-10-27t/u (#1201): the walled plates, as
+    # ``pipeline/build.pack_stage`` carries them
+    from auto_patch_v2.airport import walled_plate as _walled_plate
+    airport = _dc.replace(airport, walled_plates=_walled_plate.plates_of(pack_objects))
+    print(f"[{icao}] " + _walled_plate.log_line(icao, airport.walled_plates))
+    from auto_patch_v2.airport.entrance_shade import entrance_pins
+    from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
+    _epins = entrance_pins(airport, pack_objects, ocache, law)
+    airport = attach_wall_reseats(airport, _epins)                # #2099 F2 P4a
+    from auto_patch_v2.airport.wall_shade import attach_wall_shade
+    from auto_patch_v2.classify import load_rules as _load_rules
+    airport = attach_wall_shade(airport, _load_rules().service)   # issue #1633
     # RULINGS 2026-11-25m: the underside maps, as ``pipeline/build.pack_stage``
     # derives them (never cached by a capture)
     from auto_patch_v2.airport import unit_underside as _under
@@ -704,19 +749,17 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     print(_fixed_body.log_line(icao, airport.fixed_bodies))
     from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law)       # issue #516
-    from auto_patch_v2.airport.entrance_shade import entrance_pins
-    from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
-    _epins = entrance_pins(airport, pack_objects, ocache, law)
-    airport = attach_wall_reseats(airport, _epins)                # #2099 F2 P4a
-    from auto_patch_v2.airport.wall_shade import attach_wall_shade
-    from auto_patch_v2.classify import load_rules as _load_rules
-    airport = attach_wall_shade(airport, _load_rules().service)   # issue #1633
     from auto_patch_v2.airport.unit_fence import attach_unit_fences
     airport = attach_unit_fences(airport, _load_rules(), law)      # spec 2068 A2 F1
     from auto_patch_v2.airport.cut_portal import attach_cut_portals
     airport = attach_cut_portals(airport, pack_objects, ocache, law)      # #2120 R2 P1
     from auto_patch_v2.airport.entrance_shade import attach_entrance_shade
     airport = attach_entrance_shade(airport, pack_objects, ocache, law, _epins)   # #1747
+    airport = _floor_shade(icao, airport, pack_objects, ocache, law)
+    from auto_patch_v2.planar.ramp_shade import attach_ramp_shade
+    airport, _n_rs = attach_ramp_shade(airport, pack_objects, ocache, law)  # 12-15f (2)
+    print(f"[{icao}] [ramp-shade] {_n_rs} floorless ramp(s), "
+          f"{0.0 if airport.ramp_shade is None else airport.ramp_shade.area:.0f} m2")
     from auto_patch_v2.airport.deck_routes import attach_deck_routes
     airport, _dr_notes = attach_deck_routes(airport, pack_objects, inputs.osm_root, law,
                                             inputs.radius_deg)        # #2090
@@ -730,14 +773,9 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     from auto_patch_v2.planar.free_bridge import log_line as _fb_line
     airport = attach_free_bridges(airport, pack_objects, ocache, law)     # #2065
     print(_fb_line(icao, airport.free_bridges))
-    from auto_patch_v2.airport import flat_pack as _flat_pack     # flat-pack spec §1
+    from auto_patch_v2.airport import flat_pack as _flat_pack  # flat-pack spec §1
     airport = _dc.replace(airport, flat_pack=_flat_pack.detect(airport, law))
     print(f"[{icao}] " + _flat_pack.log_line(icao, airport.flat_pack))
-    # owner RULINGS 2026-10-27t/u (#1201): the walled plates, as
-    # ``pipeline/build.pack_stage`` carries them
-    from auto_patch_v2.airport import walled_plate as _walled_plate
-    airport = _dc.replace(airport, walled_plates=_walled_plate.plates_of(pack_objects))
-    print(f"[{icao}] " + _walled_plate.log_line(icao, airport.walled_plates))
     # owner RULINGS 2026-11-13i: the terrain models' origin sets, as
     # ``pipeline/build.pack_stage`` carries them
     from auto_patch_v2.airport import terrain_model as _terrain_model
@@ -839,7 +877,6 @@ def network_crosscheck(pm, law, airport) -> dict:
     from auto_patch_v2.constraints.runway_profile import threshold_pins
     from auto_patch_v2.planar.shapes import STATION_KIND, network_faces
     net, _N = network_faces(pm, law)
-    rw = set(law.tables.precedence.runway_family.members)
     taxi = set(law.tables.precedence.taxi_family.members)
     planar_net = {f for f in net if pm.faces[f].role in taxi}
     reach = route_reach(route_graph(pm, law, airport), threshold_pins(pm, law, airport))
@@ -861,11 +898,35 @@ def network_crosscheck(pm, law, airport) -> dict:
     return {"planar": len(planar_net), "reach": len(by_reach), "only_planar": only_planar, "only_reach": only_reach}
 
 
+def _k_reading(rows: list[tuple], base: float) -> tuple[float, float]:
+    """``(largest change of grade in pp per ``base`` metres, its station)``
+    along ridge ``rows`` (``(s, z, ...)``): the grade over ``[s - base, s]``
+    against ``[s, s + base]``, z linear between stations — the K reading
+    of owner RULINGS 2026-12-09a (2) (``rwy_profile.py``'s, per 100 m)."""
+    import bisect
+    pts = sorted((r[0], r[1]) for r in rows)
+    S = [p[0] for p in pts]
+
+    def zat(q: float) -> float:
+        i = min(max(bisect.bisect_left(S, q), 1), len(S) - 1)
+        (sa, za), (sb, zb) = pts[i - 1], pts[i]
+        return za if sb <= sa else za + (zb - za) * (q - sa) / (sb - sa)
+    best = (0.0, 0.0)
+    for q in S:
+        if q - base >= S[0] and q + base <= S[-1]:
+            g = abs(zat(q + base) - 2.0 * zat(q) + zat(q - base)) / base * 100.0
+            best = max(best, (g, q))
+    return best
+
+
 def runway_read(pm, law, airport, z) -> list[dict]:
-    """Per runway with two thresholds: bow, ridge min, z − DEM over the ridge."""
+    """Per runway with two thresholds: bow, ridge min, z − DEM over the
+    ridge, and the K reading (``k_pp``, per ``[design]
+    runway_curve_baseline_m``)."""
     from auto_patch_v2.constraints.precedence import view
     from auto_patch_v2.constraints.runway_profile import ridge_chains
     chains = ridge_chains(view(pm, law))
+    base = float(law.tables.emit.design.runway_curve_baseline_m)
     out = []
     for rw in airport.runways:
         e0, e1 = rw.ends
@@ -886,7 +947,9 @@ def runway_read(pm, law, airport, z) -> list[dict]:
         bow = min(rows, key=lambda r: r[1] - r[2])
         zmin = min(rows, key=lambda r: r[1])
         off = [r[1] - r[3] for r in rows if r[3] is not None]
+        k_pp, k_s = _k_reading(rows, base)
         out.append({"runway": rw.id, "bow_m": round(bow[1] - bow[2], 2), "bow_station_m": round(bow[0]),
+                    "k_pp": round(k_pp, 3), "k_station_m": round(k_s), "k_baseline_m": base,
                     "ridge_min_z": round(zmin[1], 2), "ridge_min_station_m": round(zmin[0]),
                     "z_dem_mean": round(sum(off) / len(off), 2) if off else None,
                     "z_dem_min": round(min(off), 2) if off else None,
@@ -1076,7 +1139,7 @@ def _why_hump(icao, pm, law, airport, cs, z, runway: str, s0: float, s1: float,
     from auto_patch_v2.constraints.precedence import view
     from auto_patch_v2.constraints.runway_profile import ridge_chains
     from auto_patch_v2.model.constraints import Diff, Linear
-    from v2_why_solve import Prepared, bindings, chain_trace, solve_with_pressure, _vname, _row_desc
+    from v2_why_solve import Prepared, _row_desc, _vname, bindings, chain_trace, solve_with_pressure
     hump: list[int] = []
     best = None
     chains = ridge_chains(view(pm, law))
@@ -1179,11 +1242,11 @@ def _generated(pm, law, airport, sol, tops) -> dict:
 
 
 def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
-               strip_rep=None, late_cut: dict | None = None,
+               strip_rep=None,
                late_stage: dict | None = None, cells=(),
                hard_conflict=(), runway_flex=(), agp_report=None, objects=None,
                rebake_plan: bool = False, car_lot_terraces=None,
-               generated_tops=None) -> dict:
+               generated_tops=None, seat_report=None) -> dict:
     """THE BUILD'S EMIT HALF on a replay arm (``pipeline/build.py:780-795``):
     the graded surface, the terrain-edge
     ways and the patch — so a same-frame divergence
@@ -1219,6 +1282,12 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                            # spec 2123 / RULINGS 2026-11-19s: the generated decks
                            # as the build publishes them (``pipeline/emit_stage``)
                            "generated": _generated(pm, law, airport, sol, generated_tops)})
+    # #2434: the fall-away skirt, as ``pipeline/emit_stage`` draws it
+    from auto_patch_v2.emit.fall_skirt import SkirtReport, with_fall_skirt
+    from auto_patch_v2.emit.terrain_edge import edge_lines
+    _skirt = SkirtReport()
+    surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
+    print("    " + _skirt.line(airport.icao))
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE SHORE WELD + §39 (iii) THE SUB-SPACING MERGE — the build's
     # last two passes before ``write_patch`` (``pipeline/build.py``).  They
@@ -1226,8 +1295,12 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     # arm emitted every sub-spacing vertex the build merges (SPJC 108 extra
     # vertices, 13 on plateau rings; KCLT 307 + 2,381 row-side values off
     # the build), so an ``--emit`` arm never reproduced its own build.
-    from auto_patch_v2.emit.osm_adapter import (WeldReport, merge_sub_spacing,
-                                                shore_edges_of, weld_to_shore)
+    from auto_patch_v2.emit.osm_adapter import (
+        WeldReport,
+        merge_sub_spacing,
+        shore_edges_of,
+        weld_to_shore,
+    )
     wrep = WeldReport()
     shore = shore_edges_of(airport.dem, surf_out)
     surf_out = weld_to_shore(surf_out, law, shore, wrep)
@@ -1251,8 +1324,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     from auto_patch_v2.geom.water_level import shore_edge_records
     pub["shore_edges"] = shore_edge_records(airport.dem, shore)
     from auto_patch_v2.pipeline.publication import gap_pieces
-    _gap_records = gap_pieces(late_cut, cells)
-    if late_cut is not None or _gap_records:
+    _gap_records = gap_pieces(cells)
+    if _gap_records:
         pub["gap_pieces"] = _gap_records
     if late_stage is not None:
         from auto_patch_v2.pipeline.publication import late_stage as _late_stage
@@ -1265,24 +1338,9 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     _touch = _pad_touch(cells, law, pm)
     if _touch:
         pub["pad_touch"] = _touch
-    # OWNER RULINGS 2026-10-02ag (2) (#100): the vertices the strip tie is
-    # withdrawn under (road cap governs) — the census reads the same set
-    from auto_patch_v2.law.tables import airside_stage_roles as _asr
-    rc_vs = pm.road_cap_vertices(_asr(law))
-    if rc_vs:
-        _to_ll_rc = airport.frame.transformers()[1]
-        pub["road_cap_governs"] = [list(_to_ll_rc(*pm.vertices[v].xy))
-                                   for v in sorted(rc_vs)]
-    # OWNER RULINGS 2026-10-15j: the end-area lip the end laws yield on
-    from auto_patch_v2.pipeline.publication import end_profile_yields as _epy
-    _lip = _epy(pm, law, airport)
-    if _lip:
-        pub["end_profile_yields"] = _lip
-    wedges = getattr(pm, "natural_shore_wedges", ()) or ()
-    if wedges:
-        _to_ll = airport.frame.transformers()[1]
-        pub["natural_shore"] = [[list(_to_ll(x, y)) for x, y in ring]
-                                for ring in wedges]
+    # the readers' withdrawals, as ``pipeline/emit_stage`` publishes them
+    from auto_patch_v2.pipeline.publication import end_exemptions
+    pub.update(end_exemptions(pm, law, airport))
     header = {"o4_apt_dat": airport.pack.apt_dat_path, "o4_pack": airport.pack.name,
               "o4_replay": "v2_solve_replay"}
     paths = write_patch(surf_out, law, emit_dir, walled.published(pub), header,
@@ -1291,8 +1349,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
           f"{time.perf_counter() - t:.1f} s")
     if objects:
         from auto_patch_v2.pipeline.rebake_inputs import _rebake_inputs
-        got = _rebake_inputs(pm, law, surf, airport, objects, agp_report=agp_report)
-        _under_seat_line(icao, law, surf, airport, objects, got)
+        got = _rebake_inputs(pm, law, surf, airport, objects, agp_report=agp_report,
+                             seat_report=seat_report)
         (emit_dir / f"{icao}.authored_seats.json").write_text(json.dumps(
             sorted(got.get("authored_seats", ()), key=lambda r: str(r.get("id"))),
             indent=0, default=str), encoding="utf-8")
@@ -1313,33 +1371,13 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                         partition=getattr(airport, "partition", None),
                         authored_seats=got.get("authored_seats", ()),
                         free_decks=got.get("free_decks"),
-                        perimeters=got.get("perimeters", ()))
+                        perimeters=got.get("perimeters", ()),
+                        group_seats=got.get("group_seats", ()),
+                        group_records=got.get("group_records", ()))
             _out = emit_dir / PLAN_FILENAME.format(icao=icao)
             _out.write_text(_p.to_json(), encoding="utf-8")
             print(f"    rebake plan -> {_out}")
     return {"patch": str(paths.patch), "surface": surf_out}
-
-
-def _under_seat_line(icao, law, surf, airport, objects, got) -> None:
-    """RULINGS 2026-11-25m (4): the units ``airport/underside_seat`` wrote
-    whole (and the ones S3 admitted but it refused), one line each."""
-    from auto_patch_v2.airport import underside_seat as _us
-    from auto_patch_v2.airport.open_frame_seat import TOUCH_M
-    from auto_patch_v2.airport.placement_read import pads_rims_from_graded_doc
-    if not getattr(airport, "undersides", None):
-        return
-    mine = {str(r["id"]) for r in got.get("authored_seats", ()) if r.get("seat") == _us.SEAT}
-    taken = (set(got.get("exclude", ())) | {str(r.get("id")) for r in got.get(
-        "authored_seats", ())} | set(got.get("tunnel_objects") or ())) - mine
-    _r, rep = _us.seat_records(airport, pads_rims_from_graded_doc(surf.to_dict())[0],
-                               objects, taken, TOUCH_M, float(
-                                   law.tables.structures.building_pad.low_level_min_step_m))
-    print(_us.log_line(icao, rep))
-    for r in rep:
-        print(f"    {r['verdict']:<10} {str(r['unit'])[:40]:<40} {r['row']} rows {r['rows']} "
-              f"pad {r['pad']} D {r['D']} t {r['t']} base {r['base']} -> "
-              + (f"z0 {r['z0']} riders {r['riders']}" if 'z0' in r and 'refused' not in r
-                 else f"refused: {r.get('refused')}"))
 
 
 def reclassify(pkl: Path, rule: dict[str, object],
@@ -1700,9 +1738,11 @@ def stage1_population(pkl: Path, drop: list[str], out: Path,
     from auto_patch_v2.law import Law
     from auto_patch_v2.solve.design import assemble, stage_split
     from auto_patch_v2.solve.design_report import DesignReport
-    from auto_patch_v2.solve.design_roles import (airside_stage_roles,
-                                                  airside_stage_vertices,
-                                                  ruling_head)
+    from auto_patch_v2.solve.design_roles import (
+        airside_stage_roles,
+        airside_stage_vertices,
+        ruling_head,
+    )
     from auto_patch_v2.solve.rows import _face_triangles
     t0 = time.perf_counter()
     if from_capture:
@@ -2078,7 +2118,8 @@ def stage1_diff(a: Path, b: Path, movers: Path | None, json_out: Path | None,
     return 0
 
 
-def pad_read(icao: str, pm, law, airport, sites: list[tuple[float, float]]) -> dict:
+def pad_read(icao: str, pm, law, airport, sites: list[tuple[float, float]],
+             cells=()) -> dict:
     """THE PAD READ of a re-run arrangement (lane ``spjcpads``, issues #3 /
     #4, RULINGS 2026-09-23a): what the planar stage made of the building
     pads, read off the MAP (not the mint) so it is what the solve sees.
@@ -2096,10 +2137,10 @@ def pad_read(icao: str, pm, law, airport, sites: list[tuple[float, float]]) -> d
     * per ``--site``: the face under the point, and for a pad the WHOLE
       ref — faces, area — because a pad is a ref, not a face.
     Prices no law; solves nothing."""
-    from shapely.geometry import Point
     from auto_patch_v2.constraints.cluster_pad import pad_cluster_mismatch
     from auto_patch_v2.law.tables import rolled_on_roles
     from auto_patch_v2.planar.index import face_polygon
+    from shapely.geometry import Point
     rolled = rolled_on_roles(law)
     polys = {fid: face_polygon(pm, fid) for fid in pm.faces}
     bref: dict[str, list[int]] = {}
@@ -2171,6 +2212,59 @@ def pad_read(icao: str, pm, law, airport, sites: list[tuple[float, float]]) -> d
             print(f"[{icao}] PAD READ site {lat},{lon}: {row}")
         if not hit:
             print(f"[{icao}] PAD READ site {lat},{lon}: no face")
+        near = sorted((round(g.distance(P), 1), str(pm.faces[fid].ref), round(g.area, 1))
+                      for fid, g in polys.items()
+                      if pm.faces[fid].role == "building" and g.distance(P) <= 60.0)
+        for d, ref, a in near[:24]:
+            print(f"[{icao}] PAD READ site {lat},{lon}: {d:5.1f} m {ref} {a:,.1f} m2")
+    # the site group's PIECE TABLE (pads review 2026-12-15 §4 stage 2) and
+    # the faces each piece lies under
+    for ln in site_seat_lines(airport, law, None, sites):
+        print(f"[{icao}] PAD READ {ln}")
+    for ln in piece_face_lines(pm, polys, airport, sites, cells):
+        print(f"[{icao}] PAD READ {ln}")
+    return out
+
+
+def piece_face_lines(pm, polys: dict, airport, sites, cells=()) -> list[str]:
+    """Per level / sheet piece of a group within 60 m of a ``--site``: the
+    face refs it lies under (m2 by ref and role) -- where the piece table's
+    plan went in the arrangement -- and the classified pads (``cells``)."""
+    from collections import defaultdict
+
+    from shapely.geometry import Point, Polygon
+    from shapely.ops import unary_union
+    from shapely.strtree import STRtree
+    to_xy = airport.frame.entry()
+    fids = list(polys)
+    tree = STRtree([polys[f] for f in fids])
+    out = []
+    for rec in getattr(airport, "group_records", None) or ():
+        for p in getattr(rec, "pieces", ()) or ():
+            if p.kind == "root":
+                continue
+            P = unary_union([Polygon([to_xy(lo, la) for la, lo in r]).buffer(0)
+                             for r in p.rings if len(r) >= 3])
+            if not any(P.distance(Point(to_xy(lon, lat))) <= 60.0 for lat, lon in sites):
+                continue
+            by = defaultdict(float)
+            for k in tree.query(P, predicate="intersects"):
+                f = pm.faces[fids[int(k)]]
+                by[(f.role, str(f.ref))] += polys[fids[int(k)]].intersection(P).area
+            top = sorted(by.items(), key=lambda kv: -kv[1])[:8]
+            free = P.area - sum(by.values())
+            out.append(f"g{rec.gid} {p.kind} y {p.y:+.3f} {P.area:,.0f} m2 under: " + ", ".join(
+                f"{r}:{ref} {a:,.0f}" for (r, ref), a in top) + f"; under no face {free:,.0f}")
+            cby = defaultdict(float)
+            for cc in cells or ():
+                ref = str(getattr(cc, "ref", "")) or str(getattr(cc, "role", "?"))
+                q = Polygon(cc.ring, getattr(cc, "holes", None) or None).buffer(0)
+                if q.intersects(P):
+                    cby[ref] += q.intersection(P).area
+            if cby:
+                out.append(f"g{rec.gid} {p.kind} y {p.y:+.3f} classified cells under it: "
+                           + ", ".join(f"{r} {a:,.0f}" for r, a in
+                                       sorted(cby.items(), key=lambda kv: -kv[1])[:10]))
     return out
 
 
@@ -2246,39 +2340,213 @@ def _write_planar_only(res: dict, out: Path) -> None:
     print(f"[{res['icao']}] planar map (unsolved) -> {out}")
 
 
-def replay_problem(pkl: Path, resume: str, drop: list[str],
-                   design_weights: dict | None = None,
-                   chord_fill: tuple[str, ...] = (),
-                   placement: dict | None = None,
-                   sites: list[tuple[float, float]] | None = None,
-                   pad_read_only: bool = False, shape_dump: Path | None = None,
-                   rim_diagnostics: bool = False, late: dict | None = None,
-                   gap_free: bool = False, rule: dict | None = None,
-                   hand_role: dict | None = None, prefix_twice: str | None = None) -> dict:
-    """THE REPLAY'S OWN PROBLEM, up to and including the constraint set —
-    the prelude ``--replay`` and ``--stage1-dump`` SHARE (a second copy of
-    it is the census-wrapper defect, RULINGS ``7e90032``): the capture, the
-    re-node reading, the channel backfills, the clusters, the target
-    channels in ``pipeline/build.py``'s order, the shape stage, the
-    ``[design]`` arm and ``shape_constraints`` with ``--drop-generator``
-    applied.  It solves nothing."""
-    import numpy as np  # noqa: F401  (the prelude's imports are the replay's)
-    from auto_patch_v2.airport.road_profile import preferred_road_z
+def _stamp_connectors(airport, law, icao: str):
+    """THE ONE CONNECTOR VERDICT stamped on the partition, as
+    ``pipeline/build.py`` stamps it (unit-platform spec §2): a capture never
+    carried it, so a replay's ``footprint_view.cut_view`` (GroupSeat, the
+    rebake plan's ``connectors`` for the object stage) read no connector CUT
+    while the build cuts them (lane lb1b 2026-12-04, HECA).  Derived on the
+    capture's own DEM (``planar.cluster.connector_verdicts``, the call the
+    captured clusters were read with); a stamped capture keeps its stamp."""
+    part = getattr(airport, "partition", None)
+    if part is None or getattr(part, "connectors", None) is not None:
+        return airport
+    from auto_patch_v2.planar.cluster import connector_verdicts
+    got = connector_verdicts(airport, law)
+    print(f"[{icao}] [connectors] {len(got)} connector(s): "
+          f"{sum(1 for v in got if v.solid)} SOLID, "
+          f"{sum(1 for v in got if not v.solid)} CUT (stamped on the partition)")
+    return _dc.replace(airport, partition=_dc.replace(part, connectors=got))
+
+
+def terrain_model_objects(airport) -> tuple:
+    """The captured ``Airport.terrain_models`` rows ``(id, path, model,
+    lift)`` as the objects ``outline_groups.labels`` reads (``.id``,
+    ``.terrain_model``), so a replay names the terrain models the build
+    names."""
+    from types import SimpleNamespace
+    return tuple(SimpleNamespace(id=r[0], terrain_model=r[2])
+                 for r in getattr(airport, "terrain_models", ()) or ()
+                 if r[2] is not None)
+
+
+def _outline_groups(airport, law, icao: str):
+    """THE OUTLINE GROUPS on the captured partition, as ``pipeline/build.py``
+    stamps them (RULINGS 2026-12-13a/d, ``airport/outline_groups``): a
+    capture read before them is drawn here, its terrain models (the
+    captured ``Airport.terrain_models`` rows) left out as the build leaves
+    them out (``pack_partition._footprint``; one-pad review 2026-12-15 §0);
+    the links are split on the capture's own DEM and their verdicts
+    stamped, replacing a capture's older connector stamp."""
+    part = getattr(airport, "partition", None)
+    fv = getattr(part, "footprint", None)
+    if part is None:
+        return airport
+    from auto_patch_v2.airport import outline_groups as _og
+    if getattr(fv, "outline", None) is None:
+        from auto_patch_v2.airport import frame_entry as _fe
+        from auto_patch_v2.airport.obj8 import ResourceCache
+        cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m,
+                              _fe.quantum(law))
+        ground = terrain_model_objects(airport)
+        fv = _og.labels(airport, part.units, ground, cache, law)
+        print(f"[{icao}] [outline groups] drawn on the capture ({fv.seconds:.1f} s; "
+              f"{len(ground)} terrain model(s) left out)")
+    fv, got = _og.split_links(airport, fv, law)
+    print(f"[{icao}] [connectors] {len(fv.outline.links)} link(s) read, {len(got)} cut "
+          f"(outline groups, stamped on the partition)")
+    for ln in link_lines(fv.outline, airport.frame):
+        print(f"[{icao}] [connectors]   {ln}")
+    for v in got:
+        if getattr(v, "line_node", False):
+            print(f"[{icao}] [connectors]   LINE NODE {v.resource} ({len(v.pids)} parts; rule I)")
+    for g, fams in getattr(fv, "merged", ()) or ():
+        print(f"[{icao}] [identity] g{g}: one model's pieces joined its groups "
+              f"({', '.join(fams[:8])}; RULINGS 2026-12-18b (3))")
+    return _dc.replace(airport, partition=_dc.replace(part, footprint=fv, connectors=got))
+
+
+def link_lines(outline, frame) -> list[str]:
+    """THE LINK TABLE (pads review 2026-12-15 §4 stage 1 (3)): per link the
+    group it was read in, where, each building's need, its own need, its
+    BODY area raised / carried / other and the verdict (cut, joined, or
+    sunk: a trench, joined, its cells gone)."""
+    g = outline.grid
+    to_ll = frame.transformers()[1]
+
+    def f(v):
+        return "-" if v is None else f"{v:+.2f}"
+    out = []
+    for gid, q in outline.links:
+        e, n = g.centre(q.at[0], q.at[1], g.step)
+        lat, lon = to_ll(float(e), float(n))
+        body, up, on = getattr(q, "body_m2", (0.0, 0.0, 0.0))
+        verdict = "cut" if q.split else "sunk" if getattr(q, "sunk", False) else "joined"
+        col = getattr(q, "column", ()) or ()
+        cs = (f", columns {col[0]} cells stand {col[1]:.2f} supports {col[2]:.2f} "
+              f"piers {col[3]} (median {col[4]:.0f} m2)" if col else "")
+        # rule H (guideway misses spec 2026-12-17): the elevated runs between
+        # ground stretches, ``length/piers/share`` and G for a guideway run
+        runs = col[5] if len(col) > 5 else ()
+        if runs:
+            cs += ", runs " + " ".join(f"{a:.0f}m/{b}/{c:.2f}{'G' if e else ''}"
+                                       for a, b, c, _d, e in runs)
+        out.append(f"g{gid} link at {lat:.6f},{lon:.6f}: needs {f(q.need_a)} / {f(q.need_b)}, "
+                   f"own {f(getattr(q, 'need', None))}, gap {q.gap_m:.0f} m, BODY {body:,.0f} m2 "
+                   f"(raised {up:,.0f}, carried {on:,.0f}, other {body - up - on:,.0f}){cs}: "
+                   f"{verdict}{' GUIDEWAY' if getattr(q, 'guideway', False) else ''}")
+    return out
+
+
+#: how far (link-grid cells) a ``--site`` may stand off a group's outline
+#: for the seat table to name that group
+_SITE_REACH_CELLS = 40
+
+
+def site_seat_lines(airport, law, seats, sites) -> list[str]:
+    """THE SEAT TABLE at each ``--site`` (pads review 2026-12-15 §4 stage 1
+    (3)): the group whose outline holds the site, its seat source, stations
+    and zero, and its PIER SHARE -- the share of its root-level stations
+    under bodies carried over their zero (a deck on piers, plate over a
+    storey; ``outline_support``) -- report only."""
+    import numpy as np
+    from auto_patch_v2.airport.outline_support import reader
+    from auto_patch_v2.constraints.group_pads import LEVEL_DZ
+    from auto_patch_v2.constraints.group_seat import _cells
+    from auto_patch_v2.law.tables import storey_m
+    out = getattr(getattr(getattr(airport, "partition", None), "footprint", None),
+                  "outline", None)
+    if out is None or not sites:
+        return []
+    g = out.grid
+    to_xy = airport.frame.transformers()[0]
+    by = {int(s["gid"]): s for s in seats or ()}
+    recs = {int(r.gid): r for r in getattr(airport, "group_records", None) or ()}
+    maps = getattr(airport, "undersides", None) or {}
+    support = reader(getattr(out, "support", ()))
+    lines = []
+    for lat, lon in sites:
+        e, n = to_xy(lon, lat)
+        r, c = (int(v) for v in g.cells(e, n, g.step))
+        hit, best = None, _SITE_REACH_CELLS + 1.0
+        for gid in sorted(out.masks):
+            r0, c0, h, w, _b = out.masks[gid]
+            if not (r0 - best <= r < r0 + h + best and c0 - best <= c < c0 + w + best):
+                continue
+            rr, cc = np.nonzero(out.mask(gid)[2])
+            d = float(np.min(np.hypot(rr + r0 - r, cc + c0 - c))) if len(rr) else best
+            if d < best:
+                hit, best = gid, d
+        if hit is None:
+            lines.append(f"site {lat},{lon}: no group outline within "
+                         f"{_SITE_REACH_CELLS * g.step:.0f} m")
+            continue
+        st, rec = by.get(hit), recs.get(hit)
+        share = "-"
+        if rec is not None and support is not None and rec.root_y is not None:
+            cs = [_cells(maps[k]) for k in getattr(rec, "under_keys", ()) or () if k in maps]
+            if cs:
+                ce, cn, cy = (np.concatenate(a) for a in zip(*cs, strict=True))
+                at = np.abs(cy - float(rec.root_y)) <= LEVEL_DZ
+                rr, cc = g.cells(ce[at], cn[at], g.step)
+                _bd, _up, on = support(rr, cc)
+                k = int(at.sum())
+                share = f"{int((on > storey_m(law)).sum())}/{k}" if k else "0/0"
+        lines.append(f"site {lat},{lon}: g{hit} ({best * g.step:.0f} m off its outline) " + (
+            f"seat {st['source']} z0 {st['z0']} stations {st.get('stations')} "
+            f"parts {len(st.get('pids') or ())}" if st else "no seat")
+            + f"; root y {getattr(rec, 'root_y', None)}; pier share {share}")
+        lines += [f"  g{hit} piece {p.kind} y {p.y:+.3f}"
+                  + (f"..{p.y_floor:+.3f}" if p.y_floor != p.y else "")
+                  + f" {p.area_m2:,.0f} m2 at {p.at[0]:.6f},{p.at[1]:.6f}"
+                  for p in getattr(rec, "pieces", ()) or ()]
+    return lines
+
+
+def _floor_shade(icao: str, airport, objects, cache, law):
+    """``airport`` with the structure floors' ground (spec
+    pack-pads-beyond-gate-20261215 R4, ``planar/floor_shade``), as
+    ``pipeline/build.pack_stage`` attaches it beside the entrance shade."""
+    from auto_patch_v2.planar.floor_shade import attach_floor_shade
+    _t0 = time.perf_counter()
+    airport = attach_floor_shade(airport, objects, cache, law)
+    _fs = airport.floor_shade
+    print(f"[{icao}] [floor-shade] {len(airport.floor_frame_ids)} frame row(s), "
+          f"{0.0 if _fs is None else _fs.area:.0f} m2 ({time.perf_counter() - _t0:.1f} s)")
+    return airport
+
+
+def _group_records(icao: str, airport, law, always: bool = False):
+    """``airport`` with its group records (spec beta12-seating-core §2.2,
+    ``airport/group_record``) built under the current tree, as
+    ``pipeline/build.pack_stage`` builds them: ALWAYS on an early resume (the
+    clusters and maps they read were just re-derived), else only for a
+    capture that carries none."""
+    if not always and getattr(airport, "group_records", None) is not None:
+        return airport
+    if getattr(airport, "water", None) is None:
+        return airport
+    from auto_patch_v2.airport import group_record as _grec
+    airport, _gst = _grec.attach_group_records(airport, law)
+    print(f"[{icao}] " + _grec.log_line(icao, airport.group_records, _gst))
+    # spec pack-pads-beyond-gate-20261215 §4 bar 5: building groups with no outline
+    _ol = getattr(getattr(getattr(airport, "partition", None), "footprint", None), "outline", None)
+    if _ol is not None:
+        _bld = [r.gid for r in airport.group_records if r.cls == "building"]
+        _no = [g for g in _bld if g not in _ol.masks]
+        print(f"[{icao}] [outline coverage] building groups {len(_bld)}, "
+              f"without an outline {len(_no)}: {_no[:20]}")
+    return airport
+
+
+def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
+    """THE REPLAY'S PRELUDE (split from :func:`replay_problem`, #2440): the
+    capture read, its channel backfills and every re-derivation the current
+    tree makes before classify -- the part ``--judge`` keeps as ONE record
+    (``replay_judge.prelude_load``).  Returns the names ``replay_problem``
+    goes on with."""
     from auto_patch_v2.law import Law
-    from auto_patch_v2.pipeline.build import displacement_by_role
-    from auto_patch_v2.pipeline.shapes import joint_steps, shape_constraints, shape_stage
     from auto_patch_v2.planar.build import build as build_planar
-    from auto_patch_v2.solve import Options
-    from auto_patch_v2.solve import solve_design
-    # REFUSED BEFORE THE (multi-GB) CAPTURE IS READ: a pad key is read at
-    # classify / planar, so a replay-time ``--placement`` arm — and the
-    # ``--pad-read`` of the arrangement — is honest only when the replay
-    # re-runs that stage.  A later resume re-uses the captured map and the
-    # override would be silently inert.
-    if (placement or pad_read_only or rim_diagnostics) and resume not in ("classify", "planar"):
-        raise SystemExit("--placement / --pad-read / --rim-diagnostics at replay need --from "
-                         "classify or --from planar (a later resume re-uses "
-                         "the captured arrangement and cannot see the key)")
     if isinstance(pkl, dict):
         # ``--replay-cache`` (issue #844): the capture's front half, served
         # from the stage cache in this process — no pickle was written
@@ -2359,6 +2627,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         print(f"[{icao}] capture predates §46's input quantum — this replay's "
               f"ENTRY projections are EXACT (the pre-§46 law), not "
               f"{_iq(law):g} m")
+    airport = _outline_groups(airport, law, icao)
+    airport = _stamp_connectors(airport, law, icao)
     # A CAPTURE PREDATING THE CLUSTERS derives them HERE, off its own
     # partition, and says so — the same "the publisher derives the
     # channel in the replay anyway" rule as the PlanarMap backfill above.
@@ -2396,7 +2666,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
     if getattr(airport, "undersides", None) is None and resume not in ("classify", "planar"):
         # RULINGS 2026-11-25m: a capture older than the underside maps
         # derives them here, as ``pipeline/build.pack_stage`` does (the
-        # object seat reads them, ``airport/underside_seat``)
+        # group seat and the perimeters read them)
         from auto_patch_v2.airport import frame_entry as _fe0
         from auto_patch_v2.airport import unit_underside as _under0
         from auto_patch_v2.airport.obj8 import ResourceCache as _RC0
@@ -2453,6 +2723,14 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         from auto_patch_v2.airport.entrance_shade import attach_entrance_shade
         airport = attach_cut_portals(airport, _objs, _ocache, law)
         airport = attach_entrance_shade(airport, _objs, _ocache, law, _epins)
+        airport = _floor_shade(icao, airport, _objs, _ocache, law)
+        # RULINGS 2026-12-15f (2): the floorless ramps leave every pad,
+        # re-read every early resume (a capture older than ``Airport.
+        # ramp_shade`` carries none), in the build's order
+        from auto_patch_v2.planar.ramp_shade import attach_ramp_shade
+        airport, _n_rs = attach_ramp_shade(airport, _objs, _ocache, law)
+        print(f"[{icao}] [ramp-shade] {_n_rs} floorless ramp(s), "
+              f"{0.0 if airport.ramp_shade is None else airport.ramp_shade.area:.0f} m2")
         # #1971: the deck stacks, RE-DERIVED every replay from the ways as
         # mapped (``Airport.osm_ways_mapped``), so ``--from classify``
         # iterates on the derivation without a new capture
@@ -2478,6 +2756,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         print(_fb_line(icao, airport.free_bridges, time.perf_counter() - _fb_t))
         for _n in _fb_notes:
             print(f"[{icao}]   [free-bridge] {_n}")
+    if resume != "classify":
+        airport = _group_records(icao, airport, law, always=resume == "planar")
     if resume == "classify":
         # spec 2123 B: the generated road bridges' spans leave the pavement
         # sources before classify, as ``pipeline/build`` does (a no-op on a
@@ -2499,7 +2779,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         # re-runs the CLASSIFY stage under the current tree, printing the
         # cluster-outline counters the sidecar publishes, then the planar
         # map as ``--from planar`` does.  Seconds against a capture.
-        from auto_patch_v2.classify import classify as _classify, load_rules as _load_rules
+        from auto_patch_v2.classify import classify as _classify
+        from auto_patch_v2.classify import load_rules as _load_rules
         from auto_patch_v2.classify.evidence import CLUSTER_PADS as _CP
         from auto_patch_v2.planar.cluster import WHY as _WHY
         from auto_patch_v2.planar.cluster import clusters as _derive_clusters
@@ -2507,13 +2788,110 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         airport = _dc.replace(airport, clusters=_derive_clusters(airport, law))
         print(f"[{icao}] clusters re-derived under the current tree: "
               f"{len(airport.clusters)} ({time.perf_counter() - _ct:.0f} s) {dict(_WHY)}")
+        # the underside maps are PER CLUSTER (RULINGS 2026-11-25m): the
+        # captured ones were read off the capture tree's clusters, so a
+        # cluster-law arm re-reads them too (#2383), as ``pipeline/build``
+        from auto_patch_v2.airport import frame_entry as _fe1
+        from auto_patch_v2.airport import unit_underside as _under1
+        from auto_patch_v2.airport.obj8 import ResourceCache as _RC1
+        airport, (_us1, _st1) = _under1.attach_undersides(
+            airport, law, _RC1(law.tables.structures.basin.min_solid_thickness_m,
+                               _fe1.quantum(law)), cached=False)
+        print(_under1.log_line(icao, airport.undersides, _us1, _st1))
+        airport = _group_records(icao, airport, law, always=True)
+    return {"icao": icao, "airport": airport, "cl": cl, "pm": pm, "stage": stage,
+            "inputs": inputs, "overlay": _overlay, "law": law, "t0": t0,
+            "ocache": _ocache, "objs": _objs, "orep": _orep}
+
+
+def replay_problem(pkl: Path, resume: str, drop: list[str],
+                   design_weights: dict | None = None,
+                   chord_fill: tuple[str, ...] = (),
+                   placement: dict | None = None,
+                   sites: list[tuple[float, float]] | None = None,
+                   pad_read_only: bool = False, shape_dump: Path | None = None,
+                   rim_diagnostics: bool = False, late: dict | None = None,
+                   gap_free: bool = False, rule: dict | None = None,
+                   hand_role: dict | None = None, prefix_twice: str | None = None,
+                   judge_cache: Path | None = None) -> dict:
+    """THE REPLAY'S OWN PROBLEM, up to and including the constraint set —
+    the prelude ``--replay`` and ``--stage1-dump`` SHARE (a second copy of
+    it is the census-wrapper defect, RULINGS ``7e90032``): the capture, the
+    re-node reading, the channel backfills, the clusters, the target
+    channels in ``pipeline/build.py``'s order, the shape stage, the
+    ``[design]`` arm and ``shape_constraints`` with ``--drop-generator``
+    applied.  It solves nothing.  ``judge_cache`` (``--judge``, issue #2440):
+    classify, the planar map and the ribbon-free prefix go through the
+    judge's stage cache (``tools/replay_judge.judge_cache``), keyed as the
+    build keys them, so a repeat judge on unchanged code serves them."""
+    import numpy as np  # noqa: F401  (the prelude's imports are the replay's)
+    from auto_patch_v2.airport.road_profile import preferred_road_z
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.pipeline.build import displacement_by_role
+    from auto_patch_v2.pipeline.shapes import joint_steps, shape_constraints, shape_stage
+    from auto_patch_v2.planar.build import build as build_planar
+    from auto_patch_v2.solve import Options, solve_design
+    # REFUSED BEFORE THE (multi-GB) CAPTURE IS READ: a pad key is read at
+    # classify / planar, so a replay-time ``--placement`` arm — and the
+    # ``--pad-read`` of the arrangement — is honest only when the replay
+    # re-runs that stage.  A later resume re-uses the captured map and the
+    # override would be silently inert.
+    if (placement or pad_read_only or rim_diagnostics) and resume not in ("classify", "planar"):
+        raise SystemExit("--placement / --pad-read / --rim-diagnostics at replay need --from "
+                         "classify or --from planar (a later resume re-uses "
+                         "the captured arrangement and cannot see the key)")
+    _fc, _fc_in, _cl_served = None, {}, None     # --judge: the stage cache
+    _pre = None
+    _judged = judge_cache is not None and resume == "classify" and not isinstance(pkl, dict)
+    if _judged:
+        # --judge (#2440): the prelude served whole when the capture, the
+        # tree and the arms are the ones it was recorded under
+        from replay_judge import prelude_load
+        _pre = prelude_load(judge_cache, pkl, {"placement": placement})
+    if _pre is None:
+        if _judged:
+            from replay_judge import code_witness, prelude_save, said
+            _w0 = code_witness()
+            with said() as _said:
+                _pre = _replay_prelude(pkl, resume, placement)
+            prelude_save(judge_cache, pkl, {"placement": placement}, _pre, _said, before=_w0)
+        else:
+            _pre = _replay_prelude(pkl, resume, placement)
+    icao, airport, cl, pm, stage, inputs = (
+        _pre[k] for k in ("icao", "airport", "cl", "pm", "stage", "inputs"))
+    _overlay, law, t0 = _pre["overlay"], _pre["law"], _pre["t0"]
+    _ocache, _objs, _orep = _pre["ocache"], _pre["objs"], _pre["orep"]
+    if resume == "classify":
+        from auto_patch_v2.classify import classify as _classify
+        from auto_patch_v2.classify import load_rules as _load_rules
+        from auto_patch_v2.classify.evidence import CLUSTER_PADS as _CP
         _ct = time.perf_counter()
         # ``--rule`` arms the re-run CLASSIFY stage too (a classify law key
         # as the one variable of a ``--from classify`` matched pair)
         _crules = _rules_override(_load_rules(), rule) if rule else _load_rules()
         if rule:
             print(f"[{icao}] REPLAY ARM [rules] {rule}")
-        cl = _classify(airport, law, _crules, cache=_ocache)
+        if judge_cache is not None:
+            # --judge (#2440): classify through the stage cache, as the build
+            from auto_patch_v2.pipeline import front_cache as _front
+            from replay_judge import judge_cache as _judge_cache
+            from replay_judge import without_clocks as _without_clocks
+            # the outline groups' clock is no input (a capture's partition is
+            # named by its value, #2440)
+            airport = _without_clocks(airport)
+            _fc = _judge_cache(icao, airport, law, judge_cache, _objs, _orep,
+                               pack=_pre.get("pack_name"))
+            airport = _fc.airport(airport)
+            _fc.window(True)
+            _fc_in = _fc.common_inputs(_crules, _ocache)
+            cl, _side = _fc.run(
+                "classify", {**_fc_in, "airport": _fc.airport_digest(airport)},
+                lambda lw: (_classify(airport, lw, _crules, cache=_ocache),
+                            _front.classify_side_state()), as_served=True)
+            _front.install_classify_side_state(_side)
+            _cl_served = cl
+        else:
+            cl = _classify(airport, law, _crules, cache=_ocache)
         # spec 2123 B3: the span cut, as ``pipeline/build`` makes it
         from auto_patch_v2.planar.road_bridge_gen import span_cells as _span_cells
         cl, _sn = _span_cells(cl, airport, law)
@@ -2545,20 +2923,31 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
     def _rest(cl, stage_one: bool = True) -> dict:
         """THE PRELUDE FROM THE PLANAR BUILD ON, for one classification: the
         map, the target channels, the shape stage and the constraint set.
-        The last stage (``--late-from``) runs it on the classification with
-        the gap pieces cut (``pipeline/late_stage.run_late_stage``'s
-        ``derive``)."""
+        The last stage (``--late-from``) runs it on the full classification
+        (``pipeline/late_stage.run_late_stage``'s ``derive``)."""
         nonlocal pm, stage, law
         if resume in ("classify", "planar"):
             _pt = time.perf_counter()
-            pm, _ps = build_planar(airport, cl, law, cache=_ocache, objects=_objs,
-                                   object_report=_orep, rim_diagnostics=rim_diagnostics)
+            if _fc is not None:
+                # --judge (#2440): the planar map through the stage cache, its
+                # registries record installed as the build installs it
+                from auto_patch_v2.pipeline import capture_state as _cstate
+                _cl_d = _fc.output_digest("classify") if cl is _cl_served else _fc.digest(cl)
+                pm, _ps, _prec = _fc.run(
+                    "planar", {**_fc_in, "airport": _fc.airport_digest(airport),
+                               "classification": _cl_d},
+                    lambda lw: _cstate.planar_stage(airport, cl, lw, cache=_ocache,
+                                                    objects=_objs, object_report=_orep))
+                _cstate.install(pm.registries, _prec)
+            else:
+                pm, _ps = build_planar(airport, cl, law, cache=_ocache, objects=_objs,
+                                       object_report=_orep, rim_diagnostics=rim_diagnostics)
             print(f"[{icao}] planar stage {time.perf_counter() - _pt:.1f} s "
                   f"(work-pool budget {pool_budget()})")
             # spec 2068 A4 F1': the yard faces standing, the records they
             # stand on, the yard cells dropped for want of a level
-            from auto_patch_v2.model.yard_run import yard_records as _yrec
             from auto_patch_v2.model.planar import fence_yard_pad as _fyp
+            from auto_patch_v2.model.yard_run import yard_records as _yrec
             _yf: dict = {}
             for _f in pm.faces.values():
                 if _fyp(_f.ref) is not None:
@@ -2602,10 +2991,19 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             from auto_patch_v2.pipeline.build import shore_decision_lines
             for _ln in shore_decision_lines(pm, airport, every=True):
                 print(f"[{icao}]{_ln}")
-            road_pref, _r, _p = preferred_road_z(airport, pm, law, inputs.road_grade_limit,
-                                                 inputs.lane_width_m)
+            _params = repr((inputs.road_grade_limit, inputs.lane_width_m))
+            if _fc is not None:        # --judge (#2440): the build's road-profile record
+                _pm_p = pm
+                road_pref, _r, _p = _fc.run(
+                    "road_profile", {**_fc_in, "airport": _fc.airport_digest(airport),
+                                     "planar": _fc.output_digest("planar"), "params": _params},
+                    lambda lw: preferred_road_z(airport, _pm_p, lw, inputs.road_grade_limit,
+                                                inputs.lane_width_m))
+            else:
+                road_pref, _r, _p = preferred_road_z(airport, pm, law, inputs.road_grade_limit,
+                                                     inputs.lane_width_m)
             pm = _dc.replace(pm, preferred_z=road_pref)
-            _pr = pad_read(icao, pm, law, airport, sites or [])
+            _pr = pad_read(icao, pm, law, airport, sites or [], cl.cells)
             if shape_dump is not None:
                 # THE SHAPE READ (#100 round 4): every labelled vertex's shape by
                 # canonical lat/lon, so two arms diff the 08k labelling BY IDENTITY
@@ -2714,7 +3112,20 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         network_crosscheck(pm, law, airport)
         if resume in ("classify", "planar", "shapes"):
             pm = _targets(pm)                                 # change 1 (build.py order)
-            stage = shape_stage(pm, law, airport, cl)
+            if _fc is not None:
+                # --judge (#2440): the build's shape record, keyed as
+                # ``pipeline/prefix.run_prefix`` keys it, then the window shut
+                _pm_t = pm
+                stage = _fc.run(
+                    "shapes", {**_fc_in, "airport": _fc.airport_digest(airport),
+                               "planar": _fc.output_digest("planar"),
+                               "road_profile": _fc.output_digest("road_profile"),
+                               "classification": _cl_d, "params": _params},
+                    lambda lw: (shape_stage(_pm_t, lw, airport, cl), []),
+                    view=lambda o: _dc.replace(o[0], wall_s=0.0))[0]
+                _fc.close()
+            else:
+                stage = shape_stage(pm, law, airport, cl)
         else:
             stage = _dc.replace(stage, pm=_targets(stage.pm))
         pm = stage.pm
@@ -2724,7 +3135,15 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                 law.tables, emit=_dc.replace(law.tables.emit,
                                              design=_dc.replace(d0, **design_weights))))
             print(f"[{icao}] design weight ARM: {design_weights} -> {law.tables.emit.design}")
-        cs, counts, _w = shape_constraints(pm, law, airport, stage)
+        if _fc is not None and resume in ("classify", "planar"):
+            # --judge (#2440): the build's generator and assembly records
+            from auto_patch_v2.pipeline.constraint_records import constraints_stage
+            _con = constraints_stage(_fc, pm, law, airport, stage,
+                                     {"pm": _fc.output_digest("shapes"),
+                                      "airport": _fc.airport_digest(airport)}, [])
+            cs, counts, _w = _con.cs, _con.counts, _con.walls
+        else:
+            cs, counts, _w = shape_constraints(pm, law, airport, stage)
         if drop:
             # a name is a GENERATOR or a RULING HEAD (``design_roles.ruling_head``,
             # the key ``[design] hard_rulings`` names a law by): the frontage
@@ -2753,11 +3172,17 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                 # ``pipeline/prefix.run_prefix``), with this replay's target
                 # channels (its arms) and its dropped rows
                 from auto_patch_v2.pipeline.prefix import PackRead, run_prefix
+                _kc = {}
+                if _fc is not None:          # --judge (#2440): a Deriver's re-run
+                    _fc.reopen("prefix1")
+                    _kc = {"common": _fc_in, "cl_digest": _fc.digest(cl0)}
                 rec = run_prefix(
-                    airport, cl0, law, inputs, PackRead(_objs, _orep, _ocache), None,
+                    airport, cl0, law, inputs, PackRead(_objs, _orep, _ocache), _fc, **_kc,
                     targets=_targets,
                     # the names were checked on the full map
                     rows=(lambda cs0: drop_rows(cs0, drop, check=False)) if drop else None)
+                if _fc is not None:
+                    _fc.tag = ""
                 return rec.derived()
             _t1 = time.perf_counter()
             s1 = stage_one_problem(cl, _ribbon_free, pm.registries, full=pm)
@@ -2767,7 +3192,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                       f"({time.perf_counter() - _t1:.0f} s)")
         return {"icao": icao, "airport": airport, "cl": cl, "pm": pm, "stage": stage,
                 "law": law, "cs": cs, "counts": counts, "inputs": inputs, "t0": t0,
-                "stage1": s1, CAPTURE_OVERLAY_KEY: _overlay, "objects": _objs}
+                "stage1": s1, CAPTURE_OVERLAY_KEY: _overlay, "objects": _objs,
+                "stage_cache": _fc}
 
     if hand_role:
         # lane lkbna15 (#2112/#2134): named sources re-roled BEFORE the map
@@ -2778,9 +3204,9 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         for _ln in _hl:
             print(f"[{icao}] {_ln}")
     if gap_free:
-        # THE BUILD'S OWN BASE (``pipeline/build``: ``gap_free(cl)``, spec §55
-        # (4)): the classification without its §53 gap pieces — a piece
-        # classed APRON (§59, ``gapapron:``) is a stage-1 cell and STAYS.
+        # THE BUILD'S OWN BASE (``pipeline/build``: ``gap_free(cl)``): the
+        # classification without its car lots and group pads; the
+        # pack pieces are the base's own (RULINGS 2026-12-12c).
         # The arm whose ``--solved-out`` a ``--late-from`` run reads.
         if late is not None:
             raise SystemExit("--gap-free solves the BASE a --late-from run reads: "
@@ -2788,7 +3214,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         from auto_patch_v2.pipeline.stage_one_map import gap_free as _gap_free
         _n = len(cl.cells)
         cl = _gap_free(cl) or cl
-        print(f"[{icao}] --gap-free: {_n - len(cl.cells)} last-stage cell(s) (gap pieces, pad roads, car lots) dropped, "
+        print(f"[{icao}] --gap-free: {_n - len(cl.cells)} last-stage cell(s) (car lots) dropped, "
               f"{len(cl.cells)} cells (the build's base map)")
     if prefix_twice is not None:
         # #2206: the build's prefix twice, base then late (``prefix_twice_arm``)
@@ -2800,20 +3226,24 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         return _rest(cl)
     # spec §55 (4) THE LAST STAGE — the build's own function
     # (``pipeline/late_stage.run_late_stage``): the BASE solve (--solved-out
-    # of the same airport WITHOUT its gap pieces) is the constant, the gap
-    # pieces are cut by its levels, and only the followers are unknowns
+    # of the same airport WITHOUT its last-stage cells) is the constant and
+    # only the followers are unknowns
     if resume not in ("classify", "planar"):
-        raise SystemExit("--late-from needs --from classify or --from planar: the pieces "
-                         "are cut by the base's levels BEFORE the map is built")
+        raise SystemExit("--late-from needs --from classify or --from planar: the last "
+                         "stage's cells join BEFORE the map is built")
     from auto_patch_v2.pipeline.late_stage import run_last_stages
     held: dict = {}
 
     def _derive(cl_cut):
         held.update(_rest(cl_cut, stage_one=False))
         return held["pm"], held["cs"], None, None
-    pm_l, sol, lrep = run_last_stages(
+    got = run_last_stages(
         cl, airport, law, _derive, late["base"],
         out=lambda m: print(f"[{icao}] {m}"), **late.get("solve_kw", {}))
+    if got is None:
+        raise SystemExit("--late-from: nothing runs out and no car lot: the base is "
+                         "the whole map")
+    pm_l, sol, lrep = got
     held.update(pm=pm_l, cs=lrep["cs"], cl=lrep["cl"], stage1=None,
                 stage=_dc.replace(held["stage"], pm=pm_l),
                 late={"sol": sol, "rep": lrep})
@@ -2832,12 +3262,13 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
            placement: dict | None = None,
            late_from: Path | None = None, gap_free: bool = False,
            null_change: int | None = None, rule: dict | None = None,
-           hand_role: dict | None = None, prefix_twice: str | None = None) -> int:
+           hand_role: dict | None = None, prefix_twice: str | None = None,
+           moved_against: Path | None = None, judge: Path | None = None,
+           judge_against: Path | None = None) -> int:
     import numpy as np
     from auto_patch_v2.pipeline.build import displacement_by_role
     from auto_patch_v2.pipeline.shapes import joint_steps
-    from auto_patch_v2.solve import Options
-    from auto_patch_v2.solve import solve_design
+    from auto_patch_v2.solve import Options, solve_design
     size: dict = {}
     _late = None
     if late_from is not None:
@@ -2848,7 +3279,11 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                           "hard_conflict": _base.get("hard_conflict", ()),
                           # the rows standing under the base's levels (the
                           # car lots' stage carries them, #2114 round 2)
-                          "cs": _base.get("cs")},
+                          "cs": _base.get("cs"),
+                          "group_seat": _base.get("group_seat")},
+                 # the base's group seats (lane lb12g3b: the last stages'
+                 # report has none; ``pipeline/seat_carry``)
+                 "group_seat": _base.get("group_seat"),
                  "solve_kw": {"options": Options(verbose=verbose), "size_out": size,
                               "method": method}}
         _base_hold = _base.get("hold_report")
@@ -2856,7 +3291,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     prob = replay_problem(pkl, resume, drop, design_weights, chord_fill,
                           placement=placement, sites=sites, late=_late,
                           gap_free=gap_free, rule=rule, hand_role=hand_role,
-                          prefix_twice=prefix_twice)
+                          prefix_twice=prefix_twice, judge_cache=judge)
     if "prefix_twice" in prob:
         return 0
     if late_from is not None and _base_hold:
@@ -2869,6 +3304,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     icao, airport, pm, law, cs = (prob["icao"], prob["airport"], prob["pm"],
                                   prob["law"], prob["cs"])
     cl, stage, counts, t0 = prob["cl"], prob["stage"], prob["counts"], prob["t0"]
+    if judge is not None:
+        print(f"[{icao}] [judge] prelude (load, re-derive, classify, planar, prefixes, "
+              f"constraints) done at {time.perf_counter() - _T_START:.1f} s")
     # THE JETWAY STRIP'S REGION (jetway-strip spec §1): the build's own
     # derivation (``pipeline/build.py``), so the replay solves the problem
     # the build solves
@@ -2884,6 +3322,13 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     # that predates it solves without one
     _kw = {}
     _stage2: dict = {}
+    try:
+        # spec beta12-seating-core §3: the records read through the planar
+        # map's maps (``pipeline/build.py``, the same call)
+        from auto_patch_v2.airport.group_record import with_planar
+        airport = with_planar(airport, pm, law)
+    except ImportError:                           # a tree that predates it
+        pass
     try:
         from auto_patch_v2.constraints.road_ramp import reach_seed_rewrite
 
@@ -2905,8 +3350,44 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                       f"2026-11-19s): {_s2.report}")
             except ImportError:                   # a tree that predates it
                 pass
+            try:
+                # RULINGS 2026-12-04a/b: the build's group seat (``pipeline/build``)
+                from auto_patch_v2.airport.group_floor import floor_reads
+                from auto_patch_v2.constraints import group_seat as _gs
+                cs2, rep2[_gs.REPORT_KEY] = _gs.group_seat_rewrite(
+                    pm, law, airport, cs2, lv1, rep2.get("stage2_free") or (),
+                    floor_reads=floor_reads(pm, airport, law))
+                print(_gs.log_line(icao, rep2[_gs.REPORT_KEY]))
+                for _ln in site_seat_lines(airport, law, rep2[_gs.REPORT_KEY].get("seats"),
+                                           sites):
+                    print(f"[{icao}] [seat] {_ln}")
+            except ImportError:                   # a tree that predates it
+                pass
+            try:
+                # RULINGS 2026-12-09n: the build's walled apron rise
+                from auto_patch_v2.airport.walled_apron import rising_aprons
+                from auto_patch_v2.constraints import walled_apron_rise as _wa
+                _fx, rep2[_wa.REPORT_KEY] = _wa.walled_apron_rise(
+                    pm, law, rising_aprons(airport, law), cs2, lv1,
+                    (rep2.get("group_seat") or {}).get("seats") or ())
+                if _fx:
+                    rep2["stage2_fixed"] = {**_fx, **(rep2.get("stage2_fixed") or {})}
+                print(f"[{icao}] walled apron (RULINGS 2026-12-09n): {rep2[_wa.REPORT_KEY]}")
+            except ImportError:                   # a tree that predates it
+                pass
             if bands:
                 cs2 = _dc.replace(cs2, bands=(*cs2.bands, *bands))
+            try:
+                # RULINGS 2026-12-12a-n: the build's connected pavement
+                from auto_patch_v2.pipeline import connected_pavement as _cp
+                cs2, _lot_z, rep2[_cp.REPORT_KEY] = _cp.connected_pavement_rewrite(
+                    pm, law, airport, cs2, {**lv1, **(rep2.get("stage2_fixed") or {})},
+                    (rep2.get("group_seat") or {}).get("seats") or (),
+                    lambda m: print(f"[{icao}] {m}"))
+                rep2["stage2_follow"] = rep2[_cp.REPORT_KEY].pop("followers")
+                pref = {**_lot_z, **pref}
+            except ImportError:                   # a tree that predates it
+                pass
             rep2["preferred_z"] = pref
             _stage2["cs"] = cs2
             return cs2, rep2
@@ -2944,32 +3425,41 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         pass
     if prob.get("stage1") is not None:
         _kw["stage1"] = prob["stage1"]          # #100 option (c)
+    if judge is not None:
+        # --judge (#2440): stage 0 and stage 1, the groups seated between the
+        # stages by the build's own rewrite, then STOP (``tools/replay_judge``)
+        import replay_judge as _judge
+        _kw["stage2_rewrite"] = _judge.stopping(_kw["stage2_rewrite"])
+        try:
+            with _solve_clocks() as _clk:
+                solve_design(pm, cs, law, Options(verbose=verbose), size_out=size,
+                             method=method, strips=strips, **_kw)
+        except _judge.StageOneDone as done:
+            _say_solve_clocks(icao, _clk)
+            print(f"[{icao}] [judge] stage 0 + stage 1 + the group seat "
+                  f"{time.perf_counter() - t:.1f} s; stage 2 not solved")
+            _judge.judge_read(icao, pm, law, airport, done, cs=cs, strips=strips,
+                              cache=prob.get("stage_cache"), against=judge_against,
+                              json_out=json_out)
+            print(f"[{icao}] [judge] total {time.perf_counter() - _T_START:.1f} s")
+            return 0
+        raise SystemExit(f"[{icao}] --judge: the solve ran past stage 1 without the "
+                         "stage-2 rewrite (a tree with no group seat?)")
     if late_from is not None:
         # spec §55 (4): the last stage ran inside the prelude, through the
         # build's own ``pipeline/late_stage.run_late_stage``
         sol, _lrep = prob["late"]["sol"], prob["late"]["rep"]
-        rep, _late_fixed, _grep = _lrep["design"], dict(_lrep["fixed"]), _lrep["follow"]
+        rep, _late_fixed = _lrep["design"], dict(_lrep["fixed"])
         # verify and the sidecar read the full map's WHOLE set (the standing
         # rows are law inputs); ``--solved-out`` keeps the stage's own
         _cs_late, cs = cs, _lrep["cs_full"]
-        _to_ll_g = airport.frame.transformers()[1]
-        _seen: dict = {}
-        for _c in sorted(_grep["conflicts"], key=lambda c: -c["gap_m"]):
-            _k = (_c["upper"], _c["lower"])
-            if _k in _seen:
-                _seen[_k][1] += 1
-                continue
-            _seen[_k] = [_c, 1]
-        for (_u, _l), (_c, _n) in list(_seen.items())[:40]:
-            _la, _lo = _to_ll_g(*_c["xy"])
-            print(f"    CONFLICT {_u} {_c['upper_m']:.2f} vs {_l} {_c['lower_m']:.2f} "
-                  f"(short by {_c['gap_m']:.2f} m) at {_la:.7f},{_lo:.7f}; {_n} vertices")
     elif null_change is not None:
         # spec §61 (6) THE NULL-CHANGE CHECK (``tools/replay_null.py``): the
         # arm's own solve is traced pass by pass, and its twin — the same
         # arm plus N satisfied ceilings — is solved at the END of this run,
         # from a copy of the stage-1 problem taken BEFORE this solve
         import copy
+
         import replay_null as _null
         _null_in = {"pm": pm, "cs": cs, "stage1": copy.deepcopy(prob.get("stage1"))}
         with _null.PassTrace() as _null_trace:
@@ -2988,6 +3478,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         from auto_patch_v2.constraints.door_pad import door_line_failures
         for _line in door_line_failures(hard_conflict, float(getattr(
                 law.tables.structures.placement, "door_airside_give_m", 0.0))):
+            print(f"[{icao}] {_line}")
+        from auto_patch_v2.pipeline.wide_place import pad_held_lines
+        for _line in pad_held_lines(hard_conflict):
             print(f"[{icao}] {_line}")
     except ImportError:                    # a tree that predates it
         pass
@@ -3016,6 +3509,16 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     # the rows stage 2 SOLVED are the ones --why-hard / --verify must read
     # (a seeded ramp ceiling read at its pre-seed value is a false row)
     cs = _stage2.get("cs", cs)
+    if late_from is None:
+        from auto_patch_v2.pipeline.connected_pavement import with_released_roads
+        pm = with_released_roads(pm, (rep.reach_seed or {}).get("connected_pavement") or {})
+    if late_from is not None and _late.get("group_seat"):
+        # the base's group seats onto the full map, as ``pipeline/build`` does
+        from auto_patch_v2.pipeline.seat_carry import carry_seat_report
+        rep.reach_seed = {**(rep.reach_seed or {}), "group_seat": carry_seat_report(
+            _late["group_seat"], _late["base"]["pm"], pm)}
+        print(f"[{icao}] group seats carried onto the last stages' map: "
+              f"{rep.reach_seed['group_seat'].get('carried')}")
     # 27a (10): the ribbon yields where the solve released a join pin — the
     # build's own post-solve step, so an --emit arm publishes it too
     try:
@@ -3102,7 +3605,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         for r in result["runways"]:
             print(f"    {r['runway']}: bow {r['bow_m']:+.2f} at s={r['bow_station_m']}  ridge min "
                   f"{r['ridge_min_z']:.2f} at s={r['ridge_min_station_m']}  z-DEM mean "
-                  f"{r['z_dem_mean']:+.2f} min {r['z_dem_min']:+.2f} max {r['z_dem_max']:+.2f}")
+                  f"{r['z_dem_mean']:+.2f} min {r['z_dem_min']:+.2f} max {r['z_dem_max']:+.2f}  "
+                  f"K {r['k_pp']:.3f} pp/{r['k_baseline_m']:.0f} m at s={r['k_station_m']}")
         moved = displacement_by_role(pm, law, sol)
         result["off_dem_by_role"] = moved
         print("    off-DEM by role (max |z-DEM| m, over 0.5 m / vertices): " + ", ".join(
@@ -3136,16 +3640,22 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             from auto_patch_v2.emit.graded import graded_surface
             from auto_patch_v2.pipeline.publication import lifted_caps, publication
             from auto_patch_v2.verify import census as run_census
-            from auto_patch_v2.verify.census import (DEFECT_KEYS, defect_gate,
-                                                      under_floor_text)
+            from auto_patch_v2.verify.census import DEFECT_KEYS, defect_gate, under_floor_text
             t = time.perf_counter()
             surf = graded_surface(pm, law, sol, airport.frame.origin, airport.frame.crs,
                                   {"law_ruleset": law.ruleset_key, "pack": airport.pack.name})
-            vrows = run_census(surf, law, publication(pm, law, airport, sol.z, cs,
-                                                      strips=strips,
-                                                      strip_rep=rep.jetway_strip,
-                                                      hard_conflict=hard_conflict,
-                                                      runway_flex=rep.runway_flex),
+            # #2434: verify reads the surface with its fall-away skirt, as
+            # the build's verify does (``pipeline/emit_stage``)
+            from auto_patch_v2.emit.fall_skirt import with_fall_skirt
+            from auto_patch_v2.emit.terrain_edge import edge_lines
+            surf = with_fall_skirt(surf, airport, law, None, edge_lines(pm))
+            from auto_patch_v2.pipeline.publication import end_exemptions
+            # the build's verify reads the emit's withdrawals too (#2434)
+            vpub = {**publication(pm, law, airport, sol.z, cs, strips=strips,
+                                  strip_rep=rep.jetway_strip, hard_conflict=hard_conflict,
+                                  runway_flex=rep.runway_flex),
+                    **end_exemptions(pm, law, airport)}
+            vrows = run_census(surf, law, vpub,
                                road_law_caps(pm, law, airport),
                                # the build's own reader passes the lifts
                                # (``pipeline/verify_stage``; spec 2068 A3 R5)
@@ -3214,13 +3724,11 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                              # (RULINGS 2026-11-19s (1)): tools/deck_carve_bars
                              # reads the clearance under them
                              "generated_tops": (rep.reach_seed or {}).get("generated_tops"),
+                             # the seats stage 2 placed, for a --late-from
+                             # run's publication (``pipeline/seat_carry``)
+                             "group_seat": (rep.reach_seed or {}).get("group_seat"),
                              **({"late_fixed": dict(_late_fixed),
-                                 "late_cut": _lrep["cut"],
                                  "late_stage": _lrep["stage"],
-                                 # §55 (2) 5: the bounds of another group's
-                                 # ring the follow rows refused (the reader
-                                 # classes a miss there DECLARED)
-                                 "late_declared": list(_lrep["follow"].get("declared", ())),
                                  "late_wall_s": _lrep["wall_s"]}
                                 if late_from is not None else {}),
                              _capture_state().CAPTURE_STATE_KEY:
@@ -3234,6 +3742,17 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                                 if _s1 is not None else {}),
                              # issue #156: the overlay survives the hand-off
                              CAPTURE_OVERLAY_KEY: prob.get(CAPTURE_OVERLAY_KEY)}, fh)
+        if moved_against is not None:
+            # spec beta12-g3-review §6 item 1 (gate G1): the standing surface
+            # against a control solve, per role (``tools/standing_movers``)
+            from standing_movers import mover_table, table_lines
+            with moved_against.open("rb") as fh:
+                _ctl = pickle.load(fh)
+            result["moved_against"] = mover_table(
+                pm_w, z, _ctl["pm"], _ctl["z"], airport.frame.transformers()[1])
+            del _ctl
+            for _ln in table_lines(result["moved_against"], str(moved_against.name)):
+                print(f"[{icao}] {_ln}")
         if why_hard_limit is not None:
             result["why_hard"] = why_hard(icao, pm_w, law, cs_w, z, why_hard_limit,
                                           stage=why_hard_stage)
@@ -3244,14 +3763,13 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         if emit_dir is not None:
             result.update(emit_patch(icao, pm, law, airport, cs, sol, emit_dir,
                                      strips=strips, strip_rep=rep.jetway_strip,
-                                     late_cut=(prob["late"]["rep"]["cut"]
-                                               if late_from is not None else None),
                                      late_stage=(prob["late"]["rep"]["stage"]
                                                  if late_from is not None else None),
                                      cells=cl.cells, hard_conflict=hard_conflict,
                                      runway_flex=rep.runway_flex,
                                      agp_report=(rep.reach_seed or {}).get("agp_level"),
                                      generated_tops=(rep.reach_seed or {}).get("generated_tops"),
+                                     seat_report=(rep.reach_seed or {}).get("group_seat"),
                                      objects=prob.get("objects"), rebake_plan=rebake_plan,
                                      car_lot_terraces=(
                                          (prob["late"]["rep"].get("car_lots") or {})
@@ -3481,6 +3999,20 @@ def main() -> int:
                          "the PAD READ (pad/airside arrangement counters, building vs "
                          "airside area, weld population, pad_cluster_mismatch, the "
                          "pad ref under each --site) and stop before the solve")
+    ap.add_argument("--judge", action="store_true",
+                    help="issue #2440: with --from classify, judge pads and group seats "
+                         "WITHOUT the stage-2 groundside solve: classify, the planar map "
+                         "and the ribbon-free prefix through the judge's stage cache "
+                         "(--judge-cache), stage 0 + stage 1, the groups seated between "
+                         "the stages, the link / pad / seat tables, the airside surface's "
+                         "census; prints what is valid without stage 2 and what needs the "
+                         "full replay (tools/replay_judge.py); --json writes it")
+    ap.add_argument("--judge-cache", type=Path, default=ROOT / "tmp" / "judge_cache",
+                    metavar="DIR", help="the judge's stage-cache folder (default "
+                                        "tmp/judge_cache, lane-local)")
+    ap.add_argument("--judge-against", type=Path, metavar="DIR",
+                    help="with --judge: a full replay's --emit folder (rebake plan + graded "
+                         "surface): seats, airside surface and airside census compared")
     ap.add_argument("--workers", type=int, default=None, metavar="N",
                     help="pin the work-pool budget of this replay (1 = one core; "
                          "default: every core) — the serial / pooled arms of one "
@@ -3491,8 +4023,13 @@ def main() -> int:
                          "rim vs the shells' at-grade geometry — notes a build no longer "
                          "makes, RULINGS 2026-10-04x (2)), print one RIM line per "
                          "reading and stop before the solve")
-    ap.add_argument("--site", action="append", default=[], metavar="LAT,LON",
-                    help="report z - DEM on the vertices within --site-radius of the point")
+    ap.add_argument("--site", action="append", default=[], metavar="[NAME=]LAT,LON[,R]",
+                    help="report z - DEM on the vertices within --site-radius of the point; "
+                         "with --emit --verify also the drawn gate's PREDICTION there "
+                         "(tools/harness/drawn_gate.py --predict, #2396 G1)")
+    ap.add_argument("--predict-plan", default=None, metavar="PLAN.json",
+                    help="with --emit --verify --site: the written placement plan the "
+                         "prediction's object rows read (drawn_gate.py --plan)")
     ap.add_argument("--site-radius", type=float, default=12.0, metavar="M",
                     help="the --site horizon in metres (default 12; the owner's step horizon is 60)")
     ap.add_argument("--emit", type=Path, metavar="DIR", help="write the patch of the solved surface")
@@ -3508,25 +4045,31 @@ def main() -> int:
                          "crown-plane chord as their fit target (constraints.runway_chord fill_roles)")
     ap.add_argument("--late-from", type=Path, metavar="PKL",
                     help="spec \u00a753 (9) THE LAST STAGE: a --solved-out pickle of the "
-                         "SAME airport without its gap pieces (the base solve); every "
-                         "vertex it carries is fixed at its level and only the gap "
-                         "pieces and the ribbons along them are solved")
+                         "SAME airport without its last-stage cells (the base solve); "
+                         "every vertex it carries is fixed at its level and only the "
+                         "ramp feet's run-outs and the car lots are solved")
     ap.add_argument("--no-bridge", action="store_true",
                     help="RULINGS 2026-11-19s MEASUREMENT ARM (planar/deck_airside."
                          "no_bridge_arm): the full map withholds its generated decks "
                          "too -- the whole replay is the no-bridge solve the 19s bar "
                          "(airside movers <= 0.05 m) is read against.  Never a build")
     ap.add_argument("--gap-free", action="store_true",
-                    help="spec \u00a755 (4) THE BASE MAP: drop the \u00a753 gap pieces from the "
-                         "classification before the map is built, as the build does "
-                         "(pipeline/stage_one_map.gap_free; a piece classed apron, "
-                         "\u00a759, stays) \u2014 with --solved-out, the base a --late-from "
+                    help="spec \u00a755 (4) THE BASE MAP: drop the car lots and "
+                         "group pads from the classification before the map is built, "
+                         "as the build does (pipeline/stage_one_map.gap_free; the pack "
+                         "pavement pieces stay) \u2014 with --solved-out, the base a --late-from "
                          "run reads.  Needs --from classify or --from planar")
     ap.add_argument("--hand-role", action="append", default=[], metavar="SRC=ROLE",
                     help="lane lkbna15 ARM (tools/role_arm.py): re-role the cells of "
                          "pavement source SRC that are outside the taxi family to ROLE "
                          "(a #1697 choosable role) before the map is built; repeat. "
                          "Needs --from classify or --from planar")
+    ap.add_argument("--moved-against", type=Path, metavar="CTL_SOLVED_PKL",
+                    help="spec beta12-g3-review \u00a76 item 1 (gate G1): the STANDING-SURFACE "
+                         "MOVER TABLE of this arm's solve against a control's --solved-out "
+                         "pickle of the same capture -- vertices joined by position "
+                         "(<= 0.05 m), per role: matched, unmatched, moved > 0.01 / 0.05 / "
+                         "0.1 / 0.5 m, max, top sites (tools/standing_movers.py)")
     ap.add_argument("--solved-out", type=Path, metavar="PKL",
                     help="pickle the solved set for --why-from; with --pad-read, the "
                          "UNSOLVED planar map (z = the DEM at each vertex) for the map-only "
@@ -3647,6 +4190,20 @@ def main() -> int:
         # §51 (5) T2's offender dump: v2 reads no environment, the ENTRY arms it
         from auto_patch_v2.airport import frame_entry as _frame_entry
         _frame_entry.set_offender_dump_dir(os.environ["O4_FRAME_ENTRY_DUMP"])
+    if a.judge and os.environ.get("PYTHONHASHSEED") != "0":
+        # --judge (#2440): ONE hash seed, so a set's order -- and every float
+        # summed over one (an underside map's levels) -- repeats run to run
+        # and the judge's stage-cache keys hold across processes
+        os.execve(sys.executable, [sys.executable, *sys.argv],
+                  {**os.environ, "PYTHONHASHSEED": "0"})
+    if a.judge and (not a.replay or a.resume != "classify" or a.emit or a.verify
+                    or a.rebake_plan or a.late_from or a.pad_read or a.null_change
+                    or a.gap_free or a.prefix_twice):
+        ap.error("--judge reads a --replay PKL --from classify up to stage 1: not with "
+                 "--emit / --verify / --rebake-plan (they read stage 2's surface) or "
+                 "another mode")
+    if a.judge_against and not a.judge:
+        ap.error("--judge-against needs --judge")
     if a.null_change is not None and (
             not a.replay or a.null_change < 1 or a.late_from or a.pad_read
             or a.rim_diagnostics or a.stage1_dump or a.stage1_diff or a.why_from
@@ -3767,7 +4324,7 @@ def _dispatch(a, ap) -> int:
         import v2_witness as _witness
         return _witness.witness_run(a.replay, a.witness_labels, a.imagery_dir, a.json, ROOT)
     if a.replay:
-        sites = [tuple(float(x) for x in it.split(",")) for it in a.site]
+        sites = [tuple(float(x) for x in it.rpartition("=")[2].split(",")[:2]) for it in a.site]
         wh = (a.why_hump[0], float(a.why_hump[1]), float(a.why_hump[2])) if a.why_hump else None
         pl = dict(it.split("=", 1) for it in a.placement)
         if a.pad_read or a.rim_diagnostics:
@@ -3792,8 +4349,38 @@ def _dispatch(a, ap) -> int:
     return 2
 
 
+def _predicted_gate(a) -> None:
+    """#2396 G1: after the verify families, the drawn gate's PREDICTION on
+    the emitted patch at the ``--site``s (``drawn_gate.py --predict``),
+    never a pass; with no ``--site``, one line naming the command."""
+    patches = sorted(Path(a.emit).glob("*_auto.patch.osm")) if a.emit else []
+    if not (a.verify and patches):
+        return
+    patch = patches[0]
+    icao = patch.name.split("_auto", 1)[0]
+    named = [it if "=" in it else f"S{k}={it}" for k, it in enumerate(a.site, 1)]
+    cmd = ["--predict", str(patch)] + [f"--site={it}" for it in named] + (
+        ["--plan", a.predict_plan] if a.predict_plan else [])
+    if not named:
+        print(f"    predicted gate: venv/bin/python tools/harness/drawn_gate.py {icao} "
+              f"--predict {patch} --site NAME=LAT,LON[,R] [--plan PLAN] (a prediction, "
+              f"never a pass)")
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "harness"))
+    import drawn_gate
+    rc = drawn_gate.main([icao, *cmd])
+    print(f"    predicted gate rc {rc} (a prediction, never a pass)")
+
+
 def _replay_main(a, sites, wh, pl) -> int:
-    """``main``'s ``--replay`` run (split so ``--no-bridge`` wraps it)."""
+    """``main``'s ``--replay`` run (split so ``--no-bridge`` wraps it), then
+    the predicted gate (:func:`_predicted_gate`)."""
+    rc = _replay_run(a, sites, wh, pl)
+    _predicted_gate(a)
+    return rc
+
+
+def _replay_run(a, sites, wh, pl) -> int:
     return replay(a.replay, a.resume, a.drop_generator, a.json, a.z_out,
                       method=a.method,
                       design_weights={k.strip(): _design_value(v)
@@ -3807,7 +4394,8 @@ def _replay_main(a, sites, wh, pl) -> int:
                       null_change=a.null_change,
                       rule=dict(it.split("=", 1) for it in a.rule) or None,
                       hand_role=dict(it.split("=", 1) for it in a.hand_role) or None,
-                      prefix_twice=a.prefix_twice)
+                      prefix_twice=a.prefix_twice, moved_against=a.moved_against,
+                      judge=a.judge_cache if a.judge else None, judge_against=a.judge_against)
 
 
 if __name__ == "__main__":

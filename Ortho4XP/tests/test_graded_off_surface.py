@@ -117,3 +117,17 @@ def test_a_document_with_no_faces_reads_as_before():
     """No faces states no extent: the mask lets every point through."""
     m = RPT.GradedFaceMask({"vertices": [[1, *_ON_A, 1.0]]}, (_LA0, _LO0))
     assert m.on_surface([_GAP[0]], [_GAP[1]]).tolist() == [True]
+
+
+def test_a_face_reads_its_own_plane():
+    """#2405 obj 5 (KMCI g14429 on a sloped groundside face): ``face_z``
+    reads the face under a point in its own triangulation -- a sloped
+    square reads the slope -- and NaN off every face."""
+    d = _Doc()
+    d.vertices = [[1, *_ll(0, 0), 10.0], [2, *_ll(20, 0), 12.0],
+                  [3, *_ll(20, 20), 12.0], [4, *_ll(0, 20), 10.0]]
+    d.faces = [{"ring": [1, 2, 3, 4], "role": "apron", "ref": "a", "holes": []}]
+    m = RPT.GradedFaceMask({"vertices": d.vertices, "faces": d.faces}, (_LA0, _LO0))
+    la, lo = zip(_ll(5.0, 7.0), _ll(15.0, 3.0), _ll(50.0, 50.0), strict=True)
+    z = m.face_z(la, lo)
+    assert abs(z[0] - 10.5) < 1e-6 and abs(z[1] - 11.5) < 1e-6 and math.isnan(z[2])

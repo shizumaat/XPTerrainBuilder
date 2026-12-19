@@ -2318,6 +2318,7 @@ def iter_shape_grade_constraints(
         face_holes_m: Optional[dict] = None,
         pad_relief_by_nid: Optional[Dict[str, float]] = None,
         road_frame_by_nid: Optional[Dict[str, tuple]] = None,
+        wide_by_nids: Optional[Dict[tuple, float]] = None,
         ) -> "list[ShapePairConstraint]":
     """Yield every within-shape vertex-pair the grade check constrains.
 
@@ -2419,6 +2420,8 @@ def iter_shape_grade_constraints(
         if _pk not in _pair_cap_map or _pcap < _pair_cap_map[_pk]:
             _pair_cap_map[_pk] = _pcap
     _SOFT_ROLES = _GG.SOFT_VISIBILITY_ROLES
+    _kerbs = _road_kerb_edges(ways, nodes)
+    _road_rings: Dict[int, tuple] = {}
     for w in ways:
         # DECLARED TERRAIN PLATES (spec docs/specs/
         # tunnel-trench-law-and-basin-floor-spec.md §1.2): a basin/tunnel
@@ -2473,6 +2476,8 @@ def iter_shape_grade_constraints(
         if _ROAD_XSECTION_LAW and law_role(w) in _ROAD_FAMILY_ROLES:
             _ax = _long_axis_of_points([(p[0], p[1]) for p in pts])
             _road_axis = _ax[0] if _ax else None
+            _road_rings[id(w)] = (pts, pnids, (face_holes_m or {}).get(
+                str(w.tags.get("shapeID"))) or [])
 
         def _xsec(ia: int, ib: int) -> bool:
             """Is the pair ``pts[ia] → pts[ib]`` this road's cross-section?"""
@@ -2510,7 +2515,7 @@ def iter_shape_grade_constraints(
                 return d
             return max(d, _ring_route_m(_ramp_xy, ia, ib))
 
-        def _route_read(ia: int, ib: int, cap_l: float):
+        def _route_read(ia: int, ib: int, cap_l: float, _nids=pnids, _xy=pts, _way=w):
             """§37 (7) A ROAD PAIR IS PRICED ALONG THE ROUTE (owner RULINGS
             2026-09-13av; sidecar ``road_route_frame``).
 
@@ -2536,6 +2541,14 @@ def iter_shape_grade_constraints(
             new ``road_cross_section`` rows and ~200 of its 236 new
             ``within_shape`` rows sat on pairs the solve's own row held.
             """
+            _wide = (wide_by_nids or {}).get(
+                (min(_nids[ia], _nids[ib]), max(_nids[ia], _nids[ib])))
+            if _wide is not None:
+                # A WIDE PLACE HAS NO DIRECTION (owner RULINGS 2026-12-12o;
+                # sidecar ``wide_place_pairs``): its own bound, no frame
+                _d = math.hypot(_xy[ia][0] - _xy[ib][0], _xy[ia][1] - _xy[ib][1])
+                return (_wide / _d if _d > 0 else cap_l,
+                        _wide + _pair_quant_noise_m(_way), False)
             if not _road_frame or law_role(w) not in _ROAD_FAMILY_ROLES:
                 return None
             fa = _road_frame.get(pnids[ia])
@@ -2787,7 +2800,8 @@ def iter_shape_grade_constraints(
         # #2099 G4 C: a LOT's chord that leaves its face is not a pair --
         # the generator's own predicate (``constraints/roads.lot_chords_outside``)
         _outside = _lot_chords_outside(
-            role0, gs.ring, (face_holes_m or {}).get(str(w.tags.get("shapeID"))) or [])
+            role0, gs.ring, (face_holes_m or {}).get(str(w.tags.get("shapeID"))) or []
+            ) | _lot_kerb_pairs(role0, pnids, _kerbs)
         for (ka, kb, capp) in sc.edges:
             ia = idx.get(ka)
             ib = idx.get(kb)
@@ -2822,6 +2836,7 @@ def iter_shape_grade_constraints(
                 dist=d, cap=capp.flat_cap(),
                 allowance=_pair_grade_allowance(capp, d, w),
                 offset=_off))
+    out = _cross_sections_on_their_face(out, _road_rings)
     # CAP BY EDGE PORTION (owner RULINGS 2026-09-04t-2): a pair inside one
     # LONG shared-apron run of a marked way holds the apron cap — a
     # TIGHTENING only (``min``), so every other law the pair already met
@@ -2870,7 +2885,8 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                                   runway_axes_ll: Optional[list] = None,
                                   road_cap_governs_ll: Optional[list] = None,
                                   end_profile_yields_ll: Optional[list] = None,
-                                  natural_shore_ll: Optional[list] = None
+                                  natural_shore_ll: Optional[list] = None,
+                                  cross_fall_out: Optional[list] = None
                                   ) -> List[Violation]:
     """THE GROUND BEYOND A RUNWAY END, as v2 emits it (owner RULINGS
     2026-10-12q (1) (d); #620): every ``graded_strip`` ring in a runway's
@@ -2898,13 +2914,19 @@ def _check_runway_end_skirt_edges(ways: List[Way],
     the key reads on the fitted axis as before.
 
     Until this ruling the family read ``runway_end_skirt`` rings v2 never
-    emitted and judged nothing (the "0 rows judged" of #620)."""
+    emitted and judged nothing (the "0 rows judged" of #620).
+
+    THE RSA CROSS-FALL (owner RULINGS 2026-12-11b (2), #2434): a station
+    off the end edge's span with the ridge beside it is read against the
+    ridge (``auto_patch_v2.constraints.resa_cross_fall``, verify's
+    ``_cross_fall_reading``) instead of the chord; its breaches go to
+    ``cross_fall_out`` (family ``resa_transverse``)."""
     if _runway_axis_and_width is None:
         return []
     # THE ENGINE'S METRIC (``_engine_metric``): the profile's bounds are
     # functions of plan distance; the rows' points go back at the end
     ll_to_m, to_census = _engine_metric(ll_to_m)
-    from auto_patch_v2.verify.no_step import rate_breaches
+    from auto_patch_v2.verify.no_step import rate_breaches, rate_excess_m
     from auto_patch_v2.constraints.strips import (end_transect_foot,
                                                   end_transect_pairs)
     from auto_patch_v2.verify.runway_witness import published_status
@@ -3011,6 +3033,37 @@ def _check_runway_end_skirt_edges(ways: List[Way],
             law, runway_axes_ll, ref, (x0, y0), (x0 + vx * LL, y0 + vy * LL),
             ll_to_m, code, letter, ins)))
 
+    from auto_patch_v2.constraints.resa_cross_fall import (cross_fall_breaches,
+                                                           cross_fall_governed,
+                                                           end_box_frame, ridge_tol_m)
+    tol_x = ridge_tol_m(law)
+    governed: set = set()
+
+    def _cross_fall(ref, ring_idx, letter, st, frame) -> None:
+        """The end box's cross-fall (12-11b (2)): governed stations leave
+        the chord; breaches of the cap go to ``cross_fall_out``."""
+        a0_, u_, _L, edges_ = frame
+        z = {n: v[2] for n, v in st.items()}
+        pieces = []
+        for i, (pa, za, pb, zb, end) in enumerate(edges_):
+            if end == ring_idx:
+                z[("e", i, 0)], z[("e", i, 1)] = za, zb
+                pieces.append((("e", i, 0), _dt(pa, a0_, u_, _L, ring_idx)[1],
+                               ("e", i, 1), _dt(pb, a0_, u_, _L, ring_idx)[1]))
+        dt = {n: (v[0], v[1]) for n, v in st.items()}
+        ridge, span = end_box_frame(dt, pieces, tol_x)
+        governed.update(_site_key(st[n][3]) for n in cross_fall_governed(
+            [(n, d, t) for n, (d, t) in dt.items()], ridge, span, tol_x))
+        if cross_fall_out is None:
+            return
+        for n, _d, t, dz, cap in cross_fall_breaches(law, dt, ridge, z, letter, qc, tol_x):
+            w, xy = st[n][4], st[n][3]
+            cross_fall_out.append(Violation(
+                grade_pct=100.0 * dz / abs(t), excess_pct=100.0 * (abs(dz) - cap) / abs(t),
+                distance_m=abs(t), de_m=abs(dz), way_a=w, way_b=w,
+                pt_a=to_census(xy), pt_b=to_census(xy), elev_a=st[n][2] - dz,
+                elev_b=st[n][2], cap_pct=100.0 * cap / abs(t)))
+
     for ref, rings, axis, code, length, letter in groups:
         profs = _profiles(ref, code, letter)
         ux, uy = axis
@@ -3034,6 +3087,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                         continue
                     t = -(x - a0[0]) * u[1] + (y - a0[1]) * u[0]
                     st[nid] = (d, t, float(zs[k]), (x, y), w)
+            _cross_fall(ref, ring_idx, letter, st, frame)
             for ni, no in end_transect_pairs([(n, v[0], v[1]) for n, v in st.items()], ident):
                 site = _site_key(st[ni][3], st[no][3])
                 if site in seen:
@@ -3124,7 +3178,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                             and all(zs[k] is not None for k in run):
                         spts = [(pts[k][0] * ux + pts[k][1] * uy, 0.0) for k in run]
                         szs = [float(zs[k]) for k in run]
-                        for a, b, c, change, _al, dp, dn in rate_breaches(
+                        for a, b, c, change, allowed, dp, dn in rate_breaches(
                                 spts, szs, False, prof.rate, qc,
                                 law.tables.emit.materiality.grade):
                             A, B, C = run[a], run[b], run[c]
@@ -3136,7 +3190,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                             out.append(Violation(
                                 grade_pct=100.0 * change, excess_pct=100.0 * change,
                                 distance_m=dp + dn,
-                                de_m=abs(float(zs[C]) - float(zs[A])),
+                                de_m=rate_excess_m(change, allowed, dp, dn),
                                 way_a=w, way_b=w, pt_a=pts[A], pt_b=pts[C],
                                 elev_a=float(zs[A]), elev_b=float(zs[C])))
                 a0, u, L, edges = frame
@@ -3144,7 +3198,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                     continue
                 for k in range(len(pts)):
                     if zs[k] is None or nn[k] in pavement_nids or not inside[k] \
-                            or road(pts[k]):
+                            or road(pts[k]) or _site_key(pts[k]) in governed:
                         continue
                     x, y = pts[k]
                     foot = end_chord_foot(
@@ -3321,8 +3375,8 @@ def _check_adjacent_ground_steps(ways: List[Way],
             grade = de / dist if dist > 1e-9 else float("inf")
             if grade <= cliff_grade:
                 continue
-            if (declared_walls is not None
-                    and de <= declared_walls.allowance(xa, ya, xb, yb)):
+            if (declared_walls is not None and declared_walls.covers(
+                    (xa, ya), float(ea), (xb, yb), float(eb))):
                 continue                     # the declared wall's riser (15b)
             out.append(Violation(
                 grade_pct=grade * 100,
@@ -3361,6 +3415,54 @@ def groundside_cutback_frame() -> Tuple[float, float]:
                + law.tables.emit.identity.weld_spacing_m
                + _T.snap_margin_m(law))
     return horizon, _T.groundside_ramp_max(law)
+
+
+def _road_kerb_edges(ways: List[Way], nodes) -> dict:
+    """``constraints/road_kerb.road_edges`` over the patch's road rings; empty
+    with no engine (the bare-patch CLI)."""
+    try:
+        from auto_patch_v2.constraints.road_kerb import road_edges
+    except ImportError:                                 # pragma: no cover
+        return {}
+    return road_edges(
+        (w.ref, [q for q, e in zip(w.nids[:-1], w.elevs) if q in nodes and e is not None])
+        for w in ways if law_role(w) in _ROAD_FAMILY_ROLES
+        and len(w.nids) > 1 and w.nids[0] == w.nids[-1])
+
+
+def _lot_kerb_pairs(role: str, nids, kerbs: dict) -> set:
+    """``constraints/road_kerb.kerb_pairs`` of a lot's ring: the pairs along a
+    road's kerb, which are the road's own (empty for any other role)."""
+    if not kerbs:
+        return set()
+    from auto_patch_v2.constraints.road_kerb import kerb_pairs
+    from auto_patch_v2.law.tables import LOT_ROLES
+    return kerb_pairs(nids, kerbs) if role in LOT_ROLES else set()
+
+
+def _cross_sections_on_their_face(pairs: list, rings: dict) -> list:
+    """``pairs`` less every road cross-section whose chord leaves its face
+    (``constraints/roads.cross_sections_outside``, the generator's own
+    predicate); unchanged with no engine (the bare-patch CLI).  ``rings``:
+    ``id(way) -> (points, node ids, hole rings)``."""
+    try:
+        from auto_patch_v2.constraints.roads import cross_sections_outside
+        from auto_patch_v2.law import tables as _T
+    except ImportError:                                 # pragma: no cover
+        return pairs
+    by: dict = {}
+    for k, c in enumerate(pairs):
+        if c.transverse_road and id(c.way) in rings:
+            by.setdefault(id(c.way), []).append(k)
+    gone: set = set()
+    for w, ks in by.items():
+        pts, nids, holes = rings[w]
+        at = {nid: i for i, nid in enumerate(nids)}
+        ij = {k: (at[pairs[k].nid_a], at[pairs[k].nid_b]) for k in ks}
+        off = cross_sections_outside([(q[0], q[1]) for q in pts],
+                                     [list(h) for h in holes], ij.values(), _T.load_default())
+        gone |= {k for k, p in ij.items() if p in off}
+    return [c for k, c in enumerate(pairs) if k not in gone]
 
 
 def _lot_chords_outside(role: str, ring, holes) -> set:
@@ -4294,10 +4396,13 @@ def _pavement_edge_junction_nids(ways):
 
 
 def _check_strip_longitudinal_grade(ways: List[Way], nodes, ll_to_m,
-                                    natural_shore_ll: Optional[list] = None
+                                    natural_shore_ll: Optional[list] = None,
+                                    declared_walls: "Optional[DeclaredWallSteps]" = None
                                     ) -> Tuple[List[Violation], int, int]:
     """``(violations, n_pairs, n_ways)`` — every strip-band pair whose
-    ALONG-RUNWAY slope exceeds the strip's by-code longitudinal cap.
+    ALONG-RUNWAY slope exceeds the strip's by-code longitudinal cap, less a
+    declared wall's step (:class:`DeclaredWallSteps`) and the ground only a
+    portal's wall foot carries (``verify.strips.portal_foot_ids``).
 
     Only vertices INSIDE a runway strip footprint are read (that is where
     the law applies), and only pairs whose separation is predominantly
@@ -4321,6 +4426,9 @@ def _check_strip_longitudinal_grade(ways: List[Way], nodes, ll_to_m,
             pavement_nids.update(w.nids)
     owned, junction = _pavement_edge_junction_nids(ways)
     bank = _natural_bank(natural_shore_ll, ll_to_m)
+    from auto_patch_v2.verify.steps import STEP_MIN_GRADE
+    from auto_patch_v2.verify.strips import portal_foot_ids
+    feet = portal_foot_ids((w.ref, w.nids) for w in ways)
     out: List[Violation] = []
     n_pairs = 0
     hit_ways: set = set()
@@ -4379,6 +4487,11 @@ def _check_strip_longitudinal_grade(ways: List[Way], nodes, ll_to_m,
                     dz = abs(float(zs[b]) - float(zs[a]))
                     if dz <= cap * ds + allow:
                         continue
+                    if nn[a] in feet or nn[b] in feet or (
+                            declared_walls is not None and declared_walls.covers(
+                                pts[a], float(zs[a]), pts[b], float(zs[b]),
+                                STEP_MIN_GRADE)):
+                        continue      # a portal's wall foot; a wall's step
                     hit_ways.add(w.wid)
                     out.append(Violation(
                         grade_pct=100.0 * dz / ds,
@@ -4501,7 +4614,8 @@ def _in_bank(bank, *pts) -> bool:
 
 
 def _check_strip_arc_rate(ways: List[Way], nodes, ll_to_m,
-                          natural_shore_ll: Optional[list] = None
+                          natural_shore_ll: Optional[list] = None,
+                          declared_walls: "Optional[DeclaredWallSteps]" = None
                           ) -> Tuple[List[Violation], int, int]:
     """§A3(b) twin — strip stations whose GRADE CHANGE along the runway
     axis outruns the strip's rate-of-change law.
@@ -4510,7 +4624,11 @@ def _check_strip_arc_rate(ways: List[Way], nodes, ll_to_m,
     so the ICAO rate is the PROVISIONAL operationalization flagged on the
     ruleset (owner question 2); FAA AC §3.16.5 item 5 gives ±2 % per
     100 ft (30.5 m).  Both come from ``grade_law.strip_longitudinal_law``
-    — the same call the emitter's clamp makes."""
+    — the same call the emitter's clamp makes.  A change a declared wall's
+    step makes (``verify.steps.covered_rate``) and a station only a portal's
+    wall foot carries are no grade of the strip."""
+    from auto_patch_v2.verify.steps import covered_rate
+    from auto_patch_v2.verify.strips import portal_foot_ids
     if _strip_longitudinal_law is None or _strip_longitudinal_breaches is None:
         return [], 0, 0
     groups = _runway_strip_groups(ways, nodes, ll_to_m, with_ref=True)
@@ -4518,6 +4636,7 @@ def _check_strip_arc_rate(ways: List[Way], nodes, ll_to_m,
         return [], 0, 0
     owned, junction = _pavement_edge_junction_nids(ways)
     bank = _natural_bank(natural_shore_ll, ll_to_m)
+    feet = portal_foot_ids((w.ref, w.nids) for w in ways)
     out: List[Violation] = []
     n_stations = 0
     hit_ways: set = set()
@@ -4572,9 +4691,15 @@ def _check_strip_arc_rate(ways: List[Way], nodes, ll_to_m,
                     change = abs((float(zs[c]) - float(zs[b])) / dn
                                  - (float(zs[b]) - float(zs[a])) / dp)
                     allowed = arc_rate * 0.5 * (dp + dn)
-                    if change - allowed <= _rate_reader_blind_spot(
-                            w, dp, dn):
+                    blind = _rate_reader_blind_spot(w, dp, dn)
+                    if change - allowed <= blind:
                         continue        # PASS-with-residual
+                    if feet.intersection((nn[a], nn[b], nn[c])) or (
+                            declared_walls is not None and covered_rate(
+                                declared_walls, (pts[a], pts[b], pts[c]),
+                                [float(zs[i]) for i in (a, b, c)], (dp, dn),
+                                allowed + blind)):
+                        continue        # a portal's wall foot; a wall's step
                     _site = _site_key(pts[a], pts[b], pts[c])
                     if _site in seen_sites:
                         continue    # same physical station, another band
@@ -6561,8 +6686,8 @@ def _check_strip_seam_tears(
                     grade = de / max(d, min_distance_m)
                     if _wall_spans(v, u):
                         continue  # deliberate retaining_wall face
-                    if (declared_walls is not None and de <= declared_walls
-                            .allowance(v.x, v.y, u.x, u.y)):
+                    if (declared_walls is not None and declared_walls.covers(
+                            (v.x, v.y), v.elev, (u.x, u.y), u.elev)):
                         continue  # the declared wall's riser (15b)
                     # The open-ground test is now BOTH the straddle
                     # exemption's precondition and the pair's step-floor
@@ -6940,8 +7065,10 @@ def _band_road_walls_forgive(rows, terrace_joints_ll, ll_to_m) -> list:
     if not walls or not rows:
         return rows
     declared = DeclaredWallSteps(walls, ll_to_m)
+    # the step between the pair's ENDS: a rate row's ``de_m`` is its middle's
     return [v for v in rows
-            if v.de_m > declared.allowance(v.pt_a[0], v.pt_a[1], v.pt_b[0], v.pt_b[1])]
+            if abs(v.elev_a - v.elev_b)
+            > declared.allowance(v.pt_a[0], v.pt_a[1], v.pt_b[0], v.pt_b[1])]
 
 
 def _terrace_joint_strip_exempt(terrace_joints_ll) -> list:
@@ -7126,9 +7253,17 @@ class DeclaredWallSteps:
     A DECLARED GAP STEP is read the same way (owner RULINGS 2026-10-27y,
     #883: "a step the owner has approved is lawful in the strip checks
     too"): the 08k separation joint between two shapes (``gap: true``,
-    ``planar.shapes._gap_joints``, #1084) forgives its declared step."""
+    ``planar.shapes._gap_joints``, #1084) forgives its declared step.
 
-    def __init__(self, terrace_joints_ll, ll_to_m) -> None:
+    THE WALL'S PLAN (``wall_plans_ll``, the sidecar ``retaining_walls`` and
+    ``wing_walls`` records) is read beside the line by :meth:`covers`: two
+    nodes inside a wall's footprint, or either side of a wing wall, step
+    between that wall's own foot and top (``auto_patch_v2.verify.
+    steps.WallPlans``, one reading with the in-build verify)."""
+
+    def __init__(self, terrace_joints_ll, ll_to_m, wall_plans_ll=()) -> None:
+        from auto_patch_v2.verify.steps import WallPlans
+        self._plans = WallPlans(wall_plans_ll, ll_to_m)
         rows = [r for r in (terrace_joints_ll or [])
                 if r.get("kind") == WALL_TERRACE_JOINT_KIND or r.get("gap")]
         self.joints = _terrace_joints_to_m(rows, ll_to_m)
@@ -7151,6 +7286,14 @@ class DeclaredWallSteps:
         hit.update(self._index.touched((xa, ya), self.ON_LINE_M))
         hit.update(self._index.touched((xb, yb), self.ON_LINE_M))
         return max((self.joints[j][1] for j in hit), default=0.0)
+
+    def covers(self, a, za: float, b, zb: float, min_grade: float = 0.0) -> bool:
+        """Is the step from ``za`` at ``a`` to ``zb`` at ``b`` a declared
+        wall's: a line's (``verify.steps.line_covers``), or inside a wall's
+        plan between its foot and its top?"""
+        from auto_patch_v2.verify.steps import line_covers
+        return (line_covers(self.allowance(*a, *b), a, za, b, zb, min_grade)
+                or self._plans.covers(*a, za, *b, zb))
 
 
 # ── THE TUNNEL-TRENCH DECLARED-STEP LAW — the census half ───────────
@@ -7767,10 +7910,13 @@ from check_grade_lib.families import frontage_level as _fam_frontage_level  # no
 
 
 def _is_platform_collar(w) -> bool:
-    """A pad's 1:3 BANK way: a platform COLLAR (unit-platform spec §1 (3),
-    ref ``<pad>#collar``) or an inter-block terrace STRIP (spec §56 (3),
-    ``<unit>/b<k>#strip``) — ``auto_patch_v2.model.planar.is_bank_ref``."""
-    return str(getattr(w, "ref", "") or "").endswith(("#collar", "#strip"))
+    """A pad's BANK way: a platform COLLAR (unit-platform spec §1 (3),
+    ref ``<pad>#collar``), an inter-block terrace STRIP (spec §56 (3),
+    ``<unit>/b<k>#strip``) or a graded level's SHEET (``#sheet``, 12-09l;
+    pads review 2026-12-15 §4 stage 1 (4)): the one definition,
+    ``auto_patch_v2.model.planar.is_bank_ref``."""
+    from auto_patch_v2.model.planar import is_bank_ref
+    return is_bank_ref(getattr(w, "ref", "") or "")
 
 
 from check_grade_lib.families.unit_platform import (  # noqa: E402,F401,I001
@@ -8224,17 +8370,7 @@ try:                                                    # pragma: no cover
     _V2_PAVCAP_LAW = _V2_PAVCAP_T.load_default()
     PAVEMENT_ROAD_CAP = float(_V2_PAVCAP_T.pavement_fallback_cap(_V2_PAVCAP_LAW))
     _PAVCAP_ROLES = frozenset(_V2_PAVCAP_T.pavement_roles(_V2_PAVCAP_LAW))
-    # spec §55 (2) 4 (Q-D): a welded pair across a declared knife is a
-    # STEP — the ONE predicate the generator reads
-    from auto_patch_v2.model.planar import (
-        gap_parts_across_knife as _gap_parts_across_knife,
-        is_gap_ref as _is_gap_ref)
 except Exception:                                       # pragma: no cover
-    def _gap_parts_across_knife(_a, _b) -> bool:
-        return False
-
-    def _is_gap_ref(_ref) -> bool:
-        return False
     PAVEMENT_ROAD_CAP = 0.10        # = road_max_grade (RULINGS 2026-10-07b (2))
     _PAVCAP_ROLES = frozenset({
         "runway", "runway_crossing", "primary_parallel", "secondary_parallel",
@@ -8285,12 +8421,6 @@ def _check_pavement_over_road_cap(ways, nodes, ll_to_m,
         # RULINGS 2026-09-30l (2): a declared pad|pad terrace is a STEP;
         # the step families' ``building_to_building`` exemption carries.
         if wa is not wb and _step_exemption_for(wa, wb):
-            return
-        # spec §55 (2) 4 (Q-D, owner RULINGS 2026-10-04u): two parts of one
-        # gap piece across a declared KNIFE are a step, not a grade
-        if wa is not wb and _gap_parts_across_knife(
-                (getattr(wa, "tags", None) or {}).get("ref"),
-                (getattr(wb, "tags", None) or {}).get("ref")):
             return
         # §34 (9) / 13e / 22h THE LIFT: a pair whose ways both carry
         # ``o4_grade_law_cap_lifted`` (a released pad road, a public road on
@@ -8769,7 +8899,8 @@ _HAIRLINE_IDENTITY_DP = 11
 
 
 def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
-                         spacing_m: float, wall_lines=None) -> List[Violation]:
+                         spacing_m: float, wall_lines=None,
+                         exempt: Optional[dict] = None) -> List[Violation]:
     """§39 (2) NO EDGE BESIDE ANOTHER — the ``hairline_pair`` family,
     ANGLE-FREE and VERTEX-SUBJECT (owner RULINGS 2026-09-13bk, amended
     13bt (1') and 13bu (i)).
@@ -8792,6 +8923,11 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
       VERTEX without being it.  Water is a datum and already carries the
       vertex: standing 0.011-0.063 mm off it (VMMC: 26 of 48 foot nodes)
       misses the identity join by 10-60x and mints a duplicate.
+
+    A vertex beside a foreign edge of ANOTHER LEVEL OF ITS OWN UNIT
+    (:func:`same_unit_levels`) reads no row from that edge; a vertex with
+    no other foreign edge within the spacing is counted in ``exempt`` as
+    ``base_plane_step`` (RULINGS 2026-12-04l, extending 12-04j).
 
     THE FOREIGN POPULATION is the WATER, published by the emitter as the
     ``shore_edges`` sidecar key — the same witness the shore weld ran
@@ -8881,7 +9017,7 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
     for p, w in vertex_of.items():
         q = xy(p)
         cx, cy = int(q[0] // cell), int(q[1] // cell)
-        best = None
+        best, same = None, False
         for ax in (cx - 1, cx, cx + 1):
             for ay in (cy - 1, cy, cy + 1):
                 for i in grid.get((ax, ay), ()):
@@ -8894,9 +9030,14 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
                     gap = d_pt_seg(q, pa, pb)
                     if gap > spacing:
                         continue
+                    if fw is not None and same_unit_levels(w, fw):
+                        same = True       # one unit's own levels (12-04l)
+                        continue
                     if best is None or gap < best[0]:
                         best = (gap, fw)
         if best is None:
+            if same and exempt is not None:
+                exempt["base_plane_step"] = exempt.get("base_plane_step", 0) + 1
             continue
         out.append(_row(w, best[1] if best[1] is not None else w,
                         p[0], p[1], best[0],
@@ -9558,9 +9699,8 @@ _SHOULDER_EDGE_TOL_M = 0.5
 
 def late_stage_unknown_nodes(ways: List["Way"], late_stage: Optional[dict]) -> set:
     """THE LAST STAGE'S UNKNOWNS, read off the patch (spec §55 (15) rule B
-    2): the node ids every way carrying which is a GAP-PART way
-    (``model.planar.is_gap_ref``) or a published FOLLOWER ribbon (sidecar
-    ``late_stage.followers``), and none is anything else — the patch-level
+    2): the node ids every way carrying which is a published FOLLOWER ribbon
+    (sidecar ``late_stage.followers``: the pad roads), and none is anything else — the patch-level
     mirror of ``pipeline/stage_one_map.late_followers`` less ``late_fixed``:
     a node on any standing way is a CONSTANT of that stage (and the
     identity merge at emit puts a follower within the identity spacing of
@@ -9575,7 +9715,7 @@ def late_stage_unknown_nodes(ways: List["Way"], late_stage: Optional[dict]) -> s
     held: set = set()
     for w in ways:
         ref = (getattr(w, "tags", None) or {}).get("ref", "")
-        (free if _is_gap_ref(ref) or ref in followers else held).update(w.nids)
+        (free if ref in followers else held).update(w.nids)
     return free - held
 
 
@@ -9868,7 +10008,10 @@ class _StretchBox:
         for entry in stretches_ll or []:
             pts_ll, cap = entry[0], float(entry[1])
             letter = entry[2] if len(entry) > 2 else None
-            ct = law.ruleset.taxi.transverse.value(None, letter)
+            # a fifth member: the stretch's YIELDED transverse cap (an
+            # unrouted page on lidar, RULINGS 2026-12-09m)
+            ct = float(entry[4]) if len(entry) > 4 else \
+                law.ruleset.taxi.transverse.value(None, letter)
             if ct is None or len(pts_ll) < 2:
                 continue
             pts = [ll_to_m(float(la), float(lo)) for la, lo in pts_ll]
@@ -9991,6 +10134,7 @@ def _check_within_shape(ways: List[Way],
                         pad_relief_by_nid: Optional[Dict[str, float]] = None,
                         road_frame_by_nid: Optional[Dict[str, tuple]] = None,
                         neck_by_nids: Optional[Dict[tuple, float]] = None,
+                        wide_by_nids: Optional[Dict[tuple, float]] = None,
                         shoulder_nid_set: Optional[set] = None,
                         shoulder_cap: Optional[float] = None,
                         runway_caps_by_ref: Optional[Dict[str, float]] = None,
@@ -10047,7 +10191,7 @@ def _check_within_shape(ways: List[Way],
             pair_caps_ll=pair_caps_ll,
             interior_zones_m=interior_zones_m, face_holes_m=face_holes_m,
             pad_relief_by_nid=pad_relief_by_nid,
-            road_frame_by_nid=road_frame_by_nid):
+            road_frame_by_nid=road_frame_by_nid, wide_by_nids=wide_by_nids):
         de = abs((c.ea - c.eb) - c.offset)
         allowance = c.allowance
         # THE ROAD LEAVING A LOT (owner RULINGS 2026-11-25e (2), #2283): a
@@ -10290,17 +10434,23 @@ def _check_cross_shape_proximity(
     late_unknown: Optional[set] = None,
     late_floor_m: float = 0.0,
     weld_nodes: Optional[dict] = None,
+    exempt: Optional[dict] = None,
 ) -> List[Violation]:
     """For every pair of vertices on DIFFERENT ways within
     ``proximity_m`` of each other, verify ``|de| / dist <= grade``.
+
+    A row between two LEVELS OF ONE UNIT (:func:`same_unit_levels`: one
+    root pad ref once ``/p<k>`` and ``#strip`` are stripped) is no row: it
+    is counted in ``exempt`` as ``base_plane_step`` (owner RULINGS
+    2026-12-04j, 12-04f (4): the step between one building's own levels is
+    a near-vertical step inside the object, never graded).
     For sub-metre distances this is essentially "shared corners
     must agree on elevation".
 
     A pair across a DECLARED step (spec §55 (15) rule B 3) is priced on
     the excess over ``_declared_step_allowance``, as ``mid_edge_step`` /
     ``vertex_to_edge_step`` price it — this was the one grade family that
-    read no joint (a knife between two gap parts is the first groundside |
-    groundside pair to stand in its proximity across one).  A pair of two
+    read no joint.  A pair of two
     last-stage unknowns takes the stage's floor (``late_floor_m``).
 
     When two ways reference the SAME OSM node id, the vertices are
@@ -10375,6 +10525,10 @@ def _check_cross_shape_proximity(
                             u.x, u.y, way_v, way_u, v.elev, u.elev)
                     if de <= allowance:
                         continue
+                    if same_unit_levels(way_v, way_u):
+                        if exempt is not None:
+                            exempt["base_plane_step"] = exempt.get("base_plane_step", 0) + 1
+                        continue
                     grade = de / d
                     out.append(Violation(
                         grade_pct=grade * 100,
@@ -10386,6 +10540,26 @@ def _check_cross_shape_proximity(
                         pt_a=(v.x, v.y), pt_b=(u.x, u.y),
                         elev_a=v.elev, elev_b=u.elev))
     return out
+
+
+def _unit_root_ref(ref) -> str:
+    """A pad way ref's ROOT: ``#`` and every ``/p<k>`` stripped
+    (``building5/p2#strip`` -> ``building5``; a block ``/b<k>`` stays)."""
+    return re.sub(r"/p\d+(?=/|$)", "", str(ref).split("#", 1)[0])
+
+
+def same_unit_levels(way_a, way_b) -> bool:
+    """Two pad ways that are two LEVELS OF ONE UNIT (RULINGS 2026-12-04j):
+    both ``building``, different refs, one root (:func:`_unit_root_ref`).
+    Different units and a pad|pavement pair are not."""
+    ta = getattr(way_a, "tags", None) or {}
+    tb = getattr(way_b, "tags", None) or {}
+    if ta.get("role") != "building" or tb.get("role") != "building":
+        return False
+    ra, rb = ta.get("ref"), tb.get("ref")
+    if not ra or not rb or str(ra) == str(rb):
+        return False
+    return _unit_root_ref(ra) == _unit_root_ref(rb)
 
 
 def _check_frontage_near_miss(ways: List[Way], nodes, ll_to_m,
@@ -12804,6 +12978,9 @@ def run_checks(
     road_cap_governs_ll: Optional[list] = None,
     # RULINGS 2026-10-15j: the end-area lip vertices the end laws yield on
     end_profile_yields_ll: Optional[list] = None,
+    # the walls' plans with their own foot and top (``DeclaredWallSteps``)
+    retaining_walls_ll: Optional[list] = None,
+    wing_walls_ll: Optional[list] = None,
     # §33 (6): per signature-B corridor, the object's wall line (lat/lon
     # ring) and its AUTHORED floor — the witness both new families price
     object_cuts_ll: Optional[list] = None,
@@ -12816,6 +12993,7 @@ def run_checks(
     pad_relief_ll: Optional[list] = None,
     road_route_frame_ll: Optional[list] = None,
     lot_neck_pairs_ll: Optional[list] = None,
+    wide_place_pairs_ll: Optional[list] = None,
     road_coverage_join_ll: Optional[list] = None,
     deck_anchors: Optional[list] = None,
     pack_bridge_under_deck: Optional[list] = None,
@@ -13022,7 +13200,8 @@ def run_checks(
     pad_relief_by_nid = _pad_relief_by_nid(nodes, pad_relief_ll or [])
     # §37 (7) THE ROAD'S ROUTE FRAME (owner RULINGS 2026-09-13av)
     road_frame_by_nid = _road_frame_by_nid(nodes, road_route_frame_ll or [])
-    neck_by_nids = _pair_field_by_nids(nodes, lot_neck_pairs_ll or [])
+    wide_by_nids = _pair_field_by_nids(nodes, wide_place_pairs_ll or [])
+    neck_by_nids = {**_pair_field_by_nids(nodes, lot_neck_pairs_ll or []), **wide_by_nids}
     # §40 (2) as amended: the SHOULDER vertices, off the solve's own line
     # §50.2 Y20: ref -> the EFFECTIVE cap the build priced that runway at
     _runway_caps_by_ref: Dict[str, float] = {
@@ -13068,7 +13247,9 @@ def run_checks(
     terrace_carried = _terrace_joint_carried_flags(terrace_joints_ll)
     # The declared WALL steps (owner RULINGS 2026-10-15b) the zone-strip
     # step families read across a wall line.
-    declared_walls = DeclaredWallSteps(terrace_joints_ll, ll_to_m)
+    declared_walls = DeclaredWallSteps(
+        terrace_joints_ll, ll_to_m,
+        [*(retaining_walls_ll or ()), *(wing_walls_ll or ())])
     if terrace_joints_m and not quiet:
         print(f"  apron terraces: {len(terrace_joints_m)} declared "
               f"joint(s) (within-pairs crossing one are judged by the "
@@ -13153,7 +13334,7 @@ def run_checks(
         taxi_box=taxi_box, taxi_box_out=_taxi_box_rows,
         apron_tier=apron_tier, pad_relief_by_nid=pad_relief_by_nid,
         road_frame_by_nid=road_frame_by_nid,
-        neck_by_nids=neck_by_nids,
+        neck_by_nids=neck_by_nids, wide_by_nids=wide_by_nids,
         shoulder_nid_set=_shoulder_nids,
         shoulder_cap=shoulder_transverse_max,
         runway_caps_by_ref=_runway_caps_by_ref,
@@ -13236,13 +13417,15 @@ def run_checks(
     # docs/grade_law_consolidation_handover.md).  Reconstructing G from the
     # shipped OSM to confirm it here is the remaining "purist OSM-path" follow-up.
 
+    cross_fall: List[Violation] = []      # 12-11b (2): resa_transverse's
     skirt_edges = _fam("runway_end_skirt",
                        _band_road_walls_forgive(
                            _check_runway_end_skirt_edges(ways, nodes, ll_to_m,
                                                          runway_axes_ll,
                                                          road_cap_governs_ll,
                                                          end_profile_yields_ll,
-                                                         natural_shore_ll),
+                                                         natural_shore_ll,
+                                                         cross_fall_out=cross_fall),
                            terrace_joints_ll, ll_to_m))
     _pv("RUNWAY-END PROFILE: ground beyond a runway end outside the "
         "ruleset's end profile (strip cap / near-end cap, 5 % beyond, the "
@@ -13499,11 +13682,19 @@ def run_checks(
 
     # §39 (2): every emitted edge — pavement ring AND role-less feature
     # way — against the tile's foreign constrained edges
+    _hair_exempt: dict = {}
     hairline = _fam("hairline_pair",
                     _check_hairline_pair(
                         shore_edges_ll, nodes, ways,
                         [w for v in open_features.values() for w in v],
-                        proximity_m, wall_lines))
+                        proximity_m, wall_lines, exempt=_hair_exempt))
+    # RULINGS 2026-12-04l: the same-unit level pairs, counted and printed
+    # (only when there are any: the census reads an absent key as none)
+    if family_out is not None and _hair_exempt:
+        family_out["_hairline_pair_exempt"] = dict(_hair_exempt)
+    if _hair_exempt and not quiet:
+        print(f"  ({_hair_exempt.get('base_plane_step', 0)} hairline_pair vertex(es) beside "
+              f"another level of their own unit exempt as base_plane_step, RULINGS 2026-12-04l)")
     _pv("EMITTED VERTEX laid BESIDE a foreign constrained edge or vertex, "
         "or an emitted SEGMENT under the identity spacing (owner RULINGS "
         "2026-09-13bk/13bt/13bu §39, ANGLE-FREE: LEMD's bank foot 0.06 mm "
@@ -13715,7 +13906,7 @@ def run_checks(
     within = within + lateral
 
     strip_long, n_sl_pairs, n_sl_ways = _check_strip_longitudinal_grade(
-        ways, nodes, ll_to_m, natural_shore_ll)
+        ways, nodes, ll_to_m, natural_shore_ll, declared_walls)
     _fam("strip_longitudinal", strip_long)
     _pv("STRIP ABEAM-LONGITUDINAL grade > the by-code strip cap (ICAO "
         "Annex 14 §3.4.13 / FAA AC 150/5300-13B §3.16.5 item 1 — "
@@ -13728,7 +13919,7 @@ def run_checks(
 
     # ── §A3(b) — the strip's CURVATURE law ───────────────────────────
     strip_arc, n_sa_st, n_sa_ways = _check_strip_arc_rate(
-        ways, nodes, ll_to_m, natural_shore_ll)
+        ways, nodes, ll_to_m, natural_shore_ll, declared_walls)
     _fam("strip_arc", strip_arc)
     _pv("STRIP LONGITUDINAL grade-CHANGE rate > the strip arc law "
         "(FAA AC §3.16.5 item 5 ±2%/30.5 m; ICAO §3.4.14 is qualitative "
@@ -13746,6 +13937,7 @@ def run_checks(
     resa_tr, n_rt_pairs, n_rt_ways = _check_resa_transverse_grade(
         ways, nodes, ll_to_m, road_cap_governs_ll, end_profile_yields_ll,
         natural_shore_ll)
+    resa_tr = resa_tr + cross_fall      # the RSA cross-fall (12-11b (2))
     _fam("resa_transverse", resa_tr)
     _pv("RESA / END-CORRIDOR TRANSVERSE grade > the per-authority cap "
         "(FAA Table 3-6 S-3 inside 61 m, Fig 3-35 ±5% beyond; ICAO "
@@ -13843,11 +14035,19 @@ def run_checks(
         f"percentiles — RULINGS 2026-09-13 / issue #623, cap 0)", sentinel, top_n)
     within = within + sentinel
 
+    _cross_exempt: dict = {}
     cross = _fam("cross_shape", [r for r in _check_cross_shape_proximity(
         vertices, ways, proximity_m, max_grade,
         terrace_joints_m=terrace_joints_m, basin_declared=basin_declared,
         late_unknown=_late_unknown, late_floor_m=_late_floor_m,
-        weld_nodes=_weld_nodes) if not _across(r.pt_a, r.pt_b)])
+        weld_nodes=_weld_nodes, exempt=_cross_exempt) if not _across(r.pt_a, r.pt_b)])
+    # RULINGS 2026-12-04j: the same-unit level pairs, counted and printed
+    # (only when there are any: the census reads an absent key as none)
+    if family_out is not None and _cross_exempt:
+        family_out["_cross_shape_exempt"] = dict(_cross_exempt)
+    if _cross_exempt and not quiet:
+        print(f"  ({_cross_exempt.get('base_plane_step', 0)} cross_shape row(s) between "
+              f"levels of one unit exempt as base_plane_step, RULINGS 2026-12-04j)")
     _pv(f"CROSS-SHAPE proximity (≤ {proximity_m}m) "
         f"grade > {max_grade_pct}%",
         cross, top_n)

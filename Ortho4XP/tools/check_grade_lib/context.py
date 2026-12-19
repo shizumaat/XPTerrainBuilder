@@ -193,6 +193,10 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     "road_cap_governs": "road_cap_governs_ll",
     # RULINGS 2026-10-15j: a non-runway pavement's own lip in an end area
     "end_profile_yields": "end_profile_yields_ll",
+    # the walls' plans with their own foot and top (``pipeline/wing_wall_joints``):
+    # what the strip families read a wall's step from
+    "retaining_walls": "retaining_walls_ll",
+    "wing_walls": "wing_walls_ll",
     # §33 (6): the object cuts the emitted patch must answer to
     "object_cuts": "object_cuts_ll",
     # RULINGS 2026-10-26k: a pack portal's cut may stand in the runway strip
@@ -238,6 +242,9 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     # INPUT -- the lot pairs the road law prices, with the bound the build's
     # release gave them (``pipeline/lot_neck.neck_pair_bounds``)
     "lot_neck_pairs": "lot_neck_pairs_ll",
+    # A WIDE PLACE WITH NO DIRECTION (owner RULINGS 2026-12-12o), the same
+    # record, read before the road's frame (``pipeline/wide_place``)
+    "wide_place_pairs": "wide_place_pairs_ll",
     # §37 (9) (RULINGS 2026-09-13be): the core ribbon's altitude at each
     # coverage exit — LAW INPUT, the value the solve PINNED.
     "road_coverage_join": "road_coverage_join_ll",
@@ -508,12 +515,9 @@ SIDECAR_EVIDENCE_KEYS: Tuple[str, ...] = (
     # here so "did this patch ship with vertices outside their band?" is
     # answerable from the artifacts instead of only from a pytest run.
     "band_excess",
-    # spec §55 (4) THE GAP PIECES' PARTS (owner RULINGS 2026-10-04u / 06d,
-    # ``pipeline/publication.gap_pieces``): per part of a cut gap piece its
-    # ref, kind, area, level groups, stations by class and the stations the
-    # floors merged.  EVIDENCE: the census judges the emitted parts by the
-    # ordinary families; a part-aware reader names a merged-sliver step
-    # from this record instead of re-deriving the cut.
+    # the pack pavement pieces (``pipeline/publication.gap_pieces``): per piece
+    # its ref, class and area.  EVIDENCE: the census judges the pieces by the
+    # ordinary families.
     "gap_pieces",
     # spec §63 (3) Rule T (owner RULINGS 2026-10-09j, sidecar ``pad_touch``,
     # ``pipeline/publication.pad_touch``): per pad the groundside cells
@@ -724,6 +728,8 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     # §39 (1)/(2): the emitter's own foreign-water population
     ctx["shore_edges_ll"] = data.get("shore_edges") or None
     ctx["natural_shore_ll"] = data.get("natural_shore") or None
+    ctx["retaining_walls_ll"] = data.get("retaining_walls") or None
+    ctx["wing_walls_ll"] = data.get("wing_walls") or None
     ctx["road_cap_governs_ll"] = data.get("road_cap_governs") or None
     ctx["end_profile_yields_ll"] = data.get("end_profile_yields") or None
     # §33 (6) (owner RULINGS 2026-09-15e/15g): the object cuts
@@ -745,6 +751,7 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     # §37 (7): absent on any patch built before it (the chord law)
     ctx["road_route_frame_ll"] = data.get("road_route_frame") or None
     ctx["lot_neck_pairs_ll"] = data.get("lot_neck_pairs") or None
+    ctx["wide_place_pairs_ll"] = data.get("wide_place_pairs") or None
     ctx["road_coverage_join_ll"] = data.get("road_coverage_join") or None
     ctx["deck_anchors"] = data.get("deck_anchors") or None
     # ... and every hidden row the WRITTEN pack still draws (the family's

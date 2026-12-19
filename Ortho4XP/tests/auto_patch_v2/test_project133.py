@@ -81,7 +81,11 @@ def _rect(x0, y0, x1, y1):
 
 @pytest.fixture(scope="module")
 def law():
-    return Law.for_airport("ZZZZ")
+    # the fixture's ground is kinked: the R2 relief reading (owner RULINGS
+    # 2026-12-09a (1)) would make the target the straight chord, and the
+    # drift this twin reads is the trend's
+    from tests.auto_patch_v2.test_v2rwycurve import _ungated
+    return _ungated(Law.for_airport("ZZZZ"))
 
 
 def _airport(law, drop_m):

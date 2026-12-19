@@ -27,7 +27,9 @@ A tile is STALE for an airport when its recorded pack
 A tile with no record of its packs (built before build logs, or by
 another tool) is not checkable: ``checked`` is False and it is never
 called stale.  The check only reads: X-Plane's folders, the tile's build
-logs, and the signature cache in the data folder.
+logs, and the answers it keeps across engine runs (the signature cache
+and the apt.dat airport lists in the data folder's ``Library``, the
+object-pack answers beside the DSF dumps, :mod:`O4_Disk_Memo`).
 
 ENGINE COMMAND ``tile_staleness`` (capability ``tile_staleness``): both
 apps run it after a tile scan and when Custom Scenery changes; it replies
@@ -39,6 +41,7 @@ from __future__ import annotations
 import os
 import re
 
+import O4_Disk_Memo
 import O4_Scenery_Packs as SCENERY_PACKS
 import O4_Tile_Build_Log as TILELOG
 
@@ -222,7 +225,8 @@ def check_tiles(custom_scenery_dir: str, tiles=None, working_dir: str = "",
     except Exception:                       # the pack check goes on without
         shipped = []
     rows = []
-    with SCENERY_PACKS.listing_snapshot():
+    # one listing, and every answer kept on disk written once (#2408)
+    with SCENERY_PACKS.listing_snapshot(), O4_Disk_Memo.deferred():
         for lat, lon, build_dir in tiles:
             if not build_dir or not os.path.isdir(build_dir):
                 continue

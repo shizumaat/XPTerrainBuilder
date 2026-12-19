@@ -20,8 +20,10 @@ import O4_File_Names as FNAMES  # noqa: E402
 import O4_Machine_Slots as SLOTS  # noqa: E402
 import O4_UI_Utils as UI  # noqa: E402
 from elevation_access.base import TransientFetchError  # noqa: E402
-from elevation_access.strategies import arcgis_export_image  # noqa: E402
-from elevation_access.strategies import xyz_text_tiles  # noqa: E402
+from elevation_access.strategies import (
+    arcgis_export_image,  # noqa: E402
+    xyz_text_tiles,  # noqa: E402
+)
 
 
 @pytest.fixture(autouse=True)

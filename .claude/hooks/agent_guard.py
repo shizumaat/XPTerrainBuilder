@@ -90,4 +90,72 @@ if subagent_type not in ALLOWED_TYPES:
     )
     sys.exit(2)
 
+# Owner 2026-12-15T22:52Z (after lonepad5/6 briefs said "one at a time" and
+# tripled each round's wall time on a 128 GB machine): heavy runs go in
+# PARALLEL, admitted by memory headroom (memory-oom-20261125: up to 4,
+# Python RSS + ~25 GB each <= 80 GB). A brief may hold runs back only with a
+# memory number in the same sentence.
+import re
+
+SERIAL = re.compile(
+    r"one at a time|sequential(?:ly)?|serial(?:ly)?|never (?:run )?(?:in )?parallel|"
+    r"not (?:in )?parallel|never concurrent",
+    re.I,
+)
+HEAVY = re.compile(r"replay|capture|build|census|run", re.I)
+MEMNUM = re.compile(r"\d+\s*GB", re.I)
+for sentence in re.split(r"(?<=[.;\n])", prompt):
+    if SERIAL.search(sentence) and HEAVY.search(sentence) and not MEMNUM.search(sentence):
+        print(
+            "BLOCKED (owner 2026-12-15T22:52Z): this brief serialises heavy runs "
+            f"({sentence.strip()[:160]!r}). Replays, captures, builds and censuses "
+            "run IN PARALLEL, admitted by memory headroom (O4_Machine_Slots; up to "
+            "4, Python RSS + ~25 GB each <= 80 GB). Remove the restriction, or give "
+            "the memory number (e.g. 'OTHH capture alone needs ~70 GB') in that "
+            "sentence.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+# Owner 2026-12-16T14:25Z (lspan6/lspan7 wrote ~1,150 lines of new
+# station_cut modules for a cut the existing passes already make; RULINGS
+# 2026-12-16d): every lane brief carries the REUSE FIRST clause, and a new
+# module under src/ or Sources/ is the master's call, asked with the
+# blast.py --find evidence, never the lane's.
+REUSE_CLAUSE = (
+    "REUSE FIRST: run tools/blast.py --find <kw> / --map <pkg> before writing code; "
+    "extend the existing pass that does the job; a NEW MODULE (file) under src/ or "
+    "Sources/ is not yours to add: stop and report the --find evidence and why no "
+    "existing pass fits. Report net lines and what you extended."
+)
+if subagent_type == "lane" and "REUSE FIRST" not in prompt:
+    print(
+        "BLOCKED (owner 2026-12-16T14:25Z, RULINGS 2026-12-16d): a lane brief must "
+        "carry the REUSE FIRST clause. Paste it verbatim:\n  " + REUSE_CLAUSE,
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+# Owner 2026-12-18T14:27Z (RULINGS 2026-12-18r, after two weeks of seating
+# rounds judged against a broken control at hand-picked sites): every lane
+# brief on seating, grouping, pads, bridges, rail or groundside cites the
+# one-page contract, whose absolute checks are the bar.
+SEATING = re.compile(
+    r"\b(seat(?:s|ed|ing)?|object groups?|group (?:seat|pad|height|integrity)s?|"
+    r"pads?|underside|guideway|people.mover|bridge deck|groundside)\b",
+    re.I,
+)
+if subagent_type == "lane" and SEATING.search(prompt) and "SEATING-CONTRACT" not in prompt:
+    print(
+        "BLOCKED (owner 2026-12-18, RULINGS 2026-12-18r): a seating / grouping / "
+        "pad / bridge / rail / groundside lane brief must cite "
+        "Ortho4XP/docs/SEATING-CONTRACT.md and give its bar as the contract's "
+        "absolute checks (C1-C7) at every touched airport plus the "
+        "SEATING-REGRESSIONS.md rows, measured on the fast check "
+        "(v2_solve_replay.py --replay CAP --from classify --judge). A control "
+        "comparison is reported, never the pass.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
 sys.exit(0)

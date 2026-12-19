@@ -25,7 +25,10 @@ import O4_File_Names as FNAMES
 import O4_UI_Utils as UI
 
 from elevation_access.base import TransientFetchError
-from elevation_access.definitions import _coverage_bbox_intersects
+from elevation_access.definitions import (
+    _coverage_bbox_intersects,
+    interiors_overlap,
+)
 
 __all__ = [
     "FOOTPRINT_CELL_DEGREES",
@@ -41,9 +44,6 @@ __all__ = [
 FOOTPRINT_CELL_DEGREES = 0.1
 
 _CELLS_PER_DEGREE = int(round(1.0 / FOOTPRINT_CELL_DEGREES))
-
-#: Overlap smaller than this (degrees) is an edge touch, not data.
-_EDGE_EPSILON = 1e-9
 
 _cache_lock = threading.Lock()
 _json_cache: dict = {}
@@ -62,14 +62,6 @@ def tile_cell_boxes(lat, lon):
         for column in range(_CELLS_PER_DEGREE)
         for row in range(_CELLS_PER_DEGREE)
     }
-
-
-def _interiors_overlap(box_a, box_b):
-    (west_a, south_a, east_a, north_a) = box_a[:4]
-    (west_b, south_b, east_b, north_b) = box_b[:4]
-    return (min(east_a, east_b) - max(west_a, west_b) > _EDGE_EPSILON
-            and min(north_a, north_b) - max(south_a, south_b)
-            > _EDGE_EPSILON)
 
 
 def footprint_path(code, lat, lon):
@@ -114,7 +106,7 @@ def _catalogue_answer(strategy, definition, box):
     boxes = reader(definition)
     if boxes is None:
         return None
-    return any(_interiors_overlap(source, box) for source in boxes)
+    return any(interiors_overlap(source, box) for source in boxes)
 
 
 def _probed_answer(definition, box):
@@ -129,7 +121,7 @@ def _probed_answer(definition, box):
             cells = tile_cell_boxes(lat, lon)
             for (column, row) in record.get("covered") or []:
                 cell = cells.get((int(column), int(row)))
-                if cell is not None and _interiors_overlap(cell, box):
+                if cell is not None and interiors_overlap(cell, box):
                     return True
     return False if known_everywhere else None
 

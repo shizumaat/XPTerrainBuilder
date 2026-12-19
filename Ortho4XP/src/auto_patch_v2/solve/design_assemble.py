@@ -28,6 +28,7 @@ from .feasibility import _carries_a_column, apron_hard_rows
 from .flex import _held_at_ref
 from .assembly_memo import sheet_geometry
 from .rows import (_law_sides, _plane_rows, _plane_targets, _reduce, _Reduction,
+                   _rim_stretches,
                    _role_bodies_faced, _Rows, _shape_bodies,
                    _sheet_components, _Side, _zone_weights,
                    apply_level_belt)
@@ -107,7 +108,8 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
              drop: _t.AbstractSet[int] | None = None,
              fixed: _t.Mapping[int, float] | None = None,
              stage_roles: _t.AbstractSet[str] | None = None,
-             lot_datum: bool = False) -> Base:
+             lot_datum: bool = False,
+             follow: _t.AbstractSet[int] = frozenset()) -> Base:
     """Sections 1-9 of the module docstring: the sheets and their
     triangulation, the zone ramp, the reduction, and every always-on row
     (bending, road chains, the chord, the zone DEM fit, the law's equalities,
@@ -349,8 +351,9 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     pf_heads, fr_heads = pad_flat_rulings(law), foot_row_rulings(law)
     pl_heads = pad_level_rulings(law)
     #: the pad vertices a LEVEL row governs (owner RULINGS 2026-09-10l):
-    #: they follow the pavement they front and carry no DEM datum (§9b)
-    pad_follow: set[int] = set()
+    #: they follow the pavement they front and carry no DEM datum (§9b);
+    #: ``follow``: the free pads pavement touches (``constraints/free_pads``)
+    pad_follow: set[int] = set(follow)
     hard: list[int] = []
     pad_flat_i: list[int] = []
     foot_i: list[int] = []   # the FOOT ROWS at ``pad_flat`` (11ab)
@@ -591,7 +594,18 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     #    that face MINTS — stage 2's, never stage 1's (in stage 1 its only
     #    columns are the rim vertices it shares: its plane would pull the
     #    apron toward the road's terrain), so stage 1 reads the bodies
-    #    without the ribbons
+    #    without the ribbons.
+    #    ONE PLANE PER STRETCH OF SHARED RIM (lane lraoa): in an airside stage
+    #    a body's only columns are the rim vertices it shares, so its plane
+    #    is fitted per CONTIGUOUS stretch of them (``_rim_stretches``), never
+    #    through stretches kilometres apart — and the airside then reads the
+    #    same however the road is cut into faces.  MEASURED HECA: the
+    #    perimeter service road ``dsf:objpav0``, ONE face once the false
+    #    channel stopped cutting it, fitted one plane through its shared rim
+    #    along 4 km; at runway 05R/23L's end it stood 4 m over the ground and
+    #    lifted a junction 0.9 m (a raoa row the road made).  Dropping the
+    #    datum from stage 1 altogether moved 1,449 airside vertices (a
+    #    junction 3.4 m over its ground) — an owner question, not taken.
     gs_roles = {r for r in pav_roles if role_side(law, r) == "groundside"}
     welded = _welded_faces(planar) if drop_f else set()
     # owner RULINGS 2026-10-28p (1) (#1201): an airport service road AT
@@ -613,7 +627,8 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
             vs = [v for v in vs if v not in at_grade]
             if len(vs) < 3:
                 continue
-        by_comp.setdefault(("groundside", vs[0]), vs)
+        for vs_s in (_rim_stretches(planar, fids, vs) if stage_roles is not None else (vs,)):
+            by_comp.setdefault(("groundside", vs_s[0]), vs_s)
     #    A RIGID GROUP (a pad, a plate, a wall band) is ONE column, so its
     #    own bending rows collapse to nothing: bending gives it no level at
     #    all and only its contact rows — one-sided — would.  Each such group

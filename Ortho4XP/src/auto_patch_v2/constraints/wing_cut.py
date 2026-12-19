@@ -44,7 +44,7 @@ from ..model.planar import PlanarMap
 from ..model.wing_cut import WingCut, wing_floor_y, wing_top_y
 from .edge_floor import _mean_terms, seat_pair
 
-__all__ = ["GEN", "RULING", "wing_cut_rows", "STATS"]
+__all__ = ["GEN", "RULING", "wing_cut_rows", "floor_zeros", "STATS"]
 
 GEN = "wing_cut"
 RULING = "structures.wing_cut floor (#2099 R2: a grouped mouth's wings state the floor beside them)"
@@ -71,6 +71,38 @@ def _seat(planar: PlanarMap, law: Law, cut: WingCut, near) -> "tuple | None":
     return _mean_terms([], ((ends[0], 0.5), (ends[1], 0.5))), 0.5 * sum(cut.tops)
 
 
+def _seat_vertex_fn(planar: PlanarMap, law: Law, cuts):
+    """The nearest seat vertex at ``(x, y)``, ``None`` with no deck-seated
+    cut.  The SEAT is the end lines' airside -- never a vertex a ramp FLOOR
+    carries too (#2099 R3: a taxiway corner on M's ramp ring is the trench
+    floor's, so a row through it crosses the trench outline and
+    ``walled_plate.release_across`` withdrew every hold of that cut)."""
+    if not any(c.seats for c in cuts):
+        return None
+    from ..model.platform import stage_air_vertices
+    from .geometry import nearest_vertex_fn
+    floors = {r for r in _never_roles(planar, law) if is_structure_role(law, r)}
+    return nearest_vertex_fn(planar, {
+        v for v in stage_air_vertices(planar, law)
+        if not any(planar.faces[f].role in floors for f in planar.vertices[v].incident_faces)})
+
+
+def floor_zeros(planar: PlanarMap, law: Law, cuts, z) -> "list[float | None]":
+    """Per cut, the solved level of its mouth's floor (what a line's ``foot``
+    and ``top`` stand over), seated as :func:`wing_cut_rows` seats it;
+    ``None`` where the cut has no seat."""
+    near = _seat_vertex_fn(planar, law, cuts)
+    out: "list[float | None]" = []
+    for cut in cuts:
+        if not cut.seats:
+            out.append(None if cut.floor_z is None else float(cut.floor_z))
+            continue
+        seat = _seat(planar, law, cut, near)
+        out.append(None if seat is None else
+                   sum(w * float(z[v]) for v, w in seat[0]) - (seat[1] - cut.floor_y))
+    return out
+
+
 def _ref_vertices(planar: PlanarMap, ref: str) -> set[int]:
     """Every vertex of the faces of ``ref`` (``ref`` or ``ref#k``)."""
     return {v for f in planar.faces.values() if f.ref == ref or f.ref.startswith(ref + "#")
@@ -88,18 +120,8 @@ def wing_cut_rows(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
     from shapely.ops import unary_union
     from shapely.prepared import prep
 
-    from ..model.platform import stage_air_vertices
-    from .geometry import nearest_vertex_fn
     never = _never_roles(planar, law)
-    # the SEAT is the end lines' airside -- never a vertex a ramp FLOOR
-    # carries too (#2099 R3: a taxiway corner on M's ramp ring is the trench
-    # floor's, so a row through it crosses the trench outline and
-    # ``walled_plate.release_across`` withdrew every hold of that cut)
-    floors = {r for r in never if is_structure_role(law, r)}
-    near = nearest_vertex_fn(planar, {
-        v for v in stage_air_vertices(planar, law)
-        if not any(planar.faces[f].role in floors for f in planar.vertices[v].incident_faces)}) \
-        if any(c.seats for c in cuts) else None
+    near = _seat_vertex_fn(planar, law, cuts)
     rows: list[Row] = []
     done: set[int] = set()
     for cut in cuts:

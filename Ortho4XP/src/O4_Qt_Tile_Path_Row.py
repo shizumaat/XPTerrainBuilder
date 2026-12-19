@@ -10,6 +10,7 @@ connected." when the folder is on a drive that is away.
 """
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
 import O4_Reveal as REVEAL
 import O4_Tile_Volume as TVOL
 import O4_World_State_Text as WORLD_TEXT
@@ -38,10 +39,10 @@ class TilePathRow(QWidget):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(2)
+        outer.setSpacing(THEME.space("line"))
         line = QHBoxLayout()
         line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(4)
+        line.setSpacing(THEME.space("tight"))
         self.path_label = ElidedRowLabel("—")
         line.addWidget(self.path_label, 1)
         # Mac: arrow.up.forward.app, an icon push button (owner 2026-12-08).
@@ -50,7 +51,7 @@ class TilePathRow(QWidget):
         line.addWidget(self.reveal_button, 0)
         outer.addLayout(line)
         self.note_label = ElidedRowLabel("")
-        self.note_label.setStyleSheet("color: palette(placeholder-text);")
+        THEME.tint(self.note_label, "secondary")
         self.note_label.setVisible(False)
         outer.addWidget(self.note_label)
         self._path = ""

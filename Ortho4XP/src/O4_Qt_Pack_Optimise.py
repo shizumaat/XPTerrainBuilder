@@ -30,6 +30,7 @@ on; the box never blocks the event loop.
 
 from __future__ import annotations
 
+import O4_Qt_Theme as THEME
 from O4_Qt_Choice_Dialog import ChoiceDialog
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -129,7 +130,7 @@ class _PackOptimiseBox(ChoiceDialog):
         self._text = _body_text(event)
         lay = QVBoxLayout(self)
         heading = QLabel(self._title)
-        heading.setStyleSheet("font-weight: bold")
+        THEME.heading(heading)
         lay.addWidget(heading)
         body = QLabel(self._text)
         body.setWordWrap(True)
@@ -143,7 +144,7 @@ class _PackOptimiseBox(ChoiceDialog):
             box.setChecked(not chosen or row["key"] in chosen)
             detail = QLabel(step_detail(row))
             detail.setWordWrap(True)
-            detail.setContentsMargins(24, 0, 0, 6)
+            detail.setContentsMargins(*THEME.margins("indent", 0, 0, "related"))
             lay.addWidget(box)
             lay.addWidget(detail)
             self.step_boxes[row["key"]] = box

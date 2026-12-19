@@ -15,6 +15,7 @@ import O4_Airport_Elevation_Insets as INSETS
 import O4_Geo_Utils as GEO
 import pytest
 from elevation_access import definitions as ea_definitions
+from elevation_access import gdal_support
 from elevation_access.strategies.wcs_kvp import WcsKvpStrategy
 
 _PROVIDERS = os.path.join(os.path.dirname(os.path.dirname(
@@ -28,6 +29,17 @@ _ISLAND_BOX = (-62.858, 17.895, -62.828, 17.912)
 @pytest.fixture(scope="module")
 def shipped():
     return INSETS.initialize_elevation_providers_dict(_PROVIDERS)
+
+
+def _needs_engine_gdal():
+    """Skip unless the ENGINE's own GDAL names loaded (``gdal_support``,
+    the binding the code under test reads).  ``importorskip("osgeo")`` asked
+    the interpreter instead, and passed where the engine's import had
+    failed earlier in the worker: ``osr`` stayed ``None`` in
+    ``definitions`` and the test failed on CI by test order (12 runs,
+    macOS and Linux, 11-24..12-11)."""
+    if ea_definitions.osr is None or not gdal_support.has_gdal:
+        pytest.skip("the engine's GDAL bindings did not load (gdal_support)")
 
 
 def _numbers(url, key):
@@ -81,7 +93,7 @@ def test_geographic_request_is_lat_first_one_metre(shipped):
 def test_native_pyramid_per_territory(shipped):
     """1 m comes from each territory's NATIVE pyramid: the all-France
     HIGHRES layer's finest level is ~4.8 m (5x5 px blocks at 1 m)."""
-    pytest.importorskip("osgeo.osr")   # the UTM sheet pick reprojects
+    _needs_engine_gdal()                # the UTM sheet pick reprojects
     dom, metro = shipped["FRANCEDOM1M"], shipped["FRANCE1M"]
     strategy = WcsKvpStrategy()
     for (box, layer) in (
@@ -114,8 +126,8 @@ def test_geographic_request_tiles_within_max_width(shipped):
 
 def test_fetch_keeps_seabed_and_drops_nodata(shipped, tmp_path,
                                               monkeypatch):
-    gdal = pytest.importorskip("osgeo.gdal")
-    osr = pytest.importorskip("osgeo.osr")
+    _needs_engine_gdal()
+    gdal, osr = gdal_support.gdal, gdal_support.osr
     import requests
 
     (west, south, east, north) = (-62.86, 17.89, -62.82, 17.92)

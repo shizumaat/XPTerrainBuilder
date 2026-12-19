@@ -28,7 +28,9 @@ or a macOS without the key) — the gate then reads as before:
 :func:`level` turns a reading into the ledger's pressure words
 (:data:`LIMITS`): ``warn`` stops lane and command-line sessions starting
 work and sheds their pools' idle workers (dev first); ``critical`` stops
-every session, the app's too.  Running work is never stopped.
+every session, the app's too.  The app's running work is never stopped;
+running lane and command-line jobs are paused, and at the critical
+segment mark ended, by the machine watch (``O4_Machine_Watch``).
 
 Standard library only; a reading never raises.
 """

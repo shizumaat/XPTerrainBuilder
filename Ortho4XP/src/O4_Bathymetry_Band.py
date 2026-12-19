@@ -932,6 +932,12 @@ def _filter_cells_to_airport_reach(
 
     graded = (MODES.patched_heliports(tile)
               if "icao_airport" in anchor_categories else frozenset())
+    only = MODES.detail_airports(tile)
+    if only is not None:
+        # "Only these" (#2397): the listed airports anchor, whatever their
+        # type, while any anchor checkbox is on; nothing else does.
+        (anchor_categories, graded) = (
+            frozenset(), only if anchor_categories else frozenset())
     airports = _airports_near_tile(
         tile.lat, tile.lon, radius_km, anchor_categories, graded
     )

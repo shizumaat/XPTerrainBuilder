@@ -21,7 +21,7 @@ from .frame import XY
 
 __all__ = ["StackDeck", "DeckStack", "StackEnd", "XY3", "STACK_PREFIX", "FLOOR_FACE_PREFIX",
            "FLOOR_WALL_PREFIX", "floor_level", "TRENCH", "FREE", "KEPT", "END_STATES",
-           "live_stacks"]
+           "LAND_ENDS", "live_stacks"]
 
 XY3 = tuple[float, float, float]
 
@@ -46,6 +46,12 @@ TRENCH, FREE, KEPT = "trench", "free", "kept"
 #: terrain holds it, rule 10), ``joined`` (#2090 B3: the end meets an AGP
 #: follower's floor — a governing end: no row, no ground)
 END_STATES = ("flush", "graded", "held", "listed", "governing", "unread", "joined")
+#: the states of a LAND end (owner RULINGS 2026-12-18a B3): the bridge code
+#: welds the ground and the road to it; ``held`` / ``joined`` and a listed
+#: stub (:data:`_STUB`) run into something else
+LAND_ENDS = frozenset({"flush", "graded", "governing", "unread"})
+#: the stub end that runs on past every road (``airport/bridge_end_state``)
+_STUB = "end_beyond_reach"
 
 
 def floor_level(zero_z: float, feet_y: float) -> float:
@@ -229,6 +235,15 @@ class DeckStack:
             if e.object_id == object_id and e.side == side:
                 return float(e.top)
         return None
+
+    @property
+    def free_standing(self) -> bool:
+        """B3 (owner RULINGS 2026-12-18a): a free or kept stack whose every
+        end the bridge code read is a LAND end (:data:`LAND_ENDS`; a stub
+        listed past every road is not).  A stack no end was read of is not
+        proven free-standing."""
+        return (self.kind != TRENCH and bool(self.ends)
+                and all(e.state in LAND_ENDS and _STUB not in str(e.why) for e in self.ends))
 
     @property
     def floor_z(self) -> float:

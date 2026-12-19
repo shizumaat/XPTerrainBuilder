@@ -39,13 +39,15 @@ from .frame import XY, Key
 from .registries import Registries
 from .structures import Basin, Channel, Tunnel
 
-__all__ = ["BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
-           "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier",
+__all__ = ["RUNWAY_ZONE_PREFIX", "RUNWAY_FAMILY", "BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
+           "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier", "level_pad_ref",
            "COLLAR_SUFFIX", "is_collar_ref", "platform_ref_of", "plane_origin_ref", "BLOCK_SEP",
-           "STRIP_SUFFIX", "is_strip_ref", "is_bank_ref", "pad_base_ref",
+           "STRIP_SUFFIX", "is_strip_ref", "SHEET_SUFFIX", "is_sheet_ref", "is_bank_ref",
+           "pad_base_ref",
            "KERB_SUFFIX", "kerb_ref",
            "FILL_BANK_PREFIX", "is_fill_bank_ref", "STACK_GROUND_PREFIX",
-           "is_stack_ground_ref", "is_stack_apron_ref", "AGP_GROUND_PREFIX",
+           "is_stack_ground_ref", "is_stack_apron_ref", "PORTAL_FOOT_PREFIX",
+           "is_portal_foot_ref", "portal_foot_vertices", "AGP_GROUND_PREFIX",
            "is_agp_ground_ref", "is_agp_bank_ref", "PIT_BANK_PREFIX", "is_pit_bank_ref",
            "block_ref", "unit_ref_of", "block_of", "PLANE_SEP", "plane_ref",
            "plane_of", "FACADE_STRIP_PREFIX", "FACADE_LOT_PREFIX", "CAR_LOT_PREFIX",
@@ -54,11 +56,10 @@ __all__ = ["BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Fa
            "EDGE_STRIP_PREFIX", "is_edge_strip_ref", "edge_strip_host",
            "FENCE_YARD_PREFIX", "fence_yard_pad",
            "is_late_ref", "GAP_PREFIX", "is_gap_ref", "GAP_APRON_PREFIX",
-           "is_gap_apron_ref", "gap_part_kind", "gap_parts_across_knife",
-           "gap_step_part", "shares_gap_part",
+           "is_gap_apron_ref",
            "bears_shape",
            "face_edge_ids",
-           "face_vertex_set", "gap_follower_faces", "pad_road_faces", "is_lead_face",
+           "face_vertex_set", "pad_road_faces", "runout_faces", "is_lead_face",
            "ROAD_REACH_KEY", "is_road_reach"]
 
 #: unit-platform spec §1 (3): the ref suffix of a platform pad's COLLAR face
@@ -132,10 +133,42 @@ def is_shelf_ref(ref: object) -> bool:
 BEYOND = "#beyond"
 
 
+#: the GRADED LEVEL (owner RULINGS 2026-12-09l Q1, ``airport/sheet_level``):
+#: the ground under a group's own sloped ground sheet, cut from its root
+#: pad as ``<root>/p<k>#sheet`` (``planar/sheet_cut``) and pinned per vertex
+#: at the sheet's heights (``constraints/sheet_pins``) -- no flat level, so a
+#: bank-class face (:func:`is_bank_ref`): the pad's flatness never reads it
+SHEET_SUFFIX = "#sheet"
+#: the ``kind`` of a graded level's ``registries.landings`` record
+#: (``airport/sheet_level`` mints it; ``planar/sheet_cut`` and the
+#: constraints read it -- here so every layer may)
+SHEET_KIND = "sheet_level"
+#: the evidence mark of a cell the at-grade deck plan cut
+#: (``planar/deck_span_cut.MARK``; read by ``constraints/unrouted_pavement``)
+DECK_AT_GRADE_MARK = "deck_at_grade"
+
+
+def page_of(ref) -> str:
+    """The pavement page a face or cell ref names (a cut piece
+    ``<ref>#<k>`` is its page's)."""
+    return str(ref).partition("#")[0]
+
+
+def is_sheet_ref(ref: object) -> bool:
+    """Is this face a graded level's face (:data:`SHEET_SUFFIX`)?"""
+    return str(ref).endswith(SHEET_SUFFIX)
+
+
+def pad_block(ref: object) -> str:
+    """The block a pad part's ref belongs to (``<block>/p1#k`` -> ``<block>``)."""
+    return str(ref).partition("#")[0].partition("/")[0]
+
+
 def is_bank_ref(ref: object) -> bool:
-    """Is this face a 1:3 BANK of a pad — a collar or an inter-block strip?
-    The readers that skip one (over every cap by law) skip the other."""
-    return is_collar_ref(ref) or is_strip_ref(ref)
+    """Is this face a BANK of a pad -- a collar, an inter-block strip or a
+    graded level's sheet (none is a flat level)?  The readers that skip one
+    (over every cap by law) skip the others."""
+    return is_collar_ref(ref) or is_strip_ref(ref) or is_sheet_ref(ref)
 
 
 #: #1915 (owner RULINGS 2026-11-06a (2)): the face ref of an old-DEM fill's
@@ -152,6 +185,27 @@ def is_fill_bank_ref(ref: object) -> bool:
 #: a deck stack's own ground (``planar/stack_ground``: its caps, the ground
 #: under its decks and the bank to the lidar) — graded ground, no zone class
 STACK_GROUND_PREFIX = "stack_ground:"
+
+
+#: the face ref of a portal's wall foot (``planar/portal_foot``, spec
+#: ``katl-portal-foot-review-20261209.md`` R2): graded ground on the DEM
+#: beyond the deck's edge on a portal in a cut's plan -- no zone class
+PORTAL_FOOT_PREFIX = "portal_foot:"
+
+
+def is_portal_foot_ref(ref: object) -> bool:
+    """Is this face a piece of a portal's wall foot?"""
+    return str(ref or "").startswith(PORTAL_FOOT_PREFIX)
+
+
+def portal_foot_vertices(planar: "PlanarMap") -> frozenset[int]:
+    """The vertices carried by portal-foot faces alone (no row of the
+    runway-edge tie, ``constraints/zones.strip_transverse``)."""
+    foot = {f.id for f in planar.faces.values() if is_portal_foot_ref(f.ref)}
+    if not foot:
+        return frozenset()
+    return frozenset(v for v, vx in planar.vertices.items()
+                     if vx.incident_faces and set(vx.incident_faces) <= foot)
 
 
 def is_stack_ground_ref(ref: object) -> bool:
@@ -202,6 +256,15 @@ def platform_ref_of(ref: object) -> str:
         if r.endswith(suf):
             return r[:-len(suf)]
     return r
+
+
+def level_pad_ref(ref: object) -> "str | None":
+    """THE PAD A FLAT LEVEL IS: its base ref, a surplus piece ``ref#k``
+    with it; a strip, collar, bank or kerb is no flat level (a riser
+    between levels): ``None``.  Read by the seat (``constraints/
+    group_pads``) and the slicer (``planar/low_slices``) alike."""
+    head, _sep, tail = str(ref).partition("#")
+    return head if not tail or tail.isdigit() else None
 
 
 def pad_base_ref(ref: object) -> str:
@@ -727,10 +790,12 @@ class PlanarMap:
         _dc.field(default_factory=dict)
     #: OWNER RULINGS 2026-09-27a (11): the ``road_contact_edge`` entries
     #: whose route END stands within one lane width of the airside edge —
-    #: vertex -> ``(a, b, u, s)``.  Such a contact SEEDS the §37 (6) ramp
+    #: vertex -> ``(a, b, u, s)`` -- and, RULINGS 2026-12-12a, the airside
+    #: ones across a stand-off; a vertex the road's graph carries one to past
+    #: its route has a fifth entry, ``True``.  Such a contact SEEDS the §37 (6) ramp
     #: from stage 1's SOLVED level of that edge (applied between §20b's
     #: stages by ``constraints/road_ramp.reach_seed_rewrite``).
-    road_reach_seed: _t.Mapping[int, tuple[int, int, float, float]] = \
+    road_reach_seed: _t.Mapping[int, tuple] = \
         _dc.field(default_factory=dict)
     #: OWNER RULINGS 2026-09-29x (Q-97 (b), issue #97): A GROUNDSIDE ROAD
     #: BETWEEN TWO AIRSIDE PAVEMENTS AT DIFFERENT LEVELS takes the LOWER
@@ -866,36 +931,46 @@ class PlanarMap:
     #: THE ROADS ADMITTED FOR A PAD (issue #609; owner RULINGS 2026-10-13a
     #: (1), 13d): the refs of the mapped-road ribbon cells the mint's
     #: SECOND pass made (``classify/ribbon_mint``, evidence ``pad_road``) —
-    #: in the patch only because a building pad is.  Such a road serves
-    #: the pad and is JUNIOR to every pavement it meets: a follower of the
-    #: LAST STAGE (:func:`pad_road_faces`), solved against the levels of
-    #: the map without it.
+    #: in the patch only because a building pad is.  Such a road is one of
+    #: the base map's roads (owner RULINGS 2026-12-12a), :func:`pad_road_faces`.
     pad_roads: frozenset[str] = _dc.field(default_factory=frozenset)
-    #: THE FRONTAGE ROADS (issue #2057, ``classify/frontage_road``): the
-    #: pad roads (:attr:`pad_roads`) that run ALONG a pad's frontage, and
-    #: the kerbside between — they fall from the pad's rim no faster than
-    #: the road's cross-section (``constraints/pad_ramp``); the ramp is
-    #: along the road beyond the frontage
-    frontage_roads: frozenset[str] = _dc.field(default_factory=frozenset)
     #: THE HELD TERRACES BELOW THE AIRSIDE (issue #2188,
     #: ``classify/pad_sunk``): pad ref -> its own ground (the median DEM
     #: over its area), the level ``constraints/pad_sunk_level`` holds it at
     sunk_pads: _t.Mapping[str, float] = _dc.field(default_factory=dict)
+    #: THE GROUP STAMP (one-pad review 2026-12-15 rows 21, 38;
+    #: ``classify/pad_stamp``): pad base ref -> its group's record gid, as
+    #: minted; read by ``constraints/group_pads`` (a pad without one is
+    #: voted, counted)
+    pad_groups: _t.Mapping[str, int] = _dc.field(default_factory=dict)
+    #: the level pieces' levels (``classify/level_pieces``): base ref -> the
+    #: record's level ``y``, the level the seat stands the piece at
+    pad_levels: _t.Mapping[str, float] = _dc.field(default_factory=dict)
+    #: the pad base refs minted as a group's outline addition or level
+    #: piece (``classify/outline_cells.addition_refs``)
+    pad_additions: frozenset = frozenset()
     #: THE RAMP-FOOT RUN-OUTS (issue #669; owner RULINGS 2026-10-14c (5);
     #: ``classify/ramp_runout``): run-out ref -> ``(x0, y0, dx, dy, z0)`` —
     #: where the strip leaves the graded ground at an object ramp's foot,
-    #: its direction of travel and the ground's level there.  Each is also
-    #: a pad road (:attr:`pad_roads`); its rows are
+    #: its direction of travel and the ground's level there; ``()`` for a
+    #: MAPPED ROAD run on past the patch's edge (``classify/pad_road_exit``,
+    #: owner 2026-12-12d), whose own edges are its axis.  Each is the
+    #: last stage's follower (:func:`runout_faces`); its rows are
     #: ``constraints/ramp_runout``'s.
     ramp_runouts: _t.Mapping[str, tuple] = _dc.field(default_factory=dict)
     #: THE PAD ROADS RELEASED ABOVE THE ROAD CAP (owner RULINGS 2026-10-13e:
     #: "allow the road to steepen so we don't have a step"): face id ->
     #: ``(pad ref, run m, the grade the stretch needs)`` for every face of
-    #: a pad|road network no cap-grade ramp fits on, written by the last
-    #: stage (``constraints/pad_road_reach.pad_grade_release``).  The
+    #: a pad|road network no cap-grade ramp fits on, read between
+    #: the stages (``constraints/pad_road_reach.pad_grade_release``).  The
     #: census reads it as a LIFTED longitudinal cap
     #: (``pipeline/publication.lifted_caps``); empty where every road fits.
     pad_road_released: _t.Mapping[int, tuple] = _dc.field(default_factory=dict)
+    #: THE WIDE PLACES' PAIRS (owner RULINGS 2026-12-12o; ``pipeline/
+    #: wide_place``): ``(a, b)``, ``a < b`` -> the grade the pair is held to,
+    #: the same in every direction.  Read by the publication
+    #: (``wide_place_pairs``) for the verify stage and the census
+    wide_pairs: _t.Mapping[tuple[int, int], float] = _dc.field(default_factory=dict)
     #: OWNER RULINGS 2026-10-22h (#1254): face id -> the steepest grade a
     #: PUBLIC road's own target runs at, for every public-road face whose
     #: target is over the road cap — derived once by
@@ -1195,7 +1270,7 @@ def validate(pm: PlanarMap) -> None:
             raise PlanarError(f"I6 breakline {bid}: id mismatch")
         if not b.edges:
             raise PlanarError(f"I6 breakline {bid}: empty")
-        for e1, e2 in zip(b.edges, b.edges[1:]):
+        for e1, e2 in zip(b.edges, b.edges[1:], strict=False):
             if e1 not in pm.edges or e2 not in pm.edges:
                 raise PlanarError(f"I6 breakline {bid}: unknown edge")
             a, c = pm.edges[e1], pm.edges[e2]
@@ -1353,6 +1428,11 @@ def is_gap_ref(ref) -> bool:
 #: (:func:`is_gap_ref`), NOT late (:func:`is_late_ref`) and bears a shape by
 #: its ROLE: every reader of those three is false / unchanged on it.
 GAP_APRON_PREFIX = "gapapron"
+#: the ref prefix of a RUNWAY's zone faces (``planar/zones.zone_regions``:
+#: ``adjacent_ground:runway:<code>:zone<k>#<n>``)
+RUNWAY_ZONE_PREFIX = "adjacent_ground:runway:"
+#: the runway FAMILY of roles (a runway and its crossing pieces)
+RUNWAY_FAMILY = ("runway", "runway_crossing")
 
 
 def is_gap_apron_ref(ref) -> bool:
@@ -1362,125 +1442,34 @@ def is_gap_apron_ref(ref) -> bool:
 
 def bears_shape(face, roles: _t.AbstractSet[str]) -> bool:
     """Is ``face`` shape-bearing pavement (``planar/shapes``): by ROLE
-    (``[terrace] shape_roles``), or by KIND — a §53 gap piece or one of its
-    §55 parts, whatever its role (two step parts across a knife are two
-    shapes with a declared gap joint; a lot and its ramp are one)."""
+    (``[terrace] shape_roles``), or by KIND — a §53 gap piece, whatever its
+    role."""
     return face.role in roles or is_gap_ref(face.ref)
 
 
-_GAP_PART_KINDS = {"s": "step", "lot": "lot", "ramp": "ramp"}
-
-
-def gap_part_kind(ref) -> str | None:
-    """THE PART of a cut gap piece this ref names (spec §55 (2) 5, (13)):
-    ``"step"`` (``gap:<k>/s<j>``), ``"lot"`` (``…/lot``, ``…/lot<i>``),
-    ``"ramp"`` (``…/ramp<i>``), or ``None`` for an uncut piece and for
-    anything that is not a gap piece.  The LAST path segment decides — the
-    spellings compose (``gap:<k>/s<j>/lot``)."""
-    if not is_gap_ref(ref):
-        return None
-    path = str(ref).split("#", 1)[0].split("/")
-    if len(path) < 2:
-        return None
-    return _GAP_PART_KINDS.get(path[-1].rstrip("0123456789"))
-
-
-def _gap_step_part(ref) -> tuple[str, str] | None:
-    """``(piece, step segment)`` of a STEP-cut part's ref (``gap:<k>/s<j>``,
-    whatever follows), else ``None``."""
-    path = str(ref or "").split("#", 1)[0].split("/")
-    if len(path) < 2 or not is_gap_ref(path[0]):
-        return None
-    seg = path[1]
-    return (path[0], seg) if seg[:1] == "s" and seg[1:].isdigit() else None
-
-
-def gap_parts_across_knife(ref_a, ref_b) -> bool:
-    """Do the two refs name parts of ONE gap piece that stand ACROSS A
-    DECLARED KNIFE (spec §55 (2) 4, the knife's fourth law; §55 (14) Q-D)?
-    Two parts of one piece in two different STEP parts (``gap:<k>/s<i>…`` and
-    ``gap:<k>/s<j>…``, i != j) — the cut puts a knife strip of ground between
-    every two of them.  A lot and its ramp (one step part, a shared
-    breakline) are NOT across a knife.  ONE predicate, two readers: the
-    pavement fallback's generator (``constraints/pavement_cap``) and its
-    census copy (``tools/check_grade``) — a pair across a knife is a STEP,
-    not a grade."""
-    a, b = _gap_step_part(ref_a), _gap_step_part(ref_b)
-    return a is not None and b is not None and a[0] == b[0] and a[1] != b[1]
-
-
-def gap_step_part(ref) -> str | None:
-    """THE STEP PART a gap face belongs to (spec §55 (15) rule 2) — the unit
-    that is ONE SHAPE: ``gap:<k>/s<j>`` for a step-cut part and everything
-    cut from it (its lot and its ramps share breaklines: 06d's one shape),
-    ``gap:<k>`` for an uncut piece and for a lot / ramp of a piece that was
-    not step-cut; ``None`` for anything that is not a gap piece."""
-    if not is_gap_ref(ref):
-        return None
-    path = str(ref).split("#", 1)[0].split("/")
-    step = _gap_step_part(ref)
-    return path[0] if step is None else f"{step[0]}/{step[1]}"
-
-
-def shares_gap_part(pm, ids: _t.Iterable[int]) -> bool:
-    """A GAP PART IS ONE SHAPE BY KIND (spec §55 (15) rule A+C, 3): do the
-    faces incident to EVERY one of ``ids`` include a gap-part face?  A pair
-    inside one part is one shape whatever labels its rim carries (a welded
-    rim vertex keeps the standing face's label) — no contour is cut inside a
-    part and no row of it is withdrawn; two vertices across a knife share no
-    face, so they straddle and the knife is declared.  ONE predicate, two
-    readers (the #253 pattern of ``planar.shape_airside.inside_apron_body``):
-    ``planar.shapes.straddles`` and ``shape_airside.declarable_pairs``, so
-    the row withdrawal and the sidecar record can never diverge."""
-    common: set[int] | None = None
-    for v in ids:
-        vert = pm.vertices.get(v)
-        if vert is None:
-            return False
-        fs = set(vert.incident_faces)
-        common = fs if common is None else (common & fs)
-        if not common:
-            return False
-    return bool(common) and any(is_gap_ref(pm.faces[f].ref) for f in common)
-
-
-def gap_follower_faces(pm) -> tuple[list, list]:
-    """THE LAST STAGE'S FOLLOWER FACES (spec §53 (9), (18)) — ONE derivation:
-    ``(gap pieces, follower ribbons)``.  A follower ribbon is a mapped-road
-    ribbon (:func:`is_osm_ribbon_ref`, role ``service_road``) whose ring
-    carries a VERTEX of a gap piece: a road through or along a pavement is
-    that pavement (the free-road ruling).  Contact at one vertex counts —
-    pass C nodes the piece's corner INTO the ribbon's ring, so a ribbon it
-    only touches is re-shaped by it and cannot be standing ground
-    (MEASURED at HECA: ``small_roads:-18892``, one new ring node 0.24 m off
-    its base edge)."""
-    gap = [f for f in pm.faces.values() if is_gap_ref(f.ref)]
-    gv: set[int] = set()
-    for f in gap:
-        gv |= face_vertex_set(pm, f)
-    ribbons = [f for f in pm.faces.values()
-               if f.role == "service_road" and is_osm_ribbon_ref(f.ref)
-               and not gv.isdisjoint(face_vertex_set(pm, f))] if gv else []
-    return gap, ribbons
-
-
-def is_lead_face(face, pad_roads: _t.AbstractSet[str], runouts: _t.AbstractSet[str]) -> bool:
+def is_lead_face(face, runouts: _t.AbstractSet[str]) -> bool:
     """Is ``face`` a mapped road a run-out strip rides as its LEAD
-    (``geom/ramp_profile.strip_level``): a mapped-road ribbon, neither a pad road nor a
-    run-out itself."""
+    (``geom/ramp_profile.strip_level``): a mapped-road ribbon, not a run-out
+    itself."""
     ref = str(face.ref)
     return (getattr(face, "role", None) in ("service_road", "service_junction")
             and is_osm_ribbon_ref(ref)
-            and ref not in pad_roads and ref not in runouts)
+            and ref not in runouts)
 
 
 def pad_road_faces(pm) -> list:
-    """THE PAD ROADS' FACES (issue #609; owner RULINGS 2026-10-13a (1),
-    13d "road ramps first"): the mapped-road ribbon faces admitted for a
-    pad (``PlanarMap.pad_roads``).  Followers of the last stage like a gap
-    piece — "the road yields to the pad" as an ORDER: the map without them
-    is built and solved first, and they are solved against its levels."""
+    """THE PAD ROADS' FACES (issue #609): the mapped-road ribbon faces
+    admitted for a pad (``PlanarMap.pad_roads``)."""
     refs = getattr(pm, "pad_roads", None) or frozenset()
+    return [f for f in pm.faces.values()
+            if f.role == "service_road" and f.ref in refs] if refs else []
+
+
+def runout_faces(pm) -> list:
+    """THE RUN-OUTS' FACES (``PlanarMap.ramp_runouts``: a ramp foot's strip, a
+    graded road run on past the patch's edge): minted off the base's solved
+    levels, so the one road the LAST STAGE solves."""
+    refs = getattr(pm, "ramp_runouts", None) or {}
     return [f for f in pm.faces.values()
             if f.role == "service_road" and f.ref in refs] if refs else []
 

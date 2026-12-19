@@ -88,6 +88,7 @@ from ..geom.station_runs import section_runs as _station_runs
 from ..law import Law
 from .structure_approach import Bore, carriageway_width_m, chains, is_tunnel
 from .structure_service import airside_cover
+from .whole_tunnel import bore_id
 
 __all__ = ["CoveredGround", "covered_ground", "covered_cuts", "ground_beside",
            "section_runs"]
@@ -391,6 +392,33 @@ def _claimed_mouth(b: Bore, seg, cp) -> tuple[tuple[int, ...], tuple[float, floa
             str(cp.object_id))
 
 
+def _wall_line_mouths(claimed: list, classification, law: Law, portals, bores) -> list:
+    """R3 (spec katl-portal-foot-review-20261209): a bore of a portal in a
+    cut is claimed where it leaves the deck onto the portal's foot, in the
+    middle of the stand-off gap (``planar/portal_foot.foot_mouths``); that
+    claim replaces the footprint edge's (:func:`_claimed_mouth`) for the
+    same bore and portal unless the two lie within the identity spacing."""
+    from ..law.tables import snap_margin_m
+    from .portal_foot import foot_cells, foot_mouths
+    from .structure_approach import standing_cover
+    cells, _gap, polys = standing_cover(classification)
+    feet = foot_mouths(portals, foot_cells(cells, polys), bores,
+                       float(law.tables.zones.adjacent_ground.groundside_cutback_m)
+                       + snap_margin_m(law), float(law.tables.emit.design.edge_grid_m))
+    tol = float(law.tables.emit.identity.min_distinct_spacing_m)
+
+    def same(m, f) -> bool:
+        return (m[0], m[2]) == (f[0], f[2])
+
+    out = []
+    for m in claimed:           # a foot claim of its bore elsewhere replaces it
+        if not any(same(m, f) for f in feet) or any(
+                same(m, f) and math.dist(m[1], f[1]) <= tol for f in feet):
+            out.append(m)
+    return out + [f for f in feet
+                  if not any(same(m, f) and math.dist(m[1], f[1]) <= tol for m in out)]
+
+
 def _portal_depth(cp, sec: _Section, dem) -> float:
     """A portal in a cut's depth at the mouth read by ``sec``: the ground
     beside the cover there less the DEM's floor at the section's foot,
@@ -403,15 +431,31 @@ def _portal_depth(cp, sec: _Section, dem) -> float:
     return round(max(0.0, min(max(sec.zl, sec.zr) - floor, solid)), 2)
 
 
-def _bore_id(b: Bore) -> str:
-    return "+".join(str(w.id) for w in b.ways)
+def _portal_deck(classification, law: Law, pav, portals):
+    """THE TUNNEL'S DECK beside the airside (owner RULINGS 2026-12-09g): the
+    deck pages (``classify/portal_deck.deck_pages``) off the portals' plans,
+    grown by the identity tolerance like ``pav``; empty where none."""
+    from ..classify.portal_deck import deck_pages
+    from ..law.tables import road_family_roles
+    from .structure_approach import standing_cover
+    plans = [cp.plan for cp in portals or ()]
+    if not plans:
+        return Polygon()
+    cells, _gap, polys = standing_cover(classification)
+    reach = float(law.tables.structures.tunnel.covered_rim_search_m)
+    got = deck_pages(cells, polys, pav, plans, frozenset(road_family_roles(law)),
+                     reach, _PAVEMENT_TOL_M)
+    if not got:
+        return Polygon()
+    deck = unary_union([polys[i] for i in got]).difference(unary_union(plans))
+    return deck.buffer(_PAVEMENT_TOL_M)
 
 
 def _cover_runs(br, cuts) -> set[int]:
     """The runs (indices into ``cuts``) an edge bridge's cover joins: its
     bores' runs whose ribbon meets the cover, else the nearest one — never
     a run of the same bore a kilometre down the line (#1996)."""
-    mine = [k for k, (b, _s, _r) in enumerate(cuts) if _bore_id(b) in br.bores]
+    mine = [k for k, (b, _s, _r) in enumerate(cuts) if bore_id(b) in br.bores]
     hit = {k for k in mine if cuts[k][2].intersects(br.cover)}
     if hit or not mine:
         return hit
@@ -482,6 +526,10 @@ def covered_ground(airport, classification, law: Law, xs: np.ndarray, ys: np.nda
     cuts, pav = covered_cuts(airport, classification, law, decks)
     if not cuts:
         return zs, rep
+    # RULINGS 2026-12-09g: the groundside pages between the airside and a
+    # portal in a cut are the tunnel's deck -- covered ground to the
+    # portal's back face (``classify/portal_deck``)
+    pav = unary_union([pav, _portal_deck(classification, law, pav, portals)])
     # THE COVER ENDS WHERE ITS PAVEMENT ENDS: the cut's ribbon is clipped to
     # the airside pavement over it (grown by the identity grid), so the open
     # cut beyond the deck's edge — the road at its floor, the bank — keeps
@@ -493,7 +541,7 @@ def covered_ground(airport, classification, law: Law, xs: np.ndarray, ys: np.nda
     covers = unary_union([br.cover for br in bridges]) if bridges else None
     ribs: dict[str, _t.Any] = {}
     for b, _secs, rib in cuts:
-        bid = _bore_id(b)
+        bid = bore_id(b)
         ribs[bid] = rib if bid not in ribs else unary_union([ribs[bid], rib])
     region = []
     paved = []
@@ -510,10 +558,13 @@ def covered_ground(airport, classification, law: Law, xs: np.ndarray, ys: np.nda
     rep.area_m2 = float(fp.area)
     rep.rings = [[(round(x, 2), round(y, 2)) for x, y in g.exterior.coords]
                  for g in getattr(fp, "geoms", [fp]) if g.geom_type == "Polygon"]
-    rep.bores = list(dict.fromkeys(_bore_id(b) for b, *_r in cuts))
+    rep.bores = list(dict.fromkeys(bore_id(b) for b, *_r in cuts))
     rep.mouth_walls = _mouth_walls(paved, pav, objects, float(tn.mouth_depth_m), bridges,
                                    covers, ribs, portals, getattr(airport, "dem", None),
                                    claimed=rep.portal_mouths)
+    if portals:
+        rep.portal_mouths[:] = _wall_line_mouths(rep.portal_mouths, classification, law,
+                                                 portals, [c[0] for c in cuts])
     out = np.array(zs, dtype=float, copy=True)
     minx, miny, maxx, maxy = fp.bounds
     box = (xs >= minx) & (xs <= maxx) & (ys >= miny) & (ys <= maxy)

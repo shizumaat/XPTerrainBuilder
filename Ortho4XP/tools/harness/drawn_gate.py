@@ -51,9 +51,24 @@ when a pass re-rings one way.  Several rows on one place compare worst
 when no control FAIL of its role, claiming its object row, within
 ``CLUSTER_M`` was as bad.
 
+5. SCORECARD (V0, RULINGS 2026-12-05g): ``drawn_observer``'s observer
+   card per object group, read from the plans beside the patch on the
+   drawn mesh; with ``--against`` a group worse than the control's by
+   more than its visibility bar is MOVED.  ``--replay DIR`` reads the card
+   alone off a replay's products on the design surface (the lane gate:
+   no tile, no other layer).
+
 ``--site`` also reads the WALL FACES of the site's cuts (#2356,
 ``drawn_walls.py``: ground standing in front of a pack's wall face); a site
 with no walled cut adds no layer.
+
+``--predict PATCH`` (#2396 G1) reads the ROADS and OBJECTS layers on a
+replay's emitted patch instead of a drawn tile -- the road layer through
+``roadstep.site_row``, the objects through ``drawn_check.run_predict``
+(deck stacks and deck trenches, ``drawn_deck_trench``; members from
+``--plan``, a written pack's plan, else the sidecar's frame): a
+PREDICTION, never a pass (``tools/v2_solve_replay.py --verify --site``
+runs it after the verify families).
 
 ``build_airport.py --tile`` runs it on its own products after every tile
 build (``<tag>.drawn.json``, ``result["drawn_gate"]``, a ``DRAWN`` line in
@@ -63,6 +78,9 @@ Usage (from Ortho4XP/):
     venv/bin/python tools/harness/drawn_gate.py LGAV --tag T [--out DIR]
     venv/bin/python tools/harness/drawn_gate.py LGAV --tile +37+023 \\
         [--patches ROOT] [--custom-scenery DIR]
+    venv/bin/python tools/harness/drawn_gate.py LGAV --replay DIR
+    venv/bin/python tools/harness/drawn_gate.py LGAV --predict PATCH --site NAME=LAT,LON[,R] \\
+        [--plan PLAN.json]
     ... [--json OUT] [--top N]
 """
 from __future__ import annotations
@@ -89,11 +107,12 @@ import O4_Console_Encoding as _o4console  # noqa: E402, I001
 _o4console.configure_console_streams()
 
 import drawn_check as DC  # noqa: E402
+import drawn_observer as OBS  # noqa: E402
 from drawn_site import GROUND_BAR_M, PAVEMENT_BAR_M  # noqa: E402
 
 __all__ = ["CLUSTER_M", "XY_TOL_M", "SITE_RADIUS_M", "MOVED_M", "patch_nodes",
-           "mesh_follows_patch", "mesh_layer", "gate", "judge", "after_build",
-           "summary_line", "print_gate", "main"]
+           "mesh_follows_patch", "mesh_layer", "gate", "replay_gate", "judge", "after_build",
+           "summary_line", "print_gate", "predict", "print_predict", "main"]
 
 #: Failing patch nodes within this distance are one site.
 CLUSTER_M = 10.0
@@ -278,6 +297,23 @@ def gate(args):
         patch_nodes(patch), lambda x, y: DC.mesh_z(sampler, x, y),
         (int(tile[:3]), int(tile[3:])), set(pavement_roles(Law.for_airport(args.icao))))
     rep["objects"] = _objects(args, sampler, dsfs)
+    ends = _bridge_ends(args, sampler, dsfs)
+    if ends is not None:
+        rep["bridge_ends"] = ends
+    # no silent failure: the stage's own refusal and its held groups
+    build_dir = os.path.dirname(os.path.dirname(os.path.dirname(dsfs[0])))
+    rep["stage_fails"] = stage_fails(build_dir, args.icao) + _held(patch, args.icao)
+    card = OBS.products_card(args.icao, patch, sampler)
+    if card is not None:
+        card["object_defs"] = OBS.object_defs_of(os.path.dirname(patch), args.icao)
+        rep["scorecard"] = card
+    # owner 2026-12-16: a pack shipping its authored ground -- the drawn
+    # ground under its kept objects against the author's
+    from drawn_authored import authored_layer
+    _root = rep["objects"].get("pack_root")
+    _authored = authored_layer(_root, lambda x, y: DC.mesh_z(sampler, x, y)) if _root else None
+    if _authored is not None:
+        rep["authored"] = _authored
     _agp_joins(rep, tile, sampler,
                [parse_site(t) for t in getattr(args, "site", None) or ()])
     sites = [parse_site(t) for t in getattr(args, "site", None) or ()]
@@ -289,17 +325,37 @@ def gate(args):
             side = json.load(open(patch + ".axes.json", encoding="utf-8"))
         except (OSError, ValueError):
             side = {}
+        from drawn_deck_trench import road_decks
         rep["roads"] = road_layer(sites, lambda x, y: DC.mesh_z(sampler, x, y),
                                   FNAMES.OSM_dir, ROAD_STEP_M if step is None else step,
                                   mouths=claimed_mouths(side), floors=floor_rings(side),
-                                  walls=wall_rings(side))
+                                  walls=wall_rings(side),
+                                  decks=road_decks(getattr(args, "trenches", ()), patch))
         from drawn_walls import layer_for_gate
         walls = layer_for_gate(args, rep, sites, sampler, tile)
         if walls is not None:
             rep["walls"] = walls
         if getattr(args, "lidar_dev", False):
             rep["lidar"] = _lidar(args, sites, sampler, patch, tile, side)
+    if getattr(args, "navscore", False):
+        # an ADDED report (drawn_navscore): never part of the verdict
+        import drawn_navscore
+        rep["navscore"] = drawn_navscore.gate_card(
+            rep, lambda x, y: DC.mesh_z(sampler, x, y), patch, args.icao)
     return _verdict(rep, t0)
+
+
+def replay_gate(args):
+    """``--replay DIR``: the scorecard alone, off a replay's products."""
+    t0 = time.time()
+    rep = {"icao": args.icao, "tile": "-", "patch": args.replay, "incomplete": [],
+           "scorecard": OBS.replay_card(args.icao, args.replay)}
+    rep["scorecard"]["object_defs"] = OBS.object_defs_of(args.replay, args.icao)
+    for layer in ("mesh", "patch_to_drawn", "objects"):
+        rep[layer] = {"verdict": "NOT JUDGED", "why": "a replay draws nothing",
+                      "dsfs": [], "fails": []}
+    rep["seconds"] = round(time.time() - t0, 1)
+    return judge(rep)
 
 
 def _lidar(args, sites, sampler, patch, tile, side):
@@ -321,6 +377,53 @@ def _lidar(args, sites, sampler, patch, tile, side):
     return rep
 
 
+def stage_fails(build_dir, icao=None):
+    """One line per airport (``icao``'s, else every one) whose objects the
+    tile's object stage did not fit (its published ``degraded`` rows,
+    ``object_stage.NOT_FITTED_CODE``; a row naming no airport is the whole
+    tile's): a failed stage is a FAIL, never a layer not measured."""
+    import O4_Unpatched_Airports as UNP
+    from auto_patch.object_stage import NOT_FITTED_CODE
+    rows = UNP.read_degraded(argparse.Namespace(build_dir=str(build_dir)))
+    return [f"object stage FAILED for {r.get('airport') or 'every airport'} "
+            f"({r.get('pack') or 'pack not named'}): {r.get('detail')}" for r in rows
+            if r.get("code") == NOT_FITTED_CODE
+            and (icao is None or r.get("airport") in (None, "", icao))]
+
+
+def _held(patch, icao):
+    """The groups the object stage held as authored (owner RULINGS
+    2026-12-18b (4)), one line per tile plan of ``icao``."""
+    out = []
+    for tile, plan in sorted(DC.load_plans(os.path.dirname(patch), icao).items()):
+        bad = (plan.get("group_integrity") or {}).get("failed") or ()
+        if bad:
+            out.append(f"object stage HELD {len(bad)} group(s) as authored on {tile}: "
+                       + ", ".join(f"g{g}" for g in bad))
+    return out
+
+
+def _bridge_ends(args, sampler, dsfs):
+    """SEATING-CONTRACT C4 (``drawn_check.bridge_ends``): every recognised
+    bridge's deck, as the pack on disk draws it, at its ends' way.  Read
+    without the placement plan, so a failed object stage is measured too;
+    ``None`` where the plan recognises no bridge here."""
+    ns = argparse.Namespace(**{**vars(args), "margin": 0.012, "sampler": sampler,
+                               "sampler_dsfs": dsfs, "mesh": None})
+    try:
+        rows, _root = DC.bridge_ends(ns)
+    except SystemExit as exc:
+        return {"verdict": "NOT MEASURED", "why": str(exc), "sites": [], "failed": 0}
+    return _ends_layer(rows) if rows else None
+
+
+def _ends_layer(rows):
+    got = {r["verdict"] for r in rows}
+    return {"sites": rows, "failed": sum(r["verdict"] == "FAIL" for r in rows),
+            "unread": sum(r["verdict"] == "NOT MEASURED" for r in rows),
+            "verdict": next((v for v in ("FAIL", "NOT MEASURED") if v in got), "PASS")}
+
+
 def _objects(args, sampler, dsfs):
     """Layer 3 through ``drawn_check.run`` on the same sampler."""
     ns = argparse.Namespace(
@@ -332,6 +435,9 @@ def _objects(args, sampler, dsfs):
         rep = DC.run(ns)
     except SystemExit as exc:
         return {"verdict": "NOT MEASURED", "why": str(exc)}
+    finally:
+        # the deck trenches the road layer reads its decks from (G4)
+        args.trenches = getattr(ns, "trenches", ())
     if not rep.get("pack_is_build_product", True):
         return {"verdict": "NOT MEASURED", "pack_root": rep["pack_root"],
                 "why": "no --pack-copy: the pack on disk is the owner's install "
@@ -402,7 +508,7 @@ def _near(row, sites):
 
 
 # Rows without a way id: their name IS their identity.
-_NAMED_ROLES = frozenset(("stack", "split_level", "join", "mouth", "probe"))
+_NAMED_ROLES = frozenset(("stack", "split_level", "join", "mouth", "probe", "deck_trench"))
 
 
 def _place(row):
@@ -502,6 +608,7 @@ def _moved(rep, base):
                        f"-> {r['max_step_m']:.2f} m step")
     from drawn_walls import moved as walls_moved
     out += walls_moved(rep.get("walls"), base.get("walls"), MOVED_M)
+    out += OBS.moved(rep.get("scorecard"), base.get("scorecard"))
     return out + _moved_objects(rep.get("objects", {}).get("sites", []),
                                 base.get("objects", {}).get("sites", []))
 
@@ -524,12 +631,21 @@ def judge(rep, sites=(), base=None):
             else:
                 rep[layer]["over_bar"] = sum(r["nodes"] for r in kept)
             rep[layer]["verdict"] = "FAIL" if bad else "PASS"
+        if rep.get("bridge_ends", {}).get("sites"):
+            kept = [r for r in rep["bridge_ends"]["sites"] if _near(r, sites)]
+            rep["bridge_ends"] = {**_ends_layer(kept), "elsewhere":
+                                  len(rep["bridge_ends"]["sites"]) - len(kept)}
         rep["judged_sites"] = [list(s) for s in sites]
     if base is not None:
         rep["moved"] = _moved(rep, base)
+        # riders review §6 B3: new only because the key changed (unit:N ->
+        # g<gid>): counted apart, never MOVED
+        rep["rekeyed"] = OBS.rekeyed(rep.get("scorecard"), base.get("scorecard"))
     layers = [rep["mesh"]["verdict"], rep["patch_to_drawn"]["verdict"],
               rep["objects"]["verdict"]] + ([rep["roads"]["verdict"]] if "roads" in rep else []) \
-        + [rep[k]["verdict"] for k in ("lidar", "walls") if k in rep]
+        + [rep[k]["verdict"] for k in ("lidar", "walls", "authored", "bridge_ends") if k in rep] \
+        + (["FAIL"] if rep.get("stage_fails") else [])
+    layers = [v for v in layers if v != "NOT JUDGED"]
     rep["verdict"] = ("FAIL" if "FAIL" in layers or rep.get("moved") else
                       "INCOMPLETE" if "NOT MEASURED" in layers or rep["incomplete"]
                       else "PASS")
@@ -558,22 +674,36 @@ def summary_line(rep):
             f"{rep['mesh']['verdict']}; patch->drawn {p2d.get('verdict')} "
             f"({p2d.get('over_bar', '-')} of {p2d.get('nodes', '-')} nodes over the "
             f"bars, {len(p2d.get('sites', []))} sites); objects {obj.get('verdict')}"
-            + tail + (f"; roads {rep['roads']['verdict']} ({rep['roads']['failed']} "
+            + tail + (f"; {'; '.join(rep['stage_fails'])}" if rep.get("stage_fails") else "")
+            + (f"; bridge ends {rep['bridge_ends']['verdict']} ({rep['bridge_ends']['failed']} "
+               f"of {len(rep['bridge_ends']['sites'])} off their way)"
+               if rep.get("bridge_ends") else "")
+            + (f"; roads {rep['roads']['verdict']} ({rep['roads']['failed']} "
                       f"site(s) over {rep['roads']['bar_m']} m)" if rep.get("roads") else "")
             + (f"; lidar {rep['lidar']['verdict']} ({rep['lidar'].get('failed', '-')} "
                f"site(s))" if rep.get("lidar") else "")
             + (f"; walls {rep['walls']['verdict']} ({rep['walls']['failed']} cut(s))"
-               if rep.get("walls") else ""))
+               if rep.get("walls") else "")
+            + (f"; scorecard {OBS.counts_line(rep['scorecard'])}"
+               if rep.get("scorecard") else "")
+            + (f"; authored ground {rep['authored']['verdict']} "
+               f"({rep['authored'].get('failed', '-')} of {rep['authored'].get('measured', '-')} "
+               f"rows over {rep['authored'].get('bar_m', '-')} m, median "
+               f"{rep['authored'].get('median_off_m')} m)" if rep.get("authored") else ""))
 
 
 def print_gate(rep, top=20):
+    if rep.get("scorecard"):
+        print("\n".join(OBS.card_lines(rep["scorecard"], min(top, 5))))
+        print("\n".join(OBS.object_defs_lines(rep["scorecard"].get("object_defs"),
+                                               min(top, 5))))
     m = rep["mesh"]
     print(f"DRAWN GATE {rep['icao']} {rep['tile']}  patch {rep['patch']}")
     print(f"  mesh {m['verdict']}: {', '.join(m['dsfs']) or 'no drawn DSF'}")
     for f in m["fails"] + rep["incomplete"]:
         print(f"     {f}")
     p2d = rep["patch_to_drawn"]
-    if "sites" in p2d:
+    if "sites" in p2d and "nodes" in p2d:
         print(f"  patch->drawn {p2d['verdict']}: {p2d['over_bar']} of {p2d['nodes']} "
               f"nodes over the bars (pavement {p2d['pavement_bar_m']} m, ground "
               f"{p2d['ground_bar_m']} m), {len(p2d['sites'])} sites")
@@ -592,6 +722,14 @@ def print_gate(rep, top=20):
         print(f"     {s['verdict']} {s['site']} @{s['lat']},{s['lon']}: joined floors "
               f"{apart} (datums {s['datums'][0]:.2f} / "
               f"{s['datums'][1]:.2f}, step {s['step']:+.2f}; .agp, #2090)")
+    for f in rep.get("stage_fails", ()):
+        print(f"  FAIL {f}")
+    if rep.get("bridge_ends"):
+        ends = rep["bridge_ends"]
+        print(f"  bridge ends {ends['verdict']}: {ends['failed']} of {len(ends['sites'])} "
+              f"off their way" + (f" ({ends['why']})" if ends.get("why") else ""))
+        for s in ends["sites"][:top]:
+            DC.DT.print_row(s)
     roads = rep.get("roads")
     if roads:
         print(f"  roads {roads['verdict']}: {roads['failed']} site(s) over a "
@@ -629,7 +767,93 @@ def print_gate(rep, top=20):
               f"{obj.get('elsewhere', 0)} sites, not judged)")
     for m in rep.get("moved", []):
         print(f"     MOVED {m}")
+    if rep.get("rekeyed"):
+        print(f"  new keys (unit:N -> g<gid>, nothing of the control's at the place; not "
+              f"MOVED): {len(rep['rekeyed'])}")
+        for m in rep["rekeyed"][:min(top, 5)]:
+            print(f"     NEW KEY {m}")
     print(summary_line(rep) + f"  [{rep['seconds']} s]")
+
+
+# -- the prediction (#2396 G1) ---------------------------------------------
+
+def predict(args):
+    """``--predict PATCH``: the ROADS and OBJECTS layers on the emitted
+    patch (module doc), each judged within the ``--site``s.  A PREDICTION:
+    its verdict is FAIL or PREDICTED, never PASS."""
+    t0 = time.time()
+    import O4_File_Names as FNAMES
+    from drawn_deck_trench import road_decks
+    from roadstep import _sidecar, site_row
+    sites = [parse_site(t) for t in args.site]
+    ns = argparse.Namespace(icao=args.icao, predict=args.predict, plan=args.plan, dem=None,
+                            tol=0.3, radius=15.0, sites=sites)
+    rep = {"icao": args.icao, "patch": args.predict, "judged_sites": [list(s) for s in sites]}
+    try:
+        got = DC.run_predict(ns)
+        rows = [r for r in got["sites"] if r.get("lat") is None or _near(r, sites)]
+        failed = sum(r.get("verdict") == "FAIL" for r in rows)
+        # #2396 P1: a deck trench read off its sidecar alone (no --plan)
+        # has no verdict, and the gate fails CLOSED on it
+        unwritten = sum(r.get("verdict") == "INCOMPLETE" and r.get("unwritten") for r in rows)
+        rep["objects"] = {"pack_root": got["pack_root"], "sites": rows, "failed": failed,
+                          "unwritten": unwritten,
+                          "verdict": "FAIL" if failed or unwritten else "PREDICTED"}
+    except SystemExit as exc:
+        rep["objects"] = {"verdict": "NOT MEASURED", "why": str(exc), "sites": []}
+    side = _sidecar(args.predict)
+    decks = road_decks(getattr(ns, "trenches", ()), args.predict)
+    roads = [site_row(args.predict, s, FNAMES.OSM_dir, side, decks) for s in sites]
+    rep["roads"] = {"sites": roads, "failed": sum(r["verdict"] == "FAIL" for r in roads),
+                    "decks": len(decks)}
+    rep["verdict"] = ("FAIL" if rep["roads"]["failed"] or rep["objects"]["verdict"] == "FAIL"
+                      else "PREDICTED")
+    rep["seconds"] = round(time.time() - t0, 1)
+    return rep
+
+
+def print_predict(rep, top=20):
+    """The prediction's lines (``drawn_check.print_report``'s object rows)."""
+    print(f"PREDICTED GATE {rep['icao']}  patch {rep['patch']}  (a prediction, never a pass)")
+    obj = rep["objects"]
+    print(f"  objects {obj['verdict']}: " + (obj.get("why") or
+          f"{obj['failed']} of {len(obj['sites'])} rows FAIL ({obj['pack_root']})"))
+    if obj.get("pack_root") == "(sidecar frame)":
+        print("     no --plan: a floor publishing no decks is not read as a deck trench "
+              "(its roles need the written pack's geometry)")
+    if obj.get("unwritten"):
+        print(f"     {obj['unwritten']} deck trench row(s) PUBLISHED, NOT WRITTEN: no "
+              "verdict, the gate fails closed (#2396 P1). Replay the object stage and "
+              "read its WRITTEN rows (spec ybbn-trench-review-20261209 §4):\n"
+              "       venv/bin/python tools/v2_solve_replay.py --replay PKL --from planar "
+              "--emit DIR --rebake-plan --verify --site ...\n"
+              "       venv/bin/python tools/v2_rebake_replay.py plan "
+              "DIR/o4_v2_rebake_<ICAO>.json <tile .mesh> --graded DIR/<ICAO>.graded.json "
+              "--tile LAT LON --runs 1 --sampler patch --write-pack COPY --plan-out "
+              "DIR/o4_v2_placement_<ICAO>.json\n"
+              "       venv/bin/python tools/harness/drawn_gate.py <ICAO> --predict "
+              "DIR/<ICAO>_auto.patch.osm --plan DIR/o4_v2_placement_<ICAO>.json --site ...")
+    for r in obj["sites"][:top]:
+        if r.get("role") == "DECK_TRENCH" or r.get("verdict") == "FAIL":
+            if r.get("role") == "DECK_TRENCH":
+                from drawn_deck_trench import print_row
+                print_row(r)
+            else:
+                print(f"     FAIL {r['site']} @{r.get('lat')},{r.get('lon')}: "
+                      f"{'; '.join(r['fails'])}")
+    roads = rep["roads"]
+    print(f"  roads: {roads['failed']} site(s) over the step bar ({roads['decks']} deck "
+          f"plate(s) not read: T3 / deck_flush judge their end lines)")
+    for r in roads["sites"]:
+        print(f"     {r['verdict']} {r['site']}: {r['roads']} road run(s), max step "
+              f"{r.get('max_step_m', '-')} m" + (f" @{r['lat']},{r['lon']} way {r['way']} "
+                                                f"({r['highway']}) patch {r['drawn']}"
+                                                if r.get("lat") is not None else ""))
+        for g in r.get("over_bar", [])[1:]:
+            print(f"       also over the bar: way {g['way']} ({g['highway']}) "
+                  f"{g['max_step_m']} m @{g['lat']},{g['lon']} patch {g['drawn']}")
+    print(f"PREDICTED {rep['verdict']} {rep['icao']}: objects {obj['verdict']}; roads "
+          f"{roads['failed']} site(s) FAIL  [{rep['seconds']} s]")
 
 
 # -- the harness hook ------------------------------------------------------
@@ -683,18 +907,48 @@ def main(argv=None):
                     help="the objects layer reads a pack COPY's written plan "
                          "(v2_rebake_replay.py plan --write-pack COPY --plan-out PLAN; "
                          "pass --custom-scenery holding the copy)")
+    ap.add_argument("--replay", default=None, metavar="DIR",
+                    help="the lane gate: the scorecard alone off a replay's --emit "
+                         "DIR --rebake-plan products and its placement plan "
+                         "(v2_rebake_replay.py plan --sampler graded --plan-out "
+                         "DIR/o4_v2_placement_<ICAO>.json)")
+    ap.add_argument("--predict", default=None, metavar="PATCH",
+                    help="#2396 G1: the roads and objects layers on a replay's emitted patch "
+                         "(--plan for the written members); a prediction, never a pass")
+    ap.add_argument("--navscore", action="store_true",
+                    help="add the whole-airport NAVIGABILITY card (drawn_navscore; a "
+                         "report, never the verdict); with --against, its diff")
     ap.add_argument("--json", default=None, help="write the full report here")
     ap.add_argument("--top", type=int, default=20, help="sites printed per layer")
     args = ap.parse_args(argv)
-    if bool(args.tag) == bool(args.tile):
-        ap.error("exactly one of --tag or --tile")
+    if args.predict:
+        if args.tag or args.tile or args.replay:
+            ap.error("--predict reads a patch: no --tag / --tile / --replay")
+        rep = predict(args)
+        print_predict(rep, args.top)
+        if args.json:
+            with open(args.json, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(rep, fh, indent=1, default=str)
+        return 1 if rep["verdict"] == "FAIL" else 0
+    if sum(map(bool, (args.tag, args.tile, args.replay))) != 1:
+        ap.error("exactly one of --tag, --tile, --replay or --predict")
     if args.tile and args.patches is None:
         import O4_File_Names as FNAMES
         args.patches = FNAMES.Patch_dir
-    full = gate(args)
+    # 2026-12-09: the gate reads a built tile's meshes and plans — a lane
+    # job like a replay: it takes its memory on the machine ledger first
+    # (O4_Machine_Jobs; released at exit) and the machine watch sees it
+    import O4_Machine_Jobs as _jobs
+    _jobs.admit_process("drawn_gate", args.icao)
+    full = replay_gate(args) if args.replay else gate(args)
     base = json.load(open(args.against, encoding="utf-8")) if args.against else None
     rep = judge(copy.deepcopy(full), [parse_site(t) for t in args.site], base)
     print_gate(rep, args.top)
+    if full.get("navscore"):
+        import drawn_navscore
+        drawn_navscore.print_card(full["navscore"], 3)
+        if (base or {}).get("navscore"):
+            drawn_navscore.print_diff(drawn_navscore.diff(full["navscore"], base["navscore"]), 3)
     if args.json:
         # the WHOLE reading (a later round's --against control) and the
         # judged verdict beside it

@@ -297,7 +297,7 @@ def test_an_edit_after_the_import_reruns_the_vector_step(machines):
     patch.write_bytes(patch.read_bytes() + b"<!-- the user's edit -->\n")
     os.utime(patch, (1, 1))
     assert REUSE.stale_reason(b.tile, "vector") == \
-        "its output files changed or are missing"
+        "KXXX's auto patch changed (KXXX_auto.patch.osm)"
 
 
 def test_only_the_vector_record_is_adopted_and_only_data_is_trusted(machines):

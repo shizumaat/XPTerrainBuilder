@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from auto_patch_v2.classify import classify, load_rules  # noqa: E402
+from auto_patch_v2.classify.airside_edge import TAXI_UNREACHED_KEY  # noqa: E402
 from auto_patch_v2.classify.evidence import build_evidence  # noqa: E402
 from auto_patch_v2.classify.sources import classify_sources  # noqa: E402
 from auto_patch_v2.constraints import pads  # noqa: E402
@@ -240,18 +241,33 @@ def test_an_open_page_welded_to_the_runway_is_apron(law):
     flipped only when a road made it a lot, and the same page on the same
     runway edge read `groundside_pavement` without one; that split is what
     12i closed.  The strip inside the runway's proximity band stays the
-    junction the 07-06 band makes it."""
+    junction the 07-06 band makes it.  Since #2415 (RULINGS 2026-12-09d)
+    the no-road page's remainder, beside that junction strip alone and
+    reached by no taxi route, stays groundside."""
     rules = load_rules()
     for reach in (False, True):
         cl = classify(_bare_page_airport(reach=reach), law, rules)
         cells = [c for c in cl.cells if c.ref == "bare"]
         flipped = [c for c in cells if c.evidence.get("airside_edge_flip")]
+        if not reach:
+            # RE-RECORDED (#2415, owner RULINGS 2026-12-09d, "everywhere ...
+            # open pages alike"): the bare page's remainder lies along the
+            # band's junction strip alone, a taxi-family host, and no taxi
+            # route enters or ends on it -- so it is no longer flipped to
+            # junction (#2134 Q2); it keeps its groundside verdict, marked
+            # with the 92 m of taxi contact it was not flipped by.  The
+            # road-reached page (one face along the runway) is apron as ever.
+            assert not flipped, [(c.role, c.evidence) for c in flipped]
+            kept = [c for c in cells if c.role == "groundside_pavement"]
+            assert kept and all(float(c.evidence[TAXI_UNREACHED_KEY]) >= 10.0
+                                for c in kept)
+            assert any(c.role == "junction" and c.evidence.get("near_route") == 1.0
+                       for c in cells)
+            continue
         assert flipped, (reach, [(c.role, c.evidence.get("open_default")) for c in cells])
-        # #2134 §4.2 (4), owner Q2: the flip writes the HOST's class.  The
-        # road-reached page is one face along the runway (apron, as ever);
-        # the bare page's remainder lies along the band's junction strip
-        # alone, a taxi-family host, so it is taxi family, never apron
-        assert {c.role for c in flipped} == ({"apron"} if reach else {"junction"})
+        # #2134 §4.2 (4), owner Q2: the flip writes the HOST's class; the
+        # road-reached page is one face along the runway (apron, as ever)
+        assert {c.role for c in flipped} == {"apron"}
         was = {str(c.evidence.get("airside_edge_was")) for c in flipped}
         # §110 (issue #110, 2026-10-02): the role the flip found is now
         # `parking_lot` in BOTH arms — the 90 x 25 m remainder is a plate
@@ -261,11 +277,6 @@ def test_an_open_page_welded_to_the_runway_is_apron(law):
         # ROAD's plate in both arms, judged by the lot's rule at the edge
         assert was == {"groundside_pavement"}, (reach, was)
         assert all(float(c.evidence["airside_edge_m"]) >= 10.0 for c in flipped)
-        # the proximity band's own verdict is untouched where the band
-        # splits the page (the road-reached page is one lot face, uncut)
-        if not reach:
-            assert any(c.role == "junction" and c.evidence.get("near_route") == 1.0
-                       for c in cells)
 
 
 # ── 4. a lot drawn against a pad is welded to its rim (RULINGS 2026-10-09j) ──

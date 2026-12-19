@@ -140,13 +140,6 @@ def _evidence_law(law: Law) -> tuple[float, float, float]:
             float(getattr(pl, "evidence_min_coverage", 0.0)))
 
 
-def _floor_split_m(law: Law) -> float:
-    """§16g (10) (1): ``[placement] floor_split_m`` — ONE derivation
-    site.  0 leaves a touching chain one cluster however its floors
-    stand."""
-    return float(law.tables.structures.placement.floor_split_m)
-
-
 def connector_verdicts(airport: Airport, law: Law, pool: _t.Any = None) -> tuple:
     """unit-platform spec §2 (owner RULINGS 2026-09-28a (2)): THE ONE
     CONNECTOR VERDICT for this airport's pack — every §16g (6) connector
@@ -167,6 +160,12 @@ def connector_verdicts(airport: Airport, law: Law, pool: _t.Any = None) -> tuple
     got = verdicts_of(part)
     if got is not None:
         return got
+    view = getattr(part, "footprint", None)
+    if getattr(view, "outline", None) is not None:
+        # the outline groups' links (RULINGS 2026-12-13a (3)), as the
+        # pack stage stamps them
+        from ..airport.outline_groups import split_links
+        return split_links(airport, view, law)[1]
     pl = law.tables.structures.placement
     to_xy = airport.frame.entry()
 
@@ -189,7 +188,8 @@ def connector_verdicts(airport: Airport, law: Law, pool: _t.Any = None) -> tuple
         gap_max_m=float(getattr(pl, "connector_solid_gap_m", 0.0)),
         step_max_m=float(pl.connector_step_max_m),
         sheet_chain_min_fraction=_sheet_chain_min_fraction(law),
-        counts=counts, pool=pool)
+        counts=counts, pool=pool,
+        thin_ratio=float(getattr(pl, "connector_thin_ratio", 0.0)))  # 12-04g
     WHY.update({k: v for k, v in counts.items()})
     return got
 
@@ -205,7 +205,7 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
     """§16g (9)'s ONE POPULATION for this airport's pack, or ``()`` where
     the law is disarmed or no pack was read.
 
-    Every connected footprint chain of every unit, split at a floor —
+    Every group (the outline groups, one cluster each, 12-13b) —
     NOT the two families §16f's gates used to leave.  The size threshold
     that used to live here is :func:`cluster_min_m2` and belongs to the
     cluster PAD PLANE alone.
@@ -213,7 +213,8 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
     ``pool`` is the pack stage's work pool (issue #362), handed to
     ``plan_clusters`` — never part of the memo key or of any value."""
     eps = footprint_touch_m(law)
-    split = _floor_split_m(law)
+    # ONE CLUSTER PER GROUP (RULINGS 2026-12-13b, spec D7): no floor split
+    split = 0.0
     tall = _chain_min_height_m(law)
     sheet = _sheet_chain_min_fraction(law)
     olaw = _outline_law(law)
@@ -231,10 +232,21 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
         return ()
     # unit-platform spec §2: every NOT-solid connector is cut out of the
     # chain, by the ONE verdict the object stage reads too
-    from ..airport.footprint_connector import cut_pids, linear_pids
+    from ..airport.footprint_connector import cut_pids, free_linear_pids, linear_pids
     verdicts = connector_verdicts(airport, law)
-    cut = cut_pids(verdicts)
-    linear = linear_pids(verdicts)          # RULINGS 2026-09-29v (1)
+    pl = law.tables.structures.placement
+    # #2383: a long deck on piers alone in its unit is linear too (29v (1))
+    free = free_linear_pids(part, float(pl.connector_span_m),
+                            float(getattr(pl, "connector_solid_gap_m", 0.0)),
+                            tall, olaw)
+    # owner RULINGS 2026-12-04c (1) / 12-04g: a cut long thin connector
+    # leaves its chains with its supports, as at the object stage
+    from ..airport.connector_track import track_cut
+    tracks = track_cut(part, verdicts, float(pl.connector_span_m)) if verdicts else frozenset()
+    cut = cut_pids(verdicts) | tracks | free
+    linear = (linear_pids(verdicts) | (tracks - cut_pids(verdicts))
+              | free)   # RULINGS 2026-09-29v (1)
+    WHY["free_linear_pids"] = len(free)
     WHY["connectors_cut"] = sum(1 for v in verdicts if not v.solid)
     WHY["connectors_solid"] = sum(1 for v in verdicts if v.solid)
     plaw = profile_law(law)
@@ -253,6 +265,8 @@ def clusters(airport: Airport, law: Law, pool: _t.Any = None
                               profile_law=plaw, evidence_law=elaw,
                               pool=pool))
     WHY["connectors_cut_out"] = counts.get("cluster_connectors_cut_out", 0)
+    WHY["decks_cut_out"] = counts.get("cluster_decks_cut_out", 0)
+    WHY["floor_splits"] = counts.get("cluster_floor_splits", 0)
     WHY["clusters"] = len(got)
     WHY["with_rings"] = sum(1 for c in got if c.rings)
     WHY["leaf_bodies"] = counts.get("cluster_leaf_bodies", 0)

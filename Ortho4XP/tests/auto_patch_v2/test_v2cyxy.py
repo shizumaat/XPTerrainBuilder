@@ -542,10 +542,15 @@ def test_a_reachable_crossing_settles_its_hard_set(law):
     report reads SETTLED — the certificate the ruling asks for."""
     from auto_patch_v2.law.tables import design as design_law
     d = design_law(law)
+    from auto_patch_v2.solve.design_report import hard_exceeds
     airport, _r, cells = _crossing_airport(law, _PlaneDem(),
                                            secondary=(697.0, 697.0))
     _pm, _z, rep = _solve(law, airport, cells)
-    assert rep.hard_settled and rep.hard_max_violation_m <= d.hard_tol_m, (
+    # read at the report's own bar (the solver's floor at the tolerance:
+    # with the K rows over the baseline, RULINGS 2026-12-09a (2), the
+    # secondary's climb lands ON the tolerance, 2e-13 m over it)
+    assert rep.hard_settled and not hard_exceeds(rep.hard_max_violation_m,
+                                                 d.hard_tol_m), (
         f"{rep.hard_max_violation_m:.5f} m of {rep.hard_worst}")
     assert rep.hard_rounds <= d.polish_rounds_max
     assert "HARD SET SETTLED" in rep.line()

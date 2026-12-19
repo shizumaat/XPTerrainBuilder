@@ -39,6 +39,7 @@ from .basin_schema import Basin  # noqa: F401
 from .base_profile_schema import BaseProfileLaw  # noqa: F401
 from .walled_plate_schema import WalledPlateLaw  # noqa: F401
 from .agp_schema import AgpLaw  # noqa: F401
+from .outline_groups_schema import OutlineGroupsLaw  # noqa: F401
 from .deck_gen_schema import DeckGenLaw, RoadGenLaw  # noqa: F401
 # the [tunnel.object] schema (05k-1/05n/06c/06f/09w; the THIN-PLATE wall
 # class of spec §33 (2)) likewise — the 1,000-line file law
@@ -351,6 +352,13 @@ class AdjacentGround:
     #: through a RUNWAY band's zone 2 is not cut out of it (20c (39) is
     #: for public roads) — it grades with the safety area
     rsa_at_grade_highways: tuple[str, ...]
+    #: THE FALL-AWAY SKIRT (owner 2026-12-11, #2434; ``emit/fall_skirt``):
+    #: a runway-zone crest standing more than ``fall_skirt_min_drop_m`` over
+    #: the DEM falls to it at ``fall_skirt_slope``, its toe sought within
+    #: ``fall_skirt_max_run_m``
+    fall_skirt_slope: float
+    fall_skirt_min_drop_m: float
+    fall_skirt_max_run_m: float
 
 
 @_dc.dataclass(frozen=True)
@@ -498,10 +506,6 @@ class Channel:
     #: the corridor never reaches wider than this from the axis.  The
     #: TOML comment carries the measurement.
     corridor_max_half_width_m: float
-    #: §45 (12): a channel witnessed by a NECK alone, whose floor comes
-    #: from (3) (iii), needs this many crossings — one neck is a
-    #: crossing, not a channel.  The TOML comment carries the site.
-    min_decks_without_depth: int
     #: The station spacing the floor profile and the banks are sampled at.
     station_m: float
     #: §45 (1) (c): a pack solid whose plan runs along the axis and whose
@@ -514,10 +518,6 @@ class Channel:
     lidar_floor_window_m: float
     toe_rise_m: float
     toe_confirm_m: float
-    #: spec object-gate-member-floors §4.2: a visible cut's floor runs this
-    #: far past the farthest member foot standing on it, so the foot stands
-    #: on the floor and not over the void band beyond it
-    foot_margin_m: float = 1.0
 
 
 @_dc.dataclass(frozen=True)
@@ -632,6 +632,27 @@ class BuildingPad:
     #: stand at least this far under its frontage level carries a LOWER
     #: level (``planar/low_level``); ``0`` disarms it
     low_level_min_step_m: float = 0.0
+    #: THE WATER-LINE LEVEL READER (spec beta12-seating-core §2.3; RULINGS
+    #: 2026-12-07a (6) "one minimum floor area, measured from the captures";
+    #: ``airport/underside_levels.water_law``): a floor piece founds a level
+    #: from this area (m2; PROVISIONAL until the R1 census is recorded; the
+    #: values are ``structures.toml``'s, the defaults here disarm) ...
+    level_min_m2: float = 0.0
+    #: THE GROUND'S PICK of a group step (owner 2026-12-17T22:02Z,
+    #: ``airport/group_blocks``): the margin the nearest candidate must beat
+    #: the runner-up by on credible lidar, else the files' step (m)
+    group_step_margin_m: float = 1.0
+    #: ... more than ``underside_levels.MANY_LEVELS`` lower heights, and
+    #: every upper level (E3), read from this area (m2)
+    level_many_min_m2: float = 0.0
+    #: ... a piece's parts narrower than this are no level (m; 12-05e (1))
+    level_narrow_m: float = 0.0
+    #: ... and a group's root is its OWN read from this many seat cells
+    #: (``constraints/group_pads.LEVEL_CELLS_MIN``'s value)
+    level_cells_min: int = 0
+    #: ... and the root pad's footprint closes across this (m; ``airport/
+    #: group_record._contact_footprint``)
+    contact_close_m: float = 0.0
     #: A SPLIT-LEVEL BUILDING (owner 2026-11-05, ``airport/split_level``):
     #: a wall side counts as CLOSED at a height where its wall faces cover
     #: at least this share of the side's length; ``0`` disarms the reader
@@ -778,6 +799,10 @@ class Structures:
     #: ``[road_gen]``, spec 2123, RULINGS 2026-11-16y).  Defaulted like ``agp``.
     deck_gen: DeckGenLaw = _dc.field(default_factory=DeckGenLaw)
     road_gen: RoadGenLaw = _dc.field(default_factory=RoadGenLaw)
+    #: OBJECT GROUPS ARE DRAWN FROM ABOVE (``[outline_groups]``, owner
+    #: RULINGS 2026-12-13a/b): the outline grouping's numbers.  Defaulted
+    #: like ``agp``.
+    outline_groups: OutlineGroupsLaw = _dc.field(default_factory=OutlineGroupsLaw)
 
 
 # ── emit.toml ────────────────────────────────────────────────────────────
@@ -909,6 +934,9 @@ class Seam:
     ask_reach_m: float
     #: the mesh's tile-edge segments per degree (``constraints/seams``)
     edge_segments: int
+    #: owner RULINGS 2026-12-11: a structure cut's faces and airside
+    #: pavement's (#1645) cross the band (``planar/seam_carry``)
+    carry_structure_cuts: bool = True
 
 
 @_dc.dataclass(frozen=True)
@@ -971,12 +999,6 @@ class RoadContact:
     #: BUILT at; the road role's longitudinal cap is the ceiling it
     #: steepens toward only where the run cannot fit this
     ramp_grade: float
-    #: THE MOST A PAD MOVES FOR ITS ROAD (owner RULINGS 2026-10-13d "road
-    #: ramps first, pad takes the remainder, capped"): where no ramp inside
-    #: the road cap fits between a pad and its road's other standing end,
-    #: the pad takes the remainder up to this, as one rigid pad; beyond it
-    #: the road ends at a step (``constraints/pad_road_reach``)
-    pad_shift_max_m: float
     #: THE ROAD TO AN UPPER PAD (owner RULINGS 2026-11-14b, #2068): the
     #: linked run climbing to an upper pad's level (the terrace ``level``
     #: destination) climbs at up to this instead of the road cap; nothing

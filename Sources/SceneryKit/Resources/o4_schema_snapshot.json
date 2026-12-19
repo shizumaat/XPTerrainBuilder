@@ -112,6 +112,7 @@
   "vector": [
    "auto_patch",
    "auto_patch_heliports",
+   "detail_airports",
    "modify_custom_airports",
    "elevation_level",
    "approach_rings",
@@ -608,6 +609,12 @@
    "hint": "",
    "name": "default_zl",
    "type": "int"
+  },
+  "detail_airports": {
+   "default": "",
+   "hint": "Only these airports get airport detail on this tile: comma-separated airport codes (for example EGBB,EGNX). Grading, high-resolution elevation and its approach rings, measured sea depth and sharper imagery then apply to exactly these airports, wherever that setting is on, and the rest of the tile builds at base detail with no airport downloads. Empty (default): each setting chooses its own airports. Set by the Detail choice \"Only these\".",
+   "name": "detail_airports",
+   "type": "str"
   },
   "distance_masks_too": {
    "default": false,
@@ -1109,6 +1116,12 @@
    "default": "",
    "hint": "Path to an elevation data file to be used instead of the default Viewfinderpanoramas.org ones (J. de Ferranti). The raster must be in geopgraphical coordinates (EPSG:4326) but the extent need not match the tile boundary (requires Gdal). Regions of the tile that are not covered by the raster are mapped to zero altitude (can be useful for high resolution data over islands in particular).",
    "name": "global_custom_dem",
+   "type": "str"
+  },
+  "global_detail_airports": {
+   "default": "",
+   "hint": "Only these airports get airport detail on this tile: comma-separated airport codes (for example EGBB,EGNX). Grading, high-resolution elevation and its approach rings, measured sea depth and sharper imagery then apply to exactly these airports, wherever that setting is on, and the rest of the tile builds at base detail with no airport downloads. Empty (default): each setting chooses its own airports. Set by the Detail choice \"Only these\".",
+   "name": "global_detail_airports",
    "type": "str"
   },
   "global_distance_masks_too": {

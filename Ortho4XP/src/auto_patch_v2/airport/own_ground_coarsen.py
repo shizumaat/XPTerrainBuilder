@@ -1,13 +1,11 @@
-"""§9's COARSENING READ ON THE OWN-GROUND FREE LINES (lane lsplitcap;
-ported to the 1.0.607 base by lane lvegcoarse).
+"""§9's COARSENING READ ON THE OWN-GROUND FREE LINES (lane lsplitcap).
 
 A piece nothing carries is written at the ground under its own footprint
 (§16 (3), ``placement_file._own_ground_file``).  Pass 3 asks that question
 one piece at a time, so a placement of free lines standing clear of the
-ground -- the canopy cards of a vegetation object, each a line part
-(``contact.PlacedPart.line``; a free line in no group, RULINGS 2026-12-02a
-V1) -- wrote ONE FILE PER CARD: MMUN's ``vegetation3_02`` 15,933 of them
-on 1.0.607's rule (20,888 body files for the airport), 33,560 on 1.0.608's,
+ground -- the canopy cards of a vegetation object, each a free line in no
+group (RULINGS 2026-12-02a V1) -- wrote ONE FILE PER CARD: MMUN's
+``vegetation3_02`` 15,933 of them on 1.0.607's rule, 33,560 on 1.0.608's,
 and X-Plane hung loading the pack.
 
 §9's own rule answers it (``placement_carrier.coarsen``): two pieces of one
@@ -18,7 +16,7 @@ is the one the file is written at (``zero``: the ground under the piece's
 own footprint), read again on the joined file: a member it would move by
 more than the tolerance leaves and keeps its own file.
 
-Only a placement made wholly of line parts is read (``placement_plan``):
+Only a placement made wholly of FREE LINES is read (``placement_plan``):
 no group's file and no group's zero is touched.  The walk is senior-first
 (the piece with the most raws, then plan order) and "agree" is the span of
 the whole file's zeros, never a chain of steps.
@@ -31,7 +29,7 @@ import numpy as np
 
 from . import anchor_rule as _ar
 
-__all__ = ["coarsen_own_ground"]
+__all__ = ["coarsen_own_ground", "walk"]
 
 def coarsen_own_ground(pieces: _t.Sequence[_t.Sequence[int]],
                        zero: _t.Callable[[_t.Sequence[int]], "float | None"],
@@ -59,13 +57,16 @@ def coarsen_own_ground(pieces: _t.Sequence[_t.Sequence[int]],
     if len(cand) < 2:
         return out
     cand.sort(key=lambda c: (-len(c[0]), c[0][0]))
-    for grp in _walk(cand, tol_m, reach_m):
+    for grp in walk(cand, tol_m, reach_m):
         keep.extend(_settle([cand[k] for k in grp], zero, tol_m))
     return keep
 
 
-def _walk(cand: _t.Sequence[tuple], tol_m: float, reach_m: float) -> list[list[int]]:
-    """The senior-first join: indices into ``cand``, one list per file."""
+def walk(cand: _t.Sequence[tuple], tol_m: float, reach_m: float) -> list[list[int]]:
+    """§9's senior-first join of ``cand`` (``(piece, zero, plan box)``,
+    senior first): indices into ``cand``, one list per file -- a file's
+    zeros span at most ``tol_m`` and each member lies within ``reach_m`` of
+    it in plan (``soft_join`` reads it too)."""
     h0 = cand[0][2]
     ml, mo = _ar._m_per_deg(0.5 * (h0[0] + h0[2]))
     n = len(cand)

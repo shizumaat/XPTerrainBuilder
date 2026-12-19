@@ -255,8 +255,9 @@ INSET_SOURCES_KEY = "airport_inset_sources"
 def record_inset_sources(tile, baked) -> list:
     """Publish ``{"icao", "provider", "resolution_m"}`` per airport from
     the bake's provenance entries (``tile.dem.airport_inset_provenance``,
-    in BAKE order: the highest-priority inset LAST, so the last entry of
-    an airport is the one its ground reads).  Called with ``[]`` when the
+    in BAKE order: the finest delivered ladder rung LAST (RULINGS
+    2026-12-09b, #2427), so the last entry of an airport is the one its
+    ground reads).  Called with ``[]`` when the
     bake starts, so a tile that bakes nothing names no source.  Never
     fatal."""
     winners: dict = {}

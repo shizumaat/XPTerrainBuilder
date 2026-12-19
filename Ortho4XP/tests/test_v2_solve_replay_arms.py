@@ -68,8 +68,12 @@ NOT_ARMS = {
     "--why-hard-stage", "--why-relax", "--why-hump", "--bank-from",
     "--probe-site", "--probe-drop", "--stage1-dump", "--stage1-diff",
     "--movers",
+    # lb12g3b: the standing-surface mover table against a control solve (a read)
+    "--moved-against",
     # an OUTPUT of the --emit run (the rebake plan beside the patch)
     "--rebake-plan",
+    # #2396 G1: the predicted gate's read (a written plan), after --verify
+    "--predict-plan",
     # #2134: OUTPUTS / reads of the dry --reclassify (the role-flip census)
     "--roles-out", "--roles-against", "--protect",
     # #2283: the role the --roles-against census tables (a read's parameter)
@@ -85,6 +89,9 @@ NOT_ARMS = {
     # issue #844: where the front half comes from (the stage cache, served
     # or written) — the same records, so the same product
     "--stage-cache", "--replay-cache", "--why-miss",
+    # #2440: the pad / seat JUDGE (a mode selector: stops after the stage-2
+    # rewrite, no stage-2 solve), its record folder and its full-replay read
+    "--judge", "--judge-cache", "--judge-against",
     # #1359: the terrain witness's dry read of a capture and its inputs
     "--witness", "--witness-labels", "--imagery-dir",
     # #2206: a READ — the build's prefix twice (clocks, memo outcomes)
@@ -223,7 +230,7 @@ def test_gap_free_and_late_from_are_two_runs():
     assert "not both in one run" in src
 
 
-def test_the_base_map_keeps_a_gap_apron_cell():
+def test_the_base_map_keeps_every_pack_piece():
     """spec §59: a piece classed apron is a stage-1 cell — the base keeps it."""
     import types
     sys.path.insert(0, str(ROOT / "src"))
@@ -235,5 +242,4 @@ def test_the_base_map_keeps_a_gap_apron_cell():
         cells: tuple
     mk = lambda ref: types.SimpleNamespace(ref=ref)  # noqa: E731
     cl = Cl((mk("pav1"), mk("gap:0"), mk("gapapron:0"), mk("gap:3")))
-    assert [c.ref for c in gap_free(cl).cells] == ["pav1", "gapapron:0"]
-    assert gap_free(Cl((mk("pav1"), mk("gapapron:0")))) is None
+    assert gap_free(cl) is None               # and every pack piece (12-12c)

@@ -38,9 +38,15 @@ partition, the clusters, the airside and this code, so they are kept
 beside the partition's cache file (:data:`SUFFIX`) and written only when
 the partition is; a build that HITs reads them, a MISS derives them.
 
-A REPORT in step 1: nothing seats, levels or grades by the maps yet."""
+THE WATER LINE (owner RULINGS 2026-12-05b/d, spec one-seat-s2c W1): every
+cluster -- footless ones too, every static solid part, no feet gate -- gets
+its ``geom/water_line`` layers on its map's grid (``Airport.water``, keyed
+as the maps); the seat groups' levels are read off them
+(``airport/underside_levels.water_levels``).  The maps themselves are
+unchanged."""
 from __future__ import annotations
 
+import dataclasses as _dc
 import hashlib
 import math
 import time
@@ -48,7 +54,9 @@ import time
 import numpy as np
 
 from ..geom import underside_map as _um
+from ..geom import water_line as _wl
 from ..geom.place_matrix import anchor_at, place
+from . import group_frame as _gf
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
            "attach_undersides", "log_line"]
@@ -57,20 +65,26 @@ __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
 AIRSIDE_NEAR_M = 3.0
 #: the companion cache's suffix beside the partition's file; bump the
 #: number when the record's shape changes
-SUFFIX = ".under1"
+SUFFIX = ".under7"
 LABEL = "undersides"
 
 
 def unit_population(airport) -> list[tuple[tuple[str, ...], str, frozenset]]:
     """``(key, cluster id, part ids)`` per footprint unit with parts
-    (module doc, THE POPULATION), in the clusters' order."""
+    (module doc, THE POPULATION), in the clusters' order; a retaining wall
+    family's parts (``Airport.wall_rows``) are in none, also where the wall
+    shares a cluster with a building's pieces: its plan is no floor of the
+    group (MEASURED KATL: katl126's plan was cut as Terminal F's pad)."""
+    from .structure_rows import row_pids
     part = getattr(airport, "partition", None)
     if part is None:
         return []
     member_of = {p.pid: m.id for u in part.units for m in u.members for p in m.parts}
+    walls = row_pids(airport, getattr(airport, "wall_rows", frozenset()))
     out, seen = [], set()
     for c in getattr(airport, "clusters", None) or ():
-        pids = frozenset(q for q in getattr(c, "pids", ()) or () if q in member_of)
+        pids = frozenset(q for q in getattr(c, "pids", ()) or ()
+                         if q in member_of and q not in walls)
         if not pids:
             continue
         key = tuple(sorted({str(member_of[q]) for q in pids}))
@@ -293,6 +307,55 @@ def _may_be_composite(layers: list) -> bool:
     return _um.relief(e, n, g.top[skin].astype(float)) >= 0.5 * MIN_RELIEF_M
 
 
+def _framed_water(got: list, qs: list, feet: dict, frame: tuple, kw: tuple,
+                  seat_map) -> "_wl.WaterLayers | None":
+    """THE WATER LAYERS of one cluster in ONE height frame (architecture
+    review I1; ``airport/group_frame``): its triangles ``got`` (parts ``qs``)
+    in its reference part's GROUP frame (``group_frame.cluster_lifts``, spec
+    group-relative-heights §5: the frame the group's rows are written in;
+    ``zero`` the height its reference's member zero stands at); a cluster
+    whose rows stand off that frame (several anchor families, or rows off
+    the group's one datum) has their triangles, feet and bases moved by
+    their lift first and carries its own underside map read in that frame
+    (``seat``) and per cell the family of its touch."""
+    p_of, u_of, area, zeros, frames = frame
+    band, cid, layers, footed = kw
+    zero, lift, ref = _gf.cluster_lifts(qs, area, p_of, u_of, zeros, frames)
+    ref = -1 if ref is None else int(ref)
+    fams = {u_of.get(q, -1) for q in qs}
+    shift = [lift.get(q, 0.0) for q in qs]
+    if not any(abs(s) > 1e-6 for s in shift):
+        tris = np.concatenate([g[0] for g in got])
+        floor_ok = np.concatenate([g[1] for g in got])
+        base_y = np.concatenate([np.full(len(g[0]), g[0][:, :, 2].min()) for g in got])
+        w = _wl.rasterise_water(tris, floor_ok, base_y, band, cid, base=layers, zero=zero,
+                                family=next(iter(fams)) if len(fams) == 1 else -1)
+        return None if w is None else _dc.replace(w, ref_pid=ref)
+    moved = []
+    for (t, fo, top), s in zip(got, shift, strict=True):
+        t2 = np.array(t, dtype=float)
+        t2[:, :, 2] += s
+        moved.append((t2, fo, top + s))
+    lay = None
+    if footed:
+        fq = []
+        for q, s in zip(qs, shift, strict=True):
+            if q in feet:
+                f = np.array(feet[q], dtype=float)
+                f[:, 2] += s
+                fq.append(f)
+        lay = _layers(moved, feet=np.concatenate(fq) if fq else None)
+    tris = np.concatenate([g[0] for g in moved])
+    owner = np.concatenate([np.full(len(g[0]), u_of.get(q, -1), np.int32)
+                            for q, g in zip(qs, moved, strict=True)])
+    base_y = np.concatenate([np.full(len(g[0]), g[0][:, :, 2].min()) for g in moved])
+    w = _wl.rasterise_water(tris, np.concatenate([g[1] for g in moved]), base_y, band, cid,
+                            base=lay, owner=owner, zero=zero)
+    if w is None:
+        return w
+    return _dc.replace(w, ref_pid=ref, **({} if lay is None else {"seat": seat_map(lay)}))
+
+
 def _derive(airport, law, cache) -> dict:
     """``{"maps": {key: map}, "sets": {origin-set id: Layers}}`` of
     ``airport`` (module doc): the per-cluster maps and the plans the
@@ -303,7 +366,7 @@ def _derive(airport, law, cache) -> dict:
     from .footprint_unit import _wall_base
     part = getattr(airport, "partition", None)
     if part is None or getattr(airport, "frame", None) is None:
-        return {"maps": {}, "sets": {}}
+        return {"maps": {}, "sets": {}, "water": {}, "frames": None}
     ny, band, storey, wall_min = _law(law)
     placer = _Placer(cache, airport.frame.entry(), ny, band)
     near = _near_airside(airport)
@@ -311,31 +374,52 @@ def _derive(airport, law, cache) -> dict:
     parts = {q: mp[1] for q, mp in by_pid.items()}
     feet = _feet_of(airport, by_pid)
     out: dict = {}
+    water: dict = {}
+    p_of, u_of = _gf.pid_p(airport)
+    zeros = _gf.member_zeros(part.units)
+    area = {q: float(getattr(p, "area_m2", 0.0) or 0.0) for q, p in parts.items()}
+    frames = _gf.frames_of(airport, law, geometry=lambda h: (
+        None if (g := placer.placed(*h)) is None else g[0]))
     for key, cid, pids in unit_population(airport):
-        if not any(getattr(parts[q], "feet", ()) for q in pids):
-            continue            # FOOTLESS: no map; today's carriers seat it (spec §1)
-        fq = [feet[q] for q in sorted(pids) if q in feet]
-        layers = _layers([placer.placed(*by_pid[q]) for q in sorted(pids)],
-                         feet=np.concatenate(fq) if fq else None)
+        pair = [(q, g) for q in sorted(pids) if (g := placer.placed(*by_pid[q])) is not None]
+        qs, got = [q for q, _g in pair], [g for _q, g in pair]
+        if not got:
+            continue
+        layers = None
+        footed = any(getattr(parts[q], "feet", ()) for q in pids)
+        if footed:
+            fq = [feet[q] for q in sorted(pids) if q in feet]
+            layers = _layers(got, feet=np.concatenate(fq) if fq else None)
+        # FOOTLESS: no underside map (today's carriers seat it, spec §1); its
+        # water line is read all the same (spec one-seat-s2c W1) -- in ONE
+        # frame (architecture review I1, ``airport/group_frame``)
+        w = _framed_water(got, qs, feet, (p_of, u_of, area, zeros, frames),
+                          (band, cid, layers, footed),
+                          lambda lay, k=key, c=cid: _um.underside(lay, k, c, near, storey))
+        if w is not None:
+            water[key] = w
         if layers is None:
             continue
         m = _um.underside(layers, key, cid, near, storey)
         base = _wall_base(un := SimpleNamespace(id=cid, pids=pids), (un,), parts, wall_min, {})
         out[key] = _with(m, base=float(base))
     unit_of = {str(c.id): str(c.unit) for c in getattr(airport, "clusters", None) or ()}
-    return {"maps": out, "sets": _set_layers(part, out, unit_of, placer)}
+    return {"maps": out, "sets": _set_layers(part, out, unit_of, placer), "water": water,
+            "frames": frames}
 
 
 def _with(m, **kw):
-    import dataclasses as _dc
     return _dc.replace(m, **kw)
 
 
 def _digest(airport, law) -> str:
     """What the maps read beyond the partition's fingerprint (which keys
     this code, the law and the pack: ``partition_code.ENTRY_MODULES``):
-    the clusters' part sets."""
+    the clusters' part sets, the wall families, and whether the DEM is credible lidar (the
+    group frames' ground pick reads it only then, ``group_frame``)."""
     h = hashlib.sha256()
+    h.update(f"lidar:{_gf._credible_dem(airport, law) is not None}|".encode())
+    h.update(f"walls:{sorted(getattr(airport, 'wall_rows', ()) or ())}|".encode())
     for c in getattr(airport, "clusters", None) or ():
         h.update(f"{c.id}|{sorted(getattr(c, 'pids', ()) or ())}".encode())
     return h.hexdigest()
@@ -350,7 +434,7 @@ def _cached(airport, law, cache, write: bool) -> tuple[dict, str]:
     key = _digest(airport, law)
     slot = _pcache.companion(root, icao, SUFFIX, key)
     got = _pcache.read(*slot) if slot is not None else None
-    if isinstance(got, dict) and "maps" in got:
+    if isinstance(got, dict) and "maps" in got and "water" in got and "frames" in got:
         _pcache.companion_note(LABEL, "HIT", f"{slot[0]} ({len(got['maps'])} map(s))")
         return got, "HIT"
     maps = _derive(airport, law, cache)
@@ -368,18 +452,18 @@ def attach_undersides(airport, law, cache, *, write_cache: bool = False,
     state)``: the per-cluster maps (cached with the partition when
     ``cached``) with the recognised composites joined
     (``underside_composite.join``, read on the day's DEM)."""
-    import dataclasses as _dc
-
     from .underside_composite import join
     t0 = time.perf_counter()
     if getattr(airport, "partition", None) is None:
-        return _dc.replace(airport, undersides={}), (0.0, "OFF")
+        return _dc.replace(airport, undersides={}, water={}), (0.0, "OFF")
     if cached:
         got, state = _cached(airport, law, cache, write_cache)
     else:
         got, state = _derive(airport, law, cache), "OFF"
     maps = join(airport, law, got["maps"], got["sets"])
-    return _dc.replace(airport, undersides=maps), (time.perf_counter() - t0, state)
+    return (_dc.replace(airport, undersides=maps, water=got["water"],
+                        group_frames=got.get("frames")),
+            (time.perf_counter() - t0, state))
 
 
 def log_line(icao: str, maps: "dict | None", seconds: float = 0.0, state: str = "") -> str:

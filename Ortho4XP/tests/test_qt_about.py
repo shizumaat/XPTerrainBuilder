@@ -104,7 +104,8 @@ def test_qt_about_body_shows_the_triple(qapp, tmp_path, monkeypatch, capsys):
         sys.stdout = original_stdout
     try:
         body = window.about_text()
-        for expected in ("1.0.347", "1.50.1793", "5883949f",
+        for expected in ("App version: 1.0.347", "Engine version: 1.50.1793",
+                         "Commit: 5883949\n",
                          "OrthoStudio XP by radioharris",
                          "FABDEM, Hawker et al. (2022), University of "
                          "Bristol, CC BY-NC-SA 4.0"):
@@ -113,3 +114,35 @@ def test_qt_about_body_shows_the_triple(qapp, tmp_path, monkeypatch, capsys):
         window.close()  # stops its probe thread and timers (#1794)
         window.deleteLater()
         UI.engine_session = None
+
+
+def test_short_commit_is_the_macs():
+    """``BuildTriple.shortCommit``: seven hex characters, a ``-dirty``
+    marker kept, a non-sha value whole."""
+    import O4_Build_Info
+
+    def short(sha):
+        return O4_Build_Info.BuildInfo("1", "2", sha).short_sha
+
+    assert short("5883949fdeadbeef") == "5883949"
+    assert short("5883949fdeadbeef-dirty") == "5883949-dirty"
+    assert short("dev") == "dev"
+
+
+def test_qt_about_box_shows_the_icon_name_and_version(qapp, monkeypatch):
+    """The Mac's About panel: the app's icon, name, "Version …", credits."""
+    import O4_Qt_About as QTABOUT
+    from PySide6.QtGui import QIcon, QPixmap
+
+    pixmap = QPixmap(128, 128)
+    pixmap.fill()
+    monkeypatch.setattr(QApplication, "windowIcon", lambda: QIcon(pixmap))
+    box = QTABOUT.AboutDialog(None, "XPTerrainBuilder", "1.0.347", "credits")
+    try:
+        assert box.windowTitle() == "About XPTerrainBuilder"
+        assert not box.icon_label.pixmap().isNull()
+        assert box.name_label.text() == "XPTerrainBuilder"
+        assert box.version_label.text() == "Version 1.0.347"
+        assert box.credits_label.text() == "credits"
+    finally:
+        box.deleteLater()

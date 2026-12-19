@@ -82,6 +82,12 @@ ALLOWED = {
         "posix_os_call": "POSIX-only lane wrapper (process groups); never run on Windows",
         "posix_signal": "POSIX-only lane wrapper (process groups); never run on Windows",
     },
+    "src/O4_Machine_Watch.py": {
+        "posix_os_call": "the machine watch daemon (setsid, process stop/continue) "
+                         "never starts on Windows: ensure_running's _off() is true on win32",
+        "posix_signal": "SIGSTOP/SIGCONT/SIGHUP only in the daemon, which never "
+                        "starts on Windows (_off() is true on win32)",
+    },
     "tests/test_approach_rings.py": {
         "file_url_concat": "the %s is a dataset code (URL host), not a filesystem path",
     },

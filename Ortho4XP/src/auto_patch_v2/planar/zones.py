@@ -262,6 +262,40 @@ def runway_end_breaks(cells: tuple[Cell, ...], law: Law,
     return out
 
 
+def _runway_end_ridges(runways: tuple, law: Law,
+                      classes: dict[str, tuple] | None = None) -> dict[str, list[LineString]]:
+    """THE RIDGE OF EACH END BOX (owner RULINGS 2026-12-11b (2), #2434;
+    ``constraints/resa_cross_fall``): per runway ref, the EXTENDED CENTRE
+    LINE from each runway END (``RunwayEnd.xy``) out the end area's own
+    length (the record's, else the RSA by ``classes[ref] = (code number,
+    letter)``).  It cuts THAT runway's zone-2 end band in two, so the box
+    has vertices on its centre line and the ground can fall from it to
+    both edges — one plane from edge to edge cannot.  ``runways``: the
+    ``overlay._runway_records`` tuples."""
+    out: dict[str, list[LineString]] = {}
+    for r in runways:
+        ref, a, b = r[0], r[1], r[2]
+        L = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+        if L <= 2.0:
+            continue
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        la = lb = None
+        if len(r) >= 6 and r[4] is not None:
+            la, lb = float(r[4]), float(r[5])
+        elif classes and ref in classes:
+            cn, cl = classes[ref]
+            la = lb = runway_safety_area_length_m(law, cn, cl, int(r[6]) if len(r) >= 7 else 0)
+        if not la and not lb:
+            continue
+        # from a metre inside the pavement (the end edge is noded where the
+        # line crosses it) to a metre past the area's end
+        out[str(ref)] = [LineString([(x + sx * 1.0, y + sy * 1.0),
+                                     (x - sx * (n + 1.0), y - sy * (n + 1.0))])
+                         for (x, y), (sx, sy), n in ((a, (ux, uy), la or 0.0),
+                                                     (b, (-ux, -uy), lb or 0.0)) if n > 0.0]
+    return out
+
+
 def _break_pieces(g: Polygon, breaks: list[LineString]) -> list[Polygon]:
     """``g`` cut by every break line that crosses it (polygon parts only)."""
     parts = [g]
@@ -468,6 +502,7 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
     out: list[ZoneRegion] = []
     counters: dict[tuple, int] = {}
     breaks = runway_end_breaks(cells, law, runways)
+    ridges = _runway_end_ridges(runways, law, rw_class)
     bands: dict[tuple, tuple] = {}
     for key in sorted(groups, key=rank):
         fam, cn, cl = key
@@ -606,9 +641,13 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             # THE BREAK AT THE STRIP'S END (``runway_end_breaks``): the
             # zone-2 end band is cut AFTER every trim and shore decision,
             # so each piece inherits its part's verdict and edge
-            if breaks and fam == "runway" and zone == 2:
+            # ... and along its own extended centre line (12-11b (2): the
+            # ridge the cross-fall falls from, ``_runway_end_ridges``)
+            cuts = breaks + (ridges.get(cl[len(_RUNWAY_KEY):], [])
+                             if fam == "runway" else [])
+            if cuts and fam == "runway" and zone == 2:
                 parts = [p for g0 in parts if g0.geom_type == "Polygon"
-                         for p in _break_pieces(g0, breaks)]
+                         for p in _break_pieces(g0, cuts)]
             k = counters.get((fam, cls, zone), 0)
             for g in parts:
                 if g.geom_type != "Polygon" or g.is_empty or g.area < 1.0 \

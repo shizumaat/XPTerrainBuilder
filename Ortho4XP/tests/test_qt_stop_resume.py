@@ -26,12 +26,10 @@ import pytest  # noqa: E402
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
-
 import O4_Qt_GUI as GUI  # noqa: E402
 import O4_Tile_Info as TINFO  # noqa: E402
 from o4_engine import events as EV  # noqa: E402
-
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 TILE = (48, -6)
 OTHER = (49, -6)
@@ -273,7 +271,8 @@ def test_stop_freezes_the_row_where_it_stood(window):
     assert (state, label) == ("stopped", "stopped")
     assert percent == 42.0, "the percent freezes where the stop caught it"
     assert _status_label(window, TILE).text() == "stopped"
-    assert GUI.STOPPED_COLOR in _status_label(window, TILE).styleSheet()
+    assert GUI.TONE_ROLES["stopped"] == "warning"
+    assert _status_label(window, TILE).property(GUI.THEME.ROLE_PROPERTY) == "warning"
 
 
 def test_later_engine_events_for_a_stopped_tile_are_dropped(window):

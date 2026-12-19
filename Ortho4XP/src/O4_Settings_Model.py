@@ -296,6 +296,9 @@ _LAYOUT: list = [
         ("coastline_detail_far_m",
          "How detailed should the coastline be far from airports?", "tile", False,
          "For Auto + coastline band, beyond 30 km from an airport."),
+        # #2397: the Detail choice "Only these" writes it (General); an
+        # Expert row, so it closes the category with no summary (#823)
+        ("detail_airports", "Only these airports (codes)", "tile", True, ""),
         ("elevation_coastline_band_km", "Coastline band width (km)", "tile", True, ""),
         ("coastline_elevation_level",
          "Coastline band detail, every tier (older setting)", "tile", True, ""),

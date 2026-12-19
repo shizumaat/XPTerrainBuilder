@@ -12,19 +12,17 @@ from __future__ import annotations
 import types
 
 import pytest
-from shapely.geometry import LineString, Polygon, box
-from shapely.ops import unary_union
-from shapely.strtree import STRtree
-
 from auto_patch_v2.classify.neck import road_necks
 from auto_patch_v2.classify.rules import load_rules
 from auto_patch_v2.constraints import roads
-from auto_patch_v2.pipeline import lot_neck
 from auto_patch_v2.geom.centreline import medial_directions
 from auto_patch_v2.law import load_default
 from auto_patch_v2.model.constraints import Diff, Source
-from auto_patch_v2.model.lot_ground import (lot_datum_vertices, lot_follower_vertices,
-                                             lot_road_faces)
+from auto_patch_v2.model.lot_ground import lot_datum_vertices, lot_follower_vertices, lot_road_faces
+from auto_patch_v2.pipeline import lot_neck
+from shapely.geometry import LineString, Polygon, box
+from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 LAW = load_default()
 RULES = load_rules()

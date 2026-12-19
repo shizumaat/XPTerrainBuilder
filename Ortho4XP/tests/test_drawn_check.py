@@ -12,6 +12,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import numpy
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -141,6 +142,55 @@ def test_deck_claim_bars_clearance_not_floor(tmp_path):
     assert rows[0]["role"] == "DECK" and rows[0]["verdict"] == "PASS"
     rows, _ = _world(tmp_path / "b", 99.0, deck=True)   # deck bottom 94 < 95
     assert rows[0]["verdict"] == "FAIL"
+
+
+#: a hard-deck bridge: its deck slab (ATTR_hard_deck) at y 0 over a 40 m
+#: square, a pier wall from y -10 under it
+DECK_OBJ = "I\n800\nOBJ\n\nPOINT_COUNTS 8 0 0 12\n" + "".join(
+    f"VT {x} {y} {z} 0 1 0 0 0\n"
+    for x, y, z in ((-20, 0, -20), (20, 0, -20), (20, 0, 20), (-20, 0, 20),
+                    (-1, -10, -1), (1, -10, 1), (1, 0, 1), (-1, 0, -1))) + (
+    "IDX10 0 1 2 0 2 3 4 5 6 4 6 7\nIDX 0\nIDX 0\n"
+    "ATTR_hard_deck\nTRIS 0 6\nATTR_no_hard\nTRIS 6 6\n")
+
+
+def _deck_world(tmp_path, msl_elev):
+    """A DECK claim on a bridge drawn at ``msl_elev`` over a mesh at 100."""
+    root = tmp_path / "pack"
+    (root / "objects").mkdir(parents=True)
+    (root / "objects" / "bridge.obj").write_text(DECK_OBJ, encoding="utf-8", newline="\n")
+    dump = tmp_path / "pack.txt"
+    dump.write_text(f"OBJECT_DEF objects/bridge.obj\nOBJECT_MSL 0 {LON} {LAT} {msl_elev} 0.0\n",
+                    encoding="utf-8", newline="\n")
+    written = dsf_text.read_dump(str(dump), accept_polygon=lambda _p: False)
+    mesh = DC.drawn_mesh([iter(MESH_TEXT.splitlines(True))], (10.49, 45.49, 10.51, 45.51))
+    claims = DC.read_claims({"deck_anchors": [{"object": "dsf:obj0", "end": "A"}]},
+                            "+45+010", {"+45+010": {}}, {"+45+010": written})
+    drawn = DC.Drawn(written.placements, str(root), mesh)
+    site = DC.Site("probe", LON, LAT, float("nan"), float("nan"), "probe")
+    return DC.check_site(site, drawn, claims, 15.0, 0.3), drawn
+
+
+def test_a_deck_claim_reads_its_deck_surface_not_its_footings(tmp_path):
+    """#2431: the DECK bar reads the claimed deck -- the row's ATTR_hard_deck
+    faces at the site -- never the lowest drawn vertex, the pier's foot
+    10 m under it (KPHX's SkyTrain read its footings, ~10 m over-read)."""
+    row, drawn = _deck_world(tmp_path, 100.0)
+    assert drawn.deck_low_near(0, LON, LAT, 15.0) == pytest.approx(100.0)
+    assert row["role"] == "DECK" and row["delta"] == pytest.approx(0.0)
+    assert row["verdict"] == "PASS"
+    row, _ = _deck_world(tmp_path / "b", 99.0)          # the deck 1 m under the floor
+    assert row["delta"] == pytest.approx(-1.0) and row["verdict"] == "FAIL"
+
+
+def test_a_deck_face_with_no_vertex_near_the_site_is_read_on_its_plane():
+    import numpy
+    x = numpy.array([-50.0, 50.0, 0.0])
+    y = numpy.array([-50.0, -50.0, 60.0])
+    z = numpy.array([1.0, 1.0, 12.0])
+    got = DC._face_z_at_origin(x, y, z, numpy.array([[0, 1, 2]]))
+    assert got.tolist() == pytest.approx([1.0 + 11.0 * 50.0 / 110.0])
+    assert not len(DC._face_z_at_origin(x + 200.0, y, z, numpy.array([[0, 1, 2]])))
 
 
 def test_against_flags_moved_sites():
@@ -432,9 +482,8 @@ def test_a_gap_reads_the_face_at_its_edge_not_inside_a_sliver_triangle():
     vertex falls 5.5 m reads the edge's own height (KDEN round 2's predicted
     D5 -0.30 against a drawn -0.24)."""
     import numpy as np
-    import shapely
-
     import patch_faces as pf
+    import shapely
     f = pf.PatchFaces.__new__(pf.PatchFaces)
     f.tris = np.array([[[0.0, -1.0], [0.0, 1.0], [-0.5, 3.0]]])
     f.tz = np.array([[10.0, 10.0, 4.5]])
@@ -520,10 +569,36 @@ def test_feet_rows_fail_a_floating_floor_foot_and_list_the_rest():
     rec = {"id": "channel:0", "member_feet": [
         [LAT, LON, 0.1, "dsf:obj0", "floor"], [LAT, LON, 2.0, "dsf:obj0", "ledge"],
         [LAT, LON, 5.0, "dsf:obj0", "unmet"], [LAT, LON, -2.0, "dsf:obj0", "end"]]}
-    row = DM.check_feet(rec, drawn, lambda _pid: 100.0, 0.3)
+    row = DM.check_feet(rec, drawn, lambda _pid, _at=None: 100.0, 0.3)
     assert row["verdict"] == "FAIL" and row["delta"] == pytest.approx(2.0)
     assert len(row["floating"]) == 1 and row["buried"] == 1
     assert row["counts"] == {"floor": 1, "ledge": 1, "unmet": 1, "end": 1}
+
+
+def test_written_zeros_take_off_a_body_files_re_origin_and_read_the_body_at_the_foot():
+    """#2432 (l2432b): a cut body's row stands at its ORIGIN, the authored
+    point its cut moved there (``authored_offset``); the placement's own
+    zero is the row's less that lift.  LGAV ``Trench_01__b0`` drew at 66.12
+    with a lift of -9.84 (zero 75.96) and the FEET row read its feet 9.84 m
+    low.  Bodies of one placement seated apart answer by the body nearest
+    the foot."""
+    import types
+    rows = [types.SimpleNamespace(def_path="t/T__b0_aa.obj", lon=LON, lat=LAT,
+                                  kind="OBJECT_MSL", elevation=66.12),
+            types.SimpleNamespace(def_path="t/T__b1_aa.obj", lon=LON, lat=LAT,
+                                  kind="OBJECT_MSL", elevation=79.47)]
+    verts = {0: (numpy.array([LON]), numpy.array([LAT]), numpy.array([66.0])),
+             1: (numpy.array([LON + 0.001]), numpy.array([LAT]), numpy.array([79.0]))}
+    drawn = types.SimpleNamespace(rows=rows, vertices=lambda i: verts[i])
+    pristine = {"+45+010": types.SimpleNamespace(placements=[types.SimpleNamespace(
+        def_path="t/T.obj", lon=LON, lat=LAT)])}
+    lifts = {"t/T__b0_aa.obj": -9.84, "t/T__b1_aa.obj": 2.12}
+    zero = DM.written_zeros(drawn, pristine, "+45+010", DC.stem, lifts)
+    assert zero("dsf:obj0", (LAT, LON)) == pytest.approx(75.96)
+    assert zero("dsf:obj0", (LAT, LON + 0.001)) == pytest.approx(77.35)
+    # without lifts the row's own origin, as before
+    assert DM.written_zeros(drawn, pristine, "+45+010", DC.stem)("dsf:obj0") == \
+        pytest.approx(66.12)
 
 
 def _face_patch(path, z=100.0):
@@ -682,3 +757,173 @@ def test_edge_low_in_circle_clips_each_edge_to_the_circle():
     # lies past the circle (its clipped interval would land on an end outside)
     got = DC.edge_low_in_circle(x, y, z, edges, 5.0)
     assert got.tolist() == pytest.approx([5.0])
+
+
+# ── lane lpredhole: the uncovered fallback is read or reported ─────────
+
+def test_a_bare_inset_name_resolves_in_the_data_repo_layout(tmp_path, monkeypatch):
+    """A build patch names ``insets:KATL_usgs3dep.tif``; the inset lives
+    under ``<10-degree dir>/<cell>_airport_insets/``."""
+    import patch_faces as pf
+    tif = tmp_path / "+30-090" / "N33W085_airport_insets" / "XXXX_usgs3dep.tif"
+    tif.parent.mkdir(parents=True)
+    tif.write_bytes(b"")
+    monkeypatch.setattr(pf, "ELEVATION_ROOT", tmp_path)
+    patch = tmp_path / "X_auto.patch.osm"
+    patch.write_text("<osm><bounds o4_dem='spec:ab;insets:XXXX_usgs3dep.tif|cd'/></osm>",
+                     encoding="utf-8", newline="\n")
+    assert pf.inset_path(str(patch)) == str(tif)
+
+
+def test_an_unread_uncovered_point_is_unmeasured_never_silent(tmp_path):
+    """A point no face covers that the DEM cannot read is ``None`` AND
+    recorded (KATL lportalroad: roads in patch holes were never judged)."""
+    from patch_faces import PatchAtlas, PatchFaces, fallback_dem
+    patch = _face_patch(tmp_path / "faces.osm")
+    assert fallback_dem(str(patch))(LAT, LON) != fallback_dem(str(patch))(LAT, LON)  # nan
+    one = PatchFaces(str(patch), (LAT, LON), 400.0)
+    atlas = PatchAtlas(str(patch))
+    far = _ll(300.0, 0.0)
+    assert one.elevation_at_or_none(*far) is None and one.unmeasured == [far]
+    assert atlas.elevation_at_or_none(*far) is None and atlas.unmeasured == [far]
+    assert one.elevation_at_or_none(*_ll(0.0, 0.0)) == pytest.approx(100.0)
+    assert len(one.unmeasured) == 1
+
+
+def test_a_refusing_fallback_source_gives_way_to_the_next():
+    """A cold production frame raises at its first read: the inset reads."""
+    from patch_faces import _FirstOf
+
+    def cold(_la, _lo):
+        raise RuntimeError("cold frame")
+    f = _FirstOf([("production", cold), ("inset", lambda _la, _lo: 7.0)])
+    assert f(LAT, LON) == 7.0 and len(f.chain) == 1
+
+
+def test_roadstep_turns_a_pass_with_unread_samples_into_not_measured(tmp_path, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import drawn_roads as DR
+    import roadstep
+    patch = _face_patch(tmp_path / "faces.osm")
+
+    def layer(sites, sample, *_a, **_k):
+        for x in (0.0, 300.0):
+            la, lo = _ll(x, 0.0)
+            sample(lo, la)
+        return {"sites": [{"site": sites[0][0], "roads": 1, "verdict": "PASS",
+                           "max_step_m": 0.0}]}
+    monkeypatch.setattr(DR, "road_layer", layer)
+    row = roadstep.site_row(str(patch), ("s", LAT, LON, 200.0), str(tmp_path), {},
+                            dem=lambda _la, _lo: float("nan"))
+    assert row["verdict"] == "NOT MEASURED" and row["unmeasured"] == 1
+    row = roadstep.site_row(str(patch), ("s", LAT, LON, 200.0), str(tmp_path), {},
+                            dem=lambda _la, _lo: 90.0)
+    assert row["verdict"] == "PASS" and row["uncovered"] == 1 and "unmeasured" not in row
+
+
+def test_a_step_from_a_face_onto_the_dem_is_marked_an_upper_bound():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import roadstep
+    seq = [(1.0, 2.0, False), (1.0, 2.1, True), (1.0, 2.2, True)]
+    edge, dem = {"lat": 1.0, "lon": 2.0}, {"lat": 1.0, "lon": 2.1}
+    roadstep._mark_face_edges([edge, dem], seq)
+    assert edge.get("face_edge") is True and "face_edge" not in dem
+
+
+def test_edges_list_a_road_that_leaves_the_patch_off_the_ground(tmp_path, monkeypatch):
+    """Every exit over the bar, not the worst step of the road: a road at
+    grade at the edge is none (owner 2026-12-12T13:41Z)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import drawn_roads as DR
+    import roadstep
+    patch = _face_patch(tmp_path / "faces.osm")
+    road = ("w", "service", [_ll(0.0, 0.0), _ll(150.0, 0.0)], False)
+    monkeypatch.setattr(DR, "road_lines", lambda *_a, **_k: [road])
+    site = ("s", LAT, LON, 200.0)
+    rows = roadstep.edge_rows(str(patch), site, "", {}, dem=lambda _la, _lo: 97.0)
+    assert [(r["way"], r["off_m"], r["ref"]) for r in rows] == [("w", 3.0, "pav1")]
+    assert roadstep.edge_rows(str(patch), site, "", {}, dem=lambda _la, _lo: 99.8) == []
+
+
+def test_roadstep_reads_a_roads_grade_over_ten_metres(tmp_path, monkeypatch):
+    """A 20 % dip in steps under the step bar: no step, and no road."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import drawn_roads as DR
+    import roadstep
+    patch = _face_patch(tmp_path / "faces.osm")
+    road = [_ll(200.0, 0.0), _ll(300.0, 0.0)]
+    monkeypatch.setattr(DR, "road_lines", lambda *_a, **_k: [
+        ("t:-1", "service", road, False), ("t:-2", "service", road, True)])
+
+    def dem(_la, lo):
+        x = (lo - LON) / (_ll(1.0, 0.0)[1] - LON)
+        return 90.0 - 0.2 * max(0.0, min(x, 260.0) - 240.0)
+    (row,) = roadstep.grade_rows(str(patch), ("s", LAT, LON, 400.0), str(tmp_path), {}, dem=dem)
+    assert row["way"] == "t:-1"
+    assert row["grade"][10.0][0] == pytest.approx(0.2, abs=0.005)
+    assert _ll(239.0, 0.0)[1] <= row["grade"][10.0][2] <= _ll(261.0, 0.0)[1]
+
+
+def test_the_mapped_road_on_a_bank_is_read_off_the_map(tmp_path, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import json as _json
+
+    import drawn_roads as DR
+    from graded_faces import GradedFaces
+    xy = [(0, 0), (20, 0), (20, 30), (0, 30), (40, 0), (40, 30)]
+    graded = tmp_path / "G.graded.json"
+    graded.write_text(_json.dumps({
+        "vertices": [[i, *_ll(*p), 0.0] for i, p in enumerate(xy)],
+        "faces": [{"ref": "runout:u/landing0#collar", "role": "building",
+                   "ring": [0, 1, 2, 3], "holes": []},
+                  {"ref": "lot", "role": "parking_lot", "ring": [1, 4, 5, 2], "holes": []}]}),
+        encoding="utf-8", newline="")
+    monkeypatch.setattr(DR, "road_lines", lambda *_a, **_k: [
+        ("t:-1", "service", [_ll(5.0, 10.0), _ll(35.0, 10.0)], False),
+        ("t:-2", "service", [_ll(5.0, 20.0), _ll(35.0, 20.0)], True)])
+    got = GradedFaces(str(graded)).roads_on_banks([("s", LAT, LON, 400.0)], str(tmp_path))
+    assert list(got) == ["runout:u/landing0#collar"]
+    assert got["runout:u/landing0#collar"] == {-1: pytest.approx(15.0, abs=0.2)}
+
+
+def test_a_tunnel_way_going_under_its_ramps_end_cap_is_no_step(tmp_path, monkeypatch):
+    """HECA -1206 / -1207 (7.7 m, RULINGS 2026-12-12v): the tunnel way is
+    underground past the ramp's end; the open road on the same line is
+    judged."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import drawn_roads as DR
+    import roadstep
+    patch = _face_patch(tmp_path / "faces.osm")
+    patch.write_text(patch.read_text(encoding="utf-8").replace("v='apron'", "v='tunnel_ramp'"),
+                     encoding="utf-8", newline="\n")
+    site = ("s", LAT, LON, 200.0)
+
+    def row(tunnel):
+        road = ("w", "motorway", [_ll(0.0, 0.0), _ll(150.0, 0.0)], tunnel)
+        monkeypatch.setattr(DR, "road_lines", lambda *_a, **_k: [road])
+        return roadstep.site_row(str(patch), site, "", {}, dem=lambda _la, _lo: 107.0)
+    assert row(False)["verdict"] == "FAIL" and row(False)["max_step_m"] == pytest.approx(7.0)
+    got = row(True)
+    assert got["verdict"] == "PASS" and [f["step_m"] for f in got["mouth_faces"]] == [7.0]
+
+
+def test_roadstep_reads_the_neighbour_airports_patch_of_the_tile(tmp_path, monkeypatch):
+    """HECA site 5 (RULINGS 2026-12-12v): HEAZ's patch dug a pit in HECA's
+    level pad, and HECA's patch alone read no step."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "harness"))
+    import drawn_roads as DR
+    import roadstep
+    patch = _face_patch(tmp_path / "AAAA_auto.patch.osm")
+    road = ("w", "tertiary", [_ll(-140.0, 0.0), _ll(90.0, 0.0)], False)
+    monkeypatch.setattr(DR, "road_lines", lambda *_a, **_k: [road])
+    site = ("s", LAT, LON, 80.0)
+
+    def worst():
+        return roadstep.site_row(str(patch), site, "", {}, dem=lambda _la, _lo: 100.0
+                                 ).get("max_step_m", 0.0)
+    assert worst() == pytest.approx(0.0)
+    pit = _face_patch(tmp_path / "BBBB_auto.patch.osm", z=92.0).read_text(encoding="utf-8")
+    import re as _re
+    moved = _re.sub(r"lon='([0-9.]+)'", lambda m: f"lon='{float(m.group(1)) - 0.0015:.9f}'", pit)
+    (tmp_path / "BBBB_auto.patch.osm").write_text(moved, encoding="utf-8", newline="\n")
+    assert worst() == pytest.approx(8.0)

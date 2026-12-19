@@ -30,7 +30,7 @@ import O4_Step_Code as STEPCODE  # noqa: E402
 def _drift(src: Path, entries, declared) -> tuple[list, list]:
     """``(missing, extra)``: closure modules the list omits, listed
     modules outside the closure."""
-    closure = set(CLOSURE.closure(str(src), entries))
+    closure = set(CLOSURE._keyed_closure(str(src), entries))
     return sorted(closure - set(declared)), sorted(set(declared) - closure)
 
 
@@ -43,14 +43,14 @@ def _handed_off_keyed(src: Path, step: str) -> set:
     if not off:
         return set()
     entries = STEPCODE.ENTRY_MODULES[step]
-    full = set(CLOSURE.closure(str(src), entries))
-    cut = set(CLOSURE.closure(str(src), entries, stop=off))
+    full = set(CLOSURE._keyed_closure(str(src), entries))
+    cut = set(CLOSURE._keyed_closure(str(src), entries, stop=off))
     return (full - cut) & set(OBJCODE.CODE_MODULES)
 
 
 def _step_drift(src: Path, step: str, declared) -> tuple[list, list]:
     """:func:`_drift` of ``step``'s closure less its keyed hand-off."""
-    expected = set(CLOSURE.closure(str(src), STEPCODE.ENTRY_MODULES[step]))
+    expected = set(CLOSURE._keyed_closure(str(src), STEPCODE.ENTRY_MODULES[step]))
     expected -= _handed_off_keyed(src, step)
     return sorted(expected - set(declared)), sorted(set(declared) - expected)
 
@@ -176,12 +176,17 @@ def test_the_hand_off_is_keyed_by_the_object_stage_or_by_the_step():
     mesh step reaches is keyed by the mesh step or by the object stage it
     hands off to — and that hand-off really enters the object stage."""
     import O4_Object_Stage_Code as OBJCODE
-    assert STEPCODE.HANDED_OFF == {"mesh": ("O4_Object_Stage",)}
-    entries = STEPCODE.ENTRY_MODULES["mesh"]
-    full = set(CLOSURE.closure(str(SRC), entries))
-    keyed = set(STEPCODE.CODE_MODULES["mesh"]) | set(OBJCODE.CODE_MODULES)
-    assert full <= keyed, sorted(full - keyed)
-    stage = set(CLOSURE.closure(str(SRC), STEPCODE.HANDED_OFF["mesh"]))
+    from auto_patch import provenance_code
+    mend = provenance_code.PATCH_HANDED_OFF       # #2367: the pack mend
+    assert STEPCODE.HANDED_OFF == {"vector": mend, "masks": mend,
+                                   "mesh": ("O4_Object_Stage",) + mend}
+    for step in STEPCODE.STEPS:
+        full = set(CLOSURE._keyed_closure(str(SRC), STEPCODE.ENTRY_MODULES[step]))
+        keyed = set(STEPCODE.CODE_MODULES[step]) | set(OBJCODE.CODE_MODULES)
+        assert full <= keyed, (step, sorted(full - keyed))
+        assert set(mend) <= set(STEPCODE.CODE_MODULES[step])  # its call stays
+        assert "auto_patch_v2.airport.derived_dsf" in _handed_off_keyed(SRC, step)
+    stage = set(CLOSURE.closure(str(SRC), ("O4_Object_Stage",)))
     assert set(OBJCODE.ENTRY_MODULES) <= stage
     assert "O4_Object_Stage" in STEPCODE.CODE_MODULES["mesh"]   # its entry stays
     left_out = _handed_off_keyed(SRC, "mesh")

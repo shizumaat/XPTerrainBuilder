@@ -37,11 +37,15 @@ its own record counts there, never twice).  Admission (:func:`admits`)::
   headroom is theirs to wait for, never the app's.  The 11-17 guarantee
   holds among the app's steps, X-Plane and every lane or command-line
   admission (they count every booking); a lane step running when the app
-  takes that headroom may still grow into it — it is never stopped — and
-  the pressure rule below is then what stops the lanes' next work.
+  takes that headroom may still grow into it — the pressure rule below
+  then stops the lanes' next work, and the machine watch pauses the
+  running ones if the machine comes under strain.
 * **pressure**: at the kernel's ``warn`` level lane and command-line
-  sessions start nothing new; at ``critical`` no session does.  Running
-  steps are never stopped; they finish and give their memory back.
+  sessions start nothing new; at ``critical`` no session does.  The app's
+  running steps are never stopped; RUNNING lane and command-line jobs are
+  the machine watch's (``O4_Machine_Watch``, started by their first
+  reservation): it pauses them under strain, newest first, and resumes
+  them when it passes (2026-12-09).
 * **the compressor** (#2375, two kernel panics on 2026-12-02 with the
   pressure level normal and ~90 % free): its segment use and swapfile
   count (``O4_Machine_Compressor``) read as a second pressure level by the
@@ -68,6 +72,9 @@ and is said and goes on where it cannot (a running step or job: never
 stopped).  A holder that cannot wait therefore leases its whole PREDICTED
 peak up front (its recorded history, :mod:`O4_Machine_Jobs` /
 ``o4_engine.step_memory``); only the holders that can wait start small.
+A lease whose tree falls back from a peak gives its top-ups back to one
+``lease_step_gb`` above the tree, never below what it booked up front
+(#2428: a passed peak must not stand as "booked, not yet in use").
 
 Dead records go on read: an unlocked record older than ``fresh_s``, or one
 whose holder process is gone (a lock a forked child inherited), is removed
@@ -353,6 +360,9 @@ class Reservation:
         #: the process whose tree the lease covers, and its size when the
         #: lease began (what :meth:`top_up` measures growth from)
         self.pid, self.base_gb = int(pid), float(base_gb)
+        #: what was booked up front (the prediction); :meth:`top_up` grows
+        #: the lease past it and gives the growth back (#2428)
+        self.booked_gb = self.gigabytes
 
     def release(self) -> None:
         fd, self._fd = self._fd, None
@@ -374,7 +384,8 @@ class Reservation:
         gigabytes = max(0.0, float(gigabytes))
         if self._fd is None or gigabytes >= self.gigabytes - 0.05:
             return
-        self._rewrite(gigabytes)
+        if self._rewrite(gigabytes):
+            self.booked_gb = min(self.booked_gb, gigabytes)
 
     def _rewrite(self, gigabytes: float) -> bool:
         """The record's lease set to ``gigabytes`` in place: the record's
@@ -429,6 +440,7 @@ class Reservation:
             return None
         leased, grown = measured
         if grown + BUDGET["lease_margin_gb"] < leased:
+            self._give_back(leased, grown)
             return None
         want = grown + BUDGET["lease_step_gb"] - leased
         with admission():
@@ -436,6 +448,22 @@ class Reservation:
             if verdict.ok:
                 self._rewrite(self.gigabytes + want)
         return verdict
+
+    def _give_back(self, leased: float, grown: float) -> None:
+        """#2428: a lease topped up to a PEAK its tree has since left
+        (an airport solve's pool finished) gives the top-ups back down to
+        one ``lease_step_gb`` above what the tree holds — never below what
+        was booked up front.  Until then the peak stood as "booked and not
+        yet in use" for the rest of the step: app 1.0.622 held two vector
+        steps' leases at 14.6 and 29.2 GB over trees of 0.2 and 4.6 GB,
+        ~45 GB no other step could start into.  Should the tree climb
+        again it asks again, as any top-up does."""
+        step = BUDGET["lease_step_gb"]
+        spare = leased - grown - step
+        topped = self.gigabytes - self.booked_gb
+        if topped <= 0.0 or spare < step:  # within two steps: no churn
+            return
+        self._rewrite(self.gigabytes - min(topped, spare))
 
     def __enter__(self) -> "Reservation":
         return self
@@ -492,7 +520,10 @@ def reserve(gigabytes: float, what: str, pid: "int | None" = None,
     stop = {int(r.get("pid", 0)) for r in _live_records("r")} - {pid}
     base = _tree_gigabytes(pid, table, stop)
     held = _write_record("r", _body(gigabytes, what=str(what), pid=pid,
-                                    base_gb=base or 0.0))
+                                    base_gb=base or 0.0,
+                                    booked_gb=gigabytes))
+    if held.gigabytes > 0.0 and role() != "app":
+        _watch_running()                   # a dev job runs: the watch watches it
     if held.gigabytes > 0.0 and not os.environ.get(_ENV_ANNOUNCED):
         os.environ[_ENV_ANNOUNCED] = "1"   # once per process tree
         _say("Machine memory ledger %s: %s reserves %s GB for %s; holding "
@@ -601,6 +632,19 @@ def _sweep() -> None:
     _SWEPT[0] = now
     _live_records("t")
     _sweep_blocks()
+
+
+def _watch_running() -> None:
+    """THE MACHINE WATCH (``O4_Machine_Watch``) sheds running lane and
+    command-line jobs under memory strain; a dev reservation starts it
+    when none runs.  Never in a frozen engine (the app's is never shed)."""
+    if getattr(sys, "frozen", False):
+        return
+    try:
+        import O4_Machine_Watch as watch  # it imports this module
+        watch.ensure_running()
+    except Exception:
+        pass
 
 
 def _sweep_blocks() -> None:
@@ -724,7 +768,8 @@ def _groups(records: list, table) -> list:
 
 def _sessions(groups: list) -> dict:
     """``{session: {role, label, gb, largest_gb}}`` — what each session
-    holds (the larger of its reservations and their growth)."""
+    holds (the larger of its reservations and their growth) and its
+    largest up-front booking."""
     sessions: dict = {}
     for rows, _outstanding, grown in groups:
         head = rows[0]
@@ -733,7 +778,11 @@ def _sessions(groups: list) -> dict:
             "gb": 0.0, "largest_gb": 0.0})
         sizes = [float(r.get("gb", 0.0)) for r in rows]
         row["gb"] += max(sum(sizes), grown)
-        row["largest_gb"] = max([row["largest_gb"]] + sizes)
+        # #2428: a step's size is what it booked up front, not the lease
+        # its top-ups grew to (a 3 GB vector step leased to 49 GB made the
+        # lanes leave "49 GB for the app's step")
+        row["largest_gb"] = max([row["largest_gb"]] + [
+            float(r.get("booked_gb", r.get("gb", 0.0))) for r in rows])
     return sessions
 
 

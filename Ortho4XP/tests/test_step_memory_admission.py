@@ -309,15 +309,17 @@ def test_reservation_does_not_block_while_the_waiter_has_no_child(machine):
         run._refresh_memory_budget_locked()
         assert run._try_start_step_locked(only) is True
         assert only.running_step == "mesh"
-        # With an idle child the same waiter does reserve its memory.
+        # With an idle child the same waiter does reserve its memory —
+        # against a tile queued after it (#2428: a started tile's next
+        # step ranks ahead of every queued tile and is never held by one).
         idle = _Child()
         run._children.append(idle)
-        blocked = _Child()
-        blocked.tile = (12, 12)
-        run._children.append(blocked)
-        run._programs[(12, 12)] = ["vector", "mesh"]
-        run._next_step_index[(12, 12)] = 1
-        assert run._try_start_step_locked(blocked) is False
+        run._programs[(12, 12)] = ["mesh"]
+        run._recorded_peaks[(12, 12)] = {"mesh": 10.0}
+        run._queue.append((12, 12))
+        assert run._memory_admits_locked((12, 12), "mesh") is False
+        assert run._memory_waits.snapshot()[((12, 12), "mesh")].behind == (
+            "+10+010 mesh step")
 
 
 def test_single_tile_never_deadlocks(machine):
@@ -330,9 +332,10 @@ def test_single_tile_never_deadlocks(machine):
 
 
 def test_memory_wait_event_reaches_the_row_and_resolves(machine):
-    """A step short of MACHINE memory says so; a later step that fits the
-    run's budget starts beside it (the reservation is judged against the
-    run's budget, not memory another application holds)."""
+    """A step short of MACHINE memory says so; a later step that would
+    take the memory it is next in line for waits behind it (#2428: the
+    reservation holds against the machine too, not only the run's
+    budget), and both start once the other application lets go."""
     big = (10, 10)
     run, events = _events_run(1024.0, [(12, 12), big, (11, 11)])
     _heavy(run, big)
@@ -340,11 +343,12 @@ def test_memory_wait_event_reaches_the_row_and_resolves(machine):
     with run._lock:
         assert run._start_new_tile_locked(first) is True
         machine["gb"] = 50.0
-        assert run._start_new_tile_locked(second) is True
-        assert second.tile == (11, 11)
+        assert run._start_new_tile_locked(second) is False
+        assert ((11, 11), "vector") in run._memory_waits
     run._announce_memory_waits()
     run._announce_memory_waits()            # unchanged: nothing re-sent
-    waits = [e for e in events if type(e).__name__ == "MemoryWait"]
+    waits = [e for e in events if type(e).__name__ == "MemoryWait"
+             and (e.lat, e.lon) == (10, 10)]
     assert [(e.lat, e.step_key) for e in waits] == [(10, "mesh")]
     wait = waits[0]
     assert (wait.lat, wait.lon, wait.step_key) == (10, 10, "mesh")
@@ -613,3 +617,129 @@ def test_wait_names_what_holds_it(machine):
     assert rows[(10, "mesh")] == rows[(11, "vector")] == "Waiting for memory"
     assert memory_waits.wait_message(
         0.5, 34.3, memory_waits.REASON_RUN) == "Waiting for memory"
+
+
+# ── #2428: the run's order, not the order of first refusal ───────────────
+
+def _started(run, tile, step_index, at, program=("vector", "mesh")):
+    """A tile on a child between steps, first started at ``at``."""
+    child = _Child()
+    child.tile = tile
+    run._children.append(child)
+    run._programs[tile] = list(program)
+    run._next_step_index[tile] = step_index
+    run._tile_first_started[tile] = at
+    if tile in run._queue:
+        run._queue.remove(tile)
+    return child
+
+
+def test_the_tile_started_first_goes_first_whoever_was_refused_first(machine):
+    """The owner's case (#2428): a tile started later was refused first;
+    once room opens for one of the two, the tile started FIRST takes it
+    (pre-#2428 the first refusal reserved, and the later tile ran)."""
+    first, later = (10, 10), (11, 11)
+    run, _ = _events_run(40.0, [first, later])
+    late_child = _started(run, later, 1, 200.0)          # listed first
+    first_child = _started(run, first, 1, 100.0)
+    run._recorded_peaks[first] = run._recorded_peaks[later] = {"mesh": 13.0}
+    run._memory_holders[((9, 9), "vector")] = 20.0       # 20 of 40 booked
+    with run._lock:
+        run._memory_waits.note((later, "mesh"), 14.95, 64.0,
+                               parallel.REASON_RUN)      # refused first
+        run._dispatch_locked()
+    assert first_child.running_step == "mesh"
+    assert late_child.running_step is None
+    assert (later, "mesh") in run._memory_waits
+
+
+def test_a_new_tile_never_takes_the_memory_a_running_tile_waits_for(machine):
+    """A running tile's next step waits on the MACHINE; a new tile's first
+    step that fits the machine alone but not beside it is held behind it
+    (pre-#2428 only the run's room was asked, so the new tile ran)."""
+    import O4_Machine_Slots as SLOTS
+
+    first, new = (10, 10), (11, 11)
+    run, _ = _events_run(1024.0, [first, new])
+    first_child = _started(run, first, 1, 100.0)
+    run._recorded_peaks[first] = {"mesh": 13.0}          # needs 14.95
+    run._memory_holders[((9, 9), "vector")] = 1.0        # the run is busy
+    machine["gb"] = SLOTS.headroom_gigabytes() + 10.0    # 10 GB to spare
+    (idle,) = _give_children(run, 1)
+    with run._lock:
+        assert run._try_start_step_locked(first_child) is False
+        assert (first, "mesh") in run._memory_waits
+        # the new tile's vector step books 3 GB: it fits 10 alone
+        assert run._start_new_tile_locked(idle) is False
+        assert idle.tile is None and new in run._queue
+        assert run._memory_waits.snapshot()[(new, "vector")].behind == (
+            "+10+010 mesh step")
+        machine["gb"] += 15.0                            # room for both
+        run._dispatch_locked()
+    assert first_child.running_step == "mesh"
+    assert idle.tile == new
+
+
+# ── #2428: a step is projected from its own GROWTH, not the worker tree ──
+
+def test_a_step_records_its_growth_beside_its_peak():
+    """The record keeps the step's growth (``step_growth_gb``) beside its
+    whole-tree peak; a record written before #2428 has none, and the tile
+    reads no growth for that step."""
+    started = time.time() - 1.0
+    tile_time_model.record_build(10, 10, {}, {"masks": 100.0})
+    assert tile_time_model.step_growths(10, 10) == {}
+    tile_time_model.record_step_peak(10, 10, "masks", 34.5, since=started)
+    assert tile_time_model.step_growths(10, 10) == {}      # an old record
+    tile_time_model.record_step_peak(10, 10, "masks", 34.5, since=started,
+                                     growth=6.0)
+    assert tile_time_model.step_peaks(10, 10) == {"masks": 34.5}
+    assert tile_time_model.step_growths(10, 10) == {"masks": 6.0}
+    peaks, growth = parallel._recorded_step_peaks((10, 10))
+    assert peaks == {"masks": 6.0} and growth == {"masks"}
+
+
+def test_the_sampler_measures_growth_over_the_trees_low_point(monkeypatch):
+    """A worker holding 25 GB its vector step left starts masks; the tree
+    falls to 8 GB (the leftovers freed), then the step climbs to 14 GB:
+    its growth is 6 GB, its whole-tree peak 25."""
+    run = _run(1024.0)
+    child = _Child()
+    child.process = SimpleNamespace(pid=4242)
+    child.tile, child.tree_gb = (10, 10), 25.0
+    child.running_step = "masks"
+    child.step_floor_gb, child.step_growth_gb = 25.0, 0.0   # start_step's
+    run._children.append(child)
+    trees = iter([25.0, 8.0, 11.0, 14.0, 9.0])
+    monkeypatch.setattr(step_memory, "tree_resident_gigabytes",
+                        lambda pids, table=None: {4242: next(trees)})
+    for _ in range(5):
+        run._sample_step_memory()
+    assert child.step_peak_gb == pytest.approx(25.0)
+    assert child.step_growth_gb == pytest.approx(6.0)
+
+
+def test_a_growth_projection_is_needed_whole_and_booked_from_its_start(
+        machine):
+    """A step measured as growth needs its whole charge, whatever the
+    worker already holds (that memory is in use, not the step's), and the
+    run counts it grown into only past the tree it started on."""
+    tile = (10, 10)
+    run, _ = _events_run(1024.0, [tile])
+    run._programs[tile] = ["vector", "masks"]
+    run._recorded_peaks[tile] = {"masks": 6.0}            # 6.9 projected
+    run._growth_steps[tile] = {"masks"}
+    (child,) = _give_children(run, 1)
+    child.tile = tile
+    run._queue.remove(tile)
+    run._next_step_index[tile] = 1
+    child.tree_gb = 7.5                                   # left by vector
+    charge = 6.0 * step_memory.RECORDED_PEAK_MARGIN
+    with run._lock:
+        assert run._step_memory_need_locked(tile, "masks") == pytest.approx(
+            charge)
+        assert run._try_start_step_locked(child) is True
+        assert child.step_base_gb == pytest.approx(7.5)
+        assert run._run_booked_locked() == pytest.approx(charge)
+        child.tree_gb = 7.5 + 4.0                         # grew 4 of 6.9
+        assert run._run_booked_locked() == pytest.approx(charge - 4.0)

@@ -31,8 +31,9 @@ the main road):
   changed at the joint by at most the free change toward the street's own
   grade;
 * changes grade at no more than ``1 % / K`` per metre after that;
-* reaches the street's own target (the core's clamp ``T``) in value and
-  grade at ``u_end`` — the shortest such transition (the slope runs up to
+* reaches the street's own target (the core's clamp, and over it the ramp
+  the street carries: :func:`_street_level`) in value and grade at
+  ``u_end`` — the shortest such transition (the slope runs up to
   a peak and back, a plateau at ``cap_ceiling`` where the peak would be
   steeper), :func:`transition`;
 * stations between the joint and the route's end stand at the joint level.
@@ -121,13 +122,14 @@ def _side_end(wa, wb, sa: float, sb: float, lat: float) -> int | None:
     return end
 
 
-def _size(w, sj: float, sgn: float, zk: float, g0: float, avail: float,
+def _size(level, sj: float, sgn: float, zk: float, g0: float, avail: float,
           law3: tuple[float, float, float]):
-    """``(u_end, P, g1)``: :func:`transition` onto the street's own clamp
-    ``T`` read as the chord over the transition it needs (iterated, since
-    the length sets the chord), or ``None`` when the street is shorter."""
+    """``(u_end, P, g1)``: :func:`transition` onto the street's own target
+    (``level(station)``) read as the chord over the transition it needs
+    (iterated, since the length sets the chord), or ``None`` when the street
+    is shorter."""
     def street(u: float) -> float:
-        return float(w.at(sj + sgn * u))
+        return float(level(sj + sgn * u))
     u_end, got, g1 = 30.0, None, 0.0
     for _it in range(6):
         ue = min(max(u_end, 1.0), avail)
@@ -203,6 +205,17 @@ def _route_level(frame, targets, r: int):
     return lambda s_: float(np.interp(s_, ss, zz)) if len(ss) else math.nan
 
 
+def _street_level(w, frame, targets, r: int):
+    """``s -> the street's own target``: its clamp plus the ramp that stands
+    on it there (the vertices' targets over the clamp, interpolated).  Read
+    off the clamp alone the joint cut a ramp it stood on down to the ground
+    (HECA ``big_roads:-1221#4``: 12 m in one 2 m step beside a landing)."""
+    over = {v: float(targets[v]) - float(w.at(f[1])) for v, f in frame.items()
+            if int(f[0]) == r and v in targets}
+    ramp = _route_level(frame, over, r)
+    return lambda s_: float(w.at(s_)) + (ramp(s_) if over else 0.0)
+
+
 def junction_joints(pm: PlanarMap, law: Law,
                     frame: _t.Mapping[int, tuple],
                     targets: _t.Mapping[int, float],
@@ -244,7 +257,7 @@ def junction_joints(pm: PlanarMap, law: Law,
         zk = main(sb)
         g0 = _grade(wb, sb) * float(np.dot(_tangent(wb, sb), sgn * _tangent(w, sj)))
         avail = (sj - float(w.s[0])) if end == 1 else (float(w.s[-1]) - sj)
-        sized = _size(w, sj, sgn, zk, g0, avail, law3)
+        sized = _size(_street_level(w, frame, targets, r), sj, sgn, zk, g0, avail, law3)
         if sized is None or math.isnan(zk):
             rep["too_short"] += 1
             continue

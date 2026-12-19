@@ -121,6 +121,8 @@ def test_a_two_pin_ridge_over_a_valley_sits_on_its_target_profile(valley, law):
     read exactly 700.0 and the edge still reads its ridge value less the
     crown.  The trend twins live in ``test_v2rwycurve.py``.
     """
+    from tests.auto_patch_v2.test_v2rwycurve import _ungated
+    law = _ungated(law)            # the V valley is kinked: the R2 gate (12-09a) refuses it
     airport, pm, _st = valley
     targets = runway_chord_targets(pm, law, airport)
     ridge = [v for v in targets if abs(pm.vertices[v].xy[1]) < 0.01]
@@ -140,7 +142,12 @@ def test_a_two_pin_ridge_over_a_valley_sits_on_its_target_profile(valley, law):
     assert sol.status in (Status.OPTIMAL, Status.FEASIBLE)
     mid = _vid(pm, (0.0, 0.0))
     assert pm.vertices[mid].dem_z == pytest.approx(694.0)
-    assert abs(sol.z[mid] - targets[mid]) < 0.25       # on its target profile, not on the DEM
+    # on its target profile, not on the DEM — to within what the K law
+    # allows: the V valley's target bends 1.5 x K at its floor, and the K
+    # rows over the baseline (owner RULINGS 2026-12-09a (2)) hold the built
+    # ridge 0.35 m above it there (0.25 m before them, when the 12 m rows'
+    # tolerance let the ridge bend past K)
+    assert abs(sol.z[mid] - targets[mid]) < 0.4
     assert sol.z[mid] > 694.0 + 1.0                    # and it still FILLS the valley
     # the DEM-fit control: the same set without the chord sags into the valley
     cs0, _c, _w = generate(pm, law, airport)

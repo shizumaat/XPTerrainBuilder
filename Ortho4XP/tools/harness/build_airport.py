@@ -776,6 +776,11 @@ def require_dem_frame(state: dict, *, allow_degraded: bool = False,
         # either; the line carries the scope that would re-fetch it.
         print(f"  [harness] DECLARED-EMPTY INSET (not a cold frame; the "
               f"airport solves on the base DEM): {inset_problem[1]}")
+    elif inset_problem and inset_problem[0] == "ladder-resting":
+        # A ladder rung owed a re-check rests, and an inset at least as
+        # fine is already on disk: the frame is not degraded (#2229).
+        print(f"  [harness] LADDER RE-CHECK RESTING (frame not degraded): "
+              f"{inset_problem[1]}")
     elif inset_problem:
         # THE PER-AIRPORT COLD FRAME (session ruling 2026-09-17 (3)): the
         # directory is there but THIS airport's inset is missing, or was
@@ -924,13 +929,15 @@ def missing_shared_artifacts(root, lat, lon, icao=None, state=None,
         # A TILE build's inset pass runs over EVERY selected aerodrome of
         # the tile (#583): each one it would re-fetch is named here.
         out.extend(tile_inset_refetch_rows(state, lat, lon))
-    if inset_problem is not None and inset_problem[0] not in ("empty", "resting"):
+    if inset_problem is not None and inset_problem[0] not in (
+            "empty", "resting", "ladder-resting"):
         # "empty" is a DECLARED state, not a missing artifact: the build
         # reads the raster, finds it empty, says so and grades on the
         # base DEM.  Nothing is fetched or regenerated, so listing it
         # here would refuse a build that mutates nothing.  "resting"
         # (#2038): every never-answered provider rests, so nothing is
-        # asked either.  ``require_dem_frame`` names both, with scope.
+        # asked either; "ladder-resting" likewise, with a rung at least
+        # as fine already on disk.  ``require_dem_frame`` names them.
         (kind, text) = inset_problem
         out.append(("dem",
                     f"Elevation_data/**/{state['tile_stem']}_airport_insets/"
@@ -966,7 +973,7 @@ def unsettled_inset_stamp_rows(state, lat, lon) -> list:
         return []
     try:
         import O4_Airport_Elevation_Insets as INSETS
-        if INSETS.is_cached(_configured_tile(lat, lon)):
+        if INSETS.inset_completion_stamp_settled(_configured_tile(lat, lon)):
             return []
         stamp = INSETS.inset_completion_stamp_path(lat, lon)
     except Exception as exc:
@@ -2842,7 +2849,7 @@ def _resettle_inset_stamp(lat, lon, prog) -> list:
     import O4_File_Names as FNAMES
 
     tile = _configured_tile(lat, lon)
-    if INSETS.is_cached(tile):
+    if INSETS.inset_completion_stamp_settled(tile):
         return []
     if not os.path.isfile(FNAMES.osm_cached(lat, lon, "airports")):
         return []           # refused for the layer, by name, elsewhere
@@ -2855,7 +2862,7 @@ def _resettle_inset_stamp(lat, lon, prog) -> list:
               f"completion stamp of {lat:+d}{lon:+d} no longer settles the "
               f"tile — re-running the tile's inset pass as a build would")
     INSETS.ensure_insets_for_tile(tile, dico, refresh=False)
-    if not INSETS.is_cached(tile):
+    if not INSETS.inset_completion_stamp_settled(tile):
         raise SystemExit(
             f"REFUSING: --refresh-data dem re-ran the inset pass of tile "
             f"{lat:+d}{lon:+d} and its completion stamp {stamp} STILL does "
@@ -4446,7 +4453,9 @@ def closing_lines(out_dir: Path, tag: str, result: dict, tile: bool) -> list:
             f"  [harness] tile patches (lane Patches/): {patch_dir}",
             f"  [harness] next: venv/bin/python tools/harness/census.py "
             f"{Path(patch_dir) / '<ICAO>_auto.patch.osm' if patch_dir else '<patch>'}"
-            ] + ([f"  [harness] {result['drawn_gate']['line']} -> "
+            ] + [f"  [harness] FAIL {f}" for f in
+                 (result.get("object_stage") or {}).get("failed", ())] + (
+                [f"  [harness] {result['drawn_gate']['line']} -> "
                   f"{result['drawn_gate']['json']}"]
                  if result.get("drawn_gate") else [])
 
@@ -4536,12 +4545,10 @@ def build_patch_v2(icao: str, root: Path, out_dir: Path, tag: str,
             inputs = dataclasses.replace(inputs, dsf_dump_path=dumps)
             for dump in dumps.values():
                 prog.note(f"pack DSF dump (pristine read frame): {dump}")
-        # #1697: the pavements classified by hand beside the lane's patch,
-        # read as the tile build reads them (``engine_v2.user_role_inputs``)
-        import O4_File_Names as FNAMES                          # noqa: E402
+        # #1697: the pavements classified by hand for the airport, read
+        # as the tile build reads them (``engine_v2.user_role_inputs``)
         from auto_patch.engine_v2 import user_role_inputs      # noqa: E402
-        roles = user_role_inputs(FNAMES.patch_dir(*tile), icao, prog.note,
-                                 inputs.xplane_root, *tile)
+        roles = user_role_inputs(icao, prog.note, inputs.xplane_root, *tile)
         if roles:
             inputs = dataclasses.replace(inputs, role_overrides=roles)
             prog.note(f"hand-set classifications: {len(roles)} row(s)")
@@ -6089,6 +6096,13 @@ def main(argv=None) -> int:
     if args.tile:
         require_no_swallowed_write_block(
             guard.blocked, allow_degraded=args.allow_degraded_dem, prog=prog)
+        import drawn_gate as DG
+        # no silent failure: a refused object stage is the build's FAIL,
+        # read off the tile, whether or not the gate runs
+        failed = DG.stage_fails(result["build_dir"])
+        result["object_stage"] = {"verdict": "FAIL" if failed else "PASS", "failed": failed}
+        for line in failed:
+            prog.note(f"FAIL {line}")
         if not args.no_drawn_gate:
             # THE DRAWN GATE (#1903): the verdict on what X-Plane draws from
             # this build's own products -- the tile DSF, the patch carried
@@ -6096,15 +6110,14 @@ def main(argv=None) -> int:
             # records.  After the result is written: it reads it.  Imported
             # here: it loads the engine, which must not precede the cache
             # redirects (the belt above).
-            import drawn_gate as DG
             result["drawn_gate"] = DG.after_build(
                 args.icao, tag, out_dir, prog=prog,
                 custom_scenery=PCA.effective_install_paths(
                     read_cfg(OWNER_APP_CFG), read_cfg(LANE_CFG),
                     ("custom_scenery_dir",))[0].get("custom_scenery_dir"))
-            (out_dir / f"{tag}.result.json").write_text(json.dumps(
-                {k: v for k, v in result.items() if not k.startswith("_")},
-                indent=1, default=str))
+        (out_dir / f"{tag}.result.json").write_text(json.dumps(
+            {k: v for k, v in result.items() if not k.startswith("_")},
+            indent=1, default=str))
     _prune_lane_cache(root, prog)
     prog.note(f"EXIT {tag} rc=0 wall={result['wall_seconds']}s")
     for line in closing_lines(out_dir, tag, result, tile=bool(args.tile)):

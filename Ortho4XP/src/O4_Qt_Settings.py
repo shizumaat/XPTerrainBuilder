@@ -35,11 +35,13 @@ import O4_Airport_Detail as AIRPORT_DETAIL
 import O4_Cfg_Migrations as CFG_MIGRATIONS
 import O4_File_Names as FNAMES
 import O4_Qt_Airport_Detail as QTDETAIL
+import O4_Qt_Inset_Providers as QTINSETS
 import O4_Qt_Library_Storage as QTLIBSTORE
 import O4_Qt_Settings_Expert as EXPERT
 import O4_Qt_Settings_General as GENERAL
 import O4_Qt_Settings_Overrides as OVERRIDES
 import O4_Qt_Settings_Sidebar as SIDEBAR
+import O4_Qt_Theme as THEME
 import O4_Settings_Model as SM
 import O4_Settings_Presets as PRESETS
 import O4_Settings_Selection as SEL
@@ -75,9 +77,6 @@ DETAIL_HELP = ("More detail means sharper imagery and much larger downloads: "
                "one step (one ZL) \u2248 4\u00d7 the data. Most sources top out "
                "below ZL21 \u2014 the map's zoom badge shows each source's "
                "ceiling.")
-CONFLICT_STYLE = "color: #C7861B; font-size: 11px; font-weight: bold;"
-INVALID_STYLE = "border: 1px solid #C03030;"
-WARNING_STYLE = "color: #C7861B; font-size: 11px;"
 PATH_SUFFIXES = ("_dir", "_src", "_path", "_src_alternate")
 #: An empty path field's placeholder (the Mac's words).
 NOT_SET = "Not set"
@@ -124,13 +123,13 @@ class _SettingRow(QWidget):
     shown = Signal()                         # the shown value was refreshed
     revert_requested = Signal(str)           # setting name
 
-    def __init__(self, setting, parent=None):
+    def __init__(self, setting, parent=None, tiles=()):
         super().__init__(parent)
         self.setting = setting
         self._mixed = False
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 4, 6, 4)
-        lay.setSpacing(1)
+        lay.setContentsMargins(*THEME.margins("related", "tight", "related", "tight"))
+        lay.setSpacing(THEME.space("line"))
 
         top = QHBoxLayout()
         # The row NAME would be the biggest per-row floor (184 px on
@@ -144,7 +143,7 @@ class _SettingRow(QWidget):
         top.addWidget(self.name_label, 1)
         # The selected tiles disagree on this setting (#1549).
         self.conflict_tag = QLabel(SEL.CONFLICT_TEXT)
-        self.conflict_tag.setStyleSheet(CONFLICT_STYLE)
+        THEME.heading(THEME.caption(self.conflict_tag, "warning"))
         self.conflict_tag.setToolTip(
             "The selected tiles use different values. A change applies "
             "to all of them, after you confirm.")
@@ -159,7 +158,11 @@ class _SettingRow(QWidget):
             if setting.name == "base_elevation_source"
             else None
         )
-        if setting.vtype is bool:
+        if setting.name == "airport_elevation_providers":
+            # #2395: the engine's inset providers covering the selection.
+            self.control = QTINSETS.InsetProvidersPicker(tiles)
+            self.control.changed.connect(self._commit)
+        elif setting.vtype is bool:
             self.control = QCheckBox()
             self.control.toggled.connect(self._commit)
         elif setting.values or dynamic_values:
@@ -215,15 +218,15 @@ class _SettingRow(QWidget):
             # Word wrap alone still floors the row at the longest
             # unbreakable run (a URL, a path): 156 px on macOS here.
             wrap_and_never_widen(desc)
-            desc.setStyleSheet("color: gray; font-size: 11px;")
-            desc.setContentsMargins(16, 0, 0, 0)
+            THEME.caption(desc)
+            desc.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
             lay.addWidget(desc)
         # The engine's words for a costly value (Setting.warning_for; the
         # Mac row shows the same field), shown while that value is chosen.
         self.warning_label = QLabel("")
         wrap_and_never_widen(self.warning_label)
-        self.warning_label.setStyleSheet(WARNING_STYLE)
-        self.warning_label.setContentsMargins(16, 0, 0, 0)
+        THEME.caption(self.warning_label, "warning")
+        self.warning_label.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
         self.warning_label.setVisible(False)
         lay.addWidget(self.warning_label)
 
@@ -239,6 +242,8 @@ class _SettingRow(QWidget):
 
     # -- value plumbing -------------------------------------------------
     def value(self):
+        if isinstance(self.control, QTINSETS.InsetProvidersPicker):
+            return self.control.value()
         if isinstance(self.control, QCheckBox):
             return "True" if self.control.isChecked() else "False"
         if isinstance(self.control, QComboBox):
@@ -249,7 +254,9 @@ class _SettingRow(QWidget):
         self._mixed = False
         self.conflict_tag.setVisible(False)
         self.control.blockSignals(True)
-        if isinstance(self.control, QCheckBox):
+        if isinstance(self.control, QTINSETS.InsetProvidersPicker):
+            self.control.set_value(text)
+        elif isinstance(self.control, QCheckBox):
             self.control.setTristate(False)
             self.control.setChecked(str(text).strip() in ("True", "true", "1"))
         elif isinstance(self.control, QComboBox):
@@ -290,7 +297,9 @@ class _SettingRow(QWidget):
         self._mixed = True
         self.conflict_tag.setVisible(True)
         self.control.blockSignals(True)
-        if isinstance(self.control, QCheckBox):
+        if isinstance(self.control, QTINSETS.InsetProvidersPicker):
+            self.control.set_mixed()
+        elif isinstance(self.control, QCheckBox):
             self.control.setTristate(True)
             self.control.setCheckState(Qt.PartiallyChecked)
         elif isinstance(self.control, QComboBox):
@@ -321,11 +330,14 @@ class _SettingRow(QWidget):
         self.shown.emit()
 
     def mark_invalid(self, message):
-        self.control.setStyleSheet(INVALID_STYLE)
+        """The value was not saved: its text in the error role and the
+        reason in the tooltip (a border style sheet made Qt draw the
+        field instead of the style, spec risk 1)."""
+        THEME.tint(self.control, "error")
         self.control.setToolTip(message)
 
     def mark_valid(self):
-        self.control.setStyleSheet("")
+        THEME.tint(self.control, None)
         self.control.setToolTip("")
 
     def matches(self, query):
@@ -481,20 +493,17 @@ class _SignInDialog(QDialog):
 
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet("color: #C03030;")
+        THEME.tint(self.error_label, "error")
         self.error_label.setVisible(False)
         layout.addWidget(self.error_label)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        cancel_button = QPushButton("Cancel")
-        cancel_button.clicked.connect(self.reject)
-        buttons.addWidget(cancel_button)
-        self.sign_in_button = QPushButton("Sign in")
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)  # style's order
+        buttons.rejected.connect(self.reject)
+        self.sign_in_button = buttons.addButton(
+            "Sign in", QDialogButtonBox.AcceptRole)
         self.sign_in_button.setDefault(True)
         self.sign_in_button.clicked.connect(self._start_sign_in)
-        buttons.addWidget(self.sign_in_button)
-        layout.addLayout(buttons)
+        layout.addWidget(buttons)
 
         self._sign_in_finished.connect(self._finish_sign_in)
 
@@ -619,8 +628,6 @@ ACTION_LABELS = {
     ACTION_EDIT_API_KEY: "Edit…",
 }
 
-STATUS_OK_STYLE = "color: #2E7D32;"
-STATUS_MUTED_STYLE = "color: gray;"
 
 
 def provider_row_action(api_key_kind, is_stored):
@@ -667,7 +674,7 @@ class _ProviderSignInSection(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         header = QLabel("<b>Provider Accounts</b>")
         header.setTextFormat(Qt.RichText)
-        header.setContentsMargins(0, 14, 0, 2)
+        header.setContentsMargins(*THEME.margins(0, "group", 0, "line"))
         layout.addWidget(header)
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
@@ -678,7 +685,7 @@ class _ProviderSignInSection(QWidget):
             "kept alive automatically once you sign in."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: gray; font-size: 11px;")
+        THEME.caption(note)
         layout.addWidget(note)
         self._rows = {}  # session_name -> (definition, status, action btn)
         for definition in self._session_definitions():
@@ -719,11 +726,11 @@ class _ProviderSignInSection(QWidget):
                 for other in self._definitions_sharing_session(session_name)
             )
         )
-        title = QLabel(
-            "%s  <span style='color: gray;'>(%s)</span>"
-            % (definition.get("attribution") or session_name, codes)
-        )
+        name = definition.get("attribution") or session_name
+        title = QLabel()
         title.setTextFormat(Qt.RichText)
+        THEME.render(title, lambda: "%s  <span style='color: %s;'>(%s)</span>"
+                     % (name, THEME.role_css("secondary"), codes))
         # Long attributions wrap rather than forcing the row (and with
         # it the whole settings window) wider than the viewport.  NOT
         # never_widen: this row's law (test_qt_provider_accounts) is
@@ -785,9 +792,7 @@ class _ProviderSignInSection(QWidget):
                     text = "Session saved"
                 else:
                     text = "Not signed in"
-            status.setStyleSheet(
-                STATUS_OK_STYLE if is_stored else STATUS_MUTED_STYLE
-            )
+            THEME.tint(status, "success" if is_stored else "secondary")
             status.set_full_text(text)
             if session_name in self._busy:
                 # In flight: the label stays whatever it said when the
@@ -1001,7 +1006,7 @@ class SettingsWindow(SelectionEdits, QDialog):
         self.pane_title.setFont(font)
         detail.addWidget(self.pane_title)
         self.context_label = ElidedRowLabel()
-        self.context_label.setStyleSheet("color: gray;")
+        THEME.tint(self.context_label, "secondary")
         detail.addWidget(self.context_label)
         detail.addSpacing(6)
 
@@ -1009,7 +1014,7 @@ class SettingsWindow(SelectionEdits, QDialog):
         self.scroll.setWidgetResizable(True)
         content = QWidget()
         self.content_layout = QVBoxLayout(content)
-        self.content_layout.setSpacing(2)
+        self.content_layout.setSpacing(THEME.space("line"))
         # A search that finds nothing (the Mac's ContentUnavailableView).
         self.no_results = QLabel()
         self.no_results.setAlignment(Qt.AlignCenter)
@@ -1090,8 +1095,11 @@ class SettingsWindow(SelectionEdits, QDialog):
         if self.blended:
             self.preset_cards.set_note(SEL.TILES_NOTE)
         self.content_layout.addWidget(self.preset_cards)
-        self.airport_detail_row = QTDETAIL.AirportDetailRow()
+        self.airport_detail_row = QTDETAIL.AirportDetailRow(
+            tiles=self.tiles if self.blended else ())
         self.airport_detail_row.chosen.connect(self._apply_airport_detail)
+        self.airport_detail_row.airports_changed.connect(
+            self._apply_detail_airports)
         self.content_layout.addWidget(self.airport_detail_row)
         self._add_app_sections()
 
@@ -1114,7 +1122,7 @@ class SettingsWindow(SelectionEdits, QDialog):
             self._expert[key] = (toggle, footer)
 
     def _make_row(self, setting):
-        row = _SettingRow(setting)
+        row = _SettingRow(setting, tiles=self.tiles)
         row.committed.connect(self._row_committed)
         row.revert_requested.connect(self._revert_one)
         row.elevation_level = self._elevation_level
@@ -1149,7 +1157,10 @@ class SettingsWindow(SelectionEdits, QDialog):
         Application, Build Engine, Provider Accounts (only when a provider
         needing one is installed), then the engine defaults (the rows)."""
         self.application_section = GENERAL.ApplicationSection(
-            self.prefs.get("xplane_dir", ""))
+            self.prefs.get("xplane_dir", ""),
+            appearance=self.prefs.get(THEME.PREF_KEY, THEME.appearance()))
+        self.application_section.appearance_changed.connect(
+            self._remember_appearance)
         self.engine_section = GENERAL.BuildEngineSection()
         self._app_sections = [self.application_section, self.engine_section]
         section = _ProviderSignInSection()
@@ -1198,7 +1209,8 @@ class SettingsWindow(SelectionEdits, QDialog):
 
     def _refresh_presets(self):
         self.preset_cards.set_current(self._preset_current())
-        self.airport_detail_row.set_current(self._airport_detail_current())
+        self.airport_detail_row.set_current(self._airport_detail_current(),
+                                            self._detail_airports_value())
         self.context_label.setText(self._scope_text())
 
     def _detail_changed(self, _index):
@@ -1222,7 +1234,17 @@ class SettingsWindow(SelectionEdits, QDialog):
     def _airport_detail_current(self):
         """The Detail shown for the selection (or the defaults), else
         None: Custom.  A conflicting key holds no state."""
-        return AIRPORT_DETAIL.from_states(self._airport_feature_states())
+        return AIRPORT_DETAIL.from_states(
+            self._airport_feature_states(),
+            bool(self._detail_airports_value().strip()))
+
+    def _detail_airports_value(self):
+        """The selection's Only-these airports (#2397): ``""`` with no
+        selection, or when the selected tiles disagree."""
+        if not self.blended:
+            return ""
+        merged = self._tile_merged(AIRPORT_DETAIL.LIST_KEY)
+        return "" if merged is SEL.CONFLICT else str(merged or "")
 
     def _airport_feature_states(self):
         if self.blended:
@@ -1240,10 +1262,18 @@ class SettingsWindow(SelectionEdits, QDialog):
         """A Detail choice (#1985): its keys, like a preset's — from ICAO
         or All only the features that are on change scope."""
         states = self._airport_feature_states()
-        current = AIRPORT_DETAIL.from_states(states)
-        self._apply_values(AIRPORT_DETAIL.values(key, current, states),
+        listed = self._detail_airports_value()
+        current = AIRPORT_DETAIL.from_states(states, bool(listed.strip()))
+        codes = (listed.split(",") if current == AIRPORT_DETAIL.ONLY
+                 else self.airport_detail_row.preselect())
+        self._apply_values(AIRPORT_DETAIL.values(key, current, states, codes),
                            AIRPORT_DETAIL.zoom(key, current))
         self._refresh_presets()
+
+    def _apply_detail_airports(self, value):
+        """The Only-these airports checked (#2397): the selection's
+        ``detail_airports``."""
+        self._apply_values({AIRPORT_DETAIL.LIST_KEY: value}, None)
 
     def _apply_values(self, values, zoom):
         """Write ``values`` (cfg literals) and choose ``zoom`` (None: keep
@@ -1482,6 +1512,11 @@ class SettingsWindow(SelectionEdits, QDialog):
 
     def _convert_running(self, running):
         self.done_btn.setEnabled(not running)
+
+    def _remember_appearance(self, value):
+        """Settings ▸ General ▸ Appearance: applied already; kept for the
+        next launch with the other prefs."""
+        self.prefs[THEME.PREF_KEY] = value
 
     def result_prefs(self):
         return self.prefs

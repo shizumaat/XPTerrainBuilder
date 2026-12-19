@@ -12,10 +12,10 @@ The window it mixes into owns ``tiles``, ``prefs``, ``_global_vals``,
 """
 
 import O4_File_Names as FNAMES
+import O4_Qt_Ask as ASK
 import O4_Settings_Model as SM
 import O4_Settings_Presets as PRESETS
 import O4_Settings_Selection as SEL
-from PySide6.QtWidgets import QMessageBox
 
 __all__ = ["SelectionEdits"]
 
@@ -68,9 +68,10 @@ class SelectionEdits:
         """Ask before a change lands on tiles that disagree (28i)."""
         if not self._selection_conflicts():
             return True
-        answer = QMessageBox.question(
-            self, SEL.CONFIRM_TITLE, SEL.confirm_text(len(self.tiles)))
-        return answer == QMessageBox.Yes
+        # Cancel is the default, as on the Mac.
+        return ASK.confirm(self, SEL.CONFIRM_TITLE,
+                           SEL.confirm_text(len(self.tiles)), SEL.CONFIRM_BUTTON,
+                           destructive=True)
 
     def _scope_text(self):
         return SEL.scope_text(

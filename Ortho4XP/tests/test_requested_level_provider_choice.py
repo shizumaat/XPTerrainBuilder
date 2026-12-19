@@ -79,15 +79,34 @@ def test_held_data_goes_before_a_download_and_the_closest_is_downloaded(monkeypa
     import O4_Airport_Elevation_Insets as INSETS
     monkeypatch.setattr(INSETS, "elevation_providers_dict", {
         "SURVEY": {"country": "USA"}, "GLOBE": {"country": "GLOBAL"},
-        "STEREO": {"country": "GRL", INSETS.STEREO_SURFACE_MODEL: True}})
+        "STEREO": {"country": "GRL", INSETS.STEREO_SURFACE_MODEL: True},
+        "COARSE": {"country": "GLOBAL"}})
     entries = [("GLOBE", 30.0), ("STEREO", 2.0), ("SURVEY", 10.0), ("COARSE", 90.0)]
 
     def order(*held):
         return [code for code, _native in LADDER.prefer_requested_level(
             entries, 30.92, lambda e: e[1], lambda e: LEVEL._stands_in(e[0]),
             lambda e: e[0] in held)]
-    assert order() == ["GLOBE", "SURVEY", "STEREO", "COARSE"]
+    # Nothing held: the ground survey before every stand-in (12-08j).
+    assert order() == ["SURVEY", "GLOBE", "STEREO", "COARSE"]
     assert order("SURVEY")[0] == "SURVEY"
     assert order("GLOBE", "SURVEY")[0] == "SURVEY"       # the survey is kept
-    assert order("GLOBE")[0] == "GLOBE"
-    assert order("COARSE")[0] == "GLOBE"                 # too coarse for the level
+    assert order("GLOBE")[0] == "GLOBE"                  # held wins (11-30e)
+    assert order("COARSE")[0] == "SURVEY"                # too coarse for the level
+
+
+def test_nothing_held_a_ground_survey_beats_a_finer_stereo_model(monkeypatch):
+    """RULINGS 2026-12-08j (#2411): a 2 m cell with a 2 m stereo model, a
+    0.5 m lidar and a 30 m national survey takes both surveys first,
+    whatever their resolution; resolution orders within a kind."""
+    import O4_Airport_Elevation_Insets as INSETS
+    monkeypatch.setattr(INSETS, "elevation_providers_dict", {
+        "LIDAR": {"country": "GBR"}, "NATIONAL30": {"country": "GBR"},
+        "STEREO": {"country": "GRL", INSETS.STEREO_SURFACE_MODEL: True},
+        "GLOBE": {"country": "GLOBAL"}})
+    entries = [("STEREO", 2.0), ("GLOBE", 30.0), ("NATIONAL30", 30.0),
+               ("LIDAR", 0.5)]
+    ordered = [code for code, _native in LADDER.prefer_requested_level(
+        entries, 2.0, lambda e: e[1], lambda e: LEVEL._stands_in(e[0]),
+        lambda e: False)]
+    assert ordered == ["LIDAR", "NATIONAL30", "STEREO", "GLOBE"]

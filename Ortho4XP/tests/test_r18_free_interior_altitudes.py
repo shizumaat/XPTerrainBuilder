@@ -128,6 +128,101 @@ class TestPlanarReproduction:
         assert results == pytest.approx([plane(0.5, 0.5)] * 4, abs=1e-9)
 
 
+class TestWeightedByPositionNotByCount:
+    """lmeshweights, KPHX +33-113: with every edge weighing 1.0 a free
+    vertex 4 m off the runway 8/26 strip edge took the average of its
+    neighbours by COUNT and stood 0.9 m under the authored surface."""
+
+    @staticmethod
+    def _plane(x, y):
+        return 340.0 + 12.0 * x - 7.0 * y
+
+    def _irregular(self, z):
+        """An irregular Delaunay mesh of the unit square, dense on one side:
+        its outline is authored, every interior vertex free."""
+        from scipy.spatial import Delaunay
+        rng = numpy.random.default_rng(7)
+        side = numpy.linspace(0.0, 1.0, 9)
+        outline = {(x, y) for s in side for x, y in
+                   ((s, 0.0), (s, 1.0), (0.0, s), (1.0, s))}
+        outline |= {(x, 1.0) for x in numpy.linspace(0.0, 1.0, 60)}
+        inner = rng.random((120, 2)) ** [1.0, 0.4] * 0.96 + 0.02
+        xy = numpy.vstack([sorted(outline), inner])
+        rows = [(x, y, z(x, y) if i < len(outline) else DEM_SENTINEL)
+                for i, (x, y) in enumerate(xy)]
+        triangles = [tuple(t) for t in Delaunay(xy).simplices.tolist()]
+        return xy, build(rows), triangles, set(range(len(outline)))
+
+    def test_a_plane_is_reproduced_on_an_irregular_mesh(self):
+        xy, vertices, triangles, authored = self._irregular(self._plane)
+        assert MESH.interpolate_free_interior_altitudes(
+            vertices, triangles, authored) == 120
+        error = vertices[VECTOR_COLUMN::STRIDE] - self._plane(*xy.T)
+        assert numpy.abs(error).max() < 1e-3
+
+    def test_every_value_stays_within_the_authored_range(self):
+        _, vertices, triangles, authored = self._irregular(
+            lambda x, y: 10.0 * ((7 * x + 3 * y) % 1.0))
+        MESH.interpolate_free_interior_altitudes(
+            vertices, triangles, authored)
+        z = vertices[VECTOR_COLUMN::STRIDE]
+        ring = z[sorted(authored)]
+        assert ring.min() <= z.min() and z.max() <= ring.max()
+
+    def test_a_crowded_side_does_not_pull_the_vertex(self):
+        # 21 vertices along the top at 1 m, two along the bottom at 0 m:
+        # halfway up is 0.5 m (the count average was 0.91 m).
+        rows = [(x, 1.0, 1.0) for x in numpy.linspace(1.0, 0.0, 21)]
+        rows += [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 0.5, DEM_SENTINEL)]
+        centre = len(rows) - 1
+        vertices = build(rows)
+        MESH.interpolate_free_interior_altitudes(
+            vertices, [(k, (k + 1) % centre, centre) for k in range(centre)],
+            set(range(centre)))
+        assert carried(vertices, centre) == pytest.approx(0.5, abs=1e-6)
+
+    def test_a_vertex_on_a_straight_rim_lies_between_its_rim_neighbours(self):
+        rows = [(x, y, self._plane(x, y)) for x, y in
+                ((0.0, 0.0), (1.0, 0.0), (0.9, 1.0), (0.8, 1.0), (0.0, 1.0))]
+        vertices = build(rows + [(0.3, 0.0, DEM_SENTINEL)])
+        MESH.interpolate_free_interior_altitudes(
+            vertices, [(1, 2, 5), (2, 3, 5), (3, 4, 5), (4, 0, 5)],
+            {0, 1, 2, 3, 4})
+        assert carried(vertices, 5) == pytest.approx(
+            self._plane(0.3, 0.0), abs=1e-3)
+
+    def test_a_rim_corner_sticking_out_stays_within_its_neighbours(self):
+        vertices = build([(1.0, 0.0, 5.0), (0.0, 1.0, 9.0),
+                          (0.0, 0.0, DEM_SENTINEL)])
+        MESH.interpolate_free_interior_altitudes(
+            vertices, [(0, 1, 2)], {0, 1})
+        assert carried(vertices, 2) == pytest.approx(7.0, abs=1e-9)
+
+    def test_a_zero_area_triangle_is_harmless(self):
+        # The centre lies ON the segment 0-1: its triangle has no area and
+        # a straight angle at the centre.
+        rows = [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)]
+        vertices = build([(x, y, self._plane(x, y)) for x, y in rows]
+                         + [(0.25, 0.0, DEM_SENTINEL)])
+        MESH.interpolate_free_interior_altitudes(
+            vertices, [(0, 1, 3), (1, 2, 3), (2, 0, 3)], {0, 1, 2})
+        assert carried(vertices, 3) == pytest.approx(
+            self._plane(0.25, 0.0), abs=1e-3)
+
+    def test_the_weights_are_taken_in_true_metres(self):
+        # Degrees of longitude are shorter: ``scalx`` on tile coordinates
+        # is the same solve as isotropic coordinates.
+        _, degrees, triangles, authored = self._irregular(
+            lambda x, y: 30.0 * x * y)
+        metric = degrees.copy()
+        metric[0::STRIDE] *= 0.6
+        MESH.interpolate_free_interior_altitudes(
+            degrees, triangles, authored, scalx=0.6)
+        MESH.interpolate_free_interior_altitudes(metric, triangles, authored)
+        assert (degrees[VECTOR_COLUMN::STRIDE]
+                == metric[VECTOR_COLUMN::STRIDE]).all()
+
+
 class TestAuthoredVerticesAreUntouched:
     def test_authored_columns_are_byte_identical(self):
         vertices, triangles, authored = square_fan(
@@ -254,7 +349,8 @@ class TestLegitimateSurvivors:
             vertices, triangles, {0, 1, 2}, report=report)
         assert changed == 1
         assert report["isolated"] == 3
-        assert carried(vertices, 3) == pytest.approx(20.0, abs=1e-9)
+        # (0.5, 0.4) on the plane 10 + 10 x + 15 y, not the count mean 20
+        assert carried(vertices, 3) == pytest.approx(21.0, abs=1e-9)
         assert carried(vertices, 4) == DEM_SENTINEL
 
 
@@ -388,7 +484,8 @@ class TestPatchValuedVertexIdentification:
         tris = [(0, 1, 4), (1, 3, 4), (3, 2, 4), (2, 0, 4)]
         assert MESH.interpolate_free_interior_altitudes(
             vertices, tris, {0, 1, 2, 3}) == 1
-        assert vertices[6 * 4 + 5] == pytest.approx(2.5)
+        # by hand: (tan(a/2) + tan(b/2)) / length to each of the four
+        assert vertices[6 * 4 + 5] == pytest.approx(2.46447, abs=1e-5)
 
     def test_a_clamped_vertex_NOT_at_its_clamp_still_disables(
             self, tmp_path, monkeypatch):
@@ -495,7 +592,7 @@ class TestSplitVerticesOnPatchRings(TestPatchValuedVertexIdentification):
         # the split vertex is pulled toward the rim, and the floor's own
         # interior with it — the floor is not flat
         assert carried(vertices, 8) > self.FLOOR + 1.0
-        assert carried(vertices, 9) > self.FLOOR + 0.5
+        assert carried(vertices, 9) > self.FLOOR + 0.2
 
     def test_a_split_vertex_takes_the_ring_value_and_the_floor_is_flat(
             self, tmp_path, monkeypatch):

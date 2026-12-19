@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -659,7 +659,9 @@ def test_a_proportions_ribbon_bridging_airside_end_on_is_apron(law):
         final = [["junction", "j1", j1, None, {}, "junction"],
                  ["junction", "j2", j2, None, {}, "junction"],
                  [role, "link", link, None, dict(evid), role]]
-        airside_edge_flip(final, [], law, rules)
+        # #2415: the remnant carries the taxi route joining its two ends
+        airside_edge_flip(final, [], law, rules,
+                          taxi_routes=[LineString([(15.0, 15.0), (15.0, 105.0)])])
         return final[2]
 
     flipped = run(why)

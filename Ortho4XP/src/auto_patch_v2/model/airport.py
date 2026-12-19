@@ -69,7 +69,7 @@ class RunwayEnd:
     threshold_elev_m: float | None
     cifp_source: str
     #: THE END'S APPROACH CLASS (owner RULINGS 2026-10-15m (2) / 15n;
-    #: ``airport/approach.end_approach``): ``visual`` / ``npa`` / ``apv`` /
+    #: ``airport/approach.end_approach``): ``visual`` / ``npa`` / ``apv`` / ``lpv`` /
     #: ``pa`` (``law.reference_code``).  The RAOA binds before a ``pa`` end.
     approach: str = "visual"
     #: Cat II/III: apt.dat ALSF-II / Calvert II lighting with touchdown-zone
@@ -93,6 +93,12 @@ class RunwayEnd:
     #: ``b``, ``c``), comma-joined; ``""`` = none; :data:`PIN_OUTVOTED` when
     #: the terrain witness dropped the end's CIFP record (#1359, 26v)
     pin_flags: str = ""
+    #: THE VISIBILITY WITNESS (owner 2026-12-11, #2434;
+    #: ``airport/approach.end_low_minima``): a ``pa`` / ``lpv`` end with a
+    #: full approach light system — the FAA "lower than 3/4 mile" RSA
+    #: column.  ``None`` = not read (the class alone decides,
+    #: ``law.reference_code.status_of_classes``)
+    low_minima: bool | None = None
 
     def pin_along(self) -> float:
         """Metres from this end to its pin's station (``pin_along_m``,
@@ -503,12 +509,27 @@ class Airport:
     #: deck shade.  Same reader rule as ``sunken_ramps``; ``None`` = none,
     #: or not derived (a capture written before it).
     wall_shade: _t.Any = None
+    #: the object ids of the WALL FAMILIES (``wall_class.wall_family_rows``,
+    #: owner RULINGS 2026-12-19c), derived with ``wall_shade``: their own
+    #: plates seat them, no group reads them.  Empty = none, or not derived.
+    wall_rows: frozenset = frozenset()
     #: #1747 (owner RULINGS 2026-11-06b (6)) THE TUNNEL MOUTHS' WALLS
     #: (``airport/entrance_shade``): an entrance object's mouth components
     #: are no building, so their plan leaves every pad outline like a deck
     #: shade.  Same reader rule as ``wall_shade``; ``None`` = none, or not
     #: derived (a capture written before it).
     entrance_shade: _t.Any = None
+    #: THE STRUCTURE FLOORS' GROUND (``planar/floor_shade``, spec
+    #: pack-pads-beyond-gate-20261215 R4): every floor's footprint, wall band
+    #: and bank, which no group body takes; ``None`` = none, or not derived.
+    floor_shade: _t.Any = None
+    #: RULINGS 2026-12-15f (2) THE FLOORLESS RAMPS' FOOTPRINTS (``planar/
+    #: ramp_shade``): every wall corridor and garage ramp, which no pad
+    #: takes; ``None`` = none, or not derived.
+    ramp_shade: _t.Any = None
+    #: the placements of those floors' frames: a group of them alone is the
+    #: structure (class ``pit``, ``airport/group_record``); empty = none.
+    floor_frame_ids: frozenset = frozenset()
     #: #2120 R2 P1 THE PORTALS IN A CUT (``airport/cut_portal.CutPortal``):
     #: the pack frames standing from a mapped road's floor up to the cover
     #: over its bore, read ONCE at the pack stage for the shade, the planar
@@ -531,6 +552,10 @@ class Airport:
     #: rewritten a mapped bridge (``airport/deck_carry.bridge_stretches``):
     #: the derivation always starts from them.  ``None`` = no rewrite.
     osm_ways_mapped: tuple | None = None
+    #: THE GROUND OF THE AIRPORTS BESIDE THIS ONE (``airport/neighbour_ground``;
+    #: RULINGS 2026-12-12v): ``((code, (ring, ...)), ...)``.  Empty = none, or
+    #: a capture before it.
+    neighbours: tuple = ()
     #: #2065 THE FREE BRIDGES (``model/free_bridge.FreeBridge``, read at the
     #: pack stage by ``planar/free_bridge``): the pack decks the positive
     #: witness holds as free-standing road bridges.  Empty = none.
@@ -578,6 +603,12 @@ class Airport:
     #: ground under it is drawn to its surface (``constraints/
     #: terrain_shaped``).  Empty = none (or a capture written before them).
     terrain_decks: tuple = ()
+    #: owner 2026-12-16 (the MSFS port): THE PACK'S AUTHORED GROUND
+    #: (``airport/authored_ground.Ground``: its shipped terraforming, in
+    #: lon/lat), else ``None``.  The DEM already carries it; the patch
+    #: vertices inside a feature's core are drawn to it
+    #: (``constraints/authored_ground``).
+    authored_ground: _t.Any = None
     #: owner RULINGS 2026-11-13i (#2036 (c), #2040): THE TERRAIN MODELS'
     #: ORIGIN SETS, one ``(placement id, def path, terrain_model.
     #: TerrainModel, authored lift)`` per row, recognised on the pack
@@ -594,6 +625,21 @@ class Airport:
     #: ``underside-height-map-20261125.md`` §7): nothing seats or grades by
     #: it yet.  ``None`` = not derived (an older capture).
     undersides: "dict | None" = None
+    #: RULINGS 2026-12-05b/d (spec one-seat-s2c W1): THE WATER LINE of EVERY
+    #: cluster (``geom.water_line.WaterLayers``, footless ones included),
+    #: keyed as :attr:`undersides`; the seat groups' levels are read off it
+    #: (``airport/underside_levels.water_levels``).  ``None`` = not derived.
+    water: "dict | None" = None
+    #: THE FRAME OF EVERY GROUP (spec group-relative-heights-architecture
+    #: -20261217 §5; ``airport/group_frame.GroupFrames``), read once with
+    #: the maps; the group records write their rows in it.  ``None`` = not
+    #: derived (the records read it themselves).
+    group_frames: _t.Any = None
+    #: THE GROUP RECORDS (spec beta12-seating-core §2; ``model/group_record``,
+    #: built once at the pack stage by ``airport/group_record.build``): one
+    #: per footprint-view group after connector parting.  ``None`` = not
+    #: built (an older capture; the replay builds them).
+    group_records: "tuple | None" = None
     #: RULINGS 2026-11-03 (answer 4 to Q-D, #1738): an installed COMPANION
     #: TERRAIN MESH's below-grade regions (``airport/terrain_mesh_witness``),
     #: read at load from the pre-build dump.  ``None`` = none installed (or a

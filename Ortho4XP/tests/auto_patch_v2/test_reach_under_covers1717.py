@@ -12,13 +12,14 @@ page apron.
 from __future__ import annotations
 
 import pytest
+import shapely
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_side
 from auto_patch_v2.model.airport import Boundary, OsmWay
 from auto_patch_v2.planar.overlay import Region
 from auto_patch_v2.planar.reach_after_pads import BEYOND
-from auto_patch_v2.planar.reach_under_covers import _bridge_covers, covered_beyond
-from shapely.geometry import Point, box
+from auto_patch_v2.planar.reach_under_covers import _bridge_covers, covered_beyond, split_beyond
+from shapely.geometry import Point, Polygon, box
 
 TAXI = box(0.0, 0.0, 400.0, 25.0)
 #: the two terminal blocks (cut out of the page); the corridor between them
@@ -101,3 +102,21 @@ def test_a_part_barely_under_covers_keeps_its_role(law):
 def test_a_stand_in_the_corridor_keeps_it_apron(law):
     out, _counts = covered_beyond(_regions(law), law, _Field(_ways(), [_Stand((200.0, 140.0))]))
     assert not _beyond(out)
+
+
+#: a 200 x 200 page whose closing edge crosses its own notch: GEOS calls the
+#: ring invalid and refuses the cut (HECA pav89, 2026-12-18)
+FOLDED = Polygon(((0, 0), (200, 0), (200, 200), (0, 200), (80, 0), (160, 40)))
+
+
+def test_a_self_crossing_page_is_cut_by_its_valid_area(law):
+    """GEOS refuses the raw cut; the split reads the page's valid area."""
+    cut = box(100.0, -20.0, 220.0, 80.0)
+    assert not FOLDED.is_valid
+    with pytest.raises(shapely.errors.GEOSException):
+        FOLDED.difference(cut)
+    page = Region("apron", "page", FOLDED, None, None, role_side(law, "apron"), "cell")
+    out, counts = split_beyond([page], {0: [cut]}, law, "n")
+    assert counts["n"] == 1 and all(r.polygon.is_valid for r in out)
+    kept = sum(r.polygon.area for r in out if r.ref == "page")
+    assert kept == pytest.approx(shapely.make_valid(FOLDED).difference(cut).area, abs=1.0)

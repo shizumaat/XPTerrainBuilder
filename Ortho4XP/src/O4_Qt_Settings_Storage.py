@@ -24,6 +24,8 @@ import threading
 import time
 
 import O4_Imagery_OnDemand_Text as ONDEMAND_TEXT
+import O4_Qt_Ask as ASK
+import O4_Qt_Theme as THEME
 import O4_Storage_Text as STORAGE_TEXT
 from o4_engine import storage as STORAGE
 from O4_Qt_Library import emit_from_thread, fmt_size
@@ -32,7 +34,6 @@ from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -42,8 +43,6 @@ __all__ = ["StorageSection", "AGE_CHOICES", "run_auto_clean"]
 
 #: "Clear cache files not used for": days (the Mac picker's choices)
 AGE_CHOICES = (30, 60, 90, 180, 365)
-NOTE_STYLE = "color: gray; font-size: 11px;"
-WARNING_STYLE = "color: #C0392B; font-size: 11px;"
 BUSY = "A build is running; stop it or let it finish before deleting anything."
 #: A shown scan older than this is measured again, quietly (#2029; the
 #: Mac app's ``StorageModel.staleAfterSeconds``).
@@ -92,6 +91,15 @@ def run_auto_clean(busy, report):
     threading.Thread(target=work, daemon=True, name="o4-storage-clean").start()
 
 
+def _two_lines(title, note, warning=""):
+    """A store row's rich text: its title, then a small secondary note
+    and, when there is one, its warning in the error color."""
+    if warning:
+        note += "<br><span style='color: %s;'>%s</span>" % (
+            THEME.role_css("error"), warning)
+    return "%s<br><small style='color: %s;'>%s</small>" % (
+        title, THEME.role_css("secondary"), note)
+
 class StorageSection(_Section):
     """The Storage pane's sections above its two setting rows."""
 
@@ -124,7 +132,7 @@ class StorageSection(_Section):
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.clicked.connect(self.refresh)
         bar.addWidget(self.refresh_btn)
-        self.status_label = _value(style=NOTE_STYLE)
+        self.status_label = THEME.caption(_value())
         bar.addWidget(self.status_label, 1)
         self.layout_.addLayout(bar)
 
@@ -218,7 +226,7 @@ class StorageSection(_Section):
         row = QWidget()
         line = QHBoxLayout(row)
         line.setContentsMargins(0, 0, 0, 0)
-        note = store["note"]
+        note, warning = store["note"], ""
         if store["kind"] == STORAGE.ONDEMAND:
             # The favorites, inside the budget (#1992 §7): their own line;
             # the warning when the tiles do not fit even low-res.
@@ -226,15 +234,12 @@ class StorageSection(_Section):
                 store.get("pinned_bytes", 0), store.get("pinned_files", 0),
                 store.get("core_files", 0)).replace("\n", "<br>")
             warning = STORAGE_TEXT.ondemand_warning(store)
-            if warning:
-                note += "<br><span style='%s'>%s</span>" % (WARNING_STYLE, warning)
-        name = _value("%s<br><span style='%s'>%s</span>"
-                      % (store["label"], NOTE_STYLE, note))
+        name = THEME.render(_value(), lambda: _two_lines(
+            store["label"], note, warning))
         name.setToolTip(store["path"])
         line.addWidget(name, 1)
-        line.addWidget(_value("%s<br><span style='%s'>Last used %s</span>"
-                              % (fmt_size(store["bytes"]), NOTE_STYLE,
-                                 _date(store["last_used"]))))
+        line.addWidget(THEME.render(_value(), lambda: _two_lines(
+            fmt_size(store["bytes"]), "Last used %s" % _date(store["last_used"]))))
         if store["kind"] == STORAGE.ONDEMAND:
             # Its clear is a downgrade, never a deletion (spec §6.3).
             button = QPushButton(ONDEMAND_TEXT.MAKE_LOW_RES_TITLE + "…")
@@ -251,9 +256,10 @@ class StorageSection(_Section):
         return row
 
     # -- clearing ------------------------------------------------------
-    def confirm(self, title, message):
-        """Ask before deleting (a seam: tests answer without a modal)."""
-        return QMessageBox.question(self, title, message) == QMessageBox.Yes
+    def confirm(self, title, message, action="Clear"):
+        """Ask before deleting (a seam: tests answer without a modal);
+        ``action`` names the button, as on the Mac."""
+        return ASK.confirm(self, title, message, action, destructive=True)
 
     def ask_clear(self, store):
         if self.busy():
@@ -330,7 +336,8 @@ class StorageSection(_Section):
             return
         if self.confirm(ONDEMAND_TEXT.MAKE_LOW_RES_TITLE + "?",
                         ONDEMAND_TEXT.make_low_res_message(
-                            result["freed_bytes"], result["downgraded"])):
+                            result["freed_bytes"], result["downgraded"]),
+                        ONDEMAND_TEXT.MAKE_LOW_RES_TITLE):
             self._make_low_res()
 
     def _make_low_res(self):

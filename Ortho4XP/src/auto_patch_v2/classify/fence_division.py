@@ -50,6 +50,7 @@ from ..airport.line_solidity import ON_TOP, kind_of
 from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import role_side
+from ..model.planar import page_of
 from .evidence import polygon_parts
 from .rules import Rules
 
@@ -123,12 +124,6 @@ def fence_band(lines: _t.Sequence[tuple[str, LineString]], rules: Rules) -> _Fen
                      _MOUTH_TRANSVERSE_DEG)
 
 
-def page_of(ref) -> str:
-    """The pavement page a face or cell ref names (a cut piece
-    ``<ref>#<k>`` is its page's)."""
-    return str(ref).partition("#")[0]
-
-
 def born_airside_pages(final: _t.Sequence[list], law: Law) -> set[str]:
     """The pages (:func:`page_of`) a face of ``final`` is AIRSIDE in before
     §27 flips anything: the pages the pack drew airside."""
@@ -145,7 +140,7 @@ def split_at_fences(final: list[list], lines: _t.Sequence[tuple[str, LineString]
     or a fence stopping short of the paved edge still divides (KCRW
     ``dsf:pol45``: its fences stand 0.2-10 m in from the lot's rim and
     divide it only so read). the largest piece keeps the entry, the rest are appended as
-    ``<ref>#<k>`` (the next free serial of the ref, ``pad_road_exit``'s
+    ``<ref>#<k>`` (the next free serial of the ref, ``frontage_road``'s
     numbering), same role and evidence.  A piece under the floor stays
     with the piece it shares most boundary with.  Returns the cut faces:
     ``final`` index -> ``(the whole face, [indices of its other pieces])``,

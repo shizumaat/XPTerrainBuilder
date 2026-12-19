@@ -57,6 +57,7 @@ DEFAULT_ROAD_KEY = "default_road"
 DEFAULT_ROAD_PLATE = LOT_ROLE
 
 __all__ = ["A1", "A2", "A3", "DEFAULT_ROAD_KEY", "DEFAULT_ROAD_PLATE", "LOT_ROLE",
+           "ROAD_BEYOND_KEY",
            "apron_witness", "has_lobe",
            "narrow_road", "open_pavement_role", "road_ribbon",
            "unclassified_groundside_role"]
@@ -89,6 +90,10 @@ def _authored_apron_name(src: SourceRecord | None, rules: Rules) -> bool:
 
 #: the evidence mark of the apron left beside a throat (``classify/throat``)
 REST_KEY = "apron_throat_rest"
+#: the evidence mark of a face a mapped road divides from every apron
+#: witness of its page (``classify/road_division``): its source is no
+#: witness for it (its value: the page)
+ROAD_BEYOND_KEY = "road_beyond_page"
 
 
 def apron_witness(face: Polygon, src: SourceRecord | None,
@@ -102,6 +107,8 @@ def apron_witness(face: Polygon, src: SourceRecord | None,
     else decides "apron": any rung is AIRSIDE evidence (the 11ac demotion,
     the 04u open default); only ``A1`` / ``A2`` (or ``apron_gate``'s body
     contiguity) may make the face ``apron``."""
+    if evid.get(ROAD_BEYOND_KEY):
+        src = None                  # a road divides it from its page's evidence
     if start_tree is not None and len(start_tree.query(face, predicate="contains")) > 0:
         return A1, "startup on the face"
     if evid.get(REST_KEY):

@@ -234,7 +234,6 @@ def _bank_rows(planar: PlanarMap, law: Law,
               if e.left_face is None or e.right_face is None for v in (e.a, e.b)}
     from ..law.tables import road_family_roles
     road = frozenset(road_family_roles(law))
-    ramp_runs = frozenset(getattr(planar, "ramp_runouts", None) or ())
     for pref, cfids, pfids in pairs:
         inner = sorted({v for q in pfids for r in [vw.rings[q], *vw.holes[q]]
                         for v in r})
@@ -349,13 +348,16 @@ def _bank_rows(planar: PlanarMap, law: Law,
                 keep.append(o)             # a welded contact always leads
                 continue
             inc = [q for q in planar.vertices[o].incident_faces if q not in own_f]
-            if pref in ramp_runs and any(planar.faces[q].role in road for q in inc):
-                # A RUN-OUT'S BANK STOPS AT A ROAD'S EDGE (owner 2026-11-04,
-                # #1093 rule 1): the road keeps its own level and grade; the
-                # bank slopes down beside it and never ties it to the strip.
-                # MEASURED (KCLT east foot, matched control): 1:3 rows from
-                # the strip to ``small_roads:-11471`` / ``-8197#1`` vertices
-                # the bank shared held ``runout:2`` 0.26 m under its profile
+            if any(planar.faces[q].role in road for q in inc):
+                # A BANK STOPS AT A ROAD'S EDGE (owner 2026-11-04, #1093 rule
+                # 1; RULINGS 2026-12-12a "the roads lead"): the road keeps its
+                # own level and grade; the bank is the ground beside it and
+                # never ties it to the platform.  MEASURED (KCLT east foot,
+                # matched control): 1:3 rows from the strip to ``small_roads:
+                # -11471`` / ``-8197#1`` vertices the bank shared held
+                # ``runout:2`` 0.26 m under its profile; OMDB: 416 of 847
+                # relaxed cross-sections stood on roads through a landing's
+                # bank, one kerb tied to the platform
                 continue
             other = [q for q in inc if planar.faces[q].role == planar.faces[cfids[0]].role
                      and pad_base_ref(planar.faces[q].ref) != base]
@@ -575,39 +577,18 @@ def landing_vertices(planar: PlanarMap) -> dict[str, list[int]]:
     """``{landing ref: its platform vertices}`` (rings and holes; the
     collar excluded) over ``planar.registries.landings`` — ONE reading, the
     level rows and the DEM-datum withdrawal (``pads.pad_datum_withdrawn``)
-    ask it.  A lower level's ``wall_strips`` (the foot strips of the
-    retaining walls that join it, ``planar/low_extent._join_walls``, #1306)
-    are its vertices too, and so is every vertex of a service road on such
-    a wall's lower band (``wall_bands``)."""
+    ask it."""
     lands = planar.registries.landings
     if not lands:
         return {}
-    from shapely.geometry import Point
-    owner = {str(s): r for r, rec in lands.items() for s in rec.get("wall_strips", ())}
-    bands = _wall_bands(lands)
     out: dict[str, set[int]] = {}
     for f in planar.faces.values():
-        r = owner.get(str(f.ref), str(f.ref))
+        r = str(f.ref)
         if r in lands:
             vs = out.setdefault(r, set())
             for ring in (f.ring, *f.holes):
                 vs.update(planar.ring_vertices(ring))
-        elif bands and f.role == "service_road":
-            for v in planar.ring_vertices(f.ring):
-                p = Point(planar.vertices[v].xy)
-                r2 = next((r2 for r2, g in bands if g.covers(p)), None)
-                if r2 is not None:
-                    out.setdefault(r2, set()).add(v)
     return {r: sorted(v) for r, v in out.items()}
-
-
-def _wall_bands(lands) -> list:
-    """``[(level ref, band)]``: the lower bands of the retaining walls that
-    join a level (its record's ``wall_bands``), half a metre wider."""
-    from shapely.geometry import Polygon
-    from shapely.prepared import prep
-    return [(r, prep(Polygon(c).buffer(0.5))) for r, rec in lands.items()
-            for c in rec.get("wall_bands", ()) if len(c) >= 4]
 
 
 def landing_rows(planar: PlanarMap, law: Law,
@@ -629,25 +610,9 @@ def landing_rows(planar: PlanarMap, law: Law,
         return []
     held = datum_vertices(planar, law, fills=True)
     rows: list[Row] = []
-    n = n_none = n_group = 0
-    table = None
+    n = n_none = 0
     for ref, vs in sorted(landing_vertices(planar).items()):
         rec = planar.registries.landings[ref]
-        if rec.get("kind") == "low_level" and rec.get("air_xy"):
-            # THE GROUP'S LOWER LEVEL (``planar/group_low``, #1214 round 7):
-            # held at the group's zero read on the airside, never at its
-            # pad's datum (``constraints/group_level``)
-            from .group_level import group_level_rows, witness_index
-            if table is None:
-                table = witness_index(planar, law)
-            src = Source(GEN, PLANE_RULING + " (RULINGS 2026-10-23b/f the group's lower "
-                         "level held at the group's zero + its feet plane)",
-                         (f"low_level:{ref}", ref, f"platform:{rec['block']}"))
-            got = group_level_rows(ref, vs, rec, src, table)
-            n_group += bool(got)
-            n_none += not got
-            rows.extend(got)
-            continue
         dv = held.get(rec["block"])
         if dv is None:
             n_none += 1
@@ -675,8 +640,7 @@ def landing_rows(planar: PlanarMap, law: Law,
                 continue
             rows.append(Linear(((v, 1.0), (dv, -1.0)), None, y, src))
             rows.append(Linear(((v, -1.0), (dv, 1.0)), None, -y, src))
-    STATS["landing_rows"] = {"landings": n, "landings_no_datum": n_none,
-                             "group_levels": n_group, "rows": len(rows)}
+    STATS["landing_rows"] = {"landings": n, "landings_no_datum": n_none, "rows": len(rows)}
     return rows
 
 

@@ -28,6 +28,15 @@ The engine itself never reads this module — its readers read the
 per-feature keys as before, so a build outside the apps is unchanged.
 
 :func:`migrate_cfg` carries an existing config over once (see there).
+
+#2397 (stage 1, owner 2026-12-07): a fourth choice, **Only these**, builds
+detail at the airports the user checks and nowhere else on the tile.  Its
+airports ARE a stored tile key, :data:`LIST_KEY` (``detail_airports``),
+read by the engine's ONE admit rule (``O4_Airport_Modes.detail_airports``)
+for every airport population.  The features keep their on/off: with a
+list, every feature that is on applies to exactly the listed airports, so
+Detail shows Only these whenever the list is set and a feature is on.  An
+existing config has no list and reads as before (no migration).
 """
 
 from __future__ import annotations
@@ -35,8 +44,8 @@ from __future__ import annotations
 import os
 
 __all__ = ["CHOICES", "DEFAULT", "TITLE", "SUMMARY", "CUSTOM_TITLE", "OUTSIDE_ZL",
-    "AIRPORT_ZL", "SCOPE_KEYS", "FEATURES", "scope_values", "values",
-    "zoom", "feature_states", "from_states", "migrate_cfg"]
+    "AIRPORT_ZL", "SCOPE_KEYS", "FEATURES", "ONLY", "LIST_KEY", "scope_values",
+    "values", "zoom", "feature_states", "from_states", "migrate_cfg"]
 
 #: The control's words (the Mac app uses the same ones).
 TITLE = "Detail"
@@ -49,8 +58,14 @@ CHOICES = (
     ("none", "None"),
     ("icao", "ICAO airports"),
     ("all", "All airports"),
+    ("only", "Only these"),
 )
 DEFAULT = "icao"
+
+#: The choice whose airports the user checks (#2397), and the tile key
+#: holding them (``O4_Airport_Modes.DETAIL_AIRPORTS``).
+ONLY = "only"
+LIST_KEY = "detail_airports"
 
 #: ICAO or All: the imagery zoom outside airports, and at them.
 OUTSIDE_ZL = 16
@@ -78,7 +93,12 @@ _SCOPE = {
     "none": ("False", "None", "None", "False", "False"),
     "icao": ("ICAO", "ICAO", "ICAO", "True", "False"),
     "all": ("True", "All", "All", "True", "True"),
+    # Only these: the features on (as ICAO); the list picks the airports.
+    "only": ("ICAO", "ICAO", "ICAO", "True", "False"),
 }
+
+#: The choices a list-free feature state can be (Only these is not one).
+_SCOPED = ("none", "icao", "all")
 
 
 def _check(choice):
@@ -95,7 +115,7 @@ def scope_values(choice):
 def _full(choice, current):
     """Whether choosing ``choice`` turns every feature on: from None or
     Custom (``current`` the shown choice), never to None."""
-    return choice != "none" and current not in ("icao", "all")
+    return choice != "none" and current not in ("icao", "all", ONLY)
 
 
 def zoom(choice, current=None):
@@ -105,17 +125,32 @@ def zoom(choice, current=None):
     return OUTSIDE_ZL if _full(choice, current) else None
 
 
-def values(choice, current=None, states=None):
+def values(choice, current=None, states=None, codes=()):
     """Every cfg key choosing ``choice`` writes, coming from the shown
     choice ``current`` with feature ``states`` (:func:`feature_states`).
     From None or Custom: every scope key, plus the airport zoom
-    (``cover_zl``) for ICAO or All.  From ICAO or All: the keys of the
-    features that are on, re-scoped (to None: every key off).  The build
-    zoom is :func:`zoom` (a preference, not a cfg key)."""
+    (``cover_zl``) for ICAO, All or Only these.  From ICAO or All: the
+    keys of the features that are on, re-scoped (to None: every key off).
+    Only these also writes ``codes`` as :data:`LIST_KEY` (from ICAO, All
+    or Only these, that alone: the features keep their scope); leaving
+    Only these clears it.  The build zoom is :func:`zoom` (a preference,
+    not a cfg key)."""
+    written = _feature_values(choice, current, states)
+    if choice == ONLY:
+        written[LIST_KEY] = ",".join(sorted(
+            {str(code).strip().upper() for code in codes if str(code).strip()}))
+    elif current == ONLY:
+        written[LIST_KEY] = ""
+    return written
+
+
+def _feature_values(choice, current, states):
     full = scope_values(choice)
     if _full(choice, current):
         full["cover_zl"] = str(AIRPORT_ZL)
         return full
+    if choice == ONLY:
+        return {}
     if choice == "none" or states is None:
         return full
     return {name: full[name]
@@ -130,7 +165,7 @@ def feature_states(current, same=None):
     states = []
     for keys in FEATURES:
         state = None
-        for choice, _title in CHOICES:
+        for choice in _SCOPED:
             wanted = scope_values(choice)
             if all(name in current
                    and same(name, str(current[name]), wanted[name])
@@ -141,13 +176,17 @@ def feature_states(current, same=None):
     return states
 
 
-def from_states(states):
-    """The Detail the feature ``states`` show, or ``None`` (Custom)."""
+def from_states(states, listed=False):
+    """The Detail the feature ``states`` show, or ``None`` (Custom).
+    ``listed``: :data:`LIST_KEY` names airports, so any feature on shows
+    Only these."""
     if None in states:
         return None
     on = {state for state in states if state != "none"}
     if not on:
         return "none"
+    if listed:
+        return ONLY
     return on.pop() if len(on) == 1 else None
 
 
@@ -155,7 +194,8 @@ def _matching(current, same=None):
     """The choice ``current`` (name -> cfg literal) shows, else ``None``
     (Custom).  ``same(name, a, b)`` compares two literals (default: equal
     text, booleans by meaning)."""
-    return from_states(feature_states(current, same))
+    return from_states(feature_states(current, same),
+                       bool(str(current.get(LIST_KEY, "") or "").strip()))
 
 
 def _same(_name, first, second):

@@ -434,6 +434,12 @@ def resolve_resource(def_path: str, pack_root: str | None,
 
 _LIBRARY_TXT: dict[str, tuple[float, dict[str, tuple[str, ...]]]] = {}
 
+#: ``directive -> arguments before the virtual path`` (the ratio, the
+#: season list; ``EXPORT_RATIO_SEASON <seasons> <ratio> ...``)
+_EXPORT_LEAD = {"EXPORT_RATIO": 1, "EXPORT_SEASON": 1,
+                "EXPORT_EXCLUDE_SEASON": 1, "EXPORT_EXTEND_SEASON": 1,
+                "EXPORT_RATIO_SEASON": 2}
+
 
 def library_exports(lib_txt: str) -> dict[str, tuple[str, ...]]:
     """``virtual.lower() -> every physical path`` one ``library.txt``
@@ -454,11 +460,11 @@ def library_exports(lib_txt: str) -> dict[str, tuple[str, ...]]:
                 t = raw.split()
                 if len(t) < 3 or not t[0].startswith("EXPORT"):
                     continue
-                if t[0] in ("EXPORT_RATIO", "EXPORT_SEASON"):
-                    # the ratio / the season list precedes the paths
-                    t = t[1:]
-                    if len(t) < 3:
-                        continue
+                # the ratio / the season list precedes the paths (#2416:
+                # EXPORT_EXCLUDE_SEASON rows were keyed by their seasons)
+                t = t[_EXPORT_LEAD.get(t[0], 0):]
+                if len(t) < 3:
+                    continue
                 phys = os.path.join(root, " ".join(t[2:]).replace("\\", "/"))
                 lst = acc.setdefault(t[1].replace("\\", "/").lower(), [])
                 if phys not in lst:
@@ -1457,6 +1463,11 @@ def read_placed_objects(placements: _t.Sequence[tuple[str, str, XY, float, float
     out: list = []
     jobs: list[tuple[int, PlacementJob]] = []
     seen: set[str] = set()
+    # owner 2026-12-16: a pack that ships its AUTHORED GROUND stands its
+    # objects on it as authored -- every placement kept, none read
+    from . import authored_ground as _ag
+    if _ag.pack_has_ground(pack_root):
+        return _kept_on_authored_ground(placements, pack_root, index, dem_z, rep), rep
     # §18 (5): the lift is ONE decision per ANCHOR FAMILY — grouped here,
     # before any placement is screened
     lifted = []
@@ -1587,6 +1598,29 @@ def read_placed_objects(placements: _t.Sequence[tuple[str, str, XY, float, float
         _absorb(rep, sub)
     return [_gs.off_the_shell(_msl_frame(o, msl_lift, floor)) if o.id in riders
             else _msl_frame(o, msl_lift, floor) for o in out], rep
+
+
+def _kept_on_authored_ground(placements: _t.Sequence, pack_root: str | None,
+                             index: _t.Mapping[str, str] | None,
+                             dem_z: _t.Callable[[float, float], float],
+                             rep: ObjReport) -> list:
+    """Every placement of a pack with authored ground (``authored_ground``):
+    kept as authored and never read -- the terrain-feature path (RULINGS
+    2026-10-20aq), no witness, no feet, nothing the patch grades to."""
+    out: list = []
+    for oid, dpath, xy, heading, elev, kind in placements:
+        agl = float(elev) if kind == "OBJECT_AGL" and elev is not None else 0.0
+        phys = resolve_resource(dpath, pack_root, index)
+        if phys is None:
+            rep.unresolved += 1
+            rep.unresolved_paths.append(dpath)
+        else:
+            rep.resolved += 1
+        out.append(PlacedObject(oid, dpath, phys, xy, heading, agl, kind,
+                                float(dem_z(xy[0], xy[1])),
+                                None, None, None, None, None, None,
+                                terrain_feature=True))
+    return out
 
 
 def _msl_frame(o: PlacedObject, lifts: _t.Mapping[str, "float | None"],

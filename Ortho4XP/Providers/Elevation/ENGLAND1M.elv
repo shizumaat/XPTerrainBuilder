@@ -46,6 +46,8 @@ wcs_version=2.0.1
 wcs_coverage=13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m
 
 # Native ground resolution of the source raster, in metres.
+# The Settings picker's name for it (#2395).
+display_name=England lidar
 native_resolution_m=1
 
 # Cheap pre-filter: England including the Isles of Scilly, stopping at

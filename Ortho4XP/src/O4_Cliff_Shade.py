@@ -19,7 +19,8 @@ brightens:
   is the land on top of the cliff, never its shadow
   (:func:`_below_the_rim`);
 * **only where the sun casts it**: a dark region whose face turns toward
-  the sun the photo shows (``O4_Cliff_Sun``) is dark rock -- it seeds no
+  the sun the photo shows (``O4_Cliff_Sun``) and darker than the lit line
+  (``LIT_FRACTION`` of the median) is dark rock -- it seeds no
   carry, its nodes are never shadow, and it is named in
   ``stats.rock_regions`` for the caller to leave to the photo;
 * **a soft end**: beyond that dark set the opacity ramps from 1 to 0 over
@@ -208,7 +209,7 @@ def _rock(stats, layout, xyz, tri_idx, ref_ids, ref_values, near, values):
     node_lum = numpy.full(len(xyz), numpy.nan)
     node_lum[near] = values
     rock = SUN.dark_rock_regions(layout.region_tris, tri_idx, node_lum,
-                                 stats.median, sun, normals, areas, slopes)
+                                 stats.lit, sun, normals, areas, slopes)
     if sun is not None:
         stats.sun_azimuth = float(numpy.degrees(numpy.arctan2(*sun)) % 360)
     stats.rock_regions = numpy.nonzero(rock)[0].tolist()

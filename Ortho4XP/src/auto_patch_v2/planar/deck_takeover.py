@@ -15,15 +15,18 @@ THE RULE (general: no airport, pack, resource or coordinate is named):
    RULINGS 2026-10-27c) whose road the frame's own walls line
    (``deck_bridge.is_walled``) or a trench object of the frame states
    (``airport/trench_objects``, RULINGS 2026-11-19a), carrying a taxiway or
-   runway, and EITHER two of them standing APART along that trench (their
-   spans along the road disjoint, the stretch between walled: the frame's
-   walls run on along it, ``deck_bridge._walled_trench`` toward the other,
-   or its trench object stands there) OR one of them spanning two or more
-   separate mapped roads (the lines under it merged end to end).  One
-   bridge over one road, or pieces side by side each over its own
-   carriageway, is no such frame; nor is a frame an object floor reads
-   (``airport/object_floor``: it stays the floor's, walled-multibridge-
-   frames W1; RULINGS 2026-11-19m (3)).
+   runway, two of them standing APART along that trench (their spans along
+   the road disjoint, the stretch between walled: the frame's walls run on
+   along it, ``deck_bridge._walled_trench`` toward the other, or its trench
+   object stands there); or bridge and terrain in one object (RULINGS
+   2026-11-20v): a rigid deck cut to two or more spans (:func:`_combined`),
+   or a plate running on over the ground past its walls
+   (:func:`_carries_ground`).
+   ONE bridge alone is no such frame, however many roads pass under it (owner
+   2026-12-19T03:19Z, RULINGS 2026-12-19a: it is kept and seated flush),
+   nor are pieces side by side each over its own carriageway, nor a frame
+   an object floor reads (``airport/object_floor``: it stays the floor's,
+   walled-multibridge-frames W1; RULINGS 2026-11-19m (3)).
 2. It is TAKEN OVER only when, with the frame's placements gone and its deck
    plates paved (:func:`_paved_over`), a GENERATED deck stands on every one
    of its taxiway / runway bridges (overlapping it by ``[deck_gen]
@@ -56,7 +59,7 @@ import typing as _t
 
 import numpy as np
 import shapely
-from shapely.ops import linemerge, unary_union
+from shapely.ops import unary_union
 
 from ..classify.roles import TAXI_FAMILY
 from ..model.structures import DeckBridge, is_generated
@@ -114,22 +117,6 @@ def _apart(a: DeckBridge, b: DeckBridge, gap: float, trench=None) -> bool:
     return own is not None and both is not None and both[0].area > own[0].area + 1.0
 
 
-def _crossings(db: DeckBridge, roads) -> int:
-    """How many separate mapped roads run under bridge ``db``: the mapped
-    road / rail lines inside its ring merged end to end (a way split under
-    the deck is one road), each over a metre (``deck_generated``'s reading
-    of a road under a piece)."""
-    p = deck_polygon(db)
-    parts = [x for ln in roads if (x := ln.intersection(p)).length > 1.0]
-    if not parts:
-        return 0
-    u = unary_union(parts)
-    # one road part unions to a bare LineString, which shapely's linemerge
-    # refuses ("Cannot linemerge LINESTRING"; CYYZ 1.0.571, #2220)
-    m = linemerge(u) if u.geom_type == "MultiLineString" else u
-    return sum(1 for g in getattr(m, "geoms", [m]) if g.length > 1.0)
-
-
 def _combined(pieces: _t.Sequence[DeckBridge]) -> bool:
     """A frame COMBINING SEVERAL BRIDGES IN ONE OBJECT that cannot follow
     the real terrain (owner 2026-11-20T23:53Z, KRDU: "When a pack combines
@@ -143,13 +130,28 @@ def _combined(pieces: _t.Sequence[DeckBridge]) -> bool:
     return len(spans) >= 2 and any(p.family != "road" for p in pieces)
 
 
-def _multibridge_frames(decks: _t.Sequence[DeckBridge], gap: float, trenches=(),
-                       roads=()) -> list[tuple[DeckBridge, ...]]:
+def _carries_ground(p: DeckBridge, gap: float) -> bool:
+    """Deck ``p`` is A BRIDGE AND TERRAIN IN ONE OBJECT (owner
+    2026-12-19T03:19Z / 03:54Z, KRDU north): past the walls of the trench it
+    spans, its plate runs on over the ground for longer than it is wide --
+    the at-grade stretch RULINGS 2026-11-18i cuts a deck at
+    (``planar/deck_span_cut``), read off the frame's own walls."""
+    got = _walled_trench(p, gap)
+    if got is None or got[0].is_empty:
+        return False
+    n = p.walls[1]
+    u0, u1 = project_span(p.ring, n)
+    a, b = project_span(got[0].convex_hull.exterior.coords, n)
+    return max(a - u0, u1 - b) * (u1 - u0) > deck_polygon(p).area
+
+
+def _multibridge_frames(decks: _t.Sequence[DeckBridge], gap: float, trenches=()
+                       ) -> list[tuple[DeckBridge, ...]]:
     """Every pack frame of ``decks`` that is a walled multi-bridge frame
     (module doc, rule 1), its bridges in ``decks`` order.  ``gap`` is
     ``[tunnel] wall_gap_m``; ``trenches`` the pack's trench objects
     (``airport/trench_objects``: a frame holding one states its walls,
-    RULINGS 2026-11-19a); ``roads`` the mapped road / rail lines (frame)."""
+    RULINGS 2026-11-19a)."""
     by: dict[str, list[DeckBridge]] = {}
     for db in decks:
         if not is_generated(db):
@@ -169,21 +171,11 @@ def _multibridge_frames(decks: _t.Sequence[DeckBridge], gap: float, trenches=(),
             continue
         if not any(p.family != "road" for p in walled):
             continue
-        if any(_apart(a, b, gap, trench) or _apart(b, a, gap, trench)
-               for a, b in itertools.combinations(walled, 2)) \
-                or any(_crossings(p, roads) >= 2 for p in walled):
+        if any(p.family != "road" and _carries_ground(p, gap) for p in walled) \
+                or any(_apart(a, b, gap, trench) or _apart(b, a, gap, trench)
+                       for a, b in itertools.combinations(walled, 2)):
             out.append(tuple(pieces))
     return out
-
-
-def _road_lines(airport) -> list:
-    """Every mapped road / rail way that is no bridge, as a frame line."""
-    from shapely.geometry import LineString
-
-    from .structure_underpass import is_bridge
-    return [LineString(w.points) for w in getattr(airport, "osm_ways", ()) or ()
-            if len(w.points) >= 2 and not is_bridge(w)
-            and any((w.tags or {}).get(k) for k in ("highway", "railway"))]
 
 
 def _pieces(decks) -> int:
@@ -313,7 +305,7 @@ def _takeovers(objects, cache, classification, airport, law, ground=None, trench
     decks, _n = deck_bridges(mine, cache, classification, airport, law, trenches,
                              ground=ground)
     frames = _multibridge_frames(decks, float(law.tables.structures.tunnel.wall_gap_m),
-                                trenches, _road_lines(airport))
+                                trenches)
     if not frames:
         return (), []
     gone = {m for fr in frames for m in fr[0].members}

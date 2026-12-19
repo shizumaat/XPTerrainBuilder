@@ -37,6 +37,7 @@ from shapely.strtree import STRtree
 from ..geom import exact
 from ..geom.slope_pad import slope_witness
 from ..geom.route_over_pad import RouteWitness
+from ..geom.outline_pads import TAG, is_addition
 from ..geom import cluster_building_evidence, cluster_outlines, pad_shade_extra
 from ..law import Law
 from ..geom.base_slab import pad_shades, registered_faces
@@ -109,7 +110,7 @@ _AIRSIDE_MEMO: list[tuple[int, _t.Any, _t.Any]] = []
 def cluster_polys(airport: Airport | None, min_m2: float = 0.0,
                   law_touch: float | None = None, airside=None,
                   bridge_m: float = 0.0, admission=None, slab_law=None,
-                  slope=None) -> list[tuple[str, _t.Any, Polygon]]:
+                  slope=None, outline=None) -> list[tuple[str, _t.Any, Polygon]]:
     """§30 (4): each CLUSTER carried on ``Airport.clusters``
     (``planar/cluster.py``, computed once at load beside the pack
     partition and the groups) with its FOOTPRINT UNION as one plan
@@ -136,7 +137,11 @@ def cluster_polys(airport: Airport | None, min_m2: float = 0.0,
 
     ``constraints`` may not import ``planar`` (the layering twin), which
     is why the derivation travels on the airport and only its GEOMETRY
-    is taken here."""
+    is taken here.
+
+    ``outline`` (an ``outline_pads.OutlineArm``) appends the group outline
+    additions the mint made (spec group-pads-respec R4): their pads are their
+    clusters' by provenance (``constraints/group_pads``)."""
     cl = getattr(airport, "clusters", None) or ()
     NO_OUTLINE.clear()
     if not cl or airport is None:
@@ -144,7 +149,7 @@ def cluster_polys(airport: Airport | None, min_m2: float = 0.0,
     touch = float(law_touch) if law_touch is not None else 0.0
     got = counts = None
     akey = (id(airside), min_m2, float(bridge_m), admission, slab_law,
-            None if slope is None else float(slope[1]))
+            None if slope is None else float(slope[1]), id(outline))
     for k, ap, t0, cached in _POLY_MEMO:
         if k == id(airport) and ap is airport and t0 == (touch, akey):
             got, counts = cached, {}
@@ -183,7 +188,8 @@ def cluster_polys(airport: Airport | None, min_m2: float = 0.0,
             # owner RULINGS 2026-10-19w: the SAME slope pads the mint gave
             slope=slope,
             # owner RULINGS 2026-11-19k (2): the SAME route guard
-            routes=RouteWitness(airport))
+            routes=RouteWitness(airport),
+            outline=outline)
         _POLY_MEMO.append((id(airport), airport, (touch, akey), got))
         del _POLY_MEMO[:-2]
     if counts.get("no_rings"):
@@ -251,6 +257,24 @@ def _base_ref(ref: object) -> str:
     return unit_ref_of(base)
 
 
+_OUTLINE_MEMO: list = []
+
+
+def _outline(planar: PlanarMap, law: Law, airport: Airport | None):
+    """The mint's outline-addition arm (``model/outline_pad``) around
+    this map's airside faces, once per map; ``None`` when unarmed."""
+    from ..model.outline_pad import armed, outline_arm
+    if airport is None or not armed(law):
+        return None
+    for pm, ap, got in _OUTLINE_MEMO:
+        if pm is planar and ap is airport:
+            return got
+    got = outline_arm(airport, law, airside_union(planar, law), airport.frame.entry())
+    _OUTLINE_MEMO.append((planar, airport, got))
+    del _OUTLINE_MEMO[:-2]
+    return got
+
+
 def _face_map(planar: PlanarMap, law: Law, airport: Airport | None,
               min_m2: float
               ) -> "tuple[dict[str, list[int]], dict[str, list[str]], dict[str, tuple[int, ...]]]":
@@ -283,7 +307,8 @@ def _face_map(planar: PlanarMap, law: Law, airport: Airport | None,
         None if bool(law.tables.structures.placement.pad_airside_clip)
         else airside_union(planar, law), _bridge_m(law),
         pad_admission(law), base_slab_law(law),
-        slope_witness(airport, law))       # 19w: the mint's own slope pads
+        slope_witness(airport, law),       # 19w: the mint's own slope pads
+        _outline(planar, law, airport))    # the mint's outline additions
     # §16g (10) (11) A PIECE THE MINT NEVER PADDED IS NOT A PAD.  The
     # mint drops every piece under ``[building_pad] min_area_m2``
     # (``classify/evidence._pads``), so a 7 m2 sliver of a cluster's
@@ -374,9 +399,17 @@ def pad_cluster_mismatch(planar: PlanarMap, law: Law,
     _to_xy, to_ll = (airport.frame.transformers() if airport is not None
                      else (None, None))
     # a LOWER LEVEL (RULINGS 2026-10-19ai) is the same building's pad here:
-    # the object is one shape on two levels, never a cluster spanning pads
-    polys = {int(q[0]): (unit_ref_of(plane_origin_ref(_base_ref(q[1]))), q[3])
-             for q in _pad_polys(planar, law)}
+    # the object is one shape on two levels, never a cluster spanning pads;
+    # so are the pieces one group's stamp names (owner RULINGS 2026-12-15b
+    # (1): ONE pad per group -- a door piece and its body beyond the
+    # airport gate, spec pack-pads-beyond-gate-20261215 R2)
+    stamp = dict(getattr(planar, "pad_groups", None) or {})
+
+    def _pad_of(ref: str) -> str:
+        own = unit_ref_of(plane_origin_ref(_base_ref(ref)))
+        g = stamp.get(own)
+        return own if g is None else f"group:{g}"
+    polys = {int(q[0]): (_pad_of(q[1]), q[3]) for q in _pad_polys(planar, law)}
 
     def _at(fid: int) -> tuple[float | None, float | None]:
         q = polys.get(fid)
@@ -585,6 +618,16 @@ def _plane_groups(planar: PlanarMap, law: Law, airport: Airport | None,
         stem = _piece_stem(cid)
         if stem is not None:
             base_of.setdefault(stem, []).append(cid)
+    # spec group-pads-respec R5 (13d/13f: one height per group): an outline
+    # ADDITION ``<cid>/+<k>`` is a piece of its cluster too, whether the
+    # root is the plain ``<cid>`` or its pieces ``<cid>/<k>``
+    for cid in faces:
+        if is_addition(cid):
+            stem = str(cid).split(TAG, 1)[0]
+            cids = base_of.setdefault(stem, [])
+            cids.append(cid)
+            if stem in faces and stem not in cids:
+                cids.insert(0, stem)
     for stem, cids in base_of.items():
         if len(cids) < 2:
             continue

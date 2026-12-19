@@ -31,7 +31,7 @@ from shapely.strtree import STRtree
 
 from ..classify.open_default import DEFAULT_ROAD_KEY, DEFAULT_ROAD_PLATE
 from ..classify.reachability import SERVICE_LANE_KEY
-from ..classify.roles import Classification, is_late_cell, is_pad_road_cell
+from ..classify.roles import Classification, is_late_cell, is_osm_ribbon, is_pad_road_cell
 from ..geom.containment import sets_inside_one_ring
 from ..geom.proportions import inscribed_width_m
 from ..law import Law
@@ -47,6 +47,7 @@ from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
 from .road_yield import road_carriageways, rsa_carriageways
+from .seam_carry import carries, centre_lines, graticule_xy
 from .terrain_edge import EdgeReport, road_edges
 from .upper_level import off_floor, past_wall
 from .pad_cut import (_drop_rim_midpoints, _renode_counts, _SHARED_TIE_DP,
@@ -62,9 +63,11 @@ from .fill_bank import fill_bank_pieces
 from .stack_ground import bridge_corridor_lines, deck_end_road_zone, stack_ground_pieces
 from .agp_ground import agp_ground_pieces
 from .pit_bank import banked_floors, pit_bank_pieces
+from .portal_foot import foot_cells, portal_foot_pieces
 from .deck_skirt import deck_skirt_pieces, is_deck_skirt_ref
 from .ground_chords import near_any, road_ground_densifier
-from ..model.planar import (ROAD_ROLES, is_agp_ground_ref, is_pit_bank_ref,
+from ..model.planar import (RUNWAY_ZONE_PREFIX, ROAD_ROLES, is_agp_ground_ref,
+                            is_collar_ref, is_pit_bank_ref,
                             is_stack_apron_ref, is_stack_ground_ref)
 from ..airport.old_dem_fill import fill_model_of
 
@@ -320,22 +323,22 @@ def _yards_with_a_level(cells: tuple, reg: Registries, counts: dict) -> tuple:
 def build_arrangement(airport: Airport, classification: Classification,
                       law: Law, grid_m: float | None = None, *,
                       level_b: float | None = None,
-                      level_seeds: _t.Sequence = (),
                       shells: _t.Sequence = (),
                       floors: _t.Sequence = (),
-                      decks: _t.Sequence = ()) -> Arrangement:
+                      decks: _t.Sequence = (),
+                      seat=None) -> Arrangement:
     """Regions + breakline sources -> ONE noded arrangement, with the
     registries its passes mint (:attr:`Arrangement.registries`).
     ``level_b``: the airport's object-stated level-B depth
     (``planar/level_depth.airport_level_b``), which arms the covered reach
-    read (``planar/reach_under_covers``); ``level_seeds`` the units whose
-    walls stand a storey under their zero (``planar/level_regions``), whose
-    lower levels take the unreachable pieces they touch; ``shells`` the
-    storey shells (``planar/storey_pad``), whose pads the block planner
-    holds and splits at their storeys; ``floors`` the object floors
+    read (``planar/reach_under_covers``); ``shells`` the storey shells
+    (``planar/storey_pad``), whose pads the block planner holds and carves
+    their kerbs from; ``floors`` the object floors
     (``airport/object_floor``), whose walled pits' open edges take a bank
     (``planar/pit_bank``); ``decks`` the hard decks, whose banks blend out
-    over the ground round them (``planar/deck_skirt``)."""
+    over the ground round them (``planar/deck_skirt``); ``seat`` the one
+    seat's groups (``airport/group_routing.seat_plan``), whose underside
+    levels slice the pads (``planar/low_slices``)."""
     reg = Registries()
     grid = grid_m if grid_m is not None else \
         law.tables.emit.identity.min_distinct_spacing_m
@@ -436,6 +439,10 @@ def build_arrangement(airport: Airport, classification: Classification,
             2.0 * input_quantum_m(law)):
         regions.append(Region("graded_strip", ref, g, None, None,
                               role_side(law, "graded_strip"), "zone"))
+    # spec katl-portal-foot-review-20261209 R2: the deck's edge on a portal
+    # in a cut's plan has a foot, graded ground on the DEM (``portal_foot``)
+    if getattr(airport, "cut_portals", ()):
+        _portal_feet(airport, classification, law, cells, ribbon_cells, regions)
     # #1971 v2 §3.2: a deck stack's ground (its caps, the ground under its
     # decks and round their ends) is graded ground of its own
     if getattr(airport, "deck_stacks", ()):
@@ -559,16 +566,24 @@ def build_arrangement(airport: Airport, classification: Classification,
         # from the FINAL pad polygon (after the 23a cut and the 28b
         # terrace), so no airside vertex is created or moved
         from .group_up import upper_pad_reads
+        from ..classify.outline_cells import addition_refs
         from .platform import platform_split
         pad_regions, _plat = platform_split(base_regions, pad_regions, law,
                                             float(grid),
                                             getattr(airport, "dem", None),
                                             airport=airport, reg=reg,
                                             storey=_storey_lots(cells),
-                                            seeds=level_seeds, shells=shells,
+                                            shells=shells,
                                             upper=upper_pad_reads(cells),
-                                            past=past)
+                                            past=past, seat=seat,
+                                            adds=addition_refs(cells))
         _pad_clip.update(_plat)
+        # spec group-pads-respec R8: no group outline addition is planned
+        from ..model.outline_pad import fronting
+        _front = fronting(cells, reg)
+        _pad_clip["outline_pads_fronting"] = len(_front)
+        if _front:
+            _pad_clip["outline_pads_fronting_refs"] = " ".join(_front)
         _store_floor_yards(cells, reg)
         # #2279 step 2: a unit's landside kerb line on its block
         from .kerb_frontage import publish_kerbs
@@ -598,6 +613,11 @@ def build_arrangement(airport: Airport, classification: Classification,
         base_regions, _plateau = plateau_cut(base_regions, pad_regions, law,
                                              airport, float(grid), reg=reg)
         _pad_clip.update(_plateau)
+        # RULINGS 2026-12-09n (owner choice B): a wall-enclosed apron that
+        # rises to its door is its own faces (``planar/walled_cut``)
+        from .walled_cut import walled_cut
+        base_regions, _walled = walled_cut(base_regions, law, airport, float(grid))
+        _pad_clip.update(_walled)
         # owner RULINGS 2026-11-10a (2) (#1950): a lot at a retaining wall's
         # foot steps down from the held pad it meets at a declared KERB
         # (``planar/foot_kerb``), cut out of the lot here
@@ -665,6 +685,15 @@ def build_arrangement(airport: Airport, classification: Classification,
     lines.extend(s.line for s in sources)
     bands = seam_bands(airport, regions, law.tables.emit.seam.half_width_m)
     lines.extend(LineString(b.exterior.coords) for b in bands)
+    # owner RULINGS 2026-12-11: a structure cut or airside pavement (#1645)
+    # crossing a band is split AT the graticule line, so its faces carried
+    # through the band end on it in each tile's piece (``planar/seam_carry``)
+    _carried = carries(law, reg.held)
+    _centre = centre_lines(airport, bands, [
+        g for g in [r.polygon for r in regions if _carried(r)]
+        + [Polygon(c.ring, c.holes) for c in ribbon_cells if _carried(c)]
+        if g.is_valid and not g.is_empty], law)
+    lines.extend(_centre)
     # #2065 A3 rule 6: a graded bridge end's corridor CUTS the faces it
     # crosses (its sides and a cross line every sample step), so a cell it
     # runs over (a groundside lot with no vertex in the corridor) carries
@@ -713,6 +742,14 @@ def build_arrangement(airport: Airport, classification: Classification,
                                                   own_pad_coords,
                                                   float(grid) if keeps else 0.0)
     _pad_clip["rim_midpoints_dropped"] = _dropped_mid
+    # #1645: the pads the airside holds are split at the tile line too, in
+    # THIS pass, so a pad still moves no airside node
+    _pad_centre = centre_lines(airport, bands, [
+        g for g in (r.polygon.difference(air) for r in pad_regions if _carried(r))
+        if not g.is_empty], law)
+    pad_lines.extend(_pad_centre)
+    tile_line = (unary_union([*_centre, *_pad_centre]).buffer(float(grid))
+                 if _centre or _pad_centre else None)
     if pad_lines:
         noded = shapely.unary_union(
             unary_union([noded_a, *pad_lines]), grid_size=grid)
@@ -746,7 +783,7 @@ def build_arrangement(airport: Airport, classification: Classification,
             ribbon_cells, noded, noded, [], regions, bands, law, keeps,
             float(grid), _ring_lines_of, _pad_clip, reg, air_nodes=air_nodes,
             cut=covered_cut_taken(airport, law, pad_regions, reg),
-            walls=getattr(airport, "wall_shade", None))
+            walls=getattr(airport, "wall_shade", None), tile_line=tile_line)
         if frozen is not None:
             _pad_clip.update({f"ribbon_{k}": v for k, v in _renode_counts(
                 nodes_b, _node_coords(noded),
@@ -760,7 +797,8 @@ def build_arrangement(airport: Airport, classification: Classification,
         air_f if frozen is not None else None,
         base_order[0] if frozen is not None else None,
         base_order[1] if frozen is not None else None, reg=reg,
-        air_nodes=air_nodes, walls=getattr(airport, "wall_shade", None))
+        air_nodes=air_nodes, walls=getattr(airport, "wall_shade", None),
+        tile_line=tile_line)
     if frozen is not None:
         # 30aa rule 10 / 30z (1) AT THE DERIVATION SITE: the airside's own
         # vertex set (aircraft pavement + pads) with the ribbons against the
@@ -783,6 +821,29 @@ def build_arrangement(airport: Airport, classification: Classification,
 #: Two overlaps within this many m² of each other are ONE overlap (a tie).
 CLAIM_TIE_M2 = 1e-6
 CLAIM_CONTAIN_M = 1e-3
+
+
+def _portal_feet(airport: Airport, classification: Classification, law: Law,
+                 cells, ribbon_cells, regions: "list[Region]") -> None:
+    """Append the portals' wall feet (``planar/portal_foot``) to
+    ``regions``: beside every standing cell but the ribbons, off every other
+    region, ribbon and keep-out but the portals' own plans (R1's)."""
+    from ..airport.cut_portal import plan_rings
+    portals = tuple(airport.cut_portals)
+    own = set(plan_rings(portals))
+    polys = [Polygon(c.ring, c.holes) for c in cells]
+    polys = [g if g.is_valid else g.buffer(0.0) for g in polys]
+    taken = [r.polygon for r in regions] + [Polygon(c.ring, c.holes) for c in ribbon_cells] \
+        + [Polygon(k) for k in classification.keepouts if len(k) >= 3 and tuple(k) not in own]
+    grid = float(law.tables.emit.design.edge_grid_m)
+    pieces = portal_foot_pieces(
+        portals, foot_cells(cells, polys), taken,
+        law.tables.zones.adjacent_ground.groundside_cutback_m + snap_margin_m(law),
+        grid, 2.0 * input_quantum_m(law), grid)
+    for ref, g in pieces:
+        regions.append(Region("graded_strip", ref, g, None, None,
+                              role_side(law, "graded_strip"), "zone"))
+    print(f"    [portal-foot] {len(pieces)} piece(s), {sum(g.area for _r, g in pieces):.0f} m2")
 
 
 def _claiming_region(poly: Polygon, regions: "list[Region]", hits,
@@ -822,6 +883,12 @@ def _claiming_region(poly: Polygon, regions: "list[Region]", hits,
     rib = [(a, r) for a, r in cands if a >= 0.5 * poly.area and is_late_cell(r)]
     if rib and all(r.source == "zone" or is_late_cell(r) for _a, r in cands):
         return max(rib, key=lambda t: (t[0], str(t[1].ref)))[::-1]
+    # ... and a mapped ROAD from a landing's BANK it runs through
+    # (``planar/ribbons._ribbons_pass_c``'s clip; RULINGS 2026-12-12a)
+    road = [(a, r) for a, r in rib if is_osm_ribbon(r)]
+    if road and all(r.source == "zone" or is_late_cell(r) or is_collar_ref(r.ref)
+                    for _a, r in cands):
+        return max(road, key=lambda t: (t[0], str(t[1].ref)))[::-1]
     top = max(a for a, _ in cands)
     tied = [(a, r) for a, r in cands if top - a <= CLAIM_TIE_M2]
     if len(tied) > 1:
@@ -844,7 +911,7 @@ def _innermost(tied: "list[tuple[float, Region]]"
         others = [i for i in range(n) if i != j]
         hit = sets_inside_one_ring([rings[j]], [rings[i] for i in others],
                                    CLAIM_CONTAIN_M)
-        for i, h in zip(others, hit):
+        for i, h in zip(others, hit, strict=True):
             inside[i][j] = h
     keep = [tied[j] for j in range(n)
             if not any(inside[i][j] and not inside[j][i]
@@ -920,7 +987,7 @@ def _holds_a_face(hole: Polygon, faces: list[tuple[Polygon, Region]],
 
 
 def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
-                  width_max: float = 0.0
+                  width_max: float = 0.0, tile_line=None
                   ) -> tuple[list[tuple[Polygon, Region]], int]:
     """THE SLIVER MERGE (RULINGS 2026-09-08d (4a); spec heca-v1-parity §4 /
     §6.3): a face under ``area_max`` (``(identity.min_distinct_spacing_m ×
@@ -947,7 +1014,11 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
     the sliver the weld exists to prevent, read after the noding.  The
     inscribed circle is computed only for a face whose mean width
     (``2A/P``) is already under twice the bound, so the pass costs
-    nothing on the faces that are not candidates."""
+    nothing on the faces that are not candidates.
+
+    ``tile_line``: the graticule lines carried faces are split at
+    (``seam_carry.centre_lines``), widened by the grid — two faces meeting
+    ON one belong to two tiles and are never one face (#1645)."""
     if (area_max <= 0.0 and width_max <= 0.0) or len(faces) < 2:
         return faces, 0
 
@@ -975,7 +1046,10 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
             pj, rj = keep[j]
             if rj.role != region.role or rj.ref != region.ref:
                 continue
-            shared = poly.boundary.intersection(pj.boundary).length
+            run = poly.boundary.intersection(pj.boundary)
+            shared = run.length
+            if tile_line is not None and shared > 0.0 and tile_line.contains(run):
+                continue
             if shared > best_len:
                 best, best_len = j, shared
         if best is None or best_len <= 0.0:
@@ -1087,6 +1161,13 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
         thawed = _thawed(poly)
         stepped = slot is not None and not slot.is_empty and \
             poly.intersection(slot).area >= 0.5 * poly.area
+        # #2434 (lane l2434b): a RUNWAY zone sliver is never a groundside
+        # face's — the strip tie reads every vertex inside the zone-2 half
+        # width against the runway edge, and a road there holds the road's
+        # law, not the strip's (KTEX 09/27: a 1.9 m sliver between a
+        # shoulder and the narrower RSA edge welded into a service road
+        # 1.4 km long, 0.6 m over the shoulder edge 2 m away); the DEM owns it
+        runway_zone = str(region.ref).startswith(RUNWAY_ZONE_PREFIX)
         key = shapely.normalize(poly).wkb if hosts_seen is not None else None
         want = hosts_seen.get(key) if (hosts_seen is not None and frozen is not None) else None
         for j in tree.query(poly, predicate="intersects"):
@@ -1095,7 +1176,7 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
                 continue
             pj, rj = keep[j]
             if rj.role in refused or (thawed and rj.role in hosts) or \
-                    (stepped and rj.side == "groundside"):
+                    ((stepped or runway_zone) and rj.side == "groundside"):
                 continue
             try:
                 shared = poly.boundary.intersection(pj.boundary).length
@@ -1326,19 +1407,10 @@ def seam_bands(airport: Airport, regions: list[Region], half_width_m: float
     n = max(2, int((max(xmax - xmin, ymax - ymin)) / 25.0) + 1)
 
     def _xy_at(lon: float, lat: float) -> tuple[float, float]:
-        """The frame point that COMES BACK as ``(lat, lon)``.
-
-        ``to_ll(to_xy(...))`` is not the identity — measured at SPLP the
-        meridian round-trips 0.0237 m east, growing to 0.0287 m over 1.1 km
-        of latitude (13an).  The band's edges are a statement about the
-        EMITTED frame (the mesh's tile border sits at the exact graticule
-        value), so they are specified there: one Newton step against the
-        round trip, which the smoothness of the bias closes to well under a
-        millimetre.
-        """
-        x, y = to_xy(lon, lat)
-        la2, lo2 = to_ll(x, y)
-        return to_xy(lon - (lo2 - lon), lat - (la2 - lat))
+        """The frame point that COMES BACK as ``(lat, lon)`` (the band's
+        edges are a statement about the EMITTED frame, 13an;
+        ``seam_carry.graticule_xy``)."""
+        return graticule_xy(to_xy, to_ll, lon, lat)
 
     def _band(pairs: list[tuple[float, float]], along_lon: bool) -> Polygon:
         """``pairs`` are the (lon, lat) samples ON the graticule line."""

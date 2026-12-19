@@ -94,6 +94,7 @@ from ..constraints import runway_end_report as _end_report
 from .frontage_publication import terminal_frontage_records
 from .underside_publication import underside_records
 from .storey_publication import storey_shell_records
+from .wing_wall_joints import retaining_levels, wing_wall_joints, wing_walls
 from .upper_pad_publication import upper_pad_records
 from ..constraints.contiguity import road_station_caps
 from ..constraints.eat import eat_rects as _eat_rects
@@ -135,13 +136,14 @@ from ..constraints.shoulder_crossing import crossed_shoulder_caps
 from ..constraints.runway_profile import crown_drops, runway_half_widths
 from ..constraints.runway_yield import RunwayCap as _RunwayCap
 from ..constraints.runway_yield import TaxiYield as _TaxiYield
+from ..geom.exact import dist
 from ..constraints.seams import seam_pin_z
 from ..constraints.stretches import stretches
 from ..constraints.taxi import taxi_pair_routes
 from ..constraints.transverse import axes
 from ..law import Law
 from ..constraints.cluster_pad import pad_cluster_mismatch as _pad_cluster_mismatch
-from ..constraints.pad_relief import pad_relief_offsets
+from ..constraints.pads import solved_relief_offsets
 from ..model.airport import Airport
 from ..model.planar import PlanarMap
 from ..planar.cluster import deck_shades as _deck_shades
@@ -149,7 +151,7 @@ from ..solve.ground_band import ground_envelope
 from ..model.end_area import end_area_lengths
 from ..model.threshold_datum import threshold_datums
 
-__all__ = ["end_profile_yields", "gap_pieces", "pad_touch", "late_stage", "car_lot_terraces",
+__all__ = ["end_exemptions", "end_profile_yields", "gap_pieces", "pad_touch", "late_stage", "car_lot_terraces",
            "publication", "face_tags", "lifted_caps", "LIFTED_CAP_TAG",
            "RAMP_ROLES", "TAXI_YIELD_CAP_TAG", "TAXI_YIELD_REF_TAG"]
 
@@ -182,10 +184,28 @@ SERVICE_LANE_TAG = "o4_service_lane"
 RAMP_ROLES = ("tunnel_ramp", "door_ramp", "wall_corridor_ramp", "garage_ramp")
 
 
+
+def _letter_cap_t(law: Law, role: str, letter: str | None) -> float | None:
+    """The taxi letter's own transverse cap (the table's, no yield)."""
+    from ..law.tables import role_cap
+    rc = role_cap(law, role, None, letter)
+    return None if rc is None else float(rc.transverse)
+
 def _neck_pairs(planar: PlanarMap, law: Law) -> list:
     """``pipeline/lot_neck.neck_pair_bounds`` (bound late: one reader)."""
     from .lot_neck import neck_pair_bounds
     return neck_pair_bounds(planar, law)
+
+
+def wide_pair_bounds(planar: PlanarMap) -> list[list[_t.Any]]:
+    """THE WIDE PLACES' PUBLISHED PAIRS (sidecar ``wide_place_pairs``, owner
+    RULINGS 2026-12-12o; ``PlanarMap.wide_pairs``, minted by
+    ``pipeline/wide_place``), the record of ``lot_neck.neck_pair_bounds``:
+    ``[[lat, lon], [lat, lon], bound m]`` -- LAW INPUT for the in-build verify
+    and the census, which read it before the road's frame: no direction."""
+    V = planar.vertices
+    return [[[*V[a].key[:2]], [*V[b].key[:2]], round(g * dist(V[a].xy, V[b].xy), 4)]
+            for (a, b), g in sorted(planar.wide_pairs.items())]
 
 
 def lifted_caps(planar: PlanarMap, law: "Law | None" = None) -> dict[int, float]:
@@ -503,7 +523,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
     for k, a in enumerate(axes(planar, law)):
         ax_out.append([[ll[v] for v in a.vertices], a.cap_l, a.cap_t, k,
                        bool(a.is_service)])
+    # a stretch whose TRANSVERSE cap yielded (an unrouted page on lidar,
+    # RULINGS 2026-12-09m) publishes it as a fifth member; every other
+    # stretch is the letter's, read off ``code_letter`` as before
+    _t_role = law.tables.precedence.taxi_family.members[0]
     st_out = [[[ll[v] for v in s.vertices], s.cap_l, s.code_letter, s.ref]
+              + ([s.cap_t] if s.cap_t != _letter_cap_t(law, _t_role, s.code_letter) else [])
               for s in stretches(planar, law).items]
     drops = [[ll[v][0], ll[v][1], d] for v, d in
              sorted(crown_drops(planar, law, airport, z).items())]
@@ -613,7 +638,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
                  _mean_caps.get(rw.id),
                  # slots 20 / 21: each end's THRESHOLD height over the end,
                  # the approach surface's datum (``model.threshold_datum``)
-                 *(round(v, 3) for v in threshold_datums(rw))]
+                 *(round(v, 3) for v in threshold_datums(rw)),
+                 # slots 22 / 23 (#2434): each end's visibility witness —
+                 # 1 the FAA "lower than 3/4 mile" column, 0 not, None not
+                 # read (``reference_code.status_of_classes``)
+                 *(None if getattr(e, "low_minima", None) is None
+                   else int(bool(e.low_minima)) for e in rw.ends)]
                 for rw in airport.runways],
             "shoulder_transverse_max":
                 float(law.ruleset.runway.shoulder_transverse_max),
@@ -647,7 +677,7 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # deck-end-anchors spec §1 / §6 (RULINGS 2026-11-03c): every
             # pack hard deck's end-line anchors — LAW INPUT for the
             # ``deck_end_flush`` census family; ``[]`` with no hard deck
-            "deck_anchors": _deck_anchor_records(planar),
+            "deck_anchors": _deck_anchor_records(planar, law),
             # 30ah (1) TAXIWAYS YIELD WITH THEIR RUNWAY (owner RULINGS
             # 2026-09-30ah (1), issue #135): per TIED taxi-family face the
             # cap it was priced at, its table cap and the runway that
@@ -760,6 +790,8 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # THE ROAD LEAVING A LOT (owner RULINGS 2026-11-25e (2), #2283):
             # LAW INPUT -- every lot pair the road law prices, with its bound
             "lot_neck_pairs": _neck_pairs(planar, law),
+            # a wide place with no direction (2026-12-12o), the same record
+            "wide_place_pairs": wide_pair_bounds(planar),
             # §37 (9) THE COVERAGE-EDGE JOIN (owner RULINGS 2026-09-13be):
             # ``[lat, lon, the CORE ribbon's altitude just outside]`` per
             # pinned road vertex.  LAW INPUT — the census's
@@ -828,10 +860,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # LEVEL PLANE, and without this the reader would report every
             # such pad as a plane-residual row.  Empty list = no pad
             # carries a target, which is every airport whose objects are
-            # authored flat-footed and the law disarmed.
+            # authored flat-footed and the law disarmed.  ONLY the targets
+            # the solve used (``pads.solved_relief_offsets``): a pad held
+            # flat at its datum publishes none.
             "pad_relief": [[ll[v][0], ll[v][1], round(o, 4)]
-                           for v, o in sorted(pad_relief_offsets(planar, law,
-                                                                 airport).items())],
+                           for v, o in sorted(solved_relief_offsets(planar, law,
+                                                                    airport).items())],
             # THE END-AROUND TAXIWAY RECTS (spec §36): one record per
             # ACCEPTED rect — its end, its runway, its regulation value and
             # the vertices it pinned, read off the FINAL constraint set so
@@ -862,10 +896,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # #1903 (owner 2026-11-06): each trench object whose own floor is
             # the cut over its footprint — REPORT ONLY (``tools/drawn_check``
             # claims its objects as CUT sites)
-            "object_floors": object_floors(planar, airport, law),
+            "object_floors": object_floors(planar, airport, law, z),
             # 2120-W3 G1: each retaining wall's footprint -- the drawn gate
             # reads no road sample inside it (its fill or slot, 13t / 16n)
             "retaining_walls": retaining_walls(airport),
+            # #2099: the wing walls' plans, feet and tops
+            "wing_walls": wing_walls(planar, law, z),
             "free_bridges": bridge_rows(planar, airport, law, agp_report),
             # THE JETWAY STRIPS (owner RULINGS 2026-09-18t Q3; jetway-strip
             # spec §2 (6)): per strip its pad, its ONE level, its riders,
@@ -883,10 +919,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
     return _doc
 
 
-def _deck_anchor_records(planar: PlanarMap) -> list[dict]:
-    """The sidecar ``deck_anchors`` (``constraints/deck_anchor.sidecar_records``)."""
+def _deck_anchor_records(planar: PlanarMap, law: Law) -> list[dict]:
+    """The sidecar ``deck_anchors`` (``constraints/deck_anchor.sidecar_records``)
+    and a pack-deck trench's plates' (``trench_publication``, #2396 E5)."""
     from ..constraints.deck_anchor import sidecar_records
-    return sidecar_records(planar)
+    from .trench_publication import anchor_records
+    return sidecar_records(planar) + anchor_records(planar, law)
 
 
 def _plateau_rings(planar: PlanarMap, law: Law) -> dict[str, list]:
@@ -1044,31 +1082,45 @@ def end_profile_yields(planar: PlanarMap, law: Law, airport: Airport) -> list[li
     return [list(to_ll(*planar.vertices[v].xy)) for v in sorted(vs)]
 
 
-def gap_pieces(cut: _t.Mapping[str, _t.Any] | None,
-               cells: _t.Iterable = ()) -> list[dict[str, _t.Any]]:
-    """Sidecar ``gap_pieces`` (spec §55 (4)): one record per PART of a cut
-    gap piece — ``ref, kind, m2``, the piece's level ``groups`` and its
-    ``stations`` by class, and the stations the floors merged
-    (``conflicts_merged``) — from ``pipeline/late_stage``'s cut report
-    (``None``: no last stage ran); and (spec §59 (4) row 17) one record per
-    piece classed APRON — ``ref`` ``gapapron:<j>``, ``kind`` ``apron``, its
-    area, the ``gap_ref`` it would have carried and the class's evidence —
-    from the classification's ``cells`` (the cut never sees it).  An airport
-    with no gap piece carries no such key."""
-    from ..model.planar import is_gap_apron_ref
+def end_exemptions(planar: PlanarMap, law: Law, airport: Airport) -> dict[str, list]:
+    """The sidecars the strip and end readers withdraw their rows under —
+    ``road_cap_governs`` (owner RULINGS 2026-10-02ag (2), #100: the
+    vertices the strip tie is withdrawn under), ``end_profile_yields``
+    (2026-10-15j, :func:`end_profile_yields`) and ``natural_shore`` (the
+    §37 (11) (7) wedges) — each only when non-empty.  ONE writer for the
+    build's emit and the replay's emit and verify (#2434, lane l2434b: the
+    replay's verify read none of them and overcounted ``strip_transverse``
+    under a road)."""
+    from ..law.tables import airside_stage_roles
+    to_ll = airport.frame.transformers()[1]
+    out: dict[str, list] = {}
+    rc = planar.road_cap_vertices(airside_stage_roles(law))
+    if rc:
+        out["road_cap_governs"] = [list(to_ll(*planar.vertices[v].xy)) for v in sorted(rc)]
+    lip = end_profile_yields(planar, law, airport)
+    if lip:
+        out["end_profile_yields"] = lip
+    wedges = getattr(planar, "natural_shore_wedges", ()) or ()
+    if wedges:
+        out["natural_shore"] = [[list(to_ll(x, y)) for x, y in ring] for ring in wedges]
+    return out
+
+
+def gap_pieces(cells: _t.Iterable) -> list[dict[str, _t.Any]]:
+    """Sidecar ``gap_pieces``: one record per pack pavement piece (``ref``,
+    ``kind`` ``lot`` or ``road`` -- its class, ``classify/lot_evidence`` --
+    and its area), and (spec §59 (4) row 17) one per piece classed APRON —
+    ``ref`` ``gapapron:<j>``, ``kind`` ``apron``, its area, the ``gap_ref`` it
+    would have carried and the class's evidence — from the classification's
+    ``cells``.  An airport with no gap piece carries no such key."""
+    from ..model.planar import is_gap_apron_ref, is_gap_ref
     out: list[dict[str, _t.Any]] = []
-    for pc in (cut or {}).get("pieces", ()):
-        for p in pc["parts"]:
-            out.append({"ref": p["ref"], "kind": p["kind"], "m2": p["m2"],
-                        "piece": pc["ref"], "groups": pc["groups"],
-                        "knives": pc["knives"], "stations": dict(pc["stations"]),
-                        "conflicts_merged": [
-                            {"ring": m["ring"], "cls": m["cls"], "z": m["z"],
-                             "xy": list(m["xy"]), "group": m["group"],
-                             "into_group": m.get("into_group")}
-                            for m in pc["conflicts_merged"]]})
     for c in cells:
-        if is_gap_apron_ref(getattr(c, "ref", "")):
+        ref = getattr(c, "ref", "")
+        if is_gap_ref(ref):
+            out.append({"ref": ref, "kind": "lot" if c.role == "parking_lot" else "road",
+                        "m2": round(float(c.evidence["area_m2"]), 1)})
+        elif is_gap_apron_ref(ref):
             ev = c.evidence
             out.append({"ref": c.ref, "kind": "apron",
                         "m2": round(float(ev["area_m2"]), 1), "gap_ref": ev["gap_ref"],
@@ -1193,7 +1245,6 @@ def terrace_joints_ll(planar: PlanarMap, law: Law,
     from .kerb_publication import kerb_wall_joints
     out.extend(kerb_wall_joints(planar, law, z))
     # #2099 G4 W: a ramp wing's walls are its step
-    from .wing_wall_joints import wing_wall_joints
     out.extend(wing_wall_joints(planar, law, z))
     # 19i (#951): the band's riser against a road below it
     from .band_road_wall import band_road_wall_joints
@@ -1486,12 +1537,8 @@ def channel_facilities(planar: PlanarMap, law: Law,
     and ``crest_parts_m`` are what the solve actually produced.
     ``datum_source`` names which of §45 (3)'s three the floor came from,
     so a ``--refresh-data dem`` moving a site from (iii) to (ii) shows up
-    in the sidecar with no law change.  A visible cut's channel adds
-    ``ledge_pins`` ``[[lat, lon, z], ...]`` and ``member_feet`` ``[[lat, lon,
-    authored y, placement id, kind], ...]`` (spec object-gate-member-floors
-    §4.6; a ledge foot whose crest vertex a governed cell shares is
-    ``unmet``) — the drawn gate's FEET row — and its exit ramps ``ramps``
-    (#2127 R3, :func:`_ramps`)."""
+    in the sidecar with no law change.  A channel adds its exit ramps
+    ``ramps`` (#2127 R3, :func:`_ramps`)."""
     out: list[dict[str, _t.Any]] = []
     chans = getattr(planar, "channels", ())
     if not chans:
@@ -1530,8 +1577,6 @@ def channel_facilities(planar: PlanarMap, law: Law,
             "crest_parts_m": sorted({round(v, 2) for v in c_zs}),
             "crest_count": len(wvs),
             "notes": list(c.notes)})
-        if airport is not None and getattr(c, "member_feet", ()):
-            out[-1].update(_member_feet(planar, law, c, airport.frame.transformers()[1]))
         if airport is not None and getattr(c, "ramps", ()):
             out[-1]["ramps"] = _ramps(c, airport.frame.transformers()[1])
     return out
@@ -1549,25 +1594,6 @@ def _ramps(c, to_ll) -> list[dict]:
                                     for x, y, z in r.stations],
                     "ring_ll": [[round(v, 8) for v in to_ll(x, y)] for x, y in r.ring]})
     return out
-
-
-def _member_feet(planar: PlanarMap, law: Law, c, to_ll) -> dict[str, list]:
-    """A visible cut's ``ledge_pins`` and ``member_feet`` in lat / lon
-    (:func:`channel_facilities`): a ledge foot whose nearest pin took no row
-    (``constraints/channel.ledge_pin_vertices``) is published ``unmet``."""
-    from ..constraints.channel import ledge_pin_vertices
-    met = {k for k, _z in ledge_pin_vertices(planar, law, c).values()}
-    pins = list(c.ledge_pins)
-    feet = []
-    for x, y, yy, pid, kind in c.member_feet:
-        if kind == "ledge" and pins:
-            k = min(range(len(pins)), key=lambda i: math.hypot(pins[i][0] - x, pins[i][1] - y))
-            kind = kind if k in met else "unmet"
-        la, lo = to_ll(x, y)
-        feet.append([round(la, 8), round(lo, 8), round(float(yy), 3), pid, kind])
-    return {"ledge_pins": [[*(round(v, 8) for v in to_ll(x, y)), round(float(zz), 3)]
-                           for x, y, zz in pins],
-            "member_feet": feet}
 
 
 def object_cuts(planar: PlanarMap, airport: Airport) -> list[dict[str, _t.Any]]:
@@ -1608,14 +1634,16 @@ def object_cuts(planar: PlanarMap, airport: Airport) -> list[dict[str, _t.Any]]:
 
 
 def object_floors(planar: PlanarMap, airport: Airport,
-                  law: Law | None = None) -> list[dict[str, _t.Any]]:
+                  law: Law | None = None, z: _t.Any = None) -> list[dict[str, _t.Any]]:
     """Per trench object floor (``airport/object_floor``, #1903): its id,
     the floor object and its covers, the floor's lowest z, its footprint's
     area and how far the cut stands beneath it (``clearance_m``, RULINGS
     2026-11-06d (4)) — what ``tools/drawn_check`` claims as CUT sites.  A
     deck stack's floor (#1971) adds ``"stack"`` (``model/deck_stack.
-    DeckStack.sidecar``): its decks take the DECK bar."""
+    DeckStack.sidecar``): its decks take the DECK bar.  A pack-deck trench
+    (#2396 E5) adds its plates, roof and riders (``trench_publication``)."""
     from ..airport.object_floor import owns_ground
+    from .trench_publication import floor_keys
     clear = (float(law.tables.structures.tunnel.object.floor_clearance_m)
              if law is not None else 0.0)
     stacks = {st.floor_ref: st for st in getattr(airport, "deck_stacks", ()) or ()}
@@ -1642,6 +1670,8 @@ def object_floors(planar: PlanarMap, airport: Airport,
             rec["stack"] = stacks[f.id].sidecar(to_ll, band_m=0.5 * float(
                 law.tables.structures.tunnel.object.wall_face_max_thickness_m)
                 if law is not None else 0.0)
+        if law is not None:
+            rec.update(floor_keys(f, planar, law, z, to_ll))
         out.append(rec)
     return out
 
@@ -1649,14 +1679,25 @@ def object_floors(planar: PlanarMap, airport: Airport,
 def retaining_walls(airport: Airport) -> list[dict[str, _t.Any]]:
     """Per retaining wall piece (``Airport.retaining_walls``: a retaining
     block's whole footprint, a deck block's strip along its upper face --
-    2120-W3 §2): its resource and its outline (``tools/harness/drawn_roads.
-    wall_rings``: the gate reads no road inside it)."""
+    2120-W3 §2): its resource, its outline (``tools/harness/drawn_roads.
+    wall_rings``: the gate reads no road inside it) and the levels of its top
+    and its foot (``wing_wall_joints.retaining_levels``: what its step is read from)."""
     walls = tuple(getattr(airport, "retaining_walls", ()) or ())
     if not walls or getattr(airport, "frame", None) is None:
         return []
     to_ll = airport.frame.transformers()[1]
-    return [{"resource": str(w.resource or ""), "outline_ll": _outline_ll(w.poly, to_ll)}
+    return [{"resource": str(w.resource or ""), "outline_ll": _outline_ll(w.poly, to_ll),
+             **_outline_holes(w.poly, to_ll), **retaining_levels(w, to_ll)}
             for w in walls]
+
+
+def _outline_holes(footprint, to_ll) -> dict[str, list]:
+    """``{"holes_ll": rings}``, the footprint's openings; empty with none."""
+    from shapely.geometry import Polygon
+
+    from ..geom.parts import polygon_parts_with_area
+    rings = [r for part in polygon_parts_with_area(footprint) for r in part.interiors]
+    return {"holes_ll": [o for r in rings for o in _outline_ll(Polygon(r), to_ll)]} if rings else {}
 
 
 def _outline_ll(footprint, to_ll) -> list:

@@ -14,7 +14,7 @@ cap it keeps today's seat and is listed.
 
 WHO (:func:`bridges`, read by the touch pass over its FINAL zeros): a
 touch-graph node that is a CONNECTOR (footless) or a deck body (class
-``deck`` / ``elevated``), not stacked on walls (rule (2) carries those),
+``deck`` / ``elevated``),
 TOUCHING at least two BUILDING nodes whose final zeros differ by more than
 the materiality tolerance (a carrier it does not touch is no end: EDDH
 ``luft_08__b12``, carried on a host 45 m from it, touches one building).
@@ -26,6 +26,23 @@ connector stands over it in plan (a walkway resting on its host's roof
 line reads no drawn-height contact with it, yet it is held there).  Fewer
 than two nodes, or nodes within ``float_tol_m`` of each other: nothing.
 
+A GUIDEWAY SPAN (guideway spec 2026-12-17 rule D; owner 2026-12-17T15:04Z
+"we 'slice' the rails at the edges of each station so the stations stay
+where they need to be and we then allow the rail to be tilted, and the
+piers skewed to follow the terrain"): a CUT connector the link law read as
+a guideway (``outline_links``; the verdict's ``guideway``) is one warp
+group (:func:`guideway_groups`): its bodies (the object stage's own group
+of the cut link, its supports with it, ``connector_track``) and what rides
+them.  Its NODES are the bodies of the two groups the verdict names at its
+ends (each station keeps its own zero, flat inside it, 12-14d) that share
+the span's anchor -- the authored relation of the two, as the deck warp
+reads it -- touching it in plan with their AUTHORED height spans within
+``touch_graph.VETO_M`` (the two were seated apart, so their drawn spans may
+step); one node per seat at its FINAL zero.  The rail cap, the bend and the
+pier feet are the deck warp's (``[tunnel] rail_ramp_max_grade``, 17t);
+over the cap the span keeps its seat and is listed with its end steps
+(owner 2026-12-17 call 2).
+
 Nothing here names an airport, a pack or a resource.
 """
 from __future__ import annotations
@@ -34,7 +51,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["bridges", "connector_groups"]
+__all__ = ["bridges", "connector_groups", "guideway_spans", "guideway_groups", "guideway_lines"]
 
 
 def _is_deck(b: _t.Any) -> bool:
@@ -43,7 +60,7 @@ def _is_deck(b: _t.Any) -> bool:
 
 def bridges(nodes: _t.Sequence[_t.Any], pairs: _t.Iterable[tuple[int, int]],
             body: _t.Callable[[_t.Any], _t.Any], final: _t.Callable[[int], float],
-            *, stacked: _t.AbstractSet[int], tol_m: float, building: str,
+            *, tol_m: float, building: str,
             connector: str) -> list[tuple[int, str]]:
     """``[(record, body id)]`` of every connector between two seats (WHO in
     the module doc); ``final(node)`` its final zero."""
@@ -54,7 +71,7 @@ def bridges(nodes: _t.Sequence[_t.Any], pairs: _t.Iterable[tuple[int, int]],
     out = []
     for c, n in enumerate(nodes):
         b = body(n)
-        if c in stacked or n.fixed or not (n.kind == connector or _is_deck(b)):
+        if n.fixed or not (n.kind == connector or _is_deck(b)):
             continue
         ends = {k for k in touch.get(c, ()) if nodes[k].kind == building}
         zs = [final(k) for k in ends]
@@ -109,3 +126,140 @@ def connector_groups(pieces: _t.Sequence[_t.Any], keys: _t.Iterable[tuple[int, s
         if len(ds) < 2 or float(np.ptp(ds)) <= law.float_tol_m:
             continue
         yield f"{pc.frame}|connector:{pc.name}", [k], nodes, riders, z0
+
+
+def guideway_spans(plan: _t.Any, groups: _t.Mapping[int, int]) -> list[tuple]:
+    """``[(name, span pids, (end pids, ...))]``: every cut GUIDEWAY span
+    stamped on ``plan`` (module doc), its parts the object stage's group of
+    the cut link (``groups``: ``footprint_view.cut_view``'s, the link with
+    its supports) and each end the parts of the group a verdict names
+    there.  A link region meeting more than two stations is cut once per
+    pair of them, all into ONE group: that group is one span with every
+    station those verdicts name as its ends (rule J: one node per station,
+    never the first pair's alone)."""
+    from .footprint_connector import verdicts_of
+    by: dict[int, set[int]] = {}
+    for p, g in groups.items():
+        by.setdefault(int(g), set()).add(int(p))
+    out: list[tuple] = []
+    at: dict[int, int] = {}
+    for v in verdicts_of(plan) or ():
+        if v.solid or not getattr(v, "guideway", False) or not v.pids:
+            continue
+        own = groups.get(int(v.pids[0]))
+        ends = []
+        for e in (v.end_a, v.end_b):
+            # an end is named by its first part (``outline_groups``): the
+            # object stage's group holding that part, a line node parted
+            # out on its own included (rule J)
+            # (a group is named by its first part's pid: read the name as
+            # the group first -- a first part the plan does not hold still
+            # names its group -- then as a part)
+            try:
+                n = int(str(e).lstrip("g"))
+            except ValueError:
+                n = None
+            g = n if n in by else (groups.get(n) if n is not None else None)
+            ends.append(frozenset(by.get(g, ())) if g is not None else frozenset())
+        if own is None:
+            continue
+        if own in at:
+            name, span, had = out[at[own]]
+            out[at[own]] = (name, span, had + tuple(e for e in ends if e not in had))
+            continue
+        at[own] = len(out)
+        out.append((f"guideway:g{own}", frozenset(by.get(own, ())), tuple(ends)))
+    return out
+
+
+def guideway_lines(spans: _t.Sequence[tuple]) -> list[int]:
+    """The LINE of each span of ``spans`` (:func:`guideway_spans`), in
+    order: spans that meet at one end group (a station or a line node) are
+    one line (rule J); a span is its own line otherwise."""
+    root = list(range(len(spans)))
+
+    def find(i: int) -> int:
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+    at: dict[frozenset, int] = {}
+    for i, (_n, _s, ends) in enumerate(spans):
+        for e in ends:
+            if e:
+                j = at.setdefault(e, i)
+                root[find(i)] = find(j)
+    return [find(i) for i in range(len(spans))]
+
+
+def _pids(pc: _t.Any) -> set[int]:
+    return ({int(p.pid) for p in pc.parts} or
+            {int(p) for p in getattr(pc.body, "pids", ()) or ()})
+
+
+def _end_nodes(pieces: _t.Sequence[_t.Any], ks: _t.Sequence[int], end: _t.AbstractSet[int],
+               xy: _t.Callable, law: _t.Any) -> list:
+    """The nodes one end group gives a span (module doc): ``(D, contact,
+    piece)`` per seat of its bodies at the span's anchor touching it."""
+    from shapely.ops import unary_union
+    from shapely.strtree import STRtree
+
+    from .deck_profile import _contact, _polys_of
+    deck = [(g, p, k) for k in ks for g, p in _polys_of(pieces[k], xy)]
+    if not deck or not end:
+        return []
+    tree = STRtree([g for g, _p, _k in deck])
+    z0 = float(np.median([pieces[k].zero for k in ks]))
+    datum = pieces[ks[0]].datum
+    seats: dict[float, list] = {}
+    for c, pc in enumerate(pieces):
+        if (c in ks or pc.datum[:2] != datum[:2] or not _pids(pc) & end
+                or pc.body.body_class in ("basin", "line_segment")):
+            continue
+        at = _contact(pc, _polys_of(pc, xy), tree, deck, pieces, law.reach_m, authored=True)
+        if at:
+            seats.setdefault(round(pc.zero, 3), []).append((c, at))
+    if not seats:
+        return []
+    # rule J: ONE node per station -- the seat holding a stub of the
+    # line's own file, else the seat the span touches most
+    files = {_file(pieces[k]) for k in ks}
+
+    def rank(hits: list) -> tuple:
+        at = unary_union([g for _c, a in hits for g in a])
+        return (any(_file(pieces[c]) in files for c, _a in hits), at.area), at
+    best = max(seats.values(), key=lambda h: rank(h)[0])
+    cs = [c for c, _a in best]
+    d = (float(np.median([pieces[c].zero - pieces[c].datum[2] for c in cs]))
+         - (z0 - datum[2]))
+    return [(d, rank(best)[1], cs[0])]
+
+
+def _file(pc: _t.Any) -> str:
+    """The pack file a piece was cut from."""
+    return str(getattr(pc.member, "resource", "") or getattr(pc.member, "path", "") or pc.name)
+
+
+def guideway_groups(pieces: _t.Sequence[_t.Any], spans: _t.Sequence[tuple], xy: _t.Callable,
+                    law: _t.Any, skip: _t.AbstractSet[int]) -> _t.Iterator[tuple]:
+    """``(group id, [piece], nodes, riders, zero)`` of every guideway span
+    of ``spans`` (:func:`guideway_spans`) not already in a deck group
+    (``skip``), whatever its nodes (the caller lists a span with fewer
+    than two: rule E).  A span with no body of its own here (its file
+    kept whole, or its bodies in a deck group) yields ``ks`` empty and
+    ``zero`` the count of bodies touching it, so the caller lists it."""
+    for name, span, ends in spans:
+        # a read-only piece (key ``(-1, n)``: a row G4 wrote,
+        # ``written_pieces``) is a station, never a body of the span
+        ks = [k for k, pc in enumerate(pieces)
+              if k not in skip and pc.key[0] >= 0 and _pids(pc) and _pids(pc) <= span]
+        if not ks:
+            yield (name, [], [], [], float(sum(1 for pc in pieces if _pids(pc) & span)))
+            continue
+        files = {(pieces[k].frame, pieces[k].name) for k in ks}
+        riders = [k for k, pc in enumerate(pieces) if k not in skip and k not in ks
+                  and pc.key[0] >= 0
+                  and (pc.frame, str(getattr(pc.body, "merged_into", "") or "")) in files]
+        nodes = [n for e in ends for n in _end_nodes(pieces, ks, e, xy, law)]
+        yield (f"{pieces[ks[0]].frame}|{name}", ks, nodes, riders,
+               float(np.median([pieces[k].zero for k in ks])))

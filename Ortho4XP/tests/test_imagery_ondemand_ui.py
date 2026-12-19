@@ -439,7 +439,7 @@ def test_storage_makes_all_low_res_after_naming_the_space(qapp, monkeypatch):
     monkeypatch.setattr(section, "refresh", lambda: None)
     asked = []
     monkeypatch.setattr(section, "confirm",
-                        lambda title, message: asked.append((title, message)) or True)
+                        lambda title, message, *_action: asked.append((title, message)) or True)
     store = {"kind": STORAGE.ONDEMAND, "label": "Sharp imagery near flown areas",
              "policy": STORAGE.CACHE, "note": "n", "path": "/p", "bytes": 3e9,
              "apparent_bytes": 3e9, "files": 12, "last_used": None,
@@ -504,9 +504,10 @@ def test_favorites_show_a_star_on_both_maps(qapp):
     source = Path(QTMAP.__file__).read_text(encoding="utf-8")
     assert "QTFAVSTAR.draw_star" in source and "QTFAVSTAR.hit(" in source
     app = REPO / "Sources" / "XPTerrainBuilder"
-    mac = (app / "MapCanvasView.swift").read_text(encoding="utf-8")
+    # The app's layers on SceneryMapKit's map (BuildMapLayers, #2444)
+    mac = (app / "BuildMapLayers.swift").read_text(encoding="utf-8")
     assert "FavoriteStar.draw(in: context, rect: r, pinned: buildModel.isFavorite(coord))" in mac
-    assert "FavoriteStar.hit(value.location" in mac
+    assert "FavoriteStar.hit(point" in mac
     star = (app / "FavoriteStar.swift").read_text(encoding="utf-8")
     assert 'pinned ? "star.fill" : "star"' in star
     assert "rect.minY + size * 0.7" in star and "minSquarePx: CGFloat = 14" in star

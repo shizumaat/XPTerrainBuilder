@@ -5,7 +5,6 @@ smooth bump; the fit names A, the patch is never rewritten, and only a
 custom patch's source is recorded."""
 
 import json
-
 import os
 import sys
 from types import SimpleNamespace

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import SceneryKit
+import SceneryMapKit
 
 /// System Settings-style window: a searchable sidebar of sections. General
 /// holds the app's own settings plus the Ortho4XP app-level ones (engine,
@@ -852,17 +853,28 @@ private struct ConfigItemRow: View {
                 get: { current?.boolValue ?? false },
                 set: { buildModel.setValue(for: item, to: .bool($0)) }
             ))
-        } else {
-            ConfigTextRow(
+        } else if item.name == "airport_elevation_providers" {
+            // #2395: the engine's providers covering the selection.
+            InsetProvidersPicker(
                 label: item.label,
-                typeName: variable.type,
-                current: current?.cfgLiteral ?? "",
-                commit: { raw in
-                    guard let value = O4Value.parse(raw, typeName: variable.type) else { return false }
-                    buildModel.setValue(for: item, to: value)
-                    return true
-                })
+                current: current?.cfgLiteral ?? variable.default.cfgLiteral,
+                commit: { buildModel.setValue(for: item, to: .string($0)) },
+                fallback: { textRow(variable) })
+        } else {
+            textRow(variable)
         }
+    }
+
+    private func textRow(_ variable: OrthoConfigSchema.Variable) -> some View {
+        ConfigTextRow(
+            label: item.label,
+            typeName: variable.type,
+            current: current?.cfgLiteral ?? "",
+            commit: { raw in
+                guard let value = O4Value.parse(raw, typeName: variable.type) else { return false }
+                buildModel.setValue(for: item, to: value)
+                return true
+            })
     }
 }
 

@@ -60,6 +60,7 @@ __all__ = [
     "iter_airports",
     "build_index",
     "load_index",
+    "load_index_cached",
     "index_count",
     "index_is_stale",
 ]
@@ -607,6 +608,23 @@ def load_index(cache_file: str) -> List[AirportEntry]:
                 _read_size(entry, parts[11], parts[12])
             entries.append(entry)
     return entries
+
+
+_LOADED: dict = {}
+
+
+def load_index_cached(cache_file: str) -> List[AirportEntry]:
+    """:func:`load_index`, kept in memory until the file changes (its
+    path, size and modification time); a missing file is ``[]``.  For
+    readers asked again and again in one process (a Settings picker)."""
+    try:
+        stat = os.stat(cache_file)
+    except OSError:
+        return []
+    key = (cache_file, stat.st_size, stat.st_mtime_ns)
+    if _LOADED.get("key") != key:
+        _LOADED.update(key=key, entries=load_index(cache_file))
+    return _LOADED["entries"]
 
 
 def _read_size(entry: AirportEntry, runway_m: str, size_class: str) -> None:

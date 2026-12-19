@@ -33,7 +33,7 @@ from ..model.frame import rectangle_axes
 from .reachability import ACCESS_KEY, Access, cell_pieces, smallest_half_width, split_by_reach
 from .rules import Rules
 
-__all__ = ["airside_edge_flip", "mapped_car_park", "EDGE_CANDIDATES"]
+__all__ = ["airside_edge_flip", "mapped_car_park", "EDGE_CANDIDATES", "TAXI_UNREACHED_KEY"]
 
 
 #: §27 (owner RULINGS 2026-09-12c, Fable 12e): a face this thin — area
@@ -66,6 +66,10 @@ EDGE_CANDIDATES = (
 
 #: #2134: the mark of a face §27 made TAXI FAMILY (its host was no apron)
 _TAXI_HOST_KEY = "airside_edge_taxi_host"
+
+#: #2415: the mark of a face §27 left groundside beside the taxi family
+#: because no taxi route reaches it (its lateral taxi contact, m)
+TAXI_UNREACHED_KEY = "airside_edge_taxi_unreached_m"
 
 #: The FREE ROADS: the only faces that offer a MOUTH (§27 (5)).
 _ROAD_ROLES = ("service_road", "service_junction")
@@ -107,6 +111,22 @@ def _flank_car_park(evid: dict, rules: Rules) -> bool:
     ``airside_edge_flip`` reads its contact with the taxi family apart."""
     return evid.get("source_class") == "lot" and \
         float(evid.get("source_parking_cover", 0.0)) >= float(rules.lot.flank_car_park_cover)
+
+
+def _taxi_route_reaches(face: Polygon, routes: STRtree | None, lines: list,
+                        weld_m: float) -> bool:
+    """#2415 (owner 2026-12-09T00:12Z, CYYZ ``pav100``: "I don't see any
+    airside there ... it's over 150 feet to the edge of the nearest
+    taxiway"): whether a TAXI ROUTE — a taxi centreline (``Evidence.
+    taxi_chains``: the 1202 taxi network and the OSM taxiways) — enters or
+    ends on ``face`` (within the weld spacing).  A taxiway's own centreline
+    runs half its width inside the taxiway, so a lot that merely lies
+    along the taxiway's edge is never reached by it."""
+    if routes is None:
+        return False
+    zone = face.buffer(weld_m)
+    return any(lines[int(j)].intersects(zone)
+               for j in routes.query(zone, predicate="intersects"))
 
 
 def _strip_axis_width(poly: Polygon,
@@ -439,13 +459,53 @@ def _by_access(final: list[list], i: int, new: str, flip: dict, reached,
     return 1
 
 
+def _past_ends(final: list[list], i: int, evid: dict, plan, access: Access,
+               air: list, tree: STRtree, rules: Rules, was_road: list, grown: list,
+               cuts: dict | None, seams: dict | None = None) -> int:
+    """Owner sim read 2026-12-09T16:37Z (PHLI 21.976334, -159.350449: "that
+    spot is still apron with ramp equipment, graded smooth with the rest of
+    the apron, then the road and lot grade up to the main access road"): a
+    unit's LANDSIDE lot (#2279) that also meets the apron PAST the unit's
+    ends answers RULINGS 2026-12-02b there -- apron where an aircraft
+    reaches it, sliced at the narrowest passage (``_by_access``).  The
+    aircraft is read on the lot LESS the storeys' plan: it never reaches
+    the landside through the unit (the plan's run is #2279's, cut back by
+    ``storey_edge.knife_storeys``).  ``evid`` is the lot's evidence before
+    #2279 marked it landside.  Returns 1 when a piece flipped."""
+    face = final[i][2]
+    open_ = valid_area(face).difference(plan)
+    if open_.is_empty or access.blind:
+        return 0
+    near = [air[int(j)] for j in tree.query(face.buffer(access.r * 3.0 + access.weld))]
+    reached = access.reached(open_, [valid_area(g).difference(plan) for g in near])
+    if reached.is_empty:
+        return 0
+    # all of it reached past the plan: the landside stands (#2279)
+    if not split_by_reach(open_, reached, access.r, 2.0 * access.r * access.r)[1]:
+        return 0
+    flip = dict(evid, kind="apron", airside_edge_flip=1.0, airside_edge_was=final[i][0],
+                airside_edge_past_ends=1.0)
+    if not _by_access(final, i, "apron", flip, reached, access, rules, was_road, grown, cuts):
+        return 0
+    # the lot stays a storey up: knifed back from its new apron as from the
+    # rest of its airside (``storey_edge.knife_storeys``; merged at the end,
+    # each round's ``_keep_across`` rewrites the run)
+    if seams is not None:
+        new = unary_union([g[2] for g in grown if g[0] == "apron"
+                           and g[4].get("apron_access_slice_of") == str(final[i][1])])
+        seam = final[i][2].boundary.intersection(new.buffer(access.weld))
+        seams[i] = seam if i not in seams else seams[i].union(seam)
+    return 1
+
+
 def airside_edge_flip(final: list[list], cells, law: Law,
                        rules: Rules, roads=(),
                        road_class: _t.AbstractSet[int] | None = None,
                        storey=None, storey_cuts: dict | None = None,
                        to_xy=None, fences=None,
                        stands: _t.Sequence[Polygon] = (),
-                       access_cuts: dict | None = None) -> tuple[int, int]:
+                       access_cuts: dict | None = None,
+                       taxi_routes=()) -> tuple[int, int]:
     """§27 AN AIRSIDE EDGE MAKES A LOT AIRSIDE (owner RULINGS 2026-09-12c:
     "shapeID 81 ... cannot be groundside because it shares a long edge
     with an apron. Something can only be groundside if it has no
@@ -518,6 +578,13 @@ def airside_edge_flip(final: list[list], cells, law: Law,
     a runway or a stand, never across a fence (``_by_access``); a face it
     SLICES lands in ``access_cuts`` (index -> None), for
     ``fence_division.rejoin_unsplit``'s ``keep``.
+
+    #2415: a face whose airside contact is the TAXI FAMILY alone (no
+    apron or runway edge of ``airside_edge_min_m``) becomes ``junction``
+    only where a TAXI ROUTE reaches it (``taxi_routes``, the taxi
+    centrelines: ``_taxi_route_reaches``); a shared edge alone leaves it
+    groundside, marked ``TAXI_UNREACHED_KEY`` (RULINGS 2026-11-17g: the
+    stricter class needs the stronger witness).
     """
     min_m = float(rules.lot.airside_edge_min_m)
     frac = float(rules.lot.road_airside_edge_frac)
@@ -558,7 +625,10 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                     weld_m, None if fences is None else
                     unary_union([ln.buffer(0.05) for ln in fences.lines]))
     access_read = False
+    route_lines = [ln for ln in taxi_routes if ln is not None and not ln.is_empty]
+    route_tree = STRtree(route_lines) if route_lines else None
     grown: list[list] = []
+    seams: dict = {}     # lot index -> its seam with the apron past its ends
     while True:
         rounds += 1
         # a face §27 made TAXI FAMILY is no host: propagation roots at
@@ -606,6 +676,14 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                                           road_ctx, storey.plan, across, fences)
                 if _landside_of_storey(final, i, unary_union(across) if across else None,
                                        rest, storey, storey_cuts, to_xy):
+                    if rest >= min_m and access.r > 0.0:
+                        if access.tree is None and not access_read:
+                            access.round([t[0] for t in live], seeds)
+                            access_read = True
+                        moved += _past_ends(final, i, dict(evid, airside_edge_m=rest,
+                                                           airside_edge_round=float(rounds)),
+                                            storey.plan, access, [t[0] for t in air], tree,
+                                            rules, was_road, grown, access_cuts, seams)
                     continue
             # §37 (2) A ROAD FLIPS BY SHARE, A LOT BY EDGE (owner RULINGS
             # 2026-09-13q KCLT item 7, over 13j item 7).  A STRIP-class
@@ -643,6 +721,12 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                 final[i][4] = dict(evid, airside_edge_m=round(float(shared), 1),
                                    airside_edge_road_kept=1.0)
                 continue
+            # #2415: a face that touches the taxi family alone is taxi
+            # family only where a taxi route reaches it
+            if other_m < min_m and not _taxi_route_reaches(face, route_tree, route_lines,
+                                                           weld_m):
+                final[i][4] = dict(evid, **{TAXI_UNREACHED_KEY: round(float(shared), 1)})
+                continue
             new = "apron" if host_apron else "junction"
             flip = dict(evid, kind=new, airside_edge_m=shared, airside_edge_other_m=other_m,
                         airside_edge_flip=1.0, airside_edge_round=float(rounds),
@@ -664,4 +748,7 @@ def airside_edge_flip(final: list[list], cells, law: Law,
         grown.clear()
         flipped += moved
         if moved == 0:
+            for i, seam in seams.items():
+                if storey_cuts is not None and i in storey_cuts:
+                    storey_cuts[i] = storey_cuts[i].union(seam)
             return flipped, rounds

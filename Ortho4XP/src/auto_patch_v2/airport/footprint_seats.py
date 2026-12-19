@@ -81,9 +81,13 @@ def plan_wide_seats(plan: _t.Any, surface: _ar.Surface,
     # connector leaves its unit's chain here too, and is seated on its low
     # end's contact below; a SOLID one is an ordinary member of the unit it
     # joins.  A plan written before the stamp keeps the staged reading.
-    from .footprint_connector import cut_pids, verdicts_of
+    from .footprint_connector import verdicts_of
     stamped = verdicts_of(plan) if connector_span_m > 0.0 else None
-    cut = cut_pids(stamped) if stamped else frozenset()
+    # 12-04c (1) / 12-04g: a cut long thin connector leaves its units
+    # with its supports
+    from .connector_track import track_cut
+    from .placement_family import parted_bodies
+    cut = track_cut(plan, stamped, connector_span_m) if stamped else frozenset()
     units, conns = plan_units_and_connectors(plan, touch_m,
                                              connector_span_m, counts,
                                              chain_min_height_m,
@@ -96,7 +100,8 @@ def plan_wide_seats(plan: _t.Any, surface: _ar.Surface,
     # #547) a unit standing on PADS more than ``level_tol_m`` ([placement]
     # split_tol_m) apart is one unit PER LEVEL, each seated on its own pad
     from .pad_block_seat import split_units as _split_blocks
-    units = _split_blocks(units, plan, pads, counts, level_tol_m)
+    units = _split_blocks(units, plan, pads, counts, level_tol_m,
+                          parted_bodies(plan, cut, touch_m)[:2] if cut else None)
     counts["connector_verdict_stamped"] = int(stamped is not None)
     if stamped is not None:
         counts["connectors_solid"] = sum(1 for v in stamped if v.solid)

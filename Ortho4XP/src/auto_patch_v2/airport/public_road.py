@@ -11,7 +11,7 @@ The PROFILE half lives in the core's clamp (``O4_Vector_Utils.
 road_inside_cap``, read by ``airport/road_profile.core_profiles``): a public
 way's in-band cap is ``[road_profile] cap_ceiling``, so the ramp floor
 (:mod:`airport.road_ramp`) is the terrain itself.  This module is the ROW
-half's derivation: the public faces whose target (``PlanarMap.road_ramp_z``)
+half's derivation: the public faces whose own ground (the ramp's floor)
 runs steeper than the road cap, with that grade — published once as
 ``PlanarMap.public_road_lifted`` (face id -> grade) by
 :func:`airport.road_ramp.with_road_ramp`.  Its readers:
@@ -24,8 +24,13 @@ should allow it. Raise our road grade limit to 20%."): every OTHER mapped
 road (a ``highway`` class not public: ``service`` above all) follows its
 terrain too, up to ``tables.road_terrain_cap`` — the core's clamp takes it
 in band (``road_inside_cap``), and :func:`steep_road_lifts` names the faces
-whose own target runs over the road cap somewhere, with the cap they take:
-the steep-ground cap (the limit rises; the design grade stands).  Published as
+whose own ground runs over the road cap somewhere, with the cap they take:
+the steep-ground cap (the limit rises; the design grade stands).
+
+THE GROUND IS THE FLOOR, NEVER THE RAMP: both lifts read the road's clamped
+profile (``airport/road_ramp``'s floor).  Read off the ramp target a ramp too
+short for the road cap earned the steep cap and was built at 20 % instead of
+spreading along its road (RULINGS 2026-12-11c (2)).  Published as
 ``PlanarMap.steep_road_lifted``; its rows rise to it
 (``constraints/public_road_release.steep_release``), the terrace's runs on
 its routes climb at it (``constraints/road_ramp.terrace_rewrite``) and the
@@ -36,7 +41,6 @@ from __future__ import annotations
 
 import typing as _t
 
-from ..geom import exact
 from ..law import Law
 from ..law.tables import road_terrain_cap, role_cap
 from ..model.airport import Airport
@@ -44,12 +48,15 @@ from ..model.grade_separation import road_key
 from ..model.planar import OSM_RIBBON_FEEDS, PlanarMap, is_osm_ribbon_ref
 
 __all__ = ["public_road_faces", "public_road_lifts", "public_routes",
-           "steep_road_faces", "steep_road_lifts", "STEEP_SLACK"]
+           "steep_road_faces", "steep_road_lifts", "steepest_run", "STEEP_SLACK", "STATION_M"]
 
-#: a face is on steep ground only where its target runs over the road cap
-#: by more than this (a grade): a ramp built AT the cap reads a hair over it
-#: off the targets' read grid, and is not the terrain demanding more
+#: a face is on steep ground only where its floor runs over the road cap
+#: by more than this (a grade): a profile clamped AT the cap reads a hair
+#: over it off its read grid, and is not the terrain demanding more
 STEEP_SLACK = 1e-3
+#: two stations of one route closer than this read no grade: the profile's
+#: read grid over half a metre is not the terrain's
+STATION_M = 1.0
 
 
 def _road_face_classes(pm: PlanarMap, law: Law, airport: Airport,
@@ -89,49 +96,58 @@ def steep_road_faces(pm: PlanarMap, law: Law, airport: Airport
     return _road_face_classes(pm, law, airport, False)
 
 
-def _steepest(pm: PlanarMap, faces: _t.Iterable[int],
-              targets: _t.Mapping[int, float]) -> dict[int, float]:
-    """Face id -> the steepest grade its own target runs at between two
-    consecutive ring vertices (0.0 where no pair carries targets)."""
+def steepest_run(stations: _t.Iterable[tuple[float, float]]) -> float:
+    """The steepest grade one route's ground runs at: ``(station, level)``
+    pairs, read between stations :data:`STATION_M` apart or more."""
+    worst, last = 0.0, None
+    for s, z in sorted(stations):
+        if last is None:
+            last = (s, z)
+        elif s - last[0] >= STATION_M:
+            worst, last = max(worst, abs(z - last[1]) / (s - last[0])), (s, z)
+    return worst
+
+
+def _steepest(pm: PlanarMap, faces: _t.Iterable[int], ground: _t.Mapping[int, float],
+              frame: _t.Mapping[int, tuple[int, float, float]]) -> dict[int, float]:
+    """Face id -> the steepest grade its own ground (``vertex -> level``)
+    runs at ALONG one route (``frame``, §37 (7)): two ring vertices of two
+    routes at a junction are no run of either road (HECA: 326 of 410 faces
+    read steep off 0.1 m between two roads' profiles 0.5 m apart)."""
     out: dict[int, float] = {}
     for fid in faces:
         f = pm.faces[fid]
-        worst = 0.0
-        for ring in (f.ring, *f.holes):
-            cyc = pm.ring_vertices(ring)
-            for i, a in enumerate(cyc):
-                b = cyc[(i + 1) % len(cyc)]
-                if a == b or a not in targets or b not in targets:
-                    continue
-                (xa, ya), (xb, yb) = pm.vertices[a].xy, pm.vertices[b].xy
-                d = exact.hypot(xa - xb, ya - yb)
-                if d > 0.0:
-                    worst = max(worst, abs(targets[a] - targets[b]) / d)
-        out[int(fid)] = worst
+        runs: dict[int, set[tuple[float, float]]] = {}
+        for v in {v for ring in (f.ring, *f.holes) for v in pm.ring_vertices(ring)}:
+            if v in ground and v in frame:
+                runs.setdefault(frame[v][0], set()).add((frame[v][1], ground[v]))
+        out[int(fid)] = max((steepest_run(r) for r in runs.values()), default=0.0)
     return out
 
 
 def public_road_lifts(pm: PlanarMap, law: Law, faces: _t.Iterable[int],
-                      targets: _t.Mapping[int, float]) -> dict[int, float]:
-    """Face id -> the steepest grade its own target runs at between two
-    consecutive ring vertices, for every face of ``faces`` where that grade
+                      ground: _t.Mapping[int, float], frame: _t.Mapping[int, tuple]
+                      ) -> dict[int, float]:
+    """Face id -> the steepest grade its own ground runs at along its route
+    (:func:`_steepest`), for every face of ``faces`` where that grade
     is over the road cap (``role_cap(service_road).longitudinal``).  A face
-    whose target stays under the cap is absent: nothing about it changes."""
+    whose ground stays under the cap is absent: nothing about it changes."""
     rc = role_cap(law, "service_road")
     if rc is None:
         return {}
     cap = float(rc.longitudinal)
-    return {fid: round(g, 6) for fid, g in _steepest(pm, faces, targets).items()
+    return {fid: round(g, 6) for fid, g in _steepest(pm, faces, ground, frame).items()
             if g > cap}
 
 
 def steep_road_lifts(pm: PlanarMap, law: Law, faces: _t.Iterable[int],
-                     targets: _t.Mapping[int, float]) -> dict[int, float]:
+                     ground: _t.Mapping[int, float], frame: _t.Mapping[int, tuple]
+                     ) -> dict[int, float]:
     """Face id -> the cap a road on steep ground takes (owner RULINGS
     2026-11-17: "when terrain demands it, we should allow it. Raise our
     road grade limit to 20%"): :func:`tables.road_terrain_cap`, for every
-    face of ``faces`` whose own target runs over the road cap (by more than
-    :data:`STEEP_SLACK`) somewhere.  A face whose target stays under the
+    face of ``faces`` whose own ground runs over the road cap (by more than
+    :data:`STEEP_SLACK`) somewhere.  A face whose ground stays under the
     road cap is absent: nothing about it changes."""
     rc = role_cap(law, "service_road")
     if rc is None:
@@ -139,7 +155,7 @@ def steep_road_lifts(pm: PlanarMap, law: Law, faces: _t.Iterable[int],
     cap, top = float(rc.longitudinal), road_terrain_cap(law)
     if top <= cap:
         return {}
-    return {fid: top for fid, g in _steepest(pm, faces, targets).items()
+    return {fid: top for fid, g in _steepest(pm, faces, ground, frame).items()
             if g > cap + STEEP_SLACK}
 
 

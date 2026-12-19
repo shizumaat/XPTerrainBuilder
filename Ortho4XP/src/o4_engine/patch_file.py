@@ -33,6 +33,7 @@ import xml.etree.ElementTree as ET
 
 from auto_patch.build_support import USER_EDITED_ATTR, patch_root_line
 from auto_patch_v2.emit.osm_adapter import _q
+from O4_Custom_Patch_Use import AIRPORT_TILES_ATTR
 
 __all__ = ["EDITED_FROM_PREFIX", "PatchFile", "read_patch", "root_attributes",
            "edited_header", "recorded_stamps_line", "render", "write_atomic"]
@@ -114,11 +115,16 @@ def read_patch(path: str) -> PatchFile:
                      node_tags, extras)
 
 
-def edited_header(base_raw: _t.Iterable[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
-    """The saved root attributes (§1.2) from the base's raw ones."""
+def edited_header(base_raw: _t.Iterable[tuple[str, str, str]],
+                  tiles: _t.Sequence[tuple[int, int]] | None = None
+                  ) -> list[tuple[str, str, str]]:
+    """The saved root attributes (§1.2) from the base's raw ones; *tiles*
+    (the airport's, the home first) stamped as ``o4_airport_tiles`` — the
+    tiles that read an edited patch kept in its home's folder (RULINGS
+    2026-12-08h), never a stamp of the patch the edit started from."""
     plain, carried, rekeyed = [], [], []
     for name, quote, raw in base_raw:
-        if name == USER_EDITED_ATTR:
+        if name in (USER_EDITED_ATTR, AIRPORT_TILES_ATTR):
             continue
         if name.startswith(EDITED_FROM_PREFIX):
             carried.append((name, quote, raw))
@@ -129,7 +135,9 @@ def edited_header(base_raw: _t.Iterable[tuple[str, str, str]]) -> list[tuple[str
     # An already-edited base keeps the stamps of the patch the FIRST edit
     # started from; its own o4_* (none, normally) are not stamps of that.
     stamps = carried if carried else rekeyed
-    return plain + stamps + [(USER_EDITED_ATTR, "'", "1")]
+    own = [(AIRPORT_TILES_ATTR, "'", ";".join(f"{int(a)},{int(b)}" for a, b in tiles))
+           ] if tiles else []
+    return plain + stamps + own + [(USER_EDITED_ATTR, "'", "1")]
 
 
 def recorded_stamps_line(raw: _t.Iterable[tuple[str, str, str]]) -> str | None:

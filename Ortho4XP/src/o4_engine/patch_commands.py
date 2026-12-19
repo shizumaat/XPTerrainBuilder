@@ -8,7 +8,12 @@ patch: as made or our auto patch; nothing is renamed).
 Plain synchronous functions registered in ``o4_engine.jsonl``, like
 ``failure_report`` (the reads ``patch_list`` / ``patch_load`` /
 ``patch_staleness`` are answered on its view lane, #2061): they read and write files in
-one tile's ``Patches`` folder and nothing else — no build, no download.  A
+one airport's ``Patches`` folders and nothing else — no build, no download.
+The edited patch is ONE per airport (owner RULINGS 2026-12-08h, #2409):
+saved in its home tile's folder (``airport_home``) whichever tile is open,
+read by every tile of the airport (``O4_Custom_Patch_Use.edited_patches``);
+a save or a revert sets the airport's other edited patches aside (renamed,
+never deleted).  A
 refusal raises ``ValueError`` whose text is the user's sentence (the
 transport replies ``ok: false`` with it).
 
@@ -21,12 +26,15 @@ frame (the law table's ``emit.identity``) and the emitter's writing conventions
 """
 from __future__ import annotations
 
+import logging
 import os
 import typing as _t
 
+import O4_Custom_Patch_Use as CUSTOM_USE
 import O4_Custom_Patches as CUSTOM
 import O4_File_Names as FNAMES
 
+from . import airport_home
 from . import patch_file as PF
 
 
@@ -59,26 +67,27 @@ def _patch_dir(tile: str) -> str:
 
 def _effective_patch(directory: str, icao: str) -> tuple[str, str] | None:
     """``(source, path)`` of the patch the build applies for *icao*: a
-    manual patch (the editor's own ``<ICAO>_edited.patch.osm`` first, else
-    the first hand-made one) over the auto patch."""
+    manual patch (the airport's edited patch first, wherever its home
+    keeps it, else the first hand-made one) over the auto patch."""
     from auto_patch import selection as SELECTION
     manual = SELECTION.manual_patch_files_for(directory, icao)
     if manual:
-        own = FNAMES.edited_patch_name(icao)
-        return "manual", os.path.join(directory, own if own in manual else manual[0])
+        edited = CUSTOM_USE.edited_patches(directory).get(icao)
+        return "manual", edited or os.path.join(directory, manual[0])
     auto = os.path.join(directory, FNAMES.auto_patch_name(icao))
     return ("auto", auto) if os.path.isfile(auto) else None
 
 
 def patch_list(tile: str) -> dict:
     """ENGINE COMMAND ``patch_list``: the airports with a patch in *tile*'s
-    Patches folder, each with the patch the build applies.  A patch with no
+    Patches folder, or an edited patch its home keeps for this tile, each
+    with the patch the build applies.  A patch with no
     nodes (an airport whose emit came out empty) has no box and is skipped,
     so one empty file never breaks the listing."""
     directory = _patch_dir(tile)
     icaos = sorted({FNAMES.patch_file_icao(f) for f in
                     (os.listdir(directory) if os.path.isdir(directory) else ())
-                    if FNAMES.patch_file_icao(f)})
+                    if FNAMES.patch_file_icao(f)} | set(CUSTOM_USE.edited_patches(directory)))
     airports = []
     for icao in icaos:
         found = _effective_patch(directory, icao)
@@ -178,17 +187,40 @@ def patch_staleness(tile: str, icao: str) -> dict:
     return {"path": doc.path, "stale": stale, "stale_inputs": stale_inputs}
 
 
-def _save_target(directory: str, icao: str, base_path: str) -> str:
+def _save_target(directory: str, icao: str, base_path: str, home: str) -> str:
     """Where ``patch_save`` writes: back into a hand-made manual patch the
-    edit started from, else ``<ICAO>_edited.patch.osm`` (§1.2)."""
+    edit started from, else the airport's ``<ICAO>_edited.patch.osm`` in
+    its *home* folder (§1.2; RULINGS 2026-12-08h)."""
     name = os.path.basename(base_path)
-    if os.path.realpath(os.path.dirname(base_path)) != os.path.realpath(directory) \
+    folders = {os.path.realpath(d) for d in CUSTOM_USE.airport_dirs(directory)}
+    if os.path.realpath(os.path.dirname(base_path)) not in folders \
             or FNAMES.patch_file_icao(name) != icao:
         raise ValueError(f"{base_path} is not a patch of {icao} in this tile's "
                          f"Patches folder; reload the airport and save again")
-    if FNAMES.is_manual_patch_name(name):
+    if FNAMES.is_manual_patch_name(name) and name != FNAMES.edited_patch_name(icao):
         return base_path
-    return os.path.join(directory, FNAMES.edited_patch_name(icao))
+    return os.path.join(home, FNAMES.edited_patch_name(icao))
+
+
+def _other_edits(directory: str, icao: str, keep: str | None = None) -> list[str]:
+    """The airport's ``<ICAO>_edited.patch.osm`` files in the folders of
+    *directory*'s tile and its neighbours, but *keep*."""
+    name = FNAMES.edited_patch_name(icao)
+    found = [os.path.join(d, name) for d in CUSTOM_USE.airport_dirs(directory)]
+    return [p for p in found if os.path.isfile(p) and (
+        keep is None or os.path.realpath(p) != os.path.realpath(keep))]
+
+
+def _set_aside_edits(paths: _t.Iterable[str], why: str) -> list[str]:
+    """Set each edited patch (and its ``.axes.json``) aside, named in the
+    log; returns the new paths of the patches."""
+    out = []
+    for path in paths:
+        out.append(CUSTOM.set_aside(path))
+        if os.path.isfile(path + ".axes.json"):
+            CUSTOM.set_aside(path + ".axes.json")
+        logging.getLogger(__name__).warning("%s: %s set aside as %s", why, path, out[-1])
+    return out
 
 
 def patch_save(tile: str, icao: str, base_path: str,
@@ -198,28 +230,41 @@ def patch_save(tile: str, icao: str, base_path: str,
     Nodes and ways are written in the order given, tags unchanged; nothing
     is merged or moved here."""
     icao = str(icao).upper()
+    lat, lon = _tile(tile)
     directory = _patch_dir(tile)
-    target = _save_target(directory, icao, base_path)
+    tiles = airport_home.airport_tiles(icao, lat, lon)
+    target = _save_target(directory, icao, base_path, FNAMES.patch_dir(*tiles[0]))
+    edited = os.path.basename(target) == FNAMES.edited_patch_name(icao)
     base = PF.read_patch(base_path)
     from auto_patch_v2.emit.graded import z_decimals
     from auto_patch_v2.law.tables import load_default
     _spacing, dp = law_identity()
-    text = PF.render(PF.edited_header(base.root_raw), nodes, ways, base.node_tags,
+    header = PF.edited_header(base.root_raw, tiles if edited else None)
+    text = PF.render(header, nodes, ways, base.node_tags,
                      base.extras, identity_dp=dp, z_dp=z_decimals(load_default()))
+    os.makedirs(os.path.dirname(target), exist_ok=True)
     PF.write_atomic(target, text)
-    return {"path": target, "nodes": len(nodes), "ways": len(ways)}
+    # one edited patch per airport: an older one on another tile is kept aside
+    aside = _set_aside_edits(_other_edits(directory, icao, target),
+                             f"{icao}: saved as {target}") if edited else []
+    return {"path": target, "nodes": len(nodes), "ways": len(ways),
+            **({"set_aside": aside} if aside else {})}
 
 
 def patch_revert(tile: str, icao: str) -> dict:
-    """ENGINE COMMAND ``patch_revert``: rename ``<ICAO>_edited.patch.osm``
-    to ``….disabled`` (never deleted; a name already taken gets ``.2``,
-    ``.3`` …) so the next build applies the auto patch again."""
+    """ENGINE COMMAND ``patch_revert``: rename the airport's
+    ``<ICAO>_edited.patch.osm`` — on every tile of it — to ``….disabled``
+    (never deleted; a name already taken gets ``.2``, ``.3`` …) so the
+    next build of each tile applies the auto patch again."""
     icao = str(icao).upper()
-    path = os.path.join(_patch_dir(tile), FNAMES.edited_patch_name(icao))
-    if not os.path.isfile(path):
+    directory = _patch_dir(tile)
+    applied = CUSTOM_USE.edited_patches(directory).get(icao)
+    if applied is None:
         raise ValueError(f"{icao} has no edited patch in tile {tile} to "
                          f"revert; a hand-made patch is renamed by hand")
-    return {"disabled_path": CUSTOM.set_aside(path)}
+    rest = _other_edits(directory, icao, applied)
+    aside = _set_aside_edits([applied, *rest], f"{icao}: reverted to its auto patch")
+    return {"disabled_path": aside[0], **({"set_aside": aside[1:]} if aside[1:] else {})}
 
 
 def custom_patches() -> dict:

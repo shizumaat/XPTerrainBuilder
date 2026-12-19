@@ -74,8 +74,9 @@ def test_swift_features_equal_python():
 def test_the_owner_choices():
     # Owner, #1985: None / ICAO airports (default) / All airports; ICAO or
     # All chosen from None is ZL16 outside airports and ZL18 at them.
+    # #2397 (owner 2026-12-07): and Only these.
     assert [title for _k, title in DETAIL.CHOICES] == [
-        "None", "ICAO airports", "All airports"]
+        "None", "ICAO airports", "All airports", "Only these"]
     assert DETAIL.DEFAULT == "icao"
     assert DETAIL.zoom("none") is None
     for key in ("icao", "all"):
@@ -87,7 +88,8 @@ def test_the_owner_choices():
 
 def test_each_choice_is_recognised():
     for key, _title in DETAIL.CHOICES:
-        values = dict(DETAIL.values(key), road_level="4", cover_zl="19")
+        values = dict(DETAIL.values(key, codes=["EGBB"]), road_level="4",
+                      cover_zl="19")
         assert DETAIL._matching(values, same=SM.values_equivalent) == key
     icao = DETAIL.scope_values("icao")
     assert DETAIL._matching(dict(icao, auto_patch="All")) is None

@@ -153,6 +153,7 @@ def _cells_and_pins(floor):
             ids.append(len(verts) - 1)
         faces[k] = types.SimpleNamespace(role=role, ref=ref, ring=tuple(ids), holes=())
     planar = types.SimpleNamespace(object_floors=(floor,), faces=faces, vertices=verts,
+                                   registries=types.SimpleNamespace(held={}),
                                    ring_vertices=lambda ring: list(ring))
     return cells, object_floor_pins(planar, LAW, None)
 

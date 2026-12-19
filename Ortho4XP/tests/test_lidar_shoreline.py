@@ -195,11 +195,15 @@ def test_the_product_exists_before_any_coastline_consumer():
     import O4_Vector_Map as VMAP
     from auto_patch import selection
 
+    # the frame's fetches run under the tile's frame lock (#2384,
+    # ``_fetch_tile_frame``); the product is derived there
     prep = inspect.getsource(VMAP.load_airports_and_prepare_dem)
-    assert prep.index("ensure_lidar_shoreline(") < prep.index(
+    frame = inspect.getsource(VMAP._fetch_tile_frame)
+    assert "ensure_lidar_shoreline(" in frame
+    assert prep.index("_fetch_tile_frame(") < prep.index(
         "compose_tile_dem_from_disk(")
     assert prep.index("derive_auto_patch_selection(") < prep.index(
-        "ensure_lidar_shoreline(")
+        "_fetch_tile_frame(")
     for reader in ("coastline_multilinestring", "include_sea",
                    "cached_tile_water", "constrained_shore"):
         assert reader not in inspect.getsource(selection)

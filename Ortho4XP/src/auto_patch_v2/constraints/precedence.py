@@ -107,12 +107,14 @@ def face_cap(law: Law, face: Face, pm: PlanarMap | None = None
 
     §50.1 (4): with ``pm`` given, a RUNWAY-FAMILY face answers through
     :func:`cap_of`, so the yielded cap reaches every ``vw.caps`` reader
-    with no edit of theirs.  The parameter is optional-last and the
-    transverse cap never moves (the yield is a LONGITUDINAL law)."""
+    with no edit of theirs.  The parameter is optional-last.  The
+    transverse cap moves only for a record carrying one (an unrouted page
+    on lidar, RULINGS 2026-12-09m); every runway / taxi yield is a
+    LONGITUDINAL law."""
     rc = role_cap(law, face.role, face.code_number, face.code_letter)
     if rc is None:
         return None
-    lon = rc.longitudinal
+    lon, tra = rc.longitudinal, rc.transverse
     if pm is not None and role_family(law, face.role) == "runway":
         got = cap_of(pm, law, face.ref, face.code_number, face.code_letter)
         if got is not None:
@@ -125,7 +127,9 @@ def face_cap(law: Law, face: Face, pm: PlanarMap | None = None
         rec = (getattr(pm, "taxi_caps", None) or {}).get(face.id)
         if rec is not None:
             lon = taxi_cap_for(lon, rec.cap)
-    return (lon, rc.transverse)
+            if getattr(rec, "transverse", None) is not None:
+                tra = taxi_cap_for(tra, rec.transverse)
+    return (lon, tra)
 
 
 @_dc.dataclass(frozen=True)

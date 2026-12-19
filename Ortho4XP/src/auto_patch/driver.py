@@ -440,6 +440,8 @@ def _freshness_stamps_now(tile, xp_root: str | None, icao: str,
         "o4_user_roles": _prov.user_roles_identity(tile, icao),
         # #2077 4.2: the terrain objects the user hid (their frames dissolve)
         "o4_terrain_hidden": _prov.terrain_hidden_identity(apt_dat_path),
+        # the airports beside this one, whose ground its tunnels leave alone
+        "o4_neighbours": _prov.neighbours_identity(icao, xp_root),
     }
 
 
@@ -721,7 +723,8 @@ def _scenery_pack_state(apt_dat_path: str | None) -> str:
     in X-Plane, so a patch built from its airport definition is no longer the
     right patch — and one built while it was off must be rebuilt when it comes
     back.  Comparing the STATE (rather than only rejecting "disabled") covers
-    both directions and settles after exactly one rebuild.
+    both directions and settles after exactly one rebuild.  A pack shipping
+    its authored ground (``authored_ground``) appends ``|ag:<sha>``.
 
     The ini is located from the apt.dat's own path — the pack lives at
     ``<Custom Scenery>/<pack>/Earth nav data/apt.dat`` — so a Custom Scenery
@@ -737,7 +740,12 @@ def _scenery_pack_state(apt_dat_path: str | None) -> str:
     from . import provenance as _prov
     # Same percent-encoding every other stamp uses: a pack name can carry
     # spaces and quotes, and the value rides in a single-quoted XML attribute.
-    return f"{_prov._quote(pack)}|{state}"
+    # owner 2026-12-16: the pack's AUTHORED GROUND shapes the airport's
+    # ground and keeps its objects; a new export rebuilds the patch once.
+    # Appended only when present, so no other pack's stamp moves.
+    from auto_patch_v2.airport.authored_ground import digest as _ag_digest
+    shaped = _ag_digest(os.path.dirname(os.path.dirname(str(apt_dat_path))))
+    return f"{_prov._quote(pack)}|{state}" + (f"|ag:{shaped}" if shaped else "")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -2071,6 +2079,9 @@ def generate_auto_patches(tile, cifp_path: str,
             # the tile's road clamp knobs (v2 road_profile, RULINGS 04t-4)
             "road_grade_limit": getattr(tile, "road_grade_limit", None),
             "lane_width": getattr(tile, "lane_width", None),
+            # #2426: resting elevation providers the user built without
+            "excused_dem_providers": tuple(
+                getattr(tile, "excused_dem_providers", ()) or ()),
             # the airport's own photos (#1359, 26y), read by the witness
             "imagery_paths": imagery_paths,
             # #2129: the tiles that build this airport themselves (a runway

@@ -32,11 +32,11 @@ from dataclasses import dataclass, field
 # every test that monkeypatches one on this module — is unchanged.
 from O4_Airport_Modes import (DEFAULT_MODE, GRADED_HELIPORT,  # noqa: F401
                               LEGACY_FALSE, LEGACY_TRUE, MODE_RANK, MODES,
-                              _ui_warn, grades_heliport, inset_admits,
-                              inset_keys, mode_admits,
+                              _ui_warn, detail_airports, grades_heliport,
+                              inset_admits, inset_keys, mode_admits,
                               normalize_mode, patched_heliports,
                               resolved_auto_patch_mode, resolved_inset_mode,
-                              tile_icao_keys, tile_inset_keys)
+                              tile_admits, tile_icao_keys, tile_inset_keys)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -70,7 +70,9 @@ class PatchCandidate:
         out (RULINGS 2026-12-07f): never built, and a file an earlier
         build left is never applied (:func:`auto_patch_admitted`).
 
-    Airports the MODE does not admit are not candidates at all.
+    Airports the MODE does not admit are not candidates at all; nor,
+    when the tile names its airports to build in detail
+    (``detail_airports``, #2397), is an airport it does not list.
     """
 
     icao: str
@@ -135,7 +137,7 @@ def select_patch_airports(tile, cifp_path: str, mode: str, *,
 
     out: list = []
     for (icao, filepath) in sorted(discover_cifp_airports(cifp_path).items()):
-        if not mode_admits(icao, mode):
+        if not tile_admits(tile, icao, mode):     # "Only these" too (#2397)
             continue
         if icao in manual:
             out.append(PatchCandidate(icao, filepath, {}, "manual",
@@ -181,7 +183,8 @@ def select_patch_airports(tile, cifp_path: str, mode: str, *,
         out.extend(_heliport_candidates(
             tile_lat, tile_lon, xp_root, resolved_heliport_mode(tile),
             manual=manual, taken=taken,
-            helipad_heliports=helipad_heliports, boundary=boundary))
+            helipad_heliports=helipad_heliports, boundary=boundary,
+            only=detail_airports(tile)))
     return out
 
 
@@ -206,7 +209,8 @@ _HELIPAD_PREFIX = "H:"
 
 def _heliport_candidates(tile_lat: int, tile_lon: int, xp_root: str,
                         heliport_mode: str, *, manual=(), taken=(),
-                        helipad_heliports=(), boundary=None) -> list:
+                        helipad_heliports=(), boundary=None,
+                        only=None) -> list:
     """The patch candidates of the tile's apt.dat HELIPORTS (row 17) with no
     CIFP file (#2400): CIFP lists no heliport of that kind, so the CIFP loop
     never sees one.  Admitted by *heliport_mode* (RULINGS 2026-12-07f,
@@ -221,6 +225,8 @@ def _heliport_candidates(tile_lat: int, tile_lon: int, xp_root: str,
       extent).
 
     One the picker leaves out is a ``"heliport_not_chosen"`` candidate.
+    With *only* (the tile's ``detail_airports``, #2397) a heliport it does
+    not list is no candidate at all.
 
     Its ``runways`` are its row-102 helipads (``H:<name>``: lat, lon, no
     CIFP elevation), which every runway-keyed consumer of a candidate
@@ -237,6 +243,7 @@ def _heliport_candidates(tile_lat: int, tile_lon: int, xp_root: str,
     for entry in APT_IDENTITY.tile_apt_dat_airports(tile_lat, tile_lon):
         code = entry.code.upper()
         if (entry.category != "heliport" or code in skip
+                or (only is not None and code not in only)
                 or not (tile_lat <= entry.lat < tile_lat + 1
                         and tile_lon <= entry.lon < tile_lon + 1)):
             continue
@@ -584,7 +591,7 @@ def auto_patch_admitted(tile, code) -> bool:
                 return True
             if candidate.disposition == "heliport_not_chosen":
                 return False
-    return mode_admits(code, mode)
+    return tile_admits(tile, code, mode)
 
 
 def auto_patch_not_applied(tile, icao, patch_dir=None, *, edited_ok=False):
@@ -620,6 +627,9 @@ def auto_patch_not_applied(tile, icao, patch_dir=None, *, edited_ok=False):
         mode = resolved_auto_patch_mode(tile)
         if mode == "None":  # all patching off, the heliport picker too (12-07f)
             return "auto_patch=None"
+        only = detail_airports(tile)
+        if only is not None and icao not in only:
+            return "detail_airports=%s" % ",".join(sorted(only))
         return "auto_patch=%s, auto_patch_heliports=%s" % (
             mode, resolved_heliport_mode(tile))
     if icao in {

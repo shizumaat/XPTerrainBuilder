@@ -199,14 +199,15 @@ def test_a_border_tile_takes_each_cells_provider_and_falls_through(
                for record in records}
     assert len(by_cell) == 100
     # The regional box's east edge lies ON column 5's west edge, and a box
-    # that touches a cell reaches it (the coverage test's own convention).
+    # that only touches a cell's edge does not cover it (RULINGS
+    # 2026-12-08k, #2411: positive-area overlap only).
     for (column, row), code in by_cell.items():
-        if column >= 6 or (column, row) == (0, 0):
+        if column >= 5 or (column, row) == (0, 0):
             assert code == "NATIONAL", (column, row)
         else:
             assert code == "REGIONAL", (column, row)
     assert OVERLAY_CELLS.recorded_cell_providers(path) == {
-        "REGIONAL": 59, "NATIONAL": 41}
+        "REGIONAL": 49, "NATIONAL": 51}
     index = json.load(open(FNAMES.tile_overlay_index(
         COAST.TILE_LAT, COAST.TILE_LON), encoding="utf-8"))
     assert INSETS.NO_COVERAGE in index.values()

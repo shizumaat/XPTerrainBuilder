@@ -2306,7 +2306,7 @@ def raoa_footprint_ring(threshold_xy, inward_axis, ruleset=None):
 
 def raoa_applies(approach_class, ruleset=None) -> bool:
     """Whether the RAOA family binds for a runway END of class
-    ``approach_class`` (``visual`` / ``npa`` / ``apv`` / ``pa``, the class
+    ``approach_class`` (``visual`` / ``npa`` / ``apv`` / ``lpv`` / ``pa``, the class
     the sidecar publishes, ``runway_axes`` slots 13 / 14).
 
     Annex 14 §3.8.1 scopes it to PRECISION APPROACH runways (audit row 8);

@@ -296,6 +296,24 @@ def test_airports_near_tile_filters_by_category(_gate_environment):
     assert sorted(with_heliports) == [(0.05, 0.15), (0.35, 0.15)]
 
 
+def test_only_these_anchors_exactly_the_listed_airports(_gate_environment):
+    """#2397: a tile's ``detail_airports`` list replaces the anchor types:
+    the listed airports anchor whatever their category (a small airfield
+    with only the ICAO checkbox on), the others never; every checkbox off
+    still anchors nothing."""
+    _write_airport_index(
+        _gate_environment,
+        [("XICA", 0.05, 0.15, "icao_airport"),
+         ("XSML", 0.35, 0.15, "airport")],
+    )
+    icao_box = frozenset({"icao_airport"})
+    assert _filter(_tile(), icao_box) == ([(1, 0)], 3, True)
+    assert _filter(_tile(detail_airports="xsml"), icao_box) == (
+        [(1, 3)], 3, True)
+    assert _filter(_tile(detail_airports="XSML"), frozenset()) == (
+        [], 4, True)
+
+
 # =====================================================================
 # 3. Anchor checkbox resolution
 # =====================================================================

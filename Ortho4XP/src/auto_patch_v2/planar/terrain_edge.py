@@ -86,6 +86,10 @@ class EdgeReport:
     #: (``planar/end_barriers``), and the band area behind them
     end_barriers: int = 0
     end_barrier_cut_m2: float = 0.0
+    #: #2282: the PITS a crest enclosed inside a kept region, filled by it
+    #: (``_fill_pits``), and their area
+    pits_filled: int = 0
+    pit_fill_m2: float = 0.0
 
     def line(self) -> str:
         shore = "" if self.shore_regions == 0 else (
@@ -101,7 +105,10 @@ class EdgeReport:
                            f"{self.trench_cut_m2:,.0f} m² out of the taxiway zones (Q245)")
                 + ("" if self.end_barriers == 0 else
                    f"; {self.end_barriers} barrier(s) ended a runway end area "
-                   f"(#2111 R2), {self.end_barrier_cut_m2:,.0f} m² behind them"))
+                   f"(#2111 R2), {self.end_barrier_cut_m2:,.0f} m² behind them")
+                + ("" if self.pits_filled == 0 else
+                   f"; {self.pits_filled} enclosed pit(s) filled by their region "
+                   f"(#2282), {self.pit_fill_m2:,.0f} m²"))
 
 
 def road_lines(osm_ways=()) -> tuple[LineString, ...]:
@@ -293,6 +300,34 @@ def _road_barriers(part: Polygon, seed, crest, roads, law) -> tuple[list, list, 
     return out, relief, n_runs
 
 
+def _fill_pits(kept, part, roads, tol: float, rep: EdgeReport):
+    """A crest the kept ground ENCLOSES is a PIT inside the region, never
+    its edge (#2282): ``kept`` with what of ``part`` lies inside its own
+    outer rings given back.  The terrain edge ends a region's EXTENT where
+    the ground falls away from its pavement side (rule 3); a hollow the
+    region surrounds separates nothing from it, and cutting it out left a
+    raw-DEM valley inside the graded ground, the graded surface diving to
+    its rim (EKVG 30's end area: a 525 m2 hole on the crest grid, its rim
+    9.9 m under the fill beside it).  The region fills it at its own law;
+    ``part``'s own holes (the cells it never claimed) and a governing
+    road's barrier (rule 2) stay out, and a kept ground with no such pit is
+    returned as it is."""
+    polys = [p for p in getattr(kept, "geoms", [kept]) if p.geom_type == "Polygon"]
+    if not any(p.interiors for p in polys):
+        return kept
+    shells = unary_union([Polygon(p.exterior) for p in polys])
+    pits = shells.difference(kept).intersection(part)
+    if roads:
+        pits = pits.difference(unary_union(roads))
+    pits = [q for q in shapely.get_parts(pits)
+            if q.geom_type == "Polygon" and q.area > tol * q.length]
+    if not pits:
+        return kept
+    rep.pits_filled += len(pits)
+    rep.pit_fill_m2 += sum(q.area for q in pits)
+    return unary_union([kept, *pits])
+
+
 def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
                          report: EdgeReport | None = None,
                          not_crest=None) -> EdgeClip:
@@ -346,6 +381,7 @@ def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
             kept = kept.buffer(-tol, **_MITRE).buffer(tol, **_MITRE)
             kept = kept.intersection(part)
             kept = kept if kept.geom_type in ("Polygon", "MultiPolygon") else Polygon()
+            kept = _fill_pits(kept, part, rings, tol, rep)
         if kept.is_empty:
             rep.emptied += 1
             rep.area_cut_m2 += part.area

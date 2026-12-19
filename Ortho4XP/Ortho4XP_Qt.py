@@ -307,6 +307,12 @@ def main():
     import O4_Qt_GC_Guard
 
     O4_Qt_GC_Guard.install(app)
+    # The platform's own style, light or dark (RULINGS 2026-12-08t): before
+    # the first widget and before the control-height proxy wraps the
+    # style.  The saved Appearance is applied once the prefs are read.
+    import O4_Qt_Theme
+
+    O4_Qt_Theme.install(app)
     # Text fields and pop-ups as tall as a push button draws, in every
     # window (owner 2026-12-08).  Before the first dialog.
     import O4_Qt_Control_Height
@@ -323,24 +329,11 @@ def main():
     import O4_File_Names as FNAMES
 
     # macOS takes the icon from the .app bundle; this covers the window /
-    # taskbar icon on Windows and Linux (and source runs everywhere).
-    #
-    # The release jobs generate the XPTerrainBuilder icon into
-    # Utils/icons/generated/ before the freeze (scripts/make_icon.py,
-    # RELEASES-PLAN §E), and ./Utils is bundled, so the SAME PNG brands the
-    # window, the Windows exe (via icon.ico) and the Linux AppImage's
-    # hicolor entry.  A source tree without it falls back to the upstream
-    # Ortho4XP icon rather than running with no icon at all.
-    icons_dir = os.path.join(FNAMES.Utils_dir, "icons")
-    for candidate in (
-        os.path.join(icons_dir, "generated", "xpterrainbuilder.png"),
-        os.path.join(icons_dir, "Ortho4XP.png"),
-    ):
-        if os.path.isfile(candidate):
-            from PySide6.QtGui import QIcon
+    # taskbar icon on Windows and Linux (and source runs everywhere), and
+    # the About box's.
+    import O4_Qt_About
 
-            app.setWindowIcon(QIcon(candidate))
-            break
+    O4_Qt_About.install_window_icon(app, FNAMES.Utils_dir)
 
     sys.path.append(FNAMES.Provider_dir)
 

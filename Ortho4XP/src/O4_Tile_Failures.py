@@ -534,6 +534,9 @@ EXCEPTION_CODES = {
     "Refused": UNMAPPED_AIRPORT,
     # caught before the worker / never raised by an app build
     "AutoPatchBuildFailure": UNMAPPED_AIRPORT,
+    # a torn group in a STRICT build only (RULINGS 2026-12-18b (4),
+    # ``airport/group_integrity``): an app build leaves the group as authored
+    "_IntegrityError": UNMAPPED_AIRPORT,
     "ExternalWriteRefused": UNMAPPED,
     # o4_engine.command_process (#753): a queued preview read nobody wants
     # any more is skipped, never shown — never a build failure

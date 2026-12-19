@@ -32,6 +32,7 @@ __all__ = [
     "coverage_boxes",
     "declared_dem_class",
     "export_image_definition_refusal",
+    "interiors_overlap",
     "parse_archive_zones",
     "provider_countries",
     "provider_serves_country",
@@ -162,16 +163,33 @@ def _coverage_bbox_intersects(definition, bounding_box_wgs84):
 
     A provider may declare SEVERAL disjoint boxes (owner 2026-09-16c);
     overlap with ANY of them is coverage, and a provider that declares
-    none covers everywhere (unchanged).
+    none covers everywhere (unchanged).  Overlap means positive area
+    (RULINGS 2026-12-08k): a box that only touches the asked box's edge
+    does not cover it.
     """
     boxes = coverage_boxes(definition)
     if not boxes:
         return True
-    (west, south, east, north) = bounding_box_wgs84
-    return any(
-        not (east < cw or west > ce or north < cs or south > cn)
-        for (cw, cs, ce, cn) in boxes
-    )
+    return any(interiors_overlap(box, bounding_box_wgs84) for box in boxes)
+
+
+#: Overlap smaller than this (degrees) is an edge touch, not coverage.
+_EDGE_EPSILON = 1e-9
+
+
+def interiors_overlap(box_a, box_b):
+    """Do two (west, south, east, north) boxes share positive area?  An
+    edge or corner touch does not (RULINGS 2026-12-08k).  A degenerate
+    asked box (a point or a line) overlaps where it lies inside."""
+    return _spans_overlap(box_a[0], box_a[2], box_b[0], box_b[2]) and \
+        _spans_overlap(box_a[1], box_a[3], box_b[1], box_b[3])
+
+
+def _spans_overlap(low_a, high_a, low_b, high_b):
+    low, high = max(low_a, low_b), min(high_a, high_b)
+    if low_a == high_a or low_b == high_b:
+        return low <= high
+    return high - low > _EDGE_EPSILON
 
 
 def _bounding_boxes_intersect(box_a, box_b):

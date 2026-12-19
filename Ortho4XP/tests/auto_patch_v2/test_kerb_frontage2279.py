@@ -11,8 +11,12 @@ import types
 import pytest
 from auto_patch_v2.classify.airside_edge import airside_edge_flip
 from auto_patch_v2.classify.rules import load_rules
-from auto_patch_v2.classify.storey_edge import (STOREY_PLAN_KEY, STOREY_UNIT_KEY, knife_storeys,
-                                                storey_band)
+from auto_patch_v2.classify.storey_edge import (
+    STOREY_PLAN_KEY,
+    STOREY_UNIT_KEY,
+    knife_storeys,
+    storey_band,
+)
 from auto_patch_v2.constraints import kerb_frontage as kf
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.constraints import Diff, Source

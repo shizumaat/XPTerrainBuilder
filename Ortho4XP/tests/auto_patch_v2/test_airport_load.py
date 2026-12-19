@@ -41,6 +41,35 @@ def cyxy():
     return load_with_report("CYXY", fixture_inputs(), Law.for_airport("CYXY"))
 
 
+def test_a_missing_footprint_file_is_said_and_the_capture_tells_lost_from_none(cyxy, tmp_path):
+    """Same pack, its dump in hand, the sidecar gone: the load says so with the
+    count.  The capture refuses only where its own refresh has the rings."""
+    import dataclasses as dc
+    import importlib.util
+    import shutil
+    from auto_patch_v2.airport.load import footprint_warning
+    a, rep = cyxy
+    assert rep.footprints_missing == () and footprint_warning(rep) is None
+    root = tmp_path / "cache"
+    shutil.copytree(FIX / "Airport_mod_cache", root)
+    gone = [p for p in root.rglob("o4_object_footprints_*")]
+    assert gone
+    for p in gone:
+        p.unlink()
+    b, bare = load_with_report("CYXY", dc.replace(fixture_inputs(), mod_cache_root=str(root)),
+                               Law.for_airport("CYXY"))
+    assert len(a.buildings) - len(b.buildings) == rep.buildings_by_source["dsf:object"]
+    assert len(bare.footprints_missing) == 1
+    assert "no building-footprint file for 1 scenery pack tile(s)" in footprint_warning(bare)
+    spec = importlib.util.spec_from_file_location(
+        "v2_solve_replay", Path(__file__).resolve().parents[2] / "tools" / "v2_solve_replay.py")
+    VR = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(VR)
+    lost = lambda r: VR.lost_footprints(bare.footprints_missing, a.pack.name, str(r))  # noqa: E731
+    assert lost(FIX / "Airport_mod_cache") == list(bare.footprints_missing)
+    assert lost(root) == []                  # the refresh made none: no object building
+
+
 # ── fixtures stay small ──────────────────────────────────────────────────
 
 def test_fixture_budget_200kb():

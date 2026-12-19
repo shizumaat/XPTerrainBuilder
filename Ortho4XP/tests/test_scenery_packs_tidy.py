@@ -14,10 +14,9 @@ the end of the file.
 
 from __future__ import annotations
 
-import pytest
-
 import O4_Scenery_Packs as SP
 import O4_Scenery_Packs_Tidy as TIDY
+import pytest
 from test_mesh_order import _pack
 
 # Golden cases: inputs, the old Swift reconcile's kinds and its output

@@ -47,7 +47,7 @@ TOOLBAR = (
     # RULINGS 2026-11-11k: Build · Fly leads (spec §14; 10j's Library
     # retired).
     ("mode", "ModeSwitch(model:", "mode_switch"),
-    ("imagery_preview", 'Picker("Imagery Preview"', "map_provider_combo"),
+    ("imagery_preview", "ImageryPreviewMenu(selection:", "map_provider_combo"),  # SceneryMapKit
     ("map_filter", "MapFilterMenu(stored:", "map_filter_button"),   # #2097
     ("search", "ToolbarSearchField(", "search_edit"),
     ("side_panel", 'Image(systemName: "sidebar.trailing")', "panel_toggle"),
@@ -162,8 +162,8 @@ FLY_MAP_LAYERS = (
 #: in MapCanvasView.swift's ``zoomControls``, Qt
 #: ``O4_Qt_Map_Controls.MapControls`` attribute).
 MAP_CONTROLS = (
-    ("zoom_out", "zoom(by: 1 / 1.5)", "zoom_out_btn"),
-    ("zoom_in", "zoom(by: 1.5)", "zoom_in_btn"),
+    ("zoom_out", "zoom(by: 1 / 1.5,", "zoom_out_btn"),
+    ("zoom_in", "zoom(by: 1.5,", "zoom_in_btn"),
     ("center_on_aircraft", "CenterOnAircraftButton(model:", "center_btn"),
 )
 
@@ -290,7 +290,7 @@ IMAGERY_ON_DEMAND = (
      "window", "follow_line"),
     ("tile_star", "BuildPane.swift", "FavoriteStarButton(pinned:",
      "window", "favorite_star"),
-    ("map_star", "MapCanvasView.swift", "FavoriteStar.hit(",
+    ("map_star", "BuildMapLayers.swift", "FavoriteStar.hit(",
      "map", "favorite_requested"),
     ("library_pin", "LibraryView.swift", "model.togglePin(",
      "library_tiles", "pin_btn"),
@@ -322,8 +322,8 @@ ON_DEMAND_GUARD = "if !buildModel.onDemandBuilds {"
 PLAN_PANEL = ("PlanEstimatePanel(", "plan_panel")
 
 #: Settings ▸ General's app-level sections, top to bottom (#1267), and the
-#: Application section's rows (#1266: the Data Folder chooser).  The Mac's
-#: Appearance picker is a recorded exception: Qt follows the system theme.
+#: Application section's rows (#1266: the Data Folder chooser; RULINGS
+#: 2026-12-08t: the Appearance picker, System / Light / Dark, in both).
 GENERAL_SECTIONS = ("Application", "Build Engine", "Provider Accounts")
 
 #: The console header after its title, left to right (#1226, owner Q139):
@@ -341,7 +341,9 @@ HISTORY_DATE_FILTER = ('Picker("Built"', "range_combo")
 #: The tile pane's "Path" row (#1987), just under "Built by": (Swift
 #: marker in BuildPane.swift, Qt window attribute).
 TILE_PATH_ROW = ("TilePathRow(info:", "tile_path_row")
-APPLICATION_ROWS = ("Version", "X-Plane Folder", "Data Folder")
+APPLICATION_ROWS = ("Version", "X-Plane Folder", "Data Folder", "Appearance")
+#: The Appearance choices, in order (the Mac's ``AppearanceSetting``).
+APPEARANCE_CHOICES = ("System", "Light", "Dark")
 
 #: The Settings sidebar, top to bottom (hotfix 1.0.618 round 6, owner
 #: 2026-12-08): the search field, then General, Selected Overrides (only
@@ -521,8 +523,16 @@ def test_mac_application_rows_are_the_manifest():
     general = _swift_general()
     start = general.index('Section("Application")')
     application = general[start:general.index("Section {", start)]
-    rows = re.findall(r'LabeledContent\("([^"]+)"\)', application)
+    rows = re.findall(r'(?:LabeledContent|Picker)\("([^"]+)"', application)
     assert [row for row in rows if row != "Status"] == list(APPLICATION_ROWS)
+
+
+def test_mac_appearance_choices_are_the_manifest():
+    app = (SWIFT / "XPTerrainBuilderApp.swift").read_text(encoding="utf-8")
+    labels = _block(SWIFT / "XPTerrainBuilderApp.swift",
+                    "enum AppearanceSetting", "func apply()")
+    assert re.findall(r'return "([^"]+)"', labels) == list(APPEARANCE_CHOICES)
+    assert "AppearanceSetting.applyCurrent()" in app
 
 
 def test_mac_console_header_is_the_manifest():
@@ -833,6 +843,9 @@ def test_qt_application_rows_are_the_manifest(window):
             if item is not None and item.itemAt(0).widget() is not None:
                 rows.append(item.itemAt(0).widget().text())
         assert [row for row in rows if row != "Status"] == list(APPLICATION_ROWS)
+        combo = section.appearance_combo
+        assert tuple(combo.itemText(i) for i in range(combo.count())) == \
+            APPEARANCE_CHOICES
     finally:
         section.deleteLater()
 
@@ -1096,7 +1109,8 @@ def test_both_apps_raise_a_tile_the_world_pack_refused(window, monkeypatch):
     assert "refused?.badge ?? progress.label" in activity
     assert "statusHelp: refused?.why" in activity
     canvas = (SWIFT / "MapCanvasView.swift").read_text(encoding="utf-8")
-    assert "worldTilesWaiting?.failed" in canvas and ".help(cursorRefused)" in canvas
+    layers = (SWIFT / "BuildMapLayers.swift").read_text(encoding="utf-8")
+    assert "worldTilesWaiting?.failed" in layers and ".help(cursorRefused)" in canvas
     # It went in: back to what the World pack holds.
     window._on_world_tiles_waiting(EV.WorldTilesWaiting())
     assert row.status_label.text().startswith("Built (in the World pack)")
@@ -1120,8 +1134,13 @@ def test_both_maps_share_the_tile_legend_and_the_stale_row(window):
                     QTLEGEND.WORLD_OTHER_TOOL, QTLEGEND.STALE, QTLEGEND.CUSTOM_PATCH]
     assert swift_kinds == python_kinds
     assert set(python_kinds) <= set(KEYTEXT.SHORT)
+    # The ZL pill sits above the key: the host's accessory over SceneryMapKit's
+    # MapKeyPill, whose items are MapKey's (BuildMapLayers.keyItems).
     canvas = (SWIFT / "MapCanvasView.swift").read_text(encoding="utf-8")
-    assert canvas.index("zoomChip\n") < canvas.index("MapKey(buildModel:")
+    assert canvas.index("} accessory: {") < canvas.index("zoomChip\n")
+    mapkit = (SWIFT.parent / "SceneryMapKit" / "MapCanvas.swift").read_text(encoding="utf-8")
+    assert mapkit.index("accessory()") < mapkit.index("MapKeyPill(items: host.keyItems")
+    assert "MapKey.items(mode:" in (SWIFT / "BuildMapLayers.swift").read_text(encoding="utf-8")
     wire = (SWIFT.parent / "SceneryKit" / "TileStalenessWire.swift").read_text(
         encoding="utf-8")
     for name, value in (("rowTitle", QTSTALEROW.ROW_TITLE),
@@ -1606,7 +1625,9 @@ def test_mac_side_column_is_a_resizable_full_height_inspector():
         encoding="utf-8")
     assert "line.3.horizontal.decrease.circle" in (
         SWIFT / "MapFilter.swift").read_text(encoding="utf-8")
-    assert "NSSearchField()" in main
+    assert "ToolbarSearchField(" in main
+    assert "NSSearchField()" in (SWIFT.parent / "SceneryMapKit" / "ToolbarSearchField.swift"
+                                 ).read_text(encoding="utf-8")
 
 
 def test_qt_mode_switch_is_a_bordered_segmented_control(qapp, window):
@@ -1647,9 +1668,32 @@ def test_qt_search_is_a_search_field(qapp, window):
     assert edit.placeholderText() == "Airport, tile like +48-006, or lat, lon"
     import O4_Qt_Toolbar as QTTOOLBAR
 
-    # The whole placeholder, up to the toolbar's cap (a wide CI font).
+    # The whole placeholder (no cap: a wide font must not clip it).
     text = edit.fontMetrics().horizontalAdvance(edit.placeholderText())
-    assert edit.width() >= min(QTTOOLBAR.SEARCH_MAX_PX, text)
+    assert edit.width() == QTTOOLBAR._search_field_width(edit) >= text
+
+
+def test_qt_search_placeholder_never_clips_in_a_large_font(qapp, window):
+    """A large platform font (Windows Settings ▸ Accessibility ▸ Text
+    size) widens the field with its placeholder: no cap clips it (1.0.618
+    follow-up: the placeholder was wider than the field's 380 px max)."""
+    _laid_out_at(qapp, window, (1280, 800))
+    edit = window.search_edit
+    before = edit.width()
+    font = edit.font()
+    try:
+        large = edit.font()
+        large.setPointSizeF(font.pointSizeF() * 2)
+        edit.setFont(large)
+        qapp.processEvents()
+        text = edit.fontMetrics().horizontalAdvance(edit.placeholderText())
+        icon = edit.style().pixelMetric(edit.style().PixelMetric.PM_SmallIconSize)
+        assert edit.width() > before
+        assert edit.width() >= text + 2 * icon
+    finally:
+        edit.setFont(font)
+        qapp.processEvents()
+    assert edit.width() == before
 
 
 @pytest.mark.parametrize("size", WINDOW_SIZES)
@@ -1706,6 +1750,17 @@ def test_qt_side_column_width_persists(qapp, window, monkeypatch):
         second._building = False
         second.close()
         second.deleteLater()
+
+
+def test_qt_side_column_saves_only_a_chosen_width(qapp, window):
+    """A width the content's floor forced is never saved as the user's
+    (1.0.618 follow-up: Windows reopened the column at 404 px, not 320)."""
+    _laid_out_at(qapp, window, (1280, 800))
+    window.prefs.pop(GUI.SIDE_COLUMN_KEY, None)
+    window.side_panel.setMinimumWidth(404)        # a floor, not a choice
+    qapp.processEvents()
+    window.close()
+    assert GUI.SIDE_COLUMN_KEY not in window.prefs
 
 
 def test_qt_side_column_content_fits_at_its_narrowest(qapp, window):

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 
+import O4_Qt_Ask as ASK
 import O4_Qt_Tile_Package_Run as QTPKGRUN
 from o4_engine import library as LIB
 from O4_Qt_Widgets import WrappingRadioButton
@@ -294,7 +295,7 @@ class _ExportDialog(QDialog):
 
     def _confirm_apply(self) -> bool:
         """A seam for tests."""
-        return QMessageBox.question(self, APPLY_FIXES, APPLY_CONFIRM) == QMessageBox.Yes
+        return ASK.confirm(self, APPLY_FIXES, APPLY_CONFIRM, "Apply")
 
     def _apply(self) -> None:
         if self.pack is not None and self._confirm_apply():

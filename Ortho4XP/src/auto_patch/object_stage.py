@@ -358,6 +358,13 @@ def _pack_art(pack_root: str, lat: int, lon: int, *, read_only: bool,
 
     from . import agp_reader as _agp
 
+    if not read_only:
+        # #2367: our own split bodies are mapped back, never offered for
+        # omission as "missing"
+        from auto_patch_v2.airport import dsf as _dsf2
+
+        from .resaved_pack import mend_before_read
+        mend_before_read(pack_root, _dsf2.dsf_path_in_pack(pack_root, lat, lon))
     pd = pack_dump(pack_root, lat, lon, read_only=read_only)
     if pd is None:
         return None
@@ -598,6 +605,7 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
     import O4_UI_Utils as UI
     from auto_patch_v2.airport import deck_profile as _dprof
     from auto_patch_v2.airport import dsf as _dsf2
+    from auto_patch_v2.airport import agp_riders as _agr
     from auto_patch_v2.airport import floor_deck_ends as _fde
     from auto_patch_v2.airport import free_column as _fcol
     from auto_patch_v2.airport import ground_frame_riders as _gfr
@@ -713,6 +721,7 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
 
     from auto_patch_v2.airport.line_object import ribbon_law as _ribbon_law
     from auto_patch_v2.law.tables import law_tables_digest
+    from auto_patch_v2.law.tables import storey_m as _storey_m
     digest = str(law_tables_digest().get("sha256") or "")
     # issue #1213: the plan below ran 25+ min at KMCI with no line at all —
     # the ONE time-gated heartbeat reads the stages' pulse (``units 12/41``)
@@ -736,6 +745,8 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
             line_ribbon=_ribbon_law(law),
             foot_band_m=law.tables.structures.basin.contact_band_m,
             coarsen_reach_m=law.tables.structures.placement.coarsen_reach_m,
+            storey_m=_storey_m(law),     # G4 (group_write): a piece in the air
+            group_touch_m=law.tables.structures.placement.touch_gap_m,
             contact_eps_m=law.tables.structures.placement.contact_eps_m,
             rigid_reach_m=law.tables.structures.placement.rigid_reach_m,
             # (A), owner RULINGS 2026-09-12ap: the height a cross-member
@@ -839,7 +850,9 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
             # RULINGS 2026-11-19j: a placement split only past the ground bar
             split_bar=_sbar.law_of(law.tables.structures.placement),
             # RULINGS 2026-11-18c: a floor frame's deck seated by its end lines
-            floor_deck_ends=_fde.law_of(law.tables.structures))
+            floor_deck_ends=_fde.law_of(law.tables.structures),
+            # #2420: a row standing on an .agp's floor moves with the .agp
+            agp_riders=_agr.law_of(law.tables.structures.placement))
     _pulse.clear()
     c = dict(plan.counts())
     # §6's CLASSES ride out with the counts (lane v2planfix): they are the
@@ -866,6 +879,23 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
                     getattr(mesh_sample, "bounds", None))
 
 
+def _object_defs_line(plan: _t.Any, icao: str) -> None:
+    """RULINGS 2026-12-07b: the plan's definition counter in the build log
+    (``airport/object_defs.summary_line``)."""
+    import O4_UI_Utils as UI
+    od = getattr(plan, "object_defs", None)
+    if od:
+        from auto_patch_v2.airport.object_defs import summary_line
+        UI.vprint(1, f"  [v2 placement] {icao}: {summary_line(od)}")
+    gi = getattr(plan, "group_integrity", None)
+    if gi:
+        # RULINGS 2026-12-18b (4): the build's own group-integrity card, its
+        # held groups named (``airport/group_integrity.lines``)
+        from auto_patch_v2.airport.group_integrity import lines as _gi_lines
+        for ln in _gi_lines(gi):
+            UI.vprint(1, f"  [v2 placement] {icao}: {ln}")
+
+
 def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
                 measure_only: bool, *, omit: _t.Sequence = (),
                 plan_key: str = "") -> dict:
@@ -882,6 +912,7 @@ def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
     siblings, chains, _gd = half.siblings, half.chains, half.graded
     target_root, cache, digest = half.target_root, half.cache, half.digest
     pack_name = half.pack_name
+    _object_defs_line(plan, plan_.icao)
     if not write_enabled or measure_only:
         UI.vprint(1, f"  [v2 placement] {plan_.icao}: MEASURE ONLY — "
                      f"{c['conversions']} conversion(s), {c['splits']} split(s) into "
@@ -1873,11 +1904,14 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                 raise
             except Exception as exc:
                 counts["airports_failed"] += 1
+                # #2429: the type names the failure (a bare KeyError printed
+                # only its key, "('dsf:obj1300', 2443)")
+                why = f"{type(exc).__name__}: {exc}"
                 failed.append(_not_fitted(
                     icao if icao != "?" else _plan_icao(plan_path),
-                    _plan_pack(plan_), f"{exc}"))
-                UI.vprint(0, f"  [v2 rebake] {icao}: placement failed ({exc}); "
-                            f"continuing (a failed write leaves the pack as it was)")
+                    _plan_pack(plan_), why))
+                UI.vprint(0, f"  [v2 rebake] {icao}: object stage FAILED, objects not "
+                            f"fitted ({why}); the pack is left as it was")
                 UI.vprint(2, traceback.format_exc())
         if only is None and write_enabled and not measure_only:
             # #2129: the guest rows other tiles' builds seated on another
@@ -1896,8 +1930,8 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
             UI.vprint(1, f"  [v2 rebake] pack {os.path.basename(pr)} was modified "
                          "(originals kept as .anchor_bak) — restart X-Plane, objects are cached")
     except Exception as exc:
-        UI.vprint(1, f"  [v2 rebake] failed: {exc}")
-        failed.append(_not_fitted("", "", f"{exc}"))
+        UI.vprint(1, f"  [v2 rebake] failed: {type(exc).__name__}: {exc}")
+        failed.append(_not_fitted("", "", f"{type(exc).__name__}: {exc}"))
         UI.vprint(2, traceback.format_exc())
     finally:
         if ahead is not None:

@@ -10,7 +10,7 @@ from auto_patch_v2.classify.evidence import is_library_path, taxi_name_match
 from auto_patch_v2.classify.open_default import A1, A2, A3, apron_witness
 from auto_patch_v2.classify.rules import load_rules
 from auto_patch_v2.law import Law
-from shapely.geometry import Point, box
+from shapely.geometry import LineString, Point, box
 from shapely.strtree import STRtree
 
 LAW = Law.for_airport("SYNT")
@@ -88,7 +88,9 @@ def _flip(neighbour_role, lot_role="parking_lot", evid=None):
     final = [[neighbour_role, "pav1", box(0, 0, 100, 100), "C", {}, neighbour_role],
              [lot_role, "pav2", box(100, 0, 200, 100), None,
               dict({"kind": "lot"}, **(evid or {})), "lot"]]
-    n, _r = airside_edge_flip(final, [], LAW, RULES)
+    # #2415: a taxi route reaches the lot (a taxi-hosted flip needs one)
+    n, _r = airside_edge_flip(final, [], LAW, RULES,
+                              taxi_routes=[LineString([(50, 50), (150, 50)])])
     return n, final[1][0]
 
 
@@ -107,5 +109,6 @@ def test_a_taxi_hosted_flip_is_no_host_for_the_next_round():
     final = [["junction", "pav1", box(0, 0, 100, 100), "C", {}, "junction"],
              ["parking_lot", "pav2", box(100, 0, 200, 100), None, {"kind": "lot"}, "lot"],
              ["parking_lot", "pav3", box(200, 0, 300, 100), None, {"kind": "lot"}, "lot"]]
-    airside_edge_flip(final, [], LAW, RULES)
+    airside_edge_flip(final, [], LAW, RULES,
+                      taxi_routes=[LineString([(50, 50), (150, 50)])])
     assert final[1][0] == "junction" and final[2][0] == "parking_lot"

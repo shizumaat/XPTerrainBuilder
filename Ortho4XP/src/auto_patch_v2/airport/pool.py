@@ -115,6 +115,7 @@ import numpy as np
 from multiprocessing import connection as _mpc
 from multiprocessing import shared_memory as _shm
 
+import O4_Machine_Jobs as _jobs
 import O4_Machine_Shm as _shm_records
 import O4_Machine_Slots as _slots
 
@@ -425,6 +426,23 @@ def _unlink_attached() -> None:
             pass
 
 
+#: a gap between two wakes of a map's wait that is no tick (seconds)
+_PAUSED_GAP_S = 30.0
+
+
+def _unpaused(last: float, woke: float) -> "tuple[float, float]":
+    """The stall clock without the time this process could not run: a
+    loop that wakes every :data:`TICK_S` and finds far more gone was
+    stopped (the machine watch pauses a lane job's whole tree under
+    memory strain, ``O4_Machine_Watch``) or starved, and that time is no
+    stall of its workers.  ``(last completion, this wake)``."""
+    now = time.monotonic()
+    gone = now - woke
+    if gone > _PAUSED_GAP_S:
+        last += gone - TICK_S
+    return last, now
+
+
 def _boot(setup, setup_args, dump_dir: str = "", cuts_off=()) -> None:
     """Worker initializer: die with the parent; no pool inside a pool; the
     build's offender dump armed here as it is there
@@ -464,6 +482,8 @@ class WorkPool:
                  out: _t.Callable[[str], None] = print,
                  stall_s: float = STALL_S, bound: str | None = None,
                  isolate: bool = False) -> None:
+        if not isolate:                   # a script's first pool: its job
+            _jobs.admit_library()
         allowed, why = budget_bound()
         self.workers = allowed if workers is None else max(1, int(workers))
         #: the bound that decided ``workers`` (:func:`budget_bound`'s, or
@@ -682,9 +702,10 @@ class WorkPool:
         try:
             live: set = set()
             done_n, last = 0, time.monotonic()
-            looked = last
+            looked = woke = last
             job.collecting = True                  # this process's slot is free
             while True:
+                last, woke = _unpaused(last, woke)
                 queued = self._unseen(job, live)
                 if not live and not queued:
                     break

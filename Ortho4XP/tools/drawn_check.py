@@ -1015,10 +1015,19 @@ def body_offsets_y(plans):
     """{written body resource: its authored y offset} over the plans' split
     bodies: a body row's drawn zero is the AUTHORED point the cut moved to
     its origin, so the object's own zero is the row's minus this
-    (``authored_landing.body_zero``)."""
-    return {b["new_resource"]: float((b.get("authored_offset") or [0.0, 0.0])[1])
-            for plan in plans for s in plan.get("splits", []) for b in s.get("bodies", [])
-            if b.get("new_resource")}
+    (``authored_landing.body_zero``).  A member planned against its own zero
+    (``Member.zero_y``, #1102) has that zero restored by the writer, not in
+    the plan: the file's head names what its vertices were moved by."""
+    from auto_patch_v2.airport.obj8_split import head_offset
+    out = {}
+    for plan in plans:
+        for b in (b for s in plan.get("splits", []) for b in s.get("bodies", [])):
+            if b.get("new_resource"):
+                y = float((b.get("authored_offset") or [0.0, 0.0])[1])
+                head = head_offset(os.path.join(plan.get("pack_root") or "", b["new_resource"]))
+                # (the head is written to the millimetre)
+                out[b["new_resource"]] = y if head is None or abs(head[1] - y) <= 1e-3 else head[1]
+    return out
 
 
 def check_split(rec, drawn, tol, lifts=None, roads=None):

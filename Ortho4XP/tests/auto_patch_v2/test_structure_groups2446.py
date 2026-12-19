@@ -134,5 +134,12 @@ def test_s2_bridge_pids_hold_kept_and_free_bridge_shade():
 
 def test_s2_signature_plate_reads_the_deck_plane_stations():
     from auto_patch_v2.planar.deck_bridge import _signature_plate
-    d = NS(deck_kind="signature", deck_plate=NS(stations=(((1.0, 2.0), 5.7), ((3.0, 4.0), 5.6))))
+    d = NS(deck_kind="signature", deck_plate=NS(
+        deck_top_y=5.7, surface=None, stations=(((1.0, 2.0), 5.7), ((3.0, 4.0), 5.6))))
     assert _signature_plate([d, NS(deck_kind="flag")]) == [(1.0, 2.0, 5.7), (3.0, 4.0, 5.6)]
+    # a kerb standing over the deck plane is no driven top; a graded deck's is
+    kerb = NS(deck_kind="signature", deck_plate=NS(
+        deck_top_y=5.7, surface=None, stations=(((1.0, 2.0), 5.7), ((1.0, 2.2), 6.45))))
+    assert _signature_plate([kerb]) == [(1.0, 2.0, 5.7)]
+    kerb.deck_plate.surface = object()
+    assert len(_signature_plate([kerb])) == 2

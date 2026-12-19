@@ -57,7 +57,7 @@ class Registries:
     writer's docstring; the containers are filled IN PLACE, in the order
     the arrangement mints them — their iteration order is the build's)."""
 
-    #: held platform ref -> ``{"unit", "k", "blocks", "datum_pred", ...}``
+    #: held platform ref -> ``{"unit", "k", "blocks", "datum_pred", "level_band", ...}``
     #: (``planar/platform.platform_split``; the generators add the hold's
     #: report keys, ``model.platform.HOLD_REPORT_KEYS``)
     held: dict[str, dict[str, _t.Any]] = _dc.field(default_factory=dict)

@@ -310,7 +310,8 @@ def platform_split(base_regions, pad_regions, law: Law,
                                  "samples_xy": bplan.blocks[0].samples_xy if one else None,
                                  "samples_held": bplan.blocks[0].samples_held if one else None,
                                  "samples_reach": bplan.blocks[0].samples_reach if one else None,
-                                 "samples_ramp": bplan.blocks[0].samples_ramp if one else None}
+                                 "samples_ramp": bplan.blocks[0].samples_ramp if one else None,
+                                 "level_band": bplan.blocks[0].level_band if one else None}
         unit_ids.add(id(pr))
         out.append(pr)
     if split_units:
@@ -442,7 +443,7 @@ def _mint_blocks(pr, P: Polygon, bplan, law: Law, pmin: float, nw: int,
                      "datum_pred": b.datum, "verdict": bplan.verdict,
                      "samples_xy": b.samples_xy, "samples_held": b.samples_held,
                      "samples_reach": b.samples_reach,
-                     "samples_ramp": b.samples_ramp}
+                     "samples_ramp": b.samples_ramp, "level_band": b.level_band}
     return face_regs, strip_regs
 
 

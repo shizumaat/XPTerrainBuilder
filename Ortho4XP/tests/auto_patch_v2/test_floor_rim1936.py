@@ -68,6 +68,7 @@ def _planar(floor):
             for v in f.ring:
                 verts[v].incident_faces = (k, apron)
     return types.SimpleNamespace(object_floors=(floor,), faces=faces, vertices=verts,
+                                 registries=types.SimpleNamespace(held={}), platforms=(),
                                  ring_vertices=lambda ring: list(ring))
 
 
@@ -105,3 +106,35 @@ def test_a_rim_vertex_a_road_carries_keeps_the_roads_law(tmp_path):
     alone.incident_faces = alone.incident_faces[:1]           # the patch ends there
     again = {p.v for p in object_floor_pins(planar, LAW, None)}
     assert rim[0] not in again and rim[1] not in again and set(rim[2:]) <= again
+
+
+def test_a_rim_pin_no_held_pad_could_carry_is_left_to_the_pad(tmp_path, monkeypatch):
+    """KPHX Terminal 4: an open road helix's rim pins on the main pad's rim
+    held the pad, and through its frontage the apron, 5 m down.  A top
+    outside the levels the pad's contacts can be graded to pins neither the
+    pad nor its plateau; a tunnel roof near its pad's level keeps its pins
+    (06d (5), #1921), and so does plain pavement always."""
+    from auto_patch_v2.constraints import object_floor as COF
+    planar = _planar(_floor(tmp_path))
+
+    def rim_pins():
+        return {p.v: p.z for p in COF.object_floor_pins(planar, LAW, None)
+                if _role(planar, p) == "retaining_wall"}
+    before = rim_pins()
+    rim, z = sorted(before), max(before.values())
+    k = len(planar.faces)
+    planar.faces[k] = types.SimpleNamespace(role="building", ref="b9", ring=(), holes=())
+    planar.faces[k + 1] = types.SimpleNamespace(role="apron", ref="p1#plateau:b9", ring=(),
+                                                holes=())
+    for v, f in ((rim[0], k), (rim[1], k + 1)):
+        planar.vertices[v].incident_faces += (f,)
+    planar.registries.held["b9"] = {"level_band": (z + 1.0, z + 3.0)}
+    led: dict = {}
+    monkeypatch.setattr(COF, "datum_vertices", lambda *_a: led)
+    assert rim_pins() == before                   # no frontage holds it: the pin stays
+    led["b9"] = 0
+    assert set(rim_pins()) == set(rim[2:])        # out of reach: the pad's own level
+    planar.registries.held["b9"] = {"level_band": (z - 1.0, z + 1.0)}
+    assert rim_pins() == before                   # the roof case: held flush
+    planar.registries.held["b9"] = {}
+    assert rim_pins() == before                   # no predicted datum: nothing to judge by

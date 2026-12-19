@@ -365,7 +365,9 @@ def classify(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.ResourceCach
 
     fams: dict[tuple[float, float, float], list[int]] = {}
     for i, o in enumerate(objects):
-        if o.resolved is None or o.kind == "OBJECT_MSL" or _obj8.is_stock_library_resource(o.path):
+        # an OBJECT_MSL row is read like any other (KPHX TaxiwayBridgeC): how
+        # a pack writes its height says nothing of what its faces are
+        if o.resolved is None or _obj8.is_stock_library_resource(o.path):
             continue
         fams.setdefault(family_key(o), []).append(i)
     out = list(objects)

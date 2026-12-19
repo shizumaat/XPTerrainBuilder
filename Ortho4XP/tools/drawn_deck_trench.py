@@ -228,11 +228,14 @@ class DeckTrench:
 # -- reading the record ----------------------------------------------------
 
 def _pristine_row(pristine, tile, pid):
+    """Placement ``pid``'s pristine row: ``dsf:objN`` of ``tile``'s DSF,
+    ``dsf:objN@TILE`` of the tile it names."""
+    n, _at, own = str(pid).partition("@")
     try:
-        i = int(str(pid).split("obj", 1)[1].split("@")[0])
+        i = int(n.split("obj", 1)[1])
     except (IndexError, ValueError):
         return None
-    dump = pristine.get(tile)
+    dump = pristine.get(own or tile)
     return dump.placements[i] if dump is not None and i < len(dump.placements) else None
 
 
@@ -1058,8 +1061,11 @@ def bridge_end_rows(sidecar: dict, rebake: dict, rd: Reading, zero) -> list:
         anchors.setdefault(str(a.get("object")), []).append(a)
     rows: dict = {}
     for u in rebake.get("units", ()):
-        decks = [(m, prow, ends) for m in u.get("members", ()) if "@" not in m["id"]
-                 for prow in [_pristine_row(rd.pristine, rd.tile, m["id"])] if prow is not None
+        # an airport over two tiles: a neighbour tile's id is this DSF's row
+        # only where it names the member's own object
+        decks = [(m, prow, ends) for m in u.get("members", ())
+                 for prow in [_pristine_row(rd.pristine, rd.tile, m["id"])]
+                 if prow is not None and prow.def_path == m["resource"]
                  for ends in [_published_ends(m, anchors.get(m["id"], []))] if ends]
         tops = _Tops((decks[0][1].lat, decks[0][1].lon)) if decks else None
         for prow in {rd.stem(q.def_path): q for _m, q, _e in decks}.values():

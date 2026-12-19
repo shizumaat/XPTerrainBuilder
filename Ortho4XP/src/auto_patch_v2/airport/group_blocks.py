@@ -357,7 +357,8 @@ def choose(nodes: _t.Mapping[_t.Hashable, Node], touches: _t.Iterable[tuple],
     """THE STEP between the nodes of one group and its ROOT (module doc);
     ``touches`` the touching node pairs, ``contents`` elevated node -> the
     grounded node whose plan holds it, ``never_root`` the nodes the line
-    reader flags (guideway members, line nodes: 12-17a AMENDED (7))."""
+    reader flags (guideway members, line nodes: 12-17a AMENDED (7)) and the
+    nodes made only of retaining walls (``group_frame._wall_nodes``)."""
     keys = sorted(nodes, key=str)
     kinds = {k: _kind(nodes[k], r) for k in keys}
     pairs = sorted({tuple(sorted(p, key=str)) for p in touches if p[0] != p[1]
@@ -500,12 +501,14 @@ def _elevated(kinds, nb, contents, c: _Comps) -> None:
 
 
 def _root(nodes, kinds, c: _Comps, never_root: _t.Container = frozenset()) -> _t.Hashable:
-    """THE ROOT (module doc), in the component of the most part area."""
-    comp = max(c.members, key=lambda m: (sum(nodes[k].area for k in c.members[m]), str(m)))
+    """THE ROOT (module doc), in the component of the most part area among
+    those holding a node ``never_root`` does not name."""
+    comp = max(c.members, key=lambda m: (any(k not in never_root for k in c.members[m]),
+                                         sum(nodes[k].area for k in c.members[m]), str(m)))
     ks = c.members[comp]
     grounded = [k for k in ks if kinds[k] != "elevated" and k not in never_root]
     if not grounded:
-        return max(ks, key=lambda k: (nodes[k].area, str(k)))
+        return max(ks, key=lambda k: (k not in never_root, nodes[k].area, str(k)))
     low = min(c.off[k] for k in grounded)
     return max((k for k in grounded if c.off[k] <= low + 0.01),
                key=lambda k: (k[0] != "msl" if isinstance(k, tuple) else True,

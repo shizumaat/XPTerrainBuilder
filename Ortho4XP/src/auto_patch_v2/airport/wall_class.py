@@ -43,7 +43,7 @@ from .sunk_frame import sunk_wall
 from .wall_sheets import airside_union, hung_wall, low_side_y, obj_top_y, paved_faces, sheets_of
 
 __all__ = ["WallComponent", "NOT_WALL_RESOURCE_WORDS", "wall_class_components",
-           "retaining_sides"]
+           "retaining_parts", "retaining_sides"]
 
 
 @_dc.dataclass(frozen=True)
@@ -178,15 +178,24 @@ def wall_class_components(airport: Airport, cfg) -> list[WallComponent]:
     return got
 
 
-def _derive(airport: Airport, cfg) -> list[WallComponent]:
-    """:func:`wall_class_components`' reading (its docstring)."""
-    part = airport.partition
+def retaining_parts(airport: Airport, cfg, units: _t.Iterable) -> frozenset[int]:
+    """The part ids of ``units`` (some of the partition's) the classifier
+    reads as walls that RETAIN their height."""
+    units = tuple(units)
+    walls = {(id(w.member), int(w.comp)) for w in _derive(airport, cfg, units) if w.retains}
+    return frozenset(int(p.pid) for u in units for m in u.members for p in m.parts
+                     if (id(m), int(p.comp)) in walls)
+
+
+def _derive(airport: Airport, cfg, units: "_t.Sequence | None" = None) -> list[WallComponent]:
+    """:func:`wall_class_components`' reading (its docstring), of ``units``
+    alone where given."""
     to_xy = airport.frame.entry()
     out: list[WallComponent] = []
     paved: list = []            # the apt.dat airside union, read once on demand
     sunk_law: list = []         # the sunk witness's default law, loaded once on demand
     sunk_memo: dict = {}        # the sunk witness's plans and roads, read once
-    for u in part.units:
+    for u in airport.partition.units if units is None else units:
         got: list[WallComponent] = []
         for m in u.members:
             # 29h (Q-72b): a fence is no wall -- unless its GEOMETRY is a

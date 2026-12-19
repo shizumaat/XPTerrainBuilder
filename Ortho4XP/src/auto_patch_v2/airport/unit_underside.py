@@ -350,7 +350,7 @@ def _framed_water(got: list, qs: list, feet: dict, frame: tuple, kw: tuple,
     return _dc.replace(w, ref_pid=ref, **({} if lay is None else {"seat": seat_map(lay)}))
 
 
-def _derive(airport, law, cache) -> dict:
+def _derive(airport, law, cache, service=None) -> dict:
     """``{"maps": {key: map}, "sets": {origin-set id: Layers}}`` of
     ``airport`` (module doc): the per-cluster maps and the plans the
     composite test reads; ``cache`` the pack's ``obj8.ResourceCache``
@@ -373,7 +373,7 @@ def _derive(airport, law, cache) -> dict:
     zeros = _gf.member_zeros(part.units)
     area = {q: float(getattr(p, "area_m2", 0.0) or 0.0) for q, p in parts.items()}
     frames = _gf.frames_of(airport, law, geometry=lambda h: (
-        None if (g := placer.placed(*h)) is None else g[0]))
+        None if (g := placer.placed(*h)) is None else g[0]), service=service)
     for key, cid, pids in unit_population(airport):
         pair = [(q, g) for q in sorted(pids) if (g := placer.placed(*by_pid[q])) is not None]
         qs, got = [q for q, _g in pair], [g for _q, g in pair]
@@ -406,31 +406,32 @@ def _with(m, **kw):
     return _dc.replace(m, **kw)
 
 
-def _digest(airport, law) -> str:
+def _digest(airport, law, service=None) -> str:
     """What the maps read beyond the partition's fingerprint (which keys
     this code, the law and the pack: ``partition_code.ENTRY_MODULES``):
     the clusters' part sets, and whether the DEM is credible lidar (the
-    group frames' ground pick reads it only then, ``group_frame``)."""
+    group frames' ground pick reads it only then, ``group_frame``) and the
+    wall classifier's rules (``service``: no wall is a group's zero)."""
     h = hashlib.sha256()
-    h.update(f"lidar:{_gf._credible_dem(airport, law) is not None}|".encode())
+    h.update(f"lidar:{_gf._credible_dem(airport, law) is not None}|{service}|".encode())
     for c in getattr(airport, "clusters", None) or ():
         h.update(f"{c.id}|{sorted(getattr(c, 'pids', ()) or ())}".encode())
     return h.hexdigest()
 
 
-def _cached(airport, law, cache, write: bool) -> tuple[dict, str]:
+def _cached(airport, law, cache, write: bool, service=None) -> tuple[dict, str]:
     """The maps through the partition's companion cache, and ``HIT`` /
     ``MISS`` / ``OFF``."""
     from . import partition_cache as _pcache
     part = airport.partition
     root, icao = getattr(part, "pack_root", ""), getattr(part, "icao", "")
-    key = _digest(airport, law)
+    key = _digest(airport, law, service)
     slot = _pcache.companion(root, icao, SUFFIX, key)
     got = _pcache.read(*slot) if slot is not None else None
     if isinstance(got, dict) and "maps" in got and "water" in got and "frames" in got:
         _pcache.companion_note(LABEL, "HIT", f"{slot[0]} ({len(got['maps'])} map(s))")
         return got, "HIT"
-    maps = _derive(airport, law, cache)
+    maps = _derive(airport, law, cache, service)
     held = bool(write) and _pcache.hold_companion(root, icao, SUFFIX, key, maps, LABEL)
     state = "MISS" if slot is not None or held else "OFF"
     _pcache.companion_note(LABEL, state, slot[0] if slot is not None else
@@ -440,19 +441,20 @@ def _cached(airport, law, cache, write: bool) -> tuple[dict, str]:
 
 
 def attach_undersides(airport, law, cache, *, write_cache: bool = False,
-                      cached: bool = True):
+                      cached: bool = True, service=None):
     """``airport`` with ``undersides`` (module doc) and ``(seconds, cache
     state)``: the per-cluster maps (cached with the partition when
     ``cached``) with the recognised composites joined
-    (``underside_composite.join``, read on the day's DEM)."""
+    (``underside_composite.join``, read on the day's DEM); ``service`` the
+    ``[service]`` rules of ``group_frame.frames_of``."""
     from .underside_composite import join
     t0 = time.perf_counter()
     if getattr(airport, "partition", None) is None:
         return _dc.replace(airport, undersides={}, water={}), (0.0, "OFF")
     if cached:
-        got, state = _cached(airport, law, cache, write_cache)
+        got, state = _cached(airport, law, cache, write_cache, service)
     else:
-        got, state = _derive(airport, law, cache), "OFF"
+        got, state = _derive(airport, law, cache, service), "OFF"
     maps = join(airport, law, got["maps"], got["sets"])
     return (_dc.replace(airport, undersides=maps, water=got["water"],
                         group_frames=got.get("frames")),

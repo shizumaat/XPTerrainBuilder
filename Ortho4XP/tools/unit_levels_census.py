@@ -101,13 +101,15 @@ def census_of(cap: dict, path: str) -> dict:
         from auto_patch_v2.airport import frame_entry as _fe
         from auto_patch_v2.airport.obj8 import ResourceCache
         from auto_patch_v2.airport.unit_underside import attach_undersides
+        from auto_patch_v2.classify import load_rules
         if not any(getattr(c, "pids", None) for c in airport.clusters or ()):
             import dataclasses as _dc
 
             from auto_patch_v2.planar.cluster import clusters
             airport = _dc.replace(airport, clusters=tuple(clusters(airport, law)))
         airport, _w = attach_undersides(airport, law, ResourceCache(
-            law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law)), cached=False)
+            law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law)),
+            cached=False, service=load_rules().service)
     levels = frontage_levels(pm, law, airport)
     recs = terminal_frontage_records(pm, law, airport, levels)
     to_ll = airport.frame.transformers()[1]

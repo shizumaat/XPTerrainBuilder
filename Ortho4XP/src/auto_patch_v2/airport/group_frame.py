@@ -178,12 +178,14 @@ def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, t
                  zero: _t.Mapping[int, float], area: _t.Mapping[int, float],
                  where: _t.Mapping[int, tuple], found: "tuple | None", r: _t.Any,
                  never: "frozenset[int]" = frozenset(),
-                 land: "_t.Mapping | None" = None) -> tuple[dict[int, float], int, _t.Any]:
+                 land: "_t.Mapping | None" = None,
+                 walls: frozenset = frozenset()) -> tuple[dict[int, float], int, _t.Any]:
     """``(pid -> lift, root part, _Choice)`` of one group: every part's member
     zero at its node's step plus its own zero, less the root part's
     (``group_blocks.choose``; ``found`` its ``(nodes, touches, contents)``,
     ``None`` with no geometry read: every node on one ground; ``never``
-    the part ids no root may hold, :func:`_never_root`)."""
+    the part ids no root may hold, :func:`_never_root`; ``walls`` the nodes
+    made only of walls, :func:`_wall_nodes`)."""
     from . import group_blocks as _gb
     if found is None:
         found = ({k: _gb.Node(k, sum(a for _h, _z, a, _d in v)) for k, v in rows.items()},
@@ -191,7 +193,7 @@ def _group_lifts(qs: _t.Sequence[int], rows: _t.Mapping, node: _t.Mapping[int, t
     if land:
         found = ({k: _dc.replace(n, land=land.get(k)) for k, n in found[0].items()},
                  *found[1:])
-    ch = _gb.choose(*found, r, never_root=_never_root(qs, node, area, never))
+    ch = _gb.choose(*found, r, never_root=_never_root(qs, node, area, never) | walls)
     # the root part: the root node's FIRST part.  THE FRAME'S FLOOR is the
     # root node's GROUND plus its floor datum (:func:`_over`): every row
     # keeps its own authored lift over it, so a buried or raised root family
@@ -233,6 +235,34 @@ def _never_root(qs: _t.Sequence[int], node: _t.Mapping[int, tuple],
             tot[node[q]] += float(area.get(q, 0.0))
             on[node[q]] += float(area.get(q, 0.0)) if q in never else 0.0
     return frozenset(k for k, a in tot.items() if on[k] > 0.5 * a)
+
+
+def _wall_nodes(airport: _t.Any, service: _t.Any,
+                node_of: _t.Mapping[int, _t.Mapping[int, tuple]],
+                where: _t.Mapping[int, tuple]) -> dict[int, frozenset]:
+    """gid -> its nodes made only of RETAINING WALLS, where the group
+    (``node_of``: gid -> pid -> node) has another node: a wall holds the
+    ground beside a building, so its zero is never the group's.  Such a
+    node's every part ``[placement] chain_min_height_m`` tall that is no
+    line is a wall that retains its height (``wall_class.retaining_parts``);
+    its railing (a line) and its cap sheet (flat) ride it."""
+    from .free_line import free_law
+    from .wall_class import retaining_parts
+    many = {g: n for g, n in node_of.items() if len(set(n.values())) > 1}
+    if service is None or not many:
+        return {}
+    units = airport.partition.units
+    walls = retaining_parts(airport, service, [units[i] for i in sorted(
+        {where[q][0] for n in many.values() for q in n})])
+    tall_m = free_law().walled_m
+    out = {}
+    for g, n in many.items():
+        tall = {q for q in n if not getattr(where[q][2], "line", False)
+                and float(getattr(where[q][2], "height_m", 0.0) or 0.0) >= tall_m}
+        got = {n[q] for q in tall & walls} - {n[q] for q in tall - walls}
+        if got and got != set(n.values()):
+            out[g] = frozenset(got)
+    return out
 
 
 def _line_members(airport: _t.Any) -> frozenset[int]:
@@ -386,11 +416,15 @@ def _by_group(groups: _t.Mapping[int, int]) -> dict[int, list[int]]:
 
 def frames_of(airport: _t.Any, law: _t.Any,
               groups: "_t.Mapping[int, int] | None" = None,
-              geometry: "_t.Callable | None" = None) -> GroupFrames:
+              geometry: "_t.Callable | None" = None,
+              service: _t.Any = None) -> GroupFrames:
     """:class:`GroupFrames` of ``airport``'s seat groups
     (``group_routing.seat_groups``, or ``groups``: pid -> gid); the steps
     between a group's nodes read on ``geometry(member, part)`` (placed
-    triangles; default: the pack's files through ``unit_underside``)."""
+    triangles; default: the pack's files through ``unit_underside``);
+    ``service`` the wall classifier's ``[service]`` rules (the caller's:
+    ``airport`` reads no ``classify``), without which no node is read as
+    walls (:func:`_wall_nodes`)."""
     from . import group_blocks as _gb
     part = getattr(airport, "partition", None)
     units = getattr(part, "units", ()) or ()
@@ -413,15 +447,16 @@ def frames_of(airport: _t.Any, law: _t.Any,
     ref, root, over, steps = {}, {}, {}, {}
     block: dict[int, str] = {}
     prov: dict[tuple, tuple] = {}
-    for g, qs in sorted(_by_group(groups).items()):
-        qs = [q for q in qs if q in where]
-        if not qs:
-            continue
-        rows, node, z = _rows(qs, where, area, msl, g)
+    held = {g: [q for q in v if q in where] for g, v in sorted(_by_group(groups).items())}
+    read = {g: _rows(qs, where, area, msl, g) for g, qs in held.items() if qs}
+    walls = _wall_nodes(airport, service, {g: n for g, (_r, n, _z) in read.items()}, where)
+    for g, (rows, node, z) in read.items():
+        qs = held[g]
         found = (_gb.nodes_of(rows, geometry, near, outline, r, dem)
                  if len(rows) > 1 and geometry is not None else None)
         lf, rp, ch = _group_lifts(qs, rows, node, z, area, where, found, r, never,
-                                  _lands(qs, node, where, p_of, msl, area))
+                                  _lands(qs, node, where, p_of, msl, area),
+                                  walls.get(g, frozenset()))
         lift.update(lf)
         ref[g], root[g] = p_of[rp] - _root_agl(rp, node, where), rp
         over[g] = _over(qs, node, area, where, ch.root)

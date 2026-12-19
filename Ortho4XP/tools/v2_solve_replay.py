@@ -703,7 +703,8 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     # RULINGS 2026-11-25m: the underside maps, as ``pipeline/build.pack_stage``
     # derives them (never cached by a capture)
     from auto_patch_v2.airport import unit_underside as _under
-    airport, (_us, _ust) = _under.attach_undersides(airport, law, ocache, cached=False)
+    airport, (_us, _ust) = _under.attach_undersides(airport, law, ocache, cached=False,
+                                                         service=load_rules().service)
     print(_under.log_line(icao, airport.undersides, _us, _ust))
     # #2274: the buildings the pack drapes
     from auto_patch_v2.airport import fixed_body as _fixed_body
@@ -2644,13 +2645,14 @@ def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
         from auto_patch_v2.airport import frame_entry as _fe0
         from auto_patch_v2.airport import unit_underside as _under0
         from auto_patch_v2.airport.obj8 import ResourceCache as _RC0
+        from auto_patch_v2.classify import load_rules as _load_rules
         if not any(getattr(c, "pids", None) for c in airport.clusters or ()):
             # a capture's clusters predate their part sets (``Cluster.pids``)
             from auto_patch_v2.planar.cluster import clusters as _cl0
             airport = _dc.replace(airport, clusters=tuple(_cl0(airport, law)))
         airport, (_us0, _st0) = _under0.attach_undersides(
             airport, law, _RC0(law.tables.structures.basin.min_solid_thickness_m,
-                               _fe0.quantum(law)), cached=False)
+                               _fe0.quantum(law)), cached=False, service=_load_rules().service)
         print(_under0.log_line(airport.icao, airport.undersides, _us0, _st0))
     t0 = time.perf_counter()
     _ocache = _objs = _orep = None
@@ -2770,7 +2772,7 @@ def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
         from auto_patch_v2.airport.obj8 import ResourceCache as _RC1
         airport, (_us1, _st1) = _under1.attach_undersides(
             airport, law, _RC1(law.tables.structures.basin.min_solid_thickness_m,
-                               _fe1.quantum(law)), cached=False)
+                               _fe1.quantum(law)), cached=False, service=_load_rules().service)
         print(_under1.log_line(icao, airport.undersides, _us1, _st1))
         airport = _group_records(icao, airport, law, always=True)
     return {"icao": icao, "airport": airport, "cl": cl, "pm": pm, "stage": stage,

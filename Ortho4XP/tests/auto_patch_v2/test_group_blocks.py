@@ -99,6 +99,9 @@ def test_the_root_is_never_a_flagged_node():
     nodes = {n.key: n for n in (_land(), _air(AIR))}
     c = gb.choose(nodes, {(LAND, AIR)}, {}, R, never_root=frozenset({LAND}))
     assert c.root == AIR and c.offset[LAND] == -6.75
+    # nor as the node of a component of its own, whatever its area
+    c = gb.choose(nodes, set(), {}, R, never_root=frozenset({LAND}))
+    assert c.root == AIR
 
 
 def test_an_undecided_node_keeps_the_packs_own_relation():

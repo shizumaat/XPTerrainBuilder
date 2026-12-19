@@ -127,6 +127,34 @@ def test_a_guideway_node_is_never_the_root():
     assert gf._never_root([1, 2, 3], node, area, frozenset({1})) == frozenset()
 
 
+
+def test_a_node_made_only_of_walls_is_never_the_root(monkeypatch):
+    """KATL Concourse F: the wall beside the basement yard (with its railing
+    and cap sheet) was the group's zero.  A node holding a wall AND a block
+    is no wall node, and a group made only of walls keeps its root."""
+    from auto_patch_v2.airport import wall_class
+    units = [_fam(301.0, -20.0, [1, 2, 3]), _fam(299.0, 0.0, [4, 5])]
+    ap = _part_area(units, {1: 90.0, 2: 5.0, 3: 40.0, 4: 60.0, 5: 9.0})
+    size = {1: (20.0, False), 2: (2.0, True), 3: (0.0, False), 4: (12.0, False), 5: (6.0, False)}
+    for u in units:
+        for m in u.members:
+            for p in m.parts:
+                p.height_m, p.line = size[p.pid]
+                p.ring, p.lat, p.lon = (), 0.0, 0.0
+    walls = set()
+    monkeypatch.setattr(wall_class, "retaining_parts",
+                        lambda _ap, _cfg, us: frozenset(walls) if len(us) == 2 else None)
+    gid = dict.fromkeys(range(1, 6), 7)
+
+    def zero(service="rules"):
+        return gf.frames_of(ap, None, gid, service=service).ref[7]
+    assert zero() == 301.0                      # the larger node
+    walls |= {1, 5}                             # the wall; a wall of the terminal's own
+    assert zero() == 299.0 and zero(None) == 301.0
+    walls |= {4}                                # nothing but walls: the larger again
+    assert zero() == 301.0
+
+
 def test_the_build_log_names_who_chose_each_step():
     fr = gf.GroupFrames({}, {}, {}, {(4, ("unit", 2)): (6.75, "contact/margin",
                                                         (6.75, 6.75, 3.18, 0.39)),

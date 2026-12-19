@@ -367,7 +367,7 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
             _t = time.perf_counter()
             got, (_s, st) = _under.attach_undersides(
                 _dc.replace(airport, partition=_part, clusters=clusters), law, ocache,
-                write_cache=write_cache)
+                write_cache=write_cache, service=load_rules().service)
             _sub["undersides"] = time.perf_counter() - _t
             return got.undersides, st, got.water
         if _cached_clusters is not None:

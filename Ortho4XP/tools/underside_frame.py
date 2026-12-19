@@ -48,6 +48,7 @@ def _rederive(airport: _t.Any, law: _t.Any) -> _t.Any:
     from auto_patch_v2.airport import frame_entry as _fe
     from auto_patch_v2.airport import unit_underside as _uu
     from auto_patch_v2.airport.obj8 import ResourceCache
+    from auto_patch_v2.classify import load_rules
     from auto_patch_v2.planar.cluster import clusters, connector_verdicts
     part = airport.partition
     if getattr(part, "connectors", None) is None:
@@ -55,7 +56,8 @@ def _rederive(airport: _t.Any, law: _t.Any) -> _t.Any:
             part, connectors=connector_verdicts(airport, law)))
     cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, _fe.quantum(law))
     airport = _dc.replace(airport, clusters=clusters(airport, law))
-    return _uu.attach_undersides(airport, law, cache, cached=False)[0]
+    return _uu.attach_undersides(airport, law, cache, cached=False,
+                                 service=load_rules().service)[0]
 
 
 def _sig(r: _t.Any) -> tuple:

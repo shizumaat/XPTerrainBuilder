@@ -138,14 +138,16 @@ def census_of(icao: str, airport, law, cache, plan: "str | None") -> dict:
 
     from auto_patch_v2.airport.underside_composite import dem_many
     from auto_patch_v2.airport.unit_underside import attach_undersides
+    from auto_patch_v2.classify import load_rules
     if not any(getattr(c, "pids", None) for c in airport.clusters or ()):
         from auto_patch_v2.planar.cluster import clusters
         airport = _dc.replace(airport, clusters=tuple(clusters(airport, law)))
     t0 = time.perf_counter()
-    airport, _w = attach_undersides(airport, law, cache, cached=False)
+    svc = load_rules().service
+    airport, _w = attach_undersides(airport, law, cache, cached=False, service=svc)
     cold = time.perf_counter() - t0          # the files parsed here too
     t0 = time.perf_counter()
-    attach_undersides(airport, law, cache, cached=False)
+    attach_undersides(airport, law, cache, cached=False, service=svc)
     warm = time.perf_counter() - t0          # the MISS cost: files already read
     today = today_of(plan)
     rsc = {mm.id: mm.resource for u in airport.partition.units for mm in u.members}

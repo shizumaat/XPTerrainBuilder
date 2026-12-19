@@ -37,6 +37,10 @@ Nothing downstream is new: ``low_extent.extend_levels`` takes every beyond
 piece that meets a group's lower footprint into that group's lower level,
 at the objects' bottom (27h), tied to the group's zero.
 
+Every overlay here reads a region by its VALID AREA (``geom.valid_area``; a
+valid page is read as it is): GEOS refuses a self-touching page ring, and
+the refusal costs the airport its patch (MEASURED HECA).
+
 Nothing here names a pack, a resource or an airport.
 """
 from __future__ import annotations
@@ -50,6 +54,7 @@ from shapely.strtree import STRtree
 from ..airport.deck_signature import is_bridge_way
 from ..geom.collapsed_spike import without_collapsed_spikes
 from ..geom.parts import nonempty_polygon_parts
+from ..geom.valid_area import valid_area
 from ..law.tables import role_side, taxi_half_width_m
 from .structure_approach import carriageway_width_m
 
@@ -84,7 +89,7 @@ def covered_beyond(regions: list, law, airport) -> "tuple[list, dict]":
     if cov is None:
         return regions, {}
     aprons = [i for i, r in enumerate(regions) if r.role == "apron" and r.source == "cell"
-              and r.polygon is not None and r.polygon.intersects(cov)]
+              and r.polygon is not None and valid_area(r.polygon).intersects(cov)]
     r0 = taxi_half_width_m(law, None)
     if not aprons or not r0 or r0 <= 0.0:
         return regions, {}
@@ -99,7 +104,7 @@ def covered_beyond(regions: list, law, airport) -> "tuple[list, dict]":
     pmin = float(law.tables.structures.building_pad.min_area_m2)
     lost: dict[int, list] = {}
     for i in aprons:
-        for q in nonempty_polygon_parts(regions[i].polygon.difference(swept)):
+        for q in nonempty_polygon_parts(valid_area(regions[i].polygon).difference(swept)):
             if q.area < pmin or any(q.contains(s) for s in stands):
                 continue
             if not any(unreach[int(j)].intersection(q).area > 0.0
@@ -133,8 +138,8 @@ def room_pieces(regions: list, cov, r0: float, law) -> "tuple[list, list]":
     sweep meets a taxi-family face or a runway."""
     cells = [r for r in regions if r.source == "cell" and r.polygon is not None
              and not r.polygon.is_empty]
-    air = unary_union([r.polygon for r in cells if role_side(law, r.role) == "airside"])
-    taxi = unary_union([r.polygon for r in cells if r.role in _TAXI_ROLES])
+    air = unary_union([valid_area(r.polygon) for r in cells if role_side(law, r.role) == "airside"])
+    taxi = unary_union([valid_area(r.polygon) for r in cells if r.role in _TAXI_ROLES])
     weld = float(law.tables.emit.identity.weld_spacing_m)
     closed = air.buffer(weld) if cov is None else air.buffer(weld).difference(cov)
     pieces = nonempty_polygon_parts(closed.buffer(-(r0 + weld)))
@@ -171,13 +176,14 @@ def split_beyond(regions: list, lost: dict, law, key: str,
         # the next densify carries across itself (MEASURED EGKK: the
         # plateau cut's ``side location conflict``) -- dropped here
         kept = (without_collapsed_spikes(q) for q in
-                nonempty_polygon_parts(r.polygon.difference(unary_union(lost[i]))))
+                nonempty_polygon_parts(valid_area(r.polygon).difference(
+                    unary_union([valid_area(q) for q in lost[i]]))))
         out.extend(_dc.replace(r, polygon=q) for q in kept if not q.is_empty)
         k = 1
         for q in lost[i]:
             role, evid = unclassified_groundside_role(q, rules, road_reached=False)
             parts = ([q] if keep_off is None else
-                     [g for g in nonempty_polygon_parts(q.difference(keep_off))
+                     [g for g in nonempty_polygon_parts(valid_area(q).difference(keep_off))
                       if g.area >= rules.cells.min_area_m2])
             for g in (without_collapsed_spikes(g) for g in parts):
                 if g.is_empty:

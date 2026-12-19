@@ -49,6 +49,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..geom.parts import nonempty_polygon_parts
+from ..geom.valid_area import valid_area
 from ..law.tables import role_side
 from ..model.helipad import helipad_rings
 
@@ -164,7 +165,7 @@ def _beyond_passages(regions: list, law, airport, pad_regions: _t.Sequence = ()
     utree = STRtree(unreach)
     lost: dict[int, list] = {}
     for i in aprons:
-        for piece in nonempty_polygon_parts(regions[i].polygon):
+        for piece in nonempty_polygon_parts(valid_area(regions[i].polygon)):
             if not len(utree.query(piece, predicate="intersects")) \
                     or not piece.intersects(sweep):
                 continue

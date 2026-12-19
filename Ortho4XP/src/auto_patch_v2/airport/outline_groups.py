@@ -409,8 +409,10 @@ def _drawn(nd: "_on._Nodes", grid: Grid, q: np.ndarray, units: _t.Sequence[_t.An
     deck = (_od.deck_nodes(nd, units) if units else np.zeros(len(nd.place), bool)) & ~wall
     track, girder = _ot.track_nodes(nd, grid, rules, CROSSING_SHARE)
     track &= ~wall & ~deck
-    ground = _ground(airport.dem)
-    zero = _zeros(nd, airport, ground)
+    ground = zero = None
+    if track.any():
+        ground = _ground(airport.dem)
+        zero = _zeros(nd, airport, ground)
 
     def add(mask: np.ndarray) -> int:
         return draw.add(_raster(_od.subset(nd, mask), grid, q), mask)

@@ -403,16 +403,13 @@ def _settle_line(nd: _t.Any, cells: dict[int, np.ndarray], girder: np.ndarray,
     js = [j for j in cells if girder[j]]
     if not js or not _stands(nd, js, of, w):
         return False
-
-    def own(g: int) -> bool:
-        return bool(here[nd.place[lab == g]].all())
     under = _under(nd, js, of, w.zero, keys, draw.grid)
     at, who = _reaching(tops, lab, keys, under, r)
     with np.errstate(invalid="ignore"):
         over = under - w.ground(*draw.grid.centre(*_rc(keys), draw.grid.step)) > r.storey_m
     passed = np.setdiff1d(lab[tops[2][np.isin(tops[0], keys)]], [0]).tolist()
-    mine = {g for g in {*passed, *who.tolist()} if own(g)}
-    hung = {g for g in mine if nd.bottom[lab == g].min() > r.storey_m}
+    mine = {*passed, *who.tolist()}.difference(np.unique(lab[~here[nd.place]]).tolist())
+    hung = mine.difference(np.unique(lab[nd.bottom <= r.storey_m]).tolist())
     props = hung | _supports(draw, keys, mine.intersection(who.tolist()), w.share, r.core_min)
     on = ~np.isin(who, sorted(props))
     wide = _half_width(keys)

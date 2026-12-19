@@ -131,6 +131,10 @@ class Block:
     #: between two blocks' frontages there) — the ONLY welded contacts the
     #: hard hold leaves free (RULINGS 2026-09-30y, #128)
     samples_ramp: _t.Any = None
+    #: the levels ``(lo, hi)`` no contact misses by more than ``margin``
+    #: (:func:`_interval`) — what a level from elsewhere (a trench's rim
+    #: pin, ``constraints/object_floor``) must lie in to be the pad's
+    level_band: "tuple[float, float] | None" = None
 
     def to_dict(self) -> dict:
         d = _dc.asdict(self)
@@ -248,15 +252,21 @@ def band(z: np.ndarray, r: np.ndarray, S: np.ndarray, perim: float, a: float
     return L, U
 
 
+def _interval(L: np.ndarray, U: np.ndarray) -> "tuple[float, float] | None":
+    """The ``(lo, hi)`` one block's bands share (``lo > hi``: none do);
+    contacts no level serves (``L > U``) do not vote, ``None`` if none does."""
+    ok = L <= U
+    return (float(np.max(L[ok])), float(np.min(U[ok]))) if ok.any() else None
+
+
 def _datum(L: np.ndarray, U: np.ndarray, z: np.ndarray) -> tuple[float, float]:
     """``(D, worst miss)`` for one block: the level of the block's band
     nearest its contacts' median ground (the least apron moves for it); an
-    empty band takes its midpoint and misses by half its width.  Contacts no
-    level serves (``L > U``) do not vote."""
-    ok = L <= U
-    if not ok.any():
+    empty band takes its midpoint and misses by half its width."""
+    iv = _interval(L, U)
+    if iv is None:
         return float(np.median(z)), float("inf")
-    lo, hi = float(np.max(L[ok])), float(np.min(U[ok]))
+    lo, hi = iv
     if lo <= hi:
         return float(min(max(float(np.median(z)), lo), hi)), 0.0
     return 0.5 * (lo + hi), 0.5 * (lo - hi)
@@ -669,6 +679,7 @@ def plan_blocks(ref: str, P: Polygon, base_regions, law, dem, airport,
         lo, hi = L[m], U[m]
         missv = np.maximum(0.0, np.maximum(lo - D[k], D[k] - hi))
         rmask = m & ~held & ~ramp
+        iv = _interval(lo, hi)
         plan.blocks.append(Block(
             k, int(m.sum()), float(D[k]), held=int((held & m).sum()),
             residual=int(rmask.sum()),
@@ -679,7 +690,8 @@ def plan_blocks(ref: str, P: Polygon, base_regions, law, dem, airport,
             contact_median=float(np.median(z)) if z.size else 0.0,
             area_m2=float(g.area), frontage_m=float(m.sum() * _STEP_M), polygon=g,
             samples_xy=C[m], samples_held=held[m], samples_reach=R[m],
-            samples_ramp=ramp[m]))
+            samples_ramp=ramp[m],
+            level_band=None if iv is None else (min(iv) - margin, max(iv) + margin)))
     plan.cuts = list(cuts)
     plan.neck_m = list(necks)
     for s in cuts:

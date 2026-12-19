@@ -2241,7 +2241,9 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.channel constraints.geometry constraints.precedence model.airport
     """),
     "object_floor": _mods(_GENERATOR_CORE + """
-        constraints.object_floor geom.lowest_face model.airport
+        constraints.object_floor geom.containment geom.lowest_face model.airport model.islands
+        model.map_memo
+        model.platform
     """),
     "wing_cut": _mods(_GENERATOR_CORE + """
         constraints.wing_cut constraints.edge_floor constraints.geometry geom.exact geom.containment

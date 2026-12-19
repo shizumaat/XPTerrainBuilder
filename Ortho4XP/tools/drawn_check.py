@@ -1275,6 +1275,47 @@ def run(args):
             "claims": [dataclasses.asdict(c) for c in claims], "sites": rows}
 
 
+def bridge_ends(args):
+    """SEATING-CONTRACT C4: ``(rows, pack root)`` of
+    ``drawn_deck_trench.bridge_end_rows`` over the pack DSF on disk -- the
+    object stage's written rows, or, where it wrote none, the rows the pack
+    was left with, as X-Plane drapes them (``run`` needs a placement plan and
+    reads nothing then).  Raises ``SystemExit`` where the pack on disk is not
+    this product's."""
+    from auto_patch_v2.airport.dsf import dsf_path_in_pack
+    from auto_patch_v2.airport.dsf_write import pristine_dsf_path
+    from auto_patch_v2.law import Law
+    patch_dir, tile_dsfs = resolve(args)
+    tile = os.path.basename(patch_dir)
+    patch = os.path.join(patch_dir, f"{args.icao}_auto.patch.osm")
+    rebake = _rebake_plan(patch_dir, args.icao)
+    if not rebake:
+        return [], None
+    plan = (json.load(open(args.plan, encoding="utf-8")) if getattr(args, "plan", None)
+            else load_plans(patch_dir, args.icao).get(tile))
+    copy = getattr(args, "pack_copy", None)
+    root = (plan["pack_root"] if plan else
+            os.path.join(copy, rebake["pack_name"]) if copy else rebake["pack_root"])
+    if not pack_is_build_product(args, root):
+        raise SystemExit("no --pack-copy: the pack on disk is not this build's")
+    dsf = plan["dsf_path"] if plan else dsf_path_in_pack(root, int(tile[:3]), int(tile[3:]))
+    if not os.path.isfile(dsf):
+        return [], root
+    with tempfile.TemporaryDirectory() as tmp:
+        written = dump_dsf(dsf, tmp).placements
+        pristine = {tile: dump_dsf(pristine_dsf_path(dsf), tmp)}
+    drawn = Drawn(written, root, _sampler(args, tile_dsfs, patch_bbox(patch, args.margin))[0])
+    from patch_faces import PatchAtlas
+    atlas = PatchAtlas(patch, dem=lambda _la, _lo: float("nan"))
+    rd = DT.Reading(drawn, lambda la, lo: mesh_z(drawn.mesh, lo, la),
+                    lambda la, lo: (atlas.at(la, lo) or (None, None))[1], pristine, tile,
+                    Law.for_airport(args.icao), stem)
+    zero = drawn_members.written_zeros(drawn, pristine, tile, stem,
+                                       body_offsets_y([plan] if plan else []))
+    with open(patch + ".axes.json", encoding="utf-8") as fh:
+        return DT.bridge_end_rows(json.load(fh), rebake, rd, zero), root
+
+
 def member_rows(args, patch, sidecar, drawn, claims, pristine, tile, trench=((), {}, False)):
     """The site rows (:func:`check_site`), the FEET rows, the FRAME rows
     (``drawn_members``) and the DECK-TRENCH rows (``trench``: the
@@ -1500,7 +1541,7 @@ def print_report(rep):
             print(f"   - {r['site']} rim - ground {r['misfit']} off share {r['off_share']} "
                   f"(hidden {r['hidden']}; measured only)")
             continue
-        if r.get("role") == "DECK_TRENCH":
+        if r.get("role") in ("DECK_TRENCH", "BRIDGE_END"):
             DT.print_row(r)
             continue
         if r.get("role") == "STOREY":

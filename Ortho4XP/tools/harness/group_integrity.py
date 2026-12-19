@@ -176,11 +176,10 @@ def _g0(pr: Products) -> dict:
 
 def _g2_g3(pr: Products, rows: list) -> tuple:
     want = collections.defaultdict(dict)        # row -> {gid: want}
-    for gid, row, _b, _dz, w, m in rows:
-        # a free-standing structure row is the bridge code's (RULINGS
-        # 2026-12-18a B4, relation ``structure``): no G4 row of its group
-        if m.get("relation") != "structure":
-            want[row][gid] = w
+    for gid, row, _b, _dz, w, _m in rows:
+        want[row][gid] = w
+    from auto_patch_v2.airport.structure_rows import owned_rows
+    owned = owned_rows(pr.rebake.get("groups", ()), pr.rebake.get("authored_seats"))
     res, rows3, bodies3, why3 = [], [], 0, collections.Counter()
     tiles: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: [0.0, 0]))
     for tile, q in sorted(pr.placements.items()):
@@ -210,7 +209,7 @@ def _g2_g3(pr: Products, rows: list) -> tuple:
                     res.append((abs(z - w), f"{rid}:{b.get('body_id')}"))
                     t = tiles[int(m.group(1))][tile]
                     t[0] = max(t[0], abs(z - w))
-            if not g4:
+            if not g4 and _gi.torn(rows, [(rid, "chain")], owned):
                 for g in want[rid]:
                     tiles[g][tile][1] += 1
                 rows3.append(rid)

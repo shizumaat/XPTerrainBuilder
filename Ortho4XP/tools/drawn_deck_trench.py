@@ -48,6 +48,14 @@ THE ROWS (G3), one ``deck_trench <record id>`` row per floor:
   displacement under its anchor, bar :data:`T1_BAR_M`; a rider written as
   a plain ``OBJECT`` / ``OBJECT_AGL`` FAILs "fell into the cut".
 
+BRIDGE ENDS (SEATING-CONTRACT C4, owner 2026-12-19T01:17Z "the bridge
+decks have to be flush with taxiway"): :func:`bridge_end_rows`, one
+``bridge_end <object> <side>`` row per end of every RECOGNISED bridge deck
+of the rebake plan (a bridge plate with its sidecar ``deck_anchors``, a cut
+bridge, a free or a kept deck), read by T3 on the object's row AS WRITTEN --
+or, the row left as authored, as X-Plane drapes it -- with the way's bar the
+contract's 0.05 m on a road too (ground where no way meets the end: 0.5 m).
+
 ROADS (G4): :func:`road_decks` gives the gate's road layer each judged
 plate's ring: a road sample inside is not read (the mesh there is the cut
 floor under the deck), and the crossing is judged at the ring by T3.
@@ -68,7 +76,8 @@ import numpy
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 __all__ = ["T1_BAR_M", "T2_SLACK_M", "THROUGH_M", "GRID_M", "Plate", "DeckTrench", "Reading",
-           "deck_trenches", "claimed_decks", "trench_row", "road_decks", "print_row"]
+           "deck_trenches", "claimed_decks", "trench_row", "road_decks",
+           "bridge_end_rows", "print_row"]
 
 M_PER_DEG = 111320.0
 #: T1 / T5: a member or rider off its deck's displacement by more than this
@@ -99,9 +108,9 @@ _SAME_POINT_DEG = 1e-7
 # -- geometry --------------------------------------------------------------
 
 @functools.lru_cache(maxsize=64)
-def _obj(path: str):
+def _obj(path: str, solid: bool = False):
     """``(vertices (n, 3), hard-deck triangles (m, 3))`` of the OBJ at
-    ``path``, or ``None``."""
+    ``path`` (``solid``: every solid triangle), or ``None``."""
     from auto_patch.obj8_reader import load_object_file
     if not path.lower().endswith(".obj") or not os.path.isfile(path):
         return None
@@ -109,7 +118,8 @@ def _obj(path: str):
     if not g.vertices:
         return None
     return (numpy.array(g.vertices, dtype=float)[:, :3],
-            numpy.array(g.hard_deck_solid_triangles(), dtype=numpy.int64).reshape(-1, 3))
+            numpy.array(list(g.solid_triangles) if solid else g.hard_deck_solid_triangles(),
+                        dtype=numpy.int64).reshape(-1, 3))
 
 
 def _ll(row, x: float, z: float) -> tuple[float, float]:
@@ -144,7 +154,10 @@ def _step(lat, lon, en, d):
 
 class _Tops:
     """The highest of a set of placed triangles over a plan point: a deck
-    surface as X-Plane draws it."""
+    surface as X-Plane draws it; with ``driven`` (m MSL) the face nearest it
+    (``geom.plate_heights.driven_y_at``: never a railing or an underside)."""
+
+    driven: "float | None" = None
 
     def __init__(self, origin: tuple[float, float]):
         self.lat0, self.lon0 = origin
@@ -164,6 +177,9 @@ class _Tops:
         if not len(self.tris):
             return float("nan")
         x, y = (lon - self.lon0) * self.kx, (lat - self.lat0) * M_PER_DEG
+        if self.driven is not None:
+            from auto_patch_v2.geom.plate_heights import driven_y_at
+            return float(driven_y_at(self.tris, [x], [y], self.driven, _COLUMN_M)[0])
         a, b, c = self.tris[:, 0], self.tris[:, 1], self.tris[:, 2]
         det = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
         ok = numpy.abs(det) > 1e-9
@@ -182,13 +198,14 @@ class Plate:
     """One deck plate: its ring ``(lat, lon)``, its end lines (lists of
     ``(lat, lon)`` stations) with each station's outward ``(east, north)``
     unit normal, the slab's thickness and -- published -- each end line's
-    predicted ``station_tops``."""
+    predicted ``station_tops`` and the kinds of its own ``way``."""
 
     ring_ll: list
     ends: list
     normals: list
     thickness: float = 0.0
     station_tops: "list | None" = None
+    way: tuple = ()
 
 
 @dataclasses.dataclass
@@ -211,11 +228,14 @@ class DeckTrench:
 # -- reading the record ----------------------------------------------------
 
 def _pristine_row(pristine, tile, pid):
+    """Placement ``pid``'s pristine row: ``dsf:objN`` of ``tile``'s DSF,
+    ``dsf:objN@TILE`` of the tile it names."""
+    n, _at, own = str(pid).partition("@")
     try:
-        i = int(str(pid).split("obj", 1)[1].split("@")[0])
+        i = int(n.split("obj", 1)[1])
     except (IndexError, ValueError):
         return None
-    dump = pristine.get(tile)
+    dump = pristine.get(own or tile)
     return dump.placements[i] if dump is not None and i < len(dump.placements) else None
 
 
@@ -298,17 +318,18 @@ def _thickness(v, hd, poly) -> float:
     return float(numpy.median(ext)) if ext else 0.0
 
 
-def _written_tops(drawn, deck_stem, near_ll, stem):
-    """The written plate surface: the hard-deck triangles of every written
+def _written_tops(drawn, deck_stem, near_ll, stem, solid=False, tops=None):
+    """The written plate surface: the hard-deck triangles (``solid``: every
+    solid one, a deck drawn with no hard deck) of every written
     row of the deck's stem within :data:`_FRAME_REACH_M` (bands, warped
-    copies), placed as X-Plane places them."""
-    tops = _Tops(near_ll)
+    copies), placed as X-Plane places them (added to ``tops``, given)."""
+    tops = _Tops(near_ll) if tops is None else tops
     kx = M_PER_DEG * math.cos(math.radians(near_ll[0]))
     for i, p in enumerate(drawn.rows):
         if stem(p.def_path) != deck_stem or math.hypot(
                 (p.lon - near_ll[1]) * kx, (p.lat - near_ll[0]) * M_PER_DEG) > _FRAME_REACH_M:
             continue
-        g = _obj(os.path.join(drawn.root, p.def_path))
+        g = _obj(os.path.join(drawn.root, p.def_path), solid)
         w = drawn.vertices(i)
         if g is not None and w is not None:
             tops.add(w[0], w[1], w[2], g[1])
@@ -557,13 +578,44 @@ def _published_top(t, p, j, s) -> float:
     return float(t.rec.get("zero_m", 0.0)) + float(p.station_tops[j][s])
 
 
-def _t3(t, rd, step) -> tuple[list, list]:
+def _corner_slope(way, bar) -> "dict | None":
+    """RULINGS 2026-12-19b: the proof that the WAY'S OWN SLOPE along one
+    rigid deck end puts its corners off.  ``way``: per station of the end in
+    order ``(point, deck top - way, the way's lawful grade)``.  ``None``
+    where one height of the deck brings every station within ``bar``, or
+    where the way leaves the deck's line between two stations more steeply
+    than its own lawful grade (a step or a dip, no slope); else that best
+    height (``shift`` from the one drawn), its worst station and the way's
+    slope against the deck between the two extremes."""
+    if len(way) < 2:
+        return None
+    d = [q[1] for q in way]
+    best = 0.5 * (max(d) - min(d))
+    if best <= bar:
+        return None
+    to_m, _ll = _local(*way[0][0])
+    at = [numpy.array(to_m(*q[0])) for q in way]
+    for a, b, p, q in zip(way, way[1:], at, at[1:], strict=False):
+        if abs(b[1] - a[1]) > min(a[2], b[2]) * float(numpy.hypot(*(q - p))):
+            return None
+    lo, hi = d.index(min(d)), d.index(max(d))
+    run = float(numpy.hypot(*(at[hi] - at[lo])))
+    return {"shift": round(-0.5 * (max(d) + min(d)), 3), "worst": round(best, 3),
+            "at": list(way[hi][0]), "slope": round(2.0 * best / run, 4)}
+
+
+def _t3(t, rd, step, way_bar=None) -> tuple[list, list]:
     """T3 rows and fails: each end line's stations, plate top against the
-    mesh ``step`` outside."""
+    mesh ``step`` outside; ``way_bar``: the bar on every way (pavement and
+    road alike), judged where the plate's own way (``p.way``; any way, none
+    named) meets the end -- the rest of the line is listed ``beside``, and
+    a line no way meets has no station (never a pass on the ground bar).
+    Only an end :func:`_corner_slope` proves takes ``DECK_CORNER_BAR_M``."""
+    from drawn_site import DECK_CORNER_BAR_M
     rows, fails = [], []
     for k, p in enumerate(t.plates):
         for j, (line, normals) in enumerate(zip(p.ends, p.normals, strict=True)):
-            got, worst, bad, bar_of = [], 0.0, 0, {}
+            got, worst, bad, bar_of, raw, cap, slope = [], 0.0, 0, {}, {}, {}, None
             for s, (la, lo) in enumerate(line):
                 n = normals[s]
                 ia, io = _step(la, lo, n, -_INSIDE_M)
@@ -588,13 +640,29 @@ def _t3(t, rd, step) -> tuple[list, list]:
                 got.append([round(la, 7), round(lo, 7), round(d, 2), kind,
                             round(d_out, 2), "at" if z_at is not None else "outside"])
                 bar_of[kind] = bar
+                raw[(got[-1][0], got[-1][1])] = d
+                cap[(got[-1][0], got[-1][1])] = _lawful_grade(role, rd.law)
                 if abs(d) > bar + _MATERIALITY_M:
                     bad += 1
                 if abs(d) > abs(worst):
                     worst = d
+            beside, way = [], p.way or ("pavement", "road")
+            if way_bar is not None:
+                beside = [g for g in got if g[3] not in way]
+                got = [g for g in got if g[3] in way]
+            if way_bar is not None:
+                # one bar, no slack: |step| <= way_bar on the read itself
+                slope = _corner_slope([(tuple(g[:2]), raw[tuple(g[:2])], cap[tuple(g[:2])])
+                                       for g in got], way_bar)
+                bar_of = {g[3]: DECK_CORNER_BAR_M if slope else way_bar for g in got}
+                bad = sum(abs(raw[tuple(g[:2])]) > bar_of[g[3]] for g in got)
+                worst = max((raw[tuple(g[:2])] for g in got), key=abs, default=0.0)
             side = _compass(normals[0]) if normals else "?"
             rows.append({"plate": k, "end": side, "stations": got, "over_bar": bad,
-                         "worst": round(worst, 2)})
+                         "worst": round(worst, 2 if way_bar is None else 3), "beside": beside,
+                         **({} if way_bar is None else {"slope": slope, "off": [
+                             [*g[:2], round(raw[tuple(g[:2])], 3)] for g in got
+                             if abs(raw[tuple(g[:2])]) > bar_of[g[3]]]})})
             if bad:
                 fails.append(f"T3 plate {k + 1}/{len(t.plates)} {side} end: {bad} of {len(got)} "
                              f"stations off the plate top, worst {worst:+.2f} (bars "
@@ -944,8 +1012,158 @@ def trench_row(t: DeckTrench, rd: Reading) -> dict:
                         else "PASS" if t3 else "-")}
 
 
+# -- the bridge ends (C4) --------------------------------------------------
+
+def _published_ends(m: dict, anchors: list) -> list:
+    """``[(ring, line, authored top y, way)]`` (``(lat, lon)`` points; ``way``
+    the kinds the published ``family`` names, () none) per end the bridge
+    code published for plan member ``m``: the ring side its sidecar
+    ``deck_anchors`` records stand at (tops over the plate), else its
+    ``deck_ends`` lines (a free or a kept deck) or a cut bridge's
+    ``plate_stations`` (its pieces' axis boxes end inside it); ``[]`` for a deck no
+    reader recognised as a bridge."""
+    from auto_patch_v2.airport.structure_rows import BRIDGE_PLATES
+
+    def mid(pts):
+        return numpy.mean([[float(q[0]), float(q[1])] for q in pts], axis=0)
+    plate = float(m["plate_y"]) if m.get("plate_y") is not None else None
+    out = []
+    if anchors and plate is not None:
+        way = ("pavement",) if anchors[0].get("family") in ("taxi", "runway") else ()
+        for p in m.get("deck_rings") or ():
+            own = {tuple(numpy.round(q, 7)): float(t) for q, t in
+                   zip(p["stations"], p.get("tops") or [0.0] * len(p["stations"]), strict=True)}
+            ends = {}
+            for a in anchors:
+                tops = [own.get(tuple(numpy.round(q, 7))) for q in a["stations"]]
+                if tops and None not in tops:
+                    ends[a["end"]] = (a["stations"], plate + float(numpy.mean(tops)))
+            if len(ends) != 2:
+                continue
+            # the way crosses the end LINES, which need not be the deck's
+            # short sides (a deck wider than it is long) nor evenly
+            # stationed: their own direction, never the line between means
+            to_m, to_ll = _local(*p["ring"][0][:2])
+            pts = [numpy.array([to_m(*q[:2]) for q in st]) for st, _y in ends.values()]
+            dev = numpy.concatenate([q - q.mean(0) for q in pts])
+            across = numpy.linalg.svd(dev)[2][0]
+            sides = _end_lines(_polygon(p["ring"], to_m), across, math.inf)
+            off = numpy.array([-across[1], across[0]])
+            for q, (_st, y) in zip(pts, ends.values(), strict=True):
+                side = min((numpy.array(sd) for sd, _n in sides), key=lambda sd, q=q: abs(
+                    float(numpy.median(q @ off) - numpy.median(sd @ off))))
+                side = side[numpy.argsort(side @ across)]
+                out.append((p["ring"], [to_ll(*side[0]), to_ll(*side[-1])], y, way))
+        return out
+    lines, ring = m.get("deck_ends") or (), m.get("deck_ring") or ()
+    if len(lines) != 2 or len(ring) < 3 or not (
+            m.get("free_bridge") or m.get("deck_end_graded")
+            or m.get("plate_kind") in BRIDGE_PLATES):
+        return []
+    prof = m.get("deck_profile") or ()
+    tops = m.get("deck_end_tops") or ((prof[0][1], prof[-1][1]) if prof
+                                      else (m["deck_top_y"],) * 2)
+    st = m.get("plate_stations") or ()
+    if len(st) > 1 and plate is not None:
+        c = mid(st)
+        a = max(st, key=lambda q: float(numpy.hypot(*(numpy.array(q[:2]) - c))))
+        b = max(st, key=lambda q: float(numpy.hypot(*numpy.subtract(q[:2], a[:2]))))
+        return [(ring, [a[:2], b[:2]], plate, ())]
+    return [(ring, ln, float(y), ()) for ln, y in zip(lines, tops, strict=True)]
+
+
+def _polygon(ring_ll, to_m):
+    """The plan polygon (its largest piece) of a ``(lat, lon)`` ring."""
+    from shapely.geometry import Polygon
+    poly = Polygon([to_m(la, lo) for la, lo in ring_ll]).buffer(0)
+    return max(getattr(poly, "geoms", [poly]), key=lambda g: g.area)
+
+
+def bridge_end_rows(sidecar: dict, rebake: dict, rd: Reading, zero) -> list:
+    """One gate row per END of every recognised bridge deck (module doc,
+    BRIDGE ENDS) whose placement stands on this tile; ``zero(pid, at)`` the
+    written row's authored zero (``drawn_members.written_zeros``).  A line
+    the drawn deck (its own rows and its unit's recognised decks) runs on
+    across is a joint between two pieces, no end."""
+    from drawn_site import PAVEMENT_BAR_M
+    step = float(rd.law.tables.structures.bridge.abutment_sample_step_m)
+    anchors: dict = {}
+    for a in sidecar.get("deck_anchors", ()) or ():
+        anchors.setdefault(str(a.get("object")), []).append(a)
+    rows: dict = {}
+    for u in rebake.get("units", ()):
+        # an airport over two tiles: a neighbour tile's id is this DSF's row
+        # only where it names the member's own object
+        decks = [(m, prow, ends) for m in u.get("members", ())
+                 for prow in [_pristine_row(rd.pristine, rd.tile, m["id"])]
+                 if prow is not None and prow.def_path == m["resource"]
+                 for ends in [_published_ends(m, anchors.get(m["id"], []))] if ends]
+        tops = _Tops((decks[0][1].lat, decks[0][1].lon)) if decks else None
+        for prow in {rd.stem(q.def_path): q for _m, q, _e in decks}.values():
+            hard = _obj(os.path.join(rd.drawn.root, prow.def_path))
+            _written_tops(rd.drawn, rd.stem(prow.def_path), (prow.lat, prow.lon), rd.stem,
+                          solid=hard is None or not len(hard[1]), tops=tops)
+        for m, prow, ends in decks:
+            for ring, (p0, *_mid, p1), y, way in ends:
+                to_m, to_ll = _local(*p0)
+                a, b = numpy.zeros(2), numpy.asarray(to_m(*p1))
+                n = numpy.array([b[1], -b[0]]) / (numpy.hypot(*b) or 1.0)
+                if float(n @ (numpy.array(_polygon(ring, to_m).centroid.coords[0]) - b / 2)) > 0:
+                    n = -n
+                k = max(1, math.ceil(float(numpy.hypot(*b)) / step))
+                line = [to_ll(*(a + (b - a) * (j / k))) for j in range(k + 1)]
+                at = line[len(line) // 2]
+                z = zero(m["id"], at)
+                tops.driven = None if z is None else z + y
+                if z is not None and sum(math.isfinite(tops.at(*_step(*q, n, step)))
+                                         for q in line) * 2 > len(line):
+                    continue                                    # a joint
+                t = DeckTrench({}, m["id"], [Plate(ring, [line], [[tuple(n)] * len(line)],
+                                                   way=way)], [], [], tops)
+                t3, fails = _t3(t, rd, step, PAVEMENT_BAR_M) if z is not None else ([], [])
+                read = t3 and t3[0]["stations"]
+                row = _written_row(rd.drawn, prow, rd.stem)
+                where = (round(at[0], 6), round(at[1], 6))
+                rows.setdefault(where, {
+                    "site": f"bridge_end {m['id']} {_compass(tuple(n))}", "role": "BRIDGE_END",
+                    "lat": where[0], "lon": where[1], "resource": m["resource"], "deck": m["id"],
+                    "written": None if row is None else rd.drawn.rows[row].kind,
+                    "delta": t3[0]["worst"] if read else None,
+                    "median": round(float(numpy.median([q[2] for q in read])), 3) if read else None,
+                    "stations": read or [], "beside": t3[0]["beside"] if t3 else [],
+                    "off": t3[0]["off"] if t3 else [],
+                    "slope": t3[0]["slope"] if t3 else None,
+                    "objects": [], "relief": None, "lowest_any": None,
+                    "fails": [f"C4 {f[3:]}" for f in fails] if read
+                    else [],
+                    "verdict": "FAIL" if fails else "PASS" if read else "NOT MEASURED"})
+    return list(rows.values())
+
+
 def print_row(r) -> None:
-    """``drawn_check.print_report``'s lines for one deck-trench row."""
+    """``drawn_check.print_report``'s lines for one deck-trench row (or a
+    BRIDGE END's)."""
+    if r["role"] == "BRIDGE_END":
+        print(f"{r['verdict']:4s} {r['site']} @{r['lat']},{r['lon']} {r['resource']} written "
+              f"{r['written']}: deck top - way worst {r['delta']} median {r['median']} "
+              f"({len(r['stations'])} stations, "
+              f"{'/'.join(sorted({q[3] for q in r['stations']})) or '-'})")
+        for f in r["fails"]:
+            print(f"       FAIL {f}")
+        if r["off"]:
+            print("       over the bar: " + ", ".join(f"{d:+.3f} @{la},{lo}"
+                                                       for la, lo, d in r["off"]))
+        if r.get("slope"):
+            e = r["slope"]
+            print(f"       the way slopes {100 * e['slope']:.2f} % along this end against the "
+                  f"deck: at its best height ({e['shift']:+.3f}) the worst station is still "
+                  f"{e['worst']:.3f} off @{e['at'][0]},{e['at'][1]} "
+                  "(corner bar, RULINGS 2026-12-19b)")
+        if r["beside"]:
+            print(f"       not this deck's way, not judged: {len(r['beside'])} stations ("
+                  f"{'/'.join(sorted({q[3] for q in r['beside']}))}) deck top - surface "
+                  f"{min(q[2] for q in r['beside']):+.2f}..{max(q[2] for q in r['beside']):+.2f}")
+        return
     print(f"{r['verdict']:4s} {r['site']} [{r['mode']}] @{r['lat']},{r['lon']} deck {r['deck']} "
           f"roof {r['roof']} ({r['roles_from']}); {r['plates']} plates; measured "
           + ", ".join(k for k, v in r["measured"].items() if v))

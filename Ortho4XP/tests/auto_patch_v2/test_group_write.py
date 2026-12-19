@@ -21,6 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from auto_patch_v2.airport import group_integrity as GI  # noqa: E402
 from auto_patch_v2.airport import group_write as G  # noqa: E402
 from auto_patch_v2.airport import object_defs as OD  # noqa: E402
 from auto_patch_v2.model import group_record as M  # noqa: E402
@@ -283,17 +284,74 @@ def test_a_pack_cuts_frame_row_stays_on_the_chain():
 
 
 def test_groups_within_the_bar_share_a_body():
-    """I3: a row is cut only between bodies whose heights differ by more
-    than the visibility bar (0.05 m when both seats are on pavement)."""
-    def plan(z2, source="ground"):
-        return _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1), _part(2, 1)]),))],
+    """I3: a row several buildings share is cut where their heights differ
+    by more than the bar G2 fails on, whatever they stand on (owner
+    2026-12-19T02:29Z: no object group comes apart)."""
+    def cuts(z2, source="ground"):
+        plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1), _part(2, 1)]),))],
                      [_rec(1, (1,), z0=50.0, off=((0, 0.0),), source=source),
                       _rec(2, (2,), z0=z2, off=((0, 0.0),), source=source)])
-    gw = G.write_groups(plan(50.4), _dump(1), _flat(0.0), tol_m=0.25, reach_m=50.0)
-    assert [s.elevation for s in gw.msl] == [50.0] and not gw.splits and not gw.cuts
-    gw = G.write_groups(plan(50.4, "airside"), _dump(1), _flat(0.0), tol_m=0.25,
-                        reach_m=50.0, write=False)
-    assert not gw.msl and gw.cuts == ((0, (50.0, 50.4)),)
+        gw = G.write_groups(plan, _dump(1), _flat(0.0), tol_m=0.25, reach_m=50.0, write=False)
+        return [s.elevation for s in gw.msl], gw.cuts
+    for source in ("ground", "airside"):
+        assert cuts(50.0 + GI.RIGID_M / 2, source) == ([50.0], ())
+        assert cuts(50.4, source) == ([], ((0, (50.0, 50.4)),))
+
+
+def _ring_wall(x0, z0, x1, z1, w=0.2):
+    """Four boxes' top faces: a closed wall ``w`` wide round the rectangle."""
+    v, t = [], []
+    for a, b, c, d in ((x0, z0, x1, z0 + w), (x0, z1 - w, x1, z1),
+                       (x0, z0, x0 + w, z1), (x1 - w, z0, x1, z1)):
+        k = len(v)
+        v += [(a, 1.0, b), (c, 1.0, b), (c, 1.0, d), (a, 1.0, d)]
+        t += [(k, k + 1, k + 2), (k, k + 2, k + 3)]
+    return v, t
+
+
+@pytest.mark.parametrize(("strip", "ground", "moves"), [
+    ((-20.0, -20.0, -5.1, -19.5), 48.5, True),   # along the hall's own wall
+    ((-20.0, -20.0, -5.1, -19.5), 43.0, False),  # the same, 8 m under the hall
+    ((-9.0, -9.0, 9.0, 9.0), 48.5, False),       # a fence in its open court
+    ((-24.0, -24.0, 24.0, 24.0), 48.5, False)])  # a fence round it
+def test_a_loose_piece_on_the_whole_buildings_plan_moves_with_it(tmp_path, strip, ground, moves):
+    """RULINGS 2026-12-13f (1) / 13d (2) (CYYZ Jazz hangar): the hall is a
+    ring round an open court drawn by ANOTHER file; the row holds one far
+    part of the building and a loose piece on lower ground.  On the hall's
+    plan it moves with the building; in the court or round it, or where the
+    building would hold it a storey off its own ground, it stays."""
+    from auto_patch_v2.airport import obj8_memo
+    from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
+    ml, mo = xplane_m_per_deg(_LL[0])
+    hv, ht = _ring_wall(-20.0, -20.0, 20.0, 20.0, w=8.0)
+    hall = _write_obj(tmp_path / "hall.obj", hv, [("", ht)])
+    fv, ft = _box(60.0, 60.0)                    # the row's own part, 40 m off
+    x0, z0, x1, z1 = strip
+    sv, st = (_ring_wall(*strip) if x0 + 1.0 < -20.0 or x0 > -20.0 else
+              ([(x0, 1.0, z0), (x1, 1.0, z0), (x1, 1.0, z1), (x0, 1.0, z1)],
+               [(0, 1, 2), (0, 2, 3)]))
+    wall = _write_obj(tmp_path / "wall.obj", fv + sv,
+                      [("", ft + [tuple(i + len(fv) for i in q) for q in st])])
+
+    def part(pid, path, comp, dx=0.0):
+        c = obj8_memo.components(obj8_memo.parse(str(path)))[comp]
+        g = obj8_memo.parse(str(path)).vertices[c.tris].reshape(-1, 3)
+        la, lo = _LL[0] - g[:, 2] / ml, _LL[1] + g[:, 0] / mo
+        y = float(g[:, 1].min())
+        return Part(pid, comp, float(la.mean()), float(lo.mean()), y, 10.0,
+                    (la.min(), lo.min(), la.max(), lo.max()),
+                    feet=((float(la.mean()), float(lo.mean()), y),), height_m=0.2)
+    n = len(obj8_memo.components(obj8_memo.parse(str(hall))))
+    far, piece = sorted((part(90 + k, wall, k) for k in range(2)), key=lambda p: p.base_y)
+    halls = [part(k, hall, k) for k in range(n)]
+    plan = _plan([Unit("unit:0", _LL, 0.0, (
+        _member(0, halls, path=str(hall), res="hall.obj"),
+        _member(1, [far, piece], path=str(wall), res="wall.obj")))],
+        [_rec(1, (*range(n), far.pid), z0=50.0, off=((0, 0.0), (1, 0.0)))])
+    gw = G.write_groups(plan, _dump(2), _flat(ground), tol_m=0.25, reach_m=50.0, storey_m=3.0,
+                        touch_m=0.5, inside_frac=0.95, write=False)
+    assert bool(gw.counts.get("g4_pieces_inside")) is moves
+    assert (1 in dict(gw.cuts)) is not moves
 
 
 def test_a_piece_on_its_bodys_plan_moves_with_it_one_off_it_leaves():
@@ -432,3 +490,44 @@ def test_a_free_standing_structure_row_of_a_mixed_group_goes_to_the_chain():
                      M.Member("dsf:obj1", (2,), "rigid", "exact", 0.0)))])
     gw = G.write_groups(plan, _dump(2), _flat(80.0), tol_m=0.25, reach_m=50.0)
     assert gw.counts["g4_chain_structure"] == 1 and gw.taken_ids == {"dsf:obj1"}
+
+
+def test_g3_leaves_a_free_standing_structure_row_and_no_other(monkeypatch):
+    """G3 and B4 agree (owner 2026-12-19T01:17Z, KPHX's taxiway decks: the
+    strict build wrote no object at all): a free-standing structure row on
+    the chain is no hard line and is never held with its group; any other
+    row of a seated group left to the chain still fails it."""
+    from auto_patch_v2.airport import group_integrity as GI
+    unit = Unit("unit:0", _LL, 0.0, (_member(0, [_part(1)]), _member(1, [_part(2)])),
+                anchor_z=80.0)
+    rec = _rec(1, (1, 2), z0=88.0, off=((0, 0.0), (1, 0.0)))
+    free = _plan([unit], [dataclasses.replace(rec, members=(
+        M.Member("dsf:obj0", (1,), "structure", "exact", 0.0),
+        M.Member("dsf:obj1", (2,), "rigid", "exact", 0.0)))])
+    kw = dict(tol_m=0.25, reach_m=50.0)
+    gw = G.write_groups(free, _dump(2), _flat(80.0), **kw)
+    assert gw.chained == (("dsf:obj0", "chain_structure"),)
+    card = GI.check(free, gw, 3.0)
+    assert card["verdict"] == "PASS" and card["rows"] == 1 and card["lines"]["G3"]["n"] == 0
+    # its group held for another line: the bridge row stays the chain's
+    monkeypatch.delenv("O4_AUTO_PATCH_STRICT", raising=False)
+    held = GI.hold(free, gw, {**card, "failed": [1]})
+    assert [k.index for k in held.kept] == [1] and "dsf:obj0" not in held.taken_ids
+    # a pack cut's frame row of the same group, not free-standing, on the chain
+    framed = dataclasses.replace(_plan([unit], [rec]), authored_seats=(
+        {"id": "dsf:obj0", "elevation": 79.0, "seat": "object floor frame"},))
+    gw = G.write_groups(framed, _dump(2), _flat(80.0), **kw)
+    assert gw.chained == (("dsf:obj0", "chain_frame"),)
+    card = GI.check(framed, gw, 3.0)
+    assert card["failed"] == [1] and card["lines"]["G3"]["n"] == 1
+    assert card["lines"]["G3"]["worst"][0]["off_m"] == 9.0
+    # the same frame row at its group's own zero: the cut and the building agree
+    near = dataclasses.replace(framed, authored_seats=(
+        {"id": "dsf:obj0", "elevation": 88.002, "seat": "object floor frame"},))
+    card = GI.check(near, G.write_groups(near, _dump(2), _flat(80.0), **kw), 3.0)
+    assert card["verdict"] == "PASS"
+    # a group of nothing but the cut's own frame rows has no building to leave
+    alone = dataclasses.replace(framed, authored_seats=tuple(
+        {"id": f"dsf:obj{i}", "elevation": 79.0, "seat": "object floor frame"} for i in (0, 1)))
+    gw = G.write_groups(alone, _dump(2), _flat(80.0), **kw)
+    assert len(gw.chained) == 2 and GI.check(alone, gw, 3.0)["verdict"] == "PASS"

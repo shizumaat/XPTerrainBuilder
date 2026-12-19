@@ -10,6 +10,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 for _p in (ROOT / "src", ROOT / "tools", ROOT / "tools" / "harness"):
     sys.path.insert(0, str(_p))
@@ -301,3 +303,95 @@ def test_a_roof_resting_on_the_ledge_by_its_plates_end_lines_is_not_t2s(tmp_path
         (tmp_path / k).mkdir()
     assert _roof_fails(tmp_path / "a", 9.9) == []
     assert _roof_fails(tmp_path / "b", 7.0, floor=99.5)
+
+
+# -- the bridge ends (SEATING-CONTRACT C4, owner 2026-12-19T01:17Z) ---------
+
+def _bridge(tmp_path, kind, elevation=None, ground=100.0, role="stub"):
+    """A deck 60 m along its end lines (x) and 12 m along the way (z), top y
+    5, no hard deck, over a road 5 m down: ``(rows, print)`` of its ends as
+    written ``kind``."""
+    (tmp_path / "objects").mkdir(exist_ok=True)
+    (tmp_path / "objects" / "deck.obj").write_text(
+        _solid_obj(-30.0, 30.0, 4.0, 5.0, -6.0, 6.0), encoding="utf-8", newline="\n")
+    row = (f"OBJECT 0 {LON} {LAT} 0.0\n" if kind == "OBJECT"
+           else f"OBJECT_MSL 0 {LON} {LAT} {elevation} 0.0\n")
+
+    def dump(name, text):
+        (tmp_path / name).write_text("OBJECT_DEF objects/deck.obj\n" + text,
+                                     encoding="utf-8", newline="\n")
+        return dsf_text.read_dump(str(tmp_path / name), accept_polygon=lambda _p: False)
+
+    class Mesh:                              # the cut under the deck, 5.8 m down
+        def elevation_at_or_none(self, lat, lon):
+            x = (lon - LON) * DC.M_PER_DEG * math.cos(math.radians(LAT))
+            return (94.2 if abs(LAT - lat) * DC.M_PER_DEG < 6.0
+                    else ground(x) if callable(ground) else ground)
+    pristine = {TILE: dump("p.txt", f"OBJECT 0 {LON} {LAT} 0.0\n")}
+    drawn = DC.Drawn(dump("w.txt", row).placements, str(tmp_path), Mesh())
+    # the published stations crowd one corner of each end line: the axis is
+    # the lines' own direction, never the line between the stations' means
+    ends = {"A": [_ll(x, -6.0) for x in (-29.0, -28.0, -27.0, 5.0)],
+            "B": [_ll(x, 6.0) for x in (29.0, 28.0, 27.0, -5.0)]}
+    ring = [list(_ll(x, z)) for x, z in ((-30, -6), (30, -6), (30, 6), (-30, 6))]
+    rebake = {"units": [{"members": [{
+        "id": "dsf:obj0", "resource": "objects/deck.obj", "plate_kind": "deck", "plate_y": 5.0,
+        "deck_rings": [{"ring": ring, "stations": [list(q) for v in ends.values() for q in v],
+                        "tops": [0.0] * 8}]}]}]}
+    side = {"deck_anchors": [{"object": "dsf:obj0", "end": k, "family": "taxi",
+                              "stations": [list(q) for q in v]} for k, v in ends.items()]}
+    rd = DT.Reading(drawn, lambda la, lo: DC.mesh_z(drawn.mesh, lo, la),
+                    lambda la, lo: role, pristine, TILE, Law.for_airport("XXXX"), DC.stem)
+    zero = DC.drawn_members.written_zeros(drawn, pristine, TILE, DC.stem)
+    return DT.bridge_end_rows(side, rebake, rd, zero)
+
+
+def test_c4_passes_a_flush_bridge_deck_and_fails_one_six_centimetres_off(tmp_path):
+    flush = _bridge(tmp_path, "OBJECT_MSL", 95.0)
+    assert [r["verdict"] for r in flush] == ["PASS", "PASS"]
+    # both ends are the LONG sides, 60 m of stations each, N and S
+    assert sorted(r["site"].split()[-1] for r in flush) == ["N", "S"]
+    assert all(len(r["stations"]) >= 11 for r in flush)
+    off = _bridge(tmp_path, "OBJECT_MSL", 95.06)
+    assert [r["verdict"] for r in off] == ["FAIL", "FAIL"]       # one bar: 0.05 m, no slack
+    assert all(len(r["off"]) == len(r["stations"]) for r in off)
+    assert all(r["delta"] == pytest.approx(0.06) for r in off)
+
+
+def test_c4_a_corner_takes_8_cm_only_where_the_ways_own_slope_proves_it(tmp_path, capsys):
+    """RULINGS 2026-12-19b: at a level 60 m end no height of the rigid deck
+    serves a way sloping 0.2 % along it; a way one height serves, a deck
+    worse than 8 cm and a step in the way all stay on 0.05 m."""
+    def ends(tilt, deck):
+        return _bridge(tmp_path, "OBJECT_MSL", 95.0 + deck, ground=lambda x: 100.0 + tilt(x))
+    proven = ends(lambda x: 0.002 * x, 0.01)                     # 0.06 at best, 0.07 as set
+    assert [r["verdict"] for r in proven] == ["PASS", "PASS"]
+    assert all(r["delta"] == pytest.approx(0.07) for r in proven)
+    assert all(r["slope"]["worst"] == pytest.approx(0.06) and r["slope"]["slope"] == 0.002
+               and r["slope"]["shift"] == pytest.approx(-0.01) for r in proven)
+    DC.DT.print_row(proven[0])
+    assert "slopes 0.20 % along this end" in capsys.readouterr().out
+    for tilt, deck in ((lambda x: 0.001 * x, 0.04),              # 0.03 at best: set wrong
+                       (lambda x: 0.002 * x, 0.03),              # 0.09 > 8 cm
+                       (lambda x: 0.06 if x > 1.0 else -0.06, 0.0)):     # a 12 cm step
+        assert [r["verdict"] for r in ends(tilt, deck)] == ["FAIL", "FAIL"]
+
+
+def test_c4_reads_a_deck_kept_as_authored_as_x_plane_drapes_it(tmp_path, capsys):
+    rows = _bridge(tmp_path, "OBJECT")       # draped on the cut floor: 94.2 + 5
+    assert all(r["verdict"] == "FAIL" and r["delta"] == pytest.approx(-0.8) for r in rows)
+    DC.DT.print_row(rows[0])
+    assert "written OBJECT" in capsys.readouterr().out
+
+
+def test_c4_never_passes_an_end_no_way_meets_on_the_ground_bar(tmp_path):
+    rows = _bridge(tmp_path, "OBJECT_MSL", 95.3, role=None)
+    assert [r["verdict"] for r in rows] == ["NOT MEASURED"] * 2
+    assert all(r["beside"] and not r["stations"] for r in rows)
+
+
+def test_c4_reads_no_deck_the_bridge_code_did_not_recognise():
+    m = {"id": "dsf:obj0", "deck_kind": "signature", "deck_top_y": 5.0, "plate_kind": "",
+         "deck_ends": [[[0, 0], [0, 1]], [[1, 0], [1, 1]]], "deck_ring": [[0, 0], [0, 1], [1, 1]]}
+    assert DT._published_ends(m, []) == []
+    assert len(DT._published_ends({**m, "free_bridge": "fb"}, [])) == 2

@@ -29,7 +29,7 @@ import dataclasses as _dc
 import typing as _t
 
 __all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "kinds", "free_standing",
-           "apply", "free_rows", "bridge_pids", "hold_kept"]
+           "apply", "free_rows", "owned_rows", "bridge_pids", "hold_kept"]
 
 #: the plate kinds a bridge reader publishes (``rebake_inputs`` deck,
 #: overpass and edge plates, ``cut_portal_seat`` cut bridge, ``free_bridge``)
@@ -127,9 +127,23 @@ def apply(records: _t.Sequence, structure: _t.Mapping[str, str],
 def free_rows(records: _t.Iterable) -> frozenset[str]:
     """The rows B4 routed out of their mixed group (the published records'
     :data:`FREE_RELATION` members): G4 leaves them to the chain, and the
-    chain seats them by their own class, never by that group's zero."""
-    return frozenset(str(m.row) for r in records for m in r.members
-                     if m.relation == FREE_RELATION)
+    chain seats them by their own class, never by that group's zero.
+    ``records``: the group records, or their published mappings."""
+    def get(o: _t.Any, k: str) -> _t.Any:
+        return o.get(k) if isinstance(o, _t.Mapping) else getattr(o, k)
+    return frozenset(str(get(m, "row")) for r in records for m in get(r, "members") or ()
+                     if get(m, "relation") == FREE_RELATION)
+
+
+def owned_rows(records: _t.Iterable, seats: _t.Iterable) -> "dict[str, float | None]":
+    """THE ROWS A GROUP'S ZERO DOES NOT WRITE (one authority per row), the
+    one definition ``group_write._route`` chains by and G3
+    (``group_integrity``) reads: a pack cut's frame row at the zero its
+    ground was cut to (``terrain_shaped.FRAME_SEAT`` of the plan's
+    ``authored_seats``), and a free-standing structure row (B4), the bridge
+    code's own (``None``)."""
+    from .terrain_shaped import frame_zeros
+    return {**dict.fromkeys(free_rows(records)), **frame_zeros(seats or ())}
 
 
 def bridge_pids(airport: _t.Any, planar: _t.Any = None) -> frozenset[int]:

@@ -51,7 +51,7 @@ airport, in parallel, only before an app goes to the owner (RULINGS
 | C1 | No group comes apart | 0 hard lines | `tools/harness/group_integrity.py` G0-G4, G8, G9 |
 | C2 | No piece more than one storey (3 m) from where the pack puts it without a second witness | 0 | `group_integrity.py` G5 |
 | C3 | Floor contact on its pad or pavement | <= 0.05 m on pavement, <= 0.5 m on a pad or ground | observer / `drawn_gate.py` per group, every group (TO EXTEND: today named sites only) |
-| C4 | Bridge, tunnel and rail ends meet their way | <= 0.05 m step at each end | TO BUILD (extend the bridge code's own end report) |
+| C4 | Bridge, tunnel and rail ends meet their way | <= 0.05 m step at each end; a rigid bridge deck's corner <= 0.08 m where the read proves the way's own slope along that end is the cause (no height of the deck keeps the end within 0.05 m; RULINGS 2026-12-19b) | bridges: `drawn_gate.py` layer `bridge_ends` (`drawn_deck_trench.bridge_end_rows`); tunnel and rail ends TO BUILD |
 | C5 | Airside grade | no new airside grade violation; runway thresholds on their pins | `check_grade.py` law-true, airside families |
 | C6 | Pad levels per group | <= 5, else listed | pad read (`--pad-read`) |
 | C7 | Used-to-work set | every row passes | the C1-C6 checks at the sites in `SEATING-REGRESSIONS.md` |

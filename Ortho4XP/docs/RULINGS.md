@@ -11753,6 +11753,21 @@ Owner 2026-12-18T13:32Z, verbatim: "Yes, roads do not tie together across a reta
 
 RULED: A road, pavement or ribbon row is never held level across a retaining wall (a declared pack wall, or a tunnel or bore's own trench or portal wall); the step across it may be up to that wall's height. The road through a ramp's mouth, between its two walls, grades from one level to the other under road grade law.
 
+## 2026-12-19a — OWNER: A BRIDGE THE PACK PROVIDES IS KEPT AND SEATED FLUSH; OUR DECKS REPLACE A PACK OBJECT ONLY WHERE IT COMBINES SEPARATE BRIDGES, OR BRIDGE AND TERRAIN (KPHX taxiway bridge C, lane ldeckflush, `planar/deck_takeover`; narrows 2026-11-19p; 2026-11-19m (2) stands)
+
+Owner 2026-12-19T03:17:41Z, verbatim: "There shouldn't be a rule to hide a bridge if the pack provides one? Not sure why that is a rule. Is there an explanation? The wall should mark the trench edge, and the rail we were already treating as a rail and keeping together I thought so we should know not to let it tie objects together." Owner 2026-12-19T03:19:12Z, verbatim: "Well KRDU and KORD are very different I think as they combine multiple separate bridges and even terrain into a single object. The bridges at KPHX are all pretty straight forward, the fact they cross over multiple roads is no issue."
+
+Owner 2026-12-19T03:54:33Z, on KRDU's north bridge, verbatim: "KRDU I believe had a massive object that modeled the entire raised taxiway so not sure we can keep it".
+
+RULED: (1) A pack's bridge is kept and seated by its deck, flush with the taxiway. (2) The 11-19p takeover (the pack object hidden, our generated decks on its crossings) applies only where ONE pack object combines two or more separate bridges, or bridge and terrain. How many roads pass under a deck is no criterion. (3) The bridge's wall marks the trench edge. (4) Walls and rail never join groups. 2026-11-20v stands: such a combined object is dropped whole, KRDU's north object, `CTR_TML` and `STH_TML` included. 2026-11-19m (2) stands: where the pack has no bridge, or the user hid it, our generated decks take the crossing and the lidar sets the depth.
+MASTER'S APPLICATION (2026-12-19): the owner named KRDU, KORD and KPHX; every other airport follows from the general rule. "Bridge and terrain" is read as 2026-11-18i reads it: the plate runs on over the ground, past the walls of the trench it spans, for longer than it is wide (no new number). Read from captures on disk (no build): replaced as before are KORD `tunel_solido.obj` (2 taxiway bridges), KRDU `CTR_TML.obj` (2 taxiway, 1 road), KRDU `NTH_TML*.obj` (one plate 136 m by 54 m over a 28 m walled trench, 62 m of it on the ground at one side) and KBNA `KBNA_Bridge_Taxiway-L_p6.obj` (2 taxiway; the owner asked for its replacement 2026-11-19T15:35Z). Kept: KPHX bridges A, B and C (at most 26 m of plate past the walls), and LGAV `Trench_00.obj`, as since 2026-12-17.
+
+## 2026-12-19b — OWNER: UP TO 8 CM AT A SLOPING DECK CORNER IS OK (SEATING-CONTRACT C4, `tools/drawn_deck_trench._corner_slope`; lane ldeckflush)
+
+The master's question 1: "Is up to 8 cm at a sloping deck corner OK?" Owner 2026-12-19T03:54:44Z, verbatim: "Yes to questions 1 and 2".
+
+RULED: C4 stays 0.05 m. An end of a rigid bridge deck may reach 0.08 m only where the way's own slope along that end is the cause: no height of the deck keeps the end's stations within 0.05 m. The read proves it per end and prints the proof (the best height, the worst station at that height, the slope along the end); a way that leaves the deck's line between two stations more steeply than its own lawful grade is a step or a dip, no slope, and stays on 0.05 m. Never a blanket bar: an end at the wrong height still fails at 0.05 m. No seat changes with it.
+
 ## 2026-12-19c — OWNER: A RETAINING WALL STANDS WITH ITS TOP AT THE GROUND IT HOLDS BACK; NO GROUP MOVES IT (SEATING-CONTRACT items 3 and 6, lane lwallseat)
 
 Asked, verbatim: "One rule needs your yes: 'A retaining wall stands with its top at the ground it holds back; no group moves it.' It would go on your seating contract's list of things with their own rule, next to bridges, rail and fences."

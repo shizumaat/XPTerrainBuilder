@@ -540,3 +540,37 @@ def test_a_road_inside_a_published_wall_ring_is_not_read(monkeypatch):
     rep = DR.road_layer([("s", lat0, lon0, 50.0)], stepped, "/nowhere", 0.5, walls=walls)
     row = rep["sites"][0]
     assert rep["verdict"] == "PASS" and row["wall_faces"][0]["step_m"] == pytest.approx(5.0)
+
+
+def test_a_refused_object_stage_is_a_fail_not_incomplete(tmp_path, monkeypatch):
+    args = _tag_world(tmp_path, monkeypatch, [(-1, 45.5, 10.5, 100.0)], [("runway", [-1])])
+    row = {"code": "pack_objects_not_fitted", "airport": "XXXX", "pack": "P", "detail": "why"}
+    out = tmp_path / "tile" / "o4_unpatched_airports.json"
+    out.write_text(json.dumps({"degraded": {"object-stage": [{**row, "airport": "YYYY"}]}}),
+                   encoding="utf-8", newline="\n")
+    assert DG.gate(args)["verdict"] == "INCOMPLETE"              # another airport's
+    assert len(DG.stage_fails(tmp_path / "tile")) == 1           # the tile's, named
+    out.write_text(json.dumps({"degraded": {"object-stage": [row]}}),
+                   encoding="utf-8", newline="\n")
+    rep = DG.gate(args)
+    assert rep["verdict"] == "FAIL" and "object stage FAILED for XXXX" in DG.summary_line(rep)
+
+
+def test_a_group_held_as_authored_is_a_fail(tmp_path, monkeypatch):
+    args = _tag_world(tmp_path, monkeypatch, [(-1, 45.5, 10.5, 100.0)], [("runway", [-1])])
+    plan = tmp_path / "Patches" / "+40+010" / TILE / "o4_v2_placement_XXXX.json"
+    plan.write_text(json.dumps({"group_integrity": {"failed": [7]}}),
+                    encoding="utf-8", newline="\n")
+    monkeypatch.setattr(DG, "_objects", lambda *a: {"verdict": "PASS", "failed": 0, "claimed": 0})
+    rep = DG.gate(args)
+    assert rep["verdict"] == "FAIL" and "HELD 1 group(s)" in rep["stage_fails"][0]
+
+
+def test_the_bridge_ends_are_a_layer_of_the_verdict_and_take_the_sites():
+    rep = {"mesh": {"verdict": "PASS"}, "patch_to_drawn": {"verdict": "PASS"},
+           "objects": {"verdict": "PASS"}, "incomplete": [], "bridge_ends": DG._ends_layer(
+               [{"verdict": "FAIL", "lat": 45.5, "lon": 10.5},
+                {"verdict": "PASS", "lat": 45.6, "lon": 10.5}])}
+    assert DG.judge(rep)["verdict"] == "FAIL"
+    assert DG.judge(rep, [("s", 45.6, 10.5, 50.0)])["verdict"] == "PASS"
+    assert rep["bridge_ends"]["elsewhere"] == 1

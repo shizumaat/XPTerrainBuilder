@@ -284,8 +284,8 @@ def _bridge_digest(airport) -> str:
     h = hashlib.sha256()
     ways = getattr(airport, "osm_ways", None) or ()
     if ways:
-        from .deck_signature import bridge_lines
-        for wid, line in bridge_lines(ways):
+        from .deck_signature import bridge_lines, is_aeroway_bridge
+        for wid, line in (*bridge_lines(ways), *bridge_lines(ways, is_aeroway_bridge)):
             h.update(repr((wid, tuple(line.coords))).encode()); h.update(b"\n")
     return h.hexdigest()
 

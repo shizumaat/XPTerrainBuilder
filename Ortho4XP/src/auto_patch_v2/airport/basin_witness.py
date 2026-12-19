@@ -117,7 +117,9 @@ def read_objects(airport, law: "Law", cache: obj8.ResourceCache | None = None,
     # THE DECK SIGNATURE BY GEOMETRY (04k): un-flagged plates spanning a
     # mapped bridge way are decks; ``ATTR_hard_deck`` stays primary
     objs, drep = deck_signature.classify(objs, cache, law,
-                                         deck_signature.bridge_lines(airport.osm_ways))
+                                         deck_signature.bridge_lines(airport.osm_ways),
+                                         taxied=deck_signature.bridge_lines(
+                                             airport.osm_ways, deck_signature.is_aeroway_bridge))
     rep.deck_families = drep.families
     rep.deck_signature_families = drep.accepted
     rep.deck_candidate_families = drep.candidates

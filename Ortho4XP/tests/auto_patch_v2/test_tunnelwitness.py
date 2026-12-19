@@ -55,6 +55,26 @@ def test_way_cover_reads_a_None_rect_as_no_cover():
     assert ds.way_cover(_plate(rect), ln) == pytest.approx(1.0)
 
 
+def test_a_taxied_bridge_way_on_its_deck_is_spanning_evidence_and_a_road_is_not():
+    """KPHX TaxiwayBridgeC (owner 2026-12-19): a deck wider than it is long,
+    its taxiway mapped across it.  The way's OWN length lies on the plate;
+    a road or rail bridge keeps the reading along the plate, and a way only
+    grazing the deck is none."""
+    deck = {"dsf:obj1": ds.DeckPlate(
+        "dsf:obj1", "x.obj", Polygon([(0, 0), (60, 0), (60, 20), (0, 20)]),
+        Polygon([(0, 0), (60, 0), (60, 20), (0, 20)]), ((0.0, 10.0), (1.0, 0.0)),
+        (((0.0, 0.0), (0.0, 20.0)), ((60.0, 0.0), (60.0, 20.0))),
+        60.0, 20.0, 1200.0, 5.0, 5.0, 5.0, (), ())}
+    across, graze = LineString([(30, -1), (30, 21)]), LineString([(30, 15), (30, 90)])
+    assert ds.EVIDENCE_ROAD_BRIDGE in ds._spans(deck, (), (), 0.5, 0.5, [(1, across)])
+    assert not ds._spans(deck, (), (), 0.5, 0.5, [(1, graze)])
+    assert not ds._spans(deck, [(1, across)], (), 0.5, 0.5)
+    ways = [OsmWay(1, "x", ((0, 0), (1, 0)), False, t) for t in (
+        {"aeroway": "taxiway", "bridge": "yes"}, {"highway": "primary", "bridge": "yes"},
+        {"aeroway": "jet_bridge", "bridge": "yes", "highway": "footway"})]
+    assert len(ds.bridge_lines(ways, ds.is_aeroway_bridge)) == 1
+
+
 # ── #5: an OSM bore inside the fence under nothing at grade ─────────────
 
 class _FallDem:

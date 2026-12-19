@@ -823,7 +823,8 @@ def build(airport: Airport, classification: Classification, law: Law,
     # line takes its exact value (``planar/seam_carry``)
     exact = exact_keys(carried_vertices(arr.faces, arr.seam_bands, vertices_xy,
                                         0.6 * arr.grid_m, law),
-                       lat, lon, law, 0.6 * arr.grid_m)
+                       lat, lon, law, 0.6 * arr.grid_m,
+                       [(e.a, e.b) for e in edge_list])
     for v, p in enumerate(vertices_xy):
         la_v, lo_v = exact.get(v, (lat[v], lon[v]))
         key: Key = (round(float(la_v), dp), round(float(lo_v), dp))

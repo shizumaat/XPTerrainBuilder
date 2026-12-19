@@ -198,6 +198,20 @@ def test_exact_keys_put_carried_vertices_on_the_line_and_its_stations():
     assert exact_keys(set(), lat, lon, LAW, 0.3) == {}
 
 
+def test_a_corner_beside_the_line_never_folds_an_edge_already_on_it():
+    """KPHX's parallel taxiway at 33.430545: vertex 0 on the line joins 2,
+    9 m north on the line, and the corner 1, 0.2 m beside it and 0.5 m north.
+    Moved onto the line, 0-1 would lie on 0-2."""
+    lat = numpy.array([33.4305446, 33.4305491, 33.4306258])
+    lon = numpy.array([L, L - 2.0e-6, L])
+    edges = [(0, 1), (2, 0)]
+    assert set(exact_keys({0, 1, 2}, lat, lon, LAW, 0.3)) == {0, 1, 2}
+    assert set(exact_keys({0, 1, 2}, lat, lon, LAW, 0.3, edges)) == {0, 2}
+    # one on each side of the vertex: both stay
+    lat[1] = 33.4305400
+    assert set(exact_keys({0, 1, 2}, lat, lon, LAW, 0.3, edges)) == {0, 1, 2}
+
+
 def test_carried_vertices_are_the_band_faces_vertices():
     band = geometry.box(-5.0, -100.0, 5.0, 100.0)
     inside = geometry.box(-5.0, 0.0, 5.0, 20.0)

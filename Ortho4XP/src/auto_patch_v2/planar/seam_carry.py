@@ -193,12 +193,18 @@ def carried_vertices(faces: _t.Sequence[tuple[Polygon, _t.Any]],
     return frozenset(int(i) for i in np.flatnonzero(near(polys) & ~kept))
 
 
-def exact_keys(carried: _t.Iterable[int], lat, lon, law: Law, tol_m: float
-               ) -> dict[int, tuple[float, float]]:
+def exact_keys(carried: _t.Iterable[int], lat, lon, law: Law, tol_m: float,
+               edges: _t.Iterable[tuple[int, int]] = ()) -> dict[int, tuple[float, float]]:
     """``{vertex: (lat, lon)}`` for the carried vertices on a graticule
     line: the line's exact value, and at a mesh edge station (``k /
     edge_segments`` degrees, within ``tol_m``) the station's — the nearest
-    vertex takes a station, so no two vertices share one key."""
+    vertex takes a station, so no two vertices share one key.
+
+    NO TWO ``edges`` MAY LIE ON EACH OTHER: of two neighbours of one vertex
+    moved onto the line on the same side of it, the one that stood nearer the
+    line keeps it and the other keeps its own place.  MEASURED KPHX
+    (33.430545, -112): a taxiway's corner just beside the line came onto it
+    0.5 m along an edge already there, and the face folded back on itself."""
     n = int(law.tables.emit.seam.edge_segments)
     out: dict[int, tuple[float, float]] = {}
     station_of: dict[tuple[int, float], tuple[float, int]] = {}
@@ -224,4 +230,19 @@ def exact_keys(carried: _t.Iterable[int], lat, lon, law: Law, tol_m: float
     for (axis, s), (_d, v) in station_of.items():
         la, lo = out[v]
         out[v] = (s, lo) if axis == 0 else (la, s)
-    return out
+    best: dict[tuple[int, int, bool], tuple[float, int]] = {}
+    off: set[int] = set()
+    for a, b in edges:
+        if a not in out or b not in out:
+            continue
+        for axis in (0, 1):
+            if not out[a][axis] == out[b][axis] == round(out[a][axis]):
+                continue
+            for v, w in ((a, b), (b, a)):
+                side = (v, axis, out[w][1 - axis] > out[v][1 - axis])
+                mine = (abs(float((lat, lon)[axis][w]) - out[w][axis]), w)
+                near = best.setdefault(side, mine)
+                best[side] = min(near, mine)
+                if near != mine:
+                    off.add(max(near, mine)[1])
+    return {v: k for v, k in out.items() if v not in off}

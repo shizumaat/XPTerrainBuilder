@@ -450,7 +450,12 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
         return r
     # ...whose deck pieces stand OVER the cut: never draped onto it as a base
     # slab (LGAV Trench_00's road decks were draped 12 m down to the floor)
-    drape = {k: v for k, v in (drape or {}).items() if k not in _floor_zero}
+    # nor a bridge's own plate, whose member read against its lowest y
+    # (``zero_y``) looks like a slab lying on the ground
+    from . import structure_rows as _srows
+    _plated = {str(m.id) for uu in plan.units for m in uu.members
+               if getattr(m, "plate_kind", "") in _srows.BRIDGE_PLATES}
+    drape = {k: v for k, v in (drape or {}).items() if k not in _floor_zero and k not in _plated}
     # #1903: ...and the placements those cuts are (their own roofs' end lines)
     _cut_ids = frozenset(str(r.get("id")) for r in getattr(plan, "authored_seats", ()) or ()
                          if hasattr(r, "get") and r.get(_cds.CUT_RING))

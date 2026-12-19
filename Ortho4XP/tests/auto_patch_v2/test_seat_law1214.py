@@ -345,6 +345,11 @@ def test_an_airside_hard_deck_sits_flush_with_the_solved_airside():
     rec = ADS.airside_deck(_split(_body(0, 0.0)), m, got, {})
     b = rec.bodies[0]
     assert b.anchor.datum and abs((b.anchor.surface_z - b.anchor.y_zero) + 6.96 - 100.9) < 1e-9
+    # #1102: a member read against its own zero bakes the SAME authored zero
+    from auto_patch_v2.airport import placement_file as PF
+    up = types.SimpleNamespace(resource="objects/deck.obj", zero_y=4.5)
+    ub = ADS.airside_deck(_split(_body(0, 0.0)), up, got, {}).bodies[0]
+    assert abs(PF.baked_offset(up, ub)[1] - PF.baked_offset(m, b)[1]) < 1e-9
     # R1: the file is named for the offset it now bakes
     from auto_patch_v2.airport import obj8_split as OS
     assert b.new_resource == OS.body_resource_name("objects/deck.obj", 0, b.anchor.offset)

@@ -76,7 +76,8 @@ import numpy
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 __all__ = ["T1_BAR_M", "T2_SLACK_M", "THROUGH_M", "GRID_M", "Plate", "DeckTrench", "Reading",
-           "deck_trenches", "claimed_decks", "trench_row", "road_decks", "bridge_end_rows", "print_row"]
+           "deck_trenches", "claimed_decks", "trench_row", "road_decks",
+           "bridge_end_rows", "print_row"]
 
 M_PER_DEG = 111320.0
 #: T1 / T5: a member or rider off its deck's displacement by more than this
@@ -578,7 +579,8 @@ def _t3(t, rd, step, way_bar=None) -> tuple[list, list]:
     """T3 rows and fails: each end line's stations, plate top against the
     mesh ``step`` outside; ``way_bar``: the bar on every way (pavement and
     road alike), judged where the plate's own way (``p.way``; any way, none
-    named) meets the end -- the rest of the line is listed ``beside``."""
+    named) meets the end -- the rest of the line is listed ``beside``, and
+    a line no way meets has no station (never a pass on the ground bar)."""
     rows, fails = [], []
     for k, p in enumerate(t.plates):
         for j, (line, normals) in enumerate(zip(p.ends, p.normals, strict=True)):
@@ -613,12 +615,12 @@ def _t3(t, rd, step, way_bar=None) -> tuple[list, list]:
                 if abs(d) > abs(worst):
                     worst = d
             beside, way = [], p.way or ("pavement", "road")
-            if way_bar is not None and any(g[3] in way for g in got):
+            if way_bar is not None:
                 beside = [g for g in got if g[3] not in way]
                 got = [g for g in got if g[3] in way]
             if way_bar is not None:
                 # one bar, no slack: |step| <= way_bar on the read itself
-                bar_of = {g[3]: way_bar if g[3] in way else bar_of[g[3]] for g in got}
+                bar_of = {g[3]: way_bar for g in got}
                 bad = sum(abs(raw[tuple(g[:2])]) > bar_of[g[3]] for g in got)
                 worst = max((raw[tuple(g[:2])] for g in got), key=abs, default=0.0)
             side = _compass(normals[0]) if normals else "?"
@@ -984,8 +986,8 @@ def _published_ends(m: dict, anchors: list) -> list:
     code published for plan member ``m``: the ring side its sidecar
     ``deck_anchors`` records stand at (tops over the plate), else its
     ``deck_ends`` lines (a free or a kept deck) or a cut bridge's
-    ``plate_stations`` (its pieces' axis boxes end inside it); ``[]`` for a deck no reader recognised
-    as a bridge."""
+    ``plate_stations`` (its pieces' axis boxes end inside it); ``[]`` for a deck no
+    reader recognised as a bridge."""
     from auto_patch_v2.airport.structure_rows import BRIDGE_PLATES
 
     def mid(pts):

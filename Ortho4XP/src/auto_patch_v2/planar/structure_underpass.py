@@ -43,7 +43,7 @@ from ..model.structures import UNDERPASS_NOTE as _UNDERPASS_NOTE
 from shapely.geometry import Point
 from shapely.strtree import STRtree
 
-from ..airport.deck_signature import DEFAULT_TUNNEL_VALUES, TAXIED_AEROWAYS, is_aeroway_bridge  # noqa: F401
+from ..airport.deck_signature import DEFAULT_TUNNEL_VALUES, is_aeroway_bridge
 from ..geom.union_find import find_root
 from .structure_approach import approach, carriageway_width_m, is_bridge, is_tunnel_way, unit
 from .structure_service import airside_cut_roles

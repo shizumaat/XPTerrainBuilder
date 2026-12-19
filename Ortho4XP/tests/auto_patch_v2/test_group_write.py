@@ -21,6 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from auto_patch_v2.airport import group_integrity as GI  # noqa: E402
 from auto_patch_v2.airport import group_write as G  # noqa: E402
 from auto_patch_v2.airport import object_defs as OD  # noqa: E402
 from auto_patch_v2.model import group_record as M  # noqa: E402
@@ -283,17 +284,18 @@ def test_a_pack_cuts_frame_row_stays_on_the_chain():
 
 
 def test_groups_within_the_bar_share_a_body():
-    """I3: a row is cut only between bodies whose heights differ by more
-    than the visibility bar (0.05 m when both seats are on pavement)."""
-    def plan(z2, source="ground"):
-        return _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1), _part(2, 1)]),))],
+    """I3: a row several buildings share is cut where their heights differ
+    by more than the bar G2 fails on, whatever they stand on (owner
+    2026-12-19T02:29Z: no object group comes apart)."""
+    def cuts(z2, source="ground"):
+        plan = _plan([Unit("unit:0", _LL, 0.0, (_member(0, [_part(1), _part(2, 1)]),))],
                      [_rec(1, (1,), z0=50.0, off=((0, 0.0),), source=source),
                       _rec(2, (2,), z0=z2, off=((0, 0.0),), source=source)])
-    gw = G.write_groups(plan(50.4), _dump(1), _flat(0.0), tol_m=0.25, reach_m=50.0)
-    assert [s.elevation for s in gw.msl] == [50.0] and not gw.splits and not gw.cuts
-    gw = G.write_groups(plan(50.4, "airside"), _dump(1), _flat(0.0), tol_m=0.25,
-                        reach_m=50.0, write=False)
-    assert not gw.msl and gw.cuts == ((0, (50.0, 50.4)),)
+        gw = G.write_groups(plan, _dump(1), _flat(0.0), tol_m=0.25, reach_m=50.0, write=False)
+        return [s.elevation for s in gw.msl], gw.cuts
+    for source in ("ground", "airside"):
+        assert cuts(50.0 + GI.RIGID_M / 2, source) == ([50.0], ())
+        assert cuts(50.4, source) == ([], ((0, (50.0, 50.4)),))
 
 
 def test_a_piece_on_its_bodys_plan_moves_with_it_one_off_it_leaves():

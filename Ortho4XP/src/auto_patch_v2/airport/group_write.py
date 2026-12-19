@@ -24,7 +24,9 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   ``OBJECT_MSL`` at ``wanted`` (``model.placement.MslSeat``); an
   ``OBJECT_MSL``-authored row is always written;
 * a row whose parts belong to several bodies is ONE ROW where their
-  heights agree within the visibility bar and ``coarsen_reach_m`` (I3);
+  heights agree within G2's own bar (``group_integrity.RIGID_M``: a file
+  several buildings share never holds one off the rest of its pieces,
+  owner 2026-12-19T02:29Z) and ``coarsen_reach_m`` (I3);
   else it is cut, one file per agreeing set (``multi_group``), with pristine
   ``y`` at the authored point -- named by its partition, so every placement
   of the resource cut the same way reuses it -- each set's row
@@ -84,13 +86,15 @@ import typing as _t
 from ..model.group_record import records_of
 from ..model.placement import Anchor, Body, Kept, MslSeat, PlacementRef, Split
 from .dsf import row_of
+from .group_integrity import RIGID_M
 from .placement_boxes import hull_of
 from .touch_graph import VETO_M
 
 __all__ = ["TAG", "MSL_WHY", "GroupWrite", "write_groups", "rest_of", "without_rows",
            "reason_of"]
 
-#: the visibility bar (RULINGS 2026-09-12y; 12-08b (3)): on pavement, else
+#: the visibility bar (RULINGS 2026-09-12y) a row stands on its own ground
+#: within (I7): on pavement, else
 _BAR_PAVE_M, _BAR_M = 0.05, 0.5
 #: the seat sources whose contact is pavement (the door line, a held pad,
 #: a body standing on the airside)
@@ -193,14 +197,14 @@ def _box(parts: _t.Sequence[_t.Any]) -> tuple:
 
 
 def _rigid_bodies(by_gid: _t.Mapping[int, list], zg: _t.Mapping[int, float],
-                  bar: _t.Callable[[int, int], float], reach_m: float) -> list[_Body]:
-    """I3: one body per set of groups whose heights agree within the bar
-    (``bar(g, h)``) and lie within ``reach_m`` of the set (largest group
+                  reach_m: float) -> list[_Body]:
+    """I3: one body per set of groups whose heights agree within
+    ``RIGID_M`` and lie within ``reach_m`` of the set (largest group
     first; the set stands at its largest group's height)."""
     out: list[_Body] = []
     for g in sorted(by_gid, key=lambda k: (-len(by_gid[k]), k)):
         box = _box(by_gid[g])
-        hit = next((b for b in out if abs(b.z - zg[g]) <= bar(b.gid, g)
+        hit = next((b for b in out if abs(b.z - zg[g]) <= RIGID_M
                     and _gap_m(_box(b.parts), box) <= reach_m), None)
         if hit is None:
             out.append(_Body(zg[g], list(by_gid[g]), "rigid", g))
@@ -417,10 +421,6 @@ class _Ctx:
         lane L2 deletes the piece rules."""
         return False
 
-    def bar(self, g: int, h: int) -> float:
-        """I3: the visibility bar between two bodies' heights."""
-        return _BAR_PAVE_M if self.paved(g) and self.paved(h) else _BAR_M
-
 
 def _route(m: _t.Any, ctx: _Ctx) -> str:
     """What becomes of member ``m``: ``rigid`` (G4 writes it), ``authored``
@@ -459,7 +459,7 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
             rest.append(p)
     zg = {g: ctx.z0(ctx.rec_of[int(ps[0].pid)]) + ctx.off[(m.id, g)]
           for g, ps in by_gid.items()}
-    bodies = _rigid_bodies(by_gid, zg, ctx.bar, ctx.reach_m)
+    bodies = _rigid_bodies(by_gid, zg, ctx.reach_m)
     for ps in _pieces(joint, ctx.rec_of):
         # THE WRITER CONTRACT (review group-integrity §4.3; RULINGS
         # 2026-12-18b (3)): a row is one model; a connector, bridge, pit

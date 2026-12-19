@@ -179,8 +179,7 @@ def _g2_g3(pr: Products, rows: list) -> tuple:
     for gid, row, _b, _dz, w, _m in rows:
         want[row][gid] = w
     from auto_patch_v2.airport.structure_rows import owned_rows
-    groups = pr.rebake.get("groups", ())
-    owned, paved = owned_rows(groups, pr.rebake.get("authored_seats")), _gi.paved_gids(groups)
+    owned = owned_rows(pr.rebake.get("groups", ()), pr.rebake.get("authored_seats"))
     res, rows3, bodies3, why3 = [], [], 0, collections.Counter()
     tiles: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: [0.0, 0]))
     for tile, q in sorted(pr.placements.items()):
@@ -210,7 +209,7 @@ def _g2_g3(pr: Products, rows: list) -> tuple:
                     res.append((abs(z - w), f"{rid}:{b.get('body_id')}"))
                     t = tiles[int(m.group(1))][tile]
                     t[0] = max(t[0], abs(z - w))
-            if not g4 and _gi.torn(rows, [(rid, "chain")], owned, paved):
+            if not g4 and _gi.torn(rows, [(rid, "chain")], owned):
                 for g in want[rid]:
                     tiles[g][tile][1] += 1
                 rows3.append(rid)

@@ -78,7 +78,8 @@ from . import obj8 as _obj8
 from .deck_surface import grown_plate
 
 __all__ = ["DeckPlate", "DeckFamily", "DeckReport", "classify", "promote", "is_tunnel_way", "DEFAULT_TUNNEL_VALUES",
-           "is_bridge_way", "is_aeroway_bridge", "TAXIED_AEROWAYS", "is_enclosure_way", "bridge_lines", "family_key", "PierReading",
+           "is_bridge_way", "is_aeroway_bridge", "is_enclosure_way", "bridge_lines",
+           "family_key", "PierReading",
            "elevated_deck", "WeldedDeck", "welded_deck", "deck_plate_y", "dominant_plate"]
 
 EVIDENCE_ROAD_BRIDGE = "road_bridge"

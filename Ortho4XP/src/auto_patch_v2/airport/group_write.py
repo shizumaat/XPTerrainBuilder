@@ -517,7 +517,11 @@ def _on_building(b: _Body, ps: list, box: tuple, ctx: _Ctx) -> bool:
     import shapely
     lat0, lon0 = float(ps[0].lat), float(ps[0].lon)
     edges = [g for p in ps if (g := _drawn_plan(ctx, int(p.pid), lat0, lon0)[0]) is not None]
-    if not edges or (length := float(shapely.length(edges := np.concatenate(edges)).sum())) <= 0.0:
+    if not edges:
+        return False
+    edges = np.concatenate(edges)
+    length = float(shapely.length(edges).sum())
+    if length <= 0.0:
         return False
     for gid in {int(ctx.rec_of[int(p.pid)].gid) for p in b.parts if int(p.pid) in ctx.rec_of}:
         cover = [g for q in ctx.by_gid[gid].pids if int(q) in ctx.at

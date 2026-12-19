@@ -352,7 +352,8 @@ def test_c4_passes_a_flush_bridge_deck_and_fails_one_six_centimetres_off(tmp_pat
     assert all(len(r["stations"]) >= 11 for r in flush)
     off = _bridge(tmp_path, "OBJECT_MSL", 95.06)
     assert [r["verdict"] for r in off] == ["FAIL", "FAIL"]       # one bar: 0.05 m, no slack
-    assert all(len(r["off"]) == len(r["stations"]) and r["delta"] == pytest.approx(0.06) for r in off)
+    assert all(len(r["off"]) == len(r["stations"]) for r in off)
+    assert all(r["delta"] == pytest.approx(0.06) for r in off)
 
 
 def test_c4_reads_a_deck_kept_as_authored_as_x_plane_drapes_it(tmp_path, capsys):

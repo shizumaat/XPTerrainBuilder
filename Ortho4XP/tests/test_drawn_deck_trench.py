@@ -395,3 +395,21 @@ def test_c4_reads_no_deck_the_bridge_code_did_not_recognise():
          "deck_ends": [[[0, 0], [0, 1]], [[1, 0], [1, 1]]], "deck_ring": [[0, 0], [0, 1], [1, 1]]}
     assert DT._published_ends(m, []) == []
     assert len(DT._published_ends({**m, "free_bridge": "fb"}, [])) == 2
+
+
+def test_c4_end_line_leaves_out_a_stub_on_the_flank():
+    """KPHX TaxiwayBridgeC: rail stubs on a deck's flanks face the same way as
+    its end; the end line is the end's own."""
+    _m, ll = DT._local(33.0, -112.0)
+    ring = [ll(*q) for q in ((0, 0), (60, 0), (60, 80), (62, 80), (62, 83), (60, 83), (60, 150),
+                             (0, 150), (0, 83), (-2, 83), (-2, 80), (0, 80))]
+    ends = {"A": [ll(x, 0) for x in (5, 20, 50)], "B": [ll(x, 150) for x in (5, 30, 50)]}
+    m = {"id": "dsf:obj0", "plate_y": 5.0,
+         "deck_rings": [{"ring": ring, "stations": [*ends["A"], *ends["B"]]}]}
+    got = DT._published_ends(m, [{"end": k, "stations": v, "family": "taxi"}
+                                 for k, v in ends.items()])
+    to_m, _ll = DT._local(33.0, -112.0)
+    for (_r, line, _y, _w), y in zip(got, (0.0, 150.0), strict=True):
+        pts = [to_m(*q) for q in (line[0], line[-1])]
+        assert all(abs(p[1] - y) < 0.3 for p in pts), pts
+        assert abs(abs(pts[0][0] - pts[1][0]) - 60.0) < 0.6

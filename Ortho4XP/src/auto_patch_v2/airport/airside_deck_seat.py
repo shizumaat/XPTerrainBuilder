@@ -599,13 +599,17 @@ def airside_deck(record: _t.Any, m: _t.Any, airside: "tuple[float, str] | None",
                  counts: dict) -> _t.Any:
     """Every body of a CLASS A frame (:func:`airside_frame`) at the airside
     zero — the deck top FLUSH with the solved airside surface, its supports
-    attached; the road under it is the underpass cut's.  Each body's file
+    attached; the road under it is the underpass cut's.  The zero is the
+    AUTHORED frame's: a member read against its own zero (``Member.zero_y``,
+    #1102) stands that much over it, and the writer restores it
+    (``placement_file.baked_offset``).  Each body's file
     is renamed for the offset it now bakes (R1, ``placement_file.
     named_body``)."""
     if airside is None:
         return record
     from .placement_file import authored_offset, named_body
     zero, where, *seat = airside
+    zero_m = zero + float(getattr(m, "zero_y", 0.0) or 0.0)
     out = []
     for b in record.bodies:
         a = b.anchor
@@ -613,14 +617,14 @@ def airside_deck(record: _t.Any, m: _t.Any, airside: "tuple[float, str] | None",
             # #1692: a body whose own anchor reads no surface (an abutment
             # off the map) rides the frame: anchored at the plate's seat
             la, lo, sz = seat[0]
-            y0 = float(sz) - zero
+            y0 = float(sz) - zero_m
             a = _dc.replace(a, lat=la, lon=lo, surface_z=float(sz), y_zero=y0,
                             offset=authored_offset(la, lo, y0, record.lat, record.lon,
                                                    record.heading))
         if a.surface_z is None:
             out.append(b)
             continue
-        y0 = float(a.surface_z) - zero
+        y0 = float(a.surface_z) - zero_m
         off = tuple(a.offset)
         a2 = _dc.replace(a, y_zero=y0, offset=(off[0], y0, off[2]), datum=True,
                          reason=f"airside deck on {where}: flush at zero {zero:.2f} "

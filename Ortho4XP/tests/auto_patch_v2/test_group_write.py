@@ -309,15 +309,17 @@ def _ring_wall(x0, z0, x1, z1, w=0.2):
     return v, t
 
 
-@pytest.mark.parametrize(("strip", "moves"), [
-    ((-20.0, -20.0, -5.1, -19.5), True),         # along the hall's own wall
-    ((-9.0, -9.0, 9.0, 9.0), False),             # a fence in its open court
-    ((-24.0, -24.0, 24.0, 24.0), False)])        # a fence round it
-def test_a_loose_piece_on_the_whole_buildings_plan_moves_with_it(tmp_path, strip, moves):
+@pytest.mark.parametrize(("strip", "ground", "moves"), [
+    ((-20.0, -20.0, -5.1, -19.5), 48.5, True),   # along the hall's own wall
+    ((-20.0, -20.0, -5.1, -19.5), 43.0, False),  # the same, 8 m under the hall
+    ((-9.0, -9.0, 9.0, 9.0), 48.5, False),       # a fence in its open court
+    ((-24.0, -24.0, 24.0, 24.0), 48.5, False)])  # a fence round it
+def test_a_loose_piece_on_the_whole_buildings_plan_moves_with_it(tmp_path, strip, ground, moves):
     """RULINGS 2026-12-13f (1) / 13d (2) (CYYZ Jazz hangar): the hall is a
     ring round an open court drawn by ANOTHER file; the row holds one far
     part of the building and a loose piece on lower ground.  On the hall's
-    plan it moves with the building; in the court or round it, it stays."""
+    plan it moves with the building; in the court or round it, or where the
+    building would hold it a storey off its own ground, it stays."""
     from auto_patch_v2.airport import obj8_memo
     from auto_patch_v2.geom.place_matrix import xplane_m_per_deg
     ml, mo = xplane_m_per_deg(_LL[0])
@@ -325,7 +327,7 @@ def test_a_loose_piece_on_the_whole_buildings_plan_moves_with_it(tmp_path, strip
     hall = _write_obj(tmp_path / "hall.obj", hv, [("", ht)])
     fv, ft = _box(60.0, 60.0)                    # the row's own part, 40 m off
     x0, z0, x1, z1 = strip
-    sv, st = (_ring_wall(*strip) if not moves else
+    sv, st = (_ring_wall(*strip) if x0 + 1.0 < -20.0 or x0 > -20.0 else
               ([(x0, 1.0, z0), (x1, 1.0, z0), (x1, 1.0, z1), (x0, 1.0, z1)],
                [(0, 1, 2), (0, 2, 3)]))
     wall = _write_obj(tmp_path / "wall.obj", fv + sv,
@@ -346,7 +348,7 @@ def test_a_loose_piece_on_the_whole_buildings_plan_moves_with_it(tmp_path, strip
         _member(0, halls, path=str(hall), res="hall.obj"),
         _member(1, [far, piece], path=str(wall), res="wall.obj")))],
         [_rec(1, (*range(n), far.pid), z0=50.0, off=((0, 0.0), (1, 0.0)))])
-    gw = G.write_groups(plan, _dump(2), _flat(48.5), tol_m=0.25, reach_m=50.0, storey_m=3.0,
+    gw = G.write_groups(plan, _dump(2), _flat(ground), tol_m=0.25, reach_m=50.0, storey_m=3.0,
                         touch_m=0.5, inside_frac=0.95, write=False)
     assert bool(gw.counts.get("g4_pieces_inside")) is moves
     assert (1 in dict(gw.cuts)) is not moves

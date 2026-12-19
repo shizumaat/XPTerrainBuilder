@@ -37,7 +37,8 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   nothing inside a group is cut from it, :func:`_inside`); so is one
   lying on the plan of that body's WHOLE building, drawn by another file
   (a hangar's base strip in its wall file, 13f (1) / 13d (2);
-  :func:`_on_building`) -- never one around it or in its court;
+  :func:`_on_building`) -- never one around it or in its court, nor one
+  the building would hold a storey or more off the piece's own ground;
 * any other non-rigid piece in such a row (a soft group's parts, a piece off
   every body's plan) RIDES the rigid body its own ground agrees with within
   ``split_tol_m`` (or whose ground does not read), or holds it in the
@@ -475,11 +476,12 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
         _nearest(bodies, ps).parts.extend(ps)
         ctx.counts["g4_pieces_joint"] += 1
     if rest:
-        bodies = _settle_rest(bodies, _inside(bodies, _pieces(rest, ctx.rec_of), ctx), zy, ctx)
+        bodies = _settle_rest(bodies, _inside(bodies, _pieces(rest, ctx.rec_of), zy, ctx), zy, ctx)
     return bodies
 
 
-def _inside(bodies: _t.Sequence[_Body], pieces: _t.Sequence[list], ctx: _Ctx) -> list[list]:
+def _inside(bodies: _t.Sequence[_Body], pieces: _t.Sequence[list], zy: float,
+            ctx: _Ctx) -> list[list]:
     """NOTHING INSIDE A GROUP IS CUT FROM IT (owner RULINGS 2026-12-13a/d/f):
     a piece of the row in no group (a fence, a part no group reads) whose plan
     lies on a rigid body's plan (within ``touch_m``) is IN that body and
@@ -491,8 +493,12 @@ def _inside(bodies: _t.Sequence[_Body], pieces: _t.Sequence[list], ctx: _Ctx) ->
         host = None
         if ctx.rec_of.get(int(ps[0].pid)) is None:
             box = _box(ps)
-            host = (next((b for b in bodies if _gap_m(_box(b.parts), box) <= ctx.touch_m), None)
-                    or next((b for b in bodies if _on_building(b, ps, box, ctx)), None))
+            host = next((b for b in bodies if _gap_m(_box(b.parts), box) <= ctx.touch_m), None)
+            if host is None and ctx.inside_frac > 0.0:
+                z = _feet_ground(ps, ctx.surface)
+                host = next((b for b in bodies
+                             if (z is None or abs(b.z + zy - z) < ctx.storey_m)
+                             and _on_building(b, ps, box, ctx)), None)
         if host is None:
             out.append(ps)
         else:
@@ -507,8 +513,6 @@ def _on_building(b: _Body, ps: list, box: tuple, ctx: _Ctx) -> bool:
     edges within ``touch_m`` of what the building's parts cover from above,
     in whatever file they are.  The real plan with its open courts: a fence
     round a building or inside its court is on none of it."""
-    if ctx.inside_frac <= 0.0:
-        return False
     import numpy as np
     import shapely
     lat0, lon0 = float(ps[0].lat), float(ps[0].lon)

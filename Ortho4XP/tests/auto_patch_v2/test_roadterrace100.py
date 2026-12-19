@@ -165,6 +165,20 @@ def test_a_coverage_join_is_reached_at_the_cap():
     assert rep["anchored"] >= 1
 
 
+def test_an_anchored_vertex_never_sinks_the_run_linked_beyond_it():
+    """KATL's road beside 08L: vertex 0 meets another road at its own 103
+    (an anchor) beside a taxiway lying at 100; the road runs on level ground
+    at 103 to the pavement at its far end.  The run leaves the level the
+    road stands at, never the taxiway's."""
+    st = _route(41)
+    foot, lv = _feet({0: 100.0, 40: 103.0})
+    floor = {v: 103.0 for v in st}
+    out, _rep = terrace_profile({"foot": foot, "pad": {}, "station": st}, lv, floor, CAP,
+                                anchors={0: 103.0}, design=DESIGN, lane=LANE)
+    for v in range(1, 41):
+        assert out[v] == pytest.approx(103.0)
+
+
 def _solve(airport, law):
     from auto_patch_v2.airport.road_ramp import with_road_ramp
     from auto_patch_v2.classify.rules import load_rules

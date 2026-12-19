@@ -913,7 +913,12 @@ def terrace_profile(terrace: _t.Mapping[str, _t.Mapping],
     rep["link_dropped"] = 0
     g0 = cap if design is None else design
     for v, (a, b, u, _ref) in foot.items():
-        if a in levels and b in levels:
+        if v in anchors:
+            # its own level, never its foot's: the run linked beyond would
+            # be drawn from a level the road does not stand at (KATL 08L: a
+            # taxiway 2.9 m under the road it meets sank 0.9 km of it)
+            lev[v] = float(anchors[v])
+        elif a in levels and b in levels:
             lev[v] = (1.0 - u) * float(levels[a]) + u * float(levels[b])
             if v in ceil and lev[v] > float(ceil[v]):
                 lev[v] = float(ceil[v])

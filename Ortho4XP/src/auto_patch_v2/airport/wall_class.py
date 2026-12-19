@@ -43,7 +43,7 @@ from .sunk_frame import sunk_wall
 from .wall_sheets import airside_union, hung_wall, low_side_y, obj_top_y, paved_faces, sheets_of
 
 __all__ = ["WallComponent", "NOT_WALL_RESOURCE_WORDS", "wall_class_components",
-           "retaining_sides"]
+           "wall_family_rows", "retaining_sides"]
 
 
 @_dc.dataclass(frozen=True)
@@ -284,6 +284,25 @@ def _derive(airport: Airport, cfg) -> list[WallComponent]:
                                          else sunk.fill_drop_m))
         out.extend(_one_wall_per_composite(got, u, to_xy, cfg))
     return out
+
+
+def wall_family_rows(part, comps: _t.Iterable[WallComponent]) -> frozenset[str]:
+    """The object ids of every WALL FAMILY (owner RULINGS 2026-12-19c;
+    ``docs/specs/retaining-wall-seat-spec-20261219.md`` §3 P): an anchor
+    family whose every tall body (no line, ``free_line.FreeLaw.walled_m``
+    high) is a retaining component of ``comps``; its railing and cap sheet
+    ride.  A family with any other tall body is a building's."""
+    from .free_line import free_law
+    tall_m = free_law().walled_m
+    walls = {(id(c.member), int(c.comp)) for c in comps if c.retains}
+    mo = getattr(part, "member_object", None) or {}
+    out: set[str] = set()
+    for ui, u in enumerate(part.units if walls else ()):
+        tall = [(id(m), int(p.comp)) in walls for m in u.members for p in m.parts
+                if not getattr(p, "line", False) and float(p.height_m) >= tall_m]
+        if tall and all(tall):
+            out |= {str(mo.get((ui, mi), (m.id,))[0]) for mi, m in enumerate(u.members)}
+    return frozenset(out)
 
 
 def _sunk_law(held: list):

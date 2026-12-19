@@ -700,6 +700,18 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     from auto_patch_v2.planar.cluster import clusters as _derive_clusters
     _cl_t = time.perf_counter()
     airport = _dc.replace(airport, clusters=_derive_clusters(airport, law))
+    # owner RULINGS 2026-10-27t/u (#1201): the walled plates, as
+    # ``pipeline/build.pack_stage`` carries them
+    from auto_patch_v2.airport import walled_plate as _walled_plate
+    airport = _dc.replace(airport, walled_plates=_walled_plate.plates_of(pack_objects))
+    print(f"[{icao}] " + _walled_plate.log_line(icao, airport.walled_plates))
+    from auto_patch_v2.airport.entrance_shade import entrance_pins
+    from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
+    _epins = entrance_pins(airport, pack_objects, ocache, law)
+    airport = attach_wall_reseats(airport, _epins)                # #2099 F2 P4a
+    from auto_patch_v2.airport.wall_shade import attach_wall_shade
+    from auto_patch_v2.classify import load_rules as _load_rules
+    airport = attach_wall_shade(airport, _load_rules().service)   # issue #1633
     # RULINGS 2026-11-25m: the underside maps, as ``pipeline/build.pack_stage``
     # derives them (never cached by a capture)
     from auto_patch_v2.airport import unit_underside as _under
@@ -711,13 +723,6 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     print(_fixed_body.log_line(icao, airport.fixed_bodies))
     from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law)       # issue #516
-    from auto_patch_v2.airport.entrance_shade import entrance_pins
-    from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
-    _epins = entrance_pins(airport, pack_objects, ocache, law)
-    airport = attach_wall_reseats(airport, _epins)                # #2099 F2 P4a
-    from auto_patch_v2.airport.wall_shade import attach_wall_shade
-    from auto_patch_v2.classify import load_rules as _load_rules
-    airport = attach_wall_shade(airport, _load_rules().service)   # issue #1633
     from auto_patch_v2.airport.unit_fence import attach_unit_fences
     airport = attach_unit_fences(airport, _load_rules(), law)      # spec 2068 A2 F1
     from auto_patch_v2.airport.cut_portal import attach_cut_portals
@@ -745,11 +750,6 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     from auto_patch_v2.airport import flat_pack as _flat_pack  # flat-pack spec §1
     airport = _dc.replace(airport, flat_pack=_flat_pack.detect(airport, law))
     print(f"[{icao}] " + _flat_pack.log_line(icao, airport.flat_pack))
-    # owner RULINGS 2026-10-27t/u (#1201): the walled plates, as
-    # ``pipeline/build.pack_stage`` carries them
-    from auto_patch_v2.airport import walled_plate as _walled_plate
-    airport = _dc.replace(airport, walled_plates=_walled_plate.plates_of(pack_objects))
-    print(f"[{icao}] " + _walled_plate.log_line(icao, airport.walled_plates))
     # owner RULINGS 2026-11-13i: the terrain models' origin sets, as
     # ``pipeline/build.pack_stage`` carries them
     from auto_patch_v2.airport import terrain_model as _terrain_model

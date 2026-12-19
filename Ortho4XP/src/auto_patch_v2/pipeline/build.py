@@ -358,6 +358,20 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         # partition (cached with it; read by nothing yet)
         from ..airport.footprint_view import log_line as _groups_line
         _say("  " + _groups_line(icao, getattr(_part, "footprint", None)), out)
+        # owner RULINGS 2026-10-27t/u (#1201): the walled plates the pack reading
+        # recognised travel on the airport to the end area, the ground and the seat
+        airport = _dc.replace(airport, partition=_part,
+                              walled_plates=_walled_plate.plates_of(pack_objects))
+        # #2099 F2 P4a: the entrance pins, read once -- a wall the entrance
+        # re-read seats has that one seat in the wall class below
+        from ..airport.entrance_shade import entrance_pins
+        from ..airport.wall_reseat import attach_wall_reseats
+        _pins = entrance_pins(airport, pack_objects, ocache, law)
+        airport = attach_wall_reseats(airport, _pins)
+        # issue #1633: the retaining walls' footprints, which no pad takes,
+        # and their families, which no group frame below reads (2026-12-19c)
+        from ..airport.wall_shade import attach_wall_shade
+        airport = attach_wall_shade(airport, load_rules().service, ocache)
         # RULINGS 2026-11-25m: THE UNDERSIDE MAPS, one per footprint unit,
         # cached beside the partition (held BEFORE its write so a MISS
         # writes them with it; ``airport/unit_underside``)
@@ -393,10 +407,6 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     airport = _dc.replace(airport, partition=_part, groups=_groups,
                           clusters=_clusters, undersides=_maps[0], water=_maps[2])
     _say("  " + _under.log_line(icao, _maps[0], _sub.get("undersides", 0.0), _maps[1]), out)
-    # owner RULINGS 2026-10-27t/u (#1201): the walled plates the pack reading
-    # recognised travel on the airport to the end area, the ground and the seat
-    from ..airport import walled_plate as _walled_plate
-    airport = _dc.replace(airport, walled_plates=_walled_plate.plates_of(pack_objects))
     _say("  " + _walled_plate.log_line(icao, airport.walled_plates), out)
     # issue #1730: the terrain-shaped decks the pack reading recognised
     from ..airport import terrain_shaped as _terrain_shaped
@@ -460,15 +470,6 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     # issue #516: the sunken ramps' ground, beside the clusters it trims
     from ..airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law, ocache)
-    # #2099 F2 P4a: the entrance pins, read once -- a wall the entrance
-    # re-read seats has that one seat in the wall class below
-    from ..airport.entrance_shade import entrance_pins
-    from ..airport.wall_reseat import attach_wall_reseats
-    _pins = entrance_pins(airport, pack_objects, ocache, law)
-    airport = attach_wall_reseats(airport, _pins)
-    # issue #1633: the retaining walls' footprints, which no pad takes
-    from ..airport.wall_shade import attach_wall_shade
-    airport = attach_wall_shade(airport, load_rules().service, ocache)
     # spec 2068 A2 F1: a unit's own fences join the one fence list
     from ..airport.unit_fence import attach_unit_fences
     airport = attach_unit_fences(airport, load_rules(), law, ocache)

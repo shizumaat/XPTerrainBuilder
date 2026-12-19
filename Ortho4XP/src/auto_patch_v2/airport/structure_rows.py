@@ -150,14 +150,16 @@ def bridge_pids(airport: _t.Any, planar: _t.Any = None) -> frozenset[int]:
     """B1 before the rebake inputs (B5's follower clause, census rows 2, 3
     and 5): the part ids of every row of a bridge a reader admitted -- the
     free and kept bridge records' members and decks, and with the planar
-    map every hard-deck bridge's frame (``DeckBridge.members``).  Never a
-    group's root, never a contact of its group's seat: the bridge code
-    seats them (one authority per row)."""
+    map every hard-deck bridge's frame (``DeckBridge.members``) -- and of
+    every retaining wall family (``Airport.wall_rows``).  Never a group's
+    root, never a contact of its group's seat: the bridge code, or the
+    wall's plate, seats them (one authority per row)."""
     rows = {str(m) for fb in (*(getattr(airport, "free_bridges", ()) or ()),
                               *(getattr(airport, "kept_bridges", ()) or ()))
             for m in (*(getattr(fb, "members", ()) or ()), *fb.deck_ids())}
     rows |= {str(m) for d in getattr(planar, "decks", ()) or ()
              for m in (d.object_id, *(getattr(d, "members", ()) or ()))}
+    rows |= getattr(airport, "wall_rows", frozenset())
     part = getattr(airport, "partition", None)
     if not rows or part is None:
         return frozenset()

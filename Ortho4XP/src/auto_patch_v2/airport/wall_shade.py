@@ -52,20 +52,21 @@ def wall_shade(airport, cfg, comps=None):
 
 
 def attach_wall_shade(airport, cfg, cache=None):
-    """``airport`` with :attr:`Airport.wall_shade` and
-    :attr:`Airport.retaining_walls` (``airport/wall_sides``) derived — one
-    wall-class reading, called once beside
-    :func:`airport.sunken_ramp.attach_sunken_ramps` (``pipeline/build``,
-    the replay); ``cache`` the build's ``ResourceCache`` (the walls' tops,
+    """``airport`` with :attr:`Airport.wall_shade`,
+    :attr:`Airport.retaining_walls` (``airport/wall_sides``) and
+    :attr:`Airport.wall_rows` (``wall_class.wall_family_rows``) derived — one
+    wall-class reading, called once before the groups' frames are read
+    (``unit_underside.attach_undersides``; ``pipeline/build``, the replay); ``cache`` the build's ``ResourceCache`` (the walls' tops,
     ``airport/wall_top``)."""
     if getattr(airport, "frame", None) is None:
         return airport
-    comps = None
+    comps, rows = None, frozenset()
     if cfg is not None and getattr(airport, "partition", None) is not None:
-        from .wall_class import wall_class_components
+        from .wall_class import wall_class_components, wall_family_rows
         comps = wall_class_components(airport, cfg)
+        rows = wall_family_rows(airport.partition, comps)
     from .wall_sides import wall_sides
-    return _dc.replace(airport, wall_shade=wall_shade(airport, cfg, comps),
+    return _dc.replace(airport, wall_shade=wall_shade(airport, cfg, comps), wall_rows=rows,
                        retaining_walls=wall_sides(airport, cfg, comps, *_readers(airport, cache)))
 
 

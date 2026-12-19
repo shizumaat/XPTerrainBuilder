@@ -54,6 +54,16 @@ def test_one_bridge_is_no_multi_bridge_frame():
     assert dt._multibridge_frames([wide], GAP) == []
 
 
+def test_a_plate_running_on_over_the_ground_is_bridge_and_terrain():
+    """KRDU north (owner 2026-12-19T03:54Z): one plate over a narrow walled
+    trench, the rest of it the raised taxiway -- longer past the walls than
+    it is wide.  A bridge with a tram bay or an abutment past its walls is
+    still one bridge (KPHX)."""
+    assert len(dt._multibridge_frames([_deck(0.0, u0=-60.0, u1=60.0)], GAP)) == 1
+    ring = ((0.0, -60.0), (50.0, -60.0), (50.0, 60.0), (0.0, 60.0))    # 45 m past, 50 wide
+    assert dt._multibridge_frames([dataclasses.replace(_deck(0.0), ring=ring)], GAP) == []
+
+
 def test_bridges_side_by_side_over_one_crossing_are_no_multi_bridge_frame():
     """Two pieces at the same station along the road (one taxiway over a
     dual carriageway): no open walled stretch between them."""

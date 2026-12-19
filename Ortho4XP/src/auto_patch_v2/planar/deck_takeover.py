@@ -18,9 +18,11 @@ THE RULE (general: no airport, pack, resource or coordinate is named):
    runway, two of them standing APART along that trench (their spans along
    the road disjoint, the stretch between walled: the frame's walls run on
    along it, ``deck_bridge._walled_trench`` toward the other, or its trench
-   object stands there); or one rigid deck cut to two or more spans
-   (:func:`_combined`: bridges and the ground between them in one object).
-   ONE bridge is no such frame, however many roads pass under it (owner
+   object stands there); or bridge and terrain in one object (RULINGS
+   2026-11-20v): a rigid deck cut to two or more spans (:func:`_combined`),
+   or a plate running on over the ground past its walls
+   (:func:`_carries_ground`).
+   ONE bridge alone is no such frame, however many roads pass under it (owner
    2026-12-19T03:19Z, RULINGS 2026-12-19a: it is kept and seated flush),
    nor are pieces side by side each over its own carriageway, nor a frame
    an object floor reads (``airport/object_floor``: it stays the floor's,
@@ -128,6 +130,21 @@ def _combined(pieces: _t.Sequence[DeckBridge]) -> bool:
     return len(spans) >= 2 and any(p.family != "road" for p in pieces)
 
 
+def _carries_ground(p: DeckBridge, gap: float) -> bool:
+    """Deck ``p`` is A BRIDGE AND TERRAIN IN ONE OBJECT (owner
+    2026-12-19T03:19Z / 03:54Z, KRDU north): past the walls of the trench it
+    spans, its plate runs on over the ground for longer than it is wide --
+    the at-grade stretch RULINGS 2026-11-18i cuts a deck at
+    (``planar/deck_span_cut``), read off the frame's own walls."""
+    got = _walled_trench(p, gap)
+    if got is None or got[0].is_empty:
+        return False
+    n = p.walls[1]
+    u0, u1 = project_span(p.ring, n)
+    a, b = project_span(got[0].convex_hull.exterior.coords, n)
+    return max(a - u0, u1 - b) * (u1 - u0) > deck_polygon(p).area
+
+
 def _multibridge_frames(decks: _t.Sequence[DeckBridge], gap: float, trenches=()
                        ) -> list[tuple[DeckBridge, ...]]:
     """Every pack frame of ``decks`` that is a walled multi-bridge frame
@@ -154,8 +171,9 @@ def _multibridge_frames(decks: _t.Sequence[DeckBridge], gap: float, trenches=()
             continue
         if not any(p.family != "road" for p in walled):
             continue
-        if any(_apart(a, b, gap, trench) or _apart(b, a, gap, trench)
-               for a, b in itertools.combinations(walled, 2)):
+        if any(p.family != "road" and _carries_ground(p, gap) for p in walled) \
+                or any(_apart(a, b, gap, trench) or _apart(b, a, gap, trench)
+                       for a, b in itertools.combinations(walled, 2)):
             out.append(tuple(pieces))
     return out
 

@@ -29,7 +29,8 @@ import dataclasses as _dc
 import typing as _t
 
 __all__ = ["BRIDGE_PLATES", "LAND_ENDS", "FREE_RELATION", "kinds", "free_standing",
-           "apply", "free_rows", "owned_rows", "bridge_pids", "hold_kept"]
+           "apply", "free_rows", "owned_rows", "bridge_pids", "row_pids",
+           "hold_kept"]
 
 #: the plate kinds a bridge reader publishes (``rebake_inputs`` deck,
 #: overpass and edge plates, ``cut_portal_seat`` cut bridge, ``free_bridge``)
@@ -159,7 +160,11 @@ def bridge_pids(airport: _t.Any, planar: _t.Any = None) -> frozenset[int]:
             for m in (*(getattr(fb, "members", ()) or ()), *fb.deck_ids())}
     rows |= {str(m) for d in getattr(planar, "decks", ()) or ()
              for m in (d.object_id, *(getattr(d, "members", ()) or ()))}
-    rows |= getattr(airport, "wall_rows", frozenset())
+    return row_pids(airport, rows | getattr(airport, "wall_rows", frozenset()))
+
+
+def row_pids(airport: _t.Any, rows: _t.Collection[str]) -> frozenset[int]:
+    """The part ids of the placement ``rows``."""
     part = getattr(airport, "partition", None)
     if not rows or part is None:
         return frozenset()

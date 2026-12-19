@@ -71,14 +71,20 @@ LABEL = "undersides"
 
 def unit_population(airport) -> list[tuple[tuple[str, ...], str, frozenset]]:
     """``(key, cluster id, part ids)`` per footprint unit with parts
-    (module doc, THE POPULATION), in the clusters' order."""
+    (module doc, THE POPULATION), in the clusters' order; a retaining wall
+    family's parts (``Airport.wall_rows``) are in none, also where the wall
+    shares a cluster with a building's pieces: its plan is no floor of the
+    group (MEASURED KATL: katl126's plan was cut as Terminal F's pad)."""
+    from .structure_rows import row_pids
     part = getattr(airport, "partition", None)
     if part is None:
         return []
     member_of = {p.pid: m.id for u in part.units for m in u.members for p in m.parts}
+    walls = row_pids(airport, getattr(airport, "wall_rows", frozenset()))
     out, seen = [], set()
     for c in getattr(airport, "clusters", None) or ():
-        pids = frozenset(q for q in getattr(c, "pids", ()) or () if q in member_of)
+        pids = frozenset(q for q in getattr(c, "pids", ()) or ()
+                         if q in member_of and q not in walls)
         if not pids:
             continue
         key = tuple(sorted({str(member_of[q]) for q in pids}))

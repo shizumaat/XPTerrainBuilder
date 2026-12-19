@@ -29,6 +29,11 @@ their seams.  Then, per part:
   2026-12-14c; ``outline_decks``) is drawn on its own and joins the groups
   it meets, but a SPAN (a long free run between two buildings) is a group
   of its own;
+* A STANDING WALL (``outline_walls``) and a TRACK on piers
+  (``outline_track``) JOIN NO GROUPS (owner 2026-12-19T03:17:41Z): both are
+  left out when the groups are drawn; a wall then rides the group it stands
+  in, a track is a line of its own and its pieces at a station that
+  station's;
 * A LOOSE PIECE (spec §2.5 as RULINGS 2026-12-13d (2) answered it:
   "everything in the group stays together"): a group whose bodies are all
   one file's rides that file's largest group (same file, never cut) when
@@ -421,13 +426,13 @@ def _drawn(nd: "_on._Nodes", grid: Grid, q: np.ndarray, units: _t.Sequence[_t.An
     if track.any():
         ground = _ground(airport.dem)
         ends, line_nodes = _ot.settle(nd, track, girder, add(track), _ot.World(
-            draw, _zeros(nd, airport, ground), ground, rules, CROSSING_SHARE))
+            draw, body | deck, _zeros(nd, airport, ground), ground, rules, CROSSING_SHARE))
     final = draw.final()
     lines_at = np.array([int(final[lb]) for lb in ends], np.int64)
     track &= np.isin(final[draw.node], lines_at)         # a candidate drawn with the rest is none
     return (Raster(draw.node, np.asarray(draw.area), draw.rows, draw.cols, draw.lab, draw.query),
             final, _Apart(wall, track, {int(final[lb]): tuple((int(final[g]), a, b)
-                                                              for g, a, b in v)
+                                                              for g, a, b, _n in v)
                                         for lb, v in ends.items()},
                           frozenset(int(g) for g in line_nodes)))
 

@@ -1009,3 +1009,51 @@ def test_a_track_exported_in_files_per_texture_goes_together(tmp_path):
         ("box", [(160.5, 165.0, 0.0, 1.0, -22.0, -20.0)])])
     assert set(g["piers"].values()) == {g["girder"][0]} and g["girder"][0] != g["bridge"][0]
     assert g["box"][0] != g["girder"][0]
+
+
+def test_a_bridge_the_track_runs_under_and_its_own_piers_are_no_stations(tmp_path):
+    """The stations tilt the line, so a doubtful one is none: the wide
+    crosshead of the track's own model, and a bridge over the stretch where
+    the track runs at our ground."""
+    sta = [(0.0, 40.0, 0.0, 7.5, -40.0, 0.0)]
+    rail = _rail(2.0, 200.0, [*range(50, 120, 10), *range(160, 200, 10)])
+    rail.append((138.0, 146.0, 7.0, 7.9, -30.0, -12.0))         # a crosshead past the plan
+    _v, verdicts, g = _scene_groups(tmp_path, [
+        ("a", sta), ("rail", rail),
+        ("bridge", [(165.0, 185.0, 9.0, 10.0, -60.0, 20.0),
+                    (165.0, 185.0, 0.0, 9.0, -60.0, -50.0), (165.0, 185.0, 0.0, 9.0, 10.0, 20.0)])],
+        step_m=7.0, at_x=155.0)
+    assert g["rail"][len(rail) - 1] == g["rail"][0] != g["a"][0]
+    assert len(set(g["bridge"].values())) == 1 and g["bridge"][0] != g["rail"][0]
+    assert len(verdicts) == 1 and {verdicts[0].end_a, verdicts[0].end_b} == {f"g{g['a'][0]}", ""}
+
+
+def test_a_platform_the_line_runs_through_is_a_line_node(tmp_path):
+    """RULINGS 2026-12-17a AMENDED (7): a platform on piers with the track
+    running on past it both ways is a piece of the line, with no outline."""
+    platform = [(85.0, 175.0, 8.0, 10.0, -30.0, -12.0),
+                *((float(x), x + 1.0, 0.0, 8.0, -29.0, -28.0) for x in range(90, 175, 10))]
+    v, _verdicts, g = _scene_groups(tmp_path, [
+        ("platform", platform), ("rail", _rail(2.0, 258.0, range(5, 256, 10)))])
+    assert g["platform"][0] in v.outline.line_nodes and g["platform"][0] not in v.outline.masks
+
+
+def test_a_track_over_a_bridge_with_no_station_is_not_the_bridges(tmp_path):
+    """A track no station reaches still ties nothing: passing over a taxiway
+    bridge it stays a line of its own, untilted, with no outline."""
+    v, verdicts, g = _scene_groups(tmp_path, [
+        ("bridge", BRIDGE), ("rail", _rail(40.0, 200.0, [*range(45, 100, 10),
+                                                         *range(145, 200, 10)]))])
+    assert g["rail"][0] != g["bridge"][0] and g["rail"][0] not in v.outline.masks
+    assert len(verdicts) == 1 and not verdicts[0].end_a and not verdicts[0].end_b
+
+
+def test_a_platform_its_line_carries_is_the_lines(tmp_path):
+    """Two platform strips beside the girder, in the track's own model with
+    nothing of their own on the ground: pieces of the line, no station."""
+    strips = [(60.0, 150.0, 8.5, 10.0, z, z + 14.0) for z in (-32.0, -16.0)]
+    _v, verdicts, g = _scene_groups(tmp_path, [
+        ("far", [(400.0, 440.0, 0.0, 10.0, -40.0, 0.0)]),
+        ("rail", [*_rail(2.0, 258.0, range(5, 256, 10)), *strips])])
+    assert len(set(g["rail"].values())) == 1
+    assert len(verdicts) == 1 and not verdicts[0].end_a and not verdicts[0].end_b

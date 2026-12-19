@@ -21,10 +21,8 @@ plate in (``"signature"``): a building carrying a deck is a building, and
 joins.  MEASURED: with the signature verdict in, KATL's Terminal F models
 (380-446 bodies each, a drive deck inside) were cut from their terminal (a
 new 15 m seat disagreement, post bottoms -10.5 m at 33.64100,-84.41682).
-KPHX's SkyTrain is NOT read by this rule: its converted files carry no
-``ATTR_hard_deck`` (no ``"flag"`` member), and most of its bodies carry no
-deck verdict at all (lane lguideway 2026-12-17; a geometric guideway test
-is an open owner/spec question).
+A track whose files carry no ``ATTR_hard_deck`` is read by its geometry
+(``outline_track``).
 
 THE RULE (:func:`join`; owner 2026-12-14T23:22Z: "the station is part of
 the main terminal group"): such decks are drawn on their own, and a deck

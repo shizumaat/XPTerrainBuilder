@@ -31,8 +31,8 @@ meet):
 
 * a group REACHES the line where its bodies top out within a storey of the
   girder's underside, over a stretch longer than half the track's width (a
-  lamp post is no station); heights are absolute (each anchor's ground, or the
-  row's MSL).  A bridge the line passes over with clearance does not;
+  lamp post is no station); heights are absolute (each anchor's ground, or
+  the row's MSL).  A bridge the line passes over with clearance does not;
 * a line that does not STAND over our ground (more than half its plan topping
   out over a storey, ``outline_links``) is a trench's or a track at grade:
   drawn with the rest (RULINGS 2026-12-14c: pits and tunnels stay with their
@@ -40,15 +40,21 @@ meet):
 * a line with no FREE RUN longer than ``link_min_gap_m`` between the groups
   reaching it (a canopy, a trim strip, a short corridor) is no track: it
   joins every group it meets, as if drawn with the rest;
-* any other line is a group of its own.  With no group reaching it, it is
-  an ordinary one, drawn (a canopy, a shelter, a carport on posts): it ties
-  nothing, and no station tilts it.  Else the groups that reach it are its
-  STATIONS: a body of the line (never a girder) standing at a station rides
-  that station's group, and ``split_links`` names the stations as the ends
-  of the line's guideway verdict (``deck_profile`` tilts it between them).
-  A small group at the line's own anchor standing under it and reaching it
-  (its piers in another file) is the line's;
-* a station of two or more lines that is itself a long body on a line of
+* any other line is a group of its own, and the groups that reach it where
+  it stands over a storey over our ground are its STATIONS (never a bridge it
+  runs down under, nor the walls of the trench it runs in).  With no station
+  it keeps the line it was authored on -- and is an ordinary group, drawn, if
+  it passes over and carries no building-sized group either
+  (``link_core_min_m2``: a canopy, a shelter, a carport on posts).  A body of the line (never a
+  girder) standing at a station rides that station's group, and
+  ``split_links`` names the stations as the ends of the line's guideway
+  verdict (``deck_profile`` tilts it between them).
+  A group at the line's own anchor that reaches it is the line's when it
+  stands under it or is smaller than a building (its piers), or when no body
+  of it comes within a storey of the ground (a platform the line carries:
+  RULINGS 2026-12-17a AMENDED (7), a piece of the line);
+* a station two or more runs of track meet (two lines, or one that runs on
+  past it both ways) that is itself a long body on a line of
   piers, however wide, is a LINE NODE (RULINGS 2026-12-17a AMENDED (7);
   ``outline_links`` rule I): a piece of the line, level at its authored zero.
 
@@ -61,18 +67,30 @@ import typing as _t
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .outline_decks import Draw, _around, _body_cells, _key, _pieces, _rc, _table, by_node, samples_of
+from .outline_decks import (
+    Draw,
+    _around,
+    _body_cells,
+    _key,
+    _pieces,
+    _rc,
+    _table,
+    by_node,
+    samples_of,
+)
 
 __all__ = ["World", "track_nodes", "settle"]
 
 
 @_dc.dataclass(frozen=True)
 class World:
-    """What every line is read against: the groups drawn, each placement's
-    zero (absolute), ``ground(east, north)``, the link rules and the plan
-    share that lies in another's plan."""
+    """What every line is read against: the groups drawn and the bodies that
+    draw them (node mask: no track, no wall), each placement's zero
+    (absolute), ``ground(east, north)``, the link rules and the plan share
+    that lies in another's plan."""
 
     draw: Draw
+    body: np.ndarray
     zero: np.ndarray
     ground: _t.Callable[[np.ndarray, np.ndarray], np.ndarray]
     r: _t.Any
@@ -108,7 +126,7 @@ def _inside(tab: tuple, keys: np.ndarray) -> float:
 def _is_girder(nd: _t.Any, j: int, of: _t.Callable, mates: np.ndarray, grid: _t.Any,
                r: _t.Any, share: float, seen: dict[int, np.ndarray], wide: bool = False) -> bool:
     """Is the body ``j`` a track's girder (module doc; ``wide``: however
-    wide, a line node's)?  ``mates``: the other bodies at its anchor;
+    wide, or roofed, a line node's)?  ``mates``: the other bodies at its anchor;
     ``seen``: the bodies' cells read so far (node -> keys, filled here)."""
     from scipy import ndimage as ndi
 
@@ -148,6 +166,8 @@ def _is_girder(nd: _t.Any, j: int, of: _t.Callable, mates: np.ndarray, grid: _t.
     col = (body, 1.0, float(held.sum()) / body, int(n), 0.0, _runs(m, m, held, lab, n, r))
     if not _guideway(col, r):
         return False
+    if wide:                                             # a platform may be roofed
+        return True
     tall = open_ & (_edge(nd, every, grid, r0, c0, shape, True) - low >= r.passage_m)
     return _guideway((*col, float(tall.sum()) / max(1, int(open_.sum()))), r)
 
@@ -280,17 +300,19 @@ def _under(nd: _t.Any, js: _t.Iterable[int], of: _t.Callable, zero: np.ndarray,
     return out
 
 
-def _supports(draw: Draw, keys: np.ndarray, got: _t.Iterable[int], share: float,
-              own: _t.Callable[[int], bool]) -> set[int]:
-    """The groups of ``got`` standing under the line (``share`` of their
-    cells in its plan) that are its anchor's own (``own``)."""
+def _supports(draw: Draw, keys: np.ndarray, got: _t.Iterable[int], share: float, small: float,
+              own: _t.Callable[[int], bool], hung: _t.Callable[[int], bool]) -> set[int]:
+    """The groups of ``got`` that are the line's anchor's own (``own``) and
+    stand under it (``share`` of their cells in its plan), cover fewer than
+    ``small`` cells or stand on nothing else (``hung``)."""
     out = set()
     fin = np.asarray([draw.uf.find(f) for f in draw.fin])
     lab = fin[draw.lab]
     tab = _table(keys, np.ones(len(keys), np.int64))
     for g in got:
         m = lab == g
-        if _inside(tab, _key(draw.rows[m], draw.cols[m])) >= share and own(g):
+        if own(g) and (m.sum() < small or hung(g)
+                       or _inside(tab, _key(draw.rows[m], draw.cols[m])) >= share):
             out.add(int(g))
     return out
 
@@ -312,16 +334,18 @@ def _stands(nd: _t.Any, js: _t.Sequence[int], of: _t.Callable, w: World) -> bool
 
 
 def settle(nd: _t.Any, track: np.ndarray, girder: np.ndarray, first: int, w: World
-           ) -> tuple[dict[int, list[tuple[int, int, int]]], set[int]]:
+           ) -> tuple[dict[int, list[tuple[int, int, int, int]]], set[int]]:
     """The track groups of ``w.draw`` (raw labels ``>= first``) placed (module
-    doc); returns ``(line label -> [(station label, link-grid row, col)], line
-    nodes' labels)``, the stations in the order they stand along the line."""
-    of, anchor, draw, tab = by_node(nd), _anchors(nd), w.draw, w.draw.table(first)
-    out: dict[int, list[tuple[int, int, int]]] = {}
+    doc); returns ``(line label -> [(station label, link-grid row, col, ways
+    the line runs on from it)], line nodes' labels)``, the stations in the
+    order they stand along the line."""
+    of, anchor, draw = by_node(nd), _anchors(nd), w.draw
+    out: dict[int, list[tuple[int, int, int, int]]] = {}
     if not track.any():
         return out, set()
     every = _body_cells(nd, np.flatnonzero(track).tolist(), draw.grid, of)
-    tops = _tops(nd, ~track, np.unique(np.concatenate(list(every.values()))), w.zero, draw.grid)
+    tops = _tops(nd, w.body, np.unique(np.concatenate(list(every.values()))), w.zero, draw.grid)
+    back = np.zeros(len(nd.place), bool)                 # no track after all
     for lb in range(first, len(draw.fin)):
         js = np.flatnonzero(track & (draw.node == lb))
         if not len(js):
@@ -335,33 +359,55 @@ def settle(nd: _t.Any, track: np.ndarray, girder: np.ndarray, first: int, w: Wor
                 own = {j: mine[j] for j in line}
                 if not _settle_line(nd, own, girder, track, w, of, tops, anchor == a, to, out):
                     rest.update(own)
-        for piece in _pieces(rest):              # no track: as if drawn with the rest
-            label = draw.new()
-            to.update(dict.fromkeys(piece, label))
-            near = _around(tab, np.concatenate([rest[j] for j in piece]))
-            for g in np.unique(near[near > 0]).tolist():
-                draw.uf.union(label, g)
+        for j in rest:
+            to[j], back[j] = draw.new(), True
         draw.relabel(nd, lb, cells, to)
+    _rejoin(nd, back, w.body, draw)
     return out, _nodes(nd, track, of, anchor[nd.place], out, w)
+
+
+def _rejoin(nd: _t.Any, back: np.ndarray, body: np.ndarray, draw: Draw) -> None:
+    """The bodies ``back`` drawn with the rest after all: redrawn with the
+    bodies ``body`` near them, what is one outline is one group."""
+    from shapely import STRtree, box
+
+    from .outline_decks import subset
+    from .outline_groups import _raster
+    at, others = np.flatnonzero(back), np.flatnonzero(body & (draw.node > 0))
+    if not len(at):
+        return
+    hit = STRtree(box(*nd.box[others].T)).query(box(*(nd.box[at] + draw.grid.step
+                                                      * np.array([-1, -1, 1, 1])).T))[1]
+    mask = back.copy()
+    mask[others[np.unique(hit)]] = True
+    lab = _raster(subset(nd, mask), draw.grid, np.zeros((0, 2))).node
+    group = draw.node[mask]
+    for lb in np.unique(lab[back[mask]]).tolist():
+        one = np.unique(group[(lab == lb) & (group > 0)]).tolist()
+        for g in one[1:] if lb else ():
+            draw.uf.union(one[0], g)
 
 
 def _nodes(nd: _t.Any, track: np.ndarray, of: _t.Callable, anchor: np.ndarray,
            lines: _t.Mapping[int, list], w: World) -> set[int]:
-    """The stations of two or more ``lines`` that are LINE NODES (module
+    """The stations two or more runs of ``lines`` meet that are LINE NODES (module
     doc): long bodies on piers, with what stands in their plan, are
     ``w.share`` of the group's."""
     fin = w.draw.final()
-    met: dict[int, set[int]] = {}
+    met: dict[int, dict[int, int]] = {}                  # station -> line -> its runs there
     for lb, ends in lines.items():
-        for g, _r, _c in ends:
-            met.setdefault(int(fin[g]), set()).add(lb)
+        for g, _r, _c, n in ends:
+            runs = met.setdefault(int(fin[g]), {})
+            runs[lb] = max(runs.get(lb, 0), n)
     out, seen = set(), {}
     lab = np.where(track, 0, fin[w.draw.node])
-    for g in (g for g, ls in met.items() if len(ls) >= 2):
+    for g in (g for g, runs in met.items() if sum(runs.values()) >= 2):
         js = np.flatnonzero(lab == g)
-        long = [j for j in js.tolist()
-                if _is_girder(nd, j, of, js[(anchor[js] == anchor[j]) & (js != j)], w.draw.grid,
-                              w.r, w.share, seen, wide=True)]
+        long = []
+        for j in js.tolist():                            # its piers may be the line's
+            mates = np.flatnonzero(anchor == anchor[j])
+            if _is_girder(nd, j, of, mates[mates != j], w.draw.grid, w.r, w.share, seen, wide=True):
+                long.append(j)
         if not long:
             continue
         plan = np.unique(np.concatenate(list(_body_cells(nd, long, w.draw.grid, of).values())))
@@ -374,12 +420,11 @@ def _nodes(nd: _t.Any, track: np.ndarray, of: _t.Callable, anchor: np.ndarray,
 
 def _settle_line(nd: _t.Any, cells: dict[int, np.ndarray], girder: np.ndarray,
                  track: np.ndarray, w: World, of: _t.Callable, tops: tuple, here: np.ndarray,
-                 to: dict[int, int], out: dict[int, list[tuple[int, int, int]]]) -> bool:
+                 to: dict[int, int], out: dict[int, list[tuple[int, int, int, int]]]) -> bool:
     """One line (module doc): its bodies' labels into ``to``, its stations
-    into ``out`` (none: no entry); ``False``, both untouched, where it is
-    drawn with the rest.  ``tops``:
-    :func:`_tops` of the other bodies; ``here``: the placements at its
-    anchor."""
+    into ``out`` (no entry: an ordinary group); ``False``, both untouched,
+    where it is drawn with the rest.  ``tops``: :func:`_tops` of the other
+    bodies; ``here``: the placements at its anchor."""
     draw, r = w.draw, w.r
     keys = np.unique(np.concatenate(list(cells.values())))
     lab = draw.final()[draw.node]
@@ -389,15 +434,24 @@ def _settle_line(nd: _t.Any, cells: dict[int, np.ndarray], girder: np.ndarray,
     props: set[int] = set()
     real = bool(js) and _stands(nd, js, of, w)
     if real:
-        at, who = _reaching(tops, lab, keys, _under(nd, js, of, w.zero, keys, draw.grid), r)
-        props = _supports(draw, keys, np.unique(who).tolist(), w.share,
-                          lambda g: bool(here[nd.place[lab == g]].all()))
+        under = _under(nd, js, of, w.zero, keys, draw.grid)
+        at, who = _reaching(tops, lab, keys, under, r)
+        with np.errstate(invalid="ignore"):
+            over = under - w.ground(*draw.grid.centre(*_rc(keys), draw.grid.step)) > r.storey_m
+        props = _supports(draw, keys, np.unique(who).tolist(), w.share, r.core_min,
+                          lambda g: bool(here[nd.place[lab == g]].all()),
+                          lambda g: bool(nd.bottom[lab == g].min() > r.storey_m))
         on = ~np.isin(who, sorted(props))
-        ends = _stretches(keys, at[on], who[on], _half_width(keys))
-        real = _free_run(keys, np.unique(np.concatenate([i for _g, i in ends])) if ends
+        wide = _half_width(keys)
+        met = _stretches(keys, at[on], who[on], wide)
+        real = _free_run(keys, np.unique(np.concatenate([i for _g, i in met])) if met
                          else np.zeros(0, np.int64), r)
+        on &= over[at]
+        ends = _stretches(keys, at[on], who[on], wide)
     if not real:
         return False
+    over_g = np.setdiff1d(lab[tops[2][np.isin(tops[0], keys)]], [0, *props])     # passed over
+    size = np.bincount(draw.final()[draw.lab], minlength=len(draw.fin))
     label = draw.new()
     for g in sorted(props):
         draw.uf.union(label, g)
@@ -413,8 +467,12 @@ def _settle_line(nd: _t.Any, cells: dict[int, np.ndarray], girder: np.ndarray,
         n = int(np.argmin([x.mean() for x in d]))
         if (d[n] <= r.half_w).mean() >= w.share:
             to[j] = ends[n][0]
-    if ends:
-        out[label] = [(g, *(int(v) for v in rc[i[len(i) // 2]])) for g, i in ends]
+    if ends or (size[[*over_g, *props]] >= r.core_min).any():
+        run = rc @ axis
+        out[label] = [(g, *(int(v) for v in rc[i[len(i) // 2]]),
+                       sum(d > r.min_gap for d in (run[i].min() - run.min(),
+                                                   run.max() - run[i].max())))
+                      for g, i in ends]
     return True
 
 

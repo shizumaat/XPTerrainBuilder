@@ -94,6 +94,7 @@ from ..constraints import runway_end_report as _end_report
 from .frontage_publication import terminal_frontage_records
 from .underside_publication import underside_records
 from .storey_publication import storey_shell_records
+from .wing_wall_joints import retaining_levels, wing_wall_joints, wing_walls
 from .upper_pad_publication import upper_pad_records
 from ..constraints.contiguity import road_station_caps
 from ..constraints.eat import eat_rects as _eat_rects
@@ -142,7 +143,7 @@ from ..constraints.taxi import taxi_pair_routes
 from ..constraints.transverse import axes
 from ..law import Law
 from ..constraints.cluster_pad import pad_cluster_mismatch as _pad_cluster_mismatch
-from ..constraints.pad_relief import pad_relief_offsets
+from ..constraints.pads import solved_relief_offsets
 from ..model.airport import Airport
 from ..model.planar import PlanarMap
 from ..planar.cluster import deck_shades as _deck_shades
@@ -859,10 +860,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # LEVEL PLANE, and without this the reader would report every
             # such pad as a plane-residual row.  Empty list = no pad
             # carries a target, which is every airport whose objects are
-            # authored flat-footed and the law disarmed.
+            # authored flat-footed and the law disarmed.  ONLY the targets
+            # the solve used (``pads.solved_relief_offsets``): a pad held
+            # flat at its datum publishes none.
             "pad_relief": [[ll[v][0], ll[v][1], round(o, 4)]
-                           for v, o in sorted(pad_relief_offsets(planar, law,
-                                                                 airport).items())],
+                           for v, o in sorted(solved_relief_offsets(planar, law,
+                                                                    airport).items())],
             # THE END-AROUND TAXIWAY RECTS (spec §36): one record per
             # ACCEPTED rect — its end, its runway, its regulation value and
             # the vertices it pinned, read off the FINAL constraint set so
@@ -897,6 +900,8 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
             # 2120-W3 G1: each retaining wall's footprint -- the drawn gate
             # reads no road sample inside it (its fill or slot, 13t / 16n)
             "retaining_walls": retaining_walls(airport),
+            # #2099: the wing walls' plans, feet and tops
+            "wing_walls": wing_walls(planar, law, z),
             "free_bridges": bridge_rows(planar, airport, law, agp_report),
             # THE JETWAY STRIPS (owner RULINGS 2026-09-18t Q3; jetway-strip
             # spec §2 (6)): per strip its pad, its ONE level, its riders,
@@ -1240,7 +1245,6 @@ def terrace_joints_ll(planar: PlanarMap, law: Law,
     from .kerb_publication import kerb_wall_joints
     out.extend(kerb_wall_joints(planar, law, z))
     # #2099 G4 W: a ramp wing's walls are its step
-    from .wing_wall_joints import wing_wall_joints
     out.extend(wing_wall_joints(planar, law, z))
     # 19i (#951): the band's riser against a road below it
     from .band_road_wall import band_road_wall_joints
@@ -1675,14 +1679,25 @@ def object_floors(planar: PlanarMap, airport: Airport,
 def retaining_walls(airport: Airport) -> list[dict[str, _t.Any]]:
     """Per retaining wall piece (``Airport.retaining_walls``: a retaining
     block's whole footprint, a deck block's strip along its upper face --
-    2120-W3 §2): its resource and its outline (``tools/harness/drawn_roads.
-    wall_rings``: the gate reads no road inside it)."""
+    2120-W3 §2): its resource, its outline (``tools/harness/drawn_roads.
+    wall_rings``: the gate reads no road inside it) and the levels of its top
+    and its foot (``wing_wall_joints.retaining_levels``: what its step is read from)."""
     walls = tuple(getattr(airport, "retaining_walls", ()) or ())
     if not walls or getattr(airport, "frame", None) is None:
         return []
     to_ll = airport.frame.transformers()[1]
-    return [{"resource": str(w.resource or ""), "outline_ll": _outline_ll(w.poly, to_ll)}
+    return [{"resource": str(w.resource or ""), "outline_ll": _outline_ll(w.poly, to_ll),
+             **_outline_holes(w.poly, to_ll), **retaining_levels(w, to_ll)}
             for w in walls]
+
+
+def _outline_holes(footprint, to_ll) -> dict[str, list]:
+    """``{"holes_ll": rings}``, the footprint's openings; empty with none."""
+    from shapely.geometry import Polygon
+
+    from ..geom.parts import polygon_parts_with_area
+    rings = [r for part in polygon_parts_with_area(footprint) for r in part.interiors]
+    return {"holes_ll": [o for r in rings for o in _outline_ll(Polygon(r), to_ll)]} if rings else {}
 
 
 def _outline_ll(footprint, to_ll) -> list:

@@ -49,8 +49,8 @@ CENSUS = [
     ("auto_patch_v2.solve.project_strip", "_pad_plane",
      "a jetway strip's pad plane, capped at 1 % from flat",
      "UNCHANGED: no sloped pad carries a strip (stated, not built)"),
-    ("auto_patch_v2.pipeline.publication", "pad_relief_offsets",
-     "sidecar pad_relief", "UNCHANGED code: publishes the merged offsets"),
+    ("auto_patch_v2.pipeline.publication", "solved_relief_offsets",
+     "sidecar pad_relief", "publishes the merged offsets the solve used (a flat-held pad: none)"),
     ("auto_patch_v2.verify.pads", "pad_flat",
      "plane residual / slope on z - pad_relief", "UNCHANGED code: reads the plane via the sidecar"),
     # 2026-11-19q (1): the apron cap yields to the authored grade under the pad

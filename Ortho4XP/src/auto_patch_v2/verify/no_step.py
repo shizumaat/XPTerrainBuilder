@@ -21,7 +21,7 @@ from ..law.tables import airside_rate_per_m
 from .frame import Patch, Row, noise_m, row
 from .steps import joint_index
 
-__all__ = ["no_step_direct", "no_step_rate", "rate_breaches"]
+__all__ = ["no_step_direct", "no_step_rate", "rate_breaches", "rate_excess_m"]
 
 
 def no_step_direct(p: Patch) -> list[Row]:
@@ -109,6 +109,15 @@ def rate_breaches(pts, zs, closed: bool, rate: float, q: float, floor: float = 0
             continue
         out.append((a, b, c, change, allowed, dp, dn))
     return out
+
+
+def rate_excess_m(change: float, allowed: float, dp: float, dn: float) -> float:
+    """How far a :func:`rate_breaches` row's MIDDLE station stands off the
+    lawful profile (metres): a grade change ``c`` puts it ``c dp dn /
+    (dp + dn)`` off the chord of the outer two, less what the allowance puts
+    there.  Never the height between the outer stations: the lawful slope
+    they stand on is no fault."""
+    return (change - allowed) * dp * dn / (dp + dn)
 
 
 def no_step_rate(p: Patch) -> list[Row]:

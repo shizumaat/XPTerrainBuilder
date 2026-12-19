@@ -2926,7 +2926,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
     # THE ENGINE'S METRIC (``_engine_metric``): the profile's bounds are
     # functions of plan distance; the rows' points go back at the end
     ll_to_m, to_census = _engine_metric(ll_to_m)
-    from auto_patch_v2.verify.no_step import rate_breaches
+    from auto_patch_v2.verify.no_step import rate_breaches, rate_excess_m
     from auto_patch_v2.constraints.strips import (end_transect_foot,
                                                   end_transect_pairs)
     from auto_patch_v2.verify.runway_witness import published_status
@@ -3178,7 +3178,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                             and all(zs[k] is not None for k in run):
                         spts = [(pts[k][0] * ux + pts[k][1] * uy, 0.0) for k in run]
                         szs = [float(zs[k]) for k in run]
-                        for a, b, c, change, _al, dp, dn in rate_breaches(
+                        for a, b, c, change, allowed, dp, dn in rate_breaches(
                                 spts, szs, False, prof.rate, qc,
                                 law.tables.emit.materiality.grade):
                             A, B, C = run[a], run[b], run[c]
@@ -3190,7 +3190,7 @@ def _check_runway_end_skirt_edges(ways: List[Way],
                             out.append(Violation(
                                 grade_pct=100.0 * change, excess_pct=100.0 * change,
                                 distance_m=dp + dn,
-                                de_m=abs(float(zs[C]) - float(zs[A])),
+                                de_m=rate_excess_m(change, allowed, dp, dn),
                                 way_a=w, way_b=w, pt_a=pts[A], pt_b=pts[C],
                                 elev_a=float(zs[A]), elev_b=float(zs[C])))
                 a0, u, L, edges = frame
@@ -3375,8 +3375,8 @@ def _check_adjacent_ground_steps(ways: List[Way],
             grade = de / dist if dist > 1e-9 else float("inf")
             if grade <= cliff_grade:
                 continue
-            if (declared_walls is not None
-                    and de <= declared_walls.allowance(xa, ya, xb, yb)):
+            if (declared_walls is not None and declared_walls.covers(
+                    (xa, ya), float(ea), (xb, yb), float(eb))):
                 continue                     # the declared wall's riser (15b)
             out.append(Violation(
                 grade_pct=grade * 100,
@@ -4396,10 +4396,13 @@ def _pavement_edge_junction_nids(ways):
 
 
 def _check_strip_longitudinal_grade(ways: List[Way], nodes, ll_to_m,
-                                    natural_shore_ll: Optional[list] = None
+                                    natural_shore_ll: Optional[list] = None,
+                                    declared_walls: "Optional[DeclaredWallSteps]" = None
                                     ) -> Tuple[List[Violation], int, int]:
     """``(violations, n_pairs, n_ways)`` — every strip-band pair whose
-    ALONG-RUNWAY slope exceeds the strip's by-code longitudinal cap.
+    ALONG-RUNWAY slope exceeds the strip's by-code longitudinal cap, less a
+    declared wall's step (:class:`DeclaredWallSteps`) and the ground only a
+    portal's wall foot carries (``verify.strips.portal_foot_ids``).
 
     Only vertices INSIDE a runway strip footprint are read (that is where
     the law applies), and only pairs whose separation is predominantly
@@ -4423,6 +4426,9 @@ def _check_strip_longitudinal_grade(ways: List[Way], nodes, ll_to_m,
             pavement_nids.update(w.nids)
     owned, junction = _pavement_edge_junction_nids(ways)
     bank = _natural_bank(natural_shore_ll, ll_to_m)
+    from auto_patch_v2.verify.steps import STEP_MIN_GRADE
+    from auto_patch_v2.verify.strips import portal_foot_ids
+    feet = portal_foot_ids((w.ref, w.nids) for w in ways)
     out: List[Violation] = []
     n_pairs = 0
     hit_ways: set = set()
@@ -4481,6 +4487,11 @@ def _check_strip_longitudinal_grade(ways: List[Way], nodes, ll_to_m,
                     dz = abs(float(zs[b]) - float(zs[a]))
                     if dz <= cap * ds + allow:
                         continue
+                    if nn[a] in feet or nn[b] in feet or (
+                            declared_walls is not None and declared_walls.covers(
+                                pts[a], float(zs[a]), pts[b], float(zs[b]),
+                                STEP_MIN_GRADE)):
+                        continue      # a portal's wall foot; a wall's step
                     hit_ways.add(w.wid)
                     out.append(Violation(
                         grade_pct=100.0 * dz / ds,
@@ -4603,7 +4614,8 @@ def _in_bank(bank, *pts) -> bool:
 
 
 def _check_strip_arc_rate(ways: List[Way], nodes, ll_to_m,
-                          natural_shore_ll: Optional[list] = None
+                          natural_shore_ll: Optional[list] = None,
+                          declared_walls: "Optional[DeclaredWallSteps]" = None
                           ) -> Tuple[List[Violation], int, int]:
     """§A3(b) twin — strip stations whose GRADE CHANGE along the runway
     axis outruns the strip's rate-of-change law.
@@ -4612,7 +4624,11 @@ def _check_strip_arc_rate(ways: List[Way], nodes, ll_to_m,
     so the ICAO rate is the PROVISIONAL operationalization flagged on the
     ruleset (owner question 2); FAA AC §3.16.5 item 5 gives ±2 % per
     100 ft (30.5 m).  Both come from ``grade_law.strip_longitudinal_law``
-    — the same call the emitter's clamp makes."""
+    — the same call the emitter's clamp makes.  A change a declared wall's
+    step makes (``verify.steps.covered_rate``) and a station only a portal's
+    wall foot carries are no grade of the strip."""
+    from auto_patch_v2.verify.steps import covered_rate
+    from auto_patch_v2.verify.strips import portal_foot_ids
     if _strip_longitudinal_law is None or _strip_longitudinal_breaches is None:
         return [], 0, 0
     groups = _runway_strip_groups(ways, nodes, ll_to_m, with_ref=True)
@@ -4620,6 +4636,7 @@ def _check_strip_arc_rate(ways: List[Way], nodes, ll_to_m,
         return [], 0, 0
     owned, junction = _pavement_edge_junction_nids(ways)
     bank = _natural_bank(natural_shore_ll, ll_to_m)
+    feet = portal_foot_ids((w.ref, w.nids) for w in ways)
     out: List[Violation] = []
     n_stations = 0
     hit_ways: set = set()
@@ -4674,9 +4691,15 @@ def _check_strip_arc_rate(ways: List[Way], nodes, ll_to_m,
                     change = abs((float(zs[c]) - float(zs[b])) / dn
                                  - (float(zs[b]) - float(zs[a])) / dp)
                     allowed = arc_rate * 0.5 * (dp + dn)
-                    if change - allowed <= _rate_reader_blind_spot(
-                            w, dp, dn):
+                    blind = _rate_reader_blind_spot(w, dp, dn)
+                    if change - allowed <= blind:
                         continue        # PASS-with-residual
+                    if feet.intersection((nn[a], nn[b], nn[c])) or (
+                            declared_walls is not None and covered_rate(
+                                declared_walls, (pts[a], pts[b], pts[c]),
+                                [float(zs[i]) for i in (a, b, c)], (dp, dn),
+                                allowed + blind)):
+                        continue        # a portal's wall foot; a wall's step
                     _site = _site_key(pts[a], pts[b], pts[c])
                     if _site in seen_sites:
                         continue    # same physical station, another band
@@ -6663,8 +6686,8 @@ def _check_strip_seam_tears(
                     grade = de / max(d, min_distance_m)
                     if _wall_spans(v, u):
                         continue  # deliberate retaining_wall face
-                    if (declared_walls is not None and de <= declared_walls
-                            .allowance(v.x, v.y, u.x, u.y)):
+                    if (declared_walls is not None and declared_walls.covers(
+                            (v.x, v.y), v.elev, (u.x, u.y), u.elev)):
                         continue  # the declared wall's riser (15b)
                     # The open-ground test is now BOTH the straddle
                     # exemption's precondition and the pair's step-floor
@@ -7042,8 +7065,10 @@ def _band_road_walls_forgive(rows, terrace_joints_ll, ll_to_m) -> list:
     if not walls or not rows:
         return rows
     declared = DeclaredWallSteps(walls, ll_to_m)
+    # the step between the pair's ENDS: a rate row's ``de_m`` is its middle's
     return [v for v in rows
-            if v.de_m > declared.allowance(v.pt_a[0], v.pt_a[1], v.pt_b[0], v.pt_b[1])]
+            if abs(v.elev_a - v.elev_b)
+            > declared.allowance(v.pt_a[0], v.pt_a[1], v.pt_b[0], v.pt_b[1])]
 
 
 def _terrace_joint_strip_exempt(terrace_joints_ll) -> list:
@@ -7228,9 +7253,17 @@ class DeclaredWallSteps:
     A DECLARED GAP STEP is read the same way (owner RULINGS 2026-10-27y,
     #883: "a step the owner has approved is lawful in the strip checks
     too"): the 08k separation joint between two shapes (``gap: true``,
-    ``planar.shapes._gap_joints``, #1084) forgives its declared step."""
+    ``planar.shapes._gap_joints``, #1084) forgives its declared step.
 
-    def __init__(self, terrace_joints_ll, ll_to_m) -> None:
+    THE WALL'S PLAN (``wall_plans_ll``, the sidecar ``retaining_walls`` and
+    ``wing_walls`` records) is read beside the line by :meth:`covers`: two
+    nodes inside a wall's footprint, or either side of a wing wall, step
+    between that wall's own foot and top (``auto_patch_v2.verify.
+    steps.WallPlans``, one reading with the in-build verify)."""
+
+    def __init__(self, terrace_joints_ll, ll_to_m, wall_plans_ll=()) -> None:
+        from auto_patch_v2.verify.steps import WallPlans
+        self._plans = WallPlans(wall_plans_ll, ll_to_m)
         rows = [r for r in (terrace_joints_ll or [])
                 if r.get("kind") == WALL_TERRACE_JOINT_KIND or r.get("gap")]
         self.joints = _terrace_joints_to_m(rows, ll_to_m)
@@ -7253,6 +7286,14 @@ class DeclaredWallSteps:
         hit.update(self._index.touched((xa, ya), self.ON_LINE_M))
         hit.update(self._index.touched((xb, yb), self.ON_LINE_M))
         return max((self.joints[j][1] for j in hit), default=0.0)
+
+    def covers(self, a, za: float, b, zb: float, min_grade: float = 0.0) -> bool:
+        """Is the step from ``za`` at ``a`` to ``zb`` at ``b`` a declared
+        wall's: a line's (``verify.steps.line_covers``), or inside a wall's
+        plan between its foot and its top?"""
+        from auto_patch_v2.verify.steps import line_covers
+        return (line_covers(self.allowance(*a, *b), a, za, b, zb, min_grade)
+                or self._plans.covers(*a, za, *b, zb))
 
 
 # ── THE TUNNEL-TRENCH DECLARED-STEP LAW — the census half ───────────
@@ -12937,6 +12978,9 @@ def run_checks(
     road_cap_governs_ll: Optional[list] = None,
     # RULINGS 2026-10-15j: the end-area lip vertices the end laws yield on
     end_profile_yields_ll: Optional[list] = None,
+    # the walls' plans with their own foot and top (``DeclaredWallSteps``)
+    retaining_walls_ll: Optional[list] = None,
+    wing_walls_ll: Optional[list] = None,
     # §33 (6): per signature-B corridor, the object's wall line (lat/lon
     # ring) and its AUTHORED floor — the witness both new families price
     object_cuts_ll: Optional[list] = None,
@@ -13203,7 +13247,9 @@ def run_checks(
     terrace_carried = _terrace_joint_carried_flags(terrace_joints_ll)
     # The declared WALL steps (owner RULINGS 2026-10-15b) the zone-strip
     # step families read across a wall line.
-    declared_walls = DeclaredWallSteps(terrace_joints_ll, ll_to_m)
+    declared_walls = DeclaredWallSteps(
+        terrace_joints_ll, ll_to_m,
+        [*(retaining_walls_ll or ()), *(wing_walls_ll or ())])
     if terrace_joints_m and not quiet:
         print(f"  apron terraces: {len(terrace_joints_m)} declared "
               f"joint(s) (within-pairs crossing one are judged by the "
@@ -13860,7 +13906,7 @@ def run_checks(
     within = within + lateral
 
     strip_long, n_sl_pairs, n_sl_ways = _check_strip_longitudinal_grade(
-        ways, nodes, ll_to_m, natural_shore_ll)
+        ways, nodes, ll_to_m, natural_shore_ll, declared_walls)
     _fam("strip_longitudinal", strip_long)
     _pv("STRIP ABEAM-LONGITUDINAL grade > the by-code strip cap (ICAO "
         "Annex 14 §3.4.13 / FAA AC 150/5300-13B §3.16.5 item 1 — "
@@ -13873,7 +13919,7 @@ def run_checks(
 
     # ── §A3(b) — the strip's CURVATURE law ───────────────────────────
     strip_arc, n_sa_st, n_sa_ways = _check_strip_arc_rate(
-        ways, nodes, ll_to_m, natural_shore_ll)
+        ways, nodes, ll_to_m, natural_shore_ll, declared_walls)
     _fam("strip_arc", strip_arc)
     _pv("STRIP LONGITUDINAL grade-CHANGE rate > the strip arc law "
         "(FAA AC §3.16.5 item 5 ±2%/30.5 m; ICAO §3.4.14 is qualitative "

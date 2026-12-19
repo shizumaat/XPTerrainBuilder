@@ -230,7 +230,10 @@ SIDECAR_KEYS: tuple[str, ...] = (
     "object_floors",
     # 2120-W3 G1: each retaining wall's footprint (``publication.
     # retaining_walls``; tools/harness/drawn_roads reads no road inside it)
+    # and its top and foot levels: the strip families' wall step
     "retaining_walls",
+    # #2099: the wing walls' plans, the same record (``pipeline/wing_wall_joints``)
+    "wing_walls",
     # #2065 A3: the free / kept bridge stacks' land ends (``publication.bridge_rows``)
     "free_bridges",
     # #2090 A5: the AGP groups' published datum (``constraints/agp_level.

@@ -13,16 +13,27 @@ own height (its top over its foot) -- plus the emit's rounding, as
 ``publication.wall_terrace_joints`` declares a pack retaining wall.  The
 strip families forgive a pair across the line up to it and price any
 excess.  Nothing here names an airport.
+
+THE WALLS' PLANS WITH THEIR OWN FOOT AND TOP (RULINGS 2026-12-18c; reader:
+``verify/steps.WallPlans``): ``outline_ll`` (exterior rings), ``holes_ll``
+where the plan has any, ``top`` and ``foot`` -- ``[[lat, lon, z], ...]``
+along the wall's face, absolute, ``z`` null where the wall retains nothing.
+Two sources: a pack retaining wall (:func:`retaining_levels`, beside the
+outline ``publication.retaining_walls`` writes) and every wing cut's wall
+lines (:func:`wing_walls`, sidecar ``wing_walls``), whose feet and tops stand
+over the mouth's floor as the cut's own rows seat them
+(``constraints/wing_cut.floor_zeros``).  Nothing here reaches the solve.
 """
 from __future__ import annotations
 
 import math
 import typing as _t
 
+from ..constraints.wing_cut import floor_zeros
 from ..law import Law
 from ..model.planar import PlanarMap
 
-__all__ = ["wing_wall_joints", "LABEL"]
+__all__ = ["wing_wall_joints", "retaining_levels", "wing_walls", "LABEL"]
 
 #: the joint's shape label (``wing_wall:<ramp>``, the plan's own ref)
 LABEL = "wing_wall"
@@ -71,3 +82,50 @@ def _solved_step(planar: PlanarMap, plan, z) -> "float | None":
           if x0 <= vx.xy[0] <= x1 and y0 <= vx.xy[1] <= y1
           and plan.exterior.distance(Point(vx.xy)) <= 0.5 and not math.isnan(float(z[v]))]
     return max(zs) - min(zs) if len(zs) >= 2 else None
+
+
+def _level(to_ll, xy, z: "float | None") -> list:
+    lat, lon = to_ll(float(xy[0]), float(xy[1]))[:2]
+    return [round(float(lat), 8), round(float(lon), 8), None if z is None else round(float(z), 3)]
+
+
+def retaining_levels(wall, to_ll) -> dict[str, list]:
+    """The ``top`` / ``foot`` keys of one ``WallSides``: its profiles along
+    its faces; a wall whose foot is unread stands its own height under its
+    top.  Empty where the top is unread: it states no level."""
+    if wall.upper_face is None or not wall.top_profile:
+        return {}
+
+    def along(face, profile) -> list:
+        return [_level(to_ll, face.interpolate(s).coords[0], z) for s, z in profile]
+    if wall.lower_face is not None and wall.foot_profile:
+        foot = along(wall.lower_face, wall.foot_profile)
+    else:
+        foot = along(wall.upper_face, [(s, None if z is None else z - float(wall.height_m))
+                                       for s, z in wall.top_profile])
+    return {"top": along(wall.upper_face, wall.top_profile), "foot": foot}
+
+
+def wing_walls(planar: PlanarMap, law: Law, z: "_t.Sequence[float] | None"
+               ) -> list[dict[str, _t.Any]]:
+    """Sidecar ``wing_walls``: one record per wall line of every wing cut."""
+    cuts = tuple(getattr(planar, "wing_cuts", ()) or ())
+    if not cuts or z is None:
+        return []
+    from .ribbon_steps import _to_ll
+    to_ll = _to_ll(planar)
+    out: list[dict[str, _t.Any]] = []
+    for cut, zero in zip(cuts, floor_zeros(planar, law, cuts, z), strict=True):
+        if zero is None:
+            continue
+        for ln in cut.lines:
+            if len(ln.face) < 2:
+                continue
+            ring = [*ln.face, *reversed(ln.back), ln.face[0]]
+            out.append({
+                "wing": ln.wing, "mouth": cut.mouth,
+                "outline_ll": [[_level(to_ll, p, None)[:2] for p in ring]],
+                "top": [_level(to_ll, p, zero + t) for p, t in zip(ln.back, ln.top, strict=True)],
+                "foot": [_level(to_ll, p, zero + f)
+                         for p, f in zip(ln.face, ln.foot, strict=True)]})
+    return out

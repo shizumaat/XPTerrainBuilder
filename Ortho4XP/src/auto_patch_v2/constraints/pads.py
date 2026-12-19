@@ -95,7 +95,7 @@ __all__ = ["pad_flats", "pad_slope_ceiling", "rigid_roles",
            "LEVEL_RULING", "LEVEL_JUNIOR_RULING", "GEN_LEVEL",
            "frontage_leaders", "_two_sided", "frontage_radius_m", "SLOPED_CEILING_RULING",
            "pad_fronts_airside",
-           "pad_relief_offsets"]
+           "pad_relief_offsets", "solved_relief_offsets"]
 
 GEN = "pads"
 #: The generator's own statistics (``constraints.generate`` publishes them
@@ -753,8 +753,7 @@ def _pad_rows(planar: PlanarMap, law: Law, cap: float, ruling: str,
         # two contest the plane (measured HECA T3: 0.56 m residual)
         # (spec §56 (3): a unit pad FLAT at its datum is that plane — there
         # is no collar; a landing keeps its ``#collar``)
-        platformed = any(is_collar_ref(planar.faces[q].ref)
-                         or str(planar.faces[q].ref) in flat_refs for q in fids)
+        platformed = _plate_is_flat(planar, fids, flat_refs)
         # SPEC-AUTHOR RULINGS 2026-09-29s (A) (#96): a platform's TILT is
         # FREE within the 1 % ceiling — its plane is contact-led
         # (``platform.platform_level_rows``) and held one plane by the hard
@@ -765,8 +764,7 @@ def _pad_rows(planar: PlanarMap, law: Law, cap: float, ruling: str,
         # (``platform.refused_plates``: contact-led, one hard plane over its
         # own vertices) — only where the group is that plate alone.  A
         # platform with no welded contact keeps its target (nothing leads it)
-        if cap <= 0.0 and led_refs and {
-                platform_ref_of(str(planar.faces[q].ref)) for q in fids} <= led_refs:
+        if _plate_is_led(planar, fids, led_refs):
             continue
         if len(plate_fids) > 1:
             prs, k = cluster_pairs(planar, [per_face[q] for q in plate_fids],
@@ -830,6 +828,46 @@ def _pad_rows(planar: PlanarMap, law: Law, cap: float, ruling: str,
     STATS.setdefault("pad_flats", {})["cluster_cross_links"] = n_cross
     STATS.setdefault("pad_flats", {}).update(AIRSIDE_LED)
     return rows
+
+
+def _plate_is_flat(planar: PlanarMap, fids: _t.Iterable[int],
+                   flat_refs: _t.Collection[str]) -> bool:
+    """A plane group (:func:`cluster_pad.plane_groups`) whose plate is FLAT
+    at its platform's datum: it carries a collar, or a pad held flat
+    (``platform.flat_held_refs``) -- its rows read no per-foot relief."""
+    return any(is_collar_ref(planar.faces[q].ref)
+               or str(planar.faces[q].ref) in flat_refs for q in fids)
+
+
+def _plate_is_led(planar: PlanarMap, fids: _t.Iterable[int],
+                  led_refs: _t.Collection[str]) -> bool:
+    """A plane group led by its welded contacts (``platform.
+    contact_led_refs``): it has no flat target, so no relief target either."""
+    return bool(led_refs) and {platform_ref_of(str(planar.faces[q].ref))
+                               for q in fids} <= set(led_refs)
+
+
+def solved_relief_offsets(planar: PlanarMap, law: Law, airport: Airport
+                          ) -> dict[int, float]:
+    """THE RELIEF THE SOLVE TARGETED: :func:`pad_relief_offsets` less the
+    per-foot offsets no plate row of :func:`_pad_rows` reads -- a vertex
+    whose every plane group is flat at its datum or led by its contacts (or
+    that is in none: a collar's).  What the sidecar ``pad_relief`` states:
+    a reader that subtracts a target the solve never used reads a flat pad
+    as a step (measured KATL: pads at one level to the centimetre, read as
+    1.83 m within-shape rows).  A SLOPED base's plane
+    (:func:`pad_slope_offsets`) is always used -- the hard ceiling reads it."""
+    off = pad_relief_offsets(planar, law, airport)
+    if not off:
+        return off
+    from .cluster_pad import plane_groups
+    from .platform import contact_led_refs, flat_held_refs
+    led_refs, flat_refs = contact_led_refs(planar, law), flat_held_refs(planar, law)
+    used = set(pad_slope_offsets(planar, law, airport))
+    for _fid, _ref, group, fids in plane_groups(planar, law, airport):
+        if not (_plate_is_flat(planar, fids, flat_refs) or _plate_is_led(planar, fids, led_refs)):
+            used.update(group)
+    return {v: o for v, o in off.items() if v in used}
 
 
 def pad_flats(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:

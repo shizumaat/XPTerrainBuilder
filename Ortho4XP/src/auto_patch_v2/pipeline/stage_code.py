@@ -3688,6 +3688,7 @@ CODE_MODULES["emit"] = _mods("""
     geom.slope_pad
     airport.riser_wall
     model.road_yield pipeline.band_road_wall pipeline.wing_wall_joints
+    constraints.wing_cut model.wing_cut
     constraints.wall_zone
     geom.foot_planes constraints.face_index
     airport.pavement_end_plate
@@ -3882,6 +3883,7 @@ CODE_MODULES["verify"] = _mods("""
     classify.reachability
     geom.slope_pad
     model.road_yield pipeline.band_road_wall pipeline.wing_wall_joints
+    constraints.wing_cut model.wing_cut
     geom.foot_planes constraints.face_index
     airport.pavement_end_plate
     airport.walled_plate law.walled_plate_schema model.walled_plate

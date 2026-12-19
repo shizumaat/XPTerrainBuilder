@@ -1157,7 +1157,8 @@ def print_row(r) -> None:
             e = r["slope"]
             print(f"       the way slopes {100 * e['slope']:.2f} % along this end against the "
                   f"deck: at its best height ({e['shift']:+.3f}) the worst station is still "
-                  f"{e['worst']:.3f} off @{e['at'][0]},{e['at'][1]} (corner bar, RULINGS 2026-12-19b)")
+                  f"{e['worst']:.3f} off @{e['at'][0]},{e['at'][1]} "
+                  "(corner bar, RULINGS 2026-12-19b)")
         if r["beside"]:
             print(f"       not this deck's way, not judged: {len(r['beside'])} stations ("
                   f"{'/'.join(sorted({q[3] for q in r['beside']}))}) deck top - surface "

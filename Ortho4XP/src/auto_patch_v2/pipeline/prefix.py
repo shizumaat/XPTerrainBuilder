@@ -24,6 +24,7 @@ from ..airport.road_descent import deck_ramp_lines, descent_line
 from ..airport.road_profile import preferred_road_z
 from ..airport.road_ramp import with_road_ramp
 from ..classify import load_rules
+from ..constraints import authored_ground as _authored
 from ..constraints.apron_trend import ApronTrendReport, with_apron_trend
 from ..constraints.eat import withdraw_trend_over_reach
 from ..constraints.runway_chord import ChordReport, with_runway_chord
@@ -32,13 +33,14 @@ from ..constraints.taxi_trend import TaxiTrendReport, with_taxi_trend
 from ..emit.road_join import with_road_coverage_join
 from ..geom import item_memo as _items
 from ..model import pulse as _pulse
+from ..model.stage_one import full_map
 from ..planar.build import build as build_planar
 from . import capture_state as _cstate
 from .constraint_records import constraints_stage, strips_stage
 from .planar_report import say_planar
 from .shapes import shape_stage
 
-__all__ = ["PackRead", "PrefixRecord", "Deriver", "run_prefix", "classified_land"]
+__all__ = ["authored_shifts", "PackRead", "PrefixRecord", "Deriver", "run_prefix", "classified_land"]
 
 
 class PackRead(_t.NamedTuple):
@@ -271,6 +273,65 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
     return pm, _yield_records
 
 
+def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
+                    say: _t.Callable[[str], None],
+                    of: _t.Mapping[int, float] | None = None):
+    """``pm`` with every structure of the pack's authored ground at its shift
+    (``constraints/authored_ground``): the full map's where stage 1's map is
+    derived, the main pass's (``of``) on a later pass's map, else the pack's
+    record of this very state -- the tiles of one airport build on ONE set of
+    shifts -- else computed here and recorded."""
+    full = full_map()
+    if full is not None or of is not None:
+        return _authored.with_shift(pm, full.authored_shift if full is not None else of)
+    got = _authored.shifts(pm, law, airport)
+    of, how = _shift_record(got, law, airport, mod_cache_root)
+    say(f"[{airport.icao}] authored ground: {got.line()} [shifts {how}]")
+    for k in got.terrain_only:
+        say(f"[{airport.icao}]   authored_shift_terrain_only: structure {k} {of[k]:+.3f} m")
+    return _authored.with_shift(pm, of)
+
+
+def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple[dict, str]:
+    """``(shifts, READ | WROTE | OFF)``: the record ``o4_authored_shift_
+    <ICAO>.json`` of the pack's mod-cache folder, keyed on the file, every
+    DSF it names, the law, the code of the target channels and the
+    references to 0.01 m."""
+    import hashlib
+    import json
+    import os
+
+    from ..airport.file_readings import folder_for
+    from ..law.witness import value_digest
+    from .stage_code import runtime_digests
+    g, folder = airport.authored_ground, folder_for(airport, mod_cache_root)
+    if folder is None:
+        return dict(got.of), "OFF"
+    import O4_File_Lock as _lock
+    key = hashlib.sha256(json.dumps([
+        g.sha256, sorted((n, d.sha256) for n, d in g.objects.items()), value_digest(law.tables),
+        law.ruleset_key, runtime_digests().get("channels"),
+        sorted((round(a, 3), round(r, 2)) for _k, a, r, _w in got.contacts.values()),
+        sorted((k, round(v, 2)) for k, v in got.terrain.items())]).encode()).hexdigest()
+    path = os.path.join(folder, f"o4_authored_shift_{airport.icao}.json")
+    os.makedirs(folder, exist_ok=True)
+    with _lock.hold_file_lock(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                have = json.load(fh)
+            if have["key"] == key:
+                return {int(k): float(v) for k, v in have["shifts"].items()}, "READ"
+        except (OSError, ValueError, KeyError):
+            pass
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as fh:
+            json.dump({"key": key, "shifts": {str(k): v for k, v in sorted(got.of.items())},
+                       "terrain_fit": {str(k): round(v, 3) for k, v in sorted(
+                           got.terrain.items())},
+                       "converter": g.converter, "file": g.sha256}, fh, indent=1)
+        os.replace(path + ".tmp", path)
+    return dict(got.of), "WROTE"
+
+
 _REPORTS = ("runway_chord", "taxi_trend", "apron_trend", "eat_reach", "road_ramp")
 
 
@@ -280,8 +341,8 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
                out: _t.Callable[[str], None] | None = None, heartbeat: str | None = None,
                targets: _t.Callable[[_t.Any], _t.Any] | None = None,
                rows: _t.Callable[[_t.Any], _t.Any] | None = None,
-               after_channels: _t.Callable[[_t.Any, _t.Any], None] | None = None
-               ) -> PrefixRecord:
+               after_channels: _t.Callable[[_t.Any, _t.Any], None] | None = None,
+               authored_shift: _t.Mapping[int, float] | None = None) -> PrefixRecord:
     """THE PREFIX on ``cl`` (module docstring).
 
     ``cache`` is the build's ``FrontCache`` (its planar, flat_site,
@@ -297,7 +358,8 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     tool's arms; ``None`` in a build).  ``after_channels(airport, pm)`` is
     called once the target channels have run — the airport with its
     flat-site verdict, the map with its decks and deck anchors final (the
-    build starts stage 1's derive there, ``pipeline/stage_one_ahead``)."""
+    build starts stage 1's derive there, ``pipeline/stage_one_ahead``).
+    ``authored_shift``: the main pass's shifts, for a later pass's map."""
     icao = icao or airport.icao
     say = out or (lambda m: None)
     lrep = lrep if lrep is not None else _types.SimpleNamespace()
@@ -365,6 +427,9 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     law_c = cache.stage_law() if cache is not None else law
     wall["road_profile"] = time.perf_counter() - t
     t = time.perf_counter()
+    if pm.authored_ground is not None:
+        pm = authored_shifts(pm, law, airport, inputs.mod_cache_root, say, authored_shift)
+        common["authored_shift"] = repr(sorted(pm.authored_shift.items()))
     if targets is not None:
         pm, yield_records = targets(pm), []
     else:

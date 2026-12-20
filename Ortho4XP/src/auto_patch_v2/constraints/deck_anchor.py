@@ -119,6 +119,9 @@ def deck_holes(pm: PlanarMap) -> list[tuple[tuple[float, float], ...]]:
     cuts = [tn for tn in getattr(pm, "structures", ()) or () if getattr(tn, "deck_bridge", "")]
     # #2156: a deck over water is a window too (``constraints/water_deck``)
     out += [tuple(d.ring) for d in getattr(pm, "water_decks", ()) or ()]
+    # owner 2026-12-20: so is every shape of a pack's authored ground
+    if getattr(pm, "authored_ground", None) is not None:
+        out += pm.authored_ground.rings()
     for tn in cuts:
         fp = tuple(getattr(tn, "footprint", ()) or ())
         if len(fp) >= 3:

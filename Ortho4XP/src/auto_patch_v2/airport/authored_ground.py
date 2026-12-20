@@ -1,48 +1,21 @@
-"""AUTHORED GROUND: the ground a scenery pack's author SHAPED, shipped with
-the pack as data, taken as the airport's ground (owner 2026-12-16, the
-MSFS port: "this should define how the terrain should be shaped for the
-objects").
+"""AUTHORED GROUND: the ground a converted pack's objects need, shipped with
+the pack as ``msfs_terrain.geojson`` (schema :data:`SCHEMA`; spec
+``docs/specs/msfs-terrain-schema2-20261220.md``, owner 2026-12-20).
 
-A converted MSFS pack carries its author's terraforming beside its
-placements, ``<pack>/msfs_terrain.geojson`` (written by msfs2xp, schema
-:data:`SCHEMA`).  Where it shapes the ground the pack's objects stand on
-it as authored, so the engine never reads or seats them (owner
-2026-12-16: "in lieu of XPTerrainBuilder doing any object reading, or
-seating").  Three readers take it:
+The file says what belongs together (a STRUCTURE: a building complex with
+its ground, cuts and bridges), which ground it needs and where pavement has
+to meet it.  Each structure moves up or down by ONE height; its objects,
+ground, cuts and bridges move with it.
 
-* DEM PREP (``O4_Airport_Elevation_Insets.overlay_authored_ground``)
-  substitutes :func:`compose` into the tile raster after the flat-site
-  substitution and before the ``.alt`` write, so the mesh and the solve
-  sample one surface, outside the patch too;
-* THE SOLVE (``constraints/authored_ground``) gives every groundside and
-  apron vertex inside a feature's CORE one target at the authored height,
-  sharper than the DEM posting; runway and taxiway law stays hard (owner
-  decision 2026-12-16: "MSFS on aprons, ours on rwy/twy");
-* THE OBJECT STAGE keeps every placement of such a pack as authored and
-  never read (:func:`pack_has_ground`; the terrain-feature path, RULINGS
-  2026-10-20aq): msfs2xp writes the rows inside the footprints at their
-  MSFS altitude and the rest ``OBJECT_AGL`` (owner 2026-12-16).
-
-THE FEATURES (``properties.kind``), heights metres MSL:
-
-* ``flatten`` -- a Polygon held at ``z_m``, blended to the ground below
-  over ``falloff_m`` outside its edge;
-* ``ribbon`` -- a LineString of ``[lon, lat, z]``, ``width_m`` wide (full
-  width), its height interpolated along the line, the same falloff;
-* ``heightmap`` -- read only when ``footprint_confirmed``; none is yet
-  (the port thread could not fix MSFS's convention), so every one is
-  counted and skipped.
-
-Features compose in ``layer`` order (MSFS draw order: a higher layer is
-drawn over a lower one), file order within a layer.  The falloff weight
-is a smoothstep of the distance past the core, 1 at the core's edge and 0
-at ``falloff_m``.
+With the file an airport's objects are never read or seated: this one value
+(``Airport.authored_ground``) is the switch of every pass that would.  A pack
+without it, or with a file of another schema, builds as any pack
+(:func:`refused` states the one log line that asks for a new export).
 
 The rule reads the FILE only (RULINGS 05e -- no names, no airport table).
 """
 from __future__ import annotations
 
-import dataclasses as _dc
 import hashlib
 import json
 import math
@@ -50,134 +23,174 @@ import os
 import typing as _t
 
 import numpy as np
+import shapely
 
-from ..geom.authored_ground import Feature, compose
+from ..geom.authored_ground import NEAR_M, STEP_M, DsfRows, Ground, Shape
+from ..model.airport import Building
+from .backup_state import pristine_dsf_path
+from .file_hash import sha256_file
 
-__all__ = ["ENABLED", "FILENAME", "SCHEMA", "read", "path_in", "pack_has_ground", "digest",
-           "log_line"]
+__all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
+           "digest", "buildings", "check_dsfs", "log_line"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
 #: the schema the reader accepts
-SCHEMA = "xptb.authored_ground/1"
-
-@_dc.dataclass(frozen=True)
-class Ground:
-    """A pack's authored ground: its shaping features (composition order),
-    what it skipped, and the file's identity."""
-
-    path: str
-    sha256: str
-    features: tuple[Feature, ...]
-    skipped: _t.Mapping[str, int]
-
-    def bounds(self, pad_deg: float = 0.0) -> tuple[float, float, float, float] | None:
-        if not self.features:
-            return None
-        b = np.array([f.bounds() for f in self.features])
-        return (float(b[:, 0].min()) - pad_deg, float(b[:, 1].min()) - pad_deg,
-                float(b[:, 2].max()) + pad_deg, float(b[:, 3].max()) + pad_deg)
+SCHEMA = "xptb.authored_ground/2"
+#: the key of a shape's second height, per kind
+_SECOND = {"wall": "foot", "portal": "roof", "deck": "under"}
+#: the footprint source of a pad with no height (a building pad as any:
+#: ``rules.buildings.sources`` admits the ``dsf:object`` family)
+FREE_PAD = "dsf:object:authored"
+_KINDS = ("pad", "floor", "deck", "wall", "portal", "contact")
 
 
-#: Owner 2026-12-17T05:31Z: MSFS authored ground is DISABLED until a
-#: better export (two misses, lmsfsA/lmsfsB).  Off, a pack's file is never
-#: seen: its objects go through our grouping and seating like any pack.
-ENABLED = False
+class AuthoredGroundError(ValueError):
+    """The file contradicts itself or its pack: the airport stops."""
 
 
 def path_in(pack_root: str | None) -> str:
-    """The authored-ground file of a pack (``""`` without a pack, or while
-    authored ground is disabled)."""
-    return os.path.join(pack_root, FILENAME) if pack_root and ENABLED else ""
+    """The authored-ground file of a pack (``""`` without one)."""
+    p = os.path.join(pack_root, FILENAME) if pack_root else ""
+    return p if p and os.path.isfile(p) else ""
 
 
-def pack_has_ground(pack_root: str | None) -> bool:
-    """Does the pack ship authored ground?  Its objects are then kept as
-    authored and never read (module docstring)."""
-    p = path_in(pack_root)
-    return bool(p) and os.path.isfile(p)
-
-
-def digest(pack_root: str | None) -> str:
-    """The sha256 of the pack's file (16 hex), ``""`` without one: the
-    patch freshness stamp's witness that the shaping changed."""
-    p = path_in(pack_root)
-    if not p or not os.path.isfile(p):
-        return ""
-    with open(p, "rb") as fh:
-        return hashlib.sha256(fh.read()).hexdigest()[:16]
-
-
-def read(path: str) -> Ground | None:
-    """The file at ``path`` (``None`` when absent, unreadable or of
-    another schema).  Never raises on a bad feature: it is counted under
-    ``skipped`` and left out."""
+def _document(path: str) -> tuple[bytes, _t.Any]:
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
-        doc = json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+        return raw, json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError):
+        return b"", None
+
+
+def _is_schema(doc) -> bool:
+    return isinstance(doc, dict) and doc.get("schema") == SCHEMA
+
+
+def digest(pack_root: str | None) -> str:
+    """The sha256 of the pack's file (16 hex), ``""`` without one of this
+    schema: the patch freshness stamp's witness that the file changed."""
+    raw, doc = _document(path_in(pack_root)) if path_in(pack_root) else (b"", None)
+    return hashlib.sha256(raw).hexdigest()[:16] if _is_schema(doc) else ""
+
+
+def refused(icao: str, pack_root: str | None) -> str:
+    """The log line of a pack whose file is of another schema (``""``: no
+    file, or one this reader takes)."""
+    path = path_in(pack_root)
+    if not path:
+        return ""
+    doc = _document(path)[1]
+    if _is_schema(doc):
+        return ""
+    got = doc.get("schema") if isinstance(doc, dict) else "unreadable"
+    return (f"[authored-ground] {icao}: {FILENAME} is {got!r}, not {SCHEMA!r}: built as a pack "
+            f"without it; export the pack again with the current converter")
+
+
+def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, float]]
+         ) -> Ground | None:
+    """The pack's authored ground in the frame of ``to_xy(lon, lat)``, or
+    ``None`` without a file of this schema.  Raises
+    :class:`AuthoredGroundError` where two airside contact points of one
+    structure state two heights at one place."""
+    path = path_in(pack_root)
+    raw, doc = _document(path) if path else (b"", None)
+    if not _is_schema(doc):
         return None
-    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
-        return None
-    if str(doc.get("height_datum", "msl")).lower() != "msl":
-        return None
-    feats: list[Feature] = []
-    skipped: dict[str, int] = {}
-
-    def skip(why: str) -> None:
-        skipped[why] = skipped.get(why, 0) + 1
-    for i, f in enumerate(doc.get("features") or ()):
-        try:
-            got = _feature(f, i)
-        except (TypeError, ValueError, KeyError, IndexError):
-            got = "malformed"
-        if isinstance(got, Feature):
-            feats.append(got)
-        else:
-            skip(got)
-    feats.sort(key=lambda f: (f.layer, f.order))
-    return Ground(path, hashlib.sha256(raw).hexdigest()[:16], tuple(feats), skipped)
+    try:
+        shapes = tuple(_shape(f, i, to_xy) for i, f in enumerate(doc["features"]))
+        objects = {str(name): DsfRows(
+            str(d["sha256"]), int(d["rows"]), int(d["msl_rows"]),
+            {int(k): tuple((int(a), int(b)) for a, b in runs)
+             for k, runs in d["fixed"].items()})
+            for name, d in (doc.get("objects") or {}).items()}
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise AuthoredGroundError(f"{FILENAME}: a feature is not in the format ({exc!r})") from exc
+    ground = Ground(path, hashlib.sha256(raw).hexdigest()[:16], str(doc.get("converter", "")),
+                    shapes, objects)
+    _one_height_per_place(ground, doc["features"])
+    return ground
 
 
-def _feature(f: _t.Mapping, order: int) -> "Feature | str":
-    props = f.get("properties") or {}
-    kind = str(props.get("kind", ""))
-    geom = f.get("geometry") or {}
-    falloff = max(0.0, float(props.get("falloff_m") or 0.0))
-    layer = int(props.get("layer") or 0)
-    if kind == "flatten":
-        if geom.get("type") != "Polygon":
-            return "flatten without a polygon"
-        rings = tuple(tuple((float(p[0]), float(p[1])) for p in r)
-                      for r in geom["coordinates"] if len(r) >= 3)
-        z = float(props["z_m"])
-        if not rings or not math.isfinite(z):
-            return "flatten without a ring or height"
-        return Feature("flatten", rings, z, 0.0, falloff, layer, order)
-    if kind == "ribbon":
-        if geom.get("type") != "LineString":
-            return "ribbon without a line"
-        pts = tuple((float(p[0]), float(p[1]), float(p[2])) for p in geom["coordinates"])
-        width = float(props.get("width_m") or 0.0)
-        if len(pts) < 2 or width <= 0.0 or not all(math.isfinite(p[2]) for p in pts):
-            return "ribbon without a line, width or heights"
-        return Feature("ribbon", (pts,), math.nan, width, falloff, layer, order)
-    if kind == "heightmap":
-        return ("heightmap (footprint confirmed, not yet read)"
-                if props.get("footprint_confirmed") else "heightmap (footprint unconfirmed)")
-    return f"unknown kind {kind!r}"
+def _shape(f: _t.Mapping, n: int, to_xy) -> Shape:
+    props, geom = f["properties"], f["geometry"]
+    kind = str(props["kind"])
+    if kind not in _KINDS:
+        raise ValueError(f"unknown kind {kind!r}")
+    pts = geom["coordinates"][0][:-1] if geom["type"] == "Polygon" else geom["coordinates"]
+    if kind == "pad":
+        z = () if props.get("z") is None else (float(props["z"]),) * len(pts)
+    else:
+        z = tuple(float(p[2]) for p in pts)
+    second = tuple(float(v) for v in props.get(_SECOND.get(kind, ""), ())[:len(pts)])
+    if not all(math.isfinite(v) for v in (*z, *second)) or (
+            kind in _SECOND and len(second) != len(pts)):
+        raise ValueError(f"feature {n} ({kind}): a height is missing")
+    return Shape(kind, int(props["structure"]), n,
+                 tuple(tuple(map(float, to_xy(p[0], p[1]))) for p in pts), z, second,
+                 str(props.get("low", "")), float(props.get("thickness_m") or 0.0),
+                 bool(props.get("flush", False)), str(props.get("meets", "")))
 
 
-def log_line(icao: str, ground: Ground | None) -> str:
+def _one_height_per_place(ground: Ground, features) -> None:
+    """Two airside contact points of one structure within ``NEAR_M`` whose
+    heights differ by more than ``STEP_M`` (spec §2, refused at read)."""
+    from scipy.spatial import cKDTree
+    by: dict[int, list] = {}
+    for s in ground.of("contact"):
+        if s.meets == "airside":
+            by.setdefault(s.structure, []).extend(
+                (x, y, z, *features[s.n]["geometry"]["coordinates"][i][:2])
+                for i, ((x, y), z) in enumerate(zip(s.pts, s.z, strict=True)))
+    for k, rows in sorted(by.items()):
+        a = np.asarray(rows, float)
+        for i, j in sorted(cKDTree(a[:, :2]).query_pairs(NEAR_M)):
+            if abs(a[i, 2] - a[j, 2]) > STEP_M:
+                p, q = a[i], a[j]
+                raise AuthoredGroundError(
+                    f"{FILENAME}: structure {k} meets airside pavement at two heights at one "
+                    f"place: {p[2]:.2f} m at {p[4]:.6f},{p[3]:.6f} and {q[2]:.2f} m at "
+                    f"{q[4]:.6f},{q[3]:.6f}; re-export the pack")
+
+
+def buildings(ground: Ground, have: _t.Iterable[Building]) -> list[Building]:
+    """``have`` without the footprints standing mostly on the file's own
+    ground (it states the level there), and the file's pads whose level is
+    ours to pick, as the building footprints they are."""
+    plan = ground.plan
+    shapely.prepare(plan)
+
+    def ours(b: Building) -> bool:
+        p = shapely.make_valid(shapely.Polygon(b.outer))
+        return 2.0 * p.intersection(plan).area <= p.area
+    return [b for b in have if ours(b)] + [
+        Building(f"authored:{s.structure}.{s.n}", s.pts, (), FREE_PAD, None, None)
+        for s in ground.of("pad") if not s.z]
+
+
+def check_dsfs(ground: Ground, pack_root: str) -> None:
+    """Every DSF the file describes is the pristine DSF of the pack (its
+    backup where the live file carries our rows), byte for byte; else the
+    airport stops (spec §4)."""
+    for name, d in sorted(ground.objects.items()):
+        path = pristine_dsf_path(os.path.join(pack_root, *name.split("/")))
+        have = sha256_file(path) if path and os.path.isfile(path) else "missing"
+        if have != d.sha256:
+            raise AuthoredGroundError(
+                f"{name} is not the file {FILENAME} was written for; re-export the pack "
+                f"(sha256 {have[:12]}, the file names {d.sha256[:12]})")
+
+
+def log_line(icao: str, ground: Ground) -> str:
     """The build log's one line on an airport's authored ground."""
-    if ground is None:
-        return f"[authored-ground] {icao}: none"
     kinds: dict[str, int] = {}
-    for f in ground.features:
-        kinds[f.kind] = kinds.get(f.kind, 0) + 1
-    got = ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) or "no features"
-    skip = "; skipped " + ", ".join(f"{n} {k}" for k, n in sorted(ground.skipped.items())) \
-        if ground.skipped else ""
-    return (f"[authored-ground] {icao}: {got} from {os.path.basename(ground.path)} "
-            f"(sha {ground.sha256}){skip}; the pack's objects are kept as authored")
+    for s in ground.shapes:
+        kinds[s.kind] = kinds.get(s.kind, 0) + 1
+    rows = sum(b - a + 1 for d in ground.objects.values()
+               for runs in d.fixed.values() for a, b in runs)
+    return (f"[authored-ground] {icao}: {len(ground.moving())} structure(s) with "
+            + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
+            + f"; {rows} fixed row(s) in {len(ground.objects)} DSF(s); {FILENAME} sha "
+              f"{ground.sha256}, converter {ground.converter}: no object is read or seated")

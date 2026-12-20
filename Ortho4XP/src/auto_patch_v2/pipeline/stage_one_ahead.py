@@ -69,13 +69,16 @@ class FullView:
     decks: tuple
     deck_anchors: tuple
     vertices: dict
+    #: the shifts of a pack's authored ground (``PlanarMap.authored_shift``)
+    authored_shift: "_t.Mapping[int, float] | None" = None
 
 
 def full_view(pm) -> FullView:
     """``pm``'s decks, deck anchors and the anchors' vertices."""
     anchors = tuple(getattr(pm, "deck_anchors", ()) or ())
     return FullView(tuple(getattr(pm, "decks", ()) or ()), anchors,
-                    {a.v: pm.vertices[a.v] for a in anchors})
+                    {a.v: pm.vertices[a.v] for a in anchors},
+                    getattr(pm, "authored_shift", None))
 
 
 def start(cl, derive, pm_channels, out: _t.Callable[[str], None]) -> "Ahead | None":
@@ -199,6 +202,10 @@ class _LazyFull:
     def vertices(self) -> dict:
         return self._wait("anchors")["vertices"]
 
+    @property
+    def authored_shift(self) -> "_t.Mapping[int, float] | None":
+        return self._wait("anchors")["authored_shift"]
+
 
 def _derive_stage_one(_state, task) -> dict:
     """THE WORKER: the build's prefix on the ribbon-free classification,
@@ -276,7 +283,8 @@ class Ahead:
         view = _dc.replace(full_view(pm_channels), decks=self._decks)
         try:
             self._hand("anchors", {"deck_anchors": view.deck_anchors,
-                                   "vertices": view.vertices})
+                                   "vertices": view.vertices,
+                                   "authored_shift": view.authored_shift})
             self.view_digest = _store.content_digest(view)
         except Exception as exc:
             self.refused = f"the anchors were not handed ({type(exc).__name__}: {exc})"

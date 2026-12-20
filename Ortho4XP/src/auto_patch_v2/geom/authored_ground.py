@@ -1,154 +1,128 @@
-"""THE AUTHORED SURFACE: a scenery author's shaping features (flatten
-plates and ribbons, in lon/lat with heights in metres MSL) composed over
-the ground below them, in draw order.  Pure geometry; the reader is
-``airport/authored_ground``.
+"""THE SHAPES OF A PACK'S AUTHORED GROUND (``msfs_terrain.geojson``, schema
+2): pads, floors, walls, portals, decks and contacts in frame metres, each
+belonging to one STRUCTURE that moves up or down as a whole.  Pure geometry;
+the reader is ``airport/authored_ground``, the format is stated by the
+converter's ``terrain_contract.py``.
 
-A feature holds its height in its CORE (inside a plate; within half its
-width of a ribbon's line, the height interpolated along it) and blends to
-what lies below over ``falloff_m`` past the core, by a smoothstep of the
-distance (1 at the core's edge, 0 at the falloff).  Features compose in
-the order given, each over the result of those before it.
+A polygon's heights lie in one plane (:meth:`Shape.at` reads that plane); a
+line's are interpolated along it.  All heights are AUTHORED ones: the
+structure's shift is added by ``constraints/authored_ground.with_shift``.
 """
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 import typing as _t
 
 import numpy as np
+import shapely
+from shapely.geometry import LineString, Polygon
 
-__all__ = ["Feature", "compose"]
+__all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M"]
 
-#: metres per degree of latitude (local metric plane; the blend needs no
-#: geodesy finer than this over an airport)
-_M_PER_DEG = 111_320.0
+#: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M``): two
+#: points this near are one place; heights this close are one height
+NEAR_M = 0.6
+STEP_M = 0.05
 
 
 @_dc.dataclass(frozen=True)
-class Feature:
-    """One shaping feature, in lon/lat: ``kind`` ``flatten`` | ``ribbon``;
-    ``points`` the ring (flatten, exterior first then holes) or the line
-    (ribbon, with z); ``z_m`` the plate height (flatten), ``width_m`` the
-    full width (ribbon)."""
+class Shape:
+    """One feature: ``pts`` its ring (open) or line, ``z`` a height per
+    point (``()``: a pad whose level is ours to pick), ``z2`` the second
+    height per point (a wall's ``foot``, a portal's ``roof``, a deck's
+    ``under``)."""
 
     kind: str
-    rings: tuple[tuple[tuple[float, ...], ...], ...]
-    z_m: float
-    width_m: float
-    falloff_m: float
-    layer: int
-    order: int
+    structure: int
+    n: int
+    pts: tuple[tuple[float, float], ...]
+    z: tuple[float, ...] = ()
+    z2: tuple[float, ...] = ()
+    low: str = ""
+    thickness_m: float = 0.0
+    flush: bool = False
+    meets: str = ""
 
-    def bounds(self) -> tuple[float, float, float, float]:
-        xs = [p[0] for r in self.rings for p in r]
-        ys = [p[1] for r in self.rings for p in r]
-        return (min(xs), min(ys), max(xs), max(ys))
+    @property
+    def polygon(self):
+        """The plan of a pad, floor or deck."""
+        p = Polygon(self.pts)
+        return p if p.is_valid else p.buffer(0.0)
 
-    def reach_m(self) -> float:
-        """How far past its own points the feature shapes ground."""
-        return self.width_m / 2.0 + self.falloff_m
+    @property
+    def line(self) -> LineString:
+        return LineString(self.pts)
 
+    def at(self, xy, second: bool = False) -> np.ndarray:
+        """The authored heights (``second``: of :attr:`z2`) at points ``xy``."""
+        q = np.asarray(xy, float).reshape(-1, 2)
+        z = np.asarray(self.z2 if second else self.z, float)
+        p = np.asarray(self.pts, float)
+        if self.kind in ("pad", "floor", "deck"):
+            if float(z.max() - z.min()) == 0.0:
+                return np.full(len(q), float(z[0]))
+            c = p.mean(axis=0)
+            g, *_ = np.linalg.lstsq(np.c_[p - c, np.ones(len(p))], z, rcond=None)
+            return np.c_[q - c, np.ones(len(q))] @ g
+        s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+        return np.interp(shapely.line_locate_point(self.line, shapely.points(q)), s, z)
 
-class Metric:
-    """A local metric plane about ``(lon0, lat0)``: ``xy(lon, lat)`` in
-    metres (equirectangular; the blend over an airport needs no more)."""
+    def low_strip(self, width: float):
+        """The plan ``width`` wide along a wall on its low side."""
+        return self.line.buffer(width if self.low == "left" else -width, single_sided=True,
+                                join_style="mitre")
 
-    def __init__(self, lon0: float, lat0: float) -> None:
-        self.lon0, self.lat0 = float(lon0), float(lat0)
-        self.kx = _M_PER_DEG * math.cos(math.radians(self.lat0))
-
-    def xy(self, lon: _t.Any, lat: _t.Any) -> tuple[np.ndarray, np.ndarray]:
-        return ((np.asarray(lon, dtype=float) - self.lon0) * self.kx,
-                (np.asarray(lat, dtype=float) - self.lat0) * _M_PER_DEG)
-
-
-def _smooth(s: np.ndarray) -> np.ndarray:
-    s = np.clip(s, 0.0, 1.0)
-    return s * s * (3.0 - 2.0 * s)
-
-
-def _weight(d_past_core: np.ndarray, falloff_m: float) -> np.ndarray:
-    """1 inside the core (``d <= 0``), a smoothstep to 0 at the falloff."""
-    w = np.zeros_like(d_past_core)
-    w[d_past_core <= 0.0] = 1.0
-    if falloff_m > 0.0:
-        band = (d_past_core > 0.0) & (d_past_core < falloff_m)
-        w[band] = _smooth(1.0 - d_past_core[band] / falloff_m)
-    return w
-
-
-def _flatten(f: Feature, m: Metric, x: np.ndarray, y: np.ndarray
-             ) -> tuple[np.ndarray, np.ndarray]:
-    import shapely
-    rings = [np.column_stack(m.xy([p[0] for p in r], [p[1] for p in r])) for r in f.rings]
-    poly = shapely.Polygon(rings[0], rings[1:])
-    if not poly.is_valid:
-        poly = shapely.make_valid(poly)
-    inside = shapely.contains_xy(poly, x, y)
-    d = np.zeros_like(x)
-    out = ~inside
-    if out.any() and f.falloff_m > 0.0:
-        d[out] = shapely.distance(poly, shapely.points(x[out], y[out]))
-    elif out.any():
-        d[out] = np.inf
-    return np.full_like(x, f.z_m), _weight(d, f.falloff_m)
+    def triangles(self, polygon=None, second: bool = False) -> np.ndarray:
+        """``(n, 3, 3)`` corners of the plane over ``polygon`` (its own)."""
+        tris = shapely.get_parts(shapely.constrained_delaunay_triangles(
+            self.polygon if polygon is None else polygon))
+        if not len(tris):
+            return np.zeros((0, 3, 3))
+        xy = shapely.get_coordinates(tris).reshape(len(tris), -1, 2)[:, :3]
+        return np.dstack([xy, self.at(xy, second).reshape(len(tris), 3)])
 
 
-def _ribbon(f: Feature, m: Metric, x: np.ndarray, y: np.ndarray
-            ) -> tuple[np.ndarray, np.ndarray]:
-    line = f.rings[0]
-    px, py = m.xy([p[0] for p in line], [p[1] for p in line])
-    pz = np.array([p[2] for p in line], dtype=float)
-    best_d = np.full_like(x, np.inf)
-    best_z = np.full_like(x, np.nan)
-    for k in range(len(line) - 1):
-        ax, ay, bx, by = px[k], py[k], px[k + 1], py[k + 1]
-        dx, dy = bx - ax, by - ay
-        ll = dx * dx + dy * dy
-        t = (np.zeros_like(x) if ll <= 0.0
-             else np.clip(((x - ax) * dx + (y - ay) * dy) / ll, 0.0, 1.0))
-        d = np.hypot(x - (ax + t * dx), y - (ay + t * dy))
-        closer = d < best_d
-        best_d[closer] = d[closer]
-        best_z[closer] = pz[k] + t[closer] * (pz[k + 1] - pz[k])
-    return best_z, _weight(best_d - f.width_m / 2.0, f.falloff_m)
+@_dc.dataclass(frozen=True)
+class DsfRows:
+    """One DSF of the pack: its sha256, how many placement rows and
+    ``OBJECT_MSL`` rows its dump has, and per structure the runs
+    ``(first, last)`` of rows that move with it."""
+
+    sha256: str
+    rows: int
+    msl_rows: int
+    fixed: _t.Mapping[int, tuple[tuple[int, int], ...]]
 
 
-_SHAPES = {"flatten": _flatten, "ribbon": _ribbon}
+@_dc.dataclass(frozen=True)
+class Ground:
+    """A pack's authored ground (schema 2)."""
 
+    path: str
+    sha256: str
+    converter: str
+    shapes: tuple[Shape, ...]
+    objects: _t.Mapping[str, DsfRows]
+    #: what the planar stage could not give as the file states it
+    notes: tuple[str, ...] = ()
 
-def compose(features: _t.Iterable[Feature], lon: _t.Any, lat: _t.Any,
-            base: _t.Any) -> tuple[np.ndarray, np.ndarray]:
-    """THE AUTHORED SURFACE at points ``(lon, lat)`` over the ground
-    ``base`` there: each feature, in composition order, blends its height
-    over what lies below by its weight.  Returns ``(z, core)``: ``core``
-    is True where the top-most shaping feature holds the point at full
-    weight (its height is the author's, whatever ``base`` is)."""
-    lon = np.atleast_1d(np.asarray(lon, dtype=float))
-    lat = np.atleast_1d(np.asarray(lat, dtype=float))
-    z = np.array(np.broadcast_to(np.asarray(base, dtype=float), lon.shape))
-    core = np.zeros(lon.shape, dtype=bool)
-    feats = tuple(features)
-    if not feats or not lon.size:
-        return z, core
-    m = Metric(float(np.mean(lon)), float(np.mean(lat)))
-    for f in feats:
-        reach_deg = f.reach_m() / (m.kx or _M_PER_DEG) + 1e-9
-        x0, y0, x1, y1 = f.bounds()
-        near = ((lon >= x0 - reach_deg) & (lon <= x1 + reach_deg)
-                & (lat >= y0 - f.reach_m() / _M_PER_DEG - 1e-9)
-                & (lat <= y1 + f.reach_m() / _M_PER_DEG + 1e-9))
-        if not near.any():
-            continue
-        x, y = m.xy(lon[near], lat[near])
-        fz, w = _SHAPES[f.kind](f, m, x, y)
-        sub = z[near]
-        ok = w > 0.0
-        sub[ok] = sub[ok] + w[ok] * (fz[ok] - sub[ok])
-        full = w >= 1.0
-        sub[full] = fz[full]                   # the author's, whatever lies below
-        z[near] = sub
-        c = core[near]
-        c[ok] = w[ok] >= 1.0
-        core[near] = c
-    return z, core
+    def of(self, *kinds: str) -> tuple[Shape, ...]:
+        return tuple(s for s in self.shapes if s.kind in kinds)
+
+    def ground(self) -> tuple[Shape, ...]:
+        """The pads and floors whose height the file states."""
+        return tuple(s for s in self.of("pad", "floor") if s.z)
+
+    def moving(self) -> tuple[int, ...]:
+        """The structures with a height: each has one shift."""
+        return tuple(sorted({s.structure for s in self.shapes if s.z}))
+
+    @property
+    def plan(self):
+        """The union of every pad, floor and deck: where the DEM is not the
+        ground this airport stands on."""
+        return shapely.union_all([s.polygon for s in self.of("pad", "floor", "deck")])
+
+    def rings(self) -> list[tuple[tuple[float, float], ...]]:
+        """The outer rings of :attr:`plan`."""
+        return [tuple(p.exterior.coords) for p in shapely.get_parts(self.plan)]

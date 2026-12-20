@@ -52,6 +52,7 @@ from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
+from ..airport.object_floor import AUTHORED, UNDER_DECK
 
 __all__ = ["GEN", "object_floor_pins"]
 
@@ -86,7 +87,9 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         for h in getattr(f, "holes", ()) or ():
             vs.update(planar.ring_vertices(h))
     rows: list[Row] = []
-    for fid, vs in sorted(by_floor.items()):
+    paved = set(airside_paved_roles(law)) | {"runway", "runway_crossing"}
+    done: set[int] = set()
+    for fid, vs in sorted(by_floor.items(), key=lambda r: (floors[r[0]].kind == UNDER_DECK, r[0])):
         fl = floors[fid]
         clearance = fl.cut_clearance(law_clearance)       # a deck stack's: 0 (#1971 v2 §3.1)
         ids = sorted(vs)
@@ -95,6 +98,9 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         src = Source(GEN, "owner 2026-11-06T00:07Z (#1903): the trench object's own floor "
                      "is the cut over its whole footprint; RULINGS 2026-11-06d (4): the cut "
                      f"{clearance:g} m beneath it", (fid, fl.object_id))
+        if fl.kind in (AUTHORED, UNDER_DECK):
+            rows += _authored_pins(planar, fl, ids, zs - clearance, paved, done, src)
+            continue
         for v, z in zip(ids, zs.tolist(), strict=True):
             if z == z:                      # nan: no face within reach
                 rows.append(Pin(v, float(z) - clearance, src))
@@ -106,6 +112,25 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         got = _rim_pins(planar, floors[fid], own[fid], sorted(vs - pinned), keep, law, bands)
         pinned.update(r.v for r in got)
         rows.extend(got)
+    return rows
+
+
+def _authored_pins(planar: PlanarMap, fl, ids: list[int], zs, paved: _t.Collection[str],
+                   done: set[int], src: Source) -> list[Row]:
+    """The pins of one face of a pack's authored ground at its moved heights
+    ``zs`` (owner 2026-12-20): none at a vertex airside pavement carries --
+    there only a contact acts (``constraints/water_deck``) -- and one per
+    vertex two faces share.  Under a deck with no floor of the file the
+    height is a ceiling: the ground stays where it is already lower."""
+    rows: list[Row] = []
+    for v, z in zip(ids, zs.tolist(), strict=True):
+        vx = planar.vertices[v]
+        if v in done or z != z or any(planar.faces[f].role in paved for f in vx.incident_faces):
+            continue
+        if fl.kind == UNDER_DECK and vx.dem_z is not None:
+            z = min(z, float(vx.dem_z))
+        done.add(v)
+        rows.append(Pin(v, float(z), src))
     return rows
 
 

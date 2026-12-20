@@ -46,6 +46,7 @@ from .shapes import ShapeStats, build_shapes
 from .weld import WeldStats
 from .basins import RUNWAY_FAMILY, BasinStats, build_basins, read_objects
 from .object_floor_cells import (
+    authored_ground_cells,
     decks_frame_off,
     floor_mouths,
     not_floors,
@@ -300,39 +301,59 @@ def _runouts(classification) -> dict[str, tuple]:
     return out
 
 
-def build(airport: Airport, classification: Classification, law: Law,
-          grid_m: float | None = None, objects_out: list | None = None,
-          cache=None, objects=None, object_report=None,
-          rim_diagnostics: bool = False) -> tuple[PlanarMap, BuildStats]:
-    """The planar map for ``airport`` under ``law``, validated.
-    ``objects_out``, when given, receives ``[objects, cache]`` — the
-    placed objects read here and their parsed geometry — so the emit
-    stage's re-bake plan (``emit/rebake.py``) reads the pack ONCE.
+class _Cuts(_t.NamedTuple):
+    """What stands in the ground before the arrangement: the airport and the
+    classification as cut, the structures of every kind and their stats."""
 
-    ``objects`` / ``object_report``, when given, are the pack ALREADY READ
-    at load (owner RULINGS 2026-09-11j; spec §11a (3): the pack partition
-    is a load-stage input, so the objects are read before ``classify``) —
-    passing them keeps "the pack is read ONCE" true now that the first
-    reader is upstream of this stage.
+    airport: _t.Any
+    classification: _t.Any
+    objects: _t.Sequence = ()
+    tunnels: _t.Sequence = ()
+    basins: _t.Sequence = ()
+    floors: _t.Sequence = ()
+    decks: _t.Sequence = ()
+    held_back: _t.Sequence = ()
+    bridges: _t.Sequence = ()
+    storeys: _t.Sequence = ()
+    level_b: "float | None" = None
+    channels: _t.Sequence = ()
+    overpasses: _t.Sequence = ()
+    free: _t.Sequence = ()
+    bridge_stacks: _t.Sequence = ()
+    walled: tuple = ()
+    wcuts: _t.Sequence = ()
+    survey_deck: _t.Sequence = ()
+    sstats: _t.Any = None
+    bstats: _t.Any = None
+    tstats: _t.Any = None
+    dstats: _t.Any = None
+    rstats: _t.Any = None
+    wstats: _t.Any = None
+    chstats: _t.Any = None
 
-    ``rim_diagnostics`` is handed to ``build_basins`` (owner RULINGS
-    2026-10-04x (2)): the basins' rim readings are notes a BUILD does not
-    make; ``tools/v2_solve_replay.py --rim-diagnostics`` asks for them."""
-    import time as _time
-    t0 = _time.perf_counter()
-    laps = _clocks.Laps()
-    from ..airport import frame_entry as _fe
-    from ..airport.obj8 import ResourceCache
-    cache = cache or ResourceCache(law.tables.structures.basin.min_solid_thickness_m,
-                                   _fe.quantum(law))
-    if objects is None:
-        objects, orep = read_objects(airport, law, cache)
-    else:
-        orep = object_report
-    if objects_out is not None:
-        objects_out[:] = [objects, cache]
-    read_s = _time.perf_counter() - t0
-    laps.lap("objects")
+
+def _authored_cuts(airport: Airport, classification: Classification, law: Law, objects, orep,
+                   ) -> _Cuts:
+    """The ground of a pack that ships it (``airport/authored_ground``, owner
+    2026-12-20): the file's floors, pads, walls and decks, and no bridge,
+    tunnel, cut or basin of our own."""
+    sstats = StructureStats()
+    classification, floors, walled = authored_ground_cells(airport, classification, law,
+                                                           sstats.object_floors)
+    for n in sstats.object_floors:
+        print(f"[{airport.icao}] authored ground: {n}")
+    airport = _dc.replace(airport, authored_ground=_dc.replace(
+        airport.authored_ground, notes=tuple(sstats.object_floors)))
+    return _Cuts(airport, classification, objects, floors=floors, walled=walled, sstats=sstats,
+                 bstats=BasinStats(objects=orep), tstats=TunnelObjectStats(),
+                 dstats=DoorStats(), rstats=SunkenRoadStats(), wstats=WallCorridorStats(),
+                 chstats=ChannelStats())
+
+
+def _pack_cuts(airport: Airport, classification: Classification, law: Law, objects, cache,
+               orep, laps, read_s: float, rim_diagnostics: bool) -> _Cuts:
+    """The structures read off the pack and the map: the cuts, decks, basins
+    and channels :func:`build` grades the airport round."""
     # owner 2026-11-19T13:51Z (RULINGS 2026-11-19m (2)): a pack's walled
     # multi-bridge frame our generated decks take is HIDDEN -- this build
     # reads the pack as if the user had hidden it (``planar/deck_takeover``):
@@ -675,6 +696,51 @@ def build(airport: Airport, classification: Classification, law: Law,
     airport = _dc.replace(airport, deck_stacks=live_stacks(
         getattr(airport, "deck_stacks", ()) or (),
         types.SimpleNamespace(bridge_stacks=bridge_stacks)))
+    return _Cuts(airport, classification, objects, tunnels, basins, floors, decks, held_back,
+                 bridges, storeys, level_b, channels, overpasses, free, bridge_stacks, walled, wcuts,
+                 survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats)
+
+
+def build(airport: Airport, classification: Classification, law: Law,
+          grid_m: float | None = None, objects_out: list | None = None,
+          cache=None, objects=None, object_report=None,
+          rim_diagnostics: bool = False) -> tuple[PlanarMap, BuildStats]:
+    """The planar map for ``airport`` under ``law``, validated.
+    ``objects_out``, when given, receives ``[objects, cache]`` — the
+    placed objects read here and their parsed geometry — so the emit
+    stage's re-bake plan (``emit/rebake.py``) reads the pack ONCE.
+
+    ``objects`` / ``object_report``, when given, are the pack ALREADY READ
+    at load (owner RULINGS 2026-09-11j; spec §11a (3): the pack partition
+    is a load-stage input, so the objects are read before ``classify``) —
+    passing them keeps "the pack is read ONCE" true now that the first
+    reader is upstream of this stage.
+
+    ``rim_diagnostics`` is handed to ``build_basins`` (owner RULINGS
+    2026-10-04x (2)): the basins' rim readings are notes a BUILD does not
+    make; ``tools/v2_solve_replay.py --rim-diagnostics`` asks for them."""
+    import time as _time
+    t0 = _time.perf_counter()
+    laps = _clocks.Laps()
+    from ..airport import frame_entry as _fe
+    from ..airport.obj8 import ResourceCache
+    cache = cache or ResourceCache(law.tables.structures.basin.min_solid_thickness_m,
+                                   _fe.quantum(law))
+    if objects is None:
+        objects, orep = read_objects(airport, law, cache)
+    else:
+        orep = object_report
+    if objects_out is not None:
+        objects_out[:] = [objects, cache]
+    read_s = _time.perf_counter() - t0
+    laps.lap("objects")
+    cuts = (_authored_cuts(airport, classification, law, objects, orep)
+            if getattr(airport, "authored_ground", None) is not None
+            else _pack_cuts(airport, classification, law, objects, cache, orep, laps, read_s,
+                            rim_diagnostics))
+    (airport, classification, objects, tunnels, basins, floors, decks, held_back,
+     bridges, storeys, level_b, channels, overpasses, free, bridge_stacks, walled, wcuts,
+     survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats) = cuts
     laps.lap("stacks")
     _pulse.tick("building the planar arrangement")
     # spec one-seat-b2b C4 (RULINGS 2026-12-04a (0)): the seat's groups and
@@ -843,6 +909,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                    withheld_rings=tuple(tuple(tuple(q) for q in d.ring) for d in held_back),
                    water_decks=tuple(getattr(airport, "water_decks", ()) or ()),
                    wing_cuts=tuple(wcuts), walled_cuts=walled,
+                   authored_ground=getattr(airport, "authored_ground", None),
                    terrain_edges=tuple(tuple(ln.coords) for ln in arr.terrain_edges),
                    seam_band_rings=tuple(tuple(b.exterior.coords)
                                          for b in arr.seam_bands),

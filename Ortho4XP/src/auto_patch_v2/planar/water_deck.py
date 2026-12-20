@@ -23,7 +23,7 @@ from ..airport.water_deck import MIN_WATER_SHARE, land_reader, water_share
 from ..geom.parts import line_parts
 from .cell_knife import knife_cells
 
-__all__ = ["MARK", "cut_water_decks", "keep_off"]
+__all__ = ["MARK", "cut_water_decks", "keep_off", "lines_off"]
 
 #: the evidence mark of a cut cell (``overlay._ridges_off_cuts``: the runway
 #: ridge is trimmed there)
@@ -43,6 +43,19 @@ def keep_off(classification, decks: _t.Sequence):
     have = set(classification.keepouts)
     new = [r for r in (tuple(tuple(p) for p in d.ring) for d in decks) if r not in have]
     return _dc.replace(classification, keepouts=(*classification.keepouts, *new))
+
+
+def lines_off(cut_lines: _t.Sequence, knife) -> list:
+    """``cut_lines`` (centrelines) less their stretches over ``knife``."""
+    lines = []
+    for c in cut_lines:
+        ln = LineString(c.points) if len(c.points) >= 2 else None
+        if ln is None or not ln.intersects(knife):
+            lines.append(c)
+            continue
+        lines += [_dc.replace(c, points=tuple(q.coords))
+                  for q in line_parts(ln.difference(knife)) if q.length >= _MIN_LINE_M]
+    return lines
 
 
 def cut_water_decks(classification, airport, law) -> tuple[_t.Any, list[str]]:
@@ -65,14 +78,7 @@ def cut_water_decks(classification, airport, law) -> tuple[_t.Any, list[str]]:
              or water_share(Polygon(c.ring, c.holes).buffer(0.0), land) < MIN_WATER_SHARE]
     cells = [_dc.replace(c, id=i) for i, c in enumerate(cells)]
     n_wet -= len(cells)
-    lines = []
-    for c in classification.cut_lines:
-        ln = LineString(c.points) if len(c.points) >= 2 else None
-        if ln is None or not ln.intersects(knife):
-            lines.append(c)
-            continue
-        lines += [_dc.replace(c, points=tuple(q.coords))
-                  for q in line_parts(ln.difference(knife)) if q.length >= _MIN_LINE_M]
+    lines = lines_off(classification.cut_lines, knife)
     # a runway in two pieces is one runway: each keeps its id
     cells = [_dc.replace(c, ref=c.ref.split("#")[0]) if c.role in _RUNWAY and c.evidence.get(MARK)
              else c for c in cells]

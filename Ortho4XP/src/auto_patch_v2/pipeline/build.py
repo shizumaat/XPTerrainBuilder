@@ -193,6 +193,15 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     # edit that makes the partition cache below miss
     from ..airport.file_readings import FileReadings as _Files, folder_for as _ffolder
     ocache.files = _Files(_ffolder(airport, inputs.mod_cache_root), law, write=write_cache)
+    if airport.authored_ground is not None:
+        # owner 2026-12-20: the file states the ground and every object's
+        # place (``airport/authored_ground``): nothing is read or partitioned
+        from ..planar.basins import read_objects as _none
+        objects, report = _none(_dc.replace(airport, dsf_objects=()), law, ocache)
+        _say("  [partition] none: the pack ships its authored ground", out)
+        return {"airport": airport, "ocache": ocache, "objects": objects, "report": report,
+                "partition": None, "groups": None, "clusters": (), "cache": "OFF",
+                "wall": {"total": time.perf_counter() - t}, "pool": {}}
     # THE PACK PARTITION IS A LOAD-STAGE INPUT (owner RULINGS 2026-09-11j;
     # spec §11a (3)).  The pad law needs the pack's BODIES, FEET and
     # ABUTMENTS, and the pads are minted inside ``classify`` — so the pack
@@ -417,13 +426,6 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     airport = _dc.replace(airport, terrain_decks=tuple(
         o.terrain_fit for o in pack_objects if getattr(o, "terrain_fit", None) is not None))
     _say("  " + _terrain_shaped.log_line(icao, airport.terrain_decks), out)
-    # owner 2026-12-16: the pack's authored ground (its shipped terraforming)
-    from ..airport import authored_ground as _authored
-    _pack_root = getattr(airport.pack, "pack_root", "")
-    if _authored.pack_has_ground(_pack_root):
-        airport = _dc.replace(airport, authored_ground=_authored.read(
-            _authored.path_in(_pack_root)))
-        _say("  " + _authored.log_line(icao, airport.authored_ground), out)
     # owner RULINGS 2026-11-13i: the terrain models' origin sets
     from ..airport import terrain_model as _terrain_model
     airport = _dc.replace(airport, terrain_models=tuple(
@@ -694,7 +696,6 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     _ps = pack_stage(icao, airport, law, inputs, lrep, out)
     airport, ocache = _ps["airport"], _ps["ocache"]
     pack_objects, pack_report = _ps["objects"], _ps["report"]
-    _part, _groups = _ps["partition"], _ps["groups"]
     wall["partition"] = _ps["wall"]["total"]
     # spec 2123 B (RULINGS 2026-11-16y): a mapped road bridge the pack only
     # drapes as pavement is generated as an X-Plane road, its span out of
@@ -807,8 +808,10 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         if _s1_early is not None:
             _s1_early.rebind(ap)
             _s1_early.hand_anchors(pm_ch)
+            _s1_d0.kw["authored_shift"] = pm_ch.authored_shift     # the late derives' own
             return
-        d = Deriver(ap, law, inputs, pack, cache=fc, common=_fc_in, heartbeat=_s1_hb)
+        d = Deriver(ap, law, inputs, pack, cache=fc, common=_fc_in, heartbeat=_s1_hb,
+                    authored_shift=pm_ch.authored_shift)
         _s1_box.update(derive=d, ahead=_s1_ahead.start(
             cl, d, pm_ch, out=lambda m: _say(f"[{icao}] {m}", out)))
     _t_main = time.perf_counter()
@@ -916,7 +919,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
             _ahead.close()
         derive, _ahead = Deriver(
             airport, law, inputs, pack, cache=fc, common=_fc_in,
-            heartbeat="stage 1 on the ribbon-free map: shapes and constraints"), None
+            heartbeat="stage 1 on the ribbon-free map: shapes and constraints",
+            authored_shift=pm.authored_shift), None
     try:
         _s1 = (stage_one_problem(cl, derive, pm.registries, full=pm) if _ahead is None else
                stage_one_problem(cl, _ahead.bind(pm), pm.registries, full=pm,

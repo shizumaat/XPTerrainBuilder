@@ -475,6 +475,16 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # heights the pavement cannot join within grade -- the same path
     from ..constraints.group_seat import warnings_of as _seat_warnings
     report["warnings"] += _seat_warnings((design_rep.reach_seed or {}).get("group_seat"))
+    # owner 2026-12-20: the pack's authored ground, each structure's shift and
+    # what the pavement could not meet (``constraints/authored_ground.record``)
+    from ..constraints import authored_ground as _authored
+    _ag = _authored.record(pm, sol.z, law, airport.frame.transformers()[1])
+    if _ag is not None:
+        pub["authored_ground"] = report["authored_ground"] = _ag
+        report["warnings"] += _authored.lines(_ag)
+        out(f"[{icao}] authored ground: {len(_ag['unmet'])} place(s) at airside contacts off "
+            f"their height, {len(_ag['road_contacts_no_road'])} road contact(s) with no road, "
+            f"{len(_ag['authored_portal_no_deck'])} authored_portal_no_deck")
     from .publication import gap_pieces, late_stage, pad_touch
     _gap_records = gap_pieces(cl.cells)
     if _gap_records:

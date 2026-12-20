@@ -53,6 +53,7 @@ class World:
     root: Path
     lines: list
     airport: object
+    out: Path
 
     @property
     def pm(self):
@@ -118,7 +119,7 @@ def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=Non
                     elevation_root="", mod_cache_root=str(cache or tmp / "mod"),
                     dem_frame="authored", dsf_dump_path={(10, 20): str(dump)})
     res = run_build(ICAO, inputs, tmp / "out", Config(verify=verify), out=lines.append)
-    return World(res, doc, p, lines, got["airport"])
+    return World(res, doc, p, lines, got["airport"], tmp / "out")
 
 
 def box(to_xy, north=10.0008):

@@ -1825,7 +1825,7 @@ def _edited_text(text: str, composed: PlacementPlan, omit: _t.Sequence,
     move the rows still drawing a swapped object — a split body of one
     stays the pack's — and last the rows still naming a vendor object
     with a malformed light name our repaired copy (#1978; the copies
-    written are returned)."""
+    written are returned).  A ``rows_only`` plan takes no health repair."""
     edited_rows = ({c.index for c in composed.conversions}
                    | {s.placement.index for s in composed.splits}
                    | {m.index for m in getattr(composed, "msl_seats", ())})
@@ -1833,14 +1833,15 @@ def _edited_text(text: str, composed: PlacementPlan, omit: _t.Sequence,
         text.splitlines(keepends=True), optimise, edited_rows)
     edited = edit_dump(text, composed, engine_version, also_drop,
                        pack_root=pack_root)
-    edited, polys = _ph.repair_polygons(edited)
+    edited, polys = (edited, None) if composed.rows_only else _ph.repair_polygons(edited)
     omitted: dict[str, int] = {}
     if omit:
         edited, omitted = _pa.omit_definitions(edited, omit)
     edited, unused = _pa.omit_definitions(edited, _pa.unused_definitions(
         edited, keep={m.path for m in _pa.unused_definitions(text)}))
     edited, swapped = _po.apply_rows(edited, optimise)
-    edited, lights, fixed = _ph.repair_objects(edited, pack_root)
+    edited, lights, fixed = ((edited, {}, []) if composed.rows_only
+                             else _ph.repair_objects(edited, pack_root))
     return (edited, omitted, unused, optimised, swapped,
             _ph.Health(polys, lights), fixed)
 

@@ -111,6 +111,9 @@ REMEDIES = {
     "pack": "Update, repair or disable that scenery pack, then build the "
             "tile again.",
     "report": "{Report}.",
+    # a converted pack whose terrain file is of another export (2026-12-20)
+    "pack_export": "Export the scenery pack again, then build the tile "
+                   "again.",
     # the per-pack control both apps show in "Modified airports"
     "restore_pack": "Use Revert to default for that scenery pack (under "
                     "Modified airports), or reinstall it.",
@@ -256,6 +259,13 @@ CATALOGUE = {
         "the buildings of {airports} were not fitted to its new ground.",
         "{pack} could not be updated for this tile, so its objects may "
         "float or sink there.", "retry", severity="degraded"),
+    # a pack that ships its authored ground (``msfs_terrain.geojson``,
+    # owner 2026-12-20) whose file contradicts itself or the pack's DSF:
+    # nothing of the pack is written
+    "pack_ground_mismatch": Entry(
+        "the ground file of {airports} does not match its scenery pack.",
+        "{pack} was exported again or changed without its terrain file, so "
+        "the app could not place the airport on it.", "pack_export"),
     "pack_write_failed": Entry(
         "objects for {airports} could not be updated.",
         "The app could not safely rewrite the file of {pack}.", "pack"),
@@ -516,6 +526,7 @@ EXCEPTION_CODES = {
     # scenery packs
     "PackDumpStale": "pack_dump_stale",
     "DsfToolError": "pack_dump_failed",
+    "AuthoredGroundError": "pack_ground_mismatch",
     # the overlay step (#2021): its ``failure_code`` names the cause
     "_OverlayFailure": "overlay_tool_failed",
     "BackupUnproven": "pack_write_failed",

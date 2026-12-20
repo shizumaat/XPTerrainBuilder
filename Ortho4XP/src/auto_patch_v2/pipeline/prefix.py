@@ -40,7 +40,8 @@ from .constraint_records import constraints_stage, strips_stage
 from .planar_report import say_planar
 from .shapes import shape_stage
 
-__all__ = ["authored_shifts", "PackRead", "PrefixRecord", "Deriver", "run_prefix", "classified_land"]
+__all__ = ["authored_shifts", "PackRead", "PrefixRecord", "Deriver", "run_prefix",
+           "classified_land"]
 
 
 class PackRead(_t.NamedTuple):
@@ -306,6 +307,7 @@ def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:
     import json
     import os
 
+    from ..airport.authored_ground import SHIFT_RECORD
     from ..airport.file_readings import folder_for
     from ..law.witness import value_digest
     from .stage_code import runtime_digests
@@ -317,7 +319,7 @@ def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:
         g.sha256, sorted((n, d.sha256) for n, d in g.objects.items()), value_digest(law.tables),
         law.ruleset_key, runtime_digests().get("channels"), got.facts["inputs"],
         sorted((k, round(v, 2)) for k, v in got.terrain.items())]).encode()).hexdigest()
-    path = os.path.join(folder, f"o4_authored_shift_{airport.icao}.json")
+    path = os.path.join(folder, SHIFT_RECORD.format(airport.icao))
     os.makedirs(folder, exist_ok=True)
     with _lock.hold_file_lock(path):
         try:

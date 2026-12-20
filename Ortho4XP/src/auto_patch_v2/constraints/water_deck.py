@@ -29,7 +29,7 @@ from ..model.planar import PlanarMap
 from ..model.structures import DeckAnchor
 from .geometry import project_to_chain
 
-__all__ = ["anchors", "contact_lines"]
+__all__ = ["anchors"]
 
 #: a vertex stands on the landfall within this (m): the arrangement's grid
 _ON_LINE_M = 0.6
@@ -57,7 +57,7 @@ def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]]
     vertices, the pinned one the ridge's own) and the others'."""
     lines = [(d.object_id, f"W{k}", fall.line, False) for d in
              getattr(pm, "water_decks", ()) or () for k, fall in enumerate(d.landfalls)]
-    lines += contact_lines(pm)
+    lines += _contact_lines(pm)
     if not lines:
         return ()
     air = rolled_on_roles(law) | set(_RUNWAY)
@@ -84,7 +84,7 @@ def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]]
     return tuple(out)
 
 
-def contact_lines(pm: PlanarMap) -> list[tuple[str, str, tuple, bool]]:
+def _contact_lines(pm: PlanarMap) -> list[tuple[str, str, tuple, bool]]:
     """``(structure, contact, line, True)`` per airside contact of the pack's
     authored ground, its line at its shifted heights; none before the shift
     is on the map."""

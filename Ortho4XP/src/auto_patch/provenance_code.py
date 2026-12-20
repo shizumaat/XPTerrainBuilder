@@ -296,7 +296,6 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "O4_Airport_Rank",
     "O4_Airport_Utils",
     "O4_Authenticated_Sessions",
-    "O4_Authored_Ground_DEM",
     "O4_Bank_Annulus",
     "O4_Bathymetry_Band",
     "O4_Bathymetry_Coarse",

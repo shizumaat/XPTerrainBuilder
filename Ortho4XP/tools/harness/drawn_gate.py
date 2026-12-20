@@ -307,11 +307,12 @@ def gate(args):
     if card is not None:
         card["object_defs"] = OBS.object_defs_of(os.path.dirname(patch), args.icao)
         rep["scorecard"] = card
-    # owner 2026-12-16: a pack shipping its authored ground -- the drawn
-    # ground under its kept objects against the author's
+    # owner 2026-12-20: a pack shipping its authored ground -- the drawn
+    # ground on its pads and floors against their moved heights
     from drawn_authored import authored_layer
     _root = rep["objects"].get("pack_root")
-    _authored = authored_layer(_root, lambda x, y: DC.mesh_z(sampler, x, y)) if _root else None
+    _authored = (authored_layer(_root, patch + ".axes.json",
+                                lambda x, y: DC.mesh_z(sampler, x, y)) if _root else None)
     if _authored is not None:
         rep["authored"] = _authored
     _agp_joins(rep, tile, sampler,

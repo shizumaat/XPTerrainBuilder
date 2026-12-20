@@ -236,7 +236,7 @@ def authored_cuts(airport, law, ground, plans: _t.Sequence, floors: _t.Sequence
     band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     walls = ground.of("wall")
     tree = STRtree([s.low_strip(band) for s in walls])
-    out, done = [], set()
+    out, done, folded = [], set(), []
     for (_s, _k, q), fl in zip(plans, floors, strict=False):
         ccw = LineString(shapely.orient_polygons(Polygon(q.exterior)).exterior)
         faces = []
@@ -252,7 +252,14 @@ def authored_cuts(airport, law, ground, plans: _t.Sequence, floors: _t.Sequence
             if s.low != "left":
                 high = high.reverse()
             pts = tuple(high.coords)
-            low = high.offset_curve(max(s.thickness_m, thin), join_style="mitre")
+            low = next((ln[0] for join in ("mitre", "bevel") if len(ln := line_parts(
+                high.offset_curve(max(s.thickness_m, thin), join_style=join))) == 1), None)
+            if low is None or low.length <= s.thickness_m:
+                lat, lon = airport.frame.transformers()[1](*pts[len(pts) // 2])
+                folded.append(f"authored_wall_folded: {high.length:.1f} m of wall of structure "
+                              f"{s.structure} at {lat:.6f},{lon:.6f} turns back on itself within "
+                              f"its own thickness: drawn as the floor's edge, not as a wall")
+                continue
             t0, t1 = (float(ccw.project(Point(p))) for p in (pts[0], pts[-1]))
             faces.append(CutFace(t0, t1, pts[0] == pts[-1], pts, tuple(low.coords), pts,
                                  s.thickness_m, s.thickness_m, crest=tuple(
@@ -263,7 +270,7 @@ def authored_cuts(airport, law, ground, plans: _t.Sequence, floors: _t.Sequence
                                  tuple(ccw.coords)[:-1], tuple(faces)))
     left = [s for i, s in enumerate(walls) if i not in done]
     notes = [f"{len(done)} wall(s) on {len(out)} face(s)"] + (
-        [f"{len(left)} wall(s) whose low side is our ground"] if left else [])
+        [f"{len(left)} wall(s) whose low side is our ground"] if left else []) + folded
     return tuple(out), notes
 
 

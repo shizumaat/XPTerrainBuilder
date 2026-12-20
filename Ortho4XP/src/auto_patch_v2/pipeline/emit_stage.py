@@ -273,15 +273,17 @@ def post_solve(icao: str, pm, law: Law, airport, sol, cs, design_rep, tt_rep, fv
 
 
 def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
-                 osm_witness: str = "", osm_content: str = "") -> dict[str, str]:
+                 osm_witness: str = "", osm_content: str = "",
+                 shifts: _t.Mapping[int, float] | None = None) -> dict[str, str]:
     """THE HEADER every patch write applies over the rendered body (spec
     §4b.6: applied on every write, the emit record served or not): the
     pack's provenance, the borrowed apt.dat's stamp, the OSM feeds' witness
     (``o4_osm``, the load's ``osm.feed_witness``; #880 — omitted when the
     build read no OSM root) and the CONTENT of the ways it read in the
     airport's box (``o4_osm_content``, ``osm_content.docs_content``;
-    #2050), and the hosting tile build's ``header_extra`` freshness
-    stamps."""
+    #2050), the digest of the authored ground's ``shifts``
+    (``o4_authored_shift``; omitted without them), and the hosting tile
+    build's ``header_extra`` freshness stamps."""
     header = {"o4_apt_dat": airport.pack.apt_dat_path,
               "o4_pack": airport.pack.name,
               # §44 (4): the Global Airports apt.dat this patch
@@ -293,6 +295,9 @@ def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
         header["o4_osm"] = osm_witness
     if osm_content:
         header["o4_osm_content"] = osm_content
+    if shifts:
+        from ..airport.authored_ground import shift_digest
+        header["o4_authored_shift"] = shift_digest(shifts)
     header.update(header_extra or {})
     return header
 
@@ -387,7 +392,8 @@ def emit(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     rec = run() if record is None else record(run)
     paths, pieces = install(icao, rec, patch_header(airport, header_extra,
                                                     getattr(lrep, "osm_witness", ""),
-                                                    getattr(lrep, "osm_content", "")),
+                                                    getattr(lrep, "osm_content", ""),
+                                                    pm.authored_shift),
                             out_dir, report,
                             wall, out, t)
     return paths, pieces, rec, (live[0] if live else None)
@@ -483,9 +489,7 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     if _ag is not None:
         pub["authored_ground"] = report["authored_ground"] = _ag
         report["warnings"] += _authored.lines(_ag)
-        out(f"[{icao}] authored ground: {len(_ag['unmet'])} place(s) at airside contacts off "
-            f"their height, {len(_ag['road_contacts_no_road'])} road contact(s) with no road, "
-            f"{len(_ag['authored_portal_no_deck'])} authored_portal_no_deck")
+        out(f"[{icao}] {_authored.said(_ag)}")
     from .publication import gap_pieces, late_stage, pad_touch
     _gap_records = gap_pieces(cl.cells)
     if _gap_records:
@@ -650,9 +654,23 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
     # and the tile build's object step builds the plan from the two.
     # A run that kept NO partition cache has nothing to defer onto and
     # plans inline, exactly as before.
+    t = time.perf_counter()
+    if airport.authored_ground is not None:
+        # owner 2026-12-20: the pack's fixed rows move with their structures;
+        # no object of it is seated, so there is nothing to screen
+        from ..airport.authored_ground import seat_rows
+        from ..model.rebake import RebakePlan
+        rows = seat_rows(airport.authored_ground, pm.authored_shift)
+        n = sum(b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"])
+        plan = RebakePlan(icao, airport.pack.name, airport.pack.pack_root, (), (),
+                          {"authored_rows": n}, authored_ground=rows)
+        s = wall["rebake_plan"] = time.perf_counter() - t
+        return Rebaked("plan", f"{icao}.rebake.json", plan.to_json(),
+                       {"counts": dict(plan.counts), "skipped": 0},
+                       (f"[{icao}] rebake plan {s:.2f} s  {n} fixed row(s) of "
+                        f"{len(rows['dsfs'])} DSF(s) move with their structures",), s)
     if not objects_out:
         return None
-    t = time.perf_counter()
     _pulse.tick("the object re-bake screen")
     _plan_args = _rebake_inputs(pm, law, surf, airport, objects_out[0],
                                 agp_report=agp_report, seat_report=seat_report)

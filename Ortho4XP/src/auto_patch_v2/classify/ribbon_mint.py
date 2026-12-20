@@ -109,10 +109,11 @@ def agp_reach(groups, law: Law):
 
 
 def contact_reach(ground):
-    """The road contacts of a pack's authored ground (owner 2026-12-20):
-    where a road meets a structure it is ribboned however far from the
-    aerodrome that is.  Empty without the file."""
-    return unary_union([LineString(s.pts) for s in ground.of("contact") if s.meets == "road"]) \
+    """The contacts of a pack's authored ground (owner 2026-12-20): where a
+    road meets a structure it is ribboned however far from the aerodrome that
+    is (an airside contact our map has only a road at is a road's too).
+    Empty without the file."""
+    return unary_union([LineString(s.pts) for s in ground.of("contact")]) \
         if ground is not None else Polygon()
 
 

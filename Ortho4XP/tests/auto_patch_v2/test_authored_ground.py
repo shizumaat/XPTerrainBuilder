@@ -4,11 +4,13 @@ built end to end on a flat DEM, as shipped and with one thing changed."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 
 import numpy as np
 import pytest
 import shapely
+from auto_patch.dsf_reader import _dsftool_path
 from auto_patch_v2.airport import authored_ground as AG
 from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, pack, sha
 
@@ -156,7 +158,7 @@ def test_no_law_is_broken_and_no_object_rule_acts(world, bare):
     """(7) no airside violation the pack without the file has not; nothing is
     read of its objects; the free pad is a building pad as any."""
     assert _air_rows(world) <= _air_rows(bare)
-    assert world.res.report["rebake_plan"]["counts"]["placements"] == 0
+    assert world.res.report["rebake_plan"]["counts"] == {"authored_rows": 4}
     for r in world.res.constraints.rows():
         if any(str(k).startswith("object_floor:ag") for k in getattr(r.source, "keys", ())):
             assert r.source.generator == "object_floor"
@@ -256,6 +258,26 @@ def test_a_pad_contact_decides_the_shift(patch, tmp_path):
     assert _zs(w, _faces(w, "object_floor:ag2.2"))[-1] == pytest.approx(104.0 + s, abs=0.001)
 
 
+def test_an_airside_contact_on_road_pavement_is_a_road_contact(patch, tmp_path):
+    """Master 2026-12-20: where the map has only road pavement, the floor's
+    level is the road's fixed end and nothing is anchored; on no pavement at
+    all the contact is listed and acts on nothing."""
+    doc = document()
+    n = next(i for i, f in enumerate(doc["features"])
+             if f["properties"].get("meets") == "road")
+    doc["features"][n]["properties"]["meets"] = "airside"
+    doc["features"].append(_feature("contact", 2, [[20.0040, 9.9985, 102.0],
+                                                   [20.0044, 9.9985, 102.0]], meets="airside"))
+    w = build(tmp_path, patch, doc=doc)
+    rec = w.res.report["authored_ground"]
+    assert [r[0] for r in rec["airside_contacts_on_road"]] == [f"1.{n}"], rec
+    assert [r[0] for r in rec["contacts_no_pavement"]] == [f"2.{len(doc['features']) - 1}"]
+    assert rec["unmet"] == rec["road_unmet"] == [] and w.pm.authored_shift[1] == S1
+    on = w.on(next(s.line for s in w.airport.authored_ground.of("contact") if s.n == n),
+              {"service_road"})
+    assert len(on) >= 2 and all(z == pytest.approx(FLOOR, abs=0.005) for z in on.values())
+
+
 def _apt(more: str) -> str:
     from authored_world import FIX
     text = (FIX / "Earth nav data" / "apt.dat").read_text(encoding="utf-8")
@@ -263,16 +285,16 @@ def _apt(more: str) -> str:
                         1)
 
 
-def test_a_tie_takes_the_ground():
-    """(E) structure 2's two routes ask 0 and 2 m of it, at any height between
-    the same: the point of the interval nearest the ground's own fit.
-    Structure 1's one lawful place stays its own."""
+def test_the_ground_comes_before_the_deviation():
+    """(E) the least largest grade is structure 1's; within it structure 2's
+    two routes leave it -8 to 10 m: the height nearest the ground's own fit,
+    not the one its routes deviate least at (0 to 2 m)."""
     from auto_patch_v2.constraints.authored_ground import _lean, _Net
     net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
                np.array([0, 0, 1, 1]), np.full(4, -1), np.arange(4),
                np.array([100.0, 100.0, 1000.0, 1000.0]), np.array([1.5, 1.5, 15.0, 15.0]))
     z = np.array([100.0, 102.0, 100.0, 102.0])
-    for ground, want in ((0.7, 0.7), (3.0, 2.0), (-9.0, 0.0)):
+    for ground, want in ((0.7, 0.7), (3.0, 3.0), (-9.0, -8.0)):
         of, slack, grade = _lean(net, z, {1: 0.0, 2: ground})
         assert of[1] == pytest.approx(1.0, abs=1e-3) and of[2] == pytest.approx(want, abs=1e-3)
         assert slack < 1e-5 and grade == pytest.approx(0.01, abs=1e-6)
@@ -314,6 +336,85 @@ def test_the_thresholds_move_by_the_least_that_serves_the_file(patch, tmp_path):
                if any(w.pm.faces[f].role == "runway" for f in v.incident_faces)
                and abs(v.xy[1] - w.airport.runways[0].ends[1].xy[1]) < 0.5)[1]
     assert float(w.z[at27]) == pytest.approx(FIELD + least, abs=0.03)
+
+
+@pytest.mark.skipif(_dsftool_path() is None, reason="no DSFTool on this machine")
+def test_the_fixed_rows_move_and_nothing_else_changes(world, monkeypatch, tmp_path):
+    """(6) each fixed row at its authored elevation plus its structure's shift
+    in the written DSF (to half a step of the DSF's 1/32 m height
+    grid), every other row as authored; a second write gives the
+    same bytes; the backup is the author's file.  A DSF the file does not
+    number stops the write."""
+    import shutil
+    from types import SimpleNamespace
+
+    import O4_File_Names as FNAMES
+    from auto_patch import object_stage as stage
+    from auto_patch.dsf_reader import ensure_dsf_text_path
+    from auto_patch_v2.airport.authored_ground import AuthoredGroundError
+    from auto_patch_v2.airport.dsf_heights import FINEST_QUANTUM_M
+    from auto_patch_v2.airport.dsf_rows import placement_rows
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.rebake import RebakePlan
+    monkeypatch.setattr(FNAMES, "airport_mod_cache_root", lambda: str(tmp_path / "mod"))
+    root = tmp_path / "Made up"
+    shutil.copytree(world.root, root)
+    plan = RebakePlan.from_json((world.out / "TEST.rebake.json").read_text(encoding="utf-8"))
+    plan = dataclasses.replace(plan, pack_root=str(root))
+    tile, law = SimpleNamespace(lat=10, lon=20, build_dir=str(tmp_path)), Law.for_airport("TEST")
+
+    def rows(path):
+        with open(ensure_dsf_text_path(str(path), str(tmp_path / "dump")), encoding="utf-8") as fh:
+            return [t for _o, _i, t in placement_rows(fh.read().splitlines())]
+
+    def write():
+        half = stage._authored_half(plan, tile)
+        assert half.plan.rows_only and len(half.plan.msl_seats) == 4
+        return stage._write_half(half, law, tile, str(tmp_path), True, False)
+
+    def with_(**kw):
+        return dataclasses.replace(plan, authored_ground={**plan.authored_ground, **kw})
+    was, author = rows(root / DSF), sha(root / DSF)
+    assert write()["packs_written"] == 1
+    first, now, s = sha(root / DSF), rows(root / DSF), world.pm.authored_shift
+    shift = {1: s[2], 2: s[1], 3: s[2], 4: s[2]}
+    for i, (a, b) in enumerate(zip(was, now, strict=True)):
+        assert (a[0], a[1], a[5:]) == (b[0], b[1], b[5:])
+        # the encoder's own position grid (a few centimetres)
+        assert [float(v) for v in b[2:4]] == pytest.approx([float(v) for v in a[2:4]], abs=5e-7)
+        if len(a) > 5:
+            assert float(b[4]) == pytest.approx(
+                float(a[4]) + shift.get(i, 0.0), abs=0.5 * FINEST_QUANTUM_M + 1e-4)
+    assert sha(root / (str(DSF) + ".anchor_bak")) == author != first
+    write()
+    assert sha(root / DSF) == first
+    other = dict(plan.authored_ground["dsfs"])
+    name = DSF.as_posix()
+    other[name] = {**other[name], "sha256": "0" * 64}
+    with pytest.raises(AuthoredGroundError, match="re-export the pack"):
+        stage._authored_half(with_(dsfs=other), tile)
+    other[name] = {**plan.authored_ground["dsfs"][name], "rows": 5}
+    with pytest.raises(AuthoredGroundError, match="6 object rows"):
+        stage._authored_half(with_(dsfs=other), tile)
+    with pytest.raises(AuthoredGroundError, match="on other shifts"):
+        (tmp_path / "mod" / root.name / "o4_authored_shift_TEST.json").write_text(
+            '{"shifts": {"1": 0.5}}', encoding="utf-8", newline="\n")
+        stage._authored_half(plan, tile)
+
+
+def test_the_elevation_mask_reads_the_files_shapes(world, monkeypatch):
+    """Census row 22: the pack's pads, floors and deck are its footprints in
+    the elevation inset's mask, and no object of it is read."""
+    import O4_Airport_Elevation_Insets as INSETS
+    from auto_patch import dsf_reader
+    monkeypatch.setattr(INSETS, "_xplane_root_for_package_footprints", lambda: "X")
+    monkeypatch.setattr(INSETS, "_airport_pack_dsf_paths",
+                        lambda *a, **k: [str(world.root / DSF)])
+    monkeypatch.setattr(dsf_reader, "read_dsf_object_buildings",
+                        lambda *a, **k: pytest.fail("an object was read"))
+    got = INSETS.package_object_footprints((19.9, 9.9, 20.1, 10.1), {})
+    want = world.airport.authored_ground.of("pad", "floor", "deck")
+    assert len(got) == len(want) == 5
 
 
 def test_a_changed_dsf_stops_the_airport(patch, tmp_path):
@@ -358,6 +459,11 @@ def test_two_heights_at_one_place_are_refused(tmp_path):
         AG.read(str(root), Frame(ICAO, (10.0, 20.0), 11).transformers()[0])
     assert "102.00 m at 10.000999,20.001914" in str(e.value)
     assert "105.00 m at 10.000999,20.001914" in str(e.value)
+    # the pavement between them may climb 5 %: 0.064 m over 0.44 m is one height
+    other["geometry"]["coordinates"] = [
+        [x + 0.44 / 109639.0, y, z + 0.064]
+        for x, y, z in doc["features"][8]["geometry"]["coordinates"]]
+    AG.read(str(pack(tmp_path / "near", doc)), Frame(ICAO, (10.0, 20.0), 11).transformers()[0])
 
 
 def test_a_taxi_route_over_a_floor_with_no_deck_is_a_lid(patch, tmp_path):

@@ -697,7 +697,8 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
         getattr(airport, "deck_stacks", ()) or (),
         types.SimpleNamespace(bridge_stacks=bridge_stacks)))
     return _Cuts(airport, classification, objects, tunnels, basins, floors, decks, held_back,
-                 bridges, storeys, level_b, channels, overpasses, free, bridge_stacks, walled, wcuts,
+                 bridges, storeys, level_b, channels, overpasses, free, bridge_stacks,
+                 walled, wcuts,
                  survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats)
 
 

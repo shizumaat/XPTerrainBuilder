@@ -2063,3 +2063,27 @@ def test_a_current_patch_prints_nothing(install, patch_file, monkeypatch):
     seen = _reason_lines(monkeypatch)
     assert install.is_current(patch_file)
     assert seen == []
+
+
+def test_other_recorded_shifts_rebuild_the_patch(install, tmp_path, monkeypatch):
+    """Owner 2026-12-20: a patch of a pack that ships its authored ground
+    carries the digest of the shifts it was built on; the airport built again
+    on others (another tile's build recorded them) rebuilds it."""
+    from auto_patch_v2.airport import authored_ground as _ag
+    patch = install.emit_patch(tmp_path / "KFAKE_auto.patch.osm")
+    folder = tmp_path / "mod" / os.path.basename(os.path.dirname(os.path.dirname(
+        read_patch_source(str(patch))["apt_dat"])))
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(driver.FNAMES, "airport_mod_cache_root", lambda: str(tmp_path / "mod"))
+    record = folder / _ag.SHIFT_RECORD.format("KFAKE")
+    record.write_text('{"shifts": {"1": -0.5, "2": 0.25}}', encoding="utf-8", newline="\n")
+    text = patch.read_text(encoding="utf-8")
+    stamp = _ag.shift_digest({2: 0.25, 1: -0.5})
+    patch.write_text(text.replace(" o4_osm=", f" o4_authored_shift='{stamp}' o4_osm=", 1),
+                     encoding="utf-8", newline="")
+    assert read_patch_source(str(patch))["authored_shift"] == stamp
+    assert install.is_current(patch)
+    record.write_text('{"shifts": {"1": -0.5, "2": 0.3}}', encoding="utf-8", newline="\n")
+    seen = _reason_lines(monkeypatch)
+    assert not install.is_current(patch)
+    assert len(seen) == 1 and "o4_authored_shift changed" in seen[0], seen

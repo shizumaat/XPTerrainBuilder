@@ -98,6 +98,7 @@ def test_the_entry_modules_are_where_the_build_enters_each_stage():
     from auto_patch_v2.airport import flat_site_read, road_profile, road_ramp
     from auto_patch_v2.constraints import (
         apron_trend,
+        authored_ground,
         eat,
         runway_chord,
         taxi_route_yield,
@@ -127,6 +128,7 @@ def test_the_entry_modules_are_where_the_build_enters_each_stage():
                      taxi_route_yield.route_lines.__module__,
                      taxi_trend.with_taxi_trend.__module__,
                      apron_trend.with_apron_trend.__module__,
+                     authored_ground.shifts.__module__,
                      eat.withdraw_trend_over_reach.__module__,
                      road_ramp.with_road_ramp.__module__,
                      road_join.with_road_coverage_join.__module__},

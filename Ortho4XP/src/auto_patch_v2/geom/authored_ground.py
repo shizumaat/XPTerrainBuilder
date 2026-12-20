@@ -17,12 +17,14 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 
-__all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M"]
+__all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE"]
 
-#: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M``): two
-#: points this near are one place; heights this close are one height
+#: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
+#: ``SLOPE``): two points this near are one place; heights this close are one
+#: height; and what airside pavement may climb between two contacts
 NEAR_M = 0.6
 STEP_M = 0.05
+SLOPE = 0.05
 
 
 @_dc.dataclass(frozen=True)

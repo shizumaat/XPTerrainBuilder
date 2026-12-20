@@ -25,16 +25,22 @@ import typing as _t
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import NEAR_M, STEP_M, DsfRows, Ground, Shape
+from ..geom.authored_ground import NEAR_M, SLOPE, STEP_M, DsfRows, Ground, Shape
 from ..model.airport import Building
+from ..model.placement import KIND_MSL, MslSeat
 from .backup_state import pristine_dsf_path
 from .file_hash import sha256_file
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
-           "digest", "buildings", "check_dsfs", "log_line"]
+           "digest", "buildings", "check_dsfs",
+           "other_file", "seat_rows", "row_seats", "log_line", "shift_digest", "SHIFT_RECORD",
+           "recorded_shift"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
+#: an airport's recorded shifts in its pack's mod-cache folder (written by
+#: ``pipeline/prefix.authored_shifts``)
+SHIFT_RECORD = "o4_authored_shift_{}.json"
 #: the schema the reader accepts
 SCHEMA = "xptb.authored_ground/2"
 #: the key of a shape's second height, per kind
@@ -73,6 +79,22 @@ def digest(pack_root: str | None) -> str:
     schema: the patch freshness stamp's witness that the file changed."""
     raw, doc = _document(path_in(pack_root)) if path_in(pack_root) else (b"", None)
     return hashlib.sha256(raw).hexdigest()[:16] if _is_schema(doc) else ""
+
+
+def shift_digest(shifts: _t.Mapping[int, float] | None) -> str:
+    """The digest (16 hex) of one set of structure shifts, ``""`` without
+    one: the patch's ``o4_authored_shift`` stamp and the plan's."""
+    return hashlib.sha256(json.dumps(sorted(
+        (int(k), float(v)) for k, v in shifts.items())).encode()).hexdigest()[:16] if shifts else ""
+
+
+def recorded_shift(folder: str, icao: str) -> str:
+    """:func:`shift_digest` of the recorded shifts (``""``: no record)."""
+    try:
+        with open(os.path.join(folder, SHIFT_RECORD.format(icao)), encoding="utf-8") as fh:
+            return shift_digest({int(k): v for k, v in json.load(fh)["shifts"].items()})
+    except (OSError, ValueError, KeyError):
+        return ""
 
 
 def refused(icao: str, pack_root: str | None) -> str:
@@ -136,7 +158,8 @@ def _shape(f: _t.Mapping, n: int, to_xy) -> Shape:
 
 def _one_height_per_place(ground: Ground, features) -> None:
     """Two airside contact points of one structure within ``NEAR_M`` whose
-    heights differ by more than ``STEP_M`` (spec §2, refused at read)."""
+    heights differ by more than ``STEP_M`` and ``SLOPE`` of their distance
+    (the format checker's own rule; spec §2, refused at read)."""
     from scipy.spatial import cKDTree
     by: dict[int, list] = {}
     for s in ground.of("contact"):
@@ -147,7 +170,7 @@ def _one_height_per_place(ground: Ground, features) -> None:
     for k, rows in sorted(by.items()):
         a = np.asarray(rows, float)
         for i, j in sorted(cKDTree(a[:, :2]).query_pairs(NEAR_M)):
-            if abs(a[i, 2] - a[j, 2]) > STEP_M:
+            if abs(a[i, 2] - a[j, 2]) > STEP_M + SLOPE * math.dist(a[i, :2], a[j, :2]):
                 p, q = a[i], a[j]
                 raise AuthoredGroundError(
                     f"{FILENAME}: structure {k} meets airside pavement at two heights at one "
@@ -170,6 +193,12 @@ def buildings(ground: Ground, have: _t.Iterable[Building]) -> list[Building]:
         for s in ground.of("pad") if not s.z]
 
 
+def other_file(name: str, why: str) -> str:
+    """The line of a pack whose DSF is not the one the file numbers."""
+    return (f"{name} is not the file {FILENAME} was written for; re-export the pack ({why}); "
+            f"the airport is left as it was")
+
+
 def check_dsfs(ground: Ground, pack_root: str) -> None:
     """Every DSF the file describes is the pristine DSF of the pack (its
     backup where the live file carries our rows), byte for byte; else the
@@ -178,9 +207,42 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
         path = pristine_dsf_path(os.path.join(pack_root, *name.split("/")))
         have = sha256_file(path) if path and os.path.isfile(path) else "missing"
         if have != d.sha256:
-            raise AuthoredGroundError(
-                f"{name} is not the file {FILENAME} was written for; re-export the pack "
-                f"(sha256 {have[:12]}, the file names {d.sha256[:12]})")
+            raise AuthoredGroundError(other_file(
+                name, f"sha256 {have[:12]}, the file names {d.sha256[:12]}"))
+
+
+def seat_rows(ground: Ground, shifts: _t.Mapping[int, float]) -> dict:
+    """What the rebake plan carries (``model/rebake.RebakePlan.
+    authored_ground``): per DSF its sha256, its row counts and the runs of
+    rows that move, each with its structure's shift."""
+    return {"file": ground.sha256, "shift": shift_digest(shifts), "dsfs": {
+        name: {"sha256": d.sha256, "rows": d.rows, "msl_rows": d.msl_rows,
+               "runs": sorted([a, b, float(shifts[k])] for k, runs in d.fixed.items()
+                              for a, b in runs)}
+        for name, d in sorted(ground.objects.items())}}
+
+
+def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSeat, ...]:
+    """The fixed rows of the pristine dump ``text`` of the DSF ``name``, each
+    at its authored elevation plus its structure's shift (``dsf``: its entry
+    of :func:`seat_rows`).  Raises :class:`AuthoredGroundError` where the dump
+    is not the one the file numbers."""
+    from .dsf_rows import placement_rows
+    lines = text.splitlines()
+    rows = [toks for _o, _i, toks in placement_rows(lines)]
+    defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
+    n_msl = sum(t[0] == KIND_MSL for t in rows)
+    runs = [(int(a), int(b), float(s)) for a, b, s in dsf["runs"]]
+    at = [i for a, b, _s in runs for i in range(a, b + 1)]
+    if (len(rows), n_msl) != (dsf["rows"], dsf["msl_rows"]) or len(set(at)) != len(at) or any(
+            i >= len(rows) or rows[i][0] != KIND_MSL for i in at):
+        raise AuthoredGroundError(other_file(
+            name, f"{len(rows)} object rows, {n_msl} at a fixed elevation; the file numbers "
+                  f"{dsf['rows']} and {dsf['msl_rows']}"))
+    return tuple(MslSeat(i, defs[int(rows[i][1])], float(rows[i][2]), float(rows[i][3]),
+                         float(rows[i][5]) if len(rows[i]) > 5 else 0.0,
+                         round(float(rows[i][4]) + s, 4), "authored ground")
+                 for a, b, s in runs for i in range(a, b + 1))
 
 
 def log_line(icao: str, ground: Ground) -> str:

@@ -78,9 +78,11 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
      sharply at a control point; the built runway is held to the curve), none made worse than it stands:
      first the least `sum l_i |e_i|`, then the least `sum |t_e|`, then the least largest `|t_e|`. The moved
      heights replace the ends' pins and the profiles are read again.
-  3. With the thresholds so fixed: min `g` subject to `|D_p| <= g * d_p`; then min `sum l_p |D_p|`
-     (deviation); then min `sum |s_k - t_k|` (terrain fit `t_k = median(DEM - authored)`, sampled every
-     `[tunnel.object] wall_sample_m` along the outline of the structure's ground). Each keeps the optimum
+  3. With the thresholds so fixed: min `g` subject to `|D_p| <= g * d_p`; then min `sum |s_k - t_k|`
+     (terrain fit `t_k = median(DEM - authored)`, sampled every `[tunnel.object] wall_sample_m` along the
+     outline of the structure's ground); then min `sum l_p |D_p|` (deviation). Terrain before deviation:
+     master ruling 2026-12-20 on the approved plan (at KPHX the other order left 24 structures over 1 m off
+     their ground for no gain in grade, this one 1). Each keeps the optimum
      before it.
   A structure with a contact but no route to any runway or other contact takes `t_k`. The moved heights are
   the stage 0 runway pins (`RunwayEnd.threshold_elev_m`, both ends of every runway made explicit), so every
@@ -105,7 +107,7 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
   **Invalidated by** any key part: a new export, a changed DSF, a law or code change, a DEM or apt.dat change
   that moves a reference by 0.01 m.
 - **Refused at read.** Two airside contact points of ONE structure at the same place (within
-  `terrain_contract.NEAR_M`, 0.6 m) whose heights differ by more than 0.05 m: the reader refuses the file
+  `terrain_contract.NEAR_M`, 0.6 m) whose heights differ by more than 0.05 m plus 5 % of their distance (the format checker's own rule): the reader refuses the file
   and names both points (twin 6.1 H). No count of today's samples is a pass limit.
 - **No answer.** (a) No route from any contact of a structure: `s_k = t_k`, counted
   `authored_shift_terrain_only`. (b) What step 2 leaves above 0 (contacts that contradict each other, no runway matter), and any
@@ -131,6 +133,12 @@ A floor edge that steps more than 0.05 m to what lies beside it and has no wall 
 has none; so has the strip under a deck between the deck's edge and the floor's) is counted
 `authored_edge_no_wall` and closed by what exists: under a deck a `CutFace` on the floor's edge (vertical), in
 the open the cut's own bank (`planar/cut_lines.py:11-13`). The count is reported per airport.
+A wall that turns back on itself within its own thickness (no LOW line can be drawn) is counted
+`authored_wall_folded` with its place and stays the floor's edge.
+An airside contact with only road or groundside pavement at it in our map is a road contact
+(`airside_contacts_on_road`: the floor's level is the road's fixed end, no anchor); one with no pavement at
+all is listed (`contacts_no_pavement`) and acts on nothing; an anchored one no route leads from takes no
+part in the shift (`authored_contact_no_route`, counted). Master ruling 2026-12-20.
 Rules: on airside pavement ONLY contacts act (no pad or floor height reaches an airside vertex); a vertex that
 carries both an absolute anchor and a seam pin keeps the anchor (extend the "senior datum" withdrawal in
 `constraints/seams.py`, counted `seam_pin_withdrawn_senior`); runway vertices take no anchor, and a contact
@@ -325,8 +333,9 @@ Frozen interface for the converter side: the format as `terrain_contract.py` sta
   read. Expected lower per-airport wall at both; the lane states measured stage clocks from the replay, no
   timing build.
 - Freshness: `|ag:<geojson sha>` stays in the pack-state stamp (`driver.py:746`); the shift digest (sha of
-  the record's `shifts`) is a new key in `provenance.FRESHNESS_KEYS` written by `engine_v2._stamp_header`, so a
-  changed file OR a changed shift rebuilds the patch once; the shift plan carries the same digest and the
+  the record's `shifts`) is the patch header's `o4_authored_shift`, written by the emitter as `o4_osm` is (the
+  shifts are not known before the build, so it is no `provenance.FRESHNESS_KEYS` member) and compared by the
+  gate with the recorded shifts, so a changed file OR a changed shift rebuilds the patch once; the shift plan carries the same digest and the
   object stage refuses a plan whose digest is not the record's.
 - No ICAO, pack name, coordinate window or tuned number: 0.6 m and 0.05 m are the format's own
   (`terrain_contract.NEAR_M`, `STEP_M`), the rest are existing law keys. `tests/test_no_airport_specific_code.py`.

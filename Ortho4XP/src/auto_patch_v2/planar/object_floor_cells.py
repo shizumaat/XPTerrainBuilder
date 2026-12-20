@@ -54,7 +54,8 @@ from ..model.structures import AUTHORED, UNDER_DECK
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
 
-__all__ = ["add_object_floor_cells", "authored_ground_cells", "decks_frame_off", "floor_mouths", "not_floors",
+__all__ = ["add_object_floor_cells", "authored_ground_cells", "decks_frame_off", "floor_mouths",
+           "not_floors",
            "object_floor_stage",
            "pit_group"]
 

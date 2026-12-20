@@ -318,13 +318,15 @@ class RingJogs:
 
     def _on_high(self, name: str, rims: _t.Sequence[_Key], faces: _t.Sequence,
                  rises: _t.Sequence, lines: dict, place: dict) -> dict:
-        """Per stretch of the cut the parts of HIGH its rim was put on."""
+        """Per stretch of the cut the parts of HIGH its rim was put on (an edge
+        the rim shares with the floor, both its ends on LOW, is on none: #2459)."""
+        high = {id(lines["rim", j]): r.k for j, r in enumerate(rises)}
         got: dict = {(name, k): [] for k in range(len(faces))}
         for key in rims:
             for a, b in self.closed_edges(key):
                 pa, pb = place.get(a), place.get(b)
-                if pa and pb and pa[1] is pb[1]:
-                    k = next(r.k for j, r in enumerate(rises) if lines["rim", j] is pa[1])
+                if pa and pb and pa[1] is pb[1] and id(pa[1]) in high:
+                    k = high[id(pa[1])]
                     way = pa[1].ahead(pa[2], pb[2])
                     path = [pa[1].point(pa[2]), *pa[1].between(pa[2], pb[2], 0.0),
                             pa[1].point(pb[2])]

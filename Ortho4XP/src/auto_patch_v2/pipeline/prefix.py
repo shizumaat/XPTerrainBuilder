@@ -275,28 +275,33 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
 
 def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
                     say: _t.Callable[[str], None],
-                    of: _t.Mapping[int, float] | None = None):
-    """``pm`` with every structure of the pack's authored ground at its shift
-    (``constraints/authored_ground``): the full map's where stage 1's map is
-    derived, the main pass's (``of``) on a later pass's map, else the pack's
-    record of this very state -- the tiles of one airport build on ONE set of
-    shifts -- else computed here and recorded."""
+                    of: _t.Mapping[int, float] | None = None) -> tuple:
+    """``(pm, airport)`` with every structure of the pack's authored ground at
+    its shift and the thresholds it moved at their heights (``constraints/
+    authored_ground``): the full map's shifts where stage 1's map is derived,
+    the main pass's (``of``) on a later pass's map (its airport is the main
+    pass's already), else the pack's record of this very state -- the tiles of
+    one airport build on ONE set of shifts -- else computed here and
+    recorded."""
     full = full_map()
     if full is not None or of is not None:
-        return _authored.with_shift(pm, full.authored_shift if full is not None else of)
+        return _authored.with_shift(pm, full.authored_shift if full is not None else of), airport
     got = _authored.shifts(pm, law, airport)
-    of, how = _shift_record(got, law, airport, mod_cache_root)
+    of, ends, moves, how = _shift_record(got, law, airport, mod_cache_root)
     say(f"[{airport.icao}] authored ground: {got.line()} [shifts {how}]")
     for k in got.terrain_only:
         say(f"[{airport.icao}]   authored_shift_terrain_only: structure {k} {of[k]:+.3f} m")
-    return _authored.with_shift(pm, of)
+    for r, end, m in moves:
+        say(f"[{airport.icao}]   threshold moved (RULINGS 2026-12-20a): runway {r} end {end} "
+            f"{m:+.3f} m")
+    return _authored.with_shift(pm, of), _authored.with_thresholds(airport, ends, moves)
 
 
-def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple[dict, str]:
-    """``(shifts, READ | WROTE | OFF)``: the record ``o4_authored_shift_
-    <ICAO>.json`` of the pack's mod-cache folder, keyed on the file, every
-    DSF it names, the law, the code of the target channels and the
-    references to 0.01 m."""
+def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:
+    """``(shifts, runway end heights, threshold moves, READ | WROTE | OFF)``:
+    the record ``o4_authored_shift_<ICAO>.json`` of the pack's mod-cache
+    folder, keyed on the file, every DSF it names, the law, the code of the
+    target channels and the program's inputs to 0.01 m."""
     import hashlib
     import json
     import os
@@ -306,12 +311,11 @@ def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple[dict
     from .stage_code import runtime_digests
     g, folder = airport.authored_ground, folder_for(airport, mod_cache_root)
     if folder is None:
-        return dict(got.of), "OFF"
+        return dict(got.of), got.thresholds, got.moves, "OFF"
     import O4_File_Lock as _lock
     key = hashlib.sha256(json.dumps([
         g.sha256, sorted((n, d.sha256) for n, d in g.objects.items()), value_digest(law.tables),
-        law.ruleset_key, runtime_digests().get("channels"),
-        sorted((round(a, 3), round(r, 2)) for _k, a, r, _w in got.contacts.values()),
+        law.ruleset_key, runtime_digests().get("channels"), got.facts["inputs"],
         sorted((k, round(v, 2)) for k, v in got.terrain.items())]).encode()).hexdigest()
     path = os.path.join(folder, f"o4_authored_shift_{airport.icao}.json")
     os.makedirs(folder, exist_ok=True)
@@ -320,16 +324,19 @@ def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple[dict
             with open(path, encoding="utf-8") as fh:
                 have = json.load(fh)
             if have["key"] == key:
-                return {int(k): float(v) for k, v in have["shifts"].items()}, "READ"
+                return ({int(k): float(v) for k, v in have["shifts"].items()},
+                        {r: tuple(v) for r, v in have["thresholds"].items()},
+                        tuple((r, e, float(m)) for r, e, m in have["threshold_moves"]), "READ")
         except (OSError, ValueError, KeyError):
             pass
         with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as fh:
             json.dump({"key": key, "shifts": {str(k): v for k, v in sorted(got.of.items())},
+                       "thresholds": got.thresholds, "threshold_moves": got.moves,
                        "terrain_fit": {str(k): round(v, 3) for k, v in sorted(
                            got.terrain.items())},
                        "converter": g.converter, "file": g.sha256}, fh, indent=1)
         os.replace(path + ".tmp", path)
-    return dict(got.of), "WROTE"
+    return dict(got.of), got.thresholds, got.moves, "WROTE"
 
 
 _REPORTS = ("runway_chord", "taxi_trend", "apron_trend", "eat_reach", "road_ramp")
@@ -428,8 +435,12 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     wall["road_profile"] = time.perf_counter() - t
     t = time.perf_counter()
     if pm.authored_ground is not None:
-        pm = authored_shifts(pm, law, airport, inputs.mod_cache_root, say, authored_shift)
+        was = airport
+        pm, airport = authored_shifts(pm, law, airport, inputs.mod_cache_root, say,
+                                      authored_shift)
         common["authored_shift"] = repr(sorted(pm.authored_shift.items()))
+        if airport is not was and cache is not None:
+            ap_digest = cache.airport_digest(airport, flat_site=cache.output_digest("flat_site"))
     if targets is not None:
         pm, yield_records = targets(pm), []
     else:

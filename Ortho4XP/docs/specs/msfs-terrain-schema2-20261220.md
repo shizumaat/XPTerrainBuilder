@@ -59,38 +59,34 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
 
 - **Unknowns.** One number `s_k` per structure that has at least one feature with a height. A structure
   whose pads are all free (z null) has no shift and no record entry; its pads take our normal pad level.
-- **Inputs per structure.** Its airside contact vertices `i`: the map vertices on an airside pavement face
-  (`law.tables.rolled_on_roles`, never the runway family) within 0.6 m of a contact line with `meets: airside`
-  (selection = `constraints/water_deck.py:60-69`). `a_i` = the contact's authored height there, `l_i` = the
-  contact length the vertex stands for. `R_i` = the lawful reference at the vertex BEFORE any anchor:
-  `taxi_trend_targets` (`constraints/taxi_trend.py:364`; held to the runway values within the law's route
-  budgets by `taxi_trend_cap.held_by_contacts` :440), else `apron_trend_targets` (`apron_trend.py:154`), else
-  the ground trend (`surface_trend.surface_trend_of`). All three read the DEM BLIND inside every file
-  pad/floor/deck (extend `deck_anchor.deck_holes` :104 with the authored footprints). This is the airside
-  grade law as the existing callable utility, not a copy.
-- **Objective.** `s_k = argmin_s sum_i l_i * |a_i + s - R_i|` (the weighted median of `R_i - a_i`): the one
-  shift that leaves the least height for the pavement to make up between the complex and what the runways
-  and the law give. It is exact, has no threshold, and one contradictory contact cannot drag a complex.
-- **Tie rule.** When the minimum is an interval, take the point of it closest to the terrain fit
-  `t_k = median(DEM - authored)` sampled every `[tunnel.object] wall_sample_m` along the outline of the
-  structure's ground.
-- **The referee (the plan's own words as an LP; the median above is the CANDIDATE).** Graph: the route
-  graph `constraints/routes.routes(pm, law, airport)` (:786). Points: one vertex per airside contact line
-  (its middle), height `a_i + s_k + e_i`; fixed points: runway-family vertices at `pm.preferred_z` (the
-  selection of `taxi_trend.py:405-413`). Pairs `p = (i, j)`: `routes.route_neighbours(g, points, inf, 8,
-  targets=points | runway points, exclude=own structure, chunk=64)` (:798), which returns route metres `d_p`
-  and the law budget `B_p = sum cap * len`. Unknowns: `s_k` for every structure together, a slack `e_i` per
-  contact point, the largest grade `g`. Four LPs in order, each keeping the optimum before it within 1e-6:
-  (0) min `sum l_i |e_i|` subject to `|D_p| <= B_p` (the measured slack: what no shift can meet within law;
-  0 at a consistent airport); (1) min `g` subject to `|D_p| <= g * d_p`; (2) min `sum l_p |D_p|` (total
-  deviation); (3) min `sum |s_k - t_k|` (terrain). `D_p` = height difference of the pair's two points. LP
-  call: `highspy.Highs` exactly as `solve/design_report.py:147-170` builds its `min sum s` problem (about
-  K + 10 * points columns; KDFW about 1,400 points). Cost: about 1,400 Dijkstra walks at KDFW, not measured;
-  the median costs two trend passes. So the LP is not as small, and both are specified.
-  **Rule for the lane:** compute both at KPHX and KDFW on the same pairs. For a shift vector, a structure's
-  grade is `max |D_p| / d_p` over its pairs with `e = 0`. If at ANY structure the median's grade exceeds the
-  LP's by more than 0.25 percentage points, the LP is the shift and the median is deleted; else the median
-  is the shift and the LP moves to `tools/` as the check. One of the two ships, never both.
+- **Order (owner 2026-12-20T17:00Z, RULINGS 2026-12-20a: the file ranks above the CIFP threshold heights).**
+  One LP; the trend-median candidate of the earlier revision is deleted.
+  Graph: the route graph `constraints/routes.routes` on the map with the runways' target profiles
+  (`constraints/runway_chord.with_runway_chord`). Points: one vertex per airside contact line (the route
+  graph's vertex on it nearest its middle; on pavement with no centreline, an apron, the graph vertex a
+  straight line over the pavement reaches first, at that pavement's cap), height `a_i + s_k + e_i`, weight `l_i` = the line's length.
+  Runway points: where a taxi centreline meets a runway-family face, at `preferred_z`. Pairs `p = (i, j)`:
+  `routes.route_neighbours` (the 8 nearest contact points of OTHER structures and the 8 nearest runway
+  points), which returns route metres `d_p` and the law budget `B_p = sum cap * len`. `D_p` = height
+  difference of the pair's two points. Unknowns: `s_k`, a slack `e_i` per point, the largest grade `g`.
+  1. min `sum l_i |e_i|` subject to `|D_p| <= B_p`, the thresholds on their CIFP heights.
+  2. Only if that optimum is above 0, the thresholds get unknown moves `t_e`. A runway point's height
+     answers them linearly (its target profile read again with each end moved; crossing and seam knots
+     included). Subject to every `runway_profile` row of the runways (longitudinal cap, end zones up to it), and at
+     every control point of a profile (threshold, crossing node, tile seam) a grade change within
+     `runway_vertical_curve_bound` over the mean of the two lengths that meet there (the target turns
+     sharply at a control point; the built runway is held to the curve), none made worse than it stands:
+     first the least `sum l_i |e_i|`, then the least `sum |t_e|`, then the least largest `|t_e|`. The moved
+     heights replace the ends' pins and the profiles are read again.
+  3. With the thresholds so fixed: min `g` subject to `|D_p| <= g * d_p`; then min `sum l_p |D_p|`
+     (deviation); then min `sum |s_k - t_k|` (terrain fit `t_k = median(DEM - authored)`, sampled every
+     `[tunnel.object] wall_sample_m` along the outline of the structure's ground). Each keeps the optimum
+     before it.
+  A structure with a contact but no route to any runway or other contact takes `t_k`. The moved heights are
+  the stage 0 runway pins (`RunwayEnd.threshold_elev_m`, both ends of every runway made explicit), so every
+  reader of a pin reads one value. Each moved threshold is logged by runway end and metres and stands in the
+  report and the sidecar (`authored_ground.threshold_moves`). The LP's wall time is reported; over 20 s at
+  KDFW the choice goes back to the master.
 - **No airside contact** (road-only or none; KPHX 182 of 252, KDFW 99 of 285 in the final samples): `s_k = t_k`
   (agreed rule). A pad's `z_from` (`joints`, `beside`, `terrain`) changes no rule; the shift table reports per
   structure how much of its ground is a `terrain` estimate. **Constraints:** none in the shift; the law acts in the trend targets before and in the
@@ -100,9 +96,10 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
   and foot, portal, deck, contact tops). Called once in `pipeline/prefix.run_prefix` after the planar stage
   and before `with_runway_chord` (`constraints/runway_chord.py:889`).
 - **Record.** `<mod cache>/<pack>/o4_authored_shift_<ICAO>.json` (folder = `airport/file_readings.folder_for`
-  :112): `{key, shifts, t, unmet_before, converter, written_by}`. `key` = sha256 of: the geojson sha256, every
-  DSF sha256 in it, the law digest, the code digest of the shift's stage (`pipeline/stage_code.py` entry
-  `authored_ground`), and the values `R_i` rounded to 0.01 m. Read-or-run: compute, take the pack lock
+  :112): `{key, shifts, thresholds, threshold_moves, terrain_fit, converter, file}`. `key` = sha256 of: the geojson
+  sha256, every DSF sha256 in it, the law digest, the code digest of the shift's stage
+  (`pipeline/stage_code.py` entry `channels`), and the LP's inputs (contact heights, runway points, terrain
+  fits) rounded to 0.01 m. Read-or-run: compute, take the pack lock
   (`airport/pack_lock`), and if a record with the same key stands USE IT and drop the computed one, else
   write. Both tiles of a two-tile airport therefore build on one record even when started together.
   **Invalidated by** any key part: a new export, a changed DSF, a law or code change, a DEM or apt.dat change
@@ -110,8 +107,9 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
 - **Refused at read.** Two airside contact points of ONE structure at the same place (within
   `terrain_contract.NEAR_M`, 0.6 m) whose heights differ by more than 0.05 m: the reader refuses the file
   and names both points (twin 6.1 H). No count of today's samples is a pass limit.
-- **No answer.** (a) No reference at any contact vertex of a structure: `s_k = t_k`, counted
-  `authored_shift_terrain_only`. (b) The anchored stage 1 cannot hold a contact within law: the contact pin is
+- **No answer.** (a) No route from any contact of a structure: `s_k = t_k`, counted
+  `authored_shift_terrain_only`. (b) What step 2 leaves above 0 (contacts that contradict each other, no runway matter), and any
+  contact the anchored stage 1 cannot hold within law: the contact pin is
   minted under a new head in `[design] yielding_pin_rulings` (`law/emit.toml:1081`), yields just enough
   (`solve/pin_yield`), and is listed with lat/lon, metres and the binding row in the report key
   `authored_ground.unmet`, the build log and the sidecar. The shift is not changed afterwards. Never a silent
@@ -285,12 +283,14 @@ contact moved to its top: ramp plane fit <= 0.001, top 100.584. (C) walls along 
 95.00: LOW at 93.584, HIGH at 100.584 +- 0.05; `authored_edge_no_wall` only under the deck. (D) pad contact:
 an apron polygon south of taxiway A and an airside contact on pad 102's north edge at 102.00: shift of 2 =
 -1.416 (the contact now decides, not the DEM box), apron vertices on it 100.584 +- 0.005, pad 104 at 102.584.
-(E) tie: structure 1's two contacts made to read references 100.000 and 102.000 (DEM tilt), DEM under its
-outline 0.300 above their mean: shift = mean fit + 0.300; DEM 3 m above: the interval's upper end.
+(E) tie: an even split of the routes leaves an interval of equal grade and deviation: the point of it
+nearest the terrain fit (on the LP itself).
 (F) one byte of the DSF changed: the build stops with the registered line and writes nothing. (G) `schema`
 set to `xptb.authored_ground/1`: the build equals the build of the same pack with no file, plus one log
 line asking for a new export. (H) two airside contact points of one structure at one place, 3.00 m apart in
-height: the reader refuses the file and names both points.
+height: the reader refuses the file and names both points. (I) a structure whose two contacts need more than
+the law allows with the thresholds where they stand: the least total threshold move, known by hand, to 0.005 m;
+no unmet contact; runway grade legal. (J) the file as shipped: 0 threshold moves.
 
 **6.2 One KPHX taxiway bridge, then KPHX, then KDFW** (replay only, 11-17r; the final samples in a test pack per 6.0;
 `tools/v2_solve_replay.py --capture ICAO`, then `--replay CAP --from classify --judge --probe-site`). Existing
@@ -306,8 +306,7 @@ on every authored face vertex; pavement at every met airside contact <= 0.05 m. 
 violation (law-true, grade-check skill), runway thresholds on their pins, stage 1 solved without
 `hard_conflict`. C6: reported (pads come from the file). Unmet contacts: every one listed with lat/lon and the
 binding row; the lane reports the count and total length per airport and the three sites must have 0. `authored_floor_under_taxi_route` is reported per airport with coordinates; it is never a pass limit. Also
-report, per airport, the median and the LP shift of every structure, each one's grade under both, the
-largest difference in percentage points and which method ships (rule in §2); the LP's wall time; and
+report, per airport, every threshold move (0 expected at both), the LP's wall time and
 the shift table (count, min, median, max, how many terrain-only) and stage times against the ledger.
 Integration `--site`s: `BRA=33.43535,-112.00423,40`, `DFW1=32.88505,-97.04126,40`, `DFW2=32.8895,-97.0598,40`.
 
@@ -348,7 +347,7 @@ Frozen interface for the converter side: the format as `terrain_contract.py` sta
    crossing lon -112. The 6.0 recipe was not run; that `XPLANE_ROOT` alone redirects every pack read of a
    capture is read from two lines, not proven.
 3. Not run: any solve, either shift method, the LP's run time, or whether `route_neighbours` reaches
-   every contact vertex (a contact off the route graph gets no pair and falls to the terrain fit; counted).
+   every contact vertex (answered in §2: a contact on an apron hops to the graph over the pavement).
 4. Read by the lines cited, not whole: the passes in the §3 table (each row names what was read); an
    at-grade cut face with no band is new to all of them. Not read: `cut_lines.cut_faces`' handling of
    `CutFace.flush` in the weld beyond its docstring; whether two tile builds of one airport give bit-equal

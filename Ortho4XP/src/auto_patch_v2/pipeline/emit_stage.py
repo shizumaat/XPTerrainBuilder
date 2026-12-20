@@ -478,7 +478,8 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # owner 2026-12-20: the pack's authored ground, each structure's shift and
     # what the pavement could not meet (``constraints/authored_ground.record``)
     from ..constraints import authored_ground as _authored
-    _ag = _authored.record(pm, sol.z, law, airport.frame.transformers()[1])
+    _ag = _authored.record(pm, sol.z, law, airport.frame.transformers()[1],
+                           airport.threshold_moves)
     if _ag is not None:
         pub["authored_ground"] = report["authored_ground"] = _ag
         report["warnings"] += _authored.lines(_ag)

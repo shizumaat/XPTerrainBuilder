@@ -50,9 +50,9 @@ from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices
+from ..model.structures import AUTHORED, UNDER_DECK
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
-from ..airport.object_floor import AUTHORED, UNDER_DECK
 
 __all__ = ["GEN", "object_floor_pins"]
 

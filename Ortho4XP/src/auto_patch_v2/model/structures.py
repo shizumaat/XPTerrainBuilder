@@ -31,7 +31,8 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "DECK_APRON_REF", "is_deck_apron_ref",
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "is_generated",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
-           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "authored_floor_of"]
+           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_DECK",
+           "authored_floor_of"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
 #: (already an ``emit/graded.FLOOR_ROLES`` member) and its banks the VOID
@@ -180,6 +181,11 @@ OBJECT_FLOOR_WALL_REF = "object_floor_wall:"
 #: ... and what follows either on a face of a pack's authored ground
 #: (``airport/authored_ground``): the structure's number comes next.
 AUTHORED_MARK = "ag"
+#: the kinds of its floors (``ObjectFloor.kind``): one pad or floor of it
+#: (``planar/object_floor_cells.authored_ground_cells``), and the ground
+#: under its deck where no floor of the file lies (a ceiling, never a fill)
+AUTHORED = "authored"
+UNDER_DECK = "under_deck"
 
 
 def authored_floor_of(ref: str) -> "str | None":

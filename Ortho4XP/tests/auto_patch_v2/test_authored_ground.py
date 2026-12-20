@@ -12,6 +12,11 @@ import shapely
 from auto_patch_v2.airport import authored_ground as AG
 from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, pack, sha
 
+#: the runway's edge, where its taxiway meets it: the crown's fall under the field
+EDGE = FIELD - 0.01 * 22.5
+#: structure 1's shift and its floor's level: its deck stands level with that edge
+S1 = round(EDGE - 102.0, 3)
+FLOOR = 95.0 + S1
 AIR = {"primary_parallel", "taxiway", "junction", "cross_connector", "connector", "apron",
        "secondary_parallel"}
 
@@ -75,11 +80,13 @@ def _air_rows(w):
 # ── as shipped ────────────────────────────────────────────────────────────
 
 def test_one_shift_per_structure(world):
-    """(1) the deck's contacts set structure 1; structure 2 has none and takes
+    """(1) the deck's contacts set structure 1, level with the runway's edge (no
+    grade between them); (J) no threshold moves; structure 2 has none and takes
     the ground round its pads; the free pad has no shift."""
     got = world.pm.authored_shift
     assert set(got) == {1, 2}
-    assert got[1] == pytest.approx(FIELD - 102.0, abs=0.002)
+    assert got[1] == pytest.approx(S1, abs=0.002)
+    assert world.res.report["authored_ground"]["threshold_moves"] == []
     assert got[2] == pytest.approx(FIELD + 1.0 - 102.0, abs=0.002)
 
 
@@ -87,7 +94,7 @@ def test_the_taxiway_meets_the_deck_and_the_runway_keeps_its_heights(world, bare
     for s in (c for c in world.airport.authored_ground.of("contact") if c.meets == "airside"):
         on = world.on(s.line, AIR)
         assert len(on) >= 2
-        assert all(z == pytest.approx(FIELD, abs=0.005) for z in on.values())
+        assert all(z == pytest.approx(EDGE, abs=0.005) for z in on.values())
 
     def runway(w):
         return {v.key: float(w.z[k]) for k, v in w.pm.vertices.items()
@@ -101,7 +108,7 @@ def test_the_floor_runs_on_under_the_deck(world):
     """(3) the cut stands at the moved height, continuous under the deck,
     which no pavement face of ours covers."""
     floors = _faces(world, "object_floor:ag1.0")
-    assert _zs(world, floors) == [pytest.approx(93.584, abs=0.001)]
+    assert _zs(world, floors) == [pytest.approx(FLOOR, abs=0.001)]
     deck, plan = world.at("deck", 1).polygon.buffer(-0.5, join_style="mitre"), []
     for f in world.pm.faces.values():
         p = shapely.Polygon([world.pm.vertices[v].xy for v in world.pm.ring_vertices(f.ring)])
@@ -113,7 +120,7 @@ def test_the_floor_runs_on_under_the_deck(world):
     assert over == pytest.approx(world.at("floor", 1).polygon.intersection(deck).area, rel=0.02)
     for q in (s for s in world.airport.authored_ground.of("portal")):
         roof = q.at(q.pts, second=True) + world.pm.authored_shift[1]
-        assert roof - 93.584 == pytest.approx(6.0, abs=0.001)
+        assert roof - FLOOR == pytest.approx(6.0, abs=0.001)
     assert world.res.report["authored_ground"]["authored_portal_no_deck"] == []
 
 
@@ -142,7 +149,7 @@ def test_the_roads_meet_the_cut(world):
     for s in (c for c in world.airport.authored_ground.of("contact") if c.meets == "road"):
         on = world.on(s.line, {"service_road"})
         assert len(on) >= 2, s
-        assert all(z == pytest.approx(93.584, abs=0.005) for z in on.values())
+        assert all(z == pytest.approx(FLOOR, abs=0.005) for z in on.values())
 
 
 def test_no_law_is_broken_and_no_object_rule_acts(world, bare):
@@ -162,7 +169,7 @@ def test_what_is_not_met_is_said(world):
     assert any(n.startswith("authored_edge_no_wall") and "10.00117" in n for n in rec["notes"])
     side = json.loads((world.root.parents[1] / "out" / f"{ICAO}_auto.patch.osm.axes.json")
                       .read_text(encoding="utf-8"))
-    assert side["authored_ground"]["shifts"] == {"1": -1.416, "2": -0.416}
+    assert side["authored_ground"]["shifts"] == {"1": S1, "2": -0.416}
 
 
 # ── one thing changed ─────────────────────────────────────────────────────
@@ -190,9 +197,9 @@ def test_a_ramp_is_one_plane_and_the_road_meets_its_top(patch, tmp_path):
     z = np.array([w.z[v] for v in vs])
     a = np.c_[xy, np.ones(len(xy))]
     assert np.abs(a @ np.linalg.lstsq(a, z, rcond=None)[0] - z).max() <= 0.02
-    assert z.max() == pytest.approx(100.584, abs=0.005)
+    assert z.max() == pytest.approx(EDGE, abs=0.005)
     top = w.on(w.at("contact", 1, 0).line, {"service_road"})
-    assert len(top) >= 2 and all(q == pytest.approx(100.584, abs=0.005) for q in top.values())
+    assert len(top) >= 2 and all(q == pytest.approx(EDGE, abs=0.005) for q in top.values())
 
 
 def test_walls_along_the_cut(patch, tmp_path):
@@ -217,8 +224,8 @@ def test_walls_along_the_cut(patch, tmp_path):
                     tops.append((min(ln.distance(p) for ln in walls), g[v][2]))
     assert len(tops) >= 4
     assert max(t[0] for t in tops) <= 0.1
-    assert all(t[1] == pytest.approx(FIELD, abs=0.05) for t in tops)
-    assert _zs(w, _faces(w, "object_floor:ag1.0")) == [pytest.approx(93.584, abs=0.001)]
+    assert all(t[1] == pytest.approx(FIELD, abs=0.05) for t in tops), tops
+    assert _zs(w, _faces(w, "object_floor:ag1.0")) == [pytest.approx(FLOOR, abs=0.001)]
     assert [n for n in w.res.report["authored_ground"]["notes"]
             if n.startswith("authored_edge_no_wall") and "under deck" not in n] == []
 
@@ -242,7 +249,7 @@ def test_a_pad_contact_decides_the_shift(patch, tmp_path):
     apt = _apt(APRON)
     w = build(tmp_path, patch, doc=doc, apt=apt,
               dem=lambda to_xy: Dem(box(to_xy, north=10.00074)))
-    assert w.pm.authored_shift[2] == pytest.approx(-1.416, abs=0.03)
+    assert w.pm.authored_shift[2] == pytest.approx(S1, abs=0.03)
     s = w.pm.authored_shift[2]
     on = w.on(w.at("contact", 2).line, AIR)
     assert len(on) >= 2 and all(z == pytest.approx(102.0 + s, abs=0.005) for z in on.values())
@@ -257,14 +264,56 @@ def _apt(more: str) -> str:
 
 
 def test_a_tie_takes_the_ground():
-    """(E) an even split of the references leaves an interval: the point of it
-    nearest the ground's own fit."""
-    from auto_patch_v2.constraints.authored_ground import _median
-    two = [(-2.0, 40.0), (0.0, 40.0)]
-    assert _median(two, -0.7) == -0.7
-    assert _median(two, 3.0) == 0.0
-    assert _median(two, -9.0) == -2.0
-    assert _median([(-2.0, 40.0), (0.0, 41.0)], -2.0) == 0.0
+    """(E) structure 2's two routes ask 0 and 2 m of it, at any height between
+    the same: the point of the interval nearest the ground's own fit.
+    Structure 1's one lawful place stays its own."""
+    from auto_patch_v2.constraints.authored_ground import _lean, _Net
+    net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
+               np.array([0, 0, 1, 1]), np.full(4, -1), np.arange(4),
+               np.array([100.0, 100.0, 1000.0, 1000.0]), np.array([1.5, 1.5, 15.0, 15.0]))
+    z = np.array([100.0, 102.0, 100.0, 102.0])
+    for ground, want in ((0.7, 0.7), (3.0, 2.0), (-9.0, 0.0)):
+        of, slack, grade = _lean(net, z, {1: 0.0, 2: ground})
+        assert of[1] == pytest.approx(1.0, abs=1e-3) and of[2] == pytest.approx(want, abs=1e-3)
+        assert slack < 1e-5 and grade == pytest.approx(0.01, abs=1e-6)
+
+
+def _stub(lon: float, ring: int, node: int, end: float) -> str:
+    """A 40 m wide taxiway north from the runway to latitude ``end``."""
+    w = 20.0 / 109639.0
+    return (f"110 1 0.25 0 stub{ring}\n111 10.0028 {lon - w:.9f}\n111 10.0028 {lon + w:.9f}\n"
+            f"111 {end:.9f} {lon + w:.9f}\n113 {end:.9f} {lon - w:.9f}\n"
+            f"1201 10.002712308 {lon:.9f} both {node} m{node}\n"
+            f"1201 {end:.9f} {lon:.9f} both {node + 1} e{node}\n"
+            f"1202 {node} {node + 1} twoway taxiway_E S{ring}\n")
+
+
+def test_the_thresholds_move_by_the_least_that_serves_the_file(patch, tmp_path):
+    """(I) two pads of one structure, 4 m apart in height, at the ends of two
+    60 m taxiways: the law gives each 0.9 m, so the runway between them has to
+    rise 2.2 m; its seam pin at longitude 20 stands, so the least move is all
+    at the 27 end."""
+    edge = 10.002712308 + 22.5 / 110612.0
+    end, west, east = edge + 60.0 / 110612.0, 19.9970, 20.0105
+    doc, w = document(), 20.0 / 109639.0
+    for lon, z in ((west, 102.0), (east, 106.0)):
+        ring = [[lon - w, end, z], [lon + w, end, z], [lon + w, end + 5e-4, z],
+                [lon - w, end + 5e-4, z]]
+        doc["features"].append(_feature("pad", 4, [ring + ring[:1]], z=z))
+        doc["features"].append(_feature("contact", 4, ring[:2], meets="airside"))
+    apt = _apt(_stub(west, 1, 10, end) + _stub(east, 2, 12, end))
+    w = build(tmp_path, patch, doc=doc, apt=apt)
+    rec = w.res.report["authored_ground"]
+    least = (4.0 - 2 * 0.015 * 60.0) * (20.012759726 - 20.0) / (east - 20.0)
+    assert [m[1] for m in rec["threshold_moves"]] == ["27"]
+    assert rec["threshold_moves"][0][2] == pytest.approx(least, abs=0.005)
+    assert rec["unmet"] == []
+    assert not [r for r in _air_rows(w) if r[0].startswith("runway")]
+    assert any("runway 27's threshold moved" in n for n in w.res.report["warnings"])
+    at27 = max((v.xy[0], k) for k, v in w.pm.vertices.items()
+               if any(w.pm.faces[f].role == "runway" for f in v.incident_faces)
+               and abs(v.xy[1] - w.airport.runways[0].ends[1].xy[1]) < 0.5)[1]
+    assert float(w.z[at27]) == pytest.approx(FIELD + least, abs=0.03)
 
 
 def test_a_changed_dsf_stops_the_airport(patch, tmp_path):

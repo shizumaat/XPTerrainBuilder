@@ -3,25 +3,31 @@
 grade between it and runways"; ``airport/authored_ground``, spec
 msfs-terrain-schema2 §2).
 
-A structure's shift ``s`` leaves the least height for the pavement to make
-up between it and what the runways and the law give: at every airside
-contact vertex the authored height ``a`` and the lawful reference ``R`` (the
-taxi trend, else the apron trend, else the ground's own, each held to the
-runways and blind inside the file's shapes), and ``s`` the median of ``R -
-a`` weighted by the contact's length.  Where the median is an interval the
-point of it nearest the terrain's own fit; with no airside contact the
-terrain fit itself.
+The airside contacts of every structure and the runways they are reached
+from stand on the route graph; between two of them the law grants a height
+difference (the route's budget).  One linear program over all structures
+together (:func:`_lean`): the least height no shift can meet within law,
+then the least largest grade, the least total deviation, and of what is left
+the shifts nearest the terrain's own fit.  A structure no route reaches
+takes the terrain fit.
 
-:func:`with_shift` is the ONE site that puts a shift on the map: every
-authored height of it -- floor faces, wall tops, contacts -- carries its
-structure's shift from there on, and nothing is tilted or split.
+THE FILE RANKS ABOVE THE THRESHOLD HEIGHTS (owner RULINGS 2026-12-20a):
+where no shift gives a legal route with the thresholds where they stand,
+they are moved by the least total amount that gives one (:func:`_pull`), the
+runways' own profile laws held, and the shifts are chosen again.
+
+:func:`with_shift` is the ONE site that puts a shift on the map and
+:func:`with_thresholds` the one that puts the moved heights on the airport;
+nothing is tilted or split.
 """
 from __future__ import annotations
 
 import dataclasses as _dc
 import math
+import time
 import typing as _t
 
+import highspy
 import numpy as np
 import shapely
 
@@ -29,114 +35,402 @@ from ..geom.authored_ground import NEAR_M, STEP_M
 from ..law import Law
 from ..law.tables import road_family_roles, rolled_on_roles
 from ..model.airport import Airport
+from ..model.constraints import Diff
 from ..model.planar import PlanarMap
 from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF
-from .surface_trend import cell_samples, surface_trend_of
 
-__all__ = ["Shifts", "shifts", "with_shift", "record", "lines"]
+__all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "record", "lines"]
+
+#: the contacts and the runway points a contact is paired with (the nearest by
+#: route): a farther one is bounded through these
+_NEAREST = 8
+#: the first reach of :func:`_hop`'s search (m; it widens until it finds one)
+_HOP_M = 50.0
+#: ``RunwayEnd.pin_source`` of an end the file's contacts moved
+PIN_SOURCE = "authored_ground"
 
 
 @_dc.dataclass(frozen=True)
 class Shifts:
     """The shifts (m, to 0.001), the terrain fit of every structure, the
-    reference at every airside contact vertex (``vertex -> (structure, a, R,
-    length)``) and the structures no reference reached."""
+    structures no route reached, the runways' end heights where any was
+    moved (``runway -> (first end, second end)``, else empty) and the moves
+    (``(runway, end, metres)``); ``facts`` what was read and how long it took."""
 
     of: _t.Mapping[int, float]
     terrain: _t.Mapping[int, float]
-    contacts: _t.Mapping[int, tuple[int, float, float, float]]
     terrain_only: tuple[int, ...]
+    thresholds: _t.Mapping[str, tuple[float, float]]
+    moves: tuple[tuple[str, str, float], ...]
+    facts: _t.Mapping[str, _t.Any]
 
     def line(self) -> str:
         v = sorted(self.of.values())
         if not v:
             return "no structure with a height"
+        f = self.facts
         return (f"{len(v)} structure(s) moved: {v[0]:+.3f} .. {v[-1]:+.3f} m, median "
                 f"{float(np.median(v)):+.3f}; {len(self.terrain_only)} by the terrain alone "
-                f"(authored_shift_terrain_only); {len(self.contacts)} airside contact vertices")
+                f"(authored_shift_terrain_only); {f['points']} airside contact(s), {f['pairs']} "
+                f"route(s), steepest {100.0 * f['grade']:.2f} %, not within law "
+                f"{f['slack_m']:.3f} m; {len(self.moves)} threshold(s) moved "
+                f"({f['routes_s']:.1f} s routes, {f['lp_s']:.1f} s LP)")
+
+
+class _Net(_t.NamedTuple):
+    """The contacts and their routes: per point its structure, authored
+    height and length; per route its point, its other point (``-1``: a
+    runway's), its runway point, its metres and its law budget."""
+
+    k: np.ndarray
+    a: np.ndarray
+    w: np.ndarray
+    i: np.ndarray
+    j: np.ndarray
+    r: np.ndarray
+    d: np.ndarray
+    b: np.ndarray
 
 
 def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     """The shifts of ``pm.authored_ground`` (module doc), ``pm`` the planar
     map before any shift and before the target channels."""
-    g = pm.authored_ground
-    ks = g.moving()
-    terrain = _terrain(g, law, airport)
-    rows = _contacts(pm, law, airport)
-    of, alone = {}, []
-    for k in ks:
-        mine = [(r - a, w) for s, a, r, w in rows.values() if s == k]
-        if not mine:
-            alone.append(k)
-            of[k] = terrain[k]
-            continue
-        of[k] = _median(mine, terrain[k])
-    return Shifts({k: round(float(s), 3) for k, s in of.items()}, terrain, rows, tuple(alone))
-
-
-def _median(rows: _t.Sequence[tuple[float, float]], near: float) -> float:
-    """The weighted median of ``rows`` (value, weight); of an interval the
-    point nearest ``near``."""
-    rows = sorted(rows)
-    half = 0.5 * sum(w for _d, w in rows)
-    run = 0.0
-    for i, (d, w) in enumerate(rows):
-        run += w
-        if abs(run - half) <= 1e-6 * half and i + 1 < len(rows):
-            return min(max(near, d), rows[i + 1][0])
-        if run > half:
-            return d
-    return rows[-1][0]
-
-
-def _contacts(pm: PlanarMap, law: Law, airport: Airport
-              ) -> dict[int, tuple[int, float, float, float]]:
-    """``vertex -> (structure, a, R, length)`` at the airside contacts."""
-    from .apron_trend import with_apron_trend
     from .runway_chord import with_runway_chord
-    from .taxi_trend import with_taxi_trend
+    g = pm.authored_ground
+    terrain = _terrain(g, law, airport)
+    t0 = time.perf_counter()
+    ref = with_runway_chord(pm, law, airport)
+    level = _profile(ref, law, airport)
+    net, runway = _net(ref, law, airport, level)
+    t1 = time.perf_counter()
+    z = np.array([level[v] for v in runway], float)
+    of, slack, grade = _lean(net, z, terrain)
+    ends, moves = {}, ()
+    if slack > _MET:
+        ends, moves = _pull(ref, law, airport, net, runway)
+        if ends:
+            level = _profile(ref, law, with_thresholds(airport, ends, moves))
+            z = np.array([level[v] for v in runway], float)
+            of, slack, grade = _lean(net, z, terrain)
+    alone = tuple(k for k in g.moving() if k not in of)
+    of = {k: round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
+    return Shifts(of, terrain, alone, ends, moves, {
+        "points": len(net.k), "pairs": len(net.i), "grade": grade, "slack_m": slack,
+        "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
+        "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
+                   [round(float(v), 2) for v in sorted(z)],
+                   [round(float(np.sum(x)), 2) for x in (net.d, net.b)]]})
+
+
+def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, float]
+         ) -> tuple[_Net, list[int]]:
+    """The contacts' routes and the runway vertices they end at: one point per
+    airside contact line (the route graph's vertex on it nearest its middle;
+    on pavement no centreline serves, the graph's vertex a straight line over
+    the pavement reaches first, :func:`_hop`), each paired with the nearest contacts of OTHER structures and the
+    nearest places a taxi centreline meets a runway (``level``: the runways'
+    target profiles)."""
+    from .routes import route_neighbours, routes
+    from .taxi_trend import taxi_chains
     from .water_deck import anchors
-    ans = anchors(_dc.replace(pm, authored_shift=dict.fromkeys(pm.authored_ground.moving(), 0.0)),
-                  law, {})
-    got: dict[int, list] = {}
-    for a in ans:
-        if a.object_id[:2] != "ag":
+    g = routes(ref, law, airport)
+    hop = _hop(ref, law, g)
+    # (vertex, structure, a, length, the hop's metres and budget)
+    pts: list[tuple[int, int, float, float, float, float]] = []
+    still = _dc.replace(ref, authored_shift=dict.fromkeys(ref.authored_ground.moving(), 0.0))
+    for a in anchors(still, law, {}):
+        if not a.object_id.startswith(AUTHORED_MARK):
             continue
         line = shapely.LineString(a.line)
-        at = sorted((float(line.project(shapely.Point(pm.vertices[v].xy))), v, z)
-                    for v, z in zip(a.stations, a.station_tops, strict=True))
-        cut = [0.0, *((p[0] + q[0]) / 2.0 for p, q in zip(at, at[1:], strict=False)), line.length]
-        for (_s, v, z), lo, hi in zip(at, cut, cut[1:], strict=False):
-            got.setdefault(v, [int(a.object_id[2:]), float(z), math.nan, 0.0])[3] += hi - lo
-    if not got:
-        return {}
-    ref = with_apron_trend(with_taxi_trend(with_runway_chord(pm, law, airport), law, airport),
-                           law, airport)
-    left = []
-    for v, row in got.items():
-        r = ref.taxi_trend_z.get(v, ref.apron_trend_z.get(v))
-        row[2] = math.nan if r is None else float(r)
-        if r is None:
-            left.append(v)
-    if left:
-        window = float(law.tables.emit.design.runway_profile_window_m)
-        xy = np.array([pm.vertices[v].xy for v in left], float)
-        dry = _outside(pm.authored_ground.plan, airport)
-        # (a cell the shapes reach into keeps what of it is ground)
-        trend = surface_trend_of([c for c in cell_samples(_round(xy, window), window, dry)
-                                  if math.isfinite(c[2])], window)
-        for v, z in zip(left, trend.at(xy[:, 0], xy[:, 1]) if trend is not None
-                        else [math.nan] * len(left), strict=True):
-            got[v][2] = float(z)
-    return {v: tuple(row) for v, row in got.items() if math.isfinite(row[2])}
+        on = [(v not in g.nodes, abs(line.project(shapely.Point(ref.vertices[v].xy))
+                                     - 0.5 * line.length), v, z)
+              for v, z in zip(a.stations, a.station_tops, strict=True)]
+        _off, _d, v, z = min(on)
+        near = hop(v)
+        if near is not None:
+            pts.append((near[0], int(a.object_id[len(AUTHORED_MARK):]), float(z), line.length,
+                        *near[1:]))
+    at: dict[int, list[int]] = {}
+    of_k: dict[int, set[int]] = {}
+    for n, (v, k, *_more) in enumerate(pts):
+        at.setdefault(v, []).append(n)
+        of_k.setdefault(k, set()).add(v)
+    own = {v: frozenset.intersection(*(frozenset(of_k[pts[n][1]]) for n in ns))
+           for v, ns in at.items()}
+
+    def row(n: int, m: int, r: int, d: float, b: float) -> tuple:
+        ends = [pts[q] for q in (n, m) if q >= 0]
+        return n, m, r, d + sum(q[4] for q in ends), b + sum(q[5] for q in ends)
+    rows = [row(n, m, -1, 0.0, 0.0) for ns in at.values() for n in ns for m in ns
+            if n < m and pts[n][1] != pts[m][1]]           # two structures at one place
+    for u, v, d, b in route_neighbours(g, at, math.inf, _NEAREST, targets=at, exclude=own,
+                                       chunk=64):
+        rows += [row(n, m, -1, d, b) for n in at[u] for m in at[v] if pts[n][1] != pts[m][1]]
+    mouths = level.keys() & {v for c in taxi_chains(ref, law) for v in c.pins}
+    index: dict[int, int] = {}
+    rows += [row(n, -1, index.setdefault(v, len(index)), 0.0, 0.0)
+             for v in sorted(at.keys() & level.keys()) for n in at[v]]
+    left = set(at)
+    for targets in (mouths, level):                        # no centreline: any runway vertex
+        for u, v, d, b in route_neighbours(g, left, math.inf, _NEAREST, targets=targets,
+                                           chunk=64) if targets else ():
+            u, v = (u, v) if u in at and v in targets else (v, u)
+            left.discard(u)
+            rows += [row(n, -1, index.setdefault(v, len(index)), d, b) for n in at[u]]
+    q = np.array(rows, float).reshape(-1, 5)
+    p = np.array(pts, float).reshape(-1, 6)
+    return _Net(p[:, 1].astype(int), p[:, 2], p[:, 3], *(q[:, c].astype(int) for c in range(3)),
+                q[:, 3], q[:, 4]), list(index)
 
 
-def _round(xy: np.ndarray, window: float) -> np.ndarray:
-    """``xy`` and the places half a window round it: the ground the trend at
-    ``xy`` is fitted over."""
-    step = np.linspace(-0.5 * window, 0.5 * window, 11)
-    ox, oy = (a.ravel() for a in np.meshgrid(step, step))
-    return np.unique((xy[:, None, :] + np.c_[ox, oy][None]).reshape(-1, 2), axis=0)
+def _hop(ref: PlanarMap, law: Law, g) -> _t.Callable[[int], "tuple[int, float, float] | None"]:
+    """``hop(v) -> (a vertex of the route graph ``g``, metres, law budget)``:
+    ``v`` itself where it stands on the graph, else the nearest one a straight
+    line over the airside pavement reaches, at the cap of the pavement at
+    ``v`` (an apron with no centreline is on no route of the graph);
+    ``None``: none."""
+    from .precedence import face_cap
+    from .routes import route_roles
+    from .unrouted_pavement import _face_poly
+    roles = route_roles(law)
+    ids = sorted(v for v in g.nodes if v < g.n_planar)
+    tree = shapely.STRtree(shapely.points([ref.vertices[v].xy for v in ids]))
+    plan = None
+
+    def hop(v: int) -> "tuple[int, float, float] | None":
+        nonlocal plan
+        if v in g.nodes:
+            return v, 0.0, 0.0
+        caps = [c[0] for f in ref.vertices[v].incident_faces if ref.faces[f].role in roles
+                and (c := face_cap(law, ref.faces[f], ref)) is not None]
+        if not caps or not ids:
+            return None
+        if plan is None:
+            plan = shapely.union_all([_face_poly(ref, f) for f, face in ref.faces.items()
+                                      if face.role in roles]).buffer(NEAR_M)
+            shapely.prepare(plan)
+        at = shapely.Point(ref.vertices[v].xy)
+        size, near = _HOP_M, ()
+        while not len(near) and size < 100.0 * _HOP_M:
+            q = tree.query(at, predicate="dwithin", distance=size)
+            d = shapely.distance(tree.geometries[q], at)
+            lines = shapely.linestrings([[at.coords[0], tree.geometries[i].coords[0]] for i in q]
+                                        ) if len(q) else np.zeros(0, object)
+            seen = shapely.covers(plan, lines)
+            near = sorted(zip(d[seen], q[seen], strict=True))
+            size *= 4.0
+        return (ids[near[0][1]], float(near[0][0]), min(caps) * float(near[0][0])
+                ) if len(near) else None
+    return hop
+
+
+# ── the linear programs ───────────────────────────────────────────────────
+
+#: a height the programs read as none (m, their own arithmetic)
+_MET = 1e-5
+
+
+class _Lp:
+    """One linear program solved for several aims in order, each held at its
+    least while the next is sought."""
+
+    def __init__(self) -> None:
+        self.h, self.n = highspy.Highs(), 0
+        self.h.setOptionValue("output_flag", False)
+
+    def cols(self, n: int, lo: float = -highspy.kHighsInf) -> np.ndarray:
+        self.h.addVars(n, np.full(n, lo), np.full(n, highspy.kHighsInf))
+        self.n += n
+        return np.arange(self.n - n, self.n)
+
+    def at_most(self, terms: _t.Sequence[tuple[np.ndarray, _t.Any]], hi) -> None:
+        """``sum coef * x[cols] <= hi`` row by row: every term's ``cols`` (a
+        negative one: no term) and ``coef`` one per row, or one column of
+        them per row (two-dimensional)."""
+        m = len(hi)
+        c = np.column_stack([np.asarray(c).reshape(m, -1) for c, _v in terms])
+        v = np.column_stack([np.broadcast_to(np.asarray(v, float).reshape(
+            (m, -1) if np.ndim(v) else (1, 1)), np.asarray(c).reshape(m, -1).shape)
+            for c, v in terms])
+        use = (c >= 0) & (v != 0.0)
+        start = np.r_[0, np.cumsum(use.sum(axis=1))[:-1]]
+        self.h.addRows(m, np.full(m, -highspy.kHighsInf), np.asarray(hi, float), int(use.sum()),
+                       start.astype(np.int32), c[use].astype(np.int32), v[use])
+
+    def least(self, cols: np.ndarray, w=1.0) -> tuple[float, np.ndarray]:
+        cost = np.zeros(self.n)
+        cost[cols] = w
+        self.h.changeColsCost(self.n, np.arange(self.n, dtype=np.int32), cost)
+        self.h.run()
+        if self.h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+            raise RuntimeError("authored ground: the shift program ended "
+                               f"{self.h.modelStatusToString(self.h.getModelStatus())}")
+        x = np.asarray(self.h.getSolution().col_value, float)
+        got = float(cost @ x)
+        self.at_most([(np.arange(self.n)[None], cost[None])], [got + 1e-6 * (1.0 + abs(got))])
+        return got, x
+
+
+class _Heights:
+    """The program's heights: a shift per structure and what each point keeps
+    off it (``over`` / ``under``), with every route's height difference
+    within its budget.  ``coef``: the metres a runway point answers per metre
+    of every threshold's move (``moves``: their columns)."""
+
+    def __init__(self, net: _Net, z: np.ndarray, coef: "np.ndarray | None" = None) -> None:
+        self.net, self.lp = net, _Lp()
+        self.ids = sorted(set(net.k[net.i]) | set(net.k[net.j[net.j >= 0]]))
+        col = {k: n for n, k in enumerate(self.ids)}
+        lp, inner = self.lp, net.j >= 0
+        self.s = lp.cols(len(self.ids))
+        k = np.array([col.get(q, -1) for q in net.k], int)
+        self.over, self.under = lp.cols(len(net.k), 0.0), lp.cols(len(net.k), 0.0)
+        self.moves = lp.cols(coef.shape[1]) if coef is not None else np.zeros(0, int)
+        # D = (a_i + s + over_i - under_i) - (the other point's, or the runway's z)
+        far = np.where(inner, net.j, 0)
+        self.terms = [(self.s[k[net.i]], 1.0), (self.over[net.i], 1.0), (self.under[net.i], -1.0),
+                      *((np.where(inner, c[far], -1), v) for c, v in (
+                          (self.s[k], -1.0), (self.over, -1.0), (self.under, 1.0)))]
+        if coef is not None:
+            self.terms.append((np.where(inner[:, None], -1, self.moves[None]),
+                               -coef[np.where(inner, 0, net.r)]))
+        self.base = net.a[net.i] - np.where(inner, net.a[far], z[net.r] if z.size else 0.0)
+        self.within(net.b)
+
+    def within(self, hi, more: _t.Sequence = ()) -> None:
+        """``|D| <= hi`` (plus ``more`` terms)."""
+        self.lp.at_most([*self.terms, *more], hi - self.base)
+        self.lp.at_most([*((c, -np.asarray(v)) for c, v in self.terms), *more], hi + self.base)
+
+    def slack(self) -> float:
+        """The least height no shift can meet within law, by the contacts'
+        length; its metres at the worst contact."""
+        e = np.r_[self.over, self.under]
+        _total, x = self.lp.least(e, np.r_[self.net.w, self.net.w])
+        return float(x[e].max(initial=0.0))
+
+
+def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float]
+          ) -> tuple[dict[int, float], float, float]:
+    """``(shifts, the height no shift meets, the steepest route)`` with the
+    runway points at ``z`` (module doc)."""
+    if not len(net.i):
+        return {}, 0.0, 0.0
+    h = _Heights(net, z)
+    lp, slack = h.lp, h.slack()
+    g = lp.cols(1, 0.0)
+    h.within(np.zeros(len(net.i)), [(np.full(len(net.i), g[0]), -net.d)])
+    grade, _x = lp.least(g)
+    q = lp.cols(len(net.i), 0.0)
+    h.within(np.zeros(len(net.i)), [(q, -1.0)])
+    lp.least(q, np.where(net.j >= 0, 0.5 * (net.w[net.i] + net.w[net.j]), net.w[net.i]))
+    u, t = lp.cols(len(h.s), 0.0), np.array([terrain[k] for k in h.ids])
+    lp.at_most([(h.s, 1.0), (u, -1.0)], t)
+    lp.at_most([(h.s, -1.0), (u, -1.0)], -t)
+    _total, x = lp.least(u)
+    return {k: float(x[c]) for k, c in zip(h.ids, h.s, strict=True)}, slack, grade
+
+
+def _pull(ref: PlanarMap, law: Law, airport: Airport, net: _Net, runway: _t.Sequence[int]
+          ) -> tuple[dict[str, tuple[float, float]], tuple[tuple[str, str, float], ...]]:
+    """THE LEAST THRESHOLD MOVE that leaves the least height unmet (module
+    doc): ``(every runway's end heights, the moves)``, both empty where none
+    helps.  A runway point answers a threshold by its target profile, read
+    with that end moved; the answer is read again at the heights found."""
+    from .runway_chord import _chords
+    was = {r: (c.z0, c.z1) for r, c in _chords(ref, law, airport)[0].items()}
+    ends = [(r, e) for r in sorted(was) for e in (0, 1)]
+    start = np.array([was[r][e] for r, e in ends])
+    at, step = start.copy(), 0.01
+
+    def heights(v) -> dict[str, tuple[float, float]]:
+        return {r: (float(v[2 * n]), float(v[2 * n + 1])) for n, r in enumerate(sorted(was))}
+    for _again in range(3):
+        now = with_thresholds(airport, heights(at))
+        z = _profile(ref, law, now) | _control(ref, law, now)
+        vs = {v: n for n, v in enumerate(z)}
+        coef = np.zeros((len(vs), len(ends)))
+        for n in range(len(ends)):
+            then = with_thresholds(airport, heights(at + step * (np.arange(len(ends)) == n)))
+            moved = _profile(ref, law, then) | _control(ref, law, then)
+            coef[[vs[v] for v in z], n] = [(moved[v] - z[v]) / step for v in z]
+        h = _Heights(net, np.array([z[v] for v in runway]), coef[[vs[v] for v in runway]])
+        lp = h.lp
+        rows, hi = _profile_rows(ref, law, now, z, vs, coef)
+        if len(hi):
+            lp.at_most([(np.broadcast_to(h.moves, rows.shape), rows)], hi)
+        h.slack()
+        size, most = lp.cols(len(ends), 0.0), lp.cols(1, 0.0)
+        for sign in (1.0, -1.0):
+            lp.at_most([(h.moves, sign), (size, -1.0)], sign * (start - at))
+        lp.at_most([(size, 1.0), (np.full(len(ends), most[0]), -1.0)], np.zeros(len(ends)))
+        lp.least(size)
+        _m, x = lp.least(most)
+        at = at + x[h.moves]
+        if np.abs(x[h.moves]).max(initial=0.0) < 5e-4:
+            break
+    at = start + np.round(at - start, 3)
+    moves = tuple((r, next(w for w in airport.runways if w.id == r).ends[e].name,
+                   round(float(d), 3)) for (r, e), d in zip(ends, at - start, strict=True)
+                  if abs(d) >= 5e-4)
+    return (heights(at), moves) if moves else ({}, ())
+
+
+def _profile(ref: PlanarMap, law: Law, airport: Airport) -> dict:
+    from .runway_chord import runway_chord_targets
+    return runway_chord_targets(ref, law, airport)
+
+
+def _control(ref: PlanarMap, law: Law, airport: Airport) -> dict[tuple, float]:
+    """The height of every control point of the runways' target profiles
+    (the two thresholds, the crossings, the tile seams), ``(runway,
+    station)`` in station order."""
+    from .runway_chord import fitted_chords
+    return {(r, s): z for r, c in sorted(fitted_chords(ref, law, airport)[0].items())
+            for s, z in ((c.s0, c.z0), *c.knots, (c.s1, c.z1))}
+
+
+def _profile_rows(ref: PlanarMap, law: Law, airport: Airport, z: _t.Mapping,
+                  vs: _t.Mapping, coef: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The runways' profile laws on the moves, ``rows @ moves <= hi``: the
+    longitudinal caps of the target profile ``z``, and at every control
+    point a grade change the law's vertical curve can round within the two
+    grades that meet there (the target turns sharply; the built runway is
+    held to the curve).  None is made worse than it stands."""
+    from ..law.tables import runway_vertical_curve_bound
+    from .runway_profile import runway_profile
+    laws = [(((r.a, 1.0), (r.b, -1.0)), float(r.ceiling or r.cap) * r.d)
+            for r in runway_profile(ref, law, airport) if isinstance(r, Diff)]
+    for rw in airport.runways:
+        own = [k for k in z if isinstance(k, tuple) and k[0] == rw.id]
+        curve = getattr((getattr(ref, "runway_caps", None) or {}).get(rw.id), "curve_k_m", None)
+        for p, c, n in zip(own, own[1:], own[2:], strict=False):
+            d1, d2 = c[1] - p[1], n[1] - c[1]
+            most = runway_vertical_curve_bound(law, 0.5 * (d1 + d2), rw.code_number, rw.code_letter,
+                                               yield_k_m=curve)
+            if most is not None:
+                laws.append((((p, 1.0 / d1), (c, -(1.0 / d1 + 1.0 / d2)), (n, 1.0 / d2)), most))
+    rows, hi = [], []
+    for terms, most in laws:
+        if not all(v in z for v, _c in terms):
+            continue
+        now = sum(c * z[v] for v, c in terms)
+        row = sum(c * coef[vs[v]] for v, c in terms)
+        rows += [row, -row]
+        hi += [max(most - now, 0.0), max(most + now, 0.0)]
+    return np.array(rows).reshape(-1, coef.shape[1]), np.array(hi)
+
+
+def with_thresholds(airport: Airport, ends: _t.Mapping[str, tuple[float, float]],
+                    moves: tuple = ()) -> Airport:
+    """``airport`` with the runways of ``ends`` pinned at those heights (as
+    it is with none); ``moves`` what was moved of them."""
+    if not ends:
+        return airport
+    return _dc.replace(airport, threshold_moves=tuple(moves), runways=tuple(
+        r if r.id not in ends else _dc.replace(r, ends=tuple(
+            _dc.replace(e, threshold_elev_m=float(h), pin_source=PIN_SOURCE)
+            for e, h in zip(r.ends, ends[r.id], strict=True))) for r in airport.runways))
 
 
 def _dem(airport: Airport, xs, ys) -> np.ndarray:
@@ -144,11 +438,6 @@ def _dem(airport: Airport, xs, ys) -> np.ndarray:
     if callable(many):
         return np.asarray(many(np.asarray(xs, float), np.asarray(ys, float)), float)
     return np.array([airport.dem.z(float(x), float(y)) for x, y in zip(xs, ys, strict=True)])
-
-
-def _outside(plan, airport: Airport):
-    shapely.prepare(plan)
-    return lambda x, y: np.where(shapely.contains_xy(plan, x, y), np.nan, _dem(airport, x, y))
 
 
 def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
@@ -210,10 +499,12 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
                        walled_cuts=tuple(cut(c) for c in pm.walled_cuts))
 
 
-def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll) -> "dict | None":
+def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
+           moves: _t.Sequence = ()) -> "dict | None":
     """What the sidecar and the report carry (``None`` without the file): the
-    shifts, every airside contact vertex the solved surface ``z`` leaves more
-    than the format's step off its moved height (``unmet``: where, how far),
+    shifts, the thresholds moved (``moves``), every airside contact vertex
+    the solved surface ``z`` leaves more than the format's step off its moved
+    height (``unmet``: where, how far),
     the runway vertices a contact lies on so, the road contacts no road
     reaches, the portals under no deck, and the planar stage's notes."""
     g, of = pm.authored_ground, pm.authored_shift
@@ -227,6 +518,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll) -> "dict | Non
     decks = shapely.union_all([d.polygon for d in g.of("deck")]).buffer(NEAR_M)
     out: dict = {"file": g.sha256, "converter": g.converter,
                  "shifts": {str(k): s for k, s in sorted(of.items())},
+                 "threshold_moves": [list(m) for m in moves],
                  "unmet": [], "road_contacts_no_road": [], "authored_portal_no_deck": [],
                  "notes": list(g.notes)}
 
@@ -259,13 +551,15 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll) -> "dict | Non
 
 def lines(rec: dict) -> list[str]:
     """One line for the user per thing of :func:`record` that is not as the
-    file states it: the contacts not met (each structure's worst) and the
+    file or the survey states it: the thresholds moved, the contacts not met (each structure's worst) and the
     floors that end at pavement with no deck."""
     worst: dict[str, list] = {}
     for r in rec["unmet"]:
         worst.setdefault(r[0].split(".")[0], []).append(r)
-    out = [f"authored ground: structure {k}: {len(rows)} place(s) where the pavement does not "
+    out = [f"authored ground: runway {end}'s threshold moved {m:+.3f} m so the pavement can meet "
+           f"the pack's ground within law" for _r, end, m in rec["threshold_moves"]]
+    out += [f"authored ground: structure {k}: {len(rows)} place(s) where the pavement does not "
            f"meet it, worst {'not reached' if rows[0][3] is None else f'{rows[0][3]:+.2f} m'} at "
-           f"{rows[0][1]:.6f},{rows[0][2]:.6f}" for k, rows in worst.items()]
+            f"{rows[0][1]:.6f},{rows[0][2]:.6f}" for k, rows in worst.items()]
     return out + [f"authored ground: {n}" for n in rec["notes"]
                   if n.startswith("authored_floor_under")]

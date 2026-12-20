@@ -37,11 +37,9 @@ import shapely
 from shapely.ops import unary_union
 
 from ..airport.object_floor import (
-    AUTHORED,
     FLOOR_REF,
     FLOOR_WALL_REF,
     SHELL,
-    UNDER_DECK,
     ObjectFloor,
     floor_portals,
     owns_ground,
@@ -52,6 +50,7 @@ from ..geom.authored_ground import STEP_M
 from ..geom.parts import densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..law.tables import airside_paved_roles, role_side
+from ..model.structures import AUTHORED, UNDER_DECK
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
 

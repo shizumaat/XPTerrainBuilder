@@ -102,7 +102,7 @@ from .walled_pit import share_lift as _share_lift
 
 __all__ = ["ObjectFloor", "FloorDeck", "read_object_floors", "floor_z_at", "seat_records",
            "floor_portals", "owns_ground", "has_footprint", "FLOOR_REF", "FLOOR_WALL_REF", "SHELL",
-           "AUTHORED", "UNDER_DECK", "HIDDEN_SEAT", "FRAME_SEAT", "DECK_TRENCH", "BANDS_KEY"]
+           "HIDDEN_SEAT", "FRAME_SEAT", "DECK_TRENCH", "BANDS_KEY"]
 
 #: :attr:`ObjectFloor.kind` of a concave cut shell (else ``"floor"``)
 SHELL = "shell"
@@ -110,11 +110,6 @@ SHELL = "shell"
 #: consumer but the end witness, ``planar/end_witness``, the floor's decks,
 #: ``planar/floor_decks``, and its seat records' bands, :func:`seat_records`)
 DECK_TRENCH = "deck_trench"
-#: :attr:`ObjectFloor.kind` of one pad or floor of a pack's authored ground
-#: (``planar/object_floor_cells.authored_ground_cells``), and of the ground
-#: under its deck where no floor of the file lies (a ceiling, never a fill)
-AUTHORED = "authored"
-UNDER_DECK = "under_deck"
 #: the FRAME_SEAT record key carrying a pack-deck trench's plates
 #: (:func:`seat_records`), read back by ``trench_bands`` (#2396 E3)
 BANDS_KEY = "deck_bands"

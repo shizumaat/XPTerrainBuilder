@@ -609,6 +609,10 @@ class Airport:
     #: tunnel or cut of our own: the file's shapes are the ground there,
     #: each structure moved by ONE height (``constraints/authored_ground``).
     authored_ground: _t.Any = None
+    #: owner RULINGS 2026-12-20a: THE THRESHOLDS MOVED so that ground can be
+    #: met within law, ``(runway, end, metres)``; the moved heights are the
+    #: ends' own (``RunwayEnd.threshold_elev_m``)
+    threshold_moves: tuple = ()
     #: owner RULINGS 2026-11-13i (#2036 (c), #2040): THE TERRAIN MODELS'
     #: ORIGIN SETS, one ``(placement id, def path, terrain_model.
     #: TerrainModel, authored lift)`` per row, recognised on the pack

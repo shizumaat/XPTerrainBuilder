@@ -82,7 +82,7 @@ def test_the_switch_is_read_at_one_site_and_the_replays_ask_for_it():
     assert src.count("if rim_diagnostics else None") == 1
     assert src.count("rim_diagnostics") == 3            # the keyword, its doc, the one read
     assert "rim_diagnostics=True" in inspect.getsource(_main.structure_records)
-    assert "rim_diagnostics=rim_diagnostics" in inspect.getsource(_build.build)
+    assert "rim_diagnostics=rim_diagnostics" in inspect.getsource(_build)
     assert "rim_diagnostics" not in inspect.getsource(_build.channels_after_basins)
     assert inspect.signature(_build.build).parameters["rim_diagnostics"].default is False
     assert inspect.signature(_basins.build_basins).parameters["rim_diagnostics"].default is False

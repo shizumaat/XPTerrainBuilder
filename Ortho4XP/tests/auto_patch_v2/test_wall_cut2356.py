@@ -239,6 +239,23 @@ def test_a_rim_a_pavement_carries_stays_and_its_floor_goes():
 
 
 
+def test_a_rim_edge_shared_with_the_floor_is_on_no_part_of_high():
+    """KDFW #2459: where a rim runs on the floor's own edge both its ends stand
+    on LOW, a line of no rise; the rest of the rim is published as ever."""
+    c = WM.Cell(thick=0.35, rotate=17.0, lean="vertical", outside="ground", top="level",
+                kind="floor")
+    surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
+    (b,), (f,) = surf.breaklines, surf.faces
+    (r0, r1), (f2, f3) = b.vertices[:2], f.ring[2:]
+    surf = dataclasses.replace(surf, breaklines=(
+        dataclasses.replace(b, vertices=(r0, r1, f2, f3, r0)),))
+    rep = WW._WeldReport()
+    WW._weld_to_walls(surf, [cut], LAW, rep)
+    (parts,) = rep.flush.values()
+    high = LineString(cut.faces[0].high)
+    assert parts and all(high.distance(Point(q)) < 1e-6 for part in parts for q in part)
+
+
 def test_a_graded_strips_edge_on_the_rim_goes_to_the_walls_outside_in_plan_only():
     """W6 (owner 2026-12-02, SPEC-L0c Q2; CYYZ #2237's end cuts): the strip's
     edge the rim shares goes to the wall's outside line as a bare ground rim

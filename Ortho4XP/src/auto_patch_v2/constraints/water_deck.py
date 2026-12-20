@@ -77,7 +77,7 @@ def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]]
             out.append(DeckAnchor(
                 oid, name + (f"/{ref}" if ref else ""), vs[i], tuple(vs),
                 tops[i], tops[i], round(tops[i] - tops[0], 6),
-                "runway" if ref else "taxi", ref, tops[i], cut="none", yielding=authored,
+                "runway" if ref else "taxi", ref, tops[i], cut="none",
                 note="an airside contact of the pack's authored ground" if authored else
                 "a deck over water: its plate's own level (#2156)",
                 line=tuple(p[:2] for p in line), absolute=True, station_tops=tops))

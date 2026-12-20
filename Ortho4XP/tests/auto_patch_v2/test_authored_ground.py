@@ -96,7 +96,8 @@ def test_the_taxiway_meets_the_deck_and_the_runway_keeps_its_heights(world, bare
     for s in (c for c in world.airport.authored_ground.of("contact") if c.meets == "airside"):
         on = world.on(s.line, AIR)
         assert len(on) >= 2
-        assert all(z == pytest.approx(EDGE, abs=0.005) for z in on.values())
+        # a hard row: held within ``[design] hard_tol_m`` (0.02 m)
+        assert all(z == pytest.approx(EDGE, abs=0.02) for z in on.values())
 
     def runway(w):
         return {v.key: float(w.z[k]) for k, v in w.pm.vertices.items()
@@ -254,7 +255,7 @@ def test_a_pad_contact_decides_the_shift(patch, tmp_path):
     assert w.pm.authored_shift[2] == pytest.approx(S1, abs=0.03)
     s = w.pm.authored_shift[2]
     on = w.on(w.at("contact", 2).line, AIR)
-    assert len(on) >= 2 and all(z == pytest.approx(102.0 + s, abs=0.005) for z in on.values())
+    assert len(on) >= 2 and all(z == pytest.approx(102.0 + s, abs=0.02) for z in on.values())
     assert _zs(w, _faces(w, "object_floor:ag2.2"))[-1] == pytest.approx(104.0 + s, abs=0.001)
 
 

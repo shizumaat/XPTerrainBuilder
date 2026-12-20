@@ -114,9 +114,13 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
   and names both points (twin 6.1 H). No count of today's samples is a pass limit.
 - **No answer.** (a) No route from any contact of a structure: `s_k = t_k`, counted
   `authored_shift_terrain_only`. (b) What step 2 leaves above 0 (contacts that contradict each other, no runway matter), and any
-  contact the anchored stage 1 cannot hold within law: the contact pin is
-  minted under a new head in `[design] yielding_pin_rulings` (`law/emit.toml:1081`), yields just enough
-  (`solve/pin_yield`), and is listed with lat/lon, metres and the binding row in the report key
+  contact the anchored stage 1 cannot hold within law: each contact station is a pair of HARD one-sided
+  rows (head `authored_ground.contact meets the pavement`, `constraints/deck_anchor.CONTACT_RULING`) in the
+  `pad` tier of `[design] hard_conflict_ranks`, under every airside law; §5a relaxes only the contacts a
+  law conflict contains (reported `hard_conflict`) and holds the rest within `hard_tol_m`. (Round 1 minted
+  a yielding pin instead: `solve/pin_yield`'s trial judged each pin against the PRICED rows too, so the
+  apron's 1 % preference and bending released 166 of KPHX's anchors and left 44 places 0.05-0.64 m off with
+  no law conflict; deleted, master 2026-12-20.) It is listed with lat/lon, metres and the binding row in the report key
   `authored_ground.unmet`, the build log and the sidecar. The shift is not changed afterwards. Never a silent
   re-seat; grade limits are never relaxed.
 
@@ -129,7 +133,7 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
 | wall | `model/structures.WalledCut` / `CutFace` :857-894 on the floor it bounds: `high` = the file line, `low` = that line moved `max(thickness_m, one DSF cell diagonal)` to the `low` side, `crest` = top heights, `flush` = the whole line when `flush` | floor side pinned to `foot`; high side: the ground or pad there; `flush`: takes the pavement's solved height (existing `CutFace.flush` reading) | `emit/wall_weld.wall_welded` moves floor vertices to LOW and rim vertices to HIGH; `wall_jogs.RingJogs` |
 | portal (only where a floor goes under a deck) | no map feature: the floor runs on under the deck, which the knife has cleared | report per point `roof - floor` against the authored value (equal by the rigid shift) and that a deck covers the line; else counted `authored_portal_no_deck` | none |
 | deck | joins the deck knife (`planar/water_deck.cut_water_decks` :48, `cut_pads=True`): airside pavement cells over the deck ring leave the map whatever is under them; the file's floors or pads under it fill it; nothing else there | ground under a deck with no file floor: ceiling `under - 0.05` | no patch face over the deck |
-| contact, airside | its line is `DeckLandfall`-shaped (`model/water_deck.py:21`) input to `water_deck.anchors` :46 | `DeckAnchor(absolute=True)` -> `deck_anchor_pins` :522 (hard `Pin` per station, yielding head of §2); a contact of the taxi trend (`taxi_trend.py:415`); apron trend and body datum re-based: `apron_trend_targets` adds the least-squares plane through `anchor - trend` on that body, and the anchored vertices leave every body's datum fit exactly as hard-plane, courtyard and riser-rim vertices do (`solve/design_assemble.py:766-787`; the vertex set lives in `model/`, solve never imports constraints) | bar: pavement within 0.05 m of the line |
+| contact, airside | its line is `DeckLandfall`-shaped (`model/water_deck.py:21`) input to `water_deck.anchors` :46 | `DeckAnchor(absolute=True)` -> `deck_anchor_pins` :522 (two hard one-sided rows per station, contact head of §2); a contact of the taxi trend (`taxi_trend.py:415`); apron trend and body datum re-based: `apron_trend_targets` adds the least-squares plane through `anchor - trend` on that body, and the anchored vertices leave every body's datum fit exactly as hard-plane, courtyard and riser-rim vertices do (`solve/design_assemble.py:766-787`; the vertex set lives in `model/`, solve never imports constraints) | bar: pavement within 0.05 m of the line |
 | contact, road | noding line of the road ribbon | `Pin` on each road-family vertex on the line, in stage 2 (the road stage), same yielding head | road meets the complex at that height |
 
 A floor edge that steps more than 0.05 m to what lies beside it and has no wall in the file (the made-up cut

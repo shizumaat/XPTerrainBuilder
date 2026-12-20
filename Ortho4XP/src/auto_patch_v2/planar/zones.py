@@ -522,8 +522,10 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             hw = zone_edge_offset_m(law, "junction", cn, cl)
             if hw is None or hw <= 0:
                 continue
-            inner = u.buffer(min(lip, hw), **_MITRE)
-            outer = u.buffer(hw, **_MITRE)
+            # (a mitred offset of pavement with holes -- authored ground
+            # inside a taxiway -- can come back as nested shells: repaired)
+            inner, outer = (shapely.make_valid(g) if not g.is_valid else g
+                            for g in (u.buffer(min(lip, hw), **_MITRE), u.buffer(hw, **_MITRE)))
         bands[key] = (u, inner, outer)
     # THE ROAD BESIDE THE BAND TRUMPS THE BAND (owner 2026-10-19, #944;
     # ``planar/road_yield``): a road whose centreline runs OUTSIDE every

@@ -90,6 +90,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             vs.update(planar.ring_vertices(h))
     rows: list[Row] = []
     done: set[int] = set()
+    under = _under_decks(planar, law)
     for fid, vs in sorted(by_floor.items(), key=lambda r: (floors[r[0]].kind == UNDER_DECK, r[0])):
         fl = floors[fid]
         clearance = fl.cut_clearance(law_clearance)       # a deck stack's: 0 (#1971 v2 §3.1)
@@ -100,7 +101,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
                      "is the cut over its whole footprint; RULINGS 2026-11-06d (4): the cut "
                      f"{clearance:g} m beneath it", (fid, fl.object_id))
         if fl.kind in (AUTHORED, UNDER_DECK):
-            rows += _authored_pins(planar, fl, ids, zs - clearance, done, src)
+            rows += _authored_pins(planar, fl, ids, zs - clearance, done, src, under)
             continue
         for v, z in zip(ids, zs.tolist(), strict=True):
             if z == z:                      # nan: no face within reach
@@ -116,19 +117,37 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     return rows
 
 
+def _under_decks(planar: PlanarMap, law: Law) -> set[int]:
+    """The vertices airside pavement carries inside a deck of the pack's
+    authored ground: the pavement there is the deck's top, not the ground
+    under it."""
+    g = getattr(planar, "authored_ground", None)
+    decks = [s.polygon for s in g.of("deck")] if g is not None else []
+    if not decks:
+        return set()
+    import shapely
+    paved = set(airside_paved_roles(law))
+    vs = [v for v, vx in planar.vertices.items()
+          if any(planar.faces[f].role in paved for f in vx.incident_faces)]
+    tree = shapely.STRtree(shapely.points([planar.vertices[v].xy for v in vs]))
+    return {vs[int(k)] for d in decks for k in tree.query(d, predicate="intersects")}
+
+
 def _authored_pins(planar: PlanarMap, fl, ids: list[int], zs, done: set[int],
-                   src: Source) -> list[Row]:
+                   src: Source, under: set[int]) -> list[Row]:
     """The pins of one face of a pack's authored ground at its moved heights
     ``zs``: every vertex of it, the pavement and roads it shares one with
     included -- inside the author's ground the author wins (owner 2026-12-20,
-    RULINGS 2026-12-20b) -- but a runway's, which keeps its own law; one per
-    vertex two faces share.  Under a deck with no floor of the file the
-    height is a ceiling: the ground stays where it is already lower."""
+    RULINGS 2026-12-20b) -- but a runway's, which keeps its own law, and the
+    airside pavement inside a deck (``under``: the deck's top, met through
+    its contacts); one per vertex two faces share.  Under a deck with no
+    floor of the file the height is a ceiling: the ground stays where it is
+    already lower."""
     rows: list[Row] = []
     for v, z in zip(ids, zs.tolist(), strict=True):
         vx = planar.vertices[v]
-        if v in done or z != z or any(planar.faces[f].role in _RUNWAY_ROLES
-                                      for f in vx.incident_faces):
+        if v in done or v in under or z != z or any(
+                planar.faces[f].role in _RUNWAY_ROLES for f in vx.incident_faces):
             continue
         if fl.kind == UNDER_DECK and vx.dem_z is not None:
             z = min(z, float(vx.dem_z))

@@ -33,6 +33,7 @@ import numpy as np
 import shapely
 
 from ..geom.authored_ground import NEAR_M, STEP_M
+from ..geom.exact import hypot, hypot_array
 from ..law import Law
 from ..law.tables import road_family_roles, rolled_on_roles
 from ..model.airport import Airport
@@ -46,7 +47,8 @@ __all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "record", "said"
 #: the contacts and the runway points a contact is paired with (the nearest by
 #: route): a farther one is bounded through these
 _NEAREST = 8
-#: the first reach of :func:`_hop`'s search (m; it widens until it finds one)
+#: contacts this near stand beside each other (m); also the first reach of
+#: :func:`_hop`'s search, which widens until it finds one
 _HOP_M = 50.0
 #: ``RunwayEnd.pin_source`` of an end the file's contacts moved
 PIN_SOURCE = "authored_ground"
@@ -104,7 +106,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
     level = _profile(ref, law, airport)
-    net, runway, no_route = _net(ref, law, airport, level)
+    net, runway, routed, no_route = _net(ref, law, airport, level)
     t1 = time.perf_counter()
     z = np.array([level[v] for v in runway], float)
     of, slack, grade = _lean(net, z, terrain)
@@ -118,7 +120,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     alone = tuple(k for k in g.moving() if k not in of)
     of = {k: round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
     return Shifts(of, terrain, alone, ends, moves, {
-        "points": len(net.k), "pairs": len(net.i), "no_route": no_route,
+        "points": routed, "pairs": len(net.i), "no_route": no_route,
         "grade": grade, "slack_m": slack,
         "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
@@ -127,20 +129,25 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
 
 
 def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, float]
-         ) -> tuple[_Net, list[int], int]:
-    """The contacts' routes, the runway vertices they end at and how many
-    contacts reach neither a runway nor another structure: one point per
+         ) -> tuple[_Net, list[int], int, int]:
+    """The contacts' routes, the runway vertices they end at, how many contacts
+    are on a route and how many reach neither a runway nor another structure: one point per
     airside contact line (the route graph's vertex on it nearest its middle;
     on pavement no centreline serves, the graph's vertex a straight line over
     the pavement reaches first, :func:`_hop`), each paired with the nearest contacts of
     OTHER structures and the
     nearest places a taxi centreline meets a runway (``level``: the runways'
-    target profiles)."""
+    target profiles).  Contacts of two structures BESIDE each other on one
+    pavement are held within its cap over the straight line between them as
+    well (no metres: the law's alone, no grade to lessen)."""
     from .routes import route_neighbours, routes
     from .taxi_trend import taxi_chains
     from .water_deck import anchors
     g = routes(ref, law, airport)
-    hop = _hop(ref, law, g)
+    plan, cap = _pavement(ref, law)
+    hop = _hop(ref, g, plan, cap)
+    shape = {s.n: s for s in ref.authored_ground.of("contact")}
+    met: list[tuple[_t.Any, float]] = []       # every anchored contact and its pavement's cap
     # (vertex, structure, a, length, the hop's metres and budget)
     pts: list[tuple[int, int, float, float, float, float]] = []
     found = 0
@@ -154,6 +161,8 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
                                      - 0.5 * line.length), v, z)
               for v, z in zip(a.stations, a.station_tops, strict=True)]
         _off, _d, v, z = min(on)
+        if (c := cap(a.stations[0])) is not None:
+            met.append((shape[int(a.end[1:])], c))
         near = hop(v)
         if near is not None:
             pts.append((near[0], int(a.object_id[len(AUTHORED_MARK):]), float(z), line.length,
@@ -185,51 +194,73 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
             u, v = (u, v) if u in at and v in targets else (v, u)
             left.discard(u)
             rows += [row(n, -1, index.setdefault(v, len(index)), d, b) for n in at[u]]
+    no_route = found - len({n for r in rows for n in r[:2] if n >= 0})
+    lines = shapely.STRtree([s.line for s, _c in met])
+    for n, m in lines.query(lines.geometries, predicate="dwithin", distance=_HOP_M).T:
+        (s, c), (o, c_o) = met[n], met[m]
+        way = shapely.shortest_line(s.line, o.line)
+        if s.structure < o.structure and plan.covers(way):
+            rows.append((len(pts), len(pts) + 1, -1, 0.0, min(c, c_o) * way.length))
+            pts += [(-1, e.structure, float(e.at([xy])[0]), e.line.length, 0.0, 0.0)
+                    for e, xy in zip((s, o), way.coords, strict=True)]
     q = np.array(rows, float).reshape(-1, 5)
     p = np.array(pts, float).reshape(-1, 6)
     return _Net(p[:, 1].astype(int), p[:, 2], p[:, 3], *(q[:, c].astype(int) for c in range(3)),
-                q[:, 3], q[:, 4]), list(index), found - len(
-                    set(q[:, 0].astype(int)) | set(q[:, 1][q[:, 1] >= 0].astype(int)))
+                q[:, 3], q[:, 4]), list(index), found - no_route, no_route
 
 
-def _hop(ref: PlanarMap, law: Law, g) -> _t.Callable[[int], "tuple[int, float, float] | None"]:
-    """``hop(v) -> (a vertex of the route graph ``g``, metres, law budget)``:
-    ``v`` itself where it stands on the graph, else the nearest one a straight
-    line over the airside pavement reaches, at the cap of the pavement at
-    ``v`` (an apron with no centreline is on no route of the graph);
-    ``None``: none."""
+def _pavement(ref: PlanarMap, law: Law) -> tuple[_t.Any, _t.Callable[[int], "float | None"]]:
+    """The airside pavement in one shape (within ``NEAR_M``, prepared), and
+    ``cap(v)``: the least cap of what stands on it at ``v`` (``None``:
+    nothing)."""
     from .precedence import face_cap
     from .routes import route_roles
     from .unrouted_pavement import _face_poly
     roles = route_roles(law)
-    ids = sorted(v for v in g.nodes if v < g.n_planar)
-    tree = shapely.STRtree(shapely.points([ref.vertices[v].xy for v in ids]))
-    plan = None
+    plan = shapely.union_all([_face_poly(ref, f) for f, face in ref.faces.items()
+                              if face.role in roles]).buffer(NEAR_M)
+    shapely.prepare(plan)
+
+    def cap(v: int) -> "float | None":
+        return min((c[0] for f in ref.vertices[v].incident_faces if ref.faces[f].role in roles
+                    and (c := face_cap(law, ref.faces[f], ref)) is not None), default=None)
+    return plan, cap
+
+
+def _hop(ref: PlanarMap, g, plan, cap) -> _t.Callable[[int], "tuple[int, float, float] | None"]:
+    """``hop(v) -> (a vertex of the route graph ``g``, metres, law budget)``:
+    ``v`` itself where it stands on the graph, else the nearest one a straight
+    line over the airside pavement ``plan`` reaches, at the ``cap`` at ``v``
+    (an apron with no centreline is on no route of the graph); ``None``:
+    none.  Such a line stays on one part of ``plan``: only that part's
+    vertices are tried, nearest first."""
+    parts = shapely.get_parts(plan)
+    tree = shapely.STRtree(parts)
+    ids = np.array(sorted(v for v in g.nodes if v < g.n_planar), int)
+    xy = np.array([ref.vertices[v].xy for v in ids], float).reshape(-1, 2)
+    node, part = tree.query(shapely.points(xy), predicate="within")
+    on = {k: node[part == k] for k in np.unique(part)}      # part -> its graph vertices
 
     def hop(v: int) -> "tuple[int, float, float] | None":
-        nonlocal plan
         if v in g.nodes:
             return v, 0.0, 0.0
-        caps = [c[0] for f in ref.vertices[v].incident_faces if ref.faces[f].role in roles
-                and (c := face_cap(law, ref.faces[f], ref)) is not None]
-        if not caps or not ids:
-            return None
-        if plan is None:
-            plan = shapely.union_all([_face_poly(ref, f) for f, face in ref.faces.items()
-                                      if face.role in roles]).buffer(NEAR_M)
-            shapely.prepare(plan)
+        top = cap(v)
         at = shapely.Point(ref.vertices[v].xy)
-        size, near = _HOP_M, ()
-        while not len(near) and size < 100.0 * _HOP_M:
-            q = tree.query(at, predicate="dwithin", distance=size)
-            d = shapely.distance(tree.geometries[q], at)
-            lines = shapely.linestrings([[at.coords[0], tree.geometries[i].coords[0]] for i in q]
-                                        ) if len(q) else np.zeros(0, object)
-            seen = shapely.covers(plan, lines)
-            near = sorted(zip(d[seen], q[seen], strict=True))
-            size *= 4.0
-        return (ids[near[0][1]], float(near[0][0]), min(caps) * float(near[0][0])
-                ) if len(near) else None
+        mine = np.concatenate([on.get(k, ()) for k in tree.query(at, predicate="within")]
+                              + [np.zeros(0, int)]).astype(int) if top is not None else ()
+        if not len(mine):
+            return None
+        d = hypot_array(xy[mine, 0] - at.x, xy[mine, 1] - at.y)
+        order = mine[np.argsort(d, kind="stable")]
+        lo, hi = 0, 64
+        while lo < len(order):
+            ways = shapely.linestrings([[at.coords[0], tuple(c)] for c in xy[order[lo:hi]]])
+            if (seen := np.flatnonzero(shapely.covers(plan, ways))).size:
+                w = order[lo + seen[0]]
+                far = hypot(float(xy[w, 0] - at.x), float(xy[w, 1] - at.y))
+                return int(ids[w]), far, top * far
+            lo, hi = hi, 4 * hi
+        return None
     return hop
 
 
@@ -328,7 +359,7 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float]
     h = _Heights(net, z)
     lp, slack = h.lp, h.slack()
     g = lp.cols(1, 0.0)
-    h.within(np.zeros(len(net.i)), [(np.full(len(net.i), g[0]), -net.d)])
+    h.within(np.where(net.d > 0.0, 0.0, net.b), [(np.full(len(net.i), g[0]), -net.d)])
     grade, _x = lp.least(g)
     u, t = lp.cols(len(h.s), 0.0), np.array([terrain[k] for k in h.ids])
     lp.at_most([(h.s, 1.0), (u, -1.0)], t)
@@ -451,30 +482,29 @@ def _dem(airport: Airport, xs, ys) -> np.ndarray:
 
 
 def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
-    """Per structure the median of DEM minus authored height where it stands
-    AT the ground: round its pads; with none, along its wall tops and airside
-    contacts; with none, along its road contacts; a cut's floor only where
-    it has nothing else (its outline lies a wall's height under the DEM)."""
+    """Per structure the median of DEM minus authored height where its ground
+    meets the surroundings at its own level: the pads' outline where no floor,
+    deck or wall lies beside it, and its airside contacts; with none, its road
+    contacts; with none, its wall tops.  Never a floor, never a wall's low
+    side: a cut lies under the terrain on purpose (master 2026-12-20)."""
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    gap = NEAR_M
     by: dict[int, list] = {}
     for s in g.shapes:
         if s.z:
             by.setdefault(s.structure, []).append(s)
     out = {}
     for k, shapes in by.items():
-        pads = [s for s in shapes if s.kind == "pad"]
-        lines = []
-        if pads:
-            rim = shapely.union_all([s.polygon for s in shapes
-                                     if s.kind in ("pad", "floor")]).boundary.buffer(0.1)
-            lines = [(s, s.polygon.boundary.intersection(rim)) for s in pads]
-        for pick in (lambda s: s.kind == "wall" or s.kind == "contact" and s.meets == "airside",
-                     lambda s: s.kind == "contact", lambda s: s.kind == "floor",
-                     lambda s: True):
-            if any(not ln.is_empty for _s, ln in lines):
+        rim = shapely.union_all([s.polygon for s in shapes
+                                 if s.kind in ("pad", "floor", "deck")]).boundary.buffer(0.1)
+        walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(gap)
+        lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
+                 for s in shapes if s.kind == "pad"]
+        lines += [(s, s.line) for s in shapes if s.kind == "contact" and s.meets == "airside"]
+        for pick in ("contact", "wall"):
+            if any(ln.length >= 1.0 for _s, ln in lines):
                 break
-            lines = [(s, s.polygon.boundary if s.kind in ("pad", "floor", "deck") else s.line)
-                     for s in shapes if pick(s)]
+            lines = [(s, s.line) for s in shapes if s.kind == pick]
         off = []
         for s, geom in lines:
             for ln in shapely.get_parts(geom):

@@ -24,7 +24,7 @@ __all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE"]
 #: height; and what airside pavement may climb between two contacts
 NEAR_M = 0.6
 STEP_M = 0.05
-SLOPE = 0.05
+SLOPE = 0.015
 
 
 @_dc.dataclass(frozen=True)

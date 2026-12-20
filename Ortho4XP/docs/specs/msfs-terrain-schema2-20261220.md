@@ -79,8 +79,11 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
      first the least `sum l_i |e_i|`, then the least `sum |t_e|`, then the least largest `|t_e|`. The moved
      heights replace the ends' pins and the profiles are read again.
   3. With the thresholds so fixed: min `g` subject to `|D_p| <= g * d_p`; then min `sum |s_k - t_k|`
-     (terrain fit `t_k = median(DEM - authored)`, sampled every `[tunnel.object] wall_sample_m` along the
-     outline of the structure's ground); then min `sum l_p |D_p|` (deviation). Terrain before deviation:
+     (terrain fit `t_k = median(DEM - authored)`, sampled every `[tunnel.object] wall_sample_m` where the
+     structure's ground meets its surroundings at its own level: the pads' outline with no floor, deck or
+     wall within `NEAR_M` beside it, and the airside contacts; with none, the road contacts; with none, the
+     wall tops; never a floor and never a wall's low side, which lie under the terrain on purpose: master
+     2026-12-20); then min `sum l_p |D_p|` (deviation). Terrain before deviation:
      master ruling 2026-12-20 on the approved plan (at KPHX the other order left 24 structures over 1 m off
      their ground for no gain in grade, this one 1). Each keeps the optimum
      before it.
@@ -107,7 +110,7 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
   **Invalidated by** any key part: a new export, a changed DSF, a law or code change, a DEM or apt.dat change
   that moves a reference by 0.01 m.
 - **Refused at read.** Two airside contact points of ONE structure at the same place (within
-  `terrain_contract.NEAR_M`, 0.6 m) whose heights differ by more than 0.05 m plus 5 % of their distance (the format checker's own rule): the reader refuses the file
+  `terrain_contract.NEAR_M`, 0.6 m) whose heights differ by more than 0.05 m plus 1.5 % of their distance (the converter's own rule, master 2026-12-20): the reader refuses the file
   and names both points (twin 6.1 H). No count of today's samples is a pass limit.
 - **No answer.** (a) No route from any contact of a structure: `s_k = t_k`, counted
   `authored_shift_terrain_only`. (b) What step 2 leaves above 0 (contacts that contradict each other, no runway matter), and any

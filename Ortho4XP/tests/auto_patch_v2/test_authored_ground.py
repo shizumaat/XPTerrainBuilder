@@ -459,9 +459,9 @@ def test_two_heights_at_one_place_are_refused(tmp_path):
         AG.read(str(root), Frame(ICAO, (10.0, 20.0), 11).transformers()[0])
     assert "102.00 m at 10.000999,20.001914" in str(e.value)
     assert "105.00 m at 10.000999,20.001914" in str(e.value)
-    # the pavement between them may climb 5 %: 0.064 m over 0.44 m is one height
+    # the pavement between them may climb 1.5 %: 0.055 m over 0.44 m is one height
     other["geometry"]["coordinates"] = [
-        [x + 0.44 / 109639.0, y, z + 0.064]
+        [x + 0.44 / 109639.0, y, z + 0.055]
         for x, y, z in doc["features"][8]["geometry"]["coordinates"]]
     AG.read(str(pack(tmp_path / "near", doc)), Frame(ICAO, (10.0, 20.0), 11).transformers()[0])
 
@@ -495,3 +495,21 @@ def test_both_tiles_build_on_one_record(patch, tmp_path):
     said = [next(ln for ln in w.lines if "[shifts " in ln) for w in (a, b)]
     assert "[shifts WROTE]" in said[0] and "[shifts READ]" in said[1]
     assert a.pm.authored_shift == b.pm.authored_shift
+
+
+def test_the_terrain_fit_reads_no_floor():
+    """(E) a cut's floor lies 6 m under the terrain on purpose; the fit reads
+    the pad round it, which meets the terrain 1 m under the file, never the
+    floor or the wall between them."""
+    from types import SimpleNamespace as N
+    from auto_patch_v2.constraints.authored_ground import _terrain
+    from auto_patch_v2.law import Law
+    pad = shapely.box(0, 0, 100, 100).difference(shapely.box(40, 40, 60, 60))
+    shapes = (N(kind="pad", structure=1, z=(10.0,), polygon=pad,
+                at=lambda xy: np.full(len(xy), 10.0)),
+              N(kind="floor", structure=1, z=(4.0,), polygon=shapely.box(40, 40, 60, 60),
+                at=lambda xy: np.full(len(xy), 4.0)),
+              N(kind="wall", structure=1, z=(10.0,), line=shapely.box(40, 40, 60, 60).exterior))
+    ground = N(dem=N(z_many=lambda x, y: np.full(np.shape(x), 11.0)))
+    fit = _terrain(N(shapes=shapes), Law.for_airport(ICAO), ground)
+    assert fit == {1: pytest.approx(1.0)}

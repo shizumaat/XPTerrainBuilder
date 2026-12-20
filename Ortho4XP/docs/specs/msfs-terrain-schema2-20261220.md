@@ -160,6 +160,34 @@ Band rule (the one topology rule; today every object floor gets a void band all 
 and where airside or road pavement lies across it with no contact. It shares its vertices where a contact
 runs, where the neighbour is another face of the structure within 0.05 m, and where open ground lies
 beyond (the ground then blends away from the pinned edge as today).
+**Floor under our pavement with no deck (who yields).** Test, per authored floor outside every file deck
+(`floor - union(decks)`), on data we already hold; no role list is new:
+| what lies over the floor | who yields | result |
+|---|---|---|
+| runway family | the floor (as today, `object_floor_cells.py:84-90`) | not cut there; counted `authored_floor_under_runway` |
+| pavement aircraft use: an apt.dat taxi route (1202) or a stand (1300) lies in the floor, or the cell's role is in the taxi family (`taxiway`, `junction`, `primary_parallel`, `cross_connector`, ...) | the floor | pavement stays whole at its own solved height; the floor is cut only up to the pavement edge and ends there in the two-ring drop of the band rule. We add no deck and no portal (decision 10.1), so the road ends at a closed face: a **lid**. Counted `authored_floor_under_taxi_route`, listed with lat/lon, m2 and route name in the report, log and sidecar. A counted warning; not a stop |
+| apron with no route and no stand in the floor, floor within 0.05 m of the pavement there | nobody | the pad rule: the file's level holds, pavement shares vertices |
+| the same, floor lower by more than 0.05 m | the apron | the floor cuts the apron (authored face senior); edge by the band rule; `authored_edge_no_wall` where the file has no wall |
+| service road, groundside pavement, pack draped polygon, our graded strip | they do | inside the floor they take the floor's level (they are the road in the cut); they enter and leave at road contacts |
+Measured on the corrected samples against the installed packs' apt.dat (scratch `lid3.py`; roles from
+captures `lkatledge/KPHX` and `lkdfw2459/emit2`, which are of the installed packs, not of these files):
+runway overlap 0 at both. **Lids today:** KPHX 1: taxi route S crosses 42 m of structure 1's floor at
+`33.43498,-112.00389` with no deck (file decks only at 33.43536,-112.00469, 33.43571,-111.99217 and
+33.42641,-112.02282). KDFW 18 floors: structure 17 under routes A and B at `32.88971,-97.05986` and
+`32.8911,-97.05988` (no file deck within 1.7 km; this is named site DFW2), structure 7 under EL at
+32.89421,-97.01576, structure 57 under ER at 32.87825,-97.01565, and structure 1 where routes A, B, Y, Z
+run 9-37 m past the ends of its 8 decks (e.g. 32.88549,-97.0419; 32.90909,-97.04179; 32.91012,-97.04175).
+The six places the converter session listed are all on apt.dat pavement but none lies in a file floor
+(nearest floor 41, 28, 36, 27 m at KPHX; 12 and 5 m at KDFW): our roles there are junction (route T),
+primary_parallel (route S), apron, building; service road, and our own old deck strip. So at the listed
+points nothing is cut and the pavement stands; the cut floors beside them take apron by the rule above:
+KPHX structure 1, 2,255 m2 of apron polygon at 33.43433,-112.00564; structure 7, 2,037 m2 at
+33.43662,-112.00671; structure 8, 633 m2 at 33.43634,-111.99337; structure 6, 18,347 m2 of apt.dat pavement
+over its 35,033 m2 floor at 33.43602,-111.98978, no route. **File change asked:** wherever an apt.dat taxi
+route or taxiway pavement crosses a floor, the converter writes a deck (corner heights, `under`) reaching
+both floor edges, its airside contacts and portals, and the floor continuous beneath; or trims the floor
+if nothing passes under. `check()` should refuse a taxi route over a floor outside a deck once it is given
+the route lines. With that change the lid count is 0 and the row above is only a guard.
 Walls enter `planar/walled_cuts.walled_cuts` :222 (it returns nothing without objects, :225): one new
 helper beside `_object_floor_cuts` :167 builds the `CutFace`s from the file's lines instead of reading pack
 faces, and hands them to the existing `_cut` :145 (which drops a face shorter than `hull_min_length_m` or
@@ -267,16 +295,17 @@ height: the reader refuses the file and names both points.
 **6.2 One KPHX taxiway bridge, then KPHX, then KDFW** (replay only, 11-17r; the final samples in a test pack per 6.0;
 `tools/v2_solve_replay.py --capture ICAO`, then `--replay CAP --from classify --judge --probe-site`). Existing
 captures (`../tools/harness/frames.py list KPHX|KDFW`) are of other packs or older exports and do not serve.
-Named sites: bridge A `33.43535,-112.00423` (structure 1: 2 floors, 2 portals, 3 contacts within 40 m; pad of
-structure 235 beside); KDFW `32.88505,-97.04126` (structure 1: deck, 4 floors, 6 portals, wall, 14 contacts); KDFW
-`32.8895,-97.0598` (structure 17: floor, 2 pads, 2 walls, 1 contact).
+Named sites (corrected samples; ids are today's, find by coordinate): bridge A `33.43535,-112.00423`
+(structure 1, under the 9,964 m2 deck); KDFW `32.88505,-97.04126` (structure 1, 2,513 m2 deck); KDFW
+`32.8895,-97.0598` (structure 17: floors, NO deck: a lid by §3 until the file carries one; its bar there is
+"pavement whole and lawful, lid listed", not a road passing under).
 Pass limits (absolute, per SEATING-CONTRACT): C1/C2: per structure, max minus min of (written - pristine)
 over its fixed rows = 0.000 m; no row outside `fixed` changed. C3: solved face vs authored + shift <= 0.05 m
 on every authored face vertex; pavement at every met airside contact <= 0.05 m. C4: each deck end <= 0.05 m
 (`drawn_gate.py` layer `bridge_ends` at integration; replay: the anchor residual). C5: no new airside grade
 violation (law-true, grade-check skill), runway thresholds on their pins, stage 1 solved without
 `hard_conflict`. C6: reported (pads come from the file). Unmet contacts: every one listed with lat/lon and the
-binding row; the lane reports the count and total length per airport and the three sites must have 0. Also
+binding row; the lane reports the count and total length per airport and the three sites must have 0. `authored_floor_under_taxi_route` is reported per airport with coordinates; it is never a pass limit. Also
 report, per airport, the median and the LP shift of every structure, each one's grade under both, the
 largest difference in percentage points and which method ships (rule in §2); the LP's wall time; and
 the shift table (count, min, median, max, how many terrain-only) and stage times against the ledger.
@@ -307,12 +336,14 @@ Frozen interface for the converter side: the format as `terrain_contract.py` sta
 
 ## 9. Not verified, said plainly
 
-1. **Contradicting airside contacts in the final samples** (measured, straight-line; the converter session
-   is fixing them and corrected files will replace these at the same paths): e.g. KPHX structure 1, 337.58
-   and 343.28 m 10.3 m apart at 33.43476,-112.00504; KDFW structure 49, 189.5 against 179.1 m. Until fixed
-   they are LP slack / listed unmet contacts; none of today's counts is a pass limit.
-2. The final samples keep the two new rules (no fixed structure has a null pad: KPHX 76, KDFW 163 fixed
-   structures; fixed rows 3,342 and 11,973 = `msl_rows`). `check()` was not run on them here and the sample
+1. **Corrected samples re-read** (their `converter` field still says 0865267; counts match the master's):
+   KPHX 254 structures, 249 contacts, 118 walls (25 flush), 73 structures with airside contacts; KDFW 241,
+   915, 378 (248 flush), 147. Same-structure airside contact pairs over 5 % of distance + 0.05 m: 0 and 0
+   (was 2,002 and 117,571). Flush walls are now the common case at KDFW: `CutFace.flush` (item 4) is on the
+   main path, so the lane reads the weld's flush handling first. No count here is a pass limit.
+2. Fixed rows 3,333 (KPHX, 79 structures) and 11,973 (KDFW, 158) = `msl_rows`. The lid list in §3 uses the
+   INSTALLED packs' apt.dat and straight-line 110 rings (no curves); roles are from captures of the
+   installed packs, where our own old cut and deck roles still appear. `check()` was not run on them here and the sample
    DSFs were not dumped: `rows` and the made-up DSF's row kinds are taken from the file. KPHX has 3 features
    crossing lon -112. The 6.0 recipe was not run; that `XPLANE_ROOT` alone redirects every pack read of a
    capture is read from two lines, not proven.

@@ -49,7 +49,7 @@ from ..classify.roles import Cell
 from ..geom.authored_ground import STEP_M
 from ..geom.parts import densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
-from ..law.tables import airside_paved_roles, role_side
+from ..law.tables import role_side
 from ..model.structures import AUTHORED, UNDER_DECK
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
@@ -143,10 +143,10 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     a void band as an object floor's -- along a wall of the file and along an
     authored face standing higher (inside the lower face), and where pavement
     or a road lies across with no contact (outside, in the pavement).
-    WHO YIELDS over a floor with no deck: the runway never, so the floor
-    stops a band short of it; pavement aircraft use (a taxi route or a stand
-    over the floor, or a taxi role) neither: the floor is cut up to its edge
-    and ends there (a LID); everything else is cut."""
+    WHO YIELDS inside the author's ground (master 2026-12-20b): the runway
+    alone keeps its own law, so the face stops a band short of it (counted);
+    every other cell, pavement aircraft use included, is cut and takes the
+    authored height."""
     from .walled_cuts import authored_cuts
     from .water_deck import MARK, lines_off
     g = airport.authored_ground
@@ -158,7 +158,6 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     runway = unary_union([p for p, c in zip(polys, cells, strict=True)
                           if c.role in _RUNWAY_FAMILY])
     off_runway = runway.buffer(band, join_style="mitre")
-    lid = _Lids(airport, cells, polys, law, decks, band, notes, to_ll)
     plans: list[tuple] = []               # (shape, its part number, polygon)
     gone = runway
     for s in g.ground():
@@ -167,8 +166,6 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
             notes.append(f"authored_floor_under_runway: {p.intersection(runway).area:.0f} m2 of "
                          f"{_named(s)} at {_ll(to_ll, p.intersection(runway))}, not cut there")
             p = p.difference(off_runway)
-        if s.kind == "floor":
-            p = p.difference(lid.over(s, p))
         parts = _parts(p.difference(gone))
         if not parts:
             notes.append(f"authored_ground_lost: {_named(s)} at {_ll(to_ll, s.polygon)} "
@@ -176,12 +173,11 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
         plans += [(s, k, q) for k, q in enumerate(parts)]
         gone = unary_union([gone, *parts])
     own = unary_union([q for _s, _k, q in plans])
-    inside = _steps(g, plans, lid.plan, band, notes, to_ll)
+    inside = _steps(g, plans, band, notes, to_ll)
     shared = unary_union([s.line.buffer(_SAME_M, cap_style="flat") for s in g.of("contact")]
                          + [s.line.buffer(_SAME_M) for s in g.of("wall")
                             if any(s.low_strip(band).intersection(q).area > 0.5 * band * band
-                                   for _s, _k, q in plans)]
-                         + [lid.plan.buffer(_SAME_M)])
+                                   for _s, _k, q in plans)])
     other = unary_union([p for p, c in zip(polys, cells, strict=True)
                          if c.role not in _RUNWAY_FAMILY])
     new: list[tuple] = []
@@ -193,10 +189,13 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
         rest = unary_union([p for _s, _k, p in plans if p is not q and p.distance(q) <= band])
         edge = q.boundary.difference(shared).difference(rest.buffer(_SAME_M))
         ring = edge.buffer(band, cap_style="flat", join_style="mitre").intersection(other) \
-            .difference(own).difference(lid.plan)
+            .difference(own)
         outside.append(ring)
         floor = _parts(q.difference(void))
-        new += [("tunnel_trench", fid, c) for f in floor for c in _corners(f)]
+        # a face of the file's own heights keeps every point of it (a point on
+        # a straight edge carries its own height: converter PLANAR = False)
+        new += [("tunnel_trench", fid, c) for f in floor
+                for c in (_corners(f) if len(set(s.z)) == 1 else [f])]
         new += [("retaining_wall", wall, c) for v in (void, ring) for c in _parts(v)]
         floors.append(ObjectFloor(fid, f"structure {s.structure}", g.path.rsplit("/", 1)[-1], (),
                                   0.0, float(min(s.z)), q, s.triangles(), kind=AUTHORED,
@@ -248,58 +247,10 @@ def _ll(to_ll, geom) -> str:
     return f"{lat:.6f},{lon:.6f}"
 
 
-class _Lids:
-    """The pavement aircraft use that stands over a floor of the file with no
-    deck: it stays whole and the floor ends at its edge (``plan``: all of
-    it)."""
-
-    def __init__(self, airport, cells, polys, law, decks, band, notes, to_ll):
-        self.decks, self.band, self.notes, self.to_ll = decks, band, notes, to_ll
-        taxi = frozenset(law.tables.precedence.taxi_family.members)
-        self.air = [(p, c.role in taxi, c.ref) for p, c in zip(polys, cells, strict=True)
-                    if c.side == "airside" and c.role not in _RUNWAY_FAMILY
-                    and c.role in airside_paved_roles(law)]
-        at = {k: n.xy for k, n in airport.taxi_nodes.items()}
-        self.routes = [(e.name, shapely.LineString([at[e.a], at[e.b]])) for e in airport.taxi_edges
-                       if e.a in at and e.b in at and at[e.a] != at[e.b]]
-        self.stands = [(s.name, shapely.Point(s.xy)) for s in airport.startups]
-        self.tree = shapely.STRtree([p for p, _t0, _r in self.air])
-        self.plan = shapely.Polygon()
-
-    def over(self, s, plan):
-        """The pavement over floor ``s`` (``plan``: what of it may be cut)
-        the floor yields to."""
-        open_ = plan.difference(self.decks)
-        got = []
-        for k in self.tree.query(open_, predicate="intersects"):
-            p, taxi, ref = self.air[int(k)]
-            on = p.intersection(open_)
-            # (a strip narrower than the step's own band is the pavement's edge)
-            on = on.buffer(-0.5 * self.band).buffer(0.5 * self.band, join_style="mitre") \
-                .intersection(open_)
-            if on.area <= 0.25:
-                continue
-            names = sorted({n for n, ln in self.routes if ln.intersection(on).length > self.band})
-            names += sorted({n for n, pt in self.stands if pt.within(on)})
-            if not taxi and not names:
-                continue
-            got.append((on, ref, names))
-        out = unary_union([on for on, _r, _n in got])
-        for part in _parts(out):
-            mine = [(ref, names) for on, ref, names in got if on.intersects(part)]
-            routes = sorted({n for _r, names in mine for n in names if n})
-            self.notes.append(f"authored_floor_under_taxi_route: {part.area:.0f} m2 of "
-                              f"{', '.join(sorted({r for r, _n in mine}))} over {_named(s)} at "
-                              f"{_ll(self.to_ll, part)} with no deck in the file "
-                              f"({', '.join(routes) or 'no route'}): the floor ends at its edge")
-        self.plan = unary_union([self.plan, out])
-        return out
-
-
-def _steps(g, plans, lids, band: float, notes: list[str], to_ll) -> list:
+def _steps(g, plans, band: float, notes: list[str], to_ll) -> list:
     """Per face of ``plans`` the strip inside it (``band`` wide) along its
-    higher neighbours: the walls of the file whose low side it is, the
-    authored faces standing over it and the pavement it ends under."""
+    higher neighbours: the walls of the file whose low side it is and the
+    authored faces standing over it."""
     walls = [(s, s.low_strip(band), s.line.buffer(_SAME_M)) for s in g.of("wall")]
     tree = shapely.STRtree([q for _s, _k, q in plans])
     out = [[] for _ in plans]
@@ -307,10 +258,6 @@ def _steps(g, plans, lids, band: float, notes: list[str], to_ll) -> list:
     for _s, strip, _b in walls:
         for i in tree.query(strip, predicate="intersects"):
             out[int(i)].append(strip)
-    if not lids.is_empty:
-        for i in tree.query(lids, predicate="dwithin", distance=_SAME_M):
-            edge = plans[int(i)][2].boundary.intersection(lids.buffer(_SAME_M))
-            out[int(i)].append(edge.buffer(band, cap_style="flat", join_style="mitre"))
     for i, (a, _k, p) in enumerate(plans):
         for j in tree.query(p, predicate="dwithin", distance=STEP_M):
             j = int(j)

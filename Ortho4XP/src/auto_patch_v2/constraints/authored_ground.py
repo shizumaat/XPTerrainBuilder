@@ -549,7 +549,10 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     groundside pavement at (``airside_contacts_on_road``: road contacts, the
     floor's own level their fixed end), those with no pavement at all
     (``contacts_no_pavement``: no anchor), the road contacts no road reaches,
-    the portals under no deck, and the planar stage's notes."""
+    the portals under no deck, every pad or floor a runway crosses
+    (``on_runway``: the runway keeps its own law there; its area and the
+    worst height between the runway and the file), and the planar stage's
+    notes."""
     g, of = pm.authored_ground, pm.authored_shift
     if g is None or of is None:
         return None
@@ -564,7 +567,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
                  "threshold_moves": [list(m) for m in moves],
                  "unmet": [], "road_unmet": [], "airside_contacts_on_road": [],
                  "contacts_no_pavement": [], "road_contacts_no_road": [],
-                 "authored_portal_no_deck": [],
+                 "authored_portal_no_deck": [], "on_runway": [],
                  "notes": list(g.notes)}
 
     def ll(x, y):
@@ -594,6 +597,33 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
             out["authored_portal_no_deck"].append([f"{q.structure}.{q.n}", *ll(mid.x, mid.y)])
     for k in ("unmet", "road_unmet"):
         out[k].sort(key=lambda r: -abs(r[3]))
+    out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
+    return out
+
+
+def _on_runway(pm: PlanarMap, g, of, z, law: Law, ll) -> list:
+    """``[name, lat, lon, m2, worst runway minus file (m)]`` per pad or floor
+    a runway face crosses."""
+    runway = set(law.tables.precedence.runway_family.members)
+    faces = [f for f in pm.faces.values() if f.role in runway]
+    if not faces:
+        return []
+    tree = shapely.STRtree([shapely.make_valid(shapely.Polygon(
+        [pm.vertices[v].xy for v in pm.ring_vertices(f.ring)])) for f in faces])
+    out = []
+    for s in g.ground():
+        hit = tree.query(s.polygon, predicate="intersects")
+        if not len(hit):
+            continue
+        over = shapely.union_all([tree.geometries[int(i)] for i in hit]).intersection(s.polygon)
+        if over.area <= 0.0:
+            continue
+        vs = {v for i in hit for v in pm.ring_vertices(faces[int(i)].ring)}
+        vs = [v for v in vs if s.polygon.covers(shapely.Point(pm.vertices[v].xy))]
+        off = [float(z[v]) - float(s.at([pm.vertices[v].xy])[0]) - of[s.structure] for v in vs]
+        mid = over.representative_point()
+        out.append([f"{s.kind} {s.structure}.{s.n}", *ll(mid.x, mid.y), round(over.area, 1),
+                    round(max(off, key=abs), 3) if off else None])
     return out
 
 
@@ -604,13 +634,14 @@ def said(rec: dict) -> str:
             f"{n['road_unmet']} at road contacts; {n['airside_contacts_on_road']} airside "
             f"contact(s) on road pavement only, {n['contacts_no_pavement']} on none, "
             f"{n['road_contacts_no_road']} road contact(s) with no road, "
-            f"{n['authored_portal_no_deck']} authored_portal_no_deck")
+            f"{n['authored_portal_no_deck']} authored_portal_no_deck, "
+            f"{n.get('on_runway', 0)} pad(s) or floor(s) a runway crosses")
 
 
 def lines(rec: dict) -> list[str]:
     """One line for the user per thing of :func:`record` that is not as the
     file or the survey states it: the thresholds moved, the contacts not met
-    (each structure's worst) and the floors that end at pavement with no deck."""
+    (each structure's worst) and the pads and floors a runway crosses."""
     worst: dict[str, list] = {}
     for r in rec["unmet"]:
         worst.setdefault(r[0].split(".")[0], []).append(r)
@@ -619,5 +650,7 @@ def lines(rec: dict) -> list[str]:
     out += [f"authored ground: structure {k}: {len(rows)} place(s) where the pavement does not "
            f"meet it, worst {rows[0][3]:+.2f} m at {rows[0][1]:.6f},{rows[0][2]:.6f}"
             for k, rows in worst.items()]
-    return out + [f"authored ground: {n}" for n in rec["notes"]
-                  if n.startswith("authored_floor_under")]
+    return out + [f"authored ground: {name} lies under a runway: {m2:.0f} m2 at {lat:.6f},{lon:.6f}"
+                  + (f", worst {dz:+.2f} m from the file" if dz is not None else "")
+                  + "; the runway keeps its own law there"
+                  for name, lat, lon, m2, dz in rec.get("on_runway", ())]

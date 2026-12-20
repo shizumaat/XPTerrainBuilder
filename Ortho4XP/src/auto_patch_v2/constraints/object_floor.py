@@ -63,6 +63,8 @@ _EDGE_M = 1.0
 #: the roles whose own law carries a rim vertex they share (the runway is
 #: king, a road keeps its profile, another structure its own datum)
 _KEEP_ROLES = ("runway", "runway_crossing", "tunnel_ramp", "tunnel_trench")
+#: the roles an authored pin never takes: the runway keeps its own law
+_RUNWAY_ROLES = ("runway", "runway_crossing")
 
 
 def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
@@ -87,7 +89,6 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         for h in getattr(f, "holes", ()) or ():
             vs.update(planar.ring_vertices(h))
     rows: list[Row] = []
-    paved = set(airside_paved_roles(law)) | {"runway", "runway_crossing"}
     done: set[int] = set()
     for fid, vs in sorted(by_floor.items(), key=lambda r: (floors[r[0]].kind == UNDER_DECK, r[0])):
         fl = floors[fid]
@@ -99,7 +100,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
                      "is the cut over its whole footprint; RULINGS 2026-11-06d (4): the cut "
                      f"{clearance:g} m beneath it", (fid, fl.object_id))
         if fl.kind in (AUTHORED, UNDER_DECK):
-            rows += _authored_pins(planar, fl, ids, zs - clearance, paved, done, src)
+            rows += _authored_pins(planar, fl, ids, zs - clearance, done, src)
             continue
         for v, z in zip(ids, zs.tolist(), strict=True):
             if z == z:                      # nan: no face within reach
@@ -115,17 +116,19 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     return rows
 
 
-def _authored_pins(planar: PlanarMap, fl, ids: list[int], zs, paved: _t.Collection[str],
-                   done: set[int], src: Source) -> list[Row]:
+def _authored_pins(planar: PlanarMap, fl, ids: list[int], zs, done: set[int],
+                   src: Source) -> list[Row]:
     """The pins of one face of a pack's authored ground at its moved heights
-    ``zs`` (owner 2026-12-20): none at a vertex airside pavement carries --
-    there only a contact acts (``constraints/water_deck``) -- and one per
+    ``zs``: every vertex of it, the pavement and roads it shares one with
+    included -- inside the author's ground the author wins (owner 2026-12-20,
+    RULINGS 2026-12-20b) -- but a runway's, which keeps its own law; one per
     vertex two faces share.  Under a deck with no floor of the file the
     height is a ceiling: the ground stays where it is already lower."""
     rows: list[Row] = []
     for v, z in zip(ids, zs.tolist(), strict=True):
         vx = planar.vertices[v]
-        if v in done or z != z or any(planar.faces[f].role in paved for f in vx.incident_faces):
+        if v in done or z != z or any(planar.faces[f].role in _RUNWAY_ROLES
+                                      for f in vx.incident_faces):
             continue
         if fl.kind == UNDER_DECK and vx.dem_z is not None:
             z = min(z, float(vx.dem_z))

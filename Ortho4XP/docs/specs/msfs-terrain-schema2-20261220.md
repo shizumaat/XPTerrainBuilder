@@ -173,18 +173,17 @@ Band rule (the one topology rule; today every object floor gets a void band all 
 and where airside or road pavement lies across it with no contact. It shares its vertices where a contact
 runs, where the neighbour is another face of the structure within 0.05 m, and where open ground lies
 beyond (the ground then blends away from the pinned edge as today).
-**Floor under our pavement with no deck (who yields).** Test, per authored floor outside every file deck
-(`floor - union(decks)`), on data we already hold; no role list is new:
-| what lies over the floor | who yields | result |
+**Inside the author's ground the author wins (who yields; RULINGS 2026-12-20b, replacing the "lid" of
+v3).** Per authored pad or floor outside every file deck (`floor - union(decks)`):
+| what lies over the pad or floor | who yields | result |
 |---|---|---|
-| runway family | the floor (as today, `object_floor_cells.py:84-90`) | not cut there; counted `authored_floor_under_runway` |
-| pavement aircraft use: an apt.dat taxi route (1202) or a stand (1300) lies in the floor, or the cell's role is in the taxi family (`taxiway`, `junction`, `primary_parallel`, `cross_connector`, ...) | the floor | pavement stays whole at its own solved height; the floor is cut only up to the pavement edge and ends there in the two-ring drop of the band rule. We add no deck and no portal (decision 10.1), so the road ends at a closed face: a **lid**. Counted `authored_floor_under_taxi_route`, listed with lat/lon, m2 and route name in the report, log and sidecar. A counted warning; not a stop |
-| apron with no route and no stand in the floor, floor within 0.05 m of the pavement there | nobody | the pad rule: the file's level holds, pavement shares vertices |
-| the same, floor lower by more than 0.05 m | the apron | the floor cuts the apron (authored face senior); edge by the band rule; `authored_edge_no_wall` where the file has no wall |
-| service road, groundside pavement, pack draped polygon, our graded strip | they do | inside the floor they take the floor's level (they are the road in the cut); they enter and leave at road contacts |
+| runway family | the authored face | not cut there; listed in the sidecar `authored_ground.on_runway` and the log with m2 and the worst runway-minus-file height; the runway keeps its own law |
+| anything else: taxi pavement, apron, service road, groundside pavement, pack draped polygon, our graded strip | the pavement | the authored face cuts the cell and every vertex inside it, the pavement's shared ones included, is a hard pin at the authored height plus the shift (`constraints/object_floor._authored_pins`); the face is never cut back. A taxi route over a floor with no deck therefore runs into the cut: the file's fault, listed by the converter |
+Contacts stay the boundary where our pavement starts; the band rule above acts only where our pavement
+meets the authored ground's outer edge with no contact.
 Measured on the corrected samples against the installed packs' apt.dat (scratch `lid3.py`; roles from
 captures `lkatledge/KPHX` and `lkdfw2459/emit2`, which are of the installed packs, not of these files):
-runway overlap 0 at both. **Lids today:** KPHX 1: taxi route S crosses 42 m of structure 1's floor at
+runway overlap 0 at both. **Lids (v3, history):** KPHX 1: taxi route S crosses 42 m of structure 1's floor at
 `33.43498,-112.00389` with no deck (file decks only at 33.43536,-112.00469, 33.43571,-111.99217 and
 33.42641,-112.02282). KDFW 18 floors: structure 17 under routes A and B at `32.88971,-97.05986` and
 `32.8911,-97.05988` (no file deck within 1.7 km; this is named site DFW2), structure 7 under EL at
@@ -200,7 +199,7 @@ over its 35,033 m2 floor at 33.43602,-111.98978, no route. **File change asked:*
 route or taxiway pavement crosses a floor, the converter writes a deck (corner heights, `under`) reaching
 both floor edges, its airside contacts and portals, and the floor continuous beneath; or trims the floor
 if nothing passes under. `check()` should refuse a taxi route over a floor outside a deck once it is given
-the route lines. With that change the lid count is 0 and the row above is only a guard.
+the route lines. (v3's lid count; the lid is deleted by RULINGS 2026-12-20b.)
 Walls enter `planar/walled_cuts.walled_cuts` :222 (it returns nothing without objects, :225): one new
 helper beside `_object_floor_cuts` :167 builds the `CutFace`s from the file's lines instead of reading pack
 faces, and hands them to the existing `_cut` :145 (which drops a face shorter than `hull_min_length_m` or
@@ -312,15 +311,15 @@ no unmet contact; runway grade legal. (J) the file as shipped: 0 threshold moves
 captures (`../tools/harness/frames.py list KPHX|KDFW`) are of other packs or older exports and do not serve.
 Named sites (corrected samples; ids are today's, find by coordinate): bridge A `33.43535,-112.00423`
 (structure 1, under the 9,964 m2 deck); KDFW `32.88505,-97.04126` (structure 1, 2,513 m2 deck); KDFW
-`32.8895,-97.0598` (structure 17: floors, NO deck: a lid by §3 until the file carries one; its bar there is
-"pavement whole and lawful, lid listed", not a road passing under).
+`32.8895,-97.0598` (structure 17: floors, NO deck: since RULINGS 2026-12-20b the floor holds and the routes run
+into it until the file carries a deck; its bar there is the floor at its height, the file's fault listed).
 Pass limits (absolute, per SEATING-CONTRACT): C1/C2: per structure, max minus min of (written - pristine)
 over its fixed rows = 0.000 m; no row outside `fixed` changed. C3: solved face vs authored + shift <= 0.05 m
 on every authored face vertex; pavement at every met airside contact <= 0.05 m. C4: each deck end <= 0.05 m
 (`drawn_gate.py` layer `bridge_ends` at integration; replay: the anchor residual). C5: no new airside grade
 violation (law-true, grade-check skill), runway thresholds on their pins, stage 1 solved without
 `hard_conflict`. C6: reported (pads come from the file). Unmet contacts: every one listed with lat/lon and the
-binding row; the lane reports the count and total length per airport and the three sites must have 0. `authored_floor_under_taxi_route` is reported per airport with coordinates; it is never a pass limit. Also
+binding row; the lane reports the count and total length per airport and the three sites must have 0. `authored_ground.on_runway` is reported per airport with coordinates; it is never a pass limit. Also
 report, per airport, every threshold move (0 expected at both), the LP's wall time and
 the shift table (count, min, median, max, how many terrain-only) and stage times against the ledger.
 Integration `--site`s: `BRA=33.43535,-112.00423,40`, `DFW1=32.88505,-97.04126,40`, `DFW2=32.8895,-97.0598,40`.

@@ -11785,3 +11785,11 @@ Applies to packs that ship `msfs_terrain.geojson` schema 2 (spec `docs/specs/msf
 And in this project, 17:19Z: "Build a new app once you have the new geojson handling complete that is coordinating with the XPAirportBuilder agent"; 17:30Z, asked to approve the plan document and extra usage: "Yes, and proceed with extra usage up to the monthly cap".
 
 RULE. The complex keeps its authored shape and takes one vertical shift, chosen with the thresholds on their CIFP heights. Only when no shift gives a legal route are thresholds moved, by the least total amount that gives one; then the rest of the airport is solved. Master's reading, not the owner's words: a runway's own slope law still holds while its thresholds move, every moved threshold is named in the log with its amount, and contract check C5 reads a threshold moved under this rule against its moved height. Packs without the file: thresholds stay on their pins.
+
+## 2026-12-20b — OWNER: INSIDE THE AUTHOR'S GROUND THE AUTHOR WINS, PAVEMENT INCLUDED; WE GRADE BETWEEN IT AND THE RUNWAYS
+
+Applies to packs that ship `msfs_terrain.geojson` schema 2 (spec `docs/specs/msfs-terrain-schema2-20261220.md` §3, "who yields"). Owner (Noah), verbatim, 2026-12-20 21:35-21:55Z in the XPAirportBuilder project, as relayed by the master:
+- "drops in the authors objects exactly as authored, along with their terrain, and then XPTerrainBuilder is grading the taxiways and aprons to be smooth between by treating the whole area as one end of the solve and the runway thresholds as the other"
+- "the ideal output is only the authors edits, treated as an ortho4xp patch, which specifies specific elevations"
+
+RULE. Inside an authored pad or floor (outside the file's decks) every vertex, our airside pavement and roads included, stands at the authored height plus the shift, as a hard pin; the authored face is never cut back. A runway keeps its own law: where a runway crosses authored ground the face is not cut there and the overlap is listed with its area and worst height difference. Contacts stay the boundary where our pavement starts. Replaces the "lid" (`authored_floor_under_taxi_route`, the floor ending at taxi pavement), deleted.

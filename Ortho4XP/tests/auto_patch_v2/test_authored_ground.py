@@ -467,26 +467,88 @@ def test_two_heights_at_one_place_are_refused(tmp_path):
     AG.read(str(pack(tmp_path / "near", doc)), Frame(ICAO, (10.0, 20.0), 11).transformers()[0])
 
 
-def test_a_taxi_route_over_a_floor_with_no_deck_is_a_lid(patch, tmp_path):
-    """The pavement stays whole, the floor ends at its edge on either side, and
-    the place is named."""
+def test_a_taxi_route_over_a_floor_with_no_deck_takes_the_floor(patch, tmp_path):
+    """RULINGS 2026-12-20b: inside the author's ground the author wins: route
+    A over floor 1 with no deck is cut and every vertex of the floor stands at
+    its height plus the shift; nothing is cut back and nothing is counted."""
     doc = document()
     doc["features"] = [f for f in doc["features"] if f["properties"]["kind"] not in
                        ("deck", "portal") and f["properties"].get("meets") != "airside"]
     w = build(tmp_path, patch, doc=doc)
-    notes = w.res.report["authored_ground"]["notes"]
-    lid = [n for n in notes if n.startswith("authored_floor_under_taxi_route")]
-    assert len(lid) == 1 and "(A)" in lid[0] and "10.0011" in lid[0]
-    floor = w.at("floor", 1).polygon
+    assert not [n for n in w.res.report["authored_ground"]["notes"] if "taxi_route" in n]
+    floor, s = w.at("floor", 1), w.pm.authored_shift[1]
+    faces = [f for f in w.pm.faces.values() if f.role == "tunnel_trench"
+             and (f.ref or "").startswith("object_floor:ag1.")]
+    assert sum(shapely.Polygon([w.pm.vertices[v].xy for v in w.pm.ring_vertices(f.ring)]).area
+               for f in faces) == pytest.approx(floor.polygon.area, rel=0.05)
+    zs = [float(w.z[v]) for f in faces for v in w.pm.ring_vertices(f.ring)]
+    assert len(zs) > 8 and all(z == pytest.approx(95.0 + s, abs=0.02) for z in zs)
     paved = shapely.union_all([shapely.Polygon([w.pm.vertices[v].xy for v in
                                                 w.pm.ring_vertices(f.ring)])
                                for f in w.pm.faces.values() if f.role in AIR])
-    assert paved.intersection(floor).area == pytest.approx(30.0 * 40.0, rel=0.03)
-    z = [float(w.z[v]) for f in w.pm.faces.values() if f.role in AIR
-         for v in w.pm.ring_vertices(f.ring)]
-    assert min(z) > FIELD - 0.5
-    assert any(n.startswith("authored ground: authored_floor_under_taxi_route")
-               for n in w.res.report["warnings"])
+    assert paved.intersection(floor.polygon).area < 1.0
+
+
+def test_an_apron_over_a_pad_lower_than_the_survey_takes_the_pad(patch, tmp_path):
+    """(D') the apron reaches 39 m into pad 1, which stands lower than the
+    ground round it: inside the pad, the apron's place included, the surface
+    is the pad's height plus the shift (RULINGS 2026-12-20b)."""
+    doc = document()
+    doc["features"].append(_feature("contact", 2, [[20.00025, 10.000750405, 102.0],
+                                                   [20.00105, 10.000750405, 102.0]],
+                                    meets="airside"))
+    w = build(tmp_path, patch, doc=doc, apt=_apt(APRON.replace("10.000750405", "10.000400405")),
+              dem=lambda to_xy: Dem(box(to_xy, north=10.00074)))
+    pad, s = w.at("pad", 2), w.pm.authored_shift[2]
+    assert 102.0 + s < 101.0                    # under the survey round it
+    inside = [v for v, vx in w.pm.vertices.items()
+              if pad.polygon.buffer(0.05).covers(shapely.Point(vx.xy))
+              and shapely.Point(vx.xy).y > w.airport.frame.transformers()[0](20.0005, 10.0004)[1]]
+    assert len(inside) > 4
+    assert all(float(w.z[v]) == pytest.approx(float(pad.at([w.pm.vertices[v].xy])[0]) + s,
+                                               abs=0.02) for v in inside)
+
+
+def test_a_runway_over_authored_ground_keeps_its_law_and_is_listed(patch, tmp_path):
+    """RULINGS 2026-12-20b: the runway is the one pavement the author's
+    ground does not pin; the overlap is listed with its area and worst
+    height."""
+    doc = document()
+    ring = [[20.0050, 10.0025], [20.0055, 10.0025], [20.0055, 10.0029], [20.0050, 10.0029]]
+    doc["features"].append(_feature("pad", 3, [ring + ring[:1]], z=97.0))
+    w = build(tmp_path, patch, doc=doc)
+    rows = w.res.report["authored_ground"]["on_runway"]
+    assert len(rows) == 1 and rows[0][0].startswith("pad 3.") and rows[0][3] > 1000.0, rows
+    assert rows[0][4] is not None
+    assert any("lies under a runway" in n for n in w.res.report["warnings"])
+
+
+TWIST = [(20.0040, 10.0036, 99.0), (20.00425, 10.0036, 101.5), (20.0045, 10.0036, 99.4),
+         (20.0045, 10.0040, 100.8), (20.0040, 10.0040, 100.1)]
+
+
+def test_a_twisted_floor_keeps_every_point_s_own_height(patch, tmp_path):
+    """Converter ``terrain_contract.PLANAR = False`` (owner 2026-12-20: "every
+    node can have it's own elevation"): a floor whose five points lie in no
+    plane -- one of them on a straight edge -- is triangulated on its own
+    points; every point stands at its own height plus the shift and nothing
+    is fitted."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    sq = Shape("floor", 1, 0, ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)),
+               (0.0, 0.0, 5.0, 0.0))
+    assert sq.at([(10.0, 10.0), (0.0, 0.0), (5.0, 5.0)]).tolist() == [5.0, 0.0, 2.5]
+    assert sorted(sq.triangles()[:, :, 2].ravel().tolist()) == [0.0] * 4 + [5.0] * 2
+    doc = document()
+    doc["features"].append(_feature("floor", 3, [[[x, y, z] for x, y, z in TWIST + TWIST[:1]]]))
+    w = build(tmp_path, patch, doc=doc)
+    s, to_xy = w.pm.authored_shift[3], w.airport.frame.transformers()[0]
+    for x, y, z in TWIST:
+        at = shapely.Point(to_xy(x, y))
+        v = min(w.pm.vertices, key=lambda v: at.distance(shapely.Point(w.pm.vertices[v].xy)))
+        assert at.distance(shapely.Point(w.pm.vertices[v].xy)) < 0.4      # the map's grid
+        want = float(w.at("floor", 3).at([w.pm.vertices[v].xy])[0])
+        assert want == pytest.approx(z, abs=0.05) and float(w.z[v]) == pytest.approx(
+            want + s, abs=0.02), (x, y)
 
 
 def test_both_tiles_build_on_one_record(patch, tmp_path):

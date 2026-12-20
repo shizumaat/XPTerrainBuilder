@@ -4,13 +4,17 @@ belonging to one STRUCTURE that moves up or down as a whole.  Pure geometry;
 the reader is ``airport/authored_ground``, the format is stated by the
 converter's ``terrain_contract.py``.
 
-A polygon's heights lie in one plane (:meth:`Shape.at` reads that plane); a
-line's are interpolated along it.  All heights are AUTHORED ones: the
+Every point carries its own height and a polygon need not lie in one plane
+(converter ``terrain_contract.PLANAR = False``; owner 2026-12-20 "every node
+can have it's own elevation ... Don't make assumptions"): :meth:`Shape.at`
+reads the polygon's own triangulation of its own points, nothing is fitted;
+a line's heights are interpolated along it.  All heights are AUTHORED ones: the
 structure's shift is added by ``constraints/authored_ground.with_shift``.
 """
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools as _ft
 import typing as _t
 
 import numpy as np
@@ -59,15 +63,63 @@ class Shape:
         """The authored heights (``second``: of :attr:`z2`) at points ``xy``."""
         q = np.asarray(xy, float).reshape(-1, 2)
         z = np.asarray(self.z2 if second else self.z, float)
-        p = np.asarray(self.pts, float)
         if self.kind in ("pad", "floor", "deck"):
             if float(z.max() - z.min()) == 0.0:
                 return np.full(len(q), float(z[0]))
-            c = p.mean(axis=0)
-            g, *_ = np.linalg.lstsq(np.c_[p - c, np.ones(len(p))], z, rcond=None)
-            return np.c_[q - c, np.ones(len(q))] @ g
+            return self._on_mesh(q, second)
+        p = np.asarray(self.pts, float)
         s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
         return np.interp(shapely.line_locate_point(self.line, shapely.points(q)), s, z)
+
+    @_ft.cached_property
+    def _mesh(self):
+        """The polygon's own triangles ``(n, 3, 2)`` and an STRtree of them."""
+        tris = shapely.get_parts(shapely.constrained_delaunay_triangles(self.polygon))
+        xy = shapely.get_coordinates(tris).reshape(len(tris), -1, 2)[:, :3]
+        return xy, shapely.STRtree(tris)
+
+    @_ft.cached_property
+    def _zc(self) -> np.ndarray:
+        return self._corner_z(self._mesh[0].reshape(-1, 2), False).reshape(-1, 3)
+
+    @_ft.cached_property
+    def _zc2(self) -> np.ndarray:
+        return self._corner_z(self._mesh[0].reshape(-1, 2), True).reshape(-1, 3)
+
+    def _corner_z(self, xy: np.ndarray, second: bool) -> np.ndarray:
+        """The file's own height at points of the ring: a point of the file
+        its own, any other (a self-crossing the repair added) read along the
+        ring."""
+        z = self.z2 if second else self.z
+        own = {p: h for p, h in zip(self.pts, z, strict=True)}
+        ring = LineString([*self.pts, self.pts[0]])
+        p = np.asarray(ring.coords)
+        s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+        zz = np.asarray([*z, z[0]], float)
+        out = np.interp(shapely.line_locate_point(ring, shapely.points(xy)), s, zz)
+        for i, pt in enumerate(map(tuple, xy.tolist())):
+            out[i] = own.get(pt, out[i])
+        return out
+
+    def _on_mesh(self, q: np.ndarray, second: bool) -> np.ndarray:
+        """Linear on each own triangle at ``q``; a point off the polygon reads
+        the nearest point of its nearest triangle."""
+        xy, tree = self._mesh
+        pts = shapely.points(q)
+        k = tree.nearest(pts)
+        tri = xy[k]                                         # (m, 3, 2)
+        near = shapely.get_coordinates(shapely.shortest_line(
+            shapely.polygons(np.concatenate([tri, tri[:, :1]], axis=1)), pts))[::2]
+        q = np.where(shapely.contains_xy(shapely.polygons(
+            np.concatenate([tri, tri[:, :1]], axis=1)), q[:, 0], q[:, 1])[:, None], q, near)
+        a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+        u, v, w = b - a, c - a, q - a
+        det = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+        det = np.where(det == 0.0, np.inf, det)             # a sliver: its first corner
+        lam = np.c_[(w[:, 0] * v[:, 1] - w[:, 1] * v[:, 0]) / det,
+                    (u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]) / det]
+        zc = (self._zc2 if second else self._zc)[k]
+        return zc[:, 0] + lam[:, 0] * (zc[:, 1] - zc[:, 0]) + lam[:, 1] * (zc[:, 2] - zc[:, 0])
 
     def low_strip(self, width: float):
         """The plan ``width`` wide along a wall on its low side."""
@@ -75,7 +127,8 @@ class Shape:
                                 join_style="mitre")
 
     def triangles(self, polygon=None, second: bool = False) -> np.ndarray:
-        """``(n, 3, 3)`` corners of the plane over ``polygon`` (its own)."""
+        """``(n, 3, 3)`` corners of the triangles over ``polygon`` (its own:
+        the file's own triangles at the file's own heights)."""
         tris = shapely.get_parts(shapely.constrained_delaunay_triangles(
             self.polygon if polygon is None else polygon))
         if not len(tris):

@@ -26,6 +26,16 @@ of an open road helix at 340.48, against contacts that hold 343.0-345.5,
 held the pad, and through its frontage the apron round it, 5 m under the
 ground.  A tunnel roof near its pad's level keeps its pins (EGLL, #1921:
 all 73 on held pads).
+
+AIRSIDE PAVEMENT MEETS THE AUTHOR'S GROUND ONLY (#2461): the taxiway or the
+apron beside a trench is flush with a roof or a wall that tops out at the
+frame's own zero, to ``[tunnel.object] shell_rim_ground_m``.  A top further
+under it is an opening -- an open ramp's lip, where the floor's own edge is
+the highest solid in reach, or a wall falling with the ramp -- and states no
+level for that pavement: it keeps its grade and the wall is the step.
+MEASURED KDFW: such pins held one apron at 168.78 and at 178.78 m, 33 m
+apart, and the airside solve had no solution.  A walled pit's lowered rim
+(``rim_banks``, #1949 R2) is stated on purpose and stays.
 """
 from __future__ import annotations
 
@@ -35,7 +45,7 @@ import numpy as np
 
 from ..geom.lowest_face import floor_z_at
 from ..law import Law
-from ..law.tables import road_family_roles
+from ..law.tables import airside_paved_roles, road_family_roles
 from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of
@@ -107,14 +117,16 @@ def _rim_pins(planar: PlanarMap, fl, wall_ref: str, rim: list[int], keep: set[st
     structure's void band (``retaining_wall`` of any ref but ``wall_ref``,
     the floor's own), is left to it, as is one on a held pad or its plateau
     whose ``bands`` the top lies outside of, and one no surface shares is
-    left alone."""
+    left alone.  Airside pavement takes only a top at the frame's zero."""
     tops = getattr(fl, "rim_tops", ()) or ()
     if not tops or not rim:
         return []
     from scipy.spatial import cKDTree
     T = np.asarray(tops, float)
     tree = cKDTree(T[:, :2])
-    reach = float(law.tables.structures.tunnel.object.wall_sample_m)
+    ob = law.tables.structures.tunnel.object
+    reach, level = float(ob.wall_sample_m), float(ob.shell_rim_ground_m)
+    paved = () if getattr(fl, "rim_banks", False) else airside_paved_roles(law)
     src = Source(GEN, "RULINGS 2026-11-06d (5) (#1921 / #1936): the pavement and the ground "
                  "meet a trench object's frame at its top edge", (fl.id, fl.object_id))
     rows: list[Row] = []
@@ -130,6 +142,8 @@ def _rim_pins(planar: PlanarMap, fl, wall_ref: str, rim: list[int], keep: set[st
             # 1-4.3 m under it, the drawn gate's patch->drawn rows)
             continue
         d, k = tree.query(planar.vertices[v].xy)
+        if T[k, 2] < -level and any(f.role in paved for f in faces):
+            continue
         z = float(fl.zero_z + T[k, 2])
         pads = {plateau_block_of(f.ref) or f.ref for f in faces} & bands.keys()
         if d <= reach and all(bands[p][0] <= z <= bands[p][1] for p in pads):

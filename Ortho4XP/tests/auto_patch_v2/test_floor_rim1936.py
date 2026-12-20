@@ -5,6 +5,7 @@ the ground and the pavement meet the object -- stands at the frame's top
 edge, never above its zero (``airport/floor_rim``)."""
 from __future__ import annotations
 
+import dataclasses
 import types
 
 import numpy as np
@@ -138,3 +139,27 @@ def test_a_rim_pin_no_held_pad_could_carry_is_left_to_the_pad(tmp_path, monkeypa
     assert rim_pins() == before                   # the roof case: held flush
     planar.registries.held["b9"] = {}
     assert rim_pins() == before                   # no predicted datum: nothing to judge by
+
+
+def test_airside_pavement_takes_no_level_from_an_opening_in_the_rim(tmp_path):
+    """KDFW #2461: the lip of an open ramp and a wall that falls with it stand
+    under the author's ground; they hold a graded strip, never an apron."""
+    from auto_patch_v2.constraints.object_floor import object_floor_pins
+    f = _floor(tmp_path)
+    level = LAW.tables.structures.tunnel.object.shell_rim_ground_m
+    low = dataclasses.replace(f, rim_tops=tuple(
+        (x, y, -4.0 if y < -40.0 else dz) for x, y, dz in f.rim_tops))
+    planar = _planar(low)
+
+    def rim(planar):
+        return [p.z for p in object_floor_pins(planar, LAW, None)
+                if _role(planar, p) == "retaining_wall"]
+    apron = rim(planar)
+    assert apron and min(apron) >= 100.0 - level
+    for g in planar.faces.values():
+        g.role = "graded_strip" if g.role == "apron" else g.role
+    strip = rim(planar)
+    assert len(strip) > len(apron) and min(strip) == 96.0
+    # a walled pit's lowered rim is stated on purpose (#1949 R2)
+    pit = _planar(dataclasses.replace(low, rim_banks=True))
+    assert min(rim(pit)) == 96.0

@@ -21,6 +21,7 @@ import dataclasses as _dc
 import threading as _threading
 import weakref as _weakref
 
+import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import split as _split
@@ -38,6 +39,7 @@ from ..law.tables import (
     runway_zone_edge_offset_m,
     snap_margin_m,
     zone2_half_width_m,
+    zone_bounds,
     zone_edge_offset_m,
 )
 from ..model.planar import is_gap_apron_ref, is_late_ref
@@ -611,6 +613,9 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                 z1 = fixed_difference(z1, beyond)
                 z2 = fixed_difference(z2, beyond)
         cls = f"{cn}" if fam == "runway" else f"{cl or 'default'}"
+        fall_m = _steepest_fall(law, fam, cn, letter_of(key),
+                                status_of.get(cl[len(_RUNWAY_KEY):], 0)
+                                if fam == "runway" else 0)
         for zone, geom, seed in ((1, z1, u), (2, z2, inner)):
             if gap_apron_u is not None and geom.intersects(gap_apron_u):
                 geom = fixed_difference(geom, gap_apron_u)
@@ -637,7 +642,8 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             # the extent ends at the physical edge, HERE, so every reader
             # downstream sees one trimmed polygon
             clip = clip_to_terrain_edge(geom, seed, dem, roads, law,
-                                        edge_report, not_crest=plate_near)
+                                        edge_report, not_crest=plate_near,
+                                        pavement=u, fall_m=fall_m)
             geom = clip.kept
             parts = shapely.get_parts(geom) if geom.geom_type != "Polygon" else [geom]
             # THE BREAK AT THE STRIP'S END (``runway_end_breaks``): the
@@ -685,6 +691,26 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             counters[(fam, cls, zone)] = k
         claimed = canonical_union([claimed, outer])
     return out
+
+
+def _steepest_fall(law: Law, fam: str, cn: int | None, letter: str | None, status: int):
+    """``d -> fall`` (arrays): the most the zone law lets a band of this class
+    stand under its pavement edge ``d`` metres out -- ``tables.zone_bounds``'
+    floor, held past the half-width, or in a runway's end area the end
+    profile's fall where that is the greater.  The strip's own surface the
+    terrain edge reads the ground against."""
+    role = "runway" if fam == "runway" else "junction"
+    lip = float(law.tables.zones.adjacent_ground.lip_width_m)
+    half = max(lip, zone2_half_width_m(law, role, cn, letter, status) or 0.0)
+    lat = [0.0, lip, half]
+    lat_fall = [-(zone_bounds(law, role, d, cn, letter, half_m=half)[0] or 0.0) for d in lat]
+    if fam != "runway":
+        return lambda d: np.interp(d, lat, lat_fall)
+    prof = runway_end_profile(law, cn, letter, status)
+    far = (prof.break_m or 0.0) + runway_safety_area_length_m(law, cn, letter, status) + half
+    end = [0.0, prof.break_m or 0.0, far]
+    end_fall = [prof.fall_m(d) for d in end]
+    return lambda d: np.maximum(np.interp(d, lat, lat_fall), np.interp(d, end, end_fall))
 
 
 def _end_barrier_cut(key, u, law: Law, runways: tuple, status_of: dict, letter,

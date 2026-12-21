@@ -246,7 +246,7 @@ def test_the_band_ends_at_the_plate_never_at_its_step(law):
     """Fix B (2) (3): the plateau of ``test_v2edge`` with a walled plate on
     its lip — the zone band is cut by the plate's footprint (no stand-off)
     and the plate's own step is not a crest, so the band reaches the plate.
-    Without the plate the crest trims it a probe short (the control)."""
+    Without the plate the crest trims it (the control)."""
     from auto_patch_v2.classify.roles import Cell
     from auto_patch_v2.planar.zones import zone_regions
     from test_v2edge import PAV, _Dem as _Plateau
@@ -260,7 +260,7 @@ def test_the_band_ends_at_the_plate_never_at_its_step(law):
                for r in regs]
         return max(g.bounds[2] for g in mid if not g.is_empty)
     d = law.tables.emit.design
-    assert reach(()) <= 50.0 - d.edge_probe_m + d.edge_grid_m      # the crest's trim
+    assert 50.0 < reach(()) <= 50.0 + d.edge_grid_m              # the crest's trim
     assert reach((plate,)) == pytest.approx(50.0, abs=0.05)          # flush at the plate
 
 

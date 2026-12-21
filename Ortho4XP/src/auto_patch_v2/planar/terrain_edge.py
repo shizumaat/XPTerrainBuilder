@@ -13,10 +13,14 @@ the arrangement, the zone bands, the strips, the census, the bank — sees
 one trimmed polygon and nothing else changes (spec §19.3).
 
 Construction, per region part:
-  1. the part is rasterised at ``edge_grid_m``; a cell is CREST when the
-     DEM's downhill slope read over ``edge_probe_m`` in the OUTWARD
-     direction (away from the region's own pavement side) is steeper than
-     ``bank_slope`` AND the drop over the probe exceeds ``edge_min_drop_m``;
+  1. the part is rasterised at ``edge_grid_m`` and each cell is read along
+     the ray from its nearest PAVEMENT edge against the strip's OWN surface
+     (the edge's level less the zone law's steepest fall at that distance).
+     The ray's CREST is its last station with the ground within
+     ``edge_min_drop_m`` of that surface; where the ground falls below the
+     surface faster than ``bank_slope`` from there, and by more than that
+     bank falls over ``edge_probe_m``, the ray is cut back TO the crest
+     (:func:`_crest_geometry`);
   2. a ROAD whose line runs within ``edge_road_snap_m`` INSIDE that crest
      over at least ``edge_road_run_m`` governs: the barrier there is the
      road's OUTER EDGE (``road_profile.lane_width_m`` — the ribbon's own
@@ -165,22 +169,27 @@ def _segment_ends(geom) -> np.ndarray:
     return np.concatenate(ends) if ends else np.zeros((0, 2, 2))
 
 
-def _outward(px: np.ndarray, py: np.ndarray, seed) -> tuple[np.ndarray, np.ndarray]:
-    """The unit vector from each point AWAY from the nearest point of the
-    region's pavement side (zero where the point is on it)."""
+def _feet(px: np.ndarray, py: np.ndarray, seed) -> np.ndarray:
+    """The nearest point of ``seed``'s boundary to each point, ``(n, 2)``;
+    the point itself where ``seed`` has no segment."""
+    p = np.stack([px, py], axis=1)
     ab = _segment_ends(seed)
     if not len(ab):
-        return np.zeros(len(px)), np.zeros(len(px))
+        return p
     tree = STRtree(shapely.linestrings(ab))
     idx = np.asarray(tree.nearest(shapely.points(px, py)), dtype=int)
     a = ab[idx, 0, :]
     b = ab[idx, 1, :]
     d = b - a
     L2 = (d ** 2).sum(axis=1)
-    p = np.stack([px, py], axis=1)
     t = np.where(L2 > 0.0, ((p - a) * d).sum(axis=1) / np.where(L2 > 0.0, L2, 1.0), 0.0)
-    q = a + np.clip(t, 0.0, 1.0)[:, None] * d
-    u = p - q
+    return a + np.clip(t, 0.0, 1.0)[:, None] * d
+
+
+def _outward(px: np.ndarray, py: np.ndarray, seed) -> tuple[np.ndarray, np.ndarray]:
+    """The unit vector from each point AWAY from the nearest point of the
+    region's pavement side (zero where the point is on it)."""
+    u = np.stack([px, py], axis=1) - _feet(px, py, seed)
     n = np.hypot(u[:, 0], u[:, 1])
     ok = n > 1.0e-9
     ux = np.where(ok, u[:, 0] / np.where(ok, n, 1.0), 0.0)
@@ -188,33 +197,59 @@ def _outward(px: np.ndarray, py: np.ndarray, seed) -> tuple[np.ndarray, np.ndarr
     return ux, uy
 
 
-def _crest_geometry(part: Polygon, seed, dem, law) -> tuple[object, int]:
-    """The CREST cells of one region part (rule 1), as one geometry."""
+def _crest_geometry(part: Polygon, pavement, dem, law, fall_m) -> object:
+    """The ground of one region part BEYOND ITS CREST (rule 1; owner RULINGS
+    2026-09-10b (A): the strip ends "where the DEM falls below the ring's
+    surface faster than the bank slope"), as one geometry.
+
+    ``fall_m(d)``: the zone law's steepest fall ``d`` metres out, the lowest
+    surface the strip may take, so a strip the law can bring down to its
+    ground is never cut.  The pavement edge's level is the DEM at the ray's
+    foot: this stage runs before the solve, and the airside solve holds its
+    edges near that ground (``model/end_area`` reads a runway end the same
+    way).  The part's own boundary is read with the cells, so a drop between
+    the last cell and the strip's outer edge is not missed."""
     d = law.tables.emit.design
-    g = float(d.edge_grid_m)
-    probe = float(d.edge_probe_m)
+    g, tol, bank = float(d.edge_grid_m), float(d.edge_min_drop_m), float(d.bank_slope)
     minx, miny, maxx, maxy = part.bounds
-    nx = max(1, int((maxx - minx) / g) + 1)
-    ny = max(1, int((maxy - miny) / g) + 1)
-    gx = minx + (np.arange(nx) + 0.5) * g
-    gy = miny + (np.arange(ny) + 0.5) * g
-    X, Y = np.meshgrid(gx, gy)
-    X, Y = X.ravel(), Y.ravel()
+    gx = minx + (np.arange(max(1, int((maxx - minx) / g) + 1)) + 0.5) * g
+    gy = miny + (np.arange(max(1, int((maxy - miny) / g) + 1)) + 0.5) * g
+    X, Y = (a.ravel() for a in np.meshgrid(gx, gy))
     inside = shapely.intersects_xy(part, X, Y)
-    if not inside.any():
-        return Polygon(), 0
-    X, Y = X[inside], Y[inside]
-    ux, uy = _outward(X, Y, seed)
-    z0 = dem_z_many(dem, X, Y)
-    z1 = dem_z_many(dem, X + ux * probe, Y + uy * probe)
-    drop = z0 - z1
-    crest = (np.isfinite(drop) & (drop > float(d.edge_min_drop_m))
-             & (drop > float(d.bank_slope) * probe))
-    if not crest.any():
-        return Polygon(), 0
+    ring = shapely.get_coordinates(shapely.segmentize(part.boundary, g))
+    X, Y = np.concatenate([X[inside], ring[:, 0]]), np.concatenate([Y[inside], ring[:, 1]])
+    foot = _feet(X, Y, pavement)
+    ux, uy = _outward(X, Y, pavement)
+    out = np.hypot(X - foot[:, 0], Y - foot[:, 1])
+    level = dem_z_many(dem, foot[:, 0], foot[:, 1])
+    # the last station near the strip, and the drop there; past it the crest
+    crest_s, crest_drop = np.zeros(len(X)), np.zeros(len(X))
+    beyond = np.zeros(len(X), dtype=bool)
+    for k in range(1, int(math.ceil(float(out.max()) / g)) + 1):
+        on = np.flatnonzero(out > (k - 1) * g)
+        s = np.minimum(k * g, out[on])
+        ground = dem_z_many(dem, foot[on, 0] + ux[on] * s, foot[on, 1] + uy[on] * s)
+        drop = level[on] - fall_m(s) - ground
+        # no reading is no drop: the strip stands where the DEM is silent
+        drop = np.where(np.isfinite(drop), drop, 0.0)
+        near = drop <= tol
+        # the first station past the tolerance: the crest is where it was crossed
+        t = np.where(near | (crest_drop[on] >= tol), 0.0,
+                     (tol - crest_drop[on]) / np.where(near, 1.0, drop - crest_drop[on]))
+        crest_s[on] = np.where(near, s, crest_s[on] + t * (s - crest_s[on]))
+        crest_drop[on] = np.where(near, drop, tol)
+        beyond[on] = ~near & (beyond[on] | (
+            (drop > bank * float(d.edge_probe_m))
+            & (drop - tol > bank * (s - crest_s[on]))))
+    if not beyond.any():
+        return Polygon()
     h = g / 2.0
-    boxes = shapely.box(X[crest] - h, Y[crest] - h, X[crest] + h, Y[crest] + h)
-    return unary_union(list(boxes)), int(crest.sum())
+    X, Y, foot, ux, uy, cs = (a[beyond] for a in (X, Y, foot, ux, uy, crest_s))
+    rays = shapely.linestrings(np.stack([
+        np.stack([foot[:, 0] + ux * cs, foot[:, 1] + uy * cs], axis=1),
+        np.stack([X, Y], axis=1)], axis=1))
+    return unary_union([*shapely.buffer(rays, h, cap_style="flat"),
+                        *shapely.box(X - h, Y - h, X + h, Y + h)])
 
 
 def _road_barriers(part: Polygon, seed, crest, roads, law) -> tuple[list, list, int]:
@@ -226,8 +261,9 @@ def _road_barriers(part: Polygon, seed, crest, roads, law) -> tuple[list, list, 
     at the road's outer edge — ``road_profile.lane_width_m``, the ribbon's
     own half-width, plus the ``groundside_cutback_m`` every road already
     receives) and the RELIEF (the crest within ``edge_road_snap_m`` of the
-    run, which the road REPLACES: "without a road the crest of (1) is the
-    edge", so with one the road is)."""
+    run on the pavement's side, which the road REPLACES: "without a road the
+    crest of (1) is the edge", so with one the road is; what falls away past
+    the road stays beyond the edge)."""
     d = law.tables.emit.design
     if crest.is_empty or not roads:
         return [], [], 0
@@ -287,6 +323,7 @@ def _road_barriers(part: Polygon, seed, crest, roads, law) -> tuple[list, list, 
                         slab = sub.buffer(side, single_sided=True)
                         if not slab.is_empty and slab.contains(probe):
                             far = slab
+                            inner = sub.buffer(math.copysign(snap, -side), single_sided=True)
                             break
                     if far is None:
                         i = j + 1
@@ -294,7 +331,7 @@ def _road_barriers(part: Polygon, seed, crest, roads, law) -> tuple[list, list, 
                     ring = far.difference(sub.buffer(half))
                     if not ring.is_empty:
                         out.append(ring)
-                        relief.append(sub.buffer(snap))
+                        relief.append(unary_union([inner, sub.buffer(half)]))
                         n_runs += 1
                 i = j + 1
     return out, relief, n_runs
@@ -330,11 +367,13 @@ def _fill_pits(kept, part, roads, tol: float, rep: EdgeReport):
 
 def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
                          report: EdgeReport | None = None,
-                         not_crest=None) -> EdgeClip:
+                         not_crest=None, *, pavement, fall_m) -> EdgeClip:
     """One region geometry clipped by the terrain edge (module docstring).
     ``seed`` is the region's PAVEMENT SIDE (the pavement union for zone 1,
     its lip offset for zone 2): what the kept part must stay connected to,
-    and the reference the outward direction is measured from.
+    and the reference a road's outer side is read from.  ``pavement`` and
+    ``fall_m`` are the strip's own surface (:func:`_crest_geometry`): the
+    pavement it is graded from and the zone law's steepest fall by distance.
 
     ``not_crest`` (#1201): ground where no cell is a crest — a runway-end
     walled plate's footprint within ``edge_probe_m``: the probe there reads
@@ -356,7 +395,7 @@ def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
         if part.is_empty or part.distance(seed) > max(tol, g):
             kept_parts.append(part)          # not this region's own ground
             continue
-        crest, _cells = _crest_geometry(part, seed, dem, law)
+        crest = _crest_geometry(part, pavement, dem, law, fall_m)
         if not_crest is not None and not crest.is_empty:
             crest = crest.difference(not_crest)
         rings, relief, n_runs = _road_barriers(part, seed, crest, roads, law)
@@ -386,10 +425,15 @@ def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
             rep.emptied += 1
             rep.area_cut_m2 += part.area
             continue
-        cut = part.area - kept.area
-        if cut <= tol * part.length:         # nothing material was trimmed
+        # a cut is material by its OWN width, never against the whole
+        # region's rim: a long strip loses one hillside (KMRY: 371 m2 of a
+        # 21,044 m2 band, 8.6 m over its ground)
+        lost = [q for q in shapely.get_parts(part.difference(kept))
+                if q.geom_type == "Polygon" and q.area > tol * q.length]
+        if not lost:                         # nothing material was trimmed
             kept_parts.append(part)
             continue
+        cut = part.area - kept.area
         rep.area_cut_m2 += cut
         kind = "road" if n_runs else "crest"
         kinds.add(kind)

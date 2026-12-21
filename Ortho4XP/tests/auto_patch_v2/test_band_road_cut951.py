@@ -50,6 +50,14 @@ class _PostedDem(_StepDem):
         return 2.0
 
 
+class _TrenchDem(_StepDem):
+    """The step only along the road at x = 300: the band's ground beside it
+    stands at the runway's level, so no terrain edge ends the band there."""
+
+    def z(self, x: float, y: float) -> float:
+        return 92.0 if y <= -21.0 and abs(x - 300.0) <= 5.25 else 100.0
+
+
 class _HumpDem(_StepDem):
     """The step DEM with a 3 m hump under the road (x 690..810, crest at
     x = 750), below the band's grade: the road's own ground in its cut."""
@@ -233,7 +241,7 @@ def test_a_road_wider_than_its_drawn_page_is_walled_at_its_lanes(law):
     the stand-off, and the wall across it is declared at the lanes' edge."""
     from auto_patch_v2.pipeline.band_road_wall import LABEL, band_road_wall_joints, wall_lines
     wide = _way(-7, ((300.0, -200.0), (300.0, -20.0)), highway="tertiary", width="10.5")
-    a = _dc.replace(_with(wide), dem=_StepDem())
+    a = _dc.replace(_with(wide), dem=_TrenchDem())
     pm, sol, _rep = _solve(a, law)
     page = [f for f in pm.faces.values() if f.role == "service_road"
             and f.ref.startswith("route") and pm.vertices[pm.ring_vertices(f.ring)[0]].xy[1] < 0.0]

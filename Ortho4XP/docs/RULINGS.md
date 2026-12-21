@@ -11799,3 +11799,9 @@ RULE. Inside an authored pad or floor (outside the file's decks) every vertex, o
 Owner (Noah), verbatim, 2026-12-21T19:42Z, on the KDFW people mover branch: "The mismatched rail at KDFW is a good test case for something we should be able to use as a seating clue if the elevation data is inconclusive: the objects have to stay connected all at the authors intended relative height." and "if we find a spot that's not working, the solution has to be one that aligns the objects, and the terrain is graded to match."
 
 RULE. Where the elevation data does not settle a height, the connections between objects do; where objects and ground disagree, the objects stay aligned and the ground is graded to them.
+
+## 2026-12-21b — OWNER: OBJECTS AS DELIVERED, THE AUTHOR'S GROUND AT OBJECTS, OUR OWN LEGAL AIRSIDE; THE SOLVE IS ALWAYS LEGAL; NO OBJECT IS BURIED
+
+Packs that ship `msfs_terrain.geojson`. Goal card `docs/goal-cards/author-ground-only-20261221.md`. Owner (Noah), verbatim, 2026-12-21T23:28Z: "The author's runway, taxiway and apron heights are, I believe irrelevant. Our goal is to use our real CIFP runway thresholds (allowed to be moved as a last resort if no seating of the main airport objects will allow a legal solve), graded within airside grade law to the authors 5m object buffered pads." "We must create a legal solve; since all the "fixed" objects should be moved as one to try and create a feasible solve between all the airports thresholds, then any remaining infeasibility must pull runway thresholds enough to make it legal." "We should never bury an object, can we leverage the work we did on underside mapping and road/rail grading to keep the those areas like the elevated road at KDFW clear?"
+
+RULE. Fixed objects and the author's ground move as one; thresholds move last and least; the result is always legal; our ground never covers an object. Replaces 2026-12-20b for aircraft pavement farther than about 5 m from an object.

@@ -9,6 +9,7 @@ the v2 twins (the oracle twin imports the harness).
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import sys
 from pathlib import Path
@@ -321,6 +322,23 @@ def test_a_long_shared_edge_takes_the_apron_cap_and_a_mouth_keeps_its_own(site, 
     assert len(mine) == len(run) * (len(run) - 1) // 2
     assert all(f.role != "apron" and not vw.pm.faces[int(f.id)].role == "building"
                for f in (along, mouth))
+
+
+def test_a_pack_with_its_own_ground_mints_no_apron_preference(site, law):
+    """Goal card author-heights-20261221 rule 3: between the author's areas
+    the aprons follow the survey, so the 1 % preference (2026-10-09k) is not
+    minted; the hard 1.5 % rows are the same rows."""
+    airport, pm = site
+    own = dataclasses.replace(airport, authored_ground=object())
+
+    def rows(a):
+        return [*apron.apron_within_shape(pm, law, a),
+                *apron.apron_edge_portions(pm, law, a)]
+
+    was, now = rows(airport), rows(own)
+    assert any(r.soft is not None for r in was)
+    assert now and now == [r for r in was if r.soft is None]
+    assert apron.STATS["apron_within_shape"]["preference_rows"] == 0
 
 
 # ── (3) oracle equality on the published population ──────────────────────

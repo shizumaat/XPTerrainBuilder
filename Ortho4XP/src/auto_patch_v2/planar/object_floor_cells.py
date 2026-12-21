@@ -544,12 +544,14 @@ def _carry(known, xy, dem, cap: float) -> np.ndarray:
     at = shapely.points(xy)
     known = known[np.unique(np.round(known[:, :2], 3), axis=0, return_index=True)[1]]
     hull = shapely.convex_hull(shapely.multipoints(known[:, :2]))
+    t = np.empty((0, 3, 3))
     if hull.area > _SAME_M * hull.length:
         t = known[Delaunay(known[:, :2]).simplices]
         # points all but on one line make a triangle that skips those between
         side = np.hypot(*np.moveaxis(t[:, :, :2] - np.roll(t[:, :, :2], 1, axis=1), 2, 0))
-        z = on_triangles(t[2.0 * shapely.area(shapely.polygons(t[:, :, :2]))
-                           > _SAME_M * side.max(axis=1)], xy)
+        t = t[2.0 * shapely.area(shapely.polygons(t[:, :, :2])) > _SAME_M * side.max(axis=1)]
+    if len(t):
+        z = on_triangles(t, xy)
     else:                                                   # one straight edge
         far = max(known[:, :2], key=lambda p: math.dist(p, known[0, :2]))
         axis = shapely.LineString([far, max(known[:, :2], key=lambda p: math.dist(p, far))])

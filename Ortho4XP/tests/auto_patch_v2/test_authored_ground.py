@@ -1107,3 +1107,13 @@ def test_a_sliver_of_our_ground_never_joins_the_author_s():
     paved = [(road, region("service_road", "road", road))]
     got, joined, dropped, _area, _rows = dissolve_sliver_zones(faces + thin + paved, 25.0, 2.0)
     assert (joined, dropped) == (1, 0) and [q for q, _r in got][:2] == [low, high]
+
+
+def test_a_way_between_edges_all_but_on_one_line_goes_straight():
+    """Edge points a few cm off one line, but round a hull no sliver, leave no
+    triangle to carry the way on: it goes straight from end to end."""
+    from auto_patch_v2.planar.object_floor_cells import _carry
+    s = np.linspace(0.0, 20.0, 60)
+    known = np.c_[s, 0.45 * np.sin(s / 20.0 * np.pi), 100.0 + s / 20.0]
+    z = _carry(known, np.array([[0.0, 0.0], [10.0, 0.2], [20.0, 0.0]]), Dem(), 0.08)
+    assert z == pytest.approx([100.0, 100.5, 101.0], abs=0.1)

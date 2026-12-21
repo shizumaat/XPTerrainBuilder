@@ -741,6 +741,8 @@ class _Weld(RingJogs, RimOffFloor):
             for other, v, key2, i2 in ends:
                 if other is not line or key2 == key or i == i2 or (i not in place):
                     continue
+                if i2 not in place:     # (joined onto its own neighbour already)
+                    continue
                 if abs(line.ahead(u, v)) > 2.0 * self.ring_floor or len(self.carriers[i]) != 1:
                     continue
                 if any(p is line and 0.0 < line.ahead(u, w) * line.ahead(u, v)

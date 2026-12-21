@@ -626,3 +626,24 @@ def test_two_rim_neighbours_never_take_one_place_on_two_lines():
     place = {a: ("rim", one, 4.9), b: ("rim", two, 0.5)}
     weld._one_each(place)
     assert set(place) == {a, b}
+
+
+def test_a_third_floor_joins_the_vertex_that_is_left_on_the_line():
+    """Three floors end a lattice apart on one line: the second joins the
+    first, and the third joins what is left, not the vertex taken out
+    (KPHX 2026-12-21: ``KeyError`` in the weld, no patch written)."""
+    w = object.__new__(WW._Weld)
+    tips = {0: 10.2, 1: 10.0, 2: 10.3}          # the middle floor is read first
+    bases = {0: (9.0, 11.0), 1: (-10.0, -5.0), 2: (20.0, 25.0)}
+    w.seqs, w._xy, w.moved, w.rep = {}, {}, {}, WW._WeldReport()
+    for f, x in tips.items():
+        a, b = bases[f]
+        w._xy.update({10 * f: (x, 0.0), 10 * f + 1: (b, 10.0), 10 * f + 2: (a, 10.0)})
+        w.seqs["ring", f] = [10 * f, 10 * f + 1, 10 * f + 2]
+    w.carriers = {i: {k} for k, ids in w.seqs.items() for i in ids}
+    w.ring_floor = 0.2
+    line = WW.Line([(0.0, 0.0), (100.0, 0.0)], False)
+    place = {10 * f: ("floor", line, x) for f, x in tips.items()}
+    w._join_floors(list(w.seqs), place)
+    assert [ids[0] for ids in w.seqs.values()] == [10, 10, 10]
+    assert set(place) == {10} and w.carriers[10] == set(w.seqs) and w.rep.joined == 2

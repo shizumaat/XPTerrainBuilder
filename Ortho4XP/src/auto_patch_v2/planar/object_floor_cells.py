@@ -55,6 +55,7 @@ from ..airport.road_ways import road_ways
 from ..airport.runway_strip import strip_band
 from ..classify.roles import Cell
 from ..geom.authored_ground import NEAR_M, STEP_M, on_triangles, undersides
+from ..geom.fixed_overlay import OVERLAY_GRID_M, fixed_difference
 from ..geom.parts import densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..law.tables import is_rigid_role, role_cap, role_side
@@ -418,7 +419,7 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     limits = g.limits(airport.dem, design_clearance_m({}, law))
     if not limits:
         return [], shapely.Polygon(), []
-    drawn = unary_union([s.polygon for s in limits]).difference(taken)
+    drawn = fixed_difference(unary_union([s.polygon for s in limits]), taken)
     airside = unary_union([runway, *_aircraft_pavement(airport, cells, law, taken)[0], *(
         b for r in airport.runways if (b := strip_band(r, law)) is not None)])
     if (lost := drawn.intersection(airside)).area > 0.0:
@@ -427,14 +428,15 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     # (a sliver narrower than the map's own spacing would weld his edges, one
     # level to another, in a point)
     thin = 0.5 * float(law.tables.emit.identity.min_distinct_spacing_m)
-    drawn = unary_union(_parts(drawn.difference(airside).buffer(-thin, join_style="mitre")
+    drawn = unary_union(_parts(fixed_difference(drawn, airside).buffer(-thin, join_style="mitre")
                                .buffer(thin, join_style="mitre", mitre_limit=2.0)))
     pads = unary_union([p for p, c in zip(polys, cells, strict=True)
                         if is_rigid_role(law, c.role)]).difference(drawn)
-    ground = unary_union(_parts(drawn.difference(
-        unary_union([airside, pads, taken]).buffer(band, join_style="mitre"))))
+    ground = unary_union(_parts(fixed_difference(
+        drawn, unary_union([airside, pads, taken]).buffer(band, join_style="mitre"))))
     # (a slot with no room for ground between its walls stays as it is)
-    drawn = unary_union(_parts(drawn.intersection(ground.buffer(band, join_style="mitre"))))
+    drawn = unary_union(_parts(shapely.intersection(
+        drawn, ground.buffer(band, join_style="mitre"), grid_size=OVERLAY_GRID_M)))
     floors, new = [], []
     pieces, plans = _parts(ground), [s.polygon for s in limits]
     on, over = shapely.STRtree(pieces), shapely.STRtree(plans)
@@ -455,7 +457,7 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     if not floors:
         return [], shapely.Polygon(), []
     wall = FLOOR_WALL_REF + floors[0].id[len(FLOOR_REF):]
-    new += [("retaining_wall", wall, c) for c in _parts(drawn.difference(ground))]
+    new += [("retaining_wall", wall, c) for c in _parts(fixed_difference(drawn, ground))]
     notes.append(f"authored_road_limit: {drawn.area:.0f} m2 of our ground under {len(floors)} "
                  f"road surface(s) the pack draws, held at the survey or under them")
     cover = unary_union(plans)              # (``ribbon_mint.drawn_roads``)

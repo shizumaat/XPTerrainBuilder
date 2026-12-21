@@ -80,6 +80,23 @@ def test_what_is_not_a_flat_tree_object(tmp_path, name, text):
     assert PT.flat_trees(str(_write(tmp_path / name, text))) is None
 
 
+@pytest.mark.parametrize("name", [
+    "KDFW_Prop_Exit_Sign_6dba7a5d_KDFW_Terminal_Props_Dec.obj",       # decals
+    "Billboard_1_6d1dd44a56115c4e833dec9f49781fa4_Misc_10.obj",       # a hash
+    "GAYA_PROPS_Fence_04_MICROSOFT_TILE_WoodPlanks_06.obj",           # planks
+])
+def test_a_prop_named_for_a_decal_a_hash_or_planks_is_no_tree(tmp_path, name):
+    """2026-12-21: KDFW signs, a KPHX billboard and KMRY fences became trees."""
+    p = _write(tmp_path / name, _billboards([(0, 0, 3)], tex="props.dds"))
+    assert PT.flat_trees(str(p)) is None
+
+
+def test_dec_still_names_the_species_of_a_tree(tmp_path):
+    p = _write(tmp_path / "X_Veg_Dec_01.obj", _billboards([(0, 0, 10)]))
+    ft = PT.flat_trees(str(p))
+    assert ft.family.endswith("deciduous/broadleaf_*.for") and ft.cls == "broadleaf"
+
+
 def test_a_tree_texture_names_it_too(tmp_path):
     p = _write(tmp_path / "obj_01.obj", _billboards([(0, 0, 10)],
                                                      tex="birch_trees.dds"))

@@ -119,7 +119,7 @@ def check(pack_root: str, lat: int, lon: int, *,
     if old is None:
         return None
     upgraded, version = {}, 0
-    if old and os.path.isfile(pd.pristine) and pd.pristine != pd.dsf_path:
+    if os.path.isfile(pd.pristine) and pd.pristine != pd.dsf_path:
         entry = _bs.dsf_entry(_bs.read_record(pd.dsf_path),
                               os.path.basename(pd.dsf_path))
         upgraded = _pf.recorded(entry, sha256_file(pd.pristine))
@@ -175,8 +175,8 @@ def forest_stage(plan_, tile, *, writes: bool,
     """The 3D trees step of ONE airport's pack, ahead of its placement
     write (which re-applies whatever this step recorded).  Returns what
     happened — ``""`` (nothing to say), ``"found"`` (the user is asked),
-    ``"upgraded"``, ``"failed"``, ``"never"``, ``"current"`` — for the
-    log and the twins.  ``found`` takes the check instead of the
+    ``"upgraded"``, ``"undone"``, ``"failed"``, ``"never"``, ``"current"``
+    — for the log and the twins.  ``found`` takes the check instead of the
     ``PackOldForests`` question (#1916: the trees are one row of the
     pack's adjustments, ``adjust_stage``).  Never raises."""
     import O4_UI_Utils as UI
@@ -188,8 +188,20 @@ def forest_stage(plan_, tile, *, writes: bool,
         UI.vprint(1, f"  [pack] old-forest check skipped ({exc})")
         UI.vprint(2, traceback.format_exc())
         return ""
-    if pf is None or not pf.old:
+    if pf is None or not (pf.old or pf.upgraded):
         return ""
+    if not pf.old:
+        # the recorded upgrade was a misreading: today's rules find no old
+        # tree in the pristine file, so the original objects come back
+        if not writes:
+            return ""
+        try:
+            return "undone" if undo(pack_root, tile.lat, tile.lon) else ""
+        except Exception as exc:
+            UI.vprint(0, f"  [pack] {pf.pack_name}: the original objects could "
+                         f"not be put back ({exc}); the pack is as it was")
+            UI.vprint(2, traceback.format_exc())
+            return "failed"
     UI.vprint(1, "  " + _pf.log_line(pf.pack_name, pf.old))
     for line in _pf.target_lines(pf.old, pf.climate):
         UI.vprint(1, "    " + line)

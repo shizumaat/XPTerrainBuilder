@@ -152,6 +152,19 @@ def test_a_redo_waits_for_a_writing_build_and_respects_never(stage, choices):
     assert stage["writes"] == []
 
 
+def test_an_upgrade_todays_rules_do_not_find_is_taken_back(stage, monkeypatch):
+    """2026-12-21: signs and fences recorded as trees come back on the next
+    writing build; a read-only one leaves them."""
+    undone = []
+    monkeypatch.setattr(FS, "undo", lambda *a: undone.append(a) or ["x.dsf"])
+    stage["pf"] = _pf(old=(), upgraded={"objects/Exit_Sign_Dec.obj": "t"})
+    assert FS.forest_stage(PLAN, TILE, writes=False) == ""
+    assert undone == []
+    assert FS.forest_stage(PLAN, TILE, writes=True) == "undone"
+    assert undone == [(PLAN.pack_root, 25, 51)]
+    assert stage["events"] == [] and stage["writes"] == []
+
+
 def test_never_for_this_pack_stops_the_question(stage):
     FS.set_pack_choice(PLAN.pack_root, "never")
     stage["pf"] = _pf()

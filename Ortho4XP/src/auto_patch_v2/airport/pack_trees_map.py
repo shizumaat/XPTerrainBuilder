@@ -140,9 +140,13 @@ NAME_FAMILY: dict[str, str] = {
     "palms": _T + "palm/palm_*.for",
 }
 
-#: the words that make a name tree-like (with every :data:`NAME_FAMILY` key)
-TREE_WORDS = frozenset({"tree", "trees", "veg", "vegetation", "forest",
-                        "forests", "wood", "woods"}) | frozenset(NAME_FAMILY)
+#: the words that make a name tree-like: every :data:`NAME_FAMILY` key but
+#: ``dec``, which names decal textures and turns up in hashed file names;
+#: ``wood`` names planks and fences (KDFW, KPHX, KMRY 2026-12-21: signs, a
+#: billboard and fences became trees)
+TREE_WORDS = (frozenset({"tree", "trees", "veg", "vegetation", "forest",
+                         "forests", "woods"})
+              | frozenset(NAME_FAMILY)) - {"dec"}
 
 #: a GENERIC word of a name -> the tree class the region picks the
 #: species of (issue #1965; a species word keeps :data:`NAME_FAMILY`'s)

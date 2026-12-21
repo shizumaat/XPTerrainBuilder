@@ -60,7 +60,7 @@ def judge(parts: _t.Sequence[Polygon], airport: Airport, ev: Evidence,
                 if c.role in road_roles]
     ev_sheet = _dc.replace(ev, road_chains=_osm_roads(
         airport, ev.truck_chains, sheet, rules,
-        len(ev.taxi_chains) + len(ev.truck_chains) + len(ev.road_chains)))
+        len(ev.taxi_chains) + len(ev.truck_chains) + len(ev.road_chains), law))
     scored = [(p, role) for p in parts] + standing
     evidenced = {i for i in _road_evidence(scored, ev_sheet, rules,
                                            touch_tol_m=touch_tol_m,

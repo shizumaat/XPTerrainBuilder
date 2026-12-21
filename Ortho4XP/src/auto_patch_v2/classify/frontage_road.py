@@ -60,6 +60,7 @@ from .ribbon_mint import (
     _ribbon_ways,
     _way_intervals,
     bridge_gaps,
+    drawn_roads,
 )
 from .rules import Rules
 
@@ -172,6 +173,7 @@ def mint_frontage_roads(airport: Airport, cells: list, law: Law, rules: Rules,
             kept.append(poly)
     serial = _serials(cells)
     lots = lot_cells(cells)
+    drawn = drawn_roads(airport, law)
     grown: dict = {}
     for w, line in ways:
         hw = ribbon_half_width_m(w.tags, law)
@@ -189,7 +191,7 @@ def mint_frontage_roads(airport: Airport, cells: list, law: Law, rules: Rules,
         if not spans:
             continue
         kept.clear()
-        _k, _m2, rib = _mint_spans(w, line, spans, occupied, serial, Polygon(), law, rules,
+        _k, _m2, rib = _mint_spans(w, line, spans, occupied, serial, drawn, law, rules,
                                    keep, {"pad_road": 1.0, "frontage_road": 1.0}, lots=lots)
         if rib is None:
             continue

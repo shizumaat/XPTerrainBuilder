@@ -981,3 +981,32 @@ def test_a_drawn_road_is_no_shape_of_the_author_s():
     assert g.limits(Dem(tilt=(0.0, 0.0)), -FIELD) == ()
     assert undersides(g.limits(), [(5.0, 5.0), (50.0, 5.0)], 0.1).tolist() == [7.0, np.inf]
     assert g.plan.area == pytest.approx(100.0)
+
+
+def test_the_map_s_road_under_a_drawn_road_is_the_pack_s_drawn_twice():
+    """Part 3c: the ribbon mint, the road centrelines on pavement and the
+    frontage roads read one cover; a drawn road high over the survey is a
+    bridge, and the map's road under it stays."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.classify.evidence import _osm_roads
+    from auto_patch_v2.classify.ribbon_mint import _cover, drawn_roads
+    from auto_patch_v2.classify.rules import load_rules
+    from auto_patch_v2.geom.authored_ground import Ground
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    law, rules = Law.for_airport(ICAO), load_rules()
+    shapes = (_drawn(1, 10.0, 60.0, -5.0, 5.0, FIELD - 1.0, lambda x, y: (x, y)),
+              _drawn(2, 100.0, 150.0, -5.0, 5.0, FIELD + 6.0, lambda x, y: (x, y)))
+    way = OsmWay(-7, "airport_small_roads", ((0.0, 0.0), (200.0, 0.0)), False,
+                 {"highway": "service"})
+    ap = N(authored_ground=Ground("", "", "", shapes, {}), dem=Dem(), osm_ways=(way,))
+    assert drawn_roads(ap, law).equals(shapes[0].polygon)
+    assert _cover(ap, N(truck_chains=()), law, rules).equals(shapes[0].polygon)
+    route = N(truck_chains=[N(line=shapely.LineString([(0.0, 50.0), (9.0, 50.0)]))])
+    assert _cover(ap, route, law, rules).covers(shapes[0].polygon)
+    got = _osm_roads(ap, [], shapely.box(-1, -20, 201, 20), rules, 0, law)
+    assert sorted(round(c.line.length) for c in got) == [10, 140]
+    bare = N(authored_ground=None, dem=Dem(), osm_ways=(way,))
+    assert drawn_roads(bare, law).is_empty
+    assert len(_osm_roads(bare, [], shapely.box(-1, -20, 201, 20), rules, 0, law)) == 1

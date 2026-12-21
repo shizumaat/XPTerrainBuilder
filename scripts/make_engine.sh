@@ -51,7 +51,9 @@ fi
 # Dedicated freeze venv, separate from any dev venv. ${TMPDIR} keeps the
 # heavyweight site-packages out of synced folders (iCloud Documents).
 VENV="${ENGINE_FREEZE_VENV:-${TMPDIR:-/tmp}/xptb-freeze-venv}"
-PYTHON_BOOT="${PYTHON:-python3}"
+# The release's Python (release.yml), not whatever `python3` is today: Homebrew
+# moved it to 3.15, which has no scipy wheel (2026-12-21, app 1.0.633).
+PYTHON_BOOT="${PYTHON:-$(command -v python3.14 || echo python3)}"
 # A venv whose pyvenv.cfg is gone is not a venv: macOS purges old files under
 # ${TMPDIR} at reboot but leaves the bin/ symlinks, and the bare interpreter they
 # point at is Homebrew's externally-managed python (PEP 668) — the freeze then

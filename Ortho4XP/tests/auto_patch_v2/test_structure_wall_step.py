@@ -50,3 +50,31 @@ def test_a_linear_row_through_the_wall_is_widened_to_the_wall(monkeypatch):
     cs, rep = _run([r], monkeypatch)
     (got,) = cs.linears
     assert (got.lo, got.hi) == (-5.1, 5.1) and rep["bounded"] == 1
+
+
+def test_no_row_is_held_across_the_authors_wall():
+    """A wall band of a pack's authored ground on into one apron (x 9.5..10.5,
+    y 0..20): the rows measured straight across it go, whoever minted them;
+    a row round its end, along its edge, over a deck, measured on a route or
+    of a building pad stays."""
+    xy = {0: (9.5, 0.0), 1: (10.5, 0.0), 2: (10.5, 20.0), 3: (9.5, 20.0),
+          4: (5.0, 10.0), 5: (15.0, 10.0), 6: (5.0, 25.0), 7: (15.0, 25.0),
+          8: (5.0, 2.0), 9: (15.0, 2.0), 10: (9.5, 10.0)}
+    band = SimpleNamespace(role="retaining_wall", ref="object_floor_wall:ag1.16#2",
+                           ring=(0, 1, 2, 3), holes=())
+    deck = SimpleNamespace(polygon=box(0.0, 0.0, 20.0, 4.0))
+    planar = SimpleNamespace(
+        vertices={v: SimpleNamespace(xy=p) for v, p in xy.items()}, faces={0: band},
+        ring_vertices=lambda r: list(r),
+        authored_ground=SimpleNamespace(of=lambda _k: [deck]))
+    apron, pads = Source("apron", "x"), Source("pads", "x")
+    across = [Diff(4, 5, 0.01, 10.0, apron), Diff(10, 5, 0.05, 5.5, Source("no_step", "x")),
+              Linear(((4, 1.0), (5, -0.5), (7, -0.5)), -0.1, 0.1, apron)]
+    kept = [Diff(6, 7, 0.01, 10.0, apron), Diff(0, 3, 0.01, 20.0, apron),
+            Diff(2, 3, 0.05, 1.0, apron), Diff(8, 9, 0.01, 10.0, apron),
+            Diff(4, 5, 0.01, 40.0, Source("no_step", "x")), Diff(4, 5, 0.0, 10.0, pads)]
+    counts = {}
+    assert sws.authored_wall_release([*across, *kept], planar, counts) == kept
+    assert counts == {"authored_wall_released": 3}
+    planar.faces = {}
+    assert sws.authored_wall_release(across, planar, {}) == across

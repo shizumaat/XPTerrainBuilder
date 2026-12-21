@@ -627,3 +627,87 @@ def test_the_terrain_fit_reads_no_floor():
     ground = N(dem=N(z_many=lambda x, y: np.full(np.shape(x), 11.0)))
     fit = _terrain(N(shapes=shapes), Law.for_airport(ICAO), ground)
     assert fit == {1: pytest.approx(1.0)}
+
+
+def test_a_vertex_beside_a_steep_strip_reads_the_strips_own_height():
+    """A vertex the map's grid moved 4 cm off a narrow strip whose height runs
+    steeply: the pin is the height at the strip's nearest point, not its
+    triangle's plane carried on past the edge (measured 1.7 m under it)."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints.object_floor import _authored_z
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.geom.lowest_face import floor_z_at
+    from auto_patch_v2.model.structures import AUTHORED
+    s = Shape("floor", 1, 7, ((0.0, 0.0), (0.6, 0.02), (0.6, 0.3), (0.0, 4.0)),
+              (3.0, 3.0, 1.0, 0.0))
+    at = np.array([[0.64, 0.25], [-0.04, 0.0]])
+    fl = N(id="object_floor:ag1.7", kind=AUTHORED)
+    was = floor_z_at(s.triangles(), at[:, 0], at[:, 1], edge_m=1.0)
+    pm = N(authored_ground=N(shapes=(s,)), authored_shift={1: 0.5})
+    got = _authored_z(pm, fl, at, was)
+    want = s.at([(0.6, 0.25), (0.0, 0.0)]) + 0.5
+    assert got == pytest.approx(want, abs=0.01)
+    assert abs(was + 0.5 - want).max() > 0.2
+    assert _authored_z(N(), fl, at, was) is was                  # no file: as before
+
+
+@pytest.mark.parametrize("up, grade, meets, parted", [
+    (4.0, 0.05, ("road", "road"), True), (4.0, 0.05, ("road", "airside"), True),
+    (4.0, 0.05, ("airside", "airside"), False), (0.6, 0.10, ("road", "road"), False)])
+def test_our_pavement_breaks_between_contacts_no_road_joins(up, grade, meets, parted):
+    """The author's wall ends at the edge of his ground and our pavement runs
+    round its end from one contact to the other, 10 m apart: 4 m of height
+    there is a wall on into the pavement, 0.6 m a road climbs."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.planar.object_floor_cells import _breaks
+    pave = shapely.box(0.0, -50.0, 60.0, 0.0)
+    con = [Shape("contact", 1, 0, ((0.0, 0.0), (25.0, 0.0)), (up, up), meets=meets[0]),
+           Shape("contact", 1, 1, ((35.0, 0.0), (60.0, 0.0)), (0.0, 0.0), meets=meets[1])]
+    g = N(of=lambda *_k: con)
+    cut = _breaks(g, [(pave, grade)], 1.0)
+    assert cut.is_empty is not parted
+    if parted:
+        # midway, and ending where 5 % climbs the 4 m round its end: 40 m from
+        # either contact (a longer one parted a building from its apron)
+        x0, y0, x1, y1 = cut.bounds
+        assert (x0, x1, y1) == pytest.approx((29.5, 30.5, 0.0), abs=0.1)
+        assert y0 == pytest.approx(-(40.0 ** 2 - 5.0 ** 2) ** 0.5, abs=1.0)
+        # a road climbs 10 %: half as far
+        assert _breaks(g, [(pave, 0.10)], 1.0).bounds[1] == pytest.approx(-19.4, abs=1.0)
+    # no wall across a taxi route or a building pad
+    kept = shapely.box(0.0, -12.0, 60.0, -8.0)
+    assert _breaks(g, [(pave.difference(kept), 0.05)], 1.0).intersection(kept).area == 0.0
+
+
+@pytest.mark.parametrize("why", ["nothing", "route", "stand", "airside contact", "no file"])
+def test_pavement_no_aircraft_reaches_after_the_cut_is_groundside(why):
+    """RULINGS 2026-12-02b (1) read once the author's ground is cut out: an
+    apron and its neck with no runway, route or stand on them and no airside
+    contact are groundside; any one of these keeps both."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import role_side
+    from auto_patch_v2.planar.overlay import Region
+    from auto_patch_v2.planar.reach_after_pads import _author_islands
+    law = Law.for_airport(ICAO)
+
+    def region(role, ref, b):
+        return Region(role, ref, shapely.box(*b), None, None, role_side(law, role), "cell")
+    regions = [region("runway", "rwy", (0, 0, 400, 45)), region("apron", "main", (0, 45, 400, 90)),
+               region("apron", "page", (0, 120, 60, 180)),
+               region("junction", "neck", (60, 130, 90, 150))]
+    con = [Shape("contact", 1, 0, ((0.0, 180.0), (60.0, 180.0)), (1.0, 1.0),
+                 meets="airside" if why == "airside contact" else "road")]
+    field = N(authored_ground=None if why == "no file" else N(of=lambda *_k: con),
+              taxi_nodes={1: N(xy=(70.0, 140.0)), 2: N(xy=(30.0, 140.0))},
+              taxi_edges=(N(a=1, b=2),) if why == "route" else (),
+              startups=(N(xy=(30.0, 150.0)),) if why == "stand" else (), pavements=())
+    out, _n = _author_islands(regions, law, field, [])
+    side = {r.ref.split("#")[0]: r.side for r in out}
+    assert side["rwy"] == side["main"] == "airside"
+    assert side["page"] == side["neck"] == ("groundside" if why == "nothing" else "airside")

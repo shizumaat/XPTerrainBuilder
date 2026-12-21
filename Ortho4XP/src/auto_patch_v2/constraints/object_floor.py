@@ -50,7 +50,7 @@ from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices
-from ..model.structures import AUTHORED, UNDER_DECK
+from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_DECK
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 
@@ -101,6 +101,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
                      "is the cut over its whole footprint; RULINGS 2026-11-06d (4): the cut "
                      f"{clearance:g} m beneath it", (fid, fl.object_id))
         if fl.kind in (AUTHORED, UNDER_DECK):
+            zs = _authored_z(planar, fl, xy, zs)
             rows += _authored_pins(planar, fl, ids, zs - clearance, done, src, under)
             continue
         for v, z in zip(ids, zs.tolist(), strict=True):
@@ -115,6 +116,22 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         pinned.update(r.v for r in got)
         rows.extend(got)
     return rows
+
+
+def _authored_z(planar: PlanarMap, fl, xy, zs) -> np.ndarray:
+    """The heights of an authored face at its own vertices, read off the
+    file's shape (``geom/authored_ground.Shape.at``: off its edge, the nearest
+    point of it) at its structure's shift.  ``zs`` -- the plane of the nearest
+    triangle carried on past its edge -- stood 1.7 m wrong at a vertex the map
+    snapped 4 cm off a strip 0.6 m wide; it stays where no shape is found."""
+    g = getattr(planar, "authored_ground", None)
+    name = fl.id[len(FLOOR_REF):].split(".")
+    s = next((s for s in (g.shapes if g is not None else ())
+              if name[:2] == [f"{AUTHORED_MARK}{s.structure}", str(s.n)]), None)
+    if s is None:
+        return zs
+    shift = (getattr(planar, "authored_shift", None) or {}).get(s.structure, 0.0)
+    return s.at(xy, second=fl.kind == UNDER_DECK) + shift
 
 
 def _under_decks(planar: PlanarMap, law: Law) -> set[int]:

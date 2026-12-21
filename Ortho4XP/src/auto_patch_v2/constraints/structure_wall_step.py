@@ -24,17 +24,23 @@ bounded at the WALL'S OWN HEIGHT (the bore's depth, ``Tunnel.depth_m``, else the
 never more.  A row through the MOUTH (the open end of the wall's U) crosses
 no wall face and is untouched: the road through the mouth is the ramp
 between the two walls, graded from one level to the other on its own law.
-Geometry only; nothing here names a pack or an airport."""
+Geometry only; nothing here names a pack or an airport.
+
+A PACK'S AUTHORED GROUND (schema 2) has walls of its own, the
+``retaining_wall`` bands ``planar/object_floor_cells`` cuts along its edges and
+on into our pavement: :func:`authored_wall_release`."""
 from __future__ import annotations
 
 import dataclasses as _dc
 import typing as _t
 
+from ..geom import exact
 from ..law import Law
-from ..model.constraints import ConstraintSet
+from ..model.constraints import ConstraintSet, Diff, Linear, Row
 from ..model.planar import PlanarMap
+from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_WALL_REF
 
-__all__ = ["structure_wall_step", "GENERATORS"]
+__all__ = ["structure_wall_step", "authored_wall_release", "GENERATORS"]
 
 #: the road, pavement and ribbon generators whose pair rows the wall
 #: separates (grade, cross-section, follower); airside rows (airside is
@@ -126,3 +132,60 @@ def structure_wall_step(planar: PlanarMap, law: Law, cs: ConstraintSet
     if not rep["bounded"]:
         return cs, rep
     return _dc.replace(cs, diffs=tuple(diffs), linears=tuple(linears)), rep
+
+
+#: a building pad stands whole across anything: its own rows and its
+#: frontage's are never a pavement's grade
+_PAD_GENERATORS = frozenset({"pads", "platform_collar"})
+
+
+def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, int]
+                          ) -> list[Row]:
+    """THE AUTHOR'S WALL IS THE STEP (RULINGS 2026-12-18c; master 2026-12-20:
+    contacts on opposite sides of a wall "must not be tied by one road's or
+    one pavement's grade"): every pair row measured straight across a wall
+    band of the pack's authored ground is withdrawn, airside pavement's too.
+    MEASURED: an apron that runs round the end of a wall held its two sides
+    within 6 cm of each other over the wall, 3.7 m high (KPHX).  A row whose
+    span is a route round the band keeps, and so does one over a deck -- the
+    wall is under it."""
+    head = OBJECT_FLOOR_WALL_REF + AUTHORED_MARK
+    faces = [f for f in planar.faces.values() if f.role == "retaining_wall"
+             and f.ref.startswith(head) and len(f.ring) > 0]
+    if not faces:
+        return rows
+    import numpy as np
+    import shapely
+    xy = {v: vx.xy for v, vx in planar.vertices.items()}
+    decks = shapely.union_all([s.polygon for s in planar.authored_ground.of("deck")])
+    # a row along the band's edge is not across it
+    bands = shapely.difference(shapely.buffer(shapely.make_valid(np.array([
+        shapely.Polygon([xy[v] for v in planar.ring_vertices(f.ring)],
+                        [[xy[v] for v in planar.ring_vertices(h)] for h in f.holes])
+        for f in faces], dtype=object)), -0.1), decks)
+    tree = shapely.STRtree(bands[~shapely.is_empty(bands)])
+    at, ends = [], []
+    for i, r in enumerate(rows):
+        if r.source.generator in _PAD_GENERATORS:
+            continue
+        if isinstance(r, Diff):
+            pairs = [(r.a, r.b)] if r.d > 0.0 else []
+        elif isinstance(r, Linear):
+            vs = [v for v, _c in r.terms]
+            pairs = [(vs[0], v) for v in vs[1:]]
+        else:
+            continue
+        for a, b in pairs:
+            at.append(i)
+            ends.append((xy[a], xy[b]))
+    if not at:
+        return rows
+    seg = np.array(ends, float)
+    over = np.unique(tree.query(shapely.linestrings(seg), predicate="intersects")[0])
+    gone = set()
+    for k in over.tolist():
+        r, ((ax, ay), (bx, by)) = rows[at[k]], ends[k]
+        if not isinstance(r, Diff) or r.d <= 1.01 * exact.hypot(ax - bx, ay - by) + 0.5:
+            gone.add(at[k])
+    counts["authored_wall_released"] = len(gone)
+    return [r for i, r in enumerate(rows) if i not in gone]

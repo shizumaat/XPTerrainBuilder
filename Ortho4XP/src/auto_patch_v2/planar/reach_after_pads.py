@@ -69,6 +69,8 @@ def unreachable_after_pads(base_regions: list, pad_regions: _t.Sequence, law, ai
     out, counts = _after_pads(base_regions, pad_regions, law, airport)
     out, passed = _beyond_passages(out, law, airport, pad_regions)
     counts = {**counts, **passed}
+    out, alone = _author_islands(out, law, airport, pad_regions)
+    counts = {**counts, **alone}
     if level_b is None:
         return out, counts
     from .reach_under_covers import covered_beyond
@@ -148,7 +150,7 @@ def _beyond_passages(regions: list, law, airport, pad_regions: _t.Sequence = ()
     terrace).  MEASURED EFHK: welded, the 8 m lot between the pier and the
     kerb road climbed to the pad (47.46 m) and lifted the road's edge --
     29 more ``road_cross_section`` rows."""
-    from ..law.tables import snap_margin_m, taxi_half_width_m
+    from ..law.tables import taxi_half_width_m
     from .reach_under_covers import room_pieces, split_beyond
     r0 = taxi_half_width_m(law, None)
     aprons = [i for i, r in enumerate(regions) if r.role == "apron" and r.source == "cell"
@@ -174,11 +176,63 @@ def _beyond_passages(regions: list, law, airport, pad_regions: _t.Sequence = ()
                     lost.setdefault(i, []).append(q)
     if not lost:
         return regions, {"beyond_passages": 0}
+    return split_beyond(regions, lost, law, "beyond_passages", _keep_off(pad_regions, law))
+
+
+def _keep_off(pad_regions, law):
+    """The ground a groundside piece stands back from: every pad, by the
+    groundside set-back knife; ``None`` without a pad."""
+    from ..law.tables import snap_margin_m
     pads = [r.polygon for r in pad_regions if r.polygon is not None and not r.polygon.is_empty]
     knife = law.tables.structures.building_pad.groundside_cutback_m + snap_margin_m(law)
-    keep_off = (unary_union(pads).buffer(knife, join_style="mitre", mitre_limit=2.0)
-                if pads and knife > 0.0 else None)
-    return split_beyond(regions, lost, law, "beyond_passages", keep_off)
+    return (unary_union(pads).buffer(knife, join_style="mitre", mitre_limit=2.0)
+            if pads and knife > 0.0 else None)
+
+
+def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
+                    ) -> "tuple[list, dict]":
+    """READ ONCE MORE WHERE A PACK'S AUTHORED GROUND STANDS (schema 2; owner
+    RULINGS 2026-12-02b (1): "pavement is apron only where an aircraft can
+    reach it", 2026-09-12c: groundside has no connection to airside but a
+    service road).  The author's ground is cut out of the pavement after
+    classify's read, and leaves pieces of a page no aircraft gets to; and a
+    page apart from every taxi route was taxi network to itself by its own
+    necks (MEASURED KDFW: 9,358 m2 between a garage and the parkway, solved
+    as apron between roads 8 m apart in height).  A connected body of rolled
+    pavement with no runway, taxi route, stand or helipad on it and no
+    airside contact of the file is groundside, set back from the pads as
+    :func:`_beyond_passages`' pieces are."""
+    import shapely
+
+    from .object_floor_cells import _routes
+    from .reach_under_covers import _TAXI_ROLES, split_beyond
+    g = getattr(airport, "authored_ground", None)
+    if g is None:
+        return regions, {}
+    cells = [(i, q) for i, r in enumerate(regions)
+             if r.source == "cell" and (r.role == "apron" or r.role in _TAXI_ROLES)
+             and r.polygon is not None and not r.polygon.is_empty
+             for q in nonempty_polygon_parts(valid_area(r.polygon))]
+    if not cells:
+        return regions, {}
+    weld = float(law.tables.emit.identity.weld_spacing_m)
+    bodies = nonempty_polygon_parts(unary_union([q for _i, q in cells]).buffer(weld))
+    marks = [q for i, q in cells if regions[i].role in ("runway", "runway_crossing")]
+    marks += list(_routes(airport).geoms)
+    marks += [Point(s.xy) for s in getattr(airport, "startups", ()) or ()]
+    marks += [shapely.Polygon(r) for r in helipad_rings(airport)]
+    marks += [s.line for s in g.of("contact") if s.meets == "airside"]
+    served = STRtree(marks)
+    tree = STRtree(bodies)
+    alone = {k for k, b in enumerate(bodies)
+             if not len(served.query(b, predicate="intersects"))}
+    lost: dict[int, list] = {}
+    for i, q in cells:
+        if int(tree.nearest(q.representative_point())) in alone:
+            lost.setdefault(i, []).append(q)
+    if not lost:
+        return regions, {"author_islands": 0}
+    return split_beyond(regions, lost, law, "author_islands", _keep_off(pad_regions, law))
 
 
 def _is_beyond_lot(q, unreach: list, r0: float, stands: list) -> bool:

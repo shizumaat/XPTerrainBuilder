@@ -388,8 +388,8 @@ def fixed_zeros(airport, shifts: _t.Mapping[int, float]) -> tuple[dict[str, floa
     contact on a shape of the author's, the median of his ground there at its
     shift less the contact's height; else, where a derived deck is drawn by
     it, the median of the survey less the contact's height (``from_survey``
-    names these).  Only contacts that decide are read.  Every other structure stands on the finished ground
-    (``pipeline/emit_stage``)."""
+    names these).  Only contacts that decide are read.  Every other structure
+    stands on the finished ground (``pipeline/emit_stage``)."""
     import statistics
 
     from .dem import dem_z_many

@@ -149,7 +149,8 @@ def _authored(tmp_path, monkeypatch, zeros, have=True):
         plan["authored_ground"] = {"dsfs": {"a.dsf": {"msl_rows": 7}}}
         p.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
     rows, named = [], {}
-    for tile, obj, up, z in (("+33-113", "g.obj", 0.0, zeros[0]), ("+33-112", "c.obj", 5.0, zeros[1])):
+    for tile, obj, up, z in (("+33-113", "g.obj", 0.0, zeros[0]),
+                             ("+33-112", "c.obj", 5.0, zeros[1])):
         named[tile] = {(obj, "OBJECT", -112.0, 33.5, None, 0.0): (1, "s1", up)}
         rows.append((0, NS(def_path=obj, lon=-112.0, lat=33.5, heading_deg=0.0, elevation=z,
                            kind="OBJECT" if z is None else "OBJECT_MSL"), None, tile))
@@ -169,5 +170,6 @@ def test_an_authored_pack_no_longer_passes_empty(tmp_path, monkeypatch):
     assert _authored(tmp_path, monkeypatch, (100.0, 105.0))["verdict"] == "PASS"
     c = _authored(tmp_path, monkeypatch, (100.0, 105.2))
     assert c["fail"] == ["G10"] and c["lines"]["G10"]["worst"][0]["off_m"] == 0.2
-    assert _authored(tmp_path, monkeypatch, (100.0, 109.0))["lines"]["G10"]["rows_over_a_storey"] == 1
+    lines = _authored(tmp_path, monkeypatch, (100.0, 109.0))["lines"]
+    assert lines["G10"]["rows_over_a_storey"] == 1
     assert _authored(tmp_path, monkeypatch, (100.0, None))["lines"]["G10"]["rows_not_fixed"] == 1

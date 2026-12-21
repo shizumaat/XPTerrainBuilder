@@ -127,7 +127,8 @@ def test_floors_cars_over_one_another_are_told_apart_and_a_hidden_deck_is_none()
     s = scene([quad(-90, -90, 90, 90, 100.0)], [row("garage", 0, 0, 100.0), row("car", 5, 5, 108.0),
               row("car", 5, 5, 104.0)], GARAGE, placements=[said("garage", 0, 0, 0.0), *cars])
     assert (DA.floors(s)["verdict"], DA.floors(s)["measured"]) == ("PASS", 2)
-    lid = {**GARAGE, "garage": np.concatenate([GARAGE["garage"], model(quad(-20, -20, 20, 20, 4.3))])}
+    lid = {**GARAGE,
+           "garage": np.concatenate([GARAGE["garage"], model(quad(-20, -20, 20, 20, 4.3))])}
     s = scene([quad(-90, -90, 90, 90, 100.0)], [row("garage", 0, 0, 100.0), row("car", 5, 5, 99.0)],
               lid, placements=[said("garage", 0, 0, 0.0), said("car", 5, 5, 4.0)])
     assert DA.floors(s)["verdict"] == DA.NOTHING
@@ -193,7 +194,8 @@ def test_roads_clear_of_the_drawn_ground(road, verdict):
     r = DA.roads_clear(s)
     assert r["verdict"] == verdict and r["read"] == "faces of the objects"
     if verdict == "FAIL":
-        assert r["sites"][0]["over_m"] == 1.0 and r["sites"][0]["area_m2"] == pytest.approx(480, rel=.1)
+        assert r["sites"][0]["over_m"] == 1.0
+        assert r["sites"][0]["area_m2"] == pytest.approx(480, rel=.1)
         s.roles, s = [("primary_parallel", shapely.box(-90, -90, 90, 90))], s
         assert DA.roads_clear(s)["verdict"] == "PASS" and DA.roads_clear(s)["airside"] == 1
 
@@ -222,7 +224,8 @@ def survey_of(mesh, shapes, roles=(), z=100.0):
 
 def test_survey_a_raised_field_no_law_forces_has_no_reason():
     """A plateau 4 m over the survey ends in a cliff 20 m from the pad."""
-    mesh = [quad(-200, -200, -20, 200, 100.0), quad(-20, -200, -19, 200, 100.0, 104.0, 104.0, 100.0),
+    mesh = [quad(-200, -200, -20, 200, 100.0),
+            quad(-20, -200, -19, 200, 100.0, 104.0, 104.0, 100.0),
             quad(-19, -200, 200, 200, 104.0)]
     r = survey_of(mesh, [PAD])
     assert r["verdict"] == "FAIL" and r["sites"][0]["off_m"] == pytest.approx(4.0)
@@ -279,7 +282,8 @@ def test_survey_a_taxiways_bank_is_the_law_a_strip_held_over_a_drop_is_not(held,
     from auto_patch_v2.law import Law
     w = 4.0 / float(Law.for_airport("TEST").tables.emit.design.bank_slope)
     far = [quad(w, -200, 200, 200, 96.0), quad(0, -200, w, 200, 100.0, 96.0, 96.0, 100.0)]
-    s = scene([quad(-200, -200, 0, 200, 100.0), *([quad(0, -200, 200, 200, 100.0)] if held else far)],
+    s = scene([quad(-200, -200, 0, 200, 100.0),
+               *([quad(0, -200, 200, 200, 100.0)] if held else far)],
               shapes=[Shape("pad", 1, 0, box(60, -20, 80, 20), (96.0,) * 4)],
               roles=[("primary_parallel", shapely.box(-200, -200, 0, 200)),
                      *([("graded_strip", shapely.box(0, -200, 200, 200))] if held else [])],

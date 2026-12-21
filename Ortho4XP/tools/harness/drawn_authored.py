@@ -42,7 +42,8 @@ never the engine's plan.  Bars are absolute:
         [--only floors,survey] [--json OUT]
 
 Exit 0 only when no check fails; one that could not be measured fails, one
-that has nothing to read at this airport is named so and does not.  Read-only.  Twin ``tests/test_drawn_authored.py``.
+that has nothing to read at this airport is named so and does not.  Read-only.
+Twin ``tests/test_drawn_authored.py``.
 """
 from __future__ import annotations
 
@@ -278,8 +279,8 @@ NOTHING = "NOTHING TO READ"
 def _result(sites: list, measured: int, worst: _t.Callable, **more) -> dict:
     """A check's card, its failing ``sites`` worst first."""
     sites = sorted(sites, key=worst, reverse=True)
-    return {"verdict": "FAIL" if sites else "PASS" if measured else NOTHING, "measured": measured, "failed": len(sites),
-            "sites": sites, **more}
+    return {"verdict": "FAIL" if sites else "PASS" if measured else NOTHING, "measured": measured,
+            "failed": len(sites), "sites": sites, **more}
 
 
 def _unmeasured(why: str) -> dict:
@@ -361,7 +362,8 @@ def floors(scene: Scene) -> dict:
             sites.append((scene.rows[host[m][b]], off, scene.rows[ks[a]]))
     by = collections.defaultdict(list)
     for h, off, r in sites:
-        by[h.object.rsplit("/", 1)[-1].rsplit("_", 1)[0], round(h.lat, 5), round(h.lon, 5)].append((off, r))
+        by[h.object.rsplit("/", 1)[-1].rsplit("_", 1)[0],
+           round(h.lat, 5), round(h.lon, 5)].append((off, r))
     out = []
     for (name, _la, _lo), v in by.items():
         off, r = max(v, key=lambda x: abs(x[0]))
@@ -378,7 +380,8 @@ def one_base(scene: Scene) -> dict:
     """Every structure's rows at one zero, and its worst floating foot."""
     from group_integrity import STRUCTURE_M, structure_bases
     if scene.structures is None:
-        return _unmeasured("the pack has no msfs_structures.json") | {"floating": _off_ground(scene)}
+        return _unmeasured("the pack has no msfs_structures.json") | {
+            "floating": _off_ground(scene)}
     got = structure_bases(scene.structures, [
         (r.tile, r.object, r.lon, r.lat, r.hdg, r.base) for r in scene.rows])
     sites, listed = [], []
@@ -571,7 +574,9 @@ def _places(mask: np.ndarray) -> list:
     ij = np.argwhere(lab)
     o = np.argsort(lab[tuple(ij.T)], kind="stable")
     ij = ij[o]
-    return np.split(ij, np.cumsum(np.bincount(lab[tuple(ij.T)], minlength=n + 1)[1:-1])) if n else []
+    if not n:
+        return []
+    return np.split(ij, np.cumsum(np.bincount(lab[tuple(ij.T)], minlength=n + 1)[1:-1]))
 
 
 def _role_at(scene: Scene, xy: np.ndarray, side: str) -> np.ndarray:
@@ -674,7 +679,8 @@ def reasons(z: np.ndarray, ground: np.ndarray, slope: np.ndarray, anchors: dict,
             c = np.where(own[p], s * (length if edge is None else np.minimum(edge[use][q], length)),
                          length * mean)
             rise = np.abs(zz[p] - zz[q])
-            home = own[p] & (np.minimum(zz[p], gg[q]) <= zz[q]) & (zz[q] <= np.maximum(zz[p], gg[q]))
+            home = own[p] & (np.minimum(zz[p], gg[q]) <= zz[q]) & (
+                zz[q] <= np.maximum(zz[p], gg[q]))
             ok = ~own[q] & (home | (rise <= c + STEP_LEFT_M))
             if walled is not None:
                 k = np.flatnonzero(ok & own[p])
@@ -750,7 +756,8 @@ def survey(scene: Scene) -> dict:
         polys = [p for r, p in scene.roles if r == role]
         k = np.unique(shapely.STRtree(polys).query(pts, predicate="intersects")[0])
         slope[k] = law[role][1]
-        side[k] = 2 if law[role][0] == "airside" and law[role][2] else 1 if role == "graded_strip" else 0
+        side[k] = 2 if law[role][0] == "airside" and law[role][2] else (
+            1 if role == "graded_strip" else 0)
     his = shapely.contains_xy(author, xy) if not shapely.prepare(author) else None
     beside = shapely.dwithin(author, pts, 1.0)
     shapely.prepare(near)
@@ -918,8 +925,9 @@ def load(icao: str, *, pack: str = "", patches: str = "", custom_scenery: str = 
 
 def report(name: str, r: dict) -> list:
     """A check's card in lines."""
-    more = {k: v for k, v in r.items() if k not in ("verdict", "measured", "failed", "sites", "floating",
-                                                    "airside_sites", "explained", "no_passage")}
+    more = {k: v for k, v in r.items() if k not in ("verdict", "measured", "failed", "sites",
+                                                    "floating", "airside_sites",
+                                                    "explained", "no_passage")}
     out = [f"{name}: {r['verdict']}  {r['failed']} of {r['measured']}  {json.dumps(more)}"]
     out += [f"    {json.dumps(s)}" for s in r["sites"][:10]]
     for title, rows in (("floating feet (listed)", r.get("floating")),
@@ -936,10 +944,12 @@ def site_lines(scene: Scene, cards: dict, text: str) -> list:
     la, lo, r = (*map(float, at.split(",")), 60.0)[:3]
     here, out = scene.frame.enter(la, lo), [f"site {name} {la},{lo} within {r:.0f} m:"]
     for check, c in cards.items():
-        lists = [("FAIL", c["sites"]), ("listed", c.get("floating")), ("airside", c.get("airside_sites")),
-                 ("no passage", c.get("no_passage")), *(c.get("explained") or {}).items()]
+        lists = [("FAIL", c["sites"]), ("listed", c.get("floating")),
+                 ("airside", c.get("airside_sites")), ("no passage", c.get("no_passage")),
+                 *(c.get("explained") or {}).items()]
         for tag, rows in lists:
-            near = [s for s in rows or () if math.dist(here, scene.frame.enter(s["lat"], s["lon"])) <= r]
+            near = [s for s in rows or ()
+                    if math.dist(here, scene.frame.enter(s["lat"], s["lon"])) <= r]
             out += [f"    {check} {tag}: {len(near)}, worst {json.dumps(near[0])}"] if near else []
     if hasattr(scene, "survey_grid"):
         off, said, box = scene.survey_grid

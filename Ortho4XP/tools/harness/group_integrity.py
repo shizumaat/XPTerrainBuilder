@@ -367,7 +367,8 @@ def _g10(pr: Products, storey: float) -> dict:
                  float(p.elevation) if p.kind == "OBJECT_MSL" else None)
                 for _i, p, _r, t in DS.pack_rows(pr.pack_root, set(st.rows), work, tool)]
     got = structure_bases(st, rows)
-    bad = {k: g for k, g in got["structures"].items() if g["missing"] or g["spread_m"] > STRUCTURE_M}
+    bad = {k: g for k, g in got["structures"].items()
+           if g["missing"] or g["spread_m"] > STRUCTURE_M}
     return {"n": len(bad), "measured": True, "structures": len(got["structures"]),
             "rows_read": got["rows"], "rows_not_fixed": sum(g["missing"] for g in bad.values()),
             "rows_over_a_storey": sum(z > storey for g in bad.values() for z in g["off"]),

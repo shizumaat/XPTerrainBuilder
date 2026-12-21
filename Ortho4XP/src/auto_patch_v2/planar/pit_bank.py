@@ -16,6 +16,11 @@ the form of ``planar/agp_ground``):
   pins), ``planar/bank_cut.bank_width`` of the run's largest rise (DEM over
   the crest) wide, its TOE pinned on the DEM (``constraints/fill_bank``).
 
+A pack's AUTHORED GROUND takes the same bank at an edge where it has no wall
+and nothing but open ground lies beyond (goal card author-heights 2026-12-21;
+``object_floor_cells._open_edges``): its crest is the edge itself, with no
+band, and the ground may lie under it as well as over it.
+
 Inside a gore both arms are crest and no toe is left: the solve grades the
 island between them.  Each piece welds to the zone bands, yields to the
 airside cells, and stands off every other cell, road ribbon and keep-out --
@@ -31,8 +36,10 @@ import shapely
 import shapely.prepared
 from shapely.geometry import LineString, Point
 
-from ..model.floor_ground import banked_floors
+from ..geom.fixed_overlay import OVERLAY_GRID_M, fixed_difference
+from ..model.floor_ground import banked_floors, crest_band_m
 from ..model.planar import PIT_BANK_PREFIX
+from ..model.structures import AUTHORED, UNDER_ROAD
 from .bank_cut import bank_width, knives, pieces
 from .stack_ground import _areal
 
@@ -65,10 +72,9 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     banked = banked_floors(floors)
     if not banked:
         return []
-    ob = law.tables.structures.tunnel.object
-    band, step = 0.5 * float(ob.wall_face_max_thickness_m), float(ob.wall_sample_m)
-    outer = {f.id: f.footprint.buffer(band, join_style="mitre") for f in banked}
-    own = shapely.union_all(list(outer.values()))
+    step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    own = shapely.union_all([f.footprint.buffer(crest_band_m(f, law), join_style="mitre")
+                             for f in banked])
     mine = shapely.prepared.prep(own)
 
     def _not_own(gs) -> list:
@@ -89,20 +95,31 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         g = dem_z_many(dem, T[:, 0], T[:, 1]) if dem is not None else np.full(len(T), np.nan)
         crest = f.zero_z + T[:, 2]
         for k, r in enumerate(_runs(T, step)):
-            rise = np.nanmax(g[r] - crest[r]) if np.isfinite(g[r]).any() else 0.0
+            # (the ground may lie under the author's edge as well as over it)
+            rise = np.nanmax(abs(g[r] - crest[r]) if f.kind == AUTHORED else g[r] - crest[r]) \
+                if np.isfinite(g[r]).any() else 0.0
             w = bank_width(max(0.0, float(rise)), law)
+            # ... and an aircraft strip or a road beside it, on its own
+            # height, stands half the bank's width off it at least
+            least = 0.5 * w if f.kind in (AUTHORED, UNDER_ROAD) else 0.0
             axis = LineString(T[r, :2]) if len(r) > 1 else Point(T[r[0], :2])
-            plan.append((f"{PIT_BANK_PREFIX}{f.id}:{k}", axis, w, float(rise)))
-    reach = shapely.union_all([a.buffer(w) for _r, a, w, _z in plan])
+            plan.append((f"{PIT_BANK_PREFIX}{f.id}:{k}", axis, w, float(rise), least))
+    reach = shapely.union_all([a.buffer(w + least) for _r, a, w, _z, least in plan])
     knife, rib = knives(reach, _not_own(taken), _not_own(apart), _not_own(airside),
                         _not_own(ribbons), cut_m, law)
     out: list[tuple[str, _t.Any]] = []
     claimed = own
-    for base, axis, w, rise in plan:
+    for base, axis, w, rise, least in plan:
         # round at the run's ends: the bank wraps a convex corner (a gore's
         # nose) and meets the rim just past the run, which eases to the DEM
         bank = axis.buffer(w, cap_style="round", join_style="mitre",
                            mitre_limit=2.0).difference(claimed)
+        if least:
+            # ... and no slot between two of his edges narrower than that
+            bank = fixed_difference(bank, knife.buffer(least, join_style="mitre",
+                                                       mitre_limit=2.0))
+            bank = shapely.intersection(bank, bank.buffer(-0.5 * least, join_style="mitre").buffer(
+                0.5 * least, join_style="mitre", mitre_limit=2.0), grid_size=OVERLAY_GRID_M)
         bank = _areal(bank)
         if bank.is_empty:
             continue

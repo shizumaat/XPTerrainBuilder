@@ -1012,6 +1012,35 @@ def test_the_map_s_road_under_a_drawn_road_is_the_pack_s_drawn_twice():
     assert len(_osm_roads(bare, [], shapely.box(-1, -20, 201, 20), rules, 0, law)) == 1
 
 
+def test_an_open_edge_with_no_wall_takes_a_bank(world):
+    """Rule R5: where the file has no wall and only open ground lies beyond
+    his edge, a bank goes from the edge at its own height to the survey at
+    the bank slope; none at his walls, his contacts or an aircraft strip."""
+    from auto_patch_v2.model.planar import is_pit_bank_ref
+    ground, floor = world.airport.authored_ground, world.at("floor", 1).polygon
+
+    def plan(faces):
+        return shapely.union_all([shapely.Polygon(
+            [world.pm.vertices[v].xy for v in world.pm.ring_vertices(f.ring)]) for f in faces])
+    bank = [f for f in world.pm.faces.values() if is_pit_bank_ref(f.ref) and "ag1.0" in f.ref]
+    assert bank and {f.role for f in bank} == {"graded_strip"}
+    crest, toe = [], []
+    for v in {v for f in bank for v in world.pm.ring_vertices(f.ring)}:
+        vx = world.pm.vertices[v]
+        d = floor.distance(shapely.Point(vx.xy))
+        (crest if d < 0.3 else toe).append((world.z[v], vx.dem_z, d))
+    assert len(crest) > 20 and all(z == pytest.approx(FLOOR, abs=0.001) for z, _g, _d in crest)
+    # 5 m as drawn at 1:3 (its shift, 1.6 m, is found after the map is cut)
+    far = [(z, g) for z, g, d in toe if d > 14.5]
+    assert len(far) > 20 and all(z == pytest.approx(g, abs=0.02) for z, g in far)
+    # (past the road's own width a contact has open ground beside it)
+    for kind, share in (("wall", 0.01), ("contact", 0.1)):
+        lines = shapely.union_all([s.line for s in ground.of(kind)])
+        assert plan(bank).intersection(lines).length < share * lines.length, kind
+    air = [f for f in world.pm.faces.values() if (f.ref or "").startswith("adjacent_ground")]
+    assert plan(bank).distance(plan(air)) > 2.5
+
+
 def test_a_sliver_of_our_ground_never_joins_the_author_s():
     """His shapes keep their plan: a sliver of a bank between two of his
     floors (KMRY: 1.5 m wide, one 20 m over the other) goes to neither."""

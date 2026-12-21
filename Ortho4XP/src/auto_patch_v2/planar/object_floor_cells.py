@@ -260,6 +260,9 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     new += road_cells
     floors += roads
     knife = unary_union([own, decks, carried, limited, *outside]).buffer(0.0)
+    floors = _open_edges(floors, knife, unary_union(
+        [*polys, shared, *(shapely.Polygon(q.exterior) for r, _i, q in new
+                           if r == "retaining_wall")]), airport.dem, law, notes)
     count: dict[str, int] = {}
     fresh = []
     for role, ref, q in new:
@@ -462,6 +465,40 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
         notes.append("authored_road_drawn_twice: the map's own road(s) dropped under them: "
                      + ", ".join(f"{i} {m:.0f} m" for i, m in ways))
     return floors, drawn, new
+
+
+def _open_edges(floors, knife, held, dem, law, notes: list[str]) -> list[ObjectFloor]:
+    """THE AUTHOR'S OPEN EDGE TAKES A BANK (goal card author-heights
+    2026-12-21, rule R5): ``floors`` with the edges of the file's ground, and
+    of ours under a road it draws, where the file has no wall and only open
+    ground lies beyond (outside all the cells and walls, ``held``), stated as
+    the crest of a ``planar/pit_bank``: from there the ground goes to the
+    survey at the bank slope.  An edge within ``[tunnel.object]
+    shell_rim_ground_m`` of the survey is on it already.  A structure's shift is
+    found after the map is cut: a bank is as wide as the rise as drawn asks,
+    its crest and its toe are pinned after the shift."""
+    from ..airport.dem import dem_z_many
+    ob = law.tables.structures.tunnel.object
+    step, level = float(ob.wall_sample_m), float(ob.shell_rim_ground_m)
+    edge = knife.boundary.difference(held.buffer(_SAME_M))
+    out, length = [], 0.0
+    for f in floors:
+        tops = []
+        here = shapely.clip_by_rect(edge, *f.footprint.buffer(2.0 * _SAME_M).bounds)
+        for ln in line_parts(f.footprint.boundary.intersection(here.buffer(_SAME_M)))\
+                if f.kind in (AUTHORED, UNDER_ROAD) else ():
+            xy = shapely.get_coordinates(ln.segmentize(step))
+            z = on_triangles(f.faces, xy) - f.clearance_m
+            off = z - dem_z_many(dem, xy[:, 0], xy[:, 1])
+            on = (abs(off) if f.kind == AUTHORED else -off) > level
+            tops += np.c_[xy, z - f.zero_z][on].round(3).tolist()
+            length += ln.length * on.mean()
+        out.append(_dc.replace(f, rim_tops=tuple(map(tuple, tops)), rim_banks=True)
+                   if tops else f)
+    if length:
+        notes.append(f"authored_edge_banked: {length:.0f} m of open edge with no wall slope to "
+                     "the survey")
+    return out
 
 
 def _low_edges(edge, s, decks, reach: float, step: float):

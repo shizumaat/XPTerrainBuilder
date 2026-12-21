@@ -184,6 +184,26 @@ def test_verify_reads_a_falling_end_band_and_passes_a_lawful_one(icao):
     assert rising, "ground 1 m above the end inside the 60 m setback is over the climb surface"
 
 
+@pytest.mark.parametrize("off, inside", [(60.0, True), (74.0, True), (78.0, False), (90.0, False)])
+def test_a_wall_in_the_strip_is_measured_from_the_centreline(icao, off, inside):
+    """The strip's half-width (75 m) is a centreline figure (RULINGS
+    2026-10-15c (1)): read from the runway's edge, a wall 90 m out was a row
+    (KMRY: 89 of them)."""
+    from auto_patch_v2.law.tables import zone2_half_width_m
+    from auto_patch_v2.verify.frame import Patch, Shape
+    from auto_patch_v2.verify.structures import wall_in_runway_strip
+    assert zone2_half_width_m(icao, "runway", 3, "D", 0) == pytest.approx(75.0, abs=1.5)
+    rings = {"runway": [(0, -22.5), (1500, -22.5), (1500, 22.5), (0, 22.5)],
+             "retaining_wall": [(700, off), (720, off), (720, off + 1), (700, off + 1)]}
+    ids = {r: tuple(range(4 * k, 4 * k + 4)) for k, r in enumerate(rings)}
+    xy = {i: p for r, ring in rings.items() for i, p in zip(ids[r], ring, strict=True)}
+    shapes = tuple(Shape(k, r, r, ids[r], tuple(ring), (100.0,) * 4, code_letter="D",
+                         code_number=3) for k, (r, ring) in enumerate(rings.items()))
+    p = Patch(icao, 0.0, 0.0, xy, dict.fromkeys(xy, 100.0), dict.fromkeys(xy, (0.0, 0.0)),
+              shapes, (), {})
+    assert bool(wall_in_runway_strip(p)) is inside
+
+
 def test_the_family_is_registered_in_both_censuses(icao):
     import importlib
     census = importlib.import_module("auto_patch_v2.verify.census")

@@ -556,6 +556,18 @@ def test_a_refused_object_stage_is_a_fail_not_incomplete(tmp_path, monkeypatch):
     assert rep["verdict"] == "FAIL" and "object stage FAILED for XXXX" in DG.summary_line(rep)
 
 
+def test_a_patch_ring_the_mesh_dropped_is_a_fail_by_name(tmp_path, monkeypatch):
+    args = _tag_world(tmp_path, monkeypatch, [(-1, 45.5, 10.5, 100.0)], [("runway", [-1])])
+    row = {"code": "patch_ring_dropped", "airport": "XXXX",
+           "detail": "way -7 tunnel_trench object_floor:ag1.20 at 45.5,10.5"}
+    out = tmp_path / "tile" / "o4_unpatched_airports.json"
+    out.write_text(json.dumps({"degraded": {"patch-rings": [row]}}), encoding="utf-8",
+                   newline="\n")
+    rep = DG.gate(args)
+    assert rep["verdict"] == "FAIL" and "DROPPED: way -7 tunnel_trench object_floor:ag1.20 at 45" \
+        in DG.summary_line(rep)
+
+
 def test_a_group_held_as_authored_is_a_fail(tmp_path, monkeypatch):
     args = _tag_world(tmp_path, monkeypatch, [(-1, 45.5, 10.5, 100.0)], [("runway", [-1])])
     plan = tmp_path / "Patches" / "+40+010" / TILE / "o4_v2_placement_XXXX.json"

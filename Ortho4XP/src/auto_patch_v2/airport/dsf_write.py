@@ -1646,8 +1646,10 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
             undone[idx] = "DSFTool could not place a body"
     _undone_notes(plan, undone, notes)
     if off_tile:
-        notes.append(f"{off_tile} object row(s) outside the tile {base} covers were "
-                     f"left out of it (#2178)")
+        # (every other row an edit takes out is counted by its own edit, and
+        # the round trip below refuses a file the encoder lost one of)
+        notes.append(f"WARNED: {base} has {len(off_tile)} object row(s) fewer than the pack "
+                     f"gave it, outside the tile it covers (#2178): {'; '.join(off_tile)}")
     if gen_counts.get("hides_drawn"):
         # RULINGS 2026-11-20a (1): a hidden pack bridge still drawn in the
         # written pack is the census's ``pack_bridge_under_deck`` defect
@@ -1662,6 +1664,8 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
                            + "; ".join(report.findings[:4]))
 
     counts = dict(placed.counts())
+    if off_tile:
+        counts["rows_off_tile"] = len(off_tile)
     own_bodies = sorted(
         os.path.relpath(os.path.abspath(f), os.path.abspath(pack_root)
                         ).replace(os.sep, "/")

@@ -14,7 +14,7 @@ import pytest
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_side
 from auto_patch_v2.planar.overlay import Region
-from auto_patch_v2.planar.reach_after_pads import BEYOND, unreachable_after_pads
+from auto_patch_v2.planar.reach_after_pads import BEYOND, NO_PAD, unreachable_after_pads
 from shapely.geometry import Point, box
 
 TAXI = box(0.0, 0.0, 400.0, 25.0)
@@ -85,3 +85,17 @@ def test_a_wide_mouth_divides_nothing(law):
                                          _Field([STAND]))
     assert counts.get("beyond_passages", 0) == 0
     assert [r.role for r in _at(out, LOT)] == ["apron"]
+
+
+def test_a_building_with_no_pad_of_ours_still_parts_the_pavement(law):
+    """A building on the author's ground has no pad (``object_floor_cells``):
+    the court on its far side is no more in aircraft reach than before."""
+    from auto_patch_v2.classify.roles import Cell
+    pier = box(0.0, 150.0, 400.0, 165.0)
+    regions = _regions(law)[:1] + [_regions(law, g)[1] for g in PAGE.difference(pier).geoms]
+    cell = Cell(0, "groundside_pavement", "pier", tuple(pier.exterior.coords[:-1]), (), None,
+                None, "groundside", "pad", {NO_PAD: 1.0})
+    for cells, side in (((), "airside"), ((cell,), "groundside")):
+        out, _n = unreachable_after_pads(regions, [], law, _Field([STAND]), cells=cells)
+        assert [role_side(law, r.role) for r in _at(out, LOT)] == [side]
+        assert [r.role for r in _at(out, STAND)] == ["apron"]

@@ -4212,15 +4212,22 @@ def audit_interp_alt_seed_sealing(vector_map):
 
 
 ################################################################################
-def _say_dropped_patch_ring(pfile_name, wayid, dt, why):
+def _say_dropped_patch_ring(pfile_name, wayid, dt, why, at=(0.0, 0.0)):
     """A patch ring the mesh cannot take is NEVER dropped silently (issue
     #1275): its interior gets no INTERP_ALT seed and keeps the raw DEM, so
-    the drop is an ERROR at verbosity 0, naming the patch and the way."""
+    the drop is an ERROR at verbosity 0, naming the patch and the way.
+    Returns the tile's DEGRADED row of it (``at``: lon, lat of its first
+    vertex), which the app warns of and the drawn gate fails on."""
     tags = dt["w"].get(wayid, {})
     UI.loud_warning(
         f"     ERROR: patch {pfile_name} way {wayid} "
         f"(role={tags.get('role', '?')} ref={tags.get('ref', '?')}) is "
         f"{why}; the ring is DROPPED and its interior keeps the raw DEM.")
+    icao = FNAMES.patch_file_icao(pfile_name)
+    return {"code": "patch_ring_dropped", "airport": icao,
+            "detail": f"patch {pfile_name} way {wayid} "
+                      f"{tags.get('role') or tags.get('o4_feature') or '?'} "
+                      f"{tags.get('ref', '?')} at {at[1]:.7f},{at[0]:.7f}: {why}"}
 
 
 #: A USER patch ring with none of these says nothing about the ground
@@ -4307,6 +4314,8 @@ def include_patches(vector_map, tile):
     # patch-ring marker (a report figure — the 1.0.329 defect was 105 of
     # them silently going in as DUMMY).
     open_breaklines = 0
+    dropped = []                        # rows of the rings the mesh cannot take
+    UNPATCHED.record_degraded(tile, "patch-rings", dropped)
     patch_dir = FNAMES.patch_dir(tile.lat, tile.lon)
     # The manual patches this build APPLIES (#2179, RULINGS 2026-11-23d):
     # a custom patch whose airport uses "Our auto patch" is kept on disk
@@ -4611,11 +4620,13 @@ def include_patches(vector_map, tile):
                                     vector_map.dico_attributes["DUMMY"],
                                 )
                     else:
-                        _say_dropped_patch_ring(pfile_name, wayid, dt,
-                                                "not a valid polygon")
+                        dropped.append(_say_dropped_patch_ring(
+                            pfile_name, wayid, dt, "not a valid polygon",
+                            way[0] + (tile.lon, tile.lat)))
                 except Exception as exc:
-                    _say_dropped_patch_ring(pfile_name, wayid, dt,
-                                            f"{type(exc).__name__}: {exc}")
+                    dropped.append(_say_dropped_patch_ring(
+                        pfile_name, wayid, dt, f"{type(exc).__name__}: {exc}",
+                        way[0] + (tile.lon, tile.lat)))
             else:
                 # RULINGS 2026-09-13cp: an OPEN load-bearing run is a
                 # BREAKLINE (see OPEN_BREAKLINE_FEATURES above) — the
@@ -4755,6 +4766,9 @@ def include_patches(vector_map, tile):
                 )
             )
     vector_map.patch_voids = patch_voids
+    if dropped:
+        UI.vprint(0, f"   Patch rings dropped: {len(dropped)}.")
+        UNPATCHED.record_degraded(tile, "patch-rings", dropped)
     if hole_polygons:
         UI.vprint(
             1,

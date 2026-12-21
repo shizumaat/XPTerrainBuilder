@@ -259,6 +259,13 @@ CATALOGUE = {
         "the buildings of {airports} were not fitted to its new ground.",
         "{pack} could not be updated for this tile, so its objects may "
         "float or sink there.", "retry", severity="degraded"),
+    # a ring of an airport's patch the mesh cannot take
+    # (``O4_Vector_Map._say_dropped_patch_ring``): built, with a hole in it
+    "patch_ring_dropped": Entry(
+        "part of the graded ground of {airports} is missing.",
+        "One of its surfaces could not be drawn, so the ground there keeps "
+        "the standard elevation.", "report", severity="degraded",
+        domain="mesh"),
     # a pack that ships its authored ground (``msfs_terrain.geojson``,
     # owner 2026-12-20) whose file contradicts itself or the pack's DSF:
     # nothing of the pack is written

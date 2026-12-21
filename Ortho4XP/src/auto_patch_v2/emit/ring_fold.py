@@ -26,7 +26,7 @@ import typing as _t
 from shapely.geometry import Polygon
 
 __all__ = ["ring_is_simple", "collapsed", "folded", "refuse_moves_that_fold",
-           "ring_folds", "FAMILY_RING_FOLD"]
+           "ring_folds", "written_at", "FAMILY_RING_FOLD"]
 
 #: the DEFECT family a non-simple emitted ring is reported under
 FAMILY_RING_FOLD = "ring_fold"
@@ -42,6 +42,13 @@ def ring_is_simple(xy: _t.Sequence[XY]) -> bool:
         return False
     pg = Polygon(xy)
     return bool(pg.is_valid and pg.area > 0.0)
+
+
+def written_at(pts: _t.Sequence[XY], surface) -> list[XY]:
+    """``pts`` (degrees) at the decimals the patch writes.  A spike 0.02 mm
+    wide is a simple ring to a float and crosses itself in the file (KPHX: a
+    floor's interior kept the raw DEM, 2.2 m over it)."""
+    return [(round(a, surface.identity_dp), round(b, surface.identity_dp)) for a, b in pts]
 
 
 def collapsed(ids: _t.Sequence[int], remap: _t.Mapping[int, int]) -> list[int]:
@@ -149,7 +156,7 @@ def ring_folds(surface) -> list[dict]:
     for f in surface.faces:
         for name, ids in (("ring", f.ring),
                           *((f"hole{i}", h) for i, h in enumerate(f.holes))):
-            pts = [(float(vll[i][1]), float(vll[i][0])) for i in ids]
+            pts = written_at([(float(vll[i][1]), float(vll[i][0])) for i in ids], surface)
             if ring_is_simple(pts):
                 continue
             rows.append({"way_a": f"{f.role} {f.ref} face {f.id}",

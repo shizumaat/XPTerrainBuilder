@@ -95,3 +95,25 @@ def test_an_auto_patch_is_unaffected(tmp_path, monkeypatch):
     vm, area, said = _include(tmp_path, monkeypatch, "XXXX_auto.patch.osm")
     assert _marked(vm) == 8 and not said
     assert area.contains(geometry.Point(IN_BAND))
+
+
+def test_a_ring_the_mesh_cannot_take_is_a_row_of_the_tile(tmp_path, monkeypatch):
+    """Its ground is a hole no-one sees: counted beside the tile, by name and
+    place, for the app and the drawn gate; the next clean build clears it."""
+    import O4_Unpatched_Airports as UNP
+    monkeypatch.setattr(sys.modules[__name__], "TAGGED", [TAGGED[k] for k in (0, 2, 1, 3)])
+    pdir = tmp_path / "patches"
+    pdir.mkdir()
+    _patch(pdir / "XXXX_auto.patch.osm", (("cst_alt_abs", "75"),))
+    monkeypatch.setattr(VMAP.FNAMES, "patch_dir", lambda lat, lon: str(pdir))
+    tile = _Tile(LAT, LON)
+    tile.build_dir = str(tmp_path / "tile")
+    VMAP.include_patches(VECT.Vector_Map(), tile)
+    (row,) = UNP.read_degraded(tile)
+    assert row["code"] == "patch_ring_dropped" and row["airport"] == "XXXX"
+    assert "patch XXXX_auto.patch.osm way" in row["detail"]
+    assert "at 30.0010000,30.0010000" in row["detail"]
+    monkeypatch.undo()
+    monkeypatch.setattr(VMAP.FNAMES, "patch_dir", lambda lat, lon: str(tmp_path / "none"))
+    VMAP.include_patches(VECT.Vector_Map(), tile)
+    assert UNP.read_degraded(tile) == []

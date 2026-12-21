@@ -382,14 +382,18 @@ def stage_fails(build_dir, icao=None):
     """One line per airport (``icao``'s, else every one) whose objects the
     tile's object stage did not fit (its published ``degraded`` rows,
     ``object_stage.NOT_FITTED_CODE``; a row naming no airport is the whole
-    tile's): a failed stage is a FAIL, never a layer not measured."""
+    tile's): a failed stage is a FAIL, never a layer not measured.  So is
+    every patch ring step 1 DROPPED, by name and place: its ground is the
+    raw DEM's (2026-12-20: 1 to 3 a tile, seen only 150,000 samples later)."""
     import O4_Unpatched_Airports as UNP
     from auto_patch.object_stage import NOT_FITTED_CODE
     rows = UNP.read_degraded(argparse.Namespace(build_dir=str(build_dir)))
+    rows = [r for r in rows if icao is None or r.get("airport") in (None, "", icao)]
     return [f"object stage FAILED for {r.get('airport') or 'every airport'} "
             f"({r.get('pack') or 'pack not named'}): {r.get('detail')}" for r in rows
-            if r.get("code") == NOT_FITTED_CODE
-            and (icao is None or r.get("airport") in (None, "", icao))]
+            if r.get("code") == NOT_FITTED_CODE] + [
+        f"patch ring DROPPED: {r.get('detail')}" for r in rows
+        if r.get("code") == "patch_ring_dropped"]
 
 
 def _held(patch, icao):

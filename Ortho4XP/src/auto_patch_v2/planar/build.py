@@ -49,6 +49,7 @@ from .object_floor_cells import (
     authored_ground_cells,
     decks_frame_off,
     floor_mouths,
+    joined_contacts,
     not_floors,
     object_floor_stage,
     pit_group,
@@ -338,6 +339,8 @@ def _authored_cuts(airport: Airport, classification: Classification, law: Law, o
     2026-12-20): the file's floors, pads, walls and decks, and no bridge,
     tunnel, cut or basin of our own."""
     sstats = StructureStats()
+    airport = _dc.replace(airport, authored_ground=joined_contacts(
+        airport, classification, law, sstats.object_floors))
     classification, floors, walled = authored_ground_cells(airport, classification, law,
                                                            sstats.object_floors)
     for n in sstats.object_floors:

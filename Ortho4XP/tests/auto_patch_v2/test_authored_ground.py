@@ -972,6 +972,28 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     assert got.pm.authored_shift == pytest.approx(world.pm.authored_shift)
 
 
+def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):
+    """KPHX 33.43679,-112.01054: at a corner with no wall drawn our ground stood
+    one wall band off the apron, the distance the map welds: one apron corner on
+    it held the apron 7 m down."""
+    from types import SimpleNamespace
+
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar import object_floor_cells as ofc
+    law = Law.for_airport("TEST")
+    apron = shapely.Polygon([(0, 0), (60, 60), (60, 0)])
+    road = _drawn(1, -8.0, 30.0, 4.0, 12.0, 90.0, lambda x, y: (x, y))
+    monkeypatch.setattr(ofc, "_aircraft_pavement", lambda *_a: ([apron], []))
+    floors, _drawn_plan, _new = ofc._under_roads(
+        SimpleNamespace(dem=None, runways=(), osm_ways=()),
+        SimpleNamespace(limits=lambda *_a: (road,), path="a/b"), shapely.Polygon(),
+        ([], [], shapely.Polygon()), law, 1.0, [], lambda x, y: (y, x))
+    ids = law.tables.emit.identity
+    assert len(floors) == 1 and floors[0].footprint.area > 50.0
+    assert floors[0].footprint.distance(apron) >= (
+        ids.weld_spacing_m + 0.9 * ids.min_distinct_spacing_m)
+
+
 def test_a_drawn_road_is_no_shape_of_the_author_s():
     """Census: a derived surface is no ground, deck, structure or plan of the
     file's; the lowest of two is the limit."""

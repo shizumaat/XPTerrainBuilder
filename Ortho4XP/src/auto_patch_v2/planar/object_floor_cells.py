@@ -433,8 +433,13 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
                                .buffer(thin, join_style="mitre", mitre_limit=2.0)))
     pads = unary_union([p for p, c in zip(polys, cells, strict=True)
                         if is_rigid_role(law, c.role)]).difference(drawn)
-    ground = unary_union(_parts(fixed_difference(
-        drawn, unary_union([airside, pads, taken]).buffer(band, join_style="mitre"))))
+    # (... and off aircraft pavement one step of the map more: at a corner of
+    # ours with no wall drawn the two would weld, and one apron vertex on our
+    # ground holds the apron round it down)
+    step = float(law.tables.emit.identity.min_distinct_spacing_m)
+    ground = unary_union(_parts(fixed_difference(drawn, unary_union([
+        airside.buffer(band + step, join_style="mitre"),
+        unary_union([pads, taken]).buffer(band, join_style="mitre")]))))
     # (a slot with no room for ground between its walls stays as it is)
     drawn = unary_union(_parts(shapely.intersection(
         drawn, ground.buffer(band, join_style="mitre"), grid_size=OVERLAY_GRID_M)))

@@ -323,3 +323,78 @@ def test_a_missing_decoder_raises_instead_of_answering_no_coverage(
         strategy._decode_lerc_sources(
             {"code": "NEWZEALAND1M", "asset_compression": "lerc"},
             [{"href": "https://example.invalid/a.tif"}], "/tmp/unused")
+
+
+# ── ONLY THE OVERVIEW A COARSE TARGET NEEDS (#2458) ───────────────────
+def _write_lerc_cog(path):
+    """A 256x256 1 m sheet with a 128 and a 64 px overview, the coarsest
+    LAST in the directory chain; written in a child."""
+    completed = subprocess.run(
+        [sys.executable, "-c",
+         "import sys, numpy, tifffile\n"
+         "tags = [(33550, 'd', 3, (1.0, 1.0, 0.0)),\n"
+         "        (33922, 'd', 6, (0.0, 0.0, 0.0, 1000.0, 2000.0, 0.0))]\n"
+         "with tifffile.TiffWriter(sys.argv[1]) as tif:\n"
+         "    for (size, kind) in ((256, 0), (128, 1), (64, 1)):\n"
+         "        values = numpy.random.default_rng(1).random((size, size))\n"
+         "        values[0, 0] = size\n"
+         "        tif.write(values.astype(numpy.float32),\n"
+         "                  compression='lerc', subfiletype=kind,\n"
+         "                  metadata=None, extratags=[] if kind else tags)\n",
+         str(path)],
+        capture_output=True, text=True, timeout=180)
+    if completed.returncode != 0:
+        pytest.skip("imagecodecs LERC not available: "
+                    + completed.stderr.strip()[-200:])
+
+
+def _decode(source, out, *metres):
+    completed = subprocess.run(
+        ea_capabilities.lerc_worker_argv(str(source), str(out)) + list(metres),
+        capture_output=True, text=True, timeout=300)
+    assert completed.returncode == 0, completed.stderr[-400:]
+    return json.loads(completed.stdout)
+
+
+@pytest.mark.parametrize("metres, size", [
+    ((), 256), (("1.5",), 256), (("2",), 128), (("3.9",), 128), (("31",), 64)])
+def test_the_coarsest_overview_not_coarser_than_the_target(
+        tmp_path, metres, size):
+    _write_lerc_cog(tmp_path / "cog.tif")
+    tags = _decode(tmp_path / "cog.tif", tmp_path / "out.npy", *metres)
+    values = numpy.load(tmp_path / "out.npy")
+    assert values.shape == (size, size) and values[0, 0] == size
+    assert tags["scale"][:2] == [256 / size, 256 / size]
+    assert tags["tiepoint"][3:5] == [1000.0, 2000.0]
+
+
+def test_a_short_start_of_the_file_is_asked_for_again(tmp_path, monkeypatch):
+    """The worker names the bytes its overview needs, the fetcher asks for
+    exactly those, and the raster keeps the sheet's extent."""
+    gdal = pytest.importorskip("osgeo.gdal")
+    from elevation_access import native_store
+
+    _write_lerc_cog(tmp_path / "cog.tif")
+    body = (tmp_path / "cog.tif").read_bytes()
+    asked = []
+
+    def fetch_url(url, destination, first_bytes=None, timeout=None):
+        asked.append(first_bytes)
+        with open(destination, "wb") as handle:
+            handle.write(body[:first_bytes])
+        return True
+
+    monkeypatch.setattr(native_store, "fetch_url", fetch_url)
+    patch_inset_code(monkeypatch, "lerc_decode_available", lambda: True)
+    strategy = ea_registry.ACCESS_STRATEGIES["static_stac"]()
+    monkeypatch.setattr(type(strategy), "_OVERVIEW_FIRST_BYTES",
+                        len(body) - 200)
+    (path,) = strategy._decode_lerc_sources(
+        {"code": "NEWZEALAND1M", "native_resolution_m": 1,
+         "source_epsg": 2193},
+        [{"href": "https://example.invalid/a.tif"}],
+        str(tmp_path / "cell.tif"), 10.0)
+    assert len(asked) == 2 and asked[0] < asked[1] <= len(body)
+    dataset = gdal.Open(path)
+    assert (dataset.RasterXSize, dataset.RasterYSize) == (64, 64)
+    assert dataset.GetGeoTransform() == (1000.0, 4.0, 0.0, 2000.0, 0.0, -4.0)

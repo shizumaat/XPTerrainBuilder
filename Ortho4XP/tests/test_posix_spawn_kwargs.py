@@ -78,7 +78,7 @@ _PATH_ARGV = {
     "elevation_access/strategies/arcgis_export_image.py:_decode_lerc_chunks":
         "sys.executable",
     "elevation_access/strategies/arcgis_lerc_tiles.py:_fetch_level": "sys.executable",
-    "elevation_access/strategies/static_stac.py:_decode_lerc_sources":
+    "elevation_access/strategies/static_stac.py:_decode_lerc_source":
         "sys.executable",
     "o4_engine/parallel.py:spawn": "tile_worker_command: sys.executable",
 }

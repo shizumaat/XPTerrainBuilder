@@ -159,7 +159,8 @@ def test_the_cut_walks_back_to_the_last_ground_near_the_strip(law):
     within ``edge_min_drop_m`` of its ground, so no cliff is left."""
     d = law.tables.emit.design
     out = _clip(_Slope(0.5), law).bounds[2]
-    assert 0.0 < out and 0.5 * out <= d.edge_min_drop_m + 0.5 * law.tables.emit.identity.weld_spacing_m
+    half_weld = 0.5 * law.tables.emit.identity.weld_spacing_m
+    assert 0.0 < out and 0.5 * out <= d.edge_min_drop_m + half_weld
 
 
 def test_the_low_ground_behind_a_drop_is_beyond_the_edge(law):

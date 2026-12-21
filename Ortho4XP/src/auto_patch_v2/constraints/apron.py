@@ -69,6 +69,12 @@ outranks a taxiway's cap.  The 04t-2 edge portions read the cap of the
 apron each pair runs along (:func:`_portion_caps`).  A map with no
 yielded runway mints exactly the rows it always did.
 
+WHERE THE PACK SHIPS ITS OWN GROUND (``airport.authored_ground``; goal card
+``author-heights-20261221`` rule 3) the aprons between the author's areas
+follow the survey: no preference row is minted, here or on the edge portions
+(:func:`_preferred_grade`), and the hard cap is unchanged.  Every other
+airport keeps the preference (2026-10-09k).
+
 UNDER A PAD ON AN AUTHORED SLOPED PLANE (owner RULINGS 2026-11-19q (1),
 #2184): a pair with both ends on ONE such pad — its footprint and the rim
 it shares with the apron, its weld — is hard at the plane's grade along
@@ -199,6 +205,15 @@ class _Tier:
         return tuple(out)
 
 
+def _preferred_grade(law: Law, airport: Airport) -> float | None:
+    """The preference tier's grade, or ``None`` where the pack ships its own
+    ground (module docstring): no preference row is minted there."""
+    pref = role_preferred_cap(law, "apron")
+    if pref is None or getattr(airport, "authored_ground", None) is not None:
+        return None
+    return pref.longitudinal
+
+
 def tiered_rows(fid: int, ref: str, hard: float | None, preferred: float | None,
                 generator: str = GEN) -> _Tier:
     """A face's tiered-row minter (module docstring)."""
@@ -220,8 +235,7 @@ def apron_within_shape(planar: PlanarMap, law: Law, airport: Airport
     cap = role_cap(law, "apron")
     if cap is None:
         return []
-    pref = role_preferred_cap(law, "apron")
-    pref_l = None if pref is None else pref.longitudinal
+    pref_l = _preferred_grade(law, airport)
     fan = law.tables.common.apron_fan_ramp_max
     gate = law.tables.emit.within_shape.apron_body_chord_max_m
     min_d = law.tables.emit.identity.min_distinct_spacing_m
@@ -449,8 +463,7 @@ def apron_edge_portions(planar: PlanarMap, law: Law, airport: Airport
     cap = role_cap(law, "apron")
     if cap is None:
         return []
-    pref = role_preferred_cap(law, "apron")
-    pref_l = None if pref is None else pref.longitudinal
+    pref_l = _preferred_grade(law, airport)
     ratio = law.tables.emit.within_shape.apron_edge_portion_min_width_ratio
     min_d = law.tables.emit.identity.min_distinct_spacing_m
     apron_v: set[int] = set()

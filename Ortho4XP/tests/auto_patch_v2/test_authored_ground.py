@@ -619,11 +619,12 @@ def test_the_terrain_fit_reads_no_floor():
     from auto_patch_v2.constraints.authored_ground import _terrain
     from auto_patch_v2.law import Law
     pad = shapely.box(0, 0, 100, 100).difference(shapely.box(40, 40, 60, 60))
-    shapes = (N(kind="pad", structure=1, z=(10.0,), polygon=pad,
+    shapes = (N(kind="pad", derived=False, structure=1, z=(10.0,), polygon=pad,
                 at=lambda xy: np.full(len(xy), 10.0)),
-              N(kind="floor", structure=1, z=(4.0,), polygon=shapely.box(40, 40, 60, 60),
-                at=lambda xy: np.full(len(xy), 4.0)),
-              N(kind="wall", structure=1, z=(10.0,), line=shapely.box(40, 40, 60, 60).exterior))
+              N(kind="floor", derived=False, structure=1, z=(4.0,),
+                polygon=shapely.box(40, 40, 60, 60), at=lambda xy: np.full(len(xy), 4.0)),
+              N(kind="wall", derived=False, structure=1, z=(10.0,),
+                line=shapely.box(40, 40, 60, 60).exterior))
     ground = N(dem=N(z_many=lambda x, y: np.full(np.shape(x), 11.0)))
     fit = _terrain(N(shapes=shapes), Law.for_airport(ICAO), ground)
     assert fit == {1: pytest.approx(1.0)}

@@ -742,7 +742,8 @@ def _scenery_pack_state(apt_dat_path: str | None) -> str:
     right patch — and one built while it was off must be rebuilt when it comes
     back.  Comparing the STATE (rather than only rejecting "disabled") covers
     both directions and settles after exactly one rebuild.  A pack shipping
-    its authored ground (``authored_ground``) appends ``|ag:<sha>``.
+    its authored ground (``authored_ground``) appends ``|ag:<sha>``, with its
+    connected structures' file ``+<sha>`` after it.
 
     The ini is located from the apt.dat's own path — the pack lives at
     ``<Custom Scenery>/<pack>/Earth nav data/apt.dat`` — so a Custom Scenery
@@ -762,7 +763,7 @@ def _scenery_pack_state(apt_dat_path: str | None) -> str:
     # ground and keeps its objects; a new export rebuilds the patch once.
     # Appended only when present, so no other pack's stamp moves.
     from auto_patch_v2.airport.authored_ground import digest as _ag_digest
-    shaped = _ag_digest(os.path.dirname(os.path.dirname(str(apt_dat_path))))
+    shaped = _ag_digest(os.path.dirname(os.path.dirname(str(apt_dat_path))), structures=True)
     return f"{_prov._quote(pack)}|{state}" + (f"|ag:{shaped}" if shaped else "")
 
 

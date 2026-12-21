@@ -609,6 +609,10 @@ class Airport:
     #: tunnel or cut of our own: the file's shapes are the ground there,
     #: each structure moved by ONE height (``constraints/authored_ground``).
     authored_ground: _t.Any = None
+    #: its connected structures (``airport/authored_ground.Structures``), each
+    #: seated whole after the solve (``pipeline/emit_stage``); ``None``: a
+    #: pack without that file
+    authored_structures: _t.Any = None
     #: owner RULINGS 2026-12-20a: THE THRESHOLDS MOVED so that ground can be
     #: met within law, ``(runway, end, metres)``; the moved heights are the
     #: ends' own (``RunwayEnd.threshold_elev_m``)

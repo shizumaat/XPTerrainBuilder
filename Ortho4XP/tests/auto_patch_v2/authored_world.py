@@ -81,8 +81,20 @@ def document() -> dict:
     return json.loads((FIX / "msfs_terrain.geojson").read_text(encoding="utf-8"))
 
 
-def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
-    """A pack of the sample under ``root`` with ``doc`` as its file."""
+def structures_doc(p: Path, structures=(), follow=()) -> dict:
+    """The ``msfs_structures.json`` of the pack ``p``: its own shas and row
+    counts, ``structures`` and the ``follow`` rows."""
+    terrain = (p / "msfs_terrain.geojson").read_bytes()
+    return {"schema": "xptb.structures/1", "terrain_read": False,
+            "terrain_sha256": hashlib.sha256(terrain).hexdigest(),
+            "objects": {n: {"sha256": d["sha256"], "rows": d["rows"]}
+                        for n, d in json.loads(terrain)["objects"].items()},
+            "structures": list(structures), "follow": [{"model": "m", "rows": list(follow)}]}
+
+
+def pack(root: Path, doc: "dict | None", apt: "str | None" = None, structures=None) -> Path:
+    """A pack of the sample under ``root`` with ``doc`` as its file and
+    ``structures`` (:func:`structures_doc`'s arguments) beside it."""
     p = root / "Custom Scenery" / "Made up"
     (p / DSF).parent.mkdir(parents=True)
     shutil.copyfile(FIX / DSF, p / DSF)
@@ -90,15 +102,19 @@ def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
     (p / "Earth nav data" / "apt.dat").write_text(apt or text, encoding="utf-8", newline="\n")
     if doc is not None:
         (p / "msfs_terrain.geojson").write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+    if structures is not None:
+        (p / "msfs_structures.json").write_text(json.dumps(structures_doc(p, *structures)),
+                                                encoding="utf-8", newline="\n")
     return p
 
 
 def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=None,
-          buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True) -> World:
+          buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True,
+          structures=None) -> World:
     """Build the airport in ``tmp`` (module doc).  ``dem``: ``to_xy -> Dem``;
     ``buildings``: ``to_xy -> the extra footprints``; ``south``: ``_roads``."""
     doc = document() if doc == "sample" else doc
-    p = pack(tmp, doc, apt)
+    p = pack(tmp, doc, apt, structures)
     dump = tmp / "+10+020.dsf.text"
     shutil.copyfile(FIX / "+10+020.dsf.fixture.text", dump)
     got: dict = {}

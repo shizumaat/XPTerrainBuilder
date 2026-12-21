@@ -3627,13 +3627,15 @@ def _authored_footprints(dsf_path):
     """The ``(outer ring, hole rings, role)`` of every pad, floor and deck of
     the authored ground (``auto_patch_v2/airport/authored_ground``) the pack
     of ``dsf_path`` ships, or ``None`` when it ships none: no object of such
-    a pack is read (owner 2026-12-20)."""
+    a pack is read (owner 2026-12-20).  A DERIVED surface (a road face read
+    off a model) is no ground: the survey under it stands."""
     from auto_patch_v2.airport import authored_ground
     pack_root = os.path.normpath(dsf_path).split(
         os.sep + "Earth nav data" + os.sep)[0]
     ground = authored_ground.read(pack_root, lambda lon, lat: (lon, lat))
     return None if ground is None else [
-        (shape.pts, (), shape.kind) for shape in ground.of("pad", "floor", "deck")]
+        (shape.pts, (), shape.kind) for shape in ground.of("pad", "floor", "deck")
+        if not shape.derived]
 
 
 def package_object_footprints(bounding_box_wgs84, definition):

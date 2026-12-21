@@ -48,6 +48,7 @@ class Shape:
     thickness_m: float = 0.0
     flush: bool = False
     meets: str = ""
+    derived: bool = False
 
     @property
     def polygon(self):

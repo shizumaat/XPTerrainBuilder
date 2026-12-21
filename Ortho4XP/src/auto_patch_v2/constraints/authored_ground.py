@@ -32,6 +32,7 @@ import highspy
 import numpy as np
 import shapely
 
+from ..airport.authored_ground import placed_decks
 from ..geom.authored_ground import NEAR_M, STEP_M
 from ..geom.exact import hypot, hypot_array
 from ..law import Law
@@ -491,7 +492,7 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
     gap = NEAR_M
     by: dict[int, list] = {}
     for s in g.shapes:
-        if s.z:
+        if s.z and not s.derived:
             by.setdefault(s.structure, []).append(s)
     out = {}
     for k, shapes in by.items():
@@ -518,9 +519,10 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
     return out
 
 
-def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
+def with_shift(pm: PlanarMap, of: _t.Mapping[int, float], airport: Airport) -> PlanarMap:
     """``pm`` with every authored height moved by its structure's shift
-    (module doc)."""
+    (module doc); the derived decks take their final heights (``airport/
+    authored_ground.placed_decks``), no shift on top."""
     def mine(ref: str) -> "float | None":
         head = OBJECT_FLOOR_REF + AUTHORED_MARK
         return of.get(int(ref[len(head):].split(".")[0])) if ref.startswith(head) else None
@@ -535,6 +537,7 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
         return c if s is None else _dc.replace(c, faces=tuple(_dc.replace(
             f, crest=tuple((x, y, z + s) for x, y, z in f.crest)) for f in c.faces))
     return _dc.replace(pm, authored_shift=dict(of),
+                       authored_ground=placed_decks(airport, pm.authored_ground, of),
                        object_floors=tuple(floor(f) for f in pm.object_floors),
                        walled_cuts=tuple(cut(c) for c in pm.walled_cuts))
 

@@ -286,7 +286,8 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     recorded."""
     full = full_map()
     if full is not None or of is not None:
-        return _authored.with_shift(pm, full.authored_shift if full is not None else of), airport
+        return _authored.with_shift(
+            pm, full.authored_shift if full is not None else of, airport), airport
     got = _authored.shifts(pm, law, airport)
     of, ends, moves, how = _shift_record(got, law, airport, mod_cache_root)
     say(f"[{airport.icao}] authored ground: {got.line()} [shifts {how}]")
@@ -295,7 +296,7 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     for r, end, m in moves:
         say(f"[{airport.icao}]   threshold moved (RULINGS 2026-12-20a): runway {r} end {end} "
             f"{m:+.3f} m")
-    return _authored.with_shift(pm, of), _authored.with_thresholds(airport, ends, moves)
+    return _authored.with_shift(pm, of, airport), _authored.with_thresholds(airport, ends, moves)
 
 
 def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:

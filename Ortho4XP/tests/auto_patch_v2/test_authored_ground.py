@@ -1010,3 +1010,22 @@ def test_the_map_s_road_under_a_drawn_road_is_the_pack_s_drawn_twice():
     bare = N(authored_ground=None, dem=Dem(), osm_ways=(way,))
     assert drawn_roads(bare, law).is_empty
     assert len(_osm_roads(bare, [], shapely.box(-1, -20, 201, 20), rules, 0, law)) == 1
+
+
+def test_a_sliver_of_our_ground_never_joins_the_author_s():
+    """His shapes keep their plan: a sliver of a bank between two of his
+    floors (KMRY: 1.5 m wide, one 20 m over the other) goes to neither."""
+    from auto_patch_v2.planar.overlay import Region, dissolve_sliver_zones
+    low, high = shapely.box(0, 0, 10, 10), shapely.box(11, 0, 21, 10)
+    sliver, road = shapely.box(10, 0, 11, 10), shapely.box(0, 10, 21, 20)
+
+    def region(role, ref, q, source="cell"):
+        return Region(role, ref, q, None, None, "airside", source)
+    faces = [(q, region("tunnel_trench", f"object_floor:ag1.{i}", q))
+             for i, q in enumerate((low, high))]
+    thin = [(sliver, region("graded_strip", "pit_bank:object_floor:ag1.0:0#0", sliver, "zone"))]
+    got, joined, dropped, _area, _rows = dissolve_sliver_zones(faces + thin, 25.0, 2.0)
+    assert (joined, dropped) == (0, 1) and [q for q, _r in got] == [low, high]
+    paved = [(road, region("service_road", "road", road))]
+    got, joined, dropped, _area, _rows = dissolve_sliver_zones(faces + thin + paved, 25.0, 2.0)
+    assert (joined, dropped) == (1, 0) and [q for q, _r in got][:2] == [low, high]

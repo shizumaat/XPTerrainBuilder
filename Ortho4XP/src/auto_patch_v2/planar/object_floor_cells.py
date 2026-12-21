@@ -409,8 +409,8 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     file's own ground and decks).  A surface with room for a road under it
     (``road_clearance.design_clearance_m``) is a bridge over our ground and
     leaves it alone.  Aircraft pavement, a runway and its strip are never cut
-    nor lowered (counted); beside them and beside a building pad, one plane
-    each, stands a wall band."""
+    nor lowered (counted); beside them, the file's own ground and a building
+    pad, each on its own height, stands a wall band."""
     cells, polys, runway = standing
     limits = g.limits(airport.dem, design_clearance_m({}, law))
     if not limits:
@@ -421,19 +421,29 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     if (lost := drawn.intersection(airside)).area > 0.0:
         notes.append(f"authored_road_under_airside: {lost.area:.0f} m2 of the roads the pack "
                      f"draws at {_ll(to_ll, lost)}: aircraft pavement and strips keep their law")
-    drawn = unary_union(_parts(drawn.difference(airside)))
+    # (a sliver narrower than the map's own spacing would weld his edges, one
+    # level to another, in a point)
+    thin = 0.5 * float(law.tables.emit.identity.min_distinct_spacing_m)
+    drawn = unary_union(_parts(drawn.difference(airside).buffer(-thin, join_style="mitre")
+                               .buffer(thin, join_style="mitre", mitre_limit=2.0)))
     pads = unary_union([p for p, c in zip(polys, cells, strict=True)
                         if is_rigid_role(law, c.role)]).difference(drawn)
     ground = unary_union(_parts(drawn.difference(
-        unary_union([airside, pads]).buffer(band, join_style="mitre"))))
-    floors, new, gone = [], [], shapely.Polygon()
-    for s in limits:
+        unary_union([airside, pads, taken]).buffer(band, join_style="mitre"))))
+    # (a slot with no room for ground between its walls stays as it is)
+    drawn = unary_union(_parts(drawn.intersection(ground.buffer(band, join_style="mitre"))))
+    floors, new = [], []
+    pieces, plans = _parts(ground), [s.polygon for s in limits]
+    on, over = shapely.STRtree(pieces), shapely.STRtree(plans)
+    for i, s in enumerate(limits):
         fid = f"{FLOOR_REF}{AUTHORED_MARK}{_NO_STRUCTURE}.{s.n}"
-        parts = _parts(unary_union(_parts(s.polygon.intersection(ground))).difference(gone))
+        lower = [plans[j] for j in over.query(s.polygon, predicate="intersects") if j < i]
+        parts = _parts(unary_union([c for j in on.query(s.polygon, predicate="intersects")
+                                    for c in _parts(pieces[j].intersection(s.polygon))])
+                       .difference(unary_union(lower)))
         if not parts:
             continue
         q = unary_union(parts)
-        gone = unary_union([gone, q])
         new += [("tunnel_trench", fid, c) for c in parts]
         floors.append(ObjectFloor(fid, f"road of structure {s.structure}",
                                   g.path.rsplit("/", 1)[-1], (), 0.0, float(min(s.z2)), q,
@@ -445,8 +455,9 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     new += [("retaining_wall", wall, c) for c in _parts(drawn.difference(ground))]
     notes.append(f"authored_road_limit: {drawn.area:.0f} m2 of our ground under {len(floors)} "
                  f"road surface(s) the pack draws, held at the survey or under them")
-    ways = [(w.id, ln.intersection(drawn).length) for w, ln in road_ways(airport.osm_ways)
-            if ln.intersects(drawn)]
+    cover = unary_union(plans)              # (``ribbon_mint.drawn_roads``)
+    ways = [(w.id, ln.intersection(cover).length) for w, ln in road_ways(airport.osm_ways)
+            if ln.intersects(cover)]
     if ways := sorted((r for r in ways if r[1] >= 1.0), key=lambda r: -r[1]):
         notes.append("authored_road_drawn_twice: the map's own road(s) dropped under them: "
                      + ", ".join(f"{i} {m:.0f} m" for i, m in ways))

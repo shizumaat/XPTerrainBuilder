@@ -34,6 +34,9 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
+import numpy as np
+import shapely
+
 from ..geom import exact
 from ..law import Law
 from ..model.constraints import ConstraintSet, Diff, Linear, Row
@@ -139,32 +142,73 @@ def structure_wall_step(planar: PlanarMap, law: Law, cs: ConstraintSet
 _PAD_GENERATORS = frozenset({"pads", "platform_collar"})
 
 
-def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, int]
-                          ) -> list[Row]:
-    """THE AUTHOR'S WALL IS THE STEP (RULINGS 2026-12-18c; master 2026-12-20:
-    contacts on opposite sides of a wall "must not be tied by one road's or
-    one pavement's grade"): every pair row measured straight across a wall
-    band of the pack's authored ground is withdrawn, airside pavement's too.
-    MEASURED: an apron that runs round the end of a wall held its two sides
-    within 6 cm of each other over the wall, 3.7 m high (KPHX).  A row whose
-    span is a route round the band keeps, and so does one over a deck -- the
-    wall is under it."""
+def author_wall_bands(planar: PlanarMap) -> list[tuple[str, _t.Any]]:
+    """``(ref, plan)`` of every wall band of the pack's authored ground,
+    without what a deck covers: the wall is under it."""
     head = OBJECT_FLOOR_WALL_REF + AUTHORED_MARK
     faces = [f for f in planar.faces.values() if f.role == "retaining_wall"
              and f.ref.startswith(head) and len(f.ring) > 0]
     if not faces:
-        return rows
-    import numpy as np
-    import shapely
+        return []
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
     decks = shapely.union_all([s.polygon for s in planar.authored_ground.of("deck")])
-    # a row along the band's edge is not across it
-    bands = shapely.difference(shapely.buffer(shapely.make_valid(np.array([
+    plans = shapely.difference(shapely.make_valid(np.array([
         shapely.Polygon([xy[v] for v in planar.ring_vertices(f.ring)],
                         [[xy[v] for v in planar.ring_vertices(h)] for h in f.holes])
-        for f in faces], dtype=object)), -0.1), decks)
-    tree = shapely.STRtree(bands[~shapely.is_empty(bands)])
-    at, ends = [], []
+        for f in faces], dtype=object)), decks)
+    return [(f.ref, p) for f, p in zip(faces, plans, strict=True) if not p.is_empty]
+
+
+class AuthorWalls:
+    """THE AUTHOR'S WALL IS THE STEP (RULINGS 2026-12-18c; master 2026-12-20:
+    contacts on opposite sides of a wall "must not be tied by one road's or
+    one pavement's grade"), one reading for the solve's rows
+    (:func:`authored_wall_release`) and for the readers of its surface (the
+    verify census, ``tools/check_grade``): ``plans`` the bands'."""
+
+    #: the readers' families that measure a pair straight across the ground
+    FAMILIES = ("within_shape", "road_cross_section", "taxi_box", "airside_no_step",
+                "vertex_to_edge_step", "mid_edge_step")
+
+    def __init__(self, plans: _t.Iterable[_t.Any]) -> None:
+        # a pair along the band's edge is not across it
+        inner = [q for q in (p.buffer(-0.1) for p in plans) if not q.is_empty]
+        self._tree = shapely.STRtree(inner) if inner else None
+
+    @classmethod
+    def published(cls, records: _t.Iterable[_t.Mapping[str, _t.Any]], to_m) -> AuthorWalls:
+        """From the sidecar's ``retaining_walls``, in the frame ``to_m`` gives."""
+        def rings(ll):
+            return [shapely.Polygon([to_m(float(a), float(b)) for a, b in r]).buffer(0.0)
+                    for r in ll or () if len(r) >= 4]
+        return cls([shapely.union_all(rings(r["outline_ll"])).difference(
+                        shapely.union_all(rings(r.get("holes_ll"))))
+                    for r in records if str(r.get("resource", "")).startswith(
+                        OBJECT_FLOOR_WALL_REF + AUTHORED_MARK)])
+
+    def across(self, ends, spans) -> _t.Any:
+        """Which pairs ``ends`` (``(n, 2, 2)``) are measured straight across a
+        band.  One whose span is a route round it is not."""
+        seg = np.asarray(ends, float).reshape(-1, 2, 2)
+        out = np.zeros(len(seg), bool)
+        if self._tree is not None and len(seg):
+            out[self._tree.query(shapely.linestrings(seg), predicate="intersects")[0]] = True
+            d = seg[:, 0] - seg[:, 1]
+            out &= np.asarray(spans, float) <= 1.01 * exact.hypot_array(d[:, 0], d[:, 1]) + 0.5
+        return out
+
+
+def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, int]
+                          ) -> list[Row]:
+    """Every pair row measured straight across an author's wall
+    (:class:`AuthorWalls`) is withdrawn, airside pavement's too.  MEASURED:
+    an apron that runs round the end of a wall held its two sides within
+    6 cm of each other over the wall, 3.7 m high (KPHX)."""
+    bands = author_wall_bands(planar)
+    if not bands:
+        return rows
+    xy = {v: vx.xy for v, vx in planar.vertices.items()}
+    at, ends, spans = [], [], []
     for i, r in enumerate(rows):
         if r.source.generator in _PAD_GENERATORS:
             continue
@@ -178,14 +222,10 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
         for a, b in pairs:
             at.append(i)
             ends.append((xy[a], xy[b]))
+            spans.append(r.d if isinstance(r, Diff) else 0.0)
     if not at:
         return rows
-    seg = np.array(ends, float)
-    over = np.unique(tree.query(shapely.linestrings(seg), predicate="intersects")[0])
-    gone = set()
-    for k in over.tolist():
-        r, ((ax, ay), (bx, by)) = rows[at[k]], ends[k]
-        if not isinstance(r, Diff) or r.d <= 1.01 * exact.hypot(ax - bx, ay - by) + 0.5:
-            gone.add(at[k])
+    over = AuthorWalls([p for _ref, p in bands]).across(ends, spans)
+    gone = {at[k] for k in np.flatnonzero(over).tolist()}
     counts["authored_wall_released"] = len(gone)
     return [r for i, r in enumerate(rows) if i not in gone]

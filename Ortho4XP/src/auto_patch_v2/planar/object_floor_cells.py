@@ -50,7 +50,7 @@ from ..classify.roles import Cell
 from ..geom.authored_ground import STEP_M
 from ..geom.parts import densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
-from ..law.tables import is_rigid_role, role_side
+from ..law.tables import is_rigid_role, role_cap, role_side
 from ..model.structures import AUTHORED, UNDER_DECK
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
@@ -68,6 +68,8 @@ _ON_LINE_M = 1e-6
 #: two lines of the authored file this near are one line: wider than the
 #: file's own rounding, far under its least wall
 _SAME_M = 0.1
+#: the least grade a drop is a step at, not a slope (``verify.steps.STEP_MIN_GRADE``)
+_STEP_GRADE = 0.5
 
 
 def _parts(geom) -> list:
@@ -186,11 +188,17 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     kept = unary_union([own, _routes(airport).buffer(band),
                         *(p for p, c in zip(polys, cells, strict=True)
                           if c.role in _RUNWAY_FAMILY or is_rigid_role(law, c.role))])
+    # each pavement by the ceiling no pavement crosses and its own class's cap
     common = law.tables.common
-    pave = [(unary_union([p for p, c in zip(polys, cells, strict=True)
-                          if role_side(law, c.role) == side]).difference(kept), float(grade))
-            for side, grade in (("airside", common.pavement_max_grade),
-                                ("groundside", common.road_max_grade))]
+    by_cap: dict[tuple[float, float], list] = {}
+    for p, c in zip(polys, cells, strict=True):
+        top = {"airside": common.pavement_max_grade,
+               "groundside": common.road_max_grade}.get(role_side(law, c.role))
+        if top is not None:
+            cap = role_cap(law, c.role, c.code_number, c.code_letter)
+            by_cap.setdefault((float(top), float(top if cap is None else cap.longitudinal)),
+                              []).append(p)
+    pave = [(unary_union(ps).difference(kept), *caps) for caps, ps in sorted(by_cap.items())]
     outside = _outer_bands([q for _s, _k, q in plans], own, shared, g, other, band,
                            _breaks(g, pave, band))
     for (s, k, q), void, ring in zip(plans, inside, outside, strict=True):
@@ -266,7 +274,7 @@ def _outer_bands(faces, own, shared, g, other, band: float, breaks) -> list:
     if edge.geom_type == "MultiLineString":
         edge = shapely.line_merge(edge)
     contacts = unary_union([s.line for s in g.of("contact")])
-    ends = shapely.points([c for s in g.of("wall") for c in (s.pts[0], s.pts[-1])])
+    ends = [shapely.Point(c) for s in g.of("wall") for c in (s.pts[0], s.pts[-1])]
     ends = [p for p in ends if edge.distance(p) <= 2.0 * _SAME_M
             or own.boundary.distance(p) <= 2.0 * _SAME_M
             and (contacts.is_empty or contacts.distance(p) > band)]
@@ -274,7 +282,13 @@ def _outer_bands(faces, own, shared, g, other, band: float, breaks) -> list:
                          *(p.buffer(band, cap_style="square") for p in ends)])
     ring = strip.intersection(other).buffer(0.5 * band, join_style="mitre") \
         .buffer(-0.5 * band, join_style="mitre").intersection(strip).difference(own)
+    # a break and the band it runs on from are one wall: a gap between them
+    # narrower than it is no pavement (the two met in a point, and the apron's
+    # heights either side of the wall in it, 3 m apart)
     ring = unary_union([ring, breaks])
+    ring = unary_union([ring, ring.buffer(0.5 * band, join_style="mitre")
+                        .buffer(-0.5 * band, join_style="mitre")
+                        .intersection(breaks.buffer(band)).intersection(other).difference(own)])
     parts = _parts(ring)
     tree = shapely.STRtree(faces)
     out: list[list] = [[] for _ in faces]
@@ -301,10 +315,16 @@ def _breaks(g, pave, band: float):
     one structure further apart in height than the pavement between them may
     climb are no one surface's -- the author's wall between them ends at the
     edge of his ground.  The band stands midway between the two and ends where
-    the way round it is long enough for the grade.  ``pave``: ``(where, steepest
-    grade)`` of the airside pavement and of the roads, without the runways, the
-    building pads, the taxi routes and the author's ground -- no wall crosses
-    one; two airside contacts are never parted (their rows are reported)."""
+    the way round it is long enough for the pavement.  ``pave``: ``(where, the
+    ceiling, its own cap)`` of our pavement, without the runways, the building
+    pads, the taxi routes and the author's ground: the ceiling (5 %, a road's
+    10 %) says whether a wall stands there -- by the apron's 1.5 % one stood
+    in the open apron 109 m from either contact -- and the cap how long it is.
+    It starts at the author's ground; and the lane between two contacts that
+    face each other slopes from one to the other unless that is a step
+    (MEASURED KMRY: 203 m of wall down a hangar lane, 1.3 m over 13 m).
+    No wall crosses what ``pave`` leaves out; two airside contacts are never
+    parted (their rows are reported)."""
     contacts = [s for s in g.of("contact") if s.z]
     if len(contacts) < 2:
         return shapely.Polygon()
@@ -320,13 +340,20 @@ def _breaks(g, pave, band: float):
     rise = abs(z[p] - z[q])
     ok = (who[p] != who[q]) & (road[p] | road[q]) & (of[p] == of[q]) & (rise > STEP_M)
     p, q, lines, rise = p[ok], q[ok], lines[ok], rise[ok]
-    room = unary_union([w for w, _g in pave]).buffer(_SAME_M)
+    # facing: each is the other contact's nearest place to it
+    d = np.hypot(*(pts[p] - pts[q]).T)
+    face = np.array([s.line for s in contacts], dtype=object)
+    lane = (d <= band + np.minimum(shapely.distance(shapely.points(pts[p]), face[who[q]]),
+                                   shapely.distance(shapely.points(pts[q]), face[who[p]])))
+    ok = ~lane | (rise >= _STEP_GRADE * d)
+    p, q, lines, rise, d = p[ok], q[ok], lines[ok], rise[ok], d[ok]
+    room = unary_union([w for w, *_g in pave]).buffer(_SAME_M)
     shapely.prepare(room)
     out = []
-    for where, grade in pave:
+    for where, ceiling, cap in pave:
         shapely.prepare(where)
-        r = 0.5 * rise / grade                              # half the way round
-        k = np.flatnonzero((np.hypot(*(pts[p] - pts[q]).T) < 2.0 * r)
+        r = 0.5 * rise / cap                                # half the way round
+        k = np.flatnonzero((ceiling * d < rise)
                            & shapely.intersects(where, lines))
         ln = shapely.intersection(lines[k], shapely.buffer(
             shapely.points(pts[p[k]]), r[k], quad_segs=16))
@@ -342,7 +369,8 @@ def _breaks(g, pave, band: float):
                 for e in (p, q)]
         out.append(unary_union(ln[seen[0] & seen[1]]).buffer(
             0.5 * band, cap_style="square", join_style="mitre").intersection(where))
-    return unary_union(out)
+    own = unary_union([s.polygon for s in g.ground()])
+    return unary_union([w for w in _parts(unary_union(out)) if w.dwithin(own, 2.0 * band)])
 
 
 def _midway(pts):

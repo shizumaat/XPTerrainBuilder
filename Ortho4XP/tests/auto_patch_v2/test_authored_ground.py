@@ -654,32 +654,41 @@ def test_a_vertex_beside_a_steep_strip_reads_the_strips_own_height():
 
 @pytest.mark.parametrize("up, grade, meets, parted", [
     (4.0, 0.05, ("road", "road"), True), (4.0, 0.05, ("road", "airside"), True),
-    (4.0, 0.05, ("airside", "airside"), False), (0.6, 0.10, ("road", "road"), False)])
+    (4.0, 0.05, ("airside", "airside"), False), (0.5, 0.10, ("road", "road"), False)])
 def test_our_pavement_breaks_between_contacts_no_road_joins(up, grade, meets, parted):
     """The author's wall ends at the edge of his ground and our pavement runs
-    round its end from one contact to the other, 10 m apart: 4 m of height
-    there is a wall on into the pavement, 0.6 m a road climbs."""
+    round its end from one contact to the other, 6 m apart: 4 m of height
+    there is a wall on into the pavement, 0.5 m a road climbs."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Shape
     from auto_patch_v2.planar.object_floor_cells import _breaks
     pave = shapely.box(0.0, -50.0, 60.0, 0.0)
     con = [Shape("contact", 1, 0, ((0.0, 0.0), (25.0, 0.0)), (up, up), meets=meets[0]),
-           Shape("contact", 1, 1, ((35.0, 0.0), (60.0, 0.0)), (0.0, 0.0), meets=meets[1])]
-    g = N(of=lambda *_k: con)
-    cut = _breaks(g, [(pave, grade)], 1.0)
+           Shape("contact", 1, 1, ((31.0, 0.0), (60.0, 0.0)), (0.0, 0.0), meets=meets[1])]
+    land = [N(polygon=shapely.box(0.0, 0.0, 60.0, 20.0))]
+    g = N(of=lambda *_k: con, ground=lambda: land)
+    cut = _breaks(g, [(pave, grade, grade)], 1.0)
     assert cut.is_empty is not parted
     if parted:
         # midway, and ending where 5 % climbs the 4 m round its end: 40 m from
         # either contact (a longer one parted a building from its apron)
         x0, y0, x1, y1 = cut.bounds
-        assert (x0, x1, y1) == pytest.approx((29.5, 30.5, 0.0), abs=0.1)
-        assert y0 == pytest.approx(-(40.0 ** 2 - 5.0 ** 2) ** 0.5, abs=1.0)
+        assert (x0, x1, y1) == pytest.approx((27.5, 28.5, 0.0), abs=0.1)
+        assert y0 == pytest.approx(-(40.0 ** 2 - 3.0 ** 2) ** 0.5, abs=1.0)
         # a road climbs 10 %: half as far
-        assert _breaks(g, [(pave, 0.10)], 1.0).bounds[1] == pytest.approx(-19.4, abs=1.0)
+        assert _breaks(g, [(pave, 0.10, 0.10)], 1.0).bounds[1] == pytest.approx(-19.8, abs=1.0)
+        # an apron's own 1.5 % makes it longer, past the 50 m of this pavement
+        assert _breaks(g, [(pave, 0.05, 0.015)], 1.0).bounds[1] == pytest.approx(-50.0)
+    else:
+        # ... and never stands a wall the ceiling does not ask for
+        assert up > 1.0 or _breaks(g, [(pave, grade, 0.015)], 1.0).is_empty
     # no wall across a taxi route or a building pad
     kept = shapely.box(0.0, -12.0, 60.0, -8.0)
-    assert _breaks(g, [(pave.difference(kept), 0.05)], 1.0).intersection(kept).area == 0.0
+    # ... and none that does not start at the author's ground
+    land[0] = N(polygon=shapely.box(0.0, 60.0, 60.0, 80.0))
+    assert _breaks(g, [(pave, 0.05, 0.05)], 1.0).is_empty
+    assert _breaks(g, [(pave.difference(kept), 0.05, 0.05)], 1.0).intersection(kept).area == 0.0
 
 
 @pytest.mark.parametrize("why", ["nothing", "route", "stand", "airside contact", "no file"])
@@ -711,3 +720,36 @@ def test_pavement_no_aircraft_reaches_after_the_cut_is_groundside(why):
     side = {r.ref.split("#")[0]: r.side for r in out}
     assert side["rwy"] == side["main"] == "airside"
     assert side["page"] == side["neck"] == ("groundside" if why == "nothing" else "airside")
+
+
+@pytest.mark.parametrize("up, wall", [(1.3, False), (6.0, True)])
+def test_the_lane_between_two_facing_contacts_slopes_unless_it_is_a_step(up, wall):
+    """KMRY: two hangar rows face each other over 13 m, one 1.3 m higher; the
+    author drew no wall there, and 203 m of one stood down the lane."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.planar.object_floor_cells import _breaks
+    con = [Shape("contact", 1, 0, ((0.0, 0.0), (80.0, 0.0)), (up, up), meets="road"),
+           Shape("contact", 1, 1, ((0.0, 10.0), (80.0, 10.0)), (0.0, 0.0), meets="road")]
+    land = N(polygon=shapely.box(0, -20, 80, 0).union(shapely.box(0, 10, 80, 30))
+             .union(shapely.box(-5, -20, -1, 30)))
+    g = N(of=lambda *_k: con, ground=lambda: [land])
+    cut = _breaks(g, [(shapely.box(0.0, 0.0, 80.0, 10.0), 0.05, 0.015)], 1.0)
+    assert cut.is_empty is not wall
+
+
+def test_a_break_and_the_band_it_runs_on_from_leave_no_notch():
+    """The band at the corner of the author's ground and the break beyond it
+    met in a point; the notch between them was a vertex of the apron on
+    either side of the wall (KPHX: 2.8 m over 0.7 m)."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.planar.object_floor_cells import _outer_bands
+    own, other = shapely.box(0, 0, 10, 10), shapely.box(-20, -20, 30, 30)
+    # contacts hold the whole edge but 1 m at the corner
+    shared = shapely.LineString([(9, 0), (0, 0), (0, 10), (10, 10), (10, 1)]).buffer(0.1)
+    brk = shapely.box(11.3, -12.0, 12.3, -0.4)
+    (got,) = _outer_bands([own], own, shared, N(of=lambda *_k: []), other, 1.0, brk)
+    assert got.geom_type == "Polygon" and brk.difference(got).area < 1e-6
+    assert got.intersection(own).area < 1e-6

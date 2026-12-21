@@ -76,5 +76,15 @@ def test_no_row_is_held_across_the_authors_wall():
     counts = {}
     assert sws.authored_wall_release([*across, *kept], planar, counts) == kept
     assert counts == {"authored_wall_released": 3}
+    # the readers of the surface ask the same function, from the sidecar's ring
+    (ref, plan), = sws.author_wall_bands(planar)
+    pairs, spans = [[xy[r.a], xy[r.b]] for r in across[:2] + kept], [
+        r.d for r in across[:2] + kept]
+    for records, seen in (([{"resource": ref, "outline_ll": [list(plan.exterior.coords)]}], 3),
+                          ([{"resource": "a_pack_wall.obj", "outline_ll": [
+                              list(plan.exterior.coords)]}], 0), ([], 0)):
+        walls = sws.AuthorWalls.published(records, lambda a, b: (a, b))
+        # (the pad's own row crosses it too: the readers leave a pad's out)
+        assert walls.across(pairs, spans).sum() == seen
     planar.faces = {}
     assert sws.authored_wall_release(across, planar, {}) == across

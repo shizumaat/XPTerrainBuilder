@@ -275,10 +275,6 @@ def post_passes(rows: list[Row], counts: dict[str, int], walls: dict[str, float]
     rows = edge_deck.release_governed(rows, counts)
     # #2099 R2: likewise a vertex the wing cut holds on its wings' feet
     rows = edge_deck.release_governed(rows, counts, gen=wing_cut.GEN)
-    # RULINGS 2026-12-18c: no grade is held across a wall of the pack's
-    # authored ground (before ``assemble``: a withdrawn row has no twin)
-    from .structure_wall_step import authored_wall_release
-    rows = authored_wall_release(rows, planar, counts)
     # W7b (RULINGS 2026-11-19m): no road ramp row inside a walled frame's walls
     from .walled_floor import release_wall_ramps
     rows = release_wall_ramps(rows, planar, law, counts)

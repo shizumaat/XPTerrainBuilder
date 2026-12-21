@@ -681,8 +681,8 @@ def _structure_zeros(pm, law: Law, surf, airport) -> dict[str, _t.Any]:
     author-heights-spec-20261221 part 4; owner 2026-12-21 "one fixed unit
     retaining the author's placements"): ``zeros`` per structure, no tilt.
     One fixed before the solve (``airport/authored_ground.fixed_zeros``) keeps
-    its zero; every other takes the median over its contacts of the finished
-    ground less the contact's own height.  The finished ground is the solved
+    its zero; every other takes the median over its deciding contacts of the
+    finished ground less the contact's own height.  The finished ground is the solved
     surface, the survey outside the patch (``constraints/group_publish.
     SolvedReader``); a contact on a shape whose point lies in the wall between
     two levels, or off the patch, is read off that shape.  ``disagree``:
@@ -712,10 +712,11 @@ def _structure_zeros(pm, law: Law, surf, airport) -> dict[str, _t.Any]:
     for sid, contacts in sorted(st.contacts.items()):
         got = [(z, c) for c in contacts if (z := finished(c)) is not None]
         if sid not in zeros:
-            if not got:
+            seat = [z - c.up for z, c in got if c.decides]
+            if not seat:
                 no_ground.append(sid)
                 continue
-            zeros[sid] = round(statistics.median(z - c.up for z, c in got), 3)
+            zeros[sid] = round(statistics.median(seat), 3)
         tol, buried = st.tolerance_m[sid], st.buried_m.get(sid, 0.0)
         gaps = [(zeros[sid] + (c.up if c.foot is None else c.foot) - z, c) for z, c in got]
         off = [(g, c) for g, c in gaps if g > tol or g < -buried - tol]

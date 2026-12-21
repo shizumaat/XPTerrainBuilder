@@ -129,10 +129,12 @@ def test_the_written_dsf_has_the_structure_s_rows(built, monkeypatch, tmp_path):
 def _file(*structures, decks=None):
     return AG.Structures(
         "x", {}, {s["id"]: tuple(AG._Contact(
-            c["member"], *c["at"], c["up"], c["shape"], c["ground_msl"]["value"], c["foot"])
+            c["member"], *c["at"], c["up"], c["shape"], c["ground_msl"]["value"], c["foot"],
+            c.get("decides", True))
             for c in s["contacts"]) for s in structures},
         {s["id"]: s["tolerance_m"] for s in structures}, {}, (),
-        {s["id"]: s.get("buried_up_to_m", 0.0) for s in structures}, decks or {})
+        {s["id"]: s.get("buried_up_to_m", 0.0) for s in structures}, decks or {},
+        {s["id"]: s["zero"] for s in structures if "zero" in s})
 
 
 def _zeros(w, *structures):
@@ -175,6 +177,21 @@ def test_a_zero_on_the_author_s_ground_is_fixed_and_its_feet_are_measured(built)
     (sid, n, _worst, *_at, off), = got["disagree"]
     assert (sid, n) == ("s", 2) and off == pytest.approx(101.5 + shift[2] + 40 - W.FIELD, abs=2e-3)
     assert got["survey"] == []
+
+
+def test_a_known_zero_moves_by_the_shift_and_a_pier_decides_nothing(built):
+    """A structure the file knows stands at the author's own height plus the
+    shift, whatever its contacts say; one it does not know is seated on the
+    contacts that decide, and a deep pier is measured only."""
+    shift = built.pm.authored_shift
+    pier = {**contact("p", (20.0, 10.0077), -11.0), "decides": False}
+    got = _zeros(built, structure("known", [], [contact("a", PAD, 9.0, PAD_N), pier], zero=95.0),
+                 structure("open", [], [contact("d", (20.0, 10.0075), 0.0), pier, pier, pier]),
+                 structure("piers", [], [pier]))
+    assert got["zeros"] == {"known": pytest.approx(95.0 + shift[2], abs=2e-3),
+                            "open": pytest.approx(W.FIELD, abs=1e-3)}
+    assert got["no_ground"] == ["piers"]
+    assert {d[0]: d[2] for d in got["disagree"]}["open"] == "p"
 
 
 @pytest.mark.parametrize("shaped", [True, False])

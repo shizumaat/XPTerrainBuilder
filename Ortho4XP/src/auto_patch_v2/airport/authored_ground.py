@@ -82,6 +82,9 @@ class _Contact(_t.NamedTuple):
     shape: "int | None"
     ground: "float | None" = None
     foot: "float | None" = None
+    #: whether it says where the ground is meant to be (a pier or a deep wall
+    #: under the ground does not: it is measured, never seated on)
+    decides: bool = True
 
 
 @_dc.dataclass(frozen=True)
@@ -105,6 +108,8 @@ class Structures:
     #: per derived deck of the terrain file (its feature) the structure that
     #: draws it and the zero its heights were drawn at
     decks: _t.Mapping[int, tuple[str, float]] = _dc.field(default_factory=dict)
+    #: per structure its zero (MSL) in the author's own heights, where known
+    known: _t.Mapping[str, float] = _dc.field(default_factory=dict)
 
 
 def path_in(pack_root: str | None, name: str = FILENAME) -> str:
@@ -323,7 +328,7 @@ def read_structures(pack_root: str | None, ground: "Ground | None" = None) -> "S
             raise AuthoredGroundError(f"{STRUCTURES} names a row twice: "
                                       f"{_said_row(row['tile'], key)}; re-export the pack")
         tile[key] = (int(row.get("count", 1)), of, up)
-    contacts, tolerance, unknown, buried, decks = {}, {}, [], {}, {}
+    contacts, tolerance, unknown, buried, decks, known = {}, {}, [], {}, {}, {}
     try:
         objects = {str(n): (str(d["sha256"]), int(d["rows"])) for n, d in doc["objects"].items()}
         for s in doc["structures"]:
@@ -339,11 +344,14 @@ def read_structures(pack_root: str | None, ground: "Ground | None" = None) -> "S
             contacts[sid] = tuple(_Contact(
                 str(c.get("member", "")), float(c["at"][0]), float(c["at"][1]), float(c["up"]),
                 None if c.get("shape") is None else int(c["shape"]),
-                (c.get("ground_msl") or {}).get("value"), c.get("foot"))
+                (c.get("ground_msl") or {}).get("value"), c.get("foot"),
+                bool(c.get("decides", True)))
                 for c in s["contacts"] if c["up"] is not None)
             tolerance[sid] = float(s["tolerance_m"])
-            buried[sid] = float(((s.get("zero_msl") or {}).get("evidence") or {}).get(
-                "buried_up_to_m") or 0.0)
+            zero = s.get("zero_msl") or {}
+            buried[sid] = float((zero.get("evidence") or {}).get("buried_up_to_m") or 0.0)
+            if zero.get("value") is not None:
+                known[sid] = float(zero["value"])
         for m in doc["follow"]:
             for r in m["rows"]:
                 add(r, None, None)
@@ -370,16 +378,17 @@ def read_structures(pack_root: str | None, ground: "Ground | None" = None) -> "S
             raise
         raise AuthoredGroundError(f"{STRUCTURES}: not in the format ({exc!r})") from exc
     return Structures(hashlib.sha256(raw).hexdigest()[:16], objects, contacts, tolerance, rows,
-                      tuple(unknown), buried, decks)
+                      tuple(unknown), buried, decks, known)
 
 
 def fixed_zeros(airport, shifts: _t.Mapping[int, float]) -> tuple[dict[str, float], list[str]]:
     """``(zeros, from_survey)``: the zero of every connected structure the
-    solve may not move (master 2026-12-21): with a contact on a shape of the
-    author's, the median of his ground there at its shift (``shifts``) less
-    the contact's height; else, where a derived deck is drawn by it, the
-    median of the survey less the contact's height (``from_survey`` names
-    these).  Every other structure stands on the finished ground
+    solve may not move (master 2026-12-21): one the file knows in the author's
+    heights, at the shift (``shifts``) of his ground there; else, with a
+    contact on a shape of the author's, the median of his ground there at its
+    shift less the contact's height; else, where a derived deck is drawn by
+    it, the median of the survey less the contact's height (``from_survey``
+    names these).  Only contacts that decide are read.  Every other structure stands on the finished ground
     (``pipeline/emit_stage``)."""
     import statistics
 
@@ -388,8 +397,11 @@ def fixed_zeros(airport, shifts: _t.Mapping[int, float]) -> tuple[dict[str, floa
     shape = {s.n: s for s in airport.authored_ground.shapes}
     drawn = {sid for sid, _zero in st.decks.values()}
     zeros, from_survey = {}, []
-    for sid, contacts in sorted(st.contacts.items()):
-        got = []
+    for sid, every in sorted(st.contacts.items()):
+        contacts, got = [c for c in every if c.decides], []
+        if sid in st.known:
+            zeros[sid] = round(st.known[sid] + _shift_at(every, shape, shifts, to_xy), 3)
+            continue
         for c in contacts:
             s = shape.get(c.shape)
             z = None if s is None else float(s.at([to_xy(c.lon, c.lat)])[0]) if s.z else c.ground
@@ -403,6 +415,20 @@ def fixed_zeros(airport, shifts: _t.Mapping[int, float]) -> tuple[dict[str, floa
         if got:
             zeros[sid] = round(statistics.median(got), 3)
     return zeros, from_survey
+
+
+def _shift_at(contacts, shape: _t.Mapping[int, Shape], shifts: _t.Mapping[int, float], to_xy
+              ) -> float:
+    """The shift of the author's ground a structure belongs to: of the shapes
+    its contacts are on, else of the shape nearest one of them."""
+    import statistics
+    on = [shifts.get(shape[c.shape].structure, 0.0) for c in contacts if c.shape in shape]
+    if on:
+        return statistics.median_low(on)
+    pts = np.array([to_xy(c.lon, c.lat) for c in contacts], float)
+    near = [(float(np.min(np.hypot(*(pts[:, None] - np.array(s.pts, float)[None]).T))),
+             s.structure) for s in shape.values() if not s.derived] if len(pts) else []
+    return shifts.get(min(near)[1], 0.0) if near else 0.0
 
 
 def placed_decks(airport, ground: Ground, shifts: _t.Mapping[int, float]) -> Ground:

@@ -387,3 +387,28 @@ def test_an_unreadable_archive_is_heard_as_an_outage(
                 OUTAGE.asking_provider("FABDEM"):
             Zipped().fetch({}, _BOX, 30.0, str(tmp_path / "x.tif"))
     assert len(asked) == (1 if outage else 3)
+
+
+def test_the_start_of_a_file_is_its_own_stored_file(tmp_path, monkeypatch):
+    """``first_bytes`` sends a Range, takes the 206, and never answers a
+    reader of the whole file (#2458)."""
+    monkeypatch.setenv(STORE.STORE_ENV, str(tmp_path / "store"))
+    body = b"II" + bytes(100)
+    ranges = []
+
+    class _Answer:
+        def __init__(self, status, content):
+            self.status_code, self.content = status, content
+            self.headers = {"Content-Length": str(len(content))}
+
+    def get(_url, headers=None, **_request):
+        ranges.append((headers or {}).get("Range"))
+        return _Answer(206, body[:10]) if headers else _Answer(200, body)
+
+    path = tmp_path / "part"
+    for _ in range(2):                                 # the second is stored
+        assert STORE.fetch_url(_URL, str(path), get=get, first_bytes=10)
+        assert path.read_bytes() == body[:10]
+    assert STORE.fetch_url(_URL, str(path), get=get)
+    assert path.read_bytes() == body
+    assert ranges == ["bytes=0-9", None]

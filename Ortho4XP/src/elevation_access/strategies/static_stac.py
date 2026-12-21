@@ -83,6 +83,11 @@ class StaticStacCatalogStrategy:
     #: degree cell of 1:1,000 sheets is ~250; a whole tile is thousands.
     MAXIMUM_ITEMS_PER_FETCH = 400
 
+    #: The first GET of a LERC asset read at an overview: covers the 8 m
+    #: overview of a 1:10,000 sheet; a longer need is asked for exactly.
+    _OVERVIEW_FIRST_BYTES = 1 << 20
+    _OVERVIEW_WORKERS = 4
+
     def index_path(self, definition):
         return provider_cache_path(definition, "_static_stac_index.json")
 
@@ -304,23 +309,26 @@ class StaticStacCatalogStrategy:
     # for both the source and the frozen path (2026-09-12as (3)):
     # ``lerc_worker_argv`` below spells the argv for each.
 
-    def _decode_lerc_sources(self, definition, sources, destination_path):
+    def _decode_lerc_sources(self, definition, sources, destination_path,
+                             target_resolution_m=None):
         """Download + decode LERC-compressed assets to local GeoTIFFs.
 
         Some catalogs (New Zealand's) compress their Cloud-Optimized
         GeoTIFFs with LERC, a codec most GDAL builds (Homebrew, the
         official wheels) ship WITHOUT -- a ``/vsicurl`` warp then fails
         with "missing codec LERC".  When the definition declares
-        ``asset_compression=lerc`` the whole tile is downloaded instead
+        ``asset_compression=lerc`` the tile is downloaded instead
         and decoded (in a subprocess, :func:`lerc_worker_argv`) into
         a temporary plain GeoTIFF beside ``destination_path``,
         georeferenced from the embedded ModelPixelScale/ModelTiepoint
         tags and the definition's ``source_epsg``.  Returns the
         temporary paths (caller deletes).
-        """
-        import subprocess
 
-        import O4_Console_Encoding
+        A target at least twice as coarse as the source reads only the
+        overview it needs, from the START of the file (#2458: 0.5 MB of a
+        50 MB sheet for a 10 m ring cell), several sheets at a time.
+        """
+        from concurrent.futures import ThreadPoolExecutor
 
         if not lerc_decode_available():
             # THE 1.0.324 CONDITION, honestly named (owner RULINGS
@@ -332,22 +340,52 @@ class StaticStacCatalogStrategy:
             raise ProviderUnavailable(
                 "the LERC decoder is not available (tifffile/imagecodecs)"
             )
-        source_epsg = int(float(definition.get("source_epsg", 4326)))
-        temporary_paths = []
-        # Why nothing decoded, when nothing decodes: a 404 is the server
-        # ANSWERING about the asset (durable), anything else -- a timeout,
-        # a 5xx, a decode crash -- is us, and must never become a
-        # no-coverage negative.
-        non_durable_failure = None
-        for (number, entry) in enumerate(sources):
-            tiff_path = destination_path + ".lerc%d.download" % number
-            npy_path = destination_path + ".lerc%d.npy" % number
-            try:
+        native = float(definition.get("native_resolution_m") or 1.0)
+        overview_m = (target_resolution_m if target_resolution_m
+                      and target_resolution_m >= 2.0 * native else None)
+
+        def decode(item):
+            (number, entry) = item
+            return self._decode_lerc_source(
+                definition, entry, destination_path + ".lerc%d" % number,
+                overview_m)
+
+        # Whole sheets one after another: 138 MB each once decoded.
+        workers = self._OVERVIEW_WORKERS if overview_m else 1
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(decode, enumerate(sources)))
+        temporary_paths = [path for (path, _failure) in results if path]
+        failures = [failure for (_path, failure) in results if failure]
+        if sources and not temporary_paths and failures:
+            # Discovery FOUND assets over this box -- the provider has
+            # data here -- and none of them reached us for a reason that
+            # is ours or the transport's.  That is not coverage news.
+            raise ProviderUnavailable(failures[-1])
+        return temporary_paths
+
+    def _decode_lerc_source(self, definition, entry, stem, overview_m):
+        """One asset as a plain GeoTIFF: ``(path, None)``, or ``(None,
+        why)``.  A 404 is the server ANSWERING about the asset (durable,
+        no reason); anything else -- a timeout, a 5xx, a decode crash -- is
+        us, and must never become a no-coverage negative."""
+        import subprocess
+
+        import O4_Console_Encoding
+
+        tiff_path = stem + ".download"
+        npy_path = stem + ".npy"
+        first_bytes = self._OVERVIEW_FIRST_BYTES if overview_m else None
+        argv = lerc_worker_argv(tiff_path, npy_path)
+        if overview_m:
+            argv = argv + [str(overview_m)]
+        try:
+            while True:
                 if not native_store.fetch_url(entry["href"], tiff_path,
+                                              first_bytes=first_bytes,
                                               timeout=300):
-                    continue
+                    return (None, None)
                 completed = subprocess.run(
-                    lerc_worker_argv(tiff_path, npy_path),
+                    argv,
                     capture_output=True,
                     **O4_Console_Encoding.child_console_pipe(),
                     **UI.external_tool_keyword_arguments(),
@@ -366,58 +404,54 @@ class StaticStacCatalogStrategy:
                     with open(npy_path + ".tags.json") as handle:
                         payload = handle.read()
                 tags = json.loads(payload)
-                scale = tags["scale"]
-                tiepoint = tags["tiepoint"]
-                values = numpy.load(npy_path)
-            except (TransientFetchError, ProviderUnavailable) as error:
-                non_durable_failure = str(error)
-                continue
-            except Exception as error:
-                native_store.forget(entry["href"])
-                non_durable_failure = "could not decode an asset: %s" % error
-                UI.vprint(
-                    1,
-                    "   WARNING: could not decode elevation tile",
-                    entry["href"],
-                    ":",
-                    str(error),
-                )
-                continue
-            finally:
-                for scratch in (tiff_path, npy_path,
-                                npy_path + ".tags.json"):
-                    try:
-                        os.remove(scratch)
-                    except OSError:
-                        pass
-            temporary_path = destination_path + ".lerc%d.tif" % number
-            driver = gdal.GetDriverByName("GTiff")
-            dataset = driver.Create(
-                temporary_path,
-                values.shape[1],
-                values.shape[0],
+                needed = tags.get("needed_bytes")
+                if not needed:
+                    break
+                if needed <= first_bytes:
+                    raise RuntimeError("the file ends before its overview")
+                first_bytes = needed
+            values = numpy.load(npy_path)
+        except (TransientFetchError, ProviderUnavailable) as error:
+            return (None, str(error))
+        except Exception as error:
+            native_store.forget(entry["href"], first_bytes)
+            UI.vprint(
                 1,
-                gdal.GDT_Float32,
+                "   WARNING: could not decode elevation tile",
+                entry["href"],
+                ":",
+                str(error),
             )
-            dataset.SetGeoTransform(
-                (tiepoint[3], scale[0], 0.0, tiepoint[4], 0.0, -scale[1])
-            )
-            spatial_reference = osr.SpatialReference()
-            spatial_reference.ImportFromEPSG(source_epsg)
-            dataset.SetProjection(spatial_reference.ExportToWkt())
-            band = dataset.GetRasterBand(1)
-            nodata = _parse_float(definition.get("source_nodata"), -9999.0)
-            band.SetNoDataValue(nodata)
-            band.WriteArray(values)
-            band.FlushCache()
-            dataset = None
-            temporary_paths.append(temporary_path)
-        if sources and not temporary_paths and non_durable_failure:
-            # Discovery FOUND assets over this box -- the provider has
-            # data here -- and none of them reached us for a reason that
-            # is ours or the transport's.  That is not coverage news.
-            raise ProviderUnavailable(non_durable_failure)
-        return temporary_paths
+            return (None, "could not decode an asset: %s" % error)
+        finally:
+            for scratch in (tiff_path, npy_path, npy_path + ".tags.json"):
+                try:
+                    os.remove(scratch)
+                except OSError:
+                    pass
+        (scale, tiepoint) = (tags["scale"], tags["tiepoint"])
+        temporary_path = stem + ".tif"
+        dataset = gdal.GetDriverByName("GTiff").Create(
+            temporary_path,
+            values.shape[1],
+            values.shape[0],
+            1,
+            gdal.GDT_Float32,
+        )
+        dataset.SetGeoTransform(
+            (tiepoint[3], scale[0], 0.0, tiepoint[4], 0.0, -scale[1])
+        )
+        spatial_reference = osr.SpatialReference()
+        spatial_reference.ImportFromEPSG(
+            int(float(definition.get("source_epsg", 4326))))
+        dataset.SetProjection(spatial_reference.ExportToWkt())
+        band = dataset.GetRasterBand(1)
+        band.SetNoDataValue(
+            _parse_float(definition.get("source_nodata"), -9999.0))
+        band.WriteArray(values)
+        band.FlushCache()
+        dataset = None
+        return (temporary_path, None)
 
     def fetch(
         self,
@@ -442,7 +476,7 @@ class StaticStacCatalogStrategy:
         if str(definition.get("asset_compression", "")).lower() == "lerc":
             os.makedirs(os.path.dirname(destination_path), exist_ok=True)
             temporary_paths = self._decode_lerc_sources(
-                definition, sources, destination_path
+                definition, sources, destination_path, target_resolution_m
             )
             warp_inputs = temporary_paths
         else:

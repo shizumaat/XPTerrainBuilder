@@ -30,7 +30,8 @@ Three callers, one code path:
   directly.
 
 ``IN`` a FILE is the GeoTIFF decode (``OUT`` is a ``.npy``; the
-georeferencing tags go to stdout as JSON).  ``IN`` a DIRECTORY is the
+georeferencing tags go to stdout as JSON); a third argument, metres per
+pixel, decodes the overview that resolution needs.  ``IN`` a DIRECTORY is the
 blob decode: every ``*.lerc`` in it becomes ``OUT/<name>.npy``.
 """
 from __future__ import annotations
@@ -51,20 +52,40 @@ _TILE = 256
 _TILE_NODATA = -32768.0
 
 
-def decode_tiff(tiff_path: str, npy_path: str) -> dict:
+def decode_tiff(tiff_path: str, npy_path: str,
+                resolution: float | None = None) -> dict:
     """Decode a LERC-compressed GeoTIFF to ``npy_path``.
+
+    ``resolution`` (metres) decodes the coarsest overview that is not
+    coarser than it, GDAL's own choice for a warp.  The file may then be
+    only the START of a Cloud-Optimized GeoTIFF (its directories, then its
+    overviews coarsest first): one too short for that overview writes no
+    array and answers ``{"needed_bytes": N}``.
 
     :returns: ``{"scale": [...], "tiepoint": [...]}`` — the
         ModelPixelScale / ModelTiepoint tags the caller georeferences
-        the array with.
+        the array with, the scale being the decoded overview's.
     """
     with tifffile.TiffFile(tiff_path) as tif:
-        page = tif.pages[0]
+        full = tif.pages[0]
+        scale = list(full.tags["ModelPixelScaleTag"].value)
+        tiepoint = list(full.tags["ModelTiepointTag"].value)
+        page = full
+        if resolution is not None:
+            page = min((candidate for candidate in tif.pages
+                        if candidate is full
+                        or (candidate.subfiletype == 1        # an overview
+                            and scale[0] * full.imagewidth
+                            <= resolution * 1.001 * candidate.imagewidth)),
+                       key=lambda candidate: candidate.imagewidth)
+            needed = max(offset + count for (offset, count) in zip(
+                page.dataoffsets, page.databytecounts, strict=True))
+            if needed > os.path.getsize(tiff_path):
+                return {"needed_bytes": needed}
         numpy.save(npy_path, page.asarray())
-        return {
-            "scale": list(page.tags["ModelPixelScaleTag"].value),
-            "tiepoint": list(page.tags["ModelTiepointTag"].value),
-        }
+        scale[0] *= full.imagewidth / page.imagewidth
+        scale[1] *= full.imagelength / page.imagelength
+        return {"scale": scale, "tiepoint": tiepoint}
 
 
 def decode_blob(blob: bytes, tile: bool = True) -> numpy.ndarray:
@@ -115,7 +136,7 @@ def decode_blobs(blob_directory: str, npy_directory: str) -> int:
 
 
 def main(argv) -> int:
-    """``[--lerc-decode] IN OUT`` — the file / directory kind of ``IN``
+    """``[--lerc-decode] IN OUT [METRES]`` — the file / directory kind of ``IN``
     picks the decode; the GeoTIFF decode reports its tags as JSON, on
     stdout AND beside the array as ``OUT.tags.json``.
 
@@ -140,14 +161,15 @@ def main(argv) -> int:
         # minting a durable no-coverage negative out of its own
         # inability.  No file, no fixture, no network.
         return 0
-    if len(args) != 2:
-        print("usage: --lerc-decode IN OUT", file=sys.stderr)
+    if len(args) not in (2, 3):
+        print("usage: --lerc-decode IN OUT [METRES]", file=sys.stderr)
         return 2
-    source, destination = args
+    source, destination = args[:2]
+    resolution = float(args[2]) if len(args) == 3 else None
     if os.path.isdir(source):
         decode_blobs(source, destination)
     else:
-        payload = json.dumps(decode_tiff(source, destination))
+        payload = json.dumps(decode_tiff(source, destination, resolution))
         with open(destination + ".tags.json", "w", newline="\n") as handle:
             handle.write(payload)
         if sys.stdout is not None:

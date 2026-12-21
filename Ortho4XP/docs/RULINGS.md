@@ -11793,3 +11793,9 @@ Applies to packs that ship `msfs_terrain.geojson` schema 2 (spec `docs/specs/msf
 - "the ideal output is only the authors edits, treated as an ortho4xp patch, which specifies specific elevations"
 
 RULE. Inside an authored pad or floor (outside the file's decks) every vertex, our airside pavement and roads included, stands at the authored height plus the shift, as a hard pin; the authored face is never cut back. A runway keeps its own law: where a runway crosses authored ground the face is not cut there and the overlap is listed with its area and worst height difference. Contacts stay the boundary where our pavement starts. Replaces the "lid" (`authored_floor_under_taxi_route`, the floor ending at taxi pavement), deleted.
+
+## 2026-12-21a — OWNER: CONNECTED OBJECTS STAY CONNECTED AT THE AUTHOR'S RELATIVE HEIGHTS; THE TERRAIN IS GRADED TO MATCH
+
+Owner (Noah), verbatim, 2026-12-21T19:42Z, on the KDFW people mover branch: "The mismatched rail at KDFW is a good test case for something we should be able to use as a seating clue if the elevation data is inconclusive: the objects have to stay connected all at the authors intended relative height." and "if we find a spot that's not working, the solution has to be one that aligns the objects, and the terrain is graded to match."
+
+RULE. Where the elevation data does not settle a height, the connections between objects do; where objects and ground disagree, the objects stay aligned and the ground is graded to them.

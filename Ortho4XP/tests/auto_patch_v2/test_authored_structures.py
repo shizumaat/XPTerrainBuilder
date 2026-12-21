@@ -251,7 +251,7 @@ def test_two_tiles_write_one_zero(tmp_path):
     Ground that moved further is recorded, and the first tile's stamp is no
     longer the airport's; a pack without the file leaves no zero behind."""
     rec = tmp_path / AG.SHIFT_RECORD.format("TEST")
-    rec.write_text('{"key": "k", "shifts": {"1": 0.5}}', encoding="utf-8")
+    rec.write_text('{"key": "k", "shifts": {"1": 0.5}}', encoding="utf-8", newline="\n")
     d = str(tmp_path)
     first = AG.settled_zeros(d, "TEST", "f", {"track": 341.2})
     stamp = AG.recorded_shift(d, "TEST")
@@ -310,7 +310,7 @@ def test_a_file_that_is_not_the_pack_s_is_refused(patch, tmp_path):  # noqa: F81
     was = json.loads(file.read_text(encoding="utf-8"))
 
     def write(**kw):
-        file.write_text(json.dumps({**was, **kw}), encoding="utf-8")
+        file.write_text(json.dumps({**was, **kw}), encoding="utf-8", newline="\n")
     AG.check_dsfs(ground, str(p), got := AG.read_structures(str(p), ground))
     assert got.buried_m == {"garage": 0.95}
     stamp = AG.digest(str(p), structures=True)

@@ -298,10 +298,12 @@ def _authored(scene: Scene) -> dict:
     at = [scene.frame.enter(float(c["lat"]), float(c["lon"])) for c in said]
     have = [scene.frame.enter(r.lat, r.lon) for r in scene.rows]
     out, alike = {}, collections.defaultdict(list)
+    # a model may be drawn from other models' files: its row names them
+    parts = [{p.rsplit("@", 1)[0] for p in (c.get("final_parts") or "").split()} for c in said]
     for k, near in enumerate(cKDTree(at).query_ball_point(have, 0.6)):
         name = scene.rows[k].object.rsplit("/", 1)[-1]
         own = sorted((math.dist(at[n], have[k]), n) for n in near
-                     if name.startswith(said[n]["model"]))
+                     if name.startswith(said[n]["model"]) or name[:-4] in parts[n])
         if own:
             alike[name, tuple(sorted(n for d, n in own if d < own[0][0] + 0.05))].append(k)
     for (_name, own), ks in alike.items():      # one over another: in the order of their heights

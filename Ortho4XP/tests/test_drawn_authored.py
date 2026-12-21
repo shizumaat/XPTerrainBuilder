@@ -155,6 +155,26 @@ def test_one_base_across_tiles(car, verdict):
     assert DA.one_base(s)["sites"][0]["missing"] == 1       # a row the build lost
 
 
+@pytest.mark.parametrize("known,apart,z,verdict", [
+    (("g",), 0, 100.0, "PASS"), (("g",), 0, 97.0, "FAIL"), (("g", "h"), 0, 97.0, "NOTHING TO READ"),
+    (("g",), 30, 97.0, "NOTHING TO READ")])
+def test_neighbours_keep_the_untouched_packs_arrangement(known, apart, z, verdict):
+    """One hall beside another, both stated at 0 m over the ground: the one
+    the file knows no height of may not step against it."""
+    hall = model(quad(-10, -10, 10, 10, 8.0))
+    st = AG.Structures("s", {}, {"g": (), "h": ()}, {"g": 0.05, "h": 0.05}, {"+10+020": {
+        (r.object, r.kind, r.lon, r.lat, 0.0, 0.0): (1, n, 0.0) for n, r in (
+            ("g", row("g", 0, 0, 0.0)), ("h", row("h", 20 + apart, 0, 0.0)))}},
+        (), known=dict.fromkeys(known, 100.0))
+    s = scene([quad(-90, -90, 90, 90, 98.0)], [row("g", 0, 0, 100.0), row("h", 20 + apart, 0, z)],
+              {"g": hall, "h": hall}, structures=st, placements=[
+                  said("g", 0, 0, 0.0), said("h", 20 + apart, 0, 0.0)])
+    r = DA.neighbours(s)
+    assert r["verdict"] == verdict
+    if verdict == "FAIL":
+        assert r["sites"][0]["off_m"] == pytest.approx(-3.0) and r["sites"][0]["touches"] == "g"
+
+
 def test_no_structures_file_is_not_measured_and_lists_what_hangs():
     s = scene([quad(-90, -90, 90, 90, 100.0)], [row("garage", 0, 0, 111.0)], GARAGE)
     r = DA.one_base(s)

@@ -24,6 +24,10 @@ never the engine's plan.  Bars are absolute:
   STRUCTURE_M``, across tiles; the worst floating visible foot over the drawn
   mesh is LISTED.  A pack without the file states no structure: NOT MEASURED,
   its big models wholly off the ground listed.
+* ``neighbours`` -- a structure whose height the file does not know, so that it
+  stands on our ground, against each structure it touches in plan
+  (:data:`TOUCH_M`): the two stand to each other as in the untouched pack on
+  level ground (RULINGS 2026-12-21a) within :data:`STEP_M`.
 * ``under_deck`` -- between the author's floors on either side of a pack deck
   the drawn ground stays within :data:`HUMP_M` over the straight line and has
   no step over ``drawn_roads.ROAD_STEP_M``.
@@ -49,6 +53,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import copy
 import csv
 import dataclasses
 import glob
@@ -69,7 +74,8 @@ for _p in (_HERE, os.path.dirname(_HERE), os.path.join(_HERE, "..", "..", "src")
         sys.path.insert(0, _p)
 
 __all__ = ["BAR_M", "IN_M", "FLOOR_M", "HUMP_M", "OFF_M", "authored_layer", "Scene", "load",
-           "floors", "one_base", "under_deck", "roads_clear", "survey", "reasons", "CHECKS", "main"]
+           "floors", "one_base", "neighbours", "under_deck",
+           "roads_clear", "survey", "reasons", "CHECKS", "main"]
 
 #: the format's own step (``terrain_contract.STEP_M``): heights this close
 #: are one height
@@ -92,6 +98,9 @@ LEVEL = 0.985
 #: the ground under a deck may stand this far over the line between the floors
 #: on its two sides (the owner's pavement step, twice: the mesh's own chords)
 HUMP_M = 0.1
+#: two structures whose drawn plans come this near touch, and may stand this far
+#: off the untouched pack's arrangement (the ground bar)
+TOUCH_M, STEP_M = 0.3, 0.5
 #: a passage: its two floors face each other across no more than this, and
 #: each starts within :data:`FACE_M` of the deck
 PASSAGE_M, FACE_M = 150.0, 20.0
@@ -402,6 +411,74 @@ def one_base(scene: Scene) -> dict:
     return _result(sites, got["rows"], lambda s: (s["missing"] > 0, s["off_m"]), bar_m=STRUCTURE_M,
                    structures=len(got["structures"]), rows_no_structure_names=got["unnamed"],
                    floating=listed)
+
+
+def neighbours(scene: Scene) -> dict:
+    """Every touching pair of structures of which one stands on our ground
+    alone, against the pack's own arrangement."""
+    st = scene.structures
+    if st is None:
+        return _unmeasured("the pack has no msfs_structures.json")
+    loose = set(st.contacts) - set(st.known)
+    if not loose:
+        return _result([], 0, len)
+    from group_integrity import structure_bases
+    zero = {sid: g["zero"] for sid, g in structure_bases(st, [
+        (r.tile, r.object, r.lon, r.lat, r.hdg, r.base) for r in scene.rows])["structures"].items()}
+    own = copy.copy(scene)              # every row of a structure where its zero draws it
+    own.rows, rows = [], collections.defaultdict(list)
+    for tile, named in st.rows.items():
+        for (obj, kind, lon, lat, _value, hdg), (_n, sid, up) in named.items():
+            if up is not None and zero.get(sid) is not None:
+                rows[sid].append(len(own.rows))
+                own.rows.append(Row(tile, obj, kind, lat, lon, hdg, zero[sid] + up))
+    said = _authored(own)
+    # the level a structure's heights over the ground are drawn from
+    level = {sid: float(np.median(v)) for sid, ks in rows.items()
+             if (v := [own.rows[k].base - said[k][1] for k in ks if k in said])}
+
+    plans: dict = {}
+
+    def plan(sid: str) -> np.ndarray:
+        """The structure's drawn triangles in plan, each once."""
+        if sid not in plans:
+            ts = [own.placed(own.rows[k], t)[:, :, :2] for k in rows[sid]
+                  if len(t := own.model(own.rows[k].object)[0])]
+            xy = np.unique(np.round(np.concatenate(ts), 1), axis=0) if ts else np.zeros((0, 3, 2))
+            plans[sid] = xy
+        return plans[sid]
+    sids = sorted(level)
+    boxes = shapely.box(*np.array([
+        [*xy.min((0, 1)), *xy.max((0, 1))] if len(xy := plan(sid)) else [np.nan] * 4
+        for sid in sids]).reshape(-1, 4).T)
+    tree, met = shapely.STRtree(boxes), {}
+    for n, p in enumerate(sids):
+        near = [m for m in tree.query(boxes[n], predicate="dwithin", distance=TOUCH_M)
+                if m != n and not (sids[m] in loose and m < n)] if p in loose else []
+        if not near:
+            continue
+        mine = shapely.multipolygons(shapely.polygons(plan(p)))
+        shapely.prepare(mine)
+        for m in near:
+            xy, (x0, y0, x1, y1) = plan(sids[m]), shapely.bounds(boxes[n])
+            xy = xy[(xy[:, :, 0].min(1) <= x1 + TOUCH_M) & (xy[:, :, 0].max(1) >= x0 - TOUCH_M)
+                    & (xy[:, :, 1].min(1) <= y1 + TOUCH_M) & (xy[:, :, 1].max(1) >= y0 - TOUCH_M)]
+            for part in np.array_split(xy, len(xy) // 500 + 1):
+                hit = np.flatnonzero(shapely.dwithin(mine, shapely.polygons(part), TOUCH_M))
+                if len(hit):
+                    met[p, sids[m]] = part[hit[0]].mean(0)
+                    break
+    sites, lone = [], sorted(loose - set(level))
+    for (p, q), at in met.items():
+        off = level[p] - level[q]
+        if abs(off) > STEP_M:
+            la, lo = scene.ll(at)
+            names = [own.rows[rows[k][0]].object.rsplit("/", 1)[-1] for k in (p, q)]
+            sites.append({"structure": p, "object": names[0], "touches": q, "its_object": names[1],
+                          "lat": la, "lon": lo, "off_m": round(off, 2),
+                          "touches_known": q in st.known})
+    return _result(sites, len(met), lambda s: (s["touches_known"], abs(s["off_m"])), bar_m=STEP_M,
+                   on_our_ground=len(loose), with_no_stated_height=len(lone))
 
 
 def _off_ground(scene: Scene) -> list:
@@ -846,8 +923,8 @@ def groups(scene: Scene) -> dict:
 
 
 #: the checks the command runs, in order
-CHECKS = {"floors": floors, "one_base": one_base, "under_deck": under_deck,
-          "roads_clear": roads_clear, "survey": survey, "groups": groups}
+CHECKS = {"floors": floors, "one_base": one_base, "neighbours": neighbours,
+          "under_deck": under_deck, "roads_clear": roads_clear, "survey": survey, "groups": groups}
 
 
 # -- the drawn mesh and the product files --------------------------------------

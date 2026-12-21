@@ -57,6 +57,7 @@ from .wall_slope import wall_slopes
 from .weld import WeldStats, weld_cells
 from .ridge_reach import reach_pavement_edge
 from .shore import pack_shore_walls
+from .reach_after_pads import zone_cells
 from .zones import shore_declarations, shore_region, shore_wedge_m, zone_regions
 from .entrance_skirt import BACK_REF, back_road_zone
 from .fill_bank import fill_bank_pieces
@@ -375,7 +376,7 @@ def build_arrangement(airport: Airport, classification: Classification,
     edge_lines: list[LineString] = []
     yields: list = []
     carriageways = road_carriageways(getattr(airport, "osm_ways", ()), law)
-    for z in zone_regions(cells, law, classification.keepouts,
+    for z in zone_regions(zone_cells(cells, airport, law), law, classification.keepouts,
                           getattr(airport, "dem", None),
                           road_edges(getattr(airport, "osm_ways", ()), law), erep,
                           shore_declarations(getattr(airport, "osm_ways", ())),

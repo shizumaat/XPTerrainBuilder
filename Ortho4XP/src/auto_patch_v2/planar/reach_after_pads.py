@@ -53,7 +53,7 @@ from ..geom.valid_area import valid_area
 from ..law.tables import role_side
 from ..model.helipad import helipad_rings
 
-__all__ = ["BEYOND", "NO_PAD", "unreachable_after_pads", "without_aircraft"]
+__all__ = ["BEYOND", "NO_PAD", "unreachable_after_pads", "without_aircraft", "zone_cells"]
 
 from ..model.planar import BEYOND  # noqa: E402  (re-exported)
 
@@ -228,6 +228,29 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
     if not lost:
         return regions, {"author_islands": 0}
     return split_beyond(regions, lost, law, "author_islands", _keep_off(pad_regions, law))
+
+
+def zone_cells(cells: tuple, airport, law) -> tuple:
+    """The cells the zones are derived from: at a pack that ships its ground,
+    rolled pavement with no aircraft on its body (:func:`without_aircraft`) is
+    already the groundside :func:`_author_islands` makes of it, so it carries
+    no taxi strip (MEASURED KMRY 36.582242,-121.833863: a strip from two
+    scraps of 0.9 and 11.3 m2, 46 m from the taxiway, stood 10 m over the
+    slope between two terrace walls)."""
+    from .reach_under_covers import _TAXI_ROLES
+    if getattr(airport, "authored_ground", None) is None:
+        return cells
+    rolled = [(i, q) for i, c in enumerate(cells) if c.role == "apron" or c.role in _TAXI_ROLES
+              for q in nonempty_polygon_parts(valid_area(Polygon(c.ring, c.holes)))]
+    if not rolled:
+        return cells
+    alone = without_aircraft([q for _i, q in rolled], [
+        q for i, q in rolled if cells[i].role in ("runway", "runway_crossing")], airport, law)
+    served = {i for (i, _q), gone in zip(rolled, alone, strict=True) if not gone}
+    lost = {i for i, _q in rolled} - served
+    lot = "groundside_pavement"
+    return tuple(_dc.replace(c, role=lot, side=role_side(law, lot)) if i in lost else c
+                 for i, c in enumerate(cells))
 
 
 def without_aircraft(pavement: _t.Sequence, runway: list, airport, law) -> list[bool]:

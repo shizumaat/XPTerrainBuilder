@@ -937,8 +937,8 @@ def _drawn(n, west, east, south, north, z, to_xy):
 def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     """Parts 3b and 3c (KDFW: his roads up to 4.6 m under our ground, and the
     map's own road drawn again beside them): our ground under a drawn road is
-    the survey, no higher than the road, at the height the reader gives (no
-    structure's shift added again); the map's road there is not minted.  A
+    the survey, no higher than the road where its rows are drawn (moved by the
+    airport's shift, once); the map's road there is not minted.  A
     drawn road with room for ours under it changes nothing, and over a
     taxiway the taxiway keeps its height."""
     mid, w = 0.5 * (WEST + EAST), 0.00008
@@ -951,7 +951,8 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
         yield _drawn(taxi, WEST - 0.0007, WEST - 0.0005, 10.0011, 10.0012, FIELD - 2.0, to_xy)
     got = build(tmp_path, patch, drawn=roads)
     under = _faces(got, f"object_floor:ag-1.{low}")
-    assert _zs(got, under) == [pytest.approx(FIELD - 2.05, abs=0.001)]
+    shift = got.pm.authored_shift[1]         # the structure whose number it bears
+    assert _zs(got, under) == [pytest.approx(FIELD - 2.05 + shift, abs=0.001)]
     limits = {s.n: s.polygon for s in got.airport.authored_ground.limits()}
     assert set(limits) == {low, high, taxi}
     road = [shapely.Polygon([got.pm.vertices[v].xy for v in got.pm.ring_vertices(f.ring)])

@@ -4742,7 +4742,10 @@ for _stage in ("road_profile", "channels", "classify", "shapes", "planar", "jetw
 
 #: the derived decks of a pack's authored ground stand where their connected
 #: structures do (``airport/authored_ground.placed_decks``), read by the
-#: planar stage and by the shift's one site (``constraints/authored_ground``)
-for _stage in ("planar", "channels", "solve", "late_cut", "late_solve"):
+#: planar stage; the object floors' rows read its triangles
+#: (``geom/authored_ground``)
+for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "airport.authored_ground airport.dsf_rows")}))
+for _stage in ("shapes", "constraints.object_floor", "constraints.assembly"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.authored_ground")}))

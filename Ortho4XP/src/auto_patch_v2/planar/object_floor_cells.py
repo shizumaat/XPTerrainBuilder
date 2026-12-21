@@ -56,7 +56,7 @@ from ..airport.runway_strip import strip_band
 from ..classify.roles import Cell
 from ..geom.authored_ground import NEAR_M, STEP_M, on_triangles, undersides
 from ..geom.fixed_overlay import OVERLAY_GRID_M, fixed_difference
-from ..geom.parts import densified_parts, line_parts, polygon_parts_with_area
+from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..law.tables import is_rigid_role, role_cap, role_side
 from ..model.planar import ROAD_ROLES
@@ -419,6 +419,7 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     limits = g.limits(airport.dem, design_clearance_m({}, law))
     if not limits:
         return [], shapely.Polygon(), []
+    taken = areal_part(taken)               # (an overlay may leave a line in it)
     drawn = fixed_difference(unary_union([s.polygon for s in limits]), taken)
     airside = unary_union([runway, *_aircraft_pavement(airport, cells, law, taken)[0], *(
         b for r in airport.runways if (b := strip_band(r, law)) is not None)])

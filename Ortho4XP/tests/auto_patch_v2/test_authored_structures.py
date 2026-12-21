@@ -216,7 +216,8 @@ def test_a_derived_deck_moves_with_the_structure_that_draws_it(built, shaped):
     k = int(was.id.split(AUTHORED_MARK)[1].split(".")[0])
     drawn = dataclasses.replace(was, id=f"{OBJECT_FLOOR_REF}{AUTHORED_MARK}-1.99")
     pm = with_shift(dataclasses.replace(built.pm, authored_ground=first,
-                                        object_floors=(was, drawn)), shift, a)
+                                        object_floors=(was, drawn)), shift,
+                    AG.placed_decks(a, first, shift))
     assert shift[k] != 0.0
     assert pm.object_floors[0].faces[..., 2] == pytest.approx(was.faces[..., 2] + shift[k])
     assert (pm.object_floors[1].faces == drawn.faces).all()
@@ -224,7 +225,7 @@ def test_a_derived_deck_moves_with_the_structure_that_draws_it(built, shaped):
     assert got.shapes[:-1] == g.shapes                  # a reader adds these their shift
     assert got.shapes[-1].z == pytest.approx([z + want - 90.0 for z in road.z], abs=2e-3)
     assert got.shapes[-1].z2 == pytest.approx([z + want - 90.0 for z in road.z2], abs=2e-3)
-    assert with_shift(pm, shift, a).authored_ground.shapes == got.shapes
+    assert AG.placed_decks(a, got, shift).shapes == got.shapes
     alone = AG.placed_decks(dataclasses.replace(a, authored_structures=None), first, shift)
     assert alone.shapes[-1].z == pytest.approx([z + shift[road.structure] for z in road.z])
     assert _terrain(a.authored_ground, Law.for_airport("TEST"), a) == _terrain(

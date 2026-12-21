@@ -78,8 +78,15 @@ def _target(root, url):
                         hashlib.sha256(url.encode("utf-8")).hexdigest()[:32])
 
 
-def forget(url):
+def _first_bytes_url(url, first_bytes):
+    """``url``, or the start of its file: the fragment keys the store per
+    length and is never sent."""
+    return "%s#bytes=0-%d" % (url, first_bytes - 1) if first_bytes else url
+
+
+def forget(url, first_bytes=None):
     """The stored bytes of ``url`` could not be read: drop them."""
+    url = _first_bytes_url(url, first_bytes)
     root = store_root()
     if root is not None:
         with contextlib.suppress(OSError):
@@ -181,26 +188,34 @@ def _trim(root, now=None):
                     os.remove(entry.path)
 
 
-def fetch_url(url, destination, get=None, **request):
+def fetch_url(url, destination, get=None, first_bytes=None, **request):
     """:func:`obtain` with one GET (``get``, default ``requests.get``, and
     its keyword arguments): ``False`` for a 404; a 429, a 5xx, a died or
     short transfer and a page instead of a file raise
     :class:`TransientFetchError`, any other status
-    :class:`ProviderUnavailable`."""
+    :class:`ProviderUnavailable`.  ``first_bytes`` GETs only the start of
+    the file (all of a shorter one, or of a server without ranges)."""
+    if first_bytes:
+        request["headers"] = dict(request.get("headers") or {},
+                                  Range="bytes=0-%d" % (first_bytes - 1))
+
     def transfer(path):
         _get_to(url, path, get, request)
         return os.path.isfile(path)
 
-    return obtain(url, destination, transfer)
+    return obtain(_first_bytes_url(url, first_bytes), destination, transfer)
 
 
 def _get_to(url, path, get, request):
     import requests
 
     shown = url_without_credentials(url)
+    ranged = "Range" in (request.get("headers") or {})
     try:
         response = (get or requests.get)(url, **request)
         status = int(response.status_code)
+        if ranged and status == 206:
+            status = 200
         body = response.content if status == 200 else b""
     except Exception as error:
         raise TransientFetchError("%s: %s" % (shown, error)) from error

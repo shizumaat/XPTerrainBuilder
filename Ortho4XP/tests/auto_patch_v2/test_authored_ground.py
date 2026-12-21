@@ -728,11 +728,12 @@ def test_pavement_no_aircraft_reaches_after_the_cut_is_groundside(why):
     contact are groundside; any one of these keeps both."""
     from types import SimpleNamespace as N
 
+    from auto_patch_v2.classify.roles import Cell
     from auto_patch_v2.geom.authored_ground import Shape
     from auto_patch_v2.law import Law
     from auto_patch_v2.law.tables import role_side
     from auto_patch_v2.planar.overlay import Region
-    from auto_patch_v2.planar.reach_after_pads import _author_islands
+    from auto_patch_v2.planar.reach_after_pads import _author_islands, zone_cells
     law = Law.for_airport(ICAO)
 
     def region(role, ref, b):
@@ -750,6 +751,10 @@ def test_pavement_no_aircraft_reaches_after_the_cut_is_groundside(why):
     side = {r.ref.split("#")[0]: r.side for r in out}
     assert side["rwy"] == side["main"] == "airside"
     assert side["page"] == side["neck"] == ("groundside" if why == "nothing" else "airside")
+    # the zones read the same: such pavement carries no taxi strip (KMRY)
+    cells = tuple(Cell(i, r.role, r.ref, tuple(r.polygon.exterior.coords)[:-1], (), None, None,
+                       r.side, "page", {}) for i, r in enumerate(regions))
+    assert [c.side for c in zone_cells(cells, field, law)] == [side[c.ref] for c in cells]
 
 
 @pytest.mark.parametrize("up, wall", [(1.3, False), (6.0, True)])

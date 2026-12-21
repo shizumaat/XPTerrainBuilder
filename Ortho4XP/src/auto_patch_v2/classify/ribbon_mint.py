@@ -17,6 +17,7 @@ from ..law.tables import (role_cap, runway_safety_area_length_m, snap_margin_m,
                           zone2_half_width_m, zone_edge_offset_m)
 from ..model.airport import Airport
 from ..model.planar import OSM_RIBBON_FEEDS, ROAD_REACH_KEY, is_gap_ref
+from ..model.road_clearance import design_clearance_m
 from .evidence import Evidence, polygon_parts
 from .roles import TAXI_FAMILY, is_runway_shoulder
 from .lot_roads import lot_cells, split_lot_ribbon
@@ -115,6 +116,17 @@ def contact_reach(ground):
     Empty without the file."""
     return unary_union([LineString(s.pts) for s in ground.of("contact")]) \
         if ground is not None else Polygon()
+
+
+def drawn_roads(airport, law: Law):
+    """The ground under the road surfaces a pack draws where no road of ours
+    fits under them (``geom.authored_ground.Ground.limits``; goal card
+    author-heights 2026-12-21): the map's road there is the pack's own drawn
+    twice, and is not minted.  Empty without them."""
+    ground = getattr(airport, "authored_ground", None)
+    if ground is None or law is None:
+        return Polygon()
+    return unary_union([s.polygon for s in ground.limits(airport.dem, design_clearance_m({}, law))])
 
 
 def road_extent(cells, law: Law, ev: Evidence, rules: Rules, runways=(), stacks=(),
@@ -495,9 +507,12 @@ class _Occupied:
         return out.difference(unary_union(near)) if near else out
 
 
-def _cover(ev: Evidence, rules: Rules):
-    return unary_union([c.line for c in ev.truck_chains]).buffer(rules.osm_roads.dedup_m) \
-        if ev.truck_chains else Polygon()
+def _cover(airport: Airport, ev: Evidence, law: Law, rules: Rules):
+    """Where a mapped road is another's duplicate: along the pack's own truck
+    routes, and under the roads it draws (:func:`drawn_roads`)."""
+    drawn = drawn_roads(airport, law)
+    return unary_union([c.line for c in ev.truck_chains]).buffer(
+        rules.osm_roads.dedup_m).union(drawn) if ev.truck_chains else drawn
 
 
 def mint_osm_ribbons(airport: Airport, ev: Evidence, cells: list, law: Law,
@@ -623,7 +638,7 @@ def _context(airport: Airport, ev: Evidence, cells: list, law: Law, rules: Rules
                               if knife_m > 0.0 else [])))
     cap = role_cap(law, "service_road")
     return types.SimpleNamespace(
-        ways=ways, extent=extent, zone=zone, cover=_cover(ev, rules),
+        ways=ways, extent=extent, zone=zone, cover=_cover(airport, ev, law, rules),
         hw=float(law.tables.emit.road_profile.lane_width_m), occupied=occupied,
         at_pads=occupied, lots=None, cap_l=float(cap.longitudinal) if cap else 0.0,
         dem=getattr(airport, "dem", None), law=law, rules=rules,
@@ -707,7 +722,7 @@ def mint_pad_roads(airport: Airport, ev: Evidence, cells: list, law: Law,
     served = network_spans(ways, unary_union([first["extent"], pad_union]),
                            rules.osm_roads.road_gap_bridge_m, serve=pad_union)
     occupied = _Occupied(unary_union([Polygon(c.ring, c.holes) for c in cells]))
-    cover = _cover(ev, rules)
+    cover = _cover(airport, ev, law, rules)
     # 14a (2): a pad road's stretch along a lot is the lot.  The patch's own
     # ribbons (``mint_osm_ribbons``) are NOT read: their lot strips re-solve
     # stage 1, and MEASURED (lane lotroads) that moves airside — HECA apron

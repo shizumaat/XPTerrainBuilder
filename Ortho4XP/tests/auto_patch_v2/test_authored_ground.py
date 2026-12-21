@@ -169,7 +169,7 @@ def test_what_is_not_met_is_said(world):
     """(8)"""
     rec = world.res.report["authored_ground"]
     assert rec["unmet"] == [] and rec["road_contacts_no_road"] == []
-    assert any(n.startswith("authored_edge_no_wall") and "10.00117" in n for n in rec["notes"])
+    assert any(n.startswith("authored_way_under_deck") and "10.00117" in n for n in rec["notes"])
     side = json.loads((world.root.parents[1] / "out" / f"{ICAO}_auto.patch.osm.axes.json")
                       .read_text(encoding="utf-8"))
     assert side["authored_ground"]["shifts"] == {"1": S1, "2": -0.416}
@@ -634,23 +634,14 @@ def test_a_vertex_beside_a_steep_strip_reads_the_strips_own_height():
     """A vertex the map's grid moved 4 cm off a narrow strip whose height runs
     steeply: the pin is the height at the strip's nearest point, not its
     triangle's plane carried on past the edge (measured 1.7 m under it)."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.constraints.object_floor import _authored_z
-    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.geom.authored_ground import Shape, on_triangles
     from auto_patch_v2.geom.lowest_face import floor_z_at
-    from auto_patch_v2.model.structures import AUTHORED
     s = Shape("floor", 1, 7, ((0.0, 0.0), (0.6, 0.02), (0.6, 0.3), (0.0, 4.0)),
               (3.0, 3.0, 1.0, 0.0))
     at = np.array([[0.64, 0.25], [-0.04, 0.0]])
-    fl = N(id="object_floor:ag1.7", kind=AUTHORED)
-    was = floor_z_at(s.triangles(), at[:, 0], at[:, 1], edge_m=1.0)
-    pm = N(authored_ground=N(shapes=(s,)), authored_shift={1: 0.5})
-    got = _authored_z(pm, fl, at, was)
-    want = s.at([(0.6, 0.25), (0.0, 0.0)]) + 0.5
-    assert got == pytest.approx(want, abs=0.01)
-    assert abs(was + 0.5 - want).max() > 0.2
-    assert _authored_z(N(), fl, at, was) is was                  # no file: as before
+    want = s.at([(0.6, 0.25), (0.0, 0.0)])
+    assert on_triangles(s.triangles(), at) == pytest.approx(want, abs=0.01)
+    assert abs(floor_z_at(s.triangles(), at[:, 0], at[:, 1], edge_m=1.0) - want).max() > 0.2
 
 
 @pytest.mark.parametrize("up, meets, parted", [
@@ -869,3 +860,159 @@ def test_a_building_pad_gives_way_between_two_levels_of_the_author_s_ground(up, 
     left = next(shapely.Polygon(c.ring, c.holes) for c in got if c.ref == "pav1")
     assert left.area == pytest.approx(140.0 ** 2 - (role != "building") * 90.0 * 40.0)
     assert len(notes) == (role != "building")
+
+
+# ── between the author's shapes (goal card author-heights 2026-12-21) ─────
+
+#: structure 1's deck in the file, south and north edge
+DECK_S, DECK_N = 10.000994513, 10.001356154
+
+
+def _two_floors(north: "float | None") -> dict:
+    """The sample with nothing of the file under structure 1's deck: a floor
+    at 95 m that ends 5 m south of it, and one at ``north`` on from its north
+    edge (None: none)."""
+    doc = document()
+    keep = [f for f in doc["features"] if f["properties"]["kind"] != "portal"]
+
+    def floor(south, end, z):
+        ring = [[WEST, south, z], [EAST, south, z], [EAST, end, z], [WEST, end, z]]
+        return _feature("floor", 1, [ring + ring[:1]])
+    keep[0] = floor(SOUTH, DECK_S - 5.0 / 110612.0, 95.0)
+    if north is None:
+        del keep[6]                                         # the north road contact
+    else:
+        keep[6]["geometry"]["coordinates"] = [[x, y, north] for x, y, _z in
+                                              keep[6]["geometry"]["coordinates"]]
+        keep.append(floor(DECK_N, NORTH, north))
+    doc["features"] = keep
+    return doc
+
+
+@pytest.mark.parametrize("north", [97.0, None])
+def test_the_way_under_a_deck_runs_from_level_to_level(patch, tmp_path, north):
+    """Part 3a (KPHX: a hump of 4.4 m under a taxiway bridge between two of
+    his floors, and a spike in our strip between floor and deck): with no
+    floor of the file under a deck the way is straight between his edges
+    either side; with one side alone it climbs from there at the road cap.
+    His floors do not move and the taxiway over it stays airside's."""
+    w = build(tmp_path, patch, doc=_two_floors(north))
+    k = next(i for i, s in enumerate(w.airport.authored_ground.shapes) if s.kind == "deck")
+    way = _faces(w, f"object_floor:ag1.{k}.1")
+    assert way, w.res.report["authored_ground"]["notes"]
+    south, end = w.at("floor", 1).polygon, w.at("deck", 1).polygon
+    y0, y1 = south.bounds[3], end.bounds[3]
+    got = {v: w.pm.vertices[v].xy for f in way for v in w.pm.ring_vertices(f.ring)}
+    assert min(y for _x, y in got.values()) == pytest.approx(y0, abs=0.6)   # our strip too
+    for v, (x, y) in got.items():
+        rise = (2.0 * (y - y0) / (y1 - y0) if north else min(0.10 * (y - y0), 6.0 - 0.05))
+        # beside the line between his edges (the deck is wider than the
+        # floors) it runs on toward the ground, no steeper than a road
+        beside = 0.10 * max(south.bounds[0] - x, x - south.bounds[2], 0.0)
+        assert -0.08 <= w.z[v] - FLOOR - max(rise, 0.0) <= beside + 0.08, (x, y)
+    assert _zs(w, _faces(w, "object_floor:ag1.0")) == [pytest.approx(FLOOR, abs=0.001)]
+    notes = w.res.report["authored_ground"]["notes"]
+    assert len([n for n in notes if n.startswith("authored_way_under_deck")]) == 1
+    assert not [n for n in notes if "with no floor of the file" in n and "under deck" in n]
+
+
+def test_the_way_past_the_last_edge_climbs_no_steeper_than_a_road():
+    from auto_patch_v2.planar.object_floor_cells import _carry
+    dem = Dem()
+    known = np.array([[0.0, 0.0, 90.0], [0.0, 10.0, 91.0]])
+    at = np.array([[0.0, 5.0], [20.0, 0.0], [20.0, 10.0], [500.0, 5.0]])
+    assert _carry(known, at, dem, 0.10) == pytest.approx([90.5, 92.0, 93.0, FIELD])
+    both = np.r_[known, [[100.0, 0.0, 95.0], [100.0, 10.0, 96.0]]]
+    assert _carry(both, np.array([[50.0, 5.0]]), dem, 0.10) == pytest.approx([93.0])
+
+
+def _drawn(n, west, east, south, north, z, to_xy):
+    """A road surface the pack draws, as the reader hands it on: final."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    pts = tuple(tuple(map(float, to_xy(*p))) for p in (
+        (west, south), (east, south), (east, north), (west, north)))
+    return Shape("deck", 1, n, pts, (z,) * 4, (z,) * 4, derived=True)
+
+
+def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
+    """Parts 3b and 3c (KDFW: his roads up to 4.6 m under our ground, and the
+    map's own road drawn again beside them): our ground under a drawn road is
+    the survey, no higher than the road, at the height the reader gives (no
+    structure's shift added again); the map's road there is not minted.  A
+    drawn road with room for ours under it changes nothing, and over a
+    taxiway the taxiway keeps its height."""
+    mid, w = 0.5 * (WEST + EAST), 0.00008
+    low, high, taxi = 101, 102, 103
+
+    def roads(to_xy):
+        yield _drawn(low, mid - w, mid + w, 9.9983, 9.9986, FIELD - 2.0, to_xy)
+        yield _drawn(high, mid - w, mid + w, 9.9987, 9.99885, FIELD + 8.0, to_xy)
+        # over the taxiway between the runway and structure 1's deck
+        yield _drawn(taxi, WEST - 0.0007, WEST - 0.0005, 10.0011, 10.0012, FIELD - 2.0, to_xy)
+    got = build(tmp_path, patch, drawn=roads)
+    under = _faces(got, f"object_floor:ag-1.{low}")
+    assert _zs(got, under) == [pytest.approx(FIELD - 2.05, abs=0.001)]
+    limits = {s.n: s.polygon for s in got.airport.authored_ground.limits()}
+    assert set(limits) == {low, high, taxi}
+    road = [shapely.Polygon([got.pm.vertices[v].xy for v in got.pm.ring_vertices(f.ring)])
+            for f in got.pm.faces.values() if f.role == "service_road"]
+    road = shapely.union_all(road)
+    assert road.intersection(limits[low]).area < 5.0         # (the grid of the map)
+    assert road.intersection(limits[high]).area > 100.0
+    assert not _faces(got, f"object_floor:ag-1.{high}")
+    notes = got.res.report["authored_ground"]["notes"]
+    assert any(n.startswith("authored_road_under_airside") for n in notes), notes
+    assert any(n.startswith("authored_road_drawn_twice") and "-10 " in n for n in notes)
+    assert got.airport.authored_ground.plan.equals(world.airport.authored_ground.plan)
+    def taxiway(w):
+        near = w.on(limits[taxi], AIR, 60.0)
+        return {w.pm.vertices[v].xy: z for v, z in near.items()}
+    assert taxiway(got) and taxiway(got) == pytest.approx(taxiway(world), abs=0.01)
+    assert got.pm.authored_shift == pytest.approx(world.pm.authored_shift)
+
+
+def test_a_drawn_road_is_no_shape_of_the_author_s():
+    """Census: a derived surface is no ground, deck, structure or plan of the
+    file's; the lowest of two is the limit."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape, undersides
+    ring = ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+    s = [Shape("pad", 1, 0, ring, (5.0,) * 4), *(
+        Shape("deck", 2, k, ring, (z,) * 4, (z,) * 4, derived=d)
+        for k, z, d in ((1, 9.0, False), (2, 8.0, True), (3, 7.0, True)))]
+    g = Ground("", "", "", tuple(s), {})
+    assert [q.n for q in g.of("deck")] == [1] and g.moving() == (1, 2)
+    assert dataclasses.replace(g, shapes=(s[0], s[2])).moving() == (1,)
+    assert [q.n for q in g.limits()] == [3, 2]
+    assert [q.n for q in g.limits(Dem(), 5.0)] == [3, 2]            # FIELD is over both
+    assert g.limits(Dem(tilt=(0.0, 0.0)), -FIELD) == ()
+    assert undersides(g.limits(), [(5.0, 5.0), (50.0, 5.0)], 0.1).tolist() == [7.0, np.inf]
+    assert g.plan.area == pytest.approx(100.0)
+
+
+def test_the_map_s_road_under_a_drawn_road_is_the_pack_s_drawn_twice():
+    """Part 3c: the ribbon mint, the road centrelines on pavement and the
+    frontage roads read one cover; a drawn road high over the survey is a
+    bridge, and the map's road under it stays."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.classify.evidence import _osm_roads
+    from auto_patch_v2.classify.ribbon_mint import _cover, drawn_roads
+    from auto_patch_v2.classify.rules import load_rules
+    from auto_patch_v2.geom.authored_ground import Ground
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    law, rules = Law.for_airport(ICAO), load_rules()
+    shapes = (_drawn(1, 10.0, 60.0, -5.0, 5.0, FIELD - 1.0, lambda x, y: (x, y)),
+              _drawn(2, 100.0, 150.0, -5.0, 5.0, FIELD + 6.0, lambda x, y: (x, y)))
+    way = OsmWay(-7, "airport_small_roads", ((0.0, 0.0), (200.0, 0.0)), False,
+                 {"highway": "service"})
+    ap = N(authored_ground=Ground("", "", "", shapes, {}), dem=Dem(), osm_ways=(way,))
+    assert drawn_roads(ap, law).equals(shapes[0].polygon)
+    assert _cover(ap, N(truck_chains=()), law, rules).equals(shapes[0].polygon)
+    route = N(truck_chains=[N(line=shapely.LineString([(0.0, 50.0), (9.0, 50.0)]))])
+    assert _cover(ap, route, law, rules).covers(shapes[0].polygon)
+    got = _osm_roads(ap, [], shapely.box(-1, -20, 201, 20), rules, 0, law)
+    assert sorted(round(c.line.length) for c in got) == [10, 140]
+    bare = N(authored_ground=None, dem=Dem(), osm_ways=(way,))
+    assert drawn_roads(bare, law).is_empty
+    assert len(_osm_roads(bare, [], shapely.box(-1, -20, 201, 20), rules, 0, law)) == 1

@@ -432,7 +432,7 @@ def under_deck(scene: Scene) -> dict:
     from drawn_roads import ROAD_STEP_M
     if scene.ground is None:
         return _unmeasured("the pack ships no authored ground")
-    decks = [s for s in scene.ground.of("deck") if not s.derived]
+    decks = scene.ground.of("deck")
     plans = [s.polygon for s in scene.ground.ground()]
     walls = shapely.union_all([s.line for s in scene.ground.of("wall")])
     tree = shapely.STRtree(plans)
@@ -522,7 +522,7 @@ def _roads(scene: Scene) -> "tuple | None":
         return scene._road_grid
     if scene.ground is None or not scene.ground.shapes:
         return None
-    derived = [s for s in scene.ground.of("deck") if s.derived]
+    derived = scene.ground.limits()
     if derived:
         from group_integrity import structure_bases
         zeros = {} if scene.structures is None else structure_bases(scene.structures, [
@@ -728,8 +728,7 @@ def survey(scene: Scene) -> dict:
                            else "no survey raster is cached")
     from scipy import ndimage
     law = _law(scene)
-    author = shapely.union_all([s.polygon for s in scene.ground.of("pad", "floor", "deck")
-                                if not s.derived])
+    author = shapely.union_all([s.polygon for s in scene.ground.of("pad", "floor", "deck")])
     near = author.buffer(NEAR_AUTHOR_M)
     paved = [p for r, p in scene.roles if law[r][0] == "airside" and law[r][2]]
     b = shapely.total_bounds(np.array([near, *paved], dtype=object))

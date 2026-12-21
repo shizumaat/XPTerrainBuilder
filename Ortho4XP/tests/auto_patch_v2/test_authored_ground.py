@@ -10,9 +10,9 @@ import json
 import numpy as np
 import pytest
 import shapely
+from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, pack, sha
 from auto_patch.dsf_reader import _dsftool_path
 from auto_patch_v2.airport import authored_ground as AG
-from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, pack, sha
 
 #: the runway's edge, where its taxiway meets it: the crown's fall under the field
 EDGE = FIELD - 0.01 * 22.5
@@ -509,6 +509,56 @@ def test_an_apron_over_a_pad_lower_than_the_survey_takes_the_pad(patch, tmp_path
                                                abs=0.02) for v in inside)
 
 
+def test_pavement_never_touches_the_author_s_ground_but_at_a_contact(patch, tmp_path):
+    """An apron runs round two corners of a pad 6 m lower and past the joint
+    of two pads, with no contact: a band stands between all along, so no
+    vertex of the apron is one of the author's (a single shared corner pulled
+    a taxiway 5.5 m under its bridge)."""
+    doc = document()
+    for a, b in ((20.0003, 20.0006), (20.0006, 20.0009)):
+        ring = [[a, 10.00083], [b, 10.00083], [b, 10.0009], [a, 10.0009]]
+        doc["features"].append(_feature("pad", 1, [ring + ring[:1]], z=95.0))
+    w = build(tmp_path, patch, doc=doc, apt=_apt(APRON))
+    own = {v for f in w.pm.faces.values() if (f.ref or "").startswith("object_floor:ag1.")
+           for c in (f.ring, *f.holes) for v in w.pm.ring_vertices(c)}
+    apron = {v for f in w.pm.faces.values() if f.ref == "pav1" and f.role in AIR
+             for c in (f.ring, *f.holes) for v in w.pm.ring_vertices(c)}
+    assert apron and own and not own & apron
+    assert min(float(w.z[v]) for v in apron) > FIELD - 1.0
+
+
+@pytest.mark.parametrize("low", ["left", "right"])
+def test_the_low_side_of_a_closed_wall_is_a_strip(low):
+    """A wall right round a pad: its low side is a band along it, not the
+    whole pad (the pad would share its edge with the pavement above)."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    ring = ((0.0, 0.0), (0.0, 50.0), (50.0, 50.0), (50.0, 0.0), (0.0, 0.0))    # clockwise
+    strip = Shape("wall", 1, 0, ring, (1.0,) * 5, (0.0,) * 5, low).low_strip(1.0)
+    inside = low == "right"
+    assert strip.area == pytest.approx(50.0**2 - 48.0**2 if inside else 52.0**2 - 50.0**2)
+    assert strip.intersects(shapely.box(10, 10, 40, 40)) is False
+    assert strip.within(shapely.box(0, 0, 50, 50)) is inside
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_two_pads_with_a_wall_between_keep_their_heights_at_its_ends(
+        patch, tmp_path, monkeypatch, closed):
+    """Two pads 2 m apart in height, a wall of the file along the edge they
+    share: at the wall's ends each keeps its own height (one vertex was both
+    pads', and one of them stood wrong; ``closed=False`` is that fault)."""
+    from auto_patch_v2.planar import object_floor_cells
+    if not closed:
+        monkeypatch.setattr(object_floor_cells, "_points_under", lambda *_a: [])
+    w = build(tmp_path, patch, doc=document())
+    off = [abs(float(w.z[v]) - s.z[0] - w.pm.authored_shift[2])
+           for s in w.pm.authored_ground.of("pad") if s.structure == 2
+           for f in w.pm.faces.values()
+           if f.role == "tunnel_trench" and f.ref.split("#")[0] == f"object_floor:ag2.{s.n}"
+           for v in w.pm.ring_vertices(f.ring)]
+    assert len(off) > 8
+    assert (max(off) < 0.05) is closed
+
+
 def test_a_runway_over_authored_ground_keeps_its_law_and_is_listed(patch, tmp_path):
     """RULINGS 2026-12-20b: the runway is the one pavement the author's
     ground does not pin; the overlap is listed with its area and worst
@@ -565,6 +615,7 @@ def test_the_terrain_fit_reads_no_floor():
     the pad round it, which meets the terrain 1 m under the file, never the
     floor or the wall between them."""
     from types import SimpleNamespace as N
+
     from auto_patch_v2.constraints.authored_ground import _terrain
     from auto_patch_v2.law import Law
     pad = shapely.box(0, 0, 100, 100).difference(shapely.box(40, 40, 60, 60))

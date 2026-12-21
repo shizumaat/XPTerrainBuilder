@@ -33,6 +33,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
+import numpy as np
 import shapely
 from shapely.ops import unary_union
 
@@ -182,15 +183,10 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
                          if c.role not in _RUNWAY_FAMILY])
     new: list[tuple] = []
     floors: list[ObjectFloor] = []
-    outside = []
-    for (s, k, q), void in zip(plans, inside, strict=True):
+    outside = _outer_bands([q for _s, _k, q in plans], own, shared, g, other, band)
+    for (s, k, q), void, ring in zip(plans, inside, outside, strict=True):
         fid = f"{FLOOR_REF}ag{s.structure}.{s.n}" + (f".{k}" if k else "")
         wall = FLOOR_WALL_REF + fid[len(FLOOR_REF):]
-        rest = unary_union([p for _s, _k, p in plans if p is not q and p.distance(q) <= band])
-        edge = q.boundary.difference(shared).difference(rest.buffer(_SAME_M))
-        ring = edge.buffer(band, cap_style="flat", join_style="mitre").intersection(other) \
-            .difference(own)
-        outside.append(ring)
         floor = _parts(q.difference(void))
         # a face of the file's own heights keeps every point of it (a point on
         # a straight edge carries its own height: converter PLANAR = False)
@@ -247,6 +243,40 @@ def _ll(to_ll, geom) -> str:
     return f"{lat:.6f},{lon:.6f}"
 
 
+def _outer_bands(faces, own, shared, g, other, band: float) -> list:
+    """Per face the void band OUTSIDE it, in the pavement or road that lies
+    across its edge with no contact.  Read off the edge of all the faces
+    together (``own``), so the band turns every corner and closes where two
+    faces meet: pavement that reached an authored face in a single point took
+    the face's height there (measured: a taxiway 5.5 m under its bridge).  A
+    file wall holds its own line (``shared``); the band runs on past its ends,
+    and over a crack between two of our own cells narrower than itself."""
+    edge = own.boundary.difference(shared)
+    if edge.geom_type == "MultiLineString":
+        edge = shapely.line_merge(edge)
+    contacts = unary_union([s.line for s in g.of("contact")])
+    ends = shapely.points([c for s in g.of("wall") for c in (s.pts[0], s.pts[-1])])
+    ends = [p for p in ends if edge.distance(p) <= 2.0 * _SAME_M
+            or own.boundary.distance(p) <= 2.0 * _SAME_M
+            and (contacts.is_empty or contacts.distance(p) > band)]
+    strip = unary_union([edge.buffer(band, cap_style="flat", join_style="mitre"),
+                         *(p.buffer(band, cap_style="square") for p in ends)])
+    ring = strip.intersection(other).buffer(0.5 * band, join_style="mitre") \
+        .buffer(-0.5 * band, join_style="mitre").intersection(strip).difference(own)
+    parts = _parts(ring)
+    tree = shapely.STRtree(faces)
+    out: list[list] = [[] for _ in faces]
+    for p in parts:
+        near = sorted(int(i) for i in tree.query(p, predicate="dwithin", distance=_SAME_M)) \
+            or [int(tree.nearest(p))]
+        for i in near[1:]:
+            mine = p.intersection(faces[i].buffer(band, join_style="mitre"))
+            out[i].append(mine)
+            p = p.difference(mine)
+        out[near[0]].append(p)
+    return [unary_union(v) for v in out]
+
+
 def _steps(g, plans, band: float, notes: list[str], to_ll) -> list:
     """Per face of ``plans`` the strip inside it (``band`` wide) along its
     higher neighbours: the walls of the file whose low side it is and the
@@ -276,7 +306,35 @@ def _steps(g, plans, band: float, notes: list[str], to_ll) -> list:
                 out[low].append(ln.buffer(band, cap_style="flat", join_style="mitre"))
                 notes.append(f"authored_edge_no_wall: {ln.length:.1f} m between {_named(a)} and "
                              f"{_named(b)} at {_ll(to_ll, ln)}, {abs(rise[k]):.2f} m apart")
-    return [unary_union(v).intersection(q) for v, (_s, _k, q) in zip(out, plans, strict=True)]
+    void = [unary_union(v).intersection(q) for v, (_s, _k, q) in zip(out, plans, strict=True)]
+    for i, at in _points_under(plans, tree, void):
+        void[i] = unary_union([void[i], *(p.buffer(band, cap_style="square") for p in at)]) \
+            .intersection(plans[i][2])
+    return void
+
+
+def _points_under(plans, tree, void) -> list[tuple[int, list]]:
+    """``(face, points)``: the corners of the file where a face, its strip
+    taken off, still touches one standing over it.  One vertex cannot be both
+    heights: the lower face stood up to 4.4 m high there."""
+    pts = shapely.points(np.unique(np.concatenate(
+        [shapely.get_coordinates(q) for _s, _k, q in plans]), axis=0))
+    ip, jf = tree.query(pts, predicate="dwithin", distance=_SAME_M)
+    many = np.bincount(ip, minlength=len(pts))[ip] > 1
+    ip, jf = ip[many], jf[many]
+    z = np.empty(len(ip))
+    for j in np.unique(jf):
+        z[jf == j] = plans[j][0].at(shapely.get_coordinates(pts[ip[jf == j]]))
+    top = np.full(len(pts), -np.inf)
+    np.maximum.at(top, ip, z)
+    low = z < top[ip] - STEP_M
+    out = []
+    for j in np.unique(jf[low]):
+        near = pts[ip[low & (jf == j)]]
+        left = near[shapely.dwithin(near, plans[j][2].difference(void[j]), _SAME_M)]
+        if len(left):
+            out.append((int(j), list(left)))
+    return out
 
 
 def _floor_faces(fl: ObjectFloor, foot, parts, law) -> list:

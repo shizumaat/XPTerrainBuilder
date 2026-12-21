@@ -24,9 +24,9 @@ import numpy as np
 
 from ..geom import exact
 from ..law import Law
-from ..law.tables import rolled_on_roles
+from ..law.tables import road_family_roles, rolled_on_roles
 from ..model.planar import PlanarMap
-from ..model.structures import DeckAnchor
+from ..model.structures import OBJECT_FLOOR_REF, DeckAnchor
 from .geometry import project_to_chain
 
 __all__ = ["anchors"]
@@ -62,10 +62,17 @@ def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]]
         return ()
     air = rolled_on_roles(law) | set(_RUNWAY)
     vs_, xy = _air_vertices(pm, air)
+    # a pack's own deck may end at a road: it meets the deck as a taxiway does
+    # (at a pad or floor the author's own ground is the fixed end)
+    paved = _air_vertices(pm, air | set(road_family_roles(law)), off=OBJECT_FLOOR_REF) \
+        if any(own for *_l, own in lines) else (vs_, xy)
     out: list[DeckAnchor] = []
     for oid, name, line, authored in lines:
         got: dict[str, list[int]] = {}
-        for v in _on_line(line, vs_, xy):
+        on = _on_line(line, vs_, xy)
+        if authored:
+            on = sorted({*on, *_on_line(line, *paved)})
+        for v in on:
             got.setdefault(_runway_of(pm, v), []).append(v)
         if authored:                    # the runway keeps its own profile
             got = {k: v for k, v in got.items() if not k}
@@ -96,10 +103,13 @@ def _contact_lines(pm: PlanarMap) -> list[tuple[str, str, tuple, bool]]:
         for s in g.of("contact") if s.meets == "airside"]
 
 
-def _air_vertices(pm: PlanarMap, roles) -> tuple[list[int], np.ndarray]:
-    """The vertices a face of ``roles`` carries, and their places."""
+def _air_vertices(pm: PlanarMap, roles, off: str = "") -> tuple[list[int], np.ndarray]:
+    """The vertices a face of ``roles`` carries (``off``: and none whose ref
+    begins so), and their places."""
     vs = [v for v, vx in pm.vertices.items()
-          if any(pm.faces[f].role in roles for f in vx.incident_faces if f in pm.faces)]
+          if any(pm.faces[f].role in roles for f in vx.incident_faces if f in pm.faces)
+          and not (off and any(str(pm.faces[f].ref).startswith(off) for f in vx.incident_faces
+                               if f in pm.faces))]
     return vs, np.array([pm.vertices[v].xy for v in vs], float).reshape(-1, 2)
 
 

@@ -122,7 +122,14 @@ class Shape:
         return zc[:, 0] + lam[:, 0] * (zc[:, 1] - zc[:, 0]) + lam[:, 1] * (zc[:, 2] - zc[:, 0])
 
     def low_strip(self, width: float):
-        """The plan ``width`` wide along a wall on its low side."""
+        """The plan ``width`` wide along a wall on its low side (a closed
+        wall's: inside or outside its ring -- a one-sided offset of a closed
+        line is the ring filled)."""
+        if len(self.pts) > 3 and self.pts[0] == self.pts[-1]:
+            room = Polygon(self.pts)
+            both = self.line.buffer(width, join_style="mitre")
+            return both.intersection(room) if (self.low == "left") == room.exterior.is_ccw \
+                else both.difference(room)
         return self.line.buffer(width if self.low == "left" else -width, single_sided=True,
                                 join_style="mitre")
 

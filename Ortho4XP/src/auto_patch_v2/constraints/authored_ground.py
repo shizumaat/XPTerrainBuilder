@@ -560,6 +560,8 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     roads = set(road_family_roles(law))
     by = {v: {pm.faces[f].role for f in vx.incident_faces} for v, vx in pm.vertices.items()}
     vs = [v for v, r in by.items() if r & (paved | roads)]
+    fixed = {v for v in vs if any(str(pm.faces[f].ref).startswith(OBJECT_FLOOR_REF)
+                                  for f in pm.vertices[v].incident_faces)}
     tree = shapely.STRtree(shapely.points([pm.vertices[v].xy for v in vs]))
     decks = shapely.union_all([d.polygon for d in g.of("deck")]).buffer(NEAR_M)
     out: dict = {"file": g.sha256, "converter": g.converter,
@@ -579,6 +581,11 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
         at = [f"{c.structure}.{c.n}", *ll(mid.x, mid.y)]
         air = c.meets == "airside" and any(by[v] & paved for v in on)
         on = [v for v in on if by[v] & (paved if air else roads)]
+        # beside a contact's end the band's outer corner stands off the line:
+        # where the line's own vertices are the author's, they alone are read
+        # (a deck's end has none: every vertex on it is)
+        if not decks.intersects(c.line):
+            on = [v for v in on if v in fixed] or on
         if not on:
             out["contacts_no_pavement" if c.meets == "airside" else
                 "road_contacts_no_road"].append(at)

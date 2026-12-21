@@ -135,3 +135,39 @@ def test_g8_reads_each_groups_own_offset(tmp_path):
     L = GI.card(GI.load("XTST", dirs), storey=3.0)["lines"]
     assert L["G8"]["n"] == 0 and L["G8"]["spanning"] == 1
     assert L["G2"]["n"] == 1 and L["G2"]["worst"][0]["dz_m"] == 0.46
+
+
+def _authored(tmp_path, monkeypatch, zeros, have=True):
+    """A pack with authored ground: a garage and its car on two tiles."""
+    import drawn_site as DS
+    from auto_patch_v2.airport import authored_ground as AG
+    from types import SimpleNamespace as NS
+    dirs = _products(tmp_path, torn=False, off=False, chain=False, far=False, bak=False)
+    for d in dirs:
+        p = Path(d) / "o4_v2_rebake_XTST.json"
+        plan = json.loads(p.read_text(encoding="utf-8"))
+        plan["authored_ground"] = {"dsfs": {"a.dsf": {"msl_rows": 7}}}
+        p.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
+    rows, named = [], {}
+    for tile, obj, up, z in (("+33-113", "g.obj", 0.0, zeros[0]), ("+33-112", "c.obj", 5.0, zeros[1])):
+        named[tile] = {(obj, "OBJECT", -112.0, 33.5, None, 0.0): (1, "s1", up)}
+        rows.append((0, NS(def_path=obj, lon=-112.0, lat=33.5, heading_deg=0.0, elevation=z,
+                           kind="OBJECT" if z is None else "OBJECT_MSL"), None, tile))
+    st = AG.Structures("", {}, {}, {}, named, ())
+    monkeypatch.setattr(AG, "read_structures", lambda *a: st if have else None)
+    monkeypatch.setattr(DS, "dsftool", lambda: "")
+    monkeypatch.setattr(DS, "pack_rows", lambda *a: rows)
+    return GI.card(GI.load("XTST", dirs), storey=3.0)
+
+
+def test_an_authored_pack_no_longer_passes_empty(tmp_path, monkeypatch):
+    """G10: no structures file fails with its fixed rows as unproven; one base
+    passes; a car 0.2 m, or a storey, off it fails; so does a row the build
+    left on the terrain."""
+    c = _authored(tmp_path, monkeypatch, (100.0, 105.0), have=False)
+    assert c["fail"] == ["G10"] and c["lines"]["G10"]["n"] == 7
+    assert _authored(tmp_path, monkeypatch, (100.0, 105.0))["verdict"] == "PASS"
+    c = _authored(tmp_path, monkeypatch, (100.0, 105.2))
+    assert c["fail"] == ["G10"] and c["lines"]["G10"]["worst"][0]["off_m"] == 0.2
+    assert _authored(tmp_path, monkeypatch, (100.0, 109.0))["lines"]["G10"]["rows_over_a_storey"] == 1
+    assert _authored(tmp_path, monkeypatch, (100.0, None))["lines"]["G10"]["rows_not_fixed"] == 1

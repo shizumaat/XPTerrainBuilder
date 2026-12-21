@@ -36,6 +36,7 @@ import shapely
 import shapely.prepared
 from shapely.geometry import LineString, Point
 
+from ..airport.runway_strip import strip_band
 from ..geom.fixed_overlay import OVERLAY_GRID_M, fixed_difference
 from ..model.floor_ground import banked_floors, crest_band_m
 from ..model.planar import PIT_BANK_PREFIX
@@ -107,6 +108,10 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     reach = shapely.union_all([a.buffer(w + least) for _r, a, w, _z, least in plan])
     knife, rib = knives(reach, _not_own(taken), _not_own(apart), _not_own(airside),
                         _not_own(ribbons), cut_m, law)
+    # a runway's strip keeps the runway's own law, zoned there or not: his
+    # edge inside one takes no bank
+    strips = shapely.union_all([b for w in getattr(airport, "runways", ())
+                                if (b := strip_band(w, law)) is not None])
     out: list[tuple[str, _t.Any]] = []
     claimed = own
     for base, axis, w, rise, least in plan:
@@ -116,8 +121,8 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                            mitre_limit=2.0).difference(claimed)
         if least:
             # ... and no slot between two of his edges narrower than that
-            bank = fixed_difference(bank, knife.buffer(least, join_style="mitre",
-                                                       mitre_limit=2.0))
+            bank = fixed_difference(fixed_difference(bank, strips), knife.buffer(
+                least, join_style="mitre", mitre_limit=2.0))
             bank = shapely.intersection(bank, bank.buffer(-0.5 * least, join_style="mitre").buffer(
                 0.5 * least, join_style="mitre", mitre_limit=2.0), grid_size=OVERLAY_GRID_M)
         bank = _areal(bank)

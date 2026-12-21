@@ -1048,6 +1048,26 @@ def test_an_open_edge_with_no_wall_takes_a_bank(world):
     assert plan(bank).distance(plan(air)) > 2.5
 
 
+def test_no_bank_stands_in_a_runway_strip(world):
+    """An edge of his inside a runway's strip takes no bank, zoned there or
+    not (KDFW 17L/35R: 2.1 m of bank abeam the runway)."""
+    from auto_patch_v2.airport.runway_strip import strip_band
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.pit_bank import pit_bank_pieces
+    law = Law.for_airport("TEST")
+    x, y = world.airport.runways[0].ends[0].xy
+    strip = shapely.union_all([strip_band(r, law) for r in world.airport.runways])
+    near = strip.boundary.interpolate(strip.boundary.project(shapely.Point(x, y)))
+    hole = near.buffer(12.0, cap_style="square")            # half in, half out
+    floor = next(f for f in world.pm.object_floors if f.rim_tops)
+    edge = shapely.get_coordinates(hole.exterior.segmentize(1.0))[:-1]
+    floor = dataclasses.replace(floor, footprint=hole, rim_tops=tuple(
+        (float(a), float(b), 5.0) for a, b in edge))
+    got = shapely.union_all([q for _r, q in pit_bank_pieces(
+        [floor], world.airport, [], [], 0.5, 0.1, 5.0, law)])
+    assert got.area > 100.0 and got.intersection(strip).area < 0.01
+
+
 def test_a_sliver_of_our_ground_never_joins_the_author_s():
     """His shapes keep their plan: a sliver of a bank between two of his
     floors (KMRY: 1.5 m wide, one 20 m over the other) goes to neither."""

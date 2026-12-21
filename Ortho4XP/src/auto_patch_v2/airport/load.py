@@ -27,6 +27,7 @@ from ..model.frame import XY, Frame
 from ..model import helipad as _helipad
 from . import approach as _approach
 from . import apt_dat as _apt
+from . import authored_ground as _authored
 from . import borrow as _borrow
 from . import cifp as _cifp
 from . import end_pins as _end_pins
@@ -540,6 +541,18 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
               "--refresh-data osm_layers (never a build side effect).")
     rep.buildings_by_source["osm"] = len(buildings)
 
+    # ── THE PACK'S AUTHORED GROUND (``airport/authored_ground``, owner
+    # 2026-12-20): with the file no placement, facade building or object
+    # footprint is read -- the file states the ground -- and every DSF must
+    # be the one the file was written for
+    ground = _authored.read(sel.root, to_xy)
+    if ground is not None:
+        _authored.check_dsfs(ground, sel.root)
+    for _line in (_authored.log_line(icao, ground) if ground else "",
+                  _authored.refused(icao, sel.root)):
+        if _line:
+            print(_line)
+
     # ── DSF: facades, object footprints, placements ────────────────
     dsf_objects: list[DsfObject] = []
     # THE READ FRAME (RULINGS 2026-09-11m): the PRISTINE DSF — the
@@ -592,9 +605,13 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         if split and _is(pp):
             polys.read(pp, sel.pages_root, index, pages=True, rest=False, mark=mark)
         if _is(dp):
-            dumps.append((mark, polys.read(dp, sel.root, index, pages=not split,
-                                           rest=True, mark=mark)))
+            got = polys.read(dp, sel.root, index, pages=not split, rest=ground is None,
+                             mark=mark)
+            if ground is None:
+                dumps.append((mark, got))
     buildings.extend(polys.buildings)
+    if ground is not None:
+        buildings = _authored.buildings(ground, buildings)
     dsf_pavements, pol_sheets = polys.pavements, polys.sheets
     n_fac, n_lot, n_far = polys.n_fac, polys.n_lot, polys.n_far
     window = None
@@ -673,7 +690,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     # that file's stem: ``+30+031`` before the object stage first writes
     # the pack, ``+30+031.dsf`` (the ``.anchor_bak``'s) after
     # (#1645: one sidecar per tile DSF read, the origin's first)
-    for t, mark, dp, _pp in reads:
+    for t, mark, dp, _pp in reads if ground is None else ():
         pack_dsf = pristine_dsf_path(_dsf.dsf_path_in_pack(sel.root, *t))
         cache_path = (inputs.footprint_cache_path if mark is None else None) or (
             os.path.join(_dsf.mod_cache_dir(inputs.mod_cache_root, sel.name),
@@ -817,7 +834,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         tuple(runways), pavements, lines, taxi_nodes, taxi_edges, routes,
         boundaries, startups, tuple(osm_ways), tuple(buildings),
         tuple(dsf_objects), pack, dem, law.ruleset_key,
-        gap_sheets=tuple(gap_sheets), edge_lines=tuple(polys.edge_lines))
+        gap_sheets=tuple(gap_sheets), edge_lines=tuple(polys.edge_lines),
+        authored_ground=ground)
     airport = _dc.replace(airport, neighbours=_neighbour_ground.neighbour_grounds(
         icao, inputs.xplane_root, to_xy, law.tables.emit.cockpit.approach_km * 1000.0))
     # THE THRESHOLD WITNESS (#1359; owner RULINGS 2026-10-26q / 26v): a CIFP

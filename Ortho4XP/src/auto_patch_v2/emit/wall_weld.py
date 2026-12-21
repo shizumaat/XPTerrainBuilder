@@ -43,7 +43,7 @@ from ..law.tables import pavement_roles
 from ..model.frame import XY, Frame
 from ..model.structures import OBJECT_FLOOR_REF, WalledCut
 from .graded import RIM_KIND
-from .ring_fold import refuse_moves_that_fold, ring_is_simple
+from .ring_fold import refuse_moves_that_fold, ring_is_simple, written_at
 from .surface import GradedSurface, SurfaceVertex
 from .wall_jogs import RingJogs
 from .wall_line import Line, Outline, rises_of, short_of
@@ -300,11 +300,15 @@ class _Weld(RingJogs, RimOffFloor):
         while True:
             self._inside(name, floors, rims, place, before)
             refused = len(self.rep.refused)
-            self._simple_all(name, place, before)
+            folded = self._simple_all(name, (*floors, *rims), place, before)
             if walled:
                 self._off_others(name, (*floors, *rims), place, before)
             if not walled or len(self.rep.refused) == refused:
                 break
+        if folded:                      # (by what _drop took out of it)
+            self._restore(before_cut)
+            self.rep.refused.append(f"{name} whole: {len(folded)} ring(s) of it would fold")
+            return
         lost = [(a - b, size) for (a, size), (b, _s) in zip(
             area, self._floor_area(floors), strict=True)]
         if walled:
@@ -718,7 +722,8 @@ class _Weld(RingJogs, RimOffFloor):
                 return True
             ids = ids[:-1]
         pts = [self.xy(i) for i in ids]
-        return ring_is_simple([self.to_ll(*q) for q in pts] if written else pts)
+        return ring_is_simple(written_at([self.to_ll(*q) for q in pts], self.surface)
+                              if written else pts)
 
     def _join_floors(self, floors: _t.Sequence[_Key], place: dict) -> None:
         """Two floors of the cut that end on one line a lattice apart share
@@ -787,10 +792,12 @@ class _Weld(RingJogs, RimOffFloor):
             else:
                 return
 
-    def _simple_all(self, name: str, place: dict, before: dict) -> None:
+    def _simple_all(self, name: str, own: _t.Collection[_Key], place: dict, before: dict
+                    ) -> list[_Key]:
         """No ring the cut touched is left folded: what was inserted into one
-        that is goes, then its moves, each named."""
-        keys = {k for i in place for k in self.carriers[i]} | {
+        that is goes, then its moves, each named.  The rings folded even so."""
+        left = []
+        keys = {*own, *(k for i in place for k in self.carriers[i])} | {
             k for new in self.extra.values() for i in new for k in self.carriers.get(i, ())}
         for key in sorted(keys):
             while not self._simple(self.seqs[key], key, True):
@@ -802,7 +809,9 @@ class _Weld(RingJogs, RimOffFloor):
                 if not groups:
                     self._undo(name, moved, place, before)
                 if not groups and not moved:
+                    left.append(key)
                     break
+        return left
 
     def _take_out(self, name: str, edge: tuple[int, int]) -> None:
         new = self.extra.pop(edge)
@@ -819,29 +828,35 @@ class _Weld(RingJogs, RimOffFloor):
         """An inserted vertex beside one of its ring at the same place is that
         one (two lines of one wall end where a map vertex already stands)."""
         new = {i for ids in self.extra.values() for i in ids}
-        same: dict[int, int] = {}
-
-        def at(i: int) -> int:
-            while i in same:
-                i = same[i]
-            return i
         for key in sorted(self.seqs):
             if not new & set(self.seqs[key]):
                 continue
-            for a, b in self.closed_edges(key):
-                a, b = at(a), at(b)
+            edges = self.closed_edges(key)
+            while edges:
+                a, b = edges.pop()
                 i, j = (a, b) if a in new else (b, a)
-                if i != j and i in new and math.dist(self.xy(i), self.xy(j)) <= TOUCH_M:
-                    same[i] = j
+                if i != j and i in new and math.dist(self.xy(i), self.xy(j)) <= TOUCH_M \
+                        and self._fused(i, j):
+                    new.discard(i)
+                    self.rep.inserted -= 1
+                    edges = self.closed_edges(key)
+
+    def _fused(self, i: int, j: int) -> bool:
+        """``i`` taken for ``j`` in every ring, unless that folds one (KMRY: a
+        floor half a metre wide went through one vertex three times)."""
+        got = {}
         for key, ids in self.seqs.items():
-            if not same.keys() & set(ids):
+            if i not in ids:
                 continue
-            got = [at(i) for i in ids]
-            got = [i for k, i in enumerate(got) if k == 0 or i != got[k - 1]]
-            if key[0] != "break" and len(got) > 1 and got[0] == got[-1]:
-                got.pop()
-            self.seqs[key] = got
-        self.rep.inserted -= len(same)
+            ids = [j if x == i else x for x in ids]
+            ids = [x for k, x in enumerate(ids) if k == 0 or x != ids[k - 1]]
+            if key[0] != "break" and len(ids) > 1 and ids[0] == ids[-1]:
+                ids.pop()
+            if self._simple(self.seqs[key], key, True) and not self._simple(ids, key, True):
+                return False
+            got[key] = ids
+        self.seqs.update(got)
+        return True
 
     def result(self) -> GradedSurface:
         self._rim_off_floor()

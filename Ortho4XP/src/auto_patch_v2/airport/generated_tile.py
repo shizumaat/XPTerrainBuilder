@@ -18,8 +18,8 @@ either).  Two rules, both general:
   does the record the write keeps -- a re-applied record is filtered the
   same way;
 * :func:`drop_off_tile_objects` -- defence in depth before the encoder:
-  any ``OBJECT*`` row still outside the tile is left out and counted,
-  never a failure of the whole write.
+  any ``OBJECT*`` row still outside the tile is left out and the write
+  WARNS of it, each row by name; never a failure of the whole write.
 
 Nothing here names an airport.  Build-time impact: one pass over the
 dump's lines, microseconds per chain.
@@ -113,22 +113,26 @@ def for_tile(rec: _t.Mapping, box: "Box | None") -> tuple[dict, dict]:
     return dict(rec, decks=decks, chains=chains), counts
 
 
-def drop_off_tile_objects(text: str, box: "Box | None") -> tuple[str, int]:
-    """``text`` without its ``OBJECT*`` rows outside ``box``, and how many
-    were left out (module doc)."""
+def drop_off_tile_objects(text: str, box: "Box | None") -> tuple[str, list[str]]:
+    """``text`` without its ``OBJECT*`` rows outside ``box``, and each row
+    left out as ``resource at lat,lon`` (module doc)."""
     if box is None:
-        return text, 0
+        return text, []
     keep: list[str] = []
-    gone = 0
+    gone: list[tuple[int, str]] = []
+    defs: list[str] = []
     for ln in text.split("\n"):
         t = ln.split(None, 4)
+        if t and t[0] == "OBJECT_DEF":
+            defs.append(ln.split(None, 1)[-1].strip())
         if len(t) >= 4 and t[0] in _OBJECT_ROWS:
             try:
                 off = not _sg.inside(box, float(t[3]), float(t[2]))
             except ValueError:
                 off = False
             if off:
-                gone += 1
+                gone.append((int(t[1]), f"{float(t[3]):.7f},{float(t[2]):.7f}"))
                 continue
         keep.append(ln)
-    return ("\n".join(keep) if gone else text), gone
+    return ("\n".join(keep) if gone else text), [
+        f"{defs[i] if i < len(defs) else i} at {at}" for i, at in gone]

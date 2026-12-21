@@ -78,13 +78,17 @@ def carry_roles(law: Law) -> frozenset[str]:
 def carries(law: Law, held: _t.Iterable[str]) -> _t.Callable[[_t.Any], bool]:
     """``region -> bool``: is its face carried through the band?  A region of
     a carried role (:func:`carry_roles`), or any part of a building with a
-    pad the airside HOLDS (``held``: the refs of ``Registries.held``)."""
+    pad the airside HOLDS (``held``: the refs of ``Registries.held``), or a
+    face of the pack's authored ground (one height per structure, the tile
+    line through it or not)."""
     from ..law.tables import is_rigid_role
+    from ..model.structures import authored_floor_of
     from ..model.planar import pad_block
     roles = carry_roles(law)
     blocks = frozenset(pad_block(r) for r in held) if roles else frozenset()
-    return lambda r: r.role in roles or (is_rigid_role(law, r.role)
-                                         and pad_block(r.ref) in blocks)
+    return lambda r: (r.role in roles
+                      or is_rigid_role(law, r.role) and pad_block(r.ref) in blocks
+                      or bool(roles) and authored_floor_of(r.ref or "") is not None)
 
 
 def _runway_roles(law: Law) -> frozenset[str]:

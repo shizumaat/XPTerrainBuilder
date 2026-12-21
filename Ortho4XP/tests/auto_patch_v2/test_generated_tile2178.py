@@ -84,8 +84,9 @@ def test_clip_chain_inside_outside_and_through():
 def test_an_object_row_off_the_tile_is_left_out_and_counted():
     text = _dump(17, 59) + "OBJECT_MSL 0 18.2 59.5 30.0 0.0\nOBJECT_AGL 0 17.2 59.5 1.0 0.0\n"
     kept, gone = gt.drop_off_tile_objects(text, (17.0, 59.0, 18.0, 60.0))
-    assert gone == 1 and "18.2 59.5" not in kept and "17.2 59.5" in kept
-    assert gt.drop_off_tile_objects(text, None) == (text, 0)
+    assert gone == ["lib/a.obj at 59.5000000,18.2000000"]
+    assert "18.2 59.5" not in kept and "17.2 59.5" in kept
+    assert gt.drop_off_tile_objects(text, None) == (text, [])
 
 
 def test_the_apt_dat_cut_is_written_once_for_both_tiles(tmp_path):

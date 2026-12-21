@@ -603,6 +603,11 @@ class PlacementPlan:
     #: RULINGS 2026-12-18b (4): the group-integrity card of this tile's G4
     #: write (``airport/group_integrity.check``) -- read off the write
     group_integrity: "_t.Mapping[str, _t.Any] | None" = _dc.field(default=None, compare=False)
+    #: owner 2026-12-20: the pack ships its authored ground
+    #: (``airport/authored_ground``): ``msl_seats`` are its fixed rows at their
+    #: structures' shifts, and the write changes nothing else of the pack (no
+    #: health repair, ``dsf_write``)
+    rows_only: bool = False
 
     # ── views the writers use ───────────────────────────────────────────
     def conversion_indices(self) -> frozenset[int]:
@@ -745,7 +750,8 @@ class PlacementPlan:
                 **({"object_defs": dict(self.object_defs)}
                    if self.object_defs else {}),
                 **({"group_integrity": dict(self.group_integrity)}
-                   if self.group_integrity else {})}
+                   if self.group_integrity else {}),
+                **({"rows_only": True} if self.rows_only else {})}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
@@ -774,7 +780,8 @@ class PlacementPlan:
                    jetway_strips=tuple(dict(j) for j in d.get("jetway_strips", ())),
                    guests=tuple(Split.from_dict(s) for s in d.get("guests", ())),
                    object_defs=d.get("object_defs") or None,
-                   group_integrity=d.get("group_integrity") or None)
+                   group_integrity=d.get("group_integrity") or None,
+                   rows_only=bool(d.get("rows_only", False)))
 
     @classmethod
     def from_json(cls, text: str) -> "PlacementPlan":

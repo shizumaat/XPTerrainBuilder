@@ -324,6 +324,8 @@ _STALE_WORDS = {
     "o4_dem": "the elevation data's content (base raster or airport "
               "insets) or a DEM setting changed",
     "o4_imagery": "the airport's photos changed",
+    "o4_authored_shift": "the airport was built again on other shifts of "
+                         "its authored ground",
 }
 
 
@@ -535,6 +537,19 @@ def auto_patch_stale_inputs(meta: dict, patch_file: str, xp_root: str,
     if osm_row is not None:
         stale.append(("o4_osm",) + osm_row)       # (key, was, now)
 
+    # ── Input 1d: the shifts of the pack's authored ground (2026-12-20) ────
+    # One airport build on another tile recorded other shifts: this tile's
+    # patch and the pack's rows no longer stand on them.
+    shifted = meta.get("authored_shift") or ""
+    if shifted:
+        from auto_patch_v2.airport import authored_ground as _ag
+        from auto_patch_v2.airport.dsf import mod_cache_dir
+        recorded = _ag.recorded_shift(mod_cache_dir(
+            FNAMES.airport_mod_cache_root(), os.path.basename(
+                os.path.dirname(os.path.dirname(str(apt_now or ""))))), icao)
+        if recorded != shifted:
+            stale.append(("o4_authored_shift", shifted, recorded))
+
     # ── Inputs 2-7 ────────────────────────────────────────────────────────
     stamped = meta.get("freshness") or {}
     live = _freshness_stamps_now(tile, xp_root, icao, apt_now, cifp_file,
@@ -582,6 +597,9 @@ def _auto_patch_is_current(auto_patch_file: str, xp_root: str,
        of every OSM feed file the build's loader could read (each feed over
        the 3x3 tiles around the airport, ``osm.feed_witness``), so a
        refreshed, new or deleted extract rebuilds the patch.
+    1d. **the shifts of a pack's authored ground** (2026-12-20) —
+       ``o4_authored_shift``, only on a patch that carries it: the shifts
+       the airport's last build recorded.
     2. **pack DSF(s)** — every DSF the build read from that pack, re-resolved
        and re-stat'ed (``o4_dsf`` / ``o4_dsf_tiles``) BY ITS INPUT IDENTITY:
        the ``<dsf>.anchor_bak`` pristine file where the object stage has

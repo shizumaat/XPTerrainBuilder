@@ -208,8 +208,8 @@ def capture_dem_inputs():
     """The two fields of the capture's ``inputs`` that
     :func:`overlay_refusal` reads, WITHOUT importing the engine (the
     capture's cache redirects must precede that import, lane ``v2padqp``):
-    :func:`capture` takes ``default_inputs()`` bare — the PRODUCTION frame
-    over the engine tree's own ``Elevation_data`` (``planar/__main__.
+    :func:`capture` takes ``default_inputs`` (the X-Plane root apart) — the
+    PRODUCTION frame over the engine tree's own ``Elevation_data`` (``planar/__main__.
     ENGINE_DIR`` is this tool's ``ROOT``).  ``main`` judges the overlay on
     it BEFORE any arm line is printed (issue #420)."""
     import types
@@ -394,10 +394,12 @@ def capture_has_groups(cap: dict) -> bool:
     current capture of it could not be replayed at all.  An empty group
     set is a measurement, not a missing stage; a capture predating 12u
     is still caught by ``partition is None``, which is what actually
-    distinguishes the two."""
+    distinguishes the two.  A pack that ships its authored ground has none
+    by rule (owner 2026-12-20)."""
     ap = cap.get("airport")
-    return (getattr(ap, "partition", None) is not None
-            and getattr(ap, "groups", None) is not None)
+    return getattr(ap, "authored_ground", None) is not None or (
+        getattr(ap, "partition", None) is not None
+        and getattr(ap, "groups", None) is not None)
 
 
 def _placement_override(law, over: dict[str, object]):
@@ -549,147 +551,21 @@ def _rules_override(rules, over: dict[str, object]):
     return rules
 
 
-def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
-            placement: dict[str, object] | None = None,
-            rule: dict[str, object] | None = None,
-            cifp_dir: str | None = None,
-            data_overlay: str | None = None, stage_cache: str = "off",
-            why_miss: bool = False, no_imagery: bool = False,
-            allow_degraded_dem: bool = False, imagery_paths: str = "") -> dict:
-    """THE CAPTURE IS ``pipeline/build.py``'s OWN PRE-SOLVE HALF, WHOLE
-    (owner RULINGS 2026-09-12u, spec §30 (3a)).  Until 12u it ran
-    load → classify → planar and SKIPPED the pack partition and the group
-    derivation ``build.py:288-318`` runs BEFORE classify — so the captured
-    ``Airport`` carried no ``partition`` and no ``groups``, and every
-    replay off it silently solved a DIFFERENT problem: no ``foot_rows``,
-    no ``pad_relief`` targets, no basin bodies.  Scout ``v2unsettled``
-    paid for that trap once (its ``capture2.py``, folded in here): the
-    replay of the shipped LEMD solve could not reproduce the shipped hard
-    set until the partition and the groups were captured with it.  ONE
-    ``ResourceCache`` for the whole capture, and the same objects handed
-    to ``build_planar`` — the pack is read once, as the build reads it.
-
-    THE SHARED-REPO GUARD AND THE LANE-LOCAL CACHE REDIRECTS are armed by
-    the CLI around this call (:func:`_capture_guarded`) through
-    ``harness/build_airport.arm_shared_repo_protection`` — the ONE arming
-    composition (CLAUDE.md; the ``classify_report.py`` precedent, ten
-    corpus files written by an unguarded in-process engine call) — and
-    every capture prints ``[guard] shared repo UNCHANGED``.  It is armed
-    OUTSIDE this function because the redirect must precede the engine
-    imports below (lane ``v2padqp``).
-
-    A CAPTURE WITHOUT THE REDIRECT REFUSES HERE (#64): a direct caller of
-    this function — or a CLI path that forgot the wrapper — would read and
-    WRITE the shared ``Airport_mod_cache`` (``o4_dsf_object_positions_*``,
-    the DSFTool dump a subprocess writes where no Python guard can see).
-    :func:`require_capture_isolation` asks the engine's OWN accessors, so a
-    redirect the engine would ignore reads as absent.
-
-    ``stage_cache`` (issue #844): ``"off"`` (default), ``"write"``
-    (``--stage-cache``) or ``"read"`` (``--replay-cache``) — see
-    ``tools/replay_stage_cache.py``.  Returns the capture's dict; with
-    ``out=None`` nothing is pickled (the read-only replay's front half)."""
-    require_capture_isolation()
+def _pack_half(icao: str, airport, law, inputs, t: float) -> tuple:
+    """``(airport, ResourceCache, pack objects, report)``: the pack stage of
+    :func:`capture`, begun at ``t``.  A pack that ships its authored ground
+    takes the build's own ``pipeline/build.pack_stage`` (nothing of it is
+    read or partitioned)."""
+    if airport.authored_ground is not None:
+        from auto_patch_v2.pipeline.build import pack_stage
+        ps = pack_stage(icao, airport, law, inputs, None)
+        return ps["airport"], ps["ocache"], ps["objects"], ps["report"]
     from auto_patch_v2.airport.frame_entry import quantum as _fe_quantum
-    from auto_patch_v2.airport.load import load_with_report
     from auto_patch_v2.airport.obj8 import ResourceCache as _RCache
     from auto_patch_v2.airport.pack_partition import partition_pack as _partition_pack
-    from auto_patch_v2.classify import load_rules
-    from auto_patch_v2.law import Law
     from auto_patch_v2.law.tables import group_span_max_m as _span_max
-    from auto_patch_v2.pipeline.__main__ import default_inputs
     from auto_patch_v2.planar.basins import read_objects as _read_objects
     from auto_patch_v2.planar.group import derive as _derive_groups
-    law = Law.for_airport(icao)
-    if placement:
-        law, _kw = _placement_override(law, placement)
-        print(f"[{icao}] CAPTURE ARM [placement] {_kw}")
-    inputs = default_inputs()
-    if allow_degraded_dem:
-        # the harness's --allow-degraded-dem, as a capture arm: a provider
-        # that has never answered (an outage) is measured KNOWINGLY in the
-        # frame the build falls back to; authorises NO write (#2038)
-        inputs = _dc.replace(inputs, allow_degraded_dem=True)
-        print(f"[{icao}] CAPTURE ARM allow_degraded_dem=True")
-    if no_imagery:
-        # #1359 the witness's OFF arm: no airport photos, every imagery vote
-        # abstains (today's law at every question the imagery decides)
-        inputs = _dc.replace(inputs, imagery_paths=(), imagery_scenery_dir="")
-    elif imagery_paths:
-        # THE APP'S PHOTOS: the airport orthophotos an app build passes as
-        # ``Inputs.imagery_paths`` (``O4_Imagery_Prefetch.cached_airport_
-        # imagery``), a JSON list — a classify read the imagery decides is
-        # reproduced only with the photos the failing build read
-        _paths = tuple(json.loads(Path(imagery_paths).read_text(encoding="utf-8")))
-        inputs = _dc.replace(inputs, imagery_paths=_paths)
-        print(f"[{icao}] CAPTURE ARM {len(_paths)} airport photo(s) from {imagery_paths}")
-    # THE LANE-LOCAL DATA OVERLAY (issue #156), BEFORE any other input
-    # override: the corpus dirs the overlay provides are read from it,
-    # every other input stays on the shared corpus, and the frame is
-    # pickled WITH the capture below so a replay can never mistake this
-    # for a shared-corpus read.  Read-side only — the shared-repo write
-    # guard armed by :func:`_capture_guarded` stays armed.
-    _overlay = resolve_data_overlay(data_overlay)
-    _why_not = overlay_refusal(inputs, _overlay)
-    if _why_not:
-        raise SystemExit(_why_not)
-    inputs, _overlay = arm_data_overlay(inputs, _overlay)
-    print(overlay_line(icao, _overlay))
-    if mod_cache_root:
-        # AN EXPLICIT OVERRIDE ONLY (lane ``v2roadcap2``, RULINGS
-        # 2026-09-13ab).  ``default_inputs`` now resolves the root through
-        # ``O4_File_Names.airport_mod_cache_root``, so the harness's
-        # copy-on-write overlay already arrives in ``inputs`` via
-        # ``O4_AIRPORT_MOD_CACHE_DIR``; this flag names a root the
-        # environment does not.
-        inputs = _dc.replace(inputs, mod_cache_root=mod_cache_root)
-    if cifp_dir is not None:
-        # CAPTURE ARM (issue #129): read CIFP from this directory instead of
-        # the cfg's — an EMPTY directory is the "no CIFP" airport, without
-        # touching the real X-Plane install.
-        inputs = _dc.replace(inputs, cifp_dir=cifp_dir)
-        print(f"[{icao}] CAPTURE ARM cifp_dir={cifp_dir!r}")
-    # THE PRISTINE-DUMP HALF, THE BUILD ENTRY'S OWN IMPLEMENTATION
-    # (``auto_patch.engine_v2.fresh_pack_dump``, public since lane
-    # ``v2zerocrater``).  v2's read frame is the ``.dsf.anchor_bak`` and
-    # v2 never runs DSFTool itself, so without this a capture of an
-    # airport whose pack the object stage has written refuses at
-    # ``airport/load.py:289`` — KCLT has never had such a dump (13y).  The
-    # dump lands in whatever root was just resolved, which is lane-local
-    # whenever an overlay is armed.
-    try:
-        from auto_patch.engine_v2 import airport_tiles as _apt_tiles
-        from auto_patch.engine_v2 import fresh_pack_dumps as _fresh_dumps
-        _harness = str(ROOT / "tools" / "harness")
-        if _harness not in sys.path:
-            sys.path.insert(0, _harness)
-        from build_airport import resolve_tile_for as _resolve_tile
-        _tile = _resolve_tile(icao, ROOT)
-        if _tile is not None:
-            # #1645: every tile the airport touches, as the build reads
-            _dumps = _fresh_dumps(inputs.xplane_root, icao,
-                                  _apt_tiles(inputs.xplane_root, icao, *_tile))
-            if _dumps:
-                inputs = _dc.replace(inputs, dsf_dump_path=_dumps)
-                for _dump in _dumps.values():
-                    print(f"  pack DSF dump (pristine read frame): {_dump}")
-    except Exception as exc:                # the load stage refuses loudly
-        print(f"  pack dump refresh skipped for {icao}: {exc}")
-    t = time.perf_counter()
-    airport, _lrep = load_with_report(icao, inputs, law)
-    import O4_File_Names as _FN
-    from auto_patch_v2.airport.load import footprint_warning as _fp_warning
-    if _fp_warning(_lrep):
-        print(f"[{icao}] {_fp_warning(_lrep)}")
-    _lost = lost_footprints(_lrep.footprints_missing, airport.pack.name,
-                            _FN.airport_mod_cache_root())
-    if _lost:
-        raise SystemExit(
-            f"[{icao}] REFUSED: the building footprints of {len(_lost)} pack tile(s) are not "
-            f"under the cache folder this capture reads ({inputs.mod_cache_root}): "
-            + ", ".join(os.path.basename(p) for p in _lost)
-            + " -- their buildings would be missing; copy the pack's "
-              "o4_object_footprints_*.cache there, or leave out --mod-cache-root")
     # THE PACK PARTITION AND THE GROUPS (build.py:288-318, verbatim in
     # kind — the pad law's bodies, feet and abutments, and the feasibility
     # verdict priced against the DEM's own fall, RULINGS 09-11j / 09-11q).
@@ -803,6 +679,148 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
           f"bodies {_groups.counts['bodies']}  groups {_groups.counts['groups']}  "
           f"relief {_groups.counts['relief_bodies']}  "
           f"infeasible {_groups.counts['infeasible']}")
+    return airport, ocache, pack_objects, pack_report
+
+
+def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
+            placement: dict[str, object] | None = None,
+            rule: dict[str, object] | None = None,
+            cifp_dir: str | None = None,
+            data_overlay: str | None = None, stage_cache: str = "off",
+            why_miss: bool = False, no_imagery: bool = False,
+            allow_degraded_dem: bool = False, imagery_paths: str = "") -> dict:
+    """THE CAPTURE IS ``pipeline/build.py``'s OWN PRE-SOLVE HALF, WHOLE
+    (owner RULINGS 2026-09-12u, spec §30 (3a)).  Until 12u it ran
+    load → classify → planar and SKIPPED the pack partition and the group
+    derivation ``build.py:288-318`` runs BEFORE classify — so the captured
+    ``Airport`` carried no ``partition`` and no ``groups``, and every
+    replay off it silently solved a DIFFERENT problem: no ``foot_rows``,
+    no ``pad_relief`` targets, no basin bodies.  Scout ``v2unsettled``
+    paid for that trap once (its ``capture2.py``, folded in here): the
+    replay of the shipped LEMD solve could not reproduce the shipped hard
+    set until the partition and the groups were captured with it.  ONE
+    ``ResourceCache`` for the whole capture, and the same objects handed
+    to ``build_planar`` — the pack is read once, as the build reads it.
+
+    THE SHARED-REPO GUARD AND THE LANE-LOCAL CACHE REDIRECTS are armed by
+    the CLI around this call (:func:`_capture_guarded`) through
+    ``harness/build_airport.arm_shared_repo_protection`` — the ONE arming
+    composition (CLAUDE.md; the ``classify_report.py`` precedent, ten
+    corpus files written by an unguarded in-process engine call) — and
+    every capture prints ``[guard] shared repo UNCHANGED``.  It is armed
+    OUTSIDE this function because the redirect must precede the engine
+    imports below (lane ``v2padqp``).
+
+    A CAPTURE WITHOUT THE REDIRECT REFUSES HERE (#64): a direct caller of
+    this function — or a CLI path that forgot the wrapper — would read and
+    WRITE the shared ``Airport_mod_cache`` (``o4_dsf_object_positions_*``,
+    the DSFTool dump a subprocess writes where no Python guard can see).
+    :func:`require_capture_isolation` asks the engine's OWN accessors, so a
+    redirect the engine would ignore reads as absent.
+
+    ``stage_cache`` (issue #844): ``"off"`` (default), ``"write"``
+    (``--stage-cache``) or ``"read"`` (``--replay-cache``) — see
+    ``tools/replay_stage_cache.py``.  Returns the capture's dict; with
+    ``out=None`` nothing is pickled (the read-only replay's front half)."""
+    require_capture_isolation()
+    from auto_patch_v2.airport.load import load_with_report
+    from auto_patch_v2.classify import load_rules
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.pipeline.__main__ import default_inputs
+    law = Law.for_airport(icao)
+    if placement:
+        law, _kw = _placement_override(law, placement)
+        print(f"[{icao}] CAPTURE ARM [placement] {_kw}")
+    # ``XPLANE_ROOT``: another install (a view of test packs), the harness's
+    # own switch; unset, the configured one
+    inputs = default_inputs(os.environ.get("XPLANE_ROOT") or None)
+    print(f"[{icao}] X-Plane root: {inputs.xplane_root}")
+    if allow_degraded_dem:
+        # the harness's --allow-degraded-dem, as a capture arm: a provider
+        # that has never answered (an outage) is measured KNOWINGLY in the
+        # frame the build falls back to; authorises NO write (#2038)
+        inputs = _dc.replace(inputs, allow_degraded_dem=True)
+        print(f"[{icao}] CAPTURE ARM allow_degraded_dem=True")
+    if no_imagery:
+        # #1359 the witness's OFF arm: no airport photos, every imagery vote
+        # abstains (today's law at every question the imagery decides)
+        inputs = _dc.replace(inputs, imagery_paths=(), imagery_scenery_dir="")
+    elif imagery_paths:
+        # THE APP'S PHOTOS: the airport orthophotos an app build passes as
+        # ``Inputs.imagery_paths`` (``O4_Imagery_Prefetch.cached_airport_
+        # imagery``), a JSON list — a classify read the imagery decides is
+        # reproduced only with the photos the failing build read
+        _paths = tuple(json.loads(Path(imagery_paths).read_text(encoding="utf-8")))
+        inputs = _dc.replace(inputs, imagery_paths=_paths)
+        print(f"[{icao}] CAPTURE ARM {len(_paths)} airport photo(s) from {imagery_paths}")
+    # THE LANE-LOCAL DATA OVERLAY (issue #156), BEFORE any other input
+    # override: the corpus dirs the overlay provides are read from it,
+    # every other input stays on the shared corpus, and the frame is
+    # pickled WITH the capture below so a replay can never mistake this
+    # for a shared-corpus read.  Read-side only — the shared-repo write
+    # guard armed by :func:`_capture_guarded` stays armed.
+    _overlay = resolve_data_overlay(data_overlay)
+    _why_not = overlay_refusal(inputs, _overlay)
+    if _why_not:
+        raise SystemExit(_why_not)
+    inputs, _overlay = arm_data_overlay(inputs, _overlay)
+    print(overlay_line(icao, _overlay))
+    if mod_cache_root:
+        # AN EXPLICIT OVERRIDE ONLY (lane ``v2roadcap2``, RULINGS
+        # 2026-09-13ab).  ``default_inputs`` now resolves the root through
+        # ``O4_File_Names.airport_mod_cache_root``, so the harness's
+        # copy-on-write overlay already arrives in ``inputs`` via
+        # ``O4_AIRPORT_MOD_CACHE_DIR``; this flag names a root the
+        # environment does not.
+        inputs = _dc.replace(inputs, mod_cache_root=mod_cache_root)
+    if cifp_dir is not None:
+        # CAPTURE ARM (issue #129): read CIFP from this directory instead of
+        # the cfg's — an EMPTY directory is the "no CIFP" airport, without
+        # touching the real X-Plane install.
+        inputs = _dc.replace(inputs, cifp_dir=cifp_dir)
+        print(f"[{icao}] CAPTURE ARM cifp_dir={cifp_dir!r}")
+    # THE PRISTINE-DUMP HALF, THE BUILD ENTRY'S OWN IMPLEMENTATION
+    # (``auto_patch.engine_v2.fresh_pack_dump``, public since lane
+    # ``v2zerocrater``).  v2's read frame is the ``.dsf.anchor_bak`` and
+    # v2 never runs DSFTool itself, so without this a capture of an
+    # airport whose pack the object stage has written refuses at
+    # ``airport/load.py:289`` — KCLT has never had such a dump (13y).  The
+    # dump lands in whatever root was just resolved, which is lane-local
+    # whenever an overlay is armed.
+    try:
+        from auto_patch.engine_v2 import airport_tiles as _apt_tiles
+        from auto_patch.engine_v2 import fresh_pack_dumps as _fresh_dumps
+        _harness = str(ROOT / "tools" / "harness")
+        if _harness not in sys.path:
+            sys.path.insert(0, _harness)
+        from build_airport import resolve_tile_for as _resolve_tile
+        _tile = _resolve_tile(icao, ROOT)
+        if _tile is not None:
+            # #1645: every tile the airport touches, as the build reads
+            _dumps = _fresh_dumps(inputs.xplane_root, icao,
+                                  _apt_tiles(inputs.xplane_root, icao, *_tile))
+            if _dumps:
+                inputs = _dc.replace(inputs, dsf_dump_path=_dumps)
+                for _dump in _dumps.values():
+                    print(f"  pack DSF dump (pristine read frame): {_dump}")
+    except Exception as exc:                # the load stage refuses loudly
+        print(f"  pack dump refresh skipped for {icao}: {exc}")
+    t = time.perf_counter()
+    airport, _lrep = load_with_report(icao, inputs, law)
+    import O4_File_Names as _FN
+    from auto_patch_v2.airport.load import footprint_warning as _fp_warning
+    if _fp_warning(_lrep):
+        print(f"[{icao}] {_fp_warning(_lrep)}")
+    _lost = lost_footprints(_lrep.footprints_missing, airport.pack.name,
+                            _FN.airport_mod_cache_root())
+    if _lost:
+        raise SystemExit(
+            f"[{icao}] REFUSED: the building footprints of {len(_lost)} pack tile(s) are not "
+            f"under the cache folder this capture reads ({inputs.mod_cache_root}): "
+            + ", ".join(os.path.basename(p) for p in _lost)
+            + " -- their buildings would be missing; copy the pack's "
+              "o4_object_footprints_*.cache there, or leave out --mod-cache-root")
+    airport, ocache, pack_objects, pack_report = _pack_half(icao, airport, law, inputs, t)
     _rules = load_rules()
     if rule:
         _rules = _rules_override(_rules, rule)
@@ -1321,6 +1339,15 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     from auto_patch_v2.constraints.pad_warning import warnings_of
     for _w in warnings_of(pub.get("platforms")):
         print(f"[{icao}] WARNED: {_w}")
+    # the pack's authored ground, as ``pipeline/emit_stage`` publishes it
+    from auto_patch_v2.constraints import authored_ground as _authored
+    _ag = _authored.record(pm, sol.z, law, airport.frame.transformers()[1],
+                           airport.threshold_moves)
+    if _ag is not None:
+        pub["authored_ground"] = _ag
+        print(f"    [{icao}] {_authored.said(_ag)}")
+        for _w in _authored.lines(_ag):
+            print(f"[{icao}] WARNED: {_w}")
     from auto_patch_v2.geom.water_level import shore_edge_records
     pub["shore_edges"] = shore_edge_records(airport.dem, shore)
     from auto_patch_v2.pipeline.publication import gap_pieces
@@ -2615,6 +2642,13 @@ def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
         # and the override would be silently inert, so it refuses.
         law, _kw = _placement_override(law, placement)
         print(f"[{icao}] REPLAY ARM [placement] {_kw}")
+    if getattr(airport, "authored_ground", None) is not None:
+        # nothing of the pack is read or re-derived: the build's own stage
+        from auto_patch_v2.pipeline.build import pack_stage as _pack_stage
+        _ps = _pack_stage(icao, airport, law, inputs, None)
+        return {"icao": icao, "airport": _ps["airport"], "cl": cl, "pm": pm, "stage": stage,
+                "inputs": inputs, "overlay": _overlay, "law": law, "t0": time.perf_counter(),
+                "ocache": _ps["ocache"], "objs": _ps["objects"], "orep": _ps["report"]}
     # A CAPTURE PREDATING §46's INPUT QUANTUM says so (spec §46 (8)): its
     # Frame carries no ``input_quantum_m``, so every ENTRY projection in
     # the replay (the pack's rings and feet — the load stage is already
@@ -3031,6 +3065,12 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             A tree that predates a channel simply does not have it: the import
             is asked for, never assumed, so an OLD capture and an OLD tree still
             replay."""
+            # owner 2026-12-20: the pack's authored ground at its shifts, and
+            # the thresholds those moved, before any channel reads the map
+            nonlocal airport
+            if airport.authored_ground is not None and m.authored_shift is None:
+                from auto_patch_v2.pipeline.prefix import authored_shifts
+                m, airport = authored_shifts(m, law, airport, inputs.mod_cache_root, print)
             m = with_runway_chord(m, law, airport, fill_roles=chord_fill)
             # §50.4 THE ONE LOUD LINE (owner RULINGS 2026-09-18d (3)): the
             # replay prints exactly what the build prints, from the SAME

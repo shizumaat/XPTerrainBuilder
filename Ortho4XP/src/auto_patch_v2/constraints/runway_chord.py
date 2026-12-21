@@ -699,6 +699,21 @@ def _crossing_pin_map(pm: PlanarMap, law: Law, airport: Airport, vw,
     return {v: (z, x) for v, (_d, z, x) in best.items()}
 
 
+def fitted_chords(pm: PlanarMap, law: Law, airport: Airport,
+                  straight: "dict[str, _Chord] | None" = None
+                  ) -> tuple[dict[str, "_Chord"], list[Crossing]]:
+    """Every runway's target profile through all its control points, and the
+    crossings.  THE NEAREST-THRESHOLD CROSSING NODE (RULINGS 2026-09-09z
+    (1)): the governing runway's chord is UNCHANGED across the crossing;
+    every other runway's is RE-FIT piecewise through the node.  §38 (2): the
+    tile-seam pins and the deck end lines are control points too."""
+    if straight is None:
+        straight, _n = _chords(pm, law, airport)
+    crossings = runway_crossings(pm, law, airport, straight)
+    return _with_anchor_knots(_with_seam_knots(_with_knots(straight, crossings), pm, law),
+                              pm, law), crossings
+
+
 def runway_chord_targets(pm: PlanarMap, law: Law, airport: Airport,
                          report: ChordReport | None = None, *,
                          fill_roles: tuple[str, ...] = (),
@@ -719,13 +734,7 @@ def runway_chord_targets(pm: PlanarMap, law: Law, airport: Airport,
     crown = law.tables.common.runway_crown_transverse
     half_of = {rw.id: rw.width_m / 2.0 for rw in airport.runways}
     straight, n_without = _chords(pm, law, airport)
-    # THE NEAREST-THRESHOLD CROSSING NODE (RULINGS 2026-09-09z (1)): the
-    # governing runway's chord is UNCHANGED across the crossing; every other
-    # runway's is RE-FIT piecewise through the node.
-    crossings = runway_crossings(pm, law, airport, straight)
-    # §38 (2): the crossing nodes AND the tile-seam pins are control points
-    chords = _with_anchor_knots(_with_seam_knots(_with_knots(straight, crossings), pm, law),
-                                pm, law)
+    chords, crossings = fitted_chords(pm, law, airport, straight)
     if report is not None:
         kinds = [c.kind for c in chords.values()]
         report["window_m"] = round(float(

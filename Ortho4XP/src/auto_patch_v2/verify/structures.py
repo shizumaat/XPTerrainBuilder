@@ -21,9 +21,7 @@ from __future__ import annotations
 import math
 
 from ..constraints.geometry import principal_axis
-from ..law.tables import zone2_half_width_m
 from ..model.structures import deck_z_on_faces
-from .runway_witness import published_status
 from .frame import Patch, Row, Shape, row
 from .nearest import FirstNearest
 from ..geom.union_find import find_root
@@ -69,61 +67,41 @@ def _seg_dist(px: float, py: float, a: tuple[float, float], b: tuple[float, floa
     return math.hypot(px - (a[0] + t * vx), py - (a[1] + t * vy))
 
 
-def _inside(px: float, py: float, ring) -> bool:
-    n = len(ring)
-    inside = False
-    j = n - 1
-    for i in range(n):
-        xi, yi = ring[i]
-        xj, yj = ring[j]
-        if (yi > py) != (yj > py) and px < (xj - xi) * (py - yi) / ((yj - yi) or 1e-18) + xi:
-            inside = not inside
-        j = i
-    return inside
-
-
 # ── the law family ───────────────────────────────────────────────────────
 
 def wall_in_runway_strip(p: Patch) -> list[Row]:
     """Every structure RIM vertex (the ``structure_rim`` feature ways —
     the void's at-grade edge, in place of the retired ``retaining_wall``
-    band) inside a runway-family ring's strip keep-out
-    (``zones.adjacent_ground`` runway half width for the runway's code;
-    RULINGS 2026-08-21d, ``retaining_wall.in_runway_strip = false``) is
-    a row; the family's roles stay the register's."""
-    law = p.law
-    runways = [sh for sh in p.shapes if sh.role in ("runway", "runway_crossing")]
-    walls = _rims(p) + [sh for sh in p.shapes if sh.role == "retaining_wall"]
-    if not runways or not walls:
-        return []
-    out: list[Row] = []
-    # the half-width by the runway's published instrument status (#811)
-    rows = p.publication.get("runway_axes")
-    status = {r.ref: published_status(rows, r.ref) for r in runways}
-    # owner RULINGS 2026-10-26k: a pack portal's own cut may stand there
-    from shapely.geometry import Point
+    band) inside a runway's strip or safety area is a row (RULINGS
+    2026-08-21d, ``retaining_wall.in_runway_strip = false``); the family's
+    roles stay the register's.  The footprint is ``verify/strips.groups``',
+    the census's own: the strip's half-width is a CENTRELINE figure (RULINGS
+    2026-10-15c (1)); read from the runway's edge it was wider by half the
+    runway (MEASURED KMRY: 89 rows, every wall 82.8 m or more from the
+    centreline of a strip 76.2 m to a side)."""
+    from shapely.geometry import Point, Polygon
 
     from .keepout import portal_cut_regions, weld_tol_m
+    from .strips import groups
+    walls = _rims(p) + [sh for sh in p.shapes if sh.role == "retaining_wall"]
+    runway = {sh.ref: sh for sh in reversed(p.shapes) if sh.role == "runway"}
+    if not runway or not walls:
+        return []
+    strips = [(runway[ref], Polygon(ring)) for ref, rings, *_rest in groups(p, with_ref=True)
+              for ring in rings]
+    out: list[Row] = []
+    # owner RULINGS 2026-10-26k: a pack portal's own cut may stand there
     portal, tol = portal_cut_regions(p), weld_tol_m(p)
     for w in walls:
         for k, (x, y) in enumerate(w.xy):
-            if portal and any(g.distance(Point(x, y)) <= tol for g in portal):
+            at = Point(x, y)
+            r, deep = max(((r, q.exterior.distance(at)) for r, q in strips if q.contains(at)),
+                          key=lambda s: s[1], default=(None, 0.0))
+            if r is None or any(g.distance(at) <= tol for g in portal or ()):
                 continue
-            for r in runways:
-                hw = zone2_half_width_m(law, "runway", r.code_number, r.code_letter,
-                                        status[r.ref])
-                if not hw:
-                    continue
-                if _inside(x, y, r.xy):
-                    d = 0.0
-                else:
-                    n = len(r.xy)
-                    d = min(_seg_dist(x, y, r.xy[i], r.xy[(i + 1) % n]) for i in range(n))
-                if d <= hw:
-                    out.append(row("wall_in_runway_strip", ("retaining_wall", r.role),
-                                   "airside", hw - d, None, None, d, (x, y), (x, y),
-                                   w.key, r.key, lat=p.ll[w.ids[k]][0], lon=p.ll[w.ids[k]][1]))
-                    break
+            out.append(row("wall_in_runway_strip", ("retaining_wall", r.role), "airside",
+                           deep, None, None, deep, (x, y), (x, y),
+                           w.key, r.key, lat=p.ll[w.ids[k]][0], lon=p.ll[w.ids[k]][1]))
     return out
 
 

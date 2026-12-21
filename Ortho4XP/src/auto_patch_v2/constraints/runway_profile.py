@@ -573,6 +573,7 @@ _CASE_RULING = {
     CASE_GROUND: "RULINGS 2026-10-28m apt.dat end yields to the survey ground",
     CASE_TOUCHING: "RULINGS 2026-11-10b (2) apt.dat runway takes its touching survey's level",
     "water_deck": "#2156 the runway leaves its deck over water at the plate's top",
+    "authored_ground": "RULINGS 2026-12-20a the pack's ground ranks above the threshold",
     "crosscheck": "RULINGS 2026-10-25a / 26a cross-check source",
 }
 

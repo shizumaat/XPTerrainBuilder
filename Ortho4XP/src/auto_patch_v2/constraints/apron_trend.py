@@ -57,7 +57,7 @@ from ..geom.diameter import plan_diameter as _diameter_m
 from .runway_chord import dem_degraded
 from .surface_trend import cell_samples, surface_trend_of
 from ..law import Law
-from ..law.tables import airside_stage_roles, apron_roles
+from ..law.tables import airside_stage_roles, apron_roles, role_cap
 from ..model.airport import Airport
 from ..model.islands import courtyard_faces
 from ..model.planar import PlanarMap
@@ -139,16 +139,44 @@ def _dem_many(airport: Airport, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
 
 def _dry(pm: PlanarMap, airport: Airport):
     """The DEM reader of the cells: no value under a deck over water (#2156:
-    the sea under the pier beside an apron is not its ground)."""
-    decks = getattr(pm, "water_decks", ()) or ()
-    if not decks:
-        return lambda a, b: _dem_many(airport, a, b)
+    the sea under the pier beside an apron is not its ground), nor inside a
+    shape of the pack's authored ground."""
     import shapely
-    plan = shapely.union_all([shapely.Polygon(d.ring) for d in decks])
+    ground = getattr(pm, "authored_ground", None)
+    decks = [shapely.Polygon(d.ring) for d in getattr(pm, "water_decks", ()) or ()]
+    if not decks and ground is None:
+        return lambda a, b: _dem_many(airport, a, b)
+    plan = shapely.union_all(decks + ([] if ground is None else [ground.plan]))
+    shapely.prepare(plan)
 
     def z(a, b) -> np.ndarray:
         return np.where(shapely.contains_xy(plan, a, b), np.nan, _dem_many(airport, a, b))
     return z
+
+
+def _back_to_trend(pm: PlanarMap, law: Law):
+    """``fit(vs, xy, vals)``: a body's trend bent to the airside contacts of
+    the pack's authored ground standing on it -- each contact's whole height
+    off the trend at the contact, back on the trend where half the apron's
+    own grade has made it up (the taxi chain's rule at a landfall,
+    ``taxi_trend._landfall_pins``); ``None`` without one."""
+    if getattr(pm, "authored_shift", None) is None:
+        return None
+    top = {v: float(t) for a in pm.deck_anchors if a.absolute
+           for v, t in zip(a.stations, a.station_tops, strict=True)}
+    grade = 0.5 * min(float(c.longitudinal) for r in sorted(apron_roles(law))
+                      if (c := role_cap(law, r)) is not None and c.longitudinal)
+
+    def fit(vs, xy, vals):
+        at = [(k, top[v]) for k, v in enumerate(vs) if v in top]
+        if not at:
+            return vals
+        from scipy.spatial import cKDTree
+        i = [k for k, _t0 in at]
+        off = np.array([t for _k, t in at]) - vals[i]
+        d, j = cKDTree(xy[i]).query(xy)
+        return vals + np.sign(off[j]) * np.maximum(0.0, np.abs(off[j]) - grade * d)
+    return fit
 
 
 def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
@@ -196,7 +224,8 @@ def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
         if f.role in air_roles:
             for ring in (f.ring, *f.holes):
                 air_v.update(pm.ring_vertices(ring))
-    over = getattr(pm, "water_decks", ()) or ()
+    over = getattr(pm, "water_decks", ()) or getattr(pm, "authored_ground", None) is not None
+    back = _back_to_trend(pm, law)
     passes = [(vs, None) for vs in _apron_bodies(pm, law, air_roles)]
     passes += [(vs, air_v) for vs in bodies]
     for vs, skip in passes:
@@ -228,6 +257,8 @@ def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
             continue
         n_samples += tr.samples
         vals = tr.at(xy[:, 0], xy[:, 1])
+        if back is not None:
+            vals = back(vs, xy, vals)
         n = 0
         for v, t, dem in zip(vs, vals, z):
             if not _math.isfinite(float(t)):

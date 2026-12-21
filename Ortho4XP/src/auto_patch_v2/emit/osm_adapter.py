@@ -239,6 +239,9 @@ SIDECAR_KEYS: tuple[str, ...] = (
     # #2090 A5: the AGP groups' published datum (``constraints/agp_level.
     # published_groups``; the graded surface's provenance carries the same)
     "agp_groups",
+    # owner 2026-12-20: a pack's authored ground, its structures' shifts and
+    # what is off them (``constraints/authored_ground.record``)
+    "authored_ground",
     # §16g (10) (12) (2) (Fable 2026-09-16; RULINGS 2026-09-16b):
     # ``[lat, lon, "minted"|"deleted"]`` per airside node the PAD STAGE
     # added to or removed from the arrangement's airside cells.  The

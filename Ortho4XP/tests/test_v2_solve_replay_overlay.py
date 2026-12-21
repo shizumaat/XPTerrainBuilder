@@ -340,15 +340,16 @@ def test_the_default_shared_repo_is_the_guards(R, tmp_path, monkeypatch):
 
 def test_capture_dem_inputs_is_what_the_capture_reads():
     """``main`` judges the overlay on :func:`capture_dem_inputs` without
-    importing the engine; it must be what :func:`capture`'s bare
-    ``default_inputs()`` resolves: the production frame over the engine
+    importing the engine; it must be what :func:`capture`'s ``default_inputs``
+    resolves (the X-Plane root apart, which names the packs): the production frame over the engine
     tree's own ``Elevation_data`` (``planar/__main__.ENGINE_DIR``)."""
     import inspect
     R = _load()
     got = R.capture_dem_inputs()
     assert got.dem_frame == "production"
     assert got.elevation_root == str(ROOT / "Elevation_data")
-    assert "    inputs = default_inputs()\n" in inspect.getsource(R.capture)
+    bare = "    inputs = default_inputs(os.environ.get(\"XPLANE_ROOT\") or None)\n"
+    assert bare in inspect.getsource(R.capture)
     planar_main = ROOT / "src" / "auto_patch_v2" / "planar" / "__main__.py"
     src = planar_main.read_text(encoding="utf-8")
     assert "ENGINE_DIR = Path(__file__).resolve().parents[3]" in src

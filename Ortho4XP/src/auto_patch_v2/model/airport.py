@@ -603,12 +603,16 @@ class Airport:
     #: ground under it is drawn to its surface (``constraints/
     #: terrain_shaped``).  Empty = none (or a capture written before them).
     terrain_decks: tuple = ()
-    #: owner 2026-12-16 (the MSFS port): THE PACK'S AUTHORED GROUND
-    #: (``airport/authored_ground.Ground``: its shipped terraforming, in
-    #: lon/lat), else ``None``.  The DEM already carries it; the patch
-    #: vertices inside a feature's core are drawn to it
-    #: (``constraints/authored_ground``).
+    #: owner 2026-12-20: THE PACK'S AUTHORED GROUND
+    #: (``geom.authored_ground.Ground``, schema 2), else ``None``.  With it
+    #: no object of the pack is read or seated and we build no bridge,
+    #: tunnel or cut of our own: the file's shapes are the ground there,
+    #: each structure moved by ONE height (``constraints/authored_ground``).
     authored_ground: _t.Any = None
+    #: owner RULINGS 2026-12-20a: THE THRESHOLDS MOVED so that ground can be
+    #: met within law, ``(runway, end, metres)``; the moved heights are the
+    #: ends' own (``RunwayEnd.threshold_elev_m``)
+    threshold_moves: tuple = ()
     #: owner RULINGS 2026-11-13i (#2036 (c), #2040): THE TERRAIN MODELS'
     #: ORIGIN SETS, one ``(placement id, def path, terrain_model.
     #: TerrainModel, authored lift)`` per row, recognised on the pack

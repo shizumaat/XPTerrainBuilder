@@ -913,12 +913,14 @@ def test_every_warning_print_of_a_step_module_is_in_the_census():
     # its own (#1362), published by the auto-patch driver per airport;
     # and the pack objects the object stage did not fit (#2186), published
     # by ``O4_Object_Stage`` per airport; and a built tile the World pack
-    # refused (#2226), noted after the build by ``world_publish_failed``
+    # refused (#2226), noted after the build by ``world_publish_failed``;
+    # and a patch ring the mesh cannot take, an ERROR of ``include_patches``
     degraded = {c for c, e in FAIL.CATALOGUE.items()
                 if e.severity == "degraded"}
     assert degraded - census_codes == {"pack_restore_unproven",
                                        "pack_ground_no_mesh",
                                        "pack_objects_not_fitted",
+                                       "patch_ring_dropped",
                                        "airport_pack_unmounted",
                                        "scenery_hidden_by_mesh",
                                        "scenery_hides_mesh",

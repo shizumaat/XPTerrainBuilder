@@ -250,6 +250,7 @@ def fresh_pack_dump(xplane_root: str, icao: str, lat: int, lon: int) -> str | No
         dsf_path = pristine_dsf_path(live_dsf)
         if not os.path.isfile(dsf_path):
             return None
+        from auto_patch_v2.airport.authored_ground import digest as _ag_digest
         from O4_DSFTool import DsfToolError
     except Exception as exc:                # the load stage will refuse loudly
         import logging
@@ -265,7 +266,8 @@ def fresh_pack_dump(xplane_root: str, icao: str, lat: int, lon: int) -> str | No
     try:
         dump = _DSFR.ensure_dsf_text_path(dsf_path, cache_dir,
                                           raise_on_failure=True)
-        if dump:
+        # (no object is read of a pack that ships its authored ground)
+        if dump and not _ag_digest(sel.root):
             fresh_object_footprints(dsf_path, cache_dir, xplane_root)
         if getattr(sel, "pages_from", ""):   # #1630: the pages' pack (Global Airports)
             fresh_dumps([sel.pages_root], lat, lon)

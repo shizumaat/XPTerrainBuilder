@@ -3607,10 +3607,33 @@ def package_footprint_pack_names(bounding_box_wgs84):
             relative = os.path.relpath(dsf_path, custom_scenery_directory)
             head = relative.split(os.sep)[0]
             if head and head not in (os.pardir, os.curdir):
-                names.add(head)
+                # a pack shipping its authored ground is named with the
+                # file's digest: its footprints are the file's
+                ground = _authored_ground_digest(
+                    os.path.join(custom_scenery_directory, head))
+                names.add(f"{head} [{ground}]" if ground else head)
         return sorted(names)
     except Exception:
         return []
+
+
+def _authored_ground_digest(pack_root):
+    """The digest of the authored-ground file a pack ships ("" without one)."""
+    from auto_patch_v2.airport import authored_ground
+    return authored_ground.digest(pack_root)
+
+
+def _authored_footprints(dsf_path):
+    """The ``(outer ring, hole rings, role)`` of every pad, floor and deck of
+    the authored ground (``auto_patch_v2/airport/authored_ground``) the pack
+    of ``dsf_path`` ships, or ``None`` when it ships none: no object of such
+    a pack is read (owner 2026-12-20)."""
+    from auto_patch_v2.airport import authored_ground
+    pack_root = os.path.normpath(dsf_path).split(
+        os.sep + "Earth nav data" + os.sep)[0]
+    ground = authored_ground.read(pack_root, lambda lon, lat: (lon, lat))
+    return None if ground is None else [
+        (shape.pts, (), shape.kind) for shape in ground.of("pad", "floor", "deck")]
 
 
 def package_object_footprints(bounding_box_wgs84, definition):
@@ -3667,9 +3690,11 @@ def package_object_footprints(bounding_box_wgs84, definition):
     footprints = []
     for dsf_path in dsf_paths:
         try:
-            buildings = read_dsf_object_buildings(
-                dsf_path, xplane_root=xplane_root
-            )
+            buildings = _authored_footprints(dsf_path)
+            if buildings is None:
+                buildings = read_dsf_object_buildings(
+                    dsf_path, xplane_root=xplane_root
+                )
         except Exception as error:
             UI.vprint(
                 2,

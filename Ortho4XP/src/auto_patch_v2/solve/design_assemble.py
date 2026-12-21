@@ -785,6 +785,10 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # rows to its rim, the only free columns in them — v24300 16.93 m over a
     # DEM of 8.15 m (8.15 m without them), seven siblings 6-7 m high.
     rim_v = riser_rim_vertices(planar)
+    # owner 2026-12-20: a vertex an airside contact of the pack's authored
+    # ground holds stands at the structure's level, not the DEM's
+    held_v = frozenset() if getattr(planar, "authored_shift", None) is None else frozenset(
+        v for a in planar.deck_anchors if a.absolute for v in a.stations)
     for kind, roles_b in datum_roles(law):
         # THE BODY IS THIS STAGE'S OWN (issue #67; §20b (1c)'s rule for the
         # sheet, applied to the datum): stage 1's body is formed over the
@@ -800,7 +804,7 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
             # 10l: a pad that fronts pavement takes its frontage's level, not
             # the ground's — its vertices leave every body's datum fit
             vs_b = [v for v in vs_b if v not in pad_follow and v not in hard_v
-                    and v not in court_v and v not in rim_v]
+                    and v not in court_v and v not in rim_v and v not in held_v]
             zs = [float(planar.vertices[v].dem_z) for v in vs_b]
             if not zs:
                 continue

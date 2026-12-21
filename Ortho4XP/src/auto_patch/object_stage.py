@@ -879,6 +879,54 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
                     getattr(mesh_sample, "bounds", None))
 
 
+def _authored_half(plan_, tile) -> "_PlanHalf | None":
+    """The reading half of a pack that ships its authored ground
+    (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): its fixed
+    rows on this tile at their structures' shifts, from the pack's own DSF;
+    no mesh and no object is read.  ``None`` where the file numbers no row of
+    this tile's DSF; raises where the DSF is not the one it numbers."""
+    import O4_File_Names as FNAMES
+    from auto_patch_v2.airport import authored_ground as _authored
+    from auto_patch_v2.airport import dsf as _dsf2
+    from auto_patch_v2.airport.dsf_write import pristine_dsf_path
+    from auto_patch_v2.airport.file_hash import sha256_file
+    from auto_patch_v2.law.tables import law_tables_digest
+    from auto_patch_v2.model import placement as _pl
+
+    from . import dsf_reader as _DSFR
+    from . import pack_copy as _copy
+    pack_name = os.path.basename(os.path.normpath(plan_.pack_root))
+    target_root = _copy.ensure_copy(plan_.pack_root) or plan_.pack_root
+    dsf_path = _dsf2.dsf_path_in_pack(target_root, tile.lat, tile.lon)
+    name = os.path.relpath(dsf_path, target_root).replace(os.sep, "/")
+    dsf = plan_.authored_ground["dsfs"].get(name)
+    if dsf is None or not dsf["runs"]:
+        return None
+    pristine = pristine_dsf_path(dsf_path)
+    sha = sha256_file(pristine) if os.path.isfile(pristine) else "missing"
+    if sha != dsf["sha256"]:
+        raise _authored.AuthoredGroundError(_authored.other_file(
+            name, f"sha256 {sha[:12]}, the file names {dsf['sha256'][:12]}"))
+    cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)
+    recorded = _authored.recorded_shift(cache, plan_.icao)
+    if recorded and recorded != plan_.authored_ground["shift"]:
+        raise _authored.AuthoredGroundError(
+            f"{plan_.icao}: the airport was built again since this tile's patch, on other shifts "
+            "of its authored ground; build this tile again")
+    dump = _DSFR.ensure_dsf_text_path(pristine, cache)
+    if not dump:
+        raise RuntimeError(f"no DSF text dump of {name}")
+    with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
+        seats = _authored.row_seats(dsf, name, fh.read())
+    digest = str(law_tables_digest().get("sha256") or "")
+    plan = _pl.PlacementPlan(
+        plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,
+        _pl.Provenance("", _engine_version(), digest, {"msl_seats": len(seats)}),
+        msl_seats=seats, rows_only=True)
+    return _PlanHalf(plan_, plan, (), dict(plan.counts()), [], [], None, target_root, cache,
+                     digest, pack_name, {})
+
+
 def _object_defs_line(plan: _t.Any, icao: str) -> None:
     """RULINGS 2026-12-07b: the plan's definition counter in the build log
     (``airport/object_defs.summary_line``)."""
@@ -940,7 +988,8 @@ def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
             refresh_dump=lambda p, _c=cache: _DSFR.ensure_dsf_text_path(p, _c),
             engine_version=_engine_version(), law_digest=digest, omit=omit,
             plan_key=plan_key, seats=_hand.file_seats(patch_dir, plan.icao, plan_key),
-            gen_recipe=gen, guest_ground=_guest_mark(half, tile))
+            # (a pack that ships its authored ground takes none of ours)
+            gen_recipe={} if plan.rows_only else gen, guest_ground=_guest_mark(half, tile))
     except (BackupUnproven, TimeoutError, _pa.PackReadOnlyError) as exc:
         # TimeoutError: another write of the pack held its lock (``pack_lock``);
         # PackReadOnlyError: its folders are read-only (#2174), said at once
@@ -1805,7 +1854,7 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                         counts.get("airports_read_only", 0) + 1
                     continue
                 art = _art_stage(plan_, tile, writes=writes,
-                                 place=bool(plan_.units))
+                                 place=bool(plan_.units or plan_.authored_ground))
                 # #1360/#1916: ... and its adjustments — the old flat
                 # forests, the draped photos, the apt.dat's flatten flag
                 # (the placement write below re-applies what they record)
@@ -1815,12 +1864,16 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                 from . import optimise_stage as _optimise
                 _optimise.optimise_stage(plan_, tile, writes=writes)
                 # #1978: ... and the vendor defects the health check
-                # repairs (every later write re-applies the repair)
+                # repairs (every later write re-applies the repair) -- never
+                # of a pack that ships its authored ground: only its fixed
+                # rows change (owner 2026-12-20)
                 from . import health_stage as _health
-                _health.health_stage(plan_, tile, writes=writes)
+                if not plan_.authored_ground:
+                    _health.health_stage(plan_, tile, writes=writes)
                 # spec 2123: an airport whose patch generated a deck or a road
                 # bridge is written even with no pack unit to place
-                if not plan_.units and not _generated_in(patch_dir, icao):
+                if not (plan_.units or plan_.authored_ground
+                        or _generated_in(patch_dir, icao)):
                     UI.vprint(1, f"  [v2 rebake] {icao}: no unit to place "
                                  f"({len(plan_.skipped)} resource(s) skipped at plan time)")
                     counts["airports"] += 1
@@ -1861,6 +1914,11 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
 
                 def _compute(plan_=plan_, law=law, omit=omit, key=key,
                              foreign=foreign, plan_path=plan_path):
+                    if plan_.authored_ground:
+                        half = _authored_half(plan_, tile)
+                        return {} if half is None else _write_half(
+                            half, law, tile, patch_dir, write_enabled, measure_only,
+                            omit=omit, plan_key=key)
                     half = ahead.take(plan_path, plan_, key, foreign,
                                       write_enabled, measure_only)
                     if half is not None:

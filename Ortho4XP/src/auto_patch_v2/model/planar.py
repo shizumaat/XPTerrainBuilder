@@ -644,6 +644,12 @@ class PlanarMap:
     #: windows every trend is blind in, their landfalls held at the plate's
     #: top (``constraints/water_deck``)
     water_decks: tuple = ()
+    #: owner 2026-12-20: THE PACK'S AUTHORED GROUND
+    #: (``Airport.authored_ground``, whole, its heights as authored) and, once
+    #: ``constraints/authored_ground.with_shift`` has run, each structure's
+    #: one shift: every authored height of this map then carries it
+    authored_ground: _t.Any = None
+    authored_shift: "_t.Mapping[int, float] | None" = None
     #: #2099 R2 THE WING CUTS (``planar/wing_cut``; ``model/wing_cut.WingCut``):
     #: the ground beside a grouped mouth's wings, held on their feet by
     #: ``constraints/wing_cut``

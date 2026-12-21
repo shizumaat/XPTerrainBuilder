@@ -11,6 +11,7 @@ import typing as _t
 from ..law import Law
 from ..law.tables import is_structure_role
 from ..model.planar import PlanarMap
+from ..model.structures import authored_floor_of
 from ..solve.api import Solution
 from .surface import GradedSurface, SurfaceBreakline, SurfaceFace, SurfaceVertex
 
@@ -37,14 +38,19 @@ def rim_runs(planar: PlanarMap, face) -> list[tuple[int, ...]]:
     edges (both endpoints on a ``tunnel_ramp`` / ``tunnel_trench`` face)
     removed — one closed run (the first vertex repeated) when nothing was
     removed (an O, a basin), else the open chain(s) from the floor's top
-    corner round the rim and back (a U: the ramp climbs out of it)."""
+    corner round the rim and back (a U: the ramp climbs out of it).  A void
+    of a pack's authored ground stands between two floors, so only its OWN
+    floor's edges come off."""
+    own = authored_floor_of(face.ref or "")
     ring = list(planar.ring_vertices(face.ring))
     n = len(ring)
     if n < 3:
         return []
 
     def on_floor(v: int) -> bool:
-        return any(planar.faces[f].role in FLOOR_ROLES for f in planar.vertices[v].incident_faces)
+        return any(planar.faces[f].role in FLOOR_ROLES
+                   and (own is None or (planar.faces[f].ref or "").split("#")[0] == own)
+                   for f in planar.vertices[v].incident_faces)
 
     keep = [not (on_floor(ring[i]) and on_floor(ring[(i + 1) % n])) for i in range(n)]
     if all(keep):

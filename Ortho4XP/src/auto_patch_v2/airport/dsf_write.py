@@ -1646,8 +1646,10 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
             undone[idx] = "DSFTool could not place a body"
     _undone_notes(plan, undone, notes)
     if off_tile:
-        notes.append(f"{off_tile} object row(s) outside the tile {base} covers were "
-                     f"left out of it (#2178)")
+        # (every other row an edit takes out is counted by its own edit, and
+        # the round trip below refuses a file the encoder lost one of)
+        notes.append(f"WARNED: {base} has {len(off_tile)} object row(s) fewer than the pack "
+                     f"gave it, outside the tile it covers (#2178): {'; '.join(off_tile)}")
     if gen_counts.get("hides_drawn"):
         # RULINGS 2026-11-20a (1): a hidden pack bridge still drawn in the
         # written pack is the census's ``pack_bridge_under_deck`` defect
@@ -1662,6 +1664,8 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
                            + "; ".join(report.findings[:4]))
 
     counts = dict(placed.counts())
+    if off_tile:
+        counts["rows_off_tile"] = len(off_tile)
     own_bodies = sorted(
         os.path.relpath(os.path.abspath(f), os.path.abspath(pack_root)
                         ).replace(os.sep, "/")
@@ -1825,7 +1829,7 @@ def _edited_text(text: str, composed: PlacementPlan, omit: _t.Sequence,
     move the rows still drawing a swapped object — a split body of one
     stays the pack's — and last the rows still naming a vendor object
     with a malformed light name our repaired copy (#1978; the copies
-    written are returned)."""
+    written are returned).  A ``rows_only`` plan takes no health repair."""
     edited_rows = ({c.index for c in composed.conversions}
                    | {s.placement.index for s in composed.splits}
                    | {m.index for m in getattr(composed, "msl_seats", ())})
@@ -1833,14 +1837,15 @@ def _edited_text(text: str, composed: PlacementPlan, omit: _t.Sequence,
         text.splitlines(keepends=True), optimise, edited_rows)
     edited = edit_dump(text, composed, engine_version, also_drop,
                        pack_root=pack_root)
-    edited, polys = _ph.repair_polygons(edited)
+    edited, polys = (edited, None) if composed.rows_only else _ph.repair_polygons(edited)
     omitted: dict[str, int] = {}
     if omit:
         edited, omitted = _pa.omit_definitions(edited, omit)
     edited, unused = _pa.omit_definitions(edited, _pa.unused_definitions(
         edited, keep={m.path for m in _pa.unused_definitions(text)}))
     edited, swapped = _po.apply_rows(edited, optimise)
-    edited, lights, fixed = _ph.repair_objects(edited, pack_root)
+    edited, lights, fixed = ((edited, {}, []) if composed.rows_only
+                             else _ph.repair_objects(edited, pack_root))
     return (edited, omitted, unused, optimised, swapped,
             _ph.Health(polys, lights), fixed)
 

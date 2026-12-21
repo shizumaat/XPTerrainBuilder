@@ -13072,6 +13072,12 @@ def run_checks(
     # wrappers lost families.  ``family_out is None`` (the default) is a
     # no-op: the returned lists are byte-identical either way.
     def _fam(key: str, rows):
+        if key in AuthorWalls.FAMILIES:
+            ends = [(r.vert_pt, r.proj_pt, r.way_v, r.way_e) if isinstance(r, EdgeStep)
+                    else (r.pt_a, r.pt_b, r.way_a, r.way_b) for r in rows]
+            over = author_walls.across([e[:2] for e in ends], [r.distance_m for r in rows])
+            rows = [r for r, e, o in zip(rows, ends, over, strict=True)
+                    if not o or "building" in (law_role(e[2]), law_role(e[3]))]
         if family_out is not None:
             family_out[key] = list(rows)
         return rows
@@ -13245,6 +13251,10 @@ def run_checks(
     # Index-aligned with ``terrace_joints_m`` (spec Amendment 3): the
     # emitter's own per-point "is this stretch carried?" flags.
     terrace_carried = _terrace_joint_carried_flags(terrace_joints_ll)
+    # no pair is measured straight across the author's own wall: the solve
+    # released it, and this is its reading (``constraints/structure_wall_step``)
+    from auto_patch_v2.constraints.structure_wall_step import AuthorWalls
+    author_walls = AuthorWalls.published(retaining_walls_ll or (), ll_to_m)
     # The declared WALL steps (owner RULINGS 2026-10-15b) the zone-strip
     # step families read across a wall line.
     declared_walls = DeclaredWallSteps(

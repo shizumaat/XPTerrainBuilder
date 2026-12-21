@@ -981,6 +981,7 @@ hard_rulings = [
   "rulesets.common.helipad_max_tilt pad plane",          # owner RULINGS 2026-11-29c (#2324): a helipad is ONE plane tilting at most 1.5 % (constraints/helipad)
   "door airside give",                                   # #798 round 3 (owner RULINGS 2026-10-19ac): an airside vertex a door pad's hard rows reach is solved in stage 2 within door_airside_give_m of its stage-1 level (constraints/door_pad.blend_release)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
+  "authored_ground.contact meets the pavement",           # msfs-terrain-schema2 §3 (master 2026-12-20): pavement meets the pack's authored contact; ranked under the apron cap
   "rulesets.runway.first_hold",                          # owner RULINGS 2026-11-02a (4) (#1742): each runway column within runway_first_slack_m of its stage-0 value (solve/runway_first) - the LAST conflict tier, so it yields to every airside hard law
 ]
 # THE APRON'S PLANE ROW IS HARD ON THE APRON ONLY (flat-pad spec v2 §5, owner
@@ -1027,7 +1028,8 @@ hard_conflict_ranks = [
   ["structures.building_pad pad_slope_max ceiling", "structures.building_pad platform plane",
    "structures.building_pad authored base plane ceiling",           # 19o (1): the pad's own tier
    "structures.building_pad frontage_hold", "structures.building_pad storey shell datum",
-   "structures.walled_plate under-plate cap"],                        # #1201 (27t/u): the plate's ground outranks the groundside rows under it
+   "structures.walled_plate under-plate cap",                         # #1201 (27t/u): the plate's ground outranks the groundside rows under it
+   "authored_ground.contact meets the pavement"],                     # msfs-terrain-schema2 §3 (master 2026-12-20): the file's contact yields to every airside law
   ["road_cross_section", "roads.groundside_road ramp ceiling", "tunnel.mouth_depth_m",
    "structures.wing_cut floor",                                       # #2099 R2: with the mouth depth
    "tunnel.survey_floor",                                             # #1939 R2: with the mouth depth

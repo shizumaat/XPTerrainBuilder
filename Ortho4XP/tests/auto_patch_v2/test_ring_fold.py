@@ -124,6 +124,23 @@ def test_ring_folds_names_a_bowtie_face():
     assert "building26/b1" in rows[0]["way_a"]
 
 
+def test_a_ring_is_read_at_the_decimals_the_patch_writes():
+    """KPHX's floor 1.141: a spike 0.2 m long and 0.02 mm wide crosses itself
+    in the file alone, and the floor's interior kept the raw DEM."""
+    from types import SimpleNamespace as N
+    ring = [(-111.9936, 33.4346), (-111.9931363244, 33.43469601968),
+            (-111.99313669441, 33.434707289898), (-111.99313859169, 33.4347072901),
+            (-111.99313632268, 33.43470728986), (-111.99313858805, 33.43473118287),
+            (-111.9936, 33.4347)]
+    assert ring_is_simple(ring)
+    f = N(role="tunnel_trench", ref="r", id=1, ring=tuple(range(len(ring))), holes=())
+    s = N(identity_dp=11, faces=(f,),
+          vertices=[N(id=i, ll=(la, lo)) for i, (lo, la) in enumerate(ring)])
+    assert len(ring_folds(s)) == 1
+    s.faces[0].ring = (0, 1, 2, 5, 6)
+    assert ring_folds(s) == []
+
+
 def test_verify_fails_the_airport_on_a_folded_ring():
     """An invalid ring never ships silently: the verify stage turns the
     emit stage's ``ring_folds`` into a DEFECT, which the app driver and the
@@ -151,10 +168,13 @@ def test_include_patches_names_a_dropped_ring_at_verbosity_zero(monkeypatch):
     said: list[str] = []
     monkeypatch.setattr(UI, "loud_warning", lambda *a: said.append(" ".join(map(str, a))))
     dt = {"w": {"-10349": {"role": "building", "ref": "building26/b1"}}}
-    VM._say_dropped_patch_ring("KMCI_auto.patch.osm", "-10349", dt, "not a valid polygon")
+    row = VM._say_dropped_patch_ring("KMCI_auto.patch.osm", "-10349", dt, "not a valid polygon",
+                                     (-94.7, 39.3))
     assert len(said) == 1
     assert "ERROR" in said[0] and "KMCI_auto.patch.osm" in said[0]
     assert "-10349" in said[0] and "building26/b1" in said[0]
+    assert (row["code"], row["airport"]) == ("patch_ring_dropped", "KMCI")
+    assert "building building26/b1 at 39.3000000,-94.7000000" in row["detail"]
 
 
 # --- issue #1606: a SHORE WELD move never folds a ring -----------------------

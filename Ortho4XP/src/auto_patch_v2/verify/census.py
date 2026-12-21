@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import typing as _t
 
+from ..constraints.structure_wall_step import AuthorWalls
 from ..emit.surface import GradedSurface
 from ..law import Law
 from .frame import Patch, Row
@@ -261,6 +262,13 @@ def census_patch(p: Patch, *, say: _t.Callable[[str], None] = print,
         t0 = _time.perf_counter()
         out[key] = fn(p)
         WALL_S[key] = _time.perf_counter() - t0
+    # the author's walls are the solve's own release, read by the one function
+    walls = AuthorWalls.published(p.publication.get("retaining_walls") or (), p.to_m)
+    for key in AuthorWalls.FAMILIES:
+        over = walls.across([r["site_m"] for r in out[key]],
+                            [r["distance_m"] for r in out[key]])
+        out[key] = [r for r, o in zip(out[key], over, strict=True)
+                    if not o or "building" in r["roles"].split("|")]
     # the tunnel ACCEPTANCE checks (M4) — not law families, published
     # beside them under their own keys
     for key, fn in ACCEPTANCE.items():

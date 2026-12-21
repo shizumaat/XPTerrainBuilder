@@ -17,6 +17,7 @@ import math
 import typing as _t
 
 import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -24,11 +25,15 @@ from shapely.strtree import STRtree
 from ..airport.object_floor import FLOOR_REF, FLOOR_WALL_REF, floor_z_at, owns_ground
 from ..geom.deck_plan import safe_band
 from ..geom.dsf_cell import cell_diagonal_m
-from ..geom.parts import polygon_parts_with_area
-from ..model.structures import WalledCut, is_generated, profile_z
+from ..geom.parts import line_parts, polygon_parts_with_area
+from ..model.structures import CutFace, WalledCut, is_generated, profile_z
 from .cut_lines import cut_faces, note
 
-__all__ = ["Near", "walled_cuts", "bore_faces"]
+__all__ = ["Near", "walled_cuts", "authored_cuts", "bore_faces"]
+
+
+#: a wall of the authored file runs on a face's edge within this (m)
+ON_M = 0.1
 
 
 class Near:
@@ -217,6 +222,56 @@ def _tunnel_cuts(airport, near: Near, cache, law, tunnels, decks
                         least_m=float(law.tables.structures.tunnel.object.wall_sample_m))
         out += _cut(law, tn.id, tn.ramp_refs[0], tn.wall_ref, *got)
     return out
+
+
+def authored_cuts(airport, law, ground, plans: _t.Sequence, floors: _t.Sequence
+                  ) -> tuple[tuple[WalledCut, ...], list[str]]:
+    """``(the cuts of a pack's authored ground, their notes)``: per face of
+    ``plans`` (``planar/object_floor_cells``: shape, part, polygon; ``floors``
+    in the same order) the file's walls whose low side it is -- HIGH the
+    file's own line, LOW that line the wall's thickness (one DSF cell at
+    least) to its low side.  The file says what is a wall, so none is too
+    short."""
+    thin = cell_diagonal_m(float(airport.frame.origin[0]))
+    band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    walls = ground.of("wall")
+    tree = STRtree([s.low_strip(band) for s in walls])
+    out, done, folded = [], set(), []
+    for (_s, _k, q), fl in zip(plans, floors, strict=False):
+        ccw = LineString(shapely.orient_polygons(Polygon(q.exterior)).exterior)
+        faces = []
+        for i in sorted(int(i) for i in tree.query(q, predicate="intersects")):
+            if tree.geometries[i].intersection(q).area <= band * band:
+                continue
+            s, own = walls[i], walls[i].line.intersection(q.buffer(ON_M))
+            at = [s.line.project(Point(c)) for ln in line_parts(own) for c in ln.coords]
+            if not at or max(at) - min(at) <= s.thickness_m:
+                continue
+            high = shapely.ops.substring(s.line, min(at), max(at))
+            done.add(i)
+            if s.low != "left":
+                high = high.reverse()
+            pts = tuple(high.coords)
+            low = next((ln[0] for join in ("mitre", "bevel") if len(ln := line_parts(
+                high.offset_curve(max(s.thickness_m, thin), join_style=join))) == 1), None)
+            if low is None or low.length <= s.thickness_m:
+                lat, lon = airport.frame.transformers()[1](*pts[len(pts) // 2])
+                folded.append(f"authored_wall_folded: {high.length:.1f} m of wall of structure "
+                              f"{s.structure} at {lat:.6f},{lon:.6f} turns back on itself within "
+                              f"its own thickness: drawn as the floor's edge, not as a wall")
+                continue
+            t0, t1 = (float(ccw.project(Point(p))) for p in (pts[0], pts[-1]))
+            faces.append(CutFace(t0, t1, pts[0] == pts[-1], pts, tuple(low.coords), pts,
+                                 s.thickness_m, s.thickness_m, crest=tuple(
+                                     (x, y, float(z)) for (x, y), z in zip(
+                                         pts, s.at(pts), strict=True))))
+        if faces:
+            out.append(WalledCut(fl.id, fl.id, FLOOR_WALL_REF + fl.id[len(FLOOR_REF):],
+                                 tuple(ccw.coords)[:-1], tuple(faces)))
+    left = [s for i, s in enumerate(walls) if i not in done]
+    notes = [f"{len(done)} wall(s) on {len(out)} face(s)"] + (
+        [f"{len(left)} wall(s) whose low side is our ground"] if left else []) + folded
+    return tuple(out), notes
 
 
 def walled_cuts(airport, objects, cache, law, tunnels, floors, decks

@@ -169,7 +169,7 @@ def test_what_is_not_met_is_said(world):
     """(8)"""
     rec = world.res.report["authored_ground"]
     assert rec["unmet"] == [] and rec["road_contacts_no_road"] == []
-    assert any(n.startswith("authored_edge_no_wall") and "10.00117" in n for n in rec["notes"])
+    assert any(n.startswith("authored_way_under_deck") and "10.00117" in n for n in rec["notes"])
     side = json.loads((world.root.parents[1] / "out" / f"{ICAO}_auto.patch.osm.axes.json")
                       .read_text(encoding="utf-8"))
     assert side["authored_ground"]["shifts"] == {"1": S1, "2": -0.416}
@@ -633,23 +633,14 @@ def test_a_vertex_beside_a_steep_strip_reads_the_strips_own_height():
     """A vertex the map's grid moved 4 cm off a narrow strip whose height runs
     steeply: the pin is the height at the strip's nearest point, not its
     triangle's plane carried on past the edge (measured 1.7 m under it)."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.constraints.object_floor import _authored_z
-    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.geom.authored_ground import Shape, on_triangles
     from auto_patch_v2.geom.lowest_face import floor_z_at
-    from auto_patch_v2.model.structures import AUTHORED
     s = Shape("floor", 1, 7, ((0.0, 0.0), (0.6, 0.02), (0.6, 0.3), (0.0, 4.0)),
               (3.0, 3.0, 1.0, 0.0))
     at = np.array([[0.64, 0.25], [-0.04, 0.0]])
-    fl = N(id="object_floor:ag1.7", kind=AUTHORED)
-    was = floor_z_at(s.triangles(), at[:, 0], at[:, 1], edge_m=1.0)
-    pm = N(authored_ground=N(shapes=(s,)), authored_shift={1: 0.5})
-    got = _authored_z(pm, fl, at, was)
-    want = s.at([(0.6, 0.25), (0.0, 0.0)]) + 0.5
-    assert got == pytest.approx(want, abs=0.01)
-    assert abs(was + 0.5 - want).max() > 0.2
-    assert _authored_z(N(), fl, at, was) is was                  # no file: as before
+    want = s.at([(0.6, 0.25), (0.0, 0.0)])
+    assert on_triangles(s.triangles(), at) == pytest.approx(want, abs=0.01)
+    assert abs(floor_z_at(s.triangles(), at[:, 0], at[:, 1], edge_m=1.0) - want).max() > 0.2
 
 
 @pytest.mark.parametrize("up, meets, parted", [
@@ -863,3 +854,67 @@ def test_a_building_pad_gives_way_between_two_levels_of_the_author_s_ground(up, 
     left = next(shapely.Polygon(c.ring, c.holes) for c in got if c.ref == "pav1")
     assert left.area == pytest.approx(140.0 ** 2 - (role != "building") * 90.0 * 40.0)
     assert len(notes) == (role != "building")
+
+
+# ── between the author's shapes (goal card author-heights 2026-12-21) ─────
+
+#: structure 1's deck in the file, south and north edge
+DECK_S, DECK_N = 10.000994513, 10.001356154
+
+
+def _two_floors(north: "float | None") -> dict:
+    """The sample with nothing of the file under structure 1's deck: a floor
+    at 95 m that ends 5 m south of it, and one at ``north`` on from its north
+    edge (None: none)."""
+    doc = document()
+    keep = [f for f in doc["features"] if f["properties"]["kind"] != "portal"]
+
+    def floor(south, end, z):
+        ring = [[WEST, south, z], [EAST, south, z], [EAST, end, z], [WEST, end, z]]
+        return _feature("floor", 1, [ring + ring[:1]])
+    keep[0] = floor(SOUTH, DECK_S - 5.0 / 110612.0, 95.0)
+    if north is None:
+        del keep[6]                                         # the north road contact
+    else:
+        keep[6]["geometry"]["coordinates"] = [[x, y, north] for x, y, _z in
+                                              keep[6]["geometry"]["coordinates"]]
+        keep.append(floor(DECK_N, NORTH, north))
+    doc["features"] = keep
+    return doc
+
+
+@pytest.mark.parametrize("north", [97.0, None])
+def test_the_way_under_a_deck_runs_from_level_to_level(patch, tmp_path, north):
+    """Part 3a (KPHX: a hump of 4.4 m under a taxiway bridge between two of
+    his floors, and a spike in our strip between floor and deck): with no
+    floor of the file under a deck the way is straight between his edges
+    either side; with one side alone it climbs from there at the road cap.
+    His floors do not move and the taxiway over it stays airside's."""
+    w = build(tmp_path, patch, doc=_two_floors(north))
+    k = next(i for i, s in enumerate(w.airport.authored_ground.shapes) if s.kind == "deck")
+    way = _faces(w, f"object_floor:ag1.{k}.1")
+    assert way, w.res.report["authored_ground"]["notes"]
+    south, end = w.at("floor", 1).polygon, w.at("deck", 1).polygon
+    y0, y1 = south.bounds[3], end.bounds[3]
+    got = {v: w.pm.vertices[v].xy for f in way for v in w.pm.ring_vertices(f.ring)}
+    assert min(y for _x, y in got.values()) == pytest.approx(y0, abs=0.6)   # our strip too
+    for v, (x, y) in got.items():
+        rise = (2.0 * (y - y0) / (y1 - y0) if north else min(0.10 * (y - y0), 6.0 - 0.05))
+        # beside the line between his edges (the deck is wider than the
+        # floors) it runs on toward the ground, no steeper than a road
+        beside = 0.10 * max(south.bounds[0] - x, x - south.bounds[2], 0.0)
+        assert -0.08 <= w.z[v] - FLOOR - max(rise, 0.0) <= beside + 0.08, (x, y)
+    assert _zs(w, _faces(w, "object_floor:ag1.0")) == [pytest.approx(FLOOR, abs=0.001)]
+    notes = w.res.report["authored_ground"]["notes"]
+    assert len([n for n in notes if n.startswith("authored_way_under_deck")]) == 1
+    assert not [n for n in notes if "with no floor of the file" in n and "under deck" in n]
+
+
+def test_the_way_past_the_last_edge_climbs_no_steeper_than_a_road():
+    from auto_patch_v2.planar.object_floor_cells import _carry
+    dem = Dem()
+    known = np.array([[0.0, 0.0, 90.0], [0.0, 10.0, 91.0]])
+    at = np.array([[0.0, 5.0], [20.0, 0.0], [20.0, 10.0], [500.0, 5.0]])
+    assert _carry(known, at, dem, 0.10) == pytest.approx([90.5, 92.0, 93.0, FIELD])
+    both = np.r_[known, [[100.0, 0.0, 95.0], [100.0, 10.0, 96.0]]]
+    assert _carry(both, np.array([[50.0, 5.0]]), dem, 0.10) == pytest.approx([93.0])

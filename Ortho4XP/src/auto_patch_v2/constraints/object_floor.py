@@ -44,6 +44,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.authored_ground import on_triangles
 from ..geom.lowest_face import floor_z_at
 from ..law import Law
 from ..law.tables import airside_paved_roles, road_family_roles
@@ -51,7 +52,7 @@ from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices
-from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_DECK
+from ..model.structures import AUTHORED, AUTHORED_MARK, CARRIED, UNDER_DECK
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 
@@ -66,6 +67,9 @@ _EDGE_M = 1.0
 _KEEP_ROLES = ("runway", "runway_crossing", "tunnel_ramp", "tunnel_trench")
 #: the roles an authored pin never takes: the runway keeps its own law
 _RUNWAY_ROLES = ("runway", "runway_crossing")
+#: the kinds of a pack's authored ground, his own first: a vertex two of them
+#: share is at his height
+_AUTHORED_ORDER = {AUTHORED: 0, CARRIED: 1, UNDER_DECK: 2}
 
 
 def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
@@ -92,19 +96,24 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     rows: list[Row] = []
     done: set[int] = set()
     under = _under_decks(planar, law)
-    for fid, vs in sorted(by_floor.items(), key=lambda r: (floors[r[0]].kind == UNDER_DECK, r[0])):
+    for fid, vs in sorted(by_floor.items(), key=lambda r: (
+            _AUTHORED_ORDER.get(floors[r[0]].kind, 0), r[0])):
         fl = floors[fid]
         clearance = fl.cut_clearance(law_clearance)       # a deck stack's: 0 (#1971 v2 §3.1)
         ids = sorted(vs)
         xy = np.array([planar.vertices[v].xy for v in ids], float)
-        zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)
         src = Source(GEN, "owner 2026-11-06T00:07Z (#1903): the trench object's own floor "
                      "is the cut over its whole footprint; RULINGS 2026-11-06d (4): the cut "
                      f"{clearance:g} m beneath it", (fid, fl.object_id))
-        if fl.kind in (AUTHORED, UNDER_DECK):
-            zs = _authored_z(planar, fl, xy, zs)
+        if fl.kind in _AUTHORED_ORDER:
+            # each vertex off the floor's own triangles, one off its edge at
+            # the nearest point of them: the plane of the nearest triangle
+            # carried on past its edge stood 1.7 m wrong at a vertex the map
+            # snapped 4 cm off a strip 0.6 m wide
+            zs = on_triangles(fl.faces, xy)
             rows += _authored_pins(planar, fl.kind, ids, zs - clearance, done, src, under)
             continue
+        zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)
         for v, z in zip(ids, zs.tolist(), strict=True):
             if z == z:                      # nan: no face within reach
                 rows.append(Pin(v, float(z) - clearance, src))
@@ -119,22 +128,6 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         pinned.update(r.v for r in got)
         rows.extend(got)
     return rows
-
-
-def _authored_z(planar: PlanarMap, fl, xy, zs) -> np.ndarray:
-    """The heights of an authored face at its own vertices, read off the
-    file's shape (``geom/authored_ground.Shape.at``: off its edge, the nearest
-    point of it) at its structure's shift.  ``zs`` -- the plane of the nearest
-    triangle carried on past its edge -- stood 1.7 m wrong at a vertex the map
-    snapped 4 cm off a strip 0.6 m wide; it stays where no shape is found."""
-    g = getattr(planar, "authored_ground", None)
-    name = fl.id[len(FLOOR_REF):].split(".")
-    s = next((s for s in (g.shapes if g is not None else ())
-              if name[:2] == [f"{AUTHORED_MARK}{s.structure}", str(s.n)]), None)
-    if s is None:
-        return zs
-    shift = (getattr(planar, "authored_shift", None) or {}).get(s.structure, 0.0)
-    return s.at(xy, second=fl.kind == UNDER_DECK) + shift
 
 
 def _under_decks(planar: PlanarMap, law: Law) -> set[int]:
@@ -160,8 +153,8 @@ def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[i
     included -- inside the author's ground the author wins (owner 2026-12-20,
     RULINGS 2026-12-20b) -- but a runway's, which keeps its own law, and the
     airside pavement inside a deck (``under``: the deck's top, met through
-    its contacts); one per vertex two faces share.  Under a deck with no
-    floor of the file the height is a ceiling: the ground stays where it is
+    its contacts); one per vertex two faces share.  Under a deck no floor of
+    the file meets the height is a ceiling: the ground stays where it is
     already lower."""
     rows: list[Row] = []
     for v, z in zip(ids, zs.tolist(), strict=True):

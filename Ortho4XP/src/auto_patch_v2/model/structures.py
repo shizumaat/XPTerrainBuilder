@@ -31,7 +31,7 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "DECK_APRON_REF", "is_deck_apron_ref",
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "is_generated",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
-           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_DECK",
+           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_DECK", "CARRIED",
            "authored_floor_of"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
@@ -186,6 +186,9 @@ AUTHORED_MARK = "ag"
 #: under its deck where no floor of the file lies (a ceiling, never a fill)
 AUTHORED = "authored"
 UNDER_DECK = "under_deck"
+#: ... and the passage under his deck our ground carries from one of his
+#: floors to the next (``planar/object_floor_cells._passages``)
+CARRIED = "carried"
 
 
 def authored_floor_of(ref: str) -> "str | None":

@@ -21,7 +21,8 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 
-__all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE"]
+__all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triangles",
+           "undersides"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -29,6 +30,43 @@ __all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE"]
 NEAR_M = 0.6
 STEP_M = 0.05
 SLOPE = 0.015
+
+
+def on_triangles(faces: np.ndarray, xy, tree: "shapely.STRtree | None" = None) -> np.ndarray:
+    """The heights at points ``xy`` linear on each of the triangles ``faces``
+    (``(n, 3, 3)``); a point off them reads the nearest point of its nearest
+    triangle (``tree``: theirs, where the caller keeps it)."""
+    q = np.asarray(xy, float).reshape(-1, 2)
+    if tree is None:
+        tree = shapely.STRtree(shapely.polygons(faces[:, :, :2]))
+    pts = shapely.points(q)
+    f = faces[tree.nearest(pts)]                            # (m, 3, 3)
+    tri = f[:, :, :2]
+    plans = shapely.polygons(tri)
+    near = shapely.get_coordinates(shapely.shortest_line(plans, pts))[::2]
+    q = np.where(shapely.contains_xy(plans, q[:, 0], q[:, 1])[:, None], q, near)
+    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+    u, v, w = b - a, c - a, q - a
+    det = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    det = np.where(det == 0.0, np.inf, det)                 # a sliver: its first corner
+    lam = np.c_[(w[:, 0] * v[:, 1] - w[:, 1] * v[:, 0]) / det,
+                (u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]) / det]
+    z = f[:, :, 2]
+    return z[:, 0] + lam[:, 0] * (z[:, 1] - z[:, 0]) + lam[:, 1] * (z[:, 2] - z[:, 0])
+
+
+def undersides(shapes: "_t.Sequence[Shape]", xy, reach: float) -> np.ndarray:
+    """The lowest underside of the decks ``shapes`` within ``reach`` of each
+    point (inf: none)."""
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    z = np.full(len(xy), np.inf)
+    if len(shapes) and len(xy):
+        at, on = shapely.STRtree([s.polygon for s in shapes]).query(
+            shapely.points(xy), predicate="dwithin", distance=reach)
+        for k in np.unique(on):
+            i = at[on == k]
+            z[i] = np.minimum(z[i], shapes[int(k)].at(xy[i], second=True))
+    return z
 
 
 @_dc.dataclass(frozen=True)
@@ -102,24 +140,9 @@ class Shape:
         return out
 
     def _on_mesh(self, q: np.ndarray, second: bool) -> np.ndarray:
-        """Linear on each own triangle at ``q``; a point off the polygon reads
-        the nearest point of its nearest triangle."""
+        """Linear on each own triangle at ``q`` (:func:`on_triangles`)."""
         xy, tree = self._mesh
-        pts = shapely.points(q)
-        k = tree.nearest(pts)
-        tri = xy[k]                                         # (m, 3, 2)
-        near = shapely.get_coordinates(shapely.shortest_line(
-            shapely.polygons(np.concatenate([tri, tri[:, :1]], axis=1)), pts))[::2]
-        q = np.where(shapely.contains_xy(shapely.polygons(
-            np.concatenate([tri, tri[:, :1]], axis=1)), q[:, 0], q[:, 1])[:, None], q, near)
-        a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
-        u, v, w = b - a, c - a, q - a
-        det = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
-        det = np.where(det == 0.0, np.inf, det)             # a sliver: its first corner
-        lam = np.c_[(w[:, 0] * v[:, 1] - w[:, 1] * v[:, 0]) / det,
-                    (u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]) / det]
-        zc = (self._zc2 if second else self._zc)[k]
-        return zc[:, 0] + lam[:, 0] * (zc[:, 1] - zc[:, 0]) + lam[:, 1] * (zc[:, 2] - zc[:, 0])
+        return on_triangles(np.dstack([xy, self._zc2 if second else self._zc]), q, tree)
 
     def low_strip(self, width: float):
         """The plan ``width`` wide along a wall on its low side (a closed

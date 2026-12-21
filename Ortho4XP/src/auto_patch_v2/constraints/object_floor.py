@@ -130,6 +130,8 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     own = {fid: w for w, fid in wall_of.items()}
     bands = _held_bands(planar, law) if rim_of else {}
     for fid, vs in sorted(rim_of.items()):
+        if floors[fid].kind in _AUTHORED_ORDER:
+            continue        # its open edges are its own vertices, pinned above
         got = _rim_pins(planar, floors[fid], own[fid], sorted(vs - pinned), keep, law, bands)
         pinned.update(r.v for r in got)
         rows.extend(got)

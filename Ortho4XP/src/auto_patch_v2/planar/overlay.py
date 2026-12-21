@@ -70,6 +70,7 @@ from .ground_chords import near_any, road_ground_densifier
 from ..model.planar import (RUNWAY_ZONE_PREFIX, ROAD_ROLES, is_agp_ground_ref,
                             is_collar_ref, is_pit_bank_ref,
                             is_stack_apron_ref, is_stack_ground_ref)
+from ..model.structures import authored_floor_of
 from ..airport.old_dem_fill import fill_model_of
 
 __all__ = ["Region", "SourceLine", "Arrangement", "build_arrangement", "seam_bands",
@@ -1092,7 +1093,8 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
     face (``host_roles``) first, then any other cell, then a neighbouring
     zone face, never a RIGID one (``refuse_roles``: a building pad is one
     level for the body that stands on it, and 4.4 m² of adjacent ground
-    welded onto its footprint is a pad the owner never authored) — HERE,
+    welded onto its footprint is a pad the owner never authored) nor a face of
+    a pack's authored ground (his shapes keep their plan) — HERE,
     at the single derivation site, so the host's hole is
     never cut, no consumer downstream ever sees the strip, and nothing has
     to veto it per-consumer (owner RULINGS 2026-08-30l).  A sliver that
@@ -1177,7 +1179,8 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
             if j == i or keep[j] is None:
                 continue
             pj, rj = keep[j]
-            if rj.role in refused or (thawed and rj.role in hosts) or \
+            if rj.role in refused or authored_floor_of(rj.ref or "") is not None or \
+                    (thawed and rj.role in hosts) or \
                     ((stepped or runway_zone) and rj.side == "groundside"):
                 continue
             try:

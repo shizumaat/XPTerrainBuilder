@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import typing as _t
 
-__all__ = ["owns_ground", "has_footprint", "banked_floors"]
+from .structures import AUTHORED, UNDER_ROAD
+
+__all__ = ["owns_ground", "has_footprint", "banked_floors", "crest_band_m"]
 
 
 def owns_ground(f) -> bool:
@@ -32,3 +34,11 @@ def banked_floors(floors: _t.Sequence) -> list:
     ``planar/pit_bank``)."""
     return [f for f in floors if getattr(f, "rim_banks", False) and f.rim_tops
             and owns_ground(f)]
+
+
+def crest_band_m(f, law) -> float:
+    """How far outside its footprint a banked floor's crest stands: the void
+    band of its wall; a pack's authored ground has no wall at an open edge,
+    the crest is the edge itself."""
+    return 0.0 if f.kind in (AUTHORED, UNDER_ROAD) else 0.5 * float(
+        law.tables.structures.tunnel.object.wall_face_max_thickness_m)

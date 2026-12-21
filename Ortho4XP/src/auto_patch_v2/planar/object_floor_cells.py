@@ -260,6 +260,9 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     new += road_cells
     floors += roads
     knife = unary_union([own, decks, carried, limited, *outside]).buffer(0.0)
+    floors = _open_edges(floors, knife, unary_union(
+        [*polys, shared, *(shapely.Polygon(q.exterior) for r, _i, q in new
+                           if r == "retaining_wall")]), airport.dem, law, notes)
     count: dict[str, int] = {}
     fresh = []
     for role, ref, q in new:
@@ -409,8 +412,8 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     file's own ground and decks).  A surface with room for a road under it
     (``road_clearance.design_clearance_m``) is a bridge over our ground and
     leaves it alone.  Aircraft pavement, a runway and its strip are never cut
-    nor lowered (counted); beside them and beside a building pad, one plane
-    each, stands a wall band."""
+    nor lowered (counted); beside them, the file's own ground and a building
+    pad, each on its own height, stands a wall band."""
     cells, polys, runway = standing
     limits = g.limits(airport.dem, design_clearance_m({}, law))
     if not limits:
@@ -421,19 +424,29 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     if (lost := drawn.intersection(airside)).area > 0.0:
         notes.append(f"authored_road_under_airside: {lost.area:.0f} m2 of the roads the pack "
                      f"draws at {_ll(to_ll, lost)}: aircraft pavement and strips keep their law")
-    drawn = unary_union(_parts(drawn.difference(airside)))
+    # (a sliver narrower than the map's own spacing would weld his edges, one
+    # level to another, in a point)
+    thin = 0.5 * float(law.tables.emit.identity.min_distinct_spacing_m)
+    drawn = unary_union(_parts(drawn.difference(airside).buffer(-thin, join_style="mitre")
+                               .buffer(thin, join_style="mitre", mitre_limit=2.0)))
     pads = unary_union([p for p, c in zip(polys, cells, strict=True)
                         if is_rigid_role(law, c.role)]).difference(drawn)
     ground = unary_union(_parts(drawn.difference(
-        unary_union([airside, pads]).buffer(band, join_style="mitre"))))
-    floors, new, gone = [], [], shapely.Polygon()
-    for s in limits:
+        unary_union([airside, pads, taken]).buffer(band, join_style="mitre"))))
+    # (a slot with no room for ground between its walls stays as it is)
+    drawn = unary_union(_parts(drawn.intersection(ground.buffer(band, join_style="mitre"))))
+    floors, new = [], []
+    pieces, plans = _parts(ground), [s.polygon for s in limits]
+    on, over = shapely.STRtree(pieces), shapely.STRtree(plans)
+    for i, s in enumerate(limits):
         fid = f"{FLOOR_REF}{AUTHORED_MARK}{_NO_STRUCTURE}.{s.n}"
-        parts = _parts(unary_union(_parts(s.polygon.intersection(ground))).difference(gone))
+        lower = [plans[j] for j in over.query(s.polygon, predicate="intersects") if j < i]
+        parts = _parts(unary_union([c for j in on.query(s.polygon, predicate="intersects")
+                                    for c in _parts(pieces[j].intersection(s.polygon))])
+                       .difference(unary_union(lower)))
         if not parts:
             continue
         q = unary_union(parts)
-        gone = unary_union([gone, q])
         new += [("tunnel_trench", fid, c) for c in parts]
         floors.append(ObjectFloor(fid, f"road of structure {s.structure}",
                                   g.path.rsplit("/", 1)[-1], (), 0.0, float(min(s.z2)), q,
@@ -445,12 +458,47 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     new += [("retaining_wall", wall, c) for c in _parts(drawn.difference(ground))]
     notes.append(f"authored_road_limit: {drawn.area:.0f} m2 of our ground under {len(floors)} "
                  f"road surface(s) the pack draws, held at the survey or under them")
-    ways = [(w.id, ln.intersection(drawn).length) for w, ln in road_ways(airport.osm_ways)
-            if ln.intersects(drawn)]
+    cover = unary_union(plans)              # (``ribbon_mint.drawn_roads``)
+    ways = [(w.id, ln.intersection(cover).length) for w, ln in road_ways(airport.osm_ways)
+            if ln.intersects(cover)]
     if ways := sorted((r for r in ways if r[1] >= 1.0), key=lambda r: -r[1]):
         notes.append("authored_road_drawn_twice: the map's own road(s) dropped under them: "
                      + ", ".join(f"{i} {m:.0f} m" for i, m in ways))
     return floors, drawn, new
+
+
+def _open_edges(floors, knife, held, dem, law, notes: list[str]) -> list[ObjectFloor]:
+    """THE AUTHOR'S OPEN EDGE TAKES A BANK (goal card author-heights
+    2026-12-21, rule R5): ``floors`` with the edges of the file's ground, and
+    of ours under a road it draws, where the file has no wall and only open
+    ground lies beyond (outside all the cells and walls, ``held``), stated as
+    the crest of a ``planar/pit_bank``: from there the ground goes to the
+    survey at the bank slope.  An edge within ``[tunnel.object]
+    shell_rim_ground_m`` of the survey is on it already.  A structure's shift is
+    found after the map is cut: a bank is as wide as the rise as drawn asks,
+    its crest and its toe are pinned after the shift."""
+    from ..airport.dem import dem_z_many
+    ob = law.tables.structures.tunnel.object
+    step, level = float(ob.wall_sample_m), float(ob.shell_rim_ground_m)
+    edge = knife.boundary.difference(held.buffer(_SAME_M))
+    out, length = [], 0.0
+    for f in floors:
+        tops = []
+        here = shapely.clip_by_rect(edge, *f.footprint.buffer(2.0 * _SAME_M).bounds)
+        for ln in line_parts(f.footprint.boundary.intersection(here.buffer(_SAME_M)))\
+                if f.kind in (AUTHORED, UNDER_ROAD) else ():
+            xy = shapely.get_coordinates(ln.segmentize(step))
+            z = on_triangles(f.faces, xy) - f.clearance_m
+            off = z - dem_z_many(dem, xy[:, 0], xy[:, 1])
+            on = (abs(off) if f.kind == AUTHORED else -off) > level
+            tops += np.c_[xy, z - f.zero_z][on].round(3).tolist()
+            length += ln.length * on.mean()
+        out.append(_dc.replace(f, rim_tops=tuple(map(tuple, tops)), rim_banks=True)
+                   if tops else f)
+    if length:
+        notes.append(f"authored_edge_banked: {length:.0f} m of open edge with no wall slope to "
+                     "the survey")
+    return out
 
 
 def _low_edges(edge, s, decks, reach: float, step: float):

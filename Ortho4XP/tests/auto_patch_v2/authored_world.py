@@ -94,9 +94,11 @@ def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
 
 
 def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=None,
-          buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True) -> World:
+          buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True,
+          drawn=None) -> World:
     """Build the airport in ``tmp`` (module doc).  ``dem``: ``to_xy -> Dem``;
-    ``buildings``: ``to_xy -> the extra footprints``; ``south``: ``_roads``."""
+    ``buildings``: ``to_xy -> the extra footprints``; ``south``: ``_roads``;
+    ``drawn``: ``to_xy -> the road surfaces the converter read``."""
     doc = document() if doc == "sample" else doc
     p = pack(tmp, doc, apt)
     dump = tmp / "+10+020.dsf.text"
@@ -111,6 +113,10 @@ def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=Non
             a = dc.replace(a, osm_ways=a.osm_ways + tuple(_roads(to_xy, south)))
         if buildings:
             a = dc.replace(a, buildings=a.buildings + tuple(buildings(to_xy)))
+        if drawn:
+            g = a.authored_ground
+            a = dc.replace(a, authored_ground=dc.replace(
+                g, shapes=g.shapes + tuple(drawn(to_xy))))
         got["airport"] = a
         return a, rep
     monkeypatch.setattr(sys.modules[run_build.__module__], "load_with_report", loaded)

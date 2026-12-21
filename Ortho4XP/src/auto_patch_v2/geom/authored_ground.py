@@ -86,6 +86,10 @@ class Shape:
     thickness_m: float = 0.0
     flush: bool = False
     meets: str = ""
+    #: the converter's own reading of a drawn road or ramp (``source:
+    #: "derived"``), not a shape of the author's: a limit for our ground
+    #: alone (:meth:`Ground.limits`), never his ground, deck or wall
+    derived: bool = False
 
     @property
     def polygon(self):
@@ -192,7 +196,19 @@ class Ground:
     notes: tuple[str, ...] = ()
 
     def of(self, *kinds: str) -> tuple[Shape, ...]:
-        return tuple(s for s in self.shapes if s.kind in kinds)
+        """The author's shapes of ``kinds``."""
+        return tuple(s for s in self.shapes if s.kind in kinds and not s.derived)
+
+    def limits(self, dem=None, room: float = np.inf) -> tuple[Shape, ...]:
+        """The drawn road surfaces our ground stays under (:attr:`Shape.derived`);
+        with ``dem``, those a road of ours on the survey could not pass under
+        (less than ``room`` over it somewhere), lowest first."""
+        out = [s for s in self.shapes if s.kind == "deck" and s.derived]
+        if dem is not None:
+            at = [np.asarray(s.pts, float) for s in out]
+            out = [s for s, p in zip(out, at, strict=True)
+                   if (np.asarray(s.z2) - dem.z_many(p[:, 0], p[:, 1])).min() < room]
+        return tuple(sorted(out, key=lambda s: min(s.z2)))
 
     def ground(self) -> tuple[Shape, ...]:
         """The pads and floors whose height the file states."""
@@ -200,7 +216,7 @@ class Ground:
 
     def moving(self) -> tuple[int, ...]:
         """The structures with a height: each has one shift."""
-        return tuple(sorted({s.structure for s in self.shapes if s.z}))
+        return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}))
 
     @property
     def plan(self):

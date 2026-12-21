@@ -918,3 +918,66 @@ def test_the_way_past_the_last_edge_climbs_no_steeper_than_a_road():
     assert _carry(known, at, dem, 0.10) == pytest.approx([90.5, 92.0, 93.0, FIELD])
     both = np.r_[known, [[100.0, 0.0, 95.0], [100.0, 10.0, 96.0]]]
     assert _carry(both, np.array([[50.0, 5.0]]), dem, 0.10) == pytest.approx([93.0])
+
+
+def _drawn(n, west, east, south, north, z, to_xy):
+    """A road surface the pack draws, as the reader hands it on: final."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    pts = tuple(tuple(map(float, to_xy(*p))) for p in (
+        (west, south), (east, south), (east, north), (west, north)))
+    return Shape("deck", 1, n, pts, (z,) * 4, (z,) * 4, derived=True)
+
+
+def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
+    """Parts 3b and 3c (KDFW: his roads up to 4.6 m under our ground, and the
+    map's own road drawn again beside them): our ground under a drawn road is
+    the survey, no higher than the road, at the height the reader gives (no
+    structure's shift added again); the map's road there is not minted.  A
+    drawn road with room for ours under it changes nothing, and over a
+    taxiway the taxiway keeps its height."""
+    mid, w = 0.5 * (WEST + EAST), 0.00008
+    low, high, taxi = 101, 102, 103
+
+    def roads(to_xy):
+        yield _drawn(low, mid - w, mid + w, 9.9983, 9.9986, FIELD - 2.0, to_xy)
+        yield _drawn(high, mid - w, mid + w, 9.9987, 9.99885, FIELD + 8.0, to_xy)
+        # over the taxiway between the runway and structure 1's deck
+        yield _drawn(taxi, WEST - 0.0007, WEST - 0.0005, 10.0011, 10.0012, FIELD - 2.0, to_xy)
+    got = build(tmp_path, patch, drawn=roads)
+    under = _faces(got, f"object_floor:ag-1.{low}")
+    assert _zs(got, under) == [pytest.approx(FIELD - 2.05, abs=0.001)]
+    limits = {s.n: s.polygon for s in got.airport.authored_ground.limits()}
+    assert set(limits) == {low, high, taxi}
+    road = [shapely.Polygon([got.pm.vertices[v].xy for v in got.pm.ring_vertices(f.ring)])
+            for f in got.pm.faces.values() if f.role == "service_road"]
+    road = shapely.union_all(road)
+    assert road.intersection(limits[low]).area < 5.0         # (the grid of the map)
+    assert road.intersection(limits[high]).area > 100.0
+    assert not _faces(got, f"object_floor:ag-1.{high}")
+    notes = got.res.report["authored_ground"]["notes"]
+    assert any(n.startswith("authored_road_under_airside") for n in notes), notes
+    assert any(n.startswith("authored_road_drawn_twice") and "-10 " in n for n in notes)
+    assert got.airport.authored_ground.plan.equals(world.airport.authored_ground.plan)
+    def taxiway(w):
+        near = w.on(limits[taxi], AIR, 60.0)
+        return {w.pm.vertices[v].xy: z for v, z in near.items()}
+    assert taxiway(got) and taxiway(got) == pytest.approx(taxiway(world), abs=0.01)
+    assert got.pm.authored_shift == pytest.approx(world.pm.authored_shift)
+
+
+def test_a_drawn_road_is_no_shape_of_the_author_s():
+    """Census: a derived surface is no ground, deck, structure or plan of the
+    file's; the lowest of two is the limit."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape, undersides
+    ring = ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+    s = [Shape("pad", 1, 0, ring, (5.0,) * 4), *(
+        Shape("deck", 2, k, ring, (z,) * 4, (z,) * 4, derived=d)
+        for k, z, d in ((1, 9.0, False), (2, 8.0, True), (3, 7.0, True)))]
+    g = Ground("", "", "", tuple(s), {})
+    assert [q.n for q in g.of("deck")] == [1] and g.moving() == (1, 2)
+    assert dataclasses.replace(g, shapes=(s[0], s[2])).moving() == (1,)
+    assert [q.n for q in g.limits()] == [3, 2]
+    assert [q.n for q in g.limits(Dem(), 5.0)] == [3, 2]            # FIELD is over both
+    assert g.limits(Dem(tilt=(0.0, 0.0)), -FIELD) == ()
+    assert undersides(g.limits(), [(5.0, 5.0), (50.0, 5.0)], 0.1).tolist() == [7.0, np.inf]
+    assert g.plan.area == pytest.approx(100.0)

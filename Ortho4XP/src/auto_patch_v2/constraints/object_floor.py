@@ -44,7 +44,7 @@ import typing as _t
 
 import numpy as np
 
-from ..geom.authored_ground import on_triangles
+from ..geom.authored_ground import on_triangles, undersides
 from ..geom.lowest_face import floor_z_at
 from ..law import Law
 from ..law.tables import airside_paved_roles, road_family_roles
@@ -52,7 +52,7 @@ from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices
-from ..model.structures import AUTHORED, AUTHORED_MARK, CARRIED, UNDER_DECK
+from ..model.structures import AUTHORED, AUTHORED_MARK, CARRIED, UNDER_DECK, UNDER_ROAD
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 
@@ -69,7 +69,7 @@ _KEEP_ROLES = ("runway", "runway_crossing", "tunnel_ramp", "tunnel_trench")
 _RUNWAY_ROLES = ("runway", "runway_crossing")
 #: the kinds of a pack's authored ground, his own first: a vertex two of them
 #: share is at his height
-_AUTHORED_ORDER = {AUTHORED: 0, CARRIED: 1, UNDER_DECK: 2}
+_AUTHORED_ORDER = {AUTHORED: 0, CARRIED: 1, UNDER_ROAD: 2, UNDER_DECK: 3}
 
 
 def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
@@ -111,6 +111,12 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             # carried on past its edge stood 1.7 m wrong at a vertex the map
             # snapped 4 cm off a strip 0.6 m wide
             zs = on_triangles(fl.faces, xy)
+            if fl.kind == UNDER_ROAD:
+                # the lowest road over the vertex, at the height the file's
+                # reader gives it: no structure's shift is added to it here
+                low = undersides(planar.authored_ground.limits(), xy, float(
+                    law.tables.emit.identity.min_distinct_spacing_m))
+                zs = np.where(np.isfinite(low), low, zs)
             rows += _authored_pins(planar, fl.kind, ids, zs - clearance, done, src, under)
             continue
         zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)
@@ -154,15 +160,15 @@ def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[i
     RULINGS 2026-12-20b) -- but a runway's, which keeps its own law, and the
     airside pavement inside a deck (``under``: the deck's top, met through
     its contacts); one per vertex two faces share.  Under a deck no floor of
-    the file meets the height is a ceiling: the ground stays where it is
-    already lower."""
+    the file meets, and under a road it draws, the height is a ceiling: the
+    ground stays where it is already lower."""
     rows: list[Row] = []
     for v, z in zip(ids, zs.tolist(), strict=True):
         vx = planar.vertices[v]
         if v in done or v in under or z != z or any(
                 planar.faces[f].role in _RUNWAY_ROLES for f in vx.incident_faces):
             continue
-        if kind == UNDER_DECK and vx.dem_z is not None:
+        if kind in (UNDER_DECK, UNDER_ROAD) and vx.dem_z is not None:
             z = min(z, float(vx.dem_z))
         done.add(v)
         rows.append(Pin(v, float(z), src))

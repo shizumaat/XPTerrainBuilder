@@ -51,6 +51,8 @@ from ..airport.object_floor import (
     owns_ground,
     read_object_floors,
 )
+from ..airport.road_ways import road_ways
+from ..airport.runway_strip import strip_band
 from ..classify.roles import Cell
 from ..geom.authored_ground import NEAR_M, STEP_M, on_triangles, undersides
 from ..geom.parts import densified_parts, line_parts, polygon_parts_with_area
@@ -58,7 +60,7 @@ from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..law.tables import is_rigid_role, role_cap, role_side
 from ..model.planar import ROAD_ROLES
 from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
-from ..model.structures import AUTHORED, CARRIED, UNDER_DECK
+from ..model.structures import AUTHORED, AUTHORED_MARK, CARRIED, UNDER_DECK, UNDER_ROAD
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
 
@@ -75,6 +77,9 @@ _ON_LINE_M = 1e-6
 #: two lines of the authored file this near are one line: wider than the
 #: file's own rounding, far under its least wall
 _SAME_M = 0.1
+#: the ground under a drawn road stands with no structure of the file: its
+#: limit is a final height, which no structure's shift moves again
+_NO_STRUCTURE = -1
 #: the least grade a drop is a step at, not a slope (``verify.steps.STEP_MIN_GRADE``)
 _STEP_GRADE = 0.5
 #: the grid aircraft pavement's own ways round are measured on (m): its
@@ -249,7 +254,12 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
                                       (), 0.0, float(min(s.z2)), under,
                                       s.triangles(second=True), kind=UNDER_DECK,
                                       clearance_m=STEP_M))
-    knife = unary_union([own, decks, carried, *outside]).buffer(0.0)
+    roads, limited, road_cells = _under_roads(
+        airport, g, unary_union([own, decks, carried, *outside]),
+        (cells, polys, runway), law, band, notes, to_ll)
+    new += road_cells
+    floors += roads
+    knife = unary_union([own, decks, carried, limited, *outside]).buffer(0.0)
     count: dict[str, int] = {}
     fresh = []
     for role, ref, q in new:
@@ -388,6 +398,59 @@ def _level(tags) -> int:
         return int(float(tags.get("layer") or 0))
     except ValueError:
         return 0
+
+
+def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str], to_ll
+                 ) -> tuple[list[ObjectFloor], _t.Any, list[tuple]]:
+    """``(floors, the ground they take, cells)`` UNDER THE ROADS THE PACK DRAWS
+    (goal card author-heights 2026-12-21, sites 11-13): our ground there is
+    the survey, no higher than the drawn surface; one face per surface, the
+    lowest first where two lie over each other, off what is ``taken`` (the
+    file's own ground and decks).  A surface with room for a road under it
+    (``road_clearance.design_clearance_m``) is a bridge over our ground and
+    leaves it alone.  Aircraft pavement, a runway and its strip are never cut
+    nor lowered (counted); beside them and beside a building pad, one plane
+    each, stands a wall band."""
+    cells, polys, runway = standing
+    limits = g.limits(airport.dem, design_clearance_m({}, law))
+    if not limits:
+        return [], shapely.Polygon(), []
+    drawn = unary_union([s.polygon for s in limits]).difference(taken)
+    airside = unary_union([runway, *_aircraft_pavement(airport, cells, law, taken)[0], *(
+        b for r in airport.runways if (b := strip_band(r, law)) is not None)])
+    if (lost := drawn.intersection(airside)).area > 0.0:
+        notes.append(f"authored_road_under_airside: {lost.area:.0f} m2 of the roads the pack "
+                     f"draws at {_ll(to_ll, lost)}: aircraft pavement and strips keep their law")
+    drawn = unary_union(_parts(drawn.difference(airside)))
+    pads = unary_union([p for p, c in zip(polys, cells, strict=True)
+                        if is_rigid_role(law, c.role)]).difference(drawn)
+    ground = unary_union(_parts(drawn.difference(
+        unary_union([airside, pads]).buffer(band, join_style="mitre"))))
+    floors, new, gone = [], [], shapely.Polygon()
+    for s in limits:
+        fid = f"{FLOOR_REF}{AUTHORED_MARK}{_NO_STRUCTURE}.{s.n}"
+        parts = _parts(unary_union(_parts(s.polygon.intersection(ground))).difference(gone))
+        if not parts:
+            continue
+        q = unary_union(parts)
+        gone = unary_union([gone, q])
+        new += [("tunnel_trench", fid, c) for c in parts]
+        floors.append(ObjectFloor(fid, f"road of structure {s.structure}",
+                                  g.path.rsplit("/", 1)[-1], (), 0.0, float(min(s.z2)), q,
+                                  s.triangles(second=True), kind=UNDER_ROAD,
+                                  clearance_m=STEP_M))
+    if not floors:
+        return [], shapely.Polygon(), []
+    wall = FLOOR_WALL_REF + floors[0].id[len(FLOOR_REF):]
+    new += [("retaining_wall", wall, c) for c in _parts(drawn.difference(ground))]
+    notes.append(f"authored_road_limit: {drawn.area:.0f} m2 of our ground under {len(floors)} "
+                 f"road surface(s) the pack draws, held at the survey or under them")
+    ways = [(w.id, ln.intersection(drawn).length) for w, ln in road_ways(airport.osm_ways)
+            if ln.intersects(drawn)]
+    if ways := sorted((r for r in ways if r[1] >= 1.0), key=lambda r: -r[1]):
+        notes.append("authored_road_drawn_twice: the map's own road(s) dropped under them: "
+                     + ", ".join(f"{i} {m:.0f} m" for i, m in ways))
+    return floors, drawn, new
 
 
 def _low_edges(edge, s, decks, reach: float, step: float):

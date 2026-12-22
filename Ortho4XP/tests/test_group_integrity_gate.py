@@ -139,7 +139,7 @@ def test_g8_reads_each_groups_own_offset(tmp_path):
     assert L["G2"]["n"] == 1 and L["G2"]["worst"][0]["dz_m"] == 0.46
 
 
-def _authored(tmp: Path, joined=True, one=True, cap=0.08, written=None):
+def _authored(tmp: Path, joined=True, one=True, cap=0.08, written=None, bend=0.0):
     """Two sections of a track that touch, the first fixed, the second over the
     ground at his height or left on ours, and a ramp of 5 %."""
     dsf = "Earth nav data/+30-120/+33-113.dsf"
@@ -150,12 +150,12 @@ def _authored(tmp: Path, joined=True, one=True, cap=0.08, written=None):
     side = {"file": "f", "shifts": {"0": -0.4}, "height_unknown": [],
             "model_fields": ["name", "lat", "lon", "structure", "how", "size_m", "z", "foot",
                              "over_his", "ours", "ours_at_zero", "agl", "dsf", "rows"],
-            "link_fields": ["a", "b", "kind", "lat", "lon", "size"],
+            "link_fields": ["a", "b", "kind", "lat", "lon", "size", "bend_a", "bend_b"],
             "models": [["fixed.obj", 33.0, -112.0, 0, "fixed", 60.0, 110.0, 0.0, None, 109.5, 104.0,
                         None, dsf, [0, 1]],
                        ["over.obj", 33.0, -112.1, 0, "fit", 60.0, 110.0, -9.0, 1.0, 100.1, 101.2,
                         6.0, dsf, [2]]],
-            "links": [[0, 1, "touch", 33.0, -112.05, 9.0]],
+            "links": [[0, 1, "touch", 33.0, -112.05, 9.0, 0.0, bend]],
             "ramps": [{"kind": "ramp", "low": 1, "high": 2, "length": 50.0, "grade": 0.05,
                        "cap": cap, "moved": 0.0, "ll": [33.0, -112.0]},
                       {"kind": "wall", "low": 1, "high": 2, "length": 9.0, "moved": 0.0,
@@ -201,10 +201,12 @@ def test_g11_a_foot_is_read_on_the_ground_the_patch_draws(tmp_path):
 
 
 @pytest.mark.parametrize("bad,gap", [({"joined": False}, 2.4), ({"one": False}, 0.6),
-                                     ({"cap": 0.04}, None), ({"written": 109.7}, -0.1)])
+                                     ({"cap": 0.04}, None), ({"written": 109.7}, -0.1),
+                                     ({"bend": 0.3}, -0.3)])
 def test_g10_an_open_link_a_torn_model_and_a_steep_ramp_fail(tmp_path, bad, gap):
     """The section left on our ground (101.2 + 6 = 107.2 m), one model's rows
-    on two shifts, a ramp over its cap, a row written off the plan."""
+    on two shifts, a ramp over its cap, a row written off the plan, a link bent
+    away from what it meets."""
     c = _authored(tmp_path, **bad)
     g = c["lines"]["G10"]
     assert g["n"] == 1 and "G10" in c["fail"] and c["verdict"] == "FAIL"

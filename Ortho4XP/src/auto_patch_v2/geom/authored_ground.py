@@ -19,11 +19,14 @@ import typing as _t
 
 import numpy as np
 import shapely
+from scipy import sparse
+from scipy.sparse.csgraph import dijkstra
+from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Polygon
 
 from .rotated_rect import rectangle_axes
 
-__all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triangles",
+__all__ = ["Shape", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triangles",
            "undersides", "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -312,6 +315,98 @@ class Tie(_t.NamedTuple):
 
 
 @_dc.dataclass(frozen=True)
+class Bend:
+    """A LINK THAT BENDS between the structures at its ends (owner RULINGS
+    2026-12-22d, 22e: "links tilt, bend and skew", "joined at both ends"; found
+    in ``airport/authored_links``): models that touch each other, one body on
+    a grid of its plan.  Where a structure touches it, it moves as that does;
+    between two of them its move is linear along the way, so all of it that
+    lies at one place moves alike.  ``structure`` its own number: no shift."""
+
+    structure: int
+    #: the grid's corner and cell (m), its cells, the structure each is held
+    #: by (-1: none), and how steep the move may be there
+    corner: tuple[float, float]
+    cell_m: float
+    cells: np.ndarray
+    held: np.ndarray
+    cap: np.ndarray
+    #: per model of it its number in :attr:`Ground.placed`, and its axes there:
+    #: east and north of its origin, then by a metre of its x and of its z
+    frames: tuple[tuple[int, tuple[float, ...]], ...] = ()
+
+    def ends(self) -> list[int]:
+        """The structures that hold it."""
+        return sorted(set(self.held.tolist()) - {-1})
+
+    @_ft.cached_property
+    def _graph(self):
+        """Neighbouring cells (a knight's move the farthest) by what the move
+        may differ between them (m)."""
+        at = np.full(self.cells.max(axis=0) + 5, -1)
+        at[tuple((self.cells + 2).T)] = np.arange(len(self.cells))
+        rows, cols, far = [], [], []
+        for d in ((1, 0), (0, 1), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)):
+            other = at[tuple((self.cells + 2 + d).T)]
+            i = np.flatnonzero(other >= 0)
+            rows.append(i)
+            cols.append(other[i])
+            far.append(self.cell_m * np.hypot(*d) * np.minimum(self.cap[i], self.cap[other[i]]))
+        n = len(self.cells)
+        return sparse.csr_matrix((np.concatenate(far), (np.concatenate(rows),
+                                                        np.concatenate(cols))), shape=(n, n))
+
+    @_ft.cached_property
+    def _far(self) -> np.ndarray:
+        """Per structure of :meth:`ends` and cell, the least move between
+        them the caps allow (m, inf: no way)."""
+        return np.array([dijkstra(self._graph, directed=False, min_only=True,
+                                  indices=np.flatnonzero(self.held == k)) for k in self.ends()]
+                        ).reshape(-1, len(self.cells))
+
+    def room(self) -> list[tuple[int, int, float]]:
+        """``(a, b, m)``: how far two of its structures may move apart."""
+        ends, far = self.ends(), self._far
+        return [(a, b, float(far[i, self.held == b].min()))
+                for i, a in enumerate(ends) for j, b in enumerate(ends) if i < j
+                if np.isfinite(far[i, self.held == b].min())]
+
+    def moves(self, of: _t.Mapping[int, float]) -> np.ndarray:
+        """The move of every cell with its structures at the shifts ``of``:
+        each counts by one over the way to it, which between two is linear."""
+        s = np.array([of[k] for k in self.ends()], float)
+        w = 1.0 / np.maximum(self._far, 1e-9)
+        got = (s[:, None] * w).sum(axis=0) / np.maximum(w.sum(axis=0), 1e-300)
+        on = self.held >= 0
+        got[on] = s[np.searchsorted(self.ends(), self.held[on])]
+        lone = ~np.isfinite(self._far).any(axis=0)
+        if lone.any():
+            got[lone] = got[~lone][cKDTree(self.cells[~lone]).query(self.cells[lone])[1]]
+        return got
+
+    def steepest(self, moves: np.ndarray) -> float:
+        """The largest share of its cap a move asks for."""
+        g = self._graph.tocoo()
+        return float((np.abs(moves[g.row] - moves[g.col]) / g.data).max(initial=0.0))
+
+    def at(self, xy, moves: np.ndarray) -> np.ndarray:
+        """The move at points, linear between the middles of the cells; off
+        the plan the nearest cell's."""
+        q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
+        lo = np.floor(q)
+        u, v = (q - lo).T
+        four = (lo[:, None] + [[0, 0], [1, 0], [0, 1], [1, 1]]).reshape(-1, 2)
+        node, back = np.unique(four, axis=0, return_inverse=True)
+        m = moves[self._tree.query(node)[1]][back.ravel()].reshape(-1, 4)
+        return ((1 - u) * (1 - v) * m[:, 0] + u * (1 - v) * m[:, 1]
+                + (1 - u) * v * m[:, 2] + u * v * m[:, 3])
+
+    @_ft.cached_property
+    def _tree(self) -> cKDTree:
+        return cKDTree(self.cells)
+
+
+@_dc.dataclass(frozen=True)
 class Ground:
     """A pack's authored ground (schema 2)."""
 
@@ -343,6 +438,13 @@ class Ground:
     placed: tuple[Placed, ...] = ()
     ties: tuple[Tie, ...] = ()
     unknown: tuple[Placed, ...] = ()
+    #: the links that bend between two or more structures
+    bends: tuple[Bend, ...] = ()
+
+    def bent(self, of: _t.Mapping[int, float]) -> dict[int, _t.Callable]:
+        """Per bent link its move at points, with the structures at the shifts
+        ``of``."""
+        return {b.structure: _ft.partial(b.at, moves=b.moves(of)) for b in self.bends}
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read

@@ -370,7 +370,7 @@ def _g10_g11(pr: Products) -> tuple:
     open_ = []
     for t in pr.authored["links"]:
         k = dict(zip(pr.authored["link_fields"], t, strict=True))
-        gap = moved[k["a"]] - moved[k["b"]]
+        gap = moved[k["a"]] - moved[k["b"]] + k.get("bend_a", 0.0) - k.get("bend_b", 0.0)
         if abs(gap) > LINK_M:
             open_.append({"gap_m": round(gap, 3), "a": models[k["a"]]["name"],
                           "b": models[k["b"]]["name"], "kind": k["kind"],

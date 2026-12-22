@@ -600,14 +600,27 @@ def _retok(line: str, first: int, delta: tuple[float, float, float],
 
 # ── the cut ──────────────────────────────────────────────────────────────
 
+#: what makes a block's geometry move; any other only shows or hides it
+_MOTION = ("ANIM_trans", "ANIM_rotate")
+
+
+def has_motion(path: str) -> bool:
+    """Whether the file holds a block whose geometry moves (:data:`_MOTION`):
+    such a file is never warped."""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    return any(k in text for k in _MOTION)
+
+
 def _warp_fields(bodies: _t.Sequence[BodyCut], blocks: list, tilt_of: dict,
                  counts: dict, bands: _band.Bands
                  ) -> "dict[int, _warp.Field | _warp.Lines]":
     """#2144: each warped body's field (or its bent lines, 12-01g) -- never
-    for a body owning an ANIM block (its geometry moves with its pivot) nor a tilted one (tilt and
+    for a body owning an ANIM block that moves (:data:`_MOTION`: its geometry
+    moves with its pivot; one that is only shown or hidden is warped) nor a tilted one (tilt and
     warp never bake together); both refusals counted.  Bodies with one
     node list share one field."""
-    owners = {blk.get("owner") for blk in blocks}
+    owners = {blk.get("owner") for blk in blocks if blk["moves"]}
     fields: dict[tuple, _t.Any] = {}
     out: dict[int, _t.Any] = {}
     for b in bodies:
@@ -786,12 +799,13 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         kw = ln.split(None, 1)[0]
         if kw == "ANIM_begin":
             if depth == 0:
-                cur = {"id": len(blocks), "lines": [], "votes": {}}
+                cur = {"id": len(blocks), "lines": [], "votes": {}, "moves": False}
                 blocks.append(cur)
             depth += 1
         if cur is not None:
             block_of_line[i] = cur["id"]
             cur["lines"].append(i)
+            cur["moves"] |= kw.startswith(_MOTION)
         if kw == "ANIM_end":
             depth = max(0, depth - 1)
             if depth == 0:
@@ -940,7 +954,9 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
                 owner = nearest(np.zeros(3))
             sync(owner)
             anim_count[owner] += 1
-            dx, dy, dz = offset_of[owner]
+            # (a warped body's blocks do not move: their geometry is as any)
+            still = owner in warp_of
+            dx, dy, dz = (0.0, 0.0, 0.0) if still else offset_of[owner]
             for j in blk["lines"]:
                 bl = src.commands[j]
                 bt = bl.split()
@@ -949,17 +965,21 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
                     tris = [(int(src.idx[k]), int(src.idx[k + 1]), int(src.idx[k + 2]))
                             for k in range(off, min(off + cnt, n_idx) - 2, 3)]
                     counts["tris"] += len(tris)
-                    emit_tris(owner, tris, True)
+                    emit_tris(owner, tris, not still)
                     continue
                 if bt[0] == "LINES" and len(bt) >= 3:
                     off, cnt = int(bt[1]), int(bt[2])
                     start = len(idx_out[owner])
                     got = 0
                     for k in range(off, min(off + cnt, n_idx)):
-                        idx_out[owner].append(vline_index(owner, int(src.idx[k]), True))
+                        idx_out[owner].append(vline_index(owner, int(src.idx[k]), not still))
                         got += 1
                     out[owner].append(f"LINES\t{start} {got}")
                     continue
+                if still and bt[0] in _POSITIONAL:
+                    first = _POSITIONAL[bt[0]]
+                    bl = _retok(_warp.warp_rows([bl], first, warp_of[owner])[0], first,
+                                offset_of[owner], tilt_of[owner])
                 out[owner].append(bl)
                 if bt[0] == "ANIM_begin" and j == blk["lines"][0] \
                         and (dx or dy or dz):

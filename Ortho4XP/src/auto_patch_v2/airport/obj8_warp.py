@@ -34,7 +34,13 @@ columns at ``share`` of the way, the new corner raised by its own ``D``.  A
 cut belongs to the column pair: every triangle on such an edge takes it, so
 the mesh stays closed (:meth:`Lines.pieces`).
 
-With no track, no foot and no line every function here is the identity, so an unwarped body's
+A LINK BENT WITH ITS PLAN (owner RULINGS 2026-12-22e, ``geom/authored_ground.
+Bend``) is a fourth kind, :data:`Grid` ``("grid", (x0, y0, cell), ((i, j, mm),
+...), (east, north, east per x, east per z, north per x, north per z), D0)``:
+the move at the middle of each cell of the airport's plan, linear between
+them, less ``D0``, the move the placement's row already carries.
+
+With no track, no foot, no line and no grid every function here is the identity, so an unwarped body's
 file is byte-identical to the pre-warp writer's.
 """
 from __future__ import annotations
@@ -45,7 +51,9 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["Track", "Foot", "Line", "FOOT_REACH_M", "Field", "Lines",
+from ..geom.authored_ground import Bend
+
+__all__ = ["Track", "Foot", "Line", "Grid", "FOOT_REACH_M", "Field", "Lines",
            "warp_digest", "warp_rows"]
 
 #: the deck's track: ``("track", ((x, z, D), ...))`` (module doc)
@@ -56,6 +64,10 @@ Foot = tuple[str, float, float, float, float]
 
 #: one bent line component (module doc)
 Line = tuple[str, tuple[tuple[int, int, float], ...], tuple]
+
+#: the move over a cell grid of the plan (module doc)
+Grid = tuple[str, tuple[float, float, float], tuple[tuple[int, int, int], ...],
+             tuple[float, ...], float]
 
 #: a foot's bottom vertices are those within this of its point in plan, m
 FOOT_REACH_M = 1.5
@@ -69,6 +81,10 @@ def _is_track(item: _t.Any) -> bool:
     return len(item) == 2 and item[0] == "track"
 
 
+def _is_grid(item: _t.Any) -> bool:
+    return len(item) == 5 and item[0] == "grid"
+
+
 def _is_line(item: _t.Any) -> bool:
     return len(item) == 3 and item[0] == "line"
 
@@ -78,7 +94,8 @@ GRAD_STEP_M = 0.25
 
 
 class Field:
-    """The displacement field of a body's track and feet (module doc)."""
+    """The displacement field of a body's track and feet, or of its grid (module
+    doc)."""
 
     def __init__(self, items: _t.Sequence[_t.Any]) -> None:
         import shapely
@@ -86,7 +103,11 @@ class Field:
                                float).reshape(-1, 4)
         pts = [np.asarray(t[1], float).reshape(-1, 3) for t in items if _is_track(t)]
         pts = [p for p in pts if p.shape[0] >= 2]
-        self._line = None
+        self._line = self._grid = None
+        for _g, (x0, y0, cell), cells, self._axes, self._own in filter(_is_grid, items):
+            q = np.asarray(cells)
+            self._mm = q[:, 2] / 1000.0
+            self._grid = Bend(-1, (x0, y0), cell, q[:, :2], q[:0, 0], q[:0, 0])
         if pts:
             p = pts[0]
             self._line = shapely.LineString(p[:, :2])
@@ -95,7 +116,7 @@ class Field:
             self._d = p[:, 2]
 
     def __bool__(self) -> bool:
-        return self._line is not None or bool(self.feet.shape[0])
+        return self._line is not None or self._grid is not None or bool(self.feet.shape[0])
 
     def drop(self, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
         """The further lowering of each point by the pier feet: the largest
@@ -109,10 +130,14 @@ class Field:
 
     def at(self, x: np.ndarray, z: np.ndarray) -> np.ndarray:
         """``D`` at the authored plan points ``(x, z)``: linear along the
-        track at each point's nearest station."""
+        track at each point's nearest station, or the grid's."""
         import shapely
         x = np.atleast_1d(np.asarray(x, float))
         z = np.atleast_1d(np.asarray(z, float))
+        if self._grid is not None:
+            e, n, ex, ez, nx, nz = self._axes
+            return self._grid.at(np.column_stack([e + ex * x + ez * z, n + nx * x + nz * z]),
+                                 self._mm) - self._own
         if self._line is None:
             return np.zeros_like(x)
         st = shapely.line_locate_point(self._line, shapely.points(x, z))
@@ -212,6 +237,9 @@ def warp_digest(items: _t.Sequence[_t.Any]) -> bytes:
             h.update(b"T")
             for q in item[1]:
                 h.update(struct.pack("<3d", *(round(float(v), 3) for v in q)))
+        elif _is_grid(item):
+            h.update(b"G" + struct.pack("<10d", *item[1], *item[3], item[4])
+                     + np.asarray(item[2], "<i4").tobytes())
         elif _is_line(item):
             h.update(b"L")
             for v, c, d in item[1]:

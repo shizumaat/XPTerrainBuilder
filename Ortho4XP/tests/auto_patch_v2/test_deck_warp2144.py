@@ -10,6 +10,8 @@ import dataclasses
 import math
 from types import SimpleNamespace as NS
 
+import re
+
 import numpy as np
 from auto_patch_v2.airport import deck_profile as DP
 from auto_patch_v2.airport import obj8
@@ -128,6 +130,22 @@ def test_an_anim_body_is_refused(tmp_path):
                         allow_single=True)
     assert res.counts.get("warp_refused_anim") == 1
     assert all(not f.warped for f in res.files)
+
+
+def test_a_block_that_is_only_hidden_is_warped(tmp_path):
+    """Its lit panes shown at night: what does not move bends as the rest."""
+    path = _deck(tmp_path, anim=True)
+    text = open(path, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(re.sub("ANIM_trans.*", "ANIM_hide\t-90 -2\tsim/graphics/scenery/sun_pitch", text))
+    assert not OS.has_motion(path)
+    comps = tuple(range(len(obj8.solid_components(obj8.parse_obj8(path)))))
+    res = OS.split_obj8(path, [OS.BodyCut(0, comps, (1.0, 0.0, 0.0), warp=NODES)],
+                        "objects/deck_a.obj", allow_single=True)
+    ys = _ys(res.files[0].text)                        # (its block takes no counter-move)
+    assert res.files[0].warped and "ANIM_hide" in res.files[0].text
+    assert "ANIM_trans" not in res.files[0].text
+    assert abs(ys[-51.0] - 6.0) < 0.01 and abs(ys[49.0] - 5.6) < 0.01
 
 
 def _pier(tmp_path) -> str:

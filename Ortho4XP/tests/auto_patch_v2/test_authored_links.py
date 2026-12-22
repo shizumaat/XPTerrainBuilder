@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_links as AL
-from auto_patch_v2.airport.authored_ground import row_seats, seat_rows
+from auto_patch_v2.airport.authored_ground import bent_splits, row_seats, seat_rows
+from auto_patch_v2.airport.obj8 import parse_obj8
 from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
 from auto_patch_v2.law import Law
 from test_underside_grid import model
@@ -19,6 +20,8 @@ NAME = "Earth nav data/+10+020/+10+020.dsf"
 HALL = [(0, 0, 20, 20, 8.0, "walls"), (0, 0, 20, 20, 3.1), (0, 0, 20, 20, 5.0)]
 #: a deck 60 m long that starts 8 m up, its soffit under it
 SPAN = [(-1, 5, 61, 10, 8.0), (-1, 5, 61, 10, 7.0)]
+#: a room as wide as it is long, on the ground
+ROOM = [(-1, 0, 61, 20, 8.0, "walls"), (-1, 0, 61, 20, 4.0)]
 FENCE = [(-1, 5, 61, 5.05, 1.5, "walls")]
 
 
@@ -70,14 +73,96 @@ def test_two_halls_on_two_islands_are_two_groups(tmp_path):
     assert sorted(d.fixed.values()) == [((0, 0),), ((1, 1),)] and d.joined == {}
 
 
-@pytest.mark.parametrize("slabs,one", [(SPAN, True), (FENCE, False)])
-def test_a_span_between_two_halls_makes_one_group_and_a_fence_none(tmp_path, slabs, one):
+@pytest.mark.parametrize("slabs,one", [(ROOM, True), (FENCE, False)])
+def test_a_room_between_two_halls_makes_one_group_and_a_fence_none(tmp_path, slabs, one):
     got, _l, _t = world(tmp_path, [("hall", 10, 30, 100.0, True), ("hall", 90, 30, 100.0, True),
                                    ("link", 30, 25, 100.0, True)], hall=HALL, link=slabs,
                         isles=((0, 0.0, 100.0), (1, 80.0, 100.0)))
     assert len({s.structure for s in got.ground()}) == (1 if one else 2)
     assert {(t.a, t.b) for t in got.ties if t.kind == "touch"} == ({(0, 2), (1, 2)} if one
                                                                   else set())
+    assert got.bends == ()
+
+
+# ── a long link bends (owner RULINGS 2026-12-22d, 22e) ──────────────────
+
+def spans(tmp_path, *more, isles=((0, 0.0, 100.0), (1, 80.0, 100.0)), link=SPAN, **models):
+    return world(tmp_path, [("hall", 10, 30, 100.0, True), ("hall", 90, 30, 100.0, True),
+                            ("link", 30, 25, 100.0, True), *more], hall=HALL, link=link,
+                 isles=isles, **models)
+
+
+def leant(got, terrain):
+    """The shifts with no route and the survey at ``terrain``, by the group of
+    each model."""
+    from auto_patch_v2.constraints.authored_ground import _lean, _Net
+    no = np.zeros(0)
+    k = groups(got)
+    of, slack, _g = _lean(_Net(*(no.astype(int), no, no), *3 * (no.astype(int),), no, no), no,
+                          {k[r]: z for r, z in terrain.items()}, got)
+    assert slack == 0.0
+    return {**of, **{b.structure: 0.0 for b in got.bends}}
+
+
+def test_a_long_span_bends_between_two_halls(tmp_path):
+    """60 m on supports: each hall takes its own ground (3 m apart), the span
+    3.5 % between them at the most; it meets both to a centimetre in the file
+    that is drawn, and the row stands where its lowest point goes."""
+    got, lines, text = spans(tmp_path)
+    west, east, link = groups(got)
+    (b,), d = got.bends, got.objects[NAME]
+    assert len({west, east, link}) == 3 and b.ends() == sorted({west, east})
+    assert b.structure == link and "1 link(s) bend" in "".join(lines)
+    ((_a, _b, room),) = b.room()
+    assert 0.035 * 50.0 < room < 0.035 * 60.0
+    of = leant(got, {0: 0.0, 1: 3.0})
+    assert of[east] - of[west] == pytest.approx(room, abs=1e-6)
+    of = leant(got, {0: 0.0, 1: 1.0})
+    assert (of[west], of[east]) == pytest.approx((0.0, 1.0))
+    assert b.steepest(b.moves(of)) == pytest.approx(1.0 / room, rel=0.05)
+    entry = seat_rows(got, of)["dsfs"][NAME]
+    seats, splits, files, stiff = bent_splits(entry, row_seats(entry, NAME, text), str(tmp_path))
+    assert not stiff and [s.index for s in seats] == [0, 1] and set(d.fixed) == {west, east, link}
+    row = splits[0].bodies[0].msl_z
+    (tmp_path / "bent.obj").write_text(files[0].text, encoding="utf-8")
+    v = parse_obj8(str(tmp_path / "bent.obj")).vertices
+    was = parse_obj8(str(tmp_path / "link.obj")).vertices
+    assert np.allclose(v[:, [0, 2]], was[:, [0, 2]])
+    up = row + v[:, 1] - 100.0 - was[:, 1]
+    assert np.allclose(up[was[:, 0] < 0], 0.0, atol=0.01)
+    assert np.allclose(up[was[:, 0] > 60], 1.0, atol=0.01)
+
+
+def test_two_halls_at_one_end_of_a_span_cannot_part(tmp_path):
+    """A second hall under the span's west end: the two stay as he built them,
+    counted, and the far one still moves alone; with none at the far end the
+    span itself is part of that one."""
+    more = ("tower", 43, 25, 100.0, True)
+    isles = ((0, 0.0, 100.0), (1, 41.0, 100.0), (2, 82.0, 100.0))
+    tower = [(0, 0, 6, 12, 7.0, "walls"), (0, 0, 6, 12, 3.0)]
+    long = [(x, 5, x + 10, 10, y) for x in (-1, 9, 19, 29, 39, 51) for y in (8.0, 7.0)] + [
+        (49, 5, 51, 10, y) for y in (8.0, 7.0)]
+    got, lines, _t = spans(tmp_path, more, isles=isles, tower=tower, link=long)
+    west, east, link, near = groups(got)
+    assert west == near != east and len(got.bends) == 1
+    assert "authored_link_rigid: 1 pair(s)" in "".join(lines)
+    got, lines, _t = world(tmp_path, [("hall", 10, 30, 100.0, True), ("link", 30, 25, 100.0, True),
+                                      more], hall=HALL, link=long, tower=tower, isles=isles[:2])
+    assert len(set(groups(got))) == 1 and got.bends == ()
+    assert "authored_link_rigid: 1 pair(s)" in "".join(lines)
+
+
+def test_a_chain_of_three_halls_each_takes_its_ground(tmp_path):
+    """The middle one on ground 5 m higher: as far as both spans let it, the
+    outer two where the survey has them or as near."""
+    got, _l, _t = spans(tmp_path, ("hall", 170, 30, 100.0, True), ("link", 110, 25, 100.0, True),
+                        isles=((0, 0.0, 100.0), (1, 80.0, 100.0), (2, 160.0, 100.0)))
+    k = groups(got)
+    assert len(got.bends) == 2 and len(set(k)) == 5
+    of = leant(got, {0: 0.0, 1: 5.0, 3: 0.0})
+    room = got.bends[0].room()[0][2]
+    assert of[k[0]] == pytest.approx(of[k[3]], abs=1e-6)
+    assert of[k[1]] - of[k[0]] == pytest.approx(room, abs=1e-6)
 
 
 def test_a_panel_placed_over_the_ground_stays_on_ours(tmp_path):

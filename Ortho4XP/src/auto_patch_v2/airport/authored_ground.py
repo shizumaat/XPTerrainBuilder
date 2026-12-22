@@ -30,14 +30,22 @@ from ..geom.authored_ground import NEAR_M, SLOPE, STEP_M, DsfRows, Ground, Shape
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..model.airport import Building
-from ..model.placement import KIND_MSL, KIND_ON_GROUND, MslSeat
+from ..model.placement import (
+    KIND_MSL,
+    KIND_ON_GROUND,
+    Anchor,
+    Body,
+    MslSeat,
+    PlacementRef,
+    Split,
+)
 from .backup_state import pristine_dsf_path
 from .file_hash import sha256_file
 from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs",
-           "other_file", "seat_rows", "row_seats", "log_line", "shift_digest", "SHIFT_RECORD",
+           "other_file", "seat_rows", "row_seats", "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD",
            "paved", "recorded_shift", "named", "at_standing_objects", "walled", "Models", "outlined",
            "outline_rises", "shapes_line"]
 
@@ -636,15 +644,70 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
     at a fixed height that move, each with its structure's shift, and the rows
     over the ground that move with one, each at its height (``joined``).
     ``alone``: the structures of models alone that stand on our solved ground,
-    in place of ``shifts`` (``constraints/authored_ground.record``)."""
+    in place of ``shifts`` (``constraints/authored_ground.record``).  ``bends``:
+    per link that bends the grid of its move, and its rows, each with its axes
+    there; such a row stands as its lowest point moves, the rest is in its
+    file (:func:`bent_splits`)."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
+    of, bends = {}, []                      # (dsf, row) -> its own move; the grids
+    for b in ground.bends:
+        moves = np.round(b.moves(shifts), 3)
+        rows: dict[str, list] = {}
+        for k, axes in b.frames:
+            p = ground.placed[k]
+            own = round(float(b.at([p.foot_xy], moves)[0]), 3)
+            for r in p.rows:
+                of[p.dsf, r] = own
+                rows.setdefault(p.dsf, []).append([r, own, *(round(v, 6) for v in axes)])
+        bends.append((rows, {"corner": list(b.corner), "cell_m": b.cell_m, "cells": np.c_[
+            b.cells, np.round(1000.0 * moves).astype(int)].tolist()}))
+    link = {b.structure for b in ground.bends}
     return {"file": ground.sha256, "shift": said, "dsfs": {
         name: {"sha256": d.sha256, "rows": d.rows, "msl_rows": d.msl_rows,
-               "runs": sorted([a, b, float(shifts[k])] for k, runs in d.fixed.items()
-                              for a, b in runs),
-               "joined": sorted([r, round(h + float(shifts[k]), 4)]
-                                for k, rows in d.joined.items() for r, h in rows)}
+               "runs": sorted([*([a, b, float(shifts[k])] for k, runs in d.fixed.items()
+                                 for a, b in runs if k not in link),
+                               *([r, r, of[name, r]] for k in link & set(d.fixed)
+                                 for a, b in d.fixed[k] for r in range(a, b + 1))]),
+               "joined": sorted([r, round(h + (of[name, r] if k in link else float(shifts[k])), 4)]
+                                for k, rows in d.joined.items() for r, h in rows),
+               **({"bends": got} if (got := [{**g, "rows": rows[name]} for rows, g in bends
+                                             if name in rows]) else {})}
         for name, d in sorted(ground.objects.items())}}
+
+
+def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_root: str
+                ) -> tuple[tuple[MslSeat, ...], tuple[Split, ...], tuple, list[str]]:
+    """``(the seats left, the rows of links that bend, their files, the rows
+    whose file cannot be bent)``: each such row (``dsf``: :func:`seat_rows`'
+    ``bends``) draws a copy of its file bent with its plan
+    (``airport/obj8_warp``), at its seat.  One whose file has moving parts or
+    does not parse stays a seat."""
+    from . import obj8_memo
+    from .obj8_split import BodyCut, split_obj8
+    from .pack import authored_source
+    at = {m.index: m for m in seats}
+    splits, files, stiff = [], {}, []
+    for g in dsf.get("bends", ()):
+        cells = tuple(map(tuple, g["cells"]))
+        for r, own, *axes in g["rows"]:
+            m = at[int(r)]
+            path = authored_source(os.path.join(pack_root, *m.resource.split("/")))[0]
+            ref = PlacementRef(m.index, m.resource, m.lon, m.lat, m.heading_deg)
+            geom = obj8_memo.parse(path) if path and os.path.isfile(path) else None
+            comps = tuple(range(len(obj8_memo.components(geom)))) if geom is not None else ()
+            got = split_obj8(path, [BodyCut(0, comps, warp=(
+                ("grid", (*g["corner"], g["cell_m"]), cells, tuple(axes), own),))],
+                m.resource, allow_single=True) if comps else None
+            if got is None or len(got.files) != 1 or not got.counts.get("warped"):
+                stiff.append(m.resource)
+                continue
+            f = files.setdefault(got.files[0].resource, got.files[0])
+            splits.append(Split(ref, (Body(
+                "b0", "other", comps, Anchor(m.lon, m.lat, m.heading_deg), "a link that bends "
+                "between what it joins (RULINGS 2026-12-22e)", f.resource,
+                surface_z=m.elevation, msl_z=m.elevation),)))
+            del at[m.index]
+    return tuple(at.values()), tuple(splits), tuple(files.values()), stiff
 
 
 def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSeat, ...]:

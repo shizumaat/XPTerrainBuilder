@@ -882,8 +882,8 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
 def _authored_half(plan_, tile) -> "_PlanHalf | None":
     """The reading half of a pack that ships its authored ground
     (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): the rows
-    of this tile that move with its structures, from the pack's own DSF;
-    no mesh and no object is read.  ``None`` where the file numbers no row of
+    of this tile that move with its structures, from the pack's own DSF; no
+    mesh is read, and of its objects the links that bend alone.  ``None`` where the file numbers no row of
     this tile's DSF; raises where the DSF is not the one it numbers."""
     import O4_File_Names as FNAMES
     from auto_patch_v2.airport import authored_ground as _authored
@@ -918,12 +918,17 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
         raise RuntimeError(f"no DSF text dump of {name}")
     with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
         seats = _authored.row_seats(dsf, name, fh.read())
+    seats, splits, files, stiff = _authored.bent_splits(dsf, seats, target_root)
+    if stiff:
+        import O4_UI_Utils as UI
+        UI.vprint(0, f"  [v2 placement] {plan_.icao}: authored_link_stiff: {len(stiff)} model(s) "
+                     f"of links that bend cannot be bent and stand as one: {stiff[:8]}")
     digest = str(law_tables_digest().get("sha256") or "")
     plan = _pl.PlacementPlan(
         plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,
         _pl.Provenance("", _engine_version(), digest, {"msl_seats": len(seats)}),
-        msl_seats=seats, rows_only=True)
-    return _PlanHalf(plan_, plan, (), dict(plan.counts()), [], [], None, target_root, cache,
+        msl_seats=seats, splits=splits, rows_only=True)
+    return _PlanHalf(plan_, plan, files, dict(plan.counts()), [], [], None, target_root, cache,
                      digest, pack_name, {})
 
 

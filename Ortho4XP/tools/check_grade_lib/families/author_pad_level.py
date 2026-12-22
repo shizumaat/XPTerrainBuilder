@@ -12,7 +12,7 @@ from check_grade_lib.rows import Violation, Way
 
 LAW_FAMILY_ROWS: Tuple[Tuple[str, str, str], ...] = (
     # a: a structure with a shift the file does not state; b: two of our pads
-    # over one place more than ``on_level_m`` apart; c: a level outside his
+    # over one place more than :data:`_ON_LEVEL_M` apart; c: a level outside his
     # heights at its contact; d: a pad the planar stage took back.  Each 0.
     ("author_pad_level",
      "PAD OF OURS off the author's ground: a shift of its own, two levels over "
@@ -26,6 +26,8 @@ LAW_FAMILY_ROWS: Tuple[Tuple[str, str, str], ...] = (
 )
 
 _AT = re.compile(r"at (-?\d+\.\d+),(-?\d+\.\d+)")
+#: two heights this near are one level (``airport/underside_grid.ON_LEVEL_M``)
+_ON_LEVEL_M = 0.3
 
 
 def check_author_pad_level(rec, hard: bool) -> List[Violation]:
@@ -38,7 +40,7 @@ def check_author_pad_level(rec, hard: bool) -> List[Violation]:
     if not isinstance(rec, dict):
         return out
     kind = "author_pad_level" if hard else "author_pad_off_survey"
-    on, storey = float(rec.get("on_level_m", 0.3)), float(rec.get("storey_m", 3.0))
+    storey = float(rec.get("storey_m", 3.0))
 
     def row(ll, de: float, reading: str, z: float = 0.0) -> None:
         way = Way(kind, "building", f"{kind}:{reading}", "", [], [], {"role": "building"})
@@ -56,7 +58,7 @@ def check_author_pad_level(rec, hard: bool) -> List[Violation]:
         if hard:
             if p.get("own_shift"):
                 row(p["ll"], 0.0, "a", z)
-            if float(p.get("clash", 0.0)) > on:
+            if float(p.get("clash", 0.0)) > _ON_LEVEL_M:
                 row(p["ll"], p["clash"], "b", z)
             if not lo <= z <= hi:
                 row(p["ll"], max(lo - z, z - hi), "c", z)

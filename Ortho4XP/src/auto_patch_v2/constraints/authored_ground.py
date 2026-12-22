@@ -32,7 +32,6 @@ import highspy
 import numpy as np
 import shapely
 
-from ..airport.underside_grid import ON_LEVEL_M
 from ..geom.authored_ground import NEAR_M, STEP_M
 from ..geom.exact import hypot, hypot_array
 from ..law import Law
@@ -589,7 +588,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
                  "unmet": [], "road_unmet": [], "airside_contacts_on_road": [],
                  "contacts_no_pavement": [], "road_contacts_no_road": [],
                  "authored_portal_no_deck": [], "on_runway": [],
-                 "notes": list(g.notes), "on_level_m": ON_LEVEL_M, "storey_m": storey_m(law)}
+                 "notes": list(g.notes), "storey_m": storey_m(law)}
 
     def ll(x, y):
         lat, lon = to_ll(x, y)

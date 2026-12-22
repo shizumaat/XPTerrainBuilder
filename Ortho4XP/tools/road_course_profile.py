@@ -299,7 +299,6 @@ def _corridor_ends(patch: str, crs: str, dem, Ti, roads) -> None:
     the nearest OSM road) and their worst ``|z - DEM|``."""
     T = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     root = ET.parse(patch).getroot()
-    near = None if at is None else shapely.STRtree([Point(T.transform(*q)) for q in at])
     N = {}
     for n in root.iter("node"):
         alt = n.find("tag[@k='alt_abs']")

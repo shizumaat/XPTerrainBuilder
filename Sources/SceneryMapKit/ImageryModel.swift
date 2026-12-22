@@ -74,21 +74,11 @@ public final class ImageryModel: ObservableObject {
         let z: Int, x: Int, y: Int
     }
 
-    /// A combined provider (.comb): ordered member layers, first match by
-    /// extent wins, the last line is the global base layer.
+    /// A combined provider (.comb): ordered member layers, the first that
+    /// covers the place wins, the last line is the global base layer.
     struct CombinedSpec: Equatable {
-        struct Member: Equatable {
-            let code: String
-            /// Extent bbox (lon/lat) from the .ext's mask_bounds; nil = global.
-            let bbox: (minLon: Double, minLat: Double, maxLon: Double, maxLat: Double)?
-
-            static func == (lhs: Member, rhs: Member) -> Bool {
-                lhs.code == rhs.code && lhs.bbox?.minLon == rhs.bbox?.minLon
-                    && lhs.bbox?.minLat == rhs.bbox?.minLat
-            }
-        }
         let code: String
-        let members: [Member]
+        let members: [O4ImagerySource.Member]
     }
 
     private(set) var active: ImageryProviderSpec?
@@ -155,8 +145,8 @@ public final class ImageryModel: ObservableObject {
     }
 
     /// Takes the engine's source list: every single source's preview and
-    /// every combined source's layers (with their own previews and extent
-    /// boxes), and points the disk cache at the data root.
+    /// every combined source's layers (with their own previews and
+    /// outlines), and points the disk cache at the data root.
     public func configure(sources: [O4ImagerySource], dataRoot: URL?) {
         specs = [:]
         combined = [:]
@@ -170,15 +160,7 @@ public final class ImageryModel: ObservableObject {
                 }
             }
             if source.combined, !source.members.isEmpty {
-                var members: [CombinedSpec.Member] = []
-                for member in source.members {
-                    var bbox: (minLon: Double, minLat: Double, maxLon: Double, maxLat: Double)?
-                    if let b = member.bbox, b.count == 4 {
-                        bbox = (minLon: b[0], minLat: b[1], maxLon: b[2], maxLat: b[3])
-                    }
-                    members.append(CombinedSpec.Member(code: member.code, bbox: bbox))
-                }
-                combined[source.code] = CombinedSpec(code: source.code, members: members)
+                combined[source.code] = CombinedSpec(code: source.code, members: source.members)
             }
         }
         cacheDir = dataRoot?.appendingPathComponent("Previews/livemap", isDirectory: true)
@@ -216,7 +198,7 @@ public final class ImageryModel: ObservableObject {
 
     /// The single provider that should paint one tile for a given source:
     /// the single spec itself, or — for a combined source — the first
-    /// member whose extent contains the tile's center (members are ordered
+    /// member that paints the tile's center in a build (members are ordered
     /// top-first; a global-extent line is the base).
     private func resolvedSpec(single: ImageryProviderSpec?, combined: CombinedSpec?,
                               z: Int, x: Int, y: Int) -> ImageryProviderSpec? {
@@ -225,12 +207,7 @@ public final class ImageryModel: ObservableObject {
         let lat = WebMercator.lat(tileY: Double(y) + 0.5, z: z)
         let lon = WebMercator.lon(tileX: Double(x) + 0.5, z: z)
         for member in combined.members {
-            guard let spec = specs[member.code] else { continue }
-            if let bbox = member.bbox {
-                guard lon >= bbox.minLon, lon <= bbox.maxLon,
-                      lat >= bbox.minLat, lat <= bbox.maxLat else { continue }
-            }
-            return spec
+            if let spec = specs[member.code], member.covers(lat: lat, lon: lon) { return spec }
         }
         return nil
     }

@@ -50,6 +50,14 @@ def test_engine_expander_matches_the_shared_fixture(fixture):
             == case["url"], case
 
 
+def test_layer_outlines_match_the_shared_fixture(fixture):
+    for case in fixture["covers"]:
+        member = case["member"]
+        for lat, lon, covered in case["points"]:
+            assert SOURCES.covers_point(member["bbox"], member["outline"], lat, lon) \
+                is covered, (member["code"], lat, lon)
+
+
 def test_qt_combo_follows_the_entries(fixture):
     from PySide6.QtWidgets import QApplication, QComboBox
 

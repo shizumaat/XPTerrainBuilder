@@ -405,7 +405,8 @@ def _build_handlers(session: EngineSession) -> Dict[str, Callable]:
         # imagery menu reads, one preview tile's URL, and the launch-time
         # liveness check, which replies {"started": true} and completes
         # through one ImagerySourceStatus event per source.
-        "imagery_sources": SOURCES.imagery_sources,
+        "imagery_sources": lambda tile=None: SOURCES.imagery_sources(
+            tile, outlines=True),
         "preview_tile_url": SOURCES.preview_tile_url,
         "imagery_source_status": lambda codes=None: start_imagery_source_status(
             session._emit, codes=codes),

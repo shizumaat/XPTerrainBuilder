@@ -126,12 +126,17 @@ REUSE_CLAUSE = (
     "REUSE FIRST: run tools/blast.py --find <kw> / --map <pkg> before writing code; "
     "extend the existing pass that does the job; a NEW MODULE (file) under src/ or "
     "Sources/ is not yours to add: stop and report the --find evidence and why no "
-    "existing pass fits. Report net lines and what you extended."
+    "existing pass fits. DELETE WHAT YOU REPLACE: code your change leaves unused, "
+    "and the tests that only exercise it, is deleted in your PR (RULINGS "
+    "2026-12-22a). Report lines added, lines deleted, what you deleted and what "
+    "you extended."
 )
-if subagent_type == "lane" and "REUSE FIRST" not in prompt:
+if subagent_type == "lane" and ("REUSE FIRST" not in prompt
+                                or "DELETE WHAT YOU REPLACE" not in prompt):
     print(
-        "BLOCKED (owner 2026-12-16T14:25Z, RULINGS 2026-12-16d): a lane brief must "
-        "carry the REUSE FIRST clause. Paste it verbatim:\n  " + REUSE_CLAUSE,
+        "BLOCKED (owner 2026-12-16T14:25Z and 2026-12-22T00:57Z, RULINGS 2026-12-16d "
+        "and 2026-12-22a): a lane brief must carry the REUSE FIRST clause, DELETE "
+        "WHAT YOU REPLACE included. Paste it verbatim:\n  " + REUSE_CLAUSE,
         file=sys.stderr,
     )
     sys.exit(2)

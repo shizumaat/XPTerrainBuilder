@@ -20,7 +20,7 @@ now: EVERY pull request runs the jobs its files can break.
   (``Ortho4XP/tests/fixtures/...``, ``src/O4_Version.py``): the Swift tests
   read the shared fixtures and the engine version.
 
-No base (a push to main, ``workflow_dispatch``) runs everything.
+No base (``workflow_dispatch``) runs everything.
 
 Usage (from the repo root; standard library only, so it runs on a bare
 runner)::

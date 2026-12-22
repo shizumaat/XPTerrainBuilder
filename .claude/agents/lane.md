@@ -76,10 +76,15 @@ yours at the end (`frames.py register …`) so the next lane does not hunt.
   split because a file does two things, never to make a number. The
   duplicate ratchet IS a gate: `tools/ratchets.py` must pass before you
   report, and its size warnings for files you touched go in your report.
+- DELETE WHAT YOU REPLACE (owner RULINGS 2026-12-22a): one place per job.
+  Code your change leaves unused is deleted in your PR, with the tests that
+  only exercise it; a new way to do a job deletes the old one, or your
+  report names the inputs that still need it. Run
+  `tools/ratchets.py unused` and delete what your change made unused.
 
 Report back: what was measured (with the ledger key or build tag), what
-changed, the branch/sha, net lines added/removed and new public symbols,
-and every item you did NOT do.
+changed, the branch/sha, lines added and lines deleted, what you deleted,
+new public symbols, and every item you did NOT do.
 
 ## Cap, cleanup and disk (owner HARD RULE 2026-11-06)
 

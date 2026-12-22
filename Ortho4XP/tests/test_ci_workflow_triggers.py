@@ -130,9 +130,11 @@ def test_the_parser_sees_ci_yml_as_it_is() -> None:
     make the two assertions below vacuously pass."""
     blocks = _top_level_blocks((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
     assert {"name", "on", "concurrency", "jobs"} <= set(blocks), sorted(blocks)
-    assert _triggers(blocks["on"]) == {"push", "pull_request",
+    # No push trigger at all since 2026-12-22 (owner: no repeat run after
+    # a merge); the PR run is the gate.
+    assert _triggers(blocks["on"]) == {"pull_request",
                                        "workflow_dispatch"}, blocks["on"]
-    assert _push_branches(blocks["on"]) == ["main"], blocks["on"]
+    assert _push_branches(blocks["on"]) is None, blocks["on"]
 
 
 GATES = {

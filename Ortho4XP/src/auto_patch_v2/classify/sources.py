@@ -54,8 +54,14 @@ from shapely.strtree import STRtree
 from ..airport.deck_signature import is_bridge_way
 from ..model.airport import Airport
 from ..model.helipad import helipad_rings, is_helipad_ref
-from .evidence import (Evidence, apron_named, is_library_path, polygon_parts,
-                       runway_rectangle, taxi_name_match)
+from .evidence import (
+    Evidence,
+    apron_named,
+    is_library_path,
+    polygon_parts,
+    runway_rectangle,
+    taxi_name_match,
+)
 from .lot_evidence import mapped_evidence
 from .rules import Rules
 
@@ -442,7 +448,8 @@ def _network_strips(out: list[SourceRecord], cands: list[int],
         else:
             continue
         out[k] = _dc.replace(rec, cls="strip", network_strip=True, reason=(
-            f"network road {rec.network_through_m:.0f} m through, width {rec.width_m:.1f} m, {why}"))
+            f"network road {rec.network_through_m:.0f} m through, "
+            f"width {rec.width_m:.1f} m, {why}"))
     return out
 
 

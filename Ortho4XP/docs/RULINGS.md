@@ -11823,3 +11823,9 @@ RULE. The author's ground heights (heightmaps, flattens, the converter's terrace
 Asked whether each connected group of the author's objects should settle on our ground as one rigid piece (option A of the 2026-12-22 review). Owner (Noah), verbatim, 2026-12-22T14:27Z: "I do want A, but previously it always resulted in buildings seating at different levels, which breaks their relationships to each other, disconnected rail lines, floating and sinking things, etc. If you can solve that, then by all means ideally we want to shape to the real ground wherever possible, it just can't break the models."
 
 RULE. Objects may settle on the real ground group by group only where no connection between models opens, steps or bends out of place (buildings, rail, walkways, bridges) and nothing floats or sinks; where that cannot be shown, they keep the author's relative heights (2026-12-21a) and the ground is graded to them.
+
+## 2026-12-22b — OWNER: KEEP THE AUTHOR'S RAMPS AND CUTS; NAME HIS GROUND SHAPES FOR WHAT THEY ARE
+
+Owner (Noah), verbatim, 2026-12-22T14:34Z: "We also have to retain the authors ramps and cuts so we need to understand the way they shaped the ground so we can maintain or adapt it around buildings. Since we have the shape type and legend for it, it would be nice if the authors shapes under buildings we actually classified correctly, not everything a tunnel_trench unless it's actually a cut below grade."
+
+RULE. The author's ramps and cuts round his buildings are kept, or adapted when the buildings move, never flattened or walled across. Each of his ground shapes carries the class it really is (pad, ramp, road, slope, cut); `tunnel_trench` is only for a cut below the ground round it.

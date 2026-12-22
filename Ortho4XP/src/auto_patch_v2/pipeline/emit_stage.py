@@ -584,7 +584,7 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
                                           face_tags(pm, law, airport)).items())
     rebake = _rebake(icao, pm, law, surf, airport, objects_out, patch, pieces, wall,
                      agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY),
-                     seat_report=(design_rep.reach_seed or {}).get("group_seat"))
+                     seat_report=(design_rep.reach_seed or {}).get("group_seat"), authored=_ag)
     published = {k: (len(v) if hasattr(v, "__len__") else v) for k, v in pub_out.items()}
     return Emitted(patch, pieces, tuple(lines), report, published, rebake,
                    _shas(Emitted.bodies(patch, pieces, rebake)),
@@ -643,9 +643,10 @@ def install(icao: str, rec: Emitted, header: _t.Mapping[str, str], out_dir, repo
 
 
 def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFiles,
-            pieces, wall: dict, agp_report=None, seat_report=None) -> Rebaked | None:
+            pieces, wall: dict, agp_report=None, seat_report=None, authored=None) -> Rebaked | None:
     """The rebake SCREEN beside the patch, or the inline plan when no
-    partition cache was kept (``None`` without the pack's objects)."""
+    partition cache was kept (``None`` without the pack's objects).
+    ``authored``: the record of the pack's authored ground."""
     # THE RE-BAKE PLAN LEAVES THE PATCH BUILD (owner RULINGS 2026-10-04x
     # (1), issue #362; RULINGS 04f-1 for the plan itself).  The plan is
     # object-stage work the patch never reads, so what is written HERE
@@ -660,7 +661,8 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
         # no object of it is seated, so there is nothing to screen
         from ..airport.authored_ground import seat_rows
         from ..model.rebake import RebakePlan
-        rows = seat_rows(airport.authored_ground, pm.authored_shift)
+        rows = seat_rows(airport.authored_ground, pm.authored_shift,
+                         {int(k): v for k, v in (authored or {}).get("alone", {}).items()})
         n = sum(b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"]
                 ) + sum(len(d["joined"]) for d in rows["dsfs"].values())
         plan = RebakePlan(icao, airport.pack.name, airport.pack.pack_root, (), (),

@@ -113,8 +113,9 @@ def test_a_section_off_his_ground_is_fitted_to_the_one_it_touches(tmp_path):
     """Three sections of a track end to end, the first fixed at 110 m: the
     survey under the others says 97, the joints say 110."""
     rib = [(0, 0, 30, 6, h) for h in (0.0, 0.7, 2.9, 3.3, 5.8, 6.1)] + [(0, 0, 30, 6, 7.0, "walls")]
-    got, lines, _t = world(tmp_path, [("track", 10, 200, 110.0, True), ("track", 40, 200, 6.0, False),
-                                      ("track", 70, 200, 4.0, False)], track=rib)
+    got, lines, _t = world(tmp_path, [
+        ("track", 10, 200, 110.0, True), ("track", 40, 200, 6.0, False),
+        ("track", 70, 200, 4.0, False)], track=rib)
     assert [(p.how, p.z) for p in got.placed] == [
         ("fixed", 110.0), ("fit", pytest.approx(110.0, abs=0.03)),
         ("fit", pytest.approx(110.0, abs=0.03))]
@@ -124,16 +125,18 @@ def test_a_section_off_his_ground_is_fitted_to_the_one_it_touches(tmp_path):
 def test_an_unclear_height_stays_on_our_ground_and_is_listed(tmp_path):
     """Plain walls fit at any height: nothing is guessed."""
     wall = [(0, 0, 30, 6, 30.0, "walls")]
-    got, lines, _t = world(tmp_path, [("wall", 10, 200, 100.0, True), ("tilt", 40, 200, 0.0, False)],
-                           wall=wall, tilt=[(0, 0, 30, 6, 11.0, "walls")])
+    got, lines, _t = world(tmp_path, [
+        ("wall", 10, 200, 100.0, True), ("tilt", 40, 200, 0.0, False)], wall=wall,
+        tilt=[(0, 0, 30, 6, 11.0, "walls")])
     assert [p.name for p in got.unknown] == ["tilt.obj"] and got.objects[NAME].joined == {}
     assert "authored_height_unknown: 1 model(s)" in lines[-1]
 
 
 def test_two_chains_that_disagree_are_noted(tmp_path):
     rib = [(0, 0, 30, 6, h) for h in (0.0, 0.7, 2.9, 3.3, 5.8, 6.1)] + [(0, 0, 30, 6, 7.0, "walls")]
-    got, lines, _t = world(tmp_path, [("track", 10, 200, 110.0, True), ("track", 40, 200, 6.0, False),
-                                      ("track", 70, 200, 110.4, True)], track=rib)
+    got, lines, _t = world(tmp_path, [
+        ("track", 10, 200, 110.0, True), ("track", 40, 200, 6.0, False),
+        ("track", 70, 200, 110.4, True)], track=rib)
     assert any("authored_height_disputed" in q for q in lines)
     assert got.placed[1].z in (pytest.approx(110.0, abs=0.03), pytest.approx(110.4, abs=0.03))
 

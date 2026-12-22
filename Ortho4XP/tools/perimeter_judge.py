@@ -24,7 +24,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["POSTING_DEG", "GROUNDSIDE", "surface_at", "patch_sampler",
+__all__ = ["POSTING_DEG", "GROUNDSIDE", "patch_sampler",
            "in_patch", "free_raster", "judge_solved"]
 
 #: the tile raster's posting (degrees; Ortho4XP's 1 m-class DEM grid)

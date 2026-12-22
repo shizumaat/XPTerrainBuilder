@@ -157,6 +157,27 @@ def test_the_rows_stand_as_delivered_moved_as_one(moved, kind, verdict):
     assert r["verdict"] == verdict and r["measured"] == 4 and r["shift_m"] == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize("b,lamp,verdict", [(103.0, 105.0, "PASS"), (100.5, 105.0, "FAIL"),
+                                            (103.0, 102.6, "FAIL")])
+def test_each_group_stands_as_delivered_on_its_own_shift(b, lamp, verdict):
+    """Group 0 moved 0.5 m, group 1 with a lamp it holds 2 m over the ground
+    3 m: a row left behind by its group, or a lamp left at another height, is
+    named."""
+    rows = [row("a", 0, 0, 100.5), row("b", 10, 0, b), row("b", 12, 0, 103.0),
+            row("b", 14, 0, 103.0), row("lamp", 30, 0, lamp)]
+    own = [(r.tile, r.object, "OBJECT_MSL", r.lat, r.lon, 0.0, 100.0) for r in rows[:4]]
+    own.append((rows[4].tile, rows[4].object, "OBJECT_AGL", rows[4].lat, rows[4].lon, 0.0, 2.0))
+    for r in rows:
+        r.stated = r.base
+    held = {(round(r.lat, 6), round(r.lon, 6)): [(k, z, over)] for r, k, z, over in zip(
+        rows, (0, 1, 1, 1, 1), (100.0, 100.0, 100.0, 100.0, 102.0), (None,) * 4 + (2.0,),
+        strict=True)}
+    s = scene([quad(-90, -90, 90, 90, 100.0)], rows, dict.fromkeys(("a", "b", "lamp"),
+              model(quad(-1, -1, 1, 1, 0.0))), delivered=own, held=held)
+    r = DA.as_delivered(s)
+    assert r["verdict"] == verdict and r["groups"] == 2
+
+
 #: a deck at 110 (its underside 109) over a road between two floors at 100
 DECK = (Shape("floor", 1, 0, box(-10, -40, 10, -15), (100.0,) * 4),
         Shape("floor", 1, 1, box(-10, 15, 10, 40), (100.0,) * 4),

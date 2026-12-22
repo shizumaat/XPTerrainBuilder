@@ -58,13 +58,15 @@ Lines (hard unless marked):
   else as the rebake plan states it; one the plan leaves over the ground stands
   on OUR SOLVED ground at its origin.  Runs on a replay's ``--emit`` folder.
 * ``G11`` feet (LISTED) -- the same models' lowest points over our solved
-  ground, less what they stood over his: over :data:`FOOT_M`, floating and
+  ground, less what they stood over his (his none: as they stand, floating
+  only): over :data:`FOOT_M`, floating and
   sunk.
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
 DIR is a tile's ``Patches/<10x10>/<tile>`` folder (every tile of the
-airport for a cross-tile pack), or a replay's ``--emit`` folder.  Twin ``tests/test_group_integrity_gate.py``.
+airport for a cross-tile pack), or a replay's ``--emit`` folder.
+Twin ``tests/test_group_integrity_gate.py``.
 """
 from __future__ import annotations
 
@@ -343,15 +345,18 @@ def _g10_g11(pr: Products) -> tuple:
             open_.append({"gap_m": round(gap, 3), "a": models[k["a"]]["name"],
                           "b": models[k["b"]]["name"], "kind": k["kind"],
                           "at": f"{k['lat']:.6f},{k['lon']:.6f}"})
-    split = [{"gap_m": round(max(s) - min(s), 3), "model": m["name"], "at": f"{m['lat']},{m['lon']}"}
+    split = [{"gap_m": round(max(s) - min(s), 3), "model": m["name"],
+              "at": f"{m['lat']},{m['lon']}"}
              for m, s in zip(models, seats, strict=True) if max(s) - min(s) > LINK_M]
     steep = [r for r in pr.authored["ramps"] if "cap" in r and r["length"] > 0.0
              and abs(r["grade"] + r["moved"] / r["length"]) > r["cap"] + LINK_M / r["length"]]
     bad = sorted(open_ + split, key=lambda w: -abs(w["gap_m"]))
     foot = [(round(s[0] + m["foot"] - m["ours"] - (m["over_his"] or 0.0), 2), m["name"],
-             f"{m['lat']},{m['lon']}") for m, s in zip(models, seats, strict=True)
-            if m["ours"] is not None and (m["over_his"] is not None or m["agl"] is None)]
-    off = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
+             f"{m['lat']},{m['lon']}", m["over_his"] is None)
+            for m, s in zip(models, seats, strict=True) if m["ours"] is not None]
+    # (over ground he shaped nowhere: a wall's foot goes down as far as he drew it)
+    off = sorted((f for f in foot if f[0] > FOOT_M or f[0] < -FOOT_M and not f[3]),
+                 key=lambda f: -abs(f[0]))
     return ({"n": len(open_) + len(split) + len(steep), "measured": True,
              "links": len(pr.authored["links"]), "open": len(open_), "split_models": len(split),
              "ramps": sum("cap" in r for r in pr.authored["ramps"]), "steep": len(steep),

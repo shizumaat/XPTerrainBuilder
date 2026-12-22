@@ -676,7 +676,10 @@ def _links(pm: PlanarMap, g, of, z, law: Law, ll, dem) -> dict:
     model that moves with a structure -- where, his height of its zero and of
     its lowest point over it, how far that stood over his ground, OUR ground
     under it and at its zero -- every link between two of them, and every ramp
-    of his with its slope as drawn and as its ends stand now."""
+    of his with its slope as drawn and as its ends stand now.  ``alone``: the
+    shift that stands a structure of models with no ground of his on our solved
+    ground, the median of those that stood on the ground, within a storey of
+    the survey's."""
     from ..geom.triangulate import surface_at
     p = g.placed
     at = np.array([[*m.foot_xy, *m.xy] for m in p], float).reshape(-1, 4)
@@ -690,6 +693,13 @@ def _links(pm: PlanarMap, g, of, z, law: Law, ll, dem) -> dict:
 
     def m(v: float) -> "float | None":
         return round(float(v), 3) if math.isfinite(v) else None
+    land = {s.structure for s in g.ground()}
+    floor, stood = float(law.tables.emit.terrace.pad_terrace_floor_m), {}
+    for q, h in zip(p, ours[0], strict=True):
+        if q.group not in land and not q.over > floor and math.isfinite(h):
+            over = q.over if math.isfinite(q.over) else 0.0
+            stood.setdefault(q.group, []).append(float(h) - (q.z + q.foot - over))
+    alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items())}
     piece = {s.key: s.structure for s in g.ground()}
     ramps = []
     for k in g.links(law) if g.outlines is not None else ():
@@ -699,7 +709,8 @@ def _links(pm: PlanarMap, g, of, z, law: Law, ll, dem) -> dict:
         c = s.polygon.representative_point()
         ramps.append({**{n: v for n, v in k.items() if n != "shape"},
                       "length": round(k["length"], 1), "moved": round(rise, 3), "ll": ll(c.x, c.y)})
-    return {"model_fields": MODEL, "link_fields": LINK, "models": [
+    return {"alone": {str(k): v for k, v in alone.items() if abs(v - of[k]) <= storey_m(law)},
+            "model_fields": MODEL, "link_fields": LINK, "models": [
         [q.name, round(q.lat, 7), round(q.lon, 7), q.group, q.how, round(q.size, 1), q.z,
          round(q.foot, 3), m(q.over), m(h), m(o),
          None if q.fixed else round(q.agl, 3), q.dsf, list(q.rows)]

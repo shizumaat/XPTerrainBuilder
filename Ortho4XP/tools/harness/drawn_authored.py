@@ -20,8 +20,10 @@ never the engine's plan.  Bars are absolute:
   both) stands within :data:`FLOOR_M` of that surface as installed.  A face
   with another floor within :data:`HIDDEN_M` over it is no floor.
 * ``as_delivered`` -- every row at a fixed height stands at the pack's own
-  height plus one shift, every other row is the pack's own, none is lost
-  (RULINGS 2026-12-21b); a model of which no point comes near the drawn ground
+  height plus the one shift of its group (RULINGS 2026-12-22b), so does every
+  row over the ground that a group holds (the patch sidecar's ``models``),
+  every other row is the pack's own, none is lost (RULINGS 2026-12-21b); a model
+  of which no point comes near the drawn ground
   is LISTED.
 * ``under_deck`` -- between the author's floors on either side of a pack deck
   the drawn ground stays within :data:`HUMP_M` over the straight line and has
@@ -145,6 +147,9 @@ def authored_layer(pack_root: str, sidecar: str, mesh_z: _t.Callable[[float, flo
         return {"verdict": "NOT MEASURED", "why": "the build recorded no shifts"}
     if rec["file"] != ground.sha256:
         return {"verdict": "NOT MEASURED", "why": "the build read another version of the file"}
+    if len(set(rec["shifts"].values())) > 1 and rec.get("models"):
+        return {"verdict": "NOT MEASURED", "why": "his ground holds at his objects only and moves "
+                "in groups of ours: ``group_integrity.py`` G10 and G11 read it"}
     sites, n = [], 0
     for s in ground.of("pad", "floor"):
         if not s.z:
@@ -188,10 +193,11 @@ class Scene:
 
     def __init__(self, icao: str, rows: list, frame, corners: np.ndarray, *, pack_root: str = "",
                  ground=None, delivered=(), placements=(), roles=(), survey=None,
-                 solid: "_t.Callable | None" = None):
+                 solid: "_t.Callable | None" = None, held: "_t.Mapping | None" = None):
         self.icao, self.rows, self.frame, self.pack_root = icao, rows, frame, pack_root
         self.ground = ground
         self.delivered = delivered          # (tile, object, kind, lat, lon, heading, height)
+        self.held = held or {}              # (lat, lon) -> [(group, his height, over ground)]
         self.placements = placements        # msfs2xp_placements.csv's rows
         self.roles = roles                  # [(role, polygon in the frame)] of the patches
         self.survey = survey                # survey(lats, lons) -> z
@@ -387,9 +393,13 @@ def as_delivered(scene: Scene) -> dict:
     have = collections.defaultdict(list)
     for r in scene.rows:
         have[r.tile, r.object, round(r.lat, 6), round(r.lon, 6), round(r.hdg % 360.0, 1)].append(r)
-    off, sites = [], []
+    off, sites = collections.defaultdict(list), []
     for tile, obj, kind, lat, lon, hdg, height in scene.delivered:
         got = have.get((tile, obj, round(lat, 6), round(lon, 6), round(hdg % 360.0, 1)), [])
+        # (one a group holds is written at his height, whatever kind it was)
+        group, height, kind = next(((g, z, "OBJECT_MSL") for g, z, over in scene.held.get(
+            (round(lat, 6), round(lon, 6)), ()) if (over is None) == (kind == "OBJECT_MSL")
+            and abs((z if over is None else over) - height) < 0.002), (0, height, kind))
         r = min(got, key=lambda r: (r.kind != kind, abs(r.stated - height)), default=None)
         if r is not None:
             got.remove(r)
@@ -397,12 +407,14 @@ def as_delivered(scene: Scene) -> dict:
         if r is None or r.kind != kind or (kind != "OBJECT_MSL" and abs(r.stated - height) > 0.001):
             sites.append(where | {"off_m": math.inf, "why": "lost" if r is None else "rewritten"})
         elif kind == "OBJECT_MSL":
-            off.append((r.stated - height, where))
-    shift = float(np.median([d for d, _w in off])) if off else 0.0
-    sites += [w | {"off_m": round(d - shift, 3), "why": "moved alone"} for d, w in off
-              if abs(d - shift) > SHIFT_M]
+            off[group].append((r.stated - height, where))
+    shifts = {g: float(np.median([d for d, _w in v])) for g, v in off.items()}
+    sites += [w | {"off_m": round(d - shifts[g], 3), "why": "moved alone"} for g, v in off.items()
+              for d, w in v if abs(d - shifts[g]) > SHIFT_M]
     return _result(sites, len(scene.delivered), lambda s: abs(s["off_m"]), bar_m=SHIFT_M,
-                   shift_m=round(shift, 3), fixed_rows=len(off), floating=_off_ground(scene))
+                   shift_m=round(float(np.median([*shifts.values(), *[0.0][len(shifts):]])), 3),
+                   groups=len(shifts), fixed_rows=sum(map(len, off.values())),
+                   floating=_off_ground(scene))
 
 
 def _off_ground(scene: Scene) -> list:
@@ -906,7 +918,7 @@ def load(icao: str, *, pack: str = "", patches: str = "", custom_scenery: str = 
         return z
     scene = Scene(icao, [], frame, corners, pack_root=pack, ground=ground,
                   delivered=_delivered(pack, tiles, work, tool), placements=said, roles=roles,
-                  survey=survey_z if insets else None)
+                  survey=survey_z if insets else None, held=_held(dirs, icao))
     at = scene.z(np.column_stack(frame.enter(la, lo)))
     scene.rows = [Row(t, p.def_path, p.kind, p.lat, p.lon, p.heading_deg, DS.row_base(p, float(z)),
                       float(p.elevation or 0.0))
@@ -914,6 +926,24 @@ def load(icao: str, *, pack: str = "", patches: str = "", custom_scenery: str = 
                   if p.kind == "OBJECT_MSL" or np.isfinite(z)]
     scene.patch_dirs = dirs
     return scene
+
+
+def _held(dirs, icao: str) -> dict:
+    """The models the build moved in a group (the patch sidecar)."""
+    out = collections.defaultdict(list)
+    for d in dirs:
+        path = os.path.join(d, f"{icao}_auto.patch.osm.axes.json")
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as fh:
+            a = json.load(fh).get("authored_ground") or {}
+        for m in a.get("models", ()):
+            m = dict(zip(a["model_fields"], m, strict=True))
+            out[round(m["lat"], 6), round(m["lon"], 6)].append(
+                (m["structure"], m["z"], m["agl"]))
+        if a:
+            break
+    return out
 
 
 def _delivered(pack: str, tiles, work: str, tool: str) -> list:

@@ -1348,7 +1348,9 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
         # ... and the rows it seats, as the rebake plan carries them (G10)
         from auto_patch_v2.airport.authored_ground import seat_rows
         (emit_dir / f"o4_v2_rebake_{icao}.json").write_text(json.dumps(
-            {"authored_ground": seat_rows(airport.authored_ground, pm.authored_shift)}),
+            {"authored_ground": seat_rows(
+                airport.authored_ground, pm.authored_shift,
+                {int(k): v for k, v in _ag.get("alone", {}).items()})}),
             encoding="utf-8")
         print(f"    [{icao}] {_authored.said(_ag)}")
         for _w in _authored.lines(_ag):

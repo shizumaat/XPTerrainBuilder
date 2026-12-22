@@ -42,7 +42,8 @@ def areas(tmp_path, rows, ground=None, **models):
         f"OBJECT {names.index(n)} {e} {no} 0" if over is None else
         f"OBJECT_AGL {names.index(n)} {e} {no} {over} 0" for n, e, no, over in rows])
     ground = ground or Ground("", "", "", (), {}, outlines=())
-    return ground, undersides_of(str(tmp_path), {"a": dump}, ground, lambda lon, lat: (lon, lat), 5.0)
+    return ground, undersides_of(str(tmp_path), {"a": dump}, ground,
+                                 lambda lon, lat: (lon, lat), 5.0)
 
 
 HALL = [(0, 0, 40, 20, 8.0, "walls")]

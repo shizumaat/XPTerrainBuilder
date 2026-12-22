@@ -499,12 +499,16 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
                 name, f"sha256 {have[:12]}, the file names {d.sha256[:12]}"))
 
 
-def seat_rows(ground: Ground, shifts: _t.Mapping[int, float]) -> dict:
+def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
+              alone: "_t.Mapping[int, float] | None" = None) -> dict:
     """What the rebake plan carries (``model/rebake.RebakePlan.
     authored_ground``): per DSF its sha256, its row counts, the runs of rows
     at a fixed height that move, each with its structure's shift, and the rows
-    over the ground that move with one, each at its height (``joined``)."""
-    return {"file": ground.sha256, "shift": shift_digest(shifts), "dsfs": {
+    over the ground that move with one, each at its height (``joined``).
+    ``alone``: the structures of models alone that stand on our solved ground,
+    in place of ``shifts`` (``constraints/authored_ground.record``)."""
+    said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
+    return {"file": ground.sha256, "shift": said, "dsfs": {
         name: {"sha256": d.sha256, "rows": d.rows, "msl_rows": d.msl_rows,
                "runs": sorted([a, b, float(shifts[k])] for k, runs in d.fixed.items()
                               for a, b in runs),

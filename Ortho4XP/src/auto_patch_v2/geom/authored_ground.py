@@ -271,6 +271,46 @@ class DsfRows:
     joined: _t.Mapping[int, tuple[tuple[int, float], ...]] = _dc.field(default_factory=dict)
 
 
+class Placed(_t.NamedTuple):
+    """One model as he placed it: the rows (of one DSF) with one anchor,
+    heading and height are one, the converter having split its file."""
+
+    dsf: str
+    rows: tuple[int, ...]
+    name: str
+    lat: float
+    lon: float
+    xy: tuple[float, float]
+    #: his height of its origin, the lowest point of its solid faces over it,
+    #: and the plan diagonal (m)
+    z: float
+    foot: float
+    size: float
+    #: where that lowest point is, and how far over his ground there he stood
+    #: it (nan: he shaped none)
+    foot_xy: tuple[float, float]
+    over: float
+    fixed: bool
+    #: the height over our ground the pack places it at (0: ``fixed``)
+    agl: float
+    #: how ``z`` was found: ``fixed``, ``his ground``, ``fit``
+    how: str
+    group: int
+
+
+class Tie(_t.NamedTuple):
+    """Two of :attr:`Ground.placed` that touch (``kind`` ``touch``, ``fit``:
+    their fit gave the height, ``ride``: a loose one on what carries it),
+    where, and how large the contact is."""
+
+    a: int
+    b: int
+    kind: str
+    xy: tuple[float, float]
+    z: float
+    size: float
+
+
 @_dc.dataclass(frozen=True)
 class Ground:
     """A pack's authored ground (schema 2)."""
@@ -300,9 +340,9 @@ class Ground:
     #: the models that move with a structure, the places they touch at, and the
     #: models of unknown height that meet one (``airport/authored_links.Placed``,
     #: ``Tie``)
-    placed: tuple = ()
-    ties: tuple = ()
-    unknown: tuple = ()
+    placed: tuple[Placed, ...] = ()
+    ties: tuple[Tie, ...] = ()
+    unknown: tuple[Placed, ...] = ()
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`)."""

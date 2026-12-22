@@ -33,6 +33,8 @@ import math
 import typing as _t
 from itertools import pairwise
 
+import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -174,6 +176,12 @@ class _Weld(RingJogs, RimOffFloor):
         if key[0] == "break":
             return list(pairwise(ids))
         return list(pairwise([*ids, ids[0]]))
+
+    def edge_lines(self, edges: _t.Sequence[tuple[int, int]]) -> _t.Any:
+        """The edges' lines where their vertices now stand, made in one call:
+        a cut reads every edge of the airport."""
+        return shapely.linestrings(np.array(
+            [(self.xy(a), self.xy(b)) for a, b in edges], dtype=float).reshape(-1, 2, 2))
 
     # -- one cut -------------------------------------------------------------
 
@@ -375,8 +383,7 @@ class _Weld(RingJogs, RimOffFloor):
         and no higher than the wall's outer top edge."""
         rings = [(a, b) for k in self.seqs if k[0] != "break" and k not in own
                  for a, b in self.closed_edges(k)]
-        tree = STRtree([LineString([self.xy(a), self.xy(b)]) for a, b in rings]) \
-            if highs else None
+        tree = STRtree(self.edge_lines(rings)) if highs else None
         for pts, crest in highs:
             high = LineString(pts)
             for i in self.bare:
@@ -450,7 +457,7 @@ class _Weld(RingJogs, RimOffFloor):
         stretches in order: an edge of the rim stands on it; one of a floor faces it
         with nothing of the floor between."""
         edges = [(k, e) for k in keys for e in self.closed_edges(k)]
-        lines = [LineString([self.xy(a), self.xy(b)]) for _k, (a, b) in edges]
+        lines = self.edge_lines([e for _k, e in edges])
         tree = STRtree(lines)
         got: dict[tuple[int, int], list[int]] = {}
         for j, (_key, (a, b)) in enumerate(edges):
@@ -770,7 +777,7 @@ class _Weld(RingJogs, RimOffFloor):
         named."""
         while True:
             edges = [e for k in rims for e in self.closed_edges(k)]
-            tree = STRtree([LineString([self.xy(a), self.xy(b)]) for a, b in edges])
+            tree = STRtree(self.edge_lines(edges))
             floor: set[int] = set()
             rim: set[int] = set()
             for e in (e for k in floors for e in self.closed_edges(k)):

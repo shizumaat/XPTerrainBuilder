@@ -236,6 +236,7 @@ def _hop(ref: PlanarMap, g, plan, cap) -> _t.Callable[[int], "tuple[int, float, 
     vertices are tried, nearest first."""
     parts = shapely.get_parts(plan)
     tree = shapely.STRtree(parts)
+    shapely.prepare(plan)
     ids = np.array(sorted(v for v in g.nodes if v < g.n_planar), int)
     xy = np.array([ref.vertices[v].xy for v in ids], float).reshape(-1, 2)
     node, part = tree.query(shapely.points(xy), predicate="within")

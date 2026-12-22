@@ -481,7 +481,8 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     xys = [shapely.get_coordinates(shapely.line_interpolate_point(
         s.line, np.linspace(0.0, 1.0, max(2, int(np.ceil(s.line.length / band)) + 1)),
         normalized=True)) for s in contacts]
-    room, ways = _room(pave, [s.line for s in g.of("wall")], cap, max(map(len, xys)))
+    room, ways = _room(pave, [s.line for s in g.of("wall")], cap,
+                       max(map(len, xys)) if g.outlines is None else 0)
     n = len(room)
     if not n:
         return g
@@ -503,6 +504,13 @@ def joined_contacts(airport, classification, law, notes: list[str]):
             rank = 2 if s.meets != "airside" else int(not s.line.intersects(routes))
             todo[s.n] = (rank, s, xy, s.at(xy), on, cap * np.where(on, far, 0.0),
                          np.where(on, at, 0))
+    if one and todo:
+        # straight across nothing is read between the contacts' own places
+        # (MEASURED KDFW: the whole grid's distances to each contact, 23 s)
+        here = np.unique(np.concatenate([t[6] for t in todo.values()]))
+        room = room[here]
+        held = dict.fromkeys(held, (np.full(len(here), np.inf), np.full(len(here), -np.inf)))
+        todo = {i: (*t[:6], np.searchsorted(here, t[6])) for i, t in todo.items()}
     cut: dict[int, list] = {}
     to_ll = airport.frame.transformers()[1]
     # a file of his ground alone has no word on which of his edges the
@@ -588,13 +596,16 @@ def _runs(s, xy, keep) -> list:
 
 def _room(pave, walls, cap: float, starts: int) -> tuple:
     """``(points, ways)``: a grid over the pavement and the climb each step of
-    it allows; a step across the pavement's edge or a wall is none."""
+    it allows; a step across the pavement's edge or a wall is none.  With no
+    ``starts`` nothing goes the way round, and ``ways`` is ``None``."""
     x0, y0, x1, y1 = pave.bounds
     gx, gy = np.meshgrid(np.arange(x0, x1, _ROOM_M), np.arange(y0, y1, _ROOM_M), indexing="ij")
     shapely.prepare(pave)
     inside = shapely.contains_xy(pave, gx, gy)
     at = np.where(inside, np.cumsum(inside).reshape(inside.shape) - 1, -1)
     xy = np.c_[gx[inside], gy[inside]]
+    if not starts:
+        return xy, None
     a, b = [], []
     for i, j in ((1, 0), (0, 1), (1, 1), (1, -1), (2, 1), (1, 2), (2, -1), (1, -2)):
         p = at[:at.shape[0] - i, max(0, -j):at.shape[1] - max(0, j)]

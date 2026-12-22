@@ -68,6 +68,9 @@ in the capture (and in ``<out>.overlay.json`` for ``harness/frames.py``);
 it is a read-side declaration and authorises no write."""
 from __future__ import annotations
 
+import atexit
+import contextlib
+
 # The console is UTF-8 before anything prints (#171, #125): ONE derivation
 # site, ``src/O4_Console_Encoding.py``.  Self-contained and ahead of every
 # other import because a tool's own ``--help`` carries the house spelling
@@ -873,6 +876,8 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     # beside the pickle, for ``tools/harness/frames.py register`` (which
     # reads it without unpickling engine objects)
     _data_overlay().write_sidecar(out, _overlay)
+    from replay_judge import write_capture_code
+    write_capture_code(out)
     print(_cstate.line(icao, tuple(_state["fields"]), _state, pm.registries))
     print(f"[{icao}] captured -> {out} in {time.perf_counter() - t:.0f} s "
           f"(vertices {len(pm.vertices)}, faces {len(pm.faces)})")
@@ -2967,6 +2972,23 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         The last stage (``--late-from``) runs it on the full classification
         (``pipeline/late_stage.run_late_stage``'s ``derive``)."""
         nonlocal pm, stage, law
+        # stage 1's ribbon-free derive runs in a worker beside this pass, as
+        # the build's does (``pipeline/stage_one_ahead``): serial, KDFW's was
+        # 860 s of a replay.  An arm that edits the channels, the rows or the
+        # law after the map is not the worker's: it derives here.
+        _ahead = None
+        _full = contextlib.nullcontext()
+        if stage_one and resume in ("classify", "planar") and not (
+                pad_read_only or drop or chord_fill or design_weights or rim_diagnostics):
+            from auto_patch_v2.model.stage_one import on_full_decks
+            from auto_patch_v2.pipeline.prefix import Deriver, PackRead
+            from auto_patch_v2.pipeline.stage_one_ahead import start_early
+            _ahead = start_early(cl, Deriver(
+                airport, law, inputs, PackRead(_objs, _orep, _ocache), cache=_fc,
+                common=_fc_in or None), out=lambda m: print(f"[{icao}] {m}"))
+            if _ahead is not None:
+                atexit.register(_ahead.close)      # a replay that raises leaves no worker
+                _full = on_full_decks(_ahead.hand_decks)
         if resume in ("classify", "planar"):
             _pt = time.perf_counter()
             if _fc is not None:
@@ -2974,15 +2996,17 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                 # registries record installed as the build installs it
                 from auto_patch_v2.pipeline import capture_state as _cstate
                 _cl_d = _fc.output_digest("classify") if cl is _cl_served else _fc.digest(cl)
-                pm, _ps, _prec = _fc.run(
-                    "planar", {**_fc_in, "airport": _fc.airport_digest(airport),
-                               "classification": _cl_d},
-                    lambda lw: _cstate.planar_stage(airport, cl, lw, cache=_ocache,
-                                                    objects=_objs, object_report=_orep))
+                with _full:
+                    pm, _ps, _prec = _fc.run(
+                        "planar", {**_fc_in, "airport": _fc.airport_digest(airport),
+                                   "classification": _cl_d},
+                        lambda lw: _cstate.planar_stage(airport, cl, lw, cache=_ocache,
+                                                        objects=_objs, object_report=_orep))
                 _cstate.install(pm.registries, _prec)
             else:
-                pm, _ps = build_planar(airport, cl, law, cache=_ocache, objects=_objs,
-                                       object_report=_orep, rim_diagnostics=rim_diagnostics)
+                with _full:
+                    pm, _ps = build_planar(airport, cl, law, cache=_ocache, objects=_objs,
+                                           object_report=_orep, rim_diagnostics=rim_diagnostics)
             print(f"[{icao}] planar stage {time.perf_counter() - _pt:.1f} s "
                   f"(work-pool budget {pool_budget()})")
             # spec 2068 A4 F1': the yard faces standing, the records they
@@ -3159,6 +3183,9 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         network_crosscheck(pm, law, airport)
         if resume in ("classify", "planar", "shapes"):
             pm = _targets(pm)                                 # change 1 (build.py order)
+            if _ahead is not None:
+                _ahead.rebind(airport)
+                _ahead.hand_anchors(pm)
             if _fc is not None:
                 # --judge (#2440): the build's shape record, keyed as
                 # ``pipeline/prefix.run_prefix`` keys it, then the window shut
@@ -3232,7 +3259,9 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                     _fc.tag = ""
                 return rec.derived()
             _t1 = time.perf_counter()
-            s1 = stage_one_problem(cl, _ribbon_free, pm.registries, full=pm)
+            s1 = (stage_one_problem(cl, _ribbon_free, pm.registries, full=pm) if _ahead is None
+                  else stage_one_problem(cl, _ahead.bind(pm), pm.registries, full=pm,
+                                         split=_ahead.split))
             if s1 is not None:
                 s1.bind(pm)
                 print(f"[{icao}] stage 1 on the ribbon-free map (#100 (c)): {s1.report} "
@@ -3890,7 +3919,6 @@ def _solve_clocks():
     try:
         from auto_patch_v2.model.clocks import collecting
     except ImportError:
-        import contextlib
         return contextlib.nullcontext([])
     return collecting()
 
@@ -4015,8 +4043,12 @@ def main() -> int:
                          "deleted in step 1); print the clocks and the "
                          "late map's digest, and solve nothing (tools/prefix_twice_arm.py)")
     ap.add_argument("--from", dest="resume",
-                    choices=("constraints", "shapes", "planar", "classify"),
-                    default="constraints")
+                    choices=("auto", "constraints", "shapes", "planar", "classify"),
+                    default="auto",
+                    help="the first stage run again; auto (default): the first whose "
+                         "code changed since the capture (replay_judge.resume_of); an arm "
+                         "read before the solve (--placement, --rule, --hand-role) starts at "
+                         "classify")
     ap.add_argument("--drop-generator", action="append", default=[])
     ap.add_argument("--json", type=Path)
     ap.add_argument("--z-out", type=Path)
@@ -4206,6 +4238,15 @@ def main() -> int:
     if _tools_dir not in sys.path:
         sys.path.insert(0, _tools_dir)
     import replay_arms as _arms
+    if a.resume == "auto":
+        a.resume, _why = "constraints", ""
+        if a.replay and (a.placement or a.rule or a.hand_role or a.judge):
+            a.resume, _why = "classify", "an arm or the judge reads it"
+        elif a.replay:
+            from replay_judge import resume_of
+            a.resume, _why = resume_of(a.replay)
+        if _why:
+            print(f"replay from {a.resume}: {_why}")
     if a.stage_cache and not a.capture:
         ap.error("--stage-cache writes the front half of a --capture; a replay is "
                  "served read-only with --replay-cache ICAO")
@@ -4388,7 +4429,6 @@ def _dispatch(a, ap) -> int:
             from auto_patch_v2.planar.deck_airside import no_bridge_arm
             arm = no_bridge_arm()
         else:
-            import contextlib
             arm = contextlib.nullcontext()
         with arm:
             return _replay_main(a, sites, wh, pl)

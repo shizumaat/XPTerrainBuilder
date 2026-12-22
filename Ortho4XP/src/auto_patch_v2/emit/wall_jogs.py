@@ -273,9 +273,8 @@ class RingJogs:
         """HIGH yields to a pavement's or a pad's edge: a rim vertex whose way
         to its line meets one goes as far as ``2 s`` short of it, behind LOW
         (``s`` of both where there is no more room), or stays."""
-        edges = [LineString([self.xy(i) for i in e]) for k in sorted(self.fixed)
-                 for e in self.closed_edges(k)]
-        tree = STRtree(edges)
+        tree = STRtree(self.edge_lines([e for k in sorted(self.fixed)
+                                        for e in self.closed_edges(k)]))
         for i, (kind, line, u) in list(place.items()):
             p, q = self.xy(i), line.point(u)
             way = LineString([p, q])

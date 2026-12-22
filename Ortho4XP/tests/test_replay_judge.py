@@ -6,6 +6,7 @@ whose every vertex is known, and the stop leaves ``solve_design`` before
 stage 2.  Synthetic, no corpus."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -154,3 +155,23 @@ def test_code_witness_names_this_module():
     w = J.code_witness()
     assert "tools/replay_judge.py" in w and all(len(v) == 64 for v in w.values())
     assert J._witness_holds(w) is None
+
+
+def test_auto_resume_starts_at_the_first_stage_whose_code_changed(tmp_path):
+    """``--from auto``: unchanged code replays from constraints, a module only
+    the planar stage reads from planar, anything else (or no record) from classify."""
+    pkl = tmp_path / "XXXX.pkl"
+    assert J.resume_of(pkl)[0] == "classify"
+    late = "src/auto_patch_v2/planar/object_floor_cells.py"
+    early = "src/auto_patch_v2/classify/roles.py"
+    was = J.code_witness((late, early))
+    assert sorted(was) == sorted((late, early))
+
+    def stage(**changed):
+        pkl.with_name(pkl.name + ".code.json").write_text(
+            json.dumps({**was, **{k: "old" for k in changed.values()}}), encoding="utf-8")
+        return J.resume_of(pkl)[0]
+    assert stage() == "constraints"
+    assert stage(a=late) == "planar"
+    assert stage(a=early) == "classify"
+    assert stage(a=late, b=early) == "classify"

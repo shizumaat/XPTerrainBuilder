@@ -26,7 +26,8 @@ pytest.importorskip("PySide6")
 
 import O4_Qt_Patch_Overlay as OVERLAY  # noqa: E402
 from auto_patch_v2.emit.graded import FLOOR_ROLES  # noqa: E402
-from O4_Qt_Patch_Geometry import BELOW_GRADE_ROLES, below_grade  # noqa: E402
+from O4_Qt_Patch_Geometry import (_ROLE_CLASSES, BELOW_GRADE_ROLES, below_grade,  # noqa: E402
+                                  style_class)
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QImage, QPainter, QPainterPath  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -46,6 +47,14 @@ def test_role_list_is_the_same_in_both_apps():
     body = _swift("Sources/SceneryKit/PatchDocument.swift",
                   r"static let belowGradeRoles: \[String\] = \[(.*?)\]")
     assert tuple(re.findall(r'"([a-z_]+)"', body)) == BELOW_GRADE_ROLES
+
+
+def test_a_role_has_the_same_legend_class_in_both_apps():
+    """#2475: the author's pads and cuts are ground in the legend, not apron."""
+    body = _swift("Sources/SceneryKit/PatchDocument.swift",
+                  r"static let roleClasses: \[String: PatchStyleClass\] = \[(.*?)\n    \]")
+    assert dict(re.findall(r'"([a-z_]+)": \.([a-z]+)', body)) == _ROLE_CLASSES
+    assert style_class({"role": "object_pad", "aeroway": "apron"}) == "ground"
 
 
 def test_role_list_is_the_engines_structure_floors():

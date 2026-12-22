@@ -16,7 +16,7 @@ from ..law.reference_code import ref_status, status_by_ref
 from ..law.tables import (role_cap, runway_safety_area_length_m, snap_margin_m,
                           zone2_half_width_m, zone_edge_offset_m)
 from ..model.airport import Airport
-from ..model.planar import OSM_RIBBON_FEEDS, ROAD_REACH_KEY, is_gap_ref
+from ..model.planar import OSM_RIBBON_FEEDS, ROAD_REACH_KEY
 from ..model.road_clearance import design_clearance_m
 from .evidence import Evidence, polygon_parts
 from .roles import TAXI_FAMILY, is_runway_shoulder
@@ -591,10 +591,11 @@ def mint_through_ribbons(airport: Airport, ev: Evidence, cells: list, law: Law,
     A stretch between two pieces the reach left bare as a stray stub is road
     between two roads, and is joined.  Marked ``ROAD_REACH_KEY`` as the
     reach is.  Returns (faces minted, m2, the cut's counts)."""
-    from .gap_carve import carve_gap_pieces, gap_ground
-    sheet = gap_ground(cells)
+    from .gap_carve import carve_gap_pieces, gap_ground, led
+    through = led(airport)
+    sheet = gap_ground(cells, through)
     cx = None if sheet.is_empty or not first else \
-        _context(airport, ev, cells, law, rules, through=is_gap_ref)
+        _context(airport, ev, cells, law, rules, through=through)
     if cx is None:
         return 0, 0.0, {}
     n0, area = len(cells), 0.0
@@ -609,13 +610,13 @@ def mint_through_ribbons(airport: Airport, ev: Evidence, cells: list, law: Law,
             cx.occupied.add(rib)
     n = len(cells) - n0
     return n, area, carve_gap_pieces(
-        cells, [Polygon(c.ring, c.holes) for c in cells[n0:]], law, rules)
+        cells, [Polygon(c.ring, c.holes) for c in cells[n0:]], law, rules, through)
 
 
 def _context(airport: Airport, ev: Evidence, cells: list, law: Law, rules: Rules,
-             through=lambda _ref: False):
+             through=lambda _c: False):
     """The mint's reading of the airport and the cells standing now;
-    ``through(ref)``: the cells a ribbon runs across."""
+    ``through(cell)``: the cells a ribbon runs across."""
     import types
     ways = _ribbon_ways(airport, rules)
     if not ways:
@@ -631,7 +632,7 @@ def _context(airport: Airport, ev: Evidence, cells: list, law: Law, rules: Rules
     knife_m = float(law.tables.structures.building_pad.groundside_cutback_m) \
         + snap_margin_m(law)
     occupied = _Occupied(unary_union([Polygon(c.ring, c.holes) for c in cells
-                                      if not through(c.ref)]
+                                      if not through(c)]
                            + ([Polygon(c.ring, c.holes).buffer(
                                knife_m, join_style="mitre", mitre_limit=2.0)
                                for c in cells if c.role == "building"]

@@ -33,11 +33,13 @@ from ..model.airport import Building
 from ..model.placement import KIND_MSL, KIND_ON_GROUND, MslSeat
 from .backup_state import pristine_dsf_path
 from .file_hash import sha256_file
+from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs",
            "other_file", "seat_rows", "row_seats", "log_line", "shift_digest", "SHIFT_RECORD",
-           "paved", "recorded_shift", "at_standing_objects", "outline_rises"]
+           "paved", "recorded_shift", "named", "at_standing_objects", "walled", "outline_rises",
+           "shapes_line"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -208,7 +210,9 @@ def _shape(f: _t.Mapping, n: int, to_xy) -> Shape:
                  tuple(tuple(map(float, to_xy(p[0], p[1]))) for p in pts), z, second,
                  str(props.get("low", "")), float(props.get("thickness_m") or 0.0),
                  bool(props.get("flush", False)), str(props.get("meets", "")),
-                 model=props.get("source") == "model")
+                 model=props.get("source") == "model", tool=str(props.get("shape") or ""),
+                 author_shape=props.get("author_shape"),
+                 blend_m=(props.get("flags") or {}).get("FlattenFalloff"))
 
 
 #: a piece of his ground smaller than this, left at the edge of his objects'
@@ -216,19 +220,72 @@ def _shape(f: _t.Mapping, n: int, to_xy) -> Shape:
 _SPECK_M2 = 1.0
 
 
+#: what of his ground is kept whole where it meets a kept pad (owner RULINGS
+#: 2026-12-22b): his ramps, roads, banks and cuts
+_WHOLE = ("ramp", "road strip", "bank", "cut")
+
+
+def named(ground: Ground, survey, ways: _t.Iterable, law) -> Ground:
+    """``ground`` with what each of its shapes is (:meth:`Ground.classes`),
+    against the ``survey`` and the mapped roads."""
+    cls = ground.classes(survey, [ln for _w, ln in road_ways(ways)], law)
+    return _dc.replace(ground, shapes=tuple(
+        _dc.replace(s, cls=cls[s.key][0], grade=cls[s.key][1])
+        if s.kind in ("pad", "floor") and s.z and not s.derived else s for s in ground.shapes))
+
+
+def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float) -> tuple[set, _t.Any]:
+    """``(keys, joints)``: his ramps, roads, banks and cuts that stand in
+    ``zone``, meet a pad or a lot of his any of which does, or meet another one
+    that is kept; and where they meet his pads and lots.  Two of his pieces
+    less than twice ``reach`` apart that one of the mapped ``roads`` runs on
+    between meet along it: the road there is one road."""
+    whole, level = {}, {}
+    for k, pieces in ground.drawn().items():
+        (whole if pieces[0].cls in _WHOLE else level)[k] = shapely.union_all(
+            [s.polygon for s in pieces])
+        if pieces[0].model:
+            del level[k]
+    ids = [*whole, *level]
+    plans = np.array([*whole.values(), *level.values()], object)
+    kept = shapely.area(shapely.intersection(plans, zone)) > _SPECK_M2
+    tree, lines = shapely.STRtree(plans), shapely.union_all(list(roads))
+    a, b = tree.query(plans[:len(whole)], "dwithin", distance=NEAR_M)
+    far = [(i, j) for i, j in tree.query(plans[:len(whole)], "dwithin", distance=2.0 * reach).T
+           if plans[i].distance(plans[j]) > NEAR_M and any(
+               g.intersects(plans[i]) and g.intersects(plans[j]) for g in polygon_parts_with_area(
+                   lines.intersection(plans[i].buffer(2.0 * reach)).intersection(plans[j].buffer(
+                       2.0 * reach)).difference(plans[i].union(plans[j])).buffer(NEAR_M)))]
+    a, b = np.r_[np.c_[a, b], np.array(far, int).reshape(-1, 2)].T
+    more = kept
+    while more is not None:
+        now = kept.copy()
+        now[a[kept[b]]] = True
+        more = None if (now == kept).all() else now
+        kept = now
+    on = kept[a] & (b >= len(whole))
+    joint = shapely.intersection(shapely.buffer(plans[a[on]], NEAR_M), plans[b[on]])
+    return {ids[i] for i in np.flatnonzero(kept[:len(whole)])}, shapely.union_all(joint)
+
+
 def at_standing_objects(ground: Ground, reach: float, step: float, low: float = -math.inf,
-                        rises: _t.Sequence[float] = ()) -> tuple[Ground, str]:
+                        rises: _t.Sequence[float] = (), ways: _t.Iterable = ()
+                        ) -> tuple[Ground, str]:
     """``(ground, its log line)``: THE AUTHOR'S GROUND ONLY AT HIS STANDING
     OBJECTS (owner RULINGS 2026-12-21d).  His pads and floors with a height --
     heightmaps, flattens, the converter's terrace-model floors -- are cut to
     the outlines of his standing objects and ``reach`` round them; beyond, the
-    ground is ours.  A model the converter took ground from (most of a
-    terrace-model floor within its outline) is that ground, no standing
-    object; an outline its model rises less than ``low`` over his ground in
-    (``rises``, per outline: :func:`outline_rises`) is pavement furniture
-    -- kerbs, slabs -- that sits on whatever ground is there, no standing
-    object either.  Where the cut crosses a shape, its new points carry his
-    own heights, ``step`` apart.  A file that states no outlines is as it is."""
+    ground is ours -- but for his ramps, roads, banks and cuts (:func:`named`)
+    that meet a kept pad, or one another there, edge to edge or along a mapped
+    road (``ways``): those stay whole, and so does a
+    pad's end they meet (owner RULINGS 2026-12-22b, 22e; :func:`_joined`).  A
+    model the converter took ground from (most of a terrace-model floor within
+    its outline) is that ground, no standing object; an outline its model rises
+    less than ``low`` over his ground in (``rises``, per outline:
+    :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- that sits on
+    whatever ground is there, no standing object either.  Where the cut crosses
+    a shape, its new points carry his own heights, ``step`` apart.  A file that
+    states no outlines is as it is."""
     if ground.outlines is None:
         return ground, ""
     taken = [s.polygon for s in ground.shapes if s.model]
@@ -240,30 +297,81 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     standing = tuple(ground.outlines[k] for k in keep)
     zone = shapely.union_all(standing).buffer(reach, quad_segs=4)
     shapely.prepare(zone)
+    whole, joint = _joined(ground, zone, [ln for _w, ln in road_ways(ways)], reach)
+    wide = zone.union(joint.buffer(reach, quad_segs=4))
+    shapely.prepare(wide)
     n = max((s.n for s in ground.shapes), default=-1)
     out, was, kept = [], 0.0, 0.0
+    more: dict[str, float] = {}
     for s in ground.shapes:
         if s.kind not in ("pad", "floor") or not s.z or s.derived:
             out.append(s)
             continue
         was += s.polygon.area
-        if zone.covers(s.polygon):
+        at = zone if s.model else wide
+        if s.key in whole or at.covers(s.polygon):
             out.append(s)
-            kept += s.polygon.area
-            continue
-        for k, q in enumerate(hole_free_parts(zone.intersection(s.polygon), _SPECK_M2)):
-            xy = shapely.get_coordinates(shapely.segmentize(q.exterior, step))[:-1]
-            n += bool(k)
-            out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
-                                   z=tuple(s.at(xy).tolist())))
-            kept += q.area
+            got = [s.polygon]
+        else:
+            got = hole_free_parts(at.intersection(s.polygon), _SPECK_M2)
+            for k, q in enumerate(got):
+                xy = shapely.get_coordinates(shapely.segmentize(q.exterior, step))[:-1]
+                n += bool(k)
+                out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
+                                       z=tuple(s.at(xy).tolist())))
+        area = sum(q.area for q in got)
+        kept += area
+        more[s.cls] = more.get(s.cls, 0.0) + area - s.polygon.intersection(zone).area
     rows = tuple(ground.outline_rows[k] for k in keep) if ground.outline_rows else ()
     return _dc.replace(ground, shapes=tuple(out), outlines=standing, outline_rows=rows), (
-        f"his ground held at {len(standing)} standing object(s) and {reach:.0f} m round them: "
-        f"{kept:.0f} of {was:.0f} m2, the rest ours; "
-        f"{len(ground.outlines) - len(standing) - len(low_at)} model(s) the pack draws as "
+        f"his ground held at {len(standing)} standing object(s) and {reach:.0f} m round them, "
+        f"{len(whole)} ramp(s), road(s), bank(s) and cut(s) that meet it whole: "
+        f"{kept:.0f} of {was:.0f} m2, the rest ours; beyond the {reach:.0f} m: "
+        + (", ".join(f"{k} {m:.0f} m2" for k, m in sorted(more.items()) if m >= _SPECK_M2)
+           or "nothing")
+        + f"; {len(ground.outlines) - len(standing) - len(low_at)} model(s) the pack draws as "
         f"ground and {len(low_at)} outline(s) of pavement furniture (under {low:.1f} m over "
         f"his ground) are no standing object")
+
+
+def walled(ground: Ground, drawn: Ground, survey, law) -> Ground:
+    """``ground`` with the walls he built where ours lies outside his shape
+    (owner RULINGS 2026-12-22e, 22b; :meth:`Ground.rim`), in the file's own
+    form: a line at the wall's top with its foot and the side it is low on.
+    Only where he drew that edge (``drawn``: his file before the cut to his
+    objects): an edge the cut made is no wall of his."""
+    was = drawn.drawn()
+    stated = shapely.union_all([s.line for s in drawn.of("wall")])
+    n = max((s.n for s in ground.shapes), default=-1)
+    new = []
+    for k, pieces in ground.drawn().items():
+        if pieces[0].model:
+            continue
+        e = ground.rim(pieces, survey, law)
+        edge = shapely.union_all([s.polygon for s in was[k]], grid_size=0.01).boundary
+        mid = shapely.points(e.ends.mean(axis=1))
+        on = e.wall & (e.who == 0) & shapely.dwithin(edge, mid, 0.1) & ~shapely.dwithin(
+            stated, mid, 0.1)
+        side = np.sign(e.rise)
+        next_ = np.r_[on[1:] & on[:-1] & (side[1:] == side[:-1]) & (np.hypot(
+            *(e.ends[1:, 0] - e.ends[:-1, 1]).T) < 1e-6), False]
+        first = np.flatnonzero(on & ~np.r_[False, next_[:-1]])
+        for i in first:
+            j = i
+            while next_[j]:
+                j += 1
+            pts = np.r_[e.ends[i:j + 1, 0], e.ends[j:j + 1, 1]]
+            near = np.r_[i:j + 1, j]
+            his, far = e.his[near], e.his[near] + e.rise[near]
+            d = e.ends[i, 1] - e.ends[i, 0]
+            left = float(d[0] * e.out[i, 1] - d[1] * e.out[i, 0]) > 0.0     # (outside)
+            n += 1
+            up = side[i] > 0.0
+            new.append(Shape("wall", pieces[0].structure, n, tuple(map(tuple, pts.tolist())),
+                             tuple((far if up else his).tolist()),
+                             tuple((his if up else far).tolist()),
+                             low="left" if left != up else "right"))
+    return _dc.replace(ground, shapes=(*ground.shapes, *new))
 
 
 def outline_rises(ground: Ground, pack_root: str, texts: _t.Mapping[str, str], to_xy
@@ -423,6 +531,24 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
                          float(rows[i][5]) if len(rows[i]) > 5 else 0.0,
                          round(float(rows[i][4]) + s, 4), "authored ground")
                  for a, b, s in runs for i in range(a, b + 1))
+
+
+def shapes_line(ground: Ground, law) -> str:
+    """The build log's line on what his shapes are (:func:`named`) and what they
+    join (:meth:`Ground.links`)."""
+    what: dict[str, list] = {}
+    for pieces in ground.drawn().values():
+        got = what.setdefault(pieces[0].cls, [0, 0.0])
+        got[0] += 1
+        got[1] += sum(s.polygon.area for s in pieces)
+    links = ground.links(law)
+    ramps = [k for k in links if k["kind"] != "wall"]
+    return ("his ground is " + ", ".join(f"{n} {c} ({m:.0f} m2)"
+                                         for c, (n, m) in sorted(what.items()))
+            + f"; {sum(None not in (k['low'], k['high']) for k in ramps)} of {len(ramps)} "
+              f"ramp(s), road(s), lot(s) and bank(s) join two of his shapes, "
+              f"{len(links) - len(ramps)} pair(s) of them have a wall between; "
+              f"{sum(s.line.length for s in ground.of('wall')):.0f} m of wall to our ground")
 
 
 def log_line(icao: str, ground: Ground) -> str:

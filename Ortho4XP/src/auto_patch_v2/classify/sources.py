@@ -47,7 +47,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, MultiLineString, Point, Polygon
 from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
@@ -58,7 +58,7 @@ from .evidence import Evidence, apron_named, is_library_path, polygon_parts, tax
 from .lot_evidence import mapped_evidence
 from .rules import Rules
 
-__all__ = ["SourceRecord", "classify_sources", "apron_union", "network_ways",
+__all__ = ["SourceRecord", "classify_sources", "apron_union", "aircraft_ground", "taxi_routes", "network_ways",
            "object_body_cuts", "OBJECT_PAVEMENT_PREFIX", "ENCLOSED_MIN_FRAC"]
 
 #: the source-id prefix ``airport/load.py`` gives a §42 object-pavement body
@@ -140,6 +140,32 @@ def apron_union(airport: Airport):
               if w.closed and w.tags.get("aeroway") == "apron"]
     aprons = [a for a in aprons if a is not None]
     return unary_union(aprons) if aprons else Polygon()
+
+
+def taxi_routes(airport: Airport) -> MultiLineString:
+    """The apt.dat aircraft routes (row 1202)."""
+    n = airport.taxi_nodes
+    return MultiLineString([[n[e.a].xy, n[e.b].xy] for e in airport.taxi_edges
+                            if e.a in n and e.b in n and e.a != e.b])
+
+
+def aircraft_ground(airport: Airport, law):
+    """Where a pack ships its ground and the map draws the airport's aprons:
+    them, and outside them what lies within a stand's reach of a taxi route or
+    a stand; ``None`` else.  A pavement page that runs on past the terminal into
+    its car parks and roads is apron only there (owner RULINGS 2026-12-22b;
+    MEASURED KMRY: the reach read round the routes ON the drawn apron as well
+    took 35,260 m2 of street and car park at the terminal)."""
+    drawn = apron_union(airport)
+    if getattr(getattr(airport, "authored_ground", None), "outlines", None) is None \
+            or drawn.is_empty:
+        return None
+    by = law.tables.structures.building_pad
+    stands = [p for s in airport.startups if not drawn.contains(p := Point(s.xy))]
+    return unary_union([
+        drawn.buffer(float(by.author_object_pad_m)),
+        *(g.buffer(float(by.author_apron_reach_m))
+          for g in (taxi_routes(airport).difference(drawn), *stands))])
 
 
 def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None

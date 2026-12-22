@@ -477,8 +477,8 @@ def test_a_taxi_route_over_a_floor_with_no_deck_takes_the_floor(patch, tmp_path)
     w = build(tmp_path, patch, doc=doc)
     assert not [n for n in w.res.report["authored_ground"]["notes"] if "taxi_route" in n]
     floor, s = w.at("floor", 1), w.pm.authored_shift[1]
-    faces = [f for f in w.pm.faces.values() if f.role == "tunnel_trench"
-             and (f.ref or "").startswith("object_floor:ag1.")]
+    faces = [f for f in w.pm.faces.values()
+             if (f.ref or "").startswith("object_floor:ag1.")]
     assert sum(shapely.Polygon([w.pm.vertices[v].xy for v in w.pm.ring_vertices(f.ring)]).area
                for f in faces) == pytest.approx(floor.polygon.area, rel=0.05)
     zs = [float(w.z[v]) for f in faces for v in w.pm.ring_vertices(f.ring)]
@@ -526,7 +526,7 @@ def test_pavement_meets_the_author_s_ground_at_his_edge_with_no_rim(patch, tmp_p
     w = build(tmp_path, patch, doc=doc, apt=_apt(APRON))
     pads = sorted(w.airport.authored_ground.of("pad"), key=lambda q: q.n)[-2:]
     own = {v for f in w.pm.faces.values() if (f.ref or "").startswith("object_floor:ag1.")
-           and f.role == "tunnel_trench" for c in (f.ring, *f.holes)
+           for c in (f.ring, *f.holes)
            for v in w.pm.ring_vertices(c)}
     apron = {v for f in w.pm.faces.values() if f.ref == "pav1" and f.role in AIR
              for c in (f.ring, *f.holes) for v in w.pm.ring_vertices(c)}
@@ -566,7 +566,7 @@ def test_two_pads_with_a_wall_between_keep_their_heights_at_its_ends(
     off = [abs(float(w.z[v]) - s.z[0] - w.pm.authored_shift[2])
            for s in w.pm.authored_ground.of("pad") if s.structure == 2
            for f in w.pm.faces.values()
-           if f.role == "tunnel_trench" and f.ref.split("#")[0] == f"object_floor:ag2.{s.n}"
+           if f.ref.split("#")[0] == f"object_floor:ag2.{s.n}"
            for v in w.pm.ring_vertices(f.ring)]
     assert len(off) > 8
     assert (max(off) < 0.05) is closed
@@ -745,9 +745,9 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
     def face(n, x0, x1, z):
         s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: []), [face(1, 0.0, 20.0, 1.0),
-                                              face(2, 20.0 + gap, 30.0, 1.0 + up)],
-                       1.0, 0.7, [], lambda *p: p)
+    low, high = _steps(N(of=lambda *_k: [], outlines=None), [face(1, 0.0, 20.0, 1.0),
+                                                             face(2, 20.0 + gap, 30.0, 1.0 + up)],
+                       1.0, 0.7, 0.5, [], lambda *p: p)
     assert high.is_empty and low.is_empty is not walled
     if walled:
         assert low.area == pytest.approx(20.0, abs=1.5) and low.bounds[0] > 18.5
@@ -1014,7 +1014,7 @@ def test_a_sliver_of_our_ground_never_joins_the_author_s():
 
     def region(role, ref, q, source="cell"):
         return Region(role, ref, q, None, None, "airside", source)
-    faces = [(q, region("tunnel_trench", f"object_floor:ag1.{i}", q))
+    faces = [(q, region("object_pad", f"object_floor:ag1.{i}", q))
              for i, q in enumerate((low, high))]
     thin = [(sliver, region("graded_strip", "pit_bank:object_floor:ag1.0:0#0", sliver, "zone"))]
     got, joined, dropped, _area, _rows = dissolve_sliver_zones(faces + thin, 25.0, 2.0)
@@ -1073,6 +1073,76 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     notes = []
     pads = _pads_on_one_level(g, [cells[1], cell("building", hall)], law, notes, lambda *p: p)
     assert not any(c.role == "building" for c in pads) and len(notes) == 1
+
+
+def _street():
+    """A pad 40 m wide at 10 m, a ramp down from its east edge, a street on from
+    the ramp's foot to a second pad, and on their own a pit with his 1 m edges,
+    a slope of 45 % and a lot of 3 %; the survey is flat at 10 m."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+
+    def sq(n, x0, x1, y0, y1, z0, z1, tool="ribbon", blend=5.0):
+        return Shape("pad" if z0 == z1 else "floor", 0, n,
+                     ((x0, y0), (x1, y0), (x1, y1), (x0, y1)), (z0, z1, z1, z0),
+                     tool="flatten" if z0 == z1 else tool, author_shape=n + 10, blend_m=blend)
+    shapes = (sq(0, 0, 40, 0, 40, 10.0, 10.0), sq(1, 40, 70, 10, 20, 10.0, 6.4, blend=20.0),
+              sq(2, 70, 170, 10, 20, 6.4, 4.4, blend=20.0),
+              sq(3, 170, 210, 0, 40, 4.4, 4.4, blend=20.0),
+              sq(4, 300, 360, 0, 20, 5.0, 5.0, blend=1.0),
+              sq(5, 400, 420, 0, 40, 10.0, 19.0, blend=40.0),
+              sq(6, 500, 560, 0, 50, 10.0, 11.8, blend=20.0))
+    dem = N(z=lambda _x, _y: 10.0, z_many=lambda x, _y: np.full(len(np.atleast_1d(x)), 10.0))
+    return Ground("", "", "", shapes, {}, outlines=(shapely.box(5, 5, 15, 15),)), dem
+
+
+def test_each_shape_is_named_for_what_it_is():
+    """RULINGS 2026-12-22b: "classified correctly, not everything a
+    tunnel_trench unless it's actually a cut below grade"."""
+    from auto_patch_v2.law import Law
+    g, dem = _street()
+    law = Law.for_airport(ICAO)
+    named = AG.named(g, dem, (), law)
+    assert [s.cls for s in named.ground()] == [
+        "level pad", "ramp", "road strip", "level pad", "cut", "bank", "sloped lot"]
+    # a mapped road along it makes a short strip a road
+    short = shapely.LineString([(500.0, 25.0), (560.0, 25.0)])
+    assert named.classes(dem, [short], law)[16][0] == "sloped lot"       # (50 m wide)
+    links = {k["shape"]: k for k in named.links(law) if k["kind"] != "wall"}
+    assert (links[11]["low"], links[11]["high"]) == (12, 10)
+    assert (links[12]["low"], links[12]["high"]) == (13, 11)
+    # a ramp he built steeper than a road may be is never made steeper
+    assert links[11]["cap"] == pytest.approx(0.12) and links[12]["cap"] == pytest.approx(0.10)
+    from auto_patch_v2.classify.rules import load_rules
+    by, rules = law.tables.structures.building_pad, load_rules()
+    assert (by.author_road_max_width_m, by.author_road_min_share, by.author_road_min_aspect) == (
+        rules.service.free_max_width_m, rules.lot.through_min_fraction,
+        rules.groundside.road_ribbon_min_aspect)
+
+
+def test_a_ramp_and_its_road_stay_whole_where_they_meet_a_kept_pad():
+    """RULINGS 2026-12-22b over 2026-12-21d: a hut stands on the first pad
+    alone; the ramp off it and the street behind it are kept whole, the pad
+    keeps the ramp's joint, and what meets none of it goes."""
+    from auto_patch_v2.law import Law
+    g, dem = _street()
+    law = Law.for_airport(ICAO)
+    drawn = AG.named(g, dem, (), law)
+    kept, line = AG.at_standing_objects(drawn, 5.0, 2.0)
+    area = {}
+    for s in kept.ground():
+        area[s.key] = area.get(s.key, 0.0) + s.polygon.area
+    assert area[11] == pytest.approx(300.0) and area[12] == pytest.approx(1000.0)
+    assert 390.0 < area[10] < 500.0 and 50.0 < area[13] < 150.0 and len(area) == 4
+    assert "2 ramp(s), road(s), bank(s) and cut(s) that meet it whole" in line
+    # his wall is where he drew an edge too steep for his own blend: all round
+    # the pit, at the ground's height, and never where the cut ended a pad
+    assert not AG.walled(kept, drawn, dem, law).of("wall")
+    (w,) = AG.walled(drawn, drawn, dem, law).of("wall")
+    assert w.line.length == pytest.approx(160.0) and set(w.z) == {10.0} and set(w.z2) == {5.0}
+    pit = drawn.drawn()[14][0].polygon
+    assert pit.buffer(0.01).covers(w.low_strip(1.0))
 
 
 def test_a_model_the_pack_draws_as_ground_is_no_standing_object():
@@ -1139,7 +1209,8 @@ def test_pavement_furniture_is_no_standing_object(tmp_path):
         (tmp_path / name).write_text(
             "I\n800\nOBJ\n\nPOINT_COUNTS %d 0 0 %d\n" % (len(v), len(tri))
             + "".join("VT %g %g %g 0 1 0 0 0\n" % p for p in v)
-            + "".join("IDX %d\n" % i for i in tri) + "TRIS 0 %d\n" % len(tri))
+            + "".join("IDX %d\n" % i for i in tri) + "TRIS 0 %d\n" % len(tri),
+            encoding="utf-8", newline="\n")
     box_obj("kerb.obj", 10.0, -3.0, 0.2)
     box_obj("hut.obj", 10.0, 0.0, 4.0)
     dump = ("OBJECT_DEF kerb.obj\nOBJECT_DEF hut.obj\n"

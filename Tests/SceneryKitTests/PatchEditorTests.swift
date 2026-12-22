@@ -229,6 +229,8 @@ struct PatchEditorTests {
         #expect(PatchStyleClass(tags: ["role": "groundside_pavement"]) == .groundside)   // #1099
         #expect(PatchStyleClass(tags: ["role": "parking_lot", "aeroway": "apron"]) == .groundside)
         #expect(PatchStyleClass(tags: ["aeroway": "aerodrome"]) == .ground)
+        #expect(PatchStyleClass(tags: ["role": "object_pad", "aeroway": "apron"]) == .ground)   // #2475
+        #expect(PatchStyleClass(tags: ["role": "tunnel_trench", "aeroway": "apron"]) == .ground)
         #expect(PatchStyleClass(tags: ["highway": "residential"]) == .road)
     }
 

@@ -12,6 +12,7 @@ and a ribbon keeps off it."""
 from __future__ import annotations
 
 import dataclasses as _dc
+import typing as _t
 
 import shapely
 from shapely.geometry import Polygon
@@ -24,12 +25,20 @@ from .evidence import polygon_parts
 from .gap_mint import admitted
 from .rules import Rules
 
-__all__ = ["carve_gap_pieces", "gap_ground"]
+__all__ = ["carve_gap_pieces", "gap_ground", "led"]
 
 
-def gap_ground(cells):
-    """The ground of every §53 gap piece on ``cells`` (empty without one)."""
-    return unary_union([Polygon(c.ring, c.holes) for c in cells if is_gap_ref(c.ref)])
+def led(airport) -> _t.Callable[[_t.Any], bool]:
+    """Whether a mapped road leads the cell across it: a §53 gap piece, and where
+    a pack ships its ground any page off the aircraft's (owner RULINGS
+    2026-12-22c: "a mapped road stays one continuous graded road")."""
+    his = getattr(getattr(airport, "authored_ground", None), "outlines", None) is not None
+    return lambda c: is_gap_ref(c.ref) or his and c.role == "groundside_pavement"
+
+
+def gap_ground(cells, through):
+    """The ground of every cell ``through`` takes (empty without one)."""
+    return unary_union([Polygon(c.ring, c.holes) for c in cells if through(c)])
 
 
 def _mint_ref(c) -> str:
@@ -40,9 +49,9 @@ def _mint_ref(c) -> str:
     return str((getattr(c, "evidence", None) or {}).get("gap_ref", ""))
 
 
-def carve_gap_pieces(cells: list, ribbons: list, law: Law, rules: Rules
-                     ) -> dict[str, float]:
-    """Cut every gap piece of ``cells`` by the ``ribbons`` (polygons) laid
+def carve_gap_pieces(cells: list, ribbons: list, law: Law, rules: Rules,
+                     through=lambda c: is_gap_ref(c.ref)) -> dict[str, float]:
+    """Cut every piece of ``cells`` ``through`` takes (the gap pieces) by the ``ribbons`` (polygons) laid
     through it, in place (module docstring); the cells are renumbered by
     position, as the mint numbers them.  Returns the counts."""
     stats = {"gap_pieces_carved": 0, "gap_piece_parts": 0, "gap_carve_parts_added": 0,
@@ -59,7 +68,7 @@ def carve_gap_pieces(cells: list, ribbons: list, law: Law, rules: Rules
     out: list = []
     more: list = []
     for c in cells:
-        piece = Polygon(c.ring, c.holes) if is_gap_ref(c.ref) else None
+        piece = Polygon(c.ring, c.holes) if through(c) else None
         hit = [] if piece is None else tree.query(piece, predicate="intersects").tolist()
         rest = None if not hit else shapely.set_precision(
             piece.difference(unary_union([ribbons[i] for i in hit])),
@@ -77,7 +86,8 @@ def carve_gap_pieces(cells: list, ribbons: list, law: Law, rules: Rules
         stats["gap_carved_m2"] += float(piece.area - rest.area)
         stats["gap_carve_dropped_m2"] += float(rest.area - sum(q.area for q in kept))
         for k, q in enumerate(kept):
-            ref = c.ref if k == 0 else f"{GAP_PREFIX}:{serial}"
+            ref = c.ref if k == 0 else f"{GAP_PREFIX}:{serial}" if is_gap_ref(c.ref) \
+                else f"{c.ref}#led{k}"
             serial += k > 0
             (out if k == 0 else more).append(_dc.replace(
                 c, ref=ref, ring=tuple(q.exterior.coords)[:-1],

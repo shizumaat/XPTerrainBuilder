@@ -44,7 +44,7 @@ import typing as _t
 
 import numpy as np
 
-from ..geom.authored_ground import on_triangles, undersides
+from ..geom.authored_ground import NEAR_M, on_triangles, undersides
 from ..geom.lowest_face import floor_z_at
 from ..law import Law
 from ..law.tables import airside_paved_roles, road_family_roles
@@ -84,7 +84,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     wall_of = {FLOOR_WALL_REF + fid[len(FLOOR_REF):]: fid for fid in floors}
     for f in planar.faces.values():
         fid = f.ref.split("#")[0]
-        if f.role == "tunnel_trench" and fid in floors:
+        if fid in floors:
             vs = by_floor.setdefault(fid, set())
         elif f.role == "retaining_wall" and fid in wall_of:
             vs = rim_of.setdefault(wall_of[fid], set())
@@ -97,8 +97,11 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     done: set[int] = set()
     under = _under_decks(planar, law)
     low = _road_undersides(planar, law, floors, by_floor)
+    # (his own shapes in the file's order: where two share an edge a little
+    # apart in height, the first is the ground there, as it is in plan)
+    first = {fid: k for k, fid in enumerate(floors)}
     for fid, vs in sorted(by_floor.items(), key=lambda r: (
-            _AUTHORED_ORDER.get(floors[r[0]].kind, 0), r[0])):
+            _AUTHORED_ORDER.get(floors[r[0]].kind, 0), first[r[0]])):
         fl = floors[fid]
         clearance = fl.cut_clearance(law_clearance)       # a deck stack's: 0 (#1971 v2 §3.1)
         ids = sorted(vs)
@@ -154,19 +157,27 @@ def _road_undersides(planar: PlanarMap, law: Law, floors: dict,
 
 
 def _under_decks(planar: PlanarMap, law: Law) -> set[int]:
-    """The vertices airside pavement carries inside a deck of the pack's
-    authored ground: the pavement there is the deck's top, not the ground
-    under it."""
+    """The vertices airside pavement keeps at a pack's authored ground: those
+    inside a deck, where the pavement is the deck's top and not the ground
+    under it; and those off his standing objects, where a ramp of his that
+    runs along the apron meets the apron's own surface (owner RULINGS
+    2026-12-21d: beyond them the pavement is ours)."""
     g = getattr(planar, "authored_ground", None)
-    decks = [s.polygon for s in g.of("deck")] if g is not None else []
-    if not decks:
+    if g is None:
         return set()
     import shapely
+    decks = [s.polygon for s in g.of("deck")]
     paved = set(airside_paved_roles(law))
     vs = [v for v, vx in planar.vertices.items()
           if any(planar.faces[f].role in paved for f in vx.incident_faces)]
-    tree = shapely.STRtree(shapely.points([planar.vertices[v].xy for v in vs]))
-    return {vs[int(k)] for d in decks for k in tree.query(d, predicate="intersects")}
+    at = shapely.points([planar.vertices[v].xy for v in vs])
+    tree = shapely.STRtree(at)
+    kept = {vs[int(k)] for d in decks for k in tree.query(d, predicate="intersects")}
+    if g.outlines is not None:
+        reach = float(law.tables.structures.building_pad.author_object_pad_m)
+        near = tree.query(list(g.outlines), "dwithin", distance=reach + NEAR_M)[1]
+        kept |= set(vs) - {vs[int(k)] for k in near}
+    return kept
 
 
 def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[int],
@@ -175,8 +186,8 @@ def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[i
     ``zs``: every vertex of it, the pavement and roads it shares one with
     included -- inside the author's ground the author wins (owner 2026-12-20,
     RULINGS 2026-12-20b) -- but a runway's, which keeps its own law, and the
-    airside pavement inside a deck (``under``: the deck's top, met through
-    its contacts); one per vertex two faces share.  Under a deck no floor of
+    airside pavement of :func:`_under_decks` (``under``: a deck's top, met
+    through its contacts, and what lies off his objects); one per vertex two faces share.  Under a deck no floor of
     the file meets, and under a road it draws, the height is a ceiling: the
     ground stays where it is already lower."""
     rows: list[Row] = []

@@ -57,6 +57,7 @@ from ..constraints.resa_cross_fall import (cross_fall_breaches, cross_fall_gover
                                            end_box_frame, resa_cross_cap, ridge_tol_m)
 from ..constraints.strips import (end_pair_bounds, end_transect_foot, end_transect_pairs,
                                   pavement_ring_vertices, strip_longitudinal_pairs)
+import shapely
 from shapely.geometry import Point as _ShPoint
 
 from ..law.reference_code import PA, raoa_applies
@@ -1107,10 +1108,11 @@ def road_cap_geometry(points_ll, to_m, law):
     emitted vertex reads inside.  ``None`` when the patch publishes none."""
     if not points_ll:
         return None
-    from shapely.ops import unary_union
     r = float(law.tables.emit.identity.min_distinct_spacing_m)
-    pts = [_ShPoint(*to_m(float(a), float(b))).buffer(r) for a, b in points_ll]
-    return unary_union(pts) if pts else None
+    got = shapely.union_all(shapely.buffer(shapely.points(
+        [to_m(float(a), float(b)) for a, b in points_ll]), r, quad_segs=16))
+    shapely.prepare(got)                # (read once per vertex)
+    return got
 
 
 def end_exempt_geometry(road_cap_ll, lip_ll, to_m, law, natural_ll=None):
@@ -1127,7 +1129,9 @@ def end_exempt_geometry(road_cap_ll, lip_ll, to_m, law, natural_ll=None):
     bank = natural_shore_geometry(natural_ll, to_m, law)
     if bank is None:
         return geom
-    return bank if geom is None else geom.union(bank)
+    got = bank if geom is None else geom.union(bank)
+    shapely.prepare(got)
+    return got
 
 
 def _in_bank(bank, *xys) -> bool:

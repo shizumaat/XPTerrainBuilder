@@ -614,6 +614,35 @@ def test_a_rim_yields_outward_off_a_floor_vertex_on_its_segment():
     assert all(xy[i][1] > 10.0 for i in b.vertices[1:-1])
 
 
+@pytest.mark.parametrize("deg", range(5, 360, 25))
+def test_a_rim_yields_off_a_floor_vertex_a_cell_in_front_of_it(deg):
+    """KMRY's cut at the 28L end: LOW stands one cell in front of HIGH, so the
+    place the rim yielded to was the floor vertex's own, at 73 m over a floor of
+    52 m, and the mesh drew a spike there."""
+    m = WM._Map(FRAME.transformers()[1])
+    s = WW.cell_diagonal_m(float(FRAME.origin[0]))
+    c, n = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+
+    def turned(x, y):
+        return (x * c - y * n, x * n + y * c)
+    flat = [(0, 0), (10, 0), (10, 10 - s), (7, 10 - s), (5, 10 - s), (3, 10 - s), (0, 10 - s)]
+    m.face("tunnel_trench", "basin_floor:0", Polygon([turned(*q) for q in flat]), 100.0)
+    rim = (m.vertex(turned(12.0, 10.0), 104.0), m.vertex(turned(-2.0, 10.0), 104.0))
+    m.breaks.append(WM.SurfaceBreakline(0, "structure_rim", "basin_wall:0", rim))
+    surf = WM.GradedSurface("XXXX", "icao", FRAME.origin, FRAME.crs, FRAME.identity_dp,
+                            tuple(m.verts), tuple(m.faces), tuple(m.breaks), {})
+    weld = WW._Weld(surf, LAW, WW._WeldReport())
+    # (the weld's own places are true to the float, not to the written lat, lon)
+    weld._xy.update({i: turned(*q) for i, q in zip(m.faces[0].ring, flat, strict=True)}
+                    if len(m.faces[0].ring) == len(flat) else {})
+    weld._xy.update(zip(rim, (turned(12.0, 10.0), turned(-2.0, 10.0)), strict=True))
+    weld.welded.append(["basin_floor:0", "basin_wall:0", [0], [0], []])
+    weld.result()
+    (key,) = [k for k in weld.seqs if k[0] == "break"]
+    floor = [weld.xy(i) for i in m.faces[0].ring]
+    assert min(math.dist(weld.xy(i), q) for i in weld.seqs[key] for q in floor) > 0.5 * s
+
+
 def test_two_rim_neighbours_never_take_one_place_on_two_lines():
     """CYYZ #2239 (W5): two neighbours of a rim, 0.8 m apart and 0.4 m apart in
     height, went to the ends of two lines that meet 4 cm apart -- a stacked

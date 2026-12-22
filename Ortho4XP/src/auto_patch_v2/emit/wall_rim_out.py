@@ -58,13 +58,14 @@ class RimOffFloor:
             u = float(line.project(p))
             if not self.s < u < size - self.s:
                 continue                # (beside a rim vertex: no segment of it)
-            q = line.interpolate(u)
             own = [g for k, g in plans.items() if i in self.seqs[k]]
-            out = next((sg for sg in (1.0, -1.0) if not any(
-                g.contains(Point(q.x + sg * n[0] * self.s, q.y + sg * n[1] * self.s))
-                for g in own)), None)
-            if out is not None:
-                at.append((u, (q.x + out * n[0] * self.s, q.y + out * n[1] * self.s)))
+            # (from the floor vertex: it stands up to a cell off the segment, and
+            # a cell back from the segment is then the floor vertex itself)
+            to = next((q for q in (Point(p.x + d * n[0], p.y + d * n[1])
+                                   for d in (self.s, -self.s))
+                       if all(g.distance(q) > 0.5 * self.s for g in own)), None)
+            if to is not None:
+                at.append((u, (to.x, to.y)))
         if at:
             before = self.rep.inserted
             self._put(name, "rim", a, b, [p for _u, p in sorted(at)])

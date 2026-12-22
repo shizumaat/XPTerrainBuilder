@@ -356,7 +356,8 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float]
           ) -> tuple[dict[int, float], float, float]:
     """``(shifts, the height no shift meets, the steepest route)`` with the
     runway points at ``z`` (module doc): of the legal shifts the one
-    nearest the terrain, not the one of the least grade (owner 2026-12-20 16:39Z "to better match the real terrain in a way that allows legal
+    nearest the terrain, not the one of the least grade (owner 2026-12-20
+    16:39Z "to better match the real terrain in a way that allows legal
     taxiway grading"; MEASURED: the least grade stood KDFW's terminals 2.7 m
     under and KPHX's 1.8 m over what the author drew, both legal without)."""
     if not len(net.i):

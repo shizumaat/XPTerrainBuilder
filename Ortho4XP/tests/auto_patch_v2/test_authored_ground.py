@@ -473,8 +473,8 @@ def test_two_heights_at_one_place_are_refused(tmp_path):
 
 def test_a_taxi_route_over_a_floor_with_no_deck_takes_the_floor(patch, tmp_path):
     """RULINGS 2026-12-20b: inside the author's ground the author wins: route
-    A over floor 1, at a standing object and with no deck, is cut and every vertex of the floor stands at
-    its height plus the shift; nothing is cut back and nothing is counted."""
+    A over floor 1, at a standing object and with no deck, is cut and
+    every vertex of the floor stands at its height plus the shift; nothing is cut back and nothing is counted."""
     doc = document()
     doc["features"] = [f for f in doc["features"] if f["properties"]["kind"] not in
                        ("deck", "portal") and f["properties"].get("meets") != "airside"]

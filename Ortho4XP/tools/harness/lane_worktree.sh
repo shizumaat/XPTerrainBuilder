@@ -152,7 +152,9 @@ CLONE_DIRS="Patches"
 CLONE_FILES="XPTerrainBuilder.cfg"
 # Lane-local products that must NOT be mounted even if the data repo has
 # them — two lanes writing one of these would overwrite each other's work.
-NEVER_MOUNT="Patches Tiles Rebuild_cache Previews tmp"
+# Extents is tracked source; the data root holds only the app's generated
+# Extents/Auto beside it.
+NEVER_MOUNT="Patches Tiles Rebuild_cache Previews tmp Extents"
 # The consultation surface (owner ruling 7e90032), relative to the REPO
 # ROOT of both the main tree and the worktree.  Mirrored read-only into a
 # lane whose checkout does not carry it; never overwritten when it does.

@@ -28,6 +28,7 @@ from ..model import helipad as _helipad
 from . import approach as _approach
 from . import apt_dat as _apt
 from . import authored_ground as _authored
+from . import underside_grid as _undersides
 from . import borrow as _borrow
 from . import cifp as _cifp
 from . import end_pins as _end_pins
@@ -837,6 +838,19 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         rep.notes.append("no elevation_root: DEM samples are NaN")
     rep.dem_provenance = dict(dem.provenance)
 
+    if ground is not None and ground.outlines is not None:
+        # models he shaped no ground for: a pad of ours under them, and what
+        # our ground stays under there (owner RULINGS 2026-12-21c)
+        texts = []
+        for _t1, _m, dp, _pp in reads:
+            if _is(dp):
+                with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
+                    texts.append(_fh.read())
+        areas = _undersides.undersides_of(sel.root, texts, ground, to_xy)
+        ground = _undersides.with_pads(ground, areas, dem)
+        print(f"[authored-ground] {icao}: {len(areas)} area(s) of models with no ground of the "
+              f"file, {len(ground.added)} pad(s) of ours under them, "
+              f"{len(ground.limits())} underside(s) our ground stays under")
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     airport = Airport(
         icao, apt.name, frame, apt.elevation_ft * _apt.FT_TO_M,

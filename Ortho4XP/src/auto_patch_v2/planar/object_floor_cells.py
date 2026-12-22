@@ -577,7 +577,8 @@ def _pads_on_one_level(g, cells, law, notes: list[str], to_ll) -> list[Cell]:
     tilt = float(law.tables.emit.within_shape.pad_slope_max)
     contacts = [s for s in g.of("contact") if s.z]
     tree = shapely.STRtree([s.line for s in contacts])
-    fixed = unary_union(list(g.outlines or ()))
+    fixed = unary_union([*(g.outlines or ()), *(s.polygon for s in g.ground() if s.n in g.added)]) \
+        if g.outlines else shapely.Polygon()
     out, none = [], []
     for c in cells:
         at = np.zeros((0, 4))

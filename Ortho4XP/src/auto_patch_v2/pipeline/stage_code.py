@@ -4746,6 +4746,6 @@ for _stage in ("road_profile", "channels", "classify", "shapes", "planar", "jetw
 #: (``geom/authored_ground``)
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
-        "airport.authored_ground airport.dsf_rows")}))
+        "airport.authored_ground airport.dsf_rows planar.author_pads")}))
 for _stage in ("shapes", "constraints.object_floor", "constraints.assembly"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.authored_ground")}))

@@ -197,6 +197,9 @@ class Ground:
     #: the outlines of the standing objects at a fixed height, where the file
     #: states them (``None``: a file that does not)
     outlines: "tuple[_t.Any, ...] | None" = None
+    #: the pads that are ours, under models he shaped no ground for
+    #: (``airport/underside_grid``)
+    added: frozenset = frozenset()
     #: the open pavement left to us (``planar/author_pads``)
     ours: _t.Any = None
 

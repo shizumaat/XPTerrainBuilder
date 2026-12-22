@@ -44,7 +44,11 @@ def at_objects(airport, cells, law: Law, notes: list[str]) -> Ground:
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     reach = float(law.tables.structures.building_pad.author_object_pad_m)
-    held = unary_union(list(g.outlines)).buffer(reach)
+    # a pad of ours holds as an object of his does, but for one that stands on
+    # the pavement itself: that model stands on the pavement we grade
+    ours = [p for s in g.ground() if s.n in g.added
+            and 2.0 * (p := s.polygon).intersection(paved).area < p.area]
+    held = unary_union([unary_union(list(g.outlines)).buffer(reach), *ours])
     g = _dc.replace(g, ours=unary_union([
         paved.buffer(reach, join_style="mitre").difference(held), runway]))
     own = unary_union([g.own(s) for s in g.ground()])

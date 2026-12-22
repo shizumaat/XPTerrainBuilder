@@ -582,21 +582,12 @@ def _covered_triangles(airport_geometry, node_coords, tri_idx, nbr_tris):
 
 def extract_elevation_and_bathymetry_data(lat, lon):
     UI.vprint(1, "     Extracting some rasters from X-Plane's Global Scenery")
-    global_scenery_dsf = os.path.join(
-        OVL.custom_overlay_src,
-        "Earth nav data",
-        FNAMES.long_latlon(lat, lon) + ".dsf",
-    )
-    if not os.path.exists(global_scenery_dsf):
-        global_scenery_dsf = os.path.join(
-        OVL.custom_overlay_src_alternate,
-        "Earth nav data",
-        FNAMES.long_latlon(lat, lon) + ".dsf",
-        )
-    if not os.path.exists(global_scenery_dsf):
+    global_scenery_dsf = OVL.source_dsf(lat, lon)
+    if global_scenery_dsf is None:
+        tried = OVL.source_candidates(lat, lon)
         UI.exit_message_and_bottom_line(
             "   ERROR: file ",
-            global_scenery_dsf,
+            tried[0] if tried else FNAMES.long_latlon(lat, lon) + ".dsf",
             "absent. Global Scenery directory needs to be set in the config ",
             "window first.",
             code="overlay_source_missing",
@@ -932,22 +923,10 @@ def inland_bed(bDEMS, node_coords, tri_idx, tri_types, tile):
 
 
 def _global_scenery_donor_exists(lat, lon) -> bool:
-    """Is a Global Scenery DSF installed for this tile (either source)?"""
-    for overlay_source in (
-        OVL.custom_overlay_src,
-        OVL.custom_overlay_src_alternate,
-    ):
-        if not overlay_source:
-            continue
-        if os.path.exists(
-            os.path.join(
-                overlay_source,
-                "Earth nav data",
-                FNAMES.long_latlon(lat, lon) + ".dsf",
-            )
-        ):
-            return True
-    return False
+    """Is X-Plane's own DSF of the tile installed
+    (:func:`O4_Overlay_Utils.source_dsf`, which also looks inside the
+    ``X-Plane 12 Global Scenery`` folder the app's default points above)?"""
+    return OVL.source_dsf(lat, lon) is not None
 
 
 def elevation_and_bathymetry_data(tile):

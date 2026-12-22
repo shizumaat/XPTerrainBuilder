@@ -313,3 +313,17 @@ def test_synthesize_floors_deep_water_at_xplane_minimum(monkeypatch):
     (_bDEMN, bDEMS) = DSF.synthesize_elevation_and_bathymetry_data(tile)
     (_elevation, sea_level) = _parse_dsf_rasters(bDEMS)
     assert numpy.all(sea_level[patch] == DSF.SEA_FLOOR_MIN_M)
+
+
+def test_donor_found_inside_the_global_scenery_subfolder(monkeypatch, tmp_path):
+    """The app points custom_overlay_src at ``Global Scenery``; the donor
+    DSF lives one level down (issue 2473: LPPT synthesized instead)."""
+    import O4_Overlay_Utils as OVL
+
+    dsf = (tmp_path / "X-Plane 12 Global Scenery" / "Earth nav data"
+           / "+30-010" / "+38-010.dsf")
+    dsf.parent.mkdir(parents=True)
+    dsf.write_bytes(b"")
+    monkeypatch.setattr(OVL, "custom_overlay_src", str(tmp_path))
+    monkeypatch.setattr(OVL, "custom_overlay_src_alternate", "")
+    assert DSF._global_scenery_donor_exists(38, -10)

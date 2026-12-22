@@ -1124,3 +1124,33 @@ def test_a_page_the_package_records_as_bare_soil_is_no_pavement():
     assert sum(area.values()) == pytest.approx(10000 + 50 * 20 + 100 * 15, rel=0.01)
     assert max(area, key=area.get) == "pav1"
     assert AG.paved(Ground("", "", "", (), {}), (page,)) == (page,)
+
+
+def test_pavement_furniture_is_no_standing_object(tmp_path):
+    """A model that rises less than ``author_furniture_m`` over his ground in
+    its outline (a kerb) holds none of it; a hut beside it does.  The height is
+    over HIS ground under each face, not the model's own y: a kerb on a slope
+    reads its kerb, a skirt below his ground no height."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+
+    def box_obj(name, w, lo, hi):
+        v = [(x, y, z) for y in (lo, hi) for x, z in ((0, 0), (w, 0), (w, -w), (0, -w))]
+        tri = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1]
+        (tmp_path / name).write_text(
+            "I\n800\nOBJ\n\nPOINT_COUNTS %d 0 0 %d\n" % (len(v), len(tri))
+            + "".join("VT %g %g %g 0 1 0 0 0\n" % p for p in v)
+            + "".join("IDX %d\n" % i for i in tri) + "TRIS 0 %d\n" % len(tri))
+    box_obj("kerb.obj", 10.0, -3.0, 0.2)
+    box_obj("hut.obj", 10.0, 0.0, 4.0)
+    dump = ("OBJECT_DEF kerb.obj\nOBJECT_DEF hut.obj\n"
+            "OBJECT_MSL 0 0 0 100 0\nOBJECT_MSL 1 50 0 100 0\n")
+    ground = Shape("pad", 0, 0, ((-20, -20), (80, -20), (80, 30), (-20, 30)), (100.0,) * 4)
+    kerb, hut = shapely.box(0, 0, 10, 10), shapely.box(50, 0, 60, 10)
+    g = Ground("", "", "", (ground,), {}, outlines=(kerb, hut),
+               outline_rows=(("a.dsf", (0,)), ("a.dsf", (1,))))
+    rises = AG.outline_rises(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
+    assert rises == pytest.approx([0.2, 4.0])
+    held, line = AG.at_standing_objects(g, 5.0, 2.0, 1.0, rises)
+    assert held.outlines == (hut,) and held.outline_rows == (("a.dsf", (1,)),)
+    assert "1 outline(s) of pavement furniture" in line
+    assert AG.at_standing_objects(g, 5.0, 2.0)[0].outlines == (kerb, hut)

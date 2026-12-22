@@ -26,6 +26,7 @@ from ..law import Law
 from ..law.tables import role_cap
 from ..model.planar import ROAD_ROLES
 from .object_floor_cells import aircraft_pavement, taxi_routes
+from .reach_after_pads import aircraft_ground
 
 __all__ = ["at_objects"]
 
@@ -100,4 +101,6 @@ def _open_pavement(airport, g: Ground, cells, law: Law):
                 2.0 * p.boundary.intersection(near).length > p.length):
             mine.append(p)
     whole = unary_union(aircraft_pavement(airport, cells, law, shapely.Polygon())[0])
-    return unary_union([out, unary_union(mine).intersection(whole)])
+    paved = unary_union([out, unary_union(mine).intersection(whole)])
+    ground = aircraft_ground(airport, law)
+    return paved if ground is None else paved.intersection(ground)

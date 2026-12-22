@@ -77,6 +77,8 @@ _SAME_M = 0.1
 #: the ground under a drawn road stands with no structure of the file: its
 #: limit is a final height, which no structure's shift moves again
 _NO_STRUCTURE = -1
+#: his ground this far (m) off the survey, once moved, is another level
+_LEVEL_M = 2.0
 #: the least grade a drop is a step at, not a slope (``verify.steps.STEP_MIN_GRADE``)
 _STEP_GRADE = 0.5
 #: the grid aircraft pavement's own ways round are measured on (m): its
@@ -218,7 +220,11 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     land = unary_union([*aircraft_pavement(airport, cells, law, own)[1], *(
         p for p, c in zip(polys, cells, strict=True)
         if role_side(law, c.role) == "groundside")]).difference(kept)
-    outside = _outer_bands([q for _s, _k, q in plans], own, shared, g, other, band,
+    # (one step of the map wider where his edges are many and no wall is told:
+    # at the wall's own width a corner of our pavement welds to his foot)
+    wide = band + (0.0 if g.outlines is None else float(
+        law.tables.emit.identity.min_distinct_spacing_m))
+    outside = _outer_bands([q for _s, _k, q in plans], own, shared, g, other, wide,
                            _breaks(g, land, float(law.tables.common.road_max_grade), band))
     for (s, k, q), void, ring in zip(plans, inside, outside, strict=True):
         fid = f"{FLOOR_REF}ag{s.structure}.{s.n}" + (f".{k}" if k else "")
@@ -599,6 +605,24 @@ def joined_contacts(airport, classification, law, notes: list[str]):
                          np.where(on, at, 0))
     cut: dict[int, list] = {}
     to_ll = airport.frame.transformers()[1]
+    # a file of his ground alone has no word on which of his edges the
+    # pavement meets: one a storey off the survey is the level under the
+    # building, walled off from the apron (MEASURED KMRY: the road under the
+    # terminal, 5 m under the apron), and of the others the one goes first that
+    # the most metres of edge can be met together with (:func:`_support`)
+    fit, best = dict.fromkeys(todo, 0.0), {}
+    if g.outlines is not None and todo:
+        over = {i: t[3] - airport.dem.z_many(t[2][:, 0], t[2][:, 1]) for i, t in todo.items()}
+        mid = float(np.median(np.concatenate(
+            [v for i, v in over.items() if todo[i][0] < 2] or [np.zeros(1)])))
+        for i, v in over.items():
+            r0, s, xy, z, on, d, at = todo[i]
+            near = abs(v - mid) <= _LEVEL_M
+            if r0 < 2 and (on & ~near).any():
+                cut[i] = _runs(s, xy, near)
+                todo[i] = (r0, s, xy, z, on & near, d, at)
+        todo = {i: t for i, t in todo.items() if t[4].any()}
+        fit, best = _support(todo, cap)
 
     def miss(t):
         _r, s, _xy, z, on, d, at = t
@@ -606,17 +630,20 @@ def joined_contacts(airport, classification, law, notes: list[str]):
         return np.where(on, np.maximum(z - top[at] - d, low[at] - d - z), -np.inf)
     while todo:
         off_by = {i: miss(t) for i, t in todo.items()}
-        i = min(todo, key=lambda i: (todo[i][0], max(off_by[i].max(), 0.0),
+        i = min(todo, key=lambda i: (todo[i][0], round(max(float(off_by[i].max()), 0.0), 2)
+                                     if g.outlines is None else 0.0, fit[i],
                                      -todo[i][1].line.length, i))
         rank, s, xy, z, on, d, at = todo.pop(i)
         off = off_by[i]
-        if rank == 2:          # ... and its own ends, from where it fits best
-            k = int(np.where(on, off, np.inf).argmin())
+        if rank == 2 or i in best:      # ... and its own ends, from where it fits best
+            k = best[i] if i in best and not off[best[i]] > STEP_M else int(
+                np.where(on, off, np.inf).argmin())
             off = np.where(on, np.maximum(off, abs(z - z[k]) - cap * np.hypot(
                 *(xy - xy[k]).T)), -np.inf)
         bad = off > STEP_M
         if bad.any():
             bad |= on & (np.r_[bad[1:], False] | np.r_[False, bad[:-1]])
+            bad |= i in cut and ~on
             if (on & ~bad).sum() <= 2:
                 bad = on
             cut[i] = _runs(s, xy, ~bad)
@@ -631,7 +658,8 @@ def joined_contacts(airport, classification, law, notes: list[str]):
             for sign, best, keep in ((1.0, top, np.minimum), (-1.0, low, np.maximum)):
                 h = sign * z[ok]          # past the last height left it asks nothing
                 far = _from(ways, at[ok], h - h.min() + d[ok],
-                            max(float((sign * rest).max() - h.min()), 0.0))
+                            max(float((sign * rest).max() - h.min()), 0.0)) \
+                    if g.outlines is None else _straight(room, xy[ok], h - h.min(), cap)
                 keep(best, sign * (far + h.min()), out=best)
     return _dc.replace(g, shapes=tuple(q for s in g.shapes for q in cut.get(s.n, [s]))) \
         if cut else g
@@ -702,6 +730,36 @@ def _from(ways, at, start, limit: float):
     slots = slice(ways.indptr[n], ways.indptr[n] + len(at))
     ways.data[slots], ways.indices[slots] = start + 1.0, at
     return dijkstra(ways, indices=n, limit=limit + 1.0)[:n] - 1.0
+
+
+def _support(todo, cap: float) -> tuple[dict, dict]:
+    """``(order, point)`` per contact of ``todo``: minus the metres of edge that
+    lie within the grade ``cap`` of its best point, straight across, and that
+    point's number."""
+    at = [(i, k) for i, t in todo.items() if t[0] < 2 for k in np.flatnonzero(t[4])]
+    if not at:
+        return dict.fromkeys(todo, 0.0), {}
+    xy = np.array([todo[i][2][k] for i, k in at])
+    z = np.array([todo[i][3][k] for i, k in at])
+    long = np.array([todo[i][1].line.length / len(todo[i][2]) for i, _k in at])
+    held = np.concatenate([((abs(z[a:a + 500, None] - z) - cap * np.hypot(
+        xy[a:a + 500, None, 0] - xy[:, 0], xy[a:a + 500, None, 1] - xy[:, 1])) <= STEP_M) @ long
+        for a in range(0, len(at), 500)])
+    order, best = dict.fromkeys(todo, 0.0), {}
+    for (i, k), m in zip(at, held.tolist(), strict=True):
+        if -m < order[i]:
+            order[i], best[i] = -round(m, 1), int(k)
+    return order, best
+
+
+def _straight(room, xy, start, cap: float) -> np.ndarray:
+    """The least ``start`` and climb together from the points ``xy`` straight
+    to every point of ``room``: the apron's own rule reads its slope straight
+    across the page, not along the way round (MEASURED KMRY: 12.3 m between two
+    pads 690 m apart passed along a longer way and had no legal apron)."""
+    from scipy.spatial.distance import cdist
+    keep = np.linspace(0, len(xy) - 1, min(len(xy), 64)).astype(int)
+    return (start[keep] + cap * cdist(room, xy[keep])).min(axis=1)
 
 
 def _midway(pts):

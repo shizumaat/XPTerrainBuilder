@@ -194,8 +194,10 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     snap = float(law.tables.emit.identity.min_distinct_spacing_m) * math.sqrt(0.5)
     ids = np.array(sorted(walls))
     at = shapely.points([planar.vertices[int(v)].xy for v in ids])
-    faces = [s for s in g.ground() if s.z]
-    whole = shapely.union_all([s.polygon for s in faces])
+    # (his plan as kept: on the open pavement left to us none of his heights
+    # hold -- MEASURED KMRY: an apron corner pinned 5 m down on a ramp strip)
+    faces = [(s, g.own(s)) for s in g.ground() if s.z]
+    whole = shapely.union_all([p for _s, p in faces])
     shapely.prepare(whole)
     ok = shapely.contains(whole, at) & (shapely.distance(whole.boundary, at) > snap)
     open_side = {v for e in planar.edges.values() if e.left_face is None or e.right_face is None
@@ -208,13 +210,13 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     shift = getattr(planar, "authored_shift", None) or {}
     best: dict[int, tuple[float, float]] = {}
     tree = shapely.STRtree(at)
-    for s in faces:
-        near = tree.query(s.polygon, predicate="dwithin", distance=snap)
+    for s, plan in faces:
+        near = tree.query(plan, predicate="dwithin", distance=snap)
         if f"{FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}" in left:
             near = near[~top[near]]
         if len(near):
             zs = s.at(shapely.get_coordinates(at[near])) + shift.get(s.structure, 0.0)
-            far = np.round(shapely.distance(s.polygon, at[near]), 1)
+            far = np.round(shapely.distance(plan, at[near]), 1)
             for v, d, z in zip(ids[near].tolist(), far.tolist(), zs.tolist(), strict=True):
                 best[v] = min((d, z), best.get(v, (d, z)))
     src = Source(GEN, "RULINGS 2026-12-20b: every vertex inside the author's ground is at the "

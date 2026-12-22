@@ -125,6 +125,13 @@ def test_the_weld_moves_the_rings_and_no_height():
     lines = WW._wall_lines([cut], to_ll)
     assert WF.check_wall_face_step(lines, nodes, ways, rims,
                                    lambda la, lo: to_xy(lo, la)) == []
+    # the foot of an author's ramp is its own ground, never the nearest cut's floor
+    ramp = [dataclasses.replace(w, role="service_road") for w in ways]
+    away = {f"x{n}": (la + 0.02, lo) for w in ways for n in w.nids for la, lo in (nodes[n],)}
+    cut_away = [dataclasses.replace(w, ref="basin_floor:9", nids=[f"x{n}" for n in w.nids])
+                for w in ways]
+    assert WF.check_wall_face_step(lines, {**nodes, **away}, ramp + cut_away, rims,
+                                   lambda la, lo: to_xy(lo, la)) == []
     drops = WF.drop_rings(lines, nodes, ways, rims)
     low, high = drops[0]
     p, (a, b) = next(iter(low)), [nodes[i] for i in rims[0].nids[:2]]

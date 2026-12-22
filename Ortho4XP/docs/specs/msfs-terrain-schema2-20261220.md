@@ -375,3 +375,30 @@ Frozen interface for the converter side: the format as `terrain_contract.py` sta
 
 1. At a pack with the file we build no bridge, tunnel or cut of our own anywhere at that airport.
 2. A pack with a schema-1 file builds as today, as a pack without a file, with one log line.
+
+## 11. What each shape is (RULINGS 2026-12-22b, 22c, 22e; issues #2474, #2475) -- replaces the roles of section 3
+
+`geom/authored_ground.Ground.classes` names each shape the author drew (`Shape.author_shape`), at load,
+against the survey; the first that fits: model floor; bank (steeper than the `garage_ramp` cap); cut (his own steep
+edges stand up on opposite sides over half its outline); level pad; road strip (road width and grade, a
+mapped road along it or long and narrow); ramp; sloped lot. Role by class (`ROLE_OF`): cut = `tunnel_trench`,
+ramp and road strip = `service_road`, sloped lot = `groundside_pavement`, everything else = `object_pad`
+(a bank too: `graded_strip` is read by the runway strip checks). No role of its own for a ramp: its heights
+are pinned, by ref, whatever the role.
+
+- **Kept whole** (`airport/authored_ground._joined`): a ramp, road strip, bank or cut that stands at his kept
+  objects, meets a pad or lot that does, or meets another one that is kept, edge to edge or along a mapped
+  road across less than twice the 5 m reach; the pad keeps its edge at that joint. The rest is trimmed (21d).
+- **His heights win**: no row between two of his pinned vertices, none of a face of his, none between his
+  height and ours on one wall's own outline (`constraints/structure_wall_step.authored_wall_release`).
+- **Aircraft ground** (`classify/sources.aircraft_ground`): the mapped aprons, and off them what a taxi route
+  or a stand reaches. An apron page beyond it is groundside; a mapped road runs across it (`gap_carve.led`).
+- **Links** (`Ground.links`): per ramp, road, lot and bank the shapes at its low and high end and its cap,
+  the larger of its role's cap and its own built grade; per pair of levels with a wall between them, the wall.
+- **Refuted, deleted**: keeping a cut because a model with no outline in the file stands on it. The model then
+  took its level from the top of his sloping cut (KPHX 33.43457,-111.9981: 3,340 m2 of pads under 22 models
+  went from 338.2 to 342.6 m, the apron beside them at 338). Such a cut is dropped today.
+- **Open, measured on the replays of 1401e0e96** (KMRY / KPHX / KDFW): 76 / 61 / 75 % of his kept ramp area is
+  drawn within 0.05 m of his height. The rest: aircraft pavement over it (10 / 0 / 12 %); a kept shape whose map
+  vertices are all shared with aircraft pavement holds no pin (`_under_decks`, KMRY 36.591751,-121.855465, up to
+  1.6 m); a curved ramp has no map vertex inside it (KPHX 33.431385,-112.036753, up to 0.4 m).

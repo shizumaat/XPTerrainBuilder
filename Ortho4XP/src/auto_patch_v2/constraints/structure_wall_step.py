@@ -31,6 +31,7 @@ A PACK'S AUTHORED GROUND (schema 2) has walls of its own, the
 on into our pavement: :func:`authored_wall_release`."""
 from __future__ import annotations
 
+import collections as _cl
 import dataclasses as _dc
 import typing as _t
 
@@ -198,6 +199,12 @@ class AuthorWalls:
         return out
 
 
+def _of_his(inputs: _t.Sequence[str]) -> bool:
+    """Is every face a row's ``inputs`` name the author's?"""
+    refs = [i for i in inputs if not i.startswith(("face:", "vertex:"))]
+    return bool(refs) and all(authored_floor_of(i) is not None for i in refs)
+
+
 def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, int],
                           his: _t.AbstractSet[int] = frozenset()) -> list[Row]:
     """At an airport whose pack ships its ground, every row whose vertices are
@@ -206,19 +213,24 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
     2026-12-22b).  And every pair row measured straight across an author's
     wall (:class:`AuthorWalls`) is, airside pavement's too.  MEASURED: an
     apron that runs round the end of a wall held its two sides within 6 cm of
-    each other over the wall, 3.7 m high (KPHX)."""
+    each other over the wall, 3.7 m high (KPHX).  So is a pair between his
+    height and ours on one wall's own outline: the wall is the step."""
     if getattr(planar, "authored_ground", None) is None:
         return rows
     n = len(rows)
     rows = [r for r in rows if isinstance(r, Pin) or not (
-        his.issuperset(row_vertices(r)) or (r.source.inputs[:1] or ("",))[0].startswith("face:")
-        and authored_floor_of(r.source.inputs[1]) is not None)]
+        his.issuperset(row_vertices(r)) or _of_his(r.source.inputs))]
     counts["authored_pair_withdrawn"] = n - len(rows)
     bands = author_wall_bands(planar)
     if not bands:
         return rows
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
-    at, ends, spans = [], [], []
+    at, ends, spans, mixed = [], [], [], []
+    on: dict[int, set[int]] = _cl.defaultdict(set)
+    for fid, f in planar.faces.items() if his else ():
+        if f.role == "retaining_wall" and authored_floor_of(f.ref or "") is not None:
+            for v in planar.ring_vertices(f.ring):
+                on[v].add(fid)
     for i, r in enumerate(rows):
         if r.source.generator in _PAD_GENERATORS:
             continue
@@ -230,6 +242,8 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
         else:
             continue
         for a, b in pairs:
+            if (a in his) != (b in his):
+                mixed.append((i, (a, b)))
             at.append(i)
             ends.append((xy[a], xy[b]))
             spans.append(r.d if isinstance(r, Diff) else 0.0)
@@ -237,5 +251,8 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
         return rows
     over = AuthorWalls([p for _ref, p in bands]).across(ends, spans)
     gone = {at[k] for k in np.flatnonzero(over).tolist()}
+    for i, (a, b) in mixed:
+        if on[a] & on[b]:
+            gone.add(i)
     counts["authored_wall_released"] = len(gone)
     return [r for i, r in enumerate(rows) if i not in gone]

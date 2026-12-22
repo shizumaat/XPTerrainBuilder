@@ -42,7 +42,7 @@ def areas(tmp_path, rows, ground=None, **models):
         f"OBJECT {names.index(n)} {e} {no} 0" if over is None else
         f"OBJECT_AGL {names.index(n)} {e} {no} {over} 0" for n, e, no, over in rows])
     ground = ground or Ground("", "", "", (), {}, outlines=())
-    return ground, undersides_of(str(tmp_path), [dump], ground, lambda lon, lat: (lon, lat), 5.0)
+    return ground, undersides_of(str(tmp_path), {"a": dump}, ground, lambda lon, lat: (lon, lat), 5.0)
 
 
 HALL = [(0, 0, 40, 20, 8.0, "walls")]
@@ -94,7 +94,7 @@ def test_only_large_models_off_the_author_s_ground_are_read(tmp_path):
     names = {"hall": HALL, "hut": [(0, 0, 5, 5, 3.0, "walls")]}
     assert areas(tmp_path, [("hall", 0, 0, None), ("hut", 90, 0, None)], his, **names)[1] == ()
     dump = "OBJECT_DEF far.obj\nOBJECT_DEF hall.obj\nOBJECT 0 200 0 0\nOBJECT_MSL 1 300 0 95 0"
-    assert undersides_of(str(tmp_path), [dump], his, lambda a, b: (a, b), 5.0) == ()
+    assert undersides_of(str(tmp_path), {"a": dump}, his, lambda a, b: (a, b), 5.0) == ()
 
 
 def test_an_area_beside_the_author_s_ground_stands_at_it_and_moves_with_him(tmp_path):

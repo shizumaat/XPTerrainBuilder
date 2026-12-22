@@ -31,60 +31,9 @@ __all__ = ["POSTING_DEG", "GROUNDSIDE", "surface_at", "patch_sampler",
 POSTING_DEG = 1.0 / 11016.0
 
 
-def surface_at(pm, z, xs, ys) -> tuple[np.ndarray, np.ndarray]:
-    """``(zs, roles)`` of the solved surface at frame points ``(xs, ys)``:
-    linear over the map face holding each point, triangulated on its own
-    ring (``geom/triangulate.face_triangles``, the mesh's way); ``nan`` /
-    ``""`` off every face (outside the patch).  Only the faces whose box
-    meets the points' box are triangulated."""
-    import shapely
-    from auto_patch_v2.geom.triangulate import face_triangles
-    xs, ys = np.asarray(xs, float), np.asarray(ys, float)
-    out = np.full(len(xs), np.nan)
-    role = np.full(len(xs), "", dtype=object)
-    if not len(xs):
-        return out, role
-    x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
-    xy = {v: vx.xy for v, vx in pm.vertices.items()}
-    tri, rl = [], []
-    for f in pm.faces.values():
-        ring = list(pm.ring_vertices(f.ring))
-        if len(ring) < 3:
-            continue
-        fx = [xy[v][0] for v in ring]
-        fy = [xy[v][1] for v in ring]
-        if max(fx) < x0 or min(fx) > x1 or max(fy) < y0 or min(fy) > y1:
-            continue
-        for t in face_triangles(xy, ring, [list(pm.ring_vertices(h)) for h in f.holes]):
-            tri.append(t)
-            rl.append(str(f.role))
-    if not tri:
-        return out, role
-    T = np.asarray(tri, int)
-    P = np.array([[xy[int(v)] for v in t] for t in T], float)        # (k, 3, 2)
-    Z = np.array([[float(z[int(v)]) for v in t] for t in T], float)
-    boxes = shapely.box(P[:, :, 0].min(1), P[:, :, 1].min(1), P[:, :, 0].max(1),
-                        P[:, :, 1].max(1))
-    pi, ti = shapely.STRtree(boxes).query(shapely.points(xs, ys), predicate="intersects")
-    a, b, c = P[ti, 0], P[ti, 1], P[ti, 2]
-    det = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
-    ok = np.abs(det) > 1e-12
-    det = np.where(ok, det, 1.0)
-    px, py = xs[pi], ys[pi]
-    w1 = ((b[:, 1] - c[:, 1]) * (px - c[:, 0]) + (c[:, 0] - b[:, 0]) * (py - c[:, 1])) / det
-    w2 = ((c[:, 1] - a[:, 1]) * (px - c[:, 0]) + (a[:, 0] - c[:, 0]) * (py - c[:, 1])) / det
-    w3 = 1.0 - w1 - w2
-    inside = ok & (w1 >= -1e-9) & (w2 >= -1e-9) & (w3 >= -1e-9)
-    pi, ti, w1, w2, w3 = pi[inside], ti[inside], w1[inside], w2[inside], w3[inside]
-    first = np.unique(pi, return_index=True)[1]
-    pi, ti = pi[first], ti[first]
-    out[pi] = w1[first] * Z[ti, 0] + w2[first] * Z[ti, 1] + w3[first] * Z[ti, 2]
-    role[pi] = np.asarray(rl, dtype=object)[ti]
-    return out, role
-
-
 def patch_sampler(pm, z) -> _t.Callable:
-    """``f(xs, ys) -> (zs, roles)``: :func:`surface_at` bound to one map."""
+    """``f(xs, ys) -> (zs, roles)``: ``geom.triangulate.surface_at`` bound to one map."""
+    from auto_patch_v2.geom.triangulate import surface_at
     return lambda xs, ys: surface_at(pm, z, xs, ys)
 
 

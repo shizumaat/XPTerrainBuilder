@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import os
-import re
 import typing as _t
 
 import numpy as np
@@ -27,7 +26,7 @@ from ..geom.parts import polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
-from .obj8 import parse_obj8
+from .obj8 import parse_obj8, stand_in
 
 __all__ = ["Area", "undersides_of", "with_pads"]
 
@@ -72,16 +71,18 @@ class Area(_t.NamedTuple):
     contact: tuple = ()
 
 
-def undersides_of(pack_root: str, texts: _t.Iterable[str], ground: Ground, to_xy,
+def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
                   reach: float) -> tuple[Area, ...]:
-    """The areas of the pack's DSF dumps ``texts`` outside ``ground``.  Models
+    """The areas of the pack's DSF dumps ``texts`` (by DSF) outside ``ground``.  Models
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
     hangars and garages 1.5 km apart, 8 m under their ground).  A patch's level
-    is his ground within ``reach`` (the object pad) of its faces at the level."""
+    is the one a model of it moves at with a group (``airport/authored_links``),
+    else his ground within ``reach`` (the object pad) of its faces at the level."""
     own = ground.plan
     shapely.prepare(own)
-    pts, origins, of = _placed(pack_root, texts, own, to_xy)
+    pts, origins, of, held = _placed(pack_root, texts, own, to_xy, {
+        (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed for r in p.rows})
     if not len(pts):
         return ()
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
@@ -127,6 +128,10 @@ def undersides_of(pack_root: str, texts: _t.Iterable[str], ground: Ground, to_xy
         step = np.floor(z / _SLICE_M)
         # (a model that stands on no patch is given no level)
         at = _level(seam, mine) if k <= n else (None, 0, ())
+        known = mine[np.isfinite(held[of[mine], 0])]
+        if k <= n and len(known):
+            h, whose = map(float, held[np.bincount(of[known]).argmax()])
+            at = round(h, 3), int(whose), at[2] or (1.0, len(known), h, h)
         out.append(Area(_plan(here, corner), origins[home == k], tuple(
             (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at))
@@ -300,13 +305,16 @@ def _clashes(new: list[Shape], pads: list[dict]) -> None:
             p["clash"] = max(p["clash"], round(abs(a.z[0] - b.z[0]), 3))
 
 
-def _placed(pack_root: str, texts, own, to_xy) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(points, origins, of)``: the points of the large models over ground
-    of ours, east, north, over their origin's ground, and their kind; the
-    origins, and each point's among them."""
+def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
+            ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``(points, origins, of, held)``: the points of the large models over
+    ground of ours, east, north, over their origin's ground, and their kind;
+    the origins, and each point's among them; and per origin the level its
+    model moves at with a structure and which (``group``: his height of the
+    model's zero and the structure, per row; nan: none)."""
     models: dict[str, "np.ndarray | None"] = {}
-    pts, origins = [], []
-    for text in texts:
+    pts, origins, held = [], [], []
+    for dsf, text in texts.items():
         lines = text.splitlines()
         defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
         for _o, _i, t in placement_rows(lines):
@@ -325,9 +333,11 @@ def _placed(pack_root: str, texts, own, to_xy) -> tuple[np.ndarray, np.ndarray, 
             e, n = place(at, float(hdg), m[:, 0], m[:, 2])
             pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3]])
             origins.append(tuple(at))
+            z, whose = group.get((dsf, _o), (np.nan, _NONE))
+            held.append((z - over, whose))
     of = np.repeat(np.arange(len(pts)), [len(p) for p in pts])
     return (np.concatenate(pts) if pts else np.zeros((0, 4)),
-            np.array(origins, float).reshape(-1, 2), of)
+            np.array(origins, float).reshape(-1, 2), of, np.array(held, float).reshape(-1, 2))
 
 
 def _points(path: str) -> "np.ndarray | None":
@@ -335,9 +345,7 @@ def _points(path: str) -> "np.ndarray | None":
     near by, x, y, z and kind, one per half cell and :data:`_SLICE_M` of
     height; ``None`` for a small one or none (a stand-in for afar)."""
     try:
-        with open(path, "rb") as fh:
-            lods = [float(v) for v in re.findall(rb"ATTR_LOD\s+([\d.]+)", fh.read())]
-        if lods and min(lods) > 0.0:
+        if stand_in(path):
             return None
         g = parse_obj8(path, at_rest=True)
     except (OSError, ValueError, IndexError):

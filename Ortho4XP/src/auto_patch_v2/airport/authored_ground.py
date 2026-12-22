@@ -501,19 +501,23 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
 
 def seat_rows(ground: Ground, shifts: _t.Mapping[int, float]) -> dict:
     """What the rebake plan carries (``model/rebake.RebakePlan.
-    authored_ground``): per DSF its sha256, its row counts and the runs of
-    rows that move, each with its structure's shift."""
+    authored_ground``): per DSF its sha256, its row counts, the runs of rows
+    at a fixed height that move, each with its structure's shift, and the rows
+    over the ground that move with one, each at its height (``joined``)."""
     return {"file": ground.sha256, "shift": shift_digest(shifts), "dsfs": {
         name: {"sha256": d.sha256, "rows": d.rows, "msl_rows": d.msl_rows,
                "runs": sorted([a, b, float(shifts[k])] for k, runs in d.fixed.items()
-                              for a, b in runs)}
+                              for a, b in runs),
+               "joined": sorted([r, round(h + float(shifts[k]), 4)]
+                                for k, rows in d.joined.items() for r, h in rows)}
         for name, d in sorted(ground.objects.items())}}
 
 
 def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSeat, ...]:
-    """The fixed rows of the pristine dump ``text`` of the DSF ``name``, each
-    at its authored elevation plus its structure's shift (``dsf``: its entry
-    of :func:`seat_rows`).  Raises :class:`AuthoredGroundError` where the dump
+    """The rows of the pristine dump ``text`` of the DSF ``name`` that move
+    with a structure: the fixed ones each at its authored elevation plus its
+    structure's shift, those over the ground at the height stated for them
+    (``dsf``: its entry of :func:`seat_rows`).  Raises :class:`AuthoredGroundError` where the dump
     is not the one the file numbers."""
     from .dsf_rows import placement_rows
     lines = text.splitlines()
@@ -521,16 +525,22 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
     defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
     n_msl = sum(t[0] == KIND_MSL for t in rows)
     runs = [(int(a), int(b), float(s)) for a, b, s in dsf["runs"]]
-    at = [i for a, b, _s in runs for i in range(a, b + 1)]
-    if (len(rows), n_msl) != (dsf["rows"], dsf["msl_rows"]) or len(set(at)) != len(at) or any(
-            i >= len(rows) or rows[i][0] != KIND_MSL for i in at):
+    at = {i: float(rows[i][4]) + s for a, b, s in runs for i in range(a, b + 1)
+          if i < len(rows) and rows[i][0] == KIND_MSL}
+    over = {int(i): float(h) for i, h in dsf.get("joined", ()) if int(i) < len(rows)
+            and rows[int(i)][0] != KIND_MSL}
+    if (len(rows), n_msl) != (dsf["rows"], dsf["msl_rows"]) or len(at) != sum(
+            b - a + 1 for a, b, _s in runs) or len(over) != len(dsf.get("joined", ())):
         raise AuthoredGroundError(other_file(
             name, f"{len(rows)} object rows, {n_msl} at a fixed elevation; the file numbers "
                   f"{dsf['rows']} and {dsf['msl_rows']}"))
+
+    def heading(t: list) -> float:
+        k = 4 if t[0] == KIND_ON_GROUND else 5
+        return float(t[k]) if len(t) > k else 0.0
     return tuple(MslSeat(i, defs[int(rows[i][1])], float(rows[i][2]), float(rows[i][3]),
-                         float(rows[i][5]) if len(rows[i]) > 5 else 0.0,
-                         round(float(rows[i][4]) + s, 4), "authored ground")
-                 for a, b, s in runs for i in range(a, b + 1))
+                         heading(rows[i]), round(h, 4), "authored ground")
+                 for i, h in (*at.items(), *over.items()))
 
 
 def shapes_line(ground: Ground, law) -> str:

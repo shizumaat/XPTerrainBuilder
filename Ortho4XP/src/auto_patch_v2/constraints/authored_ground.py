@@ -102,7 +102,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     map before any shift and before the target channels."""
     from .runway_chord import with_runway_chord
     g = pm.authored_ground
-    terrain = _terrain(g, law, airport)
+    terrain, kept = _seated(g, law, airport)
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
     level = _profile(ref, law, airport)
@@ -122,7 +122,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     return Shifts(of, terrain, alone, ends, moves, {
         "points": routed, "pairs": len(net.i), "no_route": no_route,
         "grade": grade, "slack_m": slack,
-        "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
+        "as_delivered": kept, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
                    [round(float(v), 2) for v in sorted(z)],
                    [round(float(np.sum(x)), 2) for x in (net.d, net.b)]]})
@@ -487,14 +487,38 @@ def _dem(airport: Airport, xs, ys) -> np.ndarray:
     return np.array([airport.dem.z(float(x), float(y)) for x, y in zip(xs, ys, strict=True)])
 
 
-def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
-    """Per structure the median of DEM minus authored height where its ground
+def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
+    """``(terrain fit, kept as delivered)``: :func:`_terrain`'s, but for a
+    structure that would move over a storey more than the rest do and whose
+    edge does not agree with itself on it: the survey there is a cut, a bank
+    or a building's, no level of its ground.  It moves as the rest,
+    ``(structure, metres not moved, x, y)``."""
+    fit = _terrain(g, law, airport)
+    land = {s.structure for s in g.ground()}
+    if not land or g.outlines is None:
+        return {k: m for k, (m, _s) in fit.items()}, []
+    rest = float(np.median([fit[k][0] for k in sorted(land)]))
+    agree = float(law.tables.emit.terrace.pad_terrace_floor_m)
+    kept = [k for k, (m, spread) in fit.items() if abs(m - rest) > storey_m(law) and (
+        k not in land or spread > agree)]
+    where = {p.group: p.xy for p in g.placed} | {
+        s.structure: s.polygon.representative_point().coords[0] for s in g.ground()}
+    return ({k: rest if k in kept else m for k, (m, _s) in fit.items()},
+            [(k, round(fit[k][0] - rest, 2), *map(float, where[k])) for k in kept])
+
+
+def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
+    """Per structure ``(median, spread p10 to p90)`` of DEM minus authored
+    height where its ground
     meets the surroundings at its own level: the pads' outline where no floor,
     deck or wall lies beside it, and its airside contacts; with none, its road
-    contacts; with none, its wall tops.  Never a floor, never a wall's low
-    side: a cut lies under the terrain on purpose (master 2026-12-20)."""
+    contacts; with none, its wall tops; with none, its floors.  Never a cut's
+    floor nor a wall's low side else: a cut lies under the terrain on purpose
+    (master 2026-12-20).  One of
+    models alone: where they stand, his ground there or their lowest point."""
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     gap = NEAR_M
+    pad_floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
     by: dict[int, list] = {}
     for s in g.shapes:
         if s.z and not s.derived:
@@ -505,15 +529,15 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
                                  if s.kind in ("pad", "floor", "deck")]).boundary.buffer(0.1)
         walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(gap)
         lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
-                 for s in shapes if s.kind == "pad"]
+                 for s in shapes if (s.kind == "pad" or s.cls and s.kind == "floor")
+                 and s.cls != "cut"]
         met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets == "airside"]
-        # (a file of his ground alone: where it meets the pavement, else a
-        # floor cut under the terrain is read as his level)
-        lines = met if met and getattr(g, "outlines", None) is not None else [*lines, *met]
-        for pick in ("contact", "wall"):
+        lines = [*lines, *met]
+        for pick in ("contact", "wall", "floor"):
             if any(ln.length >= 1.0 for _s, ln in lines):
                 break
-            lines = [(s, s.line) for s in shapes if s.kind == pick]
+            lines = [(s, s.polygon.boundary if pick == "floor" else s.line)
+                     for s in shapes if s.kind == pick]
         off = []
         for s, geom in lines:
             for ln in shapely.get_parts(geom):
@@ -522,9 +546,21 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
                                                             normalized=True))
                 off.append(_dem(airport, xy[:, 0], xy[:, 1]) - s.at(xy))
         d = np.concatenate(off) if off else np.zeros(0)
-        d = d[np.isfinite(d)]
-        out[k] = float(np.median(d)) if d.size else 0.0
-    return out
+        out[k] = _middle(d)
+    feet: dict[int, list] = {}
+    for p in g.placed:
+        if p.group not in out and not p.over > pad_floor:
+            feet.setdefault(p.group, []).append((*p.foot_xy, p.z + p.foot - np.nan_to_num(p.over)))
+    for k, rows in feet.items():
+        a = np.array(rows)
+        out[k] = _middle(_dem(airport, a[:, 0], a[:, 1]) - a[:, 2])
+    return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
+
+
+def _middle(d: np.ndarray) -> tuple[float, float]:
+    d = d[np.isfinite(d)]
+    return (float(np.median(d)), float(np.ptp(np.percentile(d, [10, 90])))) if d.size else (
+        0.0, math.inf)
 
 
 def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
@@ -557,7 +593,7 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
 
 
 def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
-           moves: _t.Sequence = ()) -> "dict | None":
+           moves: _t.Sequence = (), dem=None) -> "dict | None":
     """What the sidecar and the report carry (``None`` without the file): the
     shifts, the thresholds moved (``moves``), every airside contact vertex
     the solved surface ``z`` leaves more than the format's step off its moved
@@ -569,8 +605,9 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     the portals under no deck, every pad or floor a runway crosses
     (``on_runway``: the runway keeps its own law there; its area and the
     worst height between the runway and the file), the planar stage's notes,
-    and our pads where he shaped no ground (``pads``: how each level was
-    found, ``airport/underside_grid.with_pads``)."""
+    our pads where he shaped no ground (``pads``: how each level was
+    found, ``airport/underside_grid.with_pads``), and the models that move
+    with a structure and what joins them (:func:`_links`)."""
     g, of = pm.authored_ground, pm.authored_shift
     if g is None or of is None:
         return None
@@ -625,7 +662,51 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
     out["pads"] = [{**{k: v for k, v in p.items() if k not in ("n", "xy")},
                     "ll": ll(*p["xy"])} for p in g.pads]
-    return out
+    return out | _links(pm, g, of, z, law, ll, dem)
+
+
+#: the fields of a row of the sidecar's ``models`` and ``links``
+MODEL = ("name", "lat", "lon", "structure", "how", "size_m", "z", "foot", "over_his", "ours",
+         "ours_at_zero", "agl", "dsf", "rows")
+LINK = ("a", "b", "kind", "lat", "lon", "size")
+
+
+def _links(pm: PlanarMap, g, of, z, law: Law, ll, dem) -> dict:
+    """WHAT THE LINK CHECK READS (``tools/harness/group_integrity``, G10): every
+    model that moves with a structure -- where, his height of its zero and of
+    its lowest point over it, how far that stood over his ground, OUR ground
+    under it and at its zero -- every link between two of them, and every ramp
+    of his with its slope as drawn and as its ends stand now."""
+    from ..geom.triangulate import surface_at
+    p = g.placed
+    at = np.array([[*m.foot_xy, *m.xy] for m in p], float).reshape(-1, 4)
+    ours = []
+    for xy in (at[:, :2], at[:, 2:]):
+        h = surface_at(pm, z, *xy.T)[0]
+        off = ~np.isfinite(h)
+        if dem is not None and off.any():
+            h[off] = np.asarray(dem.z_many(*xy[off].T), float)
+        ours.append(h)
+
+    def m(v: float) -> "float | None":
+        return round(float(v), 3) if math.isfinite(v) else None
+    piece = {s.key: s.structure for s in g.ground()}
+    ramps = []
+    for k in g.links(law) if g.outlines is not None else ():
+        a, b = (of.get(piece.get(k[e]), None) for e in ("low", "high"))
+        rise = 0.0 if a is None or b is None else b - a
+        s = next(s for s in g.ground() if s.key == k.get("shape", k["low"]))
+        c = s.polygon.representative_point()
+        ramps.append({**{n: v for n, v in k.items() if n != "shape"},
+                      "length": round(k["length"], 1), "moved": round(rise, 3), "ll": ll(c.x, c.y)})
+    return {"model_fields": MODEL, "link_fields": LINK, "models": [
+        [q.name, round(q.lat, 7), round(q.lon, 7), q.group, q.how, round(q.size, 1), q.z,
+         round(q.foot, 3), m(q.over), m(h), m(o),
+         None if q.fixed else round(q.agl, 3), q.dsf, list(q.rows)]
+        for q, h, o in zip(p, *ours, strict=True)],
+        "links": [[t.a, t.b, t.kind, *ll(*t.xy), round(t.size, 1)] for t in g.ties],
+        "ramps": ramps, "height_unknown": [
+            [q.name, round(q.lat, 7), round(q.lon, 7), round(q.size, 1)] for q in g.unknown]}
 
 
 def _on_runway(pm: PlanarMap, g, of, z, law: Law, ll) -> list:

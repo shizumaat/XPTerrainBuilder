@@ -485,7 +485,7 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # what the pavement could not meet (``constraints/authored_ground.record``)
     from ..constraints import authored_ground as _authored
     _ag = _authored.record(pm, sol.z, law, airport.frame.transformers()[1],
-                           airport.threshold_moves)
+                           airport.threshold_moves, airport.dem)
     if _ag is not None:
         pub["authored_ground"] = report["authored_ground"] = _ag
         report["warnings"] += _authored.lines(_ag)
@@ -661,13 +661,14 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
         from ..airport.authored_ground import seat_rows
         from ..model.rebake import RebakePlan
         rows = seat_rows(airport.authored_ground, pm.authored_shift)
-        n = sum(b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"])
+        n = sum(b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"]
+                ) + sum(len(d["joined"]) for d in rows["dsfs"].values())
         plan = RebakePlan(icao, airport.pack.name, airport.pack.pack_root, (), (),
                           {"authored_rows": n}, authored_ground=rows)
         s = wall["rebake_plan"] = time.perf_counter() - t
         return Rebaked("plan", f"{icao}.rebake.json", plan.to_json(),
                        {"counts": dict(plan.counts), "skipped": 0},
-                       (f"[{icao}] rebake plan {s:.2f} s  {n} fixed row(s) of "
+                       (f"[{icao}] rebake plan {s:.2f} s  {n} row(s) of "
                         f"{len(rows['dsfs'])} DSF(s) move with their structures",), s)
     if not objects_out:
         return None

@@ -881,8 +881,8 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
 
 def _authored_half(plan_, tile) -> "_PlanHalf | None":
     """The reading half of a pack that ships its authored ground
-    (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): its fixed
-    rows on this tile at their structures' shifts, from the pack's own DSF;
+    (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): the rows
+    of this tile that move with its structures, from the pack's own DSF;
     no mesh and no object is read.  ``None`` where the file numbers no row of
     this tile's DSF; raises where the DSF is not the one it numbers."""
     import O4_File_Names as FNAMES
@@ -900,7 +900,7 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     dsf_path = _dsf2.dsf_path_in_pack(target_root, tile.lat, tile.lon)
     name = os.path.relpath(dsf_path, target_root).replace(os.sep, "/")
     dsf = plan_.authored_ground["dsfs"].get(name)
-    if dsf is None or not dsf["runs"]:
+    if dsf is None or not (dsf["runs"] or dsf.get("joined")):
         return None
     pristine = pristine_dsf_path(dsf_path)
     sha = sha256_file(pristine) if os.path.isfile(pristine) else "missing"

@@ -1342,9 +1342,14 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     # the pack's authored ground, as ``pipeline/emit_stage`` publishes it
     from auto_patch_v2.constraints import authored_ground as _authored
     _ag = _authored.record(pm, sol.z, law, airport.frame.transformers()[1],
-                           airport.threshold_moves)
+                           airport.threshold_moves, airport.dem)
     if _ag is not None:
         pub["authored_ground"] = _ag
+        # ... and the rows it seats, as the rebake plan carries them (G10)
+        from auto_patch_v2.airport.authored_ground import seat_rows
+        (emit_dir / f"o4_v2_rebake_{icao}.json").write_text(json.dumps(
+            {"authored_ground": seat_rows(airport.authored_ground, pm.authored_shift)}),
+            encoding="utf-8")
         print(f"    [{icao}] {_authored.said(_ag)}")
         for _w in _authored.lines(_ag):
             print(f"[{icao}] WARNED: {_w}")

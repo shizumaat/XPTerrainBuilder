@@ -260,12 +260,15 @@ class Rim(_t.NamedTuple):
 class DsfRows:
     """One DSF of the pack: its sha256, how many placement rows and
     ``OBJECT_MSL`` rows its dump has, and per structure the runs
-    ``(first, last)`` of rows that move with it."""
+    ``(first, last)`` of rows that move with it; ``joined`` its rows over the
+    ground that do, ``(row, his height of its origin)``
+    (``airport/authored_links``)."""
 
     sha256: str
     rows: int
     msl_rows: int
     fixed: _t.Mapping[int, tuple[tuple[int, int], ...]]
+    joined: _t.Mapping[int, tuple[tuple[int, float], ...]] = _dc.field(default_factory=dict)
 
 
 @_dc.dataclass(frozen=True)
@@ -294,6 +297,12 @@ class Ground:
     bare: _t.Any = None
     #: the runway, ours inside his ground too (``planar/author_pads``)
     ours: _t.Any = None
+    #: the models that move with a structure, the places they touch at, and the
+    #: models of unknown height that meet one (``airport/authored_links.Placed``,
+    #: ``Tie``)
+    placed: tuple = ()
+    ties: tuple = ()
+    unknown: tuple = ()
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`)."""
@@ -393,13 +402,19 @@ class Ground:
         own, tree = self._own
         z, who = np.full(len(xy), np.nan), np.zeros(len(xy), int)
         at, on = tree.query(shapely.points(xy), predicate="intersects")
-        for k in np.unique(on):
+        order = np.argsort(on, kind="stable")
+        for q in np.split(order, np.flatnonzero(np.diff(on[order])) + 1) if len(on) else ():
+            k = int(on[q[0]])
             if use(own[k].n):
-                i = at[on == k]
+                i = at[q]
                 h = own[k].at(xy[i])
                 i, h = i[~(h <= z[i])], h[~(h <= z[i])]
                 z[i], who[i] = h, own[k].key
         return z, who
+
+    def height(self, xy) -> np.ndarray:
+        """His ground at each point (nan: none), the highest where two lie."""
+        return self._heights(np.asarray(xy, float).reshape(-1, 2), lambda _n: True)[0]
 
     @_ft.cached_property
     def _own(self) -> tuple:
@@ -468,7 +483,8 @@ class Ground:
 
     def moving(self) -> tuple[int, ...]:
         """The structures with a height: each has one shift."""
-        return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}))
+        return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
+                            | {p.group for p in self.placed}))
 
     @property
     def plan(self):

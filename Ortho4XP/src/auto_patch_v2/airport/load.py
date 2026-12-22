@@ -28,6 +28,7 @@ from ..model import helipad as _helipad
 from . import approach as _approach
 from . import apt_dat as _apt
 from . import authored_ground as _authored
+from . import authored_links as _links
 from . import underside_grid as _undersides
 from . import borrow as _borrow
 from . import cifp as _cifp
@@ -847,13 +848,17 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             float(_pad.author_furniture_m),
             _authored.outline_rises(drawn, sel.root, texts, to_xy), osm_ways)
         ground = _authored.walled(ground, drawn, dem, law)
-        for line in filter(None, (held, _authored.shapes_line(ground, law))):
+        lines = ()
+        if ground.outlines is not None:
+            # what of it belongs together moves together (2026-12-22b to 22f)
+            ground, lines = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law)
+        for line in filter(None, (held, _authored.shapes_line(ground, law), *lines)):
             print(f"[authored-ground] {icao}: {line}")
     if ground is not None and ground.outlines is not None:
         # models he shaped no ground for: a pad of ours under them, and what
         # our ground stays under there (owner RULINGS 2026-12-21c)
         areas = _undersides.undersides_of(
-            sel.root, texts.values(), ground, to_xy,
+            sel.root, texts, ground, to_xy,
             float(_pad.author_object_pad_m))
         ground = _undersides.with_pads(ground, areas, dem)
         at = [p for p in ground.pads if p["level"] is not None]

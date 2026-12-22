@@ -290,8 +290,21 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     got = _authored.shifts(pm, law, airport)
     of, ends, moves, how = _shift_record(got, law, airport, mod_cache_root)
     say(f"[{airport.icao}] authored ground: {got.line()} [shifts {how}]")
-    for k in got.terrain_only:
+    land = {s.structure for s in airport.authored_ground.ground()}
+    for k in got.terrain_only if len(of) < 10 else ():
         say(f"[{airport.icao}]   authored_shift_terrain_only: structure {k} {of[k]:+.3f} m")
+    size = sorted(abs(of[k]) for k in land if k in of)
+    say(f"[{airport.icao}]   his ground moves in {len(size)} group(s): " + ", ".join(
+        f"{sum(a <= v < b for v in size)} by {t}" for a, b, t in (
+            (0.0, 0.3, "under 0.3 m"), (0.3, 1.0, "0.3 to 1 m"), (1.0, 3.0, "1 to 3 m"),
+            (3.0, float("inf"), "3 m or more"))))
+    kept = [k for k in got.facts["as_delivered"] if k[0] in land]
+    if got.facts["as_delivered"]:
+        ll = airport.frame.transformers()[1]
+        say(f"[{airport.icao}]   authored_island_as_delivered: {len(kept)} group(s) of his ground "
+            f"and {len(got.facts['as_delivered']) - len(kept)} of models alone move as the rest, "
+            "the survey at their edge being no level of theirs: " + "; ".join(
+                "{} {:+.2f} m at {:.6f},{:.6f}".format(k, m, *ll(x, y)) for k, m, x, y in kept))
     for r, end, m in moves:
         say(f"[{airport.icao}]   threshold moved (RULINGS 2026-12-20a): runway {r} end {end} "
             f"{m:+.3f} m")

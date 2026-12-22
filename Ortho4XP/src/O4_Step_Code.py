@@ -333,6 +333,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.airport.apt_flatten",
     "auto_patch_v2.airport.author_ground",
     "auto_patch_v2.airport.authored_ground",
+    "auto_patch_v2.airport.authored_links",
     "auto_patch_v2.airport.authored_landing",
     "auto_patch_v2.airport.authored_seat",
     "auto_patch_v2.airport.backup_state",

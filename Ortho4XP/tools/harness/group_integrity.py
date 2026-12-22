@@ -49,11 +49,22 @@ Lines (hard unless marked):
 * ``G9`` the build's own check (RULINGS 2026-12-18b (4)) -- the groups a
   tile's G4 write failed and the build left as authored
   (``airport/group_integrity``; a strict build raises instead).
+* ``G10`` no connection of the author's opened (owner RULINGS 2026-12-22b to
+  22f) -- a pack that ships its ground: every link the build found between two
+  placed models (the patch sidecar's ``authored_ground.links``) whose two sides
+  no longer stand as he set them, by more than :data:`LINK_M`; every model
+  whose own rows stand at two offsets; every ramp of his steeper than its
+  ``cap``.  A model's seat is the row's as written (the tile's placement plan),
+  else as the rebake plan states it; one the plan leaves over the ground stands
+  on OUR SOLVED ground at its origin.  Runs on a replay's ``--emit`` folder.
+* ``G11`` feet (LISTED) -- the same models' lowest points over our solved
+  ground, less what they stood over his: over :data:`FOOT_M`, floating and
+  sunk.
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
 DIR is a tile's ``Patches/<10x10>/<tile>`` folder (every tile of the
-airport for a cross-tile pack).  Twin ``tests/test_group_integrity_gate.py``.
+airport for a cross-tile pack), or a replay's ``--emit`` folder.  Twin ``tests/test_group_integrity_gate.py``.
 """
 from __future__ import annotations
 
@@ -79,8 +90,11 @@ from auto_patch_v2.airport.group_integrity import RIGID_M  # noqa: E402
 from auto_patch_v2.airport.group_write import _SEATED as SEATED  # noqa: E402
 from drawn_observer import zero_of  # noqa: E402
 
-LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9")
-HARD = frozenset(LINES) - {"G6"}
+LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9",
+         "G10", "G11")
+HARD = frozenset(LINES) - {"G6", "G11"}
+#: how far a link of his may open, and a foot stand off our ground (m)
+LINK_M, FOOT_M = 0.05, 0.3
 _STEP_RE = re.compile(r"\[groups\] g(\d+) root pid (\d+): steps (.*)$")
 _NODE_RE = re.compile(r"(\w+) (\d+) (\S+) ([+-][\d.]+)")
 _G4_RE = re.compile(r"G4 \S+ g(\d+) at ")
@@ -100,11 +114,13 @@ class Products:
     """One airport's build products: the rebake plan, and per tile its
     placement plan and verify-log step lines."""
 
-    def __init__(self, icao: str, rebake: dict, placements: dict, logs: dict):
+    def __init__(self, icao: str, rebake: dict, placements: dict, logs: dict,
+                 authored: "dict | None" = None):
         self.icao = icao
         self.rebake = rebake
         self.placements = placements    # {tile: placement plan}
         self.logs = logs                # {tile: [line]}
+        self.authored = authored        # the patch sidecar's ``authored_ground``
         o = rebake.get("origin_tile") or (None, None)
         self.origin = _tile_name(*o) if o[0] is not None else None
 
@@ -120,7 +136,7 @@ def _json(path: str):
 
 
 def load(icao: str, dirs: list) -> Products:
-    rebake, placements, logs = None, {}, {}
+    rebake, placements, logs, authored = None, {}, {}, None
     for d in dirs:
         tile = os.path.basename(os.path.normpath(d))
         rp = os.path.join(d, f"o4_v2_rebake_{icao}.json")
@@ -133,13 +149,16 @@ def load(icao: str, dirs: list) -> Products:
             dsf = os.path.splitext(os.path.basename(str(q.get("dsf_path") or "")))[0]
             tile = dsf if re.fullmatch(r"[+-]\d{2}[+-]\d{3}", dsf) else tile
             placements[tile] = q
+        ap = os.path.join(d, f"{icao}_auto.patch.osm.axes.json")
+        if authored is None and os.path.isfile(ap):
+            authored = _json(ap).get("authored_ground")
         lp = os.path.join(d, "auto_patch_verify_debug.log")
         if os.path.isfile(lp):
             with open(lp, encoding="utf-8", errors="replace") as fh:
                 logs[tile] = [ln for ln in fh if f"[{icao}] [groups] g" in ln]
     if rebake is None:
         raise SystemExit(f"group_integrity: no o4_v2_rebake_{icao}.json in {dirs}")
-    return Products(icao, rebake, placements, logs)
+    return Products(icao, rebake, placements, logs, authored)
 
 
 # -- the plan's relations ----------------------------------------------------
@@ -285,13 +304,71 @@ def _g9(pr: Products) -> dict:
                       for t, c in sorted(cards.items()) if c and c.get("failed")]}
 
 
+def _authored_seats(pr: Products) -> list:
+    """Per model of the sidecar the heights its rows' origins stand at."""
+    at: dict = {}
+    for dsf, d in pr.rebake["authored_ground"]["dsfs"].items():
+        at[dsf] = ([(a, b, s) for a, b, s in d["runs"]], {int(r): h for r, h in d["joined"]})
+        q = pr.placements.get(os.path.splitext(os.path.basename(dsf))[0])
+        if q is not None:           # (as the tile's DSF was written)
+            at[dsf][1].update({int(m["index"]): float(m["elevation"]) for m in q["msl_seats"]})
+    out = []
+    for m in _models(pr):
+        runs, by = at.get(m["dsf"], ((), {}))
+        base = m["z"] if m["agl"] is None else (m["ours_at_zero"] or 0.0) + m["agl"]
+        out.append([by[r] if r in by else base + next(
+            (s for a, b, s in runs if a <= r <= b), 0.0) for r in m["rows"]])
+    return out
+
+
+def _models(pr: Products) -> list:
+    a = pr.authored
+    return [dict(zip(a["model_fields"], m, strict=True)) for m in a["models"]]
+
+
+def _g10_g11(pr: Products) -> tuple:
+    """G10 the author's connections, G11 his models' feet (module doc)."""
+    if not pr.rebake.get("authored_ground"):
+        no = {"n": None, "measured": False, "why": "the pack ships no ground of its own"}
+        return no, no
+    if "models" not in (pr.authored or {}):
+        raise SystemExit("group_integrity: the patch sidecar records no link of the author's")
+    models, seats = _models(pr), _authored_seats(pr)
+    moved = [s[0] - m["z"] for m, s in zip(models, seats, strict=True)]
+    open_ = []
+    for t in pr.authored["links"]:
+        k = dict(zip(pr.authored["link_fields"], t, strict=True))
+        gap = moved[k["a"]] - moved[k["b"]]
+        if abs(gap) > LINK_M:
+            open_.append({"gap_m": round(gap, 3), "a": models[k["a"]]["name"],
+                          "b": models[k["b"]]["name"], "kind": k["kind"],
+                          "at": f"{k['lat']:.6f},{k['lon']:.6f}"})
+    split = [{"gap_m": round(max(s) - min(s), 3), "model": m["name"], "at": f"{m['lat']},{m['lon']}"}
+             for m, s in zip(models, seats, strict=True) if max(s) - min(s) > LINK_M]
+    steep = [r for r in pr.authored["ramps"] if "cap" in r and r["length"] > 0.0
+             and abs(r["grade"] + r["moved"] / r["length"]) > r["cap"] + LINK_M / r["length"]]
+    bad = sorted(open_ + split, key=lambda w: -abs(w["gap_m"]))
+    foot = [(round(s[0] + m["foot"] - m["ours"] - (m["over_his"] or 0.0), 2), m["name"],
+             f"{m['lat']},{m['lon']}") for m, s in zip(models, seats, strict=True)
+            if m["ours"] is not None and (m["over_his"] is not None or m["agl"] is None)]
+    off = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
+    return ({"n": len(open_) + len(split) + len(steep), "measured": True,
+             "links": len(pr.authored["links"]), "open": len(open_), "split_models": len(split),
+             "ramps": sum("cap" in r for r in pr.authored["ramps"]), "steep": len(steep),
+             "height_unknown": len(pr.authored["height_unknown"]), "worst": bad + steep},
+            {"n": len(off), "measured": True, "feet": len(foot),
+             "floating": sum(f[0] > 0 for f in off), "sunk": sum(f[0] < 0 for f in off),
+             "listed": off})
+
+
 def card(pr: Products, storey: "float | None" = None) -> dict:
     storey = _storey_m() if storey is None else float(storey)
     rows = _group_rows(pr)
     g2, g3, g8 = _g2_g3(pr, rows)
+    g10, g11 = _g10_g11(pr)
     lines = {"G0": _g0(pr), "G1": _gi.g1(rows, storey), "G2": g2, "G3": g3,
              "G4": _g4(pr), "G5": _gi.g5(rows, storey), "G6": _g6(pr), "G7": _g7(pr, storey),
-             "G8": g8, "G9": _g9(pr)}
+             "G8": g8, "G9": _g9(pr), "G10": g10, "G11": g11}
     fail = [k for k in LINES if k in HARD and lines[k]["measured"] and lines[k]["n"]]
     return {"icao": pr.icao, "storey_m": storey, "rigid_m": RIGID_M,
             "plan_version": pr.rebake.get("version"), "tiles": sorted(pr.placements),

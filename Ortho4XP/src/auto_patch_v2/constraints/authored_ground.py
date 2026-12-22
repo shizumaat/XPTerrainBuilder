@@ -109,14 +109,14 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     net, runway, routed, no_route = _net(ref, law, airport, level)
     t1 = time.perf_counter()
     z = np.array([level[v] for v in runway], float)
-    of, slack, grade = _lean(net, z, terrain)
+    of, slack, grade = _lean(net, z, terrain, g.outlines is not None)
     ends, moves = {}, ()
     if slack > _MET:
         ends, moves = _pull(ref, law, airport, net, runway)
         if ends:
             level = _profile(ref, law, with_thresholds(airport, ends, moves))
             z = np.array([level[v] for v in runway], float)
-            of, slack, grade = _lean(net, z, terrain)
+            of, slack, grade = _lean(net, z, terrain, g.outlines is not None)
     alone = tuple(k for k in g.moving() if k not in of)
     of = {k: round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
     return Shifts(of, terrain, alone, ends, moves, {
@@ -350,17 +350,21 @@ class _Heights:
         return float(x[e].max(initial=0.0))
 
 
-def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float]
+def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], survey: bool = False
           ) -> tuple[dict[int, float], float, float]:
     """``(shifts, the height no shift meets, the steepest route)`` with the
-    runway points at ``z`` (module doc)."""
+    runway points at ``z`` (module doc).  ``survey``: of the legal shifts the
+    one nearest the terrain, not the one of the least grade (owner 2026-12-20
+    16:39Z "to better match the real terrain in a way that allows legal
+    taxiway grading"; MEASURED: the least grade stood KDFW's terminals 2.7 m
+    under and KPHX's 1.8 m over what the author drew, both legal without)."""
     if not len(net.i):
         return {}, 0.0, 0.0
     h = _Heights(net, z)
     lp, slack = h.lp, h.slack()
     g = lp.cols(1, 0.0)
     h.within(np.where(net.d > 0.0, 0.0, net.b), [(np.full(len(net.i), g[0]), -net.d)])
-    grade, _x = lp.least(g)
+    grade = None if survey else lp.least(g)[0]
     u, t = lp.cols(len(h.s), 0.0), np.array([terrain[k] for k in h.ids])
     lp.at_most([(h.s, 1.0), (u, -1.0)], t)
     lp.at_most([(h.s, -1.0), (u, -1.0)], -t)
@@ -369,6 +373,8 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float]
     h.within(np.zeros(len(net.i)), [(q, -1.0)])
     _total, x = lp.least(q, np.where(net.j >= 0, 0.5 * (net.w[net.i] + net.w[net.j]),
                                      net.w[net.i]))
+    if grade is None:
+        grade = lp.least(g)[0]              # what the shift asks for
     return {k: float(x[c]) for k, c in zip(h.ids, h.s, strict=True)}, slack, grade
 
 
@@ -500,7 +506,10 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
         walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(gap)
         lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
                  for s in shapes if s.kind == "pad"]
-        lines += [(s, s.line) for s in shapes if s.kind == "contact" and s.meets == "airside"]
+        met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets == "airside"]
+        # (a file of his ground alone: where it meets the pavement, else a
+        # floor cut under the terrain is read as his level)
+        lines = met if met and getattr(g, "outlines", None) is not None else [*lines, *met]
         for pick in ("contact", "wall"):
             if any(ln.length >= 1.0 for _s, ln in lines):
                 break

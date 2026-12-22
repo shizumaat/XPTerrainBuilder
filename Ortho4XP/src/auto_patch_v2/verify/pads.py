@@ -189,7 +189,7 @@ def pad_flat(p: Patch) -> list[Row]:
         spread = z[hi_i] - z[lo_i]
         resid, slope, sens = plane_fit_quantum(xy, z)
         quantum = sens * half_q
-        reading, magnitude, tol = resid, plane_tol
+        reading, magnitude, tol = "plane_residual", resid, plane_tol
         if resid <= plane_tol and slope > slope_max + grade_tol + quantum:
             # one plane, but steeper than the ruling allows (05f / 09c)
             reading, magnitude, tol = "plane_slope", spread, -1.0

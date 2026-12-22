@@ -84,8 +84,8 @@ def test_the_last_checked_airport_stays_checked(card):
     _answer(card, _row("KATL", [[33, -85]], True, True),
             _row("KPDK", [[33, -85]], False, True))
     box = card.airport_checks["KATL"]
-    assert not box.isEnabled() and box.toolTip() == CARD.LAST_AIRPORT_TIP
-    card._choose(lambda row: False)
+    assert box.toolTip() == CARD.LAST_AIRPORT_TIP
+    box.click()
     assert _saved(card) is None and box.isChecked()
 
 

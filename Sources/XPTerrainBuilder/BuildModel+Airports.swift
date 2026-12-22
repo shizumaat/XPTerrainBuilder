@@ -103,7 +103,10 @@ extension BuildModel {
         let chosen = card.choosing(graded)
         let moved = zip(card.airports, chosen.airports)
             .filter { $0.graded != $1.graded }.flatMap { $0.0.tiles }
-        guard !moved.isEmpty, !chosen.gradedCodes.isEmpty else { return }
+        guard !moved.isEmpty, !chosen.gradedCodes.isEmpty else {
+            airportsCard = card     // the last one stays checked
+            return
+        }
         airportsCard = chosen
         var values: [TileCoord: O4Value] = [:]
         for tile in moved {

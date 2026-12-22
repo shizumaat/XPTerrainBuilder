@@ -30,7 +30,12 @@ import O4_Qt_Patch_Library as PATCHLIB
 import O4_Qt_Row_Glyphs as QTGLYPHS
 import O4_Qt_Theme as THEME
 from O4_Qt_Icon_Button import ICON_PT, FlatButton
-from O4_Qt_Widgets import WrappingCheckBox, never_widen, wrap_and_never_widen
+from O4_Qt_Widgets import (
+    ElidedRowLabel,
+    WrappingCheckBox,
+    never_widen,
+    wrap_and_never_widen,
+)
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -145,10 +150,9 @@ def total_line(card, grading: bool) -> str:
 
 
 def airport_label(row) -> str:
-    """"KATL Hartsfield - Jackson Atlanta Intl · FAA · about 27–43 min"."""
-    return "%s · %s · %s" % (
-        (row["icao"] + " " + row.get("name", "")).strip(),
-        row.get("ruleset", ""), minutes_text(row.get("estimate_s") or (0, 0)))
+    """The row's tooltip: "KATL Hartsfield - Jackson Atlanta Intl · FAA"."""
+    return "%s · %s" % ((row["icao"] + " " + row.get("name", "")).strip(),
+                        row.get("ruleset", ""))
 
 
 def grade_by_default() -> bool:
@@ -428,28 +432,42 @@ class AirportsCard(QGroupBox):
             while self._airports_layout.count():
                 self._airports_layout.takeAt(0).widget().deleteLater()
             self.airport_checks = {}
+            self._airport_times = {}
             for row in rows:
-                box = QCheckBox()
-                box.toggled.connect(lambda on, code=row["icao"]: self._choose(
-                    lambda r: on if r["icao"] == code else r["graded"]))
-                never_widen(box)
-                self._airports_layout.addWidget(box)
-                self.airport_checks[row["icao"]] = box
+                self._airports_layout.addWidget(self._airport_row(row))
         checked = graded_codes(self.card)
         for row in rows:
             box = self.airport_checks[row["icao"]]
             last = row["graded"] and len(checked) == 1
             box.blockSignals(True)
-            box.setText(airport_label(row))
             box.setChecked(bool(row["graded"]))
-            box.setEnabled(not last)
             box.setToolTip(LAST_AIRPORT_TIP if last else airport_label(row))
             box.blockSignals(False)
+            self._airport_times[row["icao"]].setText(
+                minutes_text(row.get("estimate_s") or (0, 0))
+                .removeprefix("about "))
         if rows:
             height = (next(iter(self.airport_checks.values())).sizeHint()
                       .height() + self._airports_layout.spacing())
             self.airports_scroll.setFixedHeight(
                 height * min(len(rows), LIST_ROWS))
+
+    def _airport_row(self, row):
+        """The checkbox (its code), the name, elided, and the time."""
+        code = row["icao"]
+        line = QWidget()
+        across = QHBoxLayout(line)
+        across.setContentsMargins(0, 0, 0, 0)
+        box = QCheckBox(code)
+        box.toggled.connect(lambda on: self._choose(
+            lambda r: on if r["icao"] == code else r["graded"]))
+        name = ElidedRowLabel(row.get("name", ""))
+        self._airport_times[code] = QLabel()
+        across.addWidget(box)
+        across.addWidget(name, 1)
+        across.addWidget(self._airport_times[code])
+        self.airport_checks[code] = box
+        return line
 
     def _choose_largest(self):
         """Each tile's largest airport alone (its first row)."""
@@ -470,6 +488,7 @@ class AirportsCard(QGroupBox):
         moved = {tuple(tile) for row, on in zip(rows, wanted, strict=True)
                  if on != row["graded"] for tile in row["tiles"]}
         if not moved or not any(wanted):
+            self._fill_airports()           # the last one stays checked
             return
         for row, on in zip(rows, wanted, strict=True):
             row["graded"] = on

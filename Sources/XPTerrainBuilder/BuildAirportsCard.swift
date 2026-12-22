@@ -194,15 +194,14 @@ struct BuildAirportsCard: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                Text(airport.ruleset).scaledFont(.caption).foregroundStyle(.secondary)
-                Text(BuildModel.minutesText(airport.estimateSeconds))
+                Text(BuildModel.minutesText(airport.estimateSeconds).replacingOccurrences(of: "about ", with: ""))
                     .scaledFont(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .toggleStyle(.checkbox)
-        .disabled(isLast || !buildModel.supportsAirportChoice)
-        .help(isLast ? Self.lastAirportTip : airport.name)
+        .disabled(!buildModel.supportsAirportChoice)
+        .help(isLast ? Self.lastAirportTip : "\(airport.icao) \(airport.name) · \(airport.ruleset)")
     }
 
     /// "KATL, KPDK · 2 of 17 airports · adds about 27–43 min to this build"

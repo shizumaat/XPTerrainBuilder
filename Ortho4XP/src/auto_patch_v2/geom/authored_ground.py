@@ -194,6 +194,15 @@ class Ground:
     objects: _t.Mapping[str, DsfRows]
     #: what the planar stage could not give as the file states it
     notes: tuple[str, ...] = ()
+    #: the outlines of the standing objects at a fixed height, where the file
+    #: states them (``None``: a file that does not)
+    outlines: "tuple[_t.Any, ...] | None" = None
+    #: the open pavement left to us (``planar/author_pads``)
+    ours: _t.Any = None
+
+    def own(self, s: Shape):
+        """The plan of the shape ``s`` that is the author's (:attr:`ours`)."""
+        return s.polygon if self.ours is None else s.polygon.difference(self.ours)
 
     def of(self, *kinds: str) -> tuple[Shape, ...]:
         """The author's shapes of ``kinds``."""

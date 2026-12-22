@@ -612,6 +612,7 @@ class BuildingPad:
     weld_to_touching_pavement: bool
     footprint_outside_pad_m: float
     groundside_cutback_m: float
+    author_object_pad_m: float
     min_area_m2: float
     in_basin_sits_at_floor: bool
     step_exemption_pad_to_pad: bool

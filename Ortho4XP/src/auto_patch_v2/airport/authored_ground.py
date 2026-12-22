@@ -227,10 +227,14 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
             {int(k): tuple((int(a), int(b)) for a, b in runs)
              for k, runs in d["fixed"].items()})
             for name, d in (doc.get("objects") or {}).items()}
+        outlines = None if "model_outlines" not in doc else tuple(
+            p for m in doc["model_outlines"] for ring in m["outline"]
+            if not (p := shapely.make_valid(shapely.Polygon(
+                [to_xy(*c[:2]) for c in ring]))).is_empty)
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise AuthoredGroundError(f"{FILENAME}: a feature is not in the format ({exc!r})") from exc
     ground = Ground(path, hashlib.sha256(raw).hexdigest()[:16], str(doc.get("converter", "")),
-                    shapes, objects)
+                    shapes, objects, outlines=outlines)
     _one_height_per_place(ground, doc["features"])
     return ground
 

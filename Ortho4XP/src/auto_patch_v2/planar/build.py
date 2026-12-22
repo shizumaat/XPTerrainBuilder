@@ -80,6 +80,7 @@ from .storey_pad import pit_skip, read_storey_shells, shells_key, storey_pads
 from .free_bridge import admitted as free_admitted, plated as free_plated
 from .free_bridge import planar_stacks as free_planar_stacks
 from ..model.deck_stack import live_stacks
+from .author_pads import at_objects
 from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
@@ -344,6 +345,8 @@ def _authored_cuts(airport: Airport, classification: Classification, law: Law, o
     # known; ``pipeline/prefix.authored_shifts`` gives them their final heights
     airport = _dc.replace(airport, authored_ground=placed_decks(
         airport, airport.authored_ground, {}))
+    airport = _dc.replace(airport, authored_ground=at_objects(
+        airport, classification.cells, law, sstats.object_floors))
     airport = _dc.replace(airport, authored_ground=joined_contacts(
         airport, classification, law, sstats.object_floors))
     classification, floors, walled = authored_ground_cells(airport, classification, law,

@@ -65,10 +65,9 @@ from ..model.structures import AUTHORED, AUTHORED_MARK, CARRIED, UNDER_DECK, UND
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
 
-__all__ = ["add_object_floor_cells", "authored_ground_cells", "decks_frame_off", "floor_mouths",
-           "joined_contacts", "not_floors",
-           "object_floor_stage",
-           "pit_group"]
+__all__ = ["add_object_floor_cells", "aircraft_pavement", "authored_ground_cells",
+           "decks_frame_off", "floor_mouths", "joined_contacts", "not_floors",
+           "object_floor_stage", "pit_group"]
 
 _RUNWAY_FAMILY = ("runway", "runway_crossing")
 #: a ring vertex this near (m) the line through its neighbours stands ON
@@ -180,7 +179,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     plans: list[tuple] = []               # (shape, its part number, polygon)
     gone = runway
     for s in g.ground():
-        p = s.polygon
+        p = g.own(s)
         if p.intersects(runway):
             notes.append(f"authored_floor_under_runway: {p.intersection(runway).area:.0f} m2 of "
                          f"{_named(s)} at {_ll(to_ll, p.intersection(runway))}, not cut there")
@@ -213,7 +212,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     kept = unary_union([own, _routes(airport).buffer(band),
                         *(p for p, c in zip(polys, cells, strict=True)
                           if c.role in _RUNWAY_FAMILY or is_rigid_role(law, c.role))])
-    land = unary_union([*_aircraft_pavement(airport, cells, law, own)[1], *(
+    land = unary_union([*aircraft_pavement(airport, cells, law, own)[1], *(
         p for p, c in zip(polys, cells, strict=True)
         if role_side(law, c.role) == "groundside")]).difference(kept)
     ways = _passages(airport, g, plans, (cells, polys, runway), law, band, notes, to_ll)
@@ -316,7 +315,7 @@ def _passages(airport, g, plans, standing, law, band: float, notes: list[str], t
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     over = unary_union([s.polygon for s in decks])
     walls = unary_union([s.line.buffer(_SAME_M) for s in g.of("wall")])
-    aircraft, alone = _aircraft_pavement(airport, cells, law, own)
+    aircraft, alone = aircraft_pavement(airport, cells, law, own)
     closed = unary_union([own, runway.buffer(band, join_style="mitre"), *(
         p for p, c in zip(polys, cells, strict=True) if is_rigid_role(law, c.role)),
         *aircraft]).difference(over.difference(own))
@@ -421,7 +420,7 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
         return [], shapely.Polygon(), []
     taken = areal_part(taken)               # (an overlay may leave a line in it)
     drawn = fixed_difference(unary_union([s.polygon for s in limits]), taken)
-    airside = unary_union([runway, *_aircraft_pavement(airport, cells, law, taken)[0], *(
+    airside = unary_union([runway, *aircraft_pavement(airport, cells, law, taken)[0], *(
         b for r in airport.runways if (b := strip_band(r, law)) is not None)])
     if (lost := drawn.intersection(airside)).area > 0.0:
         notes.append(f"authored_road_under_airside: {lost.area:.0f} m2 of the roads the pack "
@@ -569,15 +568,28 @@ def _pads_on_one_level(g, cells, law, notes: list[str], to_ll) -> list[Cell]:
     a pad may tilt is none -- what the file leaves of it is groundside paving
     that slopes, or breaks, from the one to the other.  The building still
     parts the pavement it stands in: aircraft pavement ends at it.  MEASURED
-    KDFW: a terminal pad between 174.9 and 180.8 m stood 3.74 m off a contact."""
+    KDFW: a terminal pad between 174.9 and 180.8 m stood 3.74 m off a contact.
+    Nor is a pad with most of it under a standing object the file fixes: that
+    object keeps its height whatever our pad does, on the author's ground
+    round it (RULINGS 2026-12-21b)."""
     from .reach_after_pads import NO_PAD
     from .water_deck import MARK
     tilt = float(law.tables.emit.within_shape.pad_slope_max)
     contacts = [s for s in g.of("contact") if s.z]
     tree = shapely.STRtree([s.line for s in contacts])
+    fixed = unary_union(list(g.outlines or ()))
     out, none = [], []
     for c in cells:
         at = np.zeros((0, 4))
+        if is_rigid_role(law, c.role) and not fixed.is_empty:
+            p = shapely.make_valid(shapely.Polygon(c.ring, c.holes))
+            if 2.0 * p.intersection(fixed).area > p.area:
+                notes.append(f"authored_ground_no_pad: {c.ref} at {_ll(to_ll, p)} is under a "
+                             f"standing object at the author's height")
+                none.append(_dc.replace(c, role="groundside_pavement",
+                                        side=role_side(law, "groundside_pavement"),
+                                        evidence={**c.evidence, NO_PAD: 1.0}))
+                continue
         if is_rigid_role(law, c.role):
             p = shapely.make_valid(shapely.Polygon(c.ring, c.holes)).buffer(NEAR_M)
             for i in sorted(tree.query(p, predicate="intersects")):
@@ -714,7 +726,7 @@ def _breaks(g, land, cap: float, band: float):
             for e in (p, q)]
     out = unary_union(ln[seen[0] & seen[1]]).buffer(
         0.5 * band, cap_style="square", join_style="mitre").intersection(land)
-    own = unary_union([s.polygon for s in g.ground()])
+    own = unary_union([g.own(s) for s in g.ground()])
     return unary_union([w for w in _parts(out) if w.dwithin(own, 2.0 * band)])
 
 
@@ -733,8 +745,8 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     under the stands took an apron down 2.4 m; 1,647 rows not met came to 80."""
     g = airport.authored_ground
     contacts = [s for s in g.of("contact") if s.z]
-    pave = unary_union(_aircraft_pavement(airport, classification.cells, law, unary_union(
-        [s.polygon for s in g.ground()]))[0])
+    pave = unary_union(aircraft_pavement(airport, classification.cells, law, unary_union(
+        [g.own(s) for s in g.ground()]))[0])
     if len(contacts) < 2 or pave.is_empty:
         return g
     cap = role_cap(law, "apron").longitudinal
@@ -798,7 +810,7 @@ def joined_contacts(airport, classification, law, notes: list[str]):
         if cut else g
 
 
-def _aircraft_pavement(airport, cells, law, own) -> tuple[list, list]:
+def aircraft_pavement(airport, cells, law, own) -> tuple[list, list]:
     """The airside pavement outside the author's ground (``own``), its
     connected parts: those with aircraft on them, and those without, which the
     arrangement makes groundside (``reach_after_pads.without_aircraft``)."""

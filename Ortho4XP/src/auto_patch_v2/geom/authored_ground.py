@@ -322,9 +322,9 @@ class Ground:
     objects: _t.Mapping[str, DsfRows]
     #: what the planar stage could not give as the file states it
     notes: tuple[str, ...] = ()
-    #: the outlines of the standing objects at a fixed height, where the file
-    #: states them (``None``: a file that does not)
-    outlines: "tuple[_t.Any, ...] | None" = None
+    #: the outlines of the standing objects: his models at a fixed height and
+    #: the cuts others stand in (``airport/authored_ground.outlined``)
+    outlines: tuple[_t.Any, ...] = ()
     #: per outline, the DSF its model is placed in and its rows there
     outline_rows: tuple[tuple[str, tuple[int, ...]], ...] = ()
     #: the pads that are ours, under models he shaped no ground for
@@ -481,7 +481,7 @@ class Ground:
         near = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
         floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
         thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-        thin = shapely.STRtree([o for o in self.outlines or ()
+        thin = shapely.STRtree([o for o in self.outlines
                                 if 2.0 * o.area <= thick * o.length])
         out, walls = [], {}
         for k, pieces in self.drawn().items():

@@ -138,12 +138,11 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
                  for m in doc.get("model_outlines", ()) for ring in m["outline"]
                  if not (p := shapely.make_valid(shapely.Polygon(
                      [to_xy(*c[:2]) for c in ring]))).is_empty]
-        outlines = None if "model_outlines" not in doc else tuple(p for p, _r in rings)
         bare = _bare(doc, to_xy) if "pavement" in doc else None
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise AuthoredGroundError(f"{FILENAME}: a feature is not in the format ({exc!r})") from exc
     ground = Ground(path, hashlib.sha256(raw).hexdigest()[:16], str(doc.get("converter", "")),
-                    shapes, objects, outlines=outlines,
+                    shapes, objects, outlines=tuple(p for p, _r in rings),
                     outline_rows=tuple(r for _p, r in rings), bare=bare)
     _one_height_per_place(ground, doc["features"])
     return ground
@@ -343,14 +342,9 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     less than ``low`` over his ground in (``rises``, per outline:
     :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- that sits on
     whatever ground is there, no standing object either.  Where the cut crosses
-    a shape, its new points carry his own heights, ``step`` apart.  A file that
-    states no outlines is as it is (``None``, the converter before them).  An
-    EMPTY list says he stands no model at a height: the converter outlines the
-    models it writes at one and no other (MEASURED: 112 of 112 at KMRY; LPPT,
-    KPDX and KSLC have neither).  All of them ride on the ground they are given,
-    so it is ours everywhere, and the line says so."""
-    if ground.outlines is None:
-        return ground, ""
+    a shape, its new points carry his own heights, ``step`` apart.  Where
+    nothing stands (KPDX: every model rides on the ground it is given) it is
+    ours everywhere."""
     taken = [s.polygon for s in ground.shapes if s.model]
     tree = shapely.STRtree(taken)
     low_at = {k for k, r in enumerate(rises) if r < low}
@@ -386,12 +380,6 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
         kept += area
         more[s.cls] = more.get(s.cls, 0.0) + area - s.polygon.intersection(zone).area
     rows = tuple(ground.outline_rows[k] for k in keep) if ground.outline_rows else ()
-    if was and not kept:
-        at_height = sum(d.msl_rows for d in ground.objects.values())
-        return _dc.replace(ground, shapes=tuple(out), outlines=standing, outline_rows=rows), (
-            f"WARNING authored_ground_all_ours: none of his {was:.0f} m2 of ground is kept, "
-            f"{len(ground.outlines)} model(s) outlined and {at_height} row(s) at a height of "
-            f"their own: his objects stand on our ground")
     return _dc.replace(ground, shapes=tuple(out), outlines=standing, outline_rows=rows), (
         f"his ground held at {len(standing)} standing object(s) and {reach:.0f} m round them, "
         f"{len(whole)} ramp(s), road(s), bank(s) and cut(s) that meet it whole: "
@@ -452,9 +440,7 @@ def outlined(ground: Ground, models: "Models", floors: "np.ndarray | None" = Non
     stand in: where they have floor under their own zero (``floors``:
     ``underside_grid.floors_under``) the whole cut is the outline, of no row --
     one 5 m round the floors left a sliver of ours along the cut's edge
-    (MEASURED KSLC).  A file that states no outlines is as it is."""
-    if ground.outlines is None:
-        return ground
+    (MEASURED KSLC)."""
     has = {(name, r) for name, rows in ground.outline_rows for r in rows}
     new = []
     for name in sorted(ground.objects):
@@ -483,9 +469,8 @@ def outline_rises(ground: Ground, models: "Models") -> np.ndarray:
     (a skirt into the slope) is not its height.  ``inf``: an outline none of
     whose model stands over his ground, or whose model cannot be read."""
     placed: dict[tuple, np.ndarray] = {}
-    out = np.full(len(ground.outlines or ()), np.inf)
-    for k, (o, (name, rows)) in enumerate(zip(ground.outlines or (), ground.outline_rows,
-                                              strict=True)):
+    out = np.full(len(ground.outlines), np.inf)
+    for k, (o, (name, rows)) in enumerate(zip(ground.outlines, ground.outline_rows, strict=True)):
         if (name, rows) not in placed:
             placed[(name, rows)] = np.concatenate([
                 np.zeros((0, 3)), *(models.points(name, r) for r in rows)])

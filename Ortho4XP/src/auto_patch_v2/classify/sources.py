@@ -158,8 +158,7 @@ def aircraft_ground(airport: Airport, law):
     MEASURED KMRY: the reach read round the routes ON the drawn apron as well
     took 35,260 m2 of street and car park at the terminal)."""
     drawn = apron_union(airport)
-    if getattr(getattr(airport, "authored_ground", None), "outlines", None) is None \
-            or drawn.is_empty:
+    if getattr(airport, "authored_ground", None) is None or drawn.is_empty:
         return None
     by = law.tables.structures.building_pad
     stands = [p for s in airport.startups if not drawn.contains(p := Point(s.xy))]

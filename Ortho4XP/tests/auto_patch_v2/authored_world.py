@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from auto_patch_v2.airport import authored_ground as AG
 from auto_patch_v2.airport.load import Inputs, load_with_report
 from auto_patch_v2.model.airport import OsmWay
 from auto_patch_v2.pipeline.build import Config
@@ -95,7 +96,7 @@ def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
 
 def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=None,
           buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True,
-          drawn=None) -> World:
+          drawn=None, stands=("pad",)) -> World:
     """Build the airport in ``tmp`` (module doc).  ``dem``: ``to_xy -> Dem``;
     ``buildings``: ``to_xy -> the extra footprints``; ``south``: ``_roads``;
     ``drawn``: ``to_xy -> the undersides our ground stays under``."""
@@ -113,6 +114,12 @@ def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=Non
             a = dc.replace(a, osm_ways=a.osm_ways + tuple(_roads(to_xy, south)))
         if buildings:
             a = dc.replace(a, buildings=a.buildings + tuple(buildings(to_xy)))
+        if doc is not None and "model_outlines" not in doc and a.authored_ground:
+            # the file's own structures and all of its ground, a hall on every
+            # shape of a kind in ``stands``: what the stages after the loader make of them
+            g = AG.read(str(p), to_xy)
+            a = dc.replace(a, authored_ground=dc.replace(g, outlines=tuple(
+                s.polygon for s in g.of(*stands) if s.z)))
         if drawn:
             g = a.authored_ground
             a = dc.replace(a, authored_ground=dc.replace(

@@ -173,11 +173,9 @@ def _under_decks(planar: PlanarMap, law: Law) -> set[int]:
     at = shapely.points([planar.vertices[v].xy for v in vs])
     tree = shapely.STRtree(at)
     kept = {vs[int(k)] for d in decks for k in tree.query(d, predicate="intersects")}
-    if g.outlines is not None:
-        reach = float(law.tables.structures.building_pad.author_object_pad_m)
-        near = tree.query(np.array(g.outlines, object), "dwithin", distance=reach + NEAR_M)[1]
-        kept |= set(vs) - {vs[int(k)] for k in near}
-    return kept
+    reach = float(law.tables.structures.building_pad.author_object_pad_m)
+    near = tree.query(np.array(g.outlines, object), "dwithin", distance=reach + NEAR_M)[1]
+    return kept | set(vs) - {vs[int(k)] for k in near}
 
 
 def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[int],

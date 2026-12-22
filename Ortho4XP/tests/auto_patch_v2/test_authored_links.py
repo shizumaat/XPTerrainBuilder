@@ -158,6 +158,18 @@ def test_on_two_levels_each_model_stands_on_its_own(tmp_path):
     assert pier.group == garage.group                       # (they touch: one group)
 
 
+def test_a_cut_of_his_is_no_level(tmp_path):
+    """KSLC 40.7945,-111.9818: a hall 960 m long took 1283.1 m, the floor of a
+    cut 400 m off; our survey there says 1286.9."""
+    rows = [("block", 160, 200, 0.0, False), ("block", 200, 200, 0.0, False)]
+    isles = ((0, 160.0, 100.0), (1, 210.0, 97.0))
+    drawn = Ground("", "f", "", tuple(dc.replace(pad(*i), cls=c) for i, c in zip(
+        isles, ("level pad", "cut"), strict=True)), {}, outlines=())
+    for of, z in ((None, 97.0), (drawn, 100.0)):
+        got, _l, _t = world(tmp_path, rows, isles=isles, drawn=of, block=BLOCK)
+        assert {(p.how, p.z) for p in got.placed} == {("his level", z)}
+
+
 def test_no_level_of_his_near_leaves_a_model_on_our_ground(tmp_path):
     """Two blocks side by side far from all he states: listed, and no error."""
     got, lines, _t = world(tmp_path, [

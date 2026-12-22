@@ -32,7 +32,7 @@ def led(airport) -> _t.Callable[[_t.Any], bool]:
     """Whether a mapped road leads the cell across it: a §53 gap piece, and where
     a pack ships its ground any page off the aircraft's (owner RULINGS
     2026-12-22c: "a mapped road stays one continuous graded road")."""
-    his = getattr(getattr(airport, "authored_ground", None), "outlines", None) is not None
+    his = getattr(airport, "authored_ground", None) is not None
     return lambda c: is_gap_ref(c.ref) or his and c.role == "groundside_pavement"
 
 

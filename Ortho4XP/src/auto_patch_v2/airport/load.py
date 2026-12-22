@@ -851,13 +851,10 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             float(_pad.author_furniture_m),
             _authored.outline_rises(drawn, models), osm_ways)
         ground = _authored.walled(ground, drawn, dem, law)
-        linked: tuple[str, ...] = ()
-        if ground.outlines is not None:
-            # what of it belongs together moves together (2026-12-22b to 22f)
-            ground, linked = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law)
+        # what of it belongs together moves together (2026-12-22b to 22f)
+        ground, linked = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law)
         for line in filter(None, (held, _authored.shapes_line(ground, law), *linked)):
             print(f"[authored-ground] {icao}: {line}")
-    if ground is not None and ground.outlines is not None:
         # models he shaped no ground for: a pad of ours under them, and what
         # our ground stays under there (owner RULINGS 2026-12-21c)
         areas = _undersides.undersides_of(
@@ -873,7 +870,6 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
               f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
               f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
               f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
-    if ground is not None:
         buildings = _authored.buildings(ground, buildings)
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     airport = Airport(

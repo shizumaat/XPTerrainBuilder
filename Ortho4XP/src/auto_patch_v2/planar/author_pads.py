@@ -34,11 +34,8 @@ _SAME_M = 0.1
 def at_objects(airport, cells, law: Law, notes: list[str]):
     """``airport``'s authored ground with the runway of ``cells`` left to us
     (:attr:`Ground.ours`) and the aircraft pavement off his objects, and its
-    contacts with our aircraft pavement and roads; a file that states no object
-    outlines as it is."""
+    contacts with our aircraft pavement and roads."""
     g = airport.authored_ground
-    if g.outlines is None:
-        return g
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])

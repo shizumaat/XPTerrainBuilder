@@ -348,6 +348,7 @@ def test_what_rides_on_his_ground_and_a_skirt_stand_in_no_cut(tmp_path):
         ("bus", -20, 10, 0.0), ("bus", 20, 10, 0.0), ("lamp", 10, 10, 0.0),
         ("hall", 45, 10, -5.0)], bus=bus, lamp=[(0, 0, 1, 1, 4.0, "walls")], hall=hall)
     assert drawn.outlines == g.outlines == g.ground() == ()
+    assert "at 0 standing object(s)" in line and ": 0 of 3200 m2" in line and "WARNING" not in line
 
 
 def test_a_cut_says_no_level_to_what_stands_beside_it(tmp_path):

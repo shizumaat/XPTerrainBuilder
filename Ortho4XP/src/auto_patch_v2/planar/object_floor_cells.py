@@ -35,8 +35,6 @@ import typing as _t
 
 import numpy as np
 import shapely
-from scipy.sparse import coo_matrix, csr_matrix
-from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 from shapely.ops import unary_union
 
@@ -406,8 +404,7 @@ def _pads_on_one_level(g, cells, law, notes: list[str], to_ll) -> list[Cell]:
     tilt = float(law.tables.emit.within_shape.pad_slope_max)
     contacts = [s for s in g.of("contact") if s.z]
     tree = shapely.STRtree([s.line for s in contacts])
-    fixed = unary_union([*(g.outlines or ()), *(s.polygon for s in g.ground() if s.n in g.added)]) \
-        if g.outlines else shapely.Polygon()
+    fixed = unary_union([*g.outlines, *(s.polygon for s in g.ground() if s.n in g.added)])
     out, none = [], []
     for c in cells:
         at = np.zeros((0, 4))
@@ -481,21 +478,11 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     xys = [shapely.get_coordinates(shapely.line_interpolate_point(
         s.line, np.linspace(0.0, 1.0, max(2, int(np.ceil(s.line.length / band)) + 1)),
         normalized=True)) for s in contacts]
-    room, ways = _room(pave, [s.line for s in g.of("wall")], cap,
-                       max(map(len, xys)) if g.outlines is None else 0)
-    n = len(room)
-    if not n:
+    room = _room(pave)
+    if not len(room):
         return g
     near, routes = cKDTree(room), taxi_routes(airport)
     shapely.prepare(pave)
-    # one shift moves a structure whole: only its own contacts are compared --
-    # but for a file of his ground alone, where everything he fixed is one and
-    # a pad of ours starts at the survey: there two pads on one apron further
-    # apart than it may climb would both hold it
-    one = g.outlines is not None
-    held = {s.structure: (np.full(n, np.inf), np.full(n, -np.inf)) for s in contacts}
-    if one:
-        held = dict.fromkeys(held, (np.full(n, np.inf), np.full(n, -np.inf)))
     todo = {}
     for s, xy in zip(contacts, xys, strict=True):
         far, at = near.query(xy, distance_upper_bound=2.0 * _ROOM_M)
@@ -504,13 +491,16 @@ def joined_contacts(airport, classification, law, notes: list[str]):
             rank = 2 if s.meets != "airside" else int(not s.line.intersects(routes))
             todo[s.n] = (rank, s, xy, s.at(xy), on, cap * np.where(on, far, 0.0),
                          np.where(on, at, 0))
-    if one and todo:
-        # straight across nothing is read between the contacts' own places
-        # (MEASURED KDFW: the whole grid's distances to each contact, 23 s)
-        here = np.unique(np.concatenate([t[6] for t in todo.values()]))
-        room = room[here]
-        held = dict.fromkeys(held, (np.full(len(here), np.inf), np.full(len(here), -np.inf)))
-        todo = {i: (*t[:6], np.searchsorted(here, t[6])) for i, t in todo.items()}
+    if not todo:
+        return g
+    # straight across nothing is read between the contacts' own places
+    # (MEASURED KDFW: the whole grid's distances to each contact, 23 s)
+    here = np.unique(np.concatenate([t[6] for t in todo.values()]))
+    room = room[here]
+    # everything he fixed is one and a pad of ours starts at the survey: two
+    # pads on one apron further apart than it may climb would both hold it
+    top, low = np.full(len(here), np.inf), np.full(len(here), -np.inf)
+    todo = {i: (*t[:6], np.searchsorted(here, t[6])) for i, t in todo.items()}
     cut: dict[int, list] = {}
     to_ll = airport.frame.transformers()[1]
     # a file of his ground alone has no word on which of his edges the
@@ -518,29 +508,24 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     # building, walled off from the apron (MEASURED KMRY: the road under the
     # terminal, 5 m under the apron), and of the others the one goes first that
     # the most metres of edge can be met together with (:func:`_support`)
-    fit, best = dict.fromkeys(todo, 0.0), {}
-    if g.outlines is not None and todo:
-        over = {i: t[3] - airport.dem.z_many(t[2][:, 0], t[2][:, 1]) for i, t in todo.items()}
-        mid = float(np.median(np.concatenate(
-            [v for i, v in over.items() if todo[i][0] < 2] or [np.zeros(1)])))
-        for i, v in over.items():
-            r0, s, xy, z, on, d, at = todo[i]
-            near = abs(v - mid) <= _LEVEL_M
-            if r0 < 2 and (on & ~near).any():
-                cut[i] = _runs(s, xy, near)
-                todo[i] = (r0, s, xy, z, on & near, d, at)
-        todo = {i: t for i, t in todo.items() if t[4].any()}
-        fit, best = _support(todo, cap)
+    over = {i: t[3] - airport.dem.z_many(t[2][:, 0], t[2][:, 1]) for i, t in todo.items()}
+    mid = float(np.median(np.concatenate(
+        [v for i, v in over.items() if todo[i][0] < 2] or [np.zeros(1)])))
+    for i, v in over.items():
+        r0, s, xy, z, on, d, at = todo[i]
+        near = abs(v - mid) <= _LEVEL_M
+        if r0 < 2 and (on & ~near).any():
+            cut[i] = _runs(s, xy, near)
+            todo[i] = (r0, s, xy, z, on & near, d, at)
+    todo = {i: t for i, t in todo.items() if t[4].any()}
+    fit, best = _support(todo, cap)
 
     def miss(t):
-        _r, s, _xy, z, on, d, at = t
-        top, low = held[s.structure]
+        _r, _s, _xy, z, on, d, at = t
         return np.where(on, np.maximum(z - top[at] - d, low[at] - d - z), -np.inf)
     while todo:
         off_by = {i: miss(t) for i, t in todo.items()}
-        i = min(todo, key=lambda i: (todo[i][0], round(max(float(off_by[i].max()), 0.0), 2)
-                                     if g.outlines is None else 0.0, fit[i],
-                                     -todo[i][1].line.length, i))
+        i = min(todo, key=lambda i: (todo[i][0], fit[i], -todo[i][1].line.length, i))
         rank, s, xy, z, on, d, at = todo.pop(i)
         off = off_by[i]
         if rank == 2 or i in best:      # ... and its own ends, from where it fits best
@@ -561,14 +546,9 @@ def joined_contacts(airport, classification, law, notes: list[str]):
                          f"{off[w]:.2f} m out of reach of the aircraft pavement along it")
         ok = on & ~bad
         if ok.any() and todo:
-            rest = np.concatenate([t[3] for t in todo.values()])
-            top, low = held[s.structure]
             for sign, best, keep in ((1.0, top, np.minimum), (-1.0, low, np.maximum)):
-                h = sign * z[ok]          # past the last height left it asks nothing
-                far = _from(ways, at[ok], h - h.min() + d[ok],
-                            max(float((sign * rest).max() - h.min()), 0.0)) \
-                    if g.outlines is None else _straight(room, xy[ok], h - h.min(), cap)
-                keep(best, sign * (far + h.min()), out=best)
+                h = sign * z[ok]
+                keep(best, sign * (_straight(room, xy[ok], h - h.min(), cap) + h.min()), out=best)
     return _dc.replace(g, shapes=tuple(q for s in g.shapes for q in cut.get(s.n, [s]))) \
         if cut else g
 
@@ -594,53 +574,13 @@ def _runs(s, xy, keep) -> list:
             for a, b in ends.reshape(-1, 2) if b - a > 1]
 
 
-def _room(pave, walls, cap: float, starts: int) -> tuple:
-    """``(points, ways)``: a grid over the pavement and the climb each step of
-    it allows; a step across the pavement's edge or a wall is none.  With no
-    ``starts`` nothing goes the way round, and ``ways`` is ``None``."""
+def _room(pave) -> np.ndarray:
+    """A grid of points over the pavement."""
     x0, y0, x1, y1 = pave.bounds
     gx, gy = np.meshgrid(np.arange(x0, x1, _ROOM_M), np.arange(y0, y1, _ROOM_M), indexing="ij")
     shapely.prepare(pave)
     inside = shapely.contains_xy(pave, gx, gy)
-    at = np.where(inside, np.cumsum(inside).reshape(inside.shape) - 1, -1)
-    xy = np.c_[gx[inside], gy[inside]]
-    if not starts:
-        return xy, None
-    a, b = [], []
-    for i, j in ((1, 0), (0, 1), (1, 1), (1, -1), (2, 1), (1, 2), (2, -1), (1, -2)):
-        p = at[:at.shape[0] - i, max(0, -j):at.shape[1] - max(0, j)]
-        q = at[i:, max(0, j):at.shape[1] - max(0, -j)]
-        on = (p >= 0) & (q >= 0)
-        a.append(p[on])
-        b.append(q[on])
-    a, b = np.concatenate(a), np.concatenate(b)
-    edges = []
-    for ln in (*shapely.get_parts(pave.boundary), *walls):
-        c = shapely.get_coordinates(ln)
-        edges.append(shapely.linestrings(np.stack([c[:-1], c[1:]], axis=1)))
-    over = shapely.STRtree(np.concatenate(edges)).query(
-        shapely.linestrings(np.stack([xy[a], xy[b]], axis=1)), predicate="intersects")[0]
-    free = np.ones(len(a), bool)
-    free[over] = False
-    a, b = a[free], b[free]
-    climb = cap * np.hypot(*(xy[a] - xy[b]).T)
-    n = len(xy)
-    w = coo_matrix((np.r_[climb, climb], (np.r_[a, b], np.r_[b, a])), shape=(n, n)).tocsr()
-    # the last row is where a contact starts (:func:`_from`), a slot per point
-    return xy, csr_matrix((np.r_[w.data, np.ones(starts)],
-                           np.r_[w.indices, np.full(starts, n, w.indices.dtype)],
-                           np.r_[w.indptr, len(w.data) + starts]), shape=(n + 1, n + 1))
-
-
-def _from(ways, at, start, limit: float):
-    """The least ``start`` and climb together from the points ``at`` to every
-    point of ``ways`` (inf past ``limit``)."""
-    n = ways.shape[0] - 1
-    slots = slice(ways.indptr[n], ways.indptr[n + 1])
-    ways.data[slots], ways.indices[slots] = 1.0, n
-    slots = slice(ways.indptr[n], ways.indptr[n] + len(at))
-    ways.data[slots], ways.indices[slots] = start + 1.0, at
-    return dijkstra(ways, indices=n, limit=limit + 1.0)[:n] - 1.0
+    return np.c_[gx[inside], gy[inside]]
 
 
 def _support(todo, cap: float) -> tuple[dict, dict]:
@@ -681,8 +621,7 @@ def _lines(geom) -> list:
 def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], to_ll) -> list:
     """Per face of ``plans`` the strip inside it (``band`` wide) along its
     higher neighbours: the walls of the file whose low side it is and the
-    authored faces standing more than ``level`` over it -- of two structures,
-    each with its own shift, at all --, across a gap the map welds (``weld``) too
+    authored faces standing more than ``level`` over it, across a gap the map welds (``weld``) too
     (MEASURED KMRY: pad 1.482 took the 73.34 m of a terrace 0.3 m off its edge
     at one corner, and stood 18 m over its own 48.08 m)."""
     walls = [(s, s.low_strip(band), s.line.buffer(_SAME_M)) for s in g.of("wall")]
@@ -707,12 +646,11 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
                       if (ln.length > 1.5 * weld or not ln.dwithin(on, _SAME_M))
                       and (b.at(ln.interpolate(0.5, normalized=True).coords)
                            > a.at(ln.interpolate(0.5, normalized=True).coords)).all()]
-            shared = level if a.structure == b.structure or g.outlines is not None else -1.0
             for ln in edges:
                 xy = shapely.get_coordinates(ln.segmentize(2.0 * band))
                 rise = a.at(xy) - b.at(xy)
                 rise = np.where(abs(rise[1:]) > abs(rise[:-1]), rise[1:], rise[:-1])
-                over = np.sign(rise) * (abs(rise) > shared)
+                over = np.sign(rise) * (abs(rise) > level)
                 for r in np.split(np.arange(len(over)), np.flatnonzero(np.diff(over)) + 1):
                     run = shapely.LineString(xy[r[0]:r[-1] + 2])
                     if ln.length <= 2.0 * _SAME_M or not over[r[0]]:
@@ -724,7 +662,7 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
                                  f"{abs(rise[r]).max():.2f} m apart")
     void = [areal_part(unary_union(v).intersection(q))
             for v, (_s, _k, q) in zip(out, plans, strict=True)]
-    for i, at in _points_under(plans, tree, void, level if g.outlines is not None else STEP_M):
+    for i, at in _points_under(plans, tree, void, level):
         void[i] = areal_part(unary_union([void[i], *(
             p.buffer(band, cap_style="square") for p in at)]).intersection(plans[i][2]))
     return void

@@ -309,6 +309,9 @@ class SplitFile:
     #: #2144: whether this file baked its body's deck warp (False where it
     #: has none, owns an ANIM block, or is tilted)
     warped: bool = False
+    #: the components of the source this file holds: its body's own and the
+    #: ones no body claims that fell to it
+    comps: tuple[int, ...] = ()
 
 
 @_dc.dataclass(frozen=True)
@@ -1147,5 +1150,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
                                "\n".join(body_text) + "\n",
                                len(vt_out[bid]), tri_count[bid], b.offset,
                                tuple(lods_seen[bid]), anim_count[bid],
-                               _baked, bid in warp_of))
+                               _baked, bid in warp_of,
+                               tuple(sorted(c for c, k in {**comp_fallback, **body_of_comp}.items()
+                                            if k == bid))))
     return SplitResult(pristine_path, tuple(files), "", counts)

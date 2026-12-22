@@ -180,8 +180,8 @@ def test_two_halls_under_one_track_have_two_levels(tmp_path):
     """(5) A track passes over two halls 200 m apart beside his ground at 90
     and 95 m: two pads at their own levels, the track joins neither."""
     ground = his(_box(41, -30, 90, 10, 90.0), _box(241, -30, 290, 10, 95.0))
-    g, got = areas(tmp_path, [("hall", 0, 0, None), ("hall", 200, 0, None), ("track", -10, 5, 10.0)],
-                   ground, hall=HALL, track=[(0, 0, 260, 4, 0.0)])
+    rows = [("hall", 0, 0, None), ("hall", 200, 0, None), ("track", -10, 5, 10.0)]
+    g, got = areas(tmp_path, rows, ground, hall=HALL, track=[(0, 0, 260, 4, 0.0)])
     flat = with_pads(g, got, Dem())
     assert sorted(p["level"] for p in flat.pads) == [90.0, 95.0]
     assert all(p["clash"] == 0.0 and not p["own_shift"] for p in flat.pads)

@@ -4,9 +4,9 @@ onto one grid.  No object is told from another, grouped, seated or moved.
 
 A model there is placed at a height over the ground at its own origin, so all
 heights of the map are over ONE level its connected area has yet to be given
-(``planar/underside_pads``).  Per cell the map keeps what our ground must stay
-under; per area, the plan that stands on the level itself and the origins that
-have to lie on it.
+(:func:`with_pads`).  Per cell the map keeps what our ground must stay under;
+per area, the plan that stands on the level itself and the origins that have
+to lie on it.
 
 Nothing here names an airport, a pack or a resource.
 """
@@ -180,7 +180,8 @@ def _level(seam: tuple, mine: np.ndarray) -> tuple["float | None", int, tuple]:
     with_it = np.abs(v - best) <= 0.15
     if with_it.sum() < _SEAM_POINTS:
         return None, 0, ()
-    return (round(float(np.median(v[with_it])), 3), int(np.bincount(seam[1][mine][ok][with_it]).argmax()),
+    whose = int(np.bincount(seam[1][mine][ok][with_it]).argmax())
+    return (round(float(np.median(v[with_it])), 3), whose,
             (round(float(with_it.mean()), 3), len(v), round(float(v.min()), 3),
              round(float(v.max()), 3)))
 
@@ -211,7 +212,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         a = areas[k]
         if not len(a.origins):
             continue
-        survey = float(np.nanmedian(np.asarray(dem.z_many(a.origins[:, 0], a.origins[:, 1]), float)))
+        survey = float(np.nanmedian(np.asarray(dem.z_many(*a.origins.T), float)))
         level = round(a.level if a.level is not None else survey, 3)
         if not np.isfinite(level):
             continue
@@ -261,8 +262,8 @@ def _discs(a: Area, k: int, keep: list, plans, laid) -> tuple:
     off = a.origins[~shapely.contains_xy(a.stands, *a.origins.T)]
     disc = np.asarray(shapely.buffer(shapely.points(off), 1.5 * CELL_M), object)
     _hit, near = plans.query(disc, predicate="intersects")
-    them = shapely.union_all([*np.asarray(plans.geometries)[near[np.asarray(keep)[near] != k]],
-                              laid])
+    other = np.asarray(plans.geometries)[near[np.asarray(keep)[near] != k]]
+    them = shapely.union_all([*other, laid])
     inside = shapely.contains_xy(them, *off.T) if len(off) else np.zeros(0, bool)
     mine = shapely.difference(shapely.union_all(disc[~inside]), them)
     return shapely.union_all([a.stands, mine]), mine, inside

@@ -845,13 +845,14 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         ground = _undersides.with_pads(ground, areas, dem)
         buildings = _authored.buildings(ground, buildings)
         at = [p for p in ground.pads if p["level"] is not None]
+        bad = [sum(p["own_shift"] for p in at),
+               sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),
+               sum(not p["contact"][2] <= p["level"] <= p["contact"][3] for p in at)]
         print(f"[authored-ground] {icao}: {len(areas)} area(s) of models with no ground of the "
               f"file; {len(at)} pad(s) at his ground beside them, {len(ground.pads) - len(at)} "
               f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
-              f"our ground stays under; a {sum(p['own_shift'] for p in at)} shift(s) of their "
-              f"own, b {sum(p['clash'] > _undersides.ON_LEVEL_M for p in at)} pad(s) over "
-              f"another off its level, c {sum(not p['contact'][2] <= p['level'] <= p['contact'][3] for p in at)}"
-              f" level(s) off his ground at the contact")
+              f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
+              f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     airport = Airport(
         icao, apt.name, frame, apt.elevation_ft * _apt.FT_TO_M,

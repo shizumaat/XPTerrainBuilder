@@ -54,27 +54,39 @@ class Dem:
         return 100.0 + 0.0 * np.asarray(x)
 
 
-def test_a_hall_stands_on_one_level_and_a_deck_beside_it_holds_the_ground_down(tmp_path):
-    """The hall's walls stand on the level and are filled; the deck at 6 m
-    touching it is the same area; a road 30 m off is another."""
-    g, got = areas(tmp_path, [("hall", 0, 0, None), ("deck", 40, 0, 6.0), ("road", 0, 40, None)],
-                   hall=HALL, deck=ROAD, road=ROAD)
-    assert len(got) == 2
-    hall = max(got, key=lambda a: len(a.origins))
-    assert len(hall.origins) == 2
-    assert hall.stands.area == pytest.approx(800.0, rel=0.15)
-    under = {round(h): p.area for h, p in hall.over if p.area > 20.0}
-    assert under[6] == pytest.approx(600.0, rel=0.15)
+def test_a_hall_stands_on_a_pad_and_a_deck_joins_nothing(tmp_path):
+    """The hall's walls stand on one patch, filled; the lean-to on the same
+    patch is with it; the deck passing beside at 6 m is an area of its own, at
+    the survey under its origin, and holds the ground down only where that
+    comes near it."""
+    g, got = areas(tmp_path, [("hall", 0, 0, None), ("shed", 41, 0, None), ("deck", 60, 0, 6.0)],
+                   hall=HALL, shed=[(0, 0, 12, 20, 3.0, "walls")], deck=ROAD)
+    assert sorted(len(a.origins) for a in got) == [1, 2]
+    hall, deck = sorted(got, key=lambda a: -len(a.origins))
+    assert hall.stands.area == pytest.approx(53.0 * 20.0, rel=0.15) and deck.stands.is_empty
+    assert {round(h): p.area for h, p in deck.over} == {
+        6: pytest.approx(600.0, rel=0.15)}
     flat = with_pads(g, got, Dem())
-    pads = flat.of("pad")
-    assert len(pads) == 2 and not flat.added and not flat.ground()      # building pads of ours
-    assert [b.source for b in buildings(flat, [])] == [FREE_PAD] * 2
+    assert [b.source for b in buildings(flat, [])] == [FREE_PAD]        # the hall's, ours
+    (disc,) = flat.ground()                                             # the deck's origin
+    assert disc.z[0] == 100.0 and shapely.Polygon(disc.pts).contains(shapely.Point(60.0, 0.0))
     assert flat.limits() == ()                              # nothing of ours is near it
 
     class Hill:
         def z_many(self, x, y):
-            return np.where((np.asarray(x) > 45.0) & (np.asarray(y) < 20.0), 107.0, 100.0)
+            return np.where((np.asarray(x) > 65.0) & (np.asarray(y) < 20.0), 107.0, 100.0)
     assert min(s.z2[0] for s in with_pads(g, got, Hill()).limits()) == pytest.approx(106.0)
+
+
+def test_a_deck_that_runs_on_into_the_author_s_ground_meets_it(tmp_path):
+    """The deck's face at 6 m over its origin ends at his ground at 103 m: the
+    ground at its origin is 97 m, whatever the survey says."""
+    his = Ground("", "", "", (Shape("pad", 7, 0, ((60, -30), (90, -30), (90, 10), (60, 10)),
+                                    (103.0,) * 4),), {}, outlines=())
+    g, got = areas(tmp_path, [("deck", 0, 0, 6.0)], his, deck=ROAD)
+    assert (got[0].level, got[0].structure) == (pytest.approx(97.0), 7)
+    (disc,) = [s for s in with_pads(g, got, Dem()).ground() if s.structure == 7 and s.n]
+    assert disc.z[0] == pytest.approx(97.0)
 
 
 def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_path):

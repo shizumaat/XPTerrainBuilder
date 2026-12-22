@@ -1095,6 +1095,7 @@ def test_the_open_apron_is_ours_and_the_author_s_ground_holds_at_his_hangar():
     cells = [cell("runway", shapely.box(0, -200, 200, -150)),
              cell("apron", shapely.box(0, 0, 200, 200))]
     field = N(pavements=(), startups=(N(xy=(20.0, 20.0)),), taxi_edges=(), taxi_nodes={},
+              osm_ways=(),
               frame=N(transformers=lambda: (None, lambda *p: p)),
               authored_ground=Ground("", "", "", (whole,), {}, outlines=(hall,)))
     g, notes = at_objects(field, cells, law, []), []

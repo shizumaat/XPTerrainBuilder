@@ -40,8 +40,8 @@ LEAST_M2 = 100.0
 _SLICE_M = 0.25
 #: a face steeper than this is a wall (the least upward part of its normal)
 _LEVEL = 0.35
-#: his ground this near an area stands at its level (m)
-_BESIDE_M = 2.0
+#: the least points of a seam with the author's ground that say a level
+_SEAM_POINTS = 12
 #: a slice of the map smaller than this holds no ground down (m2)
 _SPECK_M2 = 4.0
 #: an underside this far over the survey (m) asks nothing of ground that is
@@ -60,11 +60,18 @@ class Area(_t.NamedTuple):
     origins: np.ndarray
     #: ``(height, plan)``: what our ground stays under
     over: tuple[tuple[float, _t.Any], ...]
+    #: the level at which its drawn faces run on into the author's ground, and
+    #: the structure of that ground; ``None``: they meet him nowhere
+    level: "float | None" = None
+    structure: int = 0
 
 
 def undersides_of(pack_root: str, texts: _t.Iterable[str], ground: Ground, to_xy
                   ) -> tuple[Area, ...]:
-    """The areas of the pack's DSF dumps ``texts`` outside ``ground``."""
+    """The areas of the pack's DSF dumps ``texts`` outside ``ground``.  Models
+    are one area where they stand on one patch of ground; what only passes
+    overhead joins nothing (MEASURED KPHX: the elevated track made one area of
+    hangars and garages 1.5 km apart, 8 m under their ground)."""
     own = ground.plan
     shapely.prepare(own)
     pts, origins, of = _placed(pack_root, texts, own, to_xy)
@@ -73,71 +80,128 @@ def undersides_of(pack_root: str, texts: _t.Iterable[str], ground: Ground, to_xy
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
     size = tuple(np.ceil((pts[:, :2].max(0) + 2.0 * CELL_M - lo) / CELL_M).astype(int) + 1)
     i, j = ((pts[:, :2] - lo) / CELL_M).astype(int).T
-    z, kind = pts[:, 2], pts[:, 3].astype(int)
-    low, sunk = np.full(size, np.inf), np.full(size, np.inf)
+    flat = pts[:, 3].astype(int) != _FOOT
+    on = np.where(flat, np.abs(pts[:, 2]), pts[:, 2]) <= ON_LEVEL_M
     level = np.zeros(size, bool)
+    level[i[on], j[on]] = True
+    stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
+                                       )[2:-2, 2:-2]
+    lab, n = ndimage.label(stands, np.ones((3, 3)))
+    # each model belongs to the patch most of it stands on, one that stands on
+    # none (a deck, a track) to itself
+    home = n + 1 + np.arange(len(origins))
+    pair, count = np.unique(of[on].astype(np.int64) * (n + 1) + lab[i[on], j[on]],
+                            return_counts=True)
+    who, where = np.divmod(pair[np.argsort(count, kind="stable")], n + 1)
+    home[who[where > 0]] = where[where > 0]         # (the most of its points come last)
+    x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
+    ours = ~shapely.contains_xy(own, *np.meshgrid(x, y, indexing="ij"))
+    seam = _seam(ground, pts, of, lo)
+    order = np.argsort(home[of], kind="stable")
+    cuts = np.flatnonzero(np.diff(home[of][order])) + 1
+    patch = ndimage.find_objects(lab)
+    out = []
+    for mine in np.split(order, cuts):
+        k = int(home[of[mine[0]]])
+        a, b = i[mine], j[mine]
+        box = (slice(a.min(), a.max() + 1), slice(b.min(), b.max() + 1))
+        if k <= n:
+            box = tuple(slice(min(p.start, q.start), max(p.stop, q.stop))
+                        for p, q in zip(box, patch[k - 1], strict=True))
+        here = (lab[box] == k) & ours[box]
+        z = _held_down(pts[mine], a - box[0].start, b - box[1].start, here.shape,
+                       level[box]) if len(mine) else np.full(here.shape, np.inf)
+        z[~ours[box]] = np.inf
+        if (here | np.isfinite(z)).sum() * CELL_M ** 2 < LEAST_M2:
+            continue
+        corner = lo + CELL_M * np.array([p.start for p in box])
+        step = np.floor(z / _SLICE_M)
+        at, structure = _level(seam, mine)
+        out.append(Area(_plan(here, corner), origins[home == k], tuple(
+            (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
+            for m in [step == h]), at, structure))
+    return tuple(out)
+
+
+def _held_down(p: np.ndarray, i, j, size, level: np.ndarray) -> np.ndarray:
+    """Per cell the height our ground stays under (inf: none) of the points
+    ``p`` in the cells ``i, j``: the lowest face over the level, or a floor
+    under it where nothing at the level lies over that."""
+    z, kind = p[:, 2], p[:, 3].astype(int)
+    low, sunk = np.full(size, np.inf), np.full(size, np.inf)
     flat, up = kind != _FOOT, kind == _UP
     np.minimum.at(low, (i[flat], j[flat]), z[flat])
     np.minimum.at(sunk, (i[up], j[up]), z[up])
-    on = np.where(flat, np.abs(z), z) <= ON_LEVEL_M
-    level[i[on], j[on]] = True
-    # a floor under the level counts where nothing at the level lies over it
-    z = np.where((sunk < -ON_LEVEL_M) & ~level, sunk, np.where(low > ON_LEVEL_M, low, np.inf))
-    stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
-                                       )[2:-2, 2:-2]
-    lab, n = ndimage.label(stands | np.isfinite(z), np.ones((3, 3)))
-    x, y = (lo[i] + CELL_M * (np.arange(size[i]) + 0.5) for i in (0, 1))
-    ours = ~shapely.contains_xy(own, *np.meshgrid(x, y, indexing="ij"))
-    # (an origin may lie outside its model: it belongs to the area of its faces)
-    pair, count = np.unique(of.astype(np.int64) * (n + 1) + lab[i, j], return_counts=True)
-    who, where = np.divmod(pair[np.argsort(count, kind="stable")], n + 1)
-    home = np.zeros(len(origins), int)
-    home[who] = where                       # (the most of its points come last)
-    out = []
-    for k, box in enumerate(ndimage.find_objects(lab), 1):
-        here = (lab[box] == k) & ours[box]
-        if here.sum() * CELL_M ** 2 < LEAST_M2:
-            continue
-        corner = lo + CELL_M * np.array([s.start for s in box])
-        zz = np.where(here, z[box], np.inf)
-        step = np.floor(zz / _SLICE_M)
-        out.append(Area(_plan(here & stands[box], corner), origins[home == k], tuple(
-            (float(zz[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
-            for m in [step == h])))
-    return tuple(out)
+    return np.where((sunk < -ON_LEVEL_M) & ~level, sunk, np.where(low > ON_LEVEL_M, low, np.inf))
+
+
+def _seam(ground: Ground, pts: np.ndarray, of: np.ndarray, lo) -> tuple:
+    """``(level, structure)`` per point: within a cell of the author's edge, of
+    each model the lowest face seen from above, or a wall's foot on the level,
+    in a cell says the level at which it runs on into his ground (nan: none)."""
+    his = ground.ground()
+    edge = shapely.STRtree([s.polygon for s in his])
+    up = np.flatnonzero((pts[:, 3] == _UP) | (pts[:, 3] == _FOOT) & (
+        np.abs(pts[:, 2]) <= ON_LEVEL_M))
+    q, on = edge.query(shapely.points(pts[up, :2]), predicate="dwithin", distance=CELL_M)
+    q, first = np.unique(q, return_index=True)
+    on = on[first]
+    c = ((pts[up[q], :2] - lo) / CELL_M).astype(np.int64)
+    o = np.lexsort((pts[up[q], 2], c[:, 1], c[:, 0], of[up[q]]))
+    key = np.c_[of[up[q]], c][o]
+    o = o[np.r_[True, (np.diff(key, axis=0) != 0).any(1)]] if len(o) else o
+    q, on = q[o], on[o]
+    z = np.empty(len(q))
+    for k in np.unique(on):
+        m = on == k
+        z[m] = his[int(k)].at(pts[up[q[m]], :2])
+    at = np.full(len(pts), np.nan)
+    at[up[q]] = z - pts[up[q], 2]
+    whose = np.zeros(len(pts), int)
+    whose[up[q]] = [his[int(k)].structure for k in on]
+    return at, whose
+
+
+def _level(seam: tuple, mine: np.ndarray) -> tuple["float | None", int]:
+    """The level most of the seam points ``mine`` agree on, ``None`` where
+    fewer than a third of them, or less than :data:`_SEAM_POINTS`, do."""
+    at = seam[0][mine]
+    ok = np.isfinite(at)
+    if ok.sum() < _SEAM_POINTS:
+        return None, 0
+    v = at[ok]
+    best = max(np.unique(np.round(v, 1)), key=lambda c: (np.abs(v - c) <= 0.15).sum())
+    with_it = np.abs(v - best) <= 0.15
+    if with_it.sum() < max(_SEAM_POINTS, len(v) / 3.0):
+        return None, 0
+    return float(np.median(v[with_it])), int(np.bincount(seam[1][mine][ok][with_it]).argmax())
 
 
 def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     """``ground`` with a pad at every area's level, its models' origins on it,
     and what our ground stays under there as derived decks (:meth:`Ground.
-    limits`).  An area's level is the author's ground where that lies beside it,
-    else the survey's along its edge (median).  Beside him it is his: at that
-    height, moving with him.  Every other pad states none: it is one of our own
-    building pads, flat at the level its frontage gives it (``authored_ground.
-    buildings``) -- MEASURED KMRY: hangars on an apron the law holds 3 m over
-    the survey, their pads pinned at the survey, had no legal solve."""
-    his = ground.ground()
-    tree = shapely.STRtree([s.polygon for s in his])
+    limits`).  An area whose faces run on into the author's ground is at the
+    level that makes them meet, and moves with him; one that stands on ground of
+    its own is one of our own building pads, flat at the level its frontage
+    gives it (``authored_ground.buildings``) -- MEASURED KMRY: hangars on an
+    apron the law holds 3 m over the survey, their pads pinned at the survey,
+    had no legal solve; one that stands on none lies at the survey under its
+    models' origins."""
     n = max((s.n for s in ground.shapes), default=-1)
     free = max((s.structure for s in ground.shapes), default=0)
     new: list[Shape] = []
     for a in areas:
-        if a.stands.is_empty and not len(a.origins):
+        if not len(a.origins):
             continue
-        plan = shapely.union_all([a.stands, *shapely.buffer(
-            shapely.points(a.origins), 1.5 * CELL_M)])
-        xy = shapely.get_coordinates(shapely.segmentize(plan.boundary, 2.0 * CELL_M))
-        at, on = tree.query(shapely.points(xy), predicate="dwithin", distance=_BESIDE_M)
-        z = np.concatenate([his[int(k)].at(xy[at[on == k]]) for k in np.unique(on)]) \
-            if len(at) else np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float)
-        z = z[np.isfinite(z)]
-        if not len(z):
+        discs = shapely.union_all(shapely.buffer(shapely.points(a.origins), 1.5 * CELL_M))
+        survey = np.asarray(dem.z_many(a.origins[:, 0], a.origins[:, 1]), float)
+        level = a.level if a.level is not None else float(np.nanmedian(survey))
+        if not np.isfinite(level):
             continue
-        level = round(float(np.median(z)), 3)
-        if len(at):
-            of = his[int(np.bincount(on).argmax())].structure
-        else:
-            of = free = free + 1
+        level = round(level, 3)
+        if a.level is None:
+            free += 1
+        of = a.structure if a.level is not None else free
 
         def add(kind: str, q, h: "float | None", of: int = of) -> None:
             nonlocal n
@@ -148,7 +212,8 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                 n += 1
                 new.append(Shape(kind, of, n, pts, () if h is None else (h,) * len(pts),
                                  (h,) * len(pts) if kind == "deck" else (), derived=kind == "deck"))
-        add("pad", plan, level if len(at) else None)
+        own_pad = a.level is None and a.stands.area >= LEAST_M2
+        add("pad", shapely.union_all([a.stands, discs]), None if own_pad else level)
         for h, q in a.over:
             # (far over the survey nothing of ours comes near it)
             xy = shapely.get_coordinates(q)

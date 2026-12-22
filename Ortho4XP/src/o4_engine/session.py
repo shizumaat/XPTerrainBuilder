@@ -428,15 +428,17 @@ def _predict_step_seconds(lat, lon, features, steps):
     return estimates
 
 
-def prediction_features(lat, lon, provider, zoomlevel, custom_build_dir):
+def prediction_features(lat, lon, provider, zoomlevel, custom_build_dir,
+                        choice=None):
     """The feature dictionary a build-time prediction runs on.
 
     Provider and zoom identify the imagery bucket; the texture counts
     (estimated from this tile's history plus the ``.dds`` files already
     on disk) carry the cold/warm cache state, so a fully cached rebuild
     predicts materially cheaper than a cold one; ``reused_steps`` names
-    the steps whose output is current (``O4_Step_Reuse``, #615).  Never
-    raises.
+    the steps whose output is current (``O4_Step_Reuse``, #615).
+    ``choice`` stands in for a tile with no ``detail_airports`` saved (the
+    airports a search proposes).  Never raises.
     """
     features = {"zoomlevel": zoomlevel, "provider": provider}
     tile = None
@@ -444,10 +446,12 @@ def prediction_features(lat, lon, provider, zoomlevel, custom_build_dir):
         import O4_Config_Utils as CFG
         tile = CFG.Tile(lat, lon, custom_build_dir)
         tile.read_from_config()
+        tile.detail_airports = tile.detail_airports or choice or ""
     except Exception:
         pass
     try:
         import O4_Airport_Modes as MODES
+
         from . import tile_time_model
         planned = tile_time_model.planned_airports(
             lat, lon, MODES.detail_airports(tile))

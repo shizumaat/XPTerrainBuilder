@@ -1846,7 +1846,7 @@ final class BuildModel: ObservableObject {
     /// `plan_estimate` that the Build box can change.
     var planEstimateKey: String {
         [buildableSelection.map(\.key).joined(separator: ","), buildProvider, String(buildZL),
-         "\(doVector)\(doImagery)\(doOverlays)", "\(isBuilding)",
+         "\(doVector)\(doImagery)\(doOverlays)", "\(isBuilding)", airportChoiceKey,
          protocolHello?.protocolVersion ?? ""].joined(separator: "|")
     }
 
@@ -1869,7 +1869,8 @@ final class BuildModel: ObservableObject {
                 tiles: tiles.map { O4TileRef(lat: $0.lat, lon: $0.lon) },
                 provider: buildProvider, zoomlevel: buildZL,
                 customBuildDir: "",
-                doVector: doVector, doImagery: doImagery, doOverlays: doOverlays)
+                doVector: doVector, doImagery: doImagery, doOverlays: doOverlays,
+                choices: wireChoices(tiles))
             guard !Task.isCancelled else { return }
             planEstimate = estimate
             planEstimateError = nil
@@ -2021,6 +2022,7 @@ final class BuildModel: ObservableObject {
             // EVERY protocol enqueue goes through the boundary preflight
             // (protocol 1.8, spec §C.7): one ask for the whole press.
             let overrides = takeBuildOverrides()
+            saveProposedAirports(batches.flatMap(\.tiles))
             startProtocolBuild(batches.map {
                 BuildBatch(tiles: $0.tiles, provider: $0.provider, zl: $0.zl,
                            overrides: overrides)
@@ -3471,7 +3473,7 @@ final class BuildModel: ObservableObject {
             .appendingPathComponent(OrthoConfigNames.tileFileName(lat: coord.lat, lon: coord.lon))
     }
 
-    private func tileOverride(_ coord: TileCoord, _ name: String) -> O4Value? {
+    func tileOverride(_ coord: TileCoord, _ name: String) -> O4Value? {
         guard let url = tileConfigURL(coord),
               let file = try? OrthoConfigFile(contentsOf: url) else { return nil }
         return file.values(schema: schema)[name]
@@ -3588,9 +3590,14 @@ final class BuildModel: ObservableObject {
     /// process; this local writer predates that command and is the one
     /// convergence owed here.
     func writeThroughToSelectedTiles(_ name: String, _ value: O4Value) {
-        guard !selected.isEmpty else { return }
+        writeTileOverrides(name, Dictionary(uniqueKeysWithValues: selected.map { ($0, value) }))
+    }
+
+    /// The same set-or-remove, each tile with its own value.
+    func writeTileOverrides(_ name: String, _ values: [TileCoord: O4Value]) {
+        guard !values.isEmpty else { return }
         let inherited = configValue(for: name)
-        for coord in selected {
+        for (coord, value) in values {
             guard let url = tileConfigURL(coord) else { continue }
             var file = (try? OrthoConfigFile(contentsOf: url)) ?? OrthoConfigFile()
             if let inherited, value == inherited {

@@ -61,9 +61,9 @@ def tile_airports(lat: int, lon: int, custom_build_dir: str = "",
     largest first; ``graded`` is whether the next build grades it, ``default``
     whether it would with no airports chosen (Settings' mode alone).
 
-    ``choice`` stands for the tile's own ``detail_airports`` (the airports
-    the user checked): the app's proposal for a tile a search picked, not
-    saved until its build starts.  A tile whose ``auto_patch`` mode grades
+    ``choice`` stands in for a tile with no ``detail_airports`` saved (the
+    airports the user checked): the app's proposal for a tile a search
+    picked, not saved until its build starts.  A tile whose ``auto_patch`` mode grades
     nothing is read under "All", the mode a per-build "on" lands
     (``Tile.apply_build_overrides``) — so the card can say what turning
     grading on would cost.  Manual patches and airports with no apt.dat
@@ -85,8 +85,7 @@ def tile_airports(lat: int, lon: int, custom_build_dir: str = "",
     mode = SELECTION.resolved_auto_patch_mode(tile)
     if mode == "None":
         mode = "All"
-    only = MODES.detail_codes(tile.detail_airports if choice is None
-                              else choice)
+    only = MODES.detail_codes(tile.detail_airports or choice)
     tile.detail_airports = ""
     found = [c for c in SELECTION.select_patch_airports(
         tile, cifp, "All", manual_icaos=VMAP.manual_patch_icaos(tile))
@@ -109,7 +108,7 @@ def tile_airports(lat: int, lon: int, custom_build_dir: str = "",
             RANK.rank_key(icao, entry.size_class, entry.runway_m) if entry
             else RANK.rank_key(icao, len(RANK.SIZE_CLASSES), 0),
             {"icao": icao, "name": str(entry.name or "") if entry else "",
-             "ruleset": ruleset(icao), "tile": [lat, lon],
+             "ruleset": ruleset(icao), "tiles": [[lat, lon]],
              "graded": icao in only if only else default, "default": default,
              "estimate_s": [round(s, 1) for s in ranges[icao]]}))
     return [row for _key, row in sorted(rows, key=lambda r: r[0])]
@@ -194,7 +193,7 @@ def _card(cells, custom_build_dir, scenery_dir, live, choices) -> dict:
     import O4_File_Names as FNAMES
     import O4_UI_Utils as UI
 
-    airports = []
+    airports: dict = {}
     total = [0.0, 0.0]
     with UI.quiet_thread():
         for (lat, lon) in sorted({(int(c[0]), int(c[1])) for c in cells}):
@@ -202,7 +201,12 @@ def _card(cells, custom_build_dir, scenery_dir, live, choices) -> dict:
                 raise Superseded("superseded by a newer selection")
             rows = tile_airports(lat, lon, custom_build_dir,
                                  choices.get(FNAMES.short_latlon(lat, lon)))
-            airports.extend(rows)
+            for row in rows:        # one row for an airport on several tiles
+                known = airports.setdefault(row["icao"], row)
+                if known is not row:
+                    known["tiles"] += row["tiles"]
+                    known["graded"] = known["graded"] or row["graded"]
+                    known["default"] = known["default"] or row["default"]
             for (side, seconds) in enumerate(_tile_seconds(rows)):
                 total[side] += seconds
         if not live():
@@ -213,7 +217,7 @@ def _card(cells, custom_build_dir, scenery_dir, live, choices) -> dict:
     rows = _fit_airports(homes, custom_build_dir)
     if rows:
         fit = any(row["fit"] for row in rows)
-    return {"airports": airports,
+    return {"airports": list(airports.values()),
             "packs": packs,
             "total_s": [round(seconds, 1) for seconds in total],
             "custom_patches": custom, "fit_buildings": fit,

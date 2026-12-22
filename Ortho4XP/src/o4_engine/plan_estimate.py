@@ -199,9 +199,11 @@ def _tile_settings(lat, lon, provider, zoomlevel, custom_build_dir):
 
 
 def tile_estimate(lat, lon, provider, zoomlevel, custom_build_dir,
-                  do_vector=True, do_imagery=True, do_overlays=False):
+                  do_vector=True, do_imagery=True, do_overlays=False,
+                  choice=None):
     """One tile's ``{download_gb, disk_gb, cache_gb, time_s}`` ranges and
-    the counts behind them (bytes internally, GB on the wire)."""
+    the counts behind them (bytes internally, GB on the wire).  ``choice``:
+    the airports proposed for it (``session.prediction_features``)."""
     from . import session as SESSION
     from . import tile_time_model as TTM
 
@@ -209,7 +211,7 @@ def tile_estimate(lat, lon, provider, zoomlevel, custom_build_dir,
         lat, lon, provider, zoomlevel, custom_build_dir)
     build_dir = FNAMES.build_dir(lat, lon, custom_build_dir)
     features = SESSION.prediction_features(
-        lat, lon, provider, zoomlevel, custom_build_dir)
+        lat, lon, provider, zoomlevel, custom_build_dir, choice)
     download = [0.0, 0.0]
     tile_disk = [0.0, 0.0]
     cache_disk = [0.0, 0.0]
@@ -314,7 +316,8 @@ def disk_verdict(need_bytes, free_bytes, where):
 
 
 def plan_estimate(tiles, provider="", zoomlevel=0, custom_build_dir="",
-                  do_vector=True, do_imagery=True, do_overlays=False):
+                  do_vector=True, do_imagery=True, do_overlays=False,
+                  choices=None):
     """The whole command's answer (see the module docstring)::
 
         {"tiles": [{"lat", "lon", "download_gb": [lo, hi],
@@ -327,7 +330,8 @@ def plan_estimate(tiles, provider="", zoomlevel=0, custom_build_dir="",
     own files plus the image and data cache when that lives on the same
     volume; a cache on another volume is checked against its own free
     space (``cache_free_gb``).  ``time_s`` of the total is the sum, an
-    upper bound for a parallel run.
+    upper bound for a parallel run.  ``choices`` is ``build_airports``'
+    (``{"+33-085": "KATL"}``), so both price the same airports.
     """
     from . import tile_time_model as TTM
 
@@ -338,7 +342,8 @@ def plan_estimate(tiles, provider="", zoomlevel=0, custom_build_dir="",
             try:
                 rows.append(tile_estimate(
                     lat, lon, provider, zoomlevel, custom_build_dir,
-                    do_vector, do_imagery, do_overlays))
+                    do_vector, do_imagery, do_overlays,
+                    (choices or {}).get(FNAMES.short_latlon(lat, lon))))
             except Exception:
                 rows.append(_constant_estimate(lat, lon, do_vector, do_imagery))
     tile_root = (os.path.dirname(rows[0]["build_dir"]) if rows
@@ -406,7 +411,8 @@ def _constant_estimate(lat, lon, do_vector, do_imagery):
 
 def start_plan_estimate(emit, tiles, provider="", zoomlevel=0,
                         custom_build_dir="", do_vector=True,
-                        do_imagery=True, do_overlays=False, request=None):
+                        do_imagery=True, do_overlays=False, request=None,
+                        choices=None):
     """The command: replies ``{"status": "started"}`` and a worker thread
     completes it with ``PlanEstimateReady`` carrying ``request``."""
     from .events import PlanEstimateReady
@@ -416,7 +422,8 @@ def start_plan_estimate(emit, tiles, provider="", zoomlevel=0,
         try:
             event = PlanEstimateReady(request=request, result=plan_estimate(
                 cells, provider, zoomlevel, custom_build_dir,
-                bool(do_vector), bool(do_imagery), bool(do_overlays)))
+                bool(do_vector), bool(do_imagery), bool(do_overlays),
+                choices))
         except Exception as error:      # the event carries it; the session lives on
             event = PlanEstimateReady(request=request, error=str(error))
         emit(event)

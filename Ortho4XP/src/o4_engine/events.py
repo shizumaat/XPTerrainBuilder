@@ -1271,7 +1271,7 @@ class BuildAirportsReady(EngineEvent):
     with no airports chosen::
 
         {"icao": str, "name": str,          # name "" when not indexed
-         "ruleset": "FAA" | "ICAO", "tile": [lat, lon],
+         "ruleset": "FAA" | "ICAO", "tiles": [[lat, lon], ...],
          "graded": bool, "default": bool,
          "estimate_s": [low, high]}         # a range, never one number
 

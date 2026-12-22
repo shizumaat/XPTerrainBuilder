@@ -69,10 +69,17 @@ def _finite(value):
         and value > 0
 
 
+#: No airport is larger than this many times its longest runway, nor any
+#: runway longer than :data:`LONGEST_RUNWAY_KM`: an extent past that holds a
+#: mistyped coordinate (the largest measured is 2.6 times, 2026-12-22).
+EXTENT_RUNWAYS = 4.0
+LONGEST_RUNWAY_KM = 6.0
+
+
 def size_km(icao, index_path=None):
     """The airport's size: sqrt of its extent's area (km²) in the airport
-    index, or None (no index, no extent).  The index is read once per
-    file stamp."""
+    index, or None (no index, no extent, or one no airport can have).  The
+    index is read once per file stamp."""
     try:
         index_path = index_path or INDEX_PATH
         if index_path is None:
@@ -87,7 +94,12 @@ def size_km(icao, index_path=None):
                     (s, w, n, e) = entry.extent
                     area = ((n - s) * 111.0) * ((e - w) * 111.0
                                                 * math.cos(math.radians(entry.lat)))
-                    sizes[entry.code] = math.sqrt(max(area, 0.01))
+                    size = math.sqrt(max(area, 0.01))
+                    runway = (min(max(entry.runway_m / 1000.0, 1.0),
+                                  LONGEST_RUNWAY_KM)
+                              if entry.runway_m else LONGEST_RUNWAY_KM)
+                    if size <= EXTENT_RUNWAYS * runway:
+                        sizes[entry.code] = size
             _INDEX.clear()
             _INDEX.update(stamp=stamp, sizes=sizes)
         return _INDEX["sizes"].get(str(icao).upper())

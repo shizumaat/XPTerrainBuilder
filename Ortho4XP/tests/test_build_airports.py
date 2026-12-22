@@ -380,3 +380,22 @@ def test_the_event_is_on_the_wire():
                          "SceneryKit", "OrthoEngineClient.swift")
     with open(swift, encoding="utf-8") as handle:
         assert '"BuildAirportsReady"' in handle.read()
+
+
+def test_an_extent_no_airport_can_have_is_no_size(tmp_path):
+    """A mistyped coordinate stretches an extent over tens of km (measured:
+    a private strip read as 35 km, priced at up to 54 minutes)."""
+    import O4_Airport_Index as INDEX
+    from o4_engine import airport_time_model as ATM
+
+    path = str(tmp_path / "index.tsv")
+    INDEX.build_index([], path)
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        for code, runway, north in (("HUB", 3600, 33.05), ("STRIP", 800, 33.32),
+                                    ("TYPO", 35000, 33.32)):
+            handle.write("\t".join([code, code, "", "", "33.0", "-85.0",
+                                    "airport", "33.0", "-85.05", str(north),
+                                    "-84.65", str(runway), "3"]) + "\n")
+    assert ATM.size_km("HUB", path) > 10
+    assert ATM.size_km("STRIP", path) is None
+    assert ATM.size_km("TYPO", path) is None

@@ -118,8 +118,8 @@ _THRESHOLDS: dict[str, tuple[tuple[int, int], dict[str, dict]]] = {}
 def _kept_thresholds(path: str, identity: tuple[int, int]) -> dict[str, dict]:
     """The file's thresholds.  Inside a ``listing_snapshot`` block (the
     Airports card) they are kept on disk across engine runs while the file's
-    size and date stand, as ``apt_dat._airport_keys`` keeps the packs'
-    idents: the first card after each launch read all 11,900 files.  A build
+    size and date stand, as ``apt_dat._block_index`` keeps the packs'
+    blocks: the first card after each launch read all 11,900 files.  A build
     is outside such a block and keeps them in memory only."""
     if not _scenery_packs.in_snapshot():
         return _file_thresholds(path)

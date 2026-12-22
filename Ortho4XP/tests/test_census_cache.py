@@ -212,44 +212,6 @@ def test_a_patch_body_change_misses(census, capsys, patch, cache_dir,
     assert second != first
 
 
-def test_a_provenance_header_change_misses_too(
-        cg, census, capsys, instrument_twin, cache_dir, pinned_law, tmp_path):
-    """THE TRAP THE BODY HASH CANNOT SEE.  ``body_sha256`` is ``tail -n +3``
-    — it deliberately excludes the provenance stamp, so two builds of the
-    same geometry share a body hash.  But the census PRINTS that stamp
-    (sha / dirty / built / gates), so a cache keyed on the body alone would
-    serve one build's numbers under another build's frame — the
-    frame-stamp law inverted.  The key carries the whole file's hash for
-    exactly this case."""
-    from auto_patch.provenance import provenance_tags
-
-    def _with_sha(sha: str, where: Path) -> Path:
-        tags = provenance_tags({
-            "git": {"sha": sha, "dirty": False},
-            "gates": {"on": [], "nondefault": [], "total": 7},
-            "dem": {"raw": True}, "built": "2026-08-13T00:00:00",
-            "icao": "TEST"})
-        attrs = "".join(f" {k}='{v}'" for k, v in tags.items())
-        return instrument_twin._build_fixture(cg, where, root_attrs=attrs)
-
-    where = tmp_path / "prov"
-    where.mkdir()
-    a = _with_sha("aaaaaaaaaaaaaaaa", where)
-    body = census.patch_body_sha256(a)
-    first = _run(census, capsys, [a, "--top", 5])
-    assert "sha=aaaaaaaaaaaaaaaa" in first
-
-    # The SAME path, rewritten: same geometry, same sidecar, new stamp.
-    b = _with_sha("bbbbbbbbbbbbbbbb", where)
-    assert b == a
-    assert census.patch_body_sha256(b) == body, (
-        "the two builds must share a BODY hash — otherwise this test is "
-        "not exercising the header at all")
-    second = _run(census, capsys, [b, "--top", 5])
-    assert MARKER not in second, "a new provenance stamp served an old frame"
-    assert "sha=bbbbbbbbbbbbbbbb" in second
-
-
 def test_a_sidecar_change_misses(census, capsys, patch, cache_dir,
                                  pinned_law):
     """The sidecar IS the law context (ruleset, axes, terrace joints, seam

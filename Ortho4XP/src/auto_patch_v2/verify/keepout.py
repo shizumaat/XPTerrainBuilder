@@ -54,7 +54,7 @@ __all__ = ["FAMILY_RAMP_IN_ROAD", "FAMILY_RAMP_IN_STRIP",
            "FAMILY_OBJECT_CUT_DEPTH", "ZONE_REF_PREFIX",
            "ZONE_ON_PAVEMENT_MIN_AREA_M2", "OBJECT_CUT_OFFSET_M",
            "OBJECT_CUT_DEPTH_M", "OBJECT_CUT_RIM_FEATURES",
-           "ramp_roles", "strip_roles", "pavement_roles", "weld_tol_m",
+           "ramp_roles", "pavement_roles", "weld_tol_m",
            "portal_cut_regions", "PORTAL_STRIP_ROLES",
            "strip_half_width_m", "ramp_in_road", "ramp_in_strip",
            "zone_on_pavement", "object_cut_offset", "object_cut_depth"]
@@ -120,16 +120,6 @@ def pavement_roles(p: Patch) -> frozenset[str]:
     those is ``zones.toml groundside_cutback_m``, already priced by
     ``verify.cutback``."""
     return frozenset(p.law.tables.emit.terrace.shape_roles)
-
-
-def strip_roles(p: Patch) -> frozenset[str]:
-    """§34 (5) (b): the roles that DECLARE a graded strip — the pavement
-    set restricted to the RUNWAY and TAXI families.  ``planar/zones``
-    builds a zone band around those two and nothing else, so nothing else
-    declares a strip; the apron's family is ``common`` and drops out here
-    exactly as it does in ``check_grade._RAMP_IN_STRIP_*_ROLES``."""
-    return frozenset(r for r in pavement_roles(p)
-                     if role_family(p.law, r) in _STRIP_FAMILIES)
 
 
 def strip_half_width_m(p: Patch, sh: Shape) -> float:

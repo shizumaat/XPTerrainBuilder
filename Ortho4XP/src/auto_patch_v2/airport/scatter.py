@@ -70,18 +70,7 @@ import typing as _t
 from . import line_object as _line
 from . import obj8 as _obj8
 
-__all__ = ["ScatterReading", "ScatterLaw", "component_diag_m", "read", "is_scatter"]
-
-
-@_dc.dataclass(frozen=True)
-class ScatterLaw:
-    """The two numbers :func:`read` needs, for a caller holding no law
-    tables (a twin, the census tool).  ``structures.toml``'s own
-    ``[scatter]`` table carries the same two attributes and serves
-    directly — the :class:`LineLaw` precedent."""
-
-    components_min: int
-    component_diag_max_m: float
+__all__ = ["ScatterReading", "component_diag_m", "read", "is_scatter"]
 
 
 @_dc.dataclass(frozen=True)

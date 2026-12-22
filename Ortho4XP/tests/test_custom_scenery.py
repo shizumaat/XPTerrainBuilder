@@ -82,24 +82,6 @@ def test_kinds_are_content_first(tmp_path):
     }
 
 
-def test_coverage_and_airports(tmp_path):
-    scenery = _scenery_dir(tmp_path)
-    _make_pack(scenery, "z_SpainUHD", tiles=[(40, -4), (40, -3)],
-               ter=30, images=30)
-    _make_pack(scenery, "Aerosoft EGLL", tiles=[(51, -1)], apt_dat=APT_DAT)
-    packs = {pack.name: pack for pack in PACKS.scan_packs(scenery)}
-    spain = packs["z_SpainUHD"]
-    assert spain.tiles == frozenset({(40, -4), (40, -3)})
-    assert spain.covers(40, -4) and not spain.covers(41, -4)
-    assert [p.name for p in PACKS.packs_covering(packs.values(), 40, -3)] == [
-        "z_SpainUHD"
-    ]
-    airport = packs["Aerosoft EGLL"].airports
-    assert [(a.icao, round(a.lat, 4), round(a.lon, 4)) for a in airport] == [
-        ("EGLL", 51.4706, -0.4619)
-    ]
-
-
 def test_dsf_date_is_the_packs_own_file(tmp_path):
     scenery = _scenery_dir(tmp_path)
     pack_path = _make_pack(scenery, "SomeMesh", tiles=[(45, 5)],

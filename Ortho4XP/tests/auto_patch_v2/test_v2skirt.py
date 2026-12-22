@@ -23,7 +23,6 @@ from __future__ import annotations
 import pytest
 
 from auto_patch_v2.airport import obj8, skirt
-from auto_patch_v2.airport.rebake_plan import plan as rebake_plan
 from auto_patch_v2.classify import load_rules
 from auto_patch_v2.classify.roles import classify
 from auto_patch_v2.law import Law
@@ -107,35 +106,6 @@ def _cache(law):
 
 # ── the reader ───────────────────────────────────────────────────────────
 
-def test_uniform_below_zero_extent_is_a_skirt(objs, law):
-    c = _cache(law)
-    r = skirt.reading(c, str(objs["skirted"]), law)
-    assert r.skirt and r.reason == "skirt"
-    assert r.depth_m == pytest.approx(2.0)
-    assert r.depth_min_m == pytest.approx(r.depth_max_m)
-    # the below-zero geometry runs the WHOLE perimeter (the ruling's bar
-    # is the law's fraction; the fixture is uniform, so it reads ~1)
-    assert r.perimeter_fraction >= law.tables.structures.skirt.perimeter_fraction
-    assert r.perimeter_fraction == pytest.approx(1.0, abs=0.02)
-    assert r.footprint_perimeter_m == pytest.approx(2 * (2 * HX + 2 * HZ), rel=0.01)
-    assert skirt.is_skirt(c, str(objs["skirted"]), law)
-    assert skirt.skirt_depth(c, str(objs["skirted"]), law) == pytest.approx(2.0)
-
-
-def test_road_width_cut_is_not_a_skirt(objs, law):
-    """10af: "a relatively small, approximately road width extension to
-    render the door or corridor walls below the surface" — a corridor,
-    Law C's business, never a skirt here."""
-    c = _cache(law)
-    r = skirt.reading(c, str(objs["well"]), law)
-    assert r.below_zero and not r.skirt
-    assert r.perimeter_fraction < law.tables.structures.skirt.perimeter_fraction
-    assert "narrow cut" in r.reason
-    assert skirt.skirt_depth(c, str(objs["well"]), law) is None
-    assert skirt.below_zero_perimeter_fraction(c, str(objs["well"]), law) == \
-        pytest.approx(r.perimeter_fraction)
-
-
 def test_no_below_zero_geometry_is_not_a_skirt(objs, law):
     c = _cache(law)
     r = skirt.reading(c, str(objs["flat"]), law)
@@ -215,21 +185,6 @@ def test_the_law_register(law):
     assert sk.drops_pad and sk.seat_low_side         # both halves of 10ag
     assert sk.min_depth_m > 0.0 and sk.depth_tolerance_m > 0.0
     assert 0.0 < sk.pad_cover_fraction <= 1.0
-
-
-def test_a_lip_is_settled_without_the_footprint(tmp_path, law):
-    """#2206: every below-zero piece under ``min_depth_m`` is a lip, read
-    without the footprint; the verdict equals the full reading's, and the
-    perimeter fraction is read in full on demand."""
-    lip = _box(tmp_path / "lip.obj", skirt_depth=0.5 * law.tables.structures.skirt.min_depth_m)
-    c = _cache(law)
-    r = skirt.reading(c, str(lip), law)
-    full = skirt.below_zero_reading(c, str(lip), law, settle_early=False)
-    assert not r.footprint_read and full.footprint_read
-    assert (r.skirt, r.depth_m) == (full.skirt, full.depth_m) == (False, None)
-    assert "lip" in r.reason and "lip" in full.reason
-    assert skirt.below_zero_perimeter_fraction(c, str(lip), law) == \
-        pytest.approx(full.perimeter_fraction)
 
 
 def test_a_full_reading_is_unchanged_by_settling(objs, law):

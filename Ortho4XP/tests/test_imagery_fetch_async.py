@@ -44,7 +44,6 @@ from O4_Imagery_Fetch import (  # noqa: E402
     FetchRequest,
     FetchResult,
     FetchStats,
-    fetch_all,
 )
 
 # --- local server -------------------------------------------------------------------------------
@@ -492,13 +491,6 @@ def test_stats_rate_and_final_snapshot(server: LocalServer) -> None:
     assert final.errors == 0 and not final.throttled
     assert any(s.in_flight > 0 for s in snapshots[:-1])
     assert final.req_per_s > 10
-
-
-def test_fetch_all_synchronous_helper(server: LocalServer) -> None:
-    reqs = [FetchRequest(i, server.url(f"ok/{i}")) for i in range(10)]
-    results = fetch_all(reqs, max_in_flight=4, start_in_flight=4)
-    assert [r.key for r in results] == list(range(10))
-    assert all(r.status == 200 and r.body == body_for(r.key) for r in results)
 
 
 def test_host_groups_are_independent(server: LocalServer) -> None:

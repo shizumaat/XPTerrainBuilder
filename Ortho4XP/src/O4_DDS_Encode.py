@@ -29,8 +29,7 @@ import O4_DDS_File as dds
 from O4_DDS_Mips import MipMode, mip_chain
 from O4_DDS_Refine import refine_blocks
 
-__all__ = ["DEFAULT_MIP_MODE", "ENCODER_ENV", "chosen_encoder", "count_three_colour_blocks",
-           "encode_dds", "encode_file", "encode_flat_blocks", "encode_level", "encode_texture",
+__all__ = ["DEFAULT_MIP_MODE", "ENCODER_ENV", "chosen_encoder", "encode_dds", "encode_file", "encode_flat_blocks", "encode_level", "encode_texture",
            "force_four_colour_mode", "ispc_available"]
 
 #: The flag: ``inproc`` (this module, default) or ``tool`` (today's subprocess converter).
@@ -116,17 +115,6 @@ def force_four_colour_mode(blocks: bytes | bytearray, fmt: str) -> bytes:
     if equal.any():
         colour[equal, 4:8] = 0
     return arr.tobytes()
-
-
-def count_three_colour_blocks(blocks: bytes | memoryview, fmt: str) -> tuple[int, int]:
-    """Return ``(color0 < color1, color0 == color1 with a non-zero index)`` block counts."""
-    bs = dds.BLOCK_FORMATS[fmt][1]
-    arr = np.frombuffer(blocks, dtype=np.uint8).reshape(-1, bs)
-    colour = arr[:, bs - 8 :]
-    c0 = colour[:, 0].astype(np.uint16) | (colour[:, 1].astype(np.uint16) << 8)
-    c1 = colour[:, 2].astype(np.uint16) | (colour[:, 3].astype(np.uint16) << 8)
-    equal_bad = (c0 == c1) & (colour[:, 4:8] != 0).any(axis=1)
-    return int((c0 < c1).sum()), int(equal_bad.sum())
 
 
 @cache

@@ -31,8 +31,7 @@ import numpy as np
 from .frame import Patch, Row, Shape, row
 from ..model.planar import is_bank_ref
 
-__all__ = ["pad_flat", "plane_fit", "plane_fit_quantum", "plane_residual",
-           "relief_offsets", "planar_relief", "sloped_plane_offsets",
+__all__ = ["pad_flat", "plane_fit", "plane_fit_quantum", "relief_offsets", "planar_relief", "sloped_plane_offsets",
            "sloped_pair_cap"]
 
 FAMILY = "pad_flat"
@@ -66,11 +65,6 @@ def plane_fit_quantum(xy: list[tuple[float, float]], z: list[float]
     sens = float(np.hypot(pinv[1], pinv[2]).sum())
     return (float(np.abs(zz - a @ coef).max()), float(np.hypot(coef[1], coef[2])),
             sens)
-
-
-def plane_residual(xy: list[tuple[float, float]], z: list[float]) -> float:
-    """Max |z − fit| of the least-squares plane through the points."""
-    return plane_fit(xy, z)[0]
 
 
 def relief_offsets(p: Patch) -> dict[int, float]:

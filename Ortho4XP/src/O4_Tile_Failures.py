@@ -57,8 +57,7 @@ __all__ = [
     "render", "from_unpatched", "from_substitutions", "from_unmounted",
     "closing_lines",
     "is_proxy_refusal",
-    "SEVERITIES", "DOMAINS", "SEVERITY_LABELS", "severity_of", "domain_of",
-    "from_degraded",
+    "SEVERITIES", "DOMAINS", "SEVERITY_LABELS", "severity_of", "from_degraded",
 ]
 
 
@@ -686,15 +685,6 @@ def severity_of(code: str) -> str:
     """The catalogue severity of ``code`` (an unknown code is blocking)."""
     entry = CATALOGUE.get(code)
     return entry.severity if entry else "blocking"
-
-
-def domain_of(code: str) -> str:
-    """The domain of ``code``: its entry's own, else its first word's."""
-    entry = CATALOGUE.get(code)
-    if entry and entry.domain:
-        return entry.domain
-    word = str(code).split("_", 1)[0]
-    return _WORD_DOMAINS.get(word, word)
 
 
 def is_proxy_refusal(exc: BaseException) -> bool:

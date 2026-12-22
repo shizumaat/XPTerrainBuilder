@@ -84,7 +84,7 @@ import typing as _t
 from ..geom.place_matrix import authored_ll
 from .rebake_plan import _mpd as _m_per_deg
 
-__all__ = ["DeckPrint", "deck_prints", "bridge_of_point", "CONTACT_M",
+__all__ = ["DeckPrint", "deck_prints", "CONTACT_M",
            "assign_bodies", "body_bridge", "Viaduct", "unit_viaducts", "frame_of", "viaduct_units",
            "ground_plate_on_relief",
            "deck_components", "viaduct_of",
@@ -470,21 +470,6 @@ def deck_prints(plan: _t.Any, cutter_for: _t.Callable) -> list[DeckPrint]:
             p.index()
             out.append(p)
     return out
-
-
-def bridge_of_point(prints: _t.Sequence[DeckPrint], lat: float, lon: float,
-                    top_y: "float | None" = None,
-                    tol_m: float = CONTACT_M) -> "DeckPrint | None":
-    """§16e (3): THE DECK THIS BODY BELONGS TO, or ``None``.
-
-    The prints whose footprint contains the point (or comes within
-    ``tol_m``); where more than one does, the one whose UNDERSIDE is
-    nearest the body's TOP in absolute vertical distance — §16c (4)'s
-    rest-on reading, which is what "the deck it is under" means when two
-    decks overlap in plan.  With no top to read, the LOWER underside
-    wins (the deck a body between two of them is under)."""
-    return _pick_bridge([p for p in prints if p.contains(lat, lon, tol_m)],
-                        top_y)
 
 
 def _pick_bridge(hits: _t.Sequence[DeckPrint],

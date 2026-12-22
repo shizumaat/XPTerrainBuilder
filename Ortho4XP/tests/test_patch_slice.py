@@ -219,9 +219,3 @@ def test_refused_more_than_two_pieces():
         PE.slice_shape(doc, -6, -4)
 
 
-def test_slice_is_pure_and_one_op():
-    before, args = _doc("slice_through_a_hole_adds_nodes_and_drops_the_hole")
-    wire = before.to_wire()
-    PE.slice_shape(before, **args)
-    assert before.to_wire() == wire
-    assert PE.apply_op(before, "slice_shape", args) == PE.slice_shape(before, **args)

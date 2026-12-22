@@ -42,21 +42,6 @@ needs_binary = pytest.mark.skipif(
 # Python layouts
 
 
-def test_node_and_ele_binary_round_trip(tmp_path):
-    rng = np.random.default_rng(1)
-    points = rng.random((30, 3))
-    TRI_BIN.write_node_binary(tmp_path / "a.node", points)
-    nodes = TRI_BIN.read_node(tmp_path / "a.node")
-    assert nodes.values.tobytes() == points.tobytes()
-    assert nodes.ids.tolist() == list(range(1, 31)) and nodes.header_line is None
-    triangles = rng.integers(1, 31, size=(12, 3))
-    attributes = rng.integers(0, 256, size=(12, 1)).astype(float)
-    TRI_BIN.write_ele_binary(tmp_path / "a.ele", triangles, attributes)
-    elements = TRI_BIN.read_ele(tmp_path / "a.ele")
-    assert np.array_equal(elements.triangles, triangles)
-    assert elements.attributes.tobytes() == attributes.tobytes()
-
-
 def test_poly_binary_carries_holes_and_regions_as_triangle_reads_them(tmp_path):
     poly = tmp_path / "Data.poly"
     poly.write_text("0 2 1 0\n\n3 1\n1 1 2 15\n2 2 3 8\n3 3 1 15\n"

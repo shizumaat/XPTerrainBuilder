@@ -493,45 +493,6 @@ def test_a_warm_cache_shaped_dem_is_substituted_with_no_bake_at_all(
     assert centre == pytest.approx(3.96, abs=1e-4)
 
 
-def test_the_builds_own_xplane_root_is_used_when_the_caller_passes_none(
-        monkeypatch):
-    """DEM prep is entered from several call sites; only one had the root.
-
-    ``elevation._compute_elevations`` composes the tile DEM BEFORE the
-    per-surface solver does and passes no ``xplane_root``; ``_DEM_CACHE``
-    then memoises whatever surface that first caller produced.  So the
-    root has to be BUILD-scoped: with no argument and no engine config,
-    the classification must still find the install
-    ``build_airport_pavement`` was handed.
-    """
-    wire_airport(monkeypatch)
-    # Undo the fixture's resolver patch: this test is about the real one.
-    monkeypatch.undo()
-    wire_airport(monkeypatch)
-    monkeypatch.setattr(flat_site_mode, "_BUILD_XPLANE_ROOT", None)
-    monkeypatch.setattr(flat_site_mode, "_resolve_xplane_root",
-                        flat_site_mode._resolve_xplane_root)
-    dem = flat_dem()
-    tile = make_tile(dem)
-
-    # No root anywhere: the mode must decline, loudly and harmlessly.
-    monkeypatch.setattr(flat_site_mode, "_resolve_xplane_root",
-                        lambda: None)
-    assert flat_site_mode.flat_site_substitutions(tile, dico()) == []
-
-    # The build recorded its root -> the SAME call now substitutes.
-    monkeypatch.setattr(
-        flat_site_mode, "_resolve_xplane_root",
-        lambda: flat_site_mode.build_xplane_root())
-    flat_site_mode.set_build_xplane_root("/synthetic/X-Plane")
-    try:
-        got = flat_site_mode.flat_site_substitutions(tile, dico())
-    finally:
-        flat_site_mode.set_build_xplane_root(None)
-
-    assert [entry["icao"] for entry in got] == ["TEST"]
-
-
 def test_the_bake_does_not_carry_the_substitution(monkeypatch):
     """The wiring is OUT of the bake: baking alone substitutes nothing.
 

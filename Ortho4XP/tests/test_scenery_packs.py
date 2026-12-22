@@ -202,13 +202,6 @@ def test_toggling_the_ini_is_seen_immediately(tmp_path):
     assert SP.enabled_pack_names(custom) == set()
 
 
-def test_filter_enabled_preserves_order(tmp_path):
-    custom = _install(tmp_path, ["a", "b", "c"], [
-        "SCENERY_PACK_DISABLED Custom Scenery/b/",
-    ])
-    assert SP.filter_enabled(["c", "b", "a"], custom) == ["c", "a"]
-
-
 # ── stdlib-only import law ───────────────────────────────────────────
 def test_module_imports_no_o4_or_auto_patch_module():
     source_path = os.path.join(

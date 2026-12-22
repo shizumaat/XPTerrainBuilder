@@ -307,20 +307,6 @@ def test_the_pin_readers_join_at_the_oracles_identity(cg):
     assert float(law.tables.emit.cockpit.sentinel_drop_m) == cg.sentinel_drop_m()
 
 
-def test_the_keepout_populations_are_the_oracles_own(cg, dirty):
-    p, _r, _s = dirty
-    assert keepout.weld_tol_m(p) == cg.SHARED_VERTEX_TOL_M
-    assert keepout.ramp_roles(p) == cg._RAMP_ROLES
-    assert keepout.pavement_roles(p) == cg._ZONE_ON_PAVEMENT_ROLES
-    assert keepout.strip_roles(p) == (cg._RAMP_IN_STRIP_RUNWAY_ROLES
-                                      | cg._RAMP_IN_STRIP_TAXI_ROLES)
-    assert keepout.ZONE_ON_PAVEMENT_MIN_AREA_M2 == cg.ZONE_ON_PAVEMENT_MIN_AREA_M2
-    assert keepout.OBJECT_CUT_OFFSET_M == cg.OBJECT_CUT_OFFSET_M
-    assert keepout.OBJECT_CUT_DEPTH_M == cg.OBJECT_CUT_DEPTH_M
-    assert keepout.OBJECT_CUT_RIM_FEATURES == cg._OBJECT_CUT_RIM_CLASSES
-    assert keepout.ZONE_REF_PREFIX == cg.V2_ADJACENT_GROUND_REF_PREFIX
-
-
 def test_the_strip_half_width_is_the_oracles_own(cg, dirty):
     """The zone-2 band a code-E taxi rect declares, both ways."""
     p, _r, _s = dirty

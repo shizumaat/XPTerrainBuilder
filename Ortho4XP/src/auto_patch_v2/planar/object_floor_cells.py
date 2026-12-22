@@ -67,7 +67,7 @@ from .floor_decks import floor_decks
 
 __all__ = ["add_object_floor_cells", "aircraft_pavement", "authored_ground_cells",
            "decks_frame_off", "floor_mouths", "joined_contacts", "not_floors",
-           "object_floor_stage", "pit_group"]
+           "object_floor_stage", "pit_group", "taxi_routes"]
 
 _RUNWAY_FAMILY = ("runway", "runway_crossing")
 #: a ring vertex this near (m) the line through its neighbours stands ON
@@ -177,19 +177,25 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
                           if c.role in _RUNWAY_FAMILY])
     off_runway = runway.buffer(band, join_style="mitre")
     plans: list[tuple] = []               # (shape, its part number, polygon)
-    gone = runway
-    for s in g.ground():
+    of: dict[int, list] = {}
+    shapes = g.ground()
+    # (against its own neighbours: against all before it, KPHX's 1,356 shapes
+    # took 40 s)
+    near = shapely.STRtree([s.polygon for s in shapes])
+    for i, s in enumerate(shapes):
         p = g.own(s)
+        before = {int(j) for j in near.query(s.polygon) if j < i}
         if p.intersects(runway):
             notes.append(f"authored_floor_under_runway: {p.intersection(runway).area:.0f} m2 of "
                          f"{_named(s)} at {_ll(to_ll, p.intersection(runway))}, not cut there")
             p = p.difference(off_runway)
-        parts = _parts(p.difference(gone))
+        parts = _parts(p.difference(unary_union([runway, *(
+            q for j in sorted(before) for q in of.get(j, ()))])))
         if not parts:
             notes.append(f"authored_ground_lost: {_named(s)} at {_ll(to_ll, s.polygon)} "
                          f"({s.polygon.area:.1f} m2)")
         plans += [(s, k, q) for k, q in enumerate(parts)]
-        gone = unary_union([gone, *parts])
+        of[i] = parts
     own = unary_union([q for _s, _k, q in plans])
     # (two points this near may be one point of the map's grid)
     inside = _steps(g, plans, band, float(
@@ -209,7 +215,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
                          if c.role not in _RUNWAY_FAMILY])
     new: list[tuple] = []
     floors: list[ObjectFloor] = []
-    kept = unary_union([own, _routes(airport).buffer(band),
+    kept = unary_union([own, taxi_routes(airport).buffer(band),
                         *(p for p, c in zip(polys, cells, strict=True)
                           if c.role in _RUNWAY_FAMILY or is_rigid_role(law, c.role))])
     land = unary_union([*aircraft_pavement(airport, cells, law, own)[1], *(
@@ -672,7 +678,7 @@ def _outer_bands(faces, own, shared, g, other, band: float, breaks) -> list:
     return [unary_union(v) for v in out]
 
 
-def _routes(airport):
+def taxi_routes(airport):
     """The apt.dat aircraft routes (row 1202)."""
     n = airport.taxi_nodes
     return shapely.MultiLineString([[n[e.a].xy, n[e.b].xy] for e in airport.taxi_edges
@@ -759,7 +765,7 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     n = len(room)
     if not n:
         return g
-    near, routes = cKDTree(room), _routes(airport)
+    near, routes = cKDTree(room), taxi_routes(airport)
     shapely.prepare(pave)
     # one shift moves a structure whole: only its own contacts are compared
     held = {s.structure: (np.full(n, np.inf), np.full(n, -np.inf)) for s in contacts}

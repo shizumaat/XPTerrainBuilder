@@ -259,10 +259,10 @@ def without_aircraft(pavement: _t.Sequence, runway: list, airport, law) -> list[
     the authored file."""
     import shapely
 
-    from .object_floor_cells import _routes
+    from .object_floor_cells import taxi_routes
     weld = float(law.tables.emit.identity.weld_spacing_m)
     bodies = nonempty_polygon_parts(unary_union(list(pavement)).buffer(weld))
-    marks = [*runway, *_routes(airport).geoms]
+    marks = [*runway, *taxi_routes(airport).geoms]
     marks += [Point(s.xy) for s in getattr(airport, "startups", ()) or ()]
     marks += [shapely.Polygon(r) for r in helipad_rings(airport)]
     marks += [s.line for s in airport.authored_ground.of("contact") if s.meets == "airside"]

@@ -44,9 +44,9 @@ _LEVEL = 0.35
 _BESIDE_M = 2.0
 #: a slice of the map smaller than this holds no ground down (m2)
 _SPECK_M2 = 4.0
-#: an underside this far over the survey is far from any ground of ours (m):
-#: more than a road asks under a deck
-_FAR_M = 8.0
+#: an underside this far over the survey (m) asks nothing of ground that is
+#: never over the survey there
+_FAR_M = 1.0
 #: a point's kind: of a face seen from above, from below, of a wall
 _UP, _DOWN, _FOOT = 0, 1, 2
 

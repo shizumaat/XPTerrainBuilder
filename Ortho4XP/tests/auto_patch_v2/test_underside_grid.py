@@ -64,10 +64,15 @@ def test_a_hall_stands_on_one_level_and_a_deck_beside_it_holds_the_ground_down(t
     assert hall.stands.area == pytest.approx(800.0, rel=0.15)
     under = {round(h): p.area for h, p in hall.over if p.area > 20.0}
     assert under[6] == pytest.approx(600.0, rel=0.15)
-    g = with_pads(g, got, Dem())
-    pads = [s for s in g.ground() if s.n in g.added]
+    flat = with_pads(g, got, Dem())
+    pads = [s for s in flat.ground() if s.n in flat.added]
     assert {s.z[0] for s in pads} == {100.0} and len({s.structure for s in pads}) == 2
-    assert min(s.z2[0] for s in g.limits()) == pytest.approx(106.0)
+    assert flat.limits() == ()                              # nothing of ours is near it
+
+    class Hill:
+        def z_many(self, x, y):
+            return np.where((np.asarray(x) > 45.0) & (np.asarray(y) < 20.0), 107.0, 100.0)
+    assert min(s.z2[0] for s in with_pads(g, got, Hill()).limits()) == pytest.approx(106.0)
 
 
 def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_path):

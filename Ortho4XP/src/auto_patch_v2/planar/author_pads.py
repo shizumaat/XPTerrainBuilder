@@ -23,8 +23,9 @@ from shapely.ops import unary_union
 from ..geom.authored_ground import Ground, Shape
 from ..geom.parts import line_parts
 from ..law import Law
+from ..law.tables import role_cap
 from ..model.planar import ROAD_ROLES
-from .object_floor_cells import aircraft_pavement
+from .object_floor_cells import aircraft_pavement, taxi_routes
 
 __all__ = ["at_objects"]
 
@@ -40,7 +41,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]) -> Ground:
     if g.outlines is None:
         return g
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
-    paved = unary_union(aircraft_pavement(airport, cells, law, shapely.Polygon())[0])
+    paved = _open_pavement(airport, g, cells, law)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     reach = float(law.tables.structures.building_pad.author_object_pad_m)
@@ -76,3 +77,27 @@ def at_objects(airport, cells, law: Law, notes: list[str]) -> Ground:
                  f"pavement ours; {far['airside']:.0f} m of contact with aircraft pavement, "
                  f"{far['road']:.0f} m with roads")
     return _dc.replace(g, shapes=(*g.shapes, *met))
+
+
+def _open_pavement(airport, g: Ground, cells, law: Law):
+    """The aircraft pavement of ``cells``: the parts outside his ground that
+    aircraft reach, and his own shapes on it that a taxi route crosses or a
+    stand is on, or that such parts lie round.  A page of ``cells`` runs on into
+    the car park behind a terminal; his ground parts the two (MEASURED KMRY:
+    a page falling 6.6 m in 79 m behind the terminal was graded as apron)."""
+    his = [(s, s.polygon) for s in g.ground() if s.n not in g.added]
+    out = unary_union(aircraft_pavement(airport, cells, law, unary_union(
+        [p for _s, p in his]))[0])
+    cap = role_cap(law, "apron").longitudinal
+    marks = unary_union([taxi_routes(airport), *(
+        shapely.Point(s.xy) for s in getattr(airport, "startups", ()) or ())])
+    near = out.buffer(_SAME_M)
+    shapely.prepare(near)
+    mine = []
+    for s, p in his:
+        rise, wide = max(s.z) - min(s.z), shapely.minimum_bounding_radius(p)
+        if p.intersects(marks) or rise <= 2.0 * cap * wide and (
+                2.0 * p.boundary.intersection(near).length > p.length):
+            mine.append(p)
+    whole = unary_union(aircraft_pavement(airport, cells, law, shapely.Polygon())[0])
+    return unary_union([out, unary_union(mine).intersection(whole)])

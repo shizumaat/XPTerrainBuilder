@@ -280,3 +280,17 @@ def test_a_group_with_no_height_of_his_stands_on_a_pad_of_ours(tmp_path):
     one = areas(tmp_path, rows, _held((100.0, 1), (100.0, 1), how="his level"), hall=HALL)[1]
     two = areas(tmp_path, rows, _held((106.0, 1), (100.0, 1), how="his level"), hall=HALL)[1]
     assert [a.level for a in one] == [None] and sorted(a.level for a in two) == [100.0, 106.0]
+
+
+def test_a_group_with_no_height_of_his_is_no_part_of_a_pad_at_his_level(tmp_path):
+    """MEASURED KPHX's fire station: two halls whose height was only found,
+    wall to wall with a garage at his road, are on one pad of ours, the garage
+    alone on the pad at its level."""
+    rows = [("hall", 40 * k, 0, None) for k in range(3)]
+    ground = _held((103.0, 2), (103.1, 3), (100.0, 1), how="his level")
+    ground = dataclasses.replace(ground, placed=(*ground.placed[:2], ground.placed[2]._replace(
+        how="his ground")))
+    got = areas(tmp_path, rows, ground, hall=HALL)[1]
+    ours, garage = sorted(got, key=lambda a: -len(a.origins))
+    assert (ours.level, garage.level) == (None, 100.0) and len(ours.origins) == 2
+    assert [a.stands.area for a in (ours, garage)] == pytest.approx([1600.0, 800.0], rel=0.15)

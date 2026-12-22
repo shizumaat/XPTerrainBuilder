@@ -269,16 +269,17 @@ def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float) -> tuple[set
 
 
 def at_standing_objects(ground: Ground, reach: float, step: float, low: float = -math.inf,
-                        rises: _t.Sequence[float] = (), ways: _t.Iterable = ()
-                        ) -> tuple[Ground, str]:
+                        rises: _t.Sequence[float] = (), ways: _t.Iterable = (),
+                        models: _t.Iterable = ()) -> tuple[Ground, str]:
     """``(ground, its log line)``: THE AUTHOR'S GROUND ONLY AT HIS STANDING
     OBJECTS (owner RULINGS 2026-12-21d).  His pads and floors with a height --
     heightmaps, flattens, the converter's terrace-model floors -- are cut to
     the outlines of his standing objects and ``reach`` round them; beyond, the
     ground is ours -- but for his ramps, roads, banks and cuts (:func:`named`)
     that meet a kept pad, or one another there, edge to edge or along a mapped
-    road (``ways``): those stay whole, and so does a
-    pad's end they meet (owner RULINGS 2026-12-22b, 22e; :func:`_joined`).  A
+    road (``ways``), or that one of his ``models`` with no outline in the file
+    stands on: those stay whole, and so does a pad's end they meet (owner
+    RULINGS 2026-12-22b, 22e; :func:`_joined`).  A
     model the converter took ground from (most of a terrace-model floor within
     its outline) is that ground, no standing object; an outline its model rises
     less than ``low`` over his ground in (``rises``, per outline:
@@ -297,7 +298,8 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     standing = tuple(ground.outlines[k] for k in keep)
     zone = shapely.union_all(standing).buffer(reach, quad_segs=4)
     shapely.prepare(zone)
-    whole, joint = _joined(ground, zone, [ln for _w, ln in road_ways(ways)], reach)
+    whole, joint = _joined(ground, zone.union(shapely.union_all(list(models))),
+                           [ln for _w, ln in road_ways(ways)], reach)
     wide = zone.union(joint.buffer(reach, quad_segs=4))
     shapely.prepare(wide)
     n = max((s.n for s in ground.shapes), default=-1)

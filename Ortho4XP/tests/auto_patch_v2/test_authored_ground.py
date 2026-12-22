@@ -1178,6 +1178,18 @@ def test_a_ramp_and_its_road_stay_whole_where_they_meet_a_kept_pad():
     assert pit.buffer(0.01).covers(w.low_strip(1.0))
 
 
+def test_a_cut_under_a_model_the_file_gives_no_outline_is_kept():
+    """KPHX 33.43457,-111.9981: no outline within 96 m of his cut; the terminal
+    that stands on it is one of his models all the same (RULINGS 2026-12-22b)."""
+    from auto_patch_v2.law import Law
+    g, dem = _street()
+    drawn = AG.named(g, dem, (), Law.for_airport(ICAO))
+    for models, more in (((), set()), ((shapely.box(310, 5, 400, 15),), {14}),
+                         ((shapely.box(505, 5, 550, 15),), set())):       # (a lot is trimmed)
+        kept, _line = AG.at_standing_objects(drawn, 5.0, 2.0, models=models)
+        assert {s.key for s in kept.ground()} == {10, 11, 12, 13} | more
+
+
 def test_two_pieces_of_his_street_meet_along_the_mapped_road_between_them():
     """KMRY's north ramp, 36.5869,-121.8494: 7 m from his kept ground, on the
     street the map draws from one to the other (RULINGS 2026-12-22b)."""

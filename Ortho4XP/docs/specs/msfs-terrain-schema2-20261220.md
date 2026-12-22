@@ -375,3 +375,23 @@ Frozen interface for the converter side: the format as `terrain_contract.py` sta
 
 1. At a pack with the file we build no bridge, tunnel or cut of our own anywhere at that airport.
 2. A pack with a schema-1 file builds as today, as a pack without a file, with one log line.
+
+## 11. What each shape is (RULINGS 2026-12-22b, 22c, 22e; issues #2474, #2475) -- replaces the roles of section 3
+
+`geom/authored_ground.Ground.classes` names each shape the author drew (`Shape.author_shape`), at load,
+against the survey; the first that fits: model floor; bank (steeper than the `garage_ramp` cap); cut (his own steep
+edges stand up on opposite sides over half its outline); level pad; road strip (road width and grade, a
+mapped road along it or long and narrow); ramp; sloped lot. Role by class (`ROLE_OF`): cut = `tunnel_trench`,
+ramp and road strip = `service_road`, sloped lot = `groundside_pavement`, everything else = `object_pad`
+(a bank too: `graded_strip` is read by the runway strip checks). No role of its own for a ramp: its heights
+are pinned, by ref, whatever the role.
+
+- **Kept whole** (`airport/authored_ground._joined`): a ramp, road strip, bank or cut that stands at his kept
+  objects, meets a pad or lot that does, or meets another one that is kept, edge to edge or along a mapped
+  road across less than twice the 5 m reach; the pad keeps its edge at that joint. The rest is trimmed (21d).
+- **His heights win**: no row between two of his pinned vertices, none of a face of his, none between his
+  height and ours on one wall's own outline (`constraints/structure_wall_step.authored_wall_release`).
+- **Aircraft ground** (`classify/sources.aircraft_ground`): the mapped aprons, and off them what a taxi route
+  or a stand reaches. An apron page beyond it is groundside; a mapped road runs across it (`gap_carve.led`).
+- **Links** (`Ground.links`): per ramp, road, lot and bank the shapes at its low and high end and its cap,
+  the larger of its role's cap and its own built grade; per pair of levels with a wall between them, the wall.

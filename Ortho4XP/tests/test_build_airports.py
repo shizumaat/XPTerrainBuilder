@@ -157,12 +157,135 @@ def test_the_card_totals_its_airports(monkeypatch):
             (48, -123): [{"icao": "KBBB", "estimate_s": [30.0, 90.0]},
                          {"icao": "KCCC", "estimate_s": [30.0, 90.0]}]}
     monkeypatch.setattr(CARD, "tile_airports",
-                        lambda lat, lon, _dir="": rows.get((lat, lon), []))
+                        lambda lat, lon, _dir="", _choice=None:
+                        [{**r, "graded": True} for r in rows.get((lat, lon), [])])
     monkeypatch.setattr(CARD, "airport_packs", lambda cells, _dir=None, **_kw: [])
     monkeypatch.setattr(CARD, "_custom_patch_fit", lambda cells, _dir="": ([], True))
     card = CARD.build_airports([(48, -123), (47, -123), (47, -123)])
     assert [a["icao"] for a in card["airports"]] == ["KAAA", "KBBB", "KCCC"]
-    assert card["total_s"] == [120.0, 300.0]
+    # KBBB and KCCC are graded side by side; the tiles add up
+    assert card["total_s"] == [90.0, 210.0]
+
+
+@pytest.fixture
+def install(tmp_path, monkeypatch):
+    """A tile with a hub, a field and a strip, each with a CIFP file and a
+    Global Airports block; the hub's solves are on record."""
+    import O4_Airport_Index as INDEX
+    import O4_Config_Utils as CFG
+    import O4_File_Names as FNAMES
+    from auto_patch import selection as SELECTION
+    from o4_engine import airport_time_model as ATM
+
+    root = tmp_path / "xp"
+    cifp = root / "Custom Data" / "CIFP"
+    nav = root / "Global Scenery" / "Global Airports" / "Earth nav data"
+    (root / "Custom Scenery").mkdir(parents=True)
+    cifp.mkdir(parents=True)
+    nav.mkdir(parents=True)
+    blocks = []
+    for (code, name, lat, length) in (("KBIG", "Hub", 20, 3), ("KMID", "Field", 40, 2),
+                                      ("9XX9", "Strip", 50, 1)):
+        ends = ["%d.%02d" % (33, lat), "%d.%02d" % (33, lat + length)]
+        blocks.append(
+            "1 1000 0 0 %s %s\n100 45 1 0 0.25 0 2 0 18 %s -84.50 0 0 1 0 0 0 "
+            "36 %s -84.50 0 0 1 0 0 0\n" % (code, name, *ends))
+        (cifp / (code + ".dat")).write_text("".join(
+            "RWY:RW%s,     ,      ,01000, ,    , ,   ;N33%s0000,W084300000,0000;\n"
+            % (end, "%02d" % round(float(at[2:]) * 60)) for (end, at)
+            in zip(("18", "36"), ends, strict=True)), encoding="utf-8", newline="\n")
+    apt = nav / "apt.dat"
+    apt.write_text("I\n1100 Version\n\n" + "\n".join(blocks) + "99\n",
+                   encoding="utf-8", newline="\n")
+    index = str(tmp_path / "index.tsv")
+    INDEX.build_index([str(apt)], index)
+    monkeypatch.setattr(FNAMES, "airport_index_cache", lambda: index)
+    monkeypatch.setattr(FNAMES, "current_data_root", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr("O4_Settings_Model.resolve_cifp_dir", lambda *_a: str(cifp))
+    monkeypatch.setattr("O4_Vector_Map.manual_patch_icaos", lambda _tile: set())
+    monkeypatch.setattr(SELECTION, "_heliport_candidates", lambda *_a, **_kw: [])
+    monkeypatch.setattr(CFG, "custom_scenery_dir", str(root / "Custom Scenery"))
+    # the module's globals, set per test, are the tile's settings
+    monkeypatch.setattr(CFG.Tile, "read_from_config", lambda _self, *_a, **_kw: 1)
+    monkeypatch.setattr(CFG, "auto_patch", "ICAO")
+    monkeypatch.setattr(CFG, "detail_airports", "")
+    monkeypatch.setattr(ATM, "STORE_DIRECTORY", str(tmp_path / "solves"))
+    for (at, seconds) in enumerate((1641.0, 2009.5, 2608.0)):
+        ATM.record("KBIG", seconds, now=float(at + 1))
+    ATM.record("KMID", 134.0, now=1.0)
+    return tmp_path
+
+
+def test_every_airport_is_listed_and_the_mode_says_which_are_graded(install):
+    from o4_engine import build_airports as CARD
+
+    card = CARD.build_airports([(33, -85)])
+    rows = {a["icao"]: a for a in card["airports"]}
+    assert [a["icao"] for a in card["airports"]] == ["KBIG", "KMID", "9XX9"]
+    assert rows["KBIG"]["name"] == "Hub"
+    assert [a["graded"] for a in card["airports"]] == [True, True, False]
+    # each airport's own recorded solves, never the tile's average
+    assert rows["KBIG"]["estimate_s"][0] <= 1641.0
+    assert rows["KBIG"]["estimate_s"][1] >= 2608.0
+    assert rows["KMID"]["estimate_s"][1] < 200.0
+    # graded side by side: the hub is what the build waits for
+    assert card["total_s"] == rows["KBIG"]["estimate_s"]
+
+
+def test_a_proposed_choice_grades_exactly_those(install):
+    from o4_engine import build_airports as CARD
+
+    card = CARD.build_airports([(33, -85)], choices={"+33-085": "KMID,9XX9"})
+    assert {a["icao"] for a in card["airports"] if a["graded"]} == {"KMID", "9XX9"}
+    assert {a["icao"] for a in card["airports"] if a["default"]} == {"KBIG", "KMID"}
+    assert card["total_s"][1] < 1641.0
+
+
+def test_the_card_agrees_with_what_the_build_selects(install, monkeypatch):
+    import O4_Config_Utils as CFG
+    from auto_patch import selection as SELECTION
+    from o4_engine import build_airports as CARD
+
+    cifp = str(install / "xp" / "Custom Data" / "CIFP")
+    for (mode, listed) in (("ICAO", ""), ("All", ""), ("ICAO", "9XX9"),
+                           ("All", "KBIG,9XX9")):
+        monkeypatch.setattr(CFG, "auto_patch", mode)
+        monkeypatch.setattr(CFG, "detail_airports", listed)
+        tile = CFG.Tile(33, -85, "")
+        built = SELECTION.patch_set(
+            SELECTION.select_patch_airports(tile, cifp, mode))
+        assert {a["icao"] for a in CARD.build_airports([(33, -85)])["airports"]
+                if a["graded"]} == built, (mode, listed)
+
+
+def test_what_the_card_read_is_kept_for_the_next_launch(install, monkeypatch):
+    """The second launch reads no CIFP file, and gets the same card; a
+    build never reads or writes the kept answers; a changed file is read."""
+    from auto_patch_v2.airport import cifp as CIFP
+    from o4_engine import build_airports as CARD
+
+    folder = install / "xp" / "Custom Data" / "CIFP"
+    kept = install / "data" / "Library" / "cifp_thresholds.json"
+    plain = {p.name: CIFP.read_threshold_dicts(str(p)) for p in folder.iterdir()}
+    assert not kept.exists()                       # outside the card: memory only
+    CIFP._THRESHOLDS.clear()
+    first = CARD.build_airports([(33, -85)])
+    assert kept.exists()
+    read = []
+    real = CIFP.read_cifp_runways
+    monkeypatch.setattr(CIFP, "read_cifp_runways",
+                        lambda path: read.append(path) or real(path))
+    CIFP._THRESHOLDS.clear()                       # a new launch
+    assert CARD.build_airports([(33, -85)]) == first and read == []
+    assert {p.name: CIFP.read_threshold_dicts(str(p))
+            for p in folder.iterdir()} == plain
+    CIFP._THRESHOLDS.clear()                       # a build in a new launch
+    CIFP.read_threshold_dicts(str(folder / "KBIG.dat"))
+    assert len(read) == 1
+    CIFP._THRESHOLDS.clear()
+    (folder / "KBIG.dat").write_text("", encoding="utf-8", newline="\n")
+    card = CARD.build_airports([(33, -85)])
+    assert "KBIG" not in {a["icao"] for a in card["airports"]}
 
 
 def test_the_card_has_a_fit_switch_per_airport(tmp_path, monkeypatch):
@@ -190,7 +313,8 @@ def test_the_card_has_a_fit_switch_per_airport(tmp_path, monkeypatch):
         return t
 
     monkeypatch.setattr(CFG, "Tile", tile)
-    monkeypatch.setattr(CARD, "tile_airports", lambda lat, lon, _dir="": [])
+    monkeypatch.setattr(CARD, "tile_airports",
+                        lambda lat, lon, _dir="", _choice=None: [])
 
     def packs(cells, _dir=None, homes=None):
         homes.update({"KASE": (39, -107), "KEGE": (39, -107)})

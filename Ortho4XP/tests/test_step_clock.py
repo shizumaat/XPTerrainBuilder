@@ -268,3 +268,23 @@ def test_more_airports_than_workers_wait_their_turn():
     clock.airport("A", 0.0, False, 0.0)
     clock.airport("B", 0.0, False, 0.0)
     assert clock.remaining(0.0) > 240.0
+
+
+def test_a_chosen_list_is_the_plan(stores):
+    """The airports the user chose are what the next build solves, whatever
+    earlier builds of the tile did (#2397)."""
+    assert TTM.planned_airports(33, -85, {"KPDK"}) == {"KPDK": None}
+
+
+def test_a_solve_is_priced_without_its_wait_for_the_neighbour_tile(stores):
+    ATM.note_phases("KPHX", {"solve": 88.0, "wait_flight": 565.0})
+    ATM.record("KPHX", 653.0, now=1.0)
+    assert ATM._predict("KPHX") == pytest.approx(88.0)
+    low, high = ATM.seconds_ranges(["KPHX"])["KPHX"]
+    assert low < 88.0 < high
+
+
+def test_more_airports_than_workers_share_them_out():
+    assert ATM.wall_range([(60.0, 90.0)] * 4, 2) == (120.0, 180.0)
+    assert ATM.wall_range([(60.0, 90.0), (600.0, 900.0)], 2) == (600.0, 900.0)
+    assert ATM.wall_range([], 1) == (0.0, 0.0)

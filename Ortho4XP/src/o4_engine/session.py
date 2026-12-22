@@ -439,18 +439,23 @@ def prediction_features(lat, lon, provider, zoomlevel, custom_build_dir):
     raises.
     """
     features = {"zoomlevel": zoomlevel, "provider": provider}
-    try:
-        from . import tile_time_model
-        planned = tile_time_model.planned_airports(lat, lon)
-        if planned is not None:
-            features["airports_planned"] = planned
-    except Exception:
-        pass
     tile = None
     try:
         import O4_Config_Utils as CFG
         tile = CFG.Tile(lat, lon, custom_build_dir)
         tile.read_from_config()
+    except Exception:
+        pass
+    try:
+        import O4_Airport_Modes as MODES
+        from . import tile_time_model
+        planned = tile_time_model.planned_airports(
+            lat, lon, MODES.detail_airports(tile))
+        if planned is not None:
+            features["airports_planned"] = planned
+    except Exception:
+        pass
+    try:
         features["reused_steps"] = list(REUSE.predicted_reuse(tile))
         features["core_airports"] = _core_airports(
             tile, features.get("airports_planned"))

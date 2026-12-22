@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterator, Optional, Sequence, Set, Tuple
 
+import O4_Disk_Memo
 import O4_File_Names as FNAMES
 import O4_Overlay_Pack as _overlay_pack
 
@@ -272,6 +273,16 @@ def _pack_airports(content_root: str) -> tuple:
     cached = _PACK_AIRPORTS.get(apt_dat)
     if cached is not None and cached[0] == identity:
         return cached[1]
+    # Inside a ``listing_snapshot`` block (the Airports card) kept on disk
+    # across engine runs: the first card after a launch parsed every pack.
+    memo = (O4_Disk_Memo.at(os.path.join(FNAMES.current_data_root(), "Library",
+                                         "pack_airports.json"), 20000)
+            if _scenery_packs.in_snapshot() else None)
+    hit = memo.get(apt_dat) if memo is not None else None
+    if isinstance(hit, list) and len(hit) == 3 and tuple(hit[:2]) == identity:
+        airports = tuple(PackAirport(*row) for row in hit[2])
+        _PACK_AIRPORTS[apt_dat] = (identity, airports)
+        return airports
     try:
         import O4_Airport_Index as APT
 
@@ -282,6 +293,9 @@ def _pack_airports(content_root: str) -> tuple:
     except Exception:
         return ()
     _PACK_AIRPORTS[apt_dat] = (identity, airports)
+    if memo is not None:
+        memo.put(apt_dat, [*identity, [[a.icao, a.name, a.lat, a.lon]
+                                       for a in airports]])
     return airports
 
 

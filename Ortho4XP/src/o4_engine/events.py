@@ -261,6 +261,7 @@ CAPABILITIES: tuple = (
     "package_progress",             # 2026-12-07, #2407 PackageProgress + library_cancel
     "inset_providers",              # 2026-12-07, #2395 Settings inset providers picker
     "detail_airports",              # 2026-12-08, #2397 Detail "Only these" + detail_airports
+    "airport_choice",               # 2026-12-22, build_airports choices + rows' graded/default
 )
 
 
@@ -1262,16 +1263,23 @@ class BuildAirportsReady(EngineEvent):
     1.18, #818): what airport grading and object fitting will do for the
     tiles about to be built (``o4_engine.build_airports``).
 
-    ``airports``: one entry per airport the build grades::
+    ``airports``: one entry per airport that CAN be graded, largest first
+    (capability ``airport_choice``; before it, only those the build
+    grades).  ``graded``: whether the next build grades it, under the tile's
+    ``detail_airports`` or the choice the command proposed for it
+    (``choices``: ``{"+33-085": "KATL"}``); ``default``: whether it would
+    with no airports chosen::
 
         {"icao": str, "name": str,          # name "" when not indexed
          "ruleset": "FAA" | "ICAO", "tile": [lat, lon],
+         "graded": bool, "default": bool,
          "estimate_s": [low, high]}         # a range, never one number
 
     ``packs``: the enabled custom airport packs with an airport in the
     tiles and 3-D objects of their own —
     ``{"name", "path", "airports": [icao, ...], "objects": int}``.
-    ``total_s`` is ``[low, high]`` summed over ``airports``.
+    ``total_s`` is ``[low, high]``: what the graded ones add, a tile's
+    side by side (``airport_time_model.wall_range``), summed over tiles.
     ``custom_patches``: the ICAOs a custom patch covers in the tiles;
     ``fit_buildings``: whether the next build fits ("Fit custom airport
     buildings" — off on a tile a custom patch is new to); ``fit_confirm``:

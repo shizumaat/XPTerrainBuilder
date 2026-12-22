@@ -920,7 +920,7 @@ def airport_seconds_range(lat: int, lon: int) -> tuple:
 PLANNED_AIRPORT_WINDOW = 3
 
 
-def planned_airports(lat: int, lon: int):
+def planned_airports(lat: int, lon: int, only=None):
     """The airports a build of this tile is planned to solve
     (``{icao: None}``), or None with no record of its airports (#2045):
     every airport its newest :data:`PLANNED_AIRPORT_WINDOW` vector-step
@@ -929,7 +929,12 @@ def planned_airports(lat: int, lon: int):
     A union, not the last build's list — a rebuild that reused
     every patch solves none, and the next code change solves them all
     again; pricing those as free kept the bar still for KDEN's 22 min.
-    An airport that turns out current only makes the bar move faster."""
+    An airport that turns out current only makes the bar move faster.
+    ``only``: the airports the user chose for the tile
+    (``O4_Airport_Modes.detail_airports``) — exactly those, whatever
+    earlier builds solved."""
+    if only is not None:
+        return dict.fromkeys(sorted(only))
     try:
         seen, known = {}, False
         vector = [r for r in _load_tile_records(lat, lon)

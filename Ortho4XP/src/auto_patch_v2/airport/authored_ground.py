@@ -179,8 +179,10 @@ def paved(ground: Ground, pages: _t.Iterable) -> tuple:
     shapely.prepare(ground.bare)
     out = []
     for p in pages:
-        # an apt.dat page may state a hole of one or two points: no hole
-        q = shapely.make_valid(shapely.Polygon(p.outer, [h for h in p.holes if len(h) >= 3]))
+        if len(p.outer) < 3:    # a two-point sheet of the DSF covers no ground
+            out.append(p)
+            continue
+        q = shapely.make_valid(shapely.Polygon(p.outer, p.holes))
         if not q.intersects(ground.bare):
             out.append(p)
             continue

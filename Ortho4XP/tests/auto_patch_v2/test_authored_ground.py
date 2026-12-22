@@ -1295,9 +1295,9 @@ def test_a_page_the_package_records_as_bare_soil_is_no_pavement():
     assert sum(area.values()) == pytest.approx(10000 + 50 * 20 + 100 * 15, rel=0.01)
     assert max(area, key=area.get) == "pav1"
     assert AG.paved(Ground("", "", "", (), {}), (page,)) == (page,)
-    # a hole of two points is no hole, and no reason to stop the build
-    holed = dataclasses.replace(page, holes=(tuple(page.outer[:2]),))
-    assert AG.paved(Ground("", "", "", (), {}, bare=bare), (holed,))
+    # a two-point sheet of the DSF covers no ground, and stops no build
+    line = dataclasses.replace(page, outer=tuple(page.outer[:2]))
+    assert AG.paved(Ground("", "", "", (), {}, bare=bare), (line,)) == (line,)
 
 
 def test_pavement_furniture_is_no_standing_object(tmp_path):

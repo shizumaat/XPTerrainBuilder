@@ -577,9 +577,36 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     group = _gather(pack, parts, z, stood, stands, own, isle, feet, ties, rides)
     ground, ties = _numbered(ground, pack, z, how, over, own, isle, group, ties, rides, stands)
     unknown = _unknown(pack, votes, z, group, here)
-    ground = _dc.replace(ground, unknown=tuple(unknown))
+    ground, bare = _at_objects(_dc.replace(ground, unknown=tuple(unknown)))
     return ground, _said(ground, len(own) and int(isle.max()) + 1, feet, loops, pack,
-                         (t1 - t0, time.perf_counter() - t1))
+                         (t1 - t0, time.perf_counter() - t1)) + bare
+
+
+def _at_objects(ground: Ground) -> tuple[Ground, tuple[str, ...]]:
+    """``ground`` without the groups none of his standing objects is on: his
+    ground is kept at those alone (owner RULINGS 2026-12-21b, 2026-12-21d),
+    and a ramp kept whole that only our road joins to it holds no connection
+    of his.  What he placed over such ground rests on ours.  MEASURED KMRY: two
+    ramps with nothing on them stood 2 to 3 m over the apron that crosses them."""
+    own = ground.ground()
+    held = {p.group for p in ground.placed if p.fixed or p.size >= _MATCH_M}
+    at = shapely.STRtree(list(ground.outlines or ()))
+    held |= {s.structure for s in own if len(at.query(s.polygon, predicate="intersects"))}
+    bare = {s.structure for s in own} - held
+    if not bare:
+        return ground, ()
+    area = sum(s.polygon.area for s in own if s.structure in bare)
+    keep = {k: n for n, k in enumerate(k for k, p in enumerate(ground.placed)
+                                       if p.group not in bare)}
+    return _dc.replace(
+        ground, shapes=tuple(s for s in ground.shapes if s.structure not in bare),
+        placed=tuple(ground.placed[k] for k in keep),
+        ties=tuple(t._replace(a=keep[t.a], b=keep[t.b]) for t in ground.ties
+                   if t.a in keep and t.b in keep),
+        objects={n: _dc.replace(d, joined={k: v for k, v in d.joined.items() if k not in bare})
+                 for n, d in ground.objects.items()}), (
+        f"authored_ground_no_object: {len(bare)} group(s) of his ground, {area:.0f} m2, with no "
+        f"standing object of his on them: ours there",)
 
 
 def _nearest(drawn: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:

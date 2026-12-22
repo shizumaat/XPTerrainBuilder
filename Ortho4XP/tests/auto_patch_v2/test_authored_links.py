@@ -34,9 +34,11 @@ def pad(n, x, z):
     return Shape("pad", 0, n, tuple(q.exterior.coords[:-1]), (z,) * 4, author_shape=n, cls="pad")
 
 
-def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, **models):
+def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, bare=False,
+          **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
-    where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
+    where not ``fixed``; an island 40 m square per ``(n, east, height)``, an
+    outline of his on each unless ``bare``."""
     for name, slabs in models.items():
         model(tmp_path / f"{name}.obj", *slabs)
     names = list(models)
@@ -45,7 +47,8 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
         for n, e, no, h, fixed in rows])
     msl = [i for i, r in enumerate(rows) if r[4]]
     ground = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
-        "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
+        "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})},
+        outlines=() if bare else tuple(shapely.box(e + 5, 5, e + 9, 9) for _n, e, _z in isles))
     got, lines = AL.grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
                             lambda lon, lat: (lon, lat), Dem(), LAW, workers=1)
     return got, lines, text
@@ -72,6 +75,16 @@ def test_a_span_between_two_halls_makes_one_group_and_a_fence_none(tmp_path, sla
     assert len({s.structure for s in got.ground()}) == (1 if one else 2)
     assert {(t.a, t.b) for t in got.ties if t.kind == "touch"} == ({(0, 2), (1, 2)} if one
                                                                   else set())
+
+
+def test_ground_with_nothing_of_his_standing_on_it_is_ours(tmp_path):
+    """The hall's island stays; the one with only a cart placed over the
+    ground goes, and the cart rests on ours."""
+    got, lines, _t = world(tmp_path, [("hall", 10, 30, 100.0, True), ("cart", 90, 30, 0.0, False)],
+                           bare=True, hall=HALL, cart=[(0, 0, 8, 8, 3.0, "walls")])
+    assert [round(s.polygon.bounds[0]) for s in got.ground()] == [0]
+    assert [p.name for p in got.placed] == ["hall.obj"] and got.objects[NAME].joined == {}
+    assert "authored_ground_no_object: 1 group(s) of his ground, 1600 m2" in lines[-1]
 
 
 def test_one_model_on_two_islands_makes_one_group(tmp_path):
@@ -145,7 +158,8 @@ def test_a_ramp_of_his_keeps_both_its_ends(tmp_path, monkeypatch):
     monkeypatch.setattr(Ground, "links", lambda self, _law: (
         {"kind": "ramp", "shape": 2, "low": 0, "high": 1},))
     ramp = dc.replace(pad(2, 40.0, 102.0), kind="floor", z=(100.0, 104.0, 104.0, 100.0))
-    ground = Ground("", "f", "", (pad(0, 0.0, 100.0), pad(1, 80.0, 104.0), ramp), {}, outlines=())
+    ground = Ground("", "f", "", (pad(0, 0.0, 100.0), pad(1, 80.0, 104.0), ramp), {},
+                    outlines=(shapely.box(5, 5, 9, 9),))
     got, _l = AL.grouped(ground, ground, str(tmp_path), {}, lambda a, b: (a, b), Dem(), LAW,
                          workers=1)
     assert {s.structure for s in got.ground()} == {0}

@@ -727,26 +727,36 @@ def pad_weld_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     A withdrawn join is recorded in :func:`welded_join_release`'s form
     (``stage`` ``"2f"``), so the core ribbon yields to the level the patch
     carries there (``emit/road_join.with_pin_yield``) exactly as to a join
-    welded to airside."""
+    welded to airside.
+
+    AND NO RAMP CEILING WHERE THE AUTHOR'S GROUND FIXES THE HEIGHT (owner
+    RULINGS 2026-12-20b: inside his ground the author's height wins; spec
+    slope-rules-20261221 K, the G5 collision): the hard ceiling of a vertex
+    an ``object_floor`` pin holds is withdrawn (``author_ceilings``) -- it
+    could only be met or missed, never solved (KMRY: 784 such rows)."""
+    from .object_floor import GEN as FLOOR_GEN
     from .pads import pad_welded_vertices
     rim = pad_welded_vertices(planar, law)
+    held = {p.v for p in cs.pins if p.source.generator == FLOOR_GEN}
     rep: dict[str, _t.Any] = {"rim_vertices": len(rim), "targets": 0,
-                              "ceilings": 0, "joins": []}
-    if not rim:
+                              "ceilings": 0, "author_ceilings": 0, "joins": []}
+    if not (rim or held):
         return cs, rep
 
-    def _at(r: Row, ruling: str) -> bool:
+    def _at(r: Row, ruling: str, among: _t.AbstractSet[int] = rim) -> bool:
         if r.source.generator != GEN or r.source.ruling != ruling:
             return False
         tag = r.source.inputs[0] if r.source.inputs else ""
-        return tag.startswith("vertex:") and int(tag[7:]) in rim
+        return tag.startswith("vertex:") and int(tag[7:]) in among
     linears = [r for r in cs.linears if not _at(r, RULING)]
     bands = [r for r in cs.bands if not _at(r, RULING_CEILING)]
+    rep["ceilings"] = len(cs.bands) - len(bands)
+    bands = [r for r in bands if not _at(r, RULING_CEILING, held)]
+    rep["author_ceilings"] = len(cs.bands) - rep["ceilings"] - len(bands)
     out_pins = [p for p in cs.pins if _at(p, JOIN_RULING) and p.v in rim]
     rep["targets"] = len(cs.linears) - len(linears)
-    rep["ceilings"] = len(cs.bands) - len(bands)
     rep["joins"] = [_join_record(planar, p, "2f") for p in out_pins]
-    if not (rep["targets"] or rep["ceilings"] or out_pins):
+    if not (rep["targets"] or rep["ceilings"] or rep["author_ceilings"] or out_pins):
         return cs, rep
     gone = {id(p) for p in out_pins}
     return _dc.replace(cs, linears=tuple(linears), bands=tuple(bands),

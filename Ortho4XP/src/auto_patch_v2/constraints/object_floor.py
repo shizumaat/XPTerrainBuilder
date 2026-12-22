@@ -96,6 +96,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     rows: list[Row] = []
     done: set[int] = set()
     under = _under_decks(planar, law)
+    low = _road_undersides(planar, law, floors, by_floor)
     for fid, vs in sorted(by_floor.items(), key=lambda r: (
             _AUTHORED_ORDER.get(floors[r[0]].kind, 0), r[0])):
         fl = floors[fid]
@@ -112,11 +113,8 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             # snapped 4 cm off a strip 0.6 m wide
             zs = on_triangles(fl.faces, xy)
             if fl.kind == UNDER_ROAD:
-                # the lowest road over the vertex, at the height the file's
-                # reader gives it: no structure's shift is added to it here
-                low = undersides(planar.authored_ground.limits(), xy, float(
-                    law.tables.emit.identity.min_distinct_spacing_m))
-                zs = np.where(np.isfinite(low), low, zs)
+                lv = np.array([low[v] for v in ids], float)
+                zs = np.where(np.isfinite(lv), lv, zs)
             rows += _authored_pins(planar, fl.kind, ids, zs - clearance, done, src, under)
             continue
         zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)
@@ -136,6 +134,23 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         pinned.update(r.v for r in got)
         rows.extend(got)
     return rows
+
+
+def _road_undersides(planar: PlanarMap, law: Law, floors: dict,
+                     by_floor: dict[str, set[int]]) -> dict[int, float]:
+    """The lowest drawn road over each vertex of an ``UNDER_ROAD`` floor, at
+    the height the file's reader gives it (no structure's shift added; inf:
+    none), read in ONE pass over every such floor's vertices -- the deck
+    tree built once, not once per floor (lane lrules: 192 s of a 776 s
+    KPHX replay)."""
+    vs = sorted({v for fid, s in by_floor.items() if floors[fid].kind == UNDER_ROAD
+                 for v in s})
+    if not vs:
+        return {}
+    xy = np.array([planar.vertices[v].xy for v in vs], float)
+    low = undersides(planar.authored_ground.limits(), xy, float(
+        law.tables.emit.identity.min_distinct_spacing_m))
+    return dict(zip(vs, low.tolist(), strict=True))
 
 
 def _under_decks(planar: PlanarMap, law: Law) -> set[int]:

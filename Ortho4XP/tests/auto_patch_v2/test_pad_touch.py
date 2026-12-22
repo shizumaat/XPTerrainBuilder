@@ -331,6 +331,16 @@ def test_no_ramp_row_or_join_pin_stands_on_a_vertex_shared_with_a_pad(law):
     assert tagged(out.pins, JOIN_RULING) == {off[0]}
     keep = lambda rs: [r for r in rs if int(r.source.inputs[0][7:]) not in rim]   # noqa: E731
     assert list(out.linears) == keep(cs.linears) and list(out.bands) == keep(cs.bands)
+    # RULINGS 2026-12-20b: where the author's ground fixes the height (an
+    # ``object_floor`` pin) the ceiling leaves too; the target stays
+    from auto_patch_v2.constraints.object_floor import GEN as FLOOR_GEN
+    from auto_patch_v2.model.constraints import Pin, Source
+    held = off[1]
+    cs_a = ConstraintSet.from_rows([*rows, Pin(held, 699.0, Source(FLOOR_GEN, "author", ()))])
+    out_a, rep_a = pad_weld_release(pm, law, cs_a)
+    assert rep_a["author_ceilings"] == 1 and rep_a["ceilings"] == len(rim)
+    assert tagged(out_a.bands, RULING_CEILING) == set(off) - {held}
+    assert tagged(out_a.linears, RULING) == set(off)
     # a map with no rim weld is returned untouched
     cells2 = [c for c in _road_cells() if c.ref != "padA"]
     pm2, _ = build(airport, Classification(tuple(cells2), (), {}, ()), law)

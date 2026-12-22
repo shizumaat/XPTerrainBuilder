@@ -1004,6 +1004,39 @@ def test_the_map_s_road_under_a_drawn_road_is_the_pack_s_drawn_twice():
     assert len(_osm_roads(bare, [], shapely.box(-1, -20, 201, 20), rules, 0, law)) == 1
 
 
+def test_a_wall_along_many_faces_has_no_notch_between_them(world):
+    """KMRY 36.58697,-121.84962: his ramp is strips side by side, their ends at
+    one wall.  No strip's floor reaches the wall's top line, not even by a line
+    of no width along the next one (the map's grid made a face of it, and the
+    road over the wall took his foot's height there, 3 m down)."""
+    import dataclasses as dc
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
+    c, s = np.cos(1.176), np.sin(1.176)
+
+    def at(u, v):
+        return (1500.0 + u * c - v * s, 900.0 + u * s + v * c)
+    strips = [Shape("floor", 7, k, (at(0, 1.63 * k), at(40, 1.63 * k), at(40, 1.63 * (k + 1)),
+                                    at(0, 1.63 * (k + 1))), (50.0,) * 4) for k in range(21)]
+    # (the last one only touches the end of the wall's strip)
+    wall = Shape("wall", 7, 21, (at(0, 0), at(0, 32.6)), (53.0,) * 2, (50.0,) * 2, low="right")
+    ap = dc.replace(world.airport, authored_ground=Ground("", "g", "", (*strips, wall), {},
+                                                          outlines=()), osm_ways=())
+
+    @dc.dataclass
+    class Cells:
+        cells: list
+        cut_lines: tuple = ()
+        keepouts: tuple = ()
+    got = authored_ground_cells(ap, Cells([]), Law.for_airport(ICAO), [])[0].cells
+    floors = {q.ref: shapely.Polygon(q.ring) for q in got if q.role != "retaining_wall"}
+    assert len(floors) == 21
+    assert floors.pop("object_floor:ag7.20").distance(wall.line) < 0.01
+    assert min(f.distance(wall.line) for f in floors.values()) > 0.9
+
+
 def test_an_open_edge_with_no_wall_takes_a_bank(world):
     """Rule R5: where the file has no wall and only open ground lies beyond
     his edge, a bank goes from the edge at its own height to the survey at
@@ -1191,6 +1224,26 @@ def test_a_ramp_and_its_road_stay_whole_where_they_meet_a_kept_pad():
     assert w.line.length == pytest.approx(160.0) and set(w.z) == {10.0} and set(w.z2) == {5.0}
     pit = drawn.drawn()[14][0].polygon
     assert pit.buffer(0.01).covers(w.low_strip(1.0))
+
+
+def test_two_pieces_of_his_street_meet_along_the_mapped_road_between_them():
+    """KMRY's north ramp, 36.5869,-121.8494: 7 m from his kept ground, on the
+    street the map draws from one to the other (RULINGS 2026-12-22b)."""
+    import dataclasses
+
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    g, dem = _street()
+    # his street stops 7 m short of the ramp's foot
+    apart = [dataclasses.replace(s, pts=tuple((x + 7.0, y) for x, y in s.pts))
+             if s.n in (2, 3) else s for s in g.shapes]
+    drawn = AG.named(dataclasses.replace(g, shapes=tuple(apart)), dem, (),
+                     Law.for_airport(ICAO))
+    along, beside = (OsmWay(-7, "airport_small_roads", ((20.0, y), (300.0, y)), False,
+                            {"highway": "service"}) for y in (15.0, 30.0))
+    for ways, keys in (((), {10, 11}), ((beside,), {10, 11}), ((along,), {10, 11, 12, 13})):
+        kept, _line = AG.at_standing_objects(drawn, 5.0, 2.0, ways=ways)
+        assert {s.key for s in kept.ground()} == keys, ways
 
 
 def test_a_model_the_pack_draws_as_ground_is_no_standing_object():

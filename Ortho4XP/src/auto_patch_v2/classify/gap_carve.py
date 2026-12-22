@@ -51,8 +51,9 @@ def _mint_ref(c) -> str:
 
 def carve_gap_pieces(cells: list, ribbons: list, law: Law, rules: Rules,
                      through=lambda c: is_gap_ref(c.ref)) -> dict[str, float]:
-    """Cut every piece of ``cells`` ``through`` takes (the gap pieces) by the ``ribbons`` (polygons) laid
-    through it, in place (module docstring); the cells are renumbered by
+    """Cut every piece of ``cells`` ``through`` takes (the gap pieces) by the
+    ``ribbons`` (polygons) laid through it, in place (module docstring); the
+    cells are renumbered by
     position, as the mint numbers them.  Returns the counts."""
     stats = {"gap_pieces_carved": 0, "gap_piece_parts": 0, "gap_carve_parts_added": 0,
              "gap_carve_pieces_dropped": 0, "gap_carved_m2": 0.0, "gap_carve_dropped_m2": 0.0}

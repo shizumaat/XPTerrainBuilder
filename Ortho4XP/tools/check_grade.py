@@ -182,7 +182,7 @@ from harness.law_support.strip_seam import (      # noqa: E402
 from auto_patch_v2.law.approach_corridor import (
     ApproachCorridor as _ApproachCorridor,
     RunwayViewBand as _RunwayViewBand)
-from auto_patch_v2.model.structures import authored_floor_of
+from auto_patch_v2.model.structures import authored_floor_of  # noqa: E402
 
 # LAW GEOMETRY shared with the emitters (single source — never a second
 # copy of a rule number here).  ``None`` when the package is unavailable:

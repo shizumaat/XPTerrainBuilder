@@ -26,8 +26,12 @@ pytest.importorskip("PySide6")
 
 import O4_Qt_Patch_Overlay as OVERLAY  # noqa: E402
 from auto_patch_v2.emit.graded import FLOOR_ROLES  # noqa: E402
-from O4_Qt_Patch_Geometry import (_ROLE_CLASSES, BELOW_GRADE_ROLES, below_grade,  # noqa: E402
-                                  style_class)
+from O4_Qt_Patch_Geometry import (  # noqa: E402
+    _ROLE_CLASSES,
+    BELOW_GRADE_ROLES,
+    below_grade,
+    style_class,
+)
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QImage, QPainter, QPainterPath  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402

@@ -7,7 +7,7 @@ The airside contacts of every structure and the runways they are reached
 from stand on the route graph; between two of them the law grants a height
 difference (the route's budget).  One linear program over all structures
 together (:func:`_lean`): the least height no shift can meet within law,
-then the least largest grade, then the shifts nearest the terrain's own fit
+then the shifts nearest the terrain's own fit
 ("better match the real terrain in a way that allows legal taxiway grading"),
 and of what is left the least total deviation.  A structure no route reaches
 takes the terrain fit.
@@ -110,14 +110,14 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     net, runway, routed, no_route = _net(ref, law, airport, level)
     t1 = time.perf_counter()
     z = np.array([level[v] for v in runway], float)
-    of, slack, grade = _lean(net, z, terrain, g.outlines is not None)
+    of, slack, grade = _lean(net, z, terrain)
     ends, moves = {}, ()
     if slack > _MET:
         ends, moves = _pull(ref, law, airport, net, runway)
         if ends:
             level = _profile(ref, law, with_thresholds(airport, ends, moves))
             z = np.array([level[v] for v in runway], float)
-            of, slack, grade = _lean(net, z, terrain, g.outlines is not None)
+            of, slack, grade = _lean(net, z, terrain)
     alone = tuple(k for k in g.moving() if k not in of)
     of = {k: round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
     return Shifts(of, terrain, alone, ends, moves, {
@@ -352,12 +352,11 @@ class _Heights:
         return float(x[e].max(initial=0.0))
 
 
-def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], survey: bool = False
+def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float]
           ) -> tuple[dict[int, float], float, float]:
     """``(shifts, the height no shift meets, the steepest route)`` with the
-    runway points at ``z`` (module doc).  ``survey``: of the legal shifts the
-    one nearest the terrain, not the one of the least grade (owner 2026-12-20
-    16:39Z "to better match the real terrain in a way that allows legal
+    runway points at ``z`` (module doc): of the legal shifts the one
+    nearest the terrain, not the one of the least grade (owner 2026-12-20 16:39Z "to better match the real terrain in a way that allows legal
     taxiway grading"; MEASURED: the least grade stood KDFW's terminals 2.7 m
     under and KPHX's 1.8 m over what the author drew, both legal without)."""
     if not len(net.i):
@@ -366,7 +365,6 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], survey: boo
     lp, slack = h.lp, h.slack()
     g = lp.cols(1, 0.0)
     h.within(np.where(net.d > 0.0, 0.0, net.b), [(np.full(len(net.i), g[0]), -net.d)])
-    grade = None if survey else lp.least(g)[0]
     u, t = lp.cols(len(h.s), 0.0), np.array([terrain[k] for k in h.ids])
     lp.at_most([(h.s, 1.0), (u, -1.0)], t)
     lp.at_most([(h.s, -1.0), (u, -1.0)], -t)
@@ -375,8 +373,7 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], survey: boo
     h.within(np.zeros(len(net.i)), [(q, -1.0)])
     _total, x = lp.least(q, np.where(net.j >= 0, 0.5 * (net.w[net.i] + net.w[net.j]),
                                      net.w[net.i]))
-    if grade is None:
-        grade = lp.least(g)[0]              # what the shift asks for
+    grade = lp.least(g)[0]                  # what the shift asks for
     return {k: float(x[c]) for k, c in zip(h.ids, h.s, strict=True)}, slack, grade
 
 
@@ -503,7 +500,7 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     it moves as the survey says."""
     fit = _terrain(g, law, airport)
     land = {s.structure for s in g.ground()}
-    if not land or g.outlines is None:
+    if not land:
         return {k: m for k, (m, _s) in fit.items()}, []
     rest = float(np.median([fit[k][0] for k in sorted(land)]))
     agree = float(law.tables.emit.terrace.pad_terrace_floor_m)
@@ -726,7 +723,7 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
     alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items())}
     piece = {s.key: s.structure for s in g.ground()}
     ramps = []
-    for k in g.links(law) if g.outlines is not None else ():
+    for k in g.links(law):
         a, b = (of.get(piece.get(k[e]), None) for e in ("low", "high"))
         rise = 0.0 if a is None or b is None else b - a
         s = next(s for s in g.ground() if s.key == k.get("shape", k["low"]))

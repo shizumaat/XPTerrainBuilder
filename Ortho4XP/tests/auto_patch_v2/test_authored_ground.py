@@ -267,18 +267,18 @@ def _apt(more: str) -> str:
 
 
 def test_the_ground_comes_before_the_deviation():
-    """(E) the least largest grade is structure 1's; within it structure 2's
-    two routes leave it -8 to 10 m: the height nearest the ground's own fit,
-    not the one its routes deviate least at (0 to 2 m)."""
+    """(E) the law leaves structure 1 0.5 to 1.5 m and structure 2 -13 to 15 m:
+    each takes the height nearest the ground's own fit, not the one its routes
+    deviate least at (0 to 2 m)."""
     from auto_patch_v2.constraints.authored_ground import _lean, _Net
     net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
                np.array([0, 0, 1, 1]), np.full(4, -1), np.arange(4),
                np.array([100.0, 100.0, 1000.0, 1000.0]), np.array([1.5, 1.5, 15.0, 15.0]))
     z = np.array([100.0, 102.0, 100.0, 102.0])
-    for ground, want in ((0.7, 0.7), (3.0, 3.0), (-9.0, -8.0)):
+    for ground, want in ((0.7, 0.7), (3.0, 3.0), (-14.0, -13.0)):
         of, slack, grade = _lean(net, z, {1: 0.0, 2: ground})
-        assert of[1] == pytest.approx(1.0, abs=1e-3) and of[2] == pytest.approx(want, abs=1e-3)
-        assert slack < 1e-5 and grade == pytest.approx(0.01, abs=1e-6)
+        assert of[1] == pytest.approx(0.5, abs=1e-3) and of[2] == pytest.approx(want, abs=1e-3)
+        assert slack < 1e-5 and grade == pytest.approx(0.015, abs=1e-6)
 
 
 def _stub(lon: float, ring: int, node: int, end: float) -> str:

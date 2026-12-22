@@ -76,18 +76,20 @@ def test_two_feet_of_one_rigid_group_cancel_to_a_constant():
     assert _carries_a_column(red, ((0, 1.0), (1, -0.5)))
 
 
-def test_a_constant_row_never_reaches_the_hard_set(real_map):
+def test_a_constant_row_is_not_written(real_map):
     """End to end through ``assemble`` on a REAL map: a hard-ruling ceiling
-    on a PINNED vertex is violated by 0.5 m and is NOT a hard row — it stays
-    a reported target, exactly as the module's own comment states.  This is
-    the HECA class (9 violated rows of 142 column-less ones), in one row."""
+    on a PINNED vertex is violated by 0.5 m and is NOT a hard row -- it has
+    no unknown left, so it is not written at all (lane lfloor: met or
+    missed, never solved), and the report counts it.  This is the HECA
+    class (9 violated rows of 142 column-less ones), in one row."""
     from auto_patch_v2.solve.design import assemble
     law, pm, cs, pinned = real_map
-    base = assemble(pm, cs, law, DesignReport())
-    for k in base.hard:
-        assert _carries_a_column(base.red, base.one[k][0]), k
-    # and the row IS still there as a reported target
-    assert any(terms == ((pinned, 1.0),) for terms, _hi, _r in base.one)
+    rep = DesignReport()
+    base = assemble(pm, cs, law, rep)
+    for terms, _hi, _r in base.one:
+        assert _carries_a_column(base.red, terms), terms
+    assert not any(terms == ((pinned, 1.0),) for terms, _hi, _r in base.one)
+    assert rep.no_unknown_rows >= 1 and rep.as_dict()["no_unknown_rows"] == rep.no_unknown_rows
 
 
 # ── 2. a row at the bar is held ──────────────────────────────────────────

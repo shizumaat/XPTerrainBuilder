@@ -439,6 +439,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.level_belt_rows += rep1.level_belt_rows
     rep2.foot_rows += rep1.foot_rows
     rep2.bank_rows += rep1.bank_rows
+    rep2.no_unknown_rows += rep1.no_unknown_rows
     rep2.one_way_rows += rep1.one_way_rows
     rep2.rounds += rep1.rounds
     rep2.detached += rep1.detached

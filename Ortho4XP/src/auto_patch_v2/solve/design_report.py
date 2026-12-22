@@ -322,6 +322,9 @@ class DesignReport:
     #: law rows whose one foot is the terrain beyond the zone's outer ring:
     #: the BANK (08t answers 2/3) — reported, never a design target
     bank_rows: int = 0
+    #: law sides with no unknown left (every foot fixed): a constant of the
+    #: surface, not written (``solve/design_assemble``)
+    no_unknown_rows: int = 0
     #: THE HARD ROWS (RULINGS 2026-09-08v): the runway family's law rows as
     #: constraints — how many exist, how many the settled active set holds,
     #: how many polish rounds it took and the worst violation left (a
@@ -686,6 +689,7 @@ class DesignReport:
                 "apron_trend": self.apron_trend,
                 "apron_trend_rows": self.apron_trend_rows,
                 "bank_rows": self.bank_rows,
+                "no_unknown_rows": self.no_unknown_rows,
                 "hard_rows": self.hard_rows, "hard_active": self.hard_active,
                 "hard_rounds": self.hard_rounds, "hard_settled": self.hard_settled,
                 "hard_max_violation_m": round(self.hard_max_violation_m, 6),
@@ -874,7 +878,7 @@ class DesignReport:
                 + f", {self.apron_trend_rows} apron trend rows"
                 + self._apron_trend_line()
                 + f", {self.bank_rows} bank rows off the "
-                f"terrain edge, {self.hard_active}/{self.hard_rows} hard rows violated "
+                f"terrain edge, {self.no_unknown_rows} rows with no unknown not written, {self.hard_active}/{self.hard_rows} hard rows violated "
                 f"(max violation {self.hard_max_violation_m:.4f} m in "
                 f"{self.hard_rounds} polish round(s)"
                 + (', HARD SET SETTLED' if self.hard_settled

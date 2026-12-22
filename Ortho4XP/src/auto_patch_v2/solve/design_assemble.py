@@ -345,7 +345,7 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # removed, wearing a law row's clothes.  Such a row is not a design
     # target; the census still reports it, and the bank it names is the bank
     # the owner asked for.  A PIN's vertex is not terrain: those rows stay.
-    dropped_bank = 0
+    dropped_bank = no_unknown = 0
     heads = hard_rulings(law)
     ow_heads = one_way_rulings(law)
     pf_heads, fr_heads = pad_flat_rulings(law), foot_row_rulings(law)
@@ -432,36 +432,27 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
         if dem_fixed and vs & dem_fixed and not vs <= dem_fixed:
             dropped_bank += 1
             continue
+        # A ROW WITH NO UNKNOWN LEFT IS NOT WRITTEN (lane lfloor, spec
+        # slope-rules-20261221 K): every foot fixed -- a ``Pin``, a
+        # threshold, a DEM fix, a §20b stage substitution -- or a ±1 pair
+        # over one rigid ``Flat`` group, which cancels to nothing: the
+        # REDUCED row is a constant of the surface, met or missed, never
+        # solved (``feasibility._carries_a_column``).  Held in the hard set
+        # it kept phase C's ``best_worst`` at that constant (lane
+        # ``v2settle``, spec §20a: HECA, 142 of stage 1's 161,780 hard rows,
+        # the worst of the airside a ramp ceiling on a pinned road vertex).
+        if not _carries_a_column(red, terms):
+            no_unknown += 1
+            continue
         # THE HARD ROWS (RULINGS 2026-09-08v): the runway family's transverse,
-        # vertical curve and max grade are CONSTRAINTS.  A row whose every
-        # foot is fixed carries no column and constrains nothing — it stays a
-        # reported target.  A PREFERENCE among them is hard AT ITS CEILING and
-        # keeps its preferred bound as the target: two sides, one row.
-        #
-        # "CARRIES NO COLUMN" IS THE TEST, NOT "IS DEM-FIXED" (lane
-        # ``v2settle``, spec §20a; the first-ranked standing debt 13y (B) /
-        # 13ab / 14as).  The sentence above states the law and the code
-        # tested one WAY of being fixed: a foot held by a ``Pin`` — a road
-        # profile pin, a threshold — is fixed and is NOT in ``dem_fixed``,
-        # so its row entered the hard set carrying nothing the solve can
-        # move.  MEASURED at HECA (staged, capture off b1b7704c): 142 of
-        # stage 1's 161,780 hard rows carry no column at all, 9 of them
-        # violated — INCLUDING THE WORST ROW OF THE WHOLE AIRSIDE SET
-        # (0.1794 m, ``roads.groundside_road ramp ceiling`` on a pinned
-        # service-road vertex at 30.13717041421,31.4124359031).  A constant
-        # row cannot settle, and its cost is not only the report: phase C
-        # keeps ``best_worst`` pinned at that constant, so ``worst <
-        # best_worst`` never fires and the polish RETURNS ROUND 1's
-        # iterate, discarding what the later rounds bought.  The row stays
-        # a reported target exactly as the comment above says.
-        # The test is the REDUCED row's, not the raw terms': two feet of one
-        # rigid ``Flat`` group share a column and a ±1 pair cancels to
-        # nothing, which is the same constant by another route.
+        # vertical curve and max grade are CONSTRAINTS.  A PREFERENCE among
+        # them is hard AT ITS CEILING and keeps its preferred bound as the
+        # target: two sides, one row.
         promoted = bool(front_heads) and head in front_heads \
             and vs <= front and _held_at_ref(terms, hi, front_ref, tol_ref)
         hard_head = head in heads or (      # ``is_hard(heads, row)``
             bool(lot_cap_v) and isinstance(row, Diff) and not vs.isdisjoint(lot_cap_v))
-        if (hard_head or promoted or ap_row) and _carries_a_column(red, terms):
+        if hard_head or promoted or ap_row:
             if promoted and not hard_head:
                 rep.fronting_promoted += 1
                 rep.fronting_promoted_by[head] = rep.fronting_promoted_by.get(head, 0) + 1
@@ -518,12 +509,16 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
         if vs & red.dem_fixed and not vs <= red.dem_fixed:
             dropped_bank += 1
             continue
+        if not _carries_a_column(red, side[0]):
+            no_unknown += 1
+            continue
         fv_e = getattr(side[2], "follows", None)
         if fv_e is not None:
             hard_follow.update((int(fv_e),) if isinstance(fv_e, int)
                                else (int(v) for v in fv_e))
         eqs.append(side)
     rep.bank_rows = dropped_bank
+    rep.no_unknown_rows = no_unknown
     rep.stage_dropped_rows = stage_dropped
     rep.hard_rows = len(hard)
     rep.one_way_rows = len(one_way)

@@ -169,7 +169,8 @@ def test_auto_resume_starts_at_the_first_stage_whose_code_changed(tmp_path):
 
     def stage(**changed):
         pkl.with_name(pkl.name + ".code.json").write_text(
-            json.dumps({**was, **{k: "old" for k in changed.values()}}), encoding="utf-8")
+            json.dumps({**was, **{k: "old" for k in changed.values()}}), encoding="utf-8",
+            newline="\n")
         return J.resume_of(pkl)[0]
     assert stage() == "constraints"
     assert stage(a=late) == "planar"

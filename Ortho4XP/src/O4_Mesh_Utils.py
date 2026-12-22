@@ -2437,6 +2437,10 @@ def post_process_nodes_altitudes(tile):
     # #2034: a patch-pinned vertex no INTERP_ALT triangle reached (an open
     # ``structure_rim`` foot outside every ring) takes its value too.
     pins = _patch_ring_vertex_indices(tile, vertices, quiet=True)
+    # (what a ring values, its own vertices and the mesher's on it: no bank of
+    # a road and no hold moves one -- KMRY 36.5869,-121.8507, a street's bank
+    # drew 1.7 m of notches into the rim over a wall)
+    ringed = set(pins[0]) if pins is not None else set()
     if pins is not None:
         stranded = MESH_PINS.pin_stranded_patch_vertices(
             vertices, pins[0], interp_alt_tris, water_valued, pavement_shore)
@@ -2456,6 +2460,7 @@ def post_process_nodes_altitudes(tile):
         for index, value in (split or {}).items():
             vertices[6 * index + 2] = vertices[6 * index + 5] = value
             vertices[6 * index + 3] = vertices[6 * index + 4] = 0
+            ringed.add(index)
         if split:
             UI.vprint(
                 1,
@@ -2468,8 +2473,7 @@ def post_process_nodes_altitudes(tile):
     try:
         banked = ROAD_BANK.road_bank_values(
             tile, vertices, itertools.chain(
-                (v for tri in interp_alt_tris for v in tri), water_valued,
-                pins[0] if pins is not None else ()))
+                (v for tri in interp_alt_tris for v in tri), water_valued, ringed))
     except Exception as error:
         banked = {}
         UI.lvprint(1, "WARNING: the road side banks (RULINGS 2026-11-18d) "
@@ -2490,8 +2494,7 @@ def post_process_nodes_altitudes(tile):
     # (``fixed`` is lazy: read only when the tile holds an object)
     import auto_patch.terrain_cut_stage as TERRAIN_CUT
     TERRAIN_CUT.hold(tile, vertices, corners, itertools.chain(
-        (v for tri in interp_alt_tris for v in tri), water_valued,
-        pins[0] if pins is not None else ()), water_valued)
+        (v for tri in interp_alt_tris for v in tri), water_valued, ringed), water_valued)
     if lifted_water:
         UI.vprint(
             1,

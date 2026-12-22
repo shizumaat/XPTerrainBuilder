@@ -10,14 +10,15 @@ carries them.  An unclear join binds.  A group keeps his relative heights and
 takes one shift (``constraints/authored_ground``).
 
 HIS HEIGHT of a model the pack places over the ground (an ``OBJECT`` or
-``OBJECT_AGL`` row) is (1) his own ground at its origin, else (2) the height at
-which its cross-section fits that of the model it touches, where the fit is
-clear.  Else it is unknown: the model stays on our ground, is bound to nothing
-and is listed (:attr:`Ground.unknown`).  MEASURED: (1) no two shapes of his
-differ at any of the 1,809 such origins at KMRY, KPHX and KDFW; (2) by hiding
-the height of fixed models 15 m or larger: within 5 cm for 34 of 34 at KPHX,
-none clear at KMRY and KDFW.  The ground level of the neighbour, tried third,
-was 1.2 m off for 2 of 28 at KPHX and found nothing the others did not.
+``OBJECT_AGL`` row) is (1) his own ground at its origin, else (2) that of the
+models it was drawn with, else (3) over the level he states near it that lies
+over our survey as his ground there does (:class:`_Heights`).  With none of
+these (nothing of his within :data:`_REACH_M`) the model stays on our ground
+and is bound to nothing; the log says how many (:attr:`Ground.unknown`).
+MEASURED, by hiding the height of the models 15 m or larger that he fixes on
+the ground, each alone: within 0.1 m and 0.5 m for 138 and 150 of 165 at KPHX,
+42 and 43 of 44 at KMRY, 111 and 115 of 126 at KDFW; with half of each airport
+hidden at once 130 and 145, 42 and 43, 109 and 113.
 
 Geometry only: no name, no airport (RULINGS 05e).
 """
@@ -30,6 +31,7 @@ import typing as _t
 
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import NEAR_M, STEP_M, Ground, Placed, Tie
 from ..geom.place_matrix import anchor_at, place
@@ -53,9 +55,21 @@ _MATCH_M = 15.0
 #: the cross-sections: how far apart they are tried (m), read at how many
 #: places, how far round each, and the step of a height (m)
 _WINDOW_M, _PLACES, _ROUND_M, _BIN_M = 20.0, 200, 1.5, 0.05
-#: a CLEAR fit: this share of the levels meet, this many times the next best
-#: fit's, this many of them at a place
-_SHARE, _RATIO, _LEVELS = 0.9, 2.0, 4.0
+#: two models are drawn at ONE zero where more level faces than this meet at a
+#: place (a floor and a roof are two, and fit anywhere), and half as many as at
+#: their best fit
+_FLOORS = 2.2
+#: a level he states bears on a model this near its feet (m), one this near
+#: twice as much; how far his ground may lie over our survey, or a roof he
+#: stands a model on; how far round a foot the survey is read (m)
+_REACH_M, _BESIDE_M, _OFF_M, _FOOT_ROUND_M = 300.0, 40.0, 5.0, 12.0
+#: heights this near are one level of his (m)
+_LEVEL_M = 0.3
+#: what the survey says within this is weak: his ground is flatter (m)
+_COARSE_M = 1.0
+#: what the faces that meet its neighbours weigh, against one stated level, and
+#: the places they must meet at to weigh half that
+_JOINT, _FEW = 4.0, 10.0
 #: a part stands on ground it comes this near over (m)
 _STANDS_M = 1.0
 #: a loose item in the air stands on a part this near under or over its foot (m)
@@ -205,21 +219,6 @@ def _bins(d: np.ndarray) -> np.ndarray:
                        np.ones(3), "same")
 
 
-def _best_fit(votes: tuple) -> "tuple[float, int] | None":
-    """``(metres up, meetings)`` where the fit of :func:`_joint_votes` is CLEAR
-    (module doc), else ``None``."""
-    d, most, places, *_ = votes
-    h = _bins(d)
-    if not most or not h.any():
-        return None
-    z = (np.arange(len(h)) - len(h) // 2) * _BIN_M
-    k = int((h - 1e-6 * np.abs(z)).argmax())
-    if h[k] < _SHARE * most or h[k] < _LEVELS * places or (
-            h[k] < _RATIO * h[np.abs(z - z[k]) > 0.2].max(initial=1.0)):
-        return None
-    return float(np.median(d[np.abs(d - z[k]) <= 1.5 * _BIN_M])), int(h[k])
-
-
 # ── the pack, read once ──────────────────────────────────────────────────
 
 def _read(law, path: str) -> "tuple | None":
@@ -312,13 +311,36 @@ class _Pack:
         self.size = np.hypot(*(box[:, 1] - box[:, 0])[:, [0, 2]].T)
         # (what the pack stands over the ground, up to a truck's or a lamp's
         # size, is loose at any height.  MEASURED KDFW: 1,836 fence panels,
-        # posts and trucks, their rows beside a hall carried up to 4 m under)
+        # posts and trucks, their rows beside a hall carried up to 4 m under;
+        # and a model of many items is as large as the largest: a line of cars)
         stood = ~self.fixed & (np.abs(self.over + self.foot) < _FOOT_M)
-        self.loose = (self.size < _LOOSE_M) & (box[:, 1, 1] - box[:, 0, 1] < _LOOSE_H_M) | (
-            stood & (self.size < _MATCH_M))
+        item: dict[tuple, tuple] = {}
+        for (_d, _r, fs, *_), p in zip(self.rows, self.parts, strict=True):
+            if tuple(fs) not in item:
+                item[tuple(fs)] = _largest(lo[p], hi[p]) if len(p) else (np.nan, np.nan)
+        wide, tall = np.array([item[tuple(r[2])] for r in self.rows], float).reshape(-1, 2).T
+        self.loose = (wide < _LOOSE_M) & (tall < _LOOSE_H_M) | stood & (wide < _MATCH_M)
 
     def tris(self, k: int, parts: np.ndarray, z: float = 0.0) -> np.ndarray:
         return _placed({"tri": self.tri, "cut": self.cut}, self.at[k], parts, z)
+
+
+def _largest(lo: np.ndarray, hi: np.ndarray) -> tuple[float, float]:
+    """``(across, high)`` of the largest thing among a model's parts (their
+    boxes): parts that touch are one thing."""
+    e = 0.5 * _TOUCH_M
+    i, j = shapely.STRtree(shapely.box(lo[:, 0] - e, lo[:, 2] - e, hi[:, 0] + e, hi[:, 2] + e)
+                           ).query(shapely.box(lo[:, 0], lo[:, 2], hi[:, 0], hi[:, 2]))
+    ok = (i < j) & (lo[i, 1] <= hi[j, 1] + e) & (lo[j, 1] <= hi[i, 1] + e)
+    one = _UnionFind(len(lo))
+    for a, b in zip(i[ok].tolist(), j[ok].tolist(), strict=True):
+        one.union(a, b)
+    of = np.unique([one.find(k) for k in range(len(lo))], return_inverse=True)[1].ravel()
+    low, top = np.full((of.max() + 1, 3), np.inf), np.full((of.max() + 1, 3), -np.inf)
+    np.minimum.at(low, of, lo)
+    np.maximum.at(top, of, hi)
+    d = top - low
+    return float(np.hypot(d[:, 0], d[:, 2]).max()), float(d[:, 1].max())
 
 
 def _law(law):
@@ -422,24 +444,200 @@ def _ask(pool: WorkPool, pack: _Pack, fn, pairs: _t.Mapping, z: np.ndarray, what
     return {k: g for k, g in zip(keys, got, strict=True) if g is not None}
 
 
-def _resolve(votes: _t.Mapping, z: np.ndarray, read: np.ndarray) -> tuple[np.ndarray, dict, list]:
-    """``(z, how, loops)``: his height of every model of :func:`_joint_votes`
-    that a chain of clear joints reaches from one whose height is known, the
-    largest contact first (``how``: from which); ``z`` is nan where unknown,
-    ``read`` the heights the votes were read at."""
-    z, how = z.copy(), {}
-    fit = sorted(((f[1], a, b, f[0]) for (a, b), v in votes.items() if (f := _best_fit(v))),
-                 reverse=True)
-    # (``d``: how far a moves up to meet b, as they were read)
-    while (got := next(((a, b, d) for _n, a, b, d in fit if np.isnan(z[a]) != np.isnan(z[b])),
-                       None)) is not None:
-        a, b, d = got
-        k, n = (a, b) if np.isnan(z[a]) else (b, a)
-        z[k] = read[k] + (d if k == a else -d) + z[n] - read[n]
-        how[k] = n
-    loops = [(a, b, round(d - (z[a] - read[a]) + (z[b] - read[b]), 3)) for _n, a, b, d in fit
-             if not np.isnan(z[a] + z[b])]
-    return z, how, [q for q in loops if abs(q[2]) > STEP_M]
+# ── his height of a model over ground he shaped no height for ────────────
+
+class _Heights:
+    """HIS HEIGHT of every model that is placed over the ground, off his
+    shapes (module doc): ``votes`` of :func:`_joint_votes` for each pair that
+    joins, one of them unknown; ``z`` nan where unknown; ``here`` the heights
+    the votes were read at.
+
+    (2) DRAWN WITH: more than :data:`_FLOORS` level faces a place meet with
+    both zeros at one height, or they are one file end to end, or the one
+    stands wholly within the other, a quarter its size or more, and both rows
+    say the same height over the ground.
+
+    (3) HIS LEVEL: the heights he states are the feet of the models he fixes
+    on the ground and his level shapes, each with what our survey says there.
+    His ground lies over the survey by what fits those near a model best
+    (every level one voice, what he left unshaped ten times his shapes); the
+    level under the model is, of those that fit the survey at its feet, the
+    one most of them state and that lets its faces meet its neighbours'."""
+
+    def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here) -> None:
+        self.pack, self.votes, self.z, self.here = pack, votes, z.copy(), here
+        self.over = np.where(pack.fixed, 0.0, pack.over)
+        self.survey = lambda q: np.asarray(dem.z_many(*np.asarray(q, float).reshape(-1, 2).T),
+                                           float)
+        self.meet = {q: _bins(v[0]) / max(v[1], 1) for q, v in votes.items()}
+        self.beside: dict[int, list[int]] = {}
+        for a, b in votes:
+            self.beside.setdefault(a, []).append(b)
+            self.beside.setdefault(b, []).append(a)
+        self.off = np.linspace(-_OFF_M, _OFF_M, 101)
+        self.said = self._stated(drawn)
+
+    def _feet(self, k: int) -> np.ndarray:
+        """Where a model stands (its corners near its own zero, 200 at most)."""
+        v = self.pack.tris(k, self.pack.parts[k]).reshape(-1, 3)
+        low = np.abs(v[:, 2]) < 0.5
+        q = 2.0 * np.unique(np.round(0.5 * v[low if low.any() else slice(None), :2]), axis=0)
+        return q[np.random.default_rng(0).permutation(len(q))[:200]]
+
+    def _stated(self, drawn: Ground) -> np.ndarray:
+        """Row by row a height he states: east, north, height, our survey's
+        least and most round there, how much it says of his ground."""
+        pack, on = self.pack, drawn.height(self.pack.xy)
+        turn = np.arange(8) * np.pi / 4
+        ring = _FOOT_ROUND_M * np.r_[[(0.0, 0.0)], np.c_[np.cos(turn), np.sin(turn)],
+                                     0.5 * np.c_[np.cos(turn), np.sin(turn)]]
+        rows = []
+        for k in np.flatnonzero(pack.fixed & ~pack.loose & (np.abs(pack.foot) < _FOOT_M)):
+            q = self._feet(k)
+            s = self.survey((q[:, None] + ring).reshape(-1, 2))
+            rows.append((*pack.foot_xy[k], pack.over[k] + pack.foot[k], s.min(), s.max(),
+                         0.1 if np.isfinite(on[k]) else 1.0))
+        for s in drawn.ground():
+            if max(s.z) - min(s.z) < _BIN_M:
+                q = shapely.get_coordinates(shapely.segmentize(s.polygon.exterior, 20.0))
+                h = self.survey(q)
+                rows += [(*p, s.z[0], v, v, 0.1) for p, v in zip(q, h, strict=True)]
+        r = np.array(rows, float).reshape(-1, 6)
+        return r[(r[:, 2] >= r[:, 3] - _OFF_M) & (r[:, 2] <= r[:, 4] + _OFF_M)]
+
+    # ── drawn with ──
+    def _drawn(self) -> list[tuple[int, int]]:
+        """The pairs drawn at one zero, the most faces first; then the pieces
+        of one file end to end (a row of walls), then the rooms."""
+        out, pack, mid = [], self.pack, int(_WINDOW_M / _BIN_M)
+        for (a, b), h in self.meet.items():
+            i, (_d, most, places, *_) = (int(round((self.here[b] - self.here[a]) / _BIN_M)) + mid,
+                                         self.votes[(a, b)])
+            n = h[max(i - 2, 0):i + 3].max(initial=0.0)
+            if not places or 2.0 * n < h.max():
+                continue
+            many = n * most > _FLOORS * places
+            if many or n >= 0.9 and pack.rows[a][2] == pack.rows[b][2]:
+                out.append((many, n * most, a, b))
+        rooms = [q for q in self.votes if not pack.fixed[list(q)].any()
+                 and abs(self.over[q[0]] - self.over[q[1]]) < _BIN_M]
+        return [q[2:] for q in sorted(out, reverse=True)] + [
+            q for q in rooms if self._within(*sorted(q, key=lambda k: pack.size[k]))]
+
+    def _within(self, k: int, b: int) -> bool:
+        """Does the model ``k`` stand wholly within ``b``, a good part of it?"""
+        pack = self.pack
+        if not 0.25 * pack.size[b] < pack.size[k] < pack.size[b]:
+            return False
+        t = pack.tris(k, pack.parts[k])
+        big = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+        q = shapely.points(t.mean(1)[np.argsort(-big)[:200], :2])
+        hall = shapely.polygons(pack.tris(b, pack.parts[b])[:, :, :2])
+        return len(np.unique(shapely.STRtree(q).query(hall, "intersects")[1])) >= 0.9 * len(q)
+
+    def found(self) -> tuple[np.ndarray, dict[int, str], list, list]:
+        """``(z, how, fits, loops)``: ``how`` a model came by its height,
+        ``fits`` the pairs drawn as one that say so, ``loops`` those whose
+        heights he states otherwise."""
+        lost = sorted(k for k in self.beside if np.isnan(self.z[k]))
+        one, own = _UnionFind(len(self.z)), {k: float(self.z[k]) for k in self.beside}
+        fits, loops = [], []
+        for a, b in self._drawn():
+            p, q = one.find(a), one.find(b)
+            d = own[q] - own[p]
+            if p == q or abs(d) > STEP_M:
+                loops += [(a, b, round(d, 3))] if p != q else []
+                continue
+            one.union(a, b)
+            own[one.find(a)] = own[q] if np.isnan(own[p]) else own[p]
+            fits.append((a, b))
+        sets: dict[int, list[int]] = {}
+        for k in lost:
+            sets.setdefault(one.find(k), []).append(k)
+        how = {}
+        for r, of in sets.items():
+            if np.isfinite(own[r]):
+                self.z[of] = own[r]
+                how.update(dict.fromkeys(of, "drawn with"))
+        rest = [(of, s) for r, of in sets.items() if np.isnan(own[r])
+                for s in [self._scores(of)] if s is not None]
+        for of, s in rest:
+            self.z[of] = max(s)[1]
+            how.update(dict.fromkeys(of, "his level"))
+        # (a neighbour's height moves the choice: over the chain, till it rests)
+        for _turn in range(4):
+            was = self.z.copy()
+            for of, s in sorted(rest, key=lambda q: -len(q[0])):
+                # (among those the survey leaves open)
+                self.z[of] = max((v + _JOINT * self._meets(of, h), h) for v, h in s
+                                 if v > max(s)[0] - _COARSE_M)[1]
+            if np.array_equal(was, self.z, equal_nan=True):
+                break
+        return self.z, how, [q for q in fits if q[0] in how or q[1] in how], loops
+
+    # ── his level ──
+    def _scores(self, of: list[int]) -> "list[tuple[float, float]] | None":
+        """``(score, height)`` of every height he states near the models
+        ``of``, as their zero (``None``: he states none)."""
+        near = [q for k in sorted(of, key=lambda k: -self.pack.size[k])[:12]
+                for q in [self._near(k)] if q is not None]
+        if not near:
+            return None
+        out = []
+        for h in np.unique(np.round(np.concatenate([q[4] + q[0] for q in near]), 2)):
+            v = 0.0
+            for over, low, high, (level, says), _all in near:
+                g = h - over
+                miss = np.nan_to_num(max(low - g, g - high, 0.0))
+                d = np.abs(level - g)
+                v += (says * (1.0 - 0.5 * d) * (d <= _LEVEL_M + 0.01)).max() - (
+                    0.3 * min(miss, _COARSE_M) + max(miss - _COARSE_M, 0.0))
+            out.append((v / len(near), float(h)))
+        return out
+
+    def _near(self, k: int) -> "tuple | None":
+        """What he states near the model ``k``: its height over the ground, the
+        span our survey gives his ground at its feet, ``(his levels, what each
+        says)``, and every height as he states it."""
+        feet = self._feet(k)
+        d = cKDTree(feet).query(self.said[:, :2], distance_upper_bound=_REACH_M)[0]
+        if not np.isfinite(d).any():
+            return None
+        said, w = self.said[np.isfinite(d)], 1.0 / (1.0 + (d[np.isfinite(d)] / _BESIDE_M) ** 2)
+        # heights near one another are one level, at what most of them say
+        h, of = np.unique(np.round(said[:, 2], 2), return_inverse=True)
+        much, at, levels = np.bincount(of.ravel(), w), np.full(len(h), -1), []
+        for q in np.argsort(-much, kind="stable"):
+            if at[q] < 0:
+                at[(at < 0) & (np.abs(h - h[q]) <= _LEVEL_M)] = len(levels)
+                levels.append(h[q])
+        of = at[of.ravel()]
+        # how far his ground lies over the survey here
+        g, n = w * said[:, 5], len(levels)
+        miss = np.clip(np.maximum((said[:, 2] - said[:, 4])[:, None] - self.off,
+                                  self.off - (said[:, 2] - said[:, 3])[:, None]), 0.0, 2.0)
+        cost = np.zeros((n, len(self.off)))
+        np.add.at(cost, of, np.nan_to_num(miss) * g[:, None])
+        cost = (cost / (np.bincount(of, g, n) + 1.0)[:, None]).sum(0) + 0.03 * np.abs(self.off)
+        low, high = np.percentile(self.survey(feet), [10, 90]) + self.off[cost.argmin()]
+        much = np.bincount(of, w, n)
+        return self.over[k], low, high, (np.array(levels), much / (much + 1.0)), h
+
+    def _meets(self, of: list[int], h: float) -> float:
+        """The share of the level faces of ``of``, their zero at ``h``, that
+        meet those of their neighbours."""
+        got = places = 0.0
+        for k in of:
+            for b in self.beside[k]:
+                if b in of or np.isnan(self.z[b]):
+                    continue
+                q = (k, b) if k < b else (b, k)
+                x = (h - self.here[k]) - (self.z[b] - self.here[b])
+                i = int(round((x if k < b else -x) / _BIN_M)) + int(_WINDOW_M / _BIN_M)
+                n = self.votes[q][2]
+                got += n * self.meet[q][max(i - 1, 0):max(i + 2, 0)].max(initial=0.0)
+                places += n
+        return got / (places + _FEW)
 
 
 # ── his ground ───────────────────────────────────────────────────────────
@@ -558,7 +756,9 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         votes = _ask(pool, pack, _votes_task, {
             k: v for k, v in parts.near(big, np.inf).items() if not known[list(k)].all()},
             here, "authored ground: heights")
-        z, how, loops = _resolve(votes, np.where(known, z, np.nan), here)
+        asked = np.unique([k for q in votes for k in q]).astype(int)
+        z, how, fits, loops = _Heights(pack, drawn, dem, votes, np.where(known, z, np.nan),
+                                       here).found()
         found = np.isfinite(z)
         if how:
             parts = _Parts(pack, np.flatnonzero(solid & found), np.where(found, z, 0.0), his, law)
@@ -574,15 +774,21 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
             if any(pack.fixed[q] and not stands[q] for q in k)}, z, "authored ground: riders")
         feet = _stands(pool, pack, parts, z, own, isle)
     ties = [Tie(a, b, "touch", v[1][:2], v[1][2], v[0]) for (a, b), v in met.items()]
-    ties += [Tie(k, m, "fit", v[4], float(z[k]), float(v[3])) for k, m in how.items()
-             for v in [votes[(min(k, m), max(k, m))]] if (min(k, m), max(k, m)) not in met]
+    ties += [Tie(a, b, "fit", v[4], float(z[a]), float(v[3])) for a, b in fits
+             for v in [votes[(a, b)]] if (a, b) not in met]
     over = z + pack.foot - his(pack.foot_xy)
     stood = np.where(np.isfinite(over), over, z + pack.foot - np.asarray(
         dem.z_many(*pack.foot_xy.T), float) if n else 0.0) < _STANDS_M
+    # (he shaped none under the foot: what he placed the model over the ground at)
+    over = np.where(np.isfinite(over) | pack.fixed, over, pack.foot + pack.over)
     group = _gather(pack, parts, z, stood, stands, own, isle, feet, ties, rides)
     ground, ties = _numbered(ground, pack, z, how, over, own, isle, group, ties, rides, stands)
-    unknown = _unknown(pack, votes, z, group, here)
-    ground = _dc.replace(ground, unknown=tuple(unknown))
+    ground = _dc.replace(ground, unknown=tuple(
+        Placed(d, tuple(r), os.path.basename(f[0]), lat, lon, xy, round(float(here[k]), 3),
+               float(pack.foot[k]), float(pack.size[k]), tuple(map(float, pack.foot_xy[k])),
+               float("nan"), False, float(pack.over[k]), "unknown", -1)
+        for k in sorted(asked[np.isnan(z[asked])], key=lambda k: -pack.size[k])
+        for d, r, f, lat, lon, xy in [pack.rows[k]]))
     return ground, _said(ground, len(own) and int(isle.max()) + 1, feet, loops, pack,
                          (t1 - t0, time.perf_counter() - t1))
 
@@ -617,10 +823,11 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, own, isle, feet, ties,
         for i in on:
             one.union(k, n + i)
     root = np.array([one.find(k) for k in range(len(one.p))], int)
-    # a group is one that has ground of his or a fixed model of his
+    # a group is one that has ground of his, a fixed model of his or a joint
     has = np.zeros(len(root), bool)
     has[root[n:]] = True
     has[root[:n][pack.fixed & stands]] = True
+    has[root[[t.a for t in ties]]] = True
     out = np.where(has[root], root, -1)
     out[:n][~stands] = -1
     # (what rides: the largest contact first, and what rides on a rider after)
@@ -686,7 +893,7 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, own, isle, group, ties,
                              tuple(map(float, pack.foot_xy[k])), float(over[k]),
                              bool(pack.fixed[k]), 0.0 if pack.fixed[k] else float(pack.over[k]),
                              "fixed" if pack.fixed[k] else
-                             "fit" if k in how else "his ground", ids[int(group[k])]))
+                             how.get(k, "his ground"), ids[int(group[k])]))
     ties = [t for t in ties if t.a in index and t.b in index] + [
         Tie(a, b, "ride", v[1][:2], v[1][2], v[0]) for (a, b), v in rides.items()
         if a in index and b in index and group[a] == group[b]
@@ -713,18 +920,6 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, own, isle, group, ties,
                        ties=tuple(ties)), ties
 
 
-def _unknown(pack: _Pack, votes, z, group, here) -> list[Placed]:
-    """The models of unknown height that meet a model of a group in plan,
-    largest first."""
-    at = {a for (a, b) in votes if np.isnan(z[a]) and group[b] >= 0} | {
-        b for (a, b) in votes if np.isnan(z[b]) and group[a] >= 0}
-    return [Placed(d, tuple(r), os.path.basename(f[0]), lat, lon, xy, round(float(here[k]), 3),
-                   float(pack.foot[k]), float(pack.size[k]), tuple(map(float, pack.foot_xy[k])),
-                   float("nan"), False, float(pack.over[k]), "unknown", -1)
-            for k in sorted(at, key=lambda k: -pack.size[k])
-            for d, r, f, lat, lon, xy in [pack.rows[k]]]
-
-
 def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, took) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
     kinds: dict[str, int] = {}
@@ -743,9 +938,9 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, took) -> tuple[s
             f"{kinds.get('ride', 0)} loose one(s) ride ({took[0]:.1f} s read, "
             f"{took[1]:.1f} s links)",
             *(f"authored_height_disputed: {pack.rows[a][2][0]} and {pack.rows[b][2][0]} at "
-              f"{pack.rows[a][3]:.6f},{pack.rows[a][4]:.6f}: two chains of joints differ by "
+              f"{pack.rows[a][3]:.6f},{pack.rows[a][4]:.6f}: drawn with models that differ by "
               f"{d:+.2f} m, the larger contact taken" for a, b, d in loops),
-            *((f"authored_height_unknown: {len(ground.unknown)} model(s) that meet a group stand "
-               f"on our ground, their height over his unknown: " + "; ".join(
+            *((f"{len(ground.unknown)} model(s) near others stand on our ground alone, as "
+               f"nothing of his within {_REACH_M:.0f} m says how high: " + "; ".join(
                    f"{p.name} {p.size:.0f} m at {p.lat:.6f},{p.lon:.6f}"
                    for p in ground.unknown[:40]),) if ground.unknown else ()))

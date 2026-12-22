@@ -23,10 +23,14 @@ FENCE = [(-1, 5, 61, 5.05, 1.5, "walls")]
 
 
 class Dem:
-    """Our survey lies at 97 m, 3 m under the west island."""
+    """Our survey lies at 97 m, 3 m under the west island; ``step`` higher
+    west of 199."""
+
+    def __init__(self, step=0.0):
+        self.step = step
 
     def z_many(self, x, _y):
-        return np.full(np.shape(x), 97.0)
+        return 97.0 + self.step * (np.asarray(x) < 199.0)
 
 
 def pad(n, x, z):
@@ -34,7 +38,8 @@ def pad(n, x, z):
     return Shape("pad", 0, n, tuple(q.exterior.coords[:-1]), (z,) * 4, author_shape=n, cls="pad")
 
 
-def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, **models):
+def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, dem=None,
+          **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
     for name, slabs in models.items():
@@ -47,7 +52,8 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
     ground = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     got, lines = AL.grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
-                            lambda lon, lat: (lon, lat), Dem(), LAW, workers=1)
+                            lambda lon, lat: (lon, lat), dem or Dem(), LAW,
+                            workers=1)
     return got, lines, text
 
 
@@ -118,34 +124,62 @@ def test_a_model_over_the_ground_takes_his_height(tmp_path):
     assert seats == {0: 100.0, 1: 104.5}
 
 
-def test_a_section_off_his_ground_is_fitted_to_the_one_it_touches(tmp_path):
-    """Three sections of a track end to end, the first fixed at 110 m: the
-    survey under the others says 97, the joints say 110."""
-    rib = [(0, 0, 30, 6, h) for h in (0.0, 0.7, 2.9, 3.3, 5.8, 6.1)] + [(0, 0, 30, 6, 7.0, "walls")]
+#: a section of a track, 30 m long: its faces fit another's at one height only
+RIB = [(0, 0, 30, 6, h) for h in (0.0, 0.7, 2.9, 3.3, 5.8, 6.1)] + [(0, 0, 30, 6, 7.0, "walls")]
+#: plain walls round one floor, 40 m long: they fit others at many heights
+BLOCK = [(0, 0, 40, 40, 8.0, "walls"), (0, 0, 40, 40, 4.0), (0, 0, 40, 40, 8.0)]
+
+
+def test_a_chain_of_three_behind_one_known_follows_it(tmp_path):
+    """Four sections of a track end to end, the first fixed at 110 m: the
+    survey under the others says 97, their rows 0 to 6 m over the ground, and
+    the joints 110, for those that meet no known one too."""
     got, lines, _t = world(tmp_path, [
         ("track", 10, 200, 110.0, True), ("track", 40, 200, 6.0, False),
-        ("track", 70, 200, 4.0, False)], track=rib)
-    assert [(p.how, p.z) for p in got.placed] == [
-        ("fixed", 110.0), ("fit", pytest.approx(110.0, abs=0.03)),
-        ("fit", pytest.approx(110.0, abs=0.03))]
+        ("track", 70, 200, 4.0, False), ("track", 100, 200, 0.0, False)], track=RIB)
+    assert [p.how for p in got.placed] == ["fixed"] + 3 * ["drawn with"]
+    assert [p.z for p in got.placed] == [pytest.approx(110.0, abs=0.01)] * 4
     assert len(set(groups(got))) == 1 and got.unknown == () and len(lines) == 1
 
 
-def test_an_unclear_height_stays_on_our_ground_and_is_listed(tmp_path):
-    """Plain walls fit at any height: nothing is guessed."""
-    wall = [(0, 0, 30, 6, 30.0, "walls")]
+def test_on_two_levels_each_model_stands_on_its_own(tmp_path):
+    """A pier on the apron (106 m) and a garage on the road (100 m) meet: he
+    states both levels near both, and our survey lies 3 m under each.  Their
+    floors would fit at one height.  No model of his height meets them: the
+    joint alone makes them a group."""
+    got, _l, _t = world(tmp_path, [
+        ("pier", 158, 200, 0.0, False), ("block", 200, 200, 0.0, False),
+        ("hall", 138, 250, 106.0, True), ("hall", 240, 250, 100.0, True)],
+        dem=Dem(step=6.0), isles=((0, 0.0, 106.0),), block=BLOCK, hall=HALL,
+        pier=[*BLOCK, (38, 0, 42, 40, 1.0)])
+    pier, garage = sorted((p for p in got.placed if not p.fixed), key=lambda p: p.lon)
+    assert (pier.how, pier.z) == ("his level", 106.0)
+    assert (garage.how, garage.z) == ("his level", 100.0)
+    assert pier.group == garage.group                       # (they touch: one group)
+
+
+def test_no_level_of_his_near_leaves_a_model_on_our_ground(tmp_path):
+    """Two blocks side by side far from all he states: listed, and no error."""
     got, lines, _t = world(tmp_path, [
-        ("wall", 10, 200, 100.0, True), ("tilt", 40, 200, 0.0, False)], wall=wall,
-        tilt=[(0, 0, 30, 6, 11.0, "walls")])
-    assert [p.name for p in got.unknown] == ["tilt.obj"] and got.objects[NAME].joined == {}
-    assert "authored_height_unknown: 1 model(s)" in lines[-1]
+        ("hall", 10, 10, 100.0, True), ("block", 1000, 200, 0.0, False),
+        ("block", 1040, 200, 0.0, False)], block=BLOCK, hall=HALL)
+    assert [p.name for p in got.unknown] == ["block.obj"] * 2 and got.objects[NAME].joined == {}
+    assert "2 model(s) near others stand on our ground alone" in lines[-1]
+
+
+def test_cars_over_the_ground_join_nothing(tmp_path):
+    """Two halls and a car that touches both: it rides, and binds neither."""
+    car = [(0, 0, 5, 2, 1.5, "walls"), (0, 0, 5, 2, 0.1), (0, 0, 5, 2, 1.5)]
+    got, lines, _t = world(tmp_path, [
+        ("hall", 10, 200, 100.0, True), ("hall", 35, 200, 100.0, True),
+        ("car", 30, 205, 0.0, False)], isles=(), hall=HALL, car=car)
+    assert len(set(groups(got))) == 2 and got.unknown == () and got.ties == () and len(lines) == 1
 
 
 def test_two_chains_that_disagree_are_noted(tmp_path):
-    rib = [(0, 0, 30, 6, h) for h in (0.0, 0.7, 2.9, 3.3, 5.8, 6.1)] + [(0, 0, 30, 6, 7.0, "walls")]
     got, lines, _t = world(tmp_path, [
         ("track", 10, 200, 110.0, True), ("track", 40, 200, 6.0, False),
-        ("track", 70, 200, 110.4, True)], track=rib)
+        ("track", 70, 200, 110.4, True)], track=RIB)
     assert any("authored_height_disputed" in q for q in lines)
     assert got.placed[1].z in (pytest.approx(110.0, abs=0.03), pytest.approx(110.4, abs=0.03))
 

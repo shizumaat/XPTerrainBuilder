@@ -2,12 +2,14 @@
 2026-12-21c): made-up models in made-up dumps."""
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import undersides_of, with_pads
-from auto_patch_v2.geom.authored_ground import Ground, Shape
+from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 
 
 def model(path, *slabs, lod=None):
@@ -236,3 +238,45 @@ def test_a_floor_on_two_patches_is_one_pad(tmp_path):
                    split=[(0, 0, 20, 20, 0.0), (40, 0, 60, 20, 0.0)])
     (a,) = got
     assert a.stands.area == pytest.approx(800.0, rel=0.2) and a.level == 90.0
+
+
+def _held(*heights, how):
+    """No ground of his, and halls side by side at ``(height, group)``."""
+    return dataclasses.replace(his(), placed=tuple(
+        Placed("a", (k,), "hall.obj", 0.0, 0.0, (40.0 * k, 0.0), z, 0.0, 45.0, (40.0 * k, 0.0),
+               0.0, False, 0.0, how, group) for k, (z, group) in enumerate(heights)))
+
+
+def test_two_buildings_wall_to_wall_on_two_levels_have_a_pad_each(tmp_path):
+    """A pier at his apron and a garage at his road, wall to wall, are one
+    patch of the grid: each has a pad at its own level, none over another, and
+    so has the hall of another structure beside them."""
+    rows = [("hall", 40 * k, 0, None) for k in range(3)]
+    g, got = areas(tmp_path, rows, _held((106.0, 1), (100.0, 1), (100.0, 2), how="his ground"),
+                   hall=HALL)
+    assert sorted((a.level, a.structure) for a in got) == [(100.0, 1), (100.0, 2), (106.0, 1)]
+    assert [a.stands.area for a in got] == pytest.approx([800.0] * 3, rel=0.15)
+    flat = with_pads(g, got, Dem())
+    assert [p["clash"] for p in flat.pads] == [0.0] * 3
+
+
+def test_a_pad_round_another_leaves_it_its_ground(tmp_path):
+    """A hall in the court of another, 6 m under it: the outer pad has a hole
+    there (a shape has one ring: it is cut in two), no pad lies over another."""
+    ring = [(0, 0, 60, 10, 0.0), (0, 50, 60, 60, 0.0), (0, 10, 10, 50, 0.0), (50, 10, 60, 50, 0.0)]
+    rows = [("ring", 0, 0, None), ("mid", 20, -20, None)]
+    g, got = areas(tmp_path, rows, _held((106.0, 1), (100.0, 1), how="his ground"),
+                   ring=ring, mid=[(0, 0, 20, 20, 0.0)])
+    flat = with_pads(g, got, Dem())
+    assert sorted(p["level"] for p in flat.pads) == [100.0, 106.0]
+    assert [p["clash"] for p in flat.pads] == [0.0, 0.0]
+
+
+def test_a_group_with_no_height_of_his_stands_on_a_pad_of_ours(tmp_path):
+    """Two halls whose height was only found, on one level: nothing of his
+    says it, so their pad is ours, at the level of what it fronts; found on
+    two levels, each keeps its own."""
+    rows = [("hall", 0, 0, None), ("hall", 40, 0, None)]
+    one = areas(tmp_path, rows, _held((100.0, 1), (100.0, 1), how="his level"), hall=HALL)[1]
+    two = areas(tmp_path, rows, _held((106.0, 1), (100.0, 1), how="his level"), hall=HALL)[1]
+    assert [a.level for a in one] == [None] and sorted(a.level for a in two) == [100.0, 106.0]

@@ -79,7 +79,9 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     hangars and garages 1.5 km apart, 8 m under their ground).  A patch's level
     is the one a model of it moves at with a group (``airport/authored_links``;
     with two it is parted, :func:`_by_level`; a group on one level that has no
-    height of his is parted from the others and says none), else his ground within ``reach``
+    height of his says none, but where it shares a patch with one that has:
+    MEASURED KPHX's fire station, found 4.7 m over the road level, stood on
+    the pad of the garages there), else his ground within ``reach``
     (the object pad) of its faces at the level."""
     own = ground.plan
     shapely.prepare(own)
@@ -101,7 +103,10 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     fl = on & (pts[:, 3] == _UP)
     lab, n = _one_plan(lab, n, of[fl], i[fl], j[fl])
     unsaid = np.isin(held[:, 1], list(free))
-    lab, n = _by_level(lab, n, _levels(held, unsaid)[of], on, pts[:, 2], i, j)
+    his = on & (np.isfinite(held[:, 0]) & ~unsaid)[of]
+    beside = np.isin(lab[i, j], np.setdiff1d(lab[i[his], j[his]], 0))
+    held[unsaid & ~np.isin(held[:, 1], held[of[on & beside], 1])] = np.nan, _NONE
+    lab, n = _by_level(lab, n, _levels(held)[of], on, pts[:, 2], i, j)
     # each model belongs to the patch most of it stands on, one that stands on
     # none (a deck, a track) to itself
     home = n + 1 + np.arange(len(origins))
@@ -135,10 +140,8 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         at = _level(seam, mine) if k <= n else (None, 0, ())
         known = mine[np.isfinite(held[of[mine], 0])]
         if k <= n and len(known):
-            most = np.bincount(of[known]).argmax()
-            if not unsaid[most]:
-                h, whose = map(float, held[most])
-                at = round(h, 3), int(whose), at[2] or (1.0, len(known), h, h)
+            h, whose = map(float, held[np.bincount(of[known]).argmax()])
+            at = round(h, 3), int(whose), at[2] or (1.0, len(known), h, h)
         out.append(Area(_plan(here, corner), origins[home == k], tuple(
             (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at))
@@ -160,13 +163,11 @@ def _one_plan(lab: np.ndarray, n: int, of, i, j) -> tuple[np.ndarray, int]:
     return to[lab], int(to.max())
 
 
-def _levels(held: np.ndarray, unsaid: np.ndarray) -> np.ndarray:
+def _levels(held: np.ndarray) -> np.ndarray:
     """Per model of ``held`` (level, structure) the number of its level: the
-    models of one structure at one height share it, and so do all ``unsaid``
-    ones (their height was only found: their pad is ours, and is no pad of
-    his); 0: no level of its own."""
-    out = np.where(unsaid, len(held) + 1, 0)
-    known = np.flatnonzero(np.isfinite(held[:, 0]) & ~unsaid)
+    models of one structure at one height share it; 0: no level of its own."""
+    out = np.zeros(len(held), int)
+    known = np.flatnonzero(np.isfinite(held[:, 0]))
     if len(known):
         known = known[np.lexsort(held[known].T)]
         z, whose = held[known].T

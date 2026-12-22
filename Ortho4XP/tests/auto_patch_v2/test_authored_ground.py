@@ -630,17 +630,60 @@ def test_the_terrain_fit_reads_no_floor():
     from types import SimpleNamespace as N
 
     from auto_patch_v2.constraints.authored_ground import _terrain
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
     from auto_patch_v2.law import Law
-    pad = shapely.box(0, 0, 100, 100).difference(shapely.box(40, 40, 60, 60))
-    shapes = (N(kind="pad", derived=False, structure=1, z=(10.0,), polygon=pad,
-                at=lambda xy: np.full(len(xy), 10.0)),
-              N(kind="floor", derived=False, structure=1, z=(4.0,),
-                polygon=shapely.box(40, 40, 60, 60), at=lambda xy: np.full(len(xy), 4.0)),
-              N(kind="wall", derived=False, structure=1, z=(10.0,),
-                line=shapely.box(40, 40, 60, 60).exterior))
+
+    def ring(q):
+        return tuple(q.exterior.coords[:-1])
+    pad, pit = shapely.box(0, 0, 100, 100), shapely.box(40, 40, 60, 60)
+    pads = shapely.get_parts(shapely.constrained_delaunay_triangles(pad.difference(pit)))
+    shapes = (*(Shape("pad", 1, k, ring(p), (10.0,) * 3) for k, p in enumerate(pads)),
+              Shape("floor", 1, 90, ring(pit), (4.0,) * 4),
+              Shape("wall", 1, 91, ring(pit), (10.0,) * 4, (4.0,) * 4))
     ground = N(dem=N(z_many=lambda x, y: np.full(np.shape(x), 11.0)))
-    fit = _terrain(N(shapes=shapes), Law.for_airport(ICAO), ground)
-    assert fit == {1: pytest.approx(1.0)}
+    fit = _terrain(Ground("", "", "", shapes, {}), Law.for_airport(ICAO), ground)
+    assert fit == {1: (pytest.approx(1.0), pytest.approx(0.0))}
+
+
+@pytest.mark.parametrize("slope,seated", [(0.0, True), (0.08, False)])
+def test_a_group_a_storey_off_moves_only_where_its_edge_agrees(slope, seated):
+    """SPEC.md 2.2 by groups: three pads fit the survey 0.2 m up and set the
+    rest; a fourth reads 5 m up all round (it is seated there), or 3 to 7 m
+    along one bank (it moves as the rest, and is named)."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints.authored_ground import _seated
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    pads = tuple(Shape("pad", k, k, tuple(shapely.box(100.0 * k, 0, 100.0 * k + 50, 50)
+                                          .exterior.coords[:-1]), (10.0,) * 4) for k in range(4))
+    dem = N(z_many=lambda x, y: 10.2 + (np.asarray(x) >= 290.0) * (
+        4.8 + slope * (np.asarray(x) - 325.0)))
+    fit, kept = _seated(Ground("", "", "", pads, {}, outlines=()), Law.for_airport(ICAO), N(dem=dem))
+    assert [fit[k] for k in range(3)] == [pytest.approx(0.2)] * 3
+    assert fit[3] == pytest.approx(5.0 if seated else 0.2)
+    assert [k[0] for k in kept] == ([] if seated else [3])
+
+
+def test_a_model_alone_stands_on_the_ground_it_stood_on():
+    """A fixed model in no group with ground of his: the fit reads where its
+    foot stood on his ground; one that hung in the air says nothing and moves
+    as the rest."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints.authored_ground import _seated
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+    from auto_patch_v2.law import Law
+    pad = Shape("pad", 0, 0, tuple(shapely.box(0, 0, 50, 50).exterior.coords[:-1]), (10.0,) * 4)
+
+    def lamp(k, over):
+        return Placed("d", (k,), "lamp.obj", 0.0, 0.0, (200.0, 0.0), 10.5 + over, -0.5, 2.0,
+                      (200.0, 0.0), over, True, 0.0, "fixed", k)
+    g = Ground("", "", "", (pad,), {}, outlines=(), placed=(lamp(1, 0.0), lamp(2, 8.0)))
+    dem = N(z_many=lambda x, y: 10.2 + 0.6 * (np.asarray(x) > 100.0))
+    fit, _kept = _seated(g, Law.for_airport(ICAO), N(dem=dem))
+    assert fit[0] == pytest.approx(0.2) and fit[1] == pytest.approx(0.8)
+    assert fit[2] == pytest.approx(0.2)
 
 
 def test_a_vertex_beside_a_steep_strip_reads_the_strips_own_height():

@@ -48,7 +48,7 @@ airport, in parallel, only before an app goes to the owner (RULINGS
 
 | # | Invariant | Bar | Instrument |
 |---|---|---|---|
-| C1 | No group comes apart | 0 hard lines | `tools/harness/group_integrity.py` G0-G4, G8, G9 |
+| C1 | No group comes apart | 0 hard lines | `tools/harness/group_integrity.py` G0-G4, G8, G9; G10 for a pack that ships its own ground (his connections, RULINGS 2026-12-22b to 22f; on a replay too) |
 | C2 | No piece more than one storey (3 m) from where the pack puts it without a second witness | 0 | `group_integrity.py` G5 |
 | C3 | Floor contact on its pad or pavement | <= 0.05 m on pavement, <= 0.5 m on a pad or ground | observer / `drawn_gate.py` per group, every group (TO EXTEND: today named sites only) |
 | C4 | Bridge, tunnel and rail ends meet their way | <= 0.05 m step at each end; a rigid bridge deck's corner <= 0.08 m where the read proves the way's own slope along that end is the cause (no height of the deck keeps the end within 0.05 m; RULINGS 2026-12-19b) | bridges: `drawn_gate.py` layer `bridge_ends` (`drawn_deck_trench.bridge_end_rows`); tunnel and rail ends TO BUILD |

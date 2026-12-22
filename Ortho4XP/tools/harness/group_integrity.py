@@ -58,9 +58,8 @@ Lines (hard unless marked):
   else as the rebake plan states it; one the plan leaves over the ground stands
   on OUR SOLVED ground at its origin.  Runs on a replay's ``--emit`` folder.
 * ``G11`` feet (LISTED) -- the same models' lowest points over our solved
-  ground, less what they stood over his (his none: as they stand, floating
-  only): over :data:`FOOT_M`, floating and
-  sunk.
+  ground, less what they stood over his: over :data:`FOOT_M`, floating and
+  sunk.  Where he shaped none the model is counted ``not_read``.
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
@@ -351,17 +350,16 @@ def _g10_g11(pr: Products) -> tuple:
     steep = [r for r in pr.authored["ramps"] if "cap" in r and r["length"] > 0.0
              and abs(r["grade"] + r["moved"] / r["length"]) > r["cap"] + LINK_M / r["length"]]
     bad = sorted(open_ + split, key=lambda w: -abs(w["gap_m"]))
-    foot = [(round(s[0] + m["foot"] - m["ours"] - (m["over_his"] or 0.0), 2), m["name"],
-             f"{m['lat']},{m['lon']}", m["over_his"] is None)
-            for m, s in zip(models, seats, strict=True) if m["ours"] is not None]
-    # (over ground he shaped nowhere: a wall's foot goes down as far as he drew it)
-    off = sorted((f for f in foot if f[0] > FOOT_M or f[0] < -FOOT_M and not f[3]),
-                 key=lambda f: -abs(f[0]))
+    foot = [(round(s[0] + m["foot"] - m["ours"] - m["over_his"], 2), m["name"],
+             f"{m['lat']},{m['lon']}") for m, s in zip(models, seats, strict=True)
+            if None not in (m["ours"], m["over_his"])]
+    off = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
     return ({"n": len(open_) + len(split) + len(steep), "measured": True,
              "links": len(pr.authored["links"]), "open": len(open_), "split_models": len(split),
              "ramps": sum("cap" in r for r in pr.authored["ramps"]), "steep": len(steep),
              "height_unknown": len(pr.authored["height_unknown"]), "worst": bad + steep},
             {"n": len(off), "measured": True, "feet": len(foot),
+             "not_read": len(models) - len(foot),
              "floating": sum(f[0] > 0 for f in off), "sunk": sum(f[0] < 0 for f in off),
              "listed": off})
 

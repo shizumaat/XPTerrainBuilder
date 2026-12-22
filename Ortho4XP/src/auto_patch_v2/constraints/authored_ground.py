@@ -492,7 +492,8 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     structure that would move over a storey more than the rest do and whose
     edge does not agree with itself on it: the survey there is a cut, a bank
     or a building's, no level of its ground.  It moves as the rest,
-    ``(structure, metres not moved, x, y)``."""
+    ``(structure, metres not moved, x, y)``; so does one that nothing can be
+    read of."""
     fit = _terrain(g, law, airport)
     land = {s.structure for s in g.ground()}
     if not land or g.outlines is None:
@@ -501,21 +502,23 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     agree = float(law.tables.emit.terrace.pad_terrace_floor_m)
     kept = [k for k, (m, spread) in fit.items() if abs(m - rest) > storey_m(law) and (
         k not in land or spread > agree)]
+    lost = {k for k, (_m, spread) in fit.items() if math.isinf(spread)}
+    kept = [k for k in kept if k not in lost]
     where = {p.group: p.xy for p in g.placed} | {
         s.structure: s.polygon.representative_point().coords[0] for s in g.ground()}
-    return ({k: rest if k in kept else m for k, (m, _s) in fit.items()},
+    return ({k: rest if k in lost or k in kept else m for k, (m, _s) in fit.items()},
             [(k, round(fit[k][0] - rest, 2), *map(float, where[k])) for k in kept])
 
 
 def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     """Per structure ``(median, spread p10 to p90)`` of DEM minus authored
-    height where its ground
-    meets the surroundings at its own level: the pads' outline where no floor,
-    deck or wall lies beside it, and its airside contacts; with none, its road
-    contacts; with none, its wall tops; with none, its floors.  Never a cut's
-    floor nor a wall's low side else: a cut lies under the terrain on purpose
-    (master 2026-12-20).  One of
-    models alone: where they stand, his ground there or their lowest point."""
+    height where its ground meets the surroundings at its own level: the
+    outline of its pads, ramps and roads where nothing of his lies beside it,
+    and its airside contacts; with none, its road contacts; with none, its wall
+    tops; with none, its floors.  Never a cut's floor nor a wall's low side
+    else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
+    models alone: where they stand, his ground there or their lowest point.
+    The spread is infinite where nothing could be read."""
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     gap = NEAR_M
     pad_floor = float(law.tables.emit.terrace.pad_terrace_floor_m)

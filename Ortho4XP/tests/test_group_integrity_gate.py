@@ -175,7 +175,8 @@ def test_g10_every_link_of_the_author_s_stays_as_he_set_it(tmp_path):
     g10 = c["lines"]["G10"]
     assert (g10["n"], g10["links"]) == (0, 1) and "G10" not in c["fail"]
     g11 = c["lines"]["G11"]
-    assert (g11["feet"], g11["floating"], g11["sunk"]) == (2, 0, 1)      # over: 100.6 - 100.1 - 1.0
+    # one read, sunk (100.6 - 100.1 - 1.0); the section stands where he shaped no ground
+    assert (g11["feet"], g11["not_read"], g11["floating"], g11["sunk"]) == (1, 1, 0, 1)
 
 
 @pytest.mark.parametrize("bad,gap", [({"joined": False}, 2.4), ({"one": False}, 0.6),

@@ -398,3 +398,7 @@ are pinned, by ref, whatever the role.
 - **Refuted, deleted**: keeping a cut because a model with no outline in the file stands on it. The model then
   took its level from the top of his sloping cut (KPHX 33.43457,-111.9981: 3,340 m2 of pads under 22 models
   went from 338.2 to 342.6 m, the apron beside them at 338). Such a cut is dropped today.
+- **Open, measured on the replays of 1401e0e96** (KMRY / KPHX / KDFW): 76 / 61 / 75 % of his kept ramp area is
+  drawn within 0.05 m of his height. The rest: aircraft pavement over it (10 / 0 / 12 %); a kept shape whose map
+  vertices are all shared with aircraft pavement holds no pin (`_under_decks`, KMRY 36.591751,-121.855465, up to
+  1.6 m); a curved ramp has no map vertex inside it (KPHX 33.431385,-112.036753, up to 0.4 m).

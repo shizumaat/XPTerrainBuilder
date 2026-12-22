@@ -723,6 +723,8 @@ def _points_under(plans, tree, void, level: float) -> list[tuple[int, list]]:
     """``(face, points)``: the corners of the file where a face, its strip
     taken off, still touches one standing more than ``level`` over it.  One vertex cannot be both
     heights: the lower face stood up to 4.4 m high there."""
+    if not plans:       # (none of his ground is kept)
+        return []
     pts = shapely.points(np.unique(np.concatenate(
         [shapely.get_coordinates(q) for _s, _k, q in plans]), axis=0))
     ip, jf = tree.query(pts, predicate="dwithin", distance=_SAME_M)

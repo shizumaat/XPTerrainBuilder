@@ -67,11 +67,6 @@ from auto_patch_v2.solve.pin_yield import row_vertices, stage1_read_pins
 from test_roadrows143 import (RIBBON_ABOVE_M, _airport, _cells, _road_vertices,
                              law)  # noqa: F401  (fixture + fixture geometry)
 
-#: the generators whose rows are the ruling's own list, plus every other
-#: generator that can foot a row on a road vertex: the twin asks the ROW's
-#: feet, not a generator allow-list (that is the point of the one site)
-_RULED_GENS = ("roads", "road_ramp", "transverse", "pavement_ceiling",
-               "pavement_road_cap")
 
 
 def _build(law, *, with_road: bool):
@@ -196,18 +191,20 @@ def test_no_road_footed_row_reaches_stage_one(law, arm):  # noqa: F811
 def test_the_old_law_let_those_rows_in(law, arm):  # noqa: F811
     """The counterfactual that makes the twin a measurement: with the
     register emptied — stage 1's law before the ruling — road-footed rows
-    DO reach stage 1 through the pin."""
+    DO reach stage 1's assembly through the pin.  Every one of them stands
+    on the pinned kerb alone, so since lane lfloor (a row with no unknown
+    left is not written, ``solve/design_assemble``) they are counted in
+    ``no_unknown_rows`` instead of written."""
     pm, airport, _air, _weld, kerb = arm
     ribbon, _z0 = _ribbon_z(law, pm, airport, kerb)
     before = _arm_law(law, ())
     pm_j, cs = _generate(pm, before, airport, {v: ribbon for v in kerb})
-    drop, _rep, base = _stage_one_rows(pm_j, cs, before)
+    drop, rep, base = _stage_one_rows(pm_j, cs, before)
     assert not set(kerb) & drop
     offenders = [r for _t_, _hi, r in base.one
                  if set(row_vertices(r)) & set(kerb)]
-    assert offenders, "the fixture reproduces the defect under the old law"
-    assert {r.source.generator for r in offenders} <= set(_RULED_GENS), \
-        sorted({r.source.generator for r in offenders})
+    assert offenders == [], offenders
+    assert rep.no_unknown_rows > 0, "the fixture reproduces the rows under the old law"
 
 
 def test_road_ramps_own_rows_leave_stage_one_too(law, arm):  # noqa: F811
@@ -223,6 +220,9 @@ def test_road_ramps_own_rows_leave_stage_one_too(law, arm):  # noqa: F811
     ceiling``, which is the class ``[design]``'s own note records as the
     WORST row of HECA's whole airside set (0.1794 m on a pinned service-road
     vertex at 30.13717041421, 31.4124359031).  Under the ruling: 0.
+    Since lane lfloor they have no unknown left and are counted, not
+    written, under the old law too (14 constant sides in all); under the
+    ruling they are foreign and never reach the assembly (6 left, no road's).
     """
     pm, airport, _air, _weld, kerb = arm
     ribbon, z_nopin = _ribbon_z(law, pm, airport, kerb)
@@ -234,15 +234,15 @@ def test_road_ramps_own_rows_leave_stage_one_too(law, arm):  # noqa: F811
         heads = {D.ruling_head(r) for r in cs.rows()
                  if r.source.generator == RAMP_GEN}
         assert _RAMP_CEILING_HEAD in heads, sorted(heads)
-        _drop, _rep, base = _stage_one_rows(pm_j, cs, lw)
+        _drop, rep, base = _stage_one_rows(pm_j, cs, lw)
         return [(r.source.generator, D.ruling_head(r))
                 for _t_, _hi, r in base.one
-                if set(row_vertices(r)) & set(kerb)]
+                if set(row_vertices(r)) & set(kerb)], rep.no_unknown_rows
 
-    before = _rows(_arm_law(law, ()))
-    assert (RAMP_GEN, _RAMP_CEILING_HEAD) in before, before
-    assert len(before) == 6, before
-    assert _rows(law) == []
+    before, n_before = _rows(_arm_law(law, ()))
+    assert before == [] and n_before == 14, (before, n_before)
+    after, n_after = _rows(law)
+    assert after == [] and n_after == n_before - 8, (after, n_after)
 
 
 _RAMP_CEILING_HEAD = "roads.groundside_road ramp ceiling"

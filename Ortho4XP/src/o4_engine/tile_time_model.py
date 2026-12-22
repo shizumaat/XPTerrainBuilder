@@ -931,10 +931,10 @@ def planned_airports(lat: int, lon: int, only=None):
     again; pricing those as free kept the bar still for KDEN's 22 min.
     An airport that turns out current only makes the bar move faster.
     ``only``: the airports the user chose for the tile
-    (``O4_Airport_Modes.detail_airports``) — exactly those, whatever
-    earlier builds solved."""
+    (``O4_Airport_Modes.detail_airports``) — exactly those that lie on it,
+    whatever earlier builds solved."""
     if only is not None:
-        return dict.fromkeys(sorted(only))
+        return dict.fromkeys(sorted(_on_tile(only, (lat, lon))))
     try:
         seen, known = {}, False
         vector = [r for r in _load_tile_records(lat, lon)
@@ -947,6 +947,25 @@ def planned_airports(lat: int, lon: int, only=None):
         return seen if known else None
     except Exception:
         return None
+
+
+def _on_tile(codes, tile):
+    """``codes`` without those the airport index places on other tiles only:
+    a tile with none of its own airports checked names another tile's
+    (``detail_airports.tile_choice``), and that one is priced there."""
+    try:
+        import O4_Airport_Batch as APTBATCH
+        import O4_Airport_Index as AIRPORT_INDEX
+        import O4_File_Names as FNAMES
+
+        elsewhere = {
+            str(e.code).upper() for e in AIRPORT_INDEX.load_index_cached(
+                FNAMES.airport_index_cache())
+            if str(e.code).upper() in codes and tuple(tile) not in
+            APTBATCH.airport_tiles(e.lat, e.lon, e.extent)}
+    except Exception:
+        return codes
+    return set(codes) - elsewhere
 
 
 def tile_records(lat: int, lon: int) -> list:

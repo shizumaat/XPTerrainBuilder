@@ -276,6 +276,44 @@ def test_a_chosen_list_is_the_plan(stores):
     assert TTM.planned_airports(33, -85, {"KPDK"}) == {"KPDK": None}
 
 
+def _index(tmp_path, monkeypatch, *rows):
+    """An airport index of ``rows`` (code, lat, lon)."""
+    import O4_Airport_Index as INDEX
+    import O4_File_Names as FNAMES
+
+    path = str(tmp_path / "index.tsv")
+    INDEX.build_index([], path)
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        for (code, lat, lon) in rows:
+            handle.write("\t".join(
+                [code, code, "", "", str(lat), str(lon), "icao_airport"]
+                + [str(lat), str(lon)] * 2 + ["3000", "0"]) + "\n")
+    monkeypatch.setattr(FNAMES, "airport_index_cache", lambda: path)
+
+
+def test_another_tiles_airport_is_not_priced_here(stores, monkeypatch):
+    """KATL checked on +33-085, nothing on +33-084: the second tile names
+    KATL so that nothing on it is graded, and must not count its time."""
+    from o4_engine.detail_airports import tile_choice
+
+    _index(stores, monkeypatch, ("KATL", 33.63, -84.43), ("KAHN", 33.94, -83.32))
+    rows = [{"icao": "KATL", "tiles": [[33, -85]], "graded": True, "default": True},
+            {"icao": "KAHN", "tiles": [[33, -84]], "graded": False, "default": True}]
+    named = {tile_choice(rows, (33, -84))}
+    assert named == {"KATL"}
+    assert TTM.planned_airports(33, -84, named) == {}
+    assert TTM.planned_airports(33, -85, named) == {"KATL": None}
+
+
+def test_the_running_bar_prices_the_chosen_airports(stores):
+    """KATL graded last time, KPDK alone chosen now."""
+    TTM.record_build(33, -85, _features(airport_seconds={"KATL": 2000.0}),
+                     {"vector": 2100.0})
+    assert set(SC.for_step((33, -85), "vector", 100.0, 0.0).airports) == {"KATL"}
+    assert set(SC.for_step((33, -85), "vector", 100.0, 0.0, {"KPDK"})
+               .airports) == {"KPDK"}
+
+
 def test_a_solve_is_priced_without_its_wait_for_the_neighbour_tile(stores):
     ATM.note_phases("KPHX", {"solve": 88.0, "wait_flight": 565.0})
     ATM.record("KPHX", 653.0, now=1.0)

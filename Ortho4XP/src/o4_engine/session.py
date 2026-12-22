@@ -2019,6 +2019,7 @@ class EngineSession:
                 # RULINGS 2026-11-18l (#2172): a custom patch new to the
                 # tile turns "Fit custom airport buildings" off; the
                 # per-build switch below (the user's confirmed "on") wins
+                import O4_Airport_Modes as MODES
                 import O4_Custom_Patches as CUSTOM_PATCHES
 
                 try:
@@ -2069,7 +2070,8 @@ class EngineSession:
                 for key, base, width in tile_plan:
                     if UI.red_flag:
                         break
-                    self._start_step((lat, lon), key, base, width)
+                    self._start_step((lat, lon), key, base, width,
+                                     MODES.detail_airports(tile))
                     if key == "vector":
                         # A build of this tile that was KILLED after it
                         # rewrote scenery packs never put them back: do
@@ -2298,7 +2300,7 @@ class EngineSession:
     # ------------------------------------------------------------------
     # Whole-tile percent/label state machine (moved from the Qt view)
     # ------------------------------------------------------------------
-    def _start_step(self, tile, key, base, width):
+    def _start_step(self, tile, key, base, width, only=None):
         self._current_step = (tile, key, base, width)
         self._autopatch_state = None
         self._autopatch_t0 = None
@@ -2308,7 +2310,7 @@ class EngineSession:
         estimate = (self._eta.estimates.get(tile, {}).get(key)
                     if self._eta else None)
         self._step_clock = STEP_CLOCK.for_step(tile, key, estimate,
-                                               time.time())
+                                               time.time(), only)
         if self._eta:
             self._eta.step_started(tile, key)
             self._eta.step_clock = self._step_clock

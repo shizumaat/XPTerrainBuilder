@@ -23,6 +23,7 @@ from ..law.tables import design as design_law, role_side
 from ..model.constraints import ConstraintSet, Diff
 from ..model.mouth_back import level_pieces
 from ..model.planar import PlanarMap
+from ..model.structures import authored_floor_of
 from .design_report import DesignReport
 from .feasibility import _carries_a_column, apron_hard_rows
 from .flex import _held_at_ref
@@ -152,6 +153,9 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # and every bending row it writes is in-stage by construction.
     sheet_faces = [f.id for f in planar.faces.values()
                    if f.role in roles
+                   # the author's ground is held at his heights, no sheet bends
+                   # over its edge (object_floor)
+                   and authored_floor_of(f.ref or "") is None
                    and (stage_roles is None or f.role in stage_roles)
                    and not (drop_f and any(
                        v in drop_f

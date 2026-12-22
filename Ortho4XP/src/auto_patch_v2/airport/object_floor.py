@@ -177,6 +177,8 @@ class ObjectFloor:
     #: than the ground behind it -- each the crest of a bank
     #: (``planar/pit_bank``); a flush or proud rim states none
     rim_banks: bool = False
+    #: ... and the width its author blends that edge over (m; 0: not stated)
+    bank_m: float = 0.0
     #: #1971 (spec interchange-levels v2 §3.1): how far the cut stands under
     #: this floor; ``None`` is the law's ``[tunnel.object] floor_clearance_m``
     #: (a floor plate kept clear, 2026-11-06d (4)); a deck stack's walls have

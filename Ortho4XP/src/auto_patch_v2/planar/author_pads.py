@@ -18,12 +18,12 @@ import dataclasses as _dc
 import shapely
 from shapely.ops import unary_union
 
+from ..airport.road_ways import ribbon_half_width_m, road_ways
 from ..geom.authored_ground import Shape
 from ..geom.parts import line_parts
 from ..law import Law
 from ..model.planar import ROAD_ROLES
 from .object_floor_cells import aircraft_pavement
-from .reach_after_pads import aircraft_ground
 
 __all__ = ["at_objects"]
 
@@ -33,7 +33,7 @@ _SAME_M = 0.1
 
 def at_objects(airport, cells, law: Law, notes: list[str]):
     """``airport``'s authored ground with the runway of ``cells`` left to us
-    (:attr:`Ground.ours`) and its contacts with our aircraft pavement and
+    (:attr:`Ground.ours`) and the aircraft pavement off his objects, and its contacts with our aircraft pavement and
     roads; a file that states no object outlines as it is."""
     g = airport.authored_ground
     if g.outlines is None:
@@ -41,16 +41,36 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
-    g = _dc.replace(g, ours=runway)
+    # his ramps and roads run on over the apron: there the pavement is ours,
+    # but at his standing objects (owner RULINGS 2026-12-21d)
+    plan = unary_union([s.polygon for s in g.ground() if s.n not in g.added])
+    near = unary_union(g.outlines).buffer(
+        float(law.tables.structures.building_pad.author_object_pad_m), quad_segs=4)
+    paved = unary_union(aircraft_pavement(airport, cells, law, plan.intersection(near))[0])
+    g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union(
+        [near, *(s.polygon for s in g.ground() if s.n in g.added)]))]))
     own = unary_union([g.own(s) for s in g.ground()])
-    paved = unary_union(aircraft_pavement(airport, cells, law, unary_union(
-        [s.polygon for s in g.ground() if s.n not in g.added]))[0])
-    if (reach := aircraft_ground(airport, law)) is not None:
-        paved = paved.intersection(reach)
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
-    at = {"airside": paved.difference(unary_union([own, runway])),
+    # (off his standing objects the pavement is ours to its edge: his ramp
+    # there takes its height, never the other way)
+    at = {"airside": paved.difference(unary_union([own, runway])).intersection(near),
           "road": roads.difference(unary_union([own, paved]))}
+    # a wall stands only where his ground does, and never across a road (one
+    # beside it is no crossing); what runs along it meets nothing of his
+    line = unary_union([s.line for s in g.of("wall")])
+    across = [ln.buffer(h, cap_style="flat").intersection(p.buffer(2.0 * h))
+              for w, ln in road_ways(airport.osm_ways)
+              for h in [ribbon_half_width_m(w.tags, law)]
+              for p in [ln.intersection(line)] if not p.is_empty]
+    no_wall = unary_union([*across, g.ours]).buffer(_SAME_M)
     n = max((s.n for s in g.shapes), default=-1)
+    walls = [_dc.replace(s, n=(n := n + 1), pts=tuple(map(tuple, xy.tolist())),
+                         z=tuple(s.at(xy).tolist()), z2=tuple(s.at(xy, second=True).tolist()))
+             for s in g.of("wall") for ln in line_parts(s.line.difference(no_wall))
+             if ln.length > 2.0 * _SAME_M for xy in [shapely.get_coordinates(ln)]]
+    g = _dc.replace(g, shapes=(*(s for s in g.shapes if s.kind != "wall"), *walls))
+    along = unary_union([s.line for s in walls]).buffer(2.0 * _SAME_M)
+    at = {k: q.difference(along) for k, q in at.items()}
     met: list[Shape] = []
     for meets, ground in at.items():
         edge = own.boundary.intersection(ground.buffer(_SAME_M))

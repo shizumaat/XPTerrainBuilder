@@ -129,7 +129,7 @@ from .outline_cells import is_addition_cell, kept_off, yield_to_gap_aprons
 from .rules import Rules, load_rules
 from .taxi_letter import letter_faces_by_neighbour, strongest_letter
 from .throat import split_throats
-from .sources import (SourceRecord, apron_union, classify_sources, network_ways,
+from .sources import (SourceRecord, aircraft_ground, apron_union, classify_sources, network_ways,
                       object_body_cuts)
 from ..geom.parts import line_parts
 
@@ -971,7 +971,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                                     fixed=[(Polygon(c.ring, c.holes), c.role) for c in cells
                                            if c.side == "airside" and c.role != "building"],
                                     letters=[c.code_letter for c in cells
-                                             if c.role in TAXI_FAMILY]))
+                                             if c.role in TAXI_FAMILY],
+                                    ground=aircraft_ground(airport, law)))
     # ── the taxiway letter where the 1202 route states none: the chains
     # were lettered by ``build_evidence``; a face no
     # lettered chain reaches takes its lettered neighbours' (master

@@ -586,16 +586,6 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
                 texts[os.path.relpath(_dsf.dsf_path_in_pack(sel.root, *_t1), sel.root)
                       .replace(os.sep, "/")] = _fh.read()
-    if ground is not None:
-        # owner RULINGS 2026-12-21d: his ground counts at his standing objects
-        _pad = law.tables.structures.building_pad
-        ground, held = _authored.at_standing_objects(
-            ground, float(_pad.author_object_pad_m),
-            float(law.tables.structures.tunnel.object.wall_sample_m),
-            float(_pad.author_furniture_m),
-            _authored.outline_rises(ground, sel.root, texts, to_xy))
-        if held:
-            print(f"[authored-ground] {icao}: {held}")
     n_fac = n_obj = n_agp = n_lot = 0
     # THE ADMISSION GATE (RULINGS 2026-09-06a): the tile DSF carries EVERY
     # airport's pavement pages; a page is this airport's only within
@@ -628,8 +618,6 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             if ground is None:
                 dumps.append((mark, got))
     buildings.extend(polys.buildings)
-    if ground is not None:
-        buildings = _authored.buildings(ground, buildings)
     dsf_pavements, pol_sheets = polys.pavements, polys.sheets
     n_fac, n_lot, n_far = polys.n_fac, polys.n_lot, polys.n_far
     window = None
@@ -848,14 +836,26 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         rep.notes.append("no elevation_root: DEM samples are NaN")
     rep.dem_provenance = dict(dem.provenance)
 
+    if ground is not None:
+        # what each of his shapes is, as he drew it (owner RULINGS 2026-12-22b),
+        # then his ground at his standing objects (2026-12-21d)
+        _pad = law.tables.structures.building_pad
+        drawn = _authored.named(ground, dem, osm_ways, law)
+        ground, held = _authored.at_standing_objects(
+            drawn, float(_pad.author_object_pad_m),
+            float(law.tables.structures.tunnel.object.wall_sample_m),
+            float(_pad.author_furniture_m),
+            _authored.outline_rises(drawn, sel.root, texts, to_xy), osm_ways)
+        ground = _authored.walled(ground, drawn, dem, law)
+        for line in filter(None, (held, _authored.shapes_line(ground, law))):
+            print(f"[authored-ground] {icao}: {line}")
     if ground is not None and ground.outlines is not None:
         # models he shaped no ground for: a pad of ours under them, and what
         # our ground stays under there (owner RULINGS 2026-12-21c)
         areas = _undersides.undersides_of(
             sel.root, texts.values(), ground, to_xy,
-            float(law.tables.structures.building_pad.author_object_pad_m))
+            float(_pad.author_object_pad_m))
         ground = _undersides.with_pads(ground, areas, dem)
-        buildings = _authored.buildings(ground, buildings)
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),
@@ -865,6 +865,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
               f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
               f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
               f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
+    if ground is not None:
+        buildings = _authored.buildings(ground, buildings)
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     airport = Airport(
         icao, apt.name, frame, apt.elevation_ft * _apt.FT_TO_M,

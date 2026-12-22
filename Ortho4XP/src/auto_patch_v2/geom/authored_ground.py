@@ -21,8 +21,10 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 
+from .rotated_rect import rectangle_axes
+
 __all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triangles",
-           "undersides"]
+           "undersides", "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -30,6 +32,15 @@ __all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triang
 NEAR_M = 0.6
 STEP_M = 0.05
 SLOPE = 0.015
+#: the role a shape's face carries, by what it is (:meth:`Ground.classes`); any
+#: other is shaped ground: a level pad, a pad of ours under his models, and his
+#: bank -- a ``graded_strip`` is flat ground beside a runway and judged as such
+ROLE_OF = {"cut": "tunnel_trench", "road strip": "service_road",
+           "ramp": "service_road", "sloped lot": "groundside_pavement"}
+PAD_ROLE = "object_pad"
+#: the grid his pieces are joined on, and the step his outlines are read at (m)
+_GRID_M = 0.01
+_RIM_STEP_M = 2.0
 
 
 def on_triangles(faces: np.ndarray, xy, tree: "shapely.STRtree | None" = None) -> np.ndarray:
@@ -93,6 +104,22 @@ class Shape:
     #: a floor the converter took from a model the pack draws as ground (a
     #: terrace; ``source: "model"``), not a shape the author made
     model: bool = False
+    #: the tool he drew it with (``flatten`` one level, ``ribbon`` a line with
+    #: a width and a height per point, ``heightmap`` a grid along a line), the
+    #: number of the shape this is a piece of, and the width he blends its edge
+    #: into the ground over (``None``: not stated)
+    tool: str = ""
+    author_shape: "int | None" = None
+    blend_m: "float | None" = None
+    #: what that shape is and its slope (:meth:`Ground.classes`)
+    cls: str = ""
+    grade: float = 0.0
+
+    @property
+    def key(self) -> int:
+        """The shape he drew that this is a piece of (its own, negative, where
+        the file does not say)."""
+        return -1 - self.n if self.author_shape is None or self.model else self.author_shape
 
     @property
     def polygon(self):
@@ -174,6 +201,61 @@ class Shape:
         return np.dstack([xy, self.at(xy, second).reshape(len(tris), 3)])
 
 
+def _slopes(pieces: _t.Sequence[Shape]) -> tuple[np.ndarray, np.ndarray]:
+    """``(slope, area)`` of every triangle of ``pieces``: rise per metre east
+    and north."""
+    t = np.concatenate([s.triangles() for s in pieces])
+    u, v = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+    det = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    ok = np.abs(det) > 1e-6
+    u, v, det = u[ok], v[ok], det[ok]
+    return np.c_[u[:, 2] * v[:, 1] - v[:, 2] * u[:, 1],
+                 v[:, 2] * u[:, 0] - u[:, 2] * v[:, 0]] / det[:, None], 0.5 * np.abs(det)
+
+
+def _plane(pieces: _t.Sequence[Shape]) -> np.ndarray:
+    """The slope of the plane that fits ``pieces`` best, rise per metre east
+    and north."""
+    t = np.concatenate([s.triangles() for s in pieces])
+    p, w = t.mean(axis=1), np.sqrt(np.abs(np.cross(
+        t[:, 1, :2] - t[:, 0, :2], t[:, 2, :2] - t[:, 0, :2])))
+    a = np.c_[p[:, :2] - p[:, :2].mean(axis=0), np.ones(len(p))]
+    return np.linalg.lstsq(a * w[:, None], p[:, 2] * w, rcond=None)[0][:2]
+
+
+def _grade(pieces: _t.Sequence[Shape]) -> float:
+    """The slope of a shape as drawn: none of a flatten; of a heightmap the
+    plane that fits it; of a ribbon what nine tenths of it stay under, along it
+    or across."""
+    if all(min(s.z) == max(s.z) for s in pieces) and len({s.z[0] for s in pieces}) == 1:
+        return 0.0
+    if pieces[0].tool != "ribbon":
+        return float(np.hypot(*_plane(pieces)))
+    slope, area = _slopes(pieces)
+    axis = np.array(rectangle_axes(shapely.union_all(
+        [s.polygon for s in pieces], grid_size=_GRID_M))[0])
+    out = 0.0
+    for d in (axis, np.array([-axis[1], axis[0]])):
+        g = np.abs(slope @ d)
+        i = np.argsort(g)
+        out = max(out, float(g[i][np.searchsorted(np.cumsum(area[i]), 0.9 * area.sum())]))
+    return out
+
+
+class Rim(_t.NamedTuple):
+    """An outline by its stretches (:meth:`Ground.rim`)."""
+
+    ends: np.ndarray
+    out: np.ndarray
+    length: np.ndarray
+    #: his height there, how far the ground outside stands over it, and the
+    #: key of his shape that ground is (0: ours)
+    his: np.ndarray
+    rise: np.ndarray
+    who: np.ndarray
+    wall: np.ndarray
+
+
 @_dc.dataclass(frozen=True)
 class DsfRows:
     """One DSF of the pack: its sha256, how many placement rows and
@@ -220,6 +302,154 @@ class Ground:
     def of(self, *kinds: str) -> tuple[Shape, ...]:
         """The author's shapes of ``kinds``."""
         return tuple(s for s in self.shapes if s.kind in kinds and not s.derived)
+
+    def drawn(self) -> dict[int, list[Shape]]:
+        """The pieces of each shape as its author drew it (:attr:`Shape.key`)."""
+        out: dict[int, list[Shape]] = {}
+        for s in self.ground():
+            if s.n not in self.added:
+                out.setdefault(s.key, []).append(s)
+        return out
+
+    def classes(self, survey, roads: _t.Sequence, law) -> dict[int, tuple[str, float]]:
+        """WHAT EACH SHAPE HE DREW IS, and its slope (owner RULINGS 2026-12-22b:
+        "classified correctly, not everything a tunnel_trench unless it's
+        actually a cut below grade").  The first that fits: ``model floor``;
+        ``bank``, steeper than a ramp may be; ``cut``, his own steep edges
+        standing up on opposite sides over half its outline; ``level pad``;
+        ``road strip``, no wider than a road, at a road's grade, a mapped one
+        of ``roads`` along it or road-shaped; ``ramp``; ``sloped lot``.  Read
+        against the ``survey`` before anything moves."""
+        cap = {r: law.tables.common.roles[r].longitudinal
+               for r in ("garage_ramp", "service_road", "parking_lot")}
+        level = float(law.tables.emit.within_shape.pad_slope_max)
+        by = law.tables.structures.building_pad
+        lines = shapely.STRtree(list(roads))
+        out = {}
+        for k, pieces in self.drawn().items():
+            grade = _grade(pieces)
+            if pieces[0].model:
+                out[k] = ("model floor", grade)
+                continue
+            plan = shapely.union_all([s.polygon for s in pieces], grid_size=_GRID_M)
+            _axis, long, wide = rectangle_axes(plan)
+            on = max((lines.geometries[i].intersection(plan).length
+                      for i in lines.query(plan, predicate="intersects")), default=0.0)
+            e = self.rim(pieces, survey, law)
+            up = e.wall & (e.rise > 0.0)
+            facing = up & (e.out @ np.unique(np.round(e.out[up], 2), axis=0).T < -0.5).any(axis=1)
+            road = wide <= by.author_road_max_width_m and (
+                on >= by.author_road_min_share * long or long >= by.author_road_min_aspect * wide)
+            out[k] = ("bank" if grade > cap["garage_ramp"] else
+                      "cut" if 2.0 * e.length[facing].sum() >= e.length.sum() else
+                      "level pad" if grade <= level else
+                      "road strip" if road and grade <= cap["service_road"] else
+                      "ramp" if grade > cap["parking_lot"] else "sloped lot", grade)
+        return out
+
+    def rim(self, pieces: _t.Sequence[Shape], survey, law) -> "Rim":
+        """The outline of ``pieces``, every two metres: how far what lies
+        outside stands over his height -- his neighbour, else the ``survey`` --
+        and whether that is A WALL HE BUILT: over ``pad_terrace_floor_m``, and
+        drawn as one in the file or too steep to lie at the bank slope inside
+        the width he blends it over (his 1 m is a kerb or a wall, his 5 to
+        900 m a bank)."""
+        plan = shapely.union_all([s.polygon for s in pieces], grid_size=_GRID_M)
+        xy, out = [], []
+        for p in shapely.get_parts(plan):
+            for ring in (p.exterior, *p.interiors):
+                q = shapely.get_coordinates(shapely.segmentize(ring, _RIM_STEP_M))
+                xy.append(np.stack([q[:-1], q[1:]], axis=1))
+        ends = np.concatenate(xy)
+        d = ends[:, 1] - ends[:, 0]
+        length = np.hypot(*d.T)
+        ends, d, length = (a[length > _GRID_M] for a in (ends, d, length))
+        mid = ends.mean(axis=1)
+        out = np.c_[d[:, 1], -d[:, 0]] / length[:, None]
+        inward = shapely.contains_xy(plan, *(mid + 5.0 * _GRID_M * out).T)
+        out[inward] *= -1.0
+        mine = {s.n for s in pieces}
+        his, _who = self._heights(mid - 0.3 * out, mine.__contains__)
+        # (a corner narrower than that: the nearest of his own)
+        for i in np.flatnonzero(np.isnan(his)):
+            near = min(pieces, key=lambda s, i=i: s.polygon.distance(shapely.Point(mid[i])))
+            his[i] = near.at(mid[i])[0]
+        beyond, who = self._heights(mid + out, lambda n: n not in mine)
+        bare = np.isnan(beyond)
+        if survey is not None:
+            beyond[bare] = survey.z_many(*(mid + out)[bare].T)
+        rise = np.nan_to_num(beyond - his)
+        blend, floor = pieces[0].blend_m, float(law.tables.emit.terrace.pad_terrace_floor_m)
+        steep = shapely.dwithin(shapely.union_all([s.line for s in self.of("wall")]),
+                                shapely.points(mid), 0.1)
+        if blend is not None:
+            steep |= np.abs(rise) > float(law.tables.emit.design.bank_slope) * blend
+        wall = steep & (np.abs(rise) > floor)
+        return Rim(ends, out, length, his, rise, who, wall)
+
+    def _heights(self, xy, use) -> tuple[np.ndarray, np.ndarray]:
+        """``(height, key)`` of his ground at each point: the highest of the
+        shapes ``use`` takes there (nan and 0: none)."""
+        own, tree = self._own
+        z, who = np.full(len(xy), np.nan), np.zeros(len(xy), int)
+        at, on = tree.query(shapely.points(xy), predicate="intersects")
+        for k in np.unique(on):
+            if use(own[k].n):
+                i = at[on == k]
+                h = own[k].at(xy[i])
+                i, h = i[~(h <= z[i])], h[~(h <= z[i])]
+                z[i], who[i] = h, own[k].key
+        return z, who
+
+    @_ft.cached_property
+    def _own(self) -> tuple:
+        own = [s for s in self.ground() if s.n not in self.added]
+        return own, shapely.STRtree([s.polygon for s in own])
+
+    def links(self, law) -> tuple[dict, ...]:
+        """HIS RAMPS AND RETAINING WALLS AS CONNECTIONS (owner RULINGS
+        2026-12-22e), for whoever moves the pads: per ramp, road strip, sloped
+        lot and bank the shapes it meets at its low and its high end (``low``,
+        ``high``: their keys, ``None`` our ground), its ``length`` along the
+        slope, ``grade`` and ``cap`` -- its role's, or its own where he built it
+        steeper: never made steeper; and per ``wall`` between two of his
+        levels, stated by his edge or by a wall model standing along it, the
+        two and its length."""
+        near = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+        floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
+        thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+        thin = shapely.STRtree([o for o in self.outlines or ()
+                                if 2.0 * o.area <= thick * o.length])
+        out, walls = [], {}
+        for k, pieces in self.drawn().items():
+            e = self.rim(pieces, None, law)
+            his = e.who != 0
+            built = e.wall & his
+            if (tall := his & ~built & (np.abs(e.rise) > floor)).any():
+                i = np.flatnonzero(tall)
+                built[i[np.unique(thin.query(shapely.points(e.ends[i].mean(axis=1)), "dwithin",
+                                             distance=thick)[0])]] = True
+            for other in np.unique(e.who[built]).tolist():
+                pair = (min(k, other), max(k, other))
+                walls[pair] = max(walls.get(pair, 0.0), float(e.length[built & (
+                    e.who == other)].sum()))
+            if pieces[0].cls not in ("ramp", "road strip", "sloped lot", "bank"):
+                continue
+            cap = law.tables.common.roles.get(ROLE_OF.get(pieces[0].cls, PAD_ROLE))
+            up = _plane(pieces)
+            up = up / max(float(np.hypot(*up)), 1e-9)
+            along = e.ends.reshape(-1, 2) @ up
+            ends = []
+            for side in (-1.0, 1.0):
+                at = his & (np.abs(e.rise) <= near) & (side * (e.out @ up) > 0.5)
+                keys = np.unique(e.who[at])
+                ends.append(None if not len(keys) else int(max(
+                    keys, key=lambda q, at=at: e.length[at & (e.who == q)].sum())))
+            out.append({"kind": pieces[0].cls, "shape": k, "low": ends[0], "high": ends[1],
+                        "length": float(np.ptp(along)), "grade": pieces[0].grade,
+                        "cap": max(pieces[0].grade, 0.0 if cap is None else cap.longitudinal)})
+        return (*out, *({"kind": "wall", "low": a, "high": b, "length": m}
+                        for (a, b), m in sorted(walls.items())))
 
     def limits(self, dem=None, room: float = np.inf) -> tuple[Shape, ...]:
         """The drawn road surfaces our ground stays under (:attr:`Shape.derived`);

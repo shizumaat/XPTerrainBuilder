@@ -53,10 +53,7 @@ from ..geom.valid_area import valid_area
 from ..law.tables import role_side
 from ..model.helipad import helipad_rings
 
-#: a car park smaller than this stays the apron it touches (m2)
-LEAST_LOT_M2 = 500.0
-
-__all__ = ["aircraft_ground", "BEYOND", "NO_PAD", "unreachable_after_pads",
+__all__ = ["BEYOND", "NO_PAD", "unreachable_after_pads",
            "without_aircraft", "zone_cells"]
 
 from ..model.planar import BEYOND  # noqa: E402  (re-exported)
@@ -226,36 +223,12 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
     alone = without_aircraft([q for _i, q in cells], [
         q for i, q in cells if regions[i].role in ("runway", "runway_crossing")], airport, law)
     lost: dict[int, list] = {}
-    ground = aircraft_ground(airport, law) \
-        if getattr(airport.authored_ground, "outlines", None) is not None else None
     for (i, q), gone in zip(cells, alone, strict=True):
         if gone:
             lost.setdefault(i, []).append(q)
-        elif ground is not None and regions[i].role == "apron":
-            lost.setdefault(i, []).extend(
-                p for p in nonempty_polygon_parts(q.difference(ground)) if p.area >= LEAST_LOT_M2)
-    lost = {i: qs for i, qs in lost.items() if qs}
     if not lost:
         return regions, {"author_islands": 0}
     return split_beyond(regions, lost, law, "author_islands", _keep_off(pad_regions, law))
-
-
-def aircraft_ground(airport, law):
-    """Where the map draws the airport's aprons: them, and what lies within a
-    stand's reach of a taxi route or a stand; ``None`` where it draws none.  A
-    pavement page that runs on past the terminal into its car parks and roads is
-    apron only there (MEASURED KMRY: one page, 5 % of slope over 200 m of car
-    park 190 m from any stand, was graded as apron)."""
-    from ..classify.sources import apron_union
-    from .object_floor_cells import taxi_routes
-    drawn = apron_union(airport)
-    if drawn is None or drawn.is_empty:
-        return None
-    reach = float(law.tables.structures.building_pad.author_apron_reach_m)
-    return unary_union([
-        drawn.buffer(float(law.tables.structures.building_pad.author_object_pad_m)),
-        taxi_routes(airport).buffer(reach), *(Point(s.xy).buffer(reach) for s in
-                                              getattr(airport, "startups", ()) or ())])
 
 
 def zone_cells(cells: tuple, airport, law) -> tuple:
@@ -287,7 +260,7 @@ def without_aircraft(pavement: _t.Sequence, runway: list, airport, law) -> list[
     the authored file."""
     import shapely
 
-    from .object_floor_cells import taxi_routes
+    from ..classify.sources import taxi_routes
     weld = float(law.tables.emit.identity.weld_spacing_m)
     bodies = nonempty_polygon_parts(unary_union(list(pavement)).buffer(weld))
     marks = [*runway, *taxi_routes(airport).geoms]

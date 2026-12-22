@@ -39,9 +39,11 @@ import shapely
 
 from ..geom import exact
 from ..law import Law
-from ..model.constraints import ConstraintSet, Diff, Linear, Row
+from ..model.constraints import (ConstraintSet, Diff, Linear, Pin, Row, pinned_vertices,
+                                 row_vertices)
 from ..model.planar import PlanarMap
-from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_WALL_REF
+from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_WALL_REF, authored_floor_of
+from .object_floor import GEN as FLOOR_PINS
 
 __all__ = ["structure_wall_step", "authored_wall_release", "GENERATORS"]
 
@@ -200,10 +202,20 @@ class AuthorWalls:
 
 def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, int]
                           ) -> list[Row]:
-    """Every pair row measured straight across an author's wall
-    (:class:`AuthorWalls`) is withdrawn, airside pavement's too.  MEASURED:
+    """At an airport whose pack ships its ground, every row whose vertices are
+    ALL pinned to the author's heights is withdrawn, and every row of a face of
+    his: his ramp is his, however steep (owner RULINGS 2026-12-22b).  And every pair row measured straight across
+    an author's wall (:class:`AuthorWalls`) is, airside pavement's too.  MEASURED:
     an apron that runs round the end of a wall held its two sides within
     6 cm of each other over the wall, 3.7 m high (KPHX)."""
+    if getattr(planar, "authored_ground", None) is None:
+        return rows
+    his = pinned_vertices(rows, FLOOR_PINS)
+    n = len(rows)
+    rows = [r for r in rows if isinstance(r, Pin) or not (
+        his.issuperset(row_vertices(r)) or (r.source.inputs[:1] or ("",))[0].startswith("face:")
+        and authored_floor_of(r.source.inputs[1]) is not None)]
+    counts["authored_pair_withdrawn"] = n - len(rows)
     bands = author_wall_bands(planar)
     if not bands:
         return rows

@@ -16,6 +16,7 @@ import typing as _t
 from ..constraints.structure_wall_step import AuthorWalls
 from ..emit.surface import GradedSurface
 from ..law import Law
+from ..model.structures import authored_floor_of
 from .frame import Patch, Row
 from .no_step import no_step_direct, no_step_rate
 from .pads import pad_flat
@@ -275,6 +276,12 @@ def census_patch(p: Patch, *, say: _t.Callable[[str], None] = print,
                             [r["distance_m"] for r in out[key]])
         out[key] = [r for r, o in zip(out[key], over, strict=True)
                     if not o or "building" in r["roles"].split("|")]
+    # inside the author's ground his heights are the law (RULINGS 2026-12-22b):
+    # the row is read and counted in its family, never against the surface
+    his = {sh.key for sh in p.shapes if authored_floor_of(sh.ref) is not None}
+    for r in (r for rows in out.values() for r in rows) if his else ():
+        if r["way_a"] in his and (r["way_b"] is None or r["way_b"] in his):
+            r["out_of_scope"] = r["out_of_scope"] or AUTHOR_GROUND_KEY
     # the tunnel ACCEPTANCE checks (M4) — not law families, published
     # beside them under their own keys
     for key, fn in ACCEPTANCE.items():
@@ -412,6 +419,7 @@ def under_floor_text(under: dict[str, object]) -> str:
 #: The key a row carries when it sits on a vertex the last resort relaxed
 #: (RULINGS 2026-09-04t(1)); its value names the ruling.
 RELAXED_KEY = "relaxed_by"
+AUTHOR_GROUND_KEY = "author_ground"
 RELAXED_RULING = "04t(1)"
 #: The key a row carries when it sits on a vertex of a YIELDED row (RULINGS
 #: 2026-09-08d (2), sidecar ``yielded_rows``); its value names the ruling.

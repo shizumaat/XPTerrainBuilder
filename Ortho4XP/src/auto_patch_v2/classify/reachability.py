@@ -63,6 +63,7 @@ from ..geom.parts import line_parts
 from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import role_side, taxi_half_width_m
+from ..model.planar import BEYOND
 from .evidence import polygon_parts
 from .rules import Rules
 
@@ -72,6 +73,8 @@ __all__ = ["Access", "ACCESS_KEY", "SERVICE_LANE_KEY", "smallest_half_width",
 #: 12-02b: the evidence key of a face the aircraft-access rule judged: the
 #: passage width (m) an aircraft of the airport's smallest code needs
 ACCESS_KEY = "apron_access_passage_m"
+#: a car park smaller than this stays the apron it touches (m2)
+LEAST_LOT_M2 = 500.0
 #: 12-02b (3): an airside SERVICE LANE along a building or its retaining
 #: wall (baggage carts under the terminal) -- graded at apron level, not
 #: apron and not groundside (``storey_edge.knife_storeys`` marks it)
@@ -284,7 +287,7 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
                        startups: _t.Sequence[tuple[float, float]] = (),
                        bridge=None, helipads: _t.Sequence = (),
                        slice_beyond: bool = False, fixed: _t.Sequence[tuple] = (),
-                       letters: _t.Sequence = ()) -> dict[str, float]:
+                       letters: _t.Sequence = (), ground=None) -> dict[str, float]:
     """Demote every apron face of ``final`` aircraft cannot reach (module
     docstring), in place.  ``runways`` are the runway polygons, ``startups``
     the apt.dat 1300 positions in the frame.  ``bridge`` -- the building
@@ -298,8 +301,10 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     ``final``).  ``fixed`` -- ``(polygon, role)`` of the airside cells
     classify minted before ``final`` -- is airside pavement too, read as
     §27's access read reads it (a taxi or runway cell is a start), and
-    ``letters`` the code letters of those taxi cells.  Returns the report
-    counters."""
+    ``letters`` the code letters of those taxi cells.  ``ground`` -- the only
+    ground aircraft use (``sources.aircraft_ground``; ``None``: not stated) --
+    takes the parts of an apron beyond it off, those of :data:`LEAST_LOT_M2`
+    and more.  Returns the report counters."""
     from .open_default import unclassified_groundside_role
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0,
            "reach_sliced": 0, "reach_sliced_m2": 0.0}
@@ -368,4 +373,19 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
         out["reach_demoted"] += 1
         out["reach_demoted_m2"] += float(face.area)
     final.extend(extra)
+    grid = float(rules.cells.snap_grid_m)
+    for f in [f for f in final if ground is not None and f[0] == "apron"]:
+        lots = [q for q in cell_pieces([valid_area(f[2].difference(ground))], grid)
+                if q.area >= LEAST_LOT_M2]
+        if not lots:
+            continue
+        rows = [[*f[:2], q, *f[3:]] for q in cell_pieces(
+            [valid_area(f[2].difference(unary_union(lots)))], grid)]
+        for q in lots:
+            role, evid = unclassified_groundside_role(q, rules, road_reached=False)
+            rows.append([role, f[1], q, None, {**dict(f[4]), **evid, "kind": role}, *f[5:]])
+        f[:] = rows[0]
+        final.extend([r[0], f"{r[1]}{BEYOND}{k}", *r[2:]] for k, r in enumerate(rows[1:], 1))
+        out["reach_sliced"] += 1
+        out["reach_sliced_m2"] += float(sum(q.area for q in lots))
     return out

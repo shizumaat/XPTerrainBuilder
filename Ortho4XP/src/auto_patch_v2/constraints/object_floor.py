@@ -175,7 +175,7 @@ def _under_decks(planar: PlanarMap, law: Law) -> set[int]:
     kept = {vs[int(k)] for d in decks for k in tree.query(d, predicate="intersects")}
     if g.outlines is not None:
         reach = float(law.tables.structures.building_pad.author_object_pad_m)
-        near = tree.query(list(g.outlines), "dwithin", distance=reach + NEAR_M)[1]
+        near = tree.query(np.array(g.outlines, object), "dwithin", distance=reach + NEAR_M)[1]
         kept |= set(vs) - {vs[int(k)] for k in near}
     return kept
 

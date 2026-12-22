@@ -303,8 +303,8 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     §27's access read reads it (a taxi or runway cell is a start), and
     ``letters`` the code letters of those taxi cells.  ``ground`` -- the only
     ground aircraft use (``sources.aircraft_ground``; ``None``: not stated) --
-    takes the parts of an apron beyond it off, those of :data:`LEAST_LOT_M2`
-    and more.  Returns the report counters."""
+    takes the aprons' parts beyond it off, where together they are
+    :data:`LEAST_LOT_M2` and more.  Returns the report counters."""
     from .open_default import unclassified_groundside_role
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0,
            "reach_sliced": 0, "reach_sliced_m2": 0.0}
@@ -374,9 +374,13 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
         out["reach_demoted_m2"] += float(face.area)
     final.extend(extra)
     grid = float(rules.cells.snap_grid_m)
-    for f in [f for f in final if ground is not None and f[0] == "apron"]:
-        lots = [q for q in cell_pieces([valid_area(f[2].difference(ground))], grid)
-                if q.area >= LEAST_LOT_M2]
+    slabs = [f for f in final if ground is not None and f[0] == "apron"]
+    # (measured across the pages: a street is drawn as many)
+    beyond = unary_union([q for q in polygon_parts(unary_union(
+        [valid_area(f[2].difference(ground)).buffer(weld) for f in slabs]))
+        if q.area >= LEAST_LOT_M2])
+    for f in slabs:
+        lots = cell_pieces([valid_area(f[2].difference(ground).intersection(beyond))], grid)
         if not lots:
             continue
         rows = [[*f[:2], q, *f[3:]] for q in cell_pieces(

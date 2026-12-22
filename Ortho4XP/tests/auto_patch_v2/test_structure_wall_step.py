@@ -96,3 +96,8 @@ def test_no_row_is_held_across_the_authors_wall():
     on = [Diff(4, 7, 0.1, 10.0, ours)]
     assert sws.authored_wall_release([*his, *on], planar, counts, {4, 5}) == on
     assert counts["authored_pair_withdrawn"] == 2
+    # one wall's outline carries his foot and our ground: the wall is the step
+    planar.faces = {0: band}
+    step, along = Diff(0, 3, 0.1, 20.0, ours), Diff(0, 6, 0.1, 25.0, ours)
+    assert sws.authored_wall_release([step, along], planar, counts, {0}) == [along]
+    assert sws.authored_wall_release([step], planar, counts, set()) == [step]

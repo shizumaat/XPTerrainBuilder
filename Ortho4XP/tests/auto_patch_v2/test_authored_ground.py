@@ -1145,6 +1145,26 @@ def test_a_ramp_and_its_road_stay_whole_where_they_meet_a_kept_pad():
     assert pit.buffer(0.01).covers(w.low_strip(1.0))
 
 
+def test_two_pieces_of_his_street_meet_along_the_mapped_road_between_them():
+    """KMRY's north ramp, 36.5869,-121.8494: 7 m from his kept ground, on the
+    street the map draws from one to the other (RULINGS 2026-12-22b)."""
+    import dataclasses
+
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    g, dem = _street()
+    # his street stops 7 m short of the ramp's foot
+    apart = [dataclasses.replace(s, pts=tuple((x + 7.0, y) for x, y in s.pts))
+             if s.n in (2, 3) else s for s in g.shapes]
+    drawn = AG.named(dataclasses.replace(g, shapes=tuple(apart)), dem, (),
+                     Law.for_airport(ICAO))
+    along, beside = (OsmWay(-7, "airport_small_roads", ((20.0, y), (300.0, y)), False,
+                            {"highway": "service"}) for y in (15.0, 30.0))
+    for ways, keys in (((), {10, 11}), ((beside,), {10, 11}), ((along,), {10, 11, 12, 13})):
+        kept, _line = AG.at_standing_objects(drawn, 5.0, 2.0, ways=ways)
+        assert {s.key for s in kept.ground()} == keys, ways
+
+
 def test_a_model_the_pack_draws_as_ground_is_no_standing_object():
     """RULINGS 2026-12-21d, KMRY's terraces off runway 28L's end: the floors
     the converter took from a terrace model hold only at a standing object;

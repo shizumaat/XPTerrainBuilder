@@ -570,5 +570,21 @@
    "y": 2,
    "url": "https://tile.openstreetmap.org/3/1/2.png"
   }
+ ],
+ "covers": [
+  {
+   "member": {"code": "SP", "bbox": [0.0, 0.0, 4.0, 2.0], "preview": null,
+              "outline": {"width": 4, "rows": [[1, 2, 3, 4], []]}},
+   "points": [[1.5, 0.5, false], [1.5, 1.5, true], [1.5, 2.5, false], [1.5, 3.5, true],
+              [2.0, 4.0, true], [0.5, 1.5, false], [1.5, 4.5, false], [2.5, 1.5, false]]
+  },
+  {
+   "member": {"code": "NL", "bbox": [0.0, 0.0, 4.0, 2.0], "preview": null, "outline": null},
+   "points": [[0.5, 0.5, true], [2.5, 0.5, false]]
+  },
+  {
+   "member": {"code": "Arc@", "bbox": null, "preview": null, "outline": null},
+   "points": [[-40.0, 170.0, true]]
+  }
  ]
 }

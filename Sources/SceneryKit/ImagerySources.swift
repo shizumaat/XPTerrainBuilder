@@ -7,11 +7,37 @@ import Foundation
 /// Wire keys are STRING LITERALS matched against the engine's row dicts.
 public struct O4ImagerySource: Codable, Equatable, Sendable, Identifiable {
     /// A combined source's layer, top first; `bbox` is
-    /// `[minLon, minLat, maxLon, maxLat]`, nil for a global layer.
+    /// `[minLon, minLat, maxLon, maxLat]`, nil for a global layer, and
+    /// `outline` the ground inside it the layer paints in a build (#2477;
+    /// nil: the whole box).
     public struct Member: Codable, Equatable, Sendable {
         public let code: String
         public let bbox: [Double]?
+        public let outline: Outline?
         public let preview: O4ImageryPreview?
+
+        /// The box cut into `width` columns and `rows.count` rows, north
+        /// first; a row lists the columns it covers as start, end, start,
+        /// end, … (end not included).
+        public struct Outline: Codable, Equatable, Sendable {
+            public let width: Int
+            public let rows: [[Int]]
+        }
+
+        /// Does the layer paint this point? (`O4_Imagery_Sources.covers_point`;
+        /// both are pinned to `Fixtures/Imagery/imagery_menu.json`.)
+        public func covers(lat: Double, lon: Double) -> Bool {
+            guard let b = bbox, b.count == 4 else { return true }
+            guard lon >= b[0], lon <= b[2], lat >= b[1], lat <= b[3] else { return false }
+            guard let outline, outline.width > 0, !outline.rows.isEmpty else { return true }
+            let rows = outline.rows
+            let column = min(outline.width - 1,
+                             Int((lon - b[0]) / (b[2] - b[0]) * Double(outline.width)))
+            let row = min(rows.count - 1,
+                          Int((b[3] - lat) / (b[3] - b[1]) * Double(rows.count)))
+            // an odd count of edges at or west of the column: inside a span
+            return rows[row].reduce(0) { $0 + ($1 <= column ? 1 : 0) } % 2 == 1
+        }
     }
 
     public let code: String

@@ -126,6 +126,33 @@ def test_combined_tile_resolves_its_layer(sources):
     assert sources.tile_source("EUR", 14, x, y)["code"] == "Arc@"
 
 
+@pytest.mark.parametrize("lat, lon, layer", [
+    (37.0176, -7.9695, "PTSAT"),     # Faro: inside Spain's box, outside Spain
+    (38.7742, -9.1342, "PTSAT"),     # Lisbon
+    (37.4180, -5.8931, "SP"),        # Seville
+    (40.4722, -3.5609, "SP"),        # Madrid
+    (43.6293, 1.3638, "FRorth"),     # Toulouse
+    (50.9014, 4.4844, "BE_Vl"),      # Brussels
+])
+def test_the_map_shows_the_layer_a_build_uses(sources, lat, lon, layer):
+    """#2477: the map picked a combined source's layer by its extent's BOX,
+    so EUR drew Spain's service over all of mainland Portugal.  It is the
+    top layer whose extent mask the build finds data in."""
+    import O4_Geo_Utils as GEO
+    import O4_Imagery_Utils as IMG
+
+    row = next(r for r in sources.imagery_sources(outlines=True) if r["code"] == "EUR")
+    box = (lon - 0.02, lat + 0.02, lon + 0.02, lat - 0.02)
+    built = next(m["code"] for m in row["members"] if IMG.has_data(box, m["extent"]))
+    assert built == layer
+    wire = next(m["code"] for m in row["members"]
+                if sources.covers_point(m["bbox"], m["outline"], lat, lon))
+    assert wire == layer
+    for z in (12, 16, 17):
+        x, y = GEO.wgs84_to_gtile(lat, lon, z)
+        assert sources.tile_source("EUR", z, x, y)["code"] == layer
+
+
 class _Answer:
     def __init__(self, status, kind):
         self.status_code = status

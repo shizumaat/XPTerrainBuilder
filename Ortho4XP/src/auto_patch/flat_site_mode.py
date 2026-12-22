@@ -50,14 +50,11 @@ from . import flat_site_relief as _relief
 
 __all__ = [
     "flat_site_mode_enabled",
-    "set_build_xplane_root",
-    "build_xplane_root",
     "resolve_xplane_root",
     "cifp_runways",
     "flat_site_substitutions",
     "substituting_verdicts",
     "tile_icao_candidates",
-    "extent_bounds_tile_degrees",
     "footprint_tile_degrees",
     # R8-1 — the claimed-object-placement cluster extents.
     "claimed_placements_by_icao",
@@ -185,17 +182,6 @@ def _dico_airports_from_cache(tile):
 _BUILD_XPLANE_ROOT: str | None = None
 
 
-def set_build_xplane_root(xplane_root: str | None) -> None:
-    """Record the install this build reads CIFP and apt.dat under."""
-    global _BUILD_XPLANE_ROOT
-    _BUILD_XPLANE_ROOT = str(xplane_root) if xplane_root else None
-
-
-def build_xplane_root() -> str | None:
-    """The root :func:`set_build_xplane_root` recorded, if any."""
-    return _BUILD_XPLANE_ROOT
-
-
 def _resolve_xplane_root() -> str | None:
     """The X-Plane root DEM prep should read CIFP and apt.dat under.
 
@@ -252,19 +238,6 @@ def footprint_tile_degrees(extent_m, anchor, tile_lat: int, tile_lon: int):
 
     out = transform(_to_tile, extent_m)
     return None if out.is_empty else out
-
-
-def extent_bounds_tile_degrees(extent_m, anchor, tile_lat: int,
-                               tile_lon: int):
-    """The extent's bounding box as ``(x0, y0, x1, y1)`` TILE-RELATIVE degrees
-    — :func:`footprint_tile_degrees`'s bounds (the projection is separable,
-    so the box of the projected polygon is the projected box).  The box is
-    what the provenance stamps and the bake's window reads; the plateau
-    itself is the footprint (#1144).  ``None`` when the extent is empty.
-    """
-    footprint = footprint_tile_degrees(extent_m, anchor, tile_lat, tile_lon)
-    return None if footprint is None else tuple(
-        float(v) for v in footprint.bounds)
 
 
 # ──────────────────────────────────────────────────────────────────────

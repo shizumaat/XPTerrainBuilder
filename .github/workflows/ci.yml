@@ -37,11 +37,15 @@ name: CI
 # area changed: the Python matrix for anything but docs-only files (root
 # `docs/` or `*.md` that no engine test names), the Swift job for
 # Sources/ Tests/ Resources/ Package.* scripts/ .github/ and the engine
-# files the Swift names.  A push to main and `workflow_dispatch` run every
+# files the Swift names.  `workflow_dispatch` runs every
 # job.  Twin: Ortho4XP/tests/test_ci_workflow_triggers.py.
+# NO RUN AFTER A MERGE, NO macOS PYTHON SHARDS (owner 2026-12-22T01:02Z,
+# "Yes to all three"): the PR run is the gate, so a merge to main does not
+# run the suite again (run it by hand with workflow_dispatch when needed);
+# the Python suite runs on Windows and Linux only, and macOS is tested
+# locally before every merge (CLAUDE.md, "Landing").  The Swift app build
+# below still runs on macOS when app files change.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -147,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false        # one platform's red must not hide another's
       matrix:
-        os: [macos-15, windows-latest, ubuntu-22.04]
+        os: [windows-latest, ubuntu-22.04]   # macOS runs locally (owner 2026-12-22)
         shard: [1, 2, 3, 4]      # keep in step with SHARDS below
     defaults:
       run:

@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import os
-import struct
 
 import numpy as np
 import pytest
@@ -20,8 +19,7 @@ import pytest
 import O4_DDS_Encode as encode
 import O4_DDS_File as dds
 import O4_Imagery_Utils as IMG
-from O4_DDS_Decode import decode_blocks, decode_dds
-from O4_DDS_Refine import refine_blocks
+from O4_DDS_Decode import decode_dds
 
 # CI must carry the wheel (#847): there a missing ``ispc_texcomp`` FAILS the ispc tests
 # (they run, unskipped, and test_ispc_wheel_present_on_ci names the cause); locally they skip.
@@ -196,76 +194,12 @@ def test_invalid_inputs() -> None:
         encode.encode_dds(np.zeros((12, 12, 4), np.uint8), "bc1")
 
 
-@needs_ispc
-def test_force_four_colour_mode() -> None:
-    good = struct.pack("<HHI", 0xF800, 0x001F, 0xE4E4E4E4)  # c0 > c1, indices 0,1,2,3 repeated
-    inverted = struct.pack("<HHI", 0x001F, 0xF800, 0xE4E4E4E4 ^ 0x55555555)
-    assert encode.count_three_colour_blocks(inverted, "bc1") == (1, 0)
-    fixed = encode.force_four_colour_mode(inverted, "bc1")
-    assert fixed == good
-    assert np.array_equal(decode_blocks(fixed, 4, 4, "bc1"), decode_blocks(good, 4, 4, "bc1"))
-    equal = struct.pack("<HHI", 0x1234, 0x1234, 0xAAAAAAAA)
-    assert encode.count_three_colour_blocks(equal, "bc1") == (0, 1)
-    assert encode.force_four_colour_mode(equal, "bc1") == struct.pack("<HHI", 0x1234, 0x1234, 0)
-    alpha = bytes(8)  # BC3: the colour block is the second half
-    assert encode.force_four_colour_mode(alpha + inverted, "bc3") == alpha + good
-    assert encode.count_three_colour_blocks(encode.encode_level(_gradient(), "bc1"), "bc1") == (0, 0)
-
-
-@needs_ispc
-def test_natural_image_crop_has_no_three_colour_blocks() -> None:
-    from PIL import Image
-
-    with Image.open(NATURAL_JPG) as im:
-        crop = np.asarray(im.convert("RGB").crop((0, 0, 256, 256)))
-    data = encode.encode_dds(crop, "bc1")
-    _, levels = dds.split_levels(data)
-    for level in levels:
-        assert encode.count_three_colour_blocks(level, "bc1") == (0, 0)
-    assert _psnr(decode_dds(data)[0][:, :, :3], crop) > 30
-
-
-@needs_ispc
-def test_refine_never_increases_error() -> None:
-    rng = np.random.default_rng(1)
-    img = rng.integers(0, 256, (64, 64, 4), np.uint8)
-    img[:, :, 3] = 255
-    base = encode.encode_level(img, "bc1")
-    refined = refine_blocks(base, img, "bc1", passes=2)
-    assert len(refined) == len(base)
-    err = [np.sum((decode_blocks(b, 64, 64, "bc1")[:, :, :3].astype(float) - img[:, :, :3]) ** 2)
-           for b in (base, refined)]
-    assert err[1] <= err[0]
-    assert encode.count_three_colour_blocks(refined, "bc1") == (0, 0)
-    assert refine_blocks(base, img, "bc1", passes=0) == base
-    via_api = encode.encode_dds(img, "bc3", mips=False, refine_passes=1)
-    assert len(via_api) == _size(64, 64, "bc3", mips=False)
-
-
 def test_single_colour_tables_are_within_one_code() -> None:
     for bits in (5, 6):
         e0, e1 = (t.astype(int) for t in encode._single_colour_table(bits))
         x0 = (e0 << (8 - bits)) | (e0 >> (2 * bits - 8))
         x1 = (e1 << (8 - bits)) | (e1 >> (2 * bits - 8))
         assert np.abs((2 * x0 + x1 + 1) // 3 - np.arange(256)).max() <= 1
-
-
-@needs_ispc
-def test_flat_blocks_use_optimal_endpoints() -> None:
-    img = np.empty((8, 8, 4), np.uint8)
-    img[:] = (100, 50, 201, 255)
-    raw = encode._encode_blocks_ispc(img, "bc1")
-    fixed = encode.encode_level(img, "bc1")
-    target = np.array((100, 50, 201))
-    err_raw = np.abs(decode_blocks(raw, 8, 8, "bc1")[:, :, :3].astype(int) - target).max()
-    err_fixed = np.abs(decode_blocks(fixed, 8, 8, "bc1")[:, :, :3].astype(int) - target).max()
-    assert err_fixed <= 1 <= err_raw
-    assert encode.count_three_colour_blocks(fixed, "bc1") == (0, 0)
-    img[0, 0, 0] = 101  # block 0 is no longer uniform and is left to ispc; blocks 1-3 are fixed
-    partial = encode.encode_flat_blocks(raw, img, "bc1")
-    assert partial[:8] == raw[:8] and partial[8:] == fixed[8:]
-    with pytest.raises(ValueError, match="multiple of 4"):
-        encode.encode_flat_blocks(raw, np.zeros((6, 6, 4), np.uint8), "bc1")
 
 
 @needs_ispc

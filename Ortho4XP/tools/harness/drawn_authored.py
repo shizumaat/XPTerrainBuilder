@@ -614,8 +614,13 @@ def _law(scene: Scene) -> dict:
     if hasattr(scene, "_law_of"):
         return scene._law_of
     from auto_patch_v2.law import Law
-    from auto_patch_v2.law.tables import (pavement_roles, role_cap, role_side, zone2_half_width_m,
-                                             zone_bounds)
+    from auto_patch_v2.law.tables import (
+        pavement_roles,
+        role_cap,
+        role_side,
+        zone2_half_width_m,
+        zone_bounds,
+    )
     law = Law.for_airport(scene.icao)
     paved, bank = set(pavement_roles(law)), float(law.tables.emit.design.bank_slope)
     strip = max(-zone_bounds(law, r, d, 4, "E")[0] / d for r in ("runway", "primary_parallel")
@@ -846,10 +851,9 @@ def load(icao: str, *, pack: str = "", patches: str = "", custom_scenery: str = 
     import xml.etree.ElementTree as ET
 
     import drawn_site as DS
+    from auto_patch_v2.airport import authored_ground as AG
     from drawn_gate import _custom_scenery
     from drawn_lidar import Lidar, inset_path
-
-    from auto_patch_v2.airport import authored_ground as AG
     custom_scenery = _custom_scenery(custom_scenery or None)
     dirs = [d for d in sorted(glob.glob(os.path.join(patches, "*", "*")))
             if os.path.isfile(os.path.join(d, f"{icao}_auto.patch.osm"))]

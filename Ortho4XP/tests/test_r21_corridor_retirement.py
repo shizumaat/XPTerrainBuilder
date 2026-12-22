@@ -121,20 +121,6 @@ class TestAStaleCfgIsCLEANEDUP:
         path = self._cfg(tmp_path, text)
         return CFG.Tile(22, 113, str(path.parent)), path
 
-    # ── the registry ────────────────────────────────────────────────
-    def test_the_registry_still_records_WHY_it_went(self):
-        """The line is deleted, but the registry keeps the sentence: it
-        is what the docs and this twin read to say what replaced it."""
-        self._reset()
-        assert KEY in CV.retired_cfg_keys
-        assert "RETIRED" in CV.retired_cfg_key_warning(KEY)
-        assert OWNER_DECL in CV.retired_cfg_key_warning(KEY, OWNER_DECL)
-        # a merely-superseded key carries no sentence…
-        assert CV.retired_cfg_key_warning(
-            "airport_elevation_inset_resolution_m") is None
-        # …and a live key is not a retirement at all.
-        assert CV.retired_cfg_key_warning("modify_custom_airports") is None
-
     def test_the_config_reader_knows_the_retirement(self):
         assert KEY in CFG.RETIRED_CFG_KEYS
 

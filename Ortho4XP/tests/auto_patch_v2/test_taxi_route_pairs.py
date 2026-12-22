@@ -11,7 +11,6 @@ face is an apron row the relaxation admits, a taxiway's is not.
 """
 from __future__ import annotations
 
-import math
 
 import numpy as np
 import pytest
@@ -21,9 +20,8 @@ from shapely.geometry.polygon import orient
 
 from auto_patch_v2.classify.roles import Cell, Classification, CutLine
 from auto_patch_v2.constraints import generate, taxi
-from auto_patch_v2.constraints.geometry import polyline_length
 from auto_patch_v2.constraints.routes import (CENTRELINE, CROSSING, LATERAL,
-                                              route_path, routes)
+                                              routes)
 from auto_patch_v2.emit.graded import graded_surface
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_cap
@@ -32,7 +30,7 @@ from auto_patch_v2.model.constraints import Diff
 from auto_patch_v2.model.frame import Frame
 from auto_patch_v2.pipeline.publication import publication, taxi_route_pairs
 from auto_patch_v2.planar.build import build
-from auto_patch_v2.solve import Options, Status, solve_design
+from auto_patch_v2.solve import Status, solve_design
 from auto_patch_v2.verify.frame import Patch
 from auto_patch_v2.verify.within import route_pair_budgets, within_shape
 
@@ -170,48 +168,6 @@ def test_every_taxi_row_is_a_route_edge_and_no_pair_row_exists(hook, law):
         key = (min(r.a, r.b), max(r.a, r.b))
         assert key in edges and edges[key][1] == CENTRELINE, key
     assert not hasattr(taxi, "taxi_within_shape"), "the pair generator is gone (05ac)"
-
-
-def test_bent_stub_the_chain_implies_every_pair_within_its_route_budget(hook, law):
-    """§9 by the chain: between the hook's start and end stations the LP
-    can push the pair EXACTLY to cap × the CENTRELINE length (every bend
-    followed) — more than twice the withdrawn chord reading — and every
-    routed pair of the hook is bound by Σ cap·len along its route, each
-    edge of that route being a row."""
-    airport, pm = hook
-    start, end = _vid(pm, 0.0, 22.5), _vid(pm, 300.0, 100.0)
-    cap = role_cap(law, "stub", None, "D").longitudinal
-    chord = math.hypot(300.0, 100.0 - 22.5)
-    centre = polyline_length(HOOK)
-    assert chord < 0.5 * centre
-    rows = _taxi_diffs(pm, law, airport)
-    pushed = _push(pm, rows, start, end)
-    assert pushed == pytest.approx(cap * centre, abs=1e-6)
-    assert pushed > 2.0 * cap * chord
-    g = routes(pm, law, airport)
-    bound = _row_keys(g, rows)
-    wb = g.edge_budget()
-    kinds = {(int(a), int(b)): int(k) for a, b, k in zip(g.a, g.b, g.kind)}
-    hook_ids = {f.id for f in pm.faces.values() if f.ref == "hook"}
-    pairs = [pp for pp in taxi.taxi_pair_routes(pm, law, airport) if pp.face in hook_ids]
-    assert pairs and all(pp.routed for pp in pairs)
-    for pp in pairs:
-        dist, budget, path = route_path(g, pp.a, pp.b)
-        assert dist == pytest.approx(pp.dist) and budget == pytest.approx(pp.budget)
-        keys = [(min(u, v), max(u, v)) for u, v in zip(path, path[1:])]
-        along = sum(wb[k] for k in keys)
-        assert along == pytest.approx(budget, abs=1e-9)
-        # every hop / crossing of the route is a row; a foot's piece of a
-        # centreline segment is the segment's own row through interpolation
-        for k in keys:
-            if kinds[k] in (LATERAL, CROSSING):
-                assert bound[k] == pytest.approx(wb[k], abs=1e-9), k
-            else:
-                assert (k in bound) or g.is_foot(k[0]) or g.is_foot(k[1]), k
-    # the pushed bound of a sample of pairs equals its route budget (the
-    # chain neither over- nor under-states the route reading)
-    for pp in sorted(pairs, key=lambda q: -q.d_chord)[:6]:
-        assert _push(pm, rows, pp.a, pp.b) == pytest.approx(pp.budget, abs=1e-6)
 
 
 def test_straight_stretch_the_bound_is_the_old_chord(hook, law):

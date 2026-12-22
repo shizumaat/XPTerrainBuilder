@@ -22,7 +22,10 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
 - Landing: ≤ ~10 PRs on one integration branch; CI + landing check once
   (`tests/auto_patch_v2`, closure/registry twins, `test_v1_retired`, each
   PR's site gate on one merged build); bisect red. `Fixes #N` in the merge;
-  closing by hand, comment the site numbers first.
+  closing by hand, comment the site numbers first. CI runs on PRs only,
+  Windows + Linux; run the full macOS suite locally before each merge, and
+  re-snapshot `tools/ratchets.py --regenerate` on the integration PR
+  (RULINGS 2026-12-22a).
 - `Agent` launches pass `model` and `subagent_type` `lane`|`scout` (hook
   `.claude/hooks/agent_guard.py`). Effort (RULINGS 2026-10-20a): low =
   landing/rebase/ratchets/census/cleanup; medium = fix with spec; high =
@@ -108,6 +111,12 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
   the `[shared N]` one; a new family member is a new file in its package.
   A new module is the master's call, never a lane's (RULINGS 2026-12-16d;
   hook: lane briefs carry REUSE FIRST); a miss is fixed in the existing path.
+- ONE PLACE PER JOB, NO DEAD CODE (owner, RULINGS 2026-12-22a): a second way
+  to do a job is a defect even when the text differs. A change that leaves
+  code unused deletes it, and the tests that only exercise it, in the same
+  PR; a new way names the old one and deletes it, or the PR body says which
+  inputs still need it. PR bodies list lines added, lines deleted and what
+  was deleted.
 - GATES (may fall, never rise; RULINGS 2026-10-04): duplicates
   (`tools/ratchets.py dupes --near`), unused defs (`tools/ratchets.py unused`,
   allowlist `tools/unused_allowlist.json`); `ratchets.py layers`. 1,000 lines

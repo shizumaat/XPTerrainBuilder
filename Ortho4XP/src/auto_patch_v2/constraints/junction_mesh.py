@@ -74,7 +74,7 @@ from .taxi import (BOX_RULING, GEN as TAXI_GEN, PricedPair, axis_index,
                    box_pair_rows, box_rows, pad_vertices, taxi_pair_routes)
 
 __all__ = ["junction_mesh", "face_triangles", "face_mesh_edges",
-           "mesh_edge_caps", "triangle_caps", "triangle_boxes", "mesh_edges_ll",
+           "mesh_edge_caps", "triangle_boxes", "mesh_edges_ll",
            "junction_roles", "crossing_lines", "crossing_axes", "stretch_axes",
            "nearest_axis"]
 
@@ -404,20 +404,6 @@ def junction_mesh(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         for tri, (axis, cl, ct) in boxes.items():
             rows.extend(box_rows(list(tri), vw.xy, axis, cl, ct, src_t))
     return rows
-
-
-def triangle_caps(vw: View, lines: _t.Sequence[tuple[_t.Sequence[XY], float]],
-                  tris: _t.Iterable[tuple[int, int, int]], base_cap: float
-                  ) -> dict[tuple[int, int, int], float]:
-    """Each triangle's LONGITUDINAL cap: the crossing stretch nearest its
-    centroid (the box's along-axis cap; ``triangle_boxes`` carries the
-    axis and the transverse cap)."""
-    out: dict[tuple[int, int, int], float] = {}
-    for a, b, c in tris:
-        (ax, ay), (bx, by), (cx, cy) = vw.xy[a], vw.xy[b], vw.xy[c]
-        out[(a, b, c)] = nearest_line_cap(((ax + bx + cx) / 3.0, (ay + by + cy) / 3.0),
-                                          lines, base_cap)
-    return out
 
 
 def mesh_edges_ll(planar: PlanarMap, law: Law) -> list[list[list[float]]]:

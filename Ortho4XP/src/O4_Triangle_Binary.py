@@ -51,7 +51,6 @@ __all__ = [
     "read_poly_holes_regions",
     "refine_inputs_as_text",
     "use_binary_io",
-    "write_ele_binary",
     "write_node_binary",
     "write_poly_binary",
 ]
@@ -198,18 +197,6 @@ def write_poly_binary(path, poly_text_path) -> None:
         handle.write(np.ascontiguousarray(holes, dtype=_F64).tobytes())
         handle.write(_COUNT.pack(len(regions)))
         handle.write(np.ascontiguousarray(regions, dtype=_F64).tobytes())
-
-
-def write_ele_binary(path, triangles, attributes, first_number=1) -> None:
-    """Write an ``OSXPELE1`` file (what Triangle4XP ``-b`` writes; tests)."""
-    triangles = np.ascontiguousarray(triangles, dtype=_I32)
-    attributes = np.ascontiguousarray(attributes, dtype=_F64).reshape(len(triangles), -1)
-    with open(path, "wb") as handle:
-        handle.write(ELE_MAGIC)
-        handle.write(_ELE_HEADER.pack(len(triangles), triangles.shape[1],
-                                      attributes.shape[1], first_number))
-        handle.write(triangles.tobytes())
-        handle.write(attributes.tobytes())
 
 
 def read_ele_binary(path) -> Elements:

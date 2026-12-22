@@ -65,7 +65,7 @@ from curl_cffi.requests.exceptions import RequestException, Timeout
 from O4_Imagery_Certs import ca_bundle
 from O4_Version import version as __version__
 
-__all__ = ["USER_AGENT", "FetchRequest", "FetchResult", "FetchStats", "Fetcher", "fetch_all"]
+__all__ = ["USER_AGENT", "FetchRequest", "FetchResult", "FetchStats", "Fetcher"]
 
 # --- public data types --------------------------------------------------------------------------
 
@@ -938,11 +938,3 @@ def _retry_after(headers: dict[str, str]) -> float | None:
     return max(delta, 0.0)
 
 
-def fetch_all(requests: Iterable[FetchRequest], **kwargs: Any) -> list[FetchResult]:
-    """Synchronous helper: a fresh ``Fetcher(**kwargs)`` run to completion with ``asyncio.run``."""
-
-    async def run() -> list[FetchResult]:
-        async with Fetcher(**kwargs) as fetcher:
-            return await fetcher.fetch_many(requests)
-
-    return asyncio.run(run())

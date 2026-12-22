@@ -46,7 +46,6 @@ __all__ = [
     "pack_tiles",
     "pack_kind",
     "scan_packs",
-    "packs_covering",
     "pack_imagery",
     "parse_texture_stem",
     "texture_stem_attributes",
@@ -527,7 +526,3 @@ def scan_packs(scenery_dir: str, exclude_roots: Sequence[str] = ()) -> list:
     ]
 
 
-def packs_covering(packs: Sequence[SceneryPack], lat: int,
-                   lon: int) -> list:
-    """The packs whose DSF coverage includes the tile, in name order."""
-    return [pack for pack in packs if pack.covers(lat, lon)]

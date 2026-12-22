@@ -91,7 +91,7 @@ import numpy as np
 from ..geom.place_matrix import authored_ll
 from ..model.placement import KIND_MSL
 
-__all__ = ["static_vertices", "static_triangles", "lowest_feet", "origin_set_lifts",
+__all__ = ["static_vertices", "static_triangles", "origin_set_lifts",
            "origin_key", "origin_of_row", "feet_seats",
            "lifted_feet_seats", "LIFTED_FEET", "AUTHORED_DATUM", "DATUM_AGREED",
            "CONSENSUS_IQR_M", "CONSENSUS_MIN_MEMBERS"]
@@ -125,20 +125,6 @@ def static_vertices(g: _t.Any) -> "np.ndarray | None":
     if not tris.shape[0]:
         return None
     return g.vertices[np.unique(tris.reshape(-1))]
-
-
-def lowest_feet(path: str, band_m: float) -> "np.ndarray | None":
-    """``(n, 3)`` authored ``(x, y, z)`` of the static solid vertices of the
-    OBJ8 at ``path`` within ``band_m`` of its lowest one; ``None`` when the
-    file has no static solid or cannot be read."""
-    from . import obj8 as _obj8
-    try:
-        v = static_vertices(_obj8.parse_obj8(path))
-    except (OSError, ValueError):
-        return None
-    if v is None:
-        return None
-    return v[v[:, 1] <= float(v[:, 1].min()) + band_m]
 
 
 def origin_set_lifts(items: _t.Iterable[tuple[str, tuple, _t.Any]],

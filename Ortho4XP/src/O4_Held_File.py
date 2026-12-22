@@ -41,7 +41,6 @@ this freely.
 from __future__ import annotations
 
 import errno
-import os
 import sys
 import time
 from typing import Callable, TypeVar
@@ -121,15 +120,3 @@ def retrying_a_held_file(
         "retrying_a_held_file fell out of its bounded loop")
 
 
-def remove_retrying_a_held_file(path: str) -> None:
-    """``os.remove(path)``, retrying a HELD file (see the module docstring).
-
-    The caller's own ``os`` is not used here, so a twin that patches
-    ``os.remove`` on ITS module will not see this call; a site whose twins
-    do that passes its own operation to :func:`retrying_a_held_file`
-    instead.  Nothing in the engine needs that today for a remove, and
-    the shared-repo write guard wraps :mod:`os` itself, so its refusals
-    arrive here unchanged -- on the first attempt, like any non-held
-    error.
-    """
-    retrying_a_held_file(lambda: os.remove(path))

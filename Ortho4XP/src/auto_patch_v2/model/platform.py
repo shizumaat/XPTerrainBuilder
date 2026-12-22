@@ -16,7 +16,7 @@ import dataclasses as _dc
 import typing as _t
 
 __all__ = ["structure_vertices", "Platform", "LANDING_SEP",
-           "is_landing_ref", "plateau_vertices",
+           "plateau_vertices",
            "HOLD_REPORT_KEYS", "hold_report",
            "install_hold_report",
            "datum_vertices", "stage_air_vertices", "stage_air_of",
@@ -115,14 +115,6 @@ def install_hold_report(held: "dict[str, dict]",
 #:
 #: The landing ref's separator (``<unit ref>/landing<k>``).
 LANDING_SEP = "/landing"
-
-
-def is_landing_ref(ref: object) -> bool:
-    """Is this face ref a viaduct ramp LANDING (platform or collar)?"""
-    from .planar import pad_base_ref
-    r = pad_base_ref(ref)
-    i = r.rfind(LANDING_SEP)
-    return i > 0 and r[i + len(LANDING_SEP):].isdigit()
 
 
 #: the landing kinds that are PAD FILLS (``planar/pad_fill``, RULINGS

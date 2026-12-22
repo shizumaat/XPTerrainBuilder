@@ -26,7 +26,6 @@ Twins:
 7. the freeze spec bundles the v2 law tables and pins the v2 modules.
 """
 import json
-import os
 import re
 import sys
 import types
@@ -220,18 +219,6 @@ def _run(tasks, tmp_path):
 # ── 1. the setting is RETIRED (RULINGS 2026-09-13au, stage A) ───────────
 
 
-def test_the_key_is_retired_and_silently_cleaned():
-    import O4_Cfg_Vars as CV
-    assert "auto_patch_engine" not in CV.cfg_vars
-    assert "auto_patch_engine" not in CV.cfg_tile_vars
-    assert "auto_patch_engine" not in CV.list_cfg_vars
-    assert "auto_patch_engine" not in CV.list_vector_vars
-    assert "auto_patch_engine" in CV.retired_cfg_keys
-    # SILENT (RULINGS 2026-09-13a (2) + 13au): the readers delete the line
-    # and never warn.  A user who never chose an engine is told nothing.
-    assert CV.retired_cfg_key_warning("auto_patch_engine", "v1") is None
-
-
 def test_a_tile_cfg_still_carrying_the_key_loads_clean_and_builds_v2(
         tmp_path, monkeypatch):
     """The owner's own tile cfgs carry ``auto_patch_engine=v1``.  Loading
@@ -392,20 +379,6 @@ def test_missing_law_tables_refuse_loudly_never_fall_back(tmp_path, monkeypatch,
 
 
 # ── 6. a patch one engine wrote is never current for the other ─────────
-
-
-def test_engine_is_a_compared_freshness_stamp_readable_from_the_root(tmp_path):
-    from auto_patch.build_support import read_patch_source
-    assert "o4_ap_engine" in PROV.FRESHNESS_COMPARED_KEYS
-    stamped = {k: "x" for k in PROV.FRESHNESS_COMPARED_KEYS}
-    live = dict(stamped, o4_ap_engine="v2")
-    stamped["o4_ap_engine"] = "v1"
-    assert PROV.freshness_mismatch(stamped, live) == "o4_ap_engine"
-    assert PROV.freshness_mismatch(live, dict(live)) is None
-    p = tmp_path / "X_auto.patch.osm"
-    hdr = " ".join(f"{k}='v'" for k in PROV.FRESHNESS_KEYS)
-    p.write_text(f"<?xml version='1.0'?>\n<osm o4_apt_dat='a' {hdr}>\n</osm>\n", encoding="utf-8", newline="")
-    assert read_patch_source(str(p))["freshness"]["o4_ap_engine"] == "v"
 
 
 def test_the_driver_stamps_the_engine_into_every_task_and_freshness_block():

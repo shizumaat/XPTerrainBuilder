@@ -434,6 +434,23 @@ def test_a_changed_dsf_stops_the_airport(patch, tmp_path):
     assert sha(root / DSF) == before
 
 
+def test_a_file_that_names_no_model_at_a_height_builds_on_our_ground(patch, tmp_path, capsys):
+    """LPPT, KPDX, KSLC: ``model_outlines`` is there and empty -- every model rides
+    on the ground it is given.  The airport builds, none of his ground is kept and
+    the log says how much.  Without the key (the converter before it) all is."""
+    doc = document()
+    w = build(tmp_path / "no_key", patch, doc=doc)
+    whole = len(w.airport.authored_ground.ground())
+    assert whole and "authored_ground_all_ours" not in capsys.readouterr().out
+    doc["model_outlines"] = []
+    doc["features"] = [f for f in doc["features"] if f["properties"]["kind"] in ("pad", "floor")]
+    w = build(tmp_path / "empty", patch, doc=doc)
+    assert "WARNING authored_ground_all_ours: none of his" in capsys.readouterr().out
+    assert w.airport.authored_ground.ground() == ()
+    assert not [f for f in w.pm.faces.values() if (f.ref or "").startswith("object_floor")]
+    assert np.isfinite(_graded(w)[0].popitem()[1]).all()
+
+
 def test_an_older_file_builds_as_a_pack_without_one(patch, tmp_path, bare, capsys):
     """(G)"""
     doc = document()
@@ -1151,6 +1168,9 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     plain = Ground("", "", "", (whole,), {})
     assert AG.at_standing_objects(plain, 5.0, 2.0) == (plain, "")
     assert at_objects(N(**{**vars(field), "authored_ground": plain}), cells, law, []) is plain
+    # a file that names no standing object keeps none of his ground: all ours
+    none, _line = AG.at_standing_objects(dataclasses.replace(g, outlines=()), 5.0, 2.0)
+    assert at_objects(N(**{**vars(field), "authored_ground": none}), cells, law, []).ground() == ()
     notes = []
     pads = _pads_on_one_level(g, [cells[1], cell("building", hall)], law, notes, lambda *p: p)
     assert not any(c.role == "building" for c in pads) and len(notes) == 1

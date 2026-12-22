@@ -20,7 +20,7 @@ from shapely.ops import unary_union
 
 from ..airport.road_ways import ribbon_half_width_m, road_ways
 from ..geom.authored_ground import Shape
-from ..geom.parts import line_parts
+from ..geom.parts import line_parts, polygon_parts_with_area
 from ..law import Law
 from ..model.planar import ROAD_ROLES
 from .object_floor_cells import aircraft_pavement
@@ -50,7 +50,9 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     paved = unary_union(aircraft_pavement(airport, cells, law, plan.intersection(near))[0])
     g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union(
         [near, *(s.polygon for s in g.ground() if s.n in g.added)]))]))
-    own = unary_union([g.own(s) for s in g.ground()])
+    # (areas only: with none of his ground kept the union has no boundary at all)
+    own = shapely.MultiPolygon(polygon_parts_with_area(
+        unary_union([g.own(s) for s in g.ground()])))
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     # (off his standing objects the pavement is ours to its edge: his ramp
     # there takes its height, never the other way)
@@ -81,7 +83,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
             if not edge.intersects(s.polygon):
                 continue
             for ln in line_parts(shapely.line_merge(unary_union(line_parts(
-                    g.own(s).boundary.intersection(beside))))):
+                    shapely.MultiPolygon(polygon_parts_with_area(g.own(s))).boundary
+                    .intersection(beside))))):
                 if ln.length > 2.0 * _SAME_M:
                     xy = shapely.get_coordinates(ln.segmentize(step))
                     n += 1

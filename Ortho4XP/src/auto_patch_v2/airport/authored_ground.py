@@ -343,7 +343,11 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- that sits on
     whatever ground is there, no standing object either.  Where the cut crosses
     a shape, its new points carry his own heights, ``step`` apart.  A file that
-    states no outlines is as it is."""
+    states no outlines is as it is (``None``, the converter before them).  An
+    EMPTY list says he stands no model at a height: the converter outlines the
+    models it writes at one and no other (MEASURED: 112 of 112 at KMRY; LPPT,
+    KPDX and KSLC have neither).  All of them ride on the ground they are given,
+    so it is ours everywhere, and the line says so."""
     if ground.outlines is None:
         return ground, ""
     taken = [s.polygon for s in ground.shapes if s.model]
@@ -381,6 +385,12 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
         kept += area
         more[s.cls] = more.get(s.cls, 0.0) + area - s.polygon.intersection(zone).area
     rows = tuple(ground.outline_rows[k] for k in keep) if ground.outline_rows else ()
+    if was and not kept:
+        at_height = sum(d.msl_rows for d in ground.objects.values())
+        return _dc.replace(ground, shapes=tuple(out), outlines=standing, outline_rows=rows), (
+            f"WARNING authored_ground_all_ours: none of his {was:.0f} m2 of ground is kept, "
+            f"{len(ground.outlines)} model(s) outlined and {at_height} row(s) at a height of "
+            f"their own: his objects stand on our ground")
     return _dc.replace(ground, shapes=tuple(out), outlines=standing, outline_rows=rows), (
         f"his ground held at {len(standing)} standing object(s) and {reach:.0f} m round them, "
         f"{len(whole)} ramp(s), road(s), bank(s) and cut(s) that meet it whole: "

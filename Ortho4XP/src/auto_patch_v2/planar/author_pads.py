@@ -82,7 +82,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
             if not edge.intersects(s.polygon):
                 continue
             for ln in line_parts(shapely.line_merge(unary_union(line_parts(
-                    shapely.MultiPolygon(polygon_parts_with_area(g.own(s))).boundary.intersection(edge.buffer(_SAME_M)))))):
+                    shapely.MultiPolygon(polygon_parts_with_area(g.own(s))).boundary
+                    .intersection(edge.buffer(_SAME_M)))))):
                 if ln.length > 2.0 * _SAME_M:
                     xy = shapely.get_coordinates(ln.segmentize(step))
                     n += 1

@@ -542,7 +542,8 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     out = {}
     for k, shapes in by.items():
         rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
-            [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))).boundary.buffer(0.1)
+            [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
+            ).boundary.buffer(0.1)
         walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(gap)
         lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
                  for s in shapes if (s.kind == "pad" or s.cls and s.kind == "floor")

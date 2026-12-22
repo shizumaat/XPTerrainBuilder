@@ -48,8 +48,7 @@ __all__ = ["OWNER_NAME", "is_rebuild_name", "legacy_entries", "claim",
            "migrate_tile", "migrate_folder", "remove", "rebuild_migrate",
            "COMMANDS"]
 
-#: the cache's record of the tile folder it belongs to
-OWNER_NAME = "owner.json"
+OWNER_NAME = FNAMES.REBUILD_OWNER_NAME
 #: a move from another volume never leaves the data folder's volume with
 #: less free than this (the harness's tile-build floor, owner 2026-11-06)
 MIN_FREE_BYTES = 30 * 10**9
@@ -101,15 +100,10 @@ def _free_cache_dir(build_dir: str, lat: int, lon: int) -> str:
     another tile folder that still exists."""
     root = FNAMES.rebuild_root()
     base = FNAMES.tile_dir(lat, lon)
-    mine = FNAMES.path_key(build_dir)
     for index in range(1, 1000):
         cache = os.path.join(root, base if index == 1 else
                              "%s_%d" % (base, index))
-        owner = FNAMES.read_json_dict(os.path.join(cache, OWNER_NAME)).get(
-            "build_dir")
-        if (not os.path.isdir(cache) or not isinstance(owner, str)
-                or FNAMES.path_key(owner) == mine
-                or not os.path.isdir(owner)):
+        if not FNAMES.rebuild_cache_taken(cache, build_dir):
             return cache
     raise OSError("no free rebuild cache folder for %s" % base)
 

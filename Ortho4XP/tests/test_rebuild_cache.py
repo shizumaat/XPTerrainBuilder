@@ -9,6 +9,7 @@ per-test one here.
 
 import json
 import os
+import shutil
 import sys
 
 import pytest
@@ -157,6 +158,22 @@ def test_a_second_folder_of_the_same_tile_gets_its_own_cache(
     assert first != second
     assert os.path.basename(second) == FNAMES.tile_dir(LAT, LON) + "_2"
     assert FNAMES.mesh_file(str(two), LAT, LON).startswith(second)
+
+
+def test_a_copied_folder_never_writes_or_removes_the_originals_cache(
+        tmp_path, root):
+    """The copy brings the original's pointer record along: a test build in
+    a copied LPPT folder wrote over the app's own cache (2026-12-22)."""
+    one = _tile_folder(tmp_path / "one")
+    first = REBUILD.claim(_tile(one))
+    two = tmp_path / "two" / one.name
+    shutil.copytree(one, two)
+    assert FNAMES.rebuild_dir(str(two), LAT, LON) is None
+    assert REBUILD.remove(str(two), LAT, LON) == 0
+    second = REBUILD.claim(_tile(two))
+    assert second != first
+    assert FNAMES.rebuild_dir(str(one), LAT, LON) == first
+    assert FNAMES.rebuild_dir(str(two), LAT, LON) == second
 
 
 def test_a_tile_cfg_backup_goes_with_the_rebuild_data(tmp_path, root):

@@ -62,6 +62,11 @@ REFRESH_LEDGER = HARNESS_STATE / "refresh_ledger.jsonl"
 SHARED_DATA_DIRS = ("OSM_data", "Elevation_data", "Airport_mod_cache",
                     "Geotiffs", "Masks", "Default_DSF_cache", "Orthophotos")
 
+#: The app's own per-tile rebuild data (``O4_File_Names.REBUILD_CACHE_DIR``,
+#: twinned).  Not mounted, so not in the snapshot (the app writes it beside
+#: every lane); a build that reaches it is refused at the write.
+APP_REBUILD_CACHE = "Rebuild_cache"
+
 #: The runway-end cross-check cache directory, QUOTED from the engine's
 #: ``auto_patch_v2.airport.runway_ref_record.REFS_DIR`` (twinned).
 RUNWAY_REFS_DIR = "_runway_refs"
@@ -1215,7 +1220,8 @@ class SharedRepoWriteGuard:
         lane = Path(root).resolve()
         self._prefixes = tuple(
             str(p) for p in
-            [self.repo.resolve() / d for d in SHARED_DATA_DIRS]
+            [self.repo.resolve() / d
+             for d in SHARED_DATA_DIRS + (APP_REBUILD_CACHE,)]
             + [lane / d for d in SHARED_DATA_DIRS])
         self._saved: dict = {}
         #: ``bz2._builtin_open`` as it was before arming — see the note in
@@ -1364,6 +1370,12 @@ class SharedRepoWriteGuard:
                 f"(#1906, pack_rebake included).  A lane writes a pack COPY "
                 f"(build_airport.py --pack-copy DIR); the only write into "
                 f"the install is tools/v2_rebake_replay.py plan --write-pack.")
+        if str(rel).startswith(APP_REBUILD_CACHE):
+            raise SharedRepoWriteBlocked(
+                f"BLOCKED: this build tried to {how} '{rel}', the APP'S own "
+                f"rebuild data in the shared data repo ({self.repo}), which "
+                f"no --refresh-data scope authorises.  Build into a fresh "
+                f"--build-dir.")
         where = ("the OWNER'S X-PLANE INSTALL"
                  if scope == "pack_rebake" or not str(rel).startswith(SHARED_DATA_DIRS)
                  else f"the SHARED data repo ({self.repo})")

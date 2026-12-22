@@ -4160,6 +4160,27 @@ def test_a_REAL_Airport_mod_cache_write_STILL_refuses(build_mod, tmp_path):
     assert guard.library_index_churn == []
 
 
+def test_the_apps_own_rebuild_cache_is_refused_but_a_lanes_is_not(
+        build_mod, tmp_path):
+    """A test build in a copied tile folder wrote the app's LPPT mesh while
+    the harness reported the shared repo unchanged (2026-12-22)."""
+    import O4_File_Names as FNAMES
+    repo, lane = _index_repo(tmp_path)
+    name = FNAMES.REBUILD_CACHE_DIR
+    for top in (repo, lane):
+        (top / name / "tile").mkdir(parents=True)
+    with build_mod.SharedRepoWriteGuard(set(), lane, repo=repo) as guard:
+        with pytest.raises(build_mod.SharedRepoWriteBlocked) as exc:
+            open(repo / name / "tile" / "a.mesh", "w", encoding="utf-8",
+                 newline="")
+        with open(lane / name / "tile" / "a.mesh", "w", encoding="utf-8",
+                  newline="") as handle:
+            handle.write("a lane's own product")
+    assert "--build-dir" in str(exc.value)
+    assert not (repo / name / "tile" / "a.mesh").exists()
+    assert len(guard.blocked) == 1
+
+
 def test_the_library_index_allowance_is_WITHDRAWN_when_asked(
         build_mod, tmp_path):
     """``allow_library_index=False`` (suite-corpus-clean spec §8.2 R-e).

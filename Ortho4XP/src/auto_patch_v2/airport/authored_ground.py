@@ -16,6 +16,7 @@ The rule reads the FILE only (RULINGS 05e -- no names, no airport table).
 """
 from __future__ import annotations
 
+import dataclasses as _dc
 import hashlib
 import json
 import math
@@ -26,6 +27,7 @@ import numpy as np
 import shapely
 
 from ..geom.authored_ground import NEAR_M, SLOPE, STEP_M, DsfRows, Ground, Shape
+from ..geom.parts import polygon_parts_with_area
 from ..model.airport import Building
 from ..model.placement import KIND_MSL, MslSeat
 from .backup_state import pristine_dsf_path
@@ -34,7 +36,7 @@ from .file_hash import sha256_file
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs",
            "other_file", "seat_rows", "row_seats", "log_line", "shift_digest", "SHIFT_RECORD",
-           "recorded_shift"]
+           "paved", "recorded_shift"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -132,12 +134,57 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
             p for m in doc["model_outlines"] for ring in m["outline"]
             if not (p := shapely.make_valid(shapely.Polygon(
                 [to_xy(*c[:2]) for c in ring]))).is_empty)
+        bare = _bare(doc, to_xy) if "pavement" in doc else None
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise AuthoredGroundError(f"{FILENAME}: a feature is not in the format ({exc!r})") from exc
     ground = Ground(path, hashlib.sha256(raw).hexdigest()[:16], str(doc.get("converter", "")),
-                    shapes, objects, outlines=outlines)
+                    shapes, objects, outlines=outlines, bare=bare)
     _one_height_per_place(ground, doc["features"])
     return ground
+
+
+#: ground this far beside a path aircraft use is pavement whatever the record
+#: under it says (m): three of KMRY's soil records lie under taxi paths
+_PATH_M = 15.0
+#: a piece of a page smaller than this is none (m2)
+_PIECE_M2 = 25.0
+#: the kinds of recorded path aircraft use
+_AIRCRAFT_PATHS = ("taxi", "path", "parking", "runway", "closed")
+
+
+def _bare(doc: _t.Mapping, to_xy):
+    """Where the package records soil or a decal, no pavement over it, and no
+    aircraft path beside: the converter writes every record as an apt.dat page
+    (MEASURED KMRY: 697,000 of 1,974,503 m2 of its pages)."""
+    def area(paved: bool):
+        rings = [[to_xy(*c[:2]) for c in ring] for p in doc["pavement"]
+                 if (p["class"] == "pavement") == paved for ring in p["outlines"] if len(ring) > 3]
+        return shapely.union_all([shapely.make_valid(shapely.Polygon(q)) for q in rings])
+    paths = [shapely.LineString([to_xy(*c[:2]) for c in p["line"]]) for p in doc.get("paths", ())
+             if p["type"] in _AIRCRAFT_PATHS and len(p["line"]) > 1]
+    return area(False).difference(area(True)).difference(
+        shapely.union_all(paths).buffer(_PATH_M))
+
+
+def paved(ground: Ground, pages: _t.Iterable) -> tuple:
+    """The pavement ``pages`` without what the package records as bare ground
+    (:attr:`Ground.bare`)."""
+    if ground.bare is None or ground.bare.is_empty:
+        return tuple(pages)
+    shapely.prepare(ground.bare)
+    out = []
+    for p in pages:
+        q = shapely.make_valid(shapely.Polygon(p.outer, p.holes))
+        if not q.intersects(ground.bare):
+            out.append(p)
+            continue
+        parts = [g for g in polygon_parts_with_area(q.difference(ground.bare))
+                 if g.area >= _PIECE_M2]
+        out += [_dc.replace(p, id=p.id + (f"~{k}" if k else ""),
+                            outer=tuple(g.exterior.coords[:-1]),
+                            holes=tuple(tuple(h.coords[:-1]) for h in g.interiors))
+                for k, g in enumerate(sorted(parts, key=lambda g: -g.area))]
+    return tuple(out)
 
 
 def _shape(f: _t.Mapping, n: int, to_xy) -> Shape:

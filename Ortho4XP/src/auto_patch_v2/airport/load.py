@@ -757,6 +757,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     rep.dsf_gap_sheets = len(pol_sheets)
     rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in pol_sheets))
     pavements = pavements + tuple(dsf_pavements)
+    if ground is not None:
+        pavements = _authored.paved(ground, pavements)
     # ── §44 (2) THE SCENERY STAGE of the borrow (#1160, RULINGS 2026-10-20al
     # (1)): the pack's own draped pavement — its ``.pol`` pages and §42
     # bodies, never a gap sheet (20bb) — counts toward the coverage; at or

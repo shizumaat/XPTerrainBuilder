@@ -1110,3 +1110,24 @@ def test_the_open_apron_is_ours_and_the_author_s_ground_holds_at_his_hangar():
     assert at_objects(plain, cells, law, []) is plain.authored_ground
     pads = _pads_on_one_level(g, [cells[1], cell("building", hall)], law, notes, lambda *p: p)
     assert not any(c.role == "building" for c in pads) and len(notes) == 1
+
+
+def test_a_page_the_package_records_as_bare_soil_is_no_pavement():
+    """Soil under half a page is no pavement but where a pavement record lies
+    over it or an aircraft path runs; a file with no records leaves the pages."""
+    from auto_patch_v2.geom.authored_ground import Ground
+    from auto_patch_v2.model.airport import Pavement
+
+    def record(kind, q):
+        return {"class": kind, "outlines": [[list(p) for p in q.exterior.coords]]}
+    doc = {"pavement": [record("soil", shapely.box(100, 0, 200, 100)),
+                        record("pavement", shapely.box(150, 0, 200, 20))],
+           "paths": [{"type": "taxi", "line": [[100, 100], [200, 100]]},
+                     {"type": "vehicle", "line": [[100, 50], [200, 50]]}]}
+    bare = AG._bare(doc, lambda x, y: (x, y))
+    page = Pavement("pav1", None, tuple(shapely.box(0, 0, 200, 100).exterior.coords[:-1]), ())
+    left = AG.paved(Ground("", "", "", (), {}, bare=bare), (page,))
+    area = {p.id: shapely.Polygon(p.outer, p.holes).area for p in left}
+    assert sum(area.values()) == pytest.approx(10000 + 50 * 20 + 100 * 15, rel=0.01)
+    assert max(area, key=area.get) == "pav1"
+    assert AG.paved(Ground("", "", "", (), {}), (page,)) == (page,)

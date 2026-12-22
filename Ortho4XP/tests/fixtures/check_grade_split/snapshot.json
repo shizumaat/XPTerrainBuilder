@@ -91,6 +91,16 @@
    "within"
   ],
   [
+   "author_pad_level",
+   "PAD OF OURS off the author's ground: a shift of its own, two levels over one place, a level off his heights at its contact, or taken back",
+   "within"
+  ],
+  [
+   "author_pad_off_survey",
+   "PAD OF OURS a storey off the survey, or a level few of its contact agree on",
+   "within"
+  ],
+  [
    "hard_conflict",
    "HARD law row the pre-solve feasibility LP relaxed (a conflict between laws)",
    "within"
@@ -941,6 +951,14 @@
   "pad_frontage_infeasible": [
    1,
    "1047c5957b0bf84416e0fbd070ed4a9e4cf66b173a4c53bc6be4f972b232d62a"
+  ],
+  "author_pad_level": [
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "author_pad_off_survey": [
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   ],
   "hard_conflict": [
    2,

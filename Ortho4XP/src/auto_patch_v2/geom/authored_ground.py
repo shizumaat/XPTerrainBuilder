@@ -200,6 +200,8 @@ class Ground:
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()
+    #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
+    pads: tuple = ()
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None

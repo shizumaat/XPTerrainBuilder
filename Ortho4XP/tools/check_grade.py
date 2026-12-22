@@ -7929,6 +7929,7 @@ from check_grade_lib.families.pad_frontage import (  # noqa: E402,F401,I001
     _check_pad_frontage,
 )
 from check_grade_lib.families import pad_frontage as _fam_pad_frontage  # noqa: E402,I001
+from check_grade_lib.families import author_pad_level as _fam_author_pad_level  # noqa: E402,I001
 
 
 from check_grade_lib.families.hard_conflict import (  # noqa: E402,F401,I001
@@ -11307,6 +11308,7 @@ LAW_FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     *_fam_frontage_level.LAW_FAMILY_ROWS,
     *_fam_unit_platform.LAW_FAMILY_ROWS,
     *_fam_pad_frontage.LAW_FAMILY_ROWS,
+    *_fam_author_pad_level.LAW_FAMILY_ROWS,
     *_fam_hard_conflict.LAW_FAMILY_ROWS,
     *_fam_eat_ceiling.LAW_FAMILY_ROWS,
     *_fam_seam_residual.LAW_FAMILY_ROWS,
@@ -12996,6 +12998,8 @@ def run_checks(
     wide_place_pairs_ll: Optional[list] = None,
     road_coverage_join_ll: Optional[list] = None,
     deck_anchors: Optional[list] = None,
+    # spec padlevel-1221 §4: the sidecar's ``authored_ground`` record
+    authored_ground: Optional[dict] = None,
     pack_bridge_under_deck: Optional[list] = None,
     deck_floor_pinch: Optional[list] = None,
     wall_lines: Optional[list] = None,
@@ -13608,6 +13612,16 @@ def run_checks(
         "blocks or a contact the mint band could not reach (RULINGS "
         "2026-09-30u (c)) — REPORT, one row per block, de = the worst", pinf, top_n)
     within = within + pinf
+    for _hard in (True, False):
+        apad = _fam("author_pad_level" if _hard else "author_pad_off_survey",
+                    _fam_author_pad_level.check_author_pad_level(authored_ground, _hard))
+        _pv("PAD OF OURS where the author shaped no ground: a shift of its own, two "
+            "levels over one place, a level off his heights at its contact, or taken "
+            "back (spec padlevel-1221 §4; RULINGS 2026-12-21c) -- each 0"
+            if _hard else
+            "PAD OF OURS a storey off the survey at its origins, or a level fewer than "
+            "a third of its contact agree on -- REPORT", apad, top_n)
+        within = within + apad
     hconf = _fam("hard_conflict", _check_hard_conflict(hard_conflict_ll))
     _pv("HARD law row the pre-solve feasibility LP RELAXED — a conflict "
         "between laws, the lowest-ranked member relaxed (flat-pad spec v2 "

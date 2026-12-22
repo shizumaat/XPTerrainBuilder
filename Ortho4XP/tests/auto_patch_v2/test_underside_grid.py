@@ -42,7 +42,7 @@ def areas(tmp_path, rows, ground=None, **models):
         f"OBJECT {names.index(n)} {e} {no} 0" if over is None else
         f"OBJECT_AGL {names.index(n)} {e} {no} {over} 0" for n, e, no, over in rows])
     ground = ground or Ground("", "", "", (), {}, outlines=())
-    return ground, undersides_of(str(tmp_path), [dump], ground, lambda lon, lat: (lon, lat))
+    return ground, undersides_of(str(tmp_path), [dump], ground, lambda lon, lat: (lon, lat), 5.0)
 
 
 HALL = [(0, 0, 40, 20, 8.0, "walls")]
@@ -56,9 +56,9 @@ class Dem:
 
 def test_a_hall_stands_on_a_pad_and_a_deck_joins_nothing(tmp_path):
     """The hall's walls stand on one patch, filled; the lean-to on the same
-    patch is with it; the deck passing beside at 6 m is an area of its own, at
-    the survey under its origin, and holds the ground down only where that
-    comes near it."""
+    patch is with it; the deck passing beside at 6 m is an area of its own with
+    no pad, at the survey under its origin, and holds the ground down only
+    where that comes near it."""
     g, got = areas(tmp_path, [("hall", 0, 0, None), ("shed", 41, 0, None), ("deck", 60, 0, 6.0)],
                    hall=HALL, shed=[(0, 0, 12, 20, 3.0, "walls")], deck=ROAD)
     assert sorted(len(a.origins) for a in got) == [1, 2]
@@ -68,25 +68,13 @@ def test_a_hall_stands_on_a_pad_and_a_deck_joins_nothing(tmp_path):
         6: pytest.approx(600.0, rel=0.15)}
     flat = with_pads(g, got, Dem())
     assert [b.source for b in buildings(flat, [])] == [FREE_PAD]        # the hall's, ours
-    (disc,) = flat.ground()                                             # the deck's origin
-    assert disc.z[0] == 100.0 and shapely.Polygon(disc.pts).contains(shapely.Point(60.0, 0.0))
+    assert flat.ground() == () and flat.moving() == ()                  # nothing pins the deck
     assert flat.limits() == ()                              # nothing of ours is near it
 
     class Hill:
         def z_many(self, x, y):
             return np.where((np.asarray(x) > 65.0) & (np.asarray(y) < 20.0), 107.0, 100.0)
     assert min(s.z2[0] for s in with_pads(g, got, Hill()).limits()) == pytest.approx(106.0)
-
-
-def test_a_deck_that_runs_on_into_the_author_s_ground_meets_it(tmp_path):
-    """The deck's face at 6 m over its origin ends at his ground at 103 m: the
-    ground at its origin is 97 m, whatever the survey says."""
-    his = Ground("", "", "", (Shape("pad", 7, 0, ((60, -30), (90, -30), (90, 10), (60, 10)),
-                                    (103.0,) * 4),), {}, outlines=())
-    g, got = areas(tmp_path, [("deck", 0, 0, 6.0)], his, deck=ROAD)
-    assert (got[0].level, got[0].structure) == (pytest.approx(97.0), 7)
-    (disc,) = [s for s in with_pads(g, got, Dem()).ground() if s.structure == 7 and s.n]
-    assert disc.z[0] == pytest.approx(97.0)
 
 
 def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_path):
@@ -106,7 +94,7 @@ def test_only_large_models_off_the_author_s_ground_are_read(tmp_path):
     names = {"hall": HALL, "hut": [(0, 0, 5, 5, 3.0, "walls")]}
     assert areas(tmp_path, [("hall", 0, 0, None), ("hut", 90, 0, None)], his, **names)[1] == ()
     dump = "OBJECT_DEF far.obj\nOBJECT_DEF hall.obj\nOBJECT 0 200 0 0\nOBJECT_MSL 1 300 0 95 0"
-    assert undersides_of(str(tmp_path), [dump], his, lambda a, b: (a, b)) == ()
+    assert undersides_of(str(tmp_path), [dump], his, lambda a, b: (a, b), 5.0) == ()
 
 
 def test_an_area_beside_the_author_s_ground_stands_at_it_and_moves_with_him(tmp_path):
@@ -117,3 +105,124 @@ def test_an_area_beside_the_author_s_ground_stands_at_it_and_moves_with_him(tmp_
     (pad,) = [s for s in g.ground() if s.n in g.added]
     assert (pad.structure, pad.z[0]) == (7, 90.0)
     assert shapely.Polygon(pad.pts).contains(shapely.Point(0.0, 0.0))        # its origin
+
+
+def his(*pads):
+    """The author's ground: pads ``(corners, heights)`` of structure 7."""
+    return Ground("", "", "", tuple(Shape("pad", 7, k, pts, z) for k, (pts, z) in enumerate(pads)),
+                  {}, outlines=())
+
+
+def _box(x0, y0, x1, y1, z0, z1=None):
+    """A pad over ``x0..x1, y0..y1`` from ``z0`` at its west to ``z1`` at its east."""
+    z1 = z0 if z1 is None else z1
+    return ((x0, y0), (x1, y0), (x1, y1), (x0, y1)), (z0, z1, z1, z0)
+
+
+APRON = _box(41, -30, 90, 10, 103.0)
+
+
+def stated(g):
+    return [p for p in g.pads if p["level"] is not None]
+
+
+def test_a_roof_over_his_apron_says_nothing_of_the_level(tmp_path):
+    """(1) The hall's roof overhangs his apron 8 m up; its walls stand 1 m
+    from it: the level is the apron's, not the apron less the roof."""
+    g, got = areas(tmp_path, [("hall", 0, 0, None)], his(APRON),
+                   hall=[*HALL, (40, 0, 50, 20, 8.0)])
+    (a,) = got
+    assert (a.level, a.structure) == (103.0, 7)
+    assert [p["level"] for p in stated(with_pads(g, got, Dem()))] == [103.0]
+
+
+def test_a_roof_in_a_row_of_its_own_gets_no_pad(tmp_path):
+    """(2) One building in two rows at one origin, the roof alone in one: one
+    pad at one level, the roof only a limit, no structure of its own."""
+    g, got = areas(tmp_path, [("hall", 0, 0, None), ("roof", 0, 0, None)], his(APRON),
+                   hall=HALL, roof=[(0, 0, 40, 20, 8.0)])
+    flat = with_pads(g, got, Dem())
+    assert [p["level"] for p in flat.pads] == [103.0] and flat.moving() == (7,)
+    assert len([s for s in flat.shapes if s.kind == "pad"]) == 2     # his and the hall's
+
+
+def test_a_split_level_hall_stands_on_his_flat_ground(tmp_path):
+    """(3) His ground is flat at 100 along a quarter of the contact and a ramp
+    100.5..106 along the rest: one flat pad at 100, none of ours to take back."""
+    ring = his(_box(-10, -40, 0, 10, 100.0), _box(0, 0, 40, 10, 100.5, 102.5),
+               (((30, -30), (40, -30), (40, 0), (30, 0)), (104.5, 104.5, 102.5, 102.5)),
+               _box(0, -40, 40, -30, 106.0, 104.5))
+    g, got = areas(tmp_path, [("hall", 0, 0, None)], ring, hall=[(0, 0, 30, 30, 8.0, "walls")])
+    (a,) = got
+    assert a.level == 100.0 and a.contact[0] < 1.0 / 3.0
+    flat = with_pads(g, got, Dem())
+    (pad,) = [s for s in flat.shapes if s.n in flat.added]
+    assert set(pad.z) == {100.0} and buildings(flat, []) == []
+
+
+def test_a_deck_on_nothing_over_his_road_gets_no_pad(tmp_path):
+    """(4) A deck 6 m over his road, its origin off his ground: no pad, no
+    structure; its underside is a limit at the survey under its origin."""
+    road = his(_box(20, -30, 40, 10, 99.0))
+    g, got = areas(tmp_path, [("deck", 0, 0, 6.0)], road, deck=ROAD)
+    (a,) = got
+    assert a.level is None and a.stands.is_empty
+
+    class Hill:
+        def z_many(self, x, y):
+            return np.where(np.asarray(x) > 30.0, 105.5, 100.0)
+    flat = with_pads(g, got, Hill())
+    assert flat.pads == () and flat.added == frozenset() and flat.moving() == (7,)
+    assert {(s.structure, s.z2[0]) for s in flat.limits()} == {(-1, 106.0)}
+
+
+def test_two_halls_under_one_track_have_two_levels(tmp_path):
+    """(5) A track passes over two halls 200 m apart beside his ground at 90
+    and 95 m: two pads at their own levels, the track joins neither."""
+    ground = his(_box(41, -30, 90, 10, 90.0), _box(241, -30, 290, 10, 95.0))
+    g, got = areas(tmp_path, [("hall", 0, 0, None), ("hall", 200, 0, None), ("track", -10, 5, 10.0)],
+                   ground, hall=HALL, track=[(0, 0, 260, 4, 0.0)])
+    flat = with_pads(g, got, Dem())
+    assert sorted(p["level"] for p in flat.pads) == [90.0, 95.0]
+    assert all(p["clash"] == 0.0 and not p["own_shift"] for p in flat.pads)
+
+
+def test_an_origin_off_its_plan_has_a_disc_never_in_another_pad(tmp_path):
+    """(6) A hall drawn 10 m east of its origin: a disc of its pad at its
+    level round the origin.  A hall whose origin lies in another's plan: no
+    disc there, listed."""
+    g, got = areas(tmp_path, [("east", 0, 0, None)], his(_box(51, -30, 90, 10, 90.0)),
+                   east=[(10, 0, 50, 20, 8.0, "walls")])
+    flat = with_pads(g, got, Dem())
+    pads = [s for s in flat.shapes if s.n in flat.added]
+    assert {z for s in pads for z in s.z} == {90.0}
+    assert any(shapely.Polygon(s.pts).contains(shapely.Point(0.0, 0.0)) for s in pads)
+    g, got = areas(tmp_path, [("hall", 0, 0, None), ("far", 20, -10, None)],
+                   hall=HALL, far=[(60, 0, 100, 20, 8.0, "walls")])
+    flat = with_pads(g, got, Dem())
+    # (the first hall's origin is its plan's corner: a disc there too)
+    assert sorted((p["outside"], p["in_other"]) for p in flat.pads) == [(0, 1), (1, 0)]
+    hall = min(flat.of("pad"), key=lambda s: shapely.Polygon(s.pts).centroid.x)
+    assert not shapely.Polygon(hall.pts).buffer(-0.01).contains(shapely.Point(80.0, -10.0))
+
+
+def test_the_pad_level_rows_count_a_planted_bad_ground():
+    """(7) ``author_pad_level`` counts a shift of its own, two pads over one
+    place, a level off his ground and a pad taken back; ``author_pad_off_survey``
+    lists a level a storey off the survey and one few agree on."""
+    import pathlib
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+    from check_grade_lib.families.author_pad_level import check_author_pad_level
+    good = {"level": 100.0, "contact": [0.9, 40, 99.8, 100.4], "survey": 100.5, "ll": [1.0, 2.0],
+            "own_shift": False, "clash": 0.0, "m2": 900, "models": 1, "outside": 0, "in_other": 0}
+    bad = [dict(good, own_shift=True), dict(good, clash=1.2), dict(good, level=98.0),
+           dict(good, survey=104.0), dict(good, contact=[0.2, 40, 99.8, 100.4]),
+           dict(good, level=None)]
+    rec = {"pads": [good, *bad], "storey_m": 3.0,
+           "notes": ["authored_ground_no_pad: building1 meets the file at 1.00 and 2.00 m, 9 m "
+                     "apart, at 1.000000,2.000000: no flat pad there"]}
+    hard, report = check_author_pad_level(rec, True), check_author_pad_level(rec, False)
+    assert sorted(v.reading for v in hard) == ["a", "b", "c", "d"]
+    assert sorted(v.reading for v in report) == ["few_agree", "off_survey"]
+    assert check_author_pad_level(None, True) == []

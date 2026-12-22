@@ -32,10 +32,11 @@ import highspy
 import numpy as np
 import shapely
 
+from ..airport.underside_grid import ON_LEVEL_M
 from ..geom.authored_ground import NEAR_M, STEP_M
 from ..geom.exact import hypot, hypot_array
 from ..law import Law
-from ..law.tables import road_family_roles, rolled_on_roles
+from ..law.tables import road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
 from ..model.constraints import Diff
 from ..model.planar import PlanarMap
@@ -568,8 +569,9 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     (``contacts_no_pavement``: no anchor), the road contacts no road reaches,
     the portals under no deck, every pad or floor a runway crosses
     (``on_runway``: the runway keeps its own law there; its area and the
-    worst height between the runway and the file), and the planar stage's
-    notes."""
+    worst height between the runway and the file), the planar stage's notes,
+    and our pads where he shaped no ground (``pads``: how each level was
+    found, ``airport/underside_grid.with_pads``)."""
     g, of = pm.authored_ground, pm.authored_shift
     if g is None or of is None:
         return None
@@ -587,7 +589,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
                  "unmet": [], "road_unmet": [], "airside_contacts_on_road": [],
                  "contacts_no_pavement": [], "road_contacts_no_road": [],
                  "authored_portal_no_deck": [], "on_runway": [],
-                 "notes": list(g.notes)}
+                 "notes": list(g.notes), "on_level_m": ON_LEVEL_M, "storey_m": storey_m(law)}
 
     def ll(x, y):
         lat, lon = to_ll(x, y)
@@ -622,6 +624,8 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     for k in ("unmet", "road_unmet"):
         out[k].sort(key=lambda r: -abs(r[3]))
     out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
+    out["pads"] = [{**{k: v for k, v in p.items() if k not in ("n", "xy")},
+                    "ll": ll(*p["xy"])} for p in g.pads]
     return out
 
 

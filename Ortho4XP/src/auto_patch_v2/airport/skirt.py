@@ -46,7 +46,7 @@ from . import frame_entry as _fe
 from . import obj8 as _obj8
 from .obj8_clip import _bulk_polys, _clip_component
 
-__all__ = ["SkirtReading", "reading", "skirt_depth", "is_skirt",
+__all__ = ["SkirtReading", "reading", "is_skirt",
            "below_zero_perimeter_fraction", "footprint", "placement_footprint",
            "ring_relief_m", "skirted_placements", "below_zero_reading"]
 
@@ -269,11 +269,6 @@ def _below_pieces(cache: _obj8.ResourceCache, path: str, v) -> tuple[list, list[
         below.append(g)
         depths.append(-float(comp.min_y))
     return below, depths
-
-
-def skirt_depth(cache: _obj8.ResourceCache, path: str, law) -> float | None:
-    """``s`` — the skirt's depth, or ``None`` when the resource has none."""
-    return reading(cache, path, law).depth_m
 
 
 def is_skirt(cache: _obj8.ResourceCache, path: str, law) -> bool:

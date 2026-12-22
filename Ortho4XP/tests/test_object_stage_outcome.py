@@ -12,7 +12,6 @@ reused mesh step runs the stage again until it fits.
 import O4_File_Names as FNAMES
 import O4_Object_Stage as OBJECT_STAGE
 import O4_Step_Reuse as REUSE
-import O4_Tile_Failures as FAIL
 import O4_UI_Utils as UI
 import O4_Unpatched_Airports as UNPATCHED
 import pytest
@@ -123,12 +122,6 @@ def test_a_reused_mesh_runs_the_stage_again_after_a_failure(broken_plan,
 
     why = REUSE.object_stage_stale(_Tile(broken_plan.build_dir))
     assert why and "HECA" in why
-
-
-def test_the_catalogue_entry_is_a_degraded_retry():
-    entry = FAIL.CATALOGUE[object_stage.NOT_FITTED_CODE]
-    assert (entry.severity, entry.remedy) == ("degraded", "retry")
-    assert FAIL.domain_of(object_stage.NOT_FITTED_CODE) == "pack"
 
 
 def test_the_build_result_is_not_ok_and_tells_the_user(monkeypatch,

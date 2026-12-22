@@ -318,44 +318,10 @@ PHASE_LABELS = [
 PHASE_WEIGHTS = [1, 1, 1, 1, 7, 89]
 
 
-def for_build(icao, *, compute_elevations):
-    """Return a :class:`BuildProgress` for one ``build_airport_pavement``.
-
-    The elevation solve and the terrain-feature/finalize emit only run
-    when ``compute_elevations`` is set, so a geometry-only build is
-    reported as the first :data:`GEOMETRY_PHASES` steps and a full
-    build as all of :data:`PHASE_LABELS`.  The reporter is also
-    registered as the process-wide CURRENT one so deep phases (the
-    elevation solve) can publish :meth:`BuildProgress.substep` without
-    plumbing the object through every call layer.
-    """
-    labels = (PHASE_LABELS if compute_elevations
-              else PHASE_LABELS[:GEOMETRY_PHASES])
-    weights = (PHASE_WEIGHTS if compute_elevations
-               else PHASE_WEIGHTS[:GEOMETRY_PHASES])
-    bp = BuildProgress(icao, labels, weights)
-    global _current
-    _current = bp
-    return bp
-
-
 # Process-wide current reporter (one airport builds at a time per process;
 # pool workers each hold their own module state).  ``substep`` is the
 # fire-and-forget hook for deep build phases.
 _current = None
-
-
-def substep(frac, detail=None):
-    """Report fractional progress within the CURRENT phase of the current
-    build, if any — safe to call from anywhere (no-op when no build is
-    running; never raises)."""
-    bp = _current
-    if bp is None:
-        return
-    try:
-        bp.substep(frac, detail)
-    except Exception:
-        pass
 
 
 #: THE HEARTBEAT CADENCE (issue #136, RULINGS 2026-09-30ai): a step running

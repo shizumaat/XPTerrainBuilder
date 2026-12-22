@@ -582,21 +582,12 @@ def _covered_triangles(airport_geometry, node_coords, tri_idx, nbr_tris):
 
 def extract_elevation_and_bathymetry_data(lat, lon):
     UI.vprint(1, "     Extracting some rasters from X-Plane's Global Scenery")
-    global_scenery_dsf = os.path.join(
-        OVL.custom_overlay_src,
-        "Earth nav data",
-        FNAMES.long_latlon(lat, lon) + ".dsf",
-    )
-    if not os.path.exists(global_scenery_dsf):
-        global_scenery_dsf = os.path.join(
-        OVL.custom_overlay_src_alternate,
-        "Earth nav data",
-        FNAMES.long_latlon(lat, lon) + ".dsf",
-        )
-    if not os.path.exists(global_scenery_dsf):
+    global_scenery_dsf = OVL.source_dsf(lat, lon)
+    if global_scenery_dsf is None:
+        tried = OVL.source_candidates(lat, lon)
         UI.exit_message_and_bottom_line(
             "   ERROR: file ",
-            global_scenery_dsf,
+            tried[0] if tried else FNAMES.long_latlon(lat, lon) + ".dsf",
             "absent. Global Scenery directory needs to be set in the config ",
             "window first.",
             code="overlay_source_missing",
@@ -787,6 +778,28 @@ def _measured_band(tile):
         band_vrt, tile.lat, tile.lon, DSF_RASTER_POSTS)
 
 
+# X-Plane's own Global Scenery floors its sea_level raster at -50 m: the
+# water shader shows no seabed deeper than that, so deeper measured
+# depths add nothing visible (LPPT +38-010 carried -1630 m, issue 2473).
+SEA_FLOOR_MIN_M = -50
+
+
+def _write_measured_sea_floor(sea_level, elevation, measured):
+    """Write measured depths into ``sea_level`` in place: each wet post
+    takes ``min(measured, elevation - 2)``, floored at SEA_FLOOR_MIN_M."""
+    valid_water = (measured > -32000.0) & (measured <= 0.0)
+    sea_level[valid_water] = numpy.clip(
+        numpy.round(
+            numpy.minimum(
+                measured[valid_water],
+                (elevation[valid_water] - 2).astype(numpy.float32),
+            )
+        ),
+        SEA_FLOOR_MIN_M,
+        32767,
+    ).astype(numpy.int16)
+
+
 def synthesize_elevation_and_bathymetry_data(tile):
     """Build the DSF ``elevation`` + ``sea_level`` rasters from scratch.
 
@@ -810,17 +823,7 @@ def synthesize_elevation_and_bathymetry_data(tile):
     )
     sea_level = (elevation - 2).astype(numpy.int16)
     if measured is not None:
-        valid_water = (measured > -32000.0) & (measured <= 0.0)
-        sea_level[valid_water] = numpy.clip(
-            numpy.round(
-                numpy.minimum(
-                    measured[valid_water],
-                    (elevation[valid_water] - 2).astype(numpy.float32),
-                )
-            ),
-            -32768,
-            32767,
-        ).astype(numpy.int16)
+        _write_measured_sea_floor(sea_level, elevation, measured)
     bDEMN = b"elevation\0sea_level\0"
     bDEMS = _raster_sub_atoms(elevation) + _raster_sub_atoms(sea_level)
     return (bDEMN, bDEMS)
@@ -837,17 +840,7 @@ def splice_measured_bathymetry(tile, bDEMN, bDEMS):
         return (bDEMN, bDEMS)
 
     def measured_over_the_sea(elevation, sea_level):
-        valid_water = (measured > -32000.0) & (measured <= 0.0)
-        sea_level[valid_water] = numpy.clip(
-            numpy.round(
-                numpy.minimum(
-                    measured[valid_water],
-                    (elevation[valid_water] - 2).astype(numpy.float32),
-                )
-            ),
-            -32768,
-            32767,
-        ).astype(numpy.int16)
+        _write_measured_sea_floor(sea_level, elevation, measured)
         UI.vprint(
             1,
             "     Splicing measured bathymetry into the donor"
@@ -930,22 +923,10 @@ def inland_bed(bDEMS, node_coords, tri_idx, tri_types, tile):
 
 
 def _global_scenery_donor_exists(lat, lon) -> bool:
-    """Is a Global Scenery DSF installed for this tile (either source)?"""
-    for overlay_source in (
-        OVL.custom_overlay_src,
-        OVL.custom_overlay_src_alternate,
-    ):
-        if not overlay_source:
-            continue
-        if os.path.exists(
-            os.path.join(
-                overlay_source,
-                "Earth nav data",
-                FNAMES.long_latlon(lat, lon) + ".dsf",
-            )
-        ):
-            return True
-    return False
+    """Is X-Plane's own DSF of the tile installed
+    (:func:`O4_Overlay_Utils.source_dsf`, which also looks inside the
+    ``X-Plane 12 Global Scenery`` folder the app's default points above)?"""
+    return OVL.source_dsf(lat, lon) is not None
 
 
 def elevation_and_bathymetry_data(tile):

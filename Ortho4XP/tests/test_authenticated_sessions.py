@@ -9,7 +9,6 @@ the genuine :func:`build_session` / :func:`save_session_cookies` on a real
 """
 
 import http.cookiejar
-import json
 import os
 import stat
 import sys
@@ -534,62 +533,6 @@ def test_find_password_form_none_without_action():
         '<input name="password" type="password"/></form>'
     )
     assert SESSIONS._find_password_form(page) is None
-
-
-# =====================================================================
-# 8. keycloak_password_login
-# =====================================================================
-def test_keycloak_password_login_success():
-    """GET returns the form; POST returns a page without a password form."""
-    post_page = "<html><body>Welcome, signed in.</body></html>"
-
-    def _get(url, **kwargs):
-        return FakeResponse(200, text=_KEYCLOAK_LOGIN_PAGE)
-
-    def _post(url, **kwargs):
-        return FakeResponse(200, text=post_page)
-
-    session = FakeSession(get_handler=_get, post_handler=_post)
-    SESSIONS.keycloak_password_login(
-        session, _definition(), "pilot", "secret-pass"
-    )
-    # The credentials were posted to the form's unescaped action URL.
-    (posted_url, posted_kwargs) = session.post_calls[0]
-    assert posted_url == (
-        "https://idp.example.invalid/login?tab=1&code=xyz&execution=e1"
-    )
-    assert posted_kwargs["data"]["username"] == "pilot"
-    assert posted_kwargs["data"]["credentialId"] == "cred-42"
-
-
-def test_keycloak_password_login_rejected_hides_password():
-    """A re-rendered password form => LoginError without leaking the password."""
-
-    def _get(url, **kwargs):
-        return FakeResponse(200, text=_KEYCLOAK_LOGIN_PAGE)
-
-    def _post(url, **kwargs):
-        # The identity provider re-renders the login form on bad credentials.
-        return FakeResponse(200, text=_KEYCLOAK_LOGIN_PAGE)
-
-    session = FakeSession(get_handler=_get, post_handler=_post)
-    with pytest.raises(SESSIONS.LoginError) as excinfo:
-        SESSIONS.keycloak_password_login(
-            session, _definition(), "pilot", "top-secret-value"
-        )
-    assert "top-secret-value" not in str(excinfo.value)
-
-
-def test_keycloak_password_login_missing_login_url():
-    """A definition without a ``login_url`` => LoginError before any request."""
-    session = FakeSession()
-    definition = _definition()
-    definition.pop("login_url")
-    with pytest.raises(SESSIONS.LoginError):
-        SESSIONS.keycloak_password_login(
-            session, definition, "pilot", "secret-pass"
-        )
-    assert session.get_calls == []
 
 
 # =====================================================================

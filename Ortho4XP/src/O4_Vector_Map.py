@@ -1,7 +1,7 @@
 import os
 import time
 import threading
-from math import pi, sin, cos, sqrt, atan, exp, floor
+from math import pi, sin, cos, sqrt, atan, exp
 from typing import NamedTuple
 import numpy
 from shapely import affinity, geometry, ops
@@ -3983,12 +3983,6 @@ def _pole_of_inaccessibility(face):
         return (point, float(spoke.length))
     except Exception:
         return (None, 0.0)
-
-
-def is_degenerate_interp_alt_face(face):
-    """True when ``face`` can hold no INTERP_ALT seed (see
-    :func:`interp_alt_seed_point`)."""
-    return interp_alt_seed_point(face) is None
 
 
 ################################################################################

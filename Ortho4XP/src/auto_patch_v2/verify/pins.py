@@ -40,8 +40,7 @@ from .frame import Patch, Row, Shape, row
 __all__ = ["FAMILY_SEAM_RESIDUAL", "FAMILY_ROAD_COVERAGE_JOIN",
            "FAMILY_SENTINEL", "JOIN_DP", "SENTINEL_FLOOR_PCTL",
            "SENTINEL_MIN_NODES", "ROAD_JOIN_TOL_M", "seam_residual",
-           "road_coverage_join", "sentinel_elevation", "sentinel_floor_m",
-           "seam_pin_vertices"]
+           "road_coverage_join", "sentinel_elevation", "seam_pin_vertices"]
 
 FAMILY_SEAM_RESIDUAL = "seam_residual"
 FAMILY_ROAD_COVERAGE_JOIN = "road_coverage_join"
@@ -188,15 +187,6 @@ def _sentinel_band_m(p: Patch) -> tuple[float, float] | None:
         return zs[max(0, min(len(zs) - 1,
                              int(round((pctl / 100.0) * (len(zs) - 1)))))]
     return at(SENTINEL_FLOOR_PCTL), at(100.0 - SENTINEL_FLOOR_PCTL)
-
-
-def sentinel_floor_m(p: Patch) -> tuple[float, float] | None:
-    """``(the 5th-percentile elevation, the floor below it)`` — the
-    patch-intrinsic floor (:func:`_sentinel_band_m`), or ``None``."""
-    band = _sentinel_band_m(p)
-    if band is None:
-        return None
-    return band[0], band[0] - float(p.law.tables.emit.cockpit.sentinel_drop_m)
 
 
 def _sentinel_limits(p: Patch) -> tuple[float, float, float, float] | None:

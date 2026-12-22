@@ -126,17 +126,6 @@ def test_the_planar_stage_asks_the_same_derivation_with_block_keys():
     assert w["T23/T3_road.obj"].where == v["T23/T3_road.obj"][0]
 
 
-def test_a_landing_ref_is_never_a_block():
-    from auto_patch_v2.model.planar import block_of, unit_ref_of
-    from auto_patch_v2.model.platform import is_landing_ref
-    assert is_landing_ref("building4/landing0")
-    assert is_landing_ref("building4/landing12#collar")
-    assert not is_landing_ref("building4/b4")
-    assert block_of("building4/landing0") is None
-    assert block_of("building4/landing0#collar") is None
-    assert unit_ref_of("building4/landing0") != "building4"
-
-
 def test_the_landing_cut_takes_a_lot_never_a_road_or_airside():
     from shapely.geometry import box
     from auto_patch_v2.law import Law

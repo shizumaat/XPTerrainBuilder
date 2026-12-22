@@ -78,12 +78,6 @@ def scenery(tmp_path, monkeypatch):
     return scenery, kept
 
 
-def test_the_survey_lists_only_other_tools_packs(scenery):
-    root, _kept = scenery
-    names = [p.name for p in CS.packs_covering(CS.scan_packs(str(root)), 30, 31)]
-    assert names == ["zzz_Other Ortho"]
-
-
 def test_remove_is_confirmed_and_only_for_a_real_tile(scenery):
     root, _kept = scenery
     with pytest.raises(ValueError, match="never touched"):

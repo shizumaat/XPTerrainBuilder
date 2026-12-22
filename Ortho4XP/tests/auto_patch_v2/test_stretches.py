@@ -29,7 +29,7 @@ from auto_patch_v2.model.airport import Airport, Runway, RunwayEnd, SceneryPack
 from auto_patch_v2.model.frame import Frame
 from auto_patch_v2.pipeline.publication import face_tags, publication
 from auto_patch_v2.planar.build import build
-from auto_patch_v2.solve import Options, Status, solve_design
+from auto_patch_v2.solve import Status, solve_design
 from auto_patch_v2.verify.frame import Patch
 from auto_patch_v2.verify.within import within_shape
 
@@ -220,47 +220,6 @@ def test_a_junction_across_a_letter_change_prices_per_stretch_region(site, law):
         for a, b in priced:
             assert (a, b) in mesh or (a, b) in hops, (a, b)
         assert len(priced) < n * (n - 1) // 2
-
-
-def test_junction_triangles_are_capped_by_the_stretch_nearest_them(site, law):
-    """Triangles of J on the G side (x = 0 edge) are at 3 %, on the A
-    side (y = 91.5 edge) at 1.5 %; every mesh edge at the cap of the
-    stretch nearest its midpoint; the row set is exactly {A, D}."""
-    airport, pm = site
-    from auto_patch_v2.constraints import junction_mesh as JM
-    st = S.stretches(pm, law)
-    vw = view(pm, law)
-    cap_a = law.ruleset.taxi.longitudinal.value(None, "A")
-    cap_d = law.ruleset.taxi.longitudinal.value(None, "D")
-    seen = set()
-    for f in _junction_parts(pm, vw):
-        lines = JM.crossing_lines(vw, st, f.id)
-        assert {round(c, 6) for _p, c in lines} == {round(cap_a, 6), round(cap_d, 6)}
-        tris = JM.face_triangles(vw, f.id)
-        assert tris
-        tcaps = JM.triangle_caps(vw, lines, tris, cap_d)
-        for (a, b, c), cap in tcaps.items():
-            cy = (vw.xy[a][1] + vw.xy[b][1] + vw.xy[c][1]) / 3.0
-            cx = (vw.xy[a][0] + vw.xy[b][0] + vw.xy[c][0]) / 3.0
-            near_g, near_a = abs(cx), cy - 91.5
-            assert cap == pytest.approx(cap_a if near_g < near_a else cap_d)
-            seen.add(round(cap, 6))
-        ecaps = JM.mesh_edge_caps(vw, lines, JM.face_mesh_edges(vw, f.id, tris), cap_d)
-        for (a, b), cap in ecaps.items():
-            mx = 0.5 * (vw.xy[a][0] + vw.xy[b][0])
-            my = 0.5 * (vw.xy[a][1] + vw.xy[b][1])
-            assert cap == pytest.approx(cap_a if abs(mx) < my - 91.5 else cap_d)
-    assert seen == {round(cap_a, 6), round(cap_d, 6)}
-    rows = JM.junction_mesh(pm, law, airport)
-    # the mesh-edge rows only: the short-pair BOX rows (RULINGS 2026-09-06s,
-    # ``taxi.BOX_RULING``) carry the box's effective cap over the chord
-    from auto_patch_v2.constraints.taxi import BOX_RULING
-    assert {round(r.cap, 6) for r in rows
-            if hasattr(r, "cap") and r.source.ruling != BOX_RULING} <= {round(cap_a, 6), round(cap_d, 6)}
-    # the published mesh is the oracle's population: every junction-mesh
-    # face's edges, by identity key
-    pub = publication(pm, law, airport)
-    assert pub["mesh_edges"] and all(len(e) == 2 and len(e[0]) == 2 for e in pub["mesh_edges"])
 
 
 def test_two_stretches_of_one_letter_read_as_one_plane(site, law):

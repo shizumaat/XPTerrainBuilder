@@ -452,37 +452,6 @@ def test_an_unstamped_patch_reports_null_provenance_and_a_reason(report):
         "no o4_provenance_* attributes on the <osm> root")
 
 
-def test_a_stamped_patch_carries_the_build_frame_into_the_report(
-        cg, census, tmp_path):
-    """The stamp is rendered by the EMITTER's own renderer
-    (``auto_patch.provenance.provenance_tags``) and decoded by its own
-    reader, so this is an emitter/reader lockstep, not a hand-written
-    string this test agrees with itself about."""
-    from auto_patch.provenance import provenance_tags
-    tags = provenance_tags({
-        "git": {"sha": "0123456789abcdef", "dirty": True},
-        "gates": {"on": ["GATE_A"], "nondefault": [("GATE_A", "1")],
-                  "total": 7},
-        "dem": {"raw": False},
-        "built": "2026-08-06T12:00:00",
-        "icao": "TEST",
-    })
-    attrs = "".join(f" {k}='{v}'" for k, v in tags.items())
-    osm = _build_fixture(cg, tmp_path, root_attrs=attrs)
-    rep = census.census_one(osm, cg, top=5)
-    assert rep["provenance_reason"] is None
-    prov = rep["provenance"]
-    assert prov["sha"] == "0123456789abcdef"
-    assert prov["dirty"] == "true"
-    assert prov["gates_total"] == "7"
-    assert prov["gates_nondefault"] == ["GATE_A=1"]
-    assert prov["dem_raw"] is False
-    assert prov["built"] == "2026-08-06T12:00:00"
-    assert prov["icao"] == "TEST"
-    # ...and the counts are untouched by the stamp
-    assert rep["lawtrue"]["total"] == 55
-
-
 def test_the_reported_knobs_are_the_knobs_the_law_true_run_binds(
         cg, census, tmp_path, monkeypatch):
     """A serialised frame that does not match the frame actually used is

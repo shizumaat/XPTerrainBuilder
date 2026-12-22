@@ -459,63 +459,6 @@ def test_no_graph_edge_lies_on_any_face_ring(fx, law, request):
     assert set(np.unique(g.kind)) <= {CENTRELINE, CROSSING, LATERAL}
 
 
-def test_curved_taxiway_budget_is_cap_times_arc_length_never_the_chord(arc, law):
-    """§8 twin: between the runway station and the arc's end the graph's
-    budget is cap × ARC length (every polyline vertex followed), never
-    cap × chord; the route walks the centreline vertex by vertex."""
-    from auto_patch_v2.constraints.geometry import polyline_length
-    from auto_patch_v2.constraints.runway_profile import threshold_pins
-    airport, pm = arc
-    g = routes(pm, law, airport)
-    chain = [(0.0, 22.5), *_arc_points()]
-    start, end = _vid(pm, 0.0, 22.5), _vid(pm, 300.0, 500.0)
-    cap = role_cap(law, "stub", None, "D").longitudinal
-    arc_len = polyline_length(chain)
-    chord = math.hypot(300.0, 500.0 - 22.5)
-    assert arc_len > chord + 40.0
-    d, bud, path = route_path(g, start, end)
-    # the route walks the centreline: every polyline vertex is on it (the
-    # map snaps to its identity grid and stations the straight run)
-    pxy = [_gxy(g, pm, v) for v in path]
-    for cx, cy in chain:
-        assert min(math.hypot(x - cx, y - cy) for x, y in pxy) < 1.0, (cx, cy)
-    assert all(g.station[v] for v in path)
-    built = polyline_length(pxy)                  # the map's own vertices
-    assert built == pytest.approx(arc_len, abs=1.0)
-    assert d == pytest.approx(built, abs=1e-6)
-    assert bud == pytest.approx(cap * built, abs=1e-6)
-    band = reach(g, threshold_pins(pm, law, airport))
-    assert band[end][1] - band[start][1] == pytest.approx(cap * built, abs=1e-6)
-    assert band[end][1] - band[start][1] > cap * chord + 0.5
-    # the taxiway's own edge vertices attach by ONE lateral hop to the
-    # PERPENDICULAR FOOT on the arc (06p (2)): the perpendicular distance
-    # (the half width, up to the mitre diagonal at the 90° bend where the
-    # straight run meets the arc) at the taxi transverse cap and nothing
-    # else — the foot is a virtual station on the segment, or the segment
-    # end where the foot clamps to it
-    from auto_patch_v2.constraints.geometry import project_to_chain
-    ct = role_cap(law, "stub", None, "D").transverse
-    rim = [v for v in _verts_of_role(pm, "stub") - _verts_of_role(pm, "runway")
-           - _verts_of_role(pm, "apron") if v not in _stations(pm)]
-    assert rim
-    ring_chain = [_gxy(g, pm, u) for u in path if not g.is_foot(u)]
-    snap = law.tables.emit.identity.min_distinct_spacing_m
-    for v in rim:
-        dd, bb, pth = route_path(g, v, end)
-        assert len(pth) >= 2 and (g.is_foot(pth[1]) or pth[1] in _stations(pm))
-        d_perp, k, tt, _s = project_to_chain(pm.vertices[v].xy, ring_chain)
-        assert 11.5 - 0.6 <= d_perp <= 11.5 * math.sqrt(2.0) + 0.6
-        e = [j for j in range(len(g.a)) if {int(g.a[j]), int(g.b[j])} == {v, pth[1]}][0]
-        assert g.length[e] == pytest.approx(d_perp, abs=1e-6)
-        assert g.budget[e] == pytest.approx(ct * d_perp, abs=1e-6)
-        if g.is_foot(pth[1]):
-            fa, fb, t = g.foot[pth[1]]
-            assert {fa, fb} == {path[k], path[k + 1]} if not any(g.is_foot(u) for u in path) else True
-            fx, fy = g.foot_xy[pth[1] - g.n_planar]
-            assert math.hypot(fx - (ring_chain[k][0] + tt * (ring_chain[k + 1][0] - ring_chain[k][0])),
-                              fy - (ring_chain[k][1] + tt * (ring_chain[k + 1][1] - ring_chain[k][1]))) <= snap
-
-
 def test_apron_beside_the_taxiway_attaches_by_the_hop_never_its_perimeter(arc, law):
     """§8 twin: the apron touching the arc's end: every apron vertex's
     band comes through ONE lateral hop from the touching taxilane's

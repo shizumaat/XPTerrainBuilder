@@ -1683,20 +1683,3 @@ def migrate_changed_defaults(cfg_path):
         return []
 
 
-def retired_cfg_key_warning(var, value=None):
-    """The sentence explaining a key's retirement, or ``None``.
-
-    ``None`` for a live key and for a silently-retired one.  The READERS
-    no longer print this — since 2026-09-13a they delete the line and say
-    so (:func:`cleanup_retired_cfg_keys`); the sentence remains the
-    registry's own record of WHY a key went, and what replaced it.
-    """
-    if var not in retired_cfg_keys:
-        return None
-    message = retired_cfg_keys[var]
-    if not message:
-        return None
-    text = str(value or "").strip()
-    if text:
-        return message + " (it carried: " + text + ")"
-    return message

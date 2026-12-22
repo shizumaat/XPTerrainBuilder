@@ -102,7 +102,7 @@ if _t.TYPE_CHECKING:  # annotations only (PEP 563 is on)
 __all__ = ["route_roles", "no_step_pairs",
            "no_step_rate", "no_step_edges", "pad_contacts",
            "pad_pavement_edges", "rate_rows_for_chain", "reach_bands", "turn_cos",
-           "reach_band_values", "runway_family_routes", "adjacent_taxi_vertices", "hold_interval", "hold_pass", "HoldPass",
+           "reach_band_values", "adjacent_taxi_vertices", "hold_interval", "hold_pass", "HoldPass",
            "HoldInterval", "pair_graph", "runway_membership",
            "FLEX_RULING"]
 
@@ -288,20 +288,6 @@ def adjacent_taxi_vertices(planar: PlanarMap, law: Law,
         if any(v in member for v in vs):
             out.update(v for v in vs if v not in member)
     return frozenset(out)
-
-
-def runway_family_routes(g: "RouteGraph", planar: PlanarMap, law: Law) -> "RouteGraph":
-    """``g`` with every edge a NON-runway-family vertex touches removed —
-    the runway family's OWN routes (owner RULINGS 2026-10-02v (6)).
-
-    An edge survives only where both its ends are runway-family vertices
-    (``runway_membership``; a VIRTUAL FOOT, 06p (2), through the two
-    planar ends of the segment it lies on, ``RouteGraph.foot``), so no
-    walk over it can leave the runway family and no taxi cap can price
-    one.  Nothing else of the graph is touched: ``nodes``, ``station``
-    and the foot tables stay as built, so the surviving walk ids and
-    lengths are the ones the full metric uses."""
-    return _restrict(g, runway_membership(planar, law, set(planar.vertices)))
 
 
 def _restrict(g: "RouteGraph", keep: _t.AbstractSet[int]) -> "RouteGraph":

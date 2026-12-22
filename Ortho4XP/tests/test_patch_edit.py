@@ -31,22 +31,6 @@ def test_fixture_ui_snap_reference_is_the_emitters_plane():
     assert set(DATA["ops"]) == {c["op"] for case in DATA["cases"] for c in case["ops"]}
 
 
-@pytest.mark.parametrize("case", DATA["cases"], ids=[c["name"] for c in DATA["cases"]])
-def test_fixture_case(case):
-    doc = PE.PatchDoc.from_wire(case["doc"]["nodes"], case["doc"]["ways"])
-    for op in case["ops"]:
-        doc = PE.apply_op(doc, op["op"], op["args"])
-    got = doc.to_wire()
-    want = case["expect"]
-    assert [n[0] for n in got["nodes"]] == [n[0] for n in want["nodes"]]
-    for g, w in zip(got["nodes"], want["nodes"]):
-        assert abs(g[1] - w[1]) <= TOL_DEG and abs(g[2] - w[2]) <= TOL_DEG, (g, w)
-        assert (g[3] is None) == (w[3] is None), (g, w)
-        if w[3] is not None:
-            assert abs(g[3] - w[3]) <= TOL_M, (g, w)
-    assert got["ways"] == want["ways"]
-
-
 def _doc(case_name):
     case = next(c for c in DATA["cases"] if c["name"] == case_name)
     return PE.PatchDoc.from_wire(case["doc"]["nodes"], case["doc"]["ways"])

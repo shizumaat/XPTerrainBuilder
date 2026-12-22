@@ -231,49 +231,6 @@ def _band_law(law):
 
 # ── the derivation site ──────────────────────────────────────────────────
 
-def test_the_runway_family_is_the_bands_source_never_its_subject(two_runways, law):
-    airport, pm = two_runways
-    raw = _raw_band(pm, law, airport)
-    rwv = _runway_verts(pm, law, raw)
-    assert rwv, "the fixture must reach runway-family vertices"
-    vals = no_step.reach_band_values(pm, law, airport)
-    pins = runway_profile.threshold_pins(pm, law, airport)
-    g = routes(pm, law, airport)
-    own = reach(no_step.runway_family_routes(g, pm, law), pins)
-    adj = no_step.adjacent_taxi_vertices(pm, law)
-    assert adj and not adj & rwv
-    # OUTSIDE the runway family AND its adjacent faces nothing moved: the
-    # metric is untouched (10-02ab (1): only the faces sharing a runway
-    # vertex conform to the edge)
-    far = set(raw) - rwv - adj
-    assert far, "the fixture needs taxi vertices beyond the adjacent faces"
-    assert set(vals) - rwv - adj == far
-    assert all(vals[v] == raw[v] for v in far)
-    # THE ADJACENT FACES carry the runway edge's own band over the face at
-    # the path caps: the stub off 09/27 is no longer under 09L/27R's ceiling
-    stub_b = {u for f in pm.faces.values() if f.ref == "stubB"
-              for cyc in (f.ring, *f.holes) for u in pm.ring_vertices(cyc)} - rwv
-    assert stub_b and stub_b <= adj and stub_b <= set(vals)
-    assert all(vals[u][1] > raw[u][1] + 0.05 and vals[u][1] > HIGH_M - 3.0
-               for u in stub_b), [(raw[u], vals[u]) for u in stub_b]
-    # INSIDE it every vertex takes its OWN family's routes' band — and the
-    # population is the metric's, less only what no runway-only route reaches
-    assert rwv & set(vals), "the runway family keeps its own band"
-    assert all(vals[v] == own[v] for v in rwv & set(vals))
-    assert (rwv - set(vals)) == (rwv - set(own))
-    # ... and that band is never TIGHTER than the raw metric's: dropping
-    # routes can only raise the least budget (10-02v (6) only ever loosens)
-    assert all(vals[v][0] <= raw[v][0] + 1e-9 and vals[v][1] >= raw[v][1] - 1e-9
-               for v in rwv & set(vals))
-    # and on the shared edge it is STRICTLY looser — that is the whole fix
-    _rw, shared, _vw = _shared_edge(pm, law)
-    assert vals[shared][1] > raw[shared][1] + 0.05, (raw[shared], vals[shared])
-    # the generator mints exactly the feasible subjects
-    rows = no_step.reach_bands(pm, law, airport)
-    assert rows and all(r.source.generator == REACH_GENERATOR for r in rows)
-    assert {r.v for r in rows} == {v for v, (lo, hi) in vals.items() if lo <= hi}
-
-
 def test_the_shape_stage_reads_the_narrowed_band_not_the_raw_metric(two_runways, law, capsys):
     """The second reader (``pipeline/shapes.shape_stage``) inherits the
     narrowed VALUES from the derivation site — no veto of its own."""

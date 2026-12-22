@@ -223,24 +223,6 @@ def part_is_chain_glue(
     return False
 
 
-def split_oversized_components(
-    vertices: list[tuple[float, float, float]],
-    parts: list[list[Triangle]],
-    part_index_groups: list[list[int]],
-    epsilon_metres: float,
-) -> tuple[list[list[int]], int]:
-    """Re-partition never-seatable oversized components at their linear
-    connectors — ``(groups, split_count)``.
-
-    Thin wrapper over :func:`split_oversized_components_with_edges` for
-    callers that do not need the re-derived contact edges.
-    """
-    groups, split_count, _edges = split_oversized_components_with_edges(
-        vertices, parts, part_index_groups, epsilon_metres
-    )
-    return (groups, split_count)
-
-
 def split_oversized_components_with_edges(
     vertices: list[tuple[float, float, float]],
     parts: list[list[Triangle]],

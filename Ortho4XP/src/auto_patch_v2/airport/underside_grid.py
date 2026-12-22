@@ -23,6 +23,7 @@ from scipy import ndimage
 
 from ..geom.authored_ground import Ground, Shape
 from ..geom.parts import polygon_parts_with_area
+from ..geom.place_matrix import anchor_at, place
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8
@@ -237,8 +238,8 @@ def _placed(pack_root: str, texts, own, to_xy) -> tuple[np.ndarray, np.ndarray, 
             name = defs[int(t[1])]
             if t[0] == KIND_MSL or not name.lower().endswith(".obj"):
                 continue
-            e, n = to_xy(float(t[2]), float(t[3]))
-            if shapely.contains_xy(own, e, n):
+            at = anchor_at(to_xy, float(t[3]), float(t[2]))
+            if shapely.contains_xy(own, *at):
                 continue
             if name not in models:
                 models[name] = _points(os.path.join(pack_root, *name.split("/")))
@@ -246,11 +247,9 @@ def _placed(pack_root: str, texts, own, to_xy) -> tuple[np.ndarray, np.ndarray, 
             if m is None:
                 continue
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
-            h = np.radians(float(hdg))
-            x, y, z = m[:, 0], m[:, 1], m[:, 2]
-            pts.append(np.c_[e + x * np.cos(h) - z * np.sin(h), n - x * np.sin(h) - z * np.cos(h),
-                             y + over, m[:, 3]])
-            origins.append((e, n))
+            e, n = place(at, float(hdg), m[:, 0], m[:, 2])
+            pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3]])
+            origins.append(tuple(at))
     of = np.repeat(np.arange(len(pts)), [len(p) for p in pts])
     return (np.concatenate(pts) if pts else np.zeros((0, 4)),
             np.array(origins, float).reshape(-1, 2), of)

@@ -119,7 +119,9 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         if least:
             # (against what is near it: an offset of the whole airport's knife
             # per run took 250 s for KPHX's 299 pieces)
-            here = shapely.box(*axis.bounds).buffer(w + 2.0 * least + 1.0, join_style="mitre")
+            reach = w + 2.0 * least + 1.0
+            x0, y0, x1, y1 = axis.bounds
+            here = shapely.box(x0 - reach, y0 - reach, x1 + reach, y1 + reach)
             cut = _areal(knife.intersection(here))
         # round at the run's ends: the bank wraps a convex corner (a gore's
         # nose) and meets the rim just past the run, which eases to the DEM

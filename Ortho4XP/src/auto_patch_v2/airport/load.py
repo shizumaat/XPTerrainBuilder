@@ -839,8 +839,11 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                     texts.append(_fh.read())
         areas = _undersides.undersides_of(sel.root, texts, ground, to_xy)
         ground = _undersides.with_pads(ground, areas, dem)
+        buildings = _authored.buildings(ground, buildings)
+        pads = [s for s in ground.of("pad") if not s.z]
         print(f"[authored-ground] {icao}: {len(areas)} area(s) of models with no ground of the "
-              f"file, {len(ground.added)} pad(s) of ours under them, "
+              f"file, {len(ground.added)} pad(s) at the author's level beside them, {len(pads)} "
+              f"at the level of what they front, "
               f"{len(ground.limits())} underside(s) our ground stays under")
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     airport = Airport(

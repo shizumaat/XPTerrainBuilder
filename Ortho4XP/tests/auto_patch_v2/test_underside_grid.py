@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import shapely
+from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import undersides_of, with_pads
 from auto_patch_v2.geom.authored_ground import Ground, Shape
 
@@ -65,8 +66,9 @@ def test_a_hall_stands_on_one_level_and_a_deck_beside_it_holds_the_ground_down(t
     under = {round(h): p.area for h, p in hall.over if p.area > 20.0}
     assert under[6] == pytest.approx(600.0, rel=0.15)
     flat = with_pads(g, got, Dem())
-    pads = [s for s in flat.ground() if s.n in flat.added]
-    assert {s.z[0] for s in pads} == {100.0} and len({s.structure for s in pads}) == 2
+    pads = flat.of("pad")
+    assert len(pads) == 2 and not flat.added and not flat.ground()      # building pads of ours
+    assert [b.source for b in buildings(flat, [])] == [FREE_PAD] * 2
     assert flat.limits() == ()                              # nothing of ours is near it
 
     class Hill:

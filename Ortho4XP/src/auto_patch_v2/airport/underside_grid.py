@@ -111,9 +111,11 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     """``ground`` with a pad at every area's level, its models' origins on it,
     and what our ground stays under there as derived decks (:meth:`Ground.
     limits`).  An area's level is the author's ground where that lies beside it,
-    else the survey's along its edge (median).  Beside him it moves with him;
-    every other area is a structure of its own number, whose one shift is
-    chosen as any (``constraints/authored_ground``)."""
+    else the survey's along its edge (median).  Beside him it is his: at that
+    height, moving with him.  Every other pad states none: it is one of our own
+    building pads, flat at the level its frontage gives it (``authored_ground.
+    buildings``) -- MEASURED KMRY: hangars on an apron the law holds 3 m over
+    the survey, their pads pinned at the survey, had no legal solve."""
     his = ground.ground()
     tree = shapely.STRtree([s.polygon for s in his])
     n = max((s.n for s in ground.shapes), default=-1)
@@ -137,16 +139,16 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         else:
             of = free = free + 1
 
-        def add(kind: str, q, h: float, of: int = of) -> None:
+        def add(kind: str, q, h: "float | None", of: int = of) -> None:
             nonlocal n
             for p in polygon_parts_with_area(q):
                 if p.area < _SPECK_M2:
                     continue
                 pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
                 n += 1
-                new.append(Shape(kind, of, n, pts, (h,) * len(pts),
+                new.append(Shape(kind, of, n, pts, () if h is None else (h,) * len(pts),
                                  (h,) * len(pts) if kind == "deck" else (), derived=kind == "deck"))
-        add("pad", plan, level)
+        add("pad", plan, level if len(at) else None)
         for h, q in a.over:
             # (far over the survey nothing of ours comes near it)
             xy = shapely.get_coordinates(q)
@@ -154,7 +156,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                     np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float)) + _FAR_M:
                 add("deck", q, round(level + h, 3))
     return _dc.replace(ground, shapes=(*ground.shapes, *new),
-                       added=frozenset(s.n for s in new if s.kind == "pad"))
+                       added=frozenset(s.n for s in new if s.kind == "pad" and s.z))
 
 
 def _placed(pack_root: str, texts, own, to_xy) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

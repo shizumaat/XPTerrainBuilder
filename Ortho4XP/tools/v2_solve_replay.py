@@ -1269,9 +1269,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     the graded surface, the terrain-edge
     ways and the patch — so a same-frame divergence
     (``tools/patch_proximity_diff.py``, ``tools/osm_site.py``) can be read
-    off a replay instead of a 6-minute build.  No tile pieces, and no rebake
-    plan but a pack's that ships its authored ground (``<ICAO>.rebake.json``,
-    the build's own); with the pack's ``objects``, the plan's AUTHORED SEATS as the
+    off a replay instead of a 6-minute build.  No rebake plan, no tile
+    pieces; with the pack's ``objects``, the plan's AUTHORED SEATS as the
     build's rebake inputs publish them (``pipeline/rebake_inputs``, the
     ``authored_seats`` a portal's led frame shows in, ``led_by``) beside the
     patch as ``<ICAO>.authored_seats.json`` (#1689).
@@ -1375,12 +1374,6 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                         face_tags(pm, law, airport))
     print(f"    emitted {paths.patch} ({paths.ways} ways, {paths.nodes} nodes) in "
           f"{time.perf_counter() - t:.1f} s")
-    if airport.authored_ground is not None:
-        # the plan the object stage writes the pack's rows from, as the build's
-        from auto_patch_v2.pipeline.emit_stage import _rebake
-        got = _rebake(icao, pm, law, surf, airport, None, None, None, {})
-        (emit_dir / got.name).write_text(got.text, encoding="utf-8")
-        print("\n".join(f"    {ln}" for ln in (*got.lines, *got.fields["warnings"])))
     if objects:
         from auto_patch_v2.pipeline.rebake_inputs import _rebake_inputs
         got = _rebake_inputs(pm, law, surf, airport, objects, agp_report=agp_report,

@@ -74,6 +74,15 @@ def test_a_span_between_two_halls_makes_one_group_and_a_fence_none(tmp_path, sla
                                                                   else set())
 
 
+def test_a_panel_placed_over_the_ground_stays_on_ours(tmp_path):
+    """A row of 3 m panels from the hall's wall out over our ground: small
+    things on the ground join nothing, whatever their height."""
+    got, _l, _t = world(tmp_path, [("hall", 10, 30, 100.0, True)] + [
+        ("panel", 30 + 2 * k, 25, 0.0, False) for k in range(9)],
+        hall=HALL, panel=[(0, 0, 2, 0.3, 3.0, "walls")])
+    assert [p.name for p in got.placed] == ["hall.obj"] and got.ties == ()
+
+
 def test_one_model_on_two_islands_makes_one_group(tmp_path):
     long = [(0, 0, 100, 5, 9.0, "walls")]
     got, _l, _t = world(tmp_path, [("long", 10, 30, 100.0, True)],

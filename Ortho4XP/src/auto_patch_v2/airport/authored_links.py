@@ -310,7 +310,12 @@ class _Pack:
                 a = self.at[k]
                 self.foot_xy[k] = a[0] + a[2] * x + a[3] * w, a[1] + a[4] * x + a[5] * w
         self.size = np.hypot(*(box[:, 1] - box[:, 0])[:, [0, 2]].T)
-        self.loose = (self.size < _LOOSE_M) & (box[:, 1, 1] - box[:, 0, 1] < _LOOSE_H_M)
+        # (what the pack stands over the ground, up to a truck's or a lamp's
+        # size, is loose at any height.  MEASURED KDFW: 1,836 fence panels,
+        # posts and trucks, their rows beside a hall carried up to 4 m under)
+        stood = ~self.fixed & (np.abs(self.over + self.foot) < _FOOT_M)
+        self.loose = (self.size < _LOOSE_M) & (box[:, 1, 1] - box[:, 0, 1] < _LOOSE_H_M) | (
+            stood & (self.size < _MATCH_M))
 
     def tris(self, k: int, parts: np.ndarray, z: float = 0.0) -> np.ndarray:
         return _placed({"tri": self.tri, "cut": self.cut}, self.at[k], parts, z)

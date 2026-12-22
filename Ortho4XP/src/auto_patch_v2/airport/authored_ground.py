@@ -38,8 +38,8 @@ from .road_ways import road_ways
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs",
            "other_file", "seat_rows", "row_seats", "log_line", "shift_digest", "SHIFT_RECORD",
-           "paved", "recorded_shift", "named", "at_standing_objects", "walled", "outline_rises",
-           "shapes_line"]
+           "paved", "recorded_shift", "named", "at_standing_objects", "walled", "Models", "outlined",
+           "outline_rises", "shapes_line"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -232,9 +232,64 @@ def named(ground: Ground, survey, ways: _t.Iterable, law) -> Ground:
     """``ground`` with what each of its shapes is (:meth:`Ground.classes`),
     against the ``survey`` and the mapped roads."""
     cls = ground.classes(survey, [ln for _w, ln in road_ways(ways)], law)
-    return _dc.replace(ground, shapes=tuple(
+    return _across(_dc.replace(ground, shapes=tuple(
         _dc.replace(s, cls=cls[s.key][0], grade=cls[s.key][1])
-        if s.kind in ("pad", "floor") and s.z and not s.derived else s for s in ground.shapes))
+        if s.kind in ("pad", "floor") and s.z and not s.derived else s
+        for s in ground.shapes)), law)
+
+
+def _across(ground: Ground, law) -> Ground:
+    """``ground`` with the strips he left open between two of his ramps, roads,
+    banks and cuts: one no wider than the object pads of both, along both as a
+    road is along its width, its two edges at one height along most of it, is
+    ramp too, his heights drawn straight across
+    (MEASURED KMRY: 7.3 m between the halves of the car park he drew over the
+    terminal's lower level; our road stood in it up to 5 m over his ground on
+    both sides, a wall along each)."""
+    reach = float(law.tables.structures.building_pad.author_object_pad_m)
+    step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    level = float(law.tables.emit.terrace.pad_terrace_floor_m)
+    long = float(law.tables.structures.building_pad.author_road_min_aspect)
+    whole = [v for v in ground.drawn().values() if v[0].cls in _WHOLE]
+    plans = np.array([shapely.union_all([s.polygon for s in v], grid_size=0.01)
+                      for v in whole], object)
+    his = shapely.union_all([s.polygon for s in ground.ground()], grid_size=0.01)
+    n, new = max((s.n for s in ground.shapes), default=-1), []
+    for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=2.0 * reach).T:
+        if i >= j:
+            continue
+        gap = shapely.union(plans[i], plans[j]).buffer(reach, join_style="mitre").buffer(
+            -reach, join_style="mitre").difference(his)
+        for q in hole_free_parts(gap, _SPECK_M2):
+            xy = shapely.get_coordinates(shapely.segmentize(q.exterior, step))[:-1]
+            far = shapely.distance(plans[[i, j]][:, None], shapely.points(xy))
+            if q.buffer(-0.5 * NEAR_M).is_empty or far.min(axis=1).max() > STEP_M:
+                continue
+            on = far.min(axis=0) <= STEP_M
+            # (the two edges' length against the strip's mean width)
+            side = q.length * on.mean() / 2.0
+            if side * side < long * q.area:
+                continue
+            z = np.array([_nearest_z(whole[k], xy) for k in (i, j)])
+            if 2 * np.count_nonzero(np.abs(z[0] - z[1])[on] <= level) < np.count_nonzero(on):
+                continue
+            # (its open ends run from one edge to the other)
+            s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+            ring = np.interp(s, s[on], np.where(far[0] <= far[1], *z)[on], period=q.length)
+            n += 1
+            new.append(_dc.replace(whole[i][0], kind="floor", n=n, z=tuple(ring.tolist()),
+                                   pts=tuple(map(tuple, xy.tolist()))))
+            his = his.union(q)
+    return _dc.replace(ground, shapes=(*ground.shapes, *new))
+
+
+def _nearest_z(pieces: _t.Sequence[Shape], xy: np.ndarray) -> np.ndarray:
+    """The height at each point of the nearest of ``pieces``."""
+    near = shapely.STRtree([s.polygon for s in pieces]).nearest(shapely.points(xy))
+    z = np.empty(len(xy))
+    for k in np.unique(near):
+        z[near == k] = pieces[k].at(xy[near == k])
+    return z
 
 
 def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float) -> tuple[set, _t.Any]:
@@ -377,74 +432,136 @@ def walled(ground: Ground, drawn: Ground, survey, law) -> Ground:
     return _dc.replace(ground, shapes=(*ground.shapes, *new))
 
 
-def outline_rises(ground: Ground, pack_root: str, texts: _t.Mapping[str, str], to_xy
-                  ) -> np.ndarray:
+def outlined(ground: Ground, models: "Models") -> Ground:
+    """``ground`` with an outline for every model the pack stands at a height of
+    its own on his ground and the file states none for: its own plan (MEASURED
+    KMRY: 67 of them, the brick walls that hold the hill back from his front
+    road among them; the level at their feet was dropped and 4.3 m of ours lay
+    over it).  A file that states no outlines is as it is."""
+    if ground.outlines is None:
+        return ground
+    has = {(name, r) for name, rows in ground.outline_rows for r in rows}
+    new = []
+    for name in sorted(ground.objects):
+        alone: dict[tuple, list[int]] = {}      # (the converter split a model's file)
+        for r, t in models.rows(name).items():
+            if t[0] == KIND_MSL and (name, r) not in has:
+                alone.setdefault(tuple(t[2:]), []).append(r)
+        new += [(p, (name, tuple(rows))) for rows in alone.values()
+                for p in [models.plan(name, rows)]
+                if not p.is_empty and np.isfinite(models.his(shapely.get_coordinates(p))).any()]
+    return _dc.replace(ground, outlines=(*ground.outlines, *(p for p, _r in new)),
+                       outline_rows=(*ground.outline_rows, *(r for _p, r in new)))
+
+
+def outline_rises(ground: Ground, models: "Models") -> np.ndarray:
     """Per outline of ``ground``, how far its model rises over his ground
-    within it (m): its solid faces drawn over the terrain, placed by its rows
-    of the pristine DSF dumps ``texts`` (by the file's DSF name), less his
-    pads' and floors' heights under them.  What lies below his ground (a
-    skirt into the slope) is not its height.  ``inf``: an outline none of
+    within it (m): its solid faces drawn over the terrain, placed by its rows,
+    less his pads' and floors' heights under them.  What lies below his ground
+    (a skirt into the slope) is not its height.  ``inf``: an outline none of
     whose model stands over his ground, or whose model cannot be read."""
-    from .dsf_rows import placement_rows
-    own = [s for s in ground.ground() if not s.derived]
-    tree = shapely.STRtree([s.polygon for s in own])
-
-    def his(xy: np.ndarray) -> np.ndarray:
-        z = np.full(len(xy), np.nan)
-        at, on = tree.query(shapely.points(xy), predicate="intersects")
-        for k in np.unique(on):
-            i = at[on == k]
-            z[i] = np.fmax(z[i], own[int(k)].at(xy[i]))
-        return z
-
-    dumps: dict[str, tuple] = {}
-    models: dict[str, "np.ndarray | None"] = {}
     placed: dict[tuple, np.ndarray] = {}
     out = np.full(len(ground.outlines or ()), np.inf)
     for k, (o, (name, rows)) in enumerate(zip(ground.outlines or (), ground.outline_rows,
                                               strict=True)):
         if (name, rows) not in placed:
-            if name not in dumps:
-                lines = texts.get(name, "").splitlines()
-                dumps[name] = ([ln.split(None, 1)[1].strip() for ln in lines
-                                if ln.startswith("OBJECT_DEF ")],
-                               {i: t for i, _l, t in placement_rows(lines)})
-            defs, at_row = dumps[name]
-            pts = [np.zeros((0, 3))]
-            for r in rows:
-                t = at_row.get(r)
-                if t is None:
-                    continue
-                obj = defs[int(t[1])]
-                if obj not in models:
-                    models[obj] = _solid_points(os.path.join(pack_root, *obj.split("/")))
-                v = models[obj]
-                if v is None:
-                    continue
-                xy = anchor_at(to_xy, float(t[3]), float(t[2]))
-                hdg, base = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
-                if t[0] != KIND_MSL:
-                    base += his(np.array([xy]))[0]
-                e, n = place(xy, float(hdg), v[:, 0], v[:, 2])
-                pts.append(np.c_[e, n, base + v[:, 1]])
-            placed[(name, rows)] = np.concatenate(pts)
+            placed[(name, rows)] = np.concatenate([
+                np.zeros((0, 3)), *(models.points(name, r) for r in rows)])
         p = placed[(name, rows)]
         p = p[shapely.contains_xy(o.buffer(NEAR_M), p[:, 0], p[:, 1])]
-        r = p[:, 2] - his(p[:, :2])
+        r = p[:, 2] - models.his(p[:, :2])
         if np.isfinite(r).any():
             out[k] = float(np.nanmax(r))
     return out
 
 
-def _solid_points(path: str) -> "np.ndarray | None":
-    """The corners of a model's solid faces drawn over the terrain."""
+class Models:
+    """The pack's models as its pristine DSF dumps ``texts`` (by the file's DSF
+    name) place them on ``ground``: each file read once."""
+
+    def __init__(self, ground: Ground, pack_root: str, texts: _t.Mapping[str, str], to_xy):
+        self._root, self._texts, self._to_xy = pack_root, texts, to_xy
+        self._own = [s for s in ground.ground() if not s.derived]
+        self._tree = shapely.STRtree([s.polygon for s in self._own])
+        self._dumps: dict[str, tuple] = {}
+        self._files: dict[str, "tuple | None"] = {}
+        self._plans: dict[str, _t.Any] = {}
+
+    def his(self, xy: np.ndarray) -> np.ndarray:
+        """His ground at ``xy`` (nan: none), the highest where two lie."""
+        z = np.full(len(xy), np.nan)
+        at, on = self._tree.query(shapely.points(xy), predicate="intersects")
+        for k in np.unique(on):
+            i = at[on == k]
+            z[i] = np.fmax(z[i], self._own[int(k)].at(xy[i]))
+        return z
+
+    def rows(self, dsf: str) -> dict[int, list]:
+        """The placement rows of ``dsf``, by number."""
+        return self._dump(dsf)[1]
+
+    def _dump(self, dsf: str) -> tuple:
+        from .dsf_rows import placement_rows
+        if dsf not in self._dumps:
+            lines = self._texts.get(dsf, "").splitlines()
+            self._dumps[dsf] = ([ln.split(None, 1)[1].strip() for ln in lines
+                                 if ln.startswith("OBJECT_DEF ")],
+                                {i: t for i, _l, t in placement_rows(lines)})
+        return self._dumps[dsf]
+
+    def _at(self, dsf: str, row: int) -> "tuple | None":
+        """``(file, east, north, heading, row)`` of a placement whose model can
+        be read."""
+        defs, at_row = self._dump(dsf)
+        t = at_row.get(row)
+        if t is None:
+            return None
+        obj = defs[int(t[1])]
+        if obj not in self._files:
+            self._files[obj] = _solid(os.path.join(self._root, *obj.split("/")))
+        if self._files[obj] is None:
+            return None
+        return obj, anchor_at(self._to_xy, float(t[3]), float(t[2])), float(
+            t[4 if t[0] == KIND_ON_GROUND else 5]), t
+
+    def points(self, dsf: str, row: int) -> np.ndarray:
+        """The corners ``(east, north, up)`` of a row's solid faces."""
+        got = self._at(dsf, row)
+        if got is None:
+            return np.zeros((0, 3))
+        obj, xy, heading, t = got
+        v, f = self._files[obj]
+        v = v[np.unique(f)]
+        base = 0.0 if t[0] == KIND_ON_GROUND else float(t[4])
+        if t[0] != KIND_MSL:
+            base += self.his(np.array([xy]))[0]
+        e, n = place(xy, heading, v[:, 0], v[:, 2])
+        return np.c_[e, n, base + v[:, 1]]
+
+    def plan(self, dsf: str, rows: _t.Iterable[int]):
+        """The plan of the solid faces of ``rows``, a wall's its thickness."""
+        out = []
+        for got in filter(None, (self._at(dsf, r) for r in rows)):
+            obj, xy, heading, _t0 = got
+            if obj not in self._plans:
+                v, f = self._files[obj]
+                self._plans[obj] = shapely.union_all(shapely.buffer(shapely.convex_hull(
+                    shapely.multipoints(v[f][:, :, [0, 2]])), STEP_M, join_style="mitre"))
+            out.append(shapely.transform(self._plans[obj], lambda q, xy=xy, h=heading: np.c_[
+                place(xy, h, q[:, 0], q[:, 1])]))
+        return shapely.union_all(out)
+
+
+def _solid(path: str) -> "tuple[np.ndarray, np.ndarray] | None":
+    """``(corners, triangles)`` of a model's solid faces drawn over the
+    terrain."""
     from .obj8 import parse_obj8
     try:
         g = parse_obj8(path, at_rest=True)
     except (OSError, ValueError, IndexError):
         return None
     f = g.solid[~g.under_terrain] if len(g.under_terrain) else g.solid
-    return g.vertices[np.unique(f)] if len(f) else None
+    return (g.vertices, f) if len(f) else None
 
 
 def _one_height_per_place(ground: Ground, features) -> None:

@@ -179,6 +179,27 @@ def test_g10_every_link_of_the_author_s_stays_as_he_set_it(tmp_path):
     assert (g11["feet"], g11["not_read"], g11["floating"], g11["sunk"]) == (1, 1, 0, 1)
 
 
+def test_g11_a_foot_is_read_on_the_ground_the_patch_draws(tmp_path):
+    """A retaining wall's foot: the solved map slopes from the rim to the floor
+    over it (100.6), the patch draws his level to the wall (99.0)."""
+    _authored(tmp_path)
+    side = tmp_path / "XTST_auto.patch.osm.axes.json"
+    doc = json.loads(side.read_text(encoding="utf-8"))
+    ag = doc["authored_ground"]
+    ag["model_fields"].append("foot_ll")
+    for m, ll in zip(ag["models"], ([33.0, -112.0], [33.0, -112.1]), strict=True):
+        m.append(ll)
+    side.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+    node = "".join(f'<node id="-{i}" lat="{lat}" lon="{lon}"><tag k="alt_abs" v="99.0"/></node>'
+                   for i, (lat, lon) in enumerate(((32.999, -112.101), (32.999, -112.099),
+                                                   (33.001, -112.099), (33.001, -112.101)), 1))
+    (tmp_path / "XTST_auto.patch.osm").write_text(
+        f'<osm>{node}<way id="-9">' + "".join(f'<nd ref="-{i}"/>' for i in (1, 2, 3, 4, 1))
+        + '<tag k="shapeID" v="s"/></way></osm>', encoding="utf-8", newline="\n")
+    got = GI.load("XTST", [str(tmp_path)]).authored["models"]
+    assert [m[9] for m in got] == [109.5, 99.0]                    # (the first: on no face)
+
+
 @pytest.mark.parametrize("bad,gap", [({"joined": False}, 2.4), ({"one": False}, 0.6),
                                      ({"cap": 0.04}, None), ({"written": 109.7}, -0.1)])
 def test_g10_an_open_link_a_torn_model_and_a_steep_ramp_fail(tmp_path, bad, gap):

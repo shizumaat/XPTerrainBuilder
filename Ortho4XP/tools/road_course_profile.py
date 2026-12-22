@@ -78,10 +78,12 @@ from shapely.geometry import LineString, Point, Polygon
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
-def patch_surface(patch: str, crs: str):
-    """(triangles, STRtree) of the patch's shape rings in the frame."""
+def patch_surface(patch: str, crs: str, at=None):
+    """(triangles, STRtree) of the patch's shape rings in the frame; ``at``: of
+    those whose box holds one of these points (lon, lat) alone."""
     T = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     root = ET.parse(patch).getroot()
+    near = None if at is None else shapely.STRtree([Point(T.transform(*q)) for q in at])
     N = {}
     for n in root.iter("node"):
         alt = n.find("tag[@k='alt_abs']")
@@ -94,7 +96,8 @@ def patch_surface(patch: str, crs: str):
         if w.find("tag[@k='shapeID']") is None:
             continue
         P = [N[nd.get("ref")] for nd in w.iter("nd") if nd.get("ref") in N]
-        if len(P) < 4:
+        if len(P) < 4 or near is not None and not len(near.query(shapely.box(
+                *(f(p[k] for p in P) for f in (min, max) for k in (0, 1))))):
             continue
         if P[0][:2] == P[-1][:2]:
             P = P[:-1]
@@ -296,6 +299,7 @@ def _corridor_ends(patch: str, crs: str, dem, Ti, roads) -> None:
     the nearest OSM road) and their worst ``|z - DEM|``."""
     T = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     root = ET.parse(patch).getroot()
+    near = None if at is None else shapely.STRtree([Point(T.transform(*q)) for q in at])
     N = {}
     for n in root.iter("node"):
         alt = n.find("tag[@k='alt_abs']")

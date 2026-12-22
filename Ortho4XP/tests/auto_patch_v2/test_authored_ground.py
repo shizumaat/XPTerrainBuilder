@@ -1300,32 +1300,86 @@ def test_a_page_the_package_records_as_bare_soil_is_no_pavement():
     assert AG.paved(Ground("", "", "", (), {}, bare=bare), (line,)) == (line,)
 
 
+def _box_obj(path, w, d, lo, hi):
+    """A solid box ``w`` east by ``d`` north of its origin, ``lo`` to ``hi`` up."""
+    v = [(x, y, z) for y in (lo, hi) for x, z in ((0, 0), (w, 0), (w, -d), (0, -d))]
+    tri = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1]
+    path.write_text(
+        "I\n800\nOBJ\n\nPOINT_COUNTS %d 0 0 %d\n" % (len(v), len(tri))
+        + "".join("VT %g %g %g 0 1 0 0 0\n" % p for p in v)
+        + "".join("IDX %d\n" % i for i in tri) + "TRIS 0 %d\n" % len(tri),
+        encoding="utf-8", newline="\n")
+
+
 def test_pavement_furniture_is_no_standing_object(tmp_path):
     """A model that rises less than ``author_furniture_m`` over his ground in
     its outline (a kerb) holds none of it; a hut beside it does.  The height is
     over HIS ground under each face, not the model's own y: a kerb on a slope
     reads its kerb, a skirt below his ground no height."""
     from auto_patch_v2.geom.authored_ground import Ground, Shape
-
-    def box_obj(name, w, lo, hi):
-        v = [(x, y, z) for y in (lo, hi) for x, z in ((0, 0), (w, 0), (w, -w), (0, -w))]
-        tri = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1]
-        (tmp_path / name).write_text(
-            "I\n800\nOBJ\n\nPOINT_COUNTS %d 0 0 %d\n" % (len(v), len(tri))
-            + "".join("VT %g %g %g 0 1 0 0 0\n" % p for p in v)
-            + "".join("IDX %d\n" % i for i in tri) + "TRIS 0 %d\n" % len(tri),
-            encoding="utf-8", newline="\n")
-    box_obj("kerb.obj", 10.0, -3.0, 0.2)
-    box_obj("hut.obj", 10.0, 0.0, 4.0)
+    _box_obj(tmp_path / "kerb.obj", 10.0, 10.0, -3.0, 0.2)
+    _box_obj(tmp_path / "hut.obj", 10.0, 10.0, 0.0, 4.0)
     dump = ("OBJECT_DEF kerb.obj\nOBJECT_DEF hut.obj\n"
             "OBJECT_MSL 0 0 0 100 0\nOBJECT_MSL 1 50 0 100 0\n")
     ground = Shape("pad", 0, 0, ((-20, -20), (80, -20), (80, 30), (-20, 30)), (100.0,) * 4)
     kerb, hut = shapely.box(0, 0, 10, 10), shapely.box(50, 0, 60, 10)
     g = Ground("", "", "", (ground,), {}, outlines=(kerb, hut),
                outline_rows=(("a.dsf", (0,)), ("a.dsf", (1,))))
-    rises = AG.outline_rises(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
+    rises = AG.outline_rises(g, AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y)))
     assert rises == pytest.approx([0.2, 4.0])
     held, line = AG.at_standing_objects(g, 5.0, 2.0, 1.0, rises)
     assert held.outlines == (hut,) and held.outline_rows == (("a.dsf", (1,)),)
     assert "1 outline(s) of pavement furniture" in line
     assert AG.at_standing_objects(g, 5.0, 2.0)[0].outlines == (kerb, hut)
+
+
+def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan(tmp_path):
+    """KMRY's brick walls, 36.5869,-121.8506: 4 m of our hill lay over their
+    feet.  A wall at a height of its own is a standing object: his low level
+    stays on its low side, 5 m round it.  A model that has an outline, one on
+    our ground and one off his ground get none, nor does any of a file that
+    states no outlines."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    _box_obj(tmp_path / "wall.obj", 6.4, 0.2, 0.0, 6.0)
+    dump = "OBJECT_DEF wall.obj\n" + "".join(
+        "%s 0 %d %d%s 0\n" % r for r in (
+            ("OBJECT_MSL", 20, 29, " 100"), ("OBJECT_MSL", 20, 0, " 100"),
+            ("OBJECT", 40, 10, ""), ("OBJECT_MSL", 200, 0, " 100")))
+    low = Shape("pad", 0, 0, ((0, 0), (60, 0), (60, 30), (0, 30)), (100.0,) * 4, cls="level pad")
+    has = shapely.box(20, 0, 26.4, 0.2)
+    g = Ground("", "", "", (low,), {"a.dsf": 4}, outlines=(has,), outline_rows=(("a.dsf", (1,)),))
+    models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
+    got = AG.outlined(g, models)
+    assert got.outline_rows == (("a.dsf", (1,)), ("a.dsf", (0,)))
+    assert got.outlines[1].buffer(0.1).covers(shapely.box(20, 29, 26.4, 29.2))
+    assert got.outlines[1].area < 5.0                              # (its thickness, not its reach)
+    rises = AG.outline_rises(got, models)
+    assert rises == pytest.approx([6.0, 6.0])
+    held, _line = AG.at_standing_objects(got, 5.0, 2.0, 1.0, rises)
+    assert any(s.polygon.covers(shapely.Point(23.0, 28.9)) and set(s.z) == {100.0}
+               for s in held.ground())
+    plain = dataclasses.replace(g, outlines=None, outline_rows=())
+    assert AG.outlined(plain, models) is plain
+
+
+@pytest.mark.parametrize("gap, up, joined", [(7.3, 0.0, True), (7.3, 1.5, False),
+                                             (12.0, 0.0, False)])
+def test_a_strip_he_left_open_between_two_halves_of_a_ramp_is_ramp(gap, up, joined):
+    """KMRY's car park over the terminal's lower level, 36.58695,-121.8496: two
+    ramps side by side, 7.3 m apart, at one height along their edges.  Not where
+    the edges are two levels, nor wider than the object pads of both."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+
+    def half(n, y0, y1, z):
+        return Shape("floor", 0, n, ((0, y0), (80, y0), (80, y1), (0, y1)),
+                     (z, z + 4.0, z + 4.0, z), tool="ribbon", author_shape=n, cls="ramp")
+    g = Ground("", "", "", (half(0, 0, 15, 54.0), half(1, 15 + gap, 40, 54.0 + up)), {},
+               outlines=())
+    got = AG._across(g, Law.for_airport(ICAO))
+    assert len(got.shapes) == 2 + joined
+    if joined:
+        new = got.shapes[2]
+        assert new.cls == "ramp" and new.author_shape == 0
+        assert new.polygon.symmetric_difference(shapely.box(0, 15, 80, 15 + gap)).area < 1.0
+        assert new.at([(20.0, 18.0), (60.0, 18.0)]) == pytest.approx([55.0, 57.0], abs=0.05)

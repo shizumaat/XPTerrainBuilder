@@ -72,3 +72,9 @@ def test_a_street_drawn_on_the_apron_page_is_no_apron_however_many_pages(law):
     roles = {f[1]: f[0] for f in final}
     assert all(role_side(law, roles[k]) == "groundside" for k, _g in street)
     assert roles["corner"] == roles["apronA"] == "apron"
+    # an apron in two parts either side of the street stays apron, unmarked
+    final = _final()
+    unreachable_aprons(final, [], law, load_rules(),
+                       ground=box(0.0, 0.0, 180.0, 125.0).union(box(220.0, 0.0, 400.0, 125.0)))
+    assert sorted((f[0] == "apron", "#beyond" in f[1]) for f in final[1:]) == [
+        (False, True), (True, False), (True, False)]

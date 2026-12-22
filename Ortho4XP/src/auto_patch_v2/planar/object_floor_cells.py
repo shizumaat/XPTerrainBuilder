@@ -220,7 +220,10 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     for (s, k, q), void in zip(plans, inside, strict=True):
         fid = f"{FLOOR_REF}ag{s.structure}.{s.n}" + (f".{k}" if k else "")
         wall = FLOOR_WALL_REF + fid[len(FLOOR_REF):]
-        floor = _parts(q.difference(void))
+        # (on a grid: a plain difference keeps a line of no width along a strip
+        # another face's strip ends at, and the wall took his foot's height at
+        # its top there -- MEASURED KMRY 36.58697,-121.84962: a 3 m notch)
+        floor = _parts(fixed_difference(q, void))
         # a face of the file's own heights keeps every point of it (a point on
         # a straight edge carries its own height: converter PLANAR = False)
         new += [(ROLE_OF.get(s.cls, PAD_ROLE), fid, c) for f in floor

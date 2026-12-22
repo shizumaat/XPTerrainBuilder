@@ -389,7 +389,9 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
             role, evid = unclassified_groundside_role(q, rules, road_reached=False)
             rows.append([role, f[1], q, None, {**dict(f[4]), **evid, "kind": role}, *f[5:]])
         f[:] = rows[0]
-        final.extend([r[0], f"{r[1]}{BEYOND}{k}", *r[2:]] for k, r in enumerate(rows[1:], 1))
+        # (the mark says a lot: an apron's other parts do not carry it)
+        final.extend([r[0], f"{r[1]}{'#air' if r[0] == 'apron' else BEYOND}{k}", *r[2:]]
+                     for k, r in enumerate(rows[1:], 1))
         out["reach_sliced"] += 1
         out["reach_sliced_m2"] += float(sum(q.area for q in lots))
     return out

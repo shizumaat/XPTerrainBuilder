@@ -1534,9 +1534,10 @@ def _cut_lines(ev: Evidence, region, rules: Rules,
                   for ln in line_parts(c.line.intersection(region))]
     src_u = unary_union(list(cut_polys.values())) if cut_polys else Polygon()
     src_cuts: list[LineString] = []
+    near = region.buffer(0.01) if cut_polys else region
     for poly in cut_polys.values():
         for ring in [poly.exterior, *poly.interiors]:
-            src_cuts += line_parts(LineString(ring.coords).intersection(region.buffer(0.01)))
+            src_cuts += line_parts(LineString(ring.coords).intersection(near))
     truck_parts = []
     for c in ev.truck_chains:
         for ln in _free_road_parts(c.line, ev.pavement_union, rules):

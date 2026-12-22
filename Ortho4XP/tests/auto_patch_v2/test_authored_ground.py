@@ -956,6 +956,37 @@ def test_the_map_s_road_under_a_drawn_road_is_the_pack_s_drawn_twice():
     assert len(_osm_roads(bare, [], shapely.box(-1, -20, 201, 20), rules, 0, law)) == 1
 
 
+def test_a_wall_along_many_faces_has_no_notch_between_them(world):
+    """KMRY 36.58697,-121.84962: his ramp is strips side by side, their ends at
+    one wall.  No strip's floor reaches the wall's top line, not even by a line
+    of no width along the next one (the map's grid made a face of it, and the
+    road over the wall took his foot's height there, 3 m down)."""
+    import dataclasses as dc
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
+    c, s = np.cos(1.176), np.sin(1.176)
+
+    def at(u, v):
+        return (1500.0 + u * c - v * s, 900.0 + u * s + v * c)
+    strips = [Shape("floor", 7, k, (at(0, 1.63 * k), at(40, 1.63 * k), at(40, 1.63 * (k + 1)),
+                                    at(0, 1.63 * (k + 1))), (50.0,) * 4) for k in range(20)]
+    wall = Shape("wall", 7, 20, (at(0, 0), at(0, 32.6)), (53.0,) * 2, (50.0,) * 2, low="right")
+    ap = dc.replace(world.airport, authored_ground=Ground("", "g", "", (*strips, wall), {},
+                                                          outlines=()), osm_ways=())
+
+    @dc.dataclass
+    class Cells:
+        cells: list
+        cut_lines: tuple = ()
+        keepouts: tuple = ()
+    got = authored_ground_cells(ap, Cells([]), Law.for_airport(ICAO), [])[0].cells
+    floors = [shapely.Polygon(q.ring) for q in got if q.role != "retaining_wall"]
+    assert len(floors) == 20
+    assert min(f.distance(wall.line) for f in floors) > 0.9
+
+
 def test_an_open_edge_with_no_wall_takes_a_bank(world):
     """Rule R5: where the file has no wall and only open ground lies beyond
     his edge, a bank goes from the edge at its own height to the survey at

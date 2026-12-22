@@ -58,14 +58,15 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # there takes its height, never the other way)
     at = {"airside": paved.difference(unary_union([own, runway])).intersection(near),
           "road": roads.difference(unary_union([own, paved]))}
-    # a wall stands only where his ground does, and never across a road (one
-    # beside it is no crossing); what runs along it meets nothing of his
+    # a wall stands only where his ground does, and never across a road of ours
+    # (one beside it is no crossing; a mapped way that mints none opens nothing:
+    # MEASURED KSLC, 8.7 m of a pit's wall); what runs along it meets nothing of his
     line = unary_union([s.line for s in g.of("wall")])
     across = [ln.buffer(h, cap_style="flat").intersection(p.buffer(2.0 * h))
               for w, ln in road_ways(airport.osm_ways)
               for h in [ribbon_half_width_m(w.tags, law)]
               for p in [ln.intersection(line)] if not p.is_empty]
-    no_wall = unary_union([*across, g.ours]).buffer(_SAME_M)
+    no_wall = unary_union([unary_union(across).intersection(roads), g.ours]).buffer(_SAME_M)
     n = max((s.n for s in g.shapes), default=-1)
     walls = [_dc.replace(s, n=(n := n + 1), pts=tuple(map(tuple, xy.tolist())),
                          z=tuple(s.at(xy).tolist()), z2=tuple(s.at(xy, second=True).tolist()))

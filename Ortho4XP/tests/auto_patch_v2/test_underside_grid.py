@@ -7,8 +7,9 @@ import dataclasses
 import numpy as np
 import pytest
 import shapely
+from auto_patch_v2.airport import authored_ground as AG
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
-from auto_patch_v2.airport.underside_grid import undersides_of, with_pads
+from auto_patch_v2.airport.underside_grid import floors_under, undersides_of, with_pads
 from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 
 
@@ -280,3 +281,95 @@ def test_a_group_with_no_height_of_his_stands_on_a_pad_of_ours(tmp_path):
     one = areas(tmp_path, rows, _held((100.0, 1), (100.0, 1), how="his level"), hall=HALL)[1]
     two = areas(tmp_path, rows, _held((106.0, 1), (100.0, 1), how="his level"), hall=HALL)[1]
     assert [a.level for a in one] == [None] and sorted(a.level for a in two) == [100.0, 106.0]
+
+
+# ── the cuts his models stand in (owner RULINGS 2026-12-21d, 22b, 22g) ────
+
+PAD_W, PIT, PAD_E = (shapely.box(*b) for b in ((-60, 0, 0, 20), (0, 0, 40, 20), (40, 0, 100, 20)))
+
+
+def dug(*plans):
+    """His ground: ``(plan, height, class)``, one shape each."""
+    return Ground("", "", "", tuple(
+        Shape("pad", 3, k, tuple(q.exterior.coords[:-1]), (z,) * 4, cls=c, author_shape=k)
+        for k, (q, z, c) in enumerate(plans)), {}, outlines=())
+
+
+VALLEY = ((PAD_W, 100.0, "level pad"), (PIT, 92.0, "cut"), (PAD_E, 100.0, "level pad"))
+
+
+def stood(tmp_path, ground, rows, **models):
+    """``(ground outlined, ground kept, the line, the dump)`` as the loader
+    makes them of ``rows`` ``(model, east, north, over)``."""
+    for name, slabs in models.items():
+        model(tmp_path / f"{name}.obj", *slabs)
+    names = list(models)
+    texts = {"a": "\n".join([f"OBJECT_DEF {n}.obj" for n in names] + [
+        f"OBJECT_AGL {names.index(n)} {e} {no} {over} 0" for n, e, no, over in rows])}
+
+    def to_xy(lon, lat):
+        return lon, lat
+    read = AG.Models(ground, str(tmp_path), texts, to_xy)
+    drawn = AG.outlined(ground, read, floors_under(str(tmp_path), texts, to_xy, {}))
+    rises = AG.outline_rises(drawn, read)
+    assert np.isinf(rises).all()                        # (never pavement furniture)
+    return drawn, *AG.at_standing_objects(drawn, 5.0, 2.0, 1.0, rises), texts
+
+
+def area(g, k):
+    return sum(s.polygon.area for s in g.ground() if s.key == dug(*VALLEY).ground()[k].key)
+
+
+@pytest.mark.parametrize("floor, y, kept", [
+    ((-2.0, -41.0, 2.0, -36.0), -6.0, True), ((0.05, -38.95, 0.95, -36.05), -6.0, False),
+    ((-2.0, -41.0, 2.0, -36.0), 0.0, False)])
+def test_a_cut_a_model_placed_over_the_ground_stands_in_is_kept_whole(tmp_path, floor, y, kept):
+    """KSLC's tunnel portals: 20 m2 of floor 6 m under the model's zero in his
+    pit keeps the pit whole and 5 m of the pads beside it; a speck of floor, or
+    a floor at the zero (a deck across), keeps nothing."""
+    drawn, g, line, _t = stood(tmp_path, dug(*VALLEY), [("m", 20, -30, 0.0)],
+                               m=[(-10, 0, 10, 20, 0.0), (*floor, y)])
+    assert len(drawn.outlines) == len(g.outlines) == int(kept)
+    if kept:
+        assert drawn.outlines[0].equals(PIT)
+        # (the pads' 5 m are measured from their joint with it, NEAR_M wide)
+        assert [round(area(g, k)) for k in range(3)] == [112, 800, 112]
+        assert "at 1 standing object(s)" in line
+    else:
+        assert g.ground() == ()
+
+
+def test_what_rides_on_his_ground_and_a_skirt_stand_in_no_cut(tmp_path):
+    """Equipment on his pad and on the pit's floor has no floor under its own
+    zero; a building beside the pit whose walls reach 5 m under it into the pit
+    has walls there, no floor."""
+    bus, hall = [(-5, -1, 5, 1, 0.5), (-5, -1, 5, 1, 3.0)], [(-10, -10, 10, 10, 13.0, "walls")]
+    drawn, g, line, _t = stood(tmp_path, dug(*VALLEY), [
+        ("bus", -20, 10, 0.0), ("bus", 20, 10, 0.0), ("lamp", 10, 10, 0.0),
+        ("hall", 45, 10, -5.0)], bus=bus, lamp=[(0, 0, 1, 1, 4.0, "walls")], hall=hall)
+    assert drawn.outlines == g.outlines == g.ground() == ()
+
+
+def test_a_cut_says_no_level_to_what_stands_beside_it(tmp_path):
+    """KSLC: the pad over the tunnel took the cut's floor, 8 m down.  Beside a
+    cut and a level pad a hall takes the pad's height; beside a cut alone none."""
+    row = [("hall", 0, 41, None)]                       # (over x 0..40, y 21..41)
+    for plans, level in ((VALLEY, 100.0), (VALLEY[1:2], None)):
+        _g, (a,) = areas(tmp_path, row, dug(*plans), hall=HALL)
+        assert a.level == level
+
+
+def test_the_tunnel_s_portals_are_kept_and_its_roof_takes_no_cut_s_height(tmp_path):
+    """Two cuts, a model with a floor deep in each and a slab at its zero over
+    our ground between them, no pad of his beside it: both cuts whole, and what
+    is under the slab a pad of ours with no level."""
+    far = shapely.box(100, 0, 140, 20)
+    ground = dug((PIT, 92.0, "cut"), (far, 91.0, "cut"))
+    tunnel = [(-28, -10, 28, 10, 0.0), (-65, -4, -35, 4, -7.0), (35, -4, 65, 4, -7.0)]
+    _d, g, line, texts = stood(tmp_path, ground, [("t", 70, 10, 0.0)], t=tunnel)
+    assert sum(s.polygon.area for s in g.ground()) == pytest.approx(1600.0)
+    got = undersides_of(str(tmp_path), texts, g, lambda a, b: (a, b), 5.0)
+    assert [a.level for a in got] == [None]
+    done = with_pads(g, got, Dem())
+    assert len(done.pads) == 1 and not stated(done) and not done.added.intersection(
+        s.n for s in done.ground() if s.z)

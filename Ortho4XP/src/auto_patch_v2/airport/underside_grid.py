@@ -28,7 +28,7 @@ from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
 
-__all__ = ["Area", "undersides_of", "with_pads"]
+__all__ = ["Area", "floors_under", "undersides_of", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -71,8 +71,14 @@ class Area(_t.NamedTuple):
     contact: tuple = ()
 
 
+def floors_under(pack_root: str, texts: _t.Mapping[str, str], to_xy, read: dict) -> np.ndarray:
+    """``(n, 2)``: where the models placed over the ground have floor under
+    their own zero (:func:`_placed`; ``read``: the files read, by name)."""
+    return _placed(pack_root, texts, shapely.Polygon(), to_xy, {}, read, sunk=True)[0][:, :2]
+
+
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
-                  reach: float) -> tuple[Area, ...]:
+                  reach: float, read: "dict | None" = None) -> tuple[Area, ...]:
     """The areas of the pack's DSF dumps ``texts`` (by DSF) outside ``ground``.  Models
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
@@ -86,7 +92,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
     pts, origins, of, held = _placed(pack_root, texts, own, to_xy, {
         (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed and p.group not in free
-        for r in p.rows})
+        for r in p.rows}, {} if read is None else read)
     if not len(pts):
         return ()
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
@@ -218,8 +224,9 @@ def _seam(ground: Ground, pts: np.ndarray, reach: float) -> tuple:
     wall's foot, at the level and within ``reach`` of the author's ground, his
     height at the nearest point of it (nan: none).  A roof or a track over his
     ground says nothing (MEASURED x1 KMRY: roof points 11.5 m up put the
-    terminal 11.7 m under his apron)."""
-    his = ground.ground()
+    terminal 11.7 m under his apron), nor does a cut: he dug it out of a
+    model's way (MEASURED KSLC: a pad of ours 8 m down over the tunnel)."""
+    his = [s for s in ground.ground() if s.cls != "cut"]
     edge = shapely.STRtree([s.polygon for s in his])
     up = np.flatnonzero((pts[:, 3] != _DOWN) & (np.abs(pts[:, 2]) <= ON_LEVEL_M))
     q, on = edge.query(shapely.points(pts[up, :2]), predicate="dwithin", distance=reach)
@@ -356,14 +363,14 @@ def _clashes(new: list[Shape], pads: list[dict]) -> None:
             p["clash"] = max(p["clash"], round(abs(a.z[0] - b.z[0]), 3))
 
 
-def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
-            ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, models: dict,
+            sunk: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """``(points, origins, of, held)``: the points of the large models over
     ground of ours, east, north, over their origin's ground, and their kind;
     the origins, and each point's among them; and per origin the level its
     model moves at with a structure and which (``group``: his height of the
-    model's zero and the structure, per row; nan: none)."""
-    models: dict[str, "np.ndarray | None"] = {}
+    model's zero and the structure, per row; nan: none).  ``sunk``: only the
+    floors under their own zero.  ``models``: the files read, by name."""
     pts, origins, held = [], [], []
     for dsf, text in texts.items():
         lines = text.splitlines()
@@ -381,6 +388,8 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
             if m is None:
                 continue
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
+            if sunk:
+                m = m[(m[:, 3] == _UP) & (m[:, 1] + over < -ON_LEVEL_M)]
             e, n = place(at, float(hdg), m[:, 0], m[:, 2])
             pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3]])
             origins.append(tuple(at))

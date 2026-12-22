@@ -31,6 +31,7 @@ from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..model.airport import Building
 from ..model.placement import KIND_MSL, KIND_ON_GROUND, MslSeat
+from . import underside_grid as _under
 from .backup_state import pristine_dsf_path
 from .file_hash import sha256_file
 from .road_ways import road_ways
@@ -442,12 +443,16 @@ def walled(ground: Ground, drawn: Ground, survey, law) -> Ground:
     return _dc.replace(ground, shapes=(*ground.shapes, *new))
 
 
-def outlined(ground: Ground, models: "Models") -> Ground:
+def outlined(ground: Ground, models: "Models", floors: "np.ndarray | None" = None) -> Ground:
     """``ground`` with an outline for every model the pack stands at a height of
     its own on his ground and the file states none for: its own plan (MEASURED
     KMRY: 67 of them, the brick walls that hold the hill back from his front
     road among them; the level at their feet was dropped and 4.3 m of ours lay
-    over it).  A file that states no outlines is as it is."""
+    over it); and with each cut of his that models he places over the ground
+    stand in: where they have floor under their own zero (``floors``:
+    ``underside_grid.floors_under``) the whole cut is the outline, of no row --
+    one 5 m round the floors left a sliver of ours along the cut's edge
+    (MEASURED KSLC).  A file that states no outlines is as it is."""
     if ground.outlines is None:
         return ground
     has = {(name, r) for name, rows in ground.outline_rows for r in rows}
@@ -460,6 +465,13 @@ def outlined(ground: Ground, models: "Models") -> Ground:
         new += [(p, (name, tuple(rows))) for rows in alone.values()
                 for p in [models.plan(name, rows)]
                 if not p.is_empty and np.isfinite(models.his(shapely.get_coordinates(p))).any()]
+    cell = _under.CELL_M
+    for pieces in ground.drawn().values() if floors is not None else ():
+        if pieces[0].cls == "cut":
+            p = shapely.union_all([s.polygon for s in pieces], grid_size=0.01)
+            at = np.floor(floors[shapely.contains_xy(p, *floors.T)] / cell)
+            if len(np.unique(at, axis=0)) * cell ** 2 >= _under._SPECK_M2:
+                new.append((p, ("", ())))
     return _dc.replace(ground, outlines=(*ground.outlines, *(p for p, _r in new)),
                        outline_rows=(*ground.outline_rows, *(r for _p, r in new)))
 

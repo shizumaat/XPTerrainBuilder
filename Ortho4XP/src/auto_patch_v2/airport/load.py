@@ -842,7 +842,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         # then his ground at his standing objects (2026-12-21d)
         _pad = law.tables.structures.building_pad
         models = _authored.Models(ground, sel.root, texts, to_xy)
-        drawn = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
+        read: dict = {}
+        drawn = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models,
+                                   _undersides.floors_under(sel.root, texts, to_xy, read))
         ground, held = _authored.at_standing_objects(
             drawn, float(_pad.author_object_pad_m),
             float(law.tables.structures.tunnel.object.wall_sample_m),
@@ -860,7 +862,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         # our ground stays under there (owner RULINGS 2026-12-21c)
         areas = _undersides.undersides_of(
             sel.root, texts, ground, to_xy,
-            float(_pad.author_object_pad_m))
+            float(_pad.author_object_pad_m), read)
         ground = _undersides.with_pads(ground, areas, dem)
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),

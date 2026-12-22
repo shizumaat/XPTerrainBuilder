@@ -1201,6 +1201,36 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     assert not any(c.role == "building" for c in pads) and len(notes) == 1
 
 
+@pytest.mark.parametrize("minted", [True, False])
+def test_his_wall_opens_only_where_a_road_of_ours_crosses_it(minted):
+    """KSLC's pit, 40.791088,-111.983426: the pack draws the service road
+    itself, the map mints none, and the way opened 8.7 m of his wall 11 m high."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    from auto_patch_v2.planar.author_pads import at_objects
+    pit = shapely.box(0, 0, 40, 30)
+    ring = tuple(pit.exterior.coords[:-1])
+    g = Ground("", "", "", (
+        Shape("pad", 0, 0, ring, (92.0,) * 4, cls="cut"),
+        Shape("wall", 0, 1, ((0.0, 0.0), (0.0, 30.0)), (100.0,) * 2, (92.0,) * 2, low="right")),
+        {}, outlines=(pit,))
+    way = OsmWay(-7, "airport_small_roads", ((-60.0, 15.0), (20.0, 15.0)), False,
+                 {"highway": "service"})
+    road = Cell(0, "service_road", "road", tuple(shapely.box(-60, 11, 0, 19).exterior.coords[:-1]),
+                (), None, None, "groundside", "", {})
+    field = N(pavements=(), startups=(), taxi_edges=(), taxi_nodes={}, osm_ways=(way,),
+              frame=N(transformers=lambda: (None, lambda *p: p)), authored_ground=g)
+    got = at_objects(field, [road] if minted else [], Law.for_airport(ICAO), [])
+    walls, met = got.of("wall"), got.of("contact")
+    assert sum(s.line.length for s in walls) == pytest.approx(
+        30.0 - 8.0 * minted, abs=1.0) and len(walls) == 1 + minted
+    assert [(s.meets, round(s.line.length)) for s in met] == [("road", 8)] * minted
+
+
 def _street():
     """A pad 40 m wide at 10 m, a ramp down from its east edge, a street on from
     the ramp's foot to a second pad, and on their own a pit with his 1 m edges,

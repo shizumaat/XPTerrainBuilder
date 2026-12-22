@@ -12,8 +12,8 @@ from __future__ import annotations
 import shapely
 from shapely.geometry import LineString, Polygon
 
-__all__ = ["areal_part", "densified_parts", "line_parts", "polygon_parts_with_area",
-           "nonempty_polygon_parts"]
+__all__ = ["areal_part", "densified_parts", "hole_free_parts", "line_parts",
+           "polygon_parts_with_area", "nonempty_polygon_parts"]
 
 
 def line_parts(geom) -> list[LineString]:
@@ -47,6 +47,24 @@ def densified_parts(poly, step_m: float, min_area_m2: float = 1e-6) -> list[Poly
     ``exterior``.  Every densified face a cell is made of goes through
     here."""
     return polygon_parts_with_area(shapely.segmentize(poly, step_m), min_area_m2)
+
+
+def hole_free_parts(geom, min_area_m2: float = 1e-6) -> list[Polygon]:
+    """The Polygons of ``geom`` over ``min_area_m2``, each with no hole: one
+    with a hole is cut in two across it, until none is left (a shape a ring
+    of points carries has none)."""
+    out, todo = [], polygon_parts_with_area(geom, min_area_m2)
+    while todo:
+        q = todo.pop()
+        if not q.interiors:
+            out.append(q)
+            continue
+        x = q.interiors[0].centroid.x
+        x0, y0, x1, y1 = q.bounds
+        todo += [g for box in (shapely.box(x0 - 1.0, y0 - 1.0, x, y1 + 1.0),
+                               shapely.box(x, y0 - 1.0, x1 + 1.0, y1 + 1.0))
+                 for g in polygon_parts_with_area(q.intersection(box), min_area_m2)]
+    return out
 
 
 def nonempty_polygon_parts(g) -> list[Polygon]:

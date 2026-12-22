@@ -90,6 +90,9 @@ class Shape:
     #: "derived"``), not a shape of the author's: a limit for our ground
     #: alone (:meth:`Ground.limits`), never his ground, deck or wall
     derived: bool = False
+    #: a floor the converter took from a model the pack draws as ground (a
+    #: terrace; ``source: "model"``), not a shape the author made
+    model: bool = False
 
     @property
     def polygon(self):

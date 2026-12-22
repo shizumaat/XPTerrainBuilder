@@ -1112,6 +1112,63 @@ def test_the_open_apron_is_ours_and_the_author_s_ground_holds_at_his_hangar():
     assert not any(c.role == "building" for c in pads) and len(notes) == 1
 
 
+def test_the_author_s_ground_holds_at_his_hangar_and_nowhere_else():
+    """RULINGS 2026-12-21d: his ground lies 1 m under a whole apron and its
+    surroundings; it holds under the hangar and 5 m round it, at his heights,
+    and nowhere else; a file without outlines is as it was."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    hall = shapely.box(80, 80, 110, 110)
+    whole = Shape("pad", 0, 0, tuple(shapely.box(-50, -50, 250, 250).exterior.coords[:-1]),
+                  (99.0,) * 4)
+    # a heightmap away from every object, and one under the hangar's corner
+    away = Shape("floor", 0, 1, ((150.0, 150.0), (200.0, 150.0), (200.0, 200.0),
+                                 (150.0, 200.0)), (97.0, 98.0, 99.0, 98.0))
+    under = Shape("floor", 0, 2, ((60.0, 60.0), (90.0, 60.0), (90.0, 90.0), (60.0, 90.0)),
+                  (96.0, 97.0, 98.0, 97.0))
+    g, line = AG.at_standing_objects(
+        Ground("", "", "", (whole, away, under), {}, outlines=(hall,)), 5.0, 2.0)
+    zone = hall.buffer(5.0)
+    got = {s.n: s for s in g.ground()}
+    assert sorted(got) == [0, 2] and "his ground held at 1 standing object" in line
+    assert got[0].polygon.symmetric_difference(zone).area < 0.01 * zone.area
+    assert got[2].polygon.symmetric_difference(
+        zone.intersection(under.polygon)).area < 0.5
+    xy = np.asarray(got[2].pts)
+    assert got[2].at(xy) == pytest.approx(under.at(xy), abs=1e-6)
+    plain = Ground("", "", "", (whole,), {})
+    assert AG.at_standing_objects(plain, 5.0, 2.0) == (plain, "")
+
+
+def test_a_model_the_pack_draws_as_ground_is_no_standing_object():
+    """RULINGS 2026-12-21d, KMRY's terraces off runway 28L's end: the floors
+    the converter took from a terrace model hold only at a standing object;
+    the terrace model they lie in is that ground, so between its walls the
+    ground is ours.  A piece holes would cut keeps no hole."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+
+    def sq(n, x, y, w, z, model=True):
+        return Shape("floor", 0, n, ((x, y), (x + w, y), (x + w, y + w), (x, y + w)),
+                     (z,) * 4, model=model)
+    terrace, hut = shapely.box(0, 0, 100, 100), shapely.box(300, 0, 310, 10)
+    pieces = (sq(0, 10, 10, 20, 50.0), sq(1, 40, 10, 20, 51.0), sq(2, 290, -10, 30, 52.0))
+    g, line = AG.at_standing_objects(Ground("", "", "", pieces, {},
+                                            outlines=(terrace, hut)), 5.0, 2.0)
+    assert g.outlines == (hut,) and "1 model(s) the pack draws as ground" in line
+    assert [s.n for s in g.ground()] == [2]
+    assert g.ground()[0].polygon.area == pytest.approx(20.0 * 20.0 - 4 * (1 - np.pi / 4)
+                                                       * 25.0, rel=0.02)
+    # a court wider than twice the reach in a ring of objects leaves a hole
+    ring = shapely.box(0, 0, 60, 60).difference(shapely.box(10, 10, 50, 50))
+    big = sq(5, -5, -5, 70, 40.0, model=False)
+    g, _line = AG.at_standing_objects(Ground("", "", "", (big,), {}, outlines=(ring,)),
+                                      5.0, 2.0)
+    parts = g.ground()
+    assert len(parts) >= 2 and len({s.n for s in parts}) == len(parts)
+    assert all(not s.polygon.interiors for s in parts)
+    assert sum(s.polygon.area for s in parts) == pytest.approx(
+        ring.buffer(5.0, quad_segs=4).intersection(big.polygon).area, rel=0.01)
+
+
 def test_a_page_the_package_records_as_bare_soil_is_no_pavement():
     """Soil under half a page is no pavement but where a pavement record lies
     over it or an aircraft path runs; a file with no records leaves the pages."""

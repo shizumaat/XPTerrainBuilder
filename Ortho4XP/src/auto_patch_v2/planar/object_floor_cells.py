@@ -710,10 +710,11 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
                     notes.append(f"authored_edge_no_wall: {run.length:.1f} m between {_named(a)} "
                                  f"and {_named(b)} at {_ll(to_ll, run)}, "
                                  f"{abs(rise[r]).max():.2f} m apart")
-    void = [unary_union(v).intersection(q) for v, (_s, _k, q) in zip(out, plans, strict=True)]
+    void = [areal_part(unary_union(v).intersection(q))
+            for v, (_s, _k, q) in zip(out, plans, strict=True)]
     for i, at in _points_under(plans, tree, void, level if g.outlines is not None else STEP_M):
-        void[i] = unary_union([void[i], *(p.buffer(band, cap_style="square") for p in at)]) \
-            .intersection(plans[i][2])
+        void[i] = areal_part(unary_union([void[i], *(
+            p.buffer(band, cap_style="square") for p in at)]).intersection(plans[i][2]))
     return void
 
 

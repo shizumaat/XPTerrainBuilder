@@ -971,8 +971,9 @@ def test_a_wall_along_many_faces_has_no_notch_between_them(world):
     def at(u, v):
         return (1500.0 + u * c - v * s, 900.0 + u * s + v * c)
     strips = [Shape("floor", 7, k, (at(0, 1.63 * k), at(40, 1.63 * k), at(40, 1.63 * (k + 1)),
-                                    at(0, 1.63 * (k + 1))), (50.0,) * 4) for k in range(20)]
-    wall = Shape("wall", 7, 20, (at(0, 0), at(0, 32.6)), (53.0,) * 2, (50.0,) * 2, low="right")
+                                    at(0, 1.63 * (k + 1))), (50.0,) * 4) for k in range(21)]
+    # (the last one only touches the end of the wall's strip)
+    wall = Shape("wall", 7, 21, (at(0, 0), at(0, 32.6)), (53.0,) * 2, (50.0,) * 2, low="right")
     ap = dc.replace(world.airport, authored_ground=Ground("", "g", "", (*strips, wall), {},
                                                           outlines=()), osm_ways=())
 
@@ -982,9 +983,10 @@ def test_a_wall_along_many_faces_has_no_notch_between_them(world):
         cut_lines: tuple = ()
         keepouts: tuple = ()
     got = authored_ground_cells(ap, Cells([]), Law.for_airport(ICAO), [])[0].cells
-    floors = [shapely.Polygon(q.ring) for q in got if q.role != "retaining_wall"]
-    assert len(floors) == 20
-    assert min(f.distance(wall.line) for f in floors) > 0.9
+    floors = {q.ref: shapely.Polygon(q.ring) for q in got if q.role != "retaining_wall"}
+    assert len(floors) == 21
+    assert floors.pop("object_floor:ag7.20").distance(wall.line) < 0.01
+    assert min(f.distance(wall.line) for f in floors.values()) > 0.9
 
 
 def test_an_open_edge_with_no_wall_takes_a_bank(world):

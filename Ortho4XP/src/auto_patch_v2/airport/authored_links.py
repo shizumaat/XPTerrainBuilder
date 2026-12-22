@@ -497,8 +497,8 @@ class _Heights:
             s = self.survey((q[:, None] + ring).reshape(-1, 2))
             rows.append((*pack.foot_xy[k], pack.over[k] + pack.foot[k], s.min(), s.max(),
                          0.1 if np.isfinite(on[k]) else 1.0))
-        for s in drawn.ground():
-            if max(s.z) - min(s.z) < _BIN_M:
+        for s in drawn.ground():        # (a cut is a hole, never a level)
+            if s.cls != "cut" and max(s.z) - min(s.z) < _BIN_M:
                 q = shapely.get_coordinates(shapely.segmentize(s.polygon.exterior, 20.0))
                 h = self.survey(q)
                 rows += [(*p, s.z[0], v, v, 0.1) for p, v in zip(q, h, strict=True)]

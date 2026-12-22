@@ -373,12 +373,13 @@ class Bend:
 
     def moves(self, of: _t.Mapping[int, float]) -> np.ndarray:
         """The move of every cell with its structures at the shifts ``of``:
-        each counts by one over the way to it, which between two is linear."""
-        s = np.array([of[k] for k in self.ends()], float)
-        w = 1.0 / np.maximum(self._far, 1e-9)
-        got = (s[:, None] * w).sum(axis=0) / np.maximum(w.sum(axis=0), 1e-300)
-        on = self.held >= 0
-        got[on] = s[np.searchsorted(self.ends(), self.held[on])]
+        nowhere a larger share of its cap than the steepest way between two
+        of them asks for, and along that one linear (the middle of the highest
+        and the lowest such surface through them)."""
+        s = np.array([of[k] for k in self.ends()], float)[:, None]
+        share = max((abs(of[a] - of[b]) / m for a, b, m in self.room()), default=0.0)
+        d = np.where(np.isfinite(self._far), max(share, 1e-12) * self._far, np.inf)
+        got = 0.5 * ((s + d).min(axis=0) + (s - d).max(axis=0))
         lone = ~np.isfinite(self._far).any(axis=0)
         if lone.any():
             got[lone] = got[~lone][cKDTree(self.cells[~lone]).query(self.cells[lone])[1]]

@@ -159,9 +159,12 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     # (vertex, structure, a, length, the hop's metres and budget)
     pts: list[tuple[int, int, float, float, float, float]] = []
     found = 0
+    # (a link that bends goes where its ends go: no contact of its own bounds it)
+    bent = {b.structure for b in ref.authored_ground.bends}
     still = _dc.replace(ref, authored_shift=dict.fromkeys(ref.authored_ground.moving(), 0.0))
     for a in anchors(still, law, {}):
-        if not a.object_id.startswith(AUTHORED_MARK):
+        if not a.object_id.startswith(AUTHORED_MARK) or shape[int(
+                a.end[1:])].structure in bent:
             continue
         found += 1
         line = shapely.LineString(a.line)

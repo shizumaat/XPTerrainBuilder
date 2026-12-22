@@ -841,12 +841,13 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         # what each of his shapes is, as he drew it (owner RULINGS 2026-12-22b),
         # then his ground at his standing objects (2026-12-21d)
         _pad = law.tables.structures.building_pad
-        drawn = _authored.named(ground, dem, osm_ways, law)
+        models = _authored.Models(ground, sel.root, texts, to_xy)
+        drawn = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
         ground, held = _authored.at_standing_objects(
             drawn, float(_pad.author_object_pad_m),
             float(law.tables.structures.tunnel.object.wall_sample_m),
             float(_pad.author_furniture_m),
-            _authored.outline_rises(drawn, sel.root, texts, to_xy), osm_ways)
+            _authored.outline_rises(drawn, models), osm_ways)
         ground = _authored.walled(ground, drawn, dem, law)
         linked: tuple[str, ...] = ()
         if ground.outlines is not None:

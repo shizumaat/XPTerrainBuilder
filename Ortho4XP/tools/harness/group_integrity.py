@@ -57,8 +57,9 @@ Lines (hard unless marked):
   ``cap``.  A model's seat is the row's as written (the tile's placement plan),
   else as the rebake plan states it; one the plan leaves over the ground stands
   on OUR SOLVED ground at its origin.  Runs on a replay's ``--emit`` folder.
-* ``G11`` feet (LISTED) -- the same models' lowest points over our solved
-  ground, less what they stood over his: over :data:`FOOT_M`, floating and
+* ``G11`` feet (LISTED) -- the same models' lowest points over our ground as
+  the patch draws it (the solved map where it draws none: a retaining wall's
+  foot lies in the strip the emit closes, #2356), less what they stood over his: over :data:`FOOT_M`, floating and
   sunk.  Where he shaped none the model is counted ``not_read``.
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
@@ -80,7 +81,7 @@ __all__ = ["RIGID_M", "SEATED", "LINES", "HARD", "Products", "load", "card",
            "card_lines"]
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-for _p in (_HERE, os.path.join(_HERE, "..", "..", "src")):
+for _p in (_HERE, os.path.join(_HERE, ".."), os.path.join(_HERE, "..", "..", "src")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -153,6 +154,8 @@ def load(icao: str, dirs: list) -> Products:
         ap = os.path.join(d, f"{icao}_auto.patch.osm.axes.json")
         if authored is None and os.path.isfile(ap):
             authored = _json(ap).get("authored_ground")
+            if authored and os.path.isfile(ap[:-len(".axes.json")]):
+                authored = _drawn_feet(authored, ap[:-len(".axes.json")])
         lp = os.path.join(d, "auto_patch_verify_debug.log")
         if os.path.isfile(lp):
             with open(lp, encoding="utf-8", errors="replace") as fh:
@@ -160,6 +163,34 @@ def load(icao: str, dirs: list) -> Products:
     if rebake is None:
         raise SystemExit(f"group_integrity: no o4_v2_rebake_{icao}.json in {dirs}")
     return Products(icao, rebake, placements, logs, authored)
+
+
+def _drawn_feet(authored: dict, patch: str) -> dict:
+    """``authored`` with each model's ``ours`` read on the faces of ``patch``
+    (a foot on none of them, or a sidecar without the feet's places: as the
+    sidecar has it)."""
+    fields = authored.get("model_fields", ())
+    if "foot_ll" not in fields or not authored["models"]:
+        return authored
+    import numpy as np
+    import shapely
+    from road_course_profile import patch_surface
+    from auto_patch_v2.geom.authored_ground import on_triangles
+    at, ours = fields.index("foot_ll"), fields.index("ours")
+    ll = [tuple(m[at][::-1]) for m in authored["models"]]
+    crs = f"+proj=aeqd +lon_0={ll[0][0]} +lat_0={ll[0][1]}"
+    tris, tree = patch_surface(patch, crs, ll)
+    if not tris:
+        return authored
+    from pyproj import Transformer
+    xy = np.array(Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(
+        *np.array(ll).T)).T
+    on = np.unique(tree.query(shapely.points(xy), predicate="intersects")[0])
+    z = on_triangles(np.array([np.c_[c, h] for _t0, c, h in tris], float), xy[on])
+    models = [list(m) for m in authored["models"]]
+    for i, h in zip(on.tolist(), z.tolist(), strict=True):
+        models[i][ours] = round(h, 3)
+    return {**authored, "models": models}
 
 
 # -- the plan's relations ----------------------------------------------------

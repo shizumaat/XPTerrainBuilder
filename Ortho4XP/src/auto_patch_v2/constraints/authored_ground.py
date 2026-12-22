@@ -678,16 +678,16 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
     out["pads"] = [{**{k: v for k, v in p.items() if k not in ("n", "xy")},
                     "ll": ll(*p["xy"])} for p in g.pads]
-    return out | _links(pm, g, of, z, law, ll, dem)
+    return out | _links(pm, g, of, z, law, to_ll, dem)
 
 
 #: the fields of a row of the sidecar's ``models`` and ``links``
 MODEL = ("name", "lat", "lon", "structure", "how", "size_m", "z", "foot", "over_his", "ours",
-         "ours_at_zero", "agl", "dsf", "rows")
+         "ours_at_zero", "agl", "dsf", "rows", "foot_ll")
 LINK = ("a", "b", "kind", "lat", "lon", "size")
 
 
-def _links(pm: PlanarMap, g, of, z, law: Law, ll, dem) -> dict:
+def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
     """WHAT THE LINK CHECK READS (``tools/harness/group_integrity``, G10): every
     model that moves with a structure -- where, his height of its zero and of
     its lowest point over it, how far that stood over his ground, OUR ground
@@ -697,6 +697,9 @@ def _links(pm: PlanarMap, g, of, z, law: Law, ll, dem) -> dict:
     ground, the median of those that stood on the ground, within a storey of
     the survey's."""
     from ..geom.triangulate import surface_at
+
+    def ll(x, y):
+        return [round(float(v), 6) for v in to_ll(x, y)]
     p = g.placed
     at = np.array([[*m.foot_xy, *m.xy] for m in p], float).reshape(-1, 4)
     ours = []
@@ -729,7 +732,8 @@ def _links(pm: PlanarMap, g, of, z, law: Law, ll, dem) -> dict:
             "model_fields": MODEL, "link_fields": LINK, "models": [
         [q.name, round(q.lat, 7), round(q.lon, 7), q.group, q.how, round(q.size, 1), q.z,
          round(q.foot, 3), m(q.over), m(h), m(o),
-         None if q.fixed else round(q.agl, 3), q.dsf, list(q.rows)]
+         None if q.fixed else round(q.agl, 3), q.dsf, list(q.rows),
+         [round(float(v), 8) for v in to_ll(*q.foot_xy)]]
         for q, h, o in zip(p, *ours, strict=True)],
         "links": [[t.a, t.b, t.kind, *ll(*t.xy), round(t.size, 1)] for t in g.ties],
         "ramps": ramps, "height_unknown": [

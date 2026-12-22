@@ -489,19 +489,31 @@ def _dem(airport: Airport, xs, ys) -> np.ndarray:
 
 def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     """``(terrain fit, kept as delivered)``: :func:`_terrain`'s, but for a
-    structure that would move over a storey more than the rest do and whose
-    edge does not agree with itself on it: the survey there is a cut, a bank
-    or a building's, no level of its ground.  It moves as the rest,
-    ``(structure, metres not moved, x, y)``; so does one that nothing can be
-    read of."""
+    structure that would move over a storey more than the rest do with no
+    second witness (contract C2): its edge agrees with itself on it, or the
+    nearest structure whose edge does agree moves within a storey of it (the
+    survey under the whole quarter lies off his; MEASURED KPHX, whose west is
+    7 m under his: 15 that sloped were left 3 to 5 m up, 1,432 m of edge).
+    With none the survey there is a cut, a bank or a building's, no level of
+    its ground: it moves as the rest, ``(structure, metres not moved, x, y)``;
+    so does one that nothing can be read of."""
     fit = _terrain(g, law, airport)
     land = {s.structure for s in g.ground()}
     if not land or g.outlines is None:
         return {k: m for k, (m, _s) in fit.items()}, []
     rest = float(np.median([fit[k][0] for k in sorted(land)]))
     agree = float(law.tables.emit.terrace.pad_terrace_floor_m)
+    of = {k: shapely.union_all([s.polygon for s in g.ground() if s.structure == k]) for k in land}
+    sure = [k for k in sorted(land) if fit[k][1] <= agree]
+    tree = shapely.STRtree([of[k] for k in sure])
+
+    def alone(k: int) -> bool:
+        if k not in land or not sure:
+            return True
+        near = sure[int(tree.nearest(of[k]))]
+        return abs(fit[k][0] - fit[near][0]) > storey_m(law)
     kept = [k for k, (m, spread) in fit.items() if abs(m - rest) > storey_m(law) and (
-        k not in land or spread > agree)]
+        k not in land or spread > agree) and alone(k)]
     lost = {k for k, (_m, spread) in fit.items() if math.isinf(spread)}
     kept = [k for k in kept if k not in lost]
     where = {p.group: p.xy for p in g.placed} | {

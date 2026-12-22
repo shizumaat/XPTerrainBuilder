@@ -645,11 +645,13 @@ def test_the_terrain_fit_reads_no_floor():
     assert fit == {1: (pytest.approx(1.0), pytest.approx(0.0))}
 
 
-@pytest.mark.parametrize("slope,seated", [(0.0, True), (0.08, False)])
-def test_a_group_a_storey_off_moves_only_where_its_edge_agrees(slope, seated):
+@pytest.mark.parametrize("slope,beside,seated", [
+    (0.0, False, True), (0.08, False, False), (0.08, True, True)])
+def test_a_group_a_storey_off_moves_only_on_a_second_witness(slope, beside, seated):
     """SPEC.md 2.2 by groups: three pads fit the survey 0.2 m up and set the
     rest; a fourth reads 5 m up all round (it is seated there), or 3 to 7 m
-    along one bank (it moves as the rest, and is named)."""
+    along one bank (it moves as the rest, and is named), or that beside a
+    small one that reads 5 m all round (seated: the quarter is off his)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.constraints.authored_ground import _seated
@@ -657,9 +659,12 @@ def test_a_group_a_storey_off_moves_only_where_its_edge_agrees(slope, seated):
     from auto_patch_v2.law import Law
     pads = tuple(Shape("pad", k, k, tuple(shapely.box(100.0 * k, 0, 100.0 * k + 50, 50)
                                           .exterior.coords[:-1]), (10.0,) * 4) for k in range(4))
+    pads += (Shape("pad", 4, 4, tuple(shapely.box(324, 60, 326, 62).exterior.coords[:-1]),
+                   (10.0,) * 4),) * beside
     dem = N(z_many=lambda x, y: 10.2 + (np.asarray(x) >= 290.0) * (
         4.8 + slope * (np.asarray(x) - 325.0)))
-    fit, kept = _seated(Ground("", "", "", pads, {}, outlines=()), Law.for_airport(ICAO), N(dem=dem))
+    fit, kept = _seated(
+        Ground("", "", "", pads, {}, outlines=()), Law.for_airport(ICAO), N(dem=dem))
     assert [fit[k] for k in range(3)] == [pytest.approx(0.2)] * 3
     assert fit[3] == pytest.approx(5.0 if seated else 0.2)
     assert [k[0] for k in kept] == ([] if seated else [3])

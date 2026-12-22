@@ -714,6 +714,11 @@ def _join_record(planar: PlanarMap, p: Pin, stage: str) -> dict:
             "excess_m": 0.0, "stage": stage}
 
 
+#: ``constraints.object_floor.GEN``, by name: importing it would put the
+#: object floor's closure under every road stage's code key
+_FLOOR_GEN = "object_floor"
+
+
 def pad_weld_release(planar: PlanarMap, law: Law, cs: ConstraintSet
                      ) -> tuple[ConstraintSet, dict[str, _t.Any]]:
     """SPEC §63 (6) RULE B′ (owner RULINGS 2026-10-09j, 2026-10-09d (2)):
@@ -734,10 +739,9 @@ def pad_weld_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     slope-rules-20261221 K, the G5 collision): the hard ceiling of a vertex
     an ``object_floor`` pin holds is withdrawn (``author_ceilings``) -- it
     could only be met or missed, never solved (KMRY: 784 such rows)."""
-    from .object_floor import GEN as FLOOR_GEN
     from .pads import pad_welded_vertices
     rim = pad_welded_vertices(planar, law)
-    held = {p.v for p in cs.pins if p.source.generator == FLOOR_GEN}
+    held = {p.v for p in cs.pins if p.source.generator == _FLOOR_GEN}
     rep: dict[str, _t.Any] = {"rim_vertices": len(rim), "targets": 0,
                               "ceilings": 0, "author_ceilings": 0, "joins": []}
     if not (rim or held):

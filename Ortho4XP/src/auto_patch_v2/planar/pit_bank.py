@@ -115,13 +115,19 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     out: list[tuple[str, _t.Any]] = []
     claimed = own
     for base, axis, w, rise, least in plan:
+        cut = knife
+        if least:
+            # (against what is near it: an offset of the whole airport's knife
+            # per run took 250 s for KPHX's 299 pieces)
+            here = shapely.box(*axis.bounds).buffer(w + 2.0 * least + 1.0, join_style="mitre")
+            cut = _areal(knife.intersection(here))
         # round at the run's ends: the bank wraps a convex corner (a gore's
         # nose) and meets the rim just past the run, which eases to the DEM
         bank = axis.buffer(w, cap_style="round", join_style="mitre",
                            mitre_limit=2.0).difference(claimed)
         if least:
             # ... and no slot between two of his edges narrower than that
-            bank = fixed_difference(fixed_difference(bank, strips), knife.buffer(
+            bank = fixed_difference(fixed_difference(bank, strips), cut.buffer(
                 least, join_style="mitre", mitre_limit=2.0))
             bank = shapely.intersection(bank, bank.buffer(-0.5 * least, join_style="mitre").buffer(
                 0.5 * least, join_style="mitre", mitre_limit=2.0), grid_size=OVERLAY_GRID_M)
@@ -134,6 +140,6 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             if gap < w:
                 notes.append(f"pit_bank_clipped: {base} {gap:.1f} m wide against {w:.1f} m "
                              f"(rise {rise:.2f} m, grade {rise / max(gap, 0.1):.2f})")
-        out.extend((f"{base}#{j}", q) for j, q in enumerate(pieces(bank, knife, hairline_m,
+        out.extend((f"{base}#{j}", q) for j, q in enumerate(pieces(bank, cut, hairline_m,
                                                                     vertex_m)))
     return out

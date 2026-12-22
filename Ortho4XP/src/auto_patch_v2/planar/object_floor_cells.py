@@ -581,8 +581,14 @@ def joined_contacts(airport, classification, law, notes: list[str]):
         return g
     near, routes = cKDTree(room), taxi_routes(airport)
     shapely.prepare(pave)
-    # one shift moves a structure whole: only its own contacts are compared
+    # one shift moves a structure whole: only its own contacts are compared --
+    # but for a file of his ground alone, where everything he fixed is one and
+    # a pad of ours starts at the survey: there two pads on one apron further
+    # apart than it may climb would both hold it
+    one = g.outlines is not None
     held = {s.structure: (np.full(n, np.inf), np.full(n, -np.inf)) for s in contacts}
+    if one:
+        held = dict.fromkeys(held, (np.full(n, np.inf), np.full(n, -np.inf)))
     todo = {}
     for s, xy in zip(contacts, xys, strict=True):
         far, at = near.query(xy, distance_upper_bound=2.0 * _ROOM_M)

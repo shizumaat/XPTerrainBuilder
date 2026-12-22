@@ -11829,3 +11829,9 @@ RULE. Objects may settle on the real ground group by group only where no connect
 Owner (Noah), verbatim, 2026-12-22T14:34Z: "We also have to retain the authors ramps and cuts so we need to understand the way they shaped the ground so we can maintain or adapt it around buildings. Since we have the shape type and legend for it, it would be nice if the authors shapes under buildings we actually classified correctly, not everything a tunnel_trench unless it's actually a cut below grade."
 
 RULE. The author's ramps and cuts round his buildings are kept, or adapted when the buildings move, never flattened or walled across. Each of his ground shapes carries the class it really is (pad, ramp, road, slope, cut); `tunnel_trench` is only for a cut below the ground round it.
+
+## 2026-12-22c — OWNER: FIRST PROVE THE CONVERSION KEEPS THE PACK WHOLE; FITTING OUR TERRAIN IS SECOND; ONE ROUND FOR BOTH, THEN NARROW
+
+Owner (Noah), verbatim, 2026-12-22T14:38Z: "Also, our stated goal right now is proving we can actually convert an msfs pack to x-plane preserving it's custom elevations around buildings, bridges, walls, etc. and place it's objects without breaking them. Actually making it fit with our higher quality terrain is the next goal once we prove that, which we have not yet achieved. Since we are on a new Opus model, I will give you one round to see if you can achieve it all in one step, which would be great, but if that fails we should probably narrow the scope again even if it means flattening the airport more than we would like."
+
+RULE. Goal 1: a converted pack keeps its custom elevations round buildings, bridges and walls, and its objects unbroken. Goal 2: it fits our real terrain. One round may try both. If that round misses, the next does goal 1 alone, even where that leaves the airport flatter than the real ground.

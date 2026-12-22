@@ -547,11 +547,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     # footprint is read -- the file states the ground -- and every DSF must
     # be the one the file was written for
     ground = _authored.read(sel.root, to_xy)
-    structures = None
     if ground is not None:
-        structures = _authored.read_structures(sel.root, ground)
-        _authored.check_dsfs(ground, sel.root, structures)
-    for _line in (_authored.log_line(icao, ground, structures) if ground else "",
+        _authored.check_dsfs(ground, sel.root)
+    for _line in (_authored.log_line(icao, ground) if ground else "",
                   _authored.refused(icao, sel.root)):
         if _line:
             print(_line)
@@ -612,13 +610,6 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                              mark=mark)
             if ground is None:
                 dumps.append((mark, got))
-            elif structures is not None:
-                # every row of the DSF is named once (a file that is not
-                # this DSF's stops the airport before anything is built)
-                with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
-                    _authored.structure_rows(structures, os.path.relpath(
-                        _dsf.dsf_path_in_pack(sel.root, *_t1), sel.root).replace(os.sep, "/"),
-                        _fh.read())
     buildings.extend(polys.buildings)
     if ground is not None:
         buildings = _authored.buildings(ground, buildings)
@@ -858,7 +849,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         boundaries, startups, tuple(osm_ways), tuple(buildings),
         tuple(dsf_objects), pack, dem, law.ruleset_key,
         gap_sheets=tuple(gap_sheets), edge_lines=tuple(polys.edge_lines),
-        authored_ground=ground, authored_structures=structures)
+        authored_ground=ground)
     airport = _dc.replace(airport, neighbours=_neighbour_ground.neighbour_grounds(
         icao, inputs.xplane_root, to_xy, law.tables.emit.cockpit.approach_km * 1000.0))
     # THE THRESHOLD WITNESS (#1359; owner RULINGS 2026-10-26q / 26v): a CIFP

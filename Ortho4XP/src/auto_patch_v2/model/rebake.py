@@ -483,9 +483,8 @@ class RebakePlan:
     groups: tuple[_t.Mapping[str, _t.Any], ...] = ()
     #: THE PACK'S AUTHORED GROUND (owner 2026-12-20, ``airport/
     #: authored_ground.seat_rows``): per DSF the rows that move with a
-    #: structure and their shift, and the connected structures' zeros.
-    #: ``units`` is empty then: no object is read or seated.
-    #: ``None``: a pack without the file (or an older plan).
+    #: structure and their shift.  ``units`` is empty then: no object is read
+    #: or seated.  ``None``: a pack without the file (or an older plan).
     authored_ground: "_t.Mapping[str, _t.Any] | None" = None
 
     def bounds(self) -> tuple[float, float, float, float]:

@@ -134,51 +134,27 @@ def test_floors_cars_over_one_another_are_told_apart_and_a_hidden_deck_is_none()
     assert DA.floors(s)["verdict"] == DA.NOTHING
 
 
-def structures(up=5.0, n=0):
-    """A garage on one tile, its car on the next."""
-    a, b = row("garage", 0, 0, 0.0), row("car", 5, 5, 0.0, "+10+021")
-    key = lambda r: (r.object, r.kind, r.lon, r.lat, None, r.hdg)  # noqa: E731
-    foot = AG._Contact("garage", a.lon, a.lat, 0.0, None, None, 0.0)
-    return AG.Structures("", {}, {"g": (foot,)}, {"g": 0.05},
-                         {a.tile: {key(a): (1, "g", 0.0)}, b.tile: {key(b): (1, "g", up)}}, (),
-                         {}, {n: ("g", 95.0)})
-
-
-@pytest.mark.parametrize("car,verdict", [(105.04, "PASS"), (105.2, "FAIL")])
-def test_one_base_across_tiles(car, verdict):
-    s = scene([quad(-90, -90, 90, 90, 98.0)], [row("garage", 0, 0, 100.0),
-              row("car", 5, 5, car, "+10+021")], GARAGE, structures=structures())
-    r = DA.one_base(s)
-    assert r["verdict"] == verdict and r["measured"] == 2
-    assert r["floating"][0]["floats_m"] == pytest.approx(2.0, abs=0.01)
-    s.rows.pop()
-    assert DA.one_base(s)["sites"][0]["missing"] == 1       # a row the build lost
-
-
-@pytest.mark.parametrize("known,apart,z,verdict", [
-    (("g",), 0, 100.0, "PASS"), (("g",), 0, 97.0, "FAIL"), (("g", "h"), 0, 97.0, "NOTHING TO READ"),
-    (("g",), 30, 97.0, "NOTHING TO READ")])
-def test_neighbours_keep_the_untouched_packs_arrangement(known, apart, z, verdict):
-    """One hall beside another, both stated at 0 m over the ground: the one
-    the file knows no height of may not step against it."""
-    hall = model(quad(-10, -10, 10, 10, 8.0))
-    st = AG.Structures("s", {}, {"g": (), "h": ()}, {"g": 0.05, "h": 0.05}, {"+10+020": {
-        (r.object, r.kind, r.lon, r.lat, 0.0, 0.0): (1, n, 0.0) for n, r in (
-            ("g", row("g", 0, 0, 0.0)), ("h", row("h", 20 + apart, 0, 0.0)))}},
-        (), known=dict.fromkeys(known, 100.0))
-    s = scene([quad(-90, -90, 90, 90, 98.0)], [row("g", 0, 0, 100.0), row("h", 20 + apart, 0, z)],
-              {"g": hall, "h": hall}, structures=st, placements=[
-                  said("g", 0, 0, 0.0), said("h", 20 + apart, 0, 0.0)])
-    r = DA.neighbours(s)
-    assert r["verdict"] == verdict
-    if verdict == "FAIL":
-        assert r["sites"][0]["off_m"] == pytest.approx(-3.0) and r["sites"][0]["touches"] == "g"
-
-
-def test_no_structures_file_is_not_measured_and_lists_what_hangs():
-    s = scene([quad(-90, -90, 90, 90, 100.0)], [row("garage", 0, 0, 111.0)], GARAGE)
-    r = DA.one_base(s)
-    assert r["verdict"] == "NOT MEASURED" and r["floating"][0]["floats_m"] == 11.0
+@pytest.mark.parametrize("moved, kind, verdict", [
+    (0.5, "OBJECT_MSL", "PASS"), (0.7, "OBJECT_MSL", "FAIL"), (0.5, "OBJECT_AGL", "FAIL"),
+    (None, "OBJECT_MSL", "FAIL")])
+def test_the_rows_stand_as_delivered_moved_as_one(moved, kind, verdict):
+    """Three fixed rows and one over the ground; all moved 0.5 m but the last
+    alone, one turned into another kind, one lost."""
+    rows = [row(n, e, 0, 100.0 + 0.5) for n, e in (("a", 0), ("b", 10), ("c", 20))]
+    rows.append(row("lamp", 30, 0, 102.0))
+    own = [(r.tile, r.object, "OBJECT_MSL", r.lat, r.lon, 0.0, 100.0) for r in rows[:3]]
+    own.append((rows[3].tile, rows[3].object, "OBJECT_AGL", rows[3].lat, rows[3].lon, 0.0, 2.0))
+    for r in rows[:3]:
+        r.stated = r.base
+    rows[3].kind, rows[3].stated = "OBJECT_AGL", 2.0
+    rows[2].kind = kind
+    rows[2].stated = 100.0 + (moved or 0.0)
+    if moved is None:
+        del rows[2]
+    s = scene([quad(-90, -90, 90, 90, 100.0)], rows, dict.fromkeys(("a", "b", "c", "lamp"),
+              model(quad(-1, -1, 1, 1, 0.0))), delivered=own)
+    r = DA.as_delivered(s)
+    assert r["verdict"] == verdict and r["measured"] == 4 and r["shift_m"] == pytest.approx(0.5)
 
 
 #: a deck at 110 (its underside 109) over a road between two floors at 100
@@ -224,17 +200,6 @@ def test_a_road_under_a_roof_is_not_seen_from_above():
     models = {"road": np.concatenate([ROAD["road"], model(quad(-30, -30, 30, 30, 9.0))])}
     s = scene([quad(-90, -90, 90, 90, 100.0)], [row("road", 0, 0, 99.0)], models, [PAD])
     assert DA.roads_clear(s)["verdict"] == "PASS"
-
-
-def test_derived_decks_move_with_the_structure_that_draws_them():
-    """Drawn at a zero of 95 under a road at 99; the garage now stands at 100,
-    so the road is at 104, clear of a ground of 103 and under one of 105."""
-    deck = Shape("deck", 1, 0, box(-30, -4, 30, 4), (99.5,) * 4, (99.0,) * 4, derived=True)
-    for z, verdict in ((103.0, "PASS"), (105.0, "FAIL")):
-        r = DA.roads_clear(scene([quad(-90, -90, 90, 90, z)], [
-            row("garage", 0, 0, 100.0), row("car", 5, 5, 105.0, "+10+021")], GARAGE, [deck],
-            structures=structures()))
-        assert (r["verdict"], r["read"]) == (verdict, "derived decks")
 
 
 def survey_of(mesh, shapes, roles=(), z=100.0):

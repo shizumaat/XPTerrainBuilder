@@ -1169,8 +1169,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
             design_rep=design_rep, hard_conflict=hard_conflict,
             yield_records=_yield_records, late_report=_late_report,
             lrep=lrep, header_extra=cfg.header_extra, out_dir=out_dir,
-            objects_out=objects_out, report=report, wall=wall, out=out,
-            mod_cache_root=inputs.mod_cache_root)
+            objects_out=objects_out, report=report, wall=wall, out=out)
         paths, pieces = _em.paths, _em.pieces
         companion_plans = _companion_plans(icao, airport, law, inputs, out_dir, report, out)
         # THE CREATION CLOCK ENDS HERE (owner decision D4, Noah 2026-10-20;

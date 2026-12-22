@@ -274,17 +274,15 @@ def post_solve(icao: str, pm, law: Law, airport, sol, cs, design_rep, tt_rep, fv
 
 def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
                  osm_witness: str = "", osm_content: str = "",
-                 shifts: _t.Mapping[int, float] | None = None,
-                 zeros: _t.Mapping[str, float] | None = None) -> dict[str, str]:
+                 shifts: _t.Mapping[int, float] | None = None) -> dict[str, str]:
     """THE HEADER every patch write applies over the rendered body (spec
     §4b.6: applied on every write, the emit record served or not): the
     pack's provenance, the borrowed apt.dat's stamp, the OSM feeds' witness
     (``o4_osm``, the load's ``osm.feed_witness``; #880 — omitted when the
     build read no OSM root) and the CONTENT of the ways it read in the
     airport's box (``o4_osm_content``, ``osm_content.docs_content``;
-    #2050), the digest of the authored ground's ``shifts`` and of its
-    connected structures' ``zeros`` (``o4_authored_shift``; omitted without
-    them), and the hosting tile
+    #2050), the digest of the authored ground's ``shifts``
+    (``o4_authored_shift``; omitted without them), and the hosting tile
     build's ``header_extra`` freshness stamps."""
     header = {"o4_apt_dat": airport.pack.apt_dat_path,
               "o4_pack": airport.pack.name,
@@ -299,7 +297,7 @@ def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
         header["o4_osm_content"] = osm_content
     if shifts:
         from ..airport.authored_ground import shift_digest
-        header["o4_authored_shift"] = shift_digest(shifts, zeros)
+        header["o4_authored_shift"] = shift_digest(shifts)
     header.update(header_extra or {})
     return header
 
@@ -366,8 +364,7 @@ def _shas(bodies: _t.Mapping[str, str]) -> dict[str, str]:
 def emit(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
          hard_conflict, yield_records, late_report, lrep, header_extra, out_dir, objects_out,
          report: dict, wall: dict, out: _t.Callable[[str], None],
-         record: _t.Callable[[_t.Callable[[], Emitted]], Emitted] | None = None,
-         mod_cache_root: "str | None" = None) -> tuple:
+         record: _t.Callable[[_t.Callable[[], Emitted]], Emitted] | None = None) -> tuple:
     """THE EMIT (spec §4b.6): the patch, its sidecar and tile pieces written
     into ``out_dir``, the rebake screen (or the inline plan) beside them;
     ``report`` takes ``warnings``, ``shore_weld``, ``rebake_plan``,
@@ -377,8 +374,7 @@ def emit(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     they were rendered now (``None`` when the record was served).  ``hard_conflict`` is the merged conflict record
     list (the base solve's, or the last stage's; v2-stage-cache spec §3b).
     ``record(run)``: the emit record's read-or-run (``pipeline/
-    emit_records``); none runs :func:`render`.  ``mod_cache_root``: where
-    the airport's recorded structure zeros lie (:func:`_settled`)."""
+    emit_records``); none runs :func:`render`."""
     t = time.perf_counter()
     _pulse.tick("emitting the patch")
     say_joint_steps(icao, report["joint_steps"], out)
@@ -394,37 +390,13 @@ def emit(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
         live.append(surf_pub)
         return rec
     rec = run() if record is None else record(run)
-    zeros: dict[str, float] = {}
-    if airport.authored_ground is not None:
-        rec, zeros = _settled(rec, airport, pm.authored_shift, mod_cache_root)
     paths, pieces = install(icao, rec, patch_header(airport, header_extra,
                                                     getattr(lrep, "osm_witness", ""),
                                                     getattr(lrep, "osm_content", ""),
-                                                    pm.authored_shift, zeros),
+                                                    pm.authored_shift),
                             out_dir, report,
                             wall, out, t)
     return paths, pieces, rec, (live[0] if live else None)
-
-
-def _settled(rec: Emitted, airport, shifts, mod_cache_root: "str | None") -> tuple:
-    """``(rec, zeros)`` with the connected structures' zeros every tile of
-    the airport writes (``airport/authored_ground.settled_zeros``) in its
-    plan -- like the header, applied on every write, a served record's
-    included."""
-    from ..airport.authored_ground import settled_zeros, shift_digest
-    from ..airport.file_readings import folder_for
-    from ..model.rebake import RebakePlan
-    plan = None if rec.rebake is None else RebakePlan.from_json(rec.rebake.text)
-    ag = dict((plan and plan.authored_ground) or {})
-    whole = ag.get("structures") or {}
-    zeros = settled_zeros(folder_for(airport, mod_cache_root), airport.icao,
-                          whole.get("file", ""), whole.get("zeros", {}))
-    if zeros == whole.get("zeros", {}):
-        return rec, zeros
-    ag |= {"structures": {**whole, "zeros": zeros}, "shift": shift_digest(shifts, zeros)}
-    rebake = rec.rebake._replace(text=_dc.replace(plan, authored_ground=ag).to_json())
-    return rec._replace(rebake=rebake, sha=_shas(
-        Emitted.bodies(rec.patch, rec.pieces, rebake))), zeros
 
 
 def say_joint_steps(icao: str, js, out: _t.Callable[[str], None]) -> None:
@@ -613,8 +585,6 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     rebake = _rebake(icao, pm, law, surf, airport, objects_out, patch, pieces, wall,
                      agp_report=(design_rep.reach_seed or {}).get(_AGP_KEY),
                      seat_report=(design_rep.reach_seed or {}).get("group_seat"))
-    if rebake is not None:
-        report["warnings"] += rebake.fields.pop("warnings", ())
     published = {k: (len(v) if hasattr(v, "__len__") else v) for k, v in pub_out.items()}
     return Emitted(patch, pieces, tuple(lines), report, published, rebake,
                    _shas(Emitted.bodies(patch, pieces, rebake)),
@@ -672,103 +642,6 @@ def install(icao: str, rec: Emitted, header: _t.Mapping[str, str], out_dir, repo
     return paths, pieces
 
 
-#: how many structures the log names one by one (the plan has them all)
-_SAID = 20
-
-
-def _structure_zeros(pm, law: Law, surf, airport) -> dict[str, _t.Any]:
-    """Where each connected structure of the pack stands (spec
-    author-heights-spec-20261221 part 4; owner 2026-12-21 "one fixed unit
-    retaining the author's placements"): ``zeros`` per structure, no tilt.
-    One fixed before the solve (``airport/authored_ground.fixed_zeros``) keeps
-    its zero; every other takes the median over its deciding contacts of the
-    finished ground less the contact's own height.  The finished ground is the solved
-    surface, the survey outside the patch (``constraints/group_publish.
-    SolvedReader``); a contact on a shape whose point lies in the wall between
-    two levels, or off the patch, is read off that shape.  ``disagree``:
-    ``[structure, feet off, worst member, lat, lon, its metres over the
-    ground]`` where a visible foot stands off the finished ground by more than
-    the structure's tolerance, a foot under it by less than the foundations
-    the file states being none; a contact of no stated foot counts by its
-    ``up``.  ``no_ground``: the structures with no contact to read (their rows
-    stay as a pack's without the file)."""
-    import statistics
-
-    from ..airport.authored_ground import fixed_zeros
-    from ..constraints.group_publish import SolvedReader
-    from ..emit.graded import VOID_ROLE
-    st, shift = airport.authored_structures, pm.authored_shift
-    read, shape = SolvedReader(pm, law, surf, airport), {
-        s.n: s for s in airport.authored_ground.ground()}
-
-    def finished(c) -> "float | None":
-        z, on, role = read.at(c.lat, c.lon)
-        s = shape.get(c.shape)
-        if s is not None and (not on or role == VOID_ROLE):
-            return float(s.at([read.to_xy(c.lon, c.lat)])[0]) + shift[s.structure]
-        return z
-    zeros, survey = fixed_zeros(airport, shift)
-    disagree, no_ground = [], []
-    for sid, contacts in sorted(st.contacts.items()):
-        got = [(z, c) for c in contacts if (z := finished(c)) is not None]
-        if sid not in zeros:
-            seat = [z - c.up for z, c in got if c.decides]
-            if not seat:
-                no_ground.append(sid)
-                continue
-            zeros[sid] = round(statistics.median(seat), 3)
-        tol, buried = st.tolerance_m[sid], st.buried_m.get(sid, 0.0)
-        gaps = [(zeros[sid] + (c.up if c.foot is None else c.foot) - z, c) for z, c in got]
-        off = [(g, c) for g, c in gaps if g > tol or g < -buried - tol]
-        if off:
-            g, c = max(off, key=lambda r: abs(r[0]))
-            disagree.append([sid, len(off), c.member, c.lat, c.lon, round(g, 3)])
-    return {"zeros": zeros, "disagree": sorted(disagree, key=lambda r: -abs(r[5])),
-            "no_ground": no_ground, "survey": survey}
-
-
-def _authored_plan(icao: str, pm, law: Law, surf, airport) -> tuple:
-    """``(plan, lines, warnings)`` of a pack that ships its authored ground
-    (owner 2026-12-20): its fixed rows move with their structures' shifts,
-    its connected structures' rows stand whole at their zeros; no object of
-    it is read."""
-    from ..airport.authored_ground import seat_rows
-    from ..model.rebake import RebakePlan
-    st = airport.authored_structures
-    at = {} if st is None else _structure_zeros(pm, law, surf, airport)
-    rows = seat_rows(airport.authored_ground, pm.authored_shift, st, at.get("zeros"))
-    counts = {"authored_rows": sum(
-        b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"])}
-    lines, warnings = [], []
-    if st is not None:
-        rows["structures"] |= {"disagree": at["disagree"], "no_ground": at["no_ground"],
-                               "from_survey": at["survey"], "unknown": list(st.unknown)}
-        counts |= {"structures": len(at["zeros"]),
-                   "structure_rows": sum(n for t in st.rows.values() for n, k, up in t.values()
-                                         if up is not None and k in at["zeros"]),
-                   "structure_contacts_disagree": len(at["disagree"]),
-                   "structure_no_ground": len(at["no_ground"]),
-                   "structure_zero_from_survey": len(at["survey"]),
-                   "structure_member_unknown": len(st.unknown)}
-        lines = [f"[{icao}]   structure_contacts_disagree: {k}, {n} foot/feet off the ground, "
-                 f"worst {m} at {la:.6f},{lo:.6f} {off:+.2f} m"
-                 for k, n, m, la, lo, off in at["disagree"][:_SAID]]
-        for key, names, what in (
-                ("structure_contacts_disagree", [r[0] for r in at["disagree"]],
-                 "with feet off the finished ground (the worst are named)"),
-                ("structure_zero_from_survey", at["survey"], "drawn over our ground with no "
-                 "contact on the author's, at the survey"),
-                ("structure_no_ground", at["no_ground"], "with no contact to read, left as the "
-                 "pack without the file"),
-                ("structure_member_unknown", st.unknown, "of no known height, left as the pack "
-                 "without the file")):
-            if names:
-                warnings.append(f"{key}: {len(names)} {what}: " + ", ".join(names[:5])
-                                + (" ..." if len(names) > 5 else ""))
-    return RebakePlan(icao, airport.pack.name, airport.pack.pack_root, (), (), counts,
-                      authored_ground=rows), lines, warnings
-
-
 def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFiles,
             pieces, wall: dict, agp_report=None, seat_report=None) -> Rebaked | None:
     """The rebake SCREEN beside the patch, or the inline plan when no
@@ -783,17 +656,19 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
     # plans inline, exactly as before.
     t = time.perf_counter()
     if airport.authored_ground is not None:
+        # owner 2026-12-20: the pack's fixed rows move with their structures;
         # no object of it is seated, so there is nothing to screen
-        plan, lines, warnings = _authored_plan(icao, pm, law, surf, airport)
-        n = plan.counts
+        from ..airport.authored_ground import seat_rows
+        from ..model.rebake import RebakePlan
+        rows = seat_rows(airport.authored_ground, pm.authored_shift)
+        n = sum(b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"])
+        plan = RebakePlan(icao, airport.pack.name, airport.pack.pack_root, (), (),
+                          {"authored_rows": n}, authored_ground=rows)
         s = wall["rebake_plan"] = time.perf_counter() - t
         return Rebaked("plan", f"{icao}.rebake.json", plan.to_json(),
-                       {"counts": dict(n), "skipped": 0, "warnings": warnings},
-                       (*lines, f"[{icao}] rebake plan {s:.2f} s  {n['authored_rows']} fixed "
-                        f"row(s) of {len(plan.authored_ground['dsfs'])} DSF(s) move with their "
-                        "structures" + ("" if "structures" not in n else
-                                        f"; {n['structure_rows']} row(s) of {n['structures']} "
-                                        "connected structure(s) seated whole")), s)
+                       {"counts": dict(plan.counts), "skipped": 0},
+                       (f"[{icao}] rebake plan {s:.2f} s  {n} fixed row(s) of "
+                        f"{len(rows['dsfs'])} DSF(s) move with their structures",), s)
     if not objects_out:
         return None
     _pulse.tick("the object re-bake screen")

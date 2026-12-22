@@ -882,10 +882,9 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
 def _authored_half(plan_, tile) -> "_PlanHalf | None":
     """The reading half of a pack that ships its authored ground
     (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): its fixed
-    rows on this tile at their structures' shifts and the rows of its connected
-    structures at their zeros, from the pack's own files; no mesh and no
-    object is read.  ``None`` where no row of this tile's DSF moves; raises
-    where a file is not the one the plan was made of."""
+    rows on this tile at their structures' shifts, from the pack's own DSF;
+    no mesh and no object is read.  ``None`` where the file numbers no row of
+    this tile's DSF; raises where the DSF is not the one it numbers."""
     import O4_File_Names as FNAMES
     from auto_patch_v2.airport import authored_ground as _authored
     from auto_patch_v2.airport import dsf as _dsf2
@@ -901,14 +900,8 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     dsf_path = _dsf2.dsf_path_in_pack(target_root, tile.lat, tile.lon)
     name = os.path.relpath(dsf_path, target_root).replace(os.sep, "/")
     dsf = plan_.authored_ground["dsfs"].get(name)
-    whole = plan_.authored_ground.get("structures")
-    if dsf is None or not (dsf["runs"] or whole):
+    if dsf is None or not dsf["runs"]:
         return None
-    structures = _authored.read_structures(plan_.pack_root) if whole else None
-    if whole and (structures is None or structures.sha256 != whole["file"]):
-        raise _authored.AuthoredGroundError(
-            f"{plan_.icao}: {_authored.STRUCTURES} changed since this tile's patch; build this "
-            "tile again")
     pristine = pristine_dsf_path(dsf_path)
     sha = sha256_file(pristine) if os.path.isfile(pristine) else "missing"
     if sha != dsf["sha256"]:
@@ -924,10 +917,7 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     if not dump:
         raise RuntimeError(f"no DSF text dump of {name}")
     with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
-        seats = _authored.row_seats(dsf, name, fh.read(), structures,
-                                    whole["zeros"] if whole else None)
-    if not seats:
-        return None
+        seats = _authored.row_seats(dsf, name, fh.read())
     digest = str(law_tables_digest().get("sha256") or "")
     plan = _pl.PlacementPlan(
         plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,

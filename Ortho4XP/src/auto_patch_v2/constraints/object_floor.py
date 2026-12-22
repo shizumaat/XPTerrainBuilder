@@ -52,7 +52,7 @@ from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices
-from ..model.structures import AUTHORED, AUTHORED_MARK, CARRIED, UNDER_DECK, UNDER_ROAD
+from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_DECK, UNDER_ROAD
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 
@@ -69,7 +69,7 @@ _KEEP_ROLES = ("runway", "runway_crossing", "tunnel_ramp", "tunnel_trench")
 _RUNWAY_ROLES = ("runway", "runway_crossing")
 #: the kinds of a pack's authored ground, his own first: a vertex two of them
 #: share is at his height
-_AUTHORED_ORDER = {AUTHORED: 0, CARRIED: 1, UNDER_ROAD: 2, UNDER_DECK: 3}
+_AUTHORED_ORDER = {AUTHORED: 0, UNDER_ROAD: 1, UNDER_DECK: 2}
 
 
 def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:

@@ -50,14 +50,6 @@ Lines (hard unless marked):
   tile's G4 write failed and the build left as authored
   (``airport/group_integrity``; a strict build raises instead).
 
-* ``G10`` structure rows (owner 2026-12-21, spec ``author-heights-spec-
-  20261221``) -- a pack that ships its authored ground makes no groups, so
-  G0-G9 read nothing: every written row its ``msfs_structures.json`` names in
-  a connected structure stands at the structure's one zero plus its own height
-  within :data:`STRUCTURE_M`, on every tile (C1); a row over one storey off is
-  counted apart (C2).  A pack without that file states no structure: FAIL,
-  its fixed rows counted as unproven.  Read off the pack's written DSFs.
-
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
 DIR is a tile's ``Patches/<10x10>/<tile>`` folder (every tile of the
@@ -70,14 +62,13 @@ import collections
 import json
 import os
 import re
-import statistics
 import sys
 
-__all__ = ["RIGID_M", "STRUCTURE_M", "SEATED", "LINES", "HARD", "Products", "load", "card",
-           "card_lines", "structure_bases"]
+__all__ = ["RIGID_M", "SEATED", "LINES", "HARD", "Products", "load", "card",
+           "card_lines"]
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-for _p in (_HERE, os.path.dirname(_HERE), os.path.join(_HERE, "..", "..", "src")):
+for _p in (_HERE, os.path.join(_HERE, "..", "..", "src")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -88,10 +79,7 @@ from auto_patch_v2.airport.group_integrity import RIGID_M  # noqa: E402
 from auto_patch_v2.airport.group_write import _SEATED as SEATED  # noqa: E402
 from drawn_observer import zero_of  # noqa: E402
 
-LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10")
-#: how far the rows of one connected structure may stand from its one zero:
-#: the goal card's figure, a step of the format
-STRUCTURE_M = 0.05
+LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9")
 HARD = frozenset(LINES) - {"G6"}
 _STEP_RE = re.compile(r"\[groups\] g(\d+) root pid (\d+): steps (.*)$")
 _NODE_RE = re.compile(r"(\w+) (\d+) (\S+) ([+-][\d.]+)")
@@ -119,7 +107,6 @@ class Products:
         self.logs = logs                # {tile: [line]}
         o = rebake.get("origin_tile") or (None, None)
         self.origin = _tile_name(*o) if o[0] is not None else None
-        self.pack_root = str(rebake.get("pack_root") or "")
 
     def row_id(self, tile: str, index: int) -> str:
         """The plan's member id of a tile's placement row (rows of a tile
@@ -298,93 +285,13 @@ def _g9(pr: Products) -> dict:
                       for t, c in sorted(cards.items()) if c and c.get("failed")]}
 
 
-def structure_bases(structures, rows: list) -> dict:
-    """Where the written ``rows`` ``[(tile, object, lon, lat, heading, zero)]``
-    (``zero`` ``None``: not known) put each connected structure of
-    ``structures`` (``airport/authored_ground.Structures``): ``{"structures":
-    {id: {zero, spread_m, rows, missing, over (rows off by over STRUCTURE_M),
-    off [m], object, lat, lon of the worst}}, "rows", "unnamed"}``.
-
-    A row is known by its object, place and heading: its kind and height are
-    what the build rewrites.  Rows alike in those are paired by height, so a
-    pair standing in each other's place is one base and no fault."""
-    have = collections.defaultdict(list)
-    for tile, obj, lon, lat, hdg, zero in rows:
-        have[tile, obj, round(lat, 5), round(lon, 5)].append([lon, lat, hdg % 360.0, zero])
-    want = collections.defaultdict(list)            # rows alike: [(up, structure)]
-    for tile, named in structures.rows.items():
-        for (obj, _kind, lon, lat, _value, hdg), (count, sid, up) in named.items():
-            want[tile, obj, lon, lat, hdg % 360.0] += [(up, sid)] * count
-    got, unnamed = collections.defaultdict(list), 0
-    for (tile, obj, lon, lat, hdg), named in want.items():
-        near = [r for i in (-1, 0, 1) for j in (-1, 0, 1) for r in have.get(
-            (tile, obj, round(round(lat, 5) + i * 1e-5, 5), round(round(lon, 5) + j * 1e-5, 5)), ())
-            if abs(r[0] - lon) < 2e-6 and abs(r[1] - lat) < 2e-6
-            and abs((r[2] - hdg + 180.0) % 360.0 - 180.0) < 0.1]
-        unnamed += sum(s is None for _u, s in named)
-        named = sorted((n for n in named if n[1] is not None and n[0] is not None),
-                       key=lambda n: n[0])
-        near.sort(key=lambda r: (r[3] is None, r[3] or 0.0))
-        if len(near) > len(named):                  # a row that follows the ground is among them
-            named = named and [*named, *[(None, None)] * (len(near) - len(named))]
-        for k, (up, sid) in enumerate(named):
-            r = near[k] if k < len(near) else None
-            if sid is not None:
-                got[sid].append((None if r is None or r[3] is None else r[3] - up, obj, lat, lon))
-    out = {}
-    for sid, rs in got.items():
-        zs = [r[0] for r in rs if r[0] is not None]
-        zero = statistics.median_low(zs) if zs else None
-        w = max(rs, key=lambda r: float("inf") if r[0] is None else abs(r[0] - zero))
-        off = [abs(z - zero) for z in zs]
-        out[sid] = {"zero": zero, "spread_m": round(max(zs) - min(zs), 3) if zs else 0.0,
-                    "rows": len(rs), "missing": len(rs) - len(zs), "off": off,
-                    "object": w[1], "lat": w[2], "lon": w[3]}
-    return {"structures": out, "rows": sum(len(r) for r in got.values()), "unnamed": unnamed}
-
-
-def _g10(pr: Products, storey: float) -> dict:
-    """G10: the connected structures of a pack that ships its authored ground."""
-    plan = pr.rebake.get("authored_ground")
-    if not plan:
-        return {"n": None, "measured": False, "why": "the pack ships no authored ground"}
-    from auto_patch_v2.airport import authored_ground as AG
-    try:
-        st = AG.read_structures(pr.pack_root)
-    except AG.AuthoredGroundError as exc:
-        return {"n": 1, "measured": True, "why": str(exc)}
-    if st is None:
-        rows = sum(int(d.get("msl_rows") or 0) for d in plan.get("dsfs", {}).values())
-        return {"n": max(rows, 1), "measured": True, "structures": 0,
-                "why": f"{AG.STRUCTURES} is not in the pack: no fixed row is proven to stand with "
-                       "its structure"}
-    import tempfile
-
-    import drawn_site as DS
-    with tempfile.TemporaryDirectory() as work:
-        tool = DS.dsftool()
-        rows = [(t, p.def_path, p.lon, p.lat, p.heading_deg,
-                 float(p.elevation) if p.kind == "OBJECT_MSL" else None)
-                for _i, p, _r, t in DS.pack_rows(pr.pack_root, set(st.rows), work, tool)]
-    got = structure_bases(st, rows)
-    bad = {k: g for k, g in got["structures"].items()
-           if g["missing"] or g["spread_m"] > STRUCTURE_M}
-    return {"n": len(bad), "measured": True, "structures": len(got["structures"]),
-            "rows_read": got["rows"], "rows_not_fixed": sum(g["missing"] for g in bad.values()),
-            "rows_over_a_storey": sum(z > storey for g in bad.values() for z in g["off"]),
-            "members_unknown": len(st.unknown),
-            "worst": [{"structure": k, "off_m": g["spread_m"], "not_fixed": g["missing"],
-                       **{f: g[f] for f in ("object", "lat", "lon")}} for k, g in sorted(
-                           bad.items(), key=lambda e: (-e[1]["spread_m"], -e[1]["missing"]))[:10]]}
-
-
 def card(pr: Products, storey: "float | None" = None) -> dict:
     storey = _storey_m() if storey is None else float(storey)
     rows = _group_rows(pr)
     g2, g3, g8 = _g2_g3(pr, rows)
     lines = {"G0": _g0(pr), "G1": _gi.g1(rows, storey), "G2": g2, "G3": g3,
              "G4": _g4(pr), "G5": _gi.g5(rows, storey), "G6": _g6(pr), "G7": _g7(pr, storey),
-             "G8": g8, "G9": _g9(pr), "G10": _g10(pr, storey)}
+             "G8": g8, "G9": _g9(pr)}
     fail = [k for k in LINES if k in HARD and lines[k]["measured"] and lines[k]["n"]]
     return {"icao": pr.icao, "storey_m": storey, "rigid_m": RIGID_M,
             "plan_version": pr.rebake.get("version"), "tiles": sorted(pr.placements),
@@ -401,7 +308,7 @@ def card_lines(c: dict) -> list:
         how = {"proxy": "(proxy) ", "log": "(log) "}.get(ln["measured"], "")
         extra = {a: b for a, b in ln.items()
                  if a not in ("n", "measured", "worst", "rows", "listed")}
-        out.append(f"  {k:3s} {tag:12s} n={ln['n']}  {how}{json.dumps(extra, sort_keys=True)}")
+        out.append(f"  {k}  {tag:12s} n={ln['n']}  {how}{json.dumps(extra, sort_keys=True)}")
         out.extend(f"        {w}" for w in (ln.get("worst") or ln.get("listed") or ())[:5])
     out.append(f"  verdict {c['verdict']}" + (f"  ({', '.join(c['fail'])})" if c["fail"] else ""))
     return out

@@ -169,7 +169,7 @@ def test_what_is_not_met_is_said(world):
     """(8)"""
     rec = world.res.report["authored_ground"]
     assert rec["unmet"] == [] and rec["road_contacts_no_road"] == []
-    assert any(n.startswith("authored_way_under_deck") and "10.00117" in n for n in rec["notes"])
+    assert any(n.startswith("authored_edge_no_wall") and "10.00117" in n for n in rec["notes"])
     side = json.loads((world.root.parents[1] / "out" / f"{ICAO}_auto.patch.osm.axes.json")
                       .read_text(encoding="utf-8"))
     assert side["authored_ground"]["shifts"] == {"1": S1, "2": -0.416}
@@ -890,43 +890,6 @@ def _two_floors(north: "float | None") -> dict:
     return doc
 
 
-@pytest.mark.parametrize("north", [97.0, None])
-def test_the_way_under_a_deck_runs_from_level_to_level(patch, tmp_path, north):
-    """Part 3a (KPHX: a hump of 4.4 m under a taxiway bridge between two of
-    his floors, and a spike in our strip between floor and deck): with no
-    floor of the file under a deck the way is straight between his edges
-    either side; with one side alone it climbs from there at the road cap.
-    His floors do not move and the taxiway over it stays airside's."""
-    w = build(tmp_path, patch, doc=_two_floors(north))
-    k = next(i for i, s in enumerate(w.airport.authored_ground.shapes) if s.kind == "deck")
-    way = _faces(w, f"object_floor:ag1.{k}.1")
-    assert way, w.res.report["authored_ground"]["notes"]
-    south, end = w.at("floor", 1).polygon, w.at("deck", 1).polygon
-    y0, y1 = south.bounds[3], end.bounds[3]
-    got = {v: w.pm.vertices[v].xy for f in way for v in w.pm.ring_vertices(f.ring)}
-    assert min(y for _x, y in got.values()) == pytest.approx(y0, abs=0.6)   # our strip too
-    for v, (x, y) in got.items():
-        rise = (2.0 * (y - y0) / (y1 - y0) if north else min(0.10 * (y - y0), 6.0 - 0.05))
-        # beside the line between his edges (the deck is wider than the
-        # floors) it runs on toward the ground, no steeper than a road
-        beside = 0.10 * max(south.bounds[0] - x, x - south.bounds[2], 0.0)
-        assert -0.08 <= w.z[v] - FLOOR - max(rise, 0.0) <= beside + 0.08, (x, y)
-    assert _zs(w, _faces(w, "object_floor:ag1.0")) == [pytest.approx(FLOOR, abs=0.001)]
-    notes = w.res.report["authored_ground"]["notes"]
-    assert len([n for n in notes if n.startswith("authored_way_under_deck")]) == 1
-    assert not [n for n in notes if "with no floor of the file" in n and "under deck" in n]
-
-
-def test_the_way_past_the_last_edge_climbs_no_steeper_than_a_road():
-    from auto_patch_v2.planar.object_floor_cells import _carry
-    dem = Dem()
-    known = np.array([[0.0, 0.0, 90.0], [0.0, 10.0, 91.0]])
-    at = np.array([[0.0, 5.0], [20.0, 0.0], [20.0, 10.0], [500.0, 5.0]])
-    assert _carry(known, at, dem, 0.10) == pytest.approx([90.5, 92.0, 93.0, FIELD])
-    both = np.r_[known, [[100.0, 0.0, 95.0], [100.0, 10.0, 96.0]]]
-    assert _carry(both, np.array([[50.0, 5.0]]), dem, 0.10) == pytest.approx([93.0])
-
-
 def _drawn(n, west, east, south, north, z, to_xy):
     """A road surface the pack draws, as the reader hands it on: final."""
     from auto_patch_v2.geom.authored_ground import Shape
@@ -1110,16 +1073,6 @@ def test_a_sliver_of_our_ground_never_joins_the_author_s():
     assert (joined, dropped) == (1, 0) and [q for q, _r in got][:2] == [low, high]
 
 
-def test_a_way_between_edges_all_but_on_one_line_goes_straight():
-    """Edge points a few cm off one line, but round a hull no sliver, leave no
-    triangle to carry the way on: it goes straight from end to end."""
-    from auto_patch_v2.planar.object_floor_cells import _carry
-    s = np.linspace(0.0, 20.0, 60)
-    known = np.c_[s, 0.45 * np.sin(s / 20.0 * np.pi), 100.0 + s / 20.0]
-    z = _carry(known, np.array([[0.0, 0.0], [10.0, 0.2], [20.0, 0.0]]), Dem(), 0.08)
-    assert z == pytest.approx([100.0, 100.5, 101.0], abs=0.1)
-
-
 def test_the_open_apron_is_ours_and_the_author_s_ground_holds_at_his_hangar():
     """RULINGS 2026-12-21b: his ground lies 1 m under a whole apron and its
     surroundings; it holds under the hangar and 5 m round it, joined to the
@@ -1156,4 +1109,3 @@ def test_the_open_apron_is_ours_and_the_author_s_ground_holds_at_his_hangar():
     assert at_objects(plain, cells, law, []) is plain.authored_ground
     pads = _pads_on_one_level(g, [cells[1], cell("building", hall)], law, notes, lambda *p: p)
     assert not any(c.role == "building" for c in pads) and len(notes) == 1
-

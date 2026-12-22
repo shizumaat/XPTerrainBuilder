@@ -84,7 +84,6 @@ from .author_pads import at_objects
 from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
-from ..airport.authored_ground import placed_decks
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
 from ..airport.dem import dem_z_at
 from ..airport.road_bridge_ground import clearance_ground, clearance_ribbons
@@ -341,10 +340,6 @@ def _authored_cuts(airport: Airport, classification: Classification, law: Law, o
     2026-12-20): the file's floors, pads, walls and decks, and no bridge,
     tunnel, cut or basin of our own."""
     sstats = StructureStats()
-    # its derived decks where their structures stand before the shift is
-    # known; ``pipeline/prefix.authored_shifts`` gives them their final heights
-    airport = _dc.replace(airport, authored_ground=placed_decks(
-        airport, airport.authored_ground, {}))
     airport = _dc.replace(airport, authored_ground=at_objects(
         airport, classification.cells, law, sstats.object_floors))
     airport = _dc.replace(airport, authored_ground=joined_contacts(

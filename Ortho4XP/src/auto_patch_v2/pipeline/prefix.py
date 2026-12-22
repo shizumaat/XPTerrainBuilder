@@ -19,7 +19,6 @@ import types as _types
 import typing as _t
 
 from ..airport import flat_site as _flat
-from ..airport.authored_ground import placed_decks
 from ..airport.flat_site_read import verdict_for_build as _flat_verdict
 from ..airport.road_descent import deck_ramp_lines, descent_line
 from ..airport.road_profile import preferred_road_z
@@ -287,9 +286,7 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     recorded."""
     full = full_map()
     if full is not None or of is not None:
-        by = full.authored_shift if full is not None else of
-        return _authored.with_shift(
-            pm, by, placed_decks(airport, pm.authored_ground, by)), airport
+        return _authored.with_shift(pm, full.authored_shift if full is not None else of), airport
     got = _authored.shifts(pm, law, airport)
     of, ends, moves, how = _shift_record(got, law, airport, mod_cache_root)
     say(f"[{airport.icao}] authored ground: {got.line()} [shifts {how}]")
@@ -298,8 +295,7 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     for r, end, m in moves:
         say(f"[{airport.icao}]   threshold moved (RULINGS 2026-12-20a): runway {r} end {end} "
             f"{m:+.3f} m")
-    return (_authored.with_shift(pm, of, placed_decks(airport, pm.authored_ground, of)),
-            _authored.with_thresholds(airport, ends, moves))
+    return _authored.with_shift(pm, of), _authored.with_thresholds(airport, ends, moves)
 
 
 def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:

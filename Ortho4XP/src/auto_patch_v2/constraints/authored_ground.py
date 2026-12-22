@@ -518,10 +518,16 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, float]:
     return out
 
 
-def with_shift(pm: PlanarMap, of: _t.Mapping[int, float], ground) -> PlanarMap:
+def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
     """``pm`` with every authored height moved by its structure's shift
-    (module doc); ``ground``: the author's with the derived decks at their
-    final heights (``airport/authored_ground.placed_decks``), no shift on top."""
+    (module doc), the undersides our ground stays under (``Shape.derived``)
+    with their area's: a reader of those adds none."""
+    def low(s):
+        d = of.get(s.structure, 0.0)
+        return s if not s.derived else _dc.replace(
+            s, z=tuple(z + d for z in s.z), z2=tuple(z + d for z in s.z2))
+    ground = _dc.replace(pm.authored_ground, shapes=tuple(map(low, pm.authored_ground.shapes)))
+
     def mine(ref: str) -> "float | None":
         head = OBJECT_FLOOR_REF + AUTHORED_MARK
         return of.get(int(ref[len(head):].split(".")[0])) if ref.startswith(head) else None

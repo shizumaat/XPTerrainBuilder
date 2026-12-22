@@ -45,9 +45,10 @@ def canonical_union(geoms, grid: float = OVERLAY_GRID_M):
         return shapely.union_all(live, grid_size=grid)
     except shapely.errors.GEOSException:
         # edges all but on one another cross once rounded (MEASURED KMRY:
-        # "side location conflict"): each operand on the grid first
-        return shapely.union_all([shapely.make_valid(shapely.set_precision(g, grid))
-                                  for g in live], grid_size=grid)
+        # "side location conflict"): the union in full precision, then its
+        # coordinates on the grid
+        out = shapely.union_all([g if g.is_valid else shapely.make_valid(g) for g in live])
+        return shapely.make_valid(shapely.transform(out, lambda c: (c / grid).round() * grid))
 
 
 def fixed_difference(a, b, grid: float = OVERLAY_GRID_M):

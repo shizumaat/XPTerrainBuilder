@@ -19,22 +19,16 @@ never the engine's plan.  Bars are absolute:
   (his heights, ``msfs2xp_placements.csv``: his ground is one level under
   both) stands within :data:`FLOOR_M` of that surface as installed.  A face
   with another floor within :data:`HIDDEN_M` over it is no floor.
-* ``one_base`` -- every row of a connected structure (``msfs_structures.
-  json``) at one zero plus its ``up`` within ``group_integrity.
-  STRUCTURE_M``, across tiles; the worst floating visible foot over the drawn
-  mesh is LISTED.  A pack without the file states no structure: NOT MEASURED,
-  its big models wholly off the ground listed.
-* ``neighbours`` -- a structure whose height the file does not know, so that it
-  stands on our ground, against each structure it touches in plan
-  (:data:`TOUCH_M`): the two stand to each other as in the untouched pack on
-  level ground (RULINGS 2026-12-21a) within :data:`STEP_M`.
+* ``as_delivered`` -- every row at a fixed height stands at the pack's own
+  height plus one shift, every other row is the pack's own, none is lost
+  (RULINGS 2026-12-21b); a model of which no point comes near the drawn ground
+  is LISTED.
 * ``under_deck`` -- between the author's floors on either side of a pack deck
   the drawn ground stays within :data:`HUMP_M` over the straight line and has
   no step over ``drawn_roads.ROAD_STEP_M``.
 * ``roads_clear`` -- the drawn mesh is over no pack road by more than
-  :data:`BAR_M`: the terrain file's derived decks, moved with the structure
-  that draws them; without any, the level faces of the pack's big models seen
-  from above, off the author's shapes.  Airside places are LISTED apart.
+  :data:`BAR_M`: the level faces of the pack's big models seen from
+  above, off the author's shapes.  Airside places are LISTED apart.
 * ``survey`` -- every place within :data:`NEAR_AUTHOR_M` of the author's shapes
   over :data:`OFF_M` off the survey, with the reason that FORCES it, a height no
   route from a fixed one can miss at the law's own slopes (:func:`reasons`):
@@ -53,7 +47,6 @@ from __future__ import annotations
 
 import argparse
 import collections
-import copy
 import csv
 import dataclasses
 import glob
@@ -74,8 +67,8 @@ for _p in (_HERE, os.path.dirname(_HERE), os.path.join(_HERE, "..", "..", "src")
         sys.path.insert(0, _p)
 
 __all__ = ["BAR_M", "IN_M", "FLOOR_M", "HUMP_M", "OFF_M", "authored_layer", "Scene", "load",
-           "floors", "one_base", "neighbours", "under_deck",
-           "roads_clear", "survey", "reasons", "CHECKS", "main"]
+           "floors", "as_delivered", "under_deck", "roads_clear", "survey", "reasons",
+           "CHECKS", "main"]
 
 #: the format's own step (``terrain_contract.STEP_M``): heights this close
 #: are one height
@@ -98,9 +91,8 @@ LEVEL = 0.985
 #: the ground under a deck may stand this far over the line between the floors
 #: on its two sides (the owner's pavement step, twice: the mesh's own chords)
 HUMP_M = 0.1
-#: two structures whose drawn plans come this near touch, and may stand this far
-#: off the untouched pack's arrangement (the ground bar)
-TOUCH_M, STEP_M = 0.3, 0.5
+#: the rows at a fixed height move as one within this (m)
+SHIFT_M = 0.01
 #: a passage: its two floors face each other across no more than this, and
 #: each starts within :data:`FACE_M` of the deck
 PASSAGE_M, FACE_M = 150.0, 20.0
@@ -187,16 +179,19 @@ class Row:
     lon: float
     hdg: float
     base: float
+    #: the height the row itself states (0 for one on the ground)
+    stated: float = 0.0
 
 
 class Scene:
     """What X-Plane draws at one airport and what the author stated."""
 
     def __init__(self, icao: str, rows: list, frame, corners: np.ndarray, *, pack_root: str = "",
-                 ground=None, structures=None, placements=(), roles=(), survey=None,
+                 ground=None, delivered=(), placements=(), roles=(), survey=None,
                  solid: "_t.Callable | None" = None):
         self.icao, self.rows, self.frame, self.pack_root = icao, rows, frame, pack_root
-        self.ground, self.structures = ground, structures
+        self.ground = ground
+        self.delivered = delivered          # (tile, object, kind, lat, lon, heading, height)
         self.placements = placements        # msfs2xp_placements.csv's rows
         self.roles = roles                  # [(role, polygon in the frame)] of the patches
         self.survey = survey                # survey(lats, lons) -> z
@@ -385,100 +380,29 @@ def floors(scene: Scene) -> dict:
 
 # -- one base per structure ------------------------------------------------------
 
-def one_base(scene: Scene) -> dict:
-    """Every structure's rows at one zero, and its worst floating foot."""
-    from group_integrity import STRUCTURE_M, structure_bases
-    if scene.structures is None:
-        return _unmeasured("the pack has no msfs_structures.json") | {
-            "floating": _off_ground(scene)}
-    got = structure_bases(scene.structures, [
-        (r.tile, r.object, r.lon, r.lat, r.hdg, r.base) for r in scene.rows])
-    sites, listed = [], []
-    for sid, g in got["structures"].items():
-        cs = [c for c in scene.structures.contacts.get(sid, ()) if c.foot is not None]
-        if g["spread_m"] > STRUCTURE_M or g["missing"]:
-            sites.append({"structure": sid, "lat": g["lat"], "lon": g["lon"],
-                          "off_m": g["spread_m"], "object": g["object"], "rows": g["rows"],
-                          "missing": g["missing"]})
-        if cs and g["zero"] is not None:
-            gap = g["zero"] + np.array([c.foot for c in cs]) - scene.z(
-                np.column_stack(scene.frame.enter([c.lat for c in cs], [c.lon for c in cs])))
-            if np.isfinite(gap).any():
-                k = int(np.nanargmax(gap))
-                listed.append({"structure": sid, "lat": cs[k].lat, "lon": cs[k].lon,
-                               "floats_m": round(float(gap[k]), 2)})
-    listed.sort(key=lambda s: -s["floats_m"])
-    return _result(sites, got["rows"], lambda s: (s["missing"] > 0, s["off_m"]), bar_m=STRUCTURE_M,
-                   structures=len(got["structures"]), rows_no_structure_names=got["unnamed"],
-                   floating=listed)
-
-
-def neighbours(scene: Scene) -> dict:
-    """Every touching pair of structures of which one stands on our ground
-    alone, against the pack's own arrangement."""
-    st = scene.structures
-    if st is None:
-        return _unmeasured("the pack has no msfs_structures.json")
-    loose = set(st.contacts) - set(st.known)
-    if not loose:
-        return _result([], 0, len)
-    from group_integrity import structure_bases
-    zero = {sid: g["zero"] for sid, g in structure_bases(st, [
-        (r.tile, r.object, r.lon, r.lat, r.hdg, r.base) for r in scene.rows])["structures"].items()}
-    own = copy.copy(scene)              # every row of a structure where its zero draws it
-    own.rows, rows = [], collections.defaultdict(list)
-    for tile, named in st.rows.items():
-        for (obj, kind, lon, lat, _value, hdg), (_n, sid, up) in named.items():
-            if up is not None and zero.get(sid) is not None:
-                rows[sid].append(len(own.rows))
-                own.rows.append(Row(tile, obj, kind, lat, lon, hdg, zero[sid] + up))
-    said = _authored(own)
-    # the level a structure's heights over the ground are drawn from
-    level = {sid: float(np.median(v)) for sid, ks in rows.items()
-             if (v := [own.rows[k].base - said[k][1] for k in ks if k in said])}
-
-    plans: dict = {}
-
-    def plan(sid: str) -> np.ndarray:
-        """The structure's drawn triangles in plan, each once."""
-        if sid not in plans:
-            ts = [own.placed(own.rows[k], t)[:, :, :2] for k in rows[sid]
-                  if len(t := own.model(own.rows[k].object)[0])]
-            xy = np.unique(np.round(np.concatenate(ts), 1), axis=0) if ts else np.zeros((0, 3, 2))
-            plans[sid] = xy
-        return plans[sid]
-    sids = sorted(level)
-    boxes = shapely.box(*np.array([
-        [*xy.min((0, 1)), *xy.max((0, 1))] if len(xy := plan(sid)) else [np.nan] * 4
-        for sid in sids]).reshape(-1, 4).T)
-    tree, met = shapely.STRtree(boxes), {}
-    for n, p in enumerate(sids):
-        near = [m for m in tree.query(boxes[n], predicate="dwithin", distance=TOUCH_M)
-                if m != n and not (sids[m] in loose and m < n)] if p in loose else []
-        if not near:
-            continue
-        mine = shapely.multipolygons(shapely.polygons(plan(p)))
-        shapely.prepare(mine)
-        for m in near:
-            xy, (x0, y0, x1, y1) = plan(sids[m]), shapely.bounds(boxes[n])
-            xy = xy[(xy[:, :, 0].min(1) <= x1 + TOUCH_M) & (xy[:, :, 0].max(1) >= x0 - TOUCH_M)
-                    & (xy[:, :, 1].min(1) <= y1 + TOUCH_M) & (xy[:, :, 1].max(1) >= y0 - TOUCH_M)]
-            for part in np.array_split(xy, len(xy) // 500 + 1):
-                hit = np.flatnonzero(shapely.dwithin(mine, shapely.polygons(part), TOUCH_M))
-                if len(hit):
-                    met[p, sids[m]] = part[hit[0]].mean(0)
-                    break
-    sites, lone = [], sorted(loose - set(level))
-    for (p, q), at in met.items():
-        off = level[p] - level[q]
-        if abs(off) > STEP_M:
-            la, lo = scene.ll(at)
-            names = [own.rows[rows[k][0]].object.rsplit("/", 1)[-1] for k in (p, q)]
-            sites.append({"structure": p, "object": names[0], "touches": q, "its_object": names[1],
-                          "lat": la, "lon": lo, "off_m": round(off, 2),
-                          "touches_known": q in st.known})
-    return _result(sites, len(met), lambda s: (s["touches_known"], abs(s["off_m"])), bar_m=STEP_M,
-                   on_our_ground=len(loose), with_no_stated_height=len(lone))
+def as_delivered(scene: Scene) -> dict:
+    """The written rows against the pack's own (:attr:`Scene.delivered`)."""
+    if not scene.delivered:
+        return _unmeasured("the pack's own rows were not read")
+    have = collections.defaultdict(list)
+    for r in scene.rows:
+        have[r.tile, r.object, round(r.lat, 6), round(r.lon, 6), round(r.hdg % 360.0, 1)].append(r)
+    off, sites = [], []
+    for tile, obj, kind, lat, lon, hdg, height in scene.delivered:
+        got = have.get((tile, obj, round(lat, 6), round(lon, 6), round(hdg % 360.0, 1)), [])
+        r = min(got, key=lambda r: (r.kind != kind, abs(r.stated - height)), default=None)
+        if r is not None:
+            got.remove(r)
+        where = {"object": obj, "lat": lat, "lon": lon}
+        if r is None or r.kind != kind or (kind != "OBJECT_MSL" and abs(r.stated - height) > 0.001):
+            sites.append(where | {"off_m": math.inf, "why": "lost" if r is None else "rewritten"})
+        elif kind == "OBJECT_MSL":
+            off.append((r.stated - height, where))
+    shift = float(np.median([d for d, _w in off])) if off else 0.0
+    sites += [w | {"off_m": round(d - shift, 3), "why": "moved alone"} for d, w in off
+              if abs(d - shift) > SHIFT_M]
+    return _result(sites, len(scene.delivered), lambda s: abs(s["off_m"]), bar_m=SHIFT_M,
+                   shift_m=round(shift, 3), fixed_rows=len(off), floating=_off_ground(scene))
 
 
 def _off_ground(scene: Scene) -> list:
@@ -602,45 +526,32 @@ def _roads(scene: Scene) -> "tuple | None":
         return scene._road_grid
     if scene.ground is None or not scene.ground.shapes:
         return None
-    derived = scene.ground.limits()
-    if derived:
-        from group_integrity import structure_bases
-        zeros = {} if scene.structures is None else structure_bases(scene.structures, [
-            (r.tile, r.object, r.lon, r.lat, r.hdg, r.base) for r in scene.rows])["structures"]
-        level = []
-        for s in derived:
-            sid, was = (scene.structures.decks if scene.structures else {}).get(s.n, ("", 0.0))
-            now = (zeros.get(sid) or {}).get("zero")
-            level.append(s.triangles(second=True) + [0, 0, 0.0 if now is None else now - was])
-        seen, level = None, np.concatenate(level)
-    else:
-        near = shapely.buffer(scene.ground.plan, 2 * NEAR_AUTHOR_M).bounds
-        level, seen = [], []
-        for r in scene.rows:
-            tris, wide, _tall, _low = scene.model(r.object)
-            if wide < BIG_M:
-                continue
-            t = scene.placed(r, tris)
-            c = t[:, 0, :2]
-            t = _up(t[(c >= near[:2]).all(1) & (c <= near[2:]).all(1)], 0.1)
-            seen.append(t)
-            level.append(_up(t, LEVEL))
-        level, seen = np.concatenate(level or [np.zeros((0, 3, 3))]), np.concatenate(
-            seen or [np.zeros((0, 3, 3))])
+    near = shapely.buffer(scene.ground.plan, 2 * NEAR_AUTHOR_M).bounds
+    level, seen = [], []
+    for r in scene.rows:
+        tris, wide, _tall, _low = scene.model(r.object)
+        if wide < BIG_M:
+            continue
+        t = scene.placed(r, tris)
+        c = t[:, 0, :2]
+        t = _up(t[(c >= near[:2]).all(1) & (c <= near[2:]).all(1)], 0.1)
+        seen.append(t)
+        level.append(_up(t, LEVEL))
+    level, seen = np.concatenate(level or [np.zeros((0, 3, 3))]), np.concatenate(
+        seen or [np.zeros((0, 3, 3))])
     if not len(level):
         return None
     c = level.reshape(-1, 3)
     box = (*(c[:, :2].min(0) - 2.0), *(c[:, :2].max(0) + 2.0))
     step = max(1.0, math.sqrt((box[2] - box[0]) * (box[3] - box[1]) / 4e7))
     z = _raster(level, box, step)
-    if seen is not None:            # only what is seen from above
-        z[_raster(seen, box, step) > z + BAR_M] = np.nan
+    z[_raster(seen, box, step) > z + BAR_M] = np.nan       # only what is seen from above
     ij = np.argwhere(np.isfinite(z))
-    own = scene.ground.plan if not derived else shapely.Polygon()
+    own = scene.ground.plan
     shapely.prepare(own)
     inside = shapely.contains_xy(own, _centres(box, step, ij))
     z[tuple(ij[inside].T)] = np.nan
-    scene._road_grid = (z, box, step, "derived decks" if derived else "faces of the objects")
+    scene._road_grid = (z, box, step, "faces of the objects")
     return scene._road_grid
 
 
@@ -923,8 +834,8 @@ def groups(scene: Scene) -> dict:
 
 
 #: the checks the command runs, in order
-CHECKS = {"floors": floors, "one_base": one_base, "neighbours": neighbours,
-          "under_deck": under_deck, "roads_clear": roads_clear, "survey": survey, "groups": groups}
+CHECKS = {"floors": floors, "as_delivered": as_delivered, "under_deck": under_deck,
+          "roads_clear": roads_clear, "survey": survey, "groups": groups}
 
 
 # -- the drawn mesh and the product files --------------------------------------
@@ -990,14 +901,31 @@ def load(icao: str, *, pack: str = "", patches: str = "", custom_scenery: str = 
             z = np.where(np.isnan(z), s.z(lats, lons), z)
         return z
     scene = Scene(icao, [], frame, corners, pack_root=pack, ground=ground,
-                  structures=AG.read_structures(pack, ground), placements=said, roles=roles,
+                  delivered=_delivered(pack, tiles, work, tool), placements=said, roles=roles,
                   survey=survey_z if insets else None)
     at = scene.z(np.column_stack(frame.enter(la, lo)))
-    scene.rows = [Row(t, p.def_path, p.kind, p.lat, p.lon, p.heading_deg, DS.row_base(p, float(z)))
+    scene.rows = [Row(t, p.def_path, p.kind, p.lat, p.lon, p.heading_deg, DS.row_base(p, float(z)),
+                      float(p.elevation or 0.0))
                   for (p, t), z in zip(got, at, strict=True)
                   if p.kind == "OBJECT_MSL" or np.isfinite(z)]
     scene.patch_dirs = dirs
     return scene
+
+
+def _delivered(pack: str, tiles, work: str, tool: str) -> list:
+    """The pack's own rows, off the DSFs our build moved aside."""
+    from auto_patch_v2.airport.backup_state import pristine_dsf_path
+    from auto_patch_v2.airport.dsf import read_dump
+    from auto_patch_v2.airport.dsf_write import dump
+    out = []
+    for tile in sorted(tiles):
+        for dsf in glob.glob(os.path.join(pack, "Earth nav data", "*", f"{tile}.dsf")):
+            text = os.path.join(work, f"delivered{tile}.txt")
+            dump(pristine_dsf_path(dsf), text, tool)
+            out += [(tile, p.def_path, p.kind, p.lat, p.lon, p.heading_deg,
+                     float(p.elevation or 0.0))
+                    for p in read_dump(text, accept_polygon=lambda _p: False).placements]
+    return out
 
 
 def report(name: str, r: dict) -> list:

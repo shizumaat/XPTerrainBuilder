@@ -44,7 +44,6 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
-import shapely
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -247,15 +246,14 @@ def aircraft_ground(airport, law):
     pavement page that runs on past the terminal into its car parks and roads is
     apron only there (MEASURED KMRY: one page, 5 % of slope over 200 m of car
     park 190 m from any stand, was graded as apron)."""
+    from ..classify.sources import apron_union
     from .object_floor_cells import taxi_routes
-    drawn = [q for w in getattr(airport, "osm_ways", ()) or ()
-             if w.tags.get("aeroway") == "apron" and len(w.points) > 3
-             for q in nonempty_polygon_parts(shapely.make_valid(Polygon(w.points)))]
-    if not drawn:
+    drawn = apron_union(airport)
+    if drawn is None or drawn.is_empty:
         return None
     reach = float(law.tables.structures.building_pad.author_apron_reach_m)
-    return unary_union([*(q.buffer(float(
-        law.tables.structures.building_pad.author_object_pad_m)) for q in drawn),
+    return unary_union([
+        drawn.buffer(float(law.tables.structures.building_pad.author_object_pad_m)),
         taxi_routes(airport).buffer(reach), *(Point(s.xy).buffer(reach) for s in
                                               getattr(airport, "startups", ()) or ())])
 

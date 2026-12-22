@@ -76,11 +76,12 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     for meets, ground in at.items():
         edge = own.boundary.intersection(ground.buffer(_SAME_M))
         shapely.prepare(edge)
+        beside = edge.buffer(_SAME_M)
         for s in g.ground():
             if not edge.intersects(s.polygon):
                 continue
             for ln in line_parts(shapely.line_merge(unary_union(line_parts(
-                    g.own(s).boundary.intersection(edge.buffer(_SAME_M)))))):
+                    g.own(s).boundary.intersection(beside))))):
                 if ln.length > 2.0 * _SAME_M:
                     xy = shapely.get_coordinates(ln.segmentize(step))
                     n += 1

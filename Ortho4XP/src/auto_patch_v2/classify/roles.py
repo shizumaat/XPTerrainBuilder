@@ -1581,6 +1581,9 @@ def _free_road_parts(line: LineString, pavement_union, rules: Rules
     if line.length < sv.sample_step_m:
         return [line]
     half = sv.free_max_width_m
+    # the cross-sections reach ``half``: the airport's whole pavement is
+    # overlaid once per road, never once per station
+    beside = pavement_union.intersection(line.buffer(half + 1.0))
     n = max(2, int(line.length // sv.sample_step_m) + 1)
     ds = [line.length * k / (n - 1) for k in range(n)]
     free: list[bool] = []
@@ -1592,7 +1595,7 @@ def _free_road_parts(line: LineString, pavement_union, rules: Rules
         L = math.hypot(dx, dy) or 1.0
         nx, ny = -dy / L * half, dx / L * half
         xs = LineString([(p.x - nx, p.y - ny), (p.x + nx, p.y + ny)]
-                        ).intersection(pavement_union)
+                        ).intersection(beside)
         if xs.is_empty:
             free.append(True)
             continue

@@ -27,6 +27,7 @@ per hole that a cut touches (milliseconds).
 """
 from __future__ import annotations
 
+import shapely
 import shapely.ops
 from shapely.geometry import LineString, Point
 
@@ -47,8 +48,7 @@ def island_spurs(lines: list[LineString], region, rules: Rules) -> list[LineStri
     if not lines or region is None or region.is_empty:
         return []
     kh = rules.keyhole
-    ends = [Point(c) for ln in lines for c in (ln.coords[0], ln.coords[-1])]
-    owner = [i for i, _ln in enumerate(lines) for _k in range(2)]
+    ends = shapely.STRtree([Point(c) for ln in lines for c in (ln.coords[0], ln.coords[-1])])
     inside = region.buffer(0.01)
     out: list[LineString] = []
     for poly in _parts(region):
@@ -58,8 +58,8 @@ def island_spurs(lines: list[LineString], region, rules: Rules) -> list[LineStri
             [LineString(h.coords) for h in poly.interiors]
         for k in range(1, len(rings)):
             ring = rings[k]
-            ties = {owner[j] for j, p in enumerate(ends)
-                    if ring.distance(p) <= kh.deadend_boundary_tol_m}
+            ties = {int(j) // 2 for j in ends.query(
+                ring, predicate="dwithin", distance=kh.deadend_boundary_tol_m)}
             if len(ties) != 1:
                 continue
             others = shapely.ops.unary_union(rings[:k] + rings[k + 1:])

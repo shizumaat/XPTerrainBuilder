@@ -421,7 +421,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.geom.lens",
         "auto_patch_v2.geom.line_walk",
         "auto_patch_v2.geom.lowest_face",
-        "auto_patch_v2.geom.many_buffers",
         "auto_patch_v2.geom.pad_evidence",
         "auto_patch_v2.geom.parts",
         "auto_patch_v2.geom.plane_groups",
@@ -813,7 +812,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.geom.lens",
         "auto_patch_v2.geom.line_walk",
         "auto_patch_v2.geom.lowest_face",
-        "auto_patch_v2.geom.many_buffers",
         "auto_patch_v2.geom.memo_scope",
         "auto_patch_v2.geom.pad_evidence",
         "auto_patch_v2.geom.parts",
@@ -2012,7 +2010,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.geom.lens",
         "auto_patch_v2.geom.line_walk",
         "auto_patch_v2.geom.lowest_face",
-        "auto_patch_v2.geom.many_buffers",
         "auto_patch_v2.geom.memo_scope",
         "auto_patch_v2.geom.pad_evidence",
         "auto_patch_v2.geom.parts",
@@ -2807,7 +2804,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     classify.apt_shoulder classify.blast_pad classify.storey_edge airport.unit_storey
     airport.frontage_face classify.frontage_wall
     airport.user_roles
-    classify.facade_mint classify.frontage_road geom.lens geom.many_buffers
+    classify.facade_mint classify.frontage_road geom.lens
     classify.car_lot
     classify.gap_apron model.group_record
     classify.fence_division classify.gap_band
@@ -3127,7 +3124,7 @@ CODE_MODULES["solve"] = _mods("""
     classify.apt_shoulder classify.blast_pad classify.storey_edge airport.unit_storey
     airport.frontage_face classify.frontage_wall planar.unit_levels_read
     airport.user_roles
-    classify.facade_mint classify.frontage_road geom.lens geom.many_buffers
+    classify.facade_mint classify.frontage_road geom.lens
     classify.car_lot
     classify.gap_apron model.group_record
     classify.fence_division classify.gap_band
@@ -3370,7 +3367,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     classify.apt_shoulder classify.blast_pad classify.storey_edge airport.unit_storey
     airport.frontage_face classify.frontage_wall planar.unit_levels_read
     airport.user_roles
-    classify.facade_mint classify.frontage_road geom.lens geom.many_buffers
+    classify.facade_mint classify.frontage_road geom.lens
     classify.car_lot
     classify.gap_apron model.group_record
     classify.fence_division classify.gap_band
@@ -3627,7 +3624,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.slab_plates airport.topology_cache airport.sunken_ramp airport.wall_class
     airport.wall_sheets classify
     classify.airside_edge classify.evidence classify.facade_mint classify.frontage_road
-    geom.lens geom.many_buffers
+    geom.lens
     classify.gap_apron model.group_record classify.fence_division
     classify.apt_shoulder classify.blast_pad classify.storey_edge airport.unit_storey
     airport.frontage_face classify.frontage_wall
@@ -3833,7 +3830,7 @@ CODE_MODULES["verify"] = _mods("""
     classify.apt_shoulder classify.blast_pad classify.storey_edge airport.unit_storey
     airport.frontage_face classify.frontage_wall
     airport.user_roles
-    classify.facade_mint classify.frontage_road geom.lens geom.many_buffers
+    classify.facade_mint classify.frontage_road geom.lens
     classify.car_lot
     classify.gap_apron model.group_record
     classify.fence_division classify.gap_band
@@ -4519,7 +4516,7 @@ for _stages, _names in (
 for _stage, _mods_of in list(CODE_MODULES.items()):
     _more = [_name for _reader, _name in (
         ("airport.pool", "model.speed_cuts"), ("airport.pack_local", "model.speed_cuts"),
-        ("classify.taxi_shoulder", "model.speed_cuts"), ("solve.project", "solve.small_ipm"),
+        ("solve.project", "solve.small_ipm"),
     ) if "auto_patch_v2." + _reader in _mods_of]
     if _more:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(" ".join(_more))}))

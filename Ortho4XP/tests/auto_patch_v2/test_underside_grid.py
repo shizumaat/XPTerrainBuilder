@@ -226,3 +226,12 @@ def test_the_pad_level_rows_count_a_planted_bad_ground():
     assert sorted(v.reading for v in hard) == ["a", "b", "c", "d"]
     assert sorted(v.reading for v in report) == ["few_agree", "off_survey"]
     assert check_author_pad_level(None, True) == []
+
+
+def test_a_floor_on_two_patches_is_one_pad(tmp_path):
+    """A model whose floor at the level lies on two patches 20 m apart is
+    drawn at one level: one pad over both, not one patch and nothing."""
+    g, got = areas(tmp_path, [("split", 0, 0, None)], his(_box(-20, -30, -1, 10, 90.0)),
+                   split=[(0, 0, 20, 20, 0.0), (40, 0, 60, 20, 0.0)])
+    (a,) = got
+    assert a.stands.area == pytest.approx(800.0, rel=0.2) and a.level == 90.0

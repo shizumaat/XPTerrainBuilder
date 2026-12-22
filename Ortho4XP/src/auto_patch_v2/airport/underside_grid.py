@@ -19,7 +19,8 @@ import typing as _t
 
 import numpy as np
 import shapely
-from scipy import ndimage
+from scipy import ndimage, sparse
+from scipy.sparse.csgraph import connected_components
 
 from ..geom.authored_ground import Ground, Shape
 from ..geom.parts import polygon_parts_with_area
@@ -93,6 +94,8 @@ def undersides_of(pack_root: str, texts: _t.Iterable[str], ground: Ground, to_xy
     stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
                                        )[2:-2, 2:-2]
     lab, n = ndimage.label(stands, np.ones((3, 3)))
+    fl = on & (pts[:, 3] == _UP)
+    lab, n = _one_plan(lab, n, of[fl], i[fl], j[fl])
     # each model belongs to the patch most of it stands on, one that stands on
     # none (a deck, a track) to itself
     home = n + 1 + np.arange(len(origins))
@@ -128,6 +131,21 @@ def undersides_of(pack_root: str, texts: _t.Iterable[str], ground: Ground, to_xy
             (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at))
     return tuple(out)
+
+
+def _one_plan(lab: np.ndarray, n: int, of, i, j) -> tuple[np.ndarray, int]:
+    """``(lab, n)`` with the patches a model's floor at the level lies on made
+    one: it is drawn at one level (MEASURED KPHX: Terminal 4's floor north of
+    the patch most of it stands on had no pad, our apron 7 m over it).  A wall
+    joins nothing: a track's piers stand where they stand."""
+    pair = np.unique(of.astype(np.int64) * (n + 1) + lab[i, j])
+    who, where = np.divmod(pair[pair % (n + 1) > 0], n + 1)
+    same = np.flatnonzero(who[1:] == who[:-1])
+    _k, one = connected_components(sparse.coo_matrix(
+        (np.ones(len(same)), (where[same], where[same + 1])), shape=(n + 1, n + 1)), directed=False)
+    to = np.zeros(n + 1, int)
+    to[1:] = np.unique(one[1:], return_inverse=True)[1].ravel() + 1
+    return to[lab], int(to.max())
 
 
 def _held_down(p: np.ndarray, i, j, size, level: np.ndarray) -> np.ndarray:

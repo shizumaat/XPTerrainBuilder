@@ -613,6 +613,7 @@ class BuildingPad:
     footprint_outside_pad_m: float
     groundside_cutback_m: float
     author_object_pad_m: float
+    author_furniture_m: float
     author_apron_reach_m: float
     min_area_m2: float
     in_basin_sits_at_floor: bool

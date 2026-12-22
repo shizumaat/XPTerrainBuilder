@@ -90,6 +90,9 @@ class Shape:
     #: "derived"``), not a shape of the author's: a limit for our ground
     #: alone (:meth:`Ground.limits`), never his ground, deck or wall
     derived: bool = False
+    #: a floor the converter took from a model the pack draws as ground (a
+    #: terrace; ``source: "model"``), not a shape the author made
+    model: bool = False
 
     @property
     def polygon(self):
@@ -197,6 +200,8 @@ class Ground:
     #: the outlines of the standing objects at a fixed height, where the file
     #: states them (``None``: a file that does not)
     outlines: "tuple[_t.Any, ...] | None" = None
+    #: per outline, the DSF its model is placed in and its rows there
+    outline_rows: tuple[tuple[str, tuple[int, ...]], ...] = ()
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()
@@ -205,7 +210,7 @@ class Ground:
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None
-    #: the open pavement left to us (``planar/author_pads``)
+    #: the runway, ours inside his ground too (``planar/author_pads``)
     ours: _t.Any = None
 
     def own(self, s: Shape):

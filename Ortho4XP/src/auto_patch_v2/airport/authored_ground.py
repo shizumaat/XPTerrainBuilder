@@ -28,15 +28,16 @@ import shapely
 
 from ..geom.authored_ground import NEAR_M, SLOPE, STEP_M, DsfRows, Ground, Shape
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
+from ..geom.place_matrix import anchor_at, place
 from ..model.airport import Building
-from ..model.placement import KIND_MSL, MslSeat
+from ..model.placement import KIND_MSL, KIND_ON_GROUND, MslSeat
 from .backup_state import pristine_dsf_path
 from .file_hash import sha256_file
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs",
            "other_file", "seat_rows", "row_seats", "log_line", "shift_digest", "SHIFT_RECORD",
-           "paved", "recorded_shift", "at_standing_objects"]
+           "paved", "recorded_shift", "at_standing_objects", "outline_rises"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -130,15 +131,17 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
             {int(k): tuple((int(a), int(b)) for a, b in runs)
              for k, runs in d["fixed"].items()})
             for name, d in (doc.get("objects") or {}).items()}
-        outlines = None if "model_outlines" not in doc else tuple(
-            p for m in doc["model_outlines"] for ring in m["outline"]
-            if not (p := shapely.make_valid(shapely.Polygon(
-                [to_xy(*c[:2]) for c in ring]))).is_empty)
+        rings = [(p, (str(m["tile"]), tuple(map(int, m["rows"]))))
+                 for m in doc.get("model_outlines", ()) for ring in m["outline"]
+                 if not (p := shapely.make_valid(shapely.Polygon(
+                     [to_xy(*c[:2]) for c in ring]))).is_empty]
+        outlines = None if "model_outlines" not in doc else tuple(p for p, _r in rings)
         bare = _bare(doc, to_xy) if "pavement" in doc else None
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise AuthoredGroundError(f"{FILENAME}: a feature is not in the format ({exc!r})") from exc
     ground = Ground(path, hashlib.sha256(raw).hexdigest()[:16], str(doc.get("converter", "")),
-                    shapes, objects, outlines=outlines, bare=bare)
+                    shapes, objects, outlines=outlines,
+                    outline_rows=tuple(r for _p, r in rings), bare=bare)
     _one_height_per_place(ground, doc["features"])
     return ground
 
@@ -213,22 +216,28 @@ def _shape(f: _t.Mapping, n: int, to_xy) -> Shape:
 _SPECK_M2 = 1.0
 
 
-def at_standing_objects(ground: Ground, reach: float, step: float) -> tuple[Ground, str]:
+def at_standing_objects(ground: Ground, reach: float, step: float, low: float = -math.inf,
+                        rises: _t.Sequence[float] = ()) -> tuple[Ground, str]:
     """``(ground, its log line)``: THE AUTHOR'S GROUND ONLY AT HIS STANDING
     OBJECTS (owner RULINGS 2026-12-21d).  His pads and floors with a height --
     heightmaps, flattens, the converter's terrace-model floors -- are cut to
     the outlines of his standing objects and ``reach`` round them; beyond, the
     ground is ours.  A model the converter took ground from (most of a
     terrace-model floor within its outline) is that ground, no standing
-    object.  Where the cut crosses a shape, its new points carry his own
-    heights, ``step`` apart.  A file that states no outlines is as it is."""
+    object; an outline its model rises less than ``low`` over his ground in
+    (``rises``, per outline: :func:`outline_rises`) is pavement furniture
+    -- kerbs, slabs -- that sits on whatever ground is there, no standing
+    object either.  Where the cut crosses a shape, its new points carry his
+    own heights, ``step`` apart.  A file that states no outlines is as it is."""
     if ground.outlines is None:
         return ground, ""
     taken = [s.polygon for s in ground.shapes if s.model]
     tree = shapely.STRtree(taken)
-    standing = tuple(o for o in ground.outlines if not any(
+    low_at = {k for k, r in enumerate(rises) if r < low}
+    keep = [k for k, o in enumerate(ground.outlines) if k not in low_at and not any(
         2.0 * o.intersection(taken[int(i)]).area > taken[int(i)].area
-        for i in tree.query(o, predicate="intersects")))
+        for i in tree.query(o, predicate="intersects"))]
+    standing = tuple(ground.outlines[k] for k in keep)
     zone = shapely.union_all(standing).buffer(reach, quad_segs=4)
     shapely.prepare(zone)
     n = max((s.n for s in ground.shapes), default=-1)
@@ -248,10 +257,83 @@ def at_standing_objects(ground: Ground, reach: float, step: float) -> tuple[Grou
             out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
                                    z=tuple(s.at(xy).tolist())))
             kept += q.area
-    return _dc.replace(ground, shapes=tuple(out), outlines=standing), (
+    rows = tuple(ground.outline_rows[k] for k in keep) if ground.outline_rows else ()
+    return _dc.replace(ground, shapes=tuple(out), outlines=standing, outline_rows=rows), (
         f"his ground held at {len(standing)} standing object(s) and {reach:.0f} m round them: "
-        f"{kept:.0f} of {was:.0f} m2, the rest ours; {len(ground.outlines) - len(standing)} "
-        f"model(s) the pack draws as ground are no standing object")
+        f"{kept:.0f} of {was:.0f} m2, the rest ours; "
+        f"{len(ground.outlines) - len(standing) - len(low_at)} model(s) the pack draws as "
+        f"ground and {len(low_at)} outline(s) of pavement furniture (under {low:.1f} m over "
+        f"his ground) are no standing object")
+
+
+def outline_rises(ground: Ground, pack_root: str, texts: _t.Mapping[str, str], to_xy
+                  ) -> np.ndarray:
+    """Per outline of ``ground``, how far its model rises over his ground
+    within it (m): its solid faces drawn over the terrain, placed by its rows
+    of the pristine DSF dumps ``texts`` (by the file's DSF name), less his
+    pads' and floors' heights under them.  What lies below his ground (a
+    skirt into the slope) is not its height.  ``inf``: an outline none of
+    whose model stands over his ground, or whose model cannot be read."""
+    from .dsf_rows import placement_rows
+    own = [s for s in ground.ground() if not s.derived]
+    tree = shapely.STRtree([s.polygon for s in own])
+
+    def his(xy: np.ndarray) -> np.ndarray:
+        z = np.full(len(xy), np.nan)
+        at, on = tree.query(shapely.points(xy), predicate="intersects")
+        for k in np.unique(on):
+            i = at[on == k]
+            z[i] = np.fmax(z[i], own[int(k)].at(xy[i]))
+        return z
+
+    dumps: dict[str, tuple] = {}
+    models: dict[str, "np.ndarray | None"] = {}
+    placed: dict[tuple, np.ndarray] = {}
+    out = np.full(len(ground.outlines or ()), np.inf)
+    for k, (o, (name, rows)) in enumerate(zip(ground.outlines or (), ground.outline_rows,
+                                              strict=True)):
+        if (name, rows) not in placed:
+            if name not in dumps:
+                lines = texts.get(name, "").splitlines()
+                dumps[name] = ([ln.split(None, 1)[1].strip() for ln in lines
+                                if ln.startswith("OBJECT_DEF ")],
+                               {i: t for i, _l, t in placement_rows(lines)})
+            defs, at_row = dumps[name]
+            pts = [np.zeros((0, 3))]
+            for r in rows:
+                t = at_row.get(r)
+                if t is None:
+                    continue
+                obj = defs[int(t[1])]
+                if obj not in models:
+                    models[obj] = _solid_points(os.path.join(pack_root, *obj.split("/")))
+                v = models[obj]
+                if v is None:
+                    continue
+                xy = anchor_at(to_xy, float(t[3]), float(t[2]))
+                hdg, base = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
+                if t[0] != KIND_MSL:
+                    base += his(np.array([xy]))[0]
+                e, n = place(xy, float(hdg), v[:, 0], v[:, 2])
+                pts.append(np.c_[e, n, base + v[:, 1]])
+            placed[(name, rows)] = np.concatenate(pts)
+        p = placed[(name, rows)]
+        p = p[shapely.contains_xy(o.buffer(NEAR_M), p[:, 0], p[:, 1])]
+        r = p[:, 2] - his(p[:, :2])
+        if np.isfinite(r).any():
+            out[k] = float(np.nanmax(r))
+    return out
+
+
+def _solid_points(path: str) -> "np.ndarray | None":
+    """The corners of a model's solid faces drawn over the terrain."""
+    from .obj8 import parse_obj8
+    try:
+        g = parse_obj8(path, at_rest=True)
+    except (OSError, ValueError, IndexError):
+        return None
+    f = g.solid[~g.under_terrain] if len(g.under_terrain) else g.solid
+    return g.vertices[np.unique(f)] if len(f) else None
 
 
 def _one_height_per_place(ground: Ground, features) -> None:

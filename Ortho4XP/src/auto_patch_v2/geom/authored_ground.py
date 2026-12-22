@@ -200,6 +200,8 @@ class Ground:
     #: the outlines of the standing objects at a fixed height, where the file
     #: states them (``None``: a file that does not)
     outlines: "tuple[_t.Any, ...] | None" = None
+    #: per outline, the DSF its model is placed in and its rows there
+    outline_rows: tuple[tuple[str, tuple[int, ...]], ...] = ()
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()

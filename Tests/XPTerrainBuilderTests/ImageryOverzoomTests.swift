@@ -18,6 +18,31 @@ final class ImageryOverzoomTests: XCTestCase {
                  "referer": ""}}
     """
 
+    /// #2477: a combined source's top layer whose box holds a place but
+    /// whose outline does not (Spain over Portugal) leaves it to the next.
+    @MainActor
+    func testACombinedSourceDrawsTheLayerThatCoversThePlace() throws {
+        func layer(_ code: String, maxZL: Int, _ area: String) -> String {
+            """
+            {"code": "\(code)", \(area),
+             "preview": {"template": "https://example.invalid/{zoom}/{x}/{y}",
+                         "referer": "", "max_zl": \(maxZL)}}
+            """
+        }
+        let west = #""bbox": [-10, 36, 4, 44], "outline": {"width": 2, "rows": [[1, 2]]}"#
+        let json = """
+        [{"code": "EUR", "region": "", "name": "EUR", "combined": true, "buildable": true,
+          "previewable": true, "reason": "", "attribution": "",
+          "members": [\(layer("SP", maxZL: 19, west)), \(layer("PTSAT", maxZL: 17, #""bbox": null"#))]}]
+        """
+        let imagery = ImageryModel()
+        imagery.configure(sources: try JSONDecoder().decode([O4ImagerySource].self,
+                                                            from: Data(json.utf8)), dataRoot: nil)
+        imagery.setProvider("EUR")
+        XCTAssertEqual(imagery.drawnMaxZL(lat: 37.0176, lon: -7.9695), 17)   // Faro
+        XCTAssertEqual(imagery.drawnMaxZL(lat: 40.4722, lon: -2.5), 19)      // Spain's half
+    }
+
     func jpeg() throws -> Data {
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
                                           bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

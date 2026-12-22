@@ -839,14 +839,20 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             if _is(dp):
                 with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
                     texts.append(_fh.read())
-        areas = _undersides.undersides_of(sel.root, texts, ground, to_xy)
+        areas = _undersides.undersides_of(
+            sel.root, texts, ground, to_xy,
+            float(law.tables.structures.building_pad.author_object_pad_m))
         ground = _undersides.with_pads(ground, areas, dem)
         buildings = _authored.buildings(ground, buildings)
-        pads = [s for s in ground.of("pad") if not s.z]
+        at = [p for p in ground.pads if p["level"] is not None]
+        bad = [sum(p["own_shift"] for p in at),
+               sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),
+               sum(not p["contact"][2] <= p["level"] <= p["contact"][3] for p in at)]
         print(f"[authored-ground] {icao}: {len(areas)} area(s) of models with no ground of the "
-              f"file, {len(ground.added)} pad(s) at the author's level beside them, {len(pads)} "
-              f"at the level of what they front, "
-              f"{len(ground.limits())} underside(s) our ground stays under")
+              f"file; {len(at)} pad(s) at his ground beside them, {len(ground.pads) - len(at)} "
+              f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
+              f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
+              f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     airport = Airport(
         icao, apt.name, frame, apt.elevation_ft * _apt.FT_TO_M,

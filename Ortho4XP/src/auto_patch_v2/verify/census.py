@@ -169,6 +169,12 @@ NOT_IMPLEMENTED: dict[str, str] = {
         "the held blocks' frontage, from the same sidecar ``platforms`` key",
     "pad_frontage_infeasible":
         "the held blocks' frontage, from the same sidecar ``platforms`` key",
+    # spec padlevel-1221 §4 (RULINGS 2026-12-21c)
+    "author_pad_level":
+        "prices the sidecar's ``authored_ground`` pads, read at load; the "
+        "design surface carries no record of how a pad's level was found",
+    "author_pad_off_survey":
+        "the same sidecar ``authored_ground`` pads (a report)",
     # flat-pad spec v2 §5a (RULINGS 2026-09-30be/30bf)
     "hard_conflict":
         "the solve's own pre-solve LP names the relaxed hard rows; verify "

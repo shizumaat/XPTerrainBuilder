@@ -90,6 +90,9 @@ class Shape:
     #: "derived"``), not a shape of the author's: a limit for our ground
     #: alone (:meth:`Ground.limits`), never his ground, deck or wall
     derived: bool = False
+    #: a floor the converter took from a model the pack draws as ground (a
+    #: terrace; ``source: "model"``), not a shape the author made
+    model: bool = False
 
     @property
     def polygon(self):
@@ -205,7 +208,7 @@ class Ground:
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None
-    #: the open pavement left to us (``planar/author_pads``)
+    #: the runway, ours inside his ground too (``planar/author_pads``)
     ours: _t.Any = None
 
     def own(self, s: Shape):

@@ -547,9 +547,15 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     # footprint is read -- the file states the ground -- and every DSF must
     # be the one the file was written for
     ground = _authored.read(sel.root, to_xy)
+    held = ""
     if ground is not None:
         _authored.check_dsfs(ground, sel.root)
+        # owner RULINGS 2026-12-21d: his ground counts at his standing objects
+        ground, held = _authored.at_standing_objects(
+            ground, float(law.tables.structures.building_pad.author_object_pad_m),
+            float(law.tables.structures.tunnel.object.wall_sample_m))
     for _line in (_authored.log_line(icao, ground) if ground else "",
+                  f"[authored-ground] {icao}: {held}" if held else "",
                   _authored.refused(icao, sel.root)):
         if _line:
             print(_line)

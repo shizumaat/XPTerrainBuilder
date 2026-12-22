@@ -27,7 +27,7 @@ import numpy as np
 import shapely
 
 from ..geom.authored_ground import NEAR_M, SLOPE, STEP_M, DsfRows, Ground, Shape
-from ..geom.parts import polygon_parts_with_area
+from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..model.airport import Building
 from ..model.placement import KIND_MSL, MslSeat
 from .backup_state import pristine_dsf_path
@@ -36,7 +36,7 @@ from .file_hash import sha256_file
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs",
            "other_file", "seat_rows", "row_seats", "log_line", "shift_digest", "SHIFT_RECORD",
-           "paved", "recorded_shift"]
+           "paved", "recorded_shift", "at_standing_objects"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -204,7 +204,54 @@ def _shape(f: _t.Mapping, n: int, to_xy) -> Shape:
     return Shape(kind, int(props["structure"]), n,
                  tuple(tuple(map(float, to_xy(p[0], p[1]))) for p in pts), z, second,
                  str(props.get("low", "")), float(props.get("thickness_m") or 0.0),
-                 bool(props.get("flush", False)), str(props.get("meets", "")))
+                 bool(props.get("flush", False)), str(props.get("meets", "")),
+                 model=props.get("source") == "model")
+
+
+#: a piece of his ground smaller than this, left at the edge of his objects'
+#: reach, is none (m2)
+_SPECK_M2 = 1.0
+
+
+def at_standing_objects(ground: Ground, reach: float, step: float) -> tuple[Ground, str]:
+    """``(ground, its log line)``: THE AUTHOR'S GROUND ONLY AT HIS STANDING
+    OBJECTS (owner RULINGS 2026-12-21d).  His pads and floors with a height --
+    heightmaps, flattens, the converter's terrace-model floors -- are cut to
+    the outlines of his standing objects and ``reach`` round them; beyond, the
+    ground is ours.  A model the converter took ground from (most of a
+    terrace-model floor within its outline) is that ground, no standing
+    object.  Where the cut crosses a shape, its new points carry his own
+    heights, ``step`` apart.  A file that states no outlines is as it is."""
+    if ground.outlines is None:
+        return ground, ""
+    taken = [s.polygon for s in ground.shapes if s.model]
+    tree = shapely.STRtree(taken)
+    standing = tuple(o for o in ground.outlines if not any(
+        2.0 * o.intersection(taken[int(i)]).area > taken[int(i)].area
+        for i in tree.query(o, predicate="intersects")))
+    zone = shapely.union_all(standing).buffer(reach, quad_segs=4)
+    shapely.prepare(zone)
+    n = max((s.n for s in ground.shapes), default=-1)
+    out, was, kept = [], 0.0, 0.0
+    for s in ground.shapes:
+        if s.kind not in ("pad", "floor") or not s.z or s.derived:
+            out.append(s)
+            continue
+        was += s.polygon.area
+        if zone.covers(s.polygon):
+            out.append(s)
+            kept += s.polygon.area
+            continue
+        for k, q in enumerate(hole_free_parts(zone.intersection(s.polygon), _SPECK_M2)):
+            xy = shapely.get_coordinates(shapely.segmentize(q.exterior, step))[:-1]
+            n += bool(k)
+            out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
+                                   z=tuple(s.at(xy).tolist())))
+            kept += q.area
+    return _dc.replace(ground, shapes=tuple(out), outlines=standing), (
+        f"his ground held at {len(standing)} standing object(s) and {reach:.0f} m round them: "
+        f"{kept:.0f} of {was:.0f} m2, the rest ours; {len(ground.outlines) - len(standing)} "
+        f"model(s) the pack draws as ground are no standing object")
 
 
 def _one_height_per_place(ground: Ground, features) -> None:

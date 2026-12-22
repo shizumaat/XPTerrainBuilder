@@ -179,6 +179,9 @@ def paved(ground: Ground, pages: _t.Iterable) -> tuple:
     shapely.prepare(ground.bare)
     out = []
     for p in pages:
+        if len(p.outer) < 3:    # a two-point sheet of the DSF covers no ground
+            out.append(p)
+            continue
         q = shapely.make_valid(shapely.Polygon(p.outer, p.holes))
         if not q.intersects(ground.bare):
             out.append(p)

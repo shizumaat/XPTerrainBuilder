@@ -79,8 +79,6 @@ _SAME_M = 0.1
 _NO_STRUCTURE = -1
 #: his ground this far (m) off the survey, once moved, is another level
 _LEVEL_M = 2.0
-#: the least grade a drop is a step at, not a slope (``verify.steps.STEP_MIN_GRADE``)
-_STEP_GRADE = 0.5
 #: the grid aircraft pavement's own ways round are measured on (m): its
 #: sixteen directions read a way 3 % long at most
 _ROOM_M = 3.0
@@ -156,10 +154,11 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     cells cut at them and at the decks.
 
     An edge is SHARED where a contact runs, where the next authored face
-    stands level with it and where open ground lies beyond.  It is a STEP --
-    a void band as an object floor's -- along a wall of the file and along an
-    authored face standing higher (inside the lower face), and where pavement
-    or a road lies across with no contact (outside, in the pavement).
+    stands level with it, and where our pavement, road or ground lies beyond:
+    ours meets his there at his height, with no wall or rim between (owner
+    RULINGS 2026-12-21d; an open edge takes a bank, :func:`_open_edges`).  It
+    is a STEP -- a void band as an object floor's -- along a wall of the file
+    and along an authored face standing higher (inside the lower face).
     WHO YIELDS inside the author's ground (master 2026-12-20b): the runway
     alone keeps its own law, so the face stops a band short of it (counted);
     every other cell, pavement aircraft use included, is cut and takes the
@@ -210,23 +209,9 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
                                 q.buffer(2.0 * _SAME_M, join_style="mitre"))
                             for s, q in zip(g.of("wall"), low, strict=True)
                             if q.area > 0.5 * band * band])
-    other = unary_union([p for p, c in zip(polys, cells, strict=True)
-                         if c.role not in _RUNWAY_FAMILY])
     new: list[tuple] = []
     floors: list[ObjectFloor] = []
-    kept = unary_union([own, taxi_routes(airport).buffer(band),
-                        *(p for p, c in zip(polys, cells, strict=True)
-                          if c.role in _RUNWAY_FAMILY or is_rigid_role(law, c.role))])
-    land = unary_union([*aircraft_pavement(airport, cells, law, own)[1], *(
-        p for p, c in zip(polys, cells, strict=True)
-        if role_side(law, c.role) == "groundside")]).difference(kept)
-    # (one step of the map wider where his edges are many and no wall is told:
-    # at the wall's own width a corner of our pavement welds to his foot)
-    wide = band + (0.0 if g.outlines is None else float(
-        law.tables.emit.identity.min_distinct_spacing_m))
-    outside = _outer_bands([q for _s, _k, q in plans], own, shared, g, other, wide,
-                           _breaks(g, land, float(law.tables.common.road_max_grade), band))
-    for (s, k, q), void, ring in zip(plans, inside, outside, strict=True):
+    for (s, k, q), void in zip(plans, inside, strict=True):
         fid = f"{FLOOR_REF}ag{s.structure}.{s.n}" + (f".{k}" if k else "")
         wall = FLOOR_WALL_REF + fid[len(FLOOR_REF):]
         floor = _parts(q.difference(void))
@@ -234,7 +219,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
         # a straight edge carries its own height: converter PLANAR = False)
         new += [("tunnel_trench", fid, c) for f in floor
                 for c in (_corners(f) if len(set(s.z)) == 1 else [f])]
-        new += [("retaining_wall", wall, c) for v in (void, ring) for c in _parts(v)]
+        new += [("retaining_wall", wall, c) for c in _parts(void)]
         floors.append(ObjectFloor(fid, f"structure {s.structure}", g.path.rsplit("/", 1)[-1], (),
                                   0.0, float(min(s.z)), q, s.triangles(), kind=AUTHORED,
                                   clearance_m=0.0))
@@ -255,11 +240,11 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
                                       s.triangles(second=True), kind=UNDER_DECK,
                                       clearance_m=STEP_M))
     roads, limited, road_cells = _under_roads(
-        airport, g, unary_union([own, decks, *outside]),
+        airport, g, unary_union([own, decks]),
         (cells, polys, runway), law, band, notes, to_ll)
     new += road_cells
     floors += roads
-    knife = unary_union([own, decks, limited, *outside]).buffer(0.0)
+    knife = unary_union([own, decks, limited]).buffer(0.0)
     floors = _open_edges(floors, knife, unary_union(
         [*polys, shared, *(shapely.Polygon(q.exterior) for r, _i, q in new
                            if r == "retaining_wall")]), airport.dem, law, notes)
@@ -455,106 +440,11 @@ def _ll(to_ll, geom) -> str:
     return f"{lat:.6f},{lon:.6f}"
 
 
-def _outer_bands(faces, own, shared, g, other, band: float, breaks) -> list:
-    """Per face the void band OUTSIDE it, in the pavement or road that lies
-    across its edge with no contact.  Read off the edge of all the faces
-    together (``own``), so the band turns every corner and closes where two
-    faces meet: pavement that reached an authored face in a single point took
-    the face's height there (measured: a taxiway 5.5 m under its bridge).  A
-    file wall holds its own line (``shared``); the band runs on past its ends,
-    over a crack between two of our own cells narrower than itself, and into
-    the pavement between two contacts no road joins
-    (``breaks``, :func:`_breaks`)."""
-    edge = own.boundary.difference(shared)
-    if edge.geom_type == "MultiLineString":
-        edge = shapely.line_merge(edge)
-    contacts = unary_union([s.line for s in g.of("contact")])
-    ends = [shapely.Point(c) for s in g.of("wall") for c in (s.pts[0], s.pts[-1])]
-    ends = [p for p in ends if edge.distance(p) <= 2.0 * _SAME_M
-            or own.boundary.distance(p) <= 2.0 * _SAME_M
-            and (contacts.is_empty or contacts.distance(p) > band)]
-    strip = unary_union([edge.buffer(band, cap_style="flat", join_style="mitre"),
-                         *(p.buffer(band, cap_style="square") for p in ends)])
-    ring = strip.intersection(other).buffer(0.5 * band, join_style="mitre") \
-        .buffer(-0.5 * band, join_style="mitre").intersection(strip).difference(own)
-    # a break and the band it runs on from are one wall: a gap between them
-    # narrower than it is no pavement (the two met in a point, and the apron's
-    # heights either side of the wall in it, 3 m apart)
-    ring = unary_union([ring, breaks])
-    ring = unary_union([ring, ring.buffer(0.5 * band, join_style="mitre")
-                        .buffer(-0.5 * band, join_style="mitre")
-                        .intersection(breaks.buffer(band)).intersection(other).difference(own)])
-    parts = _parts(ring)
-    tree = shapely.STRtree(faces)
-    out: list[list] = [[] for _ in faces]
-    for p in parts:
-        near = sorted(int(i) for i in tree.query(p, predicate="dwithin", distance=_SAME_M)) \
-            or [int(tree.nearest(p))]
-        for i in near[1:]:
-            mine = p.intersection(faces[i].buffer(band, join_style="mitre"))
-            out[i].append(mine)
-            p = p.difference(mine)
-        out[near[0]].append(p)
-    return [unary_union(v) for v in out]
-
-
 def taxi_routes(airport):
     """The apt.dat aircraft routes (row 1202)."""
     n = airport.taxi_nodes
     return shapely.MultiLineString([[n[e.a].xy, n[e.b].xy] for e in airport.taxi_edges
                                      if e.a in n and e.b in n and e.a != e.b])
-
-
-def _breaks(g, land, cap: float, band: float):
-    """THE WALL GOES ON INTO OUR GROUNDSIDE (master 2026-12-20): two contacts
-    of one structure further apart in height than the ``land`` between them may
-    climb (``cap``) are no one surface's -- the author's wall between them ends
-    at the edge of his ground.  The band stands midway between the two, starts
-    at the author's ground and ends where the way round it is long enough; the
-    lane between two contacts that face each other slopes from one to the other
-    unless that is a step (MEASURED KMRY: 203 m of wall down a hangar lane,
-    1.3 m over 13 m).
-    ``land``: our groundside without the runways, the building pads, the taxi
-    routes and the author's ground.  Aircraft pavement is never broken: there
-    the contact it cannot reach is not joined (:func:`joined_contacts`)."""
-    contacts = [s for s in g.of("contact") if s.z]
-    if len(contacts) < 2 or land.is_empty:
-        return shapely.Polygon()
-    xy = [shapely.get_coordinates(shapely.line_interpolate_point(
-        s.line, np.linspace(0.0, 1.0, max(2, int(np.ceil(s.line.length / band)) + 1)),
-        normalized=True)) for s in contacts]
-    pts, first = np.unique(np.round(np.concatenate(xy), 3), axis=0, return_index=True)
-    who = np.repeat(np.arange(len(xy)), [len(q) for q in xy])[first]
-    z = np.concatenate([s.at(q) for s, q in zip(contacts, xy, strict=True)])[first]
-    of = np.array([s.structure for s in contacts])[who]
-    p, q, lines = _midway(pts)
-    rise, d = abs(z[p] - z[q]), np.hypot(*(pts[p] - pts[q]).T)
-    ok = (who[p] != who[q]) & (of[p] == of[q]) & (rise > STEP_M) & (rise > cap * d)
-    p, q, lines, rise, d = p[ok], q[ok], lines[ok], rise[ok], d[ok]
-    # facing: each is the other contact's nearest place to it
-    face = np.array([s.line for s in contacts], dtype=object)
-    lane = (d <= band + np.minimum(shapely.distance(shapely.points(pts[p]), face[who[q]]),
-                                   shapely.distance(shapely.points(pts[q]), face[who[p]])))
-    shapely.prepare(land)
-    k = np.flatnonzero((~lane | (rise >= _STEP_GRADE * d)) & shapely.intersects(land, lines))
-    ln = shapely.intersection(lines[k], shapely.buffer(      # half the way round
-        shapely.points(pts[p[k]]), 0.5 * rise[k] / cap, quad_segs=16))
-    k, ln = k[(on := shapely.intersects(land, ln))], ln[on]
-    # only a line that leaves the land is cut to it (all of them, each against
-    # the whole of it, took 137 s at a large airport)
-    cut = ~shapely.covers(land, ln)
-    ln[cut] = shapely.intersection(ln[cut], land)
-    k, ln = k[(on := shapely.length(ln) > 0.0)], ln[on]
-    # both contacts are met over open land, not across the author's ground
-    room = land.buffer(_SAME_M)
-    shapely.prepare(room)
-    at = shapely.get_coordinates(shapely.point_on_surface(ln))
-    seen = [shapely.covers(room, shapely.linestrings(np.stack([at, pts[e[k]]], axis=1)))
-            for e in (p, q)]
-    out = unary_union(ln[seen[0] & seen[1]]).buffer(
-        0.5 * band, cap_style="square", join_style="mitre").intersection(land)
-    own = unary_union([g.own(s) for s in g.ground()])
-    return unary_union([w for w in _parts(out) if w.dwithin(own, 2.0 * band)])
 
 
 def joined_contacts(airport, classification, law, notes: list[str]):
@@ -566,9 +456,8 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     way between them may climb cannot both be its edge.  It keeps first the
     contacts a taxi route crosses, then the other airside ones, then the road
     ones, each class the best fitting first; a stretch of contact out of reach
-    of those it keeps is taken out of the contact line, and the author's edge
-    there is the wall it is at any other edge with no contact
-    (:func:`_outer_bands`).  Each is a note.  MEASURED KMRY: a road's end 8 m
+    of those it keeps is taken out of the contact line: no shift is chosen
+    for it.  Each is a note.  MEASURED KMRY: a road's end 8 m
     under the stands took an apron down 2.4 m; 1,647 rows not met came to 80."""
     g = airport.authored_ground
     contacts = [s for s in g.of("contact") if s.z]
@@ -760,19 +649,6 @@ def _straight(room, xy, start, cap: float) -> np.ndarray:
     from scipy.spatial.distance import cdist
     keep = np.linspace(0, len(xy) - 1, min(len(xy), 64)).astype(int)
     return (start[keep] + cap * cdist(room, xy[keep])).min(axis=1)
-
-
-def _midway(pts):
-    """``(p, q, lines)``: the places nearest two of ``pts`` at once, a line
-    for each pair of neighbours (their Voronoi diagram, closed by four far
-    points)."""
-    from scipy.spatial import Voronoi
-    lo, hi = pts.min(axis=0), pts.max(axis=0)
-    far = 10.0 * float((hi - lo).max() + 1.0) * np.array([[1, 1], [1, -1], [-1, 1], [-1, -1]])
-    vor = Voronoi(np.r_[pts, 0.5 * (lo + hi) + far])
-    pq, ends = vor.ridge_points, np.array(vor.ridge_vertices)
-    ok = (pq < len(pts)).all(axis=1) & (ends >= 0).all(axis=1)
-    return pq[ok, 0], pq[ok, 1], shapely.linestrings(vor.vertices[ends[ok]])
 
 
 def _lines(geom) -> list:

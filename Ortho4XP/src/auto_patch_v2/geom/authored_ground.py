@@ -206,7 +206,7 @@ class Ground:
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None
-    #: the open pavement left to us (``planar/author_pads``)
+    #: the runway, ours inside his ground too (``planar/author_pads``)
     ours: _t.Any = None
 
     def own(self, s: Shape):

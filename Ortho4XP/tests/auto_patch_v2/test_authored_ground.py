@@ -1209,7 +1209,8 @@ def test_pavement_furniture_is_no_standing_object(tmp_path):
         (tmp_path / name).write_text(
             "I\n800\nOBJ\n\nPOINT_COUNTS %d 0 0 %d\n" % (len(v), len(tri))
             + "".join("VT %g %g %g 0 1 0 0 0\n" % p for p in v)
-            + "".join("IDX %d\n" % i for i in tri) + "TRIS 0 %d\n" % len(tri))
+            + "".join("IDX %d\n" % i for i in tri) + "TRIS 0 %d\n" % len(tri),
+            encoding="utf-8", newline="\n")
     box_obj("kerb.obj", 10.0, -3.0, 0.2)
     box_obj("hut.obj", 10.0, 0.0, 4.0)
     dump = ("OBJECT_DEF kerb.obj\nOBJECT_DEF hut.obj\n"

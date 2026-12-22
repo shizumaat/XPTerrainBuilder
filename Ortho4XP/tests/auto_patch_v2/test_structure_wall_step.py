@@ -75,7 +75,7 @@ def test_no_row_is_held_across_the_authors_wall():
             Diff(4, 5, 0.01, 40.0, Source("no_step", "x")), Diff(4, 5, 0.0, 10.0, pads)]
     counts = {}
     assert sws.authored_wall_release([*across, *kept], planar, counts) == kept
-    assert counts == {"authored_wall_released": 3}
+    assert counts == {"authored_wall_released": 3, "authored_pair_withdrawn": 0}
     # the readers of the surface ask the same function, from the sidecar's ring
     (ref, plan), = sws.author_wall_bands(planar)
     pairs, spans = [[xy[r.a], xy[r.b]] for r in across[:2] + kept], [
@@ -88,3 +88,11 @@ def test_no_row_is_held_across_the_authors_wall():
         assert walls.across(pairs, spans).sum() == seen
     planar.faces = {}
     assert sws.authored_wall_release(across, planar, {}) == across
+    # his ramp is his, however steep: no row between two of his heights, none
+    # of a face of his; what leads on from it is ours and is held
+    ours = Source("roads", "x", ("face:3", "small_roads:-1"))
+    his = [Diff(4, 5, 0.1, 10.0, ours),
+           Diff(4, 7, 0.1, 10.0, Source("roads", "x", ("face:4", "object_floor:ag1.16#2")))]
+    on = [Diff(4, 7, 0.1, 10.0, ours)]
+    assert sws.authored_wall_release([*his, *on], planar, counts, {4, 5}) == on
+    assert counts["authored_pair_withdrawn"] == 2

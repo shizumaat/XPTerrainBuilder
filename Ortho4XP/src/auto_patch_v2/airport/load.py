@@ -579,6 +579,23 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     dump_path = reads[0][2]
     rep.dsf_dump_path = dump_path
     rep.dsf_dump_paths = tuple((t, dp) for t, _m, dp, _p in reads if dp)
+    # the pristine dumps by the DSF names the authored-ground file uses
+    texts: dict[str, str] = {}
+    for _t1, _m, dp, _pp in reads if ground is not None else ():
+        if dp and os.path.isfile(dp):
+            with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
+                texts[os.path.relpath(_dsf.dsf_path_in_pack(sel.root, *_t1), sel.root)
+                      .replace(os.sep, "/")] = _fh.read()
+    if ground is not None:
+        # owner RULINGS 2026-12-21d: his ground counts at his standing objects
+        _pad = law.tables.structures.building_pad
+        ground, held = _authored.at_standing_objects(
+            ground, float(_pad.author_object_pad_m),
+            float(law.tables.structures.tunnel.object.wall_sample_m),
+            float(_pad.author_furniture_m),
+            _authored.outline_rises(ground, sel.root, texts, to_xy))
+        if held:
+            print(f"[authored-ground] {icao}: {held}")
     n_fac = n_obj = n_agp = n_lot = 0
     # THE ADMISSION GATE (RULINGS 2026-09-06a): the tile DSF carries EVERY
     # airport's pavement pages; a page is this airport's only within
@@ -834,13 +851,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     if ground is not None and ground.outlines is not None:
         # models he shaped no ground for: a pad of ours under them, and what
         # our ground stays under there (owner RULINGS 2026-12-21c)
-        texts = []
-        for _t1, _m, dp, _pp in reads:
-            if _is(dp):
-                with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
-                    texts.append(_fh.read())
         areas = _undersides.undersides_of(
-            sel.root, texts, ground, to_xy,
+            sel.root, texts.values(), ground, to_xy,
             float(law.tables.structures.building_pad.author_object_pad_m))
         ground = _undersides.with_pads(ground, areas, dem)
         buildings = _authored.buildings(ground, buildings)

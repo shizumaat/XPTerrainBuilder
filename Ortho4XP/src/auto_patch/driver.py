@@ -412,6 +412,8 @@ def _freshness_stamps_now(tile, xp_root: str | None, icao: str,
         "o4_fresh_v": _prov.FRESHNESS_SCHEMA_VERSION,
         "o4_cfg": _prov.config_digest(),
         "o4_dem": _prov.dem_fingerprint(tile, icao=icao),
+        # ... and the heights around this airport (asked when that differs)
+        "o4_dem_window": _prov.dem_window_fingerprint(tile, icao, apt_dat_path),
         # The tile cfg knobs the v2 solve reads (``road_grade_limit``,
         # ``lane_width`` — handed on in the task dict below, #36).
         "o4_solve_cfg": _prov.solve_settings_fingerprint(tile),
@@ -562,6 +564,10 @@ def auto_patch_stale_inputs(meta: dict, patch_file: str, xp_root: str,
                 tile, icao=icao, content=False):
             # A stamp cut before #2050 (path+size+mtime) whose files are
             # as they were: the change of key alone rebuilds nothing.
+            continue
+        if (key == "o4_dem" and live["o4_dem_window"] != "none"
+                and stamped.get("o4_dem_window") == live["o4_dem_window"]):
+            # Another airport's terrain moved; none this one reads did.
             continue
         stale.append((key, stamped.get(key), live.get(key)))
     return stale

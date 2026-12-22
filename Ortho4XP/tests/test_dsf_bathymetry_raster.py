@@ -293,3 +293,23 @@ def test_dispatch_table(monkeypatch, setting, donor_present, expected_workers):
     DSF.elevation_and_bathymetry_data(tile)
 
     assert calls == expected_workers
+
+
+def test_synthesize_floors_deep_water_at_xplane_minimum(monkeypatch):
+    """Measured depths below X-Plane's -50 m sea_level floor are clamped
+    to it (issue 2473: LPPT carried -1630 m)."""
+    patch = _patch_mask()
+    measured = numpy.full((POSTS, POSTS), -32768.0, dtype=numpy.float32)
+    measured[patch] = -1630.0
+    monkeypatch.setattr(
+        BATHYBAND, "ensure_bathymetry_band", lambda tile: "fake.vrt"
+    )
+    monkeypatch.setattr(
+        BATHYBAND,
+        "warp_band_to_post_grid",
+        lambda vrt, lat, lon, posts=POSTS: measured,
+    )
+    tile = types.SimpleNamespace(lat=38, lon=-10, dem=_ConstantDEM(0.0))
+    (_bDEMN, bDEMS) = DSF.synthesize_elevation_and_bathymetry_data(tile)
+    (_elevation, sea_level) = _parse_dsf_rasters(bDEMS)
+    assert numpy.all(sea_level[patch] == DSF.SEA_FLOOR_MIN_M)

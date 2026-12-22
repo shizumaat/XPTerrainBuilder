@@ -787,6 +787,28 @@ def _measured_band(tile):
         band_vrt, tile.lat, tile.lon, DSF_RASTER_POSTS)
 
 
+# X-Plane's own Global Scenery floors its sea_level raster at -50 m: the
+# water shader shows no seabed deeper than that, so deeper measured
+# depths add nothing visible (LPPT +38-010 carried -1630 m, issue 2473).
+SEA_FLOOR_MIN_M = -50
+
+
+def _write_measured_sea_floor(sea_level, elevation, measured):
+    """Write measured depths into ``sea_level`` in place: each wet post
+    takes ``min(measured, elevation - 2)``, floored at SEA_FLOOR_MIN_M."""
+    valid_water = (measured > -32000.0) & (measured <= 0.0)
+    sea_level[valid_water] = numpy.clip(
+        numpy.round(
+            numpy.minimum(
+                measured[valid_water],
+                (elevation[valid_water] - 2).astype(numpy.float32),
+            )
+        ),
+        SEA_FLOOR_MIN_M,
+        32767,
+    ).astype(numpy.int16)
+
+
 def synthesize_elevation_and_bathymetry_data(tile):
     """Build the DSF ``elevation`` + ``sea_level`` rasters from scratch.
 
@@ -810,17 +832,7 @@ def synthesize_elevation_and_bathymetry_data(tile):
     )
     sea_level = (elevation - 2).astype(numpy.int16)
     if measured is not None:
-        valid_water = (measured > -32000.0) & (measured <= 0.0)
-        sea_level[valid_water] = numpy.clip(
-            numpy.round(
-                numpy.minimum(
-                    measured[valid_water],
-                    (elevation[valid_water] - 2).astype(numpy.float32),
-                )
-            ),
-            -32768,
-            32767,
-        ).astype(numpy.int16)
+        _write_measured_sea_floor(sea_level, elevation, measured)
     bDEMN = b"elevation\0sea_level\0"
     bDEMS = _raster_sub_atoms(elevation) + _raster_sub_atoms(sea_level)
     return (bDEMN, bDEMS)
@@ -837,17 +849,7 @@ def splice_measured_bathymetry(tile, bDEMN, bDEMS):
         return (bDEMN, bDEMS)
 
     def measured_over_the_sea(elevation, sea_level):
-        valid_water = (measured > -32000.0) & (measured <= 0.0)
-        sea_level[valid_water] = numpy.clip(
-            numpy.round(
-                numpy.minimum(
-                    measured[valid_water],
-                    (elevation[valid_water] - 2).astype(numpy.float32),
-                )
-            ),
-            -32768,
-            32767,
-        ).astype(numpy.int16)
+        _write_measured_sea_floor(sea_level, elevation, measured)
         UI.vprint(
             1,
             "     Splicing measured bathymetry into the donor"

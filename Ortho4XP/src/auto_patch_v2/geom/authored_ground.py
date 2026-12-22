@@ -287,13 +287,13 @@ class Placed(_t.NamedTuple):
     foot: float
     size: float
     #: where that lowest point is, and how far over his ground there he stood
-    #: it (nan: he shaped none)
+    #: it (he shaped none: over the level he placed the model at; nan: ``fixed``)
     foot_xy: tuple[float, float]
     over: float
     fixed: bool
     #: the height over our ground the pack places it at (0: ``fixed``)
     agl: float
-    #: how ``z`` was found: ``fixed``, ``his ground``, ``fit``
+    #: how ``z`` was found: ``fixed``, ``his ground``, ``drawn with``, ``his level``
     how: str
     group: int
 
@@ -338,7 +338,7 @@ class Ground:
     #: the runway, ours inside his ground too (``planar/author_pads``)
     ours: _t.Any = None
     #: the models that move with a structure, the places they touch at, and the
-    #: models of unknown height that meet one (``airport/authored_links.Placed``,
+    #: models near others whose height nothing says (``airport/authored_links.Placed``,
     #: ``Tie``)
     placed: tuple[Placed, ...] = ()
     ties: tuple[Tie, ...] = ()
@@ -533,6 +533,18 @@ class Ground:
         """The structures with a height: each has one shift."""
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
                             | {p.group for p in self.placed}))
+
+    def unstated(self) -> dict[int, float]:
+        """The structures with no height of his at all: no ground of the file,
+        and only models whose height was found (:attr:`Placed.how`); per one how
+        far apart the levels its models were placed over are (m)."""
+        his = {s.structure for s in self.ground() if s.n not in self.added} | {
+            p.group for p in self.placed if p.how in ("fixed", "his ground")}
+        over: dict[int, list[float]] = {}
+        for p in self.placed:
+            if p.group not in his:
+                over.setdefault(p.group, []).append(p.z - p.agl)
+        return {k: max(v) - min(v) for k, v in over.items()}
 
     @property
     def plan(self):

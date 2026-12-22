@@ -691,6 +691,26 @@ def test_a_model_alone_stands_on_the_ground_it_stood_on():
     assert fit[2] == pytest.approx(0.2)
 
 
+def test_a_group_whose_heights_were_only_found_goes_where_the_survey_says():
+    """The survey 5 m over the height of a model: one he fixed there, with no
+    second witness, moves as the rest; one whose height was only found states
+    nothing against the survey, and stands on it."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints.authored_ground import _seated
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+    from auto_patch_v2.law import Law
+    pad = Shape("pad", 0, 0, tuple(shapely.box(0, 0, 50, 50).exterior.coords[:-1]), (10.0,) * 4)
+    g = Ground("", "", "", (pad,), {}, outlines=(), placed=tuple(
+        Placed("d", (k,), "fence.obj", 0.0, 0.0, (200.0, 0.0), 10.0, 0.0, 20.0, (200.0, 0.0),
+               0.0, how == "fixed", 0.0, how, k)
+        for k, how in ((1, "fixed"), (2, "his level"))))
+    dem = N(z_many=lambda x, y: 10.2 + 4.8 * (np.asarray(x) > 100.0))
+    fit, kept = _seated(g, Law.for_airport(ICAO), N(dem=dem))
+    assert fit[1] == pytest.approx(0.2) and fit[2] == pytest.approx(5.0)
+    assert [k for k, *_r in kept] == [1]
+
+
 def test_a_vertex_beside_a_steep_strip_reads_the_strips_own_height():
     """A vertex the map's grid moved 4 cm off a narrow strip whose height runs
     steeply: the pin is the height at the strip's nearest point, not its

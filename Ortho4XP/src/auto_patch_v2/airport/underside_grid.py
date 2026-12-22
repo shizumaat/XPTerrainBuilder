@@ -22,7 +22,7 @@ from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components
 
 from ..geom.authored_ground import Ground, Shape
-from ..geom.parts import polygon_parts_with_area
+from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
@@ -77,12 +77,16 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
     hangars and garages 1.5 km apart, 8 m under their ground).  A patch's level
-    is the one a model of it moves at with a group (``airport/authored_links``),
-    else his ground within ``reach`` (the object pad) of its faces at the level."""
+    is the one a model of it moves at with a group (``airport/authored_links``;
+    with two it is parted, :func:`_by_level`; a group on one level that has no
+    height of his says none), else his ground within ``reach``
+    (the object pad) of its faces at the level."""
     own = ground.plan
     shapely.prepare(own)
+    free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
     pts, origins, of, held = _placed(pack_root, texts, own, to_xy, {
-        (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed for r in p.rows})
+        (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed and p.group not in free
+        for r in p.rows})
     if not len(pts):
         return ()
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
@@ -97,6 +101,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     lab, n = ndimage.label(stands, np.ones((3, 3)))
     fl = on & (pts[:, 3] == _UP)
     lab, n = _one_plan(lab, n, of[fl], i[fl], j[fl])
+    lab, n = _by_level(lab, n, _levels(held)[of], on, pts[:, 2], i, j)
     # each model belongs to the patch most of it stands on, one that stands on
     # none (a deck, a track) to itself
     home = n + 1 + np.arange(len(origins))
@@ -151,6 +156,49 @@ def _one_plan(lab: np.ndarray, n: int, of, i, j) -> tuple[np.ndarray, int]:
     to = np.zeros(n + 1, int)
     to[1:] = np.unique(one[1:], return_inverse=True)[1].ravel() + 1
     return to[lab], int(to.max())
+
+
+def _levels(held: np.ndarray) -> np.ndarray:
+    """Per model of ``held`` (level, structure) the number of its level: the
+    models of one structure at one height share it; 0: no level of its own."""
+    out = np.zeros(len(held), int)
+    known = np.flatnonzero(np.isfinite(held[:, 0]))
+    if len(known):
+        known = known[np.lexsort(held[known].T)]
+        z, whose = held[known].T
+        out[known] = 1 + np.cumsum(np.r_[0, (np.diff(whose) != 0) | (np.diff(z) > ON_LEVEL_M)])
+    return out
+
+
+def _by_level(lab: np.ndarray, n: int, level, on, z, i, j) -> tuple[np.ndarray, int]:
+    """``(lab, n)`` with a patch that models of two known levels stand on
+    parted between them, each cell to the one of them drawn lowest over it,
+    else to the nearest: a site on two levels has a pad on each (MEASURED KPHX:
+    Terminal 4's piers stood 5.6 m over the one pad they shared with the
+    garages on the road level under them).  Per point its model's
+    ``level`` (0: none), whether it is ``on`` it, ``z`` over it, its cell ``i, j``."""
+    many = int(level.max(initial=0)) + 1
+    known = level > 0
+    level, on, i, j = level[known], on[known], i[known], j[known]
+    pair = lab[i, j].astype(np.int64) * many + level
+    stand = np.unique(pair[on])
+    patch, count = np.unique(stand // many, return_counts=True)
+    parted = patch[(patch > 0) & (count > 1)]
+    at = np.flatnonzero(np.isin(pair, stand) & np.isin(pair // many, parted))
+    at = at[np.argsort(-np.abs(z[known][at]), kind="stable")]       # (the lowest comes last)
+    whose = np.zeros(lab.shape, int)
+    whose[i[at], j[at]] = level[at]
+    boxes = ndimage.find_objects(lab)
+    for k in parted:
+        box = boxes[k - 1]
+        here = lab[box] == k
+        near = ndimage.distance_transform_edt(~(here & (whose[box] > 0)), return_distances=False,
+                                              return_indices=True)
+        own = whose[box][tuple(near)]
+        for q in np.unique(own[here])[1:]:
+            n += 1
+            lab[box][here & (own == q)] = n
+    return lab, n
 
 
 def _held_down(p: np.ndarray, i, j, size, level: np.ndarray) -> np.ndarray:
@@ -228,7 +276,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                    if len(a.origins) and (a.level is not None or a.stands.area >= LEAST_M2)),
                   key=lambda k: -areas[k].stands.area)
     plans = shapely.STRtree([areas[k].stands for k in keep])
-    laid = shapely.Polygon()
+    laid = level_pads = shapely.Polygon()
     new: list[Shape] = []
     pads: list[dict] = []
     for k in [*keep, *sorted(set(range(len(areas))) - set(keep))]:
@@ -244,9 +292,9 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         def add(kind: str, q, h: "float | None", of: int = of) -> list[int]:
             nonlocal n
             out = []
-            for p in polygon_parts_with_area(q):
-                if p.area < _SPECK_M2:
-                    continue
+            # (a court of a pad at a level may be another pad's ground)
+            for p in (hole_free_parts if kind == "pad" and h is not None
+                      else polygon_parts_with_area)(q, _SPECK_M2):
                 pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
                 n += 1
                 out.append(n)
@@ -256,6 +304,9 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         if k in keep:
             plan, disc, inside = _discs(a, k, keep, plans, laid)
             laid = shapely.union(laid, disc)
+            if a.level is not None:                 # (the larger pad's edge, where two meet)
+                plan = shapely.difference(plan, level_pads)
+                level_pads = shapely.union(level_pads, plan)
             parts = add("pad", plan, None if a.level is None else level)
             c = (a.stands if not a.stands.is_empty else plan).representative_point()
             pads.extend([{"n": parts,

@@ -362,8 +362,9 @@ def _open_edges(floors, knife, held, dem, law, notes: list[str]) -> list[ObjectF
     of ours under a road it draws, where the file has no wall and only open
     ground lies beyond (outside all the cells and walls, ``held``), stated as
     the crest of a ``planar/pit_bank``: from there the ground goes to the
-    survey as far out as he blends it, never steeper than the bank slope.  An edge within ``[tunnel.object]
-    shell_rim_ground_m`` of the survey is on it already.  A structure's shift is
+    survey as far out as he blends it, never steeper than the bank slope.  An
+    edge within ``[tunnel.object] shell_rim_ground_m`` of the survey is on it
+    already.  A structure's shift is
     found after the map is cut: a bank is as wide as the rise as drawn asks,
     its crest and its toe are pinned after the shift."""
     from ..airport.dem import dem_z_many

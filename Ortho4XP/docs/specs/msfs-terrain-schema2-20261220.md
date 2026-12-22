@@ -395,3 +395,6 @@ are pinned, by ref, whatever the role.
   or a stand reaches. An apron page beyond it is groundside; a mapped road runs across it (`gap_carve.led`).
 - **Links** (`Ground.links`): per ramp, road, lot and bank the shapes at its low and high end and its cap,
   the larger of its role's cap and its own built grade; per pair of levels with a wall between them, the wall.
+- **Refuted, deleted**: keeping a cut because a model with no outline in the file stands on it. The model then
+  took its level from the top of his sloping cut (KPHX 33.43457,-111.9981: 3,340 m2 of pads under 22 models
+  went from 338.2 to 342.6 m, the apron beside them at 338). Such a cut is dropped today.

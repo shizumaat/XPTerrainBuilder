@@ -187,9 +187,10 @@ def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[i
     included -- inside the author's ground the author wins (owner 2026-12-20,
     RULINGS 2026-12-20b) -- but a runway's, which keeps its own law, and the
     airside pavement of :func:`_under_decks` (``under``: a deck's top, met
-    through its contacts, and what lies off his objects); one per vertex two faces share.  Under a deck no floor of
-    the file meets, and under a road it draws, the height is a ceiling: the
-    ground stays where it is already lower."""
+    through its contacts, and what lies off his objects); one per vertex two
+    faces share.  Under a deck no floor of the file meets, and under a road it
+    draws, the height is a ceiling: the ground stays where it is already
+    lower."""
     rows: list[Row] = []
     for v, z in zip(ids, zs.tolist(), strict=True):
         vx = planar.vertices[v]

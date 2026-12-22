@@ -9,7 +9,6 @@ datum_lat/lon``, else the runway-end mean) and the identity precision is
 from __future__ import annotations
 
 import dataclasses as _dc
-import functools as _functools
 import logging
 import math
 import os
@@ -842,26 +841,20 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         # then his ground at his standing objects (2026-12-21d)
         _pad = law.tables.structures.building_pad
         drawn = _authored.named(ground, dem, osm_ways, law)
-        cut = _functools.partial(
-            _authored.at_standing_objects, drawn, float(_pad.author_object_pad_m),
+        ground, held = _authored.at_standing_objects(
+            drawn, float(_pad.author_object_pad_m),
             float(law.tables.structures.tunnel.object.wall_sample_m),
             float(_pad.author_furniture_m),
             _authored.outline_rises(drawn, sel.root, texts, to_xy), osm_ways)
-        ground, held = cut()
-        if drawn.outlines is not None:
-            # models he shaped no ground for (owner RULINGS 2026-12-21c); one
-            # that stands on a cut or a ramp of his keeps it
-            under = _functools.partial(_undersides.undersides_of, sel.root, texts.values(),
-                                       to_xy=to_xy, reach=float(_pad.author_object_pad_m))
-            areas = under(ground)
-            more, held = cut([a.stands for a in areas])
-            if more.shapes != ground.shapes:
-                ground, areas = more, under(more)
         ground = _authored.walled(ground, drawn, dem, law)
         for line in filter(None, (held, _authored.shapes_line(ground, law))):
             print(f"[authored-ground] {icao}: {line}")
     if ground is not None and ground.outlines is not None:
-        # a pad of ours under them, and what our ground stays under there
+        # models he shaped no ground for: a pad of ours under them, and what
+        # our ground stays under there (owner RULINGS 2026-12-21c)
+        areas = _undersides.undersides_of(
+            sel.root, texts.values(), ground, to_xy,
+            float(_pad.author_object_pad_m))
         ground = _undersides.with_pads(ground, areas, dem)
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),

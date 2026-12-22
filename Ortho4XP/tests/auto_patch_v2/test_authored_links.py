@@ -87,6 +87,15 @@ def test_ground_with_nothing_of_his_standing_on_it_is_ours(tmp_path):
     assert "authored_ground_no_object: 1 group(s) of his ground, 1600 m2" in lines[-1]
 
 
+def test_a_panel_placed_over_the_ground_stays_on_ours(tmp_path):
+    """A row of 3 m panels from the hall's wall out over our ground: small
+    things on the ground join nothing, whatever their height."""
+    got, _l, _t = world(tmp_path, [("hall", 10, 30, 100.0, True)] + [
+        ("panel", 30 + 2 * k, 25, 0.0, False) for k in range(9)],
+        hall=HALL, panel=[(0, 0, 2, 0.3, 3.0, "walls")])
+    assert [p.name for p in got.placed] == ["hall.obj"] and got.ties == ()
+
+
 def test_one_model_on_two_islands_makes_one_group(tmp_path):
     long = [(0, 0, 100, 5, 9.0, "walls")]
     got, _l, _t = world(tmp_path, [("long", 10, 30, 100.0, True)],

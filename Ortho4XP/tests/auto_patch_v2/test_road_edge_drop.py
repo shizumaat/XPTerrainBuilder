@@ -71,15 +71,15 @@ def test_r1_a_candidate_is_a_road_only_where_it_is_welded_to_a_pad():
     def run(pads, dem):
         ev = types.SimpleNamespace(pads=pads, runway_polys=[])
         ap = types.SimpleNamespace(dem=dem)
-        return S._network_strips([rec], [0], polys, ev, ap, law)[0]
+        return S._network_strips([rec], [0], polys, ev, ap, RULES, law)[0]
     flat = _Dem(lambda x, y: 90.0)
     got = run([("building1", box(400, 18, 500, 80))], flat)
     assert got.cls == "strip" and got.network_strip and "building1" in got.reason
     assert run([("building1", box(400, 30, 500, 80))], flat).cls == "lot"     # gapped
     hill = _Dem(lambda x, y: 90.0 if y < 18.0 else 100.0)
     assert run([("building1", box(400, 18, 500, 80))], hill).cls == "lot"     # held
-    assert S._network_strips([rec], [0], polys, types.SimpleNamespace(pads=[]),
-                             types.SimpleNamespace(dem=flat), law)[0].cls == "lot"
+    assert S._network_strips([rec], [0], polys, types.SimpleNamespace(pads=[], runway_polys=[]),
+                             types.SimpleNamespace(dem=flat), RULES, law)[0].cls == "lot"
 
 
 class _Dem:

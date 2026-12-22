@@ -729,3 +729,91 @@ def test_a_default_road_stands_as_the_lot_and_grades_as_a_road(law):
     pm2, _s = planar_build(_lot_airport(), classify(_lot_airport(), law), law)
     lot2 = [f for f in pm2.faces.values() if f.ref == "lot"]
     assert lot2 and all(f.role == "parking_lot" and not f.default_road for f in lot2)
+
+
+# ── one shape per connected fact (owner 2026-12-22T20:42Z) ──────────────
+
+def _sources(a, law):
+    rules = load_rules()
+    ev = build_evidence(a, rules, law.tables.structures.building_pad.min_area_m2)
+    recs, cut = classify_sources(a, ev, rules, law)
+    return {r.id: r for r in recs}, cut
+
+
+def _coloured_lot():
+    """The lot of ``_lot_airport`` drawn as two pages in two colours, one of
+    them twice."""
+    a = _lot_airport()
+    lot = next(p for p in a.pavements if p.id == "lot")
+    south = _dc.replace(lot, id="pav901", outer=_rect(-400.0, 200.0, -340.0, 245.0))
+    north = _dc.replace(lot, id="pav902", outer=_rect(-400.0, 245.0, -340.0, 280.0))
+    return _dc.replace(a, pavements=tuple(p for p in a.pavements if p.id != "lot")
+                       + (south, north, _dc.replace(north, id="pav903")))
+
+
+def test_the_colour_joint_of_a_lot_cuts_nothing(law):
+    a = _coloured_lot()
+    recs, cut = _sources(a, law)
+    assert {recs[i].cls for i in ("pav901", "pav902", "pav903")} == {"lot"}
+    assert [i for i in cut if i != "strip"] == ["pav901"]
+    assert cut["pav901"].area == pytest.approx(60.0 * 80.0)
+    lots = [c for c in _cells(classify(a, law, load_rules())) if c[0] == "parking_lot"]
+    assert [c[1] for c in lots] == ["pav901"]
+
+
+def test_a_page_set_by_hand_keeps_its_own_outline(law):
+    a = _dc.replace(_coloured_lot(), role_overrides=(("pav902", "apron"),))
+    _recs, cut = _sources(a, law)
+    assert cut["pav902"].area == pytest.approx(60.0 * 35.0)
+    assert cut["pav901"].area == pytest.approx(60.0 * 45.0)     # the rest, claimed once
+    cells = _cells(classify(a, law, load_rules()))
+    assert {c[0] for c in cells if c[1] == "pav902"} == {"apron"}
+
+
+def test_an_apron_name_on_the_taxiways_tells_nothing(law):
+    """The editor's default word on every page: the taxi network runs on
+    "aprons", so the word is dropped; named on the lot alone, it stands."""
+    a = _lot_airport()
+    everywhere = _dc.replace(a, pavements=tuple(
+        _dc.replace(p, description="Apron") for p in a.pavements))
+    recs, _cut = _sources(everywhere, law)
+    assert {r.description for r in recs.values()} == {""}
+    assert recs["lot"].cls == "lot"
+    alone = _dc.replace(a, pavements=tuple(
+        _dc.replace(p, description="Apron") if p.id == "lot" else p for p in a.pavements))
+    assert _sources(alone, law)[0]["lot"].description == "Apron"
+
+
+def test_a_narrow_page_a_network_road_runs_through_is_that_road(law):
+    a = _synthetic(gate=True)
+    page = Pavement("pav910", Surface.ASPHALT, _rect(-404.0, 80.0, -396.0, 280.0), ())
+    road = _way(1, [(-400.0, 60.0), (-400.0, 300.0)], highway="tertiary")
+    recs, cut = _sources(_dc.replace(a, pavements=a.pavements + (page,),
+                                     osm_ways=a.osm_ways + (road,)), law)
+    assert recs["pav910"].network_strip and "pav910" in cut, recs["pav910"]
+
+
+def test_a_colour_patch_in_a_stand_apron_is_that_apron():
+    """A slab in an apron that one road's end touches: no fact of its own.
+    A mapped road running through it is one."""
+    from types import SimpleNamespace
+
+    from auto_patch_v2.classify.sources import SourceRecord, _colour_patches
+    rules = load_rules()
+    apron = Polygon(_rect(0, 0, 200, 200), [_rect(80, 80, 120, 120)])
+    slab = Polygon(_rect(80, 80, 120, 120))
+
+    def rec(sid, cls, **kw):
+        base = dict.fromkeys((f.name for f in _dc.fields(SourceRecord)), 0)
+        return SourceRecord(**{**base, "id": sid, "cls": cls, "reason": "", "lot_evidence": "",
+                               "description": "", **kw})
+
+    def verdict(**kw):
+        out = _colour_patches([rec("a", "open", startups=2), rec("s", "lot", **kw)],
+                              {"a": apron, "s": slab}, set(),
+                              SimpleNamespace(runway_union=Polygon()), rules)
+        return out[1].cls
+    assert verdict(road_reach=1) == "open"
+    assert verdict(road_reach=1, osm_road_m=40.0) == "lot"
+    assert verdict(road_reach=3) == "lot"
+    assert verdict(road_reach=1, lot_evidence="E1") == "lot"

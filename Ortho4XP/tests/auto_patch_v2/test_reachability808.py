@@ -75,6 +75,21 @@ def test_a_street_drawn_on_the_apron_page_is_no_apron_however_many_pages(law):
     # an apron in two parts either side of the street stays apron, unmarked
     final = _final()
     unreachable_aprons(final, [], law, load_rules(),
-                       ground=box(0.0, 0.0, 180.0, 125.0).union(box(220.0, 0.0, 400.0, 125.0)))
+                       ground=TAXI.union(box(0.0, 0.0, 180.0, 125.0)).union(
+                           box(220.0, 0.0, 400.0, 125.0)))
     assert sorted((f[0] == "apron", "#beyond" in f[1]) for f in final[1:]) == [
         (False, True), (True, False), (True, False)]
+
+
+def test_a_taxiway_page_ends_where_aircraft_do(law):
+    """A route along one edge of a page makes all of it taxiway; the part
+    beyond the aircraft's ground is no taxiway, as it is no apron."""
+    page = box(0.0, 125.0, 200.0, 325.0)
+    final = _final(("page", page))
+    final[-1][0], final[-1][3] = "junction", "C"
+    unreachable_aprons(final, [], law, load_rules(), ground=box(-10.0, -100.0, 400.0, 175.0))
+    parts = {f[1]: f for f in final if f[1].startswith("page")}
+    assert parts["page"][0] == "junction" and parts["page"][3] == "C"
+    assert parts["page"][2].area == pytest.approx(200.0 * 50.0, rel=0.02)
+    beyond = parts["page#beyond1"]
+    assert role_side(law, beyond[0]) == "groundside" and beyond[3] is None

@@ -54,7 +54,8 @@ from shapely.strtree import STRtree
 from ..airport.deck_signature import is_bridge_way
 from ..model.airport import Airport
 from ..model.helipad import helipad_rings, is_helipad_ref
-from .evidence import Evidence, apron_named, is_library_path, polygon_parts, taxi_name_match
+from .evidence import (Evidence, apron_named, is_library_path, polygon_parts,
+                       runway_rectangle, taxi_name_match)
 from .lot_evidence import mapped_evidence
 from .rules import Rules
 
@@ -152,11 +153,11 @@ def taxi_routes(airport: Airport) -> MultiLineString:
 
 def aircraft_ground(airport: Airport, law):
     """Where a pack ships its ground and the map draws the airport's aprons:
-    them, and outside them what lies within a stand's reach of a taxi route or
-    a stand; ``None`` else.  A pavement page that runs on past the terminal into
-    its car parks and roads is apron only there (owner RULINGS 2026-12-22b;
-    MEASURED KMRY: the reach read round the routes ON the drawn apron as well
-    took 35,260 m2 of street and car park at the terminal)."""
+    them, and outside them what lies within a stand's reach of a taxi route, a
+    stand or a runway; ``None`` else.  A pavement page that runs on past the
+    terminal into its car parks and roads is apron or taxiway only there (owner
+    RULINGS 2026-12-22b; MEASURED KMRY: the reach read round the routes ON the
+    drawn apron as well took 35,260 m2 of street and car park at the terminal)."""
     drawn = apron_union(airport)
     if getattr(getattr(airport, "authored_ground", None), "outlines", None) is None \
             or drawn.is_empty:
@@ -166,7 +167,8 @@ def aircraft_ground(airport: Airport, law):
     return unary_union([
         drawn.buffer(float(by.author_object_pad_m)),
         *(g.buffer(float(by.author_apron_reach_m))
-          for g in (taxi_routes(airport).difference(drawn), *stands))])
+          for g in (taxi_routes(airport).difference(drawn), *stands,
+                    *(runway_rectangle(rw) for rw in airport.runways)))])
 
 
 def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
@@ -194,9 +196,8 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
     apron_u = apron_union(airport)
     rails = _rail_lines(airport, rules)
     rail_tree = STRtree(rails) if rails else None
-    desc = {p.id: p.description for p in airport.pavements}
+    desc = _telling_names(airport, ev, rules)
     out: list[SourceRecord] = []
-    cut: dict[str, Polygon] = {}
     cands: list[int] = []
     polys = dict(ev.pavement_polys)
     for sid, poly in ev.pavement_polys:
@@ -222,11 +223,93 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
         if candidate:
             cands.append(len(out) - 1)
     if cands and law is not None:
-        out = _network_strips(out, cands, polys, ev, airport, law)
-    for rec in out:
-        if rec.cls in ("strip", "lot"):
-            cut[rec.id] = polys[rec.id]
-    return out, cut
+        out = _network_strips(out, cands, polys, ev, airport, rules, law)
+    hand = {i for i, _role in airport.role_overrides}
+    alone = {rec.id for rec in out if _is_body(rec.id) or rec.id.split("#", 1)[0] in hand}
+    out = _colour_patches(out, polys, alone, ev, rules)
+    return _joined_facts(out, polys, alone, parking, rules)
+
+
+def _telling_names(airport: Airport, ev: Evidence, rules: Rules) -> dict[str, str]:
+    """Every page's description, WITHOUT an apron name that tells nothing:
+    where most of the authored taxi network runs on pages the author named an
+    apron, the word is the editor's default for pavement, not a fact about
+    any of them, and each reads as unnamed.  A library path's words stay."""
+    desc = {p.id: p.description for p in airport.pavements}
+    named = {i for i, d in desc.items() if apron_named(d, rules) and not is_library_path(d)}
+    routes = unary_union([c.line for c in ev.taxi_chains
+                          if any(n and not n.startswith("osm:") for n in c.names)])
+    aprons = unary_union([g for i, g in ev.pavement_polys if i.split("#", 1)[0] in named])
+    if routes.intersection(aprons).length > 0.5 * routes.length:
+        desc.update(dict.fromkeys(named, ""))
+    return desc
+
+
+def _colour_patches(recs: list[SourceRecord], polys: dict[str, Polygon], alone: set[str],
+                    ev: Evidence, rules: Rules) -> list[SourceRecord]:
+    """A strip or an unwitnessed lot that at most one road reaches, that no
+    MAPPED road runs through (under ``[lot] min_road_fraction`` of its half
+    perimeter; an apt.dat truck route over an apron is no such road) and most
+    of whose boundary lies on pavement aircraft use -- a page with a taxi
+    route, a stand or mapped apron, or a runway -- is a patch of colour in
+    that pavement: ``open``, and its outline cuts nothing."""
+    aircraft = [polys[r.id] for r in recs if r.cls == "open" and (
+        r.taxi_m >= rules.cells.min_shared_m or r.startups
+        or r.apron_cover >= rules.lot.apron_cover_fraction)]
+    aircraft += polygon_parts(ev.runway_union)
+    tree = STRtree(aircraft) if aircraft else None
+    tol = rules.cells.on_tol_m
+    out = []
+    for r in recs:
+        if tree is not None and r.cls in ("strip", "lot") and not r.lot_evidence \
+                and r.road_reach <= 1 and r.id not in alone:
+            edge = polys[r.id].boundary
+            if r.osm_road_m + r.network_through_m < rules.lot.min_road_fraction * 0.5 * edge.length:
+                near = tree.query(polys[r.id], predicate="dwithin", distance=tol)
+                on = edge.intersection(unary_union([aircraft[int(j)] for j in near]).buffer(tol))
+                if on.length > 0.5 * edge.length:
+                    r = _dc.replace(r, cls="open", reason="a colour patch in aircraft pavement: "
+                                    f"{on.length / edge.length:.0%} of its edge; was {r.reason}")
+        out.append(r)
+    return out
+
+
+def _joined_facts(recs: list[SourceRecord], polys: dict[str, Polygon], alone: set[str],
+                  parking, rules: Rules) -> tuple[list[SourceRecord], dict[str, Polygon]]:
+    """``(records, cut polygons)``: ONE SHAPE PER CONNECTED FACT (owner
+    2026-12-22T20:42Z: "Couldn't we just use the union?").  The pavement is
+    sliced as the union of all pages; the pages that carry a fact of their
+    own -- a strip along a network road, a strip along a road, a lot with a
+    parking witness, a lot only a road reaches -- are joined with the pages
+    of the same fact they touch or lie on, so the author's colour joints cut
+    nothing.  Where facts overlap the ground is claimed once, in that order.
+    A joined shape goes by its largest page; the pages of ``alone`` (set by
+    hand, an object's body) keep their own outline."""
+    cut = {r.id: polys[r.id] for r in recs if r.id in alone and r.cls in ("strip", "lot")}
+    facts: dict[str, list[SourceRecord]] = {
+        "network": [], "strip": [], "witnessed": [], "lot": []}
+    for r in recs:
+        if r.cls in ("strip", "lot") and r.id not in alone:
+            facts["network" if r.network_strip else
+                  "witnessed" if r.lot_evidence else r.cls].append(r)
+    by = {r.id: r for r in recs}
+    claimed = unary_union(list(cut.values()))
+    for members in facts.values():
+        if not members:
+            continue
+        shape = unary_union([polys[r.id] for r in members])
+        for part in polygon_parts(shape.difference(claimed)):
+            if part.area < rules.cells.min_area_m2:
+                continue
+            name = max(members, key=lambda r: polys[r.id].intersection(part).area).id
+            rec = by[name]
+            while name in cut:
+                name += "#j"
+            cut[name] = part
+            by[name] = _dc.replace(rec, id=name,
+                                   parking_cover=part.intersection(parking).area / part.area)
+        claimed = unary_union([claimed, shape])
+    return list(by.values()), cut
 
 
 def _rail_lines(airport: Airport, rules: Rules) -> list[LineString]:
@@ -325,7 +408,7 @@ def _network_evidence(rec: SourceRecord, poly: Polygon, tree: STRtree | None,
 
 def _network_strips(out: list[SourceRecord], cands: list[int],
                     polys: dict[str, Polygon], ev: Evidence, airport: Airport,
-                    law) -> list[SourceRecord]:
+                    rules: Rules, law) -> list[SourceRecord]:
     """R1 NARROWED (spec ``fill-step-at-road-kerb-spec.md`` §3; owner RULINGS
     2026-10-27i): A CANDIDATE PAGE THAT REACHES A HIGH TERMINAL IS ITS
     NETWORK ROAD — re-kinded a road strip only where it is WELDED to a
@@ -336,27 +419,30 @@ def _network_strips(out: list[SourceRecord], cands: list[int],
     pad's fill and its road stays a lot (27i).  The strip's stations are
     then its network way (``roles.classify``).  MEASURED HECA ``dsf:pol10``:
     its outline overlaps ``building5``'s footprint by 495 m2, and the pair is
-    HELD (the knife stands it 0.95 m off) — no weld, no re-kind."""
+    HELD (the knife stands it 0.95 m off) — no weld, no re-kind.  A page at
+    most ``[lot] narrow_road_width_m`` wide is no lot: with the network road
+    running through it, it is that road, welded or not (04j's narrow rung)."""
     from .pad_touch import source_weld_partners
-    if not ev.pads:
-        return out
     r = float(law.tables.emit.design.pad_frontage_m)
     air = [p for _rw, p in ev.runway_polys] + [polys[x.id] for x in out if x.cls == "open"]
     airside = unary_union(air).buffer(r) if air else None
     dem = getattr(airport, "dem", None)
-    tree = STRtree([q for _ref, q in ev.pads])
+    tree = STRtree([q for _ref, q in ev.pads]) if ev.pads else None
     out = list(out)
     for k in cands:
         rec = out[k]
         poly = polys[rec.id]
-        near = [ev.pads[int(j)] for j in tree.query(poly, predicate="dwithin", distance=r)]
+        near = [ev.pads[int(j)] for j in tree.query(poly, predicate="dwithin", distance=r)] \
+            if tree is not None else []
         welded = source_weld_partners(poly, near, airside, dem, law) if near else []
-        if not welded:
+        if welded:
+            why = f"welded to {', '.join(sorted(welded))} (2026-10-20d R1, spec fill-step §3)"
+        elif rec.width_m <= rules.lot.narrow_road_width_m:
+            why = f"narrow {rules.lot.narrow_road_width_m:g}"
+        else:
             continue
         out[k] = _dc.replace(rec, cls="strip", network_strip=True, reason=(
-            f"network road {rec.network_through_m:.0f} m through, width "
-            f"{rec.width_m:.1f} m, welded to {', '.join(sorted(welded))} "
-            f"(2026-10-20d R1, spec fill-step §3)"))
+            f"network road {rec.network_through_m:.0f} m through, width {rec.width_m:.1f} m, {why}"))
     return out
 
 

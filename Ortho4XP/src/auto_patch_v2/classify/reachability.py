@@ -303,8 +303,8 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     §27's access read reads it (a taxi or runway cell is a start), and
     ``letters`` the code letters of those taxi cells.  ``ground`` -- the only
     ground aircraft use (``sources.aircraft_ground``; ``None``: not stated) --
-    takes the aprons' parts beyond it off, where together they are
-    :data:`LEAST_LOT_M2` and more.  Returns the report counters."""
+    takes the aprons' and taxiways' parts beyond it off, where together they
+    are :data:`LEAST_LOT_M2` and more.  Returns the report counters."""
     from .open_default import unclassified_groundside_role
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0,
            "reach_sliced": 0, "reach_sliced_m2": 0.0}
@@ -374,7 +374,8 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
         out["reach_demoted_m2"] += float(face.area)
     final.extend(extra)
     grid = float(rules.cells.snap_grid_m)
-    slabs = [f for f in final if ground is not None and f[0] == "apron"]
+    used = _TAXI_ROLES | {"apron"}
+    slabs = [f for f in final if ground is not None and f[0] in used]
     # (measured across the pages: a street is drawn as many)
     beyond = unary_union([q for q in polygon_parts(unary_union(
         [valid_area(f[2].difference(ground)).buffer(weld) for f in slabs]))
@@ -390,7 +391,7 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
             rows.append([role, f[1], q, None, {**dict(f[4]), **evid, "kind": role}, *f[5:]])
         f[:] = rows[0]
         # (the mark says a lot: an apron's other parts do not carry it)
-        final.extend([r[0], f"{r[1]}{'#air' if r[0] == 'apron' else BEYOND}{k}", *r[2:]]
+        final.extend([r[0], f"{r[1]}{'#air' if r[0] in used else BEYOND}{k}", *r[2:]]
                      for k, r in enumerate(rows[1:], 1))
         out["reach_sliced"] += 1
         out["reach_sliced_m2"] += float(sum(q.area for q in lots))

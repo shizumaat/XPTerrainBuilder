@@ -45,7 +45,6 @@ import contextlib
 import hashlib
 import os
 import threading
-from typing import Iterable
 
 __all__ = [
     "INI_FILENAME",
@@ -59,7 +58,6 @@ __all__ = [
     "snapshot_memo",
     "custom_scenery_dir_for",
     "pack_state",
-    "filter_enabled",
     "names_above_global_airports",
     "load_order",
     "EARTH_NAV_DATA",
@@ -404,14 +402,6 @@ def pack_state(path: str | None) -> tuple[str, str]:
         return ("", "external")
     return (name, "disabled" if name in disabled_pack_names(custom)
             else "enabled")
-
-
-def filter_enabled(pack_names: Iterable[str],
-                   custom_scenery_dir: str) -> list[str]:
-    """``pack_names`` minus the disabled ones, order preserved."""
-    disabled = disabled_pack_names(custom_scenery_dir)
-    return [name for name in pack_names
-            if name not in disabled or name in NEVER_FILTERED]
 
 
 # ── filing new packs into the ini (#1729 follow-up) ──────────────────────

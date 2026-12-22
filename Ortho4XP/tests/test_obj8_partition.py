@@ -11,7 +11,6 @@ contact (4,453 torn abutments at KCLT).
 
 from __future__ import annotations
 
-import pytest
 
 from auto_patch import obj8_partition
 from auto_patch.obj8_partition import (
@@ -362,20 +361,6 @@ def test_split_leaves_untouched_groups_edgeless_for_the_caller():
     assert split_count == 0
     assert split_groups == groups
     assert edges_by_group == [None]
-
-
-def test_the_plain_split_wrapper_still_returns_two_values():
-    """``split_oversized_components`` keeps its shape for callers that
-    do not need the edges."""
-    vertices, triangles = _oversized_chain()
-    parts = weld_parts(vertices, triangles)
-    edges = contact_graph(vertices, parts, epsilon_metres=0.25)
-    groups = connected_structures(len(parts), edges)
-    plain = obj8_partition.split_oversized_components(
-        vertices, parts, groups, epsilon_metres=0.25)
-    with_edges = obj8_partition.split_oversized_components_with_edges(
-        vertices, parts, groups, epsilon_metres=0.25)
-    assert plain == with_edges[:2]
 
 
 # ---------------------------------------------------------------------------

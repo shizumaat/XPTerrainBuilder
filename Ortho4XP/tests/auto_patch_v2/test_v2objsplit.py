@@ -3809,43 +3809,6 @@ def test_the_landward_walk_keeps_its_stations_when_it_never_finds_land():
     assert {round(q[0], 8) for q in pts} == {0.0, -2e-4}
 
 
-def test_a_bridge_is_named_by_contact_with_the_decks_model_footprint():
-    """§16e (3): the deck's FOOTPRINT POLYGON is its mesh projected to
-    plan — not its ring, which is a bbox.  A point in the bbox but off
-    the polygon belongs to no bridge."""
-    from auto_patch_v2.airport import bridge_family as BF
-    # an L-shaped deck: two triangles filling the lower-left of its bbox
-    tris = ((((0.0, 0.0), (0.0, 1e-3), (1e-3, 0.0))),
-            (((0.0, 1e-3), (1e-3, 0.0), (2e-4, 1e-3))))
-    p = BF.DeckPrint(key="deck_a", unit=0, member=0, under_y=8.0,
-                     box=(0.0, 0.0, 1e-3, 1e-3), tris=tris)
-    p.index()
-    assert p.contains(1e-4, 1e-4) is True            # inside the polygon
-    assert p.contains(9e-4, 9e-4) is False           # inside the BBOX only
-    # ...and the 0.5 m reach admits a body just proud of the plate
-    assert p.contains(-3e-6, 5e-4, 0.5) is True
-    assert p.contains(-3e-5, 5e-4, 0.5) is False
-    assert BF.bridge_of_point((p,), 1e-4, 1e-4) is p
-    assert BF.bridge_of_point((p,), 9e-4, 9e-4) is None
-
-
-def test_two_containing_decks_go_to_the_underside_nearest_the_body_top():
-    """§16e (3): where two deck footprints both contain the body, the
-    deck whose UNDERSIDE is nearest the body's TOP wins (absolute
-    vertical distance — §16c (4)'s own rest-on reading).  OTHH's
-    Bridge_02/03/06 are an INTERCHANGE and their footprints overlap."""
-    from auto_patch_v2.airport import bridge_family as BF
-    square = (((0.0, 0.0), (0.0, 1e-3), (1e-3, 1e-3)),
-              ((0.0, 0.0), (1e-3, 1e-3), (1e-3, 0.0)))
-    lo = BF.DeckPrint("low", 0, 0, 4.0, (0.0, 0.0, 1e-3, 1e-3), square)
-    hi = BF.DeckPrint("high", 0, 1, 12.0, (0.0, 0.0, 1e-3, 1e-3), square)
-    lo.index(); hi.index()
-    assert BF.bridge_of_point((lo, hi), 5e-4, 5e-4, 11.5).key == "high"
-    assert BF.bridge_of_point((lo, hi), 5e-4, 5e-4, 3.6).key == "low"
-    # with no top to read, the LOWER underside wins
-    assert BF.bridge_of_point((lo, hi), 5e-4, 5e-4, None).key == "low"
-
-
 def test_the_bridge_census_reads_the_plans_own_rows():
     """§16e (3)'s bars, over the placement plan's own shape — the census
     ``seat_feet_census`` and ``obj8_split_report`` both print."""

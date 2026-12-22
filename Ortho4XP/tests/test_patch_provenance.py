@@ -13,9 +13,7 @@ These are fast, build-free unit tests -- no airport build, no DEM, no network.
 from __future__ import annotations
 
 import json
-import re
 import os
-import subprocess
 
 import pytest
 
@@ -104,15 +102,6 @@ def test_dem_provenance_empty_list_is_raw():
     assert P.dem_provenance_from_dem(dem)["raw"] is True
 
 
-def test_dem_label_and_log_line_raw_reads_as_warning():
-    prov = P.assemble_provenance("CYXY", {"insets": [], "raw": True})
-    assert P.dem_label(prov["dem"]) == "base RAW (no inset baked)"
-    line = P.format_log_line(prov)
-    assert "CYXY" in line
-    assert "RAW" in line
-    assert "WARNING" in line
-
-
 def test_dem_label_happy_path():
     dem = _FakeDem()
     dem.airport_inset_provenance = [
@@ -145,32 +134,6 @@ def _write_patch(tmp_path, prov):
     path = tmp_path / "TEST_auto.patch.osm"
     path.write_text(text, encoding="utf-8", newline="")
     return str(path)
-
-
-def test_reader_round_trip_happy(tmp_path):
-    dem = _FakeDem()
-    dem.airport_inset_provenance = [
-        {"icao": "CYXY", "provider": "HRDEM",
-         "source_ids": ["YT-Whitehorse 2019/1m"], "fetch_date": "2026-07-11"},
-    ]
-    prov = P.assemble_provenance(
-        "CYXY", P.dem_provenance_from_dem(dem, icao="CYXY"))
-    path = _write_patch(tmp_path, prov)
-    got = P.parse_patch_provenance(path)
-    assert got is not None
-    assert got["icao"] == "CYXY"
-    assert got["dem_raw"] is False
-    # The source_id had a space + slash -> percent-encoding must survive.
-    assert got["dem"] == "base+HRDEM(YT-Whitehorse 2019/1m)"
-    assert got["gates_total"] == str(prov["gates"]["total"])
-
-
-def test_reader_round_trip_raw(tmp_path):
-    prov = P.assemble_provenance("CYXY", {"insets": [], "raw": True})
-    path = _write_patch(tmp_path, prov)
-    got = P.parse_patch_provenance(path)
-    assert got["dem_raw"] is True
-    assert "RAW" in got["dem"]
 
 
 def test_reader_unstamped_patch_returns_none(tmp_path):
@@ -252,20 +215,6 @@ def test_inset_bake_provenance_entry_missing_sidecar(tmp_path):
     assert "source_ids" not in entry and "fetch_date" not in entry
 
 
-# ── the master gate ────────────────────────────────────────────────────────────
-def test_provenance_enabled_default_on(monkeypatch):
-    monkeypatch.delenv("O4_PATCH_PROVENANCE", raising=False)
-    assert P.provenance_enabled() is True
-    monkeypatch.setenv("O4_PATCH_PROVENANCE", "0")
-    assert P.provenance_enabled() is False
-
-
-def test_provenance_tags_are_quote_safe(tmp_path):
-    prov = P.assemble_provenance("CYXY", {"insets": [], "raw": True})
-    for value in P.provenance_tags(prov).values():
-        assert "'" not in value  # never breaks the single-quoted attribute
-
-
 # ── source label: frozen engines carry the version (2026-09-04) ───────────
 @pytest.fixture
 def unstamped_build(monkeypatch):
@@ -338,23 +287,6 @@ def test_patch_stamps_name_the_app_and_its_build_commit(stamped_build):
     assert P.stamp_free_root(root) == b"<osm version='0.6' o4_icao='CYXY'>"
 
 
-def test_log_line_frozen_engine_carries_version(monkeypatch, unstamped_build):
-    monkeypatch.setattr(P, "git_provenance",
-                        lambda cwd=None: {"sha": None, "dirty": None})
-    prov = P.assemble_provenance("CYXY", {"insets": [], "raw": False})
-    line = P.format_log_line(prov)
-    assert ("sha=absent app=1.0.454 version=" + P.engine_version()) in line
-
-
-def test_log_line_checkout_has_no_version_token(monkeypatch, unstamped_build):
-    monkeypatch.setattr(P, "git_provenance",
-                        lambda cwd=None: {"sha": "abc12345", "dirty": False})
-    line = P.format_log_line(
-        P.assemble_provenance("CYXY", {"insets": [], "raw": False}))
-    assert "sha=abc12345 app=1.0.454" in line
-    assert "version=" not in line
-
-
 def test_v2_provenance_line_shares_the_source_label(unstamped_build):
     from auto_patch import engine_v2
 
@@ -366,14 +298,3 @@ def test_v2_provenance_line_shares_the_source_label(unstamped_build):
     assert P.engine_version() in line
 
 
-def test_build_timestamp_honours_source_date_epoch(monkeypatch):
-    """#115: the ``built`` stamp is the one wall-clock byte on the <osm>
-    root; ``SOURCE_DATE_EPOCH`` pins it (UTC), garbage falls back live."""
-    from auto_patch import provenance as prov
-    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1790000000")
-    assert prov.build_timestamp() == "2026-09-21T14:13:20"
-    assert prov.assemble_provenance("KFAKE", None)["built"] == (
-        "2026-09-21T14:13:20")
-    monkeypatch.setenv("SOURCE_DATE_EPOCH", "not-a-number")
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d",
-                        prov.build_timestamp())

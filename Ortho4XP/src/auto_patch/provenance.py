@@ -57,14 +57,6 @@ from .selection import DEFAULT_MODE as _MODE_VALUED_KEYS
 from .selection import normalize_mode
 
 
-# Master gate for the whole feature.  ON by default (provenance should be on
-# for every production build); set ``O4_PATCH_PROVENANCE=0`` to suppress the
-# stamp + log line (used for the byte/audit A/B comparison).
-def provenance_enabled() -> bool:
-    """True when patch provenance stamping + logging is active (default ON)."""
-    return os.environ.get("O4_PATCH_PROVENANCE", "1") == "1"
-
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Facet 1 — source tree (git)
 # ──────────────────────────────────────────────────────────────────────────────
@@ -384,25 +376,6 @@ def dem_label(dem_meta: dict) -> str:
     return label
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Assembly + tag rendering
-# ──────────────────────────────────────────────────────────────────────────────
-def assemble_provenance(icao: str, dem_meta: dict | None) -> dict:
-    """Build the full provenance record for one airport patch.
-
-    ``dem_meta`` is the ``dem_provenance_from_dem`` result (or None → RAW).
-    """
-    if dem_meta is None:
-        dem_meta = {"insets": [], "raw": True}
-    return {
-        "icao": icao,
-        "git": git_provenance(),
-        "gates": gate_provenance(),
-        "dem": dem_meta,
-        "built": build_timestamp(),
-    }
-
-
 def build_timestamp() -> str:
     """The ``built`` stamp: whole-second ISO time, or the pinned clock.
 
@@ -429,40 +402,6 @@ def build_timestamp() -> str:
 def _quote(value: str) -> str:
     """Percent-encode a tag value so it never contains a quote/space/newline."""
     return urllib.parse.quote(str(value), safe="")
-
-
-def provenance_tags(prov: dict) -> dict:
-    """Render the provenance record as ``o4_provenance_*`` root-attribute tags.
-
-    Values are percent-encoded so the attribute string is always quote-safe,
-    mirroring the ``o4_apt_dat`` convention.  Keys are stable so the reader can
-    parse them back.  Absent facets are stamped explicitly (e.g. ``sha=absent``)
-    so the reader can tell "no git" from "old unstamped patch".
-    """
-    git = prov.get("git") or {}
-    gates = prov.get("gates") or {}
-    dem = prov.get("dem") or {}
-    tags: dict = {}
-    tags["o4_provenance_sha"] = _quote(git.get("sha") or "absent")
-    dirty = git.get("dirty")
-    tags["o4_provenance_dirty"] = (
-        "unknown" if dirty is None else ("true" if dirty else "false")
-    )
-    tags["o4_provenance_gates_on"] = _quote(",".join(gates.get("on", [])))
-    tags["o4_provenance_gates_nondefault"] = _quote(
-        ",".join(f"{n}={v}" for n, v in gates.get("nondefault", []))
-    )
-    tags["o4_provenance_gates_total"] = str(gates.get("total", 0))
-    tags["o4_provenance_dem_raw"] = "true" if dem.get("raw", True) else "false"
-    tags["o4_provenance_dem"] = _quote(dem_label(dem))
-    rings = rings_label(dem)
-    if rings:
-        # Additive, and only when there is something to say: a patch from
-        # a tile with no ring plan carries no such tag at all.
-        tags["o4_provenance_rings"] = _quote(rings)
-    tags["o4_provenance_built"] = _quote(prov.get("built") or "")
-    tags["o4_provenance_icao"] = _quote(prov.get("icao") or "")
-    return tags
 
 
 def app_version() -> str:
@@ -1306,18 +1245,6 @@ def engine_version() -> str:
         return str(getattr(O4_Version, "version", "") or "") or "absent"
     except Exception:
         return "absent"
-
-
-def freshness_mismatch(stamped: dict, live: dict) -> str | None:
-    """First stamp key whose stamped value is missing or differs, else None.
-
-    Fail-safe by construction: a key missing from EITHER side reports as a
-    mismatch, so an old-format patch, a patch written by a standalone tool, and
-    a gate that could not compute a live value all rebuild rather than being
-    compared as "both absent, therefore equal".
-    """
-    changed = freshness_mismatches(stamped, live)
-    return changed[0] if changed else None
 
 
 def freshness_mismatches(stamped: dict, live: dict) -> list[str]:

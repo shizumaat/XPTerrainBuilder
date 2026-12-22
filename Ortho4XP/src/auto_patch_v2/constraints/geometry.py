@@ -36,7 +36,7 @@ __all__ = [
     "rect_ring", "point_in_ring", "point_in_rect_ring", "project_to_chain",
     "chains_within", "rows_outside", "pairs_outside", "chords_outside",
     "TransectShape", "TransectAxis", "Transect", "walk_transects",
-    "polyline_length", "face_cover", "chords_covered", "chord_midpoints_hit",
+    "face_cover", "chords_covered", "chord_midpoints_hit",
 ]
 
 
@@ -212,10 +212,6 @@ def ring_vertex_ids(pm: PlanarMap, cycle: _t.Sequence[int]) -> list[int]:
     """The vertex ids of an edge cycle in walking order (first not
     repeated) — ``PlanarMap.ring_vertices``."""
     return list(pm.ring_vertices(cycle))
-
-
-def polyline_length(pts: _t.Sequence[XY]) -> float:
-    return sum(exact.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
 
 
 # ── axes ─────────────────────────────────────────────────────────────────

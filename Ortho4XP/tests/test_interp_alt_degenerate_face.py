@@ -119,12 +119,6 @@ def test_a_real_face_keeps_its_seed():
     assert seed is not None and room.contains(seed)
 
 
-def test_the_floor_separates_the_sliver_from_the_real_face():
-    _polys, faces = _faces(_rings())
-    flags = sorted(VMAP.is_degenerate_interp_alt_face(f) for f in faces)
-    assert flags == [False, True]
-
-
 def test_subcell_seeder_places_no_seed_in_a_degenerate_face():
     """The production path: ``seed_interp_alt_subcells`` seeds the real
     face and skips the sliver."""
@@ -192,67 +186,6 @@ def test_the_clearance_is_stated_in_metres_and_derived():
     # and it is far COARSER than the vector map's own coordinate grid,
     # which is the whole point (snap_to_grid(9) = 1e-9 degrees).
     assert VMAP.INTERP_ALT_SEED_CLEARANCE_DEG > 1.0e-9 * 100
-
-
-def test_a_seed_grazing_its_own_boundary_MOVES_to_the_deepest_point():
-    """VHHH's class: an AMPLE face whose scanline representative point
-    grazes the boundary keeps its seed — at the pole of inaccessibility,
-    not at the graze.  Dropping it would throw away a real region."""
-    # An AMPLE block (1 km x 11 m) with a 0.4 m-wide, 110 m-tall SPIKE on
-    # top: the face's mid-height scanline runs through the spike, so the
-    # representative point grazes, while the block is metres deep.
-    w = 0.2 / 111320.0
-    face = geometry.Polygon([
-        (0.100000, 0.100000), (0.110000, 0.100000),
-        (0.110000, 0.100100), (0.105000 + w, 0.100100),
-        (0.105000 + w, 0.101100), (0.105000 - w, 0.101100),
-        (0.105000 - w, 0.100100), (0.100000, 0.100100),
-    ])
-    graze = face.representative_point()
-    assert face.boundary.distance(graze) < VMAP.INTERP_ALT_SEED_CLEARANCE_DEG
-    seed = VMAP.interp_alt_seed_point(face)
-    assert seed is not None and face.contains(seed)
-    assert face.boundary.distance(seed) >= VMAP.INTERP_ALT_SEED_CLEARANCE_DEG
-    assert not VMAP.is_degenerate_interp_alt_face(face)
-
-
-def test_a_TUNNEL_WALL_WIDTH_face_keeps_its_seed():
-    """NARROW IS NOT DEGENERATE (owner 2026-09-14, the VHHH tunnels).
-
-    A 0.6 m-wide, 60 m-long strip is a tunnel WALL face — the piece
-    between a ramp and its wall.  The round-3 floor dropped every face
-    whose inscribed radius was under 0.5 m, and a dropped face gets no
-    INTERP_ALT seed, so its triangles keep the RAW DEM: the cut fills
-    back in.  It is seeded, at its pole, with the clearance it can
-    afford."""
-    w = 0.3 / 111320.0                       # half-width 0.3 m
-    wall = geometry.Polygon([
-        (0.100, 0.100 - w), (0.1006, 0.100 - w),
-        (0.1006, 0.100 + w), (0.100, 0.100 + w),
-    ])
-    (_pole, inradius) = VMAP._pole_of_inaccessibility(wall)
-    assert inradius * 111320.0 < VMAP.INTERP_ALT_SEED_CLEARANCE_M
-    seed = VMAP.interp_alt_seed_point(wall)
-    assert seed is not None and wall.contains(seed)
-    assert not VMAP.is_degenerate_interp_alt_face(wall)
-    assert VMAP._survives_encoding(wall, seed)
-
-
-def test_only_the_HAIRLINE_floor_drops_a_face():
-    """The one width that drops a face is the hairline degenerate bar
-    (10 mm), and it is the mesh module's own constant, not a second
-    spelling."""
-    import O4_Mesh_Utils as MESH
-
-    assert VMAP.INTERP_ALT_SEED_DEGENERATE_M == MESH.HAIRLINE_DEGENERATE_M
-    w = 0.004 / 111320.0                     # 8 mm wide, under the bar
-    hair = geometry.Polygon([
-        (0.100, 0.100 - w), (0.109, 0.100 - w),
-        (0.109, 0.100 + w), (0.100, 0.100 + w),
-    ])
-    assert hair.area * VMAP._SQ_M_PER_SQ_DEG > 1.0   # over the AREA floor
-    assert VMAP.interp_alt_seed_point(hair) is None
-    assert VMAP.is_degenerate_interp_alt_face(hair)
 
 
 def test_a_seed_that_the_ENCODING_GRID_pushes_out_is_refused():

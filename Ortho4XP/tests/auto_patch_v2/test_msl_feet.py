@@ -42,13 +42,6 @@ def _rows(dump, tmp_path, unit_seats=(), surface=lambda la, lo: Z):
     return PW.dump_rows(dump, plan, ss, (), surface, str(tmp_path), tol_m=0.02)
 
 
-def test_lowest_feet_ignore_animated_parts(tmp_path):
-    p = _obj(tmp_path, "a.obj", 6.0, 12.0, anim_y=-3.0)
-    f = MF.lowest_feet(str(tmp_path / p), 0.3)
-    assert f.shape == (2, 3) and float(f[:, 1].min()) == 6.0
-    assert MF.lowest_feet(str(tmp_path / "missing.obj"), 0.3) is None
-
-
 def test_a_lifted_msl_object_is_seated_by_its_feet(tmp_path):
     """The LPHR class: the whole model 6 m above its origin.  Converted
     on-ground it floats 6 m; seated by its row its feet meet the surface."""

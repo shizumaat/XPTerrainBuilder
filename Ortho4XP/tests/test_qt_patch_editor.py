@@ -102,49 +102,6 @@ def _loaded(doc, name="ZZZZ_auto.patch.osm", source="auto"):
                        path=os.path.join("/x", name), header={})
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
-def test_every_fixture_case_undoes_and_redoes(qapp, case):
-    doc0 = PE.PatchDoc.from_wire(case["doc"]["nodes"], case["doc"]["ways"])
-    model = PatchEditModel()
-    model.load(_loaded(doc0), doc0)
-    want = doc0
-    steps = 0
-    for op in case["ops"]:
-        want = PE.apply_op(want, op["op"], op["args"])
-        if model.perform(op["op"], lambda d, op=op: PE.apply_op(d, op["op"], op["args"])):
-            steps += 1
-    assert model.doc == want
-    assert model.unsaved_edits == model.undo_stack.count() == steps
-    while model.undo_stack.canUndo():
-        model.undo_stack.undo()
-    assert model.doc == doc0 and model.unsaved_edits == 0
-    while model.undo_stack.canRedo():
-        model.undo_stack.redo()
-    assert model.doc == want
-
-
-def test_move_and_merge_is_one_step_and_a_refused_edit_is_none(qapp):
-    case = next(c for c in CASES if c["name"] == "move_then_merge_is_the_release_while_snapped")
-    doc0 = PE.PatchDoc.from_wire(case["doc"]["nodes"], case["doc"]["ways"])
-    want = doc0
-    for op in case["ops"]:
-        want = PE.apply_op(want, op["op"], op["args"])
-    move, merge = (op["args"] for op in case["ops"])
-    model = PatchEditModel()
-    model.load(_loaded(doc0), doc0)
-    model.set_selection(move["ids"])
-    assert model.move_selection(move["ids"], move["dlat"], move["dlon"],
-                                (merge["source"], merge["target"]))
-    assert model.doc == want and model.undo_stack.count() == 1
-    assert merge["target"] in model.selection and merge["source"] not in model.selection
-    model.undo_stack.undo()
-    assert model.doc == doc0
-    # a refused edit (not an edge) changes nothing and says why
-    model.undo_stack.redo()
-    assert not model.insert_node(10**9, 10**9 + 1)
-    assert model.undo_stack.count() == 1 and model.edit_error
-
-
 def test_history_survives_a_save_and_counts_back_to_it(qapp):
     doc0 = PE.PatchDoc.from_wire(CASES[0]["doc"]["nodes"], CASES[0]["doc"]["ways"])
     model = PatchEditModel()

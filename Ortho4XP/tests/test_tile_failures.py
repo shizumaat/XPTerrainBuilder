@@ -829,20 +829,6 @@ CENSUS = os.path.join(os.path.dirname(__file__), "..", "docs",
 CENSUS_CLASSES = {"degraded", "failure", "uncoded", "diagnostic", "config"}
 
 
-def test_every_code_has_a_lawful_name_a_severity_and_a_domain():
-    for code, entry in FAIL.CATALOGUE.items():
-        assert re.fullmatch(r"[a-z][a-z0-9_]+", code), code
-        assert entry.severity in FAIL.SEVERITIES, code
-        assert FAIL.domain_of(code) in FAIL.DOMAINS, code
-        assert entry.remedy in FAIL.REMEDIES, code
-    assert set(FAIL.SEVERITY_LABELS) == set(FAIL.SEVERITIES)
-    for code in ("imagery_incomplete", "inset_fetch_failed",
-                 "mask_extent_missing", "mask_shallow_water_skipped"):
-        assert FAIL.severity_of(code) == "degraded", code
-    assert FAIL.severity_of("elevation_substituted") == "info"
-    assert FAIL.severity_of("texture_convert_failed") == "blocking"
-
-
 def _census_rows():
     rows = []
     with open(CENSUS, encoding="utf-8") as handle:

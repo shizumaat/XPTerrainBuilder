@@ -48,7 +48,7 @@ from o4_engine import patch_slice as _slice
 __all__ = ["Node", "Way", "PatchDoc", "move", "set_position", "set_alt",
            "offset_alt", "delete_nodes", "delete_ways", "insert_on_edge", "merge_nodes",
            "slice_shape", "add_shape", "rotate_ways", "duplicate_ways", "slice_way", "next_node_id",
-           "next_way_id", "set_way_tags", "apply_op"]
+           "next_way_id", "set_way_tags"]
 
 
 #: One node: ``(id, lat, lon, alt or None)`` — the §2 wire shape.
@@ -470,10 +470,3 @@ _OPS: dict[str, _t.Callable[..., PatchDoc]] = {
 }
 
 
-def apply_op(doc: PatchDoc, op: str, args: _t.Mapping[str, _t.Any]) -> PatchDoc:
-    """Apply one ``{op, args}`` record (the twin fixture's shape)."""
-    try:
-        fn = _OPS[op]
-    except KeyError:
-        raise ValueError(f"unknown edit operation {op!r}") from None
-    return fn(doc, **args)

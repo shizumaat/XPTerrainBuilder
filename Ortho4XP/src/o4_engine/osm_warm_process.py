@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import sys
 
-__all__ = ["InProcess", "WarmProcess", "open_runner", "warm_layer"]
+__all__ = ["WarmProcess", "open_runner", "warm_layer"]
 
 #: Seconds a layer's worker may go without answering (an Overpass layer
 #: waits out its server's queue and eight attempts: tens of minutes).
@@ -73,16 +73,6 @@ class WarmProcess:
 
     def close(self) -> None:
         self._process.close()
-
-
-class InProcess:
-    """:class:`WarmProcess`'s calls, run on the calling thread."""
-
-    def layer(self, lat: int, lon: int, build_dir: str, index: int) -> bool:
-        return warm_layer(lat, lon, build_dir, index)
-
-    def close(self) -> None:
-        pass
 
 
 def open_runner():

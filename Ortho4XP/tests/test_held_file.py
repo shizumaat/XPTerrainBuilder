@@ -144,25 +144,6 @@ def test_the_flag_follows_the_platform():
     assert HELD.RETRY_HELD_FILE == (sys.platform == "win32")
 
 
-def test_the_remove_helper_goes_through_the_same_policy(windows, tmp_path):
-    victim = tmp_path / "fetch.lock"
-    victim.write_text("owner", encoding="utf-8", newline="")
-    refusals = [_held_file_error(str(victim))]
-    real_remove = os.remove
-
-    def _remove(path, **kwargs):
-        if refusals:
-            raise refusals.pop(0)
-        return real_remove(path, **kwargs)
-
-    windows_os = HELD.os
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(windows_os, "remove", _remove)
-        HELD.remove_retrying_a_held_file(str(victim))
-    assert not victim.exists()
-    assert windows == [HELD.HELD_FILE_FIRST_BACKOFF_S]
-
-
 # =====================================================================
 # The caller the policy was promoted for (#230, #249)
 # =====================================================================

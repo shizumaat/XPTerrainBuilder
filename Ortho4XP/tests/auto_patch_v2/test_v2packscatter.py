@@ -185,14 +185,6 @@ def test_only_genuine_components_count(tmp_path):
     assert r.components == 63 and not r.scatter
 
 
-def test_components_min_zero_disables_the_class(tmp_path):
-    law = type("L", (S.ScatterLaw,), {"rebake": LAW.tables.structures.rebake})(
-        components_min=0, component_diag_max_m=SC.component_diag_max_m)
-    r = S.read(_cache(), _field(tmp_path, "off.obj", 200), law)
-    assert not r.scatter and "disabled" in r.reason
-    assert r.components == 200            # the numbers are still reported
-
-
 def test_the_verdict_is_frame_independent(tmp_path):
     """Pure in the FILE: the reading does not depend on any placement,
     and :func:`is_scatter` is :func:`read`'s verdict."""

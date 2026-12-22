@@ -38,10 +38,8 @@ remedy" knowledge, so no call site invents its own.
     difference is ``p``).
 """
 import numpy as np
-import shapely
-from shapely.errors import GEOSException
 
-__all__ = ["GeomSafeError", "min_rotated_rect", "safe_difference"]
+__all__ = ["GeomSafeError", "min_rotated_rect"]
 
 
 class GeomSafeError(RuntimeError):
@@ -73,39 +71,3 @@ def min_rotated_rect(geom):
         return geom.minimum_rotated_rectangle
 
 
-def safe_difference(a, b):
-    """``a.difference(b)``, CERTIFIED VALID.
-
-    The plain overlay is tried first and returned untouched whenever it
-    is empty or valid — so on every geometry GEOS handles correctly
-    (which is all but a handful) this function is
-    ``a.difference(b)`` and nothing else.  Only when GEOS returns an
-    invalid result (or raises) is the operation recomputed on the
-    ``_OVERLAY_RETRY_GRIDS`` precision grids, finest first.
-
-    Raises :class:`GeomSafeError` when no attempt yields a valid
-    result — this function never returns invalid geometry, and never
-    silently substitutes one of its arguments for the answer.
-    """
-    first_exc: GEOSException | None = None
-    try:
-        d = a.difference(b)
-        if d.is_empty or d.is_valid:
-            return d
-    except GEOSException as exc:
-        first_exc = exc
-    for grid in _OVERLAY_RETRY_GRIDS:
-        try:
-            r = shapely.set_precision(a, grid).difference(
-                shapely.set_precision(b, grid))
-        except GEOSException:
-            continue
-        if r.is_empty or r.is_valid:
-            return r
-    raise GeomSafeError(
-        "difference() yielded no valid result on any precision grid "
-        f"{_OVERLAY_RETRY_GRIDS}: a={a.geom_type} area={a.area:.3f} "
-        f"bounds={a.bounds} valid={a.is_valid}; b={b.geom_type} "
-        f"area={b.area:.3f} bounds={b.bounds} valid={b.is_valid}"
-        + (f"; GEOS raised {first_exc!r}" if first_exc is not None else "")
-    ) from first_exc

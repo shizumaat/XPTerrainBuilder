@@ -463,21 +463,19 @@ class Ground:
         return {b.structure: _ft.partial(b.at, moves=b.moves(of)) for b in self.bends}
 
     def at_ends(self) -> "Ground":
-        """The same with every model of a link that bends counted to the one
-        structure it goes with: whose the ground under it is.  One that goes
-        with none, or with two, says nothing of that ground and is left out."""
+        """The same with every model of a link that bends that goes with one
+        end of it counted to that structure: whose the ground under it is."""
         of = {b.structure: b for b in self.bends}
 
-        def ends(p: Placed) -> set[int]:
+        def group(p: Placed) -> int:
             if p.group not in of:
-                return {p.group}
+                return p.group
             b = of[p.group]
             mid = b.corner + (b.cells + 0.5) * b.cell_m
             near = np.hypot(*(mid - p.xy).T) <= 0.5 * p.size
-            return set(b.holder([p.foot_xy, p.xy, *mid[near]]).tolist())
-        placed = [(p, ends(p)) for p in self.placed]
-        return _dc.replace(self, placed=tuple(
-            p._replace(group=k.pop()) for p, k in placed if len(k) == 1 and k != {-1}))
+            own = set(b.holder([p.foot_xy, p.xy, *mid[near]]).tolist())
+            return p.group if len(own) > 1 or -1 in own else own.pop()
+        return _dc.replace(self, placed=tuple(p._replace(group=group(p)) for p in self.placed))
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read

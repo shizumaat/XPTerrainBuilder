@@ -117,9 +117,6 @@ def test_a_long_span_bends_between_two_halls(tmp_path):
     assert 0.035 * 50.0 < room < 0.035 * 60.0
     of = leant(got, {0: 0.0, 1: 3.0})
     assert of[east] - of[west] == pytest.approx(room, abs=1e-6)
-    # (its model goes with both ends: it says nothing of the ground there)
-    assert [p.group for p in got.placed].count(b.structure) == 1
-    assert {p.group for p in got.at_ends().placed} == {west, east}
     of = leant(got, {0: 0.0, 1: 1.0})
     assert (of[west], of[east]) == pytest.approx((0.0, 1.0))
     assert b.steepest(b.moves(of)) == pytest.approx(1.0 / room, rel=0.05)

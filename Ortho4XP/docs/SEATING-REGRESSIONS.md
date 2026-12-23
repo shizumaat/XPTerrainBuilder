@@ -20,6 +20,8 @@ owner's words if he retires it.
 | KPHX box A, under Terminal 4 | 33.43554, -111.99810 | Everything inside at the lower road level, flat between the walls, rail and road passing under the taxiway bridges | C6, C9 | owner 2026-12-23T04:58Z |
 | KPHX Terminal 3 garage ramps | 33.43599, -112.00707 (approx.), north and south side alike | Crest at the garage's ground level, ramps down both ways to Sky Harbor Blvd | C6, C9 | owner 2026-12-23T04:58Z |
 | KPHX central road | between the concourses | A full level below the concourses, retaining walls on both sides, some ramps | C6, C9 | owner 2026-12-23T03:28Z |
+| KPHX pads of ours beside the Sky Train and the central road | 33.431849, -112.036107; 33.435789, -112.024259; 33.435174, -112.000045 | A pad we added is never pulled toward an elevated track, and gives way to a road on the ground by at most 0.5 m (was 5.42, 3.83 and 2.70 m on 2026-12-23) | C1, C9 | master 2026-12-23 (level review) |
+| KPHX road under a road, south side of the Terminal 3 garage | 33.434827, -112.007912 | The lower road keeps its room under the upper one (was 3.83 m short on 2026-12-23) | C9 | master 2026-12-23 (level review) |
 | LGAV station pad | 37.9368, 23.9458 | Station on its pad, platforms included | C3, C6 | owner 2026-12-15T15:21Z |
 | KMSO terminal ramp | 46.920057806, -114.085041057 | No step at the ramp foot | C3 | owner 2026-12-15T15:46Z |
 | PHLI terminal | (terminal) | Two pad levels: airside and groundside | C6 | RULINGS 2026-12-03e |

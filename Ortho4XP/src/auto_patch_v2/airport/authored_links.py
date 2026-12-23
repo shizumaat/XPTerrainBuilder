@@ -41,6 +41,7 @@ from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
+from ..law.tables import storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from . import outline_nodes as _on
 from .contact import _point_tri_dist2_rows
@@ -868,6 +869,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     over = np.where(np.isfinite(over) | pack.fixed, over, np.where(
         [how.get(k) == "its ends" for k in range(n)], ours, pack.foot + pack.over))
     group, ties = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, spans)
+    group, apart = _one_level(ground, drawn, isles, group, survey, law)
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands)
     walls = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
     lying, stiff = _lying(pack, ground, drawn, stands,
@@ -878,7 +880,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
                float("nan"), False, float(pack.over[k]), "unknown", -1)
         for k in sorted(asked[np.isnan(z[asked])], key=lambda k: -pack.size[k])
         for d, r, f, lat, lon, xy in [pack.rows[k]]))
-    return ground, _said(ground, len(isles), feet, loops, pack, stiff, spans,
+    return ground, _said(ground, len(isles), feet, loops, pack, stiff, spans, apart,
                          (t1 - t0, time.perf_counter() - t1))
 
 
@@ -1080,6 +1082,54 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     return out, ties
 
 
+def _one_level(ground: Ground, drawn: Ground, isles: _Isles, group: np.ndarray, survey, law
+               ) -> tuple[np.ndarray, list]:
+    """``(groups, kept apart)``: ``group`` (:func:`_gather`) with those made one
+    whose pieces are ONE LEVEL of his: cut out of one sheet he drew level, that
+    sheet alone between them, no wall of his across, and so near that two levels
+    could not meet there within an apron's grade.  MEASURED KPHX 33.425725,-112.024572:
+    0.5 m between two pads 1.6 m apart.  Of a sheet two groups of which lie a storey
+    or more apart over the survey every group keeps its own (``(m, place)``): the
+    sheet is no level of what stands on it (owner RULINGS 2026-12-23g; KPHX's west,
+    50 ha 8 m over the ground: its car parks made one stood 7 m up)."""
+    own = isles.own
+    if not own:
+        return group, []
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    plans = np.array([s.polygon for s in own], object)
+    walls = shapely.STRtree([*(s.line for s in drawn.of("wall")), *(
+        o for o in drawn.outlines or () if 2.0 * o.area <= thick * o.length)])
+    sheet = {k: shapely.union_all([s.polygon for s in v]).buffer(NEAR_M)
+             for k, v in drawn.drawn().items()}
+    of, off = group[len(group) - len(isles):][isles.of], {}
+    for g in np.unique(of):
+        rim = [(s, shapely.get_coordinates(s.polygon.exterior.segmentize(_WINDOW_M)))
+               for s, k in zip(own, of, strict=True) if k == g and s.cls != "cut"]
+        off[g] = np.nanmedian(np.concatenate([[np.nan], *(s.at(q) - survey(q) for s, q in rim)]))
+    ids = {g: n for n, g in enumerate(off)}
+    one, names = list(range(len(ids))), list(ids)
+    near, apart = [], {}
+    for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=level / float(
+            law.tables.common.roles["apron"].longitudinal)).T.tolist():
+        a, b = own[i], own[j]
+        if of[i] == of[j] or i > j or a.key != b.key or np.ptp([*a.z, *b.z]) > level:
+            continue
+        way = shapely.shortest_line(plans[i], plans[j])
+        if not sheet[a.key].covers(way) or len(walls.query(way, predicate="intersects")):
+            continue
+        rise = float(abs(off[of[i]] - off[of[j]]))
+        near.append((a.key, ids[of[i]], ids[of[j]]))
+        if not rise < storey_m(law):
+            apart.setdefault((a.key, *near[-1][1:]), (rise, way.interpolate(0.5, normalized=True)))
+    laid = {k for k, *_pair in apart}
+    for k, a, b in near:
+        if k not in laid:
+            one[find_root(one, a)] = find_root(one, b)
+    return np.array([names[find_root(one, ids[g])] if g in ids else g for g in group.tolist()],
+                    int), sorted(apart.values(), key=lambda q: -q[0])
+
+
 def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, ties, rides, stands
               ) -> tuple[Ground, list]:
     """``ground`` with the groups numbered, the one with the most of his
@@ -1136,7 +1186,7 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
 
 
 def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
-          spans, took) -> tuple[str, ...]:
+          spans, apart, took) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
     kinds: dict[str, int] = {}
     for t in ground.ties:
@@ -1159,6 +1209,11 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
                "ends: " + "; ".join(f"{pack.rows[k][2][0]} at {pack.rows[k][3]:.6f},"
                                     f"{pack.rows[k][4]:.6f}" for k in sorted(spans)),)
               if spans else ()),
+            *((f"authored_sheet_apart: {len(apart)} pair(s) of groups on one level sheet lie "
+               "a storey or more apart over the survey and keep a level each: " + "; ".join(
+                   f"{m:.1f} m near {q.name} {q.lat:.6f},{q.lon:.6f}" for m, at in apart[:20]
+                   for q in [min(ground.placed, key=lambda q, at=at: at.distance(
+                       shapely.Point(q.xy)))]),) if apart and ground.placed else ()),
             *((f"authored_link_stiff: {len(stiff)} low model(s) with moving parts cannot be bent "
                f"and stand as one: {stiff[:8]}",) if stiff else ()),
             *(f"authored_height_disputed: {pack.rows[a][2][0]} and {pack.rows[b][2][0]} at "

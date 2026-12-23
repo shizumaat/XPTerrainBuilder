@@ -19,6 +19,7 @@ import O4_Text_Files as TEXT
 import O4_Geo_Utils as GEO
 import O4_Lidar_Shoreline as LIDAR_SHORE
 import O4_Rock_Mesh as ROCK_MESH
+import O4_Selected_Ground as SELECTED
 import O4_Mesh_IO as MESH_IO
 import O4_Road_Bank as ROAD_BANK
 import O4_Mesh_Pins as MESH_PINS
@@ -506,11 +507,12 @@ def hairline_preflight(poly_file, tile):
 # held to the inset's own class by the same ratio:
 #
 #     inset_box_curv_tol = curvature_tol * resolution_m / 30 m
-#     weight             = 30 m / resolution_m          (never below 1)
+#     weight             = 30 m / resolution_m          (never below 1,
+#                          never past the airport rule's own weight)
 #
 # i.e. the sag the base class is allowed on an edge shrinks with the
 # posting: at the default curvature_tol 2.0 a 30 m surface may sag 30 m
-# on a 120 m edge, a 1 m lidar inset 1 m.  1 m -> weight 30, 5 m -> 6,
+# on a 120 m edge, a 1 m lidar inset 1 m.  1 m -> 30 (capped), 5 m -> 6,
 # 10 m -> 3, and a 30 m (or coarser) inset -> 1: NOTHING changes, so a
 # tile with no inset finer than the base class keeps today's weight map
 # byte for byte.  The extent is the box the inset raster DELIVERS (never
@@ -554,13 +556,17 @@ def apply_inset_box_curv_weights(tile, weight_array, inset_boxes):
     """Raise ``weight_array`` over each ``(box, resolution_m, ...)`` of
     ``inset_boxes`` (``box`` = ``(west, south, east, north)``, EPSG:4326)
     to :func:`inset_box_curv_weight` where that is tighter than what the
-    cell already holds.  Returns the number of cells raised."""
+    cell already holds, never past the airport rule's own weight
+    (``curvature_tol / apt_curv_tol``): a 50 cm inset otherwise asked 15x
+    that over the whole box and X-Plane took minutes to load the airport
+    (LPPT, issue 2473).  Returns the number of cells raised."""
+    ceiling = tile.curvature_tol / tile.apt_curv_tol
     raised = 0
     for entry in inset_boxes:
         (box, resolution_m) = (entry[0], entry[1])
         if not resolution_m or resolution_m <= 0:
             continue
-        weight = inset_box_curv_weight(resolution_m)
+        weight = min(inset_box_curv_weight(resolution_m), ceiling)
         if weight <= 1.0:
             continue
         raised += _raise_box_curv_weight(tile, weight_array, box, weight)
@@ -613,7 +619,82 @@ def _apply_hold_curv_weights(tile, weight_array):
     return raised
 
 
-def build_curv_tol_weight_map(tile, weight_array):
+def _apply_coast_curv_weights(tile, weight_array):
+    """Raise ``weight_array`` within ``coast_curv_ext`` km of the mapped
+    coastline to the coast rule's weight."""
+    if tile.coast_curv_tol == tile.curvature_tol:
+        return
+    UI.vprint(
+        1,
+        "-> Modifying curv_tol weight map according to coastline location.",
+    )
+    sea_layer = OSM.OSM_layer()
+    custom_coastline = FNAMES.custom_coastline(tile.lat, tile.lon)
+    custom_coastline_dir = FNAMES.custom_coastline_dir(tile.lat, tile.lon)
+    if os.path.isfile(custom_coastline):
+        UI.vprint(1, "    * User defined custom coastline data detected.")
+        sea_layer.update_dicosm(
+            custom_coastline, input_tags=None, target_tags=None
+        )
+    elif os.path.isdir(custom_coastline_dir):
+        UI.vprint(
+            1,
+            "    * User defined custom coastline data detected ",
+            "(multiple files).",
+        )
+        for osm_file in os.listdir(custom_coastline_dir):
+            UI.vprint(2, "      ", osm_file)
+            sea_layer.update_dicosm(
+                os.path.join(custom_coastline_dir, osm_file),
+                input_tags=None,
+                target_tags=None,
+            )
+            sea_layer.write_to_file(custom_coastline)
+    else:
+        queries = ['way["natural"="coastline"]']
+        tags_of_interest = []
+        if not OSM.OSM_queries_to_OSM_layer(
+            queries,
+            sea_layer,
+            tile.lat,
+            tile.lon,
+            tags_of_interest,
+            cached_suffix="coastline",
+        ):
+            return
+    for nodeid in sea_layer.dicosmn:
+        (lonp, latp) = [float(x) for x in sea_layer.dicosmn[nodeid]]
+        if (
+            lonp < tile.lon
+            or lonp > tile.lon + 1
+            or latp < tile.lat
+            or latp > tile.lat + 1
+        ):
+            continue
+        x_shift = 1000 * tile.coast_curv_ext * GEO.m_to_lon(tile.lat)
+        y_shift = tile.coast_curv_ext / (111.12)
+        colmin = max(round((lonp - tile.lon - x_shift) * 1000), 0)
+        colmax = min(round((lonp - tile.lon + x_shift) * 1000), 1000)
+        rowmax = min(round((tile.lat + 1 - latp + y_shift) * 1000), 1000)
+        rowmin = max(round((tile.lat + 1 - latp - y_shift) * 1000), 0)
+        weight_array[
+            rowmin : rowmax + 1, colmin : colmax + 1
+        ] = numpy.maximum(
+            weight_array[rowmin : rowmax + 1, colmin : colmax + 1],
+            tile.curvature_tol / tile.coast_curv_tol,
+        )
+
+
+def build_curv_tol_weight_map(tile, weight_array, fit=False):
+    """Fill ``weight_array`` (all ones) with the tile's curv_tol weights:
+    the ground's own (coastline, then the posting its data carries), then
+    what an airport raises over it (its rectangle, its inset box, the
+    held plans), which the data's posting never lowers: the finest detail
+    stays at the airport.  With ``fit``, returns the inset boxes whose open
+    ground is fitted to the lidar instead (``O4_Selected_Ground``)."""
+    fitted = []
+    _apply_coast_curv_weights(tile, weight_array)
+    DATA_POSTING.apply_data_posting_weights(tile, weight_array)
     if tile.apt_curv_tol != tile.curvature_tol and tile.apt_curv_tol > 0:
         UI.vprint(
             1, "-> Modifying curv_tol weight map according to runway locations."
@@ -639,9 +720,9 @@ def build_curv_tol_weight_map(tile, weight_array):
             colmax = min(round((xmax + x_shift) * 1000), 1000)
             rowmax = min(round(((1 - ymin) + y_shift) * 1000), 1000)
             rowmin = max(round(((1 - ymax) - y_shift) * 1000), 0)
-            weight_array[rowmin : rowmax + 1, colmin : colmax + 1] = (
-                tile.curvature_tol / tile.apt_curv_tol
-            )
+            cells = weight_array[rowmin : rowmax + 1, colmin : colmax + 1]
+            numpy.maximum(cells, tile.curvature_tol / tile.apt_curv_tol,
+                          out=cells)
         # The inset boxes ride the SAME owner switch as the airport rule
         # (apt_curv_tol == curvature_tol or 0 turns airport density off).
         try:
@@ -656,73 +737,14 @@ def build_curv_tol_weight_map(tile, weight_array):
                 1, "-> Modifying curv_tol weight map according to airport "
                 "elevation inset boxes (%d cells)." % raised
             )
+        if fit:
+            fitted = SELECTED.plan(tile, weight_array)
     _apply_hold_curv_weights(tile, weight_array)
-    if tile.coast_curv_tol != tile.curvature_tol:
-        UI.vprint(
-            1,
-            "-> Modifying curv_tol weight map according to coastline location.",
-        )
-        sea_layer = OSM.OSM_layer()
-        custom_coastline = FNAMES.custom_coastline(tile.lat, tile.lon)
-        custom_coastline_dir = FNAMES.custom_coastline_dir(tile.lat, tile.lon)
-        if os.path.isfile(custom_coastline):
-            UI.vprint(1, "    * User defined custom coastline data detected.")
-            sea_layer.update_dicosm(
-                custom_coastline, input_tags=None, target_tags=None
-            )
-        elif os.path.isdir(custom_coastline_dir):
-            UI.vprint(
-                1,
-                "    * User defined custom coastline data detected ",
-                "(multiple files).",
-            )
-            for osm_file in os.listdir(custom_coastline_dir):
-                UI.vprint(2, "      ", osm_file)
-                sea_layer.update_dicosm(
-                    os.path.join(custom_coastline_dir, osm_file),
-                    input_tags=None,
-                    target_tags=None,
-                )
-                sea_layer.write_to_file(custom_coastline)
-        else:
-            queries = ['way["natural"="coastline"]']
-            tags_of_interest = []
-            if not OSM.OSM_queries_to_OSM_layer(
-                queries,
-                sea_layer,
-                tile.lat,
-                tile.lon,
-                tags_of_interest,
-                cached_suffix="coastline",
-            ):
-                return 0
-        for nodeid in sea_layer.dicosmn:
-            (lonp, latp) = [float(x) for x in sea_layer.dicosmn[nodeid]]
-            if (
-                lonp < tile.lon
-                or lonp > tile.lon + 1
-                or latp < tile.lat
-                or latp > tile.lat + 1
-            ):
-                continue
-            x_shift = 1000 * tile.coast_curv_ext * GEO.m_to_lon(tile.lat)
-            y_shift = tile.coast_curv_ext / (111.12)
-            colmin = max(round((lonp - tile.lon - x_shift) * 1000), 0)
-            colmax = min(round((lonp - tile.lon + x_shift) * 1000), 1000)
-            rowmax = min(round((tile.lat + 1 - latp + y_shift) * 1000), 1000)
-            rowmin = max(round((tile.lat + 1 - latp - y_shift) * 1000), 0)
-            weight_array[
-                rowmin : rowmax + 1, colmin : colmax + 1
-            ] = numpy.maximum(
-                weight_array[rowmin : rowmax + 1, colmin : colmax + 1],
-                tile.curvature_tol / tile.coast_curv_tol,
-            )
-        del sea_layer
     # It could be of interest to write the weight file as a png for user
     # editing from PIL import Image
     # Image.fromarray((weight_array!=1).astype(numpy.uint8)*255).save(
     # 'weight.png')
-    return
+    return fitted
 
 
 ################################################################################
@@ -2110,7 +2132,7 @@ def audit_interp_alt_extent(tile, vertices, changed_indices, coverage,
 
 
 ################################################################################
-def post_process_nodes_altitudes(tile):
+def post_process_nodes_altitudes(tile, fitted=()):
     dico_attributes = VECT.Vector_Map.dico_attributes
     UI.vprint(1, "-> Loading of the mesh computed by Triangle4XP.")
     nodes = TRI_BIN.read_node(FNAMES.output_node_file(tile))
@@ -2170,6 +2192,9 @@ def post_process_nodes_altitudes(tile):
     # is built in the order the per-line loop built it (the smoothing
     # loops below iterate them).
     treated = integral & (attrs != dico_attributes["DUMMY"])
+    # the open ground an airport's lidar was fitted to: first, so that every
+    # law below speaks after it
+    SELECTED.apply_heights(fitted, vertices, corners[treated])
     is_interp = (treated & ((attrs & water_bits) == 0)
                  & (attrs >= dico_attributes["INTERP_ALT"]))
     # Mapped inland water WINS over coastline sea (see
@@ -2580,6 +2605,28 @@ def _terminate_mesh_process(process):
 
 
 ################################################################################
+def _mesh_with_retries(mesh_cmd, switches_for, min_angle, points=0):
+    """Run Triangle4XP, again at lower angles while it fails; whether it
+    finished.  Never retried once cancelled (``UI.red_flag``)."""
+    for angle in [min_angle] + [a for a in (8, 6, 4, 2, 0) if a < min_angle]:
+        if angle != min_angle:
+            UI.vprint(
+                0,
+                "\nWARNING: Triangle4XP could not achieve the requested quality ",
+                "(min_angle) most likely due to an uncatched OSM error.\n",
+                f"Reattempting with a lower angle constraint (min_angle={angle}).",
+            )
+        mesh_cmd[1] = switches_for(angle, points)
+        run = _run_triangulation_process(mesh_cmd)
+        if UI.red_flag:
+            return False
+        time.sleep(0.3)
+        run.poll()
+        if run.returncode == 0:
+            return True
+    return False
+
+
 def _run_triangulation_process(mesh_cmd):
     """Launch ``mesh_cmd`` and stream its stdout, echoing each line.
 
@@ -2870,7 +2917,6 @@ def build_mesh(tile):
     added = ROCK_MESH.read(FNAMES.rock_heights_file(tile))["added"]
     max_steiner = max(max_vertices - (input_nodes - added), floor)
 
-    limit_tris = "S" + str(max_steiner)
     # ``b`` = BINARY exchange files (mesh-io-spec §4, RULINGS 2026-10-17a
     # Q6): the default (O4_TRIANGLE_IO=text opts out), only with a Triangle4XP
     # that carries the switch, and never with ``-r`` (it reads a text
@@ -2879,17 +2925,18 @@ def build_mesh(tile):
                                       refine=do_refine == "r")
     binary_switch = "b" if binary_io else ""
 
-    def switches_for(min_angle):
+    def switches_for(min_angle, points=0):
         # The first run and every lower-angle retry: same switches, only
-        # the angle differs (#874).
+        # the angle differs (#874); ``points`` more given vertices are so
+        # many fewer for the mesher to add.
         return triangle_switches(min_angle, do_refine, tri_verbosity,
-                                 output_poly, binary_switch, limit_tris)
+                                 output_poly, binary_switch,
+                                 "S" + str(max(max_steiner - points, floor)))
 
     Tri_option = switches_for(tile.min_angle)
 
     weight_array = numpy.ones((1001, 1001), dtype=numpy.float32)
-    build_curv_tol_weight_map(tile, weight_array)
-    DATA_POSTING.apply_data_posting_weights(tile, weight_array)
+    fitted = build_curv_tol_weight_map(tile, weight_array, fit=binary_io)
     weight_array.tofile(weight_file)
     del weight_array
 
@@ -2921,59 +2968,37 @@ def build_mesh(tile):
     tile.dem = None
     UI.vprint(1, "-> Start of the mesh algorithm Triangle4XP.")
     UI.vprint(2, "   Mesh command:", " ".join(mesh_cmd))
-    fingers_crossed = _run_triangulation_process(mesh_cmd)
+    finished = _mesh_with_retries(mesh_cmd, switches_for, tile.min_angle)
     if preflight is not None:
         preflight.result()                  # a report: it never refuses
+    if finished and fitted and not UI.red_flag:
+        finished = SELECTED.fit(
+            fitted, alt_file, poly_file, mesh_cmd[-1],
+            lambda points: _mesh_with_retries(
+                mesh_cmd, switches_for, tile.min_angle, points))
     # A Stop click during triangulation terminates the child with a
     # non-zero returncode; report cancellation here so it does not look
-    # like a quality failure and (re)start the lower-angle retry loop.
+    # like a quality failure.
     if UI.red_flag:
         UI.exit_message_and_bottom_line()
         return 0
-    time.sleep(0.3)
-    fingers_crossed.poll()
-    if fingers_crossed.returncode:
-        min_angles = [8, 6, 4, 2, 0]
-        for min_angle in min_angles:
-            if tile.min_angle <= min_angle:
-                continue
-            UI.vprint(
-                0,
-                "\nWARNING: Triangle4XP could not achieve the requested quality ",
-                "(min_angle) most likely due to an uncatched OSM error.\n",
-                f"Reattempting with a lower angle constraint (min_angle={min_angle}).",
-            )
-            mesh_cmd[1] = switches_for(min_angle)
-            fingers_crossed = _run_triangulation_process(mesh_cmd)
-            # Do not launch a further retry attempt once cancelled.
-            if UI.red_flag:
-                UI.exit_message_and_bottom_line()
-                return 0
-            time.sleep(0.3)
-            fingers_crossed.poll()
-            if fingers_crossed.returncode == 0:
-                break
-        else:
-            UI.exit_message_and_bottom_line(
-                "\nERROR: Triangle4XP really couldn't make it !\n\n",
-                "If the reason is not due to the limited amount of ",
-                "RAM please\n",
-                "file a bug including the .node and .poly files that you\n",
-                "will find in ",
-                str(tile.build_dir),
-                ".\n",
-                code="mesh_failed",
-            )
-            return 0
-
-    if UI.red_flag:
-        UI.exit_message_and_bottom_line()
+    if not finished:
+        UI.exit_message_and_bottom_line(
+            "\nERROR: Triangle4XP really couldn't make it !\n\n",
+            "If the reason is not due to the limited amount of ",
+            "RAM please\n",
+            "file a bug including the .node and .poly files that you\n",
+            "will find in ",
+            str(tile.build_dir),
+            ".\n",
+            code="mesh_failed",
+        )
         return 0
 
     if binary_io:
         TRI_BIN.adopt_binary_outputs(mesh_cmd[-1], FNAMES.output_node_file(tile),
                                      FNAMES.output_ele_file(tile))
-    vertices = post_process_nodes_altitudes(tile)
+    vertices = post_process_nodes_altitudes(tile, fitted)
 
     if UI.red_flag:
         UI.exit_message_and_bottom_line()

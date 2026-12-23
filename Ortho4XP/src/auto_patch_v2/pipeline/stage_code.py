@@ -4775,3 +4775,7 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.constraints.object_floor" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
             "constraints.geometry constraints.water_deck geom.exact")}))
+# the survey at many points has one reader (``geom.trend.dem_many``), which ``airport.dem`` uses
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.airport.dem" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.trend")}))

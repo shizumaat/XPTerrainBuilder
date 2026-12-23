@@ -479,6 +479,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.airport.level_base",
     "auto_patch_v2.airport.level_wall",
     "auto_patch_v2.airport.level_witness",
+    "auto_patch_v2.airport.lidar_breaks",
     "auto_patch_v2.airport.line_bend",
     "auto_patch_v2.airport.line_node_seat",
     "auto_patch_v2.airport.line_object",
@@ -1399,6 +1400,7 @@ _BEYOND_SHARED: dict[str, tuple[str, ...]] = {
         "O4_Object_Stage_Code",
         # the post-mesh sea guard (lflood): its witness, the coastline
         "O4_Sea_Leak_Guard",
+        "O4_Selected_Ground",
         # the hairline pre-flight beside Triangle4XP (#1264)
         "O4_Step_Overlap",
         "O4_Triangle_Binary",

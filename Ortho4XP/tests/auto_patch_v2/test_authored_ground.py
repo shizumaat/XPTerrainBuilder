@@ -1016,7 +1016,8 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
     notes = []
     got = _at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)
     assert [q.polygon.bounds[2] for q in got.ground()] == [pytest.approx(east)]
-    assert bool(got.retaining) == (why in ("by its edge", "at its foot")) and "authored_walls" in notes[-1]
+    assert bool(got.retaining) == (why in ("by its edge", "at its foot"))
+    assert "authored_walls" in notes[-1]
 
 
 def test_walls_that_end_by_one_another_make_one_line():
@@ -1052,7 +1053,8 @@ def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
         s = Shape("pad", n, n, ((x, y), (x + 20.0, y), (x + 20.0, y + 20.0), (x, y + 20.0)),
                   (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=(), retaining=()),
+    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=(),
+                         retaining=()),
                        [face(1, 0.0, 0.0, 1.0), face(2, 20.12, 20.0, 6.0)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
     assert high.is_empty and low.contains(shapely.Point(19.5, 19.5)) and low.area < 2.0

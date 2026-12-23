@@ -251,12 +251,15 @@ class SideGround(_t.NamedTuple):
     """A piece of ground beside walls: ``name`` its kind, ``level`` its height at
     points where somebody states one (``None``: pavement, whose height is solved
     later; the survey past the smear stands for it), ``own`` that it is a pad of
-    ours under a model, which may run on behind the wall that ends it."""
+    ours under a model, which may run on behind the wall that ends it, and
+    ``line`` the course of a road or rail: it crosses the wall where that does,
+    and its width alone never does."""
 
     name: str
     polygon: _t.Any
     level: "_t.Callable[[np.ndarray], np.ndarray] | None" = None
     own: bool = False
+    line: LineString | None = None
 
 
 class _Side:
@@ -311,7 +314,8 @@ class _Side:
         b = float(self.st[r[-1]])
         b = self.face.length if b > self.face.length - 2.5 or b - a < 1.0 else b
         a = min(a, max(b - 1.0, 0.0))
-        deep = np.maximum(np.where(np.isfinite(self.far), self.far, self.smear), self.past)[r]
+        deep = np.maximum(np.where(np.isfinite(self.far), self.far, 0.0),
+                          np.maximum(self.past, self.smear))[r]
         face = substring(self.face, a, b)
         rim = self.at[r] + deep[:, None] * self.out[r]
         ends = [shapely.get_coordinates(face.interpolate(t))[0] + deep[i] * self.out[r[i]]
@@ -359,10 +363,11 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
             sides = [_Side(f, s, smear, reach) for f, s in zip(faces, (st, across), strict=True)]
             through, here = np.zeros(len(st), bool), [list(near), list(near)]
             for g in near:
-                if g.level is None:
+                own = g.own or g.line is not None and not g.line.intersects(piece)
+                if g.level is None and not own:
                     through |= np.logical_and(*(shapely.dwithin(
                         g.polygon, shapely.points(q.at), 0.05) for q in sides))
-                elif g.own and g.polygon.intersects(piece):
+                elif own and g.polygon.intersects(piece):
                     run = [q.run_out(g.polygon) for q in sides]
                     k = int(np.median(run[1]) < np.median(run[0]))
                     here[k].remove(g)

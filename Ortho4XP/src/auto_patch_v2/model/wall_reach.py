@@ -7,7 +7,7 @@ from __future__ import annotations
 
 __all__ = ["BEHIND_SHARE", "wall_reach_m", "wall_smear_m", "WALL_SLOPE_REF_PREFIX",
            "is_wall_slope_ref", "FILL_SLOT_M", "WALL_FILL_MARK", "is_wall_fill_ref",
-           "wall_slot"]
+           "wall_slot", "ON_GROUND"]
 
 #: the face ref of a wall-slope piece (``planar/wall_slope``, #1661):
 #: ``adjacent_ground:wall:<resource>#<k>``

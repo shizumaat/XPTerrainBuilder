@@ -987,7 +987,7 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
         assert w.upper.centroid.x > 40.0 > w.lower.centroid.x
 
 
-@pytest.mark.parametrize("why, east", [("by its edge", 27.5), ("a level ground", 40.0),
+@pytest.mark.parametrize("why, east", [("by its edge", 28.5), ("a level ground", 40.0),
                                        ("his own", 40.0)])
 def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
     """KPHX Terminal 4: the road-level pad ran on 9 m behind the side walls."""

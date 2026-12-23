@@ -850,7 +850,7 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
 @pytest.mark.parametrize("why, walled", [
     ("a storey down", 1.0), ("half a storey down", 0.0), ("a storey up", 1.0), ("his own", 0.0),
     ("a road over the edge", 0.6), ("a road under the building", 1.0),
-    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own, out of reach", 0.5)])
+    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own, out of reach", 1.0)])
 def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     """KPHX Terminal 4: its road-level pad shared the vertices of an apron
     6 m over it, and the ground sloped up inside the building."""

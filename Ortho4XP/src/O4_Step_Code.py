@@ -1284,6 +1284,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.verify.strips",
     "auto_patch_v2.verify.structures",
     "auto_patch_v2.verify.transverse",
+    "auto_patch_v2.verify.way_step",
     "auto_patch_v2.verify.within",
     "elevation_access",
     "elevation_access.acquisition_order",

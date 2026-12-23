@@ -337,6 +337,23 @@ def test_a_bridge_keeps_his_difference_to_his_ground_where_that_is_legal(budget,
     assert slack < 1e-5 and of == pytest.approx({1: 0.3, 2: want}, abs=0.06)
 
 
+def test_what_a_taxiway_bridge_comes_down_on_is_no_road():
+    """KDFW: the taxiway runs over his sloped lot, in two pieces, onto the
+    bridge; the lot beside the way is a road's as before."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+
+    def lot(n, x):
+        return Shape("floor", 1, n, ((x, 0.0), (x + 9.0, 0.0), (x + 9.0, 50.0), (x, 50.0)),
+                     (95.0,) * 4, cls="sloped lot")
+    end = Shape("bridge end", 2, 9, ((0.0, 10.0), (0.0, 40.0)), (95.05, 95.05), low="left")
+    lots = [lot(0, 0.0), lot(1, 9.0), lot(2, 60.0)]
+    g = Ground("", "", "", tuple(lots), {}, bridge_ends=(end,))
+    assert [g.on_road(s) for s in lots] == [False, False, True]
+    side, on = lots[1].pts[1:3], lots[1].pts[2:]
+    assert not g.on_road(lots[1], side) and g.on_road(lots[1], on)
+    assert all(map(dataclasses.replace(g, bridge_ends=()).on_road, lots))
+
+
 def _stub(lon: float, ring: int, node: int, end: float) -> str:
     """A 40 m wide taxiway north from the runway to latitude ``end``."""
     w = 20.0 / 109639.0
@@ -1105,7 +1122,7 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     road = shapely.union_all(road)
     assert limits[low].difference(road).area < 10.0          # (the grid of the map)
     assert all(z <= FIELD - 2.05 + shift + 0.001
-               for v, z in got.on(limits[low], ("service_road", "groundside_pavement"), 0.0).items())
+               for z in got.on(limits[low], ("service_road", "groundside_pavement"), 0.0).values())
     steps, _rail = read_ways(got.pm, got.z, got.airport, Law.for_airport(ICAO))
     assert not [r for r in steps if limits[low].distance(shapely.Point(r["x"], r["y"])) < 30.0]
     assert road.intersection(limits[high]).area > 100.0

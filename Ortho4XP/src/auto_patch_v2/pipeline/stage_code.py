@@ -4747,3 +4747,9 @@ for _stage in ("shapes", "constraints.object_floor", "constraints.assembly", "ro
                "classify", "verify", "jetway_strip"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "geom.authored_ground geom.union_find")}))
+
+# lspeed (2026-12-23): an apron's chords are judged once per face content
+# (``constraints/apron`` reads ``geom/item_memo``), wherever apron is read
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.constraints.apron" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.item_memo")}))

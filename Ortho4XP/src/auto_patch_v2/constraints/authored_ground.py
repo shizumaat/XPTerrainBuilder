@@ -535,12 +535,14 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     its ground: it moves as the rest, ``(structure, metres not moved, x, y)``;
     so does one that nothing can be read of.  One of models whose height was
     only found (``Ground.unstated``) states nothing the survey could be wrong about:
-    it moves as the survey says."""
+    it moves as the survey says.  Where he states no ground the rest is every
+    structure."""
     fit = _terrain(g, law, airport)
     land = {s.structure for s in g.ground()}
-    if not land or g.outlines is None:
+    if g.outlines is None or not land and g.stated:
         return {k: m for k, (m, _s) in fit.items()}, []
-    rest = float(np.median([fit[k][0] for k in sorted(land)]))
+    rest = float(np.median([m for k, (m, spread) in fit.items() if (
+        k in land if g.stated else math.isfinite(spread))] or [0.0]))
     agree = float(law.tables.emit.terrace.pad_terrace_floor_m)
     of = {k: shapely.union_all([s.polygon for s in g.ground() if s.structure == k]) for k in land}
     sure = [k for k in sorted(land) if fit[k][1] <= agree]
@@ -551,7 +553,8 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
             return True
         near = sure[int(tree.nearest(of[k]))]
         return abs(fit[k][0] - fit[near][0]) > storey_m(law)
-    found = g.unstated()
+    # (a height he fixed is stated, the ground under it or not)
+    found = set(g.unstated()) - (set() if g.stated else {p.group for p in g.placed if p.fixed})
     kept = [k for k, (m, spread) in fit.items() if abs(m - rest) > storey_m(law) and (
         k not in land or spread > agree) and k not in found and alone(k)]
     lost = {k for k, (_m, spread) in fit.items() if math.isinf(spread)}
@@ -569,7 +572,9 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     and its airside contacts; with none, its road contacts; with none, its wall
     tops; with none, its floors.  Never a cut's floor nor a wall's low side
     else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
-    models alone: where they stand, his ground there or their lowest point.
+    models alone: where they stand (:func:`_stand`); so does every one of a pack
+    that states no ground, whose pads are ours (MEASURED KMRY: the bank round a
+    terrace read 8 m too high).
     What meets the airside stands where it does most: ground of his a storey
     under that is not read (his road and garage floors under a terminal's apron).
     The spread is infinite where nothing could be read."""
@@ -577,8 +582,9 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     gap = NEAR_M
     pad_floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
     by: dict[int, list] = {}
+    said = {p.group for p in g.placed if math.isfinite(p.over)} if not g.stated else ()
     for s in g.shapes:
-        if s.z and not s.derived:
+        if s.z and not s.derived and s.structure not in said:
             by.setdefault(s.structure, []).append(s)
     out = {}
     for k, shapes in by.items():
@@ -609,13 +615,26 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
         d = np.concatenate(off) if off else np.zeros(0)
         out[k] = _middle(d)
     feet: dict[int, list] = {}
-    for p in g.placed:
-        if p.group not in out and not p.over > pad_floor:
-            feet.setdefault(p.group, []).append((*p.foot_xy, p.z + p.foot - np.nan_to_num(p.over)))
+    for p, (xy, z) in zip(g.placed, _stand(g), strict=True):
+        if p.group not in out and not p.over > pad_floor and math.isfinite(z):
+            feet.setdefault(p.group, []).append((*xy, z))
     for k, rows in feet.items():
         a = np.array(rows)
         out[k] = _middle(_dem(airport, a[:, 0], a[:, 1]) - a[:, 2])
     return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
+
+
+def _stand(g) -> list[tuple[tuple[float, float], float]]:
+    """Per model of ``g`` where the ground it stands on is read, and that
+    ground's height in his heights: his under its lowest point, or that point;
+    where he states no ground, at its own zero, the one place its row speaks of
+    (the lowest point of a bridge is in the road under it).  Not finite where
+    nothing says that, beside others of its group that do, and there always: it
+    stands on something else (MEASURED CYYZ: three trucks on a roof put a
+    terminal 8 m down, and a hundred cars there are no ground)."""
+    known = {p.group for p in g.placed if math.isfinite(p.over) or not g.stated}
+    return [(p.foot_xy if g.stated else p.xy, p.z + p.foot - (
+        p.over if p.group in known else np.nan_to_num(p.over))) for p in g.placed]
 
 
 def _middle(d: np.ndarray) -> tuple[float, float]:
@@ -803,11 +822,10 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem, lying: _t.Sequence = (
         for q in lying for k in q["models"]}
     land = {s.structure for s in g.ground()}
     floor, stood = float(law.tables.emit.terrace.pad_terrace_floor_m), {}
-    for q, h in zip(p, ours[0], strict=True):
+    for q, h, (_xy, stand) in zip(p, ours[0 if g.stated else 1], _stand(g), strict=True):
         if q.group not in land and q.group not in g.held and not q.over > floor \
-                and math.isfinite(h):
-            over = q.over if math.isfinite(q.over) else 0.0
-            stood.setdefault(q.group, []).append(float(h) - (q.z + q.foot - over))
+                and math.isfinite(float(h) - stand):
+            stood.setdefault(q.group, []).append(float(h) - stand)
     alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items())}
     drawn, ramps = g.drawn(), []
     for k in g.links(law) if g.outlines is not None else ():

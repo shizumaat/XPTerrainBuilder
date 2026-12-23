@@ -778,13 +778,20 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                 final[i][4] = dict(evid, airside_edge_m=round(float(shared), 1),
                                    airside_edge_road_kept=1.0)
                 continue
+            # a page with parked cars on it is the apron of an edge that runs
+            # half round it, never of one side's length (CYYZ ``pol81``,
+            # 80,622 m2 behind the hangars on 180 m of apron)
+            half_round = shared + 2.0 * face.area / per >= 0.5 * per
+            if host_apron and evid.get("lot_evidence") and not half_round \
+                    and not _taxi_route_reaches(face, route_tree, route_lines, weld_m):
+                final[i][4] = dict(evid, car_park_edge_m=round(float(shared), 1))
+                continue
             # #2415: a face that touches the taxi family alone is taxi
             # family only where a taxi route reaches it -- and so is one with a
             # little apron edge as well, unless the airside is half its
             # boundary, an end left out (RULINGS 2026-12-23n: KDFW ``pav1095``,
             # a 46,118 m2 truck yard on 154 m of apron; KPHX ``pav227``, the
             # fire station's apron, is airside)
-            half_round = shared + 2.0 * face.area / per >= 0.5 * per
             if not host_apron and not enclosed and not (
                     other_m >= min_m and half_round) and not _taxi_route_reaches(
                     face, route_tree, route_lines, weld_m):

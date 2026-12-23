@@ -89,3 +89,17 @@ def test_a_yard_on_a_little_apron_edge_beside_a_taxiway_is_groundside(depth, air
     road = [LineString([(120, 80), (120, 100 + depth)])]
     airside_edge_flip(final, [], LAW, RULES, ways=road)
     assert (final[2][0] == "junction") is airside
+
+
+@pytest.mark.parametrize("cars, depth, role", [
+    ("E3: 97 parked cars on it", 300.0, "parking_lot"),
+    ("E3: 97 parked cars on it", 30.0, "apron"), ("", 300.0, "apron")])
+def test_a_car_park_behind_the_hangars_is_no_apron_on_one_side_of_apron(cars, depth, role):
+    """CYYZ ``pol81``, 80,622 m2 on 180 m of apron with 97 parked cars; the
+    same page with no car on it is the apron 09-12c makes it."""
+    final = [["primary_parallel", "p", box(0, -100, 200, 0), "E", {}, "corridor"],
+             ["apron", "a", box(0, 0, 200, 100).union(box(200, 0, 240, 130)), None, {}, "apron"],
+             ["parking_lot", "yard", box(0, 100, 200, 100 + depth), None,
+              {"kind": "lot", "source_class": "lot", "lot_evidence": cars}, "lot"]]
+    airside_edge_flip(final, [], LAW, RULES)
+    assert final[2][0] == role

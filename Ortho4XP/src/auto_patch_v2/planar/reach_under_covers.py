@@ -163,6 +163,8 @@ def split_beyond(regions: list, lost: dict, law, key: str,
     from ..classify.rules import load_rules
     from .reach_after_pads import BEYOND
     rules = load_rules()
+    # (a union of buffered pads may cross itself: MEASURED HECA)
+    keep_off = None if keep_off is None else valid_area(keep_off)
     taken = {str(r.ref) for r in regions}
     out: list = []
     n, m2 = 0, 0.0

@@ -55,7 +55,8 @@ Lines (hard unless marked):
   no longer stand as he set them, by more than :data:`LINK_M`; every model
   whose own rows stand at two offsets; every ramp of his steeper than its
   ``cap``.  A ``joint`` (two that touch on ground a storey apart, in a pack that
-  states no height) is meant to part and is counted, never open.  A model's seat is the row's as written (the tile's placement plan),
+  states no height) is meant to part and is counted, never open.  A model's
+  seat is the row's as written (the tile's placement plan),
   else as the rebake plan states it; one the plan leaves over the ground stands
   on OUR SOLVED ground at its origin.  Runs on a replay's ``--emit`` folder.
 * ``G11`` feet (LISTED) -- the same models' lowest points over our ground as
@@ -396,7 +397,8 @@ def _g10_g11(pr: Products) -> tuple:
             if k in along or None not in (m["ours"], m["over_his"])]
     off = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
     return ({"n": len(open_) + len(split) + len(steep), "measured": True,
-             "links": len(pr.authored["links"]), "joints": joints, "open": len(open_), "split_models": len(split),
+             "links": len(pr.authored["links"]), "joints": joints,
+             "open": len(open_), "split_models": len(split),
              "ramps": sum("cap" in r for r in pr.authored["ramps"]), "steep": len(steep),
              "height_unknown": len(pr.authored["height_unknown"]), "worst": bad + steep},
             {"n": len(off), "measured": True, "feet": len(foot),

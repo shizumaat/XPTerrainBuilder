@@ -1,7 +1,7 @@
-"""THE FALL-AWAY SKIRT (owner 2026-12-11, #2434; 2026-12-23i;
-``emit/fall_skirt``): from a runway-zone, taxiway, apron or road edge
-standing over the DEM the ground falls at ``zones.adjacent_ground.fall_skirt_slope`` to a toe ON the
-DEM; only falling, only where the line meets the ground, never over a
+"""THE SKIRT (owner 2026-12-11, #2434; 2026-12-23i/23k; ``emit/fall_skirt``):
+from a taxiway, apron or road edge off the ground the ground slopes at
+``zones.adjacent_ground.fall_skirt_slope`` to a toe ON the DEM, down or up (a
+runway zone's edge only down); steeper where there is no room, never over a
 road; no solver row."""
 from __future__ import annotations
 
@@ -73,9 +73,9 @@ def test_under_the_bar_nothing_is_drawn():
     assert with_fall_skirt(s, _airport(lambda x, y: 0.0), LAW) is s
 
 
-def test_only_falling_a_crest_below_the_ground_keeps_straight_to_dem():
-    s = _square(0.0)
-    assert with_fall_skirt(s, _airport(lambda x, y: 4.0), LAW) is s
+def test_a_runway_zone_edge_below_the_ground_keeps_straight_to_dem():
+    s = _square(5.0)
+    assert with_fall_skirt(s, _airport(lambda x, y: 9.0), LAW) is s
 
 
 def test_an_escarpment_the_line_never_meets_keeps_straight_to_dem():
@@ -88,15 +88,21 @@ def test_an_escarpment_the_line_never_meets_keeps_straight_to_dem():
     assert rep.left_m == pytest.approx({"no toe on the ground": 400.0}) and rep.faces == 0
 
 
-def test_a_road_beside_the_crest_is_never_skirted_over():
-    road = NS(tags={"highway": "service"}, points=((-200.0, 110.0), (300.0, 110.0)))
-    rep = SkirtReport()
-    out = with_fall_skirt(_square(5.0), _airport(lambda x, y: 0.0, [road]), LAW, rep)
-    # the north side (y = 100 -> 120) runs over the road: refused
-    # (and the two sides whose shared corner toe lies past it)
-    assert rep.left_m == pytest.approx({"road or rail": 300.0}) and rep.drawn_m == pytest.approx(100.0)
-    assert not [f for f in _skirts(out) if {2, 3} <= set(f.ring)]
-    assert [f for f in _skirts(out) if {0, 1} <= set(f.ring)]
+def _toes_of(out, crest):
+    """``(x, y, z)`` of the toes of the skirt face on the ``crest`` edge."""
+    at = {v.id: v for v in out.vertices}
+    side = next(f for f in _skirts(out) if crest <= set(f.ring))
+    return [(*_xy(at[v].ll), at[v].z) for v in side.ring if v not in crest]
+
+
+@pytest.mark.parametrize("ways,y", [({"highway": "service"}, 114.0), ({"railway": "rail"}, 114.0)])
+def test_a_road_or_rail_beside_the_crest_is_met_short_of_it_and_never_skirted_over(ways, y):
+    road = NS(tags=ways, points=((-200.0, y), (300.0, y)))
+    out = with_fall_skirt(_square(5.0), _airport(lambda x, y: 0.0, [road]), LAW, rep := SkirtReport())
+    # 20 m of run and no room for it: the ground is met on this side of the road
+    toes = _toes_of(out, {2, 3})
+    assert all(z == 0.0 for _x, _y, z in toes) and 101.0 < max(t[1] for t in toes) < y - 1.0
+    assert rep.left_m == {}
 
 
 @pytest.mark.parametrize("role,ref,falls", [
@@ -119,20 +125,65 @@ def test_a_road_falls_away_beside_its_own_mapped_line_and_not_across_its_end():
     assert [set(f.ring) & {0, 1, 2, 3} for f in _skirts(out)] == [{1, 2}, {0, 3}]
 
 
-def test_a_railway_is_kept_clear_of():
-    rail = NS(tags={"railway": "rail"}, points=((110.0, -50.0), (110.0, 150.0)))
-    out = with_fall_skirt(_square(5.0), _airport(lambda x, y: 0.0, [rail]), LAW)
-    assert not [f for f in _skirts(out) if {1, 2} <= set(f.ring)]
-    assert [f for f in _skirts(out) if {0, 3} <= set(f.ring)]
-
-
 def test_two_edges_facing_over_a_low_gap_never_cross():
     s = _rects((0.0, 50.0, 5.0, "apron", "a"), (80.0, 130.0, 3.0, "apron", "b"))
     out = with_fall_skirt(s, _airport(lambda x, y: 0.0), LAW, rep := SkirtReport())
-    # 20 m and 12 m of run in a 30 m gap: the shorter one is drawn
+    # 20 m and 12 m of run in a 30 m gap: the shorter one is drawn first, the other meets it
+    assert max(t[2] for t in _toes_of(out, {4, 7})) == 0.0
+    assert min(t[0] for t in _toes_of(out, {4, 7})) == pytest.approx(68.0, abs=0.05)
+    assert max(t[0] for t in _toes_of(out, {1, 2})) <= 67.5
+    assert rep.left_m == {}
+
+
+def test_no_bank_steeper_than_the_steepest_fill_stands_for_a_wall():
+    road = NS(tags={"highway": "service"}, points=((-200.0, 107.0), (300.0, 107.0)))
+    out = with_fall_skirt(_square(5.0), _airport(lambda x, y: 0.0, [road]), LAW, rep := SkirtReport())
+    assert not [f for f in _skirts(out) if {2, 3} <= set(f.ring)]
+    assert rep.left_m == pytest.approx({"road or rail": 100.0})
+
+
+def test_two_edges_facing_over_a_narrow_gap_are_joined_level_to_level():
+    s = _rects((0.0, 50.0, 5.0, "apron", "a"), (55.0, 105.0, 4.0, "apron", "b"))
+    out = with_fall_skirt(s, _airport(lambda x, y: 0.0), LAW)
+    mid = [t for f in _skirts(out) for t in _toes_of(out, set(f.ring) & set(range(8)))
+           if 50.0 < t[0] < 55.0 and 0.0 < t[1] < 100.0]
+    assert mid and all(z in (4.0, 5.0) for _x, _y, z in mid)
+
+
+@pytest.mark.parametrize("level,why", [(5.2, None), (3.0, "a face beside it at another level")])
+def test_a_slit_between_two_faces_takes_no_skirt(level, why):
+    s = _rects((0.0, 50.0, 5.0, "apron", "a"), (50.6, 100.0, level, "object_pad", "p"))
+    out = with_fall_skirt(s, _airport(lambda x, y: 0.0), LAW, rep := SkirtReport())
     assert not [f for f in _skirts(out) if {1, 2} <= set(f.ring)]
-    assert [f for f in _skirts(out) if {4, 7} <= set(f.ring)]
-    assert rep.left_m == pytest.approx({"another skirt": 100.0})
+    assert rep.left_m == pytest.approx({why: 100.0} if why else {})
+
+
+@pytest.mark.parametrize("role,ref", [("graded_strip", "adjacent_ground:taxi:F:zone2#0"),
+                                      ("apron", "a"), ("service_road", "route3")])
+def test_an_edge_below_the_ground_rises_to_it_at_the_skirt_slope(role, ref):
+    s = _square(5.0, role, ref)
+    out = with_fall_skirt(s, _airport(lambda x, y: 9.0), LAW, rep := SkirtReport())
+    assert len(_skirts(out)) == 4 and rep.left_m == {} and rep.max_rise_m == 4.0
+    toes = _toes_of(out, {1, 2})
+    assert all(z == 9.0 for _x, _y, z in toes)
+    assert max(x for x, _y, _z in toes) == pytest.approx(116.0, abs=0.05)
+    assert out.vertices[:4] == s.vertices and out.faces[:1] == s.faces
+
+
+def test_an_edge_crossing_the_ground_falls_and_rises():
+    s = _square(5.0, "apron", "a")
+    out = with_fall_skirt(s, _airport(lambda x, y: 2.0 + 0.06 * y), LAW, rep := SkirtReport())
+    toes = _toes_of(out, {1, 2})
+    assert rep.left_m == {} and all(z == pytest.approx(2.0 + 0.06 * y, abs=0.02) for _x, y, z in toes)
+
+
+def test_a_bank_the_ground_itself_makes_above_a_road_keeps_its_face():
+    # the ground is at the road's level behind its edge and 6 m up 1 m short of it
+    out = with_fall_skirt(_square(0.0, "service_road", "r"),
+                          _airport(lambda x, y: 6.0 if x > 99.0 else 0.0), LAW,
+                          rep := SkirtReport())
+    assert not [f for f in _skirts(out) if {1, 2} <= set(f.ring)]
+    assert rep.left_m["a real drop"] >= 99.99
 
 
 def test_the_edge_of_a_cut_keeps_its_wall():
@@ -146,7 +197,7 @@ def test_a_drop_the_ground_itself_makes_keeps_its_drop():
     # the ground is at the edge's level behind it and 5 m down 1 m short of it
     out = with_fall_skirt(_square(5.0, "apron", "a"),
                           _airport(lambda x, y: 5.0 if x < 99.0 else 0.0), LAW, rep := SkirtReport())
-    assert rep.left_m["a real drop"] >= 100.0
+    assert rep.left_m["a real drop"] >= 99.99
     assert not [f for f in _skirts(out) if {1, 2} & set(f.ring)]
 
 
@@ -186,5 +237,5 @@ def test_a_skirt_never_enters_a_tile_line_s_seam_band():
     air = _airport(lambda x, y: 0.0)
     air.frame = frame
     out = with_fall_skirt(s, air, LAW, rep := SkirtReport())
-    assert rep.left_m["tile line"] >= 100.0
+    assert rep.left_m["tile line"] >= 99.99
     assert out is s or max(v.ll[1] for v in out.vertices) < 11.0

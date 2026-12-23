@@ -1,12 +1,7 @@
-"""THE FALL-AWAY SKIRT: an edge standing over the real ground slopes down to
-it (owner RULINGS 2026-12-11b, #2434, the runway zone; 2026-12-23i, every
-taxiway, apron and road edge; both amend 2026-10-15g (B) "straight to DEM").
-
-Where the patch's edge stands above the ground, the ground falls away from
-it at the embankment slope ``zones.adjacent_ground.fall_skirt_slope`` (1:4,
-the gentle end of the owner's 1:3-1:4; gentler than the ``emit.design.
-bank_slope`` cliff line, so the census never reads it as a step) down to the
-DEM instead of stepping straight onto it.
+"""THE SKIRT: beside an edge standing off the real ground, the ground slopes
+to it (owner RULINGS 2026-12-11b, #2434, the runway zone falls away;
+2026-12-23i, every taxiway, apron and road edge falls away; 2026-12-23k, and
+rises where it stands below; all amend 2026-10-15g (B) "straight to DEM").
 
 THE LAST PASS over the locked surface -- no solver row (15g (B) refuted the
 15c (3) bank rows): it reads the solved surface and adds faces beyond it; it
@@ -19,35 +14,43 @@ moves no solved vertex and no pavement.
   2026-09-10b/10c, ``planar/terrain_edge``), where the zone ended at the
   natural crest and the DEM's own slope is the bank.  Pads, buildings and
   parking lots keep 15g (B): the owner's yes names none of them.
-* The crest is read at its ends and every grid step (``emit.design.
-  edge_grid_m``) between.  A station standing more than ``zones.
+* ONE PASS WITH A SIGN.  The crest is read at its ends and every grid step
+  (``emit.design.edge_grid_m``) between.  A station more than ``zones.
   adjacent_ground.fall_skirt_min_drop_m`` (the 0.5 m ground visibility bar,
-  09-12y) over the DEM gets a TOE: the first point outward (at an end along
-  the miter of the open edges' normals, between them turning evenly) where
-  the line falling at the bank slope meets the DEM, within
-  ``fall_skirt_max_run_m``.  The toes stand ON the DEM, so the patch meets
-  the mesh all along.  ONLY FALLING: a station at or below the ground has
-  none, and an edge with a station whose line never meets it (ground falling
-  faster than the bank -- an escarpment, 15g (C)) keeps 15g (B): straight to
-  the DEM.
-* A REAL DROP KEEPS ITS DROP: where the ground a grid step behind the crest
-  is at the crest's level (within the bar) and falls from there faster than
-  the skirt would, read out to ``edge_probe_m``, the wall or bank is the
-  ground's own, not the patch's -- an edge with such a station keeps it.
+  09-12y) over the DEM falls, one as far under it rises (a runway zone's
+  never: falling only) at ``fall_skirt_slope`` (1:4) to its TOE: the first
+  point outward (at a corner along the miter of the two edges' normals,
+  between turning evenly) where the line meets the DEM, within
+  ``fall_skirt_max_run_m``.  The toe line stands ON the DEM all along.
+* NO STEP LEFT FOR WANT OF ROOM (owner 2026-12-23T15:26Z).  An edge that
+  finds no toe so is tried again: at the bank slope (``emit.design.
+  bank_slope``, 1:3); then meeting the face, the skirt or the mapped road
+  ahead, level to level, ``groundside_cutback_m`` short of it, first within
+  the bank slope, then up to the steepest fill the law knows
+  (``old_dem_fill_slope``, 1:1.5; steeper is a wall in all but name and is
+  left the step it is); last each edge on its own,
+  clear of what stands beside its stations.
+* A REAL DROP KEEPS ITS FACE, either way: where the ground a grid step
+  behind the crest is at the crest's level (within the bar) and leaves it
+  from there faster than the skirt would, read out to ``edge_probe_m``, the
+  wall or bank is the ground's own, not the patch's.
+* A SLIT to a face beside the crest (the cut-back plus the weld) at its
+  level needs no skirt; at another level it is a step between two faces,
+  which no ground can ease: reported, not drawn.
 * Each open edge with a toe becomes one skirt face (its two ends, then its
   toes back; no vertex is put into the edge itself), ref
-  :data:`SKIRT_PREFIX`, role ``graded_strip``, its parent's side.
+  :data:`SKIRT_PREFIX`, role ``graded_strip``, its parent's side; edges
+  joined at a tight inner bend share one (:func:`_chains`).
 * ONLY BEYOND THE ZONE THE LAW NAMES: a skirt face never enters any
   runway's NOMINAL zone (:func:`_nominal_zones`): where a zone was trimmed
-  short of it, the ground there is the zone law's, not the skirt's.
+  short of it, the ground there is the zone law's, whose grades no bank holds.
 * NEVER OVER PAVEMENT, ANOTHER FACE, A ROAD, A RAIL, A WALL, A BUILDING, A
   CUT OR WATER (:func:`_keep_outs`), each grown by ``groundside_cutback_m``:
   a skirt face that would is not drawn, that stretch keeps 15g (B), and the
   road / wall keeps its own grade (RULINGS 2026-10-03c "the wall is the
   step", 19i).  Nor into a tile line's seam band, which is the DEM's own in
-  both tiles (``emit/osm_adapter.render_tile_pieces``).  Where two skirts
-  would cross -- two edges facing over a low gap -- the smaller is drawn and
-  the other is not.
+  both tiles (``emit/osm_adapter.render_tile_pieces``), nor over another
+  skirt: the smaller is drawn first and the other meets it.
 
 No airport is named (RULINGS 2026-10-05e)."""
 from __future__ import annotations
@@ -60,7 +63,8 @@ import numpy as np
 
 from ..airport.dem import dem_z_many
 from ..law import Law
-from ..model.planar import ROAD_ROLES, RUNWAY_FAMILY
+from ..law.tables import cliff_grade, snap_margin_m
+from ..model.planar import ROAD_ROLES, RUNWAY_FAMILY, RUNWAY_ZONE_PREFIX
 from ..model.road_yield import is_band_zone_ref
 from .graded import RIM_KIND, z_decimals
 from .osm_adapter import _in_seam_band
@@ -75,27 +79,32 @@ SKIRT_PREFIX = "fall_skirt:"
 _TOUCH_M = 0.05
 #: bisection steps refining a toe between two march stations
 _BISECT = 10
+#: a station whose toe lies inside the skirt of an edge turning towards it
+_OVER = "over-run"
+#: the reason of an edge at a wall or bank of the ground's own, which no later try undoes
+_REAL = "a real drop"
+#: the reason of an edge along a slit to a face standing at another level
+_SLIT = "a face beside it at another level"
 
 
 @_dc.dataclass
 class SkirtReport:
     """What the pass did: the faces and toe vertices drawn, the metres of
-    crest sloped, the metres left standing by reason, the highest crest."""
+    crest sloped, the metres left standing by reason, the most an edge
+    stood over and under the ground."""
 
     faces: int = 0
     toes: int = 0
     drawn_m: float = 0.0
     left_m: dict[str, float] = _dc.field(default_factory=dict)
     max_drop_m: float = 0.0
-
-    def leave(self, why: str, length: float) -> None:
-        self.left_m[why] = self.left_m.get(why, 0.0) + length
+    max_rise_m: float = 0.0
 
     def line(self, icao: str) -> str:
         why = ", ".join(f"{k} {m:.0f}" for k, m in sorted(self.left_m.items())) or "none"
-        return (f"[{icao}] fall skirt (#2434, 2026-12-23i): {self.faces} faces, {self.toes} toes "
-                f"along {self.drawn_m:.0f} m of edge; metres left standing: {why}; highest crest "
-                f"{self.max_drop_m:.2f} m")
+        return (f"[{icao}] skirt (#2434, 2026-12-23i/k): {self.faces} faces, {self.toes} toes "
+                f"along {self.drawn_m:.0f} m of edge; metres left standing: {why}; at most "
+                f"{self.max_drop_m:.2f} m over and {self.max_rise_m:.2f} m under the ground")
 
 
 def _is_crest_face(f: SurfaceFace, law: Law) -> bool:
@@ -158,22 +167,25 @@ def _outward(edges, xy_of) -> dict[int, tuple[float, float]]:
     return out
 
 
-def _toe_runs(z0, xy, d, dem, slope: float, max_run: float, step: float) -> np.ndarray:
-    """Per crest vertex the run ``t`` where ``z0 - slope * t`` first meets
-    the DEM along ``xy + d * t``; NaN when it does not within ``max_run``."""
-    def above(t):
+def _toe_runs(z0, up, xy, d, dem, slope: float, max_run: float, step: float) -> np.ndarray:
+    """Per station the run ``t`` where the line from ``z0`` falling at
+    ``slope`` (rising, where ``up``) first meets the DEM along ``xy + d *
+    t``; NaN when it does not within ``max_run``."""
+    sign = np.where(up, -1.0, 1.0)
+
+    def short(t):
         p = xy + d * t[:, None]
         g = dem_z_many(dem, p[:, 0], p[:, 1])
-        return np.isfinite(g) & (z0 - slope * t > g)
+        return np.isfinite(g) & (sign * (z0 - g) > slope * t)
     lo, hi = np.zeros(len(z0)), np.full(len(z0), np.nan)
     for t in np.append(np.arange(step, max_run, step), max_run):
-        met = np.isnan(hi) & ~above(np.full(len(z0), t))
+        met = np.isnan(hi) & ~short(np.full(len(z0), t))
         hi[met] = t
         lo[np.isnan(hi)] = t
     for _ in range(_BISECT):
         mid = 0.5 * (lo + hi)
-        up = above(np.where(np.isnan(mid), 0.0, mid))
-        lo, hi = np.where(up, mid, lo), np.where(up, hi, mid)
+        off = short(np.where(np.isnan(mid), 0.0, mid))
+        lo, hi = np.where(off, mid, lo), np.where(off, hi, mid)
     return hi
 
 
@@ -244,7 +256,7 @@ def _keep_outs(surface: GradedSurface, xy_of, airport, law: Law) -> list[tuple]:
     return [k for k in out if k[0] is not None and not k[0].is_empty]
 
 
-def _in_the_way(probes: list, ends: list[tuple[int, int]], faces: list[SurfaceFace], xy_of,
+def _in_the_way(probes: list, crests: list[tuple[int, ...]], own_road: list[bool], xy_of,
                 keep: list[tuple]) -> list[str | None]:
     """What each skirt face (shrunk: ``probes``) may not enter, or ``None``.
     The stand-off is dropped where the crest itself is inside it: against a
@@ -259,22 +271,48 @@ def _in_the_way(probes: list, ends: list[tuple[int, int]], faces: list[SurfaceFa
         geom, off, what, on = keep[j]
         if out[i] is not None or probes[i].distance(geom) >= off > 0.0:
             continue
-        a, b = ends[i]
-        own = (a in on or b in on) if on is not None else (
-            what == "road or rail" and faces[i].role in ROAD_ROLES
-            and LineString([xy_of[a], xy_of[b]]).distance(geom) < off)
+        own = not on.isdisjoint(crests[i]) if on is not None else (
+            what == "road or rail" and own_road[i]
+            and LineString([xy_of[v] for v in crests[i]]).distance(geom) < off)
         if (own or off == 0.0) and not probes[i].intersects(geom):
             continue
         out[i] = what
     return out
 
 
-def _stations(edges, xy_of, z_of, step: float) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
+def _facing(xy, d, reach: float, rings: tuple[np.ndarray, np.ndarray],
+            own_road=False) -> tuple[np.ndarray, np.ndarray]:
+    """Per station the run to the first edge ahead within ``reach`` (inf
+    where there is none) and its height there.  ``rings``: every edge's two
+    ends (``n x 2 x 2``) and their heights (``n x 2``; NaN for a mapped
+    road's margin, which lies on the ground and which a station of a road's
+    own face, ``own_road``, looks past)."""
+    import shapely
+    ab, z = rings
+    tree = shapely.STRtree(shapely.linestrings(ab))
+    i, j = tree.query(shapely.linestrings(np.stack([xy, xy + d * reach], axis=1)),
+                      predicate="intersects")
+    seen = ~(np.broadcast_to(own_road, len(xy))[i] & np.isnan(z[j, 0]))
+    i, j = i[seen], j[seen]
+    e, w = ab[j, 1] - ab[j, 0], ab[j, 0] - xy[i]
+    det = d[i, 0] * e[:, 1] - d[i, 1] * e[:, 0]
+    det = np.where(np.abs(det) < 1e-9, np.nan, det)
+    t = (w[:, 0] * e[:, 1] - w[:, 1] * e[:, 0]) / det
+    u = np.clip((w[:, 0] * d[i, 1] - w[:, 1] * d[i, 0]) / det, 0.0, 1.0)
+    run, level = np.full(len(xy), np.inf), np.full(len(xy), np.nan)
+    for k in np.argsort(-np.nan_to_num(t, nan=-1.0)):
+        if t[k] > _TOUCH_M:
+            run[i[k]], level[i[k]] = t[k], z[j[k], 0] + u[k] * (z[j[k], 1] - z[j[k], 0])
+    return run, level
+
+
+def _stations(edges, bends, xy_of, z_of, step: float) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
     """Per crest edge the slice of its stations, and every station's place,
     outward direction and height: the edge's two ends and each ``step``
     between them, all three straight from end to end (the direction's part
-    across the edge stays the unit)."""
-    out_of = _outward(edges, xy_of)
+    across the edge stays the unit).  Only the edges of ``bends`` share a
+    direction where they meet; the others' ends look straight out."""
+    out_of = _outward(bends, xy_of)
     cuts, rows = [], []
     at = 0
     for a, b in edges:
@@ -291,35 +329,119 @@ def _stations(edges, xy_of, z_of, step: float) -> tuple[list, np.ndarray, np.nda
     return cuts, r[:, :2], r[:, 2:4], r[:, 4]
 
 
-def _toes(surface, edges, xy_of, dem, law: Law, rep: SkirtReport) -> dict:
-    """``{crest edge: a toe xy or None per station}`` of every edge that
-    falls away (module docstring)."""
-    if not edges:
-        return {}
-    ag = law.tables.zones.adjacent_ground
-    bar, slope = float(ag.fall_skirt_min_drop_m), float(ag.fall_skirt_slope)
-    step, probe = float(law.tables.emit.design.edge_grid_m), float(law.tables.emit.design.edge_probe_m)
-    cuts, xy, d, z0 = _stations(edges, xy_of, {v.id: v.z for v in surface.vertices}, step)
-    behind = dem_z_many(dem, *(xy - d * step).T)
+def _overrun(toes, at, z0, xy, up, slope: float, reach: float, bar: float) -> np.ndarray:
+    """The toes another station's line is still short of the ground at, by
+    more than ``bar``: inside the skirt of an edge that turns towards them
+    (``at``: the ground at each toe; a missing toe is NaN)."""
+    import shapely
+    ok = np.flatnonzero(~np.isnan(toes[:, 0]))
+    out = np.zeros(len(toes), bool)
+    if not len(ok):
+        return out
+    src = np.flatnonzero(~np.isnan(z0))
+    i, j = shapely.STRtree(shapely.points(xy[src])).query(
+        shapely.points(toes[ok]), predicate="dwithin", distance=reach)
+    i, j = ok[i], src[j]
+    short = np.where(up[j], at[i] - z0[j], z0[j] - at[i]) - slope * np.hypot(*(toes[i] - xy[j]).T)
+    out[i[(up[i] == up[j]) & (short > bar)]] = True
+    return out
+
+
+def _toes(edges, faces, xy_of, z_of, dem, law: Law, rings, slope: float, meet: float,
+          tight: bool,          left: dict, rep: SkirtReport) -> dict:
+    """``{crest edge: a toe (x, y, z), None or _OVER per station}`` of every
+    edge that slopes to the ground at ``slope`` or, no steeper than ``meet``,
+    to the face or road ahead of it (module docstring); ``tight``: no
+    station reaches further than the ones beside it can, and no edge waits
+    for the one it meets at a corner.  ``left`` takes the
+    reason of each other edge, ``None`` where it needs no skirt."""
+    ag, em = law.tables.zones.adjacent_ground, law.tables.emit
+    bar, max_run = float(ag.fall_skirt_min_drop_m), float(ag.fall_skirt_max_run_m)
+    cut = float(ag.groundside_cutback_m)
+    step, probe = float(em.design.edge_grid_m), float(em.design.edge_probe_m)
+    cuts, xy, d, z0 = _stations(
+        edges, () if tight else [e for e in edges if left.get(e) != _SLIT], xy_of, z_of, step)
     h = np.nan_to_num(z0 - dem_z_many(dem, *xy.T))
-    beyond = np.min([dem_z_many(dem, *(xy + d * t).T) + slope * (t + step)
+    up = h < 0.0
+    sign = np.where(up, -1.0, 1.0)
+    falls_only = np.concatenate([np.full(c.stop - c.start, _is_runway_zone(faces[fi]))
+                                 for c, fi in zip(cuts, edges.values(), strict=True)])
+    off = (np.abs(h) > bar) & ~(up & falls_only)
+    rep.max_drop_m = max(rep.max_drop_m, float((h * off).max()))
+    rep.max_rise_m = max(rep.max_rise_m, float((-h * off).max()))
+    behind = dem_z_many(dem, *(xy - d * step).T)
+    beyond = np.max([sign * (behind - dem_z_many(dem, *(xy + d * t).T)) - ag.fall_skirt_slope * (t + step)
                      for t in np.arange(step, probe + step, step)], axis=0)
-    over = h > bar
-    real = over & (z0 - behind <= bar) & (beyond < behind)
+    real = off & (sign * (z0 - behind) <= bar) & (beyond > 0.0)
+    ahead, level = _facing(xy, d, max_run, rings, np.concatenate(
+        [np.full(c.stop - c.start, faces[fi].role in ROAD_ROLES)
+         for c, fi in zip(cuts, edges.values(), strict=True)]))
+    beside = ahead <= cut + float(em.identity.weld_spacing_m) + snap_margin_m(law)
+    off &= ~(beside & (np.abs(z0 - level) <= bar))
     runs = np.full(len(z0), np.nan)
-    if over.any():
-        rep.max_drop_m = float(h[over].max())
-        runs[over] = _toe_runs(z0[over], xy[over], d[over], dem, slope,
-                               float(ag.fall_skirt_max_run_m), step)
+    if off.any():
+        runs[off] = _toe_runs(z0[off], up[off], xy[off], d[off], dem, slope, max_run, step)
+    room = own = ahead - cut
+    if tight:
+        room = own.copy()
+        for c in cuts:
+            k = np.concatenate([[np.inf], own[c], [np.inf]])
+            room[c] = np.minimum(np.minimum(k[:-2], k[1:-1]), k[2:])
+    runs[~(runs <= room)] = np.nan
     toes = xy + d * runs[:, None]
+    at = dem_z_many(dem, *np.where(np.isnan(toes), xy, toes).T)
+    over = _overrun(toes, at, np.where(off, z0, np.nan), xy, up, slope, max_run, bar)
+    toes[~off] = np.nan
+    joins = np.flatnonzero(off & (np.isnan(runs) | over) & (room >= cut) & np.isfinite(room))
+    p, to = xy[joins] + d[joins] * room[joins, None], level[joins]
+    to = np.where(np.isnan(to), dem_z_many(dem, *p.T) if len(joins) else to,
+                  z0[joins] + (to - z0[joins]) * (room[joins] / own[joins]))
+    fits = np.abs(z0[joins] - to) / room[joins] <= meet
+    joins, p, to = joins[fits], p[fits], to[fits]
+    toes[joins], at[joins], over[joins] = p, to, False
+    lost = off & np.isnan(toes[:, 0])
+    slit = lost & beside
+    lost &= ~beside
     out = {}
-    for (a, b), c in zip(edges, cuts, strict=True):
-        why = ("a real drop" if real[c].any() else
-               "no toe on the ground" if (over[c] & np.isnan(runs[c])).any() else None)
-        if why is not None:
-            rep.leave(why, math.dist(xy_of[a], xy_of[b]))
-        elif over[c].any():
-            out[(a, b)] = [None if math.isnan(x) else (float(x), float(y)) for x, y in toes[c]]
+    for e, c in zip(edges, cuts, strict=True):
+        left[e] = (_REAL if real[c].any() else
+                   ("another face" if np.isfinite(level[c]).any() else "road or rail")
+                   if (lost & np.isfinite(room))[c].any() else
+                   "no toe on the ground" if lost[c].any() else
+                   _SLIT if slit[c].any() and (off & ~slit)[c].sum() == 0
+                   else None)
+        if left[e] is None and off[c].any():
+            left[e] = "another skirt"
+            out[e] = [_OVER if v else (float(x), float(y), float(z)) if w else None for x, y, z, v, w
+                      in zip(*toes[c].T, at[c], over[c], (off & ~slit)[c], strict=True)]
+    return out
+
+
+def _is_runway_zone(f: SurfaceFace) -> bool:
+    return str(f.ref).startswith(RUNWAY_ZONE_PREFIX)
+
+
+def _chains(toes_of: dict) -> list[list[tuple[int, int]]]:
+    """The edges of each skirt face: one edge, or the run of edges joined at
+    the vertices whose own toe is over-run (a tight inner bend), less the
+    edges at its two ends that have no toe left."""
+    after = {a: (a, b) for a, b in toes_of if toes_of[(a, b)][0] is _OVER}
+    before = {b for a, b in toes_of if toes_of[(a, b)][-1] is _OVER}
+    out = []
+    seen: set = set()
+    for e in sorted(toes_of, key=lambda e: (e[0] in after and e[0] in before, e)):
+        chain = []
+        while e is not None and e not in seen:
+            seen.add(e)
+            chain.append(e)
+            e = after.get(e[1]) if toes_of[e][-1] is _OVER else None
+        bare = [not any(isinstance(t, tuple) for t in toes_of[c]) for c in chain]
+        while bare and bare[0]:
+            bare.pop(0), chain.pop(0)
+        while bare and bare[-1]:
+            bare.pop(), chain.pop()
+        if chain:
+            out.append(chain)
     return out
 
 
@@ -338,22 +460,40 @@ def _off_terrain_edges(edges, xy_of, terrain_edges, tol: float) -> dict:
     return {k: fi for k, fi in edges.items() if not (on(k[0]) and on(k[1]))}
 
 
-def _drawn(cand: list, surface: GradedSurface, xy_of, airport, law: Law,
-           rep: SkirtReport) -> list:
-    """The candidates ``(edge, face index, toes, polygon)`` that stand clear
-    of every keep-out and of each other, in edge order."""
+def _hugged(toes: list, dem, step: float, bar: float) -> list:
+    """The toe line with a ground point every ``step`` wherever it would
+    leave the ground by more than ``bar`` between two toes that stand on it."""
+    out = toes[:1]
+    for (xa, ya, za), (xb, yb, zb) in zip(toes, toes[1:]):
+        n = math.ceil(math.hypot(xb - xa, yb - ya) / step)
+        if n > 1 and max(abs(za - dem.z(xa, ya)), abs(zb - dem.z(xb, yb))) <= bar:
+            w = np.arange(1, n) / n
+            x, y = xa + w * (xb - xa), ya + w * (yb - ya)
+            g = dem_z_many(dem, x, y)
+            if (np.abs(za + w * (zb - za) - g) > bar).any():
+                out += [(float(p), float(q), float(h)) for p, q, h in zip(x, y, g, strict=True)]
+        out.append((xb, yb, zb))
+    return out
+
+
+def _drawn(cand: list, faces, edges, xy_of, airport, law: Law, keep: list[tuple],
+           left: dict) -> list:
+    """The candidates ``(edges, toes, polygon)`` that stand clear of every
+    keep-out and of each other, in edge order; ``left`` takes the others'
+    reasons."""
     import shapely
-    probes = [c[3].buffer(-_TOUCH_M) for c in cand]
-    why = _in_the_way(probes, [c[0] for c in cand], [surface.faces[c[1]] for c in cand], xy_of,
-                      _keep_outs(surface, xy_of, airport, law))
-    water, to_ll = getattr(airport.dem, "is_water", None), airport.frame.transformers()[1]
-    seam = float(law.tables.emit.seam.half_width_m)
-    for i, (_e, _fi, toes, poly) in enumerate(cand):
+    probes = [c[2].buffer(-_TOUCH_M) for c in cand]
+    owner = [faces[edges[c[0][0]]] for c in cand]
+    why = _in_the_way(probes, [(c[0][0][0], *(b for _a, b in c[0])) for c in cand],
+                      [f.role in ROAD_ROLES for f in owner], xy_of, keep)
+    dem, to_ll = airport.dem, airport.frame.transformers()[1]
+    water, seam = getattr(dem, "is_water", None), float(law.tables.emit.seam.half_width_m)
+    for i, (_chain, toes, poly) in enumerate(cand):
         c = to_ll(*poly.centroid.coords[0])
-        lls = [to_ll(*t) for t in toes if t]
+        lls = [to_ll(*t[:2]) for t in toes]
         if not poly.is_valid or probes[i].is_empty:
             why[i] = "folded"
-        elif why[i] is None and water is not None and any(water(*t) for t in toes if t):
+        elif why[i] is None and water is not None and any(water(*t[:2]) for t in toes):
             why[i] = "water"
         elif why[i] is None and any(_in_seam_band(t, seam) or [math.floor(v) for v in t]
                                     != [math.floor(v) for v in c] for t in lls):
@@ -364,65 +504,120 @@ def _drawn(cand: list, surface: GradedSurface, xy_of, airport, law: Law,
             cross.setdefault(int(i), set()).add(int(j))
     kept: set[int] = set()
     for i in sorted((i for i, w in enumerate(why) if w is None),
-                    key=lambda i: (cand[i][3].area, cand[i][0])):
+                    key=lambda i: (cand[i][2].area, cand[i][0])):
         if kept & cross.get(i, set()):
             why[i] = "another skirt"
         else:
             kept.add(i)
     for c, w in zip(cand, why, strict=True):
-        m = math.dist(xy_of[c[0][0]], xy_of[c[0][1]])
-        if w is None:
-            rep.drawn_m += m
-        else:
-            rep.leave(w, m)
+        left.update(dict.fromkeys(c[0], w))
     return [cand[i] for i in sorted(kept)]
+
+
+def _candidates(toes_of: dict, toe_at: dict, xy_of, dem, law: Law) -> list:
+    """``(edges, toes, polygon)`` of every skirt face the toes give; an end
+    whose vertex has a toe already (``toe_at``) keeps that one."""
+    from shapely.geometry import Polygon
+    step = float(law.tables.emit.design.edge_grid_m)
+    bar = float(law.tables.zones.adjacent_ground.fall_skirt_min_drop_m)
+    out = []
+    for chain in _chains(toes_of):
+        toes: list = []
+        for a, b in chain:
+            own = toes_of[(a, b)]
+            ends = {0: a, len(own) - 1: b}
+            for k, t in enumerate(own):
+                t = toe_at.get(ends.get(k), t)
+                if isinstance(t, tuple) and (not toes or toes[-1] != t):
+                    toes.append(t)
+        if not toes:
+            continue
+        toes = _hugged(toes, dem, step, bar)
+        crest = [chain[0][0], *(b for _a, b in chain)]
+        out.append((chain, toes, Polygon([t[:2] for t in toes] + [xy_of[v] for v in crest[::-1]])))
+    return out
+
+
+def _edges_to_meet(surface: GradedSurface, xy_of, z_of, keep: list[tuple], law: Law) -> tuple[list, list]:
+    """The ends and heights of every edge a skirt may meet (:func:`_facing`):
+    each face's, and each mapped road's margin (heights NaN: on the ground)."""
+    import shapely
+    cut = float(law.tables.zones.adjacent_ground.groundside_cutback_m)
+    segs = [e for f in surface.faces for ring in _rings(f) for e in ring if e[0] != e[1]]
+    ends = [[xy_of[v] for v in e] for e in segs]
+    levels = [[z_of[v] for v in e] for e in segs]
+    for road, off, what, _on in keep:
+        margin = shapely.get_coordinates(road.buffer(off - cut)) if what == "road or rail" else ()
+        ends += [[tuple(p), tuple(q)] for p, q in zip(margin, margin[1:])]
+        levels += [[math.nan, math.nan]] * max(len(margin) - 1, 0)
+    return ends, levels
 
 
 def with_fall_skirt(surface: GradedSurface, airport, law: Law,
                     report: SkirtReport | None = None,
                     terrain_edges: _t.Sequence = ()) -> GradedSurface:
-    """The surface with the fall-away skirt drawn beyond its edges (module
-    docstring); the same object where nothing is drawn.
-    ``terrain_edges``: the map's terrain-edge lines (``emit/terrain_edge.
-    edge_lines``), whose crest keeps the DEM's own bank."""
-    from shapely.geometry import Polygon
-    from ..law.tables import snap_margin_m
+    """The surface with the skirt drawn beyond its edges (module docstring);
+    the same object where nothing is drawn.  ``terrain_edges``: the map's
+    terrain-edge lines (``emit/terrain_edge.edge_lines``), whose crest keeps
+    the DEM's own bank."""
     rep = report if report is not None else SkirtReport()
     dem = getattr(airport, "dem", None)
     if dem is None:
         return surface
     to_xy, to_ll = airport.frame.transformers()
     xy_of = {v.id: tuple(to_xy(v.ll[1], v.ll[0])) for v in surface.vertices}
+    z_of = {v.id: v.z for v in surface.vertices}
     edges = _off_terrain_edges(_open_edges(surface, xy_of, law), xy_of, tuple(terrain_edges),
                                snap_margin_m(law))
-    toes_of = _toes(surface, edges, xy_of, dem, law, rep)
-    cand = [((a, b), edges[(a, b)], toes, Polygon([xy_of[a], *filter(None, toes), xy_of[b]]))
-            for (a, b), toes in sorted(toes_of.items())]
-    drawn = _drawn(cand, surface, xy_of, airport, law, rep) if cand else []
-    if not drawn:
-        return surface
+    keep = _keep_outs(surface, xy_of, airport, law)
     dp, zdp = int(surface.identity_dp), z_decimals(law)
-    next_v = max(v.id for v in surface.vertices) + 1
-    next_f = max(f.id for f in surface.faces) + 1
-    toe_id: dict = {}
+    next_v = max(z_of, default=0) + 1
+    next_f = max((f.id for f in surface.faces), default=0) + 1
+    ends, levels = _edges_to_meet(surface, xy_of, z_of, keep, law)
+    toe_at: dict[int, tuple] = {}
+    ids: dict[tuple, int] = {}
     new_v: list[SurfaceVertex] = []
     new_f: list[SurfaceFace] = []
-    for (a, b), fi, toes, _poly in drawn:
-        ring = [a]
-        for k, t in enumerate(toes):
-            if t is None:
-                continue
-            key = {0: a, len(toes) - 1: b}.get(k, (a, b, k))      # an end's toe is its two edges'
-            if key not in toe_id:
-                lat, lon = to_ll(*t)
-                toe_id[key] = next_v + len(new_v)
-                new_v.append(SurfaceVertex(toe_id[key], (round(lat, dp), round(lon, dp)),
-                                           round(float(dem.z(*t)), zdp)))
-            ring.append(toe_id[key])
-        parent = surface.faces[fi]
-        new_f.append(SurfaceFace(next_f + len(new_f), "graded_strip",
-                                 f"{SKIRT_PREFIX}{len(new_f)}", (*ring, b), (), parent.side,
-                                 parent.code_number, parent.code_letter))
+    left: dict = {}
+    fall, bank = float(law.tables.zones.adjacent_ground.fall_skirt_slope), cliff_grade(law)
+    steep = float(law.tables.zones.adjacent_ground.old_dem_fill_slope)
+    for slope, meet, tight, shared in (
+            (fall, 0.0, False, toe_at), (bank, 0.0, False, toe_at), (bank, bank, False, toe_at),
+            *[(bank, steep, False, toe_at)] * 2, (bank, steep, True, toe_at),
+            (bank, steep, True, {})):
+        todo = {e: fi for e, fi in sorted(edges.items()) if left.get(e, "") not in (None, _REAL)}
+        if not todo:
+            break
+        cand = _candidates(_toes(todo, surface.faces, xy_of, z_of, dem, law,
+                                 (np.array(ends), np.array(levels)), slope, meet, tight, left, rep),
+                           shared, xy_of, dem, law)
+        for chain, toes, poly in _drawn(cand, surface.faces, edges, xy_of, airport, law, keep,
+                                        left) if cand else ():
+            for t in toes:
+                if t not in ids:
+                    ids[t] = next_v + len(new_v)
+                    lat, lon = to_ll(*t[:2])
+                    new_v.append(SurfaceVertex(ids[t], (round(lat, dp), round(lon, dp)),
+                                               round(t[2], zdp)))
+            crest = (chain[0][0], *(b for _a, b in chain))
+            for v, t in ((crest[0], toes[0]), (crest[-1], toes[-1])):
+                toe_at.setdefault(v, t)
+            parent = surface.faces[edges[chain[0]]]
+            new_f.append(SurfaceFace(next_f + len(new_f), "graded_strip",
+                                     f"{SKIRT_PREFIX}{len(new_f)}",
+                                     (*(ids[t] for t in toes), *crest[::-1]), (), parent.side,
+                                     parent.code_number, parent.code_letter))
+            rep.drawn_m += sum(math.dist(xy_of[a], xy_of[b]) for a, b in chain)
+            keep.append((poly, 0.0, "another skirt", None))
+            ring = [*toes, *((*xy_of[v], z_of[v]) for v in crest[::-1])]
+            for p, q in zip(ring, (*ring[1:], ring[0]), strict=True):
+                ends.append([p[:2], q[:2]])
+                levels.append([p[2], q[2]])
+    for e, why in left.items():
+        if why is not None:
+            rep.left_m[why] = rep.left_m.get(why, 0.0) + math.dist(xy_of[e[0]], xy_of[e[1]])
     rep.toes, rep.faces = len(new_v), len(new_f)
+    if not new_f:
+        return surface
     return _dc.replace(surface, vertices=surface.vertices + tuple(new_v),
                        faces=surface.faces + tuple(new_f))

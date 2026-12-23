@@ -82,7 +82,7 @@ def test_a_street_drawn_on_the_apron_page_is_no_apron_however_many_pages(law):
 
 
 class _Survey:
-    """The ground of ``out_to_its_bounds``: ``z(x, y)``."""
+    """The ground of ``_out_to_its_bounds``: ``z(x, y)``."""
 
     def __init__(self, z):
         self.airport, self._z = type("A", (), {"dem": self})(), z
@@ -110,10 +110,13 @@ def test_an_old_hold_bay_is_apron_out_to_the_road_that_bounds_it(law, extra, z, 
     unreachable_aprons(final, [], law, load_rules(), ground=box(0.0, 0.0, 400.0, 125.0),
                        bounds=Bounds([road], **extra), surface=z and _Survey(z))
 
-    def at(y):
-        return role_side(law, next(f[0] for f in final if f[2].contains(Point(200.0, y))))
-    assert at(180.0) == side
-    assert at(230.0) == at(270.0) == "groundside"
+    def role(y):
+        return next(f[0] for f in final if f[2].contains(Point(200.0, y)))
+    assert role_side(law, role(180.0)) == side
+    assert role_side(law, role(230.0)) == role_side(law, role(270.0)) == "groundside"
+    # the road that bounds the apron is named the road, the lot past it is not
+    assert (role(230.0) == "service_road") is (side == "airside")
+    assert role(270.0) != "service_road"
 
 
 def test_a_building_and_a_road_with_apron_all_round_stand_on_the_apron(law):

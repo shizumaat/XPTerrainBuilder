@@ -25,7 +25,7 @@ from ..airport.deck_signature import bridge_lines, is_aeroway_bridge
 from ..airport.slab_faces import witness_faces
 from ..geom.base_slab import pad_shades, slab_polygons
 from ..law.tables import base_slab_law, pad_admission
-from ..model.airport import Airport, Runway
+from ..model.airport import Airport, Runway, Surface
 from ..model.frame import XY
 from .rules import Rules
 from .wall_clip import clip_at_walls, cutting_walls
@@ -345,13 +345,17 @@ def build_evidence(airport: Airport, rules: Rules,
     graded = set(rules.surfaces.graded_codes)
     apt_pav: list[tuple[str, Polygon]] = []
     dsf_raw: list[tuple[str, Polygon]] = []
+    clear: list[tuple[str, Polygon]] = []
     for p in airport.pavements:
-        if int(p.surface) not in graded:
-            continue
         poly = polygon_from(p.outer, p.holes)
         if poly is None or poly.area <= 0:
             continue
+        if int(p.surface) not in graded:
+            if int(p.surface) == Surface.TRANSPARENT:
+                clear.append((p.id, poly))
+            continue
         (dsf_raw if p.id.startswith("dsf:") else apt_pav).append((p.id, poly))
+    apt_pav += _clear_pavements(clear, airport, unary_union([g for _i, g in apt_pav]), rules)
     # RULINGS 2026-10-20ak / 20ax (#1158): pavement never crosses a pack
     # retaining wall — cut at the wall, each side its own shape
     wall_cut = _wall_cut(airport, rules)
@@ -503,6 +507,37 @@ def _osm_roads(airport: Airport, truck_chains: list[Chain], pavement_union,
             out.append(Chain(first_id + len(out), part, (None,) * (len(part.coords) - 1),
                              frozenset([f"osm:{w.id}"]), (False, False), True, (1, 1),
                              aisle=w.tags.get("service") == "parking_aisle"))
+    return out
+
+
+def _clear_pavements(clear: list[tuple[str, Polygon]], airport: Airport, graded_union,
+                     rules: Rules) -> list[tuple[str, Polygon]]:
+    """What the TRANSPARENT pages (``clear``) aircraft use add to the graded
+    pavement: an author draws a page clear where the pack's own ground shows
+    the paving, so a part of one off the graded pavement that holds a stand, or
+    that a taxi route runs through (``[lot] min_road_fraction`` of its
+    half-perimeter, the share a page carries a road by), is pavement all the
+    same.  Any other part stays a drawing aid: a page may lie over the whole
+    field, its grass too (MEASURED KMRY ``pav3156``)."""
+    if not clear:
+        return []
+    stands = STRtree([Point(s.xy) for s in airport.startups])
+    nodes = airport.taxi_nodes
+    lines = [LineString([nodes[e.a].xy, nodes[e.b].xy]) for e in airport.taxi_edges
+             if not e.is_runway and e.a in nodes and e.b in nodes]
+    routes = STRtree(lines)
+
+    def used(g: Polygon) -> bool:
+        return len(stands.query(g, predicate="contains")) > 0 or sum(
+            lines[int(j)].intersection(g).length for j in routes.query(g)
+        ) >= rules.lot.min_road_fraction * 0.5 * g.length
+
+    out: list[tuple[str, Polygon]] = []
+    for pid, poly in clear:
+        rest = [g for g in polygon_parts(poly.difference(graded_union))
+                if g.area >= rules.dsf_pavement.remainder_min_m2 and used(g)]
+        out.extend((pid if len(rest) == 1 else f"{pid}#clear{k}", g) for k, g in enumerate(rest))
+        graded_union = unary_union([graded_union, *rest])
     return out
 
 

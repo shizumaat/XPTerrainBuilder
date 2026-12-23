@@ -13,6 +13,13 @@ owner's words if he retires it.
 | SPJC new terminal and road deck | -12.030507361, -77.115368914 | Terminal one group; glass in place; deck on the terminal | C1, C2 | owner 2026-12-18T05:04Z, #2445 |
 | KPHX T4 concourses and corridors | 33.4359, -112.0001 (approx.) | One group, corridors meet the concourses; SkyTrain one piece across the tile boundary | C1, C2 | owner 2026-12-18T06:28Z/07:01Z, #2448 |
 | KPHX double taxiway bridges | (T3 area; site from lane lbridgegroup3) | Decks flush with taxiways; clearance cut under | C4, C5 | owner 2026-12-18T07:01Z |
+| KPHX ramp west of Terminal 4, apron to road | 33.434735, -112.002602 | The author's ramp between two walls (floors 138, 139: 3.6 %, then 8.7 %) followed end to end, top on the apron, no step | C6, C9 | owner 2026-12-22 (marked map) and 2026-12-23T20:20Z |
+| KPHX walls at the west taxiway bridges | latitudes 33.43599, 33.43489, 33.43476, 33.43468 near -112.004 | Four retaining walls the bridge models carry: apron level on one side, road level on the other | C6 | owner 2026-12-22 (marked map) |
+| KPHX fire station road | 33.43467, -112.00611 | Climbs from the lower level to the apron between two walls, apron level on both sides | C6, C9 | owner 2026-12-23T05:30Z |
+| KPHX west-end pavement | 33.4384, -112.0277 | Apron out to the service road on its south edge, then dirt median, then Sky Harbor Blvd | class | owner 2026-12-23T19:17Z, RULINGS 2026-12-23o |
+| KPHX box A, under Terminal 4 | 33.43554, -111.99810 | Everything inside at the lower road level, flat between the walls, rail and road passing under the taxiway bridges | C6, C9 | owner 2026-12-23T04:58Z |
+| KPHX Terminal 3 garage ramps | 33.43599, -112.00707 (approx.), north and south side alike | Crest at the garage's ground level, ramps down both ways to Sky Harbor Blvd | C6, C9 | owner 2026-12-23T04:58Z |
+| KPHX central road | between the concourses | A full level below the concourses, retaining walls on both sides, some ramps | C6, C9 | owner 2026-12-23T03:28Z |
 | LGAV station pad | 37.9368, 23.9458 | Station on its pad, platforms included | C3, C6 | owner 2026-12-15T15:21Z |
 | KMSO terminal ramp | 46.920057806, -114.085041057 | No step at the ramp foot | C3 | owner 2026-12-15T15:46Z |
 | PHLI terminal | (terminal) | Two pad levels: airside and groundside | C6 | RULINGS 2026-12-03e |

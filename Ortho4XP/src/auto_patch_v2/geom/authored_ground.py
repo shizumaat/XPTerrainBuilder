@@ -475,6 +475,9 @@ class Ground:
     placed: tuple[Placed, ...] = ()
     ties: tuple[Tie, ...] = ()
     unknown: tuple[Placed, ...] = ()
+    #: the contacts corrected, ``(structure, ((x, y, metres), ...))``: how far off
+    #: his height each lies along its line (``constraints/authored_ground.shifts``)
+    corrected: tuple[tuple[int, tuple[tuple[float, float, float], ...]], ...] = ()
     #: those of them that are walls (``airport/wall_class.WallComponent``), and the
     #: stretches of them that hold ground, their two sides as read on this map's
     #: cells (``airport/wall_sides.sides_on_ground``)

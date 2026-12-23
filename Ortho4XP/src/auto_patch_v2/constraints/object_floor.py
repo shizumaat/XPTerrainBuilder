@@ -61,6 +61,7 @@ from ..model.platform import datum_vertices, stage_air_vertices
 from ..model.structures import AUTHORED, AUTHORED_CONTACT, AUTHORED_MARK, UNDER_ROAD
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
+from .water_deck import anchors
 
 __all__ = ["GEN", "object_floor_pins"]
 
@@ -110,6 +111,11 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     under, held = _kept_airside(planar, law, floors, order, law_clearance)
     rows += held
     STATS["object_floor_pins"]["author_pad_apron_pins"] = len(held)
+    met: dict[str, dict[int, float]] = {}
+    for a in anchors(planar, law, {}) if order else ():
+        if a.object_id.startswith(AUTHORED_MARK):
+            met.setdefault(a.object_id[len(AUTHORED_MARK):], {}).update(
+                zip(a.stations, a.station_tops, strict=True))
     for fid in order:
         fl, vs = floors[fid], by_floor[fid]
         clearance = fl.cut_clearance(law_clearance)       # a deck stack's: 0 (#1971 v2 §3.1)
@@ -124,6 +130,10 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             # carried on past its edge stood 1.7 m wrong at a vertex the map
             # snapped 4 cm off a strip 0.6 m wide
             zs = on_triangles(fl.faces, xy)
+            # (... and one on his contact with aircraft pavement at the contact's
+            # own height, the one number both are pinned at)
+            his = met.get(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[0], {})
+            zs = np.array([his.get(v, z) for v, z in zip(ids, zs.tolist(), strict=True)])
             rows += _authored_pins(planar, ids, zs - clearance, done, src, under)
             continue
         zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)

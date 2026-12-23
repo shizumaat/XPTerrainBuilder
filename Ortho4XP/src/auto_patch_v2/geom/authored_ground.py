@@ -312,7 +312,8 @@ class Placed(_t.NamedTuple):
     fixed: bool
     #: the height over our ground the pack places it at (0: ``fixed``)
     agl: float
-    #: how ``z`` was found: ``fixed``, ``his ground``, ``drawn with``, ``his level``
+    #: how ``z`` was found: ``fixed``, ``his ground``, ``drawn with``,
+    #: ``his level``, ``its ends``
     how: str
     group: int
 

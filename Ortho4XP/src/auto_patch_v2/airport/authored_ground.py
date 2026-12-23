@@ -688,7 +688,11 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Groun
         z = _tops(t, way)
         way, z = way[np.isfinite(z)], z[np.isfinite(z)]
         near = cKDTree(way).query(t.mean(axis=1)[:, :2])[1]
-        t = t[(np.abs(t[:, :, 2] - z[near][:, None]) <= level).all(axis=1)]
+        # (a wide deck may fall to one side: a face whose plane meets the way is
+        # of it too, MEASURED CYYZ: 1 m over 68 m)
+        up = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        lean = np.abs(np.einsum("ij,ij->i", up, np.c_[way, z][near] - t[:, 0]) / up[:, 2])
+        t = t[(np.abs(t[:, :, 2] - z[near][:, None]) <= level).all(axis=1) | (lean <= level)]
         # (its outline alone, less the rails and walls that run on past it)
         plan = shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
                                                 join_style="mitre"))

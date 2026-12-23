@@ -770,6 +770,29 @@ def test_a_group_whose_heights_were_only_found_goes_where_the_survey_says():
     assert [k for k, *_r in kept] == [1]
 
 
+def test_with_no_file_a_group_stands_where_its_own_models_say():
+    """Not at the rim of a pad of ours (a bank 8 m up), nor under a bridge's
+    lowest point (in the road), nor where a truck stands on its roof; one that
+    nothing is known of moves as the rest."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints.authored_ground import _seated
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+    from auto_patch_v2.law import Law
+    pad = Shape("pad", 1, 0, tuple(shapely.box(100, 0, 150, 50).exterior.coords[:-1]), (10.0,) * 4)
+
+    def at(r, x, foot_x, z, foot, over, fixed, group):
+        return Placed("d", (r,), "m.obj", 0.0, 0.0, (x, 0.0), z, foot, 60.0, (foot_x, 0.0),
+                      over, fixed, 0.0, "fixed" if fixed else "our ground", group)
+    g = Ground("", "", "", (pad,), {}, outlines=(), stated=False, added=frozenset({0}), placed=(
+        at(0, 0.0, 120.0, 10.0, -7.0, -7.0, False, 1),
+        at(1, 0.0, 0.0, 18.0, 0.0, float("nan"), True, 1),
+        at(2, 0.0, 0.0, 18.0, 0.0, float("nan"), True, 2)))
+    dem = N(z_many=lambda x, y: 10.3 + 8.0 * (np.asarray(x) > 90.0))
+    fit, kept = _seated(g, Law.for_airport(ICAO), N(dem=dem))
+    assert fit == {1: pytest.approx(0.3), 2: pytest.approx(0.3)} and kept == []
+
+
 def test_a_vertex_beside_a_steep_strip_reads_the_strips_own_height():
     """A vertex the map's grid moved 4 cm off a narrow strip whose height runs
     steeply: the pin is the height at the strip's nearest point, not its
@@ -1819,6 +1842,28 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         assert shapely.union_all([s.line.buffer(0.6) for s in on]).covers(line)
         assert max(abs(z - 106.0) for s in on for (x, _y), z in zip(s.pts, s.z, strict=True)
                    if 0.5 < x < 39.5 and abs(_y - y) < 0.6) <= 0.05
+
+
+def test_a_wide_deck_that_falls_to_one_side_ends_at_its_own_edges(tmp_path):
+    """CYYZ's M bridge, 43.6669,-79.6246: 1.5 m of fall over 100 m of width.
+    Faces with a corner off the taxi line's height were left out, and the ends
+    were read across the middle of the deck."""
+    from auto_patch_v2.geom.authored_ground import Ground, Placed
+    from auto_patch_v2.law import Law
+    path = tmp_path / "deck.obj"
+    _box_obj(path, 100.0, 18.0, 4.0, 6.0)
+    text = path.read_text(encoding="utf-8").replace("TRIS", "ATTR_hard concrete\nTRIS")
+    path.write_text(text.replace("VT 100 6 ", "VT 100 7.5 "), encoding="utf-8", newline="\n")
+    g = Ground("", "", "", (), {}, outlines=(), placed=(Placed(
+        "a.dsf", (0,), "deck.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 4.0, 102.0, (0.0, 0.0), 0.0,
+        False, 0.0, "our ground", 3),))
+    models = AG.Models(g, str(tmp_path), {"a.dsf": "OBJECT_DEF deck.obj\nOBJECT 0 0 0 0\n"},
+                       lambda x, y: (x, y))
+    got = AG.bridged(g, models, [shapely.LineString([(30, -80), (30, 140)])],
+                     Law.for_airport(ICAO))
+    assert [(round(e.line.length), round(e.line.centroid.y), round(min(e.z), 1),
+             round(max(e.z), 1)) for e in sorted(got.bridge_ends, key=lambda e: e.line.centroid.y)
+            ] == [(100, 0, 106.0, 107.5), (100, 18, 106.0, 107.5)]
 
 
 def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():

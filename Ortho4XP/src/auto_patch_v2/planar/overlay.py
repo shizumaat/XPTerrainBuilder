@@ -232,16 +232,10 @@ def _node_coords(noded) -> list[tuple[float, float]]:
     """Every distinct coordinate of a noded line work — the arrangement's
     own node set, which is exactly the vertex set its polygonized faces
     can carry."""
-    out: set[tuple[float, float]] = set()
     if noded is None or noded.is_empty:
         return []
-    for g in getattr(noded, "geoms", (noded,)):
-        cs = getattr(g, "coords", None)
-        if cs is None:
-            continue
-        for x, y in cs:
-            out.add((float(x), float(y)))
-    return sorted(out)
+    from .zone_pass import _node_set
+    return sorted(_node_set(noded))
 
 
 def _runway_ridges(airport: Airport, spacing: float

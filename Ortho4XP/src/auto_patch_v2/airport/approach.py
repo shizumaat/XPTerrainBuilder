@@ -3,7 +3,7 @@ Cat II/III status, from the CIFP and the apt.dat row 100 (owner RULINGS
 2026-10-15m (2) as amended by 15n; regulation-conformance spec §3.4).
 
 * INSTRUMENT: CIFP lists any approach to the end, OR apt.dat gives it
-  precision markings (3 / 5).  Non-precision markings (2 / 4) alone do not
+  precision markings (3 / 5 / 7).  Non-precision markings (2 / 4 / 6) alone do not
   count (15n: authors paint them on visual runways).
 * PRECISION (``pa``): apt.dat precision markings, OR a CIFP ILS / GLS / MLS.
 * APV: a CIFP RNAV / RNP approach (vertical guidance) and no precision one;
@@ -43,7 +43,7 @@ __all__ = ["precision_markings", "cat_ii_iii_lighting", "end_approach",
            "airport_ramp_class", "design_letter"]
 
 #: apt.dat row-100 runway MARKINGS that witness a precision approach.
-_PRECISION_MARKINGS = frozenset((3, 5))
+_PRECISION_MARKINGS = frozenset((3, 5, 7))
 #: apt.dat row-100 APPROACH LIGHTING of a Cat II/III system: ALSF-II (2),
 #: Calvert ILS Cat II/III (4).
 _CAT_II_III_LIGHTS = frozenset((2, 4))
@@ -58,7 +58,8 @@ _LOW_VISIBILITY_LIGHTS = frozenset((1, 2, 3, 4, 5, 8))
 
 def precision_markings(code: int) -> bool:
     """apt.dat row-100 MARKINGS that witness an approach (15n): precision
-    markings only — 3 precision, 5 UK precision."""
+    markings only — 3 precision, 5 UK precision, 7 EASA precision (the apt.dat
+    12.00 specification's row-100 marking table)."""
     return int(code) in _PRECISION_MARKINGS
 
 

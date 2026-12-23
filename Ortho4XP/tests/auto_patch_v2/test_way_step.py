@@ -2,6 +2,7 @@
 the census family's rows of the same records, and rail read as one track."""
 from __future__ import annotations
 
+import dataclasses
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -70,9 +71,10 @@ def test_an_airside_touch_point_off_its_height_is_a_row():
 
 # ── the rows that keep it (``constraints/pad_road_reach.way_rows``) ──────
 
-def _two_levels(law, top, ways=None):
-    """A road 200 m long over a level of the pack's at 100 m and, from half
-    way, one at ``top``."""
+def _two_levels(law, top, ways=None, ours=(), z=None):
+    """A road 200 m long over a level of the pack's (``n`` 1) at 100 m and, from
+    half way, one (2) at ``top``; ``ours``: those we added; ``z``: the height
+    over the first at ``(vertex, y)`` instead."""
     from shapely.geometry import box
 
     from auto_patch_v2.constraints import generate
@@ -83,13 +85,18 @@ def _two_levels(law, top, ways=None):
                                ("service_road", "small_roads:b", box(100, 400, 120, 500))],
                          ways or {1: ((110.0, 300.0), (110.0, 500.0))})
     a, b = _of(pm, "small_roads:a"), _of(pm, "small_roads:b")
-    pins = [Pin(v, GROUND + (0.0 if v in a and pm.vertices[v].xy[1] < 400.0 else top),
-                Source(R._FLOOR_GEN, "authored", ("object_floor:" + ("a" if v in a else "b"),)))
+    z = z or (lambda v, y: 0.0 if v in a and y < 400.0 else top)
+    pins = [Pin(v, GROUND + z(v, pm.vertices[v].xy[1]),
+                Source(R._FLOOR_GEN, "authored", (
+                    f"object_floor:ag0.{1 if v in a and pm.vertices[v].xy[1] < 400.0 else 2}",)))
             for v in sorted(a | b)]
     cs = generate(pm, law, airport)[0]
     drop = a | b
     cs = ConstraintSet.from_rows([*(r for r in cs.rows() if not (
         isinstance(r, Pin) and r.v in drop)), *pins])
+    pm = dataclasses.replace(pm, authored_ground=NS(
+        ground=lambda: [NS(structure=0, n=1), NS(structure=0, n=2)], limits=list,
+        added=frozenset(ours)))
     return airport, pm, cs, a | b
 
 
@@ -98,13 +105,14 @@ def _steps(law, airport, pm, z):
                         airport.frame.transformers()[1])[0]
 
 
-def test_two_levels_no_road_joins_give_way_along_it_named():
+def test_a_pad_of_ours_no_road_joins_gives_way_along_it_named():
     from auto_patch_v2.constraints import pad_road_reach as R
     from auto_patch_v2.solve.design import solve_design
     law = Law.for_airport("ZZZZ")
-    airport, pm, cs, _on = _two_levels(law, 30.0)       # 30 m in 100 m: over 20 %
+    airport, pm, cs, _on = _two_levels(law, 30.0, ours=(2,))    # 30 m in 100 m: over 20 %
     got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
     assert rec and rec[0]["kind"] == "road" and rec[0]["vertices"]
+    assert {h for q in rec for h in q["holders"]} == {"object_floor:ag0.2"}
     assert {p.v for p in got.pins if p.source.ruling == R.WAY_YIELD}
     sol, _rep = solve_design(pm, cs, law)
     assert _steps(law, airport, pm, sol.z)
@@ -118,7 +126,7 @@ def test_every_pair_along_a_way_has_its_row():
     from auto_patch_v2.constraints import pad_road_reach as R
     from auto_patch_v2.geom.triangulate import carried_by
     law = Law.for_airport("ZZZZ")
-    airport, pm, cs, _on = _two_levels(law, 30.0, {1: ((103.0, 300.0), (117.0, 500.0))})
+    airport, pm, cs, _on = _two_levels(law, 10.0, {1: ((103.0, 300.0), (117.0, 500.0))})
     ways = graded_ways(airport, law)
     got, _rec = R.way_rows(pm, law, ways, cs, {})
     have = {frozenset(v for v, _c in r.terms) for r in got.linears
@@ -143,11 +151,46 @@ def test_levels_a_road_joins_within_its_grade_stay():
 def test_the_airside_never_gives_way_to_a_road():
     from auto_patch_v2.constraints import pad_road_reach as R
     law = Law.for_airport("ZZZZ")
-    airport, pm, cs, on = _two_levels(law, 30.0)
+    airport, pm, cs, on = _two_levels(law, 30.0, ours=(1, 2))
     fixed = {p.v: float(p.z) for p in cs.pins if p.v in on}
     got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, fixed)
     assert not [p for p in got.pins if p.source.ruling == R.WAY_YIELD]
     assert rec and not rec[0]["vertices"]               # named, nothing released
+
+
+def test_his_levels_never_give_way_to_a_mapped_line():
+    """The author's levels are the underside map: they stay relative to each
+    other.  A line no grade joins across two of them is not on both; named, no
+    row, no pin moved."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, _on = _two_levels(law, 30.0)
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
+    assert rec and not any(q["vertices"] for q in rec)
+    assert {h for q in rec for h in q["holders"]} == {"object_floor:ag0.1", "object_floor:ag0.2"}
+    assert list(got.pins) == list(cs.pins)
+    z = {p.v: p.z for p in got.pins}
+    assert not [r for r in got.linears if r.source.ruling.startswith(R.WAY_RULING)
+                and all(v in z for v, _c in r.terms)
+                and not r.lo - 1e-6 <= sum(c * z[v] for v, c in r.terms) <= r.hi + 1e-6]
+
+
+def test_his_ramp_from_the_apron_to_the_road_stays_with_its_grade():
+    """A ramp of his (8.7 %) between the locked apron at its head and the road at
+    its foot: smooth, so nothing gives way and the way keeps its rows.  A bridge's
+    cut locked over its lower half is named; the ramp still stays."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from tests.auto_patch_v2.test_connected_pavement1212 import GROUND
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, on = _two_levels(law, 0.0, z=lambda _v, y: 0.087 * (y - 300.0))
+    y = {v: pm.vertices[v].xy[1] for v in on}
+    ends = {v: GROUND + 0.087 * (y[v] - 300.0) for v in on if y[v] in (300.0, 500.0)}
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, ends)
+    assert ends and rec == [] and list(got.pins) == list(cs.pins)
+    assert any(r.source.ruling.startswith(R.WAY_RULING) for r in got.linears)
+    cut = {v: GROUND - 30.0 for v in on if y[v] <= 400.0}
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, cut)
+    assert rec and not any(q["vertices"] for q in rec) and list(got.pins) == list(cs.pins)
 
 
 def test_the_end_of_a_way_on_its_bridge_is_the_bridges():

@@ -144,10 +144,14 @@ class InsetSurvey:
     """The airport surveys AT THEIR OWN POSTING (the working grid a build
     samples is coarser): ``z_many`` over the inset files ``boxes``
     (``(w, s, e, n, path)``), each read when a point first needs it and
-    held only as long as this object.  NaN where none covers."""
+    held only as long as this object.  NaN where none covers.  Pickled, it
+    names each file's size and time: a stage record that read it is refused
+    when a survey is replaced (``airport/dem_record``)."""
 
     def __init__(self, boxes: _t.Iterable[tuple], inverse) -> None:
         self._boxes = tuple(boxes)
+        self._files = tuple((s.st_size, s.st_mtime_ns)
+                            for s in (os.stat(b[4]) for b in self._boxes))
         self._inverse = inverse
         self._rasters: dict[str, GeoTiffRaster] = {}
 

@@ -24,6 +24,12 @@ from .rows import _Reduction, _reduce
 __all__ = ["stage_split", "lock_line", "lock_lines", "lock_moved"]
 
 
+#: the pavement may give this much after stage 1 where that solves something
+#: named, every grade staying legal (docs/SEATING-CONTRACT.md, order 4;
+#: owner RULINGS 2026-12-23j); an unexplained move is a fault at any size
+LOCK_GIVE_M = 0.5
+
+
 def lock_moved(levels: _t.Mapping[int, float], z: _t.Sequence[float]
                ) -> list[tuple[float, int]]:
     """THE LOCK'S BAR (docs/SEATING-CONTRACT.md, order 4): ``(metres, vertex)``
@@ -50,7 +56,9 @@ def lock_lines(rep: _t.Any, pm: PlanarMap, to_ll: _t.Callable, limit: int = 12) 
         lat, lon = to_ll(*pm.vertices[v].xy)
         faces = sorted({f"{pm.faces[f].role}:{pm.faces[f].ref}"
                         for f in pm.vertices[v].incident_faces})
-        out.append(f"    moved {d:.3f} m at {lat:.6f},{lon:.6f} {faces[:4]}")
+        why = lock.get("why", {}).get(v, "")
+        out.append(f"    moved {d:.3f} m at {lat:.6f},{lon:.6f} {faces[:4]}: "
+                   f"{why or 'NO REASON'}{', FAULT' if not why or d > LOCK_GIVE_M else ''}")
     return out
 
 

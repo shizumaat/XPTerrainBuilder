@@ -1106,7 +1106,7 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     road = shapely.union_all(road)
     assert limits[low].difference(road).area < 10.0          # (the grid of the map)
     assert all(z <= FIELD - 2.05 + shift + 0.001
-               for v, z in got.on(limits[low], ("service_road", "groundside_pavement"), 0.0).items())
+               for z in got.on(limits[low], ("service_road", "groundside_pavement"), 0.0).values())
     steps, _rail = read_ways(got.pm, got.z, got.airport, Law.for_airport(ICAO))
     assert not [r for r in steps if limits[low].distance(shapely.Point(r["x"], r["y"])) < 30.0]
     assert road.intersection(limits[high]).area > 100.0

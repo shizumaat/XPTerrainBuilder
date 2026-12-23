@@ -108,7 +108,8 @@ _LAG_OFF = 1.0e9
 # ── role / ruling readers: ``solve/design_roles`` (the 1,000-line file law) ──
 from .design_ground import ground_datum_vertices, ground_rim_vertices, ground_roles  # noqa: E402
 from .design_stage import stage_split  # noqa: E402  (re-export: the §20b split)
-from .design_stage import _groundside_minter, _welded_faces, lock_line, lock_moved, stage_one_on  # noqa: E402
+from .design_stage import (  # noqa: E402
+    _groundside_minter, _welded_faces, lock_line, lock_moved, stage_one_on)
 from .design_roles import (  # noqa: E402  (re-export)
     airside_stage_roles, airside_stage_vertices, conforming_rulings, groundside_pin_rulings, bend_roles, pavement_roles, bend_class, apron_roles, taxi_body_roles, datum_roles, one_way_rulings, foot_row_rulings, pad_flat_rulings, pad_level_rulings, hard_rulings, ruling_head, is_hard)
 
@@ -339,7 +340,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
             fixed2 = {**fixed2, **{int(v): float(z) for v, z in extra2.items()}}
         shadow = seed_rep.pop("stage2_shadow", None)
     else:
-        shadow = None
+        shadow = extra2 = None
 
     def _stage2_set(cs_x: ConstraintSet, free_x) -> ConstraintSet:
         # the caller's rewrite re-reads the set it was BOUND to (the un-
@@ -426,7 +427,10 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     if stage1 is not None:
         rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
     moved = lock_moved(locked, sol2.z)
-    rep2.stages["lock"] = {"moved": moved, "line": lock_line(locked, moved)}
+    rep2.stages["lock"] = {"moved": moved, "line": lock_line(locked, moved),
+                           "why": {v: "a wall-enclosed apron meets its door (12-09n) or a "
+                                      "generated deck its ends (11-19s)"
+                                   for _d, v in moved if v in (extra2 or {})}}
     rep2.stages["stage1"]["hard_feasibility"] = publish_stages(rep1, rep2, pass1a=pass1a, law=law)
     rep2.hard_conflict = shipped_conflicts(rep1, rep2)
     # THE HARD SET IS THE COMBINATION (§20b's census table): an airside hard

@@ -536,7 +536,7 @@ def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
             (a0, a1, i), (b0, b1, j) = spans[k:k + 2]
             rise = z(j, b0) - z(i, a1)
             short = abs(rise) / cap - (b0 - a1)
-            if i == j or short <= _SAME_M:
+            if i == j or short * cap <= STEP_M:
                 k += 1
                 continue
             up = k + (rise > 0.0)

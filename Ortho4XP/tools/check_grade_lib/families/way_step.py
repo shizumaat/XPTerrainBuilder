@@ -2,7 +2,7 @@
 check C9, bar 0), SIDECAR-DECLARED.
 
 The sidecar ``way_step`` names every place a mapped at-grade road or railway
-steps on the solved surface (``auto_patch_v2/verify/way_step.way_steps``:
+steps on the solved surface (``auto_patch_v2/verify/way_step.read_ways``:
 ``{"kind", "way", "class", "rise_m", "over_m", "z", "lat", "lon"}``).  Every
 record is one row at its height over the grade; a patch with no key reports
 nothing, which is every patch built before the family."""

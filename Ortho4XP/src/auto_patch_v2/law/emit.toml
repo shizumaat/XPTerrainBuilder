@@ -1027,13 +1027,13 @@ hard_conflict_ranks = [
   ["structures.building_pad pad_slope_max ceiling", "structures.building_pad platform plane",
    "structures.building_pad authored base plane ceiling",           # 19o (1): the pad's own tier
    "structures.building_pad frontage_hold", "structures.building_pad storey shell datum",
+   "authored_ground.road under a drawn road",                          # 12-23h: his road is never buried, whatever grade the road under it takes
    "structures.walled_plate under-plate cap",                         # #1201 (27t/u): the plate's ground outranks the groundside rows under it
    "authored_ground.contact meets the pavement"],                     # msfs-terrain-schema2 §3 (master 2026-12-20): the file's contact yields to every airside law
   ["road_cross_section", "roads.groundside_road ramp ceiling", "tunnel.mouth_depth_m",
    "structures.wing_cut floor",                                       # #2099 R2: with the mouth depth
    "tunnel.survey_floor",                                             # #1939 R2: with the mouth depth
    "structures.road_bridge clearance under the span",                 # owner 2026-11-17: with the mouth depth
-   "authored_ground.road under a drawn road",                          # 12-23h: with the road bridge's clearance
    "structures.pack-deck trench clearance over its floor",            # #2396 3b: with the road bridge's clearance
    "roads.edge bridge deck level with the airside abeam",             # 28d Q211 (#1138)
    "roads.ramp_runout landing run-out at road grade",                 # #711: groundside, with the road ramp ceiling

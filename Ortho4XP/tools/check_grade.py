@@ -13635,6 +13635,10 @@ def run_checks(
             "PAD OF OURS a storey off the survey at its origins, or a level fewer than "
             "a third of its contact agree on -- REPORT", apad, top_n)
         within = within + apad
+    touch = _fam("airside_touch_point",
+                 _fam_author_pad_level.check_airside_touch_point(authored_ground))
+    _pv("AIRSIDE TOUCH POINT off its model's height (SEATING-CONTRACT C8, 0.05 m)", touch, top_n)
+    within = within + touch
     hconf = _fam("hard_conflict", _check_hard_conflict(hard_conflict_ll))
     _pv("HARD law row the pre-solve feasibility LP RELAXED — a conflict "
         "between laws, the lowest-ranked member relaxed (flat-pad spec v2 "

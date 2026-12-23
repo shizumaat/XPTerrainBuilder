@@ -109,7 +109,7 @@ def _patch(db, stage1, pm, levels) -> "tuple[CoonsPatch | None, int]":
         # o4gen_6494eed8 at the class width x 2: five samples over its 76 m
         # end, the top 0.9 m under the pavement past it); the full map's
         # airside the coordinate join missed takes the same surface
-        # (:func:`_zone_pins`)
+        # (``solve/design``, the lock)
         smp += _edge_tin(stage1, ring, fr)
     got = edge_profiles(*fr, smp, tol=_ON_RING_M) if smp else None
     if got is None:
@@ -160,9 +160,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     rep: dict = {"decks": 0, "pins": 0, "max_drop_m": 0.0, "fixed": 0, "freed": 0,
                  "floor": {}, "top_low": {}, "ring_off": {}, "samples": {}}
     decks = [d for d in getattr(pm, "decks", ()) or () if is_generated(d)]
-    from ..model.deck_withheld import withheld
-    held = list(withheld())          # the no-bridge arm's (``deck_airside``)
-    if not decks and not held:
+    if not decks:
         return cs, _StageTwo(rep)
     from ..model.platform import stage_air_vertices
     air = stage_air_vertices(pm, law) if law is not None else set()
@@ -207,7 +205,6 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
                 fixed[v] = round(patch.z(*vx.xy), 6)
             elif v in levels and v not in air:
                 free.add(v)
-    _zone_pins(pm, (*decks, *held), stage1, law, air, levels, low, fixed)
     # owner 2026-11-19T23:07Z: the cut is the deck's -- its floor, banks,
     # abutment embankments and ramps back to the terrain, levelled from the
     # top just read (``constraints/deck_carve``); never an airside vertex
@@ -222,8 +219,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     rep["fixed"], rep["freed"] = len(fixed), len(free)
     cs2 = _floor_pins(pm, cs, target, rep)
     if cut:
-        # a pin outranks a stage-2 constant (``solve/rows._reduce``): the
-        # pins of a cut the deck took over (its tunnels' floors and mouths)
+        # the pins of a cut the deck took over (its tunnels' floors and mouths)
         # leave with it
         kept = tuple(p for p in cs2.pins if p.v not in cut)
         # ... and so does a flat group's (a floor held level with vertices
@@ -254,44 +250,6 @@ def _stage_two_airside(pm, law) -> frozenset:
             for ring in (f.ring, *f.holes):
                 out.update(pm.ring_vertices(ring))
     return frozenset(out)
-
-
-def _zone_pins(pm, decks, stage1, law, air, levels, low, fixed: dict) -> None:
-    """Every full-map AIRSIDE vertex the coordinate join left without a
-    stage-1 level within a deck's ZONE -- its ring and the pavement its
-    cut opens (``approach``), grown by the road's ramp at its grade cap
-    (``floor_min_m / [tunnel] ramp_max_grade``: as far as the carve can
-    reach) -- takes stage 1's surface there (:func:`_tin`), unless the deck
-    already fixed it: the carve's rows never move airside (19s (1); the
-    no-bridge arm pins the same vertices, ``deck_airside.no_bridge_arm``).
-    Never a road's or the cut's own vertex (``low``)."""
-    from shapely.geometry import Point, Polygon
-    from shapely.ops import unary_union
-    from shapely.prepared import prep
-
-    from ..geom.walled_trench import deck_polygon
-    cap = float(law.tables.structures.tunnel.ramp_max_grade) if law is not None else 0.0
-    parts = []
-    for d in decks:
-        reach = float(d.floor_min_m) / cap if cap > 0.0 else 0.0
-        polys = [deck_polygon(d)] + [Polygon(q) for q in getattr(d, "approach", ()) or ()
-                                     if len(q) >= 3]
-        parts.append(unary_union([p if p.is_valid else p.buffer(0.0) for p in polys])
-                     .buffer(reach))
-    if not parts:
-        return
-    zone = prep(unary_union(parts))
-    tin = _tin(stage1, zone)
-    if tin is None:
-        return
-    for v, vx in pm.vertices.items():
-        if v not in air or v in levels or v in fixed or not zone.contains(Point(vx.xy)):
-            continue
-        if low & {pm.faces[f].role for f in vx.incident_faces}:
-            continue
-        z = tin(vx.xy)
-        if z is not None:
-            fixed[v] = round(z, 6)
 
 
 def _tin(stage1, opened) -> "_t.Callable | None":

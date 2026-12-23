@@ -73,7 +73,7 @@ _EDGE_M = 1.0
 _KEEP_ROLES = ("runway", "runway_crossing", "tunnel_ramp", "tunnel_trench")
 #: the roles an authored pin never takes: the runway keeps its own law
 _RUNWAY_ROLES = ("runway", "runway_crossing")
-#: the ceiling's ruling HEAD (``[design] hard_rulings``, groundside tier)
+#: the ceiling's ruling HEAD (``[design] hard_rulings``, pad tier)
 CEILING_RULING = "authored_ground.road under a drawn road (RULINGS 2026-12-23h)"
 #: the kinds of a pack's authored ground, his own first: a vertex two of them
 #: share is at his height

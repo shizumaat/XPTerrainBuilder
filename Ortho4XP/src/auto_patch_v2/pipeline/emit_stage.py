@@ -518,9 +518,8 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     from ..verify.deck_pinch import pinch_records
     pub["deck_floor_pinch"] = pinch_records(pm, law, cs.rows(), airport.frame.transformers()[1])
     # SEATING-CONTRACT C9 and rail grade: read on the solved surface
-    from ..verify.way_step import rail_grade, way_steps
-    pub["way_step"] = way_steps(pm, sol.z, airport, law)
-    pub["rail_grade"] = rail_grade(pm, sol.z, airport, law)
+    from ..verify.way_step import read_ways
+    pub["way_step"], pub["rail_grade"] = read_ways(pm, sol.z, airport, law)
     for _k in ("road", "rail"):
         _at = [r for r in pub["way_step"] if r["kind"] == _k]
         out(f"[{icao}] C9 {_k} steps: {len(_at)} place(s)" + "".join(

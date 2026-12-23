@@ -177,6 +177,8 @@ NOT_IMPLEMENTED: dict[str, str] = {
     "author_pad_level":
         "prices the sidecar's ``authored_ground`` pads, read at load; the "
         "design surface carries no record of how a pad's level was found",
+    "airside_touch_point": "check_grade_lib/families/author_pad_level "
+        "prices the sidecar's ``authored_ground.unmet``, solved in the replay",
     "author_pad_off_survey":
         "the same sidecar ``authored_ground`` pads (a report)",
     # flat-pad spec v2 §5a (RULINGS 2026-09-30be/30bf)

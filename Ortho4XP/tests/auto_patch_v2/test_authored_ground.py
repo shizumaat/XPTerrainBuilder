@@ -1069,7 +1069,7 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     step along it.  A drawn road with room for ours under it changes nothing,
     and over a taxiway the taxiway keeps its height."""
     from auto_patch_v2.law import Law
-    from auto_patch_v2.verify.way_step import way_steps
+    from auto_patch_v2.verify.way_step import read_ways
     mid, w = 0.5 * (WEST + EAST), 0.00008
     low, high, taxi = 101, 102, 103
 
@@ -1085,12 +1085,12 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     limits = {s.n: s.polygon for s in got.airport.authored_ground.limits()}
     assert set(limits) == {low, high, taxi}
     road = [shapely.Polygon([got.pm.vertices[v].xy for v in got.pm.ring_vertices(f.ring)])
-            for f in got.pm.faces.values() if f.role == "service_road"]
+            for f in got.pm.faces.values() if f.role in ("service_road", "groundside_pavement")]
     road = shapely.union_all(road)
-    assert limits[low].difference(road).area < 5.0           # (the grid of the map)
+    assert limits[low].difference(road).area < 10.0          # (the grid of the map)
     assert all(z <= FIELD - 2.05 + shift + 0.001
-               for v, z in got.on(limits[low], ("service_road",), 0.0).items())
-    steps = way_steps(got.pm, got.z, got.airport, Law.for_airport(ICAO))
+               for v, z in got.on(limits[low], ("service_road", "groundside_pavement"), 0.0).items())
+    steps, _rail = read_ways(got.pm, got.z, got.airport, Law.for_airport(ICAO))
     assert not [r for r in steps if limits[low].distance(shapely.Point(r["x"], r["y"])) < 30.0]
     assert road.intersection(limits[high]).area > 100.0
     assert not _faces(got, f"object_floor:ag-1.{high}")

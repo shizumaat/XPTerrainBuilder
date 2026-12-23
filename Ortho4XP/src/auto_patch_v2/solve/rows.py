@@ -20,12 +20,12 @@ import numpy as np
 import scipy.sparse as sp
 
 from ..geom import face_triangles
+from ..geom.union_find import find_root
 from ..law import Law
 from ..law.reference_code import ref_status
 from ..law.tables import zone_edge_offset_m
 from ..model.constraints import ConstraintSet, Row
 from ..model.planar import NO_SHAPE, PlanarMap
-from ..geom.union_find import find_root
 
 __all__ = ["_Reduction", "_reduce", "_face_triangles", "_cotangent_laplacian",
            "_Rows", "_Side", "_law_sides", "_violation", "_zone_weights",
@@ -94,8 +94,9 @@ def _reduce(pm: PlanarMap, cs: ConstraintSet, fixed_dem: _t.Mapping[int, float],
     its column eliminated — but NOT entered in ``dem_fixed``, because it is
     not the terrain beyond the zone ring and the BANK filter in
     ``solve/design`` must not drop the rows footed on it (those rows are the
-    one-way coupling the staged solve exists to make exact).  A ``Pin``
-    outranks it: a pin's value is the law's own."""
+    one-way coupling the staged solve exists to make exact).  It outranks a
+    ``Pin``: what an earlier stage decided is locked (docs/SEATING-CONTRACT.md,
+    order 4)."""
     red = _Reduction(len(pm.vertices))
     held = {int(v): float(z) for v, z in (fixed or {}).items()}
     for f in cs.flats:
@@ -112,8 +113,7 @@ def _reduce(pm: PlanarMap, cs: ConstraintSet, fixed_dem: _t.Mapping[int, float],
     for p in cs.pins:                       # a pin outranks a DEM fixing
         red.fixed[p.v] = float(p.z)
         red.dem_fixed.discard(p.v)
-    for v, z in (fixed or {}).items():      # §20b: the other stage's value
-        red.fixed.setdefault(int(v), float(z))
+    red.fixed.update(held)                  # §20b: the other stage's value
     red.finish()
     return red
 

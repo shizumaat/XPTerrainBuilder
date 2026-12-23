@@ -306,6 +306,16 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     locked = {j: float(p.z) for p in s1_cs.pins if p.v not in drop and p.v not in let
               and (j := to(p.v)) in air}
     locked.update(levels)
+    if stage1 is not None:
+        # ... and one the full map alone carries lies on stage 1's surface
+        from ..geom.triangulate import surface_at
+        z1 = np.full(len(stage1.pm.vertices), np.nan)
+        for v, z in (*((p.v, p.z) for p in s1_cs.pins), *stage1.solved.items()):
+            z1[v] = z
+        new = sorted(air - set(locked) - {j for v in drop if (j := to(v)) is not None})
+        on = surface_at(stage1.pm, z1, *np.reshape(
+            [planar.vertices[v].xy for v in new], (-1, 2)).T)[0]
+        locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)
     fixed2, free2, follow2 = dict(locked), frozenset(), frozenset()
     if stage2_rewrite is not None:
         cs, seed_rep = stage2_rewrite(levels)
@@ -352,7 +362,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         # must not move, held at the surface solved without the cut
         from .stage_shadow import held_levels
         fixed2 = held_levels(
-            shadow, cs_rw, levels, fixed2, _stage2_set, lambda cs_x, fx: _solve_stage(
+            shadow, cs_rw, locked, fixed2, _stage2_set, lambda cs_x, fx: _solve_stage(
                 planar2, cs_x, law, options, method=method, low_rank=low_rank, fixed=fx,
                 seed=seed2, label="stage2/shadow"), seed_rep)
     # STAGE 2 IS SOLVED ONCE (#2206, owner RULINGS 2026-11-21a: "what can

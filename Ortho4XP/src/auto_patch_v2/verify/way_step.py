@@ -1,7 +1,7 @@
 """NO STEP ALONG A ROAD OR A RAIL (docs/SEATING-CONTRACT.md, check C9, bar 0;
 owner 2026-12-11, 12-12, 12-23) -- family ``way_step``.
 
-:func:`way_steps` walks the solved surface along every mapped at-grade road
+:func:`read_ways` walks the solved surface along every mapped at-grade road
 and railway of the airport (``airport/road_ways``: no bridge, no tunnel; none
 under a building's roof) at one metre and records each place where two
 neighbouring points stand further apart than the way's own top grade carries
@@ -11,8 +11,8 @@ pad's edge across the way is no excuse.  The records are published
 (``way_step``); :func:`way_step` is v2 verify's reader of them, the census has
 the same rows (``check_grade_lib/families/way_step``).
 
-:func:`rail_grade` reads each railway as one track: the length on the patch
-over the grade rail is aimed at, and over its ceiling."""
+It reads each railway as one track too: the length on the patch over the
+grade rail is aimed at, and over its ceiling (sidecar ``rail_grade``)."""
 from __future__ import annotations
 
 import typing as _t
@@ -21,7 +21,7 @@ import numpy as np
 
 from .frame import Patch, Row, row
 
-__all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "rail_grade", "way_step", "way_steps"]
+__all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "read_ways", "way_step"]
 
 FAMILY_WAY_STEP = "way_step"
 #: the contract's contact bar on pavement (C3, C4, C8), added to what the
@@ -33,7 +33,7 @@ _STEP_M = 1.0
 _TRACK_M = 20.0
 
 
-def _profiles(pm, z, airport, law) -> _t.Iterator[tuple[str, _t.Any, np.ndarray, np.ndarray]]:
+def _profiles(pm, z, airport) -> _t.Iterator[tuple[str, _t.Any, np.ndarray, np.ndarray]]:
     """``(kind, way, xy, z)`` along every mapped at-grade way, ``z`` nan off
     the patch."""
     import shapely
@@ -59,16 +59,21 @@ def _profiles(pm, z, airport, law) -> _t.Iterator[tuple[str, _t.Any, np.ndarray,
         yield kind, w, xy, h
 
 
-def way_steps(pm, z, airport, law) -> list[dict]:
-    """``[{kind, way, class, rise_m, over_m, z, x, y, lat, lon}, ...]``, worst
-    first: one record per place (consecutive samples over the bar the same way
-    are one), a place two ways share once."""
+def read_ways(pm, z, airport, law) -> tuple[list[dict], dict]:
+    """``([{kind, way, class, rise_m, over_m, z, x, y, lat, lon}, ...], {metres,
+    over_aim_m, over_cap_m, worst, lat, lon})``: the steps, worst first, one
+    record per place (consecutive samples over the bar the same way are one), a
+    place two ways share once; and the railways on the patch, their grade read
+    over ``_TRACK_M`` of track."""
     from ..law.tables import road_terrain_cap
-    caps = {"road": road_terrain_cap(law),
-            "rail": float(law.tables.structures.tunnel.rail_ramp_max_grade)}
+    tn = law.tables.structures.tunnel
+    caps = {"road": road_terrain_cap(law), "rail": float(tn.rail_ramp_max_grade)}
     to_ll = airport.frame.transformers()[1]
     out: dict[tuple, dict] = {}
-    for kind, w, xy, h in _profiles(pm, z, airport, law):
+    rail = {"metres": 0, "over_aim_m": 0, "over_cap_m": 0, "worst": 0.0}
+    for kind, w, xy, h in _profiles(pm, z, airport):
+        if kind == "rail":
+            _track(rail, xy, h, float(tn.rail_ramp_grade), caps["rail"], to_ll)
         d = np.diff(h)
         excess = np.abs(d) - caps[kind] * np.hypot(*np.diff(xy, axis=0).T) - CONTACT_M
         up = np.where(excess > 0.0, np.sign(d), 0.0)        # (nan: off the patch)
@@ -85,28 +90,21 @@ def way_steps(pm, z, airport, law) -> list[dict]:
                    "x": round(float(x), 2), "y": round(float(y), 2),
                    "lat": round(float(lat), 7), "lon": round(float(lon), 7)}
             out.setdefault((kind, round(rec["lat"], 5), round(rec["lon"], 5)), rec)
-    return sorted(out.values(), key=lambda r: -r["over_m"])
+    return sorted(out.values(), key=lambda r: -r["over_m"]), rail
 
 
-def rail_grade(pm, z, airport, law) -> dict:
-    """``{metres, over_aim_m, over_cap_m, worst, lat, lon}`` of the railways on
-    the patch, their grade read over ``_TRACK_M`` of track."""
-    tn = law.tables.structures.tunnel
-    out = {"metres": 0, "over_aim_m": 0, "over_cap_m": 0, "worst": 0.0}
+def _track(rail: dict, xy, h, aim: float, cap: float, to_ll) -> None:
+    """Add one railway's profile ``h`` to :func:`read_ways`' rail record."""
     n = int(_TRACK_M / _STEP_M)
-    for kind, _w, xy, h in _profiles(pm, z, airport, law):
-        if kind != "rail" or len(h) <= n:
-            continue
-        g = np.abs(h[n:] - h[:-n]) / _TRACK_M
-        out["metres"] += int(np.isfinite(h).sum())
-        out["over_aim_m"] += int((g > float(tn.rail_ramp_grade)).sum())
-        out["over_cap_m"] += int((g > float(tn.rail_ramp_max_grade)).sum())
-        if np.nanmax(g, initial=0.0) > out["worst"]:
-            k = int(np.nanargmax(g))
-            lat, lon = airport.frame.transformers()[1](*xy[k + n // 2])
-            out.update(worst=round(float(g[k]), 4), lat=round(float(lat), 6),
-                       lon=round(float(lon), 6))
-    return out
+    rail["metres"] += int(np.isfinite(h).sum())
+    g = np.abs(h[n:] - h[:-n]) / _TRACK_M
+    rail["over_aim_m"] += int((g > aim).sum())
+    rail["over_cap_m"] += int((g > cap).sum())
+    if len(g) and np.nanmax(g, initial=0.0) > rail["worst"]:
+        k = int(np.nanargmax(g))
+        lat, lon = to_ll(*xy[k + n // 2])
+        rail.update(worst=round(float(g[k]), 4), lat=round(float(lat), 6),
+                    lon=round(float(lon), 6))
 
 
 def way_step(p: Patch) -> list[Row]:

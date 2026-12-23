@@ -24,8 +24,7 @@ def _run(monkeypatch, ways, surface):
     import auto_patch_v2.geom.triangulate as T
     monkeypatch.setattr(T, "surface_at", lambda pm, z, xs, ys: (surface(xs, ys), None))
     ap = NS(osm_ways=ways, frame=NS(transformers=lambda: (None, lambda x, y: (y / 1e5, x / 1e5))))
-    law = Law.for_airport("ZZZZ")
-    return WS.way_steps(None, None, ap, law), WS.rail_grade(None, None, ap, law)
+    return WS.read_ways(None, None, ap, Law.for_airport("ZZZZ"))
 
 
 def test_a_step_is_one_record_and_a_steep_road_is_none(monkeypatch):
@@ -54,3 +53,13 @@ def test_off_the_patch_is_no_step(monkeypatch):
     got, _r = _run(monkeypatch, [_way(1, {"highway": "service"}, 0.0)],
                    lambda x, y: np.where(x > 50.0, np.nan, 7.0))
     assert got == []
+
+
+def test_an_airside_touch_point_off_its_height_is_a_row():
+    """SEATING-CONTRACT C8, of the sidecar's ``authored_ground`` record; a
+    contact on a tile's edge keeps the edge's height and is none."""
+    from check_grade_lib.families.author_pad_level import check_airside_touch_point
+    rec = {"unmet": [["3.17", 1.0, 2.0, -0.4]], "tile_seam": [["3.18", 1.0, 2.0, 0.6]]}
+    row, = check_airside_touch_point(rec)
+    assert (row.de_m, row.lat, row.lon) == (0.4, 1.0, 2.0)
+    assert check_airside_touch_point(None) == []

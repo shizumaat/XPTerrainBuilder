@@ -79,7 +79,8 @@ _SAME_M = 0.1
 #: the ground under a drawn road stands with no structure of the file: its
 #: limit is a final height, which no structure's shift moves again
 _NO_STRUCTURE = -1
-#: his ground this far (m) off the survey, once moved, is another level
+#: his ground this far (m) off the survey, once moved, or out of reach of the
+#: pavement, is another level
 _LEVEL_M = 2.0
 #: the grid aircraft pavement's own ways round are measured on (m): its
 #: sixteen directions read a way 3 % long at most
@@ -474,7 +475,8 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     contacts a taxi route crosses, then the other airside ones, then the road
     ones, each class the best fitting first; a stretch of contact out of reach
     of those it keeps is taken out of the contact line: no shift is chosen
-    for it.  Each is a note.  MEASURED KMRY: a road's end 8 m
+    for it, and where it is another level the pavement ends at a wall there
+    (kind ``step``, :func:`_storey_edges`).  Each is a note.  MEASURED KMRY: a road's end 8 m
     under the stands took an apron down 2.4 m; 1,647 rows not met came to 80."""
     g = airport.authored_ground
     contacts = [s for s in g.of("contact") if s.z]
@@ -518,6 +520,7 @@ def joined_contacts(airport, classification, law, notes: list[str]):
         held = dict.fromkeys(held, (np.full(len(here), np.inf), np.full(len(here), -np.inf)))
         todo = {i: (*t[:6], np.searchsorted(here, t[6])) for i, t in todo.items()}
     cut: dict[int, list] = {}
+    steps: list = []
     to_ll = airport.frame.transformers()[1]
     # a file of his ground alone has no word on which of his edges the
     # pavement meets: one a storey off the survey is the level under the
@@ -534,6 +537,7 @@ def joined_contacts(airport, classification, law, notes: list[str]):
             near = abs(v - mid) <= _LEVEL_M
             if r0 < 2 and (on & ~near).any():
                 cut[i] = _runs(s, xy, near)
+                steps += _runs(s, xy, _wider(~near))
                 todo[i] = (r0, s, xy, z, on & near, d, at)
         todo = {i: t for i, t in todo.items() if t[4].any()}
         fit, best = _support(todo, cap)
@@ -556,11 +560,13 @@ def joined_contacts(airport, classification, law, notes: list[str]):
                 *(xy - xy[k]).T)), -np.inf)
         bad = off > STEP_M
         if bad.any():
-            bad |= on & (np.r_[bad[1:], False] | np.r_[False, bad[:-1]])
+            bad |= on & _wider(bad)
             bad |= i in cut and ~on
             if (on & ~bad).sum() <= 2:
                 bad = on
             cut[i] = _runs(s, xy, ~bad)
+            if rank < 2 and off.max() > _LEVEL_M:
+                steps += _runs(s, xy, _wider(bad))
             w = int(off.argmax())
             notes.append(f"authored_contact_walled: {bad.sum() * s.line.length / len(xy):.0f} m "
                          f"of {_named(s)} ({s.meets}) at {_ll(to_ll, shapely.Point(xy[w]))}, "
@@ -575,8 +581,8 @@ def joined_contacts(airport, classification, law, notes: list[str]):
                             max(float((sign * rest).max() - h.min()), 0.0)) \
                     if g.outlines is None else _straight(room, xy[ok], h - h.min(), cap)
                 keep(best, sign * (far + h.min()), out=best)
-    return _dc.replace(g, shapes=tuple(q for s in g.shapes for q in cut.get(s.n, [s]))) \
-        if cut else g
+    return _dc.replace(g, shapes=(*(q for s in g.shapes for q in cut.get(s.n, [s])), *(
+        _dc.replace(s, kind="step") for s in steps))) if cut else g
 
 
 def aircraft_pavement(airport, cells, law, own) -> tuple[list, list]:
@@ -590,6 +596,11 @@ def aircraft_pavement(airport, cells, law, own) -> tuple[list, list]:
     alone = without_aircraft(parts, [p for p, r in polys if r in _RUNWAY_FAMILY], airport, law)
     return ([p for p, a in zip(parts, alone, strict=True) if not a],
             [p for p, a in zip(parts, alone, strict=True) if a])
+
+
+def _wider(m) -> np.ndarray:
+    """The points of ``m`` along a line and those next to them."""
+    return m | np.r_[m[1:], False] | np.r_[False, m[:-1]]
 
 
 def _runs(s, xy, keep) -> list:
@@ -699,35 +710,52 @@ def _higher_runs(ln, rise, level: float, step: float):
 
 def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], to_ll) -> list:
     """Per face of ``plans`` the strips inside it (``band`` wide) along the edges
-    where a pad of ours (``Ground.added``) meets aircraft pavement (``paved``)
-    a storey off its level: another floor of the building (the solve's own
-    test, ``constraints/object_floor._under_decks``), so the two sides share no
-    vertex and the wall is between them.  The heights are solved after the map
-    is cut: the pavement's is read off the survey.  Where a mapped road at
-    grade crosses the edge it stays open, the road's width and the band's; a
-    road under a building (``is_covered``) climbs no storey there.
+    where aircraft pavement (``paved``) meets it at another level, so the two
+    sides share no vertex and the wall is between them: a stretch of contact out
+    of the pavement's reach (kind ``step``, :func:`joined_contacts`), and the
+    edge of a pad of ours (``Ground.added``) a storey off the pavement, another
+    floor of the building (the solve's own test,
+    ``constraints/object_floor._under_decks``).  The heights are solved after
+    the map is cut: the pavement's is read off the survey.  A structure that
+    keeps no contact finds its own level round it (its shift), and has no wall.
+    Where a mapped road at grade crosses the edge
+    it stays open, the road's width and the band's; a road under a building
+    (``is_covered``) climbs no storey there.
     MEASURED KPHX: Terminal 4's ground floors stood up to 5.2 m in the ground,
-    27 apron vertices of their pad at the apron's 345 m over its 339.08."""
+    27 apron vertices of their pad at the apron's 345 m over its 339.08; an
+    apron between his ramp and a pad 1.8 m over it had no legal height."""
     out: list[list] = [[] for _ in plans]
-    if not g.added or paved.is_empty:
+    if g.outlines is None or paved.is_empty:
         return out
+    kept = {s.structure for s in g.of("contact") if s.meets == "airside"}
     ways = [(w, ln) for w, ln in road_ways(airport.osm_ways) if not is_covered(w.tags)]
     tree = shapely.STRtree([ln for _w, ln in ways])
+    steps = g.of("step")
+    near = shapely.STRtree([s.line for s in steps])
     for i, (s, _k, p) in enumerate(plans):
-        if s.n not in g.added:
+        if s.structure not in kept:
             continue
         beyond = areal_part(paved.intersection(shapely.box(*p.buffer(band).bounds)))
         edge = p.boundary.intersection(beyond.buffer(_SAME_M))
-        gates = [ways[j][1].intersection(edge).buffer(
+        open_ = unary_union([ways[j][1].intersection(edge).buffer(
             ribbon_half_width_m(ways[j][0].tags, law) + band)
-            for j in tree.query(edge, predicate="intersects")]
-        for ln in _lines(edge.difference(unary_union(gates))):
-            for run, dz in _higher_runs(
-                    ln, lambda xy, s=s: airport.dem.z_many(xy[:, 0], xy[:, 1]) - s.at(xy),
-                    storey_m(law), 2.0 * band):
-                out[i].append(run.buffer(band, cap_style="square", join_style="mitre"))
-                notes.append(f"authored_storey_wall: {run.length:.1f} m of {_named(s)} at "
-                             f"{_ll(to_ll, run)}, the pavement {dz:+.2f} m off it")
+            for j in tree.query(edge, predicate="intersects")])
+
+        def rise(xy, s=s):
+            return airport.dem.z_many(*xy.T) - s.at(xy)
+        runs = [(q, dz) for ln in _lines(edge.difference(open_)) if s.n in g.added
+                for q, dz in _higher_runs(ln, rise, storey_m(law), 2.0 * band)]
+        for j in sorted(near.query(edge, predicate="intersects")):
+            if steps[j].structure != s.structure:
+                continue
+            for ln in _lines(edge.intersection(steps[j].line.buffer(_SAME_M)).difference(open_)):
+                if ln.length > 2.0 * _SAME_M:
+                    dz = rise(shapely.get_coordinates(ln.segmentize(2.0 * band)))
+                    runs.append((ln, float(dz[abs(dz).argmax()])))
+        for run, dz in runs:
+            out[i].append(run.buffer(band, cap_style="square", join_style="mitre"))
+            notes.append(f"authored_storey_wall: {run.length:.1f} m of {_named(s)} at "
+                         f"{_ll(to_ll, run)}, the pavement {dz:+.2f} m off it")
     return out
 
 

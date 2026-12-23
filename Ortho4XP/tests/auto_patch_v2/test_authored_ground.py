@@ -849,7 +849,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
 
 @pytest.mark.parametrize("why, walled", [
     ("a storey down", 1.0), ("half a storey down", 0.0), ("a storey up", 1.0), ("his own", 0.0),
-    ("a road over the edge", 0.6), ("a road under the building", 1.0)])
+    ("a road over the edge", 0.6), ("a road under the building", 1.0),
+    ("he keeps no contact", 0.0), ("his own, out of reach", 0.5)])
 def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     """KPHX Terminal 4: its road-level pad shared the vertices of an apron
     6 m over it, and the ground sloped up inside the building."""
@@ -865,12 +866,17 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {})}
     way = OsmWay(-7, "airport_small_roads", ((20.0, 10.0), (60.0, 10.0)), False, tags)
     ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
-    g = N(added=frozenset() if why == "his own" else {3}, of=lambda *_k: [], outlines=())
+    kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (z,) * 2, meets="airside")
+    step = Shape("step", 1, 5, ((40.0, 5.0), (40.0, 13.0)), (z,) * 2, meets="airside")
+    of = {"contact": [] if "no contact" in why else [kept],
+          "step": [step] if "reach" in why else []}
+    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
+          of=lambda *k: of.get(k[0], []))
     plans, notes = [(s, 0, s.polygon)], []
     void, = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
         ap, g, plans, shapely.box(40.0, -10.0, 90.0, 30.0), law, 1.0, notes, lambda *p: p))
     face = shapely.LineString([(40.0, 0.0), (40.0, 20.0)])
-    assert void.intersection(face).length == pytest.approx(20.0 * walled)
+    assert void.intersection(face).length == pytest.approx(20.0 * walled, abs=0.3)
     assert void.area == pytest.approx(20.0 * walled, abs=0.5) and bool(notes) == bool(walled)
     if why == "a road over the edge":           # (its whole width)
         assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)

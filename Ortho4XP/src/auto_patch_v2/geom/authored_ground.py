@@ -29,7 +29,7 @@ from .rotated_rect import rectangle_axes
 from .union_find import find_root
 
 __all__ = ["Shape", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triangles",
-           "undersides", "grade_of", "ROLE_OF", "PAD_ROLE", "BURIED"]
+           "undersides", "ROLE_OF", "PAD_ROLE", "BURIED"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -242,7 +242,7 @@ def _plane(pieces: _t.Sequence[Shape]) -> np.ndarray:
     return np.linalg.lstsq(a * w[:, None], p[:, 2] * w, rcond=None)[0][:2]
 
 
-def grade_of(pieces: _t.Sequence[Shape]) -> float:
+def _grade_of(pieces: _t.Sequence[Shape]) -> float:
     """The slope of a shape as drawn: none of a flatten; of a heightmap the
     plane that fits it; of a ribbon what nine tenths of it stay under, along it
     or across."""
@@ -597,7 +597,7 @@ class Ground:
         lines = shapely.STRtree(list(roads))
         out = {}
         for k, pieces in self.drawn().items():
-            grade = grade_of(pieces)
+            grade = _grade_of(pieces)
             if pieces[0].model:
                 out[k] = ("model floor", grade)
                 continue

@@ -143,3 +143,17 @@ def test_the_road_that_bounds_an_apron_is_the_road_past_the_taxiway_too(law):
         return next(f[0] for f in final if f[2].contains(Point(x, y)))
     assert role(200.0, 230.0) == role(700.0, 230.0) == "service_road"
     assert role(650.0, 180.0) == role(700.0, 215.0) == "primary_parallel"
+
+
+def test_a_lot_the_bounding_road_cuts_off_from_the_airside_is_no_apron(law):
+    """KPHX 33.43620, -112.01229: cars parked past the road, apron by its page."""
+    row, road = box(400.0, 125.0, 700.0, 240.0), LineString([(-10.0, 230.0), (710.0, 230.0)])
+    final = [*_final(("page", box(0.0, 125.0, 400.0, 300.0))),
+             ["apron", "side", row, None, {}, "apron"]]
+    unreachable_aprons(final, [], law, load_rules(),
+                       ground=box(0.0, 0.0, 700.0, 125.0).union(row), bounds=Bounds([road]))
+
+    def role(x, y):
+        return next(f[0] for f in final if f[2].contains(Point(x, y)))
+    assert role(600.0, 180.0) == "apron" and role(600.0, 230.0) == "service_road"
+    assert role_side(law, role(600.0, 238.0)) == "groundside"

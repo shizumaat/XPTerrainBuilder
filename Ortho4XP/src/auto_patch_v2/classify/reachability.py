@@ -68,6 +68,7 @@ from ..law import Law
 from ..law.tables import role_side, taxi_half_width_m
 from ..model.planar import BEYOND
 from .evidence import polygon_parts
+from .open_default import unclassified_groundside_role
 from .rules import Rules
 
 __all__ = ["Access", "ACCESS_KEY", "Bounds", "SERVICE_LANE_KEY",
@@ -266,7 +267,6 @@ def _slice_beyond(final: list[list], i: int, room: "_Room", lot_room: "_Room",
     sweep; each piece beyond that is a LOT by the 19ag test goes groundside
     (``open_default.unclassified_groundside_role``), appended to ``extra``
     as ``<ref>#reach<k>``.  Returns the m2 sent groundside."""
-    from .open_default import unclassified_groundside_role
     f = final[i]
     floor = 2.0 * r * r
     air, far = split_by_reach(f[2], room.reach_sweep(f[2]), r, floor)
@@ -360,7 +360,8 @@ def _name_bounding_roads(final: list[list], cut: _t.Sequence[int], bounds: Bound
     1,391 m of it): cut out of the lots ``cut`` (indices of ``final``: parts
     the slice took off an apron), and, the road being one, out of the airside
     face it runs on along, on that face's side away from the airside.  Ground
-    with a stand on it (``stands``) is no road."""
+    with a stand on it (``stands``) is no road, and what the roads cut off from
+    all the airside is a lot past them (KPHX 33.43620, -112.01229: car park)."""
     if bounds is None or not len(bounds.roads):
         return
     roads, grid = STRtree(list(bounds.roads)), float(rules.cells.snap_grid_m)
@@ -393,12 +394,22 @@ def _name_bounding_roads(final: list[list], cut: _t.Sequence[int], bounds: Bound
             bounding.update(which)
     if not bounding:
         return
+    pieces: list[list] = []
     for f in air:
         which = [int(k) for k in roads.query(f[2], predicate="intersects") if int(k) in bounding]
         if which:
             near = [air[int(k)][2] for k in tree.query(f[2].buffer(weld))
                     if air[int(k)] is not f]
-            take(f, f[2].boundary.difference(unary_union(near).buffer(weld)), which, "#road")
+            n = len(final)
+            if take(f, f[2].boundary.difference(unary_union(near).buffer(weld)), which, "#road"):
+                pieces.extend([f, *(q for q in final[n:] if q[0] == f[0])])
+    air = [f for f in final if role_side(law, f[0]) == "airside"]
+    tree = STRtree([f[2] for f in air])
+    for f in pieces:
+        if f[0] == "apron" and len(tree.query(f[2], predicate="dwithin", distance=weld)) < 2 \
+                and (stands is None or not len(stands.query(f[2], predicate="contains"))):
+            f[0], evid = unclassified_groundside_role(f[2], rules, road_reached=True)
+            f[3], f[4] = None, {**dict(f[4]), **evid, "kind": f[0]}
 
 
 def is_level(area, surface, law: Law) -> bool:
@@ -446,7 +457,6 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     :data:`LEAST_LOT_M2` and more; with ``bounds`` it runs on over the
     pavement continuous with it (:func:`_out_to_its_bounds`, the levels read
     on ``surface``).  Returns the report counters."""
-    from .open_default import unclassified_groundside_role
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0,
            "reach_sliced": 0, "reach_sliced_m2": 0.0}
     aprons = [f for f in final if f[0] == "apron" and not f[4].get(SERVICE_LANE_KEY)]

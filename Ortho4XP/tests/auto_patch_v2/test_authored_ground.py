@@ -1428,3 +1428,33 @@ def test_a_strip_he_left_open_between_two_halves_of_a_ramp_is_ramp(gap, up, join
         assert new.cls == "ramp" and new.author_shape == 0
         assert new.polygon.symmetric_difference(shapely.box(0, 15, 80, 15 + gap)).area < 1.0
         assert new.at([(20.0, 18.0), (60.0, 18.0)]) == pytest.approx([55.0, 57.0], abs=0.05)
+
+
+def test_a_model_floor_under_his_ground_shapes_nothing():
+    """KMRY's hill off runway 28L's end (owner 2026-12-23: "a pit at the end of
+    28L"): faces of a terrace model 17 m under the ground there were a floor of
+    ours, walled, round the approach lights.  The ground is his pad or cut where
+    one lies, else the survey; faces that touch are one, the end of them that
+    comes out of the hill too; one in a cut he dug, or over the ground, counts.
+    Their model is no standing object still."""
+    from auto_patch_v2.geom.authored_ground import BURIED, Ground, Shape
+    from auto_patch_v2.law import Law
+    law = Law.for_airport(ICAO)
+
+    def sq(n, x, z, model=True, w=20.0, kind="floor"):
+        return Shape(kind, 0, n, ((x, 0.0), (x + w, 0.0), (x + w, 20.0), (x, 20.0)), (z,) * 4,
+                     model=model)
+    f = FIELD
+    shapes = (sq(0, 0.0, f - 17.0), sq(1, 20.0, f - 17.0), sq(2, 40.0, f + 2.0),
+              sq(3, 200.0, f - 10.0, False, 60.0, "pad"), sq(4, 220.0, f - 8.0),
+              sq(5, 400.0, f + 3.0), sq(6, 500.0, f - 0.4))
+    hut, terrace = shapely.box(-5, 5, 600, 6), shapely.box(-2, -2, 62, 22)
+    g = AG.named(Ground("", "", "", shapes, {}, outlines=(hut, terrace)), Dem(), (), law)
+    assert {s.n for s in g.shapes if s.cls == BURIED} == {0, 1, 2}
+    assert {s.n for s in g.ground()} == {3, 4, 5, 6}
+    assert not g.plan.intersects(shapely.box(0, 0, 60, 20))
+    held, line = AG.at_standing_objects(dataclasses.replace(g, outlines=(
+        shapely.box(300, 5, 301, 6), terrace)), 200.0, 2.0)
+    assert {s.n for s in held.shapes} == {3, 4, 5, 6}
+    assert "3 model floor(s) under his ground (1200 m2) shape nothing" in line
+    assert len(held.outlines) == 1 and "1 model(s) the pack draws as ground" in line

@@ -59,8 +59,8 @@ Lines (hard unless marked):
   on OUR SOLVED ground at its origin.  Runs on a replay's ``--emit`` folder.
 * ``G11`` feet (LISTED) -- the same models' lowest points over our ground as
   the patch draws it (the solved map where it draws none: a retaining wall's
-  foot lies in the strip the emit closes, #2356), less what they stood over his: over :data:`FOOT_M`, floating and
-  sunk.  Where he shaped none the model is counted ``not_read``.
+  foot lies in the strip the emit closes, #2356), less what they stood over his: over
+  :data:`FOOT_M`, floating and sunk.  Where he shaped none the model is counted ``not_read``.
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
@@ -174,8 +174,8 @@ def _drawn_feet(authored: dict, patch: str) -> dict:
         return authored
     import numpy as np
     import shapely
-    from road_course_profile import patch_surface
     from auto_patch_v2.geom.authored_ground import on_triangles
+    from road_course_profile import patch_surface
     at, ours = fields.index("foot_ll"), fields.index("ours")
     ll = [tuple(m[at][::-1]) for m in authored["models"]]
     crs = f"+proj=aeqd +lon_0={ll[0][0]} +lat_0={ll[0][1]}"

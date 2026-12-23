@@ -22,9 +22,10 @@ import shapely
 from shapely.geometry import LineString, Polygon
 
 from .rotated_rect import rectangle_axes
+from .union_find import find_root
 
 __all__ = ["Shape", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triangles",
-           "undersides", "ROLE_OF", "PAD_ROLE"]
+           "undersides", "ROLE_OF", "PAD_ROLE", "BURIED"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -38,6 +39,9 @@ SLOPE = 0.015
 ROLE_OF = {"cut": "tunnel_trench", "road strip": "service_road",
            "ramp": "service_road", "sloped lot": "groundside_pavement"}
 PAD_ROLE = "object_pad"
+#: the class of a model's face under his ground (:meth:`Ground.buried`): it
+#: shapes nothing, and no pass reads it (:meth:`Ground.of`)
+BURIED = "buried"
 #: the grid his pieces are joined on, and the step his outlines are read at (m)
 _GRID_M = 0.01
 _RIM_STEP_M = 2.0
@@ -358,7 +362,37 @@ class Ground:
 
     def of(self, *kinds: str) -> tuple[Shape, ...]:
         """The author's shapes of ``kinds``."""
-        return tuple(s for s in self.shapes if s.kind in kinds and not s.derived)
+        return tuple(s for s in self.shapes
+                     if s.kind in kinds and not s.derived and s.cls != BURIED)
+
+    def buried(self, survey, law) -> frozenset[int]:
+        """The model floors (:attr:`Shape.n`) UNDER HIS GROUND (owner KMRY read
+        2026-12-23: a pit at a runway's end).  The simulator draws a terrace
+        model over the ground he shaped -- his own pad or cut where one lies,
+        else the ``survey`` -- so a face below that is never seen and shapes
+        nothing.  Faces that touch are one surface: over
+        ``shell_rim_ground_share`` of it more than ``shell_rim_ground_m`` under
+        that ground, all of it is buried, and no remnant leaves a step."""
+        ob = law.tables.structures.tunnel.object
+        faces = [s for s in self.ground() if s.model]
+        if not faces:
+            return frozenset()
+        plans = [s.polygon for s in faces]
+        parent = list(range(len(faces)))
+        for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=NEAR_M).T.tolist():
+            parent[find_root(parent, i)] = find_root(parent, j)
+        tris = [s.triangles() for s in faces]
+        of = np.repeat([find_root(parent, i) for i in range(len(faces))], [len(t) for t in tris])
+        t = np.concatenate(tris)
+        mid, area = t.mean(axis=1), shapely.area(shapely.polygons(t[:, :, :2]))
+        over, _who = self._heights(mid[:, :2], {s.n for s in self.ground() if not s.model}
+                                   .__contains__)
+        bare = np.isnan(over)
+        over[bare] = survey.z_many(*mid[bare, :2].T)
+        under = np.bincount(of, area * (mid[:, 2] < over - float(ob.shell_rim_ground_m)),
+                            len(faces))
+        down = under > float(ob.shell_rim_ground_share) * np.bincount(of, area, len(faces))
+        return frozenset(s.n for i, s in enumerate(faces) if down[find_root(parent, i)])
 
     def drawn(self) -> dict[int, list[Shape]]:
         """The pieces of each shape as its author drew it (:attr:`Shape.key`)."""

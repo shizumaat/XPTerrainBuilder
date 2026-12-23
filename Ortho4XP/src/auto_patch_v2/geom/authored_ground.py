@@ -28,7 +28,7 @@ from shapely.geometry import LineString, Polygon
 from .rotated_rect import rectangle_axes
 from .union_find import find_root
 
-__all__ = ["Shape", "Deck", "StoodWall", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
+__all__ = ["Shape", "Deck", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
            "on_triangles", "outward", "undersides", "ROLE_OF", "PAD_ROLE", "BURIED"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -340,16 +340,6 @@ class Deck(_t.NamedTuple):
     feet: np.ndarray
 
 
-class StoodWall(_t.NamedTuple):
-    """A model that is one straight standing wall and nothing else
-    (``airport/outline_walls``): the middle line of its plan, its thickness
-    (m) and the structure it moves with."""
-
-    ends: tuple[tuple[float, float], tuple[float, float]]
-    thick: float
-    structure: int
-
-
 class Tie(_t.NamedTuple):
     """Two of :attr:`Ground.placed` that touch (``kind`` ``touch``, ``fit``:
     their fit gave the height, ``ride``: a loose one on what carries it),
@@ -485,8 +475,11 @@ class Ground:
     placed: tuple[Placed, ...] = ()
     ties: tuple[Tie, ...] = ()
     unknown: tuple[Placed, ...] = ()
-    #: those of them that are walls (``planar/author_pads._up_to_walls``)
-    stood: tuple[StoodWall, ...] = ()
+    #: those of them that are walls (``airport/wall_class.WallComponent``), and the
+    #: stretches of them that hold ground, their two sides as read on this map's
+    #: cells (``airport/wall_sides.sides_on_ground``)
+    stood: tuple[_t.Any, ...] = ()
+    retaining: tuple[_t.Any, ...] = ()
     #: the rows ``(DSF, row)`` of the low models that hold no ground of his
     #: (``airport/authored_ground.at_standing_objects``), and those of them too
     #: wide to follow ours by one height, each a body with what rides on it

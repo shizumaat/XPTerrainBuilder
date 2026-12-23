@@ -28,6 +28,8 @@ from shapely.strtree import STRtree
 from ..classify.open_default import DEFAULT_ROAD_PLATE
 from ..classify.pad_sunk import sunk_levels
 from ..classify.roles import Classification, is_pad_road_cell
+from ..classify.rules import load_rules
+from ..classify.wall_cutback import cut_lines_at_walls, cut_roads_at_walls
 from ..law import Law
 from ..law.reference_code import status_by_ref
 from ..law.tables import snap_margin_m
@@ -37,7 +39,7 @@ from ..model import clocks as _clocks
 from ..model import pulse as _pulse
 from ..model.road_yield import is_band_zone_ref
 from ..model.platform import stage_air_of
-from ..model.planar import (Breakline, Edge, EdgeKind, Face, PlanarMap,
+from ..model.planar import (ROAD_ROLES, Breakline, Edge, EdgeKind, Face, PlanarMap,
                             Vertex, validate)
 from .edges import EdgeTable
 from .terrain_edge import EdgeReport
@@ -337,16 +339,27 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
                    ) -> tuple[Airport, Classification, list, tuple, list[str]]:
     """``(airport, classification, floors, walled cuts, notes)`` of a pack that
     ships its ground (``airport/authored_ground``, owner 2026-12-20): the file's
-    floors, pads and walls, none under his ``bridges``."""
+    floors, pads and walls, none under his ``bridges``; its walls act on the
+    full map alone."""
+    from ..model.stage_one import deriving
     notes: list[str] = []
     airport = _dc.replace(airport, authored_ground=at_objects(
         airport, classification.cells, law, notes))
+    airport = _dc.replace(airport, retaining_walls=(
+        () if deriving() else airport.authored_ground.retaining))
+    if airport.retaining_walls:     # (a road is on one side of a wall, as everywhere)
+        cells, _cut = cut_roads_at_walls(
+            classification.cells, ROAD_ROLES, airport.retaining_walls,
+            load_rules().cells.min_area_m2, snap_margin_m(law))
+        lines, _cut = cut_lines_at_walls(classification.cut_lines, airport.retaining_walls)
+        classification = _dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines))
     classification, floors, walled = authored_ground_cells(airport, classification, law, notes,
                                                            bridges)
     for n in notes:
         print(f"[{airport.icao}] authored ground: {n}")
     return (_dc.replace(airport, authored_ground=_dc.replace(
-        airport.authored_ground, notes=tuple(notes))), classification, floors, walled, notes)
+        airport.authored_ground, notes=tuple(notes),
+        retaining=airport.retaining_walls)), classification, floors, walled, notes)
 
 
 def _pack_cuts(airport: Airport, classification: Classification, law: Law, objects, cache,
@@ -796,7 +809,6 @@ def build(airport: Airport, classification: Classification, law: Law,
             pts.pop()
         return table.walk([vertex(p) for p in pts], fid)
 
-    from ..classify.rules import load_rules
     road_role = load_rules().groundside.unclassified_role   # the default road
     for fid, (poly, region) in enumerate(arr.faces):
         poly = orient(poly, sign=1.0)

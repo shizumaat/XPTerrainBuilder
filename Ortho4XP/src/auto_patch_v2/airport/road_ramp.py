@@ -100,6 +100,7 @@ from ..model.frame import rotated_rectangle
 from ..model.grade_separation import crossing_vertices, far_keys, other_side, road_key
 from ..model.planar import PlanarMap, is_bank_ref, is_car_lot_ref, is_collar_ref, is_osm_ribbon_ref
 from ..model.platform import fill_levels, held_levels
+from ..model.wall_reach import ON_GROUND
 from .foot_lot import foot_vertices, lots_at_foot
 from .road_descent import STAND_M, climb, descend, envelope
 
@@ -2068,11 +2069,14 @@ def wall_pieces(airport: Airport | None, cfg=None) -> tuple[WallPiece, ...]:
     (``test_model.py::test_dependency_direction``), and the ruleset table
     is bound to ``classify/rules.toml`` beside its loader.  Empty without
     it — no thresholds, no wall class."""
+    sides = tuple(getattr(airport, "retaining_walls", ()) or ())
     if airport is None or getattr(airport, "partition", None) is None \
             or cfg is None:
-        return ()
+        # (a pack that ships its ground: its walls are read with its cells)
+        return tuple(WallPiece(w.poly, w.height_m, w.resource, True, False, w.upper_face,
+                               w.top_profile, w.lower_face, w.foot_profile, w.lower,
+                               w.low_side) for w in sides if w.low_side == ON_GROUND)
     from .wall_class import wall_class_components
-    sides = tuple(getattr(airport, "retaining_walls", ()) or ())
     out = []
     for c in wall_class_components(airport, cfg):
         # 2026-11-09a (14): a retaining wall's height is the height it

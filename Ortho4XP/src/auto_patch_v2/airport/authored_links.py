@@ -37,7 +37,7 @@ import shapely
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, StoodWall, Tie
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
@@ -51,6 +51,7 @@ from .obj8_split import has_motion
 from .outline_walls import is_wall
 from .pool import SharedArrays, WorkPool, attach
 from .underside_grid import _UP, SMALL_M, _spread
+from .wall_class import WallComponent
 
 __all__ = ["grouped"]
 
@@ -897,7 +898,7 @@ def _nearest(drawn: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
 
 # ── the links that bend ──────────────────────────────────────────────────
 
-def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, StoodWall]:
+def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, WallComponent]:
     """The models of ``placed``, by their number there, that are one straight
     standing wall (``outline_walls.is_wall``, its thickness the whole model's)."""
     at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
@@ -916,8 +917,9 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, Stoo
         thick = float(np.hypot(*(q[1] - q[0])))
         if is_wall(t[:, :, :2].reshape(-1, 6), float(t[:, :, 2].min()), float(t[:, :, 2].max()),
                    og, np.inf, thick):
-            out[n] = StoodWall((tuple((0.5 * (q[0] + q[1])).tolist()),
-                                tuple((0.5 * (q[2] + q[3])).tolist())), thick, p.group)
+            lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
+            out[n] = WallComponent((shapely.Polygon(q),), hi - lo, p.name, 0, top_y=hi,
+                                   seat_z=p.z)
     return out
 
 

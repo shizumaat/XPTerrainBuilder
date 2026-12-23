@@ -45,7 +45,13 @@ from shapely.ops import substring
 
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
 from ..geom.parts import densified_parts
-from ..model.wall_reach import FILL_SLOT_M, WALL_FILL_MARK, WALL_SLOPE_REF_PREFIX, is_wall_slope_ref
+from ..model.wall_reach import (
+    FILL_SLOT_M,
+    ON_GROUND,
+    WALL_FILL_MARK,
+    WALL_SLOPE_REF_PREFIX,
+    is_wall_slope_ref,
+)
 
 __all__ = ["wall_slopes", "slope_sides", "SLOPE_VERTEX_M"]
 
@@ -78,7 +84,9 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
     a retaining wall's upper face is its upper level, and a fill line under
     the zones' weld spacing of an airside rim is the rim's own
     (``planar/zone_pass``) — stood off, a fill between two airside rims lost
-    both its edges and no face (measured KATL replay, ``muro_concreto5``)."""
+    both its edges and no face (measured KATL replay, ``muro_concreto5``).
+    A wall read by the ground beside it (``ON_GROUND``: every cell there is cut
+    at the wall) has its bands WELDED to that ground: it goes on to the face."""
     live = [(w, band) for w in walls for band, read in
             ((getattr(w, "retained", None) or w.upper, getattr(w, "top_profile", None)),
              (getattr(w, "lower", None), getattr(w, "foot_profile", None)))
@@ -90,6 +98,8 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
     cells = [g.buffer(cut_m, join_style="mitre", mitre_limit=2.0)
              for g in apart if g is not None and not g.is_empty]
     held = canonical_union(zones + cells)
+    flush = canonical_union(zones + [g for g in apart if g is not None and not g.is_empty]) \
+        if any(w.low_side == ON_GROUND for w, _band in live) else None
     # the fill stands off a zone band crossing the footprint or meeting its
     # end, at its own level (measured KATL replay: welded, a zone vertex 4 m
     # from the held top stood 6.6 m under it), and welds to the airside
@@ -98,7 +108,8 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
                                  for g in zones] + [
         g.buffer(cut_m, join_style="mitre", mitre_limit=2.0)
         for g in apart if g is not None and not g.is_empty and id(g) not in welded])
-    live = [(w, fixed_difference(band, w.poly), held, "#") for w, band in live] \
+    live = [(w, fixed_difference(band, w.poly), flush if w.low_side == ON_GROUND else held, "#")
+            for w, band in live] \
         + [(w, f, held_fill, WALL_FILL_MARK) for w, f in fills]
     out: list[tuple[str, _t.Any]] = []
     k = 0

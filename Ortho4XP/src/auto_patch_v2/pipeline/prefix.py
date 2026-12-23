@@ -285,6 +285,8 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     one airport build on ONE set of shifts -- else computed here and
     recorded."""
     full = full_map()
+    # (the walls the map was cut at; none in stage 1's: ``planar/build``)
+    airport = _dc.replace(airport, retaining_walls=pm.authored_ground.retaining)
     if full is not None or of is not None:
         return _authored.with_shift(pm, full.authored_shift if full is not None else of), airport
     got = _authored.shifts(pm, law, airport)

@@ -7,12 +7,13 @@ x = 60..65 (y -100..100), the upper level west of it, the lower east.
 """
 from __future__ import annotations
 
+import dataclasses
 import types
 
 from auto_patch_v2.airport import wall_sides as WS
 from auto_patch_v2.constraints import road_ramp as RR
 from auto_patch_v2.constraints import wall_zone as WZ
-from auto_patch_v2.model.wall_reach import FILL_SLOT_M, WALL_SLOPE_REF_PREFIX
+from auto_patch_v2.model.wall_reach import FILL_SLOT_M, ON_GROUND, WALL_SLOPE_REF_PREFIX
 from auto_patch_v2.planar.wall_slope import wall_slopes
 from shapely.geometry import box
 
@@ -55,6 +56,15 @@ def test_the_fill_stands_off_a_cell_beside_the_wall():
     got = wall_slopes([_sides(((0.0, 300.0), (200.0, 300.0)))], [], [plateau], 1.0, 0.02)
     fill = [g for _r, g in got if g.within(WALL.buffer(1e-6))]
     assert fill and all(g.distance(plateau) >= 1.0 - 1e-6 for g in fill)
+
+
+def test_the_strip_of_a_wall_read_by_its_ground_goes_on_from_that_ground():
+    apron = box(20.0, -100.0, 57.0, 100.0)      # it ends 3 m short of the wall
+    w = _sides(((0.0, 300.0), (200.0, 300.0)))
+    for how, gap in (("", 1.0), (ON_GROUND, 0.0)):
+        near = [g for _r, g in wall_slopes([dataclasses.replace(w, low_side=how)], [], [apron],
+                                           1.0, 0.02) if g.distance(apron) < 2.0]
+        assert near and abs(min(g.distance(apron) for g in near) - gap) < 1e-6
 
 
 def test_a_fill_vertex_off_both_faces_is_held_at_the_top():

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 __all__ = ["BEHIND_SHARE", "wall_reach_m", "wall_smear_m", "WALL_SLOPE_REF_PREFIX",
            "is_wall_slope_ref", "FILL_SLOT_M", "WALL_FILL_MARK", "is_wall_fill_ref",
-           "wall_slot"]
+           "wall_slot", "ON_GROUND"]
 
 #: the face ref of a wall-slope piece (``planar/wall_slope``, #1661):
 #: ``adjacent_ground:wall:<resource>#<k>``
@@ -26,6 +26,9 @@ FILL_SLOT_M = 1.5
 #: how far behind a pavement edge a wall still stands "at" that edge: the
 #: share of the wall's own reach (``max(4 h, 20 m)``) — 5 m for a short wall
 BEHIND_SHARE = 0.25
+#: ``low_side`` of a wall read by ``airport/wall_sides.sides_on_ground``: the ground on either
+#: side goes on to its face (``constraints/wall_zone.carried``)
+ON_GROUND = "ground"
 
 
 def wall_reach_m(height_m: float) -> float:

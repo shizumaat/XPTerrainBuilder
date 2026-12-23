@@ -573,7 +573,7 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     storey off the pavement, another floor of the building (the solve's own test,
     ``constraints/object_floor._kept_airside``; nearer, one surface: the
     pavement's), or behind a wall model of his
-    (``author_pads._up_to_walls``) ``shell_rim_ground_m`` off any ground.  With no
+    (``Ground.retaining``) ``shell_rim_ground_m`` off any ground.  With no
     wall model a storey is a wall only where a road runs on its low side (owner
     2026-12-23; ``Ground.roads``, :func:`low_roads`): a pier's pad has the apron
     come down to it (MEASURED KPHX: 428 m of wall round pier B2).  The heights
@@ -595,8 +595,7 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     tree = shapely.STRtree([ln for _w, ln in ways])
     down = shapely.STRtree([ln.buffer(half, cap_style="flat")
                             for ln, half in low_roads(airport, law)])
-    stood = unary_union([shapely.LineString(w.ends).buffer(
-        0.5 * w.thick + _SAME_M, cap_style="flat") for w in g.stood])
+    stood = unary_union([w.poly.buffer(_SAME_M) for w in g.retaining])
     rim_m = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     past_m = float(law.tables.emit.design.bank_min_width_m)
     turn = np.arange(8) * np.pi / 4.0
@@ -670,10 +669,12 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
     each with its own shift, at all, but along the end of a bridge, whose shift
     makes it flush --, across a gap the map welds (``weld``) too
     (MEASURED KMRY: pad 1.482 took the 73.34 m of a terrace 0.3 m off its edge
-    at one corner, and stood 18 m over its own 48.08 m); and the strips
+    at one corner, and stood 18 m over its own 48.08 m), but under a wall model
+    of his that holds the higher (``Ground.retaining``) inside that one; and the strips
     ``beside`` the pavement (:func:`_storey_edges`)."""
     walls = [(s, s.low_strip(band), s.line.buffer(_SAME_M)) for s in g.of("wall")]
     tree = shapely.STRtree([q for _s, _k, q in plans])
+    models = unary_union([w.poly for w in g.retaining])
     out = [list(b) for b in beside] if beside else [[] for _ in plans]
     walled = unary_union([*(b for _s, _strip, b in walls),
                           *(e.line.buffer(_SAME_M) for e in g.bridge_ends)])
@@ -699,23 +700,26 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
             for ln in edges:
                 for run, dz in _higher_runs(ln, lambda xy, a=a, b=b: a.at(xy) - b.at(xy), shared,
                                             2.0 * band):
-                    out[j if dz > 0 else i].append(
-                        run.buffer(band, cap_style="flat", join_style="mitre"))
+                    strip = run.buffer(band, cap_style="flat", join_style="mitre")
+                    low, high = (j, i) if dz > 0 else (i, j)
+                    under = strip.intersection(plans[high][2])
+                    out[high if 2.0 * under.intersection(models).area > under.area > 0.0
+                        else low].append(strip)
                     notes.append(f"authored_edge_no_wall: {run.length:.1f} m between {_named(a)} "
                                  f"and {_named(b)} at {_ll(to_ll, run)}, {abs(dz):.2f} m apart")
     void = [areal_part(unary_union(v).intersection(q))
             for v, (_s, _k, q) in zip(out, plans, strict=True)]
     reach = np.array([weld if s.n in g.added else _SAME_M for s, _k, _q in plans])
-    for i, at in _points_under(plans, tree, void, level if g.outlines is not None else STEP_M,
+    for i, at in _points_under(plans, void, level if g.outlines is not None else STEP_M,
                                reach):
         void[i] = areal_part(unary_union([void[i], *(
             p.buffer(band, cap_style="square") for p in at)]).intersection(plans[i][2]))
     return void
 
 
-def _points_under(plans, tree, void, level: float, reach) -> list[tuple[int, list]]:
-    """``(face, points)``: the corners of the file where a face, its strip
-    taken off, is still within its ``reach`` of one standing more than ``level``
+def _points_under(plans, void, level: float, reach) -> list[tuple[int, list]]:
+    """``(face, points)``: the corners of the file where a face, the strips
+    taken off both, is still within its ``reach`` of one standing more than ``level``
     over it: of his own, where they touch; of ours, where the map welds them.
     One vertex cannot be both heights: the lower face stood up to 4.4 m high
     there, and KPHX's fire station hung 5 m over the road level at a corner
@@ -724,6 +728,7 @@ def _points_under(plans, tree, void, level: float, reach) -> list[tuple[int, lis
         return []
     pts = shapely.points(np.unique(np.concatenate(
         [shapely.get_coordinates(q) for _s, _k, q in plans]), axis=0))
+    tree = shapely.STRtree([q.difference(v) for (_s, _k, q), v in zip(plans, void, strict=True)])
     ip, jf = tree.query(pts, predicate="dwithin", distance=reach.max())
     on = shapely.distance(pts[ip], tree.geometries[jf]) <= reach[jf]
     ip, jf = ip[on], jf[on]
@@ -737,10 +742,7 @@ def _points_under(plans, tree, void, level: float, reach) -> list[tuple[int, lis
     low = z < top[ip] - level
     out = []
     for j in np.unique(jf[low]):
-        near = pts[ip[low & (jf == j)]]
-        left = near[shapely.dwithin(near, plans[j][2].difference(void[j]), reach[j])]
-        if len(left):
-            out.append((int(j), list(left)))
+        out.append((int(j), list(pts[ip[low & (jf == j)]])))
     return out
 
 

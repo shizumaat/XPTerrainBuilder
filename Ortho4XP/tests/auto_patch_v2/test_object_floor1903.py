@@ -237,3 +237,59 @@ def test_a_floor_that_is_no_plane_keeps_its_profile():
         foot, lambda x, y: 100.0 - 0.2 * (1.0 - ((x - 30.0) / 30.0) ** 2)))
     faces = ofc._floor_faces(fl, foot, [foot], _ofc_law(fit=0.025))
     assert _n_vertices(faces) > 4 * 8
+
+
+# --- the apron on a pad of ours (owner 2026-12-23T00:43Z, KPHX Terminal 3)
+
+
+def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5):
+    """One floor 40 x 40 m of the pack's ground at ``level`` (moved by
+    ``shift``), far from every object he outlined, its corners shared with a
+    face of ``role``; the survey is at 101.  ``({vertex: z}, the count)``."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints import object_floor as COF
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.model.structures import AUTHORED
+    from shapely.geometry import box
+    ring = ((0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0))
+    plan = box(0.0, 0.0, 40.0, 40.0)
+    pad = Shape("pad", 1, 7, ring, (level,) * 4)
+    decks = (Shape("deck", 1, 8, ring, (level,) * 4, (level,) * 4),) if deck else ()
+    fid, z = "object_floor:ag1.7", level + shift
+    floor = OF.ObjectFloor(fid, "pad", "f", (), 0.0, z, plan,
+                           pad.triangles() + np.array([0.0, 0.0, shift]), kind=AUTHORED,
+                           clearance_m=0.0)
+    pm = N(authored_ground=Ground("", "", "", (pad, *decks), {}, outlines=(
+               box(200.0, 0.0, 210.0, 10.0),), added=frozenset({7} if added else ())),
+           authored_shift={1: shift}, object_floors=(floor,), edges={}, platforms=(),
+           registries=N(held={}), ring_vertices=lambda r: list(r),
+           vertices={k: N(xy=p, incident_faces=(0, 1), dem_z=101.0) for k, p in enumerate(ring)},
+           faces={0: N(role="object_pad", ref=fid, ring=(0, 1, 2, 3), holes=()),
+                  1: N(role=role, ref="p1", ring=(0, 1, 2, 3), holes=())})
+    pins = {r.v: r.z for r in COF.object_floor_pins(pm, LAW, None)}
+    return pins, COF.STATS["object_floor_pins"]["author_pad_apron_pins"]
+
+
+def test_an_apron_stands_at_the_level_of_our_pad_under_his_models():
+    """The level is the pad's with its structure's shift, though no model
+    there has an outline."""
+    assert _apron_pins() == ({v: 102.5 for v in range(4)}, 4)
+
+
+def test_a_pad_a_storey_off_the_survey_takes_no_apron():
+    """A road-level pad beside an apron is another floor of the building."""
+    assert _apron_pins(level=97.0) == ({}, 0) == _apron_pins(level=104.0)
+
+
+def test_a_taxiway_never_takes_our_pads_level():
+    assert _apron_pins(role="junction") == ({}, 0) == _apron_pins(role="primary_parallel")
+
+
+def test_an_apron_off_his_objects_keeps_its_own_surface_on_his_ramp():
+    """KMRY: his whole ramp runs on past his hangars; there it is ours."""
+    assert _apron_pins(added=False) == ({}, 0)
+
+
+def test_an_apron_on_a_deck_is_the_decks_top():
+    assert _apron_pins(deck=True) == ({}, 0)

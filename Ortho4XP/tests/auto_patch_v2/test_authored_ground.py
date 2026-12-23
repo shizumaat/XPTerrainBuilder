@@ -455,7 +455,7 @@ def test_a_file_that_names_no_model_at_a_height_builds_on_our_ground(patch, tmp_
     from auto_patch_v2.constraints.object_floor import _under_decks
     from auto_patch_v2.law import Law
     air = {v for f in w.pm.faces.values() if f.role in AIR for v in w.pm.ring_vertices(f.ring)}
-    assert air and _under_decks(w.pm, Law.for_airport(ICAO)) >= air
+    assert air and _under_decks(w.pm, Law.for_airport(ICAO), {}, [], 0.0)[0] >= air
 
 
 def test_an_older_file_builds_as_a_pack_without_one(patch, tmp_path, bare, capsys):

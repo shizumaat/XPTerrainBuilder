@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses as _dc
+import types
 
 import numpy as np
 import pytest
@@ -354,7 +355,7 @@ def test_a_road_a_storey_under_the_pavement_keeps_its_level(tmp_path):
     assert z[-1] == pytest.approx(100.0, abs=0.1) and z[0] > 103.0
     assert np.abs(np.diff(z) / np.diff(at[:, 0])).max() <= 0.101
     clear = road.at([[122.0, 0.0]])[0]
-    assert clear == pytest.approx(104.8 - 4.2, abs=0.3)
+    assert clear == pytest.approx(100.0, abs=0.1)      # as in the open, 4.2 m clear
     side = [s.line for s in got.of("step")]
     assert any(ln.length > 200.0 and ln.bounds[1] == pytest.approx(-4.0) for ln in side)
     flat = with_pads(got, areas(tmp_path, [("hall", 200, 12, None)], hall=HALL)[1], Dem())
@@ -371,16 +372,37 @@ def test_a_road_a_storey_under_the_pavement_keeps_its_level(tmp_path):
     assert len(either) == 2 and all(p.intersection(pad.polygon).area < 1.0 for p in either)
 
 
-def test_under_a_mapped_bridge_a_road_is_read_from_the_open_on_both_sides():
-    """MEASURED KDFW, the lower road at Terminal D: 175 and 171 in the open, 182
-    under the upper road and the roof next to it.  With no bridge mapped over
-    it, or a climb a road may make beside one, the survey stands."""
-    s = np.arange(0.0, 201.0, 2.0)
-    line = np.interp(s, [0.0, 200.0], [175.0, 171.0])
-    survey = np.where((s >= 60.0) & (s <= 112.0), 182.0, line)
-    bridge = (s >= 60.0) & (s <= 100.0)
-    got = underside_grid._open_survey(s, survey, bridge, 0.1)
-    assert np.abs(got - line).max() < 0.05
-    assert (underside_grid._open_survey(s, survey, bridge & False, 0.1) == survey).all()
-    climb = 171.0 + 0.08 * s
-    assert np.abs(underside_grid._open_survey(s, climb, bridge, 0.1) - climb).max() < 0.05
+def test_under_a_bridge_or_a_deck_low_roads_are_one_network_read_from_the_open():
+    """MEASURED KDFW, the lower roads at Terminal D: 175 and 171 in the open,
+    182 under the upper road and the roof next to it; two of them meet there.
+    With no cover, or a climb a road may make beside one, the survey stands."""
+    from auto_patch_v2.law import Law
+    law = Law.for_airport("KPHX")
+
+    class Roof:
+        def __init__(self, top):
+            self.top = top
+
+        def z_many(self, x, y):
+            x, y = np.asarray(x, float), np.asarray(y, float)
+            line = 175.0 - 0.02 * x
+            return np.where((x >= 60.0) & (x <= 112.0), self.top, line) if self.top else (
+                171.0 + 0.08 * x)
+
+    def way(*pts):
+        return types.SimpleNamespace(tags={"highway": "service"}), shapely.LineString(pts)
+    roads = [way((0, 0), (90, 0)), way((90, 0), (200, 0)), way((90, 0), (90, 40))]
+    bridge = [shapely.box(64, -60, 96, 60)]
+    read = underside_grid._low_network
+    (s1, a), (s2, b), (_s3, c) = read(roads, [], bridge, Roof(182.0), law)
+    assert a[-1] == pytest.approx(b[0]) == pytest.approx(c[0])          # one height where they meet
+    assert np.abs(np.r_[a - (175.0 - 0.02 * s1), b - (173.2 - 0.02 * s2)]).max() < 0.1
+    assert c == pytest.approx(np.full(len(c), c[0]))
+    deck = Shape("deck", 0, 1, ((64, -60), (96, -60), (96, 60), (64, 60)), (181.5,) * 4,
+                 (181.0,) * 4)
+    (_s, d), *_ = read(roads[:2], [deck], [], Roof(182.0), law)
+    assert d == pytest.approx(a, abs=0.1)
+    (_s, bare), *_ = read(roads[:2], [], [], Roof(182.0), law)
+    assert bare.max() > 176.0
+    (s, climb), *_ = read(roads[:2], [], bridge, Roof(None), law)
+    assert climb == pytest.approx(171.0 + 0.08 * s, abs=0.05)

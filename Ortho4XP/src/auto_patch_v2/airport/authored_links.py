@@ -12,7 +12,8 @@ takes one shift (``constraints/authored_ground``).
 HIS HEIGHT of a model the pack places over the ground (an ``OBJECT`` or
 ``OBJECT_AGL`` row) is (1) his own ground at its origin, else (2) that of the
 models it was drawn with, else (3) over the level he states near it that lies
-over our survey as his ground there does (:class:`_Heights`).  With none of
+over our survey as his ground there does, or (4), for a taxiway bridge that
+would leave its ends off the ground, where they meet it (:class:`_Heights`).  With none of
 these (nothing of his within :data:`_REACH_M`) the model stays on our ground
 and is bound to nothing; the log says how many (:attr:`Ground.unknown`).
 MEASURED, by hiding the height of the models 15 m or larger that he fixes on
@@ -481,11 +482,19 @@ class _Heights:
     His ground lies over the survey by what fits those near a model best
     (every level one voice, what he left unshaped ten times his shapes); the
     level under the model is, of those that fit the survey at its feet, the
-    one most of them state and that lets its faces meet its neighbours'."""
+    one most of them state and that lets its faces meet its neighbours'.
 
-    def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here) -> None:
+    (4) ITS ENDS: but where that would set the ends of a bridge a taxiway runs
+    over from side to side (``ends`` of :func:`grouped`) further off the ground
+    there than the survey leaves open (:data:`_COARSE_M`), the deck meets the
+    ground at its ends: what he states near a bridge may be the floor of the
+    cut it spans (MEASURED KDFW: 8.7 m too high over two taxiways)."""
+
+    def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here,
+                 ends: _t.Callable) -> None:
         self.pack, self.votes, self.z, self.here = pack, votes, z.copy(), here
         self.over = np.where(pack.fixed, 0.0, pack.over)
+        self.his, self.ends = drawn.height, ends
         self.survey = lambda q: np.asarray(dem.z_many(*np.asarray(q, float).reshape(-1, 2).T),
                                            float)
         self.meet = {q: _bins(v[0]) / max(v[1], 1) for q, v in votes.items()}
@@ -582,17 +591,33 @@ class _Heights:
                 for s in [self._scores(of)] if s is not None]
         for of, s in rest:
             self.z[of] = max(s)[1]
-            how.update(dict.fromkeys(of, "his level"))
+        ends = {of[0]: self._at_ends(of) for of, _s in rest}
         # (a neighbour's height moves the choice: over the chain, till it rests)
         for _turn in range(4):
             was = self.z.copy()
             for of, s in sorted(rest, key=lambda q: -len(q[0])):
                 # (among those the survey leaves open)
-                self.z[of] = max((v + _JOINT * self._meets(of, h), h) for v, h in s
-                                 if v > max(s)[0] - _COARSE_M)[1]
+                z, at = max((v + _JOINT * self._meets(of, h), h) for v, h in s
+                            if v > max(s)[0] - _COARSE_M)[1], ends[of[0]]
+                off = at is not None and abs(z - at) > _COARSE_M
+                self.z[of] = at if off else z
+                how.update(dict.fromkeys(of, "its ends" if off else "his level"))
             if np.array_equal(was, self.z, equal_nan=True):
                 break
         return self.z, how, [q for q in fits if q[0] in how or q[1] in how], loops
+
+    def _at_ends(self, of: list[int]) -> "float | None":
+        """The zero of the models ``of`` at which the decks among them meet the
+        ground at their ends, his where he shaped it (``None``: none is a
+        bridge)."""
+        up = []
+        for k in of:
+            dsf, rows, _file, _lat, _lon, at = self.pack.rows[k]
+            for _low, xy, z in self.ends(dsf, rows, at, float(self.pack.size[k])):
+                his = self.his(xy)
+                up.append(np.nanmedian(np.where(np.isfinite(his), his, self.survey(xy)) - z))
+        up = [q for q in up if np.isfinite(q)]
+        return round(float(np.median(up)), 3) if up else None
 
     # ── his level ──
     def _scores(self, of: list[int]) -> "list[tuple[float, float]] | None":
@@ -759,13 +784,16 @@ def _plane_z(t: np.ndarray, xy: np.ndarray) -> np.ndarray:
 # ── the groups ───────────────────────────────────────────────────────────
 
 def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
-            law, *, workers: "int | None" = None) -> tuple[Ground, tuple[str, ...]]:
+            law, *, ends: _t.Callable = lambda *_model: (),
+            workers: "int | None" = None) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: ``ground`` (cut to his objects) with every
     shape and row numbered by its GROUP (module doc), the models and the links
     that make them (:attr:`Ground.placed`, :attr:`Ground.ties`), the rows that
     were placed over the ground and move with a group now
     (:attr:`DsfRows.joined`) and those of unknown height.  ``drawn``: his
-    ground before the cut, whose heights his models were placed on."""
+    ground before the cut, whose heights his models were placed on.  ``ends``:
+    the ends of a model's decks that a taxiway crosses (``airport/
+    authored_ground.deck_ends``)."""
     t0 = time.perf_counter()
     pack = _Pack(ground, root, texts, to_xy, law, workers)
     t1 = time.perf_counter()
@@ -789,7 +817,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
             here, "authored ground: heights")
         asked = np.unique([k for q in votes for k in q]).astype(int)
         z, how, fits, loops = _Heights(pack, drawn, dem, votes, np.where(known, z, np.nan),
-                                       here).found()
+                                       here, ends).found()
         found = np.isfinite(z)
         if how:
             parts = _Parts(pack, np.flatnonzero(solid & found), np.where(found, z, 0.0), his, law)
@@ -808,11 +836,14 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     ties += [Tie(a, b, "fit", v[4], float(z[a]), float(v[3])) for a, b in fits
              for v in [votes[(a, b)]] if (a, b) not in met]
     over = z + pack.foot - his(pack.foot_xy)
-    stood = np.where(np.isfinite(over), over, z + pack.foot - np.asarray(
-        dem.z_many(*pack.foot_xy.T), float) if n else 0.0) < _STANDS_M
-    # (he shaped none under the foot: what he placed the model over the ground at)
-    over = np.where(np.isfinite(over) | pack.fixed, over, pack.foot + pack.over)
-    group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides)
+    ours = z + pack.foot - np.asarray(dem.z_many(*pack.foot_xy.T), float) if n else over
+    stood = np.where(np.isfinite(over), over, ours) < _STANDS_M
+    # (he shaped none under the foot: what he placed the model over the ground
+    # at; one that meets our ground at its ends stands on ours)
+    ends = np.array([how.get(k) == "its ends" for k in range(n)], bool)
+    over = np.where(np.isfinite(over) | pack.fixed, over,
+                    np.where(ends, ours, pack.foot + pack.over))
+    group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, ends)
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands)
     walls = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
     lying, stiff = _lying(pack, ground, drawn, stands,
@@ -947,8 +978,8 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
     return tuple(out), stiff
 
 
-def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, ties, rides
-            ) -> np.ndarray:
+def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, ties, rides,
+            ends: np.ndarray) -> np.ndarray:
     """The group of every model (``-1``: none, it stays on our ground), then
     of every island: the models that join, by their ties and the islands they
     stand on; then what rides -- on what it touches most, else on what that
@@ -963,10 +994,11 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
         for i in on:
             one[find_root(one, k)] = find_root(one, n + i)
     root = np.array([find_root(one, k) for k in range(len(one))], int)
-    # a group is one that has ground of his, a fixed model of his or a joint
+    # a group is one that has ground of his, a fixed model of his, a bridge
+    # that found its height at its own ``ends``, or a joint
     has = np.zeros(len(root), bool)
     has[root[n:]] = True
-    has[root[:n][pack.fixed & stands]] = True
+    has[root[:n][(pack.fixed | ends) & stands]] = True
     has[root[[k for t in ties for k in (t.a, t.b)]]] = True
     out = np.where(has[root], root, -1)
     out[:n][~stands] = -1

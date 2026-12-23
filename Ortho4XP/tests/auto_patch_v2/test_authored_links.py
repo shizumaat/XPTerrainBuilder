@@ -42,7 +42,7 @@ def pad(n, x, z):
 
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, dem=None,
-          **models):
+          ends=lambda *_model: (), **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
     for name, slabs in models.items():
@@ -56,8 +56,32 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     got, lines = AL.grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
                             lambda lon, lat: (lon, lat), dem or Dem(), LAW,
-                            workers=1)
+                            ends=ends, workers=1)
     return got, lines, text
+
+
+def test_a_taxiway_bridge_of_no_height_meets_the_ground_at_its_ends(tmp_path):
+    """KDFW's north taxiway bridge, 32.9096,-97.0404: 3.5 m over a ground he
+    states no height for, taken off a level near it, stood 8.7 m over the two
+    taxiways it carries.  Its deck meets the ground at its ends (our survey, 97
+    m), a group of its own where it touches nothing then; a guess the survey
+    leaves open there stays, and so does his height."""
+    def at(height, fixed, top):
+        def ends(_dsf, _rows, xy, size):
+            line = np.array([(xy[0], 205.0), (xy[0], 210.0)])
+            return [("left", line + (e, 0.0), np.full(2, top)) for e in (-1.0, 61.0)
+                    ] if size > 40.0 else []
+        got, _l, _t = world(tmp_path, [("deck", 100, 200, height, fixed),
+                                       ("hall", 160, 200, 100.0, True)],
+                            ends=ends, deck=SPAN + HALL, hall=HALL)
+        p, = (p for p in got.placed if p.name.startswith("deck"))
+        # (the model he stood it at is where our survey has it: no shift is due)
+        assert fixed or p.how != "its ends" or p.z + p.foot - p.over == pytest.approx(97.0)
+        return p.how, p.z
+    assert at(0.0, False, 0.0) == ("its ends", 97.0)
+    assert at(0.0, False, 8.0) == ("its ends", 89.0)
+    assert at(0.0, False, -2.5) == ("his level", 100.0)
+    assert at(100.0, True, 8.0) == ("fixed", 100.0)
 
 
 def groups(g):

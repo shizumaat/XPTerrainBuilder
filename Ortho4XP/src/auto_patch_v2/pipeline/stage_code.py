@@ -4739,9 +4739,10 @@ for _stage in ("road_profile", "channels", "classify", "shapes", "planar", "jetw
 
 #: a pack's authored ground at its standing objects (``planar/author_pads``),
 #: read by the planar stage; the object floors' rows read its triangles
-#: (``geom/authored_ground``)
+#: (``geom/authored_ground``), a bent file (``airport/obj8_warp``) its links
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "planar.author_pads classify.sources")}))
-for _stage in ("shapes", "constraints.object_floor", "constraints.assembly"):
+for _stage in ("shapes", "constraints.object_floor", "constraints.assembly", "road_profile",
+               "classify", "verify", "jetway_strip"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.authored_ground")}))

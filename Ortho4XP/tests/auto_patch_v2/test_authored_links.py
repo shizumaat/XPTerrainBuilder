@@ -124,7 +124,7 @@ def test_a_long_span_bends_between_two_halls(tmp_path):
     seats, splits, files, stiff = bent_splits(entry, row_seats(entry, NAME, text), str(tmp_path))
     assert not stiff and [s.index for s in seats] == [0, 1] and set(d.fixed) == {west, east, link}
     row = splits[0].bodies[0].msl_z
-    (tmp_path / "bent.obj").write_text(files[0].text, encoding="utf-8")
+    (tmp_path / "bent.obj").write_text(files[0].text, encoding="utf-8", newline="\n")
     v = parse_obj8(str(tmp_path / "bent.obj")).vertices
     was = parse_obj8(str(tmp_path / "link.obj")).vertices
     assert np.allclose(v[:, [0, 2]], was[:, [0, 2]])

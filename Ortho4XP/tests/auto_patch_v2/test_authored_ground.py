@@ -260,6 +260,15 @@ def test_a_pad_contact_decides_the_shift(patch, tmp_path):
     assert _zs(w, _faces(w, "object_floor:ag2.2"))[-1] == pytest.approx(104.0 + s, abs=0.001)
 
 
+def test_a_correction_goes_round_a_ring_and_keeps_its_corners():
+    """KMRY structure 8: one contact goes round its pad."""
+    from auto_patch_v2.constraints.authored_ground import _along_it
+    ring = shapely.LineString([(0, 0), (40, 0), (40, 10), (0, 10), (0, 0)])
+    got = _along_it(ring, np.array([[20.0, 0.0], [20.0, 10.0]]), np.array([0.8, 0.0]))
+    assert [q[:2] for q in got] == [(0, 0), (20, 0), (40, 0), (40, 10), (20, 10), (0, 10), (0, 0)]
+    assert [q[2] for q in got] == pytest.approx([0.48, 0.8, 0.48, 0.32, 0.0, 0.32, 0.48])
+
+
 def test_a_corrected_contact_and_his_floor_there_are_one_height(patch, tmp_path, monkeypatch):
     """RULINGS 2026-12-23n: the apron meets the pad at the corrected height, and the
     pad's own edge there with it, turning where the correction turns; past the contact

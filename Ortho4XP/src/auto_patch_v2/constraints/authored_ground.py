@@ -644,14 +644,21 @@ def _along(line, xy) -> np.ndarray:
     return shapely.line_locate_point(line, shapely.points(np.asarray(xy, float)))
 
 
+def _arc(line) -> np.ndarray:
+    """How far along ``line`` its own points lie (a ring's last at its length)."""
+    return np.r_[0.0, np.cumsum(hypot_array(*np.diff(shapely.get_coordinates(line), axis=0).T))]
+
+
 def _along_it(line, xy: np.ndarray, off: np.ndarray) -> tuple[tuple[float, float, float], ...]:
-    """``(x, y, metres)`` along a contact: what it keeps off its height at the points
-    ``xy`` that say so, the ends as the nearest of them."""
-    at = np.unique(np.round(np.r_[0.0, _along(line, xy), line.length], 3))
-    order = np.argsort(_along(line, xy))
-    by = np.interp(at, _along(line, xy)[order], off[order])
-    return tuple((*map(float, line.interpolate(a).coords[0]), round(float(d), 3))
-                 for a, d in zip(at, by, strict=True))
+    """``(x, y, metres)`` along a contact, at its own points and at those that say what
+    it keeps off its height (``xy``): between them in proportion, round a ring too, past
+    the last as the last."""
+    by = _along(line, xy)
+    order = np.argsort(by, kind="stable")
+    at = np.unique(np.round(np.r_[_arc(line), by], 3))
+    d = np.interp(at, by[order], off[order], period=line.length if line.is_ring else None)
+    return tuple((*map(float, line.interpolate(a).coords[0]), round(float(v), 3))
+                 for a, v in zip(at, d, strict=True))
 
 
 def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
@@ -665,7 +672,7 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
         for of_k, was in pm.authored_ground.corrected:
             if of_k == k:
                 line = shapely.LineString([q[:2] for q in was])
-                by = np.interp(_along(line, xy), _along(line, line.coords), [q[2] for q in was])
+                by = np.interp(_along(line, xy), _arc(line), [q[2] for q in was])
                 d = np.where((d == 0.0) & shapely.dwithin(line, shapely.points(xy), NEAR_M), by, d)
         return d
 
@@ -676,7 +683,7 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
                     for q in was if s.line.dwithin(shapely.Point(q[:2]), _TIE)]
             if not more:
                 return s
-            at = np.unique(np.round(np.r_[_along(s.line, s.pts), _along(s.line, more)], 3))
+            at = np.unique(np.round(np.r_[_arc(s.line), _along(s.line, more)], 3))
             pts = shapely.get_coordinates(s.line.interpolate(at))
             return _dc.replace(s, pts=tuple(map(tuple, pts.tolist())), z=tuple(
                 (s.at(pts) + off(s.structure, pts)).tolist()))

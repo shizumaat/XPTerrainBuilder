@@ -175,7 +175,11 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     plan = unary_union([s.polygon for s in g.ground() if s.n not in g.added])
     near = unary_union([*g.outlines, *(s.line for s in g.bridge_ends)]).buffer(
         float(law.tables.structures.building_pad.author_object_pad_m), quad_segs=4)
-    paved = unary_union(aircraft_pavement(airport, cells, law, plan.intersection(near))[0])
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    # (a strip of the apron's drawing past his walls is his ground: MEASURED KPHX
+    # 33.434829,-111.992797, a bank 1.9 m under the pavement laid over it)
+    paved = unary_union(aircraft_pavement(
+        airport, cells, law, plan.intersection(near), plan, thick)[0])
     g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union(
         [near, *(s.polygon for s in g.ground() if s.n in g.added)]))]))
     # (areas only: with none of his ground kept the union has no boundary at all)
@@ -187,7 +191,6 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # (nor is what lies under the end of a bridge: the taxiway is on the deck;
     # nor does a pad of ours down there hold what meets the face at the end, or
     # runs from one end to the next)
-    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     under = [_below(e, _LAP_M, thick) for e in g.bridge_ends]
     free = unary_union([_between(g.bridge_ends, thick), *(
         s.polygon.buffer(_SAME_M) for s in g.shapes if s.n in g.added - was)])

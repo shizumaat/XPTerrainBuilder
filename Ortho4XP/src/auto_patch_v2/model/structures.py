@@ -663,8 +663,10 @@ class DeckBridge:
     #: (``airport/mouth_group``), so a reader of its walls reads it there
     wings: tuple = ()
     #: where the supports of an AUTHOR's bridge stand (``planar/deck_generated.
-    #: author_decks``): the floor of its cut reaches every one
+    #: author_decks``), and the height of the highest of their feet over the zero
+    #: ``bottom_y``, the lowest's, is over (:meth:`foot_level`)
     feet: tuple = ()
+    foot_y: float = 0.0
     #: ... and the mean of its ends' heights in the file with the structure they
     #: move with (``PlanarMap.authored_shift``): ``top_a`` / ``top_b`` are over it
     datum: tuple = ()
@@ -673,6 +675,14 @@ class DeckBridge:
     def stated(self) -> bool:
         """Its own supports state the ground under it."""
         return not self.floor_min_m
+
+    def foot_level(self, top: float, road: float) -> float:
+        """The floor under a deck on supports whose ends stand at ``top``: the
+        ``road``'s own between the lowest of their feet and the highest.  Where
+        they reach to more than one depth the deeper are footings, in the ground
+        (MEASURED KDFW: piers 2 m under the walls' foot, the survey's road at
+        the walls'), and none hangs over it."""
+        return min(max(road, top - self.depth_m), top + self.foot_y)
 
     @property
     def depth_a(self) -> float:

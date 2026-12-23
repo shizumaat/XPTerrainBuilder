@@ -760,7 +760,8 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
             z = 0.5 * sum(tops)
             feet = [(x, y) for x, y, h in d.feet.tolist() if h <= z - clear
                     and piece.contains(Point(x, y))]
-            low = min((h for x, y, h in d.feet.tolist() if (x, y) in set(feet)), default=None)
+            foot = [h for x, y, h in d.feet.tolist() if (x, y) in set(feet)]
+            low = min(foot, default=None)
             family, route, ref = carried_route(airport, piece)
             db = DeckBridge(f"{name}.{i}", "", (), ring, *(tuple(end_edge(ring, [q]))
                                                               for _s, q in (met[0], met[-1])),
@@ -777,6 +778,7 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
             main = max(roads, key=lambda r: r.line.length, default=None)
             out.append(_dc.replace(
                 db, bottom_y=-depth, floor_min_m=depth if low is None else 0.0,
+                foot_y=max(foot, default=z) - z,
                 road=tuple(main.line.coords) if main else (),
                 approach=tuple(tuple(q.exterior.coords[:-1]) for p in under
                                for q in getattr(p, "geoms", [p]) if q.area > 1.0),

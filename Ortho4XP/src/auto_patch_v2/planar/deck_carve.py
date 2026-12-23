@@ -281,10 +281,9 @@ def _estimate_floor(db, terrain, s0: float, s1: float, clearance: float, law) ->
     probe = float(law.tables.structures.deck_gen.level_probe_m)
     under = [z for s, z in terrain if s0 - probe <= s <= s1 + probe]
     slab = float(law.tables.structures.deck_gen.thickness_m)
-    if db.stated:
-        return float(db.deck_z) - db.depth_m
     design = float(db.deck_z) - slab - clearance
-    return min([design] + under)
+    floor = min([design] + under)
+    return db.foot_level(float(db.deck_z), floor) if db.stated else floor
 
 
 def _covered_roads(db) -> list[tuple[str, str, dict, LineString]]:
@@ -378,8 +377,8 @@ def _deck_paths(db, decks, airport, law, lines=None, tree=None, main=None) -> De
     if db.feet:
         _s, n = frame.project_signed(*zip(*db.feet, strict=True))
         # ... short of the end lines, whose crest is the pavement's
-        lo = min(lo, max(float(n.min()), span[0] + ABUTMENT_M))
-        hi = max(hi, min(float(n.max()), span[1] - ABUTMENT_M))
+        lo = max(min(lo, float(n.min())), span[0] + ABUTMENT_M)
+        hi = min(max(hi, float(n.max())), span[1] - ABUTMENT_M)
     cp = _path(way, kind, max(-lo, hi), clearance, cap, rate, path, decks, past, airport,
                span, (lo, hi))
     own = [(a, b) for a, b, oid in cp.stretches if oid == db.object_id]

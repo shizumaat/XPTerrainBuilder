@@ -116,9 +116,7 @@ def _deck_floors(decks, tops, law) -> tuple[dict, dict]:
     slab = float(law.tables.structures.deck_gen.thickness_m)
     probe = float(law.tables.structures.deck_gen.level_probe_m)
     rings = {d.object_id: prep(deck_polygon(d)) for d in decks}
-    # a deck on supports: their foot, off its two ends as stage 1 solved them
-    feet = {d.object_id: 0.5 * (top.z_st(0.0, 0.5) + top.z_st(1.0, 0.5)) - d.depth_m
-            for d in decks if d.stated and (top := tops.get(d.object_id)) is not None}
+    by_id = {d.object_id: d for d in decks}
     floors: dict[str, float] = {}
     srep: dict = {}
     for d in decks:
@@ -135,7 +133,11 @@ def _deck_floors(decks, tops, law) -> tuple[dict, dict]:
                                      slab, probe)
                 if got is None:
                     continue
-                floors[oid] = feet.get(oid, min(floors.get(oid, math.inf), got[0]))
+                floor, top = got[0], tops[oid]
+                if by_id[oid].stated:
+                    floor = by_id[oid].foot_level(
+                        0.5 * (top.z_st(0.0, 0.5) + top.z_st(1.0, 0.5)), floor)
+                floors[oid] = min(floors.get(oid, math.inf), floor)
                 srep[(id(p), a)] = {"deck": oid, "s": [round(a, 1), round(b, 1)],
                                     "lidar_floor": round(got[1], 3),
                                     "underside": round(got[2], 3), "need": p.clearance_m}

@@ -197,10 +197,10 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
             if not near.contains(Point(vx.xy)):
                 continue
             roles = {pm.faces[f].role for f in vx.incident_faces}
-            if low & roles:
-                continue                # a road's or the cut's own vertex: stage 2's
             s_, _t = patch.st(*vx.xy)
             on_end = min(abs(s_), abs(s_ - 1.0)) * lu <= _ON_RING_M
+            if low & roles and not (d.datum and on_end):
+                continue                # a road's or the cut's own vertex: stage 2's
             if v in air and v in levels:
                 # the join's own level against the patch: the deck's flushness
                 off = abs(float(levels[v]) - patch.z(*vx.xy))

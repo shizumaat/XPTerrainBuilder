@@ -334,7 +334,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     # it is its own face and is kinded by evidence — never dissolved into
     # the page it merely touches (``sources.object_body_cuts``).
     obj_cuts = object_body_cuts(ev, region)
-    src_cuts = src_cuts + obj_cuts
+    src_cuts = src_cuts + obj_cuts + line_parts(ev.under_bridges.boundary.intersection(region))
     stats["object_body_cuts"] = len(obj_cuts)
     faces = _slice(region, taxi_parts, truck_parts, spurs + src_cuts, rules)
     stats["slice_faces"] = len(faces)
@@ -641,7 +641,9 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         # its road runs; the whole-piece verdicts stay a corridor page's
         offered = not neck_ev.get("corridor_road_arm") \
             and not neck_ev.get("corridor_road_arm_parent")
-        if (is_neck or kind in ("corridor", "junction")) and not apron_refused \
+        # (and the pavement under a taxiway bridge: no taxiway, no apron)
+        below = ev.under_bridges.contains(face.representative_point())
+        if (is_neck or below or kind in ("corridor", "junction")) and not apron_refused \
                 and offered and road_tree is not None:
             near = [road_lines[int(j)] for j in road_tree.query(
                 face.buffer(rules.apron.arm_road_max_width_m / 2.0))]
@@ -704,7 +706,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
             evid = dict(evid, **neck_ev, kind=kind, neck_apron_cover=cover)
         elif neck_ev:
             evid = dict(evid, **neck_ev)
-        if kind == "apron" and not taxi and truck and not _holds_startup(face, start_tree):
+        if kind == "apron" and not taxi and (truck or below) and not _holds_startup(face, start_tree):
             kind = "service"           # a stand (1300) makes it apron, not service territory
         if kind == "service":
             role = "service_junction"
@@ -2018,7 +2020,7 @@ def _kind(face: Polygon, taxi: list[Chain], rules: Rules
     evid["width_m"] = width
     if width <= rules.corridor.max_width_m:
         evid["kind"] = "corridor"
-        return "corridor", max(taxi, key=lambda c: c.line.length), evid
+        return "corridor", max(taxi, key=lambda c: c.whole.length), evid
     if face.area <= rules.junction.max_area_m2:
         evid["kind"] = "junction"
         return "junction", None, evid
@@ -2036,7 +2038,7 @@ def _kind(face: Polygon, taxi: list[Chain], rules: Rules
 def _subrole(axis: Chain, ev: Evidence, rules: Rules) -> str:
     """Corridor sub-role from the axis' geometry against the runways."""
     ts = rules.taxi_subrole
-    (ax, ay), (bx, by) = axis.line.coords[0], axis.line.coords[-1]
+    (ax, ay), (bx, by) = axis.whole.coords[0], axis.whole.coords[-1]
     L = math.hypot(bx - ax, by - ay)
     if L < 1e-6:
         return "cross_connector"

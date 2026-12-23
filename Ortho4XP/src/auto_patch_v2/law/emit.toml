@@ -978,6 +978,7 @@ hard_rulings = [
   "rulesets.apron terrace plane at a steep runway",
   "rulesets.common.helipad_max_tilt pad plane",          # owner RULINGS 2026-11-29c (#2324): a helipad is ONE plane tilting at most 1.5 % (constraints/helipad)
   "authored_ground.road under a drawn road",             # SEATING-CONTRACT (owner RULINGS 2026-12-23h): a road the pack draws is the ceiling of the ground under it (constraints/object_floor)
+  "roads.no step along a way",                          # SEATING-CONTRACT C9 (owner 2026-12-11, 12-12, 12-23): no step along any mapped road or track (constraints/pad_road_reach.way_rows)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
   "authored_ground.contact meets the pavement",           # msfs-terrain-schema2 §3 (master 2026-12-20): pavement meets the pack's authored contact; ranked under the apron cap
   "rulesets.runway.first_hold",                          # owner RULINGS 2026-11-02a (4) (#1742): each runway column within runway_first_slack_m of its stage-0 value (solve/runway_first) - the LAST conflict tier, so it yields to every airside hard law
@@ -1026,6 +1027,7 @@ hard_conflict_ranks = [
    "structures.building_pad authored base plane ceiling",           # 19o (1): the pad's own tier
    "structures.building_pad frontage_hold", "structures.building_pad storey shell datum",
    "authored_ground.road under a drawn road",                          # 12-23h: his road is never buried, whatever grade the road under it takes
+   "roads.no step along a way",                                       # C9: before every groundside row beside it
    "structures.walled_plate under-plate cap",                         # #1201 (27t/u): the plate's ground outranks the groundside rows under it
    "authored_ground.contact meets the pavement"],                     # msfs-terrain-schema2 §3 (master 2026-12-20): the file's contact yields to every airside law
   ["road_cross_section", "roads.groundside_road ramp ceiling", "tunnel.mouth_depth_m",
@@ -1081,6 +1083,7 @@ apron_promote_on_miss_rulings = ["apron body chord, strict"]
 yielding_pin_rulings = [
   "roads.coverage_edge join",                            # 27a (10) (Q-21, GEML): the §37 (9) join pin is the core RIBBON's level; where the 5 % pavement ceiling from stage 1's apron cannot reach it, the RIBBON yields (its 1.0 m budget is exceeded) — the pin is released to a design target and the core takes the patch's level there (sidecar `road_join_yield`)
   "structures.deck anchor yields to a senior pin",       # owner RULINGS 2026-11-03c Q2 (as answered 16:20Z: seam > CIFP threshold > deck anchor): a deck end-line anchor (`constraints/deck_anchor.py`) within a seam or crossing pin's vertical-curve reach, or over its family's grade cap, is released to a design target where its own rows will not hold it
+  "authored_ground.level yields along a way",            # SEATING-CONTRACT C9: a height of the pack's ground no road or track can meet within grade gives way along it (constraints/pad_road_reach.way_rows)
   "runway.threshold yields to the tile seam",            # owner RULINGS 2026-10-26b (#1346): "the tile boundary has to trump everything" — a CIFP threshold within its vertical-curve reach of a §38 seam pin (`constraints/threshold_seam.py`) is released to a design target where its own rows will not hold it; the yield is published (sidecar `threshold_seam_yield`)
 ]
 # THE PINS THAT NEVER HOLD AIRSIDE (owner RULINGS 2026-10-02v (1), issue #143;

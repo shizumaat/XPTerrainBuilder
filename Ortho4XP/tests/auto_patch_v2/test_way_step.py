@@ -10,6 +10,7 @@ import numpy as np
 
 from auto_patch_v2.law import Law
 from auto_patch_v2.pipeline.publication import way_profiles
+from auto_patch_v2.planar.grade_separation import graded_ways
 from auto_patch_v2.verify import way_step as WS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -65,3 +66,94 @@ def test_an_airside_touch_point_off_its_height_is_a_row():
     row, = check_airside_touch_point(rec)
     assert (row.de_m, row.lat, row.lon) == (0.4, 1.0, 2.0)
     assert check_airside_touch_point(None) == []
+
+
+# ── the rows that keep it (``constraints/pad_road_reach.way_rows``) ──────
+
+def _two_levels(law, top, ways=None):
+    """A road 200 m long over a level of the pack's at 100 m and, from half
+    way, one at ``top``."""
+    from shapely.geometry import box
+
+    from auto_patch_v2.constraints import generate
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
+    from tests.auto_patch_v2.test_connected_pavement1212 import GROUND, _of, _world
+    airport, pm = _world(law, [("service_road", "small_roads:a", box(100, 300, 120, 400)),
+                               ("service_road", "small_roads:b", box(100, 400, 120, 500))],
+                         ways or {1: ((110.0, 300.0), (110.0, 500.0))})
+    a, b = _of(pm, "small_roads:a"), _of(pm, "small_roads:b")
+    pins = [Pin(v, GROUND + (0.0 if v in a and pm.vertices[v].xy[1] < 400.0 else top),
+                Source(R._FLOOR_GEN, "authored", ("object_floor:" + ("a" if v in a else "b"),)))
+            for v in sorted(a | b)]
+    cs = generate(pm, law, airport)[0]
+    drop = a | b
+    cs = ConstraintSet.from_rows([*(r for r in cs.rows() if not (
+        isinstance(r, Pin) and r.v in drop)), *pins])
+    return airport, pm, cs, a | b
+
+
+def _steps(law, airport, pm, z):
+    return WS.read_ways(way_profiles(pm, z, airport, law), law,
+                        airport.frame.transformers()[1])[0]
+
+
+def test_two_levels_no_road_joins_give_way_along_it_named():
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from auto_patch_v2.solve.design import solve_design
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, _on = _two_levels(law, 30.0)       # 30 m in 100 m: over 20 %
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
+    assert rec and rec[0]["kind"] == "road" and rec[0]["vertices"]
+    assert {p.v for p in got.pins if p.source.ruling == R.WAY_YIELD}
+    sol, _rep = solve_design(pm, cs, law)
+    assert _steps(law, airport, pm, sol.z)
+    sol, _rep = solve_design(pm, got, law)
+    assert not _steps(law, airport, pm, sol.z)
+
+
+def test_every_pair_along_a_way_has_its_row():
+    """One row per triangle and one per edge crossed: each pair of samples is
+    held (MEASURED KPHX: with the first crossing's alone, 32 rail steps)."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from auto_patch_v2.geom.triangulate import carried_by
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, _on = _two_levels(law, 30.0, {1: ((103.0, 300.0), (117.0, 500.0))})
+    ways = graded_ways(airport, law)
+    got, _rec = R.way_rows(pm, law, ways, cs, {})
+    have = {frozenset(v for v, _c in r.terms) for r in got.linears
+            if r.source.ruling.startswith(R.WAY_RULING)}
+    (_k, _w, xy, _o), = ways
+    at, t, u, _r = carried_by(pm, *xy.T)
+    crossed = [k for k in range(len(at) - 1) if (t[k] != t[k + 1]).any() and at[k] + 1 == at[k + 1]]
+    assert len(crossed) > 1
+    for k in crossed:
+        assert any(h <= {*t[k].tolist(), *t[k + 1].tolist()} and h & set(t[k].tolist())
+                   and h & set(t[k + 1].tolist()) for h in have)
+
+
+def test_levels_a_road_joins_within_its_grade_stay():
+    from auto_patch_v2.constraints import pad_road_reach as R
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, _on = _two_levels(law, 10.0)
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
+    assert rec == [] and [p for p in got.pins] == [p for p in cs.pins]
+
+
+def test_the_airside_never_gives_way_to_a_road():
+    from auto_patch_v2.constraints import pad_road_reach as R
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, on = _two_levels(law, 30.0)
+    fixed = {p.v: float(p.z) for p in cs.pins if p.v in on}
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, fixed)
+    assert not [p for p in got.pins if p.source.ruling == R.WAY_YIELD]
+    assert rec and not rec[0]["vertices"]               # named, nothing released
+
+
+def test_the_end_of_a_way_on_its_bridge_is_the_bridges():
+    road = NS(id=1, tags={"highway": "service"}, points=((0.0, 0.0), (10.0, 0.0)))
+    over = NS(id=2, tags={"highway": "service", "bridge": "yes"},
+              points=((10.0, 0.0), (30.0, 0.0)))
+    law = Law.for_airport("ZZZZ")
+    (_k, w, _xy, on), = graded_ways(NS(osm_ways=(road, over, road)), law)
+    assert w.id == 1 and on[:-1].all() and not on[-1]

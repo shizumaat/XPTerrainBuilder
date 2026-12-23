@@ -42,7 +42,7 @@ from ..constraints.gap_follow import (BehindStep, connected_pavement, contact_ro
 from ..constraints.object_floor import GEN as AUTHORED_GEN
 from ..constraints.pad_frontage_gs import GEN_GS
 from ..constraints.pad_road_reach import (pad_grade_release, pad_road_reach,
-                                          pavement_windows, wide_place_reach)
+                                          pavement_windows, way_rows, wide_place_reach)
 from ..constraints.road_ramp import (CONTACT_RULING, RULING, RULING_CEILING,
                                      raise_targets)
 from ..emit.graded import FLOOR_ROLES
@@ -53,6 +53,7 @@ from ..model.deck_ends import way_of_ref
 from ..model.level_pads import level_pads, pad_seed_id
 from ..model.planar import face_vertex_set, is_gap_ref, pad_block
 from ..planar.basins import WALL_ROLE
+from ..planar.grade_separation import graded_ways
 from ..solve.design_roles import hard_rulings, ruling_head
 from ..solve.feasibility import SIDE_RANKED_HEADS
 from .stage_one_map import PAVEMENT_SUFFIX, row_vertices, stage_head
@@ -187,7 +188,10 @@ def connected_pavement_rewrite(pm, law: Law, airport, cs: ConstraintSet,
     carry no level of their own, ``followers``)``."""
     t0 = time.perf_counter()
     cs, lot_z, rep = join_pavement(pm, law, airport, cs, levels, seats)
-    for line in _lines(pm, rep, airport.frame.transformers()[1], storey_m(law)):
+    to_ll = airport.frame.transformers()[1]
+    cs, gave = way_rows(pm, law, graded_ways(
+        airport, law, getattr(pm, "authored_ground", None)), cs, levels)
+    for line in (*_lines(pm, rep, to_ll, storey_m(law)), *_way_lines(gave, to_ll)):
         out(line)
     return cs, lot_z, {
         "rows": rep["rows"], "meets": len(rep["meets"]), "holds": len(rep["holds"]),
@@ -197,7 +201,7 @@ def connected_pavement_rewrite(pm, law: Law, airport, cs: ConstraintSet,
         "served": {b: round(z, 3) for b, z in sorted(rep["served"].items())},
         "released": rep["released"],
         "wide": {"places": len(rep["wide"]["bodies"]), "grades": rep["wide"]["grades"]},
-        "empty_windows": empty_windows(pm, rep), "wall_s": round(time.perf_counter() - t0, 2)}
+        "way_yield": gave, "empty_windows": empty_windows(pm, rep), "wall_s": round(time.perf_counter() - t0, 2)}
 
 
 def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
@@ -319,6 +323,18 @@ def holder_name(pm, rep: _t.Mapping, u: int) -> str:
     fs = sorted((pm.faces[f] for f in pm.vertices[u].incident_faces if f in pm.faces),
                 key=lambda f: (f.role != "building", is_gap_ref(f.ref), f.role, str(f.ref)))
     return f"{fs[0].role}:{str(fs[0].ref).split('#')[0]}" if fs else f"vertex:{u}"
+
+
+def _way_lines(gave: _t.Sequence[_t.Mapping], to_ll) -> _t.Iterator[str]:
+    """The levels that give way along a road or a track (C9), every one named."""
+    if gave:
+        yield (f"WARNING way_level_yields: {len(gave)} stretch(es) of road or track no level "
+               f"beside them leaves within grade, {sum(r['vertices'] for r in gave)} heights "
+               f"give way (docs/SEATING-CONTRACT.md, C9)")
+    for r in gave:
+        lat, lon = to_ll(*r["at"])
+        yield (f"  way_level_yields: {r['kind']} {r['way']} at {lat:.7f},{lon:.7f}: "
+               f"{r['off_m']:+.2f} m over {r['over_m']:.0f} m of {', '.join(r['holders'][:6])}")
 
 
 def _wide_lines(pm, rep: _t.Mapping, to_ll) -> _t.Iterator[str]:

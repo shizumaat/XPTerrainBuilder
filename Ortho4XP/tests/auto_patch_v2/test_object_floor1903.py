@@ -277,13 +277,16 @@ def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5,
 def test_our_pad_under_his_models_holds_the_apron_at_its_level():
     """The level is the pad's with its structure's shift; the row is hard and in
     the pads' own tier, over the feet as well as under them (KPHX: Terminal 4's
-    piers, 1.3 m deep in the apron)."""
+    piers, 1.3 m deep in the apron).  On a road level the row is one-sided: an
+    apron beside it is another floor (KPHX: let down 2.8 m to one 2.5 m under)."""
     from auto_patch_v2.model.structures import AUTHORED_CONTACT
     from auto_patch_v2.solve.design_roles import conforming_rulings, hard_rulings
     from auto_patch_v2.solve.feasibility import tier_of
-    assert _apron_pins() == ({v: (102.5, 102.5) for v in range(4)}, 4)
+    assert _apron_pins(road=False) == ({v: (102.5, 102.5) for v in range(4)}, 4)
+    assert _apron_pins(far=42.0, road=False) == ({v: (102.5, 102.5) for v in range(4)}, 2)
+    assert _apron_pins() == ({v: (102.5, None) for v in range(4)}, 4)
     assert _apron_pins(far=42.0) == (
-        {v: (102.5, 102.5) for v in range(4)}, 2)
+        {0: (102.5, None), 1: (102.5, 102.5), 2: (102.5, 102.5), 3: (102.5, None)}, 2)
     head = AUTHORED_CONTACT.split(" (")[0]
     assert head in hard_rulings(LAW) and head not in conforming_rulings(LAW)
     assert tier_of(LAW)[head] > tier_of(LAW)["common.roles.apron ring edge"]
@@ -295,7 +298,7 @@ def test_a_pad_a_storey_off_the_survey_takes_no_apron():
     assert _apron_pins(level=97.0, far=42.0) == ({}, 0)      # beside an object of his too
     assert _apron_pins(level=104.0, road=False) == ({}, 0)
     # (no road on it, a pier's: no wall parts them, the apron comes down to it)
-    row = {v: (97.5, None) for v in range(4)}
+    row = {v: (97.5, 97.5) for v in range(4)}
     assert _apron_pins(level=97.0, road=False) == (row, 4) == _apron_pins(
         level=97.0, road=False, far=42.0)
 

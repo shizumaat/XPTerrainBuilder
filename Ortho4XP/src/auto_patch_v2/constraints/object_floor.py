@@ -175,7 +175,8 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     by a hard row in the pads' tier, which every airside grade outranks; beside
     an outlined object of his the apron stays pinned (MEASURED KPHX: a floor
     alone left it up to 2.4 m over his contacts on such a pad, and 1.3 m over
-    the feet of Terminal 4's piers).  It takes no taxiway, and
+    the feet of Terminal 4's piers); a road level (``Ground.roads``) holds it up
+    only, another floor being beside it.  It takes no taxiway, and
     no apron where its level is a storey off the survey: that is another floor
     of the building, unless the pad is the lower and no road runs on it
     (``Ground.roads``: no wall parts them there), a floor under the apron alone.
@@ -213,13 +214,15 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
         fl = floors[fid]
         z = float(on_triangles(fl.faces, [vx.xy])[0]) - fl.cut_clearance(law_clearance)
         up = 0.0 if vx.dem_z is None else float(vx.dem_z) - z
+        road = int(fid.rsplit(".", 1)[1]) in g.roads
         takes = air[v] <= apron and vx.dem_z is not None and (
-            abs(up) < storey or up > 0 and int(fid.rsplit(".", 1)[1]) not in g.roads)
+            abs(up) < storey or up > 0 and not road)
         if takes and v not in off and abs(up) < storey:
             continue                    # beside an object of his: pinned, below
         on_ours.add(v)
         if takes:
-            held.append(Band(v, z, z, Source(GEN, AUTHORED_CONTACT, (fid, fl.object_id))))
+            held.append(Band(v, z, None if road else z,
+                             Source(GEN, AUTHORED_CONTACT, (fid, fl.object_id))))
     return kept | off | on_ours, held
 
 

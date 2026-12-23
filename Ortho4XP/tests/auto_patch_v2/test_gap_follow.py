@@ -174,6 +174,28 @@ def test_no_contact_crosses_a_declared_walls_line():
     assert _rows(pm, {})[0] == []
 
 
+def test_no_contact_crosses_a_walls_own_face():
+    """The strip between his pad and a road at another level: no row ties the two
+    across it, whichever of them asks.  With no wall there they meet, and so do
+    they past its ends and the pavements on one side of it."""
+    from auto_patch_v2.pipeline.connected_pavement import BEHIND_STEP
+    # road 0..5 | wall between 1 and 4 | pad 6..11; a piece 1.4 m north of the road
+    coords = [(0.0, 0.0), (10.0, 0.0), (10.0, 20.0), (10.0, 40.0), (0.0, 40.0), (0.0, 20.0),
+              (11.0, 0.0), (40.0, 0.0), (40.0, 40.0), (11.0, 40.0), (11.0, 20.0),
+              (0.0, 41.4), (10.0, 41.4), (10.0, 80.0), (0.0, 80.0)]
+    faces = [("service_road", "small_roads:-7", (0, 1, 2, 3, 4, 5)),
+             ("groundside_pavement", "object_floor:ag0.6", (6, 7, 8, 9, 10)),
+             ("groundside_pavement", "gap:7", (11, 12, 13, 14))]
+    wall = ("retaining_wall", "object_floor_wall:ag0.6", (1, 6, 10, 9, 3, 2))
+
+    def met(faces):
+        return {(c.v, c.other) for c in _rows(
+            _pm(coords, faces), {}, behind_step=BEHIND_STEP)[1]["meets"]}
+    open_, walled = met(faces), met([*faces, wall])
+    assert open_ - walled == {(2, 1), (10, 0)}
+    assert walled <= open_ and {(3, 1), (6, 0), (12, 0)} <= walled
+
+
 def test_a_piece_beside_a_basin_follows_the_rim_never_the_floor_or_the_wall_foot():
     """Spec §60 (9) R1: the cells behind a declared step (the floor / ramp
     roles and the wall void) are never follow neighbours; the wall void's rim

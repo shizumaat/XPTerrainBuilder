@@ -32,8 +32,9 @@ here, the one generator of that relation:
   pavement hangs on too, its leader depends on its follower and the lag runs
   away (HECA: 139 rows, 21 m a round).
 
-Never a contact: across a declared wall's line (``road_terrace['wall']``) or
-the ring's DROP edge (``model/planar.drop_edges``); the cells BEHIND a declared
+Never a contact: across a wall -- a declared one's line
+(``road_terrace['wall']``) or a wall's own face (:class:`BehindStep`) -- or the
+ring's DROP edge (``model/planar.drop_edges``); the cells BEHIND a declared
 step -- a structure's floor and ramp cells and its wall void
 (:class:`BehindStep`); what binds there is the structure's RIM at ground.
 
@@ -239,11 +240,24 @@ def connected_pavement(planar: PlanarMap, law: Law) -> tuple[list, list, list]:
     return pieces, lots, roads
 
 
-def _wall_tree(planar: PlanarMap) -> STRtree:
-    """The declared walls' lines (``road_terrace['wall']``)."""
+def _wall_tree(planar: PlanarMap, void: str | None, width: float) -> STRtree:
+    """The walls no contact crosses: the declared ones' lines
+    (``road_terrace['wall']``) and the faces of role ``void`` (the strip between
+    his ground and what stands at another level), each less a quarter of
+    ``width``, the least there is between two vertices: what starts on a strip's
+    edge and leads away from it, or runs along it, does not cross it, nor does
+    what passes its end, where the levels meet.
+    MEASURED KDFW: a service road tied to a pad 7.7 m over it across the 1 m
+    wall between them."""
     walls = (getattr(planar, "road_terrace", None) or {}).get("wall") or {}
-    return STRtree([shapely.make_valid(shapely.Polygon(r["line"]))
-                    for _k, r in sorted(walls.items()) if len(r.get("line") or ()) >= 4])
+    V = planar.vertices
+    return STRtree([*(shapely.make_valid(shapely.Polygon(r["line"]))
+                      for _k, r in sorted(walls.items()) if len(r.get("line") or ()) >= 4),
+                    *(shapely.make_valid(shapely.Polygon(
+                        [V[v].xy for v in planar.ring_vertices(f.ring)],
+                        [[V[v].xy for v in planar.ring_vertices(h)] for h in f.holes])).buffer(
+                            -0.25 * width, join_style="mitre")
+                      for f in planar.faces.values() if f.role == void)])
 
 
 class _Rims:
@@ -358,7 +372,9 @@ def contact_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
     rep: dict = {"meets": [], "holds": [], "touches": [], "alongside": [], "welds": []}
     if not net:
         return [], rep
-    F, walls = planar.faces, _wall_tree(planar)
+    F, walls = planar.faces, _wall_tree(
+        planar, behind_step.void if behind_step else None,
+        float(law.tables.emit.identity.min_distinct_spacing_m))
     caps = {f.id: cap_of(law, f.role) for f in net}
     pads = [f for f in F.values() if is_rigid_role(law, f.role)
             and not is_bank_ref(f.ref)]

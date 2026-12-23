@@ -50,7 +50,7 @@ from ..geom.lowest_face import floor_z_at
 from ..law import Law
 from ..law.tables import airside_paved_roles, apron_roles, road_family_roles, storey_m
 from ..model.airport import Airport
-from ..model.constraints import Pin, Row, Source
+from ..model.constraints import Band, Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices
 from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_DECK, UNDER_ROAD
@@ -60,8 +60,8 @@ from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 __all__ = ["GEN", "YIELD_RULING", "object_floor_pins"]
 
 GEN = "object_floor"
-#: the head of an apron's pin at a pad of ours (``[design]
-#: yielding_pin_rulings``): the grade law is senior, the pad gives way
+#: the head of an apron's floor at a pad of ours: a one-sided row at the law
+#: weight and no hard one, so the grade law is senior and the pad gives way
 YIELD_RULING = "a pad of ours yields to the apron's grade (owner 2026-12-23T00:43Z)"
 #: a ring vertex the map placed this far outside its floor's faces still
 #: reads the nearest face's plane (the ring's densified chords, snapping)
@@ -74,7 +74,7 @@ _RUNWAY_ROLES = ("runway", "runway_crossing")
 #: the kinds of a pack's authored ground, his own first: a vertex two of them
 #: share is at his height
 _AUTHORED_ORDER = {AUTHORED: 0, UNDER_ROAD: 1, UNDER_DECK: 2}
-#: ``author_pad_apron_pins``: apron vertices pinned at a pad of ours
+#: ``author_pad_apron_floors``: apron vertices a pad of ours holds up
 STATS: dict[str, dict[str, int]] = {}
 
 
@@ -82,7 +82,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     """One senior ``Pin`` per vertex of every object floor's cut face, and
     one per rim vertex at the frame's top (module doc)."""
     floors = {f.id: f for f in (getattr(planar, "object_floors", ()) or ())}
-    STATS["object_floor_pins"] = {"author_pad_apron_pins": 0}
+    STATS["object_floor_pins"] = {"author_pad_apron_floors": 0}
     if not floors:
         return []
     law_clearance = float(law.tables.structures.tunnel.object.floor_clearance_m)
@@ -132,7 +132,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         for v, z in zip(ids, zs.tolist(), strict=True):
             if z == z:                      # nan: no face within reach
                 rows.append(Pin(v, float(z) - clearance, src))
-    STATS["object_floor_pins"]["author_pad_apron_pins"] = len(on_pad & done)
+    STATS["object_floor_pins"]["author_pad_apron_floors"] = len(on_pad & done)
     walls = {v for wid, vs in rim_of.items() if floors[wid].kind == AUTHORED for v in vs}
     rows += _walled_over(planar, law, walls - done, done, under, set(by_floor))
     keep = set(_KEEP_ROLES) | set(road_family_roles(law))
@@ -174,9 +174,10 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     apron's own surface (owner RULINGS 2026-12-21d: beyond them the pavement is
     ours).  A pad of ours under models of his at no stated height
     (``Ground.added``) has no outline and is under them by its making: the
-    apron on it stands at its level as far as its grade allows (owner
-    2026-12-23T00:43Z, :data:`YIELD_RULING`), a taxiway never, and never where
-    the level is a storey off the survey -- another floor of the building.
+    apron on it stands no lower than its level as far as its grade allows
+    (owner 2026-12-23T00:43Z, :data:`YIELD_RULING`), a taxiway never.  Where
+    the level is a storey off the survey it is another floor of the building
+    and no airside pavement takes it, his objects near or not.
     The first of ``order`` with a face at the vertex decides, as it does for
     the pin.  MEASURED KPHX: Terminal 3's concourse stood up to 2.2 m over the
     apron, no apron vertex of its pad at the pad's level."""
@@ -201,16 +202,19 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
             and int(fid.rsplit(".", 1)[1]) in g.added}
     rank = {fid: k for k, fid in enumerate(order)}
     on_pad: set[int] = set()
-    for v in off - kept:
+    other_floor: set[int] = set()
+    for v in air.keys() - kept:
         vx = planar.vertices[v]
         fid = min((r for f in vx.incident_faces
                    if (r := planar.faces[f].ref.split("#")[0]) in rank), key=rank.get, default="")
-        if fid in ours and air[v] <= apron and vx.dem_z is not None:
+        if fid in ours and vx.dem_z is not None:
             fl = floors[fid]
             z = on_triangles(fl.faces, [vx.xy])[0] - fl.cut_clearance(law_clearance)
-            if abs(z - float(vx.dem_z)) < storey:
+            if abs(z - float(vx.dem_z)) >= storey:
+                other_floor.add(v)
+            elif v in off and air[v] <= apron:
                 on_pad.add(v)
-    return kept | (off - on_pad), on_pad
+    return kept | (off - on_pad) | other_floor, on_pad
 
 
 def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[int],
@@ -222,7 +226,8 @@ def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[i
     RULINGS 2026-12-20b) -- but a runway's, which keeps its own law, and the
     airside pavement of :func:`_under_decks` (``under``: a deck's top, met
     through its contacts, and what lies off his objects); one per vertex two
-    faces share.  The apron's at a pad of ours (``on_pad``) yields to grade.
+    faces share.  A pad of ours (``on_pad``) is the apron's lower bound: it
+    holds the apron up and never pulls it down, and yields to grade.
     Under a deck no floor of the file meets, and under a road it draws, the
     height is a ceiling: the ground stays where it is already lower."""
     rows: list[Row] = []
@@ -234,8 +239,8 @@ def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[i
         if kind in (UNDER_DECK, UNDER_ROAD) and vx.dem_z is not None:
             z = min(z, float(vx.dem_z))
         done.add(v)
-        rows.append(Pin(v, float(z), _dc.replace(src, ruling=YIELD_RULING)
-                        if v in on_pad else src))
+        rows.append(Band(v, float(z), None, _dc.replace(src, ruling=YIELD_RULING))
+                    if v in on_pad else Pin(v, float(z), src))
     return rows
 
 

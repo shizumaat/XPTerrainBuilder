@@ -612,8 +612,9 @@ def _under_bridges(airport: Airport, chains: list[Chain], pav: list[tuple[str, P
     where no taxi route runs on the rest of it and no aircraft stands there.  A
     page that reaches an end carries the taxiway over (its pavement is the
     deck's), and what it covers is none.  No taxiway runs on it (RULINGS
-    2026-12-23n: a road is never read as a taxiway).  MEASURED KDFW 32.9091,-97.0412: the parkway and the tracks between
-    two taxiway bridges were a taxi junction 7 m under them."""
+    2026-12-23n: a road is never read as a taxiway).  MEASURED KDFW
+    32.9091,-97.0412: the parkway and the tracks between two taxiway bridges
+    were a taxi junction 7 m under them."""
     reach, below, pages = rules.osm_taxiways.dedup_m, [], set()
     for _wid, line in bridge_lines(airport.osm_ways, is_aeroway_bridge):
         band = line.buffer(rules.junction.route_territory_half_width_m, cap_style="flat")

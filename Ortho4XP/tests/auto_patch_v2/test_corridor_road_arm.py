@@ -234,6 +234,19 @@ def test_a_road_beside_wide_pavement_is_not_its_road():
         assert len(road_arms(page, [], [road], rules)) == n, width
 
 
+def test_a_mapped_parking_position_is_a_stand_no_road_holds():
+    """KPHX 33.42597, -112.01154: a hangar's stand is mapped, the pack gives
+    it no startup; its apron read as the service road beside it."""
+    from auto_patch_v2.classify.gap_stands import holds_stand, startup_tree
+    way = NS(points=((0.0, 0.0), (20.0, 0.0)), tags={"aeroway": "parking_position"})
+    lane = NS(points=((0.0, 50.0), (20.0, 50.0)), tags={"aeroway": "taxilane"})
+    ap = NS(startups=(), osm_ways=(way, lane), pack=None)
+    apron = box(-5.0, -10.0, 15.0, 60.0)
+    assert holds_stand(apron, startup_tree(ap, mapped=True))
+    assert not holds_stand(box(0.0, 40.0, 20.0, 60.0), startup_tree(ap, mapped=True))
+    assert startup_tree(ap) is None          # (what names an apron stays the pack's)
+
+
 def _under(pages, *, routes=(), stands=(), tags=None):
     """The pavement under a taxiway bridge along y=0 from x 0 to 100."""
     rules = load_rules()

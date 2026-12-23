@@ -338,29 +338,67 @@ def _out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: floa
     return valid_area(unary_union([out, both.intersection(divided)]))
 
 
-def _bounding_roads(lots: _t.Sequence[Polygon], apron, bounds: Bounds | None, rules: Rules
-                    ) -> _t.Iterator[tuple[Polygon, bool]]:
-    """``(piece, is a road)`` of ``lots``, the page's parts beyond ``apron``: a
-    mapped road that runs along the apron and bounds it (RULINGS 2026-12-23o)
-    is a road, on the apron's own page too (KPHX ``pav202``, 1,391 m)."""
+def _road_along(face: Polygon, edge, roads: _t.Sequence, rules: Rules):
+    """The ground in ``face`` of the ``roads`` that run along ``edge``, with
+    the sliver between; empty where none runs a road's length."""
     half, reach = 0.5 * float(rules.service.road_width_m), float(rules.lot.narrow_road_width_m)
-    roads = STRtree(list(bounds.roads)) if bounds is not None and len(bounds.roads) else None
-    along = Polygon() if roads is None or apron.is_empty else apron.buffer(reach)
-    for q in lots:
-        side = q.intersection(along)
-        on = [] if roads is None or side.is_empty else line_parts(unary_union(
-            [roads.geometries[int(j)] for j in roads.query(side, predicate="intersects")]
-        ).intersection(side))
-        if sum(ln.length for ln in on) < max(float(rules.service.min_run_m), reach):
-            yield q, False
-            continue
-        run = unary_union(on)
-        # (with the sliver between it and the apron)
-        shut = unary_union([apron.intersection(run.buffer(2.0 * reach)), run.buffer(half)]).buffer(
-            half, join_style="mitre").buffer(-half, join_style="mitre")
-        road = q.intersection(shut).intersection(run.buffer(reach))
-        yield from ((p, k) for k, g in ((True, road), (False, q.difference(road)))
-                    for p in polygon_parts(g) if p.area >= float(rules.cells.min_area_m2))
+    side = face.intersection(edge.buffer(reach))
+    on = line_parts(unary_union(roads).intersection(side)) if roads and not side.is_empty else []
+    if sum(ln.length for ln in on) < max(float(rules.service.min_run_m), reach):
+        return Polygon()
+    run = unary_union(on)
+    shut = unary_union([edge.buffer(rules.cells.on_tol_m).intersection(run.buffer(2.0 * reach)),
+                        run.buffer(half)]).buffer(half, join_style="mitre").buffer(
+                            -half, join_style="mitre")
+    return face.intersection(shut).intersection(run.buffer(reach))
+
+
+def _name_bounding_roads(final: list[list], cut: _t.Sequence[int], bounds: Bounds | None,
+                         stands: STRtree | None, law: Law, rules: Rules) -> None:
+    """A mapped road that runs along an apron and bounds it (RULINGS
+    2026-12-23o) is a road, on the apron's own page too (KPHX ``pav202``,
+    1,391 m of it): cut out of the lots ``cut`` (indices of ``final``: parts
+    the slice took off an apron), and, the road being one, out of the airside
+    face it runs on along, on that face's side away from the airside.  Ground
+    with a stand on it (``stands``) is no road."""
+    if bounds is None or not len(bounds.roads):
+        return
+    roads, grid = STRtree(list(bounds.roads)), float(rules.cells.snap_grid_m)
+    weld = float(law.tables.emit.identity.weld_spacing_m)
+    bounding: set[int] = set()
+
+    def take(f: list, edge, which: _t.Sequence[int], tag: str) -> bool:
+        road = _road_along(f[2], edge, [roads.geometries[k] for k in which], rules)
+        parts = [] if road.is_empty else [
+            q for q in cell_pieces([valid_area(road)], grid)
+            if stands is None or not len(stands.query(q, predicate="contains"))]
+        rest = cell_pieces([valid_area(f[2].difference(unary_union(parts)))], grid) \
+            if parts else []
+        if not rest:
+            return False
+        f[2] = rest[0]
+        final.extend([*f[:2], q, *f[3:]] for q in rest[1:])
+        final.extend(["service_road", f"{f[1]}{tag}{k}", q, None,
+                      {"kind": "service_road", "bounding_road": 1.0}, *f[5:]]
+                     for k, q in enumerate(parts))
+        return True
+
+    air = [f for f in final if role_side(law, f[0]) == "airside"]
+    tree = STRtree([f[2] for f in air])
+    aprons = unary_union([f[2] for f in air if f[0] == "apron"])
+    for f in [final[i] for i in cut]:
+        which = [int(k) for k in roads.query(f[2], predicate="intersects")]
+        if take(f, aprons.intersection(f[2].buffer(float(rules.lot.narrow_road_width_m))),
+                which, "#road"):
+            bounding.update(which)
+    if not bounding:
+        return
+    for f in air:
+        which = [int(k) for k in roads.query(f[2], predicate="intersects") if int(k) in bounding]
+        if which:
+            near = [air[int(k)][2] for k in tree.query(f[2].buffer(weld))
+                    if air[int(k)] is not f]
+            take(f, f[2].boundary.difference(unary_union(near).buffer(weld)), which, "#road")
 
 
 def is_level(area, surface, law: Law) -> bool:
@@ -492,21 +530,24 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     beyond = unary_union([q for q in polygon_parts(unary_union(
         [valid_area(f[2].difference(ground)).buffer(weld) for f in slabs]))
         if q.area >= LEAST_LOT_M2])
+    cut: list[int] = []
     for f in slabs:
         lots = cell_pieces([valid_area(f[2].difference(ground).intersection(beyond))], grid)
         if not lots:
             continue
         rows = [[*f[:2], q, *f[3:]] for q in cell_pieces(
             [valid_area(f[2].difference(unary_union(lots)))], grid)]
-        for q, is_road in _bounding_roads(lots, unary_union([r[2] for r in rows]), bounds, rules):
+        for q in lots:
             role, evid = unclassified_groundside_role(q, rules, road_reached=False)
-            if is_road:
-                role = "service_road"
             rows.append([role, f[1], q, None, {**dict(f[4]), **evid, "kind": role}, *f[5:]])
         f[:] = rows[0]
+        if f[0] != "apron":
+            cut.append(next(i for i, q in enumerate(final) if q is f))
+        cut.extend(len(final) + k for k, r in enumerate(rows[1:]) if r[0] != "apron")
         # (the mark says a lot: an apron's other parts do not carry it)
         final.extend([r[0], f"{r[1]}{'#air' if r[0] == 'apron' else BEYOND}{k}", *r[2:]]
                      for k, r in enumerate(rows[1:], 1))
         out["reach_sliced"] += 1
         out["reach_sliced_m2"] += float(sum(q.area for q in lots))
+    _name_bounding_roads(final, cut, bounds, stree, law, rules)
     return out

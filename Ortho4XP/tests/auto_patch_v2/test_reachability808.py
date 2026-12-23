@@ -126,3 +126,20 @@ def test_a_building_and_a_road_with_apron_all_round_stand_on_the_apron(law):
                        bounds=Bounds([LineString([(-10.0, 230.0), (410.0, 230.0)])],
                                      buildings=[box(150.0, 160.0, 250.0, 190.0)]))
     assert {f[0] for f in final if f[1].startswith("page")} == {"apron"}
+
+
+def test_the_road_that_bounds_an_apron_is_the_road_past_the_taxiway_too(law):
+    """KPHX's road round 33.4384, -112.0277 ran on along the taxiway's own
+    page, taxi class for 704 m; one across the taxiway stays taxiway."""
+    way = box(400.0, 125.0, 900.0, 235.0)
+    final = [*_final(("page", box(0.0, 125.0, 400.0, 300.0))),
+             ["primary_parallel", "way", way, "E", {}, "corridor"]]
+    along = LineString([(-10.0, 230.0), (910.0, 230.0)])
+    across = LineString([(650.0, 100.0), (650.0, 300.0)])
+    unreachable_aprons(final, [], law, load_rules(), ground=box(0.0, 0.0, 400.0, 125.0),
+                       bounds=Bounds([along, across]))
+
+    def role(x, y):
+        return next(f[0] for f in final if f[2].contains(Point(x, y)))
+    assert role(200.0, 230.0) == role(700.0, 230.0) == "service_road"
+    assert role(650.0, 180.0) == role(700.0, 215.0) == "primary_parallel"

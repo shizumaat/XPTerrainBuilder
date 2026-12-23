@@ -16,7 +16,6 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
-from auto_patch_v2.constraints.taxi import BOX_RULING
 from auto_patch_v2.law import tables as T
 from auto_patch_v2.law.tables import design as design_law
 from auto_patch_v2.model.constraints import Diff, Source
@@ -156,13 +155,11 @@ def test_groundside_is_the_fifth_tier_below_the_pads(law):
     assert F.tier_of(law)[GROUND] == len(design_law(law).hard_conflict_tiers) - 1
 
 
-@pytest.mark.parametrize("head", [STRICT, BOX_RULING])
-def test_a_missed_strict_body_chord_is_promoted_alone(law, head):
-    """RULINGS 2026-09-30bj (#149): the strict chords, and a taxiway's short
-    pairs, are PRICED; the ones the iterate misses — exactly those pairs — are
-    promoted to hard."""
-    one, A, b, _pl = _problem([(head, {1: 1.0, 0: -1.0}, 1.5),
-                               (head, {2: 1.0, 0: -1.0}, 1.5),
+def test_a_missed_strict_body_chord_is_promoted_alone(law):
+    """RULINGS 2026-09-30bj (#149): the strict chords are PRICED; the ones
+    the iterate misses — exactly those pairs — are promoted to hard."""
+    one, A, b, _pl = _problem([(STRICT, {1: 1.0, 0: -1.0}, 1.5),
+                               (STRICT, {2: 1.0, 0: -1.0}, 1.5),
                                (APRON, {1: 1.0, 2: -1.0}, 1.5)])
     rep = type("R", (), {"hard_feasibility": F.ConflictReport()})()
     miss, sc = F.promote_missed(one, np.array([2]), A, b, None,
@@ -188,7 +185,7 @@ def test_apron_heads_are_hard_and_every_hard_head_is_ranked(law):
               "apron body chord, stationed across the face"):
         assert h in d.hard_rulings
         assert h not in d.fronting_hard_rulings
-    assert STRICT not in d.hard_rulings and STRICT in d.promote_on_miss_rulings
+    assert STRICT not in d.hard_rulings and STRICT in d.apron_promote_on_miss_rulings
     assert "plane_gradient" in d.apron_hard_rulings
     assert "plane_gradient" not in d.hard_rulings      # taxi / road planes stay priced
     tiers = F.tier_of(law)

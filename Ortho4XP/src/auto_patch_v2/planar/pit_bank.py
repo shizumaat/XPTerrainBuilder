@@ -39,6 +39,7 @@ from shapely.geometry import LineString, Point
 
 from ..airport.runway_strip import strip_band
 from ..geom.fixed_overlay import OVERLAY_GRID_M, canonical_union, fixed_difference
+from ..law.tables import storey_m
 from ..model.end_area import end_area_lengths
 from ..model.floor_ground import banked_floors, crest_band_m
 from ..model.planar import PIT_BANK_PREFIX
@@ -64,13 +65,18 @@ def _runs(T: np.ndarray, step: float) -> list[np.ndarray]:
 
 def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.Sequence,
                     cut_m: float, hairline_m: float, vertex_m: float, law, airside=(),
-                    ribbons: _t.Sequence = (), notes: "list | None" = None
+                    ribbons: _t.Sequence = (), notes: "list | None" = None,
+                    streets: _t.Sequence = ()
                     ) -> list[tuple[str, _t.Any]]:
     """``(ref, polygon)`` per pit-bank piece (module doc): ``taken`` the
     zone bands (welded), ``apart`` every other cell / ribbon / keep-out
     (stood off by ``cut_m``), ``airside`` the airside cells, ``ribbons``
     the road ribbons (a bank they cut is listed); any of them inside a
-    banked floor's void band is the pit's own and is met, not stood off."""
+    banked floor's void band is the pit's own and is met, not stood off.
+    ``streets``: the mapped roads on the ground, drawn or not: one beside a bank
+    of a storey stays at its foot, the bank as far off it as off a drawn one, and
+    where none is left the edge is a wall (MEASURED KPHX 33.434351,-112.036367: a
+    road 9.5 m off a track 8.7 m up ran 4 m up its bank)."""
     from ..airport.dem import dem_z_many
     banked = banked_floors(floors)
     if not banked:
@@ -113,6 +119,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     reach = shapely.union_all([a.buffer(w + least) for _r, a, w, _z, least in plan])
     knife, rib = knives(reach, _not_own(taken), _not_own(apart), _not_own(airside),
                         _not_own(ribbons), cut_m, law)
+    foot = shapely.STRtree(list(streets))
     # a runway's strip keeps the runway's own law, zoned there or not: his
     # edge inside one takes no bank.  The strip as it is graded: past the top
     # of a drop beyond an end the ground is no strip (RULINGS 2026-10-15g (C);
@@ -142,8 +149,12 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             reach = w + 2.0 * least + 1.0
             x0, y0, x1, y1 = axis.bounds
             here = shapely.box(x0 - reach, y0 - reach, x1 + reach, y1 + reach)
-            bank = fixed_difference(fixed_difference(bank, strips), _areal(
-                knife.intersection(here)).buffer(least, join_style="mitre", mitre_limit=2.0))
+            near = [q for i in foot.query(here) for q in shapely.get_parts(
+                foot.geometries[i].intersection(here)) if not mine.intersects(q)
+                    ] if rise >= storey_m(law) else []
+            bank = fixed_difference(fixed_difference(bank, strips), _areal(shapely.union_all(
+                [knife.intersection(here), *near])).buffer(
+                    least, join_style="mitre", mitre_limit=2.0))
         bank = _areal(bank)
         if bank.is_empty:
             continue

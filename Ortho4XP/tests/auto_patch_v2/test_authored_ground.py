@@ -935,7 +935,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
     ("a road over the edge", 0.6), ("a road under the building", 1.0),
     ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own ramp", 1.0),
     ("his own ramp, at the apron's level", 0.0), ("his own ramp, a road on it", 0.6),
-    ("his own ramp, a road above", 1.0)])
+    ("his own ramp, a road above", 1.0), ("his own level over a street", 1.0),
+    ("his own level over a street, moving down with its contacts", 0.0)])
 def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     """KPHX Terminal 4: its road-level pad shared the vertices of an apron
     6 m over it, and the ground sloped up inside the building."""
@@ -948,7 +949,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     law, dem = Law.for_airport(ICAO), Dem()
     z = FIELD + {"half a storey down": -1.5, "along a wall model": -1.5,
                  "his own ramp, at the apron's level": -0.4,
-                 "a storey up": 5.0, "a storey up, a low road": 5.0}.get(why, -5.0)
+                 "a storey up": 5.0, "a storey up, a low road": 5.0}.get(
+                     why, 5.0 if "street" in why else -5.0)
     s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), (z,) * 4)
     tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {}),
             **({"layer": "1"} if "above" in why else {})}
@@ -956,7 +958,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
         (43.0, 0.0), (43.0, 20.0)) if "up" in why else ((10.0, 5.0), (10.0, 15.0))
     way = OsmWay(-7, "airport_small_roads", line, False, tags)
     ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
-    kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (z,) * 2, meets="airside")
+    kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (
+        FIELD if why.endswith("street") else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why else (), retaining=(
@@ -964,10 +967,13 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
           on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []))
     plans, notes = [(s, 0, s.polygon)], []
     void, = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
-        ap, g, plans, shapely.box(40.0, -10.0, 90.0, 30.0), law, 1.0, notes, lambda *p: p))
+        ap, g, plans, (shapely.box(40.0, -10.0, 90.0, 30.0),) * 2, law, 1.0, notes,
+        lambda *p: p))
     face = shapely.LineString([(40.0, 0.0), (40.0, 20.0)])
     assert void.intersection(face).length == pytest.approx(20.0 * walled, abs=0.3)
-    assert void.area == pytest.approx(20.0 * walled, abs=0.5) and bool(notes) == bool(walled)
+    # (round the corners too, as far as a bank to the lot beside would have no room)
+    assert void.area == pytest.approx(20.0 * walled + 15.4 * (why.endswith("street")), abs=0.5)
+    assert bool(notes) == bool(walled)
     if why == "a road over the edge":           # (its whole width)
         assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)
 
@@ -1100,7 +1106,8 @@ def test_walls_that_end_by_one_another_make_one_line():
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []))
     void, = _storey_edges(N(dem=Dem(), osm_ways=()), g, [(s, 0, s.polygon)],
-                          shapely.box(40.0, -10.0, 90.0, 30.0), Law.for_airport(ICAO), 1.0, [],
+                          (shapely.box(40.0, -10.0, 90.0, 30.0), shapely.Polygon()),
+                          Law.for_airport(ICAO), 1.0, [],
                           lambda *p: p)
     assert shapely.LineString(s.pts[1:3]).difference(shapely.union_all(void).buffer(0.01)).is_empty
 
@@ -1302,6 +1309,56 @@ def test_his_higher_level_gives_way_along_a_road(layer, rise, want):
     ((shape, side),) = sides
     assert shape.n == high and side.area == pytest.approx(want - 1.0, rel=0.02)
     assert road.intersection(shapely.union_all([q for s, _k, q in got if s.n == high])).area < 1e-6
+
+
+@pytest.mark.parametrize("why, want", [
+    ("beside the slab", True), ("into the slab", False), ("the level moves down", False)])
+def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
+    """KPHX's station, 33.435025,-112.031408: a street 1 m inside the margin
+    round the slab stood 6.4 m up with it; the margin gives way, to the slab."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _street_margins
+    slab = shapely.box(5.0, 5.0, 95.0, 35.0)
+    s = Shape("pad", 1, 3, ((0.0, 0.0), (100.0, 0.0), (100.0, 40.0), (0.0, 40.0)), (106.0,) * 4)
+    line = ((50.0, -20.0), (50.0, 20.0)) if "into" in why else ((-20.0, -1.0), (120.0, -1.0))
+    met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
+        106.0 if "down" in why else 100.0,) * 2, meets="airside")
+    g = N(outlines=(slab,), added=frozenset(), on_road=lambda _s: False, ground=lambda: [s],
+          of=lambda _k: [met])
+    ap = N(osm_ways=(N(id=-1, points=line, tags={"highway": "service"}),),
+           dem=N(z_many=lambda x, _y: np.full(np.shape(x), 100.0)),
+           frame=N(transformers=lambda: (None, lambda x, y: (y, x))))
+    notes = []
+    road = _street_margins(g, ap, Law.for_airport("TEST"), notes)
+    assert (road.area > 100.0) is want and bool(notes) is want
+    assert road.intersection(slab).area == 0.0
+
+
+def test_a_bank_stops_at_the_foot_of_a_street():
+    """KPHX 33.434351,-112.036367: a mapped road that no pavement is drawn for,
+    9.5 m off a track 8.7 m up, ran 4 m up the track's bank."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.pit_bank import pit_bank_pieces
+    pad = shapely.box(0.0, 0.0, 60.0, 20.0)
+    edge = shapely.get_coordinates(pad.exterior.segmentize(1.0))[:-1]
+    airport = SimpleNamespace(runways=(), dem=SimpleNamespace(
+        z_many=lambda xs, ys: np.full(len(xs), 50.0)))
+
+    def bank(height, street):
+        floor = SimpleNamespace(
+            id="object_floor:ag1.0", kind="authored", hidden=False, footprint=pad, zero_z=0.0,
+            bank_m=0.0, rim_banks=True, rim_tops=tuple((float(a), float(b), 50.0 + height)
+                                                       for a, b in edge))
+        return shapely.union_all([q for _r, q in pit_bank_pieces(
+            [floor], airport, [], [], 0.5, 0.1, 5.0, Law.for_airport("TEST"),
+            streets=[street])])
+    beside, across = shapely.box(-20.0, 28.0, 80.0, 32.0), shapely.box(28.0, 10.0, 32.0, 80.0)
+    assert bank(8.0, beside).intersection(beside).area < 0.01
+    assert bank(8.0, across).intersection(across).area > 20.0
+    assert bank(1.0, beside).area > 100.0
 
 
 def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):

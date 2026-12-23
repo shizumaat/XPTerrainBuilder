@@ -34,7 +34,7 @@ from ..law import Law
 from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
-from .object_floor_cells import aircraft_pavement, low_roads
+from .object_floor_cells import aircraft_pavement, lies_over, low_roads
 
 __all__ = ["at_objects"]
 
@@ -122,6 +122,36 @@ def _on_roads(g, roads, dem, storey: float, level: float) -> frozenset:
           np.mean(e.z) - np.mean(s.z) >= storey)])
 
 
+def _street_margins(g, airport, law: Law, notes: list[str]):
+    """The margin round the models on a level of his that a mapped road takes: it
+    runs beside them, into none, a storey under that level.  To their outline
+    the ground there is the road's (MEASURED KPHX 33.435025,-112.031408: a street
+    1 m inside the margin of a station's slab, 6.4 m up with it)."""
+    lies = lies_over(airport, g)
+    his = [s for s in g.ground() if s.structure in lies and s.n not in g.added
+           and not g.on_road(s)]
+    tree, slabs = shapely.STRtree([s.polygon for s in his]), shapely.STRtree(list(g.outlines))
+    out = []
+    for ln, half in low_roads(airport, law):
+        ribbon = ln.buffer(half, cap_style="flat")
+        for s in (his[int(i)] for i in tree.query(ribbon, predicate="intersects")):
+            slab = unary_union([slabs.geometries[j] for j in slabs.query(
+                s.polygon, predicate="intersects")])
+            for q in () if ln.intersects(slab) else polygon_parts_with_area(
+                    ribbon.intersection(s.polygon).difference(slab)):
+                xy = shapely.get_coordinates(q)
+                up = float(np.median(
+                    s.at(xy) + lies[s.structure] - airport.dem.z_many(*xy.T)))
+                if up > storey_m(law):
+                    out.append(q)
+                    c = q.representative_point()
+                    at = airport.frame.transformers()[1](c.x, c.y)
+                    notes.append(f"authored_road_beside: {q.area:.0f} m2 of road beside the models "
+                                 f"on {s.kind} {s.n} of structure {s.structure} at {at[0]:.6f},"
+                                 f"{at[1]:.6f}, {up:.2f} m under it")
+    return unary_union(out)
+
+
 def at_objects(airport, cells, law: Law, notes: list[str]):
     """``airport``'s authored ground with the runway of ``cells`` left to us
     (:attr:`Ground.ours`) and the aircraft pavement off his objects, and its
@@ -202,7 +232,13 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     notes.append(f"author_ground_at_objects: {own.area:.0f} m2 of his ground; "
                  f"{far['airside']:.0f} m of contact with aircraft pavement, "
                  f"{far['road']:.0f} m with roads")
-    return _dc.replace(g, shapes=(*g.shapes, *met))
+    g = _dc.replace(g, shapes=(*g.shapes, *met))
+    if (street := _street_margins(g, airport, law, notes)).is_empty:
+        return g
+    on = street.buffer(_SAME_M)
+    return _dc.replace(g, ours=unary_union([g.ours, street]), shapes=tuple(
+        s for s in g.shapes if s.kind != "contact" or s.meets != "road" or
+        2.0 * s.line.intersection(on).length < s.line.length))
 
 
 def _between(ends, off: float):

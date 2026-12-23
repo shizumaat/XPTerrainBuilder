@@ -42,7 +42,7 @@ from scipy import ndimage
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie, grade_of
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import storey_m
@@ -151,6 +151,13 @@ def _edges(p, q, r, s) -> tuple[np.ndarray, np.ndarray]:
     return ((x - y) ** 2).sum(1), 0.5 * (x + y)
 
 
+def _box_rows(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each triangle's lowest and highest corner values (``min(1)``, ``max(1)``
+    of ``(n, 3, 3)``, which NumPy folds one row at a time)."""
+    return (np.minimum(np.minimum(t[:, 0], t[:, 1]), t[:, 2]),
+            np.maximum(np.maximum(t[:, 0], t[:, 1]), t[:, 2]))
+
+
 def _pairs(a: np.ndarray, b: np.ndarray, room: float, most: "int | None" = None):
     """``(i, j)``: the triangles of ``a`` and ``b`` whose plan boxes come
     within :data:`_TOUCH_M` and whose heights within ``room``, shuffled (at
@@ -158,10 +165,12 @@ def _pairs(a: np.ndarray, b: np.ndarray, room: float, most: "int | None" = None)
     lo, hi = np.maximum(a.min((0, 1)), b.min((0, 1))), np.minimum(a.max((0, 1)), b.max((0, 1)))
     lo[2], hi[2] = lo[2] - room, hi[2] + room
     lo[:2], hi[:2] = lo[:2] - _TOUCH_M, hi[:2] + _TOUCH_M
-    ia, ib = (np.flatnonzero((t.min(1) <= hi).all(1) & (t.max(1) >= lo).all(1)) for t in (a, b))
+    (al, ah), (bl, bh) = (_box_rows(t) for t in (a, b))
+    ia, ib = (np.flatnonzero((low <= hi).all(1) & (high >= lo).all(1))
+              for low, high in ((al, ah), (bl, bh)))
     if not len(ia) or not len(ib):
         return ia[:0], ib[:0]
-    al, ah, bl, bh = (f(t[k], 1) for t, k in ((a, ia), (b, ib)) for f in (np.min, np.max))
+    al, ah, bl, bh = al[ia], ah[ia], bl[ib], bh[ib]
     e = _TOUCH_M
     i, j = shapely.STRtree(shapely.box(bl[:, 0] - e, bl[:, 1] - e, bh[:, 0] + e, bh[:, 1] + e)
                            ).query(shapely.box(*al[:, :2].T, *ah[:, :2].T))

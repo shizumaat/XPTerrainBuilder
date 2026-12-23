@@ -269,6 +269,21 @@ def test_a_correction_goes_round_a_ring_and_keeps_its_corners():
     assert [q[2] for q in got] == pytest.approx([0.48, 0.8, 0.48, 0.32, 0.0, 0.32, 0.48])
 
 
+def test_two_contacts_side_by_side_keep_their_own_corrections():
+    """KPHX structure 47 (33.424287,-112.016094): a dock's plate and its pad meet
+    the apron half a metre apart, the one 0.4 m too high and the other too low."""
+    from auto_patch_v2.constraints.authored_ground import with_shift
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.model.planar import PlanarMap
+    plate = Shape("contact", 47, 5, ((0.0, 0.0), (4.0, 0.0)), (10.0, 10.0), meets="airside")
+    pad = Shape("contact", 47, 6, ((4.2, 0.4), (9.0, 0.4)), (9.0, 9.0), meets="airside")
+    ground = Ground("", "", "", (plate, pad), {}, corrected=(
+        (5, ((0.0, 0.0, -0.4), (4.0, 0.0, -0.4))), (6, ((4.2, 0.4, 0.2), (9.0, 0.4, 0.2)))))
+    pm = PlanarMap("T", {}, {}, {}, {}, authored_ground=ground)
+    got = with_shift(pm, {47: 0.0}).authored_ground
+    assert [set(np.round(s.z, 3)) for s in got.shapes] == [{9.6}, {9.2}]
+
+
 def test_a_corrected_contact_and_his_floor_there_are_one_height(patch, tmp_path, monkeypatch):
     """RULINGS 2026-12-23n: the apron meets the pad at the corrected height, and the
     pad's own edge there with it, turning where the correction turns; past the contact
@@ -281,7 +296,7 @@ def test_a_corrected_contact_and_his_floor_there_are_one_height(patch, tmp_path,
         line = next(s for s in pm.authored_ground.of("contact") if s.structure == 2)
         a, b = line.pts
         return dataclasses.replace(got, facts={**got.facts, "corrected": (
-            (2, ((*a, 0.0), (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5), (*b, 0.0))),)})
+            (line.n, ((*a, 0.0), (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5), (*b, 0.0))),)})
     monkeypatch.setattr(own, "shifts", wrong)
     doc = document()
     doc["features"].append(_feature("contact", 2, [[20.00045, 10.000750405, 102.0],

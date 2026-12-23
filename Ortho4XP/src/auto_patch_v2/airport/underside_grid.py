@@ -30,6 +30,7 @@ from ..law.tables import role_cap, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
 from .dsf_rows import placement_rows
+from .deck_signature import is_bridge_way
 from .obj8 import parse_obj8, stand_in
 from .road_ways import road_ways
 
@@ -328,6 +329,9 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
     pads = [s for s in drawn.shapes if s.n in drawn.added]
     under = shapely.STRtree([s.polygon for s in pads])
     over = shapely.STRtree([s.polygon for s in decks])
+    bridges = [shapely.LineString(w.points).buffer(ribbon_half_width_m(w.tags, law))
+               for w in ways if len(w.points) > 1 and is_bridge_way(w.tags)]
+    across = shapely.STRtree(bridges)
     n = max(s.n for s in ground.shapes)
     new: list[Shape] = []
     for w, line in road_ways(ways):
@@ -335,7 +339,9 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
         if not paved.intersects(line.buffer(half + reach)):
             continue
         s, z, beside = _road_profile(line, half, reach, paved, [
-            decks[k] for k in over.query(line, predicate="intersects")], dem, law, w.tags)
+            decks[k] for k in over.query(line, predicate="intersects")], [
+            bridges[k] for k in across.query(line.buffer(half), predicate="intersects")],
+            dem, law, w.tags)
         up = np.nan_to_num(beside, nan=-np.inf) - z
         for a, b in _low_runs(up, np.asarray(dem.z_many(*shapely.get_coordinates(
                 line.interpolate(s)).T), float), beside, storey_m(law)):
@@ -370,7 +376,8 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
         q.n for q in new if q.kind == "floor"})
 
 
-def _road_profile(line, half: float, reach: float, paved, decks, dem, law, tags) -> tuple:
+def _road_profile(line, half: float, reach: float, paved, decks, bridges, dem, law, tags
+                  ) -> tuple:
     """``(stations, height, beside)`` along the road ``line``: every grid step
     what :func:`with_low_roads` says of its height, and the highest pavement
     within ``reach`` of its sides (nan: none), read off the survey."""
@@ -387,6 +394,9 @@ def _road_profile(line, half: float, reach: float, paved, decks, dem, law, tags)
     beside = z.reshape(len(s), -1).max(axis=1)
     low = np.asarray(dem.z_many(*xy.T), float)
     cap = role_cap(law, "service_road").longitudinal
+    low = _open_survey(s, low, shapely.dwithin(
+        shapely.union_all(bridges), shapely.points(xy), half) if bridges else
+        np.zeros(len(s), bool), cap)
     under = undersides(decks, xy, 0.0) - design_clearance_m(tags, law)
     # (a road the pack draws on the ground is no deck over it: under one the
     # road comes down to that height near by)
@@ -395,6 +405,21 @@ def _road_profile(line, half: float, reach: float, paved, decks, dem, law, tags)
             low[k] = under[k]
     prof = grade_envelope(s.tolist(), low.tolist(), cap, lower=True)
     return s, np.array(list(prof.values())), np.where(np.isfinite(beside), beside, np.nan)
+
+
+def _open_survey(s: np.ndarray, survey: np.ndarray, under: np.ndarray, cap: float) -> np.ndarray:
+    """The ``survey`` along a road, and ``under`` a mapped bridge no higher
+    than the line between the open stretches on both sides: there it shows the
+    bridge.  The cover goes on where the survey stays higher than a road
+    (``cap``) reaches from the open: the roof next to the bridge.  MEASURED
+    KDFW: the lower road at Terminal D reads 175 in the open, 182 under the
+    upper one."""
+    high = survey > np.array(list(grade_envelope(s.tolist(), survey.tolist(), cap,
+                                                 lower=True).values())) + ON_LEVEL_M
+    on = ndimage.binary_propagation(under, mask=under | high)
+    if on.all() or not on.any():
+        return survey
+    return np.where(on, np.minimum(survey, np.interp(s, s[~on], survey[~on])), survey)
 
 
 def _low_runs(up: np.ndarray, survey, beside, storey: float) -> list[tuple[int, int]]:

@@ -369,3 +369,18 @@ def test_a_road_a_storey_under_the_pavement_keeps_its_level(tmp_path):
         ground, shapes=(pad,), added=frozenset({6})), Cut(105.0), law)
     either = [s.polygon for s in low.shapes if s.n in low.added]
     assert len(either) == 2 and all(p.intersection(pad.polygon).area < 1.0 for p in either)
+
+
+def test_under_a_mapped_bridge_a_road_is_read_from_the_open_on_both_sides():
+    """MEASURED KDFW, the lower road at Terminal D: 175 and 171 in the open, 182
+    under the upper road and the roof next to it.  With no bridge mapped over
+    it, or a climb a road may make beside one, the survey stands."""
+    s = np.arange(0.0, 201.0, 2.0)
+    line = np.interp(s, [0.0, 200.0], [175.0, 171.0])
+    survey = np.where((s >= 60.0) & (s <= 112.0), 182.0, line)
+    bridge = (s >= 60.0) & (s <= 100.0)
+    got = underside_grid._open_survey(s, survey, bridge, 0.1)
+    assert np.abs(got - line).max() < 0.05
+    assert (underside_grid._open_survey(s, survey, bridge & False, 0.1) == survey).all()
+    climb = 171.0 + 0.08 * s
+    assert np.abs(underside_grid._open_survey(s, climb, bridge, 0.1) - climb).max() < 0.05

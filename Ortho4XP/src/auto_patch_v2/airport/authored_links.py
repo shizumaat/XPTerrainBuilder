@@ -659,13 +659,9 @@ def _in_the_ground(pack: Pack, k: int, his: _t.Callable, survey: _t.Callable,
         [xy for _low, xy, _z in got])).convex_hull, p[:, 0], p[:, 1])]
     if not len(p):
         return False
-    _corner, plan, of = _grid(p[:, :2])
-    _ids, first, cell = np.unique(np.ravel_multi_index(of(p), plan.shape), return_index=True,
-                                  return_inverse=True)
-    low = np.full(len(first), np.inf)
-    np.minimum.at(low, cell, p[:, 2])
-    ground = his(p[first, :2])
-    ground = np.where(np.isfinite(ground), ground, survey(p[first, :2]))
+    xy, low, _high = _by_cell(p)
+    ground = his(xy)
+    ground = np.where(np.isfinite(ground), ground, survey(xy))
     return bool(np.nanmin(ground) > np.median(low))
 
 

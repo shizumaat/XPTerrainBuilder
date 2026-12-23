@@ -228,6 +228,17 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                                 q.buffer(2.0 * _SAME_M, join_style="mitre"))
                             for s, q in zip(g.of("wall"), low, strict=True)
                             if q.area > 0.5 * band * band])
+    ways = [(p, c) for p, c in zip(polys, cells, strict=True)
+            if role_side(law, c.role) == "airside" and c.role not in _RUNWAY_FAMILY]
+
+    def over(q):
+        """The aircraft pavement over most of ``q`` (``None``: there is none)."""
+        m, c = max(((p.intersection(q).area, c) for p, c in ways if p.intersects(q)),
+                   key=lambda t: t[0], default=(0.0, None))
+        total = sum(p.intersection(q).area for p, _c in ways if p.intersects(q))
+        return c if m > 0.0 and 2.0 * total >= q.area else None
+
+    letters: dict[str, str | None] = {}
     new: list[tuple] = []
     floors: list[ObjectFloor] = []
     for (s, k, q), void in zip(plans, inside, strict=True):
@@ -239,8 +250,13 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
         floor = _parts(fixed_difference(q, void))
         # a face of the file's own heights keeps every point of it (a point on
         # a straight edge carries its own height: converter PLANAR = False)
-        new += [(ROLE_OF.get(s.cls, PAD_ROLE), fid, c) for f in floor
-                for c in (_corners(f) if len(set(s.z)) == 1 else [f])]
+        role = ROLE_OF.get(s.cls, PAD_ROLE)
+        for f in floor:
+            # (what a taxiway's bridge comes down on is the taxiway it cuts)
+            way = None if s.cls not in ROLE_OF or g.on_road(s) else over(f)
+            new += [(role if way is None else way.role, fid, c)
+                    for c in (_corners(f) if len(set(s.z)) == 1 else [f])]
+            letters.update({} if way is None else {fid: way.code_letter})
         new += [("retaining_wall", wall, c) for c in _parts(void)]
         floors.append(ObjectFloor(fid, f"structure {s.structure}", g.path.rsplit("/", 1)[-1], (),
                                   0.0, float(min(s.z)), q, s.triangles(), kind=AUTHORED,
@@ -278,8 +294,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     for role, ref, q in new:
         k = count[ref] = count.get(ref, -1) + 1
         fresh.append(Cell(0, role, ref + (f"#{k}" if k else ""), tuple(q.exterior.coords)[:-1],
-                          tuple(tuple(h.coords)[:-1] for h in q.interiors), None, None,
-                          role_side(law, role), "structure", {}))
+                          tuple(tuple(h.coords)[:-1] for h in q.interiors), None,
+                          letters.get(ref), role_side(law, role), "structure", {}))
     out, n_cut = knife_cells(cells, polys, knife, law, _RUNWAY_FAMILY, cut_pads=True,
                              mark=MARK, new_cells=fresh)
     notes.append(f"{len(plans)} face(s) of {len(g.ground())} pad(s) and floor(s), "

@@ -228,6 +228,13 @@ def test_a_wheel_stop_and_a_kerb_that_fits_keep_one_seat(tmp_path, monkeypatch):
     assert len(got.lying) == 1 and rec == [] and entry == seat_rows(got, of)["dsfs"][NAME]
 
 
+def test_a_standing_wall_follows_no_ground(tmp_path, monkeypatch):
+    """KPHX's trench wall at 33.43475,-112.00366: one level each side of it."""
+    got, _l, rec, _e, bent, _of = lain(
+        tmp_path, monkeypatch, 98.0, kerb=[(0, 0, 200, 0.3, 4.0, "walls")])
+    assert len(got.stood) == 1 and got.lying == () and rec == [] and bent[1] == ()
+
+
 def test_a_low_model_with_moving_parts_is_not_bent_and_is_counted(tmp_path, monkeypatch):
     got, line, rec, _e, bent, _of = lain(
         tmp_path, monkeypatch, turn="ANIM_begin\nANIM_rotate 0 1 0 0 90 sim/x\n"

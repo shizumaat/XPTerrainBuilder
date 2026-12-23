@@ -894,7 +894,7 @@ def test_a_pad_of_ours_ends_at_the_wall_model_that_holds_the_upper_level(why, en
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Ground, Shape, StoodWall
-    from auto_patch_v2.planar.author_pads import up_to_walls
+    from auto_patch_v2.planar.author_pads import _up_to_walls
 
     def pad(n, box, z):
         return Shape("pad", 1, n, tuple(shapely.box(*box).exterior.coords[:-1]), (z,) * 4)
@@ -906,7 +906,7 @@ def test_a_pad_of_ours_ends_at_the_wall_model_that_holds_the_upper_level(why, en
     g = Ground("", "", "", shapes, {}, added=frozenset() if why == "his own" else frozenset({3}),
                stood=(StoodWall(((x, 0.0), (x, 30.0)), 1.0, 1),), outlines=())
     notes = []
-    got = [s for s in up_to_walls(g, dem, 0.5, notes).ground() if s.n != 4]
+    got = [s for s in _up_to_walls(g, dem, 0.5, notes).ground() if s.n != 4]
     if "middle" in why:         # (behind it is the side the pad ends nearer on)
         assert [s.polygon.bounds[0] for s in got] == [pytest.approx(7.5)]
     else:

@@ -854,10 +854,10 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, bodies, close)
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands,
                              bodies)
+    walls = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
     lying, stiff = _lying(pack, ground, drawn, stands,
-                          float(law.tables.structures.deck.shear_max_grade))
-    ground = _dc.replace(ground, lying=lying, stood=_stood_walls(
-        pack, ground.placed, law.tables.structures.outline_groups), unknown=tuple(
+                          float(law.tables.structures.deck.shear_max_grade), walls)
+    ground = _dc.replace(ground, lying=lying, stood=tuple(walls.values()), unknown=tuple(
         Placed(d, tuple(r), os.path.basename(f[0]), lat, lon, xy, round(float(here[k]), 3),
                float(pack.foot[k]), float(pack.size[k]), tuple(map(float, pack.foot_xy[k])),
                float("nan"), False, float(pack.over[k]), "unknown", -1)
@@ -883,12 +883,12 @@ def _nearest(drawn: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
 
 # ── the links that bend ──────────────────────────────────────────────────
 
-def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> tuple[StoodWall, ...]:
-    """The models of ``placed`` that are one straight standing wall
-    (``outline_walls.is_wall``, its thickness the whole model's)."""
+def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, StoodWall]:
+    """The models of ``placed``, by their number there, that are one straight
+    standing wall (``outline_walls.is_wall``, its thickness the whole model's)."""
     at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
-    out = []
-    for p in placed:
+    out = {}
+    for n, p in enumerate(placed):
         k = at[(p.dsf, p.rows)]
         if not len(pack.parts[k]) or p.size < float(og.wall_min_len_m):
             continue
@@ -902,9 +902,9 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> tuple[StoodWal
         thick = float(np.hypot(*(q[1] - q[0])))
         if is_wall(t[:, :, :2].reshape(-1, 6), float(t[:, :, 2].min()), float(t[:, :, 2].max()),
                    og, np.inf, thick):
-            out.append(StoodWall((tuple((0.5 * (q[0] + q[1])).tolist()),
-                                  tuple((0.5 * (q[2] + q[3])).tolist())), thick, p.group))
-    return tuple(out)
+            out[n] = StoodWall((tuple((0.5 * (q[0] + q[1])).tolist()),
+                                tuple((0.5 * (q[2] + q[3])).tolist())), thick, p.group)
+    return out
 
 
 class _Body(_t.NamedTuple):
@@ -1120,12 +1120,15 @@ def _grid(every: np.ndarray) -> tuple[np.ndarray, np.ndarray, _t.Callable]:
     return corner, plan, of
 
 
-def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: float
-           ) -> tuple[tuple[Bend, ...], list[str]]:
+def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: float,
+           walls: _t.Container[int]) -> tuple[tuple[Bend, ...], list[str]]:
     """THE KERBS THAT FOLLOW THE GROUND (owner RULINGS 2026-12-04d, 22e:
     ``Ground.low``): each low model ``SMALL_M`` wide or more as a body of its
     own, with what rides on it and on nothing that stands, his ground as
     ``drawn`` under each cell of it (one of a link that bends moves with that);
+    but a standing wall (``walls``), which holds two levels and follows neither
+    (MEASURED KPHX: a trench wall went 1.6 m up to the taxiway behind it, off
+    the track it touches);
     and the files with moving parts among them, which are
     written as they are and keep the shift of their group."""
     low, bent, out, stiff = set(ground.low), {b.structure for b in ground.bends}, [], []
@@ -1148,7 +1151,9 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
             out |= mine if not any(stands[at_row[k]] for k in mine - {n}) else set()
         return sorted(out - {n})
     for n, q in enumerate(ground.placed):
-        if q.group in bent or q.size < SMALL_M or not low.issuperset((q.dsf, r) for r in q.rows):
+        if n in walls or q.group in bent:
+            continue
+        if q.size < SMALL_M or not low.issuperset((q.dsf, r) for r in q.rows):
             continue
         k = at_row[n]
         if pack.moving[pack.parts[k]].any():

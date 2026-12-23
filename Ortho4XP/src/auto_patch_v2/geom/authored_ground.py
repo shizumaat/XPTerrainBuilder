@@ -499,7 +499,7 @@ class Ground:
     placed: tuple[Placed, ...] = ()
     ties: tuple[Tie, ...] = ()
     unknown: tuple[Placed, ...] = ()
-    #: those of them that are walls (``planar/author_pads.up_to_walls``)
+    #: those of them that are walls (``planar/author_pads._up_to_walls``)
     stood: tuple[StoodWall, ...] = ()
     #: the links that bend between two or more structures
     bends: tuple[Bend, ...] = ()

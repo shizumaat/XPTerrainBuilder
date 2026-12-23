@@ -718,7 +718,7 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     edge of a pad of ours (``Ground.added``) a storey off the pavement, another
     floor of the building (the solve's own test,
     ``constraints/object_floor._under_decks``), or behind a wall model of his
-    (``author_pads.up_to_walls``) ``shell_rim_ground_m`` off any ground.  The heights
+    (``author_pads._up_to_walls``) ``shell_rim_ground_m`` off any ground.  The heights
     are solved after the map is cut: the pavement's is read off the survey, at
     the edge and the narrowest bank (``bank_min_width_m``) past it.  A
     structure that keeps no contact finds its own level round it (its shift),
@@ -779,7 +779,8 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
         for j in sorted(near.query(edge, predicate="intersects")):
             if steps[j].structure != s.structure:
                 continue
-            for ln in _lines(edge.intersection(steps[j].line.buffer(_SAME_M)).difference(open_)):
+            # (out of the pavement's reach: a road that crosses here is on the other level)
+            for ln in _lines(edge.intersection(steps[j].line.buffer(_SAME_M))):
                 if ln.length > 2.0 * _SAME_M:
                     dz = rise(shapely.get_coordinates(ln.segmentize(2.0 * band)))
                     runs.append((ln, float(dz[abs(dz).argmax()])))

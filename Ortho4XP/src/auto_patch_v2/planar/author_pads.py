@@ -26,13 +26,13 @@ from ..law import Law
 from ..model.planar import ROAD_ROLES
 from .object_floor_cells import aircraft_pavement
 
-__all__ = ["at_objects", "up_to_walls"]
+__all__ = ["at_objects"]
 
 #: two lines this near are one line (the file's own rounding)
 _SAME_M = 0.1
 
 
-def up_to_walls(g, dem, level: float, notes: list[str]):
+def _up_to_walls(g, dem, level: float, notes: list[str]):
     """``g`` with its pads of ours (``Ground.added``) ended at the walls that
     stand on them (owner 2026-12-23: a wall model with a clear difference in
     height on its two sides is a retaining wall, the ground flush at the two
@@ -106,7 +106,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     if g.outlines is None:
         return g
     if g.stood:
-        g = up_to_walls(g, airport.dem, float(
+        g = _up_to_walls(g, airport.dem, float(
             law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])

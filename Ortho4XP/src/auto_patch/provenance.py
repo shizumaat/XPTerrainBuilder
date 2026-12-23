@@ -623,11 +623,8 @@ FRESHNESS_COMPARED_KEYS = (
 #: compared (owner Q158, 2026-10-26).
 #: ``o4_app`` / ``o4_build_sha`` name the APP and the commit it was built
 #: from (:func:`app_version`, :func:`build_sha`), likewise never compared.
-#: ``o4_dem_window`` (:func:`dem_window_fingerprint`) is asked only when
-#: ``o4_dem`` differs; a patch without one is judged by ``o4_dem`` alone.
 FRESHNESS_KEYS = FRESHNESS_COMPARED_KEYS + ("o4_dsf_tiles", "o4_engine",
-                                            "o4_app", "o4_build_sha",
-                                            "o4_dem_window")
+                                            "o4_app", "o4_build_sha")
 
 def user_roles_identity(tile, icao: str) -> str:
     """``o4_user_roles``: the airport's hand-set pavement roles (#1697,
@@ -1055,69 +1052,8 @@ def content_list_identity(paths) -> str:
     return ";".join(sorted(_file_content_identity(p) for p in (paths or ())))
 
 
-#: How far past an airport's own runways and pavement its solve may read the
-#: terrain (m): twice the approach corridor, its longest reach (law
-#: ``emit.cockpit.approach_km``).
-DEM_WINDOW_REACHES = 2.0
-
-
-def dem_window_fingerprint(tile, icao: str, apt_dat_path: str | None) -> str:
-    """``o4_dem_window``: the terrain AROUND this airport, by its heights.
-
-    ``o4_dem`` is tile-wide, so an airport added to the tile (its inset, its
-    approach rings, the ``detail_airports`` list itself) marked every other
-    airport's patch out of date (owner 2026-12-22).  This names what THIS
-    airport's solve reads: the working raster's heights within
-    :data:`DEM_WINDOW_REACHES` approach corridors of the airport's runways and
-    pavement, with the raster's grid (a finer inset anywhere resets it), and
-    the source specification without the other airports.  The driver takes it
-    before the solve and at the gate at the same point of a build, on the
-    raster the insets, rings and coastline band have baked into.  ``"none"``
-    when any of it is unknown -- never equal to a patch's."""
-    dem = getattr(tile, "dem", None)
-    alt = getattr(dem, "alt_dem", None)
-    if alt is None or not apt_dat_path:
-        return "none"
-    try:
-        import numpy as np
-        from auto_patch_v2.law import Law
-
-        from .selection import _degrees_per_metre, airside_claim
-
-        claim = airside_claim(apt_dat_path, icao)
-        if claim is None:
-            return "none"
-        reach = (DEM_WINDOW_REACHES * 1000.0
-                 * Law.for_airport(icao).tables.emit.cockpit.approach_km)
-        (west, south, east, north) = claim.bounds
-        (dlat, dlon) = _degrees_per_metre(max(abs(south), abs(north)))
-        (ny, nx) = alt.shape
-        (x0, x1, y0, y1) = (float(dem.x0), float(dem.x1),
-                            float(dem.y0), float(dem.y1))
-        px = (nx - 1) / (x1 - x0)
-        py = (ny - 1) / (y1 - y0)
-        # post columns / rows (row 0 is the north edge), one past each side
-        left = max(int((west - reach * dlon - tile.lon - x0) * px) - 1, 0)
-        right = min(int((east + reach * dlon - tile.lon - x0) * px) + 3, nx)
-        top = max(int((y1 - (north + reach * dlat - tile.lat)) * py) - 1, 0)
-        bottom = min(int((y1 - (south - reach * dlat - tile.lat)) * py) + 3, ny)
-        if left >= right or top >= bottom:
-            return "none"
-        digest = hashlib.sha256(repr(
-            (alt.dtype.str, alt.shape, x0, x1, y0, y1,
-             left, right, top, bottom)).encode("utf-8"))
-        digest.update(np.ascontiguousarray(alt[top:bottom, left:right]).tobytes())
-    except Exception:
-        return "none"
-    overlay = getattr(dem, "tile_overlay_provenance", None)
-    digest.update(repr((overlay or {}).get("target_resolution_m")
-                       if isinstance(overlay, dict) else None).encode("utf-8"))
-    return "heights:%s;%s" % (digest.hexdigest()[:16],
-                              dem_fingerprint(tile, icao, others=False))
-
-
 def dem_fingerprint(tile, icao: str | None = None, *,
-                    content: bool = True, others: bool = True) -> str:
+                    content: bool = True) -> str:
     """Fingerprint of the DEM INPUTS this airport's elevations were solved on.
 
     BY CONTENT (#2050, owner RULINGS 2026-11-13o): every input file is
@@ -1127,9 +1063,6 @@ def dem_fingerprint(tile, icao: str | None = None, *,
     a corpus moved to another folder, keeps the patch.  ``content=False``
     is the stamp as written before #2050 (path+size+mtime), which the
     gate still accepts so no patch rebuilds for the change of key alone.
-    ``others=False`` leaves out what other airports of the tile bring (their
-    rasters in the source string, the ``detail_airports`` list): the part
-    :func:`dem_window_fingerprint` answers with the heights themselves.
 
     Deliberately NOT a fingerprint of the DEM the solve saw: that surface is a
     derived artifact (``Data<tile>.alt`` is rewritten by the vector/mesh steps
@@ -1172,8 +1105,6 @@ def dem_fingerprint(tile, icao: str | None = None, *,
         spec_parts.append("dem:nodem")
     else:
         tokens = str(source_spec or "").split(";")
-        if not others:
-            tokens = tokens[:1]
         if content:
             named = ";".join(os.path.basename(t) for t in tokens)
             spec_parts.append(f"dem:{named!r}")
@@ -1195,8 +1126,6 @@ def dem_fingerprint(tile, icao: str | None = None, *,
             except Exception:
                 pass
     for name in DEM_TILE_SETTINGS:
-        if name == "detail_airports" and not others:
-            continue
         value = getattr(tile, name, _UNSET)
         if name in _MODE_VALUED_KEYS and value is not _UNSET:
             # NORMALISED (spec §A.5, RULINGS 2026-09-18e): the key became a

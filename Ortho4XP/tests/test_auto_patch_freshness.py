@@ -29,7 +29,6 @@ patches still suppress auto-patching entirely.
 Everything is hermetic: tmp_path only, no network, no X-Plane install.
 """
 import os
-import re
 import sys
 import types
 from pathlib import Path
@@ -39,7 +38,6 @@ import auto_patch.build_support as build_support
 import auto_patch.driver as driver
 import auto_patch.provenance as provenance
 import auto_patch.provenance_env as provenance_env
-import numpy as np
 import pytest
 from auto_patch import engine_v2
 from auto_patch.build_support import read_patch_source
@@ -592,75 +590,6 @@ def test_dem_inset_arriving_elsewhere_on_the_tile_rebuilds(install,
     other.write_bytes(b"\0" * 16)
     install.tile.dem.source_path += ";" + str(other)
     assert not install.is_current(patch_file)
-
-
-def _with_heights(install, n=1201):
-    """``install``'s tile on a working raster, one runway in its middle."""
-    install.apt_dat.write_text(
-        "I\n1000 Version\n1 10 0 0 KFAKE Fake\n"
-        "100 45.00 1 0 0.25 0 2 0 09 40.5000 -99.5200 0 0 2 0 0 0 "
-        "27 40.5000 -99.4900 0 0 2 0 0 0\n99\n", encoding="utf-8", newline="")
-    dem = install.tile.dem
-    dem.alt_dem = np.add.outer(np.arange(n), np.arange(n)).astype(np.float32)
-    (dem.x0, dem.x1, dem.y0, dem.y1) = (0.0, 1.0, 0.0, 1.0)
-    return dem
-
-
-def _add_airport(install, dem, rows, cols):
-    """KOTHR joins the tile: its inset, its heights, the airports' list."""
-    other = install.root / "Airport_mod_cache" / "KOTHR_3DEP.tif"
-    other.write_bytes(b"\0" * 16)
-    dem.source_path += ";" + str(other)
-    dem.airport_inset_provenance.append(
-        {"icao": "KOTHR", "path": str(other), "provider": "3DEP"})
-    install.tile.detail_airports = "KFAKE,KOTHR"
-    dem.alt_dem = dem.alt_dem.copy()
-    dem.alt_dem[rows, cols] += 3.0
-
-
-def test_an_airport_added_far_away_keeps_the_patch(install, tmp_path):
-    """Owner 2026-12-22: one more airport in a tile does not regrade the
-    others whose own terrain is as it was."""
-    dem = _with_heights(install)
-    patch = install.emit_patch(tmp_path / "KFAKE_auto.patch.osm")
-    assert install.is_current(patch)
-    _add_airport(install, dem, slice(0, 100), slice(0, 100))
-    assert install.is_current(patch)
-    # a patch from before the stamp has only ``o4_dem``: rebuilt, as before
-    text = patch.read_text(encoding="utf-8")
-    patch.write_text(re.sub(r" o4_dem_window='[^']*'", "", text),
-                     encoding="utf-8", newline="")
-    assert not install.is_current(patch)
-
-
-def test_an_airport_added_within_reach_rebuilds(install, tmp_path):
-    """Its terrain meets this airport's (9 km north: inside twice the 5 km
-    approach corridor)."""
-    dem = _with_heights(install)
-    patch = install.emit_patch(tmp_path / "KFAKE_auto.patch.osm")
-    _add_airport(install, dem, slice(400, 504), slice(560, 640))
-    assert not install.is_current(patch)
-
-
-def test_an_added_airport_that_resets_the_grid_rebuilds(install, tmp_path):
-    dem = _with_heights(install)
-    patch = install.emit_patch(tmp_path / "KFAKE_auto.patch.osm")
-    dem.alt_dem = np.repeat(np.repeat(dem.alt_dem, 2, axis=0), 2, axis=1)
-    _add_airport(install, dem, slice(0, 10), slice(0, 10))
-    assert not install.is_current(patch)
-
-
-def test_same_heights_with_another_setting_or_inset_rebuild(install, tmp_path):
-    """The heights stand in for the OTHER airports only: this airport's own
-    inset, the base raster and the elevation settings still count."""
-    _with_heights(install)
-    patch = install.emit_patch(tmp_path / "KFAKE_auto.patch.osm")
-    install.tile.apt_smoothing_pix = 4
-    assert not install.is_current(patch)
-    install.tile.apt_smoothing_pix = 8
-    assert install.is_current(patch)
-    install.inset.write_bytes(b"\1" * 64)
-    assert not install.is_current(patch)
 
 
 def test_dem_source_spec_change_rebuilds(install, patch_file):

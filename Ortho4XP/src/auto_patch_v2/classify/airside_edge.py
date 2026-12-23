@@ -31,7 +31,6 @@ from ..law import Law
 from ..law.tables import role_side
 from ..model.frame import rectangle_axes
 from .evidence import polygon_parts
-from .blast_pad import CONTAINED
 from .reachability import (ACCESS_KEY, Access, cell_pieces, is_level, smallest_half_width,
                            split_by_reach)
 from .rules import Rules
@@ -76,6 +75,10 @@ TAXI_UNREACHED_KEY = "airside_edge_taxi_unreached_m"
 
 #: the mark of a face airside pavement encloses (:func:`is_enclosed`)
 ENCLOSED_KEY = "airside_enclosed"
+
+#: the share of its boundary airside pavement must run along to enclose a face
+#: a mapped road crosses: three sides of four
+_ROUND = 0.75
 
 #: The FREE ROADS: the only faces that offer a MOUTH (§27 (5)).
 _ROAD_ROLES = ("service_road", "service_junction")
@@ -139,8 +142,8 @@ def is_enclosed(face: Polygon, evid: dict, near: list, ways: STRtree | None,
                 lines: list, law: Law, rules: Rules, surface=None) -> bool:
     """Whether airside pavement (``near``) ENCLOSES ``face``: it runs along
     one whole side of it -- half its boundary, an end left out -- and no mapped
-    road (``lines``) runs in it, or all round it (``blast_pad.CONTAINED``)
-    where one crosses.  A shoulder, an island between
+    road (``lines``) runs in it (one along its edge bounds it), or three sides
+    of four (:data:`_ROUND`) where one crosses.  A shoulder, an island between
     taxiways: pavement a vehicle comes to only over the airside is airside
     (RULINGS 2026-12-23n, o).  Car-park evidence refuses it, and so does ground
     that is no pavement's (``reachability.is_level``: earthworks)."""
@@ -151,10 +154,10 @@ def is_enclosed(face: Polygon, evid: dict, near: list, ways: STRtree | None,
     along = face.boundary.intersection(unary_union(near).buffer(weld)).length + face.area / half
     if along < half:
         return False
-    inner = face.buffer(-weld)
+    inner = face.buffer(-float(rules.service.road_width_m))
     road_m = 0.0 if ways is None else sum(
         lines[int(j)].intersection(inner).length for j in ways.query(inner))
-    if road_m >= float(rules.service.min_run_m) and along < CONTAINED * face.length:
+    if road_m >= float(rules.service.min_run_m) and along < _ROUND * face.length:
         return False
     return is_level(face, surface, law)
 

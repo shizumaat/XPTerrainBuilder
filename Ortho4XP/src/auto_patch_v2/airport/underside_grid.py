@@ -402,13 +402,15 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                          "in_other": int(inside.sum()),
                          "own_shift": a.level is not None and of not in his, "clash": 0.0}
                          ] if parts else [])
-        for h, p in ((h, p) for h, q in a.over for p in polygon_parts_with_area(q, _SPECK_M2)):
-            # (far over the survey nothing of ours comes near it, each place on its
-            # own: MEASURED CYYZ, a slope at one end of Terminal 1 kept our ground
-            # at the survey under every canopy of it, 1 m over the pad beside)
-            if level + h < np.nanmax(np.asarray(dem.z_many(
-                    *shapely.get_coordinates(p).T), float)) + _FAR_M:
-                add("deck", p, round(level + h, 3))
+        for h, q in a.over:
+            # (far over the survey nothing of ours comes near it; with no file each
+            # place on its own: MEASURED CYYZ, a slope at one end of Terminal 1 kept
+            # our ground at the survey under every canopy of it, 1 m over the pad
+            # beside.  With one it dug what he had shaped, 68 places at KPHX)
+            for p in [q] if ground.stated else polygon_parts_with_area(q, _SPECK_M2):
+                if level + h < np.nanmax(np.asarray(dem.z_many(
+                        *shapely.get_coordinates(p).T), float)) + _FAR_M:
+                    add("deck", p, round(level + h, 3))
     _clashes(new, pads)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=tuple(pads),
                        added=frozenset(s.n for s in new if s.kind == "pad" and s.z))

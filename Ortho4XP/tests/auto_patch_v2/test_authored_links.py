@@ -606,9 +606,11 @@ def driven(path, drive=CLOCK):
                     newline="\n")
 
 
-def test_what_a_clock_drives_rides_what_it_touches(tmp_path, monkeypatch):
-    """(MEASURED KPHX: a train placed over the ground, 16 m up on its track, was
-    left on our ground, 0.8 m over the rails.)"""
+@pytest.mark.parametrize("make,over,tie", [(world, 0.0, "touch"), (bare, 7.0, "ride")])
+def test_what_a_clock_drives_goes_with_its_track(tmp_path, monkeypatch, make, over, tie):
+    """With a file the track gives it its height too (MEASURED KPHX: a train
+    placed over the ground, 16 m up on its track, was left on our ground, 0.8 m
+    over the rails); with none it only moves with what it touches."""
     plain = model
 
     def moved(path, *slabs):
@@ -616,10 +618,10 @@ def test_what_a_clock_drives_rides_what_it_touches(tmp_path, monkeypatch):
         if path.stem == "train":
             driven(path)
     monkeypatch.setitem(globals(), "model", moved)
-    got, _l, _t = world(tmp_path, [("track", 91, 20, 104.0, True), ("train", 111, 20, 0.0, False)],
+    got, _l, *_t = make(tmp_path, [("track", 91, 20, 104.0, True), ("train", 111, 20, over, False)],
                         track=HALL, train=HALL)
     assert [(p.name, p.z) for p in got.placed] == [("track.obj", 104.0), ("train.obj", 104.0)]
-    assert len(set(groups(got))) == 1 and [t.kind for t in got.ties] == ["ride"]
+    assert len(set(groups(got))) == 1 and [t.kind for t in got.ties] == [tie]
 
 
 @pytest.mark.parametrize("drive,halls", [

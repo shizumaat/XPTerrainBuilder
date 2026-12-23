@@ -136,7 +136,9 @@ class Pack:
         self.cls = np.concatenate(cls) if cls else np.zeros(0, np.int8)
         self.line = np.concatenate(line) if line else np.zeros(0, bool)
         self.moving = np.concatenate(moving) if moving else np.zeros(0, bool)
-        self.driven = np.concatenate(driven) if driven else np.zeros(0, bool)
+        # (with a file they join as any part does: MEASURED KPHX, its trains get
+        # their height from the track they touch and from nothing else)
+        self.driven = np.concatenate(driven) & (not ground.stated) if driven else np.zeros(0, bool)
         self.parts = [np.concatenate([self.of[f] for f in fs if f in self.of]
                                      + [np.zeros(0, int)]) for _d, _r, fs, *_ in self.rows]
         lo = np.minimum.reduceat(self.tri.min(1), self.cut[:-1]) if c else np.zeros((0, 3))

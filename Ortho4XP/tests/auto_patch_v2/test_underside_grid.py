@@ -36,7 +36,7 @@ def model(path, *slabs, lod=None):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
-def areas(tmp_path, rows, ground=None, **models):
+def areas(tmp_path, rows, ground=None, dem=None, **models):
     for name, slabs in models.items():
         model(tmp_path / f"{name}.obj", *slabs)
     names = list(models)
@@ -45,7 +45,7 @@ def areas(tmp_path, rows, ground=None, **models):
         f"OBJECT_AGL {names.index(n)} {e} {no} {over} 0" for n, e, no, over in rows])
     ground = ground or Ground("", "", "", (), {}, outlines=())
     return ground, undersides_of(str(tmp_path), {"a": dump}, ground,
-                                 lambda lon, lat: (lon, lat), 5.0)
+                                 lambda lon, lat: (lon, lat), 5.0, dem=dem)
 
 
 HALL = [(0, 0, 40, 20, 8.0, "walls")]
@@ -80,15 +80,19 @@ def test_a_hall_stands_on_a_pad_and_a_deck_joins_nothing(tmp_path):
     assert min(s.z2[0] for s in with_pads(g, got, Hill()).limits()) == pytest.approx(106.0)
 
 
-def test_a_roof_is_near_our_ground_place_by_place(tmp_path):
+@pytest.mark.parametrize("stated,free", [(False, 1), (True, 0)])
+def test_a_roof_is_near_our_ground_place_by_place(tmp_path, stated, free):
     """Two roofs of one model at one height, the bank under the east one alone:
-    our ground stays under that one and is free under the other."""
+    our ground stays under that one and, where the pack has no file, is free
+    under the other."""
     class Bank:
         def z_many(self, x, y):
             return np.where(np.asarray(x) > 50.0, 104.0, 100.0)
     g, got = areas(tmp_path, [("roofs", 0, 0, None)],
+                   ground=Ground("", "", "", (), {}, outlines=(), stated=stated), dem=Bank(),
                    roofs=[(0, 0, 20, 10, 4.0), (80, 0, 100, 10, 4.0)])
-    assert [s.polygon.bounds[0] > 70.0 for s in with_pads(g, got, Bank()).limits()] == [True]
+    kept = [s.polygon.bounds[0] > 70.0 for s in with_pads(g, got, Bank()).limits()]
+    assert sorted(kept) == [False] * (1 - free) + [True]
 
 
 def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_path):

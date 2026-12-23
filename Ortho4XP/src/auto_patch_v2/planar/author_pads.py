@@ -72,7 +72,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
              for s in g.of("wall") for ln in line_parts(s.line.difference(no_wall))
              if ln.length > 2.0 * _SAME_M for xy in [shapely.get_coordinates(ln)]]
     g = _dc.replace(g, shapes=(*(s for s in g.shapes if s.kind != "wall"), *walls))
-    along = unary_union([s.line for s in walls]).buffer(2.0 * _SAME_M)
+    along = unary_union([s.line for s in (*walls, *g.of("step"))]).buffer(2.0 * _SAME_M)
     at = {k: q.difference(along) for k, q in at.items()}
     met: list[Shape] = []
     for meets, ground in at.items():

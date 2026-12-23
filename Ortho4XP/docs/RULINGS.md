@@ -11962,3 +11962,9 @@ RULE. (1) Each anchor is compared with the survey where it touches the pavement;
 Owner, 2026-12-23T19:17Z, on the dark pavement south of the west-end taxiways at KPHX (33.4384, -112.0277): "There's a taxiway edge line that appears to keep aircraft on the concrete now, but this looks like if was formerly part of the hold bay area so is graded as part of the apron. I would say keep it apron out to the service road running along it's edge, then there's a dirt median and sky harbor blvd".
 
 RULE. Pavement continuous with a taxiway or apron and at its level is graded as apron, whether or not aircraft are kept off it today, out to the road that bounds it.
+
+## 2026-12-23p — OWNER: A BRIDGE WITH A WALL OR STRUCTURE BELOW IT IS CUT TO THAT STRUCTURE; THE BANKED CUT IS FOR A DECK ALONE (sharpens 2026-12-23g)
+
+Owner (Noah), verbatim, 2026-12-23T20:53Z: "Also refine our bridge cut logic, it has to take into account bridge objects with support structures. If we're building our own 3D model bridge deck, or if the pack only supplies a deck, then our banked cut is good, but if the bridge has a wall or structure below it, we have to see and grade to that."
+
+RULE. Our own deck, or a pack bridge that is only a deck: the banked cut. A pack bridge with walls or supports: the ground follows that structure, at its foot below and flush at each wall, and no bank runs over it.

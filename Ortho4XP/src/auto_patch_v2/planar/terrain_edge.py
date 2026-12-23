@@ -367,35 +367,18 @@ def _bare_run(xy: np.ndarray, nrm: np.ndarray, far: float, paved: STRtree) -> np
     return out
 
 
-def _pavement_width(xy: np.ndarray, nrm: np.ndarray, cap: float, paved: STRtree) -> list[float]:
-    """The pavement cross-section inward from each station."""
-    out = []
-    for p, n in zip(xy, nrm, strict=True):
-        ray = LineString([p - 0.05 * n, p - cap * n])
-        body = unary_union([paved.geometries[j] for j in paved.query(ray, predicate="intersects")])
-        for g in shapely.get_parts(ray.intersection(body)):
-            if g.length > 0.0 and g.distance(shapely.points(p)) < 0.1:
-                out.append(float(g.length) + 0.05)
-                break
-    return out
-
-
 def _bank_runs(start: np.ndarray, sign: np.ndarray, xy: np.ndarray, who: np.ndarray,
                step: float, run_m: float) -> list[tuple[int, int]]:
     """The station runs ``[i, j)`` one bank follows for ``run_m``: neighbour
     stations on one ring, the same way up or down, the start line moving no
     more than a step between them."""
-    runs, i, n = [], 0, len(start)
-    while i < n:
-        j = i + 1
-        while start[i] >= 0.0 and j < n and start[j] >= 0.0 and who[j] == who[i] \
-                and sign[j] == sign[i] and abs(start[j] - start[j - 1]) <= step \
-                and math.dist(xy[j], xy[j - 1]) <= 2.0 * step:
-            j += 1
-        if start[i] >= 0.0 and (j - i) * step >= run_m:
-            runs.append((i, j))
-        i = j
-    return runs
+    on = start >= 0.0
+    same = (on[1:] & on[:-1] & (who[1:] == who[:-1]) & (sign[1:] == sign[:-1])
+            & (np.abs(np.diff(start)) <= step)
+            & (np.hypot(*np.diff(xy, axis=0).T) <= 2.0 * step))
+    return [(int(r[0]), int(r[-1]) + 1)
+            for r in np.split(np.arange(len(start)), np.flatnonzero(~same) + 1)
+            if len(r) and on[r[0]] and len(r) * step >= run_m]
 
 
 def taxi_banks(pavement, letter: str | None, paved: STRtree, survey, law: Law) -> list[TaxiBank]:
@@ -427,11 +410,12 @@ def taxi_banks(pavement, letter: str | None, paved: STRtree, survey, law: Law) -
     start = np.where(hit.any(axis=1), offs[first], -1.0)
     sign = np.sign(past[np.arange(len(first)), first])
     out: list[TaxiBank] = []
-    cap = section_cap_m(law)
     edges = STRtree(shapely.linestrings(_segment_ends(pavement)))
     for i, j in _bank_runs(start, sign, xy, who, step, float(d.edge_bank_run_m)):
         p, q = xy[i:j], nrm[i:j]
-        shown = shown_letter(law, _pavement_width(p, q, cap, paved))
+        rim = LineString(p - 0.05 * q)
+        shown = shown_letter(law, rim, unary_union(paved.geometries[paved.query(
+            rim, "dwithin", distance=section_cap_m(law))]))
         floor = None if shown is None else zone_edge_offset_m(law, "junction", None, shown)
         if floor is None or floor >= reach:
             continue

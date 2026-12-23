@@ -879,6 +879,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     if ground is not None:
         buildings = _authored.buildings(ground, buildings)
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
+    if any(e.size_source == "global" or e.kind == "taxiway" for e in apt.taxi_edges):
+        pack = _dc.replace(pack, taxi_size_stamp=_borrow.size_stamp(
+            inputs.xplane_root, icao, sel.apt_dat_path))
     airport = Airport(
         icao, apt.name, frame, apt.elevation_ft * _apt.FT_TO_M,
         tuple(runways), pavements, lines, taxi_nodes, taxi_edges, routes,

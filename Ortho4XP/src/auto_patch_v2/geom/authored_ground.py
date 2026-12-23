@@ -702,8 +702,27 @@ class Ground:
     def on_road(self, s: Shape) -> bool:
         """Whether ``s`` is a road's surface, a cut's or a bank's, no level an
         aircraft stands on: its edge holds no airside pavement (owner RULINGS
-        2026-12-23d to 23f; no height is compared)."""
-        return s.n in self.roads if s.n in self.added else s.cls in _ROAD_CLASSES
+        2026-12-23d to 23f; no height is compared).  Not what a taxiway's bridge
+        comes down on, whatever its slope, nor what goes on from it alike:
+        aircraft roll over it (KDFW: the bridges end on sloped lots of his)."""
+        return s.n in self.roads if s.n in self.added else (
+            s.cls in _ROAD_CLASSES and not any(
+                (s.structure, s.cls) == (q.structure, q.cls) and
+                s.polygon.dwithin(q.polygon, NEAR_M) for _e, q, *_z in self.at_ends))
+
+    @_ft.cached_property
+    def at_ends(self) -> list[tuple]:
+        """``(bridge end, his ground along most of it just outside, the deck's
+        height there, his)`` (contract C4)."""
+        out = []
+        for e in self.bridge_ends:
+            xy = np.array(e.pts) + 2.0 * NEAR_M * outward(e.pts, e.low)
+            for s in self.ground():
+                on = shapely.contains_xy(s.polygon, *xy.T) if s.n not in self.added else np.zeros(1)
+                if on.mean() > 0.5:
+                    out.append((e, s, *(float(np.median(q.at(p[on])))
+                                        for q, p in ((e, np.array(e.pts)), (s, xy)))))
+        return out
 
     def unstated(self) -> dict[int, float]:
         """The structures with no height of his at all: no ground of the file,

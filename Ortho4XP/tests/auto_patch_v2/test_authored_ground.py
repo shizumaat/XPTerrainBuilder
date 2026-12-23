@@ -338,6 +338,21 @@ def test_a_bridge_keeps_his_difference_to_his_ground_where_that_is_legal(budget,
     assert slack < 1e-5 and of == pytest.approx({1: 0.3, 2: want}, abs=0.06)
 
 
+def test_what_a_taxiway_bridge_comes_down_on_is_no_road():
+    """KDFW: the taxiway runs over his sloped lot, in two pieces, onto the
+    bridge; the lot beside the way is a road's as before."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+
+    def lot(n, x):
+        return Shape("floor", 1, n, ((x, 0.0), (x + 9.0, 0.0), (x + 9.0, 50.0), (x, 50.0)),
+                     (95.0,) * 4, cls="sloped lot")
+    end = Shape("bridge end", 2, 9, ((0.0, 10.0), (0.0, 40.0)), (95.05, 95.05), low="left")
+    lots = [lot(0, 0.0), lot(1, 9.0), lot(2, 60.0)]
+    g = Ground("", "", "", tuple(lots), {}, bridge_ends=(end,))
+    assert [g.on_road(s) for s in lots] == [False, False, True]
+    assert all(map(dataclasses.replace(g, bridge_ends=()).on_road, lots))
+
+
 def _stub(lon: float, ring: int, node: int, end: float) -> str:
     """A 40 m wide taxiway north from the runway to latitude ``end``."""
     w = 20.0 / 109639.0

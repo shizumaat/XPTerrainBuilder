@@ -228,7 +228,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
             pts += [(-1, e.structure, z, e.line.length, 0.0, 0.0, rank(e), *xy, e.n)
                     for e, z, xy in zip((s, o), (a, b), way.coords, strict=True)]
     flush = float(law.tables.structures.bridge.deck_flush_m)
-    for e, s, z, h in _own_at_ends(ref.authored_ground):
+    for e, s, z, h in ref.authored_ground.at_ends:
         rows.append((len(pts), len(pts) + 1, -1, 0.0, flush))
         pts += [(-1, k, a, e.line.length, 0.0, 0.0, r, *e.line.centroid.coords[0], e.n)
                 for k, a, r in ((e.structure, z, 2), (s.structure, h, 3))]
@@ -261,20 +261,6 @@ def _beside(g: Ground) -> dict[int, int]:
     met = [(e.structure, s.structure, s.polygon.area) for e in g.bridge_ends for s in his
            if s.structure != e.structure and e.line.dwithin(s.polygon, 2.0 * NEAR_M)]
     return {k: s for k, s, _m2 in sorted(met, key=lambda q: q[2])}
-
-
-def _own_at_ends(g: Ground) -> list[tuple]:
-    """``(bridge end, his ground along most of it just outside, the deck's
-    height there, his)`` (contract C4)."""
-    out = []
-    for e in g.bridge_ends:
-        xy = np.array(e.pts) + 2.0 * NEAR_M * outward(e.pts, e.low)
-        for s in g.ground():
-            on = shapely.contains_xy(s.polygon, *xy.T) if s.n not in g.added else np.zeros(1)
-            if on.mean() > 0.5:
-                out.append((e, s, *(float(np.median(q.at(p[on])))
-                                    for q, p in ((e, np.array(e.pts)), (s, xy)))))
-    return out
 
 
 def _pavement(ref: PlanarMap, law: Law) -> tuple[_t.Any, _t.Callable[[int], "float | None"]]:
@@ -650,7 +636,10 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
     models alone: where they stand, his ground there or their lowest point.
     What meets the airside stands where it does most: ground of his a storey
-    under that is not read (his road and garage floors under a terminal's apron).
+    under that is not read (his road and garage floors under a terminal's apron);
+    where its airside contacts agree with each other they alone are read (the
+    touch points set the height: MEASURED KDFW, a pad 319 m along the apron was
+    left 3.8 m under it for the drop at its far side).
     A bridge: where its ends meet the survey (:func:`_ends_terrain`).
     The spread is infinite where nothing could be read."""
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
@@ -661,6 +650,16 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
         if s.z and not s.derived:
             by.setdefault(s.structure, []).append(s)
     out = {}
+
+    def read(lines) -> tuple[float, float]:
+        off = [np.zeros(0)]
+        for s, geom in lines:
+            for ln in shapely.get_parts(geom):
+                n = max(1, int(math.ceil(ln.length / step)))
+                xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
+                                                            normalized=True))
+                off.append(_dem(airport, xy[:, 0], xy[:, 1]) - s.at(xy))
+        return _middle(np.concatenate(off))
     for k, shapes in by.items():
         rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
             [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
@@ -671,6 +670,9 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
                  and s.cls != "cut"]
         met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets == "airside"]
         if met:
+            out[k] = read(met)
+            if out[k][1] <= pad_floor:
+                continue
             low = min(max(met, key=lambda m: m[1].length)[0].z) - storey_m(law)
             lines = [(s, ln) for s, ln in lines if max(s.z) > low]
         lines = [*lines, *met]
@@ -679,15 +681,7 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
                 break
             lines = [(s, s.polygon.boundary if pick == "floor" else s.line)
                      for s in shapes if s.kind == pick]
-        off = []
-        for s, geom in lines:
-            for ln in shapely.get_parts(geom):
-                n = max(1, int(math.ceil(ln.length / step)))
-                xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
-                                                            normalized=True))
-                off.append(_dem(airport, xy[:, 0], xy[:, 1]) - s.at(xy))
-        d = np.concatenate(off) if off else np.zeros(0)
-        out[k] = _middle(d)
+        out[k] = read(lines)
     feet: dict[int, list] = {}
     for p in g.placed:
         if p.group not in out and not p.over > pad_floor:
@@ -711,12 +705,11 @@ def _ends_terrain(ends: _t.Sequence, law: Law, airport: Airport) -> tuple[float,
     no steeper than a taxiway can come down to from the survey anywhere outside
     the end, as far out as the bridge is long -- at its edge the survey dips into
     the cut it spans (MEASURED KDFW: 3 m)."""
-    from ..airport.agp_deck_ends import end_ground
     cap = role_cap(law, "primary_parallel").longitudinal
     mid = np.array([np.mean(e.pts, axis=0) for e in ends])
-    far = np.arange(0.0, float(np.hypot(*(mid[:, None] - mid).T).max()) + _END_STEP_M, _END_STEP_M)
-    return _middle(np.array([np.nanmax([end_ground(
-        e.pts, outward(e.pts, e.low), airport.dem, d) - cap * d for d in far]) - np.mean(e.z)
+    far = np.arange(0.0, float(hypot_array(*(mid[:, None] - mid).T).max()) + _END_STEP_M, _END_STEP_M)
+    return _middle(np.array([np.nanmax([np.nanmedian(_dem(airport, *(
+        np.array(e.pts) + d * outward(e.pts, e.low)).T)) - cap * d for d in far]) - np.mean(e.z)
         for e in ends]))
 
 

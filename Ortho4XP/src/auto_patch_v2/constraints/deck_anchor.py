@@ -74,10 +74,10 @@ from ..geom.trend import trend_of
 from ..law import Law
 from ..law.tables import role_cap, runway_vertical_curve_bound
 from ..model.airport import Airport
-from ..model.constraints import Linear, Pin, Row, Source
+from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap
 from ..model.stage_one import full_map
-from ..model.structures import AUTHORED_CONTACT, AUTHORED_MARK, DeckAnchor
+from ..model.structures import DeckAnchor
 from .deck_lines import cut_faces
 from .geometry import project_to_chain
 from .precedence import view
@@ -524,21 +524,20 @@ def _crossing_pins(pm: PlanarMap, law: Law, airport: Airport) -> list:
 
 def deck_anchor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
     """One hard ``Pin`` per anchored end line (module doc); per STATION of a
-    deck over water (``absolute``), less the runway's own end pin there."""
+    deck over water and of a contact of the pack's own ground (``absolute``), less
+    the runway's own end pin and the tile seam's there.  A pin leaves the problem
+    before the solve, as a threshold's does: nothing prices it."""
     from .runway_profile import threshold_pins
+    from .seams import seam_pin_z
     ans = [a for a in getattr(planar, "deck_anchors", ()) or () if a.pinned]
-    ends = threshold_pins(planar, law, airport) if any(a.absolute for a in ans) else {}
+    ends = {**threshold_pins(planar, law, airport), **seam_pin_z(planar, law, airport)
+            } if any(a.absolute for a in ans) else {}
     rows: list[Row] = []
     for a in ans:
-        mine = a.object_id.startswith(AUTHORED_MARK)
-        src = Source(GEN, AUTHORED_CONTACT if mine else YIELD_RULING if a.yielding else RULING,
+        src = Source(GEN, YIELD_RULING if a.yielding else RULING,
                      (a.object_id, f"end:{a.end}", a.family))
         for v in [s for s in a.stations if s not in ends] if a.absolute else (a.v,):
-            z = _level_at(a, v)
-            # two one-sided rows: an equality is a priced target (``solve.rows``),
-            # a one-sided law row is what the hard set holds
-            rows += ([Linear(((v, 1.0),), None, z, src), Linear(((v, 1.0),), z, None, src)]
-                     if mine else [Pin(v, z, src)])
+            rows.append(Pin(v, _level_at(a, v), src))
     return rows
 
 

@@ -489,6 +489,13 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         inside = own.contains(pt)
         if stands and not inside and not dug[i]:
             continue
+        ring_of = next((r for r in rings if r[0].contains(pt)), None)
+        if stands and ring_of is None and any(
+                not 0.0 <= s_ <= 1.0 and 0.0 <= t_ <= 1.0
+                for s_, t_ in (r[1].st(*vx.xy) for r in rings)):
+            # straight past an end is what the deck lands on, also where the road
+            # under it runs askew (MEASURED KDFW 06: his pads there cut 6 m)
+            continue
         if not inside and pack_tn is not None and pack_tn.contains(pt):
             continue            # a pack deck's own cut keeps its floor (19s (4))
         refs = [str(pm.faces[f].ref) for f in vx.incident_faces]
@@ -513,7 +520,6 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             _road_landing(road_ends, vx.xy, bank, landing) if road_ends else -math.inf)
         if not (mine or cut < g - _UNDER_M or land > cut + _UNDER_M or flat is not None):
             continue
-        ring_of = next((r for r in rings if r[0].contains(pt)), None)
         if ring_of is not None:
             # UNDER THE DECK THE FLOOR RULE IS ABSOLUTE (owner 2026-11-20T00:30Z):
             # on the floor its deck's floor; off it the abutment's embankment

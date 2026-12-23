@@ -331,3 +331,22 @@ def test_a_path_running_west_in_several_pieces_levels_both_its_ramps():
     for x in (-60.0, 60.0):
         v = [k for k, vx in pm.vertices.items() if vx.xy == (x, 0.0)][0]
         assert v in got and got[v] < 173.0 - 0.5          # on the ramp, cut
+
+
+def test_an_authors_skewed_deck_runs_between_his_end_lines_and_keeps_what_it_lands_on():
+    """KDFW 05 and 06: the ring's rectangle took a side for an end, and the
+    floor of a road running askew ran on under the pads past the end."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.geom.deck_frame import deck_frame
+    from auto_patch_v2.law import Law
+    d = dataclasses.replace(_deck(), datum=(173.0, 1), seats_a=((-40.0, -10.0), (0.0, -10.0)),
+                            seats_b=((0.0, 10.0), (40.0, 10.0)),
+                            ring=((-40.0, -10.0), (0.0, -10.0), (40.0, 10.0), (0.0, 10.0)))
+    assert deck_frame(d) == ((-40.0, -10.0), (40.0, 20.0), (40.0, 0.0))
+    pm, air = _pm()
+    v = next(v for v, vx in pm.vertices.items() if vx.xy == (0.0, 24.0))     # past end B
+    run = lambda stands: carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air - {v},  # noqa: E731
+                                      {k: 173.0 for k in air}, {}, Law.load(), (), stands)[0]
+    assert v in run({}) and v not in run({v: 173.0})

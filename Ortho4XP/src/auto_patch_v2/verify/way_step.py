@@ -33,7 +33,7 @@ _STEP_M = 1.0
 _TRACK_M = 20.0
 
 
-def _profiles(pm, z, airport) -> _t.Iterator[tuple[str, _t.Any, np.ndarray, np.ndarray]]:
+def _profiles(pm, z, airport, law) -> _t.Iterator[tuple[str, _t.Any, np.ndarray, np.ndarray]]:
     """``(kind, way, xy, z)`` along every mapped at-grade way, ``z`` nan off
     the patch."""
     import shapely
@@ -42,6 +42,7 @@ def _profiles(pm, z, airport) -> _t.Iterator[tuple[str, _t.Any, np.ndarray, np.n
     from ..classify.pad_cut_corridor import is_covered
     from ..classify.rules import load_rules
     from ..geom.triangulate import surface_at
+    from ..planar.grade_separation import mapped_level
     rules = load_rules().osm_roads
     ways = [(kind, w, ln) for kind, got in (
         ("road", [r for r in road_ways(airport.osm_ways)
@@ -54,6 +55,14 @@ def _profiles(pm, z, airport) -> _t.Iterator[tuple[str, _t.Any, np.ndarray, np.n
         ln, np.linspace(0.0, ln.length, max(2, int(round(ln.length / _STEP_M)) + 1))))
         for _k, _w, ln in ways]
     zs = surface_at(pm, z, *np.concatenate(at).T)[0]
+    # a road mapped over the ground runs on the road the pack draws there
+    ground = getattr(pm, "authored_ground", None)
+    drawn = shapely.union_all([s.polygon for s in ground.limits()]) if ground else None
+    if drawn is not None and not drawn.is_empty:
+        shapely.prepare(drawn)
+        over = np.repeat([mapped_level(w.tags, law) > 0 for _k, w, _ln in ways],
+                         [len(a) for a in at])
+        zs = np.where(over & shapely.contains_xy(drawn, *np.concatenate(at).T), np.nan, zs)
     for (kind, w, _ln), xy, h in zip(ways, at, np.split(zs, np.cumsum([len(a) for a in at])[:-1]),
                                      strict=True):
         yield kind, w, xy, h
@@ -71,7 +80,7 @@ def read_ways(pm, z, airport, law) -> tuple[list[dict], dict]:
     to_ll = airport.frame.transformers()[1]
     out: dict[tuple, dict] = {}
     rail = {"metres": 0, "over_aim_m": 0, "over_cap_m": 0, "worst": 0.0}
-    for kind, w, xy, h in _profiles(pm, z, airport):
+    for kind, w, xy, h in _profiles(pm, z, airport, law):
         if kind == "rail":
             _track(rail, xy, h, float(tn.rail_ramp_grade), caps["rail"], to_ll)
         d = np.diff(h)

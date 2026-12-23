@@ -11,13 +11,17 @@ door, never ground lying under it) -- at least ``level_min_m2`` in plan
 and touching the airside (``unit_underside._routed_pavement``) within
 :data:`TOUCH_M`.  Its POCKET is the convex hull of the part and the
 door-level parts of its group touching it, on the airside, outside every
-part of the group; a pocket under ``level_min_m2`` is none.
+part of the group; a pocket under ``level_min_m2`` is none.  And the part
+ENCLOSES it: it is less ground than the pocket (a wall, never a floor whose
+hull reaches out over open apron) and stands along one side of it at least
+(:data:`_SIDE`).  MEASURED CYYZ (2026-12-23): the lower floors of Terminal 1,
+429,030 and 483,951 m2, and a sheet along 9 % of its hull "enclosed" the open
+apron at 43.682999,-79.61535, which rose 0.5 m to no door.
 
 Data only: no levels are read here (the rise reads stage 1's).  Measured
 on the registered captures (lane lldspB census): LDSP g61 12,249 m2 (9,042
-inside the owner's outline of 11,588 m2 of airside); KATL, CYYZ and KMCI
-hold a pocket whose apron already meets the door (median gap 0.17-0.27 m,
-under ``floor_split_m``: the rise leaves it); BIKF, KEGE, OMDB, LGAV,
+inside the owner's outline of 11,588 m2 of airside); KATL's parts stand
+along 0-9 % of theirs; BIKF, KEGE, OMDB, LGAV,
 HECA, EGLL, PHLI, KIAH, KPHX, KDEN, KMCO, KMSO hold none.
 """
 from __future__ import annotations
@@ -35,6 +39,8 @@ __all__ = ["TOUCH_M", "walled_aprons", "rising_aprons"]
 #: a part touches the airside / another part within this plan distance
 #: (the contact band group records read, ``group_record`` TOUCH)
 TOUCH_M = 1.0
+#: a wall stands along a side of what it encloses: of the pocket's boundary
+_SIDE = 0.25
 
 
 @_dc.dataclass(frozen=True)
@@ -89,8 +95,8 @@ def _rises(wa: _WalledApron, rec: _t.Any, dem: _t.Any, law: Law) -> bool:
     """THE PRE-SOLVE GATE, read by the cut and the rise alike: the group
     record's estimated door level (``z0_est`` + the door ``y``) over the
     DEM median across the pocket by more than ``floor_split_m``.  Measured
-    on the registered captures: LDSP 2.48 m; KATL 0.30, CYYZ 0.19, KMCI
-    0.29 (their pockets meet the door; nothing is cut or raised)."""
+    on the registered captures: LDSP 2.48 m; KMCI 0.29 (its pocket meets
+    the door; nothing is cut or raised)."""
     import numpy as np
     import shapely
     if rec is None or rec.z0_est is None or dem is None:
@@ -154,6 +160,7 @@ def _pockets(parts: _t.Sequence, y: float, air: _t.Any, law: Law) -> list:
         door = [h for q, h in parts if q is not p and float(q.base_y) >= y - split
                 and g.distance(h) <= TOUCH_M]
         a = unary_union([g, *door]).convex_hull.intersection(air).difference(every)
-        if a.area >= _min_m2(law):
+        if a.area >= _min_m2(law) and g.area < a.area and a.boundary.intersection(
+                g.buffer(TOUCH_M)).length >= _SIDE * a.length:
             got.append((a, walls, int(p.pid)))
     return got

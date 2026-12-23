@@ -26,6 +26,12 @@ def deck_frame(db) -> "tuple[tuple, tuple, tuple] | None":
     from shapely.geometry import MultiPoint, Point, Polygon
     if len(getattr(db, "ring", ()) or ()) < 3:
         return None
+    if getattr(db, "datum", ()) and min(len(db.seats_a), len(db.seats_b)) > 1:
+        # an author's: from his one end line to his other, however skewed
+        # (MEASURED KDFW 05 and 06: the rectangle took a side for an end)
+        a, b = db.seats_a, db.seats_b
+        (ax, ay), (bx, by) = (((q[0][0] + q[-1][0]) / 2, (q[0][1] + q[-1][1]) / 2) for q in (a, b))
+        return (a[0], (bx - ax, by - ay), (a[-1][0] - a[0][0], a[-1][1] - a[0][1]))
     poly = Polygon(db.ring).buffer(0.0).simplify(0.05)
     if poly.is_empty or poly.geom_type != "Polygon":
         return None

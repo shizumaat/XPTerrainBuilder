@@ -388,7 +388,10 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     ``air``: the airside vertices; ``values``: their stage-2 levels (and
     the join's); ``fixed``: the vertices already fixed (never re-levelled);
     ``stands``: the level of the ground a pack ships, at its vertices, the ground
-    the cut is made in where the survey is not."""
+    the cut is made in where the survey is not; beside it a ramp that has met
+    the ground of its way is over, and the way joins his ground by its grade
+    (MEASURED KPHX taxiway R: its floor, run on 60 m, raised the roads there
+    2.8 m over the ground they join)."""
     from shapely.geometry import Point
     from shapely.ops import unary_union
     from shapely.prepared import prep
@@ -431,6 +434,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     # ramp's floor held 15 m of the ramp flat, then 14.6 %)
     on_ground = np.full(len(vids), -np.inf)
     t = np.full(len(vids), np.inf)
+    dug = np.zeros(len(vids), dtype=bool)
     for p_, frame, s, z, (lo, hi) in profs:
         # every point of the path, both ends (a path may run either way:
         # KPHX 1.0.565 ``-4247`` ran west, and the bounds of its segment
@@ -451,7 +455,10 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         deeper = on & (fz < on_floor[m])
         on_ground[m] = np.where(deeper, np.interp(sv, s, _path_stations(p_)[1]), on_ground[m])
         on_floor[m] = np.where(on, np.minimum(on_floor[m], fz), on_floor[m])
-        t[m] = np.minimum(t[m], lateral(fz, nv, lo_, hi_, bank))
+        side = lateral(fz, nv, lo_, hi_, bank)
+        dug[m] = np.where(side < t[m], np.interp(sv, s, _path_stations(p_)[1]) > fz + _UNDER_M,
+                          dug[m])
+        t[m] = np.minimum(t[m], side)
     floor_v = np.isfinite(on_floor)
     t = np.where(floor_v, on_floor, t)
     gen_tn, pack_tn = _tunnel_regions(pm, {d.object_id for d in decks
@@ -473,6 +480,8 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)
+        if stands and not inside and not dug[i]:
+            continue
         if not inside and pack_tn is not None and pack_tn.contains(pt):
             continue            # a pack deck's own cut keeps its floor (19s (4))
         refs = [str(pm.faces[f].ref) for f in vx.incident_faces]

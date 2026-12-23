@@ -60,6 +60,9 @@ from ..model.structures import is_carved
 
 __all__ = ["deck_carve"]
 
+#: the wall under the end of a deck on supports: from the pavement's crest to
+#: the floor at their foot in one step of the map
+ABUTMENT_M = 1.5
 #: the surveyed ground is read along a path this often (m)
 STEP_M = 2.0
 #: the cut's cells are noded along their edges this often (m)
@@ -374,7 +377,9 @@ def _deck_paths(db, decks, airport, law, lines=None, tree=None, main=None) -> De
             lo, hi = min(lo, float(n.min()) - w), max(hi, float(n.max()) + w)
     if db.feet:
         _s, n = frame.project_signed(*zip(*db.feet, strict=True))
-        lo, hi = min(lo, float(n.min())), max(hi, float(n.max()))
+        # ... short of the end lines, whose crest is the pavement's
+        lo = min(lo, max(float(n.min()), span[0] + ABUTMENT_M))
+        hi = max(hi, min(float(n.max()), span[1] - ABUTMENT_M))
     cp = _path(way, kind, max(-lo, hi), clearance, cap, rate, path, decks, past, airport,
                span, (lo, hi))
     own = [(a, b) for a, b, oid in cp.stretches if oid == db.object_id]
@@ -492,6 +497,7 @@ def _path_cells(p: CarvePath, decks_by_id, law, airport, owner: str = "") -> tup
     fz = min(f for _a, _b, f in st)
     lo, hi = floor_band(p, None if own is None else float(own.deck_z) - fz, law)
     left, right, fl, fr, idx = [], [], [], [], []
+    shipped = getattr(airport, "authored_ground", None)
     at = [frame.at(float(sk)) for sk in s]
     side = [g for g, _who in _ground(airport, [
         (x - uy * off, y + ux * off) for (x, y), (ux, uy) in at for off in (hi + 4.0, lo - 4.0)],
@@ -500,7 +506,8 @@ def _path_cells(p: CarvePath, decks_by_id, law, airport, owner: str = "") -> tup
         (x, y), (ux, uy) = at[k]
         nx, ny = -uy, ux
         depth = max([0.0] + [g - float(z[k]) for g in (r[k], *side[2 * k:2 * k + 2]) if g == g])
-        if depth > 0.05 or any(a - 4.0 <= sk <= b + 4.0 for a, b, _z in st):
+        # (beside the ground a pack ships the ramp ends where its way meets it)
+        if (depth if shipped is None else r[k] - float(z[k])) > 0.05 or any(a - 4.0 <= sk <= b + 4.0 for a, b, _z in st):
             idx.append(k)
         w = depth / bank + 1.0
         left.append((x + nx * (hi + w), y + ny * (hi + w)))

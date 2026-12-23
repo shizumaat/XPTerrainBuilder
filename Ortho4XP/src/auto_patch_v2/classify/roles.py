@@ -987,7 +987,14 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stats["fence_split_faces"] = rejoin_unsplit(final, fence_cut, {**storey_cuts, **access_cuts})
     laps.section("reachability")
     # ── 19ag: pavement aircraft cannot reach is groundside (#808) ───
-    from .reachability import unreachable_aprons
+    from .car_lot import structures
+    from .reachability import Bounds, unreachable_aprons
+    bounds = Bounds(road_lines, [c.line for c in ev.road_chains if c.aisle],
+                    [p for _i, p in ev.parking_polys],
+                    polygon_parts(unary_union([p for _r, p in ev.pads] + [
+                        structures(airport), *(getattr(getattr(
+                            airport, "authored_ground", None), "outlines", None) or ())])),
+                    [ln.buffer(rules.cells.on_tol_m) for _i, ln in fences])
     stats.update(unreachable_aprons(final, [p for _rw, p in ev.runway_polys], law,
                                     rules, [s.xy for s in airport.startups],
                                     helipads=helipad_rings(airport), slice_beyond=True,
@@ -995,7 +1002,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                                            if c.side == "airside" and c.role != "building"],
                                     letters=[c.code_letter for c in cells
                                              if c.role in TAXI_FAMILY],
-                                    ground=aircraft_ground(airport, law)))
+                                    ground=aircraft_ground(airport, law), bounds=bounds,
+                                    surface=OwnGround(airport, law)))
     # ── the taxiway letter where the 1202 route states none: the chains
     # were lettered by ``build_evidence``; a face no
     # lettered chain reaches takes its lettered neighbours' (master

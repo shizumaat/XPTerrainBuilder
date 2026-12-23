@@ -122,7 +122,7 @@ def seated_cars(airport, rules: Rules) -> np.ndarray:
     return _seated(airport, rules.car_lots)[0]
 
 
-def _structures(airport) -> Polygon:
+def structures(airport) -> Polygon:
     """Every building footprint the airport reads (a pad or not): a car
     inside one is in a garage or a showroom, and no lot covers one."""
     rings = []
@@ -142,7 +142,7 @@ def _counted_cars(airport, polys, law: Law, cfg, stats) -> np.ndarray:
     stats["cars_raised"] = placed - len(cars)
     if len(cars) < cfg.min_cars:
         return cars[:0]
-    held = unary_union([p for _c, p in polys] + [_structures(airport)])
+    held = unary_union([p for _c, p in polys] + [structures(airport)])
     road_roles = set(road_family_roles(law)) - set(LOT_ROLES)
     roads = unary_union([p for c, p in polys if c.role in road_roles] or [Polygon()])
     on_held = shapely.contains_xy(held, cars[:, 0], cars[:, 1]) if not held.is_empty \
@@ -187,7 +187,7 @@ def _lot_plan(airport, cells: _t.Sequence, law: Law, rules: Rules
     # pad's rim puts the pad's columns in the lot's rows, and the pad and the
     # apron it stands on move (MEASURED KBNA replay, welded by the touch
     # witness: 123 pad nodes up to 1.28 m, apron nodes 0.46 m)
-    held = unary_union([standing_keep_off(cells, law), _structures(airport)])
+    held = unary_union([standing_keep_off(cells, law), structures(airport)])
     out = []
     for part, cars in _car_parts(core.difference(held), free[counted], rules, law, held):
         out.append((part, cars))

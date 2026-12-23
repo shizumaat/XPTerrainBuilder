@@ -36,9 +36,10 @@ from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, StoodWall, Tie
 from ..geom.place_matrix import anchor_at, place
+from ..geom.union_find import find_root
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from . import outline_nodes as _on
-from .contact import _point_tri_dist2_rows, _UnionFind
+from .contact import _point_tri_dist2_rows
 from .dsf_rows import placement_rows
 from .line_object import is_line_shaped
 from .obj8 import parse_obj8, solid_components, stand_in
@@ -349,10 +350,10 @@ def _largest(lo: np.ndarray, hi: np.ndarray) -> tuple[float, float]:
     i, j = shapely.STRtree(shapely.box(lo[:, 0] - e, lo[:, 2] - e, hi[:, 0] + e, hi[:, 2] + e)
                            ).query(shapely.box(lo[:, 0], lo[:, 2], hi[:, 0], hi[:, 2]))
     ok = (i < j) & (lo[i, 1] <= hi[j, 1] + e) & (lo[j, 1] <= hi[i, 1] + e)
-    one = _UnionFind(len(lo))
+    one = list(range(len(lo)))
     for a, b in zip(i[ok].tolist(), j[ok].tolist(), strict=True):
-        one.union(a, b)
-    of = np.unique([one.find(k) for k in range(len(lo))], return_inverse=True)[1].ravel()
+        one[find_root(one, a)] = find_root(one, b)
+    of = np.unique([find_root(one, k) for k in range(len(lo))], return_inverse=True)[1].ravel()
     low, top = np.full((of.max() + 1, 3), np.inf), np.full((of.max() + 1, 3), -np.inf)
     np.minimum.at(low, of, lo)
     np.maximum.at(top, of, hi)
@@ -557,20 +558,20 @@ class _Heights:
         ``fits`` the pairs drawn as one that say so, ``loops`` those whose
         heights he states otherwise."""
         lost = sorted(k for k in self.beside if np.isnan(self.z[k]))
-        one, own = _UnionFind(len(self.z)), {k: float(self.z[k]) for k in self.beside}
+        one, own = list(range(len(self.z))), {k: float(self.z[k]) for k in self.beside}
         fits, loops = [], []
         for a, b in self._drawn():
-            p, q = one.find(a), one.find(b)
+            p, q = find_root(one, a), find_root(one, b)
             d = own[q] - own[p]
             if p == q or abs(d) > STEP_M:
                 loops += [(a, b, round(d, 3))] if p != q else []
                 continue
-            one.union(a, b)
-            own[one.find(a)] = own[q] if np.isnan(own[p]) else own[p]
+            one[find_root(one, a)] = find_root(one, b)
+            own[find_root(one, a)] = own[q] if np.isnan(own[p]) else own[p]
             fits.append((a, b))
         sets: dict[int, list[int]] = {}
         for k in lost:
-            sets.setdefault(one.find(k), []).append(k)
+            sets.setdefault(find_root(one, k), []).append(k)
         how = {}
         for r, of in sets.items():
             if np.isfinite(own[r]):
@@ -674,14 +675,14 @@ def _islands(ground: Ground, law) -> _Isles:
     lot, bank or retaining wall of his meets (:meth:`Ground.links`): one shift
     moves both its ends."""
     own = [s for s in ground.ground() if s.n not in ground.added]
-    one = _UnionFind(len(own))
+    one = list(range(len(own)))
     plans = np.array([s.polygon for s in own], object)
     tree = shapely.STRtree(plans)
     at: dict[int, list[int]] = {}
     for i, s in enumerate(own):
         at.setdefault(s.key, []).append(i)
     for i, j in tree.query(plans, "dwithin", distance=NEAR_M).T:
-        one.union(int(i), int(j))
+        one[find_root(one, int(i))] = find_root(one, int(j))
     reach = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m) + NEAR_M
     for link in ground.links(law):
         ends = [link["low"], link.get("shape"), link["high"]]
@@ -690,8 +691,8 @@ def _islands(ground: Ground, law) -> _Isles:
             for i in at.get(a, ()):
                 for j in at.get(b, ()):
                     if plans[i].distance(plans[j]) <= reach:
-                        one.union(i, j)
-    root = [one.find(i) for i in range(len(own))]
+                        one[find_root(one, i)] = find_root(one, j)
+    root = [find_root(one, i) for i in range(len(own))]
     return _Isles(own, np.unique(root, return_inverse=True)[1].ravel() if own
                   else np.zeros(0, int))
 
@@ -954,13 +955,13 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     on ground (``stood``) is a group of its own; one in the air goes with the
     smallest part round its foot, else with his ground nearest to it."""
     n, own, isle = len(pack.rows), isles.own, isles.of
-    one = _UnionFind(n + len(isles))
+    one = list(range(n + len(isles)))
     for t in ties:
-        one.union(t.a, t.b)
+        one[find_root(one, t.a)] = find_root(one, t.b)
     for k, on in feet.items():
         for i in on:
-            one.union(k, n + i)
-    root = np.array([one.find(k) for k in range(len(one.p))], int)
+            one[find_root(one, k)] = find_root(one, n + i)
+    root = np.array([find_root(one, k) for k in range(len(one))], int)
     # a group is one that has ground of his, a fixed model of his or a joint
     has = np.zeros(len(root), bool)
     has[root[n:]] = True

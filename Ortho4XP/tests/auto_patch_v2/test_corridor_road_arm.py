@@ -216,3 +216,16 @@ def test_a_taxi_route_that_does_not_touch_the_page_keeps_its_ground():
     half = rules.junction.route_territory_half_width_m
     assert all(n.polygon.distance(route) >= half - 0.1 for n in cut)
     assert len(cut) == 2 and all(n.length_m > rules.apron.neck_length_m for n in cut)
+
+
+def test_a_road_beside_wide_pavement_is_not_its_road():
+    """HECA 30.10762, 31.40196: a service road 4 m off the edge of a wide
+    stand row.  The cross-section reached only 25 m from the ROAD, so it read
+    21 m of the pavement and called it a road."""
+    rules = load_rules()
+    road = LineString([(-4.0, 0.0), (-4.0, 300.0)])
+    free = rules.service.free_max_width_m
+    for width, n in ((free - 2.0, 1), (free + 2.0, 0), (free + 20.0, 0)):
+        page = unary_union([box(0.0, 0.0, width, 300.0),
+                            box(0.0, 300.0, 200.0, 400.0)])
+        assert len(road_arms(page, [], [road], rules)) == n, width

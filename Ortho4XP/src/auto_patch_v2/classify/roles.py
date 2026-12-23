@@ -609,9 +609,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         # too (#1900, RULINGS 2026-11-11d/e: the road leg of a taxiway arm
         # is the road only beside its road); a road-arm product never is
         # RULINGS 2026-11-10l at KDFW (2026-12-23m): every page is offered
-        # once, a neck piece and one no taxi centreline touches included --
-        # a §43 NECK piece for its road runs alone (its whole-piece verdict
-        # is the first-offered page's)
+        # once, a neck piece and one no taxi centreline touches included, for
+        # its road runs; the whole-piece verdicts stay a corridor page's
         offered = not neck_ev.get("corridor_road_arm") \
             and not neck_ev.get("corridor_road_arm_parent")
         if (is_neck or kind in ("corridor", "junction")) and not apron_refused \
@@ -625,7 +624,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                     face, predicate="dwithin",
                     distance=rules.junction.route_territory_half_width_m)]
                 if route_tree is not None else [],
-                runs_only=is_neck and neck_ev.get("neck_kind") != "arm") \
+                runs_only=kind != "corridor" or bool(
+                    neck_ev and neck_ev.get("neck_kind") != "arm")) \
                 if near else []
             pieces = split_at_necks(face, arms, rules) if arms else []
             if len(pieces) > 1:

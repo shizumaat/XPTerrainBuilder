@@ -408,11 +408,14 @@ def free_road_parts(line: LineString, pavement_union, rules: Rules,
     absent.  A station inside wider pavement is the apron's road and
     never cuts (v1 ``free_road_subsegments``, width-only fallback).  The
     cross-section read is the one within ``reach_m`` of the station: a road
-    drawn off its pavement's edge still names it (:func:`_road_runs`)."""
+    drawn off its pavement's edge still names it (:func:`_road_runs`);
+    the cross-section line is that much longer, so pavement beginning off the
+    station is read to its full free width."""
     sv = rules.service
     if line.length < sv.sample_step_m:
         return [line]
-    half = sv.free_max_width_m
+    free_w = sv.free_max_width_m
+    half = free_w + reach_m + 1.0
     # the cross-sections reach ``half``: the airport's whole pavement is
     # overlaid once per road, never once per station
     beside = pavement_union.intersection(line.buffer(half + 1.0))
@@ -435,7 +438,7 @@ def free_road_parts(line: LineString, pavement_union, rules: Rules,
         for g in (xs.geoms if hasattr(xs, "geoms") else [xs]):
             if g.geom_type == "LineString" and g.distance(p) < reach_m:
                 piece = max(piece, g.length)
-        free.append(piece < 2 * half - 1e-6 and piece <= sv.free_max_width_m)
+        free.append(piece <= free_w)
     out: list[LineString] = []
     k = 0
     while k < n:

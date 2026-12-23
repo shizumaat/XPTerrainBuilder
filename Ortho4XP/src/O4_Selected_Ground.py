@@ -277,6 +277,31 @@ def _held_lines(box, xy, carried, segments, markers):
                 & (line[:, 1] <= len(box.y) - 1)]
 
 
+def _between_edges(held, values):
+    """Each of ``values`` carried from the rim of ``held`` over the ground
+    beside it, every edge within reach weighed by nearness: a bank between
+    two edges runs from one to the other.  The nearer edge's value alone
+    would jump halfway, and the lattice draws that jump as teeth."""
+    from scipy.ndimage import binary_erosion
+    from scipy.signal import oaconvolve
+
+    reach = int(numpy.ceil(EASE_M / LATTICE_M)) + 2
+    (dx, dy) = numpy.meshgrid(*2 * (numpy.arange(-reach, reach + 1.0),))
+    # along a straight edge these add up to one over its distance squared
+    kernel = numpy.maximum(numpy.hypot(dx, dy), 1.0) ** -3
+    rim = held & ~binary_erosion(held, iterations=1, border_value=1)
+    weight = oaconvolve(rim.astype(float), kernel, mode="same")
+    near = weight > 0.5 * kernel.min()
+    carried = []
+    for value in values:
+        level = value[rim].mean() if rim.any() else 0.0
+        total = oaconvolve(numpy.where(rim, value - level, 0.0), kernel,
+                           mode="same")
+        carried.append(level + numpy.divide(
+            total, weight, out=numpy.zeros_like(total), where=near))
+    return carried
+
+
 def _set_target(box, raster, lidar, edited, held, held_z):
     """The surface to fit and where a point may stand (module doc)."""
     from scipy.ndimage import distance_transform_edt
@@ -287,15 +312,15 @@ def _set_target(box, raster, lidar, edited, held, held_z):
     ground = lidar
     clear = numpy.ones(lidar.shape, dtype=bool)
     if held.any():
-        (away, (r, c)) = distance_transform_edt(~held, return_indices=True)
-        away *= LATTICE_M
-        offset = numpy.where(held, held_z - lidar, 0.0)[r, c]
+        away = distance_transform_edt(~held) * LATTICE_M
+        offset = numpy.where(held, held_z - lidar, 0.0)
         # all of a difference the ease can carry, none of one twice that
         most = EASE_M * EASE_GRADE
         offset *= numpy.clip(2.0 - numpy.abs(offset) / most, 0.0, 1.0)
+        (offset, edge) = _between_edges(held, (offset, held_z))
         offset *= numpy.clip(1.0 - (away - LATTICE_M) / EASE_M, 0.0, 1.0)
-        # ... and only ever towards the edge's height, never past it
-        gap = numpy.where(held, held_z, 0.0)[r, c] - lidar
+        # ... and only ever towards the edges' height, never past it
+        gap = numpy.where(away <= EASE_M + LATTICE_M, edge - lidar, 0.0)
         ground = lidar + numpy.clip(offset, numpy.minimum(gap, 0.0),
                                     numpy.maximum(gap, 0.0))
         clear = away >= 1.4 * LATTICE_M

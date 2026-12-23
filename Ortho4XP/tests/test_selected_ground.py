@@ -31,7 +31,7 @@ def _targeted(lidar, held=None, held_z=0.0):
     none = numpy.zeros(lidar.shape, dtype=bool)
     held = none if held is None else held
     SELECTED._set_target(box, lidar.copy(), lidar, none, held,
-                         numpy.full(lidar.shape, float(held_z)))
+                         numpy.broadcast_to(held_z, lidar.shape).astype(float))
     return box
 
 
@@ -81,6 +81,19 @@ def test_the_ease_never_passes_the_edge_height():
     held[:, 90:106] = True
     box = _targeted(lidar, held, 0.0)
     assert box.target.min() >= lidar.min() - 1e-9
+
+
+def test_a_bank_between_two_edges_runs_from_one_to_the_other():
+    """Halfway across, the ground does not jump from one edge's height to the
+    other's (KBIL 2026-12-23: a 2 m cliff the lattice drew as teeth)."""
+    (row, col) = numpy.indices((120, 120))
+    across = row - col / 3.0 - 40.0           # a strip oblique to the lattice
+    held = (across < 0) | (across > 4)
+    lidar = numpy.full(held.shape, 101.7)
+    box = _targeted(lidar, held, numpy.where(across < 0, 103.0, 100.0))
+    strip = box.target[30:90, 30:60]
+    assert numpy.abs(numpy.diff(strip, axis=0)).max() < 1.5
+    assert strip.max() == 103.0 and strip.min() == 100.0
 
 
 def test_a_vertex_of_pavement_or_water_keeps_its_height():

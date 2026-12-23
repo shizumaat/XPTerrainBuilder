@@ -172,9 +172,12 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     ours).  A pad of ours under models of his at no stated height
     (``Ground.added``) holds the apron on it up to its level (owner
     2026-12-23T00:43Z) by a hard one-sided row in the pads' tier, which every
-    airside grade outranks, and never pulls it down; beside an outlined object
-    of his the apron stays pinned (MEASURED KPHX: his contacts on such a pad
-    were left up to 2.4 m over it by a floor alone).  It takes no taxiway, and
+    airside grade outranks, and never pulls it down; along a contact of his kept
+    in the pavement's reach (``planar/object_floor_cells.joined_contacts``)
+    beside an outlined object the apron stays pinned (MEASURED KPHX: his contacts
+    on such a pad were left up to 2.4 m over it by a floor alone), and nowhere
+    else on it (MEASURED KDFW: one corner between two walls held an apron
+    0.2 m off its grade).  It takes no taxiway, and
     no apron where its level is a storey off the survey: that is another floor
     of the building.
     The first of ``order`` with a face at the vertex decides, as it does for
@@ -196,6 +199,9 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     reach = float(law.tables.structures.building_pad.author_object_pad_m)
     near = tree.query(np.array(g.outlines, object), "dwithin", distance=reach + NEAR_M)[1]
     off = set(vs) - {vs[int(k)] for k in near}
+    met = {vs[int(k)] for k in tree.query(
+        np.array([s.line for s in g.of("contact")], object), "dwithin",
+        distance=_snap_m(law))[1]}
     apron, storey = apron_roles(law), storey_m(law)
     ours = {fid for fid in order if floors[fid].kind == AUTHORED
             and int(fid.rsplit(".", 1)[1]) in g.added}
@@ -211,12 +217,17 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
         fl = floors[fid]
         z = float(on_triangles(fl.faces, [vx.xy])[0]) - fl.cut_clearance(law_clearance)
         takes = air[v] <= apron and vx.dem_z is not None and abs(z - float(vx.dem_z)) < storey
-        if takes and v not in off:
-            continue                    # beside an object of his: pinned, below
+        if takes and v in met and v not in off:
+            continue                    # a contact of his, beside his object: pinned, below
         on_ours.add(v)
         if takes:
             held.append(Band(v, z, None, Source(GEN, AUTHORED_CONTACT, (fid, fl.object_id))))
     return kept | off | on_ours, held
+
+
+def _snap_m(law: Law) -> float:
+    """How far the map may place a vertex from where the file has it."""
+    return float(law.tables.emit.identity.min_distinct_spacing_m) * math.sqrt(0.5)
 
 
 def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[int],
@@ -257,7 +268,7 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     if g is None or not walls:
         return []
     import shapely
-    snap = float(law.tables.emit.identity.min_distinct_spacing_m) * math.sqrt(0.5)
+    snap = _snap_m(law)
     ids = np.array(sorted(walls))
     at = shapely.points([planar.vertices[int(v)].xy for v in ids])
     # (his plan as kept: on the open pavement left to us none of his heights

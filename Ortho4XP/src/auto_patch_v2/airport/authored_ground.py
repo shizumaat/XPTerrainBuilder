@@ -23,6 +23,7 @@ import json
 import math
 import os
 import typing as _t
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import shapely
@@ -63,6 +64,8 @@ _SECOND = {"wall": "foot", "portal": "roof", "deck": "under"}
 #: ``rules.buildings.sources`` admits the ``dsf:object`` family)
 FREE_PAD = "dsf:object:authored"
 _KINDS = ("pad", "floor", "deck", "wall", "portal", "contact")
+#: threads the plans of the pack's models are read on
+_PLAN_THREADS = 4
 
 
 class AuthoredGroundError(ValueError):
@@ -494,15 +497,15 @@ def outlined(ground: Ground, models: "Models") -> Ground:
     if ground.outlines is None:
         return ground
     has = {(name, r) for name, rows in ground.outline_rows for r in rows}
-    new = []
+    own = []
     for name in sorted(ground.objects):
         alone: dict[tuple, list[int]] = {}      # (the converter split a model's file)
         for r, t in models.rows(name).items():
             if t[0] == KIND_MSL and (name, r) not in has:
                 alone.setdefault(tuple(t[2:]), []).append(r)
-        new += [(p, (name, tuple(rows))) for rows in alone.values()
-                for p in [models.plan(name, rows)]
-                if not p.is_empty and np.isfinite(models.his(shapely.get_coordinates(p))).any()]
+        own += [(name, tuple(rows)) for rows in alone.values()]
+    new = [(p, of) for p, of in zip(models.plans(own), own, strict=True)
+           if not p.is_empty and np.isfinite(models.his(shapely.get_coordinates(p))).any()]
     return _dc.replace(ground, outlines=(*ground.outlines, *(p for p, _r in new)),
                        outline_rows=(*ground.outline_rows, *(r for _p, r in new)))
 
@@ -520,8 +523,10 @@ def outline_rises(ground: Ground, models: "Models") -> np.ndarray:
         if (name, rows) not in placed:
             placed[(name, rows)] = np.concatenate([
                 np.zeros((0, 3)), *(models.points(name, r) for r in rows)])
-        p = placed[(name, rows)]
-        p = p[shapely.contains_xy(o.buffer(NEAR_M), p[:, 0], p[:, 1])]
+        p, room = placed[(name, rows)], o.buffer(NEAR_M)
+        x0, y0, x1, y1 = room.bounds
+        p = p[(p[:, 0] >= x0) & (p[:, 0] <= x1) & (p[:, 1] >= y0) & (p[:, 1] <= y1)]
+        p = p[shapely.contains_xy(room, p[:, 0], p[:, 1])]
         r = p[:, 2] - models.his(p[:, :2])
         if np.isfinite(r).any():
             out[k] = float(np.nanmax(r))
@@ -538,7 +543,6 @@ class Models:
         self._tree = shapely.STRtree([s.polygon for s in self._own])
         self._dumps: dict[str, tuple] = {}
         self._files: dict[str, "tuple | None"] = {}
-        self._plans: dict[str, _t.Any] = {}
 
     def his(self, xy: np.ndarray) -> np.ndarray:
         """His ground at ``xy`` (nan: none), the highest where two lie."""
@@ -591,18 +595,22 @@ class Models:
         e, n = place(xy, heading, v[:, 0], v[:, 2])
         return np.c_[e, n, base + v[:, 1]]
 
-    def plan(self, dsf: str, rows: _t.Iterable[int]):
-        """The plan of the solid faces of ``rows``, a wall's its thickness."""
-        out = []
-        for got in filter(None, (self._at(dsf, r) for r in rows)):
-            obj, xy, heading, _t0 = got
-            if obj not in self._plans:
-                v, f = self._files[obj]
-                self._plans[obj] = shapely.union_all(shapely.buffer(shapely.convex_hull(
-                    shapely.multipoints(v[f][:, :, [0, 2]])), STEP_M, join_style="mitre"))
-            out.append(shapely.transform(self._plans[obj], lambda q, xy=xy, h=heading: np.c_[
-                place(xy, h, q[:, 0], q[:, 1])]))
-        return shapely.union_all(out)
+    def plans(self, of: _t.Sequence[tuple[str, tuple[int, ...]]]) -> list:
+        """Per ``(DSF, rows)`` the plan of the rows' solid faces, a wall's its
+        thickness; on threads (GEOS runs outside the interpreter's lock)."""
+        placed = [[got for got in (self._at(dsf, r) for r in rows) if got] for dsf, rows in of]
+        files = sorted({got[0] for at in placed for got in at})
+
+        def file_plan(obj: str):
+            v, f = self._files[obj]
+            return shapely.union_all(shapely.buffer(shapely.convex_hull(
+                shapely.multipoints(v[f][:, :, [0, 2]])), STEP_M, join_style="mitre"))
+
+        with ThreadPoolExecutor(_PLAN_THREADS) as pool:
+            plans = dict(zip(files, pool.map(file_plan, files), strict=True))
+            return list(pool.map(lambda at: shapely.union_all([shapely.transform(
+                plans[obj], lambda q, xy=xy, h=heading: np.c_[place(xy, h, q[:, 0], q[:, 1])])
+                for obj, xy, heading, _t0 in at]), placed))
 
 
 def _solid(path: str) -> "tuple[np.ndarray, np.ndarray] | None":

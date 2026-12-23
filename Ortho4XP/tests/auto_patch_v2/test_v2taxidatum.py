@@ -42,7 +42,8 @@ import pytest
 from auto_patch_v2.classify.roles import Cell, Classification, CutLine
 from auto_patch_v2.constraints import apron as apron_gen, generate
 from auto_patch_v2.constraints.runway_chord import with_runway_chord
-from auto_patch_v2.constraints.taxi_trend import (taxi_trend_block,
+from auto_patch_v2.constraints.taxi_trend import (_taxi_ground,
+                                                  taxi_trend_block,
                                                   taxi_xsec_feet,
                                                   taxi_trend_targets,
                                                   with_taxi_trend)
@@ -256,68 +257,78 @@ def test_the_parallel_runs_on_its_trend_at_every_station(apron_and_parallel, law
     assert rep.taxi_trend_rows == len(tt)
 
 
-def test_the_whole_face_follows_the_trend_not_only_its_spine(apron_and_parallel,
-                                                            law):
-    """ROUND 3 (spec 8.6.1): round 2 priced the trend on the CENTRELINE
-    row alone, so the body's off-centreline vertices carried no binding at
-    all (``why``: "binding 0 - FREE") and the edge lagged where the ground
-    rose across the body's width (CYXY -1.80 / -1.93 m at the 320 / 330 m
-    stations of the owner's transect).  Every vertex of a taxi-family face
-    the chain owns now carries the SAME row at the SAME weight, valued at
-    ITS OWN station - the foot of its perpendicular on the chain."""
-    pm, z, _rep, _airport, _r = apron_and_parallel
+class _CrossFallDem(_RampDem):
+    """The ramp's ground, falling ``fall`` per metre ACROSS the parallel."""
+
+    def __init__(self, fall: float) -> None:
+        self.fall = fall
+
+    def z(self, x: float, y: float) -> float:
+        return super().z(x, y) - self.fall * max(0.0, y - 150.0)
+
+
+def _parallel_alone(law, dem):
+    airport, r = _airport(law, dem)
+    cells = (
+        Cell(0, "runway", "09/27", _rect(r, -RUN_LEN / 2, -HALF_WIDTH,
+                                         RUN_LEN / 2, HALF_WIDTH), (), 3, "D",
+             "airside", "runway", {}),
+        Cell(1, "primary_parallel", "pavT",
+             _rect(r, -TAXI_LEN / 2, 200.0, TAXI_LEN / 2, 223.0), (), None,
+             "D", "airside", "taxi", {}))
+    cut = CutLine("taxi_centerline", "pavT",
+                  (r((-TAXI_LEN / 2, 211.5)), r((TAXI_LEN / 2, 211.5))))
+    pm, z, _rep = _solve(law, airport, cells, (cut,))
     _bl, ch = _chain(pm, "pavT")
-    tt = pm.taxi_trend_z
-    on_chain = set(ch) | set(_chain(pm, "linkW")[1])
-    face = {v: t for v, t in tt.items() if v not in on_chain}
-    assert face, "the parallel's face vertices carry the trend too"
-    # the value handed to an edge vertex IS the chain's own value at that
-    # station: the transverse law owns the cross-section's SHAPE, so the
-    # trend never states a cross-fall of its own
-    for v, t in face.items():
-        s = pm.vertices[v].xy[0]                    # the fixture's chain axis
-        near = min(ch, key=lambda c: abs(pm.vertices[c].xy[0] - s))
-        if abs(pm.vertices[near].xy[0] - s) < 1e-6 and near in tt:
-            assert t == pytest.approx(tt[near], abs=1e-6), (v, near)
-    # and the BUILT edge follows the trend as closely as the spine does
-    off = [abs(float(z[v]) - float(t)) for v, t in face.items()]
-    assert max(off) <= 0.5, f"an edge vertex stands {max(off):.3f} m off"
+    # (cross-slope over the 11.5 m half width) of every edge vertex that
+    # stands abeam a centreline vertex, positive falling away from it
+    on = {round(pm.vertices[v].xy[0], 3): v for v in ch}
+    out = [((float(z[on[k]]) - float(z[v])) / (pm.vertices[v].xy[1] - 211.5))
+           for v in pm.taxi_xsec
+           if (k := round(pm.vertices[v].xy[0], 3)) in on]
+    return pm, z, ch, out
 
 
-def test_only_a_long_chain_speaks_across_its_own_faces(apron_and_parallel, law):
-    """The two bounds on the extension, both MEASURED (see
-    ``constraints/taxi_trend._face_extension``).  A chain's trend is a
-    long-wave statement ALONG a route; sideways it only says "the section
-    is level here".  A SHORT chain never made that statement (its fit is a
-    line through 100 m of ground) and a FOREIGN chain would spread its own
-    station gradient across a face that runs the other way."""
-    pm, _z, _rep, _airport, _r = apron_and_parallel
-    tt = pm.taxi_trend_z
-    stub_bl, stub_ch = _chain(pm, "linkW")
-    par_bl, par_ch = _chain(pm, "pavT")
-    # the stub is 101.5 m against a 500 m window: SHORT
-    window = float(law.tables.emit.design.runway_profile_window_m)
-    stub_len = math.hypot(*(a - b for a, b in
-                            zip(pm.vertices[stub_ch[0]].xy,
-                                pm.vertices[stub_ch[-1]].xy)))
-    assert stub_len < 0.5 * window <= TAXI_LEN
-    # its own CENTRELINE row is untouched (round 2 stands for short chains)
-    assert [v for v in stub_ch if v in tt], "the stub keeps its centreline row"
-    # but nothing of its FACE is spoken for - not by itself and not by the
-    # long parallel it meets
-    par_faces = {f.id for f in pm.faces.values() if f.ref == "pavT"}
-    stub_only = {v for f in pm.faces.values() if f.ref == "linkW"
-                 for v in pm.ring_vertices(f.ring)
-                 if not (set(pm.vertices[v].incident_faces) & par_faces)}
-    assert stub_only - set(stub_ch), "the stub face has off-centreline vertices"
-    assert not ((stub_only - set(stub_ch)) & set(tt)), \
-        "a short chain's face keeps round 2's behaviour exactly"
+def test_the_edge_follows_the_grounds_own_sideways_fall(law):
+    """Owner RULINGS 2026-12-23m: the edge takes the ground's own sideways
+    difference on top of its centreline's level, never steeper than the
+    legal cross-slope; the centreline stays on its trend."""
+    cap = float(law.ruleset.taxi.transverse.value(None, "D"))
+    pm, z, ch, falls = _parallel_alone(law, _CrossFallDem(0.6 * cap))
+    assert len(falls) >= 4
+    assert all(f == pytest.approx(0.6 * cap, abs=0.001) for f in falls), falls
+    # the trend prices the centreline alone
+    assert set(pm.taxi_trend_z) <= set(ch)
+    assert max(abs(float(z[v]) - t) for v, t in pm.taxi_trend_z.items()) <= 0.05
+    # past the cap the law holds it, still leaning the ground's way
+    _pm, _z, _ch, steep = _parallel_alone(law, _CrossFallDem(3.0 * cap))
+    assert all(0.8 * cap <= f <= cap + 0.001 for f in steep), steep
+
+
+def test_the_averaged_ground_is_a_difference_absent_where_it_reads_a_road(
+        apron_and_parallel, law):
+    """12-23m: every foot's row can read its ground; a bridge window takes
+    the ground away (the DEM there reads the road below), and with it the
+    difference: the edge is level with its centreline, as before."""
+    import dataclasses as dc
+
+    from auto_patch_v2.solve.design_edge import _ground_fall
+    pm, _z, _rep, airport, r = apron_and_parallel
+    ground = pm.taxi_ground_z
+    assert set(pm.taxi_xsec) <= set(ground)
+    ring = tuple(r(p) for p in ((-50.0, 190.0), (50.0, 190.0), (50.0, 230.0),
+                                (-50.0, 230.0)))
+    over = _taxi_ground(dc.replace(pm, withheld_rings=(ring,)), law, airport)
+    gone = set(ground) - set(over)
+    assert gone and all(abs(pm.vertices[v].xy[0]) < 62.0 for v in gone)
+    v = next(iter(over))
+    assert _ground_fall(over, v, ((v, 0.5), (v, 0.5))) == 0.0
+    assert _ground_fall(over, v, ((next(iter(gone)), 1.0),)) == 0.0
 
 
 def test_a_short_chains_edge_has_a_foot_on_its_own_centreline(apron_and_parallel,
                                                               law):
-    """Spec §61 (1): the stub's SIDE vertices — which §8.6.1 leaves without
-    a trend row, the test above — are named by the foot of their
+    """Spec §61 (1): the stub's SIDE vertices carry no trend row and are named by the foot of their
     perpendicular on the stub's OWN chain, never on the parallel it meets
     and never as a value."""
     pm, _z, _rep, _airport, _r = apron_and_parallel
@@ -358,7 +369,7 @@ def test_a_short_chains_edge_has_a_foot_on_its_own_centreline(apron_and_parallel
 
 def test_a_runway_contact_enters_the_foot_as_a_constant(law):
     """§61 (1): where the foot's segment ends on the chain's RUNWAY CONTACT
-    the end is ``("pin", value)`` — the runway's value, read where the
+    the end is ``("pin", value, vertex)`` — the runway's value, read where the
     trend's own ``shift_through`` reads it — so the edge follows the runway
     and never pulls it."""
     pm, _z, _rep, _airport = _runway_touching(law, _StepDemAt(BENCH_RISE))
@@ -372,8 +383,8 @@ def test_a_runway_contact_enters_the_foot_as_a_constant(law):
     assert consts, "a foot on the contact segment carries the pin constant"
     assert not (pins & {e for e in ends if isinstance(e, int)}), \
         "a runway contact is never a column of a cross-section row"
-    for tag, value in consts:
-        assert tag == "pin"
+    for tag, value, at in consts:
+        assert tag == "pin" and at in pins
         assert any(abs(value - pm.preferred_z.get(p, pm.vertices[p].dem_z))
                    < 1e-12 for p in pins)
     # a vertex ringing the runway is the runway's: it takes no foot at all

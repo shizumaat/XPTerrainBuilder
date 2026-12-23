@@ -84,6 +84,7 @@ erosion has ONE part and there is no neck.
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 
 import shapely
 from shapely.geometry import LineString, MultiLineString, Polygon
@@ -93,8 +94,8 @@ from ..geom.parts import areal_part
 from .evidence import polygon_parts
 from .rules import Rules
 
-__all__ = ["Neck", "cover_arms", "necks_of", "road_arms", "road_beside", "road_necks",
-           "split_at_necks"]
+__all__ = ["Neck", "cover_arms", "free_road_parts", "necks_of", "road_arms",
+           "road_beside", "road_necks", "split_at_necks"]
 
 
 @_dc.dataclass(frozen=True)
@@ -257,7 +258,8 @@ def cover_arms(face: Polygon, cover, rules: Rules) -> list[Neck]:
 
 
 def road_arms(face: Polygon, taxi_lines: list, road_lines: list,
-              rules: Rules) -> list[Neck]:
+              rules: Rules, *, pavement=None, routes: list | None = None,
+              runs_only: bool = False) -> list[Neck]:
     """§43 (1)'s ARM read off a TAXI CORRIDOR'S OWN TERRITORY (#1728).
 
     KBWI ``dsf:pol177`` is one pack page carrying taxiway K and, hanging
@@ -295,9 +297,21 @@ def road_arms(face: Polygon, taxi_lines: list, road_lines: list,
     12.3 m crossing leg east of taxiway G, the service road 8.5 m off its
     edge), and a strip a road runs beside is read against the free-road
     width, not the 12 m cap (owner RULINGS 2026-11-11e (1a)).  No new
-    number."""
-    if not taxi_lines or not road_lines:
+    number.
+
+    A PIECE NEITHER VERDICT TAKES IS WALKED ROAD BY ROAD (KDFW
+    32.8967,-97.01215: 507 m x 17 m joined at BOTH ends to one taxiway,
+    fillet included, is no neck and no arm; :func:`_road_runs`), and so is
+    the whole face where no taxi centreline touches it or ``runs_only``
+    asks for the runs alone.  ``pavement`` is the airport's whole pavement
+    (default the face), ``routes`` every taxi centreline near the face
+    (default ``taxi_lines``)."""
+    if not road_lines:
         return []
+    pavement = face if pavement is None else pavement
+    routes = taxi_lines if routes is None else routes
+    if not taxi_lines or runs_only:
+        return _road_runs(face, face, road_lines, pavement, routes, rules)
     grid = rules.cells.opening_grid_m
     face_g = shapely.set_precision(face, grid)
     half = rules.junction.route_territory_half_width_m
@@ -310,7 +324,9 @@ def road_arms(face: Polygon, taxi_lines: list, road_lines: list,
     road_w = rules.apron.arm_road_max_width_m
     roads = unary_union(road_lines)
     out: list[Neck] = []
-    for n in _cuts(face, face_g, lobes, lobes, rules, None)[0]:
+    cut, refused = _cuts(face, face_g, lobes, lobes, rules, None)
+    left = [part for part, _w in refused]
+    for n in cut:
         if n.kind == "arm":
             n = _without_spikes(n, face, rules)
         if n.kind == "arm" and _road_down(n.polygon, roads, rules):
@@ -318,6 +334,124 @@ def road_arms(face: Polygon, taxi_lines: list, road_lines: list,
                 out.append(n)
         elif road_beside(n.polygon, n.width_m, roads, rules):
             out.append(_dc.replace(n, road_beside=True))
+        else:
+            left.append(n.polygon)
+    for part in left:
+        out.extend(_road_runs(face, part, road_lines, pavement, routes, rules))
+    return out
+
+
+def _road_runs(face: Polygon, part: Polygon, road_lines: list, pavement,
+               routes: list, rules: Rules) -> list[Neck]:
+    """The stretches of ``part`` that ARE a mapped road (RULINGS
+    2026-11-10l), read station by station along each road.  A run is where
+    the road, drawn on the pavement or within half a road's width of it
+    (``apron.arm_road_max_width_m`` / 2), has at most
+    ``service.free_max_width_m`` of pavement across it
+    (:func:`free_road_parts`) for at least ``apron.neck_length_m``.  Pavement
+    within ``junction.route_territory_half_width_m`` of ANY taxi centreline
+    is the taxi route's: a crossing or a junction is never cut.  A run is
+    cut along its strip's whole outline inside the page (it may lie along
+    taxiway pavement, not only end on it)."""
+    need = rules.apron.neck_length_m
+    reach = rules.apron.arm_road_max_width_m / 2.0
+    width = rules.service.free_max_width_m
+    if routes:
+        part = part.difference(unary_union([
+            t.buffer(rules.junction.route_territory_half_width_m) for t in routes]))
+    if part.is_empty:
+        return []
+    zone = part.buffer(reach)
+    runs: list[LineString] = []
+    for ln in road_lines:
+        for q in _merged(ln.intersection(zone)):
+            if q.length >= need:
+                runs += [r for r in free_road_parts(q, pavement, rules, reach)
+                         if r.length >= need]
+    out: list[Neck] = []
+    taken = Polygon()
+    for r in sorted(runs, key=lambda q: -q.length):
+        band = r.buffer(width / 2.0 + reach, cap_style="flat").intersection(part)
+        body = max(polygon_parts(band), key=lambda b: b.area, default=None)
+        # two roads drawn along one strip are one strip
+        if body is None or body.intersection(taken).area > 0.5 * body.area:
+            continue
+        w = body.area / r.length
+        # under two ``cells.on_tol_m`` across is a spike (``_without_spikes``)
+        if not 2.0 * rules.cells.on_tol_m <= w <= width:
+            continue
+        inner = body.boundary.difference(
+            face.boundary.buffer(rules.cells.snap_grid_m))
+        cuts = tuple(_extend(q, rules) for q in _merged(inner)
+                     if q.length > rules.cells.snap_grid_m)
+        if not cuts:
+            continue
+        taken = taken.union(body)
+        out.append(Neck(body, cuts, (), r.length, w, body.area, 1, 0,
+                        aspect=r.length / w, road_beside=True))
+    return out
+
+
+def _merged(geom) -> list[LineString]:
+    """The open lines of ``geom``, touching ones joined."""
+    if geom.geom_type == "MultiLineString":
+        geom = shapely.line_merge(geom)
+    return [g for g in getattr(geom, "geoms", [geom])
+            if g.geom_type == "LineString" and not g.is_empty]
+
+
+def free_road_parts(line: LineString, pavement_union, rules: Rules,
+                    reach_m: float = 0.6) -> list[LineString]:
+    """The sub-segments of a ground route that are COMPLETELY FREE
+    (owner ruling 2026-07-27): stations where the pavement cross-section
+    is at most ``free_max_width_m`` wide (the pavement IS the road) or
+    absent.  A station inside wider pavement is the apron's road and
+    never cuts (v1 ``free_road_subsegments``, width-only fallback).  The
+    cross-section read is the one within ``reach_m`` of the station: a road
+    drawn off its pavement's edge still names it (:func:`_road_runs`);
+    the cross-section line is that much longer, so pavement beginning off the
+    station is read to its full free width."""
+    sv = rules.service
+    if line.length < sv.sample_step_m:
+        return [line]
+    free_w = sv.free_max_width_m
+    half = free_w + reach_m + 1.0
+    # the cross-sections reach ``half``: the airport's whole pavement is
+    # overlaid once per road, never once per station
+    beside = pavement_union.intersection(line.buffer(half + 1.0))
+    n = max(2, int(line.length // sv.sample_step_m) + 1)
+    ds = [line.length * k / (n - 1) for k in range(n)]
+    free: list[bool] = []
+    for d in ds:
+        p = line.interpolate(d)
+        q = line.interpolate(min(line.length, d + 0.5))
+        r = line.interpolate(max(0.0, d - 0.5))
+        dx, dy = q.x - r.x, q.y - r.y
+        L = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / L * half, dx / L * half
+        xs = LineString([(p.x - nx, p.y - ny), (p.x + nx, p.y + ny)]
+                        ).intersection(beside)
+        if xs.is_empty:
+            free.append(True)
+            continue
+        piece = 0.0
+        for g in (xs.geoms if hasattr(xs, "geoms") else [xs]):
+            if g.geom_type == "LineString" and g.distance(p) < reach_m:
+                piece = max(piece, g.length)
+        free.append(piece <= free_w)
+    out: list[LineString] = []
+    k = 0
+    while k < n:
+        if not free[k]:
+            k += 1
+            continue
+        j = k
+        while j + 1 < n and free[j + 1]:
+            j += 1
+        a, b = ds[k], ds[j]
+        if b - a >= sv.min_run_m:
+            out.append(shapely.ops.substring(line, a, b))
+        k = j + 1
     return out
 
 

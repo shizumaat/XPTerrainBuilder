@@ -854,7 +854,7 @@ REACH: dict[str, _t.Any] = {}
 def _chain_frames(pm: PlanarMap, chains) -> list[dict[str, _t.Any]]:
     """Per chain, the segment arrays a point is projected onto: the
     segment starts, the segment vectors, their squared lengths and the
-    stations of both endpoints (the frame ``taxi_trend._face_extension``
+    stations of both endpoints (the frame ``taxi_trend._feet``
     projects the face's vertices in)."""
     out = []
     for c in chains:

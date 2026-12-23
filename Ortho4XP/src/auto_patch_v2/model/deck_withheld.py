@@ -34,12 +34,12 @@ def withheld(decks: _t.Sequence = ()) -> tuple:
     ``()`` on the full map -- but under :func:`no_bridge_arm` the full
     map's own (``decks``, recorded for its stage 1)."""
     from .stage_one import deriving, full_map
-    from .structures import is_generated
+    from .structures import is_carved
     full = full_map()
     if _ARM:
         if full is None and decks:
-            _ARM[-1][:] = [d for d in decks if is_generated(d)]
+            _ARM[-1][:] = [d for d in decks if is_carved(d)]
         return tuple(_ARM[-1])
     if full is None or not deriving():
         return ()
-    return tuple(d for d in getattr(full, "decks", ()) or () if is_generated(d))
+    return tuple(d for d in getattr(full, "decks", ()) or () if is_carved(d))

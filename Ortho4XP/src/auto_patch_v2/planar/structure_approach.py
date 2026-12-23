@@ -487,8 +487,8 @@ def field_region_for(airport, law: Law, polys: _t.Sequence[Polygon],
     region.deck_objects = {i for d in decks for i in d.members}
     from .deck_bridge import deck_polygon
     region.deck_polys = [deck_polygon(d) for d in decks]
-    from .deck_generated import is_generated
-    region.generated_decks = [d for d in decks if is_generated(d)]
+    from ..model.structures import is_carved
+    region.generated_decks = [d for d in decks if is_carved(d)]
     region.portal_ends = [(tuple(p.end_xy), p.object_id, p.resource) for p in portals]
     region.grade_ends = list(grade_ends)
     region.airside = list(airside)

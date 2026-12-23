@@ -38,7 +38,7 @@ import typing as _t
 from ..geom.deck_spans import SpanCut, span_cut, span_pieces
 from ..model.planar import DECK_AT_GRADE_MARK
 
-__all__ = ["MARK", "span_split", "at_grade_cells"]
+__all__ = ["MARK", "span_split", "spans_of", "at_grade_cells"]
 
 #: the station step along a piece's axis, metres
 STEP_M = 2.0
@@ -50,6 +50,25 @@ def span_split(piece: _t.Any, airport: _t.Any, law: _t.Any, walls: _t.Any = None
     else ``None``.  ``walls(r, n)``: the frame's wall faces across the road
     direction ``r`` (``planar/deck_walls.wall_faces``), read for the wall
     pair spans (:func:`_wall_spans`); ``None`` reads none."""
+    cut = spans_of(piece, airport, law)
+    if cut is None or cut.length <= 0.0:
+        return None
+    width = piece.area / cut.length
+    mapped = _mapped_airside(airport, law, piece)
+    if mapped is None or not any(s1 - s0 > width and _on(cut, s0, s1, mapped)
+                                 for s0, s1 in cut.at_grade()):
+        return None
+    if walls is not None:
+        extra = _wall_spans(cut, walls, airport, piece, float(
+            law.tables.structures.building_pad.low_level_min_step_m))
+        if extra:
+            cut = _dc.replace(cut, spans=tuple(sorted(cut.spans + extra)))
+    parts = span_pieces(piece, cut)
+    return (cut, parts) if parts else None
+
+
+def spans_of(piece: _t.Any, airport: _t.Any, law: _t.Any) -> "SpanCut | None":
+    """The spans of a deck piece over the surveyed ground (module doc)."""
     dem = getattr(airport, "dem", None)
     storey = float(getattr(law.tables.structures.building_pad, "low_level_min_step_m", 0.0)
                    or 0.0)
@@ -60,20 +79,7 @@ def span_split(piece: _t.Any, airport: _t.Any, law: _t.Any, walls: _t.Any = None
     def z_of(x: float, y: float) -> "float | None":
         z = dem.z(x, y)
         return None if z is None else float(z)
-    cut = span_cut(piece, z_of, drop_m=storey, rise_grade=2.0 * float(cap), step_m=STEP_M)
-    if cut is None or cut.length <= 0.0:
-        return None
-    width = piece.area / cut.length
-    mapped = _mapped_airside(airport, law, piece)
-    if mapped is None or not any(s1 - s0 > width and _on(cut, s0, s1, mapped)
-                                 for s0, s1 in cut.at_grade()):
-        return None
-    if walls is not None:
-        extra = _wall_spans(cut, walls, airport, piece, storey)
-        if extra:
-            cut = _dc.replace(cut, spans=tuple(sorted(cut.spans + extra)))
-    parts = span_pieces(piece, cut)
-    return (cut, parts) if parts else None
+    return span_cut(piece, z_of, drop_m=storey, rise_grade=2.0 * float(cap), step_m=STEP_M)
 
 
 def _wall_spans(cut: SpanCut, walls: _t.Any, airport: _t.Any, piece: _t.Any,

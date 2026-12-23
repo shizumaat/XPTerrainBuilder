@@ -81,9 +81,9 @@ def deck_skirt_pieces(decks: _t.Sequence, regions: _t.Sequence, keepouts: _t.Seq
     3.8 m over the skirt 1 m away (MEASURED ESSA o4gen_44525b99).  The road
     ribbons claim their own footprint at the face claim (``planar/overlay``),
     as round a pit's bank."""
-    from ..model.structures import is_generated
+    from ..model.structures import is_carved
     plan = [(db, _skirt_region(db, law)) for db in decks
-            if is_generated(db) and len(getattr(db, "ring", ()) or ()) >= 3]
+            if is_carved(db) and len(getattr(db, "ring", ()) or ()) >= 3]
     if not plan:
         return []
     taken = [r.polygon for r in regions if r.source == "zone" or r.role in _MET]

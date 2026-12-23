@@ -401,7 +401,9 @@ def build_arrangement(airport: Airport, classification: Classification,
                               [r.polygon for r in regions if r.source != "zone"]
                               + [Polygon(c.ring, c.holes) for c in ribbon_cells]
                               + [Polygon(k) for k in classification.keepouts
-                                 if len(k) >= 3],
+                                 # (a pack's own ground: cells, its rings hold no holes)
+                                 if len(k) >= 3
+                                 and getattr(airport, "authored_ground", None) is None],
                               law.tables.zones.adjacent_ground.groundside_cutback_m
                               + snap_margin_m(law), 2.0 * input_quantum_m(law),
                               weld=air_cells):

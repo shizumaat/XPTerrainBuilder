@@ -143,23 +143,22 @@ class Design:
     #: the curvature row all outrank it.  This REPLACES the taxi body mean
     #: row of 10p, which 10v measured as too coarse.
     taxi_trend: float
-    #: THE TREND'S REACH ACROSS THE FACE (spec §8.6.1, round 3): a
-    #: taxi-family vertex OFF the centreline takes the same ``taxi_trend``
-    #: row, valued at the station of its foot on the nearest centreline
-    #: chain — within this plan distance.  Past it the vertex is left free
-    #: rather than pulled to a chain it does not belong to.  It is a REACH,
-    #: not a law value: it bounds which chain may speak for a vertex.
+    #: HOW FAR A TAXI-FAMILY VERTEX MAY LIE FROM THE CENTRELINE THAT SPEAKS
+    #: FOR IT (spec §61: the foot of its perpendicular on a chain its own
+    #: face touches).  A REACH, not a law value.
     taxi_trend_face_reach_m: float
-    #: THE TAXIWAY EDGE TAKES ITS CENTRELINE'S LEVEL (owner RULINGS
-    #: 2026-10-09e; spec §61 (1)): every taxi-family vertex off the
-    #: centreline that carries no trend row takes ONE relational row to the
+    #: THE TAXIWAY EDGE FOLLOWS ITS CENTRELINE AND THE GROUND'S SIDEWAYS
+    #: FALL (owner RULINGS 2026-10-09e, 2026-12-23m; spec §61 (1)): every
+    #: taxi-family vertex off the centreline takes ONE relational row to the
     #: foot of its perpendicular on its own face's chain
-    #: (``PlanarMap.taxi_xsec``).  Priced at the taxi sheet's own bending
-    #: price: the row NAMES the level, the bending still SHAPES the sheet.
+    #: (``PlanarMap.taxi_xsec``), offset by the averaged ground's own
+    #: difference (``PlanarMap.taxi_ground_z``).  Priced at the taxi sheet's
+    #: own bending price: the row NAMES the level, the bending SHAPES it.
     taxi_xsec: float
     #: §61 (1) THE MEMBRANE: a taxi-family column no chain reaches and no
     #: row levels takes one first-difference row to each bending neighbour
-    #: — "level with what is beside it", at the same price.
+    #: — "level with what is beside it" but for the ground's own difference,
+    #: at the same price.
     free_membrane: float
     road: float
     #: §20a THE ACTIVE SET'S STALL EXIT (lane ``v2settle`` r2, owner RULINGS
@@ -301,6 +300,12 @@ class Design:
     edge_grid_m: float
     edge_road_snap_m: float
     edge_road_run_m: float
+    #: THE BANK BESIDE A TAXIWAY (owner RULINGS 2026-12-23l): a taxiway's
+    #: graded strip ends where a continuous bank starts
+    #: (``planar/terrain_edge.taxi_banks``).
+    edge_bank_slope: float
+    edge_bank_pixel_m: float
+    edge_bank_run_m: float
     #: THE ADJACENT GROUND FOLLOWS THE PAVEMENT, NEVER PULLS IT (owner
     #: RULINGS 2026-09-09b (2)/(3)): the ruling heads whose rows are priced
     #: ONE-WAY — the row's ``follows`` vertex stays in the matrix and every
@@ -530,7 +535,8 @@ def check_design(d: Design, err: type[Exception],
                   f"{d.bank_triangle_divisions}: at least one triangle across "
                   "the bank (09-09x)")
     for key in ("edge_probe_m", "edge_min_drop_m", "edge_grid_m",
-                "edge_road_snap_m", "edge_road_run_m"):
+                "edge_road_snap_m", "edge_road_run_m",
+                "edge_bank_slope", "edge_bank_pixel_m", "edge_bank_run_m"):
         v = float(getattr(d, key))
         if not v > 0.0:
             raise err(f"emit.design.{key} {v}: positive metres — the terrain "

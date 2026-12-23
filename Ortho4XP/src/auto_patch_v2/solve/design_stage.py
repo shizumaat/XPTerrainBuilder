@@ -21,7 +21,45 @@ from .design_roles import (airside_stage_vertices, groundside_pin_rulings,
                            ruling_head)
 from .rows import _Reduction, _reduce
 
-__all__ = ["stage_split"]
+__all__ = ["stage_split", "lock_line", "lock_lines", "lock_moved"]
+
+
+#: the pavement may give this much after stage 1 where that solves something
+#: named, every grade staying legal (docs/SEATING-CONTRACT.md, order 4;
+#: owner RULINGS 2026-12-23j); an unexplained move is a fault at any size
+LOCK_GIVE_M = 0.5
+
+
+def lock_moved(levels: _t.Mapping[int, float], z: _t.Sequence[float]
+               ) -> list[tuple[float, int]]:
+    """THE LOCK'S BAR (docs/SEATING-CONTRACT.md, order 4): ``(metres, vertex)``
+    of every vertex an earlier stage levelled that a later one moved by more
+    than a millimetre, worst first."""
+    off = [(abs(float(z[v]) - float(h)), int(v)) for v, h in levels.items()] if len(z) else []
+    return sorted((r for r in off if r[0] > 1e-3), reverse=True)
+
+
+def lock_line(levels: _t.Mapping[int, float], moved: _t.Sequence[tuple[float, int]]) -> str:
+    """:func:`lock_moved` said in one line, the same for every later stage."""
+    return (f"fixed vertices off their constant by > 0.001 m: {len(moved)} of {len(levels)} "
+            f"(worst {moved[0][0] if moved else 0.0:.3f} m)")
+
+
+def lock_lines(rep: _t.Any, pm: PlanarMap, to_ll: _t.Callable, limit: int = 12) -> list[str]:
+    """The lock of a staged solve's report, the worst vertices named by place
+    and by the faces that meet there (the build's log and the replay's)."""
+    lock = (getattr(rep, "stages", None) or {}).get("lock")
+    if not lock:
+        return []
+    out = [f"LOCK (stage 1 against the final surface): {lock['line']}"]
+    for d, v in lock["moved"][:limit]:
+        lat, lon = to_ll(*pm.vertices[v].xy)
+        faces = sorted({f"{pm.faces[f].role}:{pm.faces[f].ref}"
+                        for f in pm.vertices[v].incident_faces})
+        why = lock.get("why", {}).get(v, "")
+        out.append(f"    moved {d:.3f} m at {lat:.6f},{lon:.6f} {faces[:4]}: "
+                   f"{why or 'NO REASON'}{', FAULT' if not why or d > LOCK_GIVE_M else ''}")
+    return out
 
 
 def stage_split(planar: PlanarMap, cs: ConstraintSet, law: Law,

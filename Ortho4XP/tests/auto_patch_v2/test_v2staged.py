@@ -467,3 +467,26 @@ def test_the_runway_edge_tie_on_a_taxiway_is_stage_ones(law):
 
     assert stage_one_ties(law) > 0
     assert stage_one_ties(_law_arm(law, runway_led_rulings=())) == 0
+
+
+def test_the_lock_outranks_a_flat():
+    """docs/SEATING-CONTRACT.md order 4: a flat's members an earlier stage left
+    at two levels both keep theirs, the free one joins the first."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.model.constraints import ConstraintSet, Flat, Source
+    from auto_patch_v2.solve.rows import _reduce
+    cs = ConstraintSet.from_rows([Flat((0, 1, 2, 3), Source("t", "t", ()))])
+    pm = NS(vertices=range(4))
+    red = _reduce(pm, cs, {}, {1: 5.0, 2: 6.0, 3: 5.0})
+    assert list(red.value) == [5.0, 5.0, 6.0, 5.0] and red.n_cols == 0
+    free = _reduce(pm, cs, {}, {})
+    assert free.n_cols == 1 and len(set(free.col)) == 1
+
+
+def test_the_lock_line_counts_what_moved():
+    from auto_patch_v2.solve.design_stage import lock_line, lock_moved
+    levels = {0: 1.0, 1: 2.0, 2: 3.0}
+    moved = lock_moved(levels, [1.0, 2.0005, 3.2])
+    assert [v for _d, v in moved] == [2] and round(moved[0][0], 6) == 0.2
+    assert "1 of 3 (worst 0.200 m)" in lock_line(levels, moved)

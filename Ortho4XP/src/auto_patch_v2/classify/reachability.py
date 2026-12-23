@@ -162,10 +162,12 @@ class Access:
     (the fences, as thin polygons) is no pavement: "airside never crosses
     a fence" (RULINGS 2026-11-13s (2))."""
 
-    def __init__(self, r: float, weld: float, barrier=None):
+    def __init__(self, r: float, weld: float, barrier=None, ground=None):
         self.r = float(r)
         self.weld = float(weld)
         self.barrier = barrier
+        #: the ground a piece stands on (``storey_edge.OwnGround``)
+        self.ground = ground
         self.tree: STRtree | None = None
         #: no taxi face, runway or stand to start from: access is not read
         self.blind = False

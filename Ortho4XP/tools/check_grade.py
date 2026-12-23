@@ -7961,6 +7961,7 @@ from check_grade_lib.families import deck_end_flush as _fam_deck_end_flush  # no
 from check_grade_lib.families import pack_bridge_under_deck as _fam_pack_bridge  # noqa: E402,I001
 from check_grade_lib.families import deck_floor_pinch as _fam_deck_pinch  # noqa: E402,I001
 from check_grade_lib.families import wall_face_step as _fam_wall_face  # noqa: E402,I001
+from check_grade_lib.families import way_step as _fam_way_step  # noqa: E402,I001
 
 
 #: §37 (11) (5): the ``out_of_scope`` stamp of a ``sea_wall`` row.  The
@@ -11359,6 +11360,7 @@ LAW_FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     *_fam_deck_end_flush.LAW_FAMILY_ROWS,
     *_fam_pack_bridge.LAW_FAMILY_ROWS,
     *_fam_deck_pinch.LAW_FAMILY_ROWS,
+    *_fam_way_step.LAW_FAMILY_ROWS,
     *_fam_wall_face.LAW_FAMILY_ROWS,
     # §37 (11) (5) THE SEA WALL (owner RULINGS 2026-09-15f item 2): the
     # emitted edges standing ON the declared shore, named with their
@@ -13008,6 +13010,7 @@ def run_checks(
     authored_ground: Optional[dict] = None,
     pack_bridge_under_deck: Optional[list] = None,
     deck_floor_pinch: Optional[list] = None,
+    way_step: Optional[list] = None,
     wall_lines: Optional[list] = None,
     ground_envelope: Optional[list] = None,
     crown_centerline_ll: Optional[list] = None,
@@ -13561,6 +13564,10 @@ def run_checks(
         "carries the deck's end-edge weld holds the floor at the deck)", pinch, top_n)
     within = within + pinch
 
+    steps_on_ways = _fam("way_step", _fam_way_step.check_way_step(way_step))
+    _pv("STEP ALONG A ROAD OR A RAIL (SEATING-CONTRACT C9, bar 0)", steps_on_ways, top_n)
+    within = within + steps_on_ways
+
     _rims = open_features.get("structure_rim", [])
     walls = _fam("wall_face_step", _fam_wall_face.check_wall_face_step(
         wall_lines, nodes, ways, _rims, ll_to_m))
@@ -13628,6 +13635,10 @@ def run_checks(
             "PAD OF OURS a storey off the survey at its origins, or a level fewer than "
             "a third of its contact agree on -- REPORT", apad, top_n)
         within = within + apad
+    touch = _fam("airside_touch_point",
+                 _fam_author_pad_level.check_airside_touch_point(authored_ground))
+    _pv("AIRSIDE TOUCH POINT off its model's height (SEATING-CONTRACT C8, 0.05 m)", touch, top_n)
+    within = within + touch
     hconf = _fam("hard_conflict", _check_hard_conflict(hard_conflict_ll))
     _pv("HARD law row the pre-solve feasibility LP RELAXED — a conflict "
         "between laws, the lowest-ranked member relaxed (flat-pad spec v2 "

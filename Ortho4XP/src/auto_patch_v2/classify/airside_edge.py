@@ -30,6 +30,7 @@ from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import role_side
 from ..model.frame import rectangle_axes
+from .evidence import polygon_parts
 from .reachability import ACCESS_KEY, Access, cell_pieces, smallest_half_width, split_by_reach
 from .rules import Rules
 
@@ -411,7 +412,7 @@ def _landside_of_storey(final: list[list], i: int, run, shared: float, storey,
 
 
 def _by_access(final: list[list], i: int, new: str, flip: dict, reached,
-               access: Access, rules: Rules, was_road: list, grown: list,
+               near: list, access: Access, rules: Rules, was_road: list, grown: list,
                cuts: dict | None) -> int:
     """RULINGS 2026-12-02b (1) (2) -- replaces lane lphlicls's share test:
     "Whether a pavement becomes apron has to do with access, not a
@@ -424,7 +425,9 @@ def _by_access(final: list[list], i: int, new: str, flip: dict, reached,
     building's airside frontage line or the narrowest passage -- the
     aircraft side ``<ref>#apron<k>`` flips, the rest keeps its role and
     ``final[i]``'s index (handed to ``cuts`` for ``rejoin_unsplit``); the
-    pieces wait in ``grown`` for the round's end.  Returns 1 when anything
+    pieces wait in ``grown`` for the round's end.  A piece a storey off the
+    ground of the airside ``near`` it is no part of that level, whatever fits
+    on it (``storey_edge.OwnGround``): it stays on the far side.  Returns 1 when anything
     flipped.  MEASURED PHLI ``pav58`` ("parking6"): see REPORT-lapron."""
     f = final[i]
     r = access.r
@@ -435,6 +438,12 @@ def _by_access(final: list[list], i: int, new: str, flip: dict, reached,
     floor = 2.0 * r * r
     air, far = (([], [f[2]]) if reached.is_empty
                 else split_by_reach(f[2], reached, r, floor))
+    if access.ground is not None:
+        off = [access.ground.storey_apart(p, near) for p in air]
+        if any(off):
+            far = polygon_parts(valid_area(unary_union(
+                [*far, *(p for p, o in zip(air, off, strict=True) if o)])))
+            air = [p for p, o in zip(air, off, strict=True) if not o]
     if not air:
         final[i][4] = dict(f[4], **{ACCESS_KEY: passage})
         return 0
@@ -485,7 +494,8 @@ def _past_ends(final: list[list], i: int, evid: dict, plan, access: Access,
         return 0
     flip = dict(evid, kind="apron", airside_edge_flip=1.0, airside_edge_was=final[i][0],
                 airside_edge_past_ends=1.0)
-    if not _by_access(final, i, "apron", flip, reached, access, rules, was_road, grown, cuts):
+    if not _by_access(final, i, "apron", flip, reached, near, access, rules, was_road,
+                      grown, cuts):
         return 0
     # the lot stays a storey up: knifed back from its new apron as from the
     # rest of its airside (``storey_edge.knife_storeys``; merged at the end,
@@ -505,7 +515,7 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                        to_xy=None, fences=None,
                        stands: _t.Sequence[Polygon] = (),
                        access_cuts: dict | None = None,
-                       taxi_routes=()) -> tuple[int, int]:
+                       taxi_routes=(), ground=None) -> tuple[int, int]:
     """§27 AN AIRSIDE EDGE MAKES A LOT AIRSIDE (owner RULINGS 2026-09-12c:
     "shapeID 81 ... cannot be groundside because it shares a long edge
     with an apron. Something can only be groundside if it has no
@@ -579,6 +589,9 @@ def airside_edge_flip(final: list[list], cells, law: Law,
     SLICES lands in ``access_cuts`` (index -> None), for
     ``fence_division.rejoin_unsplit``'s ``keep``.
 
+    ``ground`` (``storey_edge.OwnGround``), when given, keeps a piece a storey
+    off the pavement it would join groundside (``_by_access``).
+
     #2415: a face whose airside contact is the TAXI FAMILY alone (no
     apron or runway edge of ``airside_edge_min_m``) becomes ``junction``
     only where a TAXI ROUTE reaches it (``taxi_routes``, the taxi
@@ -623,7 +636,7 @@ def airside_edge_flip(final: list[list], cells, law: Law,
     access = Access(smallest_half_width(law, [f[3] for f in final if f[0] in taxi]
                                         + [c.code_letter for c in cells if c.role in taxi]) or 0.0,
                     weld_m, None if fences is None else
-                    unary_union([ln.buffer(0.05) for ln in fences.lines]))
+                    unary_union([ln.buffer(0.05) for ln in fences.lines]), ground)
     access_read = False
     route_lines = [ln for ln in taxi_routes if ln is not None and not ln.is_empty]
     route_tree = STRtree(route_lines) if route_lines else None
@@ -742,8 +755,8 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                 access.round([t[0] for t in live], seeds)
                 access_read = True
             near = [air[int(j)][0] for j in tree.query(face.buffer(access.r * 3.0 + weld_m))]
-            moved += _by_access(final, i, new, flip, access.reached(face, near), access,
-                                rules, was_road, grown, access_cuts)
+            moved += _by_access(final, i, new, flip, access.reached(face, near), near,
+                                access, rules, was_road, grown, access_cuts)
         final.extend(grown)
         grown.clear()
         flipped += moved

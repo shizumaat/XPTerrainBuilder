@@ -572,36 +572,26 @@ taxi_profile_through_max_deg = 30.0
 # bars: the CYXY transect within +/- 1.5 m of the DEM east of the zone
 # ring, and HECA's per-role taxi undulation within +5 % of control).
 taxi_trend    = 30.0
-# THE TREND'S REACH ACROSS THE FACE (spec §8.6.1; lane `v2taxidatum` round
-# 3).  Round 2 priced the trend on the CENTRELINE only, so a taxi body's
-# off-centreline vertices carried no binding at all and the edge lagged
-# where the ground rose across the body's width (CYXY -1.80 / -1.93 m at
-# the 320 / 330 m stations of the owner's transect, against a +/- 1.5 m
-# bar, while the centreline itself sat inside +/- 0.9 m).  Every vertex of
-# a taxi-family face now carries the SAME row at the SAME weight, valued
-# at its OWN station (the foot of its perpendicular on the nearest
-# centreline chain).  The chain speaks only for its OWN faces (the
-# taxi-family faces its own vertices touch) and only where it is LONG, so
-# this is a BACKSTOP, not the scope: it stops a chain valuing a vertex on
-# the far side of a face that reaches away from it.  MEASURED: CYXY's
-# `pav28` is 160 m wide at the owner's transect (the taxi body reaches
-# from station 170 to 330 under one ref), so at 75 m the far edge — the
-# -1.80 / -1.93 m stations this round exists to fix — took no row at all.
+# HOW FAR A TAXI-FAMILY VERTEX MAY LIE FROM THE CENTRELINE THAT SPEAKS FOR
+# IT (spec §61): the foot of its perpendicular, on a chain its own face
+# touches.  A backstop on faces that reach away from their chain, not the
+# scope: CYXY's `pav28` is 160 m wide at the owner's transect, so at 75 m
+# its far edge took no row at all.  (Until RULINGS 2026-12-23m a long
+# chain's own trend was priced at these vertices too, spec §8.6.1: an edge
+# level with the centreline against the ground's sideways fall.)
 taxi_trend_face_reach_m = 250.0
-# THE TAXIWAY EDGE TAKES ITS CENTRELINE'S LEVEL (owner RULINGS 2026-10-09e;
-# spec §61).  §8.6.1 extends the trend across the face only for a LONG
-# chain, and a parallel is many short chains between its connectors, so
-# ~1,800 of KCLT's 12,135 stage-1 columns carried BENDING ONLY — a valley
-# eight orders softer than the stiff rows, where the QP's tolerance exit
-# landed them by unrelated inputs (a satisfied ceiling elsewhere moved
-# 506-615 vertices up to 0.81 m at KCLT).  Every off-centreline taxi-family
-# vertex with no trend row now takes ONE relational row to the foot of its
-# perpendicular on its own face's chain, `z_v = (1-t) z_a + t z_b` — the
-# SOLVED centreline, so no DEM enters (08t (1), 10v).  MEASURED (§61 (2)):
-# at 30 (`taxi_trend`) the row outranks the sheet and the runway follows by
-# 0.24 m; at 1.0 (= `bend_taxi`) it NAMES the level and bending still
-# SHAPES the sheet (runway 4 vertices / 0.06 m).  One number, already in
-# the table.
+# THE TAXIWAY EDGE FOLLOWS ITS CENTRELINE AND THE GROUND'S SIDEWAYS FALL
+# (owner RULINGS 2026-10-09e, 2026-12-23m; spec §61).  Every off-centreline
+# taxi-family vertex takes ONE relational row to the foot of its
+# perpendicular on its own face's chain, `z_v - ((1-t) z_a + t z_b) =
+# g_v - ((1-t) g_a + t g_b)`: the SOLVED centreline plus the averaged
+# ground's own difference (`PlanarMap.taxi_ground_z`, over the taxiway's
+# legal half width) — never a ground LEVEL (08t (1), 10v).  The legal
+# cross-slope row bounds it.  Without a row ~1,800 of KCLT's 12,135
+# stage-1 columns carried BENDING ONLY and landed by unrelated inputs.
+# MEASURED (§61 (2)): at 30 (`taxi_trend`) the row outranks the sheet and
+# the runway follows by 0.24 m; at 1.0 (= `bend_taxi`) it NAMES the level
+# and bending still SHAPES the sheet (runway 4 vertices / 0.06 m).
 taxi_xsec     = 1.0
 # §61 (1) THE MEMBRANE for what no chain reaches (foot past the reach, or a
 # taxi face no chain owns): one first-difference row to each bending
@@ -922,6 +912,14 @@ edge_min_drop_m  = 2.0
 edge_grid_m      = 5.0
 edge_road_snap_m = 20.0
 edge_road_run_m  = 30.0
+# THE BANK BESIDE A TAXIWAY (owner RULINGS 2026-12-23l): in a survey of
+# ``edge_bank_pixel_m`` or finer, ground turning to ``edge_bank_slope`` or
+# steeper (a real bank is about 1:4; graded ground is 5 % at most) and
+# changing by ``edge_min_drop_m`` over ``edge_probe_m``, up or down, along
+# at least ``edge_bank_run_m`` of the taxiway.
+edge_bank_slope   = 0.20
+edge_bank_pixel_m = 1.0
+edge_bank_run_m   = 30.0
 # THE ONE-SIDED PENALTIES are met by an ACTIVE-SET iteration: solve, take
 # the rows the surface violates, re-solve with those rows active, repeat
 # to a fixed point of the active set.
@@ -979,7 +977,7 @@ hard_rulings = [
   # (constraints/steep_apron.py), its level the junction mouth's
   "rulesets.apron terrace plane at a steep runway",
   "rulesets.common.helipad_max_tilt pad plane",          # owner RULINGS 2026-11-29c (#2324): a helipad is ONE plane tilting at most 1.5 % (constraints/helipad)
-  "door airside give",                                   # #798 round 3 (owner RULINGS 2026-10-19ac): an airside vertex a door pad's hard rows reach is solved in stage 2 within door_airside_give_m of its stage-1 level (constraints/door_pad.blend_release)
+  "authored_ground.road under a drawn road",             # SEATING-CONTRACT (owner RULINGS 2026-12-23h): a road the pack draws is the ceiling of the ground under it (constraints/object_floor)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
   "authored_ground.contact meets the pavement",           # msfs-terrain-schema2 §3 (master 2026-12-20): pavement meets the pack's authored contact; ranked under the apron cap
   "rulesets.runway.first_hold",                          # owner RULINGS 2026-11-02a (4) (#1742): each runway column within runway_first_slack_m of its stage-0 value (solve/runway_first) - the LAST conflict tier, so it yields to every airside hard law
@@ -1017,7 +1015,6 @@ hard_conflict_ranks = [
    "rulesets.taxi.longitudinal centreline", "rulesets.taxi.transverse lateral hop, chain",
    "rulesets.taxi.transverse raw pair", "rulesets.taxi.transverse",
    "rulesets.common.pavement_max_grade ceiling", "rulesets.common.road_max_grade pavement fallback",
-   "door airside give",                                               # #798: the airside give ranks with the taxi caps (19ac)
    "structures.hard-deck bridge: one zero, flush at both end lines"],  # 30a (1): ranks with the taxi caps; a conflict is a finding
   ["common.roles.apron ring edge", "common.roles.apron frontage chord",
    "common.roles.apron on the shared edge portion",
@@ -1028,6 +1025,7 @@ hard_conflict_ranks = [
   ["structures.building_pad pad_slope_max ceiling", "structures.building_pad platform plane",
    "structures.building_pad authored base plane ceiling",           # 19o (1): the pad's own tier
    "structures.building_pad frontage_hold", "structures.building_pad storey shell datum",
+   "authored_ground.road under a drawn road",                          # 12-23h: his road is never buried, whatever grade the road under it takes
    "structures.walled_plate under-plate cap",                         # #1201 (27t/u): the plate's ground outranks the groundside rows under it
    "authored_ground.contact meets the pavement"],                     # msfs-terrain-schema2 §3 (master 2026-12-20): the file's contact yields to every airside law
   ["road_cross_section", "roads.groundside_road ramp ceiling", "tunnel.mouth_depth_m",

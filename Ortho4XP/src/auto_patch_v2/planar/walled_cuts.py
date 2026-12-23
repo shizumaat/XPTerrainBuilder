@@ -26,7 +26,7 @@ from ..airport.object_floor import FLOOR_REF, FLOOR_WALL_REF, floor_z_at, owns_g
 from ..geom.deck_plan import safe_band
 from ..geom.dsf_cell import cell_diagonal_m
 from ..geom.parts import line_parts, polygon_parts_with_area
-from ..model.structures import CutFace, WalledCut, is_generated, profile_z
+from ..model.structures import CutFace, WalledCut, is_carved, profile_z
 from .cut_lines import cut_faces, note
 
 __all__ = ["Near", "walled_cuts", "authored_cuts", "bore_faces"]
@@ -61,7 +61,7 @@ def _decks_over(decks: _t.Sequence, tn) -> list:
     """The pack decks tunnel ``tn`` runs under."""
     mine = {str(i) for i in getattr(tn, "objects", ()) or ()}
     bridge = str(getattr(tn, "deck_bridge", "") or "")
-    return [db for db in decks or () if not is_generated(db) and (
+    return [db for db in decks or () if not is_carved(db) and (
         str(db.object_id) == bridge or mine & {str(db.object_id), *map(str, db.members)})]
 
 

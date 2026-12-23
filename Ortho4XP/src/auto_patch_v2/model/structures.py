@@ -29,9 +29,9 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "ChannelRamp",
            "profile_z", "deck_z_on_faces", "deck_reach", "deck_floor_z", "DECK_GROUND_REF",
            "DECK_APRON_REF", "is_deck_apron_ref",
-           "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "is_generated",
+           "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
-           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_DECK", "UNDER_ROAD",
+           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
            "AUTHORED_CONTACT",
            "authored_floor_of"]
 
@@ -188,10 +188,8 @@ AUTHORED_MARK = "ag"
 #: and nothing else does (msfs-terrain-schema2 §3)
 AUTHORED_CONTACT = "authored_ground.contact meets the pavement (msfs-terrain-schema2 §3)"
 #: the kinds of its floors (``ObjectFloor.kind``): one pad or floor of it
-#: (``planar/object_floor_cells.authored_ground_cells``), and the ground
-#: under its deck where no floor of the file lies (a ceiling, never a fill)
+#: (``planar/object_floor_cells.authored_ground_cells``)
 AUTHORED = "authored"
-UNDER_DECK = "under_deck"
 #: ... and our ground under a road surface the pack draws, at its limit
 #: (``geom.authored_ground.Ground.limits``)
 UNDER_ROAD = "under_road"
@@ -664,6 +662,28 @@ class DeckBridge:
     #: object stage seats a wing at the mouth's zero plus the mouth's floor y
     #: (``airport/mouth_group``), so a reader of its walls reads it there
     wings: tuple = ()
+    #: where the supports of an AUTHOR's bridge stand (``planar/deck_generated.
+    #: author_decks``), and the height of the highest of their feet over the zero
+    #: ``bottom_y``, the lowest's, is over (:meth:`foot_level`)
+    feet: tuple = ()
+    foot_y: float = 0.0
+    #: ... and the mean of its ends' heights in the file with the structure they
+    #: move with (``PlanarMap.authored_shift``): ``top_a`` / ``top_b`` are over it
+    datum: tuple = ()
+
+    @property
+    def stated(self) -> bool:
+        """Its own supports state the ground under it."""
+        return not self.floor_min_m
+
+    def foot_level(self, top: float, road: float) -> float:
+        """The floor under a deck on supports whose ends stand at ``top``: the
+        ``road``'s own as surveyed there, between the lowest of their feet and the
+        highest.  Where they reach to more than one depth the deeper are footings,
+        in the ground
+        (MEASURED KDFW: piers 2 m under the walls' foot, the survey's road at
+        the walls'), and none hangs over it."""
+        return min(max(road, top - self.depth_m), top + self.foot_y)
 
     @property
     def depth_a(self) -> float:
@@ -1077,4 +1097,16 @@ GENERATED_WITNESS = "generated"
 def is_generated(db) -> bool:
     """A deck ``planar/deck_generated`` generated (no pack placement stands behind it)."""
     return getattr(db, "witness", "") == GENERATED_WITNESS
+
+
+#: ``DeckBridge.witness`` of a bridge the author of a pack's ground drew as a
+#: model (``geom/authored_ground.Ground.decks``)
+AUTHOR_WITNESS = "author"
+
+
+def is_carved(db) -> bool:
+    """A deck stage 1 solves its ends for as pavement and the carve then cuts
+    the ground under (``planar/deck_carve``): one of ours, or one of the author
+    of a pack's ground, whose two ends his model states."""
+    return getattr(db, "witness", "") in (GENERATED_WITNESS, AUTHOR_WITNESS)
 

@@ -261,6 +261,8 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     # #2239 / #2241: trench floor vertices pinched to a deck -- LAW INPUT for
     # ``deck_floor_pinch``
     "deck_floor_pinch": "deck_floor_pinch",
+    # SEATING-CONTRACT C9: the steps along the mapped roads and rails
+    "way_step": "way_step",
     # #2356: each walled cut edge's true lines -- LAW INPUT for
     # ``wall_face_step`` (NOT MEASURED without the key)
     "wall_lines": "wall_lines",
@@ -764,6 +766,7 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     ctx["pack_bridge_under_deck"] = [*(data.get("pack_bridge_under_deck") or ()),
                                      *written_pack_records(osm_path)] or None
     ctx["deck_floor_pinch"] = data.get("deck_floor_pinch") or None
+    ctx["way_step"] = data.get("way_step") or None
     ctx["wall_lines"] = data.get("wall_lines") or None
     ctx["ground_envelope"] = data.get("ground_envelope") or None
     ctx["crown_centerline_ll"] = data.get("crown_centerline") or None

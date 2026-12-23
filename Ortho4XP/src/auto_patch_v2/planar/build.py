@@ -28,6 +28,8 @@ from shapely.strtree import STRtree
 from ..classify.open_default import DEFAULT_ROAD_PLATE
 from ..classify.pad_sunk import sunk_levels
 from ..classify.roles import Classification, is_pad_road_cell
+from ..classify.rules import load_rules
+from ..classify.wall_cutback import cut_lines_at_walls, cut_roads_at_walls
 from ..law import Law
 from ..law.reference_code import status_by_ref
 from ..law.tables import snap_margin_m
@@ -37,7 +39,7 @@ from ..model import clocks as _clocks
 from ..model import pulse as _pulse
 from ..model.road_yield import is_band_zone_ref
 from ..model.platform import stage_air_of
-from ..model.planar import (Breakline, Edge, EdgeKind, Face, PlanarMap,
+from ..model.planar import (ROAD_ROLES, Breakline, Edge, EdgeKind, Face, PlanarMap,
                             Vertex, validate)
 from .edges import EdgeTable
 from .terrain_edge import EdgeReport
@@ -56,7 +58,7 @@ from .object_floor_cells import (
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
 from .cut_feet import footed
-from .water_deck import cut_water_decks, keep_off
+from .water_deck import cut_water_decks
 from .walled_cuts import walled_cuts
 from .structures import StructureStats, build_structures, ramp_targets
 from .covered_ground import CoveredGround, covered_cuts, covered_ground
@@ -67,7 +69,7 @@ from .survey_deck_cut import cut_pavement, region_union, survey_deck_cuts
 from .grade_separation import road_crossings
 from ..geom.parts import polygon_parts_with_area
 from .deck_carve import deck_carve
-from .deck_generated import carried_off
+from .deck_generated import author_decks, carried_off
 from .deck_ring_cut import ring_cut
 from .deck_pack_cover import hidden_cells_off
 from .deck_takeover import (decide_crossings, full_hidden, roads_under, take_frames,
@@ -333,24 +335,31 @@ class _Cuts(_t.NamedTuple):
     chstats: _t.Any = None
 
 
-def _authored_cuts(airport: Airport, classification: Classification, law: Law, objects, orep,
-                   ) -> _Cuts:
-    """The ground of a pack that ships it (``airport/authored_ground``, owner
-    2026-12-20): the file's floors, pads, walls and decks, and no bridge,
-    tunnel, cut or basin of our own."""
-    sstats = StructureStats()
+def _author_floors(airport: Airport, classification: Classification, law: Law, bridges
+                   ) -> tuple[Airport, Classification, list, tuple, list[str]]:
+    """``(airport, classification, floors, walled cuts, notes)`` of a pack that
+    ships its ground (``airport/authored_ground``, owner 2026-12-20): the file's
+    floors, pads and walls, none under his ``bridges``; its walls act on the
+    full map alone."""
+    from ..model.stage_one import deriving
+    notes: list[str] = []
     airport = _dc.replace(airport, authored_ground=at_objects(
-        airport, classification.cells, law, sstats.object_floors))
-    classification, floors, walled = authored_ground_cells(airport, classification, law,
-                                                           sstats.object_floors)
-    for n in sstats.object_floors:
+        airport, classification.cells, law, notes))
+    airport = _dc.replace(airport, retaining_walls=(
+        () if deriving() else airport.authored_ground.retaining))
+    if airport.retaining_walls:     # (a road is on one side of a wall, as everywhere)
+        cells, _cut = cut_roads_at_walls(
+            classification.cells, ROAD_ROLES, airport.retaining_walls,
+            load_rules().cells.min_area_m2, snap_margin_m(law))
+        lines, _cut = cut_lines_at_walls(classification.cut_lines, airport.retaining_walls)
+        classification = _dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines))
+    classification, floors, walled = authored_ground_cells(airport, classification, law, notes,
+                                                           bridges)
+    for n in notes:
         print(f"[{airport.icao}] authored ground: {n}")
-    airport = _dc.replace(airport, authored_ground=_dc.replace(
-        airport.authored_ground, notes=tuple(sstats.object_floors)))
-    return _Cuts(airport, classification, objects, floors=floors, walled=walled, sstats=sstats,
-                 bstats=BasinStats(objects=orep), tstats=TunnelObjectStats(),
-                 dstats=DoorStats(), rstats=SunkenRoadStats(), wstats=WallCorridorStats(),
-                 chstats=ChannelStats())
+    return (_dc.replace(airport, authored_ground=_dc.replace(
+        airport.authored_ground, notes=tuple(notes),
+        retaining=airport.retaining_walls)), classification, floors, walled, notes)
 
 
 def _pack_cuts(airport: Airport, classification: Classification, law: Law, objects, cache,
@@ -403,6 +412,13 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
         if not takes:
             break
         objects, classification = objects_tk, cl_tk
+    # his own ground, where the pack ships it, and the bridges he drew
+    his_decks, his_walled, his_notes = (), (), []
+    if getattr(airport, "authored_ground", None) is not None:
+        his_decks, his_notes = author_decks(airport, law)
+        airport, cl_ag, floors, his_walled, _notes = _author_floors(airport, cl_ag, law,
+                                                                    his_decks)
+        his_notes += _notes
     # #2156 / #2363: no ground under a pack's deck over water
     classification, _wd_notes = cut_water_decks(cl_ag, airport, law)
     for _n in _wd_notes:
@@ -479,6 +495,7 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
                                          cache, classification, airport, law,
                                          tstats.trench_objects, level_b=level_b,
                                          ground=ground_of(airport, objects, cache, law))
+        decks += his_decks
         # spec 2123 A3 (RULINGS 2026-11-16y): a taxiway over a road the
         # pack draws only as pavement gets a GENERATED deck, read by every
         # hard-deck consumer below (``planar/deck_generated``)
@@ -539,9 +556,8 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
                                                        grade_ends=tstats.grade_ends,
                                                        level_seeds=seeds, shells=shells,
                                                        survey_deck=survey_deck, cache=cache)
-    # #2156: the structures' keep-outs replaced the decks over water's
-    classification = keep_off(classification, getattr(airport, "water_decks", ()) or ())
     sstats.hard_decks.extend(deck_notes)
+    sstats.object_floors.extend(his_notes)
     # a pack deck over a pack object cut frames that cut (owner 2026-11-05
     # §0.5, ``planar/cut_frame``): its floor at the deck's seated zero
     tunnels, frame_notes = frame_cuts(tunnels, objects, cache, cl_read, airport, law,
@@ -555,6 +571,7 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
     sstats.hard_decks.extend(feet_notes)
     # #2356 L4: the faces the pack draws along the cuts (``planar/walled_cuts``)
     walled, walled_notes = walled_cuts(airport, objects, cache, law, tunnels, floors, decks)
+    walled = (*his_walled, *walled)
     sstats.hard_decks.extend(walled_notes)
     # #2239 (spec cyyz-decks-r3 R1): the ring of a pack deck with a cut under
     # it is the deck's -- the airside pavement inside it is cut, ending on
@@ -738,10 +755,8 @@ def build(airport: Airport, classification: Classification, law: Law,
         objects_out[:] = [objects, cache]
     read_s = _time.perf_counter() - t0
     laps.lap("objects")
-    cuts = (_authored_cuts(airport, classification, law, objects, orep)
-            if getattr(airport, "authored_ground", None) is not None
-            else _pack_cuts(airport, classification, law, objects, cache, orep, laps, read_s,
-                            rim_diagnostics))
+    cuts = _pack_cuts(airport, classification, law, objects, cache, orep, laps, read_s,
+                      rim_diagnostics)
     (airport, classification, objects, tunnels, basins, floors, decks, held_back,
      bridges, storeys, level_b, channels, overpasses, free, bridge_stacks, walled, wcuts,
      survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats) = cuts
@@ -794,7 +809,6 @@ def build(airport: Airport, classification: Classification, law: Law,
             pts.pop()
         return table.walk([vertex(p) for p in pts], fid)
 
-    from ..classify.rules import load_rules
     road_role = load_rules().groundside.unclassified_role   # the default road
     for fid, (poly, region) in enumerate(arr.faces):
         poly = orient(poly, sign=1.0)

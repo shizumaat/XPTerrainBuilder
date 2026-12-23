@@ -51,6 +51,18 @@ def test_a_building_rising_over_the_door_or_ground_under_it_retains_nothing(law)
     assert wa_mod._pockets(shallow, 3.25, AIR, law) == []
 
 
+def test_a_floor_whose_hull_reaches_over_open_apron_encloses_nothing(law):
+    """CYYZ Terminal 1: its lower floor (y -7.5, up to the door) stands round
+    no apron; its hull reaches over the bay between two piers.  A strip off to
+    one side of the hull encloses nothing either."""
+    air = box(0, 0, 100, 100)
+    floor = box(-300, -200, 400, 0).union(box(-300, 0, 0, 200)).union(box(100, 0, 400, 200))
+    assert wa_mod._pockets([_part(1, -7.5, 7.5, floor)], 0.0, air, law) == []
+    strip = box(-1, 0, 0, 30)
+    piers = [_part(2, 0.0, 9.0, box(-31, 0, -1, 100)), _part(3, 0.0, 9.0, box(-1, 100, 100, 130))]
+    assert wa_mod._pockets([_part(1, -6.0, 6.0, strip), *piers], 0.0, air, law) == []
+
+
 class _Dem:
     def __init__(self, z):
         self.z_ = z

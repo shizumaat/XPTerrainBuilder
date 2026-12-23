@@ -28,7 +28,7 @@ from shapely.geometry import LineString, Polygon
 from .rotated_rect import rectangle_axes
 from .union_find import find_root
 
-__all__ = ["Shape", "StoodWall", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
+__all__ = ["Shape", "Deck", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
            "on_triangles", "outward", "undersides", "ROLE_OF", "PAD_ROLE", "BURIED"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -329,14 +329,15 @@ class Placed(_t.NamedTuple):
     group: int
 
 
-class StoodWall(_t.NamedTuple):
-    """A model that is one straight standing wall and nothing else
-    (``airport/outline_walls``): the middle line of its plan, its thickness
-    (m) and the structure it moves with."""
+class Deck(_t.NamedTuple):
+    """A bridge he drew as a model (:attr:`Ground.decks`): its two ends
+    (:attr:`Shape.n` in :attr:`Ground.bridge_ends`), its outline, and what
+    stands under it, ``(east, north, height)`` of the lowest solid of its model
+    in each sample square."""
 
-    ends: tuple[tuple[float, float], tuple[float, float]]
-    thick: float
-    structure: int
+    ends: tuple[int, int]
+    ring: tuple[tuple[float, float], ...]
+    feet: np.ndarray
 
 
 class Tie(_t.NamedTuple):
@@ -461,6 +462,8 @@ class Ground:
     #: each at the deck's height, the deck on its ``low`` side
     #: (``airport/authored_ground.bridged``)
     bridge_ends: tuple[Shape, ...] = ()
+    #: ... and the decks between them
+    decks: tuple[Deck, ...] = ()
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None
@@ -472,8 +475,11 @@ class Ground:
     placed: tuple[Placed, ...] = ()
     ties: tuple[Tie, ...] = ()
     unknown: tuple[Placed, ...] = ()
-    #: those of them that are walls (``planar/author_pads._up_to_walls``)
-    stood: tuple[StoodWall, ...] = ()
+    #: those of them that are walls (``airport/wall_class.WallComponent``), and the
+    #: stretches of them that hold ground, their two sides as read on this map's
+    #: cells (``airport/wall_sides.sides_on_ground``)
+    stood: tuple[_t.Any, ...] = ()
+    retaining: tuple[_t.Any, ...] = ()
     #: the rows ``(DSF, row)`` of the low models that hold no ground of his
     #: (``airport/authored_ground.at_standing_objects``), and those of them too
     #: wide to follow ours by one height, each a body with what rides on it
@@ -630,6 +636,12 @@ class Ground:
     def height(self, xy) -> np.ndarray:
         """His ground at each point (nan: none), the highest where two lie."""
         return self._heights(np.asarray(xy, float).reshape(-1, 2), lambda _n: True)[0]
+
+    def standing(self, xy) -> "list[tuple[float, int] | None]":
+        """His ground at each point with the structure it moves with."""
+        z, who = self._heights(np.asarray(xy, float).reshape(-1, 2), lambda _n: True)
+        of = {s.key: s.structure for s in self._own[0]}
+        return [None if h != h else (float(h), of[int(k)]) for h, k in zip(z, who, strict=True)]
 
     @_ft.cached_property
     def _own(self) -> tuple:

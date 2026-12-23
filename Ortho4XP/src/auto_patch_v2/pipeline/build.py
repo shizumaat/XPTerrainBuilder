@@ -848,7 +848,6 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # seeds the ramp from STAGE 1's solved level — applied between the two
     # stages, bound here because ``solve`` may not import ``constraints``
     from ..constraints.deck_floor_follow import floor_follow_rewrite
-    from ..constraints.door_pad import blend_release
     from ..constraints.group_seat import REPORT_KEY as _GS
     from ..airport.group_floor import floor_reads
     from ..constraints.group_seat import group_seat_rewrite
@@ -864,15 +863,10 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from .connected_pavement import connected_pavement_rewrite, with_released_roads
 
     def _stage2_rewrite(lv):
-        # the door-line pads' blend room and airside give leave stage 1's
-        # levels (``constraints/door_pad.blend_release``, #798 round 3); the
-        # reach seed reads the levels as stage 1 solved them
-        lv1 = dict(lv)
-        door, bands, pref = blend_release(pm, law, airport, lv, cs)
-        cs2, rep = reach_seed_rewrite(pm, law, cs, lv1)
+        cs2, rep = reach_seed_rewrite(pm, law, cs, lv)
         # RULINGS 2026-11-19s: a generated deck takes the no-bridge airside
         # as given -- its top, its fixed ring and its floor
-        cs2, s2 = floor_follow_rewrite(pm, cs2, lv1, _s1, law,
+        cs2, s2 = floor_follow_rewrite(pm, cs2, lv, _s1, law,
                                        getattr(airport, "road_bridges", ()) or ())
         rep.update(s2.stage_two(rep))
         if s2.report["fixed"] or s2.report["pins"] or s2.tops:
@@ -880,7 +874,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
                  f"2026-11-19s): {s2.report}", out)
         # RULINGS 2026-12-04a/b/c/d: every object group seated ONCE on
         # stage 1's airside, its pads pinned at z0 + y_k (``constraints/group_seat``)
-        cs2, rep[_GS] = group_seat_rewrite(pm, law, airport, cs2, lv1,
+        cs2, rep[_GS] = group_seat_rewrite(pm, law, airport, cs2, lv,
                                            rep.get("stage2_free") or (),
                                            floor_reads=floor_reads(pm, airport, law))
         _say(_gs_line(icao, rep[_GS]), out)
@@ -890,22 +884,19 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         from ..constraints.walled_apron_rise import REPORT_KEY as _WA
         from ..constraints.walled_apron_rise import walled_apron_rise
         wa_fixed, rep[_WA] = walled_apron_rise(pm, law, rising_aprons(airport, law),
-                                               cs2, lv1,
+                                               cs2, lv,
                                                rep[_GS].get("seats") or ())
         if wa_fixed:
             rep["stage2_fixed"] = {**wa_fixed, **(rep.get("stage2_fixed") or {})}
         if rep[_WA]["pockets"]:
             _say(f"[{icao}] walled apron (RULINGS 2026-12-09n): {rep[_WA]}", out)
-        if bands:
-            cs2 = _dc.replace(cs2, bands=(*cs2.bands, *bands))
         # RULINGS 2026-12-12a-n: the roads, the lots and the pack pieces are
         # one network (``pipeline/connected_pavement``)
         cs2, lot_z, rep[_CP] = connected_pavement_rewrite(
-            pm, law, airport, cs2, {**lv1, **(rep.get("stage2_fixed") or {})},
+            pm, law, airport, cs2, {**lv, **(rep.get("stage2_fixed") or {})},
             rep[_GS].get("seats") or (), lambda m: _say(f"[{icao}] {m}", out))
         rep["stage2_follow"] = rep[_CP].pop("followers")
-        rep["door_blend"] = door
-        rep["preferred_z"] = {**lot_z, **pref}
+        rep["preferred_z"] = lot_z
         return cs2, rep
 
     # STAGE 1 ON THE RIBBON-FREE MAP (above): ``None`` when no ribbon was
@@ -994,10 +985,12 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
                  f"low {r['low_ll'][0]:.7f},{r['low_ll'][1]:.7f})", out)
     _pin_yield = list(design_rep.pin_yield or ())
     hard_conflict = design_rep.hard_conflict     # spec §3b: a record field
+    from ..solve.design_stage import lock_lines
+    for _line in lock_lines(design_rep, pm, airport.frame.transformers()[1]):
+        _say(f"[{icao}] {_line}", out)
     # #798 round 3 (D3): a door line §5a relaxed is NAMED
     from ..constraints.door_pad import door_line_failures
-    for _line in door_line_failures(hard_conflict, float(
-            law.tables.structures.placement.door_airside_give_m)):
+    for _line in door_line_failures(hard_conflict):
         _say(f"[{icao}] {_line}", out)
     # 12-12o (7): a sheet's shortfall a pad seat holds, named with both holders
     from .wide_place import pad_held_lines

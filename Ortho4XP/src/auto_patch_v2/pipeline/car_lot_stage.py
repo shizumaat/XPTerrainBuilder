@@ -120,6 +120,7 @@ def car_lot_solve(cut, derived: tuple, t_derive: float, airport, law: Law,
     the stage's own records under ``car_lots``."""
     from ..law.tables import design as _design_law
     from ..solve.design import solve_late_stage
+    from ..solve.design_stage import lock_line, lock_moved
     from .connected_pavement import BEHIND_STEP
     from .late_stage import _carry_pin_yield
     pm_base, z_base = base_solution["pm"], base_solution["z"]
@@ -150,9 +151,7 @@ def car_lot_solve(cut, derived: tuple, t_derive: float, airport, law: Law,
     t0 = time.perf_counter()
     sol, design = solve_late_stage(pm, cs_stage, law, fixed, options, **solve_kw)
     t_solve = time.perf_counter() - t0
-    off = [abs(float(sol.z[v]) - z) for v, z in fixed.items()] if sol.z else []
-    out(f"LAST STAGE car lots: fixed vertices off their constant by > 0.02 m: "
-        f"{sum(1 for d in off if d > 0.02)} of {len(off)} (worst {max(off, default=0.0):.3f} m)")
+    out("LAST STAGE car lots: " + lock_line(fixed, lock_moved(fixed, sol.z)))
     base_conf = [dict(r) for r in (base_solution.get("hard_conflict") or ())]
     report = {"cut": cut.report, "cl": cut.cl, "followers": frep, "join": jrep,
               "runouts": {}, "wall_release": {},

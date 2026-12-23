@@ -61,8 +61,9 @@ class Chain:
     #: a strip is read from (owner 2026-09-04j).
     aisle: bool = False
     #: Where ``letters`` come from (``classify/taxi_letter``): ``"1202"`` the
-    #: route's own width class, ``"continued"`` a connected taxiway's,
-    #: ``"width"`` guessed from the pavement.
+    #: route's own width class, ``"global"`` X-Plane's own version of the
+    #: airport, ``"continued"`` a connected taxiway's, ``"width"`` guessed
+    #: from the pavement.
     letter_source: str = "1202"
 
     @property
@@ -245,14 +246,14 @@ def runway_rectangle(rw: Runway) -> Polygon:
 # ── network chains ───────────────────────────────────────────────────────
 
 def chains_from_edges(nodes: _t.Mapping[int, XY],
-                      edges: _t.Sequence[tuple[int, int, str | None, str]],
+                      edges: _t.Sequence[tuple],
                       split_nodes: _t.Collection[int], service: bool,
                       first_id: int = 0) -> list[Chain]:
     """Maximal chains through degree-2 nodes; ``edges`` are
-    ``(a, b, letter, name)``; a chain also splits at ``split_nodes``
+    ``(a, b, letter, name[, letter source])``; a chain also splits at ``split_nodes``
     (runway contacts, network junctions)."""
     adj: dict[int, list[int]] = {}
-    for i, (a, b, _l, _n) in enumerate(edges):
+    for i, (a, b, *_rest) in enumerate(edges):
         adj.setdefault(a, []).append(i)
         adj.setdefault(b, []).append(i)
     breaks = {n for n, es in adj.items() if len(es) != 2} | set(split_nodes)
@@ -265,7 +266,7 @@ def chains_from_edges(nodes: _t.Mapping[int, XY],
         while True:
             used[ei] = True
             seq.append(ei)
-            a, b, _l, _n = edges[ei]
+            a, b = edges[ei][:2]
             nid = b if a == nid else a
             if nid in breaks:
                 break
@@ -280,8 +281,11 @@ def chains_from_edges(nodes: _t.Mapping[int, XY],
         nid = start
         letters: list[str | None] = []
         names: set[str] = set()
+        stated = False
         for ei in seq:
-            a, b, letter, name = edges[ei]
+            a, b, letter, name = edges[ei][:4]
+            if letter and not (len(edges[ei]) > 4 and edges[ei][4]):
+                stated = True
             nid = b if a == nid else a
             pts.append(nodes[nid])
             letters.append(letter)
@@ -293,7 +297,8 @@ def chains_from_edges(nodes: _t.Mapping[int, XY],
         out.append(Chain(first_id + len(out), LineString(pts), tuple(letters),
                          frozenset(names),
                          (start in split_nodes, end in split_nodes), service,
-                         (len(adj.get(start, ())), len(adj.get(end, ())))))
+                         (len(adj.get(start, ())), len(adj.get(end, ()))),
+                         letter_source="1202" if stated or not any(letters) else "global"))
 
     for n in sorted(breaks):
         for ei in adj.get(n, []):
@@ -354,7 +359,7 @@ def build_evidence(airport: Airport, rules: Rules,
         prep = shapely.prepared.prep(runway_union)
         runway_nodes |= {nid for nid, xy in node_xy.items()
                          if prep.intersects(Point(xy))}
-    taxi_edges = [(e.a, e.b, e.width_class, e.name)
+    taxi_edges = [(e.a, e.b, e.width_class, e.name, e.size_source)
                   for e in airport.taxi_edges if not e.is_runway]
     taxi_chains = chains_from_edges(node_xy, taxi_edges, runway_nodes, False)
     truck_edges = [(r.a, r.b, None, r.name) for r in airport.ground_routes]
@@ -378,7 +383,7 @@ def build_evidence(airport: Airport, rules: Rules,
         join_m=rules.osm_taxiways.dedup_m + rules.cells.on_tol_m,
         largest=max((rw.code_letter for rw in airport.runways if rw.code_letter), default=None))
     road_chains = _osm_roads(airport, truck_chains, pavement_union, rules,
-                             len(taxi_chains) + len(truck_chains), law)
+                             len(taxi_chains) + len(truck_chains))
     parking = parking_polys(airport)
 
     # main's pad set FIRST, so the module's report state is the lane's
@@ -443,11 +448,11 @@ def _wall_cut(airport: Airport, rules: Rules):
                          rules.service)
 
 
-def _network_reach(edges: _t.Sequence[tuple[int, int, str | None, str]],
+def _network_reach(edges: _t.Sequence[tuple],
                    runway_nodes: _t.Collection[int]) -> set[int]:
     """Node ids in a taxi-network component containing a runway node."""
     adj: dict[int, list[int]] = {}
-    for a, b, _l, _n in edges:
+    for a, b, *_rest in edges:
         adj.setdefault(a, []).append(b)
         adj.setdefault(b, []).append(a)
     seen: set[int] = set(n for n in runway_nodes if n in adj)
@@ -462,18 +467,15 @@ def _network_reach(edges: _t.Sequence[tuple[int, int, str | None, str]],
 
 
 def _osm_roads(airport: Airport, truck_chains: list[Chain], pavement_union,
-               rules: Rules, first_id: int, law=None) -> list[Chain]:
+               rules: Rules, first_id: int) -> list[Chain]:
     """OSM road ways (``rules.osm_roads.highways``) as ground-vehicle
     centrelines ON pavement, deduped against the authored 1206 routes
-    (the network stays senior) and the roads the pack draws
-    (``ribbon_mint.drawn_roads``); one chain per surviving way part."""
-    from .ribbon_mint import drawn_roads  # lazy: it imports this module
+    (the network stays senior); one chain per surviving way part."""
     orr = rules.osm_roads
     if not orr.enabled or pavement_union.is_empty:
         return []
     cover = unary_union([c.line for c in truck_chains]).buffer(orr.dedup_m) \
         if truck_chains else Polygon()
-    cover = cover.union(drawn_roads(airport, law))
     out: list[Chain] = []
     for w in airport.osm_ways:
         if w.tags.get("highway") not in orr.highways or len(w.points) < 2:

@@ -116,6 +116,7 @@ def _deck_floors(decks, tops, law) -> tuple[dict, dict]:
     slab = float(law.tables.structures.deck_gen.thickness_m)
     probe = float(law.tables.structures.deck_gen.level_probe_m)
     rings = {d.object_id: prep(deck_polygon(d)) for d in decks}
+    by_id = {d.object_id: d for d in decks}
     floors: dict[str, float] = {}
     srep: dict = {}
     for d in decks:
@@ -132,7 +133,12 @@ def _deck_floors(decks, tops, law) -> tuple[dict, dict]:
                                      slab, probe)
                 if got is None:
                     continue
-                floors[oid] = min(floors.get(oid, math.inf), got[0])
+                floor, top = got[0], tops[oid]
+                if by_id[oid].stated:
+                    floor = by_id[oid].foot_level(
+                        0.5 * (top.z_st(0.0, 0.5) + top.z_st(1.0, 0.5)),
+                        float(np.median(np.interp(np.linspace(a, b, 9), s, r))))
+                floors[oid] = min(floors.get(oid, math.inf), floor)
                 srep[(id(p), a)] = {"deck": oid, "s": [round(a, 1), round(b, 1)],
                                     "lidar_floor": round(got[1], 3),
                                     "underside": round(got[2], 3), "need": p.clearance_m}
@@ -150,6 +156,7 @@ def _one_cut(decks, floors: dict[str, float]) -> dict[str, float]:
     ids = sorted(floors)
     at = {oid: k for k, oid in enumerate(ids)}
     parent = list(range(len(ids)))
+    own = {d.object_id for d in decks if d.stated}
     for d in decks:
         for p in getattr(getattr(d, "carve", None), "paths", ()) or ():
             st = sorted((a, b, oid) for a, b, oid in p.stretches if oid in at)
@@ -157,6 +164,9 @@ def _one_cut(decks, floors: dict[str, float]) -> dict[str, float]:
                 continue
             s, r = _path_stations(p)
             for (_a0, a1, oa), (b0, _b1, ob) in zip(st, st[1:], strict=False):
+                if oa in own and ob in own and abs(floors[oa] - floors[ob]) \
+                        <= p.cap * _CAP_SHARE * (b0 - a1):
+                    continue            # each at its supports, straight from one to the other
                 m = (s > a1) & (s < b0)
                 peak = float(np.max(r[m])) if m.any() else -math.inf
                 if b0 <= a1 or merged(b0 - a1, floors[oa], floors[ob], peak,
@@ -378,11 +388,17 @@ def _road_flat(ends, xy, landing: float, side: float = _SNAP_M) -> "float | None
 
 def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[int],
                  values: _t.Mapping[int, float], fixed: _t.Mapping[int, float], law,
-                 roads: _t.Sequence[_t.Mapping] = ()) -> tuple[dict[int, float], dict]:
+                 roads: _t.Sequence[_t.Mapping] = (),
+                 stands: _t.Mapping[int, float] = {}) -> tuple[dict[int, float], dict]:
     """``({vertex: level}, report)``: the cut's stage-2 constants (module
     doc).  ``tops``: each generated deck's top (``geom/coons_patch``);
     ``air``: the airside vertices; ``values``: their stage-2 levels (and
-    the join's); ``fixed``: the vertices already fixed (never re-levelled)."""
+    the join's); ``fixed``: the vertices already fixed (never re-levelled);
+    ``stands``: the level of the ground a pack ships, at its vertices, the ground
+    the cut is made in where the survey is not; beside it a ramp that has met
+    the ground of its way is over, and the way joins his ground by its grade
+    (MEASURED KPHX taxiway R: its floor, run on 60 m, raised the roads there
+    2.8 m over the ground they join)."""
     from shapely.geometry import Point
     from shapely.ops import unary_union
     from shapely.prepared import prep
@@ -425,6 +441,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     # ramp's floor held 15 m of the ramp flat, then 14.6 %)
     on_ground = np.full(len(vids), -np.inf)
     t = np.full(len(vids), np.inf)
+    dug = np.zeros(len(vids), dtype=bool)
     for p_, frame, s, z, (lo, hi) in profs:
         # every point of the path, both ends (a path may run either way:
         # KPHX 1.0.565 ``-4247`` ran west, and the bounds of its segment
@@ -445,7 +462,10 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         deeper = on & (fz < on_floor[m])
         on_ground[m] = np.where(deeper, np.interp(sv, s, _path_stations(p_)[1]), on_ground[m])
         on_floor[m] = np.where(on, np.minimum(on_floor[m], fz), on_floor[m])
-        t[m] = np.minimum(t[m], lateral(fz, nv, lo_, hi_, bank))
+        side = lateral(fz, nv, lo_, hi_, bank)
+        dug[m] = np.where(side < t[m], np.interp(sv, s, _path_stations(p_)[1]) > fz + _UNDER_M,
+                          dug[m])
+        t[m] = np.minimum(t[m], side)
     floor_v = np.isfinite(on_floor)
     t = np.where(floor_v, on_floor, t)
     gen_tn, pack_tn = _tunnel_regions(pm, {d.object_id for d in decks
@@ -462,11 +482,13 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         v = vids[int(i)]
         vx = pm.vertices[v]
         pt = Point(vx.xy)
-        g = float(vx.dem_z) if vx.dem_z is not None else math.inf
-        if floor_v[i]:
+        g = stands.get(v, float(vx.dem_z) if vx.dem_z is not None else math.inf)
+        if floor_v[i] and v not in stands:
             g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)
+        if stands and not inside and not dug[i]:
+            continue
         if not inside and pack_tn is not None and pack_tn.contains(pt):
             continue            # a pack deck's own cut keeps its floor (19s (4))
         refs = [str(pm.faces[f].ref) for f in vx.incident_faces]

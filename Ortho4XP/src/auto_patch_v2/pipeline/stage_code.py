@@ -4214,6 +4214,10 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
 for _stage in ("solve", "late_cut", "late_solve", "emit"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("solve.stage_shadow")}))
 
+# ltaxisize (RULINGS 2026-12-23l): a taxiway's strip reads the survey's banks
+for _stage in ("planar", "solve", "late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("airport.lidar_breaks")}))
+
 # lcross20 (2026-11-20, one decision per crossing): the deck frame moved
 # into geom, the road decks' spans read by the planar cut, the pack bridge
 # census reader; emit reads the road decks' published top (coons patch)
@@ -4753,3 +4757,14 @@ for _stage in ("shapes", "constraints.object_floor", "constraints.assembly", "ro
 for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.constraints.apron" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.item_memo")}))
+
+# lcarve2a (2026-12-23): the steps along roads and rails (``verify/way_step``); his
+# pinned levels in the road network (``pipeline/connected_pavement`` reads
+# ``constraints/object_floor``)
+for _stage in ("verify", "emit"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "verify.way_step planar.grade_separation model.grade_separation")}))
+CODE_MODULES["solve"] = tuple(sorted({*CODE_MODULES["solve"], *_mods("constraints.object_floor")}))
+# (... whose reach to the withheld decks went with the decks' own zone pins)
+CODE_MODULES["emit"] = tuple(m for m in CODE_MODULES["emit"]
+                             if m != "auto_patch_v2.model.deck_withheld")

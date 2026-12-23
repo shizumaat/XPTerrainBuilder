@@ -517,12 +517,15 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # to a deck's pavement -- the census's ``deck_floor_pinch`` rows
     from ..verify.deck_pinch import pinch_records
     pub["deck_floor_pinch"] = pinch_records(pm, law, cs.rows(), airport.frame.transformers()[1])
+    from ..verify.way_step import way_lines
+    for _line in way_lines(icao, pub):
+        out(_line)
     # THE TERRAIN EDGE (owner RULINGS 2026-09-10b/10c, spec §19.3 C12):
     # the edge segments published as open ways over the vertices they
     # already run through — the owner's KML read of where ground ends
-    # THE FALL-AWAY SKIRT (owner 2026-12-11, #2434; amends 15g (B)): beyond
-    # the runway zone's outer edge, where it stands over the DEM, the ground
-    # falls to it at the bank slope — drawn after the solve, no solver row
+    # THE SKIRT (owner 2026-12-11, #2434; 2026-12-23i/23k; amends 15g (B)):
+    # beyond a runway-zone, taxiway, apron or road edge off the DEM the
+    # ground slopes to it, down or up — drawn after the solve, no solver row
     from ..emit.fall_skirt import SkirtReport, with_fall_skirt
     from ..emit.terrain_edge import edge_lines
     _skirt = SkirtReport()

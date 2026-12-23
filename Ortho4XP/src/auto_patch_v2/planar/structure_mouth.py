@@ -252,6 +252,8 @@ def _own_road(axis: LineString, poly: Polygon, reach: float, grid: float) -> boo
     runs ALONG, inside it for longer than the ribbon is wide.  A road the
     axis crosses, or a lot / pack road polygon wider than the corridor, is
     pavement the ramp runs beside or through, and stops it."""
+    if not axis.intersects(poly):
+        return False                       # (no width is read of every face of the map)
     width = _narrow_width(poly)
     return width <= 2.0 * reach + grid and _runs_along(axis, poly, width, grid)
 

@@ -916,7 +916,48 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
     # MEASURED ZERO.  See ``_renode_rows``.
     if _doc.get("pad_airside_renode") is None:
         _doc.pop("pad_airside_renode", None)
+    if z is not None:       # SEATING-CONTRACT C9 and rail grade: on the solved surface
+        from ..verify.way_step import read_ways
+        _doc["way_step"], _doc["rail_grade"] = read_ways(
+            way_profiles(planar, z, airport, law), law, airport.frame.transformers()[1])
     return _doc
+
+
+def way_profiles(pm, z, airport, law) -> _t.Iterator[tuple]:
+    """``(kind, way, xy, z)`` along every mapped at-grade way, ``z`` nan off
+    the patch, every ``verify/way_step.STEP_M``."""
+    import numpy as np
+    import shapely
+
+    from ..airport.road_ways import road_ways
+    from ..classify.pad_cut_corridor import is_covered
+    from ..classify.rules import load_rules
+    from ..geom.triangulate import surface_at
+    from ..planar.grade_separation import mapped_level
+    from ..verify.way_step import STEP_M
+    rules = load_rules().osm_roads
+    ways = [(kind, w, ln) for kind, got in (
+        ("road", [r for r in road_ways(airport.osm_ways)
+                  if r[0].tags.get("highway") in rules.ribbon_highways]),
+        ("rail", road_ways(airport.osm_ways, rules.railways)))
+        for w, ln in got if not is_covered(w.tags)]
+    if not ways:
+        return
+    at = [shapely.get_coordinates(shapely.line_interpolate_point(
+        ln, np.linspace(0.0, ln.length, max(2, int(round(ln.length / STEP_M)) + 1))))
+        for _k, _w, ln in ways]
+    zs = surface_at(pm, z, *np.concatenate(at).T)[0]
+    # a road mapped over the ground runs on the road the pack draws there
+    ground = getattr(pm, "authored_ground", None)
+    drawn = shapely.union_all([s.polygon for s in ground.limits()]) if ground else None
+    if drawn is not None and not drawn.is_empty:
+        shapely.prepare(drawn)
+        over = np.repeat([mapped_level(w.tags, law) > 0 for _k, w, _ln in ways],
+                         [len(a) for a in at])
+        zs = np.where(over & shapely.contains_xy(drawn, *np.concatenate(at).T), np.nan, zs)
+    for (kind, w, _ln), xy, h in zip(ways, at, np.split(zs, np.cumsum([len(a) for a in at])[:-1]),
+                                     strict=True):
+        yield kind, w, xy, h
 
 
 def _deck_anchor_records(planar: PlanarMap, law: Law) -> list[dict]:

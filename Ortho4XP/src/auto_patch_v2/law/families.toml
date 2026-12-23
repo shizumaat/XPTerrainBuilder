@@ -265,6 +265,15 @@ ruling    = "2026-12-21b; 2026-12-21c"
 solver    = "diagnostic"
 cockpit   = "step"
 
+[airside_touch_point]
+measures  = "a vertex of an airside contact of the pack's authored ground off the height its model needs there by more than the contact bar (published in the sidecar `authored_ground.unmet`)"
+parameter = "structures.building_pad.author_object_pad_m"
+roles     = ["apron", "junction", "cross_connector"]
+pairs     = "within"
+ruling    = "2026-12-23h"
+solver    = "diagnostic"
+cockpit   = "step"
+
 [author_pad_off_survey]
 measures  = "a pad of ours where the author shaped no ground whose level stands more than a storey off the survey at its models' origins, or that fewer than a third of its contact agree on; one row each, listed"
 parameter = "structures.building_pad.author_object_pad_m"
@@ -408,6 +417,15 @@ solver    = "construction"
 # the bridge stays clear).  "keepout": PRESENCE -- one floor vertex at the
 # deck's level is a wedge across the road under it.
 cockpit   = "keepout"
+
+[way_step]
+measures  = "a place where a mapped at-grade road or railway, walked at 1 m on the solved surface, rises more than its top grade carries plus the contact bar (published in the sidecar `way_step`, `verify/way_step`)"
+parameter = "common.road_terrain_max_grade"
+roles     = ["service_road", "groundside_pavement"]
+pairs     = "within"
+ruling    = "2026-12-23h"
+solver    = "construction"
+cockpit   = "step"
 
 [wall_face_step]
 measures  = "a cut's floor edge standing in front of the pack wall's face (or over 2 s behind it), or its rim off the wall's outside line (published per wall in the sidecar `wall_lines`)"

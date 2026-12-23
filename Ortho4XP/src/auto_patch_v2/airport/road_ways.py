@@ -16,15 +16,19 @@ from .deck_signature import is_bridge_way, is_tunnel_way
 __all__ = ["road_corridors", "road_ways", "mapped_width_m", "ribbon_half_width_m"]
 
 
-def road_ways(osm_ways=()) -> tuple[tuple[object, LineString], ...]:
+def road_ways(osm_ways=(), rails: _t.Collection[str] = ()
+              ) -> tuple[tuple[object, LineString], ...]:
     """``road_lines`` WITH the way each centreline came from — the one
     at-grade road source, for the consumer that needs the way's class and
     feed (the road-face mint, RULINGS 2026-09-30e (1): a ribbon's ref
-    carries its feed, and its class passes ``osm_roads.ribbon_highways``)."""
+    carries its feed, and its class passes ``osm_roads.ribbon_highways``).
+    With ``rails`` (``railway`` values, ``osm_roads.railways``) the at-grade
+    RAILWAYS of those kinds instead, never a road: rail is its own kind, with
+    its own grade (docs/SEATING-CONTRACT.md, Roads and rails)."""
     out: list[tuple[object, LineString]] = []
     for w in osm_ways or ():
         tags = getattr(w, "tags", None) or {}
-        if not tags.get("highway"):
+        if not (tags.get("railway") in rails if rails else tags.get("highway")):
             continue
         if is_tunnel_way(tags) or is_bridge_way(tags):
             continue

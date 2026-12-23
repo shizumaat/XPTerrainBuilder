@@ -99,7 +99,7 @@ def leant(got, terrain):
     no = np.zeros(0)
     k = groups(got)
     of, slack, _g = _lean(_Net(*(no.astype(int), no, no), *3 * (no.astype(int),), no, no), no,
-                          {k[r]: z for r, z in terrain.items()}, got, 0.5)
+                          {k[r]: z for r, z in terrain.items()}, got)
     assert slack == 0.0
     return {**of, **{b.structure: 0.0 for b in got.bends}}
 

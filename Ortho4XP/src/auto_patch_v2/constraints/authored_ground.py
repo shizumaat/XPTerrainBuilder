@@ -105,7 +105,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     """The shifts of ``pm.authored_ground`` (module doc), ``pm`` the planar
     map before any shift and before the target channels."""
     from .runway_chord import with_runway_chord
-    g, seen = pm.authored_ground, float(law.tables.emit.cockpit.visual_m)
+    g = pm.authored_ground
     terrain, kept = _seated(g, law, airport)
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
@@ -113,14 +113,14 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     net, runway, routed, no_route = _net(ref, law, airport, level)
     t1 = time.perf_counter()
     z = np.array([level[v] for v in runway], float)
-    of, slack, grade = _lean(net, z, terrain, g, seen)
+    of, slack, grade = _lean(net, z, terrain, g)
     ends, moves = {}, ()
     if slack > _MET:
         ends, moves = _pull(ref, law, airport, net, runway)
         if ends:
             level = _profile(ref, law, with_thresholds(airport, ends, moves))
             z = np.array([level[v] for v in runway], float)
-            of, slack, grade = _lean(net, z, terrain, g, seen)
+            of, slack, grade = _lean(net, z, terrain, g)
     bent = {b.structure for b in g.bends}
     alone = tuple(k for k in g.moving() if k not in of and k not in bent)
     of = {k: 0.0 if k in bent else round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
@@ -285,6 +285,8 @@ def _hop(ref: PlanarMap, g, plan, cap) -> _t.Callable[[int], "tuple[int, float, 
 
 #: a height the programs read as none (m, their own arithmetic)
 _MET = 1e-5
+#: the steps in which a shift off the terrain counts for more (:func:`_lean`)
+_SHARE_M, _SHARES = 0.1, 100
 
 
 class _Lp:
@@ -295,8 +297,9 @@ class _Lp:
         self.h, self.n = highspy.Highs(), 0
         self.h.setOptionValue("output_flag", False)
 
-    def cols(self, n: int, lo: float = -highspy.kHighsInf) -> np.ndarray:
-        self.h.addVars(n, np.full(n, lo), np.full(n, highspy.kHighsInf))
+    def cols(self, n: int, lo: float = -highspy.kHighsInf, hi: float = highspy.kHighsInf
+             ) -> np.ndarray:
+        self.h.addVars(n, np.full(n, lo), np.full(n, hi))
         self.n += n
         return np.arange(self.n - n, self.n)
 
@@ -389,13 +392,14 @@ def _room_of(g: Ground, ids: _t.Sequence[int]) -> np.ndarray:
     return np.maximum(w / max(w.max(initial=0.0), 1e-9), 1e-3)
 
 
-def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground, seen: float
+def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
           ) -> tuple[dict[int, float], float, float]:
     """``(shifts, the height no shift meets, the steepest route)`` with the
     runway points at ``z`` (module doc).  With his outlines (``g``): of the
-    legal shifts the one nearest the terrain, a structure by the plan it takes
-    up (:func:`_room_of`: a terminal is not held down by a kerb) and first what
-    is off it by more than can be ``seen``, not the one of the least grade (owner 2026-12-20
+    legal shifts the one nearest the terrain -- every ``_SHARE_M`` further off
+    counts for more, as squares do, so that two that cannot both have theirs
+    share it, each by the plan it takes up (:func:`_room_of`: a terminal is not
+    held down by a kerb) -- not the one of the least grade (owner 2026-12-20
     16:39Z "to better match the real terrain in a way that allows legal
     taxiway grading"; MEASURED: the least grade stood KDFW's terminals 2.7 m
     under and KPHX's 1.8 m over what the author drew, both legal without)."""
@@ -407,12 +411,12 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground, 
     top = lp.cols(1, 0.0)
     h.within(np.where(net.d > 0.0, 0.0, net.b), [(np.full(len(net.i), top[0]), -net.d)])
     grade = None if survey else lp.least(top)[0]
-    t, room = np.array([terrain[k] for k in h.ids]), _room_of(g, h.ids)
-    for free in (seen, 0.0):
-        u = lp.cols(len(h.s), 0.0)
-        for sign in (1.0, -1.0):
-            lp.at_most([(h.s, sign), (u, -1.0)], free + sign * t)
-        lp.least(u, room)
+    t = np.array([terrain[k] for k in h.ids])
+    u = np.array([lp.cols(len(t), 0.0, _SHARE_M) for _n in range(_SHARES - 1)]
+                 + [lp.cols(len(t), 0.0)])
+    for sign in (1.0, -1.0):
+        lp.at_most([(h.s, sign), (u.T, np.full(u.T.shape, -1.0))], sign * t)
+    lp.least(u.ravel(), np.outer(np.arange(_SHARES) + 0.5, _room_of(g, h.ids)).ravel())
     q = lp.cols(len(net.i), 0.0)
     h.within(np.zeros(len(net.i)), [(q, -1.0)])
     _total, x = lp.least(q, np.where(net.j >= 0, 0.5 * (net.w[net.i] + net.w[net.j]),
@@ -578,6 +582,8 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     tops; with none, its floors.  Never a cut's floor nor a wall's low side
     else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
     models alone: where they stand, his ground there or their lowest point.
+    What meets the airside stands where it does most: ground of his a storey
+    under that is not read (his road and garage floors under a terminal's apron).
     The spread is infinite where nothing could be read."""
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     gap = NEAR_M
@@ -596,6 +602,9 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
                  for s in shapes if (s.kind == "pad" or s.cls and s.kind == "floor")
                  and s.cls != "cut"]
         met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets == "airside"]
+        if met:
+            low = min(max(met, key=lambda m: m[1].length)[0].z) - storey_m(law)
+            lines = [(s, ln) for s, ln in lines if max(s.z) > low]
         lines = [*lines, *met]
         for pick in ("contact", "wall", "floor"):
             if any(ln.length >= 1.0 for _s, ln in lines):
@@ -793,12 +802,13 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
     # (a link that bends and what it joins move together)
     tied = {k for b in g.bends for k in (b.structure, *b.ends())}
     alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items()) if k not in tied}
-    piece = {s.key: s.structure for s in g.ground()}
-    ramps = []
+    drawn, ramps = g.drawn(), []
     for k in g.links(law) if g.outlines is not None else ():
-        a, b = (of.get(piece.get(k[e]), None) for e in ("low", "high"))
-        rise = 0.0 if a is None or b is None else b - a
-        s = next(s for s in g.ground() if s.key == k.get("shape", k["low"]))
+        s = drawn[k.get("shape", k["low"])][0]
+        # (of a shape in parts the one the ramp meets; one that bends meets it)
+        a, b = (min(drawn[k[e]], key=lambda q: q.polygon.distance(s.polygon)).structure
+                if k[e] in drawn else None for e in ("low", "high"))
+        rise = 0.0 if a is None or b is None or a in bent or b in bent else of[b] - of[a]
         c = s.polygon.representative_point()
         ramps.append({**{n: v for n, v in k.items() if n != "shape"},
                       "length": round(k["length"], 1), "moved": round(rise, 3), "ll": ll(c.x, c.y)})

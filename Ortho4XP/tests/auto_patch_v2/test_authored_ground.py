@@ -297,7 +297,7 @@ def test_the_ground_comes_before_the_deviation():
                np.array([100.0, 100.0, 1000.0, 1000.0]), np.array([1.5, 1.5, 15.0, 15.0]))
     z = np.array([100.0, 102.0, 100.0, 102.0])
     for ground, want in ((0.7, 0.7), (3.0, 3.0), (-9.0, -8.0)):
-        of, slack, grade = _lean(net, z, {1: 0.0, 2: ground}, Ground("", "", "", (), {}), 0.5)
+        of, slack, grade = _lean(net, z, {1: 0.0, 2: ground}, Ground("", "", "", (), {}))
         assert of[1] == pytest.approx(1.0, abs=1e-3) and of[2] == pytest.approx(want, abs=1e-3)
         assert slack < 1e-5 and grade == pytest.approx(0.01, abs=1e-6)
 

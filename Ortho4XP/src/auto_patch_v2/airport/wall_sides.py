@@ -14,6 +14,9 @@ reading of a retaining wall's two sides that every reader shares:
   median ground ``smear`` out on it stands over the other's), the lidar
   ``smear`` (``max(3 m, h)``, the witness's ring: ``constraints/
   wall_zone``) and the object's extent above its own zero (``top_y``);
+* :func:`sides_on_ground` — the same two sides for the walls of a pack that
+  ships its ground, each side's level read off the ground that lies there
+  (owner 2026-12-23) in place of the survey alone;
 * :func:`far_side_cut` — a road-family face cut back at the wall: the
   footprint out, and the band of the face the road is NOT on (the side
   holding less of it) out — a road is never on both sides of a wall

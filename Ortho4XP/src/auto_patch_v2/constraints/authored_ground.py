@@ -139,7 +139,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
                   for n in np.unique(net.n[np.abs(off) > STEP_M])
                   for p in [max(np.flatnonzero(net.n == n), key=lambda p: abs(off[p]))]],
         "corrected": tuple(
-            (met[n].structure, _along_it(met[n].line, net.xy[net.n == n], off[net.n == n]))
+            (met[n].n, _along_it(met[n].line, net.xy[net.n == n], off[net.n == n]))
             for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])),
         "as_delivered": kept, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
@@ -667,26 +667,30 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
     with their area's: a reader of those adds none.  A contact that was corrected
     (:attr:`Ground.corrected`) is at its corrected height, and his floor's edge there
     with it: the floor slopes from it to his own level."""
-    def off(k: int, xy: np.ndarray) -> np.ndarray:
-        d = np.zeros(len(xy))
-        for of_k, was in pm.authored_ground.corrected:
-            if of_k == k:
-                line = shapely.LineString([q[:2] for q in was])
-                by = np.interp(_along(line, xy), _arc(line), [q[2] for q in was])
-                d = np.where((d == 0.0) & shapely.dwithin(line, shapely.points(xy), NEAR_M), by, d)
+    way = {n: (shapely.LineString([q[:2] for q in was]), [q[2] for q in was])
+           for n, was in pm.authored_ground.corrected}
+    of_his: dict[int, list] = {}
+    for s in pm.authored_ground.of("contact"):
+        if s.n in way:
+            of_his.setdefault(s.structure, []).append(way[s.n])
+
+    def off(ways: _t.Sequence, xy: np.ndarray) -> np.ndarray:
+        """What the nearest of the contacts ``ways`` keeps off at the points on it."""
+        d, far = np.zeros(len(xy)), np.full(len(xy), NEAR_M)
+        for line, was in ways:
+            by = shapely.distance(line, shapely.points(xy))
+            d = np.where(by < far, np.interp(_along(line, xy), _arc(line), was), d)
+            far = np.minimum(far, by)
         return d
 
     def low(s):
-        if s.kind == "contact" and s.meets == "airside":
+        if s.n in way and s.kind == "contact":
             # (with the points the correction turns at: it is not straight between his)
-            more = [q[:2] for k, was in pm.authored_ground.corrected if k == s.structure
-                    for q in was if s.line.dwithin(shapely.Point(q[:2]), _TIE)]
-            if not more:
-                return s
-            at = np.unique(np.round(np.r_[_arc(s.line), _along(s.line, more)], 3))
+            at = np.unique(np.round(np.r_[_arc(s.line), _along(s.line, shapely.get_coordinates(
+                way[s.n][0]))], 3))
             pts = shapely.get_coordinates(s.line.interpolate(at))
             return _dc.replace(s, pts=tuple(map(tuple, pts.tolist())), z=tuple(
-                (s.at(pts) + off(s.structure, pts)).tolist()))
+                (s.at(pts) + off([way[s.n]], pts)).tolist()))
         d = of.get(s.structure, 0.0)
         return _dc.replace(s, z=tuple(z + d for z in s.z), z2=tuple(
             z + d for z in s.z2)) if s.derived else s
@@ -702,7 +706,8 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
         if k is None:
             return f
         faces = f.faces + [0.0, 0.0, of[k]]
-        faces[..., 2] += off(k, faces[..., :2].reshape(-1, 2)).reshape(faces.shape[:-1])
+        faces[..., 2] += off(of_his.get(k, ()), faces[..., :2].reshape(-1, 2)).reshape(
+            faces.shape[:-1])
         return _dc.replace(f, faces=faces, floor_z=f.floor_z + of[k])
 
     def cut(c):

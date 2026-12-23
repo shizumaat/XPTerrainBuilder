@@ -326,15 +326,19 @@ def holder_name(pm, rep: _t.Mapping, u: int) -> str:
 
 
 def _way_lines(gave: _t.Sequence[_t.Mapping], to_ll) -> _t.Iterator[str]:
-    """The levels that give way along a road or a track (C9), every one named."""
-    if gave:
-        yield (f"WARNING way_level_yields: {len(gave)} stretch(es) of road or track no level "
-               f"beside them leaves within grade, {sum(r['vertices'] for r in gave)} heights "
-               f"give way (docs/SEATING-CONTRACT.md, C9)")
-    for r in gave:
-        lat, lon = to_ll(*r["at"])
-        yield (f"  way_level_yields: {r['kind']} {r['way']} at {lat:.7f},{lon:.7f}: "
-               f"{r['off_m']:+.2f} m over {r['over_m']:.0f} m of {', '.join(r['holders'][:6])}")
+    """Along a road or a track (C9), every one named: the pads of ours that give
+    way, and where levels that stay leave no grade between them."""
+    for tag, got, said in (
+            ("way_level_yields", [r for r in gave if r["vertices"]], "a pad of ours gives way on"),
+            ("way_between_levels", [r for r in gave if not r["vertices"]],
+             "levels that stay leave no grade, and no row is set, on")):
+        if got:
+            yield (f"WARNING {tag}: {said} {len(got)} stretch(es) of road or track, "
+                   f"{sum(r['vertices'] for r in got)} heights (docs/SEATING-CONTRACT.md, C9)")
+        for r in got:
+            lat, lon = to_ll(*r["at"])
+            yield (f"  {tag}: {r['kind']} {r['way']} at {lat:.7f},{lon:.7f}: "
+                   f"{r['off_m']:+.2f} m over {r['over_m']:.0f} m of {', '.join(r['holders'][:6])}")
 
 
 def _wide_lines(pm, rep: _t.Mapping, to_ll) -> _t.Iterator[str]:

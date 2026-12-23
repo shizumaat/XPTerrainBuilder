@@ -14,14 +14,16 @@ Nothing here names an airport, a pack or a resource.
 from __future__ import annotations
 
 import dataclasses as _dc
+import itertools
 
 import numpy as np
 import shapely
+import shapely.affinity
 from shapely.ops import unary_union
 
 from ..airport.road_ways import ribbon_half_width_m, road_ways
 from ..geom.authored_ground import STEP_M, Shape
-from ..geom.parts import hole_free_parts, line_parts, polygon_parts_with_area
+from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..law import Law
 from ..model.planar import ROAD_ROLES
 from .object_floor_cells import aircraft_pavement
@@ -30,6 +32,8 @@ __all__ = ["at_objects", "up_to_walls"]
 
 #: two lines this near are one line (the file's own rounding)
 _SAME_M = 0.1
+#: our pavement drawn on under the end of a bridge reaches no further than this (m)
+_LAP_M = 15.0
 
 
 def up_to_walls(g, dem, level: float, notes: list[str]):
@@ -109,6 +113,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         g = up_to_walls(g, airport.dem, float(
             law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
+    was = g.added
+    g = _abutments(g, unary_union([p for r, p in polys if r not in ROAD_ROLES]), law, notes)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     # (nor is a cut of ours his: a pack that states no ground leaves the map's to us)
     cut = [p for c, (_r, p) in zip(cells, polys, strict=True) if c.kind == "structure"]
@@ -116,7 +122,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # his ramps and roads run on over the apron: there the pavement is ours,
     # but at his standing objects (owner RULINGS 2026-12-21d)
     plan = unary_union([s.polygon for s in g.ground() if s.n not in g.added])
-    near = unary_union(g.outlines).buffer(
+    near = unary_union([*g.outlines, *(s.line for s in g.bridge_ends)]).buffer(
         float(law.tables.structures.building_pad.author_object_pad_m), quad_segs=4)
     paved = unary_union(aircraft_pavement(airport, cells, law, plan.intersection(near))[0])
     g = _dc.replace(g, ours=unary_union([runway, *cut, paved.difference(unary_union(
@@ -127,7 +133,14 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     # (off his standing objects the pavement is ours to its edge: his ramp
     # there takes its height, never the other way)
-    at = {"airside": paved.difference(unary_union([own, runway])).intersection(near),
+    # (nor is what lies under the end of a bridge: the taxiway is on the deck;
+    # nor does a pad of ours down there hold what meets the face at the end, or
+    # runs from one end to the next)
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    under = [_below(e, _LAP_M, thick) for e in g.bridge_ends]
+    free = unary_union([_between(g.bridge_ends, thick), *(
+        s.polygon.buffer(_SAME_M) for s in g.shapes if s.n in g.added - was)])
+    at = {"airside": paved.difference(unary_union([own, runway, *under])).intersection(near),
           "road": roads.difference(unary_union([own, paved]))}
     # a wall stands only where his ground does, and never across a road (one
     # beside it is no crossing); what runs along it meets nothing of his
@@ -155,7 +168,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
                 continue
             for ln in line_parts(shapely.line_merge(unary_union(line_parts(
                     shapely.MultiPolygon(polygon_parts_with_area(g.own(s))).boundary
-                    .intersection(beside))))):
+                    .intersection(beside)
+                    .difference(free if s.n in was else shapely.Point()))))):
                 if ln.length > 2.0 * _SAME_M:
                     xy = shapely.get_coordinates(ln.segmentize(step))
                     n += 1
@@ -167,3 +181,71 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
                  f"{far['road']:.0f} m with roads")
     return _dc.replace(g, shapes=(*g.shapes, *met))
 
+
+def _between(ends, off: float):
+    """The gaps between bridges of one structure that end side by side: along the
+    line from one end to the next, and ``off`` past the corners."""
+    out = []
+    for a, b in itertools.combinations(ends, 2):
+        way = shapely.shortest_line(a.line, b.line)
+        whole = shapely.LineString([p for e in (a, b) for p in shapely.get_coordinates(e.line)])
+        if a.structure == b.structure and way.length < 2.0 * _LAP_M and (
+                shapely.minimum_rotated_rectangle(whole).buffer(-0.5 * off).is_empty):
+            out += [way.buffer(off, cap_style="square"), way.buffer(_LAP_M, cap_style="flat")]
+    return unary_union(out)
+
+
+def _below(end: Shape, width: float, beside: float = 0.0):
+    """The plan ``width`` wide under the deck along the ``end`` of his bridge
+    (negative: outside it), and ``beside`` past its corners."""
+    far = 1.0 + 2.0 * beside / end.line.length
+    return shapely.affinity.scale(end.line, far, far).buffer(
+        width if end.low == "left" else -width, single_sided=True, join_style="mitre")
+
+
+def _abutments(g, paving, law: Law, notes: list[str]):
+    """``g`` with the ground his bridges end on (:attr:`Ground.bridge_ends`;
+    contract C4): along each end a face at the deck's height that falls away
+    under the deck, so our pavement meets the deck there as it meets any ground
+    of his.  It takes what of ``paving`` runs on under the deck over no pad of ours
+    (the face at the end keeps that one's level behind it), and outside it
+    a gap to the pavement no wider than the object pad and what a pad of ours
+    under his models takes of the pavement past the end.  His own ground there
+    stays (its height against the deck's is noted)."""
+    deep = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    fall = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    reach = float(law.tables.structures.building_pad.author_object_pad_m)
+    paving = areal_part(paving)
+    his = unary_union([s.polygon for s in g.ground() if s.n not in g.added])
+    ours = unary_union([s.polygon for s in g.ground() if s.n in g.added])
+    n, new = max([s.n for s in (*g.shapes, *g.bridge_ends)], default=-1), []
+    for e in g.bridge_ends:
+        face, out = _below(e, deep), _below(e, -reach)
+        over = paving.intersection(_below(e, _LAP_M)).difference(ours)
+        inside = unary_union([face, *(
+            q for q in polygon_parts_with_area(over) if q.dwithin(face, _SAME_M))])
+        gap = unary_union([face, paving.intersection(e.line.buffer(2.0 * reach))])
+        gap = gap.buffer(0.5 * reach, join_style="mitre").buffer(-0.5 * reach, join_style="mitre")
+        gap = unary_union([areal_part(gap.intersection(out)).difference(paving),
+                           areal_part(ours.intersection(paving)).intersection(_below(e, -_LAP_M))])
+        for plan, drop in ((inside, fall), (gap, 0.0)):
+            plan = areal_part(plan)
+            plain = plan.buffer(-_SAME_M, join_style="mitre").buffer(_SAME_M, join_style="mitre")
+            for q in polygon_parts_with_area(areal_part(plain.intersection(plan)).difference(his)):
+                if not q.dwithin(e.line, _SAME_M):
+                    continue
+                xy = shapely.get_coordinates(q.exterior)[:-1]
+                far = shapely.distance(shapely.points(xy), e.line)
+                n += 1
+                new.append(Shape("floor", e.structure, n, tuple(map(tuple, xy.tolist())), tuple(
+                    (e.at(xy) - drop * np.minimum(far / deep, 1.0)).round(3).tolist())))
+        on = shapely.get_coordinates(e.line)
+        for s in g.ground():
+            at = on[shapely.dwithin(s.polygon, shapely.points(on), _SAME_M)]
+            if s.n not in g.added and len(at):
+                notes.append(f"author_bridge_end: his ground {s.kind} {s.n} stands "
+                             f"{np.median(s.at(at) - e.at(at)):+.2f} m from the deck there")
+    if new:
+        notes.append(f"author_bridge_end: {len(g.bridge_ends)} end(s) of his bridges, "
+                     f"{sum(s.polygon.area for s in new):.0f} m2 of ground under them")
+    return _dc.replace(g, shapes=(*new, *g.shapes), added=g.added | {s.n for s in new})

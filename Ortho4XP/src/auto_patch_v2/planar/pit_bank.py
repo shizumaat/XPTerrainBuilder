@@ -39,6 +39,7 @@ from shapely.geometry import LineString, Point
 
 from ..airport.runway_strip import strip_band
 from ..geom.fixed_overlay import OVERLAY_GRID_M, canonical_union, fixed_difference
+from ..geom.valid_area import valid_area
 from ..model.end_area import end_area_lengths
 from ..model.floor_ground import banked_floors, crest_band_m
 from ..model.planar import PIT_BANK_PREFIX
@@ -169,9 +170,10 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         # between two pads)
         meet = near.query(bank, predicate="intersects")
         half = 0.5 * min(his[j][1] for j in meet)
-        wide = _areal(shapely.intersection(bank, canonical_union([his[j][2] for j in meet]).buffer(
-            -half, join_style="mitre").buffer(half, join_style="mitre", mitre_limit=2.0),
-            grid_size=OVERLAY_GRID_M))
+        # (a mitred buffer may cross itself: MEASURED KMRY without its ground file)
+        opened = valid_area(canonical_union([his[j][2] for j in meet]).buffer(
+            -half, join_style="mitre").buffer(half, join_style="mitre", mitre_limit=2.0))
+        wide = _areal(shapely.intersection(valid_area(bank), opened, grid_size=OVERLAY_GRID_M))
         whole += [wide, *(q for q in shapely.get_parts(_areal(fixed_difference(bank, wide)))
                           if _joins(q))]
     for q in pieces(canonical_union(whole), shapely.Polygon(), hairline_m, vertex_m):

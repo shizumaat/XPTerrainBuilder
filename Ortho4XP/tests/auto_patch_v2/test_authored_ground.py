@@ -1663,3 +1663,69 @@ def test_a_model_floor_under_his_ground_shapes_nothing():
     assert {s.n for s in held.shapes} == {3, 4, 5, 6}
     assert "3 model floor(s) under his ground (1200 m2) shape nothing" in line
     assert len(held.outlines) == 1 and "1 model(s) the pack draws as ground" in line
+
+
+def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
+    """KPHX's taxiway bridges, 33.4346,-112.0049: models with no deck nor
+    contact in the file, the pavement 0.6 to 5.4 m off them at their ends.  The
+    pavement meets the whole of each end at the deck's height, also where it is
+    drawn on under it; a deck no taxi route crosses has no end."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import at_objects
+    law = Law.for_airport(ICAO)
+    _box_obj(tmp_path / "deck.obj", 40.0, 60.0, 4.0, 6.0)
+    text = (tmp_path / "deck.obj").read_text(encoding="utf-8")
+    (tmp_path / "deck.obj").write_text(text.replace("TRIS", "ATTR_hard concrete\nTRIS"),
+                                       encoding="utf-8", newline="\n")
+    dump = "OBJECT_DEF deck.obj\nOBJECT 0 0 0 0\n"
+    under = Shape("pad", 3, 0, ((-5, 1), (45, 1), (45, 59), (-5, 59)), (100.0,) * 4)
+    g = Ground("", "", "", (under,), {}, outlines=(), added=frozenset({0}), placed=(Placed(
+        "a.dsf", (0,), "deck.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 4.0, 72.0, (0.0, 0.0), 0.0,
+        False, 0.0, "his level", 3),))
+    models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
+    way = [shapely.LineString([(20, -80), (20, 140)])]
+    got = AG.bridged(g, models, way, law)
+    assert sorted((round(min(y for _x, y in e.pts), 6), e.structure, min(e.z), max(e.z),
+                   round(e.line.length)) for e in got.bridge_ends) == [
+        (0.0, 3, 106.0, 106.0, 40), (60.0, 3, 106.0, 106.0, 40)]
+    beside = [shapely.LineString([(60, -80), (60, 140)])]
+    assert AG.bridged(g, models, beside, law).bridge_ends == ()
+    # (a kerb at its corner is no part of the way over it)
+    z = AG._driven_on(np.array([(0, 0), (2, 0), (4, 0), (6, 0)]), np.array(
+        [6.4, 6.0, 6.02, 6.5]), np.array([(3.0, 0.0)]))
+    assert z.tolist() == [6.0, 6.0, 6.02, 6.02]
+    # (a deck little over his ground was taken for a kerb: it never follows it)
+    low = dataclasses.replace(g, lying=(N(frames=((0, ()),)),))
+    assert AG.bridged(low, models, way, law).lying == ()
+    assert AG.bridged(low, models, beside, law).lying == low.lying
+
+    def cell(k, y0, y1):
+        ring = ((-10, y0), (50, y0), (50, y1), (-10, y1))
+        return N(id=k, role="junction", ref=f"t{k}", ring=ring, holes=(), kind="page")
+    field = N(authored_ground=got, pavements=(), osm_ways=(), taxi_nodes={}, taxi_edges=(),
+              runways=(), startups=(N(xy=(0.0, -50.0)), N(xy=(0.0, 100.0))))
+    at = at_objects(field, [cell(0, -80, 0.4), cell(1, 50, 140)], law, [])
+    met = [s for s in at.of("contact") if s.meets == "airside"]
+    for y in (0.0, 60.0):
+        line = shapely.LineString([(0.5, y), (39.5, y)])
+        on = [s for s in met if s.line.buffer(0.6).intersection(line).length > 1.0]
+        assert shapely.union_all([s.line.buffer(0.6) for s in on]).covers(line)
+        assert max(abs(z - 106.0) for s in on for (x, _y), z in zip(s.pts, s.z, strict=True)
+                   if 0.5 < x < 39.5 and abs(_y - y) < 0.6) <= 0.05
+
+
+def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():
+    """KDFW: a hair of a gap at the end and an edge our pad shares with the
+    pavement are an area and a line, which the next overlay refused."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _abutments
+    pad = Shape("pad", 0, 0, ((20, -10), (30, -10), (30, -7), (20, -7)), (0.0,) * 4)
+    end = Shape("bridge end", 0, 9, ((0.0, 0.0), (40.0, 0.0)), (6.0, 6.0), low="left")
+    g = Ground("", "", "", (pad,), {}, outlines=(), added=frozenset({0}), bridge_ends=(end,))
+    paving = shapely.box(-10, -80, 50, -0.15).difference(pad.polygon)
+    got = _abutments(g, paving, Law.for_airport(ICAO), [])
+    assert [round(s.polygon.area) for s in got.shapes] == [80, 30]

@@ -845,6 +845,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     rep.dem_provenance = dict(dem.provenance)
 
     _pad = law.tables.structures.building_pad
+    if ground is not None:
+        models = _authored.Models(ground, sel.root, texts, to_xy)
     if ground is not None and not ground.stated:
         ground, linked = _links.grouped(ground, ground, sel.root, texts, to_xy, dem, law)
         for line in linked:
@@ -852,7 +854,6 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     elif ground is not None:
         # what each of his shapes is, as he drew it (owner RULINGS 2026-12-22b),
         # then his ground at his standing objects (2026-12-21d)
-        models = _authored.Models(ground, sel.root, texts, to_xy)
         drawn = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
         ground, held = _authored.at_standing_objects(
             drawn, float(_pad.author_object_pad_m),
@@ -873,7 +874,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         areas = _undersides.undersides_of(
             sel.root, texts, ground.at_ends(), to_xy,
             float(_pad.author_object_pad_m), dem, storey_m(law))
-        ground = _undersides.with_pads(ground, areas, dem)
+        ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models,
+                                   _netpages.taxi_lines(taxi_nodes, taxi_edges), law)
         if not ground.stated:           # (where what he fixed the heights of stands)
             ground = _dc.replace(ground, outlines=tuple(
                 a.stands for a in areas if a.level is not None and not a.stands.is_empty))

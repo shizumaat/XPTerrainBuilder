@@ -66,6 +66,7 @@ from ..law import Law
 from ..law.tables import cliff_grade, snap_margin_m
 from ..model.planar import ROAD_ROLES, RUNWAY_FAMILY, RUNWAY_ZONE_PREFIX
 from ..model.road_yield import is_band_zone_ref
+from ..model.structures import CHANNEL_FLOOR_ROLE
 from .graded import RIM_KIND, z_decimals
 from .osm_adapter import _in_seam_band
 from .surface import GradedSurface, SurfaceFace, SurfaceVertex
@@ -226,7 +227,9 @@ def _nominal_zones(surface: GradedSurface, xy_of, airport, law: Law) -> list:
 
 def _keep_outs(surface: GradedSurface, xy_of, airport, law: Law) -> list[tuple]:
     """``(geometry, stand-off, what, the surface vertices it stands on)`` of
-    everything a skirt face keeps clear of (module docstring)."""
+    everything a skirt face keeps clear of (module docstring).  A cut's floor
+    states none: its wall is welded after this pass, so a skirt stays clear
+    of it even from a crest that touches it."""
     from shapely.geometry import LineString, Polygon
     from ..model.road_clearance import ribbon_half_width_m
     cut = float(law.tables.zones.adjacent_ground.groundside_cutback_m)
@@ -237,7 +240,8 @@ def _keep_outs(surface: GradedSurface, xy_of, airport, law: Law) -> list[tuple]:
         p = Polygon([xy_of[v] for v in f.ring],
                     [[xy_of[v] for v in h] for h in f.holes if len(h) >= 3])
         out.append((p if p.is_valid else p.buffer(0), cut, "another face",
-                    frozenset(f.ring).union(*f.holes)))
+                    frozenset() if f.role == CHANNEL_FLOOR_ROLE
+                    else frozenset(f.ring).union(*f.holes)))
     for line in surface.breaklines:
         if line.kind == RIM_KIND:
             out.append((LineString([xy_of[v] for v in line.vertices]), cut, "cut",

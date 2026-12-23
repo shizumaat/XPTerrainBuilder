@@ -802,7 +802,10 @@ def test_aircraft_pavement_keeps_the_contacts_its_own_grade_can_meet(why, up, x,
     ("a small miss", [(1, 20, 0), (1, 60, 0), (1, 100, 1.5)], [0, 1], [2]),
     ("another's", [(1, 20, 0), (1, 60, 0), (2, 100, 1.5)], [0, 1], [2]),
     # the survey falls 4 % there, as far as the two edges are apart
-    ("a hillside", [(1, 20, 0), (1, 60, 0), (2, 100, 1.5)], [0, 1], [])])
+    ("a hillside", [(1, 20, 0), (1, 60, 0), (2, 100, 1.5)], [0, 1], []),
+    ("on a hillside, his", [(1, 20, 0), (1, 60, 0), (1, 100, 1.5)], [0, 1], [2]),
+    ("on a hillside, a bridge", [(1, 20, 0), (1, 60, 0), (1, 100, 1.5)], [0, 1, 2], []),
+    ("a bridge", [(1, 20, 0), (1, 60, 0), (1, 100, 1.5)], [0, 1], [2])])
 def test_an_edge_a_floor_off_the_level_its_structure_stands_on_ends_at_a_wall(
         why, contacts, left, steps):
     """A file of his ground alone: an edge another floor than the airport's level
@@ -811,7 +814,8 @@ def test_an_edge_a_floor_off_the_level_its_structure_stands_on_ends_at_a_wall(
     four, 4 m over the survey, met nothing); and an edge the pavement does not
     keep ends at a wall however little it is off (KDFW: 215 rows with no legal
     height), but not where another structure stands higher as the ground does
-    (KMRY: 590 m of kerb round hangars on a hillside)."""
+    (KMRY: 590 m of kerb round hangars on a hillside), and the end of a bridge a
+    taxiway runs onto stays a contact there (KDFW: a wall across both)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Ground, Shape
@@ -819,13 +823,15 @@ def test_an_edge_a_floor_off_the_level_its_structure_stands_on_ends_at_a_wall(
     from auto_patch_v2.planar.object_floor_cells import joined_contacts
     ground = Ground("", "", "", tuple(
         Shape("contact", k, n, ((x, 0.0), (x + 20.0, 0.0)), (z, z), meets="airside")
-        for n, (k, x, z) in enumerate(contacts)), {}, outlines=())
+        for n, (k, x, z) in enumerate(contacts)), {}, outlines=(), bridge_ends=() if (
+            "bridge" not in why) else (Shape("bridge end", 1, 9, ((100.0, 0.0), (120.0, 0.0)),
+                                             (1.5, 1.5)),))
     cells = [N(role=r, ring=q.exterior.coords[:-1], holes=(), code_number=4, code_letter="E")
              for r, q in (("apron", shapely.box(0, 0, 1000, 60)),
                           ("runway", shapely.box(0, 60, 1000, 105)))]
     field = N(authored_ground=ground, pavements=(), startups=(), taxi_edges=(), taxi_nodes={},
               dem=N(z_many=lambda x, y: np.clip(x - 80.0, 0.0, 37.5) * (
-                  0.04 if why == "a hillside" else 0.0)),
+                  0.04 if "a hillside" in why else 0.0)),
               frame=N(transformers=lambda: (None, lambda *p: p)))
     got = joined_contacts(field, N(cells=cells), Law.for_airport(ICAO), [])
     assert sorted({s.n for s in got.of("contact")}) == left

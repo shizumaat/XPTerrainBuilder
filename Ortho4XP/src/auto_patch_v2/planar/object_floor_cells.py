@@ -482,6 +482,10 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     ``step``, :func:`_storey_edges`; sharing the edge's vertices it had no legal
     height, MEASURED KDFW: 215 rows at three edges under 2 m off), but for one
     the ground itself slopes to (:func:`_ground_slopes`).  Each is a note.
+    So does the end of a bridge a taxiway runs onto (``Ground.bridge_ends``), which
+    then stays a contact: the pavement goes down to the level the bridge spans
+    beside it (MEASURED KDFW: an apron 45 m on and 6 m down walled two taxiways
+    off the bridge that carries them).
     MEASURED KMRY: a road's end 8 m under the stands took an apron down 2.4 m;
     1,647 rows not met came to 80."""
     g = airport.authored_ground
@@ -537,6 +541,7 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     # roads under two bridges in).  Of the others the one goes first that
     # the most metres of edge can be met together with (:func:`_support`)
     fit, best, over, met = dict.fromkeys(todo, 0.0), {}, {}, []
+    decks = unary_union([e.line for e in g.bridge_ends]).buffer(band)
     if g.outlines is not None and todo:
         over = {i: t[3] - airport.dem.z_many(t[2][:, 0], t[2][:, 1]) for i, t in todo.items()}
         air = {i: v for i, v in over.items() if todo[i][0] < 2}
@@ -572,6 +577,10 @@ def joined_contacts(airport, classification, law, notes: list[str]):
             off = np.where(on, np.maximum(off, abs(z - z[k]) - cap * np.hypot(
                 *(xy - xy[k]).T)), -np.inf)
         bad = off > STEP_M
+        if bad.any() and i in over and (shapely.contains_xy(decks, *xy[on].T).mean() > 0.5
+                                        and _ground_slopes(None, np.c_[xy, z, over[i]][bad],
+                                                           met, cap)):
+            continue                    # (kept as it is, and it holds no other)
         if bad.any():
             bad |= on & _wider(bad)
             if (on & ~bad).sum() <= 2:
@@ -614,10 +623,11 @@ def aircraft_pavement(airport, cells, law, own) -> tuple[list, list]:
             [p for p, a in zip(parts, alone, strict=True) if a])
 
 
-def _ground_slopes(structure: int, at, met, cap: float) -> bool:
+def _ground_slopes(structure: "int | None", at, met, cap: float) -> bool:
     """Whether the ground itself falls by what most of an edge's points ``at``
     (``x, y, height, height over the survey``) are out of reach of the edges
-    kept (``met``, the same and their structure): of other structures alone, and
+    kept (``met``, the same and their structure): of structures other than
+    ``structure`` alone, and
     within the grade ``cap`` once both are measured from the survey.  No wall
     stands on such a slope (MEASURED KMRY: hangars along a hillside of 3 %)."""
     from scipy.spatial.distance import cdist
@@ -628,7 +638,7 @@ def _ground_slopes(structure: int, at, met, cap: float) -> bool:
     off = abs(at[:, 2:3] - q[:, 2]) - way
     k, i = off.argmax(axis=1), np.arange(len(at))
     slope = (abs(at[:, 3:4] - q[:, 3]) - way)[i, k] <= STEP_M
-    return bool(np.mean(slope & (q[k, 4] != structure)) > 0.5)
+    return bool(np.mean(slope & (structure is None or q[k, 4] != structure)) > 0.5)
 
 
 def _main_level(off) -> float:

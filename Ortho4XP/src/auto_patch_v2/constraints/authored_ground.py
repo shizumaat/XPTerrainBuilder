@@ -707,7 +707,8 @@ def _ends_terrain(ends: _t.Sequence, law: Law, airport: Airport) -> tuple[float,
     the cut it spans (MEASURED KDFW: 3 m)."""
     cap = role_cap(law, "primary_parallel").longitudinal
     mid = np.array([np.mean(e.pts, axis=0) for e in ends])
-    far = np.arange(0.0, float(hypot_array(*(mid[:, None] - mid).T).max()) + _END_STEP_M, _END_STEP_M)
+    span = float(hypot_array(*(mid[:, None] - mid).T).max())
+    far = np.arange(0.0, span + _END_STEP_M, _END_STEP_M)
     return _middle(np.array([np.nanmax([np.nanmedian(_dem(airport, *(
         np.array(e.pts) + d * outward(e.pts, e.low)).T)) - cap * d for d in far]) - np.mean(e.z)
         for e in ends]))

@@ -88,6 +88,12 @@ def undersides(shapes: "_t.Sequence[Shape]", xy, reach: float) -> np.ndarray:
     return z
 
 
+def _fields_of(obj) -> dict:
+    """What a record is pickled and digested as: its fields, never what was
+    derived from them and kept (a stage's key would name who had asked)."""
+    return {f.name: getattr(obj, f.name) for f in _dc.fields(obj)}
+
+
 @_dc.dataclass(frozen=True)
 class Shape:
     """One feature: ``pts`` its ring (open) or line, ``z`` a height per
@@ -129,7 +135,10 @@ class Shape:
         the file does not say)."""
         return -1 - self.n if self.author_shape is None or self.model else self.author_shape
 
-    @property
+    def __getstate__(self) -> dict:
+        return _fields_of(self)
+
+    @_ft.cached_property
     def polygon(self):
         """The plan of a pad, floor or deck."""
         p = Polygon(self.pts)
@@ -751,7 +760,10 @@ class Ground:
                 over.setdefault(p.group, []).append(p.z - p.agl)
         return {k: max(v) - min(v) for k, v in over.items()}
 
-    @property
+    def __getstate__(self) -> dict:
+        return _fields_of(self)
+
+    @_ft.cached_property
     def plan(self):
         """The union of every pad, floor and deck: where the DEM is not the
         ground this airport stands on."""

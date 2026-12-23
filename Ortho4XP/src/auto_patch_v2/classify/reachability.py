@@ -432,6 +432,12 @@ def is_level(area, surface, law: Law) -> bool:
     return bool(np.sqrt(np.mean(off ** 2)) <= float(law.tables.emit.cockpit.visual_m))
 
 
+def _airside_round(face: Polygon, air, weld: float) -> bool:
+    """Whether airside pavement (``air``) runs along half ``face``'s boundary."""
+    around = air.intersection(face.buffer(2.0 * weld)).difference(face)
+    return 2.0 * face.boundary.intersection(around.buffer(weld)).length >= face.length
+
+
 def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
                        startups: _t.Sequence[tuple[float, float]] = (),
                        bridge=None, helipads: _t.Sequence = (),
@@ -462,10 +468,12 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     aprons = [f for f in final if f[0] == "apron" and not f[4].get(SERVICE_LANE_KEY)]
     # (a neck no taxi centreline, named or not, touches is taxi family on no
     # evidence, §43 (1): where the ground aircraft use is known it is judged as
-    # the apron it was -- KPHX ``pav73``, a truck yard 381 m from any route)
+    # the apron it was -- KPHX ``pav73``, a truck yard 381 m from any route; so
+    # is what a page's routes leave, taxi family on its width alone)
     loose = [f for f in final if ground is not None and f[0] == "junction"
-             and f[4].get("neck_cut") and not float(f[4].get("n_taxi") or 0.0)
-             and not float(f[4].get("n_taxi_unnamed") or 0.0)]
+             and (f[4].get("neck_cut") and not float(f[4].get("n_taxi") or 0.0)
+                  and not float(f[4].get("n_taxi_unnamed") or 0.0)
+                  or f[4].get("q3_taxiway") and f[4].get("near_route") == 0.0)]
     taxis = [f for f in final if f[0] in _TAXI_ROLES and not any(f is q for q in loose)]
     if not aprons or not (taxis or runways):
         return out
@@ -543,6 +551,8 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     cut: list[int] = []
     for f in slabs:
         lots = cell_pieces([valid_area(f[2].difference(ground).intersection(beyond))], grid)
+        if f[4].get("q3_taxiway"):   # (a fire station's yard has the airside round it)
+            lots = [q for q in lots if not _airside_round(q, air, weld)]
         if not lots:
             continue
         rows = [[*f[:2], q, *f[3:]] for q in cell_pieces(

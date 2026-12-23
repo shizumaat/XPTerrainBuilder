@@ -157,3 +157,19 @@ def test_a_lot_the_bounding_road_cuts_off_from_the_airside_is_no_apron(law):
         return next(f[0] for f in final if f[2].contains(Point(x, y)))
     assert role(600.0, 180.0) == "apron" and role(600.0, 230.0) == "service_road"
     assert role_side(law, role(600.0, 238.0)) == "groundside"
+
+
+@pytest.mark.parametrize("round_it", [False, True])
+def test_what_a_pages_routes_leave_is_taxiway_only_on_aircraft_ground(law, round_it):
+    """KDFW 32.88578, -97.01952: a hangar and its car side, taxi family by the
+    page's width alone; KPHX's fire station yard has the airside round it."""
+    yard = box(0.0, 125.0, 400.0, 300.0)
+    final = [*_final(("page", box(0.0, 100.0, 400.0, 125.0))),
+             ["junction", "wide", yard, "E", {"q3_taxiway": 1.0, "near_route": 0.0}, "junction"]]
+    if round_it:
+        final.append(["junction", "side", box(400.0, 0.0, 440.0, 340.0).union(
+            box(0.0, 300.0, 440.0, 340.0)), "E", {}, "junction"])
+    unreachable_aprons(final, [], law, load_rules(), ground=box(0.0, 0.0, 440.0, 125.0),
+                       bounds=Bounds([LineString([(-10.0, 135.0), (450.0, 135.0)])]))
+    role = next(f[0] for f in final if f[2].contains(Point(200.0, 220.0)))
+    assert role_side(law, role) == ("airside" if round_it else "groundside")

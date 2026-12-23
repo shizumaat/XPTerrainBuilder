@@ -93,13 +93,17 @@ sea-floor rasters and is left to that pass (section 6).
 
 ### 4.2 Data posting weights (`O4_Curv_Data_Posting`)
 
-When a layer raises the grid past its HISTORIC factor (the airport-inset
-ballot), each 0.001 deg weight cell is multiplied by
-`grid posting / max(grid posting, min(historic posting, finest data))`:
-the curvature its data honestly carries, never more than the historic grid
-gave. Under the band, the numeric overlay and the insets the factor is 1;
-on base-only ground under a 1/9" grid raised from 1/3" it is 1/3. A tile
-whose grid is its historic grid is byte-identical.
+AMENDED 2026-12-23 (owner: "Finest detail only right around the airport").
+Whatever raised the grid (airport insets included), each 0.001 deg weight
+cell is multiplied by
+`grid posting / max(grid posting, min(base posting, finest data))`: the
+curvature its data honestly carries. Band, numeric overlay and inset boxes
+count at their own posting; an approach ring at its class over its
+whole reach (10 m to 10 km, then 1 arc-second). The airport rectangle, the inset box (capped at the airport rule's
+weight) and the held plans are raised AFTER it and never lowered. A tile
+whose grid was never raised is untouched. Before the amendment a grid
+raised by insets alone was exempt, and +45-109 laid 2.1 M of its 4.1 M
+triangles more than 20 km from any airport.
 
 ### 4.3 Pinned tier fall-through
 
@@ -137,8 +141,6 @@ Saba cliff (17.6300, -63.2550, r 400 m): mesh vs the 1 m lidar rms 2.18 ->
   own sea edge over their 300 / 900 m feathers; giving them the shore rule
   moves every coastal airport's ring (certified reads), so it is a
   separate, owner-visible change.
-- The data posting weights read ring cells at the historic posting (a 10 m
-  ring on a historic 1" grid is weighted 1/9, not 1/3).
 - The bathymetry band's own shoreline (DSF sea-floor rasters).
 - The cliff-face overlay's size (#2096) follows the steep mesh triangles;
   the issue's attribution of the post-load stall to its 860k overlay

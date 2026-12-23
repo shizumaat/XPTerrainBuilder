@@ -73,7 +73,7 @@ def _switches_of_a_retried_run(tmp_path, monkeypatch, *, iterate, binary):
     monkeypatch.setattr(MESH.TRI_BIN, "binary_inputs",
                         lambda node, poly: poly + ".bin")
     monkeypatch.setattr(MESH, "build_curv_tol_weight_map",
-                        lambda tile, weights: None)
+                        lambda tile, weights, fit=False: [])
     monkeypatch.setattr(MESH, "hairline_preflight", lambda poly, tile: True)
     monkeypatch.setattr(MESH.time, "sleep", lambda s: None)
 

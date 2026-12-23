@@ -1399,6 +1399,7 @@ _BEYOND_SHARED: dict[str, tuple[str, ...]] = {
         "O4_Object_Stage_Code",
         # the post-mesh sea guard (lflood): its witness, the coastline
         "O4_Sea_Leak_Guard",
+        "O4_Selected_Ground",
         # the hairline pre-flight beside Triangle4XP (#1264)
         "O4_Step_Overlap",
         "O4_Triangle_Binary",

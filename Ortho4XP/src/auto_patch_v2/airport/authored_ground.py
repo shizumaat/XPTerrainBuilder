@@ -377,6 +377,14 @@ def _low(ground: Ground, low_at: set[int], rises: _t.Sequence[float], wall: floa
     return tuple(sorted(out))
 
 
+def _pieces(s: Shape, plans: _t.Sequence, step: float, n: int) -> list[Shape]:
+    """What of ``s`` lies in ``plans``, at its own heights every ``step`` metres;
+    the pieces after the first numbered on from ``n``."""
+    xys = [shapely.get_coordinates(shapely.segmentize(q.exterior, step))[:-1] for q in plans]
+    return [_dc.replace(s, n=n + k if k else s.n, pts=tuple(map(tuple, xy.tolist())),
+                        z=tuple(s.at(xy).tolist())) for k, xy in enumerate(xys)]
+
+
 def at_standing_objects(ground: Ground, reach: float, step: float, low: float = -math.inf,
                         rises: _t.Sequence[float] = (), ways: _t.Iterable = (),
                         wall: float = 0.0
@@ -433,11 +441,8 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
             got = [s.polygon]
         else:
             got = hole_free_parts(at.intersection(s.polygon), _SPECK_M2)
-            for k, q in enumerate(got):
-                xy = shapely.get_coordinates(shapely.segmentize(q.exterior, step))[:-1]
-                n += bool(k)
-                out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
-                                       z=tuple(s.at(xy).tolist())))
+            out += _pieces(s, got, step, n)
+            n += max(len(got) - 1, 0)
         area = sum(q.area for q in got)
         kept += area
         more[s.cls] = more.get(s.cls, 0.0) + area - s.polygon.intersection(zone).area
@@ -696,17 +701,58 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Groun
     the survey or the pad under it took it (MEASURED KPHX: 0.6 to 5.4 m off
     three taxiway bridges).  Such a model is never one that follows the ground
     (:attr:`Ground.lying`), however little its deck rises over his (MEASURED
-    KDFW: 0.7 m, over walls 8.8 m deep; it was laid 6.3 m under its taxiway)."""
-    n, new, decks = max((s.n for s in ground.shapes), default=-1), [], set()
+    KDFW: 0.7 m, over walls 8.8 m deep; it was laid 6.3 m under its taxiway); and
+    one that meets our ground at its ends has none of his over it
+    (:func:`_off_decks`)."""
     ends = deck_ends(models, routes, law)
-    for k, p in enumerate(ground.placed):
-        for low, xy, z in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
-            decks.add(k)
-            n += 1
-            new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
-                             tuple((p.z + z).tolist()), low=low))
-    return _dc.replace(ground, bridge_ends=tuple(new), lying=tuple(
-        b for b in ground.lying if decks.isdisjoint(i for i, _at in b.frames)))
+    decks = {k: got for k, p in enumerate(ground.placed) if p.group >= 0
+             and (got := ends(p.dsf, p.rows, p.xy, p.size))}
+    level, met = float(law.tables.structures.tunnel.object.shell_rim_ground_m), []
+    for p, got in ((ground.placed[k], got) for k, got in decks.items()):
+        if p.how == "its ends":     # (as he set it, it fits the ground he shaped for it)
+            t = models.driven(p.dsf, p.rows)
+            low = min(z.min() for _low, _xy, z in got) - level
+            met.append(t[(t[:, :, 2] > low).all(axis=1)] + [0.0, 0.0, p.z])
+    if met:
+        ground = _dc.replace(ground, shapes=_off_decks(ground, np.concatenate(met), law))
+    n = max((s.n for s in ground.shapes), default=-1) + 1
+    return _dc.replace(ground, bridge_ends=tuple(
+        Shape("bridge end", p.group, n + i, tuple(map(tuple, xy.tolist())),
+              tuple((p.z + z).tolist()), low=low)
+        for i, (p, (low, xy, z)) in enumerate(
+            (ground.placed[k], e) for k, got in decks.items() for e in got)), lying=tuple(
+        b for b in ground.lying if decks.keys().isdisjoint(i for i, _at in b.frames)))
+
+
+def _off_decks(ground: Ground, decks: np.ndarray, law) -> tuple[Shape, ...]:
+    """The shapes of ``ground`` with none of his standing over a bridge's deck
+    (its faces ``decks``) under it or within an object pad round it: there the
+    ground is ours, up to the deck.  A deck that meets our ground at its ends may
+    lie lower than the ground he shaped for it, and what of that is kept for
+    another object stood through it (MEASURED KDFW: his approach, held 5 m round
+    a road ramp under two taxiway bridges, 1.4 m over their decks)."""
+    reach = float(law.tables.structures.building_pad.author_object_pad_m)
+    step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    near = shapely.union_all(shapely.buffer(shapely.polygons(decks[:, :, :2]), STEP_M)).buffer(
+        reach - STEP_M, quad_segs=4)
+    shapely.prepare(near)
+    n, out = max((s.n for s in ground.shapes), default=-1), []
+    his = {s.n for s in ground.ground()} - ground.added
+    for s in ground.shapes:
+        over = []
+        if s.n in his and near.intersects(s.polygon):
+            for q in shapely.intersection(shapely.polygons(s.triangles()[:, :, :2]), near):
+                xy = shapely.get_coordinates(shapely.segmentize(q, step))
+                # (most of it: past the deck's corner the nearest face may be a lip)
+                if q.area > 0.0 and np.nanmedian(s.at(xy) - _tops(decks, xy, reach)) > STEP_M:
+                    over.append(q)
+        if not over:
+            out.append(s)
+            continue
+        got = hole_free_parts(s.polygon.difference(shapely.union_all(over)), _SPECK_M2)
+        out += _pieces(s, got, step, n)
+        n += max(len(got) - 1, 0)
+    return tuple(out)
 
 
 def _driven_on(xy: np.ndarray, z: np.ndarray, met: np.ndarray) -> np.ndarray:

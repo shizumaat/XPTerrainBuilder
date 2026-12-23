@@ -1783,6 +1783,20 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert AG.bridged(low, models, way, law).lying == ()
     assert AG.bridged(low, models, beside, law).lying == low.lying
 
+    # (a strip of the ground he shaped for it, kept for a road ramp under it,
+    # stood 1.4 m through the deck where that meets our ground at its ends:
+    # MEASURED KDFW; the taxiway runs over nothing but the deck)
+    strip = Shape("floor", 3, 1, ((-20, 20), (90, 20), (90, 26), (-20, 26)), (107.4,) * 4)
+    road = Shape("floor", 3, 2, ((-20, 40), (90, 40), (90, 46), (-20, 46)), (100.0,) * 4)
+    for how, left in (("its ends", [(-20, 90)] * 1 + [(-20, -5), (45, 90)]),
+                      ("his level", [(-20, 90)] * 2)):
+        his = dataclasses.replace(g, shapes=(under, strip, road), placed=tuple(
+            p._replace(how=how) for p in g.placed))
+        kept = AG.bridged(his, models, way, law)
+        assert sorted((round(b[0]), round(b[2])) for s in kept.ground() if s.n not in g.added
+                      for b in [s.polygon.bounds]) == sorted(left)
+        assert len({s.n for s in kept.ground()}) == len(kept.ground())
+
     def cell(k, y0, y1):
         ring = ((-10, y0), (50, y0), (50, y1), (-10, y1))
         return N(id=k, role="junction", ref=f"t{k}", ring=ring, holes=())

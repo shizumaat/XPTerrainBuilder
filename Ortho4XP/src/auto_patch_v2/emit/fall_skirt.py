@@ -61,7 +61,7 @@ import typing as _t
 
 import numpy as np
 
-from ..airport.dem import dem_z_many
+from ..geom.trend import dem_many
 from ..law import Law
 from ..law.tables import cliff_grade, snap_margin_m
 from ..model.planar import ROAD_ROLES, RUNWAY_FAMILY, RUNWAY_ZONE_PREFIX
@@ -176,7 +176,7 @@ def _toe_runs(z0, up, xy, d, dem, slope: float, max_run: float, step: float) -> 
 
     def short(t):
         p = xy + d * t[:, None]
-        g = dem_z_many(dem, p[:, 0], p[:, 1])
+        g = dem_many(dem, p[:, 0], p[:, 1])
         return np.isfinite(g) & (sign * (z0 - g) > slope * t)
     lo, hi = np.zeros(len(z0)), np.full(len(z0), np.nan)
     for t in np.append(np.arange(step, max_run, step), max_run):
@@ -365,7 +365,7 @@ def _toes(edges, faces, xy_of, z_of, dem, law: Law, rings, slope: float, meet: f
     step, probe = float(em.design.edge_grid_m), float(em.design.edge_probe_m)
     cuts, xy, d, z0 = _stations(
         edges, () if tight else [e for e in edges if left.get(e) != _SLIT], xy_of, z_of, step)
-    h = np.nan_to_num(z0 - dem_z_many(dem, *xy.T))
+    h = np.nan_to_num(z0 - dem_many(dem, *xy.T))
     up = h < 0.0
     sign = np.where(up, -1.0, 1.0)
     falls_only = np.concatenate([np.full(c.stop - c.start, _is_runway_zone(faces[fi]))
@@ -373,8 +373,8 @@ def _toes(edges, faces, xy_of, z_of, dem, law: Law, rings, slope: float, meet: f
     off = (np.abs(h) > bar) & ~(up & falls_only)
     rep.max_drop_m = max(rep.max_drop_m, float((h * off).max()))
     rep.max_rise_m = max(rep.max_rise_m, float((-h * off).max()))
-    behind = dem_z_many(dem, *(xy - d * step).T)
-    beyond = np.max([sign * (behind - dem_z_many(dem, *(xy + d * t).T)) - ag.fall_skirt_slope * (t + step)
+    behind = dem_many(dem, *(xy - d * step).T)
+    beyond = np.max([sign * (behind - dem_many(dem, *(xy + d * t).T)) - ag.fall_skirt_slope * (t + step)
                      for t in np.arange(step, probe + step, step)], axis=0)
     real = off & (sign * (z0 - behind) <= bar) & (beyond > 0.0)
     ahead, level = _facing(xy, d, max_run, rings, np.concatenate(
@@ -393,12 +393,12 @@ def _toes(edges, faces, xy_of, z_of, dem, law: Law, rings, slope: float, meet: f
             room[c] = np.minimum(np.minimum(k[:-2], k[1:-1]), k[2:])
     runs[~(runs <= room)] = np.nan
     toes = xy + d * runs[:, None]
-    at = dem_z_many(dem, *np.where(np.isnan(toes), xy, toes).T)
+    at = dem_many(dem, *np.where(np.isnan(toes), xy, toes).T)
     over = _overrun(toes, at, np.where(off, z0, np.nan), xy, up, slope, max_run, bar)
     toes[~off] = np.nan
     joins = np.flatnonzero(off & (np.isnan(runs) | over) & (room >= cut) & np.isfinite(room))
     p, to = xy[joins] + d[joins] * room[joins, None], level[joins]
-    to = np.where(np.isnan(to), dem_z_many(dem, *p.T) if len(joins) else to,
+    to = np.where(np.isnan(to), dem_many(dem, *p.T) if len(joins) else to,
                   z0[joins] + (to - z0[joins]) * (room[joins] / own[joins]))
     fits = np.abs(z0[joins] - to) / room[joins] <= meet
     joins, p, to = joins[fits], p[fits], to[fits]
@@ -473,7 +473,7 @@ def _hugged(toes: list, dem, step: float, bar: float) -> list:
         if n > 1 and max(abs(za - dem.z(xa, ya)), abs(zb - dem.z(xb, yb))) <= bar:
             w = np.arange(1, n) / n
             x, y = xa + w * (xb - xa), ya + w * (yb - ya)
-            g = dem_z_many(dem, x, y)
+            g = dem_many(dem, x, y)
             if (np.abs(za + w * (zb - za) - g) > bar).any():
                 out += [(float(p), float(q), float(h)) for p, q, h in zip(x, y, g, strict=True)]
         out.append((xb, yb, zb))

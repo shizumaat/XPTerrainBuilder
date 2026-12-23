@@ -15,8 +15,6 @@ It reads each railway as one track too: the length on the patch over the
 grade rail is aimed at, and over its ceiling (sidecar ``rail_grade``)."""
 from __future__ import annotations
 
-import typing as _t
-
 import numpy as np
 
 from .frame import Patch, Row, row

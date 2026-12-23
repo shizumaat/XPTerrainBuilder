@@ -479,6 +479,26 @@ def test_a_joint_is_two_that_touch_on_ground_a_storey_apart(tmp_path, low, kind)
     assert any(ln.startswith("authored_joint: 1 pair") for ln in lines) == (kind == "joint")
 
 
+class Hill:
+    """Our survey climbs 1 m in 10 to the east."""
+
+    def z_many(self, x, _y):
+        return 97.0 + 0.1 * np.asarray(x)
+
+
+@pytest.mark.parametrize("dem,follows", [(Hill(), True), (Dem(), False)])
+def test_with_no_file_a_long_kerb_follows_the_ground_and_a_ramp_over_it_does_not(
+        tmp_path, dem, follows):
+    # (a kerb drawn to a slope: ten slabs, each 0.5 m over the last)
+    kerb = [(5 * k, 0, 5 * k + 5, 2, 0.5 * k + 0.2) for k in range(16)]
+    got, lines, _t = bare(tmp_path, [("kerb", 10, 30, 98.0, True)], dem=dem, kerb=kerb)
+    assert len(got.lying) == follows
+    if follows:
+        (b,) = got.lying
+        on = np.isfinite(b.his)
+        assert np.abs(b.his[on] - (98.0 + 0.1 * (b.at_xy[on, 0] - 10.0))).max() < 0.8
+
+
 def test_rows_of_no_file_of_the_pack_are_counted(tmp_path):
     got, lines, text = bare(tmp_path, [("hall", 10, 30, 100.0, True)], hall=HALL)
     text = text.replace("OBJECT_DEF hall.obj", "OBJECT_DEF hall.obj\nOBJECT_DEF a.agp\n"

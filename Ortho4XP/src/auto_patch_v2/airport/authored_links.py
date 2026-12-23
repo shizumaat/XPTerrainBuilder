@@ -704,6 +704,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     ties += [Tie(a, b, "joint", v[1][:2], v[1][2], v[0]) for (a, b), v in joints.items()]
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands,
                              bodies)
+    if not ground.stated:
+        ground = _dc.replace(ground, low=_low_models(pack, ground, dem, law))
     lying, stiff = _lying(pack, ground, drawn, stands,
                           float(law.tables.structures.deck.shear_max_grade))
     ground = _dc.replace(ground, lying=lying, stood=_stood_walls(
@@ -970,6 +972,39 @@ def _grid(every: np.ndarray) -> tuple[np.ndarray, np.ndarray, _t.Callable]:
     return corner, plan, of
 
 
+def _low_models(pack: Pack, ground: Ground, dem, law) -> tuple[tuple[str, int], ...]:
+    """The rows of the models that are pavement furniture (:attr:`Ground.low`)
+    where the pack states no ground: over most of its plan such a model rises no
+    more over its own lowest point there than furniture may, and that lies by our
+    survey all along it, within a storey for what the middle of it lies off (a
+    bridge's deck does not)."""
+    rise, storey = float(law.tables.structures.building_pad.author_furniture_m), storey_m(law)
+    at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
+    out: list[tuple[str, int]] = []
+    for q in ground.placed:
+        k = at[q.dsf, q.rows]
+        if q.size < SMALL_M or not len(pack.parts[k]):
+            continue
+        p = _points(pack.tris(k, pack.parts[k], q.z))
+        xy, low, high = _by_cell(p)
+        off = np.asarray(dem.z_many(*xy.T), float) - low
+        if 2 * (high - low <= rise).sum() > len(low) and (
+                np.abs(off - np.nanmedian(off)) < storey).all():
+            out += [(q.dsf, r) for r in q.rows]
+    return tuple(sorted(out))
+
+
+def _by_cell(p: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(where, lowest, highest)`` of the points ``p`` per cell of theirs."""
+    _corner, plan, of = _grid(p[:, :2])
+    _ids, first, at = np.unique(np.ravel_multi_index(of(p[:, :2]), plan.shape),
+                                return_index=True, return_inverse=True)
+    low, high = np.full(len(first), np.inf), np.full(len(first), -np.inf)
+    np.minimum.at(low, at, p[:, 2])
+    np.maximum.at(high, at, p[:, 2])
+    return p[first, :2], low, high
+
+
 def _lying(pack: Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: float
            ) -> tuple[tuple[Bend, ...], list[str]]:
     """THE KERBS THAT FOLLOW THE GROUND (owner RULINGS 2026-12-04d, 22e:
@@ -1005,7 +1040,10 @@ def _lying(pack: Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: f
             stiff.append(q.name)
         if not len(pack.parts[k]) or pack.moving[pack.parts[k]].any():
             continue
-        p = _points(pack.tris(k, pack.parts[k]))[:, :2]
+        p = _points(pack.tris(k, pack.parts[k], q.z))
+        # (where he states no ground it is where the model lies on it)
+        under = None if drawn.stated else _by_cell(p)[1]
+        p = p[:, :2]
         corner, plan, of = _grid(p)
         # (per cell the point of the model nearest the middle of those in it)
         cell = np.ravel_multi_index(of(p), plan.shape)
@@ -1018,7 +1056,7 @@ def _lying(pack: Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: f
         at_xy = corner + (cells + 0.5) * _CELL_M
         his = np.full(len(cells), np.nan)
         i = np.searchsorted(np.ravel_multi_index(tuple(cells.T), plan.shape), ids)
-        at_xy[i], his[i] = p[first], drawn.height(p[first])
+        at_xy[i], his[i] = p[first], drawn.height(p[first]) if under is None else under
         out.append(Bend(q.group, tuple(corner), _CELL_M, cells, np.full(len(cells), -1),
                         np.full(len(cells), cap), tuple(
                             (i, tuple(map(float, pack.at[at_row[i]]))) for i in (n, *riders(n))),

@@ -69,6 +69,9 @@ class Area(_t.NamedTuple):
     structure: int = 0
     #: of that contact: the share that agrees, its points, his lowest, highest
     contact: tuple = ()
+    #: where no ``level``: the height its heights are over (``None``: our survey
+    #: at its origins), of a model at its own height that no ground bears
+    zero: "float | None" = None
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
@@ -98,8 +101,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
     size = tuple(np.ceil((pts[:, :2].max(0) + 2.0 * CELL_M - lo) / CELL_M).astype(int) + 1)
     i, j = ((pts[:, :2] - lo) / CELL_M).astype(int).T
-    flat = pts[:, 3].astype(int) != _FOOT
-    on = np.where(flat, np.abs(pts[:, 2]), pts[:, 2]) <= ON_LEVEL_M
+    on = _on_level(pts, of, i, j)
     if not ground.stated:
         on &= _borne(ground, pts, held[of], i, j, dem, storey)
     level = np.zeros(size, bool)
@@ -147,10 +149,12 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         step = np.floor(z / _SLICE_M)
         # (a model that stands on no patch is given no level)
         at = _level(seam, mine) if k <= n else (None, 0, ())
-        known = mine[np.isfinite(held[of[mine], 0])]
+        known = mine[on[mine] & np.isfinite(held[of[mine], 0])]
         if k <= n and len(known):
             h, whose = map(float, held[np.bincount(of[known]).argmax()])
             at = round(h, 3), int(whose), at[2] or (1.0, len(known), h, h)
+        elif k > n and len(known := mine[np.isfinite(held[of[mine], 0])]) and not ground.stated:
+            at = None, int(held[of[known[0]], 1]), (), float(held[of[known[0]], 0])
         out.append(Area(_plan(here, corner), origins[home == k], tuple(
             (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at))
@@ -184,6 +188,23 @@ def _borne(ground: Ground, pts: np.ndarray, held: np.ndarray, i, j, dem, storey:
     np.minimum.at(low, (i[k], j[k]), level[k])
     out[k] = level[k] <= low[i[k], j[k]] + ON_LEVEL_M
     return out
+
+
+def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:
+    """Which points stand on the level: those at it, and a wall's under it
+    with more of its model over them (a skirt let into the ground).  A model
+    that is itself under the level there lies on lower ground (MEASURED KPHX:
+    the walls of a track 5.5 m down carried a pad of ours over its rails)."""
+    at = np.abs(pts[:, 2]) <= ON_LEVEL_M
+    under = np.flatnonzero((pts[:, 3] == _FOOT) & (pts[:, 2] < -ON_LEVEL_M))
+    over = pts[:, 2] >= -ON_LEVEL_M
+    rows, cols = int(i.max()) + 3, int(j.max()) + 3
+    key = (of.astype(np.int64) * rows + i + 1) * cols + j + 1
+    drawn = np.unique(key[over])
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            at[under] |= np.isin(key[under] + a * cols + b, drawn)
+    return at
 
 
 def _one_plan(lab: np.ndarray, n: int, of, i, j) -> tuple[np.ndarray, int]:
@@ -262,14 +283,16 @@ def _by_level(lab: np.ndarray, n: int, level, on, z, i, j) -> tuple[np.ndarray, 
 
 def _held_down(p: np.ndarray, i, j, size, level: np.ndarray) -> np.ndarray:
     """Per cell the height our ground stays under (inf: none) of the points
-    ``p`` in the cells ``i, j``: the lowest face over the level, or a floor
-    under it where nothing at the level lies over that."""
+    ``p`` in the cells ``i, j``: the lowest face over the level, or the floor
+    seen from above under it where nothing at the level lies over that.  A face
+    at the level that no ground bears (:func:`_borne`) is a deck."""
     z, kind = p[:, 2], p[:, 3].astype(int)
-    low, sunk = np.full(size, np.inf), np.full(size, np.inf)
-    flat, up = kind != _FOOT, kind == _UP
+    low, sunk = np.full(size, np.inf), np.full(size, -np.inf)
+    flat, up = kind != _FOOT, (kind == _UP) & (z < -ON_LEVEL_M)
     np.minimum.at(low, (i[flat], j[flat]), z[flat])
-    np.minimum.at(sunk, (i[up], j[up]), z[up])
-    return np.where((sunk < -ON_LEVEL_M) & ~level, sunk, np.where(low > ON_LEVEL_M, low, np.inf))
+    np.maximum.at(sunk, (i[up], j[up]), z[up])
+    return np.where(np.isfinite(sunk) & ~level, sunk, np.where(
+        (low > ON_LEVEL_M) | ~level & (low >= -ON_LEVEL_M), low, np.inf))
 
 
 def _seam(ground: Ground, pts: np.ndarray, reach: float) -> tuple:
@@ -343,10 +366,10 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         if not len(a.origins):
             continue
         survey = float(np.nanmedian(np.asarray(dem.z_many(*a.origins.T), float)))
-        level = round(a.level if a.level is not None else survey, 3)
+        level = round(next(h for h in (a.level, a.zero, survey) if h is not None), 3)
         if not np.isfinite(level):
             continue
-        of = a.structure if a.level is not None else _NONE
+        of = _NONE if a.level is a.zero is None else a.structure
 
         def add(kind: str, q, h: "float | None", of: int = of) -> list[int]:
             nonlocal n
@@ -490,7 +513,9 @@ def _spread(t: np.ndarray, kind: int) -> np.ndarray:
     if kind == _FOOT:
         t = t[t[:, :, 1].min(1) <= ON_LEVEL_M] if len(t) else t
     e = t - np.roll(t, 1, axis=1)
-    side = np.hypot(e[:, :, 0], e[:, :, 2]).max(1, initial=0.0) if len(t) else np.zeros(0)
+    # (a wall's edges in height too: one that crosses the level has a point at it)
+    side = np.linalg.norm(e if kind == _FOOT else e[:, :, [0, 2]], axis=2
+                          ).max(1, initial=0.0) if len(t) else np.zeros(0)
     reps = np.clip(np.ceil(2.0 * side / CELL_M).astype(int), 1, 2000)
     out = [np.zeros((0, 4))]
     for r in np.unique(reps):

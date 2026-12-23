@@ -299,3 +299,39 @@ def test_a_group_with_no_height_of_his_found_off_his_level_beside_it_has_a_pad_a
         assert [p["clash"] for p in with_pads(g, got, Dem()).pads] == [0.0] * len(got)
     assert level == {100.1: {(100.0, 1): 2, (106.0, 1): 2, (None, 0): 1},
                      104.7: {(104.7, 2): 1, (100.0, 1): 1, (106.0, 1): 2, (None, 0): 1}}
+
+
+def bare(tmp_path, rows, levels, **models):
+    """The areas of models at heights the pack states, in one structure, where it
+    ships no ground: ``(east, north)`` per row, our survey at 100."""
+    for name, slabs in models.items():
+        model(tmp_path / f"{name}.obj", *slabs)
+    names = list(models)
+    dump = "\n".join([f"OBJECT_DEF {n}.obj" for n in names] + [
+        f"OBJECT_MSL {names.index(n)} {e} {no} {z} 0"
+        for (n, e, no), z in zip(rows, levels, strict=True)])
+    ground = Ground("", "", "", (), {}, outlines=(), stated=False, placed=tuple(
+        Placed("a", (k,), f"{n}.obj", 0.0, 0.0, (e, no), z, 0.0, 45.0, (e, no), 0.0, True, 0.0,
+               "fixed", 1) for k, ((n, e, no), z) in enumerate(zip(rows, levels, strict=True))))
+    got = undersides_of(str(tmp_path), {"a": dump}, ground, lambda lon, lat: (lon, lat), 5.0,
+                        Dem(), 3.0)
+    return with_pads(ground, got, Dem()), got
+
+
+def test_with_no_file_a_deck_far_over_the_survey_is_a_deck_and_no_ground(tmp_path):
+    """Two halls whose author's heights are 4 m over the survey, and a bridge of
+    theirs at 0.8 m over it, 3.7 m off the rest (MEASURED CYYZ: 4.5 m over the road
+    under it): the halls have pads, the bridge none; our ground stays under it, at
+    its height, and it moves with its structure."""
+    flat, _got = bare(tmp_path, [("hall", 0, 0), ("hall", 60, 0), ("deck", 200, 0)],
+                      [104.0, 105.0, 100.8], hall=HALL, deck=[(0, 0, 60, 20, 0.0)])
+    assert sorted(s.z[0] for s in flat.shapes if s.kind == "pad") == [104.0, 105.0]
+    (over,) = [s for s in flat.limits() if s.polygon.centroid.x > 150.0]
+    assert over.z2[0] == 100.8 and over.structure == 1
+    assert over.polygon.area == pytest.approx(1200.0, rel=0.1)
+
+
+def test_with_no_file_a_floor_over_a_floor_is_no_ground(tmp_path):
+    flat, _got = bare(tmp_path, [("low", 0, 0), ("high", 0, 0)], [100.0, 102.5],
+                      low=[(0, 0, 40, 20, 0.0)], high=[(0, 0, 40, 20, 0.0)])
+    assert {s.z[0] for s in flat.shapes if s.kind == "pad"} == {100.0}

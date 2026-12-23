@@ -304,6 +304,40 @@ def test_the_ground_comes_before_the_deviation():
         assert slack < 1e-5 and grade == pytest.approx(0.01, abs=1e-6)
 
 
+def test_a_structure_held_at_its_cut_moves_the_other_and_not_itself():
+    """Two structures 10 m apart, no more than 0.1 m of step between them: the
+    one whose cut is laid keeps its height, the other comes to it."""
+    from auto_patch_v2.constraints.authored_ground import _lean, _Net
+    from auto_patch_v2.geom.authored_ground import Ground
+    net = _Net(k=np.array([1, 2]), a=np.array([100.0, 100.0]), w=np.ones(2),
+               i=np.array([0]), j=np.array([1]), r=np.array([0]), d=np.array([10.0]),
+               b=np.array([0.1]))
+    for held, one in (({}, 0.0), ({1: 2.0}, 2.0)):
+        g = Ground("", "", "", (), {}, outlines=(), held=held)
+        of, slack, _grade = _lean(net, np.zeros(0), {1: 0.0, 2: 0.0}, g)
+        assert slack == pytest.approx(0.0, abs=1e-6)
+        assert of[1] == pytest.approx(one, abs=1e-6)
+        assert of[2] == pytest.approx(max(0.0, one - 0.1), abs=1e-4)
+
+
+def test_a_group_is_held_at_the_height_its_cut_was_laid_at():
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Placed
+    from auto_patch_v2.planar.author_pads import at_cuts
+    dsf = "Earth nav data/+10+020/+10+020.dsf"
+    placed = tuple(Placed(dsf, (r,), "m.obj", 10.0, 20.0, (0.0, 0.0), z, -7.0, 60.0, (0.0, 0.0),
+                          -7.0, False, 0.0, "our ground", k)
+                   for r, z, k in ((4, 100.0, 3), (5, 100.0, 3), (6, 90.0, 8)))
+    g = Ground("", "", "", (), {}, outlines=(), placed=placed, stated=False,
+               sunk=tuple((dsf, r, f"dsf:obj{r}") for r in (4, 5, 6)))
+    cuts = [N(seats=((f"dsf:obj{r}", "m.obj", z),), footprint=shapely.box(0, 0, w, 10))
+            for r, z, w in ((4, 100.4, 60), (5, 101.0, 20))]
+    notes = []
+    assert at_cuts(N(authored_ground=g), cuts, notes).held == {3: 0.4}
+    assert sum(n.startswith("author_cut_apart") for n in notes) == 1
+
+
 def _stub(lon: float, ring: int, node: int, end: float) -> str:
     """A 40 m wide taxiway north from the runway to latitude ``end``."""
     w = 20.0 / 109639.0

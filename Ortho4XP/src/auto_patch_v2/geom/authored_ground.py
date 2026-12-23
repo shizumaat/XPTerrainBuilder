@@ -479,6 +479,13 @@ class Ground:
     #: does the pack state its ground?  ``False``: it ships no file, and what is
     #: here was read off its models (``airport/authored_ground.modelled``)
     stated: bool = True
+    #: the rows ``(DSF, row, object id)`` of the models that lie in the ground,
+    #: where he states none (``airport/pack_models.in_ground``): their cuts are
+    #: read by the pack's own cut readers, by that id
+    sunk: tuple[tuple[str, int, str], ...] = ()
+    #: the structures whose cut is laid at a height already, and how far each
+    #: moves to it (``planar/author_pads.at_cuts``)
+    held: _t.Mapping[int, float] = _dc.field(default_factory=dict)
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read

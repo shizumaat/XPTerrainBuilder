@@ -80,7 +80,7 @@ from .storey_pad import pit_skip, read_storey_shells, shells_key, storey_pads
 from .free_bridge import admitted as free_admitted, plated as free_plated
 from .free_bridge import planar_stacks as free_planar_stacks
 from ..model.deck_stack import live_stacks
-from .author_pads import at_objects
+from .author_pads import at_cuts, at_objects
 from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
@@ -344,6 +344,8 @@ def _authored_cuts(airport: Airport, classification: Classification, law: Law, o
     sstats = StructureStats()
     if mapped is not None:
         airport, classification, sstats = mapped.airport, mapped.classification, mapped.sstats
+        airport = _dc.replace(airport, authored_ground=at_cuts(
+            airport, mapped.floors, sstats.object_floors))
     airport = _dc.replace(airport, authored_ground=at_objects(
         airport, classification.cells, law, sstats.object_floors))
     airport = _dc.replace(airport, authored_ground=joined_contacts(
@@ -485,7 +487,10 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
     else:
         # a pack cut's own frame is read by its floor (``planar/floor_decks``):
         # its decks are no hard-deck bridges here (#1883 r3 B2)
-        decks, deck_notes = deck_bridges([o for o in objects if o.id not in floor_frame],
+        # (nor where the pack's models are its ground: their decks are read
+        # there, ``airport/authored_ground.bridged``)
+        decks, deck_notes = deck_bridges([o for o in objects if o.id not in floor_frame
+                                          and airport.authored_ground is None],
                                          cache, classification, airport, law,
                                          tstats.trench_objects, level_b=level_b,
                                          ground=ground_of(airport, objects, cache, law))

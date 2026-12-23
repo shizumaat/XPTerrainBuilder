@@ -16,6 +16,7 @@ import shapely
 from ..geom.authored_ground import Ground, Placed, StoodWall
 from ..geom.place_matrix import anchor_at, place
 from ..geom.union_find import find_root
+from ..law.tables import storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from ..model.wall_reach import wall_smear_m
 from . import outline_nodes as _on
@@ -27,7 +28,7 @@ from .pack import authored_source
 from .pool import WorkPool
 from .wall_class import _not_a_wall
 
-__all__ = ["Pack", "Parts", "placed", "file_of", "held_walls", "upright_runs",
+__all__ = ["Pack", "Parts", "placed", "file_of", "held_walls", "in_ground",
            "TOUCH_M", "MATCH_M", "FOOT_M"]
 
 #: two solid parts this near touch (m)
@@ -144,7 +145,7 @@ class Pack:
         for k, p in enumerate(self.parts):
             if len(p):
                 box[k] = lo[p].min(0), hi[p].max(0)
-        self.foot = box[:, 0, 1]
+        self.foot, self.top = box[:, 0, 1], box[:, 1, 1]
         #: where a model's lowest corner is (east, north)
         self.foot_xy = self.xy.copy()
         flat = self.tri.reshape(-1, 3)
@@ -259,9 +260,21 @@ class Parts:
             for k in np.split(order, cuts) if len(k)}
 
 
+def in_ground(pack: Pack, law) -> np.ndarray:
+    """The models that lie in the ground: down more than a storey under what
+    they stand on and up less than one over it, and not driven -- the walls of a
+    road under a taxiway, of a ramp down to it (MEASURED CYYZ: six of 12,619,
+    all of them that; none at HECA; a terminal with a basement goes up)."""
+    storey = storey_m(law)
+    return np.array([k for k, p in enumerate(pack.parts) if len(p)
+                     and pack.size[k] >= MATCH_M and not pack.driven[p].any()
+                     and pack.foot[k] + (base := 0.0 if pack.fixed[k] else pack.over[k]) < -storey
+                     and pack.top[k] + base < storey], int)
+
+
 # ── the walls in a model ─────────────────────────────────────────────────
 
-def upright_runs(t: np.ndarray, least: float, wide: float, step: float
+def _upright_runs(t: np.ndarray, least: float, wide: float, step: float
                  ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """The straight upright faces of the triangles ``t``, ``least`` metres or
     longer: per one ``(places every step along it, lowest and highest corner
@@ -353,7 +366,7 @@ def held_walls(pack: Pack, models: _t.Sequence[Placed], dem, law) -> tuple[Stood
         if not np.ptp(survey(q)) > 2.0 * near * slope:          # (level ground, or none)
             continue
         off = float(np.median(offs.get(p.group, [0.0])))
-        for xy, foot, top in upright_runs(t, least, wide, step):
+        for xy, foot, top in _upright_runs(t, least, wide, step):
             u = (xy[-1] - xy[0]) / np.hypot(*(xy[-1] - xy[0]))
             w, best = np.array([-u[1], u[0]]), np.full((len(xy), 3), np.nan)
             for r in np.arange(near, max(near, float(np.max(top - foot))) + 1.0):

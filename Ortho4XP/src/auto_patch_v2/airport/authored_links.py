@@ -39,7 +39,7 @@ from ..geom.union_find import find_root
 from ..law.tables import storey_m
 from .contact import _point_tri_dist2_rows
 from .outline_walls import is_wall
-from .pack_models import FOOT_M, MATCH_M, TOUCH_M, Pack, Parts, held_walls, placed
+from .pack_models import FOOT_M, MATCH_M, TOUCH_M, Pack, Parts, held_walls, in_ground, placed
 from .pool import SharedArrays, WorkPool, attach
 from .underside_grid import _UP, SMALL_M, _spread
 
@@ -661,11 +661,13 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         dem.z_many(*pack.foot_xy.T), float) if n else 0.0) < _STANDS_M
     # (he shaped none under the foot: what he placed the model over the ground at)
     over = np.where(np.isfinite(over) | pack.fixed, over, pack.foot + pack.over)
-    group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides)
+    sunk = np.zeros(0, int) if ground.stated else in_ground(pack, law)
+    group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, sunk[stands[sunk]])
     ties += [Tie(a, b, "joint", v[1][:2], v[1][2], v[0]) for (a, b), v in joints.items()]
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands)
     if not ground.stated:
-        ground = _dc.replace(ground, low=_low_models(pack, ground, dem, law))
+        ground = _dc.replace(ground, low=_low_models(pack, ground, dem, law), sunk=tuple(
+            (pack.rows[k][0], r, f"dsf:obj{r}") for k in sunk.tolist() for r in pack.rows[k][1]))
     # (where he states no ground the survey tells a wall from a kerb, and none
     # that holds ground back is low)
     walls = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups
@@ -839,8 +841,8 @@ def _lying(pack: Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: f
     return tuple(out), stiff
 
 
-def _gather(pack: Pack, parts: Parts, z, stood, stands, isles: _Isles, feet, ties, rides
-            ) -> np.ndarray:
+def _gather(pack: Pack, parts: Parts, z, stood, stands, isles: _Isles, feet, ties, rides,
+            sunk: np.ndarray) -> np.ndarray:
     """The group of every model (``-1``: none, it stays on our ground), then
     of every island: the models that join, by their ties and the islands they
     stand on; then what rides -- on what it touches most, else on what that
@@ -855,10 +857,12 @@ def _gather(pack: Pack, parts: Parts, z, stood, stands, isles: _Isles, feet, tie
         for i in on:
             one[find_root(one, k)] = find_root(one, n + i)
     root = np.array([find_root(one, k) for k in range(len(one))], int)
-    # a group is one that has ground of his, a fixed model of his or a joint
+    # a group is one that has ground of his, a fixed model of his or a joint, or
+    # a model that lies in the ground (``sunk``)
     has = np.zeros(len(root), bool)
     has[root[n:]] = True
     has[root[:n][pack.fixed & stands]] = True
+    has[root[sunk]] = True
     has[root[[k for t in ties for k in (t.a, t.b)]]] = True
     out = np.where(has[root], root, -1)
     out[:n][~stands] = -1

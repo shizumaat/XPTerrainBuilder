@@ -146,6 +146,30 @@ def _beside_walls(g, polys: list, law: Law, notes: list[str]):
     return _dc.replace(g, shapes=(*g.shapes, *added, *new), added=g.added | {s.n for s in added})
 
 
+def at_cuts(airport, floors, notes: list[str]):
+    """``airport``'s authored ground, read off his models, with every group whose
+    model has its cut among ``floors`` held at the height the cut was laid at
+    (``Ground.held``).  A group with two such cuts goes with the larger."""
+    g = airport.authored_ground
+    at = {(p.dsf, r): p for p in g.placed for r in p.rows}
+    who = {i: at.get((d, r)) for d, r, i in g.sunk}
+    held: dict[int, float] = {}
+    for f in sorted(floors, key=lambda f: -f.footprint.area):
+        for i, _path, zero in f.seats:
+            p = who.get(i)
+            if p is None:
+                continue
+            by = round(float(zero) - p.z, 3)
+            if abs(held.setdefault(p.group, by) - by) > STEP_M:
+                notes.append(f"author_cut_apart: {p.name} at {p.lat:.6f},{p.lon:.6f} stands "
+                             f"{held[p.group] - by:+.2f} m off its cut, with the larger one "
+                             f"of its group")
+    if held:
+        notes.append(f"author_cuts: {len(held)} group(s) of his models held at their own cut: "
+                     + ", ".join(f"{k} {v:+.2f} m" for k, v in sorted(held.items())))
+    return _dc.replace(g, held=held)
+
+
 def at_objects(airport, cells, law: Law, notes: list[str]):
     """``airport``'s authored ground with the runway of ``cells`` left to us
     (:attr:`Ground.ours`) and the aircraft pavement off his objects, and its

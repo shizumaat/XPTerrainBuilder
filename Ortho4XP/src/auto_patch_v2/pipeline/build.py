@@ -195,10 +195,15 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     ocache.files = _Files(_ffolder(airport, inputs.mod_cache_root), law, write=write_cache)
     if airport.authored_ground is not None:
         # owner 2026-12-20: the file states the ground and every object's
-        # place (``airport/authored_ground``): nothing is read or partitioned
-        from ..planar.basins import read_objects as _none
-        objects, report = _none(_dc.replace(airport, dsf_objects=()), law, ocache)
-        _say("  [partition] none: the pack ships its authored ground", out)
+        # place (``airport/authored_ground``): nothing is read or partitioned; of
+        # a pack that ships none the models that lie in the ground are read
+        # (``Ground.sunk``), for their cuts
+        from ..planar.basins import read_objects as _few
+        objects, report = _few(airport, law, ocache)
+        _say("  [partition] none: " + (
+            "the pack ships its authored ground" if airport.authored_ground.stated else
+            f"what belongs together is read off the models; {len(objects)} that lie in the "
+            f"ground are read for their cuts"), out)
         return {"airport": airport, "ocache": ocache, "objects": objects, "report": report,
                 "partition": None, "groups": None, "clusters": (), "cache": "OFF",
                 "wall": {"total": time.perf_counter() - t}, "pool": {}}

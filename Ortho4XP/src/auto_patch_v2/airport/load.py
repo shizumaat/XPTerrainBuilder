@@ -587,8 +587,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     for _t1, _m, dp, _pp in reads if ground is not None or from_models else ():
         if dp and os.path.isfile(dp):
             with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
-                texts[os.path.relpath(_dsf.dsf_path_in_pack(sel.root, *_t1), sel.root)
-                      .replace(os.sep, "/")] = _fh.read()
+                texts[_pack_dsf(sel.root, _t1)] = _fh.read()
     if from_models and texts:
         # no file: the same map, read off his models (owner RULINGS 2026-12-22h)
         ground = _authored.modelled(sel.root, texts)
@@ -623,7 +622,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             got = polys.read(dp, sel.root, index, pages=not split,
                              rest=ground is None or not ground.stated,
                              mark=mark)
-            if ground is None:
+            if ground is None or not ground.stated:
                 dumps.append((mark, got))
     buildings.extend(polys.buildings)
     dsf_pavements, pol_sheets = polys.pavements, polys.sheets
@@ -851,6 +850,11 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         ground, linked = _links.grouped(ground, ground, sel.root, texts, to_xy, dem, law)
         for line in linked:
             print(f"[authored-ground] {icao}: {line}")
+        # (the pack's own cut readers read those that lie in the ground alone)
+        marks = {_pack_dsf(sel.root, t1): mark for t1, mark, _dp, _pp in reads}
+        ground = _dc.replace(ground, sunk=tuple(
+            (d, r, _dsf.on_tile(i, marks[d])) for d, r, i in ground.sunk))
+        dsf_objects = [o for o in dsf_objects if o.id in {i for _d, _r, i in ground.sunk}]
     elif ground is not None:
         # what each of his shapes is, as he drew it (owner RULINGS 2026-12-22b),
         # then his ground at his standing objects (2026-12-21d)
@@ -956,6 +960,11 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
 
 
 # ── helpers ──────────────────────────────────────────────────────────────
+
+def _pack_dsf(root: str, tile: tuple[int, int]) -> str:
+    """The tile's DSF as a pack at ``root`` names it (``Ground.objects``)."""
+    return os.path.relpath(_dsf.dsf_path_in_pack(root, *tile), root).replace(os.sep, "/")
+
 
 def _airport_imagery(inputs: Inputs, lat: float, lon: float
                      ) -> "tuple[_imagery.TextureSet | None, dict]":

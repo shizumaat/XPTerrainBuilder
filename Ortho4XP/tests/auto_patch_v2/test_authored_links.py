@@ -477,7 +477,7 @@ def test_the_faces_of_a_wall_are_one_run_and_a_door_does_not_end_it():
         return q[[0, 1, 2, 0, 2, 3]].reshape(2, 3, 3)
     t = np.concatenate([face(0.0, 0.0, 12.0), face(0.4, 0.0, 12.0), face(0.0, 12.9, 20.0),
                         face(0.0, 40.0, 45.0), face(9.0, 0.0, 4.0)])
-    (xy, foot, top), = PM.upright_runs(t, 10.0, 1.0, 2.0)
+    (xy, foot, top), = PM._upright_runs(t, 10.0, 1.0, 2.0)
     assert np.hypot(*(xy[-1] - xy[0])) == pytest.approx(20.0)
     assert (foot == 0.0).all() and (top == 5.0).all()
 
@@ -500,6 +500,22 @@ def test_a_road_bridge_of_ours_stands_where_no_model_of_his_does(monkeypatch, ow
     got = RB.attach_road_bridges(field, LAW, notes)
     assert [b["id"] for b in got.road_bridges] == bridges
     assert len(notes) == (own is False)
+
+
+#: two walls down a trench, 60 m long, their tops at the ground
+TRENCH = [(0, 0, 60, 0.4, -7.0, "walls"), (0, 12, 60, 12.4, -7.0, "walls")]
+#: as deep, but a building: it goes up
+CELLAR = [*TRENCH, (0, 0, 60, 12, 9.0, "walls"), (0, 0, 60, 12, 4.0)]
+
+
+@pytest.mark.parametrize("what,cut", [(TRENCH, True), (CELLAR, False)])
+def test_with_no_file_a_model_that_lies_in_the_ground_is_known_though_alone(
+        tmp_path, what, cut):
+    """Its cut is read off it, so it is no loose one that stands on our ground
+    -- which would be the trench's floor."""
+    got, _l, _t = bare(tmp_path, [("deep", 10, 30, 0.0, False)], deep=what)
+    assert got.sunk == (((NAME, 0, "dsf:obj0"),) if cut else ())
+    assert len(got.placed) == int(cut)
 
 
 @pytest.mark.parametrize("drive,halls", [

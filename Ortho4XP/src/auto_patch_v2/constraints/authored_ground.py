@@ -119,8 +119,8 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
             level = _profile(ref, law, with_thresholds(airport, ends, moves))
             z = np.array([level[v] for v in runway], float)
             of, slack, grade = _lean(net, z, terrain, g)
-    alone = tuple(k for k in g.moving() if k not in of)
-    of = {k: round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
+    alone = tuple(k for k in g.moving() if k not in of and k not in g.held)
+    of = {k: round(float(g.held.get(k, of.get(k, terrain[k]))), 3) for k in g.moving()}
     return Shifts(of, terrain, alone, ends, moves, {
         "points": routed, "pairs": len(net.i), "no_route": no_route,
         "grade": grade, "slack_m": slack,
@@ -327,9 +327,10 @@ class _Heights:
     """The program's heights: a shift per structure and what each point keeps
     off it (``over`` / ``under``), with every route's height difference
     within its budget.  ``coef``: the metres a runway point answers per metre
-    of every threshold's move (``moves``: their columns)."""
+    of every threshold's move (``moves``: their columns).  ``held``: the
+    structures whose shift stands (``Ground.held``)."""
 
-    def __init__(self, net: _Net, z: np.ndarray,
+    def __init__(self, net: _Net, z: np.ndarray, held: _t.Mapping[int, float],
                  coef: "np.ndarray | None" = None) -> None:
         self.net, self.lp = net, _Lp()
         self.ids = sorted(set(net.k[net.i]) | set(net.k[net.j[net.j >= 0]]))
@@ -349,6 +350,10 @@ class _Heights:
                                -coef[np.where(inner, 0, net.r)]))
         self.base = net.a[net.i] - np.where(inner, net.a[far], z[net.r] if z.size else 0.0)
         self.within(net.b)
+        fast = [k for k in self.ids if k in held]
+        for sign in (1.0, -1.0):
+            self.lp.at_most([(self.s[np.array([col[k] for k in fast], int)], sign)],
+                            sign * np.array([held[k] for k in fast], float))
 
     def within(self, hi, more: _t.Sequence = ()) -> None:
         """``|D| <= hi`` (plus ``more`` terms)."""
@@ -389,7 +394,7 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
     if not len(net.i):
         return {}, 0.0, 0.0
     survey = g.outlines is not None
-    h = _Heights(net, z)
+    h = _Heights(net, z, g.held)
     lp, slack = h.lp, h.slack()
     top = lp.cols(1, 0.0)
     h.within(np.where(net.d > 0.0, 0.0, net.b), [(np.full(len(net.i), top[0]), -net.d)])
@@ -432,7 +437,7 @@ def _pull(ref: PlanarMap, law: Law, airport: Airport, net: _Net, runway: _t.Sequ
             then = with_thresholds(airport, heights(at + step * (np.arange(len(ends)) == n)))
             moved = _profile(ref, law, then) | _control(ref, law, then)
             coef[[vs[v] for v in z], n] = [(moved[v] - z[v]) / step for v in z]
-        h = _Heights(net, np.array([z[v] for v in runway]),
+        h = _Heights(net, np.array([z[v] for v in runway]), ref.authored_ground.held,
                      coef[[vs[v] for v in runway]])
         lp = h.lp
         rows, hi = _profile_rows(ref, law, now, z, vs, coef)
@@ -799,7 +804,8 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem, lying: _t.Sequence = (
     land = {s.structure for s in g.ground()}
     floor, stood = float(law.tables.emit.terrace.pad_terrace_floor_m), {}
     for q, h in zip(p, ours[0], strict=True):
-        if q.group not in land and not q.over > floor and math.isfinite(h):
+        if q.group not in land and q.group not in g.held and not q.over > floor \
+                and math.isfinite(h):
             over = q.over if math.isfinite(q.over) else 0.0
             stood.setdefault(q.group, []).append(float(h) - (q.z + q.foot - over))
     alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items())}

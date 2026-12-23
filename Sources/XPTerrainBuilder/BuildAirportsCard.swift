@@ -18,7 +18,8 @@ struct BuildAirportsCard: View {
     let fallbackPacks: [String]
     /// The patch library's entries for these airports (#1699 phase 2).
     var libraryMatches: O4PatchLibraryMatches? = nil
-    @State private var showingAirports = false
+    /// Open: the checkboxes are how airports are chosen (owner 2026-12-22).
+    @State private var showingAirports = true
     /// The explanations sit behind a small "i" (owner 2026-10-27): the
     /// card shows the switches and the list, and the "i" the why.
     @State private var showingGradeInfo = false
@@ -38,6 +39,14 @@ struct BuildAirportsCard: View {
     /// an airport whose custom patch is installed.
     static let fitAirportTip = "Kept for this airport's later builds."
     static let customPatchTag = "custom patch"
+    /// The airport checkboxes (owner 2026-12-22): the tile's
+    /// `detail_airports`, the setting Detail's "Only these" shows.
+    static let choiceNote = "Only checked airports are graded and get sharper imagery, elevation and sea depth. Kept for this tile's later builds."
+    static let lastAirportTip = "To grade no airport, turn off the switch above."
+    static let largestButton = "Largest only"
+    static let defaultButton = "Same as Settings"
+    /// Rows shown before the list scrolls.
+    static let listRows = 8
 
     var body: some View {
         GroupBox {
@@ -129,12 +138,10 @@ struct BuildAirportsCard: View {
             caption("The airport list could not be read: \(error)")
         } else if let card {
             if card.airports.isEmpty {
-                caption("No airport in the selected tiles is graded.")
+                caption("No airport in the selected tiles can be graded.")
             } else {
                 DisclosureGroup(isExpanded: $showingAirports) {
-                    ForEach(card.airports) { airport in
-                        airportRow(airport)
-                    }
+                    airportRows(card)
                 } label: {
                     Text(totalLine(card))
                         .scaledFont(.caption)
@@ -144,26 +151,69 @@ struct BuildAirportsCard: View {
         }
     }
 
-    private func airportRow(_ airport: O4BuildAirports.Airport) -> some View {
-        HStack(spacing: 6) {
-            Text(airport.icao).scaledFont(.caption, weight: .semibold)
-            Text(airport.name)
-                .scaledFont(.caption)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            Text(airport.ruleset).scaledFont(.caption).foregroundStyle(.secondary)
-            Text(BuildModel.minutesText(airport.estimateSeconds))
+    @ViewBuilder private func airportRows(_ card: O4BuildAirports) -> some View {
+        let last = card.gradedCodes.count == 1
+        let rows = VStack(alignment: .leading, spacing: 3) {
+            ForEach(card.airports) { airport in
+                airportRow(airport, isLast: last && airport.graded)
+            }
+        }
+        .disabled(!buildModel.gradeAirports)
+        if card.airports.count > Self.listRows {
+            ScrollView { rows }.frame(height: CGFloat(Self.listRows) * 20)
+        } else {
+            rows
+        }
+        if buildModel.supportsAirportChoice {
+            HStack {
+                Button(Self.largestButton) {
+                    let largest = card.largestCodes
+                    buildModel.chooseAirports { largest.contains($0.icao) }
+                }
+                Button(Self.defaultButton) { buildModel.chooseAirports(\.isDefault) }
+            }
+            .controlSize(.small)
+            .disabled(!buildModel.gradeAirports)
+            Text(Self.choiceNote)
                 .scaledFont(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
+    private func airportRow(_ airport: O4BuildAirports.Airport, isLast: Bool) -> some View {
+        Toggle(isOn: Binding(
+            get: { airport.graded },
+            set: { checked in
+                buildModel.chooseAirports { $0.icao == airport.icao ? checked : $0.graded }
+            })) {
+            HStack(spacing: 6) {
+                Text(airport.icao).scaledFont(.caption, weight: .semibold)
+                Text(airport.name)
+                    .scaledFont(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Text(BuildModel.minutesText(airport.estimateSeconds).replacingOccurrences(of: "about ", with: ""))
+                    .scaledFont(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(.checkbox)
+        .disabled(!buildModel.supportsAirportChoice)
+        .help(isLast ? Self.lastAirportTip : "\(airport.icao) \(airport.name) · \(airport.ruleset)")
+    }
+
+    /// "KATL, KPDK · 2 of 17 airports · adds about 27–43 min to this build"
+    /// (the codes while there are at most three).
     private func totalLine(_ card: O4BuildAirports) -> String {
+        let codes = card.gradedCodes
         let count = card.airports.count
-        let airports = "\(count) airport\(count == 1 ? "" : "s")"
+        let airports = "\(codes.count) of \(count) airport\(count == 1 ? "" : "s")"
         guard buildModel.gradeAirports else { return "\(airports) · not graded in this build" }
-        return "\(airports) · adds \(BuildModel.minutesText(card.totalSeconds)) to this build"
+        guard !codes.isEmpty else { return "\(airports) graded" }
+        let named = codes.count <= 3 ? codes.joined(separator: ", ") + " · " : ""
+        return "\(named)\(airports) · adds \(BuildModel.minutesText(card.totalSeconds)) to this build"
     }
 
     @ViewBuilder private var packList: some View {

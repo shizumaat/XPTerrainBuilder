@@ -147,9 +147,10 @@ extension OrthoEngineClient {
     /// resolve as `enqueue_build` resolves them.
     public func planEstimate(tiles: [O4TileRef], provider: String, zoomlevel: Int,
                              customBuildDir: String, doVector: Bool, doImagery: Bool,
-                             doOverlays: Bool) async throws -> O4PlanEstimate {
+                             doOverlays: Bool,
+                             choices: [String: String] = [:]) async throws -> O4PlanEstimate {
         let once = O4ResumeOnce<O4PlanEstimate>()
-        let arguments: [String: Any] = [
+        var arguments: [String: Any] = [
             "tiles": tiles.map { [$0.lat, $0.lon] },
             "provider": provider,
             "zoomlevel": zoomlevel,
@@ -158,6 +159,7 @@ extension OrthoEngineClient {
             "do_imagery": doImagery,
             "do_overlays": doOverlays,
         ]
+        if !choices.isEmpty { arguments["choices"] = choices }      // as `buildAirports`
         return try await withCheckedThrowingContinuation { continuation in
             once.set(continuation)
             send(command: "plan_estimate",

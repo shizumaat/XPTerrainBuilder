@@ -176,7 +176,7 @@ def test_a_newer_card_stops_the_older_one(monkeypatch):
     gate = threading.Event()
     read = []
 
-    def slow_tile(lat, lon, folder=""):
+    def slow_tile(lat, lon, folder="", choice=None):
         read.append((lat, lon))
         gate.wait(5)
         return []

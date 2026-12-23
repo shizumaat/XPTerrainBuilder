@@ -112,7 +112,7 @@ def session(monkeypatch, tmp_path):
     monkeypatch.setattr(STEP_CLOCK, "predict_airports",
                         lambda icaos: {icao: 100.0 for icao in icaos})
     from o4_engine import tile_time_model as TTM
-    monkeypatch.setattr(TTM, "planned_airports", lambda lat, lon: None)
+    monkeypatch.setattr(TTM, "planned_airports", lambda lat, lon, only=None: None)
     s = EngineSession()
     events = []
     s.subscribe(events.append)

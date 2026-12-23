@@ -76,7 +76,7 @@ def _tile(xp, lat, lon, choices):
 
 def _new_process():
     """What an engine restart forgets: every in-memory map."""
-    for memo in (A._BLOCK_INDEX, A._KEYS, A._SELECTION, OP._PLACING,
+    for memo in (A._BLOCK_INDEX, A._SPANS, A._SELECTION, OP._PLACING,
                  OP._REF_TILE, DM._MEMOS):
         memo.clear()
 
@@ -114,7 +114,7 @@ def test_the_one_pass_check_equals_the_per_airport_check(corpus, monkeypatch):
     assert reasons == {(32, "KDDD"): "superseded"}
     _new_process()
     assert STALE.check_tiles(cs, tiles)["tiles"] == want        # first run
-    keys = os.path.join(FNAMES.current_data_root(), "Library", "apt_dat_airports.json")
+    keys = os.path.join(FNAMES.current_data_root(), "Library", "apt_dat_blocks.json")
     assert os.path.isfile(keys)
     # the next engine run reads no pack apt.dat: the airport lists are kept
     _new_process()

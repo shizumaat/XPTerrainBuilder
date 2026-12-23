@@ -16,9 +16,11 @@ struct BuildAirportsTests {
             "request": 4,
             "airports": [
                 ["icao": "KSEA", "name": "Seattle-Tacoma Intl", "ruleset": "FAA",
-                 "tile": [47, -123], "estimate_s": [120.0, 300.0]],
+                 "tiles": [[47, -123], [47, -122]], "graded": true, "default": true,
+                 "estimate_s": [120.0, 300.0]],
                 ["icao": "CYVR", "name": "", "ruleset": "ICAO",
-                 "tile": [49, -124], "estimate_s": [60, 90]],
+                 "tiles": [[49, -124]], "graded": false, "default": true,
+                 "estimate_s": [60, 90]],
             ],
             "packs": [
                 ["name": "KSEA Demo", "path": "/CS/KSEA Demo",
@@ -30,10 +32,38 @@ struct BuildAirportsTests {
         let card = try O4BuildAirports.decode(event).get()
         #expect(card.airports.map(\.icao) == ["KSEA", "CYVR"])
         #expect(card.airports[0].ruleset == "FAA")
-        #expect(card.airports[0].tile == O4TileRef(lat: 47, lon: -123))
+        #expect(card.airports[0].tiles == [O4TileRef(lat: 47, lon: -123), O4TileRef(lat: 47, lon: -122)])
+        #expect(card.gradedCodes == ["KSEA"] && card.airports[1].isDefault)
+        #expect(card.largestCodes == ["KSEA", "CYVR"])
         #expect(card.airports[1].estimateSeconds == 60...90)
         #expect(card.packs.first?.objects == 1204)
         #expect(card.totalSeconds == 180...390)
+    }
+
+    /// The checkboxes write what the Qt card writes (the shared cases).
+    @Test func theCheckboxesMakeTheEnginesValues() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Ortho4XP/tests/fixtures/airport_choice_cases.json")
+        let cases = try #require(try JSONSerialization.jsonObject(
+            with: Data(contentsOf: url)) as? [String: Any])
+        for item in try #require(cases["tile_choice"] as? [[String: Any]]) {
+            let rows = try #require(item["rows"] as? [[Any]]).map { row in
+                ["icao": row[0], "tiles": row[1], "graded": row[2], "default": row[3]]
+            }
+            let card = try O4BuildAirports.decode(O4JSON.from(
+                ["event": "BuildAirportsReady", "airports": rows] as [String: Any])).get()
+            let tile = try #require(item["tile"] as? [Int])
+            #expect(card.choice(for: O4TileRef(lat: tile[0], lon: tile[1]),
+                                keep: item["keep"] as? Bool ?? false)
+                    == item["value"] as? String, "\(item["name"] ?? "")")
+        }
+        for item in try #require(cases["proposed"] as? [[String: Any]]) {
+            #expect(O4BuildAirports.proposedChoice(
+                codes: item["codes"] as? [String] ?? [], built: item["built"] as? Bool ?? false)
+                    == item["value"] as? String, "\(item["name"] ?? "")")
+        }
+        #expect(O4EngineCapabilities.airportChoice == "airport_choice")
     }
 
     /// RULINGS 2026-11-18l (#2172): the custom patches, the fit default

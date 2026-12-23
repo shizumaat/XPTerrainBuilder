@@ -450,12 +450,47 @@ def _indexes(path: str) -> tuple[dict[str, tuple[int, int]],
     return index, lookup
 
 
+#: ``{path: (identity, lookup)}`` read back from the disk memo
+_SPANS: dict[str, tuple] = {}
+
+
+def _spans_memo():
+    import O4_File_Names as FNAMES
+    return O4_Disk_Memo.at(os.path.join(FNAMES.current_data_root(), "Library",
+                                        "apt_dat_blocks.json"), 20000)
+
+
 def _block_index(path: str) -> dict[str, tuple[int, int]] | None:
     """The cached lookup for ``path`` (header idents and ``icao_code``
     aliases); ``None`` when the file cannot be read at all (the callers'
-    existing "no such airport" answer)."""
-    both = _indexes(path)
-    return None if both is None else both[1]
+    existing "no such airport" answer).  Inside a ``listing_snapshot`` block
+    (the stale-tile check, the Airports card) it is kept on disk across
+    engine runs while the file's size and date stand (#2408: the check asks
+    every pack's apt.dat, 1,500 on the owner's install, and indexing them
+    all took 10 s after each app launch); a build keeps it in memory only."""
+    if not _scenery_packs.in_snapshot():
+        both = _indexes(path)
+        return None if both is None else both[1]
+    identity = _file_identity(path)
+    if identity is None:
+        return None
+    held = _SPANS.get(path)
+    if held is not None and held[0] == identity:
+        return held[1]
+    hit = _spans_memo().get(path)
+    if isinstance(hit, list) and len(hit) == 3 and tuple(hit[:2]) == identity:
+        lookup = hit[2]
+    else:
+        both = _indexes(path)
+        if both is None:
+            return None
+        lookup = both[1]
+        cached = _BLOCK_INDEX.get(path)
+        if cached is None or cached[0] != identity:
+            return lookup           # rewritten during the pass: not kept
+        _spans_memo().put(path, [identity[0], identity[1], lookup])
+    _SPANS[path] = (identity, lookup)
+    return lookup
 
 
 def _decode_block(raw: bytes) -> list[str]:
@@ -514,51 +549,8 @@ def airports_in(path: str) -> tuple[str, ...]:
 def file_has_airport(path: str, icao: str) -> bool:
     """Whether ``path`` starts an airport block for ``icao`` (its header
     ident or its ``1302 icao_code``)."""
-    keys = _airport_keys(path)
-    return keys is not None and icao.upper() in keys
-
-
-#: ``{path: (identity, frozenset of idents)}`` read back from the disk memo
-_KEYS: dict[str, tuple] = {}
-
-
-def _keys_memo():
-    import O4_File_Names as FNAMES
-    return O4_Disk_Memo.at(os.path.join(FNAMES.current_data_root(), "Library",
-                                        "apt_dat_airports.json"), 20000)
-
-
-def _airport_keys(path: str) -> _t.Collection[str] | None:
-    """The idents ``path`` answers (header idents and ``icao_code``
-    aliases: :func:`_block_index`'s keys); ``None`` when the file cannot
-    be read.  Inside a ``listing_snapshot`` block (the stale-tile check)
-    they are kept on disk across engine runs while the file's size and
-    date stand (#2408: the check asks every pack's apt.dat, 1,500 on the
-    owner's install, and indexing them all took 10 s after each app
-    launch); a build keeps them in memory only."""
-    if not _scenery_packs.in_snapshot():
-        lookup = _block_index(path)
-        return None if lookup is None else lookup.keys()
-    identity = _file_identity(path)
-    if identity is None:
-        return None
-    held = _KEYS.get(path)
-    if held is not None and held[0] == identity:
-        return held[1]
-    hit = _keys_memo().get(path)
-    if isinstance(hit, list) and len(hit) == 3 and tuple(hit[:2]) == identity:
-        keys = frozenset(hit[2])
-    else:
-        lookup = _block_index(path)
-        if lookup is None:
-            return None
-        keys = frozenset(lookup)
-        cached = _BLOCK_INDEX.get(path)
-        if cached is None or cached[0] != identity:
-            return keys             # rewritten during the pass: not kept
-        _keys_memo().put(path, [identity[0], identity[1], sorted(keys)])
-    _KEYS[path] = (identity, keys)
-    return keys
+    lookup = _block_index(path)
+    return lookup is not None and icao.upper() in lookup
 
 
 def read_airport_block(path: str, icao: str) -> list[str] | None:
@@ -733,7 +725,7 @@ def _custom_carriers(custom_root: str) -> dict[str, str]:
     out: dict[str, str] = {}
     with O4_Disk_Memo.deferred():
         for p in _custom_apt_dats(custom_root):
-            for icao in _airport_keys(p) or ():
+            for icao in _block_index(p) or ():
                 out.setdefault(icao, p)
     return out
 

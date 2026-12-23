@@ -462,8 +462,8 @@ def _taxi_ground(pm: PlanarMap, law: Law, airport: Airport,
     disc = np.array([(a, b) for a in k for b in k if a * a + b * b <= 1.0])
     idx = np.flatnonzero(keep)
     pts = (xy[idx][:, None, :] + half[idx][:, None, None] * disc[None]).reshape(-1, 2)
-    from ..airport.dem import dem_z_many
-    z = dem_z_many(airport.dem, pts[:, 0], pts[:, 1])
+    from .apron_trend import _dem_many
+    z = _dem_many(airport, pts[:, 0], pts[:, 1])
     mean = z.reshape(len(idx), len(disc)).mean(axis=1)
     out = {cand[int(i)]: float(m) for i, m in zip(idx, mean, strict=True)
            if np.isfinite(m)}

@@ -311,8 +311,9 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
                 "{} {:+.2f} m at {:.6f},{:.6f}".format(k, m, *ll(x, y)) for k, m, x, y in kept))
     for k, x, y, m, to, sv in sorted(got.facts["wrong"], key=lambda q: -abs(q[3])):
         say(f"[{airport.icao}]   authored_anchor_wrong: structure {k} at "
-            "{:.6f},{:.6f} corrected by {:+.2f} m to {:.2f} (the survey {:+.2f} m off his height "
-            "there)".format(*ll(x, y), m, to, sv))
+            "{:.6f},{:.6f} corrected by {:+.2f} m to {:.2f} ({})".format(*ll(x, y), m, to, (
+                f"the survey {sv:+.2f} m off his height there" if sv == sv else
+                "at a bridge, where the survey is not asked")))
     for r, end, m in moves:
         say(f"[{airport.icao}]   threshold moved (RULINGS 2026-12-20a): runway {r} end {end} "
             f"{m:+.3f} m")

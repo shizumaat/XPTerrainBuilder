@@ -54,7 +54,7 @@ from .line_object import is_line_shaped
 from .obj8 import parse_obj8, solid_components, stand_in
 from .obj8_split import has_motion
 from .pool import SharedArrays, WorkPool, attach
-from .underside_grid import _UP, _spread
+from .underside_grid import _UP, SMALL_M, _spread
 
 __all__ = ["grouped"]
 
@@ -854,13 +854,15 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, bodies, close)
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands,
                              bodies)
-    ground = _dc.replace(ground, unknown=tuple(
+    lying, stiff = _lying(pack, ground, drawn, stands,
+                          float(law.tables.structures.deck.shear_max_grade))
+    ground = _dc.replace(ground, lying=lying, unknown=tuple(
         Placed(d, tuple(r), os.path.basename(f[0]), lat, lon, xy, round(float(here[k]), 3),
                float(pack.foot[k]), float(pack.size[k]), tuple(map(float, pack.foot_xy[k])),
                float("nan"), False, float(pack.over[k]), "unknown", -1)
         for k in sorted(asked[np.isnan(z[asked])], key=lambda k: -pack.size[k])
         for d, r, f, lat, lon, xy in [pack.rows[k]]))
-    return ground, _said(ground, isles.ground, feet, loops, pack, close,
+    return ground, _said(ground, isles.ground, feet, loops, pack, close, stiff,
                          (t1 - t0, time.perf_counter() - t1))
 
 
@@ -1058,13 +1060,7 @@ def _body(pack: _Pack, z, isles: _Isles, feet, ties, models: list[int],
         p = pts[k] if k in inside else _thinned(_points(pack.tris(k, pack.parts[k], z[k])))
         holds.append((n + i if k in inside else k, _stood_on(p, isles, i)))
     holds += [(n + b, _met(isles, a, b, pts[n + a])) for a, b in beside]
-    every = np.concatenate([p[:, :2] for p in pts.values()])
-    corner = np.floor(every.min(axis=0) / _CELL_M) * _CELL_M
-    plan = np.zeros(np.floor((every.max(axis=0) - corner) / _CELL_M).astype(int) + 1, bool)
-
-    def of(p: np.ndarray) -> tuple:
-        return tuple(np.clip(np.floor((p[:, :2] - corner) / _CELL_M).astype(int), 0,
-                             np.array(plan.shape) - 1).T)
+    corner, plan, of = _grid(np.concatenate([p[:, :2] for p in pts.values()]))
     most = np.full(plan.shape, np.inf)
     for k, p in pts.items():
         plan[of(p)] = True
@@ -1085,6 +1081,74 @@ def _body(pack: _Pack, z, isles: _Isles, feet, ties, models: list[int],
     held = np.where(far < 1.5, held[tuple(near)], -1)
     return models, Bend(-1, tuple(corner), _CELL_M, np.argwhere(plan), held[plan], most[plan]
                         ), both
+
+
+def _grid(every: np.ndarray) -> tuple[np.ndarray, np.ndarray, _t.Callable]:
+    """``(corner, plan, of)``: the grid over the points ``every``, no cell of it
+    set, and the cells of points."""
+    corner = np.floor(every.min(axis=0) / _CELL_M) * _CELL_M
+    plan = np.zeros(np.floor((every.max(axis=0) - corner) / _CELL_M).astype(int) + 1, bool)
+
+    def of(p: np.ndarray) -> tuple:
+        return tuple(np.clip(np.floor((p[:, :2] - corner) / _CELL_M).astype(int), 0,
+                             np.array(plan.shape) - 1).T)
+    return corner, plan, of
+
+
+def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: float
+           ) -> tuple[tuple[Bend, ...], list[str]]:
+    """THE KERBS THAT FOLLOW THE GROUND (owner RULINGS 2026-12-04d, 22e:
+    ``Ground.low``): each low model ``SMALL_M`` wide or more as a body of its
+    own, with what rides on it and on nothing that stands, his ground as
+    ``drawn`` under each cell of it (one of a link that bends moves with that);
+    and the files with moving parts among them, which are
+    written as they are and keep the shift of their group."""
+    low, bent, out, stiff = set(ground.low), {b.structure for b in ground.bends}, [], []
+    row = {(d, r): k for k, (d, rs, *_o) in enumerate(pack.rows) for r in rs}
+    at_row = [row[q.dsf, q.rows[0]] for q in ground.placed]
+    ties: dict[int, list[int]] = {}
+    for t in ground.ties:
+        ties.setdefault(t.a, []).append(t.b)
+        ties.setdefault(t.b, []).append(t.a)
+
+    def riders(n: int) -> list[int]:
+        """What rides on ``n``, and on that, and on nothing that stands."""
+        out: set[int] = set()
+        for i in ties.get(n, ()):
+            mine, todo = {n, i}, [i]
+            while todo:
+                more = set(ties[todo.pop()]) - mine
+                mine |= more
+                todo += more
+            out |= mine if not any(stands[at_row[k]] for k in mine - {n}) else set()
+        return sorted(out - {n})
+    for n, q in enumerate(ground.placed):
+        if q.group in bent or q.size < SMALL_M or not low.issuperset((q.dsf, r) for r in q.rows):
+            continue
+        k = at_row[n]
+        if pack.moving[pack.parts[k]].any():
+            stiff.append(q.name)
+        if not len(pack.parts[k]) or pack.moving[pack.parts[k]].any():
+            continue
+        p = _points(pack.tris(k, pack.parts[k]))[:, :2]
+        corner, plan, of = _grid(p)
+        # (per cell the point of the model nearest the middle of those in it)
+        cell = np.ravel_multi_index(of(p), plan.shape)
+        ids, at, m = np.unique(cell, return_inverse=True, return_counts=True)
+        mid = np.column_stack([np.bincount(at, x) for x in p.T]) / m[:, None]
+        first = np.lexsort((np.hypot(*(p - mid[at]).T), at))[np.r_[0, np.cumsum(m)[:-1]]]
+        plan.ravel()[ids] = True
+        plan = _closed(plan)
+        cells = np.argwhere(plan)
+        at_xy = corner + (cells + 0.5) * _CELL_M
+        his = np.full(len(cells), np.nan)
+        i = np.searchsorted(np.ravel_multi_index(tuple(cells.T), plan.shape), ids)
+        at_xy[i], his[i] = p[first], drawn.height(p[first])
+        out.append(Bend(q.group, tuple(corner), _CELL_M, cells, np.full(len(cells), -1),
+                        np.full(len(cells), cap), tuple(
+                            (i, tuple(map(float, pack.at[at_row[i]]))) for i in (n, *riders(n))),
+                        at_xy, his))
+    return tuple(out), stiff
 
 
 def _touched(pack: _Pack, z, t: Tie, k: int, other: int, pts: np.ndarray, cap: float
@@ -1280,7 +1344,8 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
                        ties=tuple(ties), bends=bends), ties
 
 
-def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, close, took) -> tuple[str, ...]:
+def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, close, stiff,
+          took) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
     kinds: dict[str, int] = {}
     for t in ground.ties:
@@ -1306,6 +1371,10 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, close, took) -> 
                    "{} and {}".format(*(pack.rows[k][2][0] if k < len(pack.rows)
                                         else "his ground" for k in (a, b)))
                    for a, b, _xy in close[:40]),) if close else ()),
+            *((f"{len(ground.lying)} low model(s) {SMALL_M:.0f} m wide or more follow the ground "
+               "under them",) if ground.lying else ()),
+            *((f"authored_link_stiff: {len(stiff)} low model(s) with moving parts cannot be bent "
+               f"and stand as one: {stiff[:8]}",) if stiff else ()),
             *(f"authored_height_disputed: {pack.rows[a][2][0]} and {pack.rows[b][2][0]} at "
               f"{pack.rows[a][3]:.6f},{pack.rows[a][4]:.6f}: drawn with models that differ by "
               f"{d:+.2f} m, the larger contact taken" for a, b, d in loops),

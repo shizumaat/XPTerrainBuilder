@@ -27,6 +27,7 @@ nothing else is tilted or split.
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools as _ft
 import math
 import time
 import typing as _t
@@ -713,6 +714,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
                                   for f in pm.vertices[v].incident_faces)}
     tree = shapely.STRtree(shapely.points([pm.vertices[v].xy for v in vs]))
     decks = shapely.union_all([d.polygon for d in g.of("deck")]).buffer(NEAR_M)
+    lying = _lying(pm, g, of, z, law, to_ll, dem)
     out: dict = {"file": g.sha256, "converter": g.converter,
                  "shifts": {str(k): s for k, s in sorted(of.items())},
                  "threshold_moves": [list(m) for m in moves],
@@ -756,7 +758,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
     out["pads"] = [{**{k: v for k, v in p.items() if k not in ("n", "xy")},
                     "ll": ll(*p["xy"])} for p in g.pads]
-    return out | _links(pm, g, of, z, law, to_ll, dem)
+    return out | {"lying": lying} | _links(pm, g, of, z, law, to_ll, dem, lying)
 
 
 #: the fields of a row of the sidecar's ``models`` and ``links``
@@ -765,7 +767,52 @@ MODEL = ("name", "lat", "lon", "structure", "how", "size_m", "z", "foot", "over_
 LINK = ("a", "b", "kind", "lat", "lon", "size", "bend_a", "bend_b")
 
 
-def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
+def _ours(pm: PlanarMap, z, xy: np.ndarray, dem) -> np.ndarray:
+    """Our solved ground at points, the survey where the map has none."""
+    from ..geom.triangulate import surface_at
+    h = surface_at(pm, z, *xy.T)[0]
+    off = ~np.isfinite(h)
+    if dem is not None and off.any():
+        h[off] = np.asarray(dem.z_many(*xy[off].T), float)
+    return h
+
+
+def _lying(pm: PlanarMap, g: Ground, of, z, law: Law, to_ll, dem) -> list[dict]:
+    """THE LOW MODELS THAT FOLLOW THE GROUND (``Ground.lying``), each cell at
+    the height over it that he drew: his kept ground moves by its structure's
+    shift, elsewhere ours is the solved one.  Per model its number there
+    (``n``), its own and its riders' in ``models``, the ``moves_mm`` of its cells, and
+    per cell ``[lat, lon, metres it stands off that height]``
+    (``cells``).  One that stands within ``split_tol_m`` of it everywhere by
+    its group's shift alone keeps that."""
+    tol = float(law.tables.structures.placement.split_tol_m)
+    bent = {b.structure for b in g.bends}       # (:func:`with_shift` moved those)
+    kept = _dc.replace(g, shapes=tuple(
+        _dc.replace(s, z=tuple(h + of[s.structure] for h in s.z))
+        if s.structure not in bent else s for s in g.ground() if s.n not in g.added))
+    out = []
+    for n, b in enumerate(g.lying):
+        now = kept.height(b.at_xy)
+        if g.ours is not None:
+            now[shapely.contains_xy(g.ours, *b.at_xy.T)] = math.nan
+        bare = np.isnan(now) & np.isfinite(b.his)
+        now[bare] = _ours(pm, z, b.at_xy[bare], dem)
+        to = now - b.his
+        shift = of[b.structure]
+        if not np.isfinite(to).any() or np.nanmax(np.abs(to - shift)) <= tol:
+            continue
+        moves = b.follow(to)
+        moves = np.round(np.where(np.isfinite(moves), moves, shift), 3)
+        on = np.flatnonzero(np.isfinite(to))
+        off = moves[on] - (_ours(pm, z, b.at_xy[on], dem) - b.his[on])
+        out.append({"n": n, "models": [k for k, _axes in b.frames],
+                    "moves_mm": np.round(1000.0 * moves).astype(int).tolist(),
+                    "cells": [[*(round(float(v), 6) for v in to_ll(*xy)), round(float(d), 3)]
+                              for xy, d in zip(b.at_xy[on], off, strict=True)]})
+    return out
+
+
+def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem, lying: _t.Sequence = ()) -> dict:
     """WHAT THE LINK CHECK READS (``tools/harness/group_integrity``, G10): every
     model that moves with a structure -- where, his height of its zero and of
     its lowest point over it, how far that stood over his ground, OUR ground
@@ -776,23 +823,19 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
     shift that stands a structure of models with no ground of his on our solved
     ground, the median of those that stood on the ground, within a storey of
     the survey's."""
-    from ..geom.triangulate import surface_at
-
     def ll(x, y):
         return [round(float(v), 6) for v in to_ll(x, y)]
     p = g.placed
     at = np.array([[*m.foot_xy, *m.xy] for m in p], float).reshape(-1, 4)
-    ours = []
-    for xy in (at[:, :2], at[:, 2:]):
-        h = surface_at(pm, z, *xy.T)[0]
-        off = ~np.isfinite(h)
-        if dem is not None and off.any():
-            h[off] = np.asarray(dem.z_many(*xy[off].T), float)
-        ours.append(h)
+    ours = [_ours(pm, z, xy, dem) for xy in (at[:, :2], at[:, 2:])]
 
     def m(v: float) -> "float | None":
         return round(float(v), 3) if math.isfinite(v) else None
     bent = g.bent(of)
+    # (by model: what moves it at a point, where that is no one shift)
+    move = {k: bent[q.group] for k, q in enumerate(p) if q.group in bent} | {
+        k: _ft.partial(g.lying[q["n"]].at, moves=np.array(q["moves_mm"]) / 1000.0)
+        for q in lying for k in q["models"]}
     land = {s.structure for s in g.ground()}
     floor, stood = float(law.tables.emit.terrace.pad_terrace_floor_m), {}
     for q, h in zip(p, ours[0], strict=True):
@@ -820,8 +863,8 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
          [round(float(v), 8) for v in to_ll(*q.foot_xy)]]
         for q, h, o in zip(p, *ours, strict=True)],
         "links": [[t.a, t.b, t.kind, *ll(*t.xy), round(t.size, 1), *(
-            round(float(np.subtract(*bent[p[k].group]([t.xy, p[k].foot_xy]))), 4)
-            if p[k].group in bent else 0.0 for k in (t.a, t.b))] for t in g.ties],
+            round(float(np.subtract(*move[k]([t.xy, p[k].foot_xy]))), 4)
+            if k in move else 0.0 for k in (t.a, t.b))] for t in g.ties],
         "ramps": ramps, "height_unknown": [
             [q.name, round(q.lat, 7), round(q.lon, 7), round(q.size, 1)] for q in g.unknown]}
 

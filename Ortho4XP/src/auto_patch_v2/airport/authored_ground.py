@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -338,8 +339,31 @@ def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float) -> tuple[set
     return {ids[i] for i in np.flatnonzero(kept[:len(whole)])}, shapely.union_all(joint)
 
 
+def _low(ground: Ground, low_at: set[int], rises: _t.Sequence[float], wall: float
+         ) -> tuple[tuple[str, int], ...]:
+    """The rows of the models that are pavement furniture (:attr:`Ground.low`):
+    outlines of theirs in ``low_at`` over most of their plan, and no other but
+    where he shaped no ground to rise over, or a free-standing wall's or
+    railing's, no wider than ``wall`` (it follows the ground as well, RULINGS
+    2026-12-22e).  MEASURED KMRY: the kerbs, one model 1 km long, 20 outlines of
+    27 low, 6 off his ground, and the railing of a stair, 2.8 m."""
+    by: dict[tuple, list[int]] = {}
+    for k, at in enumerate(ground.outline_rows):
+        by.setdefault(at, []).append(k)
+    out: list[tuple[str, int]] = []
+    for (name, rows), ks in by.items():
+        plan = [ground.outlines[k] for k in ks]
+        if 2.0 * sum(ground.outlines[k].area for k in low_at.intersection(ks)) > sum(
+                o.area for o in plan) and all(
+                k in low_at or math.isinf(rises[k]) or 2.0 * o.area <= wall * o.length
+                for k, o in zip(ks, plan, strict=True)):
+            out += [(name, r) for r in rows]
+    return tuple(sorted(out))
+
+
 def at_standing_objects(ground: Ground, reach: float, step: float, low: float = -math.inf,
-                        rises: _t.Sequence[float] = (), ways: _t.Iterable = ()
+                        rises: _t.Sequence[float] = (), ways: _t.Iterable = (),
+                        wall: float = 0.0
                         ) -> tuple[Ground, str]:
     """``(ground, its log line)``: THE AUTHOR'S GROUND ONLY AT HIS STANDING
     OBJECTS (owner RULINGS 2026-12-21d).  His pads and floors with a height --
@@ -354,7 +378,8 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     ``BURIED`` ends here; an outline its model rises
     less than ``low`` over his ground in (``rises``, per outline:
     :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- that sits on
-    whatever ground is there, no standing object either.  Where the cut crosses
+    whatever ground is there, no standing object either (:func:`_low`: the
+    models that are; ``wall``, how thick a wall may be).  Where the cut crosses
     a shape, its new points carry his own heights, ``step`` apart.  A file that
     states no outlines is as it is (``None``, the converter before them).  An
     EMPTY list says he stands no model at a height: the converter outlines the
@@ -401,6 +426,7 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
         kept += area
         more[s.cls] = more.get(s.cls, 0.0) + area - s.polygon.intersection(zone).area
     rows = tuple(ground.outline_rows[k] for k in keep) if ground.outline_rows else ()
+    ground = _dc.replace(ground, low=_low(ground, low_at, rises, wall))
     if was and not kept:
         at_height = sum(d.msl_rows for d in ground.objects.values())
         return _dc.replace(ground, shapes=tuple(out), outlines=standing, outline_rows=rows), (
@@ -647,7 +673,8 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
 
 
 def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
-              alone: "_t.Mapping[int, float] | None" = None) -> dict:
+              alone: "_t.Mapping[int, float] | None" = None,
+              lying: _t.Sequence[_t.Mapping] = ()) -> dict:
     """What the rebake plan carries (``model/rebake.RebakePlan.
     authored_ground``): per DSF its sha256, its row counts, the runs of rows
     at a fixed height that move, each with its structure's shift, and the rows
@@ -656,11 +683,12 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
     in place of ``shifts`` (``constraints/authored_ground.record``).  ``bends``:
     per link that bends the grid of its move, and the rows of each model of it
     with its axes there; such a row stands as its lowest point moves, the rest is in its
-    file (:func:`bent_splits`)."""
+    file (:func:`bent_splits`).  So does a low model that follows the ground
+    (``lying``: ``constraints/authored_ground.record``'s, its move per cell)."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
     of, bends = {}, []                      # (dsf, row) -> its own move; the grids
-    for b in ground.bends:
-        moves = np.round(b.moves(shifts), 3)
+    for b, moves in (*((b, np.round(b.moves(shifts), 3)) for b in ground.bends),
+                     *((ground.lying[q["n"]], np.array(q["moves_mm"]) / 1000.0) for q in lying)):
         rows: dict[str, list] = {}
         for k, axes in b.frames:
             p = ground.placed[k]
@@ -669,14 +697,18 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
             rows.setdefault(p.dsf, []).append([list(p.rows), own, *(round(v, 6) for v in axes)])
         bends.append((rows, {"corner": list(b.corner), "cell_m": b.cell_m, "cells": np.c_[
             b.cells, np.round(1000.0 * moves).astype(int)].tolist()}))
-    link = {b.structure for b in ground.bends}
+    def runs(name: str, k: int, a: int, b: int):
+        """The rows ``a`` to ``b`` by the shift of the structure ``k``, but
+        those with a move of their own."""
+        for own, rs in itertools.groupby(range(a, b + 1), lambda r: of.get((name, r))):
+            r = list(rs)
+            yield from ([[q, q, own] for q in r] if own is not None
+                        else [[r[0], r[-1], float(shifts[k])]])
     return {"file": ground.sha256, "shift": said, "dsfs": {
         name: {"sha256": d.sha256, "rows": d.rows, "msl_rows": d.msl_rows,
-               "runs": sorted([*([a, b, float(shifts[k])] for k, runs in d.fixed.items()
-                                 for a, b in runs if k not in link),
-                               *([r, r, of[name, r]] for k in link & set(d.fixed)
-                                 for a, b in d.fixed[k] for r in range(a, b + 1))]),
-               "joined": sorted([r, round(h + (of[name, r] if k in link else float(shifts[k])), 4)]
+               "runs": sorted(q for k, rs in d.fixed.items() for a, b in rs
+                              for q in runs(name, k, a, b)),
+               "joined": sorted([r, round(h + of.get((name, r), float(shifts[k])), 4)]
                                 for k, rows in d.joined.items() for r, h in rows),
                **({"bends": got} if (got := [{**g, "rows": rows[name]} for rows, g in bends
                                              if name in rows]) else {})}

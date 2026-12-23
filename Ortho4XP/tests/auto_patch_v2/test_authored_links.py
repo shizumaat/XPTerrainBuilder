@@ -10,7 +10,7 @@ import shapely
 from auto_patch_v2.airport import authored_links as AL
 from auto_patch_v2.airport.authored_ground import bent_splits, row_seats, seat_rows
 from auto_patch_v2.airport.obj8 import parse_obj8
-from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
+from auto_patch_v2.geom.authored_ground import Bend, DsfRows, Ground, Shape
 from auto_patch_v2.law import Law
 from test_underside_grid import model
 
@@ -131,6 +131,117 @@ def test_a_long_span_bends_between_two_halls(tmp_path):
     up = row + v[:, 1] - 100.0 - was[:, 1]
     assert np.allclose(up[was[:, 0] < 0], 0.0, atol=0.01)
     assert np.allclose(up[was[:, 0] > 60], 1.0, atol=0.01)
+
+
+# ── a kerb follows the ground (owner RULINGS 2026-12-04d, 22e) ──────────
+
+#: a kerb 0.4 m high and 200 m long, its foot 0.26 m in his ground
+KERB = [(0, 0, 200, 0.3, 0.4, "walls")]
+
+
+def lain(tmp_path, monkeypatch, ours=100.3, kerb=KERB, turn="", more=()):
+    """A kerb that starts under a hall on his ground A and ends on his ground B,
+    none of his kept between, our solved ground there at ``ours``; A moved
+    +0.6, B not.  ``(ground, its log, the sidecar's rows, the kerb as drawn less
+    as authored at points, bent_splits)``."""
+    from auto_patch_v2.constraints import authored_ground as CG
+    rows = [("kerb", 5, 30, 99.74, True)]
+    rows += [("hall", 5, 38, 100.0, True), ("hall", 175, 38, 100.0, True), *more]
+    isles = ((0, 0.0, 100.0), (1, 170.0, 100.0))
+    model(tmp_path / "kerb.obj", *kerb)
+    if turn:
+        with (tmp_path / "kerb.obj").open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(turn)
+    names = ["kerb", "hall", *(["sign"] if more else [])]
+    model(tmp_path / "hall.obj", *HALL)
+    text = "\n".join([f"OBJECT_DEF {n}.obj" for n in names] + [
+        f"OBJECT_MSL {names.index(n)} {e} {no} {h} 0" for n, e, no, h, _f in rows])
+    kept = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
+        "s", len(rows), len(rows), {0: ((0, len(rows) - 1),)})}, outlines=(), low=((NAME, 0),))
+    whole = dc.replace(kept, shapes=(Shape("pad", 0, 0, ((-10, 0), (240, 0), (240, 40), (-10, 40)),
+                                           (100.0,) * 4),))
+    got, lines = AL.grouped(kept, whole, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat),
+                            Dem(), LAW, workers=1)
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, xy, _dem: np.full(len(xy), ours))
+    of = {s.structure: 0.6 if s.n == 0 else 0.0 for s in got.ground()}
+    rec = CG._lying(None, got, of, None, LAW, lambda x, y: (y, x), None)
+    entry = seat_rows(got, of, None, rec)["dsfs"][NAME]
+    return got, "".join(lines), rec, entry, bent_splits(
+        entry, row_seats(entry, NAME, text), str(tmp_path)), of
+
+
+@pytest.mark.parametrize("ours", [100.3, 98.0])
+def test_a_kerb_follows_the_ground_under_it(tmp_path, monkeypatch, ours):
+    """KMRY's planted island, 36.5884,-121.8545: one kerb model 1 km long moved
+    0.65 m with the terminal and stood 0.4 m over the ground.  Bent it stands
+    as deep in his ground as he drew it, whatever that ground moved by, and in
+    ours between; where ours steps it goes into the higher side by its cap, and
+    never stands clear.  Nothing else of the pack moves otherwise for it."""
+    got, line, rec, entry, (seats, splits, files, stiff), of = lain(tmp_path, monkeypatch, ours)
+    assert "1 low model(s) 8 m wide or more follow the ground" in line and got.bends == ()
+    assert not stiff and [s.index for s in seats] == [1, 2] and len(files) == 1
+    assert {s.index: s.elevation for s in seats} == {1: 100.6, 2: 100.0}
+    (tmp_path / "bent.obj").write_text(files[0].text, encoding="utf-8", newline="\n")
+    now, was = (parse_obj8(str(tmp_path / f"{n}.obj")) for n in ("bent", "kerb"))
+    assert len(now.vertices) == len(was.vertices) and len(now.solid) == len(was.solid)
+    move = splits[0].bodies[0].msl_z + now.vertices[:, 1] - 99.74 - was.vertices[:, 1]
+    west = was.vertices[:, 0] < 1.0
+    assert np.allclose(move[west], 0.6, atol=0.05) and np.allclose(move[~west], 0.0, atol=0.05)
+    (b,), (r,) = got.lying, rec
+    moves = np.array(r["moves_mm"]) / 1000.0
+    assert b.steepest(moves) < 1.02
+    x = b.at_xy[:, 0]
+    to = np.where(x < 40.0, 0.6, np.where(x > 170.0, 0.0, ours - 100.0))
+    assert (moves <= to + 0.001).all()
+    far = np.abs(x[:, None] - [40.0, 170.0]).min(axis=1) > 25.0
+    assert np.allclose(moves[far], to[far], atol=0.05)
+    # the ground, the groups and the shifts know nothing of it
+    from auto_patch_v2.constraints import authored_ground as CG
+    flat = dc.replace(got, lying=(), low=())
+    assert (flat.shapes, flat.moving(), flat.placed) == (got.shapes, got.moving(), got.placed)
+    assert CG._terrain(flat, LAW, type("A", (), {"dem": Dem()})) == CG._terrain(
+        got, LAW, type("A", (), {"dem": Dem()}))
+    rigid = seat_rows(got, of)["dsfs"][NAME]
+
+    def rows(e):
+        return {r: m for a, z, m in e["runs"] for r in range(a, z + 1) if r > 0}
+    assert rows(entry) == rows(rigid) == {1: 0.6, 2: 0.0}
+
+
+def test_what_rides_on_a_kerb_goes_with_it(tmp_path, monkeypatch):
+    """KMRY's sign 12 stands on the kerb and on nothing else; a second one
+    stands on the first."""
+    model(tmp_path / "sign.obj", (0, 0, 1, 0.3, 2.0, "walls"))
+    got, _l, (r,), entry, (_s, splits, _f, stiff), _of = lain(
+        tmp_path, monkeypatch, more=[
+            ("sign", 105, 30, 100.14, True), ("sign", 105.5, 30, 102.14, True)])
+    assert [got.placed[k].name for k in r["models"]] == [
+        "kerb.obj", "sign.obj", "sign.obj"] and not stiff
+    assert [s.bodies[0].msl_z for s in splits][1:] == pytest.approx([100.44, 102.44], abs=0.01)
+
+
+def test_a_wheel_stop_and_a_kerb_that_fits_keep_one_seat(tmp_path, monkeypatch):
+    got, _l, rec, entry, bent, of = lain(tmp_path, monkeypatch, kerb=[(0, 0, 3, 0.3, 0.2, "walls")])
+    assert got.lying == () and rec == [] and "bends" not in entry and bent[1] == ()
+    got, _l, rec, entry, bent, of = lain(tmp_path, monkeypatch, 100.6, kerb=[
+        (0, 0, 100, 0.3, 0.4, "walls")])
+    assert len(got.lying) == 1 and rec == [] and entry == seat_rows(got, of)["dsfs"][NAME]
+
+
+def test_a_low_model_with_moving_parts_is_not_bent_and_is_counted(tmp_path, monkeypatch):
+    got, line, rec, _e, bent, _of = lain(
+        tmp_path, monkeypatch, turn="ANIM_begin\nANIM_rotate 0 1 0 0 90 sim/x\n"
+        "TRIS 0 3\nANIM_end\n")
+    assert got.lying == () and rec == [] and bent[1] == ()
+    assert "authored_link_stiff: 1 low model(s) with moving parts" in line
+
+
+def test_the_move_of_a_body_is_read_along_it_where_no_ground_is_known():
+    x = np.arange(41)
+    b = Bend(0, (0.0, 0.0), 2.0, np.c_[x, 0 * x], np.full(41, -1), np.full(41, 0.1))
+    to = np.where(x == 0, 0.0, np.where(x == 40, 1.0, np.nan))
+    assert np.allclose(b.follow(to), x / 40.0, atol=1e-6)
+    assert np.isnan(b.follow(np.full(41, np.nan))).all()
 
 
 def test_two_halls_at_one_end_of_a_span_cannot_part(tmp_path):

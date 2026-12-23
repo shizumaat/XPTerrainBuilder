@@ -102,8 +102,9 @@ def mapped_car_park(evid: dict, rules: Rules) -> bool:
     by OSM car-park cover (``amenity=parking`` over at least ``[lot]
     parking_cover_fraction`` of its source page) is a surveyed car park —
     an airside edge does not make it apron (12c's own case, LEMD shape 81,
-    carries no ``amenity=parking``)."""
-    return evid.get("source_class") == "lot" and \
+    carries no ``amenity=parking``) -- and so is a page the roads through it
+    made a STRIP (KPHX ``pav47``: 85 % mapped car park)."""
+    return evid.get("source_class") in ("lot", "strip") and \
         float(evid.get("source_parking_cover", 0.0)) >= float(rules.lot.parking_cover_fraction)
 
 
@@ -141,9 +142,10 @@ def _taxi_route_reaches(face: Polygon, routes: STRtree | None, lines: list,
 def is_enclosed(face: Polygon, evid: dict, near: list, ways: STRtree | None,
                 lines: list, law: Law, rules: Rules, surface=None) -> bool:
     """Whether airside pavement (``near``) ENCLOSES ``face``: it runs along
-    one whole side of it -- half its boundary, an end left out -- and no mapped
-    road (``lines``) runs in it (one along its edge bounds it), or three sides
-    of four (:data:`_ROUND`) where one crosses.  A shoulder, an island between
+    one whole side of it -- half its boundary, an end left out, or the whole
+    length of a long piece (``apron.arm_min_aspect``) -- and no mapped road
+    (``lines``) runs in it (one along its edge bounds it), or three sides of
+    four (:data:`_ROUND`) where one crosses.  A shoulder, an island between
     taxiways: pavement a vehicle comes to only over the airside is airside
     (RULINGS 2026-12-23n, o).  Car-park evidence refuses it, and so does ground
     that is no pavement's (``reachability.is_level``: earthworks)."""
@@ -151,10 +153,12 @@ def is_enclosed(face: Polygon, evid: dict, near: list, ways: STRtree | None,
         return False
     weld = float(law.tables.emit.identity.weld_spacing_m)
     half = 0.5 * face.length
-    along = face.boundary.intersection(unary_union(near).buffer(weld)).length + face.area / half
-    if along < half:
+    met = face.boundary.intersection(unary_union(near).buffer(weld)).length
+    along = met + face.area / half
+    _axis, long, wide = rectangle_axes(face)
+    if along < half and (met < long or long < rules.apron.arm_min_aspect * wide):
         return False
-    inner = face.buffer(-float(rules.service.road_width_m))
+    inner = face.buffer(-float(rules.lot.narrow_road_width_m))
     road_m = 0.0 if ways is None else sum(
         lines[int(j)].intersection(inner).length for j in ways.query(inner))
     if road_m >= float(rules.service.min_run_m) and along < _ROUND * face.length:

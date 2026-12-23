@@ -117,7 +117,7 @@ from .island_spurs import island_spurs
 from .storey_edge import ARM_PAD_KEY, STOREY_Y_KEY
 from .evidence import Chain, Evidence, build_evidence, polygon_parts
 from .neck import cover_arms, free_road_parts, necks_of, road_arms, split_at_necks
-from .neck_road import road_beyond_routes
+from .neck_road import road_beyond_routes, roads_under_decks
 from .lot_evidence import LotCars, cars_evidence, class_gap_pieces
 from .open_default import (DEFAULT_ROAD_KEY, apron_witness, narrow_road, open_pavement_role,
                            unclassified_groundside_role)
@@ -360,6 +360,9 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     road_lines += [ln for _w, ln in _ribbon_ways(airport, rules)]
     road_tree = STRtree(road_lines) if road_lines else None
     route_tree = STRtree([c.line for c in ev.taxi_chains]) if ev.taxi_chains else None
+    public = frozenset(law.tables.emit.road_profile.public_classes)
+    public_tree = STRtree([LineString(w.points) for w in airport.osm_ways
+                           if w.tags.get("highway") in public and len(w.points) > 1])
     shoulders: list[tuple[Polygon, _t.Any, float, str]] = []
     # §43 AN APRON ENDS AT ITS MOUTH: a WORKLIST, not a plain loop — an
     # apron-candidate face that turns out to hold a neck is cut at the
@@ -401,6 +404,24 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
             stats["blast_pads"] = stats.get("blast_pads", 0) + 1
             notes.append(f"blast pad past {bp[0]} end {bp[1]}: "
                          f"{sum(q.area for q in rest):.0f} m2 follows the DEM (#1332)")
+
+    # the bridges the pack drew, and the taxi routes off them
+    decks = [Polygon(d.ring).buffer(0.0) for d in getattr(
+        getattr(airport, "authored_ground", None), "decks", None) or ()]
+    decks = unary_union(decks) if decks else None
+    off_deck = [] if decks is None else [
+        ln for c in ev.taxi_chains for ln in line_parts(c.line.difference(decks))]
+    off_tree = STRtree(off_deck) if off_deck else None
+
+    def _under(face: Polygon, territory, road_page: bool):
+        """:func:`roads_under_decks` with the lines near ``face``."""
+        if decks is None or territory.is_empty:
+            return territory, []
+        return roads_under_decks(
+            territory, decks, [] if off_tree is None else [
+                off_deck[int(j)] for j in off_tree.query(face)],
+            [] if road_tree is None else [road_lines[int(j)] for j in road_tree.query(face)],
+            road_page, rules)
 
     taxiways = unary_union([f for f in faces if _touching(f, taxi_tree, taxi_parts, rules)])
     stats["apron_necks"] = 0
@@ -733,6 +754,14 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
             role = "service_road"
             evid = dict(evid, arm_road=1.0)
             stats["arm_roads"] = stats.get("arm_roads", 0) + 1
+        elif role == "junction" and not taxi and not _holds_startup(
+                face, start_tree) and _carries_public_road(face, public_tree, route_tree, rules):
+            # a public road is one whatever its width: a toll plaza (KDFW
+            # 32.86628, -97.04004: 12 lanes, 907 m from a taxi route)
+            role = "service_road"
+            evid = dict(evid, arm_road=1.0, corridor_road_arm=1.0, neck_road_beside=1.0,
+                        public_road=1.0)
+            stats["arm_roads"] = stats.get("arm_roads", 0) + 1
         letter = None
         if role in TAXI_FAMILY:
             letter = strongest_letter(taxi)
@@ -791,6 +820,10 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                 face, prox, corridors, rules)
             tfrac = territory.area / near_area if near_area > 0 else 0.0
             tev = dict(evid, territory_frac=tfrac, apron_remainder_m2=remainder_area)
+            territory, under = _under(face, territory, rest == "service_road")
+            for part, w in under:
+                scored.append((part, "service_road", ref, None,
+                               dict(tev, under_deck_road=1.0, narrow_road_width_m=w), net))
             # Snap-round the cut on the slice's own grid: a corridor piece
             # and a runway-band piece meeting along one edge leave a ring
             # pinched at a zero-width spike (CYXY pav9: two lobes joined by
@@ -803,17 +836,26 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                     scored.append((part, "junction", ref, jl,
                                    dict(tev, near_route=1.0,
                                         letter_chains=float(n_serving)), net))
-            for part in polygon_parts(shapely.set_precision(face.difference(territory), grid)):
+            for part in polygon_parts(shapely.set_precision(face.difference(
+                    unary_union([territory, *(p for p, _w in under)])), grid)):
                 if part.area >= rules.cells.min_area_m2:
                     scored.append((part, rest, ref, None,
                                    dict(tev, near_route=0.0), net))
             continue
-        if role == "junction" and is_neck and prox is not None:
+        neck = role == "junction" and is_neck
+        if (neck or role in TAXI_FAMILY and taxi
+                and not evid.get("shoulder_beyond_band")) and prox is not None:
             # owner sim read 2026-11-19 (ELLX pav47): a neck's road leg
             # beyond its taxi routes' territory is the road (``neck_road``)
-            territory = _route_territory(face, prox, corridors, rules)[0]
+            # (and an arm of a corridor's page, past every taxi centreline;
+            # what a runway's shoulder band leaves is no arm)
+            territory = _under(face, _route_territory(face, prox, corridors, rules)[0], True)[0] \
+                if neck else unary_union([c.line for c in taxi]).buffer(
+                    rules.junction.route_territory_half_width_m)
+            # (a stand lane is no through route: what it runs on is no road)
             keep, roads = road_beyond_routes(
-                face, territory, rules, lambda p: _holds_startup(p, start_tree))
+                face, territory, rules, lambda p: _holds_startup(p, start_tree) or bool(
+                    _touching(p, taxi_tree, taxi_parts, rules)), not neck)
             if roads:
                 stats["neck_roads"] = stats.get("neck_roads", 0) + len(roads)
                 for part, w in roads:
@@ -1629,6 +1671,19 @@ def _road_wide(neck_ev, rules: Rules) -> bool:
     if neck_ev.get("neck_road_beside"):
         return w <= rules.service.free_max_width_m
     return w <= rules.apron.arm_road_max_width_m
+
+
+def _carries_public_road(face: Polygon, public: STRtree, routes: STRtree | None,
+                         rules: Rules) -> bool:
+    """Whether ``face`` is a mapped public road's pavement: one runs through it
+    (``[lot] through_min_fraction`` of its half-perimeter) and no taxi route
+    comes within the route territory of it."""
+    if routes is not None and len(routes.query(
+            face, predicate="dwithin", distance=rules.junction.route_territory_half_width_m)):
+        return False
+    return sum(public.geometries[int(j)].intersection(face).length
+               for j in public.query(face, predicate="intersects")
+               ) >= rules.lot.through_min_fraction * 0.5 * face.length
 
 
 def _through_routes(ev: Evidence, rules: Rules) -> list[Chain]:

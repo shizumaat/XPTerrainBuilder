@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import dataclasses as _dc
 
-from auto_patch_v2.classify.blast_pad import blast_pad_end
+from auto_patch_v2.classify.blast_pad import blast_pad_end, pads_of
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import Runway, RunwayEnd
-from shapely.geometry import box
+from shapely.geometry import Polygon, box
+from shapely.ops import unary_union
 
 LAW = Law.for_airport("ZZZZ")
 TOL = 1.0
@@ -40,3 +41,26 @@ def test_a_page_beside_the_runway_or_off_the_end_edge_is_not():
 
 def test_the_fixture_end_has_no_overrun():
     assert _dc.asdict(_runway().ends[1])["overrun_m"] == 0.0
+
+
+def test_the_pad_on_a_page_that_runs_on_as_shoulder_strips_is_a_blast_pad():
+    """KDFW ``pav1246``: one page, 8 m of shoulder round the whole runway and
+    the pad past its end -- road-narrow on the mean, so no part was a pad."""
+    pad = box(600.0, -30.0, 680.0, 30.0)
+    page = unary_union([pad, box(-600.0, 22.5, 600.0, 30.0), box(-600.0, -30.0, 600.0, -22.5)])
+    rw = [_runway()]
+    assert blast_pad_end(page, rw, LAW, TOL) is None
+    (got, end), = pads_of(page, rw, LAW, TOL, 12.0, Polygon())
+    assert end == ("09/27", "27") and got.symmetric_difference(pad).area < 50.0
+    # a strip alone holds none
+    assert pads_of(page.difference(pad), rw, LAW, TOL, 12.0, Polygon()) == []
+
+
+def test_a_pad_only_the_taxiway_across_the_end_parts_from_it_is_one():
+    """KDFW 32.9165, -97.0548: the taxiway runs across the runway's end."""
+    way = box(600.0, -300.0, 625.0, 300.0)
+    pad = box(625.0, -30.0, 690.0, 30.0)
+    page = unary_union([pad, box(625.0, 30.0, 632.0, 300.0)])
+    rw = [_runway()]
+    assert [e for _q, e in pads_of(page, rw, LAW, TOL, 12.0, way)] == [("09/27", "27")]
+    assert pads_of(page, rw, LAW, TOL, 12.0, Polygon()) == []      # (open ground between)

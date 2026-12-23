@@ -41,6 +41,7 @@ from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from . import outline_nodes as _on
+from .authored_ground import _FLAT
 from .contact import _point_tri_dist2_rows
 from .dsf_rows import placement_rows
 from .line_object import is_line_shaped
@@ -490,13 +491,11 @@ class _Heights:
     ground at its ends: what he states near a bridge may be the floor of the
     cut it spans (MEASURED KDFW: 8.7 m too high over two taxiways)."""
 
-    def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here,
-                 ends: _t.Callable) -> None:
+    def __init__(self, pack: _Pack, drawn: Ground, kept: _t.Callable, survey: _t.Callable,
+                 votes: _t.Mapping, z, here, ends: _t.Callable) -> None:
         self.pack, self.votes, self.z, self.here = pack, votes, z.copy(), here
         self.over = np.where(pack.fixed, 0.0, pack.over)
-        self.his, self.ends = drawn.height, ends
-        self.survey = lambda q: np.asarray(dem.z_many(*np.asarray(q, float).reshape(-1, 2).T),
-                                           float)
+        self.kept, self.ends, self.survey = kept, ends, survey
         self.meet = {q: _bins(v[0]) / max(v[1], 1) for q, v in votes.items()}
         self.beside: dict[int, list[int]] = {}
         for a, b in votes:
@@ -591,7 +590,7 @@ class _Heights:
                 for s in [self._scores(of)] if s is not None]
         for of, s in rest:
             self.z[of] = max(s)[1]
-        ends = {of[0]: self._at_ends(of) for of, _s in rest}
+        ends = {of[0]: _at_ends(self.pack, of, self.kept, self.survey, self.ends) for of, _s in rest}
         # (a neighbour's height moves the choice: over the chain, till it rests)
         for _turn in range(4):
             was = self.z.copy()
@@ -605,19 +604,6 @@ class _Heights:
             if np.array_equal(was, self.z, equal_nan=True):
                 break
         return self.z, how, [q for q in fits if q[0] in how or q[1] in how], loops
-
-    def _at_ends(self, of: list[int]) -> "float | None":
-        """The zero of the models ``of`` at which the decks among them meet the
-        ground at their ends, his where he shaped it (``None``: none is a
-        bridge)."""
-        up = []
-        for k in of:
-            dsf, rows, _file, _lat, _lon, at = self.pack.rows[k]
-            for _low, xy, z in self.ends(dsf, rows, at, float(self.pack.size[k])):
-                his = self.his(xy)
-                up.append(np.nanmedian(np.where(np.isfinite(his), his, self.survey(xy)) - z))
-        up = [q for q in up if np.isfinite(q)]
-        return round(float(np.median(up)), 3) if up else None
 
     # ── his level ──
     def _scores(self, of: list[int]) -> "list[tuple[float, float]] | None":
@@ -781,6 +767,58 @@ def _plane_z(t: np.ndarray, xy: np.ndarray) -> np.ndarray:
     return t[:, 0, 2] - ((xy - t[:, 0, :2]) * n[:, :2]).sum(1) / n[:, 2]
 
 
+# ── a bridge at its ends ─────────────────────────────────────────────────
+
+def _at_ends(pack: _Pack, of: _t.Iterable[int], his: _t.Callable, survey: _t.Callable,
+             ends: _t.Callable) -> "float | None":
+    """The zero of the models ``of`` at which the decks among them meet the
+    ground at their ends (``None``: none is a bridge): ``his`` that we keep at
+    one of them (MEASURED KDFW: a pad of his we cut there lay 2.6 m over the
+    taxiway), else our survey as far out from each as the deck is long, clear of
+    the banks of the cut it spans (3 m lower at the edge)."""
+    said, ours = [], []
+    for k in of:
+        dsf, rows, _file, _lat, _lon, at = pack.rows[k]
+        got = ends(dsf, rows, at, float(pack.size[k]))
+        mid = np.array([xy.mean(axis=0) for _low, xy, _z in got])
+        for (low, xy, z), m in zip(got, mid, strict=True):
+            h = his(xy)
+            if np.isfinite(h).any():
+                said.append(float(np.nanmedian(h - z)))
+                continue
+            east, north = (xy[-1] - xy[0]) / np.hypot(*(xy[-1] - xy[0]))
+            out = np.array([north, -east]) * (1.0 if low == "left" else -1.0)
+            far = np.arange(0.0, float(np.hypot(*(mid - m).T).max()) + _CELL_M, _CELL_M)
+            ours.append(float(np.nanmedian(survey(m + far[:, None] * out)) - np.median(z)))
+    up = said or [q for q in ours if np.isfinite(q)]
+    return round(float(np.median(up)), 3) if up else None
+
+
+def _in_the_ground(pack: _Pack, k: int, his: _t.Callable, survey: _t.Callable,
+                   ends: _t.Callable) -> bool:
+    """No height he can have meant: the bridge ``k`` (one with ``ends``) would
+    stand with the underside of its deck below all of the ground it spans."""
+    dsf, rows, _file, _lat, _lon, at = pack.rows[k]
+    got = ends(dsf, rows, at, float(pack.size[k]))
+    if not got:
+        return False
+    t = pack.tris(k, pack.parts[k], float(pack.over[k]))
+    up = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    p = _points(t[np.abs(up[:, 2]) > _FLAT * np.linalg.norm(up, axis=1)])
+    p = p[shapely.contains_xy(shapely.multipoints(np.concatenate(
+        [xy for _low, xy, _z in got])).convex_hull, p[:, 0], p[:, 1])]
+    if not len(p):
+        return False
+    _corner, plan, of = _grid(p[:, :2])
+    _ids, first, cell = np.unique(np.ravel_multi_index(of(p), plan.shape), return_index=True,
+                                  return_inverse=True)
+    low = np.full(len(first), np.inf)
+    np.minimum.at(low, cell, p[:, 2])
+    ground = his(p[first, :2])
+    ground = np.where(np.isfinite(ground), ground, survey(p[first, :2]))
+    return bool(np.nanmin(ground) > np.median(low))
+
+
 # ── the groups ───────────────────────────────────────────────────────────
 
 def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
@@ -797,8 +835,17 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     t0 = time.perf_counter()
     pack = _Pack(ground, root, texts, to_xy, law, workers)
     t1 = time.perf_counter()
-    his = drawn.height
+    his, kept = drawn.height, ground.height
     n = len(pack.rows)
+
+    def survey(q) -> np.ndarray:
+        return np.asarray(dem.z_many(*np.asarray(q, float).reshape(-1, 2).T), float)
+    # a bridge he fixed in the ground stands where its ends meet it
+    raised = {int(k): round(at - float(pack.over[k]), 3) for k in np.flatnonzero(
+        pack.fixed & (pack.size >= _MATCH_M)) if _in_the_ground(pack, k, kept, survey, ends)
+        for at in [_at_ends(pack, [k], kept, survey, ends)] if at is not None}
+    for k, by in raised.items():
+        pack.over[k] += by
     at_his = his(pack.xy)
     known = pack.fixed | np.isfinite(at_his)
     z = np.where(pack.fixed, pack.over, at_his + pack.over)
@@ -816,7 +863,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
             k: v for k, v in parts.near(big, np.inf).items() if not known[list(k)].all()},
             here, "authored ground: heights")
         asked = np.unique([k for q in votes for k in q]).astype(int)
-        z, how, fits, loops = _Heights(pack, drawn, dem, votes, np.where(known, z, np.nan),
+        z, how, fits, loops = _Heights(pack, drawn, kept, survey, votes, np.where(known, z, np.nan),
                                        here, ends).found()
         found = np.isfinite(z)
         if how:
@@ -844,7 +891,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     over = np.where(np.isfinite(over) | pack.fixed, over,
                     np.where(ends, ours, pack.foot + pack.over))
     group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, ends)
-    ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands)
+    ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands,
+                             raised)
     walls = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
     lying, stiff = _lying(pack, ground, drawn, stands,
                           float(law.tables.structures.deck.shear_max_grade), walls)
@@ -854,7 +902,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
                float("nan"), False, float(pack.over[k]), "unknown", -1)
         for k in sorted(asked[np.isnan(z[asked])], key=lambda k: -pack.size[k])
         for d, r, f, lat, lon, xy in [pack.rows[k]]))
-    return ground, _said(ground, len(isles), feet, loops, pack, stiff,
+    return ground, _said(ground, len(isles), feet, loops, pack, stiff, raised,
                          (t1 - t0, time.perf_counter() - t1))
 
 
@@ -1037,8 +1085,8 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     return out
 
 
-def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, ties, rides, stands
-              ) -> tuple[Ground, list]:
+def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, ties, rides, stands,
+              raised: _t.Mapping[int, float]) -> tuple[Ground, list]:
     """``ground`` with the groups numbered, the one with the most of his
     ground first."""
     n, own, isle = len(pack.rows), isles.own, isles.of
@@ -1064,7 +1112,7 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
                              float(np.nan_to_num(pack.foot[k])), float(np.nan_to_num(pack.size[k])),
                              tuple(map(float, pack.foot_xy[k])), float(over[k]),
                              bool(pack.fixed[k]), 0.0 if pack.fixed[k] else float(pack.over[k]),
-                             "fixed" if pack.fixed[k] else
+                             "its ends" if k in raised else "fixed" if pack.fixed[k] else
                              how.get(k, "his ground"), ids[int(group[k])]))
     ties = [t for t in ties if t.a in index and t.b in index] + [
         Tie(a, b, "ride", v[1][:2], v[1][2], v[0]) for (a, b), v in rides.items()
@@ -1087,13 +1135,15 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
             if p.dsf == name and not p.fixed:
                 over.setdefault(p.group, []).extend((r, p.z) for r in p.rows)
         objects[name] = _dc.replace(d, fixed={g: tuple(map(tuple, v)) for g, v in runs.items()},
-                                    joined={g: tuple(sorted(v)) for g, v in over.items()})
+                                    joined={g: tuple(sorted(v)) for g, v in over.items()},
+                                    raised={r: by for k, by in raised.items()
+                                            if pack.rows[k][0] == name for r in pack.rows[k][1]})
     return _dc.replace(ground, shapes=shapes, objects=objects, placed=tuple(placed),
                        ties=tuple(ties)), ties
 
 
 def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
-          took) -> tuple[str, ...]:
+          raised, took) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
     kinds: dict[str, int] = {}
     for t in ground.ties:
@@ -1112,6 +1162,10 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
             f"{took[1]:.1f} s links)",
             *((f"{len(ground.lying)} low model(s) {SMALL_M:.0f} m wide or more follow the ground "
                "under them",) if ground.lying else ()),
+            *(f"authored_bridge_in_the_ground: {pack.rows[k][2][0]} and {len(pack.rows[k][1]) - 1} "
+              f"more at {pack.rows[k][3]:.6f},{pack.rows[k][4]:.6f}: as he fixed it the ground is "
+              f"above its underside; at the ground at its ends, {by:+.2f} m"
+              for k, by in raised.items()),
             *((f"authored_link_stiff: {len(stiff)} low model(s) with moving parts cannot be bent "
                f"and stand as one: {stiff[:8]}",) if stiff else ()),
             *(f"authored_height_disputed: {pack.rows[a][2][0]} and {pack.rows[b][2][0]} at "

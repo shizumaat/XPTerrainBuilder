@@ -23,6 +23,7 @@ the normalisers, so nothing here may drag the auto-patch pipeline in;
 """
 from __future__ import annotations
 
+import functools
 import os
 from dataclasses import dataclass, field
 
@@ -322,13 +323,20 @@ def patch_set(selection) -> set:
 ASK_REACH_M_DEFAULT = 150.0
 
 
+@functools.lru_cache(maxsize=1)
+def _default_law():
+    """The checked-in law, read once per process: tile selection asks its
+    reach for every airport, and each read parses all the tables."""
+    from auto_patch_v2.law import tables as _tables
+
+    return _tables.load_default()
+
+
 def ask_reach_m(law=None) -> float:
     """The law's ``emit.seam.ask_reach_m``, else the module default."""
     if law is None:
         try:
-            from auto_patch_v2.law import tables as _tables
-
-            law = _tables.load_default()
+            law = _default_law()
         except Exception:                                # pragma: no cover
             return ASK_REACH_M_DEFAULT
     try:

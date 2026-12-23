@@ -428,29 +428,38 @@ def _predict_step_seconds(lat, lon, features, steps):
     return estimates
 
 
-def prediction_features(lat, lon, provider, zoomlevel, custom_build_dir):
+def prediction_features(lat, lon, provider, zoomlevel, custom_build_dir,
+                        choice=None):
     """The feature dictionary a build-time prediction runs on.
 
     Provider and zoom identify the imagery bucket; the texture counts
     (estimated from this tile's history plus the ``.dds`` files already
     on disk) carry the cold/warm cache state, so a fully cached rebuild
     predicts materially cheaper than a cold one; ``reused_steps`` names
-    the steps whose output is current (``O4_Step_Reuse``, #615).  Never
-    raises.
+    the steps whose output is current (``O4_Step_Reuse``, #615).
+    ``choice`` stands in for a tile with no ``detail_airports`` saved (the
+    airports a search proposes).  Never raises.
     """
     features = {"zoomlevel": zoomlevel, "provider": provider}
-    try:
-        from . import tile_time_model
-        planned = tile_time_model.planned_airports(lat, lon)
-        if planned is not None:
-            features["airports_planned"] = planned
-    except Exception:
-        pass
     tile = None
     try:
         import O4_Config_Utils as CFG
         tile = CFG.Tile(lat, lon, custom_build_dir)
         tile.read_from_config()
+        tile.detail_airports = tile.detail_airports or choice or ""
+    except Exception:
+        pass
+    try:
+        import O4_Airport_Modes as MODES
+
+        from . import tile_time_model
+        planned = tile_time_model.planned_airports(
+            lat, lon, MODES.detail_airports(tile))
+        if planned is not None:
+            features["airports_planned"] = planned
+    except Exception:
+        pass
+    try:
         features["reused_steps"] = list(REUSE.predicted_reuse(tile))
         features["core_airports"] = _core_airports(
             tile, features.get("airports_planned"))
@@ -2010,6 +2019,7 @@ class EngineSession:
                 # RULINGS 2026-11-18l (#2172): a custom patch new to the
                 # tile turns "Fit custom airport buildings" off; the
                 # per-build switch below (the user's confirmed "on") wins
+                import O4_Airport_Modes as MODES
                 import O4_Custom_Patches as CUSTOM_PATCHES
 
                 try:
@@ -2060,7 +2070,8 @@ class EngineSession:
                 for key, base, width in tile_plan:
                     if UI.red_flag:
                         break
-                    self._start_step((lat, lon), key, base, width)
+                    self._start_step((lat, lon), key, base, width,
+                                     MODES.detail_airports(tile))
                     if key == "vector":
                         # A build of this tile that was KILLED after it
                         # rewrote scenery packs never put them back: do
@@ -2289,7 +2300,7 @@ class EngineSession:
     # ------------------------------------------------------------------
     # Whole-tile percent/label state machine (moved from the Qt view)
     # ------------------------------------------------------------------
-    def _start_step(self, tile, key, base, width):
+    def _start_step(self, tile, key, base, width, only=None):
         self._current_step = (tile, key, base, width)
         self._autopatch_state = None
         self._autopatch_t0 = None
@@ -2299,7 +2310,7 @@ class EngineSession:
         estimate = (self._eta.estimates.get(tile, {}).get(key)
                     if self._eta else None)
         self._step_clock = STEP_CLOCK.for_step(tile, key, estimate,
-                                               time.time())
+                                               time.time(), only)
         if self._eta:
             self._eta.step_started(tile, key)
             self._eta.step_clock = self._step_clock

@@ -5,7 +5,7 @@ import Foundation
 /// The engine's `o4_engine/build_airports.py` is the one reader; the Qt
 /// window calls it in process, this app through `build_airports`.
 public struct O4BuildAirports: Sendable, Equatable {
-    /// One airport the build grades.
+    /// One airport the build can grade, and whether it will.
     public struct Airport: Sendable, Equatable, Identifiable {
         public var id: String { icao }
         public let icao: String
@@ -13,7 +13,12 @@ public struct O4BuildAirports: Sendable, Equatable {
         public let name: String
         /// "FAA" | "ICAO" — the law's own resolver, from the identifier.
         public let ruleset: String
-        public let tile: O4TileRef?
+        /// The selected tiles it lies on.
+        public let tiles: [O4TileRef]
+        /// Whether the next build grades it (its checkbox).
+        public var graded: Bool
+        /// Whether it would with no airports chosen: Settings' own scope.
+        public let isDefault: Bool
         /// Seconds to grade it, low and high: a range, never one number.
         public let estimateSeconds: ClosedRange<Double>
     }
@@ -49,7 +54,7 @@ public struct O4BuildAirports: Sendable, Equatable {
         }
     }
 
-    public let airports: [Airport]
+    public var airports: [Airport]
     public let packs: [Pack]
     public let totalSeconds: ClosedRange<Double>
     /// The airports a custom patch covers in the tiles (owner RULINGS
@@ -98,14 +103,16 @@ public struct O4BuildAirports: Sendable, Equatable {
         }
         let airports = (event["airports"]?.arrayValue ?? []).compactMap { row -> Airport? in
             guard let icao = row["icao"]?.stringValue else { return nil }
-            var tile: O4TileRef?
-            if let pair = row["tile"]?.arrayValue, pair.count >= 2,
-               let lat = pair[0].intValue, let lon = pair[1].intValue {
-                tile = O4TileRef(lat: lat, lon: lon)
+            let tiles = (row["tiles"]?.arrayValue ?? []).compactMap { tile -> O4TileRef? in
+                guard let pair = tile.arrayValue, pair.count >= 2,
+                      let lat = pair[0].intValue, let lon = pair[1].intValue else { return nil }
+                return O4TileRef(lat: lat, lon: lon)
             }
             return Airport(icao: icao, name: row["name"]?.stringValue ?? "",
                            ruleset: row["ruleset"]?.stringValue ?? "",
-                           tile: tile,
+                           tiles: tiles,
+                           graded: row["graded"]?.boolValue ?? true,
+                           isDefault: row["default"]?.boolValue ?? true,
                            estimateSeconds: range(row["estimate_s"]) ?? 0...0)
         }
         let packs = (event["packs"]?.arrayValue ?? []).compactMap { row -> Pack? in
@@ -135,6 +142,50 @@ public struct O4BuildAirports: Sendable, Equatable {
     }
 }
 
+/// Which airports are graded (owner 2026-12-22): the card's checkboxes write
+/// the tiles' `detail_airports`. The rules are the engine's
+/// `o4_engine/detail_airports.py` (`tile_choice`, `proposed_choices`), held
+/// alike by `Ortho4XP/tests/fixtures/airport_choice_cases.json`.
+extension O4BuildAirports {
+    /// The checked airports, in the card's order (largest first).
+    public var gradedCodes: [String] { airports.filter(\.graded).map(\.icao) }
+
+    /// Each tile's largest airport: its first row.
+    public var largestCodes: Set<String> {
+        var first: [String: String] = [:]
+        for row in airports {
+            for tile in row.tiles where first[tile.key] == nil { first[tile.key] = row.icao }
+        }
+        return Set(first.values)
+    }
+
+    /// The card with the airports `graded` names checked.
+    public func choosing(_ graded: (Airport) -> Bool) -> O4BuildAirports {
+        var card = self
+        for index in card.airports.indices {
+            card.airports[index].graded = graded(airports[index])
+        }
+        return card
+    }
+
+    /// The value the rows make for `tile`: "" when they are what Settings
+    /// grades anyway, unless `keep` (a searched tile, where "" would bring
+    /// the searched airport's proposal back). A tile left with none of its
+    /// own names the other tiles' checked ones.
+    public func choice(for tile: O4TileRef, keep: Bool) -> String {
+        let mine = airports.filter { $0.tiles.contains(tile) }
+        if !keep, mine.allSatisfy({ $0.graded == $0.isDefault }) { return "" }
+        let codes = mine.filter(\.graded).map(\.icao)
+        return O4DetailAirports.value(checked: codes.isEmpty ? gradedCodes : codes)
+    }
+
+    /// What a tile picked by searching for `codes` starts with: only those,
+    /// unless it was built before; nil = no proposal.
+    public static func proposedChoice(codes: [String], built: Bool) -> String? {
+        codes.isEmpty || built ? nil : O4DetailAirports.value(checked: codes)
+    }
+}
+
 extension O4ProtocolVersion {
     /// `build_airports` and the `overrides` build keyword (#818).
     public static func supportsBuildAirports(_ version: String) -> Bool {
@@ -161,14 +212,18 @@ extension OrthoEngineClient {
 
     /// Asynchronous on the engine side: the reply is `{"status": "started"}`
     /// and the `BuildAirportsReady` event naming this command's id carries
-    /// the card or the error.
-    public func buildAirports(tiles: [O4TileRef], customBuildDir: String) async throws -> O4BuildAirports {
+    /// the card or the error. `choices` (tile key → airports) are the ones
+    /// proposed for tiles with none saved (capability `airport_choice`).
+    public func buildAirports(tiles: [O4TileRef], customBuildDir: String,
+                              choices: [String: String] = [:]) async throws -> O4BuildAirports {
         let once = O4ResumeOnce<O4BuildAirports>()
+        var arguments: [String: Any] = ["tiles": tiles.map { [$0.lat, $0.lon] },
+                                        "custom_build_dir": customBuildDir]
+        if !choices.isEmpty { arguments["choices"] = choices }
         return try await withCheckedThrowingContinuation { continuation in
             once.set(continuation)
             send(command: "build_airports",
-                 arguments: ["tiles": tiles.map { [$0.lat, $0.lon] },
-                             "custom_build_dir": customBuildDir],
+                 arguments: arguments,
                  completion: { reply in
                      if !reply.ok {
                          once.resume(.failure(O4CommandError(reply.error ?? "The engine refused build_airports.")))

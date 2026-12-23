@@ -26,6 +26,9 @@ import logging
 import os
 import re
 
+import O4_Disk_Memo
+import O4_Scenery_Packs as _scenery_packs
+
 from ..law.reference_code import APV, LPV, NPA, stronger_class
 
 FT_TO_M = 0.3048
@@ -112,6 +115,32 @@ def read_cifp_runways(path: str) -> dict[str, CifpRunway]:
 _THRESHOLDS: dict[str, tuple[tuple[int, int], dict[str, dict]]] = {}
 
 
+def _kept_thresholds(path: str, identity: tuple[int, int]) -> dict[str, dict]:
+    """The file's thresholds.  Inside a ``listing_snapshot`` block (the
+    Airports card) they are kept on disk across engine runs while the file's
+    size and date stand, as ``apt_dat._block_index`` keeps the packs'
+    blocks: the first card after each launch read all 11,900 files.  A build
+    is outside such a block and keeps them in memory only."""
+    if not _scenery_packs.in_snapshot():
+        return _file_thresholds(path)
+    import O4_File_Names as FNAMES
+    memo = O4_Disk_Memo.at(os.path.join(FNAMES.current_data_root(), "Library",
+                                        "cifp_thresholds.json"), 40000)
+    hit = memo.get(path)
+    if isinstance(hit, list) and len(hit) == 3 and tuple(hit[:2]) == identity:
+        return hit[2]
+    thresholds = _file_thresholds(path)
+    memo.put(path, [identity[0], identity[1], thresholds])
+    return thresholds
+
+
+def _file_thresholds(path: str) -> dict[str, dict]:
+    return {"RW" + key: {"lat": r.lat, "lon": r.lon,
+                         "elevation_m": r.elevation_m,
+                         "displaced_m": r.displaced_m}
+            for key, r in read_cifp_runways(path).items()}
+
+
 def read_threshold_dicts(path: str) -> dict[str, dict]:
     """:func:`read_cifp_runways` in the shape tile selection and the
     object-anchor worklist consume: ``{"RW16L": {lat, lon, elevation_m,
@@ -131,14 +160,11 @@ def read_threshold_dicts(path: str) -> dict[str, dict]:
     cached = _THRESHOLDS.get(path) if identity is not None else None
     if cached is None or cached[0] != identity:
         try:
-            runways = read_cifp_runways(path)
+            thresholds = (_file_thresholds(path) if identity is None
+                          else _kept_thresholds(path, identity))
         except (OSError, ValueError) as exc:
             _log.warning("could not read CIFP file %s: %s", path, exc)
             return {}
-        thresholds = {"RW" + key: {"lat": r.lat, "lon": r.lon,
-                                   "elevation_m": r.elevation_m,
-                                   "displaced_m": r.displaced_m}
-                      for key, r in runways.items()}
         cached = (identity, thresholds)
         if identity is not None:
             _THRESHOLDS[path] = cached

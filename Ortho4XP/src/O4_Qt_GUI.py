@@ -1607,6 +1607,7 @@ class MainWindow(QMainWindow):
         # The headline (#818): grading and object fitting, per build.
         self.airports_card = QTAIRPORTS.AirportsCard()
         self.airports_card.on_card_changed = self._update_build_summary
+        self.airports_card.on_airports_chosen = self._on_airports_chosen
         # #2179: a choice on the card shows in the tile pane's row too
         self.airports_card.on_custom_patch_use = (
             lambda _tile: self._refresh_custom_patch(self._custom_patch_tile))
@@ -2493,6 +2494,7 @@ class MainWindow(QMainWindow):
         self.refresh_tiles()
         # Settings hold the Airports card's defaults (#818).
         self.airports_card.refresh_switches()
+        self.airports_card.ask_again()
         self._refresh_customized_tiles()
         if dialog.tile_written:
             self._active_changed(self.map.active_tile())
@@ -3590,6 +3592,35 @@ class MainWindow(QMainWindow):
             out, selection, _known = self._combos_synced_to
             self._combos_synced_to = (out, selection, selection)
 
+    def _proposed_airports(self, tiles):
+        """``{tile: value}``: only the searched airports, for the ``tiles``
+        a search picked that were never built."""
+        from o4_engine.detail_airports import proposed_choices
+
+        return proposed_choices({t: self._search_tags[t] for t in tiles
+                                 if t in self._search_tags}, self._built)
+
+    def _on_airports_chosen(self, tiles):
+        """The card saved ``tiles``' airports: their badge and the plan's
+        time follow."""
+        self._refresh_customized_tiles(tiles)
+        self._schedule_plan_estimate()
+
+    def _save_proposed_airports(self, tiles):
+        """The build starts: what the card proposed becomes the tiles' own
+        choice, kept for their later builds; one already saved stands."""
+        import O4_Settings_Model as SM
+
+        key = QTAIRPORTS.DETAIL_KEY
+        for tile, value in self._proposed_airports(tiles).items():
+            if (SM.read_tile_raw(*tile, self.output_dir()) or {}).get(key):
+                continue
+            try:
+                SM.write_tile(*tile, self.output_dir(), {key: value})
+            except OSError as error:
+                print("Tile %s: the chosen airports were not saved: %s"
+                      % (FNAMES.short_latlon(*tile), error))
+
     def _update_build_summary(self, sel=None):
         if sel is None:
             sel = self.map.selection()
@@ -3619,10 +3650,14 @@ class MainWindow(QMainWindow):
             self.build_summary.setText(summary_text)
         self._refresh_selection_conflict_offer(sel)
         cells = sorted(tuple(t) for t in sel)
-        if cells != getattr(self, "_airports_card_cells", None):
-            # The Airports card follows the selection (#818).
-            self._airports_card_cells = cells
-            self.airports_card.request(cells, self.output_dir())
+        asked = (cells, {t: self._search_tags[t] for t in cells
+                         if t in self._search_tags})
+        if asked != getattr(self, "_airports_card_asked", None):
+            # The Airports card follows the selection (#818), and the
+            # search that made it.
+            self._airports_card_asked = asked
+            self.airports_card.request(cells, self.output_dir(),
+                                       self._proposed_airports(cells))
         self.selection_label.setText("%d selected" % n if n else "")
         if self._building and n:
             # A run is in progress: the button appends to it — counting
@@ -3678,6 +3713,8 @@ class MainWindow(QMainWindow):
                 zoomlevel=self.build_zl,
                 custom_build_dir=self.output_dir(),
                 do_vector=steps[0], do_imagery=steps[1], do_overlays=steps[2],
+                choices=QTAIRPORTS.wire_choices(
+                    self._proposed_airports(tiles)),
                 request=self._plan_request)
         except Exception as error:
             self.plan_panel.show_error(str(error))
@@ -4384,8 +4421,8 @@ class MainWindow(QMainWindow):
                                  CUSTOM_PATCHES.use_title(done["use"])))
         self._refresh_custom_patch(self._custom_patch_tile)
         card = getattr(self, "airports_card", None)
-        if card is not None and card._pending:
-            card.request(*card._pending)
+        if card is not None:
+            card.ask_again()
 
     def _edit_tile_settings(self):
         """Edit settings…: Settings scoped to the active tile, showing
@@ -4699,6 +4736,7 @@ class MainWindow(QMainWindow):
         # This press's per-build switches (#818); the card goes back to
         # the Settings values for the next one.
         overrides = self.airports_card.take_overrides()
+        self._save_proposed_airports(todo)
 
         if self._building:
             self._queue_into_running_build(

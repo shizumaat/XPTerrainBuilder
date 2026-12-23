@@ -1,0 +1,218 @@
+{
+ "_doc": "The Airports card's checkboxes (o4_engine.detail_airports.tile_choice / proposed_choices; Swift O4BuildAirports.choice / proposedChoice).",
+ "tile_choice": [
+  {
+   "name": "Settings' own airports need no list",
+   "rows": [
+    [
+     "KATL",
+     [
+      [
+       33,
+       -85
+      ]
+     ],
+     true,
+     true
+    ],
+    [
+     "9A5",
+     [
+      [
+       33,
+       -85
+      ]
+     ],
+     false,
+     false
+    ]
+   ],
+   "tile": [
+    33,
+    -85
+   ],
+   "keep": false,
+   "value": ""
+  },
+  {
+   "name": "one hub and one strip",
+   "rows": [
+    [
+     "KATL",
+     [
+      [
+       33,
+       -85
+      ]
+     ],
+     true,
+     true
+    ],
+    [
+     "KPDK",
+     [
+      [
+       33,
+       -85
+      ]
+     ],
+     false,
+     true
+    ],
+    [
+     "9A5",
+     [
+      [
+       33,
+       -85
+      ]
+     ],
+     true,
+     false
+    ]
+   ],
+   "tile": [
+    33,
+    -85
+   ],
+   "keep": false,
+   "value": "9A5,KATL"
+  },
+  {
+   "name": "a searched tile names them all",
+   "rows": [
+    [
+     "KATL",
+     [
+      [
+       33,
+       -85
+      ]
+     ],
+     true,
+     true
+    ],
+    [
+     "KPDK",
+     [
+      [
+       33,
+       -85
+      ]
+     ],
+     true,
+     true
+    ]
+   ],
+   "tile": [
+    33,
+    -85
+   ],
+   "keep": true,
+   "value": "KATL,KPDK"
+  },
+  {
+   "name": "another tile's airport stands in for none",
+   "rows": [
+    [
+     "KATL",
+     [
+      [
+       33,
+       -85
+      ]
+     ],
+     true,
+     true
+    ],
+    [
+     "KAHN",
+     [
+      [
+       33,
+       -84
+      ]
+     ],
+     false,
+     true
+    ]
+   ],
+   "tile": [
+    33,
+    -84
+   ],
+   "keep": false,
+   "value": "KATL"
+  },
+  {
+   "name": "an airport on two tiles counts on both",
+   "rows": [
+    [
+     "KPHX",
+     [
+      [
+       33,
+       -113
+      ],
+      [
+       33,
+       -112
+      ]
+     ],
+     true,
+     true
+    ],
+    [
+     "KIWA",
+     [
+      [
+       33,
+       -112
+      ]
+     ],
+     false,
+     true
+    ]
+   ],
+   "tile": [
+    33,
+    -112
+   ],
+   "keep": false,
+   "value": "KPHX"
+  }
+ ],
+ "proposed": [
+  {
+   "name": "a new tile found by code",
+   "codes": [
+    "KATL"
+   ],
+   "built": false,
+   "value": "KATL"
+  },
+  {
+   "name": "several codes",
+   "codes": [
+    "KPDK",
+    "KATL"
+   ],
+   "built": false,
+   "value": "KATL,KPDK"
+  },
+  {
+   "name": "a built tile keeps what it has",
+   "codes": [
+    "KATL"
+   ],
+   "built": true,
+   "value": null
+  },
+  {
+   "name": "picked on the map",
+   "codes": [],
+   "built": false,
+   "value": null
+  }
+ ]
+}

@@ -1,9 +1,10 @@
 """The Build pane's Airports card (#818, protocol 1.17).
 
 Before a build, both front ends show what airport grading and object
-fitting will do for the selected tiles: the airports the build grades,
-the ruleset each is graded under, about how long that adds, and the
-custom airport packs whose 3-D objects it may fit to the new ground.
+fitting will do for the selected tiles: the airports that can be graded,
+each with a checkbox (the tile's ``detail_airports``, #2397), the ruleset
+it is graded under and about how long it takes, and the custom airport
+packs whose 3-D objects the build may fit to the new ground.
 This module is the ONE reader behind that card; the Mac app asks for it
 with the ``build_airports`` command (answered by ``BuildAirportsReady``),
 the Qt window calls :func:`build_airports` in process.
@@ -15,8 +16,9 @@ download.  The airport list is :func:`auto_patch.selection.
 select_patch_airports`, the same function the build calls, so the card
 and the build cannot disagree.  The ruleset is the law's own resolver
 (owner 2026-08-02: FAA within the USA, ICAO everywhere else) and the
-time is :func:`o4_engine.tile_time_model.airport_seconds_range` — a
-range, never a single number.
+time is :func:`o4_engine.airport_time_model.seconds_ranges` (the
+airport's own recorded solves, else its size) — a range, never a single
+number.
 """
 
 from __future__ import annotations
@@ -35,28 +37,13 @@ __all__ = ["OBJECT_SCAN_CAP", "build_airports", "start_build_airports",
 
 OBJECT_SCAN_CAP = 40000
 
-_NAMES: dict = {}
+def _index_entries() -> dict:
+    """code -> its row of the Global Airports index, ``{}`` when not built."""
+    import O4_Airport_Index as AIRPORT_INDEX
+    import O4_File_Names as FNAMES
 
-
-def _airport_names() -> dict:
-    """ICAO -> name from the Global Airports index cache, when built."""
-    try:
-        import O4_Airport_Index as AIRPORT_INDEX
-        import O4_File_Names as FNAMES
-
-        cache = FNAMES.airport_index_cache()
-        stamp = os.path.getmtime(cache)
-    except Exception:
-        return {}
-    if _NAMES.get("stamp") != stamp:
-        try:
-            names = {entry.code: entry.name
-                     for entry in AIRPORT_INDEX.load_index(cache)}
-        except Exception:
-            names = {}
-        _NAMES.clear()
-        _NAMES.update(stamp=stamp, names=names)
-    return _NAMES["names"]
+    return {str(entry.code).upper(): entry for entry in
+            AIRPORT_INDEX.load_index_cached(FNAMES.airport_index_cache())}
 
 
 def _ruleset_resolver() -> _t.Callable[[str], str]:
@@ -68,15 +55,22 @@ def _ruleset_resolver() -> _t.Callable[[str], str]:
     return lambda icao: resolve_ruleset(resolution, icao).upper()
 
 
-def tile_airports(lat: int, lon: int, custom_build_dir: str = "") -> list:
-    """The airports a build of tile (lat, lon) grades, as card rows.
+def tile_airports(lat: int, lon: int, custom_build_dir: str = "",
+                  choice: str | None = None) -> list:
+    """Every airport of tile (lat, lon) that can be graded, as card rows,
+    largest first; ``graded`` is whether the next build grades it, ``default``
+    whether it would with no airports chosen (Settings' mode alone).
 
-    Listed under the tile's own ``auto_patch`` mode, or under "All" when
-    the tile grades nothing — the mode a per-build "on" lands
+    ``choice`` stands in for a tile with no ``detail_airports`` saved (the
+    airports the user checked): the app's proposal for a tile a search
+    picked, not saved until its build starts.  A tile whose ``auto_patch`` mode grades
+    nothing is read under "All", the mode a per-build "on" lands
     (``Tile.apply_build_overrides``) — so the card can say what turning
     grading on would cost.  Manual patches and airports with no apt.dat
     are not graded and are not listed.
     """
+    import O4_Airport_Modes as MODES
+    import O4_Airport_Rank as RANK
     import O4_Config_Utils as CFG
     import O4_Settings_Model as SETTINGS
     import O4_Vector_Map as VMAP
@@ -89,21 +83,35 @@ def tile_airports(lat: int, lon: int, custom_build_dir: str = "") -> list:
     if not cifp:
         return []
     mode = SELECTION.resolved_auto_patch_mode(tile)
-    candidates = SELECTION.select_patch_airports(
-        tile, cifp, "All" if mode == "None" else mode,
-        manual_icaos=VMAP.manual_patch_icaos(tile))
-    graded = sorted(SELECTION.patch_set(candidates))
-    if not graded:
+    if mode == "None":
+        mode = "All"
+    only = MODES.detail_codes(tile.detail_airports or choice)
+    tile.detail_airports = ""
+    found = [c for c in SELECTION.select_patch_airports(
+        tile, cifp, "All", manual_icaos=VMAP.manual_patch_icaos(tile))
+        if c.disposition == "patch"]
+    if not found:
         return []
-    from . import tile_time_model
+    from .airport_time_model import seconds_ranges
 
-    (low, high) = tile_time_model.airport_seconds_range(lat, lon)
-    names = _airport_names()
+    ranges = seconds_ranges([c.icao for c in found])
+    entries = _index_entries()
     ruleset = _ruleset_resolver()
-    return [{"icao": icao, "name": names.get(icao, ""),
-             "ruleset": ruleset(icao), "tile": [lat, lon],
-             "estimate_s": [round(low, 1), round(high, 1)]}
-            for icao in graded]
+    rows = []
+    for candidate in found:
+        icao = candidate.icao
+        entry = entries.get(icao)
+        # A heliport is its own picker's (12-07f), whatever the mode.
+        default = (SELECTION.grades_heliport(candidate)
+                   or MODES.mode_admits(icao, mode))
+        rows.append((
+            RANK.rank_key(icao, entry.size_class, entry.runway_m) if entry
+            else RANK.rank_key(icao, len(RANK.SIZE_CLASSES), 0),
+            {"icao": icao, "name": str(entry.name or "") if entry else "",
+             "ruleset": ruleset(icao), "tiles": [[lat, lon]],
+             "graded": icao in only if only else default, "default": default,
+             "estimate_s": [round(s, 1) for s in ranges[icao]]}))
+    return [row for _key, row in sorted(rows, key=lambda r: r[0])]
 
 
 def count_objects(content_root: str, cap: int = OBJECT_SCAN_CAP) -> int:
@@ -160,33 +168,58 @@ class Superseded(Exception):
 
 def build_airports(cells, custom_build_dir: str = "",
                    scenery_dir: str | None = None,
-                   live: _t.Callable[[], bool] = lambda: True) -> dict:
+                   live: _t.Callable[[], bool] = lambda: True,
+                   choices: dict | None = None) -> dict:
     """The whole card for ``cells``: airports, packs and the total range.
+    ``choices`` is ``{"+33-085": "KATL"}``, the airport choices the app
+    proposes for tiles that have none saved (:func:`tile_airports`).
+
+    One ``listing_snapshot``: the packs are listed once for all airports,
+    and what their apt.dat and the CIFP files say is kept on disk
+    (``O4_Disk_Memo``), so the first card after a launch is quick too.
 
     Prints nothing (``UI.quiet_thread``): the card is asked on every
     selection change, while a build may be filling the console, and the
     selector it runs narrates for the build only."""
+    import O4_Disk_Memo
+    import O4_Scenery_Packs as SCENERY_PACKS
+
+    with SCENERY_PACKS.listing_snapshot(), O4_Disk_Memo.deferred():
+        return _card(cells, custom_build_dir, scenery_dir, live,
+                     choices or {})
+
+
+def _card(cells, custom_build_dir, scenery_dir, live, choices) -> dict:
+    import O4_File_Names as FNAMES
     import O4_UI_Utils as UI
 
-    airports = []
+    airports: dict = {}
+    total = [0.0, 0.0]
     with UI.quiet_thread():
         for (lat, lon) in sorted({(int(c[0]), int(c[1])) for c in cells}):
             if not live():
                 raise Superseded("superseded by a newer selection")
-            airports.extend(tile_airports(lat, lon, custom_build_dir))
+            rows = tile_airports(lat, lon, custom_build_dir,
+                                 choices.get(FNAMES.short_latlon(lat, lon)))
+            for row in rows:        # one row for an airport on several tiles
+                known = airports.setdefault(row["icao"], row)
+                if known is not row:
+                    known["tiles"] += row["tiles"]
+                    known["graded"] = known["graded"] or row["graded"]
+                    known["default"] = known["default"] or row["default"]
+            for (side, seconds) in enumerate(_tile_seconds(rows)):
+                total[side] += seconds
         if not live():
             raise Superseded("superseded by a newer selection")
-    total = [round(sum(a["estimate_s"][0] for a in airports), 1),
-             round(sum(a["estimate_s"][1] for a in airports), 1)]
     homes: dict = {}
     packs = airport_packs(cells, scenery_dir, homes=homes)
     (custom, fit) = _custom_patch_fit(cells, custom_build_dir)
     rows = _fit_airports(homes, custom_build_dir)
     if rows:
         fit = any(row["fit"] for row in rows)
-    return {"airports": airports,
+    return {"airports": list(airports.values()),
             "packs": packs,
-            "total_s": total,
+            "total_s": [round(seconds, 1) for seconds in total],
             "custom_patches": custom, "fit_buildings": fit,
             "fit_confirm": CUSTOM_PATCHES.fit_confirm_text(custom),
             "fit_airports": rows,
@@ -194,6 +227,16 @@ def build_airports(cells, custom_build_dir: str = "",
                 row for (lat, lon) in sorted({(int(c[0]), int(c[1]))
                                               for c in cells})
                 for row in CUSTOM_PATCHES.airport_uses(lat, lon)]}
+
+
+def _tile_seconds(rows) -> tuple:
+    """``(low, high)`` seconds the graded ``rows`` of one tile add."""
+    from auto_patch.config import parallel_airports_worker_count
+
+    from .airport_time_model import wall_range
+
+    ranges = [row["estimate_s"] for row in rows if row["graded"]]
+    return wall_range(ranges, parallel_airports_worker_count(len(ranges)))
 
 
 def _fit_airports(homes: dict, custom_build_dir: str = "") -> list:
@@ -267,7 +310,8 @@ _GENERATION_LOCK = threading.Lock()
 
 def start_build_airports(emit: _t.Callable[[_t.Any], None], tiles=(),
                          custom_build_dir: str = "",
-                         request: _t.Any = None) -> dict:
+                         request: _t.Any = None,
+                         choices: dict | None = None) -> dict:
     """The command: replies ``{"status": "started"}`` at once and reads on
     a worker thread (a handler runs on the transport's read loop);
     ``BuildAirportsReady`` with ``request`` = the command's id completes
@@ -288,7 +332,7 @@ def start_build_airports(emit: _t.Callable[[_t.Any], None], tiles=(),
         try:
             event = BuildAirportsReady(request=request, **build_airports(
                 cells, custom_build_dir,
-                live=lambda: _GENERATION[0] == generation))
+                live=lambda: _GENERATION[0] == generation, choices=choices))
         except Exception as error:      # the event carries it
             event = BuildAirportsReady(request=request, error=str(error))
         emit(event)

@@ -18,7 +18,6 @@ struct BuildPane: View {
     /// the packages "Modify custom airports" would reseat.
     @State private var customAirportPacks: [String] = []
     /// The engine's Airports card for the selected tiles (#818).
-    @State private var airportCard: O4BuildAirports?
     @State private var libraryMatches: O4PatchLibraryMatches?
     @State private var airportCardLoading = false
     @State private var airportCardError: String?
@@ -104,7 +103,7 @@ struct BuildPane: View {
         .task(id: "\(buildModel.selected.sorted().map(\.key).joined(separator: ","))|\(controller.installationPacks.count)") {
             await refreshCustomAirportPacks()
         }
-        .task(id: "airports|\(buildModel.selected.sorted().map(\.key).joined(separator: ","))|\(controller.installationPacks.count)|\(buildModel.built.count)|\(buildModel.airportFitGeneration)") {
+        .task(id: "airports|\(buildModel.selected.sorted().map(\.key).joined(separator: ","))|\(controller.installationPacks.count)|\(buildModel.built.count)|\(buildModel.airportFitGeneration)|\(buildModel.airportChoiceKey)") {
             await refreshAirportCard()
         }
         .task(id: imageryAuditKey) {
@@ -528,7 +527,7 @@ struct BuildPane: View {
                 .scaledFont(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
-            BuildAirportsCard(card: airportCard, isLoading: airportCardLoading,
+            BuildAirportsCard(card: buildModel.airportsCard, isLoading: airportCardLoading,
                               error: airportCardError,
                               fallbackPacks: customAirportPacks,
                               libraryMatches: libraryMatches)
@@ -593,7 +592,6 @@ struct BuildPane: View {
     private func refreshAirportCard() async {
         let tiles = Array(buildModel.selected)
         guard !tiles.isEmpty else {
-            airportCard = nil
             buildModel.airportsCard = nil
             airportCardError = nil
             libraryMatches = nil
@@ -606,16 +604,15 @@ struct BuildPane: View {
         guard !Task.isCancelled else { return }
         switch answer {
         case .success(let card)?:
-            airportCard = card
+            buildModel.airportsCard = card
             airportCardError = nil
         case .failure(let error)?:
-            airportCard = nil
+            buildModel.airportsCard = nil
             airportCardError = "\(error)"
         case nil:
-            airportCard = nil
+            buildModel.airportsCard = nil
             airportCardError = nil
         }
-        buildModel.airportsCard = airportCard
         airportCardLoading = false
         libraryMatches = await buildModel.patchLibraryMatches(for: tiles)
     }
@@ -1006,8 +1003,8 @@ struct BuildPane: View {
         let todo = buildModel.buildableSelection.count
         let inRun = buildModel.selectedInRun.count
         var text = "\(count) tile\(count == 1 ? "" : "s")"
-        if let card = airportCard {
-            let airports = card.airports.count
+        if let card = buildModel.airportsCard {
+            let airports = card.gradedCodes.count
             text += " · \(airports) airport\(airports == 1 ? "" : "s")"
             let custom = Set(card.packs.flatMap(\.airports)).count
             if custom > 0 {

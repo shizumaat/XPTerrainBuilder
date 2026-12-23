@@ -140,10 +140,7 @@ def tile_apt_dat_airports(lat: int, lon: int,
     per apt.dat, never per tile."""
     cache_file = cache_file or FNAMES.airport_index_cache()
     _refresh_index(cache_file, xplane_root)
-    try:
-        entries = AIRPORT_INDEX.load_index(cache_file)
-    except OSError:
-        entries = []
+    entries = AIRPORT_INDEX.load_index_cached(cache_file)
     if not entries:
         UI.vprint(1, "   INFO: no offline airport index (apt.dat) at",
                   cache_file, "- airport codes come from OSM alone.")

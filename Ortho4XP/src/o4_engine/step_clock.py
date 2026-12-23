@@ -211,17 +211,18 @@ class StepClock:
         return remaining_step_seconds(post, now - self.end_at)
 
 
-def for_step(tile, key, predicted_s, now):
+def for_step(tile, key, predicted_s, now, only=None):
     """The clock for ``key`` starting now on ``tile``; the vector step
     carries the tile's planned airports, each priced by
-    ``airport_time_model`` (``tile_time_model.planned_airports``)."""
+    ``airport_time_model`` (``tile_time_model.planned_airports``, with
+    ``only`` the airports the user chose for it)."""
     from . import tile_time_model as TTM
 
     if predicted_s is None:
         predicted_s = TTM.DEFAULT_STEP_SECONDS.get(key, 60.0)
     airports = None
     if key == "vector":
-        planned = TTM.planned_airports(*tile)
+        planned = TTM.planned_airports(*tile, only)
         if planned:
             airports = predict_airports(planned)
     return StepClock(key, predicted_s, now, airports)

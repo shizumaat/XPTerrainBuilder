@@ -22,6 +22,7 @@ card's ``LibraryMatchList``).
 
 import threading
 
+import O4_Airport_Detail as AIRPORT_DETAIL
 import O4_Glossary as GLOSSARY
 import O4_Qt_Ask as ASK
 import O4_Qt_Custom_Patch_Use as QTCUSTOMUSE
@@ -29,14 +30,21 @@ import O4_Qt_Patch_Library as PATCHLIB
 import O4_Qt_Row_Glyphs as QTGLYPHS
 import O4_Qt_Theme as THEME
 from O4_Qt_Icon_Button import ICON_PT, FlatButton
-from O4_Qt_Widgets import WrappingCheckBox, never_widen, wrap_and_never_widen
+from O4_Qt_Widgets import (
+    ElidedRowLabel,
+    WrappingCheckBox,
+    never_widen,
+    wrap_and_never_widen,
+)
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -57,6 +65,17 @@ BACKUP_NOTE = ("Originals are backed up. Restore a pack from Modified "
 NEEDS_GRADING = "Needs airport grading on."
 NO_PACKS = "No custom airport with its own 3-D objects in these tiles."
 PER_BUILD_TIP = "For this build only. The default is in Settings."
+#: The airport checkboxes (owner 2026-12-22): the tile's
+#: ``detail_airports``, the setting Detail's "Only these" shows.
+CHOICE_NOTE = (
+    "Only checked airports are graded and get sharper imagery, elevation "
+    "and sea depth. Kept for this tile's later builds.")
+LAST_AIRPORT_TIP = "To grade no airport, turn off the switch above."
+LARGEST_BUTTON = "Largest only"
+DEFAULT_BUTTON = "Same as Settings"
+#: Rows shown before the list scrolls.
+LIST_ROWS = 8
+
 #: The per-airport switches (#2182): the tooltip, and the tag after an
 #: airport whose custom patch is installed.
 FIT_AIRPORT_TIP = "Kept for this airport's later builds."
@@ -67,6 +86,8 @@ INFO_HELP = {False: "What does this do?", True: "Hide the explanation"}
 #: The engine keys of the two switches (``Tile.apply_build_overrides``).
 GRADE_KEY = "auto_patch"
 FIT_KEY = "modify_custom_airports"
+#: The tile setting the airport checkboxes write.
+DETAIL_KEY = AIRPORT_DETAIL.LIST_KEY
 
 #: A drag-selection changes the selection per tile: ask once it settles.
 DEBOUNCE_MS = 300
@@ -85,7 +106,7 @@ def summary_suffix(card) -> str:
     """" · 4 airports · 1 custom airport (2 packs, 1,204 objects)"."""
     if not card:
         return ""
-    count = len(card.get("airports") or ())
+    count = len(graded_codes(card))
     text = " · %d airport%s" % (count, "" if count == 1 else "s")
     packs = card.get("packs") or ()
     custom = len({icao for pack in packs for icao in pack.get("airports", ())})
@@ -97,13 +118,41 @@ def summary_suffix(card) -> str:
     return text
 
 
+def wire_choices(choices) -> dict:
+    """``{(lat, lon): value}`` as the engine's commands key it."""
+    import O4_File_Names as FNAMES
+
+    return {FNAMES.short_latlon(*tile): value
+            for tile, value in choices.items()}
+
+
+def graded_codes(card) -> list:
+    """The checked airports, in the card's order (largest first)."""
+    return [row["icao"] for row in (card or {}).get("airports") or ()
+            if row.get("graded")]
+
+
 def total_line(card, grading: bool) -> str:
+    """"KATL, KPDK · 2 of 17 airports · adds about 27–43 min to this build"
+    (the codes while there are at most three)."""
+    codes = graded_codes(card)
     count = len(card.get("airports") or ())
-    airports = "%d airport%s" % (count, "" if count == 1 else "s")
+    airports = "%d of %d airport%s" % (len(codes), count,
+                                       "" if count == 1 else "s")
     if not grading:
         return airports + " · not graded in this build"
+    if not codes:
+        return airports + " graded"
+    if len(codes) <= 3:
+        airports = ", ".join(codes) + " · " + airports
     return "%s · adds %s to this build" % (
         airports, minutes_text(card.get("total_s") or (0, 0)))
+
+
+def airport_label(row) -> str:
+    """The row's tooltip: "KATL Hartsfield - Jackson Atlanta Intl · FAA"."""
+    return "%s · %s" % ((row["icao"] + " " + row.get("name", "")).strip(),
+                        row.get("ruleset", ""))
 
 
 def grade_by_default() -> bool:
@@ -166,9 +215,11 @@ class AirportsCard(QGroupBox):
         self.grade_text = self._caption(GRADE_SENTENCE)
         self.airports_toggle = FlatButton()
         self.airports_toggle.setCheckable(True)
+        self.airports_toggle.setChecked(True)      # the checkboxes show
         self.airports_toggle.toggled.connect(self._render)
         never_widen(self.airports_toggle)
         self.airports_text = self._caption("")
+        self._make_airport_list()
         self.chk_fit = WrappingCheckBox(GLOSSARY.TERMS["fit_buildings"])
         self.chk_fit.toggled.connect(
             lambda checked: self._switched(FIT_KEY, checked))
@@ -190,6 +241,7 @@ class AirportsCard(QGroupBox):
         for widget in (self._row(self.chk_grade, self.grade_info),
                        self.grade_text,
                        self.airports_toggle, self.airports_text,
+                       self.airports_box,
                        self.custom_patch_use,
                        self.library_match_list,
                        self._row(self.chk_fit, self.fit_info),
@@ -202,6 +254,39 @@ class AirportsCard(QGroupBox):
         self.grade_text.setVisible(False)
         self.fit_text.setVisible(False)
         self.refresh_switches()
+
+    def _make_airport_list(self):
+        """The checkboxes, scrolling past :data:`LIST_ROWS`, over their two
+        shortcuts and the note."""
+        self.airports_box = QWidget()
+        box = QVBoxLayout(self.airports_box)
+        box.setContentsMargins(*THEME.margins("indent", 0, 0, 0))
+        box.setSpacing(THEME.space("line"))
+        rows = QWidget()
+        self._airports_layout = QVBoxLayout(rows)
+        self._airports_layout.setContentsMargins(0, 0, 0, 0)
+        self._airports_layout.setSpacing(THEME.space("line"))
+        self.airports_scroll = QScrollArea()
+        self.airports_scroll.setWidgetResizable(True)
+        self.airports_scroll.setFrameShape(QFrame.NoFrame)
+        self.airports_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarAlwaysOff)
+        self.airports_scroll.setWidget(rows)
+        box.addWidget(self.airports_scroll)
+        buttons = QHBoxLayout()
+        self.btn_largest = FlatButton()
+        self.btn_largest.setText(LARGEST_BUTTON)
+        self.btn_largest.clicked.connect(self._choose_largest)
+        self.btn_default = FlatButton()
+        self.btn_default.setText(DEFAULT_BUTTON)
+        self.btn_default.clicked.connect(
+            lambda: self._choose(lambda row: row["default"]))
+        for button in (self.btn_largest, self.btn_default):
+            buttons.addWidget(button)
+        buttons.addStretch(1)
+        box.addLayout(buttons)
+        box.addWidget(self._caption(CHOICE_NOTE))
+        self.airport_checks = {}
 
     def _info_button(self):
         # The Mac's info.circle glyph, filled while the words show: a
@@ -280,10 +365,12 @@ class AirportsCard(QGroupBox):
         self._render()
 
     # ── the engine's answer ────────────────────────────────────────────
-    def request(self, cells, custom_build_dir=""):
-        """Ask for ``cells``' card once the selection settles."""
+    def request(self, cells, custom_build_dir="", choices=None):
+        """Ask for ``cells``' card once the selection settles.  ``choices``:
+        ``{(lat, lon): value}``, the airports proposed for tiles a search
+        picked (``o4_engine.detail_airports.proposed_choices``)."""
         self._pending = ([(int(c[0]), int(c[1])) for c in cells],
-                         custom_build_dir)
+                         custom_build_dir, dict(choices or {}))
         self._generation += 1
         if not self._pending[0]:
             self.library_match_list.request([])
@@ -295,8 +382,13 @@ class AirportsCard(QGroupBox):
         self._render()
         self._debounce.start()
 
+    def ask_again(self):
+        """The same tiles' card, after something it reads changed."""
+        if self._pending:
+            self.request(*self._pending)
+
     def _ask(self):
-        (cells, folder) = self._pending
+        (cells, folder, choices) = self._pending
         generation = self._generation
         # Once the selection settles, as the Mac asks after its card's
         # debounce (BuildPane.refreshAirportCard): never a match a click.
@@ -308,7 +400,8 @@ class AirportsCard(QGroupBox):
             try:
                 answer = (generation, CARD.build_airports(
                     cells, folder,
-                    live=lambda: generation == self._generation), "")
+                    live=lambda: generation == self._generation,
+                    choices=wire_choices(choices)), "")
             except Exception as error:       # the card says so
                 answer = (generation, None, str(error))
             try:
@@ -324,12 +417,95 @@ class AirportsCard(QGroupBox):
         if generation != self._generation:
             return                            # a newer selection asks
         (self.card, self._error, self._loading) = (card, error, False)
+        self._fill_airports()
         self._fill_fit_airports()
         self.custom_patch_use.set_rows((card or {}).get("custom_patch_use"))
         self.refresh_switches()           # the card's fitting default
         changed = getattr(self, "on_card_changed", None)
         if changed is not None:
             changed()
+
+    # ── which airports are graded (owner 2026-12-22) ───────────────────
+    def _fill_airports(self):
+        rows = (self.card or {}).get("airports") or []
+        if [row["icao"] for row in rows] != list(self.airport_checks):
+            while self._airports_layout.count():
+                self._airports_layout.takeAt(0).widget().deleteLater()
+            self.airport_checks = {}
+            self._airport_times = {}
+            for row in rows:
+                self._airports_layout.addWidget(self._airport_row(row))
+        checked = graded_codes(self.card)
+        for row in rows:
+            box = self.airport_checks[row["icao"]]
+            last = row["graded"] and len(checked) == 1
+            box.blockSignals(True)
+            box.setChecked(bool(row["graded"]))
+            box.setToolTip(LAST_AIRPORT_TIP if last else airport_label(row))
+            box.blockSignals(False)
+            self._airport_times[row["icao"]].setText(
+                minutes_text(row.get("estimate_s") or (0, 0))
+                .removeprefix("about "))
+        if rows:
+            height = (next(iter(self.airport_checks.values())).sizeHint()
+                      .height() + self._airports_layout.spacing())
+            self.airports_scroll.setFixedHeight(
+                height * min(len(rows), LIST_ROWS))
+
+    def _airport_row(self, row):
+        """The checkbox (its code), the name, elided, and the time."""
+        code = row["icao"]
+        line = QWidget()
+        across = QHBoxLayout(line)
+        across.setContentsMargins(0, 0, 0, 0)
+        box = QCheckBox(code)
+        box.toggled.connect(lambda on: self._choose(
+            lambda r: on if r["icao"] == code else r["graded"]))
+        name = ElidedRowLabel(row.get("name", ""))
+        self._airport_times[code] = QLabel()
+        across.addWidget(box)
+        across.addWidget(name, 1)
+        across.addWidget(self._airport_times[code])
+        self.airport_checks[code] = box
+        return line
+
+    def _choose_largest(self):
+        """Each tile's largest airport alone (its first row)."""
+        first = {}
+        for row in (self.card or {}).get("airports") or ():
+            for tile in row["tiles"]:
+                first.setdefault(tuple(tile), row["icao"])
+        self._choose(lambda row: row["icao"] in first.values())
+
+    def _choose(self, graded):
+        """Check the airports ``graded(row)`` names: saved at once for each
+        tile it changes, and the card asked again for its time."""
+        import O4_Settings_Model as SM
+        from o4_engine.detail_airports import tile_choice
+
+        rows = (self.card or {}).get("airports") or []
+        wanted = [bool(graded(row)) for row in rows]
+        moved = {tuple(tile) for row, on in zip(rows, wanted, strict=True)
+                 if on != row["graded"] for tile in row["tiles"]}
+        if not moved or not any(wanted):
+            self._fill_airports()           # the last one stays checked
+            return
+        for row, on in zip(rows, wanted, strict=True):
+            row["graded"] = on
+        (cells, folder, choices) = self._pending
+        try:
+            for tile in sorted(moved):
+                SM.write_tile(*tile, folder, {DETAIL_KEY: tile_choice(
+                    rows, tile, keep=tile in choices)})
+        except OSError as error:
+            QMessageBox.warning(self, GLOSSARY.TERMS["grade_airports"],
+                                "Could not save: %s" % error)
+        self._fill_airports()
+        self._render()
+        changed = getattr(self, "on_airports_chosen", None)
+        if changed is not None:
+            changed(moved)
+        self.request(cells, folder, choices)
 
     # ── the per-airport switches (#2182) ───────────────────────────────
     def _fill_fit_airports(self):
@@ -387,8 +563,7 @@ class AirportsCard(QGroupBox):
         changed = getattr(self, "on_custom_patch_use", None)
         if changed is not None:
             changed((lat, lon))
-        if self._pending:
-            self.request(*self._pending)
+        self.ask_again()
 
     # ── the words ──────────────────────────────────────────────────────
     def fit_disabled_reason(self):
@@ -408,7 +583,7 @@ class AirportsCard(QGroupBox):
         elif card is None:
             line = ""
         elif not airports:
-            line = "No airport in the selected tiles is graded."
+            line = "No airport in the selected tiles can be graded."
         else:
             line = ""
         self.airports_toggle.setVisible(bool(airports) and not self._error)
@@ -416,14 +591,12 @@ class AirportsCard(QGroupBox):
             self.airports_toggle.setText(
                 ("▾ " if self.airports_toggle.isChecked() else "▸ ")
                 + total_line(card, self.grading()))
-        rows = [line] if line else []
-        if airports and self.airports_toggle.isChecked():
-            rows += ["%s %s · %s · %s" % (
-                a["icao"], a.get("name", ""), a.get("ruleset", ""),
-                minutes_text(a.get("estimate_s") or (0, 0)))
-                for a in airports]
-        self.airports_text.setText("\n".join(rows))
-        self.airports_text.setVisible(bool(rows))
+        self.airports_text.setText(line)
+        self.airports_text.setVisible(bool(line))
+        self.airports_box.setVisible(
+            self.airports_toggle.isVisibleTo(self)
+            and self.airports_toggle.isChecked())
+        self.airports_box.setEnabled(self.grading())
         reason = self.fit_disabled_reason()
         self.chk_fit.setEnabled(reason is None)
         self.chk_fit.setToolTip(reason or PER_BUILD_TIP)

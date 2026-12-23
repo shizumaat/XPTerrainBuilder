@@ -213,6 +213,17 @@ def test_g10_an_open_link_a_torn_model_and_a_steep_ramp_fail(tmp_path, bad, gap)
     assert gap is None or g["worst"][0]["gap_m"] == pytest.approx(gap, abs=1e-6)
 
 
+def test_g11_a_kerb_that_follows_the_ground_is_read_along_its_length(tmp_path):
+    _authored(tmp_path)
+    side = tmp_path / "XTST_auto.patch.osm.axes.json"
+    doc = json.loads(side.read_text(encoding="utf-8"))
+    doc["authored_ground"]["lying"] = [{"n": 0, "models": [1], "moves_mm": [], "cells": [
+        [33.0, -112.1, 0.0], [33.01, -112.1, 0.7], [33.02, -112.1, -0.4]]}]
+    side.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+    g11 = GI.card(GI.load("XTST", [str(tmp_path)]), storey=3.0)["lines"]["G11"]
+    assert g11["listed"] == [(0.7, "over.obj", "33.01,-112.1")] and g11["along"] == 1
+
+
 def test_g10_a_pack_with_no_ground_of_its_own_is_not_measured(tmp_path):
     c = GI.card(GI.load("XTST", _products(tmp_path)), storey=3.0)
     assert c["lines"]["G10"]["measured"] is False

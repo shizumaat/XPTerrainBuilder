@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -1459,6 +1460,20 @@ def test_pavement_furniture_is_no_standing_object(tmp_path):
     assert held.outlines == (hut,) and held.outline_rows == (("a.dsf", (1,)),)
     assert "1 outline(s) of pavement furniture" in line
     assert AG.at_standing_objects(g, 5.0, 2.0)[0].outlines == (kerb, hut)
+
+
+@pytest.mark.parametrize("other,rise,is_low", [
+    (9.0, 3.0, False), (0.2, 3.0, True), (9.0, math.inf, True), (30.0, math.inf, False)])
+def test_a_model_of_kerbs_is_pavement_furniture_whole(other, rise, is_low):
+    """KMRY's kerbs, 36.5874,-121.8526: a railing 2.8 m high beside them and a
+    slab where he shaped no ground are part of them; a room or a hall is not."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    plan = ((-20, -20), (80, -20), (80, 30), (-20, 30))
+    g = Ground("", "", "", (Shape("pad", 0, 0, plan, (100.0,) * 4),), {}, outlines=tuple(
+        shapely.box(x, 0, x + 9, w) for x, w in ((0, 0.2), (20, 12.0), (40, other))),
+        outline_rows=(("a.dsf", (0, 1)), ("a.dsf", (2,)), ("a.dsf", (2,))))
+    assert AG.at_standing_objects(g, 5.0, 2.0, 1.0, [0.4, 0.4, rise], (), 2.0)[0].low == (
+        ("a.dsf", 0), ("a.dsf", 1), *((("a.dsf", 2),) if is_low else ()))
 
 
 def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan(tmp_path):

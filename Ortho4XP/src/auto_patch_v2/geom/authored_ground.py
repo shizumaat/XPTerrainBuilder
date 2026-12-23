@@ -20,7 +20,8 @@ import typing as _t
 import numpy as np
 import shapely
 from scipy import sparse
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Polygon
 
@@ -340,6 +341,10 @@ class Bend:
     #: per model of it its number in :attr:`Ground.placed`, and its axes there:
     #: east and north of its origin, then by a metre of its x and of its z
     frames: tuple[tuple[int, tuple[float, ...]], ...] = ()
+    #: of a low model that lies on the ground (:attr:`Ground.lying`), per cell a
+    #: place of the model in it and his ground there as drawn (nan: none)
+    at_xy: "np.ndarray | None" = None
+    his: "np.ndarray | None" = None
 
     def ends(self) -> list[int]:
         """The structures that hold it."""
@@ -404,6 +409,32 @@ class Bend:
             got[lone] = got[~lone][cKDTree(self.cells[~lone]).query(self.cells[lone])[1]]
         return got
 
+    def follow(self, to: np.ndarray) -> np.ndarray:
+        """The move of every cell of a body that follows the ground, which
+        moved by ``to`` under it (nan: not known, read off the cells round it
+        along the body): the highest that is nowhere over that and nowhere
+        steeper than its cap, so where the ground steps it goes into the higher
+        side and stands clear on neither.  nan: a part no cell of which is known."""
+        g = self._graph.maximum(self._graph.T).tocsr()
+        part = connected_components(g, directed=False)[1]
+        known = np.isfinite(to)
+        got = np.where(known, to, np.nan)
+        free = ~known & np.isin(part, part[known])
+        if free.any():
+            w = g.copy()
+            w.data = 1.0 / w.data
+            of = sparse.diags(np.asarray(w.sum(axis=1)).ravel()[free]) - w[free][:, free]
+            got[free] = spsolve(of.tocsc(), w[free][:, known] @ to[known])
+        on = np.flatnonzero(np.isfinite(got))
+        if len(on):
+            # (one more cell, as far under each as its move is over the least)
+            n, least = len(got), got[on].min() - 1.0
+            start = sparse.csr_matrix((got[on] - least, (np.zeros(len(on), int), on)), (1, n))
+            far = dijkstra(sparse.bmat([[g, None], [start, sparse.csr_matrix((1, 1))]],
+                                       format="csr"), directed=True, indices=n)[:n]
+            got[on] = far[on] + least
+        return got
+
     def steepest(self, moves: np.ndarray) -> float:
         """The largest share of its cap a move asks for."""
         g = self._graph.tocoo()
@@ -460,6 +491,12 @@ class Ground:
     unknown: tuple[Placed, ...] = ()
     #: the links that bend between two or more structures
     bends: tuple[Bend, ...] = ()
+    #: the rows ``(DSF, row)`` of the low models that hold no ground of his
+    #: (``airport/authored_ground.at_standing_objects``), and those of them too
+    #: wide to follow ours by one height, each a body with what rides on it
+    #: (:meth:`Bend.follow`)
+    low: tuple[tuple[str, int], ...] = ()
+    lying: tuple[Bend, ...] = ()
 
     def bent(self, of: _t.Mapping[int, float]) -> dict[int, _t.Callable]:
         """Per bent link its move at points, with the structures at the shifts

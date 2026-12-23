@@ -271,6 +271,36 @@ def _tunnel_regions(pm, gen: _t.AbstractSet[str]):
     return tuple(prep(unary_union(parts[k])) if parts[k] else None for k in (True, False))
 
 
+def _behind_walls(pm, decks, banks) -> set[int]:
+    """Of ``banks`` -- per vertex on a cut's bank ``(vertex, path, frame, its
+    station, the edge of the floor)`` -- those a WALL stands before: the
+    author's or a model's (``constraints/wall_zone.retaining_lines``) between the
+    floor and the vertex.  Under a deck with structure below, the ground stands
+    at each side's own level up to its walls (owner 2026-12-23T20:53Z: "if the
+    bridge has a wall or structure below it, we have to see and grade to that");
+    a deck alone keeps its bank."""
+    from shapely import STRtree
+    from shapely.geometry import LineString
+
+    from .wall_zone import retaining_lines
+    stated = {d.object_id for d in decks if d.stated}
+    his = getattr(pm, "authored_ground", None)
+    walls = [w.line for w in (his.of("wall") if his is not None else ())] + [
+        w.poly for w in retaining_lines((getattr(pm, "road_terrace", None) or {}).get("wall", {}))]
+    if not stated or not walls:
+        return set()
+    tree, out = STRtree(walls), set()
+    for v, p, frame, s, edge in banks:
+        if any(oid in stated for _a, _b, oid in p.stretches):
+            (x, y), (ux, uy) = frame.at(s)
+            a, b = (x - uy * edge, y + ux * edge), pm.vertices[v].xy
+            on = 1.0 + _SNAP_M / max(math.dist(a, b), _SNAP_M)      # one on the wall too
+            seg = LineString([a, (a[0] + on * (b[0] - a[0]), a[1] + on * (b[1] - a[1]))])
+            if len(tree.query(seg, predicate="intersects")):
+                out.add(v)
+    return out
+
+
 def _road_ends(decks, tops, roads, law) -> list[tuple]:
     """``(end, outward, half width, level)`` of every generated road deck
     that spans a deck's cut (``geom/road_span``): its ends land at the
@@ -403,7 +433,8 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     the floor of the taxiway bridge beside it); beside them a ramp that has met
     the ground of its way is over, and the way joins his ground by its grade
     (MEASURED KPHX taxiway R: its floor, run on 60 m, raised the roads there
-    2.8 m over the ground they join)."""
+    2.8 m over the ground they join).  Nor does a bank run on behind a wall
+    (:func:`_behind_walls`)."""
     from shapely.geometry import Point
     from shapely.ops import unary_union
     from shapely.prepared import prep
@@ -448,6 +479,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     on_ground = np.full(len(vids), -np.inf)
     t = np.full(len(vids), np.inf)
     dug = np.zeros(len(vids), dtype=bool)
+    bank_of: dict[int, tuple] = {}
     for p_, frame, s, z, (lo, hi) in profs:
         # every point of the path, both ends (a path may run either way:
         # KPHX 1.0.565 ``-4247`` ran west, and the bounds of its segment
@@ -471,9 +503,14 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         side = lateral(fz, nv, lo_, hi_, bank)
         dug[m] = np.where(side < t[m], np.interp(sv, s, _path_stations(p_)[1]) > fz + _UNDER_M,
                           dug[m])
+        at = np.nonzero(m)[0]
+        for k in np.nonzero((side < t[m]) & ~on)[0]:
+            i = int(at[k])
+            bank_of[i] = (vids[i], p_, frame, float(sv[k]), lo if nv[k] < lo_ else hi)
         t[m] = np.minimum(t[m], side)
     floor_v = np.isfinite(on_floor)
     t = np.where(floor_v, on_floor, t)
+    walled = _behind_walls(pm, decks, [b for i, b in bank_of.items() if not floor_v[i]])
     gen_tn, pack_tn = _tunnel_regions(pm, {d.object_id for d in decks
                                            if getattr(d, "carve", None) is not None})
     kerb = _kerb(pm, air, {**values, **fixed})
@@ -503,7 +540,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         ring_of = next((r for r in rings if r[0].contains(pt)), None)
         # straight past an end is what the deck lands on, also where the road
         # under it runs askew (MEASURED KDFW 06: his pads there cut 6 m)
-        if stands and ((not inside and not dug[i]) or (ring_of is None and any(
+        if v in walled or stands and ((not inside and not dug[i]) or (ring_of is None and any(
                 not 0.0 <= s_ <= 1.0 and 0.0 <= t_ <= 1.0
                 for s_, t_ in (r[1].st(*vx.xy) for r in rings)))):
             if not mine or any(pm.faces[f].role not in _CUT_GROUND

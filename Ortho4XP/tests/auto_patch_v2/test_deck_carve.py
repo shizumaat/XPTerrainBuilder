@@ -11,6 +11,7 @@ import types
 import numpy as np
 import pytest
 from auto_patch_v2.geom.carve_profile import PathFrame, floor_profile, lateral, ramp_lengths
+from shapely.geometry import LineString
 
 CAP, RATE = 0.10, 0.01 / 3.0
 
@@ -207,9 +208,42 @@ def test_a_bore_past_the_ramp_keeps_the_floor_not_its_corridors_level():
     assert run()[v] < 161.0
 
 
+@pytest.mark.parametrize("below, wall, banked", [
+    (False, None, True),            # a deck alone, ours or the pack's: the bank
+    (False, "his", True),           # ... whatever stands beside it
+    (True, None, True),             # structure below, no wall on this side: the bank
+    (True, "his", False),           # his wing wall: no bank behind it
+    (True, "model", False),         # a wall model of the pack's: the same
+])
+def test_a_bank_never_runs_on_behind_a_wall_at_a_bridge_with_structure_below(below, wall, banked):
+    """Owner 2026-12-23T20:53Z: "if the bridge has a wall or structure below it, we
+    have to see and grade to that"; a deck alone keeps its banked cut."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    pm.faces[0] = types.SimpleNamespace(ref="open", role="graded_strip")
+    deck = dataclasses.replace(_deck(), floor_min_m=0.0 if below else 6.0, foot_y=-6.0)
+    assert deck.stated is below
+    if wall == "his":
+        line = types.SimpleNamespace(line=LineString([(20.0, 6.0), (60.0, 6.0)]))
+        pm.authored_ground = types.SimpleNamespace(of=lambda _kind: (line,))
+    elif wall == "model":
+        pm.road_terrace = {"wall": {0: {"retains": True, "height_m": 6.0, "line": [
+            (20.0, 5.8), (60.0, 5.8), (60.0, 6.2), (20.0, 6.2)]}}}
+    got = carve_levels(pm, [deck], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load())[0]
+    at = {vx.xy: v for v, vx in pm.vertices.items()}
+    assert got[at[(24.0, 0.0)]] < 168.0                       # the floor, either way
+    assert (at[(24.0, 8.0)] in got) is banked
+    if banked:
+        assert 168.0 < got[at[(24.0, 8.0)]] < 173.0
+    assert 168.0 < got[at[(24.0, -8.0)]] < 173.0              # the side without a wall
+
+
 def test_a_path_stops_where_its_way_leaves_the_ground_on_a_bridge():
     from auto_patch_v2.planar.deck_carve import _extended, _road_lines
-    from shapely.geometry import LineString
     ways = [types.SimpleNamespace(points=((-50.0, 0.0), (50.0, 0.0)), tags={"railway": "tram"}),
             types.SimpleNamespace(points=((50.0, 0.0), (400.0, 0.0)),
                                   tags={"railway": "tram", "bridge": "yes", "layer": "2"})]
@@ -221,7 +255,6 @@ def test_a_path_stops_where_its_way_leaves_the_ground_on_a_bridge():
 
 def test_a_path_follows_its_mapped_road_and_runs_straight_on_past_its_end():
     from auto_patch_v2.planar.deck_carve import _extended, _road_lines
-    from shapely.geometry import LineString
     # the covered piece runs east; the mapped road bends north-east past it
     ways = [types.SimpleNamespace(points=((-50.0, 0.0), (50.0, 0.0)), tags={"highway": "primary"}),
             types.SimpleNamespace(points=((50.0, 0.0), (90.0, 30.0)), tags={"highway": "primary"})]

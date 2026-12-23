@@ -194,6 +194,13 @@ def road_terrain_cap(law: Law) -> float:
     return max(float(c.road_max_grade), float(c.road_terrain_max_grade))
 
 
+def way_caps(law: Law) -> dict[str, float]:
+    """The steepest grade a mapped road and a railway take, by kind
+    (docs/SEATING-CONTRACT.md, Roads and rails)."""
+    return {"road": road_terrain_cap(law),
+            "rail": float(law.tables.structures.tunnel.rail_ramp_max_grade)}
+
+
 def road_steep_law(law: Law) -> dict:
     """THE ROAD ON WRONG GROUND (owner RULINGS 2026-11-18e) -- ONE
     derivation site: the steepest a road follows its DEM (``terrain_cap``,

@@ -548,8 +548,8 @@ def standing_levels(law: Law, rows: "_t.Iterable[_t.Any]",
                     survey: "_t.Callable[[int], float | None]" = lambda _v: None
                     ) -> dict[int, tuple[int, float]]:
     """WHO WINS WHERE TWO LEVELS MEET (docs/SEATING-CONTRACT.md, "The order"),
-    the one place it is decided: ``{vertex: (tier, level)}`` of the ``Pin``s of ``rows`` and of
-    ``held``, what an earlier stage solved (the ``lock`` tier): the highest tier's
+    the one place it is decided: ``{vertex: (tier, level)}`` of the ``Pin``s of
+    ``rows`` and of ``held``, what an earlier stage solved (the ``lock`` tier): the highest tier's
     (:func:`level_rank`; a source it does not rank comes last), whatever order the
     rows come in; of two of one tier the nearer the ``survey``, then the lower.
     One tier only carves (``[design] level_carves``): it takes the level of the

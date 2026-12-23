@@ -120,8 +120,8 @@ def levels_off(rows: "_t.Iterable[Pin | Band]", z: _t.Sequence[float], law: Law,
     won = standing_levels(law, (r for q in at.values() for _k, r in q if isinstance(r, Pin)))
     for v, q in at.items():
         # (a cut that may not carve the pad there comes after it)
-        q.sort(key=lambda t, on=won.get(v, (None,))[0]: stand + 0.5 if (
-            t[0] == carve and on == stand) else t[0])
+        late = {carve: stand + 0.5} if v in won and won[v][0] == stand else {}
+        q.sort(key=lambda t, late=late: late.get(t[0], t[0]))
         lo, hi = -float("inf"), float("inf")
         first, h, why = q[0], float(z[v]), (gives or {}).get(v, "")
         for k, r in q:

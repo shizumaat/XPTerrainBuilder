@@ -847,7 +847,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             drawn, float(_pad.author_object_pad_m),
             float(law.tables.structures.tunnel.object.wall_sample_m),
             float(_pad.author_furniture_m),
-            _authored.outline_rises(drawn, models), osm_ways)
+            _authored.outline_rises(drawn, models), osm_ways,
+            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))
         ground = _authored.walled(ground, drawn, dem, law)
         linked: tuple[str, ...] = ()
         if ground.outlines is not None:

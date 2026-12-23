@@ -61,6 +61,8 @@ Lines (hard unless marked):
   the patch draws it (the solved map where it draws none: a retaining wall's
   foot lies in the strip the emit closes, #2356), less what they stood over his: over
   :data:`FOOT_M`, floating and sunk.  Where he shaped none the model is counted ``not_read``.
+  A low model that follows the ground (the sidecar's ``lying``, counted ``along``) is
+  read in every 2 m of it, and listed where it is farthest off.
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
@@ -381,9 +383,13 @@ def _g10_g11(pr: Products) -> tuple:
     steep = [r for r in pr.authored["ramps"] if "cap" in r and r["length"] > 0.0
              and abs(r["grade"] + r["moved"] / r["length"]) > r["cap"] + LINK_M / r["length"]]
     bad = sorted(open_ + split, key=lambda w: -abs(w["gap_m"]))
-    foot = [(round(s[0] + m["foot"] - m["ours"] - m["over_his"], 2), m["name"],
-             f"{m['lat']},{m['lon']}") for m, s in zip(models, seats, strict=True)
-            if None not in (m["ours"], m["over_his"])]
+    # (a kerb that follows the ground: where along it is farthest off)
+    along = {q["models"][0]: max(q["cells"], key=lambda c: abs(c[2]))
+             for q in pr.authored.get("lying", ())}
+    foot = [(round(along[k][2], 2), m["name"], "{},{}".format(*along[k])) if k in along else
+            (round(s[0] + m["foot"] - m["ours"] - m["over_his"], 2), m["name"],
+             f"{m['lat']},{m['lon']}") for k, (m, s) in enumerate(zip(models, seats, strict=True))
+            if k in along or None not in (m["ours"], m["over_his"])]
     off = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
     return ({"n": len(open_) + len(split) + len(steep), "measured": True,
              "links": len(pr.authored["links"]), "open": len(open_), "split_models": len(split),
@@ -392,7 +398,7 @@ def _g10_g11(pr: Products) -> tuple:
             {"n": len(off), "measured": True, "feet": len(foot),
              "not_read": len(models) - len(foot),
              "floating": sum(f[0] > 0 for f in off), "sunk": sum(f[0] < 0 for f in off),
-             "listed": off})
+             "along": len(along), "listed": off})
 
 
 def card(pr: Products, storey: "float | None" = None) -> dict:

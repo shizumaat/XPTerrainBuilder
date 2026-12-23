@@ -426,8 +426,10 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.stages["stage0"] = first.bend(levels if stage1 is None else levels1)
     if stage1 is not None:
         rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
-    # (what a bridge's cut took of stage 1's bridge-free map is pavement no more)
-    moved = [m for m in lock_moved(locked, sol2.z) if m[1] in air or m[1] not in (extra2 or {})]
+    # (what a bridge's cut took of stage 1's bridge-free map, or gave back to
+    # stage 2 beside it, is pavement no more)
+    moved = [m for m in lock_moved(locked, sol2.z)
+             if m[1] in air or not (m[1] in free2 or m[1] in (extra2 or {}))]
     rep2.stages["lock"] = {"moved": moved, "line": lock_line(locked, moved),
                            "why": {v: "a wall-enclosed apron meets its door (12-09n) or a "
                                       "generated deck its ends (11-19s)"

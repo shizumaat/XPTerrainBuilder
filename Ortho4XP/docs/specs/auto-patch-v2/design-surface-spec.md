@@ -641,6 +641,15 @@ v1 oracle / v2 verify, control 6 / 6):
    vertical-curve bound. Bounded, the same build reads 0.009 m of chain
    residual (control 0.097) at 0.010× the bound (control 0.065).
 
+**RETIRED by RULINGS 2026-12-23m (lane `lroadclass`).** The trend prices the
+CENTRELINE alone; the face extension above is deleted. A taxi-family vertex off
+the centreline takes §61's row, whose right-hand side is no longer 0 but the
+averaged ground's own difference between the vertex and its foot
+(`PlanarMap.taxi_ground_z`: the DEM's mean over a disc of the taxiway's legal
+half width; absent over a bridge window and on a degraded survey); §61 (1)'s
+membrane rows likewise. Only a difference enters, never a level, and the legal
+cross-slope row bounds it.
+
 A vertex the taxi face SHARES with another VALUE surface (a runway contact, an
 apron edge) takes no trend row: two authorities on one vertex is the
 `emit consensus mints violations` class. `[design] taxi_trend_face_reach_m`

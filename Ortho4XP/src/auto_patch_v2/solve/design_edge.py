@@ -13,13 +13,17 @@ still SHAPES the sheet:
 * :func:`cross_section_rows` — ``z_v = (1 − t)·z_a + t·z_b`` at the foot of
   the vertex's perpendicular on its own face's chain
   (``PlanarMap.taxi_xsec``, derived in ``constraints/taxi_trend``: ``solve``
-  imports ``law`` and ``model`` only).  The SOLVED centreline, so no DEM
-  enters pavement (08t (1), 10v).  A runway contact enters as a constant.
+  imports ``law`` and ``model`` only).  A runway contact enters as a constant.
 * :func:`membrane_rows` — for a column still carrying no level row (a
   taxiway edge whose foot is past the reach or whose face no chain owns; in
   the airside stage, any pavement column no datum levels), one
-  first-difference row to each bending neighbour: "level with what is
-  beside it", because no centreline says more.
+  first-difference row to each bending neighbour.
+
+BOTH CARRY THE GROUND'S OWN DIFFERENCE (owner RULINGS 2026-12-23m, amending
+10-09e) as their right-hand side: ``PlanarMap.taxi_ground_z``, the survey
+averaged over a taxiway's width, at the vertex less at what it hangs on.  A
+difference, never a level; 0 ("level with it") where either is absent.  The
+hard cross-slope rows bound it.
 """
 from __future__ import annotations
 
@@ -38,6 +42,15 @@ __all__ = ["cross_section_rows", "membrane_rows"]
 TAXI_CENTERLINE = "taxi_centerline"
 
 
+def _ground_fall(ground: _t.Mapping[int, float], v: int,
+                 foot: _t.Sequence[tuple[int, float]]) -> float:
+    """The averaged ground at ``v`` less at its ``foot`` (vertex, share);
+    0 where any of them carries none."""
+    if v not in ground or any(u not in ground for u, _c in foot):
+        return 0.0
+    return ground[v] - sum(c * ground[u] for u, c in foot)
+
+
 def cross_section_rows(planar: PlanarMap, rows: _Rows, red: _Reduction,
                        weight: float) -> set[int]:
     """One relational row per ``planar.taxi_xsec`` entry whose vertex is a
@@ -53,14 +66,18 @@ def cross_section_rows(planar: PlanarMap, rows: _Rows, red: _Reduction,
         if col < 0 or v in trend:
             continue
         terms: list[tuple[int, float]] = [(v, 1.0)]
+        foot: list[tuple[int, float]] = []
         rhs = 0.0
         for end, coef in ((a, 1.0 - t), (b, t)):
             if coef <= 0.0:
                 continue
-            if isinstance(end, tuple):       # ("pin", the runway's value)
+            if isinstance(end, tuple):       # ("pin", the runway's value, vertex)
                 rhs += coef * float(end[1])
+                foot.append((int(end[2]), coef))
             else:
                 terms.append((int(end), -coef))
+                foot.append((int(end), coef))
+        rhs += _ground_fall(planar.taxi_ground_z, v, foot)
         if rows.add(terms, rhs, weight, ("taxi_xsec", v)):
             named.add(col)
     return named
@@ -95,9 +112,9 @@ def membrane_rows(planar: PlanarMap, law: Law, rows: _Rows,
                   airside_stage: bool = False) -> int:
     """§61 (1) THE MEMBRANE.  Every column that no row levels
     (:func:`rows._level_row_columns`) and that ``named`` (the cross-section
-    rows) does not hold takes one first-difference row ``z_c − z_u = 0`` to
-    each bending neighbour ``u``; a pair of two such columns is written
-    once.  A vertex ON a taxi centreline is never in the class.  Returns
+    rows) does not hold takes one first-difference row to each bending
+    neighbour ``u``, ``z_c − z_u`` = the averaged ground's own difference;
+    a pair of two such columns is written once.  A vertex ON a taxi centreline is never in the class.  Returns
     the rows added.
 
     WHICH COLUMNS.  In the AIRSIDE STAGE (``airside_stage``: §20b stage 1,
@@ -143,6 +160,7 @@ def membrane_rows(planar: PlanarMap, law: Law, rows: _Rows,
         for u in sorted(nb.get(c, ())):
             if free[u] and u < c:
                 continue                     # written from ``u``'s side
-            added += bool(rows.add(((rep_v[c], 1.0), (rep_v[u], -1.0)), 0.0,
+            fall = _ground_fall(planar.taxi_ground_z, rep_v[c], ((rep_v[u], 1.0),))
+            added += bool(rows.add(((rep_v[c], 1.0), (rep_v[u], -1.0)), fall,
                                    weight, ("free_membrane", rep_v[c])))
     return added

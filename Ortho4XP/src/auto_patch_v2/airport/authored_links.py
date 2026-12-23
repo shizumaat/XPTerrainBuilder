@@ -2,15 +2,14 @@
 2026-12-22b to 22f: "no connection opened, stepped or bent"): the one place
 that finds models touching in three dimensions.
 
-A GROUP is the islands of his kept ground, united wherever one placed model stands on
-two of them, solid parts of two models touch (:data:`_TOUCH_M`) at his heights, or a
-ramp, road or retaining wall of his joins two of them. Fences, flat sheets and loose
-small items join nothing; they ride with what carries them; nor does a small item that a
-model's file keeps clear of the model on other ground (:func:`_clear`): it goes with its
-model. An unclear join binds. A group keeps his relative heights and takes one shift
-(``constraints/authored_ground``). A BRIDGE A TAXIWAY RUNS OVER is none of it: it stands
-by its own two ends, with what rides on it alone (owner 2026-12-18T06:28Z (O1), RULINGS
-2026-12-19a; :func:`_gather`).
+A GROUP is the islands of his kept ground, united wherever one placed model
+stands on two of them, solid parts of two models touch (:data:`_TOUCH_M`) at
+his heights, or a ramp, road or retaining wall of his joins two of them.
+Fences, flat sheets and loose small items join nothing; they ride with what
+carries them.  An unclear join binds.  A group keeps his relative heights and
+takes one shift (``constraints/authored_ground``).  A BRIDGE A TAXIWAY RUNS OVER
+is none of it: it stands by its own two ends, with what rides on it alone (owner
+2026-12-18T06:28Z (O1), RULINGS 2026-12-19a; :func:`_gather`).
 
 HIS HEIGHT of a model the pack places over the ground (an ``OBJECT`` or
 ``OBJECT_AGL`` row) is (1) his own ground at its origin, else (2) that of the
@@ -722,14 +721,12 @@ def _islands(ground: Ground, law) -> _Isles:
 
 
 def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, own: _t.Sequence,
-            isle: np.ndarray) -> tuple[dict[int, dict[int, float]], list[tuple]]:
+            isle: np.ndarray) -> dict[int, dict[int, float]]:
     """Per model the islands a joining part of it stands on -- comes within
-    :data:`_STANDS_M` over, or below -- and the plan area of it there; and what
-    stands clear of its own model on another's ground and joins nothing
-    (:func:`_clear`)."""
+    :data:`_STANDS_M` over, or below -- and the plan area of it there."""
     out: dict[int, dict[int, float]] = {}
     if not own:
-        return out, []
+        return out
     tree = shapely.STRtree([s.polygon for s in own])
     i = np.flatnonzero(parts.joins)
     b = parts.box[i]
@@ -746,48 +743,10 @@ def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, own: _t.S
             who, sets, strict=True)], {"tri": pack.tri, "cut": pack.cut, "own": own},
         weights=[float(size[p[q[0]]]) * len(q) for q in sets],
         chunk=max(1, len(sets) // 2000), what="authored ground: what stands on it", unit="parts")
-    part_on: dict[int, dict[int, list[int]]] = {}
-    for k, q, on in zip(who, sets, got, strict=True):
+    for k, on in zip(who, got, strict=True):
         for n, m2 in on:
-            i, on_it = int(isle[n]), out.setdefault(k, {})
-            on_it[i] = on_it.get(i, 0.0) + m2
-            part_on.setdefault(k, {}).setdefault(i, []).append(int(p[q[0]]))
-    clear = []
-    for k, on in part_on.items():
-        for i, row in _clear(parts, k, on) if len(on) > 1 else ():
-            del out[k][i]
-            clear.append((k, *row))
-    return out, clear
-
-
-def _clear(parts: _Parts, k: int, on: _t.Mapping[int, list[int]]) -> list[tuple[int, tuple]]:
-    """The islands model ``k`` holds nothing of, and its part there: all of it
-    that stands there (``on``: the parts by their island) is small (a loose item's
-    width) and touches nothing of its widest body, which stands on another.  It is
-    an item his file keeps with the model, not the building (MEASURED KDFW: four
-    posts of one hangar 39 m from it on the next one's ground made the two one
-    group, their grounds 1.7 m off the survey).  By their boxes: an unclear one
-    binds."""
-    mine = np.flatnonzero(parts.owner == k)
-    b, e = parts.box[mine], 0.5 * _TOUCH_M
-    plan = shapely.box(b[:, 0] - e, b[:, 1] - e, b[:, 3] + e, b[:, 4] + e)
-    one = list(range(len(mine)))
-    for i, j in shapely.STRtree(plan).query(plan, predicate="intersects").T.tolist():
-        if i < j and b[i, 2] <= b[j, 5] + _TOUCH_M and b[j, 2] <= b[i, 5] + _TOUCH_M:
-            one[find_root(one, i)] = find_root(one, j)
-    root = np.array([find_root(one, i) for i in range(len(mine))])
-    body = {i: set(root[np.searchsorted(mine, ps)].tolist()) for i, ps in on.items()}
-    ext = {r: float(max(np.ptp(b[root == r][:, [0, 3]]), np.ptp(b[root == r][:, [1, 4]])))
-           for rs in body.values() for r in rs}
-    main = max(ext, key=lambda r: (ext[r], -r))
-    house, out = shapely.union_all(plan[root == main]), []
-    for i in sorted(on):
-        wide = max(ext[r] for r in body[i])
-        if main not in body[i] and wide < _LOOSE_M:
-            at = b[np.searchsorted(mine, on[i])]
-            far = shapely.distance(shapely.union_all(plan[np.isin(root, list(body[i]))]), house)
-            out.append((i, (*(0.5 * (at[0, :2] + at[0, 3:5])).tolist(), float(at[:, 2].min()),
-                            wide, float(far))))
+            on_it = out.setdefault(k, {})
+            on_it[int(isle[n])] = on_it.get(int(isle[n]), 0.0) + m2
     return out
 
 
@@ -897,7 +856,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         rides = _ask(pool, pack, _touch_task, {
             k: v for k, v in parts.near(rider, _TOUCH_M).items()
             if any(pack.fixed[q] and not stands[q] for q in k)}, z, "authored ground: riders")
-        feet, clear = _stands(pool, pack, parts, z, own, isle)
+        feet = _stands(pool, pack, parts, z, own, isle)
     ties = [Tie(a, b, "touch", v[1][:2], v[1][2], v[0]) for (a, b), v in met.items()]
     ties += [Tie(a, b, "fit", v[4], float(z[a]), float(v[3])) for a, b in fits
              for v in [votes[(a, b)]] if (a, b) not in met]
@@ -919,7 +878,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
                float("nan"), False, float(pack.over[k]), "unknown", -1)
         for k in sorted(asked[np.isnan(z[asked])], key=lambda k: -pack.size[k])
         for d, r, f, lat, lon, xy in [pack.rows[k]]))
-    return ground, _said(ground, len(isles), feet, clear, loops, pack, stiff, spans,
+    return ground, _said(ground, len(isles), feet, loops, pack, stiff, spans,
                          (t1 - t0, time.perf_counter() - t1))
 
 
@@ -1176,7 +1135,7 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
                        ties=tuple(ties)), ties
 
 
-def _said(ground: Ground, isles: int, feet, clear, loops, pack: _Pack, stiff,
+def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
           spans, took) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
     kinds: dict[str, int] = {}
@@ -1200,11 +1159,6 @@ def _said(ground: Ground, isles: int, feet, clear, loops, pack: _Pack, stiff,
                "ends: " + "; ".join(f"{pack.rows[k][2][0]} at {pack.rows[k][3]:.6f},"
                                     f"{pack.rows[k][4]:.6f}" for k in sorted(spans)),)
               if spans else ()),
-            *(f"authored_item_joins_nothing: {pack.rows[k][2][0]} at {pack.rows[k][3]:.6f},"
-              f"{pack.rows[k][4]:.6f} keeps an item {wide:.1f} m wide {far:.0f} m from it, on "
-              f"other ground: {x - pack.xy[k][0]:+.0f} m east, {y - pack.xy[k][1]:+.0f} m north "
-              f"of its origin, its foot at {low:.2f}"
-              for k, x, y, low, wide, far in clear),
             *((f"authored_link_stiff: {len(stiff)} low model(s) with moving parts cannot be bent "
                f"and stand as one: {stiff[:8]}",) if stiff else ()),
             *(f"authored_height_disputed: {pack.rows[a][2][0]} and {pack.rows[b][2][0]} at "

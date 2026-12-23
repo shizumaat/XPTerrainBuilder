@@ -281,20 +281,6 @@ def test_one_model_on_two_islands_makes_one_group(tmp_path):
     assert {s.structure for s in got.ground()} == {0} and groups(got) == [0]
 
 
-@pytest.mark.parametrize("more, one", [
-    ([], False),                                                # clear of its hall
-    ([(19, 9, 71, 11, 6.0), (19, 9, 71, 11, 5.5)], True),       # a walkway from it to the hall
-    ([(80, 0, 90, 10, 6.0, "walls"), (80, 0, 90, 10, 3.5)], True)])         # a house of its own
-def test_a_post_of_a_hall_on_the_next_ones_ground_joins_nothing(tmp_path, more, one):
-    """KDFW, 32.90574,-97.06189: four posts of the maintenance hangars' file stand
-    on the next hangars' pad, 39 m off."""
-    posts = [(70, 8, 71, 12, 6.0, "walls"), (74, 8, 75, 12, 6.0, "walls")]
-    got, lines, _t = world(tmp_path, [("hall", 10, 10, 100.0, True)], hall=HALL + posts + more)
-    assert (len({s.structure for s in got.ground()}) == 1) is one
-    assert any("authored_item_joins_nothing" in ln for ln in lines) is not one
-    assert [p.group for p in got.placed] == [got.ground()[0].structure]
-
-
 def test_a_loose_item_rides_what_carries_it(tmp_path):
     """A lamp on the hall's roof and one on his ground beside it: each moves
     with what it stands on, and joins nothing."""

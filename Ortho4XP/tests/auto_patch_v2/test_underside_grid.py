@@ -299,3 +299,18 @@ def test_a_group_with_no_height_of_his_found_off_his_level_beside_it_has_a_pad_a
         assert [p["clash"] for p in with_pads(g, got, Dem()).pads] == [0.0] * len(got)
     assert level == {100.1: {(100.0, 1): 2, (106.0, 1): 2, (None, 0): 1},
                      104.7: {(104.7, 2): 1, (100.0, 1): 1, (106.0, 1): 2, (None, 0): 1}}
+
+
+@pytest.mark.parametrize("sunk, east, want", [(2.0, True, (100.0, 100.45, 100.9)),
+                                              (0.5, True, (101.0,) * 3),
+                                              (2.0, False, (101.0,) * 3)])
+def test_a_pad_between_his_ramp_and_his_level_runs_from_one_to_the_other(sunk, east, want):
+    """KPHX 33.431547,-112.036431: a track's pad 1.1 m over the top of his ramp
+    to it was a step in the rail; under a model with no depth, or with nothing
+    of his on its other side, it stays level."""
+    from auto_patch_v2.airport.underside_grid import _between
+    ground = his(_box(0, 0, 10, 10, 97.0, 100.0), *[_box(60, 0, 80, 10, 100.9)][:east]).ground()
+    xy = np.array([(10, 5), (35, 5), (60, 5)], float)
+    got = _between((ground, shapely.STRtree([s.polygon for s in ground])), 7, xy,
+                   shapely.box(10, 0, 60, 10), 101.0, sunk)
+    assert got == pytest.approx(want, abs=0.02)

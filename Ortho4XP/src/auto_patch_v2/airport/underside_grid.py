@@ -43,6 +43,8 @@ _SLICE_M = 0.25
 _LEVEL = 0.35
 #: the least points of a seam with the author's ground that say a level
 _SEAM_POINTS = 12
+#: two points this near are one (m)
+_SAME_M = 0.1
 #: a slice of the map smaller than this holds no ground down (m2)
 _SPECK_M2 = 4.0
 #: an underside this far over the survey (m) asks nothing of ground that is
@@ -69,6 +71,8 @@ class Area(_t.NamedTuple):
     structure: int = 0
     #: of that contact: the share that agrees, its points, his lowest, highest
     contact: tuple = ()
+    #: how far under the level every model on it reaches there (m)
+    sunk: float = 0.0
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
@@ -144,9 +148,13 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         if k <= n and len(known):
             h, whose = map(float, held[np.bincount(of[known]).argmax()])
             at = round(h, 3), int(whose), at[2] or (1.0, len(known), h, h)
+        there = mine[lab[i[mine], j[mine]] == k] if k <= n else mine[:0]
+        foot = np.zeros(len(origins))
+        np.minimum.at(foot, of[there], pts[there, 2])
         out.append(Area(_plan(here, corner), origins[home == k], tuple(
             (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
-            for m in [step == h]), *at))
+            for m in [step == h]), *at, sunk=-float(foot[home == k].max(initial=-np.inf))
+            if len(there) else 0.0))
     return tuple(out)
 
 
@@ -311,7 +319,8 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     origin off its pad is given a disc of it, never inside another pad.  Each
     pad's record is :attr:`Ground.pads`."""
     n = max((s.n for s in ground.shapes), default=-1)
-    his = set(ground.moving())
+    his, shaped = set(ground.moving()), [s for s in ground.ground() if s.z]
+    level_of = shaped, shapely.STRtree([s.polygon for s in shaped])
     keep = sorted((k for k, a in enumerate(areas)
                    if len(a.origins) and (a.level is not None or a.stands.area >= LEAST_M2)),
                   key=lambda k: -areas[k].stands.area)
@@ -329,7 +338,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
             continue
         of = a.structure if a.level is not None else _NONE
 
-        def add(kind: str, q, h: "float | None", of: int = of) -> list[int]:
+        def add(kind: str, q, h: "float | None", of: int = of, sunk: float = a.sunk) -> list[int]:
             nonlocal n
             out = []
             # (a court of a pad at a level may be another pad's ground)
@@ -338,7 +347,9 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                 pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
                 n += 1
                 out.append(n)
-                new.append(Shape(kind, of, n, pts, () if h is None else (h,) * len(pts),
+                new.append(Shape(kind, of, n, pts, () if h is None else
+                                 _between(level_of, of, np.array(pts), p, h, sunk)
+                                 if kind == "pad" else (h,) * len(pts),
                                  (h,) * len(pts) if kind == "deck" else (), derived=kind == "deck"))
             return out
         if k in keep:
@@ -381,6 +392,29 @@ def _discs(a: Area, k: int, keep: list, plans, laid) -> tuple:
     inside = shapely.contains_xy(them, *off.T) if len(off) else np.zeros(0, bool)
     mine = shapely.difference(shapely.union_all(disc[~inside]), them)
     return shapely.union_all([a.stands, mine]), mine, inside
+
+
+def _between(his: tuple, of: int, xy: np.ndarray, plan, level: float,
+             sunk: float) -> tuple[float, ...]:
+    """The heights of a pad of ours at the corners ``xy``: its ``level``; but where
+    it lies between two grounds of his of its structure and one is lower, by less
+    than the models on it reach down (``sunk``), it runs from the one to the other
+    (MEASURED KPHX 33.431547,-112.036431: a track's pad stood 1.1 m over the top of
+    his ramp to it, a step in the rail)."""
+    ends = []
+    for s in (his[0][int(i)] for i in his[1].query(plan, predicate="dwithin", distance=CELL_M)):
+        if s.structure == of:
+            touch = plan.exterior.intersection(s.polygon.buffer(CELL_M))
+            top = float(s.at(shapely.get_coordinates(touch)).max(initial=-np.inf))
+            if touch.length > 2.0 * CELL_M and level - top <= sunk:
+                ends.append((s, top))
+    if len(ends) < 2 or min(top for _s, top in ends) >= level - ON_LEVEL_M:
+        return (level,) * len(xy)
+    to = [shapely.shortest_line(shapely.points(xy), s.polygon) for s, _top in ends]
+    near = 1.0 / np.maximum([shapely.length(q) for q in to], _SAME_M)
+    z = np.array([s.at(shapely.get_coordinates(q)[1::2])
+                  for (s, _top), q in zip(ends, to, strict=True)])
+    return tuple(np.minimum((near * z).sum(0) / near.sum(0), level).round(3).tolist())
 
 
 def _clashes(new: list[Shape], pads: list[dict]) -> None:

@@ -997,7 +997,9 @@ def read_apt(icao: str, xplane_root: str, law: Law,
     frame = Frame(icao, (lat0, lon0), identity_dp(law),
                   input_quantum_m=_entry_quantum(law))
     # the taxiway sizes from evidence (owner RULINGS 2026-12-23l)
-    apt = _borrow.taxi_sizes(apt, sel.apt_dat_path, xplane_root, frame)
+    apt = _borrow.taxi_sizes(
+        apt, sel.apt_dat_path, xplane_root, frame,
+        lambda: _authored.taxi_size_sources(os.path.dirname(os.path.dirname(sel.apt_dat_path))))
     bres = _borrow.compose(sel.borrow, icao, apt)
     return sel, block, bres.airport, bres, frame
 

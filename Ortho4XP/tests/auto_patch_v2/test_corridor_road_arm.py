@@ -229,3 +229,18 @@ def test_a_road_beside_wide_pavement_is_not_its_road():
         page = unary_union([box(0.0, 0.0, width, 300.0),
                             box(0.0, 300.0, 200.0, 400.0)])
         assert len(road_arms(page, [], [road], rules)) == n, width
+
+
+def test_a_mapped_parking_position_is_a_stand_no_road_holds():
+    """KPHX 33.42597, -112.01154: a hangar's stand is mapped, the pack gives
+    it no startup; its apron read as the service road beside it."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.classify.gap_stands import holds_stand, startup_tree
+    way = NS(points=((0.0, 0.0), (20.0, 0.0)), tags={"aeroway": "parking_position"})
+    lane = NS(points=((0.0, 50.0), (20.0, 50.0)), tags={"aeroway": "taxilane"})
+    ap = NS(startups=(), osm_ways=(way, lane), pack=None)
+    apron = box(0.0, -10.0, 20.0, 60.0)
+    assert holds_stand(apron, startup_tree(ap, mapped=True))
+    assert not holds_stand(box(0.0, 40.0, 20.0, 60.0), startup_tree(ap, mapped=True))
+    assert startup_tree(ap) is None          # (what names an apron stays the pack's)

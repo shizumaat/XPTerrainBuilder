@@ -348,6 +348,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     pav_tree = STRtree([g for _i, g in ev.pavement_polys])
     pav_of = dict(ev.pavement_polys)
     start_tree = startup_tree(airport)     # 1300 startups + helipads (#2324)
+    stand_tree = startup_tree(airport, mapped=True)     # what a road never holds
     scored: list[tuple[Polygon, str, str, str | None, dict, bool]] = []
     through = _through_routes(ev, rules) if prox is not None else []
     corridors = _route_corridors(through, ev, rules) if prox is not None else None
@@ -760,13 +761,13 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         # read against the free-road width, not the 12 m cap (`_road_wide`)
         if is_neck and (neck_ev.get("neck_kind") == "arm"
                         or neck_ev.get("corridor_road_arm")) and not taxi \
-                and not _holds_startup(face, start_tree) and \
+                and not _holds_startup(face, stand_tree) and \
                 _road_wide(neck_ev, rules):
             role = "service_road"
             evid = dict(evid, arm_road=1.0)
             stats["arm_roads"] = stats.get("arm_roads", 0) + 1
         elif role == "junction" and not taxi and not _holds_startup(
-                face, start_tree) and _carries_public_road(face, public_tree, route_tree, rules):
+                face, stand_tree) and _carries_public_road(face, public_tree, route_tree, rules):
             # a public road is one whatever its width: a toll plaza (KDFW
             # 32.86628, -97.04004: 12 lanes, 907 m from a taxi route)
             role = "service_road"
@@ -865,7 +866,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                     rules.junction.route_territory_half_width_m)
             # (a stand lane is no through route: what it runs on is no road)
             keep, roads = road_beyond_routes(
-                face, territory, rules, lambda p: _holds_startup(p, start_tree) or bool(
+                face, territory, rules, lambda p: _holds_startup(p, stand_tree) or bool(
                     _touching(p, taxi_tree, taxi_parts, rules)), not neck)
             if roads:
                 stats["neck_roads"] = stats.get("neck_roads", 0) + len(roads)

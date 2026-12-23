@@ -344,6 +344,9 @@ def build_evidence(airport: Airport, rules: Rules,
                 clear.append((p.id, poly))
             continue
         (dsf_raw if p.id.startswith("dsf:") else apt_pav).append((p.id, poly))
+    clear += [(f"osm:{w.id}", g) for w in airport.osm_ways
+              if w.closed and w.tags.get("aeroway") == "apron" and len(w.points) > 3
+              and (g := polygon_from(w.points, ())) is not None]
     apt_pav += _clear_pavements(clear, airport, unary_union([g for _i, g in apt_pav]), rules)
     # RULINGS 2026-10-20ak / 20ax (#1158): pavement never crosses a pack
     # retaining wall — cut at the wall, each side its own shape
@@ -498,12 +501,13 @@ def _osm_roads(airport: Airport, truck_chains: list[Chain], pavement_union,
 
 def _clear_pavements(clear: list[tuple[str, Polygon]], airport: Airport, graded_union,
                      rules: Rules) -> list[tuple[str, Polygon]]:
-    """What the TRANSPARENT pages (``clear``) aircraft use add to the graded
-    pavement: an author draws a page clear where the pack's own ground shows
-    the paving, so a part of one off the graded pavement that holds a stand, or
-    that a taxi route runs through (``[lot] min_road_fraction`` of its
-    half-perimeter, the share a page carries a road by), is pavement all the
-    same.  Any other part stays a drawing aid: a page may lie over the whole
+    """What the TRANSPARENT pages and the mapped aprons (``clear``) aircraft use
+    add to the graded pavement: an author draws a page clear, or none at all
+    (MEASURED KPHX 33.4337, -112.0254: 3 stands on mapped asphalt), where the
+    pack's own ground shows the paving, so a part of one off the graded
+    pavement that holds a stand, or that a taxi route runs through (``[lot]
+    min_road_fraction`` of its half-perimeter, the share a page carries a road
+    by), is pavement all the same.  Any other part stays a drawing aid: a page may lie over the whole
     field, its grass too (MEASURED KMRY ``pav3156``)."""
     if not clear:
         return []

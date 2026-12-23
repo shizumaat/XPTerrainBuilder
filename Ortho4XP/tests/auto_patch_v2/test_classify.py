@@ -3,12 +3,13 @@ airport exercises every verdict; the CYXY fixture's cells are registered
 roles with the evidence recorded."""
 from __future__ import annotations
 
+import dataclasses
 import math
 from pathlib import Path
 
 import pytest
 import shapely
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from auto_patch_v2.airport.dem import DemSampler
 from auto_patch_v2.airport.load import load
@@ -18,7 +19,7 @@ from auto_patch_v2.classify.evidence import chains_from_edges
 from auto_patch_v2.classify.roles import TAXI_FAMILY
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import (Airport, Building, GroundRoute,
-                                         Pavement, Runway, RunwayEnd,
+                                         OsmWay, Pavement, Runway, RunwayEnd,
                                          SceneryPack, Startup, Surface,
                                          TaxiEdge, TaxiNode)
 from auto_patch_v2.model.frame import Frame
@@ -160,6 +161,25 @@ def test_synthetic_no_terminal_keeps_islands_airside(law):
     assert all(c.evidence.get("q3_taxiway") == 1.0 and c.code_letter == "F" for c in isl)
     assert not any(r == "groundside_pavement" for r, _ in roles)
     assert cl.stats["terminal_present"] == 0.0
+
+
+@pytest.mark.parametrize("used", [True, False])
+@pytest.mark.parametrize("drawn", ["page", "map"])
+def test_a_clear_apron_page_aircraft_use_is_pavement(law, used, drawn):
+    """KPHX's southwest ramp: 68,063 m2 the author drew TRANSPARENT (15), and
+    a hold bay only the map draws, were no pavement (RULINGS 2026-12-23n)."""
+    ring = _rect(300.0, 520.0, 700.0, 700.0)
+    ap = _synthetic(gate=True)
+    ap = dataclasses.replace(
+        ap, startups=ap.startups + ((Startup("Stand 2", (400.0, 600.0), 0.0, "tie_down"),)
+                                    if used else ()),
+        pavements=ap.pavements + ((Pavement("ramp", Surface.TRANSPARENT, ring, ()),)
+                                  if drawn == "page" else ()),
+        osm_ways=() if drawn == "page" else (
+            OsmWay(7, "airport", ring + ring[:1], True, {"aeroway": "apron"}),))
+    cells = [c for c in classify(ap, law).cells
+             if Polygon(c.ring, c.holes).contains(Point(450.0, 620.0))]
+    assert [c.side for c in cells] == (["airside"] if used else [])
 
 
 def test_chains_split_at_junctions_and_runway_contacts():

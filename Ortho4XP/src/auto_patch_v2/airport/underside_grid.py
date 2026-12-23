@@ -29,8 +29,8 @@ from ..geom.ramp_grade import grade_envelope
 from ..law.tables import role_cap, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
-from .dsf_rows import placement_rows
 from .deck_signature import is_bridge_way
+from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
 from .road_ways import road_ways
 

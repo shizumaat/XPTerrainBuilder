@@ -57,6 +57,9 @@ EASE_M = 15.0
 EASE_GRADE = 0.25
 #: ... and from the raster at the box's edge over this.
 EDGE_EASE_M = 60.0
+#: The slopes the ground is SHADED by are smoothed over this; its heights
+#: are not.
+SHADE_M = 3.0
 #: One cell of the curvature weight map, in degrees.
 CELL = 0.001
 #: The curvature weight inside a fitted box.
@@ -507,17 +510,23 @@ def _to_target(box, xy, height, taken):
 def apply_heights(boxes, vertices, taken):
     """Give the mesh step's flat six-per-vertex array the fitted heights and
     slopes, the corners of the ``taken`` triangles (pavement, roads, water)
-    excepted; returns how many vertices."""
+    excepted; returns how many vertices.
+
+    A slope read between neighbouring lattice points is finer than the
+    triangles that carry it, and every one of them shows as a crease."""
+    from scipy.ndimage import gaussian_filter
+
     table = vertices.reshape(-1, 6)
     given = 0
     for box in boxes:
         inside = _to_target(box, table[:, :2], table[:, 2], taken)
         (col, row) = box.cells(table[inside, :2])
-        east = (_bilinear(box.target, col + 1, row)
-                - _bilinear(box.target, col - 1, row)) / (
+        shade = gaussian_filter(box.target, SHADE_M / LATTICE_M)
+        east = (_bilinear(shade, col + 1, row)
+                - _bilinear(shade, col - 1, row)) / (
                     2 * box.step[0] * box.scale[0])
-        north = (_bilinear(box.target, col, row - 1)
-                 - _bilinear(box.target, col, row + 1)) / (
+        north = (_bilinear(shade, col, row - 1)
+                 - _bilinear(shade, col, row + 1)) / (
                      2 * box.step[1] * box.scale[1])
         size = numpy.sqrt(1.0 + east ** 2 + north ** 2)
         table[inside, 3] = -east / size

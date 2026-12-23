@@ -64,7 +64,7 @@ from .precedence import view
 from .runway_chord import dem_degraded
 from .taxi_trend_cap import (capped_chain, ceiled, held_by_contacts, low_hold_spans,
                              lowered_within_budget)
-from ..geom.trend import shift_through, trend_of
+from ..geom.trend import TREND_DP, dem_many, shift_through, trend_of
 from ..law import Law
 from ..law.tables import is_value_role, role_cap, taxi_half_width_m
 from ..model.airport import Airport
@@ -462,10 +462,9 @@ def _taxi_ground(pm: PlanarMap, law: Law, airport: Airport,
     disc = np.array([(a, b) for a in k for b in k if a * a + b * b <= 1.0])
     idx = np.flatnonzero(keep)
     pts = (xy[idx][:, None, :] + half[idx][:, None, None] * disc[None]).reshape(-1, 2)
-    from .apron_trend import _dem_many
-    z = _dem_many(airport, pts[:, 0], pts[:, 1])
+    z = dem_many(airport.dem, pts[:, 0], pts[:, 1])
     mean = z.reshape(len(idx), len(disc)).mean(axis=1)
-    out = {cand[int(i)]: float(m) for i, m in zip(idx, mean, strict=True)
+    out = {cand[int(i)]: round(float(m), TREND_DP) for i, m in zip(idx, mean, strict=True)
            if np.isfinite(m)}
     if report is not None:
         report.update(ground_vertices=len(out))

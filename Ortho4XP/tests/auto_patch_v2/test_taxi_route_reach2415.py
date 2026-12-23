@@ -76,3 +76,16 @@ def test_an_island_a_road_crosses_is_airside_where_taxiways_run_round_it():
                  ["groundside_pavement", "q", island, None, {}, "lot"]]
         airside_edge_flip(final, [], LAW, RULES, ways=across)
         assert (final[1][0] == "junction") is (round_it is ring)
+
+
+@pytest.mark.parametrize("depth, airside", [(300.0, False), (30.0, True)])
+def test_a_yard_on_a_little_apron_edge_beside_a_taxiway_is_groundside(depth, airside):
+    """KDFW ``pav1095``, a truck yard on 154 m of apron and a taxiway's edge;
+    KPHX ``pav227``, the fire station's apron, has the airside round it."""
+    final = [["secondary_parallel", "p", box(0, 0, 200, 100), "E", {}, "corridor"],
+             ["apron", "a", box(200, 0, 240, 100), None, {}, "apron"],
+             ["groundside_pavement", "yard", box(0, 100, 240, 100 + depth), None,
+              {"kind": "lot", "source_class": "lot"}, "lot"]]
+    road = [LineString([(120, 80), (120, 100 + depth)])]
+    airside_edge_flip(final, [], LAW, RULES, ways=road)
+    assert (final[2][0] == "junction") is airside

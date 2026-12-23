@@ -517,6 +517,15 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # to a deck's pavement -- the census's ``deck_floor_pinch`` rows
     from ..verify.deck_pinch import pinch_records
     pub["deck_floor_pinch"] = pinch_records(pm, law, cs.rows(), airport.frame.transformers()[1])
+    # SEATING-CONTRACT C9 and rail grade: read on the solved surface
+    from ..verify.way_step import rail_grade, way_steps
+    pub["way_step"] = way_steps(pm, sol.z, airport, law)
+    pub["rail_grade"] = rail_grade(pm, sol.z, airport, law)
+    for _k in ("road", "rail"):
+        _at = [r for r in pub["way_step"] if r["kind"] == _k]
+        out(f"[{icao}] C9 {_k} steps: {len(_at)} place(s)" + "".join(
+            f"; {r['over_m'] + 0.05:.2f} m at {r['lat']:.6f},{r['lon']:.6f}" for r in _at[:10]))
+    out(f"[{icao}] rail as one track: {pub['rail_grade']}")
     # THE TERRAIN EDGE (owner RULINGS 2026-09-10b/10c, spec §19.3 C12):
     # the edge segments published as open ways over the vertices they
     # already run through — the owner's KML read of where ground ends

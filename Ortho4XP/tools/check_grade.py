@@ -7961,6 +7961,7 @@ from check_grade_lib.families import deck_end_flush as _fam_deck_end_flush  # no
 from check_grade_lib.families import pack_bridge_under_deck as _fam_pack_bridge  # noqa: E402,I001
 from check_grade_lib.families import deck_floor_pinch as _fam_deck_pinch  # noqa: E402,I001
 from check_grade_lib.families import wall_face_step as _fam_wall_face  # noqa: E402,I001
+from check_grade_lib.families import way_step as _fam_way_step  # noqa: E402,I001
 
 
 #: §37 (11) (5): the ``out_of_scope`` stamp of a ``sea_wall`` row.  The
@@ -11359,6 +11360,7 @@ LAW_FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     *_fam_deck_end_flush.LAW_FAMILY_ROWS,
     *_fam_pack_bridge.LAW_FAMILY_ROWS,
     *_fam_deck_pinch.LAW_FAMILY_ROWS,
+    *_fam_way_step.LAW_FAMILY_ROWS,
     *_fam_wall_face.LAW_FAMILY_ROWS,
     # §37 (11) (5) THE SEA WALL (owner RULINGS 2026-09-15f item 2): the
     # emitted edges standing ON the declared shore, named with their
@@ -13008,6 +13010,7 @@ def run_checks(
     authored_ground: Optional[dict] = None,
     pack_bridge_under_deck: Optional[list] = None,
     deck_floor_pinch: Optional[list] = None,
+    way_step: Optional[list] = None,
     wall_lines: Optional[list] = None,
     ground_envelope: Optional[list] = None,
     crown_centerline_ll: Optional[list] = None,
@@ -13560,6 +13563,10 @@ def run_checks(
     _pv("TRENCH FLOOR pinched to a DECK (#2239: a floor vertex that is airside or "
         "carries the deck's end-edge weld holds the floor at the deck)", pinch, top_n)
     within = within + pinch
+
+    steps_on_ways = _fam("way_step", _fam_way_step.check_way_step(way_step))
+    _pv("STEP ALONG A ROAD OR A RAIL (SEATING-CONTRACT C9, bar 0)", steps_on_ways, top_n)
+    within = within + steps_on_ways
 
     _rims = open_features.get("structure_rim", [])
     walls = _fam("wall_face_step", _fam_wall_face.check_wall_face_step(

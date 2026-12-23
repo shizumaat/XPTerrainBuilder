@@ -97,8 +97,13 @@ def _reduce(pm: PlanarMap, cs: ConstraintSet, fixed_dem: _t.Mapping[int, float],
     one-way coupling the staged solve exists to make exact).  A ``Pin``
     outranks it: a pin's value is the law's own."""
     red = _Reduction(len(pm.vertices))
+    held = {int(v): float(z) for v, z in (fixed or {}).items()}
     for f in cs.flats:
-        g = f.group
+        # THE LOCK OUTRANKS A FLAT (docs/SEATING-CONTRACT.md, order 4): members
+        # an earlier stage left at another level than the group's first keep
+        # it; one class would give them all the first one's
+        at = next((held[v] for v in f.group if v in held), None)
+        g = [v for v in f.group if abs(held.get(v, at or 0.0) - (at or 0.0)) <= 1e-3]
         for v in g[1:]:
             red.union(g[0], v)
     for v, z in fixed_dem.items():

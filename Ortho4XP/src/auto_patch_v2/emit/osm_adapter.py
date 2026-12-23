@@ -125,6 +125,9 @@ SIDECAR_KEYS: tuple[str, ...] = (
     # RULINGS 2026-11-27a (6): trench floor vertices pinched to a deck's
     # pavement -- EVIDENCE for the ``deck_floor_pinch`` census family
     "deck_floor_pinch",
+    # SEATING-CONTRACT C9: the places a mapped road or rail steps -- EVIDENCE
+    # for the ``way_step`` census family -- and each rail's grade as one track
+    "way_step", "rail_grade",
     # RULINGS 2026-11-20a (1): the pack placements left under a generated
     # deck after the one decision -- LAW INPUT for ``pack_bridge_under_deck``
     "pack_bridge_under_deck",

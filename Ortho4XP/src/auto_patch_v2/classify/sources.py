@@ -51,7 +51,7 @@ from shapely.geometry import LineString, MultiLineString, Point, Polygon
 from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
-from ..airport.deck_signature import is_bridge_way
+from ..airport.road_ways import road_ways
 from ..model.airport import Airport
 from ..model.helipad import helipad_rings, is_helipad_ref
 from .evidence import Evidence, apron_named, is_library_path, polygon_parts, taxi_name_match
@@ -233,11 +233,7 @@ def _rail_lines(airport: Airport, rules: Rules) -> list[LineString]:
     """The AT-GRADE mapped railways (``osm_roads.railways``): a bridge
     passes OVER the page and a tunnel UNDER it, so neither is evidence of
     what the page itself carries."""
-    admitted = rules.osm_roads.railways
-    return [LineString(w.points) for w in airport.osm_ways
-            if w.tags.get("railway") in admitted and len(w.points) >= 2
-            and not is_bridge_way(w.tags)
-            and w.tags.get("tunnel", "no") == "no"]
+    return [ln for _w, ln in road_ways(airport.osm_ways, rules.osm_roads.railways)]
 
 
 def _helipad_polys(airport: Airport) -> list[Polygon]:

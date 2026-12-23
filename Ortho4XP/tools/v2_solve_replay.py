@@ -3410,13 +3410,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         from auto_patch_v2.constraints.road_ramp import reach_seed_rewrite
 
         def _rewrite(lv):
-            lv1, bands, pref = dict(lv), [], {}
-            try:
-                from auto_patch_v2.constraints.door_pad import blend_release
-                _door, bands, pref = blend_release(pm, law, airport, lv, cs)
-                print(f"[{icao}] door-pad blend release: {_door}")
-            except ImportError:                   # a tree that predates it
-                pass
+            lv1, _lot_z = dict(lv), {}
             cs2, rep2 = reach_seed_rewrite(pm, law, cs, lv1)
             try:
                 from auto_patch_v2.constraints.deck_floor_follow import floor_follow_rewrite
@@ -3452,8 +3446,6 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                 print(f"[{icao}] walled apron (RULINGS 2026-12-09n): {rep2[_wa.REPORT_KEY]}")
             except ImportError:                   # a tree that predates it
                 pass
-            if bands:
-                cs2 = _dc.replace(cs2, bands=(*cs2.bands, *bands))
             try:
                 # RULINGS 2026-12-12a-n: the build's connected pavement
                 from auto_patch_v2.pipeline import connected_pavement as _cp
@@ -3462,10 +3454,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                     (rep2.get("group_seat") or {}).get("seats") or (),
                     lambda m: print(f"[{icao}] {m}"))
                 rep2["stage2_follow"] = rep2[_cp.REPORT_KEY].pop("followers")
-                pref = {**_lot_z, **pref}
             except ImportError:                   # a tree that predates it
                 pass
-            rep2["preferred_z"] = pref
+            rep2["preferred_z"] = _lot_z
             _stage2["cs"] = cs2
             return cs2, rep2
         _kw["stage2_rewrite"] = _rewrite
@@ -3553,8 +3544,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                      else rep.hard_conflict)
     try:                                   # #798 round 3 (D3): the build's own line
         from auto_patch_v2.constraints.door_pad import door_line_failures
-        for _line in door_line_failures(hard_conflict, float(getattr(
-                law.tables.structures.placement, "door_airside_give_m", 0.0))):
+        for _line in door_line_failures(hard_conflict):
             print(f"[{icao}] {_line}")
         from auto_patch_v2.pipeline.wide_place import pad_held_lines
         for _line in pad_held_lines(hard_conflict):
@@ -3563,6 +3553,10 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         pass
     if late_from is None and prob.get("stage1") is not None:
         print(f"[{icao}] stage 1 map (#100 (c)): {rep.stages.get('stage1_map')}")
+    if late_from is None:
+        from auto_patch_v2.solve.design_stage import lock_lines
+        for _line in lock_lines(rep, pm, airport.frame.transformers()[1]):
+            print(f"[{icao}] {_line}")
     if _tt2:
         print(f"[{icao}] taxi trend second pass (15i (3)): "
               f"{_tt2.get('extra_contacts', 0)} apron levels as contacts, "
@@ -3796,6 +3790,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                              "hold_report": _hold_report_now(pm_w),
                              # issue #1899: read by --rederive-from
                              "stage1_levels": _stage1_seen.get("levels"),
+                             # the levels stage 2 was given (the lock's): the
+                             # line above is the pass BEFORE its hold retarget
+                             "stage1_solved": dict(getattr(prob.get("stage1"), "solved", {})),
                              "stage1_taxi_trend_z": _stage1_seen.get("taxi_trend_z"),
                              # the generated decks' tops as published
                              # (RULINGS 2026-11-19s (1)): tools/deck_carve_bars

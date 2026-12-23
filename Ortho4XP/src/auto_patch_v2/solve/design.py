@@ -108,7 +108,7 @@ _LAG_OFF = 1.0e9
 # ── role / ruling readers: ``solve/design_roles`` (the 1,000-line file law) ──
 from .design_ground import ground_datum_vertices, ground_rim_vertices, ground_roles  # noqa: E402
 from .design_stage import stage_split  # noqa: E402  (re-export: the §20b split)
-from .design_stage import _groundside_minter, _welded_faces, stage_one_on  # noqa: E402
+from .design_stage import _groundside_minter, _welded_faces, lock_line, lock_moved, stage_one_on  # noqa: E402
 from .design_roles import (  # noqa: E402  (re-export)
     airside_stage_roles, airside_stage_vertices, conforming_rulings, groundside_pin_rulings, bend_roles, pavement_roles, bend_class, apron_roles, taxi_body_roles, datum_roles, one_way_rulings, foot_row_rulings, pad_flat_rulings, pad_level_rulings, hard_rulings, ruling_head, is_hard)
 
@@ -296,10 +296,20 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                                    cs.flats)
     seed_rep: dict = {}
     planar2 = planar
-    fixed2, free2, follow2 = levels, frozenset(), frozenset()
+    # THE LOCK (docs/SEATING-CONTRACT.md, order 4): what stage 1 decided on
+    # the airside is a constant of every later stage, its PINS (thresholds,
+    # touch points, bridge ends) too -- stage 2 releases a yielding pin of its
+    # own, never the value the airside was solved with
+    to, s1_cs, let = ((stage1.to_full, stage1.cs, {r["v_stage1"] for r in yielded1})
+                      if stage1 is not None else (int, cs, {r["v"] for r in yielded1}))
+    air = airside_stage_vertices(planar, law)
+    locked = {j: float(p.z) for p in s1_cs.pins if p.v not in drop and p.v not in let
+              and (j := to(p.v)) in air}
+    locked.update(levels)
+    fixed2, free2, follow2 = dict(locked), frozenset(), frozenset()
     if stage2_rewrite is not None:
         cs, seed_rep = stage2_rewrite(levels)
-        # #798 round 3: the airside give's stage-1 levels, STAGE 2's targets
+        # the lots' own levels, STAGE 2's targets (``pipeline/connected_pavement``)
         extra = seed_rep.pop("preferred_z", None)
         if extra:
             planar2 = _dc.replace(planar, preferred_z={**planar.preferred_z, **extra})
@@ -308,7 +318,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         # constants and carry no stage-1 hold row (below)
         free2 = frozenset(seed_rep.pop("stage2_free", None) or ())
         if free2:
-            fixed2 = {v: z for v, z in levels.items() if v not in free2}
+            fixed2 = {v: z for v, z in locked.items() if v not in free2}
         # RULINGS 2026-12-12k: a free pad its roads serve has no level of its own
         follow2 = frozenset(seed_rep.pop("stage2_follow", None) or ())
         # RULINGS 2026-11-19s (1): the airside vertices round a generated deck
@@ -405,6 +415,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.stages["stage0"] = first.bend(levels if stage1 is None else levels1)
     if stage1 is not None:
         rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
+    moved = lock_moved(locked, sol2.z)
+    rep2.stages["lock"] = {"moved": moved, "line": lock_line(locked, moved)}
     rep2.stages["stage1"]["hard_feasibility"] = publish_stages(rep1, rep2, pass1a=pass1a, law=law)
     rep2.hard_conflict = shipped_conflicts(rep1, rep2)
     # THE HARD SET IS THE COMBINATION (§20b's census table): an airside hard

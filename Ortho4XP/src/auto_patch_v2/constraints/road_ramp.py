@@ -18,7 +18,6 @@ import dataclasses as _dc
 import math
 import typing as _t
 
-from ..airport.wall_sides import ON_GROUND
 from ..geom import exact
 from ..geom.ramp_grade import built_grade, grade_envelope, least_grade
 from ..law import Law
@@ -26,6 +25,7 @@ from ..law.tables import family
 from ..model.airport import Airport
 from ..model.constraints import Band, ConstraintSet, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
+from ..model.wall_reach import ON_GROUND
 from .edge_floor import seat_pair
 from .mouth_back import road_climb
 from .public_road_release import contact_cap, steep_vertex_caps

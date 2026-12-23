@@ -52,10 +52,10 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, substring, unary_union
 
-from ..model.wall_reach import BEHIND_SHARE, wall_reach_m, wall_smear_m
+from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
-           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "ON_GROUND"]
+           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground"]
 
 
 @_dc.dataclass(frozen=True)
@@ -245,11 +245,6 @@ def wall_sides(airport, cfg, comps=None, top_of=None, foot_of=None
                                  None if kept is None or kept.is_empty else kept,
                                  getattr(w, "fill_drop_m", None)))
     return tuple(out)
-
-
-#: ``low_side`` of a wall read by :func:`sides_on_ground`: the ground on either
-#: side goes on to its face (``constraints/wall_zone.carried``)
-ON_GROUND = "ground"
 
 
 class SideGround(_t.NamedTuple):

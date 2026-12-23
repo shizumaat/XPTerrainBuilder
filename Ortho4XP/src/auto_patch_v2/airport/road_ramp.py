@@ -100,9 +100,9 @@ from ..model.frame import rotated_rectangle
 from ..model.grade_separation import crossing_vertices, far_keys, other_side, road_key
 from ..model.planar import PlanarMap, is_bank_ref, is_car_lot_ref, is_collar_ref, is_osm_ribbon_ref
 from ..model.platform import fill_levels, held_levels
+from ..model.wall_reach import ON_GROUND
 from .foot_lot import foot_vertices, lots_at_foot
 from .road_descent import STAND_M, climb, descend, envelope
-from .wall_sides import ON_GROUND
 
 __all__ = ["deck_refs", "contact_roles", "road_ramp_targets",
            "road_route_frame", "reach_contacts", "merge_routes",

@@ -60,7 +60,7 @@ from ..model.frame import Frame
 from . import apt_dat as _apt
 
 __all__ = ["BorrowDecision", "BorrowResult", "decide", "compose",
-           "yield_to_scenery", "taxi_sizes", "global_block", "find_global_block",
+           "yield_to_scenery", "taxi_sizes", "size_stamp", "global_block", "find_global_block",
            "BORROWED_SOURCE", "counts_as_pavement"]
 
 #: what a borrowed :class:`~..model.airport.Pavement` /
@@ -438,6 +438,19 @@ def taxi_sizes(apt: _apt.AptAirport, apt_path: str, xplane_root: str,
                 edges[need[j]] = _dc.replace(edges[need[j]], kind=f"taxiway_{letter}",
                                              size_source="global")
     return _dc.replace(apt, taxi_edges=tuple(edges))
+
+
+def size_stamp(xplane_root: str, icao: str, apt_path: str, was: str = "") -> str:
+    """What :func:`taxi_sizes` read of X-Plane's own version of ``icao``, as
+    ``<the files' dates>|<digest of its taxi rows>`` (no digest: it has none).
+    ``was``, a stamp of the same dates, stands unread."""
+    dates = ",".join(f"{os.path.getmtime(p):.0f}" for p in _apt.global_candidates(xplane_root)
+                     if os.path.isfile(p))
+    if was.partition("|")[0] == dates:
+        return was
+    rows = [ln for ln in find_global_block(xplane_root, icao, exclude=apt_path)[1] or ()
+            if ln.lstrip().startswith(("1201 ", "1202 "))]
+    return f"{dates}|{_apt.block_sha256(rows)[:16] if rows else ''}"
 
 
 # ── (2) the scenery stage (#1160, RULINGS 2026-10-20al (1)) ──────────────

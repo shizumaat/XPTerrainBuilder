@@ -43,8 +43,8 @@ from ..law import Law
 from ..law.reference_code import taxi_code_letter
 from .evidence import Chain
 
-__all__ = ["letter_chains", "letter_faces_by_neighbour", "section_cap_m", "shown_letter",
-           "strongest_letter"]
+__all__ = ["letter_chains", "letter_faces_by_neighbour", "section_cap_m",
+           "shown_letter", "strongest_letter"]
 
 _LETTERS = "ABCDEF"
 #: the letter sources, best witness first (``Chain.letter_source``)
@@ -95,11 +95,13 @@ def section_cap_m(law: Law | None) -> float:
     return _MAX_SECTION_FACTOR * float(widest)
 
 
-def shown_letter(law: Law | None, sections: _t.Iterable[float]) -> str | None:
-    """The letter a run of pavement cross-sections shows, or ``None`` where
-    every one is apron or junction."""
+def shown_letter(law: Law | None, line: LineString, pavement, runway=None) -> str | None:
+    """The letter the pavement's own width shows along ``line``, or ``None``
+    where every cross-section is apron or junction."""
     cap = section_cap_m(law)
-    secs = [w for w in sections if w < cap]
+    if cap <= 0.0 or pavement is None or pavement.is_empty:
+        return None
+    secs = [w for w in _sections(line, pavement, cap, runway) if w < cap]
     return taxi_code_letter(law, _lower_quartile(secs)) if secs else None
 
 
@@ -143,7 +145,6 @@ def letter_chains(chains: _t.Sequence[Chain], pavement, law: Law | None,
     letter source (``1202`` / ``global`` / ``continued`` / ``width`` /
     ``default``)."""
     counts = {"1202": 0, "global": 0, "continued": 0, "width": 0, "default": 0}
-    cap = section_cap_m(law)
     out: list[Chain] = []
     rw = shapely.prepared.prep(runway) if runway is not None and not runway.is_empty else None
     for c in _continued(list(chains), join_m):
@@ -151,9 +152,7 @@ def letter_chains(chains: _t.Sequence[Chain], pavement, law: Law | None,
             counts[c.letter_source] += 1
             out.append(c)
             continue
-        secs = _sections(c.line, pavement, cap, rw) if cap > 0.0 \
-            and pavement is not None and not pavement.is_empty else []
-        letter = shown_letter(law, secs)
+        letter = shown_letter(law, c.line, pavement, rw)
         if letter:
             counts["width"] += 1
             letter = min(letter, largest) if largest else letter

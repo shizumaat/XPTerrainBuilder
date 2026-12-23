@@ -282,7 +282,8 @@ def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
     build read no OSM root) and the CONTENT of the ways it read in the
     airport's box (``o4_osm_content``, ``osm_content.docs_content``;
     #2050), the digest of the authored ground's ``shifts``
-    (``o4_authored_shift``; omitted without them), and the hosting tile
+    (``o4_authored_shift``; omitted without them), what the taxiway sizes
+    read of X-Plane's own airport (``o4_taxi_sizes``), and the hosting tile
     build's ``header_extra`` freshness stamps."""
     header = {"o4_apt_dat": airport.pack.apt_dat_path,
               "o4_pack": airport.pack.name,
@@ -298,6 +299,8 @@ def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
     if shifts:
         from ..airport.authored_ground import shift_digest
         header["o4_authored_shift"] = shift_digest(shifts)
+    if stamp := getattr(airport.pack, "taxi_size_stamp", ""):
+        header["o4_taxi_sizes"] = stamp
     header.update(header_extra or {})
     return header
 

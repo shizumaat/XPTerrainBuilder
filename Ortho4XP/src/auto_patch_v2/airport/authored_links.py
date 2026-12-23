@@ -700,8 +700,7 @@ def _islands(ground: Ground, law) -> _Isles:
     for i, s in enumerate(own):
         at.setdefault(s.key, []).append(i)
     links = ground.links(law)
-    slack = {i: more for k in links if k["kind"] in ("ramp", "road strip") for i in at.get(
-        k["shape"], ()) if (more := k["cap"] - grade_of((own[i],))) > 0.001}
+    slack: dict[int, float] = {}
     beside = set()
 
     def meet(i: int, j: int) -> None:
@@ -849,7 +848,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         dem.z_many(*pack.foot_xy.T), float) if n else 0.0) < _STANDS_M
     # (he shaped none under the foot: what he placed the model over the ground at)
     over = np.where(np.isfinite(over) | pack.fixed, over, pack.foot + pack.over)
-    bodies, close = _bent(pack, z, stood, isles, feet, ties, _caps(pack, ties, law),
+    bodies, close = _bent(pack, z, stood, isles, feet, ties, {},
                           float(law.tables.structures.deck.shear_max_grade))
     group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, bodies, close)
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands,

@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -206,3 +207,25 @@ def test_hold_flight_stays_exclusive_while_holders_remove_the_file(store):
         thread.join(30)
     assert peak[0] == 1
     assert not os.path.exists(lock)
+
+
+def test_hold_flight_waits_out_a_lock_file_windows_is_removing(store, monkeypatch):
+    """Windows refuses to open a file removed a moment ago: the holder waits
+    and takes the lock, it does not run unlocked.  A refusal that lasts runs
+    the block unlocked, as before."""
+    lock, real, refused = str(store / "gone.lock"), SLOTS.try_os_lock, [3]
+
+    def opening(path):
+        if refused[0]:
+            refused[0] -= 1
+            raise PermissionError(13, "Permission denied", path)
+        return real(path)
+
+    monkeypatch.setattr(DOWNLOADS, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(DOWNLOADS.SLOTS, "try_os_lock", opening)
+    with DOWNLOADS.hold_flight(lock) as held:
+        assert held and refused[0] == 0 and os.path.exists(lock)
+    refused[0] = 10**6
+    monkeypatch.setattr(DOWNLOADS, "REMOVED_LOCK_SECONDS", 0.05)
+    with DOWNLOADS.hold_flight(str(store / "never.lock")) as held:
+        assert held and not os.path.exists(store / "never.lock")

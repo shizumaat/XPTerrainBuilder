@@ -74,6 +74,8 @@ TOTAL_CLASS = "download-total"
 
 #: How often a joiner looks for the file, the lock and Stop ...
 POLL_SECONDS = 0.25
+#: How long a refused open of a lock file may be Windows still removing it.
+REMOVED_LOCK_SECONDS = 2.0
 #: ... and how often it reads the flight's progress for its watcher.
 PROGRESS_SECONDS = 1.0
 #: Stop is checked between chunks: at 400 KB/s this is under a second.
@@ -335,10 +337,22 @@ def hold_flight(lock_path: str,
 
 def _hold_current(lock_path: str, stop, on_join=None):
     """:func:`_wait_for_flight` until the descriptor held is the file
-    the path names now (a holder that left removed the one it held)."""
+    the path names now (a holder that left removed the one it held).
+    Windows refuses to open a file removed a moment ago while a handle to
+    it is still closing: that refusal is waited out, not taken as a lock
+    file that cannot be opened at all."""
+    give_up = None
     while True:
-        flight = _wait_for_flight(lock_path, stop, on_join=on_join)
-        on_join = None
+        try:
+            flight = _wait_for_flight(lock_path, stop, on_join=on_join)
+        except PermissionError:
+            now = time.monotonic()
+            give_up = now + REMOVED_LOCK_SECONDS if give_up is None else give_up
+            if sys.platform != "win32" or now >= give_up:
+                raise
+            time.sleep(0.01)
+            continue
+        give_up = on_join = None
         if flight == STOPPED:
             return flight
         try:

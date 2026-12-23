@@ -428,6 +428,39 @@ def test_the_machine_memory_ledger_is_no_file_witness(tmp_path, monkeypatch):
     assert set(rec.record()) == {os.path.abspath(tmp_path / "input.txt")}
 
 
+def test_the_per_file_readings_are_no_file_witness_but_name_the_stage(tmp_path):
+    """The readings' file is rewritten at the end of the build that recorded
+    the stage, and by every airport of the pack folder: the next build still
+    hits.  A law value or reader code the readings are kept under misses."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.airport import file_readings as FR
+    law, store = _law(), tmp_path / "pack" / "o4_v2_file_skirt.cache"
+    store.parent.mkdir()
+    store.write_bytes(b"one")
+
+    def build(files):
+        fc = _cache(tmp_path, ToyAirport("TOYS", ToyDem()), law)
+        ap = fc.airport(ToyAirport("TOYS", ToyDem()))
+        common = fc.common_inputs(None, NS(files=files))
+        fc.window(True)
+        fc.run("classify", {**common, "airport": fc.airport_digest(ap)},
+               lambda lw: len(store.read_bytes()))
+        return fc.finish()["stages"]["classify"]["state"]
+
+    def files(law, **code):
+        return FR.FileReadings(str(store.parent), law, code={"skirt": "a", **code})
+
+    assert build(files(law)) == "miss"
+    store.write_bytes(b"another airport's readings")
+    assert build(files(law)) == "hit"
+    assert build(files(law, skirt="b")) == "miss"
+    st = law.tables.structures
+    other = _dc.replace(law, tables=_dc.replace(law.tables, structures=_dc.replace(
+        st, skirt=_dc.replace(st.skirt, min_depth_m=st.skirt.min_depth_m + 0.5))))
+    assert build(files(other)) == "miss"
+
+
 # ── #2205: a restart names its miss by an EARLIER build's record ─────────
 
 def _pass(fc, ap, cl_digest: str):

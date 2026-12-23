@@ -21,7 +21,11 @@ NOT RECORDED: code (``.py``, ``.pyc``, extension modules — a stage's code
 is its ``stage_code`` digest), the stage cache's own files (``o4_stage*``),
 the machine memory ledger (``O4_Machine_Memory``: machine state another
 build rewrites at any moment, read by this process's admission thread and
-no stage's input, #2205) and files opened for writing.  What a file
+no stage's input, #2205), the per-file readings (``o4_v2_file_*``: a memo of
+what a stage reads off the pack's files, rewritten at the end of the build
+that recorded it and by every other airport of the pack folder; the pack
+reading's name and ``FileReadings.names`` are in the stage's key instead) and
+files opened for writing.  What a file
 opened outside Python (a C library, a subprocess) reads is not seen; the
 DEM's rasters, the one such read the front half makes, are witnessed by
 their answers (``airport/dem_record``).
@@ -47,7 +51,8 @@ __all__ = ["FileRecorder", "confine_to_thread", "holds", "note"]
 
 _CODE = (".py", ".pyc", ".pyd", ".so", ".dylib", ".dll")
 #: the stage cache's own records and index (``airport/stage_cache``)
-_OWN = "o4_stage"
+#: and the per-file readings (``airport/file_readings``), both module doc
+_OWN = ("o4_stage", "o4_v2_file_")
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
 
 _LOCK = threading.Lock()

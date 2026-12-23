@@ -925,12 +925,12 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
 
 def way_profiles(pm, z, airport, law) -> _t.Iterator[tuple]:
     """``(kind, way, xy, z)`` along every mapped at-grade way
-    (``constraints/pad_road_reach.graded_ways``), ``z`` nan off the patch and
+    (``planar/grade_separation.graded_ways``), ``z`` nan off the patch and
     where the way runs on a road the pack draws over the ground."""
     import numpy as np
 
-    from ..constraints.pad_road_reach import graded_ways
     from ..geom.triangulate import surface_at
+    from ..planar.grade_separation import graded_ways
     ways = graded_ways(airport, law, getattr(pm, "authored_ground", None))
     if not ways:
         return

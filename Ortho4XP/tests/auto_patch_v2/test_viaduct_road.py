@@ -275,3 +275,14 @@ def test_the_runs_preselect_their_roads_by_box_and_answer_as_before(law):
     got = VR._runs(roads, deck, inside, law)
     want = _runs_as_it_stood(roads, deck, inside, law)
     assert got and [(r.wkb, *t) for r, *t in got] == [(r.wkb, *t) for r, *t in want]
+
+
+def test_a_road_whose_level_the_packs_ground_states_is_not_dug(law):
+    """docs/SEATING-CONTRACT.md, "Depth of a cut": the author's level first."""
+    from types import SimpleNamespace as NS
+    cells, polys = _cells()
+    ap = _Field(_ways())
+    ap.authored_ground = NS(ground=lambda: (NS(polygon=Polygon(
+        ((-50.0, -20.0), (50.0, -20.0), (50.0, 20.0), (-50.0, 20.0)))),))
+    groups, _notes, refused = viaduct_road_groups(ap, law, cells, polys)
+    assert groups == [] and len(refused) == 1 and "the pack's ground gives" in refused[0]

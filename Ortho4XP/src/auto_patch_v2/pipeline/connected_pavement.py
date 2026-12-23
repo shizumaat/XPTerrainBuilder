@@ -53,6 +53,7 @@ from ..model.deck_ends import way_of_ref
 from ..model.level_pads import level_pads, pad_seed_id
 from ..model.planar import face_vertex_set, is_gap_ref, pad_block
 from ..planar.basins import WALL_ROLE
+from ..planar.grade_separation import graded_ways
 from ..solve.design_roles import hard_rulings, ruling_head
 from ..solve.feasibility import SIDE_RANKED_HEADS
 from .stage_one_map import PAVEMENT_SUFFIX, row_vertices, stage_head
@@ -188,7 +189,8 @@ def connected_pavement_rewrite(pm, law: Law, airport, cs: ConstraintSet,
     t0 = time.perf_counter()
     cs, lot_z, rep = join_pavement(pm, law, airport, cs, levels, seats)
     to_ll = airport.frame.transformers()[1]
-    cs, gave = way_rows(pm, law, airport, cs, levels)
+    cs, gave = way_rows(pm, law, graded_ways(
+        airport, law, getattr(pm, "authored_ground", None)), cs, levels)
     for line in (*_lines(pm, rep, to_ll, storey_m(law)), *_way_lines(gave, to_ll)):
         out(line)
     return cs, lot_z, {

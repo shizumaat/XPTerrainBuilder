@@ -17,8 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..constraints.pad_road_reach import WAY_STEP_M as STEP_M
-from ..constraints.pad_road_reach import way_caps
+from ..geom.ramp_grade import WAY_STEP_M as STEP_M
 from .frame import Patch, Row, row
 
 __all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "STEP_M", "read_ways", "way_lines", "way_step"]
@@ -38,6 +37,7 @@ def read_ways(profiles, law, to_ll) -> tuple[list[dict], dict]:
     record per place (consecutive samples over the bar the same way are one), a
     place two ways share once; and the railways on the patch, their grade read
     over ``_TRACK_M`` of track."""
+    from ..law.tables import way_caps
     tn, caps = law.tables.structures.tunnel, way_caps(law)
     out: dict[tuple, dict] = {}
     rail = {"metres": 0, "over_aim_m": 0, "over_cap_m": 0, "worst": 0.0}

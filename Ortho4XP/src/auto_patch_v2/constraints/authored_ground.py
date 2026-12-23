@@ -365,7 +365,7 @@ class _Lp:
         cost[cols] = w
         self.h.changeColsCost(self.n, np.arange(self.n, dtype=np.int32), cost)
         self.h.run()
-        if self.h.getModelStatus() == highspy.HighsModelStatus.kSolveError:
+        if self.h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
             self.h.clearSolver()        # (from the last aim's basis: MEASURED KDFW)
             self.h.run()
         if self.h.getModelStatus() != highspy.HighsModelStatus.kOptimal:

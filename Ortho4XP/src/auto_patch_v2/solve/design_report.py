@@ -363,6 +363,9 @@ class DesignReport:
     #: pulling pad (``constraints/no_step.HoldPass.finish``); empty where no
     #: runway was pulled or no block is held
     runway_flex: list = _dc.field(default_factory=list)
+    #: every level stated to the staged solve and every named give
+    #: (``design_stage.levels_off``: ``rows``, ``gives``)
+    levels: dict = _dc.field(default_factory=dict)
     #: §5a THE SHIPPED SURFACE'S CONFLICTS (the ``hard_conflict`` sidecar
     #: key): the HARD rows the final stages' feasibility LP relaxed
     #: (``solve/feasibility.shipped_conflicts``; v2-stage-cache spec §3b —

@@ -1045,6 +1045,35 @@ hard_conflict_ranks = [
    "rulesets.common.road_max_grade pavement fallback, last stage",
    "rulesets.runway.first_hold"],                                     # 11-02a (4): stage 1 carries no groundside row, so in stage 1 the hold is the LOWEST law - it bends before any airside hard law yields
 ]
+# WHO WINS WHERE TWO LEVELS MEET (docs/SEATING-CONTRACT.md, "The order"; owner
+# RULINGS 2026-12-23g/h/j): the tiers a vertex's LEVEL may come from, highest
+# first, and per tier the ruling heads -- or the generators, whose every other
+# head it takes -- that state one.  ``solve/rows._reduce`` gives a vertex the
+# level of its highest tier, whatever order the rows come in, and
+# ``solve/design_stage.levels_off`` faults a surface that left it.  Roads and
+# rails are grade ROWS between these, never a level.  Water stands before the
+# seam: a tile edge on water is the water's level on both sides (09-09m (1)).
+level_tiers = ["water", "seam", "threshold", "touch", "lock", "author",
+               "structure", "cut", "mapped", "pad", "join", "eat"]
+level_ranks = [
+  ["water"],
+  ["seams"],
+  ["runway_profile", "runway_crossing_pin", "runway.threshold yields to the tile seam"],
+  ["deck_anchor", "structures.deck anchor yields to a senior pin"],
+  ["lock"],                                                            # what an earlier stage solved, the airside
+  ["object_floor", "authored_ground.road under a drawn road"],         # the author's level + his structure's shift
+  ["fill_toe_pins"],                                                   # a walled pit's or a bridge's own bank and supports
+  ["deck_floor_follow"],                                               # our banked cut
+  ["structures", "channels"],                                          # a mapped tunnel, a pit, a channel
+  ["authored_ground.pad of ours", "authored_ground.level yields along a way",
+   "authored_ground.contact meets the pavement", "shell_datum"],
+  ["road_ramp", "roads.coverage_edge join"],
+  ["eat_anchor_rect"],                                                 # yields to every other (spec section 36)
+]
+# what a tier's level may give for a NAMED reason (docs/SEATING-CONTRACT.md,
+# order 4; 12-23j); no bound: a threshold (last and least, by name) and the
+# core ribbon's join, which takes the patch's level (27a (10))
+level_give_m = [0.0, 0.0, inf, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, inf, 0.5]
 # the price ratio between two adjacent tiers in the elastic LP's objective
 # (min SUM w_tier * s): the relaxation lands on the lowest tier a conflict
 # contains; the runway tier is NOT elastic (a conflict that needs it is a

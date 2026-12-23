@@ -531,6 +531,14 @@ def authority_rank(law: Law, role: str) -> int:
     return order.index(role) if role in order else len(order)
 
 
+def level_rank(law: Law, generator: str, head: str) -> "int | None":
+    """The tier of a LEVEL (``[design] level_ranks``, lower wins): its ruling
+    ``head``'s, else its ``generator``'s; ``None``: no level's source."""
+    ranks = law.tables.emit.design.level_ranks
+    return next((k for key in (head, generator) for k, tier in enumerate(ranks) if key in tier),
+                None)
+
+
 def senior_role(law: Law, roles: "list[str] | tuple[str, ...]") -> str:
     """The role that owns a value shared by ``roles``."""
     return min(roles, key=lambda r: authority_rank(law, r))

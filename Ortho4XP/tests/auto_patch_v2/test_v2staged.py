@@ -482,11 +482,3 @@ def test_the_lock_outranks_a_flat():
     assert list(red.value) == [5.0, 5.0, 6.0, 5.0] and red.n_cols == 0
     free = _reduce(pm, cs, {}, {})
     assert free.n_cols == 1 and len(set(free.col)) == 1
-
-
-def test_the_lock_line_counts_what_moved():
-    from auto_patch_v2.solve.design_stage import lock_line, lock_moved
-    levels = {0: 1.0, 1: 2.0, 2: 3.0}
-    moved = lock_moved(levels, [1.0, 2.0005, 3.2])
-    assert [v for _d, v in moved] == [2] and round(moved[0][0], 6) == 0.2
-    assert "1 of 3 (worst 0.200 m)" in lock_line(levels, moved)

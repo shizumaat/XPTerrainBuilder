@@ -282,6 +282,7 @@ def _behind_walls(pm, decks, banks) -> set[int]:
     from shapely import STRtree
     from shapely.geometry import LineString
 
+    from ..geom.exact import dist as _dist
     from .wall_zone import retaining_lines
     stated = {d.object_id for d in decks if d.stated}
     his = getattr(pm, "authored_ground", None)
@@ -294,7 +295,7 @@ def _behind_walls(pm, decks, banks) -> set[int]:
         if any(oid in stated for _a, _b, oid in p.stretches):
             (x, y), (ux, uy) = frame.at(s)
             a, b = (x - uy * edge, y + ux * edge), pm.vertices[v].xy
-            on = 1.0 + _SNAP_M / max(math.dist(a, b), _SNAP_M)      # one on the wall too
+            on = 1.0 + _SNAP_M / max(_dist(a, b), _SNAP_M)      # one on the wall too
             seg = LineString([a, (a[0] + on * (b[0] - a[0]), a[1] + on * (b[1] - a[1]))])
             if len(tree.query(seg, predicate="intersects")):
                 out.add(v)

@@ -1663,3 +1663,21 @@ def test_a_model_floor_under_his_ground_shapes_nothing():
     assert {s.n for s in held.shapes} == {3, 4, 5, 6}
     assert "3 model floor(s) under his ground (1200 m2) shape nothing" in line
     assert len(held.outlines) == 1 and "1 model(s) the pack draws as ground" in line
+
+
+@pytest.mark.parametrize("his, top, off", [(True, 95.0, False), (False, 95.0, True),
+                                           (False, 101.0, False)])
+def test_a_contact_holds_no_pavement_a_wall_parts_from_it(his, top, off):
+    """KPHX 33.43471,-112.00353: the apron over the wall is not at the road's
+    level; a deck over the wall's floor is met at its own."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.constraints.water_deck import _walled_off
+    from auto_patch_v2.geom.authored_ground import Shape
+    faces = {0: NS(role="apron", ref="pav1"),
+             1: NS(role="retaining_wall", ref="object_floor_wall:ag0.32#1"),
+             2: NS(role="object_pad", ref="object_floor:ag0.32")}
+    floor = Shape("floor", 0, 32, ((0, 0), (9, 0), (9, 9), (0, 9)), (94.7,) * 4)
+    pm = NS(faces=faces, authored_shift={0: 0.3}, authored_ground=NS(ground=lambda: (floor,)),
+            vertices={7: NS(xy=(9.0, 5.0), incident_faces=(0, 1, 2) if his else (0, 1))})
+    assert _walled_off(pm, 7, ((9.0, 4.0, top), (9.0, 6.0, top))) is off

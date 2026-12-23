@@ -35,7 +35,7 @@ import math
 import typing as _t
 
 from shapely.geometry import LineString, Polygon
-from shapely.ops import nearest_points
+from shapely.ops import nearest_points, unary_union
 
 from ..geom.valid_area import valid_area
 from ..law import Law
@@ -43,7 +43,7 @@ from ..law.reference_code import runway_status
 from ..law.tables import runway_safety_area_length_m, zone2_half_width_m
 from .evidence import polygon_parts
 
-__all__ = ["PAGE_PIECE_KEY", "blast_pad_end", "pads_of", "wide_parts"]
+__all__ = ["PAGE_PIECE_KEY", "blast_pad_end", "page_pieces", "pads_of"]
 
 #: evidence: a piece of a page its blast pads were cut out of, and whether it
 #: is a strip (1) or wider (0)
@@ -92,13 +92,23 @@ def blast_pad_end(face: Polygon, runways: _t.Iterable[_t.Any], law: Law,
     return None
 
 
-def wide_parts(area, strip_m: float) -> list[Polygon]:
+def _wide_parts(area, strip_m: float) -> list[Polygon]:
     """The parts of ``area`` wider than a strip (``strip_m``)."""
     half = 0.5 * strip_m
     area = valid_area(area)
     return [q for p in polygon_parts(area.buffer(-half))
             for q in polygon_parts(p.buffer(half, join_style="mitre").intersection(area))
             if q.area > strip_m * strip_m]
+
+
+def page_pieces(area, strip_m: float, least_m2: float, roads=None
+                ) -> list[tuple[Polygon, bool]]:
+    """``[(piece, narrow), ...]``: the wide parts of a page's ``area`` and the
+    strips between them, each to be judged on its own.  A mapped road along a
+    wide part (``roads``, its ground) is a strip of its own."""
+    wide = unary_union(_wide_parts(area if roads is None else area.difference(roads), strip_m))
+    return [(p, k) for k, g in ((False, wide), (True, area.difference(wide)))
+            for p in polygon_parts(g) if p.area >= least_m2]
 
 
 def pads_of(face: Polygon, runways: _t.Iterable[_t.Any], law: Law, on_tol: float,
@@ -111,7 +121,7 @@ def pads_of(face: Polygon, runways: _t.Iterable[_t.Any], law: Law, on_tol: float
     for rw, end, box, edge in _ends(runways, law):
         if not face.intersects(box):
             continue
-        for q in wide_parts(face.intersection(box), strip_m):
+        for q in _wide_parts(face.intersection(box), strip_m):
             way = LineString(nearest_points(edge.centroid, q))
             if q.distance(edge) <= on_tol or taxiways.buffer(on_tol).covers(way):
                 out.append((q, (rw.id, end.name)))

@@ -107,7 +107,7 @@ from ..model.planar import (  # 30e (6): the ribbon ref; §52, §53
     is_late_ref, is_osm_ribbon_ref, pad_base_ref)
 from .airside_edge import airside_edge_flip
 from .apt_shoulder import mint_apt_shoulders, taxiway_entrances
-from .blast_pad import PAGE_PIECE_KEY, blast_pad_end, pads_of, wide_parts
+from .blast_pad import PAGE_PIECE_KEY, blast_pad_end, page_pieces, pads_of
 from .end_pad import end_pad_split, taxi_reaches_end, widened
 from .wrap_page import narrow_along, wide_on_wrapping_page
 from .gap_stands import holds_stand as _holds_startup   # the one 1300-containment read
@@ -423,6 +423,12 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
             [] if road_tree is None else [road_lines[int(j)] for j in road_tree.query(face)],
             road_page, rules)
 
+    def _roads_in(face: Polygon):
+        """The mapped roads' own ground in ``face``."""
+        return unary_union([road_lines[int(j)].buffer(
+            0.5 * rules.service.road_width_m, cap_style="flat") for j in (
+                () if road_tree is None else road_tree.query(face, predicate="intersects"))])
+
     taxiways = unary_union([f for f in faces if _touching(f, taxi_tree, taxi_parts, rules)])
     stats["apron_necks"] = 0
     qi = 0
@@ -445,11 +451,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                 _blast_pad(q, pad_bp)
             if cut:
                 rest = face.difference(unary_union([q for q, _bp in cut]))
-                wide = wide_parts(rest, narrow)
-                queue.extend((p, {PAGE_PIECE_KEY: float(k)})
-                             for k, g in enumerate((unary_union(wide), rest.difference(
-                                 unary_union(wide)))) for p in polygon_parts(g)
-                             if p.area >= rules.cells.min_area_m2)
+                queue.extend((p, {PAGE_PIECE_KEY: float(k)}) for p, k in page_pieces(
+                    rest, narrow, rules.cells.min_area_m2))
                 continue
         # §40 (1): pavement running along a runway ring IS the runway's
         # shoulder — decided before every other rung, and out of the
@@ -540,9 +543,18 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                 stats["shoulder_band_beyond_m2"] = \
                     stats.get("shoulder_band_beyond_m2", 0.0) \
                     + sum(p.area for p in beyond)
-                for p in beyond:
+                # (a page a runway's shoulder is on is no road page: its rest
+                # is judged piece by piece -- KPHX ``pav213``, 42,068 m2: the
+                # paved shoulder inside a taxiway's curve and, on the same
+                # page, the perimeter road)
+                pieces = [(p, {}) for p in beyond] if strip is None or strip.cls != "strip" \
+                    or not kept else [(p, {PAGE_PIECE_KEY: float(k)}) for q in beyond
+                                      for p, k in page_pieces(
+                                          q, rules.lot.narrow_road_width_m,
+                                          rules.cells.min_area_m2, _roads_in(q))]
+                for p, mark in pieces:
                     queue.append((p, dict(neck_ev, shoulder_beyond_band=1.0,
-                                          shoulder_band_of=sh[0].id)))
+                                          shoulder_band_of=sh[0].id, **mark)))
                 continue
             # NOTHING of the cell is inside the band: it was never the
             # runway's at all.  The whole face goes back on the worklist
@@ -557,7 +569,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         if src is not None:
             # A STRIP is the road, a LOT the lot (owner 2026-09-04j): its
             # own face, cut at its boundary, no chain question to ask.
-            cls = "strip" if neck_ev.get(PAGE_PIECE_KEY) else src.cls
+            narrow_piece = neck_ev.get(PAGE_PIECE_KEY)
+            cls = src.cls if narrow_piece is None else "strip" if narrow_piece else "lot"
             evid = {"area_m2": face.area, "n_taxi": 0, "kind": cls}
             evid.update(src.as_evidence())
             evid.update(neck_ev)       # a §43 piece keeps its mark here too

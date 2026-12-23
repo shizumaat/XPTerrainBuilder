@@ -507,8 +507,8 @@ def _clear_pavements(clear: list[tuple[str, Polygon]], airport: Airport, graded_
     pack's own ground shows the paving, so a part of one off the graded
     pavement that holds a stand, or that a taxi route runs through (``[lot]
     min_road_fraction`` of its half-perimeter, the share a page carries a road
-    by), is pavement all the same.  Any other part stays a drawing aid: a page may lie over the whole
-    field, its grass too (MEASURED KMRY ``pav3156``)."""
+    by), is pavement all the same.  Any other part stays a drawing aid: a page
+    may lie over the whole field, its grass too (MEASURED KMRY ``pav3156``)."""
     if not clear:
         return []
     stands = STRtree([Point(s.xy) for s in airport.startups])

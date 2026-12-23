@@ -42,9 +42,11 @@ def wide_on_wrapping_page(face, page, rw, shared_m: float, rw_edges,
             continue
         # the ring the page COVERS or borders: a page painted over the slab
         # has no hole there, so its boundary never runs along the ring
+        if face.area / shared_m <= 0.5 * float(rw.width_m):
+            return False                    # (read first: the page's buffer is dear)
         ring = poly.exterior
         if ring.length <= 0.0 or ring.intersection(page.buffer(tol)).length \
                 <= max_wrap * ring.length:
             return False
-        return face.area / shared_m > 0.5 * float(rw.width_m)
+        return True
     return False

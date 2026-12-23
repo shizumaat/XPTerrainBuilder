@@ -36,11 +36,13 @@ import dataclasses as _dc
 import statistics as _st
 import typing as _t
 
+import numpy as np
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from ..geom.valid_area import valid_area
 from ..law import Law
-from ..law.tables import role_side, snap_margin_m
+from ..law.tables import design, role_side, snap_margin_m, storey_m
 from .evidence import polygon_parts
 from .reachability import SERVICE_LANE_KEY
 
@@ -51,7 +53,7 @@ __all__ = ["ARM_PAD_KEY", "STOREY_AIR_Z_KEY", "STOREY_BASE_KEY", "STOREY_LANDSID
            "STOREY_LEVEL_KEY", "STOREY_M_KEY", "STOREY_PLAN_KEY", "STOREY_UNIT_KEY",
            "STOREY_Y_KEY", "STOREY_UNCONFIRMED_KEY", "StoreyBand", "UPPER_AIR_Z_KEY",
            "UPPER_FLOOR_KEY", "UPPER_UNIT_KEY", "UPPER_Y_KEY", "arm_storeys",
-           "ground_confirms", "knife_storeys", "storey_band", "storey_height"]
+           "OwnGround", "ground_confirms", "knife_storeys", "storey_band", "storey_height"]
 
 #: evidence: metres of a lot's apron contact §27 read as across a storey
 STOREY_M_KEY = "airside_edge_storey_m"
@@ -134,11 +136,10 @@ def storey_band(airport, law: Law, cells, final, service=None) -> "StoreyBand | 
     st = upper_storeys(airport, law, air)
     if not st:
         return None
-    from ..law.tables import design as design_law
     weld = float(law.tables.emit.identity.weld_spacing_m)
     return StoreyBand(unary_union([s.footprint for s in st]).buffer(weld), tuple(st),
                       weld, air, getattr(airport, "dem", None),
-                      float(design_law(law).pad_frontage_m),
+                      float(design(law).pad_frontage_m),
                       unary_union([_plan(s) for s in st]).buffer(weld),
                       None if service is None else
                       lambda s: level_wall(s, airport, law, service))
@@ -191,6 +192,34 @@ def ground_confirms(band: StoreyBand, lot, run, rise: float) -> "bool | None":
     if z_lot is None or z_air is None:
         return None
     return z_lot - z_air >= 0.5 * float(rise)
+
+
+@_dc.dataclass(frozen=True)
+class OwnGround:
+    """THE GROUND A PIECE OF PAVEMENT STANDS ON: the pack's stated ground
+    where it has one (``geom/authored_ground.Ground``), else the survey."""
+
+    airport: _t.Any
+    law: Law
+
+    def z_many(self, xs, ys) -> _t.Any:
+        z = np.asarray(self.airport.dem.z_many(xs, ys), dtype=float)
+        his = getattr(self.airport, "authored_ground", None)
+        if his is None:
+            return z
+        stated = his.height(np.column_stack([xs, ys]))
+        return np.where(np.isfinite(stated), stated, z)
+
+    def storey_apart(self, piece, near: _t.Sequence) -> bool:
+        """Whether ``piece`` stands a storey (``law.tables.storey_m``) or
+        more off the pavement ``near`` it would join, read within ``[design]
+        pad_frontage_m`` of it: another level, never one surface with it."""
+        if getattr(self.airport, "dem", None) is None:
+            return False
+        beside = unary_union([valid_area(g) for g in near]).intersection(
+            piece.buffer(float(design(self.law).pad_frontage_m)))
+        own, join = _median_dem(self, piece), _median_dem(self, beside)
+        return own is not None and join is not None and abs(own - join) >= storey_m(self.law)
 
 
 def _air_ground(band: StoreyBand, lot, run) -> "float | None":
@@ -395,9 +424,8 @@ def arm_storeys(final: list[list], cells, pads, airport, law: Law,
         return {}
     up_refs = {up.ref for up in ups}
     floors = unary_union([g for r, g in pads if r not in up_refs and g is not None])
-    from ..law.tables import design as design_law
     weld = float(law.tables.emit.identity.weld_spacing_m)
-    opening = 0.5 * float(design_law(law).pad_frontage_m)
+    opening = 0.5 * float(design(law).pad_frontage_m)
     extra: list[list] = []
     for up in ups:
         for i, f in enumerate(final):

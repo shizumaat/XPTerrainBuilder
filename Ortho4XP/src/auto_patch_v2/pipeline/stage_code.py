@@ -4214,6 +4214,10 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
 for _stage in ("solve", "late_cut", "late_solve", "emit"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("solve.stage_shadow")}))
 
+# ltaxisize (RULINGS 2026-12-23l): a taxiway's strip reads the survey's banks
+for _stage in ("planar", "solve", "late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("airport.lidar_breaks")}))
+
 # lcross20 (2026-11-20, one decision per crossing): the deck frame moved
 # into geom, the road decks' spans read by the planar cut, the pack bridge
 # census reader; emit reads the road decks' published top (coons patch)

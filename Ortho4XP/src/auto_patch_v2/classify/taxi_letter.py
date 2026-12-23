@@ -1,7 +1,9 @@
 """THE TAXIWAY LETTER WHERE THE ROUTE STATES NONE (master 2026-10-16, lane
 regL3 round 2; RULINGS 2026-10-15l (1), audit row 3).
 
-A taxiway's letter is its apt.dat 1202 ``width_class``.  Where a taxi chain
+A taxiway's letter is its apt.dat 1202 ``width_class`` where an author states
+it, else X-Plane's own for the same taxiway (``airport/borrow.taxi_sizes``,
+owner RULINGS 2026-12-23l).  Where a taxi chain
 carries none, the letter is a WITNESS question, never a default and never a
 maximum (owner RULINGS 2026-12-12r/s):
 
@@ -41,11 +43,12 @@ from ..law import Law
 from ..law.reference_code import taxi_code_letter
 from .evidence import Chain
 
-__all__ = ["letter_chains", "letter_faces_by_neighbour", "strongest_letter"]
+__all__ = ["letter_chains", "letter_faces_by_neighbour", "section_cap_m", "shown_letter",
+           "strongest_letter"]
 
 _LETTERS = "ABCDEF"
 #: the letter sources, best witness first (``Chain.letter_source``)
-_SOURCES = ("1202", "continued", "width")
+_SOURCES = ("1202", "global", "continued", "width")
 #: the spacing of the cross-sections along a chain (m)
 _STATION_M = 10.0
 #: a cross-section wider than this many times the widest taxiway width the
@@ -84,10 +87,27 @@ def _lower_quartile(values: list[float]) -> float:
     return float(statistics.quantiles(values, n=4)[0])
 
 
+def section_cap_m(law: Law | None) -> float:
+    """The widest cross-section that is a taxiway's (0: the authority states
+    no taxiway width)."""
+    tbl = law.ruleset.taxi.width_m if law is not None else None
+    widest = max((tbl.by_letter or {}).values(), default=0.0) if tbl is not None else 0.0
+    return _MAX_SECTION_FACTOR * float(widest)
+
+
+def shown_letter(law: Law | None, sections: _t.Iterable[float]) -> str | None:
+    """The letter a run of pavement cross-sections shows, or ``None`` where
+    every one is apron or junction."""
+    cap = section_cap_m(law)
+    secs = [w for w in sections if w < cap]
+    return taxi_code_letter(law, _lower_quartile(secs)) if secs else None
+
+
 def strongest_letter(chains: _t.Iterable[Chain]) -> str | None:
     """The letter of a face several chains reach: the widest among the best
-    witnessed ones — a stated 1202 class before a continued one, a continued
-    one before a width guess (owner RULINGS 2026-12-12r)."""
+    witnessed ones — a stated 1202 class before X-Plane's own, that before a
+    continued one, a continued one before a width guess (owner RULINGS
+    2026-12-12r, 2026-12-23l)."""
     best = max(((-_SOURCES.index(c.letter_source), _LETTERS.find(c.letter), c.letter)
                 for c in chains if c.letter), default=None)
     return best[2] if best else None
@@ -120,10 +140,10 @@ def letter_chains(chains: _t.Sequence[Chain], pavement, law: Law | None,
     """``chains`` with every unlettered one lettered by the taxiway it
     connects to, else by its pavement width and never above ``largest``
     (the airport's largest runway letter); and the count of chains per
-    letter source (``1202`` / ``continued`` / ``width`` / ``default``)."""
-    counts = {"1202": 0, "continued": 0, "width": 0, "default": 0}
-    tbl = law.ruleset.taxi.width_m if law is not None else None
-    widest = max((tbl.by_letter or {}).values(), default=0.0) if tbl is not None else 0.0
+    letter source (``1202`` / ``global`` / ``continued`` / ``width`` /
+    ``default``)."""
+    counts = {"1202": 0, "global": 0, "continued": 0, "width": 0, "default": 0}
+    cap = section_cap_m(law)
     out: list[Chain] = []
     rw = shapely.prepared.prep(runway) if runway is not None and not runway.is_empty else None
     for c in _continued(list(chains), join_m):
@@ -131,11 +151,9 @@ def letter_chains(chains: _t.Sequence[Chain], pavement, law: Law | None,
             counts[c.letter_source] += 1
             out.append(c)
             continue
-        cap = _MAX_SECTION_FACTOR * float(widest)
         secs = _sections(c.line, pavement, cap, rw) if cap > 0.0 \
             and pavement is not None and not pavement.is_empty else []
-        secs = [w for w in secs if w < cap]
-        letter = taxi_code_letter(law, _lower_quartile(secs)) if secs else None
+        letter = shown_letter(law, secs)
         if letter:
             counts["width"] += 1
             letter = min(letter, largest) if largest else letter

@@ -111,7 +111,7 @@ def test_an_unlettered_chain_takes_its_pavement_s_width(laws):
               Chain(2, LineString([(10, 175), (290, 175)]), (None,), frozenset(), off, False)]
     out, counts = letter_chains(chains, pave.union(apron), laws["icao"], join_m=9.0)
     assert [c.letter for c in out] == ["C", "E", None]
-    assert counts == {"1202": 1, "continued": 0, "width": 1, "default": 1}
+    assert counts == {"1202": 1, "global": 0, "continued": 0, "width": 1, "default": 1}
 
 
 def _chain(i, pts, letter=None):
@@ -132,7 +132,7 @@ def test_an_unlettered_taxiway_continues_the_one_it_connects_to(laws):
     out, counts = letter_chains(chains, box(0, -40, 300, 400).intersection(
         box(110, -40, 155, 400)), laws["faa"], join_m=9.0, largest="E")
     assert [c.letter for c in out] == ["B", "B", "B", "E"]
-    assert counts == {"1202": 1, "continued": 2, "width": 1, "default": 0}
+    assert counts == {"1202": 1, "global": 0, "continued": 2, "width": 1, "default": 0}
 
 
 def test_a_stated_letter_wins_over_a_continued_and_a_guessed_one():

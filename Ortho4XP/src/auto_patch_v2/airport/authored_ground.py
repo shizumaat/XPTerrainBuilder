@@ -61,7 +61,7 @@ __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
            "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
            "named", "at_standing_objects", "walled", "Models", "outlined", "outline_rises",
-           "shapes_line", "bridged"]
+           "shapes_line", "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -108,6 +108,20 @@ def digest(pack_root: str | None) -> str:
     schema: the patch freshness stamp's witness that the file changed."""
     raw, doc = _document(path_in(pack_root)) if path_in(pack_root) else (b"", None)
     return hashlib.sha256(raw).hexdigest()[:16] if _is_schema(doc) else ""
+
+
+def taxi_size_sources(pack_root: str | None) -> dict[frozenset, str] | None:
+    """Where the converter took each taxi route's size letter from
+    (``taxi_routes``' ``size_from``), by the route's two ends as ``(lon,
+    lat)`` at the apt.dat's 8 decimals; ``None`` where the pack's file
+    carries no such list."""
+    path = path_in(pack_root)
+    doc = _document(path)[1] if path else None
+    routes = doc.get("taxi_routes") if _is_schema(doc) else None
+    if not isinstance(routes, list):
+        return None
+    return {frozenset((round(float(x), 8), round(float(y), 8)) for x, y in r["line"]):
+            str(r["size_from"]) for r in routes}
 
 
 def shift_digest(shifts: _t.Mapping[int, float] | None) -> str:

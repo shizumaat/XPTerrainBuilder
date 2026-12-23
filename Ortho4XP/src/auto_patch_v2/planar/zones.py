@@ -25,6 +25,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import split as _split
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 from ..classify.pad_touch import is_rim_strip
 from ..classify.roles import TAXI_FAMILY, Cell, is_runway_shoulder
@@ -44,7 +45,7 @@ from ..model.planar import is_gap_apron_ref, is_late_ref
 from .end_barriers import EndBarriers, runway_end_cut
 from .road_yield import BandYield, road_cut_pieces
 from .shore import SHORE_WALL_TAGS, ShoreVerdict, shore_contact, shore_declarations, shore_verdict
-from .terrain_edge import EdgeReport, clip_to_terrain_edge
+from .terrain_edge import EdgeReport, clip_to_terrain_edge, taxi_banks
 
 __all__ = ["ZoneRegion", "zone_regions", "shore_region", "shore_declarations",
            "SHORE_WALL_TAGS", "shore_wedge_m", "runway_end_breaks"]
@@ -568,8 +569,19 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             trench = unary_union([g.buffer(cut, **_MITRE) for g in got])
             if edge_report is not None:
                 edge_report.survey_trenches += len(got)
+    # a taxiway's strip ends where a surveyed bank starts (RULINGS 2026-12-23l)
+    survey_of = getattr(dem, "survey", None)
+    survey = survey_of(float(law.tables.emit.design.edge_bank_pixel_m)) \
+        if survey_of is not None and taxi_outer else None
+    paved = STRtree([Polygon(c.ring, c.holes) for c in cells
+                     if c.side == "airside" and len(c.ring) >= 3])
     for key, (u, inner, outer) in bands.items():
         fam, cn, cl = key
+        banks = taxi_banks(u, cl, paved, survey, law) \
+            if fam == "taxi" and survey is not None else []
+        if edge_report is not None:
+            edge_report.banks.extend(banks)
+        bank = unary_union([b.ground for b in banks]) if banks else None
         z1 = fixed_difference(inner, claimed)
         z2 = fixed_difference(fixed_difference(outer, inner), claimed)
         z1 = fixed_difference(z1, beside)
@@ -640,7 +652,8 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             # the extent ends at the physical edge, HERE, so every reader
             # downstream sees one trimmed polygon
             clip = clip_to_terrain_edge(geom, seed, dem, roads, law,
-                                        edge_report, not_crest=plate_near)
+                                        edge_report, not_crest=plate_near,
+                                        bank=bank if zone == 2 else None)
             geom = clip.kept
             parts = shapely.get_parts(geom) if geom.geom_type != "Polygon" else [geom]
             # THE BREAK AT THE STRIP'S END (``runway_end_breaks``): the

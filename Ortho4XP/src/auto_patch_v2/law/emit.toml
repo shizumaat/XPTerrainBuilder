@@ -912,6 +912,14 @@ edge_min_drop_m  = 2.0
 edge_grid_m      = 5.0
 edge_road_snap_m = 20.0
 edge_road_run_m  = 30.0
+# THE BANK BESIDE A TAXIWAY (owner RULINGS 2026-12-23l): in a survey of
+# ``edge_bank_pixel_m`` or finer, ground turning to ``edge_bank_slope`` or
+# steeper (a real bank is about 1:4; graded ground is 5 % at most) and
+# changing by ``edge_min_drop_m`` over ``edge_probe_m``, up or down, along
+# at least ``edge_bank_run_m`` of the taxiway.
+edge_bank_slope   = 0.20
+edge_bank_pixel_m = 1.0
+edge_bank_run_m   = 30.0
 # THE ONE-SIDED PENALTIES are met by an ACTIVE-SET iteration: solve, take
 # the rows the surface violates, re-solve with those rows active, repeat
 # to a fixed point of the active set.

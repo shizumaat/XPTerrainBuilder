@@ -300,6 +300,12 @@ class Design:
     edge_grid_m: float
     edge_road_snap_m: float
     edge_road_run_m: float
+    #: THE BANK BESIDE A TAXIWAY (owner RULINGS 2026-12-23l): a taxiway's
+    #: graded strip ends where a continuous bank starts
+    #: (``planar/terrain_edge.taxi_banks``).
+    edge_bank_slope: float
+    edge_bank_pixel_m: float
+    edge_bank_run_m: float
     #: THE ADJACENT GROUND FOLLOWS THE PAVEMENT, NEVER PULLS IT (owner
     #: RULINGS 2026-09-09b (2)/(3)): the ruling heads whose rows are priced
     #: ONE-WAY — the row's ``follows`` vertex stays in the matrix and every
@@ -529,7 +535,8 @@ def check_design(d: Design, err: type[Exception],
                   f"{d.bank_triangle_divisions}: at least one triangle across "
                   "the bank (09-09x)")
     for key in ("edge_probe_m", "edge_min_drop_m", "edge_grid_m",
-                "edge_road_snap_m", "edge_road_run_m"):
+                "edge_road_snap_m", "edge_road_run_m",
+                "edge_bank_slope", "edge_bank_pixel_m", "edge_bank_run_m"):
         v = float(getattr(d, key))
         if not v > 0.0:
             raise err(f"emit.design.{key} {v}: positive metres — the terrain "

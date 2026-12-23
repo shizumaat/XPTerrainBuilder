@@ -26,7 +26,7 @@ import numpy as np
 
 from ..model.frame import Frame
 
-__all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "DemSampler", "resolve_dem_files",
+__all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey", "DemSampler", "resolve_dem_files",
            "hgt_name", "load_dem"]
 
 _LAT_SCALE = 111320.0
@@ -138,6 +138,36 @@ class GeoTiffRaster:
         dx = np.minimum(lon - w, e - lon) * lon_scale
         dy = np.minimum(lat - s, n - lat) * _LAT_SCALE
         return np.minimum(dx, dy)
+
+
+class InsetSurvey:
+    """The airport surveys AT THEIR OWN POSTING (the working grid a build
+    samples is coarser): ``z_many`` over the inset files ``boxes``
+    (``(w, s, e, n, path)``), each read when a point first needs it and
+    held only as long as this object.  NaN where none covers.  Pickled, it
+    names each file's size and time: a stage record that read it is refused
+    when a survey is replaced (``airport/dem_record``)."""
+
+    def __init__(self, boxes: _t.Iterable[tuple], inverse) -> None:
+        self._boxes = tuple(boxes)
+        self._files = tuple((s.st_size, s.st_mtime_ns)
+                            for s in (os.stat(b[4]) for b in self._boxes))
+        self._inverse = inverse
+        self._rasters: dict[str, GeoTiffRaster] = {}
+
+    def z_many(self, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+        lon, lat = self._inverse.transform(np.asarray(xs, dtype=np.float64),
+                                           np.asarray(ys, dtype=np.float64))
+        lon, lat = np.asarray(lon), np.asarray(lat)
+        out = np.full(lat.shape, np.nan)
+        for w, s, e, n, path in self._boxes:
+            m = ~np.isfinite(out) & (lon >= w) & (lon <= e) & (lat >= s) & (lat <= n)
+            if not m.any():
+                continue
+            if path not in self._rasters:
+                self._rasters[path] = GeoTiffRaster.read(path)
+            out[m] = self._rasters[path].sample(lat[m], lon[m])
+        return out
 
 
 def _bilinear(data: np.ndarray, r: np.ndarray, c: np.ndarray) -> np.ndarray:

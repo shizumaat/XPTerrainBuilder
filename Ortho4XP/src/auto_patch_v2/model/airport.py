@@ -202,6 +202,9 @@ class TaxiEdge:
     one_way: bool
     is_runway: bool
     width_class: str | None
+    #: ``""`` the pack's author, ``"global"`` X-Plane's own version of the
+    #: airport (``airport/borrow.taxi_sizes``)
+    size_source: str = ""
 
 
 @_dc.dataclass(frozen=True)

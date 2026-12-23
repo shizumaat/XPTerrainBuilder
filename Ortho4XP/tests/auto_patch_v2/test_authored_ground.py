@@ -935,7 +935,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
 
 def test_the_pads_of_ours_a_low_road_runs_on():
     """A road by its level: under a building counts, over it or a corridor
-    does not; what touches such a pad at its level is one floor with it."""
+    does not, nor one at the apron's level; the pads at its level are one floor."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Shape
@@ -946,16 +946,17 @@ def test_the_pads_of_ours_a_low_road_runs_on():
 
     def pad(n, x, z=5.0):
         return Shape("pad", 1, n, ((x, 0.0), (x + 9, 0.0), (x + 9, 9.0), (x, 9.0)), (z,) * 4)
-    shapes = (pad(1, 0.0), pad(2, 9.0), pad(3, 18.0), pad(4, 27.0, 9.0), pad(5, 50.0), pad(6, 0.0))
-    g = N(added={1, 2, 3, 4, 5}, ground=lambda: shapes)
+    shapes = (pad(1, 0.0), pad(2, 9.0), pad(3, 80.0), pad(4, 27.0, 7.5), pad(6, 0.0))
+    dem = N(z_many=lambda x, y: np.full(np.shape(x), 10.0))
+    g = N(added={1, 2, 3, 4}, ground=lambda: shapes)
 
     def on(x, **tags):
         way = OsmWay(-7, "airport_small_roads", ((x, 1.0), (x, 8.0)), False,
                      {"highway": "service", **tags})
         return _on_roads(g, [ln for ln, _half in low_roads(
-            N(osm_ways=(way,)), Law.for_airport(ICAO))])
+            N(osm_ways=(way,)), Law.for_airport(ICAO))], dem, 3.0)
     assert on(4.0) == on(4.0, covered="yes") == {1, 2, 3}
-    assert on(55.0) == {5} and not on(4.0, layer="1") and not on(4.0, highway="corridor")
+    assert not on(31.0) and not on(4.0, layer="1") and not on(4.0, highway="corridor")
 
 
 @pytest.mark.parametrize("why, ends", [
@@ -1449,7 +1450,7 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     cells = [cell("runway", shapely.box(0, -200, 200, -150)),
              cell("apron", shapely.box(0, 0, 200, 200))]
     field = N(pavements=(), startups=(N(xy=(20.0, 20.0)),), taxi_edges=(), taxi_nodes={},
-              osm_ways=(), frame=N(transformers=lambda: (None, lambda *p: p)),
+              osm_ways=(), dem=Dem(), frame=N(transformers=lambda: (None, lambda *p: p)),
               authored_ground=g)
     g = at_objects(field, cells, law, [])
     met = shapely.union_all([s.line for s in g.of("contact") if s.meets == "airside"])
@@ -1780,7 +1781,7 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         ring = ((-10, y0), (50, y0), (50, y1), (-10, y1))
         return N(id=k, role="junction", ref=f"t{k}", ring=ring, holes=())
     field = N(authored_ground=got, pavements=(), osm_ways=(), taxi_nodes={}, taxi_edges=(),
-              runways=(), startups=(N(xy=(0.0, -50.0)), N(xy=(0.0, 100.0))))
+              runways=(), dem=Dem(), startups=(N(xy=(0.0, -50.0)), N(xy=(0.0, 100.0))))
     at = at_objects(field, [cell(0, -80, 0.4), cell(1, 50, 140)], law, [])
     met = [s for s in at.of("contact") if s.meets == "airside"]
     for y in (0.0, 60.0):

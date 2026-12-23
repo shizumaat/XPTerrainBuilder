@@ -1344,6 +1344,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     from auto_patch_v2.constraints.pad_warning import warnings_of
     for _w in warnings_of(pub.get("platforms")):
         print(f"[{icao}] WARNED: {_w}")
+    from auto_patch_v2.verify.way_step import way_lines
+    print("\n".join(way_lines(icao, pub)))
     # the pack's authored ground, as ``pipeline/emit_stage`` publishes it
     from auto_patch_v2.constraints import authored_ground as _authored
     _ag = _authored.record(pm, sol.z, law, airport.frame.transformers()[1],

@@ -639,7 +639,8 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
     # #1633 round 3 (spec §2): beside a retaining wall a station reads the
     # ground PAST the lidar's smear of the step, on its own side
     from .wall_sides import smear_sampler
-    walls = tuple(getattr(airport, "retaining_walls", ()) or ())
+    walls = tuple(getattr(airport, "retaining_walls", ()) or getattr(
+        getattr(pm, "authored_ground", None), "retaining", ()))   # (read with the map)
     # THE BAND v2 CLAMPS UNDER (spec §2-SUPPLEMENT S.2 (b)): the patch
     # coverage at the SAME ``lane_width + 2`` offset the core's ribbon is
     # differenced by, so both engines draw one boundary.

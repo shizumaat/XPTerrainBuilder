@@ -357,7 +357,8 @@ def _authored_cuts(airport: Airport, classification: Classification, law: Law, o
     for n in sstats.object_floors:
         print(f"[{airport.icao}] authored ground: {n}")
     airport = _dc.replace(airport, authored_ground=_dc.replace(
-        airport.authored_ground, notes=tuple(sstats.object_floors)))
+        airport.authored_ground, notes=tuple(sstats.object_floors),
+        retaining=airport.retaining_walls))
     return _Cuts(airport, classification, objects, floors=floors, walled=walled, sstats=sstats,
                  bstats=BasinStats(objects=orep), tstats=TunnelObjectStats(),
                  dstats=DoorStats(), rstats=SunkenRoadStats(), wstats=WallCorridorStats(),

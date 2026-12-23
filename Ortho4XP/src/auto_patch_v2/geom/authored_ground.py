@@ -29,7 +29,7 @@ from .rotated_rect import rectangle_axes
 from .union_find import find_root
 
 __all__ = ["Shape", "StoodWall", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
-           "on_triangles", "undersides", "grade_of", "ROLE_OF", "PAD_ROLE", "BURIED"]
+           "on_triangles", "undersides", "ROLE_OF", "PAD_ROLE", "BURIED"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -233,7 +233,7 @@ def _plane(pieces: _t.Sequence[Shape]) -> np.ndarray:
     return np.linalg.lstsq(a * w[:, None], p[:, 2] * w, rcond=None)[0][:2]
 
 
-def grade_of(pieces: _t.Sequence[Shape]) -> float:
+def _grade_of(pieces: _t.Sequence[Shape]) -> float:
     """The slope of a shape as drawn: none of a flatten; of a heightmap the
     plane that fits it; of a ribbon what nine tenths of it stay under, along it
     or across."""
@@ -333,45 +333,24 @@ class Tie(_t.NamedTuple):
 
 @_dc.dataclass(frozen=True)
 class Bend:
-    """A LINK THAT BENDS between the structures at its ends (owner RULINGS
-    2026-12-22d, 22e: "links tilt, bend and skew", "joined at both ends"; found
-    in ``airport/authored_links``): models that touch each other, one body on
-    a grid of its plan.  Where a structure touches it, it moves as that does;
-    between two of them its move is linear along the way, so all of it that
-    lies at one place moves alike.  ``structure`` its own number: no shift."""
+    """A LOW MODEL THAT FOLLOWS THE GROUND, with what rides on it (owner RULINGS
+    2026-12-04d, 22e; found in ``airport/authored_links``): one body on a grid
+    of its plan, all of it that lies at one place moving alike.  ``structure``
+    the one it goes with."""
 
     structure: int
-    #: the grid's corner and cell (m), its cells, the structure each is held
-    #: by (-1: none), and how steep the move may be there
+    #: the grid's corner and cell (m), its cells, and how steep the move may be
+    #: there
     corner: tuple[float, float]
     cell_m: float
     cells: np.ndarray
-    held: np.ndarray
     cap: np.ndarray
     #: per model of it its number in :attr:`Ground.placed`, and its axes there:
     #: east and north of its origin, then by a metre of its x and of its z
     frames: tuple[tuple[int, tuple[float, ...]], ...] = ()
-    #: of a low model that lies on the ground (:attr:`Ground.lying`), per cell a
-    #: place of the model in it and his ground there as drawn (nan: none)
+    #: per cell a place of the model in it and his ground there as drawn (nan: none)
     at_xy: "np.ndarray | None" = None
     his: "np.ndarray | None" = None
-
-    def ends(self) -> list[int]:
-        """The structures that hold it."""
-        return sorted(set(self.held.tolist()) - {-1})
-
-    def holder(self, xy) -> np.ndarray:
-        """The structure whose move it has at each point whatever the others
-        do: it holds it there, or the way to every other goes by it (-1: none)."""
-        q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
-        ends = self.ends()
-        far, apart = self._far[:, self._tree.query(q)[1]], np.zeros((len(ends),) * 2)
-        apart[~np.eye(len(ends), dtype=bool)] = -np.inf
-        for a, b, m in self.room():
-            i, j = ends.index(a), ends.index(b)
-            apart[i, j] = apart[j, i] = m
-        by = (far[None] + STEP_M >= far[:, None] + apart[:, :, None]).all(axis=1) & np.isfinite(far)
-        return np.where(by.any(axis=0), np.array(ends)[by.argmax(axis=0)], -1)
 
     @_ft.cached_property
     def _graph(self):
@@ -389,35 +368,6 @@ class Bend:
         n = len(self.cells)
         return sparse.csr_matrix((np.concatenate(far), (np.concatenate(rows),
                                                         np.concatenate(cols))), shape=(n, n))
-
-    @_ft.cached_property
-    def _far(self) -> np.ndarray:
-        """Per structure of :meth:`ends` and cell, the least move between
-        them the caps allow (m, inf: no way)."""
-        return np.array([dijkstra(self._graph, directed=False, min_only=True,
-                                  indices=np.flatnonzero(self.held == k)) for k in self.ends()]
-                        ).reshape(-1, len(self.cells))
-
-    def room(self) -> list[tuple[int, int, float]]:
-        """``(a, b, m)``: how far two of its structures may move apart."""
-        ends, far = self.ends(), self._far
-        return [(a, b, float(far[i, self.held == b].min()))
-                for i, a in enumerate(ends) for j, b in enumerate(ends) if i < j
-                if np.isfinite(far[i, self.held == b].min())]
-
-    def moves(self, of: _t.Mapping[int, float]) -> np.ndarray:
-        """The move of every cell with its structures at the shifts ``of``:
-        nowhere a larger share of its cap than the steepest way between two
-        of them asks for, and along that one linear (the middle of the highest
-        and the lowest such surface through them)."""
-        s = np.array([of[k] for k in self.ends()], float)[:, None]
-        share = max((abs(of[a] - of[b]) / m for a, b, m in self.room()), default=0.0)
-        d = np.where(np.isfinite(self._far), max(share, 1e-12) * self._far, np.inf)
-        got = 0.5 * ((s + d).min(axis=0) + (s - d).max(axis=0))
-        lone = ~np.isfinite(self._far).any(axis=0)
-        if lone.any():
-            got[lone] = got[~lone][cKDTree(self.cells[~lone]).query(self.cells[lone])[1]]
-        return got
 
     def follow(self, to: np.ndarray) -> np.ndarray:
         """The move of every cell of a body that follows the ground, which
@@ -444,11 +394,6 @@ class Bend:
                                        format="csr"), directed=True, indices=n)[:n]
             got[on] = far[on] + least
         return got
-
-    def steepest(self, moves: np.ndarray) -> float:
-        """The largest share of its cap a move asks for."""
-        g = self._graph.tocoo()
-        return float((np.abs(moves[g.row] - moves[g.col]) / g.data).max(initial=0.0))
 
     def at(self, xy, moves: np.ndarray) -> np.ndarray:
         """The move at points, linear between the middles of the cells; off
@@ -501,34 +446,12 @@ class Ground:
     unknown: tuple[Placed, ...] = ()
     #: those of them that are walls (``planar/author_pads._up_to_walls``)
     stood: tuple[StoodWall, ...] = ()
-    #: the links that bend between two or more structures
-    bends: tuple[Bend, ...] = ()
     #: the rows ``(DSF, row)`` of the low models that hold no ground of his
     #: (``airport/authored_ground.at_standing_objects``), and those of them too
     #: wide to follow ours by one height, each a body with what rides on it
     #: (:meth:`Bend.follow`)
     low: tuple[tuple[str, int], ...] = ()
     lying: tuple[Bend, ...] = ()
-
-    def bent(self, of: _t.Mapping[int, float]) -> dict[int, _t.Callable]:
-        """Per bent link its move at points, with the structures at the shifts
-        ``of``."""
-        return {b.structure: _ft.partial(b.at, moves=b.moves(of)) for b in self.bends}
-
-    def at_ends(self) -> "Ground":
-        """The same with every model of a link that bends that goes with one
-        end of it counted to that structure: whose the ground under it is."""
-        of = {b.structure: b for b in self.bends}
-
-        def group(p: Placed) -> int:
-            if p.group not in of:
-                return p.group
-            b = of[p.group]
-            mid = b.corner + (b.cells + 0.5) * b.cell_m
-            near = np.hypot(*(mid - p.xy).T) <= 0.5 * p.size
-            own = set(b.holder([p.foot_xy, p.xy, *mid[near]]).tolist())
-            return p.group if len(own) > 1 or -1 in own else own.pop()
-        return _dc.replace(self, placed=tuple(p._replace(group=group(p)) for p in self.placed))
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read
@@ -600,7 +523,7 @@ class Ground:
         lines = shapely.STRtree(list(roads))
         out = {}
         for k, pieces in self.drawn().items():
-            grade = grade_of(pieces)
+            grade = _grade_of(pieces)
             if pieces[0].model:
                 out[k] = ("model floor", grade)
                 continue
@@ -748,8 +671,7 @@ class Ground:
     def moving(self) -> tuple[int, ...]:
         """The structures with a height: each has one shift."""
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
-                            | {p.group for p in self.placed}
-                            | {k for b in self.bends for k in b.ends()}))
+                            | {p.group for p in self.placed}))
 
     def unstated(self) -> dict[int, float]:
         """The structures with no height of his at all: no ground of the file,

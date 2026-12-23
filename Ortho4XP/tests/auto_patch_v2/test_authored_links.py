@@ -81,56 +81,19 @@ def test_a_room_between_two_halls_makes_one_group_and_a_fence_none(tmp_path, sla
     assert len({s.structure for s in got.ground()}) == (1 if one else 2)
     assert {(t.a, t.b) for t in got.ties if t.kind == "touch"} == ({(0, 2), (1, 2)} if one
                                                                   else set())
-    assert got.bends == ()
 
 
-# ── a long link bends (owner RULINGS 2026-12-22d, 22e) ──────────────────
-
-def spans(tmp_path, *more, isles=((0, 0.0, 100.0), (1, 80.0, 100.0)), link=SPAN, **models):
+def spans(tmp_path, link=SPAN):
+    """Two halls, each on its own island at 100 m, and ``link`` between them."""
     return world(tmp_path, [("hall", 10, 30, 100.0, True), ("hall", 90, 30, 100.0, True),
-                            ("link", 30, 25, 100.0, True), *more], hall=HALL, link=link,
-                 isles=isles, **models)
+                            ("link", 30, 25, 100.0, True)], hall=HALL, link=link,
+                 isles=((0, 0.0, 100.0), (1, 80.0, 100.0)))
 
 
-def leant(got, terrain):
-    """The shifts with no route and the survey at ``terrain``, by the group of
-    each model."""
-    from auto_patch_v2.constraints.authored_ground import _lean, _Net
-    no = np.zeros(0)
-    k = groups(got)
-    of, slack, _g = _lean(_Net(*(no.astype(int), no, no), *3 * (no.astype(int),), no, no), no,
-                          {k[r]: z for r, z in terrain.items()}, got)
-    assert slack == 0.0
-    return {**of, **{b.structure: 0.0 for b in got.bends}}
-
-
-def test_a_long_span_bends_between_two_halls(tmp_path):
-    """60 m on supports: each hall takes its own ground (3 m apart), the span
-    3.5 % between them at the most; it meets both to a centimetre in the file
-    that is drawn, and the row stands where its lowest point goes."""
-    got, lines, text = spans(tmp_path)
-    west, east, link = groups(got)
-    (b,), d = got.bends, got.objects[NAME]
-    assert len({west, east, link}) == 3 and b.ends() == sorted({west, east})
-    assert b.structure == link and "1 link(s) bend" in "".join(lines)
-    ((_a, _b, room),) = b.room()
-    assert 0.035 * 50.0 < room < 0.035 * 60.0
-    of = leant(got, {0: 0.0, 1: 3.0})
-    assert of[east] - of[west] == pytest.approx(room, abs=1e-6)
-    of = leant(got, {0: 0.0, 1: 1.0})
-    assert (of[west], of[east]) == pytest.approx((0.0, 1.0))
-    assert b.steepest(b.moves(of)) == pytest.approx(1.0 / room, rel=0.05)
-    entry = seat_rows(got, of)["dsfs"][NAME]
-    seats, splits, files, stiff = bent_splits(entry, row_seats(entry, NAME, text), str(tmp_path))
-    assert not stiff and [s.index for s in seats] == [0, 1] and set(d.fixed) == {west, east, link}
-    row = splits[0].bodies[0].msl_z
-    (tmp_path / "bent.obj").write_text(files[0].text, encoding="utf-8", newline="\n")
-    v = parse_obj8(str(tmp_path / "bent.obj")).vertices
-    was = parse_obj8(str(tmp_path / "link.obj")).vertices
-    assert np.allclose(v[:, [0, 2]], was[:, [0, 2]])
-    up = row + v[:, 1] - 100.0 - was[:, 1]
-    assert np.allclose(up[was[:, 0] < 0], 0.0, atol=0.01)
-    assert np.allclose(up[was[:, 0] > 60], 1.0, atol=0.01)
+def test_a_long_span_joins_its_two_halls(tmp_path):
+    """No body of the complex bends: the halls and the span are one group."""
+    got, _l, _t = spans(tmp_path)
+    assert groups(got) == [0, 0, 0] and {s.structure for s in got.ground()} == {0}
 
 
 # ── a kerb follows the ground (owner RULINGS 2026-12-04d, 22e) ──────────
@@ -178,7 +141,7 @@ def test_a_kerb_follows_the_ground_under_it(tmp_path, monkeypatch, ours):
     ours between; where ours steps it goes into the higher side by its cap, and
     never stands clear.  Nothing else of the pack moves otherwise for it."""
     got, line, rec, entry, (seats, splits, files, stiff), of = lain(tmp_path, monkeypatch, ours)
-    assert "1 low model(s) 8 m wide or more follow the ground" in line and got.bends == ()
+    assert "1 low model(s) 8 m wide or more follow the ground" in line
     assert not stiff and [s.index for s in seats] == [1, 2] and len(files) == 1
     assert {s.index: s.elevation for s in seats} == {1: 100.6, 2: 100.0}
     (tmp_path / "bent.obj").write_text(files[0].text, encoding="utf-8", newline="\n")
@@ -189,7 +152,8 @@ def test_a_kerb_follows_the_ground_under_it(tmp_path, monkeypatch, ours):
     assert np.allclose(move[west], 0.6, atol=0.05) and np.allclose(move[~west], 0.0, atol=0.05)
     (b,), (r,) = got.lying, rec
     moves = np.array(r["moves_mm"]) / 1000.0
-    assert b.steepest(moves) < 1.02
+    g = b._graph.tocoo()
+    assert (np.abs(moves[g.row] - moves[g.col]) / g.data).max() < 1.02
     x = b.at_xy[:, 0]
     to = np.where(x < 40.0, 0.6, np.where(x > 170.0, 0.0, ours - 100.0))
     assert (moves <= to + 0.001).all()
@@ -245,42 +209,10 @@ def test_a_low_model_with_moving_parts_is_not_bent_and_is_counted(tmp_path, monk
 
 def test_the_move_of_a_body_is_read_along_it_where_no_ground_is_known():
     x = np.arange(41)
-    b = Bend(0, (0.0, 0.0), 2.0, np.c_[x, 0 * x], np.full(41, -1), np.full(41, 0.1))
+    b = Bend(0, (0.0, 0.0), 2.0, np.c_[x, 0 * x], np.full(41, 0.1))
     to = np.where(x == 0, 0.0, np.where(x == 40, 1.0, np.nan))
     assert np.allclose(b.follow(to), x / 40.0, atol=1e-6)
     assert np.isnan(b.follow(np.full(41, np.nan))).all()
-
-
-def test_two_halls_at_one_end_of_a_span_cannot_part(tmp_path):
-    """A second hall under the span's west end: the two stay as he built them,
-    counted, and the far one still moves alone; with none at the far end the
-    span itself is part of that one."""
-    more = ("tower", 43, 25, 100.0, True)
-    isles = ((0, 0.0, 100.0), (1, 41.0, 100.0), (2, 82.0, 100.0))
-    tower = [(0, 0, 6, 12, 7.0, "walls"), (0, 0, 6, 12, 3.0)]
-    long = [(x, 5, x + 10, 10, y) for x in (-1, 9, 19, 29, 39, 51) for y in (8.0, 7.0)] + [
-        (49, 5, 51, 10, y) for y in (8.0, 7.0)]
-    got, lines, _t = spans(tmp_path, more, isles=isles, tower=tower, link=long)
-    west, east, link, near = groups(got)
-    assert west == near != east and len(got.bends) == 1
-    assert "authored_link_rigid: 1 pair(s)" in "".join(lines)
-    got, lines, _t = world(tmp_path, [("hall", 10, 30, 100.0, True), ("link", 30, 25, 100.0, True),
-                                      more], hall=HALL, link=long, tower=tower, isles=isles[:2])
-    assert len(set(groups(got))) == 1 and got.bends == ()
-    assert "authored_link_rigid: 1 pair(s)" in "".join(lines)
-
-
-def test_a_chain_of_three_halls_each_takes_its_ground(tmp_path):
-    """The middle one on ground 5 m higher: as far as both spans let it, the
-    outer two where the survey has them or as near."""
-    got, _l, _t = spans(tmp_path, ("hall", 170, 30, 100.0, True), ("link", 110, 25, 100.0, True),
-                        isles=((0, 0.0, 100.0), (1, 80.0, 100.0), (2, 160.0, 100.0)))
-    k = groups(got)
-    assert len(got.bends) == 2 and len(set(k)) == 5
-    of = leant(got, {0: 0.0, 1: 5.0, 3: 0.0})
-    room = got.bends[0].room()[0][2]
-    assert of[k[0]] == pytest.approx(of[k[3]], abs=1e-6)
-    assert of[k[1]] - of[k[0]] == pytest.approx(room, abs=1e-6)
 
 
 def test_a_panel_placed_over_the_ground_stays_on_ours(tmp_path):
@@ -387,28 +319,15 @@ def test_two_chains_that_disagree_are_noted(tmp_path):
     assert got.placed[1].z in (pytest.approx(110.0, abs=0.03), pytest.approx(110.4, abs=0.03))
 
 
-@pytest.mark.parametrize("more", [0.0, 0.1])
-def test_a_ramp_of_his_keeps_both_its_ends(tmp_path, monkeypatch, more):
-    """As steep as a ramp may be it holds its two pads together; less steep it
-    lets them part by what is left, and stays with each at its end."""
+def test_a_ramp_of_his_keeps_both_its_ends(tmp_path, monkeypatch):
+    """A ramp holds its two pads together."""
     ramp = dc.replace(pad(2, 40.0, 102.0), kind="floor", z=(104.0, 104.0, 100.0, 100.0))
     monkeypatch.setattr(Ground, "links", lambda self, _law: (
-        {"kind": "ramp", "shape": 2, "low": 0, "high": 1, "grade": 0.1, "cap": 0.1 + more},))
+        {"kind": "ramp", "shape": 2, "low": 0, "high": 1, "grade": 0.1, "cap": 0.2},))
     ground = Ground("", "f", "", (pad(0, 0.0, 100.0), pad(1, 80.0, 104.0), ramp), {}, outlines=())
     got, _l = AL.grouped(ground, ground, str(tmp_path), {}, lambda a, b: (a, b), Dem(), LAW,
                          workers=1)
-    if not more:
-        assert {s.structure for s in got.ground()} == {0} and got.bends == ()
-        return
-    low, high, slope = (next(s.structure for s in got.ground() if s.n == k) for k in range(3))
-    (b,) = got.bends
-    assert len({low, high, slope}) == 3 and b.structure == slope and got.moving() == (0, 1, 2)
-    ((_a, _b, room),) = b.room()
-    assert 0.1 * 30.0 < room < 0.1 * 40.0
-    assert b.holder([(41.0, 20.0), (60.0, 20.0), (79.0, 20.0)]).tolist() == [low, -1, high]
-    of = {low: 0.0, high: 2.0, slope: 0.0}
-    moved = b.at(ramp.pts, b.moves(of))
-    assert moved == pytest.approx([2.0 * (x > 60.0) for x, _y in ramp.pts], abs=1e-6)
+    assert {s.structure for s in got.ground()} == {0}
 
 
 def test_a_wall_that_holds_two_levels_joins_them(tmp_path):
@@ -417,7 +336,7 @@ def test_a_wall_that_holds_two_levels_joins_them(tmp_path):
     wall = [(-1, 5, 61, 5.05, 4.0, "walls")]
     got, _l, _t = world(tmp_path, [("wall", 30, 25, 100.0, True)], wall=wall)
     assert {s.structure for s in got.ground()} == {0} and groups(got) == [0]
-    stood, = got.stood              # (and the ground ends at it: author_pads.up_to_walls)
+    stood, = got.stood              # (and the ground ends at it: author_pads._up_to_walls)
     assert stood.structure == 0 and stood.thick == pytest.approx(0.05, abs=1e-4)
     assert sorted(x for x, _y in stood.ends) == [pytest.approx(29.0), pytest.approx(91.0)]
 

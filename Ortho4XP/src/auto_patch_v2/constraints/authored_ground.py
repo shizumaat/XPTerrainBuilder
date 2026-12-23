@@ -17,9 +17,6 @@ where no shift gives a legal route with the thresholds where they stand,
 they are moved by the least total amount that gives one (:func:`_pull`), the
 runways' own profile laws held, and the shifts are chosen again.
 
-A LINK THAT BENDS (``geom/authored_ground.Bend``, owner RULINGS 2026-12-22e)
-bounds how far the structures it joins may move apart, and moves with both.
-
 :func:`with_shift` is the ONE site that puts a shift on the map and
 :func:`with_thresholds` the one that puts the moved heights on the airport;
 nothing else is tilted or split.
@@ -36,7 +33,7 @@ import highspy
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground
+from ..geom.authored_ground import NEAR_M, STEP_M, Ground
 from ..geom.exact import hypot, hypot_array
 from ..geom.parts import polygon_parts_with_area
 from ..law import Law
@@ -74,7 +71,7 @@ class Shifts:
     facts: _t.Mapping[str, _t.Any]
 
     def line(self) -> str:
-        v = sorted(s for k, s in self.of.items() if k not in self.facts["bent"])
+        v = sorted(s for s in self.of.values())
         if not v:
             return "no structure with a height"
         f = self.facts
@@ -122,19 +119,15 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
             level = _profile(ref, law, with_thresholds(airport, ends, moves))
             z = np.array([level[v] for v in runway], float)
             of, slack, grade = _lean(net, z, terrain, g)
-    bent = {b.structure for b in g.bends}
-    alone = tuple(k for k in g.moving() if k not in of and k not in bent)
-    of = {k: 0.0 if k in bent else round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
+    alone = tuple(k for k in g.moving() if k not in of)
+    of = {k: round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
     return Shifts(of, terrain, alone, ends, moves, {
         "points": routed, "pairs": len(net.i), "no_route": no_route,
-        "grade": grade, "slack_m": slack, "bent": sorted(bent), "bends": [
-            [b.structure, len(b.frames), b.ends(), b.steepest(b.moves(of)), [
-                [i, j, room, of[i] - of[j]] for i, j, room in b.room()]] for b in g.bends],
+        "grade": grade, "slack_m": slack,
         "as_delivered": kept, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
                    [round(float(v), 2) for v in sorted(z)],
-                   [round(float(np.sum(x)), 2) for x in (net.d, net.b)],
-                   [[i, j, round(m, 2)] for b in g.bends for i, j, m in b.room()]]})
+                   [round(float(np.sum(x)), 2) for x in (net.d, net.b)]]})
 
 
 def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, float]
@@ -160,16 +153,9 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     # (vertex, structure, a, length, the hop's metres and budget)
     pts: list[tuple[int, int, float, float, float, float]] = []
     found = 0
-    bent = {b.structure: b for b in ref.authored_ground.bends}
-
-    def who(s) -> int:
-        """What moves the contact ``s``: on a link that bends what holds it
-        there, between its ends nothing (it goes where they go)."""
-        return s.structure if s.structure not in bent else int(
-            bent[s.structure].holder(s.line.interpolate(0.5, normalized=True).coords)[0])
     still = _dc.replace(ref, authored_shift=dict.fromkeys(ref.authored_ground.moving(), 0.0))
     for a in anchors(still, law, {}):
-        k = who(shape[int(a.end[1:])]) if a.object_id.startswith(AUTHORED_MARK) else -1
+        k = shape[int(a.end[1:])].structure if a.object_id.startswith(AUTHORED_MARK) else -1
         if k < 0:
             continue
         found += 1
@@ -216,9 +202,9 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     for n, m in lines.query(lines.geometries, predicate="dwithin", distance=_HOP_M).T:
         (s, c), (o, c_o) = met[n], met[m]
         way = shapely.shortest_line(s.line, o.line)
-        if who(s) < who(o) and plan.covers(way):
+        if s.structure < o.structure and plan.covers(way):
             rows.append((len(pts), len(pts) + 1, -1, 0.0, min(c, c_o) * way.length))
-            pts += [(-1, who(e), float(e.at([xy])[0]), e.line.length, 0.0, 0.0)
+            pts += [(-1, e.structure, float(e.at([xy])[0]), e.line.length, 0.0, 0.0)
                     for e, xy in zip((s, o), way.coords, strict=True)]
     q = np.array(rows, float).reshape(-1, 5)
     p = np.array(pts, float).reshape(-1, 6)
@@ -338,15 +324,12 @@ class _Heights:
     """The program's heights: a shift per structure and what each point keeps
     off it (``over`` / ``under``), with every route's height difference
     within its budget.  ``coef``: the metres a runway point answers per metre
-    of every threshold's move (``moves``: their columns).  ``bends``: the
-    structures a link that bends joins move no further apart than it can."""
+    of every threshold's move (``moves``: their columns)."""
 
-    def __init__(self, net: _Net, z: np.ndarray, bends: _t.Sequence[Bend],
+    def __init__(self, net: _Net, z: np.ndarray,
                  coef: "np.ndarray | None" = None) -> None:
         self.net, self.lp = net, _Lp()
-        room = [r for b in bends for r in b.room()]
-        self.ids = sorted(set(net.k[net.i]) | set(net.k[net.j[net.j >= 0]])
-                          | {k for r in room for k in r[:2]})
+        self.ids = sorted(set(net.k[net.i]) | set(net.k[net.j[net.j >= 0]]))
         col = {k: n for n, k in enumerate(self.ids)}
         lp, inner = self.lp, net.j >= 0
         self.s = lp.cols(len(self.ids))
@@ -363,10 +346,6 @@ class _Heights:
                                -coef[np.where(inner, 0, net.r)]))
         self.base = net.a[net.i] - np.where(inner, net.a[far], z[net.r] if z.size else 0.0)
         self.within(net.b)
-        a, b, most = np.array(room, float).reshape(-1, 3).T
-        a, b = (self.s[np.array([col[k] for k in q], int)] for q in (a, b))
-        for sign in (1.0, -1.0) if room else ():
-            lp.at_most([(a, sign), (b, -sign)], most)
 
     def within(self, hi, more: _t.Sequence = ()) -> None:
         """``|D| <= hi`` (plus ``more`` terms)."""
@@ -386,7 +365,7 @@ def _room_of(g: Ground, ids: _t.Sequence[int]) -> np.ndarray:
     share of the largest; next to nothing for the bare end of a ramp."""
     m2 = dict.fromkeys(ids, 0.0)
     for k, a in (*((s.structure, s.polygon.area) for s in g.ground()),
-                 *((p.group, 0.5 * p.size ** 2) for p in g.placed)):
+                 *((p.group, 0.5 * p.size * p.size) for p in g.placed)):
         if k in m2:
             m2[k] += a
     w = np.array([m2[k] for k in ids])
@@ -404,10 +383,10 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
     16:39Z "to better match the real terrain in a way that allows legal
     taxiway grading"; MEASURED: the least grade stood KDFW's terminals 2.7 m
     under and KPHX's 1.8 m over what the author drew, both legal without)."""
-    if not len(net.i) and not g.bends:
+    if not len(net.i):
         return {}, 0.0, 0.0
     survey = g.outlines is not None
-    h = _Heights(net, z, g.bends)
+    h = _Heights(net, z)
     lp, slack = h.lp, h.slack()
     top = lp.cols(1, 0.0)
     h.within(np.where(net.d > 0.0, 0.0, net.b), [(np.full(len(net.i), top[0]), -net.d)])
@@ -450,7 +429,7 @@ def _pull(ref: PlanarMap, law: Law, airport: Airport, net: _Net, runway: _t.Sequ
             then = with_thresholds(airport, heights(at + step * (np.arange(len(ends)) == n)))
             moved = _profile(ref, law, then) | _control(ref, law, then)
             coef[[vs[v] for v in z], n] = [(moved[v] - z[v]) / step for v in z]
-        h = _Heights(net, np.array([z[v] for v in runway]), ref.authored_ground.bends,
+        h = _Heights(net, np.array([z[v] for v in runway]),
                      coef[[vs[v] for v in runway]])
         lp = h.lp
         rows, hi = _profile_rows(ref, law, now, z, vs, coef)
@@ -628,14 +607,6 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     for k, rows in feet.items():
         a = np.array(rows)
         out[k] = _middle(_dem(airport, a[:, 0], a[:, 1]) - a[:, 2])
-    for b in g.bends:                       # (the end of a ramp that meets our ground)
-        mine = [s for s in g.ground() if s.structure == b.structure]
-        for k in set(b.ends()) - set(out) if mine else ():
-            xy = b.corner + (b.cells[b.held == k] + 0.5) * b.cell_m
-            i, j = shapely.STRtree([s.polygon for s in mine]).query_nearest(
-                shapely.points(xy), all_matches=False)
-            z = np.array([mine[s].at([xy[p]])[0] for p, s in zip(i, j, strict=True)])
-            out[k] = _middle(_dem(airport, *xy[i].T) - z)
     return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
 
 
@@ -648,19 +619,11 @@ def _middle(d: np.ndarray) -> tuple[float, float]:
 def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
     """``pm`` with every authored height moved by its structure's shift
     (module doc), the undersides our ground stays under (``Shape.derived``)
-    with their area's: a reader of those adds none.  What belongs to a link
-    that bends (its shift is 0) moves here, each point as the link does there."""
-    bent = pm.authored_ground.bent(of)
-
-    def by(k: int, xy) -> np.ndarray:
-        return bent[k](xy) if k in bent else np.full(len(xy), of.get(k, 0.0))
-
+    with their area's: a reader of those adds none."""
     def low(s):
-        if not (s.derived or s.structure in bent):
-            return s
-        d = by(s.structure, s.pts)
-        return _dc.replace(s, z=tuple(z + float(q) for z, q in zip(s.z, d, strict=False)),
-                           z2=tuple(z + float(q) for z, q in zip(s.z2, d, strict=False)))
+        d = of.get(s.structure, 0.0)
+        return _dc.replace(s, z=tuple(z + d for z in s.z), z2=tuple(
+            z + d for z in s.z2)) if s.derived else s
     ground = _dc.replace(pm.authored_ground, shapes=tuple(map(low, pm.authored_ground.shapes)))
 
     def mine(ref: str) -> "int | None":
@@ -672,15 +635,12 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
         k = mine(f.id)
         if k is None:
             return f
-        d = by(k, f.faces.reshape(-1, 3)[:, :2])
-        return _dc.replace(f, faces=f.faces + np.c_[np.zeros((len(d), 2)), d].reshape(
-            f.faces.shape), floor_z=f.floor_z + float(np.mean(d)))
+        return _dc.replace(f, faces=f.faces + [0.0, 0.0, of[k]], floor_z=f.floor_z + of[k])
 
     def cut(c):
         k = mine(c.id)
         return c if k is None else _dc.replace(c, faces=tuple(_dc.replace(
-            f, crest=tuple((x, y, z + float(d)) for (x, y, z), d in zip(
-                f.crest, by(k, [q[:2] for q in f.crest]), strict=True))) for f in c.faces))
+            f, crest=tuple((x, y, z + of[k]) for x, y, z in f.crest)) for f in c.faces))
     return _dc.replace(pm, authored_shift=dict(of),
                        authored_ground=ground,
                        object_floors=tuple(floor(f) for f in pm.object_floors),
@@ -786,10 +746,9 @@ def _lying(pm: PlanarMap, g: Ground, of, z, law: Law, to_ll, dem) -> list[dict]:
     (``cells``).  One that stands within ``split_tol_m`` of it everywhere by
     its group's shift alone keeps that."""
     tol = float(law.tables.structures.placement.split_tol_m)
-    bent = {b.structure for b in g.bends}       # (:func:`with_shift` moved those)
     kept = _dc.replace(g, shapes=tuple(
         _dc.replace(s, z=tuple(h + of[s.structure] for h in s.z))
-        if s.structure not in bent else s for s in g.ground() if s.n not in g.added))
+        for s in g.ground() if s.n not in g.added))
     out = []
     for n, b in enumerate(g.lying):
         now = kept.height(b.at_xy)
@@ -831,10 +790,8 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem, lying: _t.Sequence = (
 
     def m(v: float) -> "float | None":
         return round(float(v), 3) if math.isfinite(v) else None
-    bent = g.bent(of)
     # (by model: what moves it at a point, where that is no one shift)
-    move = {k: bent[q.group] for k, q in enumerate(p) if q.group in bent} | {
-        k: _ft.partial(g.lying[q["n"]].at, moves=np.array(q["moves_mm"]) / 1000.0)
+    move = {k: _ft.partial(g.lying[q["n"]].at, moves=np.array(q["moves_mm"]) / 1000.0)
         for q in lying for k in q["models"]}
     land = {s.structure for s in g.ground()}
     floor, stood = float(law.tables.emit.terrace.pad_terrace_floor_m), {}
@@ -842,16 +799,14 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem, lying: _t.Sequence = (
         if q.group not in land and not q.over > floor and math.isfinite(h):
             over = q.over if math.isfinite(q.over) else 0.0
             stood.setdefault(q.group, []).append(float(h) - (q.z + q.foot - over))
-    # (a link that bends and what it joins move together)
-    tied = {k for b in g.bends for k in (b.structure, *b.ends())}
-    alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items()) if k not in tied}
+    alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items())}
     drawn, ramps = g.drawn(), []
     for k in g.links(law) if g.outlines is not None else ():
         s = drawn[k.get("shape", k["low"])][0]
-        # (of a shape in parts the one the ramp meets; one that bends meets it)
+        # (of a shape in parts the one the ramp meets)
         a, b = (min(drawn[k[e]], key=lambda q: q.polygon.distance(s.polygon)).structure
                 if k[e] in drawn else None for e in ("low", "high"))
-        rise = 0.0 if a is None or b is None or a in bent or b in bent else of[b] - of[a]
+        rise = 0.0 if a is None or b is None else of[b] - of[a]
         c = s.polygon.representative_point()
         ramps.append({**{n: v for n, v in k.items() if n != "shape"},
                       "length": round(k["length"], 1), "moved": round(rise, 3), "ll": ll(c.x, c.y)})

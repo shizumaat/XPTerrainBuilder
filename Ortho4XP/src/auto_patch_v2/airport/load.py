@@ -860,7 +860,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         # models he shaped no ground for: a pad of ours under them, and what
         # our ground stays under there (owner RULINGS 2026-12-21c)
         areas = _undersides.undersides_of(
-            sel.root, texts, ground.at_ends(), to_xy,
+            sel.root, texts, ground, to_xy,
             float(_pad.author_object_pad_m))
         ground = _undersides.with_pads(ground, areas, dem)
         at = [p for p in ground.pads if p["level"] is not None]

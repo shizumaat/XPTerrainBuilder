@@ -681,14 +681,13 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
     over the ground that move with one, each at its height (``joined``).
     ``alone``: the structures of models alone that stand on our solved ground,
     in place of ``shifts`` (``constraints/authored_ground.record``).  ``bends``:
-    per link that bends the grid of its move, and the rows of each model of it
-    with its axes there; such a row stands as its lowest point moves, the rest is in its
-    file (:func:`bent_splits`).  So does a low model that follows the ground
-    (``lying``: ``constraints/authored_ground.record``'s, its move per cell)."""
+    per low model that follows the ground (``lying``: ``constraints/
+    authored_ground.record``'s, its move per cell) the grid of its move, and the
+    rows of each model of it with its axes there; such a row stands as its lowest
+    point moves, the rest is in its file (:func:`bent_splits`)."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
     of, bends = {}, []                      # (dsf, row) -> its own move; the grids
-    for b, moves in (*((b, np.round(b.moves(shifts), 3)) for b in ground.bends),
-                     *((ground.lying[q["n"]], np.array(q["moves_mm"]) / 1000.0) for q in lying)):
+    for b, moves in ((ground.lying[q["n"]], np.array(q["moves_mm"]) / 1000.0) for q in lying):
         rows: dict[str, list] = {}
         for k, axes in b.frames:
             p = ground.placed[k]
@@ -717,7 +716,7 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
 
 def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_root: str
                 ) -> tuple[tuple[MslSeat, ...], tuple[Split, ...], tuple, list[str]]:
-    """``(the seats left, the rows of links that bend, their files, the files
+    """``(the seats left, the rows of models that bend, their files, the files
     that cannot be bent)``: each such row (``dsf``: :func:`seat_rows`'
     ``bends``) draws a copy of its file bent with its plan
     (``airport/obj8_warp``), at its seat.  A model with a file that has moving
@@ -746,8 +745,8 @@ def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_
                 files.setdefault(f.resource, f)
                 splits.append(Split(PlacementRef(
                     m.index, m.resource, m.lon, m.lat, m.heading_deg), (Body(
-                        "b0", "other", comps, Anchor(m.lon, m.lat, m.heading_deg), "a link that "
-                        "bends between what it joins (RULINGS 2026-12-22e)", f.resource,
+                        "b0", "other", comps, Anchor(m.lon, m.lat, m.heading_deg), "a low model "
+                        "that follows the ground (RULINGS 2026-12-04d)", f.resource,
                         surface_z=m.elevation, msl_z=m.elevation),)))
                 del at[m.index]
     return tuple(at.values()), tuple(splits), tuple(files.values()), stiff

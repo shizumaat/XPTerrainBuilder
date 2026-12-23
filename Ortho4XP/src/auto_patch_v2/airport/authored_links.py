@@ -9,13 +9,6 @@ Fences, flat sheets and loose small items join nothing; they ride with what
 carries them.  An unclear join binds.  A group keeps his relative heights and
 takes one shift (``constraints/authored_ground``).
 
-A LONG LINK BENDS (22e: "elevated roads and enclosed walkways can bend, joined
-at both ends"; :func:`_caps`, :func:`_bent`): a wall, or a model long and thin
-on supports, joins no two groups into one.  The links that touch each other are
-one body (``geom/authored_ground.Bend``), held where a group touches it and as
-steep between as its kind allows; two groups with no way between them to bend
-in stay one, as he built them, and the log counts them.
-
 HIS HEIGHT of a model the pack places over the ground (an ``OBJECT`` or
 ``OBJECT_AGL`` row) is (1) his own ground at its origin, else (2) that of the
 models it was drawn with, else (3) over the level he states near it that lies
@@ -39,13 +32,10 @@ import typing as _t
 import numpy as np
 import shapely
 from scipy import ndimage
-from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, StoodWall, Tie
 from ..geom.place_matrix import anchor_at, place
-from ..geom.rotated_rect import rectangle_axes
-from ..law.tables import storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from . import outline_nodes as _on
 from .contact import _point_tri_dist2_rows, _UnionFind
@@ -90,9 +80,8 @@ _STANDS_M = 1.0
 _FOOT_M = 0.3
 #: triangle pairs tried at a time: a look, then the rest
 _LOOK, _REST = 1_000, 20_000
-#: the grid a link's plan is read on (m), the share of it a storey up from which
-#: it stands on supports, and two groups that may move this little apart are one
-_CELL_M, _ON_SUPPORTS, _APART_M = 2.0, 0.5, 0.2
+#: the grid a low model's plan is read on (m)
+_CELL_M = 2.0
 
 
 # ── geometry ─────────────────────────────────────────────────────────────
@@ -662,37 +651,19 @@ class _Heights:
 # ── his ground ───────────────────────────────────────────────────────────
 
 class _Isles(_t.NamedTuple):
-    """His kept ground (``own``) and the island each piece is on (``of``).  A
-    ramp or road strip less steep than it may be is an island of its own that
-    bends: ``slack``, per piece what more it may rise (m per m); ``beside``,
-    the pairs of pieces (one of a ramp first) that meet; ``ends``, per end of
-    one that meets our ground alone ``(where, piece)``: it goes with that, an
-    island too, after the rest."""
+    """His kept ground (``own``) and the island each piece is on (``of``)."""
 
     own: list
     of: np.ndarray
-    slack: dict[int, float]
-    beside: tuple[tuple[int, int], ...]
-    ends: tuple[tuple[np.ndarray, int], ...]
-
-    @property
-    def ground(self) -> int:
-        """How many islands of ground there are."""
-        return int(self.of.max()) + 1 if len(self.of) else 0
 
     def __len__(self) -> int:
-        return self.ground + len(self.ends)
-
-    def pairs(self) -> list[tuple[int, int]]:
-        """The islands that meet at a ramp."""
-        return sorted({(int(self.of[i]), int(self.of[j])) for i, j in self.beside} | {
-            (int(self.of[i]), self.ground + e) for e, (_s, i) in enumerate(self.ends)})
+        return int(self.of.max()) + 1 if len(self.of) else 0
 
 
 def _islands(ground: Ground, law) -> _Isles:
     """The islands of his ground: pieces edge to edge, and what one ramp, road,
     lot, bank or retaining wall of his meets (:meth:`Ground.links`): one shift
-    moves both its ends, but where a ramp can bend."""
+    moves both its ends."""
     own = [s for s in ground.ground() if s.n not in ground.added]
     one = _UnionFind(len(own))
     plans = np.array([s.polygon for s in own], object)
@@ -700,39 +671,20 @@ def _islands(ground: Ground, law) -> _Isles:
     at: dict[int, list[int]] = {}
     for i, s in enumerate(own):
         at.setdefault(s.key, []).append(i)
-    links = ground.links(law)
-    slack: dict[int, float] = {}
-    beside = set()
-
-    def meet(i: int, j: int) -> None:
-        if (i in slack) == (j in slack):
-            one.union(i, j)
-        else:
-            beside.add((i, j) if i in slack else (j, i))
     for i, j in tree.query(plans, "dwithin", distance=NEAR_M).T:
-        meet(int(i), int(j))
+        one.union(int(i), int(j))
     reach = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m) + NEAR_M
-    for link in links:
+    for link in ground.links(law):
         ends = [link["low"], link.get("shape"), link["high"]]
         for a, b in zip(ends[:-1], ends[1:], strict=True) if link["kind"] != "wall" else (
                 (link["low"], link["high"]),):
             for i in at.get(a, ()):
                 for j in at.get(b, ()):
                     if plans[i].distance(plans[j]) <= reach:
-                        meet(i, j)
+                        one.union(i, j)
     root = [one.find(i) for i in range(len(own))]
-    out = []
-    for k in links:
-        for i in at.get(k["shape"], ()) if k["kind"] != "wall" else ():
-            p = _plan_points(own[i]) if i in slack and None in (k["low"], k["high"]) else ()
-            for side, end in ((1.0, "low"), (-1.0, "high")) if len(p) else ():
-                z = side * p[:, 2]
-                q = p[z < z.min() + _CELL_M * k["grade"], :2]
-                near = tree.query(shapely.multipoints(q), "dwithin", distance=NEAR_M)
-                if k[end] is None and len(near) == 1:
-                    out.append((q, i))
     return _Isles(own, np.unique(root, return_inverse=True)[1].ravel() if own
-                  else np.zeros(0, int), slack, tuple(sorted(beside)), tuple(out))
+                  else np.zeros(0, int))
 
 
 def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, own: _t.Sequence,
@@ -849,11 +801,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         dem.z_many(*pack.foot_xy.T), float) if n else 0.0) < _STANDS_M
     # (he shaped none under the foot: what he placed the model over the ground at)
     over = np.where(np.isfinite(over) | pack.fixed, over, pack.foot + pack.over)
-    bodies, close = _bent(pack, z, stood, isles, feet, ties, {},
-                          float(law.tables.structures.deck.shear_max_grade))
-    group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, bodies, close)
-    ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands,
-                             bodies)
+    group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides)
+    ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands)
     walls = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
     lying, stiff = _lying(pack, ground, drawn, stands,
                           float(law.tables.structures.deck.shear_max_grade), walls)
@@ -863,7 +812,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
                float("nan"), False, float(pack.over[k]), "unknown", -1)
         for k in sorted(asked[np.isnan(z[asked])], key=lambda k: -pack.size[k])
         for d, r, f, lat, lon, xy in [pack.rows[k]]))
-    return ground, _said(ground, isles.ground, feet, loops, pack, close, stiff,
+    return ground, _said(ground, len(isles), feet, loops, pack, stiff,
                          (t1 - t0, time.perf_counter() - t1))
 
 
@@ -907,205 +856,14 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, Stoo
     return out
 
 
-class _Body(_t.NamedTuple):
-    """Links and ramps that touch each other and what they alone carry
-    (``models``: islands after the models), as the :class:`Bend` they make, each
-    cell ``held`` by a model or an island that is no part of it."""
-
-    models: tuple[int, ...]
-    bend: Bend
-
-
-def _caps(pack: _Pack, ties: _t.Sequence, law) -> dict[int, float]:
-    """The models that are LINKS and how steep each may be bent: a wall (no
-    wider than one may be), and one on supports (half its plan a storey over
-    its zero), ``connector_thin_ratio`` times as long as wide along its own
-    way.  A file with moving parts is written as it is: it bends nowhere."""
-    st = law.tables.structures
-    thick = float(st.tunnel.object.wall_face_max_thickness_m) + NEAR_M
-    ratio, storey = float(st.placement.connector_thin_ratio), storey_m(law)
-    out = {}
-    for k in sorted({k for t in ties for k in (t.a, t.b)}):
-        if pack.moving[pack.parts[k]].any():
-            continue
-        t = pack.tris(k, pack.parts[k])
-        hull = shapely.convex_hull(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
-        _axis, long, wide = rectangle_axes(hull) if hull.area > 0.0 else (None, hull.length, 0.0)
-        if wide <= thick:
-            out[k] = float(st.deck.shear_max_grade)
-            continue
-        if long < ratio * _CELL_M:
-            continue
-        p = _points(t)
-        i = np.floor(p[:, :2] / _CELL_M).astype(int)
-        i -= i.min(axis=0)
-        low = np.full(i.max(axis=0) + 1, np.inf)
-        np.minimum.at(low, tuple(i.T), p[:, 2])
-        on = np.isfinite(low)
-        if (low[on] > storey).mean() < _ON_SUPPORTS:
-            continue
-        g = Bend(-1, (0.0, 0.0), _CELL_M, np.argwhere(_closed(on)), np.zeros(0), np.ones(
-            int(_closed(on).sum())))._graph
-        far = dijkstra(g, directed=False, indices=0)
-        far = dijkstra(g, directed=False, indices=int(np.where(np.isfinite(far), far, -1.0
-                                                               ).argmax()))
-        way = float(far[np.isfinite(far)].max())
-        # (the cells its rim crosses hold half as much again: a cell's width)
-        if way * way >= ratio * (g.shape[0] * _CELL_M - way) * _CELL_M:
-            out[k] = float(st.tunnel.rail_ramp_max_grade)
-    return out
-
-
 def _points(t: np.ndarray) -> np.ndarray:
     """Points over the triangles ``t`` no further apart than half a cell."""
     return _CELL_M * _spread(t[:, :, [0, 2, 1]] / _CELL_M, _UP)[:, [0, 2, 1]]
 
 
-def _weights(p: np.ndarray, t: np.ndarray) -> np.ndarray:
-    """What each corner of the triangle ``t`` counts at the point ``p``, row
-    by row; nothing, where ``p`` lies off it."""
-    a, b, c = t[:, 0], t[:, 1], t[:, 2]
-    n = np.cross(b - a, c - a)
-    of = np.maximum((n * n).sum(axis=1), 1e-12)
-    v = (np.cross(p - a, c - a) * n).sum(axis=1) / of
-    w = (np.cross(b - a, p - a) * n).sum(axis=1) / of
-    got = np.column_stack([1.0 - v - w, v, w])
-    return np.clip(got, 0.0, 1.0) * (got.min(axis=1, keepdims=True) > -0.1)
-
-
-def _thinned(p: np.ndarray) -> np.ndarray:
-    """One of the points ``p`` per half cell."""
-    i = np.floor(p / (0.5 * _CELL_M)).astype(np.int64)
-    i -= i.min(axis=0)
-    a, b, c = i.max(axis=0) + 1
-    return p[np.unique(i @ np.array([b * c, c, 1]), return_index=True)[1]]
-
-
-def _in_box(p: np.ndarray, lo, hi, room: float = 0.0) -> np.ndarray:
-    """The points ``p`` within ``room`` of a box (of its plan: two corners)."""
-    q = p[:, :len(lo)]
-    return p[((q > np.subtract(lo, room)) & (q < np.add(hi, room))).all(axis=1)]
-
-
 def _closed(on: np.ndarray) -> np.ndarray:
     """The cells ``on``, gaps of a few cells between them filled."""
     return ndimage.binary_closing(np.pad(on, 2), np.ones((3, 3)), iterations=2)[2:-2, 2:-2]
-
-
-def _bent(pack: _Pack, z, stood, isles: _Isles, feet, ties, caps: _t.Mapping[int, float],
-          steep: float) -> tuple[list[_Body], list[tuple]]:
-    """``(the bodies that bend, the pairs that cannot part)``: with the links
-    ``caps`` and the ramps taken out, what is left joins as :func:`_gather`
-    joins it; what of that stands on nothing else is carried by the link it
-    touches or stands on (``steep``).  A body between fewer than two groups is
-    no link: it joins as before.  Two groups that touch a body at one place,
-    or with no way to bend between them, are one: ``(a, b, xy)``, and the rest
-    is read again."""
-    n = len(pack.rows)
-    ramps = {n + int(isles.of[i]) for i in isles.slack}
-    one = _UnionFind(n + len(isles))
-    for t in ties:
-        if t.a not in caps and t.b not in caps:
-            one.union(t.a, t.b)
-    for k, on in feet.items():
-        for i in on if k not in caps else ():
-            if n + i not in ramps:
-                one.union(k, n + i)
-    root = np.array([one.find(k) for k in range(len(one.p))], int)
-    on_ramp = [(k, n + i) for k, on in feet.items() for i in on if n + i in ramps]
-    firm = (set(root[n:]) - ramps) | set(root[:n][stood]) - set(caps) - {
-        int(root[k]) for k, _i in on_ramp} | {
-        int(root[k]) for k, on in feet.items() if any(n + i not in ramps for i in on)}
-    mine = dict(caps) | dict.fromkeys(ramps, 0.0)
-    for a, b in (*((t.a, t.b) for t in ties), *((t.b, t.a) for t in ties),
-                 *((i, k) for k, i in on_ramp)):
-        if (a in caps or a in ramps) and b not in mine and root[b] not in firm:
-            mine.update(dict.fromkeys(np.flatnonzero(root[:n] == root[b]).tolist(), steep))
-    same = _UnionFind(n + len(isles))
-    for a, b in (*((t.a, t.b) for t in ties), *on_ramp):
-        if a in mine and b in mine:
-            same.union(a, b)
-    sets: dict[int, list[int]] = {}
-    for k in sorted(mine):
-        sets.setdefault(same.find(k), []).append(k)
-    found = [b for ks in sets.values() if (b := _body(
-        pack, z, isles, feet, ties, ks, mine, one)) is not None]
-    close: list[tuple] = []
-    again = True
-    while again:
-        again, left = False, []
-        for models, bend, held in found:
-            whose = np.array([-1 if h < 0 else one.find(int(h)) for h in range(-1, len(one.p))])
-            for a, b, xy in held:
-                if one.find(a) != one.find(b):
-                    one.union(a, b)
-                    close.append((a, b, xy))
-                    again = True
-            if again:
-                left.append((models, bend, held))
-                continue
-            now = _dc.replace(bend, held=whose[bend.held + 1])
-            for a, b in [(a, b) for a, b, m in now.room() if m < _APART_M]:
-                if one.find(a) != one.find(b):
-                    one.union(a, b)
-                    c = bend.cells[int(np.flatnonzero(now.held == a)[0])]
-                    close.append((a, b, tuple(np.add(bend.corner, (c + 0.5) * _CELL_M))))
-                    again = True
-            if len(now.ends()) > 1:
-                left.append((models, bend, held))
-        found = left
-    return [_Body(tuple(m), b) for m, b, _h in found], close
-
-
-def _body(pack: _Pack, z, isles: _Isles, feet, ties, models: list[int],
-          cap: _t.Mapping[int, float], one: _UnionFind) -> "tuple | None":
-    """``(models, bend, pairs held at one cell)`` of one body: its plan, and the
-    cells of it that something outside it touches (:func:`_touched`,
-    :func:`_stood_on`, :func:`_met`).  ``None``: fewer than two hold it."""
-    n, inside = len(pack.rows), set(models)
-    met = [(t, *((t.a, t.b) if t.a in inside else (t.b, t.a))) for t in ties
-           if (t.a in inside) != (t.b in inside)]
-    on = [(k, i) for k, isle in feet.items() for i in isle if (k in inside) != (n + i in inside)]
-    beside = [(a, b) for a, b in isles.pairs() if n + a in inside]
-    outer = {o for _t, _k, o in met} | {n + b for _a, b in beside} | {
-        n + i if k in inside else k for k, i in on}
-    if len({one.find(k) for k in outer}) < 2:
-        return None
-    pts, grade = {}, {}
-    for k in models:
-        if k < n:
-            pts[k], grade[k] = _thinned(_points(pack.tris(k, pack.parts[k], z[k]))), cap[k]
-        else:
-            pieces = [i for i in isles.slack if isles.of[i] == k - n]
-            each = [_plan_points(isles.own[i]) for i in pieces]
-            pts[k] = np.concatenate(each)
-            grade[k] = np.repeat([isles.slack[i] for i in pieces], [len(p) for p in each])
-    holds = [(o, _touched(pack, z, t, k, o, pts[k], cap[k])) for t, k, o in met]
-    for k, i in on:
-        p = pts[k] if k in inside else _thinned(_points(pack.tris(k, pack.parts[k], z[k])))
-        holds.append((n + i if k in inside else k, _stood_on(p, isles, i)))
-    holds += [(n + b, _met(isles, a, b, pts[n + a])) for a, b in beside]
-    corner, plan, of = _grid(np.concatenate([p[:, :2] for p in pts.values()]))
-    most = np.full(plan.shape, np.inf)
-    for k, p in pts.items():
-        plan[of(p)] = True
-        np.minimum.at(most, of(p), grade[k])
-    plan = _closed(plan)
-    most = most[tuple(ndimage.distance_transform_edt(np.isinf(most), return_distances=False,
-                                                     return_indices=True))]
-    held, both = np.full(plan.shape, -1), []
-    for who, p in holds:
-        at = of(p)
-        for h in np.unique(held[at]).tolist():
-            if h >= 0 and one.find(h) != one.find(who):
-                i = int(np.flatnonzero(held[at] == h)[0])
-                both.append((h, who, tuple(map(float, p[i, :2]))))
-        held[at] = who
-    # (between the middles of two cells the move is read off both)
-    far, near = ndimage.distance_transform_edt(held < 0, return_indices=True)
-    held = np.where(far < 1.5, held[tuple(near)], -1)
-    return models, Bend(-1, tuple(corner), _CELL_M, np.argwhere(plan), held[plan], most[plan]
-                        ), both
 
 
 def _grid(every: np.ndarray) -> tuple[np.ndarray, np.ndarray, _t.Callable]:
@@ -1125,13 +883,12 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
     """THE KERBS THAT FOLLOW THE GROUND (owner RULINGS 2026-12-04d, 22e:
     ``Ground.low``): each low model ``SMALL_M`` wide or more as a body of its
     own, with what rides on it and on nothing that stands, his ground as
-    ``drawn`` under each cell of it (one of a link that bends moves with that);
-    but a standing wall (``walls``), which holds two levels and follows neither
-    (MEASURED KPHX: a trench wall went 1.6 m up to the taxiway behind it, off
-    the track it touches);
+    ``drawn`` under each cell of it, but a standing wall (``walls``), which
+    holds two levels and follows neither (MEASURED KPHX: a trench wall went
+    1.6 m up to the taxiway behind it, off the track it touches);
     and the files with moving parts among them, which are
     written as they are and keep the shift of their group."""
-    low, bent, out, stiff = set(ground.low), {b.structure for b in ground.bends}, [], []
+    low, out, stiff = set(ground.low), [], []
     row = {(d, r): k for k, (d, rs, *_o) in enumerate(pack.rows) for r in rs}
     at_row = [row[q.dsf, q.rows[0]] for q in ground.placed]
     ties: dict[int, list[int]] = {}
@@ -1151,9 +908,7 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
             out |= mine if not any(stands[at_row[k]] for k in mine - {n}) else set()
         return sorted(out - {n})
     for n, q in enumerate(ground.placed):
-        if n in walls or q.group in bent:
-            continue
-        if q.size < SMALL_M or not low.issuperset((q.dsf, r) for r in q.rows):
+        if n in walls or q.size < SMALL_M or not low.issuperset((q.dsf, r) for r in q.rows):
             continue
         k = at_row[n]
         if pack.moving[pack.parts[k]].any():
@@ -1174,104 +929,28 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
         his = np.full(len(cells), np.nan)
         i = np.searchsorted(np.ravel_multi_index(tuple(cells.T), plan.shape), ids)
         at_xy[i], his[i] = p[first], drawn.height(p[first])
-        out.append(Bend(q.group, tuple(corner), _CELL_M, cells, np.full(len(cells), -1),
+        out.append(Bend(q.group, tuple(corner), _CELL_M, cells,
                         np.full(len(cells), cap), tuple(
                             (i, tuple(map(float, pack.at[at_row[i]]))) for i in (n, *riders(n))),
                         at_xy, his))
     return tuple(out), stiff
 
 
-def _touched(pack: _Pack, z, t: Tie, k: int, other: int, pts: np.ndarray, cap: float
-             ) -> np.ndarray:
-    """Where the model ``k`` (its points ``pts``) is held by the ``other`` it
-    touches: there, and all of a triangle that touches where no corner of it is
-    near (between its corners it cannot bend)."""
-    mine, his = (pack.tris(q, pack.parts[q], z[q]) for q in (k, other))
-    his = his[((his.min(1) < pts.max(0) + _CELL_M) & (his.max(1) > pts.min(0) - _CELL_M)
-               ).all(axis=1)]
-    p = np.array([[*t.xy, t.z]])
-    if len(his):
-        his = _in_box(_thinned(_points(his)), pts.min(0), pts.max(0), _CELL_M)
-    if len(his):
-        some = _in_box(pts, his.min(0), his.max(0), _CELL_M)
-        d, _i = cKDTree(his).query(some, distance_upper_bound=0.5 * _CELL_M)
-        p = _thinned(np.concatenate([p, some[np.isfinite(d)]]))
-    i, j = shapely.STRtree(shapely.box(*mine.min(1)[:, :2].T, *mine.max(1)[:, :2].T)).query(
-        shapely.points(p[:, :2]), predicate="dwithin", distance=_TOUCH_M)
-    on = np.abs(np.clip(p[i, 2], mine[j, :, 2].min(1), mine[j, :, 2].max(1)) - p[i, 2]
-                ) < 0.5 * _CELL_M
-    i, j = i[on], j[on]
-    # (a corner a cell from there is held as well; where it touches is known
-    # to half a cell)
-    far = cKDTree(p[:, :2]).query(mine[j][:, :, :2])[0]
-    slack = (_weights(p[i], mine[j]) * np.where(far > _CELL_M, far, 0.0)).sum(axis=1)
-    stiff = np.unique(j[cap * (slack - 0.5 * _CELL_M) > STEP_M])
-    return np.concatenate([p[:, :2], *(_points(mine[stiff])[:, :2],) * bool(len(stiff))])
-
-
-def _stood_on(p: np.ndarray, isles: _Isles, i: int) -> np.ndarray:
-    """Where a model of the points ``p`` stands on the island ``i``."""
-    out = [np.zeros((0, 2))]
-    for s in (s for s, w in zip(isles.own, isles.of, strict=True) if w == i):
-        q = _in_box(p, *np.reshape(s.polygon.bounds, (2, 2)))
-        q = q[shapely.contains_xy(s.polygon, *q[:, :2].T)]
-        out.append(q[q[:, 2] < s.at(q[:, :2]) + _STANDS_M, :2] if len(q) else q[:, :2])
-    return np.concatenate(out)
-
-
-def _plan_points(s) -> np.ndarray:
-    """Points of his piece ``s`` no further apart than half a cell, its rim's
-    too."""
-    step = 0.5 * _CELL_M
-    x0, y0, x1, y1 = s.polygon.bounds
-    q = np.stack(np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step)), -1).reshape(-1, 2)
-    q = np.concatenate([q[shapely.contains_xy(s.polygon, *q.T)], shapely.get_coordinates(
-        shapely.segmentize(s.polygon.exterior, step))])
-    return np.c_[q, s.at(q)]
-
-
-def _met(isles: _Isles, a: int, b: int, p: np.ndarray) -> np.ndarray:
-    """Where the ramp ``a`` (its points ``p``) is held by the island ``b`` it
-    meets: along their common edge where both are at one height, all of it with
-    only a wall between them."""
-    if b >= isles.ground:
-        return isles.ends[b - isles.ground][0]
-    out, off = [], []
-    for i, j in isles.beside:
-        if (isles.of[i], isles.of[j]) == (a, b):
-            s = isles.own[j]
-            q = p[shapely.dwithin(s.polygon, shapely.points(p[:, :2]), 0.5 * _CELL_M + NEAR_M)]
-            out.append(q[:, :2])
-            off.append(np.abs(q[:, 2] - s.at(q[:, :2])) - isles.own[i].grade * (
-                0.5 * _CELL_M + NEAR_M) if len(q) else q[:, 2])
-    out, off = np.concatenate(out), np.concatenate(off)
-    level = off < STEP_M
-    return out[level] if level.any() else out
-
-
-def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, ties, rides,
-            bodies: _t.Sequence[_Body] = (), close: _t.Sequence[tuple] = ()) -> np.ndarray:
+def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, ties, rides
+            ) -> np.ndarray:
     """The group of every model (``-1``: none, it stays on our ground), then
     of every island: the models that join, by their ties and the islands they
-    stand on, a body that bends (``bodies``) one of its own, two it cannot part
-    (``close``) one; then what rides -- on what it touches most, else on what that
+    stand on; then what rides -- on what it touches most, else on what that
     rides, else on his ground under it.  One that touches nothing and stands
     on ground (``stood``) is a group of its own; one in the air goes with the
     smallest part round its foot, else with his ground nearest to it."""
     n, own, isle = len(pack.rows), isles.own, isles.of
     one = _UnionFind(n + len(isles))
-    bent = {k for b in bodies for k in b.models}
     for t in ties:
-        if t.a not in bent and t.b not in bent:
-            one.union(t.a, t.b)
+        one.union(t.a, t.b)
     for k, on in feet.items():
         for i in on:
-            if k not in bent and n + i not in bent:
-                one.union(k, n + i)
-    for a, b in (*((n + i, n + j) for i, j in isles.pairs() if n + i not in bent),
-                 *(pair[:2] for pair in close), *((q.models[0], k) for q in bodies
-                                                  for k in q.models)):
-        one.union(a, b)
+            one.union(k, n + i)
     root = np.array([one.find(k) for k in range(len(one.p))], int)
     # a group is one that has ground of his, a fixed model of his or a joint
     has = np.zeros(len(root), bool)
@@ -1315,8 +994,8 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     return out
 
 
-def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, ties, rides, stands,
-              bodies: _t.Sequence[_Body] = ()) -> tuple[Ground, list]:
+def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, ties, rides, stands
+              ) -> tuple[Ground, list]:
     """``ground`` with the groups numbered, the one with the most of his
     ground first."""
     n, own, isle = len(pack.rows), isles.own, isles.of
@@ -1366,15 +1045,11 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
                 over.setdefault(p.group, []).extend((r, p.z) for r in p.rows)
         objects[name] = _dc.replace(d, fixed={g: tuple(map(tuple, v)) for g, v in runs.items()},
                                     joined={g: tuple(sorted(v)) for g, v in over.items()})
-    bends = tuple(_dc.replace(b.bend, structure=ids[int(group[b.models[0]])], held=np.array(
-        [-1 if h < 0 else ids[int(group[h])] for h in b.bend.held.tolist()]), frames=tuple(
-            (index[k], tuple(map(float, pack.at[k]))) for k in np.flatnonzero(
-                group[:n] == group[b.models[0]]).tolist())) for b in bodies)
     return _dc.replace(ground, shapes=shapes, objects=objects, placed=tuple(placed),
-                       ties=tuple(ties), bends=bends), ties
+                       ties=tuple(ties)), ties
 
 
-def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, close, stiff,
+def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
           took) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
     kinds: dict[str, int] = {}
@@ -1392,15 +1067,6 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, close, stiff,
             f"{kinds.get('touch', 0)} pair(s) touch, {kinds.get('fit', 0)} by their fit alone, "
             f"{kinds.get('ride', 0)} loose one(s) ride ({took[0]:.1f} s read, "
             f"{took[1]:.1f} s links)",
-            *((f"{len(ground.bends)} link(s) bend: " + "; ".join(
-                f"{sum(p.group == b.structure for p in ground.placed)} model(s) between "
-                f"{len(b.ends())} groups, group {b.structure}" for b in ground.bends),)
-              if ground.bends else ()),
-            *((f"authored_link_rigid: {len(close)} pair(s) of groups have no way to bend between "
-               "them and stay as he built them: " + "; ".join(
-                   "{} and {}".format(*(pack.rows[k][2][0] if k < len(pack.rows)
-                                        else "his ground" for k in (a, b)))
-                   for a, b, _xy in close[:40]),) if close else ()),
             *((f"{len(ground.lying)} low model(s) {SMALL_M:.0f} m wide or more follow the ground "
                "under them",) if ground.lying else ()),
             *((f"authored_link_stiff: {len(stiff)} low model(s) with moving parts cannot be bent "

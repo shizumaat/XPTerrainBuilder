@@ -735,7 +735,7 @@ class PlanarMap:
     taxi_xsec: _t.Mapping[int, tuple[_t.Any, _t.Any, float]] = _dc.field(
         default_factory=dict)
     #: THE AVERAGED GROUND a taxiway edge hangs by (owner RULINGS
-    #: 2026-12-23m; ``constraints/taxi_trend.taxi_ground``): vertex -> the
+    #: 2026-12-23m; ``constraints/taxi_trend._taxi_ground``): vertex -> the
     #: DEM's mean over a disc of half a taxiway's width.  Read only as a
     #: DIFFERENCE between two vertices (``solve/design_edge``), never a level.
     taxi_ground_z: _t.Mapping[int, float] = _dc.field(default_factory=dict)

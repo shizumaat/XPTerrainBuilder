@@ -114,8 +114,8 @@ def membrane_rows(planar: PlanarMap, law: Law, rows: _Rows,
     (:func:`rows._level_row_columns`) and that ``named`` (the cross-section
     rows) does not hold takes one first-difference row to each bending
     neighbour ``u``, ``z_c − z_u`` = the averaged ground's own difference;
-    a pair of two such columns is written once.  A vertex ON a taxi centreline is never in the class.  Returns
-    the rows added.
+    a pair of two such columns is written once. A vertex ON a taxi
+    centreline is never in the class. Returns the rows added.
 
     WHICH COLUMNS.  In the AIRSIDE STAGE (``airside_stage``: §20b stage 1,
     whose every column is airside pavement or its strip) it is EVERY such

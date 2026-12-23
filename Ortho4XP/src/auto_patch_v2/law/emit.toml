@@ -979,6 +979,7 @@ hard_rulings = [
   # (constraints/steep_apron.py), its level the junction mouth's
   "rulesets.apron terrace plane at a steep runway",
   "rulesets.common.helipad_max_tilt pad plane",          # owner RULINGS 2026-11-29c (#2324): a helipad is ONE plane tilting at most 1.5 % (constraints/helipad)
+  "authored_ground.road under a drawn road",             # SEATING-CONTRACT (owner RULINGS 2026-12-23h): a road the pack draws is the ceiling of the ground under it (constraints/object_floor)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
   "authored_ground.contact meets the pavement",           # msfs-terrain-schema2 §3 (master 2026-12-20): pavement meets the pack's authored contact; ranked under the apron cap
   "rulesets.runway.first_hold",                          # owner RULINGS 2026-11-02a (4) (#1742): each runway column within runway_first_slack_m of its stage-0 value (solve/runway_first) - the LAST conflict tier, so it yields to every airside hard law
@@ -1032,6 +1033,7 @@ hard_conflict_ranks = [
    "structures.wing_cut floor",                                       # #2099 R2: with the mouth depth
    "tunnel.survey_floor",                                             # #1939 R2: with the mouth depth
    "structures.road_bridge clearance under the span",                 # owner 2026-11-17: with the mouth depth
+   "authored_ground.road under a drawn road",                          # 12-23h: with the road bridge's clearance
    "structures.pack-deck trench clearance over its floor",            # #2396 3b: with the road bridge's clearance
    "roads.edge bridge deck level with the airside abeam",             # 28d Q211 (#1138)
    "roads.ramp_runout landing run-out at road grade",                 # #711: groundside, with the road ramp ceiling

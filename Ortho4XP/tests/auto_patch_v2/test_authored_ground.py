@@ -1063,12 +1063,13 @@ def _drawn(n, west, east, south, north, z, to_xy):
 
 
 def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
-    """Parts 3b and 3c (KDFW: his roads up to 4.6 m under our ground, and the
-    map's own road drawn again beside them): our ground under a drawn road is
-    the survey, no higher than the road where its rows are drawn (moved by the
-    airport's shift, once); the map's road there is not minted.  A
-    drawn road with room for ours under it changes nothing, and over a
-    taxiway the taxiway keeps its height."""
+    """docs/SEATING-CONTRACT.md, roads (KDFW: his roads up to 4.6 m under our
+    ground): the road he draws (moved by the airport's shift, once) is the
+    ceiling of the map's road and of ours round it, all of it road, with no
+    step along it.  A drawn road with room for ours under it changes nothing,
+    and over a taxiway the taxiway keeps its height."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.verify.way_step import way_steps
     mid, w = 0.5 * (WEST + EAST), 0.00008
     low, high, taxi = 101, 102, 103
 
@@ -1080,18 +1081,21 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     got = build(tmp_path, patch, drawn=roads)
     under = _faces(got, f"object_floor:ag-1.{low}")
     shift = got.pm.authored_shift[1]         # the structure whose number it bears
-    assert _zs(got, under) == [pytest.approx(FIELD - 2.05 + shift, abs=0.001)]
+    assert under and all(z <= FIELD - 2.05 + shift + 0.001 for z in _zs(got, under))
     limits = {s.n: s.polygon for s in got.airport.authored_ground.limits()}
     assert set(limits) == {low, high, taxi}
     road = [shapely.Polygon([got.pm.vertices[v].xy for v in got.pm.ring_vertices(f.ring)])
             for f in got.pm.faces.values() if f.role == "service_road"]
     road = shapely.union_all(road)
-    assert road.intersection(limits[low]).area < 5.0         # (the grid of the map)
+    assert limits[low].difference(road).area < 5.0           # (the grid of the map)
+    assert all(z <= FIELD - 2.05 + shift + 0.001
+               for v, z in got.on(limits[low], ("service_road",), 0.0).items())
+    steps = way_steps(got.pm, got.z, got.airport, Law.for_airport(ICAO))
+    assert not [r for r in steps if limits[low].distance(shapely.Point(r["x"], r["y"])) < 30.0]
     assert road.intersection(limits[high]).area > 100.0
     assert not _faces(got, f"object_floor:ag-1.{high}")
     notes = got.res.report["authored_ground"]["notes"]
     assert any(n.startswith("authored_road_under_airside") for n in notes), notes
-    assert any(n.startswith("authored_road_drawn_twice") and "-10 " in n for n in notes)
     assert got.airport.authored_ground.plan.equals(world.airport.authored_ground.plan)
     def taxiway(w):
         near = w.on(limits[taxi], AIR, 60.0)
@@ -1138,35 +1142,6 @@ def test_a_drawn_road_is_no_shape_of_the_author_s():
     assert g.limits(Dem(tilt=(0.0, 0.0)), -FIELD) == ()
     assert undersides(g.limits(), [(5.0, 5.0), (50.0, 5.0)], 0.1).tolist() == [7.0, np.inf]
     assert g.plan.area == pytest.approx(100.0)
-
-
-def test_the_map_s_road_under_a_drawn_road_is_the_pack_s_drawn_twice():
-    """Part 3c: the ribbon mint, the road centrelines on pavement and the
-    frontage roads read one cover; a drawn road high over the survey is a
-    bridge, and the map's road under it stays."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.classify.evidence import _osm_roads
-    from auto_patch_v2.classify.ribbon_mint import _cover, drawn_roads
-    from auto_patch_v2.classify.rules import load_rules
-    from auto_patch_v2.geom.authored_ground import Ground
-    from auto_patch_v2.law import Law
-    from auto_patch_v2.model.airport import OsmWay
-    law, rules = Law.for_airport(ICAO), load_rules()
-    shapes = (_drawn(1, 10.0, 60.0, -5.0, 5.0, FIELD - 1.0, lambda x, y: (x, y)),
-              _drawn(2, 100.0, 150.0, -5.0, 5.0, FIELD + 6.0, lambda x, y: (x, y)))
-    way = OsmWay(-7, "airport_small_roads", ((0.0, 0.0), (200.0, 0.0)), False,
-                 {"highway": "service"})
-    ap = N(authored_ground=Ground("", "", "", shapes, {}), dem=Dem(), osm_ways=(way,))
-    assert drawn_roads(ap, law).equals(shapes[0].polygon)
-    assert _cover(ap, N(truck_chains=()), law, rules).equals(shapes[0].polygon)
-    route = N(truck_chains=[N(line=shapely.LineString([(0.0, 50.0), (9.0, 50.0)]))])
-    assert _cover(ap, route, law, rules).covers(shapes[0].polygon)
-    got = _osm_roads(ap, [], shapely.box(-1, -20, 201, 20), rules, 0, law)
-    assert sorted(round(c.line.length) for c in got) == [10, 140]
-    bare = N(authored_ground=None, dem=Dem(), osm_ways=(way,))
-    assert drawn_roads(bare, law).is_empty
-    assert len(_osm_roads(bare, [], shapely.box(-1, -20, 201, 20), rules, 0, law)) == 1
 
 
 def test_a_wall_along_many_faces_has_no_notch_between_them(world):

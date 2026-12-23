@@ -32,7 +32,7 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
            "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
-           "AUTHORED_CONTACT", "AUTHORED_LEVEL",
+           "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN",
            "authored_floor_of"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
@@ -179,6 +179,10 @@ SKIRT_ROLE = "object_pad"
 #: them, ``constraints/object_floor`` pins them (#1903).
 OBJECT_FLOOR_REF = "object_floor:"
 OBJECT_FLOOR_WALL_REF = "object_floor_wall:"
+#: the generator of the levels a bridge's crest and cut state between the stages
+#: (``constraints/deck_floor_follow``), and the ruling of a level of the author's
+BRIDGE_GEN = "deck_floor_follow"
+AUTHORED_LEVEL = "authored_ground.level (RULINGS 2026-12-20b)"
 #: ... and what follows either on a face of a pack's authored ground
 #: (``airport/authored_ground``): the structure's number comes next.
 AUTHORED_MARK = "ag"
@@ -186,8 +190,6 @@ AUTHORED_MARK = "ag"
 #: apron a pad of ours holds up: a HARD row ranked under the apron cap
 #: (``[design] hard_conflict_ranks``), so the law conflicts §5a names relax it
 #: and nothing else does (msfs-terrain-schema2 §3)
-#: ... and of a level of the author's
-AUTHORED_LEVEL = "authored_ground.level (RULINGS 2026-12-20b)"
 AUTHORED_CONTACT = "authored_ground.contact meets the pavement (msfs-terrain-schema2 §3)"
 #: the kinds of its floors (``ObjectFloor.kind``): one pad or floor of it
 #: (``planar/object_floor_cells.authored_ground_cells``)

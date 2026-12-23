@@ -423,12 +423,16 @@ def _road_flat(ends, xy, landing: float, side: float = _SNAP_M) -> "float | None
 
 def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[int],
                  values: _t.Mapping[int, float], fixed: _t.Mapping[int, float], law,
-                 roads: _t.Sequence[_t.Mapping] = ()) -> tuple[dict[int, float], dict]:
+                 roads: _t.Sequence[_t.Mapping] = (),
+                 stands: _t.AbstractSet[int] = frozenset()) -> tuple[dict[int, float], dict]:
     """``({vertex: level}, report)``: the cut's stage-2 constants (module
     doc).  ``tops``: each generated deck's top (``geom/coons_patch``);
     ``air``: the airside vertices; ``values``: their stage-2 levels (and
     the join's); ``fixed``: the vertices already fixed (never re-levelled);
-    Beside the ground a pack ships a ramp that has met
+    ``stands``: the vertices a higher level stands at (``law.tables.
+    standing_levels``), where the cut ends (MEASURED KPHX: the author's ramp from the
+    road up to the apron, 2.5 m down on the floor of the taxiway bridge beside
+    it).  Beside the ground a pack ships a ramp that has met
     the ground of its way is over, and the way joins his ground by its grade
     (MEASURED KPHX taxiway R: its floor, run on 60 m, raised the roads there
     2.8 m over the ground they join).  Nor does a bank run on behind a wall
@@ -451,7 +455,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     # a vertex farther off every path than its floor and the deepest bank
     # can reach is never the cut's
     reach = max(max(-b[0], b[1]) for _p, _f, _s, _z, b in profs) + 40.0
-    vids = [v for v in pm.vertices if v not in air and v not in fixed]
+    vids = [v for v in pm.vertices if v not in air and v not in fixed and v not in stands]
     shipped = getattr(pm, "authored_ground", None) is not None
     # a ROAD's own vertex near a path's floor takes the floor, never the
     # bank (lane lcross21, KJFK ``o4gen_e74205d8``: the ribbon of ``-41758``

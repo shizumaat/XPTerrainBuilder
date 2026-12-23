@@ -40,11 +40,11 @@ from ..geom.exact import hypot
 from ..model.constraints import Pin, Source
 from ..model.planar import stood
 from ..model.structures import AUTHORED_LEVEL
+from ..model.structures import BRIDGE_GEN as GEN
 from .edge_floor import DECK_FLOOR
 
-__all__ = ["GEN", "floor_follow_rewrite"]
+__all__ = ["floor_follow_rewrite"]
 
-GEN = "deck_floor_follow"
 #: the heads of a bridge's own levels (``[design] level_ranks``)
 CREST_RULING = "deck.crest = the deck's end (RULINGS 2026-11-19s)"
 CUT_RULING = "deck.cut (RULINGS 2026-11-19s)"
@@ -242,28 +242,40 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     # owner 2026-11-19T23:07Z: the cut is the deck's -- its floor, banks,
     # abutment embankments and ramps back to the terrain, levelled from the
     # top just read (``constraints/deck_carve``); never an airside vertex
-    from .deck_carve import carve_levels
-    cut, rep["carve"] = carve_levels(
-        pm, decks, patches, air, levels, {**fixed, **crest}, law, roads) \
-        if law is not None else ({}, {})
-    # a bridge's levels are LEVELS, stated with their source: which of them stand
-    # is the order's to say (``law.tables.standing_levels``)
-    pins = [Pin(v, z, Source(GEN, CREST_RULING, ())) for v, z in crest.items()] + [
-        Pin(v, z, Source(GEN, CUT_RULING, ())) for v, z in cut.items() if v not in crest]
+    #
+    # A bridge's levels are LEVELS, stated with their source: which of them stand is
+    # the order's to say (``law.tables.standing_levels``).  They carve, never fill
+    # (owner 2026-12-23), and a pad of ours gives what its tier may: one already
+    # lower, or metres higher, stands (MEASURED KPHX: Terminal 4's lower level,
+    # 337.5, in the west bridges' bank at 343.9; a pad at 343.3 beside their floor)
+    cut, pins, crests = {}, [], []
+    if law is not None:
+        from ..law.tables import snap_margin_m, standing_levels
+        from .deck_carve import carve_levels
+        d_ = law.tables.emit.design
+        pad, at = d_.level_tiers.index("pad"), standing_levels(law, cs.pins)
+        cut, rep["carve"] = carve_levels(
+            pm, decks, patches, air, levels, {**fixed, **crest}, law, roads,
+            {v for v, (k, _z) in at.items() if k < d_.level_tiers.index("cut")} - air)
+        least = {v: z - d_.level_give_m[pad] for v, (k, z) in at.items() if k == pad}
+        crests, pins = ([Pin(v, z, Source(GEN, head, ())) for v, z in own.items()
+                         if v not in least or least[v] <= z < at[v][1]] for head, own in (
+            (CREST_RULING, crest), (CUT_RULING, {v: z for v, z in cut.items() if v not in crest})))
     ground = getattr(pm, "authored_ground", None)
     if ground is not None and cut:
         # ... and his ground under a face that is not his states his level too
-        from ..law.tables import snap_margin_m
         his = Source(GEN, AUTHORED_LEVEL, ())
         pins += [Pin(v, round(stood(pm, *h), 4), his) for v, h in zip(cut, ground.standing(
             [pm.vertices[v].xy for v in cut], snap_margin_m(law)), strict=True) if h is not None]
     # the same problem without the cut: its answer holds the stage-2 airside
-    shadow = {"pins": (*cs.pins, *pins[:len(crest)]), "flats": cs.flats, "fixed": dict(fixed),
+    shadow = {"pins": (*cs.pins, *crests), "flats": cs.flats, "fixed": dict(fixed),
               "free": frozenset(free), "hold": _stage_two_airside(pm, law)} if cut else {}
+    pins = [*crests, *pins]
     free.update(cut)
     rep["fixed"], rep["freed"], rep["levels"] = len(fixed), len(free), len(pins)
     cs2 = _floor_pins(pm, cs, target, rep)
-    cs2 = _dc.replace(cs2, pins=(*cs2.pins, *pins))
+    if pins:
+        cs2 = _dc.replace(cs2, pins=(*cs2.pins, *pins))
     if cut:
         # the depth a bore asked under its cap leaves with the cut the deck took
         # over: it would hang the cap from the deck's floor instead (one floor

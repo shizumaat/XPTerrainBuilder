@@ -39,7 +39,6 @@ from ..constraints.free_pads import (free_groups, served_levels, touched_groups,
                                      unserved_pads, weld_groups)
 from ..constraints.gap_follow import (BehindStep, connected_pavement, contact_rows,
                                       reach_m)
-from ..constraints.deck_floor_follow import GEN as BRIDGE_GEN
 from ..constraints.object_floor import GEN as AUTHORED_GEN
 from ..constraints.pad_frontage_gs import GEN_GS
 from ..constraints.pad_road_reach import (pad_grade_release, pad_road_reach,
@@ -53,6 +52,7 @@ from ..model.constraints import ConstraintSet, Diff, Linear
 from ..model.deck_ends import way_of_ref
 from ..model.level_pads import level_pads, pad_seed_id
 from ..model.planar import face_vertex_set, is_gap_ref, pad_block
+from ..model.structures import BRIDGE_GEN
 from ..planar.basins import WALL_ROLE
 from ..planar.grade_separation import graded_ways
 from ..solve.design_roles import hard_rulings, ruling_head

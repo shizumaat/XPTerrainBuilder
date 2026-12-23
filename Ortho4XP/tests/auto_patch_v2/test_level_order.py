@@ -5,7 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-
 from auto_patch_v2 import constraints
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import level_rank, standing_levels
@@ -99,7 +98,8 @@ def test_the_higher_level_stands_whatever_the_rows_order(law):
         assert _fixed(law, ConstraintSet(pins=order), 1) == {0: 2.0}
     # ... of two of one rank the nearer the survey, then the lower
     two = (Pin(0, 5.0, HIS), Pin(0, 3.0, HIS))
-    assert [_fixed(law, ConstraintSet(pins=o), 1, dem=9.0)[0] for o in (two, two[::-1])] == [5.0] * 2
+    for o in (two, two[::-1]):
+        assert _fixed(law, ConstraintSet(pins=o), 1, dem=9.0) == {0: 5.0}
     assert standing_levels(law, two)[0][1] == standing_levels(law, two[::-1])[0][1] == 3.0
 
 

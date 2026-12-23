@@ -179,6 +179,7 @@ def test_the_cuts_own_ground_past_its_ramp_is_the_surveys():
     far = {vx.xy: v for v, vx in pm.vertices.items() if vx.xy[0] == 120.0}
     pm.vertices[far[(120.0, 40.0)]].incident_faces = (0, 1)
     his = next(v for v, vx in pm.vertices.items() if vx.xy == (0.0, 0.0))
+    pm.authored_ground = types.SimpleNamespace(of=lambda _c: ())
     got = carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
                        Law.load(), (), {his})[0]
     assert got[far[(120.0, 36.0)]] == 173.0 and far[(120.0, 40.0)] not in got
@@ -199,6 +200,7 @@ def test_a_bore_past_the_ramp_keeps_the_floor_not_its_corridors_level():
     deck = dataclasses.replace(deck, carve=dataclasses.replace(deck.carve, paths=(level,)))
     at = {vx.xy: v for v, vx in pm.vertices.items()}
     his = {at[(0.0, 0.0)]}
+    pm.authored_ground = types.SimpleNamespace(of=lambda _c: ())
     run = lambda: carve_levels(pm, [deck], {"o4gen_t": _Top()}, air,  # noqa: E731
                                {v: 173.0 for v in air}, {}, Law.load(), (), his)[0]
     v = at[(120.0, 0.0)]

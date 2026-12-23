@@ -4754,17 +4754,13 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.constraints.apron" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.item_memo")}))
 
-# lcarve2a / lanchor1 (2026-12-23): the taxi routes' read of a seam's level
-# (``constraints/deck_anchor`` reads ``constraints/seams``), wherever it is read;
-# the steps along roads and rails (``verify/way_step``); his pinned levels in the
-# road network (``pipeline/connected_pavement`` reads ``constraints/object_floor``)
-for _stage, _mods_of in list(CODE_MODULES.items()):
-    if "auto_patch_v2.constraints.deck_anchor" in _mods_of:
-        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("constraints.seams")}))
+# lcarve2a (2026-12-23): the steps along roads and rails (``verify/way_step``); his
+# pinned levels in the road network (``pipeline/connected_pavement`` reads
+# ``constraints/object_floor``)
 for _stage in ("verify", "emit"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "verify.way_step planar.grade_separation model.grade_separation")}))
 CODE_MODULES["solve"] = tuple(sorted({*CODE_MODULES["solve"], *_mods("constraints.object_floor")}))
 # (... whose reach to the withheld decks went with the decks' own zone pins)
 CODE_MODULES["emit"] = tuple(m for m in CODE_MODULES["emit"]
-                             if m not in _mods("model.deck_withheld"))
+                             if m != "auto_patch_v2.model.deck_withheld")

@@ -1102,6 +1102,7 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     step along it.  A drawn road with room for ours under it changes nothing,
     and over a taxiway the taxiway keeps its height."""
     from auto_patch_v2.law import Law
+    from auto_patch_v2.pipeline.publication import way_profiles
     from auto_patch_v2.verify.way_step import read_ways
     mid, w = 0.5 * (WEST + EAST), 0.00008
     low, high, taxi = 101, 102, 103
@@ -1123,7 +1124,9 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     assert limits[low].difference(road).area < 10.0          # (the grid of the map)
     assert all(z <= FIELD - 2.05 + shift + 0.001
                for z in got.on(limits[low], ("service_road", "groundside_pavement"), 0.0).values())
-    steps, _rail = read_ways(got.pm, got.z, got.airport, Law.for_airport(ICAO))
+    law = Law.for_airport(ICAO)
+    steps, _rail = read_ways(way_profiles(got.pm, got.z, got.airport, law), law,
+                             got.airport.frame.transformers()[1])
     assert not [r for r in steps if limits[low].distance(shapely.Point(r["x"], r["y"])) < 30.0]
     assert road.intersection(limits[high]).area > 100.0
     assert not _faces(got, f"object_floor:ag-1.{high}")

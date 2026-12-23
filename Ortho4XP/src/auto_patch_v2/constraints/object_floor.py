@@ -176,7 +176,8 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     of his the apron stays pinned (MEASURED KPHX: his contacts on such a pad
     were left up to 2.4 m over it by a floor alone).  It takes no taxiway, and
     no apron where its level is a storey off the survey: that is another floor
-    of the building.
+    of the building, unless the pad is the lower and no road runs on it
+    (``Ground.roads``: no wall parts them there), a floor under the apron alone.
     The first of ``order`` with a face at the vertex decides, as it does for
     the pin.  MEASURED KPHX: Terminal 3's concourse stood up to 2.2 m over the
     apron, no apron vertex of its pad at the pad's level."""
@@ -210,8 +211,10 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
             continue
         fl = floors[fid]
         z = float(on_triangles(fl.faces, [vx.xy])[0]) - fl.cut_clearance(law_clearance)
-        takes = air[v] <= apron and vx.dem_z is not None and abs(z - float(vx.dem_z)) < storey
-        if takes and v not in off:
+        up = 0.0 if vx.dem_z is None else float(vx.dem_z) - z
+        takes = air[v] <= apron and vx.dem_z is not None and (
+            abs(up) < storey or up > 0 and int(fid.rsplit(".", 1)[1]) not in g.roads)
+        if takes and v not in off and abs(up) < storey:
             continue                    # beside an object of his: pinned, below
         on_ours.add(v)
         if takes:

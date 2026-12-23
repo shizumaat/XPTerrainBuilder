@@ -101,6 +101,51 @@ def up_to_walls(g, dem, level: float, notes: list[str]):
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added))
 
 
+def _beside_walls(g, polys: list, law: Law, notes: list[str]):
+    """``g`` with the ground on either side of the walls that hold ground back
+    in a pack that states none (``StoodWall.sides``): the wall as a line of his,
+    its top and its foot, and beside it our ground flush at each level, out to
+    where the survey has it.  Our cells (``polys``) and the ground there already
+    keep their own height: the wall then stands at their edge."""
+    walls = [w for w in g.stood if w.sides]
+    if not walls:
+        return g
+    least = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    taken = [*polys, *(s.polygon for s in g.ground())]
+    tree = shapely.STRtree(taken)
+    n, new, added, bare = max((s.n for s in g.shapes), default=-1), [], [], 0
+    for w in walls:
+        z = np.array(w.sides)
+        line = shapely.LineString(shapely.line_interpolate_point(
+            shapely.LineString(w.ends), np.linspace(0.0, 1.0, len(z)), normalized=True))
+        both = line.buffer(w.reach, cap_style="flat")
+        room = both.difference(unary_union([
+            *(taken[i] for i in tree.query(both, predicate="intersects")),
+            *(s.polygon for s in added if s.polygon.intersects(both))]))
+        his = len(added)
+        for side, width in ((0, w.reach), (1, -w.reach)):
+            strip = line.buffer(width, single_sided=True, join_style="mitre").intersection(room)
+            for q in polygon_parts_with_area(areal_part(strip), least * least):
+                if not q.dwithin(line, _SAME_M):
+                    continue
+                xy = shapely.get_coordinates(q.exterior.segmentize(least))[:-1]
+                n += 1
+                added.append(Shape("floor", w.structure, n, tuple(map(tuple, xy.tolist())), tuple(
+                    np.interp(shapely.line_locate_point(line, shapely.points(xy), normalized=True),
+                              np.linspace(0.0, 1.0, len(z)), z[:, side]).round(3).tolist())))
+        if len(added) == his:
+            bare += 1
+            continue
+        n += 1
+        new.append(Shape("wall", w.structure, n, tuple(line.coords), tuple(z.max(axis=1).tolist()),
+                         tuple(z.min(axis=1).tolist()),
+                         low="left" if z[0, 0] < z[0, 1] else "right"))
+    notes.append(f"author_wall_ground: {sum(s.line.length for s in new):.0f} m of wall in his "
+                 f"models with ground of ours at its two levels, "
+                 f"{sum(s.polygon.area for s in added):.0f} m2; {bare} wall(s) with none free")
+    return _dc.replace(g, shapes=(*g.shapes, *added, *new), added=g.added | {s.n for s in added})
+
+
 def at_objects(airport, cells, law: Law, notes: list[str]):
     """``airport``'s authored ground with the runway of ``cells`` left to us
     (:attr:`Ground.ours`) and the aircraft pavement off his objects, and its
@@ -113,6 +158,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         g = up_to_walls(g, airport.dem, float(
             law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
+    g = _beside_walls(g, [p for _r, p in polys], law, notes)
     was = g.added
     g = _abutments(g, unary_union([p for r, p in polys if r not in ROAD_ROLES]), law, notes)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])

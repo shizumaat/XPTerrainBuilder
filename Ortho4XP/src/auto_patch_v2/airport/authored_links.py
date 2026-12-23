@@ -47,7 +47,7 @@ from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import storey_m
 from .contact import _point_tri_dist2_rows, _UnionFind
 from .outline_walls import is_wall
-from .pack_models import FOOT_M, MATCH_M, TOUCH_M, Pack, Parts, placed
+from .pack_models import FOOT_M, MATCH_M, TOUCH_M, Pack, Parts, held_walls, placed
 from .pool import SharedArrays, WorkPool, attach
 from .underside_grid import _UP, SMALL_M, _spread
 
@@ -709,7 +709,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     lying, stiff = _lying(pack, ground, drawn, stands,
                           float(law.tables.structures.deck.shear_max_grade))
     ground = _dc.replace(ground, lying=lying, stood=_stood_walls(
-        pack, ground.placed, law.tables.structures.outline_groups), unknown=tuple(
+        pack, ground.placed, law.tables.structures.outline_groups) if ground.stated
+        else held_walls(pack, ground.placed, dem, law), unknown=tuple(
         Placed(d, tuple(r), os.path.basename(f[0]), lat, lon, xy, round(float(here[k]), 3),
                float(pack.foot[k]), float(pack.size[k]), tuple(map(float, pack.foot_xy[k])),
                float("nan"), False, float(pack.over[k]), "unknown", -1)

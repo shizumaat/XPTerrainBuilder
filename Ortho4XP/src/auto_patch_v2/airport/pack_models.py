@@ -13,9 +13,10 @@ import typing as _t
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import Ground
+from ..geom.authored_ground import Ground, Placed, StoodWall
 from ..geom.place_matrix import anchor_at, place
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
+from ..model.wall_reach import wall_smear_m
 from . import outline_nodes as _on
 from .contact import _UnionFind
 from .dsf_rows import placement_rows
@@ -24,8 +25,10 @@ from .obj8 import parse_obj8, resolve_resource, solid_components, stand_in
 from .obj8_split import has_motion
 from .pack import authored_source
 from .pool import WorkPool
+from .wall_class import _not_a_wall
 
-__all__ = ["Pack", "Parts", "placed", "file_of", "TOUCH_M", "MATCH_M", "FOOT_M"]
+__all__ = ["Pack", "Parts", "placed", "file_of", "held_walls", "upright_runs",
+           "TOUCH_M", "MATCH_M", "FOOT_M"]
 
 #: two solid parts this near touch (m)
 TOUCH_M = 0.1
@@ -38,6 +41,9 @@ MATCH_M = 15.0
 FOOT_M = 0.3
 #: a line-shaped part lower than this is a fence (m)
 _FENCE_H_M = 6.0
+#: a face stands upright whose normal rises no more than this; faces on one line
+#: turn no more than this from one another (radians)
+_UPRIGHT, _TURN = 0.1, np.pi / 90.0
 
 
 def file_of(root: str, name: str) -> "str | None":
@@ -247,3 +253,124 @@ class Parts:
         return {(int(self.owner[p[k[0]]]), int(self.owner[q[k[0]]])): (
             np.unique(self.part[p[k]]), np.unique(self.part[q[k]]))
             for k in np.split(order, cuts) if len(k)}
+
+
+# ── the walls in a model ─────────────────────────────────────────────────
+
+def upright_runs(t: np.ndarray, least: float, wide: float, step: float
+                 ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """The straight upright faces of the triangles ``t``, ``least`` metres or
+    longer: per one ``(places every step along it, lowest and highest corner
+    there)``.  Faces within ``wide`` of one line are one (a wall's two sides), and
+    a gap no wider than that does not end it."""
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    size = np.linalg.norm(n, axis=1)
+    t = t[(np.abs(n[:, 2]) <= _UPRIGHT * size) & (size > 0.0)]
+    if not len(t):
+        return []
+    e = np.roll(t[:, :, :2], -1, axis=1) - t[:, :, :2]
+    far = np.hypot(e[..., 0], e[..., 1])
+    i, at = far.argmax(axis=1), np.arange(len(t))
+    a, b, long = t[at, i, :2], t[at, (i + 1) % 3, :2], far[at, i]
+    lo, hi = t[:, :, 2].min(axis=1), t[:, :, 2].max(axis=1)
+    mid = a.mean(axis=0)
+    a, b = a - mid, b - mid
+    turn = np.mod(np.arctan2(*(b - a).T[::-1]), np.pi)
+    off = np.cos(turn) * a[:, 1] - np.sin(turn) * a[:, 0]
+    key, whose = np.unique(np.c_[np.round(turn / _TURN), np.round(off / wide)], axis=0,
+                           return_inverse=True)
+    whose = whose.ravel()
+    total = np.bincount(whose, long)
+    left, out = np.ones(len(t), bool), []
+    # (a line may lie on the border of two keys: half its faces are enough)
+    for k in np.argsort(-total)[:int((total >= 0.5 * least).sum())]:
+        mine = np.flatnonzero(left & (whose == k))
+        if not len(mine):
+            continue
+        first = mine[long[mine].argmax()]
+        u = (b[first] - a[first]) / long[first]
+        w = np.array([-u[1], u[0]])
+        near = np.flatnonzero(left & (np.abs((a - a[first]) @ w) <= wide)
+                              & (np.abs((b - a[first]) @ w) <= wide))
+        s = np.sort(np.c_[a[near] @ u, b[near] @ u], axis=1)
+        near = near[np.argsort(s[:, 0])]
+        s = s[np.argsort(s[:, 0])]
+        left[near] = False
+        ends = np.maximum.accumulate(s[:, 1])
+        cut = np.flatnonzero(np.r_[True, s[1:, 0] > ends[:-1] + wide, True])
+        for c, d in zip(cut[:-1], cut[1:], strict=True):
+            x0, x1 = s[c, 0], ends[d - 1]
+            if x1 - x0 < least:
+                continue
+            x = np.linspace(x0, x1, int(np.ceil((x1 - x0) / step)) + 1)
+            over = (s[c:d, :1] <= x + 0.5 * step) & (s[c:d, 1:] >= x - 0.5 * step)
+            mean = np.average(0.5 * (a + b)[near[c:d]] @ w, weights=long[near[c:d]])
+            out.append((mid + x[:, None] * u + mean * w,
+                        np.where(over, lo[near[c:d], None], np.inf).min(axis=0),
+                        np.where(over, hi[near[c:d], None], -np.inf).max(axis=0)))
+    return out
+
+
+def held_walls(pack: Pack, models: _t.Sequence[Placed], dem, law) -> tuple[StoodWall, ...]:
+    """The walls of ``models`` that hold ground back (owner 2026-12-23: a wall
+    with a clear difference in height on its two sides is a retaining wall, the
+    ground flush at the two levels on either side of it): a straight upright
+    face the ground is steeper across than a bank may be (``emit.design.
+    bank_slope``), that goes down to the lower level and up over half the way to
+    the higher.  Each level is the survey's as far out as that still holds -- a
+    lidar survey smears the step (``model/wall_reach``) --, in the heights its
+    group was placed at.  A fence is none (``wall_class``), nor the second of
+    two faces along one line."""
+    og, slope = law.tables.structures.outline_groups, float(law.tables.emit.design.bank_slope)
+    least, wide = float(og.wall_min_len_m), float(og.wall_max_w_m)
+    step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    rim = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    near = wall_smear_m(0.0)
+
+    def survey(xy: np.ndarray) -> np.ndarray:
+        return np.asarray(dem.z_many(*xy.reshape(-1, 2).T), float).reshape(xy.shape[:-1])
+    at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
+    # (what a group was placed at may lie off the survey: his heights do)
+    offs: dict[int, list[float]] = {}
+    for p, z in zip(models, survey(np.array([p.xy for p in models]).reshape(-1, 2)),
+                    strict=True):
+        if np.isfinite(p.level):
+            offs.setdefault(p.group, []).append(float(z) - p.level)
+    got = []
+    for p in models:
+        k = at[(p.dsf, p.rows)]
+        if not len(pack.parts[k]) or p.size < least or _not_a_wall(p.name):
+            continue
+        t = pack.tris(k, pack.parts[k], p.z)
+        lo, hi = t.reshape(-1, 3)[:, :2].min(axis=0) - near, t.reshape(-1, 3)[:, :2].max(
+            axis=0) + near
+        q = np.stack(np.meshgrid(*(np.linspace(a, b, int((b - a) / near) + 2) for a, b in zip(
+            lo, hi, strict=True))), axis=-1)
+        if not np.ptp(survey(q)) > 2.0 * near * slope:          # (level ground, or none)
+            continue
+        off = float(np.median(offs.get(p.group, [0.0])))
+        for xy, foot, top in upright_runs(t, least, wide, step):
+            u = (xy[-1] - xy[0]) / np.hypot(*(xy[-1] - xy[0]))
+            w, best = np.array([-u[1], u[0]]), np.full((len(xy), 3), np.nan)
+            for r in np.arange(near, max(near, float(np.max(top - foot))) + 1.0):
+                z = survey(np.stack([xy + r * w, xy - r * w], axis=1)) - off
+                low, high = z.min(axis=1), z.max(axis=1)
+                on = (high - low > 2.0 * r * slope) & (foot < low + rim) & (
+                    top > 0.5 * (low + high))
+                if not on.any():
+                    break
+                best[on] = np.c_[z[on], np.full(int(on.sum()), r)]
+            side = np.where(np.isnan(best[:, 2]), 0, np.sign(best[:, 0] - best[:, 1]))
+            for j in np.split(np.arange(len(xy)), np.flatnonzero(np.diff(side)) + 1):
+                if side[j[0]] and np.hypot(*(xy[j[-1]] - xy[j[0]])) >= least:
+                    got.append((float(np.hypot(*(xy[j[-1]] - xy[j[0]]))), StoodWall(
+                        (tuple(xy[j[0]].tolist()), tuple(xy[j[-1]].tolist())), wide, p.group,
+                        tuple(map(tuple, best[j, :2].round(3).tolist())),
+                        float(np.median(best[j, 2])))))
+    out, held = [], shapely.Polygon()
+    for _long, s in sorted(got, key=lambda q: -q[0]):
+        line = shapely.LineString(s.ends)
+        if line.difference(held).length > 0.5 * line.length:
+            out.append(s)
+            held = shapely.union(held, line.buffer(s.reach, cap_style="flat"))
+    return tuple(out)

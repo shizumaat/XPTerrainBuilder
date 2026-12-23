@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_links as AL
+from auto_patch_v2.airport import pack_models as PM
 from auto_patch_v2.airport.authored_ground import bent_splits, modelled, row_seats, seat_rows
 from auto_patch_v2.airport.obj8 import parse_obj8
 from auto_patch_v2.geom.authored_ground import Bend, DsfRows, Ground, Shape
@@ -506,3 +507,50 @@ def test_rows_of_no_file_of_the_pack_are_counted(tmp_path):
     _g, lines = AL.grouped(modelled(str(tmp_path), {NAME: text}), got, str(tmp_path),
                            {NAME: text}, lambda a, b: (a, b), Dem(), LAW, workers=1)
     assert any("1 .agp row(s), 1 .obj row(s)" in ln for ln in lines)
+
+
+class Step:
+    """Our survey: ``low`` west of 30, ``high`` east of it, over ``smear`` m."""
+
+    def __init__(self, low, high, smear):
+        self.low, self.high, self.smear = low, high, smear
+
+    def z_many(self, x, _y):
+        t = np.clip((np.asarray(x) - 30.0) / self.smear + 0.5, 0.0, 1.0)
+        return self.low + t * (self.high - self.low)
+
+
+#: a hall 20 m wide with a wall 0.4 m thick on along its east side, 30 m long
+WALLED = [(0, 0, 20, 20, 8.0, "walls"), (0, 0, 20, 20, 4.0), (19.6, 0, 20, 30, 8.0, "walls")]
+
+
+@pytest.mark.parametrize("why,name,low,high,smear,walls", [
+    ("the ground steps at it", "hall", 97.0, 103.0, 6.0, 1),
+    ("one level on both its sides", "hall", 97.0, 97.0, 6.0, 0),
+    ("a slope a bank can take", "hall", 97.0, 99.0, 30.0, 0),
+    ("it ends under half way up", "hall", 97.0, 120.0, 6.0, 0),
+    ("a fence", "fence", 97.0, 103.0, 6.0, 0)])
+def test_with_no_file_an_upright_face_between_two_levels_is_a_wall(
+        tmp_path, why, name, low, high, smear, walls):
+    """Owner 2026-12-23: a wall with a clear difference in height on its two
+    sides is a retaining wall; the ground is flush at the two levels."""
+    got, _l, _t = bare(tmp_path, [(name, 10.2, 0, 97.0, True)], dem=Step(low, high, smear),
+                       **{name: WALLED})
+    assert len(got.stood) == walls, why
+    for w in got.stood:
+        assert w.structure == groups(got)[0] and w.reach >= 0.5 * smear
+        assert sorted(y for _x, y in w.ends) == [pytest.approx(-30.0, abs=0.01), pytest.approx(
+            0.0, abs=0.01)] and all(x == pytest.approx(30.0, abs=0.3) for x, _y in w.ends)
+        z = np.sort(np.array(w.sides), axis=1)
+        assert np.ptp(z[:, 1] - z[:, 0]) < 0.01 and z[0, 1] - z[0, 0] == pytest.approx(6.0)
+
+
+def test_the_faces_of_a_wall_are_one_run_and_a_door_does_not_end_it():
+    def face(x, y0, y1):
+        q = np.array([(x, y0, 0.0), (x, y1, 0.0), (x, y1, 5.0), (x, y0, 5.0)])
+        return q[[0, 1, 2, 0, 2, 3]].reshape(2, 3, 3)
+    t = np.concatenate([face(0.0, 0.0, 12.0), face(0.4, 0.0, 12.0), face(0.0, 12.9, 20.0),
+                        face(0.0, 40.0, 45.0), face(9.0, 0.0, 4.0)])
+    (xy, foot, top), = PM.upright_runs(t, 10.0, 1.0, 2.0)
+    assert np.hypot(*(xy[-1] - xy[0])) == pytest.approx(20.0)
+    assert (foot == 0.0).all() and (top == 5.0).all()

@@ -317,11 +317,16 @@ class Placed(_t.NamedTuple):
 class StoodWall(_t.NamedTuple):
     """A model that is one straight standing wall and nothing else
     (``airport/outline_walls``): the middle line of its plan, its thickness
-    (m) and the structure it moves with."""
+    (m) and the structure it moves with.  Of a pack that states no ground any
+    straight upright face with two levels of ground on its two sides
+    (``airport/pack_models.held_walls``): ``sides`` those left and right of it, at
+    even places from end to end, and how far out (m) each is reached."""
 
     ends: tuple[tuple[float, float], tuple[float, float]]
     thick: float
     structure: int
+    sides: tuple[tuple[float, float], ...] = ()
+    reach: float = 0.0
 
 
 class Tie(_t.NamedTuple):

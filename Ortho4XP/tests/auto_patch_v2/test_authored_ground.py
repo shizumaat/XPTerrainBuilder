@@ -914,6 +914,31 @@ def test_a_pad_of_ours_ends_at_the_wall_model_that_holds_the_upper_level(why, en
     assert len(notes) == (ends < 40.0)
 
 
+@pytest.mark.parametrize("cell,strips", [
+    (None, {(97.0, -8.0, 0.0), (103.0, 0.0, 8.0)}),
+    ("a road along the foot", {(103.0, 0.0, 8.0)}),
+    ("pavement on both sides", set())])
+def test_beside_a_wall_our_ground_is_flush_at_its_two_levels(cell, strips):
+    """Owner 2026-12-23, for a pack with no ground file: out to where the survey
+    has each level, less what our own cells hold; the wall stands between."""
+    from auto_patch_v2.geom.authored_ground import Ground, StoodWall
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _beside_walls
+    g = Ground("", "", "", (), {}, outlines=(), stood=(StoodWall(
+        ((0.0, 0.0), (0.0, 30.0)), 1.0, 5, ((97.0, 103.0),) * 4, 8.0),))
+    cells = {None: [], "a road along the foot": [shapely.box(-9.0, -5.0, 0.0, 40.0)],
+             "pavement on both sides": [shapely.box(-9.0, -5.0, 9.0, 40.0)]}[cell]
+    got = _beside_walls(g, cells, Law.for_airport(ICAO), [])
+    assert {(max(s.z), s.polygon.bounds[0], s.polygon.bounds[2]) for s in got.ground()} == strips
+    assert all(min(s.z) == max(s.z) and s.structure == 5 and s.n in got.added
+               for s in got.ground())
+    walls = got.of("wall")
+    assert len(walls) == bool(strips)
+    for w in walls:             # (its low side is the foot's)
+        assert set(w.z) == {103.0} and set(w.z2) == {97.0}
+        assert w.low_strip(1.0).centroid.x < 0.0
+
+
 def test_walls_that_end_by_one_another_make_one_line():
     """KPHX: 0.5 m of a pad's edge between two walls kept a taxiway's vertex
     on the road level, and the taxiway came down 3 m."""

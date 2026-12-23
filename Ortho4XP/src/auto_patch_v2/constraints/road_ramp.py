@@ -566,6 +566,7 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     ground that lies there (``wall_zone.carried``: every face but the walls' own
     strips and voids); ``None`` for every other wall's vertex."""
     import shapely
+
     from ..model.wall_reach import is_wall_slope_ref
     from .wall_zone import TOP_FACE_M, carried
     if not any(w.low_side == ON_GROUND for w in held):

@@ -49,9 +49,9 @@ from .line_object import is_line_shaped
 from .obj8 import parse_obj8, solid_components, stand_in
 from .obj8_split import has_motion
 from .outline_walls import is_wall
-from .wall_class import WallComponent
 from .pool import SharedArrays, WorkPool, attach
 from .underside_grid import _UP, SMALL_M, _spread
+from .wall_class import WallComponent
 
 __all__ = ["grouped"]
 

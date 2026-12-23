@@ -53,8 +53,13 @@ from ..classify.roles import Cell
 from ..classify.rules import load_rules
 from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, on_triangles
 from ..geom.fixed_overlay import fixed_difference
-from ..geom.parts import (areal_part, densified_parts, hole_free_parts, line_parts,
-                          polygon_parts_with_area)
+from ..geom.parts import (
+    areal_part,
+    densified_parts,
+    hole_free_parts,
+    line_parts,
+    polygon_parts_with_area,
+)
 from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..law.tables import is_rigid_role, road_terrain_cap, role_side, storey_m
 from ..model.road_clearance import design_clearance_m, ribbon_half_width_m

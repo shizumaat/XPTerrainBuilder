@@ -45,8 +45,14 @@ from shapely.ops import substring
 
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
 from ..geom.parts import densified_parts
-from ..model.wall_reach import (FILL_SLOT_M, ON_GROUND, WALL_FILL_MARK, WALL_FLUSH_MARK,
-                                WALL_SLOPE_REF_PREFIX, is_wall_slope_ref)
+from ..model.wall_reach import (
+    FILL_SLOT_M,
+    ON_GROUND,
+    WALL_FILL_MARK,
+    WALL_FLUSH_MARK,
+    WALL_SLOPE_REF_PREFIX,
+    is_wall_slope_ref,
+)
 
 __all__ = ["wall_slopes", "slope_sides", "SLOPE_VERTEX_M"]
 

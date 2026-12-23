@@ -11938,3 +11938,9 @@ RULE. After the solve, airside pavement may still move up to 0.5 m where that so
 Master asked (15:21Z): "Should the ground also slope up at 1:4 where our edge is below it?" Owner (Noah), verbatim, 2026-12-23T15:24Z: "That seems reasonable, although for the diagram, why are we shaping the ground so far from the real surveyed ground? Is there something that requires the taxiway to be above it at the top? Does taxiway edge grading require the ground to be lifted out to the "0" point?"
 
 RULE. A taxiway, apron or road edge below the real ground gets the mirror of the fall-away skirt: ground rising at 1:4 to the survey, with the same stops. His questions are answered in the thread; whether the survey may end a taxiway's graded strip sooner than the stated size is asked, not ruled.
+
+## 2026-12-23l — OWNER: A CLEAR BANK IN 1 m OR BETTER LIDAR IS EVIDENCE FOR A TAXIWAY'S SIZE AND MAY OVERRIDE THE STATED ONE (amends 2026-12-12r)
+
+Asked whether the survey should decide where a taxiway's graded strip ends when the real bank starts sooner than the size would need (KDFW taxiway Q; the converter's size F is a default, never stated). Owner (Noah), verbatim, 2026-12-23T15:58Z: "With a few caveats, I would say yes. If we have 1m or better lidar data, and there's a clear bank, then we could use that as a indicator for the taxiway size. I think XPAirportBuilder should add more accurate size classes, I will ask it to look into that, but we still might need to override when we have strong evidence like this."
+
+RULE. With 1 m or better lidar and a clear bank along a taxiway, the graded strip ends where the bank starts, even against a stated size. A size letter written by the MSFS converter as a default counts as not stated. Master's reading, told to him: the bank must be continuous; it never widens a strip and never takes the size below what the pavement width shows; without it: a really stated size, then X-Plane's own airport, then the pavement width.

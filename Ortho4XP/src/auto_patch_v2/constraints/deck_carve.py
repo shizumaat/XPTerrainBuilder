@@ -509,10 +509,13 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             if not mine or any(pm.faces[f].role not in _CUT_GROUND
                                               for f in vx.incident_faces):
                 continue        # the ground the pack ships, its pavement and roads
-            # the cut's own ground there is the survey's: left out it had no
-            # level at all (MEASURED KDFW: banks 22 m under it, and the bore's
-            # old floor 5 m under the author's in the road beside it)
-            cut = g
+            # the cut's own ground is the survey's there (MEASURED KDFW: left out,
+            # banks 22 m under it; KPHX: the survey has the road at the floor and
+            # its banks, which a trench as wide as the floor cut 4 m into) -- but
+            # a bore's own ground reads its corridor, no survey: there the floor
+            # (MEASURED KPHX: the road between two bridges raised 1.1 m)
+            if not bore:
+                cut = g
         # the trench's floor never lands; its banks past an end line do (they
         # ran out to the daylight line beyond it: KPHX o4gen_566de1cd, 1.9 m
         # under its end 0.6 m past it)

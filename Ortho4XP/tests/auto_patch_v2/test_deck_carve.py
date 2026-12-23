@@ -183,6 +183,30 @@ def test_the_cuts_own_ground_past_its_ramp_is_the_surveys():
     assert got[far[(120.0, 36.0)]] == 173.0 and far[(120.0, 40.0)] not in got
 
 
+def test_a_bore_past_the_ramp_keeps_the_floor_not_its_corridors_level():
+    """Where the road already lies at the floor the cut's ground is the survey's,
+    but a bore's ground reads its corridor, no survey: it stays on the floor
+    (KPHX: the road between two bridges raised 1.1 m)."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    deck = _deck()
+    p = deck.carve.paths[0]
+    level = dataclasses.replace(p, terrain=tuple((s, 160.0) for s, _z in p.terrain))
+    deck = dataclasses.replace(deck, carve=dataclasses.replace(deck.carve, paths=(level,)))
+    at = {vx.xy: v for v, vx in pm.vertices.items()}
+    his = {at[(0.0, 0.0)]}
+    run = lambda: carve_levels(pm, [deck], {"o4gen_t": _Top()}, air,  # noqa: E731
+                               {v: 173.0 for v in air}, {}, Law.load(), (), his)[0]
+    v = at[(120.0, 0.0)]
+    assert run()[v] == 173.0
+    pm.structures = (types.SimpleNamespace(deck_bridge="o4gen_t", half_width_m=6.0, wall_path=(),
+                                           axis=((-150.0, 0.0), (150.0, 0.0))),)
+    assert run()[v] < 161.0
+
+
 def test_a_path_stops_where_its_way_leaves_the_ground_on_a_bridge():
     from auto_patch_v2.planar.deck_carve import _extended, _road_lines
     from shapely.geometry import LineString

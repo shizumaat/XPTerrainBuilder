@@ -11932,3 +11932,9 @@ RULE. Where a taxiway, apron or road edge stands above the real ground it falls 
 Told that the October 0.5 m give had been removed to make the lock exact, owner (Noah), verbatim, 2026-12-23T15:09Z: "You could also relax the test a little the point of the October rule was that the law is that airside grading is legal, if it helps solve something else, have it move 0.5m *as long as it doesn't violate any laws* is not a problem."
 
 RULE. After the solve, airside pavement may still move up to 0.5 m where that solves something else and every airside grade stays legal; each move is named in the log with its reason. Master's reading, told to him: what touches that pavement moves with it, so the join stays within 5 cm.
+
+## 2026-12-23k — OWNER: WHERE OUR EDGE IS BELOW THE REAL GROUND THE GROUND SLOPES UP TO IT AT 1:4 (extends 2026-12-23i); THE GROUND IS NOT SHAPED AWAY FROM THE SURVEY WITHOUT A REASON
+
+Master asked (15:21Z): "Should the ground also slope up at 1:4 where our edge is below it?" Owner (Noah), verbatim, 2026-12-23T15:24Z: "That seems reasonable, although for the diagram, why are we shaping the ground so far from the real surveyed ground? Is there something that requires the taxiway to be above it at the top? Does taxiway edge grading require the ground to be lifted out to the "0" point?"
+
+RULE. A taxiway, apron or road edge below the real ground gets the mirror of the fall-away skirt: ground rising at 1:4 to the survey, with the same stops. His questions are answered in the thread; whether the survey may end a taxiway's graded strip sooner than the stated size is asked, not ruled.

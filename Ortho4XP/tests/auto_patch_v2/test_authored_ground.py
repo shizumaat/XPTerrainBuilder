@@ -158,6 +158,12 @@ def test_the_roads_meet_the_cut(world):
         assert all(z == pytest.approx(FLOOR, abs=0.005) for z in on.values())
 
 
+def test_a_pack_with_no_file_is_graded_from_its_models(tmp_path, patch, bare):
+    w = build(tmp_path, patch, doc=None, models=True)
+    assert w.airport.authored_ground.stated is False
+    assert _air_rows(w) <= _air_rows(bare)
+
+
 def test_no_law_is_broken_and_no_object_rule_acts(world, bare):
     """(7) no airside violation the pack without the file has not; nothing is
     read of its objects; the free pad is a building pad as any."""

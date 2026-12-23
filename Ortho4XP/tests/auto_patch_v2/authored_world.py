@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 from auto_patch_v2.airport.load import Inputs, load_with_report
+from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import OsmWay
 from auto_patch_v2.pipeline.build import Config
 from auto_patch_v2.pipeline.build import build as run_build
@@ -95,10 +96,11 @@ def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
 
 def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=None,
           buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True,
-          drawn=None) -> World:
+          drawn=None, models=False) -> World:
     """Build the airport in ``tmp`` (module doc).  ``dem``: ``to_xy -> Dem``;
     ``buildings``: ``to_xy -> the extra footprints``; ``south``: ``_roads``;
-    ``drawn``: ``to_xy -> the undersides our ground stays under``."""
+    ``drawn``: ``to_xy -> the undersides our ground stays under``; ``models``:
+    the ground of a pack with no file is read off its models."""
     doc = document() if doc == "sample" else doc
     p = pack(tmp, doc, apt)
     dump = tmp / "+10+020.dsf.text"
@@ -106,6 +108,11 @@ def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=Non
     got: dict = {}
 
     def loaded(icao, inputs, law=None):
+        if models:
+            law = law or Law.for_airport(icao)
+            st = law.tables.structures
+            law = dc.replace(law, tables=dc.replace(law.tables, structures=dc.replace(
+                st, placement=dc.replace(st.placement, map_from_models=True))))
         a, rep = load_with_report(icao, inputs, law)
         to_xy = a.frame.transformers()[0]
         a = dc.replace(a, dem=dem(to_xy) if dem else Dem(box(to_xy)))

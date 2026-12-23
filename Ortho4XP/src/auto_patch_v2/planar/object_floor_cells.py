@@ -525,19 +525,26 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     steps: list = []
     to_ll = airport.frame.transformers()[1]
     # a file of his ground alone has no word on which of his edges the
-    # pavement meets: one a storey off the survey is the level under the
-    # building, walled off from the apron (MEASURED KMRY: the road under the
-    # terminal, 5 m under the apron), and of the others the one goes first that
+    # pavement meets: one a storey off the level the file's stand at over the
+    # survey is another floor of a building, walled off from the apron (MEASURED
+    # KMRY: the road under the terminal, 5 m under the apron); a structure with
+    # none at that level stands on one of its own (MEASURED KPHX: four 4 m over
+    # it met nothing; its own level for Terminal 4, on three floors, let the
+    # roads under two bridges in).  Of the others the one goes first that
     # the most metres of edge can be met together with (:func:`_support`)
     fit, best = dict.fromkeys(todo, 0.0), {}
     if g.outlines is not None and todo:
         over = {i: t[3] - airport.dem.z_many(t[2][:, 0], t[2][:, 1]) for i, t in todo.items()}
-        mid = float(np.median(np.concatenate(
-            [v for i, v in over.items() if todo[i][0] < 2] or [np.zeros(1)])))
-        for i, v in over.items():
+        air = {i: v for i, v in over.items() if todo[i][0] < 2}
+        mid = float(np.median(np.concatenate([*air.values()] or [np.zeros(1)])))
+        level = {}
+        for k in {todo[i][1].structure for i in air}:
+            own = np.concatenate([v for i, v in air.items() if todo[i][1].structure == k])
+            level[k] = mid if (abs(own - mid) <= _LEVEL_M).any() else _main_level(own)
+        for i, v in air.items():
             r0, s, xy, z, on, d, at = todo[i]
-            near = abs(v - mid) <= _LEVEL_M
-            if r0 < 2 and (on & ~near).any():
+            near = abs(v - level[s.structure]) <= _LEVEL_M
+            if (on & ~near).any():
                 cut[i] = _runs(s, xy, near)
                 steps += _runs(s, xy, _wider(~near))
                 todo[i] = (r0, s, xy, z, on & near, d, at)
@@ -598,6 +605,16 @@ def aircraft_pavement(airport, cells, law, own) -> tuple[list, list]:
     alone = without_aircraft(parts, [p for p, r in polys if r in _RUNWAY_FAMILY], airport, law)
     return ([p for p, a in zip(parts, alone, strict=True) if not a],
             [p for p, a in zip(parts, alone, strict=True) if a])
+
+
+def _main_level(off) -> float:
+    """The height over the survey that the most of the heights ``off`` lie within
+    :data:`_LEVEL_M` of, the nearest to the survey of equals (a median may fall
+    between two floors)."""
+    v = np.sort(off)
+    n = np.searchsorted(v, v + _LEVEL_M, "right") - np.searchsorted(v, v - _LEVEL_M, "left")
+    v = v[n == n.max()]
+    return float(v[abs(v).argmin()])
 
 
 def _wider(m) -> np.ndarray:

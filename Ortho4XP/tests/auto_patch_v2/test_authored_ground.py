@@ -789,6 +789,42 @@ def test_aircraft_pavement_keeps_the_contacts_its_own_grade_can_meet(why, up, x,
     assert not notes or f"contact {1 - left[0]} of structure 1" in notes[0]
 
 
+@pytest.mark.parametrize("why, contacts, left, steps", [
+    # (structure, x, height over the survey); two far apart on another level
+    ("stand elsewhere", [(1, 20, 0), (1, 60, 0), (1, 100, 0), (2, 900, 4), (2, 940, 4)],
+     [0, 1, 2, 3, 4], []),
+    # most of one's edge is a road's, a floor under the airport's level
+    ("two floors", [(1, 20, 0), (1, 400, -5), (1, 440, -5), (2, 100, 0), (2, 140, 0)],
+     [0, 3, 4], [1, 2]),
+    # a stranger on two floors: its median, 6.5, is neither
+    ("own floors", [(1, x, 0) for x in range(20, 180, 40)] + [
+        (2, 800, 4), (2, 840, 4), (2, 900, 9), (2, 940, 9)], [0, 1, 2, 3, 4, 5], [6, 7]),
+    ])
+def test_an_edge_a_floor_off_the_level_its_structure_stands_on_ends_at_a_wall(
+        why, contacts, left, steps):
+    """A file of his ground alone: an edge another floor than the airport's level
+    is walled off (KPHX: the roads under Terminal 4's bridges), but a structure
+    with none at that level is read against its own (KPHX: the south apron's
+    four, 4 m over the survey, met nothing)."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import joined_contacts
+    ground = Ground("", "", "", tuple(
+        Shape("contact", k, n, ((x, 0.0), (x + 20.0, 0.0)), (z, z), meets="airside")
+        for n, (k, x, z) in enumerate(contacts)), {}, outlines=())
+    cells = [N(role=r, ring=q.exterior.coords[:-1], holes=(), code_number=4, code_letter="E")
+             for r, q in (("apron", shapely.box(0, 0, 1000, 60)),
+                          ("runway", shapely.box(0, 60, 1000, 105)))]
+    field = N(authored_ground=ground, pavements=(), startups=(), taxi_edges=(), taxi_nodes={},
+              dem=N(z_many=lambda x, y: 0.0 * x),
+              frame=N(transformers=lambda: (None, lambda *p: p)))
+    got = joined_contacts(field, N(cells=cells), Law.for_airport(ICAO), [])
+    assert sorted({s.n for s in got.of("contact")}) == left
+    assert sorted({s.n for s in got.of("step")}) == steps
+
+
 @pytest.mark.parametrize("why", ["nothing", "route", "stand", "airside contact", "no file"])
 def test_pavement_no_aircraft_reaches_after_the_cut_is_groundside(why):
     """RULINGS 2026-12-02b (1) read once the author's ground is cut out: an

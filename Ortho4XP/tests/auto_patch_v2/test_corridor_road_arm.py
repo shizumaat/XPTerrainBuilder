@@ -156,3 +156,63 @@ def test_the_arm_road_width_bar():
     assert not _road_wide({"neck_width_m": cap + 0.3}, rules)
     assert _road_wide({"neck_width_m": cap + 0.3, "neck_road_beside": 1.0}, rules)
     assert not _road_wide({"neck_width_m": free + 0.1, "neck_road_beside": 1.0}, rules)
+
+
+def _loop(width: float = 16.0):
+    """KDFW 32.8967,-97.01215 (owner 2026-12-23): a strip ``width`` wide
+    along x -100, joined at BOTH ends to one taxiway page, its north
+    junction a wide fillet; the page is a U whose taxi centreline runs
+    down x 10, its two legs crossing to the strip."""
+    taxi = box(0.0, 0.0, 20.0, 600.0)
+    legs = [box(-100.0, 0.0, 0.0, 20.0), box(-100.0, 580.0, 0.0, 600.0)]
+    strip = box(-100.0 - width, 0.0, -100.0, 600.0)
+    fillet = Polygon([(-100.0, 580.0), (-40.0, 580.0), (-100.0, 520.0)])
+    face = unary_union([taxi, *legs, strip, fillet])
+    centres = [LineString([(-120.0, 10.0), (10.0, 10.0), (10.0, 590.0),
+                           (-120.0, 590.0)])]
+    x = -100.0 - width / 2.0
+    return face, centres, LineString([(x, -50.0), (x, 650.0)])
+
+
+def _cut(face, centres, road, rules, **kw):
+    return [p for p, is_road in split_at_necks(
+        face, road_arms(face, centres, [road], rules, **kw), rules) if is_road]
+
+
+def test_a_strip_joined_at_both_ends_to_one_taxiway_is_the_road():
+    rules = load_rules()
+    face, centres, road = _loop()
+    cut = _cut(face, centres, road, rules)
+    assert len(cut) == 1
+    half = rules.junction.route_territory_half_width_m
+    x0, y0, x1, y1 = cut[0].bounds
+    # between its two junctions, 25 m clear of the taxi centreline; the
+    # fillet, wider than a free road, stays the taxiway's
+    assert abs(y0 - (10.0 + half)) < 0.1 and 520.0 < y1 < 590.0 - half
+    assert cut[0].distance(centres[0]) >= half - 0.1
+    assert x1 < -40.0
+
+
+def test_the_walk_needs_a_road_and_a_road_wide_strip():
+    rules = load_rules()
+    face, centres, road = _loop()
+    assert not _cut(face, centres, LineString([(-300, 0), (-300, 600)]), rules)
+    # drawn off the strip's edge, within half a road's width: still its road
+    edge = LineString([(-118.5, -50.0), (-118.5, 650.0)])
+    assert len(_cut(face, centres, edge, rules)) == 1
+    wide, centres, road = _loop(rules.service.free_max_width_m + 5.0)
+    assert not _cut(wide, centres, road, rules)
+
+
+def test_a_taxi_route_that_does_not_touch_the_page_keeps_its_ground():
+    """The crossing of a route of ANOTHER page is taxiway: no run is cut
+    within the route territory, and a stub under a neck long is no road."""
+    rules = load_rules()
+    strip = box(0.0, 0.0, 16.0, 200.0)
+    road = LineString([(8.0, 0.0), (8.0, 200.0)])
+    route = LineString([(-50.0, 100.0), (50.0, 100.0)])
+    assert len(_cut(unary_union([strip, box(0, 200, 100, 300)]), [], road, rules)) == 1
+    cut = road_arms(strip, [], [road], rules, routes=[route], runs_only=True)
+    half = rules.junction.route_territory_half_width_m
+    assert all(n.polygon.distance(route) >= half - 0.1 for n in cut)
+    assert len(cut) == 2 and all(n.length_m > rules.apron.neck_length_m for n in cut)

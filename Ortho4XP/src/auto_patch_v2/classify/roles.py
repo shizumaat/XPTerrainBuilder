@@ -116,7 +116,7 @@ from ..model.helipad import helipad_rings
 from .island_spurs import island_spurs
 from .storey_edge import ARM_PAD_KEY, STOREY_Y_KEY
 from .evidence import Chain, Evidence, build_evidence, polygon_parts
-from .neck import cover_arms, necks_of, road_arms, split_at_necks
+from .neck import cover_arms, free_road_parts, necks_of, road_arms, split_at_necks
 from .neck_road import road_beyond_routes
 from .lot_evidence import LotCars, cars_evidence, class_gap_pieces
 from .open_default import (DEFAULT_ROAD_KEY, apron_witness, narrow_road, open_pavement_role,
@@ -359,6 +359,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     from .ribbon_mint import _ribbon_ways  # lazy: it imports this module
     road_lines += [ln for _w, ln in _ribbon_ways(airport, rules)]
     road_tree = STRtree(road_lines) if road_lines else None
+    route_tree = STRtree([c.line for c in ev.taxi_chains]) if ev.taxi_chains else None
     shoulders: list[tuple[Polygon, _t.Any, float, str]] = []
     # §43 AN APRON ENDS AT ITS MOUTH: a WORKLIST, not a plain loop — an
     # apron-candidate face that turns out to hold a neck is cut at the
@@ -607,14 +608,24 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         # A §43 ARM piece the ladder reads as a corridor is offered once
         # too (#1900, RULINGS 2026-11-11d/e: the road leg of a taxiway arm
         # is the road only beside its road); a road-arm product never is
-        offered = not neck_ev or (neck_ev.get("neck_cut")
-                                  and neck_ev.get("neck_kind") == "arm"
-                                  and not neck_ev.get("corridor_road_arm")
-                                  and not neck_ev.get("corridor_road_arm_parent"))
-        if kind == "corridor" and not apron_refused and offered \
-                and road_tree is not None:
-            near = [road_lines[int(j)] for j in road_tree.query(face)]
-            arms = road_arms(face, [c.line for c in taxi], near, rules) \
+        # RULINGS 2026-11-10l at KDFW (2026-12-23m): every page is offered
+        # once, a neck piece and one no taxi centreline touches included --
+        # a §43 NECK piece for its road runs alone (its whole-piece verdict
+        # is the first-offered page's)
+        offered = not neck_ev.get("corridor_road_arm") \
+            and not neck_ev.get("corridor_road_arm_parent")
+        if (is_neck or kind in ("corridor", "junction")) and not apron_refused \
+                and offered and road_tree is not None:
+            near = [road_lines[int(j)] for j in road_tree.query(
+                face.buffer(rules.apron.arm_road_max_width_m / 2.0))]
+            arms = road_arms(
+                face, [c.line for c in taxi], near, rules,
+                pavement=ev.pavement_union,
+                routes=[ev.taxi_chains[int(j)].line for j in route_tree.query(
+                    face, predicate="dwithin",
+                    distance=rules.junction.route_territory_half_width_m)]
+                if route_tree is not None else [],
+                runs_only=is_neck and neck_ev.get("neck_kind") != "arm") \
                 if near else []
             pieces = split_at_necks(face, arms, rules) if arms else []
             if len(pieces) > 1:
@@ -1540,7 +1551,7 @@ def _cut_lines(ev: Evidence, region, rules: Rules,
             src_cuts += line_parts(LineString(ring.coords).intersection(near))
     truck_parts = []
     for c in ev.truck_chains:
-        for ln in _free_road_parts(c.line, ev.pavement_union, rules):
+        for ln in free_road_parts(c.line, ev.pavement_union, rules):
             g = ln.intersection(region)
             if not src_u.is_empty:
                 g = g.difference(src_u)
@@ -1568,56 +1579,6 @@ def _road_wide(neck_ev, rules: Rules) -> bool:
     if neck_ev.get("neck_road_beside"):
         return w <= rules.service.free_max_width_m
     return w <= rules.apron.arm_road_max_width_m
-
-
-def _free_road_parts(line: LineString, pavement_union, rules: Rules
-                     ) -> list[LineString]:
-    """The sub-segments of a ground route that are COMPLETELY FREE
-    (owner ruling 2026-07-27): stations where the pavement cross-section
-    is at most ``free_max_width_m`` wide (the pavement IS the road) or
-    absent.  A station inside wider pavement is the apron's road and
-    never cuts (v1 ``free_road_subsegments``, width-only fallback)."""
-    sv = rules.service
-    if line.length < sv.sample_step_m:
-        return [line]
-    half = sv.free_max_width_m
-    # the cross-sections reach ``half``: the airport's whole pavement is
-    # overlaid once per road, never once per station
-    beside = pavement_union.intersection(line.buffer(half + 1.0))
-    n = max(2, int(line.length // sv.sample_step_m) + 1)
-    ds = [line.length * k / (n - 1) for k in range(n)]
-    free: list[bool] = []
-    for d in ds:
-        p = line.interpolate(d)
-        q = line.interpolate(min(line.length, d + 0.5))
-        r = line.interpolate(max(0.0, d - 0.5))
-        dx, dy = q.x - r.x, q.y - r.y
-        L = math.hypot(dx, dy) or 1.0
-        nx, ny = -dy / L * half, dx / L * half
-        xs = LineString([(p.x - nx, p.y - ny), (p.x + nx, p.y + ny)]
-                        ).intersection(beside)
-        if xs.is_empty:
-            free.append(True)
-            continue
-        piece = 0.0
-        for g in (xs.geoms if hasattr(xs, "geoms") else [xs]):
-            if g.geom_type == "LineString" and g.distance(p) < 0.6:
-                piece = max(piece, g.length)
-        free.append(piece < 2 * half - 1e-6 and piece <= sv.free_max_width_m)
-    out: list[LineString] = []
-    k = 0
-    while k < n:
-        if not free[k]:
-            k += 1
-            continue
-        j = k
-        while j + 1 < n and free[j + 1]:
-            j += 1
-        a, b = ds[k], ds[j]
-        if b - a >= sv.min_run_m:
-            out.append(shapely.ops.substring(line, a, b))
-        k = j + 1
-    return out
 
 
 def _through_routes(ev: Evidence, rules: Rules) -> list[Chain]:

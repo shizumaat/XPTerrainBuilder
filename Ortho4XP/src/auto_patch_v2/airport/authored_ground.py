@@ -57,7 +57,6 @@ from ..model.placement import (
 from .backup_state import pristine_dsf_path
 from .file_hash import sha256_file
 from .road_ways import road_ways
-from .underside_grid import CELL_M
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
@@ -78,6 +77,8 @@ _SECOND = {"wall": "foot", "portal": "roof", "deck": "under"}
 #: ``rules.buildings.sources`` admits the ``dsf:object`` family)
 FREE_PAD = "dsf:object:authored"
 _KINDS = ("pad", "floor", "deck", "wall", "portal", "contact")
+#: the grid the lowest faces of a deck are read on (m)
+_CELL_M = 1.0
 #: threads the plans of the pack's models are read on
 _PLAN_THREADS = 4
 
@@ -555,9 +556,9 @@ def stood_on(ground: Ground, models: "Models", survey, ways: _t.Iterable, law
     build = law.tables.structures.building_pad
     storey = float(build.low_level_min_step_m)
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    span = math.ceil(float(build.support_max_extent_m) / CELL_M) + 1
+    span = math.ceil(float(build.support_max_extent_m) / _CELL_M) + 1
     outlines = list(ground.outlines or ())
-    at = shapely.get_coordinates(shapely.segmentize(list(ways), 10.0 * CELL_M))
+    at = shapely.get_coordinates(shapely.segmentize(list(ways), 10.0 * _CELL_M))
     off = models.his(at) - np.asarray(survey.z_many(*at.T), float)
     if not np.isfinite(off).any():
         return ground, ""
@@ -588,24 +589,24 @@ def stood_on(ground: Ground, models: "Models", survey, ways: _t.Iterable, law
         t = t[shapely.intersects(shapely.box(*t[..., :2].min(1).T, *t[..., :2].max(1).T), room)]
         # (its edges, then the middle of every cell under a face)
         a, d = t.reshape(-1, 3), (np.roll(t, -1, axis=1) - t).reshape(-1, 3)
-        m = np.ceil(np.hypot(*d[:, :2].T) / CELL_M).astype(int) + 1
+        m = np.ceil(np.hypot(*d[:, :2].T) / _CELL_M).astype(int) + 1
         u = (np.arange(m.sum()) - np.repeat(np.cumsum(m) - m, m)) / np.repeat(
             np.maximum(m - 1, 1), m)
         p = np.concatenate([a, np.repeat(a, m, axis=0) + u[:, None] * np.repeat(d, m, axis=0)])
-        corner = np.floor(np.array(o.bounds[:2]) / CELL_M).astype(int) - 1
-        low = np.full(np.ceil(np.array(o.bounds[2:]) / CELL_M).astype(int) - corner + 2, np.inf)
-        cell = np.floor(p[:, :2] / CELL_M).astype(int) - corner
+        corner = np.floor(np.array(o.bounds[:2]) / _CELL_M).astype(int) - 1
+        low = np.full(np.ceil(np.array(o.bounds[2:]) / _CELL_M).astype(int) - corner + 2, np.inf)
+        cell = np.floor(p[:, :2] / _CELL_M).astype(int) - corner
         ok = ((cell >= 0) & (cell < low.shape)).all(axis=1)
         np.minimum.at(low, tuple(cell[ok].T), p[ok, 2])
         mid = np.argwhere(np.ones(low.shape, bool))
-        low = np.fmin(low, -_tops(t * [1.0, 1.0, -1.0], (mid + corner + 0.5) * CELL_M).reshape(
+        low = np.fmin(low, -_tops(t * [1.0, 1.0, -1.0], (mid + corner + 0.5) * _CELL_M).reshape(
             low.shape))
-        low[~shapely.contains_xy(o.buffer(CELL_M), *((mid + corner + 0.5) * CELL_M).T).reshape(
+        low[~shapely.contains_xy(o.buffer(_CELL_M), *((mid + corner + 0.5) * _CELL_M).T).reshape(
             low.shape)] = np.inf
         on = np.argwhere(np.isfinite(low))
         if not len(on):
             continue
-        xy = (on + corner + 0.5) * CELL_M
+        xy = (on + corner + 0.5) * _CELL_M
         his, real = models.his(xy), np.asarray(survey.z_many(*xy.T), float) + off
         z, deep = low[tuple(on.T)], his - real >= storey
         down, over = np.zeros(low.shape, bool), np.zeros(low.shape, bool)
@@ -623,8 +624,8 @@ def stood_on(ground: Ground, models: "Models", survey, ways: _t.Iterable, law
         i, j = ndimage.distance_transform_edt(~np.isfinite(low), return_distances=False,
                                               return_indices=True)
         clear = clear[i, j]
-        lo = (np.argwhere(clear) + corner) * CELL_M
-        got = o.difference(shapely.union_all(shapely.box(*lo.T, *(lo + CELL_M).T)))
+        lo = (np.argwhere(clear) + corner) * _CELL_M
+        got = o.difference(shapely.union_all(shapely.box(*lo.T, *(lo + _CELL_M).T)))
         lost, n = lost + o.area - got.area, n + 1
         outlines[k] = shapely.MultiPolygon(hole_free_parts(got, _SPECK_M2))
     return _dc.replace(ground, outlines=tuple(outlines)), (

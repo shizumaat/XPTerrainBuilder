@@ -44,7 +44,7 @@ __all__ = ["VALID", "NEEDS_FULL", "StageOneDone", "stopping", "without_clocks", 
            "seat_table", "seat_lines", "compare_seats", "known_heights",
            "airside_surface", "with_heights", "compare_surface", "airside_census",
            "census_diff", "validity_lines", "load_full", "judge_read", "said", "prelude_key",
-           "code_witness", "prelude_load", "prelude_save"]
+           "code_witness", "write_capture_code", "resume_of", "prelude_load", "prelude_save"]
 
 #: what the judge read publishes, each with WHY it needs no stage-2 solve
 VALID: tuple[tuple[str, str], ...] = (
@@ -427,9 +427,10 @@ def prelude_key(pkl: "str | Path", extra: _t.Mapping[str, _t.Any]) -> str:
          os.environ.get("PYTHONHASHSEED")], sort_keys=True, default=str).encode()).hexdigest()
 
 
-def code_witness() -> dict[str, str]:
-    """Every engine module this process has imported (``src`` and
-    ``tools``) and every law / rules table under ``src``, by content --
+def code_witness(names: _t.Iterable[str] = ()) -> dict[str, str]:
+    """The files ``names`` (relative to the engine folder), else every engine
+    module this process has imported (``src`` and ``tools``) and every law /
+    rules table under ``src``, by content --
     what a prelude ran on: the modules are imported lazily, so a module a
     later stage alone reads (the group seat) is not among them."""
     import hashlib
@@ -438,8 +439,39 @@ def code_witness() -> dict[str, str]:
              if getattr(m, "__file__", None)}
     files = {f for f in files if _ENGINE in f.parents and f.suffix == ".py"}
     files |= {f.resolve() for f in (_ENGINE / "src").rglob("*.toml")}
+    files = {_ENGINE / n for n in names} or files
     return {f.relative_to(_ENGINE).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
             for f in sorted(files) if f.exists()}
+
+
+def write_capture_code(pkl: Path) -> None:
+    """:func:`code_witness` of a capture, beside it (:func:`resume_of`)."""
+    pkl.with_name(pkl.name + ".code.json").write_text(json.dumps(code_witness()),
+                                                      encoding="utf-8")
+
+
+def resume_of(pkl: Path) -> tuple[str, str]:
+    """``(stage, why)``: the first stage a replay of ``pkl`` has to run again
+    (``--from auto``) -- ``constraints`` while every file the capture ran on is
+    as it was, ``planar`` when only files classify never imports changed, else
+    ``classify``.  A capture replayed ``--from classify`` on the code that
+    made it lays the airport out twice (MEASURED KDFW 2026-12-22: 23 min)."""
+    from auto_patch_v2.pipeline.stage_code import CODE_MODULES
+    f = pkl.with_name(pkl.name + ".code.json")
+    if not f.exists():
+        return "classify", "the capture names no code"
+    was = json.loads(f.read_text(encoding="utf-8"))
+    now = code_witness(was)
+    changed = sorted(k for k in was if now.get(k) != was[k])
+    if not changed:
+        return "constraints", "the capture's code is unchanged"
+    late = {m.replace(".", "/") for m in CODE_MODULES["planar"]} - {
+        m.replace(".", "/") for m in CODE_MODULES["classify"]}
+    # (the pack stage, run before classify, reads ``airport`` and ``pipeline``)
+    early = [k for k in changed if k.removeprefix("src/").removesuffix(".py") not in late
+             or k.startswith("src/auto_patch_v2/airport/")]
+    return ("classify" if early else "planar"), "changed since the capture: " + ", ".join(
+        (early or changed)[:3]) + (f" and {len(changed) - 3} more" if len(changed) > 3 else "")
 
 
 def _witness_holds(witness: _t.Mapping[str, str]) -> "str | None":

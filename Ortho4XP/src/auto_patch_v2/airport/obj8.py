@@ -152,6 +152,21 @@ def _plan_bearing(vertices: np.ndarray, tri: np.ndarray) -> np.ndarray:
     return 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) > PLAN_EDGE_ON_M2
 
 
+def stand_in(path: str) -> bool:
+    """Is the model drawn from afar alone -- the detail range its first
+    triangles are under starts past its anchor (an empty range from zero may
+    come before it)?"""
+    near = 0.0
+    with open(path, "rb") as fh:
+        for ln in fh:
+            word = ln.split(None, 2)
+            if word and word[0] == b"ATTR_LOD" and len(word) > 1:
+                near = float(word[1])
+            elif word and word[0] == b"TRIS":
+                return near > 0.0
+    return False
+
+
 def parse_obj8(path: str, at_rest: dict[str, float] | bool = False) -> ObjGeometry:
     """Parse ``VT`` / ``IDX`` / ``IDX10`` / ``TRIS`` and the draped and
     hardness attributes.  The vertex and index tables are parsed by

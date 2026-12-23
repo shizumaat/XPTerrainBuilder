@@ -199,7 +199,6 @@ def speed_cuts_off(environ=None) -> frozenset:
     env = os.environ if environ is None else environ
     flags = {cuts.GEOS_MEMO: env.get("O4_V2_GEOS_MEMO", "1"),
              cuts.PACK_MEMO: env.get("O4_V2_PACK_MEMO", "1"),
-             cuts.BUFFER_THREADS: env.get("O4_V2_BUFFER_THREADS", "1"),
              cuts.PROJECTION_IPM: env.get("O4_V2_PROJECTION_IPM", "1")}
     return frozenset(k for k, v in flags.items() if str(v).strip() == "0")
 

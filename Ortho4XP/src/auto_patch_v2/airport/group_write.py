@@ -62,6 +62,11 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   MSL seat where they agree (``_soft_bodies``; owner RULINGS 2026-12-10e:
   HECA's ground plates anchored a kilometre off and 6-37 m over their
   ground);
+* a row with no rigid part drawn IN a building another file at its point
+  draws (a tower's glass) stands with it: each piece, listed in the plan or
+  not, that lies on the plan of one of that building's written
+  bodies at its own height takes THAT body's height (:func:`_with_mates`);
+  the rest follow the rule above;
 * a row with NO PART at all (a light, a sheet, an invisible file) has no
   ground of its own to read: it stands with its ANCHOR-MATES, the rows the
   pack placed at exactly its point and elevation, at their building's zero
@@ -92,7 +97,8 @@ import statistics
 import typing as _t
 
 from ..model.group_record import records_of
-from ..model.placement import Anchor, Body, Kept, MslSeat, PlacementRef, Split
+from ..model.placement import KIND_MSL, Anchor, Body, Kept, MslSeat, PlacementRef, Split
+from ..model.rebake import Part
 from .dsf import row_of
 from .group_integrity import RIGID_M
 from .placement_boxes import hull_of
@@ -116,6 +122,8 @@ MSL_WHY = "group"
 _CHAIN_CLASSES = frozenset({"long_connector", "bridge", "pit", "shell"})
 #: the classes whose records carry a seat G4 writes by (I5: ``isolated``)
 _SEATED = frozenset({"building", "isolated"})
+#: the routes of a row with no rigid part (:func:`_route`)
+_LOOSE = frozenset({"authored", "chain_line"})
 
 
 @_dc.dataclass(frozen=True)
@@ -148,6 +156,9 @@ class GroupWrite:
     #: the building whose zero it took, or ``-1`` where it stays as it is, and
     #: how far from its anchor-mates' nearest zero it was placed
     bare: tuple = ()
+    #: ``(row index, gid)`` of every row standing in a building another file
+    #: draws (:func:`_with_mates`), per group it took a height of
+    guests: tuple = ()
 
 
 def reason_of(anchor_reason: str) -> "str | None":
@@ -170,6 +181,8 @@ class _Body:
     parts: list
     reason: str
     gid: int
+    #: it stands with a body of another row (:func:`_with_mates`): exactly there
+    held: bool = False
 
 
 def _feet_zeros(parts: _t.Sequence[_t.Any], surface: _t.Callable) -> list[float]:
@@ -416,6 +429,10 @@ class _Ctx:
         self.at = {int(p.pid): (m, p) for u in plan.units for m in u.members for p in m.parts}
         self.rows: _t.Sequence = ()
         self.plans: dict = {}
+        self.comps: dict = {}
+        #: the bodies written so far by their row's point (:func:`_point`):
+        #: ``(member, row, _Body, components)``
+        self.stood: dict = collections.defaultdict(list)
         self.plan, self.groups = plan, None
         self.by_gid = {int(r.gid): r for r in records}
         self.cuts: dict = {}
@@ -528,7 +545,8 @@ def _on_building(b: _Body, ps: list, box: tuple, ctx: _Ctx) -> bool:
     import numpy as np
     import shapely
     lat0, lon0 = float(ps[0].lat), float(ps[0].lon)
-    edges = [g for p in ps if (g := _drawn_plan(ctx, int(p.pid), lat0, lon0)[0]) is not None]
+    edges = [g for p in ps
+             if (g := _drawn_plan(ctx, *_drawn_at(ctx, p.pid), lat0, lon0)[0]) is not None]
     if not edges:
         return False
     edges = np.concatenate(edges)
@@ -538,7 +556,7 @@ def _on_building(b: _Body, ps: list, box: tuple, ctx: _Ctx) -> bool:
     for gid in {int(ctx.rec_of[int(p.pid)].gid) for p in b.parts if int(p.pid) in ctx.rec_of}:
         cover = [g for q in ctx.by_gid[gid].pids if int(q) in ctx.at
                  and _gap_m(tuple(ctx.at[int(q)][1].box), box) <= ctx.touch_m
-                 and (g := _drawn_plan(ctx, int(q), lat0, lon0)[1]) is not None]
+                 and (g := _drawn_plan(ctx, *_drawn_at(ctx, q), lat0, lon0)[1]) is not None]
         if cover:
             area = shapely.buffer(shapely.union_all(cover), ctx.touch_m)
             # edge by edge: an overlay of them all merges a shared edge's twins
@@ -548,43 +566,132 @@ def _on_building(b: _Body, ps: list, box: tuple, ctx: _Ctx) -> bool:
     return False
 
 
-def _drawn_plan(ctx: _Ctx, pid: int, lat0: float, lon0: float) -> tuple:
-    """Part ``pid`` seen from above, in metres about ``(lat0, lon0)``: its
-    triangles' edges (a standing wall covers no area) and the area they
-    cover, holes kept (``Part.rings`` are outer rings); ``None`` each where
-    its file does not read."""
+def _drawn_at(ctx: _Ctx, pid: int) -> tuple:
+    """``(member, row, component)`` of part ``pid``."""
+    m, p = ctx.at[int(pid)]
+    return m, ctx.rows[row_of(m.id)[1]], int(p.comp)
+
+
+def _components(ctx: _Ctx, m: _t.Any) -> tuple:
+    """The corners of each component of ``m``'s file, ``(n, 3, 3)``, over its
+    origin; ``()`` where the file does not read."""
+    from . import obj8_memo
+    from .placement_cut import pristine_path
+    if m.resource not in ctx.comps:
+        try:
+            geom = obj8_memo.parse(pristine_path(m))
+            ctx.comps[m.resource] = tuple(geom.vertices[c.tris]
+                                          for c in obj8_memo.components(geom))
+        except (OSError, ValueError, IndexError, TypeError):
+            ctx.comps[m.resource] = ()
+    return ctx.comps[m.resource]
+
+
+def _drawn_plan(ctx: _Ctx, m: _t.Any, row: _t.Any, comp: int, lat0: float, lon0: float) -> tuple:
+    """Component ``comp`` of ``m`` placed by ``row``, seen from above, in
+    metres about ``(lat0, lon0)``: its triangles' edges (a standing wall
+    covers no area) and the area they cover, holes kept (``Part.rings`` are
+    outer rings); ``None`` each where its file does not read."""
     import numpy as np
     import shapely
 
     from ..geom.place_matrix import authored_ll, xplane_m_per_deg
-    from . import obj8_memo
     from .obj8_clip import _union_rings
-    from .placement_cut import pristine_path
-    m, p = ctx.at[pid]
-    _tile, idx = row_of(m.id)
-    key = (m.id, int(p.comp))
+    key = (m.id, comp, lat0, lon0)
     if key not in ctx.plans:
-        try:
-            geom = obj8_memo.parse(pristine_path(m))
-            comps = obj8_memo.components(geom)
-            tri = geom.vertices[comps[int(p.comp)].tris][:, :, [0, 2]]
-            row = ctx.rows[idx]
-        except (OSError, ValueError, IndexError, TypeError):
-            ctx.plans[key] = None
-        else:
-            la, lo = authored_ll(float(row.lat), float(row.lon), float(row.heading_deg),
-                                 tri[:, :, 0], tri[:, :, 1])
-            ctx.plans[key] = np.stack((lo, la), axis=-1)
-    ll = ctx.plans[key]
-    if ll is None or not len(ll):
-        return None, None
-    ml, mo = xplane_m_per_deg(lat0)
-    xy = (ll - (lon0, lat0)) * (mo, ml)
-    return shapely.linestrings(xy[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2, 2)), _union_rings(xy)
+        comps = _components(ctx, m)
+        if not 0 <= comp < len(comps) or not len(comps[comp]):
+            return None, None
+        tri = comps[comp]
+        la, lo = authored_ll(float(row.lat), float(row.lon), float(row.heading_deg),
+                             tri[:, :, 0], tri[:, :, 2])
+        ml, mo = xplane_m_per_deg(lat0)
+        xy = np.stack(((lo - lon0) * mo, (la - lat0) * ml), axis=-1)
+        ctx.plans[key] = (shapely.linestrings(xy[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2, 2)),
+                          _union_rings(xy))
+    return ctx.plans[key]
 
 
-def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
-    """A soft row's bodies (module doc), or ``None`` where it stays ONE ROW
+def _point(row: _t.Any) -> tuple:
+    """Where the pack puts ``row``: its point in millionths of a degree (a
+    tenth of a metre), its kind and its elevation."""
+    return (round(float(row.lat) * 1e6), round(float(row.lon) * 1e6),
+            str(getattr(row, "kind", "OBJECT")), float(getattr(row, "elevation", 0.0) or 0.0))
+
+
+def _extents(ctx: _Ctx, m: _t.Any, row: _t.Any) -> _t.Any:
+    """Per component of ``m`` its lowest and highest corner east, up and
+    north of its row's point, ``(n, 6)``."""
+    import numpy as np
+
+    from ..geom.place_matrix import place
+    key = (m.id, None)
+    if key not in ctx.plans:
+        box = []
+        for t in _components(ctx, m):
+            e, n = place((0.0, 0.0), float(row.heading_deg), t[:, :, 0], t[:, :, 2])
+            box.append((e.min(), t[:, :, 1].min(), n.min(), e.max(), t[:, :, 1].max(), n.max()))
+        ctx.plans[key] = np.array(box, float).reshape(-1, 6)
+    return ctx.plans[key]
+
+
+def _with_mates(m: _t.Any, row: _t.Any, ctx: _Ctx) -> tuple[list[_Body], list]:
+    """The bodies of row ``m`` that stand in a building another file at its
+    point draws, and the parts of ``m`` in none: ONE MODEL'S CONNECTED PIECES
+    ARE NEVER IN TWO GROUPS (``SEATING-CONTRACT.md`` item 2), in however many
+    files it comes.  A piece (a part of the plan, or a component no part names:
+    a pane that stands on no foot; the row has no rigid part) takes the height of the body
+    whose components at its own height (their spans within ``touch_m``) hold
+    ``inside_frac`` of its drawn edges on their plan, within ``touch_m`` -- a
+    fence that only meets the building does not.  Both files' heights are over
+    one origin, so the piece needs no ground of its own."""
+    import numpy as np
+    import shapely
+    if ctx.inside_frac <= 0.0:
+        return [], list(m.parts)
+    la, lo, *kind = _point(row)
+    mates = [s for i in (-1, 0, 1) for j in (-1, 0, 1)
+             for s in ctx.stood.get((la + i, lo + j, *kind), ())]
+    if not mates:
+        return [], list(m.parts)
+    lat0, lon0, reach = float(row.lat), float(row.lon), ctx.touch_m
+    parts = {int(p.comp): p for p in m.parts}
+    held: dict[float, _Body] = {}
+    for c, x in enumerate(_extents(ctx, m, row)):
+        edges = _drawn_plan(ctx, m, row, c, lat0, lon0)[0]
+        length = 0.0 if edges is None else float(shapely.length(edges).sum())
+        best, on = None, ctx.inside_frac * length
+        around = np.r_[x[[0, 2]] - reach, x[[3, 5]] + reach]
+        for mate, at, body, comps in mates if length > 0.0 else ():
+            y = _extents(ctx, mate, at)
+            near = np.flatnonzero(((y[:, :3] - x[3:] <= reach)
+                                   & (x[:3] - y[:, 3:] <= reach)).all(1))
+            drawn = [_drawn_plan(ctx, mate, at, k, lat0, lon0) for k in near.tolist()
+                     if comps is None or k in comps]
+            cover = [shapely.intersection(g, shapely.box(*around))
+                     for _e, g in drawn if g is not None]
+            # (a wall covers no area: its edges by the piece, a door's frame)
+            for e, _g in drawn:
+                b = shapely.bounds(e)
+                cover += e[((b[:, :2] <= around[2:]) & (b[:, 2:] >= around[:2])).all(1)].tolist()
+            if not cover:
+                continue
+            area = shapely.buffer(shapely.union_all(cover), reach)
+            got = float(shapely.length(shapely.intersection(edges, area)).sum())
+            if got >= on:
+                best, on = body, max(got, np.nextafter(on, np.inf))
+        if best is None:
+            continue
+        p = parts.pop(c, None) or Part(-1, c, lat0, lon0, float(x[1]), 0.0,
+                                       (lat0, lon0, lat0, lon0))
+        z = round(best.z, 4)
+        held.setdefault(z, _Body(best.z, [], "terrain_differs", best.gid, True)).parts.append(p)
+        ctx.counts["g4_pieces_with_mates"] += 1
+    return sorted(held.values(), key=lambda b: -len(b.parts)), list(parts.values())
+
+
+def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx, parts: list) -> "list[_Body] | None":
+    """The bodies of a soft row's ``parts`` (module doc), or ``None`` where it stays ONE ROW
     SEAT as authored: X-Plane's landing stands every piece authored on the
     ground within the visibility bar of its own ground (I7), or a ground or
     the landing does not read (an ``OBJECT_MSL`` row).
@@ -606,7 +713,7 @@ def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
         return None
     zy = float(getattr(m, "zero_y", 0.0) or 0.0)
     at = land + zy
-    pieces = _pieces(m.parts, ctx.rec_of)
+    pieces = _pieces(parts, ctx.rec_of)
     zs, moved = [], False
     for ps in pieces:
         feet = [float(f[2]) for p in ps for f in getattr(p, "feet", ()) or ()]
@@ -630,6 +737,35 @@ def _soft_bodies(m: _t.Any, row: _t.Any, ctx: _Ctx) -> "list[_Body] | None":
         return None
     ctx.counts["g4_authored_off_ground"] += 1
     return _settle_rest([], pieces, zy, ctx, zs)
+
+
+def _loose_bodies(m: _t.Any, idx: int, row: _t.Any, how: str, ctx: _Ctx, out: dict
+                  ) -> "tuple[str, list[_Body] | None]":
+    """``(route, bodies)`` of a row with no rigid part, routed ``how``: the
+    pieces that stand in a building of its point (:func:`_with_mates`) and
+    the rest on their own (:func:`_soft_bodies`); ``None``: the row stays as
+    it is.  A line of the row that stands in none keeps the row on the chain
+    (counted: its glass is not seated with its building)."""
+    held, rest = _with_mates(m, row, ctx)
+    if how != "authored" and (not held or any(p.line for p in rest)):
+        ctx.counts["g4_mates_left_to_chain"] += bool(held)
+        return how, None
+    soft = _soft_bodies(m, row, ctx, rest) if rest else []
+    if not held:
+        return "authored", soft
+    if soft is None:
+        land = _landing(row, ctx.surface)
+        z = float(row.elevation) if land is None and str(row.kind) == KIND_MSL else land
+        if z is None:
+            ctx.counts["g4_mates_no_ground"] += 1
+            return how, None
+        same = next((b for b in held if abs(b.z - z) < 1e-3), None)
+        if same is not None:
+            same.parts.extend(rest)
+            rest = []
+        soft = [_Body(z, rest, "terrain_differs", -1)] if rest else []
+    out["guests"] += sorted({(idx, b.gid) for b in held if b.gid >= 0})
+    return "authored", held + soft
 
 
 def _reasons(bodies: _t.Sequence[_Body]) -> None:
@@ -668,22 +804,29 @@ def _write_row(m: _t.Any, idx: int, row: _t.Any, ctx: _Ctx, out: dict,
     out["zeros"][idx] = tuple(round(b.z, 4) for b in bodies)
     if len(bodies) == 1 and _on_ground(m, idx, row, bodies[0], ctx, out):
         return
+    stood = ctx.stood[_point(row)]
     if len(bodies) == 1 and not _directive(m, ctx.directives):
         comps = tuple(sorted({int(p.comp) for p in m.parts}))
         out["msl"].append(_seat(idx, row, bodies[0].z))
         out["frames"].append(Split(ref, (_body(0, bodies[0], comps, m.resource, row),)))
         ctx.counts["g4_rows_msl"] += 1
+        stood.append((m, row, bodies[0], None))
         return
     _reasons(bodies)
     comps = [tuple(sorted({int(p.comp) for p in b.parts})) for b in bodies]
     names = [_name(m.resource, k, comps) for k in range(len(bodies))]
-    if ctx.write and _cut(m, comps, names, ctx.cuts, ctx.counts) is None:
+    files = _cut(m, comps, names, ctx.cuts, ctx.counts) if ctx.write else ()
+    if files is None:
         out["msl"].append(_seat(idx, row, bodies[0].z))
+        stood.append((m, row, bodies[0], None))
         ctx.counts["g4_rows_msl_uncut"] += 1
         return
     out["splits"].append(Split(ref, tuple(_body(k, b, comps[k], names[k], row)
                                           for k, b in enumerate(bodies))))
     out["cuts"].append((idx, tuple(round(b.z, 3) for b in bodies)))
+    # (the components no part names went to the body the cut gave them)
+    holds = {f.body_id: f.comps for f in files}
+    stood += [(m, row, b, frozenset(holds.get(k, comps[k]))) for k, b in enumerate(bodies)]
     ctx.counts["g4_rows_cut"] += 1
 
 
@@ -708,7 +851,7 @@ def _on_ground(m: _t.Any, idx: int, row: _t.Any, b: _Body, ctx: _Ctx, out: dict)
     if float(getattr(m, "zero_y", 0.0) or 0.0) != 0.0:
         return False
     rec = ctx.by_gid.get(b.gid)
-    if rec is not None and len({str(x.row) for x in rec.members}) > 1:
+    if rec is not None and not b.held and len({str(x.row) for x in rec.members}) > 1:
         # a row inside a group's outline moves with the group: never left
         # where X-Plane would stand it on its own ground (owner RULINGS
         # 2026-12-13f (1)); a lone object sits on the ground (13f (2))
@@ -719,7 +862,7 @@ def _on_ground(m: _t.Any, idx: int, row: _t.Any, b: _Body, ctx: _Ctx, out: dict)
         return False
     air = rec is not None and rec.cls == "isolated"
     bar = _BAR_PAVE_M if ctx.paved(b.gid) else _BAR_M
-    if not air and abs(land - b.z) > bar:
+    if not air and abs(land - b.z) > (1e-3 if b.held else bar):
         return False
     out["kept"].append(Kept(idx, m.resource, "g4_on_ground"))
     out["landed"].append((idx, round(land, 3), round(b.z, 3)))
@@ -729,6 +872,7 @@ def _on_ground(m: _t.Any, idx: int, row: _t.Any, b: _Body, ctx: _Ctx, out: dict)
         (_body(0, _dc.replace(b, z=land), tuple(sorted({int(p.comp) for p in m.parts})),
                m.resource, row),)))
     ctx.counts["g4_rows_on_ground"] += 1
+    ctx.stood[_point(row)].append((m, row, _dc.replace(b, z=land), None))
     return True
 
 
@@ -796,34 +940,45 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
                inside_frac)
     ctx.rows = rows
     out: dict[str, _t.Any] = {"msl": [], "splits": [], "frames": [], "kept": [], "zeros": {},
-                              "landed": [], "cuts": []}
+                              "landed": [], "cuts": [], "guests": []}
     taken, ids = set(), set()
     chained: list = []
     bare: list = []
+    routed = []
     for u in plan.units:
         for m in u.members:
             tile, idx = row_of(m.id)
             if tile is not None or idx is None or not 0 <= idx < len(rows):
                 ctx.counts["g4_chain_no_row"] += 1
                 continue
-            how = _route(m, ctx)
-            ctx.counts[f"g4_{how}"] += 1
-            if how.startswith("chain"):
-                if any((r := ctx.rec_of.get(int(p.pid))) is not None and r.cls in _SEATED
-                       for p in m.parts):
-                    chained.append((str(m.id), how))
-                if how == "chain_no_parts" and not getattr(m, "plate_kind", ""):
-                    bare.append((m, idx))
-                continue
-            ids.add(m.id)
-            soft = _soft_bodies(m, rows[idx], ctx) if how == "authored" else None
-            if how == "authored" and soft is None:
-                out["kept"].append(Kept(idx, m.resource, "g4_row_seat"))
-            else:
-                n = len(out["kept"])
-                _write_row(m, idx, rows[idx], ctx, out, soft)
-                if len(out["kept"]) == n:
-                    taken.add(idx)
+            routed.append((m, idx, _route(m, ctx)))
+    # the rows with no rigid part last, the largest first: they may stand in a
+    # building of their point (:func:`_with_mates`)
+    routed.sort(key=lambda r: (r[2] in _LOOSE, -len(r[0].parts) if r[2] in _LOOSE else 0))
+    for m, idx, how in routed:
+        soft = None
+        if how in _LOOSE:
+            how, soft = _loose_bodies(m, idx, rows[idx], how, ctx, out)
+        ctx.counts[f"g4_{how}"] += 1
+        if how.startswith("chain"):
+            if any((r := ctx.rec_of.get(int(p.pid))) is not None and r.cls in _SEATED
+                   for p in m.parts):
+                chained.append((str(m.id), how))
+            if how == "chain_no_parts" and not getattr(m, "plate_kind", ""):
+                bare.append((m, idx))
+            continue
+        ids.add(m.id)
+        if how == "authored" and soft is None:
+            out["kept"].append(Kept(idx, m.resource, "g4_row_seat"))
+            land = _landing(rows[idx], surface)
+            if land is not None:
+                ctx.stood[_point(rows[idx])].append(
+                    (m, rows[idx], _Body(land, [], "authored", -1), None))
+        else:
+            n = len(out["kept"])
+            _write_row(m, idx, rows[idx], ctx, out, soft)
+            if len(out["kept"]) == n:
+                taken.add(idx)
     stood, with_mates = _bare_rows(bare, ctx, out)
     ids |= with_mates
     taken |= {idx for idx, gid, _off in stood if gid >= 0}
@@ -832,7 +987,7 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
     return GroupWrite(tuple(out["msl"]), tuple(out["splits"]), files, tuple(out["kept"]),
                       frozenset(taken), frozenset(ids), tuple(out["frames"]),
                       dict(sorted(ctx.counts.items())), out["zeros"], tuple(out["landed"]),
-                      tuple(out["cuts"]), tuple(chained), tuple(stood))
+                      tuple(out["cuts"]), tuple(chained), tuple(stood), tuple(out["guests"]))
 
 
 def rest_of(plan: _t.Any, gw: GroupWrite) -> _t.Any:

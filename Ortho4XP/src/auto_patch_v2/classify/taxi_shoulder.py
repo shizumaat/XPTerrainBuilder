@@ -55,10 +55,8 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from ..geom.many_buffers import WORKERS, buffers
 from ..geom.parts import line_parts
 from ..geom.valid_area import valid_area
-from ..model import speed_cuts as _cuts
 from .evidence import polygon_parts
 
 __all__ = ["join_taxi_shoulders", "SHOULDER_HOSTS"]
@@ -97,50 +95,23 @@ def _road_reach(evid: _t.Mapping, narrow: float) -> float | None:
     return narrow + own
 
 
-def _beside_road(evid: _t.Mapping, roads, narrow: float, memo: dict):
-    """The ground a 10l arm road or a road strip source is a road on: the
-    road network buffered at its :func:`_road_reach`; ``None`` for any
-    other strip.  ``memo`` holds one buffer per reach: it is of the
-    airport's whole road network, the classify stage's dearest operation
-    (#2206), so a round takes the reaches it reads at once
-    (:func:`_prefetch_reaches`)."""
+def _beside_road(face, evid: _t.Mapping, roads: STRtree | None, narrow: float):
+    """The ground near ``face`` a 10l arm road or a road strip source is a
+    road on: the roads within its :func:`_road_reach` of ``face``, buffered
+    at it; ``None`` for any other strip.  Only those roads: the airport's
+    whole network, buffered once per reach, was the classify stage's dearest
+    operation (MEASURED KDFW 2026-12-22: 142 strips, 2,590 roads)."""
     reach = _road_reach(evid, narrow)
     if reach is None or roads is None:
         return None
-    if reach not in memo:
-        memo[reach] = _valid(roads.buffer(reach))
-    return memo[reach]
+    near = roads.query(face, predicate="dwithin", distance=reach)
+    return _valid(unary_union(roads.geometries.take(sorted(near))).buffer(reach))
 
 
-def _prefetch_reaches(roads, memo: dict, evids, narrow: float) -> None:
-    """The road network's buffers at the reaches of ``evids`` no buffer in
-    ``memo`` holds yet, taken side by side (``geom.many_buffers``: each the
-    serial call's own bytes)."""
-    if roads is None:
-        return
-    todo = {r for r in (_road_reach(e, narrow) for e in evids)
-            if r is not None and r not in memo}
-    memo.update(buffers(roads, todo, _valid, _threads()))
-
-
-#: buffer threads at most (#2206, cut D)
-_THREADS_MAX = 8
-
-
-def _threads() -> int:
-    """This build's share of the machine (``airport/pool.budget``: the cores
-    and memory the airports beside it leave), the pool's own floor and
-    :data:`_THREADS_MAX` its bounds."""
-    if not _cuts.on(_cuts.BUFFER_THREADS):
-        return WORKERS
-    from ..airport.pool import budget
-    return min(_THREADS_MAX, max(WORKERS, budget()))
-
-
-def _own_ground(face, evid: _t.Mapping, roads, narrow: float, memo: dict):
+def _own_ground(face, evid: _t.Mapping, roads: STRtree | None, narrow: float):
     """``face`` with a 10l road's own ground left out (an L-shaped neck's
     road leg is not the depth of its taxiway leg)."""
-    road_here = _beside_road(evid, roads, narrow, memo)
+    road_here = _beside_road(face, evid, roads, narrow)
     return face if road_here is None else \
         unary_union(polygon_parts(face.difference(road_here)))
 
@@ -199,12 +170,11 @@ def join_taxi_shoulders(final: list[list], taxi_family: tuple[str, ...],
     if not rules.corridor.taxi_shoulder or rules.corridor.runway_shoulder_shared_m <= 0.0 \
             or not axes:
         return stats
-    roads = unary_union(list(road_lines)) if road_lines else None
+    roads = STRtree(list(road_lines)) if road_lines else None
     axis_tree = STRtree(axes)
-    road_memo: dict = {}
     for _ in range(len(final)):
         if not _join_round(final, taxi_family, axes, axis_tree, rules,
-                           holds_startup, roads, road_memo, stats):
+                           holds_startup, roads, stats):
             break
     return stats
 
@@ -258,10 +228,9 @@ def _qualifying(face, evid: _t.Mapping, taxi: list, taxi_tree, axes, axis_tree,
 
 
 def _join_round(final, taxi_family, axes, axis_tree, rules, holds_startup,
-                roads, road_memo, stats) -> int:
+                roads, stats) -> int:
     """One pass of the join over ``final``; returns the strips joined.
-    Every row reads the round's opening ``final``, so the qualifying edges
-    are read first and the road buffers they need taken at once."""
+    Every row reads the round's opening ``final``."""
     import math
     need = rules.corridor.runway_shoulder_shared_m
     band_m = rules.corridor.runway_shoulder_max_depth_m
@@ -284,7 +253,6 @@ def _join_round(final, taxi_family, axes, axis_tree, rules, holds_startup,
         face = _valid(face)
         plans.append((row, face, _qualifying(face, evid, taxi, taxi_tree, axes, axis_tree,
                                              need, reach, tol, cos_tol)))
-    _prefetch_reaches(roads, road_memo, [p[0][4] for p in plans if p[2]], narrow)
     joins = 0
     out: list[list] = []
     for row, face, quals in plans:
@@ -302,7 +270,7 @@ def _join_round(final, taxi_family, axes, axis_tree, rules, holds_startup,
             # GeometryCollection, whose intersection GEOS reads as its
             # lines — #2223 KBIL lost 3,809 m2 of shoulder to it)
             if own is None:
-                own = _own_ground(face, evid, roads, narrow, road_memo)
+                own = _own_ground(face, evid, roads, narrow)
             if own.is_empty:
                 continue
             depth = own.area / run

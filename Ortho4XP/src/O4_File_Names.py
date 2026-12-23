@@ -449,6 +449,8 @@ REBUILD_CACHE_DIR = "Rebuild_cache"
 #: the pointer record's kind (:func:`tile_record_path`)
 REBUILD_POINTER_KIND = "rebuild"
 REBUILD_POINTER_SCHEMA = "o4.rebuild_pointer/1"
+#: the cache's record of the tile folder it belongs to
+REBUILD_OWNER_NAME = "owner.json"
 
 
 def rebuild_root():
@@ -477,9 +479,18 @@ def rebuild_pointer_path(build_dir, lat, lon):
     return tile_record_path(build_dir, lat, lon, REBUILD_POINTER_KIND)
 
 
+def rebuild_cache_taken(cache, build_dir):
+    """Whether ``cache`` belongs to another tile folder that still exists."""
+    owner = read_json_dict(os.path.join(cache, REBUILD_OWNER_NAME)).get(
+        "build_dir")
+    return (isinstance(owner, str) and os.path.isdir(owner)
+            and path_key(owner) != path_key(build_dir))
+
+
 def rebuild_dir(build_dir, lat, lon):
     """The rebuild cache the tile folder names, or ``None`` (no pointer,
-    an unreadable one, or one into a data folder that is gone).  The
+    an unreadable one, one into a data folder that is gone, or one a COPIED
+    folder brought along: the cache is still the original's).  The
     cache folder is made again when only it is missing (a cleanup may
     prune an emptied folder)."""
     if not build_dir:
@@ -495,7 +506,7 @@ def rebuild_dir(build_dir, lat, lon):
             os.makedirs(cache, exist_ok=True)
         except OSError:
             return None
-    return cache
+    return None if rebuild_cache_taken(cache, build_dir) else cache
 
 
 def rebuild_path(build_dir, lat, lon, name):

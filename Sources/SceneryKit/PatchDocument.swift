@@ -88,6 +88,7 @@ public enum PatchStyleClass: String, CaseIterable, Sendable {
         "service_road": .road, "service_junction": .road, "road": .road,
         "graded_strip": .ground, "runway_clearance": .ground, "ols_cut": .ground,
         "retaining_wall": .ground, "adjacent_ground": .ground,
+        "object_pad": .ground, "tunnel_trench": .ground,
     ]
 
     static let aerowayClasses: [String: PatchStyleClass] = [

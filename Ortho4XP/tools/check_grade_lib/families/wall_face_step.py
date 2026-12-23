@@ -16,7 +16,7 @@ The sidecar ``wall_lines`` names every walled cut edge, one record per wall:
   key: welded).
 
 The patch's own rings answer to them, every ``STATION_M``: the floor ring
-(``tunnel_trench`` / ``tunnel_ramp``) stands 0 to 2 s behind ``face``, the
+(``tunnel_trench`` / ``tunnel_ramp``, or the ways of ``floor``) stands 0 to 2 s behind ``face``, the
 ``structure_rim`` within ``HIGH_TOL_M`` of ``high`` (``s`` the vertex cell
 diagonal of a level 6 DSF pool).  A patch with no key is NOT MEASURED
 (:func:`not_measured`), never a pass: no row, and the report says so."""
@@ -63,7 +63,11 @@ def check_wall_face_step(wall_lines, nodes, ways, rims, ll_to_m) -> List[Violati
         got = [(LineString([ll_to_m(*nodes[n]) for n in w.nids if n in nodes]), w)
                for w in those if sum(n in nodes for n in w.nids) > 1]
         return got, STRtree([g for g, _w in got])
-    floors, high_rings = rings([w for w in ways if w.role in FLOOR_ROLES]), rings(rims)
+    # a wall's foot is a cut's floor or the ground its record names (an author's ramp
+    # or pad is no cut: RULINGS 2026-12-22b)
+    named = {rec.get("floor") for rec in wall_lines} - {None}
+    floors, high_rings = rings([w for w in ways if w.role in FLOOR_ROLES
+                                or (w.ref or "").split("#")[0] in named]), rings(rims)
     out: List[Violation] = []
     for rec in wall_lines:
         if not welded(rec):

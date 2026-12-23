@@ -59,3 +59,22 @@ def test_a_stand_beyond_the_gap_keeps_the_apron(law):
     final = _final(("lotB", lot))
     unreachable_aprons(final, [], law, load_rules(), [(200.0, 180.0)])
     assert {f[1]: f[0] for f in final}["lotB"] == "apron"
+
+
+def test_a_street_drawn_on_the_apron_page_is_no_apron_however_many_pages(law):
+    """RULINGS 2026-12-22b, KMRY 36.5870,-121.8494: the street beyond the
+    aircraft's ground is drawn as pages of a few hundred m2 each; together
+    they are one street, and a corner alone stays the apron it touches."""
+    street = [(f"page{i}", box(40.0 * i, 125.0, 40.0 * (i + 1), 135.0)) for i in range(3)]
+    corner = ("corner", box(300.0, 125.0, 320.0, 135.0))
+    final = _final(*street, corner)
+    unreachable_aprons(final, [], law, load_rules(), ground=box(0.0, 0.0, 400.0, 125.0))
+    roles = {f[1]: f[0] for f in final}
+    assert all(role_side(law, roles[k]) == "groundside" for k, _g in street)
+    assert roles["corner"] == roles["apronA"] == "apron"
+    # an apron in two parts either side of the street stays apron, unmarked
+    final = _final()
+    unreachable_aprons(final, [], law, load_rules(),
+                       ground=box(0.0, 0.0, 180.0, 125.0).union(box(220.0, 0.0, 400.0, 125.0)))
+    assert sorted((f[0] == "apron", "#beyond" in f[1]) for f in final[1:]) == [
+        (False, True), (True, False), (True, False)]

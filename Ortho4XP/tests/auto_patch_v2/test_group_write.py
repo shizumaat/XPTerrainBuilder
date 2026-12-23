@@ -354,6 +354,84 @@ def test_a_loose_piece_on_the_whole_buildings_plan_moves_with_it(tmp_path, strip
     assert (1 in dict(gw.cuts)) is not moves
 
 
+def _bars(*bars):
+    """An OBJ8 body of closed boxes ``(x0, x1, y0, y1, z0, z1)``."""
+    v, t = [], []
+    for x0, x1, y0, y1, z0, z1 in bars:
+        k = len(v)
+        v += [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+        t += [tuple(k + i for i in q) for q in (
+            (0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+            (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3))]
+    return v, t
+
+
+@pytest.mark.parametrize("fence", [None, (-40.0, -5.0, 0.0, 2.0, 0.0, 0.1)])
+def test_a_piece_of_glass_stands_with_the_body_it_is_part_of(tmp_path, fence):
+    """SEATING-CONTRACT item 2 (KMSO's tower): a tower and its light post in
+    one file, their glass in another at the same point.  The plan lists the
+    lens of the ground light alone, a line; the cab glass and the lamp pane
+    are in no part.  Each takes the height of the body it lies in: the cab
+    glass the tower's, pane and lens the post's.  A fence in the glass file
+    that only meets the tower stands in neither and keeps the row's route."""
+    from auto_patch_v2.airport import obj8_memo
+    hv, ht = _bars((-5.0, 5.0, 0.0, 30.0, -5.0, 5.0), (40.0, 41.0, 0.0, 7.0, 0.0, 1.0))
+    gbars = [(-5.05, 5.05, 25.0, 28.0, -5.05, 5.05), (40.2, 40.8, 6.9, 7.05, 0.2, 0.8),
+             (40.2, 40.8, 0.6, 0.9, 0.2, 0.8)] + ([fence] if fence else [])
+    gv, gt = _bars(*gbars)
+    host = _write_obj(tmp_path / "host.obj", hv, [("", ht)])
+    glass = _write_obj(tmp_path / "glass.obj", gv, [("", gt)])
+
+    def comp(path, y0, y1):
+        g = obj8_memo.parse(str(path))
+        (k,) = [i for i, c in enumerate(obj8_memo.components(g))
+                if (g.vertices[c.tris][:, :, 1].min().round(3),
+                    g.vertices[c.tris][:, :, 1].max().round(3)) == (y0, y1)]
+        return k
+    far = (_LL[0] + 0.001, _LL[1], 0.0)
+    parts = [dataclasses.replace(_part(1, comp(host, 0.0, 30.0), area=100.0), height_m=30.0),
+             _part(2, comp(host, 0.0, 7.0), dlat=0.001, feet=(far,))]
+    loose = [_part(3, comp(glass, 0.6, 0.9), line=True)]
+    if fence:
+        loose.append(_part(4, comp(glass, 0.0, 2.0), line=True))
+    # (the glass comes first: the order of the rows decides nothing)
+    plan = _plan([Unit("unit:0", _LL, 0.0, (
+        _member(0, loose, path=str(glass), res="glass.obj"),
+        _member(1, parts, path=str(host), res="host.obj")))],
+        [_rec(1, (1,), z0=50.0, off=((1, 0.0),))])
+    gw = G.write_groups(plan, _dump(2), _flat(49.0), tol_m=0.25, reach_m=50.0, storey_m=3.0,
+                        touch_m=0.1, inside_frac=0.95)
+    cut = {s.placement.index: s.bodies for s in gw.splits}
+    assert [b.msl_z for b in cut[1]] == [50.0, 49.0]
+    if fence:
+        assert 0 not in cut and gw.counts["g4_mates_left_to_chain"] == 1
+        assert gw.counts["g4_chain_line"] == 1 and "dsf:obj0" not in gw.taken_ids
+        return
+    at = {c: b.msl_z for b in cut[0] for c in b.components}
+    assert at == {comp(glass, 25.0, 28.0): 50.0, comp(glass, 6.9, 7.05): 49.0,
+                  comp(glass, 0.6, 0.9): 49.0}
+    assert gw.guests == ((0, 1),)
+    held = GI.hold(plan, gw, {"failed": [1]})
+    assert {k.index for k in held.kept} == {0, 1} and not held.splits
+
+
+def test_the_glass_of_a_building_left_as_authored_is_left_with_it(tmp_path):
+    """KMSO's NSJ building: no group reads it and X-Plane stands it right, so
+    it stays as authored, and so does its glass."""
+    host = _write_obj(tmp_path / "host.obj", *(lambda v, t: (v, [("", t)]))(
+        *_bars((-5.0, 5.0, 0.0, 30.0, -5.0, 5.0))))
+    glass = _write_obj(tmp_path / "glass.obj", *(lambda v, t: (v, [("", t)]))(
+        *_bars((-5.05, 5.05, 25.0, 28.0, -5.05, 5.05))))
+    ft = ((*_LL, 0.0),)
+    plan = _plan([Unit("unit:0", _LL, 0.0, (
+        _member(0, [_part(1, feet=ft)], path=str(host), res="host.obj"),
+        _member(1, [_part(2, line=True)], path=str(glass), res="glass.obj")))],
+        [_rec(1, (99,), z0=50.0)])
+    gw = G.write_groups(plan, _dump(2), _flat(49.0), tol_m=0.25, reach_m=50.0, storey_m=3.0,
+                        touch_m=0.1, inside_frac=0.95)
+    assert {k.index for k in gw.kept} == {0, 1} and not gw.splits and not gw.msl
+
+
 def test_a_piece_on_its_bodys_plan_moves_with_it_one_off_it_leaves():
     """RULINGS 2026-12-13a/d/f: a piece of the row in no group whose plan
     lies on the body's is IN it, whatever its own ground (nothing inside a

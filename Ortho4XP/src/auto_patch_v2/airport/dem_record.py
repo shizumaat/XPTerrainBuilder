@@ -23,7 +23,8 @@ every answer has the same bits.  A record that cannot say what it read (an
 answer that would not digest) is OPAQUE and is never stored.  Outside a
 recording window the recorder is a plain pass-through; it reports the
 DEM's own class and pickles as the DEM, so nothing a stage stores carries
-it into a cache file or a worker.
+it into a cache file or a worker.  The files the DEM opens to answer are not
+the stage's file witnesses: the answer is (``file_witness.answered``).
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ import typing as _t
 import numpy as np
 
 from . import dem_witness as _wit
+from .file_witness import answered as _answered
 
 __all__ = ["DemRecorder", "holds", "answer_digest"]
 
@@ -76,14 +78,14 @@ class _Samples:
         self._chunks: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
 
     def z(self, x: float, y: float) -> float:
-        v = self._dem.z(x, y)
+        v = _answered(self._dem.z, x, y)
         self._xs.append(float(x))
         self._ys.append(float(y))
         self._zs.append(float("nan") if v is None else float(v))
         return v
 
     def z_many(self, xs: _t.Any, ys: _t.Any) -> np.ndarray:
-        out = self._dem.z_many(xs, ys)
+        out = _answered(self._dem.z_many, xs, ys)
         self.add(np.asarray(xs, dtype=np.float64).ravel(),
                  np.asarray(ys, dtype=np.float64).ravel(),
                  np.asarray(out, dtype=np.float64).ravel())
@@ -228,7 +230,7 @@ class _Call:
         self._rec, self._name, self._fn = rec, name, fn
 
     def __call__(self, *args: _t.Any, **kw: _t.Any) -> _t.Any:
-        out = self._fn(*args, **kw)
+        out = _answered(self._fn, *args, **kw)
         try:
             blob = pickle.dumps((args, sorted(kw.items())), protocol=5)
             self._rec._o4r_calls[(self._name, blob)] = answer_digest(out)

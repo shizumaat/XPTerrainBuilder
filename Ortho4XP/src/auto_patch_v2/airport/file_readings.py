@@ -174,6 +174,12 @@ class FileReadings:
         self._keys = {k: None for k in KINDS}
         self._loaded, self._new, self.hits, self.misses = {}, {}, {}, {}
 
+    def names(self) -> tuple:
+        """Per kind, the key its readings are kept under (the reader's code
+        and law values): a cached stage names it in its own key, because a
+        reading served from here reads no law the stage could record."""
+        return tuple(sorted(self._keys.items()))
+
     def _path(self, kind: str) -> str:
         return os.path.join(str(self.folder), f"o4_v2_file_{kind}.cache")
 

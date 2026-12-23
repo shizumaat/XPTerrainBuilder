@@ -16,6 +16,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
 
 from ..model.frame import XY
+from ..model.structures import authored_floor_of
 from .wall_line import Line, Outline
 
 __all__ = ["RingJogs"]
@@ -211,7 +212,8 @@ class RingJogs:
         """Where two cuts meet (a bore under a deck and the one beyond it) the
         vertex their floors share just past the end of a line, and the rim's
         next to it, go to that end: the other cut's line starts there."""
-        role = {f.id: f.role for f in self.surface.faces}
+        cut = {f.id for f in self.surface.faces if f.role in ("tunnel_ramp", "tunnel_trench")
+               or authored_floor_of(f.ref or "") is not None}
         done: set[int] = set()
 
         def to_end(kind: str, i: int) -> None:
@@ -236,8 +238,7 @@ class RingJogs:
         def free(i: int) -> bool:
             return i not in place and i not in self.held and not self.carriers[i] & self.fixed
         for i in sorted({i for k in floors for i in self.seqs[k] if free(i)}):
-            if any(k not in floors and k[0] == "ring" and role[k[1]] in (
-                    "tunnel_ramp", "tunnel_trench") for k in self.carriers[i]):
+            if any(k not in floors and k[0] == "ring" and k[1] in cut for k in self.carriers[i]):
                 to_end("floor", i)
         for key in rims:
             ids = self.seqs[key]
@@ -272,9 +273,8 @@ class RingJogs:
         """HIGH yields to a pavement's or a pad's edge: a rim vertex whose way
         to its line meets one goes as far as ``2 s`` short of it, behind LOW
         (``s`` of both where there is no more room), or stays."""
-        edges = [LineString([self.xy(i) for i in e]) for k in sorted(self.fixed)
-                 for e in self.closed_edges(k)]
-        tree = STRtree(edges)
+        tree = STRtree(self.edge_lines([e for k in sorted(self.fixed)
+                                        for e in self.closed_edges(k)]))
         for i, (kind, line, u) in list(place.items()):
             p, q = self.xy(i), line.point(u)
             way = LineString([p, q])

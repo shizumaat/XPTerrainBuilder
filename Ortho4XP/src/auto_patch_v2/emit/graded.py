@@ -48,8 +48,8 @@ def rim_runs(planar: PlanarMap, face) -> list[tuple[int, ...]]:
         return []
 
     def on_floor(v: int) -> bool:
-        return any(planar.faces[f].role in FLOOR_ROLES
-                   and (own is None or (planar.faces[f].ref or "").split("#")[0] == own)
+        return any(planar.faces[f].role in FLOOR_ROLES if own is None else
+                   (planar.faces[f].ref or "").split("#")[0] == own
                    for f in planar.vertices[v].incident_faces)
 
     keep = [not (on_floor(ring[i]) and on_floor(ring[(i + 1) % n])) for i in range(n)]

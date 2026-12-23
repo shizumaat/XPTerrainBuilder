@@ -256,6 +256,24 @@ ruling    = "2026-09-30u (c)"
 solver    = "diagnostic"
 cockpit   = "grade"
 
+[author_pad_level]
+measures  = "a pad of ours where the author shaped no ground (published per pad in the sidecar `authored_ground.pads`) with a shift of its own, over another of ours more than on_level_m off its level, at a level outside his heights at its contact, or taken back by the planar stage (`notes`); one row per fault, the bar is 0"
+parameter = "structures.building_pad.author_object_pad_m"
+roles     = ["building"]
+pairs     = "within"
+ruling    = "2026-12-21b; 2026-12-21c"
+solver    = "diagnostic"
+cockpit   = "step"
+
+[author_pad_off_survey]
+measures  = "a pad of ours where the author shaped no ground whose level stands more than a storey off the survey at its models' origins, or that fewer than a third of its contact agree on; one row each, listed"
+parameter = "structures.building_pad.author_object_pad_m"
+roles     = ["building"]
+pairs     = "within"
+ruling    = "2026-12-21b; 2026-12-21c"
+solver    = "diagnostic"
+cockpit   = "grade"
+
 # §5a THE LAW CONFLICT (flat-pad spec v2 §5a; owner RULINGS 2026-09-30be,
 # ratified 30bf).  The hard set is checked FEASIBLE before the design QP
 # (`solve/feasibility.py`, the elastic LP over the hard rows); a row the LP

@@ -77,7 +77,7 @@ from ..model.airport import Airport
 from ..model.constraints import Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
 from ..model.stage_one import full_map
-from ..model.structures import AUTHORED_MARK, DeckAnchor
+from ..model.structures import AUTHORED_CONTACT, AUTHORED_MARK, DeckAnchor
 from .deck_lines import cut_faces
 from .geometry import project_to_chain
 from .precedence import view
@@ -91,10 +91,6 @@ RULING = "structures.deck end line anchor (RULINGS 2026-11-03c Q1 a)"
 #: the head of a yielding anchor (``[design] yielding_pin_rulings``)
 YIELD_HEAD = "structures.deck anchor yields to a senior pin"
 YIELD_RULING = f"{YIELD_HEAD} (RULINGS 2026-11-03c Q2 a)"
-#: an airside contact of a pack's authored ground: a HARD row ranked under the
-#: apron cap (``[design] hard_conflict_ranks``), so the law conflicts §5a names
-#: relax it and nothing else does (msfs-terrain-schema2 §3)
-CONTACT_RULING = "authored_ground.contact meets the pavement (msfs-terrain-schema2 §3)"
 #: the note of a taxi deck's anchor the airside solve levels (module doc)
 SOLVED_NOTE = "level from the airside solve (deck redesign §5 (b), owner Q2 2026-11-03)"
 
@@ -535,7 +531,7 @@ def deck_anchor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]
     rows: list[Row] = []
     for a in ans:
         mine = a.object_id.startswith(AUTHORED_MARK)
-        src = Source(GEN, CONTACT_RULING if mine else YIELD_RULING if a.yielding else RULING,
+        src = Source(GEN, AUTHORED_CONTACT if mine else YIELD_RULING if a.yielding else RULING,
                      (a.object_id, f"end:{a.end}", a.family))
         for v in [s for s in a.stations if s not in ends] if a.absolute else (a.v,):
             z = _level_at(a, v)

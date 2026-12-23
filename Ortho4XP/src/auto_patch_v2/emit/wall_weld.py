@@ -33,6 +33,8 @@ import math
 import typing as _t
 from itertools import pairwise
 
+import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -174,6 +176,12 @@ class _Weld(RingJogs, RimOffFloor):
         if key[0] == "break":
             return list(pairwise(ids))
         return list(pairwise([*ids, ids[0]]))
+
+    def edge_lines(self, edges: _t.Sequence[tuple[int, int]]) -> _t.Any:
+        """The edges' lines where their vertices now stand, made in one call:
+        a cut reads every edge of the airport."""
+        return shapely.linestrings(np.array(
+            [(self.xy(a), self.xy(b)) for a, b in edges], dtype=float).reshape(-1, 2, 2))
 
     # -- one cut -------------------------------------------------------------
 
@@ -375,8 +383,7 @@ class _Weld(RingJogs, RimOffFloor):
         and no higher than the wall's outer top edge."""
         rings = [(a, b) for k in self.seqs if k[0] != "break" and k not in own
                  for a, b in self.closed_edges(k)]
-        tree = STRtree([LineString([self.xy(a), self.xy(b)]) for a, b in rings]) \
-            if highs else None
+        tree = STRtree(self.edge_lines(rings)) if highs else None
         for pts, crest in highs:
             high = LineString(pts)
             for i in self.bare:
@@ -450,7 +457,7 @@ class _Weld(RingJogs, RimOffFloor):
         stretches in order: an edge of the rim stands on it; one of a floor faces it
         with nothing of the floor between."""
         edges = [(k, e) for k in keys for e in self.closed_edges(k)]
-        lines = [LineString([self.xy(a), self.xy(b)]) for _k, (a, b) in edges]
+        lines = self.edge_lines([e for _k, e in edges])
         tree = STRtree(lines)
         got: dict[tuple[int, int], list[int]] = {}
         for j, (_key, (a, b)) in enumerate(edges):
@@ -741,6 +748,8 @@ class _Weld(RingJogs, RimOffFloor):
             for other, v, key2, i2 in ends:
                 if other is not line or key2 == key or i == i2 or (i not in place):
                     continue
+                if i2 not in place:     # (joined onto its own neighbour already)
+                    continue
                 if abs(line.ahead(u, v)) > 2.0 * self.ring_floor or len(self.carriers[i]) != 1:
                     continue
                 if any(p is line and 0.0 < line.ahead(u, w) * line.ahead(u, v)
@@ -768,7 +777,7 @@ class _Weld(RingJogs, RimOffFloor):
         named."""
         while True:
             edges = [e for k in rims for e in self.closed_edges(k)]
-            tree = STRtree([LineString([self.xy(a), self.xy(b)]) for a, b in edges])
+            tree = STRtree(self.edge_lines(edges))
             floor: set[int] = set()
             rim: set[int] = set()
             for e in (e for k in floors for e in self.closed_edges(k)):

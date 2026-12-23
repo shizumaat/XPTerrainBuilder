@@ -41,7 +41,14 @@ def canonical_union(geoms, grid: float = OVERLAY_GRID_M):
     live = _canonical(geoms)
     if not live:
         return Polygon()
-    return shapely.union_all(live, grid_size=grid)
+    try:
+        return shapely.union_all(live, grid_size=grid)
+    except shapely.errors.GEOSException:
+        # edges all but on one another cross once rounded (MEASURED KMRY:
+        # "side location conflict"): the union in full precision, then its
+        # coordinates on the grid
+        out = shapely.union_all([g if g.is_valid else shapely.make_valid(g) for g in live])
+        return shapely.make_valid(shapely.transform(out, lambda c: (c / grid).round() * grid))
 
 
 def fixed_difference(a, b, grid: float = OVERLAY_GRID_M):

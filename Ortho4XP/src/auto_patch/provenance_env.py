@@ -124,9 +124,6 @@ RUN_ENVIRONMENT: dict[str, str] = {
     "O4_V2_PACK_MEMO":
         "whether a build asks the disk once per pack resource (#2206); "
         "byte-identical either way",
-    "O4_V2_BUFFER_THREADS":
-        "whether the road buffers take up to 8 threads or 4 (#2206); "
-        "byte-identical either way",
     "O4_OBJECT_STAGE_REUSE":
         "whether the object stage after the mesh may serve an airport from "
         "its content-keyed record (#879); it runs after the patch is on "

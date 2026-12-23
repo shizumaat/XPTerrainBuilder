@@ -162,7 +162,8 @@ def test_an_effective_arm_is_named_before_the_run(tmp_path):
     """``--design-weight`` takes effect at ``--from constraints``: its arm
     line is printed, then the (absent) capture is what fails."""
     r = _run("--replay", str(tmp_path / "absent.pkl"),
-             "--design-weight", "solver=qp", "--drop-generator", "apron")
+             "--design-weight", "solver=qp", "--drop-generator", "apron",
+             "--from", "constraints")
     assert "REPLAY ARM --design-weight solver=qp (takes effect at "\
            "replay/constraints)" in r.stdout
     assert "REPLAY ARM --drop-generator apron" in r.stdout

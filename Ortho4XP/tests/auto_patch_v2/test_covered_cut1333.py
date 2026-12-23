@@ -13,8 +13,8 @@ import types
 
 import pytest
 from auto_patch_v2.classify.pad_cut_corridor import (
-    _is_covered,
     cutting_corridors,
+    is_covered,
     trim_cut_corridors,
 )
 from auto_patch_v2.law import Law
@@ -70,8 +70,8 @@ def _cut_ground(x, y):
 
 
 def test_a_covered_cutting_stays_in_the_pad_an_open_one_is_trimmed():
-    assert _is_covered(RAIL) and _is_covered({"cutting": "yes", "covered": "yes"})
-    assert not _is_covered({"railway": "rail", "cutting": "yes"})
+    assert is_covered(RAIL) and is_covered({"cutting": "yes", "covered": "yes"})
+    assert not is_covered({"railway": "rail", "cutting": "yes"})
     pad = box(-50, -50, 50, 50)
     ap = NS(osm_ways=[NS(points=[(0.0, -100.0), (0.0, 100.0)], tags=dict(RAIL))])
     assert trim_cut_corridors([pad], ap, LAW)[0].area == pytest.approx(10000.0)

@@ -155,15 +155,13 @@ def _pit_toe(planar: PlanarMap, law: Law, airport: Airport):
     identity grid (a bank vertex on the band's ring is its crest)."""
     import shapely
 
-    from ..model.floor_ground import banked_floors
+    from ..model.floor_ground import banked_floors, crest_band_m
     floors = banked_floors(tuple(getattr(planar, "object_floors", ()) or ()))
     if not floors:
         return lambda _xy: False
-    ob = law.tables.structures.tunnel.object
     grid = float(law.tables.emit.identity.min_distinct_spacing_m)
-    near = shapely.union_all([f.footprint.buffer(0.5 * float(ob.wall_face_max_thickness_m)
-                                                 + 2.0 * grid, join_style="mitre")
-                              for f in floors])
+    near = shapely.union_all([f.footprint.buffer(crest_band_m(f, law) + 2.0 * grid,
+                                                 join_style="mitre") for f in floors])
     shapely.prepare(near)
     return lambda xy: not bool(shapely.contains_xy(near, xy[0], xy[1]))
 

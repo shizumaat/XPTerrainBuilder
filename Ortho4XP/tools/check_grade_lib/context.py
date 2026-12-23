@@ -252,6 +252,9 @@ SIDECAR_LAW_KEYS: Dict[str, str] = {
     # deck's end-line anchors and stations — LAW INPUT for
     # ``deck_end_flush``.  A patch with no key reads exactly as before.
     "deck_anchors": "deck_anchors",
+    # spec padlevel-1221 §4 (RULINGS 2026-12-21c): a pack's authored ground,
+    # our pads where he shaped none -- LAW INPUT for ``author_pad_level``
+    "authored_ground": "authored_ground",
     # RULINGS 2026-11-20a (1): the pack placements left under a generated
     # deck -- LAW INPUT for ``pack_bridge_under_deck``
     "pack_bridge_under_deck": "pack_bridge_under_deck",
@@ -754,6 +757,7 @@ def law_context_from_sidecar(osm_path, *, announce: bool = False) -> dict:
     ctx["wide_place_pairs_ll"] = data.get("wide_place_pairs") or None
     ctx["road_coverage_join_ll"] = data.get("road_coverage_join") or None
     ctx["deck_anchors"] = data.get("deck_anchors") or None
+    ctx["authored_ground"] = data.get("authored_ground") or None
     # ... and every hidden row the WRITTEN pack still draws (the family's
     # ``written_pack_records``)
     from check_grade_lib.families.pack_bridge_under_deck import written_pack_records

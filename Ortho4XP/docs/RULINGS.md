@@ -11794,7 +11794,79 @@ Applies to packs that ship `msfs_terrain.geojson` schema 2 (spec `docs/specs/msf
 
 RULE. Inside an authored pad or floor (outside the file's decks) every vertex, our airside pavement and roads included, stands at the authored height plus the shift, as a hard pin; the authored face is never cut back. A runway keeps its own law: where a runway crosses authored ground the face is not cut there and the overlap is listed with its area and worst height difference. Contacts stay the boundary where our pavement starts. Replaces the "lid" (`authored_floor_under_taxi_route`, the floor ending at taxi pavement), deleted.
 
+## 2026-12-21a — OWNER: CONNECTED OBJECTS STAY CONNECTED AT THE AUTHOR'S RELATIVE HEIGHTS; THE TERRAIN IS GRADED TO MATCH
+
+Owner (Noah), verbatim, 2026-12-21T19:42Z, on the KDFW people mover branch: "The mismatched rail at KDFW is a good test case for something we should be able to use as a seating clue if the elevation data is inconclusive: the objects have to stay connected all at the authors intended relative height." and "if we find a spot that's not working, the solution has to be one that aligns the objects, and the terrain is graded to match."
+
+RULE. Where the elevation data does not settle a height, the connections between objects do; where objects and ground disagree, the objects stay aligned and the ground is graded to them.
+
+## 2026-12-21b — OWNER: OBJECTS AS DELIVERED, THE AUTHOR'S GROUND AT OBJECTS, OUR OWN LEGAL AIRSIDE; THE SOLVE IS ALWAYS LEGAL; NO OBJECT IS BURIED
+
+Packs that ship `msfs_terrain.geojson`. Goal card `docs/goal-cards/author-ground-only-20261221.md`. Owner (Noah), verbatim, 2026-12-21T23:28Z: "The author's runway, taxiway and apron heights are, I believe irrelevant. Our goal is to use our real CIFP runway thresholds (allowed to be moved as a last resort if no seating of the main airport objects will allow a legal solve), graded within airside grade law to the authors 5m object buffered pads." "We must create a legal solve; since all the "fixed" objects should be moved as one to try and create a feasible solve between all the airports thresholds, then any remaining infeasibility must pull runway thresholds enough to make it legal." "We should never bury an object, can we leverage the work we did on underside mapping and road/rail grading to keep the those areas like the elevated road at KDFW clear?"
+
+RULE. Fixed objects and the author's ground move as one; thresholds move last and least; the result is always legal; our ground never covers an object. Replaces 2026-12-20b for aircraft pavement farther than about 5 m from an object.
+
+## 2026-12-21c — OWNER: ONE SIMPLE UNDERSIDE MAP WHERE THE AUTHOR SHAPED NO GROUND; A PAD UNDER IT, GRADED BACK BY WHAT IS ROUND IT
+
+Owner (Noah), verbatim, 2026-12-21T23:53Z: "Can we make a much simpler, faster underside model, since we don't need to know anything about individual objects, nor move them, and we only need to worry about ones that don't have any elevation data in the author's patch, so we have a narrow focus area and it is informed by the undersides of the objects in that area, adding a pad under them where none exists, and then grading from that pad back to our terrain based on the surround area: e.g. is it just a gentle bank, a wall, or a road/rail grade extending out..."
+
+RULE. At a pack that ships its author's ground, models outside that ground are read as one map of undersides: a pad under them, its edges graded to our terrain by what lies beside (bank, wall, road or rail grade). No object is grouped, seated or moved.
+
+## 2026-12-21d — OWNER: THE AUTHOR'S TERRAFORMING COUNTS ONLY UNDER STANDING OBJECTS PLUS 5 M; ELSEWHERE OUR GROUND, NO RIMS
+
+Packs that ship `msfs_terrain.geojson`. KMRY sim read on 1.0.634, owner 2026-12-22T04:53Z: "Something strange is happening here: 36.586180293, -121.847327131, and here: 36.586257766, -121.846002459 created elevated squares?" and "a patchwork of "tunnel trench" shapes here: 36.582611007, -121.831465084, where I was hoping natural terrain would blend between the two retaining walls more naturally"; 04:55Z: "I don't see why we should have any strips in any of those three spots". Asked (05:0xZ) "your terraforming heights count only under standing objects plus 5 m; everywhere else our ground follows the real terrain and airside law, with no rims", owner 05:11Z: "Yes".
+
+RULE. The author's ground heights (heightmaps, flattens, the converter's terrace-model floors) bind only under his standing objects and within 5 m of them; everywhere else our ground follows the survey and airside law and meets his at his edge, with no wall or rim between his ground and ours.
+
+## 2026-12-22f — OWNER: SHAPE TO THE REAL GROUND WHEREVER POSSIBLE, BUT NEVER BREAK THE MODELS
+
+(Re-keyed from 2026-12-22a, which another ruling landed on first; text unchanged.) Asked whether each connected group of the author's objects should settle on our ground as one rigid piece (option A of the 2026-12-22 review). Owner (Noah), verbatim, 2026-12-22T14:27Z: "I do want A, but previously it always resulted in buildings seating at different levels, which breaks their relationships to each other, disconnected rail lines, floating and sinking things, etc. If you can solve that, then by all means ideally we want to shape to the real ground wherever possible, it just can't break the models."
+
+RULE. Objects may settle on the real ground group by group only where no connection between models opens, steps or bends out of place (buildings, rail, walkways, bridges) and nothing floats or sinks; where that cannot be shown, they keep the author's relative heights (2026-12-21a) and the ground is graded to them.
+
+## 2026-12-22b — OWNER: KEEP THE AUTHOR'S RAMPS AND CUTS; NAME HIS GROUND SHAPES FOR WHAT THEY ARE
+
+Owner (Noah), verbatim, 2026-12-22T14:34Z: "We also have to retain the authors ramps and cuts so we need to understand the way they shaped the ground so we can maintain or adapt it around buildings. Since we have the shape type and legend for it, it would be nice if the authors shapes under buildings we actually classified correctly, not everything a tunnel_trench unless it's actually a cut below grade."
+
+RULE. The author's ramps and cuts round his buildings are kept, or adapted when the buildings move, never flattened or walled across. Each of his ground shapes carries the class it really is (pad, ramp, road, slope, cut); `tunnel_trench` is only for a cut below the ground round it.
+
+## 2026-12-22c — OWNER: FIRST PROVE THE CONVERSION KEEPS THE PACK WHOLE; FITTING OUR TERRAIN IS SECOND; ONE ROUND FOR BOTH, THEN NARROW
+
+Owner (Noah), verbatim, 2026-12-22T14:38Z: "Also, our stated goal right now is proving we can actually convert an msfs pack to x-plane preserving it's custom elevations around buildings, bridges, walls, etc. and place it's objects without breaking them. Actually making it fit with our higher quality terrain is the next goal once we prove that, which we have not yet achieved. Since we are on a new Opus model, I will give you one round to see if you can achieve it all in one step, which would be great, but if that fails we should probably narrow the scope again even if it means flattening the airport more than we would like."
+
+RULE. Goal 1: a converted pack keeps its custom elevations round buildings, bridges and walls, and its objects unbroken. Goal 2: it fits our real terrain. One round may try both. If that round misses, the next does goal 1 alone, even where that leaves the airport flatter than the real ground.
+
+## 2026-12-22d — OWNER: THE IDEAL IS A MAP OF ALL CONNECTIONS, THEN ADAPT; UNCONNECTED BUILDINGS MAY DIFFER BY METRES; LINKS TILT, BEND AND SKEW
+
+Restates 2026-11-17t, 12-04c and 12-17b for packs that ship the author's ground. Owner (Noah), verbatim, 2026-12-22T14:56Z: "The ideal solution IS one that can map all the connections so we can adapt to the terrain, we just haven't been able to do it which is why we fell back to trying to keep everything the way the author built placed it. In reality, two separate buildings with no physical connection 3m apart could easily be several meters different in elevation as well to follow grade, but if they're connected by something we have to be sure that is maintained. In the previous generation solver, we successfully reseated buildings that the author placed flat, and were in reality something like 30m different in elevation and connected by an elevated rail line with multiple stations along the route. Our code did work to reseat each station, keep the rail lines entering each stations smoothly and were able to tils/bend/skew to keep all the support piers on the ground. That would be ideal, but perhaps too complex for airports like KPHX and KDFW."
+
+RULE. Buildings with no physical connection seat independently, however close. What connects two buildings stays joined at both ends; a long elevated link may tilt, bend and skew between them, its piers on the ground.
+
+## 2026-12-22e — OWNER: ELEVATED ROADS AND WALKWAYS BEND LIKE RAIL; A FLAT PAD MAY SPLIT; RAMPS AND RETAINING WALLS ARE CONNECTIONS; DECIDED PER COMPLEX
+
+Master asked (14:58Z): (1) may elevated roads and enclosed walkways bend like rail, joined at both ends, supports stretched to the ground, each within a normal slope for its type, else the two buildings move together; (2) may one flat author pad under two unconnected buildings be split into two levels, a slope between them where there is room and a low wall where there is not, his real ramps and cuts kept; (3) is it decided one connected complex at a time, a complex with a link that cannot hold staying exactly as the author built it. Owner (Noah), verbatim, 2026-12-22T15:00Z: "1. yes 2. yes, so long as we're able to map ramps and retaining walls, as those connections are important. They could also be skewed some if needed, ramps being treated generally as roads so requiring road grade maximums. Fences don't count as connections and could be skewed to follow any slope. 3. Yes"
+
+RULE. Yes to all three. The author's ramps and retaining walls are mapped as connections and stay joined; they may be skewed, a ramp within the road grade maximum. Fences connect nothing and follow any slope. A complex whose links cannot all hold keeps the author's heights whole.
+
 ## 2026-12-22a — OWNER: ONE PLACE FOR EACH JOB, AND CODE NOTHING USES IS DELETED; CI IS THE PR RUN ON WINDOWS AND LINUX (owner thread "Dev cycle efficiency review"; restates 2026-10-04b/c, 2026-12-11 "never two places", 2026-12-16d, 2026-12-18r (6); extends them to dead code; amends 2026-11-16 CI gate)
 Owner (Noah), verbatim, 2026-12-22T00:57Z: "We should have standing rules regarding code duplication and leaving dead code that's no longer being used. Check why it's not being followed, or if it's incomplete update it accordingly." 2026-12-22T01:02Z, verbatim, on dropping the macOS Python shards, the repeat run after a merge, and moving CI to Python 3.14: "Yes to all three" ; 2026-12-22T01:13Z, verbatim, on staying on 3.13 through 1.0 and moving Windows and Linux to 3.14 after: "Yes" (#2470).
 
 RULE. (1) There is one place in the code for each job; a second way to do a job that already has one is a defect, whether or not the text matches. (2) A change that makes code unused deletes it, with the tests that only exercise it, in the same PR; a PR that adds a way to do a job names the one it replaces and deletes it, or says in its body which inputs still need the old one. (3) Every PR body gives lines added and deleted and what it deleted; an integration PR re-snapshots `tools/ratchet_baseline.json` so every fall is kept. (4) CI runs on pull requests only, on Windows and Linux; the full macOS suite runs locally before each merge.
+
+## 2026-12-22g — OWNER: A MODEL WHOSE HEIGHT THE PACK DOES NOT STATE GETS ITS HEIGHT FROM OUR GRADING; SEATING RESTS ON FINDING THE CONNECTIONS
+
+Owner (Noah), verbatim, 2026-12-22T19:13Z, on 119 models at KPHX and 7 at KDFW with no stated height: "If they're not in there, it's because XPAirportBuilder doesn't know, the author likely built it on default msfs terrain, so we are better qualified to decide what elevations to use since we're the ones grading the whole airport..." ; right after: "So seating depends on us being able to identify connections accurately".
+
+RULE. A model with no stated height is no error and is never asked of the converter: it stands on the ground level it was built on (the apron, the road below it), and stays joined to what it touches.
+
+## 2026-12-22h — OWNER: ONE PATH FOR EVERY PACK: ONE STEP MAKES THE MAP OF CONNECTIONS, ALL AFTER IT IS THE SAME; THE MAP BECOMES A FILE A PACK CAN CARRY
+
+Owner (Noah), verbatim, 2026-12-22T20:10Z: "This is ultimately the technique we've been trying to build for some time, which should work for all airports if we can successfully read their models and understand where there's connections, walls, ramps, bridges, etc. That's key to grading correctly. If we can do that, then we can generate a more detailed geojson file that's saved with each airport so future builds of the tile don't need to process anything if the airport pack hasn't changed since we will have a record of exactly how the terrain should be shaped and everything seated right?" 20:13Z: "The reason for at least looking for them in a pack, is that I envision developers being able to build them and include them with their scenery packs so that end users can generate their own mesh and imagery much faster, and if a user, creates the terrain model for a particular scenery pack, they can share just those files and a user could install them by adding them to their pack and running XPTerrainBuilder..." 20:21Z, on the master's four-step plan to end the separate paths for packs with and without a terrain file: "Plan approved, make it so."
+
+RULE. The order: (1) the path for packs with the author's outlines is right at KPHX and KMRY; (2) KDFW, LPPT, KSLC and KPDX are reconverted with outlines and the path for a terrain file without them is deleted; (3) the same map is made from the models of a pack with no file, tested at KPHX and KMRY with their files hidden against the author's own ground; (4) the other airports move over and the old seating path is deleted, never before (3) passes. The export for packs is #2478, after 1.0.
+
+## 2026-12-22i — OWNER: A MASTER HANDS OVER WHEN IT LOSES TRACK OF DETAILS, NOT AT THE SECOND SUMMARY
+
+Owner (Noah), verbatim, 2026-12-22T23:15Z: "I thought this session just started, are you getting way too much context in the handover, how are you running out already?" ; 23:17Z, asked whether to change the rule so a master hands over only when it starts losing track of details, not automatically at the second summary: "Yes, thanks".
+
+RULE. No count of summaries and no age starts a handover; losing track of details does. The hook that counted summaries is deleted. A master keeps its handoff short and current, and prints extracts, not whole logs or files.

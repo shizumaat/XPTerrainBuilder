@@ -6436,3 +6436,8 @@ constraint, and owed:
   +33-113, pack "KPHX fork test" re-converted with msfs2xp xpab >= 15e58d2) and
   HECA (+30+031), the drawn gate against the control with its new `authored`
   layer, and the build-time ledger against the 60 s per-airport budget.
+- 2026-12-22 lane `lshapes` (#2474, #2475, RULINGS 2026-12-22b/c/e, `claude/lshapes-1222`): the author's
+  shapes named, ramps / roads / banks / cuts kept whole, his heights win. PAID: twins in
+  `tests/auto_patch_v2/test_authored_ground.py`, `test_structure_wall_step.py`, `test_reachability808.py`;
+  replays `--from classify` of KMRY, KPHX, KDFW. OWED at integration: one tile build each and the contract
+  checks C1-C7 on its products (no tile was built), after the groups are settled on the ground.

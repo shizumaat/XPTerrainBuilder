@@ -18,7 +18,8 @@ on demand. Canonical law: `Ortho4XP/docs/RULINGS.md`.
   routines or notify the owner. Permission asks go in the owner's thread.
 - Master: one message (PushNotification) per owner decision or ready build;
   a fresh master from a short handoff (memory + RULINGS + issues) only when
-  context runs out (2nd summary), never by age (owner 2026-12-11).
+  it starts losing track of details, never by age or a count of summaries
+  (RULINGS 2026-12-22i). Print short extracts, never whole logs or files.
 - Landing: ≤ ~10 PRs on one integration branch; CI + landing check once
   (`tests/auto_patch_v2`, closure/registry twins, `test_v1_retired`, each
   PR's site gate on one merged build); bisect red. `Fixes #N` in the merge;

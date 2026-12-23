@@ -7,13 +7,11 @@ from __future__ import annotations
 
 import typing as _t
 
-__all__ = ["GEOS_MEMO", "PACK_MEMO", "BUFFER_THREADS", "PROJECTION_IPM",
-           "install", "installed", "on"]
+__all__ = ["GEOS_MEMO", "PACK_MEMO", "PROJECTION_IPM", "install", "installed", "on"]
 
-#: ``geom/geos_memo``, ``airport/pack_local``, ``geom/many_buffers`` (from
-#: ``classify/taxi_shoulder``) and ``solve/small_ipm`` (from ``solve/project``)
-GEOS_MEMO, PACK_MEMO = "geos_memo", "pack_memo"
-BUFFER_THREADS, PROJECTION_IPM = "buffer_threads", "projection_ipm"
+#: ``geom/geos_memo``, ``airport/pack_local`` and ``solve/small_ipm`` (from
+#: ``solve/project``)
+GEOS_MEMO, PACK_MEMO, PROJECTION_IPM = "geos_memo", "pack_memo", "projection_ipm"
 
 _OFF: list[frozenset[str]] = [frozenset()]
 

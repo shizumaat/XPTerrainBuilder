@@ -129,7 +129,7 @@ from .outline_cells import is_addition_cell, kept_off, yield_to_gap_aprons
 from .rules import Rules, load_rules
 from .taxi_letter import letter_faces_by_neighbour, strongest_letter
 from .throat import split_throats
-from .sources import (SourceRecord, apron_union, classify_sources, network_ways,
+from .sources import (SourceRecord, aircraft_ground, apron_union, classify_sources, network_ways,
                       object_body_cuts)
 from ..geom.parts import line_parts
 
@@ -971,7 +971,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                                     fixed=[(Polygon(c.ring, c.holes), c.role) for c in cells
                                            if c.side == "airside" and c.role != "building"],
                                     letters=[c.code_letter for c in cells
-                                             if c.role in TAXI_FAMILY]))
+                                             if c.role in TAXI_FAMILY],
+                                    ground=aircraft_ground(airport, law)))
     # ── the taxiway letter where the 1202 route states none: the chains
     # were lettered by ``build_evidence``; a face no
     # lettered chain reaches takes its lettered neighbours' (master
@@ -1533,9 +1534,10 @@ def _cut_lines(ev: Evidence, region, rules: Rules,
                   for ln in line_parts(c.line.intersection(region))]
     src_u = unary_union(list(cut_polys.values())) if cut_polys else Polygon()
     src_cuts: list[LineString] = []
+    near = region.buffer(0.01) if cut_polys else region
     for poly in cut_polys.values():
         for ring in [poly.exterior, *poly.interiors]:
-            src_cuts += line_parts(LineString(ring.coords).intersection(region.buffer(0.01)))
+            src_cuts += line_parts(LineString(ring.coords).intersection(near))
     truck_parts = []
     for c in ev.truck_chains:
         for ln in _free_road_parts(c.line, ev.pavement_union, rules):
@@ -1579,6 +1581,9 @@ def _free_road_parts(line: LineString, pavement_union, rules: Rules
     if line.length < sv.sample_step_m:
         return [line]
     half = sv.free_max_width_m
+    # the cross-sections reach ``half``: the airport's whole pavement is
+    # overlaid once per road, never once per station
+    beside = pavement_union.intersection(line.buffer(half + 1.0))
     n = max(2, int(line.length // sv.sample_step_m) + 1)
     ds = [line.length * k / (n - 1) for k in range(n)]
     free: list[bool] = []
@@ -1590,7 +1595,7 @@ def _free_road_parts(line: LineString, pavement_union, rules: Rules
         L = math.hypot(dx, dy) or 1.0
         nx, ny = -dy / L * half, dx / L * half
         xs = LineString([(p.x - nx, p.y - ny), (p.x + nx, p.y + ny)]
-                        ).intersection(pavement_union)
+                        ).intersection(beside)
         if xs.is_empty:
             free.append(True)
             continue

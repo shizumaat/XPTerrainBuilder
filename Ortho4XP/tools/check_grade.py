@@ -182,6 +182,7 @@ from harness.law_support.strip_seam import (      # noqa: E402
 from auto_patch_v2.law.approach_corridor import (
     ApproachCorridor as _ApproachCorridor,
     RunwayViewBand as _RunwayViewBand)
+from auto_patch_v2.model.structures import authored_floor_of  # noqa: E402
 
 # LAW GEOMETRY shared with the emitters (single source — never a second
 # copy of a rule number here).  ``None`` when the package is unavailable:
@@ -7929,6 +7930,7 @@ from check_grade_lib.families.pad_frontage import (  # noqa: E402,F401,I001
     _check_pad_frontage,
 )
 from check_grade_lib.families import pad_frontage as _fam_pad_frontage  # noqa: E402,I001
+from check_grade_lib.families import author_pad_level as _fam_author_pad_level  # noqa: E402,I001
 
 
 from check_grade_lib.families.hard_conflict import (  # noqa: E402,F401,I001
@@ -11307,6 +11309,7 @@ LAW_FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     *_fam_frontage_level.LAW_FAMILY_ROWS,
     *_fam_unit_platform.LAW_FAMILY_ROWS,
     *_fam_pad_frontage.LAW_FAMILY_ROWS,
+    *_fam_author_pad_level.LAW_FAMILY_ROWS,
     *_fam_hard_conflict.LAW_FAMILY_ROWS,
     *_fam_eat_ceiling.LAW_FAMILY_ROWS,
     *_fam_seam_residual.LAW_FAMILY_ROWS,
@@ -11770,6 +11773,11 @@ OUT_OF_SCOPE_CLASSES: Dict[str, str] = {
         "identities.  The law-true reading (v1's) counts the same row as a "
         "violation at its cap: the census reports BOTH — counted in its "
         "family, reported under this heading, never adjudicated",
+    "author_ground":
+        "the row lies wholly inside the ground a pack's author shaped and "
+        "states a height for (ways ``object_floor:ag*``): his ramps, roads and "
+        "banks keep his heights, however steep (owner RULINGS 2026-12-22b), so "
+        "our caps do not judge them",
     "disconnected_ring":
         "the row lies wholly inside a groundside ring the ONE route graph "
         "does not reach — no route, frontage or weld coupling to the "
@@ -12996,6 +13004,8 @@ def run_checks(
     wide_place_pairs_ll: Optional[list] = None,
     road_coverage_join_ll: Optional[list] = None,
     deck_anchors: Optional[list] = None,
+    # spec padlevel-1221 §4: the sidecar's ``authored_ground`` record
+    authored_ground: Optional[dict] = None,
     pack_bridge_under_deck: Optional[list] = None,
     deck_floor_pinch: Optional[list] = None,
     wall_lines: Optional[list] = None,
@@ -13608,6 +13618,16 @@ def run_checks(
         "blocks or a contact the mint band could not reach (RULINGS "
         "2026-09-30u (c)) — REPORT, one row per block, de = the worst", pinf, top_n)
     within = within + pinf
+    for _hard in (True, False):
+        apad = _fam("author_pad_level" if _hard else "author_pad_off_survey",
+                    _fam_author_pad_level.check_author_pad_level(authored_ground, _hard))
+        _pv("PAD OF OURS where the author shaped no ground: a shift of its own, two "
+            "levels over one place, a level off his heights at its contact, or taken "
+            "back (spec padlevel-1221 §4; RULINGS 2026-12-21c) -- each 0"
+            if _hard else
+            "PAD OF OURS a storey off the survey at its origins, or a level fewer than "
+            "a third of its contact agree on -- REPORT", apad, top_n)
+        within = within + apad
     hconf = _fam("hard_conflict", _check_hard_conflict(hard_conflict_ll))
     _pv("HARD law row the pre-solve feasibility LP RELAXED — a conflict "
         "between laws, the lowest-ranked member relaxed (flat-pad spec v2 "
@@ -14253,6 +14273,13 @@ def run_checks(
     if disconnected_rings_m:
         _mark_disconnected(within + cross, steps + mid_steps + rw_steps,
                            disconnected_rings_m)
+
+    # ── OUT OF SCOPE: INSIDE THE AUTHOR'S GROUND (RULINGS 2026-12-22b) ──
+    for _r in within + cross + steps + mid_steps + rw_steps:
+        _ws = [getattr(_r, k, None) for k in ("way_a", "way_b", "way_v", "way_e")]
+        if _r.out_of_scope is None and all(
+                authored_floor_of(w.ref or "") is not None for w in _ws if w is not None):
+            _r.out_of_scope = "author_ground"
 
     # ── OUT OF SCOPE: THE LAST RESORT's RELAXED ROWS (04x-2) ─────────
     if relaxed_rows:

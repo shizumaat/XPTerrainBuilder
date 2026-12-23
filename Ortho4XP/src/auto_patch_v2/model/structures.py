@@ -31,7 +31,8 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "DECK_APRON_REF", "is_deck_apron_ref",
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "is_generated",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
-           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_DECK",
+           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_DECK", "UNDER_ROAD",
+           "AUTHORED_CONTACT",
            "authored_floor_of"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
@@ -181,11 +182,19 @@ OBJECT_FLOOR_WALL_REF = "object_floor_wall:"
 #: ... and what follows either on a face of a pack's authored ground
 #: (``airport/authored_ground``): the structure's number comes next.
 AUTHORED_MARK = "ag"
+#: the ruling of an airside contact of a pack's authored ground, and of the
+#: apron a pad of ours holds up: a HARD row ranked under the apron cap
+#: (``[design] hard_conflict_ranks``), so the law conflicts §5a names relax it
+#: and nothing else does (msfs-terrain-schema2 §3)
+AUTHORED_CONTACT = "authored_ground.contact meets the pavement (msfs-terrain-schema2 §3)"
 #: the kinds of its floors (``ObjectFloor.kind``): one pad or floor of it
 #: (``planar/object_floor_cells.authored_ground_cells``), and the ground
 #: under its deck where no floor of the file lies (a ceiling, never a fill)
 AUTHORED = "authored"
 UNDER_DECK = "under_deck"
+#: ... and our ground under a road surface the pack draws, at its limit
+#: (``geom.authored_ground.Ground.limits``)
+UNDER_ROAD = "under_road"
 
 
 def authored_floor_of(ref: str) -> "str | None":

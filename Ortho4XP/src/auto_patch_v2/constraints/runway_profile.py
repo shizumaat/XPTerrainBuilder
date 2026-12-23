@@ -933,16 +933,21 @@ def curve_stations(xy: _t.Sequence[tuple[float, float]], chains: _t.Sequence[_t.
     """ONE station sequence for a runway's profile: its chains ordered
     and oriented along the axis, joined end to end (a chain split at a
     crossing continues the law, as the profile's bridging ``Diff``
-    does), stations closer than ``min_d`` to the last kept one dropped
-    (the identity floor — a noding sliver would otherwise state a rate
-    over a metre).  Shared by the generator and the verify reader."""
+    does), stations closer than ``min_d`` to the last kept one, or no
+    further than that along the runway, dropped (the identity floor — a
+    noding sliver would otherwise state a rate over a metre).  MEASURED KPHX
+    (owner 2026-12-23): the tile seam put a vertex 0.5 m ACROSS the crown from
+    its own, both pinned, 4 mm different; read as 0.5 m ALONG it that was a
+    0.83 % grade, and 26/08 rose 0.52 m.  Shared by the generator and the
+    verify reader."""
     chs = sorted((list(c) for c in chains if len(c) >= 2),
                  key=lambda c: min(along(c[0]), along(c[-1])))
     chs = [c if along(c[0]) <= along(c[-1]) else list(reversed(c)) for c in chs]
     out: list[int] = []
     for ch in chs:
         for v in ch:
-            if out and (v == out[-1] or exact.dist(xy[v], xy[out[-1]]) < min_d):
+            if out and (v == out[-1] or exact.dist(xy[v], xy[out[-1]]) < min_d
+                        or abs(along(v) - along(out[-1])) < min_d):
                 continue
             out.append(v)
     return out

@@ -28,6 +28,8 @@ from ..model import helipad as _helipad
 from . import approach as _approach
 from . import apt_dat as _apt
 from . import authored_ground as _authored
+from . import authored_links as _links
+from . import underside_grid as _undersides
 from . import borrow as _borrow
 from . import cifp as _cifp
 from . import end_pins as _end_pins
@@ -578,6 +580,13 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     dump_path = reads[0][2]
     rep.dsf_dump_path = dump_path
     rep.dsf_dump_paths = tuple((t, dp) for t, _m, dp, _p in reads if dp)
+    # the pristine dumps by the DSF names the authored-ground file uses
+    texts: dict[str, str] = {}
+    for _t1, _m, dp, _pp in reads if ground is not None else ():
+        if dp and os.path.isfile(dp):
+            with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
+                texts[os.path.relpath(_dsf.dsf_path_in_pack(sel.root, *_t1), sel.root)
+                      .replace(os.sep, "/")] = _fh.read()
     n_fac = n_obj = n_agp = n_lot = 0
     # THE ADMISSION GATE (RULINGS 2026-09-06a): the tile DSF carries EVERY
     # airport's pavement pages; a page is this airport's only within
@@ -610,8 +619,6 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             if ground is None:
                 dumps.append((mark, got))
     buildings.extend(polys.buildings)
-    if ground is not None:
-        buildings = _authored.buildings(ground, buildings)
     dsf_pavements, pol_sheets = polys.pavements, polys.sheets
     n_fac, n_lot, n_far = polys.n_fac, polys.n_lot, polys.n_far
     window = None
@@ -756,6 +763,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     rep.dsf_gap_sheets = len(pol_sheets)
     rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in pol_sheets))
     pavements = pavements + tuple(dsf_pavements)
+    if ground is not None:
+        pavements = _authored.paved(ground, pavements)
     # ── §44 (2) THE SCENERY STAGE of the borrow (#1160, RULINGS 2026-10-20al
     # (1)): the pack's own draped pavement — its ``.pol`` pages and §42
     # bodies, never a gap sheet (20bb) — counts toward the coverage; at or
@@ -828,6 +837,46 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         rep.notes.append("no elevation_root: DEM samples are NaN")
     rep.dem_provenance = dict(dem.provenance)
 
+    if ground is not None:
+        # what each of his shapes is, as he drew it (owner RULINGS 2026-12-22b),
+        # then his ground at his standing objects (2026-12-21d)
+        _pad = law.tables.structures.building_pad
+        models = _authored.Models(ground, sel.root, texts, to_xy)
+        drawn = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
+        ground, held = _authored.at_standing_objects(
+            drawn, float(_pad.author_object_pad_m),
+            float(law.tables.structures.tunnel.object.wall_sample_m),
+            float(_pad.author_furniture_m),
+            _authored.outline_rises(drawn, models), osm_ways,
+            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+        ground = _authored.walled(ground, drawn, dem, law)
+        linked: tuple[str, ...] = ()
+        ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
+        if ground.outlines is not None:
+            # what of it belongs together moves together (2026-12-22b to 22f)
+            ground, linked = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law,
+                                            ends=_authored.deck_ends(models, ways, law))
+        for line in filter(None, (held, _authored.shapes_line(ground, law), *linked)):
+            print(f"[authored-ground] {icao}: {line}")
+    if ground is not None and ground.outlines is not None:
+        # models he shaped no ground for: a pad of ours under them, and what
+        # our ground stays under there (owner RULINGS 2026-12-21c)
+        areas = _undersides.undersides_of(
+            sel.root, texts, ground, to_xy,
+            float(_pad.author_object_pad_m))
+        ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models,
+                                   ways, law)
+        at = [p for p in ground.pads if p["level"] is not None]
+        bad = [sum(p["own_shift"] for p in at),
+               sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),
+               sum(not p["contact"][2] <= p["level"] <= p["contact"][3] for p in at)]
+        print(f"[authored-ground] {icao}: {len(areas)} area(s) of models with no ground of the "
+              f"file; {len(at)} pad(s) at his ground beside them, {len(ground.pads) - len(at)} "
+              f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
+              f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
+              f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
+    if ground is not None:
+        buildings = _authored.buildings(ground, buildings)
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     airport = Airport(
         icao, apt.name, frame, apt.elevation_ft * _apt.FT_TO_M,

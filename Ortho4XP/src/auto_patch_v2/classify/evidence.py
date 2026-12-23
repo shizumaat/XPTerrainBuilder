@@ -378,7 +378,7 @@ def build_evidence(airport: Airport, rules: Rules,
         join_m=rules.osm_taxiways.dedup_m + rules.cells.on_tol_m,
         largest=max((rw.code_letter for rw in airport.runways if rw.code_letter), default=None))
     road_chains = _osm_roads(airport, truck_chains, pavement_union, rules,
-                             len(taxi_chains) + len(truck_chains))
+                             len(taxi_chains) + len(truck_chains), law)
     parking = parking_polys(airport)
 
     # main's pad set FIRST, so the module's report state is the lane's
@@ -462,15 +462,18 @@ def _network_reach(edges: _t.Sequence[tuple[int, int, str | None, str]],
 
 
 def _osm_roads(airport: Airport, truck_chains: list[Chain], pavement_union,
-               rules: Rules, first_id: int) -> list[Chain]:
+               rules: Rules, first_id: int, law=None) -> list[Chain]:
     """OSM road ways (``rules.osm_roads.highways``) as ground-vehicle
     centrelines ON pavement, deduped against the authored 1206 routes
-    (the network stays senior); one chain per surviving way part."""
+    (the network stays senior) and the roads the pack draws
+    (``ribbon_mint.drawn_roads``); one chain per surviving way part."""
+    from .ribbon_mint import drawn_roads  # lazy: it imports this module
     orr = rules.osm_roads
     if not orr.enabled or pavement_union.is_empty:
         return []
     cover = unary_union([c.line for c in truck_chains]).buffer(orr.dedup_m) \
         if truck_chains else Polygon()
+    cover = cover.union(drawn_roads(airport, law))
     out: list[Chain] = []
     for w in airport.osm_ways:
         if w.tags.get("highway") not in orr.highways or len(w.points) < 2:

@@ -1,4 +1,4 @@
-"""#2206's cuts A-D: each is the uncut answer (A: the exact optimum), each
+"""#2206's cuts A-C: each is the uncut answer (A: the exact optimum), each
 has its kill switch.  Headless, no corpus."""
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ import scipy.sparse as sp
 import shapely
 from auto_patch.engine_v2 import speed_cuts_off
 from auto_patch_v2.airport import pack_local
-from auto_patch_v2.classify import taxi_shoulder
-from auto_patch_v2.geom import geos_memo, many_buffers
+from auto_patch_v2.geom import geos_memo
 from auto_patch_v2.model import speed_cuts as cuts
 from auto_patch_v2.solve import project, small_ipm
 from shapely.geometry import GeometryCollection, LinearRing, LineString, Point, Polygon
@@ -281,21 +280,11 @@ def test_a_resource_is_asked_once_a_build(tmp_path, monkeypatch):
     assert rows() == [0, 1, 3, 4, 6, 7] and len(asked) == 9
 
 
-# ── D and the switches ──────────────────────────────────────────────────
-def test_buffer_threads_follow_the_share(monkeypatch):
-    from auto_patch_v2.airport import pool
-    for room, want in ((1, many_buffers.WORKERS), (6, 6), (40, 8)):
-        monkeypatch.setattr(pool, "budget", lambda room=room: room)
-        assert taxi_shoulder._threads() == want
-    cuts.install({cuts.BUFFER_THREADS})
-    assert taxi_shoulder._threads() == many_buffers.WORKERS
-
-
+# ── the switches ──────────────────────────────────────────────────
 def test_every_cut_has_its_variable():
-    every = {cuts.GEOS_MEMO, cuts.PACK_MEMO, cuts.BUFFER_THREADS, cuts.PROJECTION_IPM}
+    every = {cuts.GEOS_MEMO, cuts.PACK_MEMO, cuts.PROJECTION_IPM}
     assert speed_cuts_off({}) == frozenset()
-    names = ("O4_V2_GEOS_MEMO", "O4_V2_PACK_MEMO", "O4_V2_BUFFER_THREADS",
-             "O4_V2_PROJECTION_IPM")
+    names = ("O4_V2_GEOS_MEMO", "O4_V2_PACK_MEMO", "O4_V2_PROJECTION_IPM")
     assert speed_cuts_off(dict.fromkeys(names, "0")) == every
     cuts.install(every)
     assert not any(cuts.on(c) for c in every) and cuts.installed() == every

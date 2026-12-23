@@ -36,12 +36,14 @@ import numpy as np
 
 from .outline_decks import _OFFS, Draw, _anchors, _around, _body_cells, _pieces, by_node
 
-__all__ = ["wall_file", "wall_nodes", "settle"]
+__all__ = ["is_wall", "wall_file", "wall_nodes", "settle"]
 
 
-def _is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float) -> bool:
+def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
+            thick: float = 0.0) -> bool:
     """Is the component of plan triangles ``tri`` ``(m, 6)``, from ``lo`` to
-    ``hi`` over its zero, a standing slab (module doc)?"""
+    ``hi`` over its zero, a standing slab (module doc)?  ``thick``: it is at
+    least this thick (the box round it, for one that has to be straight)."""
     import shapely
     h = hi - lo
     if h < float(og.wall_min_h_m) or lo > base_m or not len(tri):
@@ -54,7 +56,7 @@ def _is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float) -
         shapely.convex_hull(shapely.linestrings(tri.reshape(-1, 3, 2))), 1e-3))
     half = shapely.length(shapely.get_exterior_ring(plan)) / 2.0 \
         if plan.geom_type == "Polygon" else float(shapely.length(plan)) / 2.0
-    wide = float(plan.area) / max(half, 1e-9)
+    wide = max(float(plan.area) / max(half, 1e-9), thick)
     return (half >= float(og.wall_min_len_m)
             and wide <= max(float(og.wall_max_w_m), float(og.wall_w_per_h) * h))
 
@@ -65,7 +67,7 @@ def wall_file(shape: _t.Any, og: _t.Any, base_m: float) -> bool:
     a base over it stands on something (``[rebake] elevated_base_m``)."""
     from .outline_nodes import BODY
     return bool(len(shape.kind)) and bool((shape.kind == BODY).all()) and all(
-        _is_wall(t, float(a), float(b), og, base_m)
+        is_wall(t, float(a), float(b), og, base_m)
         for t, a, b in zip(shape.tris, shape.min_y, shape.max_y, strict=True))
 
 

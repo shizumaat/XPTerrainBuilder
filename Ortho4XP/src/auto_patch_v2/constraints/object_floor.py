@@ -44,14 +44,15 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.authored_ground import NEAR_M, on_triangles, undersides
 from ..geom.lowest_face import floor_z_at
 from ..law import Law
-from ..law.tables import airside_paved_roles, road_family_roles
+from ..law.tables import airside_paved_roles, apron_roles, road_family_roles, storey_m
 from ..model.airport import Airport
-from ..model.constraints import Pin, Row, Source
+from ..model.constraints import Band, Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices
-from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_DECK
+from ..model.structures import AUTHORED, AUTHORED_CONTACT, AUTHORED_MARK, UNDER_DECK, UNDER_ROAD
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 
@@ -66,12 +67,19 @@ _EDGE_M = 1.0
 _KEEP_ROLES = ("runway", "runway_crossing", "tunnel_ramp", "tunnel_trench")
 #: the roles an authored pin never takes: the runway keeps its own law
 _RUNWAY_ROLES = ("runway", "runway_crossing")
+#: the kinds of a pack's authored ground, his own first: a vertex two of them
+#: share is at his height
+_AUTHORED_ORDER = {AUTHORED: 0, UNDER_ROAD: 1, UNDER_DECK: 2}
+#: ``author_pad_apron_pins``: apron vertices a pad of ours holds up
+STATS: dict[str, dict[str, int]] = {}
 
 
 def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
     """One senior ``Pin`` per vertex of every object floor's cut face, and
-    one per rim vertex at the frame's top (module doc)."""
+    one per rim vertex at the frame's top (module doc); a floor (``Band``) per
+    apron vertex on a pad of ours (:func:`_under_decks`)."""
     floors = {f.id: f for f in (getattr(planar, "object_floors", ()) or ())}
+    STATS["object_floor_pins"] = {"author_pad_apron_pins": 0}
     if not floors:
         return []
     law_clearance = float(law.tables.structures.tunnel.object.floor_clearance_m)
@@ -80,7 +88,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     wall_of = {FLOOR_WALL_REF + fid[len(FLOOR_REF):]: fid for fid in floors}
     for f in planar.faces.values():
         fid = f.ref.split("#")[0]
-        if f.role == "tunnel_trench" and fid in floors:
+        if fid in floors:
             vs = by_floor.setdefault(fid, set())
         elif f.role == "retaining_wall" and fid in wall_of:
             vs = rim_of.setdefault(wall_of[fid], set())
@@ -91,20 +99,34 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             vs.update(planar.ring_vertices(h))
     rows: list[Row] = []
     done: set[int] = set()
-    under = _under_decks(planar, law)
-    for fid, vs in sorted(by_floor.items(), key=lambda r: (floors[r[0]].kind == UNDER_DECK, r[0])):
-        fl = floors[fid]
+    # (his own shapes in the file's order: where two share an edge a little
+    # apart in height, the first is the ground there, as it is in plan)
+    order = [fid for fid in floors if fid in by_floor]
+    order.sort(key=lambda fid: _AUTHORED_ORDER.get(floors[fid].kind, 0))
+    under, held = _under_decks(planar, law, floors, order, law_clearance)
+    rows += held
+    STATS["object_floor_pins"]["author_pad_apron_pins"] = len(held)
+    low = _road_undersides(planar, law, floors, by_floor)
+    for fid in order:
+        fl, vs = floors[fid], by_floor[fid]
         clearance = fl.cut_clearance(law_clearance)       # a deck stack's: 0 (#1971 v2 §3.1)
         ids = sorted(vs)
         xy = np.array([planar.vertices[v].xy for v in ids], float)
-        zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)
         src = Source(GEN, "owner 2026-11-06T00:07Z (#1903): the trench object's own floor "
                      "is the cut over its whole footprint; RULINGS 2026-11-06d (4): the cut "
                      f"{clearance:g} m beneath it", (fid, fl.object_id))
-        if fl.kind in (AUTHORED, UNDER_DECK):
-            zs = _authored_z(planar, fl, xy, zs)
+        if fl.kind in _AUTHORED_ORDER:
+            # each vertex off the floor's own triangles, one off its edge at
+            # the nearest point of them: the plane of the nearest triangle
+            # carried on past its edge stood 1.7 m wrong at a vertex the map
+            # snapped 4 cm off a strip 0.6 m wide
+            zs = on_triangles(fl.faces, xy)
+            if fl.kind == UNDER_ROAD:
+                lv = np.array([low[v] for v in ids], float)
+                zs = np.where(np.isfinite(lv), lv, zs)
             rows += _authored_pins(planar, fl.kind, ids, zs - clearance, done, src, under)
             continue
+        zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)
         for v, z in zip(ids, zs.tolist(), strict=True):
             if z == z:                      # nan: no face within reach
                 rows.append(Pin(v, float(z) - clearance, src))
@@ -115,42 +137,104 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     own = {fid: w for w, fid in wall_of.items()}
     bands = _held_bands(planar, law) if rim_of else {}
     for fid, vs in sorted(rim_of.items()):
+        if floors[fid].kind in _AUTHORED_ORDER:
+            continue        # its open edges are its own vertices, pinned above
         got = _rim_pins(planar, floors[fid], own[fid], sorted(vs - pinned), keep, law, bands)
         pinned.update(r.v for r in got)
         rows.extend(got)
     return rows
 
 
-def _authored_z(planar: PlanarMap, fl, xy, zs) -> np.ndarray:
-    """The heights of an authored face at its own vertices, read off the
-    file's shape (``geom/authored_ground.Shape.at``: off its edge, the nearest
-    point of it) at its structure's shift.  ``zs`` -- the plane of the nearest
-    triangle carried on past its edge -- stood 1.7 m wrong at a vertex the map
-    snapped 4 cm off a strip 0.6 m wide; it stays where no shape is found."""
-    g = getattr(planar, "authored_ground", None)
-    name = fl.id[len(FLOOR_REF):].split(".")
-    s = next((s for s in (g.shapes if g is not None else ())
-              if name[:2] == [f"{AUTHORED_MARK}{s.structure}", str(s.n)]), None)
-    if s is None:
-        return zs
-    shift = (getattr(planar, "authored_shift", None) or {}).get(s.structure, 0.0)
-    return s.at(xy, second=fl.kind == UNDER_DECK) + shift
+def _road_undersides(planar: PlanarMap, law: Law, floors: dict,
+                     by_floor: dict[str, set[int]]) -> dict[int, float]:
+    """The lowest drawn road over each vertex of an ``UNDER_ROAD`` floor, at
+    the height the file's reader gives it (no structure's shift added; inf:
+    none), read in ONE pass over every such floor's vertices -- the deck
+    tree built once, not once per floor (lane lrules: 192 s of a 776 s
+    KPHX replay)."""
+    vs = sorted({v for fid, s in by_floor.items() if floors[fid].kind == UNDER_ROAD
+                 for v in s})
+    if not vs:
+        return {}
+    xy = np.array([planar.vertices[v].xy for v in vs], float)
+    low = undersides(planar.authored_ground.limits(), xy, float(
+        law.tables.emit.identity.min_distinct_spacing_m))
+    return dict(zip(vs, low.tolist(), strict=True))
 
 
-def _under_decks(planar: PlanarMap, law: Law) -> set[int]:
-    """The vertices airside pavement carries inside a deck of the pack's
-    authored ground: the pavement there is the deck's top, not the ground
-    under it."""
+def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
+                 law_clearance: float) -> tuple[set[int], list[Row]]:
+    """The vertices airside pavement keeps at a pack's authored ground, and the
+    floors a pad of ours sets the apron's.  Kept: those inside a deck, where the
+    pavement is the deck's top and not the ground under it; and those off his
+    standing objects, where a ramp of his that runs along the apron meets the
+    apron's own surface (owner RULINGS 2026-12-21d: beyond them the pavement is
+    ours).  A pad of ours under models of his at no stated height
+    (``Ground.added``) holds the apron on it at its level (owner
+    2026-12-23T00:43Z; our ground never covers an object, RULINGS 2026-12-21b)
+    by a hard row in the pads' tier, which every airside grade outranks; along a
+    contact of his kept in the pavement's reach
+    (``planar/object_floor_cells.joined_contacts``) beside an outlined object
+    the apron stays pinned (MEASURED KPHX: a floor alone left it up to 2.4 m
+    over his contacts on such a pad, and 1.3 m over the feet of Terminal 4's
+    piers), and nowhere else on it (MEASURED KDFW: one corner between two walls
+    held an apron 0.2 m off its grade); a road level (``Ground.roads``) holds it
+    up only, another floor being beside it.  It takes no taxiway, and
+    no apron where its level is a storey off the survey: that is another floor
+    of the building, unless the pad is the lower and no road runs on it
+    (``Ground.roads``: no wall parts them there), a floor under the apron alone.
+    The first of ``order`` with a face at the vertex decides, as it does for
+    the pin.  MEASURED KPHX: Terminal 3's concourse stood up to 2.2 m over the
+    apron, no apron vertex of its pad at the pad's level."""
     g = getattr(planar, "authored_ground", None)
-    decks = [s.polygon for s in g.of("deck")] if g is not None else []
-    if not decks:
-        return set()
+    if g is None:
+        return set(), []
     import shapely
+    decks = [s.polygon for s in g.of("deck")]
     paved = set(airside_paved_roles(law))
-    vs = [v for v, vx in planar.vertices.items()
-          if any(planar.faces[f].role in paved for f in vx.incident_faces)]
+    air = {v: roles for v, vx in planar.vertices.items()
+           if (roles := {planar.faces[f].role for f in vx.incident_faces} & paved)}
+    vs = list(air)
     tree = shapely.STRtree(shapely.points([planar.vertices[v].xy for v in vs]))
-    return {vs[int(k)] for d in decks for k in tree.query(d, predicate="intersects")}
+    kept = {vs[int(k)] for d in decks for k in tree.query(d, predicate="intersects")}
+    if g.outlines is None:
+        return kept, []
+    reach = float(law.tables.structures.building_pad.author_object_pad_m)
+    near = tree.query(np.array(g.outlines, object), "dwithin", distance=reach + NEAR_M)[1]
+    off = set(vs) - {vs[int(k)] for k in near}
+    met = {vs[int(k)] for k in tree.query(
+        np.array([s.line for s in g.of("contact")], object), "dwithin",
+        distance=_snap_m(law))[1]}
+    apron, storey = apron_roles(law), storey_m(law)
+    ours = {fid for fid in order if floors[fid].kind == AUTHORED
+            and int(fid.rsplit(".", 1)[1]) in g.added}
+    rank = {fid: k for k, fid in enumerate(order)}
+    held: list[Row] = []
+    on_ours: set[int] = set()
+    for v in sorted(air.keys() - kept):
+        vx = planar.vertices[v]
+        fid = min((r for f in vx.incident_faces
+                   if (r := planar.faces[f].ref.split("#")[0]) in rank), key=rank.get, default="")
+        if fid not in ours:
+            continue
+        fl = floors[fid]
+        z = float(on_triangles(fl.faces, [vx.xy])[0]) - fl.cut_clearance(law_clearance)
+        up = 0.0 if vx.dem_z is None else float(vx.dem_z) - z
+        road = int(fid.rsplit(".", 1)[1]) in g.roads
+        takes = air[v] <= apron and vx.dem_z is not None and (
+            abs(up) < storey or up > 0 and not road)
+        if takes and v in met and v not in off and abs(up) < storey:
+            continue                    # a contact of his, beside his object: pinned, below
+        on_ours.add(v)
+        if takes:
+            held.append(Band(v, z, None if road else z,
+                             Source(GEN, AUTHORED_CONTACT, (fid, fl.object_id))))
+    return kept | off | on_ours, held
+
+
+def _snap_m(law: Law) -> float:
+    """How far the map may place a vertex from where the file has it."""
+    return float(law.tables.emit.identity.min_distinct_spacing_m) * math.sqrt(0.5)
 
 
 def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[int],
@@ -159,17 +243,18 @@ def _authored_pins(planar: PlanarMap, kind: str, ids: list[int], zs, done: set[i
     ``zs``: every vertex of it, the pavement and roads it shares one with
     included -- inside the author's ground the author wins (owner 2026-12-20,
     RULINGS 2026-12-20b) -- but a runway's, which keeps its own law, and the
-    airside pavement inside a deck (``under``: the deck's top, met through
-    its contacts); one per vertex two faces share.  Under a deck with no
-    floor of the file the height is a ceiling: the ground stays where it is
-    already lower."""
+    airside pavement of :func:`_under_decks` (``under``: a deck's top, met
+    through its contacts, and what lies off his objects); one per vertex two
+    faces share.  Under a deck no floor of the file meets, and under a road it
+    draws, the height is a ceiling: the ground stays where it is already
+    lower."""
     rows: list[Row] = []
     for v, z in zip(ids, zs.tolist(), strict=True):
         vx = planar.vertices[v]
         if v in done or v in under or z != z or any(
                 planar.faces[f].role in _RUNWAY_ROLES for f in vx.incident_faces):
             continue
-        if kind == UNDER_DECK and vx.dem_z is not None:
+        if kind in (UNDER_DECK, UNDER_ROAD) and vx.dem_z is not None:
             z = min(z, float(vx.dem_z))
         done.add(v)
         rows.append(Pin(v, float(z), src))
@@ -190,11 +275,13 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     if g is None or not walls:
         return []
     import shapely
-    snap = float(law.tables.emit.identity.min_distinct_spacing_m) * math.sqrt(0.5)
+    snap = _snap_m(law)
     ids = np.array(sorted(walls))
     at = shapely.points([planar.vertices[int(v)].xy for v in ids])
-    faces = [s for s in g.ground() if s.z]
-    whole = shapely.union_all([s.polygon for s in faces])
+    # (his plan as kept: on the open pavement left to us none of his heights
+    # hold -- MEASURED KMRY: an apron corner pinned 5 m down on a ramp strip)
+    faces = [(s, g.own(s)) for s in g.ground() if s.z]
+    whole = shapely.union_all([p for _s, p in faces])
     shapely.prepare(whole)
     ok = shapely.contains(whole, at) & (shapely.distance(whole.boundary, at) > snap)
     open_side = {v for e in planar.edges.values() if e.left_face is None or e.right_face is None
@@ -207,13 +294,13 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     shift = getattr(planar, "authored_shift", None) or {}
     best: dict[int, tuple[float, float]] = {}
     tree = shapely.STRtree(at)
-    for s in faces:
-        near = tree.query(s.polygon, predicate="dwithin", distance=snap)
+    for s, plan in faces:
+        near = tree.query(plan, predicate="dwithin", distance=snap)
         if f"{FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}" in left:
             near = near[~top[near]]
         if len(near):
             zs = s.at(shapely.get_coordinates(at[near])) + shift.get(s.structure, 0.0)
-            far = np.round(shapely.distance(s.polygon, at[near]), 1)
+            far = np.round(shapely.distance(plan, at[near]), 1)
             for v, d, z in zip(ids[near].tolist(), far.tolist(), zs.tolist(), strict=True):
                 best[v] = min((d, z), best.get(v, (d, z)))
     src = Source(GEN, "RULINGS 2026-12-20b: every vertex inside the author's ground is at the "

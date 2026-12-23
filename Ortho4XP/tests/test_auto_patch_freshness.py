@@ -2103,8 +2103,10 @@ def test_x_plane_s_own_taxiway_sizes_rebuild_the_patch(install, tmp_path, monkey
     dates = iter(range(1_000_000, 2_000_000, 1000))
 
     def ships(letter, runway="1 0 0 0 KFAKE Fake", other=""):
-        world.write_text("I\n1200 x\n\n" + runway + "\n1201 1.0 2.0 both 0 n\n1201 1.0 3.0 both 1 n\n"
-                         f"1202 0 1 twoway taxiway_{letter} A\n\n1 0 0 0 KOTHER Other\n{other}\n99\n",
+        world.write_text("I\n1200 x\n\n" + runway + "\n1201 1.0 2.0 both 0 n\n"
+                         "1201 1.0 3.0 both 1 n\n"
+                         f"1202 0 1 twoway taxiway_{letter} A\n\n"
+                         f"1 0 0 0 KOTHER Other\n{other}\n99\n",
                          encoding="utf-8", newline="\n")
         now = next(dates)
         os.utime(world, (now, now))

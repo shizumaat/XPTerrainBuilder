@@ -862,6 +862,12 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         areas = _undersides.undersides_of(
             sel.root, texts, ground.at_ends(), to_xy,
             float(_pad.author_object_pad_m))
+        # a mapped road the survey shows a storey under the pavement beside it
+        # keeps its own level (owner 2026-12-23), under what is drawn over it
+        ground = _undersides.with_low_roads(
+            ground, osm_ways, pavements,
+            _undersides.with_pads(ground, areas, dem), dem, law)
+        n_roads = len(ground.added)
         ground = _undersides.with_pads(ground, areas, dem)
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
@@ -870,7 +876,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         print(f"[authored-ground] {icao}: {len(areas)} area(s) of models with no ground of the "
               f"file; {len(at)} pad(s) at his ground beside them, {len(ground.pads) - len(at)} "
               f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
-              f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
+              f"our ground stays under; {n_roads} low road(s) of ours beside pavement; "
+              f"a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
               f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
     if ground is not None:
         buildings = _authored.buildings(ground, buildings)

@@ -11920,3 +11920,9 @@ RULE. (1) The file gives which levels exist and their differences, never an elev
 Master sent the one-page draft joining the rulings since 2026-11-01 and asked (13:52Z): "Should this page replace the design section of the seating contract?" Owner (Noah), verbatim, 2026-12-23T13:56Z: "Your simplified restated ruleset looks correct, 👍"
 
 RULE. `docs/SEATING-CONTRACT.md` holds the grading, seating, bridge, cut, wall, road and rail rules. Where an older ruling differs from that page, the page wins; the master writes a new ruling only for something the page does not cover.
+
+## 2026-12-23i — OWNER: TAXIWAY, APRON AND ROAD EDGES SLOPE DOWN TO THE REAL GROUND WITH THE 1:4 FALL-AWAY SKIRT (extends 2026-12-11b; amends 2026-10-15g (B) for these edges)
+
+Master asked (14:19Z), recommending the 2026-12-11b slope at every airport, drawn after the solve and stopping at walls, buildings and other roads: "Should taxiway, apron and road edges slope down to the real ground like that?" Owner (Noah), verbatim, 2026-12-23T14:21Z: "Yes, start with that, I can review once we have have a working solve"
+
+RULE. Where a taxiway, apron or road edge stands above the real ground it falls away at the skirt's slope to a toe on that ground, drawn after the solve and never moving pavement. A first version: the owner reviews it on a working solve.

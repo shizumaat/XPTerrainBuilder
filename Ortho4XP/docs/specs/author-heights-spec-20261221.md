@@ -100,6 +100,7 @@ Up-facing `KDFW_Central_bridges` faces within 60 m, at the installed rows, again
 | R4 | Carry-through under decks (part 3a). | same two files | "held under the deck" as the level of a passage |
 | R5 | His open edge with no wall gets the existing bank: `planar/pit_bank.py` pieces, toe pinned on the survey by `constraints/fill_bank.py` `_pit_toe`. Admit AUTHORED and UNDER_DECK floors to `model/floor_ground.banked_floors`. | those files | the vertical void band where the file has no wall and the ground beside it is not pavement |
 
+- R5 as built (2026-12-23, KMRY past the end of 28L): an edge he blends (`FlattenFalloff`) is open even where it lies on the survey, since the structure's shift may lift it off. The strip that takes no bank ends at the top of a drop beyond the runway end (RULINGS 2026-10-15g (C)), as our own strip does. His banks that meet are one piece, and a slot between two of his edges on one level is sloped from the one to the other.
 - R2 check on this site (I, from measured points): the drop is about 10 m at about 25 m from the pavement, about 0.38 against 0.33, so it triggers. Without the walk back a cliff of about 7 m would remain.
 - R2 has no airport switch. It is the general ruling, so it must be replayed on every test airport.
 - With R1 the pads need no rule of their own: a fronting pad follows its apron. Do not add a pad rule before the KPHX and KDFW replays show it is needed.

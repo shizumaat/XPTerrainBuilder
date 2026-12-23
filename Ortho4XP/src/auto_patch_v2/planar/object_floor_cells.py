@@ -364,9 +364,10 @@ def _open_edges(floors, knife, held, dem, law, notes: list[str]) -> list[ObjectF
     the crest of a ``planar/pit_bank``: from there the ground goes to the
     survey as far out as he blends it, never steeper than the bank slope.  An
     edge within ``[tunnel.object] shell_rim_ground_m`` of the survey is on it
-    already.  A structure's shift is
-    found after the map is cut: a bank is as wide as the rise as drawn asks,
-    its crest and its toe are pinned after the shift."""
+    already, unless he blends it.  A structure's shift is found after the map
+    is cut: it may lift such an edge off the survey (KMRY: 1.3 m), and a bank is
+    as wide as the rise as drawn asks; its crest and its toe are pinned after
+    the shift."""
     from ..airport.dem import dem_z_many
     ob = law.tables.structures.tunnel.object
     step, level = float(ob.wall_sample_m), float(ob.shell_rim_ground_m)
@@ -380,7 +381,7 @@ def _open_edges(floors, knife, held, dem, law, notes: list[str]) -> list[ObjectF
             xy = shapely.get_coordinates(ln.segmentize(step))
             z = on_triangles(f.faces, xy) - f.clearance_m
             off = z - dem_z_many(dem, xy[:, 0], xy[:, 1])
-            on = (abs(off) if f.kind == AUTHORED else -off) > level
+            on = ((abs(off) > level) | (f.bank_m > 0.0)) if f.kind == AUTHORED else -off > level
             tops += np.c_[xy, z - f.zero_z][on].round(3).tolist()
             length += ln.length * on.mean()
         out.append(_dc.replace(f, rim_tops=tuple(map(tuple, tops)), rim_banks=True)

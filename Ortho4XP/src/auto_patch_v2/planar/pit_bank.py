@@ -19,7 +19,8 @@ the form of ``planar/agp_ground``):
 A pack's AUTHORED GROUND takes the same bank at an edge where it has no wall
 and nothing but open ground lies beyond (goal card author-heights 2026-12-21;
 ``object_floor_cells._open_edges``): its crest is the edge itself, with no
-band, and the ground may lie under it as well as over it.
+band, and the ground may lie under it as well as over it.  His banks that meet are
+one slope, and a runway's strip, as it is graded, has none in it.
 
 Inside a gore both arms are crest and no toe is left: the solve grades the
 island between them.  Each piece welds to the zone bands, yields to the
@@ -37,7 +38,8 @@ import shapely.prepared
 from shapely.geometry import LineString, Point
 
 from ..airport.runway_strip import strip_band
-from ..geom.fixed_overlay import OVERLAY_GRID_M, fixed_difference
+from ..geom.fixed_overlay import OVERLAY_GRID_M, canonical_union, fixed_difference
+from ..model.end_area import end_area_lengths
 from ..model.floor_ground import banked_floors, crest_band_m
 from ..model.planar import PIT_BANK_PREFIX
 from ..model.structures import AUTHORED, UNDER_ROAD
@@ -89,12 +91,13 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             elif not (rest := _areal(g.difference(own))).is_empty:
                 out.append(rest)
         return out
-    plan = []
-    for f in banked:
+    plan, rims = [], []
+    for n, f in enumerate(banked):
         T = np.asarray(f.rim_tops, float)
         dem = getattr(airport, "dem", None)
         g = dem_z_many(dem, T[:, 0], T[:, 1]) if dem is not None else np.full(len(T), np.nan)
         crest = f.zero_z + T[:, 2]
+        rims.append(np.c_[T[:, :2], crest, np.full(len(T), n)])
         for k, r in enumerate(_runs(T, step)):
             # (the ground may lie under the author's edge as well as over it)
             rise = np.nanmax(abs(g[r] - crest[r]) if f.kind == AUTHORED else g[r] - crest[r]) \
@@ -111,39 +114,67 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     knife, rib = knives(reach, _not_own(taken), _not_own(apart), _not_own(airside),
                         _not_own(ribbons), cut_m, law)
     # a runway's strip keeps the runway's own law, zoned there or not: his
-    # edge inside one takes no bank
+    # edge inside one takes no bank.  The strip as it is graded: past the top
+    # of a drop beyond an end the ground is no strip (RULINGS 2026-10-15g (C);
+    # KMRY 28L, his edges 1-17 m past it stood as walls)
+    ends = end_area_lengths(airport, law) if getattr(airport, "runways", ()) else {}
     strips = shapely.union_all([b for w in getattr(airport, "runways", ())
-                                if (b := strip_band(w, law)) is not None])
+                                if (b := strip_band(w, law, ends=ends.get(w.id))) is not None])
+    rims = np.concatenate(rims)
+    at = shapely.STRtree(shapely.points(rims[:, :2]))
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+
+    def _joins(q) -> bool:
+        # two of his floors on one level, with the slot ``q`` between them
+        r = rims[at.query(q, predicate="dwithin", distance=step)]
+        return len(set(r[:, 3])) > 1 and float(np.ptp(r[:, 2])) <= level
     out: list[tuple[str, _t.Any]] = []
+    his: list[tuple[str, float, _t.Any]] = []
     claimed = own
-    for base, axis, w, rise, least in plan:
-        cut = knife
+    for base, axis, w, rise, least in sorted(plan, key=lambda p: p[4] > 0.0):
+        # round at the run's ends: the bank wraps a convex corner (a gore's
+        # nose) and meets the rim just past the run, which eases to the DEM
+        bank = axis.buffer(w, cap_style="round", join_style="mitre",
+                           mitre_limit=2.0).difference(claimed)
         if least:
             # (against what is near it: an offset of the whole airport's knife
             # per run took 250 s for KPHX's 299 pieces)
             reach = w + 2.0 * least + 1.0
             x0, y0, x1, y1 = axis.bounds
             here = shapely.box(x0 - reach, y0 - reach, x1 + reach, y1 + reach)
-            cut = _areal(knife.intersection(here))
-        # round at the run's ends: the bank wraps a convex corner (a gore's
-        # nose) and meets the rim just past the run, which eases to the DEM
-        bank = axis.buffer(w, cap_style="round", join_style="mitre",
-                           mitre_limit=2.0).difference(claimed)
-        if least:
-            # ... and no slot between two of his edges narrower than that
-            bank = fixed_difference(fixed_difference(bank, strips), cut.buffer(
-                least, join_style="mitre", mitre_limit=2.0))
-            bank = shapely.intersection(bank, bank.buffer(-0.5 * least, join_style="mitre").buffer(
-                0.5 * least, join_style="mitre", mitre_limit=2.0), grid_size=OVERLAY_GRID_M)
+            bank = fixed_difference(fixed_difference(bank, strips), _areal(
+                knife.intersection(here)).buffer(least, join_style="mitre", mitre_limit=2.0))
         bank = _areal(bank)
         if bank.is_empty:
             continue
-        claimed = claimed.union(bank)
         if notes is not None and not rib.is_empty and bank.intersects(rib):
             gap = float(axis.distance(rib))
             if gap < w:
                 notes.append(f"pit_bank_clipped: {base} {gap:.1f} m wide against {w:.1f} m "
                              f"(rise {rise:.2f} m, grade {rise / max(gap, 0.1):.2f})")
-        out.extend((f"{base}#{j}", q) for j, q in enumerate(pieces(bank, cut, hairline_m,
+        if least:
+            his.append((base, least, bank))
+            continue
+        claimed = claimed.union(bank)
+        out.extend((f"{base}#{j}", q) for j, q in enumerate(pieces(bank, knife, hairline_m,
                                                                     vertex_m)))
+    # his banks that meet are one slope, under the name of the first of them: a
+    # line between two would be a step of its own to every later reader
+    whole = []
+    near = shapely.STRtree([b for _r, _w, b in his])
+    for _r, _w, bank in his:
+        # ... and no slot narrower than half the narrowest of them is left
+        # between two of his edges on two levels; between edges on one level
+        # the ground runs from the one to the other (KMRY: a trench 4 m wide
+        # between two pads)
+        meet = near.query(bank, predicate="intersects")
+        half = 0.5 * min(his[j][1] for j in meet)
+        wide = _areal(shapely.intersection(bank, canonical_union([his[j][2] for j in meet]).buffer(
+            -half, join_style="mitre").buffer(half, join_style="mitre", mitre_limit=2.0),
+            grid_size=OVERLAY_GRID_M))
+        whole += [wide, *(q for q in shapely.get_parts(_areal(fixed_difference(bank, wide)))
+                          if _joins(q))]
+    for q in pieces(canonical_union(whole), shapely.Polygon(), hairline_m, vertex_m):
+        base = next(r for r, _w, b in his if b.intersection(q).area > 0.0)
+        out.append((f"{base}#{sum(r.startswith(base + '#') for r, _q in out)}", q))
     return out

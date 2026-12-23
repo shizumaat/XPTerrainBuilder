@@ -245,6 +245,19 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
                     n += 1
                     met.append(Shape("contact", s.structure, n, tuple(map(tuple, xy.tolist())),
                                      tuple(s.at(xy).tolist()), meets=meets))
+    # where a cut of ours takes the ground under the end of a bridge of his no
+    # face of it is left to meet: the pavement meets the deck itself (MEASURED
+    # CYYZ: 1.4 m over it)
+    over = unary_union(cut).buffer(_SAME_M)
+    for e in g.bridge_ends if cut else ():
+        has = unary_union([s.line.buffer(2.0 * _SAME_M) for s in met if s.meets == "airside"])
+        for ln in line_parts(e.line.intersection(over).intersection(
+                at["airside"].buffer(_SAME_M)).difference(has)):
+            if ln.length > 2.0 * _SAME_M:
+                xy = shapely.get_coordinates(ln.segmentize(step))
+                n += 1
+                met.append(Shape("contact", e.structure, n, tuple(map(tuple, xy.tolist())),
+                                 tuple(e.at(xy).tolist()), meets="airside"))
     far = {k: sum(s.line.length for s in met if s.meets == k) for k in at}
     notes.append(f"author_ground_at_objects: {own.area:.0f} m2 of his ground; "
                  f"{far['airside']:.0f} m of contact with aircraft pavement, "

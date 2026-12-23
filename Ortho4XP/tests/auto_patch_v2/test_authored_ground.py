@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import itertools
 import json
 import math
 from types import SimpleNamespace
@@ -1829,14 +1830,19 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert AG.bridged(low, models, way, law).lying == ()
     assert AG.bridged(low, models, beside, law).lying == low.lying
 
-    def cell(k, y0, y1):
+    def cell(k, y0, y1, kind="page"):
         ring = ((-10, y0), (50, y0), (50, y1), (-10, y1))
-        return N(id=k, role="junction", ref=f"t{k}", ring=ring, holes=(), kind="page")
+        return N(id=k, role="junction" if kind == "page" else "tunnel_ramp", ref=f"t{k}",
+                 ring=ring, holes=(), kind=kind)
     field = N(authored_ground=got, pavements=(), osm_ways=(), taxi_nodes={}, taxi_edges=(),
               runways=(), startups=(N(xy=(0.0, -50.0)), N(xy=(0.0, 100.0))))
-    at = at_objects(field, [cell(0, -80, 0.4), cell(1, 50, 140)], law, [])
-    met = [s for s in at.of("contact") if s.meets == "airside"]
-    for y in (0.0, 60.0):
+    ways = [cell(0, -80, 0.4), cell(1, 50, 140)]
+    # (CYYZ 43.66994,-79.62586: the road under it in a cut of ours, which takes
+    # all of his ground at its end; the pavement stood 1.4 m over the deck)
+    road = [cell(0, -80, 0.0), cell(1, 60, 140), cell(2, 0.0, 60.0, "structure")]
+    for cells, y in itertools.product((ways, road), (0.0, 60.0)):
+        met = [s for s in at_objects(field, cells, law, []).of("contact")
+               if s.meets == "airside"]
         line = shapely.LineString([(0.5, y), (39.5, y)])
         on = [s for s in met if s.line.buffer(0.6).intersection(line).length > 1.0]
         assert shapely.union_all([s.line.buffer(0.6) for s in on]).covers(line)

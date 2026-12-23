@@ -477,9 +477,12 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     contacts a taxi route crosses, then the other airside ones, then the road
     ones, each class the best fitting first; a stretch of contact out of reach
     of those it keeps is taken out of the contact line: no shift is chosen
-    for it, and where it is another level the pavement ends at a wall there
-    (kind ``step``, :func:`_storey_edges`).  Each is a note.  MEASURED KMRY: a road's end 8 m
-    under the stands took an apron down 2.4 m; 1,647 rows not met came to 80."""
+    for it, and the pavement ends at a wall of its own height there (kind
+    ``step``, :func:`_storey_edges`; sharing the edge's vertices it had no legal
+    height, MEASURED KDFW: 215 rows at three edges under 2 m off), but for one
+    the ground itself slopes to (:func:`_ground_slopes`).  Each is a note.
+    MEASURED KMRY: a road's end 8 m under the stands took an apron down 2.4 m;
+    1,647 rows not met came to 80."""
     g = airport.authored_ground
     contacts = [s for s in g.of("contact") if s.z]
     pave = unary_union(aircraft_pavement(airport, classification.cells, law, unary_union(
@@ -532,7 +535,7 @@ def joined_contacts(airport, classification, law, notes: list[str]):
     # it met nothing; its own level for Terminal 4, on three floors, let the
     # roads under two bridges in).  Of the others the one goes first that
     # the most metres of edge can be met together with (:func:`_support`)
-    fit, best = dict.fromkeys(todo, 0.0), {}
+    fit, best, over, met = dict.fromkeys(todo, 0.0), {}, {}, []
     if g.outlines is not None and todo:
         over = {i: t[3] - airport.dem.z_many(t[2][:, 0], t[2][:, 1]) for i, t in todo.items()}
         air = {i: v for i, v in over.items() if todo[i][0] < 2}
@@ -570,17 +573,20 @@ def joined_contacts(airport, classification, law, notes: list[str]):
         bad = off > STEP_M
         if bad.any():
             bad |= on & _wider(bad)
-            bad |= i in cut and ~on
             if (on & ~bad).sum() <= 2:
                 bad = on
+            bad = bad | (i in cut and ~on)
             cut[i] = _runs(s, xy, ~bad)
-            if rank < 2 and off.max() > _LEVEL_M:
+            if rank < 2 and (off.max() > _LEVEL_M or not _ground_slopes(
+                    s.structure, np.c_[xy, z, over.get(i, z)][bad & on], met, cap)):
                 steps += _runs(s, xy, _wider(bad))
             w = int(off.argmax())
             notes.append(f"authored_contact_walled: {bad.sum() * s.line.length / len(xy):.0f} m "
                          f"of {_named(s)} ({s.meets}) at {_ll(to_ll, shapely.Point(xy[w]))}, "
                          f"{off[w]:.2f} m out of reach of the aircraft pavement along it")
         ok = on & ~bad
+        if i in over and rank < 2:
+            met.append(np.c_[xy, z, over[i], np.full(len(xy), float(s.structure))][ok])
         if ok.any() and todo:
             rest = np.concatenate([t[3] for t in todo.values()])
             top, low = held[s.structure]
@@ -605,6 +611,23 @@ def aircraft_pavement(airport, cells, law, own) -> tuple[list, list]:
     alone = without_aircraft(parts, [p for p, r in polys if r in _RUNWAY_FAMILY], airport, law)
     return ([p for p, a in zip(parts, alone, strict=True) if not a],
             [p for p, a in zip(parts, alone, strict=True) if a])
+
+
+def _ground_slopes(structure: int, at, met, cap: float) -> bool:
+    """Whether the ground itself falls by what most of an edge's points ``at``
+    (``x, y, height, height over the survey``) are out of reach of the edges
+    kept (``met``, the same and their structure): of other structures alone, and
+    within the grade ``cap`` once both are measured from the survey.  No wall
+    stands on such a slope (MEASURED KMRY: hangars along a hillside of 3 %)."""
+    from scipy.spatial.distance import cdist
+    if not met or not len(at):
+        return False
+    q = np.concatenate(met)
+    way = cap * cdist(at[:, :2], q[:, :2])
+    off = abs(at[:, 2:3] - q[:, 2]) - way
+    k, i = off.argmax(axis=1), np.arange(len(at))
+    slope = (abs(at[:, 3:4] - q[:, 3]) - way)[i, k] <= STEP_M
+    return bool(np.mean(slope & (q[k, 4] != structure)) > 0.5)
 
 
 def _main_level(off) -> float:

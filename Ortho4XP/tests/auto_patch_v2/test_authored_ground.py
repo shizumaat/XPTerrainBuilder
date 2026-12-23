@@ -799,13 +799,19 @@ def test_aircraft_pavement_keeps_the_contacts_its_own_grade_can_meet(why, up, x,
     # a stranger on two floors: its median, 6.5, is neither
     ("own floors", [(1, x, 0) for x in range(20, 180, 40)] + [
         (2, 800, 4), (2, 840, 4), (2, 900, 9), (2, 940, 9)], [0, 1, 2, 3, 4, 5], [6, 7]),
-    ])
+    ("a small miss", [(1, 20, 0), (1, 60, 0), (1, 100, 1.5)], [0, 1], [2]),
+    ("another's", [(1, 20, 0), (1, 60, 0), (2, 100, 1.5)], [0, 1], [2]),
+    # the survey falls 4 % there, as far as the two edges are apart
+    ("a hillside", [(1, 20, 0), (1, 60, 0), (2, 100, 1.5)], [0, 1], [])])
 def test_an_edge_a_floor_off_the_level_its_structure_stands_on_ends_at_a_wall(
         why, contacts, left, steps):
     """A file of his ground alone: an edge another floor than the airport's level
     is walled off (KPHX: the roads under Terminal 4's bridges), but a structure
     with none at that level is read against its own (KPHX: the south apron's
-    four, 4 m over the survey, met nothing)."""
+    four, 4 m over the survey, met nothing); and an edge the pavement does not
+    keep ends at a wall however little it is off (KDFW: 215 rows with no legal
+    height), but not where another structure stands higher as the ground does
+    (KMRY: 590 m of kerb round hangars on a hillside)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Ground, Shape
@@ -818,7 +824,8 @@ def test_an_edge_a_floor_off_the_level_its_structure_stands_on_ends_at_a_wall(
              for r, q in (("apron", shapely.box(0, 0, 1000, 60)),
                           ("runway", shapely.box(0, 60, 1000, 105)))]
     field = N(authored_ground=ground, pavements=(), startups=(), taxi_edges=(), taxi_nodes={},
-              dem=N(z_many=lambda x, y: 0.0 * x),
+              dem=N(z_many=lambda x, y: np.clip(x - 80.0, 0.0, 37.5) * (
+                  0.04 if why == "a hillside" else 0.0)),
               frame=N(transformers=lambda: (None, lambda *p: p)))
     got = joined_contacts(field, N(cells=cells), Law.for_airport(ICAO), [])
     assert sorted({s.n for s in got.of("contact")}) == left

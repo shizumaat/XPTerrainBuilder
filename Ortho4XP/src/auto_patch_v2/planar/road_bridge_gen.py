@@ -284,11 +284,19 @@ def attach_road_bridges(airport, law, notes: "list[str] | None" = None, objects=
     (:func:`_road_bridges`, on the pavement as loaded; ``objects`` /
     ``cache`` the pack read and ``mod_cache_root`` its DSF dumps, which
     refuse a bridge the pack draws itself, B1 (c)).  A second call is a
-    no-op; a pack that ships its authored ground takes none of ours."""
-    if getattr(airport, "road_bridges", ()) or \
-            getattr(airport, "authored_ground", None) is not None:
+    no-op; a pack that ships its authored ground takes none of ours, and one
+    whose ground is read off its models none where a model of his spans the
+    place (:meth:`Ground.limits`)."""
+    his = getattr(airport, "authored_ground", None)
+    if getattr(airport, "road_bridges", ()) or (his is not None and his.stated):
         return airport
     bs, bnotes = _road_bridges(airport, law, objects, cache, mod_cache_root)
+    if his is not None:
+        over = unary_union([s.polygon for s in his.limits()])
+        drawn = {b["id"] for b in bs if Polygon(b["span_xy"]).intersects(over)}
+        bs = tuple(b for b in bs if b["id"] not in drawn)
+        bnotes = [*bnotes, *(f"road bridge {k}: REFUSED -- a model of the pack spans it"
+                             for k in sorted(drawn, key=str))]
     if notes is not None:
         notes.extend(bnotes)
     if not bs:

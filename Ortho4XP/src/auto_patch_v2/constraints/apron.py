@@ -209,7 +209,8 @@ def _preferred_grade(law: Law, airport: Airport) -> float | None:
     """The preference tier's grade, or ``None`` where the pack ships its own
     ground (module docstring): no preference row is minted there."""
     pref = role_preferred_cap(law, "apron")
-    if pref is None or getattr(airport, "authored_ground", None) is not None:
+    ground = getattr(airport, "authored_ground", None)
+    if pref is None or (ground is not None and getattr(ground, "stated", True)):
         return None
     return pref.longitudinal
 

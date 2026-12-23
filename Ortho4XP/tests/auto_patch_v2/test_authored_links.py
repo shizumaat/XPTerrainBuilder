@@ -554,3 +554,23 @@ def test_the_faces_of_a_wall_are_one_run_and_a_door_does_not_end_it():
     (xy, foot, top), = PM.upright_runs(t, 10.0, 1.0, 2.0)
     assert np.hypot(*(xy[-1] - xy[0])) == pytest.approx(20.0)
     assert (foot == 0.0).all() and (top == 5.0).all()
+
+
+@pytest.mark.parametrize("own,bridges", [(None, [1, 2]), (True, []), (False, [2])])
+def test_a_road_bridge_of_ours_stands_where_no_model_of_his_does(monkeypatch, own, bridges):
+    """A pack that states its ground takes none of ours; one read off its models
+    none where a model of his spans the road."""
+    from auto_patch_v2.planar import road_bridge_gen as RB
+    ours = tuple({"id": k, "span_xy": shapely.box(x, 0, x + 10, 5).exterior.coords[:-1]}
+                 for k, x in ((1, 0), (2, 50)))
+    monkeypatch.setattr(RB, "_road_bridges", lambda *_a: (ours, []))
+    monkeypatch.setattr(RB, "_densified", lambda ways, _bs: ways)
+    deck = Shape("deck", 0, 0, tuple(shapely.box(5, -5, 20, 20).exterior.coords[:-1]),
+                 (9.0,) * 4, (9.0,) * 4, derived=True)
+    ground = None if own is None else Ground("", "" if not own else "f", "", (deck,), {},
+                                             outlines=(), stated=own)
+    field, notes = dc.make_dataclass("A", ["authored_ground", "road_bridges", "osm_ways"])(
+        ground, (), ()), []
+    got = RB.attach_road_bridges(field, LAW, notes)
+    assert [b["id"] for b in got.road_bridges] == bridges
+    assert len(notes) == (own is False)

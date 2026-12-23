@@ -379,6 +379,9 @@ class _Lp:
         cost[cols] = w
         self.h.changeColsCost(self.n, np.arange(self.n, dtype=np.int32), cost)
         self.h.run()
+        if self.h.getModelStatus() == highspy.HighsModelStatus.kSolveError:
+            self.h.clearSolver()        # (from the last aim's basis: MEASURED KDFW)
+            self.h.run()
         if self.h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
             raise RuntimeError("authored ground: the shift program ended "
                                f"{self.h.modelStatusToString(self.h.getModelStatus())}")

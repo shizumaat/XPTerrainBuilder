@@ -321,6 +321,23 @@ def test_the_anchor_with_the_least_behind_it_is_the_wrong_one():
     assert of[2] == pytest.approx(of[1] - 4.0, abs=0.05)
 
 
+@pytest.mark.parametrize("budget, want", [(5.0, 0.3), (0.5, 1.0)])
+def test_a_bridge_keeps_his_difference_to_his_ground_where_that_is_legal(budget, want):
+    """RULINGS 2026-12-23g: his file states how his bridge lies to his ground at
+    its ends; the survey there (2 m up) is not asked, its own routes are.  KPHX:
+    two bridges of Terminal 4 stood 0.8 and 1.1 m over its walls, all legal."""
+    from auto_patch_v2.constraints.authored_ground import _lean, _Net
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    his = Shape("floor", 1, 0, ((0.0, 0.0), (99.0, 0.0), (99.0, 99.0), (0.0, 99.0)), (95.0,) * 4)
+    end = Shape("bridge end", 2, 1, ((99.5, 10.0), (99.5, 40.0)), (100.0, 100.0), low="left")
+    net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
+               np.array([3, 2]), np.zeros((2, 2)), np.array([0, 1]), np.full(2, -1),
+               np.arange(2), np.full(2, 500.0), np.array([5.0, budget]))
+    of, slack, _grade, _off = _lean(net, np.array([100.0, 101.5]), {1: 0.3, 2: 2.0},
+                                    Ground("", "", "", (his,), {}, outlines=(), bridge_ends=(end,)))
+    assert slack < 1e-5 and of == pytest.approx({1: 0.3, 2: want}, abs=0.06)
+
+
 def _stub(lon: float, ring: int, node: int, end: float) -> str:
     """A 40 m wide taxiway north from the runway to latitude ``end``."""
     w = 20.0 / 109639.0

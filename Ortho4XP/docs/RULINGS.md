@@ -11870,3 +11870,21 @@ RULE. The order: (1) the path for packs with the author's outlines is right at K
 Owner (Noah), verbatim, 2026-12-22T23:15Z: "I thought this session just started, are you getting way too much context in the handover, how are you running out already?" ; 23:17Z, asked whether to change the rule so a master hands over only when it starts losing track of details, not automatically at the second summary: "Yes, thanks".
 
 RULE. No count of summaries and no age starts a handover; losing track of details does. The hook that counted summaries is deleted. A master keeps its handoff short and current, and prints extracts, not whole logs or files.
+
+## 2026-12-23a — OWNER: A CONNECTED COMPLEX STANDS IN ONE PIECE AT ONE LEVEL, THE ONE THAT PULLS LEAST ON THE RUNWAYS (narrows 2026-12-22e: bending rail and roads is a later feature)
+
+Owner (Noah), verbatim, 2026-12-23T04:11Z: "OK, we've been trying to solve this for a very long time, so I worry we are overcomplicating it. I don't think it should be this hard, or you're chasing perfection. The instruction was to find the level for the connected complex that minimizes drag on the runways, and allows a legal airside solve connecting them. If the author did not follow the real terrain with their object layout, then it's likely neither can we. We can work on modifications like the skewed rail as a new feature, once we have a solution that can solve any airport to be flyable, plausible, and doesn't leave object buried or floating. Have we drifted from this goal?"
+
+RULE. No body of a connected complex bends. It gets one level. The bar is flyable, plausible, nothing large buried or floating; not perfection.
+
+## 2026-12-23b — OWNER: A WALL MODEL WITH A CLEAR DIFFERENCE IN LEVEL IS A RETAINING WALL, THE GROUND FLUSH AT EACH LEVEL; A LOW ROAD WITH NO MODELLED WALL AND NO ROOM FOR A BANK GETS A VERTICAL WALL
+
+Owner (Noah), verbatim, 2026-12-23T04:58Z: "If we know there's a wall model, and there's a clear difference in elevation on either side, why wouldn't we make it a retaining wall and assume flush ground at the two levels on either side of the wall?" 2026-12-23T05:49Z, asked whether we may put a vertical wall where a real road runs well below the apron, nobody modelled a wall and no bank fits: "1. Yes".
+
+RULE. An upright face of any model with different ground levels on its two sides is a retaining wall; with the same level on both sides it is a support and makes no step. Where a real road runs well below the apron with no modelled wall, a bank is used where it fits, else a vertical wall (second part not built yet).
+
+## 2026-12-23c — OWNER: LOOK AT SATELLITE AND GOOGLE 3D IMAGERY BEFORE ASKING
+
+Owner (Noah), verbatim, 2026-12-23T05:19Z: "When you ask for clarification, often the answer is to look at the satellite imagery and/or google 3D map view to identify what is happening at a particular location. Given the authors models, height map, and those two things, I think we should be able to get things 99% accurate."
+
+RULE. A site question goes to the models, the height map and the imagery first; the owner is asked only what those leave open. Imagery is for understanding a place by eye, never an input of the build.

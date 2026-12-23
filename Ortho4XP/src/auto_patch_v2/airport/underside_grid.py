@@ -313,9 +313,11 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
     keeps its place: his models stand on it (``drawn``: the ground
     :func:`with_pads` makes, its pads and undersides).  A ``step`` stands
     along its side wherever that is higher.  His own ground stays his; the road
-    moves with his nearest structure.  MEASURED KPHX: the road between the rails
-    and the fire station had one edge with the apron and stood at it, 5 m over
-    its lane."""
+    moves with his nearest structure.  A road that runs on onto his ground a
+    storey over the survey is up there, and the survey shows what it crosses
+    (MEASURED KPHX: the ramp at the west end, 7 m over the track's cut).
+    MEASURED KPHX: the road between the rails and the fire station had one edge
+    with the apron and stood at it, 5 m over its lane."""
     his = ground.ground()
     if not his:
         return ground
@@ -330,6 +332,8 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
     under = shapely.STRtree([s.polygon for s in pads])
     bridges = [shapely.LineString(w.points).buffer(ribbon_half_width_m(w.tags, law))
                for w in ways if len(w.points) > 1 and is_bridge_way(w.tags)]
+    spans = shapely.union_all(bridges)
+    shapely.prepare(spans)
     n = max(s.n for s in ground.shapes)
     new: list[Shape] = []
     near_paved, joined = [], set()
@@ -347,10 +351,14 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
     for (w, line), (s, z) in zip(roads, _low_network(
             [*roads, *beyond], decks, bridges, dem, law), strict=False):
         half = ribbon_half_width_m(w.tags, law)
-        beside = _beside(line, s, half, reach, paved, dem)
+        beside = _beside(line, s, half, reach, paved, dem, (pads, under), spans)
+        along = line.interpolate(s)
+        xy = shapely.get_coordinates(along)
+        over = np.full(len(s), -np.inf)
+        for k, j in near.query(along, predicate="intersects").T:
+            over[k] = max(over[k], float(np.ravel(his[j].at(xy[k:k + 1]))[0]) - z[k])
         up = np.nan_to_num(beside, nan=-np.inf) - z
-        for a, b in _low_runs(up, np.asarray(dem.z_many(*shapely.get_coordinates(
-                line.interpolate(s)).T), float), beside, storey_m(law)):
+        for a, b in _low_runs(up, np.asarray(dem.z_many(*xy.T), float), beside, storey_m(law)):
             run = shapely.ops.substring(line, s[a], s[b])
             strip = run.buffer(half, cap_style="flat")
             for k in under.query(strip, predicate="intersects"):
@@ -358,6 +366,8 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
                 if np.interp(line.project(mid), s, z) > pads[k].z[0] + ON_LEVEL_M:
                     strip = shapely.difference(strip, pads[k].polygon)
             for p in polygon_parts_with_area(shapely.difference(strip, taken), LEAST_M2):
+                if (over[shapely.dwithin(along, p, 2.0 * CELL_M)] >= storey_m(law)).any():
+                    continue
                 xy = shapely.get_coordinates(shapely.segmentize(p.exterior, 2.0 * CELL_M))[:-1]
                 at = shapely.line_locate_point(line, shapely.points(xy))
                 of = int(near.query_nearest(p)[0])
@@ -382,9 +392,14 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
         q.n for q in new if q.kind == "floor"})
 
 
-def _beside(line, s: np.ndarray, half: float, reach: float, paved, dem) -> np.ndarray:
+def _beside(line, s: np.ndarray, half: float, reach: float, paved, dem, ours, spans
+            ) -> np.ndarray:
     """The highest pavement within ``reach`` of the sides of the road ``line``
-    at each station ``s`` (nan: none), read off the survey."""
+    at each station ``s`` (nan: none), read off the survey; no higher than a
+    pad of ``ours`` (the pads, a tree of them) where one lies, nor under a
+    mapped bridge (``spans``) with one beside it: the survey shows what is over
+    them (MEASURED KPHX: the ramps over Terminal 4's road level, its pads 3 m
+    under the survey; a road between two of them stood 3 m over both)."""
     xy = shapely.get_coordinates(line.interpolate(s))
     on = shapely.get_coordinates(line.interpolate(np.minimum(s + CELL_M, line.length))
                                  ) - shapely.get_coordinates(line.interpolate(
@@ -393,6 +408,12 @@ def _beside(line, s: np.ndarray, half: float, reach: float, paved, dem) -> np.nd
     far = np.arange(half + CELL_M, half + reach + CELL_M, CELL_M)
     q = xy[:, None] + np.r_[far, -far][None, :, None] * out[:, None]
     z = np.asarray(dem.z_many(*q.reshape(-1, 2).T), float)
+    pads, tree = ours
+    at, k = tree.query(shapely.points(q.reshape(-1, 2)), predicate="within")
+    pad = np.full(len(z), np.inf)
+    np.minimum.at(pad, at, np.array([p.z[0] for p in pads])[k])
+    side = np.repeat(pad.reshape(-1, len(far)).min(axis=1), len(far))
+    z = np.minimum(z, np.where(shapely.contains_xy(spans, *q.reshape(-1, 2).T), side, pad))
     z[~shapely.contains_xy(paved, *q.reshape(-1, 2).T)] = -np.inf
     beside = z.reshape(len(s), -1).max(axis=1)
     return np.where(np.isfinite(beside), beside, np.nan)

@@ -370,6 +370,35 @@ def test_a_road_a_storey_under_the_pavement_keeps_its_level(tmp_path):
         ground, shapes=(pad,), added=frozenset({6})), Cut(105.0), law)
     either = [s.polygon for s in low.shapes if s.n in low.added]
     assert len(either) == 2 and all(p.intersection(pad.polygon).area < 1.0 for p in either)
+    # (pads of ours along its side, at the road: the apron the survey shows
+    # there is over them, and a bridge past a pad is no ground)
+    pad = Shape("pad", 7, 6, ((0, -14), (300, -14), (300, -4), (0, -4)), (100.0,) * 4)
+    level = _dc.replace(ground, shapes=(pad,), added=frozenset({6}))
+    assert not with_low_roads(ground, [way], [apron], level, Cut(105.0), law).added
+    pad = _dc.replace(pad, pts=((0, -14), (300, -14), (300, -8), (0, -8)))
+    level = _dc.replace(level, shapes=(pad,))
+    assert with_low_roads(ground, [way], [apron], level, Cut(105.0), law).added
+    span = New(id=2, tags={"highway": "service", "bridge": "yes"},
+               points=((0.0, -6.0), (300.0, -6.0)))
+    assert not with_low_roads(ground, [way, span], [apron], level, Cut(105.0), law).added
+
+
+@pytest.mark.parametrize(("up", "n"), [(5.0, 0), (1.0, 1)])
+def test_a_road_that_runs_on_onto_his_ground_a_storey_up_is_no_low_road(up, n):
+    """MEASURED KPHX: a ramp of his ends 7 m over a cut and goes on past it; the
+    survey between shows the cut, and the ramp's road was laid in it."""
+    from types import SimpleNamespace as New
+
+    from auto_patch_v2.law import Law
+    apron = New(outer=((0, -60), (300, -60), (300, -4), (0, -4)), holes=())
+    way = New(id=1, tags={"highway": "service"}, points=((0.0, 0.0), (300.0, 0.0)))
+
+    class Cut:
+        def z_many(self, e, n):
+            return np.where(np.abs(np.asarray(n, float)) < 4.0, 100.0, 105.0)
+    ground = his(_box(200, -5, 300, 5, 100.0 + up))
+    got = with_low_roads(ground, [way], [apron], ground, Cut(), Law.for_airport("KPHX"))
+    assert len(got.added) == n
 
 
 def test_under_a_bridge_or_a_deck_low_roads_are_one_network_read_from_the_open():

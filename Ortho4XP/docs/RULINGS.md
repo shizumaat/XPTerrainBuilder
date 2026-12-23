@@ -11914,3 +11914,9 @@ Owner (Noah), verbatim, 2026-12-23T13:40Z: "When we have an authors height map, 
 And 13:54Z, verbatim: "With the airside solved, and the complex anchored by the edges of models that touch airside, which includes walls, bridges, and buildings, then the underside map solves most of it, for bridges we solve the ends, then if the bridge has a support structure we cut based on that, if it’s only a deck then we already have the code to cut from each end down with an embankment and clear the ground across to the other side. Grading all the roads should solve most of the rest."
 
 RULE. (1) The file gives which levels exist and their differences, never an elevation. (2) Elevations come from the feasible routes and the airside solve. (3) What touches airside is then locked: pavement, bridge ends, objects, complexes. (4) After that we only carve covered ground, to the author's level or the underside map, by ONE path. (5) A road or rail stays within its grade through every pad and level it touches; a step in one is a failure.
+
+## 2026-12-23h — OWNER: THE JOINED GRADING RULES ARE APPROVED AND REPLACE THE DESIGN PART OF THE SEATING CONTRACT
+
+Master sent the one-page draft joining the rulings since 2026-11-01 and asked (13:52Z): "Should this page replace the design section of the seating contract?" Owner (Noah), verbatim, 2026-12-23T13:56Z: "Your simplified restated ruleset looks correct, 👍"
+
+RULE. `docs/SEATING-CONTRACT.md` holds the grading, seating, bridge, cut, wall, road and rail rules. Where an older ruling differs from that page, the page wins; the master writes a new ruling only for something the page does not cover.

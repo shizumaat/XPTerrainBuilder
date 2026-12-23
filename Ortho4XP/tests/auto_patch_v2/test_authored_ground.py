@@ -260,6 +260,35 @@ def test_a_pad_contact_decides_the_shift(patch, tmp_path):
     assert _zs(w, _faces(w, "object_floor:ag2.2"))[-1] == pytest.approx(104.0 + s, abs=0.001)
 
 
+def test_a_corrected_contact_and_his_floor_there_are_one_height(patch, tmp_path, monkeypatch):
+    """RULINGS 2026-12-23n: the apron meets the pad at the corrected height, and the
+    pad's own edge there with it; past the contact the pad keeps his level."""
+    from auto_patch_v2.constraints import authored_ground as own
+    was = own.shifts
+
+    def wrong(pm, law, airport):
+        got = was(pm, law, airport)
+        line = next(s for s in pm.authored_ground.of("contact") if s.structure == 2)
+        return dataclasses.replace(got, facts={**got.facts, "corrected": (
+            (2, tuple((*q, 0.5) for q in line.pts)),)})
+    monkeypatch.setattr(own, "shifts", wrong)
+    doc = document()
+    doc["features"].append(_feature("contact", 2, [[20.00045, 10.000750405, 102.0],
+                                                   [20.00085, 10.000750405, 102.0]],
+                                    meets="airside"))
+    w = build(tmp_path, patch, doc=doc, apt=_apt(APRON),
+              dem=lambda to_xy: Dem(box(to_xy, north=10.00074)))
+    s, line = w.pm.authored_shift[2], w.at("contact", 2).line
+    on = w.on(line, AIR)
+    assert on and all(z == pytest.approx(102.5 + s, abs=0.02) for z in on.values())
+    assert w.res.report["authored_ground"]["unmet"] == []
+    pad = next(q for q in w.airport.authored_ground.of("pad")
+               if q.structure == 2 and q.polygon.distance(line) < 0.6)
+    zs = _zs(w, _faces(w, f"object_floor:ag2.{pad.n}"))
+    assert zs[0] == pytest.approx(102.0 + s, abs=0.001) and zs[-1] == pytest.approx(
+        102.5 + s, abs=0.02)
+
+
 def test_an_airside_contact_on_road_pavement_is_a_road_contact(patch, tmp_path):
     """Master 2026-12-20: where the map has only road pavement, the floor's
     level is the road's fixed end and nothing is anchored; on no pavement at

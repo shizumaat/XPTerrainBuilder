@@ -4769,3 +4769,9 @@ CODE_MODULES["solve"] = tuple(sorted({*CODE_MODULES["solve"], *_mods("constraint
 CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
     "airport.entrance_front airport.hung_face airport.trench_objects "
     "model.deck_withheld planar.deck_airside planar.deck_takeover")}))
+# lanchor2 (2026-12-23): his floor is pinned at the height of his contact with aircraft
+# pavement (``constraints/object_floor`` reads ``constraints/water_deck``)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.constraints.object_floor" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
+            "constraints.geometry constraints.water_deck geom.exact")}))

@@ -31,9 +31,12 @@ __all__ = ["narrow_along", "wide_on_wrapping_page"]
 
 def narrow_along(face, slab, width_m: float, shared_m: float) -> bool:
     """True when ``face``, running ``shared_m`` along ``slab`` (a runway
-    ``width_m`` wide), is no deeper off it than the slab's half width.  Read
-    where it runs along it, within the slab's width: a narrow strip that goes
-    on round an infield is no deeper for that (KDFW ``pav1108``, 8 m)."""
+    ``width_m`` wide), is no deeper off it than the slab's half width, nor
+    wider than that on its own mean.  Read where it runs along it, within the
+    slab's width: a narrow strip that goes on round an infield is no deeper for
+    that (KDFW ``pav1108``, 8 m), and a strip welded to a deep page is."""
+    if 4.0 * face.area > width_m * face.length:
+        return False
     near = face.intersection(slab.buffer(width_m, join_style="mitre"))
     return near.area <= 0.5 * width_m * shared_m
 

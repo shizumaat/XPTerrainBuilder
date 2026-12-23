@@ -12,7 +12,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 RULES = load_rules()
-RW = NS(id="09/27")
+RW = NS(id="09/27", width_m=40.0)
 SLAB = box(0, -20, 1000, 20)
 EDGES = [(RW, SLAB, SLAB.exterior.buffer(RULES.cells.on_tol_m, cap_style="flat"))]
 STRIP = box(0, 20, 1000, 35)          # 15 m deep along 1,000 m: a ribbon

@@ -501,7 +501,7 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     for (kind, w, xy, on), t, u in zip(ways, np.split(tri, ends[:-1]), np.split(wt, ends[:-1]),
                                        strict=True):
         on = on & (t[:, 0] >= 0)
-        d = np.hypot(*np.diff(xy, axis=0).T)
+        d = exact.hypot_array(*np.diff(xy, axis=0).T)
         h, r, on_his = _holds(t, u, on, held, rank, ref.keys() - rank.keys())
         # (the slope the author built is no conflict: the way follows his ground)
         top = np.maximum(caps[kind], np.where(on_his[:-1] & on_his[1:], np.minimum(

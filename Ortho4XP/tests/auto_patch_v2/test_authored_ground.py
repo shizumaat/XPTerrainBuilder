@@ -850,7 +850,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
 @pytest.mark.parametrize("why, walled", [
     ("a storey down", 1.0), ("half a storey down", 0.0), ("a storey up", 1.0), ("his own", 0.0),
     ("a road over the edge", 0.6), ("a road under the building", 1.0),
-    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own, out of reach", 1.0)])
+    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own, out of reach", 1.0),
+    ("his own, out of reach, a road", 0.0), ("his own, out of reach, a road above", 0.7)])
 def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     """KPHX Terminal 4: its road-level pad shared the vertices of an apron
     6 m over it, and the ground sloped up inside the building."""
@@ -864,7 +865,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     z = FIELD + {"half a storey down": -1.5, "along a wall model": -1.5,
                  "a storey up": 5.0}.get(why, -5.0)
     s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), (z,) * 4)
-    tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {})}
+    tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {}),
+            **({"layer": "1"} if "above" in why else {})}
     way = OsmWay(-7, "airport_small_roads", ((20.0, 10.0), (60.0, 10.0)), False, tags)
     ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (z,) * 2, meets="airside")
@@ -894,7 +896,7 @@ def test_a_pad_of_ours_ends_at_the_wall_model_that_holds_the_upper_level(why, en
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Ground, Shape, StoodWall
-    from auto_patch_v2.planar.author_pads import up_to_walls
+    from auto_patch_v2.planar.author_pads import _up_to_walls
 
     def pad(n, box, z):
         return Shape("pad", 1, n, tuple(shapely.box(*box).exterior.coords[:-1]), (z,) * 4)
@@ -906,7 +908,7 @@ def test_a_pad_of_ours_ends_at_the_wall_model_that_holds_the_upper_level(why, en
     g = Ground("", "", "", shapes, {}, added=frozenset() if why == "his own" else frozenset({3}),
                stood=(StoodWall(((x, 0.0), (x, 30.0)), 1.0, 1),), outlines=())
     notes = []
-    got = [s for s in up_to_walls(g, dem, 0.5, notes).ground() if s.n != 4]
+    got = [s for s in _up_to_walls(g, dem, 0.5, notes).ground() if s.n != 4]
     if "middle" in why:         # (behind it is the side the pad ends nearer on)
         assert [s.polygon.bounds[0] for s in got] == [pytest.approx(7.5)]
     else:
@@ -1729,3 +1731,21 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
     paving = shapely.box(-10, -80, 50, -0.15).difference(pad.polygon)
     got = _abutments(g, paving, Law.for_airport(ICAO), [])
     assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
+
+
+@pytest.mark.parametrize("his, top, off", [(True, 95.0, False), (False, 95.0, True),
+                                           (False, 101.0, False)])
+def test_a_contact_holds_no_pavement_a_wall_parts_from_it(his, top, off):
+    """KPHX 33.43471,-112.00353: the apron over the wall is not at the road's
+    level; a deck over the wall's floor is met at its own."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.constraints.water_deck import _walled_off
+    from auto_patch_v2.geom.authored_ground import Shape
+    faces = {0: NS(role="apron", ref="pav1"),
+             1: NS(role="retaining_wall", ref="object_floor_wall:ag0.32#1"),
+             2: NS(role="object_pad", ref="object_floor:ag0.32")}
+    floor = Shape("floor", 0, 32, ((0, 0), (9, 0), (9, 9), (0, 9)), (94.7,) * 4)
+    pm = NS(faces=faces, authored_shift={0: 0.3}, authored_ground=NS(ground=lambda: (floor,)),
+            vertices={7: NS(xy=(9.0, 5.0), incident_faces=(0, 1, 2) if his else (0, 1))})
+    assert _walled_off(pm, 7, ((9.0, 4.0, top), (9.0, 6.0, top))) is off

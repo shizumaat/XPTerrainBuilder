@@ -93,7 +93,9 @@ class Pack:
                 if path[name] is None:
                     what = os.path.splitext(name)[1].lower()
                     self.unread[what] = self.unread.get(what, 0) + 1
-                    continue
+                    # (a row at a fixed height moves all the same)
+                    if what != ".obj" and t[0] != KIND_MSL:
+                        continue
                 n = by.setdefault((dsf, *t[0:1], *t[2:]), len(self.rows))
                 if n == len(self.rows):
                     lat, lon = float(t[3]), float(t[2])
@@ -109,7 +111,7 @@ class Pack:
                 self.rows[n][2].append(name)
         self.over, self.fixed = np.array(level, float), np.array(kind, bool)
         self.xy = np.array([a[:2] for a in self.at], float).reshape(-1, 2)
-        files = sorted({f for _d, _r, fs, *_ in self.rows for f in fs})
+        files = sorted({f for _d, _r, fs, *_ in self.rows for f in fs if path[f]})
         with WorkPool(_law, (law,), workers=workers) as pool:
             got = pool.map(_read, [path[f] for f in files], law,
                            chunk=8, what="authored ground: models", unit="files")

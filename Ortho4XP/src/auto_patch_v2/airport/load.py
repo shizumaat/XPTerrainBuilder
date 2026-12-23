@@ -874,9 +874,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             sel.root, texts, ground.at_ends(), to_xy,
             float(_pad.author_object_pad_m), dem, storey_m(law))
         ground = _undersides.with_pads(ground, areas, dem)
-        if not ground.stated:           # (where his models stand is where they are)
+        if not ground.stated:           # (where what he fixed the heights of stands)
             ground = _dc.replace(ground, outlines=tuple(
-                a.stands for a in areas if not a.stands.is_empty))
+                a.stands for a in areas if a.level is not None and not a.stands.is_empty))
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

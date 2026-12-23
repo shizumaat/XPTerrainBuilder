@@ -581,8 +581,12 @@ def stood_on(ground: Ground, models: "Models", survey, ways: _t.Iterable, law
         p = np.concatenate([np.zeros((0, 3)), *(q for q, _f in v)])
         at = shapely.get_coordinates(o.segmentize(STEP_M))
         ground_z = np.asarray(survey.z_many(*at.T), float) + off
-        if not len(p) or not (models.his(at) - ground_z >= storey).any() or (
-                p[:, 2].min() > np.nanmax(ground_z)):
+        if not len(p) or not (models.his(at) - ground_z >= storey).any():
+            continue
+        # (does any corner of it come down to the survey under his ground?)
+        p = p[p[:, 2] <= np.nanmax(ground_z) + level]
+        real = np.asarray(survey.z_many(*p[:, :2].T), float) + off
+        if not ((p[:, 2] <= real + level) & (models.his(p[:, :2]) - real >= storey)).any():
             continue
         t = np.concatenate([q[f] for q, f in v])
         room = shapely.box(*o.bounds)

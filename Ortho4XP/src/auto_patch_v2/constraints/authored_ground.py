@@ -518,7 +518,8 @@ def _dem(airport: Airport, xs, ys) -> np.ndarray:
 
 def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     """``(terrain fit, kept as delivered)``: :func:`_terrain`'s, but for a
-    structure that would move over a storey more than the rest do with no
+    structure that would move over a storey more than the rest do (the shift half of
+    his ground lies under: a count of structures follows how it was cut) with no
     second witness (contract C2): its edge agrees with itself on it, or the
     nearest structure whose edge does agree moves within a storey of it (the
     survey under the whole quarter lies off his; MEASURED KPHX, whose west is
@@ -532,9 +533,11 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     land = {s.structure for s in g.ground()}
     if not land or g.outlines is None:
         return {k: m for k, (m, _s) in fit.items()}, []
-    rest = float(np.median([fit[k][0] for k in sorted(land)]))
     agree = float(law.tables.emit.terrace.pad_terrace_floor_m)
     of = {k: shapely.union_all([s.polygon for s in g.ground() if s.structure == k]) for k in land}
+    by = sorted(land, key=lambda k: (fit[k][0], k))
+    size = np.cumsum([of[k].area for k in by])
+    rest = fit[by[int(np.searchsorted(size, size[-1] / 2.0))]][0]
     sure = [k for k in sorted(land) if fit[k][1] <= agree]
     tree = shapely.STRtree([of[k] for k in sure])
 

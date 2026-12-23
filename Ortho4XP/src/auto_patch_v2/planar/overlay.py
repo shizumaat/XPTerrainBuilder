@@ -41,7 +41,7 @@ from ..law.tables import (authority_rank, chord_cap_m, input_quantum_m, is_rigid
 from ..airport.wall_sides import band_setbacks
 from ..model.airport import Airport
 from ..model.registries import Registries
-from ..model.wall_reach import is_wall_fill_ref
+from ..model.wall_reach import WALL_FLUSH_MARK, is_wall_fill_ref
 from .chords import abeam_stations, densify, densify_within, ring_lines, stations
 from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
@@ -1136,7 +1136,7 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
     # station from a toe vertex 13 m out, 0.63 m under the plate)
     order = sorted((i for i, (_p, r) in enumerate(faces)
                     if r.source == "zone" and not is_wall_fill_ref(r.ref)
-                    and not is_stack_apron_ref(r.ref)),
+                    and WALL_FLUSH_MARK not in r.ref and not is_stack_apron_ref(r.ref)),
                    key=lambda i: faces[i][0].area)
 
     def _thawed(poly) -> bool:

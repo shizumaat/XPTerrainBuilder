@@ -837,11 +837,13 @@ def test_pavement_no_aircraft_reaches_after_the_cut_is_groundside(why):
     assert [c.side for c in zone_cells(cells, field, law)] == [side[c.ref] for c in cells]
 
 
-@pytest.mark.parametrize("gap, up, walled", [
-    (0.0, 9.0, True), (0.3, 9.0, True), (0.3, 0.0, False), (1.5, 9.0, False)])
-def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
+@pytest.mark.parametrize("gap, up, walled, model", [
+    (0.0, 9.0, True, False), (0.3, 9.0, True, False), (0.3, 0.0, False, False),
+    (1.5, 9.0, False, False), (0.0, 9.0, True, True)])
+def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
     """KMRY: a terrace stood 25 m over a pad 0.3 m from its edge, the map put
-    both on one vertex, and the pad drew 18 m high there."""
+    both on one vertex, and the pad drew 18 m high there.  Where a wall of his
+    stands on the higher's edge the band is under it (KPHX, 44th St)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Shape
@@ -850,13 +852,16 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
     def face(n, x0, x1, z):
         s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=()), [
-        face(1, 0.0, 20.0, 1.0),
-                                                             face(2, 20.0 + gap, 30.0, 1.0 + up)],
+    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=(), retaining=[
+        N(poly=shapely.box(20.0, 0.0, 22.0, 20.0))] * model), [
+            face(1, 0.0, 20.0, 1.0), face(2, 20.0 + gap, 30.0, 1.0 + up)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
+    if model:
+        assert high.bounds == pytest.approx((20.0, 0.0, 21.0, 20.0))
+        low, high = high, low
     assert high.is_empty and low.is_empty is not walled
     if walled:
-        assert low.area == pytest.approx(20.0, abs=1.5) and low.bounds[0] > 18.5
+        assert low.area == pytest.approx(20.0, abs=1.5) and (model or low.bounds[0] > 18.5)
 
 
 @pytest.mark.parametrize("why, walled", [
@@ -1047,7 +1052,7 @@ def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
         s = Shape("pad", n, n, ((x, y), (x + 20.0, y), (x + 20.0, y + 20.0), (x, y + 20.0)),
                   (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=()),
+    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=(), retaining=()),
                        [face(1, 0.0, 0.0, 1.0), face(2, 20.12, 20.0, 6.0)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
     assert high.is_empty and low.contains(shapely.Point(19.5, 19.5)) and low.area < 2.0

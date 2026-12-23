@@ -6,7 +6,8 @@ place because neither layer may read the other's."""
 from __future__ import annotations
 
 __all__ = ["BEHIND_SHARE", "wall_reach_m", "wall_smear_m", "WALL_SLOPE_REF_PREFIX",
-           "is_wall_slope_ref", "FILL_SLOT_M", "WALL_FILL_MARK", "is_wall_fill_ref",
+           "is_wall_slope_ref", "FILL_SLOT_M", "WALL_FILL_MARK", "WALL_FLUSH_MARK",
+           "is_wall_fill_ref",
            "wall_slot", "ON_GROUND"]
 
 #: the face ref of a wall-slope piece (``planar/wall_slope``, #1661):
@@ -51,6 +52,9 @@ def is_wall_slope_ref(ref: str) -> bool:
 #: the mark of a wall's FILL piece in its wall-slope ref (#1600):
 #: ``adjacent_ground:wall:<resource>#fill<k>``
 WALL_FILL_MARK = "#fill"
+#: ... and in a strip's whose wall is read by the ground beside it (:data:`ON_GROUND`): as
+#: wide as that ground stops short of the wall, however narrow
+WALL_FLUSH_MARK = "#flush"
 
 
 def is_wall_fill_ref(ref: str) -> bool:

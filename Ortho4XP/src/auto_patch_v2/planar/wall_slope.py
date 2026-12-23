@@ -45,8 +45,8 @@ from shapely.ops import substring
 
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
 from ..geom.parts import densified_parts
-from ..model.wall_reach import (FILL_SLOT_M, ON_GROUND, WALL_FILL_MARK, WALL_SLOPE_REF_PREFIX,
-                                is_wall_slope_ref)
+from ..model.wall_reach import (FILL_SLOT_M, ON_GROUND, WALL_FILL_MARK, WALL_FLUSH_MARK,
+                                WALL_SLOPE_REF_PREFIX, is_wall_slope_ref)
 
 __all__ = ["wall_slopes", "slope_sides", "SLOPE_VERTEX_M"]
 
@@ -103,7 +103,8 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
                                  for g in zones] + [
         g.buffer(cut_m, join_style="mitre", mitre_limit=2.0)
         for g in apart if g is not None and not g.is_empty and id(g) not in welded])
-    live = [(w, fixed_difference(band, w.poly), flush if w.low_side == ON_GROUND else held, "#")
+    live = [(w, fixed_difference(band, w.poly), *(
+        (flush, WALL_FLUSH_MARK) if w.low_side == ON_GROUND else (held, "#")))
             for w, band in live] \
         + [(w, f, held_fill, WALL_FILL_MARK) for w, f in fills]
     out: list[tuple[str, _t.Any]] = []

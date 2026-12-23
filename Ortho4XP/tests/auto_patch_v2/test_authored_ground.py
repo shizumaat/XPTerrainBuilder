@@ -938,7 +938,8 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
             return np.full(np.shape(x), 16.0)
         if case == "stands":
             return np.full(np.shape(x), 10.0)
-        return 13.0 + (1.0 if "nothing" in why else 3.0) * np.clip((np.asarray(x) - 40.0) / 6.0, -1.0, 1.0)
+        half = 1.0 if "nothing" in why else 3.0
+        return 13.0 + half * np.clip((np.asarray(x) - 40.0) / 6.0, -1.0, 1.0)
 
     def flat(z):
         return lambda p: np.full(len(np.atleast_2d(p)), z)
@@ -961,7 +962,8 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
     walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5)
     (got, m, _xy, top, high, low), = rows
     assert (got, top) == (case, 16.0) and m == pytest.approx(60.0)
-    assert (high, low) == (pytest.approx(hi), pytest.approx(lo, abs=2.0 if 'nothing' in why else 0.0))
+    assert high == pytest.approx(hi)
+    assert low == pytest.approx(12.0 if "nothing" in why else lo)
     assert len(walls) == ("airside" in case)
     for w in walls:
         assert (w.upper_face.centroid.x > w.lower_face.centroid.x) == (w.height_m > 0)
@@ -983,7 +985,8 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
                stood=(WallComponent((shapely.box(27.5, -1.0, 28.5, 31.0),), 6.0, "w", 0,
                                     top_y=6.0, seat_z=10.0),), outlines=())
     ap = N(dem=N(z_many=lambda x, y: np.full(np.shape(x), 10.0 if "level" in why else 16.0)),
-           osm_ways=(), taxi_nodes={}, taxi_edges=(), authored_ground=g, frame=N(transformers=lambda: (None, lambda x, y: (x, y))))
+           osm_ways=(), taxi_nodes={}, taxi_edges=(), authored_ground=g,
+           frame=N(transformers=lambda: (None, lambda x, y: (x, y))))
     notes = []
     got = _at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)
     assert [q.polygon.bounds[2] for q in got.ground()] == [pytest.approx(east)]

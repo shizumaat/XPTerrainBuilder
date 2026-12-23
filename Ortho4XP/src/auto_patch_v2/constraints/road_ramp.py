@@ -567,7 +567,7 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     strips and voids); ``None`` for every other wall's vertex."""
     import shapely
     from ..model.wall_reach import is_wall_slope_ref
-    from .wall_zone import carried
+    from .wall_zone import TOP_FACE_M, carried
     if not any(w.low_side == ON_GROUND for w in held):
         return lambda v, src: None
     ends = sorted({(min(p), max(p)) for f in planar.faces.values()
@@ -577,7 +577,16 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
                    if p[0] in xy and p[1] in xy and p[0] != p[1]})
     edges = shapely.STRtree(shapely.linestrings([[xy[a], xy[b]] for a, b in ends]))
     reach = max(w.reach for w in held)
-    return lambda v, src: carried(v, xy[v], walls, ends, edges, reach, src)
+
+    def row(v: int, src: Source) -> "Linear | None":
+        # (from inside its strip: a vertex snapped onto a thin wall is on both sides)
+        f = planar.faces[next(iter(planar.vertices[v].incident_faces))]
+        strip = shapely.make_valid(shapely.Polygon([
+            planar.vertices[u].xy for u in planar.ring_vertices(f.ring)]))
+        near = strip.intersection(shapely.Point(xy[v]).buffer(TOP_FACE_M))
+        p = xy[v] if near.is_empty else near.representative_point().coords[0]
+        return carried(v, p, walls, ends, edges, reach, src)
+    return row
 
 
 def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple]

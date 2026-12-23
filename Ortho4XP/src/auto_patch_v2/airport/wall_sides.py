@@ -329,9 +329,9 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
 
     Each side is read by the first of ``ground`` met straight out of its face
     (the airside, the author's level or a model's underside, a road or rail),
-    else the survey past the smear; where the survey rises over the
-    airside at the foot and nobody states that side it goes to the wall's own top.  The HIGHER side is the upper one,
-    whichever the airside is on.  The stretch HOLDS GROUND where the sides
+    else the survey past the smear; where that rises over the airside
+    at the foot, the ground up there goes to the wall's own top.  The HIGHER
+    side is the upper one, whichever the airside is on.  The stretch HOLDS GROUND where the sides
     are more than ``level`` apart and that ground fills more of the face than
     stands free over it; else it stands on level ground: no step, no cut.  One
     with more of it under level ground than over it is ``undecided`` (its height

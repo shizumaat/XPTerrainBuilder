@@ -47,9 +47,10 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     level is the nearer to its own.  Each stretch is counted by its case, and the
     ones nothing beside them decides are listed by place."""
     own = unary_union([s.polygon for s in g.ground()])
-    road = unary_union([ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport, law)]
-                       + [ln.buffer(0.5 * float(law.tables.emit.road_profile.lane_width_m))
-                          for _w, ln in road_ways(airport.osm_ways, load_rules().osm_roads.railways)])
+    lane = float(law.tables.emit.road_profile.lane_width_m)
+    rails = road_ways(airport.osm_ways, load_rules().osm_roads.railways)
+    road = unary_union([ln.buffer(half, cap_style="flat") for ln, half in (
+        *low_roads(airport, law), *((ln, 0.5 * lane) for _w, ln in rails))])
     ground = [SideGround("author", s.polygon, s.at, s.n in g.added) for s in g.ground()] + [
         SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
         SideGround("road", p) for p in polygon_parts_with_area(road.difference(own))]

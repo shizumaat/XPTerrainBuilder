@@ -251,6 +251,7 @@ def _hop(ref: PlanarMap, g, plan, cap) -> _t.Callable[[int], "tuple[int, float, 
     (an apron with no centreline is on no route of the graph); ``None``:
     none.  Such a line stays on one part of ``plan``: only that part's
     vertices are tried, nearest first."""
+    from .geometry import chord_samples_hit
     parts = shapely.get_parts(plan)
     tree = shapely.STRtree(parts)
     shapely.prepare(plan)
@@ -272,8 +273,10 @@ def _hop(ref: PlanarMap, g, plan, cap) -> _t.Callable[[int], "tuple[int, float, 
         order = mine[np.argsort(d, kind="stable")]
         lo, hi = 0, 64
         while lo < len(order):
-            ways = shapely.linestrings([[at.coords[0], tuple(c)] for c in xy[order[lo:hi]]])
-            if (seen := np.flatnonzero(shapely.covers(plan, ways))).size:
+            to = xy[order[lo:hi]]
+            ways = np.stack([np.broadcast_to((at.x, at.y), to.shape), to], axis=1)
+            live = np.flatnonzero(chord_samples_hit(plan, ways))
+            if (seen := live[shapely.covers(plan, shapely.linestrings(ways[live]))]).size:
                 w = order[lo + seen[0]]
                 far = hypot(float(xy[w, 0] - at.x), float(xy[w, 1] - at.y))
                 return int(ids[w]), far, top * far

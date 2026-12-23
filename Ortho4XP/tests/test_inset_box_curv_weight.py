@@ -79,12 +79,17 @@ def test_weight_scales_with_the_inset_class():
     assert MESH.inset_box_curv_weight(90.0) == 1.0     # never loosens
 
 
+def test_no_inset_is_denser_than_the_airport_rule(built):
+    weights = built(_tile(), BOUNDARY, [(BOX, 0.5, "KXXX_lidar50cm.tif")])
+    assert weights.max() == 4.0                    # curvature_tol / apt_curv_tol
+
+
 def test_one_metre_inset_box_is_covered_beyond_the_airport_rectangle(built):
     tile = _tile()
     weights = built(tile, BOUNDARY, [(BOX, 1.0, "KXXX_usgs3dep.tif")])
     rows = slice(round((1 - 0.253) * 1000), round((1 - 0.189) * 1000) + 1)
     columns = slice(100, 162 + 1)
-    assert (weights[rows, columns] == 30.0).all()
+    assert (weights[rows, columns] == 4.0).all()
     # ... the whole box, which the legacy rectangle does not reach ...
     legacy = _legacy_map(tile, BOUNDARY)
     assert (legacy[rows, columns] == 1.0).any()
@@ -125,9 +130,20 @@ def test_box_is_clipped_to_the_tile():
     weights = numpy.ones((1001, 1001), dtype=numpy.float32)
     raised = MESH.apply_inset_box_curv_weights(
         tile, weights, [((-107.02, 38.99, -106.99, 39.01), 1.0)])
-    assert raised == 11 * 11 and (weights[-11:, :11] == 30.0).all()
+    assert raised == 11 * 11 and (weights[-11:, :11] == 4.0).all()
     assert MESH.apply_inset_box_curv_weights(
         tile, weights, [((-105.5, 39.2, -105.4, 39.3), 1.0)]) == 0
+
+
+def test_the_airport_keeps_its_weight_over_coarse_ground(built, monkeypatch):
+    # An airstrip with no inset on a grid another airport's inset raised.
+    monkeypatch.setattr(MESH.DATA_POSTING, "_ring_regions", lambda _tile: [])
+    tile = _tile(working_grid_factor=3, dem=types.SimpleNamespace(
+        y0=-0.01, y1=1.01, nydem=11017))
+    weights = built(tile, BOUNDARY, [])
+    legacy = _legacy_map(tile, BOUNDARY)
+    assert (weights[legacy == 4.0] == 4.0).all()
+    assert weights[legacy == 1.0] == pytest.approx(1.0 / 3.0)
 
 
 # ── the instrument ────────────────────────────────────────────────────

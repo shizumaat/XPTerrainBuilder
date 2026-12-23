@@ -506,11 +506,12 @@ def hairline_preflight(poly_file, tile):
 # held to the inset's own class by the same ratio:
 #
 #     inset_box_curv_tol = curvature_tol * resolution_m / 30 m
-#     weight             = 30 m / resolution_m          (never below 1)
+#     weight             = 30 m / resolution_m          (never below 1,
+#                          never past the airport rule's own weight)
 #
 # i.e. the sag the base class is allowed on an edge shrinks with the
 # posting: at the default curvature_tol 2.0 a 30 m surface may sag 30 m
-# on a 120 m edge, a 1 m lidar inset 1 m.  1 m -> weight 30, 5 m -> 6,
+# on a 120 m edge, a 1 m lidar inset 1 m.  1 m -> 30 (capped), 5 m -> 6,
 # 10 m -> 3, and a 30 m (or coarser) inset -> 1: NOTHING changes, so a
 # tile with no inset finer than the base class keeps today's weight map
 # byte for byte.  The extent is the box the inset raster DELIVERS (never
@@ -554,13 +555,17 @@ def apply_inset_box_curv_weights(tile, weight_array, inset_boxes):
     """Raise ``weight_array`` over each ``(box, resolution_m, ...)`` of
     ``inset_boxes`` (``box`` = ``(west, south, east, north)``, EPSG:4326)
     to :func:`inset_box_curv_weight` where that is tighter than what the
-    cell already holds.  Returns the number of cells raised."""
+    cell already holds, never past the airport rule's own weight
+    (``curvature_tol / apt_curv_tol``): a 50 cm inset otherwise asked 15x
+    that over the whole box and X-Plane took minutes to load the airport
+    (LPPT, issue 2473).  Returns the number of cells raised."""
+    ceiling = tile.curvature_tol / tile.apt_curv_tol
     raised = 0
     for entry in inset_boxes:
         (box, resolution_m) = (entry[0], entry[1])
         if not resolution_m or resolution_m <= 0:
             continue
-        weight = inset_box_curv_weight(resolution_m)
+        weight = min(inset_box_curv_weight(resolution_m), ceiling)
         if weight <= 1.0:
             continue
         raised += _raise_box_curv_weight(tile, weight_array, box, weight)
@@ -613,7 +618,80 @@ def _apply_hold_curv_weights(tile, weight_array):
     return raised
 
 
+def _apply_coast_curv_weights(tile, weight_array):
+    """Raise ``weight_array`` within ``coast_curv_ext`` km of the mapped
+    coastline to the coast rule's weight."""
+    if tile.coast_curv_tol == tile.curvature_tol:
+        return
+    UI.vprint(
+        1,
+        "-> Modifying curv_tol weight map according to coastline location.",
+    )
+    sea_layer = OSM.OSM_layer()
+    custom_coastline = FNAMES.custom_coastline(tile.lat, tile.lon)
+    custom_coastline_dir = FNAMES.custom_coastline_dir(tile.lat, tile.lon)
+    if os.path.isfile(custom_coastline):
+        UI.vprint(1, "    * User defined custom coastline data detected.")
+        sea_layer.update_dicosm(
+            custom_coastline, input_tags=None, target_tags=None
+        )
+    elif os.path.isdir(custom_coastline_dir):
+        UI.vprint(
+            1,
+            "    * User defined custom coastline data detected ",
+            "(multiple files).",
+        )
+        for osm_file in os.listdir(custom_coastline_dir):
+            UI.vprint(2, "      ", osm_file)
+            sea_layer.update_dicosm(
+                os.path.join(custom_coastline_dir, osm_file),
+                input_tags=None,
+                target_tags=None,
+            )
+            sea_layer.write_to_file(custom_coastline)
+    else:
+        queries = ['way["natural"="coastline"]']
+        tags_of_interest = []
+        if not OSM.OSM_queries_to_OSM_layer(
+            queries,
+            sea_layer,
+            tile.lat,
+            tile.lon,
+            tags_of_interest,
+            cached_suffix="coastline",
+        ):
+            return
+    for nodeid in sea_layer.dicosmn:
+        (lonp, latp) = [float(x) for x in sea_layer.dicosmn[nodeid]]
+        if (
+            lonp < tile.lon
+            or lonp > tile.lon + 1
+            or latp < tile.lat
+            or latp > tile.lat + 1
+        ):
+            continue
+        x_shift = 1000 * tile.coast_curv_ext * GEO.m_to_lon(tile.lat)
+        y_shift = tile.coast_curv_ext / (111.12)
+        colmin = max(round((lonp - tile.lon - x_shift) * 1000), 0)
+        colmax = min(round((lonp - tile.lon + x_shift) * 1000), 1000)
+        rowmax = min(round((tile.lat + 1 - latp + y_shift) * 1000), 1000)
+        rowmin = max(round((tile.lat + 1 - latp - y_shift) * 1000), 0)
+        weight_array[
+            rowmin : rowmax + 1, colmin : colmax + 1
+        ] = numpy.maximum(
+            weight_array[rowmin : rowmax + 1, colmin : colmax + 1],
+            tile.curvature_tol / tile.coast_curv_tol,
+        )
+
+
 def build_curv_tol_weight_map(tile, weight_array):
+    """Fill ``weight_array`` (all ones) with the tile's curv_tol weights:
+    the ground's own (coastline, then the posting its data carries), then
+    what an airport raises over it (its rectangle, its inset box, the
+    held plans), which the data's posting never lowers: the finest detail
+    stays at the airport."""
+    _apply_coast_curv_weights(tile, weight_array)
+    DATA_POSTING.apply_data_posting_weights(tile, weight_array)
     if tile.apt_curv_tol != tile.curvature_tol and tile.apt_curv_tol > 0:
         UI.vprint(
             1, "-> Modifying curv_tol weight map according to runway locations."
@@ -639,9 +717,9 @@ def build_curv_tol_weight_map(tile, weight_array):
             colmax = min(round((xmax + x_shift) * 1000), 1000)
             rowmax = min(round(((1 - ymin) + y_shift) * 1000), 1000)
             rowmin = max(round(((1 - ymax) - y_shift) * 1000), 0)
-            weight_array[rowmin : rowmax + 1, colmin : colmax + 1] = (
-                tile.curvature_tol / tile.apt_curv_tol
-            )
+            cells = weight_array[rowmin : rowmax + 1, colmin : colmax + 1]
+            numpy.maximum(cells, tile.curvature_tol / tile.apt_curv_tol,
+                          out=cells)
         # The inset boxes ride the SAME owner switch as the airport rule
         # (apt_curv_tol == curvature_tol or 0 turns airport density off).
         try:
@@ -657,67 +735,6 @@ def build_curv_tol_weight_map(tile, weight_array):
                 "elevation inset boxes (%d cells)." % raised
             )
     _apply_hold_curv_weights(tile, weight_array)
-    if tile.coast_curv_tol != tile.curvature_tol:
-        UI.vprint(
-            1,
-            "-> Modifying curv_tol weight map according to coastline location.",
-        )
-        sea_layer = OSM.OSM_layer()
-        custom_coastline = FNAMES.custom_coastline(tile.lat, tile.lon)
-        custom_coastline_dir = FNAMES.custom_coastline_dir(tile.lat, tile.lon)
-        if os.path.isfile(custom_coastline):
-            UI.vprint(1, "    * User defined custom coastline data detected.")
-            sea_layer.update_dicosm(
-                custom_coastline, input_tags=None, target_tags=None
-            )
-        elif os.path.isdir(custom_coastline_dir):
-            UI.vprint(
-                1,
-                "    * User defined custom coastline data detected ",
-                "(multiple files).",
-            )
-            for osm_file in os.listdir(custom_coastline_dir):
-                UI.vprint(2, "      ", osm_file)
-                sea_layer.update_dicosm(
-                    os.path.join(custom_coastline_dir, osm_file),
-                    input_tags=None,
-                    target_tags=None,
-                )
-                sea_layer.write_to_file(custom_coastline)
-        else:
-            queries = ['way["natural"="coastline"]']
-            tags_of_interest = []
-            if not OSM.OSM_queries_to_OSM_layer(
-                queries,
-                sea_layer,
-                tile.lat,
-                tile.lon,
-                tags_of_interest,
-                cached_suffix="coastline",
-            ):
-                return 0
-        for nodeid in sea_layer.dicosmn:
-            (lonp, latp) = [float(x) for x in sea_layer.dicosmn[nodeid]]
-            if (
-                lonp < tile.lon
-                or lonp > tile.lon + 1
-                or latp < tile.lat
-                or latp > tile.lat + 1
-            ):
-                continue
-            x_shift = 1000 * tile.coast_curv_ext * GEO.m_to_lon(tile.lat)
-            y_shift = tile.coast_curv_ext / (111.12)
-            colmin = max(round((lonp - tile.lon - x_shift) * 1000), 0)
-            colmax = min(round((lonp - tile.lon + x_shift) * 1000), 1000)
-            rowmax = min(round((tile.lat + 1 - latp + y_shift) * 1000), 1000)
-            rowmin = max(round((tile.lat + 1 - latp - y_shift) * 1000), 0)
-            weight_array[
-                rowmin : rowmax + 1, colmin : colmax + 1
-            ] = numpy.maximum(
-                weight_array[rowmin : rowmax + 1, colmin : colmax + 1],
-                tile.curvature_tol / tile.coast_curv_tol,
-            )
-        del sea_layer
     # It could be of interest to write the weight file as a png for user
     # editing from PIL import Image
     # Image.fromarray((weight_array!=1).astype(numpy.uint8)*255).save(
@@ -2889,7 +2906,6 @@ def build_mesh(tile):
 
     weight_array = numpy.ones((1001, 1001), dtype=numpy.float32)
     build_curv_tol_weight_map(tile, weight_array)
-    DATA_POSTING.apply_data_posting_weights(tile, weight_array)
     weight_array.tofile(weight_file)
     del weight_array
 

@@ -14,20 +14,30 @@ base-only mountains reads 0.082 at 3.43 m, 0.024 at 10.29 m and 0.0056 at
 no new data.  On a triangle-bound tile that budget is taken from the
 places the fine data is.
 
-THE RULE: when a layer raises the working grid past the factor the tile
-would have had without it (the HISTORIC factor: airport insets alone),
-each 0.001 degree weight cell is multiplied by
-``grid posting / max(grid posting, min(historic posting, finest data))``
+THE RULE: whatever raised the working grid past the base raster's own
+posting (an airport inset, the coastline band, a tile-wide level), each
+0.001 degree weight cell is multiplied by
+``grid posting / max(grid posting, min(base posting, finest data))``
 -- the curvature it would have read at the posting its data honestly
-carries, never more than the historic grid gave.  Cells under data at
-least as fine as the grid keep their weight (1); a tile whose grid is
-its historic grid is untouched, byte for byte.
+carries.  Cells under data at least as fine as the grid keep their weight
+(1); a tile whose grid was never raised is untouched, byte for byte.  An
+approach ring counts at its own class over its whole reach, whatever
+source answered its cells: the detail an approach shows is the ring's.
+
+Until 2026-12-23 a grid raised by airport insets ALONE was exempt, so one
+airport made its whole tile read base ground three times as sharp:
++45-109 (KBIL) laid 2.1 M of its 4.1 M triangles more than 20 km from any
+airport, at 445 per km2 against 264 to 296 inside the approach rings.
 """
 
 from __future__ import annotations
 
-import numpy
+import pickle
 
+import numpy
+import shapely
+
+import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 
 #: The weight map Triangle4XP reads is 1001 x 1001 cells per tile.
@@ -48,10 +58,11 @@ def box_cell_slices(tile, box):
     return (slice(rowmin, rowmax + 1), slice(colmin, colmax + 1))
 
 
-def finer_data_boxes(tile):
-    """``[(box, posting_m)]`` of the layers the working raster carries
-    above the base: the tile-wide overlay or coastline band (each member
-    raster) and the airport insets.  Disk-state driven, like the bake."""
+def _finer_data_boxes(tile):
+    """``[(box, posting_m)]`` of the box-shaped layers the working raster
+    carries above the base: the tile-wide overlay or coastline band (each
+    member raster) and the airport insets.  Disk-state driven, like the
+    bake."""
     import O4_Airport_Elevation_Insets as INSETS
     import O4_Elevation_Level as ELEVATION_LEVEL
     import O4_Layer_Shore_Fill as SHORE_FILL
@@ -60,61 +71,71 @@ def finer_data_boxes(tile):
     plan = ELEVATION_LEVEL.resolve_tile_overlay_plan(tile)
     if plan and plan.get("path"):
         boxes.extend(SHORE_FILL.raster_members(plan["path"]))
-    try:
-        boxes.extend((box, resolution_m) for (box, resolution_m, _path)
-                     in INSETS.baked_inset_boxes(tile))
-    except Exception as error:                             # pragma: no cover
-        UI.vprint(1, "   WARNING: inset boxes unreadable for the data"
-                  " posting weights:", str(error))
+    boxes.extend((box, resolution_m) for (box, resolution_m, _path)
+                 in INSETS.baked_inset_boxes(tile))
     return boxes
 
 
-def _posting_multiplier(tile, grid_factor, historic_factor, boxes):
-    """The ``WEIGHT_CELLS``-square multiplier of the module rule, or
-    ``None`` when the grid is not finer than the historic grid."""
+def _ring_regions(tile):
+    """``[(region, posting_m)]`` of the approach rings: each ring's reach
+    around the airports with an inset, at the ring's own class."""
     import O4_Elevation_Level as ELEVATION_LEVEL
+    import O4_File_Names as FNAMES
+    from shapely import wkt
 
-    if grid_factor <= historic_factor:
-        return None
-    grid_m = ELEVATION_LEVEL.grid_posting_metres(grid_factor)
-    historic_m = ELEVATION_LEVEL.grid_posting_metres(historic_factor)
-    posting = numpy.full((WEIGHT_CELLS, WEIGHT_CELLS), historic_m,
+    with open(FNAMES.apt_file(tile), "rb") as handle:
+        dico_airports = pickle.load(handle)
+    plan = ELEVATION_LEVEL.resolve_approach_ring_plan(tile, dico_airports)
+    if plan is None:
+        return []
+    return [(wkt.loads(plan["regions"]["R%d" % index]), rung.resolution_m)
+            for (index, rung)
+            in enumerate(ELEVATION_LEVEL.approach_rung_ladder(), start=1)]
+
+
+def _posting_multiplier(tile, grid_m, base_m, boxes, regions=()):
+    """The ``WEIGHT_CELLS``-square multiplier of the module rule."""
+    posting = numpy.full((WEIGHT_CELLS, WEIGHT_CELLS), base_m,
                          dtype=numpy.float32)
     for (box, posting_m) in boxes:
-        if not posting_m or posting_m >= historic_m:
-            continue
         cells = box_cell_slices(tile, box)
-        if cells is None:
+        if posting_m and cells is not None:
+            numpy.minimum(posting[cells], numpy.float32(posting_m),
+                          out=posting[cells])
+    for (region, posting_m) in regions:
+        if posting_m >= base_m or region.is_empty:
             continue
-        numpy.minimum(posting[cells], numpy.float32(posting_m),
-                      out=posting[cells])
+        (lon, lat) = numpy.meshgrid(
+            tile.lon + numpy.arange(WEIGHT_CELLS) / 1000,
+            tile.lat + 1 - numpy.arange(WEIGHT_CELLS) / 1000)
+        inside = shapely.contains_xy(region, lon, lat)
+        posting[inside] = numpy.minimum(posting[inside],
+                                        numpy.float32(posting_m))
     return (numpy.float32(grid_m)
             / numpy.maximum(posting, numpy.float32(grid_m)))
 
 
 def apply_data_posting_weights(tile, weight_array):
     """Multiply ``weight_array`` by :func:`_posting_multiplier` for the
-    tile's working grid (``tile.working_grid_factor`` /
-    ``tile.historic_working_grid_factor``, set by the densification).
-    Returns the number of cells lowered; never raises."""
-    grid_factor = int(getattr(tile, "working_grid_factor", 1) or 1)
-    historic_factor = getattr(tile, "historic_working_grid_factor", None)
-    if historic_factor is None or grid_factor <= int(historic_factor):
+    tile's working grid (``tile.working_grid_factor``, set by the
+    densification).  Returns the number of cells lowered; never raises."""
+    factor = int(getattr(tile, "working_grid_factor", 1) or 1)
+    if factor <= 1:
         return 0
     try:
+        grid_m = (tile.dem.y1 - tile.dem.y0) / (
+            tile.dem.nydem - 1) * GEO.lat_to_m
         multiplier = _posting_multiplier(
-            tile, grid_factor, int(historic_factor), finer_data_boxes(tile))
+            tile, grid_m, grid_m * factor, _finer_data_boxes(tile),
+            _ring_regions(tile))
     except Exception as error:
         UI.vprint(1, "   WARNING: data posting weights skipped:", str(error))
-        return 0
-    if multiplier is None:
         return 0
     lowered = int((multiplier < 1).sum())
     weight_array *= multiplier
     UI.vprint(
-        1, "-> Modifying curv_tol weight map by data posting: the 1/%d"
-        " arc-second grid reads base-only ground at its historic 1/%d"
-        " arc-second curvature (%d cells, x%.2f)." % (
-            grid_factor, int(historic_factor), lowered,
-            float(multiplier.min())))
+        1, "-> Modifying curv_tol weight map by data posting: the %.1f m grid"
+        " reads ground whose data is coarser at that data's own posting"
+        " (%d cells, down to x%.2f)." % (
+            grid_m, lowered, float(multiplier.min())))
     return lowered

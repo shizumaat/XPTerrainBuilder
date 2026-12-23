@@ -335,11 +335,15 @@ class _Cuts(_t.NamedTuple):
 
 
 def _authored_cuts(airport: Airport, classification: Classification, law: Law, objects, orep,
-                   ) -> _Cuts:
+                   mapped: "_Cuts | None" = None) -> _Cuts:
     """The ground of a pack that ships it (``airport/authored_ground``, owner
     2026-12-20): the file's floors, pads, walls and decks, and no bridge,
-    tunnel, cut or basin of our own."""
+    tunnel, cut or basin of our own.  A pack that ships none states no tunnel
+    nor cut either: there those the map shows (``mapped``) stay ours, and his
+    models' ground is off them."""
     sstats = StructureStats()
+    if mapped is not None:
+        airport, classification, sstats = mapped.airport, mapped.classification, mapped.sstats
     airport = _dc.replace(airport, authored_ground=at_objects(
         airport, classification.cells, law, sstats.object_floors))
     airport = _dc.replace(airport, authored_ground=joined_contacts(
@@ -350,6 +354,9 @@ def _authored_cuts(airport: Airport, classification: Classification, law: Law, o
         print(f"[{airport.icao}] authored ground: {n}")
     airport = _dc.replace(airport, authored_ground=_dc.replace(
         airport.authored_ground, notes=tuple(sstats.object_floors)))
+    if mapped is not None:
+        return mapped._replace(airport=airport, classification=classification, objects=objects,
+                               floors=(*mapped.floors, *floors), walled=(*mapped.walled, *walled))
     return _Cuts(airport, classification, objects, floors=floors, walled=walled, sstats=sstats,
                  bstats=BasinStats(objects=orep), tstats=TunnelObjectStats(),
                  dstats=DoorStats(), rstats=SunkenRoadStats(), wstats=WallCorridorStats(),
@@ -491,7 +498,9 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
         # refuses our decks (``deck_takeover.decide_crossings``)
         decks, gen_notes = decide_crossings(
             decks, takes, objects, cache, classification, airport, law,
-            [c.footprint for c in corridors] + [f.footprint for f in floors], deck_notes,
+            [c.footprint for c in corridors] + [f.footprint for f in floors]
+            + ([s.polygon for s in airport.authored_ground.limits()]
+               if airport.authored_ground is not None else []), deck_notes,
             covered=roads_under([b for t in takes for b in t.bridges], airport, law))
         deck_notes = [*deck_notes, *gen_notes]
         # owner 2026-11-21T07:36Z: what the decision hid leaves every pass
@@ -741,10 +750,13 @@ def build(airport: Airport, classification: Classification, law: Law,
         objects_out[:] = [objects, cache]
     read_s = _time.perf_counter() - t0
     laps.lap("objects")
-    cuts = (_authored_cuts(airport, classification, law, objects, orep)
-            if getattr(airport, "authored_ground", None) is not None
-            else _pack_cuts(airport, classification, law, objects, cache, orep, laps, read_s,
-                            rim_diagnostics))
+    his = getattr(airport, "authored_ground", None)
+    cuts = None
+    if his is None or not his.stated:
+        cuts = _pack_cuts(airport, classification, law, objects, cache, orep, laps, read_s,
+                          rim_diagnostics)
+    if his is not None:
+        cuts = _authored_cuts(airport, classification, law, objects, orep, cuts)
     (airport, classification, objects, tunnels, basins, floors, decks, held_back,
      bridges, storeys, level_b, channels, overpasses, free, bridge_stacks, walled, wcuts,
      survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats) = cuts

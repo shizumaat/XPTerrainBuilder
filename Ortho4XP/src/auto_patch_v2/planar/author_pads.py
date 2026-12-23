@@ -110,6 +110,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
             law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
+    # (nor is a cut of ours his: a pack that states no ground leaves the map's to us)
+    cut = [p for c, (_r, p) in zip(cells, polys, strict=True) if c.kind == "structure"]
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     # his ramps and roads run on over the apron: there the pavement is ours,
     # but at his standing objects (owner RULINGS 2026-12-21d)
@@ -117,7 +119,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     near = unary_union(g.outlines).buffer(
         float(law.tables.structures.building_pad.author_object_pad_m), quad_segs=4)
     paved = unary_union(aircraft_pavement(airport, cells, law, plan.intersection(near))[0])
-    g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union(
+    g = _dc.replace(g, ours=unary_union([runway, *cut, paved.difference(unary_union(
         [near, *(s.polygon for s in g.ground() if s.n in g.added)]))]))
     # (areas only: with none of his ground kept the union has no boundary at all)
     own = shapely.MultiPolygon(polygon_parts_with_area(

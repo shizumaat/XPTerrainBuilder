@@ -744,7 +744,8 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     """What the sidecar and the report carry (``None`` without the file): the
     shifts, the thresholds moved (``moves``), every airside contact vertex
     the solved surface ``z`` leaves more than the format's step off its moved
-    height (``unmet``: where, how far), the same at the road contacts
+    height (``unmet``: where, how far; ``tile_seam`` on a tile's edge, whose own
+    height comes before every other), the same at the road contacts
     (``road_unmet``), the airside contacts our map has only a road or
     groundside pavement at (``airside_contacts_on_road``: road contacts, the
     floor's own level their fixed end), those with no pavement at all
@@ -770,7 +771,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     out: dict = {"file": g.sha256, "converter": g.converter,
                  "shifts": {str(k): s for k, s in sorted(of.items())},
                  "threshold_moves": [list(m) for m in moves],
-                 "unmet": [], "road_unmet": [], "airside_contacts_on_road": [],
+                 "unmet": [], "tile_seam": [], "road_unmet": [], "airside_contacts_on_road": [],
                  "contacts_no_pavement": [], "road_contacts_no_road": [],
                  "authored_portal_no_deck": [], "on_runway": [],
                  "notes": list(g.notes), "storey_m": storey_m(law)}
@@ -799,13 +800,14 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
                           strict=True):
             off = float(z[v]) - float(top)
             if abs(off) > STEP_M:
-                out["unmet" if air else "road_unmet"].append(
+                out["road_unmet" if not air else "tile_seam" if v in pm.seam_vertices
+                    else "unmet"].append(
                     [at[0], *ll(*pm.vertices[v].xy), round(off, 3)])
     for q in g.of("portal"):
         if not decks.covers(q.line):
             mid = q.line.interpolate(0.5, normalized=True)
             out["authored_portal_no_deck"].append([f"{q.structure}.{q.n}", *ll(mid.x, mid.y)])
-    for k in ("unmet", "road_unmet"):
+    for k in ("unmet", "tile_seam", "road_unmet"):
         out[k].sort(key=lambda r: -abs(r[3]))
     out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
     out["pads"] = [{**{k: v for k, v in p.items() if k not in ("n", "xy")},
@@ -965,6 +967,9 @@ def lines(rec: dict) -> list[str]:
     out += [f"authored ground: structure {k}: {len(rows)} place(s) where the pavement does not "
            f"meet it, worst {rows[0][3]:+.2f} m at {rows[0][1]:.6f},{rows[0][2]:.6f}"
             for k, rows in worst.items()]
+    out += [f"authored ground: contact {name} lies on the tile edge, which keeps its own height, "
+            f"{off:+.2f} m off, at {lat:.6f},{lon:.6f}"
+            for name, lat, lon, off in rec.get("tile_seam", ())]
     return out + [f"authored ground: {name} lies under a runway: {m2:.0f} m2 at {lat:.6f},{lon:.6f}"
                   + (f", worst {dz:+.2f} m from the file" if dz is not None else "")
                   + "; the runway keeps its own law there"

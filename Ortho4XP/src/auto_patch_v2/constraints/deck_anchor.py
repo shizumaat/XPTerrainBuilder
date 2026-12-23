@@ -528,10 +528,10 @@ def deck_anchor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]
     the runway's own end pin and the tile seam's there.  A pin leaves the problem
     before the solve, as a threshold's does: nothing prices it."""
     from .runway_profile import threshold_pins
-    from .seams import seam_pin_z
     ans = [a for a in getattr(planar, "deck_anchors", ()) or () if a.pinned]
-    ends = {**threshold_pins(planar, law, airport), **seam_pin_z(planar, law, airport)
-            } if any(a.absolute for a in ans) else {}
+    ends = {*threshold_pins(planar, law, airport), *(
+        v for v in planar.seam_vertices if planar.vertices[v].dem_z is not None)
+            } if any(a.absolute for a in ans) else ()
     rows: list[Row] = []
     for a in ans:
         src = Source(GEN, YIELD_RULING if a.yielding else RULING,

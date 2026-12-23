@@ -91,6 +91,7 @@ from __future__ import annotations
 
 import typing as _t
 
+from ..geom.item_memo import ItemMemo
 from ..law import Law
 from ..law.tables import is_rigid_role, role_cap, role_preferred_cap, snap_margin_m
 from ..model.airport import Airport
@@ -218,6 +219,24 @@ def tiered_rows(fid: int, ref: str, hard: float | None, preferred: float | None,
                 generator: str = GEN) -> _Tier:
     """A face's tiered-row minter (module docstring)."""
     return _Tier(fid, ref, hard, preferred, generator)
+
+
+#: per face content, which of its chords stay inside it (:func:`_inside`)
+_INSIDE = ItemMemo("apron.chords_inside")
+
+
+def _inside(rings: _t.Sequence, tol: float, segs: _t.Sequence) -> bytes:
+    """One byte per chord of ``segs``: does it stay inside the face of
+    ``rings`` (the outer ring, then its holes)?"""
+    cover = face_cover(rings[0], rings[1:], tol)
+    # the MIDPOINT screen first (one vectorised predicate, no LineString
+    # built): a chord whose midpoint misses the cover is not covered by it, so
+    # the full predicate runs on the survivors only
+    kept = bytearray(len(segs))
+    live = [i for i, hit in enumerate(chord_midpoints_hit(cover, segs)) if hit]
+    for i, ok in zip(live, chords_covered(cover, [segs[i] for i in live]), strict=True):
+        kept[i] = ok
+    return bytes(kept)
 
 
 def apron_within_shape(planar: PlanarMap, law: Law, airport: Airport
@@ -361,23 +380,14 @@ def apron_within_shape(planar: PlanarMap, law: Law, airport: Airport
         n_pref += tier.k
         if not chords:
             continue
-        cover = face_cover(vw.face_ring_xy(f.id),
-                           [[vw.xy[v] for v in h] for h in vw.holes[f.id]], tol)
-        segs = [(vw.xy[c[0]], vw.xy[c[1]]) for c in chords]
-        # the MIDPOINT screen first (one vectorised predicate, no
-        # LineString built): a chord whose midpoint misses the cover is
-        # not covered by it, so the full predicate runs on the survivors
-        # only and the rejected pairs mint nothing
-        hit = chord_midpoints_hit(cover, segs)
-        live = [i for i in range(len(chords)) if hit[i]]
-        inside = chords_covered(cover, [segs[i] for i in live])
-        kept = set()
-        for i, ok in zip(live, inside):
-            if ok:
-                kept.add(i)
+        # (which pairs are chords, and in what order, is the rings' and the two
+        # lengths' alone: the target channels ask twice what the rows ask again)
+        rings = tuple(tuple(vw.xy[v] for v in r) for r in cyc)
+        kept = _INSIDE.get((rings, tol, gate, min_d), lambda: _inside(
+            rings, tol, [(vw.xy[c[0]], vw.xy[c[1]]) for c in chords]))
         n_row = tier.n_rows
         for i, c in enumerate(chords):
-            if i in kept:
+            if kept[i]:
                 rows.extend(tier.mint(c))
             else:
                 outside += 1

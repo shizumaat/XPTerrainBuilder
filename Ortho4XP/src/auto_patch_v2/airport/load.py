@@ -862,7 +862,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         areas = _undersides.undersides_of(
             sel.root, texts, ground.at_ends(), to_xy,
             float(_pad.author_object_pad_m))
-        ground = _undersides.with_pads(ground, areas, dem)
+        ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models,
+                                   _netpages.taxi_lines(taxi_nodes, taxi_edges), law)
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

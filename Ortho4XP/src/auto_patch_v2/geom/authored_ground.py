@@ -478,6 +478,10 @@ class Ground:
     added: frozenset = frozenset()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()
+    #: the ends of the bridges he drew as models that a taxiway runs over: a line
+    #: each at the deck's height, the deck on its ``low`` side
+    #: (``airport/authored_ground.bridged``)
+    bridge_ends: tuple[Shape, ...] = ()
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None

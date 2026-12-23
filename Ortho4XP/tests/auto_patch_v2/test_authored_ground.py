@@ -850,7 +850,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
 @pytest.mark.parametrize("why, walled", [
     ("a storey down", 1.0), ("half a storey down", 0.0), ("a storey up", 1.0), ("his own", 0.0),
     ("a road over the edge", 0.6), ("a road under the building", 1.0),
-    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own, out of reach", 1.0)])
+    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own, out of reach", 1.0),
+    ("his own, out of reach, a road", 0.0), ("his own, out of reach, a road above", 0.7)])
 def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     """KPHX Terminal 4: its road-level pad shared the vertices of an apron
     6 m over it, and the ground sloped up inside the building."""
@@ -864,7 +865,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     z = FIELD + {"half a storey down": -1.5, "along a wall model": -1.5,
                  "a storey up": 5.0}.get(why, -5.0)
     s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), (z,) * 4)
-    tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {})}
+    tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {}),
+            **({"layer": "1"} if "above" in why else {})}
     way = OsmWay(-7, "airport_small_roads", ((20.0, 10.0), (60.0, 10.0)), False, tags)
     ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (z,) * 2, meets="airside")

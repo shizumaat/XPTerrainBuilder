@@ -11888,3 +11888,9 @@ RULE. An upright face of any model with different ground levels on its two sides
 Owner (Noah), verbatim, 2026-12-23T05:19Z: "When you ask for clarification, often the answer is to look at the satellite imagery and/or google 3D map view to identify what is happening at a particular location. Given the authors models, height map, and those two things, I think we should be able to get things 99% accurate."
 
 RULE. A site question goes to the models, the height map and the imagery first; the owner is asked only what those leave open. Imagery is for understanding a place by eye, never an input of the build.
+
+## 2026-12-23d — OWNER: NO AREA IS SOLVED ALONE; EVERY AIRSIDE EDGE OF THE SET COMPLEX IS AN ANCHOR LIKE A RUNWAY THRESHOLD, AND EVERY TOUCH POINT IS SMOOTH (restates 2026-12-20a/b; with 2026-12-23a)
+
+Owner (Noah), verbatim, 2026-12-23T13:10Z: "We have had working bridges weeks ago, did you use that, or try to rewrite a new system? I don’t think any area can be solved in isolation, the whole network must be solved, that’s why we defined “anchors” and that that at KPHX for example the whole central complex is set, then all its north and south edges are treated like runway thresholds and the airside solve grades everything in between so every airside touch point should be smooth."
+
+RULE. The connected complex is set first. Then every airside edge of it, bridge ends included, is a fixed height in ONE airside solve with the runway thresholds. No bridge and no site is seated by itself. Master's reading, not the owner's words: an edge no legal grade reaches changes the complex's level, then the thresholds (2026-12-20a), and is otherwise a named fault; it never becomes a wall where no real wall stands.

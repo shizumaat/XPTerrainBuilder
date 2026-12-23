@@ -49,7 +49,7 @@ from ..model.deck_ends import way_of_ref
 from ..model.grade_separation import RoadCrossing, road_key
 from ..model.planar import OSM_RIBBON_FEEDS, PlanarMap
 
-__all__ = ["road_crossings"]
+__all__ = ["mapped_level", "road_crossings"]
 
 #: the survey reads this far along a road past the other's edge (m)
 _READ_M = 20.0
@@ -62,7 +62,7 @@ _ALONG_COS = 0.8
 _ALONG_SHARE = 0.75
 
 
-def _level(tags: _t.Mapping[str, str], law: Law) -> int:
+def mapped_level(tags: _t.Mapping[str, str], law: Law) -> int:
     """The way's mapped level: its ``layer``, else +1 for a bridge, -1 for
     a bore, 0."""
     try:
@@ -141,7 +141,7 @@ def _twin_level(line: LineString, p: Point, mapped, dedup: float, law: Law) -> i
             continue
         e = _direction(wl, p)
         if abs(d[0] * e[0] + d[1] * e[1]) >= _ALONG_COS:
-            return _level(w.tags or {}, law)
+            return mapped_level(w.tags or {}, law)
     return 0
 
 
@@ -215,8 +215,8 @@ def _witness(a, b, p: Point, mapped, dedup: float, lane: float, clear: float,
              survey: bool, airport, law: Law) -> str:
     """What says one of ``a`` / ``b`` (``(key, line, tags)``) passes over
     the other at ``p`` ("" for nothing: at grade)."""
-    za = _level(a[2], law) if a[2] else _twin_level(a[1], p, mapped, dedup, law)
-    zb = _level(b[2], law) if b[2] else _twin_level(b[1], p, mapped, dedup, law)
+    za = mapped_level(a[2], law) if a[2] else _twin_level(a[1], p, mapped, dedup, law)
+    zb = mapped_level(b[2], law) if b[2] else _twin_level(b[1], p, mapped, dedup, law)
     if za != zb:
         return f"mapped levels {za} / {zb}"
     if not survey:
@@ -245,7 +245,7 @@ def road_crossings(pm: PlanarMap, airport, law: Law
         and inset_class.lidar_credible(airport, law)
     mapped = [(w, LineString(w.points)) for w in getattr(airport, "osm_ways", ()) or ()
               if len(w.points) >= 2 and (w.tags or {}).get("highway")
-              and _level(w.tags or {}, law) != 0]
+              and mapped_level(w.tags or {}, law) != 0]
     ltree = STRtree([ln[1] for ln in lines])
     found: dict[tuple[str, str], RoadCrossing] = {}
     for i, a in enumerate(lines):

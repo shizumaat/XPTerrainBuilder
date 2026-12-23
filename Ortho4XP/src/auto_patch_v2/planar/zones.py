@@ -119,7 +119,10 @@ def shore_region(cells: tuple[Cell, ...], dem, sea_only: bool = True):
             return hit[1]
     land = unary_union([Polygon(c.ring, c.holes) for c in cells])
     try:
-        w = fn(land.buffer(500.0).bounds)
+        # (its outer rings reach as far as it does; the holes of a whole
+        # airport cost GEOS 40 s here, KPHX)
+        rings = shapely.polygons(shapely.get_exterior_ring(shapely.get_parts(land)))
+        w = fn(tuple(shapely.total_bounds(shapely.buffer(rings, 500.0, quad_segs=16)).tolist()))
     except Exception:                                   # pragma: no cover
         return None
     if w is not None and not w.is_empty:

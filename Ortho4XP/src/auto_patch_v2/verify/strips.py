@@ -47,6 +47,7 @@ v1 ``_check_strip_longitudinal_grade`` / ``_check_strip_arc_rate`` /
 """
 from __future__ import annotations
 
+import functools
 import math
 import typing as _t
 
@@ -1108,9 +1109,15 @@ def road_cap_geometry(points_ll, to_m, law):
     emitted vertex reads inside.  ``None`` when the patch publishes none."""
     if not points_ll:
         return None
-    r = float(law.tables.emit.identity.min_distinct_spacing_m)
-    got = shapely.union_all(shapely.buffer(shapely.points(
-        [to_m(float(a), float(b)) for a, b in points_ll]), r, quad_segs=16))
+    return _grown(tuple(to_m(float(a), float(b)) for a, b in points_ll),
+                  float(law.tables.emit.identity.min_distinct_spacing_m))
+
+
+@functools.lru_cache(maxsize=4)
+def _grown(points, r: float):
+    """The points grown by ``r``, prepared: every end law of a census asks
+    for the same ones."""
+    got = shapely.union_all(shapely.buffer(shapely.points(points), r, quad_segs=16))
     shapely.prepare(got)                # (read once per vertex)
     return got
 

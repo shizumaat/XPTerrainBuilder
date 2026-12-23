@@ -381,6 +381,8 @@ def _renode_counts(before, after, air) -> dict:
     if air is None or air.is_empty:
         return {"renode_deleted": 0, "renode_minted": 0}
 
+    shapely.prepare(air)
+
     def _on_air(cs):
         if not cs:
             return set()

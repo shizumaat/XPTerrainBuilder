@@ -36,7 +36,7 @@ __all__ = [
     "rect_ring", "point_in_ring", "point_in_rect_ring", "project_to_chain",
     "chains_within", "rows_outside", "pairs_outside", "chords_outside",
     "TransectShape", "TransectAxis", "Transect", "walk_transects",
-    "face_cover", "chords_covered", "chord_midpoints_hit",
+    "face_cover", "chords_covered", "chord_midpoints_hit", "chord_samples_hit",
 ]
 
 
@@ -76,6 +76,22 @@ def face_cover(ring: _t.Sequence[XY], holes: _t.Sequence[_t.Sequence[XY]],
 _SAMPLES = (0.5, 0.125, 0.25, 0.375, 0.625, 0.75, 0.875)
 
 
+def chord_samples_hit(poly, seg):
+    """Which chords of ``seg`` (``(n, 2, 2)``) have every sample point
+    (:data:`_SAMPLES`) on the PREPARED ``poly``: a chord that misses one is
+    not covered by it."""
+    import numpy as np
+    import shapely
+    a, d = seg[:, 0, :], seg[:, 1, :] - seg[:, 0, :]
+    live = np.ones(len(seg), dtype=bool)
+    for fr in _SAMPLES:
+        k = np.flatnonzero(live)
+        if not k.size:
+            break
+        live[k] = shapely.intersects_xy(poly, a[k, 0] + fr * d[k, 0], a[k, 1] + fr * d[k, 1])
+    return live
+
+
 def chords_covered(poly, segments: _t.Sequence[tuple[XY, XY]]) -> list[bool]:
     """Which of ``segments`` (``((x0, y0), (x1, y1))`` each, or the same as
     one ``(n, 2, 2)`` array) ``poly`` covers; every chord when ``poly`` is
@@ -105,15 +121,8 @@ def chords_covered(poly, segments: _t.Sequence[tuple[XY, XY]]) -> list[bool]:
     import shapely
     seg = np.asarray(segments, float)
     shapely.prepare(poly)
-    a, d = seg[:, 0, :], seg[:, 1, :] - seg[:, 0, :]
-    live = np.ones(len(seg), dtype=bool)
-    for fr in _SAMPLES:
-        k = np.flatnonzero(live)
-        if not k.size:
-            break
-        live[k] = shapely.intersects_xy(poly, a[k, 0] + fr * d[k, 0], a[k, 1] + fr * d[k, 1])
     out = np.zeros(len(seg), dtype=bool)
-    k = np.flatnonzero(live)
+    k = np.flatnonzero(chord_samples_hit(poly, seg))
     if k.size:
         lines = shapely.linestrings(seg[k])
         rim = poly.boundary

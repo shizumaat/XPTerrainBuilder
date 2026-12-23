@@ -298,10 +298,6 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
         f"{sum(a <= v < b for v in size)} by {t}" for a, b, t in (
             (0.0, 0.3, "under 0.3 m"), (0.3, 1.0, "0.3 to 1 m"), (1.0, 3.0, "1 to 3 m"),
             (3.0, float("inf"), "3 m or more"))))
-    for k, n, ends, share, room in got.facts["bends"]:
-        say(f"[{airport.icao}]   link {k} ({n} model(s)) bends between groups {ends}: at most "
-            f"{100.0 * share:.0f} % of what it may; " + ", ".join(
-                f"{i} and {j} {d:+.2f} of {m:.2f} m" for i, j, m, d in room))
     kept = [k for k in got.facts["as_delivered"] if k[0] in land]
     if got.facts["as_delivered"]:
         ll = airport.frame.transformers()[1]

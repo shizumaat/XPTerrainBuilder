@@ -23,9 +23,8 @@ from __future__ import annotations
 
 import typing as _t
 
+import numpy as np
 import shapely
-from shapely.geometry import Point
-from shapely.prepared import prep
 
 from ..airport.user_roles import source_of
 from ..classify.evidence import polygon_parts
@@ -93,11 +92,12 @@ def wide_bodies(pm: PlanarMap, law: Law, hand: _t.Container[str] = ()) -> list[W
         _dilated(b, half, grid), whole, grid_size=grid), grid)
         for b in lobes if b.area > least], grid_size=grid)
     vs = sorted({v for f in pages for v in face_vertex_set(pm, f)})
-    pts = [Point(pm.vertices[v].xy) for v in vs]
+    xy = np.array([pm.vertices[v].xy for v in vs], float).reshape(-1, 2)
     out = []
     for body in polygon_parts(wide):
-        near = prep(body.buffer(tol))
-        on = tuple(v for v, p in zip(vs, pts, strict=True) if near.contains(p))
+        near = body.buffer(tol)
+        shapely.prepare(near)
+        on = tuple(vs[i] for i in np.flatnonzero(shapely.contains_xy(near, xy)))
         if body.area > least and len(on) > 1:
             out.append(WideBody(body, on))
     return out

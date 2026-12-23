@@ -15,10 +15,10 @@ import shapely
 
 from ..geom.authored_ground import Ground, Placed, StoodWall
 from ..geom.place_matrix import anchor_at, place
+from ..geom.union_find import find_root
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from ..model.wall_reach import wall_smear_m
 from . import outline_nodes as _on
-from .contact import _UnionFind
 from .dsf_rows import placement_rows
 from .line_object import is_line_shaped
 from .obj8 import parse_obj8, resolve_resource, solid_components, stand_in
@@ -179,10 +179,10 @@ def largest(lo: np.ndarray, hi: np.ndarray) -> tuple[float, float]:
     i, j = shapely.STRtree(shapely.box(lo[:, 0] - e, lo[:, 2] - e, hi[:, 0] + e, hi[:, 2] + e)
                            ).query(shapely.box(lo[:, 0], lo[:, 2], hi[:, 0], hi[:, 2]))
     ok = (i < j) & (lo[i, 1] <= hi[j, 1] + e) & (lo[j, 1] <= hi[i, 1] + e)
-    one = _UnionFind(len(lo))
+    one = list(range(len(lo)))
     for a, b in zip(i[ok].tolist(), j[ok].tolist(), strict=True):
-        one.union(a, b)
-    of = np.unique([one.find(k) for k in range(len(lo))], return_inverse=True)[1].ravel()
+        one[find_root(one, a)] = find_root(one, b)
+    of = np.unique([find_root(one, k) for k in range(len(lo))], return_inverse=True)[1].ravel()
     low, top = np.full((of.max() + 1, 3), np.inf), np.full((of.max() + 1, 3), -np.inf)
     np.minimum.at(low, of, lo)
     np.maximum.at(top, of, hi)

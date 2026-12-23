@@ -563,13 +563,14 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
             dz[1:][~shapely.contains_xy(beyond, *at[1:].reshape(-1, 2).T).reshape(
                 len(ring), -1)] = 0.0
             return np.take_along_axis(dz, abs(dz).argmax(0)[None], 0)[0]
+        # (of a lot a taxiway comes down on, the sides alone)
         runs = [(q, dz) for at, off in (
                     (behind, rim_m), (edge.difference(behind), storey_m(law)))
-                if low or s.n in g.added
                 for ln in _lines(at.difference(open_))
                 for q, dz in _higher_runs(ln, rise, off, 2.0 * band)
-                if low or off == rim_m or (s.n in g.roads if dz > 0 else len(down.query(
-                    q.buffer(past_m).difference(p), predicate="intersects")))]
+                if s.n not in g.added and g.on_road(s, shapely.get_coordinates(q)) or
+                s.n in g.added and (off == rim_m or (s.n in g.roads if dz > 0 else len(down.query(
+                    q.buffer(past_m).difference(p), predicate="intersects"))))]
         for run, dz in runs:
             wall(i, run, dz)
         # (his own floor meets the pavement where he drew it, in its reach)

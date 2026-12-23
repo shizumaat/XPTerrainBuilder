@@ -891,7 +891,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why else (), stood=(
               StoodWall(((40.0, 0.0), (40.0, 8.0)), 0.5, 1),) * ("model" in why),
-          on_road=lambda _s: "ramp" in why, of=lambda *k: of.get(k[0], []))
+          on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []))
     plans, notes = [(s, 0, s.polygon)], []
     void, = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
         ap, g, plans, shapely.box(40.0, -10.0, 90.0, 30.0), law, 1.0, notes, lambda *p: p))
@@ -972,7 +972,7 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), on_road=lambda _s: False, stood=tuple(StoodWall(
+    g = N(added={3}, roads=(), outlines=(), on_road=lambda _s, _e=None: False, stood=tuple(StoodWall(
         ((40.0, a), (40.0, b)), 0.5, 1) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []))
     void, = _storey_edges(N(dem=Dem(), osm_ways=()), g, [(s, 0, s.polygon)],

@@ -23,7 +23,7 @@ from ..airport.water_deck import MIN_WATER_SHARE, land_reader, water_share
 from ..geom.parts import line_parts
 from .cell_knife import knife_cells
 
-__all__ = ["MARK", "cut_water_decks", "keep_off", "lines_off"]
+__all__ = ["MARK", "cut_water_decks", "lines_off"]
 
 #: the evidence mark of a cut cell (``overlay._ridges_off_cuts``: the runway
 #: ridge is trimmed there)
@@ -34,7 +34,7 @@ _RUNWAY = ("runway", "runway_crossing")
 _MIN_LINE_M = 2.0
 
 
-def keep_off(classification, decks: _t.Sequence):
+def _keep_off(classification, decks: _t.Sequence):
     """``classification`` with every deck's plan a keep-out (the zones stop
     at it)."""
     if not decks or classification is None:
@@ -81,7 +81,7 @@ def cut_water_decks(classification, airport, law) -> tuple[_t.Any, list[str]]:
     # a runway in two pieces is one runway: each keeps its id
     cells = [_dc.replace(c, ref=c.ref.split("#")[0]) if c.role in _RUNWAY and c.evidence.get(MARK)
              else c for c in cells]
-    out = keep_off(_dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines)), decks)
+    out = _keep_off(_dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines)), decks)
     return out, [f"{d.object_id} ({d.resource}): a deck over water, no ground under its "
                  f"{p.area:,.0f} m2 plan" for d, p in zip(decks, plans, strict=True)] + [
         f"{n} cell(s) cut under {len(decks)} deck(s) over water, {n_wet} piece(s) left over "

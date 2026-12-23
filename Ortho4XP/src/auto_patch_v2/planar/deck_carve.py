@@ -507,7 +507,8 @@ def _path_cells(p: CarvePath, decks_by_id, law, airport, owner: str = "") -> tup
         nx, ny = -uy, ux
         depth = max([0.0] + [g - float(z[k]) for g in (r[k], *side[2 * k:2 * k + 2]) if g == g])
         # (beside the ground a pack ships the ramp ends where its way meets it)
-        if (depth if shipped is None else r[k] - float(z[k])) > 0.05 or any(a - 4.0 <= sk <= b + 4.0 for a, b, _z in st):
+        if (depth if shipped is None else r[k] - float(z[k])) > 0.05 or any(
+                a - 4.0 <= sk <= b + 4.0 for a, b, _z in st):
             idx.append(k)
         w = depth / bank + 1.0
         left.append((x + nx * (hi + w), y + ny * (hi + w)))

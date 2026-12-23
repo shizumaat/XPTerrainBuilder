@@ -173,8 +173,8 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
                  law_clearance: float) -> tuple[set[int], list[Row]]:
     """The vertices airside pavement keeps at a pack's authored ground, and the
     floors a pad of ours sets the apron's.  Kept: those inside a deck the file
-    states, where the pavement is the deck's top; and those off his standing objects, where a ramp of his that runs along the apron meets the
-    apron's own surface (owner RULINGS 2026-12-21d: beyond them the pavement is
+    states, where the pavement is the deck's top; and those off his standing
+    objects, where a ramp of his that runs along the apron meets the apron's own surface (owner RULINGS 2026-12-21d: beyond them the pavement is
     ours), or where all of his that meets it is a road's, a cut's or a bank's
     (``Ground.on_road``: his road comes to the apron, never the other way).  A pad
     of ours under models of his at no stated height (``Ground.added``) holds the apron

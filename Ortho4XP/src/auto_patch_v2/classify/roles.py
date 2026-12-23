@@ -107,9 +107,9 @@ from ..model.planar import (  # 30e (6): the ribbon ref; §52, §53
     is_late_ref, is_osm_ribbon_ref, pad_base_ref)
 from .airside_edge import airside_edge_flip
 from .apt_shoulder import mint_apt_shoulders, taxiway_entrances
-from .blast_pad import blast_pad_end
+from .blast_pad import PAGE_PIECE_KEY, blast_pad_end, pads_of, wide_parts
 from .end_pad import end_pad_split, taxi_reaches_end, widened
-from .wrap_page import wide_on_wrapping_page
+from .wrap_page import narrow_along, wide_on_wrapping_page
 from .gap_stands import holds_stand as _holds_startup   # the one 1300-containment read
 from .gap_stands import startup_tree
 from ..model.helipad import helipad_rings
@@ -385,6 +385,24 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
             _ends.update(end_area_lengths(airport, law))
         rw = next(r for r in airport.runways if r.id == bp[0])
         return _ends.get(rw.id, (0.0, 0.0))[0 if rw.ends[0].name == bp[1] else 1]
+
+    def _blast_pad(face: Polygon, bp: tuple[str, str]) -> None:
+        """``face`` past runway end ``bp``: no cell, or the end's turn pad."""
+        # #2286: at an end no taxiway reaches, within its end area
+        # it is a turn pad, the runway's
+        rw = next(r for r in airport.runways if r.id == bp[0])
+        turn = not taxi_reaches_end(rw, bp[1], [c.line for c in ev.taxi_chains])
+        pads, rest = end_pad_split(face, rw, bp[1], _end_len(bp) if turn else 0.0,
+                                   rules.cells.min_area_m2,
+                                   turn and widened(face, rw, rules.cells.on_tol_m))
+        shoulders.extend((p, rw, 0.0, _ref_for(p, pav_tree, ev)) for p in pads)
+        stats["end_pads"] = stats.get("end_pads", 0) + len(pads)
+        if rest:
+            stats["blast_pads"] = stats.get("blast_pads", 0) + 1
+            notes.append(f"blast pad past {bp[0]} end {bp[1]}: "
+                         f"{sum(q.area for q in rest):.0f} m2 follows the DEM (#1332)")
+
+    taxiways = unary_union([f for f in faces if _touching(f, taxi_tree, taxi_parts, rules)])
     stats["apron_necks"] = 0
     qi = 0
     while qi < len(queue):
@@ -392,23 +410,25 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         qi += 1
         # #1332 (owner 2026-11-04): pavement past a runway end with no
         # declared overrun is a blast pad that follows the DEM — no cell
-        if not neck_ev and not _touching(face, taxi_tree, taxi_parts, rules) \
-                and not _touching(face, truck_tree, truck_parts, rules):
-            bp = blast_pad_end(face, airport.runways, law, rules.cells.on_tol_m)
+        if not neck_ev and not _touching(face, taxi_tree, taxi_parts, rules):
+            bp = None if _touching(face, truck_tree, truck_parts, rules) else \
+                blast_pad_end(face, airport.runways, law, rules.cells.on_tol_m)
             if bp is not None:
-                # #2286: at an end no taxiway reaches, within its end area
-                # it is a turn pad, the runway's
-                rw = next(r for r in airport.runways if r.id == bp[0])
-                turn = not taxi_reaches_end(rw, bp[1], [c.line for c in ev.taxi_chains])
-                pads, rest = end_pad_split(face, rw, bp[1], _end_len(bp) if turn else 0.0,
-                                           rules.cells.min_area_m2,
-                                           turn and widened(face, rw, rules.cells.on_tol_m))
-                shoulders += [(p, rw, 0.0, _ref_for(p, pav_tree, ev)) for p in pads]
-                stats["end_pads"] = stats.get("end_pads", 0) + len(pads)
-                if rest:
-                    stats["blast_pads"] = stats.get("blast_pads", 0) + 1
-                    notes.append(f"blast pad past {bp[0]} end {bp[1]}: "
-                                 f"{sum(q.area for q in rest):.0f} m2 follows the DEM (#1332)")
+                _blast_pad(face, bp)
+                continue
+            # ... and one on a page that runs on as shoulder strips: each
+            # piece is judged on its own, a narrow one as a strip
+            narrow = rules.lot.narrow_road_width_m
+            cut = pads_of(face, airport.runways, law, rules.cells.on_tol_m, narrow, taxiways)
+            for q, pad_bp in cut:
+                _blast_pad(q, pad_bp)
+            if cut:
+                rest = face.difference(unary_union([q for q, _bp in cut]))
+                wide = wide_parts(rest, narrow)
+                queue.extend((p, {PAGE_PIECE_KEY: float(k)})
+                             for k, g in enumerate((unary_union(wide), rest.difference(
+                                 unary_union(wide)))) for p in polygon_parts(g)
+                             if p.area >= rules.cells.min_area_m2)
                 continue
         # §40 (1): pavement running along a runway ring IS the runway's
         # shoulder — decided before every other rung, and out of the
@@ -457,6 +477,13 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                 shoulders.append((face, sh[0], sh[1],
                                   _ref_for(face, pav_tree, ev)))
                 continue
+            strip = _source_for(face, cut_tree, cut_ids, cut_polys, src_of)
+            if strip is not None and strip.cls == "strip":
+                # a road-narrow page goes on round the infield and its
+                # taxiways: the runway's is what runs along the runway
+                slab = next(p for r, p, _b in rw_edges if r is sh[0])
+                band = band.intersection(slab.buffer(rules.lot.narrow_road_width_m,
+                                                     join_style="mitre"))
             inside = face.intersection(band)
             outside = face.difference(band)
             # §40 (6) (2) THE SHOULDER STOPS AT A TAXIWAY ENTRANCE (owner
@@ -509,11 +536,12 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         if src is not None:
             # A STRIP is the road, a LOT the lot (owner 2026-09-04j): its
             # own face, cut at its boundary, no chain question to ask.
-            evid = {"area_m2": face.area, "n_taxi": 0, "kind": src.cls}
+            cls = "strip" if neck_ev.get(PAGE_PIECE_KEY) else src.cls
+            evid = {"area_m2": face.area, "n_taxi": 0, "kind": cls}
             evid.update(src.as_evidence())
             evid.update(neck_ev)       # a §43 piece keeps its mark here too
             role = "service_road"
-            if src.cls != "strip":
+            if cls != "strip":
                 # a LOT only on evidence, else the default road (owner
                 # 2026-11-26T23:48Z; ``classify/lot_evidence``)
                 role, why = unclassified_groundside_role(
@@ -1908,15 +1936,19 @@ def _runway_shoulder(face: Polygon, rw_edges, rules: Rules):
         # own ground falls — LERM aborted the +40-004 tile with 43
         # `runway_transverse` rows at the shoulder cap.  MEASURED: HECA
         # and VHHH shoulders wrap 0.01-0.55 of their runway's ring,
-        # LERM's false one 1.00.
+        # LERM's false one 1.00.  A NARROW ring is one (#2281,
+        # ``classify/wrap_page``: no deeper than half the slab's width;
+        # KDFW ``pav1246``, an 8 m strip all round 13L/31R).
         ring = poly.exterior.length
-        if wrap_max > 0.0 and ring > 0.0 and shared > wrap_max * ring:
+        if wrap_max > 0.0 and ring > 0.0 and shared > wrap_max * ring \
+                and not narrow_along(face, poly, float(rw.width_m), shared):
             continue
         # THE SHOULDER IS A RIBBON (`runway_shoulder_max_depth_m`): mean
         # depth off the runway edge = area / shared length, the corridor
         # width test re-anchored on the runway ring.  A big page welded
         # to a runway for 100 m is not a shoulder.
-        if depth_max > 0.0 and face.area > depth_max * shared:
+        if depth_max > 0.0 and face.area > depth_max * shared \
+                and not narrow_along(face, poly, float(rw.width_m), shared):
             continue
         if best is None or shared > best[1]:
             best = (rw, shared)

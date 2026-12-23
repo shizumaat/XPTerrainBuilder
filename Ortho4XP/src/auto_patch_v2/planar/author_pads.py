@@ -25,6 +25,7 @@ from ..airport.road_ways import ribbon_half_width_m, road_ways
 from ..geom.authored_ground import STEP_M, Shape
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..law import Law
+from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
 from .object_floor_cells import aircraft_pavement, low_roads
 
@@ -101,20 +102,19 @@ def _up_to_walls(g, dem, level: float, notes: list[str]):
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added))
 
 
-def _on_roads(g, roads) -> frozenset:
-    """The pads of ours one of ``roads`` runs on, and those that touch one of
-    them at its level: one floor (KPHX: the walls of his cut Terminal 4's road
-    level into several pads)."""
+def _on_roads(g, roads, dem, storey: float) -> frozenset:
+    """The pads of ours on a road level: one of ``roads`` runs on them and the
+    survey at their edge is a ``storey`` up, or they are at the level of such a
+    pad of their structure: one floor (KPHX: his walls cut Terminal 4's road
+    level into some thirty pads, a road on ten; the road under pier B1 is at
+    the apron's level)."""
     ours = [s for s in g.ground() if s.n in g.added]
     tree = shapely.STRtree(roads)
-    on = [s for s in ours if len(tree.query(s.polygon, predicate="intersects"))]
-    got = {s.n for s in on}
-    for s in on:                # (grows as it runs)
-        more = [q for q in ours if q.n not in got and shapely.dwithin(
-            q.polygon, s.polygon, _SAME_M) and abs(np.mean(q.z) - np.mean(s.z)) <= STEP_M]
-        on += more
-        got |= {q.n for q in more}
-    return frozenset(got)
+    down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and (
+        dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(_LAP_M))).T)
+        - s.at(xy)).max() >= storey]
+    return frozenset(s.n for s in ours for q in down if q.structure == s.structure and abs(
+        np.mean(q.z) - np.mean(s.z)) <= STEP_M)
 
 
 def at_objects(airport, cells, law: Law, notes: list[str]):
@@ -128,7 +128,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     if g.stood:
         g = _up_to_walls(g, airport.dem, float(
             law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
-    g = _dc.replace(g, roads=_on_roads(g, [ln for ln, _half in low_roads(airport, law)]))
+    g = _dc.replace(g, roads=_on_roads(
+        g, [ln for ln, _half in low_roads(airport, law)], airport.dem, storey_m(law)))
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     was = g.added
     g = _abutments(g, unary_union([p for r, p in polys if r not in ROAD_ROLES]), law, notes)

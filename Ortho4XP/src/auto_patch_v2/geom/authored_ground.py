@@ -640,11 +640,15 @@ class Ground:
         """His ground at each point (nan: none), the highest where two lie."""
         return self._heights(np.asarray(xy, float).reshape(-1, 2), lambda _n: True)[0]
 
-    def standing(self, xy) -> "list[tuple[float, int] | None]":
-        """His ground at each point with the structure it moves with."""
-        z, who = self._heights(np.asarray(xy, float).reshape(-1, 2), lambda _n: True)
-        of = {s.key: s.structure for s in self._own[0]}
-        return [None if h != h else (float(h), of[int(k)]) for h, k in zip(z, who, strict=True)]
+    def standing(self, xy, inside: float = 0.0) -> "list[tuple[float, int] | None]":
+        """His ground at each point with the structure it moves with (``inside``:
+        only that far off its edge, where a wall may stand between two levels)."""
+        pts = np.asarray(xy, float).reshape(-1, 2)
+        z, who = self._heights(pts, lambda _n: True)
+        of = {s.key: s for s in self._own[0]}
+        return [None if h != h or (inside and of[int(k)].polygon.boundary.distance(
+                    shapely.Point(p)) < inside) else (float(h), of[int(k)].structure)
+                for p, h, k in zip(pts, z, who, strict=True)]
 
     @_ft.cached_property
     def _own(self) -> tuple:

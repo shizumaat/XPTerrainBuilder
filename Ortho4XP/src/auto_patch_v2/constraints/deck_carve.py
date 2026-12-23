@@ -393,13 +393,14 @@ def _road_flat(ends, xy, landing: float, side: float = _SNAP_M) -> "float | None
 def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[int],
                  values: _t.Mapping[int, float], fixed: _t.Mapping[int, float], law,
                  roads: _t.Sequence[_t.Mapping] = (),
-                 stands: _t.Mapping[int, float] = {}) -> tuple[dict[int, float], dict]:
+                 stands: _t.AbstractSet[int] = frozenset()) -> tuple[dict[int, float], dict]:
     """``({vertex: level}, report)``: the cut's stage-2 constants (module
     doc).  ``tops``: each generated deck's top (``geom/coons_patch``);
     ``air``: the airside vertices; ``values``: their stage-2 levels (and
     the join's); ``fixed``: the vertices already fixed (never re-levelled);
-    ``stands``: the level of the ground a pack ships, at its vertices, the ground
-    the cut is made in where the survey is not; beside it a ramp that has met
+    ``stands``: the vertices the author of a pack states a level for, never the
+    cut's (MEASURED KPHX: his ramp from the road up to the apron, 2.5 m down on
+    the floor of the taxiway bridge beside it); beside them a ramp that has met
     the ground of its way is over, and the way joins his ground by its grade
     (MEASURED KPHX taxiway R: its floor, run on 60 m, raised the roads there
     2.8 m over the ground they join)."""
@@ -489,8 +490,9 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         pt = Point(vx.xy)
         g = float(vx.dem_z) if vx.dem_z is not None else math.inf
         bore = gen_tn is not None and gen_tn.contains(pt)
-        if bore:
-            # the bore the deck's cut took over had lowered this ground to its own floor
+        if strict[i] or bore:
+            # (a road beside the band keeps its own ground: MEASURED KDFW, one 6 m
+            # under the way it flares off raised to that way's level)
             g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)

@@ -330,13 +330,16 @@ class FrontCache:
     def common_inputs(self, rules: _t.Any, ocache: _t.Any) -> dict[str, str]:
         """The inputs every front-half stage reads besides its own: the
         classify rules as loaded (the planar stage and the road ramps read
-        them too) and the ``ResourceCache``'s own settings."""
+        them too) and the ``ResourceCache``'s own settings, its per-file
+        readings' keys among them (``FileReadings.names``)."""
         if not self.active:
             return {}
         extra = {} if self.pack is None else {"pack": self.pack}
+        files = getattr(ocache, "files", None)
         return {**extra, "rules": _store.digest_of(rules), "ocache": _sha(
             repr(getattr(ocache, "thickness_m", None)),
-            repr(getattr(ocache, "input_quantum_m", None)))}
+            repr(getattr(ocache, "input_quantum_m", None)),
+            repr(files.names() if files is not None else None))}
 
     def digest(self, value: _t.Any) -> str | None:
         """A fresh digest of a product the build derived between stages

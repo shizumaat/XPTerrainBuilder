@@ -146,12 +146,12 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
 def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, float]
          ) -> tuple[_Net, list[int], int, int]:
     """The contacts' routes, the runway vertices they end at, how many contacts
-    are on a route and how many reach neither a runway nor another structure: one point per
-    airside contact line (the route graph's vertex on it nearest its middle) and one
-    at either end of a long one (:data:`_HOP_M`; on pavement no centreline serves, the graph's vertex a straight line over
-    the pavement reaches first, :func:`_hop`), each paired with the nearest contacts of
-    OTHER structures and the
-    nearest places a taxi centreline meets a runway (``level``: the runways'
+    are on a route and how many reach neither a runway nor another structure: one
+    point per airside contact line (the route graph's vertex on it nearest its
+    middle) and one at either end of a long one (:data:`_HOP_M`; on pavement no
+    centreline serves, the graph's vertex a straight line over the pavement
+    reaches first, :func:`_hop`), each paired with the nearest contacts of OTHER
+    structures and the nearest places a taxi centreline meets a runway (``level``: the runways'
     target profiles).  Two contacts BESIDE each other on one
     pavement are held within its cap over the straight line between them as
     well (no metres: the law's alone, no grade to lessen), two of one structure
@@ -235,7 +235,8 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     q = np.array(rows, float).reshape(-1, 5)
     p = np.array(pts, float).reshape(-1, 10)
     return _Net(p[:, 1].astype(int), p[:, 2], p[:, 3], p[:, 6].astype(int), p[:, 7:9],
-                *(q[:, c].astype(int) for c in range(3)), q[:, 3], q[:, 4]), list(index), found - no_route, no_route
+                *(q[:, c].astype(int) for c in range(3)), q[:, 3], q[:, 4]
+                ), list(index), found - no_route, no_route
 
 
 def _evidence(g: Ground) -> _t.Callable[[_t.Any], int]:
@@ -458,8 +459,8 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
     counts for more, as squares do, so that two that cannot both have theirs
     share it, each by the plan it takes up (:func:`_room_of`: a terminal is not
     held down by a kerb), and of a bridge the one nearest his ground at its ends
-    (:func:`_beside`: his file states the difference) -- not the one of the least grade (owner 2026-12-20
-    16:39Z "to better match the real terrain in a way that allows legal
+    (:func:`_beside`: his file states the difference) -- not the one of the least
+    grade (owner 2026-12-20 16:39Z "to better match the real terrain in a way that allows legal
     taxiway grading"; MEASURED: the least grade stood KDFW's terminals 2.7 m
     under and KPHX's 1.8 m over what the author drew, both legal without)."""
     if not len(net.i):
@@ -476,7 +477,8 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
     u = np.array([lp.cols(len(t), 0.0, _SHARE_M) for _n in range(_SHARES - 1)]
                  + [lp.cols(len(t), 0.0)])
     for sign in (1.0, -1.0):
-        lp.at_most([(h.s, sign), (np.where(j < 0, -1, h.s[j]), -sign), (u.T, np.full(u.T.shape, -1.0))], sign * t)
+        lp.at_most([(h.s, sign), (np.where(j < 0, -1, h.s[j]), -sign),
+                    (u.T, np.full(u.T.shape, -1.0))], sign * t)
     lp.least(u.ravel(), np.outer(np.arange(_SHARES) + 0.5, _room_of(g, h.ids)).ravel())
     q = lp.cols(len(net.i), 0.0)
     h.within(np.zeros(len(net.i)), [(q, -1.0)])

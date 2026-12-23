@@ -97,8 +97,8 @@ def test_a_taxiway_bridge_is_a_group_of_its_own_with_what_rides_on_it(tmp_path):
     got, lines, text = world(
         tmp_path, [("deck", 20, 10, 92.0, True), ("hall", 0, 10, 96.0, True),
                    ("mast", 50, 4, 100.0, True), ("far", 85, 10, 104.0, True)],
-        ends=ends, deck=[(-1, 5, 61, 10, 8.0, "walls")], hall=HALL, mast=[(0, 0, 3, 3, 12.0, "walls"), (0, 0, 3, 3, 0.05)],
-        far=HALL)
+        ends=ends, deck=[(-1, 5, 61, 10, 8.0, "walls")], hall=HALL, far=HALL,
+        mast=[(0, 0, 3, 3, 12.0, "walls"), (0, 0, 3, 3, 0.05)])
     deck, hall, mast, far = groups(got)
     assert deck == mast and len({deck, hall, far}) == 3
     assert {s.structure for s in got.ground()} == {hall, far}

@@ -26,7 +26,7 @@ from ..geom import exact
 from ..law import Law
 from ..law.tables import road_family_roles, rolled_on_roles
 from ..model.planar import PlanarMap
-from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF, DeckAnchor
+from ..model.structures import OBJECT_FLOOR_REF, DeckAnchor
 from .geometry import project_to_chain
 
 __all__ = ["anchors"]

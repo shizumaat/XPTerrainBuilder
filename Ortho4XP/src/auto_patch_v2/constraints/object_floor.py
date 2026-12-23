@@ -170,8 +170,9 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     standing objects, where a ramp of his that runs along the apron meets the
     apron's own surface (owner RULINGS 2026-12-21d: beyond them the pavement is
     ours), or where all of his that meets it is a road's, a cut's or a bank's
-    (``Ground.on_road``: his road comes to the apron, never the other way).  A pad of ours under models of his at no stated height
-    (``Ground.added``) holds the apron on it at its level (owner
+    (``Ground.on_road``: his road comes to the apron, never the other way).  A pad
+    of ours under models of his at no stated height (``Ground.added``) holds the apron
+    on it at its level (owner
     2026-12-23T00:43Z; our ground never covers an object, RULINGS 2026-12-21b)
     by a hard row in the pads' tier, which every airside grade outranks; along an
     airside contact beside an outlined object

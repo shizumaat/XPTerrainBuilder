@@ -45,9 +45,10 @@ _LAP_M = 15.0
 def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     """``g`` with the stretches of its walls that hold ground (``Ground.retaining``)
     and its pads of ours ended at them: a pad stays on the side of a wall whose
-    level is the nearer to its own, the lower one running on under the wall to
-    its upper face (the step is behind the wall, never in front of it).  Each stretch is counted by its case, and the
-    ones nothing beside them decides are listed by place."""
+    level is the nearer to its own, the lower one going on under the wall to
+    its upper face (the step is in the wall, never in front of it).  Each stretch
+    is counted by its case, and the ones nothing beside them decides are listed
+    by place."""
     own = unary_union([s.polygon for s in g.ground()])
     lane = float(law.tables.emit.road_profile.lane_width_m)
     rails = road_ways(airport.osm_ways, load_rules().osm_roads.railways)
@@ -59,7 +60,8 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     ground = [SideGround("author", s.polygon, s.at, s.n in g.added) for s in g.ground()] + [
         SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
         SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
-    walls, rows = sides_on_ground(g.stood, ground, airport.dem, level)
+    walls, rows = sides_on_ground(g.stood, ground, airport.dem, level, 0.5 * float(
+        law.tables.structures.tunnel.object.wall_face_max_thickness_m))
     to_ll = airport.frame.transformers()[1]
     total: dict[str, float] = {}
     for case, m, xy, top, hi, lo in rows:
@@ -75,11 +77,18 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
         if s.n not in g.added or not s.z:
             out.append(s)
             continue
-        z = np.mean(s.z)
-        cut = s.polygon.difference(unary_union(
-            [shapely.union(w.poly, w.lower) if abs(z - np.mean([t[1] for t in w.top_profile]))
-             < abs(z - np.mean([t[1] for t in w.foot_profile])) else w.upper for w in walls]))
-        if cut.area > s.polygon.area - 1e-6:
+        z, here = np.mean(s.z), s.polygon.buffer(_SAME_M)
+        off, under = [], [s.polygon]
+        for w in walls:
+            if abs(z - np.mean([t[1] for t in w.top_profile])) < abs(
+                    z - np.mean([t[1] for t in w.foot_profile])):
+                off.append(shapely.union(w.poly, w.lower))
+                continue
+            off.append(w.upper)
+            if 2.0 * w.lower_face.intersection(here).length > w.lower_face.length:
+                under.append(w.poly)
+        cut = unary_union(under).difference(unary_union(off))
+        if cut.symmetric_difference(s.polygon).area < 1e-6:
             out.append(s)
             continue
         added.discard(s.n)

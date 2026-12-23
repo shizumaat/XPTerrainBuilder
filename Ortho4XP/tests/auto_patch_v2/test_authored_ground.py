@@ -976,7 +976,7 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
     wall = WallComponent((shapely.box(39.75, 0.0, 40.25, 60.0),), 6.0, "w", 0, top_y=6.0,
                          seat_z=10.0)
     from types import SimpleNamespace as N
-    walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5)
+    walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5, 1.0)
     (got, m, _xy, top, high, low), = rows
     assert (got, top) == (case, 16.0) and m == pytest.approx(60.0)
     assert high == pytest.approx(hi)
@@ -985,19 +985,23 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
     for w in walls:
         assert (w.upper_face.centroid.x > w.lower_face.centroid.x) == (w.height_m > 0)
         assert w.upper.centroid.x > 40.0 > w.lower.centroid.x
+        # (0.5 m thick: the rest of the metre the step takes lies behind it)
+        assert w.poly.bounds[::2] == pytest.approx((39.75, 40.75))
 
 
 @pytest.mark.parametrize("why, east", [("by its edge", 28.5), ("a level ground", 40.0),
-                                       ("his own", 40.0)])
+                                       ("his own", 40.0), ("at its foot", 28.5)])
 def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
-    """KPHX Terminal 4: the road-level pad ran on 9 m behind the side walls."""
+    """KPHX Terminal 4: the road-level pad ran on 9 m behind the side walls; it
+    goes on under the wall, so the step is not in front of it."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.airport.wall_class import WallComponent
     from auto_patch_v2.geom.authored_ground import Ground, Shape
     from auto_patch_v2.law import Law
     from auto_patch_v2.planar.author_pads import _at_walls
-    s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)), (10.0,) * 4)
+    end = 27.5 if "foot" in why else 40.0
+    s = Shape("pad", 1, 3, ((0.0, 0.0), (end, 0.0), (end, 30.0), (0.0, 30.0)), (10.0,) * 4)
     g = Ground("", "", "", (s,), {}, added=frozenset() if why == "his own" else frozenset({3}),
                stood=(WallComponent((shapely.box(27.5, -1.0, 28.5, 31.0),), 6.0, "w", 0,
                                     top_y=6.0, seat_z=10.0),), outlines=())
@@ -1007,7 +1011,7 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
     notes = []
     got = _at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)
     assert [q.polygon.bounds[2] for q in got.ground()] == [pytest.approx(east)]
-    assert bool(got.retaining) == (why == "by its edge") and "authored_walls" in notes[-1]
+    assert bool(got.retaining) == (why in ("by its edge", "at its foot")) and "authored_walls" in notes[-1]
 
 
 def test_walls_that_end_by_one_another_make_one_line():

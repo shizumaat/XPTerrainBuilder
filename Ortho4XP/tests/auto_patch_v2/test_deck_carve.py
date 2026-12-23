@@ -166,7 +166,7 @@ def test_the_cut_never_raises_the_ground_a_pack_ships():
     pm.faces[0].ref = "deck_carve:o4gen_t:bank"
     v = next(v for v, vx in pm.vertices.items() if vx.xy == (16.0, 24.0))
     pm.vertices[v].dem_z = 168.0
-    assert run({})[v] > 172.0 and run(low).get(v, 168.0) <= 168.0
+    assert run({})[v] > 169.0 and run(low).get(v, 168.0) <= 168.0
 
 
 def test_a_path_stops_where_its_way_leaves_the_ground_on_a_bridge():

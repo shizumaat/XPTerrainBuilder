@@ -295,7 +295,8 @@ def test_the_ground_comes_before_the_deviation():
     from auto_patch_v2.constraints.authored_ground import _lean, _Net
     from auto_patch_v2.geom.authored_ground import Ground
     net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
-               np.full(2, 3), np.zeros((2, 2)), np.array([0, 0, 1, 1]), np.full(4, -1), np.arange(4),
+               np.full(2, 3), np.zeros((2, 2)),
+               np.array([0, 0, 1, 1]), np.full(4, -1), np.arange(4),
                np.array([100.0, 100.0, 1000.0, 1000.0]), np.array([1.5, 1.5, 15.0, 15.0]))
     z = np.array([100.0, 102.0, 100.0, 102.0])
     for ground, want in ((0.7, 0.7), (3.0, 3.0), (-9.0, -8.0)):
@@ -882,7 +883,7 @@ def test_the_pads_of_ours_a_low_road_runs_on():
         return Shape("pad", 1, n, ((x, 0.0), (x + 9, 0.0), (x + 9, 9.0), (x, 9.0)), (z,) * 4)
     shapes = (pad(1, 0.0), pad(2, 9.0), pad(3, 80.0, 5.06), pad(4, 27.0, 7.5), pad(6, 0.0))
     dem = N(z_many=lambda x, y: np.full(np.shape(x), 10.0))
-    g = N(added={1, 2, 3, 4}, ground=lambda: shapes)
+    g = N(added={1, 2, 3, 4}, ground=lambda: shapes, bridge_ends=())
 
     def on(x, **tags):
         way = OsmWay(-7, "airport_small_roads", ((x, 1.0), (x, 8.0)), False,
@@ -890,6 +891,9 @@ def test_the_pads_of_ours_a_low_road_runs_on():
         return _on_roads(g, [ln for ln, _half in low_roads(
             N(osm_ways=(way,)), Law.for_airport(ICAO))], dem, 3.0, 0.5)
     assert on(4.0) == on(4.0, covered="yes") == {1, 2, 3}
+    g.bridge_ends = (N(structure=1, z=(9.0, 9.0)),)     # (the way a bridge of theirs spans)
+    assert on(31.0) == {1, 2, 3}
+    g.bridge_ends = ()
     assert not on(31.0) and not on(4.0, layer="1") and not on(4.0, highway="corridor")
 
 
@@ -935,7 +939,8 @@ def test_walls_that_end_by_one_another_make_one_line():
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
     g = N(added={3}, roads=(), outlines=(), on_road=lambda _s: False, stood=tuple(StoodWall(
-        ((40.0, a), (40.0, b)), 0.5, 1) for a, b in ((0.0, 8.0), (9.7, 20.0))), of=lambda *k: of.get(k[0], []))
+        ((40.0, a), (40.0, b)), 0.5, 1) for a, b in ((0.0, 8.0), (9.7, 20.0))),
+          of=lambda *k: of.get(k[0], []))
     void, = _storey_edges(N(dem=Dem(), osm_ways=()), g, [(s, 0, s.polygon)],
                           shapely.box(40.0, -10.0, 90.0, 30.0), Law.for_airport(ICAO), 1.0, [],
                           lambda *p: p)

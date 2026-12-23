@@ -109,14 +109,18 @@ def _on_roads(g, roads, dem, storey: float, level: float) -> frozenset:
     survey at their edge is a ``storey`` up, or they are within ``level`` of such a
     pad of their structure: one floor (KPHX: his walls cut Terminal 4's road
     level into some thirty pads, a road on ten; the road under pier B1 is at
-    the apron's level)."""
+    the apron's level).  So is what stands a ``storey`` under the ends of the
+    bridge it moves with: the way it spans."""
     ours = [s for s in g.ground() if s.n in g.added]
     tree = shapely.STRtree(roads)
     down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and (
         dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(_LAP_M))).T)
         - s.at(xy)).max() >= storey]
-    return frozenset(s.n for s in ours for q in down if q.structure == s.structure and abs(
-        np.mean(q.z) - np.mean(s.z)) <= level)
+    return frozenset([
+        *(s.n for s in ours for q in down if q.structure == s.structure and abs(
+            np.mean(q.z) - np.mean(s.z)) <= level),
+        *(s.n for s in ours for e in g.bridge_ends if e.structure == s.structure and
+          np.mean(e.z) - np.mean(s.z) >= storey)])
 
 
 def at_objects(airport, cells, law: Law, notes: list[str]):

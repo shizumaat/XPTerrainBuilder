@@ -43,7 +43,6 @@ from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from . import outline_nodes as _on
-from .authored_ground import _FLAT
 from .contact import _point_tri_dist2_rows
 from .dsf_rows import placement_rows
 from .line_object import is_line_shaped
@@ -918,8 +917,7 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, Stoo
         if is_wall(t[:, :, :2].reshape(-1, 6), float(t[:, :, 2].min()), float(t[:, :, 2].max()),
                    og, np.inf, thick):
             out[n] = StoodWall((tuple((0.5 * (q[0] + q[1])).tolist()),
-                                tuple((0.5 * (q[2] + q[3])).tolist())), thick, p.group,
-                               p.z + float(t[:, :, 2].max()))
+                                tuple((0.5 * (q[2] + q[3])).tolist())), thick, p.group)
     return out
 
 
@@ -1006,8 +1004,9 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
 def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, ties, rides,
             spans: _t.Collection[int]) -> tuple[np.ndarray, list[Tie]]:
     """``(groups, ties)``: the group of every model (``-1``: none, it stays on our
-    ground), then of every island, and the ``ties`` that hold: the models that join, by their ties and the islands they
-    stand on; then what rides -- on what it touches most, else on what that
+    ground), then of every island, and the ``ties`` that hold: the models that
+    join, by their ties and the islands they stand on; then what rides -- on what it
+    touches most, else on what that
     rides, else on his ground under it.  One that touches nothing and stands
     on ground (``stood``) is a group of its own; one in the air goes with the
     smallest part round its foot, else with his ground nearest to it.  A bridge

@@ -330,12 +330,11 @@ class Placed(_t.NamedTuple):
 class StoodWall(_t.NamedTuple):
     """A model that is one straight standing wall and nothing else
     (``airport/outline_walls``): the middle line of its plan, its thickness
-    (m), the structure it moves with and his height of its top."""
+    (m) and the structure it moves with."""
 
     ends: tuple[tuple[float, float], tuple[float, float]]
     thick: float
     structure: int
-    top: float = float("nan")
 
 
 class Tie(_t.NamedTuple):

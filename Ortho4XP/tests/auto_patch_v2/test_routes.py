@@ -486,6 +486,7 @@ def test_apron_beside_the_taxiway_attaches_by_the_hop_never_its_perimeter(arc, l
     lane_ids = [u for u in route_path(g, _vid(pm, 0.0, 22.5), end)[2] if not g.is_foot(u)]
     lane = [pm.vertices[u].xy for u in lane_ids]
     snap = law.tables.emit.identity.min_distinct_spacing_m
+    beside = 0
     for v in apron - {end}:
         dd, bb, pth = route_path(g, v, end)
         # the hop (06p (2)): the perpendicular distance at the apron cap to
@@ -495,8 +496,17 @@ def test_apron_beside_the_taxiway_attaches_by_the_hop_never_its_perimeter(arc, l
         seg = math.hypot(lane[k + 1][0] - lane[k][0], lane[k + 1][1] - lane[k][1])
         to_end = (1.0 - tt) * seg + sum(math.hypot(lane[j + 1][0] - lane[j][0], lane[j + 1][1] - lane[j][1])
                                         for j in range(k + 1, len(lane) - 1))
+        if len(pth) == 2 and to_end > snap:
+            # inside the curve the straight line to the foot runs beside the apron's
+            # edge, over the grass: the hop goes to the end itself
+            assert pth[1] == end and dd == pytest.approx(math.dist(
+                pm.vertices[v].xy, pm.vertices[end].xy), abs=1e-6)
+            assert bb == pytest.approx(apron_cap * dd, abs=1e-6)
+            assert band[v][1] <= band[end][1] + bb + 1e-6
+            beside += 1
+            continue
         if len(pth) == 2:
-            assert pth[1] == end and to_end <= snap, (v, pth)
+            assert pth[1] == end, (v, pth)
         else:
             assert g.is_foot(pth[1]) and pth[-1] == end and all(g.station[u] for u in pth[1:])
         assert dd == pytest.approx(d_perp + to_end, abs=snap)
@@ -507,6 +517,7 @@ def test_apron_beside_the_taxiway_attaches_by_the_hop_never_its_perimeter(arc, l
         assert band[v][1] == pytest.approx(band[end][1] - stub_cap * to_end + apron_cap * d_perp,
                                            abs=stub_cap * snap + 1e-6)
         assert band[v][1] <= band[end][1] + bb + 1e-6
+    assert beside
     # no apron ring edge is a route: a graph edge on the apron ring is a
     # LATERAL hop into the end station, nothing else
     ring = {e.length_key for f in pm.faces.values() if f.role == "apron"

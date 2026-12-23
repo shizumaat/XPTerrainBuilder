@@ -108,7 +108,6 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
 from ..geom import exact
-from ..geom.authored_ground import NEAR_M
 from ..law import Law
 from ..law.tables import (is_rigid_role, is_value_role, role_cap, role_family,
                           role_side, runway_transverse_max)
@@ -489,6 +488,11 @@ def _feet(pts: np.ndarray,
     return best_d, best_line, best_seg, best_t, best_cap
 
 
+def _straight(at: np.ndarray, to: np.ndarray) -> np.ndarray:
+    """The straight lines from each of ``at`` (n, 2) to its ``to`` (n, k, 2)."""
+    return shapely.linestrings(np.stack([np.broadcast_to(at[:, None], to.shape), to], 2))
+
+
 def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> RouteGraph:
     """The route graph of ``pm`` under ``law`` (module docstring);
     ``airport`` supplies the 1202 network the runway crossings are
@@ -623,7 +627,7 @@ def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> Rou
     # (a hop that leaves the pavement is no way: MEASURED KDFW, 8,820 of 33,041, one
     # from a road in a cut across the grass to the taxiway 4.4 m over it)
     paved = shapely.union_all([_face_poly(pm, f.id) for f in pm.faces.values()
-                               if f.role in roles]).buffer(NEAR_M)
+                               if f.role in roles]).buffer(min_d)
     shapely.prepare(paved)
     n_off = 0
     for f in pm.faces.values():
@@ -684,11 +688,21 @@ def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> Rou
             continue
         d, line_i, seg_k, t, _cap_l = _feet(xy[off], lines)
         ok = line_i >= 0
-        there = np.array([(1.0 - q) * line_reg[line_keys[n]][1][m] + q * line_reg[
-            line_keys[n]][1][m + 1] for n, m, q in zip(line_i[ok], seg_k[ok], t[ok])]).reshape(
-                -1, 2)
-        ok[ok] = shapely.covers(paved, shapely.linestrings(np.stack([xy[off[ok]], there], 1)))
-        n_off += len(there) - int(ok.sum())
+        # (a hop runs over pavement: to the foot, else to the nearer end of its
+        # segment that lies straight over it)
+        at = np.flatnonzero(ok)
+        ends = np.array([line_reg[line_keys[n]][1][m:m + 2] for n, m in zip(
+            line_i[at], seg_k[at], strict=True)]).reshape(-1, 2, 2)
+        q = t[at, None]
+        to = np.stack([(1.0 - q) * ends[:, 0] + q * ends[:, 1], ends[:, 0], ends[:, 1]], 1)
+        far = np.hypot(*np.moveaxis(to - xy[off[at], None], 2, 0))
+        far[:, 1:][~shapely.covers(paved, _straight(xy[off[at]], to[:, 1:]))] = np.inf
+        foot = shapely.covers(paved, _straight(xy[off[at]], to[:, :1]))[:, 0]
+        k_end = np.argmin(far[:, 1:], 1)
+        by_end = ~foot & np.isfinite(far[:, 1:].min(1))
+        t[at[by_end]], d[at[by_end]] = k_end[by_end], far[by_end, 1 + k_end[by_end]]
+        ok[at] = foot | by_end
+        n_off += len(at) - int(ok.sum())
         unattached.update(int(v) for v in off[~ok])
         for v, dv, li, k, tv in zip(off[ok], d[ok], line_i[ok], seg_k[ok], t[ok]):
             lk = line_keys[int(li)]

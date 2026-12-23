@@ -916,6 +916,9 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
     # MEASURED ZERO.  See ``_renode_rows``.
     if _doc.get("pad_airside_renode") is None:
         _doc.pop("pad_airside_renode", None)
+    if z is not None:       # SEATING-CONTRACT C9 and rail grade: on the solved surface
+        from ..verify.way_step import read_ways
+        _doc["way_step"], _doc["rail_grade"] = read_ways(planar, z, airport, law)
     return _doc
 
 

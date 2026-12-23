@@ -21,7 +21,7 @@ import numpy as np
 
 from .frame import Patch, Row, row
 
-__all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "read_ways", "way_step"]
+__all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "read_ways", "way_lines", "way_step"]
 
 FAMILY_WAY_STEP = "way_step"
 #: the contract's contact bar on pavement (C3, C4, C8), added to what the
@@ -114,6 +114,17 @@ def _track(rail: dict, xy, h, aim: float, cap: float, to_ll) -> None:
         lat, lon = to_ll(*xy[k + n // 2])
         rail.update(worst=round(float(g[k]), 4), lat=round(float(lat), 6),
                     lon=round(float(lon), 6))
+
+
+def way_lines(icao: str, pub) -> list[str]:
+    """The log's lines of :func:`read_ways`' published records."""
+    out = []
+    for kind in ("road", "rail"):
+        at = [r for r in pub["way_step"] if r["kind"] == kind]
+        out.append(f"[{icao}] C9 {kind} steps: {len(at)} place(s)" + "".join(
+            f"; {r['over_m'] + CONTACT_M:.2f} m at {r['lat']:.6f},{r['lon']:.6f}"
+            for r in at[:10]))
+    return [*out, f"[{icao}] rail as one track: {pub['rail_grade']}"]
 
 
 def way_step(p: Patch) -> list[Row]:

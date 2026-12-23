@@ -242,7 +242,8 @@ def test_a_floor_that_is_no_plane_keeps_its_profile():
 # --- the apron on a pad of ours (owner 2026-12-23T00:43Z, KPHX Terminal 3)
 
 
-def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5, far=200.0):
+def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5, far=200.0,
+                road=True):
     """One floor 40 x 40 m of the pack's ground at ``level`` (moved by
     ``shift``), ``far`` m from an object he outlined, its corners shared with a
     face of ``role``; the survey is at 101.  ``({vertex: (lowest, highest)}, the count)``."""
@@ -261,7 +262,8 @@ def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5,
                            pad.triangles() + np.array([0.0, 0.0, shift]), kind=AUTHORED,
                            clearance_m=0.0)
     pm = N(authored_ground=Ground("", "", "", (pad, *decks), {}, outlines=(
-               box(far, 0.0, far + 10.0, 40.0),), added=frozenset({7} if added else ())),
+               box(far, 0.0, far + 10.0, 40.0),), added=frozenset({7} if added else ()),
+               roads=frozenset({7} if road else ())),
            authored_shift={1: shift}, object_floors=(floor,), edges={}, platforms=(),
            registries=N(held={}), ring_vertices=lambda r: list(r),
            vertices={k: N(xy=p, incident_faces=(0, 1), dem_z=101.0) for k, p in enumerate(ring)},
@@ -290,6 +292,11 @@ def test_a_pad_a_storey_off_the_survey_takes_no_apron():
     """A road-level pad beside an apron is another floor of the building."""
     assert _apron_pins(level=97.0) == ({}, 0) == _apron_pins(level=104.0)
     assert _apron_pins(level=97.0, far=42.0) == ({}, 0)      # beside an object of his too
+    assert _apron_pins(level=104.0, road=False) == ({}, 0)
+    # (no road on it, a pier's: no wall parts them, the apron comes down to it)
+    row = {v: (97.5, None) for v in range(4)}
+    assert _apron_pins(level=97.0, road=False) == (row, 4) == _apron_pins(
+        level=97.0, road=False, far=42.0)
 
 
 def test_a_taxiway_never_takes_our_pads_level():

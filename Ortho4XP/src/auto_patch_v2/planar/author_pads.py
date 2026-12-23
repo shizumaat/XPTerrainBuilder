@@ -26,7 +26,7 @@ from ..geom.authored_ground import STEP_M, Shape
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..law import Law
 from ..model.planar import ROAD_ROLES
-from .object_floor_cells import aircraft_pavement
+from .object_floor_cells import aircraft_pavement, low_roads
 
 __all__ = ["at_objects"]
 
@@ -101,6 +101,22 @@ def _up_to_walls(g, dem, level: float, notes: list[str]):
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added))
 
 
+def _on_roads(g, roads) -> frozenset:
+    """The pads of ours one of ``roads`` runs on, and those that touch one of
+    them at its level: one floor (KPHX: the walls of his cut Terminal 4's road
+    level into several pads)."""
+    ours = [s for s in g.ground() if s.n in g.added]
+    tree = shapely.STRtree(roads)
+    on = [s for s in ours if len(tree.query(s.polygon, predicate="intersects"))]
+    got = {s.n for s in on}
+    for s in on:                # (grows as it runs)
+        more = [q for q in ours if q.n not in got and shapely.dwithin(
+            q.polygon, s.polygon, _SAME_M) and abs(np.mean(q.z) - np.mean(s.z)) <= STEP_M]
+        on += more
+        got |= {q.n for q in more}
+    return frozenset(got)
+
+
 def at_objects(airport, cells, law: Law, notes: list[str]):
     """``airport``'s authored ground with the runway of ``cells`` left to us
     (:attr:`Ground.ours`) and the aircraft pavement off his objects, and its
@@ -112,6 +128,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     if g.stood:
         g = _up_to_walls(g, airport.dem, float(
             law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
+    g = _dc.replace(g, roads=_on_roads(g, [ln for ln, _half in low_roads(airport, law)]))
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     was = g.added
     g = _abutments(g, unary_union([p for r, p in polys if r not in ROAD_ROLES]), law, notes)

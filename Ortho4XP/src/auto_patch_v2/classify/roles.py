@@ -633,14 +633,25 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                     stats.get("corridor_road_arms", 0) + len(arms)
                 stats["corridor_road_necks"] = stats.get(
                     "corridor_road_necks", 0) + sum(a.kind == "neck" for a in arms)
+                # what an all-road neck leaves between and beside its runs is
+                # that road's too: no taxi centreline within the route
+                # territory, no stand (RULINGS 2026-11-10l)
+                left_road = {"corridor_road_arm": 1.0, "neck_road_beside": 1.0}
+                near_route = rules.junction.route_territory_half_width_m
                 for p, arm in pieces:
-                    n = max(arms, key=lambda q: q.polygon.intersection(p).area)
-                    queue.append((p, {
-                        "neck_cut": 1.0, "neck_kind": n.kind,
-                        "neck_width_m": n.width_m, "neck_length_m": n.length_m,
-                        "corridor_road_arm": 1.0,
-                        **({"neck_road_beside": 1.0} if n.road_beside else {})}
-                        if arm else dict(neck_ev, corridor_road_arm_parent=1.0)))
+                    if arm:
+                        n = max(arms, key=lambda q: q.polygon.intersection(p).area)
+                        queue.append((p, {
+                            "neck_cut": 1.0, "neck_kind": n.kind,
+                            "neck_width_m": n.width_m, "neck_length_m": n.length_m,
+                            "corridor_road_arm": 1.0,
+                            **({"neck_road_beside": 1.0} if n.road_beside else {})}))
+                    elif is_neck and not _holds_startup(p, start_tree) and (
+                            route_tree is None or not len(route_tree.query(
+                                p, predicate="dwithin", distance=near_route))):
+                        queue.append((p, dict(neck_ev, **left_road)))
+                    else:
+                        queue.append((p, dict(neck_ev, corridor_road_arm_parent=1.0)))
                 continue
         already_cut = bool(neck_ev.get("neck_cut")
                            or neck_ev.get("neck_new_apron"))

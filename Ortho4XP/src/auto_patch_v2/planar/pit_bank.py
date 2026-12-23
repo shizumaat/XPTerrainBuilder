@@ -137,6 +137,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         return len(set(r[:, 3])) > 1 and float(np.ptp(r[:, 2])) <= level
     out: list[tuple[str, _t.Any]] = []
     his: list[tuple[str, float, _t.Any]] = []
+    high: list[bool] = []
     claimed = own
     for base, axis, w, rise, least in sorted(plan, key=lambda p: p[4] > 0.0):
         # round at the run's ends: the bank wraps a convex corner (a gore's
@@ -165,6 +166,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                              f"(rise {rise:.2f} m, grade {rise / max(gap, 0.1):.2f})")
         if least:
             his.append((base, least, bank))
+            high.append(rise >= storey_m(law))
             continue
         claimed = claimed.union(bank)
         out.extend((f"{base}#{j}", q) for j, q in enumerate(pieces(bank, knife, hairline_m,
@@ -173,18 +175,22 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     # line between two would be a step of its own to every later reader
     whole = []
     near = shapely.STRtree([b for _r, _w, b in his])
-    for _r, _w, bank in his:
+    for (_r, _w, bank), tall in zip(his, high, strict=True):
         # ... and no slot narrower than half the narrowest of them is left
         # between two of his edges on two levels; between edges on one level
         # the ground runs from the one to the other (KMRY: a trench 4 m wide
-        # between two pads)
+        # between two pads).  Beside the edge of a level a storey up that is no
+        # slot: a road stands off it, and nearer yet the edge is a wall
+        # (``object_floor_cells._storey_edges``; MEASURED KPHX 33.434050,
+        # -112.035970: 73 m of a pad 7.9 m up had neither)
         meet = near.query(bank, predicate="intersects")
         half = 0.5 * min(his[j][1] for j in meet)
         wide = _areal(shapely.intersection(bank, canonical_union([his[j][2] for j in meet]).buffer(
             -half, join_style="mitre").buffer(half, join_style="mitre", mitre_limit=2.0),
             grid_size=OVERLAY_GRID_M))
         whole += [wide, *(q for q in shapely.get_parts(_areal(fixed_difference(bank, wide)))
-                          if _joins(q))]
+                          if _joins(q) or tall and sum(his[j][2].intersection(q).area
+                                                       for j in meet) < 1.5 * q.area)]
     for q in pieces(canonical_union(whole), shapely.Polygon(), hairline_m, vertex_m):
         base = next(r for r, _w, b in his if b.intersection(q).area > 0.0)
         out.append((f"{base}#{sum(r.startswith(base + '#') for r, _q in out)}", q))

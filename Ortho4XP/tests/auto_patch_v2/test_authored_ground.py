@@ -1359,6 +1359,29 @@ def test_a_bank_stops_at_the_foot_of_a_street():
     assert bank(8.0, beside).intersection(beside).area < 0.01
     assert bank(8.0, across).intersection(across).area > 20.0
     assert bank(1.0, beside).area > 100.0
+    # (and further off the bank is as wide as the street leaves it, no gap)
+    assert bank(8.0, shapely.box(-90.0, 44.0, 150.0, 48.0)).contains(shapely.box(5, 20, 55, 26))
+
+
+def test_pavement_drawn_past_his_wall_is_his_ground(monkeypatch):
+    """KPHX 33.434829,-111.992797: 305 m2 of an apron's drawing lay over his bank
+    at the foot of a bridge, joined to the apron by a neck 1 m wide."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar import reach_after_pads
+    from auto_patch_v2.planar.object_floor_cells import aircraft_pavement
+    apron, strip = shapely.box(0, 0, 100, 40), shapely.box(20, 42, 50, 54)
+    page = shapely.union_all([apron, strip, shapely.box(20, 39, 21, 43)])
+    cell = SimpleNamespace(ring=tuple(page.exterior.coords), holes=(), role="apron")
+    monkeypatch.setattr(reach_after_pads, "without_aircraft", lambda parts, *_a: [
+        not p.contains(shapely.Point(80, 20)) for p in parts])
+    law, bank = Law.for_airport("TEST"), shapely.box(0, 40, 100, 80)
+
+    def ours(*on):
+        return shapely.union_all(aircraft_pavement(None, [cell], law, shapely.Polygon(), *on)[0])
+    assert ours().intersection(strip).area == pytest.approx(strip.area)
+    assert ours(bank, 2.0).intersection(strip).area < 1.0
+    assert ours(bank, 2.0).contains(shapely.box(1, 1, 99, 39))
+    assert ours(shapely.box(0, 90, 9, 99), 2.0).equals(page)
 
 
 def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):

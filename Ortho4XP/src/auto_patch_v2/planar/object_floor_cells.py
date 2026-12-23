@@ -500,10 +500,10 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     """Per face of ``plans`` the strips inside it (``band`` wide) along the edges
     where pavement (``paved``, no road) meets it at another level, so the two
     sides share no vertex and the wall is between them: the edge of a road, a cut
-    or a bank of his (``Ground.on_road``) ``shell_rim_ground_m`` off the pavement
-    (nearer, one surface: the pavement's), and the edge of a pad of ours (``Ground.added``) a storey off the pavement, another
-    floor of the building (the solve's own test,
-    ``constraints/object_floor._under_decks``), or behind a wall model of his
+    or a bank of his (``Ground.on_road``) or of a pad of ours (``Ground.added``) a
+    storey off the pavement, another floor of the building (the solve's own test,
+    ``constraints/object_floor._under_decks``; nearer, one surface: the
+    pavement's), or behind a wall model of his
     (``author_pads._up_to_walls``) ``shell_rim_ground_m`` off any ground.  With no
     wall model a storey is a wall only where a road runs on its low side (owner
     2026-12-23; ``Ground.roads``, :func:`low_roads`): a pier's pad has the apron
@@ -564,11 +564,11 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
                 len(ring), -1)] = 0.0
             return np.take_along_axis(dz, abs(dz).argmax(0)[None], 0)[0]
         runs = [(q, dz) for at, off in (
-                    (behind, rim_m), (edge.difference(behind), rim_m if low else storey_m(law)))
+                    (behind, rim_m), (edge.difference(behind), storey_m(law)))
                 if low or s.n in g.added
                 for ln in _lines(at.difference(open_))
                 for q, dz in _higher_runs(ln, rise, off, 2.0 * band)
-                if off == rim_m or (s.n in g.roads if dz > 0 else len(down.query(
+                if low or off == rim_m or (s.n in g.roads if dz > 0 else len(down.query(
                     q.buffer(past_m).difference(p), predicate="intersects")))]
         for run, dz in runs:
             wall(i, run, dz)

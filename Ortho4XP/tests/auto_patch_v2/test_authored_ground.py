@@ -882,7 +882,7 @@ def test_the_pads_of_ours_a_low_road_runs_on():
         return Shape("pad", 1, n, ((x, 0.0), (x + 9, 0.0), (x + 9, 9.0), (x, 9.0)), (z,) * 4)
     shapes = (pad(1, 0.0), pad(2, 9.0), pad(3, 80.0, 5.06), pad(4, 27.0, 7.5), pad(6, 0.0))
     dem = N(z_many=lambda x, y: np.full(np.shape(x), 10.0))
-    g = N(added={1, 2, 3, 4}, ground=lambda: shapes)
+    g = N(added={1, 2, 3, 4}, ground=lambda: shapes, bridge_ends=())
 
     def on(x, **tags):
         way = OsmWay(-7, "airport_small_roads", ((x, 1.0), (x, 8.0)), False,
@@ -890,6 +890,9 @@ def test_the_pads_of_ours_a_low_road_runs_on():
         return _on_roads(g, [ln for ln, _half in low_roads(
             N(osm_ways=(way,)), Law.for_airport(ICAO))], dem, 3.0, 0.5)
     assert on(4.0) == on(4.0, covered="yes") == {1, 2, 3}
+    g.bridge_ends = (N(structure=1, z=(9.0, 9.0)),)     # (the way a bridge of theirs spans)
+    assert on(31.0) == {1, 2, 3}
+    g.bridge_ends = ()
     assert not on(31.0) and not on(4.0, layer="1") and not on(4.0, highway="corridor")
 
 

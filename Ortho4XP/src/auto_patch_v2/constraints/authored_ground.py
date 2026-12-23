@@ -94,8 +94,9 @@ class Shifts:
 
 class _Net(_t.NamedTuple):
     """The contacts and their routes: per point its structure, authored
-    height, length, evidence (:data:`_EVIDENCE`) and place; per route its point, its other point (``-1``: a
-    runway's), its runway point, its metres and its law budget."""
+    height, length, evidence (:data:`_EVIDENCE`) and place; per route its point,
+    its other point (``-1``: a runway's), its runway point, its metres and its
+    law budget."""
 
     k: np.ndarray
     a: np.ndarray
@@ -233,8 +234,8 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
                 for k, a, r in ((e.structure, z, 2), (s.structure, h, 3))]
     q = np.array(rows, float).reshape(-1, 5)
     p = np.array(pts, float).reshape(-1, 10)
-    return _Net(p[:, 1].astype(int), p[:, 2], p[:, 3], p[:, 6].astype(int), p[:, 7:9], *(q[:, c].astype(int) for c in range(3)),
-                q[:, 3], q[:, 4]), list(index), found - no_route, no_route
+    return _Net(p[:, 1].astype(int), p[:, 2], p[:, 3], p[:, 6].astype(int), p[:, 7:9],
+                *(q[:, c].astype(int) for c in range(3)), q[:, 3], q[:, 4]), list(index), found - no_route, no_route
 
 
 def _evidence(g: Ground) -> _t.Callable[[_t.Any], int]:
@@ -251,6 +252,14 @@ def _evidence(g: Ground) -> _t.Callable[[_t.Any], int]:
             return 0 if on & found else 2
         return 1 if c.structure in ours else 3
     return rank
+
+
+def _beside(g: Ground) -> dict[int, int]:
+    """Per bridge the structure of his ground that comes to its ends."""
+    his = [s for s in g.ground() if s.n not in g.added]
+    met = [(e.structure, s.structure, s.polygon.area) for e in g.bridge_ends for s in his
+           if s.structure != e.structure and e.line.dwithin(s.polygon, 2.0 * NEAR_M)]
+    return {k: s for k, s, _m2 in sorted(met, key=lambda q: q[2])}
 
 
 def _own_at_ends(g: Ground) -> list[tuple]:
@@ -399,7 +408,8 @@ class _Heights:
         far = np.where(inner, net.j, 0)
         s = np.where(k >= 0, self.s[k], -1)
         both = inner & (net.k[net.i] == net.k[far])
-        self.terms = [(np.where(both, -1, s[net.i]), 1.0), (self.over[net.i], 1.0), (self.under[net.i], -1.0),
+        self.terms = [(np.where(both, -1, s[net.i]), 1.0),
+                      (self.over[net.i], 1.0), (self.under[net.i], -1.0),
                       (np.where(inner & ~both, s[far], -1), -1.0),
                       *((np.where(inner, c[far], -1), v) for c, v in (
                           (self.over, -1.0), (self.under, 1.0)))]
@@ -447,7 +457,8 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
     legal shifts the one nearest the terrain -- every ``_SHARE_M`` further off
     counts for more, as squares do, so that two that cannot both have theirs
     share it, each by the plan it takes up (:func:`_room_of`: a terminal is not
-    held down by a kerb) -- not the one of the least grade (owner 2026-12-20
+    held down by a kerb), and of a bridge the one nearest his ground at its ends
+    (:func:`_beside`: his file states the difference) -- not the one of the least grade (owner 2026-12-20
     16:39Z "to better match the real terrain in a way that allows legal
     taxiway grading"; MEASURED: the least grade stood KDFW's terminals 2.7 m
     under and KPHX's 1.8 m over what the author drew, both legal without)."""
@@ -459,11 +470,13 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
     top = lp.cols(1, 0.0)
     h.within(np.where(net.d > 0.0, 0.0, net.b), [(np.full(len(net.i), top[0]), -net.d)])
     grade = None if survey else lp.least(top)[0]
-    t = np.array([terrain[k] for k in h.ids])
+    by = _beside(g)
+    j = np.array([h.ids.index(by[k]) if by.get(k) in h.ids else -1 for k in h.ids], int)
+    t = np.where(j < 0, [terrain[k] for k in h.ids], 0.0)
     u = np.array([lp.cols(len(t), 0.0, _SHARE_M) for _n in range(_SHARES - 1)]
                  + [lp.cols(len(t), 0.0)])
     for sign in (1.0, -1.0):
-        lp.at_most([(h.s, sign), (u.T, np.full(u.T.shape, -1.0))], sign * t)
+        lp.at_most([(h.s, sign), (np.where(j < 0, -1, h.s[j]), -sign), (u.T, np.full(u.T.shape, -1.0))], sign * t)
     lp.least(u.ravel(), np.outer(np.arange(_SHARES) + 0.5, _room_of(g, h.ids)).ravel())
     q = lp.cols(len(net.i), 0.0)
     h.within(np.zeros(len(net.i)), [(q, -1.0)])

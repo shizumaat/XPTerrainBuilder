@@ -918,8 +918,7 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, Stoo
         if is_wall(t[:, :, :2].reshape(-1, 6), float(t[:, :, 2].min()), float(t[:, :, 2].max()),
                    og, np.inf, thick):
             out[n] = StoodWall((tuple((0.5 * (q[0] + q[1])).tolist()),
-                                tuple((0.5 * (q[2] + q[3])).tolist())), thick, p.group,
-                               p.z + float(t[:, :, 2].max()))
+                                tuple((0.5 * (q[2] + q[3])).tolist())), thick, p.group)
     return out
 
 

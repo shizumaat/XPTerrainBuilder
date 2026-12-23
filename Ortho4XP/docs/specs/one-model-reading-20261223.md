@@ -40,8 +40,9 @@ nothing bends (owner 04:11Z).
 
 ## Replaced, and when deleted
 
-- Now: three parsers of a model's solid faces (`authored_links._read`,
-  `authored_ground._solid`, `underside_grid._points`) become one.
+- NOT DONE (checked 2026-12-23, lane lnofile): three parsers of a model's solid
+  faces (`pack_models._read`, `authored_ground._solid`, `underside_grid._points`)
+  were to become one; each still parses the file itself.
 - When an airport passes on this path: `[placement] map_from_models` becomes its
   default; when all do, the switch, `outline_groups`, `touch_graph`, `group_frame`,
   `group_blocks`, `rigid_groups`, `bridge_class`/`witness`, `deck_stack`, `wall_class`

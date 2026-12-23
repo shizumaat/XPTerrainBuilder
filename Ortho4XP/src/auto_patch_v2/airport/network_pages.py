@@ -66,7 +66,7 @@ from shapely.ops import unary_union
 from ..model.airport import Pavement, TaxiEdge, TaxiNode
 from .borrow import counts_as_pavement
 
-__all__ = ["PAGE_PREFIX", "decide"]
+__all__ = ["PAGE_PREFIX", "decide", "taxi_lines"]
 
 #: the id of a §60 page taken as a pavement source (``dsf:`` routes it
 #: through classify's draped-page gates, ``evidence._dsf_pavements``)
@@ -130,8 +130,8 @@ def _taxi_segments(taxi_nodes: _t.Mapping[int, TaxiNode],
             and taxi_nodes[e.a].xy != taxi_nodes[e.b].xy]
 
 
-def _taxi_lines(taxi_nodes: _t.Mapping[int, TaxiNode],
-                taxi_edges: _t.Sequence[TaxiEdge]) -> list[LineString]:
+def taxi_lines(taxi_nodes: _t.Mapping[int, TaxiNode],
+               taxi_edges: _t.Sequence[TaxiEdge]) -> list[LineString]:
     """The non-runway 1202 network, one segment per edge."""
     return [ln for ln, _w in _taxi_segments(taxi_nodes, taxi_edges)]
 
@@ -147,7 +147,7 @@ def _network_share(pavements: _t.Sequence[Pavement],
     """The share of the non-runway taxi network's length lying on the
     ``pavements`` that paint (:func:`borrow.counts_as_pavement`); ``None``
     when there is no such network."""
-    lines = _taxi_lines(taxi_nodes, taxi_edges)
+    lines = taxi_lines(taxi_nodes, taxi_edges)
     total = sum(ln.length for ln in lines)
     if total <= 0.0:
         return None
@@ -165,7 +165,7 @@ def _unheld_pages(pavements: _t.Sequence[Pavement], pages: _t.Sequence[Pavement]
     """``(page index, metres)`` for each of ``pages`` carrying at least
     ``min_m`` of the non-runway network over ground no painting source and
     no runway slab (``slabs``) holds (module doc, 30e)."""
-    lines = _taxi_lines(taxi_nodes, taxi_edges)
+    lines = taxi_lines(taxi_nodes, taxi_edges)
     if min_m <= 0.0 or not lines:
         return []
     net = unary_union(lines)

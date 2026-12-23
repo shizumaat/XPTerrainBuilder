@@ -38,11 +38,8 @@ from .pad_cut import _renode_counts
 __all__ = ["join_zones"]
 
 def _node_set(noded) -> set:
-    out: set = set()
-    for g in getattr(noded, "geoms", (noded,)):
-        for x, y in getattr(g, "coords", ()):
-            out.add((float(x), float(y)))
-    return out
+    """Every distinct coordinate of a noded line work."""
+    return set(map(tuple, shapely.get_coordinates(noded).tolist()))
 
 
 def _rim_nodes(nodes_a0: set, rim_line, tol: float) -> list:
@@ -50,6 +47,7 @@ def _rim_nodes(nodes_a0: set, rim_line, tol: float) -> list:
     cs = sorted(nodes_a0)
     if not cs:
         return []
+    shapely.prepare(rim_line)
     near = shapely.dwithin(rim_line, shapely.points(np.asarray(cs, dtype=float)), tol)
     return [c for c, k in zip(cs, near, strict=True) if bool(k)]
 

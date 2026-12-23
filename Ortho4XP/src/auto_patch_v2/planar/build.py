@@ -1118,38 +1118,36 @@ def _seam_vertices(arr: Arrangement, vxy: list[XY], law: Law) -> frozenset[int]:
     return frozenset(out) - carried_vertices(arr.faces, arr.seam_bands, vxy, tol, law)
 
 
+def _edge_lines(pm: PlanarMap) -> np.ndarray:
+    """The map's edges as lines, in the map's order."""
+    return shapely.linestrings(np.array(
+        [(pm.vertices[e.a].xy, pm.vertices[e.b].xy) for e in pm.edges.values()],
+        float).reshape(-1, 2, 2))
+
+
 def _t_vertices(pm: PlanarMap) -> int:
     """Vertices lying on the interior of a non-incident edge."""
-    segs = [LineString([pm.vertices[e.a].xy, pm.vertices[e.b].xy])
-            for e in pm.edges.values()]
-    if not segs:
+    segs = _edge_lines(pm)
+    if not len(segs):
         return 0
-    tree = STRtree(segs)
     eov = pm.edges_of_vertex()
-    n = 0
-    for v in pm.vertices.values():
-        p = Point(v.xy)
-        for j in tree.query(p.buffer(1e-6), predicate="intersects"):
-            if int(j) not in eov[v.id] and segs[int(j)].distance(p) < 1e-6:
-                n += 1
-                break
-    return n
+    ids = list(pm.vertices)
+    pts = shapely.points([v.xy for v in pm.vertices.values()])
+    at, on = STRtree(segs).query(shapely.buffer(pts, 1e-6, quad_segs=16), predicate="intersects")
+    near = shapely.distance(segs[on], pts[at]) < 1e-6
+    return len({i for i, j in zip(at[near].tolist(), on[near].tolist(), strict=True)
+                if j not in eov[ids[i]]})
 
 
 def _spacing(pm: PlanarMap) -> tuple[float, float]:
     """``(nearest distinct-vertex distance, longest edge)``."""
-    pts = [Point(v.xy) for v in pm.vertices.values()]
-    if len(pts) < 2:
+    if len(pm.vertices) < 2:
         return 0.0, 0.0
-    tree = STRtree(pts)
-    best = float("inf")
-    for i, p in enumerate(pts):
-        for j in tree.query(p.buffer(2.0)):
-            if int(j) != i:
-                best = min(best, p.distance(pts[int(j)]))
-    longest = max(LineString([pm.vertices[e.a].xy, pm.vertices[e.b].xy]).length
-                  for e in pm.edges.values())
-    return (best if best < float("inf") else 0.0), longest
+    pts = shapely.points([v.xy for v in pm.vertices.values()])
+    a, b = STRtree(pts).query(shapely.buffer(pts, 2.0, quad_segs=16))
+    a, b = a[a != b], b[a != b]
+    return (float(shapely.distance(pts[a], pts[b]).min()) if len(a) else 0.0,
+            float(shapely.length(_edge_lines(pm)).max()))
 
 
 def _shore_verdicts(regions) -> tuple:

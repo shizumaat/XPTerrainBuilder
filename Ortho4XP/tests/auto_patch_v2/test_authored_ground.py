@@ -893,7 +893,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
 @pytest.mark.parametrize("why, walled", [
     ("a storey down", 1.0), ("half a storey down", 0.0), ("a storey up", 1.0), ("his own", 0.0),
     ("a road over the edge", 0.6), ("a road under the building", 1.0),
-    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own, out of reach", 0.5)])
+    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own, out of reach", 1.0),
+    ("his own, out of reach, a road", 0.0), ("his own, out of reach, a road above", 0.7)])
 def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     """KPHX Terminal 4: its road-level pad shared the vertices of an apron
     6 m over it, and the ground sloped up inside the building."""
@@ -907,7 +908,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     z = FIELD + {"half a storey down": -1.5, "along a wall model": -1.5,
                  "a storey up": 5.0}.get(why, -5.0)
     s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), (z,) * 4)
-    tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {})}
+    tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {}),
+            **({"layer": "1"} if "above" in why else {})}
     way = OsmWay(-7, "airport_small_roads", ((20.0, 10.0), (60.0, 10.0)), False, tags)
     ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (z,) * 2, meets="airside")
@@ -937,7 +939,7 @@ def test_a_pad_of_ours_ends_at_the_wall_model_that_holds_the_upper_level(why, en
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Ground, Shape, StoodWall
-    from auto_patch_v2.planar.author_pads import up_to_walls
+    from auto_patch_v2.planar.author_pads import _up_to_walls
 
     def pad(n, box, z):
         return Shape("pad", 1, n, tuple(shapely.box(*box).exterior.coords[:-1]), (z,) * 4)
@@ -949,7 +951,7 @@ def test_a_pad_of_ours_ends_at_the_wall_model_that_holds_the_upper_level(why, en
     g = Ground("", "", "", shapes, {}, added=frozenset() if why == "his own" else frozenset({3}),
                stood=(StoodWall(((x, 0.0), (x, 30.0)), 1.0, 1),), outlines=())
     notes = []
-    got = [s for s in up_to_walls(g, dem, 0.5, notes).ground() if s.n != 4]
+    got = [s for s in _up_to_walls(g, dem, 0.5, notes).ground() if s.n != 4]
     if "middle" in why:         # (behind it is the side the pad ends nearer on)
         assert [s.polygon.bounds[0] for s in got] == [pytest.approx(7.5)]
     else:
@@ -1706,3 +1708,87 @@ def test_a_model_floor_under_his_ground_shapes_nothing():
     assert {s.n for s in held.shapes} == {3, 4, 5, 6}
     assert "3 model floor(s) under his ground (1200 m2) shape nothing" in line
     assert len(held.outlines) == 1 and "1 model(s) the pack draws as ground" in line
+
+
+def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
+    """KPHX's taxiway bridges, 33.4346,-112.0049: models with no deck nor
+    contact in the file, the pavement 0.6 to 5.4 m off them at their ends.  The
+    pavement meets the whole of each end at the deck's height, also where it is
+    drawn on under it; a deck no taxi route crosses has no end."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import at_objects
+    law = Law.for_airport(ICAO)
+    _box_obj(tmp_path / "deck.obj", 40.0, 60.0, 4.0, 6.0)
+    text = (tmp_path / "deck.obj").read_text(encoding="utf-8")
+    (tmp_path / "deck.obj").write_text(text.replace("TRIS", "ATTR_hard concrete\nTRIS"),
+                                       encoding="utf-8", newline="\n")
+    dump = "OBJECT_DEF deck.obj\nOBJECT 0 0 0 0\n"
+    under = Shape("pad", 3, 0, ((-5, 1), (45, 1), (45, 59), (-5, 59)), (100.0,) * 4)
+    g = Ground("", "", "", (under,), {}, outlines=(), added=frozenset({0}), placed=(Placed(
+        "a.dsf", (0,), "deck.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 4.0, 72.0, (0.0, 0.0), 0.0,
+        False, 0.0, "his level", 3),))
+    models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
+    way = [shapely.LineString([(20, -80), (20, 140)])]
+    got = AG.bridged(g, models, way, law)
+    assert sorted((round(min(y for _x, y in e.pts), 6), e.structure, min(e.z), max(e.z),
+                   round(e.line.length)) for e in got.bridge_ends) == [
+        (0.0, 3, 106.0, 106.0, 40), (60.0, 3, 106.0, 106.0, 40)]
+    beside = [shapely.LineString([(60, -80), (60, 140)])]
+    assert AG.bridged(g, models, beside, law).bridge_ends == ()
+    # (a kerb at its corner is no part of the way over it)
+    z = AG._driven_on(np.array([(0, 0), (2, 0), (4, 0), (6, 0)]), np.array(
+        [6.4, 6.0, 6.02, 6.5]), np.array([(3.0, 0.0)]))
+    assert z.tolist() == [6.0, 6.0, 6.02, 6.02]
+    # (a deck little over his ground was taken for a kerb: it never follows it)
+    low = dataclasses.replace(g, lying=(N(frames=((0, ()),)),))
+    assert AG.bridged(low, models, way, law).lying == ()
+    assert AG.bridged(low, models, beside, law).lying == low.lying
+
+    def cell(k, y0, y1):
+        ring = ((-10, y0), (50, y0), (50, y1), (-10, y1))
+        return N(id=k, role="junction", ref=f"t{k}", ring=ring, holes=())
+    field = N(authored_ground=got, pavements=(), osm_ways=(), taxi_nodes={}, taxi_edges=(),
+              runways=(), startups=(N(xy=(0.0, -50.0)), N(xy=(0.0, 100.0))))
+    at = at_objects(field, [cell(0, -80, 0.4), cell(1, 50, 140)], law, [])
+    met = [s for s in at.of("contact") if s.meets == "airside"]
+    for y in (0.0, 60.0):
+        line = shapely.LineString([(0.5, y), (39.5, y)])
+        on = [s for s in met if s.line.buffer(0.6).intersection(line).length > 1.0]
+        assert shapely.union_all([s.line.buffer(0.6) for s in on]).covers(line)
+        assert max(abs(z - 106.0) for s in on for (x, _y), z in zip(s.pts, s.z, strict=True)
+                   if 0.5 < x < 39.5 and abs(_y - y) < 0.6) <= 0.05
+
+
+def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():
+    """KDFW: a hair of a gap at the end and an edge our pad shares with the
+    pavement are an area and a line, which the next overlay refused."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _abutments
+    pad = Shape("pad", 0, 0, ((20, -10), (30, -10), (30, -7), (20, -7)), (0.0,) * 4)
+    end = Shape("bridge end", 0, 9, ((0.0, 0.0), (40.0, 0.0)), (6.0, 6.0), low="left")
+    g = Ground("", "", "", (pad,), {}, outlines=(), added=frozenset({0}), bridge_ends=(end,))
+    paving = shapely.box(-10, -80, 50, -0.15).difference(pad.polygon)
+    got = _abutments(g, paving, Law.for_airport(ICAO), [])
+    assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
+
+
+@pytest.mark.parametrize("his, top, off", [(True, 95.0, False), (False, 95.0, True),
+                                           (False, 101.0, False)])
+def test_a_contact_holds_no_pavement_a_wall_parts_from_it(his, top, off):
+    """KPHX 33.43471,-112.00353: the apron over the wall is not at the road's
+    level; a deck over the wall's floor is met at its own."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.constraints.water_deck import _walled_off
+    from auto_patch_v2.geom.authored_ground import Shape
+    faces = {0: NS(role="apron", ref="pav1"),
+             1: NS(role="retaining_wall", ref="object_floor_wall:ag0.32#1"),
+             2: NS(role="object_pad", ref="object_floor:ag0.32")}
+    floor = Shape("floor", 0, 32, ((0, 0), (9, 0), (9, 9), (0, 9)), (94.7,) * 4)
+    pm = NS(faces=faces, authored_shift={0: 0.3}, authored_ground=NS(ground=lambda: (floor,)),
+            vertices={7: NS(xy=(9.0, 5.0), incident_faces=(0, 1, 2) if his else (0, 1))})
+    assert _walled_off(pm, 7, ((9.0, 4.0, top), (9.0, 6.0, top))) is off

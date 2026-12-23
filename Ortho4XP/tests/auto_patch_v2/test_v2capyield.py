@@ -394,3 +394,13 @@ def test_t7_the_sidecar_carries_the_cap_and_the_census_prices_at_it(
     assert st["pairs"] >= 1 and st["looser"] == st["pairs"], st
     # and with the published cap in hand the ring pairs are LAWFUL
     assert fam.get("within_shape") == [], fam.get("within_shape")
+
+
+def test_a_crown_vertex_beside_its_own_is_one_station_of_the_runway():
+    """MEASURED KPHX 26/08: the tile seam put a vertex 0.5 m across the crown
+    from its own, both pinned, 4 mm different; read as 0.5 m along the runway,
+    that 0.83 % grade took its baseline curve rows and it rose 0.52 m."""
+    from auto_patch_v2.constraints.runway_profile import curve_stations
+    xy = [(0.0, 0.0), (100.0, 0.0), (100.0, -0.5), (108.5, -0.5), (108.5, 0.0), (208.5, 0.0)]
+    st = curve_stations(xy, [list(range(len(xy)))], lambda v: xy[v][0], 0.5)
+    assert st == [0, 1, 3, 5]

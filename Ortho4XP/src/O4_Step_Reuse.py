@@ -346,6 +346,12 @@ def _patch_inputs(tile) -> dict:
             "files": _identity([p for p in named if p]),
             "pack_dsfs": provenance.pack_dsf_identity_list(
                 _stamped_paths(fresh.get("o4_dsf")))}
+        if sized := meta.get("taxi_sizes"):     # the airport's own rows, not the file
+            from auto_patch_v2.airport import borrow
+            apt = str(meta.get("apt_dat") or "")
+            inputs[os.path.basename(patch)]["taxi_sizes"] = borrow.size_stamp(
+                os.path.normpath(os.path.join(apt, *[os.pardir] * 4)),
+                os.path.basename(patch).split("_", 1)[0], apt, sized).partition("|")[2]
     return inputs
 
 

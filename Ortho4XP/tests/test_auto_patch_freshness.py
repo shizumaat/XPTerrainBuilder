@@ -2087,3 +2087,42 @@ def test_other_recorded_shifts_rebuild_the_patch(install, tmp_path, monkeypatch)
     seen = _reason_lines(monkeypatch)
     assert not install.is_current(patch)
     assert len(seen) == 1 and "o4_authored_shift changed" in seen[0], seen
+
+
+def test_x_plane_s_own_taxiway_sizes_rebuild_the_patch(install, tmp_path, monkeypatch):
+    """RULINGS 2026-12-23l: a pack without sizes of its own takes X-Plane's.
+    The airport's own taxi rows are watched, not the Global file: an update of
+    other airports, or of this one's other rows, keeps the patch."""
+    import O4_Step_Reuse as REUSE
+    from auto_patch_v2.airport.borrow import size_stamp
+    patch = install.emit_patch(tmp_path / "KFAKE_auto.patch.osm")
+    apt = read_patch_source(str(patch))["apt_dat"]
+    root = os.path.normpath(os.path.join(apt, *[os.pardir] * 4))
+    world = Path(root, "Global Scenery", "Global Airports", "Earth nav data", "apt.dat")
+    world.parent.mkdir(parents=True)
+    dates = iter(range(1_000_000, 2_000_000, 1000))
+
+    def ships(letter, runway="1 0 0 0 KFAKE Fake", other=""):
+        world.write_text("I\n1200 x\n\n" + runway + "\n1201 1.0 2.0 both 0 n\n1201 1.0 3.0 both 1 n\n"
+                         f"1202 0 1 twoway taxiway_{letter} A\n\n1 0 0 0 KOTHER Other\n{other}\n99\n",
+                         encoding="utf-8", newline="\n")
+        now = next(dates)
+        os.utime(world, (now, now))
+
+    def vector_input():
+        monkeypatch.setattr(REUSE, "_patch_files", lambda _t: [str(patch)])
+        return REUSE._patch_inputs(None)[patch.name].get("taxi_sizes")
+
+    assert vector_input() is None
+    ships("C")
+    stamp = size_stamp(root, "KFAKE", apt)
+    patch.write_text(patch.read_text(encoding="utf-8").replace(
+        " o4_apt_dat=", f" o4_taxi_sizes='{stamp}' o4_apt_dat=", 1), encoding="utf-8", newline="")
+    assert read_patch_source(str(patch))["taxi_sizes"] == stamp and install.is_current(patch)
+    was = vector_input()
+    ships("C", "1 9 0 0 KFAKE Fake renamed", "1202 5 6 twoway taxiway_F Z")
+    assert install.is_current(patch) and vector_input() == was
+    ships("E")
+    seen = _reason_lines(monkeypatch)
+    assert not install.is_current(patch) and vector_input() != was
+    assert len(seen) == 1 and "o4_taxi_sizes changed" in seen[0], seen

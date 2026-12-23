@@ -18,17 +18,23 @@ import typing as _t
 
 import numpy as np
 import shapely
+import shapely.ops
 from scipy import ndimage, sparse
-from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.sparse.linalg import spsolve
 
-from ..geom.authored_ground import Ground, Shape
-from ..geom.parts import hole_free_parts, polygon_parts_with_area
+from ..geom.authored_ground import STEP_M, Ground, Shape, undersides
+from ..geom.parts import hole_free_parts, line_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
+from ..law.tables import role_cap, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
+from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
+from .deck_signature import is_bridge_way
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
+from .road_ways import road_ways
 
-__all__ = ["Area", "undersides_of", "with_pads"]
+__all__ = ["Area", "undersides_of", "with_low_roads", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -297,6 +303,183 @@ def _level(seam: tuple, mine: np.ndarray) -> tuple["float | None", int, tuple]:
              round(float(v.max()), 3)))
 
 
+def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
+    """``ground`` with a ground of ours along each mapped road that the survey
+    shows a storey under the pavement beside it (owner 2026-12-23: "a road
+    between two walls that climbs from the lower level, under a bridge, and up
+    to apron level"): at the survey, under a deck with a road's clearance
+    (the survey shows the deck there, not the road), no steeper than a road may
+    be, on till it is up with what lies beside it.  A pad lower than the road
+    keeps its place: his models stand on it (``drawn``: the ground
+    :func:`with_pads` makes, its pads and undersides).  A ``step`` stands
+    along its side wherever that is higher.  His own ground stays his; the road
+    moves with his nearest structure.  MEASURED KPHX: the road between the rails
+    and the fire station had one edge with the apron and stood at it, 5 m over
+    its lane."""
+    his = ground.ground()
+    if not his:
+        return ground
+    reach = float(law.tables.structures.building_pad.author_object_pad_m)
+    paved = shapely.union_all([shapely.make_valid(shapely.Polygon(p.outer, p.holes))
+                               for p in pavements if len(p.outer) > 2])
+    shapely.prepare(paved)
+    taken = shapely.union_all([s.polygon for s in his])
+    near = shapely.STRtree([s.polygon for s in his])
+    decks = (*ground.of("deck"), *drawn.limits())
+    pads = [s for s in drawn.shapes if s.n in drawn.added]
+    under = shapely.STRtree([s.polygon for s in pads])
+    bridges = [shapely.LineString(w.points).buffer(ribbon_half_width_m(w.tags, law))
+               for w in ways if len(w.points) > 1 and is_bridge_way(w.tags)]
+    n = max(s.n for s in ground.shapes)
+    new: list[Shape] = []
+    near_paved, joined = [], set()
+    roads = road_ways(ways)
+    for r in roads:
+        near_paved.append(paved.intersects(
+            r[1].buffer(ribbon_half_width_m(r[0].tags, law) + reach)))
+        if near_paved[-1]:
+            joined.update(r[1].coords)
+    beyond = [r for r, near_by in zip(roads, near_paved, strict=True)
+              if not near_by and not joined.isdisjoint(r[1].coords)]
+    roads = [r for r, near_by in zip(roads, near_paved, strict=True) if near_by]
+    if not roads:
+        return ground
+    for (w, line), (s, z) in zip(roads, _low_network(
+            [*roads, *beyond], decks, bridges, dem, law), strict=False):
+        half = ribbon_half_width_m(w.tags, law)
+        beside = _beside(line, s, half, reach, paved, dem)
+        up = np.nan_to_num(beside, nan=-np.inf) - z
+        for a, b in _low_runs(up, np.asarray(dem.z_many(*shapely.get_coordinates(
+                line.interpolate(s)).T), float), beside, storey_m(law)):
+            run = shapely.ops.substring(line, s[a], s[b])
+            strip = run.buffer(half, cap_style="flat")
+            for k in under.query(strip, predicate="intersects"):
+                mid = shapely.intersection(strip, pads[k].polygon).representative_point()
+                if np.interp(line.project(mid), s, z) > pads[k].z[0] + ON_LEVEL_M:
+                    strip = shapely.difference(strip, pads[k].polygon)
+            for p in polygon_parts_with_area(shapely.difference(strip, taken), LEAST_M2):
+                xy = shapely.get_coordinates(shapely.segmentize(p.exterior, 2.0 * CELL_M))[:-1]
+                at = shapely.line_locate_point(line, shapely.points(xy))
+                of = int(near.query_nearest(p)[0])
+                n += 1
+                new.append(Shape("floor", his[of].structure, n, tuple(map(tuple, xy.tolist())),
+                                 tuple(np.round(np.interp(at, s, z), 3).tolist()),
+                                 cls="road strip"))
+                taken = shapely.union(taken, p)
+                side = shapely.union_all([run.offset_curve(q) for q in (half, -half)])
+                walled = shapely.union_all([
+                    shapely.ops.substring(line, s[k], s[k + 1]).buffer(2.0 * half)
+                    for k in range(a, b) if max(up[k], up[k + 1]) > ON_LEVEL_M])
+                for e in line_parts(p.exterior.intersection(side.buffer(STEP_M))
+                                    .intersection(walled)):
+                    if e.length > CELL_M:
+                        q = shapely.get_coordinates(e)
+                        n += 1
+                        new.append(Shape("step", his[of].structure, n,
+                                         tuple(map(tuple, q.tolist())),
+                                         tuple(new[-1].z[:1]) * len(q), meets="airside"))
+    return _dc.replace(ground, shapes=(*ground.shapes, *new), added=ground.added | {
+        q.n for q in new if q.kind == "floor"})
+
+
+def _beside(line, s: np.ndarray, half: float, reach: float, paved, dem) -> np.ndarray:
+    """The highest pavement within ``reach`` of the sides of the road ``line``
+    at each station ``s`` (nan: none), read off the survey."""
+    xy = shapely.get_coordinates(line.interpolate(s))
+    on = shapely.get_coordinates(line.interpolate(np.minimum(s + CELL_M, line.length))
+                                 ) - shapely.get_coordinates(line.interpolate(
+                                     np.maximum(s - CELL_M, 0.0)))
+    out = np.c_[-on[:, 1], on[:, 0]] / np.maximum(np.hypot(*on.T), 1e-9)[:, None]
+    far = np.arange(half + CELL_M, half + reach + CELL_M, CELL_M)
+    q = xy[:, None] + np.r_[far, -far][None, :, None] * out[:, None]
+    z = np.asarray(dem.z_many(*q.reshape(-1, 2).T), float)
+    z[~shapely.contains_xy(paved, *q.reshape(-1, 2).T)] = -np.inf
+    beside = z.reshape(len(s), -1).max(axis=1)
+    return np.where(np.isfinite(beside), beside, np.nan)
+
+
+def _low_network(roads: _t.Sequence, decks, bridges, dem, law) -> list[tuple]:
+    """``(stations, height)`` along each of ``roads`` (``(way, line)``), read as
+    one network: roads that share a point share its height.  A road is at the
+    survey; under a mapped bridge or a deck the survey shows that, and the road
+    is on the line between the open stretches on every side, never over the
+    survey; under a deck it can reach it keeps a road's clearance; and it is no
+    steeper than a road may be.  The cover goes on where the survey stays higher
+    than a road reaches from the open: the roof next to the bridge.  MEASURED
+    KDFW: the lower road at Terminal D reads 175 in the open, 182 under the
+    upper one."""
+    cap = role_cap(law, "service_road").longitudinal
+    at = []
+    for _w, line in roads:
+        turn = np.r_[0.0, np.cumsum(np.hypot(*np.diff(shapely.get_coordinates(line), axis=0).T))]
+        at.append(np.unique(np.r_[turn[:-1], np.linspace(0.0, line.length, max(
+            2, int(np.ceil(line.length / (2.0 * CELL_M))) + 1))]))
+    pts = [shapely.get_coordinates(line.interpolate(s))
+           for (_w, line), s in zip(roads, at, strict=True)]
+    _u, first, node = np.unique(np.round(np.concatenate(pts), 2), axis=0,
+                                return_index=True, return_inverse=True)
+    xy = np.concatenate(pts)[first]
+    of = np.split(node, np.cumsum([len(s) for s in at])[:-1])
+    pair = np.unique(np.sort(np.concatenate([np.c_[k[:-1], k[1:]] for k in of]), axis=1), axis=0)
+    pair = pair[pair[:, 0] != pair[:, 1]]
+    d = np.maximum(np.hypot(*(xy[pair[:, 0]] - xy[pair[:, 1]]).T), 1e-3)
+    n = len(xy)
+
+    def reached(z: np.ndarray) -> np.ndarray:
+        """The highest a road at or under ``z`` everywhere can be."""
+        lo = float(z.min()) - 1.0
+        g = sparse.csr_matrix((np.r_[cap * d, z - lo], (np.r_[pair[:, 0], np.full(n, n)],
+                                                       np.r_[pair[:, 1], np.arange(n)])),
+                              shape=(n + 1, n + 1))
+        return dijkstra(g, directed=False, indices=n)[:n] + lo
+
+    survey = np.asarray(dem.z_many(*xy.T), float)
+    under, clear = np.zeros(n, bool), np.full(n, np.inf)
+    over = shapely.STRtree(bridges)
+    for (w, _line), k in zip(roads, of, strict=True):
+        under[k[over.query(shapely.points(xy[k]), predicate="dwithin",
+                           distance=ribbon_half_width_m(w.tags, law))[0]]] = True
+        clear[k] = np.minimum(clear[k], undersides(decks, xy[k], 0.0)
+                              - design_clearance_m(w.tags, law))
+    top = reached(survey)
+    # (a road the pack draws on the ground is no deck over it: under one the
+    # road comes down to that height near by)
+    deck = clear < survey
+    web = sparse.csr_matrix((d, tuple(pair.T)), shape=(n, n))
+    for k in np.flatnonzero(deck):
+        far = dijkstra(web, directed=False, indices=k, limit=(survey[k] - clear[k]) / cap)
+        deck[k] = survey[np.isfinite(far)].min() <= clear[k]
+    on = under | deck | (survey > top + ON_LEVEL_M)
+    both = on[pair].all(axis=1)
+    part = connected_components(sparse.csr_matrix(
+        (np.ones(both.sum()), tuple(pair[both].T)), shape=(n, n)), directed=False)[1]
+    on &= np.isin(part, part[under | deck])
+    whole = connected_components(sparse.csr_matrix(
+        (np.ones(len(pair)), tuple(pair.T)), shape=(n, n)), directed=False)[1]
+    on &= np.isin(whole, whole[~on])
+    low = survey.copy()
+    if on.any():
+        a = sparse.csr_matrix((1.0 / d, tuple(pair.T)), shape=(n, n))
+        a = a + a.T
+        lap = (sparse.diags(np.asarray(a.sum(axis=1)).ravel()) - a).tocsr()[on]
+        low[on] = np.minimum(survey[on], spsolve(lap[:, on].tocsc(),
+                                                 -lap[:, ~on] @ survey[~on]))
+    low = reached(np.where(deck, np.minimum(low, clear), low))
+    return [(s, low[k]) for s, k in zip(at, of, strict=True)]
+
+
+def _low_runs(up: np.ndarray, survey, beside, storey: float) -> list[tuple[int, int]]:
+    """The stretches ``(first, last)`` of a road that lie under what is beside
+    them (``up`` over the road), each with a place the ``survey`` itself shows a
+    ``storey`` under ``beside``."""
+    deep = beside - survey >= storey
+    out = []
+    for r in np.split(np.arange(len(up)), np.flatnonzero(np.diff(up > ON_LEVEL_M)) + 1):
+        if up[r[0]] > ON_LEVEL_M and deep[r].any() and len(r) > 1:
+            out.append((int(r[0]), int(min(r[-1] + 1, len(up) - 1))))
+    return out
+
+
 def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     """``ground`` with one flat pad under each patch models stand on, and what
     our ground stays under as derived decks (:meth:`Ground.limits`).  A patch
@@ -316,6 +499,8 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                    if len(a.origins) and (a.level is not None or a.stands.area >= LEAST_M2)),
                   key=lambda k: -areas[k].stands.area)
     plans = shapely.STRtree([areas[k].stands for k in keep])
+    # (a road of ours has its own height: no pad lies over it)
+    roads = shapely.union_all([s.polygon for s in ground.shapes if s.n in ground.added])
     laid = level_pads = shapely.Polygon()
     new: list[Shape] = []
     pads: list[dict] = []
@@ -344,6 +529,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         if k in keep:
             plan, disc, inside = _discs(a, k, keep, plans, laid)
             laid = shapely.union(laid, disc)
+            plan = shapely.difference(plan, roads)
             if a.level is not None:                 # (the larger pad's edge, where two meet)
                 plan = shapely.difference(plan, level_pads)
                 level_pads = shapely.union(level_pads, plan)
@@ -364,7 +550,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                 add("deck", q, round(level + h, 3))
     _clashes(new, pads)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=tuple(pads),
-                       added=frozenset(s.n for s in new if s.kind == "pad" and s.z))
+                       added=ground.added | {s.n for s in new if s.kind == "pad" and s.z})
 
 
 def _discs(a: Area, k: int, keep: list, plans, laid) -> tuple:

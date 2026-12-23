@@ -2,13 +2,15 @@
 2026-12-21c): made-up models in made-up dumps."""
 from __future__ import annotations
 
-import dataclasses
+import dataclasses as _dc
+import types
 
 import numpy as np
 import pytest
 import shapely
+from auto_patch_v2.airport import underside_grid
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
-from auto_patch_v2.airport.underside_grid import undersides_of, with_pads
+from auto_patch_v2.airport.underside_grid import undersides_of, with_low_roads, with_pads
 from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 
 
@@ -242,7 +244,7 @@ def test_a_floor_on_two_patches_is_one_pad(tmp_path):
 
 def _held(*heights, how):
     """No ground of his, and halls side by side at ``(height, group)``."""
-    return dataclasses.replace(his(), placed=tuple(
+    return _dc.replace(his(), placed=tuple(
         Placed("a", (k,), "hall.obj", 0.0, 0.0, (40.0 * k, 0.0), z, 0.0, 45.0, (40.0 * k, 0.0),
                0.0, False, 0.0, how, group) for k, (z, group) in enumerate(heights)))
 
@@ -292,10 +294,115 @@ def test_a_group_with_no_height_of_his_found_off_his_level_beside_it_has_a_pad_a
     level = {}
     for found in (100.1, 104.7):
         ground = _held((found, 2), (100.0, 1), (106.0, 1), (106.0, 1), (103.0, 3), how="his level")
-        ground = dataclasses.replace(ground, placed=tuple(
+        ground = _dc.replace(ground, placed=tuple(
             p._replace(how="his ground") if p.group == 1 else p for p in ground.placed))
         g, got = areas(tmp_path, rows, ground, hall=HALL)
         level[found] = {(a.level, a.structure): round(a.stands.area / 800.0) for a in got}
         assert [p["clash"] for p in with_pads(g, got, Dem()).pads] == [0.0] * len(got)
     assert level == {100.1: {(100.0, 1): 2, (106.0, 1): 2, (None, 0): 1},
                      104.7: {(104.7, 2): 1, (100.0, 1): 1, (106.0, 1): 2, (None, 0): 1}}
+
+
+def test_a_track_that_dips_under_its_own_level_has_no_pad_over_it(tmp_path):
+    """One model: a floor at its level, a track with walls under it 5 m down
+    (MEASURED KPHX's people mover under the taxiway bridges), and a hall whose
+    skirt goes 1 m into the ground.  The pad is under the floor and the hall
+    alone; over the track our ground stays under its running surface, not under
+    the bottom of the beam it is laid in."""
+    track = [(0, 0, 40, 20, 0.0), (40, 5, 120, 11, -5.0), (40, 5, 120, 11, -7.5)]
+    g, got = areas(tmp_path, [("track", 0, 0, None)], his(_box(-20, -30, -1, 10, 90.0)),
+                   track=track)
+    (a,) = got
+    assert a.level == 90.0 and a.stands.area == pytest.approx(800.0, rel=0.2)
+    ((down, plan),) = a.over
+    assert down == pytest.approx(-5.0) and plan.area == pytest.approx(480.0, rel=0.2)
+    pts = np.array([[5.0, 5.0, z, 2.0] for z in (-1.0, 4.0)] + [[9.0, 5.0, -5.0, 2.0]])
+    i = pts[:, 0].astype(int)
+    on = underside_grid._on_level(pts, np.zeros(3, int), i, np.full(3, 5))
+    assert on.tolist() == [True, False, False]              # the skirt under a wall; the track's
+
+
+def test_a_road_a_storey_under_the_pavement_keeps_its_level(tmp_path):
+    """A road 5 m under the apron beside it, up to it at its west end, under a
+    deck the survey shows in its place: ground of ours at its own level, a
+    road's clearance under the deck, no steeper than a road, a step along the
+    apron, and no pad over it.  With the apron at its level it is left alone."""
+    from types import SimpleNamespace as New
+
+    from auto_patch_v2.law import Law
+    law = Law.for_airport("KPHX")
+    x = [0.0, 100.0, 180.0, 300.0]
+
+    class Cut:
+        def __init__(self, apron):
+            self.apron = apron
+
+        def z_many(self, e, n):
+            e, n = np.asarray(e, float), np.asarray(n, float)
+            road = np.interp(e, x, [105.0, 100.0, 100.0, 100.0])
+            road = np.where((e > 118.0) & (e < 126.0), 105.0, road)
+            return np.where(np.abs(n) < 4.0, road, self.apron)
+    apron = New(outer=((0, -60), (300, -60), (300, -4), (0, -4)), holes=())
+    way = New(id=1, tags={"highway": "service"}, points=((0.0, 0.0), (300.0, 0.0)))
+    deck = Shape("deck", 7, 5, ((118, -9), (126, -9), (126, 9), (118, 9)), (105.5,) * 4,
+                 (104.8,) * 4)
+    ground = his(_box(290, 20, 310, 40, 100.0))
+    over = _dc.replace(ground, shapes=(_dc.replace(deck, derived=True),))
+    got = with_low_roads(ground, [way], [apron], over, Cut(105.0), law)
+    (road,) = [s for s in got.shapes if s.n in got.added]
+    at = np.c_[np.linspace(20.0, 299.0, 100), np.zeros(100)]
+    z = road.at(at)
+    assert z[-1] == pytest.approx(100.0, abs=0.1) and z[0] > 103.0
+    assert np.abs(np.diff(z) / np.diff(at[:, 0])).max() <= 0.101
+    clear = road.at([[122.0, 0.0]])[0]
+    assert clear == pytest.approx(100.0, abs=0.1)      # as in the open, 4.2 m clear
+    side = [s.line for s in got.of("step")]
+    assert any(ln.length > 200.0 and ln.bounds[1] == pytest.approx(-4.0) for ln in side)
+    flat = with_pads(got, areas(tmp_path, [("hall", 200, 12, None)], hall=HALL)[1], Dem())
+    pads = [s.polygon for s in flat.shapes if s.kind == "pad" and s.n > road.n]
+    assert pads and all(p.intersection(road.polygon).area < 1.0 for p in pads)
+    assert road.n in flat.added
+    assert with_low_roads(ground, [way], [apron], ground, Cut(101.0), law) is not None
+    assert not with_low_roads(ground, [way], [apron], ground, Cut(101.0), law).added
+    # (his models stand on a pad under the survey: it keeps its place)
+    pad = Shape("pad", 7, 6, ((150, -9), (180, -9), (180, 9), (150, 9)), (97.5,) * 4)
+    low = with_low_roads(ground, [way], [apron], _dc.replace(
+        ground, shapes=(pad,), added=frozenset({6})), Cut(105.0), law)
+    either = [s.polygon for s in low.shapes if s.n in low.added]
+    assert len(either) == 2 and all(p.intersection(pad.polygon).area < 1.0 for p in either)
+
+
+def test_under_a_bridge_or_a_deck_low_roads_are_one_network_read_from_the_open():
+    """MEASURED KDFW, the lower roads at Terminal D: 175 and 171 in the open,
+    182 under the upper road and the roof next to it; two of them meet there.
+    With no cover, or a climb a road may make beside one, the survey stands."""
+    from auto_patch_v2.law import Law
+    law = Law.for_airport("KPHX")
+
+    class Roof:
+        def __init__(self, top):
+            self.top = top
+
+        def z_many(self, x, y):
+            x, y = np.asarray(x, float), np.asarray(y, float)
+            line = 175.0 - 0.02 * x
+            return np.where((x >= 60.0) & (x <= 112.0), self.top, line) if self.top else (
+                171.0 + 0.08 * x)
+
+    def way(*pts):
+        return types.SimpleNamespace(tags={"highway": "service"}), shapely.LineString(pts)
+    roads = [way((0, 0), (90, 0)), way((90, 0), (200, 0)), way((90, 0), (90, 40))]
+    bridge = [shapely.box(64, -60, 96, 60)]
+    read = underside_grid._low_network
+    (s1, a), (s2, b), (_s3, c) = read(roads, [], bridge, Roof(182.0), law)
+    assert a[-1] == pytest.approx(b[0]) == pytest.approx(c[0])          # one height where they meet
+    assert np.abs(np.r_[a - (175.0 - 0.02 * s1), b - (173.2 - 0.02 * s2)]).max() < 0.1
+    assert c == pytest.approx(np.full(len(c), c[0]))
+    deck = Shape("deck", 0, 1, ((64, -60), (96, -60), (96, 60), (64, 60)), (181.5,) * 4,
+                 (181.0,) * 4)
+    (_s, d), *_ = read(roads[:2], [deck], [], Roof(182.0), law)
+    assert d == pytest.approx(a, abs=0.1)
+    (_s, bare), *_ = read(roads[:2], [], [], Roof(182.0), law)
+    assert bare.max() > 176.0
+    (s, climb), *_ = read(roads[:2], [], bridge, Roof(None), law)
+    assert climb == pytest.approx(171.0 + 0.08 * s, abs=0.05)

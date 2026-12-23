@@ -28,7 +28,10 @@ reading's name and ``FileReadings.names`` are in the stage's key instead) and
 files opened for writing.  What a file
 opened outside Python (a C library, a subprocess) reads is not seen; the
 DEM's rasters, the one such read the front half makes, are witnessed by
-their answers (``airport/dem_record``).
+their answers (``airport/dem_record``).  For the same reason what the DEM
+opens to answer a recorded question is not recorded (:func:`answered`): the
+tile's cfg, read for the water, is rewritten by every build and by a changed
+airport choice, and only an answer it changed is a changed input.
 
 A window opened on a thread that :func:`confine_to_thread` marked records
 only that thread's opens: the object stage running BESIDE the masks and
@@ -47,7 +50,7 @@ import threading
 import typing as _t
 import weakref
 
-__all__ = ["FileRecorder", "confine_to_thread", "holds", "note"]
+__all__ = ["FileRecorder", "answered", "confine_to_thread", "holds", "note"]
 
 _CODE = (".py", ".pyc", ".pyd", ".so", ".dylib", ".dll")
 #: the stage cache's own records and index (``airport/stage_cache``)
@@ -59,7 +62,8 @@ _LOCK = threading.Lock()
 #: the open windows, held weakly: a build that raised mid-window leaves none
 _ACTIVE: "weakref.WeakSet[FileRecorder]" = weakref.WeakSet()
 _HOOKED = False
-#: ``confined``: the windows this thread opens record its opens only
+#: ``confined``: the windows this thread opens record its opens only;
+#: ``answered``: how many :func:`answered` calls it is inside
 _THREAD = threading.local()
 
 
@@ -102,6 +106,8 @@ def _hook(event: str, args: tuple) -> None:
         writing = any(c in mode for c in "wax+")
     else:
         writing = isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
+    if not writing and getattr(_THREAD, "answered", 0):
+        return
     me = threading.get_ident()
     for rec in tuple(_ACTIVE):
         if rec._thread is not None and rec._thread != me:
@@ -177,6 +183,17 @@ def confine_to_thread() -> None:
     """The windows this thread opens from now on record only this
     thread's opens (module doc)."""
     _THREAD.confined = True
+
+
+def answered(fn: _t.Callable, *args: _t.Any, **kw: _t.Any) -> _t.Any:
+    """``fn(*args, **kw)``, whose ANSWER the caller witnesses: the files this
+    thread reads for it are not recorded (module doc)."""
+    depth = getattr(_THREAD, "answered", 0)
+    _THREAD.answered = depth + 1
+    try:
+        return fn(*args, **kw)
+    finally:
+        _THREAD.answered = depth
 
 
 def note(reads: _t.Iterable[str], written: _t.Iterable[str] = ()) -> None:

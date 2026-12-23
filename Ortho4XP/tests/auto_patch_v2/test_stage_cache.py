@@ -55,6 +55,15 @@ class ToyAirport:
     runways: tuple = (("09", 1.0),)
 
 
+_TICK = [0]
+
+
+def _touch_apart(path: Path) -> None:
+    """A modification time no earlier write of ``path`` had."""
+    _TICK[0] += 1
+    os.utime(path, ns=(_TICK[0] * 10**9, _TICK[0] * 10**9))
+
+
 def _law() -> Law:
     return Law.load()
 
@@ -459,6 +468,47 @@ def test_the_per_file_readings_are_no_file_witness_but_name_the_stage(tmp_path):
     other = _dc.replace(law, tables=_dc.replace(law.tables, structures=_dc.replace(
         st, skirt=_dc.replace(st.skirt, min_depth_m=st.skirt.min_depth_m + 0.5))))
     assert build(files(other)) == "miss"
+
+
+def test_a_file_the_dem_reads_to_answer_is_witnessed_by_the_answer(tmp_path):
+    """The tile's cfg, read for the water, is rewritten when an airport is
+    added to the tile: the stage still hits while the water is the same, and
+    misses when it is not.  The same file read by the stage itself refuses."""
+    cfg = tmp_path / "tile.cfg"
+
+    class CfgDem(ToyDem):
+        def _keep(self):
+            return [ln for ln in cfg.read_text(encoding="utf-8").splitlines()
+                    if ln.startswith("water")]
+
+        def z(self, x, y):
+            return float(len(self._keep()[0]))
+
+        def z_many(self, xs, ys):
+            return np.full(len(xs), self.z(0.0, 0.0))
+
+        def is_water(self, x, y):
+            return self._keep() == ["water=1"]
+
+    def build(text, own=False):
+        cfg.write_text(text, encoding="utf-8", newline="\n")
+        _touch_apart(cfg)
+        fc = _cache(tmp_path, ToyAirport("TOYS", CfgDem()), _law())
+        ap = fc.airport(ToyAirport("TOYS", CfgDem()))
+        fc.window(True)
+
+        def stage(lw):
+            if own:
+                cfg.read_text(encoding="utf-8")
+            return ap.dem.is_water(1.0, 2.0), ap.dem.z(1.0, 2.0), len(ap.dem.z_many([1.0], [2.0]))
+        fc.run("planar" if own else "classify", {"airport": fc.airport_digest(ap)}, stage)
+        return fc.finish()["stages"]["planar" if own else "classify"]["state"]
+
+    assert build("water=1\ndetail_airports=KAAA\n") == "miss"
+    assert build("water=1\ndetail_airports=KAAA,KBBB\n") == "hit"
+    assert build("water=0\ndetail_airports=KAAA,KBBB\n").startswith("refused: dem:")
+    assert build("water=1\n", own=True) == "miss"
+    assert build("water=1\ndetail_airports=KAAA\n", own=True).startswith("refused: file:")
 
 
 # ── #2205: a restart names its miss by an EARLIER build's record ─────────

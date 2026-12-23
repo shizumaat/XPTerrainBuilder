@@ -50,7 +50,8 @@ crown rows are: a graph node of its own (id ``≥ n_planar``,
 ``RouteGraph.foot``), chained into the segment with its neighbouring
 feet at the centreline's cap, so two vertices hopping onto one long
 segment meet along it and not through a station hundreds of metres
-away.  A foot at a segment END is that station.  The hop's ROW is a
+away.  A foot at a segment END is that station.  A hop that leaves the
+pavement is none (a face can turn round open ground).  The hop's ROW is a
 three-term ``Linear`` on the vertex and the segment ends (``taxi.taxi_
 chain``).  The refuted reading — nearest STATION plus the walk along
 the centreline — starved HECA's 05C/23C stubs: pav101's stretches are
@@ -102,10 +103,12 @@ import math
 import typing as _t
 
 import numpy as np
+import shapely
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
 from ..geom import exact
+from ..geom.authored_ground import NEAR_M
 from ..law import Law
 from ..law.tables import (is_rigid_role, is_value_role, role_cap, role_family,
                           role_side, runway_transverse_max)
@@ -596,6 +599,7 @@ def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> Rou
             law, airport, xy, ridge_by_ref, ring_by_ref, weld_m, pm)
         for a, b, cap, ln in xing_edges:
             add(a, b, cap, CROSSING, ln)
+    from .unrouted_pavement import _face_poly
     # THE ATTACHMENT (05aa; 06p (2)): every ring vertex of a route face
     # that is no station of one of ITS OWN face's centrelines — the ridge
     # chains on a runway-family face, the stretches splitting or touching
@@ -616,6 +620,12 @@ def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> Rou
     foot_of: dict[int, tuple[int, int, float]] = {}   # foot id -> (a, b, t)
     foot_xy: list[tuple[float, float]] = []
     n_total = n_v
+    # (a hop that leaves the pavement is no way: MEASURED KDFW, 8,820 of 33,041, one
+    # from a road in a cut across the grass to the taxiway 4.4 m over it)
+    paved = shapely.union_all([_face_poly(pm, f.id) for f in pm.faces.values()
+                               if f.role in roles]).buffer(NEAR_M)
+    shapely.prepare(paved)
+    n_off = 0
     for f in pm.faces.values():
         if f.role not in roles or face_caps[f.id] is None:
             continue
@@ -674,6 +684,11 @@ def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> Rou
             continue
         d, line_i, seg_k, t, _cap_l = _feet(xy[off], lines)
         ok = line_i >= 0
+        there = np.array([(1.0 - q) * line_reg[line_keys[n]][1][m] + q * line_reg[
+            line_keys[n]][1][m + 1] for n, m, q in zip(line_i[ok], seg_k[ok], t[ok])]).reshape(
+                -1, 2)
+        ok[ok] = shapely.covers(paved, shapely.linestrings(np.stack([xy[off[ok]], there], 1)))
+        n_off += len(there) - int(ok.sum())
         unattached.update(int(v) for v in off[~ok])
         for v, dv, li, k, tv in zip(off[ok], d[ok], line_i[ok], seg_k[ok], t[ok]):
             lk = line_keys[int(li)]
@@ -771,7 +786,7 @@ def build_routes(pm: PlanarMap, law: Law, airport: Airport | None = None) -> Rou
              "crossing": int(np.sum(kind == CROSSING)),
              "lateral": int(np.sum(kind == LATERAL)),
              "contact": int(np.sum(kind == CONTACT)),
-             "unattached": len(unattached - nodes),
+             "unattached": len(unattached - nodes), "off_pavement": n_off,
              "crossing_unmatched": n_unmatched,
              "crossing_ridge_entries": len(ridge_entries),
              "feet": len(foot_of)}

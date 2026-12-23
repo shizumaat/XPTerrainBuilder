@@ -305,10 +305,10 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
             f"and {len(got.facts['as_delivered']) - len(kept)} of models alone move as the rest, "
             "the survey at their edge being no level of theirs: " + "; ".join(
                 "{} {:+.2f} m at {:.6f},{:.6f}".format(k, m, *ll(x, y)) for k, m, x, y in kept))
-    for k, x, y, m, why in sorted(got.facts["wrong"], key=lambda q: -abs(q[3])):
+    for k, x, y, m, to, sv in sorted(got.facts["wrong"], key=lambda q: -abs(q[3])):
         say(f"[{airport.icao}]   authored_anchor_wrong: structure {k} at "
-            "{:.6f},{:.6f}, {:+.2f} m from the nearest legal height ({})".format(
-                *ll(x, y), m, why))
+            "{:.6f},{:.6f} corrected by {:+.2f} m to {:.2f} (the survey {:+.2f} m off his height "
+            "there)".format(*ll(x, y), m, to, sv))
     for r, end, m in moves:
         say(f"[{airport.icao}]   threshold moved (RULINGS 2026-12-20a): runway {r} end {end} "
             f"{m:+.3f} m")

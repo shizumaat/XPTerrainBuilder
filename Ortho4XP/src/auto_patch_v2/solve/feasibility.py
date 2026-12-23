@@ -603,13 +603,13 @@ def promote_missed(one: list, hard_i: np.ndarray, A: sp.csr_matrix, b: np.ndarra
                    lead: "sp.csr_matrix | None", x: "np.ndarray | None", law: Law,
                    rep: _t.Any) -> tuple[np.ndarray, np.ndarray]:
     """RULINGS 2026-09-30bj (#149 disposition): the STRICT body chords are
-    PRICED; a row of ``apron_promote_on_miss_rulings`` the solve's iterate
+    PRICED; a row of ``promote_on_miss_rulings`` the solve's iterate
     ``x`` leaves violated beyond ``hard_tol_m`` (in its own metres) is
     promoted to HARD — exactly those pairs, never the family.  Returns
     their ``one`` indices and the per-row metre scale the caller applies
     (1 elsewhere); records the count in ``rep.hard_feasibility``."""
     d = design_law(law)
-    heads = frozenset(d.apron_promote_on_miss_rulings)
+    heads = frozenset(d.promote_on_miss_rulings)
     none = (np.zeros(0, dtype=np.int64), np.ones(A.shape[0]))
     if not heads or x is None:
         return none

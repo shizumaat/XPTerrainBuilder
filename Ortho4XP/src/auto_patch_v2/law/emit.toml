@@ -959,7 +959,7 @@ hard_rulings = [
   "roads.ramp_runout landing run-out at road grade",     # issue #711 (owner RULINGS 2026-10-14c (5) at a 10-03e landing): a landing's run-out strip lies between the design ramp off its SOLVED landing (never steeper than the road cap, never above the landing) and the same ramp off the highest level its block may be held at, or its raw DEM where that has met it (constraints/ramp_runout.landing_runout_rows) — MEASURED soft at HECA: the objective held the strip's end 1.5 m over its DEM with no row binding, the 1.8 m step at its end the owner's "too steep" again
   "common.roles.apron ring edge",                        # flat-pad spec v2 §5 (owner RULINGS 2026-09-30be/30bf): the APRON 1.5 % cap is HARD EVERYWHERE and the TERRAIN conforms (zone bands, collars, groundside ramps cut/fill at the apron's edge); withdraws 30bc's priced steady state.  A conflict with other LAW is named BEFORE the solve (§5a, `solve/feasibility.py`) and only those rows are priced (`hard_conflict`)
   "common.roles.apron frontage chord",                   # the same (§5, `constraints/apron.py:214-220`)
-  "common.roles.apron on the shared edge portion",       # the same (RULINGS 2026-09-30bj #149 disposition: the hard apron set is ring edges, frontage chords, edge portions, stationed chords and plane_gradient on apron faces; the STRICT 60 m body chords are PRICED and promoted pair by pair only where the solve misses one — `apron_promote_on_miss_rulings`)
+  "common.roles.apron on the shared edge portion",       # the same (RULINGS 2026-09-30bj #149 disposition: the hard apron set is ring edges, frontage chords, edge portions, stationed chords and plane_gradient on apron faces; the STRICT 60 m body chords are PRICED and promoted pair by pair only where the solve misses one — `promote_on_miss_rulings`)
   "apron body chord, stationed across the face",         # the same
   "structures.hard-deck bridge: one zero, flush at both end lines",   # owner RULINGS 2026-10-30a (1) (#1671): a pack hard-deck bridge has ONE zero, so its end lines' seat sets differ by the deck-top difference (constraints/edge_deck, the rigid row) - MEASURED as a post-solve read (class A) on the KBNA capture: the two end lines solved 2.2 m apart (171.95 / 174.18)
   "roads.edge bridge deck level with the airside abeam",   # owner RULINGS 2026-10-28d Q211 a (#1138): a road deck over an edge bridge's trench is level with the airside pavement abeam (constraints/edge_deck) - MEASURED one-way at the law weight on the KATL capture: 1.8-7.8 m under the taxiway
@@ -1079,7 +1079,12 @@ hard_conflict_lp_budget_share = 0.15
 # #149 disposition): a row of these heads the design solve leaves violated
 # beyond ``hard_tol_m`` joins the hard set before the multiplier rounds —
 # exactly those pairs, never the family (``solve/feasibility.promote_missed``).
-apron_promote_on_miss_rulings = ["apron body chord, strict"]
+# So does a taxiway's short pair: the ground's own slope outbid its price
+# (MEASURED CYYZ: 2.3 % ground, three pairs left 0.03 m over 2.0 %).
+promote_on_miss_rulings = [
+  "apron body chord, strict",
+  "short-pair box |dz| <= cL*|ds| + cT*|dt| vs the nearest stretch axis",
+]
 yielding_pin_rulings = [
   "roads.coverage_edge join",                            # 27a (10) (Q-21, GEML): the §37 (9) join pin is the core RIBBON's level; where the 5 % pavement ceiling from stage 1's apron cannot reach it, the RIBBON yields (its 1.0 m budget is exceeded) — the pin is released to a design target and the core takes the patch's level there (sidecar `road_join_yield`)
   "structures.deck anchor yields to a senior pin",       # owner RULINGS 2026-11-03c Q2 (as answered 16:20Z: seam > CIFP threshold > deck anchor): a deck end-line anchor (`constraints/deck_anchor.py`) within a seam or crossing pin's vertical-curve reach, or over its family's grade cap, is released to a design target where its own rows will not hold it

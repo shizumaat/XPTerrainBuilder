@@ -398,11 +398,12 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                          "in_other": int(inside.sum()),
                          "own_shift": a.level is not None and of not in his, "clash": 0.0}
                          ] if parts else [])
-        for h, q in a.over:
-            # (far over the survey nothing of ours comes near it)
-            xy = shapely.get_coordinates(q)
-            if q.area >= _SPECK_M2 and level + h < np.nanmax(
-                    np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float)) + _FAR_M:
+        for h, q in ((h, p) for h, q in a.over for p in polygon_parts_with_area(q, _SPECK_M2)):
+            # (far over the survey nothing of ours comes near it, each place on its
+            # own: MEASURED CYYZ, a slope at one end of Terminal 1 kept our ground
+            # at the survey under every canopy of it, 1 m over the pad beside)
+            if level + h < np.nanmax(np.asarray(dem.z_many(
+                    *shapely.get_coordinates(q).T), float)) + _FAR_M:
                 add("deck", q, round(level + h, 3))
     _clashes(new, pads)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=tuple(pads),

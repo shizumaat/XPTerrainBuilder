@@ -80,6 +80,17 @@ def test_a_hall_stands_on_a_pad_and_a_deck_joins_nothing(tmp_path):
     assert min(s.z2[0] for s in with_pads(g, got, Hill()).limits()) == pytest.approx(106.0)
 
 
+def test_a_roof_is_near_our_ground_place_by_place(tmp_path):
+    """Two roofs of one model at one height, the bank under the east one alone:
+    our ground stays under that one and is free under the other."""
+    class Bank:
+        def z_many(self, x, y):
+            return np.where(np.asarray(x) > 50.0, 104.0, 100.0)
+    g, got = areas(tmp_path, [("roofs", 0, 0, None)],
+                   roofs=[(0, 0, 20, 10, 4.0), (80, 0, 100, 10, 4.0)])
+    assert [s.polygon.bounds[0] > 70.0 for s in with_pads(g, got, Bank()).limits()] == [True]
+
+
 def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_path):
     g, got = areas(tmp_path, [("cut", 0, 0, None), ("house", 0, 60, None)],
                    cut=[(0, 0, 60, 10, -3.0)], house=[(0, 0, 30, 20, 0.0), (0, 0, 30, 20, -3.0)])

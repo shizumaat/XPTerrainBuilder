@@ -107,7 +107,7 @@ class Design:
     hard_conflict_lp_budget_share: float
     #: RULINGS 2026-09-30bj: PRICED heads promoted to hard pair by pair
     #: where the solve misses them (``solve/feasibility.promote_missed``)
-    apron_promote_on_miss_rulings: tuple[str, ...]
+    promote_on_miss_rulings: tuple[str, ...]
     #: §50.1 (3) THE MARGIN ON A YIELDED RUNWAY CAP (owner RULINGS
     #: 2026-09-18d (3)): where a runway's own HARD PINS demand more grade
     #: than ``rulesets.runway.longitudinal`` allows, that runway's
@@ -555,7 +555,7 @@ def check_design(d: Design, err: type[Exception],
         raise err(f"emit.design.hard_conflict_ranks {dup}: a head in two "
                   "tiers — every hard law has ONE rank (§5a)")
     unranked = sorted({*d.hard_rulings, *d.fronting_hard_rulings,
-                       *d.apron_hard_rulings, *d.apron_promote_on_miss_rulings}
+                       *d.apron_hard_rulings, *d.promote_on_miss_rulings}
                       - set(ranked))
     if unranked:
         raise err(f"emit.design.hard_conflict_ranks {unranked}: a HARD head "

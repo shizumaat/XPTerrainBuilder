@@ -479,7 +479,8 @@ def _hugged(toes: list, dem, step: float, bar: float) -> list:
 def _drawn(cand: list, faces, edges, xy_of, airport, law: Law, keep: list[tuple],
            left: dict) -> list:
     """The candidates ``(edges, toes, polygon)`` that stand clear of every
-    keep-out and of each other, in edge order; ``left`` takes the others'
+    keep-out, of each other and, with each toe, of every solved vertex (two
+    heights at one place), in edge order; ``left`` takes the others'
     reasons."""
     import shapely
     probes = [c[2].buffer(-_TOUCH_M) for c in cand]
@@ -487,12 +488,17 @@ def _drawn(cand: list, faces, edges, xy_of, airport, law: Law, keep: list[tuple]
     why = _in_the_way(probes, [(c[0][0][0], *(b for _a, b in c[0])) for c in cand],
                       [f.role in ROAD_ROLES for f in owner], xy_of, keep)
     dem, to_ll = airport.dem, airport.frame.transformers()[1]
+    solved = shapely.STRtree(shapely.points(np.array(list(xy_of.values()))))
+    near = float(law.tables.emit.identity.min_distinct_spacing_m)
     water, seam = getattr(dem, "is_water", None), float(law.tables.emit.seam.half_width_m)
     for i, (_chain, toes, poly) in enumerate(cand):
         c = to_ll(*poly.centroid.coords[0])
         lls = [to_ll(*t[:2]) for t in toes]
         if not poly.is_valid or probes[i].is_empty:
             why[i] = "folded"
+        elif why[i] is None and len(solved.query(shapely.points([t[:2] for t in toes]),
+                                                 predicate="dwithin", distance=near)[0]):
+            why[i] = "another face"
         elif why[i] is None and water is not None and any(water(*t[:2]) for t in toes):
             why[i] = "water"
         elif why[i] is None and any(_in_seam_band(t, seam) or [math.floor(v) for v in t]

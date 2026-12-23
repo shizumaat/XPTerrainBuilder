@@ -386,6 +386,10 @@ ramp and road strip = `service_road`, sloped lot = `groundside_pavement`, everyt
 (a bank too: `graded_strip` is read by the runway strip checks). No role of its own for a ramp: its heights
 are pinned, by ref, whatever the role.
 
+- **Buried** (`Ground.buried`, owner KMRY read 2026-12-23): a terrace model's face under his ground -- his pad or
+  cut where one lies, else the survey -- shapes nothing: no floor, limit, wall or rim, and `Ground.of` gives it
+  to no pass. Faces that touch are one: buried when over `[tunnel.object] shell_rim_ground_share` of them lies more
+  than `shell_rim_ground_m` under that ground. A face in a cut he dug counts.
 - **Kept whole** (`airport/authored_ground._joined`): a ramp, road strip, bank or cut that stands at his kept
   objects, meets a pad or lot that does, or meets another one that is kept, edge to edge or along a mapped
   road across less than twice the 5 m reach; the pad keeps its edge at that joint. The rest is trimmed (21d).

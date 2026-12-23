@@ -428,7 +428,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                   for n in apt.taxi_nodes.values()}
     taxi_edges = tuple(
         TaxiEdge(e.a, e.b, e.name, e.one_way, e.kind == "runway",
-                 e.kind.split("_", 1)[1] if e.kind.startswith("taxiway_") else None)
+                 e.kind.split("_", 1)[1] if e.kind.startswith("taxiway_") else None,
+                 e.size_source)
         for e in apt.taxi_edges if e.a in taxi_nodes and e.b in taxi_nodes)
     routes = tuple(GroundRoute(e.a, e.b, e.name, e.one_way)
                    for e in apt.truck_edges
@@ -993,9 +994,11 @@ def read_apt(icao: str, xplane_root: str, law: Law,
     # own and its row-130 boundary taken only when the pack authored
     # none; everything else reads the composed block exactly as it reads
     # an authored one.
-    bres = _borrow.compose(sel.borrow, icao, apt)
     frame = Frame(icao, (lat0, lon0), identity_dp(law),
                   input_quantum_m=_entry_quantum(law))
+    # the taxiway sizes from evidence (owner RULINGS 2026-12-23l)
+    apt = _borrow.taxi_sizes(apt, sel.apt_dat_path, xplane_root, frame)
+    bres = _borrow.compose(sel.borrow, icao, apt)
     return sel, block, bres.airport, bres, frame
 
 

@@ -3078,6 +3078,21 @@ CYXY (the DEM drops 6 m over the probe ahead of the rim road).  Because
 crest within `edge_road_snap_m` of its run — otherwise the crest, standing
 inboard of the road, would cut the region before the road ever could.
 
+### 19.3a THE BANK BESIDE A TAXIWAY (owner RULINGS 2026-12-23l)
+
+A taxiway's strip also ends where a gentler bank starts
+(`planar/terrain_edge.taxi_banks`, handed to the same clip as `bank`): the
+airport's own survey, of a source pixel of `edge_bank_pixel_m` or finer
+(`dem_production.survey`, read at its own posting, not on the working grid),
+turning to `edge_bank_slope` or steeper and changing by `edge_min_drop_m`
+over `edge_probe_m`, up or down, along `edge_bank_run_m` of the pavement
+edge.  It only shortens, and never past the strip of the size the pavement's
+own cross-section shows there (`classify/taxi_letter.shown_letter`); where
+no section reads a taxiway width the strip stays.  The letter itself comes
+from evidence at the load (`airport/borrow.taxi_sizes`): stated by an author
+(`apt_dat.states_taxi_sizes`), else X-Plane's own airport by position, else
+the connected taxiway's, else the pavement width.
+
 ### 19.3b DEVIATION recorded at round 2 (owner RULINGS 2026-09-10g) — the
 edge cut stops at the MINIMUM-WIDTH COLLAR, not at the coverage
 

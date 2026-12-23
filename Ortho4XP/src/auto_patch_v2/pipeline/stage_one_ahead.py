@@ -295,13 +295,15 @@ class Ahead:
         it.  The worker started without that verdict, and the planar stage
         reads it only through ``law.inset_class.ground_class``, so a verdict
         naming another ground class, or any other field changed, refuses the
-        worker's answer."""
+        worker's answer.  The walls the full map's cells gave (``planar/
+        author_pads``) act on that map alone."""
         from ..law.inset_class import ground_class
         a, law = self.derive.airport, self.derive.law
         if a is airport:
             return
         if not all(getattr(a, f.name) is getattr(airport, f.name)
-                   for f in _dc.fields(airport) if f.name != "flat_site"):
+                   for f in _dc.fields(airport)
+                   if f.name not in ("flat_site", "retaining_walls")):
             self.refused = self.refused or "the main pass changed the airport"
         elif ground_class(a, law) != ground_class(airport, law):
             self.refused = self.refused or "the flat-site verdict names another ground class"

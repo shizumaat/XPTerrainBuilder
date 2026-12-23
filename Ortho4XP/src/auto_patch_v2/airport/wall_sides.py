@@ -44,14 +44,15 @@ import math
 import typing as _t
 
 import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
-from shapely.ops import nearest_points, unary_union
+from shapely.ops import nearest_points, substring, unary_union
 
 from ..model.wall_reach import BEHIND_SHARE, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
-           "smear_sampler", "band_setbacks"]
+           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "ON_GROUND"]
 
 
 @_dc.dataclass(frozen=True)
@@ -241,6 +242,152 @@ def wall_sides(airport, cfg, comps=None, top_of=None, foot_of=None
                                  None if kept is None or kept.is_empty else kept,
                                  getattr(w, "fill_drop_m", None)))
     return tuple(out)
+
+
+#: ``low_side`` of a wall read by :func:`sides_on_ground`: the ground on either
+#: side goes on to its face (``constraints/wall_zone.carried``)
+ON_GROUND = "ground"
+
+
+class SideGround(_t.NamedTuple):
+    """A piece of ground beside walls: ``name`` its kind, ``level`` its height at
+    points where somebody states one (``None``: pavement, whose height is solved
+    later; the survey past the smear stands for it), ``own`` that it is a pad of
+    ours under a model, which may run on behind the wall that ends it."""
+
+    name: str
+    polygon: _t.Any
+    level: "_t.Callable[[np.ndarray], np.ndarray] | None" = None
+    own: bool = False
+
+
+class _Side:
+    """One long ``face`` of a wall and what lies straight out of it at its
+    stations ``st``, no further than ``reach``: per station the distance
+    ``far``, the height ``z`` and the ``name`` of the ground met first, else of
+    the survey past the ``smear`` (``inf``, ``""``)."""
+
+    def __init__(self, face: LineString, st: np.ndarray, smear: float, reach: float) -> None:
+        self.face, self.st, self.smear = face, st, smear
+        self.at = shapely.get_coordinates(shapely.line_interpolate_point(face, st))
+        d = shapely.get_coordinates(shapely.line_interpolate_point(face, st + 0.01)) - self.at
+        self.out = np.c_[d[:, 1], -d[:, 0]] / np.hypot(*d.T)[:, None]
+        self.rays = shapely.linestrings(np.stack([self.at + 0.05 * self.out,
+                                                  self.at + reach * self.out], axis=1))
+        self.far, self.z = np.full(len(st), np.inf), np.full(len(st), np.nan)
+        self.name = np.full(len(st), "", object)
+
+    def run_out(self, plan) -> float:
+        """How far ``plan`` runs on out of the face (the median; ``inf``: past reach)."""
+        off = shapely.distance(shapely.points(self.at), shapely.difference(self.rays, plan))
+        return float(np.median(np.where(np.isnan(off), np.inf, off)))
+
+    def read(self, ground: _t.Iterable[SideGround], dem) -> "_Side":
+        from .dem import dem_z_many
+        past = np.full(len(self.st), self.smear)
+        for g in ground:
+            for i, on in enumerate(shapely.intersection(self.rays, g.polygon)):
+                parts = [p for p in shapely.get_parts(on) if not p.is_empty]
+                if not parts:
+                    continue
+                run = min((np.hypot(*(shapely.get_coordinates(p) - self.at[i]).T)
+                           for p in parts), key=np.min)
+                if run.min() < self.far[i] - 1e-6:
+                    self.far[i], self.name[i] = run.min(), g.name
+                    past[i] = min(max(self.smear, run.min()), run.max())
+                    self.z[i] = np.nan if g.level is None else g.level(
+                        self.at[i] + (run.min() + 1e-3) * self.out[i])[0]
+        q = self.at + past[:, None] * self.out
+        self.z = np.where(np.isfinite(self.z), self.z, dem_z_many(dem, q[:, 0], q[:, 1]))
+        return self
+
+    def stretch(self, r: np.ndarray) -> tuple[LineString, tuple, Polygon]:
+        """The stations ``r`` as a wall of their own: the face there, its
+        ``(s, z)`` profile, and the plan out to the ground it is read from."""
+        r = r[np.argsort(self.st[r])]
+        a = 0.0 if self.st[r[0]] < 2.5 else float(self.st[r[0]])
+        b = float(self.st[r[-1]])
+        b = self.face.length if b > self.face.length - 2.5 else b
+        deep = np.where(np.isfinite(self.far), self.far, self.smear)[r]
+        face = substring(self.face, a, b)
+        rim = self.at[r] + deep[:, None] * self.out[r]
+        ends = [shapely.get_coordinates(face.interpolate(t))[0] + deep[i] * self.out[r[i]]
+                for t, i in ((0.0, 0), (face.length, -1))]
+        plan = Polygon([*face.coords, ends[1], *rim[::-1], ends[0]]).buffer(0.0)
+        return face, tuple(zip((self.st[r] - a).tolist(), self.z[r].tolist(), strict=True)), plan
+
+
+def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, level: float
+                    ) -> tuple[tuple[WallSides, ...], list[tuple]]:
+    """THE TWO SIDES OF A WALL BY THE GROUND THAT LIES THERE (owner 2026-12-23
+    14:00Z, 14:07Z: which case a wall is; docs/SEATING-CONTRACT.md, Walls), for
+    a pack that ships its ground: ``(the stretches of walls that hold ground,
+    a row (case, metres, xy, top, high, low) per stretch)`` of ``walls``
+    (:class:`~.wall_class.WallComponent`).
+
+    Each side is read by the first of ``ground`` met straight out of its face
+    (the airside, the author's level or a model's underside, a road or rail),
+    else the survey past the smear; where the survey rises over the
+    airside at the foot and nobody states that side it goes to the wall's own top.  The HIGHER side is the upper one,
+    whichever the airside is on.  The stretch HOLDS GROUND where the sides
+    are more than ``level`` apart and that ground fills more of the face than
+    stands free over it; else it stands on level ground: no step, no cut.  One
+    with more of it under level ground than over it is ``undecided`` (its height
+    says a wall, no ground beside it does), and no wall stands where one
+    pavement runs through (``crossed``).  A pad of ours that runs on under the
+    wall is the ground of the side it runs further on; behind the wall the
+    ground past it is read (KPHX Terminal 4: the road-level pad ran on 9 m
+    behind the side walls, a trench along the apron)."""
+    out, rows = [], []
+    tree = shapely.STRtree([g.polygon for g in ground])
+    for w in walls:
+        top = float(w.seat_z) + float(w.top_y)
+        reach, smear = wall_reach_m(w.height_m), wall_smear_m(w.height_m)
+        for piece in w.pieces:
+            faces = _wall_faces(piece)
+            if faces is None:
+                continue
+            near = [ground[int(i)] for i in sorted(tree.query(piece.buffer(reach),
+                                                              predicate="intersects"))]
+            st = np.arange(1.0, max(faces[0].length, 1.5), 2.0)
+            across = shapely.line_locate_point(faces[1], shapely.line_interpolate_point(
+                faces[0], st))
+            sides = [_Side(f, s, smear, reach) for f, s in zip(faces, (st, across), strict=True)]
+            through, here = np.zeros(len(st), bool), [list(near), list(near)]
+            for g in near:
+                if g.level is None:
+                    through |= np.logical_and(*(shapely.dwithin(
+                        g.polygon, shapely.points(q.at), 0.05) for q in sides))
+                elif g.own and g.polygon.intersects(piece):
+                    run = [q.run_out(g.polygon) for q in sides]
+                    if run[0] != run[1]:
+                        here[int(run[1] < run[0])].remove(g)
+            for q, gs in zip(sides, here, strict=True):
+                q.read(gs, dem)
+            for r in np.split(np.arange(len(st)), np.flatnonzero(np.diff(through)) + 1):
+                z = [float(np.median(q.z[r])) for q in sides]
+                up, low = sides if z[0] >= z[1] else sides[::-1]
+                if abs(z[0] - z[1]) > level and (low.name[r] == "airside").all():
+                    up.z = np.where(up.name == "", top, up.z)
+                hi, lo = float(np.median(up.z[r])), float(np.median(low.z[r]))
+                holds = not through[r[0]] and hi - lo > max(level, 0.5 * (top - lo))
+                deep = 2.0 * lo > 2.0 * top - w.height_m
+                case = ("airside on top" if "airside" in up.name[r] else
+                        "airside at the foot" if "airside" in low.name[r] else
+                        "no airside") if holds else (
+                    "stands" if not deep else "crossed" if through[r[0]] else "undecided")
+                rows.append((case, len(r) * faces[0].length / len(st),
+                             tuple(sides[0].at[r[len(r) // 2]]), top, hi, lo))
+                if not holds:
+                    continue
+                (uf, tops, high), (lf, foot, deep_) = (q.stretch(r) for q in (up, low))
+                plan = piece if len(r) == len(st) else Polygon([*uf.coords, *lf.coords])
+                core = plan.buffer(-min(0.5, plan.area / (2.0 * plan.length)))
+                out.append(WallSides(plan, hi - lo, smear, high.difference(piece),
+                                     deep_.difference(piece), w.top_y, w.resource,
+                                     None if core.is_empty else core, uf, tops, lf, foot,
+                                     ON_GROUND))
+    return tuple(out), rows
 
 
 def _upper_index(dem, wall, i: int, faces, smear: float) -> int | None:

@@ -33,7 +33,7 @@ from ..constraints.taxi_trend import TaxiTrendReport, with_taxi_trend
 from ..emit.road_join import with_road_coverage_join
 from ..geom import item_memo as _items
 from ..model import pulse as _pulse
-from ..model.stage_one import full_map
+from ..model.stage_one import deriving, full_map
 from ..planar.build import build as build_planar
 from . import capture_state as _cstate
 from .constraint_records import constraints_stage, strips_stage
@@ -285,6 +285,9 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     one airport build on ONE set of shifts -- else computed here and
     recorded."""
     full = full_map()
+    # (walls act on the full map alone: docs/SEATING-CONTRACT.md, the order)
+    airport = _dc.replace(airport, retaining_walls=(
+        () if deriving() else pm.authored_ground.retaining))
     if full is not None or of is not None:
         return _authored.with_shift(pm, full.authored_shift if full is not None else of), airport
     got = _authored.shifts(pm, law, airport)

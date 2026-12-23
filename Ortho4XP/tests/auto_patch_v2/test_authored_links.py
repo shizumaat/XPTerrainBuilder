@@ -386,9 +386,10 @@ def test_a_wall_that_holds_two_levels_joins_them(tmp_path):
     wall = [(-1, 5, 61, 5.05, 4.0, "walls")]
     got, _l, _t = world(tmp_path, [("wall", 30, 25, 100.0, True)], wall=wall)
     assert {s.structure for s in got.ground()} == {0} and groups(got) == [0]
-    stood, = got.stood              # (and the ground ends at it: author_pads._up_to_walls)
-    assert stood.structure == 0 and stood.thick == pytest.approx(0.05, abs=1e-4)
-    assert sorted(x for x, _y in stood.ends) == [pytest.approx(29.0), pytest.approx(91.0)]
+    wall, = got.stood               # (its two sides are read with the map: author_pads._at_walls)
+    x0, y0, x1, y1 = wall.pieces[0].bounds
+    assert (x0, x1) == (pytest.approx(29.0), pytest.approx(91.0))
+    assert y1 - y0 == pytest.approx(0.05, abs=1e-4) and wall.height_m == pytest.approx(4.0)
 
 
 @pytest.mark.parametrize("model", [FENCE, HALL, SPAN])

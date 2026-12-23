@@ -18,6 +18,7 @@ import dataclasses as _dc
 import math
 import typing as _t
 
+from ..airport.wall_sides import ON_GROUND
 from ..geom import exact
 from ..geom.ramp_grade import built_grade, grade_envelope, least_grade
 from ..law import Law
@@ -477,10 +478,16 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # top (upper face) or its foot (lower face)
     seated = _reseat_seats(planar, law, held)
     faces: dict[int, list] = {}
+    beside = _ground_beside(planar, held, xy, ltree)
     for v, (tz, ruling) in sorted(tops.items()):
         if v in beyond:
             continue
         src = Source("wall_terrace", ruling, (f"vertex:{v}",))
+        row = beside(v, src)
+        if row is not None:
+            linears.append(row)
+            rep["wall_ground_carried"] = rep.get("wall_ground_carried", 0) + 1
+            continue
         if tz is None:
             # 2120-W3 F1: a retaining block's fill rides its upper face
             row = _fill_row(held, v, xy, faces, src)
@@ -553,6 +560,26 @@ def _fill_row(held: _t.Sequence, v: int, xy: _t.Mapping[int, tuple],
     return fill_row(w, v, xy[v], faces[k], src)
 
 
+def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls
+                   ) -> _t.Callable[[int, Source], "Linear | None"]:
+    """``(vertex, source)`` -> its row to the ground beside the walls read by the
+    ground that lies there (``wall_zone.carried``: every face but the walls' own
+    strips and voids); ``None`` for every other wall's vertex."""
+    import shapely
+    from ..model.wall_reach import is_wall_slope_ref
+    from .wall_zone import carried
+    if not any(w.low_side == ON_GROUND for w in held):
+        return lambda v, src: None
+    ends = sorted({(min(p), max(p)) for f in planar.faces.values()
+                   if f.role != "retaining_wall" and not is_wall_slope_ref(f.ref)
+                   for vs in (planar.ring_vertices(r) for r in (f.ring, *f.holes))
+                   for p in zip(vs, (*vs[1:], vs[0]), strict=True)
+                   if p[0] in xy and p[1] in xy and p[0] != p[1]})
+    edges = shapely.STRtree(shapely.linestrings([[xy[a], xy[b]] for a, b in ends]))
+    reach = max(w.reach for w in held)
+    return lambda v, src: carried(v, xy[v], walls, ends, edges, reach, src)
+
+
 def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple]
                  ) -> dict[int, tuple[float | None, str]]:
     """#1661 (Q299 (a)) / #1662: every vertex only wall slopes hold
@@ -584,6 +611,9 @@ def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple
         z = face_foot(held, p)
         if z is not None:
             out[v] = (z, WALL_FOOT_RULING)
+        elif held[0].low_side == ON_GROUND and planar.vertices[v].dem_z is not None:
+            # (the strip's rim: level with the ground it is read from)
+            out[v] = (float(planar.vertices[v].dem_z), WALL_FOOT_RULING)
     return out
 
 

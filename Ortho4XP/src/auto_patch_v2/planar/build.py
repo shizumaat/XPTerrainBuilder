@@ -337,7 +337,8 @@ def _authored_cuts(airport: Airport, classification: Classification, law: Law, o
                    ) -> _Cuts:
     """The ground of a pack that ships it (``airport/authored_ground``, owner
     2026-12-20): the file's floors, pads, walls and decks, and no bridge,
-    tunnel, cut or basin of our own."""
+    tunnel, cut or basin of our own; its walls act on the full map alone."""
+    from ..model.stage_one import deriving
     sstats = StructureStats()
     airport = _dc.replace(airport, authored_ground=at_objects(
         airport, classification.cells, law, sstats.object_floors))
@@ -346,7 +347,8 @@ def _authored_cuts(airport: Airport, classification: Classification, law: Law, o
     for n in sstats.object_floors:
         print(f"[{airport.icao}] authored ground: {n}")
     airport = _dc.replace(airport, authored_ground=_dc.replace(
-        airport.authored_ground, notes=tuple(sstats.object_floors)))
+        airport.authored_ground, notes=tuple(sstats.object_floors)),
+        retaining_walls=() if deriving() else airport.authored_ground.retaining)
     return _Cuts(airport, classification, objects, floors=floors, walled=walled, sstats=sstats,
                  bstats=BasinStats(objects=orep), tstats=TunnelObjectStats(),
                  dstats=DoorStats(), rstats=SunkenRoadStats(), wstats=WallCorridorStats(),

@@ -507,7 +507,7 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     storey off the pavement, another floor of the building (the solve's own test,
     ``constraints/object_floor._under_decks``; nearer, one surface: the
     pavement's), or behind a wall model of his
-    (``author_pads._up_to_walls``) ``shell_rim_ground_m`` off any ground.  With no
+    (``Ground.retaining``) ``shell_rim_ground_m`` off any ground.  With no
     wall model a storey is a wall only where a road runs on its low side (owner
     2026-12-23; ``Ground.roads``, :func:`low_roads`): a pier's pad has the apron
     come down to it (MEASURED KPHX: 428 m of wall round pier B2).  The heights
@@ -529,8 +529,7 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     tree = shapely.STRtree([ln for _w, ln in ways])
     down = shapely.STRtree([ln.buffer(half, cap_style="flat")
                             for ln, half in low_roads(airport, law)])
-    stood = unary_union([shapely.LineString(w.ends).buffer(
-        0.5 * w.thick + _SAME_M, cap_style="flat") for w in g.stood])
+    stood = unary_union([w.poly.buffer(_SAME_M) for w in g.retaining])
     rim_m = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     past_m = float(law.tables.emit.design.bank_min_width_m)
     turn = np.arange(8) * np.pi / 4.0

@@ -70,7 +70,7 @@ from ..model.planar import BEYOND
 from .evidence import polygon_parts
 from .rules import Rules
 
-__all__ = ["Access", "ACCESS_KEY", "Bounds", "SERVICE_LANE_KEY", "out_to_its_bounds",
+__all__ = ["Access", "ACCESS_KEY", "Bounds", "SERVICE_LANE_KEY",
            "smallest_half_width", "split_by_reach", "unreachable_aprons"]
 
 #: 12-02b: the evidence key of a face the aircraft-access rule judged: the
@@ -300,7 +300,7 @@ class Bounds(_t.NamedTuple):
     fences: _t.Sequence = ()
 
 
-def out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: float,
+def _out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: float,
                       law: Law, rules: Rules, surface=None):
     """``ground`` and the pavement continuous with it (owner RULINGS
     2026-12-23o: pavement continuous with a taxiway or apron and at its level
@@ -338,9 +338,34 @@ def out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: float
     return valid_area(unary_union([out, both.intersection(divided)]))
 
 
+def _bounding_roads(lots: _t.Sequence[Polygon], apron, bounds: Bounds | None, rules: Rules
+                    ) -> _t.Iterator[tuple[Polygon, bool]]:
+    """``(piece, is a road)`` of ``lots``, the page's parts beyond ``apron``: a
+    mapped road that runs along the apron and bounds it (RULINGS 2026-12-23o)
+    is a road, on the apron's own page too (KPHX ``pav202``, 1,391 m)."""
+    half, reach = 0.5 * float(rules.service.road_width_m), float(rules.lot.narrow_road_width_m)
+    roads = STRtree(list(bounds.roads)) if bounds is not None and len(bounds.roads) else None
+    along = Polygon() if roads is None or apron.is_empty else apron.buffer(reach)
+    for q in lots:
+        side = q.intersection(along)
+        on = [] if roads is None or side.is_empty else line_parts(unary_union(
+            [roads.geometries[int(j)] for j in roads.query(side, predicate="intersects")]
+        ).intersection(side))
+        if sum(ln.length for ln in on) < max(float(rules.service.min_run_m), reach):
+            yield q, False
+            continue
+        run = unary_union(on)
+        # (with the sliver between it and the apron)
+        shut = unary_union([apron.intersection(run.buffer(2.0 * reach)), run.buffer(half)]).buffer(
+            half, join_style="mitre").buffer(-half, join_style="mitre")
+        road = q.intersection(shut).intersection(run.buffer(reach))
+        yield from ((p, k) for k, g in ((True, road), (False, q.difference(road)))
+                    for p in polygon_parts(g) if p.area >= float(rules.cells.min_area_m2))
+
+
 def is_level(area, surface, law: Law) -> bool:
     """Whether the ground under ``area`` is a pavement's
-    (:func:`out_to_its_bounds`); ground that cannot be read is."""
+    (:func:`_out_to_its_bounds`); ground that cannot be read is."""
     if surface is None or getattr(surface.airport, "dem", None) is None:
         return True
     x0, y0, x1, y1 = area.bounds
@@ -381,7 +406,7 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     ground aircraft use (``sources.aircraft_ground``; ``None``: not stated) --
     takes the aprons' parts beyond it off, where together they are
     :data:`LEAST_LOT_M2` and more; with ``bounds`` it runs on over the
-    pavement continuous with it (:func:`out_to_its_bounds`, the levels read
+    pavement continuous with it (:func:`_out_to_its_bounds`, the levels read
     on ``surface``).  Returns the report counters."""
     from .open_default import unclassified_groundside_role
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0,
@@ -460,7 +485,7 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     grid = float(rules.cells.snap_grid_m)
     slabs = [f for f in final if ground is not None and f[0] == "apron"] + loose
     if slabs and bounds is not None:
-        ground = out_to_its_bounds(ground, [f[2] for f in slabs], unary_union(
+        ground = _out_to_its_bounds(ground, [f[2] for f in slabs], unary_union(
             [taxi, *[p.buffer(weld) for p in stands]]), bounds, float(r),
                                    law, rules, surface)
     # (measured across the pages: a street is drawn as many)
@@ -473,8 +498,10 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
             continue
         rows = [[*f[:2], q, *f[3:]] for q in cell_pieces(
             [valid_area(f[2].difference(unary_union(lots)))], grid)]
-        for q in lots:
+        for q, is_road in _bounding_roads(lots, unary_union([r[2] for r in rows]), bounds, rules):
             role, evid = unclassified_groundside_role(q, rules, road_reached=False)
+            if is_road:
+                role = "service_road"
             rows.append([role, f[1], q, None, {**dict(f[4]), **evid, "kind": role}, *f[5:]])
         f[:] = rows[0]
         # (the mark says a lot: an apron's other parts do not carry it)

@@ -123,6 +123,36 @@ def test_two_halls_on_two_islands_are_two_groups(tmp_path):
     assert sorted(d.fixed.values()) == [((0, 0),), ((1, 1),)] and d.joined == {}
 
 
+@pytest.mark.parametrize("gap,sheet,wall,step,one", [
+    (3.0, 7, False, 0.0, True), (40.0, 7, False, 0.0, False), (3.0, 8, False, 0.0, False),
+    (3.0, 7, True, 0.0, False), (3.0, 7, False, -8.0, False)])
+def test_two_pieces_of_one_level_sheet_side_by_side_are_one_level(
+        tmp_path, gap, sheet, wall, step, one):
+    """KPHX 33.425725,-112.024572: a sheet he drew level, cut at a building, came
+    out at two heights 0.5 m apart with nothing between them.  Not where the step
+    fits, of another sheet, across a wall of his, nor a storey apart over the
+    survey (named)."""
+    def piece(n, x0, x1, of):
+        q = shapely.box(x0, 0, x1, 40)
+        return Shape("pad", n, n, tuple(q.exterior.coords[:-1]), (100.0,) * 4,
+                     author_shape=of, cls="pad")
+    x = 199.0 + gap                     # (``Dem`` steps at 199)
+    ground = dc.replace(EMPTY, shapes=(piece(0, 159.0, 199.0, 7), piece(1, x, x + 40, sheet)),
+                        objects={NAME: DsfRows("s", 2, 2, {0: ((0, 0), (1, 1))})})
+    drawn = dc.replace(EMPTY, shapes=(
+        piece(0, 159.0, x + 40, 7) if sheet == 7 else piece(0, 159.0, 199.0, 7),
+        *([] if sheet == 7 else [piece(1, x, x + 40, sheet)]),
+        *([Shape("wall", 0, 2, ((x - 1, -5.0), (x - 1, 45.0)), (100.0, 100.0))] if wall else [])))
+    model(tmp_path / "hall.obj", *HALL)
+    text = "OBJECT_DEF hall.obj\n" + "\n".join(
+        f"OBJECT_MSL 0 {e} 10 100.0 0" for e in (165.0, x + 10))
+    got, lines = AL.grouped(ground, drawn, str(tmp_path), {NAME: text},
+                            lambda lon, lat: (lon, lat), Dem(step), LAW, workers=1)
+    assert (len({s.structure for s in got.ground()}) == 1) is one
+    assert (len(set(groups(got))) == 1) is one
+    assert any("authored_sheet_apart: 1 pair(s)" in ln for ln in lines) is (step != 0.0)
+
+
 @pytest.mark.parametrize("slabs,one", [(ROOM, True), (FENCE, False)])
 def test_a_room_between_two_halls_makes_one_group_and_a_fence_none(tmp_path, slabs, one):
     got, _l, _t = world(tmp_path, [("hall", 10, 30, 100.0, True), ("hall", 90, 30, 100.0, True),

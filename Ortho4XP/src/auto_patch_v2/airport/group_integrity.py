@@ -247,8 +247,8 @@ def hold(plan: _t.Any, gw: _t.Any, card: _t.Mapping) -> _t.Any:
     ids = ({m["row"] for g in groups if int(g["gid"]) in bad for m in g.get("members", ())}
            - set(owned_rows(groups, getattr(plan, "authored_seats", ()))))
     res = {str(m.id): m.resource for u in plan.units for m in u.members}
-    # a row with no part stands with its building: held with it
-    ids |= {f"dsf:obj{i}" for i, g, _d in gw.bare if g in bad}
+    # a row with no part, or one drawn in it, stands with its building: held with it
+    ids |= {f"dsf:obj{i}" for i, g, *_d in (*gw.bare, *gw.guests) if g in bad}
     idx = {row_of(i)[1]: i for i in ids if row_of(i)[0] is None and row_of(i)[1] is not None}
     keep = lambda i: i not in idx                      # noqa: E731
     splits = tuple(s for s in gw.splits if keep(s.placement.index))

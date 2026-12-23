@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1129,6 +1130,87 @@ def test_no_bank_stands_in_a_runway_strip(world):
     assert got.area > 100.0 and got.intersection(strip).area < 0.01
 
 
+def test_past_the_top_of_a_drop_his_edge_takes_its_bank():
+    """The strip ends at the top of a drop beyond a runway end (RULINGS
+    2026-10-15g (C)), so an edge of his past it slopes to the survey (KMRY
+    28L: two pads there stood 1.3-3 m over the ground on sheer sides)."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.end_area import end_area_lengths
+    from auto_patch_v2.planar.pit_bank import pit_bank_pieces
+    law = Law.for_airport("TEST")
+
+    class Hill:
+        """Level to 100 m past the end at x = 0, then falling 1 in 4."""
+        def z(self, x, _y):
+            return 50.0 - 0.25 * max(0.0, float(x) - 100.0)
+
+        def z_many(self, xs, ys):
+            return np.array([self.z(x, y) for x, y in zip(xs, ys, strict=True)])
+    end = SimpleNamespace(approach="visual", displaced_m=None, xy=(0.0, 0.0))
+    rw = SimpleNamespace(id="09/27", code_number=4, code_letter="D", ends=(
+        SimpleNamespace(**{**vars(end), "xy": (-2000.0, 0.0)}), end))
+    airport = SimpleNamespace(runways=(rw,), dem=Hill())
+    top = end_area_lengths(airport, law)[rw.id][1]
+    assert 90.0 < top < 120.0
+
+    def banked(x):
+        pad = shapely.box(x, -10.0, x + 20.0, 10.0)
+        edge = shapely.get_coordinates(pad.exterior.segmentize(1.0))[:-1]
+        floor = SimpleNamespace(
+            id="object_floor:ag1.0", kind="authored", hidden=False, footprint=pad, zero_z=0.0,
+            bank_m=10.0, rim_banks=True, rim_tops=tuple((float(a), float(b), 45.0)
+                                                        for a, b in edge))
+        return shapely.union_all([q for _r, q in pit_bank_pieces(
+            [floor], airport, [], [], 0.5, 0.1, 5.0, law)])
+    assert banked(40.0).area < 0.01
+    past = banked(top + 15.0)
+    assert past.area > 600.0 and past.bounds[0] > top - 0.01
+
+
+def test_the_banks_of_two_of_his_edges_on_one_level_meet():
+    """A slot between two of his pads, narrower than half a bank, is sloped
+    from the one to the other where they stand on one level, and their banks
+    are one surface; between two levels it stays as it was (KMRY 28L: a trench
+    4 m wide from the runway-end pad to the approach lights)."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.pit_bank import pit_bank_pieces
+    law = Law.for_airport("TEST")
+    airport = SimpleNamespace(runways=(), dem=SimpleNamespace(
+        z_many=lambda xs, ys: np.full(len(xs), 50.0)))
+    slot = shapely.box(20.2, 2.0, 23.8, 18.0)
+    for other, joined in ((51.3, True), (54.0, False)):
+        floors = []
+        for k, (x, z) in enumerate(((0.0, 51.5), (24.0, other))):
+            pad = shapely.box(x, 0.0, x + 20.0, 20.0)
+            edge = shapely.get_coordinates(pad.exterior.segmentize(1.0))[:-1]
+            floors.append(SimpleNamespace(
+                id=f"object_floor:ag1.{k}", kind="authored", hidden=False, footprint=pad,
+                zero_z=0.0, bank_m=20.0, rim_banks=True,
+                rim_tops=tuple((float(a), float(b), z) for a, b in edge)))
+        got = pit_bank_pieces(floors, airport, [], [], 0.5, 0.1, 5.0, law)
+        share = shapely.union_all([q for _r, q in got]).intersection(slot).area / slot.area
+        assert (share > 0.99) if joined else (share < 0.01)
+        assert len(got) == 1
+
+
+def test_an_edge_he_blends_is_an_open_edge_though_it_lies_on_the_survey():
+    """His structure's shift is found after the map is cut and may lift such
+    an edge off the survey; one he does not blend is on the ground already."""
+    from auto_patch_v2.airport.object_floor import ObjectFloor
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import _open_edges
+    law = Law.for_airport("TEST")
+    pad = shapely.box(0.0, 0.0, 20.0, 20.0)
+    tri = [((0.0, 0.0, 50.2), (20.0, 0.0, 50.2), (20.0, 20.0, 50.2)),
+           ((0.0, 0.0, 50.2), (20.0, 20.0, 50.2), (0.0, 20.0, 50.2))]
+    dem = SimpleNamespace(z_many=lambda xs, ys: np.full(len(xs), 50.0))
+    for blend in (0.0, 10.0):
+        floor = ObjectFloor("object_floor:ag1.0", "pad", "f", (), 0.0, 50.2, pad, np.array(tri),
+                            kind="authored", clearance_m=0.0, bank_m=blend)
+        out = _open_edges([floor], pad, shapely.Polygon(), dem, law, [])[0]
+        assert bool(out.rim_tops) == (blend > 0.0) == out.rim_banks
+
+
 def test_a_sliver_of_our_ground_never_joins_the_author_s():
     """His shapes keep their plan: a sliver of a bank between two of his
     floors (KMRY: 1.5 m wide, one 20 m over the other) goes to neither."""
@@ -1429,3 +1511,33 @@ def test_a_strip_he_left_open_between_two_halves_of_a_ramp_is_ramp(gap, up, join
         assert new.cls == "ramp" and new.author_shape == 0
         assert new.polygon.symmetric_difference(shapely.box(0, 15, 80, 15 + gap)).area < 1.0
         assert new.at([(20.0, 18.0), (60.0, 18.0)]) == pytest.approx([55.0, 57.0], abs=0.05)
+
+
+def test_a_model_floor_under_his_ground_shapes_nothing():
+    """KMRY's hill off runway 28L's end (owner 2026-12-23: "a pit at the end of
+    28L"): faces of a terrace model 17 m under the ground there were a floor of
+    ours, walled, round the approach lights.  The ground is his pad or cut where
+    one lies, else the survey; faces that touch are one, the end of them that
+    comes out of the hill too; one in a cut he dug, or over the ground, counts.
+    Their model is no standing object still."""
+    from auto_patch_v2.geom.authored_ground import BURIED, Ground, Shape
+    from auto_patch_v2.law import Law
+    law = Law.for_airport(ICAO)
+
+    def sq(n, x, z, model=True, w=20.0, kind="floor"):
+        return Shape(kind, 0, n, ((x, 0.0), (x + w, 0.0), (x + w, 20.0), (x, 20.0)), (z,) * 4,
+                     model=model)
+    f = FIELD
+    shapes = (sq(0, 0.0, f - 17.0), sq(1, 20.0, f - 17.0), sq(2, 40.0, f + 2.0),
+              sq(3, 200.0, f - 10.0, False, 60.0, "pad"), sq(4, 220.0, f - 8.0),
+              sq(5, 400.0, f + 3.0), sq(6, 500.0, f - 0.4))
+    hut, terrace = shapely.box(-5, 5, 600, 6), shapely.box(-2, -2, 62, 22)
+    g = AG.named(Ground("", "", "", shapes, {}, outlines=(hut, terrace)), Dem(), (), law)
+    assert {s.n for s in g.shapes if s.cls == BURIED} == {0, 1, 2}
+    assert {s.n for s in g.ground()} == {3, 4, 5, 6}
+    assert not g.plan.intersects(shapely.box(0, 0, 60, 20))
+    held, line = AG.at_standing_objects(dataclasses.replace(g, outlines=(
+        shapely.box(300, 5, 301, 6), terrace)), 200.0, 2.0)
+    assert {s.n for s in held.shapes} == {3, 4, 5, 6}
+    assert "3 model floor(s) under his ground (1200 m2) shape nothing" in line
+    assert len(held.outlines) == 1 and "1 model(s) the pack draws as ground" in line

@@ -4745,4 +4745,5 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
         "planar.author_pads classify.sources")}))
 for _stage in ("shapes", "constraints.object_floor", "constraints.assembly", "road_profile",
                "classify", "verify", "jetway_strip"):
-    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.authored_ground")}))
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "geom.authored_ground geom.union_find")}))

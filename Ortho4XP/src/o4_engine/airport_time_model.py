@@ -42,7 +42,7 @@ import statistics
 import time
 
 __all__ = ["STORE_DIRECTORY", "record", "note_phases", "predict_each", "longest_first",
-           "wall_seconds", "size_km"]
+           "seconds_ranges", "wall_range", "wall_seconds", "size_km"]
 
 STORE_DIRECTORY = os.path.join(
     os.path.expanduser("~"), ".ortho4xp", "auto_patch_build_times")
@@ -69,10 +69,17 @@ def _finite(value):
         and value > 0
 
 
+#: No airport is larger than this many times its longest runway, nor any
+#: runway longer than :data:`LONGEST_RUNWAY_KM`: an extent past that holds a
+#: mistyped coordinate (the largest measured is 2.6 times, 2026-12-22).
+EXTENT_RUNWAYS = 4.0
+LONGEST_RUNWAY_KM = 6.0
+
+
 def size_km(icao, index_path=None):
     """The airport's size: sqrt of its extent's area (km²) in the airport
-    index, or None (no index, no extent).  The index is read once per
-    file stamp."""
+    index, or None (no index, no extent, or one no airport can have).  The
+    index is read once per file stamp."""
     try:
         index_path = index_path or INDEX_PATH
         if index_path is None:
@@ -82,12 +89,17 @@ def size_km(icao, index_path=None):
         if _INDEX.get("stamp") != stamp:
             import O4_Airport_Index as AIRPORT_INDEX
             sizes = {}
-            for entry in AIRPORT_INDEX.load_index(index_path):
+            for entry in AIRPORT_INDEX.load_index_cached(index_path):
                 if entry.extent:
                     (s, w, n, e) = entry.extent
                     area = ((n - s) * 111.0) * ((e - w) * 111.0
                                                 * math.cos(math.radians(entry.lat)))
-                    sizes[entry.code] = math.sqrt(max(area, 0.01))
+                    size = math.sqrt(max(area, 0.01))
+                    runway = (min(max(entry.runway_m / 1000.0, 1.0),
+                                  LONGEST_RUNWAY_KM)
+                              if entry.runway_m else LONGEST_RUNWAY_KM)
+                    if size <= EXTENT_RUNWAYS * runway:
+                        sizes[entry.code] = size
             _INDEX.clear()
             _INDEX.update(stamp=stamp, sizes=sizes)
         return _INDEX["sizes"].get(str(icao).upper())
@@ -165,13 +177,18 @@ def record(icao, seconds, size=None, store=None, now=None):
 
 def _own_samples(icao, tile_records, store, before):
     """``[(finished_at, seconds)]`` of this airport's v2 solves, oldest
-    first."""
+    first, without the wait for the same airport's build on a neighbour
+    tile (``phase_seconds.wait_flight``: KPHX's 653 s were 88 s of work)."""
     out = []
     for r in _load(icao, store):
         at = float(r.get("finished_at") or 0)
-        if r.get("engine") == "v2" and _finite(r.get("total_seconds")) \
+        seconds = r.get("total_seconds")
+        if r.get("engine") == "v2" and _finite(seconds) \
                 and (before is None or at < before):
-            out.append((at, float(r["total_seconds"])))
+            wait = (r.get("phase_seconds") or {}).get("wait_flight")
+            if _finite(wait) and wait < seconds:
+                seconds -= wait
+            out.append((at, float(seconds)))
     for r in tile_records or ():
         seconds = ((r.get("features") or {}).get("airport_seconds")
                    or {}).get(str(icao).upper())
@@ -243,6 +260,42 @@ def predict_each(airports, tile_records=(), store=None):
         else None
     return {icao: _predict(icao, size, tile_records, store, None, rate)
             for icao, size in sizes.items()}
+
+
+#: How far a prediction misses, as a factor: the median error replayed over
+#: the owner's logged solves (module doc), from an airport's own history
+#: and from its size.
+OWN_SPREAD = 1.36
+SIZE_SPREAD = 1.72
+
+
+def seconds_ranges(airports, store=None) -> dict:
+    """``{icao: (low, high)}`` seconds to grade each of ``airports``: what
+    the Airports card says, a range and never one number.  The airport's
+    own prediction (:func:`predict_each`) widened by how far such a
+    prediction misses, and out to the newest :data:`OWN_WINDOW` solves it
+    was taken from."""
+    out = {}
+    for icao, seconds in predict_each(airports, store=store).items():
+        own = [s for _at, s in _own_samples(icao, (), store, None)
+               ][-OWN_WINDOW:]
+        spread = OWN_SPREAD if own else SIZE_SPREAD
+        out[icao] = (min([seconds / spread, *own]), max([seconds * spread, *own]))
+    return out
+
+
+def wall_range(ranges, workers: int) -> tuple:
+    """``(low, high)`` seconds one tile's airports add to its build, from
+    their :func:`seconds_ranges` values: they are graded side by side in
+    ``workers`` processes, so the longest of them, or all of them shared
+    out when there are more than the workers can hold.  ``(0, 0)`` for
+    none."""
+    ranges = list(ranges)
+    if not ranges:
+        return (0.0, 0.0)
+    (low, high) = (max(max(side), sum(side) / max(1, int(workers)))
+                   for side in zip(*ranges, strict=True))
+    return (low, high)
 
 
 def longest_first(tasks: list) -> list:

@@ -26,7 +26,7 @@ import typing as _t
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import NEAR_M, SLOPE, STEP_M, DsfRows, Ground, Shape
+from ..geom.authored_ground import BURIED, NEAR_M, SLOPE, STEP_M, DsfRows, Ground, Shape
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..model.airport import Building
@@ -238,11 +238,15 @@ _WHOLE = ("ramp", "road strip", "bank", "cut")
 
 def named(ground: Ground, survey, ways: _t.Iterable, law) -> Ground:
     """``ground`` with what each of its shapes is (:meth:`Ground.classes`),
-    against the ``survey`` and the mapped roads."""
+    against the ``survey`` and the mapped roads; a model's face under his
+    ground is ``BURIED`` (:meth:`Ground.buried`)."""
+    under = ground.buried(survey, law)
+    ground = _dc.replace(ground, shapes=tuple(
+        _dc.replace(s, cls=BURIED) if s.n in under else s for s in ground.shapes))
     cls = ground.classes(survey, [ln for _w, ln in road_ways(ways)], law)
     return _across(_dc.replace(ground, shapes=tuple(
         _dc.replace(s, cls=cls[s.key][0], grade=cls[s.key][1])
-        if s.kind in ("pad", "floor") and s.z and not s.derived else s
+        if s.kind in ("pad", "floor") and s.z and not s.derived and s.cls != BURIED else s
         for s in ground.shapes)), law)
 
 
@@ -346,7 +350,8 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     road (``ways``): those stay whole, and so does a
     pad's end they meet (owner RULINGS 2026-12-22b, 22e; :func:`_joined`).  A
     model the converter took ground from (most of a terrace-model floor within
-    its outline) is that ground, no standing object; an outline its model rises
+    its outline) is that ground, no standing object, and what of it is
+    ``BURIED`` ends here; an outline its model rises
     less than ``low`` over his ground in (``rises``, per outline:
     :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- that sits on
     whatever ground is there, no standing object either.  Where the cut crosses
@@ -373,7 +378,10 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     n = max((s.n for s in ground.shapes), default=-1)
     out, was, kept = [], 0.0, 0.0
     more: dict[str, float] = {}
+    under = [s.polygon.area for s in ground.shapes if s.cls == BURIED]
     for s in ground.shapes:
+        if s.cls == BURIED:
+            continue
         if s.kind not in ("pad", "floor") or not s.z or s.derived:
             out.append(s)
             continue
@@ -405,7 +413,8 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
         f"{kept:.0f} of {was:.0f} m2, the rest ours; beyond the {reach:.0f} m: "
         + (", ".join(f"{k} {m:.0f} m2" for k, m in sorted(more.items()) if m >= _SPECK_M2)
            or "nothing")
-        + f"; {len(ground.outlines) - len(standing) - len(low_at)} model(s) the pack draws as "
+        + f"; {len(under)} model floor(s) under his ground ({sum(under):.0f} m2) shape nothing; "
+        f"{len(ground.outlines) - len(standing) - len(low_at)} model(s) the pack draws as "
         f"ground and {len(low_at)} outline(s) of pavement furniture (under {low:.1f} m over "
         f"his ground) are no standing object")
 

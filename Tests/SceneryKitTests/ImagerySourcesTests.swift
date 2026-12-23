@@ -85,6 +85,27 @@ struct ImagerySourcesTests {
         #expect(eur.members.first { $0.code == "NL" }?.bbox?.count == 4)
     }
 
+    /// #2477: which layer of a combined source paints a place, by the
+    /// engine's rule (`O4_Imagery_Sources.covers_point`).
+    @Test func layerOutlinesMatchTheEngine() throws {
+        let url = try #require(Bundle.module.url(
+            forResource: "Fixtures/Imagery/imagery_menu", withExtension: "json"))
+        let object = try #require(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let cases = try #require(object["covers"] as? [[String: Any]])
+        #expect(!cases.isEmpty)
+        for item in cases {
+            let member = try O4JSON.from(try #require(item["member"]))
+                .decode(O4ImagerySource.Member.self)
+            for point in try #require(item["points"] as? [[Any]]) {
+                let lat = try #require((point[0] as? NSNumber)?.doubleValue)
+                let lon = try #require((point[1] as? NSNumber)?.doubleValue)
+                #expect(member.covers(lat: lat, lon: lon) == (point[2] as? Bool),
+                        "\(member.code) \(lat), \(lon)")
+            }
+        }
+    }
+
     @Test func statusEventDecodes() {
         let event = O4Event.parse(object: [
             "event": "ImagerySourceStatus", "code": "BI", "status": "offline",

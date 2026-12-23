@@ -231,6 +231,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.zero_level_seat",
     "auto_patch_v2.geom",
     "auto_patch_v2.geom.author_ground",
+    "auto_patch_v2.geom.authored_ground",
     "auto_patch_v2.geom.base_slab",
     "auto_patch_v2.geom.centreline",
     "auto_patch_v2.geom.cluster_outline",

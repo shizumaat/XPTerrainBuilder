@@ -26,11 +26,13 @@ Core module: no GUI-toolkit imports, no network at import.
 
 from __future__ import annotations
 
+import functools
 import math
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional
 
+import numpy as np
 import O4_Geo_Utils as GEO
 import O4_Imagery_Placeholder as PLACEHOLDER
 import O4_Imagery_Utils as IMG
@@ -55,6 +57,10 @@ STATUS_WORKERS = 4
 SAMPLE_ZL = 15
 #: Where a source with no extent and no ``sample_point`` is sampled.
 _DEFAULT_SAMPLE = (40.7128, -74.0060)
+
+#: Grid step, in degrees, of a combined layer's outline on the map: the
+#: low-resolution extent masks' own scale (about 1 km).
+OUTLINE_STEP_DEG = 0.01
 
 _WM_ORIGIN = 20037508.342789244
 _PLACEHOLDER_X = 918273645
@@ -182,6 +188,48 @@ def _extent_bbox(extent_code) -> Optional[List[float]]:
     return None
 
 
+@functools.lru_cache(maxsize=None)
+def _extent_outline(extent_code) -> Optional[Dict[str, Any]]:
+    """The ground a combined layer paints in a build, for the map (#2477):
+    the extent mask the build blends with (``IMG.has_data``) where it is at
+    least half opaque.  ``{"width", "rows"}``: the extent's box cut into
+    ``width`` columns and ``len(rows)`` rows, north first, each row the
+    flat ``[start, end, start, end, ...]`` columns it covers (end not
+    included).  None = everywhere (no box) or no readable mask."""
+    box = _extent_bbox(extent_code)
+    if box is None:
+        return None
+    min_lon, min_lat, max_lon, max_lat = box
+    width = max(1, round((max_lon - min_lon) / OUTLINE_STEP_DEG))
+    height = max(1, round((max_lat - min_lat) / OUTLINE_STEP_DEG))
+    mask = IMG.has_data((min_lon, max_lat, max_lon, min_lat), extent_code,
+                        return_mask=True, mask_size=(width, height))
+    if not mask:
+        return None
+    inside = np.pad(np.asarray(mask) >= 128, ((0, 0), (1, 1)))
+    return {"width": width,
+            "rows": [np.flatnonzero(row[1:] != row[:-1]).tolist() for row in inside]}
+
+
+def covers_point(bbox, outline, lat: float, lon: float) -> bool:
+    """Does a combined layer paint this point?  Its outline decides, or its
+    box when it has none; no box = everywhere.  The Mac map's
+    ``O4ImagerySource.Member.covers`` is the same rule, pinned to the same
+    fixture."""
+    if bbox is None:
+        return True
+    min_lon, min_lat, max_lon, max_lat = bbox
+    if not (min_lon <= lon <= max_lon and min_lat <= lat <= max_lat):
+        return False
+    if outline is None:
+        return True
+    width, rows = outline["width"], outline["rows"]
+    column = min(width - 1, int((lon - min_lon) / (max_lon - min_lon) * width))
+    row = min(len(rows) - 1, int((max_lat - lat) / (max_lat - min_lat) * len(rows)))
+    # an odd count of edges at or west of the column: inside a span
+    return sum(edge <= column for edge in rows[row]) % 2 == 1
+
+
 def _coverage(provider, extent_code=None) -> Optional[List[float]]:
     """``[min_lon, min_lat, max_lon, max_lat]`` a source covers: its
     ``coverage_bounds``, else its extent's box; None = everywhere."""
@@ -263,11 +311,14 @@ def _offered(code) -> bool:
     return bool(provider.get("in_GUI", True)) and code not in HIDDEN
 
 
-def imagery_sources(tile=None) -> List[Dict[str, Any]]:
+def imagery_sources(tile=None, outlines=False) -> List[Dict[str, Any]]:
     """Every imagery source a front end offers, in menu order: combined
     sources first, then single providers by region (``Global`` first)
     and code.  With ``tile`` (``[lat, lon]``), only the sources whose
-    ``coverage`` reaches into that tile."""
+    ``coverage`` reaches into that tile.  With ``outlines`` (the JSONL
+    reply: the Mac map resolves a combined source's tiles itself), every
+    combined layer carries its ``outline``; reading the masks takes about a
+    second, so an in-process caller asks :func:`tile_source` instead."""
     combined = [_combined_row(code)
                 for code in sorted(IMG.combined_providers_dict, key=str.lower)]
     singles = [_single_row(code) for code in IMG.providers_dict if _offered(code)]
@@ -277,6 +328,10 @@ def imagery_sources(tile=None) -> List[Dict[str, Any]]:
     if tile is not None:
         lat, lon = (int(v) for v in tile)
         rows = [row for row in rows if covers_tile(row["coverage"], lat, lon)]
+    if outlines:
+        for row in rows:
+            for member in row["members"]:
+                member["outline"] = _extent_outline(member["extent"])
     return rows
 
 
@@ -374,7 +429,7 @@ def preview_min_zl(code: str) -> Optional[int]:
 def tile_source(code: str, z: int, x: int, y: int) -> Optional[Dict[str, Any]]:
     """The layer that paints map tile ``z/x/y`` of a source: the single
     source itself or, for a combined one, the first layer (top first)
-    whose extent holds the tile's centre and that the map can preview —
+    that paints the tile's centre in a build and that the map can preview —
     ``{"code", "url", "referer"}``, or None.  ``ImageryModel.swift``
     resolves combined sources the same way."""
     row = _row(code)
@@ -384,10 +439,11 @@ def tile_source(code: str, z: int, x: int, y: int) -> Optional[Dict[str, Any]]:
         layers = [(code, row["preview"])]
     else:
         lat, lon = GEO.gtile_to_wgs84(x + 0.5, y + 0.5, z)
-        layers = [(m["code"], m["preview"]) for m in row["members"]
+        # the box first: a mask is read only where its box holds the tile
+        layers = ((m["code"], m["preview"]) for m in row["members"]
                   if m["preview"] is not None
-                  and (m["bbox"] is None or (m["bbox"][0] <= lon <= m["bbox"][2]
-                                             and m["bbox"][1] <= lat <= m["bbox"][3]))]
+                  and covers_point(m["bbox"], None, lat, lon)
+                  and covers_point(m["bbox"], _extent_outline(m["extent"]), lat, lon))
     for layer, preview in layers:
         if preview.get("max_zl") is not None and z > preview["max_zl"]:
             return None

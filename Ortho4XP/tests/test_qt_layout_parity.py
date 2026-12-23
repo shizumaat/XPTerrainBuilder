@@ -196,6 +196,10 @@ AIRPORTS_CARD_TEXT = (
     ("backupNote", "BACKUP_NOTE"),
     ("fitAirportTip", "FIT_AIRPORT_TIP"),
     ("customPatchTag", "CUSTOM_PATCH_TAG"),
+    ("choiceNote", "CHOICE_NOTE"),
+    ("lastAirportTip", "LAST_AIRPORT_TIP"),
+    ("largestButton", "LARGEST_BUTTON"),
+    ("defaultButton", "DEFAULT_BUTTON"),
 )
 
 #: The patch editor's Edit-mode right-click items, in menu order (#1318
@@ -915,7 +919,7 @@ def test_the_patch_library_has_one_home_in_each_app(window):
     # (the Mac card: airportList, customPatchUseList, LibraryMatchList)
     assert card.indexOf(window.airports_card.library_match_list) == \
         card.indexOf(window.airports_card.custom_patch_use) + 1 == \
-        card.indexOf(window.airports_card.airports_text) + 2
+        card.indexOf(window.airports_card.airports_box) + 2
     swift = (SWIFT / "BuildAirportsCard.swift").read_text(encoding="utf-8")
     assert swift.index("airportList\n") < swift.index(
         "customPatchUseList\n") < swift.index("LibraryMatchList(matches")

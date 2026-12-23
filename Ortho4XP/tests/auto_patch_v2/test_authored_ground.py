@@ -295,13 +295,29 @@ def test_the_ground_comes_before_the_deviation():
     from auto_patch_v2.constraints.authored_ground import _lean, _Net
     from auto_patch_v2.geom.authored_ground import Ground
     net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
-               np.array([0, 0, 1, 1]), np.full(4, -1), np.arange(4),
+               np.full(2, 3), np.zeros((2, 2)), np.array([0, 0, 1, 1]), np.full(4, -1), np.arange(4),
                np.array([100.0, 100.0, 1000.0, 1000.0]), np.array([1.5, 1.5, 15.0, 15.0]))
     z = np.array([100.0, 102.0, 100.0, 102.0])
     for ground, want in ((0.7, 0.7), (3.0, 3.0), (-9.0, -8.0)):
-        of, slack, grade = _lean(net, z, {1: 0.0, 2: ground}, Ground("", "", "", (), {}))
+        of, slack, grade, off = _lean(net, z, {1: 0.0, 2: ground}, Ground("", "", "", (), {}))
         assert of[1] == pytest.approx(1.0, abs=1e-3) and of[2] == pytest.approx(want, abs=1e-3)
         assert slack < 1e-5 and grade == pytest.approx(0.01, abs=1e-6)
+        assert abs(off).max() < 1e-5
+
+
+def test_the_anchor_with_the_least_behind_it_is_the_wrong_one():
+    """Owner RULINGS 2026-12-23e: of two anchors of one structure 0.4 m further
+    apart than the pavement between them may climb, the pad of ours is off, not
+    his ground, however long the pad's edge; a bridge's own height moves."""
+    from auto_patch_v2.constraints.authored_ground import _lean, _Net
+    from auto_patch_v2.geom.authored_ground import Ground
+    net = _Net(np.array([1, 1, 2]), np.array([100.0, 101.0, 105.0]), np.array([40.0, 5.0, 40.0]),
+               np.array([0, 3, 2]), np.zeros((3, 2)), np.array([0, 1, 1]), np.array([1, -1, 2]),
+               np.array([-1, 0, -1]), np.array([0.0, 500.0, 0.0]), np.array([0.6, 5.0, 0.04]))
+    of, slack, _grade, off = _lean(net, np.array([101.0]), {1: 0.0, 2: 0.0},
+                                   Ground("", "", "", (), {}))
+    assert off == pytest.approx([0.4, 0.0, 0.0], abs=1e-3) and slack == pytest.approx(0.4)
+    assert of[2] == pytest.approx(of[1] - 4.0, abs=0.05)
 
 
 def _stub(lon: float, ring: int, node: int, end: float) -> str:
@@ -799,7 +815,7 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
     def face(n, x0, x1, z):
         s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=()), [
+    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=()), [
         face(1, 0.0, 20.0, 1.0),
                                                              face(2, 20.0 + gap, 30.0, 1.0 + up)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
@@ -837,7 +853,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
-    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
+    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why else (), stood=(
               StoodWall(((40.0, 0.0), (40.0, 8.0)), 0.5, 1),) * ("model" in why),
           on_road=lambda _s: "ramp" in why, of=lambda *k: of.get(k[0], []))
@@ -939,7 +955,7 @@ def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
         s = Shape("pad", n, n, ((x, y), (x + 20.0, y), (x + 20.0, y + 20.0), (x, y + 20.0)),
                   (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}),
+    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=()),
                        [face(1, 0.0, 0.0, 1.0), face(2, 20.12, 20.0, 6.0)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
     assert high.is_empty and low.contains(shapely.Point(19.5, 19.5)) and low.area < 2.0

@@ -29,7 +29,7 @@ from .rotated_rect import rectangle_axes
 from .union_find import find_root
 
 __all__ = ["Shape", "StoodWall", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
-           "on_triangles", "undersides", "ROLE_OF", "PAD_ROLE", "BURIED"]
+           "on_triangles", "outward", "undersides", "ROLE_OF", "PAD_ROLE", "BURIED"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -74,6 +74,14 @@ def on_triangles(faces: np.ndarray, xy, tree: "shapely.STRtree | None" = None) -
                 (u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]) / det]
     z = f[:, :, 2]
     return z[:, 0] + lam[:, 0] * (z[:, 1] - z[:, 0]) + lam[:, 1] * (z[:, 2] - z[:, 0])
+
+
+def outward(line, low: str) -> np.ndarray:
+    """The level unit vector from a bridge's end ``line`` away from the deck,
+    which lies on its ``low`` side."""
+    a, b = np.array(line[0], float), np.array(line[-1], float)
+    east, north = (b - a) / np.hypot(*(b - a))
+    return np.array([north, -east]) * (1.0 if low == "left" else -1.0)
 
 
 def undersides(shapes: "_t.Sequence[Shape]", xy, reach: float) -> np.ndarray:
@@ -282,16 +290,13 @@ class DsfRows:
     """One DSF of the pack: its sha256, how many placement rows and
     ``OBJECT_MSL`` rows its dump has, and per structure the runs
     ``(first, last)`` of rows that move with it; ``joined`` its rows over the
-    ground that do, ``(row, his height of its origin)``; ``raised`` how far a
-    fixed one stands over the height he gave it before that move
-    (``airport/authored_links``)."""
+    ground that do, ``(row, his height of its origin)``."""
 
     sha256: str
     rows: int
     msl_rows: int
     fixed: _t.Mapping[int, tuple[tuple[int, int], ...]]
     joined: _t.Mapping[int, tuple[tuple[int, float], ...]] = _dc.field(default_factory=dict)
-    raised: _t.Mapping[int, float] = _dc.field(default_factory=dict)
 
 
 class Placed(_t.NamedTuple):
@@ -325,11 +330,12 @@ class Placed(_t.NamedTuple):
 class StoodWall(_t.NamedTuple):
     """A model that is one straight standing wall and nothing else
     (``airport/outline_walls``): the middle line of its plan, its thickness
-    (m) and the structure it moves with."""
+    (m), the structure it moves with and his height of its top."""
 
     ends: tuple[tuple[float, float], tuple[float, float]]
     thick: float
     structure: int
+    top: float = float("nan")
 
 
 class Tie(_t.NamedTuple):

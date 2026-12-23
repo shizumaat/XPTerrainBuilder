@@ -272,7 +272,7 @@ def _plate(stations: _t.Sequence[XY], out: XY, fl: _Floors, top: float):
     return ring, fl.tris[keep]
 
 
-def _ground(stations: _t.Sequence[XY], out: XY, dem, out_m: float) -> float:
+def end_ground(stations: _t.Sequence[XY], out: XY, dem, out_m: float) -> float:
     """G_e: the DEM's median along the end line shifted ``out_m`` out."""
     from .dem import dem_z_many
     if dem is None:
@@ -353,7 +353,7 @@ def _ends_of(cx, g, fm, fl: _Floors, ways, at, notes: list) -> list[DeckStack]:
                 continue
             ring, tris = pl
             oid = f"{AGP_END_PREFIX}{fm.row}:{w.id}:{k}"
-            ground = _ground(stations, u, getattr(airport, "dem", None), cx.out_m)
+            ground = end_ground(stations, u, getattr(airport, "dem", None), cx.out_m)
             end = end_state(oid=oid, side="a", stations=stations, top=lvl, out=u,
                             ground=ground, zero=zp, carried=carried, stub=False,
                             own={fm.row, oid}, obs=cx.obs, law=law)

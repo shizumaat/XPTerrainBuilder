@@ -819,10 +819,7 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
     point moves, the rest is in its file (:func:`bent_splits`)."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
     # (dsf, row) -> its own move; the grids
-    of, bends = {(name, r): round(float(shifts[k]) + d.raised[r], 3)
-                 for name, d in ground.objects.items() if d.raised
-                 for k, rs in d.fixed.items() for a, b in rs
-                 for r in range(a, b + 1) if r in d.raised}, []
+    of, bends = {}, []
     for b, moves in ((ground.lying[q["n"]], np.array(q["moves_mm"]) / 1000.0) for q in lying):
         rows: dict[str, list] = {}
         for k, axes in b.frames:

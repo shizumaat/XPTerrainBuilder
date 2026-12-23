@@ -597,14 +597,16 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
     """Per face of ``plans`` the strip inside it (``band`` wide) along its
     higher neighbours: the walls of the file whose low side it is and the
     authored faces standing more than ``level`` over it -- of two structures,
-    each with its own shift, at all --, across a gap the map welds (``weld``) too
+    each with its own shift, at all, but along the end of a bridge, whose shift
+    makes it flush --, across a gap the map welds (``weld``) too
     (MEASURED KMRY: pad 1.482 took the 73.34 m of a terrace 0.3 m off its edge
     at one corner, and stood 18 m over its own 48.08 m); and the strips
     ``beside`` the pavement (:func:`_storey_edges`)."""
     walls = [(s, s.low_strip(band), s.line.buffer(_SAME_M)) for s in g.of("wall")]
     tree = shapely.STRtree([q for _s, _k, q in plans])
     out = [list(b) for b in beside] if beside else [[] for _ in plans]
-    walled = unary_union([b for _s, _strip, b in walls])
+    walled = unary_union([*(b for _s, _strip, b in walls),
+                          *(e.line.buffer(_SAME_M) for e in g.bridge_ends)])
     for _s, strip, _b in walls:
         for i in tree.query(strip, predicate="intersects"):
             out[int(i)].append(strip)

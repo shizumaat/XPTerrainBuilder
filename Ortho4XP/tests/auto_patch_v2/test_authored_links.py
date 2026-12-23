@@ -87,42 +87,27 @@ def test_a_taxiway_bridge_of_no_height_meets_the_ground_at_its_ends(tmp_path):
     assert at(100.0, True, 8.0) == ("fixed", 100.0)
 
 
-def test_a_bridge_he_fixed_in_the_ground_meets_it_at_its_ends(tmp_path):
-    """KDFW's taxiway bridges at 32.8911,-97.0599 and 32.8895,-97.0599: fixed so
-    low that the road under them ran through their girders, 6.7 and 5.9 m under
-    their taxiways.  Such a deck stands where its ends meet the ground, his that
-    we keep before our survey clear of the cut's banks, every row of it; one
-    with any room under it keeps the height he gave it."""
-    class Cut(Dem):
-        """The road at 90 m, banks 3 m down at the ends of the deck."""
-
-        def z_many(self, x, _y):
-            return np.interp(np.asarray(x, float), [94, 99, 105, 155, 161, 166],
-                             [97.0, 94.0, 90.0, 90.0, 94.0, 97.0])
-
+def test_a_taxiway_bridge_is_a_group_of_its_own_with_what_rides_on_it(tmp_path):
+    """Owner 2026-12-18T06:28Z (O1), RULINGS 2026-12-19a: a bridge with both ends
+    on land stands by them, though it touches a hall and stands on his ground;
+    a mast on its deck goes with it, every row at one shift."""
     def ends(_dsf, _rows, xy, size):
-        return [(low, np.array([(xy[0] + e, 10.0), (xy[0] + e, 15.0)]), np.full(2, 8.0))
+        return [(low, np.array([(xy[0] + e, 0.0), (xy[0] + e, 5.0)]), np.full(2, 8.0))
                 for low, e in (("right", -1.0), ("left", 61.0))] if size > 40.0 else []
-
-    def at(height, *kept, drawn=()):
-        isles = ((0, 0.0, 100.0), *kept)
-        got, lines, text = world(
-            tmp_path, [("deck", 100, 20, height, True), ("rail", 100, 20, height, True),
-                       ("hall", 10, 10, 100.0, True)], isles=isles, dem=Cut(), ends=ends,
-            drawn=dc.replace(EMPTY, shapes=tuple(pad(*i) for i in (*isles, *drawn))),
-            deck=SPAN, rail=FENCE, hall=HALL)
-        p, = (p for p in got.placed if p.name.startswith("deck"))
-        assert p.rows == (0, 1)
-        assert any("in_the_ground" in ln for ln in lines) == (p.how == "its ends")
-        entry = seat_rows(got, dict.fromkeys(got.moving(), 0.5))["dsfs"][NAME]
-        rows = {q.index: q.elevation for q in row_seats(entry, NAME, text)}
-        assert rows[0] == rows[1] == pytest.approx(p.z + 0.5) and rows[2] == 100.5
-        return p.how, p.z
-    # (the taxiway comes down from 97 m, 6 m of bank away, at its 1.5 %)
-    assert at(82.0) == ("its ends", 88.91)
-    assert at(82.0, (2, 60.0, 99.0)) == ("its ends", 91.0)
-    assert at(82.0, drawn=((2, 60.0, 99.0),)) == ("its ends", 88.91)
-    assert at(84.0) == ("fixed", 84.0)
+    got, lines, text = world(
+        tmp_path, [("deck", 20, 10, 92.0, True), ("hall", 0, 10, 96.0, True),
+                   ("mast", 50, 4, 100.0, True), ("far", 85, 10, 104.0, True)],
+        ends=ends, deck=[(-1, 5, 61, 10, 8.0, "walls")], hall=HALL, mast=[(0, 0, 3, 3, 12.0, "walls"), (0, 0, 3, 3, 0.05)],
+        far=HALL)
+    deck, hall, mast, far = groups(got)
+    assert deck == mast and len({deck, hall, far}) == 3
+    assert {s.structure for s in got.ground()} == {hall, far}
+    names = [p.name for p in got.placed]
+    assert [{names[t.a], names[t.b]} for t in got.ties] == [{"deck.obj", "mast.obj"}]
+    assert any("authored_bridge_on_its_own: 1 " in ln for ln in lines)
+    entry = seat_rows(got, dict.fromkeys(got.moving(), 0.0) | {deck: 7.0})["dsfs"][NAME]
+    rows = {q.index: q.elevation for q in row_seats(entry, NAME, text)}
+    assert rows == {0: 99.0, 1: 96.0, 2: 107.0, 3: 104.0}
 
 
 def groups(g):

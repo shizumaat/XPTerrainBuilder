@@ -838,12 +838,61 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
     def face(n, x0, x1, z):
         s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=None), [face(1, 0.0, 20.0, 1.0),
+    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=()), [
+        face(1, 0.0, 20.0, 1.0),
                                                              face(2, 20.0 + gap, 30.0, 1.0 + up)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
     assert high.is_empty and low.is_empty is not walled
     if walled:
         assert low.area == pytest.approx(20.0, abs=1.5) and low.bounds[0] > 18.5
+
+
+@pytest.mark.parametrize("why, walled", [
+    ("a storey down", 1.0), ("half a storey down", 0.0), ("a storey up", 1.0), ("his own", 0.0),
+    ("a road over the edge", 0.6), ("a road under the building", 1.0)])
+def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
+    """KPHX Terminal 4: its road-level pad shared the vertices of an apron
+    6 m over it, and the ground sloped up inside the building."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    from auto_patch_v2.planar.object_floor_cells import _steps, _storey_edges
+    law, dem = Law.for_airport(ICAO), Dem()
+    z = FIELD + {"half a storey down": -1.5, "a storey up": 5.0}.get(why, -5.0)
+    s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), (z,) * 4)
+    tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {})}
+    way = OsmWay(-7, "airport_small_roads", ((20.0, 10.0), (60.0, 10.0)), False, tags)
+    ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
+    g = N(added=frozenset() if why == "his own" else {3}, of=lambda *_k: [], outlines=())
+    plans, notes = [(s, 0, s.polygon)], []
+    void, = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
+        ap, g, plans, shapely.box(40.0, -10.0, 90.0, 30.0), law, 1.0, notes, lambda *p: p))
+    face = shapely.LineString([(40.0, 0.0), (40.0, 20.0)])
+    assert void.intersection(face).length == pytest.approx(20.0 * walled)
+    assert void.area == pytest.approx(20.0 * walled, abs=0.5) and bool(notes) == bool(walled)
+    if why == "a road over the edge":           # (its whole width)
+        assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)
+
+
+def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
+    """KPHX's fire station: two pads 4.7 m apart in height, their corners
+    0.12 m apart in plan, were one vertex and the ground sloped inside the
+    higher one."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.planar.object_floor_cells import _steps
+
+    def face(n, x, y, z):
+        s = Shape("pad", n, n, ((x, y), (x + 20.0, y), (x + 20.0, y + 20.0), (x, y + 20.0)),
+                  (z,) * 4)
+        return (s, 0, s.polygon)
+    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}),
+                       [face(1, 0.0, 0.0, 1.0), face(2, 20.12, 20.0, 6.0)],
+                       1.0, 0.7, 0.5, [], lambda *p: p)
+    assert high.is_empty and low.contains(shapely.Point(19.5, 19.5)) and low.area < 2.0
 
 
 def test_a_floor_the_band_covers_whole_keeps_its_height():

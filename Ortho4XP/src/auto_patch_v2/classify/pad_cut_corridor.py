@@ -50,7 +50,7 @@ def _is_cutting(tags: _t.Mapping[str, str], admitted) -> bool:
     return not is_bridge_way(tags) and not is_tunnel_way(tags, admitted)
 
 
-def _is_covered(tags: _t.Mapping[str, str]) -> bool:
+def is_covered(tags: _t.Mapping[str, str]) -> bool:
     """A cutting UNDER A BUILDING: ``covered=yes`` or
     ``tunnel=building_passage`` (module docstring, #1333)."""
     return (str(tags.get("covered", "")).strip().lower() == "yes"
@@ -68,7 +68,7 @@ def cutting_corridors(airport, law, covered: "bool | None" = None, widen: float 
         tags = getattr(w, "tags", None) or {}
         if len(w.points) < 2 or not _is_cutting(tags, admitted):
             continue
-        if covered is not None and _is_covered(tags) != covered:
+        if covered is not None and is_covered(tags) != covered:
             continue
         half = (0.5 + float(widen)) * mapped_width_m(tags, tn.lane_width_m, tn.default_lanes)
         strips.append(LineString(w.points).buffer(half, cap_style="flat"))

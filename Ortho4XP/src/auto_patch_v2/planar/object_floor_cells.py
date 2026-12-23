@@ -51,14 +51,15 @@ from ..airport.object_floor import (
 )
 from ..airport.road_ways import road_ways
 from ..airport.runway_strip import strip_band
+from ..classify.pad_cut_corridor import is_covered
 from ..classify.roles import Cell
 from ..classify.sources import taxi_routes
 from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, on_triangles
 from ..geom.fixed_overlay import OVERLAY_GRID_M, fixed_difference
 from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
-from ..law.tables import is_rigid_role, role_cap, role_side
-from ..model.road_clearance import design_clearance_m
+from ..law.tables import is_rigid_role, role_cap, role_side, storey_m
+from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
 from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_DECK, UNDER_ROAD
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
@@ -163,7 +164,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     is a STEP -- a void band as an object floor's -- along a wall of the file
     (inside the face at its foot, on our ground where that is) and along an
     authored face standing more than ``shell_rim_ground_m`` higher (inside the
-    lower face); a road over the edge has none.
+    lower face); a road over the edge has none.  So is the edge of a pad of ours
+    a storey off the survey under aircraft pavement (:func:`_storey_edges`).
     WHO YIELDS inside the author's ground (master 2026-12-20b): the runway
     alone keeps its own law, so the face stops a band short of it (counted);
     every other cell, pavement aircraft use included, is cut and takes the
@@ -201,9 +203,12 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
         of[i] = parts
     own = unary_union([q for _s, _k, q in plans])
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    paved = unary_union([p for p, c in zip(polys, cells, strict=True) if role_side(law, c.role)
+                         == "airside" and not is_rigid_role(law, c.role)]).difference(own)
     # (two points this near may be one point of the map's grid)
     inside = _steps(g, plans, band, float(
-        law.tables.emit.identity.min_distinct_spacing_m) * 2.0 ** 0.5, level, notes, to_ll)
+        law.tables.emit.identity.min_distinct_spacing_m) * 2.0 ** 0.5, level, notes, to_ll,
+        _storey_edges(airport, g, plans, paved, law, band, notes, to_ll))
     # a wall holds its own line where the author's ground is at its foot; where
     # ours is, his edge has no contact (MEASURED KDFW: an apron tip took the
     # top of a bridge approach, 6.7 m over the stands 11 m away); a sliver is
@@ -679,16 +684,65 @@ def _lines(geom) -> list:
     return line_parts(shapely.line_merge(shapely.MultiLineString(line_parts(geom))))
 
 
-def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], to_ll) -> list:
+def _higher_runs(ln, rise, level: float, step: float):
+    """``(run, height)`` per stretch of the line ``ln`` along which one side
+    stands more than ``level`` over the other: ``rise`` at points of it, read
+    every ``step``; the height is the run's largest, signed as ``rise``."""
+    xy = shapely.get_coordinates(ln.segmentize(step))
+    dz = rise(xy)
+    dz = np.where(abs(dz[1:]) > abs(dz[:-1]), dz[1:], dz[:-1])
+    over = np.sign(dz) * (abs(dz) > level)
+    for r in np.split(np.arange(len(over)), np.flatnonzero(np.diff(over)) + 1):
+        if ln.length > 2.0 * _SAME_M and over[r[0]]:
+            yield shapely.LineString(xy[r[0]:r[-1] + 2]), over[r[0]] * abs(dz[r]).max()
+
+
+def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], to_ll) -> list:
+    """Per face of ``plans`` the strips inside it (``band`` wide) along the edges
+    where a pad of ours (``Ground.added``) meets aircraft pavement (``paved``)
+    a storey off its level: another floor of the building (the solve's own
+    test, ``constraints/object_floor._under_decks``), so the two sides share no
+    vertex and the wall is between them.  The heights are solved after the map
+    is cut: the pavement's is read off the survey.  Where a mapped road at
+    grade crosses the edge it stays open, the road's width and the band's; a
+    road under a building (``is_covered``) climbs no storey there.
+    MEASURED KPHX: Terminal 4's ground floors stood up to 5.2 m in the ground,
+    27 apron vertices of their pad at the apron's 345 m over its 339.08."""
+    out: list[list] = [[] for _ in plans]
+    if not g.added or paved.is_empty:
+        return out
+    ways = [(w, ln) for w, ln in road_ways(airport.osm_ways) if not is_covered(w.tags)]
+    tree = shapely.STRtree([ln for _w, ln in ways])
+    for i, (s, _k, p) in enumerate(plans):
+        if s.n not in g.added:
+            continue
+        beyond = areal_part(paved.intersection(shapely.box(*p.buffer(band).bounds)))
+        edge = p.boundary.intersection(beyond.buffer(_SAME_M))
+        gates = [ways[j][1].intersection(edge).buffer(
+            ribbon_half_width_m(ways[j][0].tags, law) + band)
+            for j in tree.query(edge, predicate="intersects")]
+        for ln in _lines(edge.difference(unary_union(gates))):
+            for run, dz in _higher_runs(
+                    ln, lambda xy, s=s: airport.dem.z_many(xy[:, 0], xy[:, 1]) - s.at(xy),
+                    storey_m(law), 2.0 * band):
+                out[i].append(run.buffer(band, cap_style="square", join_style="mitre"))
+                notes.append(f"authored_storey_wall: {run.length:.1f} m of {_named(s)} at "
+                             f"{_ll(to_ll, run)}, the pavement {dz:+.2f} m off it")
+    return out
+
+
+def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], to_ll,
+           beside: "_t.Sequence[list] | None" = None) -> list:
     """Per face of ``plans`` the strip inside it (``band`` wide) along its
     higher neighbours: the walls of the file whose low side it is and the
     authored faces standing more than ``level`` over it -- of two structures,
     each with its own shift, at all --, across a gap the map welds (``weld``) too
     (MEASURED KMRY: pad 1.482 took the 73.34 m of a terrace 0.3 m off its edge
-    at one corner, and stood 18 m over its own 48.08 m)."""
+    at one corner, and stood 18 m over its own 48.08 m); and the strips
+    ``beside`` the pavement (:func:`_storey_edges`)."""
     walls = [(s, s.low_strip(band), s.line.buffer(_SAME_M)) for s in g.of("wall")]
     tree = shapely.STRtree([q for _s, _k, q in plans])
-    out = [[] for _ in plans]
+    out = [list(b) for b in beside] if beside else [[] for _ in plans]
     walled = unary_union([b for _s, _strip, b in walls])
     for _s, strip, _b in walls:
         for i in tree.query(strip, predicate="intersects"):
@@ -710,36 +764,36 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
                            > a.at(ln.interpolate(0.5, normalized=True).coords)).all()]
             shared = level if a.structure == b.structure or g.outlines is not None else -1.0
             for ln in edges:
-                xy = shapely.get_coordinates(ln.segmentize(2.0 * band))
-                rise = a.at(xy) - b.at(xy)
-                rise = np.where(abs(rise[1:]) > abs(rise[:-1]), rise[1:], rise[:-1])
-                over = np.sign(rise) * (abs(rise) > shared)
-                for r in np.split(np.arange(len(over)), np.flatnonzero(np.diff(over)) + 1):
-                    run = shapely.LineString(xy[r[0]:r[-1] + 2])
-                    if ln.length <= 2.0 * _SAME_M or not over[r[0]]:
-                        continue
-                    out[j if over[r[0]] > 0 else i].append(
+                for run, dz in _higher_runs(ln, lambda xy, a=a, b=b: a.at(xy) - b.at(xy), shared,
+                                            2.0 * band):
+                    out[j if dz > 0 else i].append(
                         run.buffer(band, cap_style="flat", join_style="mitre"))
                     notes.append(f"authored_edge_no_wall: {run.length:.1f} m between {_named(a)} "
-                                 f"and {_named(b)} at {_ll(to_ll, run)}, "
-                                 f"{abs(rise[r]).max():.2f} m apart")
+                                 f"and {_named(b)} at {_ll(to_ll, run)}, {abs(dz):.2f} m apart")
     void = [areal_part(unary_union(v).intersection(q))
             for v, (_s, _k, q) in zip(out, plans, strict=True)]
-    for i, at in _points_under(plans, tree, void, level if g.outlines is not None else STEP_M):
+    reach = np.array([weld if s.n in g.added else _SAME_M for s, _k, _q in plans])
+    for i, at in _points_under(plans, tree, void, level if g.outlines is not None else STEP_M,
+                               reach):
         void[i] = areal_part(unary_union([void[i], *(
             p.buffer(band, cap_style="square") for p in at)]).intersection(plans[i][2]))
     return void
 
 
-def _points_under(plans, tree, void, level: float) -> list[tuple[int, list]]:
+def _points_under(plans, tree, void, level: float, reach) -> list[tuple[int, list]]:
     """``(face, points)``: the corners of the file where a face, its strip
-    taken off, still touches one standing more than ``level`` over it.  One vertex cannot be both
-    heights: the lower face stood up to 4.4 m high there."""
+    taken off, is still within its ``reach`` of one standing more than ``level``
+    over it: of his own, where they touch; of ours, where the map welds them.
+    One vertex cannot be both heights: the lower face stood up to 4.4 m high
+    there, and KPHX's fire station hung 5 m over the road level at a corner
+    0.12 m from it."""
     if not plans:       # (none of his ground is kept)
         return []
     pts = shapely.points(np.unique(np.concatenate(
         [shapely.get_coordinates(q) for _s, _k, q in plans]), axis=0))
-    ip, jf = tree.query(pts, predicate="dwithin", distance=_SAME_M)
+    ip, jf = tree.query(pts, predicate="dwithin", distance=reach.max())
+    on = shapely.distance(pts[ip], tree.geometries[jf]) <= reach[jf]
+    ip, jf = ip[on], jf[on]
     many = np.bincount(ip, minlength=len(pts))[ip] > 1
     ip, jf = ip[many], jf[many]
     z = np.empty(len(ip))
@@ -751,7 +805,7 @@ def _points_under(plans, tree, void, level: float) -> list[tuple[int, list]]:
     out = []
     for j in np.unique(jf[low]):
         near = pts[ip[low & (jf == j)]]
-        left = near[shapely.dwithin(near, plans[j][2].difference(void[j]), _SAME_M)]
+        left = near[shapely.dwithin(near, plans[j][2].difference(void[j]), reach[j])]
         if len(left):
             out.append((int(j), list(left)))
     return out

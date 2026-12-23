@@ -35,6 +35,8 @@ __all__ = ["Shape", "StoodWall", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M"
 #: ``SLOPE``): two points this near are one place; heights this close are one
 #: height; and what airside pavement may climb between two contacts
 NEAR_M = 0.6
+#: two lines that run more along than across each other: the cosine of 45 deg
+SQUARE = 0.7071
 STEP_M = 0.05
 SLOPE = 0.015
 #: the role a shape's face carries, by what it is (:meth:`Ground.classes`); any
@@ -699,16 +701,20 @@ class Ground:
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
                             | {p.group for p in self.placed}))
 
-    def on_road(self, s: Shape) -> bool:
-        """Whether ``s`` is a road's surface, a cut's or a bank's, no level an
+    def on_road(self, s: Shape, edge=None) -> bool:
+        """Whether ``s`` (its ``edge``) is a road's surface, a cut's or a bank's, no level an
         aircraft stands on: its edge holds no airside pavement (owner RULINGS
         2026-12-23d to 23f; no height is compared).  Not what a taxiway's bridge
         comes down on, whatever its slope, nor what goes on from it alike:
-        aircraft roll over it (KDFW: the bridges end on sloped lots of his)."""
+        aircraft roll over it, off an ``edge`` that faces as the bridge's end
+        does (KDFW: the bridges end on sloped lots of his, whose sides stand
+        5 m over an apron)."""
         return s.n in self.roads if s.n in self.added else (
             s.cls in _ROAD_CLASSES and not any(
                 (s.structure, s.cls) == (q.structure, q.cls) and
-                s.polygon.dwithin(q.polygon, NEAR_M) for _e, q, *_z in self.at_ends))
+                s.polygon.dwithin(q.polygon, NEAR_M) and (edge is None or abs(
+                    outward(e.pts, "left") @ outward(edge, "left")) > SQUARE)
+                for e, q, *_z in self.at_ends))
 
     @_ft.cached_property
     def at_ends(self) -> list[tuple]:

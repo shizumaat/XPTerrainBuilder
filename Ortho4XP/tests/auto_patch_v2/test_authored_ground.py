@@ -350,6 +350,8 @@ def test_what_a_taxiway_bridge_comes_down_on_is_no_road():
     lots = [lot(0, 0.0), lot(1, 9.0), lot(2, 60.0)]
     g = Ground("", "", "", tuple(lots), {}, bridge_ends=(end,))
     assert [g.on_road(s) for s in lots] == [False, False, True]
+    side, on = lots[1].pts[1:3], lots[1].pts[2:]
+    assert not g.on_road(lots[1], side) and g.on_road(lots[1], on)
     assert all(map(dataclasses.replace(g, bridge_ends=()).on_road, lots))
 
 

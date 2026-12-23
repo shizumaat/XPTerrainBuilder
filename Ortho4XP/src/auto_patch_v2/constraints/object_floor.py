@@ -163,7 +163,9 @@ def _road_ceilings(planar: PlanarMap, law: Law, pinned: set[int]) -> list[Row]:
     keep = set(stage_air_vertices(planar, law)) | pinned | {
         v for f in planar.faces.values() if is_rigid_role(law, f.role)
         for ring in (f.ring, *f.holes) for v in planar.ring_vertices(ring)}
-    ids = [v for v in planar.vertices if v not in keep]
+    # (... and what only a wall stands on, which no row holds up)
+    ids = [v for v, x in planar.vertices.items() if v not in keep and any(
+        planar.faces[f].role != "retaining_wall" for f in x.incident_faces)]
     low = undersides(limits, [planar.vertices[v].xy for v in ids], float(
         law.tables.emit.identity.min_distinct_spacing_m))
     src = Source(GEN, CEILING_RULING, ())

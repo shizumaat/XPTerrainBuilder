@@ -321,6 +321,23 @@ def test_the_anchor_with_the_least_behind_it_is_the_wrong_one():
     assert of[2] == pytest.approx(of[1] - 4.0, abs=0.05)
 
 
+@pytest.mark.parametrize("budget, want", [(5.0, 0.3), (0.5, 1.0)])
+def test_a_bridge_keeps_his_difference_to_his_ground_where_that_is_legal(budget, want):
+    """RULINGS 2026-12-23g: his file states how his bridge lies to his ground at
+    its ends; the survey there (2 m up) is not asked, its own routes are.  KPHX:
+    two bridges of Terminal 4 stood 0.8 and 1.1 m over its walls, all legal."""
+    from auto_patch_v2.constraints.authored_ground import _lean, _Net
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    his = Shape("floor", 1, 0, ((0.0, 0.0), (99.0, 0.0), (99.0, 99.0), (0.0, 99.0)), (95.0,) * 4)
+    end = Shape("bridge end", 2, 1, ((99.5, 10.0), (99.5, 40.0)), (100.0, 100.0), low="left")
+    net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
+               np.array([3, 2]), np.zeros((2, 2)), np.array([0, 1]), np.full(2, -1),
+               np.arange(2), np.full(2, 500.0), np.array([5.0, budget]))
+    of, slack, _grade, _off = _lean(net, np.array([100.0, 101.5]), {1: 0.3, 2: 2.0},
+                                    Ground("", "", "", (his,), {}, outlines=(), bridge_ends=(end,)))
+    assert slack < 1e-5 and of == pytest.approx({1: 0.3, 2: want}, abs=0.06)
+
+
 def _stub(lon: float, ring: int, node: int, end: float) -> str:
     """A 40 m wide taxiway north from the runway to latitude ``end``."""
     w = 20.0 / 109639.0
@@ -1148,6 +1165,44 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
         return {w.pm.vertices[v].xy: z for v, z in near.items()}
     assert taxiway(got) and taxiway(got) == pytest.approx(taxiway(world), abs=0.01)
     assert got.pm.authored_shift == pytest.approx(world.pm.authored_shift)
+
+
+@pytest.mark.parametrize("layer, rise, want", [
+    (None, 5.0, 25.0), ("1", 5.0, 0.0), (None, 0.1, 0.0), (None, -5.0, 25.0)])
+def test_his_higher_level_gives_way_along_a_road(layer, rise, want):
+    """docs/SEATING-CONTRACT.md, no step along a road (KPHX Terminal 4: 5.8 m
+    between his two levels, 0.2 m apart on one road): the higher level is cut
+    along the road as far as it needs to climb at its steepest grade, with a
+    wall band on either side; a road mapped above the ground cuts nothing, and
+    levels a road can join stay whole."""
+    from types import SimpleNamespace
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar import object_floor_cells as ofc
+    law = Law.for_airport("TEST")
+
+    def floor(n, x0, x1, z):
+        return Shape("floor", 0, n, ((x0, -40.0), (x1, -40.0), (x1, 40.0), (x0, 40.0)), (z,) * 4)
+    plans = [(s, 0, s.polygon) for s in (floor(1, 0.0, 99.0, 95.0), floor(2, 100.0, 200.0,
+                                                                         95.0 + rise))]
+    way = SimpleNamespace(id=-1, points=((-20.0, 0.0), (220.0, 0.0)),
+                          tags={"highway": "service", **({"layer": layer} if layer else {})})
+    notes = []
+    got, road, sides = ofc._roads_through(SimpleNamespace(osm_ways=(way,)), plans, law, 0.5,
+                                          notes, lambda x, y: (y, x))
+    high = 2 if rise > 0.0 else 1
+    lost = {s.n: s.polygon.area for s, _k, _q in plans}
+    for s, _k, q in got:
+        lost[s.n] -= q.area
+    assert len(notes) == (want > 0.0) and lost[3 - high] == pytest.approx(0.0)
+    if not want:
+        return
+    y = road.bounds[3]
+    assert lost[high] == pytest.approx((2.0 * y + 1.0) * (want - 1.0), rel=0.02)
+    ((shape, side),) = sides
+    assert shape.n == high and side.area == pytest.approx(want - 1.0, rel=0.02)
+    assert road.intersection(shapely.union_all([q for s, _k, q in got if s.n == high])).area < 1e-6
 
 
 def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):

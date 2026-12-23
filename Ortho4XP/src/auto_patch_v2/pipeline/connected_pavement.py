@@ -39,6 +39,7 @@ from ..constraints.free_pads import (free_groups, served_levels, touched_groups,
                                      unserved_pads, weld_groups)
 from ..constraints.gap_follow import (BehindStep, connected_pavement, contact_rows,
                                       reach_m)
+from ..constraints.object_floor import GEN as AUTHORED_GEN
 from ..constraints.pad_frontage_gs import GEN_GS
 from ..constraints.pad_road_reach import (pad_grade_release, pad_road_reach,
                                           pavement_windows, wide_place_reach)
@@ -207,7 +208,9 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     group-seat records (``constraints/group_seat``)."""
     touch = road_touch(pm, law, airport, reach_m(law, pad=True))
     enters = _entering(pm, touch)
-    fixed = {**_pad_levels(pm, law, levels), **{int(v): float(z) for v, z in levels.items()}}
+    # (his own levels, pinned: the roads climb away from them too)
+    fixed = {**{p.v: float(p.z) for p in cs.pins if p.source.generator == AUTHORED_GEN},
+             **_pad_levels(pm, law, levels), **{int(v): float(z) for v, z in levels.items()}}
     groups = free_groups(pm, law, fixed, seats)
     rows, rep = contact_rows(pm, law, fixed, enters, BEHIND_STEP, groups)
     touched = touched_groups(pm, groups, (f for q in connected_pavement(pm, law) for f in q),

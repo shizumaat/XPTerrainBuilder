@@ -280,3 +280,22 @@ def test_a_group_with_no_height_of_his_stands_on_a_pad_of_ours(tmp_path):
     one = areas(tmp_path, rows, _held((100.0, 1), (100.0, 1), how="his level"), hall=HALL)[1]
     two = areas(tmp_path, rows, _held((106.0, 1), (100.0, 1), how="his level"), hall=HALL)[1]
     assert [a.level for a in one] == [None] and sorted(a.level for a in two) == [100.0, 106.0]
+
+
+def test_a_group_with_no_height_of_his_found_off_his_level_beside_it_has_a_pad_at_its_own(
+        tmp_path):
+    """Between a hall at his road and one at his apron (MEASURED KPHX's fire
+    station): a hall whose height was only found stays on the pad beside it at
+    that level, though the other's is a storey off; found a storey off the one
+    beside it, it has a piece at its own, theirs as they were."""
+    rows = [("hall", x, 0, None) for x in (0, 40, 80, 120, 200)]
+    level = {}
+    for found in (100.1, 104.7):
+        ground = _held((found, 2), (100.0, 1), (106.0, 1), (106.0, 1), (103.0, 3), how="his level")
+        ground = dataclasses.replace(ground, placed=tuple(
+            p._replace(how="his ground") if p.group == 1 else p for p in ground.placed))
+        g, got = areas(tmp_path, rows, ground, hall=HALL)
+        level[found] = {(a.level, a.structure): round(a.stands.area / 800.0) for a in got}
+        assert [p["clash"] for p in with_pads(g, got, Dem()).pads] == [0.0] * len(got)
+    assert level == {100.1: {(100.0, 1): 2, (106.0, 1): 2, (None, 0): 1},
+                     104.7: {(104.7, 2): 1, (100.0, 1): 1, (106.0, 1): 2, (None, 0): 1}}

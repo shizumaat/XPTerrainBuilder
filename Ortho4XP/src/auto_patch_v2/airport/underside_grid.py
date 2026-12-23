@@ -79,14 +79,16 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     hangars and garages 1.5 km apart, 8 m under their ground).  A patch's level
     is the one a model of it moves at with a group (``airport/authored_links``;
     with two it is parted, :func:`_by_level`; a group on one level that has no
-    height of his says none), else his ground within ``reach``
+    height of his says none, but where it shares a patch with one that has and
+    was found off that one's level: MEASURED KPHX's fire station, found 4.7 m
+    over the road level, stood on the pad of the garages there), else his
+    ground within ``reach``
     (the object pad) of its faces at the level."""
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
     pts, origins, of, held = _placed(pack_root, texts, own, to_xy, {
-        (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed and p.group not in free
-        for r in p.rows})
+        (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed for r in p.rows})
     if not len(pts):
         return ()
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
@@ -101,7 +103,13 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     lab, n = ndimage.label(stands, np.ones((3, 3)))
     fl = on & (pts[:, 3] == _UP)
     lab, n = _one_plan(lab, n, of[fl], i[fl], j[fl])
-    lab, n = _by_level(lab, n, _levels(held)[of], on, pts[:, 2], i, j)
+    unsaid = np.isin(held[:, 1], list(free))
+    said = np.where(unsaid[:, None], (np.nan, _NONE), held)
+    lab, n = _by_level(lab, n, _levels(said)[of], on, pts[:, 2], i, j)
+    off = _off_his(lab[i[on], j[on]], held[of[on]], unsaid[of[on]])
+    held = np.where(np.isin(held[:, 1], off)[:, None], held, said)
+    if off:
+        lab, n = _by_level(lab, n, _levels(held)[of], on, pts[:, 2], i, j)
     # each model belongs to the patch most of it stands on, one that stands on
     # none (a deck, a track) to itself
     home = n + 1 + np.arange(len(origins))
@@ -156,6 +164,22 @@ def _one_plan(lab: np.ndarray, n: int, of, i, j) -> tuple[np.ndarray, int]:
     to = np.zeros(n + 1, int)
     to[1:] = np.unique(one[1:], return_inverse=True)[1].ravel() + 1
     return to[lab], int(to.max())
+
+
+def _off_his(patch: np.ndarray, held: np.ndarray, unsaid: np.ndarray) -> list[float]:
+    """The structures of no height of his (``unsaid``) found off his level
+    where they stand: on the patch with a level of his that most of one lies
+    on.  Per point on its level the ``patch`` it is in and its model's
+    ``held`` (level, structure)."""
+    his = ~unsaid & np.isfinite(held[:, 0]) & (patch > 0)
+    beside = unsaid & np.isin(patch, np.unique(patch[his]))
+    out = []
+    for k in np.unique(held[beside, 1]):
+        mine = beside & (held[:, 1] == k)
+        there = his & (patch == np.bincount(patch[mine]).argmax())
+        if abs(np.median(held[mine, 0]) - np.median(held[there, 0])) > ON_LEVEL_M:
+            out.append(k)
+    return out
 
 
 def _levels(held: np.ndarray) -> np.ndarray:

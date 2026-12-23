@@ -123,6 +123,29 @@ def test_carve_levels_the_cut_and_never_an_airside_vertex():
     assert rep["o4gen_t"]["evidence"] == ["OSM road -1 highway=primary"]
 
 
+def test_a_deck_on_supports_is_cut_to_their_foot():
+    """Owner 2026-12-23T13:54Z: "if the bridge has a support structure we cut
+    based on that" -- off its two ends as stage 1 solved them, whatever the
+    survey or a clearance asks, and as wide as its supports stand."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    law = Law.load()
+    pm, air = _pm()
+    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
+                            bottom_y=-8.5, floor_min_m=0.0, feet=((0.0, 19.0), (0.0, -19.0)))
+    assert d.stated
+    (p,) = d.carve.paths
+    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(dataclasses.replace(
+        p, stretches=((185.0, 215.0, d.object_id),), need=(-19.0, 19.0), span=(-20.0, 20.0)),)))
+    got, rep = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air}, {}, law)
+    assert rep[d.object_id]["floor"] == pytest.approx(173.0 - 8.5)
+    by = {pm.vertices[v].xy: z for v, z in got.items()}
+    assert by[(0.0, 0.0)] == by[(0.0, 16.0)] == pytest.approx(164.5, abs=0.01)
+
+
 def test_a_path_follows_its_mapped_road_and_runs_straight_on_past_its_end():
     from auto_patch_v2.planar.deck_carve import _extended, _road_lines
     from shapely.geometry import LineString

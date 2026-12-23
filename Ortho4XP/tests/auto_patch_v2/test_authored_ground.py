@@ -1716,7 +1716,9 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
 
     from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
     from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import is_carved
     from auto_patch_v2.planar.author_pads import at_objects
+    from auto_patch_v2.planar.deck_generated import author_decks
     law = Law.for_airport(ICAO)
     _box_obj(tmp_path / "deck.obj", 40.0, 60.0, 4.0, 6.0)
     text = (tmp_path / "deck.obj").read_text(encoding="utf-8")
@@ -1762,6 +1764,20 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         assert shapely.union_all([s.line.buffer(0.6) for s in on]).covers(line)
         assert max(abs(z - 106.0) for s in on for (x, _y), z in zip(s.pts, s.z, strict=True)
                    if 0.5 < x < 39.5 and abs(_y - y) < 0.6) <= 0.05
+
+    # the one carve takes it (owner 2026-12-23T13:54Z): nothing but a deck, its
+    # floor is a road's clearance under it; on supports, their foot; and his
+    # ground under it yields, with the overhang of a pad it stands in
+    field.openings, field.aeroways = (), ()
+    (only,), _notes = author_decks(field, law)
+    assert is_carved(only) and not only.stated and only.floor_min_m == only.depth_m > 5.0
+    assert sum(round(shapely.Polygon(q).area) for q in only.approach) == 5 * 58 * 2
+    feet = np.array([(20.0, 30.0, 98.5), (1.0, 0.5, 99.0), (39.0, 30.0, 105.0)])
+    field.authored_ground = dataclasses.replace(
+        got, decks=(deck._replace(feet=feet),))
+    (stands,), _notes = author_decks(field, law)
+    assert stands.stated and stands.depth_m == 106.0 - 98.5
+    assert set(stands.feet) == {(20.0, 30.0), (1.0, 0.5)}
 
 
 def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():

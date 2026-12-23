@@ -199,15 +199,13 @@ def _axis(db) -> "LineString | None":
     return LineString([(c.x - u[0] * h, c.y - u[1] * h), (c.x + u[0] * h, c.y + u[1] * h)])
 
 
-def _reach_m(db, law, cap: float, rate: float) -> float:
+def _reach_m(db, cap: float, rate: float) -> float:
     """How far past the deck a path is chained: the ramp from the deck's
     floor (its estimated top less the slab and clearance, with margin) to
-    the top at ``cap``, its two vertical curves, a margin; at most
-    ``[tunnel] max_ramp_length_m``."""
-    tn = law.tables.structures.tunnel
+    the top at ``cap``, its two vertical curves, a margin.  No limit (owner
+    RULINGS 2026-12-23h): a ramp runs until it meets the ground."""
     depth = float(db.floor_min_m or db.depth_m) + _DEPTH_MARGIN_M
-    run = depth / max(cap, 1e-6) + cap / max(rate, 1e-9) + _REACH_MARGIN_M
-    return min(run, float(tn.max_ramp_length_m))
+    return depth / max(cap, 1e-6) + cap / max(rate, 1e-9) + _REACH_MARGIN_M
 
 
 def _stretches(frame: PathFrame, line: LineString, decks, past: float
@@ -324,7 +322,7 @@ def _deck_paths(db, decks, airport, law, lines=None, tree=None, main=None) -> De
     kind = "rail" if any(k == "rail" for _w, k, _t, _l in roads + ([main] if main else [])) \
         else "road"
     cap, rate = _carve_law(law, kind)
-    reach = _reach_m(db, law, cap, rate)
+    reach = _reach_m(db, cap, rate)
     if roads:
         # the cut runs along its most senior road (rail first, then the
         # road class), so two decks over one crossing share one line

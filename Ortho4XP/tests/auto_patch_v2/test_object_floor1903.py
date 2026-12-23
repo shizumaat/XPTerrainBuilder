@@ -242,10 +242,10 @@ def test_a_floor_that_is_no_plane_keeps_its_profile():
 # --- the apron on a pad of ours (owner 2026-12-23T00:43Z, KPHX Terminal 3)
 
 
-def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5):
+def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5, far=200.0):
     """One floor 40 x 40 m of the pack's ground at ``level`` (moved by
-    ``shift``), far from every object he outlined, its corners shared with a
-    face of ``role``; the survey is at 101.  ``({vertex: z}, the count)``."""
+    ``shift``), ``far`` m from an object he outlined, its corners shared with a
+    face of ``role``; the survey is at 101.  ``({vertex: (lowest, highest)}, the count)``."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.constraints import object_floor as COF
@@ -261,29 +261,40 @@ def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5)
                            pad.triangles() + np.array([0.0, 0.0, shift]), kind=AUTHORED,
                            clearance_m=0.0)
     pm = N(authored_ground=Ground("", "", "", (pad, *decks), {}, outlines=(
-               box(200.0, 0.0, 210.0, 10.0),), added=frozenset({7} if added else ())),
+               box(far, 0.0, far + 10.0, 40.0),), added=frozenset({7} if added else ())),
            authored_shift={1: shift}, object_floors=(floor,), edges={}, platforms=(),
            registries=N(held={}), ring_vertices=lambda r: list(r),
            vertices={k: N(xy=p, incident_faces=(0, 1), dem_z=101.0) for k, p in enumerate(ring)},
            faces={0: N(role="object_pad", ref=fid, ring=(0, 1, 2, 3), holes=()),
                   1: N(role=role, ref="p1", ring=(0, 1, 2, 3), holes=())})
-    pins = {r.v: r.z for r in COF.object_floor_pins(pm, LAW, None)}
+    pins = {r.v: (r.lo, r.hi) if hasattr(r, "lo") else (r.z, r.z)
+            for r in COF.object_floor_pins(pm, LAW, None)}
     return pins, COF.STATS["object_floor_pins"]["author_pad_apron_pins"]
 
 
-def test_an_apron_stands_at_the_level_of_our_pad_under_his_models():
-    """The level is the pad's with its structure's shift, though no model
-    there has an outline."""
-    assert _apron_pins() == ({v: 102.5 for v in range(4)}, 4)
+def test_our_pad_under_his_models_holds_the_apron_up_and_never_down():
+    """The level is the pad's with its structure's shift; the row is one-sided,
+    hard, and in the pads' own tier.  Beside an object he outlined it is a pin."""
+    from auto_patch_v2.model.structures import AUTHORED_CONTACT
+    from auto_patch_v2.solve.design_roles import conforming_rulings, hard_rulings
+    from auto_patch_v2.solve.feasibility import tier_of
+    assert _apron_pins() == ({v: (102.5, None) for v in range(4)}, 4)
+    assert _apron_pins(far=42.0) == (
+        {0: (102.5, None), 1: (102.5, 102.5), 2: (102.5, 102.5), 3: (102.5, None)}, 2)
+    head = AUTHORED_CONTACT.split(" (")[0]
+    assert head in hard_rulings(LAW) and head not in conforming_rulings(LAW)
+    assert tier_of(LAW)[head] > tier_of(LAW)["common.roles.apron ring edge"]
 
 
 def test_a_pad_a_storey_off_the_survey_takes_no_apron():
     """A road-level pad beside an apron is another floor of the building."""
     assert _apron_pins(level=97.0) == ({}, 0) == _apron_pins(level=104.0)
+    assert _apron_pins(level=97.0, far=42.0) == ({}, 0)      # beside an object of his too
 
 
 def test_a_taxiway_never_takes_our_pads_level():
     assert _apron_pins(role="junction") == ({}, 0) == _apron_pins(role="primary_parallel")
+    assert _apron_pins(role="junction", far=42.0) == ({}, 0)
 
 
 def test_an_apron_off_his_objects_keeps_its_own_surface_on_his_ramp():
@@ -293,3 +304,39 @@ def test_an_apron_off_his_objects_keeps_its_own_surface_on_his_ramp():
 
 def test_an_apron_on_a_deck_is_the_decks_top():
     assert _apron_pins(deck=True) == ({}, 0)
+
+
+def _solved_with_floors(up, held=False):
+    """An apron, its stub and the parallel solved with a pad of ours ``up`` m
+    over every apron vertex, or over one alone with another ``held`` where it
+    stood; ``(before, after, the report, the floors)``."""
+    import dataclasses as dc
+
+    from auto_patch_v2.model.constraints import Band, Pin, Source
+    from auto_patch_v2.model.structures import AUTHORED_CONTACT
+    from auto_patch_v2.solve import solve_design
+    from tests.auto_patch_v2.test_v2trendcap import _apron_vertices, apron_problem
+    pm, cs, _airport = apron_problem.__wrapped__(LAW)
+    z = solve_design(pm, cs, LAW)[0].z
+    air = sorted(v for v in _apron_vertices(pm, LAW)
+                 if {pm.faces[f].role for f in pm.vertices[v].incident_faces} == {"apron"})
+    low = {v: z[v] + up for v in (air[-1:] if held else air)}
+    pins = (Pin(air[0], z[air[0]], Source("t", "t", ())),) if held else ()
+    src = Source("object_floor", AUTHORED_CONTACT, ("pad", "f"))
+    sol, rep = solve_design(pm, dc.replace(cs, pins=(*cs.pins, *pins), bands=(
+        *cs.bands, *(Band(v, lo, None, src) for v, lo in low.items()))), LAW)
+    return np.asarray(z), np.asarray(sol.z), rep, low
+
+
+def test_a_pad_of_ours_under_the_apron_leaves_the_apron_where_it_is():
+    before, after, _rep, _low = _solved_with_floors(-0.5)
+    assert np.abs(after - before).max() < 0.01
+
+
+def test_our_pad_gives_way_to_the_aprons_grade():
+    """A floor 20 m over a corner of the apron, another corner held: the apron
+    rises as far as its grade lets it, and the floor alone is relaxed."""
+    before, after, rep, low = _solved_with_floors(20.0, held=True)
+    (v, lo), = low.items()
+    assert before[v] + 0.5 < after[v] < lo - 0.5
+    assert rep.as_dict()["stages"]["stage1"]["hard_feasibility"]["by_tier"] == {"pad": 1}

@@ -103,9 +103,7 @@ def assemble(rows: list[Row], counts: dict[str, int], walls: dict[str, float],
         rows.extend(fb)
     # RULINGS 2026-12-18c: no grade is held across a wall of the pack's
     # authored ground -- after the caps, whose own pairs cross it too
-    # (an apron at a pad of ours is not his: its grade holds between two pads)
-    rows = authored_wall_release(rows, planar, counts, pinned_vertices(
-        (r for r in rows if r.source.ruling != object_floor.YIELD_RULING), object_floor.GEN))
+    rows = authored_wall_release(rows, planar, counts, pinned_vertices(rows, object_floor.GEN))
     # #2279 step 2: the building's wall between a unit's landside kerb and
     # the floor a storey below (``constraints/kerb_frontage``) -- after
     # the ceiling and the fallback cap, so neither's twin ties the kerb

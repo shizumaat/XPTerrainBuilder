@@ -136,7 +136,8 @@ def _deck_floors(decks, tops, law) -> tuple[dict, dict]:
                 floor, top = got[0], tops[oid]
                 if by_id[oid].stated:
                     floor = by_id[oid].foot_level(
-                        0.5 * (top.z_st(0.0, 0.5) + top.z_st(1.0, 0.5)), floor)
+                        0.5 * (top.z_st(0.0, 0.5) + top.z_st(1.0, 0.5)),
+                        float(np.median(np.interp(np.linspace(a, b, 9), s, r))))
                 floors[oid] = min(floors.get(oid, math.inf), floor)
                 srep[(id(p), a)] = {"deck": oid, "s": [round(a, 1), round(b, 1)],
                                     "lidar_floor": round(got[1], 3),
@@ -155,6 +156,7 @@ def _one_cut(decks, floors: dict[str, float]) -> dict[str, float]:
     ids = sorted(floors)
     at = {oid: k for k, oid in enumerate(ids)}
     parent = list(range(len(ids)))
+    own = {d.object_id for d in decks if d.stated}
     for d in decks:
         for p in getattr(getattr(d, "carve", None), "paths", ()) or ():
             st = sorted((a, b, oid) for a, b, oid in p.stretches if oid in at)
@@ -162,6 +164,9 @@ def _one_cut(decks, floors: dict[str, float]) -> dict[str, float]:
                 continue
             s, r = _path_stations(p)
             for (_a0, a1, oa), (b0, _b1, ob) in zip(st, st[1:], strict=False):
+                if oa in own and ob in own and abs(floors[oa] - floors[ob]) \
+                        <= p.cap * _CAP_SHARE * (b0 - a1):
+                    continue            # each at its supports, straight from one to the other
                 m = (s > a1) & (s < b0)
                 peak = float(np.max(r[m])) if m.any() else -math.inf
                 if b0 <= a1 or merged(b0 - a1, floors[oa], floors[ob], peak,
@@ -486,12 +491,16 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)
-        if stands and not dug[i] and not beside.contains(pt):
+        # (the cut's own wall, left free where nothing is cut, stood at any level:
+        # MEASURED KPHX, 5 m over the road beside taxiway R's bridge)
+        wall = bool(stands) and any(
+            getattr(pm.faces[f], "role", "") == "retaining_wall" for f in vx.incident_faces)
+        if stands and not (dug[i] or wall or beside.contains(pt)):
             continue
         if not inside and pack_tn is not None and pack_tn.contains(pt):
             continue            # a pack deck's own cut keeps its floor (19s (4))
         refs = [str(pm.faces[f].ref) for f in vx.incident_faces]
-        mine = inside or (gen_tn is not None and gen_tn.contains(pt)) or any(
+        mine = inside or wall or (gen_tn is not None and gen_tn.contains(pt)) or any(
             r.startswith(CARVE_REF + ":") for r in refs)
         # the trench's floor never lands; its banks past an end line do (they
         # ran out to the daylight line beyond it: KPHX o4gen_566de1cd, 1.9 m

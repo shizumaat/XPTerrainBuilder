@@ -678,8 +678,9 @@ class DeckBridge:
 
     def foot_level(self, top: float, road: float) -> float:
         """The floor under a deck on supports whose ends stand at ``top``: the
-        ``road``'s own between the lowest of their feet and the highest.  Where
-        they reach to more than one depth the deeper are footings, in the ground
+        ``road``'s own as surveyed there, between the lowest of their feet and the
+        highest.  Where they reach to more than one depth the deeper are footings,
+        in the ground
         (MEASURED KDFW: piers 2 m under the walls' foot, the survey's road at
         the walls'), and none hangs over it."""
         return min(max(road, top - self.depth_m), top + self.foot_y)

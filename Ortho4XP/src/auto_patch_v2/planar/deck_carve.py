@@ -277,13 +277,15 @@ def _estimate_floor(db, terrain, s0: float, s1: float, clearance: float, law) ->
     from the solved top, ``constraints/deck_carve``): the deeper of the
     lidar road -- its lowest survey within ``[deck_gen] level_probe_m`` of
     the stretch, the road open past the bridge -- and the pre-solve top
-    less the slab and clearance; under a deck on supports, their foot."""
+    less the slab and clearance; under a deck on supports,
+    :meth:`DeckBridge.foot_level`."""
     probe = float(law.tables.structures.deck_gen.level_probe_m)
     under = [z for s, z in terrain if s0 - probe <= s <= s1 + probe]
     slab = float(law.tables.structures.deck_gen.thickness_m)
-    design = float(db.deck_z) - slab - clearance
-    floor = min([design] + under)
-    return db.foot_level(float(db.deck_z), floor) if db.stated else floor
+    if db.stated:
+        here = [z for s, z in terrain if s0 <= s <= s1] or under or [float("inf")]
+        return db.foot_level(float(db.deck_z), sorted(here)[len(here) // 2])
+    return min([float(db.deck_z) - slab - clearance] + under)
 
 
 def _covered_roads(db) -> list[tuple[str, str, dict, LineString]]:

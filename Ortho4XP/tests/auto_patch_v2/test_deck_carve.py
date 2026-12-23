@@ -123,12 +123,13 @@ def test_carve_levels_the_cut_and_never_an_airside_vertex():
     assert rep["o4gen_t"]["evidence"] == ["OSM road -1 highway=primary"]
 
 
-@pytest.mark.parametrize("foot_y, floor", [(-8.5, 164.5), (-7.5, 165.5), (-5.0, 167.0)])
+@pytest.mark.parametrize("foot_y, floor", [(-8.5, 164.5), (-7.5, 165.5), (-5.0, 168.0)])
 def test_a_deck_on_supports_is_cut_to_their_foot(foot_y, floor):
     """Owner 2026-12-23T13:54Z: "if the bridge has a support structure we cut
     based on that" -- off its two ends as stage 1 solved them, whatever the
     survey or a clearance asks, and as wide as its supports stand; between a
-    footing's foot (8.5 m down) and the highest one the road decides (6 m)."""
+    footing's foot (8.5 m down) and the highest one the surveyed road decides,
+    and here it is the deck's own level."""
     import dataclasses
 
     from auto_patch_v2.constraints.deck_carve import carve_levels

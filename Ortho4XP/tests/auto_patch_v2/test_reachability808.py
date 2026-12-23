@@ -9,12 +9,13 @@ small hangar with taxiable apron all round divides nothing.
 """
 from __future__ import annotations
 
+import numpy as np
 import pytest
-from auto_patch_v2.classify.reachability import unreachable_aprons
+from auto_patch_v2.classify.reachability import Bounds, unreachable_aprons
 from auto_patch_v2.classify.rules import load_rules
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_side
-from shapely.geometry import box
+from shapely.geometry import LineString, Point, box
 
 TAXI = box(0.0, 0.0, 400.0, 25.0)                 # a letter-F taxiway
 APRON = box(0.0, 25.0, 400.0, 125.0)
@@ -78,3 +79,47 @@ def test_a_street_drawn_on_the_apron_page_is_no_apron_however_many_pages(law):
                        ground=box(0.0, 0.0, 180.0, 125.0).union(box(220.0, 0.0, 400.0, 125.0)))
     assert sorted((f[0] == "apron", "#beyond" in f[1]) for f in final[1:]) == [
         (False, True), (True, False), (True, False)]
+
+
+class _Survey:
+    """The ground of ``out_to_its_bounds``: ``z(x, y)``."""
+
+    def __init__(self, z):
+        self.airport, self._z = type("A", (), {"dem": self})(), z
+
+    def z_many(self, xs, ys):
+        return self._z(xs, ys)
+
+
+@pytest.mark.parametrize("extra,z,side", [
+    ({}, None, "airside"),
+    # a mapped car park beside it, or a parking aisle along it
+    ({"car_parks": [box(400.0, 130.0, 420.0, 200.0)]}, None, "groundside"),
+    ({"aisles": [LineString([(50.0, 150.0), (350.0, 150.0)])]}, None, "groundside"),
+    # open earthworks: the ground is no pavement's
+    ({}, lambda x, y: 3.0 * np.sin(y / 9.0), "groundside"),
+    ({}, lambda x, y: 0.08 * y, "groundside"),
+    ({}, lambda x, y: 0.01 * y, "airside")])
+def test_an_old_hold_bay_is_apron_out_to_the_road_that_bounds_it(law, extra, z, side):
+    """RULINGS 2026-12-23o (KPHX 33.4384,-112.0277): the pavement running on
+    from the apron past the aircraft's ground is apron up to the road along
+    its far side; the road and what lies past it are not."""
+    page = box(0.0, 125.0, 400.0, 300.0)
+    road = LineString([(-10.0, 230.0), (410.0, 230.0)])
+    final = _final(("page", page))
+    unreachable_aprons(final, [], law, load_rules(), ground=box(0.0, 0.0, 400.0, 125.0),
+                       bounds=Bounds([road], **extra), surface=z and _Survey(z))
+
+    def at(y):
+        return role_side(law, next(f[0] for f in final if f[2].contains(Point(200.0, y))))
+    assert at(180.0) == side
+    assert at(230.0) == at(270.0) == "groundside"
+
+
+def test_a_building_and_a_road_with_apron_all_round_stand_on_the_apron(law):
+    final = _final(("page", box(0.0, 125.0, 400.0, 300.0)))
+    unreachable_aprons(final, [], law, load_rules(), [(200.0, 280.0)],
+                       ground=box(0.0, 0.0, 400.0, 125.0).union(box(0.0, 270.0, 400.0, 300.0)),
+                       bounds=Bounds([LineString([(-10.0, 230.0), (410.0, 230.0)])],
+                                     buildings=[box(150.0, 160.0, 250.0, 190.0)]))
+    assert {f[0] for f in final if f[1].startswith("page")} == {"apron"}

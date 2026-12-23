@@ -52,13 +52,16 @@ would make apron (:class:`Access`, ``airside_edge``).
 """
 from __future__ import annotations
 
+import math
 import typing as _t
 
+import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
+from ..geom.capped_plane import capped_plane, plane_at
 from ..geom.parts import line_parts
 from ..geom.valid_area import valid_area
 from ..law import Law
@@ -67,8 +70,8 @@ from ..model.planar import BEYOND
 from .evidence import polygon_parts
 from .rules import Rules
 
-__all__ = ["Access", "ACCESS_KEY", "SERVICE_LANE_KEY", "smallest_half_width",
-           "split_by_reach", "unreachable_aprons"]
+__all__ = ["Access", "ACCESS_KEY", "Bounds", "SERVICE_LANE_KEY", "out_to_its_bounds",
+           "smallest_half_width", "split_by_reach", "unreachable_aprons"]
 
 #: 12-02b: the evidence key of a face the aircraft-access rule judged: the
 #: passage width (m) an aircraft of the airport's smallest code needs
@@ -285,11 +288,82 @@ def _slice_beyond(final: list[list], i: int, room: "_Room", lot_room: "_Room",
     return float(sum(p.area for p in lots))
 
 
+class Bounds(_t.NamedTuple):
+    """What bounds the pavement aircraft stand on (RULINGS 2026-12-23o): the
+    mapped roads and parking aisles (centrelines), the mapped car parks, the
+    buildings and the fences (areas)."""
+
+    roads: _t.Sequence
+    aisles: _t.Sequence = ()
+    car_parks: _t.Sequence = ()
+    buildings: _t.Sequence = ()
+    fences: _t.Sequence = ()
+
+
+def out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: float,
+                      law: Law, rules: Rules, surface=None):
+    """``ground`` and the pavement continuous with it (owner RULINGS
+    2026-12-23o: pavement continuous with a taxiway or apron and at its level
+    is apron, whether or not aircraft are kept off it today, out to the road
+    that bounds it): what an aircraft of half-width ``r`` reaches over
+    ``slabs`` from ``taxi`` without crossing one of ``bounds``.  A part along a
+    mapped car park or parking aisle is car park, and one whose ground
+    (``surface``, ``storey_edge.OwnGround``) is no pavement's -- it departs so
+    that it shows (``[cockpit] visual_m``) from the plane nearest it a
+    pavement may take -- is not at that level: neither is given back."""
+    half = 0.5 * float(rules.service.road_width_m)
+    weld = float(law.tables.emit.identity.weld_spacing_m)
+    parked = [*[ln.buffer(half) for ln in bounds.aisles], *bounds.car_parks]
+    divided = unary_union([*[ln.buffer(half) for ln in bounds.roads], *parked,
+                           *bounds.buildings, *bounds.fences])
+    pavement = unary_union([*slabs, taxi]).buffer(weld)
+    room = _Room(pavement.difference(divided), taxi, r, 0.0)
+    sides = polygon_parts(pavement.difference(divided))
+    tree = STRtree(sides)
+    grown = [room.pieces[j].buffer(2.0 * r).intersection(sides[int(k)])
+             for j in sorted(room.reach)
+             for k in tree.query(room.pieces[j], predicate="intersects")]
+    cars = STRtree(parked)
+    more = [q for q in polygon_parts(valid_area(unary_union(grown).difference(ground)))
+            if q.area >= float(rules.cells.min_area_m2)
+            and not len(cars.query(q, predicate="dwithin", distance=weld))
+            and is_level(q, surface, law)]
+    out = unary_union([ground, *more])
+    # (a building with apron all round it stands on the apron, a road with
+    # apron on both sides runs on it)
+    out = unary_union([out, *[b for b in bounds.buildings if b.buffer(weld).difference(b)
+                              .difference(out).area < float(rules.cells.min_area_m2)]])
+    shut = half + weld
+    both = out.buffer(shut, join_style="mitre").buffer(-shut, join_style="mitre")
+    return valid_area(unary_union([out, both.intersection(divided)]))
+
+
+def is_level(area, surface, law: Law) -> bool:
+    """Whether the ground under ``area`` is a pavement's
+    (:func:`out_to_its_bounds`); ground that cannot be read is."""
+    if surface is None or getattr(surface.airport, "dem", None) is None:
+        return True
+    x0, y0, x1, y1 = area.bounds
+    step = max(math.sqrt(area.area) / 20.0, 1.0)
+    x, y = (g.ravel() for g in np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step)))
+    on = shapely.contains_xy(area, x, y)
+    x, y = x[on], y[on]
+    z = np.asarray(surface.z_many(x, y), dtype=float)
+    ok = np.isfinite(z)
+    if ok.sum() < 6:
+        return True
+    plane = capped_plane(np.column_stack([x[ok], y[ok]]), z[ok],
+                         float(law.tables.common.pavement_max_grade))
+    off = z[ok] - plane_at(plane, x[ok], y[ok])
+    return bool(np.sqrt(np.mean(off ** 2)) <= float(law.tables.emit.cockpit.visual_m))
+
+
 def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
                        startups: _t.Sequence[tuple[float, float]] = (),
                        bridge=None, helipads: _t.Sequence = (),
                        slice_beyond: bool = False, fixed: _t.Sequence[tuple] = (),
-                       letters: _t.Sequence = (), ground=None) -> dict[str, float]:
+                       letters: _t.Sequence = (), ground=None, bounds: Bounds | None = None,
+                       surface=None) -> dict[str, float]:
     """Demote every apron face of ``final`` aircraft cannot reach (module
     docstring), in place.  ``runways`` are the runway polygons, ``startups``
     the apt.dat 1300 positions in the frame.  ``bridge`` -- the building
@@ -306,7 +380,9 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     ``letters`` the code letters of those taxi cells.  ``ground`` -- the only
     ground aircraft use (``sources.aircraft_ground``; ``None``: not stated) --
     takes the aprons' parts beyond it off, where together they are
-    :data:`LEAST_LOT_M2` and more.  Returns the report counters."""
+    :data:`LEAST_LOT_M2` and more; with ``bounds`` it runs on over the
+    pavement continuous with it (:func:`out_to_its_bounds`, the levels read
+    on ``surface``).  Returns the report counters."""
     from .open_default import unclassified_groundside_role
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0,
            "reach_sliced": 0, "reach_sliced_m2": 0.0}
@@ -377,6 +453,10 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     final.extend(extra)
     grid = float(rules.cells.snap_grid_m)
     slabs = [f for f in final if ground is not None and f[0] == "apron"]
+    if slabs and bounds is not None:
+        ground = out_to_its_bounds(ground, [f[2] for f in slabs], unary_union(
+            [taxi, *[p.buffer(weld) for p in stands]]), bounds, float(r),
+                                   law, rules, surface)
     # (measured across the pages: a street is drawn as many)
     beyond = unary_union([q for q in polygon_parts(unary_union(
         [valid_area(f[2].difference(ground)).buffer(weld) for f in slabs]))

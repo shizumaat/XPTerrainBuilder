@@ -1731,12 +1731,56 @@ def test_a_page_the_package_records_as_bare_soil_is_no_pavement():
 def _box_obj(path, w, d, lo, hi):
     """A solid box ``w`` east by ``d`` north of its origin, ``lo`` to ``hi`` up."""
     v = [(x, y, z) for y in (lo, hi) for x, z in ((0, 0), (w, 0), (w, -d), (0, -d))]
-    tri = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1]
+    _write_obj(path, v, [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1])
+
+
+def _write_obj(path, v, tri):
     path.write_text(
         "I\n800\nOBJ\n\nPOINT_COUNTS %d 0 0 %d\n" % (len(v), len(tri))
         + "".join("VT %g %g %g 0 1 0 0 0\n" % p for p in v)
         + "".join("IDX %d\n" % i for i in tri) + "TRIS 0 %d\n" % len(tri),
         encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize(("foot", "taxi", "clear"), [
+    (-9.0, 60.0, True), (-4.0, 60.0, False), (-9.0, 900.0, False)])
+def test_a_deck_on_columns_down_to_the_survey_keeps_none_of_his_ground(
+        tmp_path, foot, taxi, clear):
+    """KPHX's train over 24th Street, 33.43520,-112.03460: his one flat sheet is 8 m
+    over the survey there.  The deck's columns go down to the survey, so the ground
+    under it is ours; the station's floor lies on his sheet and keeps it, as do a
+    deck whose columns end over the survey and a pack with no taxi line on his
+    ground to read the survey's level by."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    v, tri = [], []
+
+    def box(x0, x1, z0, z1, y0, y1):
+        k = len(v)
+        v.extend((x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1))
+        tri.extend(k + i for i in (0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                                   2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5))
+    box(0, 60, 0, 8, 5.0, 6.0)
+    for x in (10, 30, 50):
+        box(x, x + 1, 3, 4, foot, 5.0)
+    box(60, 90, 0, 8, 0.0, 6.0)
+    _write_obj(tmp_path / "train.obj", v, tri)
+    sheet = Shape("pad", 0, 0, ((-20, -30), (120, -30), (120, 80), (-20, 80)), (108.0,) * 4)
+    apron = Shape("pad", 0, 1, ((-20, 80), (120, 80), (120, 99), (-20, 99)), (100.0,) * 4)
+
+    class Survey:
+        def z_many(self, x, _y):
+            return np.full(len(x), 100.0)
+    plan = shapely.box(0, -8, 90, 0)
+    g = Ground("", "", "", (sheet, apron), {"a.dsf": None}, outlines=(plan,),
+               outline_rows=(("a.dsf", (0,)),))
+    dump = "OBJECT_DEF train.obj\nOBJECT_MSL 0 0 0 108 0\n"
+    models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
+    got, line = AG.stood_on(g, models, Survey(), [shapely.LineString(
+        [(0, taxi + 30), (100, taxi + 30)])], Law.for_airport("TEST"))
+    left = got.outlines[0]
+    assert left.covers(shapely.box(61, -7.9, 89.9, -0.1)) and bool(line) == clear
+    assert left.area == pytest.approx(30 * 8 if clear else 90 * 8, abs=9.0)
 
 
 def test_pavement_furniture_is_no_standing_object(tmp_path):

@@ -40,6 +40,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.authored_ground import NEAR_M
 from ..law import Law
 from ..law.tables import design as design_law, role_cap, role_side
 from ..model.jetway import StripSet
@@ -72,11 +73,18 @@ class StripReport:
     flats_held: int = 0
     unlevelled: int = 0
     wall_s: float = 0.0
+    #: what :func:`_lower_to_tops` did (empty: no apron on a pad of ours)
+    tops: dict[str, _t.Any] = _dc.field(default_factory=dict)
 
     def line(self) -> str:
+        t = self.tops
+        held = "" if not t else (
+            f"apron over our pads: {t['over']} of {t['tops']} vertices stood over the pad, "
+            f"{t['moved']} lowered up to {t['moved_max_m']:.2f} m, {t['short']} still over it "
+            f"by up to {t['short_max_m']:.2f} m (the grade from what never moves); ")
         if not self.ran:
-            return f"jetway strip (18t Q3): {self.status}"
-        return (f"jetway strip (18t Q3): {len(self.strips)} strip(s), "
+            return f"{held}jetway strip (18t Q3): {self.status}"
+        return (f"{held}jetway strip (18t Q3): {len(self.strips)} strip(s), "
                 f"{self.strip_vertices} strip vertices levelled + "
                 f"{self.transition_vertices} transition, max move "
                 f"{self.moved_max_m:.3f} m; {self.clamps} clamp(s) worst "
@@ -92,7 +100,95 @@ class StripReport:
                 "clamps": self.clamps, "clamp_max_m": round(self.clamp_max_m, 4),
                 "conflicts": self.conflicts, "flats_held": self.flats_held,
                 "gated": self.gated, "strip_yielded": self.strip_yielded,
-                "unlevelled": self.unlevelled, "wall_s": round(self.wall_s, 3)}
+                "unlevelled": self.unlevelled, "wall_s": round(self.wall_s, 3),
+                **({"tops": self.tops} if self.tops else {})}
+
+
+def _apron_paths(planar: PlanarMap, chord_m: float) -> tuple[dict[int, int], _t.Any]:
+    """``(apron vertex -> its index, the metres between two of them)``: a sparse
+    graph of the chords inside one apron face no longer than ``chord_m``, the
+    longest that is a grade path, and the faces' own edges.  What a taxiway or a
+    building parts is as far apart as the way round."""
+    import shapely
+    from scipy.sparse import coo_matrix
+    from scipy.spatial import cKDTree
+    at: dict[int, int] = {}
+    pairs: list[np.ndarray] = []
+    for f in planar.faces.values():
+        if f.role != "apron":
+            continue
+        rings = [list(planar.ring_vertices(r)) for r in (f.ring, *f.holes)]
+        vs = np.array([v for r in rings for v in r])
+        idx = np.array([at.setdefault(int(v), len(at)) for v in vs])
+        xy = np.array([planar.vertices[int(v)].xy for v in vs], float)
+        near = cKDTree(xy).query_pairs(chord_m, output_type="ndarray")
+        face = shapely.make_valid(shapely.Polygon(
+            [planar.vertices[v].xy for v in rings[0]],
+            [[planar.vertices[v].xy for v in r] for r in rings[1:]])).buffer(NEAR_M)
+        shapely.prepare(face)
+        pairs += [idx[near[shapely.covers(face, shapely.linestrings(xy[near]))]],
+                  *(np.array([[at[a], at[b]] for a, b in zip(r, r[1:] + r[:1], strict=True)])
+                    for r in rings)]
+    e = np.unique(np.sort(np.concatenate(pairs), axis=1), axis=0)
+    e = e[e[:, 0] != e[:, 1]]
+    xy = np.array([planar.vertices[v].xy for v in at], float)
+    d = np.maximum(np.hypot(*(xy[e[:, 0]] - xy[e[:, 1]]).T), 1e-6)
+    return at, coo_matrix((d, (e[:, 0], e[:, 1])), shape=(len(at),) * 2).tocsr()
+
+
+def _graded_up(paths: _t.Any, at: list[int], zs: list[float], s: float) -> np.ndarray:
+    """Per vertex of ``paths`` the lowest of ``zs``, each climbing at ``s`` from
+    its vertex ``at`` (inf: not connected to one)."""
+    from scipy.sparse import bmat, csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+    n, low = paths.shape[0], min(zs)
+    src = csr_matrix((np.array(zs) - low + 1.0, (np.zeros(len(at), int), at)), shape=(1, n))
+    return dijkstra(bmat([[paths * s, None], [src, csr_matrix((1, 1))]], format="csr"),
+                    directed=False, indices=n)[:n] + low - 1.0
+
+
+def _lower_to_tops(planar: PlanarMap, law: Law, strips: StripSet, levels: dict[int, float],
+                   z1: _t.Sequence[float], flats: _t.Sequence[_t.Any]) -> dict[str, _t.Any]:
+    """Lower the apron that stands over a pad of ours under models of the
+    author's (``StripSet.tops``) to the pad, and what lies beyond it no higher
+    than the apron's own grade up from there; never under that grade down from a
+    vertex that never moves, so a taxiway keeps the level stage 1 fitted to the
+    survey and the pad gets what is in reach.  Both bounds climb at the grade
+    along the apron (:func:`_apron_paths`: MEASURED KMRY, read in a straight line
+    a taxiway 360 m off held the terminal's apron up, and one 590 m off went
+    down), so nothing here is steeper than it or than stage 1."""
+    d = design_law(law)
+    s, tol = float(role_cap(law, "apron").longitudinal), float(d.hard_tol_m)
+    over = {v: z for v, z in strips.tops.items()
+            if v in strips.movable and levels.get(v, z) > z + tol}
+    rep = {"tops": len(strips.tops), "over": len(over), "moved": 0, "moved_max_m": 0.0,
+           "short": 0, "short_max_m": 0.0}
+    if not over:
+        return rep
+    at, paths = _apron_paths(planar, float(law.tables.emit.within_shape.apron_body_chord_max_m))
+    held = [v for v in strips.fixed if v in at and v < len(z1)]
+    floor = np.full(len(at), -np.inf)
+    if held:
+        floor = -_graded_up(paths, [at[v] for v in held], [-levels.get(v, z1[v]) for v in held], s)
+    pads = [v for v in over if v in at]
+    z = np.maximum(floor, _graded_up(
+        paths, [at[v] for v in pads], [max(over[v], floor[at[v]]) for v in pads], s))
+    new = {v: float(z[k]) for v, k in at.items()
+           if v in strips.movable and v in levels and z[k] < levels[v] - 1e-9}
+    for f in flats:                     # one column: whole, or not at all
+        g = [v for v in f.group if v in new]
+        for v in g:
+            if len(g) == len(f.group):
+                new[v] = max(new[w] for w in g)
+        if len(g) < len(f.group):
+            for v in g:
+                del new[v]
+    rep["moved"] = len(new)
+    rep["moved_max_m"] = round(max((levels[v] - q for v, q in new.items()), default=0.0), 3)
+    levels.update(new)
+    short = [levels[v] - q for v, q in over.items() if levels[v] > q + tol]
+    rep.update(short=len(short), short_max_m=round(max(short, default=0.0), 3))
+    return rep
 
 
 def project_strips(planar: PlanarMap, law: Law, strips: StripSet,
@@ -104,6 +200,8 @@ def project_strips(planar: PlanarMap, law: Law, strips: StripSet,
     column: it moves as one value or not at all)."""
     from scipy.spatial import cKDTree
     rep = StripReport()
+    if strips and strips.tops:
+        rep.tops = _lower_to_tops(planar, law, strips, levels, z1, flats)
     if not strips or not strips.strips:
         rep.status = "no strips"
         return rep

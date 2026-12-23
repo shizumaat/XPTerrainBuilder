@@ -172,7 +172,8 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     ours).  A pad of ours under models of his at no stated height
     (``Ground.added``) holds the apron on it up to its level (owner
     2026-12-23T00:43Z) by a hard one-sided row in the pads' tier, which every
-    airside grade outranks, and never pulls it down; beside an outlined object
+    airside grade outranks, and never pulls it down (what stands over the pad
+    comes down after stage 1, ``jetway_strip.jetway_strips``); beside an outlined object
     of his the apron stays pinned (MEASURED KPHX: his contacts on such a pad
     were left up to 2.4 m over it by a floor alone).  It takes no taxiway, and
     no apron where its level is a storey off the survey: that is another floor

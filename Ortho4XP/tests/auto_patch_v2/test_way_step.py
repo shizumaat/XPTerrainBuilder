@@ -8,7 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
-
 from auto_patch_v2.law import Law
 from auto_patch_v2.pipeline.publication import way_profiles
 from auto_patch_v2.planar.grade_separation import graded_ways
@@ -75,11 +74,10 @@ def _two_levels(law, top, ways=None, ours=(), z=None):
     """A road 200 m long over a level of the pack's (``n`` 1) at 100 m and, from
     half way, one (2) at ``top``; ``ours``: those we added; ``z``: the height
     over the first at ``(vertex, y)`` instead."""
-    from shapely.geometry import box
-
     from auto_patch_v2.constraints import generate
     from auto_patch_v2.constraints import pad_road_reach as R
     from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
+    from shapely.geometry import box
     from tests.auto_patch_v2.test_connected_pavement1212 import GROUND, _of, _world
     airport, pm = _world(law, [("service_road", "small_roads:a", box(100, 300, 120, 400)),
                                ("service_road", "small_roads:b", box(100, 400, 120, 500))],

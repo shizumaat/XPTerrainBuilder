@@ -26,8 +26,8 @@ import numpy as np
 
 from ..model.frame import Frame
 
-__all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey", "DemSampler", "resolve_dem_files",
-           "hgt_name", "load_dem"]
+__all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey",
+           "DemSampler", "resolve_dem_files", "hgt_name", "load_dem"]
 
 _LAT_SCALE = 111320.0
 

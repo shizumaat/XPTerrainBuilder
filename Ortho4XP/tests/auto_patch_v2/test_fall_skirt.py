@@ -42,7 +42,8 @@ def _rects(*rects, breaklines=()) -> GradedSurface:
     for k, (x0, x1, z, role, ref) in enumerate(rects):
         verts += [SurfaceVertex(4 * k + i, _ll(x, y), z) for i, (x, y) in
                   enumerate(((x0, 0.0), (x1, 0.0), (x1, 100.0), (x0, 100.0)))]
-        faces.append(SurfaceFace(k, role, ref, tuple(range(4 * k, 4 * k + 4)), (), "airside", 3, "B"))
+        faces.append(SurfaceFace(k, role, ref, tuple(range(4 * k, 4 * k + 4)), (),
+                                 "airside", 3, "B"))
     return GradedSurface("ZZZZ", "faa", (0.0, 0.0), "", 11, tuple(verts), tuple(faces),
                          tuple(breaklines), {})
 
@@ -98,7 +99,8 @@ def _toes_of(out, crest):
 @pytest.mark.parametrize("ways,y", [({"highway": "service"}, 114.0), ({"railway": "rail"}, 114.0)])
 def test_a_road_or_rail_beside_the_crest_is_met_short_of_it_and_never_skirted_over(ways, y):
     road = NS(tags=ways, points=((-200.0, y), (300.0, y)))
-    out = with_fall_skirt(_square(5.0), _airport(lambda x, y: 0.0, [road]), LAW, rep := SkirtReport())
+    out = with_fall_skirt(_square(5.0), _airport(lambda x, y: 0.0, [road]), LAW,
+                          rep := SkirtReport())
     # 20 m of run and no room for it: the ground is met on this side of the road
     toes = _toes_of(out, {2, 3})
     assert all(z == 0.0 for _x, _y, z in toes) and 101.0 < max(t[1] for t in toes) < y - 1.0
@@ -137,7 +139,8 @@ def test_two_edges_facing_over_a_low_gap_never_cross():
 
 def test_no_bank_steeper_than_the_steepest_fill_stands_for_a_wall():
     road = NS(tags={"highway": "service"}, points=((-200.0, 107.0), (300.0, 107.0)))
-    out = with_fall_skirt(_square(5.0), _airport(lambda x, y: 0.0, [road]), LAW, rep := SkirtReport())
+    out = with_fall_skirt(_square(5.0), _airport(lambda x, y: 0.0, [road]), LAW,
+                          rep := SkirtReport())
     assert not [f for f in _skirts(out) if {2, 3} <= set(f.ring)]
     assert rep.left_m == pytest.approx({"road or rail": 100.0})
 
@@ -174,7 +177,8 @@ def test_an_edge_crossing_the_ground_falls_and_rises():
     s = _square(5.0, "apron", "a")
     out = with_fall_skirt(s, _airport(lambda x, y: 2.0 + 0.06 * y), LAW, rep := SkirtReport())
     toes = _toes_of(out, {1, 2})
-    assert rep.left_m == {} and all(z == pytest.approx(2.0 + 0.06 * y, abs=0.02) for _x, y, z in toes)
+    assert rep.left_m == {}
+    assert all(z == pytest.approx(2.0 + 0.06 * y, abs=0.02) for _x, y, z in toes)
 
 
 def test_a_bank_the_ground_itself_makes_above_a_road_keeps_its_face():
@@ -196,7 +200,8 @@ def test_the_edge_of_a_cut_keeps_its_wall():
 def test_a_drop_the_ground_itself_makes_keeps_its_drop():
     # the ground is at the edge's level behind it and 5 m down 1 m short of it
     out = with_fall_skirt(_square(5.0, "apron", "a"),
-                          _airport(lambda x, y: 5.0 if x < 99.0 else 0.0), LAW, rep := SkirtReport())
+                          _airport(lambda x, y: 5.0 if x < 99.0 else 0.0), LAW,
+                          rep := SkirtReport())
     assert rep.left_m["a real drop"] >= 99.99
     assert not [f for f in _skirts(out) if {1, 2} & set(f.ring)]
 
@@ -231,9 +236,11 @@ def test_the_toe_follows_the_ground_between_the_edge_s_ends():
 def test_a_skirt_never_enters_a_tile_line_s_seam_band():
     # the edge x = 100 stands 15 m from a meridian: its 20 m run would cross it
     frame = NS(transformers=lambda: (
-        (lambda lon, lat: _xy((lat, lon - 0.49885))), (lambda x, y: (_ll(x, y)[0], _ll(x, y)[1] + 0.49885))))
+        (lambda lon, lat: _xy((lat, lon - 0.49885))),
+        (lambda x, y: (_ll(x, y)[0], _ll(x, y)[1] + 0.49885))))
     s = _square(5.0, "apron", "a")
-    s = _dc.replace(s, vertices=tuple(_dc.replace(v, ll=(v.ll[0], v.ll[1] + 0.49885)) for v in s.vertices))
+    s = _dc.replace(s, vertices=tuple(_dc.replace(v, ll=(v.ll[0], v.ll[1] + 0.49885))
+                                      for v in s.vertices))
     air = _airport(lambda x, y: 0.0)
     air.frame = frame
     out = with_fall_skirt(s, air, LAW, rep := SkirtReport())

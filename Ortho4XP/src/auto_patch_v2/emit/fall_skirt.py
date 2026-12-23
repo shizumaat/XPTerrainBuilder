@@ -310,7 +310,8 @@ def _facing(xy, d, reach: float, rings: tuple[np.ndarray, np.ndarray],
     return run, level
 
 
-def _stations(edges, bends, xy_of, z_of, step: float) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
+def _stations(edges, bends, xy_of, z_of,
+              step: float) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
     """Per crest edge the slice of its stations, and every station's place,
     outward direction and height: the edge's two ends and each ``step``
     between them, all three straight from end to end (the direction's part
@@ -374,7 +375,8 @@ def _toes(edges, faces, xy_of, z_of, dem, law: Law, rings, slope: float, meet: f
     rep.max_drop_m = max(rep.max_drop_m, float((h * off).max()))
     rep.max_rise_m = max(rep.max_rise_m, float((-h * off).max()))
     behind = dem_many(dem, *(xy - d * step).T)
-    beyond = np.max([sign * (behind - dem_many(dem, *(xy + d * t).T)) - ag.fall_skirt_slope * (t + step)
+    beyond = np.max([sign * (behind - dem_many(dem, *(xy + d * t).T))
+                     - ag.fall_skirt_slope * (t + step)
                      for t in np.arange(step, probe + step, step)], axis=0)
     real = off & (sign * (z0 - behind) <= bar) & (beyond > 0.0)
     ahead, level = _facing(xy, d, max_run, rings, np.concatenate(
@@ -416,8 +418,8 @@ def _toes(edges, faces, xy_of, z_of, dem, law: Law, rings, slope: float, meet: f
                    else None)
         if left[e] is None and off[c].any():
             left[e] = "another skirt"
-            out[e] = [_OVER if v else (float(x), float(y), float(z)) if w else None for x, y, z, v, w
-                      in zip(*toes[c].T, at[c], over[c], (off & ~slit)[c], strict=True)]
+            out[e] = [_OVER if v else (float(x), float(y), float(z)) if w else None
+                      for x, y, z, v, w in zip(*toes[c].T, at[c], over[c], (off & ~slit)[c], strict=True)]
     return out
 
 
@@ -548,7 +550,8 @@ def _candidates(toes_of: dict, toe_at: dict, xy_of, dem, law: Law) -> list:
     return out
 
 
-def _edges_to_meet(surface: GradedSurface, xy_of, z_of, keep: list[tuple], law: Law) -> tuple[list, list]:
+def _edges_to_meet(surface: GradedSurface, xy_of, z_of, keep: list[tuple],
+                   law: Law) -> tuple[list, list]:
     """The ends and heights of every edge a skirt may meet (:func:`_facing`):
     each face's, and each mapped road's margin (heights NaN: on the ground)."""
     import shapely

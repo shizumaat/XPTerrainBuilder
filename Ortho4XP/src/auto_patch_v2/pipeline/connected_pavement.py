@@ -201,7 +201,8 @@ def connected_pavement_rewrite(pm, law: Law, airport, cs: ConstraintSet,
         "served": {b: round(z, 3) for b, z in sorted(rep["served"].items())},
         "released": rep["released"],
         "wide": {"places": len(rep["wide"]["bodies"]), "grades": rep["wide"]["grades"]},
-        "way_yield": gave, "empty_windows": empty_windows(pm, rep), "wall_s": round(time.perf_counter() - t0, 2)}
+        "way_yield": gave, "empty_windows": empty_windows(pm, rep),
+        "wall_s": round(time.perf_counter() - t0, 2)}
 
 
 def join_pavement(pm, law: Law, airport, cs: ConstraintSet,

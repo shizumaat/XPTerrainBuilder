@@ -4765,6 +4765,7 @@ for _stage in ("verify", "emit"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "verify.way_step planar.grade_separation model.grade_separation")}))
 CODE_MODULES["solve"] = tuple(sorted({*CODE_MODULES["solve"], *_mods("constraints.object_floor")}))
-# (... whose reach to the withheld decks went with the decks' own zone pins)
-CODE_MODULES["emit"] = tuple(m for m in CODE_MODULES["emit"]
-                             if m != "auto_patch_v2.model.deck_withheld")
+# ljoin (2026-12-23): the one cut path of every pack (``planar/build._pack_cuts``)
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
+    "airport.entrance_front airport.hung_face airport.trench_objects "
+    "model.deck_withheld planar.deck_airside planar.deck_takeover")}))

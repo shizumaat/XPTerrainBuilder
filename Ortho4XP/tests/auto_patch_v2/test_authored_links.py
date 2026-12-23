@@ -72,7 +72,7 @@ def test_a_taxiway_bridge_of_no_height_meets_the_ground_at_its_ends(tmp_path):
     def at(height, fixed, top):
         def ends(_dsf, _rows, xy, size):
             line = np.array([(xy[0], 205.0), (xy[0], 210.0)])
-            return [("left", line + (e, 0.0), np.full(2, top)) for e in (-1.0, 61.0)
+            return [("left", line + (e, 0.0), np.full(2, top), ()) for e in (-1.0, 61.0)
                     ] if size > 40.0 else []
         got, _l, _t = world(tmp_path, [("deck", 100, 200, height, fixed),
                                        ("hall", 160, 200, 100.0, True)],

@@ -661,7 +661,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         dem.z_many(*pack.foot_xy.T), float) if n else 0.0) < _STANDS_M
     # (he shaped none under the foot: what he placed the model over the ground at)
     over = np.where(np.isfinite(over) | pack.fixed, over, pack.foot + pack.over)
-    sunk = np.zeros(0, int) if ground.stated else in_ground(pack, law)
+    sunk = np.zeros(0, int) if ground.stated else in_ground(pack, z, dem, law)
     group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, sunk[stands[sunk]])
     ties += [Tie(a, b, "joint", v[1][:2], v[1][2], v[0]) for (a, b), v in joints.items()]
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands)

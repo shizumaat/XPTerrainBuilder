@@ -574,7 +574,7 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
     models alone: where they stand (:func:`_stand`); so does every one of a pack
     that states no ground, whose pads are ours (MEASURED KMRY: the bank round a
-    terrace read 8 m too high).
+    terrace read 8 m too high), and there a bridge where the pavement meets it.
     What meets the airside stands where it does most: ground of his a storey
     under that is not read (his road and garage floors under a terminal's apron).
     The spread is infinite where nothing could be read."""
@@ -618,6 +618,13 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     for p, (xy, z) in zip(g.placed, _stand(g), strict=True):
         if p.group not in out and not p.over > pad_floor and math.isfinite(z):
             feet.setdefault(p.group, []).append((*xy, z))
+    # (the pavement comes to the ends of a bridge's deck: MEASURED CYYZ, one
+    # whose zero is by the road under it stood 1.3 m under its taxiway)
+    decks = {e.structure for e in g.bridge_ends} if not g.stated else ()
+    met = [s for s in g.shapes if s.kind == "contact" and s.meets == "airside"
+           and s.structure in decks]
+    feet |= {k: [(*xy, z) for s in met if s.structure == k
+                 for xy, z in zip(s.pts, s.z, strict=True)] for k in {s.structure for s in met}}
     for k, rows in feet.items():
         a = np.array(rows)
         out[k] = _middle(_dem(airport, a[:, 0], a[:, 1]) - a[:, 2])

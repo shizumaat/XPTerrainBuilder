@@ -1866,6 +1866,22 @@ def test_a_wide_deck_that_falls_to_one_side_ends_at_its_own_edges(tmp_path):
             ] == [(100, 0, 106.0, 107.5), (100, 18, 106.0, 107.5)]
 
 
+def test_the_ends_of_a_short_deck_share_the_ground_under_it():
+    """CYYZ's Infield bridge, 43.6790,-79.6392: 15 m long, and the taxiway drawn
+    on under it.  The face at one end, which falls away under the deck, ran to
+    the other end and met the pavement there half a metre low."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _abutments
+    ends = tuple(Shape("bridge end", 3, n, pts, (10.0, 10.0), low="left") for n, pts in (
+        (8, ((40.0, 15.0), (0.0, 15.0))), (9, ((0.0, 0.0), (40.0, 0.0)))))
+    g = Ground("", "", "", (), {}, outlines=(), bridge_ends=ends)
+    got = _abutments(g, shapely.box(0, -50, 40, 65), Law.for_airport(ICAO), [])
+    at = sorted(s.polygon.bounds[1::2] for s in got.ground())
+    assert at == [(pytest.approx(0.0), pytest.approx(7.5)),
+                  (pytest.approx(7.5), pytest.approx(15.0))]
+
+
 def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():
     """KDFW: a hair of a gap at the end and an edge our pad shares with the
     pavement are an area and a line, which the next overlay refused."""

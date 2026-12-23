@@ -508,12 +508,25 @@ TRENCH = [(0, 0, 60, 0.4, -7.0, "walls"), (0, 12, 60, 12.4, -7.0, "walls")]
 CELLAR = [*TRENCH, (0, 0, 60, 12, 9.0, "walls"), (0, 0, 60, 12, 4.0)]
 
 
-@pytest.mark.parametrize("what,cut", [(TRENCH, True), (CELLAR, False)])
+#: the same with its zero by the road at the bottom
+BELOW = [(0, 0, 60, 0.4, 6.0, "walls"), (0, 12, 60, 12.4, 6.0, "walls")]
+
+
+class Dip(Dem):
+    """A road 6 m down where the model has its zero."""
+
+    def z_many(self, x, y):
+        near = np.hypot(np.asarray(x) - 10.0, np.asarray(y) - 24.0)
+        return super().z_many(x, y) - 6.0 * (near < 7.0)
+
+
+@pytest.mark.parametrize("what,cut", [(TRENCH, True), (CELLAR, False), (BELOW, True)])
 def test_with_no_file_a_model_that_lies_in_the_ground_is_known_though_alone(
         tmp_path, what, cut):
     """Its cut is read off it, so it is no loose one that stands on our ground
     -- which would be the trench's floor."""
-    got, _l, _t = bare(tmp_path, [("deep", 10, 30, 0.0, False)], deep=what)
+    got, _l, _t = bare(tmp_path, [("deep", 10, 24 if what is BELOW else 30, 0.0, False)],
+                       Dip() if what is BELOW else None, deep=what)
     assert got.sunk == (((NAME, 0, "dsf:obj0"),) if cut else ())
     assert len(got.placed) == int(cut)
 

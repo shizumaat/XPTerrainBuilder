@@ -291,7 +291,11 @@ def _abutments(g, paving, law: Law, notes: list[str]):
     n, new = max([s.n for s in (*g.shapes, *g.bridge_ends)], default=-1), []
     for e in g.bridge_ends:
         face, out = _below(e, deep), _below(e, -reach)
-        over = paving.intersection(_below(e, _LAP_M)).difference(ours)
+        # (half way to its other end: MEASURED CYYZ, a deck 15 m long)
+        far = min([e.line.distance(o.line) for o in g.bridge_ends
+                   if o.structure == e.structure and o.n != e.n
+                   and shapely.intersects(_below(e, 2.0 * _LAP_M), o.line)] or [2.0 * _LAP_M])
+        over = paving.intersection(_below(e, min(_LAP_M, max(0.5 * far, deep)))).difference(ours)
         inside = unary_union([face, *(
             q for q in polygon_parts_with_area(over) if q.dwithin(face, _SAME_M))])
         gap = unary_union([face, paving.intersection(e.line.buffer(2.0 * reach))])

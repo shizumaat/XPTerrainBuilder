@@ -260,16 +260,27 @@ class Parts:
             for k in np.split(order, cuts) if len(k)}
 
 
-def in_ground(pack: Pack, law) -> np.ndarray:
-    """The models that lie in the ground: down more than a storey under what
-    they stand on and up less than one over it, and not driven -- the walls of a
-    road under a taxiway, of a ramp down to it (MEASURED CYYZ: six of 12,619,
-    all of them that; none at HECA; a terminal with a basement goes up)."""
-    storey = storey_m(law)
-    return np.array([k for k, p in enumerate(pack.parts) if len(p)
-                     and pack.size[k] >= MATCH_M and not pack.driven[p].any()
-                     and pack.foot[k] + (base := 0.0 if pack.fixed[k] else pack.over[k]) < -storey
-                     and pack.top[k] + base < storey], int)
+def in_ground(pack: Pack, z: np.ndarray, dem, law) -> np.ndarray:
+    """The models that lie in the ground: down more than a storey under most of
+    the ground round them and up less than one over it, a storey tall and not
+    driven -- the walls of a road under a taxiway, of a ramp down to it.  Not
+    from their own zero: it may be by the road below (MEASURED CYYZ: ten of
+    12,619, all but one of them that; a terminal with a basement goes up).
+    ``z``: their zeros (nan: on our ground)."""
+    storey, out = storey_m(law), []
+    for k, p in enumerate(pack.parts):
+        if not len(p) or not pack.size[k] >= MATCH_M or pack.driven[p].any() or not (
+                pack.top[k] - pack.foot[k] > storey):
+            continue
+        xy = pack.rows[k][5]
+        t = pack.tris(k, p, z[k] if np.isfinite(z[k]) else float(
+            dem.z_many(*np.array(xy, float)[:, None])[0]) + pack.over[k]).reshape(-1, 3)
+        plan = shapely.MultiPoint(t[:, :2]).convex_hull.buffer(TOUCH_M).exterior
+        ground = float(np.percentile(dem.z_many(*shapely.get_coordinates(
+            plan.segmentize(MATCH_M / 3.0)).T), 75))
+        if t[:, 2].min() < ground - storey and t[:, 2].max() < ground + storey:
+            out.append(k)
+    return np.array(out, int)
 
 
 # ── the walls in a model ─────────────────────────────────────────────────

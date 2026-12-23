@@ -27,7 +27,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["face_triangles", "surface_at"]
+__all__ = ["face_triangles", "stage_surface", "surface_at"]
 
 XY = tuple[float, float]
 
@@ -83,6 +83,16 @@ def face_triangles(xy: _t.Mapping[int, XY], ring: _t.Sequence[int],
         if None not in corners and len(set(corners)) == 3:
             out.append((corners[0], corners[1], corners[2]))  # type: ignore[arg-type]
     return out
+
+
+def stage_surface(stage1, pts) -> np.ndarray:
+    """Stage 1's solved surface (:func:`surface_at`; its pins, then its answer)
+    at frame points ``pts``: the level of an airside vertex the full map alone
+    carries.  ``stage1``: ``pipeline/stage_one_map.StageOne``, duck-typed."""
+    z = np.full(len(stage1.pm.vertices), np.nan)
+    for v, h in (*((p.v, p.z) for p in stage1.cs.pins), *stage1.solved.items()):
+        z[v] = h
+    return surface_at(stage1.pm, z, *np.reshape(list(pts), (-1, 2)).T)[0]
 
 
 def surface_at(pm, z, xs, ys) -> tuple[np.ndarray, np.ndarray]:

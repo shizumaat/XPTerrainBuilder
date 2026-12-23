@@ -369,7 +369,10 @@ def _span_rows(planar: PlanarMap, oid: str, es, tunnels, air, ends, flush: float
     seat_vs = sorted({v for e in es for v, _w in e.terms})
     if not seat_vs:
         return []
-    near_vs = list(pool) if pool else seat_vs
+    # (never the pavement on the floor of a cut under it: a road there named a
+    # taxiway held KDFW's banks 13-22 m down)
+    near_vs = [v for v in pool or () if v in seat_vs
+               or not _CUT_ROLES & set(planar.roles_at(v))] or seat_vs
     done = set() if done is None else done
     decks = list({tuple(e.deck.ring): e.deck for e in es}.values())
     inside = prep(unary_union([Polygon(d.ring).buffer(0.5) for d in decks]))

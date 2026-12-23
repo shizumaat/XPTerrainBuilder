@@ -14,6 +14,10 @@ driveway between them, and a lot behind.  Twins of
 ``classify/airside_edge._by_access`` and ``classify/reachability``."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
 from auto_patch_v2.classify.airside_edge import airside_edge_flip
 from auto_patch_v2.classify.reachability import (
     ACCESS_KEY,
@@ -22,13 +26,15 @@ from auto_patch_v2.classify.reachability import (
     unreachable_aprons,
 )
 from auto_patch_v2.classify.rules import load_rules
+from auto_patch_v2.classify.storey_edge import OwnGround
 from auto_patch_v2.law import Law
-from auto_patch_v2.law.tables import role_side
+from auto_patch_v2.law.tables import role_side, storey_m
 from shapely.geometry import box
 from shapely.ops import unary_union
 
 LAW = Law.for_airport("SYNT")
 RULES = load_rules()
+STOREY = storey_m(LAW)
 TAXI = ["primary_parallel", "twy", box(0.0, 0.0, 400.0, 25.0), "C", {}, "taxi"]
 
 
@@ -76,6 +82,27 @@ def test_a_wide_passage_stays_apron():
     final = _final(_behind(40.0))
     n, _r = airside_edge_flip(final, [], LAW, RULES)
     assert n == 1 and _roles(final)["lotB"] == "apron"
+
+
+def _own(lot_z, stated=None):
+    """The ground of an airport whose survey stands ``lot_z`` m past y = 125
+    and 0 before it; ``stated``: the pack's own height past y = 125."""
+    dem = SimpleNamespace(z_many=lambda x, y: np.where(np.asarray(y) > 125.0, lot_z, 0.0))
+    his = None if stated is None else SimpleNamespace(
+        height=lambda xy: np.where(xy[:, 1] > 125.0, stated, np.nan))
+    return OwnGround(SimpleNamespace(dem=dem, authored_ground=his), LAW)
+
+
+@pytest.mark.parametrize("lot_z,stated,role", [
+    (-(STOREY + 0.5), None, "parking_lot"), (STOREY + 0.5, None, "parking_lot"),
+    (-(STOREY - 0.5), None, "apron"),
+    (-1.0, -(STOREY + 0.5), "parking_lot"),     # the pack's word over the survey's
+    (-(STOREY + 0.5), -1.0, "apron")])
+def test_a_piece_a_storey_off_is_no_apron_whatever_fits_on_it(lot_z, stated, role):
+    """The passage is as wide as :func:`test_a_wide_passage_stays_apron`'s."""
+    final = _final(_behind(40.0))
+    airside_edge_flip(final, [], LAW, RULES, ground=_own(lot_z, stated))
+    assert _roles(final)["lotB"] == role
 
 
 def test_one_shape_is_sliced_at_the_airside_frontage_line():

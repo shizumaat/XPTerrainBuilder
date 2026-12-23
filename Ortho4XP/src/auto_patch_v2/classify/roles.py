@@ -939,7 +939,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         rejoin_unsplit,
         split_at_fences,
     )
-    from .storey_edge import arm_storeys, knife_storeys, storey_band
+    from .storey_edge import OwnGround, arm_storeys, knife_storeys, storey_band
     fences = fence_lines(airport, rules)
     fence_cut = split_at_fences(final, fences, EDGE_CANDIDATES, rules,
                                 born_airside_pages(final, law))
@@ -956,7 +956,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                           to_xy=None if airport.frame is None else airport.frame.entry(),
                           fences=fence_band(fences, rules), stands=stands,
                           access_cuts=access_cuts,
-                          taxi_routes=[c.line for c in ev.taxi_chains])
+                          taxi_routes=[c.line for c in ev.taxi_chains],
+                          ground=OwnGround(airport, law))
     stats["storey_lots"] = knife_storeys(final, storey_cuts, law,
                                          rules.cells.min_area_m2, band)
     # RULINGS 2026-11-13aa (1): a pad under an upper storey keeps its road

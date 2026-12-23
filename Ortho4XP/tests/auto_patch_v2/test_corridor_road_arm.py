@@ -241,7 +241,7 @@ def test_a_mapped_parking_position_is_a_stand_no_road_holds():
     way = NS(points=((0.0, 0.0), (20.0, 0.0)), tags={"aeroway": "parking_position"})
     lane = NS(points=((0.0, 50.0), (20.0, 50.0)), tags={"aeroway": "taxilane"})
     ap = NS(startups=(), osm_ways=(way, lane), pack=None)
-    apron = box(0.0, -10.0, 20.0, 60.0)
+    apron = box(-5.0, -10.0, 15.0, 60.0)
     assert holds_stand(apron, startup_tree(ap, mapped=True))
     assert not holds_stand(box(0.0, 40.0, 20.0, 60.0), startup_tree(ap, mapped=True))
     assert startup_tree(ap) is None          # (what names an apron stays the pack's)

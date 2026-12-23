@@ -342,6 +342,16 @@ def test_with_no_file_a_deck_far_over_the_survey_is_a_deck_and_no_ground(tmp_pat
     assert over.polygon.area == pytest.approx(1200.0, rel=0.1)
 
 
+def test_with_no_file_a_hall_let_into_the_ground_digs_no_pit(tmp_path):
+    """Two halls on the survey and one with its zero 8 m under it: no pad down
+    there, and nothing that keeps our ground that low; its roof 0.5 m over the
+    survey does."""
+    flat, _got = bare(tmp_path, [("hall", 0, 0), ("hall", 60, 0), ("deep", 200, 0)],
+                      [100.0, 100.0, 92.0], hall=HALL, deep=[(0, 0, 40, 20, 8.5, "walls")])
+    assert [s.z[0] for s in flat.shapes if s.kind == "pad"] == [100.0, 100.0]
+    assert {s.z2[0] for s in flat.limits()} <= {100.5}
+
+
 def test_with_no_file_a_floor_over_a_floor_is_no_ground(tmp_path):
     flat, _got = bare(tmp_path, [("low", 0, 0), ("high", 0, 0)], [100.0, 102.5],
                       low=[(0, 0, 40, 20, 0.0)], high=[(0, 0, 40, 20, 0.0)])

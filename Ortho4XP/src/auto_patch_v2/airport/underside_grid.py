@@ -26,7 +26,7 @@ from ..geom.place_matrix import anchor_at, place
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
-from .pack_models import file_of
+from .pack_models import file_of, off_survey
 
 __all__ = ["Area", "undersides_of", "with_pads"]
 
@@ -103,7 +103,10 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     i, j = ((pts[:, :2] - lo) / CELL_M).astype(int).T
     on = _on_level(pts, of, i, j)
     if not ground.stated:
-        on &= _borne(ground, pts, held[of], i, j, dem, storey)
+        borne, buried = _borne(ground, pts, held[of], i, j, dem, storey)
+        pts, of, i, j, on = (v[~buried] for v in (pts, of, i, j, on & borne))
+        if not len(pts):
+            return ()
     level = np.zeros(size, bool)
     level[i[on], j[on]] = True
     stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
@@ -162,32 +165,33 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
 
 
 def _borne(ground: Ground, pts: np.ndarray, held: np.ndarray, i, j, dem, storey: float
-           ) -> np.ndarray:
+           ) -> tuple[np.ndarray, np.ndarray]:
     """Per point of a pack that states no ground: does its model's level
-    (``held``) stand on ground there.  Our survey lies within a ``storey`` of
-    it, but for what it lies off the middle model of the structure (MEASURED
-    KMRY: a kerb 1 km long drawn as one file had a pad 10 m over the road), and
-    no lower level of another model is drawn there: a floor over a floor is none
-    (MEASURED KPHX: Terminal 4's concourses over the garages under them)."""
+    (``held``) stand on ground there, and does it lie in the ground: a storey
+    under the survey, of a model whose level does (MEASURED KPHX: a hall let 8 m
+    into the ground had our ground dug down to its foot).  Our survey lies within
+    a ``storey`` of the level, but for what it lies off the structure
+    (``pack_models.off_survey``; MEASURED KMRY: a kerb 1 km long drawn as one file
+    had a pad 10 m over the road), and no lower level of another model is drawn
+    there: a floor over a floor is none (MEASURED KPHX: Terminal 4's concourses
+    over the garages under them)."""
     level, whose = held.T
     known = np.isfinite(level)
-    at: dict[int, list[float]] = {}
-    said = [p for p in ground.placed if np.isfinite(p.level)]
-    if not known.any() or not said:
-        return np.ones(len(pts), bool)
-    survey = np.asarray(dem.z_many(*np.array([p.foot_xy for p in said]).T), float)
-    for p, s in zip(said, survey, strict=True):
-        at.setdefault(p.group, []).append(s - p.level)
-    off = {k: float(np.nanmedian(v)) for k, v in at.items()}
-    out = np.ones(len(pts), bool)
+    off = off_survey(ground.placed, dem, storey)
+    out, buried = np.ones(len(pts), bool), np.zeros(len(pts), bool)
+    if not known.any() or not off:
+        return out, buried
     k = np.flatnonzero(known)
     here = np.asarray(dem.z_many(*pts[k, :2].T), float)
-    out[k] = ~(np.abs(here - level[k] - np.array([off[int(g)] for g in whose[k]])) >= storey)
+    up = here - level[k]
+    his = up - np.array([off[int(g)] for g in whose[k]])
+    out[k] = ~(np.abs(his) >= storey)
+    buried[k] = np.minimum(up, his) - np.maximum(pts[k, 2], 0.0) >= storey
     k = k[out[k] & (np.abs(pts[k, 2]) <= ON_LEVEL_M)]
     low = np.full((i.max() + 1, j.max() + 1), np.inf)
     np.minimum.at(low, (i[k], j[k]), level[k])
     out[k] = level[k] <= low[i[k], j[k]] + ON_LEVEL_M
-    return out
+    return out, buried
 
 
 def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:

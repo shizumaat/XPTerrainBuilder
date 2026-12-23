@@ -28,7 +28,7 @@ from .pack import authored_source
 from .pool import WorkPool
 from .wall_class import _not_a_wall
 
-__all__ = ["Pack", "Parts", "placed", "file_of", "held_walls", "in_ground",
+__all__ = ["Pack", "Parts", "placed", "file_of", "held_walls", "off_survey", "in_ground",
            "TOUCH_M", "MATCH_M", "FOOT_M"]
 
 #: two solid parts this near touch (m)
@@ -342,6 +342,22 @@ def _upright_runs(t: np.ndarray, least: float, wide: float, step: float
     return out
 
 
+def off_survey(models: _t.Sequence[Placed], dem, storey: float) -> dict[int, float]:
+    """Per group how far the survey lies over the ground its models were placed
+    on, at its zero (his heights lie off it).  One over a ``storey`` further than the middle
+    group stands on a bank or in the ground, no level of its ground, and is as far
+    off as that one -- as it moves as the rest (``constraints/authored_ground``;
+    MEASURED KMRY: terraces down a cliff read 17 m under it)."""
+    at: dict[int, list[float]] = {}
+    said = [p for p in models if np.isfinite(p.level)]
+    xy = np.array([p.xy for p in said], float).reshape(-1, 2)
+    for p, s in zip(said, np.asarray(dem.z_many(*xy.T), float), strict=True):
+        at.setdefault(p.group, []).append(float(s) - p.level)
+    lies = {k: float(np.nanmedian(v)) for k, v in at.items()}
+    rest = float(np.median(list(lies.values()) or [0.0]))
+    return {k: v if abs(v - rest) <= storey else rest for k, v in lies.items()}
+
+
 def held_walls(pack: Pack, models: _t.Sequence[Placed], dem, law) -> tuple[StoodWall, ...]:
     """The walls of ``models`` that hold ground back (owner 2026-12-23: a wall
     with a clear difference in height on its two sides is a retaining wall, the
@@ -361,17 +377,7 @@ def held_walls(pack: Pack, models: _t.Sequence[Placed], dem, law) -> tuple[Stood
     def survey(xy: np.ndarray) -> np.ndarray:
         return np.asarray(dem.z_many(*xy.reshape(-1, 2).T), float).reshape(xy.shape[:-1])
     at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
-    # (what a group was placed at may lie off the survey: his heights do)
-    offs: dict[int, list[float]] = {}
-    for p, z in zip(models, survey(np.array([p.xy for p in models]).reshape(-1, 2)),
-                    strict=True):
-        if np.isfinite(p.level):
-            offs.setdefault(p.group, []).append(float(z) - p.level)
-    # (one a storey off the rest lies on a bank there, no level of its ground, and
-    # moves as the rest, ``constraints/authored_ground``: MEASURED KMRY, terraces
-    # down a cliff read 17 m under it)
-    lies = {k: float(np.median(v)) for k, v in offs.items()}
-    rest = float(np.median(list(lies.values()) or [0.0]))
+    lies = off_survey(models, dem, storey)
     got = []
     for p in models:
         k = at[(p.dsf, p.rows)]
@@ -385,7 +391,6 @@ def held_walls(pack: Pack, models: _t.Sequence[Placed], dem, law) -> tuple[Stood
         if not np.ptp(survey(q)) > 2.0 * near * slope:          # (level ground, or none)
             continue
         off = lies.get(p.group, 0.0)
-        off = off if abs(off - rest) <= storey else rest
         for xy, foot, top in _upright_runs(t, least, wide, step):
             u = (xy[-1] - xy[0]) / np.hypot(*(xy[-1] - xy[0]))
             w, best = np.array([-u[1], u[0]]), np.full((len(xy), 3), np.nan)

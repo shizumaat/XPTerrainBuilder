@@ -9,6 +9,9 @@ centreline is cut at its mouth (the #1877 verdict then names it a road).
 """
 from __future__ import annotations
 
+from types import SimpleNamespace as NS
+
+from auto_patch_v2.classify.evidence import Chain, _off_bridges, _under_bridges
 from auto_patch_v2.classify.neck import road_arms, split_at_necks
 from auto_patch_v2.classify.rules import load_rules
 from shapely.geometry import LineString, Polygon, box
@@ -234,8 +237,6 @@ def test_a_road_beside_wide_pavement_is_not_its_road():
 def test_a_mapped_parking_position_is_a_stand_no_road_holds():
     """KPHX 33.42597, -112.01154: a hangar's stand is mapped, the pack gives
     it no startup; its apron read as the service road beside it."""
-    from types import SimpleNamespace as NS
-
     from auto_patch_v2.classify.gap_stands import holds_stand, startup_tree
     way = NS(points=((0.0, 0.0), (20.0, 0.0)), tags={"aeroway": "parking_position"})
     lane = NS(points=((0.0, 50.0), (20.0, 50.0)), tags={"aeroway": "taxilane"})
@@ -244,3 +245,46 @@ def test_a_mapped_parking_position_is_a_stand_no_road_holds():
     assert holds_stand(apron, startup_tree(ap, mapped=True))
     assert not holds_stand(box(0.0, 40.0, 20.0, 60.0), startup_tree(ap, mapped=True))
     assert startup_tree(ap) is None          # (what names an apron stays the pack's)
+
+
+def _under(pages, *, routes=(), stands=(), tags=None):
+    """The pavement under a taxiway bridge along y=0 from x 0 to 100."""
+    rules = load_rules()
+    way = NS(id=1, points=((0.0, 0.0), (100.0, 0.0)), closed=False,
+             tags=tags or {"aeroway": "taxiway", "bridge": "yes"})
+    chains = [Chain(k, LineString(r), ("C",) * (len(r) - 1), frozenset(), (True, True), False)
+              for k, r in enumerate([((-300.0, 0.0), (400.0, 0.0)), *routes])]
+    airport = NS(osm_ways=(way,), startups=[NS(xy=s) for s in stands])
+    under = _under_bridges(airport, chains, [(f"p{k}", p) for k, p in enumerate(pages)], rules)
+    return under, _off_bridges(chains, under)
+
+
+def test_a_road_under_a_taxiway_bridge_is_no_taxiway():
+    """RULINGS 2026-12-23n (KDFW 32.9091,-97.0412): the parkway's own page is
+    a road from end to end; the route goes on at either side of it, whole."""
+    road = box(30.0, -200.0, 60.0, 200.0)
+    under, chains = _under([road])
+    assert under.equals(road)
+    assert [round(c.line.length) for c in chains] == [330, 340]
+    assert len({c.id for c in chains}) == 2
+    assert all(c.whole.length == 700.0 for c in chains)
+    assert [c.runway_contact for c in chains] == [(True, False), (False, True)]
+
+
+def test_the_pavement_a_bridge_carries_stays_the_taxiway():
+    """A page that reaches the bridge's end is the deck's; so is what it covers."""
+    deck, road = box(-300.0, -12.0, 400.0, 12.0), box(30.0, -200.0, 60.0, 200.0)
+    under, chains = _under([deck])
+    assert under.is_empty and len(chains) == 1 and chains[0].line.length == 700.0
+    under, chains = _under([deck, road])
+    assert not under.intersects(LineString([(0.0, 0.0), (100.0, 0.0)]).buffer(11.0))
+    assert len(chains) == 1
+    # (no bridge mapped: nothing is under one)
+    assert _under([road], tags={"aeroway": "taxiway"})[0].is_empty
+
+
+def test_a_page_with_aircraft_on_the_rest_of_it_is_a_road_under_the_bridge_only():
+    road, half = box(30.0, -200.0, 60.0, 200.0), load_rules().junction.route_territory_half_width_m
+    strip = box(30.0, -half, 60.0, half)
+    assert _under([road], routes=[((45.0, 100.0), (45.0, 190.0))])[0].equals(strip)
+    assert _under([road], stands=[(45.0, 150.0)])[0].equals(strip)

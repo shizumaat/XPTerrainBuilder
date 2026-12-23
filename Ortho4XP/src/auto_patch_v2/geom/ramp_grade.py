@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import typing as _t
 
-__all__ = ["least_grade", "built_grade", "grade_envelope", "GRADE_SLACK"]
+__all__ = ["least_grade", "built_grade", "grade_envelope", "GRADE_SLACK", "WAY_STEP_M"]
 
 #: The ulp of slack that makes the LEAST grade's own station read as met.
 GRADE_SLACK = 1.0 + 1e-9
+#: metres of a road or track between two samples of its height
+WAY_STEP_M = 1.0
 
 
 def least_grade(samples: _t.Iterable[tuple[float, float]]) -> float | None:

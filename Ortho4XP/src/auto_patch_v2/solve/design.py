@@ -309,13 +309,9 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     locked.update(levels)
     if stage1 is not None:
         # ... and one the full map alone carries lies on stage 1's surface
-        from ..geom.triangulate import surface_at
-        z1 = np.full(len(stage1.pm.vertices), np.nan)
-        for v, z in (*((p.v, p.z) for p in s1_cs.pins), *stage1.solved.items()):
-            z1[v] = z
+        from ..geom.triangulate import stage_surface
         new = sorted(air - set(locked) - {j for v in drop if (j := to(v)) is not None})
-        on = surface_at(stage1.pm, z1, *np.reshape(
-            [planar.vertices[v].xy for v in new], (-1, 2)).T)[0]
+        on = stage_surface(stage1, [planar.vertices[v].xy for v in new])
         locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)
     fixed2, free2, follow2 = dict(locked), frozenset(), frozenset()
     if stage2_rewrite is not None:
@@ -426,8 +422,10 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.stages["stage0"] = first.bend(levels if stage1 is None else levels1)
     if stage1 is not None:
         rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
-    # (what a bridge's cut took of stage 1's bridge-free map is pavement no more)
-    moved = [m for m in lock_moved(locked, sol2.z) if m[1] in air or m[1] not in (extra2 or {})]
+    # (what a bridge's cut took of stage 1's bridge-free map, or gave back to
+    # stage 2 beside it, is pavement no more)
+    moved = [m for m in lock_moved(locked, sol2.z)
+             if m[1] in air or not (m[1] in free2 or m[1] in (extra2 or {}))]
     rep2.stages["lock"] = {"moved": moved, "line": lock_line(locked, moved),
                            "why": {v: "a wall-enclosed apron meets its door (12-09n) or a "
                                       "generated deck its ends (11-19s)"

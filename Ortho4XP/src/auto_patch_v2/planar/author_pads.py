@@ -7,7 +7,9 @@ them (``airport/authored_ground.at_standing_objects``): everywhere else the
 ground and the open pavement are ours, graded from the runways' own
 thresholds.  Where our aircraft pavement or a road comes to his edge, a
 contact at his height joins them: a road's where his surface there is one
-(``Ground.on_road``), else an ANCHOR of the airside solve.  The shifts are chosen
+(``Ground.on_road``), else an ANCHOR of the airside solve; the edge of a pad of ours
+under his models is none (its level is our reading, not his: MEASURED KDFW, two
+such pads 0.76 m apart held the apron between them).  The shifts are chosen
 on the anchors, and what no shift can reach moves the thresholds
 (``constraints/authored_ground``).  The runway is ours inside his ground too.
 Nothing here names an airport, a pack or a resource.
@@ -194,7 +196,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
                     n += 1
                     met.append(Shape("contact", s.structure, n, tuple(map(tuple, xy.tolist())),
                                      tuple(s.at(xy).tolist()),
-                                     meets="road" if g.on_road(s, xy) else meets))
+                                     meets="road" if s.n in was or g.on_road(s, xy)
+                                     else meets))
     far = {k: sum(s.line.length for s in met if s.meets == k) for k in at}
     notes.append(f"author_ground_at_objects: {own.area:.0f} m2 of his ground; "
                  f"{far['airside']:.0f} m of contact with aircraft pavement, "

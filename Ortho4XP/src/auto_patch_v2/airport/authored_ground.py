@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import shapely
+from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import (
@@ -60,8 +61,8 @@ from .road_ways import road_ways
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
            "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
-           "named", "at_standing_objects", "walled", "Models", "outlined", "outline_rises",
-           "shapes_line", "bridged", "taxi_size_sources"]
+           "named", "at_standing_objects", "walled", "Models", "outlined", "stood_on",
+           "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -76,6 +77,8 @@ _SECOND = {"wall": "foot", "portal": "roof", "deck": "under"}
 #: ``rules.buildings.sources`` admits the ``dsf:object`` family)
 FREE_PAD = "dsf:object:authored"
 _KINDS = ("pad", "floor", "deck", "wall", "portal", "contact")
+#: the grid the lowest faces of a deck are read on (m)
+_CELL_M = 1.0
 #: threads the plans of the pack's models are read on
 _PLAN_THREADS = 4
 
@@ -536,6 +539,102 @@ def outlined(ground: Ground, models: "Models") -> Ground:
            if not p.is_empty and np.isfinite(models.his(shapely.get_coordinates(p))).any()]
     return _dc.replace(ground, outlines=(*ground.outlines, *(p for p, _r in new)),
                        outline_rows=(*ground.outline_rows, *(r for _p, r in new)))
+
+
+def stood_on(ground: Ground, models: "Models", survey, ways: _t.Iterable, law
+             ) -> tuple[Ground, str]:
+    """``(ground, its log line)``: the outlines cut to where the object STANDS on
+    his ground (owner RULINGS 2026-12-22e, 23g).  A deck on columns that go down
+    to the surveyed ground, a storey or more under his, needs none of his under
+    it: the survey is its ground.  What lies on his ground, or would hang over the
+    survey with no column down to it, keeps his; so does a roof, and a wall that
+    goes down (no column: ``support_max_extent_m``) is a building's.  The survey
+    is read at his level: by the middle of their differences where a taxi line of
+    ``ways`` runs on his ground; with no such place nothing is cut.
+    MEASURED KPHX (33.43520,-112.03460): one flat sheet 8 m over the survey, under
+    a train on columns that crosses a street there."""
+    build = law.tables.structures.building_pad
+    storey = float(build.low_level_min_step_m)
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    span = math.ceil(float(build.support_max_extent_m) / _CELL_M) + 1
+    outlines = list(ground.outlines or ())
+    at = shapely.get_coordinates(shapely.segmentize(list(ways), 10.0 * _CELL_M))
+    off = models.his(at) - np.asarray(survey.z_many(*at.T), float)
+    if not np.isfinite(off).any():
+        return ground, ""
+    off, lost, n = float(np.nanmedian(off)), 0.0, 0
+
+    def place_of(name: str, r: int) -> tuple:
+        t = models.rows(name)[r]
+        return t[0], *t[2:]
+    whole: dict[str, dict[tuple, list[int]]] = {}
+    for name in ground.objects:
+        whole[name] = {}
+        for r in models.rows(name):
+            whole[name].setdefault(place_of(name, r), []).append(r)
+    for k, (o, (name, rows)) in enumerate(zip(outlines, ground.outline_rows, strict=True)):
+        if o.is_empty:
+            continue
+        # (a model is all the rows at one place: the converter split its file)
+        v = [models.faces(name, r) for key in {place_of(name, r) for r in rows}
+             for r in whole[name][key]]
+        p = np.concatenate([np.zeros((0, 3)), *(q for q, _f in v)])
+        at = shapely.get_coordinates(o.segmentize(STEP_M))
+        ground_z = np.asarray(survey.z_many(*at.T), float) + off
+        if not len(p) or not (models.his(at) - ground_z >= storey).any():
+            continue
+        # (does any corner of it come down to the survey under his ground?)
+        p = p[p[:, 2] <= np.nanmax(ground_z) + level]
+        real = np.asarray(survey.z_many(*p[:, :2].T), float) + off
+        if not ((p[:, 2] <= real + level) & (models.his(p[:, :2]) - real >= storey)).any():
+            continue
+        t = np.concatenate([q[f] for q, f in v])
+        room = shapely.box(*o.bounds)
+        t = t[shapely.intersects(shapely.box(*t[..., :2].min(1).T, *t[..., :2].max(1).T), room)]
+        # (its edges, then the middle of every cell under a face)
+        a, d = t.reshape(-1, 3), (np.roll(t, -1, axis=1) - t).reshape(-1, 3)
+        m = np.ceil(np.hypot(*d[:, :2].T) / _CELL_M).astype(int) + 1
+        u = (np.arange(m.sum()) - np.repeat(np.cumsum(m) - m, m)) / np.repeat(
+            np.maximum(m - 1, 1), m)
+        p = np.concatenate([a, np.repeat(a, m, axis=0) + u[:, None] * np.repeat(d, m, axis=0)])
+        corner = np.floor(np.array(o.bounds[:2]) / _CELL_M).astype(int) - 1
+        low = np.full(np.ceil(np.array(o.bounds[2:]) / _CELL_M).astype(int) - corner + 2, np.inf)
+        cell = np.floor(p[:, :2] / _CELL_M).astype(int) - corner
+        ok = ((cell >= 0) & (cell < low.shape)).all(axis=1)
+        np.minimum.at(low, tuple(cell[ok].T), p[ok, 2])
+        mid = np.argwhere(np.ones(low.shape, bool))
+        low = np.fmin(low, -_tops(t * [1.0, 1.0, -1.0], (mid + corner + 0.5) * _CELL_M).reshape(
+            low.shape))
+        low[~shapely.contains_xy(o.buffer(_CELL_M), *((mid + corner + 0.5) * _CELL_M).T).reshape(
+            low.shape)] = np.inf
+        on = np.argwhere(np.isfinite(low))
+        if not len(on):
+            continue
+        xy = (on + corner + 0.5) * _CELL_M
+        his, real = models.his(xy), np.asarray(survey.z_many(*xy.T), float) + off
+        z, deep = low[tuple(on.T)], his - real >= storey
+        down, over = np.zeros(low.shape, bool), np.zeros(low.shape, bool)
+        down[tuple(on.T)] = deep & (z <= real + level)
+        over[tuple(on.T)] = deep & (z > his + level)
+        lab, _n = ndimage.label(down, np.ones((3, 3)))
+        for i, box in enumerate(ndimage.find_objects(lab), 1):
+            if max(q.stop - q.start for q in box) > span:
+                down[lab == i] = False
+        lab, _n = ndimage.label(down | over, np.ones((3, 3)))
+        clear = np.isin(lab, np.unique(lab[down])) & (lab > 0)
+        if not clear.any():
+            continue
+        # (a gap in the model is of what lies nearest to it)
+        i, j = ndimage.distance_transform_edt(~np.isfinite(low), return_distances=False,
+                                              return_indices=True)
+        clear = clear[i, j]
+        lo = (np.argwhere(clear) + corner) * _CELL_M
+        got = o.difference(shapely.union_all(shapely.box(*lo.T, *(lo + _CELL_M).T)))
+        lost, n = lost + o.area - got.area, n + 1
+        outlines[k] = shapely.MultiPolygon(hole_free_parts(got, _SPECK_M2))
+    return _dc.replace(ground, outlines=tuple(outlines)), (
+        f"authored_deck_on_columns: {n} object(s) stand on columns down to the survey over "
+        f"{lost:.0f} m2 of his ground, which is ours there" if n else "")
 
 
 def outline_rises(ground: Ground, models: "Models") -> np.ndarray:

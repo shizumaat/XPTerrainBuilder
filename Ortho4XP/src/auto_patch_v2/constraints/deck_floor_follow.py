@@ -11,14 +11,16 @@ each generated deck of the full map reads that answer ONCE:
   stage-1 levels along the ring's four edges (``geom/coons_patch``), exact
   on each edge, so both ends are flush by construction at any slope;
 * every full-map AIRSIDE vertex on or inside the ring the coordinate join
-  left without a stage-1 level is FIXED at that patch (``stage2_fixed``),
-  and every vertex the join fixed there that the full map does not carry
-  as airside (the deck's ground, the bank's crest under the ring's sides)
-  is stage 2's to solve (``stage2_free``): the carve never moves airside;
+  left without a stage-1 level is FIXED at stage 1's surface there, else at
+  that patch (``stage2_fixed``), and every vertex the join fixed there that
+  the full map does not carry as airside (the deck's ground, the bank's crest
+  under the ring's sides) is stage 2's to solve (``stage2_free``): the carve never moves airside;
 * its FLOOR pins (``constraints/edge_floor.DECK_FLOOR``) drop to the
   deeper of the planar floor (the lidar road) and the deck's underside
   less the road's clearance: ``patch low - floor_min_m`` (the slab plus
   ``structure_approach.design_clearance_m``), never higher (19s (2)).
+
+Never a vertex the author of a pack's ground states a level for.
 
 The patches go to the object stage (``pipeline/generated_publication``)
 through the design report (``reach_seed["generated_tops"]``).  A pack
@@ -176,12 +178,15 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     low = set(_CUT_ROLES) | (set(family(law, "road_cross_section").roles)
                              if law is not None else set())
     fixed: dict[int, float] = {}
+    missed: list[int] = []
     # stage 1 ran without the bridges: ground beside one it carried as the pavement
     # over it, and the full map does not, is under it (MEASURED KPHX: a road held at
     # taxiway R's level 5 m over its ground)
     over = {stage1.pm.vertices[v].xy for v in stage_air_vertices(stage1.pm, law)} \
         if stage1 is not None and law is not None else set()
     free = {v for v in levels if v not in air and pm.vertices[v].xy in over}
+    # the ground the author of a pack states a level for: his, never the deck's
+    stands = {p.v for p in cs.pins if p.source.generator == "object_floor"} - air
     tops: dict[str, dict] = {}
     patches: dict[str, CoonsPatch] = {}
     target: dict[str, float] = {}
@@ -199,7 +204,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         near = prep(deck_polygon(d).buffer(_ON_RING_M))
         lu = max(1e-9, hypot(patch.u[0], patch.u[1]))
         for v, vx in pm.vertices.items():
-            if not near.contains(Point(vx.xy)):
+            if v in stands or not near.contains(Point(vx.xy)):
                 continue
             roles = {pm.faces[f].role for f in vx.incident_faces}
             s_, _t = patch.st(*vx.xy)
@@ -215,15 +220,31 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
                 # the airside the join missed, and the abutment's crest under
                 # each end: the deck's level (flush by construction)
                 fixed[v] = round(patch.z(*vx.xy), 6)
+                if v in air:
+                    missed.append(v)
             elif v in levels and v not in air:
                 free.add(v)
+    if missed and getattr(stage1, "solved", None):
+        # ... on stage 1's own surface where it has one (``solve/design``, the
+        # lock): a deck takes the airside's level, it never sets one (MEASURED
+        # KDFW: a taxiway's edge beside an author's deck, 1 m up to its top)
+        from ..geom.triangulate import stage_surface
+        on = stage_surface(stage1, [pm.vertices[v].xy for v in missed])
+        fixed.update((v, float(h)) for v, h in zip(missed, on, strict=True) if h == h)
     # owner 2026-11-19T23:07Z: the cut is the deck's -- its floor, banks,
     # abutment embankments and ramps back to the terrain, levelled from the
     # top just read (``constraints/deck_carve``); never an airside vertex
     from .deck_carve import carve_levels
-    stands = {p.v: float(p.z) for p in cs.pins if p.source.generator == "object_floor"}
     cut, rep["carve"] = carve_levels(pm, decks, patches, air, levels, fixed, law, roads, stands) \
         if law is not None else ({}, {})
+    ground = getattr(pm, "authored_ground", None)
+    if ground is not None and cut:
+        # ... nor where his ground lies under a face that is not his (no pin)
+        from ..law.tables import snap_margin_m
+        for v, his in zip(tuple(cut), ground.standing(
+                [pm.vertices[v].xy for v in cut], snap_margin_m(law)), strict=True):
+            if his is not None:
+                cut[v] = round(his[0] + (pm.authored_shift or {}).get(his[1], 0.0), 4)
     # the same problem without the cut: its answer holds the stage-2 airside
     shadow = {"pins": cs.pins, "flats": cs.flats, "fixed": dict(fixed),
               "free": frozenset(free), "hold": _stage_two_airside(pm, law)} if cut else {}
@@ -235,6 +256,13 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         # the pins of a cut the deck took over (its tunnels' floors and mouths)
         # leave with it
         kept = tuple(p for p in cs2.pins if p.v not in cut)
+        # ... with the depth each bore asked under its cap, which would hang the
+        # cap from the deck's floor instead (one floor per road: the deck's)
+        bores = {tn.id for tn in getattr(pm, "structures", ()) or ()
+                 if (rep["carve"].get(getattr(tn, "deck_bridge", "")) or {}).get("floor")
+                 is not None}
+        linears = tuple(r for r in cs2.linears if not (
+            r.source.ruling == DECK_FLOOR and r.source.inputs and r.source.inputs[0] in bores))
         # ... and so does a flat group's (a floor held level with vertices
         # the deck did not take: its pin would reach them through the group)
         flats = tuple(f2 for f2 in (_dc.replace(f, group=tuple(v for v in f.group
@@ -243,7 +271,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         rep["carve"]["_vertices"]["pins_dropped"] = len(cs2.pins) - len(kept)
         rep["carve"]["_vertices"]["flats_left"] = sum(
             1 for f in cs2.flats if set(f.group) & set(cut))
-        cs2 = _dc.replace(cs2, pins=kept, flats=flats)
+        cs2 = _dc.replace(cs2, pins=kept, flats=flats, linears=linears)
     return cs2, _StageTwo(rep, fixed, frozenset(free), tops, shadow)
 
 

@@ -475,6 +475,9 @@ class Ground:
     placed: tuple[Placed, ...] = ()
     ties: tuple[Tie, ...] = ()
     unknown: tuple[Placed, ...] = ()
+    #: the contacts corrected, ``(its number, ((x, y, metres), ...))``: how far off
+    #: his height each lies along its line (``constraints/authored_ground.shifts``)
+    corrected: tuple[tuple[int, tuple[tuple[float, float, float], ...]], ...] = ()
     #: those of them that are walls (``airport/wall_class.WallComponent``), and the
     #: stretches of them that hold ground, their two sides as read on this map's
     #: cells (``airport/wall_sides.sides_on_ground``)
@@ -605,6 +608,7 @@ class Ground:
             near = min(pieces, key=lambda s, i=i: s.polygon.distance(shapely.Point(mid[i])))
             his[i] = near.at(mid[i])[0]
         beyond, who = self._heights(mid + out, lambda n: n not in mine)
+        who = np.array([self._own[0][k].key if k >= 0 else 0 for k in who], int)
         bare = np.isnan(beyond)
         if survey is not None:
             beyond[bare] = survey.z_many(*(mid + out)[bare].T)
@@ -618,10 +622,10 @@ class Ground:
         return Rim(ends, out, length, his, rise, who, wall)
 
     def _heights(self, xy, use) -> tuple[np.ndarray, np.ndarray]:
-        """``(height, key)`` of his ground at each point: the highest of the
-        shapes ``use`` takes there (nan and 0: none)."""
+        """``(height, which)`` of his ground at each point: the highest of the
+        shapes of :attr:`_own` that ``use`` takes there (nan and -1: none)."""
         own, tree = self._own
-        z, who = np.full(len(xy), np.nan), np.zeros(len(xy), int)
+        z, who = np.full(len(xy), np.nan), np.full(len(xy), -1)
         at, on = tree.query(shapely.points(xy), predicate="intersects")
         order = np.argsort(on, kind="stable")
         for q in np.split(order, np.flatnonzero(np.diff(on[order])) + 1) if len(on) else ():
@@ -630,18 +634,22 @@ class Ground:
                 i = at[q]
                 h = own[k].at(xy[i])
                 i, h = i[~(h <= z[i])], h[~(h <= z[i])]
-                z[i], who[i] = h, own[k].key
+                z[i], who[i] = h, k
         return z, who
 
     def height(self, xy) -> np.ndarray:
         """His ground at each point (nan: none), the highest where two lie."""
         return self._heights(np.asarray(xy, float).reshape(-1, 2), lambda _n: True)[0]
 
-    def standing(self, xy) -> "list[tuple[float, int] | None]":
-        """His ground at each point with the structure it moves with."""
-        z, who = self._heights(np.asarray(xy, float).reshape(-1, 2), lambda _n: True)
-        of = {s.key: s.structure for s in self._own[0]}
-        return [None if h != h else (float(h), of[int(k)]) for h, k in zip(z, who, strict=True)]
+    def standing(self, xy, inside: float = 0.0) -> "list[tuple[float, int] | None]":
+        """His ground at each point with the structure it moves with (``inside``:
+        only that far off its edge, where a wall may stand between two levels)."""
+        pts = np.asarray(xy, float).reshape(-1, 2)
+        z, who = self._heights(pts, lambda _n: True)
+        own = self._own[0]
+        return [None if h != h or (inside and own[k].polygon.boundary.distance(
+                    shapely.Point(p)) < inside) else (float(h), own[k].structure)
+                for p, h, k in zip(pts, z, who, strict=True)]
 
     @_ft.cached_property
     def _own(self) -> tuple:

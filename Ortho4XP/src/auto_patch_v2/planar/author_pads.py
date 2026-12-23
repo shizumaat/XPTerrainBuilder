@@ -134,11 +134,13 @@ def _street_margins(g, airport, law: Law, notes: list[str]):
     out = []
     for ln, half in low_roads(airport, law):
         ribbon = ln.buffer(half, cap_style="flat")
+        # (the models the strip meets, not each pad's whole: KDFW stood here for minutes)
+        met = slabs.geometries[slabs.query(ribbon, predicate="intersects")]
+        inside = met[shapely.intersects(met, ln)]
         for s in (his[int(i)] for i in tree.query(ribbon, predicate="intersects")):
-            slab = unary_union([slabs.geometries[j] for j in slabs.query(
-                s.polygon, predicate="intersects")])
-            for q in () if ln.intersects(slab) else polygon_parts_with_area(
-                    ribbon.intersection(s.polygon).difference(slab)):
+            for q in () if shapely.intersects(inside, s.polygon).any() \
+                    else polygon_parts_with_area(
+                        ribbon.intersection(s.polygon).difference(unary_union(met))):
                 xy = shapely.get_coordinates(q)
                 up = float(np.median(
                     s.at(xy) + lies[s.structure] - airport.dem.z_many(*xy.T)))

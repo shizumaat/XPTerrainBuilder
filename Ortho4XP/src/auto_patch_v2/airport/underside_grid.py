@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import os
 import typing as _t
+from types import SimpleNamespace
 
 import numpy as np
 import shapely
@@ -26,12 +27,14 @@ from scipy.sparse.linalg import spsolve
 from ..geom.authored_ground import STEP_M, Ground, Shape, undersides
 from ..geom.parts import hole_free_parts, line_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
+from ..geom.station_runs import section_runs
 from ..law.tables import role_cap, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
 from .deck_signature import is_bridge_way
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
+from .road_descent import envelope
 from .road_ways import road_ways
 
 __all__ = ["Area", "undersides_of", "with_low_roads", "with_pads"]
@@ -358,7 +361,12 @@ def with_low_roads(ground: Ground, ways, pavements, drawn, dem, law) -> Ground:
         for k, j in near.query(along, predicate="intersects").T:
             over[k] = max(over[k], float(np.ravel(his[j].at(xy[k:k + 1]))[0]) - z[k])
         up = np.nan_to_num(beside, nan=-np.inf) - z
-        for a, b in _low_runs(up, np.asarray(dem.z_many(*xy.T), float), beside, storey_m(law)):
+        deep = beside - np.asarray(dem.z_many(*xy.T), float) >= storey_m(law)
+        for stretch in section_runs([SimpleNamespace(s=s[k], k=int(k)) for k in
+                                     np.flatnonzero(up > ON_LEVEL_M)], CELL_M):
+            a, b = stretch[0].k, min(stretch[-1].k + 1, len(s) - 1)
+            if not deep[a:stretch[-1].k + 1].any():
+                continue
             run = shapely.ops.substring(line, s[a], s[b])
             strip = run.buffer(half, cap_style="flat")
             for k in under.query(strip, predicate="intersects"):
@@ -446,14 +454,14 @@ def _low_network(roads: _t.Sequence, decks, bridges, dem, law) -> list[tuple]:
     d = np.maximum(np.hypot(*(xy[pair[:, 0]] - xy[pair[:, 1]]).T), 1e-3)
     n = len(xy)
 
-    def reached(z: np.ndarray) -> np.ndarray:
-        """The highest a road at or under ``z`` everywhere can be."""
-        lo = float(z.min()) - 1.0
-        g = sparse.csr_matrix((np.r_[cap * d, z - lo], (np.r_[pair[:, 0], np.full(n, n)],
-                                                       np.r_[pair[:, 1], np.arange(n)])),
-                              shape=(n + 1, n + 1))
-        return dijkstra(g, directed=False, indices=n)[:n] + lo
+    adj: dict[int, list] = {k: [] for k in range(n)}
+    for (i, j), e in zip(pair.tolist(), d.tolist(), strict=True):
+        adj[i].append((j, e))
+        adj[j].append((i, e))
 
+    def reached(z: np.ndarray) -> np.ndarray:       # the highest road under z everywhere
+        low = envelope(adj, dict(enumerate((-z).tolist())), cap)[0]
+        return np.array([-low[k] for k in range(n)])
     survey = np.asarray(dem.z_many(*xy.T), float)
     under, clear = np.zeros(n, bool), np.full(n, np.inf)
     over = shapely.STRtree(bridges)
@@ -487,18 +495,6 @@ def _low_network(roads: _t.Sequence, decks, bridges, dem, law) -> list[tuple]:
                                                  -lap[:, ~on] @ survey[~on]))
     low = reached(np.where(deck, np.minimum(low, clear), low))
     return [(s, low[k]) for s, k in zip(at, of, strict=True)]
-
-
-def _low_runs(up: np.ndarray, survey, beside, storey: float) -> list[tuple[int, int]]:
-    """The stretches ``(first, last)`` of a road that lie under what is beside
-    them (``up`` over the road), each with a place the ``survey`` itself shows a
-    ``storey`` under ``beside``."""
-    deep = beside - survey >= storey
-    out = []
-    for r in np.split(np.arange(len(up)), np.flatnonzero(np.diff(up > ON_LEVEL_M)) + 1):
-        if up[r[0]] > ON_LEVEL_M and deep[r].any() and len(r) > 1:
-            out.append((int(r[0]), int(min(r[-1] + 1, len(up) - 1))))
-    return out
 
 
 def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:

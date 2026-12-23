@@ -36,8 +36,7 @@ _MIN_LINE_M = 2.0
 
 def keep_off(classification, decks: _t.Sequence):
     """``classification`` with every deck's plan a keep-out (the zones stop
-    at it); asked again after the structures, whose keep-outs replace the
-    standing ones."""
+    at it)."""
     if not decks or classification is None:
         return classification
     have = set(classification.keepouts)

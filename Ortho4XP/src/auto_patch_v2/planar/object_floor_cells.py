@@ -90,8 +90,9 @@ def add_object_floor_cells(floors: _t.Sequence[ObjectFloor], law, new_cells: lis
                            notes: list[str]) -> int:
     """Append every object floor's cut face and void band to ``new_cells``
     (``(role, ref, polygon, owner id)``), its outer outline to the knives
-    and keep-outs, and trim every structure cell already there to it.
-    Returns how many floors entered the map."""
+    and keep-outs, and trim every structure cell already there to it.  A face
+    of the ground a pack ships is in the map (:func:`authored_ground_cells`):
+    it trims alone.  Returns how many floors entered the map."""
     if not floors:
         return 0
     ob = law.tables.structures.tunnel.object
@@ -113,7 +114,8 @@ def add_object_floor_cells(floors: _t.Sequence[ObjectFloor], law, new_cells: lis
             notes.append(f"{fl.id}: the floor stands wholly on the runway family — not cut")
             continue
         foot = unary_union(parts)
-        outer = foot.buffer(band_m, join_style="mitre")
+        his = fl.kind in (AUTHORED, UNDER_ROAD)
+        outer = foot if his else foot.buffer(band_m, join_style="mitre")
         # the floor owns the ground inside its outline: trim what is there
         kept = []
         for role, ref, part, tid in new_cells:
@@ -123,6 +125,8 @@ def add_object_floor_cells(floors: _t.Sequence[ObjectFloor], law, new_cells: lis
             else:
                 kept.append((role, ref, part, tid))
         new_cells[:] = kept
+        if his:
+            continue
         faces = _planes(fl, foot, law) if fl.kind == SHELL else _floor_faces(fl, foot, parts, law)
         for k, q in enumerate(faces):
             new_cells.append(("tunnel_trench", fl.id + (f"#{k}" if k else ""), q, fl.id))

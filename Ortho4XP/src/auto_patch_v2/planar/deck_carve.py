@@ -49,6 +49,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring, unary_union
 from shapely.strtree import STRtree
 
+from ..airport.deck_signature import is_bridge_way
 from ..geom.carve_profile import PathFrame, floor_profile, smoothed
 from ..geom.exact import hypot
 from ..geom.parts import densified_parts, polygon_parts_with_area
@@ -114,20 +115,22 @@ def _kind(tags: _t.Mapping[str, str]) -> str:
 
 def _road_lines(airport) -> tuple[list, "STRtree | None"]:
     """Every mapped road and railway line of the airport's OSM (never an
-    aeroway), with its index."""
-    lines = [LineString(w.points) for w in getattr(airport, "osm_ways", ()) or ()
+    aeroway) and whether it is a bridge, with their index."""
+    lines = [(LineString(w.points), is_bridge_way(w.tags or {}))
+             for w in getattr(airport, "osm_ways", ()) or ()
              if len(w.points) >= 2 and any((w.tags or {}).get(k) for k in ("highway", "railway"))
              and not (w.tags or {}).get("aeroway")]
-    return lines, (STRtree(lines) if lines else None)
+    return lines, (STRtree([ln for ln, _up in lines]) if lines else None)
 
 
-def _onward(end: Point, heading: XY, lines, tree) -> "LineString | None":
-    """The mapped line leaving ``end`` most nearly along ``heading``."""
+def _onward(end: Point, heading: XY, lines, tree) -> "tuple[LineString, bool] | None":
+    """The mapped line leaving ``end`` most nearly along ``heading``, and
+    whether it is a bridge."""
     if tree is None:
         return None
     best, best_cos = None, _JOIN_COS
     for j in tree.query(end.buffer(_JOIN_M)):
-        ln = lines[int(j)]
+        ln, up = lines[int(j)]
         if ln.distance(end) > _JOIN_M:
             continue
         t = ln.project(end)
@@ -144,13 +147,15 @@ def _onward(end: Point, heading: XY, lines, tree) -> "LineString | None":
                 continue
             cos = (dx * heading[0] + dy * heading[1]) / n
             if cos > best_cos:
-                best, best_cos = LineString(c), cos
+                best, best_cos = (LineString(c), up), cos
     return best
 
 
 def _grow(coords: list[XY], reach: float, lines, tree) -> list[XY]:
     """``coords`` grown from its LAST point along the mapped road for
-    ``reach`` metres (straight on past the map's end)."""
+    ``reach`` metres (straight on past the map's end), and no farther than
+    where it leaves the ground on a bridge (MEASURED KPHX 33.43497,-112.00580:
+    a ramp ran on 250 m under an elevated train)."""
     out = list(coords)
     left = reach
     for _ in range(16):
@@ -163,6 +168,9 @@ def _grow(coords: list[XY], reach: float, lines, tree) -> list[XY]:
         if nxt is None:
             out.append((x1 + heading[0] * left, y1 + heading[1] * left))
             return out
+        nxt, up = nxt
+        if up:
+            break
         piece = substring(nxt, 0.0, min(left, nxt.length))
         pc = list(piece.coords)[1:]
         if not pc:
@@ -230,26 +238,35 @@ def _terrain(frame: PathFrame, airport, decks) -> tuple[tuple, tuple]:
     the path, the author's where a pack ships its own (never under a bridge of
     ``decks``, whose ground is the carve's), else the survey's."""
     n = max(2, int(frame.length / STEP_M) + 1)
-    dem, out, his = airport.dem, [], []
-    g = getattr(airport, "authored_ground", None)
-    own = [] if g is None else g.standing([frame.at(frame.length * k / (n - 1))[0]
-                                           for k in range(n)])
-    under = [Polygon(q) for d in decks if g is not None
-             for q in (d.ring, *getattr(d, "approach", ())) if len(q) >= 3]
-    for k in range(n):
-        s = frame.length * k / (n - 1)
-        (x, y), _u = frame.at(s)
-        if own and own[k] and not any(q.contains(Point(x, y)) for q in under):
-            his.append((len(out), own[k][1]))
-            out.append((round(s, 3), round(own[k][0], 3)))
-            continue
-        try:
-            z = float(dem.z(x, y))
-        except Exception:      # noqa: BLE001 -- off the DEM: no ground read here
-            continue
+    at = [frame.length * k / (n - 1) for k in range(n)]
+    out, his = [], []
+    for s, (z, who) in zip(at, _ground(airport, [frame.at(s)[0] for s in at], decks),
+                           strict=True):
+        if who is not None:
+            his.append((len(out), who))
         if z == z:
             out.append((round(s, 3), round(z, 3)))
     return tuple(out), tuple(his)
+
+
+def _ground(airport, pts, decks) -> list[tuple[float, "int | None"]]:
+    """``(z, structure)`` of the ground at each of ``pts``: the author's and the
+    structure it moves with where a pack ships its own, but under a bridge of
+    ``decks``; else the survey's (nan off it)."""
+    g = getattr(airport, "authored_ground", None)
+    own = [None] * len(pts) if g is None else g.standing(pts)
+    under = [Polygon(q) for d in decks if g is not None
+             for q in (d.ring, *getattr(d, "approach", ())) if len(q) >= 3]
+    out = []
+    for p, z in zip(pts, own, strict=True):
+        if z is not None and not any(q.contains(Point(p)) for q in under):
+            out.append(z)
+            continue
+        try:
+            out.append((float(airport.dem.z(*p)), None))
+        except Exception:      # noqa: BLE001 -- off the DEM: no ground read here
+            out.append((float("nan"), None))
+    return out
 
 
 def _estimate_floor(db, terrain, s0: float, s1: float, clearance: float, law) -> float:
@@ -451,7 +468,7 @@ def _path(way: str, kind: str, half: float, clearance: float, cap: float, rate: 
                      tuple(round(v, 3) for v in need), his)
 
 
-def _path_cells(p: CarvePath, decks_by_id, law, dem, owner: str = "") -> tuple:
+def _path_cells(p: CarvePath, decks_by_id, law, airport, owner: str = "") -> tuple:
     """``(floor, bank)``: the planar estimate of the path's cut -- its
     floor strip and its banks out to the daylight line plus a metre --
     over the stations where the estimated floor stands under the ground."""
@@ -475,16 +492,14 @@ def _path_cells(p: CarvePath, decks_by_id, law, dem, owner: str = "") -> tuple:
     fz = min(f for _a, _b, f in st)
     lo, hi = floor_band(p, None if own is None else float(own.deck_z) - fz, law)
     left, right, fl, fr, idx = [], [], [], [], []
+    at = [frame.at(float(sk)) for sk in s]
+    side = [g for g, _who in _ground(airport, [
+        (x - uy * off, y + ux * off) for (x, y), (ux, uy) in at for off in (hi + 4.0, lo - 4.0)],
+        decks_by_id.values())]
     for k, sk in enumerate(s):
-        (x, y), (ux, uy) = frame.at(float(sk))
+        (x, y), (ux, uy) = at[k]
         nx, ny = -uy, ux
-        side = [r[k]]
-        for off in (hi + 4.0, lo - 4.0):
-            try:
-                side.append(float(dem.z(x + nx * off, y + ny * off)))
-            except Exception:    # noqa: BLE001 -- off the DEM
-                pass
-        depth = max(0.0, max(side) - float(z[k]))
+        depth = max([0.0] + [g - float(z[k]) for g in (r[k], *side[2 * k:2 * k + 2]) if g == g])
         if depth > 0.05 or any(a - 4.0 <= sk <= b + 4.0 for a, b, _z in st):
             idx.append(k)
         w = depth / bank + 1.0
@@ -804,7 +819,7 @@ def deck_carve(classification, decks, airport, law, tunnels=()
         dc = carves[d.object_id]
         floors, banks = [], []
         for p in dc.paths:
-            f, b = _path_cells(p, by_id, law, airport.dem, d.object_id)
+            f, b = _path_cells(p, by_id, law, airport, d.object_id)
             if f is not None:
                 floors.append(f)
                 banks.append(b)

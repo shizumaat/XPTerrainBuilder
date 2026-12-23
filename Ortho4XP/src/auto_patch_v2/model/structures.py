@@ -665,6 +665,9 @@ class DeckBridge:
     #: where the supports of an AUTHOR's bridge stand (``planar/deck_generated.
     #: author_decks``): the floor of its cut reaches every one
     feet: tuple = ()
+    #: ... and the mean of its ends' heights in the file with the structure they
+    #: move with (``PlanarMap.authored_shift``): ``top_a`` / ``top_b`` are over it
+    datum: tuple = ()
 
     @property
     def stated(self) -> bool:

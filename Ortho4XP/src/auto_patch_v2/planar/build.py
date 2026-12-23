@@ -56,7 +56,7 @@ from .object_floor_cells import (
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
 from .cut_feet import footed
-from .water_deck import cut_water_decks, keep_off
+from .water_deck import cut_water_decks
 from .walled_cuts import walled_cuts
 from .structures import StructureStats, build_structures, ramp_targets
 from .covered_ground import CoveredGround, covered_cuts, covered_ground
@@ -543,8 +543,6 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
                                                        grade_ends=tstats.grade_ends,
                                                        level_seeds=seeds, shells=shells,
                                                        survey_deck=survey_deck, cache=cache)
-    # #2156: the structures' keep-outs replaced the decks over water's
-    classification = keep_off(classification, getattr(airport, "water_decks", ()) or ())
     sstats.hard_decks.extend(deck_notes)
     sstats.object_floors.extend(his_notes)
     # a pack deck over a pack object cut frames that cut (owner 2026-11-05

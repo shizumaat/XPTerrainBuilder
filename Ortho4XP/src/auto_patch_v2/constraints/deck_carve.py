@@ -381,11 +381,14 @@ def _road_flat(ends, xy, landing: float, side: float = _SNAP_M) -> "float | None
 
 def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[int],
                  values: _t.Mapping[int, float], fixed: _t.Mapping[int, float], law,
-                 roads: _t.Sequence[_t.Mapping] = ()) -> tuple[dict[int, float], dict]:
+                 roads: _t.Sequence[_t.Mapping] = (),
+                 stands: _t.Mapping[int, float] = {}) -> tuple[dict[int, float], dict]:
     """``({vertex: level}, report)``: the cut's stage-2 constants (module
     doc).  ``tops``: each generated deck's top (``geom/coons_patch``);
     ``air``: the airside vertices; ``values``: their stage-2 levels (and
-    the join's); ``fixed``: the vertices already fixed (never re-levelled)."""
+    the join's); ``fixed``: the vertices already fixed (never re-levelled);
+    ``stands``: the level of the ground a pack ships, at its vertices, the ground
+    the cut is made in where the survey is not."""
     from shapely.geometry import Point
     from shapely.ops import unary_union
     from shapely.prepared import prep
@@ -465,8 +468,8 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         v = vids[int(i)]
         vx = pm.vertices[v]
         pt = Point(vx.xy)
-        g = float(vx.dem_z) if vx.dem_z is not None else math.inf
-        if floor_v[i]:
+        g = stands.get(v, float(vx.dem_z) if vx.dem_z is not None else math.inf)
+        if floor_v[i] and v not in stands:
             g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)

@@ -99,6 +99,13 @@ def _patch(db, stage1, pm, levels) -> "tuple[CoonsPatch | None, int]":
     fr = _deck_frame(db)
     if fr is None:
         return None, 0
+    if db.datum:
+        # an author's: his ends, moved with the structure they are of
+        z, who = db.datum
+        a, b = (z + dict(getattr(pm, "authored_shift", None) or {}).get(who, 0.0) + top
+                for top in (db.top_a, db.top_b))
+        ends = ((0.0, a), (1.0, b))
+        return CoonsPatch(*fr, ((0.0, a), (1.0, a)), ((0.0, b), (1.0, b)), ends, ends), 0
     ring = deck_polygon(db)
     solved = getattr(stage1, "solved", None) if stage1 is not None else None
     smp = _samples(stage1.pm, solved, ring) if solved else []
@@ -209,7 +216,8 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     # abutment embankments and ramps back to the terrain, levelled from the
     # top just read (``constraints/deck_carve``); never an airside vertex
     from .deck_carve import carve_levels
-    cut, rep["carve"] = carve_levels(pm, decks, patches, air, levels, fixed, law, roads) \
+    stands = {p.v: float(p.z) for p in cs.pins if p.source.generator == "object_floor"}
+    cut, rep["carve"] = carve_levels(pm, decks, patches, air, levels, fixed, law, roads, stands) \
         if law is not None else ({}, {})
     # the same problem without the cut: its answer holds the stage-2 airside
     shadow = {"pins": cs.pins, "flats": cs.flats, "fixed": dict(fixed),

@@ -765,7 +765,8 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
             db = DeckBridge(f"{name}.{i}", "", (), ring, *(tuple(end_edge(ring, [q]))
                                                               for _s, q in (met[0], met[-1])),
                             tops[0] - z, tops[1] - z, 0.0, z, witness=AUTHOR_WITNESS,
-                            family=family, route=route, route_ref=ref, feet=tuple(feet))
+                            family=family, route=route, route_ref=ref, feet=tuple(feet),
+                            datum=(z, a.structure))
             if (up := _ends_ground(airport, law, db.seats_a, db.seats_b)) is not None:
                 db = _dc.replace(db, deck_z=0.5 * (up[0] + up[1]))
             # (a pad of his most of which lies under it is the fill it stands in)

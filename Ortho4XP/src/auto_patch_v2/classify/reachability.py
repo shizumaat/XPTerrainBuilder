@@ -327,7 +327,7 @@ def out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: float
     more = [q for q in polygon_parts(valid_area(unary_union(grown).difference(ground)))
             if q.area >= float(rules.cells.min_area_m2)
             and not len(cars.query(q, predicate="dwithin", distance=weld))
-            and _is_level(q, surface, law)]
+            and is_level(q, surface, law)]
     out = unary_union([ground, *more])
     # (a building with apron all round it stands on the apron, a road with
     # apron on both sides runs on it)
@@ -338,7 +338,7 @@ def out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: float
     return valid_area(unary_union([out, both.intersection(divided)]))
 
 
-def _is_level(area, surface, law: Law) -> bool:
+def is_level(area, surface, law: Law) -> bool:
     """Whether the ground under ``area`` is a pavement's
     (:func:`out_to_its_bounds`); ground that cannot be read is."""
     if surface is None or getattr(surface.airport, "dem", None) is None:

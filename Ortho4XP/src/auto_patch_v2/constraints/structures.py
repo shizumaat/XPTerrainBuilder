@@ -405,7 +405,8 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         # ── the rim: the ground by station (the void's exterior ring) ──
         # (12-23: under a bridge the pack's author drew, its ends are his: none)
         path = LineString(tn.wall_path) if len(tn.wall_path) >= 2 and not any(
-            d.id == tn.deck_bridge and d.datum for d in planar.decks) else None
+            d.object_id == tn.deck_bridge and d.datum
+            for d in planar.decks or ()) else None
         cap_reps: list[int] = []
         if path is not None:
             wall_vs = sorted({v for f in walls.get(tn.id, ())

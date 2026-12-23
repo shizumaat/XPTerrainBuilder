@@ -164,17 +164,18 @@ def test_a_shore_vertex_is_never_lowered_under_the_water_beside_it():
 # -- the weight boxes (C3) --------------------------------------------------
 
 def test_the_box_weight_raises_the_inset_cells():
-    tile = types.SimpleNamespace(lat=39, lon=-107)
+    tile = types.SimpleNamespace(lat=39, lon=-107, curvature_tol=2.0,
+                                 apt_curv_tol=0.5)
     box = (-106.6, 39.2, -106.55, 39.27)
     w1 = np.ones((1001, 1001), np.float32)
     w2 = np.ones((1001, 1001), np.float32)
-    n1 = MESH.apply_inset_box_curv_weights(tile, w1, [(box, 3.0)])
-    n2 = MESH._raise_box_curv_weight(tile, w2, box, MESH.inset_box_curv_weight(3.0))
+    n1 = MESH.apply_inset_box_curv_weights(tile, w1, [(box, 10.0)])
+    n2 = MESH._raise_box_curv_weight(tile, w2, box, MESH.inset_box_curv_weight(10.0))
     assert n1 == n2 > 0
     np.testing.assert_array_equal(w1, w2)
     w3 = np.ones((1001, 1001), np.float32)
     w3[round((39 + 1 - 39.27) * 1000):round((39 + 1 - 39.2) * 1000) + 1,
-       round((-106.6 + 107) * 1000):round((-106.55 + 107) * 1000) + 1] = 10.0
+       round((-106.6 + 107) * 1000):round((-106.55 + 107) * 1000) + 1] = 3.0
     np.testing.assert_array_equal(w1, w3)
 
 

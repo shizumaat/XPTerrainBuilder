@@ -15,50 +15,131 @@ from __future__ import annotations
 import typing as _t
 
 from ..law import Law
-from ..model.constraints import ConstraintSet
+from ..law.tables import design as design_law, level_rank
+from ..model.constraints import Band, ConstraintSet, Pin, Source
 from ..model.planar import PlanarMap
 from .design_roles import (airside_stage_vertices, groundside_pin_rulings,
                            ruling_head)
 from .rows import _Reduction, _reduce
 
-__all__ = ["stage_split", "lock_line", "lock_lines", "lock_moved"]
+__all__ = ["LOCK", "LevelOff", "held_as", "level_lines", "level_rows",
+           "levels_off", "stage_split"]
 
 
-#: the pavement may give this much after stage 1 where that solves something
-#: named, every grade staying legal (docs/SEATING-CONTRACT.md, order 4;
-#: owner RULINGS 2026-12-23j); an unexplained move is a fault at any size
-LOCK_GIVE_M = 0.5
+#: the head of what an earlier stage solved (``[design] level_ranks``)
+LOCK = "lock"
 
 
-def lock_moved(levels: _t.Mapping[int, float], z: _t.Sequence[float]
-               ) -> list[tuple[float, int]]:
-    """THE LOCK'S BAR (docs/SEATING-CONTRACT.md, order 4): ``(metres, vertex)``
-    of every vertex an earlier stage levelled that a later one moved by more
-    than a millimetre, worst first."""
-    off = [(abs(float(z[v]) - float(h)), int(v)) for v, h in levels.items()] if len(z) else []
-    return sorted((r for r in off if r[0] > 1e-3), reverse=True)
+class LevelOff(_t.NamedTuple):
+    """One level the surface left, or one that lost to another at its vertex."""
+
+    v: int
+    #: the surface less the level (its nearest end), or the loser less the winner
+    off_m: float
+    tier: str
+    #: who states it, and who holds the vertex instead (``""``: only rows)
+    who: str
+    holds: str
+    why: str
+    fault: bool
 
 
-def lock_line(levels: _t.Mapping[int, float], moved: _t.Sequence[tuple[float, int]]) -> str:
-    """:func:`lock_moved` said in one line, the same for every later stage."""
-    return (f"fixed vertices off their constant by > 0.001 m: {len(moved)} of {len(levels)} "
-            f"(worst {moved[0][0] if moved else 0.0:.3f} m)")
+def held_as(levels: _t.Mapping[int, float], generator: str = LOCK, ruling: str = LOCK) -> list[Pin]:
+    """A stage's solved ``levels`` as the ``Pin`` rows :func:`levels_off` ranks."""
+    src = Source(generator, ruling, ())
+    return [Pin(int(v), float(z), src) for v, z in levels.items()]
 
 
-def lock_lines(rep: _t.Any, pm: PlanarMap, to_ll: _t.Callable, limit: int = 12) -> list[str]:
-    """The lock of a staged solve's report, the worst vertices named by place
-    and by the faces that meet there (the build's log and the replay's)."""
-    lock = (getattr(rep, "stages", None) or {}).get("lock")
-    if not lock:
+def level_rows(cs: ConstraintSet, law: Law) -> list["Pin | Band"]:
+    """The rows of ``cs`` that state a LEVEL: a ``Pin``, or a ``Band``, whose
+    head or generator ``[design] level_ranks`` ranks."""
+    ranked: dict[tuple[str, str], bool] = {}
+    out = []
+    for r in (*cs.pins, *cs.bands):
+        key = (r.source.generator, r.source.ruling)
+        if key not in ranked:
+            ranked[key] = level_rank(law, key[0], ruling_head(r)) is not None
+        if ranked[key]:
+            out.append(r)
+    return out
+
+
+def _said(row: "Pin | Band") -> str:
+    """Who states a level: its head (its generator's, where that is a sentence)
+    and what it was read from."""
+    head = ruling_head(row)
+    return " ".join((head if len(head) < 60 else row.source.generator, *(
+        q[:40] for q in row.source.inputs[:1] if not q.startswith("vertex:"))))
+
+
+def levels_off(rows: "_t.Iterable[Pin | Band]", z: _t.Sequence[float], law: Law,
+               gives: _t.Mapping[int, str] | None = None) -> list[LevelOff]:
+    """THE ORDER'S BAR (docs/SEATING-CONTRACT.md, "The order"; ``[design]
+    level_ranks``): every level of ``rows`` (:func:`level_rows`) the surface
+    ``z`` left by more than ``hard_tol_m``, and every one that lost to another at
+    its vertex; the faults first, the worst first.
+
+    At a vertex the levels are taken by rank; one that does not fit what the
+    ranks before it leave is LOST to them, any other is held.  A FAULT is a held
+    level the surface left with no named reason (``gives``) or by more than its
+    tier may give (``level_give_m``); two of one tier apart; and the locked
+    airside against the author's level or a pad there by more than the lock may
+    give -- one of the two was read wrong (RULINGS 2026-12-23n)."""
+    if not len(z):
         return []
-    out = [f"LOCK (stage 1 against the final surface): {lock['line']}"]
-    for d, v in lock["moved"][:limit]:
-        lat, lon = to_ll(*pm.vertices[v].xy)
-        faces = sorted({f"{pm.faces[f].role}:{pm.faces[f].ref}"
-                        for f in pm.vertices[v].incident_faces})
-        why = lock.get("why", {}).get(v, "")
-        out.append(f"    moved {d:.3f} m at {lat:.6f},{lon:.6f} {faces[:4]}: "
-                   f"{why or 'NO REASON'}{', FAULT' if not why or d > LOCK_GIVE_M else ''}")
+    d = design_law(law)
+    tol, tiers, bar = float(d.hard_tol_m), d.level_tiers, d.level_give_m
+    lock = tiers.index(LOCK)
+    disputes = {tiers.index("author"), tiers.index("pad")}
+    rank: dict[tuple[str, str], int] = {}
+    at: dict[int, list[tuple[int, Pin | Band]]] = {}
+    for r in rows:
+        key = (r.source.generator, r.source.ruling)
+        if key not in rank:
+            rank[key] = _t.cast(int, level_rank(law, key[0], ruling_head(r)))
+        at.setdefault(int(r.v), []).append((rank[key], r))
+    out: list[LevelOff] = []
+    for v, q in at.items():
+        q.sort(key=lambda t: t[0])
+        lo, hi = -float("inf"), float("inf")
+        first, h, why = q[0], float(z[v]), (gives or {}).get(v, "")
+        for k, r in q:
+            a, b = (r.z, r.z) if isinstance(r, Pin) else (
+                -float("inf") if r.lo is None else r.lo, float("inf") if r.hi is None else r.hi)
+            if (short := max(a - hi, lo - b)) > tol:
+                out.append(LevelOff(v, short if a > hi else -short, tiers[k], _said(r),
+                                    _said(first[1]), "", k == first[0] or (
+                                        first[0] == lock and k in disputes and short > bar[lock])))
+                continue
+            lo, hi = max(lo, a), min(hi, b)
+            if (left := max(a - h, h - b)) > tol:
+                on = next((_said(p) for _k, p in q if isinstance(p, Pin) and p is not r
+                           and abs(p.z - h) <= tol), "")
+                out.append(LevelOff(v, left if h > b else -left, tiers[k], _said(r), on, why,
+                                    not why or left > bar[k]))
+    return sorted(out, key=lambda o: (not o.fault, -abs(o.off_m)))
+
+
+def level_lines(off: _t.Sequence[LevelOff], of: int, pm: PlanarMap, to_ll: _t.Callable,
+                limit: int = 40) -> list[str]:
+    """:func:`levels_off` in words, one line per pair of sources with its count
+    and its worst place, the faults first (the build's log and the replay's)."""
+    groups: dict[tuple, list[LevelOff]] = {}
+    for o in off:
+        groups.setdefault((not o.fault, o.tier, o.who, o.holds, o.why), []).append(o)
+    n = sum(o.fault for o in off)
+    out = [f"LEVELS (docs/SEATING-CONTRACT.md, the order): {of} stated, {n} FAULT, "
+           f"{len(off) - n} given or outranked"]
+    for (ok, tier, who, holds, why), q in sorted(
+            groups.items(), key=lambda t: (t[0][0], -abs(t[1][0].off_m)))[:limit]:
+        w = q[0]
+        lat, lon = to_ll(*pm.vertices[w.v].xy)
+        roles = "/".join(sorted({pm.faces[f].role for f in pm.vertices[w.v].incident_faces}))
+        out.append(f"    {'' if ok else 'FAULT '}{tier} [{who}] {len(q)} x, worst {w.off_m:+.2f} m "
+                   f"at {lat:.6f},{lon:.6f} {roles}: "
+                   + (why or (f"held by {holds}" if holds else "moved by rows, NO REASON")))
+    if len(groups) > limit:
+        out.append(f"    ... and {len(groups) - limit} more")
     return out
 
 

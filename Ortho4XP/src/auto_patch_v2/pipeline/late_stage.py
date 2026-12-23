@@ -168,7 +168,7 @@ def late_solve(cut: LateCut, derived: tuple, t_derive: float, airport, law: Law,
                              options=options, out=out, **solve_kw)
     from ..law.tables import design as _design_law
     from ..solve.design import solve_late_stage
-    from ..solve.design_stage import lock_line, lock_moved
+    from ..solve.design_stage import held_as, level_lines, levels_off
     from .car_lot_stage import carry_published
     pm_base, z_base = base_solution["pm"], base_solution["z"]
     cl_cut, t_cut = cut.cl, cut.wall_s
@@ -271,7 +271,9 @@ def late_solve(cut: LateCut, derived: tuple, t_derive: float, airport, law: Law,
     feas = getattr(design, "hard_feasibility", None)
     if feas is not None:
         out(f"LAST STAGE relaxed by head (§55 (5)): {feas.by_head_line()}")
-    out("LAST STAGE: " + lock_line(fixed, lock_moved(fixed, sol.z)))
+    for line in level_lines(levels_off(held_as(fixed), sol.z, law), len(fixed), pm,
+                            airport.frame.transformers()[1]):
+        out("LAST STAGE: " + line)
     if necks and sol.z:
         from .neck_release import necks_over
         bar = float(law.tables.emit.road_contact.neck_step_m)

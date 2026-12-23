@@ -39,6 +39,7 @@ apart, and the airside solve had no solution.  A walled pit's lowered rim
 """
 from __future__ import annotations
 
+import dataclasses as _dc
 import math
 import typing as _t
 
@@ -76,6 +77,11 @@ _KEEP_ROLES = ("runway", "runway_crossing", "tunnel_ramp", "tunnel_trench")
 _RUNWAY_ROLES = ("runway", "runway_crossing")
 #: the ceiling's ruling HEAD (``[design] hard_rulings``, pad tier)
 CEILING_RULING = "authored_ground.road under a drawn road (RULINGS 2026-12-23h)"
+#: the head of a pad of OURS under models of his at no stated height
+#: (``Ground.added``; ``[design] level_ranks``)
+PAD_RULING = "authored_ground.pad of ours (RULINGS 2026-12-21b)"
+#: ... and of a level of his
+LEVEL_RULING = "authored_ground.level (RULINGS 2026-12-20b)"
 #: ``author_pad_apron_pins``: apron vertices a pad of ours holds up
 STATS: dict[str, dict[str, int]] = {}
 
@@ -134,6 +140,8 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             # own height, the one number both are pinned at)
             his = met.get(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[0], {})
             zs = np.array([his.get(v, z) for v, z in zip(ids, zs.tolist(), strict=True)])
+            src = _dc.replace(src, ruling=PAD_RULING if _shape_n(fid) in
+                              planar.authored_ground.added else LEVEL_RULING)
             rows += _authored_pins(planar, ids, zs - clearance, done, src, under)
             continue
         zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)
@@ -225,9 +233,8 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
         distance=_snap_m(law))[1]}
     apron, storey = apron_roles(law), storey_m(law)
     shapes = {s.n: s for s in g.ground()}
-    # (a shape in parts has its part's number last)
     of = {fid: s for fid in order if floors[fid].kind == AUTHORED
-          for s in [shapes[int(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[1])]]}
+          for s in [shapes[_shape_n(fid)]]}
     ours = {fid for fid, s in of.items() if s.n in g.added}
     down = {fid for fid, s in of.items() if fid not in ours and g.on_road(s)}
     rank = {fid: k for k, fid in enumerate(order)}
@@ -255,6 +262,12 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
             held.append(Band(v, z, None if road else z,
                              Source(GEN, AUTHORED_CONTACT, (fid, fl.object_id))))
     return kept | off | on_ours, held
+
+
+def _shape_n(fid: str) -> int:
+    """The number of the shape of the pack's ground a floor's id names (one in
+    parts has its part's number last)."""
+    return int(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[1])
 
 
 def _snap_m(law: Law) -> float:
@@ -312,7 +325,7 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     top = np.array([int(v) in open_side for v in ids]) & edge
     ids, at, top = ids[ok | edge], at[ok | edge], top[ok | edge]
     shift = getattr(planar, "authored_shift", None) or {}
-    best: dict[int, tuple[float, float]] = {}
+    best: dict[int, tuple[float, float, bool]] = {}
     tree = shapely.STRtree(at)
     for s, plan in faces:
         near = tree.query(plan, predicate="dwithin", distance=snap)
@@ -322,12 +335,14 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
             zs = s.at(shapely.get_coordinates(at[near])) + shift.get(s.structure, 0.0)
             far = np.round(shapely.distance(plan, at[near]), 1)
             for v, d, z in zip(ids[near].tolist(), far.tolist(), zs.tolist(), strict=True):
-                best[v] = min((d, z), best.get(v, (d, z)))
-    src = Source(GEN, "RULINGS 2026-12-20b: every vertex inside the author's ground is at the "
-                 "author's height, a wall's over a face too narrow for it included",
-                 ("authored_ground",))
-    return _authored_pins(planar, list(best), np.array([z for _d, z in best.values()]),
-                          done, src, under)
+                best[v] = min((d, z, s.n in g.added), best.get(v, (d, z, True)))
+    src = Source(GEN, LEVEL_RULING, ("wall",))
+    rows: list[Row] = []
+    for ours in (False, True):
+        at_v = [v for v, q in best.items() if q[2] == ours]
+        rows += _authored_pins(planar, at_v, np.array([best[v][1] for v in at_v]), done,
+                               _dc.replace(src, ruling=PAD_RULING) if ours else src, under)
+    return rows
 
 
 def _rim_pins(planar: PlanarMap, fl, wall_ref: str, rim: list[int], keep: set[str],

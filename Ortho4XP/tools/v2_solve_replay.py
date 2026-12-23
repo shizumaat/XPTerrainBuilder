@@ -3329,6 +3329,17 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
     return held
 
 
+def say_levels(icao: str, levels: dict, z, law, pm, airport) -> int:
+    """THE ORDER'S BAR on a solved surface, said (``solve/design_stage.levels_off``:
+    every level with its source and rank, docs/SEATING-CONTRACT.md); how many
+    faults.  ``levels``: the solve report's ``levels``, the solved pickle's."""
+    from auto_patch_v2.solve.design_stage import level_lines, levels_off
+    off = levels_off(levels["rows"], z, law, levels["gives"])
+    for ln in level_lines(off, len(levels["rows"]), pm, airport.frame.transformers()[1]):
+        print(f"[{icao}] {ln}")
+    return sum(o.fault for o in off)
+
+
 def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
            z_out: Path | None, method: str = "normal",
            design_weights: dict[str, float] | None = None, verbose: bool = False,
@@ -3556,9 +3567,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     if late_from is None and prob.get("stage1") is not None:
         print(f"[{icao}] stage 1 map (#100 (c)): {rep.stages.get('stage1_map')}")
     if late_from is None:
-        from auto_patch_v2.solve.design_stage import lock_lines
-        for _line in lock_lines(rep, pm, airport.frame.transformers()[1]):
-            print(f"[{icao}] {_line}")
+        say_levels(icao, rep.levels, sol.z, law, pm, airport)
     if _tt2:
         print(f"[{icao}] taxi trend second pass (15i (3)): "
               f"{_tt2.get('extra_contacts', 0)} apron levels as contacts, "
@@ -3792,6 +3801,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                              "hold_report": _hold_report_now(pm_w),
                              # issue #1899: read by --rederive-from
                              "stage1_levels": _stage1_seen.get("levels"),
+                             # every level as generated, before a rewrite, with
+                             # its source, and the named gives (--why-from PKL --judge)
+                             "levels": rep.levels,
                              # the levels stage 2 was given (the lock's): the
                              # line above is the pass BEFORE its hold retarget
                              "stage1_solved": dict(getattr(prob.get("stage1"), "solved", {})),
@@ -4085,7 +4097,10 @@ def main() -> int:
                          "(--judge-cache), stage 0 + stage 1, the groups seated between "
                          "the stages, the link / pad / seat tables, the airside surface's "
                          "census; prints what is valid without stage 2 and what needs the "
-                         "full replay (tools/replay_judge.py); --json writes it")
+                         "full replay (tools/replay_judge.py); --json writes it.  With "
+                         "--why-from PKL (a --solved-out pickle): every level against the "
+                         "solved surface by source and rank ([design] level_ranks), exit 1 "
+                         "on a FAULT")
     ap.add_argument("--judge-cache", type=Path, default=ROOT / "tmp" / "judge_cache",
                     metavar="DIR", help="the judge's stage-cache folder (default "
                                         "tmp/judge_cache, lane-local)")
@@ -4284,7 +4299,7 @@ def main() -> int:
         # and the judge's stage-cache keys hold across processes
         os.execve(sys.executable, [sys.executable, *sys.argv],
                   {**os.environ, "PYTHONHASHSEED": "0"})
-    if a.judge and (not a.replay or a.resume != "classify" or a.emit or a.verify
+    if a.judge and not a.why_from and (not a.replay or a.resume != "classify" or a.emit or a.verify
                     or a.rebake_plan or a.late_from or a.pad_read or a.null_change
                     or a.gap_free or a.prefix_twice):
         ap.error("--judge reads a --replay PKL --from classify up to stage 1: not with "
@@ -4383,6 +4398,9 @@ def _dispatch(a, ap) -> int:
                               "Re-run the arm that wrote it with the current "
                               "tool (--replay ... --solved-out PKL).")
         law = Law.for_airport(sv["icao"])
+        if a.judge:
+            return int(say_levels(sv["icao"], sv["levels"], sv["z"], law, sv["pm"],
+                                  sv["airport"]) > 0)
         if a.why_hard is not None:
             res = why_hard(sv["icao"], sv["pm"], law, sv["cs"], sv["z"], a.why_hard,
                            stage=a.why_hard_stage)

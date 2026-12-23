@@ -985,8 +985,11 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
                  f"low {r['low_ll'][0]:.7f},{r['low_ll'][1]:.7f})", out)
     _pin_yield = list(design_rep.pin_yield or ())
     hard_conflict = design_rep.hard_conflict     # spec §3b: a record field
-    from ..solve.design_stage import lock_lines
-    for _line in lock_lines(design_rep, pm, airport.frame.transformers()[1]):
+    from ..solve.design_stage import level_lines, levels_off
+    for _line in level_lines(levels_off(design_rep.levels["rows"], sol.z, law,
+                                        design_rep.levels["gives"]) if design_rep.levels else (),
+                             len(design_rep.levels.get("rows", ())), pm,
+                             airport.frame.transformers()[1]):
         _say(f"[{icao}] {_line}", out)
     # #798 round 3 (D3): a door line §5a relaxed is NAMED
     from ..constraints.door_pad import door_line_failures

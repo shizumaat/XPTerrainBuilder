@@ -97,6 +97,13 @@ class Design:
     #: first tier (the runway) is never relaxed (``solve/feasibility.py``)
     hard_conflict_tiers: tuple[str, ...]
     hard_conflict_ranks: tuple[tuple[str, ...], ...]
+    #: WHO WINS WHERE TWO LEVELS MEET (docs/SEATING-CONTRACT.md, "The order"):
+    #: the tiers a level may come from, highest first, per tier the ruling
+    #: heads or generators that state one, and what it may give for a named
+    #: reason (``law.tables.level_rank``)
+    level_tiers: tuple[str, ...]
+    level_ranks: tuple[tuple[str, ...], ...]
+    level_give_m: tuple[float, ...]
     #: the elastic LP's price ratio between adjacent tiers
     hard_conflict_tier_ratio: float
     #: 11-05a: hard heads priced under the last tier (they yield first;
@@ -567,6 +574,16 @@ def check_design(d: Design, err: type[Exception],
         raise err(f"emit.design.hard_conflict_ranks {unranked}: a HARD head "
                   "with no rank — the hierarchy is a decision, never a "
                   "default (§5a, RULINGS 2026-09-30bf)")
+    if not len(d.level_ranks) == len(d.level_tiers) == len(d.level_give_m):
+        raise err("emit.design.level_ranks: one list and one level_give_m per tier of "
+                  f"level_tiers {list(d.level_tiers)}")
+    ranked_levels = [h for tier in d.level_ranks for h in tier]
+    dup = sorted({h for h in ranked_levels if ranked_levels.count(h) > 1})
+    if dup:
+        raise err(f"emit.design.level_ranks {dup}: in two tiers — every level has ONE "
+                  "rank (docs/SEATING-CONTRACT.md)")
+    if stray := sorted(set(d.yielding_pin_rulings) - set(ranked_levels)):
+        raise err(f"emit.design.level_ranks {stray}: a yielding pin with no rank")
     if not d.hard_conflict_tier_ratio > 1.0:
         raise err(f"emit.design.hard_conflict_tier_ratio "
                   f"{d.hard_conflict_tier_ratio}: above 1 — a lower tier "

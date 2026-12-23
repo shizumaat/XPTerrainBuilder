@@ -67,8 +67,11 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
         f"{case} {m:.0f} m" for case, m in sorted(total.items())))
     n, out, added = max(s.n for s in g.shapes), [], set(g.added)
     for s in g.shapes:
+        if s.n not in g.added or not s.z:
+            out.append(s)
+            continue
         z = np.mean(s.z)
-        cut = s.polygon if s.n not in g.added else s.polygon.difference(unary_union(
+        cut = s.polygon.difference(unary_union(
             [shapely.union(w.poly, w.lower if abs(z - np.mean([t[1] for t in w.top_profile]))
                            < abs(z - np.mean([t[1] for t in w.foot_profile])) else w.upper)
              for w in walls]))

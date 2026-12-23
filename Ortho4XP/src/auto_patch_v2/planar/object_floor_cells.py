@@ -58,7 +58,7 @@ from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..law.tables import is_rigid_role, role_side, storey_m
 from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
 from ..model.stage_one import deriving
-from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_DECK, UNDER_ROAD
+from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_ROAD
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
 from .grade_separation import mapped_level
@@ -142,14 +142,16 @@ def add_object_floor_cells(floors: _t.Sequence[ObjectFloor], law, new_cells: lis
 
 # ── a pack's authored ground (schema 2) ─────────────────────────────────
 
-def authored_ground_cells(airport, classification, law, notes: list[str]
+def authored_ground_cells(airport, classification, law, notes: list[str], bridges=()
                           ) -> tuple[_t.Any, list[ObjectFloor], tuple]:
     """``(classification, floors, walled cuts)`` of the pack's authored
     ground (``airport/authored_ground``; spec msfs-terrain-schema2 §3): one
     face per pad and floor of the file, at its corners, under the role of what
     it is (``geom/authored_ground.ROLE_OF``: a cut alone is ``tunnel_trench``,
-    owner RULINGS 2026-12-22b), and the airport's cells cut at them and at the
-    decks.
+    owner RULINGS 2026-12-22b), and the airport's cells cut at them and under
+    his ``bridges`` (``planar/deck_generated.author_decks``), where the ground is
+    the carve's (``planar/deck_carve``) and no pad of his fills it (MEASURED KDFW
+    32.89389,-97.01576: his pad 4.9 m over the road).
 
     An edge is SHARED where a contact runs, where the next authored face
     stands level with it, and where our pavement, road or ground lies beyond:
@@ -175,7 +177,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     cells = _pads_on_one_level(g, classification.cells, law, notes, to_ll)
     polys = [shapely.make_valid(shapely.Polygon(c.ring, c.holes)) for c in cells]
     band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-    decks = unary_union([s.polygon for s in g.of("deck")])
+    decks = unary_union([shapely.Polygon(q) for d in bridges for q in (d.ring, *d.approach)])
     runway = unary_union([p for p, c in zip(polys, cells, strict=True)
                           if c.role in _RUNWAY_FAMILY])
     off_runway = runway.buffer(band, join_style="mitre")
@@ -192,7 +194,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
             notes.append(f"authored_floor_under_runway: {p.intersection(runway).area:.0f} m2 of "
                          f"{_named(s)} at {_ll(to_ll, p.intersection(runway))}, not cut there")
             p = p.difference(off_runway)
-        parts = _parts(p.difference(unary_union([runway, *(
+        parts = _parts(p.difference(unary_union([runway, decks, *(
             q for j in sorted(before) for q in of.get(j, ()))])))
         if not parts:
             notes.append(f"authored_ground_lost: {_named(s)} at {_ll(to_ll, s.polygon)} "
@@ -245,23 +247,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
               for s in g.of("wall")]
     new += [("retaining_wall", FLOOR_WALL_REF + floors[int(i[0])].id[len(FLOOR_REF):], q)
             for p, i in zip(foot, beside, strict=True) if len(i) for q in _parts(p)]
-    for s in g.of("deck"):
-        # the ground under a deck no floor of the file meets: a ceiling, a
-        # band off the deck's edge, so nothing stands through the deck
-        free = s.polygon.difference(own).difference(runway)
-        under = free.buffer(-band, join_style="mitre")
-        fid = f"{FLOOR_REF}ag{s.structure}.{s.n}"
-        new += [(PAD_ROLE, fid, q) for q in _parts(under)]
-        new += [("retaining_wall", FLOOR_WALL_REF + fid[len(FLOOR_REF):], q)
-                for q in _parts(free.difference(under))]
-        if _parts(under):
-            notes.append(f"authored_edge_no_wall: {free.area:.0f} m2 under {_named(s)} at "
-                         f"{_ll(to_ll, free)} with no floor of the file: held under the deck")
-            floors.append(ObjectFloor(fid, f"structure {s.structure}", g.path.rsplit("/", 1)[-1],
-                                      (), 0.0, float(min(s.z2)), under,
-                                      s.triangles(second=True), kind=UNDER_DECK,
-                                      clearance_m=STEP_M))
-    knife = unary_union([own, decks, *foot]).buffer(0.0)
+    # (the pavement on a deck the file states is the deck's: his floor runs under it)
+    knife = unary_union([own, decks, *(s.polygon for s in g.of("deck")), *foot]).buffer(0.0)
     if deriving():
         flush = {f.id for f, (s, _k, _q) in zip(floors, plans, strict=False) if not g.on_road(s)}
         floors = [f for f in floors if f.id in flush]
@@ -286,7 +273,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     out, n_cut = knife_cells(cells, polys, knife, law, _RUNWAY_FAMILY, cut_pads=True,
                              mark=MARK, new_cells=fresh)
     notes.append(f"{len(plans)} face(s) of {len(g.ground())} pad(s) and floor(s), "
-                 f"{len(g.of('deck'))} deck(s): {own.area:.0f} m2 of ground, {n_cut} cell(s) cut")
+                 f"{len(bridges)} bridge(s): {own.area:.0f} m2 of ground, {n_cut} cell(s) cut")
     cl = _dc.replace(classification, cells=tuple(out),
                      cut_lines=tuple(lines_off(classification.cut_lines, knife)),
                      keepouts=(*classification.keepouts, *(
@@ -505,7 +492,7 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     sides share no vertex and the wall is between them: the edge of a road, a cut
     or a bank of his (``Ground.on_road``) or of a pad of ours (``Ground.added``) a
     storey off the pavement, another floor of the building (the solve's own test,
-    ``constraints/object_floor._under_decks``; nearer, one surface: the
+    ``constraints/object_floor._kept_airside``; nearer, one surface: the
     pavement's), or behind a wall model of his
     (``author_pads._up_to_walls``) ``shell_rim_ground_m`` off any ground.  With no
     wall model a storey is a wall only where a road runs on its low side (owner

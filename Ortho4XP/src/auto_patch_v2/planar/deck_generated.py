@@ -51,6 +51,7 @@ taxiways returns at once.
 """
 from __future__ import annotations
 
+import dataclasses as _dc
 import hashlib
 import math
 import re
@@ -65,7 +66,13 @@ from ..airport.airside_deck_seat import facing_contacts
 from ..classify.roles import TAXI_FAMILY
 from ..law.tables import role_cap
 from ..model.deck_bank import deck_bank_slope
-from ..model.structures import GENERATED_WITNESS, DeckBridge, is_generated
+from ..model.structures import (
+    AUTHOR_WITNESS,
+    GENERATED_WITNESS,
+    DeckBridge,
+    is_carved,
+    is_generated,
+)
 from .deck_bridge import CellRoles, _deck_z, _end_pair, _routes_across, _taxi_at_both_ends
 from .deck_gen_cover import bridge_ribbons, covered_state, distinct_ways, union_with
 from .deck_gen_pairs import one_bridge, one_cut, riders
@@ -100,7 +107,7 @@ def covers_bore(db, line) -> bool:
     and neither road ramped down to it (owner 2026-11-17, 59.657084,
     17.950759)."""
     from .deck_bridge import deck_polygon
-    return is_generated(db) and line.intersection(deck_polygon(db)).length > 1.0
+    return is_carved(db) and line.intersection(deck_polygon(db)).length > 1.0
 
 
 class _Road(_t.NamedTuple):
@@ -714,6 +721,77 @@ def generated_decks(classification, airport, law, taken: _t.Sequence = (),
     return tuple(out), notes + pair_notes
 
 
+def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
+    """``(decks, notes)``: the bridges the author of a pack's ground drew as
+    models (``geom/authored_ground.Ground.decks``), each the record a deck of
+    ours is, so the one carve cuts under both (owner 2026-12-23T13:54Z).  Its
+    ends are his; where the ground comes up to it between two spans
+    (``deck_span_cut.spans_of``) it stands on that ground, and each is a deck of
+    its own.  Its floor: the foot of
+    what stands under it, where that reaches a road's clearance down; else ours
+    (:func:`_depth_m`).  Heights are his, over the mean of the two ends."""
+    from ..geom.deck_end_edge import end_edge
+    from ..geom.deck_spans import span_pieces
+    from .deck_span_cut import spans_of
+    from .deck_takeover import roads_under
+    g, out, notes = getattr(airport, "authored_ground", None), [], []
+    end = {e.n: e for e in getattr(g, "bridge_ends", ())}
+    clear = float(law.tables.structures.tunnel.clearance_m)
+    for k, d in enumerate(getattr(g, "decks", ())):
+        a, b = (end[n] for n in d.ends)
+        za, zb = (sum(e.z) / len(e.z) for e in (a, b))
+        (ax, ay), (bx, by) = (e.line.centroid.coords[0] for e in (a, b))
+        L = math.hypot(bx - ax, by - ay)
+        way = LineString([(ax - (bx - ax), ay - (by - ay)), (bx + (bx - ax), by + (by - ay))])
+        name, whole = f"author{a.structure}.{k}", Polygon(d.ring)
+        cut = spans_of(whole, airport, law)
+        if cut is not None:
+            at = [s for q in cut.spans for s in q]
+            at[0], at[-1] = 0.0, cut.length
+            cut = _dc.replace(cut, spans=tuple(zip(at[::2], at[1::2], strict=True)))
+        for i, piece in enumerate([whole] if cut is None else span_pieces(whole, cut)):
+            ring = tuple(piece.exterior.coords)[:-1]
+            met = sorted((way.project(Point(q)), q) for q in _points(
+                piece.exterior.intersection(way)))
+            if len(met) < 2:
+                notes.append(f"{name}: no way over it from end to end")
+                continue
+            tops = [za + (zb - za) * (s - L) / L for s, _q in (met[0], met[-1])]
+            z = 0.5 * sum(tops)
+            feet = [(x, y) for x, y, h in d.feet.tolist() if h <= z - clear
+                    and piece.contains(Point(x, y))]
+            low = min((h for x, y, h in d.feet.tolist() if (x, y) in set(feet)), default=None)
+            family, route, ref = carried_route(airport, piece)
+            db = DeckBridge(f"{name}.{i}", "", (), ring, *(tuple(end_edge(ring, [q]))
+                                                              for _s, q in (met[0], met[-1])),
+                            tops[0] - z, tops[1] - z, 0.0, z, witness=AUTHOR_WITNESS,
+                            family=family, route=route, route_ref=ref, feet=tuple(feet))
+            if (up := _ends_ground(airport, law, db.seats_a, db.seats_b)) is not None:
+                db = _dc.replace(db, deck_z=0.5 * (up[0] + up[1]))
+            # (a pad of his most of which lies under it is the fill it stands in)
+            under = [s.polygon.difference(piece) for s in g.ground()
+                     if 2.0 * s.polygon.intersection(piece).area > s.polygon.area]
+            roads = roads_under([db], airport, law)
+            depth = _depth_m(law, roads) if low is None else z - low
+            main = max(roads, key=lambda r: r.line.length, default=None)
+            out.append(_dc.replace(
+                db, bottom_y=-depth, floor_min_m=depth if low is None else 0.0,
+                road=tuple(main.line.coords) if main else (),
+                approach=tuple(tuple(q.exterior.coords[:-1]) for p in under
+                               for q in getattr(p, "geoms", [p]) if q.area > 1.0),
+                covered=tuple((r.id, tuple(sorted(r.tags.items())), tuple(r.line.coords))
+                              for r in roads)))
+            notes.append(f"{db.object_id}: his bridge, {piece.area:,.0f} m2 over {len(roads)} "
+                         f"road(s): floor {depth:.2f} m under it, by "
+                         + ("the road's clearance" if low is None else "its supports"))
+    return tuple(out), notes
+
+
+def _points(g) -> list[tuple[float, float]]:
+    """The points of a crossing ``g``."""
+    return [q for p in getattr(g, "geoms", [g]) if not p.is_empty for q in p.coords]
+
+
 def _airside_near(classification, law, near):
     """The airside pavement (``law.tables.airside_stage_roles``: runway,
     taxiway, apron) within ``near`` -- what a road under a deck may run on
@@ -1016,12 +1094,10 @@ def carried_off(classification, decks, law) -> tuple[_t.Any, list[str]]:
     under a span are the trench's only, never a taxiway or apron cell over
     the floor (MEASURED KORD I-190: 12 / 7 pavement vertices inside the two
     spans' floor strips)."""
-    import dataclasses as _dc
-
     from ..law.tables import rolled_on_roles
     from .cell_knife import knife_cells
     from .deck_bridge import deck_polygon, walled_span_cuts
-    gen = [d for d in decks if is_generated(d)]
+    gen = [d for d in decks if is_carved(d)]
     from ..geom.deck_plan import wall_inset
     spans = [g for _oid, g in walled_span_cuts(decks, wall_inset(law))]
     if not (gen or spans) or classification is None:

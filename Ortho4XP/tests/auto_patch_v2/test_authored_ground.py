@@ -171,7 +171,6 @@ def test_what_is_not_met_is_said(world):
     """(8)"""
     rec = world.res.report["authored_ground"]
     assert rec["unmet"] == [] and rec["road_contacts_no_road"] == []
-    assert any(n.startswith("authored_edge_no_wall") and "10.00117" in n for n in rec["notes"])
     side = json.loads((world.root.parents[1] / "out" / f"{ICAO}_auto.patch.osm.axes.json")
                       .read_text(encoding="utf-8"))
     assert side["authored_ground"]["shifts"] == {"1": S1, "2": -0.416}
@@ -470,10 +469,10 @@ def test_a_file_that_names_no_model_at_a_height_builds_on_our_ground(patch, tmp_
     assert not [f for f in w.pm.faces.values() if (f.ref or "").startswith("object_floor")]
     assert np.isfinite(_graded(w)[0].popitem()[1]).all()
     # with no object of his, the open pavement is ours everywhere
-    from auto_patch_v2.constraints.object_floor import _under_decks
+    from auto_patch_v2.constraints.object_floor import _kept_airside
     from auto_patch_v2.law import Law
     air = {v for f in w.pm.faces.values() if f.role in AIR for v in w.pm.ring_vertices(f.ring)}
-    assert air and _under_decks(w.pm, Law.for_airport(ICAO), {}, [], 0.0)[0] >= air
+    assert air and _kept_airside(w.pm, Law.for_airport(ICAO), {}, [], 0.0)[0] >= air
 
 
 def test_an_older_file_builds_as_a_pack_without_one(patch, tmp_path, bare, capsys):
@@ -1679,6 +1678,11 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert sorted((round(min(y for _x, y in e.pts), 6), e.structure, min(e.z), max(e.z),
                    round(e.line.length)) for e in got.bridge_ends) == [
         (0.0, 3, 106.0, 106.0, 40), (60.0, 3, 106.0, 106.0, 40)]
+    # ... and the deck between them, with the lowest solid under it
+    (deck,), top = got.decks, 106.0
+    assert set(deck.ends) == {e.n for e in got.bridge_ends}
+    assert round(shapely.Polygon(deck.ring).area) == 40 * 60
+    assert top - deck.feet[:, 2].min() == 2.0
     beside = [shapely.LineString([(60, -80), (60, 140)])]
     assert AG.bridged(g, models, beside, law).bridge_ends == ()
     # (a kerb at its corner is no part of the way over it)

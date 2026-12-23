@@ -284,9 +284,8 @@ def attach_road_bridges(airport, law, notes: "list[str] | None" = None, objects=
     (:func:`_road_bridges`, on the pavement as loaded; ``objects`` /
     ``cache`` the pack read and ``mod_cache_root`` its DSF dumps, which
     refuse a bridge the pack draws itself, B1 (c)).  A second call is a
-    no-op; a pack that ships its authored ground takes none of ours."""
-    if getattr(airport, "road_bridges", ()) or \
-            getattr(airport, "authored_ground", None) is not None:
+    no-op."""
+    if getattr(airport, "road_bridges", ()):
         return airport
     bs, bnotes = _road_bridges(airport, law, objects, cache, mod_cache_root)
     if notes is not None:

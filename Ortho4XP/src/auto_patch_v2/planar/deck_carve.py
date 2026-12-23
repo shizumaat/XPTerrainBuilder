@@ -55,7 +55,7 @@ from ..geom.parts import densified_parts, polygon_parts_with_area
 from ..model.deck_bank import bank_past_m, deck_bank_slope
 from ..model.deck_carve import CARVE_REF, CarvePath, DeckCarve, floor_band
 from ..model.road_clearance import carriageway_width_m, design_clearance_m
-from ..model.structures import is_generated
+from ..model.structures import is_carved
 
 __all__ = ["deck_carve"]
 
@@ -205,7 +205,7 @@ def _reach_m(db, law, cap: float, rate: float) -> float:
     the top at ``cap``, its two vertical curves, a margin; at most
     ``[tunnel] max_ramp_length_m``."""
     tn = law.tables.structures.tunnel
-    depth = float(db.floor_min_m) + _DEPTH_MARGIN_M
+    depth = float(db.floor_min_m or db.depth_m) + _DEPTH_MARGIN_M
     run = depth / max(cap, 1e-6) + cap / max(rate, 1e-9) + _REACH_MARGIN_M
     return min(run, float(tn.max_ramp_length_m))
 
@@ -227,20 +227,31 @@ def _stretches(frame: PathFrame, line: LineString, decks, past: float
     return out
 
 
-def _terrain(frame: PathFrame, dem) -> tuple[tuple[float, float], ...]:
-    """``(s, z)`` of the surveyed ground every :data:`STEP_M` along the path."""
+def _terrain(frame: PathFrame, airport, decks) -> tuple[tuple, tuple]:
+    """``(terrain, his)`` of ``CarvePath``: the ground every :data:`STEP_M` along
+    the path, the author's where a pack ships its own (never under a bridge of
+    ``decks``, whose ground is the carve's), else the survey's."""
     n = max(2, int(frame.length / STEP_M) + 1)
-    out = []
+    dem, out, his = airport.dem, [], []
+    g = getattr(airport, "authored_ground", None)
+    own = [] if g is None else g.standing([frame.at(frame.length * k / (n - 1))[0]
+                                           for k in range(n)])
+    under = [Polygon(q) for d in decks if g is not None
+             for q in (d.ring, *getattr(d, "approach", ())) if len(q) >= 3]
     for k in range(n):
         s = frame.length * k / (n - 1)
         (x, y), _u = frame.at(s)
+        if own and own[k] and not any(q.contains(Point(x, y)) for q in under):
+            his.append((len(out), own[k][1]))
+            out.append((round(s, 3), round(own[k][0], 3)))
+            continue
         try:
             z = float(dem.z(x, y))
         except Exception:      # noqa: BLE001 -- off the DEM: no ground read here
             continue
         if z == z:
             out.append((round(s, 3), round(z, 3)))
-    return tuple(out)
+    return tuple(out), tuple(his)
 
 
 def _estimate_floor(db, terrain, s0: float, s1: float, clearance: float, law) -> float:
@@ -248,10 +259,12 @@ def _estimate_floor(db, terrain, s0: float, s1: float, clearance: float, law) ->
     from the solved top, ``constraints/deck_carve``): the deeper of the
     lidar road -- its lowest survey within ``[deck_gen] level_probe_m`` of
     the stretch, the road open past the bridge -- and the pre-solve top
-    less the slab and clearance."""
+    less the slab and clearance; under a deck on supports, their foot."""
     probe = float(law.tables.structures.deck_gen.level_probe_m)
     under = [z for s, z in terrain if s0 - probe <= s <= s1 + probe]
     slab = float(law.tables.structures.deck_gen.thickness_m)
+    if db.stated:
+        return float(db.deck_z) - db.depth_m
     design = float(db.deck_z) - slab - clearance
     return min([design] + under)
 
@@ -344,6 +357,9 @@ def _deck_paths(db, decks, airport, law, lines=None, tree=None, main=None) -> De
             _s, n = frame.project_signed([q[0] for q in pts], [q[1] for q in pts])
             w = carriageway_width_m(tg, law) / 2.0 + sh
             lo, hi = min(lo, float(n.min()) - w), max(hi, float(n.max()) + w)
+    if db.feet:
+        _s, n = frame.project_signed(*zip(*db.feet, strict=True))
+        lo, hi = min(lo, float(n.min())), max(hi, float(n.max()))
     cp = _path(way, kind, max(-lo, hi), clearance, cap, rate, path, decks, past, airport,
                span, (lo, hi))
     own = [(a, b) for a, b, oid in cp.stretches if oid == db.object_id]
@@ -429,11 +445,12 @@ def _past_every_deck(line: LineString, reach: float, lines, tree, decks, past: f
 def _path(way: str, kind: str, half: float, clearance: float, cap: float, rate: float,
           line: LineString, decks, past: float, airport, span=(), need=()) -> CarvePath:
     frame = PathFrame(list(line.coords))
+    terrain, his = _terrain(frame, airport, decks)
     return CarvePath(way, kind, round(half, 3), round(clearance, 3), cap, rate,
                      tuple((round(x, 3), round(y, 3)) for x, y in line.coords),
                      tuple(_stretches(frame, line, decks, past)),
-                     _terrain(frame, airport.dem),
-                     tuple(round(v, 3) for v in span), tuple(round(v, 3) for v in need))
+                     terrain, tuple(round(v, 3) for v in span),
+                     tuple(round(v, 3) for v in need), his)
 
 
 def _path_cells(p: CarvePath, decks_by_id, law, dem, owner: str = "") -> tuple:
@@ -757,7 +774,7 @@ def deck_carve(classification, decks, airport, law, tunnels=()
     from ..law.tables import role_side
     from .cell_knife import knife_cells
     from .deck_bridge import deck_polygon
-    gen = [d for d in decks if is_generated(d)]
+    gen = [d for d in decks if is_carved(d)]
     if not gen or classification is None or getattr(airport, "dem", None) is None:
         return classification, tuple(decks), []
     lines, tree = _road_lines(airport)
@@ -855,6 +872,6 @@ def deck_carve(classification, decks, airport, law, tunnels=()
                  f"along the deck ends' landings and {n_ring} along the rings, {n_dense} noded "
                  f"every {RING_NODE_M:g} m along "
                  f"the rings (owner 2026-11-19T23:07Z)")
-    out = tuple(_dc.replace(d, carve=carves.get(d.object_id)) if is_generated(d) else d
+    out = tuple(_dc.replace(d, carve=carves.get(d.object_id)) if is_carved(d) else d
                 for d in decks)
     return _dc.replace(classification, cells=tuple(cells)), out, notes

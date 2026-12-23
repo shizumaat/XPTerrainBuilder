@@ -788,7 +788,7 @@ def _met_ends(pack: _Pack, k: int, kept: _t.Callable, survey: _t.Callable,
     dsf, rows, _file, _lat, _lon, at = pack.rows[k]
     got = ends(dsf, rows, at, float(pack.size[k]))
     said, ours = [], []
-    for _low, xy, z in got:
+    for _low, xy, z, _ring in got:
         h = kept(xy)
         own = np.isfinite(h).mean() > 0.5
         h = (h if own else survey(xy)) - z

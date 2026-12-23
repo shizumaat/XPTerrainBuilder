@@ -32,7 +32,7 @@ import typing as _t
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from ..model.structures import is_generated
+from ..model.structures import is_carved
 
 __all__ = ["cut_decks", "ring_cut"]
 
@@ -45,7 +45,7 @@ def cut_decks(decks: _t.Sequence, tunnels: _t.Sequence) -> list:
     """The pack decks with a cut under them (module doc)."""
     under = {t.deck_bridge for t in tunnels if getattr(t, "deck_bridge", "")}
     objs = {o for t in tunnels for o in (getattr(t, "objects", ()) or ())}
-    return [d for d in decks if not is_generated(d)
+    return [d for d in decks if not is_carved(d)
             and (d.cut != "none" or d.object_id in under
                  or objs & ({d.object_id} | set(d.members)))]
 

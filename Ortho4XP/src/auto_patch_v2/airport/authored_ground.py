@@ -34,6 +34,7 @@ from ..geom.authored_ground import (
     NEAR_M,
     SLOPE,
     STEP_M,
+    Deck,
     DsfRows,
     Ground,
     Shape,
@@ -596,17 +597,24 @@ class Models:
 
     def points(self, dsf: str, row: int) -> np.ndarray:
         """The corners ``(east, north, up)`` of a row's solid faces."""
+        v, f = self.faces(dsf, row)
+        return v[np.unique(f)]
+
+    def faces(self, dsf: str, row: int, zero: "float | None" = None
+              ) -> tuple[np.ndarray, np.ndarray]:
+        """``(corners, triangles)`` of a row's solid faces as it is placed, its
+        model's zero at ``zero`` where that was found."""
         got = self._at(dsf, row)
         if got is None:
-            return np.zeros((0, 3))
+            return np.zeros((0, 3)), np.zeros((0, 3), int)
         obj, xy, heading, t = got
         v, f, _hard = self._files[obj]
-        v = v[np.unique(f)]
         base = 0.0 if t[0] == KIND_ON_GROUND else float(t[4])
         if t[0] != KIND_MSL:
             base += self.his(np.array([xy]))[0]
+        base = base if zero is None else zero
         e, n = place(xy, heading, v[:, 0], v[:, 2])
-        return np.c_[e, n, base + v[:, 1]]
+        return np.c_[e, n, base + v[:, 1]], f
 
     def plans(self, of: _t.Sequence[tuple[str, tuple[int, ...]]]) -> list:
         """Per ``(DSF, rows)`` the plan of the rows' solid faces, a wall's its
@@ -643,7 +651,7 @@ def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:
     """Of a model ``(DSF, rows, its place, its size)``: per end of the decks he
     made hard to drive on that a line of ``routes`` runs over from one side to
     another, ``(its lower side, points along the whole edge, the deck's heights
-    there over the model's zero)``."""
+    there over the model's zero, the deck's outline)``."""
     routes = shapely.MultiLineString(list(routes))
     shapely.prepare(routes)
 
@@ -653,7 +661,7 @@ def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:
     return ends
 
 
-def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.ndarray]]:
+def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.ndarray, tuple]]:
     """:func:`deck_ends` of the faces ``t`` (:meth:`Models.driven`)."""
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
@@ -682,7 +690,7 @@ def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.nda
         for e in sorted(ends) if len(ends) > 1 else ():
             xy = shapely.get_coordinates(shapely.segmentize(shapely.LineString(e), step))
             out.append(("left" if shapely.Polygon(ring).exterior.is_ccw else "right", xy,
-                        _driven_on(xy, _tops(t, xy, NEAR_M), met)))
+                        _driven_on(xy, _tops(t, xy, NEAR_M), met), tuple(map(tuple, ring[:-1]))))
     return out
 
 
@@ -696,17 +704,41 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Groun
     the survey or the pad under it took it (MEASURED KPHX: 0.6 to 5.4 m off
     three taxiway bridges).  Such a model is never one that follows the ground
     (:attr:`Ground.lying`), however little its deck rises over his (MEASURED
-    KDFW: 0.7 m, over walls 8.8 m deep; it was laid 6.3 m under its taxiway)."""
-    n, new, decks = max((s.n for s in ground.shapes), default=-1), [], set()
+    KDFW: 0.7 m, over walls 8.8 m deep; it was laid 6.3 m under its taxiway).
+    With them the decks between them and what stands under each
+    (:attr:`Ground.decks`): the ground under a bridge is cut to its supports."""
+    n, new, spans, decks = max((s.n for s in ground.shapes), default=-1), [], set(), []
     ends = deck_ends(models, routes, law)
     for k, p in enumerate(ground.placed):
-        for low, xy, z in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
-            decks.add(k)
+        met: dict[tuple, list[Shape]] = {}
+        for low, xy, z, ring in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
+            spans.add(k)
             n += 1
             new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
                              tuple((p.z + z).tolist()), low=low))
-    return _dc.replace(ground, bridge_ends=tuple(new), lying=tuple(
-        b for b in ground.lying if decks.isdisjoint(i for i, _at in b.frames)))
+            met.setdefault(ring, []).append(new[-1])
+        for ring, at in met.items():
+            a, b = max(itertools.combinations(at, 2),
+                       key=lambda q: q[0].line.centroid.distance(q[1].line.centroid))
+            decks.append(Deck((a.n, b.n), ring, _feet(
+                [models.faces(p.dsf, r, p.z) for r in p.rows], ring,
+                float(law.tables.structures.tunnel.object.wall_sample_m))))
+    return _dc.replace(ground, bridge_ends=tuple(new), decks=tuple(decks), lying=tuple(
+        b for b in ground.lying if spans.isdisjoint(i for i, _at in b.frames)))
+
+
+def _feet(faces, ring, step: float) -> np.ndarray:
+    """The lowest point of the edges of ``faces`` (:meth:`Models.faces`) in each
+    square of ``step`` under ``ring`` (its edge too: an end wall stands on it)."""
+    e = np.concatenate([v[f[:, [0, 1, 1, 2, 2, 0]]].reshape(-1, 2, 3) for v, f in faces])
+    n = np.ceil(np.hypot(*(e[:, 1] - e[:, 0])[:, :2].T) / step).astype(int) + 1
+    of = np.repeat(np.arange(len(e)), n + 1)
+    t = (np.arange(len(of)) - np.repeat(np.cumsum(n + 1) - n - 1, n + 1)) / n[of]
+    q = e[of, 0] + t[:, None] * (e[of, 1] - e[of, 0])
+    ring = shapely.Polygon(ring).buffer(NEAR_M)
+    q = q[shapely.contains_xy(ring, q[:, 0], q[:, 1])]
+    q = q[np.argsort(q[:, 2], kind="stable")]
+    return q[np.unique(np.floor(q[:, :2] / step), axis=0, return_index=True)[1]]
 
 
 def _driven_on(xy: np.ndarray, z: np.ndarray, met: np.ndarray) -> np.ndarray:

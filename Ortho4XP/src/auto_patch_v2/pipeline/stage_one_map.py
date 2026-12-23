@@ -567,8 +567,8 @@ def stage_one_classification(cl, full=None) -> tuple | None:
     cl_r = ribbon_free(cl_b if cl_b is not None else cl)
     cl0 = cl_r if cl_r is not None else cl_b
     if cl0 is None and full is not None:
-        from ..model.structures import is_generated
-        if any(is_generated(d) for d in getattr(full, "decks", ()) or ()):
+        from ..model.structures import is_carved
+        if any(is_carved(d) for d in getattr(full, "decks", ()) or ()):
             return (cl, None, None)
     return None if cl0 is None else (cl0, cl_b, cl_r)
 

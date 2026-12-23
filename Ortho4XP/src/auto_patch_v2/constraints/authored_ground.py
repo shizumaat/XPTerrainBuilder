@@ -748,7 +748,16 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
         k = mine(c.id)
         return c if k is None else _dc.replace(c, faces=tuple(_dc.replace(
             f, crest=tuple((x, y, z + of[k]) for x, y, z in f.crest)) for f in c.faces))
+
+    def carved(d):
+        def path(p):
+            by = {i: of.get(k, 0.0) for i, k in p.his}
+            return _dc.replace(p, his=(), terrain=tuple(
+                (s, z + by.get(i, 0.0)) for i, (s, z) in enumerate(p.terrain)))
+        return d if d.carve is None else _dc.replace(d, carve=_dc.replace(
+            d.carve, paths=tuple(map(path, d.carve.paths))))
     return _dc.replace(pm, authored_shift=dict(of),
+                       decks=tuple(map(carved, pm.decks)),
                        authored_ground=ground,
                        object_floors=tuple(floor(f) for f in pm.object_floors),
                        walled_cuts=tuple(cut(c) for c in pm.walled_cuts))

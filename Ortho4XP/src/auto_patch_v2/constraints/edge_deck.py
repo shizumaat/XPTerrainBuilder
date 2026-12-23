@@ -63,7 +63,7 @@ from ..law.tables import family
 from ..model.airport import Airport
 from ..model.constraints import Band, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
-from ..model.structures import DECK_GROUND_REF, deck_reach, is_generated
+from ..model.structures import DECK_GROUND_REF, deck_reach, is_carved
 from .deck_edge_weld import edge_vertices
 
 __all__ = ["edge_deck_rows", "release_governed", "deck_floor", "GEN", "RULING", "RIGID"]
@@ -205,13 +205,13 @@ def _deck_rows(planar: PlanarMap, law: Law, tunnels, air) -> list[Row]:
         # owner 2026-11-26T23:48Z: a road meeting airside welds to it unless
         # it enters a tunnel (its floor) -- roads are not skipped on the edge;
         # #2239 R4: and the deck's apron is flush over its run-on band
-        welded = {} if graded or all(is_generated(e.deck) for e in es) else edge_vertices(
+        welded = {} if graded or all(is_carved(e.deck) for e in es) else edge_vertices(
             planar, es, tol, _CUT_ROLES | _RUNWAY_FAMILY, seats_of[oid],
             apron=bank_past_m(law), keep=air_roles)
         rows.extend(_span_rows(planar, oid, es, under, air, ends, flush, sorted(pool), done,
                                _CUT_ROLES | roads, tops, _bank_slope(law, es), bank_past_m(law),
                                welded=frozenset(welded)))
-        if all(is_generated(e.deck) for e in es):
+        if all(is_carved(e.deck) for e in es):
             # RULINGS 2026-11-19s (1): a generated deck's end lines are stage
             # 1's no-bridge pavement, constants of stage 2 -- no station or
             # rigid row holds them (``constraints/deck_floor_follow``)
@@ -388,7 +388,7 @@ def _span_rows(planar: PlanarMap, oid: str, es, tunnels, air, ends, flush: float
     # raised the ground under the ring to the kerb and moved the taxiway
     # junction beside obj24549 0.65 m -- a pack deck keeps the nearest-edge
     # blend, its walls and the run-on as they were
-    gen = all(is_generated(e.deck) for e in es)
+    gen = all(is_carved(e.deck) for e in es)
     rim = _rim(es, ring_past, bank, _floors_near(planar, wide_g)) \
         if wide_g is not None and gen else _NO_RIM
     hulls = [MultiPoint(pts).convex_hull for t in tunnels if (pts := deck_reach(t)) is not None]

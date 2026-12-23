@@ -29,9 +29,9 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "ChannelRamp",
            "profile_z", "deck_z_on_faces", "deck_reach", "deck_floor_z", "DECK_GROUND_REF",
            "DECK_APRON_REF", "is_deck_apron_ref",
-           "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "is_generated",
+           "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
-           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_DECK", "UNDER_ROAD",
+           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
            "AUTHORED_CONTACT",
            "authored_floor_of"]
 
@@ -188,10 +188,8 @@ AUTHORED_MARK = "ag"
 #: and nothing else does (msfs-terrain-schema2 §3)
 AUTHORED_CONTACT = "authored_ground.contact meets the pavement (msfs-terrain-schema2 §3)"
 #: the kinds of its floors (``ObjectFloor.kind``): one pad or floor of it
-#: (``planar/object_floor_cells.authored_ground_cells``), and the ground
-#: under its deck where no floor of the file lies (a ceiling, never a fill)
+#: (``planar/object_floor_cells.authored_ground_cells``)
 AUTHORED = "authored"
-UNDER_DECK = "under_deck"
 #: ... and our ground under a road surface the pack draws, at its limit
 #: (``geom.authored_ground.Ground.limits``)
 UNDER_ROAD = "under_road"
@@ -664,6 +662,14 @@ class DeckBridge:
     #: object stage seats a wing at the mouth's zero plus the mouth's floor y
     #: (``airport/mouth_group``), so a reader of its walls reads it there
     wings: tuple = ()
+    #: where the supports of an AUTHOR's bridge stand (``planar/deck_generated.
+    #: author_decks``): the floor of its cut reaches every one
+    feet: tuple = ()
+
+    @property
+    def stated(self) -> bool:
+        """Its own supports state the ground under it."""
+        return not self.floor_min_m
 
     @property
     def depth_a(self) -> float:
@@ -1077,4 +1083,16 @@ GENERATED_WITNESS = "generated"
 def is_generated(db) -> bool:
     """A deck ``planar/deck_generated`` generated (no pack placement stands behind it)."""
     return getattr(db, "witness", "") == GENERATED_WITNESS
+
+
+#: ``DeckBridge.witness`` of a bridge the author of a pack's ground drew as a
+#: model (``geom/authored_ground.Ground.decks``)
+AUTHOR_WITNESS = "author"
+
+
+def is_carved(db) -> bool:
+    """A deck stage 1 solves its ends for as pavement and the carve then cuts
+    the ground under (``planar/deck_carve``): one of ours, or one of the author
+    of a pack's ground, whose two ends his model states."""
+    return getattr(db, "witness", "") in (GENERATED_WITNESS, AUTHOR_WITNESS)
 

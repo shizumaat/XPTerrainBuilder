@@ -156,10 +156,10 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     from shapely.prepared import prep
 
     from ..geom.walled_trench import deck_polygon
-    from ..model.structures import is_generated
+    from ..model.structures import is_carved
     rep: dict = {"decks": 0, "pins": 0, "max_drop_m": 0.0, "fixed": 0, "freed": 0,
                  "floor": {}, "top_low": {}, "ring_off": {}, "samples": {}}
-    decks = [d for d in getattr(pm, "decks", ()) or () if is_generated(d)]
+    decks = [d for d in getattr(pm, "decks", ()) or () if is_carved(d)]
     if not decks:
         return cs, _StageTwo(rep)
     from ..model.platform import stage_air_vertices
@@ -181,7 +181,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         tops[d.object_id] = {"o": list(patch.o), "u": list(patch.u), "w": list(patch.w),
                              **patch.as_record()}
         patches[d.object_id] = patch
-        target[d.object_id] = patch.low() - float(d.floor_min_m)
+        target[d.object_id] = patch.low() - float(d.floor_min_m or d.depth_m)
         rep["top_low"][d.object_id] = round(patch.low(), 3)
         rep["samples"][d.object_id] = [len(patch.a), len(patch.b), len(patch.s0), len(patch.s1)]
         near = prep(deck_polygon(d).buffer(_ON_RING_M))

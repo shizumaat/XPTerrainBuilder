@@ -105,23 +105,24 @@ def test_the_carve_fixes_unmapped_airside_and_frees_ground(monkeypatch):
         return types.SimpleNamespace(xy=(x, y), incident_faces=())
     # stage 1: the filled ring's corners and a crowned end line
     s1pm = types.SimpleNamespace(vertices={0: V(0, 0), 1: V(5, 0), 2: V(10, 0),
-                                           3: V(0, 20), 4: V(10, 20)})
+                                           3: V(0, 20), 4: V(10, 20), 5: V(30, 5)})
     stage1 = types.SimpleNamespace(pm=s1pm, solved={0: 100.0, 1: 100.2, 2: 100.0,
                                                     3: 101.0, 4: 101.0})
     # the full map: 10 an end-line station stage 1 lacks (airside), 11 the
-    # bank's crest on a side the join fixed (ground), 12 a floor vertex
+    # bank's crest on a side the join fixed (ground), 12 a floor vertex, 13 the
+    # road beside the bridge stage 1 carried as the pavement over it
     pm = types.SimpleNamespace(decks=(db,), vertices={10: V(2.5, 0.0), 11: V(0.0, 10.0),
-                                                      12: V(5.0, 10.0)}, faces={},
+                                                      12: V(5.0, 10.0), 13: V(30, 5)}, faces={},
                                structures=(types.SimpleNamespace(id="tn", deck_bridge="o4gen_t"),))
-    monkeypatch.setattr(platform, "stage_air_vertices", lambda _pm, _law: {10})
+    monkeypatch.setattr(platform, "stage_air_vertices", lambda m, _law: {10} if m is pm else {5})
     cs = ConstraintSet.from_rows([Pin(12, 99.0, Source("structures", DECK_FLOOR, ("tn",)))])
     from auto_patch_v2.law import Law
-    cs2, s2 = dff.floor_follow_rewrite(pm, cs, {11: 100.5}, stage1, law=Law.load())
+    cs2, s2 = dff.floor_follow_rewrite(pm, cs, {11: 100.5, 13: 100.0}, stage1, law=Law.load())
     assert s2.fixed == {10: pytest.approx(100.1)}
-    assert s2.free == frozenset({11})
+    assert s2.free == frozenset({11, 13})
     assert cs2.pins[0].z == pytest.approx(100.0 - 6.0)
     keys = s2.stage_two({"stage2_free": {7}})
-    assert keys["stage2_free"] == frozenset({7, 11})
+    assert keys["stage2_free"] == frozenset({7, 11, 13})
     assert set(keys["generated_tops"]["o4gen_t"]) == {"o", "u", "w", "a", "b", "s0", "s1"}
 
 

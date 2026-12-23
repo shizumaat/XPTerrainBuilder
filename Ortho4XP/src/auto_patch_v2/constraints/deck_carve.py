@@ -410,14 +410,10 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         return {}, rep
     bank = deck_bank_slope(law)
     from shapely.geometry import Polygon
-    from .gap_follow import reach_m
-    region = unary_union([unary_union([deck_polygon(d)] + [
+    own = prep(unary_union([unary_union([deck_polygon(d)] + [
         Polygon(q).buffer(0.0) for q in d.approach if len(q) >= 3]).buffer(
             bank_past_m(law), join_style="mitre")
-        for d in decks if getattr(d, "carve", None) is not None])
-    own = prep(region)
-    # (left free beside the deck, a road under it would meet the deck's edge)
-    beside = prep(region.buffer(reach_m(law, pad=True)))
+        for d in decks if getattr(d, "carve", None) is not None]))
     # a vertex farther off every path than its floor and the deepest bank
     # can reach is never the cut's
     reach = max(max(-b[0], b[1]) for _p, _f, _s, _z, b in profs) + 40.0
@@ -491,16 +487,12 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)
-        # (the cut's own wall, left free where nothing is cut, stood at any level:
-        # MEASURED KPHX, 5 m over the road beside taxiway R's bridge)
-        wall = bool(stands) and any(
-            getattr(pm.faces[f], "role", "") == "retaining_wall" for f in vx.incident_faces)
-        if stands and not (dug[i] or wall or beside.contains(pt)):
+        if stands and not inside and not dug[i]:
             continue
         if not inside and pack_tn is not None and pack_tn.contains(pt):
             continue            # a pack deck's own cut keeps its floor (19s (4))
         refs = [str(pm.faces[f].ref) for f in vx.incident_faces]
-        mine = inside or wall or (gen_tn is not None and gen_tn.contains(pt)) or any(
+        mine = inside or (gen_tn is not None and gen_tn.contains(pt)) or any(
             r.startswith(CARVE_REF + ":") for r in refs)
         # the trench's floor never lands; its banks past an end line do (they
         # ran out to the daylight line beyond it: KPHX o4gen_566de1cd, 1.9 m

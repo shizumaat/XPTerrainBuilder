@@ -176,7 +176,12 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     low = set(_CUT_ROLES) | (set(family(law, "road_cross_section").roles)
                              if law is not None else set())
     fixed: dict[int, float] = {}
-    free: set[int] = set()
+    # stage 1 ran without the bridges: ground beside one it carried as the pavement
+    # over it, and the full map does not, is under it (MEASURED KPHX: a road held at
+    # taxiway R's level 5 m over its ground)
+    over = {stage1.pm.vertices[v].xy for v in stage_air_vertices(stage1.pm, law)} \
+        if stage1 is not None and law is not None else set()
+    free = {v for v in levels if v not in air and pm.vertices[v].xy in over}
     tops: dict[str, dict] = {}
     patches: dict[str, CoonsPatch] = {}
     target: dict[str, float] = {}
@@ -223,7 +228,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     shadow = {"pins": cs.pins, "flats": cs.flats, "fixed": dict(fixed),
               "free": frozenset(free), "hold": _stage_two_airside(pm, law)} if cut else {}
     fixed.update(cut)
-    free.difference_update(cut)
+    free.difference_update(fixed)
     rep["fixed"], rep["freed"] = len(fixed), len(free)
     cs2 = _floor_pins(pm, cs, target, rep)
     if cut:

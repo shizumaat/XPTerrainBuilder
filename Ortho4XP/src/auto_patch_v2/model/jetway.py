@@ -80,6 +80,10 @@ class StripSet:
     movable: frozenset[int] = frozenset()
     fixed: _t.Mapping[int, str] = _dc.field(default_factory=dict)
     counts: _t.Mapping[str, _t.Any] = _dc.field(default_factory=dict)
+    #: apron vertex -> the level of the pad of ours it lies on, under models of
+    #: the author's (``constraints/object_floor``): the apron stands no higher
+    #: there than its own grade from the taxiways makes it
+    tops: _t.Mapping[int, float] = _dc.field(default_factory=dict)
 
     def __bool__(self) -> bool:
-        return bool(self.strips)
+        return bool(self.strips or self.tops)

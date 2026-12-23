@@ -496,3 +496,30 @@ def test_the_rider_reach_cap_is_12_m(law):
     assert cap == 12.0
     assert float(_PL(split_tol_m=0.02).rider_reach_max_m) == cap
     assert min(cap, max(0.5, 13.4)) >= 10.31
+
+
+@pytest.mark.parametrize(("deep", "left"), [(0.5, 0.0), (3.0, 0.9)])
+def test_the_apron_over_a_pad_of_ours_comes_down_and_the_taxiway_stays(law, deep, left):
+    """RULINGS 2026-12-21b (our ground never covers an object): the apron on a
+    pad under his models comes down to it at the apron's own grade from the
+    taxiway 140 m off, which keeps its level; what the grade leaves over the
+    pad is reported.  Another apron, not connected, stays."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.model.jetway import StripSet
+    from auto_patch_v2.solve.project_strip import project_strips
+    xy = {k: (20.0 * (k % 8), 20.0 * (k // 8)) for k in range(16)} | {
+        16: (150.0, 60.0), 17: (150.0, 90.0), 18: (190.0, 60.0)}
+    pm = N(vertices={v: N(xy=p) for v, p in xy.items()}, ring_vertices=lambda r: list(r),
+           faces={0: N(role="apron", ring=(*range(8), *range(15, 7, -1)), holes=()),
+                  1: N(role="apron", ring=(16, 17, 18), holes=())})
+    levels = dict.fromkeys(xy, 100.0)
+    fixed = {0: "taxi", 8: "taxi"}
+    rep = project_strips(pm, law, StripSet(
+        tops={7: 100.0 - deep, 15: 100.0 - deep}, fixed=fixed,
+        movable=frozenset(set(xy) - set(fixed))), levels, [100.0] * len(xy)).tops
+    assert {levels[v] for v in (0, 8, 16, 17, 18)} == {100.0}
+    assert levels[7] == levels[15] == pytest.approx(100.0 - deep + left)
+    assert rep["short_max_m"] == pytest.approx(left) and rep["over"] == 2
+    row = [levels[v] for v in range(8)]
+    assert np.abs(np.diff(row)).max() <= 0.015 * 20.0 + 1e-9

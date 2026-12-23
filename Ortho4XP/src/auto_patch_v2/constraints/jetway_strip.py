@@ -29,6 +29,7 @@ candidates arrive from the pipeline as a mapping, like ``Airport.clusters``.
 """
 from __future__ import annotations
 
+import dataclasses as _dc
 import typing as _t
 
 from shapely.geometry import LineString, Point, Polygon
@@ -43,6 +44,8 @@ from ..model.airport import Airport
 from ..model.constraints import ConstraintSet
 from ..model.jetway import JetwayStrip, RiderAnchor, StripSet
 from ..model.planar import PlanarMap, pad_base_ref
+from ..model.structures import AUTHORED_CONTACT
+from .object_floor import GEN as FLOOR_GEN
 from .precedence import view
 
 __all__ = ["strip_m", "strike_set", "jetway_strips", "rider_hosts"]
@@ -203,6 +206,42 @@ def _graded_faces(planar: PlanarMap) -> frozenset[str]:
 def jetway_strips(planar: PlanarMap, law: Law, airport: Airport | None,
                   cs: ConstraintSet | None,
                   candidates: _t.Mapping[str, tuple[float, str]]) -> StripSet:
+    """The airport's strips (:func:`_rider_strips`), and the apron on pads of
+    ours under models of the author's with the level it may not stand over
+    (``StripSet.tops``; our ground never covers an object, RULINGS
+    2026-12-21b): the vertices the pads' own one-sided rows hold up."""
+    got = _rider_strips(planar, law, airport, cs, candidates)
+    tops = {b.v: b.lo for b in (cs.bands if cs is not None else ())
+            if b.source.generator == FLOOR_GEN and b.source.ruling == AUTHORED_CONTACT
+            and b.lo is not None}
+    if not tops:
+        return got
+    if not got.strips:
+        movable, fixed = _movable(planar, law, airport, cs, _apron_vertices(planar, law), tops)
+        got = _dc.replace(got, movable=movable, fixed=fixed)
+    return _dc.replace(got, tops=tops, counts={**got.counts, "held_down": len(tops)})
+
+
+def _apron_vertices(planar: PlanarMap, law: Law) -> set[int]:
+    vw = view(planar, law)
+    return {v for f in vw.faces_of_role(("apron",))
+            for rg in [vw.rings[f.id], *vw.holes[f.id]] for v in rg}
+
+
+def _movable(planar: PlanarMap, law: Law, airport: Airport | None, cs: ConstraintSet | None,
+             apron_vs: set[int], own: _t.Container[int]) -> tuple[frozenset[int], dict[int, str]]:
+    """``(the apron a transition may move, vertex -> why it never moves)``;
+    ``own`` the vertices of the pads the strips stand at."""
+    taxi, _coupled, pad_of = _base_strike(planar, law, airport)
+    fixed: dict[int, str] = {v: "pad" for v in pad_of if v not in own}
+    fixed.update((p.v, "pin") for p in (cs.pins if cs is not None else ()))
+    fixed.update((v, "taxi") for v in taxi)
+    return frozenset(v for v in apron_vs if v not in fixed), fixed
+
+
+def _rider_strips(planar: PlanarMap, law: Law, airport: Airport | None,
+                  cs: ConstraintSet | None,
+                  candidates: _t.Mapping[str, tuple[float, str]]) -> StripSet:
     """§1: the airport's strips, one per CLUSTER pad carrying a rider
     edge (Q1 default (a): one level per pad).  A pad with no rider mints
     no strip; D = 0 disarms the whole law."""
@@ -269,10 +308,7 @@ def jetway_strips(planar: PlanarMap, law: Law, airport: Airport | None,
         if cid in own_of and planar.faces[f].ref not in graded:
             for rg in [vw.rings[f], *vw.holes[f]]:
                 own_of[cid].update(rg)
-    apron_vs: set[int] = set()
-    for f in vw.faces_of_role(("apron",)):
-        for rg in [vw.rings[f.id], *vw.holes[f.id]]:
-            apron_vs.update(rg)
+    apron_vs = _apron_vertices(planar, law)
     pins = {p.v for p in (cs.pins if cs is not None else ())}
     all_own = set().union(*own_of.values()) if own_of else set()
     taxi, coupled, pad_of = _base_strike(planar, law, airport)
@@ -349,15 +385,7 @@ def jetway_strips(planar: PlanarMap, law: Law, airport: Airport | None,
             rider_edges=tuple((a, b) for a, b, _n in edges_of[cid]),
             region=rings, vertices=tuple(vs), struck=tuple(struck_of[cid]),
             pad_vertices=tuple(sorted(own_of.get(cid, ())))))
-    fixed: dict[int, str] = {}
-    for v in pad_of:
-        if v not in all_own:
-            fixed[v] = "pad"
-    for v in pins:
-        fixed[v] = "pin"
-    for v in taxi:
-        fixed[v] = "taxi"
-    movable = frozenset(v for v in apron_vs if v not in fixed)
+    movable, fixed = _movable(planar, law, airport, cs, apron_vs, all_own)
     counts.update(status="ok", strips=len(strips), strips_disarmed_held=disarmed,
                   rider_edges=sum(len(e) for e in edges_of.values()),
                   strip_vertices=sum(len(s.vertices) for s in strips),

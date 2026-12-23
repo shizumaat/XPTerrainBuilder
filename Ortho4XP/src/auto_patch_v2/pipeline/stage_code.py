@@ -2974,7 +2974,8 @@ CODE_MODULES["jetway_strip"] = _mods("""
     airport.slab_faces airport.slab_plates airport.topology_cache constraints.apron
     constraints.ceiling constraints.cluster_pad constraints.contiguity
     constraints.end_lip constraints.geometry constraints.groundside
-    constraints.jetway_strip constraints.no_step constraints.pad_frontage_gs
+    constraints.jetway_strip constraints.no_step constraints.object_floor
+    constraints.pad_frontage_gs
     constraints.pad_relief constraints.pad_warning constraints.pads constraints.platform
     constraints.precedence constraints.roads constraints.route_work constraints.routes
     airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse

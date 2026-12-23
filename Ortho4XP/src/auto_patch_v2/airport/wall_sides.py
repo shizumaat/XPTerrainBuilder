@@ -270,7 +270,9 @@ class _Side:
     def __init__(self, face: LineString, st: np.ndarray, smear: float, reach: float) -> None:
         self.face, self.st, self.smear = face, st, smear
         self.at = shapely.get_coordinates(shapely.line_interpolate_point(face, st))
-        d = shapely.get_coordinates(shapely.line_interpolate_point(face, st + 0.01)) - self.at
+        lo = np.clip(st - 0.01, 0.0, face.length - 0.02)
+        d = np.diff([shapely.get_coordinates(shapely.line_interpolate_point(face, lo + t))
+                     for t in (0.0, 0.02)], axis=0)[0]
         self.out = np.c_[d[:, 1], -d[:, 0]] / np.hypot(*d.T)[:, None]
         self.rays = shapely.linestrings(np.stack([self.at + 0.05 * self.out,
                                                   self.at + reach * self.out], axis=1))
@@ -309,7 +311,8 @@ class _Side:
         r = r[np.argsort(self.st[r])]
         a = 0.0 if self.st[r[0]] < 2.5 else float(self.st[r[0]])
         b = float(self.st[r[-1]])
-        b = self.face.length if b > self.face.length - 2.5 else b
+        b = self.face.length if b > self.face.length - 2.5 or b - a < 1.0 else b
+        a = min(a, max(b - 1.0, 0.0))
         deep = np.maximum(np.where(np.isfinite(self.far), self.far, self.smear), self.past)[r]
         face = substring(self.face, a, b)
         rim = self.at[r] + deep[:, None] * self.out[r]
@@ -333,7 +336,8 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     at the foot, the ground up there goes to the wall's own top.  The HIGHER
     side is the upper one, whichever the airside is on.  The stretch HOLDS GROUND where the sides
     are more than ``level`` apart and that ground fills more of the face than
-    stands free over it; else it stands on level ground: no step, no cut.  One
+    stands free over it, or reaches over its top; else it stands on level
+    ground: no step, no cut.  One
     with more of it under level ground than over it is ``undecided`` (its height
     says a wall, no ground beside it does), and no wall stands where one
     pavement runs through (``crossed``).  A pad of ours that runs on under the
@@ -373,7 +377,8 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                 if abs(z[0] - z[1]) > level and (low.name[r] == "airside").all():
                     up.z = np.where(up.name == "", top, up.z)
                 hi, lo = float(np.median(up.z[r])), float(np.median(low.z[r]))
-                holds = not through[r[0]] and hi - lo > max(level, 0.5 * (top - lo))
+                holds = not through[r[0]] and hi - lo > level and 0.5 < (hi - lo) / max(
+                    top - lo, 1e-9) < 2.0
                 deep = 2.0 * lo > 2.0 * top - w.height_m
                 case = ("airside on top" if "airside" in up.name[r] else
                         "airside at the foot" if "airside" in low.name[r] else

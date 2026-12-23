@@ -40,6 +40,7 @@ import numpy as np
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from ..geom.trend import dem_many
 from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import design, role_side, snap_margin_m, storey_m
@@ -203,7 +204,7 @@ class OwnGround:
     law: Law
 
     def z_many(self, xs, ys) -> _t.Any:
-        z = np.asarray(self.airport.dem.z_many(xs, ys), dtype=float)
+        z = dem_many(self.airport.dem, xs, ys)
         his = getattr(self.airport, "authored_ground", None)
         if his is None:
             return z

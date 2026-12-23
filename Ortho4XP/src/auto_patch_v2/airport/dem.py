@@ -24,6 +24,7 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.trend import dem_many as dem_z_many
 from ..model.frame import Frame
 
 __all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey",
@@ -332,11 +333,3 @@ def dem_z_or_nan(dem, x: float, y: float) -> float:
         return float("nan")
 
 
-def dem_z_many(dem, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-    """The DEM altitude at every (xs[i], ys[i]): the sampler's own
-    vectorised z_many where it has one, a per-point walk where not."""
-    many = getattr(dem, "z_many", None)
-    if many is not None:
-        return np.asarray(many(xs, ys), dtype=float)
-    return np.asarray([dem.z(float(x), float(y)) for x, y in zip(xs, ys)],
-                      dtype=float)

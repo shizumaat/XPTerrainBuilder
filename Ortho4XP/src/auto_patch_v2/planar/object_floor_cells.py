@@ -53,13 +53,7 @@ from ..classify.roles import Cell
 from ..classify.rules import load_rules
 from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, on_triangles
 from ..geom.fixed_overlay import fixed_difference
-from ..geom.parts import (
-    areal_part,
-    densified_parts,
-    hole_free_parts,
-    line_parts,
-    polygon_parts_with_area,
-)
+from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..law.tables import is_rigid_role, road_terrain_cap, role_side, storey_m
 from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
@@ -301,7 +295,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     cl = _dc.replace(classification, cells=tuple(out),
                      cut_lines=tuple(lines_off(classification.cut_lines, knife)),
                      keepouts=(*classification.keepouts, *(
-                         tuple(p.exterior.coords)[:-1] for p in hole_free_parts(knife))))
+                         tuple(p.exterior.coords)[:-1] for p in _parts(knife))))
     if deriving():
         return cl, floors, ()
     walled, wall_notes = authored_cuts(airport, law, g, plans, floors)

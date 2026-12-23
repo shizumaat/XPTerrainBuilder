@@ -154,7 +154,7 @@ def is_enclosed(face: Polygon, evid: dict, near: list, ways: STRtree | None,
     along = face.boundary.intersection(unary_union(near).buffer(weld)).length + face.area / half
     if along < half:
         return False
-    inner = face.buffer(-float(rules.service.road_width_m))
+    inner = face.buffer(-float(rules.lot.narrow_road_width_m))
     road_m = 0.0 if ways is None else sum(
         lines[int(j)].intersection(inner).length for j in ways.query(inner))
     if road_m >= float(rules.service.min_run_m) and along < _ROUND * face.length:

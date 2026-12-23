@@ -5,6 +5,7 @@ the carve never fixes or frees an airside level it should not; the lip
 runs on the sides only.  Headless, synthetic."""
 from __future__ import annotations
 
+import dataclasses
 import math
 import types
 
@@ -96,7 +97,7 @@ def test_the_carve_fixes_unmapped_airside_and_frees_ground(monkeypatch):
     from auto_patch_v2.constraints.edge_floor import DECK_FLOOR
     from auto_patch_v2.model import platform
     from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
-    from auto_patch_v2.model.structures import GENERATED_WITNESS, DeckBridge
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS, GENERATED_WITNESS, DeckBridge
     ring = ((0.0, 0.0), (10.0, 0.0), (10.0, 20.0), (0.0, 20.0))
     db = DeckBridge("o4gen_t", "objects/o4_generated/deck_t.obj", (), ring,
                     ((0.0, 0.0), (10.0, 0.0)), ((0.0, 20.0), (10.0, 20.0)), 0.0, 0.0,
@@ -106,8 +107,10 @@ def test_the_carve_fixes_unmapped_airside_and_frees_ground(monkeypatch):
     # stage 1: the filled ring's corners and a crowned end line
     s1pm = types.SimpleNamespace(vertices={0: V(0, 0), 1: V(5, 0), 2: V(10, 0),
                                            3: V(0, 20), 4: V(10, 20), 5: V(30, 5)})
-    stage1 = types.SimpleNamespace(pm=s1pm, solved={0: 100.0, 1: 100.2, 2: 100.0,
-                                                    3: 101.0, 4: 101.0})
+    s1pm.faces = {0: types.SimpleNamespace(ring=(0, 1, 2, 4, 3), holes=(), role="apron")}
+    s1pm.ring_vertices = lambda ring: ring
+    stage1 = types.SimpleNamespace(pm=s1pm, cs=ConstraintSet(), solved={
+        0: 100.0, 1: 100.2, 2: 100.0, 3: 101.0, 4: 101.0})
     # the full map: 10 an end-line station stage 1 lacks (airside), 11 the
     # bank's crest on a side the join fixed (ground), 12 a floor vertex, 13 the
     # road beside the bridge stage 1 carried as the pavement over it
@@ -119,6 +122,10 @@ def test_the_carve_fixes_unmapped_airside_and_frees_ground(monkeypatch):
     from auto_patch_v2.law import Law
     cs2, s2 = dff.floor_follow_rewrite(pm, cs, {11: 100.5, 13: 100.0}, stage1, law=Law.load())
     assert s2.fixed == {10: pytest.approx(100.1)}
+    # an author's deck standing 5 m over it takes the airside's level too
+    pm.decks = (dataclasses.replace(db, witness=AUTHOR_WITNESS, datum=(105.0, 1)),)
+    assert dff.floor_follow_rewrite(pm, cs, {11: 100.5}, stage1,
+                                    law=Law.load())[1].fixed[10] == pytest.approx(100.1)
     assert s2.free == frozenset({11, 13})
     assert cs2.pins[0].z == pytest.approx(100.0 - 6.0)
     keys = s2.stage_two({"stage2_free": {7}})

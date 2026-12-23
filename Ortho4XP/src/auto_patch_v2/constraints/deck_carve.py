@@ -72,6 +72,10 @@ _ROAD_FLARE_M = 5.0
 #: a floor-edge vertex stands this far off its line at most (the planar
 #: build snaps a vertex to its identity lattice, ``law.tables.snap_margin_m``)
 _SNAP_M = 0.5
+#: the ground the cut minted, and the roles of the ground it owns: open
+#: ground and the bore the structure pass cut under the deck
+_MINTED = (CARVE_REF + ":", "deck_skirt:")
+_CUT_GROUND = frozenset({"graded_strip", "retaining_wall", "tunnel_ramp", "tunnel_trench"})
 
 
 def _path_stations(p) -> tuple[np.ndarray, np.ndarray]:
@@ -389,13 +393,14 @@ def _road_flat(ends, xy, landing: float, side: float = _SNAP_M) -> "float | None
 def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[int],
                  values: _t.Mapping[int, float], fixed: _t.Mapping[int, float], law,
                  roads: _t.Sequence[_t.Mapping] = (),
-                 stands: _t.Mapping[int, float] = {}) -> tuple[dict[int, float], dict]:
+                 stands: _t.AbstractSet[int] = frozenset()) -> tuple[dict[int, float], dict]:
     """``({vertex: level}, report)``: the cut's stage-2 constants (module
     doc).  ``tops``: each generated deck's top (``geom/coons_patch``);
     ``air``: the airside vertices; ``values``: their stage-2 levels (and
     the join's); ``fixed``: the vertices already fixed (never re-levelled);
-    ``stands``: the level of the ground a pack ships, at its vertices, the ground
-    the cut is made in where the survey is not; beside it a ramp that has met
+    ``stands``: the vertices the author of a pack states a level for, never the
+    cut's (MEASURED KPHX: his ramp from the road up to the apron, 2.5 m down on
+    the floor of the taxiway bridge beside it); beside them a ramp that has met
     the ground of its way is over, and the way joins his ground by its grade
     (MEASURED KPHX taxiway R: its floor, run on 60 m, raised the roads there
     2.8 m over the ground they join)."""
@@ -417,7 +422,8 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     # a vertex farther off every path than its floor and the deepest bank
     # can reach is never the cut's
     reach = max(max(-b[0], b[1]) for _p, _f, _s, _z, b in profs) + 40.0
-    vids = [v for v in pm.vertices if v not in air and v not in fixed]
+    # ... and one the author of the pack's ground states keeps his level
+    vids = [v for v in pm.vertices if v not in air and v not in fixed and v not in stands]
     # a ROAD's own vertex near a path's floor takes the floor, never the
     # bank (lane lcross21, KJFK ``o4gen_e74205d8``: the ribbon of ``-41758``
     # flaring off ``-6514`` 1.5 m past the floor band stood 1.2 m over it,
@@ -482,25 +488,31 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         v = vids[int(i)]
         vx = pm.vertices[v]
         pt = Point(vx.xy)
-        g = stands.get(v, float(vx.dem_z) if vx.dem_z is not None else math.inf)
-        if floor_v[i] and v not in stands:
+        g = float(vx.dem_z) if vx.dem_z is not None else math.inf
+        bore = gen_tn is not None and gen_tn.contains(pt)
+        if strict[i] or bore:
+            # (a road beside the band keeps its own ground: MEASURED KDFW, one 6 m
+            # under the way it flares off raised to that way's level)
             g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)
-        if stands and not inside and not dug[i]:
-            continue
-        ring_of = next((r for r in rings if r[0].contains(pt)), None)
-        if stands and ring_of is None and any(
-                not 0.0 <= s_ <= 1.0 and 0.0 <= t_ <= 1.0
-                for s_, t_ in (r[1].st(*vx.xy) for r in rings)):
-            # straight past an end is what the deck lands on, also where the road
-            # under it runs askew (MEASURED KDFW 06: his pads there cut 6 m)
-            continue
         if not inside and pack_tn is not None and pack_tn.contains(pt):
             continue            # a pack deck's own cut keeps its floor (19s (4))
         refs = [str(pm.faces[f].ref) for f in vx.incident_faces]
-        mine = inside or (gen_tn is not None and gen_tn.contains(pt)) or any(
-            r.startswith(CARVE_REF + ":") for r in refs)
+        mine = inside or bore or any(r.startswith(_MINTED) for r in refs)
+        ring_of = next((r for r in rings if r[0].contains(pt)), None)
+        # straight past an end is what the deck lands on, also where the road
+        # under it runs askew (MEASURED KDFW 06: his pads there cut 6 m)
+        if stands and ((not inside and not dug[i]) or (ring_of is None and any(
+                not 0.0 <= s_ <= 1.0 and 0.0 <= t_ <= 1.0
+                for s_, t_ in (r[1].st(*vx.xy) for r in rings)))):
+            if not mine or any(pm.faces[f].role not in _CUT_GROUND
+                                              for f in vx.incident_faces):
+                continue        # the ground the pack ships, its pavement and roads
+            # the cut's own ground there is the survey's: left out it had no
+            # level at all (MEASURED KDFW: banks 22 m under it, and the bore's
+            # old floor 5 m under the author's in the road beside it)
+            cut = g
         # the trench's floor never lands; its banks past an end line do (they
         # ran out to the daylight line beyond it: KPHX o4gen_566de1cd, 1.9 m
         # under its end 0.6 m past it)

@@ -309,13 +309,9 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     locked.update(levels)
     if stage1 is not None:
         # ... and one the full map alone carries lies on stage 1's surface
-        from ..geom.triangulate import surface_at
-        z1 = np.full(len(stage1.pm.vertices), np.nan)
-        for v, z in (*((p.v, p.z) for p in s1_cs.pins), *stage1.solved.items()):
-            z1[v] = z
+        from ..geom.triangulate import stage_surface
         new = sorted(air - set(locked) - {j for v in drop if (j := to(v)) is not None})
-        on = surface_at(stage1.pm, z1, *np.reshape(
-            [planar.vertices[v].xy for v in new], (-1, 2)).T)[0]
+        on = stage_surface(stage1, [planar.vertices[v].xy for v in new])
         locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)
     fixed2, free2, follow2 = dict(locked), frozenset(), frozenset()
     if stage2_rewrite is not None:

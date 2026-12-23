@@ -118,9 +118,10 @@ def test_a_bridge_he_fixed_in_the_ground_meets_it_at_its_ends(tmp_path):
         rows = {q.index: q.elevation for q in row_seats(entry, NAME, text)}
         assert rows[0] == rows[1] == pytest.approx(p.z + 0.5) and rows[2] == 100.5
         return p.how, p.z
-    assert at(82.0) == ("its ends", 89.0)
+    # (the taxiway comes down from 97 m, 6 m of bank away, at its 1.5 %)
+    assert at(82.0) == ("its ends", 88.91)
     assert at(82.0, (2, 60.0, 99.0)) == ("its ends", 91.0)
-    assert at(82.0, drawn=((2, 60.0, 99.0),)) == ("its ends", 89.0)
+    assert at(82.0, drawn=((2, 60.0, 99.0),)) == ("its ends", 88.91)
     assert at(84.0) == ("fixed", 84.0)
 
 

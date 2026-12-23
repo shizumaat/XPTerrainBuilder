@@ -23,7 +23,7 @@ import shapely.affinity
 from shapely.ops import unary_union
 
 from ..airport.road_ways import ribbon_half_width_m, road_ways
-from ..airport.wall_sides import SideGround, far_side_cut, sides_on_ground
+from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
 from ..geom.authored_ground import Shape
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
@@ -43,8 +43,8 @@ _LAP_M = 15.0
 
 def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     """``g`` with the stretches of its walls that hold ground (``Ground.retaining``)
-    and its pads of ours ended at them: a pad stays on its own side of a wall
-    (``wall_sides.far_side_cut``).  Each stretch is counted by its case, and the
+    and its pads of ours ended at them: a pad stays on the side of a wall whose
+    level is the nearer to its own.  Each stretch is counted by its case, and the
     ones nothing beside them decides are listed by place."""
     own = unary_union([s.polygon for s in g.ground()])
     road = unary_union([ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport, law)]
@@ -66,7 +66,11 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
         f"{case} {m:.0f} m" for case, m in sorted(total.items())))
     n, out, added = max(s.n for s in g.shapes), [], set(g.added)
     for s in g.shapes:
-        cut = far_side_cut(s.polygon, walls) if s.n in g.added else s.polygon
+        z = np.mean(s.z)
+        cut = s.polygon if s.n not in g.added else s.polygon.difference(unary_union(
+            [shapely.union(w.poly, w.lower if abs(z - np.mean([t[1] for t in w.top_profile]))
+                           < abs(z - np.mean([t[1] for t in w.foot_profile])) else w.upper)
+             for w in walls]))
         if cut.area > s.polygon.area - 1e-6:
             out.append(s)
             continue

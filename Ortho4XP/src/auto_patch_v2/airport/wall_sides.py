@@ -276,11 +276,13 @@ class _Side:
                                                   self.at + reach * self.out], axis=1))
         self.far, self.z = np.full(len(st), np.inf), np.full(len(st), np.nan)
         self.name = np.full(len(st), "", object)
+        #: how far a pad of the OTHER side's runs on behind this face
+        self.past = np.zeros(len(st))
 
-    def run_out(self, plan) -> float:
-        """How far ``plan`` runs on out of the face (the median; ``inf``: past reach)."""
+    def run_out(self, plan) -> np.ndarray:
+        """How far ``plan`` runs on out of the face at each station."""
         off = shapely.distance(shapely.points(self.at), shapely.difference(self.rays, plan))
-        return float(np.median(np.where(np.isnan(off), np.inf, off)))
+        return np.where(np.isnan(off), shapely.length(self.rays), off)
 
     def read(self, ground: _t.Iterable[SideGround], dem) -> "_Side":
         from .dem import dem_z_many
@@ -308,7 +310,7 @@ class _Side:
         a = 0.0 if self.st[r[0]] < 2.5 else float(self.st[r[0]])
         b = float(self.st[r[-1]])
         b = self.face.length if b > self.face.length - 2.5 else b
-        deep = np.where(np.isfinite(self.far), self.far, self.smear)[r]
+        deep = np.maximum(np.where(np.isfinite(self.far), self.far, self.smear), self.past)[r]
         face = substring(self.face, a, b)
         rim = self.at[r] + deep[:, None] * self.out[r]
         ends = [shapely.get_coordinates(face.interpolate(t))[0] + deep[i] * self.out[r[i]]
@@ -360,8 +362,9 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                         g.polygon, shapely.points(q.at), 0.05) for q in sides))
                 elif g.own and g.polygon.intersects(piece):
                     run = [q.run_out(g.polygon) for q in sides]
-                    if run[0] != run[1]:
-                        here[int(run[1] < run[0])].remove(g)
+                    k = int(np.median(run[1]) < np.median(run[0]))
+                    here[k].remove(g)
+                    sides[k].past = np.maximum(sides[k].past, run[k])
             for q, gs in zip(sides, here, strict=True):
                 q.read(gs, dem)
             for r in np.split(np.arange(len(st)), np.flatnonzero(np.diff(through)) + 1):

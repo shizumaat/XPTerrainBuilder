@@ -156,12 +156,20 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     pavement are held within its cap over the straight line between them as
     well (no metres: the law's alone, no grade to lessen), two of one structure
     where they stand further apart than that; and the end of a bridge and his
-    own ground along it are one place."""
-    from .routes import route_neighbours, routes
+    own ground along it are one place.  A hop to a centreline that leaves the
+    pavement is no way (MEASURED KDFW: 8,820 of 33,041, one from an apron in a
+    cut across a lot to the taxiway 4 m over it)."""
+    from .routes import LATERAL, route_neighbours, routes
     from .taxi_trend import taxi_chains
     from .water_deck import anchors
     g = routes(ref, law, airport)
     plan, cap = _pavement(ref, law)
+    xy = np.array([ref.vertices[v].xy for v in range(g.n_planar)] + g.foot_xy.tolist())
+    on = (g.kind != LATERAL) | shapely.covers(plan, shapely.linestrings(
+        np.stack([xy[g.a], xy[g.b]], axis=1)))
+    g = _dc.replace(g, **{f: getattr(g, f)[on] for f in ("a", "b", "length", "cap", "kind",
+                                                       "face") if len(getattr(g, f)) == len(on)},
+                    nodes=g.nodes & {*g.a[on].tolist(), *g.b[on].tolist()})
     hop = _hop(ref, g, plan, cap)
     shape = {s.n: s for s in ref.authored_ground.of("contact")}
     rank = _evidence(ref.authored_ground)
@@ -363,10 +371,12 @@ class _Lp:
     def least(self, cols: np.ndarray, w=1.0) -> tuple[float, np.ndarray]:
         cost = np.zeros(self.n)
         cost[cols] = w
+        unit = cost.max() or 1.0            # (a plan's m2 against 1: MEASURED KDFW, no optimum)
+        cost /= unit
         self.h.changeColsCost(self.n, np.arange(self.n, dtype=np.int32), cost)
         self.h.run()
         if self.h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
-            self.h.clearSolver()        # (from the last aim's basis: MEASURED KDFW)
+            self.h.clearSolver()            # (from the last aim's basis: MEASURED KDFW)
             self.h.run()
         if self.h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
             raise RuntimeError("authored ground: the shift program ended "
@@ -374,7 +384,7 @@ class _Lp:
         x = np.asarray(self.h.getSolution().col_value, float)
         got = float(cost @ x)
         self.at_most([(np.arange(self.n)[None], cost[None])], [got + 1e-7 * (1.0 + abs(got))])
-        return got, x
+        return got * unit, x
 
 
 class _Heights:

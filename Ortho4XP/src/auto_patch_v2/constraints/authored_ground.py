@@ -252,6 +252,8 @@ def _beside(g: Ground) -> dict[int, int]:
 
 #: a height the programs read as none (m, their own arithmetic)
 _MET = 1e-5
+#: what decides between two answers of one cost (their own arithmetic)
+_TIE = 1e-3
 
 
 class _Lp:
@@ -395,7 +397,9 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
     given = np.concatenate(gives, axis=None)
     w = np.tile(net.w, len(given) // len(net.w))[given >= 0]
     given = given[given >= 0]
-    lp.least(np.r_[off, given], np.r_[net.w, w])
+    # (of equals the point stays on its structure: a tilt that brings one point of a
+    # structure no nearer the survey than it takes another off it is none)
+    lp.least(np.r_[off, given], np.r_[net.w, w * (1.0 + _TIE)])
     lp.least(given, w)
     q = lp.cols(len(net.i), 0.0)
     h.within(np.zeros(len(net.i)), gives, [(q, -1.0)])
@@ -648,18 +652,21 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
     """``pm`` with every authored height moved by its structure's shift
     (module doc), the undersides our ground stays under (``Shape.derived``)
     with their area's: a reader of those adds none.  A contact that was corrected
-    (:attr:`Ground.corrected`) is at its corrected height."""
-    def corrected(s):
-        z = np.array(s.z, float)
-        for k, was in pm.authored_ground.corrected:
-            if k == s.structure and s.kind == "contact" and s.meets == "airside":
-                line, d = shapely.LineString([q[:2] for q in was]), [q[2] for q in was]
-                on = shapely.dwithin(line, shapely.points(s.pts), NEAR_M)
-                z += on * np.interp(_along(line, s.pts), _along(line, line.coords), d)
-        return _dc.replace(s, z=tuple(z.tolist()))
+    (:attr:`Ground.corrected`) is at its corrected height, and his floor's edge there
+    with it: the floor slopes from it to his own level."""
+    def off(k: int, xy: np.ndarray) -> np.ndarray:
+        d = np.zeros(len(xy))
+        for of_k, was in pm.authored_ground.corrected:
+            if of_k == k:
+                line = shapely.LineString([q[:2] for q in was])
+                by = np.interp(_along(line, xy), _along(line, line.coords), [q[2] for q in was])
+                d = np.where((d == 0.0) & shapely.dwithin(line, shapely.points(xy), NEAR_M), by, d)
+        return d
 
     def low(s):
-        s, d = corrected(s), of.get(s.structure, 0.0)
+        if s.kind == "contact" and s.meets == "airside":
+            return _dc.replace(s, z=tuple((np.array(s.z) + off(s.structure, s.pts)).tolist()))
+        d = of.get(s.structure, 0.0)
         return _dc.replace(s, z=tuple(z + d for z in s.z), z2=tuple(
             z + d for z in s.z2)) if s.derived else s
     ground = _dc.replace(pm.authored_ground, shapes=tuple(map(low, pm.authored_ground.shapes)))
@@ -673,7 +680,9 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
         k = mine(f.id)
         if k is None:
             return f
-        return _dc.replace(f, faces=f.faces + [0.0, 0.0, of[k]], floor_z=f.floor_z + of[k])
+        faces = f.faces + [0.0, 0.0, of[k]]
+        faces[..., 2] += off(k, faces[..., :2].reshape(-1, 2)).reshape(faces.shape[:-1])
+        return _dc.replace(f, faces=faces, floor_z=f.floor_z + of[k])
 
     def cut(c):
         k = mine(c.id)

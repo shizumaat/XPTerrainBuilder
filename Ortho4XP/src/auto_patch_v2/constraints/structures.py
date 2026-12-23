@@ -378,7 +378,7 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                               "over the well's length (2026-09-08b/c Law A; 2026-10-07e)", inputs)
             src_mouth = Source(GEN, "cutout.door: the well floor = the sill plate "
                               "(2026-09-08b/c Law A)", inputs)
-            src_wall = Source(GEN, "cutout.door rim = ground (at the ground by station inside the "
+            src_wall = Source(GEN, "cutout.door rim = ground (by station inside the "
                               "well's walls (2026-09-08a; 2026-09-08b/c Law A)", inputs)
         elif tn.source == WALL_CORRIDOR_SOURCE:
             # THE WALL CORRIDOR (RULINGS 2026-09-08m/08n Law C): inside the
@@ -391,21 +391,22 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
             src_ramp = Source(GEN, "cutout.wall_corridor: the ramp's own grade — the wall "
                               "bottom's depth over the walls' length (2026-09-08m Law C; "
                               "2026-10-07e)", inputs)
-            src_wall = Source(GEN, "cutout.wall_corridor rim = ground (at the ground by station inside "
+            src_wall = Source(GEN, "cutout.wall_corridor rim = ground (by station inside "
                               "the walls (2026-09-08a; 2026-09-08m Law C)", inputs)
         elif tn.source == "sunken_road":
             # THE SUNKEN ROAD (Law B): every station at the plate's own y
             inputs = (tn.id, *(f"obj:{o}" for o in tn.objects), tn.resource)
             src_mouth = Source(GEN, "cutout.sunken_road: the cut at max_depth_m — the plate's "
                               "floor there (2026-09-08b/c Law B)", inputs)
-            src_wall = Source(GEN, "cutout.sunken_road rim = ground (at the ground by station inside "
+            src_wall = Source(GEN, "cutout.sunken_road rim = ground (by station inside "
                               "the walls (2026-09-08a; 2026-09-08b/c Law B)", inputs)
             src_profile = Source(GEN, "cutout.sunken_road: the floor = the plate's own y per "
                                  "station (2026-09-08b/c Law B)", inputs)
         # ── the rim: the ground by station (the void's exterior ring) ──
         # (12-23: under a bridge the pack's author drew, its ends are his: none)
         path = LineString(tn.wall_path) if len(tn.wall_path) >= 2 and not any(
-            d.id == tn.deck_bridge and d.datum for d in planar.decks) else None
+            d.object_id == tn.deck_bridge and d.datum
+            for d in planar.decks or ()) else None
         cap_reps: list[int] = []
         if path is not None:
             wall_vs = sorted({v for f in walls.get(tn.id, ())

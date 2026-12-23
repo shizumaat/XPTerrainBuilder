@@ -35,10 +35,10 @@ import typing as _t
 
 from ..classify.car_lot import car_anchors, cut_car_lots
 from ..constraints.car_lot_follow import car_lot_follow_rows
-from ..constraints.deck_floor_follow import GEN as BRIDGE_GEN
 from ..law import Law
 from ..model.constraints import ConstraintSet, Pin
 from ..model.planar import is_car_lot_ref
+from ..model.structures import BRIDGE_GEN
 from .stage_one_map import (
     late_constraints,
     late_fixed,

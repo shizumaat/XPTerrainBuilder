@@ -439,7 +439,8 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
         #
         # "CARRIES NO COLUMN" IS THE TEST (lane ``v2settle``, spec §20a): a
         # row whose every foot is a ``Pin`` once entered the hard set
-        # carrying nothing the solve can move.  MEASURED at HECA (staged, capture off b1b7704c): 142 of
+        # carrying nothing the solve can move.
+        # MEASURED at HECA (staged, capture off b1b7704c): 142 of
         # stage 1's 161,780 hard rows carry no column at all, 9 of them
         # violated — INCLUDING THE WORST ROW OF THE WHOLE AIRSIDE SET
         # (0.1794 m, ``roads.groundside_road ramp ceiling`` on a pinned

@@ -7,12 +7,12 @@ The airside contacts of every structure -- the ANCHORS of the airside solve --
 and the runways they are reached from stand on the route graph; between two of
 them the law grants a height difference (the route's budget).  One linear program
 over all structures together (:func:`_lean`): the least height no shift can meet
-within law, on the anchor with the least evidence behind it (``authored_anchor_wrong``:
-one no legal grade reaches is a wrong anchor, owner RULINGS 2026-12-23e),
-then the least largest grade, then the shifts nearest the terrain's own fit
-("better match the real terrain in a way that allows legal taxiway grading"),
-and of what is left the least total deviation.  A structure no route reaches
-takes the terrain fit.
+within law of what holds one structure by itself, then every anchor as near the
+survey where it touches the pavement as the law lets it ("better match the real
+terrain in a way that allows legal taxiway grading"): of two that cannot both be
+met the one farther from the survey is wrong, stands at the nearest legal height and
+is named (``authored_anchor_wrong``, owner RULINGS 2026-12-23e, 2026-12-23n).  A
+structure no route reaches takes the terrain fit.
 
 THE FILE RANKS ABOVE THE THRESHOLD HEIGHTS (owner RULINGS 2026-12-20a):
 where no shift gives a legal route with the thresholds where they stand,
@@ -51,9 +51,6 @@ __all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "record", "said"
 #: the contacts and the runway points a contact is paired with (the nearest by
 #: route): a farther one is bounded through these
 _NEAREST = 8
-#: contacts this near stand beside each other (m); also the first reach of
-#: :func:`_hop`'s search, which widens until it finds one
-_HOP_M = 50.0
 #: the step the survey is read at outside the end of a bridge (m)
 _END_STEP_M = 2.0
 #: ``RunwayEnd.pin_source`` of an end the file's contacts moved
@@ -120,7 +117,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
     level = _profile(ref, law, airport)
-    net, runway, routed, no_route = _net(ref, law, airport, level, aside)
+    net, runway, met, routed = _net(ref, law, airport, level, aside)
     t1 = time.perf_counter()
     z = np.array([level[v] for v in runway], float)
     of, slack, grade, off = _lean(net, z, terrain, g)
@@ -134,13 +131,20 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     alone = tuple(k for k in g.moving() if k not in of)
     of = {k: round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
     return Shifts(of, terrain, alone, ends, moves, {
-        "points": routed, "pairs": len(net.i), "no_route": no_route,
+        "points": routed, "pairs": len(net.i), "no_route": len(met) - routed,
         "grade": grade, "slack_m": slack,
         "wrong": [(int(net.k[p]), *map(float, net.xy[p]), round(float(off[p]), 3), round(
                        float(net.a[p] + of[int(net.k[p])] + off[p]), 2), round(float(
                            net.t[p] - of[int(net.k[p])]), 2))
                   for n in np.unique(net.n[np.abs(off) > STEP_M])
                   for p in [max(np.flatnonzero(net.n == n), key=lambda p: abs(off[p]))]],
+        "corrected": tuple((met[n].structure, tuple(
+            (*(round(float(v), 3) for v in q), round(float(d), 3)) for q, d in zip(
+                met[n].pts, np.interp(_along(met[n].line, met[n].pts), at[order],
+                                      off[p][order]), strict=True)))
+            for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])
+            for p in [np.flatnonzero(net.n == n)]
+            for at in [_along(met[n].line, net.xy[p])] for order in [np.argsort(at)]),
         "as_delivered": kept, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
                    [round(float(v), 2) for v in sorted(z)],
@@ -148,9 +152,10 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
 
 
 def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, float],
-         aside: _t.Container[int]) -> tuple[_Net, list[int], int, int]:
-    """The contacts' routes, the runway vertices they end at, how many contacts
-    are on a route and how many reach neither a runway nor another contact.  The
+         aside: _t.Container[int]) -> tuple[_Net, list[int], list, int]:
+    """The contacts' routes, the runway vertices they end at, the contacts and how
+    many of them are on a route: the others reach neither a runway nor another
+    contact.  The
     height the law grants between two contacts, or one and a runway (``level``: the
     runways' target profiles), is the least over every way across the pavement's own
     hard rows (:func:`_pavement`; ``routes.reach_anchored`` from each contact's
@@ -216,7 +221,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     p = np.array(pts, float).reshape(-1, 8)
     q = np.array(list(rows), int).reshape(-1, 3)
     return (_Net(p[:, 0].astype(int), p[:, 1], p[:, 2].astype(int), p[:, 3:5], *p[:, 5:].T,
-                 *q.T, np.array(list(rows.values()))), list(index), routed, len(met) - routed)
+                 *q.T, np.array(list(rows.values()))), list(index), [s for s, _t in met], routed)
 
 
 def _pavement(ref: PlanarMap, law: Law, airport: Airport):
@@ -634,12 +639,27 @@ def _middle(d: np.ndarray) -> tuple[float, float]:
         0.0, math.inf)
 
 
+def _along(line, xy) -> np.ndarray:
+    """How far along ``line`` each of ``xy`` lies (m)."""
+    return shapely.line_locate_point(line, shapely.points(np.asarray(xy, float)))
+
+
 def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
     """``pm`` with every authored height moved by its structure's shift
     (module doc), the undersides our ground stays under (``Shape.derived``)
-    with their area's: a reader of those adds none."""
+    with their area's: a reader of those adds none.  A contact that was corrected
+    (:attr:`Ground.corrected`) is at its corrected height."""
+    def corrected(s):
+        z = np.array(s.z, float)
+        for k, was in pm.authored_ground.corrected:
+            if k == s.structure and s.kind == "contact" and s.meets == "airside":
+                line, d = shapely.LineString([q[:2] for q in was]), [q[2] for q in was]
+                on = shapely.dwithin(line, shapely.points(s.pts), NEAR_M)
+                z += on * np.interp(_along(line, s.pts), _along(line, line.coords), d)
+        return _dc.replace(s, z=tuple(z.tolist()))
+
     def low(s):
-        d = of.get(s.structure, 0.0)
+        s, d = corrected(s), of.get(s.structure, 0.0)
         return _dc.replace(s, z=tuple(z + d for z in s.z), z2=tuple(
             z + d for z in s.z2)) if s.derived else s
     ground = _dc.replace(pm.authored_ground, shapes=tuple(map(low, pm.authored_ground.shapes)))

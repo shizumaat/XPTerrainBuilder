@@ -11956,3 +11956,9 @@ RULE. A taxiway's edge follows the ground's own sideways fall, never steeper tha
 Owner, 2026-12-23T18:20Z, on the three anchor rules put to him at 18:14Z: "Your 3 rules are confirmed." And: "The classification and "reading" of the airport models and layout is the critical piece, our solve has all the rules, but cannot succeed if we try to grade a road as a taxiway for example. So that's an immediate red flag, and we should focus on that first. Assume all steps and faults are most likely due to misidentifying something nearby, and use our available imagery and resources to double check, and if you're still unsure ask me with coordinates so I can verify."
 
 RULE. (1) Each anchor is compared with the survey where it touches the pavement; when two cannot both be met, the one farther from the survey is wrong, moves to the nearest legal height and is named in the log; a taxiway bridge is judged only at its two ends. (2) A step or fault is first a question of what the things beside it ARE (road, taxiway, apron, wall, bridge, pad), checked on routes, maps, models and imagery, before any grading rule is changed; what stays unclear goes to the owner with coordinates.
+
+## 2026-12-23o — OWNER: OLD HOLD-BAY PAVEMENT BESIDE A TAXIWAY STAYS APRON, OUT TO THE ROAD THAT BOUNDS IT
+
+Owner, 2026-12-23T19:17Z, on the dark pavement south of the west-end taxiways at KPHX (33.4384, -112.0277): "There's a taxiway edge line that appears to keep aircraft on the concrete now, but this looks like if was formerly part of the hold bay area so is graded as part of the apron. I would say keep it apron out to the service road running along it's edge, then there's a dirt median and sky harbor blvd".
+
+RULE. Pavement continuous with a taxiway or apron and at its level is graded as apron, whether or not aircraft are kept off it today, out to the road that bounds it.

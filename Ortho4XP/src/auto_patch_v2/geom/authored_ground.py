@@ -27,7 +27,7 @@ from shapely.geometry import LineString, Polygon
 from .rotated_rect import rectangle_axes
 
 __all__ = ["Shape", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triangles",
-           "undersides", "ROLE_OF", "PAD_ROLE"]
+           "undersides", "grade_of", "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -222,11 +222,13 @@ def _plane(pieces: _t.Sequence[Shape]) -> np.ndarray:
     t = np.concatenate([s.triangles() for s in pieces])
     p, w = t.mean(axis=1), np.sqrt(np.abs(np.cross(
         t[:, 1, :2] - t[:, 0, :2], t[:, 2, :2] - t[:, 0, :2])))
+    if len(t) < 3:                          # (two middles name no plane)
+        p, w = t.reshape(-1, 3), np.repeat(w, 3)
     a = np.c_[p[:, :2] - p[:, :2].mean(axis=0), np.ones(len(p))]
     return np.linalg.lstsq(a * w[:, None], p[:, 2] * w, rcond=None)[0][:2]
 
 
-def _grade(pieces: _t.Sequence[Shape]) -> float:
+def grade_of(pieces: _t.Sequence[Shape]) -> float:
     """The slope of a shape as drawn: none of a flatten; of a heightmap the
     plane that fits it; of a ribbon what nine tenths of it stay under, along it
     or across."""
@@ -338,6 +340,11 @@ class Bend:
     def ends(self) -> list[int]:
         """The structures that hold it."""
         return sorted(set(self.held.tolist()) - {-1})
+
+    def holder(self, xy) -> np.ndarray:
+        """The structure that holds it at each point (-1: none)."""
+        q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
+        return self.held[self._tree.query(q)[1]]
 
     @_ft.cached_property
     def _graph(self):
@@ -487,7 +494,7 @@ class Ground:
         lines = shapely.STRtree(list(roads))
         out = {}
         for k, pieces in self.drawn().items():
-            grade = _grade(pieces)
+            grade = grade_of(pieces)
             if pieces[0].model:
                 out[k] = ("model floor", grade)
                 continue
@@ -635,7 +642,8 @@ class Ground:
     def moving(self) -> tuple[int, ...]:
         """The structures with a height: each has one shift."""
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
-                            | {p.group for p in self.placed}))
+                            | {p.group for p in self.placed}
+                            | {k for b in self.bends for k in b.ends()}))
 
     def unstated(self) -> dict[int, float]:
         """The structures with no height of his at all: no ground of the file,

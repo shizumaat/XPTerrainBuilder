@@ -883,8 +883,9 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     """The reading half of a pack that ships its authored ground
     (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): the rows
     of this tile that move with its structures, from the pack's own DSF; no
-    mesh is read, and of its objects the links that bend alone.  ``None`` where the file numbers no row of
-    this tile's DSF; raises where the DSF is not the one it numbers."""
+    mesh is read, and of its objects the links that bend alone.  ``None``
+    where the file numbers no row of this tile's DSF; raises where the DSF is
+    not the one it numbers."""
     import O4_File_Names as FNAMES
     from auto_patch_v2.airport import authored_ground as _authored
     from auto_patch_v2.airport import dsf as _dsf2

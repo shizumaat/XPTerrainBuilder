@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from types import SimpleNamespace as NS
-
 import re
+from types import SimpleNamespace as NS
 
 import numpy as np
 from auto_patch_v2.airport import deck_profile as DP

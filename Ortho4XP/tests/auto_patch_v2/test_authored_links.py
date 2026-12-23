@@ -99,7 +99,7 @@ def leant(got, terrain):
     no = np.zeros(0)
     k = groups(got)
     of, slack, _g = _lean(_Net(*(no.astype(int), no, no), *3 * (no.astype(int),), no, no), no,
-                          {k[r]: z for r, z in terrain.items()}, got)
+                          {k[r]: z for r, z in terrain.items()}, got, 0.5)
     assert slack == 0.0
     return {**of, **{b.structure: 0.0 for b in got.bends}}
 
@@ -269,14 +269,27 @@ def test_two_chains_that_disagree_are_noted(tmp_path):
     assert got.placed[1].z in (pytest.approx(110.0, abs=0.03), pytest.approx(110.4, abs=0.03))
 
 
-def test_a_ramp_of_his_keeps_both_its_ends(tmp_path, monkeypatch):
+@pytest.mark.parametrize("more", [0.0, 0.1])
+def test_a_ramp_of_his_keeps_both_its_ends(tmp_path, monkeypatch, more):
+    """As steep as a ramp may be it holds its two pads together; less steep it
+    lets them part by what is left, and stays with each at its end."""
+    ramp = dc.replace(pad(2, 40.0, 102.0), kind="floor", z=(104.0, 104.0, 100.0, 100.0))
     monkeypatch.setattr(Ground, "links", lambda self, _law: (
-        {"kind": "ramp", "shape": 2, "low": 0, "high": 1},))
-    ramp = dc.replace(pad(2, 40.0, 102.0), kind="floor", z=(100.0, 104.0, 104.0, 100.0))
+        {"kind": "ramp", "shape": 2, "low": 0, "high": 1, "grade": 0.1, "cap": 0.1 + more},))
     ground = Ground("", "f", "", (pad(0, 0.0, 100.0), pad(1, 80.0, 104.0), ramp), {}, outlines=())
     got, _l = AL.grouped(ground, ground, str(tmp_path), {}, lambda a, b: (a, b), Dem(), LAW,
                          workers=1)
-    assert {s.structure for s in got.ground()} == {0}
+    if not more:
+        assert {s.structure for s in got.ground()} == {0} and got.bends == ()
+        return
+    low, high, slope = (next(s.structure for s in got.ground() if s.n == k) for k in range(3))
+    (b,), of = got.bends, {}
+    assert len({low, high, slope}) == 3 and b.structure == slope and got.moving() == (0, 1, 2)
+    ((_a, _b, room),) = b.room(); print(b.cells[b.held>=0][:80].tolist(),b.held[b.held>=0][:80],set(b.cap),b.corner)
+    assert 0.1 * 30.0 < room < 0.1 * 40.0
+    of = {low: 0.0, high: 2.0, slope: 0.0}
+    moved = b.at(ramp.pts, b.moves(of))
+    assert moved == pytest.approx([2.0 * (x > 60.0) for x, _y in ramp.pts], abs=1e-6)
 
 
 def test_a_wall_that_holds_two_levels_joins_them(tmp_path):

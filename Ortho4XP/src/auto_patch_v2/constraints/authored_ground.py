@@ -105,7 +105,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     """The shifts of ``pm.authored_ground`` (module doc), ``pm`` the planar
     map before any shift and before the target channels."""
     from .runway_chord import with_runway_chord
-    g = pm.authored_ground
+    g, seen = pm.authored_ground, float(law.tables.emit.cockpit.visual_m)
     terrain, kept = _seated(g, law, airport)
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
@@ -113,14 +113,14 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     net, runway, routed, no_route = _net(ref, law, airport, level)
     t1 = time.perf_counter()
     z = np.array([level[v] for v in runway], float)
-    of, slack, grade = _lean(net, z, terrain, g)
+    of, slack, grade = _lean(net, z, terrain, g, seen)
     ends, moves = {}, ()
     if slack > _MET:
         ends, moves = _pull(ref, law, airport, net, runway)
         if ends:
             level = _profile(ref, law, with_thresholds(airport, ends, moves))
             z = np.array([level[v] for v in runway], float)
-            of, slack, grade = _lean(net, z, terrain, g)
+            of, slack, grade = _lean(net, z, terrain, g, seen)
     bent = {b.structure for b in g.bends}
     alone = tuple(k for k in g.moving() if k not in of and k not in bent)
     of = {k: 0.0 if k in bent else round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
@@ -159,12 +159,17 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     # (vertex, structure, a, length, the hop's metres and budget)
     pts: list[tuple[int, int, float, float, float, float]] = []
     found = 0
-    # (a link that bends goes where its ends go: no contact of its own bounds it)
-    bent = {b.structure for b in ref.authored_ground.bends}
+    bent = {b.structure: b for b in ref.authored_ground.bends}
+
+    def who(s) -> int:
+        """What moves the contact ``s``: on a link that bends what holds it
+        there, between its ends nothing (it goes where they go)."""
+        return s.structure if s.structure not in bent else int(
+            bent[s.structure].holder(s.line.interpolate(0.5, normalized=True).coords)[0])
     still = _dc.replace(ref, authored_shift=dict.fromkeys(ref.authored_ground.moving(), 0.0))
     for a in anchors(still, law, {}):
-        if not a.object_id.startswith(AUTHORED_MARK) or shape[int(
-                a.end[1:])].structure in bent:
+        k = who(shape[int(a.end[1:])]) if a.object_id.startswith(AUTHORED_MARK) else -1
+        if k < 0:
             continue
         found += 1
         line = shapely.LineString(a.line)
@@ -176,7 +181,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
             met.append((shape[int(a.end[1:])], c))
         near = hop(v)
         if near is not None:
-            pts.append((near[0], int(a.object_id[len(AUTHORED_MARK):]), float(z), line.length,
+            pts.append((near[0], k, float(z), line.length,
                         *near[1:]))
     at: dict[int, list[int]] = {}
     of_k: dict[int, set[int]] = {}
@@ -210,9 +215,9 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     for n, m in lines.query(lines.geometries, predicate="dwithin", distance=_HOP_M).T:
         (s, c), (o, c_o) = met[n], met[m]
         way = shapely.shortest_line(s.line, o.line)
-        if s.structure < o.structure and plan.covers(way):
+        if who(s) < who(o) and plan.covers(way):
             rows.append((len(pts), len(pts) + 1, -1, 0.0, min(c, c_o) * way.length))
-            pts += [(-1, e.structure, float(e.at([xy])[0]), e.line.length, 0.0, 0.0)
+            pts += [(-1, who(e), float(e.at([xy])[0]), e.line.length, 0.0, 0.0)
                     for e, xy in zip((s, o), way.coords, strict=True)]
     q = np.array(rows, float).reshape(-1, 5)
     p = np.array(pts, float).reshape(-1, 6)
@@ -372,11 +377,25 @@ class _Heights:
         return float(x[e].max(initial=0.0))
 
 
-def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
+def _room_of(g: Ground, ids: _t.Sequence[int]) -> np.ndarray:
+    """What each structure takes up in plan, his ground and his models, as a
+    share of the largest; next to nothing for the bare end of a ramp."""
+    m2 = dict.fromkeys(ids, 0.0)
+    for k, a in (*((s.structure, s.polygon.area) for s in g.ground()),
+                 *((p.group, 0.5 * p.size ** 2) for p in g.placed)):
+        if k in m2:
+            m2[k] += a
+    w = np.array([m2[k] for k in ids])
+    return np.maximum(w / max(w.max(initial=0.0), 1e-9), 1e-3)
+
+
+def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground, seen: float
           ) -> tuple[dict[int, float], float, float]:
     """``(shifts, the height no shift meets, the steepest route)`` with the
-    runway points at ``z`` (module doc).  With his outlines (``g``): of the legal shifts the
-    one nearest the terrain, not the one of the least grade (owner 2026-12-20
+    runway points at ``z`` (module doc).  With his outlines (``g``): of the
+    legal shifts the one nearest the terrain, a structure by the plan it takes
+    up (:func:`_room_of`: a terminal is not held down by a kerb) and first what
+    is off it by more than can be ``seen``, not the one of the least grade (owner 2026-12-20
     16:39Z "to better match the real terrain in a way that allows legal
     taxiway grading"; MEASURED: the least grade stood KDFW's terminals 2.7 m
     under and KPHX's 1.8 m over what the author drew, both legal without)."""
@@ -388,10 +407,12 @@ def _lean(net: _Net, z: np.ndarray, terrain: _t.Mapping[int, float], g: Ground
     top = lp.cols(1, 0.0)
     h.within(np.where(net.d > 0.0, 0.0, net.b), [(np.full(len(net.i), top[0]), -net.d)])
     grade = None if survey else lp.least(top)[0]
-    u, t = lp.cols(len(h.s), 0.0), np.array([terrain[k] for k in h.ids])
-    lp.at_most([(h.s, 1.0), (u, -1.0)], t)
-    lp.at_most([(h.s, -1.0), (u, -1.0)], -t)
-    lp.least(u)
+    t, room = np.array([terrain[k] for k in h.ids]), _room_of(g, h.ids)
+    for free in (seen, 0.0):
+        u = lp.cols(len(h.s), 0.0)
+        for sign in (1.0, -1.0):
+            lp.at_most([(h.s, sign), (u, -1.0)], free + sign * t)
+        lp.least(u, room)
     q = lp.cols(len(net.i), 0.0)
     h.within(np.zeros(len(net.i)), [(q, -1.0)])
     _total, x = lp.least(q, np.where(net.j >= 0, 0.5 * (net.w[net.i] + net.w[net.j]),
@@ -597,6 +618,14 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     for k, rows in feet.items():
         a = np.array(rows)
         out[k] = _middle(_dem(airport, a[:, 0], a[:, 1]) - a[:, 2])
+    for b in g.bends:                       # (the end of a ramp that meets our ground)
+        mine = [s for s in g.ground() if s.structure == b.structure]
+        for k in set(b.ends()) - set(out) if mine else ():
+            xy = b.corner + (b.cells[b.held == k] + 0.5) * b.cell_m
+            i, j = shapely.STRtree([s.polygon for s in mine]).query_nearest(
+                shapely.points(xy), all_matches=False)
+            z = np.array([mine[s].at([xy[p]])[0] for p, s in zip(i, j, strict=True)])
+            out[k] = _middle(_dem(airport, *xy[i].T) - z)
     return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
 
 

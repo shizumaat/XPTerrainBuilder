@@ -40,8 +40,9 @@ Bend``) is a fourth kind, :data:`Grid` ``("grid", (x0, y0, cell), ((i, j, mm),
 the move at the middle of each cell of the airport's plan, linear between
 them, less ``D0``, the move the placement's row already carries.
 
-With no track, no foot, no line and no grid every function here is the identity, so an unwarped body's
-file is byte-identical to the pre-warp writer's.
+With no track, no foot, no line and no grid every function here is the
+identity, so an unwarped body's file is byte-identical to the pre-warp
+writer's.
 """
 from __future__ import annotations
 

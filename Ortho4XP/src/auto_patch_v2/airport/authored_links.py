@@ -3,7 +3,7 @@
 that finds models touching in three dimensions.
 
 A GROUP is the islands of his kept ground, united wherever one placed model
-stands on two of them, solid parts of two models touch (:data:`_TOUCH_M`) at
+stands on two of them, solid parts of two models touch (:data:`TOUCH_M`) at
 his heights, or a ramp, road or retaining wall of his joins two of them.
 Fences, flat sheets and loose small items join nothing; they ride with what
 carries them.  An unclear join binds.  A group keeps his relative heights and
@@ -42,29 +42,16 @@ from scipy import ndimage
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie, grade_of
-from ..geom.place_matrix import anchor_at, place
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie
 from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import storey_m
-from ..model.placement import KIND_MSL, KIND_ON_GROUND
-from . import outline_nodes as _on
 from .contact import _point_tri_dist2_rows, _UnionFind
-from .dsf_rows import placement_rows
-from .line_object import is_line_shaped
-from .obj8 import parse_obj8, solid_components, stand_in
-from .obj8_split import has_motion
+from .pack_models import FOOT_M, MATCH_M, TOUCH_M, Pack, Parts, placed
 from .pool import SharedArrays, WorkPool, attach
 from .underside_grid import _UP, SMALL_M, _spread
 
 __all__ = ["grouped"]
 
-#: two solid parts this near touch (m)
-_TOUCH_M = 0.1
-#: a model narrower and lower than this is a loose item (m)
-_LOOSE_M, _LOOSE_H_M = 8.0, 2.5
-#: a model whose height is unknown is matched to its neighbours from this size
-#: on (m): below, a vehicle's floor fits any slab
-_MATCH_M = 15.0
 #: the cross-sections: how far apart they are tried (m), read at how many
 #: places, how far round each, and the step of a height (m)
 _WINDOW_M, _PLACES, _ROUND_M, _BIN_M = 20.0, 200, 1.5, 0.05
@@ -72,6 +59,9 @@ _WINDOW_M, _PLACES, _ROUND_M, _BIN_M = 20.0, 200, 1.5, 0.05
 #: place (a floor and a roof are two, and fit anywhere), and half as many as at
 #: their best fit
 _FLOORS = 2.2
+#: two models' level faces fit where this share of the places they meet at has a
+#: pair of them at one height
+_FIT = 0.9
 #: a level he states bears on a model this near its feet (m), one this near
 #: twice as much; how far his ground may lie over our survey, or a roof he
 #: stands a model on; how far round a foot the survey is read (m)
@@ -85,8 +75,6 @@ _COARSE_M = 1.0
 _JOINT, _FEW = 4.0, 10.0
 #: a part stands on ground it comes this near over (m)
 _STANDS_M = 1.0
-#: a loose item in the air stands on a part this near under or over its foot (m)
-_FOOT_M = 0.3
 #: triangle pairs tried at a time: a look, then the rest
 _LOOK, _REST = 1_000, 20_000
 #: the grid a link's plan is read on (m), the share of it a storey up from which
@@ -96,7 +84,7 @@ _CELL_M, _ON_SUPPORTS, _APART_M = 2.0, 0.5, 0.2
 
 # ── geometry ─────────────────────────────────────────────────────────────
 
-def _near_triangles(a: np.ndarray, b: np.ndarray, eps: float = _TOUCH_M
+def _near_triangles(a: np.ndarray, b: np.ndarray, eps: float = TOUCH_M
                    ) -> tuple[np.ndarray, np.ndarray]:
     """``(hit, at)``: do the triangles ``a[i]`` and ``b[i]`` (``(n, 3, 3)``)
     come within ``eps``, and a place where they do.  A corner on a face, an
@@ -153,16 +141,16 @@ def _edges(p, q, r, s) -> tuple[np.ndarray, np.ndarray]:
 
 def _pairs(a: np.ndarray, b: np.ndarray, room: float, most: "int | None" = None):
     """``(i, j)``: the triangles of ``a`` and ``b`` whose plan boxes come
-    within :data:`_TOUCH_M` and whose heights within ``room``, shuffled (at
+    within :data:`TOUCH_M` and whose heights within ``room``, shuffled (at
     ``most`` that many): what touches at all is found in the first look."""
     lo, hi = np.maximum(a.min((0, 1)), b.min((0, 1))), np.minimum(a.max((0, 1)), b.max((0, 1)))
     lo[2], hi[2] = lo[2] - room, hi[2] + room
-    lo[:2], hi[:2] = lo[:2] - _TOUCH_M, hi[:2] + _TOUCH_M
+    lo[:2], hi[:2] = lo[:2] - TOUCH_M, hi[:2] + TOUCH_M
     ia, ib = (np.flatnonzero((t.min(1) <= hi).all(1) & (t.max(1) >= lo).all(1)) for t in (a, b))
     if not len(ia) or not len(ib):
         return ia[:0], ib[:0]
     al, ah, bl, bh = (f(t[k], 1) for t, k in ((a, ia), (b, ib)) for f in (np.min, np.max))
-    e = _TOUCH_M
+    e = TOUCH_M
     i, j = shapely.STRtree(shapely.box(bl[:, 0] - e, bl[:, 1] - e, bh[:, 0] + e, bh[:, 1] + e)
                            ).query(shapely.box(*al[:, :2].T, *ah[:, :2].T))
     ok = (al[i, 2] <= bh[j, 2] + room) & (bl[j, 2] <= ah[i, 2] + room)
@@ -174,7 +162,7 @@ def _pairs(a: np.ndarray, b: np.ndarray, room: float, most: "int | None" = None)
 def _touch(a: np.ndarray, b: np.ndarray) -> "tuple[float, tuple] | None":
     """``(size, a place)`` of the contact of two placed models: the pairs of
     triangles that meet, as the first look that finds one counts them."""
-    i, j = _pairs(a, b, _TOUCH_M)
+    i, j = _pairs(a, b, TOUCH_M)
     k = 0
     while k < len(i):
         n = _LOOK if k == 0 else _REST
@@ -235,222 +223,24 @@ def _bins(d: np.ndarray) -> np.ndarray:
                        np.ones(3), "same")
 
 
-# ── the pack, read once ──────────────────────────────────────────────────
-
-def _read(law, path: str) -> "tuple | None":
-    """A file's solid parts drawn over the terrain and seen from near by:
-    ``(corners (n, 3, 3), triangles per part, class, line-shaped, moving)``."""
-    try:
-        if stand_in(path):
-            return None
-        g = parse_obj8(path, at_rest=True)
-    except (OSError, ValueError, IndexError):
-        return None
-    parts, rules = solid_components(g), _on._rules(law)
-    if not parts:
-        return None
-    tris = [c.tris[~g.under_terrain[c.idx]] if len(g.under_terrain) else c.tris for c in parts]
-    kind = _on._classes(g, parts, rules)
-    line = np.array([is_line_shaped(g, c, rules.line) for c in parts])
-    n = np.array([len(t) for t in tris])
-    on = n > 0
-    moving = np.full(int(on.sum()), has_motion(path))
-    return (g.vertices[np.concatenate(tris)].astype(np.float32), n[on], kind[on], line[on],
-            moving) if on.any() else None
-
-
-class _Pack:
-    """Every model of the pack once (``tri``: all their triangles; ``cut``:
-    the first of each part) and every placement of them."""
-
-    def __init__(self, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, law,
-                 workers: "int | None") -> None:
-        self.rows: list[tuple] = []             # (dsf, rows, file names, lat, lon, xy)
-        self.at: list[np.ndarray] = []          # east, north, and the two plan axes
-        level, kind = [], []
-        by: dict[tuple, int] = {}
-        for dsf in sorted(ground.objects):
-            lines = texts.get(dsf, "").splitlines()
-            defs = [s.split(None, 1)[1].strip() for s in lines if s.startswith("OBJECT_DEF ")]
-            for r, _l, t in placement_rows(lines):
-                name = defs[int(t[1])]
-                if not name.lower().endswith(".obj"):
-                    continue
-                n = by.setdefault((dsf, *t[0:1], *t[2:]), len(self.rows))
-                if n == len(self.rows):
-                    lat, lon = float(t[3]), float(t[2])
-                    xy = anchor_at(to_xy, lat, lon)
-                    flat = t[0] == KIND_ON_GROUND
-                    e, nn = place(xy, float(t[4 if flat else 5]), np.array([0.0, 1.0, 0.0]),
-                                  np.array([0.0, 0.0, 1.0]))
-                    self.rows.append((dsf, [], [], lat, lon, tuple(map(float, xy))))
-                    self.at.append(np.r_[e[0], nn[0], e[1:] - e[0], nn[1:] - nn[0]])
-                    level.append(0.0 if flat else float(t[4]))
-                    kind.append(t[0] == KIND_MSL)
-                self.rows[n][1].append(r)
-                self.rows[n][2].append(name)
-        self.over, self.fixed = np.array(level, float), np.array(kind, bool)
-        self.xy = np.array([a[:2] for a in self.at], float).reshape(-1, 2)
-        files = sorted({f for _d, _r, fs, *_ in self.rows for f in fs})
-        with WorkPool(_law, (law,), workers=workers) as pool:
-            got = pool.map(_read, [os.path.join(root, *f.split("/")) for f in files], law,
-                           chunk=8, what="authored ground: models", unit="files")
-        self.of, tri, n, cls, line, moving, c = {}, [], [], [], [], [], 0
-        for f, g in zip(files, got, strict=True):
-            if g is not None:
-                self.of[f] = np.arange(c, c + len(g[1]))
-                c += len(g[1])
-                for into, v in zip((tri, n, cls, line, moving), g, strict=True):
-                    into.append(v)
-        self.tri = np.concatenate(tri) if tri else np.zeros((0, 3, 3), np.float32)
-        self.cut = np.r_[0, np.cumsum(np.concatenate(n) if n else [])].astype(int)
-        self.cls = np.concatenate(cls) if cls else np.zeros(0, np.int8)
-        self.line = np.concatenate(line) if line else np.zeros(0, bool)
-        self.moving = np.concatenate(moving) if moving else np.zeros(0, bool)
-        self.parts = [np.concatenate([self.of[f] for f in fs if f in self.of]
-                                     + [np.zeros(0, int)]) for _d, _r, fs, *_ in self.rows]
-        lo = np.minimum.reduceat(self.tri.min(1), self.cut[:-1]) if c else np.zeros((0, 3))
-        hi = np.maximum.reduceat(self.tri.max(1), self.cut[:-1]) if c else np.zeros((0, 3))
-        box = np.full((len(self.rows), 2, 3), np.nan)
-        for k, p in enumerate(self.parts):
-            if len(p):
-                box[k] = lo[p].min(0), hi[p].max(0)
-        self.foot = box[:, 0, 1]
-        #: where a model's lowest corner is (east, north)
-        self.foot_xy = self.xy.copy()
-        flat = self.tri.reshape(-1, 3)
-        least = np.array([3 * a + int(flat[3 * a:3 * b, 1].argmin()) for a, b in zip(
-            self.cut[:-1], self.cut[1:], strict=True)], int)
-        for k, p in enumerate(self.parts):
-            if len(p):
-                x, _y, w = flat[least[p[int(lo[p, 1].argmin())]]]
-                a = self.at[k]
-                self.foot_xy[k] = a[0] + a[2] * x + a[3] * w, a[1] + a[4] * x + a[5] * w
-        self.size = np.hypot(*(box[:, 1] - box[:, 0])[:, [0, 2]].T)
-        # (what the pack stands over the ground, up to a truck's or a lamp's
-        # size, is loose at any height.  MEASURED KDFW: 1,836 fence panels,
-        # posts and trucks, their rows beside a hall carried up to 4 m under;
-        # and a model of many items is as large as the largest: a line of cars)
-        stood = ~self.fixed & (np.abs(self.over + self.foot) < _FOOT_M)
-        item: dict[tuple, tuple] = {}
-        for (_d, _r, fs, *_), p in zip(self.rows, self.parts, strict=True):
-            if tuple(fs) not in item:
-                item[tuple(fs)] = _largest(lo[p], hi[p]) if len(p) else (np.nan, np.nan)
-        wide, tall = np.array([item[tuple(r[2])] for r in self.rows], float).reshape(-1, 2).T
-        self.loose = (wide < _LOOSE_M) & (tall < _LOOSE_H_M) | stood & (wide < _MATCH_M)
-
-    def tris(self, k: int, parts: np.ndarray, z: float = 0.0) -> np.ndarray:
-        return _placed({"tri": self.tri, "cut": self.cut}, self.at[k], parts, z)
-
-
-def _largest(lo: np.ndarray, hi: np.ndarray) -> tuple[float, float]:
-    """``(across, high)`` of the largest thing among a model's parts (their
-    boxes): parts that touch are one thing."""
-    e = 0.5 * _TOUCH_M
-    i, j = shapely.STRtree(shapely.box(lo[:, 0] - e, lo[:, 2] - e, hi[:, 0] + e, hi[:, 2] + e)
-                           ).query(shapely.box(lo[:, 0], lo[:, 2], hi[:, 0], hi[:, 2]))
-    ok = (i < j) & (lo[i, 1] <= hi[j, 1] + e) & (lo[j, 1] <= hi[i, 1] + e)
-    one = _UnionFind(len(lo))
-    for a, b in zip(i[ok].tolist(), j[ok].tolist(), strict=True):
-        one.union(a, b)
-    of = np.unique([one.find(k) for k in range(len(lo))], return_inverse=True)[1].ravel()
-    low, top = np.full((of.max() + 1, 3), np.inf), np.full((of.max() + 1, 3), -np.inf)
-    np.minimum.at(low, of, lo)
-    np.maximum.at(top, of, hi)
-    d = top - low
-    return float(np.hypot(d[:, 0], d[:, 2]).max()), float(d[:, 1].max())
-
-
-def _law(law):
-    return law
-
+# ── who touches whom ─────────────────────────────────────────────────────
 
 def _open(spec, own) -> dict:
     """A worker's state: every model's triangles, and his kept ground."""
     return {**attach(spec), "own": own}
 
 
-def _placed(g: _t.Mapping[str, np.ndarray], at: np.ndarray, parts: np.ndarray, z: float
-            ) -> np.ndarray:
-    """The triangles of ``parts`` placed: east, north, up."""
-    cut = g["cut"]
-    v = np.concatenate([g["tri"][cut[p]:cut[p + 1]] for p in parts]).astype(float)
-    x, y, w = v[:, :, 0], v[:, :, 1], v[:, :, 2]
-    return np.stack([at[0] + at[2] * x + at[3] * w, at[1] + at[4] * x + at[5] * w, y + z], -1)
-
-
 def _touch_task(g, task):
     (a, pa, za), (b, pb, zb) = task
-    return _touch(_placed(g, a, pa, za), _placed(g, b, pb, zb))
+    return _touch(placed(g, a, pa, za), placed(g, b, pb, zb))
 
 
 def _votes_task(g, task):
     (a, pa, za), (b, pb, zb) = task
-    return _joint_votes(_placed(g, a, pa, za), _placed(g, b, pb, zb))
+    return _joint_votes(placed(g, a, pa, za), placed(g, b, pb, zb))
 
 
-# ── who touches whom ─────────────────────────────────────────────────────
-
-class _Parts:
-    """The parts of the models ``of`` at the heights ``z``: their boxes, and
-    which of them JOIN (a standing part; no flat sheet, no fence, no part of a
-    loose item)."""
-
-    def __init__(self, pack: _Pack, of: np.ndarray, z: np.ndarray, his: _t.Callable,
-                 law) -> None:
-        rules, floor = _on._rules(law), float(law.tables.emit.terrace.pad_terrace_floor_m)
-        self.owner = np.repeat(of, [len(pack.parts[k]) for k in of])
-        self.part = np.concatenate([pack.parts[k] for k in of] + [np.zeros(0, int)])
-        box = [np.zeros((0, 6))]
-        for k in of:
-            t, p = pack.tris(k, pack.parts[k], z[k]), pack.parts[k]
-            first = np.r_[0, np.cumsum(pack.cut[p + 1] - pack.cut[p])[:-1]]
-            box.append(np.c_[np.minimum.reduceat(t.min(1), first),
-                             np.maximum.reduceat(t.max(1), first)])
-        self.box = b = np.concatenate(box)
-        # the ground a part stands on: his at its middle and corners, else the
-        # level its model stands on
-        q = np.concatenate([0.5 * (b[:, :2] + b[:, 3:5]), b[:, :2], b[:, [3, 1]], b[:, [0, 4]],
-                            b[:, 3:5]])
-        u, back = np.unique(np.round(q), axis=0, return_inverse=True)
-        g = his(u)[back.ravel()].reshape(5, -1)
-        base = (z - np.where(pack.fixed, 0.0, pack.over))[self.owner]
-        g = np.where(np.isfinite(g).any(0), g, base)
-        low_g, high_g = (np.fmin.reduce(g), np.fmax.reduce(g)) if len(b) else (base, base)
-        low, top, tall = b[:, 2] - high_g, b[:, 5] - high_g, b[:, 5] - b[:, 2]
-        # (a wall holds two levels: from near the one it stands on to near the
-        # other)
-        holds = (high_g - low_g > floor) & (top < rules.fence_base_m) & (
-            b[:, 2] - low_g < rules.fence_base_m)
-        cls, wide = pack.cls[self.part], np.hypot(b[:, 3] - b[:, 0], b[:, 4] - b[:, 1])
-        flat = (cls == _on.SHEET) | (top <= rules.top_m) & (tall <= rules.cap_m)
-        fence = (cls == _on.FENCE) | (pack.line[self.part] & (low < rules.fence_base_m)
-                                      & (wide > 10.0) & (tall < _FENCE_H_M))
-        self.joins = ~flat & (~fence | holds) & ~pack.loose[self.owner]
-
-    def near(self, mine: np.ndarray, room: float) -> dict[tuple[int, int], tuple]:
-        """Per pair of models the parts ``mine`` of each whose boxes come
-        within :data:`_TOUCH_M` in plan and ``room`` in height."""
-        i = np.flatnonzero(mine)
-        b, e = self.box[i], 0.5 * _TOUCH_M
-        tree = shapely.STRtree(shapely.box(b[:, 0] - e, b[:, 1] - e, b[:, 3] + e, b[:, 4] + e))
-        p, q = tree.query(tree.geometries)
-        ok = (self.owner[i[p]] < self.owner[i[q]]) & (b[p, 2] <= b[q, 5] + room) & (
-            b[q, 2] <= b[p, 5] + room)
-        p, q = i[p[ok]], i[q[ok]]
-        key = self.owner[p].astype(np.int64) * (1 << 32) + self.owner[q]
-        order = np.argsort(key, kind="stable")
-        cuts = np.flatnonzero(np.diff(key[order])) + 1
-        return {(int(self.owner[p[k[0]]]), int(self.owner[q[k[0]]])): (
-            np.unique(self.part[p[k]]), np.unique(self.part[q[k]]))
-            for k in np.split(order, cuts) if len(k)}
-
-
-#: a line-shaped part lower than this is a fence (m)
-_FENCE_H_M = 6.0
-
-
-def _ask(pool: WorkPool, pack: _Pack, fn, pairs: _t.Mapping, z: np.ndarray, what: str) -> dict:
+def _ask(pool: WorkPool, pack: Pack, fn, pairs: _t.Mapping, z: np.ndarray, what: str) -> dict:
     """``fn`` of every pair of models of ``pairs`` (their parts), at ``z``."""
     keys = list(pairs)
     tasks = [tuple((pack.at[k], p, float(z[k])) for k, p in zip(key, pairs[key], strict=True))
@@ -480,9 +270,14 @@ class _Heights:
     His ground lies over the survey by what fits those near a model best
     (every level one voice, what he left unshaped ten times his shapes); the
     level under the model is, of those that fit the survey at its feet, the
-    one most of them state and that lets its faces meet its neighbours'."""
+    one most of them state and that lets its faces meet its neighbours'.  Of a
+    pack that states no ground, never one ``room`` or more off the survey at its
+    feet (MEASURED KPHX without its file: a garage 6 m under it, at the level of
+    the terminal beside)."""
 
-    def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here) -> None:
+    def __init__(self, pack: Pack, drawn: Ground, dem, votes: _t.Mapping, z, here,
+                 room: float) -> None:
+        self.room = np.inf if drawn.stated else room
         self.pack, self.votes, self.z, self.here = pack, votes, z.copy(), here
         self.over = np.where(pack.fixed, 0.0, pack.over)
         self.survey = lambda q: np.asarray(dem.z_many(*np.asarray(q, float).reshape(-1, 2).T),
@@ -510,7 +305,7 @@ class _Heights:
         ring = _FOOT_ROUND_M * np.r_[[(0.0, 0.0)], np.c_[np.cos(turn), np.sin(turn)],
                                      0.5 * np.c_[np.cos(turn), np.sin(turn)]]
         rows = []
-        for k in np.flatnonzero(pack.fixed & ~pack.loose & (np.abs(pack.foot) < _FOOT_M)):
+        for k in np.flatnonzero(pack.fixed & ~pack.loose & (np.abs(pack.foot) < FOOT_M)):
             q = self._feet(k)
             s = self.survey((q[:, None] + ring).reshape(-1, 2))
             rows.append((*pack.foot_xy[k], pack.over[k] + pack.foot[k], s.min(), s.max(),
@@ -604,19 +399,21 @@ class _Heights:
         out = []
         for h in np.unique(np.round(np.concatenate([q[4] + q[0] for q in near]), 2)):
             v = 0.0
-            for over, low, high, (level, says), _all in near:
+            if max(max(q[5][0] - h + q[0], h - q[0] - q[5][1]) for q in near) >= self.room:
+                continue
+            for over, low, high, (level, says), _all, _survey in near:
                 g = h - over
                 miss = np.nan_to_num(max(low - g, g - high, 0.0))
                 d = np.abs(level - g)
                 v += (says * (1.0 - 0.5 * d) * (d <= _LEVEL_M + 0.01)).max() - (
                     0.3 * min(miss, _COARSE_M) + max(miss - _COARSE_M, 0.0))
             out.append((v / len(near), float(h)))
-        return out
+        return out or None
 
     def _near(self, k: int) -> "tuple | None":
         """What he states near the model ``k``: its height over the ground, the
         span our survey gives his ground at its feet, ``(his levels, what each
-        says)``, and every height as he states it."""
+        says)``, every height as he states it, and the survey's own span."""
         feet = self._feet(k)
         d = cKDTree(feet).query(self.said[:, :2], distance_upper_bound=_REACH_M)[0]
         if not np.isfinite(d).any():
@@ -637,9 +434,10 @@ class _Heights:
         cost = np.zeros((n, len(self.off)))
         np.add.at(cost, of, np.nan_to_num(miss) * g[:, None])
         cost = (cost / (np.bincount(of, g, n) + 1.0)[:, None]).sum(0) + 0.03 * np.abs(self.off)
-        low, high = np.percentile(self.survey(feet), [10, 90]) + self.off[cost.argmin()]
+        span = np.percentile(self.survey(feet), [10, 90])
+        low, high = span + self.off[cost.argmin()]
         much = np.bincount(of, w, n)
-        return self.over[k], low, high, (np.array(levels), much / (much + 1.0)), h
+        return self.over[k], low, high, (np.array(levels), much / (much + 1.0)), h, span
 
     def _meets(self, of: list[int], h: float) -> float:
         """The share of the level faces of ``of``, their zero at ``h``, that
@@ -656,6 +454,45 @@ class _Heights:
                 got += n * self.meet[q][max(i - 1, 0):max(i + 2, 0)].max(initial=0.0)
                 places += n
         return got / (places + _FEW)
+
+
+def _on_ours(pool: WorkPool, pack: Pack, lost: np.ndarray, votes: _t.Mapping, z: np.ndarray,
+             here: np.ndarray, survey: np.ndarray, his, law) -> tuple[np.ndarray, dict]:
+    """``(z, joints)``: ``z`` with the models ``lost`` stood on our survey, of
+    a pack that states no height near them.  Laid on one level, as X-Plane
+    would draw them on flat ground, those that touch are one set on one level,
+    the survey's under the middle one of them -- the largest contact first, and
+    as long as their faces fit there (:func:`_joint_votes`), they are placed at
+    one point, or the survey under the two sets differs by less than a storey.
+    Else each keeps its own ground: a ``joint``, how each touches the other."""
+    flat = np.where(pack.fixed, 0.0, pack.over)
+    parts = Parts(pack, lost, flat, his, law)
+    met = _ask(pool, pack, _touch_task, parts.near(parts.joins, TOUCH_M), flat,
+               "authored ground: on our ground")
+    one, mid = _UnionFind(len(z)), int(_WINDOW_M / _BIN_M)
+    under = {int(k): [float(survey[k])] for k in lost}
+
+    def fit(a: int, b: int) -> bool:
+        v = votes.get((a, b))
+        i = int(round((here[b] - here[a] + flat[a] - flat[b]) / _BIN_M)) + mid
+        return v is not None and v[2] > 0 and 0 <= i < 2 * mid + 1 and (
+            _bins(v[0])[i] >= _FIT * v[2])
+    joints = {}
+    for (a, b), v in sorted(met.items(), key=lambda q: -q[1][0]):
+        p, q = one.find(a), one.find(b)
+        if p == q:
+            continue
+        if not (pack.rows[a][5] == pack.rows[b][5] or fit(a, b) or abs(
+                np.median(under[p]) - np.median(under[q])) < storey_m(law)):
+            joints[(a, b)] = v
+            continue
+        one.union(a, b)
+        under[one.find(a)] = under[p] + under[q]
+    joints = {k: v for k, v in joints.items() if one.find(k[0]) != one.find(k[1])}
+    z = z.copy()
+    for k in lost.tolist():
+        z[k] = float(np.median(under[one.find(k)])) + pack.over[k]
+    return z, joints
 
 
 # ── his ground ───────────────────────────────────────────────────────────
@@ -734,7 +571,7 @@ def _islands(ground: Ground, law) -> _Isles:
                   else np.zeros(0, int), slack, tuple(sorted(beside)), tuple(out))
 
 
-def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, own: _t.Sequence,
+def _stands(pool: WorkPool, pack: Pack, parts: Parts, z: np.ndarray, own: _t.Sequence,
             isle: np.ndarray) -> dict[int, dict[int, float]]:
     """Per model the islands a joining part of it stands on -- comes within
     :data:`_STANDS_M` over, or below -- and the plan area of it there."""
@@ -767,7 +604,7 @@ def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, own: _t.S
 def _stand_task(g, task) -> list[tuple[int, float]]:
     """``(shape, m2)`` of his ground one placed part stands on."""
     (at, part, z), shapes = task
-    t = _placed(g, at, part, z)
+    t = placed(g, at, part, z)
     low, plan, out = t[:, :, 2].min(1), shapely.polygons(t[:, :, :2]), []
     flat = shapely.area(plan) > 1e-3
     for n in shapes:
@@ -803,19 +640,22 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     (:attr:`DsfRows.joined`) and those of unknown height.  ``drawn``: his
     ground before the cut, whose heights his models were placed on."""
     t0 = time.perf_counter()
-    pack = _Pack(ground, root, texts, to_xy, law, workers)
+    pack = Pack(ground, root, texts, to_xy, law, workers)
     t1 = time.perf_counter()
     his = drawn.height
     n = len(pack.rows)
     at_his = his(pack.xy)
     known = pack.fixed | np.isfinite(at_his)
     z = np.where(pack.fixed, pack.over, at_his + pack.over)
-    # (an unknown one is read as if his ground nearest to it lay under it)
-    here = np.where(known, z, _nearest(drawn, pack.xy, ~known) + pack.over)
+    # (an unknown one is read as if his ground nearest to it lay under it, the
+    # survey where he states none)
+    near = _nearest(drawn, pack.xy, ~known)
+    survey = np.asarray(dem.z_many(*pack.xy.T), float) if n else near
+    here = np.where(known, z, np.where(np.isfinite(near), near, survey) + pack.over)
     solid = np.array([len(p) > 0 for p in pack.parts], bool)
-    ask = solid & np.isfinite(here) & (known | (pack.size >= _MATCH_M))
-    parts = _Parts(pack, np.flatnonzero(ask), here, his, law)
-    big = parts.joins & (pack.size[parts.owner] >= _MATCH_M)
+    ask = solid & np.isfinite(here) & (known | (pack.size >= MATCH_M))
+    parts = Parts(pack, np.flatnonzero(ask), here, his, law)
+    big = parts.joins & (pack.size[parts.owner] >= MATCH_M)
     isles = _islands(ground, law)
     own, isle = isles.own, isles.of
     shared = SharedArrays({"tri": pack.tri, "cut": pack.cut})
@@ -825,25 +665,34 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
             here, "authored ground: heights")
         asked = np.unique([k for q in votes for k in q]).astype(int)
         z, how, fits, loops = _Heights(pack, drawn, dem, votes, np.where(known, z, np.nan),
-                                       here).found()
+                                       here, storey_m(law)).found()
+        joints: dict[tuple[int, int], tuple] = {}
+        if not ground.stated:
+            z, joints = _on_ours(pool, pack, np.flatnonzero(ask & np.isnan(z)), votes, z, here,
+                                 survey, his, law)
+            how.update(dict.fromkeys(np.flatnonzero(ask & ~known).tolist(), "our ground") | how)
         found = np.isfinite(z)
         if how:
-            parts = _Parts(pack, np.flatnonzero(solid & found), np.where(found, z, 0.0), his, law)
+            parts = Parts(pack, np.flatnonzero(solid & found), np.where(found, z, 0.0), his, law)
         # a loose one, a fence or a sheet alone: it joins nothing and rides
         stands = np.zeros(n, bool)
         stands[parts.owner[parts.joins]] = True
         of, on = parts.owner, found[parts.owner]
-        met = _ask(pool, pack, _touch_task, parts.near(on & parts.joins, _TOUCH_M), z,
-                   "authored ground: contacts")
+        met = _ask(pool, pack, _touch_task, {
+            k: v for k, v in parts.near(on & parts.joins, TOUCH_M).items() if k not in joints}, z,
+            "authored ground: contacts")
         rider = on & (parts.joins | pack.fixed[of] & ~stands[of] | stands[of])
         rides = _ask(pool, pack, _touch_task, {
-            k: v for k, v in parts.near(rider, _TOUCH_M).items()
+            k: v for k, v in parts.near(rider, TOUCH_M).items()
             if any(pack.fixed[q] and not stands[q] for q in k)}, z, "authored ground: riders")
         feet = _stands(pool, pack, parts, z, own, isle)
     ties = [Tie(a, b, "touch", v[1][:2], v[1][2], v[0]) for (a, b), v in met.items()]
     ties += [Tie(a, b, "fit", v[4], float(z[a]), float(v[3])) for a, b in fits
              for v in [votes[(a, b)]] if (a, b) not in met]
-    over = z + pack.foot - his(pack.foot_xy)
+    # (where he states no ground a model stands on its own zero, MEASURED KPHX
+    # and KMRY: 90 and 96 % of those at a fixed height do; what rides, on none)
+    over = z + pack.foot - (his(pack.foot_xy) if ground.stated else z - np.where(
+        pack.fixed, np.where(stands, 0.0, np.nan), pack.over))
     stood = np.where(np.isfinite(over), over, z + pack.foot - np.asarray(
         dem.z_many(*pack.foot_xy.T), float) if n else 0.0) < _STANDS_M
     # (he shaped none under the foot: what he placed the model over the ground at)
@@ -851,6 +700,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     bodies, close = _bent(pack, z, stood, isles, feet, ties, {},
                           float(law.tables.structures.deck.shear_max_grade))
     group = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, bodies, close)
+    ties += [Tie(a, b, "joint", v[1][:2], v[1][2], v[0]) for (a, b), v in joints.items()]
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands,
                              bodies)
     lying, stiff = _lying(pack, ground, drawn, stands,
@@ -890,7 +740,7 @@ class _Body(_t.NamedTuple):
     bend: Bend
 
 
-def _caps(pack: _Pack, ties: _t.Sequence, law) -> dict[int, float]:
+def _caps(pack: Pack, ties: _t.Sequence, law) -> dict[int, float]:
     """The models that are LINKS and how steep each may be bent: a wall (no
     wider than one may be), and one on supports (half its plan a storey over
     its zero), ``connector_thin_ratio`` times as long as wide along its own
@@ -966,7 +816,7 @@ def _closed(on: np.ndarray) -> np.ndarray:
     return ndimage.binary_closing(np.pad(on, 2), np.ones((3, 3)), iterations=2)[2:-2, 2:-2]
 
 
-def _bent(pack: _Pack, z, stood, isles: _Isles, feet, ties, caps: _t.Mapping[int, float],
+def _bent(pack: Pack, z, stood, isles: _Isles, feet, ties, caps: _t.Mapping[int, float],
           steep: float) -> tuple[list[_Body], list[tuple]]:
     """``(the bodies that bend, the pairs that cannot part)``: with the links
     ``caps`` and the ramps taken out, what is left joins as :func:`_gather`
@@ -1031,7 +881,7 @@ def _bent(pack: _Pack, z, stood, isles: _Isles, feet, ties, caps: _t.Mapping[int
     return [_Body(tuple(m), b) for m, b, _h in found], close
 
 
-def _body(pack: _Pack, z, isles: _Isles, feet, ties, models: list[int],
+def _body(pack: Pack, z, isles: _Isles, feet, ties, models: list[int],
           cap: _t.Mapping[int, float], one: _UnionFind) -> "tuple | None":
     """``(models, bend, pairs held at one cell)`` of one body: its plan, and the
     cells of it that something outside it touches (:func:`_touched`,
@@ -1094,7 +944,7 @@ def _grid(every: np.ndarray) -> tuple[np.ndarray, np.ndarray, _t.Callable]:
     return corner, plan, of
 
 
-def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: float
+def _lying(pack: Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: float
            ) -> tuple[tuple[Bend, ...], list[str]]:
     """THE KERBS THAT FOLLOW THE GROUND (owner RULINGS 2026-12-04d, 22e:
     ``Ground.low``): each low model ``SMALL_M`` wide or more as a body of its
@@ -1150,7 +1000,7 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
     return tuple(out), stiff
 
 
-def _touched(pack: _Pack, z, t: Tie, k: int, other: int, pts: np.ndarray, cap: float
+def _touched(pack: Pack, z, t: Tie, k: int, other: int, pts: np.ndarray, cap: float
              ) -> np.ndarray:
     """Where the model ``k`` (its points ``pts``) is held by the ``other`` it
     touches: there, and all of a triangle that touches where no corner of it is
@@ -1166,7 +1016,7 @@ def _touched(pack: _Pack, z, t: Tie, k: int, other: int, pts: np.ndarray, cap: f
         d, _i = cKDTree(his).query(some, distance_upper_bound=0.5 * _CELL_M)
         p = _thinned(np.concatenate([p, some[np.isfinite(d)]]))
     i, j = shapely.STRtree(shapely.box(*mine.min(1)[:, :2].T, *mine.max(1)[:, :2].T)).query(
-        shapely.points(p[:, :2]), predicate="dwithin", distance=_TOUCH_M)
+        shapely.points(p[:, :2]), predicate="dwithin", distance=TOUCH_M)
     on = np.abs(np.clip(p[i, 2], mine[j, :, 2].min(1), mine[j, :, 2].max(1)) - p[i, 2]
                 ) < 0.5 * _CELL_M
     i, j = i[on], j[on]
@@ -1218,7 +1068,7 @@ def _met(isles: _Isles, a: int, b: int, p: np.ndarray) -> np.ndarray:
     return out[level] if level.any() else out
 
 
-def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, ties, rides,
+def _gather(pack: Pack, parts: Parts, z, stood, stands, isles: _Isles, feet, ties, rides,
             bodies: _t.Sequence[_Body] = (), close: _t.Sequence[tuple] = ()) -> np.ndarray:
     """The group of every model (``-1``: none, it stays on our ground), then
     of every island: the models that join, by their ties and the islands they
@@ -1270,7 +1120,7 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
         foot = np.c_[pack.foot_xy[k], (z + pack.foot)[k]]
         p, q = shapely.STRtree(shapely.box(*b[:, :2].T, *b[:, 3:5].T)).query(
             shapely.points(foot[:, :2]), predicate="intersects")
-        on = (b[q, 2] <= foot[p, 2] + _FOOT_M) & (b[q, 5] >= foot[p, 2] - _FOOT_M)
+        on = (b[q, 2] <= foot[p, 2] + FOOT_M) & (b[q, 5] >= foot[p, 2] - FOOT_M)
         p, q = p[on], q[on]
         big = (b[q, 3] - b[q, 0]) * (b[q, 4] - b[q, 1])
         for i in np.argsort(-big, kind="stable"):               # (the smallest comes last)
@@ -1284,7 +1134,7 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     return out
 
 
-def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, ties, rides, stands,
+def _numbered(ground: Ground, pack: Pack, z, how, over, isles: _Isles, group, ties, rides, stands,
               bodies: _t.Sequence[_Body] = ()) -> tuple[Ground, list]:
     """``ground`` with the groups numbered, the one with the most of his
     ground first."""
@@ -1343,9 +1193,10 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
                        ties=tuple(ties), bends=bends), ties
 
 
-def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, close, stiff,
+def _said(ground: Ground, isles: int, feet, loops, pack: Pack, close, stiff,
           took) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
+    joints = [t for t in ground.ties if t.kind == "joint"]
     kinds: dict[str, int] = {}
     for t in ground.ties:
         kinds[t.kind] = kinds.get(t.kind, 0) + 1
@@ -1380,4 +1231,14 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, close, stiff,
             *((f"{len(ground.unknown)} model(s) near others stand on our ground alone, as "
                f"nothing of his within {_REACH_M:.0f} m says how high: " + "; ".join(
                    f"{p.name} {p.size:.0f} m at {p.lat:.6f},{p.lon:.6f}"
-                   for p in ground.unknown[:40]),) if ground.unknown else ()))
+                   for p in ground.unknown[:40]),) if ground.unknown else ()),
+            *(("map_from_models: read by the old rules, on our ground: " + ", ".join(
+                f"{n} {k or 'other'} row(s)" for k, n in sorted(pack.unread.items()))
+               + f", {int(sum(pack.moving[p].any() for p in pack.parts))} model(s) with moving "
+                 "parts read at rest; facades are our own building pads",)
+              if not ground.stated else ()),
+            *((f"authored_joint: {len(joints)} pair(s) touch but stand on ground a storey or "
+               "more apart, each on its own: " + "; ".join(
+                   "{} and {} at {:.6f},{:.6f}".format(
+                       ground.placed[t.a].name, ground.placed[t.b].name, ground.placed[t.a].lat,
+                       ground.placed[t.a].lon) for t in joints[:40]),) if joints else ()))

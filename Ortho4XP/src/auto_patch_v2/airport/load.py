@@ -18,7 +18,7 @@ import zlib
 
 from ..law import Law
 from ..law.reference_code import is_instrument, runway_code_number
-from ..law.tables import identity_dp, input_quantum_m
+from ..law.tables import identity_dp, input_quantum_m, storey_m
 from ..model.airport import (GAP_SHEET_PREFIX, Airport, Boundary, Building,
                              DsfObject, FacadeRead, GroundRoute, LinearFeature, OsmWay, Pavement,
                              Runway, RunwayEnd, Startup, Surface, TaxiEdge,
@@ -582,11 +582,17 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     rep.dsf_dump_paths = tuple((t, dp) for t, _m, dp, _p in reads if dp)
     # the pristine dumps by the DSF names the authored-ground file uses
     texts: dict[str, str] = {}
-    for _t1, _m, dp, _pp in reads if ground is not None else ():
+    from_models = ground is None and bool(sel.root) \
+        and law.tables.structures.placement.map_from_models
+    for _t1, _m, dp, _pp in reads if ground is not None or from_models else ():
         if dp and os.path.isfile(dp):
             with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
                 texts[os.path.relpath(_dsf.dsf_path_in_pack(sel.root, *_t1), sel.root)
                       .replace(os.sep, "/")] = _fh.read()
+    if from_models and texts:
+        # no file: the same map, read off his models (owner RULINGS 2026-12-22h)
+        ground = _authored.modelled(sel.root, texts)
+        print(_authored.log_line(icao, ground))
     n_fac = n_obj = n_agp = n_lot = 0
     # THE ADMISSION GATE (RULINGS 2026-09-06a): the tile DSF carries EVERY
     # airport's pavement pages; a page is this airport's only within
@@ -614,7 +620,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         if split and _is(pp):
             polys.read(pp, sel.pages_root, index, pages=True, rest=False, mark=mark)
         if _is(dp):
-            got = polys.read(dp, sel.root, index, pages=not split, rest=ground is None,
+            got = polys.read(dp, sel.root, index, pages=not split,
+                             rest=ground is None or not ground.stated,
                              mark=mark)
             if ground is None:
                 dumps.append((mark, got))
@@ -837,10 +844,14 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         rep.notes.append("no elevation_root: DEM samples are NaN")
     rep.dem_provenance = dict(dem.provenance)
 
-    if ground is not None:
+    _pad = law.tables.structures.building_pad
+    if ground is not None and not ground.stated:
+        ground, linked = _links.grouped(ground, ground, sel.root, texts, to_xy, dem, law)
+        for line in linked:
+            print(f"[authored-ground] {icao}: {line}")
+    elif ground is not None:
         # what each of his shapes is, as he drew it (owner RULINGS 2026-12-22b),
         # then his ground at his standing objects (2026-12-21d)
-        _pad = law.tables.structures.building_pad
         models = _authored.Models(ground, sel.root, texts, to_xy)
         drawn = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
         ground, held = _authored.at_standing_objects(
@@ -861,8 +872,11 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         # our ground stays under there (owner RULINGS 2026-12-21c)
         areas = _undersides.undersides_of(
             sel.root, texts, ground.at_ends(), to_xy,
-            float(_pad.author_object_pad_m))
+            float(_pad.author_object_pad_m), dem, storey_m(law))
         ground = _undersides.with_pads(ground, areas, dem)
+        if not ground.stated:           # (where his models stand is where they are)
+            ground = _dc.replace(ground, outlines=tuple(
+                a.stands for a in areas if not a.stands.is_empty))
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

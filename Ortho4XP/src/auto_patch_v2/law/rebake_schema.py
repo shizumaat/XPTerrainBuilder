@@ -294,6 +294,13 @@ class Placement:
     #: airside vertices out and minted 88.
     pad_airside_clip: bool = True
 
+    #: ONE MAP OF WHAT BELONGS TOGETHER FOR EVERY PACK (owner RULINGS
+    #: 2026-12-22h; spec ``one-model-reading-20261223.md``): a pack that ships
+    #: no ``msfs_terrain.geojson`` is read off its models into the same record
+    #: (``airport/authored_ground.modelled``) and takes the path of one that does.
+    #: ``false`` until an airport passes on it: the old partition and seating.
+    map_from_models: bool = False
+
     #: RULINGS 2026-09-23a (issue #3): APRON DOES NOT EXTEND UNDER A
     #: BUILDING PAD.  A building pad MATCHES the building footprint (the
     #: unit footprint, 18q/18t); the §16g (10) (5)/(12) subtraction is

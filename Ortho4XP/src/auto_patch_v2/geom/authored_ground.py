@@ -303,9 +303,15 @@ class Placed(_t.NamedTuple):
     fixed: bool
     #: the height over our ground the pack places it at (0: ``fixed``)
     agl: float
-    #: how ``z`` was found: ``fixed``, ``his ground``, ``drawn with``, ``his level``
+    #: how ``z`` was found: ``fixed``, ``his ground``, ``drawn with``, ``his
+    #: level``, ``our ground`` (a pack that states no ground: the survey's)
     how: str
     group: int
+
+    @property
+    def level(self) -> float:
+        """The height of the ground he stood it over (nan: he shaped none)."""
+        return self.z + self.foot - self.over
 
 
 class Tie(_t.NamedTuple):
@@ -497,6 +503,9 @@ class Ground:
     #: (:meth:`Bend.follow`)
     low: tuple[tuple[str, int], ...] = ()
     lying: tuple[Bend, ...] = ()
+    #: does the pack state its ground?  ``False``: it ships no file, and what is
+    #: here was read off its models (``airport/authored_ground.modelled``)
+    stated: bool = True
 
     def bent(self, of: _t.Mapping[int, float]) -> dict[int, _t.Callable]:
         """Per bent link its move at points, with the structures at the shifts
@@ -741,14 +750,15 @@ class Ground:
 
     def unstated(self) -> dict[int, float]:
         """The structures with no height of his at all: no ground of the file,
-        and only models whose height was found (:attr:`Placed.how`); per one how
+        and only models whose height was found (:attr:`Placed.how`; of a pack
+        that states no ground every one); per one how
         far apart the levels its models were placed over are (m)."""
         his = {s.structure for s in self.ground() if s.n not in self.added} | {
-            p.group for p in self.placed if p.how in ("fixed", "his ground")}
+            p.group for p in self.placed if p.how in ("fixed", "his ground") and self.stated}
         over: dict[int, list[float]] = {}
         for p in self.placed:
-            if p.group not in his:
-                over.setdefault(p.group, []).append(p.z - p.agl)
+            if p.group not in his and np.isfinite(p.level):
+                over.setdefault(p.group, []).append(p.level)
         return {k: max(v) - min(v) for k, v in over.items()}
 
     @property

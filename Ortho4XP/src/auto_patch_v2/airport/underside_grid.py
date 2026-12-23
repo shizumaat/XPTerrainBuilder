@@ -13,7 +13,6 @@ Nothing here names an airport, a pack or a resource.
 from __future__ import annotations
 
 import dataclasses as _dc
-import os
 import typing as _t
 
 import numpy as np
@@ -27,6 +26,7 @@ from ..geom.place_matrix import anchor_at, place
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
+from .pack_models import file_of
 
 __all__ = ["Area", "undersides_of", "with_pads"]
 
@@ -72,7 +72,7 @@ class Area(_t.NamedTuple):
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
-                  reach: float) -> tuple[Area, ...]:
+                  reach: float, dem=None, storey: float = np.inf) -> tuple[Area, ...]:
     """The areas of the pack's DSF dumps ``texts`` (by DSF) outside ``ground``.  Models
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
@@ -83,12 +83,16 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     was found off that one's level: MEASURED KPHX's fire station, found 4.7 m
     over the road level, stood on the pad of the garages there), else his
     ground within ``reach``
-    (the object pad) of its faces at the level."""
+    (the object pad) of its faces at the level.  Where the pack states no ground
+    a model at a fixed height is read too, and what stands on its level is what
+    our survey ``dem`` bears out: within a ``storey`` of it, by as much as the
+    middle of its structure lies off it (:func:`_borne`)."""
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
     pts, origins, of, held = _placed(pack_root, texts, own, to_xy, {
-        (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed for r in p.rows})
+        (p.dsf, r): (p.z, p.group) for p in ground.placed
+        if not p.fixed or not ground.stated and np.isfinite(p.level) for r in p.rows})
     if not len(pts):
         return ()
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
@@ -96,6 +100,8 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     i, j = ((pts[:, :2] - lo) / CELL_M).astype(int).T
     flat = pts[:, 3].astype(int) != _FOOT
     on = np.where(flat, np.abs(pts[:, 2]), pts[:, 2]) <= ON_LEVEL_M
+    if not ground.stated:
+        on &= _borne(ground, pts, held[of], i, j, dem, storey)
     level = np.zeros(size, bool)
     level[i[on], j[on]] = True
     stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
@@ -149,6 +155,35 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
             (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at))
     return tuple(out)
+
+
+def _borne(ground: Ground, pts: np.ndarray, held: np.ndarray, i, j, dem, storey: float
+           ) -> np.ndarray:
+    """Per point of a pack that states no ground: does its model's level
+    (``held``) stand on ground there.  Our survey lies within a ``storey`` of
+    it, but for what it lies off the middle model of the structure (MEASURED
+    KMRY: a kerb 1 km long drawn as one file had a pad 10 m over the road), and
+    no lower level of another model is drawn there: a floor over a floor is none
+    (MEASURED KPHX: Terminal 4's concourses over the garages under them)."""
+    level, whose = held.T
+    known = np.isfinite(level)
+    at: dict[int, list[float]] = {}
+    said = [p for p in ground.placed if np.isfinite(p.level)]
+    if not known.any() or not said:
+        return np.ones(len(pts), bool)
+    survey = np.asarray(dem.z_many(*np.array([p.foot_xy for p in said]).T), float)
+    for p, s in zip(said, survey, strict=True):
+        at.setdefault(p.group, []).append(s - p.level)
+    off = {k: float(np.nanmedian(v)) for k, v in at.items()}
+    out = np.ones(len(pts), bool)
+    k = np.flatnonzero(known)
+    here = np.asarray(dem.z_many(*pts[k, :2].T), float)
+    out[k] = ~(np.abs(here - level[k] - np.array([off[int(g)] for g in whose[k]])) >= storey)
+    k = k[out[k] & (np.abs(pts[k, 2]) <= ON_LEVEL_M)]
+    low = np.full((i.max() + 1, j.max() + 1), np.inf)
+    np.minimum.at(low, (i[k], j[k]), level[k])
+    out[k] = level[k] <= low[i[k], j[k]] + ON_LEVEL_M
+    return out
 
 
 def _one_plan(lab: np.ndarray, n: int, of, i, j) -> tuple[np.ndarray, int]:
@@ -394,17 +429,21 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
         defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
         for _o, _i, t in placement_rows(lines):
             name = defs[int(t[1])]
-            if t[0] == KIND_MSL or not name.lower().endswith(".obj"):
+            # (one at a fixed height stands on ground of his, where the pack states it)
+            fixed = t[0] == KIND_MSL
+            if fixed and (dsf, _o) not in group or not name.lower().endswith(".obj"):
                 continue
             at = anchor_at(to_xy, float(t[3]), float(t[2]))
             if shapely.contains_xy(own, *at):
                 continue
             if name not in models:
-                models[name] = _points(os.path.join(pack_root, *name.split("/")))
+                path = file_of(pack_root, name)
+                models[name] = _points(path) if path else None
             m = models[name]
             if m is None:
                 continue
-            hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
+            hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (
+                t[5], 0.0 if fixed else float(t[4]))
             e, n = place(at, float(hdg), m[:, 0], m[:, 2])
             pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3]])
             origins.append(tuple(at))

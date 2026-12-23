@@ -41,11 +41,12 @@ from ..model.placement import (
     Split,
 )
 from .backup_state import pristine_dsf_path
+from .dsf_rows import placement_rows
 from .file_hash import sha256_file
 from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
-           "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
+           "digest", "buildings", "check_dsfs", "modelled", "other_file", "seat_rows", "row_seats",
            "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
            "named", "at_standing_objects", "walled", "Models", "outlined", "outline_rises",
            "shapes_line"]
@@ -155,6 +156,22 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
                     outline_rows=tuple(r for _p, r in rings), bare=bare)
     _one_height_per_place(ground, doc["features"])
     return ground
+
+
+def modelled(pack_root: str, texts: _t.Mapping[str, str]) -> Ground:
+    """The ground of a pack that ships no file, before its models are read:
+    none of his, and every row of its DSF dumps ``texts`` at a fixed height one
+    he states (owner RULINGS 2026-12-22h: one map for every pack;
+    ``authored_links.grouped`` reads the rest off the models)."""
+    objects = {}
+    for name, text in sorted(texts.items()):
+        rows = [t[0] == KIND_MSL for _o, _i, t in placement_rows(text.splitlines())]
+        cut = np.flatnonzero(np.diff(np.r_[False, rows, False]))
+        path = pristine_dsf_path(os.path.join(pack_root, *name.split("/")))
+        objects[name] = DsfRows(sha256_file(path), len(rows), sum(rows), {
+            0: tuple((int(a), int(b) - 1) for a, b in cut.reshape(-1, 2))} if any(rows) else {})
+    said = hashlib.sha256("".join(d.sha256 for d in objects.values()).encode()).hexdigest()[:16]
+    return Ground("", said, "", (), objects, outlines=(), stated=False)
 
 
 #: ground this far beside a path aircraft use is pavement whatever the record
@@ -759,7 +776,6 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
     structure's shift, those over the ground at the height stated for them
     (``dsf``: its entry of :func:`seat_rows`).  Raises :class:`AuthoredGroundError` where the dump
     is not the one the file numbers."""
-    from .dsf_rows import placement_rows
     lines = text.splitlines()
     rows = [toks for _o, _i, toks in placement_rows(lines)]
     defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
@@ -810,5 +826,7 @@ def log_line(icao: str, ground: Ground) -> str:
                for runs in d.fixed.values() for a, b in runs)
     return (f"[authored-ground] {icao}: {len(ground.moving())} structure(s) with "
             + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
-            + f"; {rows} fixed row(s) in {len(ground.objects)} DSF(s); {FILENAME} sha "
-              f"{ground.sha256}, converter {ground.converter}: no object is read or seated")
+            + f"; {rows} fixed row(s) in {len(ground.objects)} DSF(s); " + (
+                f"{FILENAME} sha {ground.sha256}, converter {ground.converter}: no object is "
+                "read or seated" if ground.stated else
+                f"no {FILENAME}: what belongs together is read off its models"))

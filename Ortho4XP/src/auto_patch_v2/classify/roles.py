@@ -841,15 +841,19 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                                    dict(tev, near_route=0.0), net))
             continue
         neck = role == "junction" and is_neck
-        if (neck or role in TAXI_FAMILY and taxi) and prox is not None:
+        if (neck or role in TAXI_FAMILY and taxi
+                and not evid.get("shoulder_beyond_band")) and prox is not None:
             # owner sim read 2026-11-19 (ELLX pav47): a neck's road leg
             # beyond its taxi routes' territory is the road (``neck_road``)
-            # (and an arm of a corridor's page, past every taxi centreline)
+            # (and an arm of a corridor's page, past every taxi centreline;
+            # what a runway's shoulder band leaves is no arm)
             territory = _under(face, _route_territory(face, prox, corridors, rules)[0], True)[0] \
                 if neck else unary_union([c.line for c in taxi]).buffer(
                     rules.junction.route_territory_half_width_m)
+            # (a stand lane is no through route: what it runs on is no road)
             keep, roads = road_beyond_routes(
-                face, territory, rules, lambda p: _holds_startup(p, start_tree), not neck)
+                face, territory, rules, lambda p: _holds_startup(p, start_tree) or bool(
+                    _touching(p, taxi_tree, taxi_parts, rules)), not neck)
             if roads:
                 stats["neck_roads"] = stats.get("neck_roads", 0) + len(roads)
                 for part, w in roads:

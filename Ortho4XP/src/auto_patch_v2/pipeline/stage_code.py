@@ -4310,7 +4310,8 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 # the sidecar (pipeline/underside_publication)
 _GROWN_UNDER = ("airport.underside_composite "
                 "airport.unit_underside geom.underside_map pipeline.underside_publication")
-CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(_GROWN_UNDER)}))
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
+    _GROWN_UNDER + " airport.underside_grid")}))
 # lb12r2 (spec beta12-seating-core R2): the sidecar no longer reads the
 # admission verdict, so the verify stage reaches the publication alone
 CODE_MODULES["verify"] = tuple(sorted({*CODE_MODULES["verify"],

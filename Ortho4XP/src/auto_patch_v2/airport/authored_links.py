@@ -6,7 +6,9 @@ A GROUP is the islands of his kept ground, united wherever one placed model
 stands on two of them, solid parts of two models touch (:data:`_TOUCH_M`) at
 his heights, or a ramp, road or retaining wall of his joins two of them.
 Fences, flat sheets and loose small items join nothing; they ride with what
-carries them.  An unclear join binds.  A group keeps his relative heights and
+carries them.  But a model is one rigid thing: ground of his that nothing
+:data:`_LOOSE_M` wide stands on (lamps do) goes with the model whose kerb,
+fence or sheet lies on it.  An unclear join binds.  A group keeps his relative heights and
 takes one shift (``constraints/authored_ground``).
 
 HIS HEIGHT of a model the pack places over the ground (an ``OBJECT`` or
@@ -668,15 +670,15 @@ def _islands(ground: Ground, law) -> tuple[list, np.ndarray]:
     return own, np.unique(root, return_inverse=True)[1].ravel() if own else np.zeros(0, int)
 
 
-def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, own: _t.Sequence,
-            isle: np.ndarray) -> dict[int, dict[int, float]]:
-    """Per model the islands a joining part of it stands on -- comes within
+def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, which: np.ndarray, z: np.ndarray,
+            own: _t.Sequence, isle: np.ndarray) -> dict[int, dict[int, float]]:
+    """Per model the islands a part of it (of ``which``) stands on -- comes within
     :data:`_STANDS_M` over, or below -- and the plan area of it there."""
     out: dict[int, dict[int, float]] = {}
     if not own:
         return out
     tree = shapely.STRtree([s.polygon for s in own])
-    i = np.flatnonzero(parts.joins)
+    i = np.flatnonzero(which)
     b = parts.box[i]
     p, s = tree.query(shapely.box(b[:, 0], b[:, 1], b[:, 3], b[:, 4]), predicate="intersects")
     top = np.array([max(q.z) for q in own])
@@ -772,7 +774,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         rides = _ask(pool, pack, _touch_task, {
             k: v for k, v in parts.near(rider, _TOUCH_M).items()
             if any(pack.fixed[q] and not stands[q] for q in k)}, z, "authored ground: riders")
-        feet = _stands(pool, pack, parts, z, own, isle)
+        feet = _stands(pool, pack, parts, parts.joins, z, own, isle)
+        lies = _stands(pool, pack, parts, on & stands[of] & ~parts.joins, z, own, isle)
     ties = [Tie(a, b, "touch", v[1][:2], v[1][2], v[0]) for (a, b), v in met.items()]
     ties += [Tie(a, b, "fit", v[4], float(z[a]), float(v[3])) for a, b in fits
              for v in [votes[(a, b)]] if (a, b) not in met]
@@ -781,7 +784,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         dem.z_many(*pack.foot_xy.T), float) if n else 0.0) < _STANDS_M
     # (he shaped none under the foot: what he placed the model over the ground at)
     over = np.where(np.isfinite(over) | pack.fixed, over, pack.foot + pack.over)
-    group = _gather(pack, parts, z, stood, stands, own, isle, feet, ties, rides)
+    group, apart = _gather(pack, parts, z, stood, stands, own, isle, feet, lies, ties, rides)
     ground, ties = _numbered(ground, pack, z, how, over, own, isle, group, ties, rides, stands)
     ground = _dc.replace(ground, unknown=tuple(
         Placed(d, tuple(r), os.path.basename(f[0]), lat, lon, xy, round(float(here[k]), 3),
@@ -789,7 +792,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
                float("nan"), False, float(pack.over[k]), "unknown", -1)
         for k in sorted(asked[np.isnan(z[asked])], key=lambda k: -pack.size[k])
         for d, r, f, lat, lon, xy in [pack.rows[k]]))
-    return ground, _said(ground, len(own) and int(isle.max()) + 1, feet, loops, pack,
+    return ground, _said(ground, len(own) and int(isle.max()) + 1, feet, loops, apart, pack,
                          (t1 - t0, time.perf_counter() - t1))
 
 
@@ -807,13 +810,16 @@ def _nearest(drawn: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
     return out
 
 
-def _gather(pack: _Pack, parts: _Parts, z, stood, stands, own, isle, feet, ties, rides
-            ) -> np.ndarray:
-    """The group of every model (``-1``: none, it stays on our ground), then
-    of every island: the models that join, by their ties and the islands they
-    stand on; then what rides -- on what it touches most, else on what that
-    rides, else on his ground under it.  One that touches nothing and stands
-    on ground (``stood``) is a group of its own; one in the air goes with the
+def _gather(pack: _Pack, parts: _Parts, z, stood, stands, own, isle, feet, lies, ties, rides
+            ) -> tuple[np.ndarray, list]:
+    """``(group, apart)``: the group of every model (``-1``: none, it stays on
+    our ground), then of every island: the models that join, by their ties and
+    the islands they stand on; then the islands no such model
+    :data:`_LOOSE_M` wide stands on, with the one most of whose other parts lie
+    there (``lies``; ``apart``: the models with such a part on another's
+    island, and its size, which stays apart); then what rides -- on what it
+    touches most, else on what that rides, else on his ground under it.  One
+    that touches nothing and stands on ground (``stood``) is a group of its own; one in the air goes with the
     smallest part round its foot, else with his ground nearest to it."""
     n = len(pack.rows)
     one = _UnionFind(n + (int(isle.max()) + 1 if len(isle) else 0))
@@ -822,6 +828,15 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, own, isle, feet, ties,
     for k, on in feet.items():
         for i in on:
             one.union(k, n + i)
+    built = {one.find(int(k)) for k in np.flatnonzero(stands & (pack.size >= _LOOSE_M))}
+    apart = []
+    for m2, k, i in sorted(((m2, k, i) for k, on in lies.items() for i, m2 in on.items()),
+                           reverse=True):
+        if one.find(n + i) not in built:
+            one.union(k, n + i)
+            built.add(one.find(k))
+        elif one.find(n + i) != one.find(k):
+            apart.append((k, m2))
     root = np.array([one.find(k) for k in range(len(one.p))], int)
     # a group is one that has ground of his, a fixed model of his or a joint
     has = np.zeros(len(root), bool)
@@ -862,7 +877,7 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, own, isle, feet, ties,
             shapely.points(pack.foot_xy[k]))]]
     alone = np.flatnonzero(pack.fixed & (out[:n] < 0))
     out[alone] = alone
-    return out
+    return out, apart
 
 
 def _numbered(ground: Ground, pack: _Pack, z, how, over, own, isle, group, ties, rides, stands
@@ -920,7 +935,7 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, own, isle, group, ties,
                        ties=tuple(ties)), ties
 
 
-def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, took) -> tuple[str, ...]:
+def _said(ground: Ground, isles: int, feet, loops, apart, pack: _Pack, took) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
     kinds: dict[str, int] = {}
     for t in ground.ties:
@@ -940,6 +955,10 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, took) -> tuple[s
             *(f"authored_height_disputed: {pack.rows[a][2][0]} and {pack.rows[b][2][0]} at "
               f"{pack.rows[a][3]:.6f},{pack.rows[a][4]:.6f}: drawn with models that differ by "
               f"{d:+.2f} m, the larger contact taken" for a, b, d in loops),
+            *((f"authored_part_on_other_ground: {len(apart)} kerb(s), fence(s) or sheet(s) of a "
+               f"model lie on the ground of another building and may stand off it: " + "; ".join(
+                   f"{os.path.basename(pack.rows[k][2][0])} {m2:.0f} m2 at {pack.rows[k][3]:.6f},"
+                   f"{pack.rows[k][4]:.6f}" for k, m2 in apart[:40]),) if apart else ()),
             *((f"{len(ground.unknown)} model(s) near others stand on our ground alone, as "
                f"nothing of his within {_REACH_M:.0f} m says how high: " + "; ".join(
                    f"{p.name} {p.size:.0f} m at {p.lat:.6f},{p.lon:.6f}"

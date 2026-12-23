@@ -1378,6 +1378,20 @@ def test_pavement_furniture_is_no_standing_object(tmp_path):
     assert AG.at_standing_objects(g, 5.0, 2.0)[0].outlines == (kerb, hut)
 
 
+@pytest.mark.parametrize("long, m2", [(3.0, 0.0), (40.0, 484.0)])
+def test_his_ground_stays_under_a_kerb_too_wide_to_follow_ours(long, m2):
+    """KMRY's planted island, 36.5884,-121.8545: a kerb 0.4 m high in a model
+    1 km long stood 0.4 m over our ground.  It is no standing object; a wheel
+    stop holds nothing."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    pad = Shape("pad", 0, 0, ((-20, -20), (80, -20), (80, 30), (-20, 30)), (100.0,) * 4)
+    g = Ground("", "", "", (pad,), {}, outlines=(shapely.box(0, 0, long, 0.2),),
+               outline_rows=(("a.dsf", (0,)),))
+    held, _line = AG.at_standing_objects(g, 5.0, 2.0, 1.0, [0.4])
+    assert held.outlines == ()
+    assert sum(s.polygon.area for s in held.ground()) == pytest.approx(m2, abs=5.0)
+
+
 def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan(tmp_path):
     """KMRY's brick walls, 36.5869,-121.8506: 4 m of our hill lay over their
     feet.  A wall at a height of its own is a standing object: his low level

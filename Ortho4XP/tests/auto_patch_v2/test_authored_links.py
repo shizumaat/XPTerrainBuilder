@@ -96,6 +96,20 @@ def test_one_model_on_two_islands_makes_one_group(tmp_path):
     assert {s.structure for s in got.ground()} == {0} and groups(got) == [0]
 
 
+@pytest.mark.parametrize("other,isles", [(None, 1), ("lamp", 1), ("hall", 2)])
+def test_a_kerb_takes_the_ground_no_building_stands_on(tmp_path, other, isles):
+    """KMRY, 36.5884,-121.8545: kerbs 1 km long in one model with a wall of the
+    terminal; each patch of his under them moved on its own and the kerb stood
+    off it.  His ground under a kerb goes with its model, a lamp there with it,
+    but for another building's: that is said."""
+    long = [(0, 0, 10, 5, 9.0, "walls"), (0, 8, 100, 8.3, 0.4, "walls")]
+    rows = [("long", 10, 30, 100.0, True)] + ([(other, 95, 10, 100.0, True)] if other else [])
+    got, lines, _t = world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 100.0)),
+                           long=long, hall=HALL, lamp=[(0, 0, 1, 1, 9.0, "walls")])
+    assert len({s.structure for s in got.ground()}) == len(set(groups(got))) == isles
+    assert any("authored_part_on_other_ground: 1 " in ln for ln in lines) == (isles == 2)
+
+
 def test_a_loose_item_rides_what_carries_it(tmp_path):
     """A lamp on the hall's roof and one on his ground beside it: each moves
     with what it stands on, and joins nothing."""

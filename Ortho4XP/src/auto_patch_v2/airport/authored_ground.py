@@ -34,6 +34,7 @@ from ..model.placement import KIND_MSL, KIND_ON_GROUND, MslSeat
 from .backup_state import pristine_dsf_path
 from .file_hash import sha256_file
 from .road_ways import road_ways
+from .underside_grid import SMALL_M
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs",
@@ -340,8 +341,11 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     model the converter took ground from (most of a terrace-model floor within
     its outline) is that ground, no standing object; an outline its model rises
     less than ``low`` over his ground in (``rises``, per outline:
-    :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- that sits on
-    whatever ground is there, no standing object either.  Where the cut crosses
+    :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- no standing
+    object either: aircraft pavement beside it is ours.  But a model
+    ``SMALL_M`` wide or more follows no ground, low as it is, so his stays under
+    it (MEASURED KMRY: a planted island, 0.4 m high in a model 1 km long, stood
+    0.4 m over ours).  Where the cut crosses
     a shape, its new points carry his own heights, ``step`` apart.  A file that
     states no outlines is as it is (``None``, the converter before them).  An
     EMPTY list says he stands no model at a height: the converter outlines the
@@ -357,7 +361,13 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
         2.0 * o.intersection(taken[int(i)]).area > taken[int(i)].area
         for i in tree.query(o, predicate="intersects"))]
     standing = tuple(ground.outlines[k] for k in keep)
-    zone = shapely.union_all(standing).buffer(reach, quad_segs=4)
+    of_model: dict[_t.Any, list[int]] = {}
+    for k, rows in enumerate(ground.outline_rows):
+        of_model.setdefault(rows, []).append(k)
+    rigid = [k for of in of_model.values() for k in low_at.intersection(of) if math.dist(
+        *np.reshape(shapely.total_bounds([ground.outlines[i] for i in of]), (2, 2))) >= SMALL_M]
+    zone = shapely.union_all([*standing, *(ground.outlines[k] for k in rigid)]
+                             ).buffer(reach, quad_segs=4)
     shapely.prepare(zone)
     whole, joint = _joined(ground, zone, [ln for _w, ln in road_ways(ways)], reach)
     wide = zone.union(joint.buffer(reach, quad_segs=4))
@@ -399,7 +409,8 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
            or "nothing")
         + f"; {len(ground.outlines) - len(standing) - len(low_at)} model(s) the pack draws as "
         f"ground and {len(low_at)} outline(s) of pavement furniture (under {low:.1f} m over "
-        f"his ground) are no standing object")
+        f"his ground) are no standing object, his ground kept under the {len(rigid)} of a model "
+        f"{SMALL_M:.0f} m wide or more")
 
 
 def walled(ground: Ground, drawn: Ground, survey, law) -> Ground:

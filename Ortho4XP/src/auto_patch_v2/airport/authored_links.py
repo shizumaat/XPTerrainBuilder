@@ -42,7 +42,7 @@ from scipy import ndimage
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie, grade_of
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, StoodWall, Tie
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import storey_m
@@ -53,6 +53,7 @@ from .dsf_rows import placement_rows
 from .line_object import is_line_shaped
 from .obj8 import parse_obj8, solid_components, stand_in
 from .obj8_split import has_motion
+from .outline_walls import is_wall
 from .pool import SharedArrays, WorkPool, attach
 from .underside_grid import _UP, SMALL_M, _spread
 
@@ -855,7 +856,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
                              bodies)
     lying, stiff = _lying(pack, ground, drawn, stands,
                           float(law.tables.structures.deck.shear_max_grade))
-    ground = _dc.replace(ground, lying=lying, unknown=tuple(
+    ground = _dc.replace(ground, lying=lying, stood=_stood_walls(
+        pack, ground.placed, law.tables.structures.outline_groups), unknown=tuple(
         Placed(d, tuple(r), os.path.basename(f[0]), lat, lon, xy, round(float(here[k]), 3),
                float(pack.foot[k]), float(pack.size[k]), tuple(map(float, pack.foot_xy[k])),
                float("nan"), False, float(pack.over[k]), "unknown", -1)
@@ -880,6 +882,30 @@ def _nearest(drawn: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
 
 
 # ── the links that bend ──────────────────────────────────────────────────
+
+def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> tuple[StoodWall, ...]:
+    """The models of ``placed`` that are one straight standing wall
+    (``outline_walls.is_wall``, its thickness the whole model's)."""
+    at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
+    out = []
+    for p in placed:
+        k = at[(p.dsf, p.rows)]
+        if not len(pack.parts[k]) or p.size < float(og.wall_min_len_m):
+            continue
+        t = pack.tris(k, pack.parts[k])
+        box = shapely.minimum_rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
+        if box.geom_type != "Polygon":          # (a sheet: no thickness)
+            box = box.buffer(NEAR_M, cap_style="flat")
+        q = shapely.get_coordinates(box)[:4]
+        if np.hypot(*(q[1] - q[0])) > np.hypot(*(q[2] - q[1])):
+            q = np.roll(q, 1, axis=0)
+        thick = float(np.hypot(*(q[1] - q[0])))
+        if is_wall(t[:, :, :2].reshape(-1, 6), float(t[:, :, 2].min()), float(t[:, :, 2].max()),
+                   og, np.inf, thick):
+            out.append(StoodWall((tuple((0.5 * (q[0] + q[1])).tolist()),
+                                  tuple((0.5 * (q[2] + q[3])).tolist())), thick, p.group))
+    return tuple(out)
+
 
 class _Body(_t.NamedTuple):
     """Links and ramps that touch each other and what they alone carry

@@ -28,8 +28,8 @@ from shapely.geometry import LineString, Polygon
 from .rotated_rect import rectangle_axes
 from .union_find import find_root
 
-__all__ = ["Shape", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE", "on_triangles",
-           "undersides", "grade_of", "ROLE_OF", "PAD_ROLE", "BURIED"]
+__all__ = ["Shape", "StoodWall", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
+           "on_triangles", "undersides", "grade_of", "ROLE_OF", "PAD_ROLE", "BURIED"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -308,6 +308,16 @@ class Placed(_t.NamedTuple):
     group: int
 
 
+class StoodWall(_t.NamedTuple):
+    """A model that is one straight standing wall and nothing else
+    (``airport/outline_walls``): the middle line of its plan, its thickness
+    (m) and the structure it moves with."""
+
+    ends: tuple[tuple[float, float], tuple[float, float]]
+    thick: float
+    structure: int
+
+
 class Tie(_t.NamedTuple):
     """Two of :attr:`Ground.placed` that touch (``kind`` ``touch``, ``fit``:
     their fit gave the height, ``ride``: a loose one on what carries it),
@@ -489,6 +499,8 @@ class Ground:
     placed: tuple[Placed, ...] = ()
     ties: tuple[Tie, ...] = ()
     unknown: tuple[Placed, ...] = ()
+    #: those of them that are walls (``planar/author_pads.up_to_walls``)
+    stood: tuple[StoodWall, ...] = ()
     #: the links that bend between two or more structures
     bends: tuple[Bend, ...] = ()
     #: the rows ``(DSF, row)`` of the low models that hold no ground of his

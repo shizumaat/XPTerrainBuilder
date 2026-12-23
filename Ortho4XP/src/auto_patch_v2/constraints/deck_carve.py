@@ -405,10 +405,14 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         return {}, rep
     bank = deck_bank_slope(law)
     from shapely.geometry import Polygon
-    own = prep(unary_union([unary_union([deck_polygon(d)] + [
+    from .gap_follow import reach_m
+    region = unary_union([unary_union([deck_polygon(d)] + [
         Polygon(q).buffer(0.0) for q in d.approach if len(q) >= 3]).buffer(
             bank_past_m(law), join_style="mitre")
-        for d in decks if getattr(d, "carve", None) is not None]))
+        for d in decks if getattr(d, "carve", None) is not None])
+    own = prep(region)
+    # (left free beside the deck, a road under it would meet the deck's edge)
+    beside = prep(region.buffer(reach_m(law, pad=True)))
     # a vertex farther off every path than its floor and the deepest bank
     # can reach is never the cut's
     reach = max(max(-b[0], b[1]) for _p, _f, _s, _z, b in profs) + 40.0
@@ -482,7 +486,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)
-        if stands and not inside and not dug[i]:
+        if stands and not dug[i] and not beside.contains(pt):
             continue
         if not inside and pack_tn is not None and pack_tn.contains(pt):
             continue            # a pack deck's own cut keeps its floor (19s (4))

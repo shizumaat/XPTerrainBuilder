@@ -240,8 +240,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
                                   clearance_m=0.0, bank_m=float(s.blend_m or 0.0)))
     # a wall with our ground at its foot: the band is ours, outside his face
     at = shapely.STRtree([q for _s, _k, q in plans])
-    foot = [areal_part(fixed_difference(s.low_strip(band), unary_union([own, off_runway, decks])))
-            for s in g.of("wall")]
+    taken = unary_union([own, off_runway, decks])
+    foot = [areal_part(fixed_difference(s.low_strip(band), taken)) for s in g.of("wall")]
     beside = [at.query_nearest(s.line.interpolate(0.5, normalized=True), max_distance=band)
               for s in g.of("wall")]
     new += [("retaining_wall", FLOOR_WALL_REF + floors[int(i[0])].id[len(FLOOR_REF):], q)

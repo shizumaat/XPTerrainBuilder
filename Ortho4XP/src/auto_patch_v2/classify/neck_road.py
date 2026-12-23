@@ -33,7 +33,7 @@ from .evidence import polygon_parts
 from .open_default import narrow_road
 from .rules import Rules
 
-__all__ = ["road_beyond_routes", "roads_under_decks"]
+__all__ = ["road_beyond_routes"]
 
 
 def road_beyond_routes(face: Polygon, territory, rules: Rules,
@@ -67,30 +67,3 @@ def road_beyond_routes(face: Polygon, territory, rules: Rules,
     keep = shapely.set_precision(
         face.difference(unary_union([p for p, _w in roads])), grid)
     return keep, roads
-
-
-def roads_under_decks(territory, decks, routes: _t.Sequence, roads: _t.Sequence,
-                      road_page: bool, rules: Rules) -> tuple[_t.Any, list[tuple[Polygon, float]]]:
-    """``(territory, [(road part, mean width), ...])``: a taxi route on a bridge
-    (``decks``) says nothing of the pavement beside it at the level below
-    (MEASURED KDFW 32.884564, -97.039552: the highway lane, 22 m past the
-    bridge, ``junction``, and the bridge met it as its taxiway).  Of the
-    ``territory`` of a face ``decks`` cross, a part past them no route enters
-    is the road where the whole page is one (``road_page``) or where it is
-    road-wide (:func:`narrow_road`) and a mapped road (``roads``) runs in it."""
-    if decks is None or not territory.intersects(decks):
-        return territory, []
-    past = shapely.set_precision(territory.difference(decks), rules.cells.snap_grid_m)
-    out: list[tuple[Polygon, float]] = []
-    for part in polygon_parts(past):
-        # (a face is sliced along its taxi centreline: one on its edge is its own)
-        tol = rules.cells.on_tol_m
-        if part.area < rules.cells.min_area_m2 or not part.dwithin(decks, tol) or any(
-                ln.dwithin(part, tol) for ln in routes):
-            continue
-        w = narrow_road(part, rules)
-        on = sum(ln.intersection(part).length for ln in roads)
-        if road_page or (w is not None and on >= rules.service.min_run_m):
-            out.append((part, w or 2.0 * part.area / part.length))
-    keep = territory.difference(unary_union([p for p, _w in out])) if out else territory
-    return keep, out

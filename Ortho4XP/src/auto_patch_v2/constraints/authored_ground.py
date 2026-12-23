@@ -389,7 +389,7 @@ def _room_of(g: Ground, ids: _t.Sequence[int]) -> np.ndarray:
     share of the largest; next to nothing for the bare end of a ramp."""
     m2 = dict.fromkeys(ids, 0.0)
     for k, a in (*((s.structure, s.polygon.area) for s in g.ground()),
-                 *((p.group, 0.5 * p.size ** 2) for p in g.placed)):
+                 *((p.group, 0.5 * p.size * p.size) for p in g.placed)):
         if k in m2:
             m2[k] += a
     w = np.array([m2[k] for k in ids])

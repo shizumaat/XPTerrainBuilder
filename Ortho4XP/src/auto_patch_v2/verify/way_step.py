@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..geom.ramp_grade import WAY_STEP_M as STEP_M
 from .frame import Patch, Row, row
 
 __all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "STEP_M", "read_ways", "way_lines", "way_step"]
@@ -25,8 +26,6 @@ FAMILY_WAY_STEP = "way_step"
 #: the contract's contact bar on pavement (C3, C4, C8), added to what the
 #: grade carries over one sample
 CONTACT_M = 0.05
-#: metres of way between two samples
-STEP_M = 1.0
 #: metres of track one grade is read over (a rail vehicle's own length)
 _TRACK_M = 20.0
 
@@ -38,9 +37,8 @@ def read_ways(profiles, law, to_ll) -> tuple[list[dict], dict]:
     record per place (consecutive samples over the bar the same way are one), a
     place two ways share once; and the railways on the patch, their grade read
     over ``_TRACK_M`` of track."""
-    from ..law.tables import road_terrain_cap
-    tn = law.tables.structures.tunnel
-    caps = {"road": road_terrain_cap(law), "rail": float(tn.rail_ramp_max_grade)}
+    from ..law.tables import way_caps
+    tn, caps = law.tables.structures.tunnel, way_caps(law)
     out: dict[tuple, dict] = {}
     rail = {"metres": 0, "over_aim_m": 0, "over_cap_m": 0, "worst": 0.0}
     for kind, w, xy, h in profiles:

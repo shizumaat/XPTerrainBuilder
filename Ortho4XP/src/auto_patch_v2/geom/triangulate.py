@@ -27,7 +27,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["face_triangles", "stage_surface", "surface_at"]
+__all__ = ["carried_by", "face_triangles", "stage_surface", "surface_at"]
 
 XY = tuple[float, float]
 
@@ -97,16 +97,27 @@ def stage_surface(stage1, pts) -> np.ndarray:
 
 def surface_at(pm, z, xs, ys) -> tuple[np.ndarray, np.ndarray]:
     """``(zs, roles)`` of the solved surface at frame points ``(xs, ys)``:
-    linear over the map face holding each point, triangulated on its own
-    ring (``geom/triangulate.face_triangles``, the mesh's way); ``nan`` /
-    ``""`` off every face (outside the patch).  Only the faces whose box
-    meets the points' box are triangulated."""
+    linear over the map face holding each point (:func:`carried_by`); ``nan`` /
+    ``""`` off every face (outside the patch)."""
+    n = len(np.asarray(xs, float))
+    out, role = np.full(n, np.nan), np.full(n, "", dtype=object)
+    at, T, W, roles = carried_by(pm, xs, ys)
+    if len(at):
+        Z = np.array([[float(z[int(v)]) for v in t] for t in T], float)
+        out[at], role[at] = (W * Z).sum(1), roles
+    return out, role
+
+
+def carried_by(pm, xs, ys) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``(which points, their triangles' vertex ids (m, 3), the weights of those
+    (m, 3), the face roles)`` of the frame points ``(xs, ys)`` a face of the map
+    holds, each face triangulated on its own ring (:func:`face_triangles`, the
+    mesh's way).  Only the faces whose box meets the points' box are."""
     import shapely
     xs, ys = np.asarray(xs, float), np.asarray(ys, float)
-    out = np.full(len(xs), np.nan)
-    role = np.full(len(xs), "", dtype=object)
+    none = np.empty(0, int), np.empty((0, 3), int), np.empty((0, 3)), np.empty(0, object)
     if not len(xs):
-        return out, role
+        return none
     x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
     xy = {v: vx.xy for v, vx in pm.vertices.items()}
     tri, rl = [], []
@@ -122,10 +133,9 @@ def surface_at(pm, z, xs, ys) -> tuple[np.ndarray, np.ndarray]:
             tri.append(t)
             rl.append(str(f.role))
     if not tri:
-        return out, role
+        return none
     T = np.asarray(tri, int)
     P = np.array([[xy[int(v)] for v in t] for t in T], float)        # (k, 3, 2)
-    Z = np.array([[float(z[int(v)]) for v in t] for t in T], float)
     boxes = shapely.box(P[:, :, 0].min(1), P[:, :, 1].min(1), P[:, :, 0].max(1),
                         P[:, :, 1].max(1))
     pi, ti = shapely.STRtree(boxes).query(shapely.points(xs, ys), predicate="intersects")
@@ -140,7 +150,6 @@ def surface_at(pm, z, xs, ys) -> tuple[np.ndarray, np.ndarray]:
     inside = ok & (w1 >= -1e-9) & (w2 >= -1e-9) & (w3 >= -1e-9)
     pi, ti, w1, w2, w3 = pi[inside], ti[inside], w1[inside], w2[inside], w3[inside]
     first = np.unique(pi, return_index=True)[1]
-    pi, ti = pi[first], ti[first]
-    out[pi] = w1[first] * Z[ti, 0] + w2[first] * Z[ti, 1] + w3[first] * Z[ti, 2]
-    role[pi] = np.asarray(rl, dtype=object)[ti]
-    return out, role
+    ti = ti[first]
+    return (pi[first], T[ti], np.column_stack([w1, w2, w3])[first],
+            np.asarray(rl, dtype=object)[ti])

@@ -287,10 +287,12 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     full = full_map()
     # (the walls the map was cut at; none in stage 1's: ``planar/build``)
     airport = _dc.replace(airport, retaining_walls=pm.authored_ground.retaining)
+    if full is not None:
+        pm = _corrected(pm, full.authored_ground.corrected)
     if full is not None or of is not None:
         return _authored.with_shift(pm, full.authored_shift if full is not None else of), airport
     got = _authored.shifts(pm, law, airport)
-    of, ends, moves, how = _shift_record(got, law, airport, mod_cache_root)
+    of, ends, moves, off, how = _shift_record(got, law, airport, mod_cache_root)
     say(f"[{airport.icao}] authored ground: {got.line()} [shifts {how}]")
     land = {s.structure for s in airport.authored_ground.ground()}
     ll = airport.frame.transformers()[1]
@@ -307,18 +309,25 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
             f"and {len(got.facts['as_delivered']) - len(kept)} of models alone move as the rest, "
             "the survey at their edge being no level of theirs: " + "; ".join(
                 "{} {:+.2f} m at {:.6f},{:.6f}".format(k, m, *ll(x, y)) for k, m, x, y in kept))
-    for k, x, y, m, why in sorted(got.facts["wrong"], key=lambda q: -abs(q[3])):
+    for k, x, y, m, to, sv in sorted(got.facts["wrong"], key=lambda q: -abs(q[3])):
         say(f"[{airport.icao}]   authored_anchor_wrong: structure {k} at "
-            "{:.6f},{:.6f}, {:+.2f} m from the nearest legal height ({})".format(
-                *ll(x, y), m, why))
+            "{:.6f},{:.6f} corrected by {:+.2f} m to {:.2f} (the survey {:+.2f} m off his height "
+            "there)".format(*ll(x, y), m, to, sv))
     for r, end, m in moves:
         say(f"[{airport.icao}]   threshold moved (RULINGS 2026-12-20a): runway {r} end {end} "
             f"{m:+.3f} m")
-    return _authored.with_shift(pm, of), _authored.with_thresholds(airport, ends, moves)
+    airport = _corrected(airport, off)      # (a later pass's map comes of this airport's file)
+    return (_authored.with_shift(_corrected(pm, off), of),
+            _authored.with_thresholds(airport, ends, moves))
+
+
+def _corrected(it, off: tuple):
+    """``it`` (a map or an airport), its author's contacts corrected by ``off``."""
+    return _dc.replace(it, authored_ground=_dc.replace(it.authored_ground, corrected=off))
 
 
 def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:
-    """``(shifts, runway end heights, threshold moves, READ | WROTE | OFF)``:
+    """``(shifts, runway end heights, threshold moves, corrections, READ | WROTE | OFF)``:
     the record ``o4_authored_shift_<ICAO>.json`` of the pack's mod-cache
     folder, keyed on the file, every DSF it names, the law, the code of the
     target channels and the program's inputs to 0.01 m."""
@@ -332,7 +341,7 @@ def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:
     from .stage_code import runtime_digests
     g, folder = airport.authored_ground, folder_for(airport, mod_cache_root)
     if folder is None:
-        return dict(got.of), got.thresholds, got.moves, "OFF"
+        return dict(got.of), got.thresholds, got.moves, got.facts["corrected"], "OFF"
     import O4_File_Lock as _lock
     key = hashlib.sha256(json.dumps([
         g.sha256, sorted((n, d.sha256) for n, d in g.objects.items()), value_digest(law.tables),
@@ -347,17 +356,19 @@ def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:
             if have["key"] == key:
                 return ({int(k): float(v) for k, v in have["shifts"].items()},
                         {r: tuple(v) for r, v in have["thresholds"].items()},
-                        tuple((r, e, float(m)) for r, e, m in have["threshold_moves"]), "READ")
+                        tuple((r, e, float(m)) for r, e, m in have["threshold_moves"]),
+                        tuple(map(tuple, have["corrected"])), "READ")
         except (OSError, ValueError, KeyError):
             pass
         with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as fh:
             json.dump({"key": key, "shifts": {str(k): v for k, v in sorted(got.of.items())},
                        "thresholds": got.thresholds, "threshold_moves": got.moves,
+                       "corrected": got.facts["corrected"],
                        "terrain_fit": {str(k): round(v, 3) for k, v in sorted(
                            got.terrain.items())},
                        "converter": g.converter, "file": g.sha256}, fh, indent=1)
         os.replace(path + ".tmp", path)
-    return dict(got.of), got.thresholds, got.moves, "WROTE"
+    return dict(got.of), got.thresholds, got.moves, got.facts["corrected"], "WROTE"
 
 
 _REPORTS = ("runway_chord", "taxi_trend", "apron_trend", "eat_reach", "road_ramp")

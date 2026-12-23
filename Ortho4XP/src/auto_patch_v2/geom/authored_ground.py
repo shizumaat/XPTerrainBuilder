@@ -43,6 +43,8 @@ SLOPE = 0.015
 ROLE_OF = {"cut": "tunnel_trench", "road strip": "service_road",
            "ramp": "service_road", "sloped lot": "groundside_pavement"}
 PAD_ROLE = "object_pad"
+#: his surfaces no aircraft stands on (:meth:`Ground.on_road`)
+_ROAD_CLASSES = frozenset({*ROLE_OF, "bank"})
 #: the class of a model's face under his ground (:meth:`Ground.buried`): it
 #: shapes nothing, and no pass reads it (:meth:`Ground.of`)
 BURIED = "buried"
@@ -691,6 +693,12 @@ class Ground:
         """The structures with a height: each has one shift."""
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
                             | {p.group for p in self.placed}))
+
+    def on_road(self, s: Shape) -> bool:
+        """Whether ``s`` is a road's surface, a cut's or a bank's, no level an
+        aircraft stands on: its edge holds no airside pavement (owner RULINGS
+        2026-12-23d to 23f; no height is compared)."""
+        return s.n in self.roads if s.n in self.added else s.cls in _ROAD_CLASSES
 
     def unstated(self) -> dict[int, float]:
         """The structures with no height of his at all: no ground of the file,

@@ -13,9 +13,8 @@ the chord's knots, the crown's stand-down and the ``deck_end_flush`` census.
 AN AIRSIDE CONTACT of a pack's authored ground (owner 2026-12-20, schema 2;
 ``PlanarMap.authored_ground``) is the same thing: a line at a stated height
 the pavement outside meets.  It is read once the structures' shifts are on
-the map (``authored_shift``), its pin yields where no lawful grade reaches
-it (``deck_anchor.YIELD_HEAD``), the runway takes none, and neither does
-pavement a wall parts from it (:func:`_walled_off`).
+the map (``authored_shift``) and holds as a runway's threshold does; the
+runway takes none.
 """
 from __future__ import annotations
 
@@ -35,9 +34,6 @@ __all__ = ["anchors"]
 #: a vertex stands on the landfall within this (m): the arrangement's grid
 _ON_LINE_M = 0.6
 _RUNWAY = ("runway", "runway_crossing")
-_WALL = "retaining_wall"
-#: a contact is at its floor's level within this (m): the file's own rounding
-_LEVEL_M = 0.05
 
 
 def _top(line, xy) -> float:
@@ -75,8 +71,7 @@ def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]]
         got: dict[str, list[int]] = {}
         on = _on_line(line, vs_, xy)
         if authored:
-            on = [v for v in sorted({*on, *_on_line(line, *paved)})
-                  if not _walled_off(pm, v, line)]
+            on = sorted({*on, *_on_line(line, *paved)})
         for v in on:
             got.setdefault(_runway_of(pm, v), []).append(v)
         if authored:                    # the runway keeps its own profile
@@ -106,21 +101,6 @@ def _contact_lines(pm: PlanarMap) -> list[tuple[str, str, tuple, bool]]:
     return [(f"ag{s.structure}", f"C{s.n}", tuple(
         (x, y, z + shift[s.structure]) for (x, y), z in zip(s.pts, s.z, strict=True)), True)
         for s in g.of("contact") if s.meets == "airside"]
-
-
-def _walled_off(pm: PlanarMap, v: int, line) -> bool:
-    """A wall stands between ``v`` and the author's floor whose contact ``line``
-    is: a wall face of a floor at the line's level touches it, and no floor
-    (MEASURED KPHX: a metre of contact under a wall, at the road's level, drew a
-    taxiway 2.4 m down).  A deck over the wall's floor is met as drawn."""
-    at = [pm.faces[f] for f in pm.vertices[v].incident_faces if f in pm.faces]
-    if any(f.role != _WALL and str(f.ref).startswith(OBJECT_FLOOR_REF) for f in at):
-        return False
-    xy = pm.vertices[v].xy
-    of = {str(f.ref).partition(AUTHORED_MARK)[2].split("#")[0].partition(".")[2]
-          for f in at if f.role == _WALL}
-    return any(abs(s.at([xy])[0] + pm.authored_shift[s.structure] - _top(line, xy)) <= _LEVEL_M
-               for s in pm.authored_ground.ground() if str(s.n) in of)
 
 
 def _air_vertices(pm: PlanarMap, roles, off: str = "") -> tuple[list[int], np.ndarray]:

@@ -169,12 +169,12 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     pavement is the deck's top and not the ground under it; and those off his
     standing objects, where a ramp of his that runs along the apron meets the
     apron's own surface (owner RULINGS 2026-12-21d: beyond them the pavement is
-    ours).  A pad of ours under models of his at no stated height
+    ours), or where all of his that meets it is a road's, a cut's or a bank's
+    (``Ground.on_road``: his road comes to the apron, never the other way).  A pad of ours under models of his at no stated height
     (``Ground.added``) holds the apron on it at its level (owner
     2026-12-23T00:43Z; our ground never covers an object, RULINGS 2026-12-21b)
-    by a hard row in the pads' tier, which every airside grade outranks; along a
-    contact of his kept in the pavement's reach
-    (``planar/object_floor_cells.joined_contacts``) beside an outlined object
+    by a hard row in the pads' tier, which every airside grade outranks; along an
+    airside contact beside an outlined object
     the apron stays pinned (MEASURED KPHX: a floor alone left it up to 2.4 m
     over his contacts on such a pad, and 1.3 m over the feet of Terminal 4's
     piers), and nowhere else on it (MEASURED KDFW: one corner between two walls
@@ -203,24 +203,31 @@ def _under_decks(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     near = tree.query(np.array(g.outlines, object), "dwithin", distance=reach + NEAR_M)[1]
     off = set(vs) - {vs[int(k)] for k in near}
     met = {vs[int(k)] for k in tree.query(
-        np.array([s.line for s in g.of("contact")], object), "dwithin",
+        np.array([s.line for s in g.of("contact") if s.meets == "airside"], object), "dwithin",
         distance=_snap_m(law))[1]}
     apron, storey = apron_roles(law), storey_m(law)
-    ours = {fid for fid in order if floors[fid].kind == AUTHORED
-            and int(fid.rsplit(".", 1)[1]) in g.added}
+    shapes = {s.n: s for s in g.ground()}
+    # (a shape in parts has its part's number last)
+    of = {fid: s for fid in order if floors[fid].kind == AUTHORED
+          for s in [shapes[int(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[1])]]}
+    ours = {fid for fid, s in of.items() if s.n in g.added}
+    down = {fid for fid, s in of.items() if fid not in ours and g.on_road(s)}
     rank = {fid: k for k, fid in enumerate(order)}
     held: list[Row] = []
     on_ours: set[int] = set()
     for v in sorted(air.keys() - kept):
         vx = planar.vertices[v]
-        fid = min((r for f in vx.incident_faces
-                   if (r := planar.faces[f].ref.split("#")[0]) in rank), key=rank.get, default="")
+        fids = {r for f in vx.incident_faces
+                if (r := planar.faces[f].ref.split("#")[0]) in rank}
+        fid = min(fids, key=rank.get, default="")
+        if fids and fids <= down:
+            on_ours.add(v)
         if fid not in ours:
             continue
         fl = floors[fid]
         z = float(on_triangles(fl.faces, [vx.xy])[0]) - fl.cut_clearance(law_clearance)
         up = 0.0 if vx.dem_z is None else float(vx.dem_z) - z
-        road = int(fid.rsplit(".", 1)[1]) in g.roads
+        road = g.on_road(of[fid])
         takes = air[v] <= apron and vx.dem_z is not None and (
             abs(up) < storey or up > 0 and not road)
         if takes and v in met and v not in off and abs(up) < storey:

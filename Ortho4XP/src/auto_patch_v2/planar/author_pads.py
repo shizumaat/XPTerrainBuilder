@@ -6,8 +6,9 @@ under his standing objects and ``[building_pad] author_object_pad_m`` round
 them (``airport/authored_ground.at_standing_objects``): everywhere else the
 ground and the open pavement are ours, graded from the runways' own
 thresholds.  Where our aircraft pavement or a road comes to his edge, a
-contact at his height joins them: the airport's one shift is chosen on these
-contacts, and what no shift can reach moves the thresholds
+contact at his height joins them: a road's where his surface there is one
+(``Ground.on_road``), else an ANCHOR of the airside solve.  The shifts are chosen
+on the anchors, and what no shift can reach moves the thresholds
 (``constraints/authored_ground``).  The runway is ours inside his ground too.
 Nothing here names an airport, a pack or a resource.
 """
@@ -103,9 +104,9 @@ def _up_to_walls(g, dem, level: float, notes: list[str]):
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added))
 
 
-def _on_roads(g, roads, dem, storey: float) -> frozenset:
+def _on_roads(g, roads, dem, storey: float, level: float) -> frozenset:
     """The pads of ours on a road level: one of ``roads`` runs on them and the
-    survey at their edge is a ``storey`` up, or they are at the level of such a
+    survey at their edge is a ``storey`` up, or they are within ``level`` of such a
     pad of their structure: one floor (KPHX: his walls cut Terminal 4's road
     level into some thirty pads, a road on ten; the road under pier B1 is at
     the apron's level)."""
@@ -115,7 +116,7 @@ def _on_roads(g, roads, dem, storey: float) -> frozenset:
         dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(_LAP_M))).T)
         - s.at(xy)).max() >= storey]
     return frozenset(s.n for s in ours for q in down if q.structure == s.structure and abs(
-        np.mean(q.z) - np.mean(s.z)) <= STEP_M)
+        np.mean(q.z) - np.mean(s.z)) <= level)
 
 
 def at_objects(airport, cells, law: Law, notes: list[str]):
@@ -126,11 +127,11 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     g = airport.authored_ground
     if g.outlines is None:
         return g
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     if g.stood:
-        g = _up_to_walls(g, airport.dem, float(
-            law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
+        g = _up_to_walls(g, airport.dem, level, notes)
     g = _dc.replace(g, roads=_on_roads(
-        g, [ln for ln, _half in low_roads(airport, law)], airport.dem, storey_m(law)))
+        g, [ln for ln, _half in low_roads(airport, law)], airport.dem, storey_m(law), level))
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     was = g.added
     g = _abutments(g, unary_union([p for r, p in polys if r not in ROAD_ROLES]), law, notes)
@@ -191,7 +192,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
                     xy = shapely.get_coordinates(ln.segmentize(step))
                     n += 1
                     met.append(Shape("contact", s.structure, n, tuple(map(tuple, xy.tolist())),
-                                     tuple(s.at(xy).tolist()), meets=meets))
+                                     tuple(s.at(xy).tolist()),
+                                     meets="road" if g.on_road(s) else meets))
     far = {k: sum(s.line.length for s in met if s.meets == k) for k in at}
     notes.append(f"author_ground_at_objects: {own.area:.0f} m2 of his ground; "
                  f"{far['airside']:.0f} m of contact with aircraft pavement, "

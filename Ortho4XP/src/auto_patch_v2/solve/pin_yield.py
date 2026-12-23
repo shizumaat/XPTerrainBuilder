@@ -136,7 +136,7 @@ def release_pins(cs: ConstraintSet, verts: _t.Iterable[int],
         if p.v in vs and ruling_head(p) in yield_heads:
             targets.append(Linear(((p.v, 1.0),), float(p.z), float(p.z),
                                   p.source))
-            k = level_rank(law, p.source.generator, ruling_head(p))
+            k = level_rank(law, p)
             if k is not None and np.isfinite(most[k]):
                 bands.append(Band(p.v, float(p.z) - most[k], float(p.z) + most[k],
                                   _dc.replace(p.source, ruling=GIVE_RULING)))

@@ -1055,8 +1055,14 @@ hard_conflict_ranks = [
 # ``solve/design_stage.levels_off`` faults a surface that left it.  Roads and
 # rails are grade ROWS between these, never a level.  Water stands before the
 # seam: a tile edge on water is the water's level on both sides (09-09m (1)).
+# A CUT ONLY CARVES (owner 2026-12-23, design step 5): where our banked cut meets a
+# pad of ours (``level_carves``) it takes the pad's edge down by at most what the pad
+# may give, and never up; metres apart the pad stands, with a wall beside the cut.
+# MEASURED KPHX: Terminal 4's lower level, 337.5, in the west bridges' bank at
+# 343.9; the edge of a pad at 343.3 in their floor at 337.7.
 level_tiers = ["water", "seam", "threshold", "touch", "lock", "author",
                "structure", "cut", "mapped", "pit", "pad", "join", "rim", "eat"]
+level_carves = ["cut", "pad"]
 level_ranks = [
   ["water"],
   ["seams"],

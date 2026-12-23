@@ -489,7 +489,7 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
         return cs, []
     d_ = law.tables.emit.design
     caps, tol, pad = way_caps(law), float(d_.hard_tol_m), d_.level_tiers.index("pad")
-    at_v = standing_levels(law, cs.pins, fixed, lambda v: planar.vertices[v].dem_z)
+    at_v = standing_levels(law, (*cs.pins, *cs.bands), fixed, lambda v: planar.vertices[v].dem_z)
     held = {v: z for v, (_k, z) in at_v.items()}
     ref = {p.v: str(p.source.inputs[0]) for p in cs.pins if p.source.generator == _FLOOR_GEN
            and p.source.inputs and p.v not in fixed}

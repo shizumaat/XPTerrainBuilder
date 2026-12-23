@@ -244,23 +244,17 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     # top just read (``constraints/deck_carve``); never an airside vertex
     #
     # A bridge's levels are LEVELS, stated with their source: which of them stand is
-    # the order's to say (``law.tables.standing_levels``).  They carve, never fill
-    # (owner 2026-12-23), and a pad of ours gives what its tier may: one already
-    # lower, or metres higher, stands (MEASURED KPHX: Terminal 4's lower level,
-    # 337.5, in the west bridges' bank at 343.9; a pad at 343.3 beside their floor)
+    # the order's to say (``law.tables.standing_levels``)
     cut, pins, crests = {}, [], []
     if law is not None:
         from ..law.tables import snap_margin_m, standing_levels
         from .deck_carve import carve_levels
-        d_ = law.tables.emit.design
-        pad, at = d_.level_tiers.index("pad"), standing_levels(law, cs.pins)
+        at, tier = standing_levels(law, cs.pins), law.tables.emit.design.level_tiers.index("cut")
         cut, rep["carve"] = carve_levels(
             pm, decks, patches, air, levels, {**fixed, **crest}, law, roads,
-            {v for v, (k, _z) in at.items() if k < d_.level_tiers.index("cut")} - air)
-        least = {v: z - d_.level_give_m[pad] for v, (k, z) in at.items() if k == pad}
-        crests, pins = ([Pin(v, z, Source(GEN, head, ())) for v, z in own.items()
-                         if v not in least or least[v] <= z < at[v][1]] for head, own in (
-            (CREST_RULING, crest), (CUT_RULING, {v: z for v, z in cut.items() if v not in crest})))
+            {v for v, (k, _z) in at.items() if k < tier} - air)
+        crests = [Pin(v, z, Source(GEN, CREST_RULING, ())) for v, z in crest.items()]
+        pins = [Pin(v, z, Source(GEN, CUT_RULING, ())) for v, z in cut.items() if v not in crest]
     ground = getattr(pm, "authored_ground", None)
     if ground is not None and cut:
         # ... and his ground under a face that is not his states his level too

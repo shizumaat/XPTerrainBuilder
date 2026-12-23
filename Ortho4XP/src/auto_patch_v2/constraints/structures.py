@@ -1212,7 +1212,7 @@ def reconcile_datums(rows: list[Row], law: Law) -> tuple[list[Row], int]:
     at = standing_levels(law, (r for r in rows if isinstance(r, Pin)))
     out = [r for r in rows if not (
         isinstance(r, Linear) and r.follows is not None and r.source.generator == GEN
-        and level_rank(law, GEN, r.source.ruling.split(" (")[0]) == pit
+        and level_rank(law, r) == pit
         and any(at.get(v, (pit,))[0] < pit
                 for v in ((r.follows,) if isinstance(r.follows, int) else r.follows)))]
     return out, len(rows) - len(out)

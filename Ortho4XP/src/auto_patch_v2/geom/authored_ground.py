@@ -280,7 +280,8 @@ class DsfRows:
     """One DSF of the pack: its sha256, how many placement rows and
     ``OBJECT_MSL`` rows its dump has, and per structure the runs
     ``(first, last)`` of rows that move with it; ``joined`` its rows over the
-    ground that do, ``(row, his height of its origin)``
+    ground that do, ``(row, his height of its origin)``; ``raised`` how far a
+    fixed one stands over the height he gave it before that move
     (``airport/authored_links``)."""
 
     sha256: str
@@ -288,6 +289,7 @@ class DsfRows:
     msl_rows: int
     fixed: _t.Mapping[int, tuple[tuple[int, int], ...]]
     joined: _t.Mapping[int, tuple[tuple[int, float], ...]] = _dc.field(default_factory=dict)
+    raised: _t.Mapping[int, float] = _dc.field(default_factory=dict)
 
 
 class Placed(_t.NamedTuple):
@@ -313,7 +315,8 @@ class Placed(_t.NamedTuple):
     #: the height over our ground the pack places it at (0: ``fixed``)
     agl: float
     #: how ``z`` was found: ``fixed``, ``his ground``, ``drawn with``, ``his
-    #: level``, ``our ground`` (a pack that states no ground: the survey's)
+    #: level``, ``its ends``, ``our ground`` (a pack that states no ground: the
+    #: survey's)
     how: str
     group: int
 
@@ -451,6 +454,9 @@ class Ground:
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()
+    #: those of them on a level a mapped road runs on, a storey down
+    #: (``planar/author_pads``)
+    roads: frozenset = frozenset()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()
     #: the ends of the bridges he drew as models that a taxiway runs over: a line

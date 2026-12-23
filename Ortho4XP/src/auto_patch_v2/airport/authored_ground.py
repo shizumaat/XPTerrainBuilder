@@ -642,19 +642,69 @@ class Models:
                 plans[obj], lambda q, xy=xy, h=heading: np.c_[place(xy, h, q[:, 0], q[:, 1])])
                 for obj, xy, heading, _t0 in at]), placed))
 
-    def driven(self, p) -> np.ndarray:
-        """``(n, 3, 3)``: the faces of the placed model ``p`` (``geom/
-        authored_ground.Placed``) its author made hard to drive on and that lie
-        flat, at his heights."""
+    def driven(self, dsf: str, rows: _t.Sequence[int]) -> np.ndarray:
+        """``(n, 3, 3)``: the faces of the model placed by ``rows`` its author
+        made hard to drive on and that lie flat, at heights over its zero."""
         out = [np.zeros((0, 3, 3))]
-        for obj, xy, heading, _t0 in filter(None, (self._at(p.dsf, r) for r in p.rows)):
+        for obj, xy, heading, _t0 in filter(None, (self._at(dsf, r) for r in rows)):
             v, _f, hard = self._files[obj]
             q = v[hard]
             e, n = place(xy, heading, q[:, :, 0].ravel(), q[:, :, 2].ravel())
-            q = np.c_[e, n, p.z + q[:, :, 1].ravel()].reshape(-1, 3, 3)
+            q = np.c_[e, n, q[:, :, 1].ravel()].reshape(-1, 3, 3)
             up = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
             out.append(q[np.abs(up[:, 2]) > _FLAT * np.linalg.norm(up, axis=1)])
         return np.concatenate(out)
+
+
+def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:
+    """Of a model ``(DSF, rows, its place, its size)``: per end of the decks he
+    made hard to drive on that a line of ``routes`` runs over from one side to
+    another, ``(its lower side, points along the whole edge, the deck's heights
+    there over the model's zero)``."""
+    routes = shapely.MultiLineString(list(routes))
+    shapely.prepare(routes)
+
+    def ends(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
+        return _deck_ends(models.driven(dsf, rows), routes, law) if routes.dwithin(
+            shapely.Point(xy), size) else []
+    return ends
+
+
+def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.ndarray]]:
+    """:func:`deck_ends` of the faces ``t`` (:meth:`Models.driven`)."""
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    plans, out = shapely.polygons(t[:, :, :2]), []
+    on = shapely.intersects(routes, plans)
+    if not on.any():
+        return out
+    # (what stands on the deck, a kerb or a rail, is not the way over it)
+    way = shapely.get_coordinates(shapely.segmentize(routes.intersection(
+        shapely.box(*shapely.total_bounds(plans[on]))), step))
+    z = _tops(t, way)
+    way, z = way[np.isfinite(z)], z[np.isfinite(z)]
+    near = cKDTree(way).query(t.mean(axis=1)[:, :2])[1]
+    # (a wide deck may fall to one side: a face whose plane meets the way is of
+    # it too, MEASURED CYYZ: 1 m over 68 m)
+    up = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    lean = np.abs(np.einsum("ij,ij->i", up, np.c_[way, z][near] - t[:, 0]) / up[:, 2])
+    t = t[(np.abs(t[:, :, 2] - z[near][:, None]) <= level).all(axis=1) | (lean <= level)]
+    # (its outline alone, less the rails and walls that run on past it)
+    plan = shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
+                                            join_style="mitre"))
+    plan = shapely.union_all([shapely.Polygon(q.exterior) for q in polygon_parts_with_area(
+        plan)]).buffer(-STEP_M - 0.5 * thick, join_style="mitre").buffer(
+            0.5 * thick, join_style="mitre")
+    for q in polygon_parts_with_area(plan):
+        ring = shapely.get_coordinates(q.exterior.simplify(2.0 * STEP_M))
+        met = shapely.get_coordinates(routes.intersection(shapely.LineString(ring)))
+        ends = {tuple(map(tuple, end_edge(ring, [c]))) for c in met.tolist()}
+        for e in sorted(ends) if len(ends) > 1 else ():
+            xy = shapely.get_coordinates(shapely.segmentize(shapely.LineString(e), step))
+            out.append(("left" if shapely.Polygon(ring).exterior.is_ccw else "right", xy,
+                        _driven_on(xy, _tops(t, xy, NEAR_M), met)))
+    return out
 
 
 def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Ground:
@@ -668,48 +718,14 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Groun
     three taxiway bridges).  Such a model is never one that follows the ground
     (:attr:`Ground.lying`), however little its deck rises over his (MEASURED
     KDFW: 0.7 m, over walls 8.8 m deep; it was laid 6.3 m under its taxiway)."""
-    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    step = float(law.tables.structures.tunnel.object.wall_sample_m)
-    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     n, new, decks = max((s.n for s in ground.shapes), default=-1), [], set()
-    routes = shapely.MultiLineString(list(routes))
-    shapely.prepare(routes)
+    ends = deck_ends(models, routes, law)
     for k, p in enumerate(ground.placed):
-        if p.group < 0 or not routes.dwithin(shapely.Point(p.xy), p.size):
-            continue
-        t = models.driven(p)
-        plans = shapely.polygons(t[:, :, :2])
-        on = shapely.intersects(routes, plans)
-        if not on.any():
-            continue
-        # (what stands on the deck, a kerb or a rail, is not the way over it)
-        way = shapely.get_coordinates(shapely.segmentize(routes.intersection(
-            shapely.box(*shapely.total_bounds(plans[on]))), step))
-        z = _tops(t, way)
-        way, z = way[np.isfinite(z)], z[np.isfinite(z)]
-        near = cKDTree(way).query(t.mean(axis=1)[:, :2])[1]
-        # (a wide deck may fall to one side: a face whose plane meets the way is
-        # of it too, MEASURED CYYZ: 1 m over 68 m)
-        up = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-        lean = np.abs(np.einsum("ij,ij->i", up, np.c_[way, z][near] - t[:, 0]) / up[:, 2])
-        t = t[(np.abs(t[:, :, 2] - z[near][:, None]) <= level).all(axis=1) | (lean <= level)]
-        # (its outline alone, less the rails and walls that run on past it)
-        plan = shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
-                                                join_style="mitre"))
-        plan = shapely.union_all([shapely.Polygon(q.exterior) for q in polygon_parts_with_area(
-            plan)]).buffer(-STEP_M - 0.5 * thick, join_style="mitre").buffer(
-                0.5 * thick, join_style="mitre")
-        for q in polygon_parts_with_area(plan):
-            ring = shapely.get_coordinates(q.exterior.simplify(2.0 * STEP_M))
-            met = shapely.get_coordinates(routes.intersection(shapely.LineString(ring)))
-            ends = {tuple(map(tuple, end_edge(ring, [c]))) for c in met.tolist()}
-            decks |= {k} if len(ends) > 1 else set()
-            for e in sorted(ends) if len(ends) > 1 else ():
-                xy = shapely.get_coordinates(shapely.segmentize(shapely.LineString(e), step))
-                n += 1
-                new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
-                                 tuple(_driven_on(xy, _tops(t, xy, NEAR_M), met).tolist()),
-                                 low="left" if shapely.Polygon(ring).exterior.is_ccw else "right"))
+        for low, xy, z in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
+            decks.add(k)
+            n += 1
+            new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
+                             tuple((p.z + z).tolist()), low=low))
     return _dc.replace(ground, bridge_ends=tuple(new), lying=tuple(
         b for b in ground.lying if decks.isdisjoint(i for i, _at in b.frames)))
 
@@ -823,7 +839,11 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
     rows of each model of it with its axes there; such a row stands as its lowest
     point moves, the rest is in its file (:func:`bent_splits`)."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
-    of, bends = {}, []                      # (dsf, row) -> its own move; the grids
+    # (dsf, row) -> its own move; the grids
+    of, bends = {(name, r): round(float(shifts[k]) + d.raised[r], 3)
+                 for name, d in ground.objects.items() if d.raised
+                 for k, rs in d.fixed.items() for a, b in rs
+                 for r in range(a, b + 1) if r in d.raised}, []
     for b, moves in ((ground.lying[q["n"]], np.array(q["moves_mm"]) / 1000.0) for q in lying):
         rows: dict[str, list] = {}
         for k, axes in b.frames:

@@ -24,9 +24,11 @@ from shapely.ops import unary_union
 from ..airport.road_ways import ribbon_half_width_m, road_ways
 from ..geom.authored_ground import STEP_M, Shape
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
+from ..geom.rotated_rect import rotated_rectangle
 from ..law import Law
+from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
-from .object_floor_cells import aircraft_pavement
+from .object_floor_cells import aircraft_pavement, low_roads
 
 __all__ = ["at_objects"]
 
@@ -170,6 +172,21 @@ def at_cuts(airport, floors, notes: list[str]):
     return _dc.replace(g, held=held)
 
 
+def _on_roads(g, roads, dem, storey: float) -> frozenset:
+    """The pads of ours on a road level: one of ``roads`` runs on them and the
+    survey at their edge is a ``storey`` up, or they are at the level of such a
+    pad of their structure: one floor (KPHX: his walls cut Terminal 4's road
+    level into some thirty pads, a road on ten; the road under pier B1 is at
+    the apron's level)."""
+    ours = [s for s in g.ground() if s.n in g.added]
+    tree = shapely.STRtree(roads)
+    down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and (
+        dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(_LAP_M))).T)
+        - s.at(xy)).max() >= storey]
+    return frozenset(s.n for s in ours for q in down if q.structure == s.structure and abs(
+        np.mean(q.z) - np.mean(s.z)) <= STEP_M)
+
+
 def at_objects(airport, cells, law: Law, notes: list[str]):
     """``airport``'s authored ground with the runway of ``cells`` left to us
     (:attr:`Ground.ours`) and the aircraft pavement off his objects, and its
@@ -181,6 +198,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     if g.stood:
         g = _up_to_walls(g, airport.dem, float(
             law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
+    g = _dc.replace(g, roads=_on_roads(
+        g, [ln for ln, _half in low_roads(airport, law)], airport.dem, storey_m(law)))
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     g = _beside_walls(g, [p for _r, p in polys], law, notes)
     was = g.added
@@ -273,7 +292,7 @@ def _between(ends, off: float):
         way = shapely.shortest_line(a.line, b.line)
         whole = shapely.LineString([p for e in (a, b) for p in shapely.get_coordinates(e.line)])
         if a.structure == b.structure and way.length < 2.0 * _LAP_M and (
-                shapely.minimum_rotated_rectangle(whole).buffer(-0.5 * off).is_empty):
+                rotated_rectangle(whole).buffer(-0.5 * off).is_empty):
             out += [way.buffer(off, cap_style="square"), way.buffer(_LAP_M, cap_style="flat")]
     return unary_union(out)
 

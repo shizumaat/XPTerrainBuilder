@@ -751,6 +751,13 @@ def _higher_runs(ln, rise, level: float, step: float):
             yield shapely.LineString(xy[r[0]:r[-1] + 2]), over[r[0]] * abs(dz[r]).max()
 
 
+def low_roads(airport, law) -> list:
+    """``(line, half its width)`` of the mapped roads on the ground, under a
+    building too: none on an upper layer, and no corridor inside one."""
+    return [(ln, ribbon_half_width_m(w.tags, law)) for w, ln in road_ways(airport.osm_ways)
+            if w.tags.get("highway") != "corridor" and mapped_level(w.tags, law) <= 0]
+
+
 def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], to_ll) -> list:
     """Per face of ``plans`` the strips inside it (``band`` wide) along the edges
     where pavement (``paved``, no road) meets it at another level, so the two
@@ -759,7 +766,10 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     edge of a pad of ours (``Ground.added``) a storey off the pavement, another
     floor of the building (the solve's own test,
     ``constraints/object_floor._under_decks``), or behind a wall model of his
-    (``author_pads._up_to_walls``) ``shell_rim_ground_m`` off any ground.  The heights
+    (``author_pads._up_to_walls``) ``shell_rim_ground_m`` off any ground.  With no
+    wall model a storey is a wall only where a road runs on its low side (owner
+    2026-12-23; ``Ground.roads``, :func:`low_roads`): a pier's pad has the apron
+    come down to it (MEASURED KPHX: 428 m of wall round pier B2).  The heights
     are solved after the map is cut: the pavement's is read off the survey, at
     the edge and the narrowest bank (``bank_min_width_m``) past it.  A
     structure that keeps no contact finds its own level round it (its shift),
@@ -776,6 +786,8 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     kept = {s.structure for s in g.of("contact") if s.meets == "airside"}
     ways = [(w, ln) for w, ln in road_ways(airport.osm_ways) if not is_covered(w.tags)]
     tree = shapely.STRtree([ln for _w, ln in ways])
+    down = shapely.STRtree([ln.buffer(half, cap_style="flat")
+                            for ln, half in low_roads(airport, law)])
     steps = g.of("step")
     near = shapely.STRtree([s.line for s in steps])
     stood = unary_union([shapely.LineString(w.ends).buffer(
@@ -818,7 +830,9 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
         runs = [(q, dz) for at, off in (
                     (behind, rim_m), (edge.difference(behind), storey_m(law))) if s.n in g.added
                 for ln in _lines(at.difference(open_))
-                for q, dz in _higher_runs(ln, rise, off, 2.0 * band)]
+                for q, dz in _higher_runs(ln, rise, off, 2.0 * band)
+                if off == rim_m or (s.n in g.roads if dz > 0 else len(down.query(
+                    q.buffer(past_m).difference(p), predicate="intersects")))]
         for j in sorted(near.query(edge, predicate="intersects")):
             if steps[j].structure != s.structure:
                 continue

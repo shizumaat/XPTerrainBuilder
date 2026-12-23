@@ -26,6 +26,9 @@ ROOM = [(-1, 0, 61, 20, 8.0, "walls"), (-1, 0, 61, 20, 4.0)]
 FENCE = [(-1, 5, 61, 5.05, 1.5, "walls")]
 
 
+EMPTY = Ground("", "f", "", (), {}, outlines=())
+
+
 class Dem:
     """Our survey lies at 97 m, 3 m under the west island; ``step`` higher
     west of 199."""
@@ -43,7 +46,7 @@ def pad(n, x, z):
 
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, dem=None,
-          **models):
+          ends=lambda *_model: (), **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
     for name, slabs in models.items():
@@ -57,8 +60,70 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     got, lines = AL.grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
                             lambda lon, lat: (lon, lat), dem or Dem(), LAW,
-                            workers=1)
+                            ends=ends, workers=1)
     return got, lines, text
+
+
+def test_a_taxiway_bridge_of_no_height_meets_the_ground_at_its_ends(tmp_path):
+    """KDFW's north taxiway bridge, 32.9096,-97.0404: 3.5 m over a ground he
+    states no height for, taken off a level near it, stood 8.7 m over the two
+    taxiways it carries.  Its deck meets the ground at its ends (our survey, 97
+    m), a group of its own where it touches nothing then; a guess the survey
+    leaves open there stays, and so does his height."""
+    def at(height, fixed, top):
+        def ends(_dsf, _rows, xy, size):
+            line = np.array([(xy[0], 205.0), (xy[0], 210.0)])
+            return [("left", line + (e, 0.0), np.full(2, top)) for e in (-1.0, 61.0)
+                    ] if size > 40.0 else []
+        got, _l, _t = world(tmp_path, [("deck", 100, 200, height, fixed),
+                                       ("hall", 160, 200, 100.0, True)],
+                            ends=ends, deck=SPAN + HALL, hall=HALL)
+        p, = (p for p in got.placed if p.name.startswith("deck"))
+        # (the model he stood it at is where our survey has it: no shift is due)
+        assert fixed or p.how != "its ends" or p.z + p.foot - p.over == pytest.approx(97.0)
+        return p.how, p.z
+    assert at(0.0, False, 0.0) == ("its ends", 97.0)
+    assert at(0.0, False, 8.0) == ("its ends", 89.0)
+    assert at(0.0, False, -2.5) == ("his level", 100.0)
+    assert at(100.0, True, 8.0) == ("fixed", 100.0)
+
+
+def test_a_bridge_he_fixed_in_the_ground_meets_it_at_its_ends(tmp_path):
+    """KDFW's taxiway bridges at 32.8911,-97.0599 and 32.8895,-97.0599: fixed so
+    low that the road under them ran through their girders, 6.7 and 5.9 m under
+    their taxiways.  Such a deck stands where its ends meet the ground, his that
+    we keep before our survey clear of the cut's banks, every row of it; one
+    with any room under it keeps the height he gave it."""
+    class Cut(Dem):
+        """The road at 90 m, banks 3 m down at the ends of the deck."""
+
+        def z_many(self, x, _y):
+            return np.interp(np.asarray(x, float), [94, 99, 105, 155, 161, 166],
+                             [97.0, 94.0, 90.0, 90.0, 94.0, 97.0])
+
+    def ends(_dsf, _rows, xy, size):
+        return [(low, np.array([(xy[0] + e, 10.0), (xy[0] + e, 15.0)]), np.full(2, 8.0))
+                for low, e in (("right", -1.0), ("left", 61.0))] if size > 40.0 else []
+
+    def at(height, *kept, drawn=()):
+        isles = ((0, 0.0, 100.0), *kept)
+        got, lines, text = world(
+            tmp_path, [("deck", 100, 20, height, True), ("rail", 100, 20, height, True),
+                       ("hall", 10, 10, 100.0, True)], isles=isles, dem=Cut(), ends=ends,
+            drawn=dc.replace(EMPTY, shapes=tuple(pad(*i) for i in (*isles, *drawn))),
+            deck=SPAN, rail=FENCE, hall=HALL)
+        p, = (p for p in got.placed if p.name.startswith("deck"))
+        assert p.rows == (0, 1)
+        assert any("in_the_ground" in ln for ln in lines) == (p.how == "its ends")
+        entry = seat_rows(got, dict.fromkeys(got.moving(), 0.5))["dsfs"][NAME]
+        rows = {q.index: q.elevation for q in row_seats(entry, NAME, text)}
+        assert rows[0] == rows[1] == pytest.approx(p.z + 0.5) and rows[2] == 100.5
+        return p.how, p.z
+    # (the taxiway comes down from 97 m, 6 m of bank away, at its 1.5 %)
+    assert at(82.0) == ("its ends", 88.91)
+    assert at(82.0, (2, 60.0, 99.0)) == ("its ends", 91.0)
+    assert at(82.0, drawn=((2, 60.0, 99.0),)) == ("its ends", 88.91)
+    assert at(84.0) == ("fixed", 84.0)
 
 
 def groups(g):

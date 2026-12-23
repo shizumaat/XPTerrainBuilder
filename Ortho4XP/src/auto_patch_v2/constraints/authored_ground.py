@@ -138,13 +138,9 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
                            net.t[p] - of[int(net.k[p])]), 2))
                   for n in np.unique(net.n[np.abs(off) > STEP_M])
                   for p in [max(np.flatnonzero(net.n == n), key=lambda p: abs(off[p]))]],
-        "corrected": tuple((met[n].structure, tuple(
-            (*(round(float(v), 3) for v in q), round(float(d), 3)) for q, d in zip(
-                met[n].pts, np.interp(_along(met[n].line, met[n].pts), at[order],
-                                      off[p][order]), strict=True)))
-            for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])
-            for p in [np.flatnonzero(net.n == n)]
-            for at in [_along(met[n].line, net.xy[p])] for order in [np.argsort(at)]),
+        "corrected": tuple(
+            (met[n].structure, _along_it(met[n].line, net.xy[net.n == n], off[net.n == n]))
+            for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])),
         "as_delivered": kept, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
                    [round(float(v), 2) for v in sorted(z)],
@@ -648,6 +644,16 @@ def _along(line, xy) -> np.ndarray:
     return shapely.line_locate_point(line, shapely.points(np.asarray(xy, float)))
 
 
+def _along_it(line, xy: np.ndarray, off: np.ndarray) -> tuple[tuple[float, float, float], ...]:
+    """``(x, y, metres)`` along a contact: what it keeps off its height at the points
+    ``xy`` that say so, the ends as the nearest of them."""
+    at = np.unique(np.round(np.r_[0.0, _along(line, xy), line.length], 3))
+    order = np.argsort(_along(line, xy))
+    by = np.interp(at, _along(line, xy)[order], off[order])
+    return tuple((*map(float, line.interpolate(a).coords[0]), round(float(d), 3))
+                 for a, d in zip(at, by, strict=True))
+
+
 def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
     """``pm`` with every authored height moved by its structure's shift
     (module doc), the undersides our ground stays under (``Shape.derived``)
@@ -665,7 +671,15 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
 
     def low(s):
         if s.kind == "contact" and s.meets == "airside":
-            return _dc.replace(s, z=tuple((np.array(s.z) + off(s.structure, s.pts)).tolist()))
+            # (with the points the correction turns at: it is not straight between his)
+            more = [q[:2] for k, was in pm.authored_ground.corrected if k == s.structure
+                    for q in was if s.line.dwithin(shapely.Point(q[:2]), _TIE)]
+            if not more:
+                return s
+            at = np.unique(np.round(np.r_[_along(s.line, s.pts), _along(s.line, more)], 3))
+            pts = shapely.get_coordinates(s.line.interpolate(at))
+            return _dc.replace(s, pts=tuple(map(tuple, pts.tolist())), z=tuple(
+                (s.at(pts) + off(s.structure, pts)).tolist()))
         d = of.get(s.structure, 0.0)
         return _dc.replace(s, z=tuple(z + d for z in s.z), z2=tuple(
             z + d for z in s.z2)) if s.derived else s

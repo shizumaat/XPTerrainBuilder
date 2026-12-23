@@ -244,8 +244,8 @@ APRON = """110 1 0.25 0 stand
 
 
 def test_a_pad_contact_decides_the_shift(patch, tmp_path):
-    """(D) an apron meets pad 102's north edge: structure 2 moves to it, not
-    to the ground round its pads."""
+    """(D) an apron meets pad 102's north edge: structure 2 moves to the survey
+    there, not to the ground round its pads, a metre over it."""
     doc = document()
     doc["features"].append(_feature("contact", 2, [[20.00025, 10.000750405, 102.0],
                                                    [20.00105, 10.000750405, 102.0]],
@@ -253,7 +253,7 @@ def test_a_pad_contact_decides_the_shift(patch, tmp_path):
     apt = _apt(APRON)
     w = build(tmp_path, patch, doc=doc, apt=apt,
               dem=lambda to_xy: Dem(box(to_xy, north=10.00074)))
-    assert w.pm.authored_shift[2] == pytest.approx(S1, abs=0.03)
+    assert w.pm.authored_shift[2] == pytest.approx(FIELD - 102.0, abs=0.03)
     s = w.pm.authored_shift[2]
     on = w.on(w.at("contact", 2).line, AIR)
     assert on and all(z == pytest.approx(102.0 + s, abs=0.02) for z in on.values())
@@ -287,37 +287,46 @@ def _apt(more: str) -> str:
                         1)
 
 
-def test_the_ground_comes_before_the_deviation():
+def _shift(k, a, w, t, rows, z, ground, g=None):
+    """The shift program's answer for contacts of structures ``k`` at heights ``a``,
+    ``w`` metres long, that the survey asks to move ``t``; per route its contact, its
+    other one (``-1``: the runway's point of that number) and its budget."""
+    from auto_patch_v2.constraints.authored_ground import _lean, _Net
+    from auto_patch_v2.geom.authored_ground import Ground
+    n, (i, j, r, b) = len(k), zip(*rows, strict=True)
+    return _lean(_Net(np.array(k), np.array(a, float), np.arange(n), np.zeros((n, 2)),
+                      np.array(w, float), np.array(t, float), np.full(n, 2), np.array(i),
+                      np.array(j), np.array(r), np.array(b, float)),
+                 np.array(z, float), ground, g or Ground("", "", "", (), {}))
+
+
+@pytest.mark.parametrize("ground, want", [(0.7, 0.7), (3.0, 3.0), (-9.0, -8.0)])
+def test_the_ground_comes_before_the_deviation(ground, want):
     """(E) the least largest grade is structure 1's; within it structure 2's
     two routes leave it -8 to 10 m: the height nearest the ground's own fit,
     not the one its routes deviate least at (0 to 2 m)."""
-    from auto_patch_v2.constraints.authored_ground import _lean, _Net
-    from auto_patch_v2.geom.authored_ground import Ground
-    net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
-               np.full(2, 3), np.zeros((2, 2)),
-               np.array([0, 0, 1, 1]), np.full(4, -1), np.arange(4),
-               np.array([100.0, 100.0, 1000.0, 1000.0]), np.array([1.5, 1.5, 15.0, 15.0]))
-    z = np.array([100.0, 102.0, 100.0, 102.0])
-    for ground, want in ((0.7, 0.7), (3.0, 3.0), (-9.0, -8.0)):
-        of, slack, grade, off = _lean(net, z, {1: 0.0, 2: ground}, Ground("", "", "", (), {}))
-        assert of[1] == pytest.approx(1.0, abs=1e-3) and of[2] == pytest.approx(want, abs=1e-3)
-        assert slack < 1e-5 and grade == pytest.approx(0.01, abs=1e-6)
-        assert abs(off).max() < 1e-5
+    of, slack, share, off = _shift(
+        [1, 2], [100.0, 100.0], [40.0, 40.0], [np.nan, np.nan],
+        [(0, -1, 0, 1.5), (0, -1, 1, 1.5), (1, -1, 2, 15.0), (1, -1, 3, 15.0)],
+        [100.0, 102.0, 100.0, 102.0], {1: 0.0, 2: ground})
+    assert of[1] == pytest.approx(1.0, abs=1e-3) and of[2] == pytest.approx(want, abs=1e-3)
+    assert slack < 1e-5 and share == pytest.approx(1.0 / 1.5, abs=1e-6)
+    assert abs(off).max() < 1e-5
 
 
-def test_the_anchor_with_the_least_behind_it_is_the_wrong_one():
-    """Owner RULINGS 2026-12-23e: of two anchors of one structure 0.4 m further
-    apart than the pavement between them may climb, the pad of ours is off, not
-    his ground, however long the pad's edge; a bridge's own height moves."""
-    from auto_patch_v2.constraints.authored_ground import _lean, _Net
-    from auto_patch_v2.geom.authored_ground import Ground
-    net = _Net(np.array([1, 1, 2]), np.array([100.0, 101.0, 105.0]), np.array([40.0, 5.0, 40.0]),
-               np.array([0, 3, 2]), np.zeros((3, 2)), np.array([0, 1, 1]), np.array([1, -1, 2]),
-               np.array([-1, 0, -1]), np.array([0.0, 500.0, 0.0]), np.array([0.6, 5.0, 0.04]))
-    of, slack, _grade, off = _lean(net, np.array([101.0]), {1: 0.0, 2: 0.0},
-                                   Ground("", "", "", (), {}))
-    assert off == pytest.approx([0.4, 0.0, 0.0], abs=1e-3) and slack == pytest.approx(0.4)
-    assert of[2] == pytest.approx(of[1] - 4.0, abs=0.05)
+@pytest.mark.parametrize("long", [5.0, 400.0])
+@pytest.mark.parametrize("two", [False, True])
+def test_the_anchor_farther_from_the_survey_is_the_wrong_one(two, long):
+    """Owner RULINGS 2026-12-23e, 2026-12-23n: of two anchors 0.4 m further apart
+    than the pavement between them may climb, of one structure or of two, the one
+    0.5 m over the survey comes down to the nearest legal height and the other
+    stays on its ground, whichever is the longer (a third holds the shift)."""
+    of, slack, _share, off = _shift(
+        [1, 1 + two, 1 + two], [100.0, 101.0, 101.0], [40.0, long, 1000.0],
+        [0.0, -0.5, 0.0], [(0, 1, -1, 0.6)], [], {1: 0.0, 2: 0.0})
+    assert of == pytest.approx({1: 0.0, 2: 0.0} if two else {1: 0.0}, abs=1e-3)
+    assert off[:2] == pytest.approx([0.0, -0.4], abs=1e-3)
+    assert slack == pytest.approx(0.0 if two else 0.4, abs=1e-5)
 
 
 @pytest.mark.parametrize("budget, want", [(5.0, 0.3), (0.5, 1.0)])
@@ -325,15 +334,13 @@ def test_a_bridge_keeps_his_difference_to_his_ground_where_that_is_legal(budget,
     """RULINGS 2026-12-23g: his file states how his bridge lies to his ground at
     its ends; the survey there (2 m up) is not asked, its own routes are.  KPHX:
     two bridges of Terminal 4 stood 0.8 and 1.1 m over its walls, all legal."""
-    from auto_patch_v2.constraints.authored_ground import _lean, _Net
     from auto_patch_v2.geom.authored_ground import Ground, Shape
     his = Shape("floor", 1, 0, ((0.0, 0.0), (99.0, 0.0), (99.0, 99.0), (0.0, 99.0)), (95.0,) * 4)
     end = Shape("bridge end", 2, 1, ((99.5, 10.0), (99.5, 40.0)), (100.0, 100.0), low="left")
-    net = _Net(np.array([1, 2]), np.array([100.0, 100.0]), np.array([40.0, 40.0]),
-               np.array([3, 2]), np.zeros((2, 2)), np.array([0, 1]), np.full(2, -1),
-               np.arange(2), np.full(2, 500.0), np.array([5.0, budget]))
-    of, slack, _grade, _off = _lean(net, np.array([100.0, 101.5]), {1: 0.3, 2: 2.0},
-                                    Ground("", "", "", (his,), {}, outlines=(), bridge_ends=(end,)))
+    of, slack, _share, _off = _shift(
+        [1, 2], [100.0, 100.0], [40.0, 40.0], [0.3, np.nan], [(0, -1, 0, 5.0), (1, -1, 1, budget)],
+        [100.0, 101.5], {1: 0.3, 2: 2.0},
+        Ground("", "", "", (his,), {}, outlines=(), bridge_ends=(end,)))
     assert slack < 1e-5 and of == pytest.approx({1: 0.3, 2: want}, abs=0.06)
 
 
@@ -1499,6 +1506,10 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     field = N(pavements=(), startups=(N(xy=(20.0, 20.0)),), taxi_edges=(), taxi_nodes={},
               osm_ways=(), dem=Dem(), frame=N(transformers=lambda: (None, lambda *p: p)),
               authored_ground=g)
+    # (a pad of ours there holds nothing: its level is our reading, not his)
+    ours = at_objects(N(**{**vars(field), "authored_ground": dataclasses.replace(
+        g, added=frozenset(got))}), cells, law, []).of("contact")
+    assert ours and {s.meets for s in ours} == {"road"}
     g = at_objects(field, cells, law, [])
     met = shapely.union_all([s.line for s in g.of("contact") if s.meets == "airside"])
     assert met.length == pytest.approx(4 * 30.0 + 2 * np.pi * 5.0, rel=0.02)

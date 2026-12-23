@@ -27,8 +27,19 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import BURIED, NEAR_M, SLOPE, STEP_M, DsfRows, Ground, Shape
+from ..geom.authored_ground import (
+    BURIED,
+    NEAR_M,
+    SLOPE,
+    STEP_M,
+    DsfRows,
+    Ground,
+    Shape,
+    on_triangles,
+)
+from ..geom.deck_end_edge import end_edge
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..model.airport import Building
@@ -49,7 +60,7 @@ __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
            "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
            "named", "at_standing_objects", "walled", "Models", "outlined", "outline_rises",
-           "shapes_line"]
+           "shapes_line", "bridged"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -163,6 +174,8 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
 #: ground this far beside a path aircraft use is pavement whatever the record
 #: under it says (m): three of KMRY's soil records lie under taxi paths
 _PATH_M = 15.0
+#: a face nearer level than this lies flat (the least upward part of its normal)
+_FLAT = 0.9
 #: a piece of a page smaller than this is none (m2)
 _PIECE_M2 = 25.0
 #: the kinds of recorded path aircraft use
@@ -587,7 +600,7 @@ class Models:
         if got is None:
             return np.zeros((0, 3))
         obj, xy, heading, t = got
-        v, f = self._files[obj]
+        v, f, _hard = self._files[obj]
         v = v[np.unique(f)]
         base = 0.0 if t[0] == KIND_ON_GROUND else float(t[4])
         if t[0] != KIND_MSL:
@@ -602,7 +615,7 @@ class Models:
         files = sorted({got[0] for at in placed for got in at})
 
         def file_plan(obj: str):
-            v, f = self._files[obj]
+            v, f, _hard = self._files[obj]
             return shapely.union_all(shapely.buffer(shapely.convex_hull(
                 shapely.multipoints(v[f][:, :, [0, 2]])), STEP_M, join_style="mitre"))
 
@@ -612,17 +625,112 @@ class Models:
                 plans[obj], lambda q, xy=xy, h=heading: np.c_[place(xy, h, q[:, 0], q[:, 1])])
                 for obj, xy, heading, _t0 in at]), placed))
 
+    def driven(self, p) -> np.ndarray:
+        """``(n, 3, 3)``: the faces of the placed model ``p`` (``geom/
+        authored_ground.Placed``) its author made hard to drive on and that lie
+        flat, at his heights."""
+        out = [np.zeros((0, 3, 3))]
+        for obj, xy, heading, _t0 in filter(None, (self._at(p.dsf, r) for r in p.rows)):
+            v, _f, hard = self._files[obj]
+            q = v[hard]
+            e, n = place(xy, heading, q[:, :, 0].ravel(), q[:, :, 2].ravel())
+            q = np.c_[e, n, p.z + q[:, :, 1].ravel()].reshape(-1, 3, 3)
+            up = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+            out.append(q[np.abs(up[:, 2]) > _FLAT * np.linalg.norm(up, axis=1)])
+        return np.concatenate(out)
 
-def _solid(path: str) -> "tuple[np.ndarray, np.ndarray] | None":
-    """``(corners, triangles)`` of a model's solid faces drawn over the
-    terrain."""
+
+def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Ground:
+    """``ground`` with the ends of the bridges he drew as MODELS (contract C4;
+    :attr:`Ground.bridge_ends`): the surface of a model that moves with a
+    structure, made hard to drive on, that a taxi route (``routes``) runs over
+    from one side to another.  Per side it leaves by the whole edge, corner to
+    corner (``geom/deck_end_edge``), at the height of the surface there.  The file
+    states no deck nor contact for one, so the pavement at its ends stood where
+    the survey or the pad under it took it (MEASURED KPHX: 0.6 to 5.4 m off
+    three taxiway bridges).  Such a model is never one that follows the ground
+    (:attr:`Ground.lying`), however little its deck rises over his (MEASURED
+    KDFW: 0.7 m, over walls 8.8 m deep; it was laid 6.3 m under its taxiway)."""
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    n, new, decks = max((s.n for s in ground.shapes), default=-1), [], set()
+    routes = shapely.MultiLineString(list(routes))
+    shapely.prepare(routes)
+    for k, p in enumerate(ground.placed):
+        if p.group < 0 or not routes.dwithin(shapely.Point(p.xy), p.size):
+            continue
+        t = models.driven(p)
+        plans = shapely.polygons(t[:, :, :2])
+        on = shapely.intersects(routes, plans)
+        if not on.any():
+            continue
+        # (what stands on the deck, a kerb or a rail, is not the way over it)
+        way = shapely.get_coordinates(shapely.segmentize(routes.intersection(
+            shapely.box(*shapely.total_bounds(plans[on]))), step))
+        z = _tops(t, way)
+        way, z = way[np.isfinite(z)], z[np.isfinite(z)]
+        near = cKDTree(way).query(t.mean(axis=1)[:, :2])[1]
+        t = t[(np.abs(t[:, :, 2] - z[near][:, None]) <= level).all(axis=1)]
+        # (its outline alone, less the rails and walls that run on past it)
+        plan = shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
+                                                join_style="mitre"))
+        plan = shapely.union_all([shapely.Polygon(q.exterior) for q in polygon_parts_with_area(
+            plan)]).buffer(-STEP_M - 0.5 * thick, join_style="mitre").buffer(
+                0.5 * thick, join_style="mitre")
+        for q in polygon_parts_with_area(plan):
+            ring = shapely.get_coordinates(q.exterior.simplify(2.0 * STEP_M))
+            met = shapely.get_coordinates(routes.intersection(shapely.LineString(ring)))
+            ends = {tuple(map(tuple, end_edge(ring, [c]))) for c in met.tolist()}
+            decks |= {k} if len(ends) > 1 else set()
+            for e in sorted(ends) if len(ends) > 1 else ():
+                xy = shapely.get_coordinates(shapely.segmentize(shapely.LineString(e), step))
+                n += 1
+                new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
+                                 tuple(_driven_on(xy, _tops(t, xy, NEAR_M), met).tolist()),
+                                 low="left" if shapely.Polygon(ring).exterior.is_ccw else "right"))
+    return _dc.replace(ground, bridge_ends=tuple(new), lying=tuple(
+        b for b in ground.lying if decks.isdisjoint(i for i, _at in b.frames)))
+
+
+def _driven_on(xy: np.ndarray, z: np.ndarray, met: np.ndarray) -> np.ndarray:
+    """The heights ``z`` along a deck's end, from where a route crosses it
+    (``met``) to both corners, less the kerbs on it: what steps off the last
+    height by more than ``SLOPE`` keeps that one."""
+    z, start = z.copy(), int(cKDTree(met).query(xy)[0].argmin())
+    for way in (range(start + 1, len(z)), range(start - 1, -1, -1)):
+        last = start
+        for k in way:
+            if abs(z[k] - z[last]) <= STEP_M + SLOPE * math.dist(xy[k], xy[last]):
+                last = k
+            else:
+                z[k] = z[last]
+    return z
+
+
+def _tops(t: np.ndarray, xy: np.ndarray, reach: float = 0.0) -> np.ndarray:
+    """The highest of the faces ``t`` over each point, or within ``reach`` of it
+    (nan: none)."""
+    z = np.full(len(xy), np.nan)
+    at, on = shapely.STRtree(shapely.polygons(t[:, :, :2])).query(
+        shapely.points(xy), predicate="dwithin", distance=reach)
+    for k in np.unique(on):
+        i = at[on == k]
+        z[i] = np.fmax(z[i], on_triangles(t[[k]], xy[i]))
+    return z
+
+
+def _solid(path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | None":
+    """``(corners, triangles, hard ones)`` of a model's solid faces drawn over
+    the terrain."""
     from .obj8 import parse_obj8
     try:
         g = parse_obj8(path, at_rest=True)
     except (OSError, ValueError, IndexError):
         return None
-    f = g.solid[~g.under_terrain] if len(g.under_terrain) else g.solid
-    return (g.vertices, f) if len(f) else None
+    over = ~g.under_terrain if len(g.under_terrain) else np.ones(len(g.solid), bool)
+    f = g.solid[over]
+    return (g.vertices, f, g.solid[over & (g.hardness > 0)]) if len(f) else None
 
 
 def _one_height_per_place(ground: Ground, features) -> None:

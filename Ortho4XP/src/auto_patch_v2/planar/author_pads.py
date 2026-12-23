@@ -22,18 +22,83 @@ import shapely.affinity
 from shapely.ops import unary_union
 
 from ..airport.road_ways import ribbon_half_width_m, road_ways
-from ..geom.authored_ground import Shape
-from ..geom.parts import areal_part, line_parts, polygon_parts_with_area
+from ..geom.authored_ground import STEP_M, Shape
+from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..law import Law
 from ..model.planar import ROAD_ROLES
 from .object_floor_cells import aircraft_pavement
 
-__all__ = ["at_objects"]
+__all__ = ["at_objects", "up_to_walls"]
 
 #: two lines this near are one line (the file's own rounding)
 _SAME_M = 0.1
 #: our pavement drawn on under the end of a bridge reaches no further than this (m)
 _LAP_M = 15.0
+
+
+def up_to_walls(g, dem, level: float, notes: list[str]):
+    """``g`` with its pads of ours (``Ground.added``) ended at the walls that
+    stand on them (owner 2026-12-23: a wall model with a clear difference in
+    height on its two sides is a retaining wall, the ground flush at the two
+    levels on either side of it).  Beside each wall (``Ground.stood``), on the
+    side where the pad ends nearer, no deeper than the wall is long: where the
+    ground past the pad's edge -- his, another pad, else the survey -- stands
+    more than ``level`` over the pad, what of the pad lies behind the wall is
+    that ground's.  MEASURED KPHX: Terminal 4's road-level pad ran on 9 m
+    behind its side walls, a trench along the apron."""
+    shapes = g.ground()
+    tree = shapely.STRtree([s.polygon for s in shapes])
+    behind: dict[int, list] = {}
+    for w in g.stood:
+        a, b = np.array(w.ends)
+        long = float(np.hypot(*(b - a)))
+        u = (b - a) / long
+        mid = 0.5 * (a + b)
+        for i in tree.query(shapely.Point(mid), predicate="intersects"):
+            s = shapes[int(i)]
+            if s.n not in g.added:
+                continue
+            # (his edge steps: read all along the wall, not past its middle alone)
+            at = [a + f * (b - a) for f in np.linspace(0.05, 0.95, 7)]
+            ends = {}
+            for side, n in ((0, np.array([-u[1], u[0]])), (1, np.array([u[1], -u[0]]))):
+                off = [shapely.LineString([q, q + long * n]).difference(s.polygon) for q in at]
+                ends[side] = (np.array([np.inf if r.is_empty else shapely.Point(q).distance(r)
+                                        for q, r in zip(at, off, strict=True)]), n)
+            far, n = min(ends.values(), key=lambda q: np.median(q[0]))
+            if not 0.5 * w.thick < np.median(far) < np.inf:
+                continue
+            deep = float(far[np.isfinite(far)].max())
+            past = np.array([q + (d + STEP_M) * n for q, d in zip(at, far, strict=True)
+                             if np.isfinite(d)])
+            his = g.height(past)
+            over = float(np.median(np.where(np.isfinite(his), his, dem.z_many(*past.T))
+                                   - s.at(past)))
+            if over > level:
+                face = [e + 0.5 * w.thick * n for e in (a - _SAME_M * u, b + _SAME_M * u)]
+                behind.setdefault(s.n, []).append(shapely.Polygon(
+                    [*face, *(e + deep * n for e in face[::-1])]))
+                notes.append(f"authored_pad_behind_wall: {long:.1f} m of wall on pad {s.n} of "
+                             f"structure {s.structure} at ({mid[0]:.1f}, {mid[1]:.1f}), "
+                             f"{deep - 0.5 * w.thick:.1f} m behind it at the ground "
+                             f"{over:+.2f} m over the pad")
+    if not behind:
+        return g
+    top = max(s.n for s in g.shapes)
+    out, added = [], set(g.added)
+    for s in g.shapes:
+        if s.n not in behind or s.kind not in ("pad", "floor"):
+            out.append(s)
+            continue
+        added.discard(s.n)
+        for k, q in enumerate(hole_free_parts(s.polygon.difference(
+                unary_union(behind[s.n])), 1.0)):
+            top += bool(k)
+            xy = shapely.get_coordinates(q.exterior)[:-1]
+            out.append(_dc.replace(s, n=top if k else s.n, pts=tuple(map(tuple, xy.tolist())),
+                                   z=tuple(s.at(xy).tolist())))
+            added.add(out[-1].n)
+    return _dc.replace(g, shapes=tuple(out), added=frozenset(added))
 
 
 def at_objects(airport, cells, law: Law, notes: list[str]):
@@ -44,6 +109,9 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     g = airport.authored_ground
     if g.outlines is None:
         return g
+    if g.stood:
+        g = up_to_walls(g, airport.dem, float(
+            law.tables.structures.tunnel.object.shell_rim_ground_m), notes)
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     was = g.added
     g = _abutments(g, unary_union([p for r, p in polys if r not in ROAD_ROLES]), law, notes)

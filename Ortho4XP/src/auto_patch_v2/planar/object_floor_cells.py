@@ -166,7 +166,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
     (inside the face at its foot, on our ground where that is) and along an
     authored face standing more than ``shell_rim_ground_m`` higher (inside the
     lower face); a road over the edge has none.  So is the edge of a pad of ours
-    a storey off the survey under aircraft pavement (:func:`_storey_edges`).
+    a storey off the survey under pavement (:func:`_storey_edges`).
     WHO YIELDS inside the author's ground (master 2026-12-20b): the runway
     alone keeps its own law, so the face stops a band short of it (counted);
     every other cell, pavement aircraft use included, is cut and takes the
@@ -204,8 +204,10 @@ def authored_ground_cells(airport, classification, law, notes: list[str]
         of[i] = parts
     own = unary_union([q for _s, _k, q in plans])
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    paved = unary_union([p for p, c in zip(polys, cells, strict=True) if role_side(law, c.role)
-                         == "airside" and not is_rigid_role(law, c.role)]).difference(own)
+    paved = unary_union([p for p, c in zip(polys, cells, strict=True)
+                         if not is_rigid_role(law, c.role)
+                         and (c.role == "groundside_pavement"
+                              or role_side(law, c.role) == "airside")]).difference(own)
     # (two points this near may be one point of the map's grid)
     inside = _steps(g, plans, band, float(
         law.tables.emit.identity.min_distinct_spacing_m) * 2.0 ** 0.5, level, notes, to_ll,
@@ -710,14 +712,17 @@ def _higher_runs(ln, rise, level: float, step: float):
 
 def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], to_ll) -> list:
     """Per face of ``plans`` the strips inside it (``band`` wide) along the edges
-    where aircraft pavement (``paved``) meets it at another level, so the two
+    where pavement (``paved``, no road) meets it at another level, so the two
     sides share no vertex and the wall is between them: a stretch of contact out
     of the pavement's reach (kind ``step``, :func:`joined_contacts`), and the
     edge of a pad of ours (``Ground.added``) a storey off the pavement, another
     floor of the building (the solve's own test,
-    ``constraints/object_floor._under_decks``).  The heights are solved after
-    the map is cut: the pavement's is read off the survey.  A structure that
-    keeps no contact finds its own level round it (its shift), and has no wall.
+    ``constraints/object_floor._under_decks``), or behind a wall model of his
+    (``author_pads.up_to_walls``) ``shell_rim_ground_m`` off any ground.  The heights
+    are solved after the map is cut: the pavement's is read off the survey, at
+    the edge and the narrowest bank (``bank_min_width_m``) past it.  A
+    structure that keeps no contact finds its own level round it (its shift),
+    and has no wall.
     Where a mapped road at grade crosses the edge
     it stays open, the road's width and the band's; a road under a building
     (``is_covered``) climbs no storey there.
@@ -732,19 +737,45 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
     tree = shapely.STRtree([ln for _w, ln in ways])
     steps = g.of("step")
     near = shapely.STRtree([s.line for s in steps])
+    stood = unary_union([shapely.LineString(w.ends).buffer(
+        0.5 * w.thick + _SAME_M, cap_style="flat") for w in g.stood])
+    rim_m = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    past_m = float(law.tables.emit.design.bank_min_width_m)
+    turn = np.arange(8) * np.pi / 4.0
+    ring = past_m * np.column_stack([np.cos(turn), np.sin(turn)])
+    left = []       # (what of a face's edge with the pavement has no wall yet)
+
+    def wall(i, run, dz):
+        out[i].append(run.buffer(band, cap_style="square", join_style="mitre"))
+        notes.append(f"authored_storey_wall: {run.length:.1f} m of {_named(plans[i][0])} at "
+                     f"{_ll(to_ll, run)}, the pavement {dz:+.2f} m off it")
     for i, (s, _k, p) in enumerate(plans):
         if s.structure not in kept:
             continue
-        beyond = areal_part(paved.intersection(shapely.box(*p.buffer(band).bounds)))
+        beyond = areal_part(paved.intersection(shapely.box(*p.buffer(band + past_m).bounds)))
         edge = p.boundary.intersection(beyond.buffer(_SAME_M))
-        open_ = unary_union([ways[j][1].intersection(edge).buffer(
+        # (pavement nearer than the wall is wide leaves no room for a slope;
+        # not the side that runs off from where they touch)
+        edge = unary_union([edge, *(ln for ln in _lines(p.boundary.intersection(
+            beyond.buffer(band)).difference(edge)) if ln.length > 1.5 * band)])
+        # (behind a wall model: any ground, and no storey asked)
+        behind = p.boundary.intersection(stood)
+        ends = unary_union([edge, behind])
+        open_ = unary_union([ways[j][1].intersection(ends).buffer(
             ribbon_half_width_m(ways[j][0].tags, law) + band)
-            for j in tree.query(edge, predicate="intersects")])
+            for j in tree.query(ends, predicate="intersects")])
 
-        def rise(xy, s=s):
-            return airport.dem.z_many(*xy.T) - s.at(xy)
-        runs = [(q, dz) for ln in _lines(edge.difference(open_)) if s.n in g.added
-                for q, dz in _higher_runs(ln, rise, storey_m(law), 2.0 * band)]
+        def rise(xy, s=s, beyond=beyond):
+            # (the survey slopes across a wall: read it past the slope too)
+            at = np.concatenate([xy[None], xy + ring[:, None]])
+            dz = airport.dem.z_many(*at.reshape(-1, 2).T).reshape(at.shape[:2]) - s.at(xy)
+            dz[1:][~shapely.contains_xy(beyond, *at[1:].reshape(-1, 2).T).reshape(
+                len(ring), -1)] = 0.0
+            return np.take_along_axis(dz, abs(dz).argmax(0)[None], 0)[0]
+        runs = [(q, dz) for at, off in (
+                    (behind, rim_m), (edge.difference(behind), storey_m(law))) if s.n in g.added
+                for ln in _lines(at.difference(open_))
+                for q, dz in _higher_runs(ln, rise, off, 2.0 * band)]
         for j in sorted(near.query(edge, predicate="intersects")):
             if steps[j].structure != s.structure:
                 continue
@@ -753,9 +784,24 @@ def _storey_edges(airport, g, plans, paved, law, band: float, notes: list[str], 
                     dz = rise(shapely.get_coordinates(ln.segmentize(2.0 * band)))
                     runs.append((ln, float(dz[abs(dz).argmax()])))
         for run, dz in runs:
-            out[i].append(run.buffer(band, cap_style="square", join_style="mitre"))
-            notes.append(f"authored_storey_wall: {run.length:.1f} m of {_named(s)} at "
-                         f"{_ll(to_ll, run)}, the pavement {dz:+.2f} m off it")
+            wall(i, run, dz)
+        # (his own floor meets the pavement where he drew it, in its reach)
+        his = [c.line.buffer(_SAME_M) for c in g.of("contact")
+               if s.n not in g.added and c.structure == s.structure and c.line.intersects(edge)]
+        left.append((i, s, rise, edge.difference(unary_union([open_, *his, *out[i]]))))
+    # a wall goes on from its end to the next one, and along a ramp of his to
+    # where the levels meet (a pad of ours that is no storey off: the pavement
+    # comes to it)
+    # (MEASURED KPHX: a vertex between two walls held a taxiway 3 m down on
+    # the road level; an apron at a wall's end was to be at a ramp's 342.2 m
+    # and, 1 m on, at a pad's 343.4)
+    line = unary_union([b for v in out for b in v])
+    for i, s, rise, rest in left:
+        for ln in _lines(rest.difference(line)):
+            for q, dz in _higher_runs(ln, rise, rim_m, 2.0 * band):
+                if shapely.dwithin(shapely.boundary(q), line, _SAME_M) and (
+                        s.n not in g.added or q.length <= 2.0 * band):
+                    wall(i, q, dz)
     return out
 
 

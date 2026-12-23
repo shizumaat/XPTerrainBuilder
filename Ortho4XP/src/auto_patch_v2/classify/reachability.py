@@ -387,7 +387,13 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0,
            "reach_sliced": 0, "reach_sliced_m2": 0.0}
     aprons = [f for f in final if f[0] == "apron" and not f[4].get(SERVICE_LANE_KEY)]
-    taxis = [f for f in final if f[0] in _TAXI_ROLES]
+    # (a neck no taxi centreline, named or not, touches is taxi family on no
+    # evidence, §43 (1): where the ground aircraft use is known it is judged as
+    # the apron it was -- KPHX ``pav73``, a truck yard 381 m from any route)
+    loose = [f for f in final if ground is not None and f[0] == "junction"
+             and f[4].get("neck_cut") and not float(f[4].get("n_taxi") or 0.0)
+             and not float(f[4].get("n_taxi_unnamed") or 0.0)]
+    taxis = [f for f in final if f[0] in _TAXI_ROLES and not any(f is q for q in loose)]
     if not aprons or not (taxis or runways):
         return out
     air = unary_union([f[2] for f in final if role_side(law, f[0]) == "airside"]
@@ -452,7 +458,7 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
         out["reach_demoted_m2"] += float(face.area)
     final.extend(extra)
     grid = float(rules.cells.snap_grid_m)
-    slabs = [f for f in final if ground is not None and f[0] == "apron"]
+    slabs = [f for f in final if ground is not None and f[0] == "apron"] + loose
     if slabs and bounds is not None:
         ground = out_to_its_bounds(ground, [f[2] for f in slabs], unary_union(
             [taxi, *[p.buffer(weld) for p in stands]]), bounds, float(r),

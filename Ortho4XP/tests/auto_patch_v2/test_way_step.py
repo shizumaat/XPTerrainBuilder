@@ -9,6 +9,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 from auto_patch_v2.law import Law
+from auto_patch_v2.pipeline.publication import way_profiles
 from auto_patch_v2.verify import way_step as WS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -24,7 +25,8 @@ def _run(monkeypatch, ways, surface):
     import auto_patch_v2.geom.triangulate as T
     monkeypatch.setattr(T, "surface_at", lambda pm, z, xs, ys: (surface(xs, ys), None))
     ap = NS(osm_ways=ways, frame=NS(transformers=lambda: (None, lambda x, y: (y / 1e5, x / 1e5))))
-    return WS.read_ways(None, None, ap, Law.for_airport("ZZZZ"))
+    law = Law.for_airport("ZZZZ")
+    return WS.read_ways(way_profiles(None, None, ap, law), law, ap.frame.transformers()[1])
 
 
 def test_a_step_is_one_record_and_a_steep_road_is_none(monkeypatch):

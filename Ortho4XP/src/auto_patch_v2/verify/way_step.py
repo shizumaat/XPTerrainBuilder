@@ -1,9 +1,9 @@
 """NO STEP ALONG A ROAD OR A RAIL (docs/SEATING-CONTRACT.md, check C9, bar 0;
 owner 2026-12-11, 12-12, 12-23) -- family ``way_step``.
 
-:func:`read_ways` walks the solved surface along every mapped at-grade road
+``pipeline/publication.way_profiles`` walks the solved surface along every mapped at-grade road
 and railway of the airport (``airport/road_ways``: no bridge, no tunnel; none
-under a building's roof) at one metre and records each place where two
+under a building's roof) at one metre and :func:`read_ways` records each place where two
 neighbouring points stand further apart than the way's own top grade carries
 over their distance (a road ``law.tables.road_terrain_cap``, a railway
 ``[tunnel] rail_ramp_max_grade``) plus the contract's contact bar.  A wall or a
@@ -21,55 +21,21 @@ import numpy as np
 
 from .frame import Patch, Row, row
 
-__all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "read_ways", "way_lines", "way_step"]
+__all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "STEP_M", "read_ways", "way_lines", "way_step"]
 
 FAMILY_WAY_STEP = "way_step"
 #: the contract's contact bar on pavement (C3, C4, C8), added to what the
 #: grade carries over one sample
 CONTACT_M = 0.05
 #: metres of way between two samples
-_STEP_M = 1.0
+STEP_M = 1.0
 #: metres of track one grade is read over (a rail vehicle's own length)
 _TRACK_M = 20.0
 
 
-def _profiles(pm, z, airport, law) -> _t.Iterator[tuple[str, _t.Any, np.ndarray, np.ndarray]]:
-    """``(kind, way, xy, z)`` along every mapped at-grade way, ``z`` nan off
-    the patch."""
-    import shapely
-
-    from ..airport.road_ways import road_ways
-    from ..classify.pad_cut_corridor import is_covered
-    from ..classify.rules import load_rules
-    from ..geom.triangulate import surface_at
-    from ..planar.grade_separation import mapped_level
-    rules = load_rules().osm_roads
-    ways = [(kind, w, ln) for kind, got in (
-        ("road", [r for r in road_ways(airport.osm_ways)
-                  if r[0].tags.get("highway") in rules.ribbon_highways]),
-        ("rail", road_ways(airport.osm_ways, rules.railways)))
-        for w, ln in got if not is_covered(w.tags)]
-    if not ways:
-        return
-    at = [shapely.get_coordinates(shapely.line_interpolate_point(
-        ln, np.linspace(0.0, ln.length, max(2, int(round(ln.length / _STEP_M)) + 1))))
-        for _k, _w, ln in ways]
-    zs = surface_at(pm, z, *np.concatenate(at).T)[0]
-    # a road mapped over the ground runs on the road the pack draws there
-    ground = getattr(pm, "authored_ground", None)
-    drawn = shapely.union_all([s.polygon for s in ground.limits()]) if ground else None
-    if drawn is not None and not drawn.is_empty:
-        shapely.prepare(drawn)
-        over = np.repeat([mapped_level(w.tags, law) > 0 for _k, w, _ln in ways],
-                         [len(a) for a in at])
-        zs = np.where(over & shapely.contains_xy(drawn, *np.concatenate(at).T), np.nan, zs)
-    for (kind, w, _ln), xy, h in zip(ways, at, np.split(zs, np.cumsum([len(a) for a in at])[:-1]),
-                                     strict=True):
-        yield kind, w, xy, h
-
-
-def read_ways(pm, z, airport, law) -> tuple[list[dict], dict]:
-    """``([{kind, way, class, rise_m, over_m, z, x, y, lat, lon}, ...], {metres,
+def read_ways(profiles, law, to_ll) -> tuple[list[dict], dict]:
+    """Of the ways' ``(kind, way, xy, z)`` (``pipeline/publication.way_profiles``):
+    ``([{kind, way, class, rise_m, over_m, z, x, y, lat, lon}, ...], {metres,
     over_aim_m, over_cap_m, worst, lat, lon})``: the steps, worst first, one
     record per place (consecutive samples over the bar the same way are one), a
     place two ways share once; and the railways on the patch, their grade read
@@ -77,10 +43,9 @@ def read_ways(pm, z, airport, law) -> tuple[list[dict], dict]:
     from ..law.tables import road_terrain_cap
     tn = law.tables.structures.tunnel
     caps = {"road": road_terrain_cap(law), "rail": float(tn.rail_ramp_max_grade)}
-    to_ll = airport.frame.transformers()[1]
     out: dict[tuple, dict] = {}
     rail = {"metres": 0, "over_aim_m": 0, "over_cap_m": 0, "worst": 0.0}
-    for kind, w, xy, h in _profiles(pm, z, airport, law):
+    for kind, w, xy, h in profiles:
         if kind == "rail":
             _track(rail, xy, h, float(tn.rail_ramp_grade), caps["rail"], to_ll)
         d = np.diff(h)
@@ -104,7 +69,7 @@ def read_ways(pm, z, airport, law) -> tuple[list[dict], dict]:
 
 def _track(rail: dict, xy, h, aim: float, cap: float, to_ll) -> None:
     """Add one railway's profile ``h`` to :func:`read_ways`' rail record."""
-    n = int(_TRACK_M / _STEP_M)
+    n = int(_TRACK_M / STEP_M)
     rail["metres"] += int(np.isfinite(h).sum())
     g = np.abs(h[n:] - h[:-n]) / _TRACK_M
     rail["over_aim_m"] += int((g > aim).sum())

@@ -148,6 +148,7 @@ def test_a_pin_stage_1_released_stays_released_in_stage_2(law, monkeypatch):  # 
 
     monkeypatch.setattr(D, "stage_one", fake_stage_one)
     monkeypatch.setattr(D, "_solve_stage", fake_solve_stage)
+    monkeypatch.setattr(D, "airside_stage_vertices", lambda *_a: set())
     try:
         D.solve_design(types.SimpleNamespace(), cs_orig, lw,
                        stage2_rewrite=lambda lv: (cs_orig, {}))

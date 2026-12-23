@@ -736,10 +736,10 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         met = _ask(pool, pack, _touch_task, {
             k: v for k, v in parts.near(on & parts.joins, TOUCH_M).items() if k not in joints}, z,
             "authored ground: contacts")
-        rider = on & (parts.joins | pack.fixed[of] & ~stands[of] | stands[of])
+        rider = on & (parts.joins | pack.rides[of] | stands[of])
         rides = _ask(pool, pack, _touch_task, {
             k: v for k, v in parts.near(rider, TOUCH_M).items()
-            if any(pack.fixed[q] and not stands[q] for q in k)}, z, "authored ground: riders")
+            if any(pack.rides[q] and not stands[q] for q in k)}, z, "authored ground: riders")
         feet = _stands(pool, pack, parts, z, own, isle)
     ties = [Tie(a, b, "touch", v[1][:2], v[1][2], v[0]) for (a, b), v in met.items()]
     ties += [Tie(a, b, "fit", v[4], float(z[a]), float(v[3])) for a, b in fits
@@ -849,7 +849,8 @@ def _low_models(pack: Pack, ground: Ground, dem, law) -> tuple[tuple[str, int], 
     where the pack states no ground: over most of its plan such a model rises no
     more over its own lowest point there than furniture may, and that lies by our
     survey all along it, within a storey for what the middle of it lies off (a
-    bridge's deck does not)."""
+    bridge's deck does not), and no further over the ground than its lowest point
+    does (MEASURED KMRY: a hangar's roof over no floor was read as a kerb)."""
     rise, storey = float(law.tables.structures.building_pad.author_furniture_m), storey_m(law)
     at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
     out: list[tuple[str, int]] = []
@@ -860,8 +861,9 @@ def _low_models(pack: Pack, ground: Ground, dem, law) -> tuple[tuple[str, int], 
         p = _points(pack.tris(k, pack.parts[k], q.z))
         xy, low, high = _by_cell(p)
         off = np.asarray(dem.z_many(*xy.T), float) - low
-        if 2 * (high - low <= rise).sum() > len(low) and (
-                np.abs(off - np.nanmedian(off)) < storey).all():
+        mid = np.nanmedian(off)
+        if 2 * (high - low <= rise).sum() > len(low) and off[low.argmin()] - mid <= rise and (
+                np.abs(off - mid) < storey).all():
             out += [(q.dsf, r) for r in q.rows]
     return tuple(sorted(out))
 
@@ -964,13 +966,13 @@ def _gather(pack: Pack, parts: Parts, z, stood, stands, isles: _Isles, feet, tie
     out = np.where(has[root], root, -1)
     out[:n][~stands] = -1
     # (what rides: the largest contact first, and what rides on a rider after)
-    left = {int(k) for k in np.flatnonzero(pack.fixed & ~stands)}
+    left = {int(k) for k in np.flatnonzero(pack.rides & ~stands)}
     order = sorted(((v[0], a, b) for (a, b), v in rides.items()), reverse=True)
     while (hit := next(((a, b) if a in left else (b, a) for _s, a, b in order
                         if (a in left and out[b] >= 0) or (b in left and out[a] >= 0)), None)):
         out[hit[0]] = out[hit[1]]
         left.discard(hit[0])
-    k = np.array(sorted(left), int)
+    k = np.array([k for k in sorted(left) if pack.fixed[k]], int)
     if len(k) and len(own):
         p, s = shapely.STRtree([q.polygon for q in own]).query(
             shapely.points(pack.xy[k]), "dwithin", distance=NEAR_M)

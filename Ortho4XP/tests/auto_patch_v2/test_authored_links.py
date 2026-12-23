@@ -596,8 +596,34 @@ def test_with_no_file_a_model_that_lies_in_the_ground_is_known_though_alone(
     assert len(got.placed) == int(cut)
 
 
+CLOCK = "ANIM_trans 0 0 0 0 0 -9 0 1 sim/time/total_running_time_sec"
+
+
+def driven(path, drive=CLOCK):
+    """The model at ``path`` with all of it driven."""
+    head, tris = path.read_text(encoding="utf-8").split("TRIS", 1)
+    path.write_text(f"{head}ANIM_begin\n{drive}\nTRIS{tris}\nANIM_end\n", encoding="utf-8",
+                    newline="\n")
+
+
+def test_what_a_clock_drives_rides_what_it_touches(tmp_path, monkeypatch):
+    """(MEASURED KPHX: a train placed over the ground, 16 m up on its track, was
+    left on our ground, 0.8 m over the rails.)"""
+    plain = model
+
+    def moved(path, *slabs):
+        plain(path, *slabs)
+        if path.stem == "train":
+            driven(path)
+    monkeypatch.setitem(globals(), "model", moved)
+    got, _l, _t = world(tmp_path, [("track", 91, 20, 104.0, True), ("train", 111, 20, 0.0, False)],
+                        track=HALL, train=HALL)
+    assert [(p.name, p.z) for p in got.placed] == [("track.obj", 104.0), ("train.obj", 104.0)]
+    assert len(set(groups(got))) == 1 and [t.kind for t in got.ties] == ["ride"]
+
+
 @pytest.mark.parametrize("drive,halls", [
-    ("ANIM_trans 0 0 0 0 0 -9 0 1 sim/time/total_running_time_sec", 2),
+    (CLOCK, 2),
     ("ANIM_trans 0 0 0 0 0 0 0 1 no_ref", 1)])
 def test_what_a_clock_drives_joins_no_two_halls(tmp_path, drive, halls):
     """Read at rest, a part that moves stands where nothing says it is drawn
@@ -605,10 +631,7 @@ def test_what_a_clock_drives_joins_no_two_halls(tmp_path, drive, halls):
     rows = [("hall", 10.2, 0, 97.0, True), ("mover", 30.2, 0, 97.0, True),
             ("hall", 50.2, 0, 97.0, True)]
     bare(tmp_path, rows, hall=HALL, mover=HALL)
-    path = tmp_path / "mover.obj"
-    head, tris = path.read_text(encoding="utf-8").split("TRIS", 1)
-    path.write_text(f"{head}ANIM_begin\n{drive}\nTRIS{tris}\nANIM_end\n", encoding="utf-8",
-                    newline="\n")
+    driven(tmp_path / "mover.obj", drive)
     text = "\n".join(["OBJECT_DEF hall.obj", "OBJECT_DEF mover.obj"] + [
         f"OBJECT_MSL {int(m == 'mover')} {e} {no} {h} 0" for m, e, no, h, _f in rows])
     g = modelled(str(tmp_path), {NAME: text})

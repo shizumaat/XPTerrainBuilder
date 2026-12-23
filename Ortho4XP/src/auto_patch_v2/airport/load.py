@@ -846,6 +846,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     _pad = law.tables.structures.building_pad
     if ground is not None:
         models = _authored.Models(ground, sel.root, texts, to_xy)
+        ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
     if ground is not None and not ground.stated:
         ground, linked = _links.grouped(ground, ground, sel.root, texts, to_xy, dem, law)
         for line in linked:
@@ -867,7 +868,6 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))
         ground = _authored.walled(ground, drawn, dem, law)
         linked: tuple[str, ...] = ()
-        ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
         if ground.outlines is not None:
             # what of it belongs together moves together (2026-12-22b to 22f)
             ground, linked = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law,

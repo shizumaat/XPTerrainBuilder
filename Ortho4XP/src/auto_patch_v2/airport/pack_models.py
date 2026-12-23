@@ -168,6 +168,9 @@ class Pack:
                 item[tuple(fs)] = largest(lo[p], hi[p]) if len(p) else (np.nan, np.nan)
         wide, tall = np.array([item[tuple(r[2])] for r in self.rows], float).reshape(-1, 2).T
         self.loose = (wide < _LOOSE_M) & (tall < _LOOSE_H_M) | stood & (wide < MATCH_M)
+        #: what rides on what it touches: at a fixed height, or all of it driven
+        self.rides = self.fixed | np.array([len(p) > 0 and self.driven[p].all()
+                                            for p in self.parts], bool)
 
     def tris(self, k: int, parts: np.ndarray, z: float = 0.0) -> np.ndarray:
         return placed({"tri": self.tri, "cut": self.cut}, self.at[k], parts, z)
@@ -353,7 +356,7 @@ def held_walls(pack: Pack, models: _t.Sequence[Placed], dem, law) -> tuple[Stood
     least, wide = float(og.wall_min_len_m), float(og.wall_max_w_m)
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     rim = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    near = wall_smear_m(0.0)
+    near, storey = wall_smear_m(0.0), storey_m(law)
 
     def survey(xy: np.ndarray) -> np.ndarray:
         return np.asarray(dem.z_many(*xy.reshape(-1, 2).T), float).reshape(xy.shape[:-1])
@@ -364,6 +367,11 @@ def held_walls(pack: Pack, models: _t.Sequence[Placed], dem, law) -> tuple[Stood
                     strict=True):
         if np.isfinite(p.level):
             offs.setdefault(p.group, []).append(float(z) - p.level)
+    # (one a storey off the rest lies on a bank there, no level of its ground, and
+    # moves as the rest, ``constraints/authored_ground``: MEASURED KMRY, terraces
+    # down a cliff read 17 m under it)
+    lies = {k: float(np.median(v)) for k, v in offs.items()}
+    rest = float(np.median(list(lies.values()) or [0.0]))
     got = []
     for p in models:
         k = at[(p.dsf, p.rows)]
@@ -376,7 +384,8 @@ def held_walls(pack: Pack, models: _t.Sequence[Placed], dem, law) -> tuple[Stood
             lo, hi, strict=True))), axis=-1)
         if not np.ptp(survey(q)) > 2.0 * near * slope:          # (level ground, or none)
             continue
-        off = float(np.median(offs.get(p.group, [0.0])))
+        off = lies.get(p.group, 0.0)
+        off = off if abs(off - rest) <= storey else rest
         for xy, foot, top in _upright_runs(t, least, wide, step):
             u = (xy[-1] - xy[0]) / np.hypot(*(xy[-1] - xy[0]))
             w, best = np.array([-u[1], u[0]]), np.full((len(xy), 3), np.nan)

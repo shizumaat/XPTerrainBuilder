@@ -24,6 +24,7 @@ from shapely.ops import unary_union
 from ..airport.road_ways import ribbon_half_width_m, road_ways
 from ..geom.authored_ground import STEP_M, Shape
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
+from ..geom.rotated_rect import rotated_rectangle
 from ..law import Law
 from ..model.planar import ROAD_ROLES
 from .object_floor_cells import aircraft_pavement
@@ -188,7 +189,7 @@ def _between(ends, off: float):
         way = shapely.shortest_line(a.line, b.line)
         whole = shapely.LineString([p for e in (a, b) for p in shapely.get_coordinates(e.line)])
         if a.structure == b.structure and way.length < 2.0 * _LAP_M and (
-                shapely.minimum_rotated_rectangle(whole).buffer(-0.5 * off).is_empty):
+                rotated_rectangle(whole).buffer(-0.5 * off).is_empty):
             out += [way.buffer(off, cap_style="square"), way.buffer(_LAP_M, cap_style="flat")]
     return unary_union(out)
 

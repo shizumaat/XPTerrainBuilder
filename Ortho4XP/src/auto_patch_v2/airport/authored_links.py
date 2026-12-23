@@ -36,6 +36,7 @@ from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, StoodWall, Tie
 from ..geom.place_matrix import anchor_at, place
+from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from . import outline_nodes as _on
@@ -852,7 +853,7 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, Stoo
         if not len(pack.parts[k]) or p.size < float(og.wall_min_len_m):
             continue
         t = pack.tris(k, pack.parts[k])
-        box = shapely.minimum_rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
+        box = rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
         if box.geom_type != "Polygon":          # (a sheet: no thickness)
             box = box.buffer(NEAR_M, cap_style="flat")
         q = shapely.get_coordinates(box)[:4]

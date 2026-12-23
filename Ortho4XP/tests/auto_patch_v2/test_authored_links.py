@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_links as AL
-from auto_patch_v2.airport.authored_ground import bent_splits, row_seats, seat_rows
+from auto_patch_v2.airport.authored_ground import bent_splits, modelled, row_seats, seat_rows
 from auto_patch_v2.airport.obj8 import parse_obj8
 from auto_patch_v2.geom.authored_ground import Bend, DsfRows, Ground, Shape
 from auto_patch_v2.law import Law
@@ -419,3 +419,70 @@ def test_a_wall_that_holds_two_levels_joins_them(tmp_path):
 def test_a_fence_a_hall_and_a_span_are_no_wall(tmp_path, model):
     got, _l, _t = world(tmp_path, [("m", 5, 5, 100.0, True)], m=model)
     assert len(got.placed) == 1 and got.stood == ()
+
+
+# ── a pack that ships no file (owner RULINGS 2026-12-22h) ────────────────
+
+def bare(tmp_path, rows, dem=None, **models):
+    """:func:`world` with no ground of his: the record made from the models."""
+    for name, slabs in models.items():
+        model(tmp_path / f"{name}.obj", *slabs)
+    names = list(models)
+    text = "\n".join([f"OBJECT_DEF {n}{'' if '.' in n else '.obj'}" for n in names] + [
+        f"OBJECT_{'MSL' if fixed else 'AGL'} {names.index(n)} {e} {no} {h} 0"
+        for n, e, no, h, fixed in rows])
+    dsf = tmp_path / NAME
+    dsf.parent.mkdir(parents=True)
+    dsf.write_text(text)
+    ground = modelled(str(tmp_path), {NAME: text})
+    assert ground.outlines == () and not ground.stated and not ground.shapes
+    got, lines = AL.grouped(ground, ground, str(tmp_path), {NAME: text},
+                            lambda lon, lat: (lon, lat), dem or Dem(), LAW, workers=1)
+    return got, lines, text
+
+
+def test_with_no_file_fixed_models_keep_their_heights_and_touching_ones_are_one(tmp_path):
+    got, _l, _t = bare(tmp_path, [("hall", 10, 30, 100.0, True), ("hall", 30, 30, 101.0, True),
+                                  ("hall", 90, 30, 104.0, True)], hall=HALL)
+    a, b, c = groups(got)
+    assert a == b != c
+    assert [p.level for p in sorted(got.placed, key=lambda p: p.rows)] == [100.0, 101.0, 104.0]
+    # (none is his to pin: what stands on one level is a building pad of ours)
+    assert got.unstated() == {a: 1.0, c: 0.0}
+
+
+def test_with_no_file_a_model_over_the_ground_takes_the_level_beside_it(tmp_path):
+    # (the survey is 3 m under his level all over: the fixed hall says which)
+    got, _l, _t = bare(tmp_path, [("hall", 10, 30, 99.0, True), ("hall", 30, 30, 0.0, False)],
+                       hall=HALL)
+    a, b = sorted(got.placed, key=lambda p: p.rows)
+    assert a.group == b.group and b.z == pytest.approx(99.0, abs=0.01)
+
+
+def test_with_no_file_and_no_height_a_touching_set_stands_on_our_ground(tmp_path):
+    got, _l, _t = bare(tmp_path, [("hall", 10, 30, 0.0, False), ("hall", 30, 30, 0.0, False)],
+                       dem=Dem(1.0), hall=HALL)
+    assert len(set(groups(got))) == 1 and {p.how for p in got.placed} == {"our ground"}
+    assert {p.z for p in got.placed} == {98.0}
+
+
+@pytest.mark.parametrize("low,kind", [(0.0, "touch"), (3.0, "joint")])
+def test_a_joint_is_two_that_touch_on_ground_a_storey_apart(tmp_path, low, kind):
+    # (a floor on one side meets nothing but a wall on the other: nothing says
+    # they were drawn at one height)
+    got, lines, _t = bare(tmp_path, [("tall", 178, 30, 0.0, False), ("deck", 199, 30, 0.0, False)],
+                          dem=Dem(low), tall=[(0, 0, 21, 20, 8.0, "walls")],
+                          deck=[(0, 0, 20, 20, 1.5), (0, 0, 20, 20, 4.2)])
+    # (two that part and touch nothing else stand on our ground, in no group)
+    assert [t.kind for t in got.ties] == (["touch"] if kind == "touch" else [])
+    assert len(got.placed) == (2 if kind == "touch" else 0)
+    assert any(ln.startswith("authored_joint: 1 pair") for ln in lines) == (kind == "joint")
+
+
+def test_rows_of_no_file_of_the_pack_are_counted(tmp_path):
+    got, lines, text = bare(tmp_path, [("hall", 10, 30, 100.0, True)], hall=HALL)
+    text = text.replace("OBJECT_DEF hall.obj", "OBJECT_DEF hall.obj\nOBJECT_DEF a.agp\n"
+                        "OBJECT_DEF lib/b.obj") + "\nOBJECT 1 5 5 0\nOBJECT 2 5 5 0"
+    _g, lines = AL.grouped(modelled(str(tmp_path), {NAME: text}), got, str(tmp_path),
+                           {NAME: text}, lambda a, b: (a, b), Dem(), LAW, workers=1)
+    assert any("1 .agp row(s), 1 .obj row(s)" in ln for ln in lines)

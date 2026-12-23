@@ -538,6 +538,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.airport.pack_health.stacked_polygons",
     "auto_patch_v2.airport.pack_identity",
     "auto_patch_v2.airport.pack_local",
+    "auto_patch_v2.airport.pack_models",
     "auto_patch_v2.airport.pack_optimise",
     "auto_patch_v2.airport.pack_optimise.dedupe",
     "auto_patch_v2.airport.pack_optimise.interior",

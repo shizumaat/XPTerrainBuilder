@@ -54,7 +54,8 @@ Lines (hard unless marked):
   placed models (the patch sidecar's ``authored_ground.links``) whose two sides
   no longer stand as he set them, by more than :data:`LINK_M`; every model
   whose own rows stand at two offsets; every ramp of his steeper than its
-  ``cap``.  A model's seat is the row's as written (the tile's placement plan),
+  ``cap``.  A ``joint`` (two that touch on ground a storey apart, in a pack that
+  states no height) is meant to part and is counted, never open.  A model's seat is the row's as written (the tile's placement plan),
   else as the rebake plan states it; one the plan leaves over the ground stands
   on OUR SOLVED ground at its origin.  Runs on a replay's ``--emit`` folder.
 * ``G11`` feet (LISTED) -- the same models' lowest points over our ground as
@@ -369,9 +370,12 @@ def _g10_g11(pr: Products) -> tuple:
         raise SystemExit("group_integrity: the patch sidecar records no link of the author's")
     models, seats = _models(pr), _authored_seats(pr)
     moved = [s[0] - m["z"] for m, s in zip(models, seats, strict=True)]
-    open_ = []
+    open_, joints = [], 0
     for t in pr.authored["links"]:
         k = dict(zip(pr.authored["link_fields"], t, strict=True))
+        if k["kind"] == "joint":
+            joints += 1
+            continue
         gap = moved[k["a"]] - moved[k["b"]] + k.get("bend_a", 0.0) - k.get("bend_b", 0.0)
         if abs(gap) > LINK_M:
             open_.append({"gap_m": round(gap, 3), "a": models[k["a"]]["name"],
@@ -392,7 +396,7 @@ def _g10_g11(pr: Products) -> tuple:
             if k in along or None not in (m["ours"], m["over_his"])]
     off = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
     return ({"n": len(open_) + len(split) + len(steep), "measured": True,
-             "links": len(pr.authored["links"]), "open": len(open_), "split_models": len(split),
+             "links": len(pr.authored["links"]), "joints": joints, "open": len(open_), "split_models": len(split),
              "ramps": sum("cap" in r for r in pr.authored["ramps"]), "steep": len(steep),
              "height_unknown": len(pr.authored["height_unknown"]), "worst": bad + steep},
             {"n": len(off), "measured": True, "feet": len(foot),

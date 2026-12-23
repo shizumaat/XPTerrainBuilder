@@ -825,7 +825,7 @@ def log_line(icao: str, ground: Ground) -> str:
     rows = sum(b - a + 1 for d in ground.objects.values()
                for runs in d.fixed.values() for a, b in runs)
     return (f"[authored-ground] {icao}: {len(ground.moving())} structure(s) with "
-            + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
+            + (", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) or "no ground of his")
             + f"; {rows} fixed row(s) in {len(ground.objects)} DSF(s); " + (
                 f"{FILENAME} sha {ground.sha256}, converter {ground.converter}: no object is "
                 "read or seated" if ground.stated else

@@ -714,7 +714,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         for k in sorted(asked[np.isnan(z[asked])], key=lambda k: -pack.size[k])
         for d, r, f, lat, lon, xy in [pack.rows[k]]))
     return ground, _said(ground, isles.ground, feet, loops, pack, close, stiff,
-                         (t1 - t0, time.perf_counter() - t1))
+                         (t1 - t0, time.perf_counter() - t1), joints)
 
 
 def _nearest(drawn: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
@@ -1220,9 +1220,8 @@ def _numbered(ground: Ground, pack: Pack, z, how, over, isles: _Isles, group, ti
 
 
 def _said(ground: Ground, isles: int, feet, loops, pack: Pack, close, stiff,
-          took) -> tuple[str, ...]:
+          took, joints) -> tuple[str, ...]:
     """The log lines of :func:`grouped`."""
-    joints = [t for t in ground.ties if t.kind == "joint"]
     kinds: dict[str, int] = {}
     for t in ground.ties:
         kinds[t.kind] = kinds.get(t.kind, 0) + 1
@@ -1259,12 +1258,13 @@ def _said(ground: Ground, isles: int, feet, loops, pack: Pack, close, stiff,
                    f"{p.name} {p.size:.0f} m at {p.lat:.6f},{p.lon:.6f}"
                    for p in ground.unknown[:40]),) if ground.unknown else ()),
             *(("map_from_models: read by the old rules, on our ground: " + ", ".join(
-                f"{n} {k or 'other'} row(s)" for k, n in sorted(pack.unread.items()))
+                f"{n} {k or 'other'} row(s)" for k, n in sorted(pack.unread.items()) or [
+                    (".obj", 0)])
                + f", {int(sum(pack.moving[p].any() for p in pack.parts))} model(s) with moving "
                  "parts read at rest; facades are our own building pads",)
               if not ground.stated else ()),
             *((f"authored_joint: {len(joints)} pair(s) touch but stand on ground a storey or "
                "more apart, each on its own: " + "; ".join(
                    "{} and {} at {:.6f},{:.6f}".format(
-                       ground.placed[t.a].name, ground.placed[t.b].name, ground.placed[t.a].lat,
-                       ground.placed[t.a].lon) for t in joints[:40]),) if joints else ()))
+                       pack.rows[a][2][0], pack.rows[b][2][0], *pack.rows[a][3:5])
+                   for a, b in sorted(joints)[:40]),) if joints else ()))

@@ -56,7 +56,8 @@ def file_of(root: str, name: str) -> "str | None":
 
 def _read(law, path: str) -> "tuple | None":
     """A file's solid parts drawn over the terrain and seen from near by:
-    ``(corners (n, 3, 3), triangles per part, class, line-shaped, moving)``."""
+    ``(corners (n, 3, 3), triangles per part, class, line-shaped, moving: its
+    file has parts that move, driven: it is one of them)``."""
     try:
         if stand_in(path):
             return None
@@ -72,8 +73,9 @@ def _read(law, path: str) -> "tuple | None":
     n = np.array([len(t) for t in tris])
     on = n > 0
     moving = np.full(int(on.sum()), has_motion(path))
+    driven = np.array([g.tri_animated(c.idx) for c in parts])
     return (g.vertices[np.concatenate(tris)].astype(np.float32), n[on], kind[on], line[on],
-            moving) if on.any() else None
+            moving, driven[on]) if on.any() else None
 
 
 class Pack:
@@ -121,18 +123,19 @@ class Pack:
         with WorkPool(_law, (law,), workers=workers) as pool:
             got = pool.map(_read, [path[f] for f in files], law,
                            chunk=8, what="authored ground: models", unit="files")
-        self.of, tri, n, cls, line, moving, c = {}, [], [], [], [], [], 0
+        self.of, tri, n, cls, line, moving, driven, c = {}, [], [], [], [], [], [], 0
         for f, g in zip(files, got, strict=True):
             if g is not None:
                 self.of[f] = np.arange(c, c + len(g[1]))
                 c += len(g[1])
-                for into, v in zip((tri, n, cls, line, moving), g, strict=True):
+                for into, v in zip((tri, n, cls, line, moving, driven), g, strict=True):
                     into.append(v)
         self.tri = np.concatenate(tri) if tri else np.zeros((0, 3, 3), np.float32)
         self.cut = np.r_[0, np.cumsum(np.concatenate(n) if n else [])].astype(int)
         self.cls = np.concatenate(cls) if cls else np.zeros(0, np.int8)
         self.line = np.concatenate(line) if line else np.zeros(0, bool)
         self.moving = np.concatenate(moving) if moving else np.zeros(0, bool)
+        self.driven = np.concatenate(driven) if driven else np.zeros(0, bool)
         self.parts = [np.concatenate([self.of[f] for f in fs if f in self.of]
                                      + [np.zeros(0, int)]) for _d, _r, fs, *_ in self.rows]
         lo = np.minimum.reduceat(self.tri.min(1), self.cut[:-1]) if c else np.zeros((0, 3))
@@ -203,7 +206,8 @@ def placed(g: _t.Mapping[str, np.ndarray], at: np.ndarray, parts: np.ndarray, z:
 class Parts:
     """The parts of the models ``of`` at the heights ``z``: their boxes, and
     which of them JOIN (a standing part; no flat sheet, no fence, no part of a
-    loose item)."""
+    loose item, none that moves: MEASURED HECA, walkers a clock drives stand
+    200 m off their hall at rest and made one group of three)."""
 
     def __init__(self, pack: Pack, of: np.ndarray, z: np.ndarray, his: _t.Callable,
                  law) -> None:
@@ -235,7 +239,7 @@ class Parts:
         flat = (cls == _on.SHEET) | (top <= rules.top_m) & (tall <= rules.cap_m)
         fence = (cls == _on.FENCE) | (pack.line[self.part] & (low < rules.fence_base_m)
                                       & (wide > 10.0) & (tall < _FENCE_H_M))
-        self.joins = ~flat & (~fence | holds) & ~pack.loose[self.owner]
+        self.joins = ~flat & (~fence | holds) & ~pack.loose[self.owner] & ~pack.driven[self.part]
 
     def near(self, mine: np.ndarray, room: float) -> dict[tuple[int, int], tuple]:
         """Per pair of models the parts ``mine`` of each whose boxes come

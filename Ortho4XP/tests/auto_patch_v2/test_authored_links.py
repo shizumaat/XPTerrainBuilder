@@ -574,3 +574,26 @@ def test_a_road_bridge_of_ours_stands_where_no_model_of_his_does(monkeypatch, ow
     got = RB.attach_road_bridges(field, LAW, notes)
     assert [b["id"] for b in got.road_bridges] == bridges
     assert len(notes) == (own is False)
+
+
+@pytest.mark.parametrize("drive,halls", [
+    ("ANIM_trans 0 0 0 0 0 -9 0 1 sim/time/total_running_time_sec", 2),
+    ("ANIM_trans 0 0 0 0 0 0 0 1 no_ref", 1)])
+def test_what_a_clock_drives_joins_no_two_halls(tmp_path, drive, halls):
+    """Read at rest, a part that moves stands where nothing says it is drawn
+    (MEASURED HECA: walkers made one group of three halls)."""
+    rows = [("hall", 10.2, 0, 97.0, True), ("mover", 30.2, 0, 97.0, True),
+            ("hall", 50.2, 0, 97.0, True)]
+    bare(tmp_path, rows, hall=HALL, mover=HALL)
+    path = tmp_path / "mover.obj"
+    head, tris = path.read_text(encoding="utf-8").split("TRIS", 1)
+    path.write_text(f"{head}ANIM_begin\n{drive}\nTRIS{tris}\nANIM_end\n", encoding="utf-8",
+                    newline="\n")
+    text = "\n".join(["OBJECT_DEF hall.obj", "OBJECT_DEF mover.obj"] + [
+        f"OBJECT_MSL {int(m == 'mover')} {e} {no} {h} 0" for m, e, no, h, _f in rows])
+    g = modelled(str(tmp_path), {NAME: text})
+    got, _l = AL.grouped(g, g, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat), Dem(),
+                         LAW, workers=1)
+    west, _mover, east = groups(got)
+    assert len({west, east}) == halls
+    assert sum(t.kind == "touch" for t in got.ties) == 2 * (halls == 1)

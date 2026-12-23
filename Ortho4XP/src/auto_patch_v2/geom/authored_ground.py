@@ -342,9 +342,17 @@ class Bend:
         return sorted(set(self.held.tolist()) - {-1})
 
     def holder(self, xy) -> np.ndarray:
-        """The structure that holds it at each point (-1: none)."""
+        """The structure whose move it has at each point whatever the others
+        do: it holds it there, or the way to every other goes by it (-1: none)."""
         q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
-        return self.held[self._tree.query(q)[1]]
+        ends = self.ends()
+        far, apart = self._far[:, self._tree.query(q)[1]], np.zeros((len(ends),) * 2)
+        apart[~np.eye(len(ends), dtype=bool)] = -np.inf
+        for a, b, m in self.room():
+            i, j = ends.index(a), ends.index(b)
+            apart[i, j] = apart[j, i] = m
+        by = (far[None] + STEP_M >= far[:, None] + apart[:, :, None]).all(axis=1) & np.isfinite(far)
+        return np.where(by.any(axis=0), np.array(ends)[by.argmax(axis=0)], -1)
 
     @_ft.cached_property
     def _graph(self):
@@ -453,6 +461,21 @@ class Ground:
         """Per bent link its move at points, with the structures at the shifts
         ``of``."""
         return {b.structure: _ft.partial(b.at, moves=b.moves(of)) for b in self.bends}
+
+    def at_ends(self) -> "Ground":
+        """The same with every model of a link that bends that goes with one
+        end of it counted to that structure: whose the ground under it is."""
+        of = {b.structure: b for b in self.bends}
+
+        def group(p: Placed) -> int:
+            if p.group not in of:
+                return p.group
+            b = of[p.group]
+            mid = b.corner + (b.cells + 0.5) * b.cell_m
+            near = np.hypot(*(mid - p.xy).T) <= 0.5 * p.size
+            own = set(b.holder([p.foot_xy, p.xy, *mid[near]]).tolist())
+            return p.group if len(own) > 1 or -1 in own else own.pop()
+        return _dc.replace(self, placed=tuple(p._replace(group=group(p)) for p in self.placed))
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read

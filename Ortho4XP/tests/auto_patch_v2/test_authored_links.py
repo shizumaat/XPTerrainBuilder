@@ -283,10 +283,11 @@ def test_a_ramp_of_his_keeps_both_its_ends(tmp_path, monkeypatch, more):
         assert {s.structure for s in got.ground()} == {0} and got.bends == ()
         return
     low, high, slope = (next(s.structure for s in got.ground() if s.n == k) for k in range(3))
-    (b,), of = got.bends, {}
+    (b,) = got.bends
     assert len({low, high, slope}) == 3 and b.structure == slope and got.moving() == (0, 1, 2)
-    ((_a, _b, room),) = b.room(); print(b.cells[b.held>=0][:80].tolist(),b.held[b.held>=0][:80],set(b.cap),b.corner)
+    ((_a, _b, room),) = b.room()
     assert 0.1 * 30.0 < room < 0.1 * 40.0
+    assert b.holder([(41.0, 20.0), (60.0, 20.0), (79.0, 20.0)]).tolist() == [low, -1, high]
     of = {low: 0.0, high: 2.0, slope: 0.0}
     moved = b.at(ramp.pts, b.moves(of))
     assert moved == pytest.approx([2.0 * (x > 60.0) for x, _y in ramp.pts], abs=1e-6)

@@ -59,12 +59,14 @@ def _cs_geml_like():
 
 
 def test_release_restates_the_pin_as_a_target_at_its_own_value():
+    law = Law.for_airport("ZZZZ")
     cs = _cs_geml_like()
-    out = release_pins(cs, [3], YIELD)
+    out = release_pins(cs, [3], YIELD, law)
     assert [p.v for p in out.pins] == [9]
     (t,) = [r for r in out.linears if r.terms == ((3, 1.0),)]
     assert t.lo == t.hi == pytest.approx(56.46)           # a target at its own value
     assert t.source.ruling == JOIN_RULING                 # same source: named the same
+    assert not out.bands                                  # a road's join: no bound (27a (10))
 
 
 # ISSUE #778: EACH PIN BY ITS OWN CONFLICT.  The trial releases every

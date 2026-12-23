@@ -95,7 +95,7 @@ def test_the_rise_is_flat_at_the_door_and_grades_down_to_the_mouth():
     s = 0.015
     move = {1, 2, 3, 4, 10, 11}
     got, row = rise_mod._rise(_planar(xy), wa, 11.0, levels, move,
-                              {v: s for v in move}, set())
+                              {v: s for v in move}, set(), 2.0)
     assert row["status"] == "raised"
     # the mouth's vertex (10, outside, nearer the open side) bounds the rise;
     # vertex 11 is across a wall and bounds nothing
@@ -104,6 +104,12 @@ def test_the_rise_is_flat_at_the_door_and_grades_down_to_the_mouth():
     assert got[3] == pytest.approx(10.0 + s * 15.0)        # the ramp
     assert got[4] == pytest.approx(11.0)                   # along the wall
     assert 10 not in got and 11 not in got                 # nothing outside moves
+    assert row["step"] == 0.0
+    # ... and at most the lock's give: a step is left at the door, reported
+    got, row = rise_mod._rise(_planar(xy), wa, 11.0, {k: z for k, z in levels.items() if k != 2},
+                              move, {v: s for v in move}, set(), 0.5)
+    assert max(got.values()) == pytest.approx(10.5) and got[2] == pytest.approx(10.5)
+    assert row["step"] == pytest.approx(0.5)
 
 
 def test_the_rise_never_lowers_and_holds_pins():
@@ -112,7 +118,7 @@ def test_the_rise_never_lowers_and_holds_pins():
     xy = {1: (50.0, 50.0), 2: (60.0, 60.0)}
     levels = {1: 12.0, 2: 10.0}
     got, _row = rise_mod._rise(_planar(xy), wa, 11.0, levels, {1, 2},
-                               {1: 0.015, 2: 0.015}, {2})
+                               {1: 0.015, 2: 0.015}, {2}, 0.5)
     assert 1 not in got and 2 not in got
 
 

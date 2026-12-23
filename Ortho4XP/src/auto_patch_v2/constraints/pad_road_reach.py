@@ -27,10 +27,9 @@ import typing as _t
 from ..geom import exact
 from ..geom.ramp_grade import grade_envelope
 from ..law import Law
-from ..law.tables import is_rigid_role, role_cap, way_caps
+from ..law.tables import is_rigid_role, role_cap, standing_levels, way_caps
 from ..model.constraints import Band, ConstraintSet, Diff, Linear, Pin, Source
 from ..model.planar import PlanarMap, face_edge_ids, pad_road_faces
-from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF
 
 #: the released cap stands this far (relative) over the least grade that
 #: reaches, so the straight ramp is strictly inside it
@@ -472,8 +471,12 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     (``planar/grade_separation.graded_ways``) hard within the way's own cap
     (``law.tables.way_caps``), or the ramp the author built under it
     (:func:`_grade_rows`); ``fixed`` (the locked airside, a bridge's cut) is a
-    constant.  A pad of OURS on the pack's ground that leaves the way no such
-    profile YIELDS along it: its pin takes the yielding head (``solve/pin_yield``).
+    constant.  A pad of OURS (the ``pad`` tier of ``[design] level_ranks``) that leaves the
+    way no such profile YIELDS along it, by at most that tier's ``level_give_m``: its
+    pin takes the yielding head (``solve/pin_yield``).  Where it would have to give
+    more the way is not on that pad's ground (an elevated track, a road on another
+    floor: MEASURED KPHX, a pad pulled 5.4 m down to a train on supports), or the
+    models on it would be buried: the pad stands and the way takes no row there.
     The author's levels never do (the underside map; they stay relative to each
     other): where levels that stay leave no grade between them the mapped line is
     not on both, and takes no row there.  Returns the records ``{kind, way,
@@ -484,15 +487,13 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     from ..geom.triangulate import carried_by
     if not ways:
         return cs, []
-    ground = getattr(planar, "authored_ground", None)
-    caps, tol = way_caps(law), float(law.tables.emit.design.hard_tol_m)
-    ours = {f"{OBJECT_FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}" for s in ground.ground()
-            if s.n in ground.added} if ground is not None else set()
-    pins = {p.v: p for p in cs.pins if p.v not in fixed}
-    held = {v: float(p.z) for v, p in pins.items()} | {int(v): float(z) for v, z in fixed.items()}
-    ref = {v: str(p.source.inputs[0]) for v, p in pins.items()
-           if p.source.generator == _FLOOR_GEN and p.source.inputs}
-    rank = {v: 1 for v, i in ref.items() if ".".join(i.split(".")[:2]) in ours}
+    d_ = law.tables.emit.design
+    caps, tol, pad = way_caps(law), float(d_.hard_tol_m), d_.level_tiers.index("pad")
+    at_v = standing_levels(law, cs.pins, fixed, lambda v: planar.vertices[v].dem_z)
+    held = {v: z for v, (_k, z) in at_v.items()}
+    ref = {p.v: str(p.source.inputs[0]) for p in cs.pins if p.source.generator == _FLOOR_GEN
+           and p.source.inputs and p.v not in fixed}
+    rank = {v: 1 for v, (k, _z) in at_v.items() if k == pad and v in ref}
     at, tris, weights, _roles = carried_by(planar, *np.concatenate([q[2] for q in ways]).T)
     ends = np.cumsum([len(q[2]) for q in ways])
     tri, wt = np.full((ends[-1], 3), -1), np.zeros((ends[-1], 3))
@@ -509,9 +510,10 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
         s = np.concatenate([[0.0], np.cumsum(d * top / caps[kind])])
         apart = np.zeros(len(xy), bool)
         for q, off in _off_grade(s, h, r, on, caps[kind], tol):
-            apart[q] = r[q] == 0
+            far = bool(np.abs(off).max() > float(d_.level_give_m[pad]))
+            apart[q] = far | (r[q] == 0)
             vs = {v for v, c in zip(t[q].ravel().tolist(), u[q].ravel().tolist(), strict=True) if c}
-            mine = vs & rank.keys()
+            mine = vs & rank.keys() if not far else set()
             give |= mine
             k = int(np.abs(off).argmax())
             out.append({"kind": kind, "way": str(w.id), "off_m": round(float(off[k]), 3),

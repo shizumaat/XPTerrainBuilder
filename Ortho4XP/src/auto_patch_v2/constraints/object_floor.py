@@ -57,9 +57,9 @@ from ..law.tables import (
 )
 from ..model.airport import Airport
 from ..model.constraints import Band, Pin, Row, Source
-from ..model.planar import PlanarMap, plateau_block_of
+from ..model.planar import PlanarMap, plateau_block_of, stood
 from ..model.platform import datum_vertices, stage_air_vertices
-from ..model.structures import AUTHORED, AUTHORED_CONTACT, AUTHORED_MARK, UNDER_ROAD
+from ..model.structures import AUTHORED, AUTHORED_CONTACT, AUTHORED_LEVEL, AUTHORED_MARK, UNDER_ROAD
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 from .water_deck import anchors
@@ -80,8 +80,6 @@ CEILING_RULING = "authored_ground.road under a drawn road (RULINGS 2026-12-23h)"
 #: the head of a pad of OURS under models of his at no stated height
 #: (``Ground.added``; ``[design] level_ranks``)
 PAD_RULING = "authored_ground.pad of ours (RULINGS 2026-12-21b)"
-#: ... and of a level of his
-LEVEL_RULING = "authored_ground.level (RULINGS 2026-12-20b)"
 #: ``author_pad_apron_pins``: apron vertices a pad of ours holds up
 STATS: dict[str, dict[str, int]] = {}
 
@@ -111,8 +109,9 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             vs.update(planar.ring_vertices(h))
     rows: list[Row] = []
     done: set[int] = set()
-    # (his own shapes in the file's order: where two share an edge a little
-    # apart in height, the first is the ground there, as it is in plan)
+    # (his own shapes in the file's order, which is his layers', the highest
+    # first: where two share an edge a little apart in height, the first is the
+    # ground there, as it is in plan)
     order = [fid for fid in floors if fid in by_floor and floors[fid].kind != UNDER_ROAD]
     under, held = _kept_airside(planar, law, floors, order, law_clearance)
     rows += held
@@ -141,7 +140,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             his = met.get(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[0], {})
             zs = np.array([his.get(v, z) for v, z in zip(ids, zs.tolist(), strict=True)])
             src = _dc.replace(src, ruling=PAD_RULING if _shape_n(fid) in
-                              planar.authored_ground.added else LEVEL_RULING)
+                              planar.authored_ground.added else AUTHORED_LEVEL)
             rows += _authored_pins(planar, ids, zs - clearance, done, src, under)
             continue
         zs = floor_z_at(fl.faces, xy[:, 0], xy[:, 1], edge_m=_EDGE_M)
@@ -324,7 +323,6 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
         for v in ids])
     top = np.array([int(v) in open_side for v in ids]) & edge
     ids, at, top = ids[ok | edge], at[ok | edge], top[ok | edge]
-    shift = getattr(planar, "authored_shift", None) or {}
     best: dict[int, tuple[float, float, bool]] = {}
     tree = shapely.STRtree(at)
     for s, plan in faces:
@@ -332,11 +330,11 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
         if f"{FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}" in left:
             near = near[~top[near]]
         if len(near):
-            zs = s.at(shapely.get_coordinates(at[near])) + shift.get(s.structure, 0.0)
+            zs = s.at(shapely.get_coordinates(at[near])) + stood(planar, 0.0, s.structure)
             far = np.round(shapely.distance(plan, at[near]), 1)
             for v, d, z in zip(ids[near].tolist(), far.tolist(), zs.tolist(), strict=True):
                 best[v] = min((d, z, s.n in g.added), best.get(v, (d, z, True)))
-    src = Source(GEN, LEVEL_RULING, ("wall",))
+    src = Source(GEN, AUTHORED_LEVEL, ("wall",))
     rows: list[Row] = []
     for ours in (False, True):
         at_v = [v for v, q in best.items() if q[2] == ours]

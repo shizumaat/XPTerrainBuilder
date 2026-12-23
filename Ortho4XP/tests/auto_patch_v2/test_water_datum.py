@@ -22,6 +22,7 @@ from auto_patch_v2.classify.roles import Cell, Classification
 from auto_patch_v2.constraints import generate, water, water_exempt
 from auto_patch_v2.constraints.precedence import view
 from auto_patch_v2.law import Law
+from auto_patch_v2.law.tables import standing_levels
 from auto_patch_v2.model.constraints import Diff, Linear, Pin, Source
 from auto_patch_v2.planar.build import build
 from tests.auto_patch_v2.test_crown import HALF_WIDTH, _rect
@@ -113,9 +114,9 @@ def test_every_row_governing_a_pinned_vertex_is_withdrawn(canal, law):
     keep = Diff(v, 10 ** 6, 0.05, 10.0, src)       # one free end: the SHORE
     other_pin = Pin(v, 42.0, src)
     out, n = water_exempt(list(pins) + [band, both, keep, other_pin])
-    assert n == 3
+    assert n == 2
     assert keep in out and band not in out and both not in out
-    assert other_pin not in out
+    assert standing_levels(law, [r for r in out if isinstance(r, Pin)])[v][1] == pins[0].z, "water is the level, whatever the order"
     assert all(p in out for p in pins), "the water pins themselves survive"
 
 

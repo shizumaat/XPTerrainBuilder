@@ -50,11 +50,9 @@ def assemble(rows: list[Row], counts: dict[str, int], walls: dict[str, float],
     rows, n_water = water_exempt(rows)
     counts["water_pin_row_withdrawn"] = n_water
     walls["water_pin_row_withdrawn"] = 0.0
-    rows, n_exempt, n_seam_junior = seam_exempt(rows, yielded_out)
+    rows, n_exempt = seam_exempt(rows, yielded_out)
     counts["seam_pin_pair_exempt"] = n_exempt
     walls["seam_pin_pair_exempt"] = 0.0
-    counts["seam_pin_withdrawn_senior"] = n_seam_junior
-    walls["seam_pin_withdrawn_senior"] = 0.0
     # A LOWER LEVEL'S RISER IS A DECLARED STEP (#1214 round 6): no row but
     # its landing row spans it -- the pad ceiling and plane across the
     # strip, a road ribbon crossing it (a #1138 site)
@@ -66,14 +64,14 @@ def assemble(rows: list[Row], counts: dict[str, int], walls: dict[str, float],
     rows = yard_edge.yard_exempt(rows, planar, law, counts)
     walls["yard_rows_withdrawn"] = 0.0
     # THE SENIOR STRUCTURE'S DATUM (precedence.toml [structures]): a
-    # vertex two structures pin keeps one pin (lane v2hecalemd, LEMD)
+    # basin's relative floor yields to it (lane v2hecalemd, LEMD); two
+    # PINS on one vertex are the order's (``law.tables.standing_levels``)
     rows, n_junior = structures.reconcile_datums(rows, law)
     counts["structure_datum_withdrawn"] = n_junior
     walls["structure_datum_withdrawn"] = 0.0
     # A NODE THAT IS ALREADY HARD IS NEVER OVERRIDDEN (spec §36; v1's own
-    # rule): the EAT rect yields to every other pin family and to a rigid
-    # group, rather than winning by generator order in the reduction.
-    rows, n_eat = eat.withdraw_against_senior(rows)
+    # rule): the EAT rect yields to a level of any other and to a rigid group
+    rows, n_eat = eat.withdraw_against_senior(rows, law)
     counts["eat_pin_withdrawn_senior"] = n_eat
     walls["eat_pin_withdrawn_senior"] = 0.0
     # #711: a mapped road on a landing's run-out rides it (its §37 ramp
@@ -139,8 +137,6 @@ def water_exempt(rows: list[Row]) -> tuple[list[Row], int]:
     A ground vertex the water pin fixes "is not an unknown of the sheet",
     so every OTHER row that would GOVERN it is withdrawn:
 
-    * a second ``Pin`` on it (a declared datum) — two equalities on one
-      vertex is a contradiction, and water outranks;
     * a one-way row whose governed vertex (``follows``) is pinned — a
       zone band cannot fight the datum it stands in;
     * any row ALL of whose vertices are pinned — it prices water against
@@ -158,11 +154,8 @@ def water_exempt(rows: list[Row]) -> tuple[list[Row], int]:
     out: list[Row] = []
     n = 0
     for r in rows:
-        if isinstance(r, Pin):
-            if r.source.generator == water.GEN or r.v not in pinned:
-                out.append(r)
-            else:
-                n += 1
+        if isinstance(r, Pin):      # (which level stands: ``law.tables.standing_levels``)
+            out.append(r)
             continue
         follows = getattr(r, "follows", None)
         if isinstance(follows, tuple):
@@ -185,20 +178,12 @@ def water_exempt(rows: list[Row]) -> tuple[list[Row], int]:
 
 
 def seam_exempt(rows: list[Row], yielded_out: list[Row] | None = None
-                ) -> tuple[list[Row], int, int]:
+                ) -> tuple[list[Row], int]:
     """THE SEAM-PIN PAIR EXEMPTION (user 2026-07-04, the census's own
     reading — ``check_grade`` with sidecar ``seam_pins``: "pin↔pin pairs
     skip, pin↔free pairs check at the body cap"): a grade row whose every
     vertex is a seam DEM pin prices terrain against terrain and is
     dropped; a row with one free vertex stays.
-
-    AND THE SENIOR-DATUM WITHDRAWAL (§38 (1); ``constraints/seams.py``
-    docstring): the seam pin is a ``Pin`` since 13ah, so a vertex another
-    generator ALSO pins would carry two equalities and the reduction's
-    row order would decide which one holds.  A CIFP threshold outranks the
-    seam (the runway's own regulation value), so the SEAM pin is the one
-    withdrawn there — counted, never silent.  (Water is senior to both and
-    is settled earlier, in :func:`water_exempt`.)
 
     AND THE ZONE BAND YIELDS BETWEEN TWO PINS (§38 (2); owner RULINGS
     2026-09-13ah, attributed 13am (6)).  A ONE-WAY row (``follows``) whose
@@ -216,24 +201,10 @@ def seam_exempt(rows: list[Row], yielded_out: list[Row] | None = None
     two pins and the demanded-vs-allowed metres (§38 (2), never a silent
     residual).
 
-    Returns the rows, the number of PAIRS dropped and the number of seam
-    PINS withdrawn against a senior pin."""
+    Returns the rows and the number of PAIRS dropped."""
     pinned = pinned_vertices(rows, seams.GEN)
     if not pinned:
-        return rows, 0, 0
-    senior = {r.v for r in rows
-              if isinstance(r, Pin) and r.source.generator != seams.GEN}
-    n_junior = 0
-    if senior & pinned:
-        keep: list[Row] = []
-        for r in rows:
-            if (isinstance(r, Pin) and r.source.generator == seams.GEN
-                    and r.v in senior):
-                n_junior += 1
-                continue
-            keep.append(r)
-        rows = keep
-        pinned = pinned - senior
+        return rows, 0
     out: list[Row] = []
     n = 0
     for r in rows:
@@ -260,4 +231,4 @@ def seam_exempt(rows: list[Row], yielded_out: list[Row] | None = None
             n += 1
             continue
         out.append(r)
-    return out, n, n_junior
+    return out, n

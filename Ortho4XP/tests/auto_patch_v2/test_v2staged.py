@@ -469,7 +469,7 @@ def test_the_runway_edge_tie_on_a_taxiway_is_stage_ones(law):
     assert stage_one_ties(_law_arm(law, runway_led_rulings=())) == 0
 
 
-def test_the_lock_outranks_a_flat():
+def test_the_lock_outranks_a_flat(law):
     """docs/SEATING-CONTRACT.md order 4: a flat's members an earlier stage left
     at two levels both keep theirs, the free one joins the first."""
     from types import SimpleNamespace as NS
@@ -477,8 +477,8 @@ def test_the_lock_outranks_a_flat():
     from auto_patch_v2.model.constraints import ConstraintSet, Flat, Source
     from auto_patch_v2.solve.rows import _reduce
     cs = ConstraintSet.from_rows([Flat((0, 1, 2, 3), Source("t", "t", ()))])
-    pm = NS(vertices=range(4))
-    red = _reduce(pm, cs, {}, {1: 5.0, 2: 6.0, 3: 5.0})
+    pm = NS(vertices=[NS(dem_z=0.0)] * 4)
+    red = _reduce(pm, cs, law, {1: 5.0, 2: 6.0, 3: 5.0})
     assert list(red.value) == [5.0, 5.0, 6.0, 5.0] and red.n_cols == 0
-    free = _reduce(pm, cs, {}, {})
+    free = _reduce(pm, cs, law)
     assert free.n_cols == 1 and len(set(free.col)) == 1

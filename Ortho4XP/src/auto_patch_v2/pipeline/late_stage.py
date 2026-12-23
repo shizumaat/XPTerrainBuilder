@@ -198,6 +198,8 @@ def late_solve(cut: LateCut, derived: tuple, t_derive: float, airport, law: Law,
     from ..constraints.ramp_runout import stand_off_m
     rigid = frozenset(f.role for f in pm.faces.values()
                       if is_rigid_role(law, f.role))
+    from .car_lot_stage import carry_cut
+    cs = _dc.replace(cs, pins=(*cs.pins, *carry_cut(base_solution, pm)))
     joined, rim_edges = frozenset(fixed), {}
     jrep["rim"] = late_rim_levels(
         pm_base, z_base, pm, fixed, free | junior | absent, ident * 0.02,

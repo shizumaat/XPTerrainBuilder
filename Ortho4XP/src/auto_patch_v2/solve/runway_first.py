@@ -85,7 +85,7 @@ def _stage_zero_split(planar: PlanarMap, cs: ConstraintSet, law: Law,
     through every row footed on it (the twin's stub pin moved stage 0
     1.6 m), and the runway was no longer solved alone."""
     drop, fixed = stage_split(planar, cs, law, runway_v)
-    red = _reduce(planar, cs, {})
+    red = _reduce(planar, cs, law)
     runway_roots = {red.find(int(v)) for v in runway_v}
     out = dict(fixed)
     for vid in range(len(planar.vertices)):

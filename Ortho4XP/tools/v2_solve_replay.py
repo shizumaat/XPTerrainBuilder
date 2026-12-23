@@ -3370,6 +3370,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                           # the rows standing under the base's levels (the
                           # car lots' stage carries them, #2114 round 2)
                           "cs": _base.get("cs"),
+                          "levels": (_base.get("levels") or {}).get("rows"),
                           "group_seat": _base.get("group_seat")},
                  # the base's group seats (lane lb12g3b: the last stages'
                  # report has none; ``pipeline/seat_carry``)
@@ -3462,8 +3463,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             try:
                 # RULINGS 2026-12-12a-n: the build's connected pavement
                 from auto_patch_v2.pipeline import connected_pavement as _cp
+                from auto_patch_v2.solve.design_stage import stage_two_levels
                 cs2, _lot_z, rep2[_cp.REPORT_KEY] = _cp.connected_pavement_rewrite(
-                    pm, law, airport, cs2, {**lv1, **(rep2.get("stage2_fixed") or {})},
+                    pm, law, airport, cs2, stage_two_levels(lv1, rep2, law),
                     (rep2.get("group_seat") or {}).get("seats") or (),
                     lambda m: print(f"[{icao}] {m}"))
                 rep2["stage2_follow"] = rep2[_cp.REPORT_KEY].pop("followers")

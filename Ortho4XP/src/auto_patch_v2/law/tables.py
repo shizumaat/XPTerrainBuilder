@@ -25,7 +25,7 @@ __all__ = [
     "role_family", "role_side", "contact_roles", "is_value_role", "is_rigid_role",
     "is_structure_role",
     "pavement_roles", "pavement_fallback_cap", "road_terrain_cap", "authority_rank",
-    "senior_role", "zone_class", "zone2_half_width_m", "zone_bounds", "generator_slack_m",
+    "level_rank", "senior_role", "standing_levels", "zone_class", "zone2_half_width_m", "zone_bounds", "generator_slack_m",
     "runway_zone_edge_offset_m", "zone_edge_offset_m", "runway_safety_area_length_m",
     "runway_end_zone_length_m", "EndProfile", "runway_end_profile", "end_profile_noise_m", "family", "families_for_role",
     "road_family_roles",
@@ -537,6 +537,34 @@ def level_rank(law: Law, generator: str, head: str) -> "int | None":
     ranks = law.tables.emit.design.level_ranks
     return next((k for key in (head, generator) for k, tier in enumerate(ranks) if key in tier),
                 None)
+
+
+def standing_levels(law: Law, pins: "_t.Iterable[_t.Any]",
+                    held: "_t.Mapping[int, float] | None" = None,
+                    survey: "_t.Callable[[int], float | None]" = lambda _v: None
+                    ) -> dict[int, tuple[int, float]]:
+    """WHO WINS WHERE TWO LEVELS MEET (docs/SEATING-CONTRACT.md, "The order"),
+    the one place it is decided: ``{vertex: (tier, level)}`` of the ``pins`` and of
+    ``held``, what an earlier stage solved (the ``lock`` tier): the highest tier's
+    (:func:`level_rank`; a source it does not rank comes last), whatever order the
+    rows come in; of two of one tier the nearer the ``survey``, then the lower."""
+    lock = law.tables.emit.design.level_tiers.index("lock")
+    last = len(law.tables.emit.design.level_tiers)
+    out = {int(v): (lock, float(z)) for v, z in (held or {}).items()}
+    tiers: dict[tuple[str, str], int] = {}
+    for p in pins:
+        key = (p.source.generator, p.source.ruling)
+        if key not in tiers:
+            k = level_rank(law, key[0], key[1].split(" (")[0].strip())
+            tiers[key] = last if k is None else k
+        new, old = (tiers[key], float(p.z)), out.get(p.v)
+        if old is not None and new[0] == old[0] and new[0] != lock and new[1] != old[1]:
+            g = survey(p.v)
+            new = min(new, old, key=lambda t: (abs(t[1] - (g if g is not None else t[1])), t[1]))
+        elif old is not None and old[0] <= new[0]:
+            continue
+        out[int(p.v)] = new
+    return out
 
 
 def senior_role(law: Law, roles: "list[str] | tuple[str, ...]") -> str:

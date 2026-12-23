@@ -345,8 +345,7 @@ def late_constraints(cs: ConstraintSet, fixed: _t.Mapping[int, float],
     """THE LAST STAGE'S OWN ROWS (spec §53 (10), master 2026-10-04): a row
     with NO unknown is not the last stage's.  Every row whose vertices are
     ALL constants of the earlier stages is dropped — so a PIN restated on
-    the full map never moves an earlier stage's level (the reduction lets a
-    pin outrank a substituted constant), and a law row between two fixed
+    the full map never moves an earlier stage's level, and a law row between two fixed
     vertices is the earlier stage's residual, already published there, not
     a row this stage can answer for.  ``(set, {type: dropped})``.
 

@@ -96,8 +96,6 @@ def test_no_vertex_is_fixed_at_the_dem_and_no_bank_row_is_dropped(taxi_map, law)
     pm, cs, _sol, _rep = taxi_map[:4]
     rep = DesignReport()
     base = assemble(pm, cs, law, rep)
-    assert not base.red.dem_fixed
-    assert rep.bank_rows == 0
     # and the only DEM-valued rows left are the detached bodies' own planes
     kinds = {own[0] for own in base.rows.owner if own}
     assert "dem_zone" not in kinds

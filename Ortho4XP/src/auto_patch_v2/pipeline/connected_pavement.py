@@ -39,6 +39,7 @@ from ..constraints.free_pads import (free_groups, served_levels, touched_groups,
                                      unserved_pads, weld_groups)
 from ..constraints.gap_follow import (BehindStep, connected_pavement, contact_rows,
                                       reach_m)
+from ..constraints.deck_floor_follow import GEN as BRIDGE_GEN
 from ..constraints.object_floor import GEN as AUTHORED_GEN
 from ..constraints.pad_frontage_gs import GEN_GS
 from ..constraints.pad_road_reach import (pad_grade_release, pad_road_reach,
@@ -47,7 +48,7 @@ from ..constraints.road_ramp import (CONTACT_RULING, RULING, RULING_CEILING,
                                      raise_targets)
 from ..emit.graded import FLOOR_ROLES
 from ..law import Law
-from ..law.tables import design, is_rigid_role, storey_m
+from ..law.tables import design, is_rigid_role, standing_levels, storey_m
 from ..model.constraints import ConstraintSet, Diff, Linear
 from ..model.deck_ends import way_of_ref
 from ..model.level_pads import level_pads, pad_seed_id
@@ -214,8 +215,9 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     touch = road_touch(pm, law, airport, reach_m(law, pad=True))
     enters = _entering(pm, touch)
     # (his own levels, pinned: the roads climb away from them too)
-    fixed = {**{p.v: float(p.z) for p in cs.pins if p.source.generator == AUTHORED_GEN},
-             **_pad_levels(pm, law, levels), **{int(v): float(z) for v, z in levels.items()}}
+    fixed = {**_pad_levels(pm, law, levels), **{v: z for v, (_k, z) in standing_levels(
+        law, (p for p in cs.pins if p.source.generator in (AUTHORED_GEN, BRIDGE_GEN)), levels,
+        lambda v: pm.vertices[v].dem_z).items()}}
     groups = free_groups(pm, law, fixed, seats)
     rows, rep = contact_rows(pm, law, fixed, enters, BEHIND_STEP, groups)
     touched = touched_groups(pm, groups, (f for q in connected_pavement(pm, law) for f in q),

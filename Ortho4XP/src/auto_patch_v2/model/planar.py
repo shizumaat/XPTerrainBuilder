@@ -39,7 +39,7 @@ from .frame import XY, Key
 from .registries import Registries
 from .structures import Basin, Channel, Tunnel
 
-__all__ = ["RUNWAY_ZONE_PREFIX", "RUNWAY_FAMILY", "BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
+__all__ = ["RUNWAY_ZONE_PREFIX", "RUNWAY_FAMILY", "BEYOND", "NO_SHAPE", "drop_edges", "stood", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
            "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier", "level_pad_ref",
            "COLLAR_SUFFIX", "is_collar_ref", "platform_ref_of", "plane_origin_ref", "BLOCK_SEP",
            "STRIP_SUFFIX", "is_strip_ref", "SHEET_SUFFIX", "is_sheet_ref", "is_bank_ref",
@@ -561,6 +561,12 @@ class RoadRamp:
     contacts_a: tuple[int, ...]
     contacts_b: tuple[int, ...]
     length_m: float
+
+
+def stood(planar: _t.Any, z: float, structure: "int | None") -> float:
+    """A height the pack's author states for a ``structure`` of his, where the map
+    has that structure (``PlanarMap.authored_shift``)."""
+    return float(z) + (getattr(planar, "authored_shift", None) or {}).get(structure, 0.0)
 
 
 @_dc.dataclass(frozen=True)

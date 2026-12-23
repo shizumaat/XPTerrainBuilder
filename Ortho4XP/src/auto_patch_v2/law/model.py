@@ -1113,20 +1113,11 @@ class RoleGroup:
 
 
 @_dc.dataclass(frozen=True)
-class StructureDatums:
-    """Which structure's datum a vertex shared by two structures keeps
-    (lane v2hecalemd, 2026-09-05): ``Source.inputs`` prefixes, senior first."""
-
-    datum_order: tuple[str, ...]
-
-
-@_dc.dataclass(frozen=True)
 class Precedence:
     """precedence.toml — the total authority order and the role register."""
 
     authority: Authority
     roles: _t.Mapping[str, RoleSpec]
-    structures: StructureDatums
     taxi_family: RoleGroup
     runway_family: RoleGroup
 
@@ -1358,10 +1349,6 @@ def _check_cross_refs(t: LawTables) -> None:
         raise LawError("load.network_page_unheld_min_m must be >= 0 (RULINGS 2026-10-30e)")
     if len(set(t.precedence.order)) != len(t.precedence.order):
         raise LawError("precedence.authority.order: duplicate role")
-    so = t.precedence.structures.datum_order
-    if len(set(so)) != len(so) or not set(so) <= {"tunnel", "basin"}:
-        raise LawError(f"precedence.structures.datum_order: {so!r} must list "
-                       f"'tunnel' / 'basin' once each")
     for r, spec in t.precedence.roles.items():
         if spec.family not in _ROLE_FAMILIES:
             raise LawError(f"precedence.roles.{r}.family {spec.family!r}")

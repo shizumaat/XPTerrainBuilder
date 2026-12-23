@@ -75,7 +75,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from ..law import Law
-from ..law.tables import is_rigid_role, pavement_roles
+from ..law.tables import is_rigid_role, level_rank, pavement_roles, standing_levels
 from ..model.airport import Airport
 from ..model.constraints import Band, Diff, Flat, Linear, Offset, Pin, Row, Source
 from ..model.frame import XY
@@ -95,7 +95,7 @@ from .viaduct_floor import is_viaduct_half, viaduct_floor_rows
 
 __all__ = ["structures", "basins", "ramp_groups", "wall_faces_of", "ramp_faces_of",
            "datum_group",
-           "reconcile_datums", "structure_of", "rim_level", "rim_contacts",
+           "reconcile_datums", "rim_level", "rim_contacts",
            "GEN", "GEN_RIM_LEVEL", "RIM_LEVEL_RULING", "BASIN_FLOOR_RULING",
            "RAMP_REF", "WALL_REF"]
 
@@ -338,8 +338,8 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         src_top = Source(GEN, "ramp top = ground (2026-08-30 canonical mouth)", inputs)
         src_mono = Source(GEN, "tunnel.ramp monotone profile (spec 34 (3); 2026-09-13i)",
                           inputs)
-        src_wall = Source(GEN, "tunnel.crest = dem: the rim at the DEM by station "
-                          "(2026-09-03b L1; 2026-09-06b no band)", inputs)
+        src_wall = Source(GEN, "tunnel.crest = dem (the rim at the DEM by station; "
+                          "2026-09-03b L1; 2026-09-06b no band)", inputs)
         # the descent law's cap: the tunnel's — save a ramp the pack's own
         # objects FRAME (a door well, a wall corridor: owner RULINGS
         # 2026-10-07e), priced at the grade its length and depth give
@@ -358,8 +358,8 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
             # (``mouth_depth = "floor_slab"``: the slab or the bore law,
             # 2026-09-08l), absolute — never the cap − 5.1
             inputs = (tn.id, *(f"obj:{o}" for o in tn.objects), tn.resource)
-            src_wall = Source(GEN, "tunnel.object.plate_datum = ground: the ground by station "
-                              "(2026-09-03b L1; 2026-09-05n-4) under an object corridor", inputs)
+            src_wall = Source(GEN, "tunnel.object.plate_datum = ground (by station; "
+                              "2026-09-03b L1; 2026-09-05n-4) under an object corridor", inputs)
             src_mouth = Source(GEN, "tunnel.object.mouth_depth = floor_slab: ground(mouth) − "
                               "the floor slab or mouth_depth_m (2026-09-05n-1; 2026-09-08l)", inputs)
             if tn.profile:
@@ -378,7 +378,7 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
                               "over the well's length (2026-09-08b/c Law A; 2026-10-07e)", inputs)
             src_mouth = Source(GEN, "cutout.door: the well floor = the sill plate "
                               "(2026-09-08b/c Law A)", inputs)
-            src_wall = Source(GEN, "cutout.door: the rim at the ground by station inside the "
+            src_wall = Source(GEN, "cutout.door rim = ground (at the ground by station inside the "
                               "well's walls (2026-09-08a; 2026-09-08b/c Law A)", inputs)
         elif tn.source == WALL_CORRIDOR_SOURCE:
             # THE WALL CORRIDOR (RULINGS 2026-09-08m/08n Law C): inside the
@@ -391,19 +391,21 @@ def structures(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
             src_ramp = Source(GEN, "cutout.wall_corridor: the ramp's own grade — the wall "
                               "bottom's depth over the walls' length (2026-09-08m Law C; "
                               "2026-10-07e)", inputs)
-            src_wall = Source(GEN, "cutout.wall_corridor: the rim at the ground by station inside "
+            src_wall = Source(GEN, "cutout.wall_corridor rim = ground (at the ground by station inside "
                               "the walls (2026-09-08a; 2026-09-08m Law C)", inputs)
         elif tn.source == "sunken_road":
             # THE SUNKEN ROAD (Law B): every station at the plate's own y
             inputs = (tn.id, *(f"obj:{o}" for o in tn.objects), tn.resource)
             src_mouth = Source(GEN, "cutout.sunken_road: the cut at max_depth_m — the plate's "
                               "floor there (2026-09-08b/c Law B)", inputs)
-            src_wall = Source(GEN, "cutout.sunken_road: the rim at the ground by station inside "
+            src_wall = Source(GEN, "cutout.sunken_road rim = ground (at the ground by station inside "
                               "the walls (2026-09-08a; 2026-09-08b/c Law B)", inputs)
             src_profile = Source(GEN, "cutout.sunken_road: the floor = the plate's own y per "
                                  "station (2026-09-08b/c Law B)", inputs)
         # ── the rim: the ground by station (the void's exterior ring) ──
-        path = LineString(tn.wall_path) if len(tn.wall_path) >= 2 else None
+        # (12-23: under a bridge the pack's author drew, its ends are his: none)
+        path = LineString(tn.wall_path) if len(tn.wall_path) >= 2 and not any(
+            d.id == tn.deck_bridge and d.datum for d in planar.decks) else None
         cap_reps: list[int] = []
         if path is not None:
             wall_vs = sorted({v for f in walls.get(tn.id, ())
@@ -949,14 +951,14 @@ def basins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
     relative = fallback = ramp_vs = 0
     for b in planar.basins:
         inputs = (b.id, *(f"obj:{o}" for o in b.objects[:8]))
-        src_floor = Source(GEN, "basin.floor = deepest_solid: the rendered floor plate "
+        src_floor = Source(GEN, "basin.floor = deepest_solid "
                            f"(2026-08-26; 2026-09-06b (3)) - floor_clearance_m {clearance:.2f} "
                            "(2026-09-11t §24 (2))", inputs)
-        src_wall = Source(GEN, "basin.rim = ground: the rim at the DEM where bare (2026-09-03b "
+        src_wall = Source(GEN, "basin.rim = ground (the rim at the DEM where bare: 2026-09-03b "
                           "L1; 2026-09-04d), the apron's value where shared (2026-08-28c "
                           "item 3)", inputs)
         # §24 (5) (owner RULINGS 2026-09-13g): the ramp corridor's own row
-        src_ramp = Source(GEN, "basin ramp corridor: the trench floor takes the shell's "
+        src_ramp = Source(GEN, "basin.ramp = deck (the trench floor takes the shell's "
                           f"authored DECK elevation - floor_clearance_m {clearance:.2f} per "
                           "station (spec §24 (5), 2026-09-13g) — a modelled ramp is only "
                           "visible if the terrain under it climbs with it", inputs)
@@ -1198,48 +1200,18 @@ def rim_level(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
     return rows
 
 
-def structure_of(row: Row) -> str | None:
-    """The structure kind a structure row belongs to — the prefix of its
-    first input (``tunnel:-5938@0`` -> ``tunnel``, ``basin:22`` -> ``basin``);
-    ``None`` for any other generator's row."""
-    if row.source.generator != GEN or not row.source.inputs:
-        return None
-    return row.source.inputs[0].split(":", 1)[0]
-
-
 def reconcile_datums(rows: list[Row], law: Law) -> tuple[list[Row], int]:
-    """THE SENIOR STRUCTURE'S DATUM (``precedence.toml [structures]
-    datum_order``; spawner ruling 2026-09-05): a vertex two structures pin
-    keeps the pin of the structure listed first and loses the other's —
-    never both hard.  Returns the rows and the number withdrawn.  A
-    ``generate`` post-pass, like ``seam_exempt``: the generators are pure
-    per structure and cannot see each other's pins."""
-    order = {k: i for i, k in enumerate(law.tables.precedence.structures.datum_order)}
-    best: dict[int, int] = {}          # vertex -> the most senior rank pinning it
-    for r in rows:
-        if isinstance(r, Pin):
-            k = structure_of(r)
-            if k is not None and k in order:
-                rank = order[k]
-                if r.v not in best or rank < best[r.v]:
-                    best[r.v] = rank
-    out: list[Row] = []
-    n = 0
-    for r in rows:
-        if isinstance(r, Pin):
-            k = structure_of(r)
-            if k is not None and k in order and order[k] > best.get(r.v, order[k]):
-                n += 1
-                continue
-        elif isinstance(r, Linear) and r.follows is not None:
-            # THE RELATIVE FLOOR IS A DATUM TOO (RULINGS 2026-09-10ba): a
-            # basin floor vertex a SENIOR structure pins keeps the pin and
-            # loses the basin's row, exactly as it lost the basin's pin.
-            k = structure_of(r)
-            fvs = ((r.follows,) if isinstance(r.follows, int) else tuple(r.follows))
-            if k is not None and k in order \
-                    and any(order[k] > best.get(v, order[k]) for v in fvs):
-                n += 1
-                continue
-        out.append(r)
-    return out, n
+    """A BASIN'S RELATIVE FLOOR IS A LEVEL TOO (RULINGS 2026-09-10ba): the row
+    that carries a floor vertex a higher level stands at
+    (``law.tables.standing_levels``; a tunnel's before a basin's, ``[design]
+    level_ranks``) leaves, as the basin's own pin would lose.  Returns the rows and
+    the number withdrawn.  A ``generate`` post-pass: the generators are pure per
+    structure and cannot see each other's pins."""
+    pit = law.tables.emit.design.level_tiers.index("pit")
+    at = standing_levels(law, (r for r in rows if isinstance(r, Pin)))
+    out = [r for r in rows if not (
+        isinstance(r, Linear) and r.follows is not None and r.source.generator == GEN
+        and level_rank(law, GEN, r.source.ruling.split(" (")[0]) == pit
+        and any(at.get(v, (pit,))[0] < pit
+                for v in ((r.follows,) if isinstance(r.follows, int) else r.follows)))]
+    return out, len(rows) - len(out)

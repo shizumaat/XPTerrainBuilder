@@ -860,6 +860,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     airport = with_planar(airport, pm, law)
 
     from .connected_pavement import REPORT_KEY as _CP
+    from ..solve.design_stage import stage_two_levels
     from .connected_pavement import connected_pavement_rewrite, with_released_roads
 
     def _stage2_rewrite(lv):
@@ -893,7 +894,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         # RULINGS 2026-12-12a-n: the roads, the lots and the pack pieces are
         # one network (``pipeline/connected_pavement``)
         cs2, lot_z, rep[_CP] = connected_pavement_rewrite(
-            pm, law, airport, cs2, {**lv, **(rep.get("stage2_fixed") or {})},
+            pm, law, airport, cs2, stage_two_levels(lv, rep, law),
             rep[_GS].get("seats") or (), lambda m: _say(f"[{icao}] {m}", out))
         rep["stage2_follow"] = rep[_CP].pop("followers")
         rep["preferred_z"] = lot_z
@@ -1022,7 +1023,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         _last = run_last_stages(
             cl_gaps if cl_gaps is not None else cl, airport, law, derive,
             {"pm": pm, "z": sol.z, "pin_yield": _pin_yield,
-             "hard_conflict": hard_conflict, "cs": cs,
+             "hard_conflict": hard_conflict, "cs": cs, "levels": _base_rep.levels.get("rows"),
              "group_seat": (_base_rep.reach_seed or {}).get("group_seat")},
             rules=load_rules(), options=cfg.options,
             out=lambda m: _say(f"[{icao}] {m}", out), records=_late_records)

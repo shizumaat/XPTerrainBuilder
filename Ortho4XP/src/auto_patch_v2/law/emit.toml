@@ -977,6 +977,7 @@ hard_rulings = [
   # (constraints/steep_apron.py), its level the junction mouth's
   "rulesets.apron terrace plane at a steep runway",
   "rulesets.common.helipad_max_tilt pad plane",          # owner RULINGS 2026-11-29c (#2324): a helipad is ONE plane tilting at most 1.5 % (constraints/helipad)
+  "levels.give at most",                                 # SEATING-CONTRACT, the order: a level that gives way gives at most its tier's level_give_m (solve/pin_yield.release_pins)
   "authored_ground.road under a drawn road",             # SEATING-CONTRACT (owner RULINGS 2026-12-23h): a road the pack draws is the ceiling of the ground under it (constraints/object_floor)
   "roads.no step along a way",                          # SEATING-CONTRACT C9 (owner 2026-12-11, 12-12, 12-23): no step along any mapped road or track (constraints/pad_road_reach.way_rows)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
@@ -1026,6 +1027,7 @@ hard_conflict_ranks = [
   ["structures.building_pad pad_slope_max ceiling", "structures.building_pad platform plane",
    "structures.building_pad authored base plane ceiling",           # 19o (1): the pad's own tier
    "structures.building_pad frontage_hold", "structures.building_pad storey shell datum",
+   "levels.give at most",                                              # the bound of a pad of ours that gives way
    "authored_ground.road under a drawn road",                          # 12-23h: his road is never buried, whatever grade the road under it takes
    "roads.no step along a way",                                       # C9: before every groundside row beside it
    "structures.walled_plate under-plate cap",                         # #1201 (27t/u): the plate's ground outranks the groundside rows under it
@@ -1054,26 +1056,30 @@ hard_conflict_ranks = [
 # rails are grade ROWS between these, never a level.  Water stands before the
 # seam: a tile edge on water is the water's level on both sides (09-09m (1)).
 level_tiers = ["water", "seam", "threshold", "touch", "lock", "author",
-               "structure", "cut", "mapped", "pad", "join", "eat"]
+               "structure", "cut", "mapped", "pit", "pad", "join", "rim", "eat"]
 level_ranks = [
   ["water"],
   ["seams"],
   ["runway_profile", "runway_crossing_pin", "runway.threshold yields to the tile seam"],
   ["deck_anchor", "structures.deck anchor yields to a senior pin"],
   ["lock"],                                                            # what an earlier stage solved, the airside
-  ["object_floor", "authored_ground.road under a drawn road"],         # the author's level + his structure's shift
+  ["object_floor", "authored_ground.level", "authored_ground.road under a drawn road"],         # the author's level + his structure's shift
   ["fill_toe_pins"],                                                   # a walled pit's or a bridge's own bank and supports
   ["deck_floor_follow"],                                               # our banked cut
-  ["structures", "channels"],                                          # a mapped tunnel, a pit, a channel
+  ["structures", "channels"],                                          # a mapped tunnel, a channel
+  ["basin.floor = deepest_solid", "basin.ramp = deck"],                # a pit's floor, under a tunnel's (05d/e)
   ["authored_ground.pad of ours", "authored_ground.level yields along a way",
    "authored_ground.contact meets the pavement", "shell_datum"],
   ["road_ramp", "roads.coverage_edge join"],
+  ["tunnel.crest = dem", "tunnel.object.plate_datum = ground", "cutout.door rim = ground",
+   "cutout.wall_corridor rim = ground", "cutout.sunken_road rim = ground",
+   "basin.rim = ground"],                                              # the survey beside a cut: the ground there, where a level states it
   ["eat_anchor_rect"],                                                 # yields to every other (spec section 36)
 ]
 # what a tier's level may give for a NAMED reason (docs/SEATING-CONTRACT.md,
 # order 4; 12-23j); no bound: a threshold (last and least, by name) and the
 # core ribbon's join, which takes the patch's level (27a (10))
-level_give_m = [0.0, 0.0, inf, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, inf, 0.5]
+level_give_m = [0.0, 0.0, inf, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, inf, 0.5, 0.5]
 # the price ratio between two adjacent tiers in the elastic LP's objective
 # (min SUM w_tier * s): the relaxation lands on the lowest tier a conflict
 # contains; the runway tier is NOT elastic (a conflict that needs it is a

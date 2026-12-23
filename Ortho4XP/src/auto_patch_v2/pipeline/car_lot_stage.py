@@ -35,8 +35,9 @@ import typing as _t
 
 from ..classify.car_lot import car_anchors, cut_car_lots
 from ..constraints.car_lot_follow import car_lot_follow_rows
+from ..constraints.deck_floor_follow import GEN as BRIDGE_GEN
 from ..law import Law
-from ..model.constraints import ConstraintSet
+from ..model.constraints import ConstraintSet, Pin
 from ..model.planar import is_car_lot_ref
 from .stage_one_map import (
     late_constraints,
@@ -47,7 +48,7 @@ from .stage_one_map import (
     row_vertices,
 )
 
-__all__ = ["car_lot_cut", "car_lot_solve", "carry_published", "lot_cells"]
+__all__ = ["car_lot_cut", "car_lot_solve", "carry_cut", "carry_published", "lot_cells"]
 
 
 def lot_cells(cl) -> list:
@@ -80,6 +81,15 @@ def _carry_rows(cs: ConstraintSet, pm_from, pm_to) -> tuple[list, int]:
         else:
             out.append(q)
     return out, lost
+
+
+def carry_cut(base_solution, pm) -> list:
+    """The levels a bridge's cut stated at the base's solve
+    (``constraints/deck_floor_follow``), on ``pm``: no derive re-mints them, and a
+    follower inside a cut would take its bore's old floor."""
+    pins = [p for p in base_solution.get("levels") or ()
+            if isinstance(p, Pin) and p.source.generator == BRIDGE_GEN]
+    return _carry_rows(ConstraintSet(pins=tuple(pins)), base_solution["pm"], pm)[0]
 
 
 def carry_published(pm_from, pm_to):

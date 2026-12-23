@@ -122,7 +122,7 @@ import typing as _t
 from ..geom import exact
 from ..law import Law
 from ..law.reference_code import runway_status
-from ..law.tables import runway_safety_area_length_m
+from ..law.tables import level_rank, runway_safety_area_length_m, standing_levels
 from ..model.airport import Airport
 from ..model.constraints import Flat, Pin, Row, Source
 from ..model.planar import PlanarMap
@@ -776,37 +776,22 @@ def eat_rects(planar: PlanarMap, cs) -> list[dict[str, _t.Any]]:
     return [by_rect[k] for k in sorted(by_rect)]
 
 
-def withdraw_against_senior(rows: list[Row]) -> tuple[list[Row], int]:
+def withdraw_against_senior(rows: list[Row], law: Law) -> tuple[list[Row], int]:
     """A NODE THAT IS ALREADY HARD IS NEVER OVERRIDDEN (v1
     ``_build_eat_anchor_rect_pins``: "the runway profile and the seam law
-    outrank the rect").
+    outrank the rect"): an EAT pin leaves where another level stands (the EAT's is
+    the last tier of ``law.tables.standing_levels``: :func:`eat_rects` publishes
+    what is left), or where the vertex is welded into a rigid ``Flat`` group (a pad
+    / deck plate is ONE value its whole group carries, so pinning one member
+    would stamp the regulation across the group).
 
-    v2's reduction fixes a vertex from the LAST ``Pin`` it reads, so two
-    pins on one vertex would resolve by generator ORDER — silently, and the
-    EAT would win wherever it ran last.  This post-pass states the
-    precedence instead: an EAT pin is withdrawn where ANY other generator
-    pins the same vertex, or where the vertex is welded into a rigid
-    ``Flat`` group (a pad / deck plate is ONE value its whole group carries,
-    so pinning one member would stamp the regulation across the group).
-
-    Returns the rows and the number withdrawn.  The same shape as
-    :func:`constraints.water_exempt` / ``structures.reconcile_datums``."""
-    senior = {r.v for r in rows
-              if isinstance(r, Pin) and r.source.generator != GEN}
-    for r in rows:
-        if isinstance(r, Flat):
-            senior.update(r.group)
-    if not senior:
-        return rows, 0
-    out: list[Row] = []
-    n = 0
-    for r in rows:
-        if (isinstance(r, Pin) and r.source.generator == GEN
-                and r.v in senior):
-            n += 1
-            continue
-        out.append(r)
-    return out, n
+    Returns the rows and the number withdrawn."""
+    at = standing_levels(law, (r for r in rows if isinstance(r, Pin)))
+    rigid = {v for r in rows if isinstance(r, Flat) for v in r.group}
+    out = [r for r in rows if not (
+        isinstance(r, Pin) and r.source.generator == GEN and (
+            r.v in rigid or at[r.v][0] < level_rank(law, GEN, "")))]
+    return out, len(rows) - len(out)
 
 
 # ── §36 (5) THE RAMP REACH IS DERIVED; THE TREND YIELDS ────────────────

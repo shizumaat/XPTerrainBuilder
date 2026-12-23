@@ -186,7 +186,7 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
 
     # 3. the reduction: pins fix, flats merge, the outer ring is the DEM
     #    (§20b: plus the other stage's substituted values)
-    red = _reduce(planar, cs, {}, fixed)
+    red = _reduce(planar, cs, law, fixed)
     rep.unknowns = red.n_cols
     rep.fixed = int((red.col < 0).sum())
     rows = _Rows(red, drop=drop_f)
@@ -349,7 +349,6 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # removed, wearing a law row's clothes.  Such a row is not a design
     # target; the census still reports it, and the bank it names is the bank
     # the owner asked for.  A PIN's vertex is not terrain: those rows stay.
-    dropped_bank = 0
     heads = hard_rulings(law)
     ow_heads = one_way_rulings(law)
     pf_heads, fr_heads = pad_flat_rulings(law), foot_row_rulings(law)
@@ -409,7 +408,6 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # each.  The three are pure functions of ``row.source``; the sources
     # live in ``cs`` for the whole loop, so their ids are stable keys.
     by_source: dict[int, tuple[str, bool, bool]] = {}
-    dem_fixed = red.dem_fixed
     # THE LOT'S CAP OUTRANKS ITS DATUM (owner RULINGS 2026-11-25e (1)): in
     # the follower pass the weak ``z = DEM`` row (9') is the lot's only
     # pull, so every grade cap on a lot vertex is HARD there -- priced
@@ -433,22 +431,15 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
         if gs_row:
             stage_dropped += 1        # 30aa rule 1: a groundside face's row
             continue
-        if dem_fixed and vs & dem_fixed and not vs <= dem_fixed:
-            dropped_bank += 1
-            continue
         # THE HARD ROWS (RULINGS 2026-09-08v): the runway family's transverse,
         # vertical curve and max grade are CONSTRAINTS.  A row whose every
         # foot is fixed carries no column and constrains nothing — it stays a
         # reported target.  A PREFERENCE among them is hard AT ITS CEILING and
         # keeps its preferred bound as the target: two sides, one row.
         #
-        # "CARRIES NO COLUMN" IS THE TEST, NOT "IS DEM-FIXED" (lane
-        # ``v2settle``, spec §20a; the first-ranked standing debt 13y (B) /
-        # 13ab / 14as).  The sentence above states the law and the code
-        # tested one WAY of being fixed: a foot held by a ``Pin`` — a road
-        # profile pin, a threshold — is fixed and is NOT in ``dem_fixed``,
-        # so its row entered the hard set carrying nothing the solve can
-        # move.  MEASURED at HECA (staged, capture off b1b7704c): 142 of
+        # "CARRIES NO COLUMN" IS THE TEST (lane ``v2settle``, spec §20a): a
+        # row whose every foot is a ``Pin`` once entered the hard set
+        # carrying nothing the solve can move.  MEASURED at HECA (staged, capture off b1b7704c): 142 of
         # stage 1's 161,780 hard rows carry no column at all, 9 of them
         # violated — INCLUDING THE WORST ROW OF THE WHOLE AIRSIDE SET
         # (0.1794 m, ``roads.groundside_road ramp ceiling`` on a pinned
@@ -519,15 +510,11 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
         if gs_minted is not None and gs_minted(side[2]):
             stage_dropped += 1        # 30aa rule 1
             continue
-        if vs & red.dem_fixed and not vs <= red.dem_fixed:
-            dropped_bank += 1
-            continue
         fv_e = getattr(side[2], "follows", None)
         if fv_e is not None:
             hard_follow.update((int(fv_e),) if isinstance(fv_e, int)
                                else (int(v) for v in fv_e))
         eqs.append(side)
-    rep.bank_rows = dropped_bank
     rep.stage_dropped_rows = stage_dropped
     rep.hard_rows = len(hard)
     rep.one_way_rows = len(one_way)

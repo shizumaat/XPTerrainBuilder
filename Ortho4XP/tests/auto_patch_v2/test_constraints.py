@@ -285,7 +285,6 @@ def test_assemble_solve_emit_verify_round_trip(synthetic, law, tmp_path):
                                        # is a ``Pin``, so it yields to a SENIOR pin
                                        # (a CIFP threshold) by a counted withdrawal
                                        # instead of by the reduction's row order
-                                       "seam_pin_withdrawn_senior",
                                        "eat_pin_withdrawn_senior",
                                        # #711: a mapped road on a landing's
                                        # run-out rides it (its §37 ramp rows)

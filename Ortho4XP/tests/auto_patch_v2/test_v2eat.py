@@ -406,16 +406,16 @@ def test_a_node_that_is_already_hard_is_never_overridden(law):
     pm = _map([_crossing()])
     rows = list(eat.eat_pins(pm, law, ap))
     assert rows
-    src = Source("seam_pin", "synthetic", ())
+    src = Source("seams", "synthetic", ())
     senior = Pin(rows[0].v, 999.0, src)
-    kept, n = eat.withdraw_against_senior(rows + [senior])
+    kept, n = eat.withdraw_against_senior(rows + [senior], law)
     assert n == 1
     assert senior in kept
     assert all(r.v != senior.v for r in kept
                if isinstance(r, Pin) and r.source.generator == eat.GEN)
     # a rigid group member is withdrawn for the same reason
     grp = Flat(tuple(r.v for r in rows[:2]), src)
-    kept2, n2 = eat.withdraw_against_senior(rows + [grp])
+    kept2, n2 = eat.withdraw_against_senior(rows + [grp], law)
     assert n2 == 2
 
 
@@ -471,7 +471,7 @@ def test_the_rects_published_for_the_census_are_the_final_pins(law):
     assert len(full[0]["vertices"]) == len(rows)
     assert full[0]["end"] == "18" and full[0]["runway"] == "18/36"
     kept, _n = eat.withdraw_against_senior(
-        rows + [Pin(rows[0].v, 1.0, Source("seam_pin", "x", ()))])
+        rows + [Pin(rows[0].v, 1.0, Source("seams", "x", ()))], law)
     trimmed = eat.eat_rects(pm, _CS([r for r in kept if isinstance(r, Pin)]))
     assert len(trimmed[0]["vertices"]) == len(rows) - 1
 

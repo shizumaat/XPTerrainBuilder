@@ -76,7 +76,9 @@ def _two_levels(law, top, ways=None, ours=(), z=None):
     over the first at ``(vertex, y)`` instead."""
     from auto_patch_v2.constraints import generate
     from auto_patch_v2.constraints import pad_road_reach as R
+    from auto_patch_v2.constraints.object_floor import PAD_RULING
     from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
+    from auto_patch_v2.model.structures import AUTHORED_LEVEL
     from shapely.geometry import box
     from tests.auto_patch_v2.test_connected_pavement1212 import GROUND, _of, _world
     airport, pm = _world(law, [("service_road", "small_roads:a", box(100, 300, 120, 400)),
@@ -84,10 +86,10 @@ def _two_levels(law, top, ways=None, ours=(), z=None):
                          ways or {1: ((110.0, 300.0), (110.0, 500.0))})
     a, b = _of(pm, "small_roads:a"), _of(pm, "small_roads:b")
     z = z or (lambda v, y: 0.0 if v in a and y < 400.0 else top)
+    of = {v: 1 if v in a and pm.vertices[v].xy[1] < 400.0 else 2 for v in sorted(a | b)}
     pins = [Pin(v, GROUND + z(v, pm.vertices[v].xy[1]),
-                Source(R._FLOOR_GEN, "authored", (
-                    f"object_floor:ag0.{1 if v in a and pm.vertices[v].xy[1] < 400.0 else 2}",)))
-            for v in sorted(a | b)]
+                Source(R._FLOOR_GEN, PAD_RULING if n in ours else AUTHORED_LEVEL,
+                       (f"object_floor:ag0.{n}",))) for v, n in of.items()]
     cs = generate(pm, law, airport)[0]
     drop = a | b
     cs = ConstraintSet.from_rows([*(r for r in cs.rows() if not (
@@ -107,7 +109,7 @@ def test_a_pad_of_ours_no_road_joins_gives_way_along_it_named():
     from auto_patch_v2.constraints import pad_road_reach as R
     from auto_patch_v2.solve.design import solve_design
     law = Law.for_airport("ZZZZ")
-    airport, pm, cs, _on = _two_levels(law, 30.0, ours=(2,))    # 30 m in 100 m: over 20 %
+    airport, pm, cs, _on = _two_levels(law, 10.4, ours=(2,))    # 10.4 m in 100 m: over 10 %
     got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
     assert rec and rec[0]["kind"] == "road" and rec[0]["vertices"]
     assert {h for q in rec for h in q["holders"]} == {"object_floor:ag0.2"}
@@ -116,6 +118,17 @@ def test_a_pad_of_ours_no_road_joins_gives_way_along_it_named():
     assert _steps(law, airport, pm, sol.z)
     sol, _rep = solve_design(pm, got, law)
     assert not _steps(law, airport, pm, sol.z)
+
+
+def test_a_pad_gives_a_way_at_most_its_tiers_give():
+    """A way metres under a pad of ours is not on that pad's ground (12-23: a
+    train on supports, MEASURED KPHX -5.4 m): it takes no row there, listed."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, _on = _two_levels(law, 30.0, ours=(2,))
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
+    assert rec and not any(q["vertices"] for q in rec)
+    assert got.pins == cs.pins
 
 
 def test_every_pair_along_a_way_has_its_row():

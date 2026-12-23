@@ -109,7 +109,7 @@ _LAG_OFF = 1.0e9
 from .design_ground import ground_datum_vertices, ground_rim_vertices, ground_roles  # noqa: E402
 from .design_stage import stage_split  # noqa: E402  (re-export: the §20b split)
 from .design_stage import (  # noqa: E402
-    _groundside_minter, _welded_faces, held_as, level_rows, stage_one_on)
+    _groundside_minter, _welded_faces, held_as, level_rows, stage_two_levels, stage_one_on)
 from .design_roles import (  # noqa: E402  (re-export)
     airside_stage_roles, airside_stage_vertices, conforming_rulings, groundside_pin_rulings, bend_roles, pavement_roles, bend_class, apron_roles, taxi_body_roles, datum_roles, one_way_rulings, foot_row_rulings, pad_flat_rulings, pad_level_rulings, hard_rulings, ruling_head, is_hard)
 
@@ -313,7 +313,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         new = sorted(air - set(locked) - {j for v in drop if (j := to(v)) is not None})
         on = stage_surface(stage1, [planar.vertices[v].xy for v in new])
         locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)
-    cs_gen, fixed2, free2, follow2 = cs, dict(locked), frozenset(), frozenset()
+    cs_gen, fixed2, free2, follow2, shadow = cs, dict(locked), frozenset(), frozenset(), None
     if stage2_rewrite is not None:
         cs, seed_rep = stage2_rewrite(levels)
         # the lots' own levels, STAGE 2's targets (``pipeline/connected_pavement``)
@@ -323,20 +323,14 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         # #1302: the vertices the rewrite names as STAGE 2'S (a generated
         # deck's carve, ``constraints/deck_floor_follow``) are no stage-1
         # constants and carry no stage-1 hold row (below)
+        fixed2 = stage_two_levels(locked, seed_rep, law)
         free2 = frozenset(seed_rep.pop("stage2_free", None) or ())
-        if free2:
-            fixed2 = {v: z for v, z in locked.items() if v not in free2}
+        rose = frozenset(seed_rep.pop("stage2_fixed", None) or ()) & locked.keys()
         # RULINGS 2026-12-12k: a free pad its roads serve has no level of its own
         follow2 = frozenset(seed_rep.pop("stage2_follow", None) or ())
-        # RULINGS 2026-11-19s (1): the airside vertices round a generated deck
-        # the coordinate join left without a stage-1 level take the no-bridge
-        # surface there (``constraints/deck_floor_follow``)
-        extra2 = seed_rep.pop("stage2_fixed", None) or {}
-        if extra2:
-            fixed2 = {**fixed2, **{int(v): float(z) for v, z in extra2.items()}}
         shadow = seed_rep.pop("stage2_shadow", None)
     else:
-        shadow, extra2 = None, {}
+        rose = frozenset()
 
     def _stage2_set(cs_x: ConstraintSet, free_x) -> ConstraintSet:
         # the caller's rewrite re-reads the set it was BOUND to (the un-
@@ -345,7 +339,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         # level the sidecar told the core ribbon to take)
         if yielded1 and (stage2_rewrite is not None or (stage1 is not None and yield_heads)):
             from .pin_yield import release_pins
-            cs_x = release_pins(cs_x, {int(r["v"]) for r in yielded1}, yield_heads)
+            cs_x = release_pins(cs_x, {int(r["v"]) for r in yielded1}, yield_heads, law)
         if stage1 is not None:
             # pass 1b's hold law, carried by the join (never onto stage 2's own)
             return stage1.apply_full(cs_x, free_x) if free_x else stage1.apply_full(cs_x)
@@ -423,14 +417,12 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     if stage1 is not None:
         rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
     # THE ORDER'S BAR (docs/SEATING-CONTRACT.md; ``design_stage.levels_off``): every
-    # level as generated, before a rewrite dropped or moved it, the lock's (less
-    # what a bridge's cut took of stage 1's bridge-free map) and the rewrites'
+    # level as generated, before a rewrite moved it, a bridge's own, and the lock's
     rep2.levels = {
-        "rows": [*level_rows(cs_gen, law), *held_as(
-            {v: h for v, h in locked.items() if v in air or v not in free2 and v not in extra2}),
-            *held_as({v: h for v, h in extra2.items() if v not in air}, "deck_floor_follow")],
-        "gives": {**{int(v): "a wall-enclosed apron meets its door (12-09n)"
-                     for v in extra2 if v in air},
+        "rows": [*level_rows(cs_gen, law), *(p for p in cs_rw.pins
+                                             if p.source.generator == "deck_floor_follow"),
+                 *held_as({v: h for v, h in {**fixed2, **locked}.items() if v not in free2})],
+        "gives": {**dict.fromkeys(rose, "a wall-enclosed apron meets its door (12-09n)"),
                   **{int(r["v"]): f"gives way, named: {r.get('ruling') or 'its own rows'}"
                      for r in rep2.pin_yield}}}
     rep2.stages["stage1"]["hard_feasibility"] = publish_stages(rep1, rep2, pass1a=pass1a, law=law)
@@ -466,7 +458,6 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.ground_datum_rows += rep1.ground_datum_rows
     rep2.level_belt_rows += rep1.level_belt_rows
     rep2.foot_rows += rep1.foot_rows
-    rep2.bank_rows += rep1.bank_rows
     rep2.one_way_rows += rep1.one_way_rows
     rep2.rounds += rep1.rounds
     rep2.detached += rep1.detached

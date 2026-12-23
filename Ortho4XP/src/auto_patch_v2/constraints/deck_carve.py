@@ -510,10 +510,6 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         land = -math.inf if fv or trench else max(
             _landing(rings, vx.xy, bank, landing),
             _road_landing(road_ends, vx.xy, bank, landing) if road_ends else -math.inf)
-        if stands:
-            # in the ground a pack ships an end's landing is cut, never filled
-            # (MEASURED KPHX: 4.6 m over the road beside taxiway R's bridge)
-            land, flat = min(land, g), None if flat is None else min(flat, g)
         if not (mine or cut < g - _UNDER_M or land > cut + _UNDER_M or flat is not None):
             continue
         ring_of = next((r for r in rings if r[0].contains(pt)), None)

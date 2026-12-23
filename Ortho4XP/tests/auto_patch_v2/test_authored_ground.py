@@ -1943,3 +1943,14 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
     got = _abutments(g, paving, Law.for_airport(ICAO), [])
     assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
 
+
+
+def test_two_pieces_of_one_drawn_shape_stand_on_their_own_structures():
+    """A shape he laid twice is one number in the file and two structures: each
+    piece moves with its own; near its edge, where a wall may stand, none is named."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    pad = lambda n, st, x: Shape("pad", st, n, ((x, 0.0), (x + 10.0, 0.0), (x + 10.0, 10.0),  # noqa: E731
+                                                (x, 10.0)), (5.0,) * 4, author_shape=7)
+    g = Ground("", "", "", (pad(1, 3, 0.0), pad(2, 4, 50.0)), {})
+    assert g.standing([(5.0, 5.0), (55.0, 5.0), (30.0, 5.0)]) == [(5.0, 3), (5.0, 4), None]
+    assert g.standing([(5.0, 5.0), (0.1, 5.0)], 0.35) == [(5.0, 3), None]

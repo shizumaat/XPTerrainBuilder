@@ -5,8 +5,8 @@ the carve never fixes or frees an airside level it should not; the lip
 runs on the sides only.  Headless, synthetic."""
 from __future__ import annotations
 
-import math
 import dataclasses
+import math
 import types
 
 import pytest

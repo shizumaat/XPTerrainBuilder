@@ -64,13 +64,14 @@ def base_pad_map(cl):
     0.74 m and the door pads 1,974 more up to 2.27 m, far from any pad;
     dropping the pads from stage 1 instead (main's 69 footprint pads on
     the slope region among them) re-cut the aprons and still moved 545 up
-    to 1.10 m."""
+    to 1.10 m.  The pads left out stay named (``unborne_pads``): what they
+    close to aircraft on the full map is no apron on this one."""
     base = getattr(cl, "base_pads", None)
     if base is None:
         return None
-    cells = tuple(c for c in cl.cells
-                  if not (c.role == "building" and c.kind == "building")) + tuple(base)
-    return _dc.replace(cl, cells=cells, base_pads=None)
+    pads = tuple(c for c in cl.cells if c.role == "building" and c.kind == "building")
+    cells = tuple(c for c in cl.cells if c not in pads) + tuple(base)
+    return _dc.replace(cl, cells=cells, base_pads=None, unborne_pads=pads)
 
 
 def ribbon_free(cl):

@@ -378,15 +378,20 @@ class _Weld(RingJogs, RimOffFloor):
 
     def _level_rim(self, own: _t.Collection[_Key], highs: _t.Sequence) -> None:
         """The bare rim vertices on HIGH (``highs``: the lines and their walls'
-        outer top edges) at the ground outside: the nearest face's edge square to
-        the wall, no further than the class's own bank would run for the rise,
-        and no higher than the wall's outer top edge."""
+        outer top edges), the corners :meth:`_insert` gave the rim too, at the
+        ground outside: the nearest face's edge square to the wall, no further
+        than the class's own bank would run for the rise, and no higher than the
+        wall's outer top edge."""
+        # (a corner left at its edge's old height stands 2 m under its neighbours:
+        # a toothed bank, KPHX 33.436166,-111.993900)
+        bare = self.bare | {i for new in self.extra.values() for i in new
+                            if all(k in own and k[0] == "break" for k in self.carriers[i])}
         rings = [(a, b) for k in self.seqs if k[0] != "break" and k not in own
                  for a, b in self.closed_edges(k)]
         tree = STRtree(self.edge_lines(rings)) if highs else None
         for pts, crest in highs:
             high = LineString(pts)
-            for i in self.bare:
+            for i in bare:
                 p = self.xy(i)
                 if high.distance(Point(p)) > self.s:
                     continue

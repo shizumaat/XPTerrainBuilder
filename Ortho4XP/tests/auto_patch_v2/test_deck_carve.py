@@ -182,7 +182,7 @@ def test_the_ground_under_a_bridge_on_supports_stands_at_their_feet(shipped):
     well, and beside them it goes down at a road's grade."""
     import dataclasses
 
-    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.constraints.deck_carve import _Below, carve_levels
     from auto_patch_v2.law import Law
     from auto_patch_v2.model.structures import AUTHOR_WITNESS
     pm, air = _pm()
@@ -219,6 +219,13 @@ def test_the_ground_under_a_bridge_on_supports_stands_at_their_feet(shipped):
             off = max(-12.5 - at, at - 48.5)
             assert z == pytest.approx(165.5 - 0.1 * off, abs=0.15), at
     assert road[-60.0] == road[96.0] == pytest.approx(163.7, abs=0.05)      # the survey
+    # piers 2 m under the walls' foot are footings where the survey has the road at the walls'
+    p = dataclasses.replace(p, terrain=tuple((s, 166.0) for s, _z in p.terrain))
+    deep = [dataclasses.replace(q, bottom_y=-9.5, carve=dataclasses.replace(q.carve, paths=(p,)))
+            for q in (d, two)]
+    below = _Below(pm, deep, tops, Law.load())
+    if not shipped:
+        assert below([(0.0, 0.0), (36.0, 0.0)]) == pytest.approx([165.5, 165.5])
 
 
 @pytest.mark.parametrize("slab", [False, True])

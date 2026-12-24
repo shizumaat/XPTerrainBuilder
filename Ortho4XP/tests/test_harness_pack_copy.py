@@ -180,3 +180,27 @@ def test_engine_pack_writers_pass_the_copy_guard():
                     bad.append(f"{os.path.relpath(path, src)}:{line}: "
                                f"{m.group(0)}")
     assert not bad, "pack writes that bypass pack_copy (#2041):\n" + "\n".join(bad)
+
+
+def test_two_airports_of_a_tile_take_one_whole_copy(tmp_path, monkeypatch):
+    """KPHX west, 2026-12-24: two threads asked for the copy at once, and the
+    second read it half copied ("sha256 missing")."""
+    import threading
+
+    from auto_patch import pack_copy
+    src = tmp_path / "in" / "Pack"
+    for i in range(300):
+        (src / f"d{i % 20}").mkdir(parents=True, exist_ok=True)
+        (src / f"d{i % 20}" / f"f{i}").write_text("x")
+    monkeypatch.setattr(pack_copy, "_copy_root", lambda root: str(tmp_path / "out" / "Pack"))
+    monkeypatch.setattr(pack_copy, "write_guard", lambda target: None)
+    seen, gate = [], threading.Barrier(4)
+
+    def ask():
+        gate.wait()
+        t = pack_copy.ensure_copy(str(src))
+        seen.append(sum(len(f) for _, _, f in os.walk(t)))
+    ts = [threading.Thread(target=ask) for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert seen == [300] * 4 and os.listdir(tmp_path / "out") == ["Pack"]

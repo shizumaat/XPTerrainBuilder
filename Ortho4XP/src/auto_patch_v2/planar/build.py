@@ -639,7 +639,7 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
     # #2206 item 5: the full map's decks are final -- stage 1's derive, run
     # ahead, reads them from here (``model/stage_one.full_decks``)
     from ..model.stage_one import full_decks
-    full_decks(tuple(decks))
+    full_decks(tuple(decks), getattr(getattr(airport, "authored_ground", None), "retaining", ()))
     _pulse.mark("structures")
     # #2065 A3 C2 N2: a free bridge the planar stage refused, or one whose
     # deck carries a split-level / walled plate (A1 ``plated_deck``, listed:

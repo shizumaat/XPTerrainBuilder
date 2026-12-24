@@ -392,7 +392,7 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                   for i in range(len(keys))]
     cut = _Cut(law, float(grid), airport, all_regs, all_tree, list(air_polys), air_tree,
                ground, ground_tree)
-    # graded levels only for a group holding a wall-enclosed pocket
+    # graded levels only for a group whose wall-enclosed apron rises
     # (``sheet_cut.walled_gids``; HECA: a terminal's curb drive read as
     # its sloped ground lifted the roads beside it 5-9 m, lane lhecabis)
     from ..airport.walled_apron import rising_aprons

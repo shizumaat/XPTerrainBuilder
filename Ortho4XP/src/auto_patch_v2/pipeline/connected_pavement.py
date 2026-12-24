@@ -225,7 +225,8 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     touch = road_touch(pm, law, airport, reach_m(law, pad=True))
     enters = _entering(pm, touch)
     # (his own levels, pinned: the roads climb away from them too)
-    fixed = {**_pad_levels(pm, law, levels), **_sheet_levels(pm, cs), **{v: z for v, (_k, z) in standing_levels(
+    fixed = {**_pad_levels(pm, law, levels),
+             **_sheet_levels(pm, cs), **{v: z for v, (_k, z) in standing_levels(
         law, (p for p in (*cs.pins, *cs.bands)
               if p.source.generator in (AUTHORED_GEN, BRIDGE_GEN)), levels,
         lambda v: pm.vertices[v].dem_z).items()}}

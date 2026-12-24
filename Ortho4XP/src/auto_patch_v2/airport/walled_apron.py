@@ -36,7 +36,7 @@ from shapely.ops import unary_union
 from ..law import Law
 from ..law.tables import storey_m
 
-__all__ = ["TOUCH_M", "walled_aprons", "rising_aprons"]
+__all__ = ["TOUCH_M", "rising_aprons"]
 
 #: a part touches the airside / another part within this plan distance
 #: (the contact band group records read, ``group_record`` TOUCH)
@@ -58,7 +58,7 @@ class _WalledApron:
     pids: tuple[int, ...]
 
 
-def walled_aprons(airport: _t.Any, law: Law) -> tuple[_WalledApron, ...]:
+def _walled_aprons(airport: _t.Any, law: Law) -> tuple[_WalledApron, ...]:
     """Every group's wall-enclosed apron (module doc), by gid."""
     from .unit_underside import _routed_pavement
     recs = [r for r in getattr(airport, "group_records", ()) or ()
@@ -82,12 +82,12 @@ _DEM_STEP_M = 5.0
 
 
 def rising_aprons(airport: _t.Any, law: Law) -> tuple[_WalledApron, ...]:
-    """Every walled apron (:func:`walled_aprons`) the pre-solve gate
+    """Every walled apron (:func:`_walled_aprons`) the pre-solve gate
     (:func:`_rises`) admits: the ONE list the cut (``planar/walled_cut``)
     and the rise (``constraints/walled_apron_rise``, handed it by the
     pipeline) read."""
     recs = {r.gid: r for r in getattr(airport, "group_records", ()) or ()}
-    return tuple(wa for wa in walled_aprons(airport, law)
+    return tuple(wa for wa in _walled_aprons(airport, law)
                  if _rises(wa, recs.get(wa.gid), getattr(airport, "dem", None), law))
 
 

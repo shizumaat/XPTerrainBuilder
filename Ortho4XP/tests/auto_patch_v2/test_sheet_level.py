@@ -76,10 +76,9 @@ def test_the_contour_bands_tile_the_sheet_with_no_crumb():
     turned off the grid's axes and reaching past the grid's cells: the
     bands cover the region exactly, never overlap, and none is under a
     cell (measured KMSO: 0.5 m2 slivers between bands)."""
+    from auto_patch_v2.planar.sheet_cut import _bands
     from shapely import affinity
     from shapely.geometry import box
-
-    from auto_patch_v2.planar.sheet_cut import _bands
     h = np.tile(np.linspace(-4.0, 0.0, 40), (8, 1))
     g = _grid(*(lambda c: (c.e, c.n, c.h))(_cells(h)), 1.0, 0.33, 2)
     G = affinity.rotate(box(-1.0, 0.5, 41.0, 7.5), 3.0)
@@ -121,10 +120,9 @@ def test_a_root_under_its_door_has_a_frontage_at_the_door():
     apron that stays each leave none."""
     import types
 
-    from shapely.geometry import box
-
     from auto_patch_v2.law import Law
     from auto_patch_v2.planar.sheet_cut import Sheets
+    from shapely.geometry import box
 
     law = Law.for_airport("ZZZZ")
     pad, air = box(0, 0, 60, 40), box(-20, 43, 80, 90)

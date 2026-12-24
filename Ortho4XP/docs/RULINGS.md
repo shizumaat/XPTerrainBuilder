@@ -11968,3 +11968,9 @@ RULE. Pavement continuous with a taxiway or apron and at its level is graded as 
 Owner (Noah), verbatim, 2026-12-23T20:53Z: "Also refine our bridge cut logic, it has to take into account bridge objects with support structures. If we're building our own 3D model bridge deck, or if the pack only supplies a deck, then our banked cut is good, but if the bridge has a wall or structure below it, we have to see and grade to that."
 
 RULE. Our own deck, or a pack bridge that is only a deck: the banked cut. A pack bridge with walls or supports: the ground follows that structure, at its foot below and flush at each wall, and no bank runs over it.
+
+## 2026-12-24a — OWNER: A LARGE COMPLEX KEEPS THE AUTHOR'S HEIGHTS AND THE GROUND IS SHAPED TO IT; ONLY WHAT IS CLEARLY APART FOLLOWS ITS OWN GROUND
+
+Owner (Noah), verbatim, 2026-12-24T14:29Z: "The objects should all already be at the right spot relative to each other, and we're just shaping the ground under them, so why are they moving?" and 14:40Z: "As we've seen, trying to manipulate objects that may be connected generally results in a worse outcome and will require careful consideration and a future exploration. For now, we want the simplest approach that keeps the authored heights for large complexes with trying to manipulate them and shapes the ground to them. Hopefully clearly distant, disconnected things like lamps, or buildings across the airport can each follow their ground."
+
+RULE. Everything of a pack within a plain distance of each other is one complex: it keeps the author's heights and takes at most one height change (2026-12-20a); the ground is shaped to it. What stands clearly apart follows its own ground; in doubt it stays with the complex. No search for connections between models decides a height. Replaces the group-by-group settling of 2026-12-22f until the owner reopens it.

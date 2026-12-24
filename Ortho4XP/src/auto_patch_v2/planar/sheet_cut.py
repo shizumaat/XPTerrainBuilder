@@ -15,6 +15,14 @@ its verifier and the seat's pad pins never read it), its riser strips
 ``airport/sheet_level.SHEET_KIND`` with its height grid; the seat pins its
 vertices at the sheet's heights (``constraints/sheet_pins``).
 
+THE FRONTAGE OF A ROOT UNDER ITS DOOR.  Where a wall-enclosed apron rises
+to the group's door, the root pad is the storey under it and its edge is
+the facade line: the ground fell from the apron to the root in front of the
+wall (MEASURED LDSP, 43.535443,16.297877: 5 m within 4 m, the wall's foot
+in the air).  The root's part under the group's standing walls that faces
+the airside (:meth:`Sheets._front`) is a graded level of one height, the
+door's, and the step to the root lies behind the facade.
+
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
 
@@ -49,9 +57,11 @@ class Sheets:
 
     def __init__(self, plan: _t.Mapping[int, _t.Any], full: _t.Sequence, taken: _t.Sequence,
                  owners: _t.Sequence["int | None"], kw: _t.Mapping,
-                 shade: "_t.Mapping[int, _t.Any] | None" = None) -> None:
+                 shade: "_t.Mapping[int, _t.Any] | None" = None,
+                 rising: _t.Sequence = ()) -> None:
         from .low_slices import _cells_over
         self.plan, self.kw, self.shade = plan, kw, shade or {}
+        self.rising = {int(wa.gid): wa for wa in rising}
         # a graded level stays in its group's pad as a slice does (one-pad
         # review 2026-12-15 row 33): the cells over the pad alone
         self.over = _cells_over(list(full), plan) if plan else {}
@@ -74,13 +84,71 @@ class Sheets:
         ix = np.unique(self.over.get(i, {}).get(gid, ix0))
         ix = _off_ramps(cut.airport, c, ix)
         pieces = sheet_pieces(c, ix, y_join, self.kw, self.shade.get(gid)) if len(ix) else []
-        if not pieces:
-            return H, []
         air = cut._air(P.buffer(50.0))
+        front, F = self._front(cut, gid, P, air, y_join, {id(r) for r in regs})
+        if not pieces and front is None:
+            return H, []
         area0 = {id(p): _to_airside(_cell_area(c, p.cells), air, cut.near + cut.w)
                  for p in pieces}
+        if front is not None:
+            pieces, area0[id(front)] = [*pieces, front], F
         prior = [g for m in mine for g in m[1:]]
         return cut.root(key, regs, P, pieces, area0, refused, H0=H, prior=prior, air_off=0.0)
+
+    def _front(self, cut: _t.Any, gid: int, P, air, y_join: float, own: set
+               ) -> tuple[_t.Any, _t.Any]:
+        """``(piece, its area)``: the frontage of the root ``P`` lying more
+        than ``split_m`` under the door of its rising apron (module doc):
+        ``pad_frontage_m`` deep behind the edges that face the airside
+        (:func:`_facing`); ``(None, None)`` without one.  It is cut last
+        (no read area): the group's own sheets lie first."""
+        from ..airport.sheet_level import SheetGrid, SheetPiece
+        from ..geom.valid_area import valid_area
+        from ..law.tables import design
+        wa = self.rising.get(int(gid))
+        if wa is None or air.is_empty or wa.door_y - y_join <= self.kw["split_m"]:
+            return None, None
+        reach = float(design(cut.law).pad_fronting_reach_m)
+        edges = _facing(P, air, reach, cut.near, cut._near(P.buffer(reach), own, P))
+        F = valid_area(edges.buffer(cut.near, join_style=2).intersection(P)
+                       .intersection(wa.walls))
+        if F.area < self.kw["min_m2"]:
+            return None, None
+        y, (x0, y0, x1, y1) = round(float(wa.door_y), 3), F.bounds
+        grid = SheetGrid(x0, y0, max(x1 - x0, y1 - y0), np.full((2, 2), y, dtype=np.float32))
+        return SheetPiece(np.zeros(0, dtype=np.int64), 0.0, y, y, y,
+                          round(float(y_join), 3), grid), F
+
+
+def _facing(P, air, reach: float, step: float, ground: _t.Sequence):
+    """The edges of ``P`` that FACE the airside: the way from an edge's
+    middle to the nearest airside within ``reach`` leaves within 45 degrees
+    of the edge's outward normal and crosses neither ``P`` nor another
+    region of ``ground`` (a road between them has its own level).  Read on
+    the outline simplified by half of ``step``, in pieces of ``step``."""
+    import shapely
+    from shapely.geometry.polygon import orient
+    ends = []
+    for q in nonempty_polygon_parts(P.simplify(0.5 * step)):
+        q = orient(q)
+        for r in (q.exterior, *q.interiors):
+            c = shapely.get_coordinates(shapely.segmentize(r, step))
+            ends.append(np.stack([c[:-1], c[1:]], axis=1))
+    if not ends:
+        return shapely.MultiLineString()
+    e = np.concatenate(ends)
+    mid, d = e.mean(axis=1), e[:, 1] - e[:, 0]
+    way = shapely.shortest_line(shapely.points(mid), air)
+    u = shapely.get_coordinates(way).reshape(-1, 2, 2)
+    u = u[:, 1] - u[:, 0]
+    far = np.hypot(*u.T)
+    out = u[:, 0] * d[:, 1] - u[:, 1] * d[:, 0]
+    ok = (far > 0.0) & (far <= reach) & (out >= np.sqrt(0.5) * far * np.hypot(*d.T))
+    clear = shapely.union_all([P, *(g for g in ground if not g.is_empty)]).difference(
+        air).buffer(-0.5 * step)
+    shapely.prepare(clear)
+    ok &= ~shapely.intersects(clear, way)
+    return shapely.multilinestrings(shapely.linestrings(e[ok]))
 
 
 def _off_ramps(airport: _t.Any, c: _t.Any, ix: np.ndarray) -> np.ndarray:

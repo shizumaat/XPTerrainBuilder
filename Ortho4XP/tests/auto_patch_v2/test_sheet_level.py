@@ -3,6 +3,7 @@ Q1): pieces, their grid's hold under the shade, and the bank-ref class."""
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from auto_patch_v2.airport.sheet_level import _grid, sheet_pieces
 from auto_patch_v2.airport.underside_levels import _Contacts
 from auto_patch_v2.model.planar import is_bank_ref, is_sheet_ref
@@ -111,3 +112,31 @@ def test_a_ramp_runs_level_to_level_over_its_walls():
     assert np.all(np.diff(run) >= 0.0) and np.max(np.diff(run)) < 0.15
     wall = g.at(np.array([20.5]), np.array([7.5]))[0]
     assert abs(wall - g.at(np.array([20.5]), mid)[0]) <= 0.05
+
+
+def test_a_root_under_its_door_has_a_frontage_at_the_door():
+    """The storey under a rising walled apron: the part of its pad behind the
+    edge facing the airside stands at the door, so the step to the root lies
+    behind the facade; a road between them, a door at the root's level and an
+    apron that stays each leave none."""
+    import types
+
+    from shapely.geometry import box
+
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.sheet_cut import Sheets
+
+    law = Law.for_airport("ZZZZ")
+    pad, air = box(0, 0, 60, 40), box(-20, 43, 80, 90)
+    kw = {"split_m": 1.0, "min_m2": 50.0}
+
+    def front(door_y=3.0, ground=(), rising=True):
+        wa = types.SimpleNamespace(gid=61, door_y=door_y, walls=pad.buffer(1.0))
+        cut = types.SimpleNamespace(law=law, near=3.0, _near=lambda *_a: list(ground))
+        return Sheets({}, [], [], [], kw, rising=[wa] if rising else [])._front(
+            cut, 61, pad, air, -2.0, set())
+    piece, F = front()
+    assert F.area == pytest.approx(60 * 3.0, rel=0.05) and F.bounds[1] == pytest.approx(37.0)
+    assert float(piece.grid.at(30.0, 39.0)[0]) == 3.0 and piece.y_join == -2.0
+    assert front(door_y=-1.5) == front(rising=False) == (None, None)
+    assert front(ground=[box(-20, 40.2, 80, 42.8).buffer(2.0)]) == (None, None)

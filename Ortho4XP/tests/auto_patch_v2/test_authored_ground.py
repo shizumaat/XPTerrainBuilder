@@ -956,7 +956,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
     ("a storey up", 0.0), ("a storey up, a low road", 1.0), ("his own", 0.0),
     ("a road over the edge", 0.6), ("a road under the building", 1.0),
     ("he keeps no contact", 0.0), ("his own level over a street, no contact, a yard", 1.0),
-    ("along a wall model", 0.45), ("his own ramp", 1.0),
+    ("along a wall model", 0.45), ("a road over the edge, a wall the trench ends at", 1.0),
+    ("his own ramp", 1.0), ("his own ramp between walls, half a storey down", 1.0),
     ("his own ramp, at the apron's level", 0.0), ("his own ramp, a road on it", 0.6),
     ("his own ramp, a road above", 1.0), ("his own level over a street", 1.0),
     ("his own level over a street, moving down with its contacts", 0.0)])
@@ -970,7 +971,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     from auto_patch_v2.model.airport import OsmWay
     from auto_patch_v2.planar.object_floor_cells import _steps, _storey_edges
     law, dem = Law.for_airport(ICAO), Dem()
-    z = FIELD + {"half a storey down": -1.5, "along a wall model": -1.5,
+    z = FIELD + {"half a storey down": -1.5,
+                 "his own ramp between walls, half a storey down": -1.5, "along a wall model": -1.5,
                  "his own ramp, at the apron's level": -0.4,
                  "a storey up": 5.0, "a storey up, a low road": 5.0}.get(
                      why, 5.0 if "street" in why else -5.0)
@@ -982,12 +984,14 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     way = OsmWay(-7, "airport_small_roads", line, False, tags)
     ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (
-        FIELD if why.endswith("street") else z,) * 2, meets="airside")
+        FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why else (), retaining=(
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
           on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []),
+          between={s.key} if "between" in why else (),
+          shut=shapely.box(40.9, -1.0, 41.9, 21.0) if "ends at" in why else None,
           shapes=(s, *of["contact"], *(Shape("pad", 1, 5, (
               (90.0, 90.0), (190.0, 90.0), (190.0, 190.0), (90.0, 190.0)), (FIELD,) * 4),) * (
                   "a yard" in why)), placed=(), bridges=(), moving=lambda: (1,))
@@ -1119,7 +1123,7 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), on_road=lambda *_s: False, retaining=tuple(
+    g = N(added={3}, roads=(), outlines=(), on_road=lambda *_s: False, shut=None, between=(), retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),
           bridges=(), moving=lambda: (1,))

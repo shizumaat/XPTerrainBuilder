@@ -9,8 +9,8 @@ import pytest
 import shapely
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import (
+    among,
     on_roads,
-    trenched,
     undersides_of,
     ways_off,
     with_pads,
@@ -385,8 +385,8 @@ def test_a_pad_between_his_ramp_and_his_level_runs_from_one_to_the_other(sunk, e
     assert got == pytest.approx(want, abs=0.02)
 
 
-def _trench(tmp_path, *shapes, ways=(), more=()):
-    """A trench along x between two walls 60 m apart, 6 m deep in ground at 106;
+def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
+    """A trench along x between two walls 60 m apart, 6 m deep in a ``survey`` at 106;
     the pads of ours in it are 10 m wide, along its middle."""
     from types import SimpleNamespace as N
 
@@ -407,10 +407,10 @@ def _trench(tmp_path, *shapes, ways=(), more=()):
                                  for k, (n, e, no) in enumerate(rows)))
     ways = tuple(OsmWay(-k, "airport_small_roads", pts, False, tags)
                  for k, (pts, tags) in enumerate(ways, start=1))
-    dem = N(z_many=lambda x, y: np.full(np.shape(x), 106.0))
+    dem = N(z_many=lambda x, y: np.full(np.shape(x), survey))
     models = Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
     law = Law.for_airport("TEST")
-    ground, line = trenched(on_roads(ground, ways, dem, law), models, law)
+    ground, line = among(on_roads(ground, ways, dem, law), models, dem, law)
     return ground, ways_off(ground, ways), line
 
 
@@ -458,17 +458,36 @@ def test_a_mapped_road_over_the_wall_of_a_trench_takes_nothing_from_it(tmp_path)
 
 
 def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_trench(tmp_path):
-    """What he drew is never floor of ours; a pad no low road runs on, or one
-    at the survey, has no trench round it."""
+    """What he drew is never floor of ours; a level less than a storey off the survey
+    has none round it (KMRY's terminal), and a mapped road says nothing of it."""
     ramp = Shape("floor", 1, 2, ((0.0, 10.0), (50.0, 10.0), (50.0, 20.0), (0.0, 20.0)),
                  (100.0, 106.0, 106.0, 100.0), cls="ramp", author_shape=2)
     g, _ways, line = _trench(tmp_path, ramp, ways=[ALONG])
     ours = shapely.union_all([s.polygon for s in g.ground() if s.n != 2])
     assert line and ours.intersection(ramp.polygon).area < 1.0
     assert next(s for s in g.ground() if s.n == 2) == ramp
-    for none in ([], [(ALONG[0], {"highway": "service", "layer": "1", "bridge": "yes"})]):
-        g, _ways, line = _trench(tmp_path, ways=none)
-        assert not line and not g.roads and len(g.ground()) == 1
+    whole = _trench(tmp_path, ways=[ALONG])[0].ground()
+    for survey, ways in ((106.0, ()), (102.0, [ALONG]), (98.0, [ALONG])):
+        g, _ways, line = _trench(tmp_path, ways=ways, survey=survey)
+        assert not g.roads and bool(line) == bool(g.levels) == (survey == 106.0)
+        assert [s.pts for s in g.ground()] == [s.pts for s in whole][:None if line else 1]
+
+
+def test_the_ground_among_the_objects_of_a_complex_is_at_their_level(tmp_path):
+    """KPHX 24th Street: his lots 8 m over the survey, the aisles and the street between
+    them on it, a wall round every row of cars.  What lies among them is at their level
+    and the mapped roads end there; a lot out of sight of them stays alone."""
+    lots = [Shape("pad", 1, k, ((x, -20.0), (x + 10.0, -20.0), (x + 10.0, 20.0), (x, 20.0)),
+                  (100.0,) * 4, cls="level pad", author_shape=k)
+            for k, x in ((2, 120.0), (3, 145.0), (4, 170.0), (5, 300.0))]
+    street = (((160.0, -200.0), (160.0, 200.0)), {"highway": "secondary"})
+    g, ways, _line = _trench(tmp_path, *lots, ways=[street], survey=92.0)
+    new = shapely.union_all([s.polygon for s in g.ground() if s.n > 5])
+    assert not g.roads and {2, 3, 4} < g.levels
+    assert shapely.union_all([new, lots[1].polygon]).buffer(0.6).covers(
+        shapely.box(130.0, -19.0, 170.0, 19.0))
+    assert not new.intersects(shapely.box(190.0, -200.0, 299.0, 200.0))
+    assert sorted(round(shapely.LineString(w.points).length) for w in ways) == [181, 181]
 
 
 @pytest.mark.parametrize("foot, held", [(0.0, True), (1.9, True), (2.1, False)])

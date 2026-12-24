@@ -553,7 +553,9 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     ours (``Ground.added``) a storey off the pavement, another floor of the
     building (the solve's own test, ``constraints/object_floor._kept_airside``;
     nearer, one surface: the pavement's), or behind a wall model of his
-    (``Ground.retaining``) ``shell_rim_ground_m`` off any ground; and of a level of
+    (``Ground.retaining``), a wall a trench ends at (``Ground.shut``: no road comes
+    in there) or along a ramp of his between walls (``Ground.between``)
+    ``shell_rim_ground_m`` off any ground; and of a level of
     his that a road or a lot runs beside a storey down (:func:`lies_over`;
     MEASURED KPHX 33.43500,-112.03300: a station's slab 6.4 m over the street
     pulled five roads up to it).  With no
@@ -581,7 +583,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     tree = shapely.STRtree([ln for _w, ln in ways])
     down = shapely.STRtree([ln.buffer(half, cap_style="flat")
                             for ln, half in low_roads(airport.osm_ways, law)])
-    stood = unary_union([w.poly.buffer(_SAME_M) for w in g.retaining])
+    ends_at = unary_union([] if g.shut is None else [g.shut.buffer(band)])
+    stood = unary_union([ends_at, *(w.poly.buffer(_SAME_M) for w in g.retaining)])
     rim_m = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     past_m = float(law.tables.emit.design.bank_min_width_m)
     turn = np.arange(8) * np.pi / 4.0
@@ -638,12 +641,13 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         street_edge, over = ((shapely.LineString(), rise) if low or s.n in g.added
                              else facing(s, p, foot(s, p), kept[s.structure]))
         # (behind a wall model: any ground, and no storey asked)
-        behind = p.boundary.intersection(stood)
+        behind = p.boundary if s.key in g.between and low else p.boundary.intersection(stood)
         ends = unary_union([edge, behind, street_edge])
         gaps = [(mapped_level(ways[j][0].tags, law) > 0, ways[j][1].intersection(ends).buffer(
             ribbon_half_width_m(ways[j][0].tags, law) + band))
             for j in tree.query(ends, predicate="intersects")]
-        open_ = unary_union([q for over_it, q in gaps if not (low and over_it)])
+        open_ = fixed_difference(unary_union(
+            [q for over_it, q in gaps if not (low and over_it)]), ends_at)
         # (of a lot a taxiway comes down on, the sides alone)
         runs = [(q, dz) for at, off in (
                     (behind, rim_m), (edge.difference(behind), storey_m(law)))

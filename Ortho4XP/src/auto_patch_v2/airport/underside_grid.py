@@ -656,8 +656,10 @@ def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
     along the outer edge of them all, down or up, at most of it.  Nearer the survey the
     ground between his objects is graded to them as any other (MEASURED KMRY: every
     level of its terminal; KPHX: the trench 5 m down, 24th Street's lots 8 m up, the
-    piers on the apron's own level between)."""
-    flat = [s for s in ground.ground() if max(s.z) - min(s.z) <= ON_LEVEL_M]
+    piers on the apron's own level between).  A cut of his is room for a model, no
+    level: it stays as he drew it (MEASURED KMRY 36.582331,-121.832847: two under the
+    terraces of a hillside, 25 m down)."""
+    flat = [s for s in ground.ground() if s.cls != "cut" and max(s.z) - min(s.z) <= ON_LEVEL_M]
     tree = shapely.STRtree([s.polygon for s in flat])
     a, b = tree.query(tree.geometries, predicate="dwithin", distance=_far(law))
     z, of = (np.array(q) for q in zip(*((np.mean(s.z), s.structure) for s in flat),
@@ -686,22 +688,17 @@ def _far(law) -> float:
 def ways_off(ground: Ground, osm_ways) -> tuple:
     """INSIDE A COMPLEX THE OBJECTS ALONE GIVE THE LEVELS (owner RULINGS 2026-12-24b): the
     ``osm_ways`` ended (``road_ways.off_ground``) at the levels a complex gives
-    (``Ground.levels``), what of his ground and our pads hangs together with one, and
-    his ramps between walls (``Ground.between``): his roads, ramps and cuts whole, his
-    other shapes under his standing objects.  In the margin round those, and away
-    from any such level, the street beside keeps the ground (``planar/author_pads``).
+    (``Ground.levels``), his ramps, roads and cuts that touch one, and his ramps
+    between walls (``Ground.between``).  Away from those the street beside, and the
+    one over his ground at the survey, keeps the ground (``planar/author_pads``).
     MEASURED KPHX: a kilometre of flat floor between the terminals' walls, seven
     mapped roads in it from 1.5 m under to 4.7 m over it."""
-    floors = shapely.union_all([s.polygon for s in ground.ground() if s.n in ground.levels])
-    slabs = shapely.union_all(list(ground.outlines or ()))
-    ramps = [s.polygon for s in ground.ground() if s.key in ground.between]
-    near = shapely.union_all([*(s.polygon for s in ground.ground()), floors]).buffer(0.5 * CELL_M)
-    parts = shapely.union_all([p for p in shapely.get_parts(near) if p.intersects(floors)])
-    shapely.prepare(parts)
-    return off_ground(osm_ways, shapely.union_all([floors, *ramps, *(
-        s.polygon if s.n in ground.added or ground.on_road(s)
-        else s.polygon.intersection(slabs) for s in ground.ground()
-        if parts.intersects(s.polygon))]), ground.shut)
+    here = ground.ground()
+    floors = shapely.union_all([s.polygon for s in here if s.n in ground.levels])
+    shapely.prepare(floors)
+    return off_ground(osm_ways, shapely.union_all([floors, *(
+        s.polygon for s in here if s.key in ground.between or s.n not in ground.added
+        and ground.on_road(s) and floors.dwithin(s.polygon, 0.5 * CELL_M))]), ground.shut)
 
 
 def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:

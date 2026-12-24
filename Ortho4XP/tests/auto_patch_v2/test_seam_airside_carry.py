@@ -63,8 +63,8 @@ def _law(carry: bool) -> Law:
 
 def _solved(law: Law):
     """The solved map: an apron of two cells meeting 20 m west of the line, a
-    car park against its north edge, another past open ground, a terminal across the line at its south
-    edge, a runway across the line 400 m south."""
+    car park against its north edge, another past open ground, a terminal
+    across the line at its south edge, a runway across the line 400 m south."""
     from auto_patch_v2.solve import Status, solve_design
     frame = Frame("ZZZZ", origin=(LAT0, L), identity_dp=11)
     ends = (RunwayEnd("09", (-900.0, -400.0), (LAT0, L), 0.0, 0.0, 340.0, "fixture"),

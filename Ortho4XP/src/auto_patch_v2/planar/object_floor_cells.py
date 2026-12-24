@@ -637,7 +637,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     apron between his ramp and a pad 1.8 m over it had no legal height."""
     out: list[list] = [[] for _ in plans]
     paved, street = beside
-    held = unary_union([paved, *(q for _s, _k, q in plans)])
+    held = areal_part(unary_union([paved, *(q for _s, _k, q in plans)]))
     if g.outlines is None or paved.is_empty and street.is_empty:
         return out
     kept = lies_over(airport, g)

@@ -90,7 +90,8 @@ class _Net(_t.NamedTuple):
     height, anchor (a contact, then an end of a bridge or his ground there), place,
     the metres of its anchor's line it speaks for, the shift the survey asks for
     there (nan: its structure's), and whether it may be off the pack's height:
-    an airside contact (2), the deck at a bridge's end (1: only where nothing
+    the edge of a pad of ours (3: it holds nothing, so no height it cannot meet moves
+    a runway), an airside contact (2), the deck at a bridge's end (1: only where nothing
     else can), his ground there (0: never); per route its point, its other point
     (``-1``: a runway's), its runway point and its law budget."""
 
@@ -140,8 +141,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
                   for p in [max(np.flatnonzero(net.n == n), key=lambda p: abs(off[p]))]],
         "corrected": tuple(
             (met[n].n, _along_it(met[n].line, net.xy[net.n == n], off[net.n == n]))
-            for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])
-            if met[n].meets == "airside"),
+            for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])),
         "as_delivered": kept, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
                    [round(float(v), 2) for v in sorted(z)],
@@ -168,7 +168,8 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     shape = {s.n: s for s in ground.of("contact")}
     still = _dc.replace(ref, authored_shift=dict.fromkeys(ground.moving(), 0.0))
     met = [(shape[int(a.end[1:])], dict(zip(a.stations, a.station_tops, strict=True)))
-           for a in anchors(still, law, {}, ("airside", "pad")) if a.object_id.startswith(AUTHORED_MARK)]
+           for a in anchors(still, law, {}, ("airside", "pad"))
+           if a.object_id.startswith(AUTHORED_MARK)]
     runway = sorted(level.keys() & g.nodes)
     z = np.array([level[v] for v in runway])
     at: dict[tuple[int, int], int] = {}                    # (anchor, vertex) -> its number
@@ -208,7 +209,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
             mine = off[(by == q) & np.isfinite(off)]
             pts[at[n, v]] = (s.structure, top[v], n, *ref.vertices[v].xy, len(
                 mine) * s.line.length / m, float(np.median(mine)) if len(
-                    mine) and s.structure not in aside else math.nan, 2)
+                    mine) and s.structure not in aside else math.nan, 2 + (s.meets == "pad"))
     routed, k = len({n for n, _v in at}), len(met)
     for e, s, z_e, z_s in ground.at_ends:
         rows[len(pts), len(pts) + 1, -1] = float(law.tables.structures.bridge.deck_flush_m)
@@ -352,7 +353,9 @@ class _Heights:
         bridge.  By the anchors, a long one as a short one: which of two is off is
         not told here.  Its metres at the worst point, its columns."""
         net, give = self.net, self.give(1)
-        self.within(net.b, [give], on=~self.inner | self.one | (net.may[net.i] == 1))
+        holds = net.may < 3
+        self.within(net.b, [give], on=(~self.inner | self.one | (net.may[net.i] == 1))
+                    & holds[net.i] & (~self.inner | holds[net.j]))
         share = np.broadcast_to(1.0 / np.bincount(net.n)[net.n], give.shape)
         _total, x = self.lp.least(give[give >= 0], share[give >= 0])
         return float(x[give[give >= 0]].max(initial=0.0)), give

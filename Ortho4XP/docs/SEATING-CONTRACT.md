@@ -25,7 +25,7 @@ The anchors are the edges of every model that touches the airside: walls, bridge
 - It always can fit. A point that can't be reached means one of the anchors is wrong: find it and correct it. Never drop it or put a wall there. (Dec 23)
 - Choosing the level of a complex: first one that leaves the thresholds alone, then one that is legal, then the one nearest the real ground. (Dec 20, 22, 23)
 - Thresholds move last and by the least amount, at every airport, and each move is named in the log. (Dec 20, 21, 23)
-- Tile edges come before everything else. (Nov 3) Except where a structure's lower level runs on across the edge: its cut, its floors and pads, and a road at that level on both sides cross at their own level, and both tiles take the same points and heights. Everywhere else the edge stays on the survey. (Dec 11, 23)
+- Tile edges come before everything else. (Nov 3) Except where a structure's own level runs on across the edge: its cut, its floors and pads, and a road or lot it holds at one level on both sides cross at their own level, and both tiles take the same points and heights. Everywhere else the edge stays on the survey. (Dec 11, 23)
 
 ### Buildings and pads
 

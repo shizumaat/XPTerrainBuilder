@@ -196,7 +196,10 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     under = [_below(e, _LAP_M, thick) for e in g.bridge_ends]
     free = unary_union([_between(g.bridge_ends, thick), *(
         s.polygon.buffer(_SAME_M) for s in g.shapes if s.n in g.added - was)])
-    at = {"airside": paved.difference(unary_union([own, runway, *under])).intersection(near),
+    # (a pad of ours under his models has its edge where our reading ends it, past
+    # his objects: there it meets the pavement)
+    open_ = paved.difference(unary_union([own, runway, *under]))
+    at = {"airside": open_.intersection(near), "pad": open_,
           "road": roads.difference(unary_union([own, paved]))}
     # a wall stands only where his ground does, and never across a road (one
     # beside it is no crossing); what runs along it meets nothing of his
@@ -220,7 +223,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         shapely.prepare(edge)
         beside = edge.buffer(_SAME_M)
         for s in g.ground():
-            if not edge.intersects(s.polygon):
+            if meets != "road" and (meets == "pad") != (s.n in was) or \
+                    not edge.intersects(s.polygon):
                 continue
             for ln in line_parts(shapely.line_merge(unary_union(line_parts(
                     shapely.MultiPolygon(polygon_parts_with_area(g.own(s))).boundary
@@ -231,8 +235,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
                     n += 1
                     met.append(Shape("contact", s.structure, n, tuple(map(tuple, xy.tolist())),
                                      tuple(s.at(xy).tolist()),
-                                     meets="road" if s.n in was or g.on_road(s, xy)
-                                     else meets))
+                                     meets="road" if g.on_road(s, xy) else meets))
     far = {k: sum(s.line.length for s in met if s.meets == k) for k in at}
     notes.append(f"author_ground_at_objects: {own.area:.0f} m2 of his ground; "
                  f"{far['airside']:.0f} m of contact with aircraft pavement, "

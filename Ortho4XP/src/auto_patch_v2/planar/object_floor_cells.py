@@ -530,10 +530,12 @@ def low_roads(airport, law) -> list:
 
 def lies_over(airport, g) -> dict[int, float]:
     """How far the survey lies over his heights at the contacts with the airside,
-    per structure that has one: what its shift will be near."""
+    per structure that has one, the edges of our pads under its models with them:
+    what its shift will be near."""
     off: dict[int, list] = {}
+    his = {c.structure for c in g.of("contact") if c.meets == "airside"}
     for c in g.of("contact"):
-        if c.meets == "airside":
+        if c.structure in his and c.meets != "road":
             off.setdefault(c.structure, []).extend(
                 airport.dem.z_many(*np.array(c.pts).T) - np.array(c.z))
     return {k: float(np.nanmedian(v)) for k, v in off.items()}
@@ -679,8 +681,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         here = p.buffer(near + band)
         roads = [q for i in down.query(here) for q in shapely.get_parts(
             down.geometries[i].intersection(here)) if not q.intersects(p)]
-        return unary_union([street, areal_part(unary_union(
-            [*roads, street.intersection(here)]).buffer(near).difference(held))])
+        return unary_union([street, areal_part(fixed_difference(unary_union(
+            [*roads, street.intersection(here)]).buffer(near), held))])
     left = []       # (what of a face's edge with the pavement has no wall yet)
 
     def wall(i, run, dz):

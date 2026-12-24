@@ -87,6 +87,22 @@ def test_a_taxiway_bridge_of_no_height_meets_the_ground_at_its_ends(tmp_path):
     assert at(100.0, True, 8.0) == ("fixed", 100.0)
 
 
+def test_a_taxiway_bridge_on_his_ground_is_of_it_at_his_level(tmp_path):
+    """KPHX's taxiway bridge at Terminal 4, 33.435740,-111.992612: its road lay on
+    his pad to the centimetre, and it was lifted 2.8 m off it to our survey at its
+    ends, a structure of its own.  It stands on his ground, in its group."""
+    def ends(_dsf, _rows, xy, size):
+        line = np.array([(xy[0], 5.0), (xy[0], 10.0)])
+        return [("left", line + (e, 0.0), np.full(2, 8.0), ()) for e in (-1.0, 61.0)
+                ] if size > 40.0 else []
+    got, lines, _t = world(tmp_path, [("deck", -1, 0, 0.0, False), ("hall", 60, 0, 100.0, True)],
+                           [(0, 0, 100.0)], ends=ends, deck=SPAN + HALL, hall=HALL)
+    deck, = (p for p in got.placed if p.name.startswith("deck"))
+    assert (deck.how, deck.z) == ("his level", 100.0)
+    assert {deck.group} == {s.structure for s in got.ground()}
+    assert not any("authored_bridge_on_its_own" in ln for ln in lines)
+
+
 def test_a_taxiway_bridge_is_a_group_of_its_own_with_what_rides_on_it(tmp_path):
     """Owner 2026-12-18T06:28Z (O1), RULINGS 2026-12-19a: a bridge with both ends
     on land stands by them, though it touches a hall and stands on his ground;

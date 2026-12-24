@@ -113,7 +113,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     from .runway_chord import with_runway_chord
     g = pm.authored_ground
     terrain, kept = _seated(g, law, airport)
-    aside = {k for k, *_more in kept} | {e.structure for e in g.bridge_ends}
+    aside = {k for k, *_more in kept} | g.bridges
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
     level = _profile(ref, law, airport)
@@ -140,7 +140,8 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
                   for p in [max(np.flatnonzero(net.n == n), key=lambda p: abs(off[p]))]],
         "corrected": tuple(
             (met[n].n, _along_it(met[n].line, net.xy[net.n == n], off[net.n == n]))
-            for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])),
+            for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])
+            if met[n].meets == "airside"),
         "as_delivered": kept, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
                    [round(float(v), 2) for v in sorted(z)],
@@ -167,7 +168,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     shape = {s.n: s for s in ground.of("contact")}
     still = _dc.replace(ref, authored_shift=dict.fromkeys(ground.moving(), 0.0))
     met = [(shape[int(a.end[1:])], dict(zip(a.stations, a.station_tops, strict=True)))
-           for a in anchors(still, law, {}) if a.object_id.startswith(AUTHORED_MARK)]
+           for a in anchors(still, law, {}, ("airside", "pad")) if a.object_id.startswith(AUTHORED_MARK)]
     runway = sorted(level.keys() & g.nodes)
     z = np.array([level[v] for v in runway])
     at: dict[tuple[int, int], int] = {}                    # (anchor, vertex) -> its number
@@ -240,7 +241,7 @@ def _beside(g: Ground) -> dict[int, int]:
     """Per bridge the structure of his ground that comes to its ends."""
     his = [s for s in g.ground() if s.n not in g.added]
     met = [(e.structure, s.structure, s.polygon.area) for e in g.bridge_ends for s in his
-           if s.structure != e.structure and e.line.dwithin(s.polygon, 2.0 * NEAR_M)]
+           if e.structure in g.bridges and e.line.dwithin(s.polygon, 2.0 * NEAR_M)]
     return {k: s for k, s, _m2 in sorted(met, key=lambda q: q[2])}
 
 
@@ -546,7 +547,7 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
             return True
         near = sure[int(tree.nearest(of[k]))]
         return abs(fit[k][0] - fit[near][0]) > storey_m(law)
-    found = g.unstated().keys() | {e.structure for e in g.bridge_ends}
+    found = g.unstated().keys() | g.bridges
     kept = [k for k, (m, spread) in fit.items() if abs(m - rest) > storey_m(law) and (
         k not in land or spread > agree) and k not in found and alone(k)]
     lost = {k for k, (_m, spread) in fit.items() if math.isinf(spread)}
@@ -594,7 +595,7 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
         lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
                  for s in shapes if (s.kind == "pad" or s.cls and s.kind == "floor")
                  and s.cls != "cut"]
-        met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets == "airside"]
+        met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets in ("airside", "pad")]
         if met:
             out[k] = read(met)
             continue
@@ -611,13 +612,8 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     for k, rows in feet.items():
         a = np.array(rows)
         out[k] = _middle(_dem(airport, a[:, 0], a[:, 1]) - a[:, 2])
-    land = {s.structure for s in g.ground() if s.n not in g.added}
-    ends: dict[int, list] = {}
-    for e in g.bridge_ends:
-        ends.setdefault(e.structure, []).append(e)
-    for k, own in ends.items():
-        if k not in land:
-            out[k] = _ends_terrain(own, law, airport)
+    for k in g.bridges:
+        out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], law, airport)
     return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
 
 
@@ -773,6 +769,8 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
         lat, lon = to_ll(x, y)
         return [round(float(lat), 6), round(float(lon), 6)]
     for c in g.of("contact"):
+        if c.meets == "pad":
+            continue
         on = [vs[int(k)] for k in tree.query(c.line, predicate="dwithin", distance=NEAR_M)]
         mid = c.line.interpolate(0.5, normalized=True)
         at = [f"{c.structure}.{c.n}", *ll(mid.x, mid.y)]

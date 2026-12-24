@@ -8,8 +8,9 @@ his heights, or a ramp, road or retaining wall of his joins two of them.
 Fences, flat sheets and loose small items join nothing; they ride with what
 carries them.  An unclear join binds.  A group keeps his relative heights and
 takes one shift (``constraints/authored_ground``).  A BRIDGE A TAXIWAY RUNS OVER
-is none of it: it stands by its own two ends, with what rides on it alone (owner
-2026-12-18T06:28Z (O1), RULINGS 2026-12-19a; :func:`_gather`).
+that he fixes at a height of its own, or that stands by its ends (4), is none of
+it: its own two ends hold it, with what rides on it alone (owner 2026-12-18T06:28Z
+(O1), RULINGS 2026-12-19a; :func:`_gather`); any other belongs to what it stands on.
 
 HIS HEIGHT of a model the pack places over the ground (an ``OBJECT`` or
 ``OBJECT_AGL`` row) is (1) his own ground at its origin, else (2) that of the
@@ -492,7 +493,10 @@ class _Heights:
     over from side to side (``ends`` of :func:`grouped`) further off the ground
     there than the survey leaves open (:data:`_COARSE_M`), the deck meets the
     ground at its ends: what he states near a bridge may be the floor of the
-    cut it spans (MEASURED KDFW: 8.7 m too high over two taxiways)."""
+    cut it spans (MEASURED KDFW: 8.7 m too high over two taxiways).  Not where it
+    comes down on his ground at his level: that ground and the bridge are one, and
+    the ends are ours to meet (MEASURED KPHX: a bridge whose road is his pad's level
+    to the centimetre was lifted 2.8 m off it, its deck off the terminal's)."""
 
     def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here,
                  kept: _t.Callable, ends: _t.Callable) -> None:
@@ -507,7 +511,7 @@ class _Heights:
             self.beside.setdefault(a, []).append(b)
             self.beside.setdefault(b, []).append(a)
         self.off = np.linspace(-_OFF_M, _OFF_M, 101)
-        self.said = self._stated(drawn)
+        self.said, self.his = self._stated(drawn), drawn.height
 
     def _feet(self, k: int) -> np.ndarray:
         """Where a model stands (its corners near its own zero, 200 at most)."""
@@ -600,15 +604,29 @@ class _Heights:
         for _turn in range(4):
             was = self.z.copy()
             for of, s in sorted(rest, key=lambda q: -len(q[0])):
-                # (among those the survey leaves open)
-                z, at = max((v + _JOINT * self._meets(of, h), h) for v, h in s
-                            if v > max(s)[0] - _COARSE_M)[1], ends[of[0]]
-                off = at is not None and abs(z - at) > _COARSE_M
+                # (among those the survey leaves open; a taxiway's bridge at the one
+                # under it, whatever leans on it: MEASURED KPHX, 2.8 m)
+                at = ends[of[0]]
+                z = max(s)[1] if at is not None else max(
+                    (v + _JOINT * self._meets(of, h), h) for v, h in s
+                    if v > max(s)[0] - _COARSE_M)[1]
+                off = at is not None and abs(z - at) > _COARSE_M and not self._down(of, z)
                 self.z[of] = at if off else z
                 how.update(dict.fromkeys(of, "its ends" if off else "his level"))
             if np.array_equal(was, self.z, equal_nan=True):
                 break
         return self.z, how, [q for q in fits if q[0] in how or q[1] in how], loops
+
+    def _down(self, of: list[int], z: float) -> bool:
+        """Whether the lowest parts of one of the models ``of``, their zero at
+        ``z``, come down on his ground (:data:`_STANDS_M`)."""
+        for k in of:
+            t = self.pack.tris(k, self.pack.parts[k])
+            t = t[t[:, :, 2].min(1) < self.pack.foot[k] + _STANDS_M]
+            over = z + t[:, :, 2].min(1) - self.his(t.mean(1)[:, :2])
+            if np.nanmin(over, initial=np.inf) < _STANDS_M:
+                return True
+        return False
 
     def _at_ends(self, of: list[int]) -> "float | None":
         """The zero of the models ``of`` at which the decks among them meet the
@@ -848,7 +866,9 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         stands[parts.owner[parts.joins]] = True
         spans = {int(k) for k in np.flatnonzero(found & solid & (pack.size >= _MATCH_M))
                  for d, r, _f, _lat, _lon, at in [pack.rows[k]]
-                 if ends(d, r, at, float(pack.size[k]))}
+                 # (one he placed over the ground, at his height: that carries it)
+                 if (pack.fixed[k] or how.get(int(k)) == "its ends") and ends(
+                     d, r, at, float(pack.size[k]))}
         stands[sorted(spans)] = True
         of, on = parts.owner, found[parts.owner]
         met = _ask(pool, pack, _touch_task, parts.near(on & parts.joins, _TOUCH_M), z,
@@ -1014,7 +1034,7 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     rides, else on his ground under it.  One that touches nothing and stands
     on ground (``stood``) is a group of its own; one in the air goes with the
     smallest part round its foot, else with his ground nearest to it.  A bridge
-    of ``spans`` (both its ends on land: no building holds it) joins no ground and
+    of ``spans`` (both its ends on land, at no height of what lies under it) joins no ground and
     nothing that stands on any: only what it alone carries goes with it."""
     n, own, isle = len(pack.rows), isles.own, isles.of
     one = list(range(n + len(isles)))

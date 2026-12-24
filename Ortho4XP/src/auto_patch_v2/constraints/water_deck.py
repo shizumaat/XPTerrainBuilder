@@ -50,14 +50,14 @@ def _runway_of(pm: PlanarMap, v: int) -> str:
                  if pm.faces[f].role in _RUNWAY), "")
 
 
-def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]]
-            ) -> tuple[DeckAnchor, ...]:
+def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]],
+            meets: tuple[str, ...] = ("airside",)) -> tuple[DeckAnchor, ...]:
     """One :class:`DeckAnchor` per landfall and per family on it (module
     doc): the runway's stations (``ridge``: runway id -> its ridge's
     vertices, the pinned one the ridge's own) and the others'."""
     lines = [(d.object_id, f"W{k}", fall.line, False) for d in
              getattr(pm, "water_decks", ()) or () for k, fall in enumerate(d.landfalls)]
-    lines += _contact_lines(pm)
+    lines += _contact_lines(pm, meets)
     if not lines:
         return ()
     air = rolled_on_roles(law) | set(_RUNWAY)
@@ -91,7 +91,7 @@ def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]]
     return tuple(out)
 
 
-def _contact_lines(pm: PlanarMap) -> list[tuple[str, str, tuple, bool]]:
+def _contact_lines(pm: PlanarMap, meets: tuple[str, ...]) -> list[tuple[str, str, tuple, bool]]:
     """``(structure, contact, line, True)`` per airside contact of the pack's
     authored ground, its line at its shifted heights; none before the shift
     is on the map."""
@@ -100,7 +100,7 @@ def _contact_lines(pm: PlanarMap) -> list[tuple[str, str, tuple, bool]]:
         return []
     return [(f"ag{s.structure}", f"C{s.n}", tuple(
         (x, y, z + shift[s.structure]) for (x, y), z in zip(s.pts, s.z, strict=True)), True)
-        for s in g.of("contact") if s.meets == "airside"]
+        for s in g.of("contact") if s.meets in meets]
 
 
 def _air_vertices(pm: PlanarMap, roles, off: str = "") -> tuple[list[int], np.ndarray]:

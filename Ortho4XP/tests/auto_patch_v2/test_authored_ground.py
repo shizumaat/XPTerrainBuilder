@@ -1645,10 +1645,10 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     field = N(pavements=(), startups=(N(xy=(20.0, 20.0)),), taxi_edges=(), taxi_nodes={},
               osm_ways=(), dem=Dem(), frame=N(transformers=lambda: (None, lambda *p: p)),
               authored_ground=g)
-    # (a pad of ours there holds nothing: its level is our reading, not his)
+    # (a pad of ours there says where the complex meets the apron, and holds nothing)
     ours = at_objects(N(**{**vars(field), "authored_ground": dataclasses.replace(
         g, added=frozenset(got))}), cells, law, []).of("contact")
-    assert ours and {s.meets for s in ours} == {"road"}
+    assert ours and {s.meets for s in ours} == {"pad"}
     g = at_objects(field, cells, law, [])
     met = shapely.union_all([s.line for s in g.of("contact") if s.meets == "airside"])
     assert met.length == pytest.approx(4 * 30.0 + 2 * np.pi * 5.0, rel=0.02)

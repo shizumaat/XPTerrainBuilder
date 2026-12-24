@@ -52,6 +52,7 @@ from shapely.strtree import STRtree
 from ..airport.deck_signature import is_bridge_way
 from ..geom.carve_profile import PathFrame, floor_profile, smoothed
 from ..geom.exact import hypot
+from ..geom.fixed_overlay import canonical_union, fixed_difference
 from ..geom.parts import densified_parts, polygon_parts_with_area
 from ..model.deck_bank import bank_past_m, deck_bank_slope
 from ..model.deck_carve import CARVE_REF, CarvePath, DeckCarve, floor_band
@@ -843,15 +844,16 @@ def deck_carve(classification, decks, airport, law, tunnels=()
     for c in classification.cells:
         p = Polygon(c.ring, c.holes) if len(c.ring) >= 3 else Polygon()
         polys.append(p if p.is_valid else p.buffer(0.0))
-    kept = unary_union([p for c, p in zip(classification.cells, polys, strict=True)
-                        if _untouched(c, law) and not p.is_empty])
+    # (on the overlay grid: 57,665 points of KPHX's kept cells made an invalid union)
+    kept = canonical_union([p for c, p in zip(classification.cells, polys, strict=True)
+                            if _untouched(c, law) and not p.is_empty])
     spacing = float(law.tables.emit.identity.min_distinct_spacing_m)
     taken = kept
     new: list = []
     for oid, part, geom in regions:
         if geom is None or geom.is_empty:
             continue
-        free = geom.difference(taken)
+        free = fixed_difference(geom, taken)
         for k, q in enumerate(d for g in polygon_parts_with_area(free)
                               if g.area > 0.5 and not is_hairline(g, max(spacing, _HAIR_M))
                               for d in densified_parts(g, NODE_M)):

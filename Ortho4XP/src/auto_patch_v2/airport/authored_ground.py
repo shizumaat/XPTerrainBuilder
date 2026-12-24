@@ -833,9 +833,9 @@ def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.nda
 def _landed(got: list, zero: float, drawn: Ground, dem, law) -> list:
     """Those of the ends ``got`` (:func:`road_ends`) of one deck, its model's zero at
     ``zero``, that come down to the ground: on his (``drawn``) at the deck's height,
-    or, where he drew none, as far off the survey as one that does.  Two or more, else
-    none: a viaduct's end in the air is no end (MEASURED KDFW: 39 of the terminals'
-    roads, 5 to 8 m up)."""
+    or, where he drew none, as far off the survey as one that does.  On both
+    sides of its middle, else none: a viaduct's end in the air is no end (MEASURED
+    KDFW: 39 of the terminals' roads, 5 to 8 m up)."""
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     his = [drawn.height(xy) - zero - z for _low, xy, z, _ring in got]
     his = [float(np.nanmedian(h)) if np.isfinite(h).mean() > 0.5 else math.nan for h in his]
@@ -843,7 +843,9 @@ def _landed(got: list, zero: float, drawn: Ground, dem, law) -> list:
     on = [z for h, z in zip(his, ours, strict=True) if abs(h) <= level]
     out = [e for e, h, z in zip(got, his, ours, strict=True) if abs(h) <= level or (
         math.isnan(h) and min((abs(z - q) for q in on), default=math.inf) <= level)]
-    return out if len(out) > 1 else []
+    off = [xy.mean(0) - shapely.get_coordinates(shapely.Polygon(ring).centroid)[0]
+           for _low, xy, _z, ring in out]
+    return out if any(a @ b < 0.0 for a in off for b in off) else []
 
 
 def landed(ends: _t.Callable, drawn: Ground, dem, law) -> _t.Callable:

@@ -2228,7 +2228,9 @@ def test_the_ends_of_a_road_bridge_are_those_on_the_ground():
     from auto_patch_v2.geom.authored_ground import Ground
     from auto_patch_v2.law import Law
     law, z = Law.for_airport(ICAO), np.full(2, 7.0)
-    got = [("left", np.array([(x, 0.0), (x, 5.0)]), z, ()) for x in (0.0, 60.0)]
+    ring = ((0.0, 0.0), (60.0, 0.0), (60.0, 5.0), (0.0, 5.0))
+    got = [(low, np.array([(x, 0.0), (x, 5.0)]), z, ring)
+           for low, x in (("right", 0.0), ("left", 60.0))]
 
     class Drawn(Ground):
         def height(self, xy):
@@ -2241,6 +2243,8 @@ def test_the_ends_of_a_road_bridge_are_those_on_the_ground():
             np.asarray(x) < 30.0, 9.0, far)})()
         return len(AG._landed(got, 100.0, g, dem, law))
     assert (on(107.1, 9.2), on(107.1, 3.0), on(101.0, 9.2)) == (2, 0, 0)
+    got[1] = ("left", np.array([(2.0, 0.0), (2.0, 5.0)]), z, ring)
+    assert on(107.1, 9.2) == 0      # (one end drawn as two lines: KDFW's Bridge_50)
 
 
 

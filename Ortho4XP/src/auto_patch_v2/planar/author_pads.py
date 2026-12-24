@@ -277,7 +277,7 @@ def _between(ends, off: float):
     out = []
     for a, b in itertools.combinations(ends, 2):
         way = shapely.shortest_line(a.line, b.line)
-        if way.length < 2.0 * _LAP_M and outward(a) @ outward(b) > SQUARE:
+        if way.length < 2.0 * _LAP_M and outward(a.pts, a.low) @ outward(b.pts, b.low) > SQUARE:
             behind = unary_union([_below(e, -_LAP_M, way.length + off) for e in (a, b)])
             out += [way.buffer(off, cap_style="square").intersection(behind),
                     way.buffer(_LAP_M, cap_style="flat").intersection(behind)]

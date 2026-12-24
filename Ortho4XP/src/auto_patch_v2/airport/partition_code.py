@@ -238,6 +238,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.geom.deg_metres",
     "auto_patch_v2.geom.diameter",
     "auto_patch_v2.geom.dsf_cell",
+    "auto_patch_v2.geom.exact",
     "auto_patch_v2.geom.foot_planes",
     "auto_patch_v2.geom.line_walk",
     "auto_patch_v2.geom.lowest_face",

@@ -45,6 +45,9 @@ owner's words if he retires it.
 | KMRY perimeter road at the runway 10R end | 36.591776, -121.855753; 36.591758, -121.855686 | The road lies at the author's level across its width: the 1.6 m wide "Apron" page along it is part of the road (was 1.9 m over it, creased) | C9 | lane lkmry |
 | KMRY ramp south-east of the terminal | 36.586379, -121.847193 | The foot of his ramp comes down to the apron and is back at his level within a road's grade (was 1.55 m over the apron) | C3 | lane lkmry |
 | KMRY apron south of the general aviation hangars | 36.58789, -121.83838 | Within 0.5 m of the survey (68.75 against 69.25) | C4 | lane lkmry |
+| KPHX exit ramp of the road bridge beside the east taxiway bridge, north side | 33.43634, -111.99140 | The ground runs from the service road (343 to 345 m) up to the ramp's curved wall, no pit: 344 to 345 m a metre off it (stood at 340.5 to 342) | C4 | lane lrough |
+| KPHX bank between his ramp and Terminal 3's east service lane | 33.43490, -112.00625 | One bank, no teeth: no face of ours under the train's beams, which clear the ground | C4 | lane lrough |
+| KPHX his ramp beside the taxiway, west of that bank | 33.43483, -112.00752 | The taxiway's bank does not lie over his ramp (drawn at 342.3 m, the ground at 342.0 from 2 m off its edge) | C4 | lane lrough |
 
 Rows marked "approx." need their exact site from the lane that owns them;
 the lane updates the row.

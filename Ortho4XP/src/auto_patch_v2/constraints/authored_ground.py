@@ -756,7 +756,7 @@ def _lying(pm: PlanarMap, g: Ground, of, z, law: Law, to_ll, dem) -> list[dict]:
     (``n``), its own and its riders' in ``models``, the ``moves_mm`` of its cells, and
     per cell ``[lat, lon, metres it stands off that height]``
     (``cells``).  One that stands within ``split_tol_m`` of it everywhere by
-    its group's shift alone keeps that.  A track between two structures
+    its group's shift alone keeps that.  A track between structures
     (:meth:`Bend.between`) follows no ground: ``ends``, each ``[lat, lon, its
     shift]``, and the ``grade`` it takes between them."""
     tol = float(law.tables.structures.placement.split_tol_m)

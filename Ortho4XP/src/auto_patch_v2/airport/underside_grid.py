@@ -417,8 +417,8 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
 
 
 def _held(ground: Ground, a: Area) -> int:
-    """The structure the ground of ``a`` moves with: under a track between two
-    grounds of his (:attr:`Bend.ends`) the one it is held to at its nearer end
+    """The structure the ground of ``a`` moves with: under a track between
+    grounds of his (:attr:`Bend.ends`) the one that holds it nearest
     (MEASURED KPHX 33.435702,-112.024280: the pad under the west end of 1 km of
     track, in the terminals' structure, stood 7 m over the trench it runs into)."""
     at = a.stands.representative_point()

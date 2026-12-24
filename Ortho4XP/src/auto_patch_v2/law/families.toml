@@ -606,16 +606,17 @@ solver    = "construction"
 cockpit   = "step"
 
 # issue #97 M1 THE CUT-BACK STRIP (scout road97, sw0929b_HECA route19:
-# +0.81 m over 0.96 m for 165 m, priced by nothing).  REPORT-ONLY: the
-# strip's intended terrace is the owner's Q-97 (#58); the reading line is
+# +0.81 m over 0.96 m for 165 m).  REPORT-ONLY; the reading line is
 # `groundside_ramps`' own `terrace.groundside_ramp_max` across the same
-# stand-off horizon, and no solve row is minted.
+# stand-off horizon.  The solve row is owner RULINGS 2026-12-23i's
+# (`constraints/road_ramp.strip_to_road_rewrite`): a taxiway's strip rises
+# to the higher road beside it.
 [groundside_cutback]
 measures  = "the terrace across the stand-off strip a zone band (or a non-apron aircraft-pavement face) is cut back from a groundside road by: a road ring vertex paired with the NEAREST zone/airside vertex within the stand-off horizon (groundside_cutback_m + weld_spacing_m + snap margin, the horizon groundside_ramps reads), not welded; a row is a pair steeper than terrace.groundside_ramp_max, de_m the step, distance_m the strip width"
 parameter = "zones.adjacent_ground.groundside_cutback_m"
 roles     = ["groundside"]
 pairs     = "within"
-ruling    = "issue #97 M1 (report-only pending Q-97 on #58); owner RULINGS 2026-10-19l (#988): the census exempts declared wall terraces"
+ruling    = "issue #97 M1 (report-only); owner RULINGS 2026-10-19l (#988): the census exempts declared wall terraces"
 solver    = "diagnostic"
 cockpit   = "terrace"
 

@@ -57,7 +57,7 @@ from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_
 from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..law.tables import is_rigid_role, road_terrain_cap, role_side, storey_m
 from ..model.planar import ROAD_ROLES
-from ..model.road_clearance import design_clearance_m, ribbon_half_width_m
+from ..model.road_clearance import ribbon_half_width_m
 from ..model.stage_one import deriving
 from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_ROAD
 from .bank_cut import bank_width
@@ -322,17 +322,22 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     the open terrain): the default road, one face per surface, the lowest first
     where two lie over each other, joined to the mapped roads, the paving and his
     own ground beside it.  His surface is a CEILING, there and on every road of
-    ours under it (``constraints/object_floor``), never a height.  A surface
-    with room for a road under it (``road_clearance.design_clearance_m``) is a
-    bridge over our ground and leaves it alone.  Aircraft pavement, a runway and
+    ours under it (``constraints/object_floor``), never a height.  Where the
+    ground passes under his surface it is left alone (owner: the ground under a
+    bridge is the real ground, cut where the deck needs it, never raised): only
+    the part of a surface that meets the ground (``Shape.into_ground``) has a face,
+    its edge the line where the two meet.  MEASURED KPHX 33.432635,-111.978092:
+    a face under the whole of a bridge 7.5 m up, on the survey inside the
+    bridge's outline and 1.6 m over it a metre outside.  Aircraft pavement, a runway and
     its strip are never cut nor lowered (counted); beside them and beside a
     building pad, each locked at its own height, a band is left open: the wall."""
     cells, polys, runway = standing
-    limits = g.limits(airport.dem, design_clearance_m({}, law))
+    limits = [(s, q) for s in g.limits()
+              if (q := areal_part(s.into_ground(airport.dem))).area > 0.0]
     if not limits:
         return [], shapely.Polygon(), []
     taken = areal_part(taken)               # (an overlay may leave a line in it)
-    drawn = fixed_difference(unary_union([s.polygon for s in limits]), taken)
+    drawn = fixed_difference(unary_union([q for _s, q in limits]), taken)
     airside = unary_union([runway, *aircraft_pavement(airport, cells, law, taken)[0], *(
         b for r in airport.runways if (b := strip_band(r, law)) is not None)])
     if (lost := drawn.intersection(airside)).area > 0.0:
@@ -352,13 +357,13 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
                                 .buffer(thin, join_style="mitre", mitre_limit=2.0)))
     road = load_rules().groundside.unclassified_role
     floors, new = [], []
-    pieces, plans = _parts(ground), [s.polygon for s in limits]
+    pieces, plans = _parts(ground), [q for _s, q in limits]
     on, over = shapely.STRtree(pieces), shapely.STRtree(plans)
-    for i, s in enumerate(limits):
+    for i, (s, plan) in enumerate(limits):
         fid = f"{FLOOR_REF}{AUTHORED_MARK}{_NO_STRUCTURE}.{s.n}"
-        lower = [plans[j] for j in over.query(s.polygon, predicate="intersects") if j < i]
-        parts = _parts(unary_union([c for j in on.query(s.polygon, predicate="intersects")
-                                    for c in _parts(pieces[j].intersection(s.polygon))])
+        lower = [plans[j] for j in over.query(plan, predicate="intersects") if j < i]
+        parts = _parts(unary_union([c for j in on.query(plan, predicate="intersects")
+                                    for c in _parts(pieces[j].intersection(plan))])
                        .difference(unary_union(lower)))
         if not parts:
             continue

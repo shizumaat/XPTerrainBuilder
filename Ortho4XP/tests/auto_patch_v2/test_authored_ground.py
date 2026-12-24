@@ -346,7 +346,7 @@ def _apt(more: str) -> str:
                         1)
 
 
-def _shift(k, a, w, t, rows, z, ground, g=None):
+def _shift(k, a, w, t, rows, z, ground, g=None, may=2):
     """The shift program's answer for contacts of structures ``k`` at heights ``a``,
     ``w`` metres long, that the survey asks to move ``t``; per route its contact, its
     other one (``-1``: the runway's point of that number) and its budget."""
@@ -354,7 +354,7 @@ def _shift(k, a, w, t, rows, z, ground, g=None):
     from auto_patch_v2.geom.authored_ground import Ground
     n, (i, j, r, b) = len(k), zip(*rows, strict=True)
     return _lean(_Net(np.array(k), np.array(a, float), np.arange(n), np.zeros((n, 2)),
-                      np.array(w, float), np.array(t, float), np.full(n, 2), np.array(i),
+                      np.array(w, float), np.array(t, float), np.broadcast_to(may, n), np.array(i),
                       np.array(j), np.array(r), np.array(b, float)),
                  np.array(z, float), ground, g or Ground("", "", "", (), {}))
 
@@ -386,6 +386,22 @@ def test_the_anchor_farther_from_the_survey_is_the_wrong_one(two, long):
     assert of == pytest.approx({1: 0.0, 2: 0.0} if two else {1: 0.0}, abs=1e-3)
     assert off[:2] == pytest.approx([0.0, -0.4], abs=1e-3)
     assert slack == pytest.approx(0.0 if two else 0.4, abs=1e-5)
+
+
+def test_our_pads_choose_the_shift_and_move_no_runway():
+    """KPHX's Terminal 4, 33.437402,-111.994314: its piers meet the apron along pads
+    of ours alone, 2.7 m under the survey.  By their length they lift the complex
+    his own short contact is of; the height no runway lets one have is its own
+    miss, none of the law's (that would move a threshold)."""
+    from auto_patch_v2.geom.authored_ground import Ground
+
+    def got(may):
+        return _shift([1, 1, 1], [100.0] * 3, [40.0, 300.0, 20.0], [0.0, 2.7, 2.7],
+                      [(0, -1, 0, 9.0), (1, -1, 0, 9.0), (2, -1, 0, 0.5)], [100.0], {1: 0.0},
+                      Ground("", "", "", (), {}, outlines=()), may)
+    of, slack, _share, off = got([2, 3, 3])
+    assert of[1] == pytest.approx(2.7, abs=1e-3) and slack == pytest.approx(0.0, abs=1e-5)
+    assert off == pytest.approx([0.0, 0.0, -2.2], abs=1e-3)
 
 
 @pytest.mark.parametrize("budget, want", [(5.0, 0.3), (0.5, 1.0)])

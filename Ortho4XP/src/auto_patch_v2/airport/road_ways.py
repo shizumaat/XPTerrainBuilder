@@ -70,13 +70,15 @@ def low_roads(osm_ways, law: Law) -> list:
             if w.tags.get("highway") != "corridor" and mapped_level(w.tags, law) <= 0]
 
 
-def off_ground(osm_ways, plan) -> tuple:
+def off_ground(osm_ways, plan, shut=None) -> tuple:
     """``osm_ways`` with the mapped roads and railways ended at ``plan``, the
     ground whose level a building complex gives (owner RULINGS 2026-12-24b: a
     mapped road or rail there gives no height, no cut and no profile): each way
     is what of it lies outside and one station (``WAY_STEP_M``) more, which meets
-    the level there, so no later reader sees one inside.  A bridge and a bore
-    stay whole: neither lies on that ground."""
+    the level there, so no later reader sees one inside; through a wall (``shut``)
+    it does not come in, and takes nothing from the ground below (MEASURED KPHX
+    33.434733,-112.007094: the street up to a garage's bridge deck, over the wall of
+    the road under it).  A bridge and a bore stay whole: neither lies on that ground."""
     shapely.prepare(plan)
     out = []
     for w in osm_ways:
@@ -90,7 +92,8 @@ def off_ground(osm_ways, plan) -> tuple:
         inside = []
         for q in line_parts(ln.intersection(plan)):
             # (one station of it stays with the way at either end where that goes on)
-            a, b = (0.0 if shapely.dwithin(p, ends, _LEAST_M).any() else min(
+            a, b = (0.0 if shapely.dwithin(p, ends, _LEAST_M).any() or (
+                shut is not None and shapely.dwithin(p, shut, WAY_STEP_M)) else min(
                 WAY_STEP_M, 0.5 * q.length - _LEAST_M) for p in shapely.get_point(q, [0, -1]))
             inside.append(substring(q, max(0.0, a), q.length - max(0.0, b)))
         out += [_dc.replace(w, points=tuple(q.coords), closed=False) for q in line_parts(

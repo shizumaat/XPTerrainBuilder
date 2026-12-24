@@ -6,7 +6,6 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -1728,12 +1727,16 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     assert any(set(s.z) == {99.0} for s in g.of("contact"))
     # (his ramp under the apron is the apron's, his cut goes down through it: KPHX
     # 33.436280,-111.998000, a garage's ramp had no floor under 6 m of apron)
-    for cls, held in (("ramp", 0.0), ("cut", 240.0)):
+    # (and so does his ramp between two walls that no aircraft crosses: KPHX
+    # 33.434554,-112.006729, a stand on it says the pavement there is ours)
+    for cls, between, stand, held in (("ramp", (), 20.0, 0.0), ("cut", (), 20.0, 240.0),
+                                      ("ramp", (9,), 20.0, 240.0), ("ramp", (9,), 153.0, 0.0)):
         ramp = Shape("floor", 0, 3, tuple(shapely.box(20, 150, 60, 156).exterior.coords[:-1]),
-                     (93.0, 98.0, 98.0, 93.0), cls=cls)
-        q = at_objects(N(**{**vars(field), "authored_ground": dataclasses.replace(
-            g, shapes=(*g.shapes, ramp))}), cells, law, [])
-        assert q.own(ramp).area == pytest.approx(held, abs=1.0), cls
+                     (93.0, 98.0, 98.0, 93.0), cls=cls, author_shape=9)
+        q = at_objects(N(**{**vars(field), "startups": (N(xy=(30.0, stand)),),
+                            "authored_ground": dataclasses.replace(
+            g, shapes=(*g.shapes, ramp), between=frozenset(between))}), cells, law, [])
+        assert q.own(ramp).area == pytest.approx(held, abs=1.0), (cls, between, stand)
     plain = Ground("", "", "", (whole,), {})
     assert AG.at_standing_objects(plain, 5.0, 2.0) == (plain, "")
     assert at_objects(N(**{**vars(field), "authored_ground": plain}), cells, law, []) is plain
@@ -1779,11 +1782,6 @@ def test_each_shape_is_named_for_what_it_is():
     # a mapped road along it makes a short strip a road
     short = shapely.LineString([(500.0, 25.0), (560.0, 25.0)])
     assert named.classes(dem, [short], law)[16][0] == "sloped lot"       # (50 m wide)
-    links = {k["shape"]: k for k in named.links(law) if k["kind"] != "wall"}
-    assert (links[11]["low"], links[11]["high"]) == (12, 10)
-    assert (links[12]["low"], links[12]["high"]) == (13, 11)
-    # a ramp he built steeper than a road may be is never made steeper
-    assert links[11]["cap"] == pytest.approx(0.12) and links[12]["cap"] == pytest.approx(0.10)
     from auto_patch_v2.classify.rules import load_rules
     by, rules = law.tables.structures.building_pad, load_rules()
     assert (by.author_road_max_width_m, by.author_road_min_share, by.author_road_min_aspect) == (
@@ -1821,6 +1819,7 @@ def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, k
     """KPHX 33.434554,-112.006729, RULINGS 2026-12-24b: the garage rides on the
     ground, so the file outlines nothing at its ramp; its walls along most of
     the ramp's edge keep it; a wall along one side, two some way off, or none, do not."""
+    import dataclasses
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Ground, Shape
@@ -1835,9 +1834,9 @@ def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, k
     dump = "\n".join(["OBJECT_DEF wall.obj", *(
         f"OBJECT 0 0 {n} 0" for n in walls)])
     models = AG.Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
-    walled = AG.between_walls(ground, models, law)
-    assert walled == (frozenset({1}) if kept else frozenset())
-    got, _line = AG.at_standing_objects(ground, 5.0, 2.0, walled=walled)
+    between = AG.between_walls(ground, models, law)
+    assert between == (frozenset({1}) if kept else frozenset())
+    got, _line = AG.at_standing_objects(dataclasses.replace(ground, between=between), 5.0, 2.0)
     assert bool(got.ground()) == kept
 
 
@@ -1992,20 +1991,6 @@ def test_pavement_furniture_is_no_standing_object(tmp_path):
     assert AG.at_standing_objects(g, 5.0, 2.0)[0].outlines == (kerb, hut)
 
 
-@pytest.mark.parametrize("other,rise,is_low", [
-    (9.0, 3.0, False), (0.2, 3.0, True), (9.0, math.inf, True), (30.0, math.inf, False)])
-def test_a_model_of_kerbs_is_pavement_furniture_whole(other, rise, is_low):
-    """KMRY's kerbs, 36.5874,-121.8526: a railing 2.8 m high beside them and a
-    slab where he shaped no ground are part of them; a room or a hall is not."""
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
-    plan = ((-20, -20), (80, -20), (80, 30), (-20, 30))
-    g = Ground("", "", "", (Shape("pad", 0, 0, plan, (100.0,) * 4),), {}, outlines=tuple(
-        shapely.box(x, 0, x + 9, w) for x, w in ((0, 0.2), (20, 12.0), (40, other))),
-        outline_rows=(("a.dsf", (0, 1)), ("a.dsf", (2,)), ("a.dsf", (2,))))
-    assert AG.at_standing_objects(g, 5.0, 2.0, 1.0, [0.4, 0.4, rise], (), 2.0)[0].low == (
-        ("a.dsf", 0), ("a.dsf", 1), *((("a.dsf", 2),) if is_low else ()))
-
-
 def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan(tmp_path):
     """KMRY's brick walls, 36.5869,-121.8506: 4 m of our hill lay over their
     feet.  A wall at a height of its own is a standing object: his low level
@@ -2137,9 +2122,6 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         [6.4, 6.0, 6.02, 6.5]), np.array([(3.0, 0.0)]))
     assert z.tolist() == [6.0, 6.0, 6.02, 6.02]
     # (a deck little over his ground was taken for a kerb: it never follows it)
-    low = dataclasses.replace(g, lying=(N(frames=((0, ()),)),))
-    assert AG.bridged(low, models, way, law).lying == ()
-    assert AG.bridged(low, models, beside, law).lying == low.lying
 
     def cell(k, y0, y1):
         ring = ((-10, y0), (50, y0), (50, y1), (-10, y1))

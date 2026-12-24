@@ -397,3 +397,50 @@ def test_a_v2_report_becomes_a_store_record_and_is_read_back(tmp_path):
     body = inspect.getsource(check_build_time.run_one_airport_build)
     assert "auto_patch.pipeline import" not in body
     assert "build_airport.py" in body and "--no-ledger" in body
+
+
+# ---------------------------------------------------------------------------
+# slow_phases — a phase against the airport's own last builds
+# ---------------------------------------------------------------------------
+
+def _record(served=False, **phases):
+    return {"phase_seconds": phases, "stage_cache": {
+        "hit": ["classify"] if served else [], "miss": [] if served else ["classify"]}}
+
+
+def test_a_phase_far_over_its_last_builds_fails():
+    """KPHX, December 2026: 20 to 34 s, then 582 s (#2487)."""
+    earlier = [_record(load=s, solve=200.0) for s in (20.2, 26.5, 16.8, 33.8, 20.3)]
+    got = check_build_time.slow_phases("AAAA", _record(load=582.4, solve=209.0), earlier)
+    assert len(got) == 1 and got[0].startswith("FAIL phase time: AAAA load 582.4 s, 20.3 s")
+
+
+@pytest.mark.parametrize("load", [79.0, 41.0])
+def test_a_phase_inside_either_limit_is_no_failure(load):
+    """Over twice but not a minute more; not even twice."""
+    assert not check_build_time.slow_phases(
+        "AAAA", _record(load=load), [_record(load=20.0 if load == 79.0 else 25.0)])
+
+
+def test_a_phase_not_twice_as_long_is_no_failure():
+    assert not check_build_time.slow_phases("AAAA", _record(solve=390.0), [_record(solve=200.0)])
+
+
+def test_a_served_build_is_held_to_served_ones():
+    """The second tile ran a phase it had been served: the first tile's own
+    time does not excuse it, and the served one is no limit for a first."""
+    earlier = [_record(load=80.0), _record(served=True, load=5.0)]
+    assert check_build_time.slow_phases("AAAA", _record(served=True, load=85.0), earlier)
+    assert not check_build_time.slow_phases("AAAA", _record(load=85.0), earlier)
+
+
+def test_a_wait_for_another_build_is_no_phase():
+    assert not check_build_time.slow_phases(
+        "AAAA", _record(wait_flight=900.0), [_record(wait_flight=1.0)])
+
+
+def test_phases_reads_the_store(tmp_path, capsys):
+    (tmp_path / "AAAA.json").write_text(json.dumps(
+        [_record(load=20.0), _record(load=200.0)]), encoding="utf-8", newline="\n")
+    assert check_build_time.main(["--phases", "--airport-store", str(tmp_path)]) == 1
+    assert "AAAA load 200.0 s" in capsys.readouterr().out

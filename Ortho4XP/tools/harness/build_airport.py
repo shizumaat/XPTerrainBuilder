@@ -4622,6 +4622,13 @@ def build_patch_v2(icao: str, root: Path, out_dir: Path, tag: str,
               f"sidecar={'OK' if side.exists() else 'MISSING'}  "
               f"body_sha={body_sha256(osm)[:12]}  v2-verify rows="
               f"{sum(verify.values()) if verify else 'n/a'}")
+    # a phase far over what this airport's last builds took (#2487)
+    from auto_patch.engine_v2 import _stage_cache_answers
+    from check_build_time import DEFAULT_AIRPORT_STORE_DIRECTORY, load_store_records, slow_phases
+    for line in slow_phases(icao, {"phase_seconds": res.wall, "stage_cache":
+                                   _stage_cache_answers(res.report.get("cache"))},
+                            load_store_records(DEFAULT_AIRPORT_STORE_DIRECTORY, icao)):
+        prog.note(line)
     _off = ((res.report.get("solve") or {}).get("off_ground") or {})
     if _off.get("count"):
         # issue #623: a solved vertex outside the airport's ground envelope

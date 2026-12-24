@@ -29,7 +29,6 @@ from . import approach as _approach
 from . import apt_dat as _apt
 from . import authored_ground as _authored
 from . import authored_links as _links
-from . import underside_grid as _undersides
 from . import borrow as _borrow
 from . import cifp as _cifp
 from . import end_pins as _end_pins
@@ -39,6 +38,7 @@ from . import old_dem_fill as _old_dem_fill
 from . import runway_end_witness as _end_witness
 from . import runway_peers as _runway_peers
 from . import runway_refs as _refs
+from . import underside_grid as _undersides
 from . import dem as _dem
 from . import dsf as _dsf
 from .backup_state import pristine_dsf_path
@@ -324,9 +324,11 @@ def footprint_warning(rep: LoadReport) -> "str | None":
               "and their buildings get no pad")
 
 
-def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
-                     ) -> tuple[Airport, LoadReport]:
-    """``load`` plus the report of what was seen and not graded."""
+def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
+                     kept: _t.Callable | None = None) -> tuple[Airport, LoadReport]:
+    """``load`` plus the report of what was seen and not graded.  ``kept``: the
+    build's records of what is derived here (``pipeline/front_cache.LoadRecords``);
+    ``None``: derived afresh, nothing written."""
     icao = icao.upper()
     law = law or Law.for_airport(icao)
     rep = LoadReport()
@@ -839,54 +841,24 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     rep.dem_provenance = dict(dem.provenance)
 
     if ground is not None:
-        # what each of his shapes is, as he drew it (owner RULINGS 2026-12-22b),
-        # then his ground at his standing objects (2026-12-21d)
-        _pad = law.tables.structures.building_pad
-        models = _authored.Models(ground, sel.root, texts, to_xy)
+        # what each of his shapes is and what of it stands, moves together and
+        # needs a pad of ours (``authored_links.derived``): read once, kept as
+        # the record of a stage where the build keeps them (``kept``)
         ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
-        roads = _authored.road_ends(models, osm_ways, law)
-        drawn, over = _authored.stood_on(_authored.outlined(
-            _authored.named(ground, dem, osm_ways, law), models), models, dem, ways, law)
-        ground, held = _authored.at_standing_objects(
-            drawn, float(_pad.author_object_pad_m),
-            float(law.tables.structures.tunnel.object.wall_sample_m),
-            float(_pad.author_furniture_m),
-            _authored.outline_rises(drawn, models), osm_ways,
-            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m),
-            _authored.between_walls(drawn, models, law))
-        ground = _authored.walled(ground, drawn, dem, law)
-        linked: tuple[str, ...] = ()
-        if ground.outlines is not None:
-            # what of it belongs together moves together (2026-12-22b to 22f)
-            ground, linked = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law,
-                                            ends=_authored.deck_ends(models, ways, law),
-                                            roads=roads)
-        for line in filter(None, (over, held, _authored.shapes_line(ground, law), *linked)):
+
+        def derive(law_: _t.Any, dem_: _t.Any) -> tuple:
+            got, lines = _links.derived(
+                icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_)
+            got, trench = _undersides.trenched(
+                _undersides.on_roads(got, osm_ways, dem_, law_),
+                _authored.Models(got, sel.root, texts, to_xy), law_)
+            return got, (*lines, *filter(None, (trench,)))
+        ground, said = derive(law, dem) if kept is None else kept(
+            "authored_ground", sel, dem, lambda: _links.reads(
+                ground, sel.root, texts, frame, osm_ways, ways), derive)
+        for line in said:
             print(f"[authored-ground] {icao}: {line}")
-    if ground is not None and ground.outlines is not None:
-        # models he shaped no ground for: a pad of ours under them, and what
-        # our ground stays under there (owner RULINGS 2026-12-21c)
-        areas = _undersides.undersides_of(
-            sel.root, texts, ground, to_xy,
-            float(_pad.author_object_pad_m))
-        ground = _authored.bridged(_links.on_our_pads(
-            _undersides.with_pads(ground, areas, dem), dem, law), models, ways, law,
-            _authored.landed(roads, drawn, dem, law))
-        ground, trench = _undersides.trenched(
-            _undersides.on_roads(ground, osm_ways, dem, law), models, law)
-        if trench:
-            print(f"[authored-ground] {icao}: {trench}")
         osm_ways = _undersides.ways_off(ground, osm_ways)
-        at = [p for p in ground.pads if p["level"] is not None]
-        bad = [sum(p["own_shift"] for p in at),
-               sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),
-               sum(not p["contact"][2] <= p["level"] <= p["contact"][3] for p in at)]
-        print(f"[authored-ground] {icao}: {len(areas)} area(s) of models with no ground of the "
-              f"file; {len(at)} pad(s) at his ground beside them, {len(ground.pads) - len(at)} "
-              f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
-              f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
-              f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
-    if ground is not None:
         buildings = _authored.buildings(ground, buildings)
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     if any(e.size_source == "global" or e.kind == "taxiway" for e in apt.taxi_edges):

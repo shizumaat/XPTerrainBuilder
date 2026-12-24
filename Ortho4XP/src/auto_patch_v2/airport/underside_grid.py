@@ -16,6 +16,7 @@ import dataclasses as _dc
 import math
 import os
 import typing as _t
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import shapely
@@ -30,6 +31,7 @@ from ..law.tables import storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
+from .pool import map_files
 from .road_ways import low_roads, off_ground
 
 __all__ = ["Area", "on_roads", "trenched", "undersides_of", "ways_off", "with_pads"]
@@ -58,6 +60,8 @@ _FAR_M = 1.0
 _UP, _DOWN, _FOOT = 0, 1, 2
 #: the structure of a shape of ours no structure of the file moves
 _NONE = -1
+#: threads the plans of the map are drawn on (GEOS runs outside the lock)
+_PLAN_THREADS = 8
 
 
 class Area(_t.NamedTuple):
@@ -163,13 +167,18 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         there = mine[lab[i[mine], j[mine]] == k] if k <= n else mine[:0]
         foot = np.zeros(len(origins))
         np.minimum.at(foot, of[there], pts[there, 2])
-        out.append(Area(_plan(here, corner), origins[home == k], hung[home == k], tuple(
-            (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
+        # (its plans: masks yet, :func:`_plan`)
+        out.append(Area((here, corner), origins[home == k], hung[home == k], tuple(
+            (float(z[m].min()), (m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at, sunk=-float(foot[home == k].max(initial=-np.inf))
             if len(there) else 0.0, feet=_wall_feet(
                 pts[there], origins[of[there]], here, i[there] - box[0].start,
                 j[there] - box[1].start, corner) if k <= n else ()))
-    return tuple(out)
+    with ThreadPoolExecutor(_PLAN_THREADS) as pool:
+        plans = pool.map(lambda q: _plan(*q), [
+            q for a in out for q in (a.stands, *(m for _z, m in a.over))])
+        return tuple([a._replace(stands=next(plans), over=tuple(
+            [(z, next(plans)) for z, _m in a.over])) for a in out])
 
 
 def _wall_feet(p: np.ndarray, whose: np.ndarray, here: np.ndarray, i, j, corner):
@@ -210,9 +219,12 @@ def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:
     rows, cols = int(i.max()) + 3, int(j.max()) + 3
     key = (of.astype(np.int64) * rows + i + 1) * cols + j + 1
     drawn = np.unique(key[over])
+    cells, back = np.unique(key[under], return_inverse=True)
+    near = np.zeros(len(cells), bool)
     for a in (-1, 0, 1):
         for b in (-1, 0, 1):
-            at[under] |= np.isin(key[under] + a * cols + b, drawn)
+            near |= np.isin(cells + a * cols + b, drawn)
+    at[under] |= near[back.ravel()]
     return at
 
 
@@ -377,7 +389,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         level = round(a.level if a.level is not None else survey, 3)
         if not np.isfinite(level):
             continue
-        of = _held(ground, a) if a.level is not None else _NONE
+        of = a.structure if a.level is not None else _NONE
 
         def add(kind: str, q, h: "float | None", of: int = of, a: Area = a) -> list[int]:
             nonlocal n
@@ -417,19 +429,6 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     _clashes(new, pads)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=tuple(pads),
                        added=frozenset(s.n for s in new if s.kind == "pad" and s.z))
-
-
-def _held(ground: Ground, a: Area) -> int:
-    """The structure the ground of ``a`` moves with: under a track between
-    grounds of his (:attr:`Bend.ends`) the one that holds it nearest
-    (MEASURED KPHX 33.435702,-112.024280: the pad under the west end of 1 km of
-    track, in the terminals' structure, stood 7 m over the trench it runs into)."""
-    at = a.stands.representative_point()
-    for b in ground.lying:
-        if b.ends and b.structure == a.structure and shapely.dwithin(
-                a.stands, shapely.multipoints(b.at_xy), CELL_M):
-            return min(b.ends, key=lambda e: at.distance(shapely.Point(e[:2])))[2]
-    return a.structure
 
 
 def _to_feet(feet, xy: np.ndarray, z: tuple[float, ...]) -> tuple[float, ...]:
@@ -502,8 +501,7 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
     the origins, and each point's among them; and per origin the level its
     model moves at with a structure and which (``group``: his height of the
     model's zero and the structure, per row; nan: none)."""
-    models: dict[str, "np.ndarray | None"] = {}
-    pts, origins, held = [], [], []
+    rows = []
     for dsf, text in texts.items():
         lines = text.splitlines()
         defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
@@ -514,23 +512,27 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
             at = anchor_at(to_xy, float(t[3]), float(t[2]))
             if shapely.contains_xy(own, *at):
                 continue
-            if name not in models:
-                models[name] = _points(os.path.join(pack_root, *name.split("/")))
-            m = models[name]
-            if m is None:
-                continue
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
-            e, n = place(at, float(hdg), m[:, 0], m[:, 2])
-            pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3], m[:, 4] + over])
-            origins.append(tuple(at))
-            z, whose = group.get((dsf, _o), (np.nan, _NONE))
-            held.append((z - over, whose))
+            rows.append((name, at, float(hdg), over, group.get((dsf, _o), (np.nan, _NONE))))
+    files = sorted({name for name, *_row in rows})
+    models = dict(zip(files, map_files(_points, [
+        os.path.join(pack_root, *f.split("/")) for f in files],
+        what="authored ground: undersides"), strict=True))
+    pts, origins, held = [], [], []
+    for name, at, hdg, over, (z, whose) in rows:
+        m = models[name]
+        if m is None:
+            continue
+        e, n = place(at, hdg, m[:, 0], m[:, 2])
+        pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3], m[:, 4] + over])
+        origins.append(tuple(at))
+        held.append((z - over, whose))
     of = np.repeat(np.arange(len(pts)), [len(p) for p in pts])
     return (np.concatenate(pts) if pts else np.zeros((0, 5)),
             np.array(origins, float).reshape(-1, 2), of, np.array(held, float).reshape(-1, 2))
 
 
-def _points(path: str) -> "np.ndarray | None":
+def _points(_state, path: str) -> "np.ndarray | None":
     """``(n, 5)`` points over a model's solid triangles as it is drawn from
     near by, x, y, z, kind and how far down its face runs (:func:`_runs_down_to`),
     one per half cell and :data:`_SLICE_M` of height; ``None`` for a small one
@@ -665,19 +667,23 @@ def _floors(ground: Ground) -> list[tuple[float, dict[int, Shape]]]:
 
 def ways_off(ground: Ground, osm_ways) -> tuple:
     """INSIDE A COMPLEX THE OBJECTS ALONE GIVE THE LEVELS (owner RULINGS 2026-12-24b): the
-    ``osm_ways`` ended (``road_ways.off_ground``) at the ground of every structure with
-    a trench (:func:`_floors`): its floors, the pads of ours, his roads, ramps and
-    cuts, and his other shapes under his standing objects.  In the margin round those,
-    and at a structure with no trench, the street beside keeps the ground
-    (``planar/author_pads``).  MEASURED KPHX: a kilometre of flat floor between
-    the terminals' walls, seven mapped roads in it from 1.5 m under to 4.7 m over it."""
-    floors = [s for _z, level in _floors(ground) for s in level.values()]
-    deep = {s.structure for s in floors}
+    ``osm_ways`` ended (``road_ways.off_ground``) at its trenches' floors
+    (:func:`_floors`), what of his ground and our pads hangs together with one, and
+    his ramps between walls (``Ground.between``): his roads, ramps and cuts whole, his
+    other shapes under his standing objects.  In the margin round those, and away
+    from any trench, the street beside keeps the ground (``planar/author_pads``).
+    MEASURED KPHX: a kilometre of flat floor between the terminals' walls, seven
+    mapped roads in it from 1.5 m under to 4.7 m over it."""
+    floors = shapely.union_all([s.polygon for _z, on in _floors(ground) for s in on.values()])
     slabs = shapely.union_all(list(ground.outlines or ()))
-    return off_ground(osm_ways, shapely.union_all([
-        *(s.polygon for s in floors),
-        *(s.polygon if s.n in ground.added or ground.on_road(s)
-          else s.polygon.intersection(slabs) for s in ground.ground() if s.structure in deep)]))
+    ramps = [s.polygon for s in ground.ground() if s.key in ground.between]
+    near = shapely.union_all([*(s.polygon for s in ground.ground()), floors]).buffer(0.5 * CELL_M)
+    parts = shapely.union_all([p for p in shapely.get_parts(near) if p.intersects(floors)])
+    shapely.prepare(parts)
+    return off_ground(osm_ways, shapely.union_all([floors, *ramps, *(
+        s.polygon if s.n in ground.added or ground.on_road(s)
+        else s.polygon.intersection(slabs) for s in ground.ground()
+        if parts.intersects(s.polygon))]), ground.shut)
 
 
 def trenched(ground: Ground, models, law) -> tuple[Ground, str]:
@@ -687,26 +693,28 @@ def trenched(ground: Ground, models, law) -> tuple[Ground, str]:
     level."""
     if not ground.roads:
         return ground, ""
-    n = max(s.n for s in ground.shapes)
+    n, shut = max(s.n for s in ground.shapes), []
+    models.read((p.dsf, p.rows) for p in ground.placed)
     walls = models.walls(((p.dsf, r, p.z) for p in ground.placed for r in p.rows), ON_LEVEL_M)
     taken = shapely.union_all([s.polygon for s in ground.ground()], grid_size=0.01)
     new: list[Shape] = []
     for z, level in _floors(ground):
         of = next(iter(level.values())).structure
-        more = _in_sight(ground, level, z, walls, law)
+        more, barred = _in_sight(ground, level, z, walls, law)
+        shut.append(barred)
         for p in hole_free_parts(shapely.difference(more, taken), _SPECK_M2):
             pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
             new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
         taken = shapely.union_all([taken, more])
     mine = frozenset(s.n for s in new)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), added=ground.added | mine,
-                       roads=ground.roads | mine), (
+                       roads=ground.roads | mine, shut=shapely.union_all(shut)), (
         f"{sum(s.polygon.area for s in new):.0f} m2 between the walls of a trench are its "
         f"floor, in {len(new)} pad(s) beside {len(ground.roads)} on a road level")
 
 
 def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np.ndarray, law):
-    """What lies BETWEEN the floor at ``z``, the shapes ``level`` by number, and the walls that
+    """``(plan, the walls it ends at)``: what lies BETWEEN the floor at ``z``, the shapes ``level`` by number, and the walls that
     stand on it: on a straight line, no longer than two roads of his are wide, from
     the floor to a wall or to more floor, over no wall and no ground of another
     level; and the holes of that.  A wall stands on it where the upright faces
@@ -741,7 +749,7 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
     whole |= np.isin(holes, np.setdiff1d(beside, np.r_[0, np.unique(holes[shut])]))
     # (as far as the wall itself: its thickness holds the step)
     whole |= thick & ~shut & ndimage.binary_dilation(whole)
-    return _plan(whole | (wall & ndimage.binary_dilation(whole)), lo)
+    return tuple(_plan(m & ndimage.binary_dilation(whole), lo) for m in (whole | wall, thick))
 
 
 def _stands(q: np.ndarray, z: float, tall: float, corner, size) -> np.ndarray:

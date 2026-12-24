@@ -49,20 +49,17 @@ Lines (hard unless marked):
 * ``G9`` the build's own check (RULINGS 2026-12-18b (4)) -- the groups a
   tile's G4 write failed and the build left as authored
   (``airport/group_integrity``; a strict build raises instead).
-* ``G10`` no connection of the author's opened (owner RULINGS 2026-12-22b to
-  22f) -- a pack that ships its ground: every link the build found between two
-  placed models (the patch sidecar's ``authored_ground.links``) whose two sides
-  no longer stand as he set them, by more than :data:`LINK_M`; every model
-  whose own rows stand at two offsets; every ramp of his steeper than its
-  ``cap``.  A model's seat is the row's as written (the tile's placement plan),
-  else as the rebake plan states it; one the plan leaves over the ground stands
-  on OUR SOLVED ground at its origin.  Runs on a replay's ``--emit`` folder.
+* ``G10`` his complexes in one piece (contract C2, owner RULINGS 2026-12-24a) --
+  a pack that ships its ground: every model (the patch sidecar's
+  ``authored_ground.models``) a row of which stands more than :data:`LINK_M` off
+  his height plus the one height change of its structure.  A model's seat is the
+  row's as written (the tile's placement plan), else as the rebake plan states
+  it; one the plan leaves over the ground stands on OUR SOLVED ground at its
+  origin.  Runs on a replay's ``--emit`` folder.
 * ``G11`` feet (LISTED) -- the same models' lowest points over our ground as
   the patch draws it (the solved map where it draws none: a retaining wall's
   foot lies in the strip the emit closes, #2356), less what they stood over his: over
   :data:`FOOT_M`, floating and sunk.  Where he shaped none the model is counted ``not_read``.
-  A low model that follows the ground (the sidecar's ``lying``, counted ``along``) is
-  read in every 2 m of it, and listed where it is farthest off.
 
     venv/bin/python tools/harness/group_integrity.py ICAO DIR [DIR ...] [--json OUT]
 
@@ -98,7 +95,7 @@ LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9",
          "G10", "G11")
 HARD = frozenset(LINES) - {"G6", "G11"}
 #: how far a link of his may open, and a foot stand off our ground (m)
-LINK_M, FOOT_M = 0.05, 0.3
+LINK_M, FOOT_M = 0.01, 0.3
 _STEP_RE = re.compile(r"\[groups\] g(\d+) root pid (\d+): steps (.*)$")
 _NODE_RE = re.compile(r"(\w+) (\d+) (\S+) ([+-][\d.]+)")
 _G4_RE = re.compile(r"G4 \S+ g(\d+) at ")
@@ -361,44 +358,30 @@ def _models(pr: Products) -> list:
 
 
 def _g10_g11(pr: Products) -> tuple:
-    """G10 the author's connections, G11 his models' feet (module doc)."""
+    """G10 his complexes in one piece, G11 his models' feet (module doc)."""
     if not pr.rebake.get("authored_ground"):
         no = {"n": None, "measured": False, "why": "the pack ships no ground of its own"}
         return no, no
     if "models" not in (pr.authored or {}):
-        raise SystemExit("group_integrity: the patch sidecar records no link of the author's")
+        raise SystemExit("group_integrity: the patch sidecar records no model of the author's")
     models, seats = _models(pr), _authored_seats(pr)
-    moved = [s[0] - m["z"] for m, s in zip(models, seats, strict=True)]
-    open_ = []
-    for t in pr.authored["links"]:
-        k = dict(zip(pr.authored["link_fields"], t, strict=True))
-        gap = moved[k["a"]] - moved[k["b"]] + k.get("bend_a", 0.0) - k.get("bend_b", 0.0)
-        if abs(gap) > LINK_M:
-            open_.append({"gap_m": round(gap, 3), "a": models[k["a"]]["name"],
-                          "b": models[k["b"]]["name"], "kind": k["kind"],
-                          "at": f"{k['lat']:.6f},{k['lon']:.6f}"})
-    split = [{"gap_m": round(max(s) - min(s), 3), "model": m["name"],
-              "at": f"{m['lat']},{m['lon']}"}
-             for m, s in zip(models, seats, strict=True) if max(s) - min(s) > LINK_M]
-    steep = [r for r in pr.authored["ramps"] if "cap" in r and r["length"] > 0.0
-             and abs(r["grade"] + r["moved"] / r["length"]) > r["cap"] + LINK_M / r["length"]]
-    bad = sorted(open_ + split, key=lambda w: -abs(w["gap_m"]))
-    # (a kerb that follows the ground: where along it is farthest off)
-    along = {q["models"][0]: max(q["cells"], key=lambda c: abs(c[2]))
-             for q in pr.authored.get("lying", ()) if q["cells"]}
-    foot = [(round(along[k][2], 2), m["name"], "{},{}".format(*along[k])) if k in along else
-            (round(s[0] + m["foot"] - m["ours"] - m["over_his"], 2), m["name"],
-             f"{m['lat']},{m['lon']}") for k, (m, s) in enumerate(zip(models, seats, strict=True))
-            if k in along or None not in (m["ours"], m["over_his"])]
-    off = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
-    return ({"n": len(open_) + len(split) + len(steep), "measured": True,
-             "links": len(pr.authored["links"]), "open": len(open_), "split_models": len(split),
-             "ramps": sum("cap" in r for r in pr.authored["ramps"]), "steep": len(steep),
-             "height_unknown": len(pr.authored["height_unknown"]), "worst": bad + steep},
-            {"n": len(off), "measured": True, "feet": len(foot),
+    a = pr.authored
+    move = {int(k): float(v) for k, v in {**a["shifts"], **a.get("alone", {})}.items()}
+    off = [(m, max((h - m["z"] - move[m["structure"]] for h in s), key=abs))
+           for m, s in zip(models, seats, strict=True)]
+    apart = [{"gap_m": round(d, 3), "model": m["name"], "structure": m["structure"],
+              "at": f"{m['lat']},{m['lon']}"} for m, d in off if abs(d) > LINK_M]
+    foot = [(round(s[0] + m["foot"] - m["ours"] - m["over_his"], 2), m["name"],
+             f"{m['lat']},{m['lon']}") for m, s in zip(models, seats, strict=True)
+            if None not in (m["ours"], m["over_his"])]
+    out = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
+    return ({"n": len(apart), "measured": True, "models": len(models),
+             "complexes": len({m["structure"] for m in models}),
+             "worst": sorted(apart, key=lambda w: -abs(w["gap_m"]))},
+            {"n": len(out), "measured": True, "feet": len(foot),
              "not_read": len(models) - len(foot),
-             "floating": sum(f[0] > 0 for f in off), "sunk": sum(f[0] < 0 for f in off),
-             "along": len(along), "listed": off})
+             "floating": sum(f[0] > 0 for f in out), "sunk": sum(f[0] < 0 for f in out),
+             "listed": out})
 
 
 def card(pr: Products, storey: "float | None" = None) -> dict:

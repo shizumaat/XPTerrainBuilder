@@ -62,6 +62,12 @@ Usage
         the new numbers — and the approval entry when the law requires
         one.
 
+    venv/bin/python tools/check_build_time.py --phases [KPHX ...]
+        The newest store record of each named airport (default: of every
+        one) against its own earlier ones, phase by phase
+        (:func:`slow_phases`); ``tools/harness/build_airport.py`` prints
+        the same lines for the build it ran.  Exit 1 on a FAIL line.
+
 Approvals file format (``tools/build_time_approvals.json``)::
 
     {"approvals": [
@@ -309,6 +315,56 @@ def load_store_records(store_directory: str, name: str) -> list:
         return records if isinstance(records, list) else []
     except (OSError, ValueError):
         return []
+
+
+#: a phase is a FAIL over this many times the median of its last
+#: ``PHASE_RECENT`` records AND this many seconds more (#2487: ``load`` went
+#: from 20-34 s to 582 s between two builds and nothing said so)
+PHASE_SLOWER = 2.0
+PHASE_MORE_SECONDS = 60.0
+PHASE_RECENT = 5
+#: clocks that are another's work: the slot queue, the build of the other tile
+PHASE_WAITS = frozenset(("queue", "worker_start", "wait_flight", "wait_slot"))
+
+
+def _served(record: dict) -> bool:
+    """Did the stage cache serve most of the record's build (the second tile of
+    an airport, a rebuild)?"""
+    cache = record.get("stage_cache") or {}
+    return len(cache.get("hit") or ()) > len(cache.get("miss") or ())
+
+
+def slow_phases(name: str, record: dict, earlier: list) -> list:
+    """One FAIL line per phase of ``record`` that is over :data:`PHASE_SLOWER`
+    times its recent median in the store records ``earlier`` (oldest first)
+    and over :data:`PHASE_MORE_SECONDS` more.  A build the stage cache served
+    is held to served ones and one that ran its stages to those that did,
+    where there are any."""
+    lines = []
+    for phase, seconds in sorted((record.get("phase_seconds") or {}).items()):
+        if phase in PHASE_WAITS or phase == TOTAL_METRIC or not isinstance(
+                seconds, (int, float)):
+            continue
+        have = [r for r in earlier if isinstance(
+            (r.get("phase_seconds") or {}).get(phase), (int, float))]
+        have = [r for r in have if _served(r) == _served(record)] or have
+        if not have:
+            continue
+        before = [float(r["phase_seconds"][phase]) for r in have[-PHASE_RECENT:]]
+        usual = statistics.median(before)
+        if seconds > PHASE_SLOWER * usual and seconds - usual > PHASE_MORE_SECONDS:
+            lines.append(
+                f"FAIL phase time: {name} {phase} {seconds:.1f} s, "
+                f"{usual:.1f} s in its last {len(before)} build(s) "
+                f"(limit: {PHASE_SLOWER:g} times and "
+                f"{PHASE_MORE_SECONDS:.0f} s more)")
+    return lines
+
+
+def newest_slow_phases(name: str, store_directory: str) -> list:
+    """:func:`slow_phases` of the newest store record of ``name``."""
+    records = load_store_records(store_directory, name)
+    return slow_phases(name, records[-1], records[:-1]) if records else []
 
 
 def newest_airport_measurement(icao: str, store_directory: str,
@@ -569,7 +625,18 @@ def main(argv=None) -> int:
                         default=DEFAULT_TILE_STORE_DIRECTORY)
     parser.add_argument("--run-one", metavar="ICAO",
                         help=argparse.SUPPRESS)  # internal subprocess body
+    parser.add_argument("--phases", action="store_true",
+                        help="each airport's newest store record against its "
+                             "own earlier ones, phase by phase")
     arguments = parser.parse_args(argv)
+
+    if arguments.phases:
+        store = arguments.airport_store
+        names = [s.rpartition(":")[2] for s in arguments.subjects] or sorted(
+            os.path.splitext(f)[0] for f in os.listdir(store) if f.endswith(".json"))
+        lines = [line for name in names for line in newest_slow_phases(name, store)]
+        print("\n".join(lines) or f"OK: no phase of {len(names)} airport(s) over its limit")
+        return 1 if lines else 0
 
     if arguments.run_one:
         run_one_airport_build(arguments.run_one, arguments.airport_store)

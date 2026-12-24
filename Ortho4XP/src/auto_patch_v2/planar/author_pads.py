@@ -27,6 +27,7 @@ from shapely.ops import unary_union
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
 from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
+from ..classify.sources import taxi_routes
 from ..geom.authored_ground import SQUARE, Shape, outward
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..geom.valid_area import valid_area
@@ -192,8 +193,14 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # 33.434829,-111.992797, a bank 1.9 m under the pavement laid over it)
     paved = unary_union(aircraft_pavement(
         airport, cells, law, plan.intersection(near), plan, thick)[0])
-    g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union(
-        [near, *(s.polygon for s in g.ground() if s.n in g.added or s.cls == "cut")]))]))
+    # (so does a ramp of his between his models' walls that no aircraft crosses:
+    # MEASURED KPHX 33.434554,-112.006729, a road of his down between two walls under
+    # an apron's outline; owner RULINGS 2026-12-24b)
+    marks = shapely.STRtree([*taxi_routes(airport).geoms, *(
+        shapely.Point(q.xy) for q in airport.startups)])
+    through = [s.polygon for s in g.ground() if s.n in g.added or s.cls == "cut" or (
+        s.key in g.between and not len(marks.query(s.polygon, predicate="intersects")))]
+    g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union([near, *through]))]))
     # (areas only: with none of his ground kept the union has no boundary at all)
     own = shapely.MultiPolygon(polygon_parts_with_area(
         unary_union([g.own(s) for s in g.ground()])))

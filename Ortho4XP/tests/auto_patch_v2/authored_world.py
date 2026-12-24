@@ -81,9 +81,32 @@ def document() -> dict:
     return json.loads((FIX / "msfs_terrain.geojson").read_text(encoding="utf-8"))
 
 
+def outlined() -> dict:
+    """The sample as the converter writes it now: each shape with the one its author
+    drew, and the outline of the model it stands at a height."""
+    doc = document()
+    for k, f in enumerate(doc["features"]):
+        f["properties"]["author_shape"] = k
+    w, s, e, n = 20.0002, 10.0001, 20.0008, 10.0005
+    doc["model_outlines"] = [{"tile": str(DSF), "rows": [1, 1], "outline": [
+        [[w, s], [e, s], [e, n], [w, n], [w, s]]]}]
+    return doc
+
+
+def models(p: Path) -> None:
+    """A hall for each of the models the sample's DSF places in the pack ``p``."""
+    from test_underside_grid import model
+    (p / "objects").mkdir()
+    for i in range(6):
+        model(p / "objects" / f"m{i}.obj", (0, 0, 30, 20, 8.0, "walls"), (0, 0, 30, 20, 4.0))
+
+
 def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
-    """A pack of the sample under ``root`` with ``doc`` as its file."""
+    """A pack of the sample under ``root`` with ``doc`` as its file (the one there is,
+    for the build of the airport's next tile)."""
     p = root / "Custom Scenery" / "Made up"
+    if p.exists():
+        return p
     (p / DSF).parent.mkdir(parents=True)
     shutil.copyfile(FIX / DSF, p / DSF)
     text = (FIX / "Earth nav data" / "apt.dat").read_text(encoding="utf-8")
@@ -95,18 +118,19 @@ def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
 
 def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=None,
           buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True,
-          drawn=None) -> World:
+          drawn=None, records=False) -> World:
     """Build the airport in ``tmp`` (module doc).  ``dem``: ``to_xy -> Dem``;
     ``buildings``: ``to_xy -> the extra footprints``; ``south``: ``_roads``;
-    ``drawn``: ``to_xy -> the undersides our ground stays under``."""
+    ``drawn``: ``to_xy -> the undersides our ground stays under``; ``records``: the
+    build keeps its stages' records in ``cache`` as the app does."""
     doc = document() if doc == "sample" else doc
     p = pack(tmp, doc, apt)
     dump = tmp / "+10+020.dsf.text"
     shutil.copyfile(FIX / "+10+020.dsf.fixture.text", dump)
     got: dict = {}
 
-    def loaded(icao, inputs, law=None):
-        a, rep = load_with_report(icao, inputs, law)
+    def loaded(icao, inputs, law=None, **how):
+        a, rep = load_with_report(icao, inputs, law, **how)
         to_xy = a.frame.transformers()[0]
         a = dc.replace(a, dem=dem(to_xy) if dem else Dem(box(to_xy)))
         if roads:
@@ -124,7 +148,8 @@ def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=Non
     inputs = Inputs(xplane_root=str(tmp), cifp_dir=str(tmp / "cifp"), osm_root=str(tmp / "osm"),
                     elevation_root="", mod_cache_root=str(cache or tmp / "mod"),
                     dem_frame="authored", dsf_dump_path={(10, 20): str(dump)})
-    res = run_build(ICAO, inputs, tmp / "out", Config(verify=verify), out=lines.append)
+    res = run_build(ICAO, inputs, tmp / "out", Config(verify=verify, stage_cache=records),
+                    out=lines.append)
     return World(res, doc, p, lines, got["airport"], tmp / "out")
 
 

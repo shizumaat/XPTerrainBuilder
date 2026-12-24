@@ -668,8 +668,7 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
         from ..airport.authored_ground import seat_rows
         from ..model.rebake import RebakePlan
         rows = seat_rows(airport.authored_ground, pm.authored_shift,
-                         {int(k): v for k, v in (authored or {}).get("alone", {}).items()},
-                         (authored or {}).get("lying", ()))
+                         {int(k): v for k, v in (authored or {}).get("alone", {}).items()})
         n = sum(b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"]
                 ) + sum(len(d["joined"]) for d in rows["dsfs"].values())
         plan = RebakePlan(icao, airport.pack.name, airport.pack.pack_root, (), (),

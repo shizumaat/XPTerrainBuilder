@@ -636,7 +636,12 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         _xplat.arm_projection(cfg.xplat_quantise_m)
     else:
         _xplat.disarm_projection()
-    airport, lrep = load_with_report(icao, inputs, law)
+    # the release gate measures the programme (§7): every record then reports
+    # ``bypass: xplat``
+    _bypass = "xplat" if cfg.xplat_dump else _cuts_bypass()
+    _load_kept = _front.LoadRecords(icao, law, enabled=cfg.stage_cache,
+                                    mod_cache_root=inputs.mod_cache_root, bypass=_bypass)
+    airport, lrep = load_with_report(icao, inputs, law, kept=_load_kept)
     wall["load"] = time.perf_counter() - t
     # THE CROSS-PLATFORM STAGE DUMP (lane ``xplatdeterminism``): armed by
     # ``O4_V2_XPLAT_DIGEST`` alone, off by default.  These are REFERENCES
@@ -713,10 +718,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # False, the xplat dump armed), every call below runs as it always did.
     fc = _front.FrontCache(icao, airport, law, enabled=cfg.stage_cache,
                            mod_cache_root=inputs.mod_cache_root,
-                           pack=(pack_objects, pack_report),
-                           # the release gate measures the programme (§7):
-                           # every record reports ``bypass: xplat``
-                           bypass="xplat" if cfg.xplat_dump else _cuts_bypass())
+                           pack=(pack_objects, pack_report), bypass=_bypass)
+    _load_kept.into(fc)
     airport = fc.airport(airport)
     fc.window(True)
     t = time.perf_counter()

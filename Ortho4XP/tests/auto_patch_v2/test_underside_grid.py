@@ -431,8 +431,7 @@ def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
 
 
 def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
-    """Each way ends one station inside the trench's mouth, where it meets its level,
-    and goes on past it; a bridge, a bore and what is no road or railway stay as they are."""
+    """Each way ends at the trench and goes on past it; a bridge, a bore and what is no road or railway stay as they are."""
     across = ((0.0, -80.0), (0.0, 80.0))
     g, ways, _line = _trench(tmp_path, ways=[
         ALONG, (across, {"railway": "rail"}), (across, {"highway": "service", "bridge": "yes"}),
@@ -442,9 +441,20 @@ def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
     for w in ways:
         by.setdefault(w.id, []).append(shapely.LineString(w.points))
     assert [len(by[-k]) for k in range(1, 6)] == [2, 2, 1, 1, 1]
-    assert all(ln.intersection(floor).length == pytest.approx(1.0, abs=0.2)
-               for k in (1, 2) for ln in by[-k])
+    assert all(ln.intersection(floor).length < 1.2 for k in (1, 2) for ln in by[-k])
     assert all(by[-k][0].length == pytest.approx(160.0) for k in (3, 4, 5))
+
+
+def test_a_mapped_road_over_the_wall_of_a_trench_takes_nothing_from_it(tmp_path):
+    """KPHX 33.434733,-112.007094: the street up to a garage's bridge deck crosses the
+    wall of the trench below, so it ends outside; the one along comes in at its mouth."""
+    g, ways, _line = _trench(tmp_path, ways=[
+        ALONG, (((0.0, -80.0), (0.0, 80.0)), {"highway": "service"})])
+    floor = shapely.union_all([s.polygon for s in g.ground()])
+    inside = {}
+    for w in ways:
+        inside.setdefault(w.id, []).append(shapely.LineString(w.points).intersection(floor).length)
+    assert inside[-1] == pytest.approx([1.0, 1.0], abs=0.2) and max(inside[-2]) < 0.2
 
 
 def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_trench(tmp_path):

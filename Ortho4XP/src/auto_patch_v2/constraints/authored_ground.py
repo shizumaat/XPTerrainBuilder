@@ -26,7 +26,6 @@ nothing else is tilted or split.
 from __future__ import annotations
 
 import dataclasses as _dc
-import functools as _ft
 import math
 import time
 import typing as _t
@@ -671,7 +670,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     worst height between the runway and the file), the planar stage's notes,
     our pads where he shaped no ground (``pads``: how each level was
     found, ``airport/underside_grid.with_pads``), and the models that move
-    with a structure and what joins them (:func:`_links`)."""
+    with a structure (:func:`_models`)."""
     g, of = pm.authored_ground, pm.authored_shift
     if g is None or of is None:
         return None
@@ -683,7 +682,6 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
                                   for f in pm.vertices[v].incident_faces)}
     tree = shapely.STRtree(shapely.points([pm.vertices[v].xy for v in vs]))
     decks = shapely.union_all([d.polygon for d in g.of("deck")]).buffer(NEAR_M)
-    lying = _lying(pm, g, of, z, law, to_ll, dem)
     out: dict = {"file": g.sha256, "converter": g.converter,
                  "shifts": {str(k): s for k, s in sorted(of.items())},
                  "threshold_moves": [list(m) for m in moves],
@@ -730,15 +728,12 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
     out["pads"] = [{**{k: v for k, v in p.items() if k not in ("n", "xy")},
                     "ll": ll(*p["xy"])} for p in g.pads]
-    return out | {"lying": lying} | _links(pm, g, of, z, law, to_ll, dem, lying)
+    return out | _models(pm, g, of, z, law, to_ll, dem)
 
 
-#: the fields of a row of the sidecar's ``models`` and ``links``
+#: the fields of a row of the sidecar's ``models``
 MODEL = ("name", "lat", "lon", "structure", "how", "size_m", "z", "foot", "over_his", "ours",
          "ours_at_zero", "agl", "dsf", "rows", "foot_ll")
-LINK = ("a", "b", "kind", "lat", "lon", "size", "bend_a", "bend_b")
-
-
 def _ours(pm: PlanarMap, z, xy: np.ndarray, dem) -> np.ndarray:
     """Our solved ground at points, the survey where the map has none."""
     from ..geom.triangulate import surface_at
@@ -749,73 +744,19 @@ def _ours(pm: PlanarMap, z, xy: np.ndarray, dem) -> np.ndarray:
     return h
 
 
-def _lying(pm: PlanarMap, g: Ground, of, z, law: Law, to_ll, dem) -> list[dict]:
-    """THE LOW MODELS THAT FOLLOW THE GROUND (``Ground.lying``), each cell at
-    the height over it that he drew: his kept ground moves by its structure's
-    shift, elsewhere ours is the solved one.  Per model its number there
-    (``n``), its own and its riders' in ``models``, the ``moves_mm`` of its cells, and
-    per cell ``[lat, lon, metres it stands off that height]``
-    (``cells``).  One that stands within ``split_tol_m`` of it everywhere by
-    its group's shift alone keeps that.  A track between structures
-    (:meth:`Bend.between`) follows no ground: ``ends``, each ``[lat, lon, its
-    shift]``, and the ``grade`` it takes between them."""
-    tol = float(law.tables.structures.placement.split_tol_m)
-    kept = _dc.replace(g, shapes=tuple(
-        _dc.replace(s, z=tuple(h + of[s.structure] for h in s.z))
-        for s in g.ground() if s.n not in g.added))
-    out = []
-    for n, b in enumerate(g.lying):
-        if b.ends:
-            moves, grade = b.between(of)
-            if abs(np.ptp([of[k] for *_xy, k in b.ends])) > tol:
-                out.append({"n": n, "models": [k for k, _axes in b.frames], "cells": [],
-                            "moves_mm": np.round(1000.0 * moves).astype(int).tolist(),
-                            "grade": round(grade, 5), "ends": [
-                                [*(round(float(v), 6) for v in to_ll(x, y)), of[k]]
-                                for x, y, k in b.ends]})
-            continue
-        now = kept.height(b.at_xy)
-        if g.ours is not None:
-            now[shapely.contains_xy(g.ours, *b.at_xy.T)] = math.nan
-        bare = np.isnan(now) & np.isfinite(b.his)
-        now[bare] = _ours(pm, z, b.at_xy[bare], dem)
-        to = now - b.his
-        shift = of[b.structure]
-        if not np.isfinite(to).any() or np.nanmax(np.abs(to - shift)) <= tol:
-            continue
-        moves = b.follow(to)
-        moves = np.round(np.where(np.isfinite(moves), moves, shift), 3)
-        on = np.flatnonzero(np.isfinite(to))
-        off = moves[on] - (_ours(pm, z, b.at_xy[on], dem) - b.his[on])
-        out.append({"n": n, "models": [k for k, _axes in b.frames],
-                    "moves_mm": np.round(1000.0 * moves).astype(int).tolist(),
-                    "cells": [[*(round(float(v), 6) for v in to_ll(*xy)), round(float(d), 3)]
-                              for xy, d in zip(b.at_xy[on], off, strict=True)]})
-    return out
-
-
-def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem, lying: _t.Sequence = ()) -> dict:
-    """WHAT THE LINK CHECK READS (``tools/harness/group_integrity``, G10): every
-    model that moves with a structure -- where, his height of its zero and of
-    its lowest point over it, how far that stood over his ground, OUR ground
-    under it and at its zero -- every link between two of them (what of a model
-    that bends moves there more than its lowest point: ``bend_a``,
-    ``bend_b``), and every ramp
-    of his with its slope as drawn and as its ends stand now.  ``alone``: the
-    shift that stands a structure of models with no ground of his on our solved
-    ground, the median of those that stood on the ground, within a storey of
-    the survey's."""
-    def ll(x, y):
-        return [round(float(v), 6) for v in to_ll(x, y)]
+def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
+    """EVERY MODEL THAT MOVES WITH A STRUCTURE (``tools/harness/group_integrity``,
+    G10 and G11): where, his height of its zero and of its lowest point over it,
+    how far that stood over his ground, OUR ground under it and at its zero.
+    ``alone``: the shift that stands a structure of models with no ground of his
+    on our solved ground, the median of those that stood on the ground, within a
+    storey of the survey's."""
     p = g.placed
     at = np.array([[*m.foot_xy, *m.xy] for m in p], float).reshape(-1, 4)
     ours = [_ours(pm, z, xy, dem) for xy in (at[:, :2], at[:, 2:])]
 
     def m(v: float) -> "float | None":
         return round(float(v), 3) if math.isfinite(v) else None
-    # (by model: what moves it at a point, where that is no one shift)
-    move = {k: _ft.partial(g.lying[q["n"]].at, moves=np.array(q["moves_mm"]) / 1000.0)
-        for q in lying for k in q["models"]}
     land = {s.structure for s in g.ground()}
     floor, stood = float(law.tables.emit.terrace.pad_terrace_floor_m), {}
     for q, h in zip(p, ours[0], strict=True):
@@ -823,28 +764,13 @@ def _links(pm: PlanarMap, g, of, z, law: Law, to_ll, dem, lying: _t.Sequence = (
             over = q.over if math.isfinite(q.over) else 0.0
             stood.setdefault(q.group, []).append(float(h) - (q.z + q.foot - over))
     alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items())}
-    drawn, ramps = g.drawn(), []
-    for k in g.links(law) if g.outlines is not None else ():
-        s = drawn[k.get("shape", k["low"])][0]
-        # (of a shape in parts the one the ramp meets)
-        a, b = (min(drawn[k[e]], key=lambda q: q.polygon.distance(s.polygon)).structure
-                if k[e] in drawn else None for e in ("low", "high"))
-        rise = 0.0 if a is None or b is None else of[b] - of[a]
-        c = s.polygon.representative_point()
-        ramps.append({**{n: v for n, v in k.items() if n != "shape"},
-                      "length": round(k["length"], 1), "moved": round(rise, 3), "ll": ll(c.x, c.y)})
     return {"alone": {str(k): v for k, v in alone.items() if abs(v - of[k]) <= storey_m(law)},
-            "model_fields": MODEL, "link_fields": LINK, "models": [
+            "model_fields": MODEL, "models": [
         [q.name, round(q.lat, 7), round(q.lon, 7), q.group, q.how, round(q.size, 1), q.z,
          round(q.foot, 3), m(q.over), m(h), m(o),
          None if q.fixed else round(q.agl, 3), q.dsf, list(q.rows),
          [round(float(v), 8) for v in to_ll(*q.foot_xy)]]
-        for q, h, o in zip(p, *ours, strict=True)],
-        "links": [[t.a, t.b, t.kind, *ll(*t.xy), round(t.size, 1), *(
-            round(float(np.subtract(*move[k]([t.xy, p[k].foot_xy]))), 4)
-            if k in move else 0.0 for k in (t.a, t.b))] for t in g.ties],
-        "ramps": ramps, "height_unknown": [
-            [q.name, round(q.lat, 7), round(q.lon, 7), round(q.size, 1)] for q in g.unknown]}
+        for q, h, o in zip(p, *ours, strict=True)]}
 
 
 def _on_runway(pm: PlanarMap, g, of, z, law: Law, ll) -> list:
@@ -899,10 +825,6 @@ def lines(rec: dict) -> list[str]:
     out += [f"authored ground: contact {name} lies on the tile edge, which keeps its own height, "
             f"{off:+.2f} m off, at {lat:.6f},{lon:.6f}"
             for name, lat, lon, off in rec.get("tile_seam", ())]
-    out += [f"authored_track_between: {rec['models'][q['models'][0]][0]} takes a grade of "
-            f"{100.0 * q['grade']:.2f} % more between " + " and ".join(
-                "{:+.2f} m at {:.6f},{:.6f}".format(e[2], *e[:2]) for e in q["ends"])
-            for q in rec.get("lying", ()) if q.get("ends")]
     return out + [f"authored ground: {name} lies under a runway: {m2:.0f} m2 at {lat:.6f},{lon:.6f}"
                   + (f", worst {dz:+.2f} m from the file" if dz is not None else "")
                   + "; the runway keeps its own law there"

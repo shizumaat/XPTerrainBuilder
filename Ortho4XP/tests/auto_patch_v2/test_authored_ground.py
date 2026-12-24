@@ -1365,6 +1365,52 @@ def test_his_higher_level_gives_way_along_a_road(layer, rise, want, ends):
     assert road.intersection(shapely.union_all([q for s, _k, q in got if s.n == high])).area < 1e-6
 
 
+def _through(floors, ways):
+    """``({shape: what is left of it}, the corridors)`` of ``planar/object_floor_cells.
+    _roads_through`` for flat shapes ``(kind, number, box, height, class)``."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar import object_floor_cells as ofc
+    plans = []
+    for n, (at, z, cls) in enumerate(floors):
+        q = shapely.box(*at)
+        s = Shape("floor", 0, n, shapely.get_coordinates(q)[:-1].tolist(), (z,) * 4)
+        object.__setattr__(s, "cls", cls)
+        plans.append((s, 0, q))
+    got, road, _sides = ofc._roads_through(N(osm_ways=[
+        N(id=-i, points=line, tags=tags) for i, (line, tags) in enumerate(ways)]), plans,
+        Law.for_airport("TEST"), 0.5, [], lambda x, y: (y, x))
+    return {n: shapely.union_all([q for s, _k, q in got if s.n == n])
+            for n in range(len(plans))}, road
+
+
+def test_every_pad_at_the_upper_level_gives_way_to_the_road():
+    """KDFW 32.89866,-97.03899: a road up from one of his pads onto a second passes the
+    corner of a third at the same level, which stood 2 m up in its way; one lower stays."""
+    line = [(((-20.0, 0.0), (40.0, 0.0)), {"highway": "service"})]
+    for z, cut in ((99.0, True), (95.0, False)):
+        left, road = _through([((-20.0, -20.0, 0.0, 20.0), 95.0, "pad"),
+                               ((0.5, -20.0, 40.0, 1.0), 99.0, "pad"),
+                               ((0.5, 1.0, 40.0, 20.0), z, "pad")], line)
+        assert left[1].intersection(road).area < 1e-6
+        assert (left[2].intersection(road).area < 1e-6) is cut
+
+
+@pytest.mark.parametrize("bridge, want", [("yes", True), (None, False)])
+def test_a_track_runs_through_the_bank_of_the_bridge_over_it(bridge, want):
+    """KDFW 32.911588,-97.041270: his road strip up to a road's bridge stands 5 m high
+    across the tracks under that bridge; a strip no bridge runs on is not in their way."""
+    road = {"highway": "secondary", **({"bridge": bridge, "layer": "1"} if bridge else {})}
+    left, road = _through([((0.0, 0.0, 20.0, 40.0), 95.0, "ramp"),
+                           ((0.0, 40.5, 20.0, 60.0), 100.0, "road strip")],
+                          [(((10.0, -5.0), (10.0, 90.0)), {"railway": "rail"}),
+                           (((5.0, 45.0), (15.0, 85.0)), road)])
+    assert (left[1].intersection(shapely.LineString([(10.0, 0.0), (10.0, 90.0)])).length
+            < 1e-6) is want
+
+
 @pytest.mark.parametrize("why, want", [
     ("beside the slab", True), ("into the slab", False), ("the level moves down", False)])
 def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
@@ -2291,3 +2337,15 @@ def test_two_pieces_of_one_drawn_shape_stand_on_their_own_structures():
     g = Ground("", "", "", (pad(1, 3, 0.0), pad(2, 4, 50.0)), {})
     assert g.standing([(5.0, 5.0), (55.0, 5.0), (30.0, 5.0)]) == [(5.0, 3), (5.0, 4), None]
     assert g.standing([(5.0, 5.0), (0.1, 5.0)], 0.35) == [(5.0, 3), None]
+
+
+def test_where_two_of_his_shapes_meet_the_lower_is_the_ground():
+    """KDFW 32.908590,-97.039526: a vertex on the line between two pieces of his ramp
+    read no ground of his, and a ditch 1.5 m deep ran along it."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+
+    def pad(n, x, z):
+        return Shape("pad", 3, n, ((x, 0.0), (x + 10.0, 0.0), (x + 10.0, 10.0), (x, 10.0)),
+                     (z,) * 4)
+    g = Ground("", "", "", (pad(1, 0.0, 7.0), pad(2, 10.0, 5.0)), {})
+    assert g.standing([(10.0, 5.0), (9.9, 5.0), (19.9, 5.0)], 0.35) == [(5.0, 3), (5.0, 3), None]

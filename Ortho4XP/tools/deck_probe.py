@@ -127,6 +127,10 @@ def main(argv=None) -> int:
                     help="the cut under every GENERATED deck and road bridge "
                          "(tools/deck_cut_cover): solved ground over the bank / "
                          "floor / clearance by more than TOL m fails; exit 1")
+    ap.add_argument("--his-bridges", type=float, default=None, metavar="TOL",
+                    help="the bridges the author of the pack's ground drew "
+                         "(tools/deck_cut_cover.his_bridges): ground over a deck, or a road "
+                         "under one lower than its walls' foot, by more than TOL m; exit 1")
     ap.add_argument("--bank-perimeter", action="store_true",
                     help="the bank round every BANKED deck (tools/deck_bank_perimeter): "
                          "the worst step, grade, jags and slope break along offset "
@@ -227,6 +231,19 @@ def main(argv=None) -> int:
                   + (f" over {q['lower']}" if q.get("lower") else "")
                   + f": {q['over']}/{q['samples']} sample(s) over {a.cut_cover:g} m, worst "
                   f"{q['worst_m']} m at {q.get('ll')} {q['worst_at']} {q.get('note', '')}")
+    if a.his_bridges is not None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from deck_cut_cover import his_bridges
+        to_ll = d["airport"].frame.transformers()[1]
+        res["his_bridges"] = his_bridges(pm, z, d.get("generated_tops") or {},
+                                         Law.for_airport(pm.icao), a.his_bridges)
+        for q in res["his_bridges"]:
+            rc |= not q["ok"]
+            at = {k: q[k] and "{1:.6f}, {0:.6f}".format(*to_ll(*q[k]))
+                  for k in ("over_at", "hang_at")}
+            print(f"HIS-BRIDGE {'PASS' if q['ok'] else 'FAIL'} {q['object']} ({q['spans']} "
+                  f"span(s)): ground {q['over_m']} m over the deck at {at['over_at']}, road "
+                  f"{q['hang_m']} m under its walls' foot at {at['hang_at']}")
     if a.carve:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from deck_carve_bars import carve_bars

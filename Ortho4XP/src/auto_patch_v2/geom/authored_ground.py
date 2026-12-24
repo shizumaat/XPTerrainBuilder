@@ -689,14 +689,21 @@ class Ground:
         return self._heights(np.asarray(xy, float).reshape(-1, 2), lambda _n: True)[0]
 
     def standing(self, xy, inside: float = 0.0) -> "list[tuple[float, int] | None]":
-        """His ground at each point with the structure it moves with (``inside``:
-        only that far off its edge, where a wall may stand between two levels)."""
+        """His ground at each point with the structure it moves with (``inside``: at
+        his edge, that near, none -- but the lowest of the shapes that meet there: the
+        foot of the wall between them, or one level.  MEASURED KDFW 32.908590,
+        -97.039526: a ditch 1.5 m deep over the line between two pieces of a ramp)."""
         pts = np.asarray(xy, float).reshape(-1, 2)
         z, who = self._heights(pts, lambda _n: True)
-        own = self._own[0]
-        return [None if h != h or (inside and own[k].polygon.boundary.distance(
-                    shapely.Point(p)) < inside) else (float(h), own[k].structure)
-                for p, h, k in zip(pts, z, who, strict=True)]
+        own, tree = self._own
+        out = [None if h != h else (float(h), own[k].structure)
+               for h, k in zip(z, who, strict=True)]
+        for i, p in enumerate(shapely.points(pts)) if inside else ():
+            near = tree.query(p, "dwithin", distance=inside)
+            if any(own[k].polygon.boundary.distance(p) < inside for k in near):
+                out[i] = min(((float(own[k].at(pts[i:i + 1])[0]), own[k].structure)
+                              for k in near), default=None) if len(near) > 1 else None
+        return out
 
     @_ft.cached_property
     def _own(self) -> tuple:

@@ -489,7 +489,9 @@ class _Below:
 
         from ..geom.carve_profile import merged
         from ..geom.walled_trench import deck_polygon
+        from ..law.tables import road_terrain_cap
         self.pm, self.cap = pm, float(law.tables.structures.tunnel.ramp_max_grade)
+        self.steep = road_terrain_cap(law)
         self.slab, self.his = in_slab(pm, decks, tops, law), _his_ground(pm)
         self.tree = shapely.STRtree([s.polygon for s in self.his])
         under = {d.object_id: deck_polygon(d) for d in decks
@@ -569,7 +571,9 @@ def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.nd
     step): the pack's, else the pad of ours that lies there, else under a bridge on
     supports what lies ``below`` it.  Where none does but both do within ``reach``
     along the road (``u``), its level carried through from the two, never over the
-    cut's own ``t``; where one does, down from there at a ramp's grade; over either
+    cut's own ``t`` nor over what the steepest road from the lower reaches (MEASURED
+    KDFW 32.90873,-97.03916: a bank beside the road, 6.7 m over the pad 12 m on);
+    where one does, down from there at a ramp's grade; over either
     the ``survey``, as far as a road at that grade reaches it (MEASURED KDFW
     32.88657,-97.03951: 4.1 m under his floor's edge, 1 m past it);
     else the ``survey``.  MEASURED KPHX, two taxiway bridges: the ground 339.35 on
@@ -605,7 +609,8 @@ def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.nd
                          along[np.arange(len(off)), first]))
         (da, za), (db, zb) = ends
         with np.errstate(invalid="ignore"):
-            low = np.where(da + db <= reach, (za * db + zb * da) / (da + db), np.fmax(
+            low = np.where(da + db <= reach, np.fmin((za * db + zb * da) / (da + db), np.fmin(
+                za + below.steep * da, zb + below.steep * db)), np.fmax(
                 za - below.cap * da, zb - below.cap * db))
             high = np.fmin(survey[off], np.fmin(za + below.cap * da, zb + below.cap * db))
         for side, (d, _z) in zip((-1.0, 1.0), ends, strict=True):
@@ -619,14 +624,15 @@ def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.nd
 def _between_spans(pm, decks, tops, law, xy) -> np.ndarray:
     """The level no ground stands over between two spans of one bridge its author
     drew (inf: none there): just under its deck, which runs on over that ground
-    (``planar/deck_span_cut``), and beside it up at a bank's slope.  MEASURED KDFW,
-    two taxiways between their bridges: the survey 1.3 m over his concrete."""
+    (``planar/deck_span_cut``), and beside it up at a bank's slope from where a bank
+    starts.  MEASURED KDFW, two taxiways between their bridges: the survey 1.3 m over his
+    concrete."""
     from shapely import distance, points
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
 
     from ..geom.walled_trench import deck_polygon
-    from ..model.deck_bank import deck_bank_slope
+    from ..model.deck_bank import bank_past_m, deck_bank_slope
     out, at = np.full(len(xy), math.inf), points(xy)
     for k, whole in enumerate(getattr(getattr(pm, "authored_ground", None), "decks", ())):
         spans = [d for d in decks if d.datum and d.object_id in tops
@@ -639,8 +645,9 @@ def _between_spans(pm, decks, tops, law, xy) -> np.ndarray:
         near = np.argsort([distance(q, at) for q in rings], axis=0, kind="stable")[0]
         ends = np.array([[t.z_st(min(1.0, max(0.0, st[0])), min(1.0, max(0.0, st[1])))
                           for st in (t.st(*q) for q in xy)] for t in tp])
-        out = np.minimum(out, ends[near, np.arange(len(xy))] + deck_bank_slope(law) * far
-                         - float(law.tables.structures.walled_plate.under_clearance_m))
+        out = np.minimum(out, ends[near, np.arange(len(xy))] + deck_bank_slope(law) * np.maximum(
+            0.0, far - bank_past_m(law)) - float(
+                law.tables.structures.walled_plate.under_clearance_m))
     return out
 
 
@@ -828,14 +835,16 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             # UNDER THE DECK THE FLOOR RULE IS ABSOLUTE (owner 2026-11-20T00:30Z):
             # on the floor its deck's floor; off it the abutment's embankment
             # from the nearer end line down to that floor, never over it; under a
-            # bridge on supports the floor is the ground there (:class:`_Below`)
+            # bridge on supports the floor is the ground there (:class:`_Below`),
+            # and never over the deck (MEASURED KDFW 32.908806,-97.040557: along the
+            # inner end of a span the ground between two stood 1.9 m over it)
             _r, top, fl = ring_of
             fl = max(fl, float(under[i]))
             sp, tp = top.st(*vx.xy)
             run = min(sp, 1.0 - sp) * _hyp(top.u)
             ab = top.z_st(0.0 if sp < 0.5 else 1.0, min(1.0, max(0.0, tp))) - bank * run
             cut = min(cut, fl) if fv else max(fl, ab)
-            out[v] = round(cut, 4)
+            out[v] = round(min(cut, top.z_st(min(1.0, max(0.0, sp)), min(1.0, max(0.0, tp)))), 4)
             continue
         if flat is not None:
             # the deck end's own landing: at the end's level, up or down

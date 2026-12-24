@@ -255,7 +255,25 @@ def test_a_ramp_of_his_with_no_way_on_it_comes_down_to_the_locked_apron(monkeypa
         assert all(at[v] - 1.02 < z[v] < at[v] - 0.53 for v in gave)
 
 
-def test_his_levels_never_give_way_to_a_mapped_line():
+def test_the_higher_of_his_levels_comes_down_to_the_lower_along_a_way():
+    """KDFW 32.889520, -97.038719: a road over the line between two pads of his.  The
+    higher gives way as far as the road's grade needs; the lower stays."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from auto_patch_v2.solve.design import solve_design
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, on = _two_levels(law, R.way_caps(law)["road"] * 50.0 + 2.0)
+    y = {v: pm.vertices[v].xy[1] for v in on}           # (vertices 50 m apart)
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
+    gave = {p.v for p in got.pins if p.source.ruling == R.WAY_LOCK}
+    assert gave and all(y[v] >= 400.0 for v in gave)
+    assert {h for q in rec if q["vertices"] for h in q["holders"]} == {"object_floor:ag0.2"}
+    z = solve_design(pm, got, law)[0].z
+    assert not _steps(law, airport, pm, z)
+    assert max(abs(z[p.v] - p.z) for p in cs.pins if p.v in on - gave) < 0.02
+    assert all(p.z - 2.02 <= z[p.v] <= p.z + 0.02 for p in cs.pins if p.v in gave)
+
+
+def test_his_levels_never_give_way_to_a_line_a_storey_off():
     """The author's levels are the underside map: they stay relative to each
     other.  A line no grade joins across two of them is not on both; named, no
     row, no pin moved."""

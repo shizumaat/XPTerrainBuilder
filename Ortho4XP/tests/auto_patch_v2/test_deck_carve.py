@@ -6,6 +6,7 @@ they meet the terrain, the abutments' embankments at 1V:1.5H -- and stage
 2 levels it without touching an airside vertex.  Headless, synthetic."""
 from __future__ import annotations
 
+import dataclasses
 import types
 
 import numpy as np
@@ -496,6 +497,30 @@ def test_past_a_bridge_the_cut_goes_down_from_its_feet_to_the_road_without_a_ste
     assert got[at[(60.0, 0.0)]] == pytest.approx(164.0)
 
 
+def test_a_road_between_a_bridge_and_a_pad_is_no_steeper_than_a_road():
+    """KDFW 32.90873,-97.03916: 12 m between the ground under a bridge and a pad of his
+    6 m up, and the cut carried a straight line from one to the other, a bank of 1 in 2."""
+    from auto_patch_v2.constraints.deck_carve import _road_ground
+    under = lambda xy: np.where(np.asarray(xy)[:, 0] <= 0.0, 174.0, np.nan)  # noqa: E731
+    pm = types.SimpleNamespace(authored_shift={}, authored_ground=_HisPad())
+    below = types.SimpleNamespace(under=under, cap=0.1, steep=0.2, slab=lambda xy, _z: np.zeros(
+        len(xy), bool))
+    xy = np.array([(3.0, 0.0), (9.0, 0.0)])
+    z, _carried, _run = _road_ground(pm, xy, np.tile((1.0, 0.0), (2, 1)), np.full(2, 180.0),
+                                     np.full(2, 176.0), 15.0, below)
+    assert z == pytest.approx([174.0 + 0.2 * 3.0, 174.0 + 0.2 * 9.0], abs=0.25)
+
+
+@dataclasses.dataclass(frozen=True)
+class _HisPad:
+    """His ground at 180 from x = 12 on."""
+
+    added: frozenset = frozenset()
+
+    def standing(self, xy, _inside=0.0):
+        return [(180.0, 0) if x >= 12.0 else None for x, _y in xy]
+
+
 def test_the_ramp_owns_its_floor_over_a_corridor_that_lowered_its_ground():
     """lane lcarve2 (KRDU 1.0.565 ``-239``): a floor vertex whose own ground a
     corridor lowered to the deck's floor takes the ramp, not that ground."""
@@ -624,8 +649,9 @@ def test_between_two_spans_of_a_bridge_he_drew_the_ground_stays_under_its_deck()
             for d, z in zip(spans, flat, strict=True)}
     pm = types.SimpleNamespace(authored_ground=types.SimpleNamespace(
         decks=(Deck((0, 1), box(0.0, 110.0), np.zeros((0, 3))),)))
-    xy = np.array([(45.0, 10.0), (65.0, 10.0), (45.0, 26.0), (55.0, 500.0)])
+    xy = np.array([(45.0, 10.0), (65.0, 10.0), (45.0, 26.0), (55.0, 500.0), (45.0, 20.9)])
     lid = _between_spans(pm, spans, tops, Law.load(), xy)
+    assert lid[4] == pytest.approx(99.95)       # where a bank starts (32.909877,-97.040365)
     assert lid[:2] == pytest.approx([99.95, 100.95])        # just under the nearer span's end
     assert 102.0 < lid[2] < 105.0 and lid[3] > 300.0        # beside it a bank up
     assert np.isinf(_between_spans(pm, spans[:1], tops, Law.load(), xy)).all()

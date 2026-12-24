@@ -11,6 +11,7 @@ import types
 from pathlib import Path
 
 import numpy as np
+import pytest
 from auto_patch_v2.law.tables import load_default
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -79,3 +80,26 @@ def test_a_road_bridge_with_its_clearance_passes_and_without_fails():
     pm, z, ap = _bridge_airport(8.0)
     (q,) = C.cut_cover(pm, z, ap, LAW, 0.5)
     assert q["over"] == 1
+
+
+@pytest.mark.parametrize("over, hang", [(0.0, 0.0), (1.3, 0.0), (0.0, 2.0)])
+def test_the_ground_and_the_road_at_a_bridge_he_drew(over, hang):
+    """KDFW, two taxiway bridges: the survey 1.3 m over his concrete between two spans,
+    and a road 2 m under the foot of the walls beside it."""
+    def box(a, b):
+        return ((a, 0.0), (b, 0.0), (b, 20.0), (a, 20.0))
+    spans = tuple(types.SimpleNamespace(object_id=f"author7.0.{i}", ring=box(a, a + 40.0),
+                                        seats_a=(), seats_b=(), datum=(100.0, 7), foot_y=-6.0)
+                  for i, a in enumerate((0.0, 70.0)))
+    level = ((0.0, 100.0), (1.0, 100.0))
+    tops = {d.object_id: dict(o=(d.ring[0][0], 0.0), u=(40.0, 0.0), w=(0.0, 20.0), a=level,
+                              b=level, s0=level, s1=level) for d in spans}
+    pm, z = _pm([((55.0, 10.0), 99.9 + over), ((20.0, 10.0), 94.0 - hang)])
+    pm.decks = spans
+    pm.vertices[0].incident_faces, pm.vertices[1].incident_faces = (), (0,)
+    pm.faces = {0: types.SimpleNamespace(role="service_road")}
+    pm.authored_ground = types.SimpleNamespace(
+        decks=(types.SimpleNamespace(ring=box(0.0, 110.0)),), ground=lambda: [], added=())
+    (q,) = C.his_bridges(pm, z, tops, LAW, 0.3)
+    assert q["ok"] is not bool(over or hang) and q["spans"] == 2
+    assert q["over_m"] == pytest.approx(max(0.0, over - 0.1)) and q["hang_m"] == hang

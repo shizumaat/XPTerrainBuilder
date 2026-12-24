@@ -474,12 +474,14 @@ def _under(t, u) -> set[int]:
     return {v for v, c in zip(t.ravel().tolist(), u.ravel().tolist(), strict=True) if c}
 
 
-def _from_locked(level, air, xy, cap: float, storey: float, tol: float
-                 ) -> dict[int, tuple[float, float]]:
+def _toward(level, air, xy, cap: float, storey: float, tol: float, down: bool = False
+            ) -> dict[int, tuple[float, float]]:
     """The vertices of ``level`` (``{vertex: z}``, under one piece of a way) that no
-    grade within ``cap`` joins to the locked airside the piece meets (``air``, the
-    same; ``xy`` their places), each with the range between its level and theirs.
-    Where a level stands a ``storey`` over what the grade reaches it is another
+    grade within ``cap`` joins to what they give way to there (``air``, the same: the
+    locked airside, or with ``down`` a lower level of the author's; ``xy`` their
+    places), each with the range between its level and theirs (``down``: and what the
+    grade reaches from there, or his pad would sink to the lower's level).
+    Where a level stands a ``storey`` off what the grade reaches it is another
     floor's: it stays, and all beyond it."""
     import numpy as np
     if not level or not air:
@@ -488,10 +490,11 @@ def _from_locked(level, air, xy, cap: float, storey: float, tol: float
     q, p = (np.array([xy[k] for k in m.tolist()]) for m in (v, a))
     d = exact.hypot_array(*(q[:, None] - p[None]).transpose(2, 0, 1))
     mine, lock = (np.array([m[k] for k in q.tolist()]) for m, q in ((level, v), (air, a)))
-    short = np.abs(mine[:, None] - lock) - cap * d
+    rise = mine[:, None] - lock
+    short = (rise if down else np.abs(rise)) - cap * d
     floor = np.where(short > storey, d, np.inf).min(axis=0)
-    to = (short > tol) & (d < floor)
-    lo = np.minimum(mine, np.where(to, lock, np.inf).min(axis=1))
+    to = (short > tol) & (d < floor) & ~(down & (short > storey).any(axis=1))[:, None]
+    lo = np.minimum(mine, np.where(to, lock + down * cap * d, np.inf).min(axis=1))
     hi = np.maximum(mine, np.where(to, lock, -np.inf).max(axis=1))
     return {int(v[k]): (float(lo[k]), float(hi[k])) for k in np.flatnonzero(to.any(axis=1))}
 
@@ -542,14 +545,19 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     floor: MEASURED KPHX, a pad pulled 5.4 m down to a train on supports), or the
     models on it would be buried: the pad stands and the way takes no row there.
     WHERE THE WAY MEETS THE LOCKED AIRSIDE any level under it, the author's too, gives
-    way toward it, as far as the way's grade needs (:func:`_from_locked`; the head
+    way toward it, as far as the way's grade needs (:func:`_toward`; the head
     :data:`WAY_LOCK`, of the ``join`` tier: no other bound).  MEASURED KMRY: a
     ramp of his 1.1-2.1 m over the apron it runs beside, 45 m.
     So does a ramp of his with no way on it (:func:`_his_ramps`; MEASURED KMRY, its
     foot 1.55 m over the apron).
+    WHERE THE WAY CROSSES FROM ONE LEVEL OF THE AUTHOR'S TO ANOTHER with no grade
+    between them the HIGHER gives way toward the lower, in the same words, as at a
+    storey its corridor does (``planar/object_floor_cells._roads_through``).
+    MEASURED KDFW 32.889520,-97.038719: a ring road over the line between two of his
+    pads, 0.76 m, open lawn on both sides.
     Elsewhere the author's levels never do (the underside map; they stay relative to
-    each other): where levels that stay leave no grade between them the mapped line is
-    not on both, and takes no row there, nor on a model's deck
+    each other): a storey apart the mapped line is not on both, and takes no row
+    there, nor on a model's deck
     (``geom/ramp_grade.on_a_deck``: another floor, no ground of the way).
     Returns the records ``{kind, way,
     off_m, over_m, at, holders, vertices}``, one per stretch, the worst first;
@@ -572,8 +580,20 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     ends = np.cumsum([len(q[2]) for q in ways])
     tri, wt = np.full((ends[-1], 3), -1), np.zeros((ends[-1], 3))
     tri[at], wt[at] = tris, np.where(weights > 1e-9, weights, 0.0)
-    xy_of = {v: planar.vertices[v].xy for v in level.keys() | air.keys()}
+    xy_of = {v: planar.vertices[v].xy for v in held.keys() | air.keys()}
     rows, give, freed, out = [], set(), {}, []
+
+    def free(mine):
+        for v, (lo, hi) in mine.items():
+            a, b = freed.get(v, (lo, hi))
+            freed[v] = (min(a, lo), max(b, hi))
+
+    def report(kind, w, xy, d, q, off, holders, n):
+        k = int(np.abs(off).argmax())
+        out.append({"kind": kind, "way": str(w.id), "off_m": round(float(off[k]), 3),
+                    "over_m": round(float(d[q[0]:q[-1]].sum()), 1), "at": xy[q[k]].tolist(),
+                    "holders": sorted({ref.get(v, "locked" if v in fixed else "pinned")
+                                       for v in holders}), "vertices": n})
     for (kind, w, xy, on, may), t, u in zip(ways, np.split(tri, ends[:-1]), np.split(wt, ends[:-1]),
                                        strict=True):
         on = on & (t[:, 0] >= 0)
@@ -593,39 +613,40 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
         s = np.concatenate([[0.0], np.cumsum(d * top / caps[kind])])
         apart = np.zeros(len(xy), bool)
         piece = np.cumsum(~on)
+        # (his levels alone, without what gives way to them)
+        for q, off in list(_off_grade(s, np.where(r > 0, np.nan, h), r, on, caps[kind], tol)
+                           if kind == "road" else ()):
+            his = [{v: m[v] for v in _under(t[k], u[k]) & m.keys() - rank.keys() - air.keys()}
+                   for m, k in ((level, q), (held, on & (piece == piece[q[0]])))]
+            if off[0] < 0.0 and (mine := _toward(*his, xy_of, caps[kind], storey_m(law), tol,
+                                                 down=True)):
+                free(mine)
+                report(kind, w, xy, d, q, off, mine, len(mine))
+                h[np.where(u > 0.0, np.isin(t, sorted(mine)), False).any(axis=1)] = np.nan
         for q, off in _off_grade(s, h, r, on, caps[kind], tol):
             far = bool(np.abs(off).max() > float(d_.level_give_m[pad]))
             run = on & (piece == piece[q[0]])
             on_run, here = _under(t[run], u[run]), _under(t[q], u[q])
-            mine = _from_locked(*({v: m[v] for v in on_run & m.keys()} for m in (level, air)),
+            mine = _toward(*({v: m[v] for v in on_run & m.keys()} for m in (level, air)),
                                 xy_of, caps[kind], storey_m(law), tol)
             if mine.keys() & here:
-                for v, (lo, hi) in mine.items():
-                    a, b = freed.get(v, (lo, hi))
-                    freed[v] = (min(a, lo), max(b, hi))
+                free(mine)
                 apart[q] = [not mine.keys() & {v for v, c in zip(*x, strict=True) if c}
                             for x in zip(t[q].tolist(), u[q].tolist(), strict=True)]
             else:
                 apart[q] = far | (r[q] == 0)
                 mine = here & rank.keys() if not far else set()
                 give |= mine
-            k = int(np.abs(off).argmax())
-            out.append({"kind": kind, "way": str(w.id), "off_m": round(float(off[k]), 3),
-                        "over_m": round(float(d[q[0]:q[-1]].sum()), 1), "at": xy[q[k]].tolist(),
-                        "holders": sorted({ref.get(v, "locked" if v in fixed else "pinned")
-                                           for v in mine or here & held.keys()}),
-                        "vertices": len(mine)})
+            report(kind, w, xy, d, q, off, mine or here & held.keys(), len(mine))
         rows += _grade_rows(t, u, on, d, top, fixed, Source(GEN_WAY, f"{WAY_RULING}, {kind}", ()),
                             apart)
     src = Source(GEN_WAY, f"{WAY_RULING}, a ramp of his", ())
     for vs, edges in _his_ramps(planar, level, air, caps["road"]):
-        mine = _from_locked(*({v: m[v] for v in vs & m.keys()} for m in (level, air)),
+        mine = _toward(*({v: m[v] for v in vs & m.keys()} for m in (level, air)),
                             xy_of, caps["road"], storey_m(law), tol)
         if not mine:
             continue
-        for v, (lo, hi) in mine.items():
-            a, b = freed.get(v, (lo, hi))
-            freed[v] = (min(a, lo), max(b, hi))
+        free(mine)
         for a, b in sorted(e for e in edges if mine.keys() & set(e)):
             d = float(exact.hypot_array(*np.subtract(
                 planar.vertices[a].xy, planar.vertices[b].xy)[:, None])[0])
@@ -644,6 +665,6 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     cs = ConstraintSet.from_rows([*(_dc.replace(x, source=_dc.replace(x.source, ruling=head[x.v]))
                                     if isinstance(x, Pin) and x.v in head else x
                                     for x in cs.rows()), *rows, *(
-        Band(v, *q, Source(GEN_WAY, f"{WAY_RULING}, toward the locked airside", ()))
+        Band(v, *q, Source(GEN_WAY, f"{WAY_RULING}, toward what it gives way to", ()))
         for v, q in sorted(freed.items()))])
     return cs, sorted(out, key=lambda q: -abs(q["off_m"]))

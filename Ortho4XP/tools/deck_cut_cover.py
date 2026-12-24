@@ -19,6 +19,10 @@ DECK AND GENERATED ROAD BRIDGE, off a ``--solved-out`` pickle.
   embankments, ``planar/road_bridge_clear.deck_at``) less ``tol`` -- the
   cut (``airport/road_bridge_ground``) reached all the way under.
 
+* THE BRIDGES AN AUTHOR DREW (``--his-bridges``, :func:`his_bridges`; KDFW
+  2026-12-24): the ground over a deck, its at-grade part between two spans too,
+  and a road under one lower than what its walls stand on.
+
 The surface is read at the map's vertices AND along its edges (every
 ``STEP_M``, linear between the two solved ends): a long edge from a crest
 across the floor -- the cut not reaching all the way under -- stands over
@@ -31,7 +35,7 @@ from __future__ import annotations
 import math
 import typing as _t
 
-__all__ = ["INSET_M", "STEP_M", "deck_cover", "road_bridge_cover", "cut_cover"]
+__all__ = ["INSET_M", "STEP_M", "deck_cover", "road_bridge_cover", "cut_cover", "his_bridges"]
 
 #: the ring is read this far inside its edge (the seat line and rim stand on it)
 INSET_M = 0.5
@@ -162,4 +166,44 @@ def cut_cover(pm, z, airport, law, tol: float) -> list[dict]:
             if q.get("worst_at"):
                 la, lo = to_ll(q["worst_at"][0], q["worst_at"][1])
                 q["ll"] = (round(la, 7), round(lo, 7))
+    return out
+
+
+def his_bridges(pm, z, tops: _t.Mapping[str, _t.Mapping], law, tol: float) -> list[dict]:
+    """Per bridge the author of the pack's ground drew (``Ground.decks``): the worst
+    ground ``over_m`` its deck (``tops``: the solve's ``generated_tops``), over its
+    whole outline, and ``hang_m``, how far the lowest road under it lies under the
+    foot of its walls (``DeckBridge.foot_y``) where he draws no ground of his;
+    either over ``tol`` fails."""
+    from auto_patch_v2.geom.coons_patch import CoonsPatch
+    from auto_patch_v2.geom.walled_trench import deck_polygon
+    from auto_patch_v2.law.tables import family
+    from shapely.geometry import Point, Polygon
+    from shapely.ops import unary_union
+    from shapely.prepared import prep
+    ground = getattr(pm, "authored_ground", None)
+    roads = set(family(law, "road_cross_section").roles)
+    out = []
+    for k, whole in enumerate(getattr(ground, "decks", ())):
+        spans = [(d, CoonsPatch(*(tops[d.object_id][q] for q in (
+            "o", "u", "w", "a", "b", "s0", "s1"))))
+                 for d in pm.decks if d.datum and d.object_id in tops
+                 and int(d.object_id.split(".")[1]) == k]
+        if not spans:
+            continue
+        rings = [deck_polygon(d) for d, _t in spans]
+        his = prep(unary_union([s.polygon for s in ground.ground() if s.n not in ground.added]))
+        over, hang = (0.0, None), (0.0, None)
+        for x, y, h, where in _samples(pm, z, Polygon(whole.ring).buffer(-INSET_M)):
+            at = Point(x, y)
+            n = min(range(len(spans)), key=lambda i: rings[i].distance(at))
+            (d, top), on = spans[n], rings[n].contains(at)
+            level = top.z_st(*(min(1.0, max(0.0, q)) for q in top.st(x, y)))
+            over = max(over, (h - level, (x, y)), key=lambda q: q[0])
+            if on and where[0] == "v" and not his.contains(at) and roads & {
+                    pm.faces[f].role for f in pm.vertices[int(where[1:])].incident_faces}:
+                hang = max(hang, (level + d.foot_y - h, (x, y)), key=lambda q: q[0])
+        out.append({"object": spans[0][0].object_id.rsplit(".", 1)[0], "spans": len(spans),
+                    "over_m": round(over[0], 3), "over_at": over[1], "hang_m": round(hang[0], 3),
+                    "hang_at": hang[1], "ok": over[0] <= tol and hang[0] <= tol})
     return out

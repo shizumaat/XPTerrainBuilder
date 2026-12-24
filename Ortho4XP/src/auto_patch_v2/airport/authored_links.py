@@ -520,7 +520,9 @@ class _Heights:
     (5) HIS GROUND AT A ROAD'S END: of the heights he states, the best that sets the
     deck of a road's bridge (``roads``) on the ground he drew under its ends
     (:data:`_COARSE_M`), where he drew one (MEASURED KPHX 33.436261,-111.991638: a
-    road bridge 3 m over the pad it ends on, for the walls beside it)."""
+    road bridge 3 m over the pad it ends on, for the walls beside it); with none
+    that does, that ground's own (MEASURED KDFW 32.883458,-97.039820: a motorway's
+    bridge at a road's level 300 m off, its deck 2.0 m over the floor it ends on)."""
 
     def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here,
                  kept: _t.Callable, ends: _t.Callable, roads: _t.Callable,
@@ -673,8 +675,10 @@ class _Heights:
         leans on the bridge (all, where it says nothing)."""
         at = [z for k in of for z in [_met_ends(self.pack, k, self.his, lambda q: np.full(
             len(q), np.nan), self.roads)] if z is not None]
-        near = [q for q in s if at and abs(q[1] - np.median(at)) <= _COARSE_M]
-        return [max(near)] if near else s
+        if not at:
+            return s
+        near = [q for q in s if abs(q[1] - np.median(at)) <= _COARSE_M]
+        return [max(near)] if near else [(max(s)[0], round(float(np.median(at)), 3))]
 
     # ── his level ──
     def _scores(self, of: list[int]) -> "list[tuple[float, float]] | None":

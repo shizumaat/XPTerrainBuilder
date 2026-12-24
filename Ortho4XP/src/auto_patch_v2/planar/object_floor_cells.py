@@ -560,24 +560,43 @@ def lies_over(airport, g, law) -> dict[int, float]:
     return {k: d for k, (d, spread) in fit.items() if np.isfinite(spread)}
 
 
+def _ways_through(airport, plans, law) -> list[tuple]:
+    """``(line, half its width, the faces that give way to it)``: every mapped road
+    on the ground (:func:`low_roads`, all of them), and a track the road strips of
+    his that carry a bridge over it (MEASURED KDFW 32.911588,-97.041270: the bank he
+    drew for a road's bridge, 5 m high across the two tracks under it)."""
+    out = [(ln, half, range(len(plans))) for ln, half in low_roads(airport, law)]
+    over = [shapely.LineString([p[:2] for p in w.points]) for w in airport.osm_ways
+            if len(w.points) > 1 and (w.tags or {}).get("highway")
+            and mapped_level(w.tags, law) > 0]
+    strips = [(i, ln) for i, (s, _k, q) in enumerate(plans) if s.cls == "road strip"
+              for ln in over if ln.intersects(q)]
+    half = 0.5 * float(law.tables.emit.road_profile.lane_width_m)
+    for _w, ln in road_ways(airport.osm_ways, load_rules().osm_roads.railways) if strips else ():
+        if got := {i for i, b in strips if b.crosses(ln)}:
+            out.append((ln, half, got))
+    return out
+
+
 def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
                    ) -> tuple[list[tuple], _t.Any, list[tuple]]:
     """``(plans, the corridors, [(shape, its side walls)])``: NO STEP ALONG A
-    ROAD (docs/SEATING-CONTRACT.md).  Where a mapped road on the ground
-    (:func:`low_roads`) runs from one of his levels to another and is too short
+    ROAD (docs/SEATING-CONTRACT.md).  Where a mapped way on the ground
+    (:func:`_ways_through`) runs from one of his levels to another and is too short
     between them for the steepest grade a road takes (``road_terrain_cap``), the
     HIGHER gives way along the road (spec lcarve E 5) from its edge as far as
     the road needs to climb, no further than it lies there, and where the way ends
     on it along the road that runs on from there (MEASURED KDFW 32.89863,-97.03897:
     4 m up in 8, two ways that end where they join): under his
     upper floor the ground is the lower road's.  The corridor is the road's
-    width; a wall band parts it from what stays of the higher level on either
-    side."""
+    width, out of every pad at that upper level (MEASURED KDFW 32.89866,-97.03899:
+    the corner of a second one in it, 2 m up); a wall band parts it from what
+    stays of the higher level on either side."""
     cap = road_terrain_cap(law)
     tree = shapely.STRtree([q for _s, _k, q in plans])
     cut: dict[int, list] = {}
     through = []
-    for ln, half in low_roads(airport, law):
+    for ln, half, gives in _ways_through(airport, plans, law):
         spans = []              # [from, to, the face]: his levels along the way
         for i in tree.query(ln, predicate="intersects"):
             for part in _lines(ln.intersection(plans[i][2])):
@@ -589,6 +608,17 @@ def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
 
         def z(i, at, ln=ln):
             return float(plans[i][0].at(ln.interpolate(at).coords)[0])
+
+        def cuts(face, q):
+            """``q`` out of ``face`` and every pad at its level; what it opens."""
+            got = []
+            for i in tree.query(q, predicate="intersects").tolist():
+                p = plans[i][2].intersection(q).representative_point().coords
+                if i == face or abs(float((plans[i][0].at(p) - plans[face][0].at(p))[0])
+                                    ) <= STEP_M:
+                    cut.setdefault(i, []).append(q)
+                    got.append(plans[i][2])
+            return unary_union(got)
         k = 0
         while k + 1 < len(spans):
             (a0, a1, i), (b0, b1, j) = spans[k:k + 2]
@@ -599,12 +629,15 @@ def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
                 continue
             up = k + (rise > 0.0)
             s0, s1, face = spans[up]
+            if face not in gives:
+                k += 1
+                continue
             run = (s0, min(s0 + short, s1)) if rise > 0.0 else (max(s1 - short, s0), s1)
             # (open through the wall between the two levels)
             way = substring(ln, *((run[0] - 2.0 * band, run[1]) if rise > 0.0
                                               else (run[0], run[1] + 2.0 * band)))
             through.append(way.buffer(half, cap_style="flat"))
-            cut.setdefault(face, []).append(way.buffer(half + band, cap_style="flat"))
+            cuts(face, way.buffer(half + band, cap_style="flat"))
             end, rest = (s1, short - (s1 - s0)) if rise > 0.0 else (s0, short - (s1 - s0))
             if rest > _SAME_M and min(end, ln.length - end) <= _SAME_M:
                 (x0, y0), (x1, y1) = (ln.interpolate(p).coords[0] for p in (
@@ -614,8 +647,7 @@ def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
                 bend = shapely.Point(x0, y0)
                 wide = [unary_union([bend.buffer(r), on.buffer(r, cap_style="flat")])
                         for r in (half, half + band)]
-                through.append(wide[0].intersection(plans[face][2]))
-                cut[face].append(wide[1])
+                through.append(wide[0].intersection(cuts(face, wide[1])))
             notes.append(f"authored_road_through: {run[1] - run[0]:.1f} m of road through "
                          f"{_named(plans[face][0])} at {_ll(to_ll, way)}, {abs(rise):.2f} m "
                          f"over {_named(plans[i if rise > 0.0 else j][0])}")

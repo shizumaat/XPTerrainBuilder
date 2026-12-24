@@ -82,6 +82,11 @@ def on_triangles(faces: np.ndarray, xy, tree: "shapely.STRtree | None" = None) -
     return z[:, 0] + lam[:, 0] * (z[:, 1] - z[:, 0]) + lam[:, 1] * (z[:, 2] - z[:, 0])
 
 
+def outward(end: "Shape") -> np.ndarray:
+    """The way the ``end`` of a bridge faces (:func:`_outward`)."""
+    return _outward(end.pts, end.low)
+
+
 def _outward(line, low: str) -> np.ndarray:
     """The level unit vector from a bridge's end ``line`` away from the deck,
     which lies on its ``low`` side."""
@@ -498,7 +503,8 @@ class Ground:
     roads: frozenset = frozenset()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()
-    #: the ends of the bridges he drew as models that a taxiway runs over: a line
+    #: the ends of the bridges he drew as models that a taxiway runs over, or a
+    #: road alone (:attr:`Shape.meets` ``road``): a line
     #: each at the deck's height, the deck on its ``low`` side
     #: (``airport/authored_ground.bridged``)
     bridge_ends: tuple[Shape, ...] = ()
@@ -781,9 +787,9 @@ class Ground:
     @_ft.cached_property
     def at_ends(self) -> list[tuple]:
         """``(bridge end, his ground along most of it just outside, the deck's
-        height there, his)`` (contract C4)."""
+        height there, his)`` (contract C4), of those a taxiway runs over."""
         out = []
-        for e in self.bridge_ends:
+        for e in (q for q in self.bridge_ends if q.meets != "road"):
             xy = np.array(e.pts) + 2.0 * NEAR_M * _outward(e.pts, e.low)
             for s in self.ground():
                 on = shapely.contains_xy(s.polygon, *xy.T) if s.n not in self.added else np.zeros(1)

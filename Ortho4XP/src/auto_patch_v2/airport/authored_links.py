@@ -515,13 +515,19 @@ class _Heights:
     cut it spans (MEASURED KDFW: 8.7 m too high over two taxiways).  Not where it
     comes down on his ground at his level: that ground and the bridge are one, and
     the ends are ours to meet (MEASURED KPHX: a bridge whose road is his pad's level
-    to the centimetre was lifted 2.8 m off it, its deck off the terminal's)."""
+    to the centimetre was lifted 2.8 m off it, its deck off the terminal's).
+
+    (5) HIS GROUND AT A ROAD'S END: of the heights he states, the best that sets the
+    deck of a road's bridge (``roads``) on the ground he drew under its ends
+    (:data:`_COARSE_M`), where he drew one (MEASURED KPHX 33.436261,-111.991638: a
+    road bridge 3 m over the pad it ends on, for the walls beside it)."""
 
     def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here,
-                 kept: _t.Callable, ends: _t.Callable, lone: _t.Iterable[int]) -> None:
+                 kept: _t.Callable, ends: _t.Callable, roads: _t.Callable,
+                 lone: _t.Iterable[int]) -> None:
         self.pack, self.votes, self.z, self.here = pack, votes, z.copy(), here
         self.over = np.where(pack.fixed, 0.0, pack.over)
-        self.kept, self.ends = kept, ends
+        self.kept, self.ends, self.roads = kept, ends, roads
         self.survey = lambda q: np.asarray(dem.z_many(*np.asarray(q, float).reshape(-1, 2).T),
                                            float)
         self.meet = {q: _bins(v[0]) / max(v[1], 1) for q, v in votes.items()}
@@ -623,6 +629,7 @@ class _Heights:
                 how.update(dict.fromkeys(of, "drawn with"))
         rest = [(of, s) for r, of in sets.items() if np.isnan(own[r])
                 for s in [self._scores(of)] if s is not None]
+        rest = [(of, self._on_his_road(of, s)) for of, s in rest]
         for of, s in rest:
             self.z[of] = max(s)[1]
         ends = {of[0]: self._at_ends(of) for of, _s in rest}
@@ -660,6 +667,14 @@ class _Heights:
         up = [z for k in of for z in [_met_ends(self.pack, k, self.kept, self.survey, self.ends)]
               if z is not None]
         return round(float(np.median(up)), 3) if up else None
+
+    def _on_his_road(self, of: list[int], s: list) -> list:
+        """The one of the heights ``s`` for ``of`` that rule (5) leaves, whatever
+        leans on the bridge (all, where it says nothing)."""
+        at = [z for k in of for z in [_met_ends(self.pack, k, self.his, lambda q: np.full(
+            len(q), np.nan), self.roads)] if z is not None]
+        near = [q for q in s if at and abs(q[1] - np.median(at)) <= _COARSE_M]
+        return [max(near)] if near else s
 
     # ── his level ──
     def _scores(self, of: list[int]) -> "list[tuple[float, float]] | None":
@@ -848,6 +863,7 @@ def _met_ends(pack: _Pack, k: int, kept: _t.Callable, survey: _t.Callable,
 
 def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
             law, *, ends: _t.Callable = lambda *_model: (),
+            roads: _t.Callable = lambda *_model: (),
             workers: "int | None" = None) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: ``ground`` (cut to his objects) with every
     shape and row numbered by its GROUP (module doc), the models and the links
@@ -856,7 +872,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     (:attr:`DsfRows.joined`) and those of unknown height.  ``drawn``: his
     ground before the cut, whose heights his models were placed on.  ``ends``:
     the ends of a model's decks that a taxiway crosses (``airport/
-    authored_ground.deck_ends``)."""
+    authored_ground.deck_ends``); ``roads``: that a road does (``road_ends``), a
+    witness of its height alone."""
     t0 = time.perf_counter()
     pack = _Pack(ground, root, texts, to_xy, law, workers)
     t1 = time.perf_counter()
@@ -883,7 +900,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
             here, "authored ground: heights")
         asked = np.unique([k for q in votes for k in q]).astype(int)
         z, how, fits, loops = _Heights(pack, drawn, dem, votes, np.where(known, z, np.nan),
-                                       here, kept, ends, np.unique(
+                                       here, kept, ends, roads, np.unique(
                                            parts.owner[big & ~known[parts.owner]])).found()
         found = np.isfinite(z)
         if how:

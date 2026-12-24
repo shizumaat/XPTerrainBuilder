@@ -55,6 +55,7 @@ from ..model.placement import (
     Split,
 )
 from .backup_state import pristine_dsf_path
+from .deck_signature import bridge_lines, is_bridge_way
 from .file_hash import sha256_file
 from .road_ways import road_ways
 
@@ -774,6 +775,26 @@ def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:
     return ends
 
 
+def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
+    """:func:`deck_ends` of a model a mapped ROAD BRIDGE lies on: its line, with the
+    roads that go on from its two ends.  Any other road there runs under it
+    (MEASURED KDFW: 75 false ends along the sides of bridges)."""
+    spans = [ln for _w, ln in bridge_lines(
+        osm_ways, lambda tags: "highway" in tags and is_bridge_way(tags))]
+    on = [ln for _w, ln in road_ways(osm_ways)]
+    at, tree = shapely.STRtree(spans), shapely.STRtree([ln.boundary for ln in on])
+
+    def ends(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
+        near = [spans[i] for i in at.query(shapely.Point(xy), "dwithin", distance=size)]
+        t = models.driven(dsf, rows) if near else ()
+        plans = shapely.STRtree(shapely.polygons(t[:, :, :2])) if len(t) else None
+        over = [ln for ln in near if plans and len(plans.query(ln, "intersects"))]
+        return _deck_ends(t, shapely.MultiLineString([*over, *(on[i] for i in np.unique(
+            tree.query([ln.boundary for ln in over], "dwithin", distance=STEP_M)[1]))]),
+            law) if over else []
+    return ends
+
+
 def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.ndarray, tuple]]:
     """:func:`deck_ends` of the faces ``t`` (:meth:`Models.driven`)."""
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
@@ -788,6 +809,8 @@ def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.nda
         shapely.box(*shapely.total_bounds(plans[on]))), step))
     z = _tops(t, way)
     way, z = way[np.isfinite(z)], z[np.isfinite(z)]
+    if not len(way):
+        return out
     near = cKDTree(way).query(t.mean(axis=1)[:, :2])[1]
     t = t[(np.abs(t[:, :, 2] - z[near][:, None]) <= level).all(axis=1)]
     # (its outline alone, less the rails and walls that run on past it)
@@ -807,7 +830,35 @@ def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.nda
     return out
 
 
-def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Ground:
+def _landed(got: list, zero: float, drawn: Ground, dem, law) -> list:
+    """Those of the ends ``got`` (:func:`road_ends`) of one deck, its model's zero at
+    ``zero``, that come down to the ground: on his (``drawn``) at the deck's height,
+    or, where he drew none, as far off the survey as one that does.  Two or more, else
+    none: a viaduct's end in the air is no end (MEASURED KDFW: 39 of the terminals'
+    roads, 5 to 8 m up)."""
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    his = [drawn.height(xy) - zero - z for _low, xy, z, _ring in got]
+    his = [float(np.nanmedian(h)) if np.isfinite(h).mean() > 0.5 else math.nan for h in his]
+    ours = [float(np.median(dem.z_many(*xy.T) - z)) for _low, xy, z, _ring in got]
+    on = [z for h, z in zip(his, ours, strict=True) if abs(h) <= level]
+    out = [e for e, h, z in zip(got, his, ours, strict=True) if abs(h) <= level or (
+        math.isnan(h) and min((abs(z - q) for q in on), default=math.inf) <= level)]
+    return out if len(out) > 1 else []
+
+
+def landed(ends: _t.Callable, drawn: Ground, dem, law) -> _t.Callable:
+    """Of a placed model (:class:`Placed`) the ``ends`` (:func:`road_ends`) of each
+    of its decks that come down to the ground (:func:`_landed`)."""
+    def of(p) -> list:
+        decks: dict[tuple, list] = {}
+        for e in ends(p.dsf, p.rows, p.xy, p.size):
+            decks.setdefault(e[3], []).append(e)
+        return [e for got in decks.values() for e in _landed(got, p.z, drawn, dem, law)]
+    return of
+
+
+def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
+            roads: _t.Callable = lambda *_model: ()) -> Ground:
     """``ground`` with the ends of the bridges he drew as MODELS (contract C4;
     :attr:`Ground.bridge_ends`): the surface of a model that moves with a
     structure, made hard to drive on, that a taxi route (``routes``) runs over
@@ -819,7 +870,10 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Groun
     (:attr:`Ground.lying`), however little its deck rises over his (MEASURED
     KDFW: 0.7 m, over walls 8.8 m deep; it was laid 6.3 m under its taxiway).
     With them the decks between them and what stands under each
-    (:attr:`Ground.decks`): the ground under a bridge is cut to its supports."""
+    (:attr:`Ground.decks`): the ground under a bridge is cut to its supports.
+    Of a model no taxi route runs over the ends its road comes to (``roads``:
+    :func:`landed`; ``meets`` ``road``), with no cut: they hold
+    the ground there, and the road meets them."""
     n, new, spans, decks = max((s.n for s in ground.shapes), default=-1), [], set(), []
     ends = deck_ends(models, routes, law)
     for k, p in enumerate(ground.placed):
@@ -830,6 +884,10 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law) -> Groun
             new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
                              tuple((p.z + z).tolist()), low=low))
             met.setdefault(ring, []).append(new[-1])
+        for low, xy, z, _ring in roads(p) if p.group >= 0 and not met else ():
+            n += 1
+            new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
+                             tuple((p.z + z).tolist()), low=low, meets="road"))
         for ring, at in met.items():
             a, b = max(itertools.combinations(at, 2),
                        key=lambda q: q[0].line.centroid.distance(q[1].line.centroid))

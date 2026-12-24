@@ -1116,7 +1116,7 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
            frame=N(transformers=lambda: (None, lambda x, y: (x, y))))
     notes = []
     got = _pads_ended(dataclasses.replace(
-        g, retaining=_at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)), notes)
+        g, retaining=_at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)), notes, 0.5, 2.0)
     assert [q.polygon.bounds[2] for q in got.ground()] == [pytest.approx(east)]
     assert bool(got.retaining) == (why in ("by its edge", "at its foot"))
     assert "authored_walls" in notes[-1]
@@ -1134,7 +1134,8 @@ def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     pads = [Shape("pad", 1, n, plan(0.0, 40.0), (10.0,) * 4) for n in (3, 4)]
     deck = Shape("deck", 1, 5, plan(20.0, 60.0), (road,) * 4, z2=(road,) * 4, derived=True)
     notes = []
-    got = _pads_ended(Ground("", "", "", (*pads, deck), {}, added=frozenset({3})), notes)
+    got = _pads_ended(Ground("", "", "", (*pads, deck), {}, added=frozenset({3})), notes,
+                      0.5, 2.0)
     ends = {s.n: s.polygon.bounds[2] for s in got.of("pad")}
     assert ends == {3: pytest.approx(east), 4: 40.0}         # (4 is his own)
     assert bool(notes) == (road < 10.0)
@@ -1197,18 +1198,19 @@ def test_a_floor_the_band_covers_whole_keeps_its_height():
          for k, x, w, z in ((0, 0.0, 9.0, 5.0), (1, 9.0, 0.6, 4.0), (2, 9.6, 0.6, 3.0),
                             (3, 10.2, 9.0, 2.0))]
     at = {1: (9.3, 10.0), 2: (9.9, 10.0), 3: (9.6, 12.0), 4: (9.3, 0.1), 5: (9.3, 40.0),
-          6: (9.9, 0.1), 7: (9.3, 29.9), 8: (9.9, 29.9)}
+          6: (9.9, 0.1), 7: (9.3, 29.9), 8: (9.9, 29.9), 9: (9.5, 12.0)}
     pm = N(authored_ground=Ground("", "", "", tuple(s), {}), authored_shift={1: 0.5},
-           vertices={v: N(xy=p, incident_faces=(0, int(v == 4)), dem_z=0.0)
+           vertices={v: N(xy=p, incident_faces=(0, 1 if v == 4 else 2 * (v == 9)), dem_z=0.0)
                      for v, p in at.items()},
-           faces={0: N(role="retaining_wall"), 1: N(role="apron")},
+           faces={0: N(role="retaining_wall", ref="w1#0"), 1: N(role="apron", ref="a"),
+                  2: N(role="retaining_wall", ref="w2#0")},
            edges={0: N(a=7, b=8, left_face=0, right_face=None),
                   1: N(a=6, b=2, left_face=0, right_face=0)})
     law = Law.for_airport(ICAO)
     whole = {f"object_floor:ag1.{k}" for k in range(4)}
     for left, open_edge in ((set(), {7: 4.5, 8: 3.5}), (whole, {})):
         got = {r.v: r.z for r in _walled_over(pm, law, set(at), set(), set(), left)}
-        assert got == pytest.approx({1: 4.5, 2: 3.5, 3: 3.5, 6: 3.5, **open_edge})
+        assert got == pytest.approx({1: 4.5, 2: 3.5, 3: 3.5, 6: 3.5, 9: 3.5, **open_edge})
     assert _walled_over(N(vertices=pm.vertices), law, set(at), set(), set(), whole) == []
 
 
@@ -2132,6 +2134,15 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert top - deck.feet[:, 2].min() == 2.0
     beside = [shapely.LineString([(60, -80), (60, 140)])]
     assert AG.bridged(g, models, beside, law).bridge_ends == ()
+    # (a mapped road bridge with the road that goes on from it; never one under it)
+    over, on, below = (N(id=k, tags=tags, points=pts) for k, tags, pts in (
+        (1, {"highway": "service", "bridge": "yes"}, ((20, 10), (20, 50))),
+        (2, {"highway": "service"}, ((20, 50), (20, 140))),
+        (3, {"highway": "service"}, ((-80, 30), (140, 30)))))
+    was = (over, on, below)
+    for ways, ends in ((was, 0), ((*was, N(id=4, tags=on.tags, points=((20, 10), (20, -80)))), 2),
+                       ((on, below), 0)):
+        assert len(AG.road_ends(models, ways, law)("a.dsf", (0,), (0.0, 0.0), 72.0)) == ends
     # (a kerb at its corner is no part of the way over it)
     z = AG._driven_on(np.array([(0, 0), (2, 0), (4, 0), (6, 0)]), np.array(
         [6.4, 6.0, 6.02, 6.5]), np.array([(3.0, 0.0)]))
@@ -2180,8 +2191,56 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
     end = Shape("bridge end", 0, 9, ((0.0, 0.0), (40.0, 0.0)), (6.0, 6.0), low="left")
     g = Ground("", "", "", (pad,), {}, outlines=(), added=frozenset({0}), bridge_ends=(end,))
     paving = shapely.box(-10, -80, 50, -0.15).difference(pad.polygon)
-    got = _abutments(g, paving, Law.for_airport(ICAO), [])
+    got = _abutments(g, paving, shapely.Polygon(), Law.for_airport(ICAO), [])
     assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
+    # (the end of a road's bridge takes the road alone)
+    road = dataclasses.replace(g, bridge_ends=(dataclasses.replace(end, meets="road"),))
+    got = _abutments(road, shapely.box(-10, -80, 50, 20), shapely.box(10, -80, 20, 20),
+                     Law.for_airport(ICAO), [])
+    assert [round(s.polygon.area) for s in got.shapes] == [80 + 10 * 13, 30]
+    assert got.at_ends == []
+
+
+@pytest.mark.parametrize("z, left", [(0.0, 690), (5.8, 1200)])
+def test_the_foot_of_a_bridge_is_no_pad_at_its_end(z, left):
+    """KPHX's road bridge, 33.436260,-111.991679: the pad under its foot stood 6 m
+    down beside the road at its end.  Under the deck the pad stays; so does one at
+    the deck's level, and one of another structure."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.planar.author_pads import _pads_ended
+
+    def pad(n, k):
+        return Shape("pad", k, n, ((0, -20), (30, -20), (30, 20), (0, 20)), (z,) * 4)
+    end = Shape("bridge end", 1, 9, ((-5.0, 0.0), (35.0, 0.0)), (6.0, 6.0), low="left")
+    got = _pads_ended(Ground("", "", "", (pad(0, 1), pad(1, 2)), {}, outlines=(),
+                             added=frozenset({0, 1}), bridge_ends=(end,)), [], 0.5, 2.0)
+    area = {}
+    for s in got.ground():
+        area.setdefault(s.structure, []).append(round(s.polygon.area))
+    assert area[2] == [1200]
+    assert sum(area[1]) == left
+
+
+def test_the_ends_of_a_road_bridge_are_those_on_the_ground():
+    """KDFW's elevated terminal roads end 5 to 8 m up at the next deck: no ground
+    comes up to them.  One end on his ground, the other where the survey runs on
+    alike (KPHX 33.434640,-111.991586): both hold it."""
+    from auto_patch_v2.geom.authored_ground import Ground
+    from auto_patch_v2.law import Law
+    law, z = Law.for_airport(ICAO), np.full(2, 7.0)
+    got = [("left", np.array([(x, 0.0), (x, 5.0)]), z, ()) for x in (0.0, 60.0)]
+
+    class Drawn(Ground):
+        def height(self, xy):
+            return np.where(np.asarray(xy)[:, 0] < 30.0, self.his, np.nan)
+
+    def on(his, far):
+        g = Drawn("", "", "", (), {})
+        object.__setattr__(g, "his", his)
+        dem = type("D", (), {"z_many": lambda _s, x, _y: np.where(
+            np.asarray(x) < 30.0, 9.0, far)})()
+        return len(AG._landed(got, 100.0, g, dem, law))
+    assert (on(107.1, 9.2), on(107.1, 3.0), on(101.0, 9.2)) == (2, 0, 0)
 
 
 

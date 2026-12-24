@@ -104,7 +104,12 @@ def mapped_car_park(evid: dict, rules: Rules) -> bool:
     parking_cover_fraction`` of its source page) is a surveyed car park —
     an airside edge does not make it apron (12c's own case, LEMD shape 81,
     carries no ``amenity=parking``) -- and so is a page the roads through it
-    made a STRIP (KPHX ``pav47``: 85 % mapped car park)."""
+    made a STRIP (KPHX ``pav47``: 85 % mapped car park).  Where parked cars
+    stand on the page as well (``lot_evidence``), the map's noise floor
+    (:func:`_flank_car_park`) is cover enough: two witnesses, each no
+    aircraft's (CYYZ ``pol81``, behind the hangars: 25 % and 97 cars)."""
+    if evid.get("lot_evidence") and _flank_car_park(evid, rules):
+        return True
     return evid.get("source_class") in ("lot", "strip") and \
         float(evid.get("source_parking_cover", 0.0)) >= float(rules.lot.parking_cover_fraction)
 
@@ -552,7 +557,8 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                        to_xy=None, fences=None,
                        stands: _t.Sequence[Polygon] = (),
                        access_cuts: dict | None = None,
-                       taxi_routes=(), ground=None, ways=()) -> tuple[int, int]:
+                       taxi_routes=(), ground=None, ways=(),
+                       buildings: _t.Sequence[Polygon] = ()) -> tuple[int, int]:
     """§27 AN AIRSIDE EDGE MAKES A LOT AIRSIDE (owner RULINGS 2026-09-12c:
     "shapeID 81 ... cannot be groundside because it shares a long edge
     with an apron. Something can only be groundside if it has no
@@ -622,7 +628,9 @@ def airside_edge_flip(final: list[list], cells, law: Law,
 
     RULINGS 2026-12-02b: a face that meets the edge test flips only where
     an aircraft of the airport's smallest code reaches it from a taxi face,
-    a runway or a stand, never across a fence (``_by_access``); a face it
+    a runway or a stand, never across a fence nor through a building
+    (``buildings``: CYYZ ``dsf:pol69``, 30,831 m2 of it under the cargo
+    halls, was reached through them; ``_by_access``); a face it
     SLICES lands in ``access_cuts`` (index -> None), for
     ``fence_division.rejoin_unsplit``'s ``keep``.
 
@@ -674,8 +682,9 @@ def airside_edge_flip(final: list[list], cells, law: Law,
              + [Polygon(c.ring, c.holes) for c in cells if c.role in seed_roles] + list(stands))
     access = Access(smallest_half_width(law, [f[3] for f in final if f[0] in taxi]
                                         + [c.code_letter for c in cells if c.role in taxi]) or 0.0,
-                    weld_m, None if fences is None else
-                    unary_union([ln.buffer(0.05) for ln in fences.lines]), ground)
+                    weld_m, unary_union([*buildings, *(
+                        [] if fences is None else [ln.buffer(0.05) for ln in fences.lines])]),
+                    ground)
     access_read = False
     route_lines = [ln for ln in taxi_routes if ln is not None and not ln.is_empty]
     route_tree = STRtree(route_lines) if route_lines else None
@@ -778,20 +787,13 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                 final[i][4] = dict(evid, airside_edge_m=round(float(shared), 1),
                                    airside_edge_road_kept=1.0)
                 continue
-            # a page with parked cars on it is the apron of an edge that runs
-            # half round it, never of one side's length (CYYZ ``pol81``,
-            # 80,622 m2 behind the hangars on 180 m of apron)
-            half_round = shared + 2.0 * face.area / per >= 0.5 * per
-            if host_apron and evid.get("lot_evidence") and not half_round \
-                    and not _taxi_route_reaches(face, route_tree, route_lines, weld_m):
-                final[i][4] = dict(evid, car_park_edge_m=round(float(shared), 1))
-                continue
             # #2415: a face that touches the taxi family alone is taxi
             # family only where a taxi route reaches it -- and so is one with a
             # little apron edge as well, unless the airside is half its
             # boundary, an end left out (RULINGS 2026-12-23n: KDFW ``pav1095``,
             # a 46,118 m2 truck yard on 154 m of apron; KPHX ``pav227``, the
             # fire station's apron, is airside)
+            half_round = shared + 2.0 * face.area / per >= 0.5 * per
             if not host_apron and not enclosed and not (
                     other_m >= min_m and half_round) and not _taxi_route_reaches(
                     face, route_tree, route_lines, weld_m):

@@ -1043,7 +1043,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                           fences=fence_band(fences, rules), stands=stands,
                           access_cuts=access_cuts,
                           taxi_routes=[c.line for c in ev.taxi_chains],
-                          ground=OwnGround(airport, law), ways=road_lines)
+                          ground=OwnGround(airport, law), ways=road_lines,
+                          buildings=[p for _r, p in ev.pads])
     stats["storey_lots"] = knife_storeys(final, storey_cuts, law,
                                          rules.cells.min_area_m2, band)
     # RULINGS 2026-11-13aa (1): a pad under an upper storey keeps its road

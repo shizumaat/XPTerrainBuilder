@@ -91,15 +91,17 @@ def test_a_yard_on_a_little_apron_edge_beside_a_taxiway_is_groundside(depth, air
     assert (final[2][0] == "junction") is airside
 
 
-@pytest.mark.parametrize("cars, depth, role", [
-    ("E3: 97 parked cars on it", 300.0, "parking_lot"),
-    ("E3: 97 parked cars on it", 30.0, "apron"), ("", 300.0, "apron")])
-def test_a_car_park_behind_the_hangars_is_no_apron_on_one_side_of_apron(cars, depth, role):
-    """CYYZ ``pol81``, 80,622 m2 on 180 m of apron with 97 parked cars; the
-    same page with no car on it is the apron 09-12c makes it."""
+@pytest.mark.parametrize("cars, cover, role", [
+    ("E3: 97 parked cars on it", 0.25, "parking_lot"),
+    ("E3: 97 parked cars on it", 0.0, "apron"), ("", 0.25, "apron")])
+def test_a_car_park_the_map_and_the_cars_both_state_is_no_apron(cars, cover, role):
+    """CYYZ ``pol81``, behind the hangars: a quarter of the page is a mapped
+    car park and 97 cars stand on it (RULINGS 2026-11-13s (1)); on one of the
+    two alone aircraft access decides (2026-12-02b)."""
     final = [["primary_parallel", "p", box(0, -100, 200, 0), "E", {}, "corridor"],
-             ["apron", "a", box(0, 0, 200, 100).union(box(200, 0, 240, 130)), None, {}, "apron"],
-             ["parking_lot", "yard", box(0, 100, 200, 100 + depth), None,
-              {"kind": "lot", "source_class": "lot", "lot_evidence": cars}, "lot"]]
+             ["apron", "a", box(0, 0, 200, 100), None, {}, "apron"],
+             ["parking_lot", "yard", box(0, 100, 200, 400), None,
+              {"kind": "lot", "source_class": "lot", "lot_evidence": cars,
+               "source_parking_cover": cover}, "lot"]]
     airside_edge_flip(final, [], LAW, RULES)
     assert final[2][0] == role

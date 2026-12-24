@@ -379,13 +379,14 @@ def test_a_long_track_between_two_grounds_bends_and_joins_neither(
         tmp_path, long, wide, more, one):
     """KPHX's Sky Train, 33.43518,-112.01294: 1 km of track held up at both ends put
     the west station and the road bridges by it at the terminals' height.  Too
-    short for a storey at a rail's grade, or with a building on its way, it joins
-    them as any model does; not for a building at its end (its next one, wide)."""
+    short for a storey at a rail's grade, or with a building on ground of his on its
+    way, it joins them as any model does; not for a building at its end (its next one,
+    wide)."""
     far = 20 + long
     got, _l, _t = world(
         tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True),
                    ("hall", far, 25, 104.0, True), *more],
-        [(0, -20.0, 100.0), (1, far, 104.0)], hall=HALL,
+        [(0, -20.0, 100.0), (1, far, 104.0), *((2, 290.0, 100.0) for _ in more)], hall=HALL,
         track=[(0, 5, long, 5 + wide, 7.0), (0, 5, long, 5 + wide, 8.0, "walls")])
     west, track, east = groups(got)[:3]
     assert (west == east) == one and track in (west, east)
@@ -399,6 +400,35 @@ def test_a_long_track_between_two_grounds_bends_and_joins_neither(
     assert grade == pytest.approx(3.0 / 600.0, rel=0.02)
     assert np.allclose(moves, 1.0 - 3.0 * np.clip((x - 20.0) / 600.0, 0.0, 1.0), atol=0.06)
     assert {t.kind for t in got.ties} == {"touch"} and len(got.ties) == 2
+
+
+@pytest.mark.parametrize("east", [97.3, 98.4, 101.0])
+def test_a_long_track_bends_between_the_grounds_it_stands_on(tmp_path, east):
+    """KPHX's 24th Street station, 33.43143,-112.03764: 1.2 km of track on a rail bed
+    and on the station's slab, less than a storey apart over the survey, held the one
+    0.7 m over its ground and the other 0.8 m under it.  Each keeps its own level; what
+    he left on the track alone rides on it; and the hall it runs into, less than a
+    storey from the slab, holds it not."""
+    class Two(Dem):
+        def z_many(self, x, _y):
+            return np.where(np.asarray(x) < 200.0, 97.0, east)
+    got, _l, _t = world(
+        tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True),
+                   ("hall", 620, 25, 102.0, True), ("hall", 480, 20, 108.0, True)],
+        [(0, 0.0, 100.0), (1, 620, 102.0), (2, 300.0, 100.0)], dem=Two(), hall=HALL,
+        track=[(0, 5, 600, 13, 0.0), (0, 5, 600, 13, 8.0, "walls")])
+    bed, end, slab = (s.structure for s in got.ground())
+    if east == 97.3:
+        assert groups(got) == [bed] * 4 and bed == slab == end and got.lying == ()
+        return
+    (b,) = got.lying
+    assert bed != slab and slab != end
+    assert [k for *_xy, k in b.ends] == [bed, bed, slab, slab]
+    assert [k for k, _axes in b.frames] == [1, 3]
+    moves, grade = b.between({bed: -3.0, slab: -1.6})
+    x = b.at_xy[:, 0]
+    assert np.allclose(moves, np.interp(x, [40.0, 300.0], [-3.0, -1.6]), atol=0.02)
+    assert grade == pytest.approx(1.4 / 260.0, rel=0.02)
 
 
 def test_what_a_long_track_passes_holds_it_not(tmp_path):

@@ -973,7 +973,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands)
     walls = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
     lying, stiff = _lying(pack, ground, drawn, stands,
-                          float(law.tables.structures.deck.shear_max_grade), walls, between)
+                          float(law.tables.structures.deck.shear_max_grade), walls, between,
+                          isles)
     ground = _dc.replace(ground, lying=lying, stood=tuple(walls.values()), unknown=tuple(
         Placed(d, tuple(r), os.path.basename(f[0]), lat, lon, xy, round(float(here[k]), 3),
                float(pack.foot[k]), float(pack.size[k]), tuple(map(float, pack.foot_xy[k])),
@@ -1048,7 +1049,7 @@ def _grid(every: np.ndarray) -> tuple[np.ndarray, np.ndarray, _t.Callable]:
 
 
 def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: float,
-           walls: _t.Container[int], between: _t.Mapping[int, tuple[Tie, ...]]
+           walls: _t.Container[int], between: _t.Mapping[int, _Track], isles: _Isles
            ) -> tuple[tuple[Bend, ...], list[str]]:
     """THE KERBS THAT FOLLOW THE GROUND (owner RULINGS 2026-12-04d, 22e:
     ``Ground.low``): each low model ``SMALL_M`` wide or more as a body of its
@@ -1057,8 +1058,8 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
     holds two levels and follows neither (MEASURED KPHX: a trench wall went
     1.6 m up to the taxiway behind it, off the track it touches);
     and the files with moving parts among them, which are
-    written as they are and keep the shift of their group.  A track between two
-    grounds of his (:func:`_between`) is such a body too, held at its two ends."""
+    written as they are and keep the shift of their group.  A track between
+    grounds of his (:func:`_between`) is such a body too, held where they hold it."""
     low, out, stiff = set(ground.low), [], []
     row = {(d, r): k for k, (d, rs, *_o) in enumerate(pack.rows) for r in rs}
     at_row = [row[q.dsf, q.rows[0]] for q in ground.placed]
@@ -1079,10 +1080,14 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
                 todo += more
             out |= mine if not any(stands[at_row[k]] for k in mine - {n}) else set()
         return sorted(out - {n})
+    number = {s.n: s.structure for s in ground.shapes}
+    group |= {len(pack.rows) + int(i): number[s.n]
+              for s, i in zip(isles.own, isles.of, strict=True)}
     for n, q in enumerate(ground.placed):
         k = at_row[n]
-        ends = tuple((*t.xy, group[t.b if t.a == k else t.a]) for t in between.get(k, ()))
-        ends = ends if len(ends) == 2 else ()
+        track = between.get(k)
+        ends = tuple((x, y, group[i]) for _far, x, y, i in track.ends) if track else ()
+        ends = ends if len({i for *_xy, i in ends}) > 1 else ()
         if not ends and (n in walls or q.size < SMALL_M or not low.issuperset(
                 (q.dsf, r) for r in q.rows)):
             continue
@@ -1090,6 +1095,8 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
             stiff.append(q.name)
         if not len(pack.parts[k]) or pack.moving[pack.parts[k]].any():
             continue
+        on = dict.fromkeys((n, *riders(n), *(
+            i for i, r in enumerate(at_row) if ends and r in track.borne)))
         p = _points(pack.tris(k, pack.parts[k]))[:, :2]
         corner, plan, of = _grid(p)
         # (per cell the point of the model nearest the middle of those in it)
@@ -1108,7 +1115,7 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
             his[i] = drawn.height(p[first])
         out.append(Bend(q.group, tuple(corner), _CELL_M, cells,
                         np.full(len(cells), cap), tuple(
-                            (i, tuple(map(float, pack.at[at_row[i]]))) for i in (n, *riders(n))),
+                            (i, tuple(map(float, pack.at[at_row[i]]))) for i in on),
                         at_xy, his, ends))
     return tuple(out), stiff
 
@@ -1124,22 +1131,13 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     smallest part round its foot, else with his ground nearest to it.  A bridge
     of ``spans`` (both its ends on land, at no height of what lies under it) joins no ground and
     nothing that stands on any: only what it alone carries goes with it.  Nor does a
-    track join two pieces of his ground (:func:`_between`): it goes with the larger,
-    and bends to the other."""
+    track join pieces of his ground (:func:`_between`): it goes with the largest, and
+    bends to the others."""
     n, own, isle = len(pack.rows), isles.own, isles.of
-    one = list(range(n + len(isles)))
-    between = _between(pack, stands, isles, feet, [
-        t for t in ties if not (t.a in spans or t.b in spans)], spans, survey, law)
-    ties = [t for t in ties if not (t.a in between or t.b in between)]
     beside = [t for t in ties if t.a in spans or t.b in spans]
     ties = [t for t in ties if not (t.a in spans or t.b in spans)]
-    for t in ties:
-        one[find_root(one, t.a)] = find_root(one, t.b)
-    for k, on in feet.items():
-        for i in on if k not in spans and k not in between else ():
-            one[find_root(one, k)] = find_root(one, n + i)
-    for k, (a, *_b) in between.items():
-        one[find_root(one, k)] = find_root(one, a.b if a.a == k else a.a)
+    between, one = _between(pack, stood, stands, isles, feet, ties, spans, survey, law)
+    ties = [t for t in ties if not (t.a in between or t.b in between)]
     root = [find_root(one, k) for k in range(len(one))]
     firm = {root[k] for k in (*np.flatnonzero(stood & stands).tolist(), *range(n, len(one)))}
     borne: dict[int, list[Tie]] = {}
@@ -1153,7 +1151,7 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
             for t in on:
                 one[find_root(one, t.a)] = find_root(one, t.b)
     root = np.array([find_root(one, k) for k in range(len(one))], int)
-    ties += dict.fromkeys(t for k in between for t in between[k])
+    ties += dict.fromkeys(t for v in between.values() for t in v.ties)
     # a group is one that has ground of his, a fixed model of his, a bridge or
     # a joint
     has = np.zeros(len(root), bool)
@@ -1209,45 +1207,150 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     return out, ties, between
 
 
-def _between(pack: _Pack, stands: np.ndarray, isles: _Isles, feet, ties: _t.Sequence[Tie],
-             spans: _t.Collection[int], survey, law) -> dict[int, tuple[Tie, ...]]:
-    """THE TRACKS BETWEEN TWO GROUNDS OF HIS (docs/SEATING-CONTRACT.md: rail never
-    joins two into one, and tilts between its ends), each with its tie to the larger
-    and to the other: a model so long that a storey is no more than a rail's grade
-    (``rail_ramp_grade``), that touches one model at each end, the two grounds they
-    are on, with no such track between them, a storey or more apart over the survey
-    (:func:`_off_survey`).  What it passes over holds it no more than it holds that;
-    nor does what it touches on its way and not at an end (:func:`_passes`): then it
-    has one tie, and goes with that.  MEASURED KPHX: 1 km of track put the west
-    station up 1.8 m with the terminals (33.43518, -112.01294); the next one, through
-    the cut under the freeway, held the station and its yard 6 m over the ground at
-    the freeway's level (33.43143, -112.03764), its rails in the bridge's deck."""
+class _Track(_t.NamedTuple):
+    """A long model that may bend (:func:`_long`), then a track between grounds of his
+    (:func:`_between`).  ``ends``: ``(how far along the way, east, north, node)`` of what
+    holds it, a node a model or the models + an island; ``past`` where and what it
+    passes; ``borne`` what it alone carries; ``ties`` those that hold it."""
+
+    ends: list[tuple[float, float, float, int]]
+    past: list[tuple[int, tuple[float, float]]]
+    borne: tuple[int, ...]
+    ties: tuple[Tie, ...]
+    #: the node it goes with
+    to: int = -1
+
+
+def _long(pack: _Pack, stood, stands: np.ndarray, isles: _Isles, feet, ties: _t.Sequence[Tie],
+          joined: _t.Callable, long: set[int]) -> dict[int, _Track]:
+    """Of the models ``long`` each that touches two models besides what it alone
+    carries, and every place where one may hold it: the first and the last of it on
+    each ground it stands on (more than a cell of it; an island with a cut in it holds
+    none, it runs through), and what it touches and does not pass."""
+    n, one, out = len(pack.rows), joined(long), {}
+    at: dict[int, list[tuple[int, Tie]]] = {}
+    by: dict[int, set[int]] = {}
+    for t in ties:
+        for k, q in ((t.a, t.b), (t.b, t.a)):
+            if k in long:
+                at.setdefault(k, []).append((q, t))
+                by.setdefault(find_root(one, q), set()).add(k)
+    firm = {find_root(one, k) for k in (*np.flatnonzero(stood & stands).tolist(),
+                                        *range(n, len(one)))}
+    through = {int(i) for s, i in zip(isles.own, isles.of, strict=True) if s.cls == "cut"}
+    for k, met in sorted(at.items()):
+        borne = {q for q, _t in met if q not in long and find_root(one, q) not in firm
+                 and len(by[find_root(one, q)]) == 1}
+        two = [(q, t) for q, t in met if q not in borne]
+        if len(two) != 2:
+            continue
+        past = [(q, t.xy) for q, t in two if _passes(pack, k, t)]
+        a, b = (np.array(t.xy) for _q, t in two)
+        p = _points(pack.tris(k, pack.parts[k]))[:, :2]
+        ends = [(float((t.xy - a) @ (b - a)), *t.xy, q) for q, t in two if (q, t.xy) not in past]
+        for i, m2 in feet.get(k, {}).items():
+            plan = shapely.union_all([s.polygon for s, j in zip(isles.own, isles.of, strict=True)
+                                      if i == j and m2 > _CELL_M ** 2 and i not in through])
+            near = p[shapely.dwithin(plan, shapely.points(p), NEAR_M)]
+            if len(near):
+                far = (near - a) @ (b - a)
+                ends += [(float(far[m]), *map(float, near[m]), n + i)
+                         for m in (np.argmin(far), np.argmax(far))]
+        out[k] = _Track(sorted(ends), past, tuple(sorted(borne)),
+                        tuple(t for q, t in met if (q, t.xy) not in past))
+    return out
+
+
+def _between(pack: _Pack, stood, stands: np.ndarray, isles: _Isles, feet,
+             ties: _t.Sequence[Tie], spans: _t.Collection[int], survey, law
+             ) -> tuple[dict[int, _Track], list[int]]:
+    """``(tracks, one)``: THE TRACKS BETWEEN GROUNDS OF HIS (docs/SEATING-CONTRACT.md:
+    rail never joins two into one, and tilts between them), and what else is one by
+    its ties and the islands it stands on (union-find, the models and then the
+    islands).  A track is a model so long that a storey is no more than a rail's
+    grade (``rail_ramp_grade``) that touches two models (:func:`_long`).  WHAT HOLDS
+    IT is each ground it STANDS ON; what it touches at an end only where it stands on
+    none, or a storey or more off the next it stands on; what it passes, never.
+    Those less than ``shell_rim_ground_m`` apart over the survey (:func:`_off_survey`)
+    are one.  An island nothing else stands on, whose edge lies a storey and more
+    unevenly over the survey, has no level of its own: a trench floor between its
+    walls goes with the next along the way.  Where all that holds it, and what it
+    passes, are one, it is no track and joins them.  MEASURED KPHX: 1 km of track put
+    the west station up 1.8 m with the terminals (33.43518, -112.01294); the next one
+    held the station 0.8 m under its ground and the rail bed 0.7 m over it
+    (33.43143, -112.03764); the one through the cut under the freeway, both 6 m over
+    the ground at the freeway's level."""
     n, tb = len(pack.rows), law.tables.structures
     least = storey_m(law) / float(tb.tunnel.rail_ramp_grade)
-    at: dict[int, list[Tie]] = {}
-    for t in ties:
-        at.setdefault(t.a, []).append(t)
-        at.setdefault(t.b, []).append(t)
-    long = {k: at[k] for k in np.flatnonzero(stands & (pack.size > least)).tolist()
-            if k not in spans and len(at.get(k, ())) == 2
-            and not pack.moving[pack.parts[k]].any()}
-    if not long:
-        return {}
-    one = list(range(n + len(isles)))
-    for a, b in [(t.a, t.b) for t in ties if t.a not in long and t.b not in long] + [
-            (k, n + i) for k, on in feet.items() if k not in long and k not in spans for i in on]:
-        one[find_root(one, a)] = find_root(one, b)
-    of = [find_root(one, n + int(i)) for i in isles.of]
-    off = _off_survey(isles.own, of, survey)
-    m2 = {g: sum(s.polygon.area for s, h in zip(isles.own, of, strict=True) if h == g)
-          for g in off}
-    out = {}
-    for k, met in long.items():
-        a, b = (find_root(one, t.b if t.a == k else t.a) for t in met)
-        if a in off and b in off and abs(off[a] - off[b]) >= storey_m(law):
-            met = met if m2[a] >= m2[b] else met[::-1]
-            out[k] = tuple(t for t in met if not _passes(pack, k, t)) or tuple(met)
-    return out
+    level = float(tb.tunnel.object.shell_rim_ground_m)
+
+    def joined(but: _t.Container[int]) -> list[int]:
+        """All but the models ``but`` by their ties and what they stand on."""
+        one = list(range(n + len(isles)))
+        for a, b in [(t.a, t.b) for t in ties if t.a not in but and t.b not in but] + [
+                (k, n + i) for k, on in feet.items() if k not in but and k not in spans
+                for i in on]:
+            one[find_root(one, a)] = find_root(one, b)
+        return one
+
+    def lies(q: int) -> float:
+        """How far the survey lies over the ground ``q`` is one with."""
+        return math.nan if q in bare else off.get(find_root(one, q), (math.nan,))[0]
+
+    def nearest(ends, e):
+        return min(ends, key=lambda f: abs(f[0] - e[0]))[3]
+
+    def node(q: int, xy) -> int:
+        """What ``q`` is on at ``xy``: a track, what holds it nearest to that."""
+        near = [e for e in held.get(q, ()) if e[3] >= n]
+        return min(near, key=lambda e: math.dist(e[1:3], xy))[3] if near else q
+    track = _long(pack, stood, stands, isles, feet, ties, joined, {
+        k for k in np.flatnonzero(stands & (pack.size > least)).tolist()
+        if k not in spans and not pack.moving[pack.parts[k]].any()})
+    while True:
+        one = joined(track)
+        of = [find_root(one, n + int(i)) for i in isles.of]
+        off = _off_survey(isles.own, of, survey)
+        used = {find_root(one, k) for k in np.flatnonzero(stands).tolist() if k not in track}
+        on: dict[int, set[int]] = {}
+        for i, g in zip(isles.of.tolist(), of, strict=True):
+            on.setdefault(g, set()).add(n + i)
+        bare = {q for g, v in on.items() for q in v
+                if len(v) == 1 and g not in used and off[g][1] >= storey_m(law)}
+        held, same = {}, {}
+        for k, v in track.items():
+            stood_at = [e for e in v.ends if e[3] >= n]
+            sure = [e for e in stood_at if e[3] not in bare]
+            same[k] = [(e[3], nearest(sure, e)) for e in stood_at if e[3] in bare and sure]
+            held[k] = [(*e[:3], dict(same[k]).get(e[3], e[3])) for e in stood_at]
+        stood_on = held
+        held = {k: sorted(stood_on[k] + [
+            e for e in [(*e[:3], node(e[3], e[1:3])) for e in v.ends if e[3] < n]
+            if not stood_on[k] or abs(lies(e[3]) - lies(nearest(stood_on[k], e))) >= storey_m(law)
+            ]) for k, v in track.items()}
+        lie = {k: {q: lies(q) for q in (*(e[3] for e in held[k]), *(
+            node(q, xy) for q, xy in v.past)) if math.isfinite(lies(q))}
+            for k, v in track.items()}
+        keep = {k: v for k, v in track.items()
+                if len(lie[k]) > 1 and np.ptp([*lie[k].values()]) >= level}
+        if len(keep) == len(track):
+            break
+        track = keep
+    for k in track:
+        its = {e[3] for e in held[k]} & set(lie[k])
+        for a, b in same[k] + [(a, b) for a in its for b in its
+                               if abs(lie[k][a] - lie[k][b]) < level]:
+            one[find_root(one, a)] = find_root(one, b)
+    m2 = dict.fromkeys(range(len(one)), 0.0)
+    for s, i in zip(isles.own, isles.of, strict=True):
+        m2[find_root(one, n + int(i))] += s.polygon.area
+    track = {k: v._replace(ends=held[k], to=max(
+        (e[3] for e in held[k]), key=lambda q: m2[find_root(one, q)]))
+        for k, v in track.items() if held[k]}
+    for k, v in track.items():
+        for q in (v.to, *v.borne):
+            one[find_root(one, k)] = find_root(one, q)
+    return track, one
 
 
 def _passes(pack: _Pack, k: int, tie: Tie) -> bool:
@@ -1266,10 +1369,11 @@ def _passes(pack: _Pack, k: int, tie: Tie) -> bool:
     return sum(_CELL_M * max(s.stop - s.start for s in q) > wide for q in parts) > 1
 
 
-def _off_survey(shapes, of, survey) -> dict[int, float]:
+def _off_survey(shapes, of, survey) -> dict[int, tuple[float, float]]:
     """Per structure (``of``: each shape's) how far the survey lies over the edge of
-    its ground.  A ramp is read at the end of it that is nearer the survey: the
-    other is at a level over it or in a cut (KPHX's Terminal 4, its garage ramp)."""
+    its ground, and how unevenly (nine tenths of it over one).  A ramp is read at the
+    end of it that is nearer the survey: the other is at a level over it or in a cut
+    (KPHX's Terminal 4, its garage ramp)."""
     d: dict[int, list] = {g: [np.zeros(0)] for g in np.unique(list(of)).tolist()}
     for s, g in zip(shapes, of, strict=True):
         if s.cls != "cut":
@@ -1285,7 +1389,8 @@ def _off_survey(shapes, of, survey) -> dict[int, float]:
     for g, v in d.items():
         all_ = np.concatenate(v)
         met = all_[np.isfinite(all_)]
-        out[g] = float(np.median(met)) if met.size else math.nan
+        lo, mid, hi = np.percentile(met, (10, 50, 90)) if met.size else (math.nan,) * 3
+        out[g] = float(mid), float(hi - lo)
     return out
 
 
@@ -1324,7 +1429,7 @@ def _one_level(ground: Ground, drawn: Ground, isles: _Isles, group: np.ndarray, 
         near.append((a.key, of[i], of[j], way.interpolate(0.5, normalized=True)))
     apart = {}
     for k in {k for k, *_pair in near}:
-        lie = float(np.median([off[g] for g in {g for q, *two, _at in near if q == k
+        lie = float(np.median([off[g][0] for g in {g for q, *two, _at in near if q == k
                                                 for g in two}]))
         if not abs(lie) < storey_m(law):
             apart[k] = (abs(lie), next(at for q, _a, _b, at in near if q == k))
@@ -1398,7 +1503,7 @@ def on_our_pads(ground: Ground, dem, law) -> Ground:
     for s in land:
         for j in () if s.n in ground.added else tree.query(s.polygon, "dwithin", distance=reach):
             q = pads[j]
-            if not abs(off[s.structure] - off[q.structure]) < storey_m(law):
+            if not abs(off[s.structure][0] - off[q.structure][0]) < storey_m(law):
                 continue
             if _step(s, q, reach) < level:
                 pairs.append((s.structure, q.structure))

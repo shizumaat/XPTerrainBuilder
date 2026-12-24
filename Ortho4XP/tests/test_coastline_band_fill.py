@@ -7,6 +7,7 @@ import os
 import sys
 import types
 
+import numpy as np
 import pytest
 
 sys.path.insert(
@@ -265,13 +266,55 @@ def test_a_whole_cell_is_left_alone(tmp_path, asked):
     assert asked == ["first"]
 
 
+def _relief(path, heights):
+    """A raster of BOX with these heights (NODATA where not finite)."""
+    from osgeo import gdal, osr
+
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    (rows, columns) = heights.shape
+    data = gdal.GetDriverByName("GTiff").Create(
+        path, columns, rows, 1, gdal.GDT_Float32)
+    (west, south, east, north) = BOX
+    data.SetGeoTransform((west, (east - west) / columns, 0.0,
+                          north, 0.0, (south - north) / rows))
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(4326)
+    data.SetProjection(srs.ExportToWkt())
+    band = data.GetRasterBand(1)
+    band.SetNoDataValue(NODATA)
+    band.WriteArray(np.where(np.isfinite(heights), heights, NODATA))
+
+
 def test_a_lidars_speckle_is_no_hole(tmp_path, asked):
     """Half the samples void, no block without data (#2326's own case)."""
-    _raster(_path(tmp_path, "first", 111),
-            *((column, column + 1) for column in range(0, 100, 2)))
+    heights = np.tile(np.arange(1000.0), (1000, 1))
+    heights[np.random.default_rng(3).random(heights.shape) < 0.5] = np.nan
+    _relief(_path(tmp_path, "first", 111), heights)
     asked.answers = {"second": (0, 100)}
     cell = _build(tmp_path, {}, ("first", "second"))
     assert "fills" not in cell and asked == []
+
+
+def test_a_gap_along_a_ridge_keeps_the_ridge(tmp_path):
+    """A 130 m gap over a 200 m ridge: the second survey, 15 m too high,
+    fills it, meets the first at the gap's edges and keeps the crest."""
+    metres = (np.arange(1000) + 0.5) * 11.1
+    truth = np.tile(400.0 - 1.0 * np.abs(metres - 5550.0).clip(0, 200),
+                    (1000, 1))
+    gap = np.abs(metres - 5550.0) < 65.0
+    lidar = truth.copy()
+    lidar[:, gap] = np.nan
+    (first, second) = (str(tmp_path / "a.tif"), str(tmp_path / "b.tif"))
+    _relief(first, lidar)
+    _relief(second, truth + 15.0)
+    hole = FILL.hole_in([first], BOX, _strip(), None)
+    # so narrow a gap is seen, and nothing else is
+    assert 0.01 < hole.area / _strip().area < 0.03
+    from osgeo import gdal
+
+    cut = gdal.Open(FILL._cut_to_hole(second, hole, [first])).ReadAsArray()
+    assert (cut[:, gap] != NODATA).all()
+    assert np.abs(cut[:, gap] - truth[:, gap]).max() < 2.0
 
 
 def test_the_seas_margin_is_not_missing(tmp_path, asked):

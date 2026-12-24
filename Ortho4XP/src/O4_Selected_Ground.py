@@ -255,7 +255,7 @@ def plan_tile(tile, weight_array, insets):
     # a weight cell an airport reaches into keeps its weight
     cells = numpy.arange(len(weight_array)) * CELL
     kept = shapely.contains_xy(
-        shapely.union_all(airports).buffer(0.5 * CELL, join_style="mitre"),
+        shapely.union_all(airports).buffer(CELL, join_style="mitre"),
         *numpy.meshgrid(cells, 1.0 - cells))
     posting = DATA_POSTING.finest_posting_m(tile)
     weight_array[~kept] = BOX_WEIGHT

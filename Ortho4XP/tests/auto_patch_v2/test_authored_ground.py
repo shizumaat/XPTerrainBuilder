@@ -1187,7 +1187,8 @@ def test_a_floor_the_band_covers_whole_keeps_its_height():
     band; their vertices are the author's, not whatever the ground beyond
     asks (drawn 5.8 m high).  So is the edge of his ground between two walls;
     where our apron comes to it, it is met there, and with nothing beyond
-    the edge of a floor that is still there is the wall's top."""
+    the edge of a floor that is still there is the wall's top.  The edge of a road
+    cut through his ground is the road's (KDFW: held 4 m up, a step along it)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.constraints.object_floor import _walled_over
@@ -1197,11 +1198,11 @@ def test_a_floor_the_band_covers_whole_keeps_its_height():
          for k, x, w, z in ((0, 0.0, 9.0, 5.0), (1, 9.0, 0.6, 4.0), (2, 9.6, 0.6, 3.0),
                             (3, 10.2, 9.0, 2.0))]
     at = {1: (9.3, 10.0), 2: (9.9, 10.0), 3: (9.6, 12.0), 4: (9.3, 0.1), 5: (9.3, 40.0),
-          6: (9.9, 0.1), 7: (9.3, 29.9), 8: (9.9, 29.9)}
+          6: (9.9, 0.1), 7: (9.3, 29.9), 8: (9.9, 29.9), 9: (9.3, 15.0)}
     pm = N(authored_ground=Ground("", "", "", tuple(s), {}), authored_shift={1: 0.5},
-           vertices={v: N(xy=p, incident_faces=(0, int(v == 4)), dem_z=0.0)
+           vertices={v: N(xy=p, incident_faces=(0, {4: 1, 9: 2}.get(v, 0)), dem_z=0.0)
                      for v, p in at.items()},
-           faces={0: N(role="retaining_wall"), 1: N(role="apron")},
+           faces={0: N(role="retaining_wall"), 1: N(role="apron"), 2: N(role="service_road")},
            edges={0: N(a=7, b=8, left_face=0, right_face=None),
                   1: N(a=6, b=2, left_face=0, right_face=0)})
     law = Law.for_airport(ICAO)

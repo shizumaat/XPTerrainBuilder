@@ -8,6 +8,8 @@ owner's words if he retires it.
 | Site | lat, lon | Must hold | Check | Source |
 |---|---|---|---|---|
 | HECA people-mover rail (Taimodels pack) | 30.1146, 31.4045 (slab, approx.) | Rail one connected piece, no step at joints; piers stretched to the ground | C1, C4 | owner 2026-12-18T05:47Z/05:48Z, #2447 |
+| HECA cargo sheds south of the hangars, road -20325 | 30.120982, 31.418118 | Sheds and road on their ground (about 100.7 m), no step in the road; the yard's sheet fence joins no buildings into one group | C1, C9 | coordinator 2026-12-24 (HECA round) |
+| HECA service yard behind the north-west buildings | 30.124702, 31.395563 | The yard is groundside: no level locked by an apron aircraft cannot reach | order 4, C9 | coordinator 2026-12-24 (HECA round) |
 | CYYZ taxiway M bridge | 43.666851393, -79.624777128 | Deck flush with the taxiway it carries; ends meet the taxiway | C4, C5 | owner 2026-12-18T05:19Z, #2446 |
 | KATL Bridge1 / Bridge2 viaduct and ramp | 33.6371, -84.4577 | Ends meet the road | C4 | owner 2026-12-18T03:36Z |
 | SPJC new terminal and road deck | -12.030507361, -77.115368914 | Terminal one group; glass in place; deck on the terminal | C1, C2 | owner 2026-12-18T05:04Z, #2445 |

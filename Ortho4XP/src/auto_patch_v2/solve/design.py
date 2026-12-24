@@ -277,12 +277,17 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         (sol1, rep1, drop, foreign, levels1, size1), pass1a, yielded1, levels, \
             s1_read, strip_rep = stage_one_on(stage1, law, _s1, yield_heads)
         planar, hold, strips = stage1.planar_of_full(planar), stage1.hold, None
+        # what the full map's own pads close off to aircraft is groundside there:
+        # no airside meets it, and stage 1's apron under them locks nothing
+        air = airside_stage_vertices(planar, law)
+        levels = {v: z for v, z in levels.items() if v in air}
     else:
         # issue #87's stage-1 pin yield runs INSIDE each pass (``flex.stage_one``)
         planar, cs, (sol1, rep1, drop, foreign, levels, size1), pass1a, yielded1 = \
             stage_one(planar, cs, law, hold, _s1)
         s1_read = (stage1_read_pins(cs, yield_heads, drop) | {int(r["v"]) for r in yielded1}
                    if yield_heads else frozenset())
+        air = airside_stage_vertices(planar, law)
     w1 = time.perf_counter() - t1
     # THE JETWAY STRIP (owner RULINGS 2026-09-18t Q3; jetway-strip spec §2
     # (4)): a PROJECTION of stage 1's airside answer, applied before stage
@@ -303,7 +308,6 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # own, never the value the airside was solved with
     to, s1_cs, let = ((stage1.to_full, stage1.cs, {r["v_stage1"] for r in yielded1})
                       if stage1 is not None else (int, cs, {r["v"] for r in yielded1}))
-    air = airside_stage_vertices(planar, law)
     locked = {j: float(p.z) for p in s1_cs.pins if p.v not in drop and p.v not in let
               and (j := to(p.v)) in air}
     locked.update(levels)

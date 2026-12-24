@@ -523,7 +523,9 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     """``(terrain fit, kept as delivered)``: :func:`ground_fit`'s, but for a
     structure that would move over a storey more than the rest do (the shift half of
     his ground lies under: a count of structures follows how it was cut) with no
-    second witness (contract C2): its edge agrees with itself on it, or the
+    second witness (contract C2): its edge agrees with itself on it, or the survey
+    under it does within a storey (MEASURED KDFW 32.91333,-97.08215: 4.5 ha of cargo
+    building 5.3 m down in the ground), or the
     nearest structure whose edge does agree moves within a storey of it (the
     survey under the whole quarter lies off his; MEASURED KPHX, whose west is
     7 m under his: 15 that sloped were left 3 to 5 m up, 1,432 m of edge).
@@ -542,9 +544,12 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     size = np.cumsum([of[k].area for k in by])
     rest = fit[by[int(np.searchsorted(size, size[-1] / 2.0))]][0]
     sure = [k for k in sorted(land) if fit[k][1] <= agree]
+    step = float(law.tables.structures.tunnel.object.wall_sample_m)
     tree = shapely.STRtree([of[k] for k in sure])
 
     def alone(k: int) -> bool:
+        if k in land and abs(g.under(k, airport.dem, step) - fit[k][0]) < storey_m(law):
+            return False
         if k not in land or not sure:
             return True
         near = sure[int(tree.nearest(of[k]))]

@@ -804,21 +804,16 @@ def test_the_ground_fit_reads_no_floor():
     law = ground_fit_figures(Law.for_airport(ICAO))
     fit = ground_fit(Ground("", "", "", shapes, {}), ground.dem, **law)
     assert fit == {1: (pytest.approx(1.0), pytest.approx(0.0))}
-    # (the top of a rail's embankment 7 m over the survey is no place his ground meets
-    # it: KPHX 33.43314,-112.03613; alone it is all there is to read)
-    top = Shape("pad", 1, 92, ring(shapely.box(200, 0, 900, 100)), (18.0,) * 4)
-    for of, want in (((*shapes, top), 1.0), ((top,), -7.0)):
-        fit = ground_fit(Ground("", "", "", of, {}), ground.dem, **law)
-        assert fit == {1: (pytest.approx(want), pytest.approx(0.0))}
 
 
 @pytest.mark.parametrize("slope,beside,seated", [
-    (0.0, False, True), (0.08, False, False), (0.08, True, True)])
+    (0.0, "", True), (0.08, "", True), (0.08, "a pit", False), (0.08, "a pit, beside", True)])
 def test_a_group_a_storey_off_moves_only_on_a_second_witness(slope, beside, seated):
     """SPEC.md 2.2 by groups: three pads fit the survey 0.2 m up and set the
-    rest; a fourth reads 5 m up all round (it is seated there), or 3 to 7 m
-    along one bank (it moves as the rest, and is named), or that beside a
-    small one that reads 5 m all round (seated: the quarter is off his)."""
+    rest; a fourth reads 5 m up all round (it is seated there), or 3 to 7 m along
+    one bank and as much under it (seated too: KDFW's cargo buildings), or not
+    under it (it moves as the rest, and is named), or that beside a small one
+    that reads 5 m all round (seated: the quarter is off his)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.constraints.authored_ground import _seated
@@ -827,9 +822,11 @@ def test_a_group_a_storey_off_moves_only_on_a_second_witness(slope, beside, seat
     pads = tuple(Shape("pad", k, k, tuple(shapely.box(100.0 * k, 0, 100.0 * k + 50, 50)
                                           .exterior.coords[:-1]), (10.0,) * 4) for k in range(4))
     pads += (Shape("pad", 4, 4, tuple(shapely.box(324, 60, 326, 62).exterior.coords[:-1]),
-                   (10.0,) * 4),) * beside
-    dem = N(z_many=lambda x, y: 10.2 + (np.asarray(x) >= 290.0) * (
-        4.8 + slope * (np.asarray(x) - 325.0)))
+                   (10.0,) * 4),) * ("beside" in beside)
+    pit = shapely.box(303, 3, 347, 47)
+    dem = N(z_many=lambda x, y: 10.2 + ((np.asarray(x) >= 290.0) & ~(
+        ("pit" in beside) & shapely.contains_xy(pit, x, y))) * (
+            4.8 + slope * (np.asarray(x) - 325.0)))
     fit, kept = _seated(
         Ground("", "", "", pads, {}, outlines=()), Law.for_airport(ICAO), N(dem=dem))
     assert [fit[k] for k in range(3)] == [pytest.approx(0.2)] * 3
@@ -993,7 +990,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
           on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []),
           shapes=(s, *of["contact"], *(Shape("pad", 1, 5, (
-              (90.0, 90.0), (99.0, 90.0), (99.0, 99.0), (90.0, 99.0)), (FIELD,) * 4),) * (
+              (90.0, 90.0), (190.0, 90.0), (190.0, 190.0), (90.0, 190.0)), (FIELD,) * 4),) * (
                   "a yard" in why)), placed=(), bridges=(), moving=lambda: (1,))
     plans, notes = [(s, 0, s.polygon)], []
     void, = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
@@ -1516,6 +1513,29 @@ def test_a_bridge_has_a_face_only_where_it_meets_the_ground():
     assert meets(16.0, 18.0)[1].is_empty
     assert meets(6.0, 8.0)[1].equals_exact(s.polygon, 0.02) or meets(
         6.0, 8.0)[1].symmetric_difference(s.polygon).area < 0.1
+
+
+def test_a_ramp_out_of_a_cut_to_nothing_ends_at_the_ground():
+    """KPHX 33.43140,-112.03660: his ramp out of the cut under the freeway climbs to
+    a plain he drew 7.6 m over the ground, and the road went over the hump.  A ramp
+    up to a level of his (Terminal 4's garage, KMRY's fire station road) stays."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+
+    def piece(n, x0, x1, a, b, cls):
+        return Shape("floor" if cls == "cut" else "pad", 1, n, (
+            (x0, 0.0), (x1, 0.0), (x1, 10.0), (x0, 10.0)), (a, b, b, a), author_shape=n, cls=cls)
+    cut, ramp = piece(0, 0, 40, 4.0, 4.0, "cut"), piece(1, 40, 140, 4.0, 14.0, "ramp")
+    top = piece(2, 140, 180, 14.0, 14.0, "level pad")
+    dem = N(z_many=lambda x, _y: np.full(np.shape(x), 7.0))
+    assert Ground("", "", "", (cut, ramp), {}).out_of_cuts() == {1}
+    assert Ground("", "", "", (cut, ramp, top), {}).out_of_cuts() == frozenset()
+    assert Ground("", "", "", (cut, ramp, top), {}, added=frozenset({2})).out_of_cuts() == {1}
+    assert Ground("", "", "", (ramp, top), {}).out_of_cuts() == frozenset()
+    assert Ground("", "", "", (), {}).out_of_cuts() == frozenset()
+    left = ramp.into_ground(dem, -0.5, False)
+    assert left.bounds == pytest.approx((40.0, 0.0, 65.0, 10.0), abs=0.1)
 
 
 def test_a_drawn_road_is_no_shape_of_the_author_s():

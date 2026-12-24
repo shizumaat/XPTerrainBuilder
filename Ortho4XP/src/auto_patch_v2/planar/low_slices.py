@@ -401,7 +401,8 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
     every = plan_cells(airport, by_map)
     # (their sheet read on past the storey over their feet, near our ground)
     plan = plan_cells(airport, {k: g for k, g in by_map.items() if g in _walled and g in owners},
-                      {g: float(recs[g].z0_est) for g in _walled}, storey)
+                      {g: float(r.z0_est) for g, r in recs.items()
+                       if g in _walled and r.z0_est is not None}, storey)
     sheets = _Sheets(plan, full, [*(r.polygon for r in all_regs), *air_polys, *ground], owners,
                      sheet_law(law),
                      {g: s for g, s in shade_cells(airport, by_map).items() if g in plan},

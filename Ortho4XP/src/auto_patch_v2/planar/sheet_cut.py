@@ -88,7 +88,10 @@ class Sheets:
         front, F = self._front(cut, gid, P, air, y_join, {id(r) for r in regs})
         if not pieces and front is None:
             return H, []
-        area0 = {id(p): _cell_area(c, p.cells) if p.y_floor is not None else
+        # (one under its root takes the pad's rim beyond the cells with it: left
+        # to the ground, that rim fell away from the sheet's edge)
+        area0 = {id(p): _cell_area(c, p.cells).buffer(cut.near, join_style=2)
+                 if p.y_floor is not None else
                  _to_airside(_cell_area(c, p.cells), air, cut.near + cut.w) for p in pieces}
         if front is not None:
             pieces, area0[id(front)] = [*pieces, front], F

@@ -36,7 +36,7 @@ from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
 from .object_floor_cells import aircraft_pavement, lies_over, low_roads
 
-__all__ = ["at_objects"]
+__all__ = ["at_objects", "storey_down"]
 
 #: two lines this near are one line (the file's own rounding)
 _SAME_M = 0.1
@@ -103,6 +103,12 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added), retaining=walls)
 
 
+def storey_down(s: Shape, dem, storey: float) -> bool:
+    """Whether the survey at the edge of ``s`` is somewhere a ``storey`` over it."""
+    xy = shapely.get_coordinates(s.polygon.exterior.segmentize(_LAP_M))
+    return bool((dem.z_many(*xy.T) - s.at(xy)).max() >= storey)
+
+
 def _on_roads(g, roads, dem, storey: float, level: float) -> frozenset:
     """The pads of ours on a road level: one of ``roads`` runs on them and the
     survey at their edge is a ``storey`` up, or they are within ``level`` of such a
@@ -112,9 +118,8 @@ def _on_roads(g, roads, dem, storey: float, level: float) -> frozenset:
     bridge it moves with: the way it spans."""
     ours = [s for s in g.ground() if s.n in g.added]
     tree = shapely.STRtree(roads)
-    down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and (
-        dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(_LAP_M))).T)
-        - s.at(xy)).max() >= storey]
+    down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects"))
+            and storey_down(s, dem, storey)]
     return frozenset([
         *(s.n for s in ours for q in down if q.structure == s.structure and abs(
             np.mean(q.z) - np.mean(s.z)) <= level),

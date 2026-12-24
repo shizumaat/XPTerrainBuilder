@@ -108,8 +108,9 @@ edge_segments = 2048
 # A STRUCTURE CUT AND AIRSIDE PAVEMENT CARRY THEIR SOLVED SURFACE THROUGH THE
 # BAND (owner RULINGS 2026-12-11, amends §38 (1)/(4); pavement #1645; spec
 # seam-cut-carry-20261211.md): the faces of a value role that is a structure,
-# of the pavement aircraft roll on but the runway, whose law reads the pins, and
-# of a building the airside holds (``planar/seam_carry.carries``), are kept in the band, split at the
+# of the pavement aircraft roll on but the runway, whose law reads the pins, of
+# a building the airside holds, and of a road on a structure's lower level on both
+# sides (``planar/seam_carry.carries``, ``low_ways``), are kept in the band, split at the
 # graticule line, their band-edge vertices free; every mesh
 # edge station inside the carried span is a patch vertex
 # (``emit/seam_stations``), so both tiles build one edge.  ``false`` restores
@@ -1055,6 +1056,10 @@ hard_conflict_ranks = [
 # ``solve/design_stage.levels_off`` faults a surface that left it.  Roads and
 # rails are grade ROWS between these, never a level.  Water stands before the
 # seam: a tile edge on water is the water's level on both sides (09-09m (1)).
+# THE SEAM STATES NO LEVEL where the solved surface is carried across the line
+# (``[emit.seam] carry_structure_cuts``): in a structure's cut, on airside
+# pavement but the runway, on his ground and the pads there, and on a road that
+# runs on his lower level on both sides.  The next tier decides there.
 # A CUT ONLY CARVES (owner 2026-12-23, design step 5): where our banked cut meets a
 # pad of ours (``level_carves``) it takes the pad's edge down by at most what the pad
 # may give, and never up; metres apart the pad stands, with a wall beside the cut.

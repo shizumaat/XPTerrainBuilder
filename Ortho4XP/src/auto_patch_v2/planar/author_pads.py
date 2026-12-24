@@ -272,12 +272,15 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
 
 def _between(ends, off: float):
     """The gaps between bridges that end side by side, facing alike: along the
-    line from one end to the next, and ``off`` past the corners."""
+    line from one end to the next, and ``off`` past the corners, behind the line of
+    either end alone (beside a deck the ground is at its feet)."""
     out = []
     for a, b in itertools.combinations(ends, 2):
         way = shapely.shortest_line(a.line, b.line)
         if way.length < 2.0 * _LAP_M and outward(a) @ outward(b) > SQUARE:
-            out += [way.buffer(off, cap_style="square"), way.buffer(_LAP_M, cap_style="flat")]
+            behind = unary_union([_below(e, -_LAP_M, way.length + off) for e in (a, b)])
+            out += [way.buffer(off, cap_style="square").intersection(behind),
+                    way.buffer(_LAP_M, cap_style="flat").intersection(behind)]
     return unary_union(out)
 
 

@@ -622,6 +622,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
             down.geometries[i].intersection(here)) if not q.intersects(p)]
         return unary_union([street, areal_part(fixed_difference(unary_union(
             [*roads, street.intersection(here)]).buffer(near), held))])
+    faces = shapely.STRtree([q for _s, _k, q in plans])
     left = []       # (what of a face's edge with the pavement has no wall yet)
 
     def wall(i, run, dz):
@@ -641,7 +642,10 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         street_edge, over = ((shapely.LineString(), rise) if low or s.n in g.added
                              else facing(s, p, foot(s, p), kept[s.structure]))
         # (behind a wall model: any ground, and no storey asked)
-        behind = p.boundary.intersection(stood)
+        # (to the next piece of his ground or ours the step is :func:`_steps`')
+        on = unary_union([plans[j][2].buffer(_SAME_M) for j in faces.query(
+            p, predicate="dwithin", distance=_SAME_M) if j != i])
+        behind = fixed_difference(p.boundary.intersection(stood), on)
         ends = unary_union([edge, behind, street_edge])
         gaps = [(mapped_level(ways[j][0].tags, law) > 0, ways[j][1].intersection(ends).buffer(
             ribbon_half_width_m(ways[j][0].tags, law) + band))
@@ -650,8 +654,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
             [q for over_it, q in gaps if not (low and over_it)]), ends_at)
         # (of a lot a taxiway comes down on, the sides alone)
         runs = [(q, dz) for at, off in (
-                    (behind, rim_m), (edge.difference(behind), storey_m(law)))
-                for ln in _lines(at.difference(open_))
+                    (behind, rim_m), (fixed_difference(edge, behind), storey_m(law)))
+                for ln in _lines(fixed_difference(at, open_))
                 for q, dz in _higher_runs(ln, rise, off, 2.0 * band)
                 if s.n not in g.added and g.on_road(s, shapely.get_coordinates(q)) or
                 s.n in g.added and (off == rim_m or (s.n in g.roads if dz > 0 else len(down.query(
@@ -659,9 +663,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         runs += [(q, dz) for ln in _lines(street_edge.difference(open_))
                  for q, dz in _higher_runs(ln, over, storey_m(law), 2.0 * band) if dz < 0]
         if low and s.key in g.between:      # (its sides, as far as they are in the ground)
-            on = unary_union([q.buffer(_SAME_M) for j, (_s, _k, q) in enumerate(plans)
-                              if j != i and q.dwithin(p, _SAME_M)])
-            runs += [(q, dz) for ln in _lines(p.boundary.difference(unary_union([on, open_])))
+            runs += [(q, dz) for ln in _lines(fixed_difference(p.boundary, unary_union([on, open_])))
                      for q, dz in _higher_runs(ln, rise, rim_m, 2.0 * band) if dz > 0]
         for run, dz in runs:
             wall(i, run, dz)

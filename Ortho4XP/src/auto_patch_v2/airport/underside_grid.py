@@ -723,13 +723,13 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
     for z, level in levels:
         of, first = next(iter(level.values())).structure, len(new)
         more, barred = _in_sight(ground, level, z, walls, law)
-        shut.append(barred)
         for p in hole_free_parts(shapely.difference(more, taken), _SPECK_M2):
             pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
             new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
         taken = canonical_union([taken, more])
         if level.keys() & ground.roads:
             roads |= {s.n for s in new[first:]}
+            shut.append(barred)
     mine = frozenset(s.n for s in new)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), added=ground.added | mine,
                        roads=ground.roads | roads, levels=mine.union(*(q for _z, q in levels)),

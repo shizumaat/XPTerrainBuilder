@@ -16,7 +16,7 @@ and grouping", doc https://claude.ai/artifact/AaLQmFjZFUhCEWBwjQC1T7.
 2. **Set the heights.** The taxi routes from the runway thresholds give the range of legal heights at every point that touches the airside. That sets the objects and the whole complex, as one piece at one level. (Sep 4, Dec 20, 23)
 3. **Solve the airside once**, between the thresholds and those points. Grade law is the only limit, and every touch point is smooth. (Dec 18, 21, 23)
 4. **Lock it:** pavement, bridge ends, objects and complexes. Pavement may still give up to 0.5 m where that solves something else, every grade stays legal, and what touches it moves with it; each move is named in the log. (Oct 19, Dec 23)
-5. **Then only carve** covered ground down to the levels, pads first, then roads, rails and lots, then the open terrain. (Nov 19, Dec 4, 15, 23)
+5. **Then only carve** covered ground down to the levels, pads first, then roads, rails and lots, then the open terrain. (Nov 19, Dec 4, 15, 23) Our own cut never raises a pad of ours and lowers one by at most 0.5 m; further apart, the pad stands with a wall beside the cut. (Dec 23)
 
 The anchors are the edges of every model that touches the airside: walls, bridges and buildings. The carving has four parts (Dec 23, 13:54Z): the underside map; a bridge with supports is cut from its supports; a bridge that is only a deck is cut down from each end with an embankment and cleared across, by the code we have; roads and rails are graded through.
 
@@ -25,7 +25,7 @@ The anchors are the edges of every model that touches the airside: walls, bridge
 - It always can fit. A point that can't be reached means one of the anchors is wrong: find it and correct it. Never drop it or put a wall there. (Dec 23)
 - Choosing the level of a complex: first one that leaves the thresholds alone, then one that is legal, then the one nearest the real ground. (Dec 20, 22, 23)
 - Thresholds move last and by the least amount, at every airport, and each move is named in the log. (Dec 20, 21, 23)
-- Tile edges come before everything else. (Nov 3)
+- Tile edges come before everything else. (Nov 3) Except where a structure's lower level runs on across the edge: its cut, its floors and pads, and a road at that level on both sides cross at their own level, and both tiles take the same points and heights. Everywhere else the edge stays on the survey. (Dec 11, 23)
 
 ### Buildings and pads
 

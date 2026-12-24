@@ -22,9 +22,10 @@ from auto_patch_v2.constraints import generate
 from auto_patch_v2.constraints.runway_chord import with_runway_chord
 from auto_patch_v2.emit.graded import graded_surface
 from auto_patch_v2.emit.osm_adapter import patch_text, render_tile_pieces
+from auto_patch_v2.geom.authored_ground import Ground, Shape
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_cap
-from auto_patch_v2.model.airport import Airport, Runway, RunwayEnd, SceneryPack
+from auto_patch_v2.model.airport import Airport, OsmWay, Runway, RunwayEnd, SceneryPack
 from auto_patch_v2.model.frame import Frame
 from auto_patch_v2.planar.build import build
 from auto_patch_v2.planar.overlay import Region, merge_slivers
@@ -223,6 +224,69 @@ def test_both_tiles_mesh_one_edge_over_two_different_dems(on):
     edges = {t: _tile_edge(t, *pieces[t], dems[t], lo, hi) for t in (WEST, EAST)}
     assert edges[WEST] == edges[EAST] and len(edges[WEST]) == len(text[WEST])
     assert all(339.0 < z < 347.0 for z in edges[WEST].values())     # never a DEM's
+
+
+class _FlatDem(_SteepDem):
+    def z(self, x: float, y: float) -> float:
+        return 340.0
+
+    def z_many(self, x, y):
+        return np.full(np.shape(x), 340.0)
+
+
+def _low_road(east: float = 336.0):
+    """KPHX's roads under Terminal 4: a mapped road from a pad of ours 4 m under
+    the survey to another across the line, that one at ``east``."""
+    law = _law(True)
+    frame = Frame("ZZZZ", origin=(LAT0, L), identity_dp=11)
+    ends = (RunwayEnd("09", (-900.0, -400.0), (LAT0, L), 0.0, 0.0, 340.0, "fixture"),
+            RunwayEnd("27", (900.0, -400.0), (LAT0, L), 0.0, 0.0, 340.0, "fixture"))
+    pads = tuple(Shape("pad", 1, n, box(x, 100.0, x + 60.0, 130.0).exterior.coords[:-1], (z,) * 4)
+                 for n, x, z in ((1, -72.0, 336.0), (2, 12.0, east)))
+    way = OsmWay(-7, "airport_small_roads", ((-70.0, 115.0), (70.0, 115.0)), False,
+                 {"highway": "service"})
+    airport = Airport("ZZZZ", "Synthetic", frame, 340.0, (
+        Runway("09/27", 45.0, 1, ends, 3, "D"),), (), (), {}, (), (), (), (), (), (), (),
+        SceneryPack("fixture", "apt.dat", "0", (), ()), _FlatDem(), law.ruleset_key)
+    airport = _dc.replace(airport, osm_ways=(way,), authored_ground=Ground(
+        "", "", "", pads, {}, outlines=tuple(s.polygon for s in pads), added=frozenset({1, 2})))
+    road = box(-70.0, 111.0, 70.0, 119.0).exterior.coords[:-1]
+    cells = (Cell(0, "runway", "09/27", tuple(box(-900.0, -422.5, 900.0, -377.5).exterior.coords
+                                              [:-1]), (), 3, "D", "airside", "fixture", {}),
+             Cell(1, "service_road", "small_roads:-7", tuple(road), (), None, None, "groundside",
+                  "fixture", {}))
+    pm, _stats = build(airport, Classification(cells, (), {}, ()), law)
+    return law, airport, pm
+
+
+def test_a_road_between_two_low_pads_crosses_the_line_at_their_level():
+    from auto_patch_v2.solve import solve_design
+    law, airport, pm = _low_road()
+    way = {v for f in pm.faces.values() if f.role == "service_road"
+           for v in pm.ring_vertices(f.ring)}
+    assert way and not way & pm.seam_vertices
+    pm = with_runway_chord(pm, law, airport)
+    cs, _c, _w = generate(pm, law, airport)
+    sol, _rep = solve_design(pm, cs, law)
+    surface = graded_surface(pm, law, sol, airport.frame.origin, airport.frame.crs)
+    files = render_tile_pieces(surface, law)
+    pieces = {t: _parse(patch_text(f.attrs, None, f.body)) for t, f in files.items()}
+    text = {t: sorted(v for v in nodes.values() if float(v[1]) == L)
+            for t, (nodes, _w) in pieces.items()}
+    assert text[WEST] == text[EAST] and len(text[WEST]) >= 2
+    road = [float(v[2]) for v in text[WEST] if 110.0 < (float(v[0]) - LAT0) * 110900.0 < 120.0]
+    assert len(road) >= 3 and all(335.9 < z < 336.6 for z in road)     # no hump: the survey is 340
+    lats = [float(v[0]) for v in text[WEST]]
+    dems = {WEST: lambda way: 400.0 + way[:, 1], EAST: lambda way: 406.0 + way[:, 1]}
+    edges = {t: _tile_edge(t, *pieces[t], dems[t], min(lats), max(lats)) for t in (WEST, EAST)}
+    assert edges[WEST] == edges[EAST] and len(edges[WEST]) == len(text[WEST])
+
+
+def test_a_road_low_on_one_side_of_the_line_alone_keeps_its_pins():
+    _law_, _airport, pm = _low_road(east=340.0)
+    way = {v for f in pm.faces.values() if f.role == "service_road"
+           for v in pm.ring_vertices(f.ring)}
+    assert way & pm.seam_vertices
 
 
 def test_a_sliver_is_never_merged_across_the_tile_line(on):

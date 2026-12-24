@@ -125,7 +125,18 @@ FAMILY. Rules (1)-(5) above then hold for it word for word. Two additions:
    `merge_platform_faces` keeps one face per side.
 
 Pads no airside holds, strips, roads, lots and clearances are not carried:
-their band is the DEM's and their band-edge vertices are pins.
+their band is the DEM's and their band-edge vertices are pins, but for (9).
+
+9. A ROAD ON A STRUCTURE'S LOWER LEVEL IS CARRIED (`seam_carry.low_ways`,
+   lane `lrank`, 2026-12-23).  The pack's authored ground is carried already, with
+   the lots on it, so a road between two low floors was the one piece pinned at
+   the survey.  MEASURED KPHX (33.435149, -112.000076): pins 340.3 to 341.3 with
+   337.5 on both sides, a 2.8 m hump across the central road.  A mapped road at
+   grade (`object_floor_cells.low_roads`) is carried where, on BOTH sides of the
+   line, it or a road it runs into comes onto ground that carries roads
+   (`Ground.on_road`) a storey under the survey, too near for a road at
+   `road_max_grade` to climb to the survey between.  A road low on one side only
+   keeps its pins.
 
 BOTH TILES, ONE EDGE. Every tile with a runway threshold builds the airport
 (`driver._one_flight_build`, one at a time); a tile without one is given its
@@ -145,8 +156,8 @@ collar, and the road itself is not carried: its band face is dropped, so one
 side of the line has a collar face where the other drapes the DEM, and a line
 vertex of one piece is in no ring of the other. `line_gap` names it at the
 build. LFPG's lat 49 shows the small form: hairline faces ending on the line leave
-seven vertices in one piece only (0.11 m at most). Law still to write: a road's cut in a CARRIED pad is the pad's in the
-band (carry the road there, or do not cut the collar inside the band).
+seven vertices in one piece only (0.11 m at most). (9) carries a road under Terminal 4 that is low on both sides; still open: a
+road at another level that cuts a CARRIED pad's collar inside the band.
 
 WHERE THE CARRIED EDGE MEETS PINNED GROUND. Inside the band the pavement's
 lateral edge stands at the solved level and the ground beside it is the tile's
@@ -163,7 +174,7 @@ the pin (`constraints.seam_exempt`, section 38 (2)), named in the design report.
 |---|---|---|
 | `planar/overlay.seam_bands` | +-5 m band cut | unchanged |
 | `planar/seam_carry.centre_lines` (noding) | clipped to structure cuts | clipped to structure cuts and pavement; held pads in their own pass |
-| `planar/ribbons._faces_of` (band drop) | keeps structure cuts | keeps pavement and held buildings too; runway, other pads, zones, roads dropped |
+| `planar/ribbons._faces_of` (band drop) | keeps structure cuts | keeps pavement and held buildings too, and a road on a lower level (9); runway, other pads, zones, other roads dropped |
 | `planar/overlay.merge_slivers` | merges across the line | refuses across the line (7) |
 | `planar/platform.merge_platform_faces` | one pad, one face | one face per side of the line (8) |
 | `seam_carry.carried_vertices` | faces whose point is in the band | faces REACHING into it (a merged pad runs on past it) |

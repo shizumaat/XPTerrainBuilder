@@ -597,3 +597,28 @@ def test_an_authors_skewed_deck_runs_between_his_end_lines_and_keeps_what_it_lan
     run = lambda stands: carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air - {v},  # noqa: E731
                                       {k: 173.0 for k in air}, {}, Law.load(), (), stands)[0]
     assert v in run(frozenset()) and v not in run({v})
+
+
+def test_between_two_spans_of_a_bridge_he_drew_the_ground_stays_under_its_deck():
+    """KDFW, two taxiways between their bridges: his concrete runs on over the ground
+    between two spans, where the survey stood 1.3 m over it."""
+    from auto_patch_v2.constraints.deck_carve import _between_spans
+    from auto_patch_v2.geom.authored_ground import Deck
+    from auto_patch_v2.geom.coons_patch import CoonsPatch
+    from auto_patch_v2.law import Law
+
+    def box(a, b):
+        return ((a, 0.0), (b, 0.0), (b, 20.0), (a, 20.0))
+    spans = [types.SimpleNamespace(object_id=f"author7.0.{i}", ring=box(a, a + 40.0),
+                                   seats_a=(), seats_b=(), datum=(100.0, 7))
+             for i, a in enumerate((0.0, 70.0))]
+    flat = [((0.0, 100.0 + i), (1.0, 100.0 + i)) for i in range(2)]
+    tops = {d.object_id: CoonsPatch((d.ring[0][0], 0.0), (40.0, 0.0), (0.0, 20.0), z, z, z, z)
+            for d, z in zip(spans, flat, strict=True)}
+    pm = types.SimpleNamespace(authored_ground=types.SimpleNamespace(
+        decks=(Deck((0, 1), box(0.0, 110.0), np.zeros((0, 3))),)))
+    xy = np.array([(45.0, 10.0), (65.0, 10.0), (45.0, 26.0), (55.0, 500.0)])
+    lid = _between_spans(pm, spans, tops, Law.load(), xy)
+    assert lid[:2] == pytest.approx([99.95, 100.95])        # just under the nearer span's end
+    assert 102.0 < lid[2] < 105.0 and lid[3] > 300.0        # beside it a bank up
+    assert np.isinf(_between_spans(pm, spans[:1], tops, Law.load(), xy)).all()

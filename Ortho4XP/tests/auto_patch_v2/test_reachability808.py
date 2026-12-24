@@ -173,3 +173,26 @@ def test_what_a_pages_routes_leave_is_taxiway_only_on_aircraft_ground(law, round
                        bounds=Bounds([LineString([(-10.0, 135.0), (450.0, 135.0)])]))
     role = next(f[0] for f in final if f[2].contains(Point(200.0, 220.0)))
     assert role_side(law, role) == ("airside" if round_it else "groundside")
+
+
+@pytest.mark.parametrize("up,line,kept", [(3.0, 0, False), (0.0, 0, True), (3.0, 1, True)])
+def test_a_mapped_apron_only_the_map_knows_up_a_bank_is_none(law, up, line, kept):
+    """KMRY 36.58524, -121.84582: a car park and a yard drawn as apron, 3 m over the
+    aprons beside it, and the taxiway mapped on it; not one on their level, nor one a
+    taxi line is painted on."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.classify.sources import off_the_banks
+    from auto_patch_v2.model.airport import Airport, OsmWay
+
+    def ring(x0, x1):
+        return ((x0, 0.0), (x1, 0.0), (x1, 100.0), (x0, 100.0), (x0, 0.0))
+    ap = Airport(
+        "ZZZZ", "", None, 0.0, (), (), (N(line_type=line, points=((150.0, 0.0), (150.0, 100.0))),),
+        {1: N(xy=(50.0, 0.0)), 2: N(xy=(50.0, 100.0))}, (N(a=1, b=2),), (), (), (),
+        (OsmWay(3, "airports", ((60.0, 50.0), (200.0, 50.0)), False, {"aeroway": "taxiway"}),
+         *(OsmWay(k, "airports", ring(*x), True, {"aeroway": "apron"})
+           for k, x in enumerate(((0.0, 100.0), (110.0, 210.0))))), (), (), None,
+        N(z_many=lambda x, _y: np.where(np.asarray(x) > 105.0, up, 0.0)), "",
+        authored_ground=N(outlines=()))
+    assert {w.id for w in off_the_banks(ap, law).osm_ways} == ({0, 1, 3} if kept else {0})

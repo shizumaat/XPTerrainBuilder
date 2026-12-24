@@ -35,6 +35,11 @@ owner's words if he retires it.
 | LGAV station pad | 37.9368, 23.9458 | Station on its pad, platforms included | C3, C6 | owner 2026-12-15T15:21Z |
 | KMSO terminal ramp | 46.920057806, -114.085041057 | No step at the ramp foot | C3 | owner 2026-12-15T15:46Z |
 | PHLI terminal | (terminal) | Two pad levels: airside and groundside | C6 | RULINGS 2026-12-03e |
+| KMRY apron along the terminal | 36.587753, -121.851065 | The apron keeps its own legal surface between the terminal's floor level and the foot of its walls: no level fault on our pad under it (was 14 faults, worst 0.82 m, on 2026-12-23) | C1, C3 | lane lkmry |
+| KMRY car park and yard south-east of the terminal | 36.584986, -121.847657; 36.584761, -121.847506; 36.5852, -121.8465 | The next terminal's apron and taxiway, drawn by the map alone, are no airside: the car park and the yard lie on the real ground (was up to 3.5 m under it) | C4 | lane lkmry |
+| KMRY car deck of the terminal | 36.586938, -121.849538 | The road mapped on the deck is no road on the ground, and no step (was 1.74 m) | C9 | lane lkmry |
+| KMRY ramp road beside the apron | 36.586976, -121.849055; 36.586960, -121.849015; 36.586968, -121.849035 | No step where the apron's edge leaves the road (0.91, 0.65 and 0.33 m on 2026-12-23: OPEN, the ramp must give way along the road) | C9 | lane lbend |
+| KMRY apron south of the general aviation hangars | 36.58789, -121.83838 | Within 0.5 m of the survey (68.75 against 69.25) | C4 | lane lkmry |
 
 Rows marked "approx." need their exact site from the lane that owns them;
 the lane updates the row.

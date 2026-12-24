@@ -53,6 +53,30 @@ def test_rail_has_its_own_grade_and_what_is_no_ground_way_is_left_out(monkeypatc
     assert rail["metres"] == 101 and rail["worst"] == 0.1 and rail["over_cap_m"] > 0
 
 
+def test_a_way_on_a_models_deck_is_no_ground_of_it(monkeypatch):
+    """KMRY's car deck, mapped over the ground: 6 m over the road the map ends it at."""
+    tags = {"highway": "service"}
+
+    def deck(x, y):
+        return np.where(x < 40.0, 6.0 + (x > 20.2), 0.0)
+    assert _run(monkeypatch, [_way(1, {**tags, "layer": "1"}, 0.0)], deck)[0] == []
+    assert len(_run(monkeypatch, [_way(1, tags, 0.0)], deck)[0]) == 2     # a cliff in a road
+    low, = _run(monkeypatch, [_way(1, {**tags, "layer": "1"}, 0.0)], lambda x, y: x > 50.2)[0]
+    assert low["rise_m"] == 1.0                                 # no storey: a step
+    # a track that climbs a storey too steeply is on a slope, no floor's edge
+    slope = _run(monkeypatch, [_way(1, {"railway": "tram", "layer": "1"}, 0.0)],
+                 lambda x, y: 0.15 * np.clip(x - 20.0, 0.0, 40.0))[0]
+    assert slope and slope[0]["rise_m"] == 6.0
+
+
+def test_the_deck_is_the_upper_side_out_to_the_next_change():
+    from auto_patch_v2.geom.ramp_grade import on_a_deck
+    xy, may = np.c_[np.arange(12.0), np.zeros(12)], np.ones(12, bool)
+    h = np.array([0, 0, 0, 5, 5, 5, np.nan, 5, 0, 0, 5, 5.0])
+    assert np.flatnonzero(on_a_deck(xy, h, 0.2, 3.0, may)).tolist() == [3, 4, 5, 6, 7, 10, 11]
+    assert not on_a_deck(xy, h, 0.2, 3.0, ~may).any()
+
+
 def test_off_the_patch_is_no_step(monkeypatch):
     got, _r = _run(monkeypatch, [_way(1, {"highway": "service"}, 0.0)],
                    lambda x, y: np.where(x > 50.0, np.nan, 7.0))
@@ -96,7 +120,8 @@ def _two_levels(law, top, ways=None, ours=(), z=None):
     cs = ConstraintSet.from_rows([*(r for r in cs.rows() if not (
         isinstance(r, Pin) and r.v in drop)), *pins])
     pm = dataclasses.replace(pm, authored_ground=NS(
-        ground=lambda: [NS(structure=0, n=1), NS(structure=0, n=2)], limits=list,
+        ground=lambda: [NS(structure=0, n=1, polygon=box(100, 300, 120, 400)),
+                        NS(structure=0, n=2, polygon=box(100, 400, 120, 500))], limits=list,
         added=frozenset(ours)))
     return airport, pm, cs, a | b
 
@@ -142,7 +167,7 @@ def test_every_pair_along_a_way_has_its_row():
     got, _rec = R.way_rows(pm, law, ways, cs, {})
     have = {frozenset(v for v, _c in r.terms) for r in got.linears
             if r.source.ruling.startswith(R.WAY_RULING)}
-    (_k, _w, xy, _o), = ways
+    (_k, _w, xy, *_o), = ways
     at, t, u, _r = carried_by(pm, *xy.T)
     crossed = [k for k in range(len(at) - 1) if (t[k] != t[k + 1]).any() and at[k] + 1 == at[k + 1]]
     assert len(crossed) > 1
@@ -234,5 +259,5 @@ def test_the_end_of_a_way_on_its_bridge_is_the_bridges():
     over = NS(id=2, tags={"highway": "service", "bridge": "yes"},
               points=((10.0, 0.0), (30.0, 0.0)))
     law = Law.for_airport("ZZZZ")
-    (_k, w, _xy, on), = graded_ways(NS(osm_ways=(road, over, road)), law)
+    (_k, w, _xy, on, _may), = graded_ways(NS(osm_ways=(road, over, road)), law)
     assert w.id == 1 and on[:-1].all() and not on[-1]

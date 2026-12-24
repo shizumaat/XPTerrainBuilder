@@ -243,10 +243,11 @@ def test_a_floor_that_is_no_plane_keeps_its_profile():
 
 
 def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5, far=200.0,
-                road=True, met=False):
+                road=True, met=False, down=None):
     """One floor 40 x 40 m of the pack's ground at ``level`` (moved by
     ``shift``), ``far`` m from an object he outlined, its corners shared with a
-    face of ``role`` (``met``: its east side a contact of his kept); the survey is at 101.
+    face of ``role`` (``met``: its east side a contact of his kept; ``down``: how far
+    under it the walls on it stand); the survey is at 101.
     ``({vertex: (lowest, highest)}, the count)``."""
     from types import SimpleNamespace as N
 
@@ -256,7 +257,7 @@ def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5,
     from shapely.geometry import box
     ring = ((0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0))
     plan = box(0.0, 0.0, 40.0, 40.0)
-    pad = Shape("pad", 1, 7, ring, (level,) * 4)
+    pad = Shape("pad", 1, 7, ring, (level,) * 4, () if down is None else (level - down,) * 4)
     decks = (Shape("deck", 1, 8, ring, (level,) * 4, (level,) * 4),) if deck else ()
     met = (Shape("contact", 1, 9, ring[1:3], (level,) * 2, meets="airside"),) if met else ()
     fid, z = "object_floor:ag1.7", level + shift
@@ -296,6 +297,15 @@ def test_our_pad_under_his_models_holds_the_apron_at_its_level():
     head = AUTHORED_CONTACT.split(" (")[0]
     assert head in hard_rulings(LAW) and head not in conforming_rulings(LAW)
     assert tier_of(LAW)[head] > tier_of(LAW)["common.roles.apron ring edge"]
+
+
+def test_the_apron_lies_between_our_pad_and_the_foot_of_the_walls_on_it():
+    """KMRY: 4,941 m2 under one terminal 150 m long, the apron falling 2 m along it.
+    Never more than a pad may give: a door 2 m over the apron shows."""
+    assert _apron_pins(road=False, down=0.5) == ({v: (102.0, 102.5) for v in range(4)}, 4)
+    assert _apron_pins(road=False, down=2.0) == _apron_pins(road=False, down=0.5)
+    assert _apron_pins(road=False, down=0.2) == ({v: (102.3, 102.5) for v in range(4)}, 4)
+    assert _apron_pins(down=0.5) == ({v: (102.0, None) for v in range(4)}, 4)
 
 
 def test_a_pad_a_storey_off_the_survey_takes_no_apron():

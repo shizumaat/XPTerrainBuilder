@@ -115,7 +115,7 @@ class Shape:
     """One feature: ``pts`` its ring (open) or line, ``z`` a height per
     point (``()``: a pad whose level is ours to pick), ``z2`` the second
     height per point (a wall's ``foot``, a portal's ``roof``, a deck's
-    ``under``)."""
+    ``under``, a pad of ours' lowest: the feet of its one model's walls)."""
 
     kind: str
     structure: int

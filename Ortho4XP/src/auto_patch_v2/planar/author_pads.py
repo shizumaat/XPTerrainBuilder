@@ -118,7 +118,8 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
             n += bool(k)
             xy = shapely.get_coordinates(q.exterior)[:-1]
             out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
-                                   z=tuple(s.at(xy).tolist())))
+                                   z=tuple(s.at(xy).tolist()), z2=tuple(
+                                       s.at(xy, second=True).tolist()) if s.z2 else ()))
             added.add(out[-1].n)
     if buried:
         notes.append(f"authored_pad_over_road: {buried:.0f} m2 of our pads left to the lower "

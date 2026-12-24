@@ -63,6 +63,7 @@ CLOSURE_PREFIXES: tuple[str, ...] = ("auto_patch_v2",)
 #: ``classify/__init__``), ``planar.build.build``, ``flat_site_read.verdict_for_build``,
 #: ``road_profile.preferred_road_z``, ``shapes.shape_stage``.
 ENTRY_MODULES: dict[str, tuple[str, ...]] = {
+    "authored_ground": ("auto_patch_v2.airport.authored_links",),
     "classify": ("auto_patch_v2.classify.roles", "auto_patch_v2.classify.rules"),
     "planar": ("auto_patch_v2.planar.build",),
     "flat_site": ("auto_patch_v2.airport.flat_site_read",),
@@ -4779,3 +4780,75 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.airport.dem" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.trend")}))
+
+# lloadonce (2026-12-24, #2487): the ground derived from a pack's file and models
+# (``airport/authored_links.derived``), entered by ``airport/load`` before the airport is
+CODE_MODULES["authored_ground"] = _mods("""
+    airport airport.adapted_riders airport.agp_pieces airport.airside_deck_seat
+    airport.airside_floor airport.airside_group_seat airport.anchor_rule airport.apt_dat
+    airport.apt_edit airport.apt_flatten airport.authored_ground airport.authored_landing
+    airport.authored_links airport.authored_seat airport.backup_state airport.basin_ring
+    airport.basin_witness airport.below_grade_witness airport.borrow airport.bridge_approach
+    airport.bridge_axis airport.bridge_family airport.bridge_witness airport.bridged_ground
+    airport.bulk_geos airport.cluster_profile airport.connector_track airport.connector_warp
+    airport.contact airport.cut_deck_seat airport.cut_portal_seat airport.cut_rise
+    airport.deck_carry airport.deck_end_read airport.deck_family_contact
+    airport.deck_plane_ring airport.deck_plates airport.deck_profile airport.deck_riders
+    airport.deck_signature airport.deck_surface airport.deck_touch airport.deck_track_bend
+    airport.dem airport.dem_witness airport.drawn_anchor airport.dsf airport.dsf_rows
+    airport.entrance_seat airport.extension_cache airport.facade airport.file_hash
+    airport.file_readings airport.file_readings_code airport.file_verdict airport.flat_pack
+    airport.floor_rim airport.floor_split airport.footprint_carry
+    airport.footprint_connector airport.footprint_seats airport.footprint_unit
+    airport.footprint_view airport.frame_entry airport.free_bridge_seat airport.free_column
+    airport.free_line airport.ground_shell airport.group_identity airport.hanging_objects
+    airport.hung_rows airport.hung_wall_seat airport.interior_deck airport.isolated_seat
+    airport.level_base airport.line_bend airport.line_node_seat airport.line_object
+    airport.line_solidity airport.msl_feet airport.obj8 airport.obj8_band airport.obj8_clip
+    airport.obj8_drape airport.obj8_grade airport.obj8_memo airport.obj8_rest
+    airport.obj8_roof airport.obj8_split airport.obj8_warp airport.object_cut
+    airport.object_floor airport.object_pack airport.one_building airport.one_zero
+    airport.open_frame_seat airport.outline_decks airport.outline_groups
+    airport.outline_links airport.outline_nodes airport.outline_support
+    airport.outline_track airport.outline_walls airport.own_ground_coarsen airport.pack
+    airport.pack_art airport.pack_choice airport.pack_ground airport.pack_health
+    airport.pack_health.light_records airport.pack_local airport.pack_partition
+    airport.pack_patch_witness airport.pack_terrain airport.pack_work airport.pad_block_seat
+    airport.part_readings airport.partition_cache airport.partition_code
+    airport.pavement_end_plate airport.pier_line airport.pit_decks airport.pit_frame
+    airport.placement_atom airport.placement_body airport.placement_boxes
+    airport.placement_carrier airport.placement_census airport.placement_cockpit
+    airport.placement_contact airport.placement_cut airport.placement_deck
+    airport.placement_family airport.placement_file airport.placement_geom
+    airport.placement_leaves airport.placement_motion airport.placement_plan
+    airport.placement_read airport.placement_record airport.placement_seams
+    airport.placement_seat_tilt airport.placement_targets airport.pool airport.pool_memory
+    airport.pool_slots airport.rebake_plan airport.relief_skin airport.ring_contact_batch
+    airport.road_ways airport.rock_witness airport.scatter airport.shell_ground
+    airport.shell_seat airport.skirt airport.slab_faces airport.slab_plates
+    airport.soft_group airport.soft_join airport.split_bar airport.split_guard
+    airport.stage_cache airport.stand_floor airport.structure_rows airport.sunk_frame
+    airport.sunken_ramp airport.terrain_base airport.terrain_cut airport.terrain_feature
+    airport.terrain_fill airport.terrain_model airport.terrain_rock airport.terrain_shaped
+    airport.terrain_shell airport.tilt_float airport.topology_cache airport.touch_graph
+    airport.touch_seat airport.trench_bands airport.underside_grid airport.wall_class
+    airport.wall_geometry airport.wall_sheets airport.wall_sides airport.wall_top
+    airport.walled_pit airport.walled_plate airport.written_group airport.written_pieces
+    airport.zero_level_seat geom geom.author_ground geom.authored_ground geom.base_slab
+    geom.centreline geom.cluster_outline geom.deck_end_edge geom.deg_metres geom.diameter
+    geom.dsf_cell geom.exact geom.foot_planes geom.grid_pickle geom.line_walk
+    geom.lowest_face geom.memo_scope geom.outline_pads geom.pad_evidence geom.parts
+    geom.place_matrix geom.plane_groups geom.plate_bands geom.plate_cells
+    geom.point_triangle geom.rotated_rect geom.shape_class geom.sunk_cluster
+    geom.terrain_deck geom.trend geom.union_find geom.valid_area geom.vector
+    geom.water_level law law.agp_schema law.airports_schema law.base_profile_schema
+    law.basin_schema law.cockpit_schema law.cutout_schema law.deck_gen_schema
+    law.design_schema law.eat_schema law.flat_pack_schema law.flat_site_schema
+    law.inset_class law.model law.model_types law.outline_groups_schema law.rebake_schema
+    law.reference_code law.role_cap_schema law.runway_ends_schema law.tables
+    law.terrace_schema law.terrain_witness_schema law.tunnel_object_schema law.units
+    law.walled_plate_schema law.witness model model.airport model.clocks model.deck_piece
+    model.deck_stack model.floor_ground model.foot_seat model.frame model.free_bridge
+    model.group_record model.placement model.planar model.pulse model.rebake
+    model.registries model.road_clearance model.speed_cuts model.structures model.wall_reach
+    model.walled_plate""")

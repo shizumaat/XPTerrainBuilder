@@ -44,19 +44,24 @@ from ..geom.place_matrix import PlacedXY, anchor_at, place, turn_of
 from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
 from ..law.tables import storey_m
+from ..model import clocks as _clocks
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
+from . import authored_ground as _authored
 from . import outline_nodes as _on
+from . import underside_grid as _undersides
 from .contact import _point_tri_dist2_rows
 from .dsf_rows import placement_rows
+from .file_readings import file_shas
 from .line_object import is_line_shaped
 from .obj8 import parse_obj8, solid_components, stand_in
 from .obj8_split import has_motion
 from .outline_walls import is_wall
 from .pool import SharedArrays, WorkPool, attach
+from .stage_cache import value_digest
 from .underside_grid import _UP, CELL_M, SMALL_M, _spread
 from .wall_class import WallComponent
 
-__all__ = ["grouped", "on_our_pads"]
+__all__ = ["derived", "reads", "grouped", "on_our_pads"]
 
 #: two solid parts this near touch (m)
 _TOUCH_M = 0.1
@@ -1581,3 +1586,75 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
                f"nothing of his within {_REACH_M:.0f} m says how high: " + "; ".join(
                    f"{p.name} {p.size:.0f} m at {p.lat:.6f},{p.lon:.6f}"
                    for p in ground.unknown[:40]),) if ground.unknown else ()))
+
+
+# ── the whole derivation ─────────────────────────────────────────────────
+
+def _objects(texts: _t.Mapping[str, str]) -> list[str]:
+    """Every file the DSF dumps ``texts`` place, once."""
+    return sorted({ln.split(None, 1)[1].strip() for text in texts.values()
+                   for ln in text.splitlines() if ln.startswith("OBJECT_DEF ")})
+
+
+def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_ways,
+          ways: _t.Sequence) -> dict[str, str]:
+    """What :func:`derived` is a function of beside the law and the survey (its
+    record's witnesses): ``{name: digest}`` of the file's ground as read, the
+    frame, the pristine DSF dumps, the CONTENT of every model they place (a file
+    that is gone is one too), the mapped ways and the taxi lines."""
+    files = _objects(texts)
+    shas = file_shas([os.path.join(root, *f.split("/")) for f in files])
+    return {"ground": value_digest(ground), "frame": repr(frame),
+            "dsfs": value_digest(sorted(texts.items())),
+            "models": value_digest(list(zip(files, shas, strict=True))),
+            "ways": value_digest(tuple(osm_ways)), "taxi": value_digest(tuple(ways))}
+
+
+def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
+            osm_ways, ways: _t.Sequence, law) -> tuple[Ground, tuple[str, ...]]:
+    """``(ground, log lines)``: the pack's authored ``ground`` as read made the one
+    the build takes: what each of his shapes is, as he drew it (owner RULINGS
+    2026-12-22b), his ground at his standing objects (2026-12-21d), what of it
+    moves together (:func:`grouped`), and a pad of ours under the models he
+    shaped no ground for, with what our ground stays under there (2026-12-21c).
+    A function of :func:`reads`, the law and the survey ``dem`` alone, so a
+    build keeps it (``airport/stage_cache``)."""
+    pad, ob = law.tables.structures.building_pad, law.tables.structures.tunnel.object
+    laps = _clocks.Laps(announce=f"{icao} authored ground")
+    laps.section("what his shapes are")
+    models = _authored.Models(ground, root, texts, to_xy)
+    roads = _authored.road_ends(models, osm_ways, law)
+    drawn, over = _authored.stood_on(_authored.outlined(
+        _authored.named(ground, dem, osm_ways, law), models), models, dem, ways, law)
+    ground, held = _authored.at_standing_objects(
+        drawn, float(pad.author_object_pad_m), float(ob.wall_sample_m),
+        float(pad.author_furniture_m), _authored.outline_rises(drawn, models), osm_ways,
+        float(ob.wall_face_max_thickness_m))
+    ground = _authored.walled(ground, drawn, dem, law)
+    said = [over, held, _authored.shapes_line(ground, law)]
+    if ground.outlines is not None:
+        # what of it belongs together moves together (2026-12-22b to 22f)
+        laps.section("what belongs together")
+        ground, linked = grouped(ground, drawn, root, texts, to_xy, dem, law,
+                                 ends=_authored.deck_ends(models, ways, law), roads=roads)
+        said += linked
+        laps.section("undersides")
+        areas = _undersides.undersides_of(root, texts, ground, to_xy,
+                                          float(pad.author_object_pad_m))
+        laps.section("pads and bridges")
+        ground = _authored.bridged(on_our_pads(
+            _undersides.with_pads(ground, areas, dem), dem, law), models, ways, law,
+            _authored.landed(roads, drawn, dem, law))
+        at = [p for p in ground.pads if p["level"] is not None]
+        bad = [sum(p["own_shift"] for p in at),
+               sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),
+               sum(not p["contact"][2] <= p["level"] <= p["contact"][3] for p in at)]
+        said.append(
+            f"{len(areas)} area(s) of models with no ground of the "
+            f"file; {len(at)} pad(s) at his ground beside them, {len(ground.pads) - len(at)} "
+            f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
+            f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
+            f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
+    laps.close()
+    print(f"[authored-ground] {icao}: derived in {sum(laps.laps.values()):.1f} s: {laps.line()}")
+    return ground, tuple(filter(None, said))

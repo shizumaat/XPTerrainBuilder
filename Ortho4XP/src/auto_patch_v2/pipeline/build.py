@@ -868,7 +868,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         # RULINGS 2026-11-19s: a generated deck takes the no-bridge airside
         # as given -- its top, its fixed ring and its floor
         cs2, s2 = floor_follow_rewrite(pm, cs2, lv, _s1, law,
-                                       getattr(airport, "road_bridges", ()) or ())
+                                       getattr(airport, "road_bridges", ()) or (), airport.dem)
         rep.update(s2.stage_two(rep))
         if s2.report["fixed"] or s2.report["pins"] or s2.tops:
             _say(f"[{icao}] generated decks take the no-bridge airside (RULINGS "

@@ -136,17 +136,16 @@ def carries(law: Law, held: _t.Iterable[str], ways=None) -> _t.Callable[..., boo
     a carried role (:func:`carry_roles`), or any part of a building with a
     pad the airside HOLDS (``held``: the refs of ``Registries.held``), or a
     face of the pack's authored ground (one height per structure, the tile
-    line through it or not) with the bank at its open edge, or a road's or
-    a lot's there in ``ways`` (:func:`held_ways`)."""
+    line through it or not) or of ours under a road it draws, with the bank at
+    its open edge, or a road's or a lot's there in ``ways`` (:func:`held_ways`)."""
     from ..law.tables import LOT_ROLES, is_rigid_role
-    from ..model.structures import authored_floor_of
+    from ..model.structures import on_pack_ground
     from ..model.planar import PIT_BANK_PREFIX, ROAD_ROLES, pad_block
     roles = carry_roles(law)
     blocks = frozenset(pad_block(r) for r in held) if roles else frozenset()
     return lambda r, at=None: (r.role in roles
                       or is_rigid_role(law, r.role) and pad_block(r.ref) in blocks
-                      or bool(roles) and authored_floor_of(
-                          (r.ref or "").removeprefix(PIT_BANK_PREFIX)) is not None
+                      or bool(roles) and on_pack_ground((r.ref or "").removeprefix(PIT_BANK_PREFIX))
                       or at is not None and ways is not None
                       and r.role in (*ROAD_ROLES, *LOT_ROLES) and ways.contains(at))
 

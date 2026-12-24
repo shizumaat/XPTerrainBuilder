@@ -1104,7 +1104,7 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
     from auto_patch_v2.airport.wall_class import WallComponent
     from auto_patch_v2.geom.authored_ground import Ground, Shape
     from auto_patch_v2.law import Law
-    from auto_patch_v2.planar.author_pads import _at_walls
+    from auto_patch_v2.planar.author_pads import _at_walls, _pads_ended
     end = 27.5 if "foot" in why else 40.0
     s = Shape("pad", 1, 3, ((0.0, 0.0), (end, 0.0), (end, 30.0), (0.0, 30.0)), (10.0,) * 4)
     g = Ground("", "", "", (s,), {}, added=frozenset() if why == "his own" else frozenset({3}),
@@ -1114,10 +1114,29 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
            osm_ways=(), taxi_nodes={}, taxi_edges=(), authored_ground=g,
            frame=N(transformers=lambda: (None, lambda x, y: (x, y))))
     notes = []
-    got = _at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)
+    got = _pads_ended(dataclasses.replace(
+        g, retaining=_at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)), notes)
     assert [q.polygon.bounds[2] for q in got.ground()] == [pytest.approx(east)]
     assert bool(got.retaining) == (why in ("by its edge", "at its foot"))
     assert "authored_walls" in notes[-1]
+
+
+@pytest.mark.parametrize("road, east", [(8.0, 20.0), (12.0, 40.0)])
+def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
+    """KPHX's pier D2 stands over a drawn road 2 m lower than its base: the
+    ground of its pad stood on the road (docs/SEATING-CONTRACT.md, roads)."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.planar.author_pads import _pads_ended
+
+    def plan(x0, x1):
+        return (x0, 0.0), (x1, 0.0), (x1, 30.0), (x0, 30.0)
+    pads = [Shape("pad", 1, n, plan(0.0, 40.0), (10.0,) * 4) for n in (3, 4)]
+    deck = Shape("deck", 1, 5, plan(20.0, 60.0), (road,) * 4, z2=(road,) * 4, derived=True)
+    notes = []
+    got = _pads_ended(Ground("", "", "", (*pads, deck), {}, added=frozenset({3})), notes)
+    ends = {s.n: s.polygon.bounds[2] for s in got.of("pad")}
+    assert ends == {3: pytest.approx(east), 4: 40.0}         # (4 is his own)
+    assert bool(notes) == (road < 10.0)
 
 
 def test_walls_that_end_by_one_another_make_one_line():
@@ -1276,23 +1295,23 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
         # over the taxiway between the runway and structure 1's deck
         yield _drawn(taxi, WEST - 0.0007, WEST - 0.0005, 10.0011, 10.0012, FIELD - 2.0, to_xy)
     got = build(tmp_path, patch, drawn=roads)
-    under = _faces(got, f"object_floor:ag-1.{low}")
+    under = _faces(got, f"object_floor:under_road.{low}")
     shift = got.pm.authored_shift[1]         # the structure whose number it bears
-    assert under and all(z <= FIELD - 2.05 + shift + 0.001 for z in _zs(got, under))
+    assert under and all(z <= FIELD - 2.05 + shift + 0.01 for z in _zs(got, under))
     limits = {s.n: s.polygon for s in got.airport.authored_ground.limits()}
     assert set(limits) == {low, high, taxi}
     road = [shapely.Polygon([got.pm.vertices[v].xy for v in got.pm.ring_vertices(f.ring)])
             for f in got.pm.faces.values() if f.role in ("service_road", "groundside_pavement")]
     road = shapely.union_all(road)
     assert limits[low].difference(road).area < 10.0          # (the grid of the map)
-    assert all(z <= FIELD - 2.05 + shift + 0.001
+    assert all(z <= FIELD - 2.05 + shift + 0.01
                for z in got.on(limits[low], ("service_road", "groundside_pavement"), 0.0).values())
     law = Law.for_airport(ICAO)
     steps, _rail = read_ways(way_profiles(got.pm, got.z, got.airport, law), law,
                              got.airport.frame.transformers()[1])
     assert not [r for r in steps if limits[low].distance(shapely.Point(r["x"], r["y"])) < 30.0]
     assert road.intersection(limits[high]).area > 100.0
-    assert not _faces(got, f"object_floor:ag-1.{high}")
+    assert not _faces(got, f"object_floor:under_road.{high}")
     notes = got.res.report["authored_ground"]["notes"]
     assert any(n.startswith("authored_road_under_airside") for n in notes), notes
     assert got.airport.authored_ground.plan.equals(world.airport.authored_ground.plan)

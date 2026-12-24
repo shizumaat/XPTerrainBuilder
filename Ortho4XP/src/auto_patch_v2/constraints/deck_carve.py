@@ -424,7 +424,8 @@ def _road_flat(ends, xy, landing: float, side: float = _SNAP_M) -> "float | None
 def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[int],
                  values: _t.Mapping[int, float], fixed: _t.Mapping[int, float], law,
                  roads: _t.Sequence[_t.Mapping] = (),
-                 stands: _t.AbstractSet[int] = frozenset()) -> tuple[dict[int, float], dict]:
+                 stands: _t.AbstractSet[int] = frozenset(), dem=None
+                 ) -> tuple[dict[int, float], dict]:
     """``({vertex: level}, report)``: the cut's stage-2 constants (module
     doc).  ``tops``: each generated deck's top (``geom/coons_patch``);
     ``air``: the airside vertices; ``values``: their stage-2 levels (and
@@ -432,8 +433,9 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     ``stands``: the vertices a higher level stands at (``law.tables.
     standing_levels``), where the cut ends (MEASURED KPHX: the author's ramp from the
     road up to the apron, 2.5 m down on the floor of the taxiway bridge beside
-    it).  Beside the ground a pack ships a ramp that has met
-    the ground of its way is over, and the way joins his ground by its grade
+    it); ``dem``: the survey (none: each vertex's own ground).  Beside the ground
+    a pack ships a ramp that has met the ground of its way is over, and the way
+    joins his ground by its grade
     (MEASURED KPHX taxiway R: its floor, run on 60 m, raised the roads there
     2.8 m over the ground they join).  Nor does a bank run on behind a wall
     (:func:`_behind_walls`)."""
@@ -474,11 +476,6 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     # -- each road keeps its own ramp; off every floor, the deepest bank
     on_floor = np.full(len(vids), np.inf)
     strict = np.zeros(len(vids), dtype=bool)
-    # the surveyed ground along the path at a floor vertex: the cut's ramp
-    # owns its floor to the meet point, whatever a corridor it took over
-    # lowered the vertex's own ground to (KRDU 1.0.565 ``-239``: a tunnel
-    # ramp's floor held 15 m of the ramp flat, then 14.6 %)
-    on_ground = np.full(len(vids), -np.inf)
     t = np.full(len(vids), np.inf)
     dug = np.zeros(len(vids), dtype=bool)
     bank_of: dict[int, tuple] = {}
@@ -493,16 +490,16 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         m = (xs >= x0) & (xs <= x1) & (ys >= y0) & (ys <= y1)
         if not m.any():
             continue
-        sv, nv = frame.project_signed(xs[m], ys[m])
+        # (past its end the path is over: MEASURED KPHX, the floor 131 m wide laid as
+        # far round the end of the way, 2-4 m into the ground beside the roads there)
+        sv, nv, past = frame.beyond(xs[m], ys[m])
         fz = np.interp(sv, s, z)
         lo_, hi_ = lo - _SNAP_M, hi + _SNAP_M
-        band = (nv >= lo_) & (nv <= hi_)
+        band = (nv >= lo_) & (nv <= hi_) & (past <= _SNAP_M)
         strict[m] |= band
-        on = band | (road_v[m] & (nv >= lo_ - flare) & (nv <= hi_ + flare))
-        deeper = on & (fz < on_floor[m])
-        on_ground[m] = np.where(deeper, np.interp(sv, s, _path_stations(p_)[1]), on_ground[m])
+        on = band | (road_v[m] & (nv >= lo_ - flare) & (nv <= hi_ + flare) & (past <= flare))
         on_floor[m] = np.where(on, np.minimum(on_floor[m], fz), on_floor[m])
-        side = lateral(fz, nv, lo_, hi_, bank)
+        side = lateral(fz, nv, lo_, hi_, bank) + bank * past
         dug[m] = np.where(side < t[m], np.interp(sv, s, _path_stations(p_)[1]) > fz + _UNDER_M,
                           dug[m])
         at = np.nonzero(m)[0]
@@ -527,12 +524,12 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         v = vids[int(i)]
         vx = pm.vertices[v]
         pt = Point(vx.xy)
-        g = float(vx.dem_z) if vx.dem_z is not None else math.inf
+        # the survey's ground (a corridor's vertex carries its own floor: KRDU
+        # 1.0.565 ``-239``, 15 m of the ramp held flat on it, then 14.6 %; MEASURED
+        # KPHX, 1.3 m over the road the survey has there, a step across it)
+        g = dem.z(*vx.xy) if dem is not None else vx.dem_z
+        g = float(g) if g is not None else math.inf
         bore = gen_tn is not None and gen_tn.contains(pt)
-        if strict[i] or bore:
-            # (a road beside the band keeps its own ground: MEASURED KDFW, one 6 m
-            # under the way it flares off raised to that way's level)
-            g = max(g, float(on_ground[i]))
         cut = min(g, float(t[i]))
         inside = own.contains(pt)
         if not inside and pack_tn is not None and pack_tn.contains(pt):

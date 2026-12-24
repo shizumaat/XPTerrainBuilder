@@ -943,13 +943,17 @@ class WalledCut:
     """A cut of another class than the basins along whose edges the pack
     draws faces (#2356 L4; ``planar/walled_cuts``): the refs of its floor and
     rim faces (a tunnel's are shared: the ``outline`` tells its own), its
-    outline (frame, counter-clockwise, open) and the faces' places on it."""
+    outline (frame, counter-clockwise, open) and the faces' places on it.  A
+    LOWER LEVEL OF A PAD (``planar/low_slices``) is one too: its rise is a face
+    of its own (``wall_ref`` the level's ``#strip``), and the ramps cut with it
+    are its floor's (``beside``, their refs)."""
 
     id: str
     floor_ref: str
     wall_ref: str
     outline: tuple[XY, ...]
     faces: tuple[CutFace, ...]
+    beside: tuple[str, ...] = ()
 
 
 @_dc.dataclass(frozen=True)

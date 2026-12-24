@@ -10,6 +10,12 @@ puts the emitted ones on the lines.
 A tunnel under a deck WE generate is ours, and keeps its own bank; so is a
 tunnel with no ``outline``.  Nothing here names a pack, a resource or an
 airport.
+
+A LOWER LEVEL OF A PAD (``planar/low_slices``) between its own group's walls is
+such a cut (:class:`LevelWalls`, read as the slicer cuts it: the level's plan
+runs to the walls' LOW, :func:`on_walls`; owner 2026-12-01 "the outside of the
+wall terrain stays flat and flush to the wall, while the inside cuts terrain all
+the way down inside the wall object").
 """
 from __future__ import annotations
 
@@ -29,7 +35,7 @@ from ..geom.parts import line_parts, polygon_parts_with_area
 from ..model.structures import CutFace, WalledCut, is_carved, profile_z
 from .cut_lines import cut_faces, note
 
-__all__ = ["Near", "walled_cuts", "authored_cuts", "bore_faces"]
+__all__ = ["Near", "walled_cuts", "authored_cuts", "bore_faces", "LevelWalls", "on_walls"]
 
 
 #: a wall of the authored file runs on a face's edge within this (m)
@@ -272,6 +278,72 @@ def authored_cuts(airport, law, ground, plans: _t.Sequence, floors: _t.Sequence
     notes = [f"{len(done)} wall(s) on {len(out)} face(s)"] + (
         [f"{len(left)} wall(s) whose low side is our ground"] if left else []) + folded
     return tuple(out), notes
+
+
+class LevelWalls:
+    """The reader of the walls round a pad's lower levels (module doc): each
+    group's own placements, in its authored frame (a member's ``y`` over its
+    zero, as the underside maps read it)."""
+
+    def __init__(self, airport, objects: _t.Sequence, cache, law):
+        self.airport, self.near, self.cache, self.law = airport, Near(objects), cache, law
+        self._zeros: dict[int, dict[str, float]] | None = None
+
+    def _members(self, groups: _t.Mapping[int, int], gid: int) -> dict[str, float]:
+        if self._zeros is None:
+            self._zeros = {}
+            for u in getattr(getattr(self.airport, "partition", None), "units", ()):
+                for m in u.members:
+                    for g in {groups[p.pid] for p in m.parts if p.pid in groups}:
+                        self._zeros.setdefault(g, {})[str(m.id)] = -float(m.zero_y or 0.0)
+        return self._zeros.get(gid, {})
+
+    def read(self, region, groups: _t.Mapping[int, int], gid: int,
+             floor: _t.Callable[[float, float], float], ground: float) -> list[WalledCut]:
+        """The parts of a level's plan ``region`` that group ``gid``'s walls
+        bound, one cut each (its refs the slicer's to give): ``floor`` the
+        level's height at a point, ``ground`` the pad's own over it."""
+        zeros = self._members(groups, gid)
+        ob = self.law.tables.structures.tunnel.object
+        out = []
+        for part in polygon_parts_with_area(region, 0.25):
+            solid = Polygon(part.exterior)
+            objs = [o for o in self.near.at(solid.buffer(2.0 * float(
+                ob.wall_face_max_thickness_m))) if str(o.id) in zeros]
+            if not objs:
+                continue
+            got = cut_faces(self.airport, solid, objs, self.cache, self.law, floor,
+                            ground=lambda x, y: ground, zeros=zeros,
+                            least_m=float(ob.wall_sample_m), bare_m=_bare_m(self.law))
+            out += [c for c, _n in _cut(self.law, "", "", "", *got) if c is not None]
+        return out
+
+
+def on_walls(region, cuts: _t.Sequence[WalledCut], least_m: float):
+    """The plan ``region`` with its outline on LOW along every walled stretch
+    of ``cuts`` (:meth:`LevelWalls.read` of it): up to a wall it stopped short
+    of, back from one it ran past.  Two walls that end within ``least_m`` of
+    each other along it (the stations' step) meet there."""
+    from ..geom.valid_area import valid_area
+    for c in cuts:
+        was, ring = valid_area(Polygon(c.outline)), LineString([*c.outline, c.outline[0]])
+        holes = valid_area(was.difference(region))
+        faces = sorted(c.faces, key=lambda f: f.t0)
+        at = [(float(ring.project(Point(q))), q) for q in c.outline]
+        pts: list = []
+        for f, g in zip(faces, [*faces[1:], faces[0]], strict=True):
+            pts += f.low
+            gap = (g.t0 - f.t1) % ring.length
+            if f.closed or (len(faces) > 1 and (gap <= least_m or (g.t0 - f.t0) % ring.length
+                                                < (f.t1 - f.t0) % ring.length)):
+                continue
+            pts += [ring.interpolate(f.t1).coords[0],
+                    *(q for d, q in sorted(((t - f.t1) % ring.length, q) for t, q in at)
+                      if 0.0 < d < gap),
+                    ring.interpolate(g.t0).coords[0]]
+        now = valid_area(valid_area(Polygon(pts)).difference(holes))
+        region = valid_area(unary_union([valid_area(region.difference(was)), now]))
+    return region
 
 
 def walled_cuts(airport, objects, cache, law, tunnels, floors, decks

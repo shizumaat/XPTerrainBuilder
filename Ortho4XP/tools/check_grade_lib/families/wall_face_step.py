@@ -10,7 +10,8 @@ The sidecar ``wall_lines`` names every walled cut edge, one record per wall:
   than 2 s to LOW), ``[[lat, lon], ...]``;
 * ``flush``  the parts of ``high`` the rim was put on (no key: all of it): HIGH
   is read there alone, the rest stands where the class's own bank ends;
-* ``ref``    the structure; ``floor`` its floor faces' ref;
+* ``ref``    the structure; ``floor`` its floor faces' ref, ``beside`` those of
+  the ramps cut with it (a pad's lower level; its ``#strip`` is the rise);
 * ``welded`` (SPEC-L0c W4) false: the weld refused or undid the stretch; it is
   a row at every station, and no wall of it exempts a step or a pair (no
   key: welded).
@@ -41,6 +42,8 @@ HIGH_TOL_M = 0.02
 QUANT_M = 0.01
 
 FLOOR_ROLES = ("tunnel_trench", "tunnel_ramp")
+#: the ref of a pad level's rise ends so (``model/planar.STRIP_SUFFIX``)
+STRIP = "#strip"
 
 
 def not_measured(wall_lines, rims) -> Optional[str]:
@@ -65,9 +68,10 @@ def check_wall_face_step(wall_lines, nodes, ways, rims, ll_to_m) -> List[Violati
         return got, STRtree([g for g, _w in got])
     # a wall's foot is a cut's floor or the ground its record names (an author's ramp
     # or pad is no cut: RULINGS 2026-12-22b)
-    named = {rec.get("floor") for rec in wall_lines} - {None}
+    named = set().union(*(floor_refs(rec) for rec in wall_lines))
     floors, high_rings = rings([w for w in ways if w.role in FLOOR_ROLES
-                                or (w.ref or "").split("#")[0] in named]), rings(rims)
+                                or (w.ref or "").split("#")[0] in named
+                                and not (w.ref or "").endswith(STRIP)]), rings(rims)
     out: List[Violation] = []
     for rec in wall_lines:
         if not welded(rec):
@@ -95,6 +99,11 @@ def check_wall_face_step(wall_lines, nodes, ways, rims, ll_to_m) -> List[Violati
                     out.append(_row(p, (p[0] + dx, p[1] + dy), math.hypot(dx, dy), w, rec,
                                     "high"))
     return out
+
+
+def floor_refs(rec) -> set:
+    """The refs of the floor faces of the published stretch ``rec``."""
+    return {rec.get("floor"), *rec.get("beside", ())} - {None}
 
 
 def welded(rec) -> bool:
@@ -126,7 +135,8 @@ def drop_rings(wall_lines, nodes, ways, rims):
         near = unary_union([LineString([xy(q) for q in r[key]]).buffer(DROP_NEAR_M)
                             for r in recs for key in ("face", "high")
                             if len(r.get(key) or ()) > 1])
-        low = {nodes[n] for w in ways if floor and w.ref.split("#")[0] == floor
+        low = set().union(*map(floor_refs, recs))
+        low = {nodes[n] for w in ways if w.ref.split("#")[0] in low
                for n in w.nids if n in nodes}
         high = {nodes[n] for w in rims if w.ref == wall for n in w.nids if n in nodes}
         out.append(tuple({p for p in g if near.contains(Point(xy(p)))} for g in (low, high)))

@@ -36,7 +36,7 @@ import weakref
 
 import numpy as np
 from shapely.errors import GEOSException
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
@@ -284,7 +284,8 @@ def top_level(parts, air, airport, law, to_xy, near: float
 def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
               grow: bool = True, whole: bool = False, unit_min: "float | None" = None,
               frontage: bool = False, piece_min: "float | None" = None,
-              air_off: "float | None" = None) -> "tuple[_t.Any, _t.Any, _t.Any] | None":
+              air_off: "float | None" = None, walls: _t.Sequence = ()
+              ) -> "tuple[_t.Any, _t.Any, _t.Any] | None":
     """``(high, low, strip)``: the low region ``L0`` cut out of the held pad
     ``P`` as a level -- closed by ``pad_frontage_m``, kept that distance off
     the airside ``air`` and a riser's width off the pads ``others``, at
@@ -302,7 +303,12 @@ def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
     least piece of the level kept (default ``[building_pad] min_area_m2``;
     an underside level's own floor is ~50 m2, RULINGS 2026-12-04a (3)).
     ``air_off``: how far the level keeps off the airside (default
-    ``pad_frontage_m``; a graded level meets it, ``planar/sheet_cut``)."""
+    ``pad_frontage_m``; a graded level meets it, ``planar/sheet_cut``).
+    ``walls``: the lines (the wall on their right) ``L0`` runs to along its own
+    group's walls (``planar/walled_cuts.on_walls``): no closing and no road takes
+    the level past one, and beside one the frontage is a riser's width: the pad's
+    own edge stays the pad's, at its level, the rise between the two, and
+    ``emit/wall_weld`` puts the rise's foot and head on the wall's lines."""
     from ..law.tables import design as design_law
     near = float(design_law(law).pad_frontage_m)
     ka = near if air_off is None else float(air_off)
@@ -317,7 +323,15 @@ def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
             from .frontage_roads import frontage_roads
             fr = frontage_roads(L, P, air, airport, law, near, w)
             L = valid_area(unary_union([L, *fr]))
-    L = valid_area(valid_area(L.intersection(P)).difference(air.buffer(ka, join_style=2)))
+    off = air.buffer(ka, join_style=2)
+    if walls:
+        lines = [LineString(q) for q in walls]
+        L = valid_area(unary_union([L0, L.difference(unary_union([
+            q.buffer(-near, single_sided=True, join_style=2) for q in lines]))]))
+        by = unary_union([q.buffer(ka + w, cap_style="flat", join_style=2) for q in lines])
+        edge = unary_union([P.boundary, air]).buffer(2.0 * w, join_style=2)
+        off = valid_area(unary_union([off.difference(by), edge.intersection(by)]))
+    L = valid_area(valid_area(L.intersection(P)).difference(off))
     if others is not None and not others.is_empty:
         # ANOTHER PAD the low level touches keeps its own floor (two pads
         # may sit at different floors, ``step_exemption_pad_to_pad``): the
@@ -344,7 +358,7 @@ def level_cut(P, L0, air, others, law, grid: float, hmin: float, airport=None,
     # a MITRE buffer can come back self-crossing (MEASURED KMCI
     # ``building26/b1``, #1214 round 6: the riser's cut raised ``Ring edge
     # missing`` and cost the block its lower level) -- its valid area
-    L = _with_orphans(L, P, air, others, w, near, grid, grow, ka)
+    L = _with_orphans(L, P, air, others, w, near, grid, grow, off)
     Lw = valid_area(L.buffer(w, join_style=2))
     S = valid_area(_overlay(valid_area(_overlay(P, Lw, "intersection", grid)), L,
                             "difference", grid))
@@ -385,7 +399,7 @@ def _with_roads(L, P, airport, law, near: float):
 
 
 def _with_orphans(L, P, air, others, w: float, near: float, grid: float,
-                  grow: bool = True, air_off: "float | None" = None):
+                  grow: bool = True, off: "_t.Any | None" = None):
     """THE BLOCK IS ITS AIRSIDE FRONTAGE (#1291; owner RULINGS 2026-10-24a):
     a piece of the high block the lower level (with its roads) cuts off from
     the frontage -- one that comes no nearer the airside than ``near`` plus
@@ -420,7 +434,7 @@ def _with_orphans(L, P, air, others, w: float, near: float, grid: float,
     if not keep or (grow and len(keep) == len(parts)):
         return L
     cut = [valid_area(unary_union(keep).buffer(w, join_style=2)),
-           valid_area(air.buffer(near if air_off is None else air_off, join_style=2))]
+           valid_area(air.buffer(near, join_style=2) if off is None else off)]
     if others is not None and not others.is_empty:
         cut.append(valid_area(valid_area(others).buffer(w, join_style=2)))
     return valid_area(_overlay(P, valid_area(unary_union(cut)), "difference", grid))

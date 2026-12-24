@@ -53,6 +53,11 @@ root's cells stand; a region a kept job registered on the block (a covered
 cut, a ramp landing, an upper level) lies outside the root's own faces and
 ``level_cut`` keeps the slice a riser off it.
 
+BETWEEN ITS GROUP'S WALLS a level ends on the walls' lines (#2356;
+``planar/walled_cuts.LevelWalls``): its plan runs up to a wall's inner face and
+never past it, and the walls go on its record (``walled``) for the weld of the
+emitted rings (``emit/wall_weld``): the whole rise stands behind the face.
+
 Nothing here names a pack, an object or an airport."""
 from __future__ import annotations
 
@@ -73,6 +78,7 @@ from ..model.registries import Registries
 
 from .sheet_cut import Sheets as _Sheets
 from .sheet_cut import sheet_counts, sheet_register
+from .walled_cuts import on_walls
 
 __all__ = ["slice_pads"]
 #: the least cells that read the root's own level (``group_pads.LEVEL_CELLS_MIN``,
@@ -179,6 +185,10 @@ class _Cut:
         ws = getattr(airport, "wall_shade", None)
         self.shade = valid_area(ws) if ws is not None and not ws.is_empty else Polygon()
         self.ext: list = []
+        #: ``(level, its region) -> its walls`` of the root being cut, and what
+        #: each level's cut found (by the level's ``id``)
+        self.read_walls: "_t.Callable | None" = None
+        self.walled: dict[int, list] = {}
 
     def _near(self, G, own: set, pad: "_t.Any | None" = None) -> list:
         """The regions (not ``own``) and the base regions (less ``pad``) near ``G``."""
@@ -212,11 +222,17 @@ class _Cut:
         H, pieces, mine = (P if H0 is None else H0), list(prior), []
         for lv in sorted(lows, key=lambda lv: -lv.area_m2):
             L0 = area0[id(lv)]
+            walled = [] if self.read_walls is None else self.read_walls(
+                lv, valid_area(L0.intersection(P)))
+            if walled:
+                self.walled[id(lv)] = walled
+                L0 = on_walls(valid_area(L0.intersection(P)), walled, 0.5 * self.w)
             try:
                 got = level_cut(H, L0, air, unary_union([*others, *pieces]), self.law,
                                 self.grid, self.pmin, self.airport, grow=False,
                                 unit_min=LEVEL_MIN_M2, piece_min=LEVEL_MIN_M2,
-                                air_off=air_off)
+                                air_off=air_off,
+                                walls=[f.low for c in walled for f in c.faces])
                 if got is not None:
                     H, L, S = got
                 else:
@@ -292,6 +308,25 @@ def _fallen(H, mine: list, gid: int, contacts: _t.Mapping[int, _t.Any], y0: floa
     return out
 
 
+def _floor_at(lv: _t.Any, c: _t.Any, y0: float, kw: _t.Mapping, shade: _t.Any
+              ) -> _t.Callable[[float, float], float]:
+    """The height of the lower level ``lv`` with the ramps cut with it, at a
+    place: its own ``y``, the ramp's on (or nearest to) a ramp's plan
+    (:func:`_ramps`)."""
+    ramps = [(part, p.grid) for p, part, *_r in _ramps(
+        list(getattr(lv, "sheets", ())), c, y0, kw, shade)]
+    if not ramps:
+        return lambda x, y: float(lv.y)
+    from shapely.geometry import Point
+    plan = lv.plan.difference(unary_union([part for part, _g in ramps]))
+
+    def at(x: float, y: float) -> float:
+        d, _n, grid = min((part.distance(Point(x, y)), n, g)
+                          for n, (part, g) in enumerate(ramps))
+        return float(grid.at(x, y)[0]) if d <= plan.distance(Point(x, y)) else float(lv.y)
+    return at
+
+
 def _ramps(ramps: list, c: _t.Any, y0: float, kw: _t.Mapping, shade: _t.Any) -> list:
     """The piece table's ramps cut with their lower levels
     (``piece_lows.split_sheets``: ``(plan, upper, lower)`` over the pad's
@@ -313,13 +348,15 @@ def _ramps(ramps: list, c: _t.Any, y0: float, kw: _t.Mapping, shade: _t.Any) -> 
 
 def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                grid: float, counts: dict, *, reg: Registries, seat: _t.Any,
-               ground: _t.Sequence = (), adds: _t.Collection[str] = ()) -> list:
+               ground: _t.Sequence = (), adds: _t.Collection[str] = (),
+               walls: _t.Any = None) -> list:
     """The pad regions ``out`` with every root pad cut at its owner's lower
     underside levels (module doc); each slice registered in
     ``reg.landings``.  ``ground``: the base regions' polygons -- a slice
     keeps a riser's width off them as off another pad, so the ground beside
     the pad keeps its own level and the riser stays inside the pad.
-    ``adds``: the outline additions' pad refs (G3)."""
+    ``adds``: the outline additions' pad refs (G3); ``walls``: the reader of
+    the groups' walls (``walled_cuts.LevelWalls``)."""
     from ..airport.airside_group_seat import storey_m
     from ..airport.underside_levels import (
         SOURCE,
@@ -434,13 +471,20 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                                  storey=storey, min_m2=LEVEL_MIN_M2)
         H, mine = P, []
         if lows:
+            if walls is not None:
+                yr = _root_level(c, ix, P, storey, alone)
+                cut.read_walls = lambda lv, region, gid=gid, yr=yr: walls.read(
+                    region, seat.groups, gid,
+                    _floor_at(lv, every.get(gid), yr, skw, shades.get(gid)), yr)
             H, mine = cut.root(key, roots[key], P, lows, area0, refused)
+            cut.read_walls = None
         mine, ramps = split_sheets(mine)
         y0 = _root_level(c, ix, H, storey, alone)
         if key not in adds and len(ix) > pad_y.get(gid, (-1, 0.0))[0]:
             pad_y[gid] = (len(ix), y0)
         H, graded = sheets.cut(cut, i, key, roots[key], P, H, mine, gid, y0, refused)
-        graded = _ramps(ramps, every.get(gid), y0, skw, shades.get(gid)) + graded
+        ramped = _ramps(ramps, every.get(gid), y0, skw, shades.get(gid))
+        graded = ramped + graded
         if not mine and not graded:
             continue
         made += mine
@@ -474,6 +518,12 @@ def slice_pads(out: list, air_polys: _t.Sequence, airport: _t.Any, law: _t.Any,
                           "beyond_m2": round(float(E.area), 1), "source": SOURCE,
                           "gid": int(gid), "y_level": lv.y, "y_root": y0,
                           "witness": SOURCE}
+            if walled := cut.walled.get(id(lv)):
+                lands[ref]["walled"] = tuple(_dc.replace(
+                    w, id=f"{ref}.{j}", floor_ref=ref, wall_ref=ref + STRIP_SUFFIX,
+                    beside=tuple(plane_ref(key, k0 + len(mine) + m)
+                                 for m, q in enumerate(ramped) if q[1].distance(L) <= 1e-6))
+                    for j, w in enumerate(walled))
         regs += sheet_register(lands, graded, key, tmpl, k0 + len(mine), gid, y0,
                                float(law.tables.emit.cockpit.visual_m))
         done[key] = regs

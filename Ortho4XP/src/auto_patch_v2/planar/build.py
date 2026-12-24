@@ -59,7 +59,7 @@ from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
 from .cut_feet import footed
 from .water_deck import cut_water_decks
-from .walled_cuts import walled_cuts
+from .walled_cuts import LevelWalls, walled_cuts
 from .structures import StructureStats, build_structures, ramp_targets
 from .covered_ground import CoveredGround, covered_cuts, covered_ground
 from .bridge_span import edge_bridges
@@ -769,7 +769,11 @@ def build(airport: Airport, classification: Classification, law: Law,
                                            object_floors=tuple(floors)), airport, law)
     arr = build_arrangement(airport, classification, law, grid_m, level_b=level_b,
                             shells=storeys, floors=floors,
-                            decks=tuple(decks), seat=seat)
+                            decks=tuple(decks), seat=seat,
+                            walls=LevelWalls(airport, objects, cache, law))
+    # a lower level between its group's walls is a walled cut too (#2356)
+    walled = (*walled, *(w for _ref, rec in sorted(arr.registries.landings.items())
+                         for w in rec.get("walled", ())))
     laps.lap("arrangement")
     stats = BuildStats(grid_m=arr.grid_m, dropped_faces=arr.dropped_faces,
                        structures=sstats, basins=bstats, weld=arr.weld, tunnel_objects=tstats,

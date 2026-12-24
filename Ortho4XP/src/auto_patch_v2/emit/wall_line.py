@@ -95,11 +95,13 @@ def rises_of(face, k: int) -> list[_Rise]:
     return [_Rise(t0, t1, False, line, k) for t0, t1, line in face.flush]
 
 
-def short_of(face, front: _t.Sequence[LineString], gap: float) -> "Line | None":
-    """LOW of the stretch, ``gap`` short of the rim edges ``front`` where those
-    stand in front of it, or ``None`` where none does (:meth:`_Weld._in_front`)."""
-    own = LineString(face.low)
-    if not front or face.closed:
+def short_of(line: _t.Sequence[XY], closed: bool, front: _t.Sequence[LineString],
+             gap: float) -> "Line | None":
+    """``line`` (LOW of a stretch, or HIGH), ``gap`` short of the edges ``front``
+    where those stand in front of it, or ``None`` where none does
+    (:meth:`_Weld._in_front`, :meth:`_Weld._on_pad`)."""
+    own = LineString(line)
+    if not front or closed:
         return None
     cut = own.buffer(_FRONT_M, single_sided=True, join_style="mitre")      # (the cut's side)
     seen = unary_union(front).intersection(cut.union(own.buffer(gap)))

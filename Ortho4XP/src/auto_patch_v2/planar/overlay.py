@@ -323,7 +323,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                       shells: _t.Sequence = (),
                       floors: _t.Sequence = (),
                       decks: _t.Sequence = (),
-                      seat=None) -> Arrangement:
+                      seat=None, walls=None) -> Arrangement:
     """Regions + breakline sources -> ONE noded arrangement, with the
     registries its passes mint (:attr:`Arrangement.registries`).
     ``level_b``: the airport's object-stated level-B depth
@@ -335,7 +335,8 @@ def build_arrangement(airport: Airport, classification: Classification,
     (``planar/pit_bank``); ``decks`` the hard decks, whose banks blend out
     over the ground round them (``planar/deck_skirt``); ``seat`` the one
     seat's groups (``airport/group_routing.seat_plan``), whose underside
-    levels slice the pads (``planar/low_slices``)."""
+    levels slice the pads (``planar/low_slices``) between the walls the
+    reader ``walls`` finds (``planar/walled_cuts.LevelWalls``)."""
     reg = Registries()
     grid = grid_m if grid_m is not None else \
         law.tables.emit.identity.min_distinct_spacing_m
@@ -578,7 +579,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                                             shells=shells,
                                             upper=upper_pad_reads(cells),
                                             past=past, seat=seat,
-                                            adds=addition_refs(cells))
+                                            adds=addition_refs(cells), walls=walls)
         _pad_clip.update(_plat)
         # spec group-pads-respec R8: no group outline addition is planned
         from ..model.outline_pad import fronting

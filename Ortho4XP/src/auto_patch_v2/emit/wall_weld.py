@@ -25,6 +25,12 @@ stays where the map put it, and no corner goes into such an edge; HIGH is
 taken only along the stretches whose wall's top reaches the ground
 (``CutFace.flush``), else the rise above the top is the class's own bank,
 behind the wall.  The floor goes to LOW all the same.
+
+THE RISE THAT IS A FACE.  A lower level of a pad (``planar/low_slices``) has its
+rise in a face of its own, the level's ``#strip``: its rim is that face's edges
+no floor of the cut shares, and those the level's own root pad carries go to HIGH
+with it (a flat pad's edge moved along the pad); an apron's, a road's and any
+other pad's stay.
 """
 from __future__ import annotations
 
@@ -43,6 +49,7 @@ from ..geom.dsf_cell import cell_diagonal_m
 from ..law import Law
 from ..law.tables import pavement_roles
 from ..model.frame import XY, Frame
+from ..model.planar import is_strip_ref, pad_base_ref, plane_of
 from ..model.structures import OBJECT_FLOOR_REF, WalledCut
 from .graded import RIM_KIND
 from .ring_fold import refuse_moves_that_fold, ring_is_simple, written_at
@@ -161,6 +168,11 @@ class _Weld(RingJogs, RimOffFloor):
         self.welded: list[list] = []
         #: the edges whose middle runs along no walled stretch
         self.open_mid: set[tuple[int, int]] = set()
+        #: the last id given to a rim read off a rise that is a face (no
+        #: breakline of the surface has a negative one)
+        self.rim_id = 0
+        #: the pad's own rings the cut moves for all that (:meth:`_free_rings`)
+        self.loose: set[_Key] = set()
 
     def xy(self, i: int) -> XY:
         return self.moved[i] if i in self.moved else self._map_xy(i)
@@ -200,10 +212,10 @@ class _Weld(RingJogs, RimOffFloor):
         self.ll.update({i: self.to_ll(*p) for i, p in self._xy.items() if i >= self.first_id})
         vars(self.rep).update(rep)
 
-    def rings_of(self, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY]
+    def rings_of(self, refs: _t.Sequence[str], wall_ref: str, outline: _t.Sequence[XY]
                  ) -> tuple[list[_Key], list[_Key]]:
-        """The floor and rim rings of the cut: its refs', within its outline
-        (a tunnel's refs are every tunnel's)."""
+        """The floor (``refs``) and rim rings of the cut: its refs', within its
+        outline (a tunnel's refs are every tunnel's)."""
         area = Polygon(outline).buffer(2.0 * self.ring_floor)
         edge = area.exterior if area.geom_type == "Polygon" else area.boundary
 
@@ -211,7 +223,10 @@ class _Weld(RingJogs, RimOffFloor):
             pts = [Point(self._map_xy(i)) for i in ids]
             return sum(area.contains(p) for p in pts) * 2 >= len(pts)
         floors = [("ring", f.id) for f in self.surface.faces
-                  if f.ref.split("#")[0] == floor_ref and own(f.ring)]
+                  if f.ref.split("#")[0] in refs and not is_strip_ref(f.ref) and own(f.ring)]
+        if is_strip_ref(wall_ref):
+            return floors, self._rims_of_faces([
+                f for f in self.surface.faces if f.ref == wall_ref and own(f.ring)], floors)
         rims = [("break", b.id) for b in self.surface.breaklines
                 if b.kind == RIM_KIND and b.ref.split("#")[0].split("@")[0] == wall_ref
                 and own(b.vertices)
@@ -219,32 +234,73 @@ class _Weld(RingJogs, RimOffFloor):
                 <= 4.0 * self.ring_floor]
         return floors, rims
 
+    def _rims_of_faces(self, rises: _t.Sequence, floors: _t.Sequence[_Key]) -> list[_Key]:
+        """The rim of a cut whose rise is the faces ``rises`` (module doc): the
+        runs of their edges no floor of ``floors`` shares, each a break of its
+        own."""
+        low = {frozenset(e) for k in floors for f in [k[1]] for key in self.seqs
+               if key[0] != "break" and key[1] == f for e in self.closed_edges(key)}
+        out: list[_Key] = []
+        for key in [k for f in rises for k in self.seqs if k[0] != "break" and k[1] == f.id]:
+            edges = self.closed_edges(key)
+            on = [frozenset(e) not in low for e in edges]
+            first = next((k for k, o in enumerate(on) if o and not on[k - 1]), 0)
+            runs: list[list[int]] = []
+            for k in range(len(edges)):
+                (a, b), o = edges[(first + k) % len(edges)], on[(first + k) % len(edges)]
+                if o and runs and runs[-1][-1] == a:
+                    runs[-1].append(b)
+                elif o:
+                    runs.append([a, b])
+            for run in runs:
+                self.rim_id -= 1
+                out.append(("break", self.rim_id))
+                self.seqs[out[-1]] = run
+                for i in run:
+                    self.carriers[i] = self.carriers[i] | {out[-1]}
+        return out
+
+    def _free_rings(self, refs: _t.Sequence[str], wall_ref: str) -> set[_Key]:
+        """The rings a cut whose rise is a face moves though a pad carries them:
+        its floors', its rise's and its root pad's (module doc)."""
+        if not is_strip_ref(wall_ref):
+            return set()
+        roots = {pl[0] for r in refs if (pl := plane_of(r)) is not None}
+        mine = {f.id for f in self.surface.faces if f.ref == wall_ref or not is_strip_ref(f.ref)
+                and (f.ref.split("#")[0] in refs or pad_base_ref(f.ref) in roots)}
+        return {k for k in self.fixed if k[1] in mine}
+
     def cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
-            faces: _t.Sequence, walled: bool = True) -> None:
+            faces: _t.Sequence, walled: bool = True, beside: _t.Sequence[str] = ()) -> None:
         """``walled``: a walled cut (module doc), whose floor's plan is the
-        cut's own (a basin's comes of the wall's lines).  A rim vertex its move
-        of which folds a ring, left beside LOW, stays from the outset of a
-        second try: the floor ends short of it."""
-        before = self._state()
+        cut's own (a basin's comes of the wall's lines); ``beside`` the refs of
+        its floor's other faces.  A rim vertex its move of which folds a ring,
+        left beside LOW, stays from the outset of a second try: the floor ends
+        short of it."""
+        before, fixed = self._state(), self.fixed
         self.stay = set()
+        self.loose = self._free_rings((floor_ref, *beside), wall_ref)
+        self.fixed = fixed - self.loose
         while True:
             had = set(self.stay)
-            self._cut(name, floor_ref, wall_ref, outline, faces, walled)
+            self._cut(name, (floor_ref, *beside), wall_ref, outline, faces, walled)
             if not walled or self.stay <= had:
-                return
+                break
             self._restore(before)
             before = self._state()
+        self.fixed = fixed
 
-    def _cut(self, name: str, floor_ref: str, wall_ref: str, outline: _t.Sequence[XY],
+    def _cut(self, name: str, refs: _t.Sequence[str], wall_ref: str, outline: _t.Sequence[XY],
              faces: _t.Sequence, walled: bool) -> None:
-        floors, rims = self.rings_of(floor_ref, wall_ref, outline)
+        floor_ref = refs[0]
+        floors, rims = self.rings_of(refs, wall_ref, outline)
         if not floors or not rims:
             return
         self.rep.cuts += 1
         self.low_m = 0.0
         low, high = ({i for k in keys for i in self.seqs[k]} for keys in (floors, rims))
         self.ends = low & high
-        runs = any(self.seqs[k][0] != self.seqs[k][-1] for k in rims)
+        runs = is_strip_ref(wall_ref) or any(self.seqs[k][0] != self.seqs[k][-1] for k in rims)
         area = self._floor_area(floors)
         before_cut = self._state()
         self.walled, self.held, self.at = walled, {}, {}
@@ -254,6 +310,7 @@ class _Weld(RingJogs, RimOffFloor):
                    if walled and self._bare(rims, Outline(outline, faces), k, f)}
         rises = [r for k, f in enumerate(faces) for r in rises_of(crested.get(k, f), k)
                  ] if walled else faces
+        rises, drawn = self._on_pad(rises, {*floors, *rims}) if self.loose else (rises, [])
         self.bare = {i for i in high - self.ends if walled and any(f.crest for f in faces)
                      and self.carriers[i] <= set(rims)}
         outs = {"floor": Outline(outline, faces), "rim": Outline(outline, rises)}
@@ -271,7 +328,9 @@ class _Weld(RingJogs, RimOffFloor):
                                 for j, r in enumerate(rises)})
             front = self._in_front(rims, place, outs["floor"])
             short = {("floor", k): line for k, f in enumerate(faces)
-                     if (line := short_of(f, front.get(k, ()), 2.0 * self.s)) is not None}
+                     if (line := short_of(f.low, f.closed, [*front.get(k, ()), *(
+                         LineString(r.high) for r in drawn if r.k == k)],
+                         2.0 * self.s)) is not None}
             if short:
                 lines.update(short)
                 place = {i: at for i, at in place.items() if at[0] != "floor"}
@@ -347,6 +406,51 @@ class _Weld(RingJogs, RimOffFloor):
                             [[list(self.to_ll(*q)) for q in (
                                 *f.low, *reversed(self._rise_end(f, k, rims, along, rises)))]
                              for k, f in enumerate(faces)] if runs else []])
+
+    def _on_pad(self, rises: _t.Sequence, own: _t.Collection[_Key]) -> tuple[list, list]:
+        """``rises`` with HIGH short of the other edges of the cut's own pad
+        (``loose``) where those stand in front of it -- the arrangement's pad ends
+        on its lattice, inside a wall's outside line or on it -- and the ones that
+        gave way.  A vertex on such an edge stays, but one no other surface
+        carries, short of HIGH, goes past it: the pad ends behind the wall."""
+        mine = {frozenset(e) for k in own for e in self.closed_edges(k)}
+        pad = [e for k in sorted(self.loose) for e in self.closed_edges(k)
+               if frozenset(e) not in mine]
+        self.stay |= {i for e in pad for i in e} & {i for k in own for i in self.seqs[k]}
+        for i in sorted({i for e in pad for i in e} - self.stay):
+            if self.carriers[i] <= self.loose:
+                self._past_high(i, rises)
+        edges, out, drawn = list(self.edge_lines(pad)), [], []
+        for r in rises:
+            line = short_of(r.high, r.closed, edges, 2.5 * self.s)
+            out.append(r if line is None else r._replace(high=tuple(line.ls.coords)))
+            drawn += out[-1:] if line is not None else []
+        return out, drawn
+
+    def _past_high(self, i: int, rises: _t.Sequence) -> None:
+        """Vertex ``i`` of the cut's own pad 3 ``s`` past the HIGH it stands short
+        of (no further off than the lattice), where no ring of it folds."""
+        p = self.xy(i)
+        for r in rises:
+            line = Line(r.high, r.closed)
+            u = line.place(p, 0.0)
+            if u is None or math.dist(line.point(u), p) > self.grid:
+                continue
+            (x0, y0), (x1, y1) = (line.point(q) for q in (
+                max(0.0, u - self.s), min(line.length, u + self.s)))
+            n = (y1 - y0, x0 - x1)      # (the wall's side is the line's right)
+            size = math.hypot(*n) or 1.0
+            q = line.point(u)
+            if (p[0] - q[0]) * n[0] + (p[1] - q[1]) * n[1] >= 3.0 * self.s * size:
+                continue
+            was = self.moved.get(i)
+            self.moved[i] = tuple(c + 3.0 * self.s * d / size for c, d in zip(q, n, strict=True))
+            if all(self._simple(self.seqs[k], k) for k in self.carriers[i]):
+                return
+            if was is None:
+                self.moved.pop(i)
+            else:
+                self.moved[i] = was
 
     def _pinned(self, i: int, kind: str, own: _t.Collection[_Key]) -> bool:
         """Does vertex ``i`` stay where the map put it: one that stays, or one a
@@ -923,10 +1027,13 @@ def _weld_to_walls(surface: GradedSurface, cuts: _t.Iterable, law: Law,
         return surface
     weld = _Weld(surface, law, report if report is not None else _WeldReport())
     for c in cuts:
-        weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces, isinstance(c, WalledCut))
+        weld.cut(c.id, c.floor_ref, c.wall_ref, c.outline, c.faces, isinstance(c, WalledCut),
+                 getattr(c, "beside", ()))
     done = weld.result()
     weld.rep.gone.update(weld.gone)
-    return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: weld.welded})
+    return _dc.replace(done, provenance={**done.provenance, WALLED_KEY: [
+        [floor, wall, fids, [b for b in bids if b >= 0], rises]
+        for floor, wall, fids, bids, rises in weld.welded]})
 
 
 def _wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple],
@@ -944,6 +1051,7 @@ def _wall_lines(cuts: _t.Iterable, to_ll: _t.Callable[[float, float], tuple],
     return [{"ref": c.wall_ref, "floor": c.floor_ref, "behind": "right",
              "face": ll(f.face), "high": ll(f.high),
              "welded": lined is None or (c.id, k) in lined,
+             **({"beside": list(c.beside)} if getattr(c, "beside", ()) else {}),
              **({"flush": [ll(q) for q in flush[c.id, k]]} if (c.id, k) in (flush or {}) else {})}
             for c in cuts for k, f in enumerate(c.faces)]
 

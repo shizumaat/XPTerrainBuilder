@@ -1397,13 +1397,42 @@ def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):
     road = _drawn(1, -8.0, 30.0, 4.0, 12.0, 90.0, lambda x, y: (x, y))
     monkeypatch.setattr(ofc, "aircraft_pavement", lambda *_a: ([apron], []))
     floors, _drawn_plan, _new = ofc._under_roads(
-        SimpleNamespace(dem=None, runways=(), osm_ways=()),
-        SimpleNamespace(limits=lambda *_a: (road,), path="a/b"), shapely.Polygon(),
+        SimpleNamespace(dem=Dem(), runways=(), osm_ways=()),
+        SimpleNamespace(limits=lambda: (road,), path="a/b"), shapely.Polygon(),
         ([], [], shapely.Polygon()), law, 1.0, [], lambda x, y: (y, x))
     ids = law.tables.emit.identity
     assert len(floors) == 1 and floors[0].footprint.area > 50.0
     assert floors[0].footprint.distance(apron) >= (
         ids.weld_spacing_m + 0.9 * ids.min_distinct_spacing_m)
+
+
+def test_a_bridge_has_a_face_only_where_it_meets_the_ground():
+    """KPHX 33.432635,-111.978092: the ground passes under his bridge 7.5 m
+    down, and a face of ours under all of it stood 1.6 m over the survey a metre
+    outside the bridge's outline, on the survey inside it."""
+    from auto_patch_v2.geom.authored_ground import STEP_M, Shape
+    ring = ((0.0, 0.0), (100.0, 7.0), (98.0, 19.0), (-2.0, 12.0))      # (askew to the grid)
+
+    class Ground:
+        def z_many(self, xs, ys):
+            return np.full(len(xs), 10.0)
+
+    def meets(west, east):
+        z = (west, east, east, west)
+        s = Shape("deck", 1, 0, ring, z, z, derived=True)
+        return s, s.into_ground(Ground())
+    s, got = meets(6.0, 18.0)                       # it leaves the ground a third along
+    assert got.geom_type == "Polygon" and got.difference(s.polygon).area < 1e-6
+    edge = shapely.get_coordinates(got)
+    z = s.at(edge, second=True)
+    assert z.max() == pytest.approx(10.0 + STEP_M, abs=0.02)            # the line they meet at
+    assert s.polygon.difference(got.buffer(1e-3)).area > 0.6 * s.polygon.area
+    inside = s.polygon.difference(got.buffer(0.01))
+    assert s.at(shapely.get_coordinates(inside.buffer(-0.05)), second=True).min() > 10.0
+    assert len(edge) < 80 and got.length < got.convex_hull.length * 1.01       # no stairs
+    assert meets(16.0, 18.0)[1].is_empty
+    assert meets(6.0, 8.0)[1].equals_exact(s.polygon, 0.02) or meets(
+        6.0, 8.0)[1].symmetric_difference(s.polygon).area < 0.1
 
 
 def test_a_drawn_road_is_no_shape_of_the_author_s():
@@ -1418,8 +1447,6 @@ def test_a_drawn_road_is_no_shape_of_the_author_s():
     assert [q.n for q in g.of("deck")] == [1] and g.moving() == (1, 2)
     assert dataclasses.replace(g, shapes=(s[0], s[2])).moving() == (1,)
     assert [q.n for q in g.limits()] == [3, 2]
-    assert [q.n for q in g.limits(Dem(), 5.0)] == [3, 2]            # FIELD is over both
-    assert g.limits(Dem(tilt=(0.0, 0.0)), -FIELD) == ()
     assert undersides(g.limits(), [(5.0, 5.0), (50.0, 5.0)], 0.1).tolist() == [7.0, np.inf]
     assert g.plan.area == pytest.approx(100.0)
 

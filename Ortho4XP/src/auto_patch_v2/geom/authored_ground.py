@@ -219,6 +219,33 @@ class Shape:
         return self.line.buffer(width if self.low == "left" else -width, single_sided=True,
                                 join_style="mitre")
 
+    def into_ground(self, dem, room: float = STEP_M):
+        """The part of the plan whose underside is less than ``room`` over the
+        ground ``dem``: linear on triangles between points :data:`_RIM_STEP_M`
+        apart, so its edge is the line where the two meet, not the points'."""
+        x0, y0, x1, y1 = self.polygon.bounds
+        xs, ys = (np.arange(a - _RIM_STEP_M, b + 2.0 * _RIM_STEP_M, _RIM_STEP_M)
+                  for a, b in ((x0, x1), (y0, y1)))
+        p = np.stack(np.meshgrid(xs, ys, indexing="ij"), axis=-1)
+        q = p.reshape(-1, 2)
+        over = (self.at(q, second=True) - dem.z_many(q[:, 0], q[:, 1]) - room).reshape(p.shape[:2])
+        p = np.dstack([p, over])
+        a, b, c, d = p[:-1, :-1], p[1:, :-1], p[1:, 1:], p[:-1, 1:]
+        t = np.concatenate([np.stack(k, axis=2).reshape(-1, 3, 3) for k in ((a, b, c), (a, c, d))])
+        low = t[:, :, 2] < 0.0
+        out = [shapely.polygons(t[low.all(axis=1)][:, :, :2])]
+        for n in (1, 2):                    # the corners under it, and where it cuts the sides
+            some = low.sum(axis=1) == n
+            f, on = t[some], low[some]
+            alone = np.argmax(on == (n == 1), axis=1)
+            i = np.arange(len(f))
+            e, g, h = (f[i, (alone + k) % 3] for k in range(3))
+            cut = [e[:, :2] + (e[:, 2] / (e[:, 2] - w[:, 2]))[:, None] * (w - e)[:, :2]
+                   for w in (g, h)]
+            ring = [e[:, :2], *cut] if n == 1 else [cut[0], g[:, :2], h[:, :2], cut[1]]
+            out.append(shapely.polygons(np.stack(ring, axis=1)))
+        return shapely.union_all(np.concatenate(out), grid_size=_GRID_M).intersection(self.polygon)
+
     def triangles(self, polygon=None, second: bool = False) -> np.ndarray:
         """``(n, 3, 3)`` corners of the triangles over ``polygon`` (its own:
         the file's own triangles at the file's own heights)."""
@@ -701,16 +728,11 @@ class Ground:
         return (*out, *({"kind": "wall", "low": a, "high": b, "length": m}
                         for (a, b), m in sorted(walls.items())))
 
-    def limits(self, dem=None, room: float = np.inf) -> tuple[Shape, ...]:
-        """The drawn road surfaces our ground stays under (:attr:`Shape.derived`);
-        with ``dem``, those a road of ours on the survey could not pass under
-        (less than ``room`` over it somewhere), lowest first."""
-        out = [s for s in self.shapes if s.kind == "deck" and s.derived]
-        if dem is not None:
-            at = [np.asarray(s.pts, float) for s in out]
-            out = [s for s, p in zip(out, at, strict=True)
-                   if (np.asarray(s.z2) - dem.z_many(p[:, 0], p[:, 1])).min() < room]
-        return tuple(sorted(out, key=lambda s: min(s.z2)))
+    def limits(self) -> tuple[Shape, ...]:
+        """The drawn road surfaces our ground stays under (:attr:`Shape.derived`),
+        lowest first."""
+        return tuple(sorted((s for s in self.shapes if s.kind == "deck" and s.derived),
+                            key=lambda s: min(s.z2)))
 
     def ground(self) -> tuple[Shape, ...]:
         """The pads and floors whose height the file states."""

@@ -784,7 +784,8 @@ def _numbered(ground: Ground, drawn: Ground, pack: _Pack, z, how, stands, his, d
     his shapes as drawn, the file's outlines of his standing objects, and the
     plan of each other model :data:`_MATCH_M` or larger that stands (``stands``)
     at a height of his; a fence and a free wall join
-    nothing (docs/SEATING-CONTRACT.md).  Everything else is of the complex
+    nothing (docs/SEATING-CONTRACT.md).  Of a chain that reaches nothing of the
+    file only what touches is one.  Everything else is of the complex
     nearest to it within ``complex_apart_m``: past that a fixed model is alone,
     and one placed over the ground stays on it, as does a model nothing else is
     near."""
@@ -805,6 +806,12 @@ def _numbered(ground: Ground, drawn: Ground, pack: _Pack, z, how, stands, his, d
             large[k] = len(plans)
             plans.append(q)
     of = _complexes(plans, apart) if plans else np.zeros(0, int)
+    # (large models near nothing whose height the file states: one where they touch)
+    said = [*range(of_file), *(n for k, n in large.items() if pack.fixed[k])]
+    far = np.flatnonzero(~np.isin(of, of[said]))
+    if len(far):
+        of[far] = len(plans) + _complexes([plans[k] for k in far], _TOUCH_M)
+        of = np.unique(of, return_inverse=True)[1].ravel()
     tree, count = shapely.STRtree(plans), np.bincount(of)
     count[of[:of_file]] = len(plans) + 1                    # (what the file says is one always)
     group = np.full(len(pack.rows), -1)

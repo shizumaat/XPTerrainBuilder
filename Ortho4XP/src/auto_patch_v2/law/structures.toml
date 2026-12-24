@@ -755,7 +755,7 @@ weld_to_touching_pavement = true   # contact = value (09-01g)
 footprint_outside_pad_m   = 0.0    # NO footprint outside the pad — outline close retired (09-01g)
 groundside_cutback_m      = 0.6    # mixed pad: welds airside, groundside cut back and may differ (09-01i, 01e standoff)
 author_object_pad_m       = 5.0    # a pack's own ground counts only under its standing objects and this far round them; elsewhere the ground is ours (2026-12-21b, 21d)
-complex_apart_m           = 50.0   # what a pack that ships its own ground stands within this of each other in plan is one complex: his heights, one height change (2026-12-24a)
+complex_apart_m           = 20.0   # what a pack that ships its own ground stands within this of each other in plan is one complex: his heights, one height change (2026-12-24a)
 author_furniture_m        = 1.0    # ... and a model that rises less than this over his ground within its outline is pavement furniture (kerbs, slabs, wheel stops: ground dressing nobody walks under or beside), no standing object: it holds none of his ground (lane lfurniture; MEASURED KMRY: the curbs-and-slabs model's rings 0.2..0.6 m, the lowest standing things 1.3 m solar arrays, 1.4 m walls)
 author_road_max_width_m   = 25.0   # a shape its author drew is a ROAD STRIP no wider than this, with ... (classify/rules.toml [service] free_max_width_m's figure)
 author_road_min_share     = 0.6    # ... a mapped road along this share of its length ([lot] through_min_fraction's figure), or

@@ -581,7 +581,8 @@ class _Weld(RingJogs, RimOffFloor):
                            self._before(m, self._map_xy(i)) for i in steps[k] for m in lows)
                            else self.grid * (1.0 - 1e-3))]
                 pick = next((j for k in bad for j in ((k + 1) % n, k)
-                             if self._own(ids, j) and not self._on_corner(place, ids[j])), None)
+                             if ids[j] in place and self._own(ids, j)
+                             and not self._on_corner(place, ids[j])), None)
                 if pick is None or n <= 4:
                     break
                 i = ids[pick]

@@ -4788,6 +4788,7 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 # lloadonce (2026-12-24, #2487): the ground derived from a pack's file and models
 # (``airport/authored_links.derived``), entered by ``airport/load`` before the airport is
 CODE_MODULES["authored_ground"] = _mods("""
+    geom.fixed_overlay
     airport airport.adapted_riders airport.agp_pieces airport.airside_deck_seat
     airport.airside_floor airport.airside_group_seat airport.anchor_rule airport.apt_dat
     airport.apt_edit airport.apt_flatten airport.authored_ground airport.authored_landing

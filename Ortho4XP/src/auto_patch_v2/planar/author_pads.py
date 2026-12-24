@@ -29,6 +29,7 @@ from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
 from ..geom.authored_ground import SQUARE, Shape, outward
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
+from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
@@ -221,7 +222,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     under = [_below(e, _LAP_M, thick) for e in g.bridge_ends]
     # (a pad of ours under his models has its edge where our reading ends it, past
     # his objects: there it meets the pavement)
-    open_ = paved.difference(unary_union([own, runway, *under]))
+    # (an area only: MEASURED KPDX, GEOS refused the next overlay on what this left)
+    open_ = valid_area(paved.difference(unary_union([own, runway, *under])))
     at = {"airside": open_.intersection(near), "pad": open_,
           "road": roads.difference(unary_union([own, paved]))}
     # a wall stands only where his ground does, and never across a road (one

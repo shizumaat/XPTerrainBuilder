@@ -356,21 +356,31 @@ def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:
             with open(path, encoding="utf-8") as fh:
                 have = json.load(fh)
             if have["key"] == key:
-                return ({int(k): float(v) for k, v in have["shifts"].items()},
-                        {r: tuple(v) for r, v in have["thresholds"].items()},
-                        tuple((r, e, float(m)) for r, e, m in have["threshold_moves"]),
-                        tuple(map(tuple, have["corrected"])), "READ")
+                return *_of_record(have), "READ"
         except (OSError, ValueError, KeyError):
             pass
         with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as fh:
-            json.dump({"key": key, "shifts": {str(k): v for k, v in sorted(got.of.items())},
-                       "thresholds": got.thresholds, "threshold_moves": got.moves,
-                       "corrected": got.facts["corrected"],
-                       "terrain_fit": {str(k): round(v, 3) for k, v in sorted(
-                           got.terrain.items())},
-                       "converter": g.converter, "file": g.sha256}, fh, indent=1)
+            text = json.dumps(
+                {"key": key, "shifts": {str(k): v for k, v in sorted(got.of.items())},
+                 "thresholds": got.thresholds, "threshold_moves": got.moves,
+                 "corrected": got.facts["corrected"],
+                 "terrain_fit": {str(k): round(v, 3) for k, v in sorted(got.terrain.items())},
+                 "converter": g.converter, "file": g.sha256}, indent=1)
+            fh.write(text)
         os.replace(path + ".tmp", path)
-    return dict(got.of), got.thresholds, got.moves, got.facts["corrected"], "WROTE"
+    # (as the next tile reads it: MEASURED KPHX 2026-12-24, the same values as
+    # other types named another airport, and the second tile solved it all again)
+    return *_of_record(json.loads(text)), "WROTE"
+
+
+def _of_record(have: _t.Mapping[str, _t.Any]) -> tuple:
+    """``(shifts, runway end heights, threshold moves, corrections)`` of a record."""
+    def frozen(v):
+        return tuple(map(frozen, v)) if isinstance(v, list) else v
+    return ({int(k): float(v) for k, v in have["shifts"].items()},
+            {r: frozen(v) for r, v in have["thresholds"].items()},
+            tuple((r, e, float(m)) for r, e, m in have["threshold_moves"]),
+            frozen(have["corrected"]))
 
 
 _REPORTS = ("runway_chord", "taxi_trend", "apron_trend", "eat_reach", "road_ramp")

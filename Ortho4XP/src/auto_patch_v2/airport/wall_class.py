@@ -182,7 +182,7 @@ def wall_class_components(airport: Airport, cfg) -> list[WallComponent]:
 def _derive(airport: Airport, cfg) -> list[WallComponent]:
     """:func:`wall_class_components`' reading (its docstring)."""
     part = airport.partition
-    airport = on_survey(airport)
+    survey = on_survey(airport)
     to_xy = airport.frame.entry()
     out: list[WallComponent] = []
     paved: list = []            # the apt.dat airside union, read once on demand
@@ -229,20 +229,23 @@ def _derive(airport: Airport, cfg) -> list[WallComponent]:
                     continue
                 by = getattr(p, "base_y", None)
                 top_y = None if by is None else float(by) + float(p.height_m)
+                # a wall drawn under its zero is read on the survey; the shares
+                # any other part is held to are the grid's (on a survey each
+                # facade trim over a terminal's lower floor retains it: KMCI)
+                drawn_down = depth is not None and _stands_on_ground(p) and _buried_solid(m, cfg)
+                ground = survey if drawn_down else airport
                 if seat is None:
-                    seat = _seat_z(airport, u, m, to_xy)
+                    seat = _seat_z(ground, u, m, to_xy)
                 held = _buried_step(
-                    airport, whole, wide, float(p.height_m), depth, top_y, seat,
-                    to_xy(*(_origin(u, m) or (0.0, 0.0))[::-1]), cfg) \
-                    if depth is not None and _stands_on_ground(p) and _buried_solid(m, cfg) \
-                    else None
+                    ground, whole, wide, float(p.height_m), depth, top_y, seat,
+                    to_xy(*(_origin(u, m) or (0.0, 0.0))[::-1]), cfg) if drawn_down else None
                 buried = held is not None
                 if low and not buried:
                     continue
                 if held is not None:
                     seat = held[1]
                 retained = held[0] if held is not None else _retains_its_height(
-                    airport, whole, wide, float(p.height_m), cfg, depth,
+                    ground, whole, wide, float(p.height_m), cfg, depth,
                     seat + top_y if one and _hangs_from_zero(top_y, seat, cfg) else None,
                 ) if _stands_on_ground(p) else 0.0
                 if fence and not retained:

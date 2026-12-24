@@ -43,7 +43,7 @@ def _apt(path, generator, edges):
         rows += [f"1201 {ll(*a)} both {2 * k} n", f"1201 {ll(*b)} both {2 * k + 1} n"]
     rows += [f"1202 {2 * k} {2 * k + 1} twoway {kind}" for k, (kind, _a, _b) in enumerate(edges)]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join([*rows, "99", ""]), encoding="utf-8")
+    path.write_text("\n".join([*rows, "99", ""]), encoding="utf-8", newline="\n")
     return str(path)
 
 
@@ -80,7 +80,8 @@ def _routes(tmp_path, size_from, **doc):
               for (k, a, b), s in zip(PACK, size_from, strict=False)]
     (tmp_path / "pack").mkdir(exist_ok=True)
     (tmp_path / "pack" / G.FILENAME).write_text(json.dumps(
-        {"schema": G.SCHEMA, "features": [], "taxi_routes": routes, **doc}), encoding="utf-8")
+        {"schema": G.SCHEMA, "features": [], "taxi_routes": routes, **doc}),
+        encoding="utf-8", newline="\n")
 
 
 def test_a_converter_that_says_where_a_size_is_from_states_it(tmp_path):

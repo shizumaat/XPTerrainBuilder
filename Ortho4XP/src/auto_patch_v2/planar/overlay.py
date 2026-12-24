@@ -47,7 +47,7 @@ from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
 from .road_yield import road_carriageways, rsa_carriageways
-from .seam_carry import carries, centre_lines, graticule_xy, low_ways
+from .seam_carry import carries, centre_lines, graticule_xy, held_ways
 from .terrain_edge import EdgeReport, road_edges
 from .upper_level import off_floor, past_wall
 from .pad_cut import (_drop_rim_midpoints, _renode_counts, _SHARED_TIE_DP,
@@ -689,8 +689,10 @@ def build_arrangement(airport: Airport, classification: Classification,
     # owner RULINGS 2026-12-11: a structure cut or airside pavement (#1645)
     # crossing a band is split AT the graticule line, so its faces carried
     # through the band end on it in each tile's piece (``planar/seam_carry``);
-    # so is a road on a structure's lower level
-    _carried, seam_ways = carries(law, reg.held), low_ways(airport, bands, law)
+    # so is a road or a lot a structure holds on both sides
+    from ..law.tables import LOT_ROLES
+    _carried, seam_ways = carries(law, reg.held), held_ways(
+        airport, bands, [r.polygon for r in regions if r.role in LOT_ROLES], law)
     _centre = centre_lines(airport, bands, [
         g for g in [r.polygon for r in regions if _carried(r)]
         + [Polygon(c.ring, c.holes) for c in ribbon_cells if _carried(c)]

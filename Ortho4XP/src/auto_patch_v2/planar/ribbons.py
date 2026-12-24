@@ -192,8 +192,8 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     dropped = 0
     dropped_seam = 0
     # owner RULINGS 2026-12-11, #1645: the face of a STRUCTURE CUT, of
-    # AIRSIDE PAVEMENT, of a pad the airside holds and of a road on a
-    # structure's lower level stands in the band
+    # AIRSIDE PAVEMENT, of a pad the airside holds and of a road or a lot a
+    # structure holds on both sides stands in the band
     # (``planar/seam_carry``); every other band face is the DEM's (§38)
     from .seam_carry import carries
     carried = carries(law, reg.held, seam_ways)

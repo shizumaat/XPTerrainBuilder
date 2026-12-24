@@ -234,36 +234,43 @@ class _FlatDem(_SteepDem):
         return np.full(np.shape(x), 340.0)
 
 
-def _low_road(east: float = 336.0):
-    """KPHX's roads under Terminal 4: a mapped road from a pad of ours 4 m under
-    the survey to another across the line, that one at ``east``."""
+def _held_way(west: float, east: float, role: str = "service_road"):
+    """KPHX's Terminal 4: a mapped road, or a lot, from a pad of ours at ``west``
+    to another across the line at ``east``, the survey at 340."""
     law = _law(True)
     frame = Frame("ZZZZ", origin=(LAT0, L), identity_dp=11)
     ends = (RunwayEnd("09", (-900.0, -400.0), (LAT0, L), 0.0, 0.0, 340.0, "fixture"),
             RunwayEnd("27", (900.0, -400.0), (LAT0, L), 0.0, 0.0, 340.0, "fixture"))
     pads = tuple(Shape("pad", 1, n, box(x, 100.0, x + 60.0, 130.0).exterior.coords[:-1], (z,) * 4)
-                 for n, x, z in ((1, -72.0, 336.0), (2, 12.0, east)))
+                 for n, x, z in ((1, -72.0, west), (2, 12.0, east)))
     way = OsmWay(-7, "airport_small_roads", ((-70.0, 115.0), (70.0, 115.0)), False,
                  {"highway": "service"})
     airport = Airport("ZZZZ", "Synthetic", frame, 340.0, (
         Runway("09/27", 45.0, 1, ends, 3, "D"),), (), (), {}, (), (), (), (), (), (), (),
         SceneryPack("fixture", "apt.dat", "0", (), ()), _FlatDem(), law.ruleset_key)
-    airport = _dc.replace(airport, osm_ways=(way,), authored_ground=Ground(
+    airport = _dc.replace(airport, osm_ways=(way,) if role == "service_road" else (),
+                         authored_ground=Ground(
         "", "", "", pads, {}, outlines=tuple(s.polygon for s in pads), added=frozenset({1, 2})))
     road = box(-70.0, 111.0, 70.0, 119.0).exterior.coords[:-1]
     cells = (Cell(0, "runway", "09/27", tuple(box(-900.0, -422.5, 900.0, -377.5).exterior.coords
                                               [:-1]), (), 3, "D", "airside", "fixture", {}),
-             Cell(1, "service_road", "small_roads:-7", tuple(road), (), None, None, "groundside",
-                  "fixture", {}))
+             Cell(1, role, "small_roads:-7" if role == "service_road" else "lot7", tuple(road), (),
+                  None, None, "groundside", "fixture", {}))
     pm, _stats = build(airport, Classification(cells, (), {}, ()), law)
     return law, airport, pm
 
 
-def test_a_road_between_two_low_pads_crosses_the_line_at_their_level():
+def _way_vertices(pm, role: str) -> set:
+    return {v for f in pm.faces.values() if f.role == role and "object_floor" not in f.ref
+            for v in pm.ring_vertices(f.ring)}
+
+
+@pytest.mark.parametrize("role, z", [("service_road", 336.0), ("groundside_pavement", 344.0),
+                                     ("parking_lot", 336.0)])
+def test_pavement_between_two_pads_of_one_level_crosses_the_line_at_it(role, z):
     from auto_patch_v2.solve import solve_design
-    law, airport, pm = _low_road()
-    way = {v for f in pm.faces.values() if f.role == "service_road"
-           for v in pm.ring_vertices(f.ring)}
+    law, airport, pm = _held_way(z, z, role)
+    way = _way_vertices(pm, role)
     assert way and not way & pm.seam_vertices
     pm = with_runway_chord(pm, law, airport)
     cs, _c, _w = generate(pm, law, airport)
@@ -274,19 +281,19 @@ def test_a_road_between_two_low_pads_crosses_the_line_at_their_level():
     text = {t: sorted(v for v in nodes.values() if float(v[1]) == L)
             for t, (nodes, _w) in pieces.items()}
     assert text[WEST] == text[EAST] and len(text[WEST]) >= 2
-    road = [float(v[2]) for v in text[WEST] if 110.0 < (float(v[0]) - LAT0) * 110900.0 < 120.0]
-    assert len(road) >= 3 and all(335.9 < z < 336.6 for z in road)     # no hump: the survey is 340
+    on = [float(v[2]) for v in text[WEST] if 110.0 < (float(v[0]) - LAT0) * 110900.0 < 120.0]
+    assert len(on) >= 3 and all(abs(h - z) < abs(h - 340.0) for h in on)   # the survey
     lats = [float(v[0]) for v in text[WEST]]
     dems = {WEST: lambda way: 400.0 + way[:, 1], EAST: lambda way: 406.0 + way[:, 1]}
     edges = {t: _tile_edge(t, *pieces[t], dems[t], min(lats), max(lats)) for t in (WEST, EAST)}
     assert edges[WEST] == edges[EAST] and len(edges[WEST]) == len(text[WEST])
 
 
-def test_a_road_low_on_one_side_of_the_line_alone_keeps_its_pins():
-    _law_, _airport, pm = _low_road(east=340.0)
-    way = {v for f in pm.faces.values() if f.role == "service_road"
-           for v in pm.ring_vertices(f.ring)}
-    assert way & pm.seam_vertices
+@pytest.mark.parametrize("west, east", [(336.0, 340.0), (336.0, 344.0), (340.0, 340.0)])
+@pytest.mark.parametrize("role", ["service_road", "groundside_pavement"])
+def test_pavement_no_one_level_holds_on_both_sides_keeps_its_pins(role, west, east):
+    pm = _held_way(west, east, role)[2]
+    assert _way_vertices(pm, role) & pm.seam_vertices
 
 
 def test_a_sliver_is_never_merged_across_the_tile_line(on):

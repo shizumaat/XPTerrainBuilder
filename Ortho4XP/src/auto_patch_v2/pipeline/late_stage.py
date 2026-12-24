@@ -234,7 +234,7 @@ def late_solve(cut: LateCut, derived: tuple, t_derive: float, airport, law: Law,
     # (``airport/riser_wall``), and the pair rows across a declared
     # wall's line leave here as they leave between §20b's stages
     from ..constraints.road_ramp import wall_release
-    cs, wall_rep = wall_release(pm, law, cs)
+    cs, wall_rep = wall_release(pm, law, cs, fixed)
     cs_all = cs
     # THE FLOOR, ONE NUMBER AT ONE SITE (spec §55 (5), (15) rule B): the
     # widening reads it here and the sidecar publishes THIS value

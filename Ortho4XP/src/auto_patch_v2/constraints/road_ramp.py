@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import math
+import types as _types
 import typing as _t
 
 from ..geom import exact
@@ -328,7 +329,8 @@ WALL_FOOT_RULING = ("zones.adjacent_ground at the wall's foot (owner RULINGS "
 _ZONE_LAW_GENERATORS = frozenset({"zones", "strips"})
 
 
-def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
+def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
+                 levels: _t.Mapping[int, float] = _types.MappingProxyType({})
                  ) -> tuple[ConstraintSet, dict[str, _t.Any]]:
     """OWNER RULINGS 2026-10-03c (#291): THE WALL IS THE STEP — between
     §20b's stages, every stage-2 pair row (``Diff``, multi-term ``Linear``)
@@ -337,7 +339,8 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     the step across the wall is the declared ``wall_terrace`` joint's
     (``pipeline/publication.wall_terrace_joints``), not a grade the road or
     the lot must climb.  Only the wall's own line is read — a row that does
-    not cross it is untouched.
+    not cross it is untouched.  ``levels``: the solved airside's, which a wall
+    stands on where it is lower than its footing (``wall_zone.standing_on``).
 
     MEASURED HECA arm (sw1018 capture): ``route3``'s kerb is shared with
     lot ``dsf:objpav394`` and ``metal_strip_2.obj`` comp 117 stands 0.8 m
@@ -374,8 +377,8 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     low = {v for r in walls.values() for v in (r.get("lower") or ())}
     # -- or with ONE end on a face of a wall that retains, where the ground and
     # the groundside pavement are held at that face's own level
-    from .wall_zone import retaining_lines
-    held = retaining_lines(walls)
+    from .wall_zone import retaining_lines, standing_on
+    held = standing_on(retaining_lines(walls), planar, levels)
     tops = _wall_levels(planar, law, held, xy)
     level = dict.fromkeys(low, WALL_FOOT_RULING) | {v: r for v, (_z, r) in tops.items()}
 
@@ -719,7 +722,7 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # band's ceiling (``constraints/cut_kerb``)
     from .cut_kerb import cut_kerb_rewrite
     cs, rep["cut_kerb"] = cut_kerb_rewrite(planar, law, cs, levels)
-    cs, rep["wall_release"] = wall_release(planar, law, cs)
+    cs, rep["wall_release"] = wall_release(planar, law, cs, levels)
     cs, rep["between_levels"] = between_levels_rewrite(planar, law, cs, levels)
     cs, rep["welded_join"] = welded_join_release(planar, law, cs, levels)
     # LAST: the rewrites above carry every vertex's §37 (6) row as the

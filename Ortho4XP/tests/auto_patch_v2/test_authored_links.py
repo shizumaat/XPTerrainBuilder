@@ -2,6 +2,8 @@
 2026-12-22b to 22f): made-up models on two made-up islands of his ground."""
 from __future__ import annotations
 
+import types
+
 import numpy as np
 import pytest
 import shapely
@@ -286,3 +288,18 @@ def test_two_chains_that_disagree_are_noted(tmp_path):
 def test_a_fence_a_hall_and_a_span_are_no_wall(tmp_path, model):
     got, _l, _t = world(tmp_path, [("m", 5, 5, 100.0, True)], m=model)
     assert len(got.placed) == 1 and got.stood == ()
+
+
+def test_a_plan_geos_refuses_on_the_grid_is_taken_in_full_precision(tmp_path, monkeypatch):
+    """KPHX's load, 2026-12-24: ``unable to assign free hole to a shell``, no patch."""
+    real = shapely.union_all
+
+    def refuses(geoms, *a, grid_size=None, **k):
+        if grid_size is not None:
+            raise shapely.errors.GEOSException("TopologyException: unable to assign free hole")
+        return real(geoms, *a, **k)
+    monkeypatch.setattr(shapely, "union_all", refuses)
+    square = np.array([[[0, 0, 5], [20, 0, 5], [20, 20, 5]], [[0, 0, 5], [20, 20, 5], [0, 20, 5]]],
+                      float)
+    pack = types.SimpleNamespace(parts=[None], tris=lambda k, parts: square)
+    assert AL._plan(pack, 0).area == pytest.approx(400.0)

@@ -4840,7 +4840,8 @@ CODE_MODULES["authored_ground"] = _mods("""
     airport.walled_pit airport.walled_plate airport.written_group airport.written_pieces
     airport.zero_level_seat geom geom.author_ground geom.authored_ground geom.base_slab
     geom.centreline geom.cluster_outline geom.deck_end_edge geom.deg_metres geom.diameter
-    geom.dsf_cell geom.exact geom.foot_planes geom.grid_pickle geom.line_walk
+    geom.dsf_cell geom.exact geom.fixed_overlay geom.foot_planes geom.grid_pickle
+    geom.line_walk
     geom.lowest_face geom.memo_scope geom.outline_pads geom.pad_evidence geom.parts
     geom.place_matrix geom.plane_groups geom.plate_bands geom.plate_cells
     geom.point_triangle geom.rotated_rect geom.shape_class geom.sunk_cluster

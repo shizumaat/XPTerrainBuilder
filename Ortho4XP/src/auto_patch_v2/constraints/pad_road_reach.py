@@ -636,7 +636,7 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
         off = {v: (hi - level[v], lo - level[v]) for v, (lo, hi) in mine.items()}
         v = max(off, key=lambda v: max(map(abs, off[v])))
         out.append({"kind": "ramp", "way": "of his", "off_m": round(max(off[v], key=abs), 3),
-                    "over_m": round(max(float(np.hypot(*np.subtract(xy_of[v], xy_of[q])))
+                    "over_m": round(max(exact.dist(xy_of[v], xy_of[q])
                                         for q in mine), 1),
                     "at": list(xy_of[v]), "vertices": len(mine),
                     "holders": sorted({ref[v] for v in mine})})

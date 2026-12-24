@@ -56,7 +56,7 @@ from shapely.strtree import STRtree
 
 from ..airport.road_ways import road_ways
 from ..geom.trend import dem_many
-from ..law.tables import role_cap
+from ..law.tables import role_cap, taxi_half_width_m
 from ..model.airport import Airport
 from ..model.helipad import helipad_rings, is_helipad_ref
 from .evidence import Evidence, apron_named, is_library_path, polygon_parts, taxi_name_match
@@ -247,6 +247,11 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
     rails = _rail_lines(airport, rules)
     rail_tree = STRtree(rails) if rails else None
     desc = {p.id: p.description for p in airport.pavements}
+    his = getattr(airport, "authored_ground", None)
+    his_roads = unary_union([s.polygon for s in his.ground() if s.cls == "road strip"]
+                            if his is not None else [])
+    half = min((h for c in "ABCDEF" if (h := taxi_half_width_m(law, c)) is not None),
+               default=0.0) if law is not None else 0.0
     out: list[SourceRecord] = []
     cut: dict[str, Polygon] = {}
     cands: list[int] = []
@@ -269,6 +274,7 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
                       parking, apron_u, rules)
         rec = _helipad_rung(rec, poly, pad_tree, rules)
         rec = _rail_rung(rec, poly, rail_tree, rails, rules)
+        rec = _his_road_rung(rec, poly, his_roads, half, rules)
         rec, candidate = _network_evidence(rec, poly, net_tree, network, rules)
         out.append(rec)
         if candidate:
@@ -330,6 +336,22 @@ def _rail_rung(rec: SourceRecord, poly: Polygon, rail_tree, rails,
             f"railway {rail_m:.0f} m >= {lot.through_min_fraction:g} x "
             f"{half_perim:.0f} m, no taxi centreline, no startup (#1548)"))
     return _dc.replace(rec, rail_m=rail_m)
+def _his_road_rung(rec: SourceRecord, poly: Polygon, his_roads, half: float,
+                   rules: Rules) -> SourceRecord:
+    """An ``open`` page too narrow for any aircraft (under the narrowest taxiway of
+    the law, twice ``half``) with no taxi centreline, name or stand on it, most of it
+    on a road strip of the author's (``his_roads``), is part of that road, whatever
+    the page is called: a ``strip``.  MEASURED KMRY 36.591805,-121.855695: an
+    "Apron" page 1.6 m wide along the perimeter road, 1.9 m over it."""
+    if rec.cls != "open" or rec.width_m >= 2.0 * half or rec.startups or rec.taxi_name \
+            or rec.taxi_m >= rules.cells.min_shared_m \
+            or 2.0 * poly.intersection(his_roads).area <= poly.area:
+        return rec
+    return _dc.replace(rec, cls="strip", reason=(
+        f"width {rec.width_m:.1f} m < the narrowest taxiway {2.0 * half:g}, on a road strip "
+        "of the author's"))
+
+
 def network_ways(airport: Airport, rules: Rules) -> list[tuple[_t.Any, LineString]]:
     """The mapped NETWORK roads (spec ``road-edge-drop-spec.md`` R1), each
     with its way: the at-grade classes the ribbon mint admits (``[osm_roads]

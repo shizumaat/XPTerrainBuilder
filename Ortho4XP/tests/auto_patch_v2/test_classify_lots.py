@@ -19,9 +19,10 @@ from __future__ import annotations
 import dataclasses as _dc
 import sys
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Polygon, box
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -79,6 +80,22 @@ def _lot_airport_with(*, aisle: bool):
               for k, y in enumerate((220.0, 240.0, 260.0))]
     return _dc.replace(a, pavements=a.pavements + (lot, strip),
                        osm_ways=a.osm_ways + (road, *aisles))
+
+
+@pytest.mark.parametrize("wide,cls,is_road", [
+    (1.6, "road strip", True), (1.6, "level pad", False), (9.0, "road strip", False)])
+def test_an_apron_sliver_on_his_road_strip_is_the_road(law, wide, cls, is_road):
+    """KMRY 36.591805, -121.855695: an "Apron" page 1.6 m wide along the author's
+    perimeter road, no taxi route in it."""
+    a = _synthetic(gate=True)
+    page = Pavement("sliver", Surface.ASPHALT, _rect(-370.0, 80.0, -370.0 + wide, 200.0), (),
+                    description="Apron")
+    his = NS(ground=lambda: (NS(cls=cls, polygon=box(-380.0, 70.0, -355.0, 210.0)),))
+    a = _dc.replace(a, pavements=a.pavements + (page,), authored_ground=his)
+    rules = load_rules()
+    ev = build_evidence(a, rules, law.tables.structures.building_pad.min_area_m2)
+    rec = {r.id: r for r in classify_sources(a, ev, rules, law)[0]}["sliver"]
+    assert (rec.cls == "strip") == is_road, rec
 
 
 def test_road_strip_and_lot_are_two_faces_cut_at_the_mouth(law):

@@ -95,7 +95,7 @@ def test_an_airside_touch_point_off_its_height_is_a_row():
 
 # ── the rows that keep it (``constraints/pad_road_reach.way_rows``) ──────
 
-def _two_levels(law, top, ways=None, ours=(), z=None):
+def _two_levels(law, top, ways=None, ours=(), z=None, cls=""):
     """A road 200 m long over a level of the pack's (``n`` 1) at 100 m and, from
     half way, one (2) at ``top``; ``ours``: those we added; ``z``: the height
     over the first at ``(vertex, y)`` instead."""
@@ -120,8 +120,9 @@ def _two_levels(law, top, ways=None, ours=(), z=None):
     cs = ConstraintSet.from_rows([*(r for r in cs.rows() if not (
         isinstance(r, Pin) and r.v in drop)), *pins])
     pm = dataclasses.replace(pm, authored_ground=NS(
-        ground=lambda: [NS(structure=0, n=1, polygon=box(100, 300, 120, 400)),
-                        NS(structure=0, n=2, polygon=box(100, 400, 120, 500))], limits=list,
+        ground=lambda: [NS(structure=0, n=1, polygon=box(100, 300, 120, 400), cls=cls, grade=0.0),
+                        NS(structure=0, n=2, polygon=box(100, 400, 120, 500), cls=cls, grade=0.0)],
+        limits=list,
         added=frozenset(ours)))
     return airport, pm, cs, a | b
 
@@ -217,6 +218,41 @@ def test_his_level_comes_back_from_the_locked_airside_at_the_ways_grade(monkeypa
         assert not _steps(law, airport, pm, z)
         assert max(abs(z[p.v] - p.z) for p in cs.pins if p.v in on - gave) < 0.02
         assert all(z[p.v] <= p.z + 0.02 for p in cs.pins if p.v in gave)
+
+
+@pytest.mark.parametrize("cls,rise", [("ramp", 0.0), ("level pad", 0.0), ("ramp", -0.02)])
+def test_a_ramp_of_his_with_no_way_on_it_comes_down_to_the_locked_apron(monkeypatch, cls, rise):
+    """KMRY 36.586379, -121.847193: the foot of his ramp 1.55 m over the apron.  It
+    comes down to it and is back at his level within a road's grade; a pad of his
+    stands, and so does a ramp that goes on down past the apron's level: that lies
+    beside it."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from auto_patch_v2.solve.design import solve_design
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, on = _two_levels(law, 1.55, z=lambda _v, y: 1.55 + rise * (y - 300.0),
+                                       cls=cls)
+    pm = dataclasses.replace(pm, faces={k: dataclasses.replace(f, ref=f.ref.replace(
+        "small_roads:a", "object_floor:ag0.1").replace("small_roads:b", "object_floor:ag0.2.1"))
+        for k, f in pm.faces.items()})
+    cap = 0.02                                  # (its corners are 50 m apart)
+    monkeypatch.setattr(R, "way_caps", lambda _law: {"road": cap, "rail": cap})
+    y = {v: pm.vertices[v].xy[1] for v in on}
+    lock = {p.v: float(p.z) - 1.55 for p in cs.pins if p.v in on and y[p.v] == 300.0}
+    monkeypatch.setattr(R, "stage_air_vertices", lambda _pm, _law: set(lock))
+    cs = dataclasses.replace(cs, pins=tuple(
+        dataclasses.replace(p, z=lock.get(p.v, p.z)) for p in cs.pins))
+    far = [((-500.0, 0.0), (-500.0, 9.0))]               # (a way elsewhere)
+    got, rec = R.way_rows(pm, law, graded_ways(NS(osm_ways=[NS(
+        id=9, tags={"highway": "service"}, points=q) for q in far]), law), cs, lock)
+    gave = {p.v for p in got.pins if p.source.ruling == R.WAY_LOCK}
+    assert bool(gave) == (cls == "ramp" and not rise) == bool(rec) and not gave & lock.keys()
+    if gave:
+        z = solve_design(pm, got, law)[0].z
+        at = {p.v: p.z for p in cs.pins}
+        assert all(cap * (y[v] - 300.0) < 1.55 for v in gave)
+        assert max(abs(z[v] - at[v]) for v in on - gave) < 0.02
+        # (50 m from the apron and 50 m from his level, 2 % to each)
+        assert all(at[v] - 1.02 < z[v] < at[v] - 0.53 for v in gave)
 
 
 def test_his_levels_never_give_way_to_a_mapped_line():

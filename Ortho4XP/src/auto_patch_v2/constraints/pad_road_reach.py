@@ -26,11 +26,13 @@ import typing as _t
 
 from ..geom import exact
 from ..geom.ramp_grade import grade_envelope, on_a_deck
+from ..geom.triangulate import face_triangles
 from ..law import Law
 from ..law.tables import is_rigid_role, role_cap, standing_levels, storey_m, way_caps
 from ..model.constraints import Band, ConstraintSet, Diff, Linear, Pin, Source
 from ..model.planar import PlanarMap, face_edge_ids, pad_road_faces
 from ..model.platform import stage_air_vertices
+from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF
 
 #: the released cap stands this far (relative) over the least grade that
 #: reaches, so the straight ramp is strictly inside it
@@ -494,6 +496,36 @@ def _from_locked(level, air, xy, cap: float, storey: float, tol: float
     return {int(v[k]): (float(lo[k]), float(hi[k])) for k in np.flatnonzero(to.any(axis=1))}
 
 
+def _his_ramps(planar: PlanarMap, level, air, cap: float
+               ) -> _t.Iterator[tuple[set[int], set[tuple[int, int]]]]:
+    """``(vertices, their triangles' edges)`` per ramp of the author's that meets the
+    locked airside (``air``): his ramps and road strips that touch at a level of his
+    (``level``), none steeper than a road (``cap``: it could not come back to his
+    level within it).  They meet at its foot or its head: airside at a height the
+    ramp has elsewhere, or behind a wall of his, only lies beside it (MEASURED KPHX
+    33.434688,-112.002981: his ramp down between two walls, the apron up to 3.9 m
+    over it on both sides)."""
+    g = getattr(planar, "authored_ground", None)
+    ramps = {f"{OBJECT_FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}"
+             for s in (g.ground() if g is not None else ())
+             if s.n not in g.added and s.cls in ("ramp", "road strip") and s.grade <= cap}
+    faces = {f.id: f for f in planar.faces.values() if ".".join(f.ref.split("#")[0].split(".")[:2]) in ramps}
+    ring = {k: set(planar.ring_vertices(f.ring)) for k, f in faces.items()}
+    xy = {v: planar.vertices[v].xy for f in faces.values() for r in (f.ring, *f.holes)
+          for v in planar.ring_vertices(r)}
+    for q in _components(list(faces.values()), {k: vs & level.keys() for k, vs in ring.items()}):
+        vs = set().union(*(ring[f.id] for f in q))
+        his = [level[v] for v in vs & level.keys()]
+        vs -= {v for v in vs & air.keys() if not his or min(his) <= air[v] <= max(his) or any(
+            planar.faces[f].ref.startswith(OBJECT_FLOOR_WALL_REF)
+            for f in planar.vertices[v].incident_faces)}
+        if vs & air.keys():
+            yield vs, {(min(e), max(e)) for f in q for t in face_triangles(
+                xy, list(planar.ring_vertices(f.ring)),
+                [list(planar.ring_vertices(h)) for h in f.holes])
+                for e in zip(t, (*t[1:], t[0]), strict=True) if vs.issuperset(e)}
+
+
 def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: ConstraintSet,
              fixed: _t.Mapping[int, float]) -> tuple[ConstraintSet, list[dict]]:
     """NO STEP ALONG A ROAD OR A TRACK (docs/SEATING-CONTRACT.md, C9; owner
@@ -511,6 +543,8 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     way toward it, as far as the way's grade needs (:func:`_from_locked`; the head
     :data:`WAY_LOCK`, of the ``join`` tier: no other bound).  MEASURED KMRY: a
     ramp of his 1.1-2.1 m over the apron it runs beside, 45 m.
+    So does a ramp of his with no way on it (:func:`_his_ramps`; MEASURED KMRY, its
+    foot 1.55 m over the apron).
     Elsewhere the author's levels never do (the underside map; they stay relative to
     each other): where levels that stay leave no grade between them the mapped line is
     not on both, and takes no row there, nor on a model's deck
@@ -581,6 +615,29 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
                         "vertices": len(mine)})
         rows += _grade_rows(t, u, on, d, top, fixed, Source(GEN_WAY, f"{WAY_RULING}, {kind}", ()),
                             apart)
+    src = Source(GEN_WAY, f"{WAY_RULING}, a ramp of his", ())
+    for vs, edges in _his_ramps(planar, level, air, caps["road"]):
+        mine = _from_locked(*({v: m[v] for v in vs & m.keys()} for m in (level, air)),
+                            xy_of, caps["road"], storey_m(law), tol)
+        if not mine:
+            continue
+        for v, (lo, hi) in mine.items():
+            a, b = freed.get(v, (lo, hi))
+            freed[v] = (min(a, lo), max(b, hi))
+        for a, b in sorted(e for e in edges if mine.keys() & set(e)):
+            d = float(exact.hypot_array(*np.subtract(
+                planar.vertices[a].xy, planar.vertices[b].xy)[:, None])[0])
+            # (no steeper than a road, or than he built it there)
+            most = max(caps["road"] * d, abs(level[a] - level[b])
+                       if a in level and b in level else 0.0)
+            rows.append(Linear(((a, 1.0), (b, -1.0)), -most, most, src))
+        off = {v: (hi - level[v], lo - level[v]) for v, (lo, hi) in mine.items()}
+        v = max(off, key=lambda v: max(map(abs, off[v])))
+        out.append({"kind": "ramp", "way": "of his", "off_m": round(max(off[v], key=abs), 3),
+                    "over_m": round(max(float(np.hypot(*np.subtract(xy_of[v], xy_of[q])))
+                                        for q in mine), 1),
+                    "at": list(xy_of[v]), "vertices": len(mine),
+                    "holders": sorted({ref[v] for v in mine})})
     head = {**dict.fromkeys(give, WAY_YIELD), **dict.fromkeys(freed, WAY_LOCK)}
     cs = ConstraintSet.from_rows([*(_dc.replace(x, source=_dc.replace(x.source, ruling=head[x.v]))
                                     if isinstance(x, Pin) and x.v in head else x

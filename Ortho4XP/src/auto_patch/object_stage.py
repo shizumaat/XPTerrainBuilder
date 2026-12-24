@@ -883,9 +883,12 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     """The reading half of a pack that ships its authored ground
     (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): the rows
     of this tile that move with its structures, from the pack's own DSF; no
-    mesh is read, and of its objects the links that bend alone.  ``None``
-    where the file numbers no row of this tile's DSF; raises where the DSF is
-    not the one it numbers."""
+    mesh is read, and of its objects the links that bend alone.  They stand on the
+    shifts of the plan, which are those this tile's patch and mesh were built on:
+    another build of the airport on others since (its record, ``airport/
+    authored_ground.SHIFT_RECORD``) makes this tile's patch stale for its next build
+    (``driver``), and moves nothing of this one.  ``None`` where the file numbers no
+    row of this tile's DSF; raises where the DSF is not the one it numbers."""
     import O4_File_Names as FNAMES
     from auto_patch_v2.airport import authored_ground as _authored
     from auto_patch_v2.airport import dsf as _dsf2
@@ -909,11 +912,6 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
         raise _authored.AuthoredGroundError(_authored.other_file(
             name, f"sha256 {sha[:12]}, the file names {dsf['sha256'][:12]}"))
     cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)
-    recorded = _authored.recorded_shift(cache, plan_.icao)
-    if recorded and recorded != plan_.authored_ground["shift"]:
-        raise _authored.AuthoredGroundError(
-            f"{plan_.icao}: the airport was built again since this tile's patch, on other shifts "
-            "of its authored ground; build this tile again")
     dump = _DSFR.ensure_dsf_text_path(pristine, cache)
     if not dump:
         raise RuntimeError(f"no DSF text dump of {name}")

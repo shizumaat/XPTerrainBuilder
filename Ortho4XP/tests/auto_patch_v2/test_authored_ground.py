@@ -532,10 +532,13 @@ def test_the_fixed_rows_move_and_nothing_else_changes(world, monkeypatch, tmp_pa
     other[name] = {**plan.authored_ground["dsfs"][name], "rows": 5}
     with pytest.raises(AuthoredGroundError, match="6 object rows"):
         stage._authored_half(with_(dsfs=other), tile)
-    with pytest.raises(AuthoredGroundError, match="on other shifts"):
-        (tmp_path / "mod" / root.name / "o4_authored_shift_TEST.json").write_text(
-            '{"shifts": {"1": 0.5}}', encoding="utf-8", newline="\n")
-        stage._authored_half(plan, tile)
+    # the airport built again since, for its other tile, on other shifts: this tile's
+    # rows stand on its own patch's (MEASURED KPHX: a replay in another tree recorded
+    # its own between the patch and this stage, and no object was fitted)
+    (tmp_path / "mod" / root.name / "o4_authored_shift_TEST.json").write_text(
+        '{"shifts": {"1": 0.5}}', encoding="utf-8", newline="\n")
+    write()
+    assert sha(root / DSF) == first
 
 
 def test_the_elevation_mask_reads_the_files_shapes(world, monkeypatch):

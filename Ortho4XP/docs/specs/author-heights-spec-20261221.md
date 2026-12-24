@@ -148,7 +148,7 @@ Reused law: 2026-12-18c (a ramp between two walls goes from one level to the oth
 3. **Finished ground** is the solved patch surface, or the survey outside the patch. It is computed once, after the solve, in `emit_stage._rebake`.
 4. **Disagreement:** seat anyway, and count `structure_contacts_disagree` with id, spread and worst contact when the spread exceeds `tolerance_m`.
 5. **`up` null:** the member keeps today's treatment for its row (fixed rows + shift, others follow terrain), counted `structure_member_unknown`. Never guess.
-6. **Two tiles:** the zeros go in the same record as the shifts (`pipeline/prefix.py:301` `_shift_record`, `o4_authored_shift_<ICAO>.json`) and into its digest, so `recorded_shift` already refuses a tile built on other zeros. Each tile writes only its own rows.
+6. **Two tiles:** the zeros go in the same record as the shifts (`pipeline/prefix.py:301` `_shift_record`, `o4_authored_shift_<ICAO>.json`) and into its digest, so `recorded_shift` rebuilds a tile whose patch stands on other zeros. Each tile writes only its own rows.
 
 ### What happens to today's rows
 

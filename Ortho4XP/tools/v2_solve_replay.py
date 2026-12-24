@@ -3104,7 +3104,9 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             nonlocal airport
             if airport.authored_ground is not None and m.authored_shift is None:
                 from auto_patch_v2.pipeline.prefix import authored_shifts
-                m, airport = authored_shifts(m, law, airport, inputs.mod_cache_root, print)
+                # (no record: it is the BUILDS' of the tree the capture was taken in,
+                # and says which of their patches are stale)
+                m, airport = authored_shifts(m, law, airport, None, print)
             m = with_runway_chord(m, law, airport, fill_roles=chord_fill)
             # §50.4 THE ONE LOUD LINE (owner RULINGS 2026-09-18d (3)): the
             # replay prints exactly what the build prints, from the SAME

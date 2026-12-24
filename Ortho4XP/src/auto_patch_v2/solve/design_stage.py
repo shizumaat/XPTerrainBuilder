@@ -15,7 +15,7 @@ from __future__ import annotations
 import typing as _t
 
 from ..law import Law
-from ..law.tables import design as design_law, level_rank
+from ..law.tables import design as design_law, level_rank, standing_levels
 from ..model.constraints import Band, ConstraintSet, Pin, Source
 from ..model.planar import PlanarMap
 from .design_roles import (airside_stage_vertices, groundside_pin_rulings,
@@ -68,14 +68,14 @@ def stage_two_levels(levels: _t.Mapping[int, float], rep: _t.Mapping[str, _t.Any
 
 
 def level_rows(cs: ConstraintSet, law: Law) -> list["Pin | Band"]:
-    """The rows of ``cs`` that state a LEVEL: a ``Pin``, or a ``Band``, whose
-    head or generator ``[design] level_ranks`` ranks."""
-    ranked: dict[tuple[str, str], bool] = {}
+    """The rows of ``cs`` that state a LEVEL: a ``Pin``, or a ``Band``,
+    ``[design] level_ranks`` ranks."""
+    ranked: dict[tuple[str, str, bool], bool] = {}
     out = []
     for r in (*cs.pins, *cs.bands):
-        key = (r.source.generator, r.source.ruling)
+        key = (r.source.generator, r.source.ruling, isinstance(r, Pin))
         if key not in ranked:
-            ranked[key] = level_rank(law, key[0], ruling_head(r)) is not None
+            ranked[key] = level_rank(law, r) is not None
         if ranked[key]:
             out.append(r)
     return out
@@ -113,11 +113,15 @@ def levels_off(rows: "_t.Iterable[Pin | Band]", z: _t.Sequence[float], law: Law,
     for r in rows:
         key = (r.source.generator, r.source.ruling)
         if key not in rank:
-            rank[key] = _t.cast(int, level_rank(law, key[0], ruling_head(r)))
+            rank[key] = _t.cast(int, level_rank(law, r))
         at.setdefault(int(r.v), []).append((rank[key], r))
     out: list[_LevelOff] = []
+    carve, stand = (tiers.index(t) for t in d.level_carves)
+    won = standing_levels(law, (r for q in at.values() for _k, r in q if isinstance(r, Pin)))
     for v, q in at.items():
-        q.sort(key=lambda t: t[0])
+        # (a cut that may not carve the pad there comes after it)
+        late = {carve: stand + 0.5} if v in won and won[v][0] == stand else {}
+        q.sort(key=lambda t, late=late: late.get(t[0], t[0]))
         lo, hi = -float("inf"), float("inf")
         first, h, why = q[0], float(z[v]), (gives or {}).get(v, "")
         for k, r in q:

@@ -114,10 +114,9 @@ def test_a_pad_of_ours_no_road_joins_gives_way_along_it_named():
     assert rec and rec[0]["kind"] == "road" and rec[0]["vertices"]
     assert {h for q in rec for h in q["holders"]} == {"object_floor:ag0.2"}
     assert {p.v for p in got.pins if p.source.ruling == R.WAY_YIELD}
-    sol, _rep = solve_design(pm, cs, law)
-    assert _steps(law, airport, pm, sol.z)
     sol, _rep = solve_design(pm, got, law)
     assert not _steps(law, airport, pm, sol.z)
+    assert max(abs(sol.z[p.v] - p.z) for p in cs.pins if "ag0.2" in str(p.source.inputs)) < 0.52
 
 
 def test_a_pad_gives_a_way_at_most_its_tiers_give():

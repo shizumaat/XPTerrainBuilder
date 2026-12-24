@@ -859,8 +859,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from ..airport.group_record import with_planar
     airport = with_planar(airport, pm, law)
 
-    from .connected_pavement import REPORT_KEY as _CP
     from ..solve.design_stage import stage_two_levels
+    from .connected_pavement import REPORT_KEY as _CP
     from .connected_pavement import connected_pavement_rewrite, with_released_roads
 
     def _stage2_rewrite(lv):

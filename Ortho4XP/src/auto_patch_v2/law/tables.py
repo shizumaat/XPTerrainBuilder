@@ -25,7 +25,8 @@ __all__ = [
     "role_family", "role_side", "contact_roles", "is_value_role", "is_rigid_role",
     "is_structure_role",
     "pavement_roles", "pavement_fallback_cap", "road_terrain_cap", "authority_rank",
-    "level_rank", "senior_role", "standing_levels", "zone_class", "zone2_half_width_m", "zone_bounds", "generator_slack_m",
+    "level_rank", "senior_role", "standing_levels",
+    "zone_class", "zone2_half_width_m", "zone_bounds", "generator_slack_m",
     "runway_zone_edge_offset_m", "zone_edge_offset_m", "runway_safety_area_length_m",
     "runway_end_zone_length_m", "EndProfile", "runway_end_profile", "end_profile_noise_m", "family", "families_for_role",
     "road_family_roles",
@@ -531,39 +532,60 @@ def authority_rank(law: Law, role: str) -> int:
     return order.index(role) if role in order else len(order)
 
 
-def level_rank(law: Law, generator: str, head: str) -> "int | None":
-    """The tier of a LEVEL (``[design] level_ranks``, lower wins): its ruling
-    ``head``'s, else its ``generator``'s; ``None``: no level's source."""
+def level_rank(law: Law, row: _t.Any) -> "int | None":
+    """The tier of the LEVEL ``row`` states (``[design] level_ranks``, lower wins):
+    its ruling head's, else, of a ``Pin`` (it has a ``z``), its generator's: another
+    row of a generator may bound a grade (a ramp's ceiling); ``None``: no level."""
+    keys = [row.source.ruling.split(" (")[0].strip()]
+    if hasattr(row, "z"):
+        keys.append(row.source.generator)
     ranks = law.tables.emit.design.level_ranks
-    return next((k for key in (head, generator) for k, tier in enumerate(ranks) if key in tier),
-                None)
+    return next((k for key in keys for k, tier in enumerate(ranks) if key in tier), None)
 
 
-def standing_levels(law: Law, pins: "_t.Iterable[_t.Any]",
+def standing_levels(law: Law, rows: "_t.Iterable[_t.Any]",
                     held: "_t.Mapping[int, float] | None" = None,
                     survey: "_t.Callable[[int], float | None]" = lambda _v: None
                     ) -> dict[int, tuple[int, float]]:
     """WHO WINS WHERE TWO LEVELS MEET (docs/SEATING-CONTRACT.md, "The order"),
-    the one place it is decided: ``{vertex: (tier, level)}`` of the ``pins`` and of
-    ``held``, what an earlier stage solved (the ``lock`` tier): the highest tier's
+    the one place it is decided: ``{vertex: (tier, level)}`` of the ``Pin``s of
+    ``rows`` and of ``held``, what an earlier stage solved (the ``lock`` tier): the highest tier's
     (:func:`level_rank`; a source it does not rank comes last), whatever order the
-    rows come in; of two of one tier the nearer the ``survey``, then the lower."""
-    lock = law.tables.emit.design.level_tiers.index("lock")
-    last = len(law.tables.emit.design.level_tiers)
+    rows come in; of two of one tier the nearer the ``survey``, then the lower.
+    One tier only carves (``[design] level_carves``): it takes the level of the
+    other down, by that one's give at most, and never up.
+    A ``Band`` of a higher tier bounds the level that stands (the room under a road
+    the pack draws, over our cut there)."""
+    d = law.tables.emit.design
+    lock, last = d.level_tiers.index("lock"), len(d.level_tiers)
+    carve, stand = (d.level_tiers.index(t) for t in d.level_carves)
     out = {int(v): (lock, float(z)) for v, z in (held or {}).items()}
-    tiers: dict[tuple[str, str], int] = {}
-    for p in pins:
-        key = (p.source.generator, p.source.ruling)
+    tiers: dict[tuple[str, str, bool], int] = {}
+
+    def tier(p) -> int:
+        key = (p.source.generator, p.source.ruling, hasattr(p, "z"))
         if key not in tiers:
-            k = level_rank(law, key[0], key[1].split(" (")[0].strip())
+            k = level_rank(law, p)
             tiers[key] = last if k is None else k
-        new, old = (tiers[key], float(p.z)), out.get(p.v)
+        return tiers[key]
+    rows = list(rows)
+    pins = [p for p in rows if hasattr(p, "z")]
+    for p in sorted(pins, key=lambda p: tier(p) == carve):      # (on what else stands)
+        new, old = (tier(p), float(p.z)), out.get(p.v)
+        if old is not None and new[0] == carve and old[0] == stand \
+                and not old[1] - d.level_give_m[stand] <= new[1] < old[1]:
+            continue
         if old is not None and new[0] == old[0] and new[0] != lock and new[1] != old[1]:
             g = survey(p.v)
             new = min(new, old, key=lambda t: (abs(t[1] - (g if g is not None else t[1])), t[1]))
         elif old is not None and old[0] <= new[0]:
             continue
         out[int(p.v)] = new
+    for b in rows:
+        if not hasattr(b, "z") and b.v in out and tier(b) < out[b.v][0]:
+            k, z = out[b.v]
+            z = z if b.hi is None else min(z, b.hi)
+            out[b.v] = (k, z if b.lo is None else max(z, b.lo))
     return out
 
 

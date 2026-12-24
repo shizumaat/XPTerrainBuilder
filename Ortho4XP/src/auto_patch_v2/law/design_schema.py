@@ -104,6 +104,8 @@ class Design:
     level_tiers: tuple[str, ...]
     level_ranks: tuple[tuple[str, ...], ...]
     level_give_m: tuple[float, ...]
+    #: the tier that only carves, and the one it takes down by its give at most
+    level_carves: tuple[str, str]
     #: the elastic LP's price ratio between adjacent tiers
     hard_conflict_tier_ratio: float
     #: 11-05a: hard heads priced under the last tier (they yield first;
@@ -577,6 +579,8 @@ def check_design(d: Design, err: type[Exception],
     if not len(d.level_ranks) == len(d.level_tiers) == len(d.level_give_m):
         raise err("emit.design.level_ranks: one list and one level_give_m per tier of "
                   f"level_tiers {list(d.level_tiers)}")
+    if len(d.level_carves) != 2 or not set(d.level_carves) <= set(d.level_tiers):
+        raise err(f"emit.design.level_carves {d.level_carves}: two tiers of level_tiers")
     ranked_levels = [h for tier in d.level_ranks for h in tier]
     dup = sorted({h for h in ranked_levels if ranked_levels.count(h) > 1})
     if dup:

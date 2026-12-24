@@ -97,7 +97,7 @@ def _reduce(pm: PlanarMap, cs: ConstraintSet, law: Law,
         g = [v for v in f.group if abs(held.get(v, at or 0.0) - (at or 0.0)) <= 1e-3]
         for v in g[1:]:
             red.union(g[0], v)
-    red.fixed = standing_levels(law, cs.pins, held, lambda v: pm.vertices[v].dem_z)
+    red.fixed = standing_levels(law, (*cs.pins, *cs.bands), held, lambda v: pm.vertices[v].dem_z)
     red.finish()
     return red
 

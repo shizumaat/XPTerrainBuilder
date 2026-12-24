@@ -5,7 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-
 from auto_patch_v2 import constraints
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import level_rank, standing_levels
@@ -44,9 +43,10 @@ def test_every_generator_that_mints_a_pin_is_ranked(law):
 
 
 def test_a_head_outranks_its_generator(law):
-    assert level_rank(law, HIS.generator, "authored_ground.level") \
-        < level_rank(law, OURS.generator, "authored_ground.level yields along a way")
-    assert level_rank(law, "roads", "roads.no step along a way") is None
+    assert level_rank(law, Pin(0, 0.0, HIS)) < level_rank(law, Pin(0, 0.0, OURS))
+    ramp = Source("road_ramp", "roads.groundside_road ramp ceiling (x)", ())
+    assert level_rank(law, Pin(0, 0.0, ramp)) is not None
+    assert level_rank(law, Band(0, None, 0.0, ramp)) is None, "a grade's bound, no level"
 
 
 def test_the_check_names_a_level_a_lower_one_took(law):
@@ -99,7 +99,8 @@ def test_the_higher_level_stands_whatever_the_rows_order(law):
         assert _fixed(law, ConstraintSet(pins=order), 1) == {0: 2.0}
     # ... of two of one rank the nearer the survey, then the lower
     two = (Pin(0, 5.0, HIS), Pin(0, 3.0, HIS))
-    assert [_fixed(law, ConstraintSet(pins=o), 1, dem=9.0)[0] for o in (two, two[::-1])] == [5.0] * 2
+    for o in (two, two[::-1]):
+        assert _fixed(law, ConstraintSet(pins=o), 1, dem=9.0) == {0: 5.0}
     assert standing_levels(law, two)[0][1] == standing_levels(law, two[::-1])[0][1] == 3.0
 
 
@@ -113,9 +114,26 @@ def test_a_groups_level_is_its_highest_members(law):
 
 def test_our_cut_stays_out_of_every_higher_level(law):
     pins = [Pin(v, 90.0, CUT) for v in range(5)]
-    pins += [Pin(0, 100.0, HIS), Pin(1, 101.0, SEAM), Pin(2, 102.0, TOE), Pin(3, 103.0, OURS)]
+    pins += [Pin(0, 100.0, HIS), Pin(1, 101.0, SEAM), Pin(2, 102.0, TOE)]
     assert _fixed(law, ConstraintSet(pins=tuple(pins)), 5) == {
         0: 100.0, 1: 101.0, 2: 102.0, 3: 90.0, 4: 90.0}
+
+
+def test_the_room_under_his_road_bounds_the_cut(law):
+    """MEASURED KPHX: our cut 3.2 m through the ramp he draws west of Terminal 4."""
+    cs = ConstraintSet(pins=(Pin(0, 90.0, CUT), Pin(1, 90.0, HIS)),
+                       bands=(Band(0, None, 87.0, LID), Band(1, None, 87.0, LID)))
+    assert _fixed(law, cs, 2) == {0: 87.0, 1: 90.0}
+
+
+def test_a_cut_carves_a_pad_of_ours_by_its_give_and_never_fills(law):
+    """MEASURED KPHX: Terminal 4's lower level in the west bridges' bank, 6.4 m
+    up; an upper pad's edge in their floor, 5.6 m down."""
+    cut = [Pin(v, 90.0, CUT) for v in range(3)]
+    pads = [Pin(0, 84.0, OURS), Pin(1, 95.6, OURS), Pin(2, 90.4, OURS)]
+    for pins in (cut + pads, pads + cut):
+        assert _fixed(law, ConstraintSet(pins=tuple(pins)), 3) == {0: 84.0, 1: 95.6, 2: 90.0}
+    assert not [o for o in levels_off(cut + pads, [84.0, 95.6, 90.0], law) if o.fault]
 
 
 def test_a_rewrite_moves_the_lock_by_at_most_its_give(law):

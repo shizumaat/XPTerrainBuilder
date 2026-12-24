@@ -19,6 +19,10 @@ levelling). Mesh step only; step 1 and its products are unchanged.
 - Beside them the open ground starts at the edge's height and eases to the
   lidar over 15 m, never steeper than 1:4. A difference over 3.75 m is a wall
   or a cut's bank: the ease fades out by 7.5 m and the lidar runs up to it.
+- Between two held edges the offsets of both count, the nearer one more: the
+  nearer edge's alone jumped 2 m halfway across a bank (KBIL).
+- The slopes a vertex is shaded by are smoothed over 3 m, its height is not:
+  finer ones drew every triangle as a crease (KBIL's rims, Kilauea).
 - At the box's edge (60 m) and at raster nodes no lidar within one posting
   explains (terrain cuts) the ground is the working raster.
 - Water keeps its own law. An inland pond's level is the average of its mesh

@@ -57,6 +57,9 @@ EASE_M = 15.0
 EASE_GRADE = 0.25
 #: ... and from the raster at the box's edge over this.
 EDGE_EASE_M = 60.0
+#: The slopes the ground is SHADED by are smoothed over this; its heights
+#: are not.
+SHADE_M = 3.0
 #: One cell of the curvature weight map, in degrees.
 CELL = 0.001
 #: The curvature weight inside a fitted box.
@@ -277,6 +280,31 @@ def _held_lines(box, xy, carried, segments, markers):
                 & (line[:, 1] <= len(box.y) - 1)]
 
 
+def _between_edges(held, values):
+    """Each of ``values`` carried from the rim of ``held`` over the ground
+    beside it, every edge within reach weighed by nearness: a bank between
+    two edges runs from one to the other.  The nearer edge's value alone
+    would jump halfway, and the lattice draws that jump as teeth."""
+    from scipy.ndimage import binary_erosion
+    from scipy.signal import oaconvolve
+
+    reach = int(numpy.ceil(EASE_M / LATTICE_M)) + 2
+    (dx, dy) = numpy.meshgrid(*2 * (numpy.arange(-reach, reach + 1.0),))
+    # along a straight edge these add up to one over its distance squared
+    kernel = numpy.maximum(numpy.hypot(dx, dy), 1.0) ** -3
+    rim = held & ~binary_erosion(held, iterations=1, border_value=1)
+    weight = oaconvolve(rim.astype(float), kernel, mode="same")
+    near = weight > 0.5 * kernel.min()
+    carried = []
+    for value in values:
+        level = value[rim].mean() if rim.any() else 0.0
+        total = oaconvolve(numpy.where(rim, value - level, 0.0), kernel,
+                           mode="same")
+        carried.append(level + numpy.divide(
+            total, weight, out=numpy.zeros_like(total), where=near))
+    return carried
+
+
 def _set_target(box, raster, lidar, edited, held, held_z):
     """The surface to fit and where a point may stand (module doc)."""
     from scipy.ndimage import distance_transform_edt
@@ -287,15 +315,15 @@ def _set_target(box, raster, lidar, edited, held, held_z):
     ground = lidar
     clear = numpy.ones(lidar.shape, dtype=bool)
     if held.any():
-        (away, (r, c)) = distance_transform_edt(~held, return_indices=True)
-        away *= LATTICE_M
-        offset = numpy.where(held, held_z - lidar, 0.0)[r, c]
+        away = distance_transform_edt(~held) * LATTICE_M
+        offset = numpy.where(held, held_z - lidar, 0.0)
         # all of a difference the ease can carry, none of one twice that
         most = EASE_M * EASE_GRADE
         offset *= numpy.clip(2.0 - numpy.abs(offset) / most, 0.0, 1.0)
+        (offset, edge) = _between_edges(held, (offset, held_z))
         offset *= numpy.clip(1.0 - (away - LATTICE_M) / EASE_M, 0.0, 1.0)
-        # ... and only ever towards the edge's height, never past it
-        gap = numpy.where(held, held_z, 0.0)[r, c] - lidar
+        # ... and only ever towards the edges' height, never past it
+        gap = numpy.where(away <= EASE_M + LATTICE_M, edge - lidar, 0.0)
         ground = lidar + numpy.clip(offset, numpy.minimum(gap, 0.0),
                                     numpy.maximum(gap, 0.0))
         clear = away >= 1.4 * LATTICE_M
@@ -482,17 +510,23 @@ def _to_target(box, xy, height, taken):
 def apply_heights(boxes, vertices, taken):
     """Give the mesh step's flat six-per-vertex array the fitted heights and
     slopes, the corners of the ``taken`` triangles (pavement, roads, water)
-    excepted; returns how many vertices."""
+    excepted; returns how many vertices.
+
+    A slope read between neighbouring lattice points is finer than the
+    triangles that carry it, and every one of them shows as a crease."""
+    from scipy.ndimage import gaussian_filter
+
     table = vertices.reshape(-1, 6)
     given = 0
     for box in boxes:
         inside = _to_target(box, table[:, :2], table[:, 2], taken)
         (col, row) = box.cells(table[inside, :2])
-        east = (_bilinear(box.target, col + 1, row)
-                - _bilinear(box.target, col - 1, row)) / (
+        shade = gaussian_filter(box.target, SHADE_M / LATTICE_M)
+        east = (_bilinear(shade, col + 1, row)
+                - _bilinear(shade, col - 1, row)) / (
                     2 * box.step[0] * box.scale[0])
-        north = (_bilinear(box.target, col, row - 1)
-                 - _bilinear(box.target, col, row + 1)) / (
+        north = (_bilinear(shade, col, row - 1)
+                 - _bilinear(shade, col, row + 1)) / (
                      2 * box.step[1] * box.scale[1])
         size = numpy.sqrt(1.0 + east ** 2 + north ** 2)
         table[inside, 3] = -east / size

@@ -790,7 +790,7 @@ def withdraw_against_senior(rows: list[Row], law: Law) -> tuple[list[Row], int]:
     rigid = {v for r in rows if isinstance(r, Flat) for v in r.group}
     out = [r for r in rows if not (
         isinstance(r, Pin) and r.source.generator == GEN and (
-            r.v in rigid or at[r.v][0] < level_rank(law, GEN, "")))]
+            r.v in rigid or at[r.v][0] < (level_rank(law, r) or 0)))]
     return out, len(rows) - len(out)
 
 

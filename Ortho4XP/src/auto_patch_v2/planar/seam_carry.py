@@ -38,6 +38,12 @@ pulled the apron round it down.  The building's other parts (its ramp
 landings, lower levels, strips and collars) state their levels from the block,
 so they are carried too; a pad no airside holds keeps its pins.
 
+A ROAD ON A STRUCTURE'S LOWER LEVEL is carried too (:func:`low_ways`; master
+2026-12-23 from RULINGS 2026-12-11).  His ground a storey down, and the pads of
+ours there, cross the line at their level, and a road between them pinned at
+the survey is a hump across it.  MEASURED KPHX: the roads under Terminal 4 at
+337.5 on both sides, pinned at 340.3 to 341.3 between (33.435149, -112.000076).
+
 ``[emit.seam] carry_structure_cuts = false`` turns every function here into
 a no-op (:func:`carry_roles` is empty): §38's drape everywhere.
 """
@@ -53,7 +59,7 @@ from shapely.ops import unary_union
 
 from ..law import Law
 
-__all__ = ["carry_roles", "carries", "graticule_xy", "centre_lines", "carried_vertices",
+__all__ = ["carry_roles", "carries", "low_ways", "graticule_xy", "centre_lines", "carried_vertices",
            "exact_keys"]
 
 #: metres per degree of latitude (the census's and the emitter's figure)
@@ -75,21 +81,70 @@ def carry_roles(law: Law) -> frozenset[str]:
     return frozenset(cuts | rolled_on_roles(law)) - _runway_roles(law)
 
 
-def carries(law: Law, held: _t.Iterable[str]) -> _t.Callable[[_t.Any], bool]:
-    """``region -> bool``: is its face carried through the band?  A region of
+def low_ways(airport, bands: _t.Sequence[Polygon], law: Law):
+    """The plan in the ``bands`` of the mapped roads on a structure's LOWER LEVEL
+    (module doc): on both sides of the tile line the road, or one it runs into,
+    comes onto ground that carries roads a storey under the survey
+    (``Ground.on_road``), too near for a road to climb to the survey between."""
+    g = getattr(airport, "authored_ground", None)
+    if g is None or not bands or not carry_roles(law):
+        return Polygon()
+    from ..law.tables import storey_m
+    from .author_pads import storey_down
+    from .object_floor_cells import low_roads
+    low = [s for s in g.ground() if g.on_road(s) and storey_down(s, airport.dem, storey_m(law))]
+    ribbons = [ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport, law)]
+    if not low or not ribbons:
+        return Polygon()
+    ground, roads = shapely.STRtree([s.polygon for s in low]), shapely.STRtree(ribbons)
+    cap, to_ll = float(law.tables.common.road_max_grade), airport.frame.transformers()[1]
+    under = min(min(s.z) for s in low)
+
+    def near(tree, plan) -> list[int]:
+        return tree.query(plan, predicate="intersects").tolist()
+    out = []
+    for band in bands:
+        axis, line = _band_line(band, to_ll)
+        for part in shapely.get_parts(unary_union([ribbons[k] for k in near(roads, band)])
+                                      .intersection(band)):
+            survey = float(airport.dem.z(part.centroid.x, part.centroid.y))
+            if not survey > under:
+                continue
+            window = part.buffer((survey - under) / cap)
+            net = unary_union([p for p in shapely.get_parts(unary_union(
+                [ribbons[k] for k in near(roads, window)]).intersection(window))
+                if p.intersects(part)])
+            sides = set()
+            for s in (low[k] for k in near(ground, net)):
+                for on in shapely.get_parts(net.intersection(s.polygon).difference(band)):
+                    way = shapely.shortest_line(on, part)
+                    level = float(s.at(shapely.get_coordinates(way)[:1])[0])
+                    if level + cap * way.length < survey:
+                        at = to_ll(*on.representative_point().coords[0])
+                        sides.add(at[axis == "lon"] > line)
+            if len(sides) == 2:
+                out.append(part)
+    return unary_union(out)
+
+
+def carries(law: Law, held: _t.Iterable[str], low=None) -> _t.Callable[..., bool]:
+    """``(region, a point of its face) -> bool``: is the face carried through the band?  A region of
     a carried role (:func:`carry_roles`), or any part of a building with a
     pad the airside HOLDS (``held``: the refs of ``Registries.held``), or a
     face of the pack's authored ground (one height per structure, the tile
-    line through it or not) with the bank at its open edge."""
+    line through it or not) with the bank at its open edge, or a road's there
+    in ``low`` (:func:`low_ways`)."""
     from ..law.tables import is_rigid_role
     from ..model.structures import authored_floor_of
-    from ..model.planar import PIT_BANK_PREFIX, pad_block
+    from ..model.planar import PIT_BANK_PREFIX, ROAD_ROLES, pad_block
     roles = carry_roles(law)
     blocks = frozenset(pad_block(r) for r in held) if roles else frozenset()
-    return lambda r: (r.role in roles
+    return lambda r, at=None: (r.role in roles
                       or is_rigid_role(law, r.role) and pad_block(r.ref) in blocks
                       or bool(roles) and authored_floor_of(
-                          (r.ref or "").removeprefix(PIT_BANK_PREFIX)) is not None)
+                          (r.ref or "").removeprefix(PIT_BANK_PREFIX)) is not None
+                      or at is not None and low is not None and r.role in ROAD_ROLES
+                      and low.contains(at))
 
 
 def _runway_roles(law: Law) -> frozenset[str]:

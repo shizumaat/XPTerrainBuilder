@@ -198,7 +198,9 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     of ours under models of his at no stated height (``Ground.added``) holds the apron
     on it at its level (owner
     2026-12-23T00:43Z; our ground never covers an object, RULINGS 2026-12-21b)
-    by a hard row in the pads' tier, which every airside grade outranks; along an
+    by a hard row in the pads' tier, which every airside grade outranks, or down to
+    the foot of its one model's walls (``Shape.z2``), at most the pads' own
+    ``[design] level_give_m`` (a door further over the apron shows); along an
     airside contact beside an outlined object
     the apron stays pinned (MEASURED KPHX: a floor alone left it up to 2.4 m
     over his contacts on such a pad, and 1.3 m over the feet of Terminal 4's
@@ -230,7 +232,8 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     met = {vs[int(k)] for k in tree.query(
         np.array([s.line for s in g.of("contact") if s.meets == "airside"], object), "dwithin",
         distance=_snap_m(law))[1]}
-    apron, storey = apron_roles(law), storey_m(law)
+    apron, storey, d = apron_roles(law), storey_m(law), law.tables.emit.design
+    give = float(d.level_give_m[d.level_tiers.index("pad")])
     shapes = {s.n: s for s in g.ground()}
     of = {fid: s for fid in order if floors[fid].kind == AUTHORED
           for s in [shapes[_shape_n(fid)]]}
@@ -258,7 +261,10 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
             continue                    # a contact of his, beside his object: pinned, below
         on_ours.add(v)
         if takes:
-            held.append(Band(v, z, None if road else z,
+            s = of[fid]
+            down_to = min(give, float(s.at([vx.xy])[0] - s.at([vx.xy], second=True)[0])
+                          ) if s.z2 else 0.0
+            held.append(Band(v, z - down_to, None if road else z,
                              Source(GEN, AUTHORED_CONTACT, (fid, fl.object_id))))
     return kept | off | on_ours, held
 
@@ -298,7 +304,9 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     """The pins of the vertices only the ``walls`` carry inside a pack's
     authored ground: a face no wider than the band along its higher neighbour
     has no floor left of it, and every vertex inside the author's ground is at
-    the author's height (RULINGS 2026-12-20b) -- the lower where two faces meet.
+    the author's height (RULINGS 2026-12-20b) -- the lower where two faces meet,
+    however near each lies to a vertex the walls of two floors share (MEASURED KPHX
+    33.43496,-111.98760: a rim that went up and down 3.5 m from point to point).
     So is his own edge where a wall alone stands on either side of it; with no
     face of the map beyond, the edge of a floor still there (``left``, the floors
     with a face) is the wall's top at the field.
@@ -323,6 +331,9 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
         for v in ids])
     top = np.array([int(v) in open_side for v in ids]) & edge
     ids, at, top = ids[ok | edge], at[ok | edge], top[ok | edge]
+    two = {int(v) for v in ids if len({
+        f.ref.split("#")[0] for i in planar.vertices[int(v)].incident_faces
+        for f in [planar.faces[i]] if f.role == "retaining_wall"}) > 1}
     best: dict[int, tuple[float, float, bool]] = {}
     tree = shapely.STRtree(at)
     for s, plan in faces:
@@ -333,7 +344,8 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
             zs = s.at(shapely.get_coordinates(at[near])) + stood(planar, 0.0, s.structure)
             far = np.round(shapely.distance(plan, at[near]), 1)
             for v, d, z in zip(ids[near].tolist(), far.tolist(), zs.tolist(), strict=True):
-                best[v] = min((d, z, s.n in g.added), best.get(v, (d, z, True)))
+                q = (0.0 if v in two else d, z, s.n in g.added)
+                best[v] = min(q, best.get(v, q))
     src = Source(GEN, AUTHORED_LEVEL, ("wall",))
     rows: list[Row] = []
     for ours in (False, True):

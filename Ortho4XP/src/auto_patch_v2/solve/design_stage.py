@@ -99,13 +99,16 @@ def levels_off(rows: "_t.Iterable[Pin | Band]", z: _t.Sequence[float], law: Law,
     At a vertex the levels are taken by rank; one that does not fit what the
     ranks before it leave is LOST to them, any other is held.  A FAULT is a held
     level the surface left with no named reason (``gives``) or by more than its
-    tier may give (``level_give_m``); two of one tier apart; and the locked
-    airside against the author's level or a pad there by more than the lock may
-    give -- one of the two was read wrong (RULINGS 2026-12-23n)."""
+    tier, or the yielding head that names it, may give (``level_give_m``); two of
+    one tier apart; and the locked airside against the author's level or a pad
+    there by more than the lock may give -- one of the two was read wrong
+    (RULINGS 2026-12-23n)."""
     if not len(z):
         return []
     d = design_law(law)
     tol, tiers, bar = float(d.hard_tol_m), d.level_tiers, d.level_give_m
+    named = {f"gives way, named: {h}": m
+             for t, m in zip(d.level_ranks, bar, strict=True) for h in t}
     lock = tiers.index(LOCK)
     disputes = {tiers.index("author"), tiers.index("pad")}
     rank: dict[tuple[str, str], int] = {}
@@ -137,7 +140,7 @@ def levels_off(rows: "_t.Iterable[Pin | Band]", z: _t.Sequence[float], law: Law,
                 on = next((_said(p) for _k, p in q if isinstance(p, Pin) and p is not r
                            and abs(p.z - h) <= tol), "")
                 out.append(_LevelOff(v, left if h > b else -left, tiers[k], _said(r), on, why,
-                                    not why or left > bar[k]))
+                                    not why or left > max(bar[k], named.get(why, 0.0))))
     return sorted(out, key=lambda o: (not o.fault, -abs(o.off_m)))
 
 

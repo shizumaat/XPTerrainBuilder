@@ -20,6 +20,7 @@ import numpy as np
 import shapely
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import Ground, Shape
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
@@ -75,6 +76,9 @@ class Area(_t.NamedTuple):
     contact: tuple = ()
     #: how far under the level every model on it reaches there (m)
     sunk: float = 0.0
+    #: the feet of the walls round it, ``(x, y, height)``, where one model stands
+    #: on it (:func:`_wall_feet`)
+    feet: "np.ndarray | tuple" = ()
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
@@ -159,8 +163,33 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         out.append(Area(_plan(here, corner), origins[home == k], hung[home == k], tuple(
             (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at, sunk=-float(foot[home == k].max(initial=-np.inf))
-            if len(there) else 0.0))
+            if len(there) else 0.0, feet=_wall_feet(
+                pts[there], origins[of[there]], here, i[there] - box[0].start,
+                j[there] - box[1].start, corner) if k <= n else ()))
     return tuple(out)
+
+
+def _wall_feet(p: np.ndarray, whose: np.ndarray, here: np.ndarray, i, j, corner):
+    """``(x, y, z)`` per cell along the edge of the plan ``here``: how far down the
+    walls stand there of the one model that has most of that edge, the points ``p``
+    of models placed at ``whose`` (a model's files share its origin); none where no
+    one has (owner RULINGS 2026-12-21b, no object buried: ground anywhere between
+    that foot and the level leaves no wall over it.  MEASURED KMRY: one terminal
+    150 m long on an apron that falls 2 m along it, its walls 0.5 m down)."""
+    rim = here & ~ndimage.binary_erosion(np.pad(here, 1), iterations=2)[1:-1, 1:-1]
+    on = rim[i, j]
+    if not on.any():
+        return ()
+    at = np.unique(np.round(whose[on] / _SAME_M), axis=0, return_inverse=True)[1].ravel()
+    cell = i[on] * here.shape[1] + j[on]
+    count = np.bincount(np.unique(np.c_[cell, at], axis=0)[:, 1])
+    if 2 * count.max() < len(np.unique(cell)):
+        return ()
+    wall = (at == count.argmax()) & (p[on, 3] == _FOOT)
+    cells, back = np.unique(cell[wall], return_inverse=True)
+    foot = np.zeros(len(cells))
+    np.minimum.at(foot, back.ravel(), p[on, 2][wall])
+    return np.c_[corner + CELL_M * (np.c_[np.divmod(cells, here.shape[1])] + 0.5), foot]
 
 
 def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:
@@ -347,7 +376,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
             continue
         of = a.structure if a.level is not None else _NONE
 
-        def add(kind: str, q, h: "float | None", of: int = of, sunk: float = a.sunk) -> list[int]:
+        def add(kind: str, q, h: "float | None", of: int = of, a: Area = a) -> list[int]:
             nonlocal n
             out = []
             # (a court of a pad at a level may be another pad's ground)
@@ -356,10 +385,10 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                 pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
                 n += 1
                 out.append(n)
-                new.append(Shape(kind, of, n, pts, () if h is None else
-                                 _between(level_of, of, np.array(pts), p, h, sunk)
-                                 if kind == "pad" else (h,) * len(pts),
-                                 (h,) * len(pts) if kind == "deck" else (), derived=kind == "deck"))
+                z = () if h is None else _between(level_of, of, np.array(pts), p, h, a.sunk) \
+                    if kind == "pad" else (h,) * len(pts)
+                new.append(Shape(kind, of, n, pts, z, z if kind == "deck" else _to_feet(
+                    a.feet, np.array(pts), z), derived=kind == "deck"))
             return out
         if k in keep:
             plan, disc, inside = _discs(a, k, keep, plans, laid)
@@ -385,6 +414,16 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     _clashes(new, pads)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=tuple(pads),
                        added=frozenset(s.n for s in new if s.kind == "pad" and s.z))
+
+
+def _to_feet(feet, xy: np.ndarray, z: tuple[float, ...]) -> tuple[float, ...]:
+    """The least height of a pad at its corners ``xy``, ``z`` its own: the foot of the
+    wall beside each (:attr:`Area.feet`), its own where none is; ``()``: no ``feet``."""
+    if not len(feet) or not z:
+        return ()
+    far, k = cKDTree(feet[:, :2]).query(xy)
+    down = np.where(far <= 2.0 * CELL_M, feet[k, 2], 0.0)
+    return tuple((np.asarray(z) + down).round(3).tolist())
 
 
 def _discs(a: Area, k: int, keep: list, plans, laid) -> tuple:

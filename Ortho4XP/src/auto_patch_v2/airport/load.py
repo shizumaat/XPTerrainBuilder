@@ -844,6 +844,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         _pad = law.tables.structures.building_pad
         models = _authored.Models(ground, sel.root, texts, to_xy)
         ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
+        roads = _authored.road_ends(models, osm_ways, law)
         drawn, over = _authored.stood_on(_authored.outlined(
             _authored.named(ground, dem, osm_ways, law), models), models, dem, ways, law)
         ground, held = _authored.at_standing_objects(
@@ -857,7 +858,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         if ground.outlines is not None:
             # what of it belongs together moves together (2026-12-22b to 22f)
             ground, linked = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law,
-                                            ends=_authored.deck_ends(models, ways, law))
+                                            ends=_authored.deck_ends(models, ways, law),
+                                            roads=roads)
         for line in filter(None, (over, held, _authored.shapes_line(ground, law), *linked)):
             print(f"[authored-ground] {icao}: {line}")
     if ground is not None and ground.outlines is not None:
@@ -867,7 +869,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             sel.root, texts, ground, to_xy,
             float(_pad.author_object_pad_m))
         ground = _authored.bridged(_links.on_our_pads(
-            _undersides.with_pads(ground, areas, dem), dem, law), models, ways, law)
+            _undersides.with_pads(ground, areas, dem), dem, law), models, ways, law,
+            _authored.landed(roads, drawn, dem, law))
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

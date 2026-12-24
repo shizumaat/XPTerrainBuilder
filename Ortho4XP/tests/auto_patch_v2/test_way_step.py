@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
+import pytest
 from auto_patch_v2.law import Law
 from auto_patch_v2.pipeline.publication import way_profiles
 from auto_patch_v2.planar.grade_separation import graded_ways
@@ -50,6 +51,30 @@ def test_rail_has_its_own_grade_and_what_is_no_ground_way_is_left_out(monkeypatc
     assert {r["way"] for r in got} == {"1"} and len(got) == 1
     assert abs(got[0]["rise_m"] - 5.0) < 1e-6
     assert rail["metres"] == 101 and rail["worst"] == 0.1 and rail["over_cap_m"] > 0
+
+
+def test_a_way_on_a_models_deck_is_no_ground_of_it(monkeypatch):
+    """KMRY's car deck, mapped over the ground: 6 m over the road the map ends it at."""
+    tags = {"highway": "service"}
+
+    def deck(x, y):
+        return np.where(x < 40.0, 6.0 + (x > 20.2), 0.0)
+    assert _run(monkeypatch, [_way(1, {**tags, "layer": "1"}, 0.0)], deck)[0] == []
+    assert len(_run(monkeypatch, [_way(1, tags, 0.0)], deck)[0]) == 2     # a cliff in a road
+    low, = _run(monkeypatch, [_way(1, {**tags, "layer": "1"}, 0.0)], lambda x, y: x > 50.2)[0]
+    assert low["rise_m"] == 1.0                                 # no storey: a step
+    # a track that climbs a storey too steeply is on a slope, no floor's edge
+    slope = _run(monkeypatch, [_way(1, {"railway": "tram", "layer": "1"}, 0.0)],
+                 lambda x, y: 0.15 * np.clip(x - 20.0, 0.0, 40.0))[0]
+    assert slope and slope[0]["rise_m"] == 6.0
+
+
+def test_the_deck_is_the_upper_side_out_to_the_next_change():
+    from auto_patch_v2.geom.ramp_grade import on_a_deck
+    xy, may = np.c_[np.arange(12.0), np.zeros(12)], np.ones(12, bool)
+    h = np.array([0, 0, 0, 5, 5, 5, np.nan, 5, 0, 0, 5, 5.0])
+    assert np.flatnonzero(on_a_deck(xy, h, 0.2, 3.0, may)).tolist() == [3, 4, 5, 6, 7, 10, 11]
+    assert not on_a_deck(xy, h, 0.2, 3.0, ~may).any()
 
 
 def test_off_the_patch_is_no_step(monkeypatch):
@@ -95,7 +120,8 @@ def _two_levels(law, top, ways=None, ours=(), z=None):
     cs = ConstraintSet.from_rows([*(r for r in cs.rows() if not (
         isinstance(r, Pin) and r.v in drop)), *pins])
     pm = dataclasses.replace(pm, authored_ground=NS(
-        ground=lambda: [NS(structure=0, n=1), NS(structure=0, n=2)], limits=list,
+        ground=lambda: [NS(structure=0, n=1, polygon=box(100, 300, 120, 400)),
+                        NS(structure=0, n=2, polygon=box(100, 400, 120, 500))], limits=list,
         added=frozenset(ours)))
     return airport, pm, cs, a | b
 
@@ -141,7 +167,7 @@ def test_every_pair_along_a_way_has_its_row():
     got, _rec = R.way_rows(pm, law, ways, cs, {})
     have = {frozenset(v for v, _c in r.terms) for r in got.linears
             if r.source.ruling.startswith(R.WAY_RULING)}
-    (_k, _w, xy, _o), = ways
+    (_k, _w, xy, *_o), = ways
     at, t, u, _r = carried_by(pm, *xy.T)
     crossed = [k for k in range(len(at) - 1) if (t[k] != t[k + 1]).any() and at[k] + 1 == at[k + 1]]
     assert len(crossed) > 1
@@ -166,6 +192,31 @@ def test_the_airside_never_gives_way_to_a_road():
     got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, fixed)
     assert not [p for p in got.pins if p.source.ruling == R.WAY_YIELD]
     assert rec and not rec[0]["vertices"]               # named, nothing released
+
+
+@pytest.mark.parametrize("over, joined", [(2.0, True), (10.0, False)])
+def test_his_level_comes_back_from_the_locked_airside_at_the_ways_grade(monkeypatch, over, joined):
+    """KMRY: a ramp of his 1-2 m over the locked apron its road runs beside.  His
+    level gives way as far as the road's grade needs and no further; one a storey
+    or more over what the grade reaches is another floor's, and stays."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from auto_patch_v2.solve.design import solve_design
+    law = Law.for_airport("ZZZZ")
+    reach = 100.0                                       # (the way's run between the two)
+    top = R.way_caps(law)["road"] * reach + over
+    airport, pm, cs, on = _two_levels(law, top)
+    y = {v: pm.vertices[v].xy[1] for v in on}
+    lock = {p.v: float(p.z) for p in cs.pins if p.v in on and y[p.v] < 400.0}
+    monkeypatch.setattr(R, "stage_air_vertices", lambda _pm, _law: set(lock))
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, lock)
+    gave = {p.v for p in got.pins if p.source.ruling == R.WAY_LOCK}
+    assert rec and bool(gave) == joined and not gave & lock.keys()
+    assert all(y[v] <= 400.0 for v in gave)
+    if joined:
+        z = solve_design(pm, got, law)[0].z
+        assert not _steps(law, airport, pm, z)
+        assert max(abs(z[p.v] - p.z) for p in cs.pins if p.v in on - gave) < 0.02
+        assert all(z[p.v] <= p.z + 0.02 for p in cs.pins if p.v in gave)
 
 
 def test_his_levels_never_give_way_to_a_mapped_line():
@@ -208,5 +259,5 @@ def test_the_end_of_a_way_on_its_bridge_is_the_bridges():
     over = NS(id=2, tags={"highway": "service", "bridge": "yes"},
               points=((10.0, 0.0), (30.0, 0.0)))
     law = Law.for_airport("ZZZZ")
-    (_k, w, _xy, on), = graded_ways(NS(osm_ways=(road, over, road)), law)
+    (_k, w, _xy, on, _may), = graded_ways(NS(osm_ways=(road, over, road)), law)
     assert w.id == 1 and on[:-1].all() and not on[-1]

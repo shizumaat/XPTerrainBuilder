@@ -14,7 +14,7 @@ from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 
 def model(path, *slabs, lod=None):
     """An OBJ8 of level slabs ``(x0, z0, x1, z1, y)`` with walls from each down
-    to ``y`` 0 where a sixth value asks for them."""
+    to ``y`` 0 (or to a sixth value that is a height) where one asks for them."""
     v, idx = [], []
 
     def quad(a, b, c, d):
@@ -24,9 +24,10 @@ def model(path, *slabs, lod=None):
     for x0, z0, x1, z1, y, *walls in slabs:
         quad((x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1))       # seen from above
         if walls:
+            foot = 0.0 if walls[0] == "walls" else walls[0]
             for (a, b), (c, d) in (((x0, z0), (x1, z0)), ((x1, z0), (x1, z1)),
                                    ((x1, z1), (x0, z1)), ((x0, z1), (x0, z0))):
-                quad((a, y, b), (c, y, d), (c, 0.0, d), (a, 0.0, b))
+                quad((a, y, b), (c, y, d), (c, foot, d), (a, foot, b))
     lines = ["I", "800", "OBJ", "", f"POINT_COUNTS {len(v)} 0 0 {len(idx)}"]
     lines += [f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in v]
     lines += [f"IDX {i}" for i in idx]
@@ -109,6 +110,20 @@ def test_an_area_beside_the_author_s_ground_stands_at_it_and_moves_with_him(tmp_
     (pad,) = [s for s in g.ground() if s.n in g.added]
     assert (pad.structure, pad.z[0]) == (7, 90.0)
     assert shapely.Polygon(pad.pts).contains(shapely.Point(0.0, 0.0))        # its origin
+
+
+@pytest.mark.parametrize("other,want", [((), 89.2), (((0, 20, 40, 40, 8.0, "walls"),), 90.0)])
+def test_a_pad_under_one_model_reaches_down_to_its_walls_foot(tmp_path, other, want):
+    """KMRY's terminal: its walls stand 0.8 m under its level, so the apron beside it
+    may lie anywhere between; under two models of a like size nothing says so."""
+    apron = Ground("", "", "", (Shape("pad", 7, 0, ((41, -30), (90, -30), (90, 10), (41, 10)),
+                                      (90.0,) * 4),), {}, outlines=())
+    rows = [("hall", 0, 0, None), *([("next", 0, 30, None)] if other else [])]
+    g, got = areas(tmp_path, rows, apron, hall=[(0, 0, 40, 20, 0.0, -0.8), (0, 0, 40, 20, 8.0)],
+                   next=[(0, 0, 90, 60, 0.0)] if other else [])
+    pad = max((s for s in with_pads(g, got, Dem()).ground() if s.structure == 7 and s.n),
+              key=lambda s: s.polygon.area)
+    assert set(pad.z) == {90.0} and min(pad.z2 or pad.z) == pytest.approx(want)
 
 
 def his(*pads):

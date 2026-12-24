@@ -130,7 +130,7 @@ from .rules import Rules, load_rules
 from .taxi_letter import letter_faces_by_neighbour, strongest_letter
 from .throat import split_throats
 from .sources import (SourceRecord, aircraft_ground, apron_union, classify_sources, network_ways,
-                      object_body_cuts)
+                      object_body_cuts, off_the_banks)
 from ..geom.parts import line_parts
 
 __all__ = ["Cell", "CutLine", "Classification", "classify", "SHOULDER_KIND",
@@ -244,6 +244,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     """:func:`classify`'s body, ``laps.section`` at each section."""
     pad_min = law.tables.structures.building_pad.min_area_m2
     laps.section("evidence")
+    airport = off_the_banks(airport, law)
     ev = build_evidence(airport, rules, pad_min, law, cache)
     laps.section("sources")
     sources, cut_polys = classify_sources(airport, ev, rules, law)

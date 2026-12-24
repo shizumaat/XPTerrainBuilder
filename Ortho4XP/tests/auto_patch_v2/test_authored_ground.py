@@ -572,26 +572,61 @@ def test_a_changed_dsf_stops_the_airport(patch, tmp_path):
     assert sha(root / DSF) == before
 
 
-def test_a_file_that_names_no_model_at_a_height_builds_on_our_ground(patch, tmp_path, capsys):
-    """LPPT, KPDX, KSLC: ``model_outlines`` is there and empty -- every model rides
-    on the ground it is given.  The airport builds, none of his ground is kept and
-    the log says how much.  Without the key (the converter before it) all is."""
+def _silent():
+    """The document as the converter writes it for a pack that stands no model at
+    a height: ground at heights alone (HECA, LPPT, KPDX, KSLC)."""
     doc = document()
-    w = build(tmp_path / "no_key", patch, doc=doc)
-    whole = len(w.airport.authored_ground.ground())
-    assert whole and "authored_ground_all_ours" not in capsys.readouterr().out
     doc["model_outlines"] = []
-    doc["features"] = [f for f in doc["features"] if f["properties"]["kind"] in ("pad", "floor")]
-    w = build(tmp_path / "empty", patch, doc=doc)
-    assert "WARNING authored_ground_all_ours: none of his" in capsys.readouterr().out
-    assert w.airport.authored_ground.ground() == ()
-    assert not [f for f in w.pm.faces.values() if (f.ref or "").startswith("object_floor")]
-    assert np.isfinite(_graded(w)[0].popitem()[1]).all()
-    # with no object of his, the open pavement is ours everywhere
-    from auto_patch_v2.constraints.object_floor import _kept_airside
-    from auto_patch_v2.law import Law
-    air = {v for f in w.pm.faces.values() if f.role in AIR for v in w.pm.ring_vertices(f.ring)}
-    assert air and _kept_airside(w.pm, Law.for_airport(ICAO), {}, [], 0.0)[0] >= air
+    doc["features"] = [f for f in doc["features"] if f["properties"]["kind"] == "floor" or (
+        f["properties"]["kind"] == "pad" and f["properties"].get("z") is not None)]
+    for d in doc["objects"].values():
+        d.update(fixed={}, msl_rows=0)
+    return doc
+
+
+def test_a_file_that_says_nothing_of_the_models_builds_as_a_pack_without_one(
+        patch, tmp_path, bare, capsys):
+    """HECA: three runway strips and no model at a height; two thirds of its
+    buildings' feet stood more than 1 m off the ground, as none was seated."""
+    w = build(tmp_path, patch, doc=_silent())
+    assert "states no model at a height" in capsys.readouterr().out
+    assert w.airport.authored_ground is None and w.airport.dsf_objects
+
+    def body(x):
+        g, d = _graded(x)
+        return g, d["faces"], d["breaklines"]
+    assert body(w) == body(bare)
+
+
+@pytest.mark.parametrize("says", ["nothing", "a fixed row", "a row at a height",
+                                  "a height over ground", "an outline", "no outline key",
+                                  "a wall", "a pad of no height"])
+def test_one_statement_about_the_models_makes_it_a_file(tmp_path, says):
+    from auto_patch_v2.model.frame import Frame
+    doc = _silent()
+    row = next(iter(doc["objects"].values()))
+    if says == "a fixed row":
+        row["fixed"] = {"1": [[0, 0]]}
+    elif says == "a row at a height":
+        row["msl_rows"] = 1
+    elif says == "a height over ground":
+        row["stated_over_ground"] = {"0": 1.0}
+    elif says == "an outline":                  # (his floor under it is kept)
+        ring = [c[:2] for c in doc["features"][0]["geometry"]["coordinates"][0]]
+        doc["model_outlines"] = [{"tile": str(DSF), "rows": [0], "outline": [ring]}]
+    elif says == "no outline key":
+        del doc["model_outlines"]
+    elif says == "a wall":
+        doc["features"] += [f for f in document()["features"] if f["properties"]["kind"] == "wall"]
+    elif says == "a pad of no height":
+        pad = copy.deepcopy(next(f for f in doc["features"] if f["properties"]["kind"] == "pad"))
+        pad["properties"]["z"] = None
+        doc["features"].append(pad)
+    root = str(pack(tmp_path, doc))
+    to_xy = Frame(ICAO, (10.0, 20.0), 11).transformers()[0]
+    is_file = says != "nothing"
+    assert bool(AG.digest(root)) == is_file == (AG.read(root, to_xy) is not None)
+    assert bool(AG.refused(ICAO, root)) != is_file
 
 
 def test_an_older_file_builds_as_a_pack_without_one(patch, tmp_path, bare, capsys):

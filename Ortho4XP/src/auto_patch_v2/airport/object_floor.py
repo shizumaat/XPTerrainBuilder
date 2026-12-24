@@ -670,8 +670,7 @@ def _frame_mates(mates, covers, foot, cache: _obj8.ResourceCache, ob) -> list:
     shares the pack's datum -- read on the placed faces, not the authored
     box (a shared-datum object's box spans kilometres).  A mate with no
     solid is read by its box (``walled_pit._in_pit`` at share 0)."""
-    tk = float(ob.wall_face_max_thickness_m)
-    near = foot.buffer(tk)
+    near = foot.buffer(float(ob.wall_face_max_thickness_m))
     shapely.prepare(near)
     out = []
     for p in mates:
@@ -679,7 +678,7 @@ def _frame_mates(mates, covers, foot, cache: _obj8.ResourceCache, ob) -> list:
             continue
         g = cache.geometry(p.resolved)
         if g is None or not len(g.solid):
-            touch = _in_pit(p, foot, cache, tk, 0.0)
+            touch = _in_pit(p, near, cache, 0.0)
         else:
             F = _placed_all(p, g, 0.0)
             pl = shapely.polygons(F[:, :, :2])

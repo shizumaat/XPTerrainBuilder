@@ -361,9 +361,10 @@ def portal_frame_records(records: _t.Sequence[_t.Mapping[str, _t.Any]], objects:
         foot = (footprints or {}).get(str(r.get("id")))
         if o is None or foot is None or foot.is_empty or cache is None:
             continue
+        wide = foot.buffer(reach_m)
         for q in objects:
             if str(q.id) in seated or not _co_placed(o, q, tol_m) \
-                    or not q.resolved or not _in_pit(q, foot, cache, reach_m):
+                    or not q.resolved or not _in_pit(q, wide, cache):
                 continue
             seated.add(str(q.id))
             out.append({"id": str(q.id), "resource": q.path, "datum": "portal",

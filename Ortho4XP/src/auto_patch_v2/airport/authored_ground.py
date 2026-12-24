@@ -107,11 +107,36 @@ def _is_schema(doc) -> bool:
     return isinstance(doc, dict) and doc.get("schema") == SCHEMA
 
 
+def _says_nothing(doc: _t.Mapping) -> bool:
+    """Does the file say nothing of how the pack's models stand: it names none
+    at a height (``model_outlines`` there and empty) and no row of its DSFs at
+    one, and all it draws is ground at heights, which is kept at such models
+    alone (:func:`at_standing_objects`).  Such a pack is one without a file,
+    for every reader: its models get their heights from our ground (owner
+    RULINGS 2026-12-22g).  MEASURED HECA: three runway strips, and buildings
+    drawn flat up to 2.3 km long over 20 m of relief, two thirds of their feet
+    more than 1 m off the ground."""
+    return doc.get("model_outlines") == [] and not any(
+        d.get(k) for d in (doc.get("objects") or {}).values()
+        for k in ("fixed", "msl_rows", "stated_over_ground")) and all(
+        f["properties"]["kind"] == "floor" or (
+            f["properties"]["kind"] == "pad" and f["properties"].get("z") is not None)
+        for f in doc["features"])
+
+
+def _stated(pack_root: str | None) -> tuple[bytes, _t.Any]:
+    """``(bytes, document)`` of the pack's file; ``(b"", None)`` without one of
+    this schema that says how its models stand."""
+    path = path_in(pack_root)
+    raw, doc = _document(path) if path else (b"", None)
+    return (raw, doc) if _is_schema(doc) and not _says_nothing(doc) else (b"", None)
+
+
 def digest(pack_root: str | None) -> str:
-    """The sha256 of the pack's file (16 hex), ``""`` without one of this
-    schema: the patch freshness stamp's witness that the file changed."""
-    raw, doc = _document(path_in(pack_root)) if path_in(pack_root) else (b"", None)
-    return hashlib.sha256(raw).hexdigest()[:16] if _is_schema(doc) else ""
+    """The sha256 of the pack's file (16 hex), ``""`` without one that is read
+    (:func:`_stated`): the patch freshness stamp's witness that the file changed."""
+    raw, doc = _stated(pack_root)
+    return hashlib.sha256(raw).hexdigest()[:16] if doc is not None else ""
 
 
 def taxi_size_sources(pack_root: str | None) -> dict[frozenset, str] | None:
@@ -145,14 +170,17 @@ def recorded_shift(folder: str, icao: str) -> str:
 
 
 def refused(icao: str, pack_root: str | None) -> str:
-    """The log line of a pack whose file is of another schema (``""``: no
-    file, or one this reader takes)."""
+    """The log line of a pack whose file is of another schema or says nothing of
+    its models (``""``: no file, or one this reader takes)."""
     path = path_in(pack_root)
     if not path:
         return ""
     doc = _document(path)[1]
     if _is_schema(doc):
-        return ""
+        return "" if not _says_nothing(doc) else (
+            f"[authored-ground] {icao}: {FILENAME} states no model at a height and only ground "
+            f"({len(doc['features'])} shape(s)): built as a pack without it, its objects read "
+            f"and seated on our ground")
     got = doc.get("schema") if isinstance(doc, dict) else "unreadable"
     return (f"[authored-ground] {icao}: {FILENAME} is {got!r}, not {SCHEMA!r}: built as a pack "
             f"without it; export the pack again with the current converter")
@@ -161,13 +189,13 @@ def refused(icao: str, pack_root: str | None) -> str:
 def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, float]]
          ) -> Ground | None:
     """The pack's authored ground in the frame of ``to_xy(lon, lat)``, or
-    ``None`` without a file of this schema.  Raises
+    ``None`` without a file that is read (:func:`_stated`).  Raises
     :class:`AuthoredGroundError` where two airside contact points of one
     structure state two heights at one place."""
-    path = path_in(pack_root)
-    raw, doc = _document(path) if path else (b"", None)
-    if not _is_schema(doc):
+    raw, doc = _stated(pack_root)
+    if doc is None:
         return None
+    path = path_in(pack_root)
     try:
         shapes = tuple(_shape(f, i, to_xy) for i, f in enumerate(doc["features"]))
         objects = {str(name): DsfRows(

@@ -421,8 +421,9 @@ def _frame(o: _obj8.PlacedObject, objects: _t.Sequence[_obj8.PlacedObject],
     group = [o]
     if foot is not None and not foot.is_empty:
         tol, reach = float(ob.cover_placement_tol_m), float(ob.bore_end_tolerance_m)
+        wide = foot.buffer(reach)
         group += [q for q in objects if q.resolved and _co_placed(o, q, tol)
-                  and _in_pit(q, foot, cache, reach)]
+                  and _in_pit(q, wide, cache)]
     vs, ts, k = [], [], 0
     for q in group:
         g = cache.geometry(q.resolved) if q.resolved else None

@@ -119,7 +119,7 @@ def _frame(o, foot, objects: _t.Sequence, seen: _t.AbstractSet[str], cache, law)
         for k, (q, t) in list(mates.items()):
             if not len(t):
                 # no solid (a lights-only row): where its lights stand
-                if _in_pit(q, plan, cache, 0.0):
+                if _in_pit(q, plan, cache):
                     led.append(q)
                     del mates[k]
                 continue

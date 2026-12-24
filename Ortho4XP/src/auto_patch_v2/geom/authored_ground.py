@@ -82,7 +82,7 @@ def on_triangles(faces: np.ndarray, xy, tree: "shapely.STRtree | None" = None) -
     return z[:, 0] + lam[:, 0] * (z[:, 1] - z[:, 0]) + lam[:, 1] * (z[:, 2] - z[:, 0])
 
 
-def _outward(line, low: str) -> np.ndarray:
+def outward(line, low: str) -> np.ndarray:
     """The level unit vector from a bridge's end ``line`` away from the deck,
     which lies on its ``low`` side."""
     a, b = np.array(line[0], float), np.array(line[-1], float)
@@ -498,7 +498,8 @@ class Ground:
     roads: frozenset = frozenset()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()
-    #: the ends of the bridges he drew as models that a taxiway runs over: a line
+    #: the ends of the bridges he drew as models that a taxiway runs over, or a
+    #: road alone (:attr:`Shape.meets` ``road``): a line
     #: each at the deck's height, the deck on its ``low`` side
     #: (``airport/authored_ground.bridged``)
     bridge_ends: tuple[Shape, ...] = ()
@@ -768,7 +769,7 @@ class Ground:
             s.cls in _ROAD_CLASSES and not any(
                 (s.structure, s.cls) == (q.structure, q.cls) and
                 s.polygon.dwithin(q.polygon, NEAR_M) and (edge is None or abs(
-                    _outward(e.pts, "left") @ _outward(edge, "left")) > SQUARE)
+                    outward(e.pts, "left") @ outward(edge, "left")) > SQUARE)
                 for e, q, *_z in self.at_ends))
 
     @_ft.cached_property
@@ -781,10 +782,10 @@ class Ground:
     @_ft.cached_property
     def at_ends(self) -> list[tuple]:
         """``(bridge end, his ground along most of it just outside, the deck's
-        height there, his)`` (contract C4)."""
+        height there, his)`` (contract C4), of those a taxiway runs over."""
         out = []
-        for e in self.bridge_ends:
-            xy = np.array(e.pts) + 2.0 * NEAR_M * _outward(e.pts, e.low)
+        for e in (q for q in self.bridge_ends if q.meets != "road"):
+            xy = np.array(e.pts) + 2.0 * NEAR_M * outward(e.pts, e.low)
             for s in self.ground():
                 on = shapely.contains_xy(s.polygon, *xy.T) if s.n not in self.added else np.zeros(1)
                 if on.mean() > 0.5:
@@ -891,7 +892,7 @@ def _ends_terrain(ends: _t.Sequence, dem, cap: float) -> tuple[float, float]:
     span = float(hypot_array(*(mid[:, None] - mid).T).max())
     far = np.arange(0.0, span + _END_STEP_M, _END_STEP_M)
     return _middle(np.array([np.nanmax([np.nanmedian(dem.z_many(*(
-        np.array(e.pts) + d * _outward(e.pts, e.low)).T)) - cap * d for d in far]) - np.mean(e.z)
+        np.array(e.pts) + d * outward(e.pts, e.low)).T)) - cap * d for d in far]) - np.mean(e.z)
         for e in ends]))
 
 

@@ -27,9 +27,8 @@ from shapely.ops import unary_union
 from ..airport.road_ways import ribbon_half_width_m, road_ways
 from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
-from ..geom.authored_ground import Shape
+from ..geom.authored_ground import SQUARE, Shape, outward
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
-from ..geom.rotated_rect import rotated_rectangle
 from ..law import Law
 from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
@@ -74,15 +73,20 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     return walls
 
 
-def _pads_ended(g, notes: list[str]):
+def _pads_ended(g, notes: list[str], level: float, thick: float):
     """``g`` with its pads of ours ended at the walls that hold ground: a pad
     stays on the side of a wall whose level is the nearer to its own, the lower
     one going on under the wall to its upper face (the step is in the wall,
     never in front of it).  And at a road the pack draws lower than the pad
     (``Ground.limits``): the model stands over the road, not on the ground there
     (MEASURED KPHX 33.434818,-112.001239: 1.9-2.4 m of ground on the road under
-    a pier)."""
+    a pier).  The end of a bridge of its structure more than ``level`` over it holds
+    ground too, ``thick`` wide, behind it and between it and the next: what stands
+    there is a foot of the bridge, no floor (MEASURED KPHX 33.436260,-111.991679: a
+    pad 1.5 m wide, 6 m down beside the road)."""
     limits, walls, buried = g.limits(), g.retaining, 0.0
+    ends = {k: [e for e in g.bridge_ends if e.structure == k] for k in {
+        e.structure for e in g.bridge_ends}}
     over = shapely.STRtree([q.polygon for q in limits])
     n, out, added = max(s.n for s in g.shapes), [], set(g.added)
     for s in g.shapes:
@@ -102,6 +106,9 @@ def _pads_ended(g, notes: list[str]):
             off.append(w.upper)
             if 2.0 * w.lower_face.intersection(here).length > w.lower_face.length:
                 under.append(w.poly)
+        over_it = [e for e in ends.get(s.structure, ()) if min(e.z) - z > level]
+        off += [_below(e, *q) for e in over_it for q in ((thick,), (-_LAP_M, thick))]
+        off.append(_between(over_it, thick))
         cut = unary_union(under).difference(unary_union(off))
         if cut.symmetric_difference(s.polygon).area < 1e-6:
             out.append(s)
@@ -181,14 +188,15 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     if g.stood:
         g = _dc.replace(g, retaining=_at_walls(g, airport, cells, law, level, notes))
-    g = _pads_ended(g, notes)
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    g = _pads_ended(g, notes, level, thick)
     g = _dc.replace(g, roads=_on_roads(
         g, [ln for ln, _half in low_roads(airport, law)], airport.dem, storey_m(law), level))
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     was = g.added
-    g = _abutments(g, unary_union([p for r, p in polys if r not in ROAD_ROLES]), law, notes)
-    runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
+    g = _abutments(g, unary_union([p for r, p in polys if r not in ROAD_ROLES]), roads, law, notes)
+    runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     # his ramps and roads run on over the apron: there the pavement is ours,
     # but at his standing objects (owner RULINGS 2026-12-21d) and in a cut of his,
     # which goes down through it (MEASURED KPHX 33.436280,-111.998000: the apron
@@ -196,7 +204,6 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     plan = unary_union([s.polygon for s in g.ground() if s.n not in g.added])
     near = unary_union([*g.outlines, *(s.line for s in g.bridge_ends)]).buffer(
         float(law.tables.structures.building_pad.author_object_pad_m), quad_segs=4)
-    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     # (a strip of the apron's drawing past his walls is his ground: MEASURED KPHX
     # 33.434829,-111.992797, a bank 1.9 m under the pavement laid over it)
     paved = unary_union(aircraft_pavement(
@@ -209,12 +216,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     # (off his standing objects the pavement is ours to its edge: his ramp
     # there takes its height, never the other way)
-    # (nor is what lies under the end of a bridge: the taxiway is on the deck;
-    # nor does a pad of ours down there hold what meets the face at the end, or
-    # runs from one end to the next)
+    # (nor is what lies under the end of a bridge: the taxiway is on the deck)
     under = [_below(e, _LAP_M, thick) for e in g.bridge_ends]
-    free = unary_union([_between(g.bridge_ends, thick), *(
-        s.polygon.buffer(_SAME_M) for s in g.shapes if s.n in g.added - was)])
     # (a pad of ours under his models has its edge where our reading ends it, past
     # his objects: there it meets the pavement)
     open_ = paved.difference(unary_union([own, runway, *under]))
@@ -247,8 +250,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
                 continue
             for ln in line_parts(shapely.line_merge(unary_union(line_parts(
                     shapely.MultiPolygon(polygon_parts_with_area(g.own(s))).boundary
-                    .intersection(beside)
-                    .difference(free if s.n in was else shapely.Point()))))):
+                    .intersection(beside))))):
                 if ln.length > 2.0 * _SAME_M:
                     xy = shapely.get_coordinates(ln.segmentize(step))
                     n += 1
@@ -269,15 +271,16 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
 
 
 def _between(ends, off: float):
-    """The gaps between bridges that end side by side: along the
-    line from one end to the next, and ``off`` past the corners."""
+    """The gaps between bridges that end side by side, facing alike: along the
+    line from one end to the next, and ``off`` past the corners, behind the line of
+    either end alone (beside a deck the ground is at its feet)."""
     out = []
     for a, b in itertools.combinations(ends, 2):
         way = shapely.shortest_line(a.line, b.line)
-        whole = shapely.LineString([p for e in (a, b) for p in shapely.get_coordinates(e.line)])
-        if way.length < 2.0 * _LAP_M and (
-                rotated_rectangle(whole).buffer(-0.5 * off).is_empty):
-            out += [way.buffer(off, cap_style="square"), way.buffer(_LAP_M, cap_style="flat")]
+        if way.length < 2.0 * _LAP_M and outward(a.pts, a.low) @ outward(b.pts, b.low) > SQUARE:
+            behind = unary_union([_below(e, -_LAP_M, way.length + off) for e in (a, b)])
+            out += [way.buffer(off, cap_style="square").intersection(behind),
+                    way.buffer(_LAP_M, cap_style="flat").intersection(behind)]
     return unary_union(out)
 
 
@@ -289,31 +292,30 @@ def _below(end: Shape, width: float, beside: float = 0.0):
         width if end.low == "left" else -width, single_sided=True, join_style="mitre")
 
 
-def _abutments(g, paving, law: Law, notes: list[str]):
+def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
     """``g`` with the ground his bridges end on (:attr:`Ground.bridge_ends`;
     contract C4): along each end a face at the deck's height that falls away
     under the deck, so our pavement meets the deck there as it meets any ground
-    of his.  It takes what of ``paving`` runs on under the deck over no pad of ours
-    (the face at the end keeps that one's level behind it), and outside it
-    a gap to the pavement no wider than the object pad and what a pad of ours
-    under his models takes of the pavement past the end.  His own ground there
-    stays (its height against the deck's is noted)."""
+    of his: the ``aircraft`` pavement, or the ``roads`` where a road alone runs over.
+    It takes what of it runs on under the deck over no pad of ours (the face at the
+    end keeps that one's level behind it), and outside it a gap to the pavement no
+    wider than the object pad.  His own ground there stays (its height against the
+    deck's is noted)."""
     deep = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     fall = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     reach = float(law.tables.structures.building_pad.author_object_pad_m)
-    paving = areal_part(paving)
+    kinds = {"road": areal_part(roads), "": areal_part(aircraft)}
     his = unary_union([s.polygon for s in g.ground() if s.n not in g.added])
     ours = unary_union([s.polygon for s in g.ground() if s.n in g.added])
     n, new = max([s.n for s in (*g.shapes, *g.bridge_ends)], default=-1), []
     for e in g.bridge_ends:
-        face, out = _below(e, deep), _below(e, -reach)
+        face, out, paving = _below(e, deep), _below(e, -reach), kinds[e.meets]
         over = paving.intersection(_below(e, _LAP_M)).difference(ours)
         inside = unary_union([face, *(
             q for q in polygon_parts_with_area(over) if q.dwithin(face, _SAME_M))])
         gap = unary_union([face, paving.intersection(e.line.buffer(2.0 * reach))])
         gap = gap.buffer(0.5 * reach, join_style="mitre").buffer(-0.5 * reach, join_style="mitre")
-        gap = unary_union([areal_part(gap.intersection(out)).difference(paving),
-                           areal_part(ours.intersection(paving)).intersection(_below(e, -_LAP_M))])
+        gap = areal_part(gap.intersection(out)).difference(paving)
         for plan, drop in ((inside, fall), (gap, 0.0)):
             plan = areal_part(plan)
             plain = plan.buffer(-_SAME_M, join_style="mitre").buffer(_SAME_M, join_style="mitre")

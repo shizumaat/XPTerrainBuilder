@@ -3433,7 +3433,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             try:
                 from auto_patch_v2.constraints.deck_floor_follow import floor_follow_rewrite
                 cs2, _s2 = floor_follow_rewrite(pm, cs2, lv1, prob.get("stage1"), law,
-                                                getattr(airport, "road_bridges", ()) or ())
+                                                getattr(airport, "road_bridges", ()) or (),
+                                                airport.dem)
                 rep2.update(_s2.stage_two(rep2))
                 print(f"[{icao}] generated decks take the no-bridge airside (RULINGS "
                       f"2026-11-19s): {_s2.report}")
@@ -3548,7 +3549,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         import copy
 
         import replay_null as _null
-        _null_in = {"pm": pm, "cs": cs, "stage1": copy.deepcopy(prob.get("stage1"))}
+        _null_in = {"pm": pm, "cs": cs, "airport": airport,
+                    "stage1": copy.deepcopy(prob.get("stage1"))}
         with _null.PassTrace() as _null_trace:
             sol, rep = solve_design(pm, cs, law, Options(verbose=verbose), size_out=size,
                                     method=method, strips=strips, **_kw)
@@ -3912,7 +3914,9 @@ def _null_twin(_null, held: dict, trace, sol, rep, law, strips, n: int, method: 
         def _s2(lv, cs_x=cs_x):
             from auto_patch_v2.constraints.deck_floor_follow import floor_follow_rewrite
             cs2, rep2 = reach_seed_rewrite(pm, law, cs_x, lv)
-            cs2, _s2 = floor_follow_rewrite(pm, cs2, lv, s1, law)
+            cs2, _s2 = floor_follow_rewrite(
+                pm, cs2, lv, s1, law, getattr(held["airport"], "road_bridges", ()) or (),
+                held["airport"].dem)
             rep2.update(_s2.stage_two(rep2))
             return cs2, rep2
         kw["stage2_rewrite"] = _s2

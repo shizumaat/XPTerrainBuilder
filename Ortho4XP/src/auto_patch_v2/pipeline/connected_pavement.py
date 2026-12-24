@@ -39,6 +39,7 @@ from ..constraints.free_pads import (free_groups, served_levels, touched_groups,
                                      unserved_pads, weld_groups)
 from ..constraints.gap_follow import (BehindStep, connected_pavement, contact_rows,
                                       reach_m)
+from ..constraints.group_seat import GEN as SEAT_GEN
 from ..constraints.object_floor import GEN as AUTHORED_GEN
 from ..constraints.pad_frontage_gs import GEN_GS
 from ..constraints.pad_road_reach import (pad_grade_release, pad_road_reach,
@@ -51,7 +52,7 @@ from ..law.tables import design, is_rigid_role, standing_levels, storey_m
 from ..model.constraints import ConstraintSet, Diff, Linear
 from ..model.deck_ends import way_of_ref
 from ..model.level_pads import level_pads, pad_seed_id
-from ..model.planar import face_vertex_set, is_gap_ref, pad_block
+from ..model.planar import face_vertex_set, is_gap_ref, is_sheet_ref, pad_block
 from ..model.structures import BRIDGE_GEN
 from ..planar.basins import WALL_ROLE
 from ..planar.grade_separation import graded_ways
@@ -78,6 +79,15 @@ def _pad_levels(pm, law: Law, levels: _t.Mapping[int, float]) -> dict[int, float
     return {v: float(p.level) + delta[pad_seed_id(p.block)]
             for p in level_pads(pm) if not seen[pad_seed_id(p.block)]["unread"]
             for q in p.faces for v in face_vertex_set(pm, pm.faces[q])}
+
+
+def _sheet_levels(pm, cs: ConstraintSet) -> dict[int, float]:
+    """``vertex -> level`` of every ground sheet a seated group draws
+    (``constraints/sheet_pins``: pinned with its group's seat)."""
+    on = {v for f in pm.faces.values() if is_sheet_ref(f.ref) for v in face_vertex_set(pm, f)}
+    return {v: float(r.hi) for r in cs.linears
+            if on and r.source.generator == SEAT_GEN and len(r.terms) == 1
+            for v, c in r.terms if c > 0.0 and v in on}
 
 
 def _entering(pm, touch) -> _t.Callable[[_t.Any, str], bool]:
@@ -215,7 +225,7 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     touch = road_touch(pm, law, airport, reach_m(law, pad=True))
     enters = _entering(pm, touch)
     # (his own levels, pinned: the roads climb away from them too)
-    fixed = {**_pad_levels(pm, law, levels), **{v: z for v, (_k, z) in standing_levels(
+    fixed = {**_pad_levels(pm, law, levels), **_sheet_levels(pm, cs), **{v: z for v, (_k, z) in standing_levels(
         law, (p for p in (*cs.pins, *cs.bands)
               if p.source.generator in (AUTHORED_GEN, BRIDGE_GEN)), levels,
         lambda v: pm.vertices[v].dem_z).items()}}

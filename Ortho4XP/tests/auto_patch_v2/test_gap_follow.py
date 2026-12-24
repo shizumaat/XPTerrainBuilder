@@ -244,3 +244,19 @@ def test_nothing_follows_a_ring_across_a_wall():
     assert near()["r"][:2] == (3.0, 5.0)
     assert near(shapely.box(0.0, 1.0, 10.0, 1.5)) == {}
     assert "r" in near(shapely.box(6.0, 1.0, 10.0, 1.5))        # past its end
+
+
+def test_a_road_and_the_lot_beside_a_groups_ground_sheet_meet_it():
+    """RULINGS 2026-12-09l Q1: the ground and the service roads rise to the
+    sheet a seated group draws; an unpinned one holds nothing, and a collar
+    (another bank) never does."""
+    coords = COORDS[:4] + [(12.6, 0.0), (40.0, 0.0), (40.0, 40.0), (12.6, 40.0)]
+    sheet = ("building", "building1/p2#sheet", (0, 1, 2, 3))
+    fixed = dict.fromkeys(range(4), 90.0)
+    road = ("service_road", "small_roads:-4", (4, 5, 6, 7))
+    _r, rep, one = _rows(_pm(coords, [sheet, road]), fixed, _none)
+    assert sorted(one) == [4, 7] and {h[1] for h in rep["holds"]} == {90.0}
+    assert one[4][0].lo < 90.0 < one[4][0].hi
+    assert _rows(_pm(coords, [sheet, road]), {})[0] == []
+    collar = ("building", "building1#collar", (0, 1, 2, 3))
+    assert _rows(_pm(coords, [collar, road]), fixed)[2] == {}

@@ -74,6 +74,26 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     return walls
 
 
+def _pads_on(g, plans: dict):
+    """``g`` with its pads of ours on their new ``plans`` (by number), each part of
+    one on a road level (:attr:`Ground.roads`) on it still."""
+    n, out, parts = max(s.n for s in g.shapes), [], {}
+    for s in g.shapes:
+        if s.n not in plans or plans[s.n].symmetric_difference(s.polygon).area < 1e-6:
+            out.append(s)
+            continue
+        parts[s.n] = []
+        for k, q in enumerate(hole_free_parts(plans[s.n], 1.0)):
+            n += bool(k)
+            xy = shapely.get_coordinates(q.exterior)[:-1]
+            out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
+                                   z=tuple(s.at(xy).tolist())))
+            parts[s.n].append(out[-1].n)
+    return _dc.replace(g, shapes=tuple(out), **{
+        a: frozenset(m for k in getattr(g, a) for m in parts.get(k, (k,)))
+        for a in ("added", "roads")})
+
+
 def _pads_ended(g, notes: list[str]):
     """``g`` with its pads of ours ended at the walls that hold ground: a pad
     stays on the side of a wall whose level is the nearer to its own, the lower
@@ -84,10 +104,9 @@ def _pads_ended(g, notes: list[str]):
     a pier)."""
     limits, walls, buried = g.limits(), g.retaining, 0.0
     over = shapely.STRtree([q.polygon for q in limits])
-    n, out, added = max(s.n for s in g.shapes), [], set(g.added)
+    plans = {}
     for s in g.shapes:
         if s.n not in g.added or not s.z:
-            out.append(s)
             continue
         z, here = np.mean(s.z), s.polygon.buffer(_SAME_M)
         off = [limits[i].polygon for i in over.query(s.polygon, predicate="intersects").tolist()
@@ -102,21 +121,40 @@ def _pads_ended(g, notes: list[str]):
             off.append(w.upper)
             if 2.0 * w.lower_face.intersection(here).length > w.lower_face.length:
                 under.append(w.poly)
-        cut = unary_union(under).difference(unary_union(off))
-        if cut.symmetric_difference(s.polygon).area < 1e-6:
-            out.append(s)
-            continue
-        added.discard(s.n)
-        for k, q in enumerate(hole_free_parts(cut, 1.0)):
-            n += bool(k)
-            xy = shapely.get_coordinates(q.exterior)[:-1]
-            out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
-                                   z=tuple(s.at(xy).tolist())))
-            added.add(out[-1].n)
+        plans[s.n] = unary_union(under).difference(unary_union(off))
     if buried:
         notes.append(f"authored_pad_over_road: {buried:.0f} m2 of our pads left to the lower "
                      f"road the pack draws under the model")
-    return _dc.replace(g, shapes=tuple(out), added=frozenset(added))
+    return _pads_on(g, plans)
+
+
+def _feet_buried(g, airport, level: float, notes: list[str]):
+    """``g`` with its pads of ours off the foot of a wall (``Ground.feet``) that the
+    survey stands over by more than ``level`` all along, and their contacts there:
+    nothing is dug down to a foot, it is buried as in his file (MEASURED KPHX
+    33.436198,-111.991948: a slot 2.5 m deep along the end of a bridge).  One that
+    aircraft pavement ends at stays: the pavement keeps its edge."""
+    lies, off, tree = lies_over(airport, g), {}, shapely.STRtree(list(g.feet))
+    paved = unary_union([c.line for c in g.of("contact") if c.meets != "road"])
+    for s in g.ground():
+        if s.n not in g.added or s.structure not in lies:
+            continue
+        for q in (p for i in tree.query(s.polygon, predicate="intersects")
+                  for p in polygon_parts_with_area(g.feet[i].intersection(s.polygon), 1.0)):
+            xy = shapely.get_coordinates(q.exterior.segmentize(_LAP_M))
+            if np.min(airport.dem.z_many(*xy.T) - s.at(xy)) - lies[s.structure] > level and \
+                    not q.dwithin(paved, _SAME_M):
+                off.setdefault(s.n, []).append(q)
+    if not off:
+        return g
+    dug = unary_union([q for v in off.values() for q in v])
+    notes.append(f"authored_pad_wall_foot: {dug.area:.0f} m2 of our pads at the foot of walls "
+                 f"alone, under the survey, left to the ground")
+    g = _pads_on(g, {s.n: s.polygon.difference(unary_union(off[s.n]))
+                     for s in g.ground() if s.n in off})
+    dug = dug.buffer(_SAME_M)
+    return _dc.replace(g, shapes=tuple(
+        s for s in g.shapes if s.kind != "contact" or not s.line.within(dug)))
 
 
 def _on_roads(g, roads, dem, storey: float, level: float) -> frozenset:
@@ -257,7 +295,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     notes.append(f"author_ground_at_objects: {own.area:.0f} m2 of his ground; "
                  f"{far['airside']:.0f} m of contact with aircraft pavement, "
                  f"{far['road']:.0f} m with roads")
-    g = _dc.replace(g, shapes=(*g.shapes, *met))
+    g = _feet_buried(_dc.replace(g, shapes=(*g.shapes, *met)), airport, level, notes)
     if (street := _street_margins(g, airport, law, notes)).is_empty:
         return g
     on = street.buffer(_SAME_M)

@@ -61,8 +61,10 @@ class Area(_t.NamedTuple):
 
     #: the plan that stands on the level (floors and wall feet, filled)
     stands: _t.Any
-    #: the origins of its models
+    #: the origins of its models, and which of them have a height of their own
+    #: in the pack we write (a group's), so ask no ground at their origin
     origins: np.ndarray
+    hung: np.ndarray
     #: ``(height, plan)``: what our ground stays under
     over: tuple[tuple[float, _t.Any], ...]
     #: the height of the author's ground its faces at the level come within
@@ -95,6 +97,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed for r in p.rows})
     if not len(pts):
         return ()
+    hung = np.isfinite(held[:, 0])
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
     size = tuple(np.ceil((pts[:, :2].max(0) + 2.0 * CELL_M - lo) / CELL_M).astype(int) + 1)
     i, j = ((pts[:, :2] - lo) / CELL_M).astype(int).T
@@ -151,7 +154,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         there = mine[lab[i[mine], j[mine]] == k] if k <= n else mine[:0]
         foot = np.zeros(len(origins))
         np.minimum.at(foot, of[there], pts[there, 2])
-        out.append(Area(_plan(here, corner), origins[home == k], tuple(
+        out.append(Area(_plan(here, corner), origins[home == k], hung[home == k], tuple(
             (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at, sunk=-float(foot[home == k].max(initial=-np.inf))
             if len(there) else 0.0))
@@ -305,7 +308,7 @@ def _level(seam: tuple, mine: np.ndarray) -> tuple["float | None", int, tuple]:
              round(float(v.max()), 3)))
 
 
-def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
+def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, thick: float = 0.0) -> Ground:
     """``ground`` with one flat pad under each patch models stand on, and what
     our ground stays under as derived decks (:meth:`Ground.limits`).  A patch
     with a level is at it and moves with his structure; one with none, of
@@ -316,8 +319,9 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     or a structure: under a model that stands on no patch our ground only stays
     below it, at the survey under its origin (MEASURED x1: such pins put two
     levels 12.7 / 17.1 / 22.3 m apart on one place at KMRY / KPHX / KDFW).  An
-    origin off its pad is given a disc of it, never inside another pad.  Each
-    pad's record is :attr:`Ground.pads`."""
+    origin off its pad, of a model with no height of its own, is given a disc of
+    it, never inside another pad.  Each pad's record is :attr:`Ground.pads`; what
+    of one is no wider than a wall (``thick``) is in :attr:`Ground.feet`."""
     n = max((s.n for s in ground.shapes), default=-1)
     his, shaped = set(ground.moving()), [s for s in ground.ground() if s.z]
     level_of = shaped, shapely.STRtree([s.polygon for s in shaped])
@@ -328,6 +332,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     laid = level_pads = shapely.Polygon()
     new: list[Shape] = []
     pads: list[dict] = []
+    feet: list = []
     for k in [*keep, *sorted(set(range(len(areas))) - set(keep))]:
         a = areas[k]
         if not len(a.origins):
@@ -355,6 +360,12 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         if k in keep:
             plan, disc, inside = _discs(a, k, keep, plans, laid)
             laid = shapely.union(laid, disc)
+            # (read on the whole plan: a sliver another pad leaves of a floor is a floor's)
+            wide = (thick + CELL_M) / 2.0
+            base = a.stands.buffer(-wide, join_style="mitre").buffer(wide, join_style="mitre")
+            if a.level is not None:
+                feet.extend(polygon_parts_with_area(
+                    a.stands.difference(shapely.union(base, disc)), _SPECK_M2))
             if a.level is not None:                 # (the larger pad's edge, where two meet)
                 plan = shapely.difference(plan, level_pads)
                 level_pads = shapely.union(level_pads, plan)
@@ -375,16 +386,17 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                 add("deck", q, round(level + h, 3))
     _clashes(new, pads)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=tuple(pads),
-                       added=frozenset(s.n for s in new if s.kind == "pad" and s.z))
+                       added=frozenset(s.n for s in new if s.kind == "pad" and s.z),
+                       feet=tuple(feet))
 
 
 def _discs(a: Area, k: int, keep: list, plans, laid) -> tuple:
     """``(plan, discs, in another)``: area ``a``'s standing plan with a disc
-    round each origin off it, the discs, and per such origin whether it lies
-    in another pad -- the other plans of ``keep`` (``plans``), or a disc
+    round each origin off it that needs ground there, the discs, and per such
+    origin whether it lies in another pad -- the other plans of ``keep`` (``plans``), or a disc
     ``laid`` before (the larger plan's first) -- where it is given none
     (MEASURED x1 KPHX: three rows at one origin, three discs, 5.2 m apart)."""
-    off = a.origins[~shapely.contains_xy(a.stands, *a.origins.T)]
+    off = a.origins[~a.hung & ~shapely.contains_xy(a.stands, *a.origins.T)]
     disc = np.asarray(shapely.buffer(shapely.points(off), 1.5 * CELL_M), object)
     _hit, near = plans.query(disc, predicate="intersects")
     other = np.asarray(plans.geometries)[near[np.asarray(keep)[near] != k]]

@@ -1126,6 +1126,34 @@ def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     assert bool(notes) == (road < 10.0)
 
 
+@pytest.mark.parametrize("survey, shift, meets, east", [
+    (13.0, 0.0, "road", 40.0), (10.3, 0.0, "road", 60.0), (13.0, 3.0, "road", 60.0),
+    (13.0, 0.0, "airside", 60.0)])
+def test_no_ground_is_dug_to_the_foot_of_a_wall_under_the_survey(survey, shift, meets, east):
+    """KPHX 33.436198,-111.991948: a slot 2.5 m deep along the buried foot of a
+    bridge's end wall.  The base the wall runs from keeps its pad; so does a foot
+    at the survey, his heights read with the shift they will have, and one that
+    aircraft pavement ends at."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.planar.author_pads import _feet_buried
+    pad = Shape("pad", 1, 3, ((0.0, 0.0), (60.0, 0.0), (60.0, 2.0), (40.0, 2.0), (40.0, 30.0),
+                              (0.0, 30.0)), (10.0,) * 6)
+    edge = ((0.0, 0.0), (0.0, 10.0), (0.0, 20.0), (0.0, 30.0))          # (what says the shift)
+    met = [Shape("contact", 1, 4, edge, (10.0,) * 4, meets="airside"),
+           Shape("contact", 1, 5, ((45.0, 0.0), (55.0, 0.0)), (10.0,) * 2, meets=meets)]
+    g = Ground("", "", "", (pad, *met), {}, added=frozenset({3}), roads=frozenset({3}),
+               feet=(shapely.box(40.0, 0.0, 60.0, 2.0), shapely.box(18.0, -1.0, 20.0, 31.0)))
+    dem = N(z_many=lambda x, y: np.where(np.asarray(x) < 1.0, 10.0 + shift, survey))
+    notes = []
+    got = _feet_buried(g, N(dem=dem), 0.5, notes)
+    assert max(s.polygon.bounds[2] for s in got.ground()) == pytest.approx(east)
+    assert got.roads == got.added == {s.n for s in got.ground()}        # (parts of one, all)
+    assert len(got.added) == (2 if notes else 1)
+    assert (5 in {s.n for s in got.of("contact")}) == (east == 60.0)
+
+
 def test_walls_that_end_by_one_another_make_one_line():
     """KPHX: 0.5 m of a pad's edge between two walls kept a taxiway's vertex
     on the road level, and the taxiway came down 3 m."""

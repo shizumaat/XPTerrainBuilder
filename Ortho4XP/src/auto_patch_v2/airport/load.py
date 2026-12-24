@@ -866,7 +866,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         areas = _undersides.undersides_of(
             sel.root, texts, ground, to_xy,
             float(_pad.author_object_pad_m))
-        ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models,
+        ground = _authored.bridged(_undersides.with_pads(
+            ground, areas, dem,
+            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)), models,
                                    ways, law)
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),

@@ -209,6 +209,29 @@ def test_an_origin_off_its_plan_has_a_disc_never_in_another_pad(tmp_path):
     assert not shapely.Polygon(hall.pts).buffer(-0.01).contains(shapely.Point(80.0, -10.0))
 
 
+def test_a_model_with_a_height_of_its_own_asks_no_disc_at_its_origin(tmp_path):
+    """KPHX: 37 discs 3 m wide at the origins of models the pack we write puts
+    at their height, up to 7 m off the ground there."""
+    held = _held((90.0, 1), how="his ground")
+    g, got = areas(tmp_path, [("east", 0, 0, None)], held, east=[(10, 0, 50, 20, 8.0, "walls")])
+    pads = [s for s in with_pads(g, got, Dem()).shapes if s.kind == "pad"]
+    assert [round(shapely.Polygon(s.pts).bounds[0]) for s in pads] == [10]
+
+
+def test_the_foot_of_a_wall_alone_is_told_from_the_base_it_runs_from(tmp_path):
+    """KPHX 33.436198,-111.991948: a bridge's end walls, 1 m thick, run out of a
+    hall; the hall's plan is a base, so is a floor as narrow as a wall that a
+    larger pad's edge leaves, the wall's is a foot."""
+    g, got = areas(tmp_path, [("hall", 0, 0, None)], _held((90.0, 1), how="his ground"),
+                   hall=[*HALL, (40, 0, 90, 1, 8.0, "walls")])
+    flat = with_pads(g, got, Dem(), 2.0)
+    assert len([s for s in flat.shapes if s.kind == "pad"]) == 1
+    feet = shapely.union_all(list(flat.feet))
+    assert feet.bounds[0] == pytest.approx(41.0, abs=1.5) and feet.bounds[2] > 89.0
+    assert with_pads(g, areas(tmp_path, [("hall", 0, 0, None)], g, hall=HALL)[1], Dem(),
+                     2.0).feet == ()
+
+
 def test_the_pad_level_rows_count_a_planted_bad_ground():
     """(7) ``author_pad_level`` counts a shift of its own, two pads over one
     place, a level off his ground and a pad taken back; ``author_pad_off_survey``

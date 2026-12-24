@@ -209,6 +209,15 @@ def test_an_origin_off_its_plan_has_a_disc_never_in_another_pad(tmp_path):
     assert not shapely.Polygon(hall.pts).buffer(-0.01).contains(shapely.Point(80.0, -10.0))
 
 
+def test_a_model_with_a_height_of_its_own_asks_no_disc_at_its_origin(tmp_path):
+    """KPHX: 37 discs 3 m wide at the origins of models the pack we write puts
+    at their height, up to 7 m off the ground there."""
+    held = _held((90.0, 1), how="his ground")
+    g, got = areas(tmp_path, [("east", 0, 0, None)], held, east=[(10, 0, 50, 20, 8.0, "walls")])
+    pads = [s for s in with_pads(g, got, Dem()).shapes if s.kind == "pad"]
+    assert [round(shapely.Polygon(s.pts).bounds[0]) for s in pads] == [10]
+
+
 def test_the_pad_level_rows_count_a_planted_bad_ground():
     """(7) ``author_pad_level`` counts a shift of its own, two pads over one
     place, a level off his ground and a pad taken back; ``author_pad_off_survey``

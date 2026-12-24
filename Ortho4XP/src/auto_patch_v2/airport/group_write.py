@@ -676,7 +676,9 @@ def _with_mates(m: _t.Any, row: _t.Any, ctx: _Ctx) -> tuple[list[_Body], list]:
                 cover += e[((b[:, :2] <= around[2:]) & (b[:, 2:] >= around[:2])).all(1)].tolist()
             if not cover:
                 continue
-            area = shapely.buffer(shapely.geometrycollections(cover), reach)
+            # (on a grid far finer than the reach: without one the join of edges
+            # and faces crashed CYYZ, "two shells in EdgeRing list")
+            area = shapely.buffer(shapely.union_all(cover, grid_size=reach / 100.0), reach)
             got = float(shapely.length(shapely.intersection(edges, area)).sum())
             if got >= on:
                 best, on = body, max(got, np.nextafter(on, np.inf))

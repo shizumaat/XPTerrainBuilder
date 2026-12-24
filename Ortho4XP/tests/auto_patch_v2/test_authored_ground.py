@@ -1479,10 +1479,19 @@ def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):
     apron = shapely.Polygon([(0, 0), (60, 60), (60, 0)])
     road = _drawn(1, -8.0, 30.0, 4.0, 12.0, 90.0, lambda x, y: (x, y))
     monkeypatch.setattr(ofc, "aircraft_pavement", lambda *_a: ([apron], []))
-    floors, _drawn_plan, _new = ofc._under_roads(
-        SimpleNamespace(dem=Dem(), runways=(), osm_ways=()),
-        SimpleNamespace(limits=lambda: (road,), path="a/b"), shapely.Polygon(),
-        ([], [], shapely.Polygon()), law, 1.0, [], lambda x, y: (y, x))
+
+    def under(**lies):
+        monkeypatch.setattr(ofc, "lies_over", lambda *_a: {road.structure: lies.get("up", 0.0)})
+        return ofc._under_roads(
+            SimpleNamespace(dem=Dem(), runways=(), osm_ways=()),
+            SimpleNamespace(limits=lambda: (road,), path="a/b"), shapely.Polygon(),
+            ([], [], shapely.Polygon()), law, 1.0, [], lambda x, y: (y, x))[0]
+    floors = under()
+    # (its structure will stand 20 m higher, over the ground: KPHX 33.43634,-111.99140;
+    # but beside the apron, whose bank would lie over it: 33.43483,-112.00752)
+    beside = apron.buffer(float(law.tables.emit.design.bank_min_width_m) + 0.1)
+    high = shapely.union_all([f.footprint for f in under(up=20.0)])
+    assert 0.0 < high.area < 0.6 * floors[0].footprint.area and beside.contains(high)
     ids = law.tables.emit.identity
     assert len(floors) == 1 and floors[0].footprint.area > 50.0
     assert floors[0].footprint.distance(apron) >= (

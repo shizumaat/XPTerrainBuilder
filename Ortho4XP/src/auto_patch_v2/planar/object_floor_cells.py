@@ -323,20 +323,34 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     ground passes under his surface it is left alone (owner: the ground under a
     bridge is the real ground, cut where the deck needs it, never raised): only
     the part of a surface that meets the ground (``Shape.into_ground``) has a face,
-    its edge the line where the two meet.  MEASURED KPHX 33.432635,-111.978092:
-    a face under the whole of a bridge 7.5 m up, on the survey inside the
-    bridge's outline and 1.6 m over it a metre outside.  Aircraft pavement, a runway and
-    its strip are never cut nor lowered (counted); beside them and beside a
-    building pad, each locked at its own height, a band is left open: the wall."""
+    its edge the line where the two meet: the surface where it will stand, not where
+    he drew it (:func:`lies_over`, sure to ``shell_rim_ground_m``), but beside aircraft
+    pavement, which may lie over the survey, all that meets it as drawn.  MEASURED KPHX
+    33.432635,-111.978092: a face under the whole of a bridge 7.5 m up, on the survey
+    inside the bridge's outline and 1.6 m over it a metre outside; 33.43634,-111.99140,
+    a ramp drawn 2 m lower than it stands: a face 4 m under it, a pit beside its wall;
+    33.43497,-112.00620: scraps of 6 m2 in a bank under a track; 33.43483,-112.00752:
+    with none under a ramp beside a taxiway, the taxiway's bank lay 1.3 m over it.
+    Aircraft pavement, a runway and its strip are never cut nor lowered (counted);
+    beside them and beside a building pad, each locked at its own height, a band is
+    left open: the wall."""
     cells, polys, runway = standing
-    limits = [(s, q) for s in g.limits()
-              if (q := areal_part(s.into_ground(airport.dem))).area > 0.0]
-    if not limits:
+    if not (drawn_roads := g.limits()):
         return [], shapely.Polygon(), []
     taken = areal_part(taken)               # (an overlay may leave a line in it)
-    drawn = fixed_difference(unary_union([q for _s, q in limits]), taken)
     airside = unary_union([runway, *aircraft_pavement(airport, cells, law, taken)[0], *(
         b for r in airport.runways if (b := strip_band(r, law)) is not None)])
+    beside = airside.buffer(float(law.tables.emit.design.bank_min_width_m))
+    lies = lies_over(airport, g, law)
+    near = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+
+    def meets(s):
+        """The part of ``s`` that meets the ground."""
+        q = s.into_ground(airport.dem)
+        return q if s.structure not in lies else q.intersection(beside).union(
+            s.into_ground(airport.dem, near - lies[s.structure]))
+    limits = [(s, q) for s in drawn_roads if (q := areal_part(meets(s))).area > 0.0]
+    drawn = fixed_difference(unary_union([q for _s, q in limits]), taken)
     if (lost := drawn.intersection(airside)).area > 0.0:
         notes.append(f"authored_road_under_airside: {lost.area:.0f} m2 of the roads the pack "
                      f"draws at {_ll(to_ll, lost)}: aircraft pavement and strips keep their law")

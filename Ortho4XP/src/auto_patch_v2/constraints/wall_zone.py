@@ -150,6 +150,8 @@ def standing_on(lines: _t.Sequence[RetainingLine], planar,
     ``KBIL_Wall_A8``: the apron solved 0.7 m under its footing."""
     from shapely.geometry import LineString, Point
     from shapely.strtree import STRtree
+    if not levels or all(w.footing_m is None for w in lines):
+        return list(lines)
     ends = [(e.a, e.b) for e in planar.edges.values() if e.a in levels and e.b in levels]
     segs = [LineString([planar.vertices[v].xy for v in ab]) for ab in ends]
     tree = STRtree(segs)
@@ -167,7 +169,7 @@ def standing_on(lines: _t.Sequence[RetainingLine], planar,
     out = []
     for w in lines:
         tops = [z for _s, z in w.top_profile or () if z is not None]
-        feet = ground(w.lower_face) if tops and segs and w.lower_face is not None \
+        feet = ground(w.lower_face) if tops and w.lower_face is not None \
             and w.footing_m is not None else []
         over = max(tops) - w.footing_m - min(feet) if feet else 0.0
         out.append(w if over <= 0.0 else w._replace(top_profile=tuple(

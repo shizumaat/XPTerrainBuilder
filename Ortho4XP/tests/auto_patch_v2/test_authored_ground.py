@@ -1324,14 +1324,16 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     assert got.pm.authored_shift == pytest.approx(world.pm.authored_shift)
 
 
-@pytest.mark.parametrize("layer, rise, want", [
-    (None, 5.0, 25.0), ("1", 5.0, 0.0), (None, 0.1, 0.0), (None, -5.0, 25.0)])
-def test_his_higher_level_gives_way_along_a_road(layer, rise, want):
+@pytest.mark.parametrize("layer, rise, want, ends", [
+    (None, 5.0, 25.0, None), ("1", 5.0, 0.0, None), (None, 0.1, 0.0, None),
+    (None, -5.0, 25.0, None), (None, 5.0, 25.0, 108.0), (None, -5.0, 25.0, 91.0)])
+def test_his_higher_level_gives_way_along_a_road(layer, rise, want, ends):
     """docs/SEATING-CONTRACT.md, no step along a road (KPHX Terminal 4: 5.8 m
     between his two levels, 0.2 m apart on one road): the higher level is cut
     along the road as far as it needs to climb at its steepest grade, with a
     wall band on either side; a road mapped above the ground cuts nothing, and
-    levels a road can join stay whole."""
+    levels a road can join stay whole.  Where the mapped way ends on the way up, the cut
+    runs on along the next (KDFW: 4 m in 8)."""
     from types import SimpleNamespace
 
     from auto_patch_v2.geom.authored_ground import Shape
@@ -1343,10 +1345,12 @@ def test_his_higher_level_gives_way_along_a_road(layer, rise, want):
         return Shape("floor", 0, n, ((x0, -40.0), (x1, -40.0), (x1, 40.0), (x0, 40.0)), (z,) * 4)
     plans = [(s, 0, s.polygon) for s in (floor(1, 0.0, 99.0, 95.0), floor(2, 100.0, 200.0,
                                                                          95.0 + rise))]
-    way = SimpleNamespace(id=-1, points=((-20.0, 0.0), (220.0, 0.0)),
-                          tags={"highway": "service", **({"layer": layer} if layer else {})})
+    stops = (-20.0, *((ends,) if ends else ()), 220.0)
+    ways = tuple(SimpleNamespace(id=-1, points=((a, 0.0), (b, 0.0)), tags={
+        "highway": "service", **({"layer": layer} if layer else {})})
+        for a, b in zip(stops, stops[1:], strict=False))
     notes = []
-    got, road, sides = ofc._roads_through(SimpleNamespace(osm_ways=(way,)), plans, law, 0.5,
+    got, road, sides = ofc._roads_through(SimpleNamespace(osm_ways=ways), plans, law, 0.5,
                                           notes, lambda x, y: (y, x))
     high = 2 if rise > 0.0 else 1
     lost = {s.n: s.polygon.area for s, _k, _q in plans}

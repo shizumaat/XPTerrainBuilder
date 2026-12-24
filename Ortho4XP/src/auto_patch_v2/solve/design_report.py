@@ -825,6 +825,12 @@ class DesignReport:
                     f"the road-to-pavement plane, "
                     f"{bl.get('strip_low_dropped', 0)} high-side floors "
                     f"dropped on the low side; ")
+        up = rs.get("strip_to_road") or {}
+        if up.get("strip"):
+            out += (f"strip up to its road (23i): {up['strip']} taxiway strip vertices "
+                    f"rise to a higher road or lot across the stand-off (max slope "
+                    f"{up['max_bank_slope']:.3f}, {up['bank_over_slope']} at the bank slope "
+                    f"with a step left); ")
         for gid, g in sorted(((rs.get("agp_level") or {}).get("groups") or {}).items()):
             if "z_gov" not in g:          # a pad of record's block (12-11c)
                 out += (f"pad datum (12-11c) {gid}: delta {g.get('delta', 0.0):+.3f} m"

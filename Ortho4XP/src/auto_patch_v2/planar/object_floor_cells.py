@@ -635,7 +635,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     apron between his ramp and a pad 1.8 m over it had no legal height."""
     out: list[list] = [[] for _ in plans]
     paved, street = beside
-    held = unary_union([paved, *(q for _s, _k, q in plans)])
+    held = areal_part(unary_union([paved, *(q for _s, _k, q in plans)]))
     if g.outlines is None or paved.is_empty and street.is_empty:
         return out
     kept = lies_over(airport, g)
@@ -679,8 +679,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         here = p.buffer(near + band)
         roads = [q for i in down.query(here) for q in shapely.get_parts(
             down.geometries[i].intersection(here)) if not q.intersects(p)]
-        return unary_union([street, areal_part(unary_union(
-            [*roads, street.intersection(here)]).buffer(near).difference(held))])
+        return unary_union([street, areal_part(fixed_difference(unary_union(
+            [*roads, street.intersection(here)]).buffer(near), held))])
     left = []       # (what of a face's edge with the pavement has no wall yet)
 
     def wall(i, run, dz):

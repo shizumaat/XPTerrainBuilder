@@ -4,8 +4,9 @@ M1; the v2 twin of ``check_grade._check_groundside_cutback``).
 ``planar/zones.zone_regions`` cuts every adjacent-ground band back
 ``zones.adjacent_ground.groundside_cutback_m`` (+ the snap margin) from
 groundside pavement, so a road and the zone beside it never share a
-vertex and "the gap terraces".  Nothing in the SOLVE prices that terrace:
-``constraints.groundside.groundside_ramps`` pairs APRON vertices only,
+vertex and "the gap terraces".  A taxiway's strip under the road beside it
+rises to it (``constraints/road_ramp.strip_to_road_rewrite``); no other row
+prices that terrace: ``constraints.groundside.groundside_ramps`` pairs APRON vertices only,
 ``adjacent_ground_step`` is within ONE zone face, and ``cross_shape``
 reads a sub-metre strip as noise.
 
@@ -16,8 +17,7 @@ which ``check_grade.cockpit_classify`` reports and never counts critical,
 and here it is no :data:`census.DEFECT_KEYS` family.
 
 REPORT-ONLY, exactly as on the oracle: every row carries
-:data:`OUT_OF_SCOPE`, because what the strip SHOULD carry is the owner's
-Q-97 (#58) and no law governs it yet (``families.toml`` ``solver =
+:data:`OUT_OF_SCOPE` (``families.toml`` ``solver =
 "diagnostic"``, ``cockpit = "grade"``).  The family is a READING of the
 emitted rings — the road rings and the zone bands are both faces of the
 graded surface — so verify owes it a reader and the parity hole it left

@@ -39,7 +39,7 @@ import shapely
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie, at_its_level
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie
 from ..geom.place_matrix import PlacedXY, anchor_at, place, turn_of
 from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
@@ -381,9 +381,9 @@ def _law(law):
     return law
 
 
-def _open(spec, own) -> dict:
+def _open(spec, isles: _Isles) -> dict:
     """A worker's state: every model's triangles, and his kept ground."""
-    return {**attach(spec), "own": own}
+    return {**attach(spec), "own": isles.own, "under": isles.under}
 
 
 def _placed(g: _t.Mapping[str, np.ndarray], at: np.ndarray, parts: np.ndarray, z: float
@@ -744,10 +744,12 @@ class _Heights:
 # ── his ground ───────────────────────────────────────────────────────────
 
 class _Isles(_t.NamedTuple):
-    """His kept ground (``own``) and the island each piece is on (``of``)."""
+    """His kept ground (``own``) and the island each piece is on (``of``); per piece
+    at the top of a bare step those at its foot (``under``)."""
 
     own: list
     of: np.ndarray
+    under: _t.Mapping[int, set[int]] = {}
 
     def __len__(self) -> int:
         return int(self.of.max()) + 1 if len(self.of) else 0
@@ -756,7 +758,11 @@ class _Isles(_t.NamedTuple):
 def _islands(ground: Ground, law) -> _Isles:
     """The islands of his ground: pieces edge to edge, and what one ramp, road,
     lot, bank or retaining wall of his meets (:meth:`Ground.links`): one shift
-    moves both its ends."""
+    moves both its ends.  Two level pads edge to edge with A BARE STEP between them,
+    over ``pad_terrace_floor_m`` all along, are two: a blend width of the file is no
+    wall.  MEASURED KPHX 33.43095,-112.03603: four slivers of a sheet he drew over
+    50 ha, 2.42 m over the industry lot they touch, stood 2.4 m over the ground on
+    the lot's shift."""
     own = [s for s in ground.ground() if s.n not in ground.added]
     one = list(range(len(own)))
     plans = np.array([s.polygon for s in own], object)
@@ -764,8 +770,15 @@ def _islands(ground: Ground, law) -> _Isles:
     at: dict[int, list[int]] = {}
     for i, s in enumerate(own):
         at.setdefault(s.key, []).append(i)
-    for i, j in tree.query(plans, "dwithin", distance=NEAR_M).T:
-        one[find_root(one, int(i))] = find_root(one, int(j))
+    floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
+    under: dict[int, set[int]] = {}
+    for i, j in tree.query(plans, "dwithin", distance=NEAR_M).T.tolist():
+        if i < j:
+            if own[i].cls == own[j].cls == "level pad" and _step(own[i], own[j], NEAR_M) > floor:
+                low, up = sorted((i, j), key=lambda k: float(np.mean(own[k].z)))
+                under.setdefault(up, set()).add(low)
+            else:
+                one[find_root(one, i)] = find_root(one, j)
     reach = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m) + NEAR_M
     for link in ground.links(law):
         ends = [link["low"], link.get("shape"), link["high"]]
@@ -773,17 +786,30 @@ def _islands(ground: Ground, law) -> _Isles:
                 (link["low"], link["high"]),):
             for i in at.get(a, ()):
                 for j in at.get(b, ()):
-                    if plans[i].distance(plans[j]) <= reach:
+                    if plans[i].distance(plans[j]) <= reach and not (
+                            i in under.get(j, ()) or j in under.get(i, ())):
                         one[find_root(one, i)] = find_root(one, j)
     root = [find_root(one, i) for i in range(len(own))]
     return _Isles(own, np.unique(root, return_inverse=True)[1].ravel() if own
-                  else np.zeros(0, int))
+                  else np.zeros(0, int), under)
 
 
-def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, own: _t.Sequence,
-            isle: np.ndarray) -> dict[int, dict[int, float]]:
+def _step(a, b, reach: float) -> float:
+    """The least step between two shapes of his where they meet, within ``reach``
+    (``inf``: nowhere)."""
+    xy = shapely.get_coordinates(a.polygon.exterior.segmentize(_WINDOW_M / 20.0))
+    xy = xy[shapely.dwithin(b.polygon, shapely.points(xy), reach)]
+    return float(np.abs(a.at(xy) - b.at(xy)).min(initial=np.inf))
+
+
+def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, isles: _Isles
+            ) -> dict[int, dict[int, float]]:
     """Per model the islands a joining part of it stands on -- comes within
-    :data:`_STANDS_M` over, or below -- and the plan area of it there."""
+    :data:`_STANDS_M` over, or below -- and the plan area of it there.  Of two
+    pads with a bare step between them (``isles.under``) a part that stands on
+    the lower stands on the upper only where a level face of it lies at that
+    level, past the edge: a wall at the foot leans on it."""
+    own, isle = isles.own, isles.of
     out: dict[int, dict[int, float]] = {}
     if not own:
         return out
@@ -800,7 +826,8 @@ def _stands(pool: WorkPool, pack: _Pack, parts: _Parts, z: np.ndarray, own: _t.S
     size = np.diff(pack.cut)[parts.part]
     got = pool.map(_stand_task, [
         ((pack.at[k], parts.part[p[q[:1]]], float(z[k])), s[q]) for k, q in zip(
-            who, sets, strict=True)], {"tri": pack.tri, "cut": pack.cut, "own": own},
+            who, sets, strict=True)], {"tri": pack.tri, "cut": pack.cut, "own": own,
+                               "under": isles.under},
         weights=[float(size[p[q[0]]]) * len(q) for q in sets],
         chunk=max(1, len(sets) // 2000), what="authored ground: what stands on it", unit="parts")
     for k, on in zip(who, got, strict=True):
@@ -829,7 +856,16 @@ def _stand_task(g, task) -> list[tuple[int, float]]:
         over += [edge[:, 2] - q.at(edge[:, :2])] if len(edge) else []
         if over and np.concatenate(over).min() < _STANDS_M:
             out.append((int(n), float(shapely.area(cut).sum()) + 0.01))
-    return out
+    on = {n for n, _m2 in out}
+    return [(n, m2) for n, m2 in out if not on & g["under"].get(n, set())
+            or _floor_on(t[flat], g["own"][n])]
+
+
+def _floor_on(t: np.ndarray, pad) -> bool:
+    """Does a face of ``t`` lie at the level of ``pad``, farther in than its edge?"""
+    cut = shapely.intersection(shapely.polygons(t[:, :, :2]), pad.polygon.buffer(-NEAR_M))
+    xy, on = shapely.get_coordinates(cut, return_index=True)
+    return bool((np.abs(_plane_z(t[on], xy) - pad.at(xy)) < _LEVEL_M).any())
 
 
 def _plane_z(t: np.ndarray, xy: np.ndarray) -> np.ndarray:
@@ -892,9 +928,8 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     parts = _Parts(pack, np.flatnonzero(ask), here, his, law)
     big = parts.joins & (pack.size[parts.owner] >= _MATCH_M)
     isles = _islands(ground, law)
-    own, isle = isles.own, isles.of
     shared = SharedArrays({"tri": pack.tri, "cut": pack.cut})
-    with shared, WorkPool(_open, (shared.spec, own), workers=workers) as pool:
+    with shared, WorkPool(_open, (shared.spec, isles), workers=workers) as pool:
         votes = _ask(pool, pack, _votes_task, {
             k: v for k, v in parts.near(big, np.inf).items() if not known[list(k)].all()},
             here, "authored ground: heights")
@@ -921,7 +956,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
         rides = _ask(pool, pack, _touch_task, {
             k: v for k, v in parts.near(rider, _TOUCH_M).items()
             if any(pack.fixed[q] and not stands[q] for q in k)}, z, "authored ground: riders")
-        feet = _stands(pool, pack, parts, z, own, isle)
+        feet = _stands(pool, pack, parts, z, isles)
     ties = [Tie(a, b, "touch", v[1][:2], v[1][2], v[0]) for (a, b), v in met.items()]
     ties += [Tie(a, b, "fit", v[4], float(z[a]), float(v[3])) for a, b in fits
              for v in [votes[(a, b)]] if (a, b) not in met]
@@ -933,7 +968,7 @@ def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str
     over = np.where(np.isfinite(over) | pack.fixed, over, np.where(
         [how.get(k) == "its ends" for k in range(n)], ours, pack.foot + pack.over))
     group, ties, between = _gather(pack, parts, z, stood, stands, isles, feet, ties, rides, spans,
-                                   law)
+                                   survey, law)
     group, apart = _one_level(ground, drawn, isles, group, survey, law)
     ground, ties = _numbered(ground, pack, z, how, over, isles, group, ties, rides, stands)
     walls = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
@@ -1013,7 +1048,7 @@ def _grid(every: np.ndarray) -> tuple[np.ndarray, np.ndarray, _t.Callable]:
 
 
 def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: float,
-           walls: _t.Container[int], between: _t.Mapping[int, tuple[Tie, Tie]]
+           walls: _t.Container[int], between: _t.Mapping[int, tuple[Tie, ...]]
            ) -> tuple[tuple[Bend, ...], list[str]]:
     """THE KERBS THAT FOLLOW THE GROUND (owner RULINGS 2026-12-04d, 22e:
     ``Ground.low``): each low model ``SMALL_M`` wide or more as a body of its
@@ -1047,6 +1082,7 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
     for n, q in enumerate(ground.placed):
         k = at_row[n]
         ends = tuple((*t.xy, group[t.b if t.a == k else t.a]) for t in between.get(k, ()))
+        ends = ends if len(ends) == 2 else ()
         if not ends and (n in walls or q.size < SMALL_M or not low.issuperset(
                 (q.dsf, r) for r in q.rows)):
             continue
@@ -1078,7 +1114,7 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
 
 
 def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, ties, rides,
-            spans: _t.Collection[int], law) -> tuple[np.ndarray, list[Tie], dict]:
+            spans: _t.Collection[int], survey, law) -> tuple[np.ndarray, list[Tie], dict]:
     """``(groups, ties, tracks between two)``: the group of every model (``-1``:
     none, it stays on our ground), then of every island, and the ``ties`` that hold: the models that
     join, by their ties and the islands they stand on; then what rides -- on what it
@@ -1093,8 +1129,8 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     n, own, isle = len(pack.rows), isles.own, isles.of
     one = list(range(n + len(isles)))
     between = _between(pack, stands, isles, feet, [
-        t for t in ties if not (t.a in spans or t.b in spans)], spans, law)
-    every, ties = ties, [t for t in ties if not (t.a in between or t.b in between)]
+        t for t in ties if not (t.a in spans or t.b in spans)], spans, survey, law)
+    ties = [t for t in ties if not (t.a in between or t.b in between)]
     beside = [t for t in ties if t.a in spans or t.b in spans]
     ties = [t for t in ties if not (t.a in spans or t.b in spans)]
     for t in ties:
@@ -1102,7 +1138,7 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     for k, on in feet.items():
         for i in on if k not in spans and k not in between else ():
             one[find_root(one, k)] = find_root(one, n + i)
-    for k, (a, _b) in between.items():
+    for k, (a, *_b) in between.items():
         one[find_root(one, k)] = find_root(one, a.b if a.a == k else a.a)
     root = [find_root(one, k) for k in range(len(one))]
     firm = {root[k] for k in (*np.flatnonzero(stood & stands).tolist(), *range(n, len(one)))}
@@ -1117,7 +1153,7 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
             for t in on:
                 one[find_root(one, t.a)] = find_root(one, t.b)
     root = np.array([find_root(one, k) for k in range(len(one))], int)
-    ties += [t for t in every if t.a in between or t.b in between]
+    ties += dict.fromkeys(t for k in between for t in between[k])
     # a group is one that has ground of his, a fixed model of his, a bridge or
     # a joint
     has = np.zeros(len(root), bool)
@@ -1127,8 +1163,19 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
     has[root[[k for t in ties for k in (t.a, t.b)]]] = True
     out = np.where(has[root], root, -1)
     out[:n][~stands] = -1
-    # (what rides: the largest contact first, and what rides on a rider after)
-    left = {int(k) for k in np.flatnonzero(pack.fixed & ~stands)}
+    # (what stands on his ground goes with that, of two levels there the nearest;
+    # what rides: the largest contact first, and what rides on a rider after)
+    k = np.flatnonzero(pack.fixed & ~stands)
+    left = set(k.tolist())
+    if len(k) and len(own):
+        at = np.c_[pack.foot_xy[k], (z + pack.foot)[k]]
+        p, s = shapely.STRtree([q.polygon for q in own]).query(
+            shapely.points(at[:, :2]), "dwithin", distance=NEAR_M)
+        off = np.abs([at[i, 2] - own[j].at(at[i:i + 1, :2])[0] for i, j in zip(p, s, strict=True)])
+        for q in np.argsort(-off, kind="stable"):
+            if off[q] < _STANDS_M:
+                out[k[p[q]]] = root[n + isle[s[q]]]
+                left.discard(int(k[p[q]]))
     order = sorted(((v[0], a, b) for (a, b), v in rides.items()), reverse=True)
     while (hit := next(((a, b) if a in left else (b, a) for _s, a, b in order
                         if (a in left and out[b] >= 0) or (b in left and out[a] >= 0)), None)):
@@ -1163,59 +1210,81 @@ def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, t
 
 
 def _between(pack: _Pack, stands: np.ndarray, isles: _Isles, feet, ties: _t.Sequence[Tie],
-             spans: _t.Collection[int], law) -> dict[int, tuple[Tie, Tie]]:
+             spans: _t.Collection[int], survey, law) -> dict[int, tuple[Tie, ...]]:
     """THE TRACKS BETWEEN TWO GROUNDS OF HIS (docs/SEATING-CONTRACT.md: rail never
     joins two into one, and tilts between its ends), each with its tie to the larger
-    and to the other: a line-shaped model (``line_object_ratio``) on supports of its
-    own that touches one model at each end, his ground on both sides hanging together
-    by it alone, and so long that a storey is no more than a rail's grade
-    (``rail_ramp_grade``).  MEASURED KPHX 33.43518,-112.01294: 1 km of track put the
-    west station and two road bridges by it up 1.8 m with the terminals."""
+    and to the other: a model so long that a storey is no more than a rail's grade
+    (``rail_ramp_grade``), that touches one model at each end, the two grounds they
+    are on, with no such track between them, a storey or more apart over the survey
+    (:func:`_off_survey`).  What it passes over holds it no more than it holds that;
+    nor does what it touches on its way and not at an end (:func:`_passes`): then it
+    has one tie, and goes with that.  MEASURED KPHX: 1 km of track put the west
+    station up 1.8 m with the terminals (33.43518, -112.01294); the next one, through
+    the cut under the freeway, held the station and its yard 6 m over the ground at
+    the freeway's level (33.43143, -112.03764), its rails in the bridge's deck."""
     n, tb = len(pack.rows), law.tables.structures
     least = storey_m(law) / float(tb.tunnel.rail_ramp_grade)
     at: dict[int, list[Tie]] = {}
     for t in ties:
         at.setdefault(t.a, []).append(t)
         at.setdefault(t.b, []).append(t)
-    area = np.bincount(isles.of, [s.polygon.area for s in isles.own], len(isles))
+    long = {k: at[k] for k in np.flatnonzero(stands & (pack.size > least)).tolist()
+            if k not in spans and len(at.get(k, ())) == 2
+            and not pack.moving[pack.parts[k]].any()}
+    if not long:
+        return {}
+    one = list(range(n + len(isles)))
+    for a, b in [(t.a, t.b) for t in ties if t.a not in long and t.b not in long] + [
+            (k, n + i) for k, on in feet.items() if k not in long and k not in spans for i in on]:
+        one[find_root(one, a)] = find_root(one, b)
+    of = [find_root(one, n + int(i)) for i in isles.of]
+    off = _off_survey(isles.own, of, survey)
+    m2 = {g: sum(s.polygon.area for s, h in zip(isles.own, of, strict=True) if h == g)
+          for g in off}
     out = {}
-    for k in np.flatnonzero(stands & (pack.size > least)).tolist():
-        met = at.get(k, ())
-        if k in spans or len(met) != 2 or pack.moving[pack.parts[k]].any() or np.hypot(
-                *np.subtract(met[0].xy, met[1].xy)) < least:
-            continue
-        t = pack.tris(k, pack.parts[k])[:, :, :2]
-        if not pack.size[k] ** 2 > float(tb.rebake.line_object_ratio) * shapely.area(
-                shapely.polygons(t)).sum():
-            continue
-        one = list(range(n + len(isles)))
-        for a, b in [(t.a, t.b) for t in ties if k not in (t.a, t.b)] + [
-                (q, n + i) for q, on in feet.items() if q != k and q not in spans for i in on]:
-            one[find_root(one, a)] = find_root(one, b)
-        m2: dict[int, float] = {}
-        for i, a in enumerate(area.tolist()):
-            m2[find_root(one, n + i)] = m2.get(find_root(one, n + i), 0.0) + a
-        ends = [find_root(one, t.b if t.a == k else t.a) for t in met]
-        if ends[0] != ends[1] and {find_root(one, n + i) for i in feet.get(k, ())} <= set(ends) <= (
-                set(m2)):
-            out[k] = tuple(t for _a, _i, t in sorted(
-                ((m2[e], -i, t) for i, (e, t) in enumerate(zip(ends, met, strict=True))),
-                reverse=True))
+    for k, met in long.items():
+        a, b = (find_root(one, t.b if t.a == k else t.a) for t in met)
+        if a in off and b in off and abs(off[a] - off[b]) >= storey_m(law):
+            met = met if m2[a] >= m2[b] else met[::-1]
+            out[k] = tuple(t for t in met if not _passes(pack, k, t)) or tuple(met)
     return out
 
 
-def _off_survey(shapes, of, survey, law) -> dict[int, float]:
+def _passes(pack: _Pack, k: int, tie: Tie) -> bool:
+    """Does the model ``k`` go on both ways past what it touches at ``tie``: is it in
+    two without its own width there, each part longer than that is?"""
+    p = _points(pack.tris(k, pack.parts[k]))[:, :2]
+    corner, plan, of = _grid(p)
+    plan[of(p)] = True
+    plan = _closed(plan)
+    cells = np.argwhere(plan)
+    # (the middle of its widths along the way: a building may stand at its end)
+    wide = _CELL_M * float(np.median(plan.sum(axis=int(np.argmin(plan.shape)))))
+    rest = np.zeros_like(plan)
+    rest[tuple(cells[np.hypot(*(corner + (cells + 0.5) * _CELL_M - tie.xy).T) > wide].T)] = True
+    parts = ndimage.find_objects(ndimage.label(rest, np.ones((3, 3)))[0])
+    return sum(_CELL_M * max(s.stop - s.start for s in q) > wide for q in parts) > 1
+
+
+def _off_survey(shapes, of, survey) -> dict[int, float]:
     """Per structure (``of``: each shape's) how far the survey lies over the edge of
-    its ground where the two meet (``geom/authored_ground.at_its_level``)."""
+    its ground.  A ramp is read at the end of it that is nearer the survey: the
+    other is at a level over it or in a cut (KPHX's Terminal 4, its garage ramp)."""
     d: dict[int, list] = {g: [np.zeros(0)] for g in np.unique(list(of)).tolist()}
     for s, g in zip(shapes, of, strict=True):
         if s.cls != "cut":
             q = shapely.get_coordinates(s.polygon.exterior.segmentize(_WINDOW_M))
-            d[g].append(survey(q) - s.at(q))
+            z = s.at(q)
+            off = survey(q) - z
+            if s.cls == "ramp":
+                quarter = np.ptp(z) / 4.0
+                off = min((off[z <= z.min() + quarter], off[z >= z.max() - quarter]),
+                          key=lambda v: abs(float(np.median(v))))
+            d[g].append(off)
     out = {}
     for g, v in d.items():
         all_ = np.concatenate(v)
-        met = at_its_level(all_[np.isfinite(all_)], storey_m(law))
+        met = all_[np.isfinite(all_)]
         out[g] = float(np.median(met)) if met.size else math.nan
     return out
 
@@ -1226,10 +1295,9 @@ def _one_level(ground: Ground, drawn: Ground, isles: _Isles, group: np.ndarray, 
     whose pieces are ONE LEVEL of his: cut out of one sheet he drew level, that
     sheet alone between them, no wall of his across, and so near that two levels
     could not meet there within an apron's grade.  MEASURED KPHX 33.425725,-112.024572:
-    0.5 m between two pads 1.6 m apart.  Of a sheet two groups of which lie a storey
-    or more apart over the survey every group keeps its own (``(m, place)``): the
-    sheet is no level of what stands on it (owner RULINGS 2026-12-23g; KPHX's west,
-    50 ha 8 m over the ground: its car parks made one stood 7 m up)."""
+    0.5 m between two pads 1.6 m apart.  Of a sheet a storey or more off the survey
+    every group keeps its own (``(m, place)``): the sheet is no level of what stands
+    on it (owner RULINGS 2026-12-23g; KPHX's west, 50 ha 6 to 8 m over the ground)."""
     own = isles.own
     if not own:
         return group, []
@@ -1241,10 +1309,10 @@ def _one_level(ground: Ground, drawn: Ground, isles: _Isles, group: np.ndarray, 
     sheet = {k: shapely.union_all([s.polygon for s in v]).buffer(NEAR_M)
              for k, v in drawn.drawn().items()}
     of = group[len(group) - len(isles):][isles.of]
-    off = _off_survey(own, of.tolist(), survey, law)
+    off = _off_survey(own, of.tolist(), survey)
     ids = {g: n for n, g in enumerate(off)}
     one, names = list(range(len(ids))), list(ids)
-    near, apart = [], {}
+    near = []
     for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=level / float(
             law.tables.common.roles["apron"].longitudinal)).T.tolist():
         a, b = own[i], own[j]
@@ -1253,14 +1321,16 @@ def _one_level(ground: Ground, drawn: Ground, isles: _Isles, group: np.ndarray, 
         way = shapely.shortest_line(plans[i], plans[j])
         if not sheet[a.key].covers(way) or len(walls.query(way, predicate="intersects")):
             continue
-        rise = float(abs(off[of[i]] - off[of[j]]))
-        near.append((a.key, ids[of[i]], ids[of[j]]))
-        if not rise < storey_m(law):
-            apart.setdefault((a.key, *near[-1][1:]), (rise, way.interpolate(0.5, normalized=True)))
-    laid = {k for k, *_pair in apart}
-    for k, a, b in near:
-        if k not in laid:
-            one[find_root(one, a)] = find_root(one, b)
+        near.append((a.key, of[i], of[j], way.interpolate(0.5, normalized=True)))
+    apart = {}
+    for k in {k for k, *_pair in near}:
+        lie = float(np.median([off[g] for g in {g for q, *two, _at in near if q == k
+                                                for g in two}]))
+        if not abs(lie) < storey_m(law):
+            apart[k] = (abs(lie), next(at for q, _a, _b, at in near if q == k))
+    for k, a, b, _at in near:
+        if k not in apart:
+            one[find_root(one, ids[a])] = find_root(one, ids[b])
     return np.array([names[find_root(one, ids[g])] if g in ids else g for g in group.tolist()],
                     int), sorted(apart.values(), key=lambda q: -q[0])
 
@@ -1319,7 +1389,7 @@ def on_our_pads(ground: Ground, dem, law) -> Ground:
     tree = shapely.STRtree([s.polygon for s in pads])
     land, pairs = [s for s in ground.ground() if s.structure >= 0], []
     off = _off_survey(land, [s.structure for s in land],
-                      lambda q: np.asarray(dem.z_many(*q.T), float), law)
+                      lambda q: np.asarray(dem.z_many(*q.T), float))
     at = np.array([p.foot_xy for p in ground.placed], float).reshape(-1, 2)
     for i, j in tree.query(shapely.points(at), "intersects").T.tolist():
         p, s = ground.placed[i], pads[j]
@@ -1330,9 +1400,7 @@ def on_our_pads(ground: Ground, dem, law) -> Ground:
             q = pads[j]
             if not abs(off[s.structure] - off[q.structure]) < storey_m(law):
                 continue
-            xy = shapely.get_coordinates(s.polygon.exterior.segmentize(_WINDOW_M / 20.0))
-            xy = xy[shapely.dwithin(q.polygon, shapely.points(xy), reach)]
-            if len(xy) and np.abs(s.at(xy) - q.at(xy)).min() < level:
+            if _step(s, q, reach) < level:
                 pairs.append((s.structure, q.structure))
     one = list(range(1 + max(max(q) for q in pairs))) if pairs else []
     for a, b in pairs:
@@ -1394,8 +1462,8 @@ def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
                "ends: " + "; ".join(f"{pack.rows[k][2][0]} at {pack.rows[k][3]:.6f},"
                                     f"{pack.rows[k][4]:.6f}" for k in sorted(spans)),)
               if spans else ()),
-            *((f"authored_sheet_apart: {len(apart)} pair(s) of groups on one level sheet lie "
-               "a storey or more apart over the survey and keep a level each: " + "; ".join(
+            *((f"authored_sheet_apart: {len(apart)} level sheet(s) of his lie a storey or more "
+               "off the survey, and each group on one keeps a level of its own: " + "; ".join(
                    f"{m:.1f} m near {q.name} {q.lat:.6f},{q.lon:.6f}" for m, at in apart[:20]
                    for q in [min(ground.placed, key=lambda q, at=at: at.distance(
                        shapely.Point(q.xy)))]),) if apart and ground.placed else ()),

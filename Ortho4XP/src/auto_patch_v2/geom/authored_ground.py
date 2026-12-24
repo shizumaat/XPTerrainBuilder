@@ -32,7 +32,7 @@ from .rotated_rect import rectangle_axes
 from .union_find import find_root
 
 __all__ = ["Shape", "Deck", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
-           "on_triangles", "ground_fit", "at_its_level", "undersides",
+           "on_triangles", "ground_fit", "undersides",
            "ROLE_OF", "PAD_ROLE", "BURIED"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -223,16 +223,16 @@ class Shape:
         return self.line.buffer(width if self.low == "left" else -width, single_sided=True,
                                 join_style="mitre")
 
-    def into_ground(self, dem, room: float = STEP_M):
-        """The part of the plan whose underside is less than ``room`` over the
-        ground ``dem``: linear on triangles between points :data:`_RIM_STEP_M`
+    def into_ground(self, dem, room: float = STEP_M, second: bool = True):
+        """The part of the plan whose underside (its top: not ``second``) is less than
+        ``room`` over the ground ``dem``: linear on triangles between points :data:`_RIM_STEP_M`
         apart, so its edge is the line where the two meet, not the points'."""
         x0, y0, x1, y1 = self.polygon.bounds
         xs, ys = (np.arange(a - _RIM_STEP_M, b + 2.0 * _RIM_STEP_M, _RIM_STEP_M)
                   for a, b in ((x0, x1), (y0, y1)))
         p = np.stack(np.meshgrid(xs, ys, indexing="ij"), axis=-1)
         q = p.reshape(-1, 2)
-        over = (self.at(q, second=True) - dem.z_many(q[:, 0], q[:, 1]) - room).reshape(p.shape[:2])
+        over = (self.at(q, second) - dem.z_many(q[:, 0], q[:, 1]) - room).reshape(p.shape[:2])
         p = np.dstack([p, over])
         a, b, c, d = p[:-1, :-1], p[1:, :-1], p[1:, 1:], p[:-1, 1:]
         t = np.concatenate([np.stack(k, axis=2).reshape(-1, 3, 3) for k in ((a, b, c), (a, c, d))])
@@ -409,10 +409,12 @@ class Bend:
 
     def between(self, of: _t.Mapping[int, float]) -> tuple[np.ndarray, float]:
         """``(moves, grade)`` of a track's cells, its :attr:`ends` moved by ``of``:
-        from the one to the other in proportion to how far off each is."""
+        from the one to the other in proportion to how far along the way each is, past
+        an end with that."""
         (x, y, a), (u, v, b) = self.ends
-        p, q = np.hypot(*(self.at_xy - (x, y)).T), np.hypot(*(self.at_xy - (u, v)).T)
-        return (of[a] * q + of[b] * p) / (p + q), abs(of[b] - of[a]) / float(np.hypot(x - u, y - v))
+        way = np.subtract((u, v), (x, y))
+        t = np.clip((self.at_xy - (x, y)) @ way / float(way @ way), 0.0, 1.0)
+        return of[a] + (of[b] - of[a]) * t, abs(of[b] - of[a]) / float(np.hypot(*way))
 
     @_ft.cached_property
     def _graph(self):
@@ -752,6 +754,30 @@ class Ground:
         """The pads and floors whose height the file states."""
         return tuple(s for s in self.of("pad", "floor") if s.z)
 
+    def under(self, k: int, dem, step: float) -> float:
+        """How far the survey lies over the ground of the structure ``k``, cuts and
+        all: the median over its plan, ``step`` apart."""
+        off = [np.zeros(0)]
+        for s in (s for s in self.ground() if s.structure == k):
+            x0, y0, x1, y1 = s.polygon.bounds
+            q = np.stack(np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step)),
+                         axis=-1).reshape(-1, 2)
+            q = q[shapely.contains_xy(s.polygon, *q.T)]
+            off.append(dem.z_many(*q.T) - s.at(q))
+        return _middle(np.concatenate(off))[0]
+
+    def out_of_cuts(self) -> frozenset[int]:
+        """HIS RAMPS OUT OF A CUT THAT LEAD TO NOTHING HE DREW (:attr:`Shape.n`): all
+        they touch of his is cuts (a pad of ours, :attr:`added`, is none of his).  A
+        cut only carves, so such a ramp ends where it meets the ground beside it; one
+        up to a level of his keeps that."""
+        own = [s for s in self.ground() if s.n not in self.added]
+        plans, of = np.array([s.polygon for s in own], object), {}
+        for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=NEAR_M).T.tolist():
+            if own[i].cls in ("ramp", "road strip", "sloped lot") and own[i].key != own[j].key:
+                of.setdefault(own[i].key, set()).add(own[j].cls)
+        return frozenset(s.n for s in own if of.get(s.key) == {"cut"})
+
     def moving(self) -> tuple[int, ...]:
         """The structures with a height: each has one shift."""
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
@@ -823,7 +849,7 @@ class Ground:
 _END_STEP_M = 2.0
 
 
-def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, storey: float, cap: float
+def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
                ) -> dict[int, tuple[float, float]]:
     """Per structure ``(median, spread p10 to p90)`` of DEM minus authored
     height where its ground meets the surroundings at its own level: the
@@ -834,7 +860,6 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, storey: float, 
     models alone: where they stand, his ground there or their lowest point.
     What meets the airside is read there alone: the touch points set the height.
     A bridge: where its ends meet the survey (:func:`_ends_terrain`).
-    An edge a storey or more up says nothing there (:func:`at_its_level`).
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
@@ -851,7 +876,7 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, storey: float, 
                 xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
                                                             normalized=True))
                 off.append(dem.z_many(*xy.T) - s.at(xy))
-        return _middle(at_its_level(np.concatenate(off), storey))
+        return _middle(np.concatenate(off))
     for k, shapes in by.items():
         rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
             [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
@@ -894,17 +919,6 @@ def _ends_terrain(ends: _t.Sequence, dem, cap: float) -> tuple[float, float]:
     return _middle(np.array([np.nanmax([np.nanmedian(dem.z_many(*(
         np.array(e.pts) + d * outward(e.pts, e.low)).T)) - cap * d for d in far]) - np.mean(e.z)
         for e in ends]))
-
-
-def at_its_level(d: np.ndarray, storey: float) -> np.ndarray:
-    """Those of ``d``, the survey over the ground of one structure at places on its
-    edge, where that ground meets the survey: an edge a storey or more over it is
-    the top of an embankment or of a deck, and says nothing beside one that is not
-    (MEASURED KPHX 33.43314,-112.03613: a rail's embankment, 7.6 m up, read as his
-    ground put two road bridges level with theirs 6.3 m down, and the car parks
-    beside it, 7.9 m down, on one level with the rail)."""
-    down = d > -storey
-    return d[down] if down.any() else d
 
 
 def _middle(d: np.ndarray) -> tuple[float, float]:

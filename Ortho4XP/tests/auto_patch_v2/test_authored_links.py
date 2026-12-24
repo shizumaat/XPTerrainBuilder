@@ -167,9 +167,9 @@ def test_two_pieces_of_one_level_sheet_side_by_side_are_one_level(
         tmp_path, gap, sheet, wall, step, end, one):
     """KPHX 33.425725,-112.024572: a sheet he drew level, cut at a building, came
     out at two heights 0.5 m apart with nothing between them.  Not where the step
-    fits, of another sheet, across a wall of his, nor a storey apart over the
-    survey (named), the one's embankment on the other's low ground or not (KPHX's
-    car parks, 33.434144,-112.034845, stood 7 m up with the rail)."""
+    fits, of another sheet, across a wall of his, nor of a sheet a storey off the
+    survey (named; KPHX's car parks, 33.434144,-112.034845, stood 7 m up with
+    the rail)."""
     def piece(n, x0, x1, of):
         q = shapely.box(x0, 0, x1, 40)
         return Shape("pad", n, n, tuple(q.exterior.coords[:-1]), (98.0,) * 4,
@@ -188,7 +188,7 @@ def test_two_pieces_of_one_level_sheet_side_by_side_are_one_level(
                             lambda lon, lat: (lon, lat), Dem(step), LAW, workers=1)
     assert (len({s.structure for s in got.ground()}) == 1) is one
     assert (len(set(groups(got))) == 1) is one
-    assert any("authored_sheet_apart: 1 pair(s)" in ln for ln in lines) is (step != 0.0)
+    assert any("authored_sheet_apart: 1 level sheet(s)" in ln for ln in lines) is (step != 0.0)
 
 
 @pytest.mark.parametrize("slabs,one", [(ROOM, True), (FENCE, False)])
@@ -240,7 +240,8 @@ def test_what_stands_on_or_meets_a_pad_of_ours_goes_with_it():
         return Placed(NAME, (group,), "t", 0.0, 0.0, (x, 5.0), z, 0.0, 9.0, (x, 5.0), 0.0,
                       True, 0.0, "fixed", group)
     g = dc.replace(EMPTY, shapes=(
-        pad(0, 0, 0, *[100.0] * 4), pad(1, 1, 40, 100.1, 106.0, 106.0, 100.1),     # (a ramp)
+        pad(0, 0, 0, *[100.0] * 4),
+        dc.replace(pad(1, 1, 40, 100.1, 106.0, 106.0, 100.1), cls="ramp"),
         pad(2, 2, -40, *[103.0] * 4)), added=frozenset({0}), placed=(
         tower(3, 10.0, 100.2), tower(4, 20.0, 104.0), tower(5, 90.0, 100.0)),
         objects={NAME: DsfRows("s", 6, 3, {k: ((k, k),) for k in (3, 4, 5)})})
@@ -253,6 +254,29 @@ def test_what_stands_on_or_meets_a_pad_of_ours_goes_with_it():
     assert got.objects[NAME].fixed == {0: ((3, 3),), 4: ((4, 4),), 5: ((5, 5),)}
     bare = dc.replace(g, added=frozenset())
     assert AL.on_our_pads(bare, dem, LAW) is bare
+
+
+@pytest.mark.parametrize("up,wall,cls,one", [
+    (0.54, False, "level pad", True), (2.42, False, "level pad", False),
+    (2.42, True, "level pad", False), (2.42, False, "sloped lot", True)])
+def test_two_level_pads_with_a_bare_step_between_them_are_two(tmp_path, up, wall, cls, one):
+    """KPHX 33.43095,-112.03603: slivers of a sheet 2.42 m over the industry lot
+    they touch moved with it.  A wall model on the edge stands on the pad at the
+    level of its foot; a hall that leans on the step stands on the lower."""
+    def piece(n, x, z):
+        return dc.replace(pad(n, x, z), cls=cls)
+    ground = dc.replace(EMPTY, shapes=(piece(0, 0, 100.0), piece(1, 40, 100.0 + up)), objects={
+        NAME: DsfRows("s", 2, 2, {0: ((0, 1),)})})
+    model(tmp_path / "hall.obj", HALL[0], HALL[2])
+    model(tmp_path / "wall.obj", (0, 0, 0.3, 9, 2.0, "walls"))
+    text = "OBJECT_DEF hall.obj\nOBJECT_DEF wall.obj\n" + "\n".join((
+        "OBJECT_MSL 0 20.2 10 100.0 0", f"OBJECT_MSL 1 {40.2 if wall else 30} 5 "
+        f"{100.0 + up * wall} 0"))
+    got, _lines = AL.grouped(ground, ground, str(tmp_path), {NAME: text},
+                             lambda lon, lat: (lon, lat), Dem(), LAW, workers=1)
+    low, high = (s.structure for s in sorted(got.ground(), key=lambda s: s.n))
+    assert (low == high) is one
+    assert groups(got) == [low, high if wall else low]
 
 
 def test_a_long_span_joins_its_two_halls(tmp_path):
@@ -349,14 +373,14 @@ def test_what_rides_on_a_kerb_goes_with_it(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("long, wide, more, one", [
-    (600, 8, (), False), (150, 8, (), True), (600, 80, (), True),
+    (600, 8, (), False), (150, 8, (), True), (600, 80, (), False),
     (600, 8, [("hall", 300, 24.5, 100.0, True)], True)])
 def test_a_long_track_between_two_grounds_bends_and_joins_neither(
         tmp_path, long, wide, more, one):
     """KPHX's Sky Train, 33.43518,-112.01294: 1 km of track held up at both ends put
     the west station and the road bridges by it at the terminals' height.  Too
-    short for a storey at a rail's grade, too wide for a track, or with a
-    building on its way, it joins them as any model does."""
+    short for a storey at a rail's grade, or with a building on its way, it joins
+    them as any model does; not for a building at its end (its next one, wide)."""
     far = 20 + long
     got, _l, _t = world(
         tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True),
@@ -373,8 +397,22 @@ def test_a_long_track_between_two_grounds_bends_and_joins_neither(
     moves, grade = b.between(of)
     x = b.at_xy[:, 0]
     assert grade == pytest.approx(3.0 / 600.0, rel=0.02)
-    assert np.allclose(moves, 1.0 - 3.0 * (x - 20.0) / 600.0, atol=0.06)
+    assert np.allclose(moves, 1.0 - 3.0 * np.clip((x - 20.0) / 600.0, 0.0, 1.0), atol=0.06)
     assert {t.kind for t in got.ties} == {"touch"} and len(got.ties) == 2
+
+
+def test_what_a_long_track_passes_holds_it_not(tmp_path):
+    """KPHX's Sky Train under the freeway, 33.43143,-112.03764: the bridge it passes
+    held it, and the station with it, 6 m over the ground, its rails in the
+    bridge's deck.  It goes with the station at its end alone."""
+    got, _l, _t = world(
+        tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True),
+                   ("hall", 440, 24.5, 104.0, True)],
+        [(0, -20.0, 100.0), (1, 430, 104.0)], hall=HALL,
+        track=[(0, 5, 600, 13, 7.0), (0, 5, 600, 13, 8.0, "walls")])
+    station, track, bridge = groups(got)
+    assert station == track != bridge and got.lying == ()
+    assert [{t.a, t.b} for t in got.ties] == [{0, 1}]
 
 
 def test_a_wheel_stop_and_a_kerb_that_fits_keep_one_seat(tmp_path, monkeypatch):

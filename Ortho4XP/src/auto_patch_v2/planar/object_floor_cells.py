@@ -190,8 +190,15 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     # (against its own neighbours: against all before it, KPHX's 1,356 shapes
     # took 40 s)
     near = shapely.STRtree([s.polygon for s in shapes])
+    # (MEASURED KPHX 33.43140,-112.03660: a ramp out of the cut under the freeway up
+    # to a plain he drew 7.6 m over the ground, and the road through it over the hump)
+    climbs, lies = g.out_of_cuts(), {}
+    if climbs:
+        lies = lies_over(airport, g, law)
     for i, s in enumerate(shapes):
         p = g.own(s)
+        if s.n in climbs:
+            p = p.intersection(s.into_ground(airport.dem, -lies.get(s.structure, 0.0), False))
         before = {int(j) for j in near.query(s.polygon) if j < i}
         if p.intersects(runway):
             notes.append(f"authored_floor_under_runway: {p.intersection(runway).area:.0f} m2 of "

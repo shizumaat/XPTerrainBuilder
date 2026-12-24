@@ -374,7 +374,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         level = round(a.level if a.level is not None else survey, 3)
         if not np.isfinite(level):
             continue
-        of = a.structure if a.level is not None else _NONE
+        of = _held(ground, a) if a.level is not None else _NONE
 
         def add(kind: str, q, h: "float | None", of: int = of, a: Area = a) -> list[int]:
             nonlocal n
@@ -414,6 +414,19 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     _clashes(new, pads)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=tuple(pads),
                        added=frozenset(s.n for s in new if s.kind == "pad" and s.z))
+
+
+def _held(ground: Ground, a: Area) -> int:
+    """The structure the ground of ``a`` moves with: under a track between two
+    grounds of his (:attr:`Bend.ends`) the one it is held to at its nearer end
+    (MEASURED KPHX 33.435702,-112.024280: the pad under the west end of 1 km of
+    track, in the terminals' structure, stood 7 m over the trench it runs into)."""
+    at = a.stands.representative_point()
+    for b in ground.lying:
+        if b.ends and b.structure == a.structure and shapely.dwithin(
+                a.stands, shapely.multipoints(b.at_xy), CELL_M):
+            return min(b.ends, key=lambda e: at.distance(shapely.Point(e[:2])))[2]
+    return a.structure
 
 
 def _to_feet(feet, xy: np.ndarray, z: tuple[float, ...]) -> tuple[float, ...]:

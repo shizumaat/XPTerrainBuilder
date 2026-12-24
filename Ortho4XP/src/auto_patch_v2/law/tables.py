@@ -1425,10 +1425,10 @@ def storey_m(law: Law) -> float:
 def ground_fit_figures(law: Law) -> dict[str, float]:
     """The figures ``geom.authored_ground.ground_fit`` reads a structure's ground
     against the survey with: the step along an edge, the step a pad may hold over
-    its ground, a storey, and a taxiway's grade."""
+    its ground, and a taxiway's grade."""
     return {"step": float(law.tables.structures.tunnel.object.wall_sample_m),
             "pad_floor": float(law.tables.emit.terrace.pad_terrace_floor_m),
-            "storey": storey_m(law), "cap": role_cap(law, "primary_parallel").longitudinal}
+            "cap": role_cap(law, "primary_parallel").longitudinal}
 
 
 def footprint_touch_m(law: Law) -> float:

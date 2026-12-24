@@ -643,8 +643,8 @@ def hard_deck_share(foot, frame, cache, law, zero_of, floor_abs: float) -> float
 def _in_pit(p, wide, cache, share: float = 0.5) -> bool:
     """Does ``p``'s authored plan box stand mostly (``share`` of its area)
     in ``wide``, the pit's footprint widened by a wall's thickness (once, by the
-    caller: MEASURED HECA, 1,000 files of one origin beside one portal, over
-    20 min widening it for each)?  ``share`` 0:
+    caller: HECA's portal reader widened it again for each file of the pack and
+    was stopped after more than ten minutes)?  ``share`` 0:
     does it TOUCH it at all (#2319, owner 2026-11-28 "keep touching objects
     as groups")?  The frame's placements elsewhere (a shared datum hangs a
     whole airport off one origin) keep their own seats."""

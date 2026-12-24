@@ -288,7 +288,8 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     # (the walls the map was cut at; none in stage 1's: ``planar/build``)
     airport = _dc.replace(airport, retaining_walls=pm.authored_ground.retaining)
     if full is not None:
-        pm = _corrected(pm, full.authored_ground.corrected)
+        # (the airport too: a run ahead started before the main pass corrected it)
+        pm, airport = (_corrected(x, full.authored_ground.corrected) for x in (pm, airport))
     if full is not None or of is not None:
         return _authored.with_shift(pm, full.authored_shift if full is not None else of), airport
     got = _authored.shifts(pm, law, airport)
@@ -379,7 +380,7 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
                common: _t.Mapping[str, _t.Any] | None = None, cl_digest: str | None = None,
                icao: str | None = None, lrep=None,
                out: _t.Callable[[str], None] | None = None, heartbeat: str | None = None,
-               targets: _t.Callable[[_t.Any], _t.Any] | None = None,
+               targets: _t.Callable[..., _t.Any] | None = None,
                rows: _t.Callable[[_t.Any], _t.Any] | None = None,
                after_channels: _t.Callable[[_t.Any, _t.Any], None] | None = None,
                authored_shift: _t.Mapping[int, float] | None = None) -> PrefixRecord:
@@ -393,8 +394,8 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     plainly).  ``lrep`` (the load report)
     receives the flat-site record and the channel reports; ``out`` says the
     main pass's lines (``None``: silent); ``heartbeat`` names every step's
-    pulse (a re-run's own work).  ``targets(pm) -> pm`` replaces the target
-    channels and ``rows(cs) -> cs`` filters the constraint set (the replay
+    pulse (a re-run's own work).  ``targets(pm, airport, road profiles) -> pm``
+    replaces the target channels and ``rows(cs) -> cs`` filters the constraint set (the replay
     tool's arms; ``None`` in a build).  ``after_channels(airport, pm)`` is
     called once the target channels have run — the airport with its
     flat-site verdict, the map with its decks and deck anchors final (the
@@ -422,6 +423,10 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
             airport, cl, law, cache=pack.resources, objects=pack.objects,
             object_report=pack.report), None
     wall["planar"] = time.perf_counter() - t
+    if full_map() is not None and pm.authored_ground is not None:
+        # the roads of stage 1's map read the walls of the full map: the main
+        # pass's airport brings them, a run ahead started before they were read
+        airport = _dc.replace(airport, retaining_walls=full_map().authored_ground.retaining)
     planar_pm = pm
     if out is not None:
         say_planar(icao, pm, pstats, airport, lrep, wall["planar"], out)
@@ -475,7 +480,7 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
         if airport is not was and cache is not None:
             ap_digest = cache.airport_digest(airport, flat_site=cache.output_digest("flat_site"))
     if targets is not None:
-        pm, yield_records = targets(pm), []
+        pm, yield_records = targets(pm, airport, road_profiles), []
     else:
         pm, yield_records = _channels(icao, pm, law, law_c, airport, road_profiles, road_rep,
                                       wall["road_profile"], lrep, say)

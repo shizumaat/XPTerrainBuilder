@@ -305,14 +305,19 @@ def test_a_rim_goes_to_high_only_where_the_wall_reaches_the_ground(monkeypatch):
 
 def test_a_bare_rim_stands_at_the_ground_outside_no_higher_than_the_wall():
     """CYYZ #2237: the rim no surface carries read the DEM of the cut's own side,
-    4.5 m under the strip 4 m out: a ditch behind the wall."""
+    4.5 m under the strip 4 m out: a ditch behind the wall.  A corner the wall's
+    edge has between two of the rim's vertices stands there too (KPHX: it kept
+    the old height, a toothed bank)."""
     from shapely.geometry import MultiPoint
     for top, want in ((5.0, -0.2), (-0.6, -0.6)):
         c = WM.Cell(thick=0.35, rotate=17.0, lean="vertical", outside="ground", top="level",
                     kind="floor")
         surf, cut, _s = WM._surface(c, LAW, FRAME, (0.13, 0.11))
         (f,) = cut.faces
-        crest = tuple((x, y, WM.GROUND + top) for x, y in f.high)
+        (ax, ay), (bx, by) = f.high[:2]
+        size = math.hypot(bx - ax, by - ay)
+        jog = ((ax + bx) / 2 + 0.3 * (by - ay) / size, (ay + by) / 2 - 0.3 * (bx - ax) / size)
+        crest = tuple((x, y, WM.GROUND + top) for x, y in (f.high[0], jog, *f.high[1:]))
         g = dataclasses.replace(f, flush=(), crest=crest)
         cut = dataclasses.replace(cut, faces=(g,))
         rim = {i for b in surf.breaklines for i in b.vertices}
@@ -335,8 +340,8 @@ def test_a_bare_rim_stands_at_the_ground_outside_no_higher_than_the_wall():
         on = {i for b in done.breaklines for i in b.vertices}
         zm = LAW.tables.emit.materiality.elevation_m
         assert all(z[i] == pytest.approx(WM.GROUND + want, abs=zm) for i in on)
-        assert rep.raised == len(on)
-        line = LineString(f.high)
+        assert rep.inserted and rep.raised == len(on)
+        line = LineString([q[:2] for q in crest])
         ll = {v.id: v.ll for v in done.vertices}
         assert max(line.distance(Point(to_xy(ll[i][1], ll[i][0]))) for i in rim) < 0.02
         # nothing outside near enough: the height stays

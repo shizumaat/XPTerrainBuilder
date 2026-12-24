@@ -3089,7 +3089,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                         CAPTURE_OVERLAY_KEY: _overlay}
         from auto_patch_v2.constraints.runway_chord import with_runway_chord
 
-        def _targets(m):
+        def _targets(m, ap=None, prof=None):
             """THE BUILD'S OWN TARGET CHANNELS, in ``pipeline/build.py``'s order:
             the runway profile, then the taxi chains' trend (RULINGS 2026-09-10v),
             then the apron bodies' 2-D trend (RULINGS 2026-09-10ar).  The replay
@@ -3098,7 +3098,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             is how a lane read two arms of the apron trend as byte-identical).
             A tree that predates a channel simply does not have it: the import
             is asked for, never assumed, so an OLD capture and an OLD tree still
-            replay."""
+            replay.  ``ap``, ``prof``: the airport and the road profiles of
+            stage 1's own pass, as ``run_prefix`` has them."""
             # owner 2026-12-20: the pack's authored ground at its shifts, and
             # the thresholds those moved, before any channel reads the map
             nonlocal airport
@@ -3107,7 +3108,8 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                 # (no record: it is the BUILDS' of the tree the capture was taken in,
                 # and says which of their patches are stale)
                 m, airport = authored_shifts(m, law, airport, None, print)
-            m = with_runway_chord(m, law, airport, fill_roles=chord_fill)
+            ap = airport if ap is None else ap
+            m = with_runway_chord(m, law, ap, fill_roles=chord_fill)
             # §50.4 THE ONE LOUD LINE (owner RULINGS 2026-09-18d (3)): the
             # replay prints exactly what the build prints, from the SAME
             # record (``pm.runway_caps``, which ``with_runway_chord`` has just
@@ -3137,7 +3139,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                                              fromlist=[fn]), fn)
                 except (ImportError, AttributeError):
                     continue
-                m = pub(m, law, airport)
+                m = pub(m, law, ap)
             # §37 (6) LAST, and out of the loop because its DERIVATION is an
             # M1 producer's (it reads the DEM along the road's own route):
             # the ramp reads the airside's own published target at the mouth
@@ -3151,13 +3153,13 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             # (``airport`` may not read ``classify``), so the replay hands
             # them over exactly as the build does.
             ramp_rep: dict = {}
-            m = with_road_ramp(m, law, airport, ramp_rep, service=_lr().service)
+            m = with_road_ramp(m, law, ap, ramp_rep, prof, service=_lr().service)
             try:
                 from auto_patch_v2.airport.road_descent import descent_line
                 print(f"[{icao}] road {descent_line(ramp_rep)}; steepest "
                       f"{ramp_rep.get('ramps_steepest')}")
                 from auto_patch_v2.airport.road_descent import deck_ramp_lines
-                for _ln in deck_ramp_lines(ramp_rep, airport.frame.transformers()[1]):
+                for _ln in deck_ramp_lines(ramp_rep, ap.frame.transformers()[1]):
                     print(f"[{icao}]   {_ln}")
             except ImportError:
                 pass
@@ -3167,7 +3169,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                 from auto_patch_v2.emit.road_join import with_road_coverage_join
             except ImportError:
                 return m
-            prof, per_face = core_profiles(airport, m, law)
+            prof = core_profiles(ap, m, law)[0] if prof is None else prof
             return with_road_coverage_join(m, law, prof)
 
         if chord_fill:

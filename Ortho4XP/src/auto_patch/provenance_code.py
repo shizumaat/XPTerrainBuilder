@@ -585,6 +585,7 @@ PATCH_CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.airport.level_base",
     "auto_patch_v2.airport.level_wall",
     "auto_patch_v2.airport.level_witness",
+    "auto_patch_v2.airport.lidar_breaks",
     "auto_patch_v2.airport.line_bend",
     "auto_patch_v2.airport.line_node_seat",
     "auto_patch_v2.airport.line_object",

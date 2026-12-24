@@ -350,6 +350,14 @@ def _agp_published(graded_doc):
     return agp_groups_from_graded_doc(graded_doc or {})
 
 
+def _no_rows_of(plan_, tile: "tuple[int, int]") -> bool:
+    """Whether ``plan_`` has rows but none of ``tile``'s DSF: replayed there
+    it places nothing, and an empty plan reads as a clean one."""
+    from auto_patch_v2.airport.tile_rows import for_tile
+    here = for_tile(plan_, (), tile)[0]
+    return bool(plan_.units or plan_.authored_seats) and not (here.units or here.authored_seats)
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     """THE PLACEMENT STAGE, REPLAYED AND TIMED (RULINGS 2026-09-12g).
 
@@ -444,6 +452,10 @@ def cmd_plan(args: argparse.Namespace) -> int:
     if args.kept_from:
         plan_ = _kept_from(args.kept_from, plan_, law)
     lat, lon = args.tile
+    if _no_rows_of(plan_, (int(lat), int(lon))):
+        print("%s: the plan has no row of tile %+03d%+04d (its own is %s) — pass --tile"
+              % (plan_.icao, int(lat), int(lon), plan_.origin_tile))
+        return 2
     dsf_path = _dsf2.dsf_path_in_pack(plan_.pack_root, lat, lon)
     pack_name = os.path.basename(os.path.normpath(plan_.pack_root))
     cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)

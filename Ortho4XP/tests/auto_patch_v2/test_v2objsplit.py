@@ -187,6 +187,33 @@ def test_a_lamp_no_body_owns_goes_with_the_building_it_hangs_on(tmp_path):
     assert [f.tris for f in res.files] == [24, 12]
 
 
+def test_a_show_hide_block_is_cut_round_each_body_and_a_moving_one_is_not(tmp_path):
+    """CYSN: every snow heap in one block shown in winter, over four buildings
+    -- each body's file carries the block round its own heaps, translated as any
+    static geometry; the same block with a motion in it stays whole."""
+    va, ta = _box(0.0, 0.0)
+    vb, tb = _box(100.0, 0.0)
+    tb = [tuple(i + 8 for i in q) for q in tb]
+    p = _write_obj(tmp_path / "snow.obj", va + vb, [], ta + tb)
+    text = p.read_text(encoding="utf-8")
+    snow = "ANIM_hide 0 0.5 sim/snow\nANIM_show 0.5 1 sim/snow\n"
+    assert text.count("ANIM_begin\n") == 1
+    p.write_text(_re.sub(r"ANIM_(trans|rotate).*\n", "", text).replace(
+        "ANIM_begin\n", "ANIM_begin\n" + snow), encoding="utf-8", newline="")
+    res = OS.split_obj8(str(p), _cuts(p, ((0.0, 0.0, 0.0), (100.0, 0.0, 0.0))), "objects/snow.obj")
+    assert res.kept_whole == "" and [f.tris for f in res.files] == [12, 12]
+    for f in res.files:
+        assert f.anim_blocks == 1
+        lines = [ln for ln in f.text.splitlines() if ln.startswith(("ANIM", "TRIS"))]
+        assert [ln.split()[0] for ln in lines] == [
+            "ANIM_begin", "ANIM_hide", "ANIM_show", "TRIS", "ANIM_end"]
+        x = [float(ln.split()[1]) for ln in f.text.splitlines() if ln.startswith("VT")]
+        assert (min(x), max(x), len(x)) == (0.0, 4.0, 8)
+    p.write_text(p.read_text(encoding="utf-8").replace(
+        snow, snow + "ANIM_rotate 0 1 0 0 90 0 1 sim/door\n"), encoding="utf-8", newline="")
+    assert OS.split_obj8(str(p), _cuts(p), "objects/snow.obj").kept_whole == "anim"
+
+
 def test_one_body_is_kept_whole(tmp_path):
     """A file that already IS one body is never rewritten (§2 ``kept``)."""
     v, t = _box(0.0, 0.0)

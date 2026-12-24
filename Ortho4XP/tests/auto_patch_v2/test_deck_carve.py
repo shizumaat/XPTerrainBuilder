@@ -101,6 +101,28 @@ def _pm():
     return types.SimpleNamespace(vertices=verts, faces=faces), air
 
 
+def test_a_wide_floor_ends_where_its_way_does():
+    """KPHX: a floor 131 m wide lay as far round the end of its way, 4 m into the
+    ground beside the roads there: past the end the cut is its bank."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    d = _deck()
+    (p,) = d.carve.paths
+    p = dataclasses.replace(p, coords=((-60.0, 0.0), (60.0, 0.0)), need=(-19.0, 19.0),
+                            stretches=((45.0, 75.0, "o4gen_t"),),
+                            terrain=tuple((float(s), 168.0) for s in np.arange(0.0, 121.0, 2.0)))
+    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(p,)))
+    got = carve_levels(pm, [d], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load())[0]
+    z = {vx.xy: got[v] for v, vx in pm.vertices.items() if v in got}
+    assert z[(56.0, 0.0)] == z[(56.0, 16.0)] < 168.5           # the floor, to its way's end
+    assert z[(64.0, 0.0)] == pytest.approx(z[(56.0, 0.0)] + 4.0 / 1.5, abs=0.4)
+    assert z[(72.0, 0.0)] == 173.0                             # and the ground is the ground
+
+
 def test_carve_levels_the_cut_and_never_an_airside_vertex():
     from auto_patch_v2.constraints.deck_carve import carve_levels
     from auto_patch_v2.law import Law

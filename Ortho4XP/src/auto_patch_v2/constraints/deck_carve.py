@@ -494,16 +494,18 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         m = (xs >= x0) & (xs <= x1) & (ys >= y0) & (ys <= y1)
         if not m.any():
             continue
-        sv, nv = frame.project_signed(xs[m], ys[m])
+        # (past its end the path is over: MEASURED KPHX, the floor 131 m wide laid as
+        # far round the end of the way, 2-4 m into the ground beside the roads there)
+        sv, nv, past = frame.beyond(xs[m], ys[m])
         fz = np.interp(sv, s, z)
         lo_, hi_ = lo - _SNAP_M, hi + _SNAP_M
-        band = (nv >= lo_) & (nv <= hi_)
+        band = (nv >= lo_) & (nv <= hi_) & (past <= _SNAP_M)
         strict[m] |= band
-        on = band | (road_v[m] & (nv >= lo_ - flare) & (nv <= hi_ + flare))
+        on = band | (road_v[m] & (nv >= lo_ - flare) & (nv <= hi_ + flare) & (past <= flare))
         deeper = on & (fz < on_floor[m])
         on_ground[m] = np.where(deeper, np.interp(sv, s, _path_stations(p_)[1]), on_ground[m])
         on_floor[m] = np.where(on, np.minimum(on_floor[m], fz), on_floor[m])
-        side = lateral(fz, nv, lo_, hi_, bank)
+        side = lateral(fz, nv, lo_, hi_, bank) + bank * past
         dug[m] = np.where(side < t[m], np.interp(sv, s, _path_stations(p_)[1]) > fz + _UNDER_M,
                           dug[m])
         at = np.nonzero(m)[0]

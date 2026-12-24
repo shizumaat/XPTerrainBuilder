@@ -61,6 +61,20 @@ class PathFrame:
         s, n, side = self._project(xs, ys)
         return s, np.where(side < 0.0, -n, n)
 
+    def beyond(self, xs, ys) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``(s, n, past)``: :meth:`project_signed` with the path's two ends as
+        lines across it -- ``past`` is how far a point lies beyond one along the
+        path's direction there (0 beside the path), ``n`` how far to its side."""
+        s, n = self.project_signed(xs, ys)
+        p = np.stack([np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)], axis=1)
+        past = np.zeros(len(s))
+        for end, k, on in ((self.a[0], 0, s <= 0.0),
+                           (self.a[-1] + self.d[-1], -1, s >= self.length)):
+            u = self.d[k] / max(float(self.len[k]), 1e-12)
+            along = (p - end) @ u * (1.0 if k else -1.0)
+            past = np.where(on, np.maximum(along, 0.0), past)
+        return s, np.copysign(np.sqrt(np.maximum(sq(n) - sq(past), 0.0)), n), past
+
     def _project(self, xs, ys):
         x = np.asarray(xs, dtype=np.float64)[:, None]
         y = np.asarray(ys, dtype=np.float64)[:, None]

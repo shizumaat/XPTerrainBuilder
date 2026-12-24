@@ -243,6 +243,10 @@ def _held_way(west: float, east: float, role: str = "service_road"):
             RunwayEnd("27", (900.0, -400.0), (LAT0, L), 0.0, 0.0, 340.0, "fixture"))
     pads = tuple(Shape("pad", 1, n, box(x, 100.0, x + 60.0, 130.0).exterior.coords[:-1], (z,) * 4)
                  for n, x, z in ((1, -72.0, west), (2, 12.0, east)))
+    # (what holds its level: most of its edge lies on the survey.  With these two
+    # alone the solver moves the whole structure there: ``ground_fit``)
+    pads += (Shape("pad", 1, 3, box(200.0, 100.0, 500.0, 300.0).exterior.coords[:-1],
+                   (340.0,) * 4),)
     way = OsmWay(-7, "airport_small_roads", ((-70.0, 115.0), (70.0, 115.0)), False,
                  {"highway": "service"})
     airport = Airport("ZZZZ", "Synthetic", frame, 340.0, (
@@ -250,7 +254,7 @@ def _held_way(west: float, east: float, role: str = "service_road"):
         SceneryPack("fixture", "apt.dat", "0", (), ()), _FlatDem(), law.ruleset_key)
     airport = _dc.replace(airport, osm_ways=(way,) if role == "service_road" else (),
                          authored_ground=Ground(
-        "", "", "", pads, {}, outlines=tuple(s.polygon for s in pads), added=frozenset({1, 2})))
+        "", "", "", pads, {}, outlines=tuple(s.polygon for s in pads), added=frozenset({1, 2, 3})))
     road = box(-70.0, 111.0, 70.0, 119.0).exterior.coords[:-1]
     cells = (Cell(0, "runway", "09/27", tuple(box(-900.0, -422.5, 900.0, -377.5).exterior.coords
                                               [:-1]), (), 3, "D", "airside", "fixture", {}),

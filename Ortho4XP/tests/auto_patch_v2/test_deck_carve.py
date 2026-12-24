@@ -175,6 +175,46 @@ def test_a_deck_on_supports_is_cut_to_their_foot(foot_y, floor):
     assert by[(0.0, 0.0)] == by[(0.0, 16.0)] == pytest.approx(floor, abs=0.01)
 
 
+@pytest.mark.parametrize("shipped", [False, True])
+def test_the_ground_under_a_bridge_on_supports_stands_at_their_feet(shipped):
+    """KPHX, two taxiway bridges on piers that end at 339.38 over ground surveyed at
+    337.5: the whole underside stands at the feet, the ground between the two as
+    well, and beside them it goes down at a road's grade."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    pm, air = _pm()
+    if shipped:
+        pm.authored_ground = Ground("", "", "", (), {})
+    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
+                            bottom_y=-7.5, foot_y=-7.5, floor_min_m=0.0,
+                            feet=((0.0, 19.0), (0.0, -19.0)))
+    x = 36.0                                            # the second bridge, 11 m on
+    ring = tuple((a + x, b) for a, b in d.ring)
+    two = dataclasses.replace(d, object_id="author1.1.0", ring=ring)
+    (p,) = d.carve.paths
+    p = dataclasses.replace(p, terrain=tuple((s, 163.7) for s, _z in p.terrain), need=(-19.0, 19.0),
+                            span=(-20.0, 20.0), stretches=(
+        (187.5, 212.5, d.object_id), (187.5 + x, 212.5 + x, two.object_id)))
+    d, two = (dataclasses.replace(q, carve=dataclasses.replace(d.carve, paths=(p,)))
+              for q in (d, two))
+    top = _Top()
+    tops = {d.object_id: top, two.object_id: dataclasses.replace(top, o=(x - 12.5, -20.0))}
+    got = carve_levels(pm, [d, two], tops, air,
+                       {v: 173.0 for v in air}, {}, Law.load(),
+                       dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
+    road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items() if v in got and vx.xy[1] == 0.0}
+    for at, z in road.items():
+        if -12.5 <= at <= 48.5:
+            assert z == pytest.approx(165.5, abs=0.15), at     # both undersides and between them
+        elif -26.0 < at < 62.0:
+            off = max(-12.5 - at, at - 48.5)
+            assert z == pytest.approx(165.5 - 0.1 * off, abs=0.15), at
+    assert road[-60.0] == road[96.0] == pytest.approx(163.7, abs=0.05)      # the survey
+
+
 def test_the_cut_never_raises_the_ground_a_pack_ships():
     """A vertex the author states a level for is never the cut's, on the bridge's
     own floor included (owner: his levels are the map of the ground under it;
@@ -375,10 +415,10 @@ def test_the_floor_is_the_decks_full_span_less_its_embankments():
     assert floor_band(p, 20.0, law) == (-5.0, 5.0)
 
 
-def test_a_corridor_floor_over_the_road_the_survey_has_is_no_ground():
-    """KPHX, two bridges by Terminal 3: past the deck the road lies 1.3 m under
-    the foot of its supports, and a tunnel ramp's end stood across it at that
-    level."""
+def test_past_a_bridge_the_cut_goes_down_from_its_feet_to_the_road_without_a_step():
+    """KPHX, two bridges by Terminal 3: past the deck the surveyed road lies 3 m under
+    the foot of its supports, and a tunnel ramp's end stood across it at that level:
+    from the feet down at a ramp's grade, whatever floor a corridor states."""
     import dataclasses
 
     from auto_patch_v2.constraints.deck_carve import carve_levels
@@ -399,7 +439,9 @@ def test_a_corridor_floor_over_the_road_the_survey_has_is_no_ground():
     pm.vertices[ramp].incident_faces = (0, 1)
     got = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air}, {},
                        Law.load(), dem=types.SimpleNamespace(z=lambda _x, _y: 164.0))[0]
-    assert got[ramp] == got[road] == pytest.approx(164.0)
+    assert got[ramp] == pytest.approx(167.0 - 0.1 * 3.5, abs=0.01)      # the ring ends at 12.5
+    assert got[road] == pytest.approx(167.0 - 0.1 * 7.5, abs=0.01)
+    assert got[at[(60.0, 0.0)]] == pytest.approx(164.0)
 
 
 def test_the_ramp_owns_its_floor_over_a_corridor_that_lowered_its_ground():

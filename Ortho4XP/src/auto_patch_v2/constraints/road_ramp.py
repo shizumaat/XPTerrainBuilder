@@ -1678,7 +1678,7 @@ def strip_to_road_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     over the band's ceiling there gives up its band for the plane from the road's
     edge to its pavement foot, no steeper than ``[design] bank_slope``: what a
     narrower strip leaves is a step at the road (``bank_over_slope``).  The road's
-    level is the one its pin or its own row names; a road with neither
+    level is stage 1's where they weld, else its pin's or its own row's; none
     (``unlevelled``), or at or under the band, leaves the band as it is.  After
     :func:`between_levels_rewrite`, whose lowered targets it reads and whose
     low-side ceiling it replaces.  MEASURED KPHX (33.427213, -112.020240): 3 m of
@@ -1687,7 +1687,7 @@ def strip_to_road_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     rep: dict[str, _t.Any] = {"strip": 0, "unlevelled": 0, "bank_over_slope": 0,
                               "max_bank_slope": 0.0}
     taxi = "adjacent_ground:taxi"
-    level, bands = {p.v: float(p.z) for p in cs.pins}, {}
+    level, bands = {**levels, **{p.v: float(p.z) for p in cs.pins}}, {}
     for row in cs.linears:
         v = row_vertex(row.source)
         if len(row.terms) == 1 and row.lo is not None and row.lo == row.hi:

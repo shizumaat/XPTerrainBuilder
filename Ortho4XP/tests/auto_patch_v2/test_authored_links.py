@@ -118,9 +118,9 @@ def groups(g):
 
 
 def test_what_lies_near_is_one_complex_and_what_lies_far_is_not(tmp_path):
-    """RULINGS 2026-12-24a: two islands 40 m apart move as one, one 70 m off by
+    """RULINGS 2026-12-24a: two islands 15 m apart move as one, one 30 m off by
     itself, and each fixed model goes with the ground nearest to it."""
-    for gap, one in ((40.0, True), (70.0, False)):
+    for gap, one in ((15.0, True), (30.0, False)):
         got, lines, _t = world(tmp_path, [("hall", 10, 10, 100.0, True),
                                           ("hall", 50 + gap, 10, 104.0, True)],
                                isles=((0, 0.0, 100.0), (1, 40.0 + gap, 104.0)), hall=HALL)
@@ -148,7 +148,7 @@ def test_a_fixed_model_far_from_all_else_is_alone(tmp_path):
     reach goes with the complex, whatever it stands on."""
     lamp = [(0, 0, 1, 1, 6.0, "walls")]
     got, lines, _t = world(tmp_path, [
-        ("hall", 10, 10, 100.0, True), ("lamp", 60, 10, 97.0, True), ("lamp", 300, 10, 97.0, True),
+        ("hall", 10, 10, 100.0, True), ("lamp", 50, 10, 97.0, True), ("lamp", 300, 10, 97.0, True),
         ("lamp", 330, 10, 97.0, True), ("lamp", 330, 10, 103.0, True)],
         isles=((0, 0.0, 100.0),), hall=HALL, lamp=lamp)
     hall, near, a, b, on_b = groups(got)
@@ -158,11 +158,11 @@ def test_a_fixed_model_far_from_all_else_is_alone(tmp_path):
 
 def test_an_outline_of_the_file_joins_and_carries_its_model(tmp_path):
     """The file alone says where a fixed model stands: the origin of this one is
-    300 m off, its outline 30 m from his ground on one side and the next on the other."""
+    300 m off, its outline 15 m from his ground on one side and the next on the other."""
     model(tmp_path / "hall.obj", *HALL)
     text = "OBJECT_DEF hall.obj\nOBJECT_MSL 0 400 10 100.0 0"
     ground = Ground("", "f", "", (pad(0, 0.0, 100.0), pad(1, 140.0, 100.0)), {NAME: DsfRows(
-        "s", 1, 1, {0: ((0, 0),)})}, outlines=(shapely.box(70, 0, 110, 40),),
+        "s", 1, 1, {0: ((0, 0),)})}, outlines=(shapely.box(55, 0, 125, 40),),
         outline_rows=((NAME, (0,)),))
     got, _l = AL.grouped(ground, ground, str(tmp_path), {NAME: text}, lambda a, b: (a, b), Dem(),
                          LAW, workers=1)
@@ -205,7 +205,7 @@ def test_a_model_over_the_ground_takes_his_height(tmp_path):
     got, _l, text = world(tmp_path, [("hall", 10, 30, 100.0, True), ("hall", 90, 30, 0.0, False),
                                      ("shed", 200, 200, 0.0, False)],
                           hall=HALL, shed=[(0, 0, 20, 20, 5.0, "walls")])
-    assert got.objects[NAME].joined == {0: ((1, 104.0),)}
+    assert got.objects[NAME].joined == {1: ((1, 104.0),)}
     entry = seat_rows(got, dict.fromkeys(got.moving(), 0.5))["dsfs"][NAME]
     assert entry["joined"] == [[1, 104.5]]
     seats = {s.index: s.elevation for s in row_seats(entry, NAME, text)}
@@ -262,6 +262,16 @@ def test_cars_over_the_ground_join_nothing(tmp_path):
         ("hall", 10, 200, 100.0, True), ("hall", 35, 200, 100.0, True),
         ("car", 30, 205, 0.0, False)], isles=(), hall=HALL, car=car)
     assert groups(got) == [0, 0] and len(lines) == 1
+
+
+def test_large_models_the_file_says_nothing_near_are_one_only_where_they_touch(tmp_path):
+    """KMRY's row of six containers north of runway 10R: two aprons of the row at
+    their own heights, not one for the row (2026-12-24)."""
+    for gap, on in ((0.0, [0, 1, 1]), (10.0, [0])):
+        got, _l, _t = world(tmp_path, [("hall", 10, 10, 100.0, True)] + [
+            ("block", x, 20, 0.0, False) for x in (120, 160 + gap)], block=BLOCK, hall=HALL,
+            isles=((0, 0.0, 100.0),))
+        assert groups(got) == on
 
 
 def test_two_chains_that_disagree_are_noted(tmp_path):

@@ -3,7 +3,7 @@
 Owner's words: RULINGS 2026-12-24a (branch claude/project-thread-zad9bu). Plan of record: docs/SEATING-CONTRACT.md. Airport: KPHX; KMRY is the reference.
 
 ## What is built (amended 07:05 and 14:56Z; this section states the code)
-1. A COMPLEX is found by plain distance in plan, `[building_pad] complex_apart_m` (50 m): his shapes,
+1. A COMPLEX is found by plain distance in plan, `[building_pad] complex_apart_m` (20 m; at 50 m four KMRY hangars that step down a slope 31 to 37 m apart became one, 0.8 m off the apron, and KPHX is one piece from 10 m up): his shapes,
    the file's outlines of his standing objects (`Ground.outlines`), and the plan of each model 15 m or
    larger that the pack places over the ground and that stands at a height of his. A fence and a free
    wall join nothing (SEATING-CONTRACT). A rail track joins what it connects, and nothing bends or

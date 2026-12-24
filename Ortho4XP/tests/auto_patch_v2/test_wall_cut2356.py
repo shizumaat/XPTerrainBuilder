@@ -688,3 +688,21 @@ def test_a_third_floor_joins_the_vertex_that_is_left_on_the_line():
     w._join_floors(list(w.seqs), place)
     assert [ids[0] for ids in w.seqs.values()] == [10, 10, 10]
     assert set(place) == {10} and w.carriers[10] == set(w.seqs) and w.rep.joined == 2
+
+
+def test_a_rim_vertex_the_walls_line_does_not_carry_is_not_dropped():
+    """A vertex :meth:`_yield` held keeps its spot on the line for the order of
+    the ring, and is in no place of its own: nothing takes it out of the ring
+    (KPHX 2026-12-24: ``KeyError`` in the weld, no patch written)."""
+    w = object.__new__(WW._Weld)
+    line = WW.Line([(0.0, 0.0), (100.0, 0.0)], False)
+    ids = [0, 1, 2, 3, 4, 5]
+    w.seqs, w._xy, w.moved = {("ring", 0): list(ids)}, {i: (float(i), 0.0) for i in ids}, {}
+    w.carriers = {i: {("ring", 0)} for i in ids}
+    w.walled, w.grid, w.s, w.ring_floor = True, 0.5, 0.1, 0.2
+    w.held, w.gone, w.rep = {}, {}, WW._WeldReport()
+    w.at = {2: (line, 10.1)}                    # held behind vertex 1
+    place = {0: ("rim", line, 0.0), 1: ("rim", line, 10.2), 3: ("rim", line, 20.0),
+             4: ("rim", line, 30.0), 5: ("rim", line, 40.0)}
+    w._drop([("ring", 0)], place, {})
+    assert 2 in w.seqs["ring", 0]

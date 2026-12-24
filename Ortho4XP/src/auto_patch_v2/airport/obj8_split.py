@@ -44,7 +44,11 @@ THE FOUR RULES THE WALK OBEYS
 3. **A top-level ``ANIM_begin … ANIM_end`` block moves as one** (§4.4, v1
    invariant I-11: baking half an animation bends its pivot).  The block's
    triangles are counted per body and the WHOLE block — every line of it,
-   at every nesting depth — goes to the body owning most of them.
+   at every nesting depth — goes to the body owning most of them.  A block
+   that only shows or hides its triangles (no :data:`_MOTION`) and draws
+   nothing else bends nothing: where several bodies own them it is
+   repeated round each body's own, as static geometry (CYSN's snow heaps,
+   one winter block over four buildings).
 
 4. **The translation never bends an animation.**  Every vertex a body uses
    OUTSIDE an animation is written translated by ``-offset`` (§4.3: the
@@ -97,7 +101,7 @@ empty — the caller leaves the placement exactly as authored (§2 ``kept``):
                  anchor — so the caller asks for it with
                  ``allow_single=True`` and gets its one translated file.
 ``no_bodies``    no body was handed in, or none of them owns any geometry.
-``anim``         a body's triangles lie inside a block another body owns,
+``anim``         a body's triangles lie inside a moving block another body owns,
                  so cutting at block granularity would still tear it.
 ``unparsable``   the file carries no ``VT`` table this reader can find.
 
@@ -605,6 +609,9 @@ def _retok(line: str, first: int, delta: tuple[float, float, float],
 
 #: what makes a block's geometry move; any other only shows or hides it
 _MOTION = ("ANIM_trans", "ANIM_rotate")
+#: what a block may not draw to be cut round its triangles' bodies: a line or
+#: a light has no triangle to say whose it is
+_NOT_CUT = frozenset({"LINES", "LIGHTS", *_POSITIONAL})
 
 
 def has_motion(path: str) -> bool:
@@ -843,10 +850,14 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
                 src.commands, blk["lines"], src.idx))
 
     # a body whose triangles fall inside a block another body owns would
-    # still be torn at block granularity (§4.4): keep the placement whole
+    # still be torn at block granularity (§4.4): keep the placement whole,
+    # but for a block that only shows or hides triangles (rule 3)
     for blk in blocks:
-        if blk["owner"] is not None and len(blk["votes"]) > 1:
+        blk["cut"] = len(blk["votes"]) > 1
+        if blk["cut"] and (blk["moves"] or any(
+                src.commands[j].split(None, 1)[0] in _NOT_CUT for j in blk["lines"])):
             return SplitResult(pristine_path, (), "anim", counts)
+    counts["anim_blocks_cut"] = sum(blk["cut"] for blk in blocks)
 
     # ── pass 2: the walk ────────────────────────────────────────────────
     out: dict[int, list[str]] = {b.body_id: [] for b in bodies}
@@ -873,7 +884,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
     #: pre-rotates a block's frame, so the rotation would swing the
     #: animated part out of its pivot.  Counted, never silent.
     for blk in blocks:
-        _bid = blk.get("owner")
+        _bid = None if blk["cut"] else blk["owner"]
         if _bid is not None and tilt_of.get(_bid) is not None:
             tilt_of[_bid] = None
             counts["tilt_refused_anim"] = counts.get("tilt_refused_anim", 0) + 1
@@ -954,6 +965,40 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         out[body].append(f"TRIS\t{start} {len(tris) * 3}")
         tri_count[body] += len(tris)
 
+    def place(per: dict[int, list], tri: tuple[int, int, int]) -> None:
+        """Static triangle ``tri`` into ``per``: its body's, cut at the band
+        and node lines of a banded or bent one."""
+        bid = tri_body(*tri)
+        if bid in bands.siblings:
+            for sb, piece in bands.clip(bid, tri):
+                per.setdefault(sb, []).append(piece)
+            return
+        lines = warp_of.get(bid)
+        per.setdefault(bid, []).extend(
+            lines.pieces(tri) if isinstance(lines, _warp.Lines) else [tri])
+
+    def emit_cut_block(blk: dict[str, _t.Any]) -> None:
+        """Rule 3's show/hide block, once round each body's own triangles."""
+        drawn: dict[int, dict[int, list]] = {}
+        for j in blk["lines"]:
+            bt = src.commands[j].split()
+            if bt[0] != "TRIS" or len(bt) < 3:
+                continue
+            off, cnt = int(bt[1]), int(bt[2])
+            for k in range(off, min(off + cnt, n_idx) - 2, 3):
+                counts["tris"] += 1
+                place(drawn.setdefault(j, {}), (int(src.idx[k]), int(src.idx[k + 1]),
+                                                int(src.idx[k + 2])))
+        for body in sorted({b for per in drawn.values() for b in per}):
+            sync(body)
+            anim_count[body] += 1
+            for j in blk["lines"]:
+                if j not in drawn:
+                    if src.commands[j].split(None, 1)[0] != "TRIS":
+                        out[body].append(src.commands[j])
+                elif body in drawn[j]:
+                    emit_tris(body, drawn[j][body], False)
+
     i = 0
     n_cmd = len(src.commands)
     while i < n_cmd:
@@ -964,6 +1009,10 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         if bid_block is not None:
             # rule 3: the whole block, at once, to its owner
             blk = blocks[bid_block]
+            if blk["cut"]:
+                emit_cut_block(blk)
+                i = blk["lines"][-1] + 1
+                continue
             owner = blk["owner"]
             if owner is None:
                 owner = nearest(np.zeros(3))
@@ -1027,15 +1076,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
                         else:
                             counts["drape_dropped"] = counts.get("drape_dropped", 0) + 1
                         continue
-                bid = tri_body(a, b_, c)
-                if bid in bands.siblings:
-                    for sb, tri in bands.clip(bid, (a, b_, c)):
-                        per.setdefault(sb, []).append(tri)
-                    continue
-                lines = warp_of.get(bid)
-                per.setdefault(bid, []).extend(
-                    lines.pieces((a, b_, c)) if isinstance(lines, _warp.Lines)
-                    else [(a, b_, c)])
+                place(per, (a, b_, c))
             for body in sorted(per):
                 sync(body)
                 emit_tris(body, per[body], False)

@@ -699,10 +699,14 @@ def _with_mates(m: _t.Any, row: _t.Any, ctx: _Ctx, only: _t.Sequence = ()
                      if comps is None or k in comps]
             cover = [shapely.intersection(g, shapely.box(*around))
                      for _e, g in drawn if g is not None]
-            # (a wall covers no area: its edges by the piece, a door's frame)
-            for e, _g in drawn:
-                b = shapely.bounds(e)
-                cover += e[((b[:, :2] <= around[2:]) & (b[:, 2:] >= around[:2])).all(1)].tolist()
+            # (a wall covers no area: its edges by the piece's own, a door's
+            # frame -- never all in the piece's box: a fence's is the airport,
+            # and joining CYSN's two took 10 GB)
+            walls = [e for e, _g in drawn if e is not None]
+            if walls:
+                e = np.concatenate(walls)
+                by = shapely.STRtree(e).query(edges, predicate="dwithin", distance=2.0 * reach)[1]
+                cover += e[np.unique(by)].tolist()
             if not cover:
                 continue
             # (on a grid far finer than the reach: without one the join of edges

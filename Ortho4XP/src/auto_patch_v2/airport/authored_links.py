@@ -32,6 +32,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import NEAR_M, STEP_M, Ground, Placed
+from ..geom.fixed_overlay import canonical_union
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
@@ -727,7 +728,7 @@ def _complexes(plans: _t.Sequence, apart: float) -> np.ndarray:
 def _plan(pack: _Pack, k: int):
     """The plan of the model ``k``."""
     flat = shapely.polygons(pack.tris(k, pack.parts[k])[:, :, :2])
-    return shapely.union_all(flat[shapely.area(flat) > 1e-4], grid_size=0.5 * _TOUCH_M)
+    return canonical_union(flat[shapely.area(flat) > 1e-4], 0.5 * _TOUCH_M)
 
 
 def _grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,

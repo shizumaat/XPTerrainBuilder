@@ -286,3 +286,27 @@ def test_two_chains_that_disagree_are_noted(tmp_path):
 def test_a_fence_a_hall_and_a_span_are_no_wall(tmp_path, model):
     got, _l, _t = world(tmp_path, [("m", 5, 5, 100.0, True)], m=model)
     assert len(got.placed) == 1 and got.stood == ()
+
+
+def test_a_plan_geos_refuses_on_the_grid_is_taken_in_full_precision(monkeypatch):
+    """MEASURED KPHX: "unable to assign free hole to a shell" in the plan of one model
+    lost the airport's patch."""
+    real = shapely.union_all
+
+    def refused(geoms, **kw):
+        if "grid_size" in kw:
+            raise shapely.errors.GEOSException("unable to assign free hole to a shell")
+        return real(geoms, **kw)
+
+    class Pack:
+        parts = ((0,),)
+
+        def tris(self, _k, _parts):
+            return np.array([[(0, 0, 1), (10, 0, 1), (10, 10, 2)],
+                             [(0, 0, 1), (10, 10, 2), (0, 10.0000004, 2)],
+                             [(3, 3, 0), (3, 3, 9), (4, 4, 9)]], float)
+    want = AL._plan(Pack(), 0)
+    monkeypatch.setattr(shapely, "union_all", refused)
+    got = AL._plan(Pack(), 0)
+    assert got.is_valid and got.geom_type == "Polygon"
+    assert got.symmetric_difference(want).area < 1e-9 and round(got.area) == 100

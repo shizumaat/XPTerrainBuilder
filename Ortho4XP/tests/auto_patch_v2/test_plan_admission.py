@@ -142,7 +142,7 @@ def test_the_clips_union_under_law_b(monkeypatch):
 _ADMISSION_SITES = {
     ("obj8_clip.py", "_bulk_polys"),
     ("below_zero.py", "_plan_parts"),
-    ("sunken_roads.py", "_faces_below"),
+    ("sunken_roads.py", "_placed_faces"),
     ("wall_geometry.py", "_plan_polys"),
     ("object_cut.py", "shell_reading"),
     ("object_cut.py", "_cover_plate"),

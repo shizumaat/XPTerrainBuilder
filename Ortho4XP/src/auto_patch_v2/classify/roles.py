@@ -215,6 +215,9 @@ class Classification:
     #: ``cells``' pads (``pipeline/stage_one_map.base_pad_map``).  ``None``
     #: where the witness changed no pad.
     base_pads: tuple[Cell, ...] | None = None
+    #: The pads stage 1's map carries MAIN'S in place of: buildings that part
+    #: the pavement there too (``planar/reach_after_pads``).  Empty on the full map.
+    unborne_pads: tuple[Cell, ...] = ()
     #: THE JETWAY GROUND (#802, ``Evidence.jetway_ground``): exterior rings
     #: of the pavement a terminal pad took in over its jetways.
     jetway_ground: tuple[tuple[XY, ...], ...] = ()

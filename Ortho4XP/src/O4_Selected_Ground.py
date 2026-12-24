@@ -95,10 +95,9 @@ TILE_LATTICE_M = 6.3
 TILE_CELLS = 6.0e7
 TILE_BOXES = 6
 TILE_PAD_M = 200.0
-#: The points it may take, as a share of the vertices the mesher spreads
-#: over it evenly: the mesher adds some of its own between them, and the
-#: tile must not come out heavier than it was.
-TILE_SHARE = 0.85
+#: The most points it may take, as a share of the vertices the mesher spreads
+#: over it evenly: the tile must not come out heavier than it was.
+TILE_SHARE = 1.0
 #: Every so many-th block tells the tolerance that affords.
 SAMPLE = 7
 #: A ridge is rounded where the ground falls away on both sides, at each of
@@ -250,16 +249,22 @@ def plan_tile(tile, weight_array, insets):
     scale = (GEO.lon_to_m(tile.lat + 0.5), GEO.lat_to_m)
     metres = shapely.transform(shapely.GeometryCollection(airports),
                                lambda xy: xy * scale)
-    closed = shapely.unary_union(airports + [
+    closed = shapely.union_all(airports + [
         shapely.box(b.x[0], b.y[-1], b.x[-1], b.y[0]) for b in insets])
     shapely.prepare(closed)
-    # a weight cell any airport ground lies in keeps its weight
+    # a weight cell an airport reaches into keeps its weight
     cells = numpy.arange(len(weight_array)) * CELL
-    kept = shapely.contains_xy(closed.buffer(1.5 * CELL),
-                               *numpy.meshgrid(cells, 1.0 - cells))
+    kept = shapely.contains_xy(
+        shapely.union_all(airports).buffer(0.5 * CELL, join_style="mitre"),
+        *numpy.meshgrid(cells, 1.0 - cells))
     posting = DATA_POSTING.finest_posting_m(tile)
     weight_array[~kept] = BOX_WEIGHT
+    # an inset's own posting says nothing of the ground past it
     posting[kept] = posting.max()
+    for inset in insets:
+        posting[DATA_POSTING.box_cell_slices(tile, (
+            tile.lon + inset.x[0], tile.lat + inset.y[-1],
+            tile.lon + inset.x[-1], tile.lat + inset.y[0]))] = posting.max()
     span = int(numpy.ceil(1.0 / CELL / TILE_BOXES))
     lattices = {}
     for i in range(TILE_BOXES):

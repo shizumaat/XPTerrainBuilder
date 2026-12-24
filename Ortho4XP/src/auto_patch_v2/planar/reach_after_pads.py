@@ -236,7 +236,8 @@ def _keep_off(pad_regions, law):
     from ..law.tables import snap_margin_m
     pads = [r.polygon for r in pad_regions if r.polygon is not None and not r.polygon.is_empty]
     knife = law.tables.structures.building_pad.groundside_cutback_m + snap_margin_m(law)
-    return (unary_union(pads).buffer(knife, join_style="mitre", mitre_limit=2.0)
+    # (a mitred outline can cross itself: HECA's cut the pages with "side location conflict")
+    return (valid_area(unary_union(pads).buffer(knife, join_style="mitre", mitre_limit=2.0))
             if pads and knife > 0.0 else None)
 
 

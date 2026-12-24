@@ -709,7 +709,7 @@ def _on_face(w: WallSides, p: Point) -> "tuple[str, tuple] | None":
 
 def band_setbacks(walls: _t.Sequence[WallSides]) -> tuple[tuple, ...]:
     """THE BAND STOPS SHORT OF THE WALL (#1633 round 3, spec §3 (2)):
-    ``(cut, footprint, near_m, beyond)`` per wall — a graded band (runway
+    ``(cut, footprint, near_m, beyond, above)`` per wall — a graded band (runway
     zones, the end box, a taxi zone) whose pavement stands farther than
     ``near_m`` (``BEHIND_SHARE x reach``) from the footprint loses ``cut``,
     the footprint and its upper band (``smear`` wide): the hill between the
@@ -720,17 +720,20 @@ def band_setbacks(walls: _t.Sequence[WallSides]) -> tuple[tuple, ...]:
     RULINGS 2026-11-16n (2), #1934 R4: no pavement or adjacent ground of the
     high side crosses a retaining wall): ``beyond`` is the footprint and
     the strip :func:`_beyond_wall` across it, which a band whose pavement
-    lies on the upper side loses (``None`` without a lower face)."""
+    lies on the upper side loses (``None`` without a lower face).  ``above``
+    is the same across the upper face, for a band whose pavement lies at the
+    wall's FOOT (MEASURED KBIL ``KBIL_Wall_G1..10``: taxiway ``pav32``'s lip
+    ran up through the wall and held the ground at its top 2 m down)."""
     return tuple((unary_union([w.poly, w.upper]), w.poly,
-                  BEHIND_SHARE * wall_reach_m(w.height_m), _beyond_wall(w)) for w in walls
+                  BEHIND_SHARE * wall_reach_m(w.height_m),
+                  _beyond_wall(w, w.lower_face), _beyond_wall(w, w.upper_face)) for w in walls
                  if w.upper is not None and not w.upper.is_empty)
 
 
-def _beyond_wall(w: WallSides):
-    """The wall's footprint and the ground across it from its upper side:
-    ``wall_reach_m`` out of its LOWER face (outward on that face's right),
-    flat at the wall's ends; ``None`` when the lower face is not read."""
-    face = w.lower_face
+def _beyond_wall(w: WallSides, face: LineString | None):
+    """The wall's footprint and the ground across it: ``wall_reach_m`` out of
+    ``face`` (outward on its right), flat at the wall's ends; ``None`` when
+    the face is not read."""
     if face is None or face.is_empty or face.length <= 0.0:
         return None
     strip = face.buffer(-wall_reach_m(w.height_m), single_sided=True, cap_style="flat",

@@ -252,7 +252,7 @@ def _keep_outs(surface: GradedSurface, xy_of, airport, law: Law) -> list[tuple]:
             out.append((LineString([p[:2] for p in w.points]),
                         ribbon_half_width_m(tags, law) + cut, "road or rail", None))
     for wall in getattr(airport, "retaining_walls", ()) or ():
-        out.append((getattr(wall, "footprint", None), cut, "wall", None))
+        out.append((wall.poly, cut, "wall", None))
     for b in getattr(airport, "buildings", ()) or ():
         if len(b.outer) >= 3:
             out.append((Polygon(b.outer), cut, "building", None))

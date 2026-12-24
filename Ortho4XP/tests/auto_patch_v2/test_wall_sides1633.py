@@ -241,12 +241,16 @@ def test_a_band_at_a_retaining_wall_ends_at_its_upper_face(law):
     near = WS.WallSides(box(3.0, -100, 8.0, 100), 20.0, 20.0, box(0.0, -100, 3.0, 100),
                         box(8.0, -100, 28.0, 100), 6.8, "near", None,
                         lower_face=LineString([(8.0, -100.0), (8.0, 100.0)]))
-    assert WS._beyond_wall(near).contains(Point(20.0, 0.0))
-    assert not WS._beyond_wall(near).contains(Point(1.0, 0.0))
+    assert WS._beyond_wall(near, near.lower_face).contains(Point(20.0, 0.0))
+    assert not WS._beyond_wall(near, near.lower_face).contains(Point(1.0, 0.0))
     assert reach((near,)) == pytest.approx(3.0)        # ends at the upper face
     # the wall's ends: the band runs on past them
     regs = zone_regions(cells, law, (), None, (), None, wall_setbacks=WS.band_setbacks((near,)))
     assert any(r.polygon.contains(Point(20.0, 150.0)) for r in regs)
-    # a wall facing the other way (the pavement on its LOW side) cuts nothing
+    # a wall facing the other way whose upper face is not read cuts nothing
     flipped = dc.replace(near, lower_face=LineString([(3.0, 100.0), (3.0, -100.0)]))
     assert reach((flipped,)) == pytest.approx(39.9)
+    # read, the band of the pavement at its FOOT ends there too (KBIL G walls)
+    read = dc.replace(flipped, upper=box(8.0, -100, 28.0, 100), lower=box(0.0, -100, 3.0, 100),
+                      upper_face=LineString([(8.0, -100.0), (8.0, 100.0)]))
+    assert reach((read,)) == pytest.approx(3.0)

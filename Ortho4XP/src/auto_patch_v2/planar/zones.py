@@ -615,7 +615,7 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             # 27t (#1201): the band ends at the plate — no stand-off
             z1 = fixed_difference(z1, plate_u)
             z2 = fixed_difference(z2, plate_u)
-        for wcut, foot, near_m, beyond in wall_setbacks:
+        for wcut, foot, near_m, beyond, above in wall_setbacks:
             # spec §3 (2): only a band whose pavement stands back from it
             if u.distance(foot) > near_m:
                 z1 = fixed_difference(z1, wcut)
@@ -625,6 +625,10 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                 # wall on its upper side ends at the wall line
                 z1 = fixed_difference(z1, beyond)
                 z2 = fixed_difference(z2, beyond)
+            elif above is not None and u.intersection(above).area < 1.0:
+                # ... and one whose pavement stands at its foot likewise
+                z1 = fixed_difference(z1, above)
+                z2 = fixed_difference(z2, above)
         cls = f"{cn}" if fam == "runway" else f"{cl or 'default'}"
         for zone, geom, seed in ((1, z1, u), (2, z2, inner)):
             if gap_apron_u is not None and geom.intersects(gap_apron_u):

@@ -37,6 +37,7 @@ import numpy as np
 import shapely
 from shapely.ops import substring, unary_union
 
+from ..airport.authored_ground import ground_fit
 from ..airport.object_floor import (
     FLOOR_REF,
     FLOOR_WALL_REF,
@@ -533,17 +534,10 @@ def low_roads(airport, law) -> list:
             if w.tags.get("highway") != "corridor" and mapped_level(w.tags, law) <= 0]
 
 
-def lies_over(airport, g) -> dict[int, float]:
-    """How far the survey lies over his heights at the contacts with the airside,
-    per structure that has one, the edges of our pads under its models with them:
-    what its shift will be near."""
-    off: dict[int, list] = {}
-    his = {c.structure for c in g.of("contact") if c.meets == "airside"}
-    for c in g.of("contact"):
-        if c.structure in his and c.meets != "road":
-            off.setdefault(c.structure, []).extend(
-                airport.dem.z_many(*np.array(c.pts).T) - np.array(c.z))
-    return {k: float(np.nanmedian(v)) for k, v in off.items()}
+def lies_over(airport, g, law) -> dict[int, float]:
+    """What the shift of each structure will be near: how far the survey lies over
+    his heights where his ground meets it (``airport/authored_ground.ground_fit``)."""
+    return {k: d for k, (d, spread) in ground_fit(g, law, airport).items() if np.isfinite(spread)}
 
 
 def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
@@ -632,8 +626,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     come down to it (MEASURED KPHX: 428 m of wall round pier B2).  The heights
     are solved after the map is cut: the pavement's is read off the survey, at
     the edge and the narrowest bank (``bank_min_width_m``) past it.  A
-    structure that keeps no contact finds its own level round it (its shift),
-    and has no wall.
+    structure that keeps no contact finds its own level round it (its shift):
+    what of it stands a storey off that has a wall.
     Where a mapped road crosses the edge it stays open, the road's width and
     the band's (his road's: a road at grade only, one mapped over it passes
     above); a road under a building (``is_covered``) climbs no storey there.
@@ -645,7 +639,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     held = areal_part(unary_union([paved, *(q for _s, _k, q in plans)]))
     if g.outlines is None or paved.is_empty and street.is_empty:
         return out
-    kept = lies_over(airport, g)
+    kept = lies_over(airport, g, law)
+    met = {c.structure for c in g.of("contact") if c.meets == "airside"}
     ways = [(w, ln) for w, ln in road_ways(airport.osm_ways) if not is_covered(w.tags)]
     tree = shapely.STRtree([ln for _w, ln in ways])
     down = shapely.STRtree([ln.buffer(half, cap_style="flat")
@@ -700,9 +695,10 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
             continue
         # (his own ground where it will stand, not where he drew it: MEASURED KPHX
         # 33.436271,-111.998247, a wall across the top of a ramp that meets its road;
-        # a storey off is another floor, no way he will move)
-        lies = kept.get(s.structure, 0.0) if s.n not in g.added else 0.0
-        edge, rise = facing(s, p, paved, lies if abs(lies) < storey_m(law) else 0.0)
+        # a storey off where he meets the airside is another floor, no way he will move)
+        lies = kept.get(s.structure, 0.0)
+        edge, rise = facing(s, p, paved, lies if s.structure not in met or
+                            s.n not in g.added and abs(lies) < storey_m(law) else 0.0)
         street_edge, over = ((shapely.LineString(), rise) if low or s.n in g.added
                              else facing(s, p, foot(s, p), kept[s.structure]))
         # (behind a wall model: any ground, and no storey asked)

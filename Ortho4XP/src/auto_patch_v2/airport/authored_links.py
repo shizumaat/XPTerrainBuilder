@@ -29,6 +29,7 @@ Geometry only: no name, no airport (RULINGS 05e).
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 import os
 import time
 import typing as _t
@@ -45,6 +46,7 @@ from ..geom.union_find import find_root
 from ..law.tables import storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from . import outline_nodes as _on
+from .authored_ground import at_its_level
 from .contact import _point_tri_dist2_rows
 from .dsf_rows import placement_rows
 from .line_object import is_line_shaped
@@ -1061,8 +1063,8 @@ def _lying(pack: _Pack, ground: Ground, drawn: Ground, stands: np.ndarray, cap: 
 
 def _gather(pack: _Pack, parts: _Parts, z, stood, stands, isles: _Isles, feet, ties, rides,
             spans: _t.Collection[int], law) -> tuple[np.ndarray, list[Tie], dict]:
-    """``(groups, ties, tracks between two)``: the group of every model (``-1``: none, it stays on our
-    ground), then of every island, and the ``ties`` that hold: the models that
+    """``(groups, ties, tracks between two)``: the group of every model (``-1``:
+    none, it stays on our ground), then of every island, and the ``ties`` that hold: the models that
     join, by their ties and the islands they stand on; then what rides -- on what it
     touches most, else on what that
     rides, else on his ground under it.  One that touches nothing and stands
@@ -1186,6 +1188,22 @@ def _between(pack: _Pack, stands: np.ndarray, isles: _Isles, feet, ties: _t.Sequ
     return out
 
 
+def _off_survey(shapes, of, survey, law) -> dict[int, float]:
+    """Per structure (``of``: each shape's) how far the survey lies over the edge of
+    its ground where the two meet (``authored_ground.at_its_level``)."""
+    d: dict[int, list] = {g: [np.zeros(0)] for g in np.unique(list(of)).tolist()}
+    for s, g in zip(shapes, of, strict=True):
+        if s.cls != "cut":
+            q = shapely.get_coordinates(s.polygon.exterior.segmentize(_WINDOW_M))
+            d[g].append(survey(q) - s.at(q))
+    out = {}
+    for g, v in d.items():
+        all_ = np.concatenate(v)
+        met = at_its_level(all_[np.isfinite(all_)], law)
+        out[g] = float(np.median(met)) if met.size else math.nan
+    return out
+
+
 def _one_level(ground: Ground, drawn: Ground, isles: _Isles, group: np.ndarray, survey, law
                ) -> tuple[np.ndarray, list]:
     """``(groups, kept apart)``: ``group`` (:func:`_gather`) with those made one
@@ -1206,11 +1224,8 @@ def _one_level(ground: Ground, drawn: Ground, isles: _Isles, group: np.ndarray, 
         o for o in drawn.outlines or () if 2.0 * o.area <= thick * o.length)])
     sheet = {k: shapely.union_all([s.polygon for s in v]).buffer(NEAR_M)
              for k, v in drawn.drawn().items()}
-    of, off = group[len(group) - len(isles):][isles.of], {}
-    for g in np.unique(of):
-        rim = [(s, shapely.get_coordinates(s.polygon.exterior.segmentize(_WINDOW_M)))
-               for s, k in zip(own, of, strict=True) if k == g and s.cls != "cut"]
-        off[g] = np.nanmedian(np.concatenate([[np.nan], *(s.at(q) - survey(q) for s, q in rim)]))
+    of = group[len(group) - len(isles):][isles.of]
+    off = _off_survey(own, of.tolist(), survey, law)
     ids = {g: n for n, g in enumerate(off)}
     one, names = list(range(len(ids))), list(ids)
     near, apart = [], {}
@@ -1272,27 +1287,33 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
                        placed=tuple(placed), ties=tuple(ties)), ties
 
 
-def on_our_pads(ground: Ground, law) -> Ground:
+def on_our_pads(ground: Ground, dem, law) -> Ground:
     """``ground`` with what stands on a pad of ours (:attr:`Ground.added`, made
     after the groups) in the pad's structure: a model whose lowest corner is within
     :data:`_STANDS_M` of it, his ground that meets its edge at one height (read on
-    a grid that closes two cells).
+    a grid that closes two cells), the two no storey apart over the survey: where he
+    drew all level that one height says nothing (:func:`_one_level`).
     MEASURED KPHX: a terminal's pad rose 1.8 m under a control tower and past
     the foot of a ramp that kept their own."""
     pads = [s for s in ground.ground() if s.n in ground.added and s.structure >= 0]
     if not pads:
         return ground
-    level, reach = float(law.tables.structures.tunnel.object.shell_rim_ground_m), NEAR_M + 2 * CELL_M
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    reach = NEAR_M + 2.0 * CELL_M
     tree = shapely.STRtree([s.polygon for s in pads])
-    pairs = []
+    land, pairs = [s for s in ground.ground() if s.structure >= 0], []
+    off = _off_survey(land, [s.structure for s in land],
+                      lambda q: np.asarray(dem.z_many(*q.T), float), law)
     at = np.array([p.foot_xy for p in ground.placed], float).reshape(-1, 2)
     for i, j in tree.query(shapely.points(at), "intersects").T.tolist():
         p, s = ground.placed[i], pads[j]
         if p.group >= 0 and abs(p.z + p.foot - float(s.at(at[i])[0])) < _STANDS_M:
             pairs.append((p.group, s.structure))
-    for s in ground.ground():
+    for s in land:
         for j in () if s.n in ground.added else tree.query(s.polygon, "dwithin", distance=reach):
             q = pads[j]
+            if not abs(off[s.structure] - off[q.structure]) < storey_m(law):
+                continue
             xy = shapely.get_coordinates(s.polygon.exterior.segmentize(_WINDOW_M / 20.0))
             xy = xy[shapely.dwithin(q.polygon, shapely.points(xy), reach)]
             if len(xy) and np.abs(s.at(xy) - q.at(xy)).min() < level:

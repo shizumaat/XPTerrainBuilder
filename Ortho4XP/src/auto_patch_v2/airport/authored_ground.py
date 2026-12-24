@@ -40,10 +40,13 @@ from ..geom.authored_ground import (
     Ground,
     Shape,
     on_triangles,
+    outward,
 )
 from ..geom.deck_end_edge import end_edge
+from ..geom.exact import hypot_array
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
+from ..law.tables import role_cap, storey_m
 from ..model.airport import Building
 from ..model.placement import (
     KIND_MSL,
@@ -61,7 +64,7 @@ from .road_ways import road_ways
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
            "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
-           "named", "at_standing_objects", "walled", "Models", "outlined", "stood_on",
+           "named", "ground_fit", "at_its_level", "at_standing_objects", "walled", "Models", "outlined", "stood_on",
            "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
@@ -1058,6 +1061,102 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
     return tuple(MslSeat(i, defs[int(rows[i][1])], float(rows[i][2]), float(rows[i][3]),
                          heading(rows[i]), round(h, 4), "authored ground")
                  for i, h in (*at.items(), *over.items()))
+
+
+#: the step the survey is read at outside the end of a bridge (m)
+_END_STEP_M = 2.0
+
+
+def ground_fit(g, law, airport) -> dict[int, tuple[float, float]]:
+    """Per structure ``(median, spread p10 to p90)`` of DEM minus authored
+    height where its ground meets the surroundings at its own level: the
+    outline of its pads, ramps and roads where nothing of his lies beside it;
+    with none, its road contacts; with none, its wall
+    tops; with none, its floors.  Never a cut's floor nor a wall's low side
+    else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
+    models alone: where they stand, his ground there or their lowest point.
+    What meets the airside is read there alone: the touch points set the height.
+    A bridge: where its ends meet the survey (:func:`_ends_terrain`).
+    An edge a storey or more up says nothing there (:func:`at_its_level`).
+    The spread is infinite where nothing could be read."""
+    step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    gap = NEAR_M
+    pad_floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
+    by: dict[int, list] = {}
+    for s in g.shapes:
+        if s.z and not s.derived:
+            by.setdefault(s.structure, []).append(s)
+    out = {}
+
+    def read(lines) -> tuple[float, float]:
+        off = [np.zeros(0)]
+        for s, geom in lines:
+            for ln in shapely.get_parts(geom):
+                n = max(1, int(math.ceil(ln.length / step)))
+                xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
+                                                            normalized=True))
+                off.append(airport.dem.z_many(*xy.T) - s.at(xy))
+        return _middle(at_its_level(np.concatenate(off), law))
+    for k, shapes in by.items():
+        rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
+            [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
+            ).boundary.buffer(0.1)
+        walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(gap)
+        lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
+                 for s in shapes if (s.kind == "pad" or s.cls and s.kind == "floor")
+                 and s.cls != "cut"]
+        met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets in ("airside", "pad")]
+        if met:
+            out[k] = read(met)
+            continue
+        for pick in ("contact", "wall", "floor"):
+            if any(ln.length >= 1.0 for _s, ln in lines):
+                break
+            lines = [(s, s.polygon.boundary if pick == "floor" else s.line)
+                     for s in shapes if s.kind == pick]
+        out[k] = read(lines)
+    feet: dict[int, list] = {}
+    for p in g.placed:
+        if p.group not in out and not p.over > pad_floor:
+            feet.setdefault(p.group, []).append((*p.foot_xy, p.z + p.foot - np.nan_to_num(p.over)))
+    for k, rows in feet.items():
+        a = np.array(rows)
+        out[k] = _middle(airport.dem.z_many(*a[:, :2].T) - a[:, 2])
+    for k in g.bridges:
+        out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], law, airport)
+    return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
+
+
+def _ends_terrain(ends: _t.Sequence, law, airport) -> tuple[float, float]:
+    """``(median, spread)`` over the ``ends`` of one bridge of how far the
+    pavement that meets each stands over the deck there: the lowest that pavement
+    no steeper than a taxiway can come down to from the survey anywhere outside
+    the end, as far out as the bridge is long -- at its edge the survey dips into
+    the cut it spans (MEASURED KDFW: 3 m)."""
+    cap = role_cap(law, "primary_parallel").longitudinal
+    mid = np.array([np.mean(e.pts, axis=0) for e in ends])
+    span = float(hypot_array(*(mid[:, None] - mid).T).max())
+    far = np.arange(0.0, span + _END_STEP_M, _END_STEP_M)
+    return _middle(np.array([np.nanmax([np.nanmedian(airport.dem.z_many(*(
+        np.array(e.pts) + d * outward(e.pts, e.low)).T)) - cap * d for d in far]) - np.mean(e.z)
+        for e in ends]))
+
+
+def at_its_level(d: np.ndarray, law) -> np.ndarray:
+    """Those of ``d``, the survey over the ground of one structure at places on its
+    edge, where that ground meets the survey: an edge a storey or more over it is
+    the top of an embankment or of a deck, and says nothing beside one that is not
+    (MEASURED KPHX 33.43314,-112.03613: a rail's embankment, 7.6 m up, read as his
+    ground put two road bridges level with theirs 6.3 m down, and the car parks
+    beside it, 7.9 m down, on one level with the rail)."""
+    down = d > -storey_m(law)
+    return d[down] if down.any() else d
+
+
+def _middle(d: np.ndarray) -> tuple[float, float]:
+    d = d[np.isfinite(d)]
+    return (float(np.median(d)), float(np.ptp(np.percentile(d, [10, 90])))) if d.size else (
+        0.0, math.inf)
 
 
 def shapes_line(ground: Ground, law) -> str:

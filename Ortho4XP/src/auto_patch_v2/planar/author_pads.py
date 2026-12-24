@@ -127,7 +127,7 @@ def _street_margins(g, airport, law: Law, notes: list[str]):
     runs beside them, into none, a storey under that level.  To their outline
     the ground there is the road's (MEASURED KPHX 33.435025,-112.031408: a street
     1 m inside the margin of a station's slab, 6.4 m up with it)."""
-    lies = lies_over(airport, g)
+    lies = lies_over(airport, g, law)
     his = [s for s in g.ground() if s.structure in lies and s.n not in g.added
            and not g.on_road(s)]
     tree, slabs = shapely.STRtree([s.polygon for s in his]), shapely.STRtree(list(g.outlines))

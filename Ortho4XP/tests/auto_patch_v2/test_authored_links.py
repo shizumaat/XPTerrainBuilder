@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses as dc
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -139,29 +140,32 @@ def test_two_halls_on_two_islands_are_two_groups(tmp_path):
     assert sorted(d.fixed.values()) == [((0, 0),), ((1, 1),)] and d.joined == {}
 
 
-@pytest.mark.parametrize("gap,sheet,wall,step,one", [
-    (3.0, 7, False, 0.0, True), (40.0, 7, False, 0.0, False), (3.0, 8, False, 0.0, False),
-    (3.0, 7, True, 0.0, False), (3.0, 7, False, -8.0, False)])
+@pytest.mark.parametrize("gap,sheet,wall,step,end,one", [
+    (3.0, 7, False, 0.0, 199.0, True), (40.0, 7, False, 0.0, 199.0, False),
+    (3.0, 8, False, 0.0, 199.0, False),
+    (3.0, 7, True, 0.0, 199.0, False), (3.0, 7, False, -8.0, 198.0, False),
+    (3.0, 7, False, -8.0, 166.0, False)])
 def test_two_pieces_of_one_level_sheet_side_by_side_are_one_level(
-        tmp_path, gap, sheet, wall, step, one):
+        tmp_path, gap, sheet, wall, step, end, one):
     """KPHX 33.425725,-112.024572: a sheet he drew level, cut at a building, came
     out at two heights 0.5 m apart with nothing between them.  Not where the step
     fits, of another sheet, across a wall of his, nor a storey apart over the
-    survey (named)."""
+    survey (named), the one's embankment on the other's low ground or not (KPHX's
+    car parks, 33.434144,-112.034845, stood 7 m up with the rail)."""
     def piece(n, x0, x1, of):
         q = shapely.box(x0, 0, x1, 40)
-        return Shape("pad", n, n, tuple(q.exterior.coords[:-1]), (100.0,) * 4,
+        return Shape("pad", n, n, tuple(q.exterior.coords[:-1]), (98.0,) * 4,
                      author_shape=of, cls="pad")
-    x = 199.0 + gap                     # (``Dem`` steps at 199)
-    ground = dc.replace(EMPTY, shapes=(piece(0, 159.0, 199.0, 7), piece(1, x, x + 40, sheet)),
+    x = end + gap                     # (``Dem`` steps at 199)
+    ground = dc.replace(EMPTY, shapes=(piece(0, end - 40, end, 7), piece(1, x, x + 40, sheet)),
                         objects={NAME: DsfRows("s", 2, 2, {0: ((0, 0), (1, 1))})})
     drawn = dc.replace(EMPTY, shapes=(
-        piece(0, 159.0, x + 40, 7) if sheet == 7 else piece(0, 159.0, 199.0, 7),
+        piece(0, end - 40, x + 40, 7) if sheet == 7 else piece(0, end - 40, end, 7),
         *([] if sheet == 7 else [piece(1, x, x + 40, sheet)]),
-        *([Shape("wall", 0, 2, ((x - 1, -5.0), (x - 1, 45.0)), (100.0, 100.0))] if wall else [])))
+        *([Shape("wall", 0, 2, ((x - 1, -5.0), (x - 1, 45.0)), (98.0, 98.0))] if wall else [])))
     model(tmp_path / "hall.obj", *HALL)
     text = "OBJECT_DEF hall.obj\n" + "\n".join(
-        f"OBJECT_MSL 0 {e} 10 100.0 0" for e in (165.0, x + 10))
+        f"OBJECT_MSL 0 {e} 10 98.0 0" for e in (end - 34, x + 10))
     got, lines = AL.grouped(ground, drawn, str(tmp_path), {NAME: text},
                             lambda lon, lat: (lon, lat), Dem(step), LAW, workers=1)
     assert (len({s.structure for s in got.ground()}) == 1) is one
@@ -209,7 +213,8 @@ def test_a_model_that_meets_no_other_over_his_ground_is_of_it(tmp_path):
 
 def test_what_stands_on_or_meets_a_pad_of_ours_goes_with_it():
     """KPHX's Terminal 4, whose pad rose 1.8 m under the control tower and past
-    the foot of the garage ramp: both kept a shift of their own."""
+    the foot of the garage ramp: both kept a shift of their own.  Not his ground a
+    storey lower over the survey: he drew it all level."""
     def pad(n, of, x, *z):
         return Shape("pad", of, n, ((x, 0), (x + 40, 0), (x + 40, 40), (x, 40)), z)
 
@@ -221,12 +226,15 @@ def test_what_stands_on_or_meets_a_pad_of_ours_goes_with_it():
         pad(2, 2, -40, *[103.0] * 4)), added=frozenset({0}), placed=(
         tower(3, 10.0, 100.2), tower(4, 20.0, 104.0), tower(5, 90.0, 100.0)),
         objects={NAME: DsfRows("s", 6, 3, {k: ((k, k),) for k in (3, 4, 5)})})
-    got = AL.on_our_pads(g, LAW)
+    dem = SimpleNamespace(z_many=lambda x, _y: np.full(len(x), 100.0))
+    low = SimpleNamespace(z_many=lambda x, _y: np.where(x < 40.0, 100.0, 90.0))
+    assert [s.structure for s in AL.on_our_pads(g, low, LAW).shapes] == [0, 1, 2]
+    got = AL.on_our_pads(g, dem, LAW)
     assert [s.structure for s in got.shapes] == [0, 0, 2]
     assert [p.group for p in got.placed] == [0, 4, 5]
     assert got.objects[NAME].fixed == {0: ((3, 3),), 4: ((4, 4),), 5: ((5, 5),)}
     bare = dc.replace(g, added=frozenset())
-    assert AL.on_our_pads(bare, LAW) is bare
+    assert AL.on_our_pads(bare, dem, LAW) is bare
 
 
 def test_a_long_span_joins_its_two_halls(tmp_path):
@@ -302,7 +310,7 @@ def test_a_kerb_follows_the_ground_under_it(tmp_path, monkeypatch, ours):
     from auto_patch_v2.constraints import authored_ground as CG
     flat = dc.replace(got, lying=(), low=())
     assert (flat.shapes, flat.moving(), flat.placed) == (got.shapes, got.moving(), got.placed)
-    assert CG._terrain(flat, LAW, type("A", (), {"dem": Dem()})) == CG._terrain(
+    assert CG.ground_fit(flat, LAW, type("A", (), {"dem": Dem()})) == CG.ground_fit(
         got, LAW, type("A", (), {"dem": Dem()}))
     rigid = seat_rows(got, of)["dsfs"][NAME]
 

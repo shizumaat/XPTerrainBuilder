@@ -35,11 +35,11 @@ import highspy
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Ground, outward
+from ..airport.authored_ground import ground_fit
+from ..geom.authored_ground import NEAR_M, STEP_M, Ground
 from ..geom.exact import hypot_array
-from ..geom.parts import polygon_parts_with_area
 from ..law import Law
-from ..law.tables import road_family_roles, role_cap, rolled_on_roles, storey_m
+from ..law.tables import road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
 from ..model.constraints import Diff
 from ..model.planar import PlanarMap
@@ -51,8 +51,6 @@ __all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "record", "said"
 #: the contacts and the runway points a contact is paired with (the nearest by
 #: route): a farther one is bounded through these
 _NEAREST = 8
-#: the step the survey is read at outside the end of a bridge (m)
-_END_STEP_M = 2.0
 #: ``RunwayEnd.pin_source`` of an end the file's contacts moved
 PIN_SOURCE = "authored_ground"
 
@@ -161,7 +159,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
     at; and between the vertices of one contact so found, which may tilt as far as
     that pavement may (or as he drew it, where that is more).  The end of a bridge
     and his own ground along it are one place.  The survey says nothing at the
-    contacts of a structure ``aside``: a bridge's (:func:`_ends_terrain`) and one
+    contacts of a structure ``aside``: a bridge's (:func:`ground_fit`) and one
     :func:`_seated` moves as the rest."""
     from .routes import reach_anchored, route_neighbours
     from .water_deck import anchors
@@ -523,7 +521,7 @@ def _dem(airport: Airport, xs, ys) -> np.ndarray:
 
 
 def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
-    """``(terrain fit, kept as delivered)``: :func:`_terrain`'s, but for a
+    """``(terrain fit, kept as delivered)``: :func:`ground_fit`'s, but for a
     structure that would move over a storey more than the rest do (the shift half of
     his ground lies under: a count of structures follows how it was cut) with no
     second witness (contract C2): its edge agrees with itself on it, or the
@@ -535,7 +533,7 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     so does one that nothing can be read of.  One of models whose height was
     only found (``Ground.unstated``) states nothing the survey could be wrong about:
     it moves as the survey says, and a bridge as its ends do."""
-    fit = _terrain(g, law, airport)
+    fit = ground_fit(g, law, airport)
     land = {s.structure for s in g.ground()}
     if not land or g.outlines is None:
         return {k: m for k, (m, _s) in fit.items()}, []
@@ -561,92 +559,6 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
         s.structure: s.polygon.representative_point().coords[0] for s in g.ground()}
     return ({k: rest if k in lost or k in kept else m for k, (m, _s) in fit.items()},
             [(k, round(fit[k][0] - rest, 2), *map(float, where[k])) for k in kept])
-
-
-def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
-    """Per structure ``(median, spread p10 to p90)`` of DEM minus authored
-    height where its ground meets the surroundings at its own level: the
-    outline of its pads, ramps and roads where nothing of his lies beside it;
-    with none, its road contacts; with none, its wall
-    tops; with none, its floors.  Never a cut's floor nor a wall's low side
-    else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
-    models alone: where they stand, his ground there or their lowest point.
-    What meets the airside is read there alone: the touch points set the height.
-    A bridge: where its ends meet the survey (:func:`_ends_terrain`).
-    An edge a storey or more over the survey is the top of an embankment or of a
-    deck, no place his ground meets it, and says nothing beside one that is not
-    (MEASURED KPHX 33.43314,-112.03613: a rail's embankment, 7.6 m up, read as his
-    ground put two road bridges level with theirs 6.3 m down).
-    The spread is infinite where nothing could be read."""
-    step = float(law.tables.structures.tunnel.object.wall_sample_m)
-    gap = NEAR_M
-    pad_floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
-    by: dict[int, list] = {}
-    for s in g.shapes:
-        if s.z and not s.derived:
-            by.setdefault(s.structure, []).append(s)
-    out = {}
-
-    def read(lines) -> tuple[float, float]:
-        off = [np.zeros(0)]
-        for s, geom in lines:
-            for ln in shapely.get_parts(geom):
-                n = max(1, int(math.ceil(ln.length / step)))
-                xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
-                                                            normalized=True))
-                off.append(_dem(airport, xy[:, 0], xy[:, 1]) - s.at(xy))
-        d = np.concatenate(off)
-        down = d > -storey_m(law)
-        return _middle(d[down] if down.any() else d)
-    for k, shapes in by.items():
-        rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
-            [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
-            ).boundary.buffer(0.1)
-        walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(gap)
-        lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
-                 for s in shapes if (s.kind == "pad" or s.cls and s.kind == "floor")
-                 and s.cls != "cut"]
-        met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets in ("airside", "pad")]
-        if met:
-            out[k] = read(met)
-            continue
-        for pick in ("contact", "wall", "floor"):
-            if any(ln.length >= 1.0 for _s, ln in lines):
-                break
-            lines = [(s, s.polygon.boundary if pick == "floor" else s.line)
-                     for s in shapes if s.kind == pick]
-        out[k] = read(lines)
-    feet: dict[int, list] = {}
-    for p in g.placed:
-        if p.group not in out and not p.over > pad_floor:
-            feet.setdefault(p.group, []).append((*p.foot_xy, p.z + p.foot - np.nan_to_num(p.over)))
-    for k, rows in feet.items():
-        a = np.array(rows)
-        out[k] = _middle(_dem(airport, a[:, 0], a[:, 1]) - a[:, 2])
-    for k in g.bridges:
-        out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], law, airport)
-    return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
-
-
-def _ends_terrain(ends: _t.Sequence, law: Law, airport: Airport) -> tuple[float, float]:
-    """``(median, spread)`` over the ``ends`` of one bridge of how far the
-    pavement that meets each stands over the deck there: the lowest that pavement
-    no steeper than a taxiway can come down to from the survey anywhere outside
-    the end, as far out as the bridge is long -- at its edge the survey dips into
-    the cut it spans (MEASURED KDFW: 3 m)."""
-    cap = role_cap(law, "primary_parallel").longitudinal
-    mid = np.array([np.mean(e.pts, axis=0) for e in ends])
-    span = float(hypot_array(*(mid[:, None] - mid).T).max())
-    far = np.arange(0.0, span + _END_STEP_M, _END_STEP_M)
-    return _middle(np.array([np.nanmax([np.nanmedian(_dem(airport, *(
-        np.array(e.pts) + d * outward(e.pts, e.low)).T)) - cap * d for d in far]) - np.mean(e.z)
-        for e in ends]))
-
-
-def _middle(d: np.ndarray) -> tuple[float, float]:
-    d = d[np.isfinite(d)]
-    return (float(np.median(d)), float(np.ptp(np.percentile(d, [10, 90])))) if d.size else (
-        0.0, math.inf)
 
 
 def _along(line, xy) -> np.ndarray:

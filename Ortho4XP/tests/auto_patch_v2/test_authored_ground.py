@@ -783,13 +783,13 @@ def test_both_tiles_build_on_one_record(patch, tmp_path):
     assert a.pm.authored_shift == b.pm.authored_shift
 
 
-def test_the_terrain_fit_reads_no_floor():
+def test_the_ground_fit_reads_no_floor():
     """(E) a cut's floor lies 6 m under the terrain on purpose; the fit reads
     the pad round it, which meets the terrain 1 m under the file, never the
     floor or the wall between them."""
     from types import SimpleNamespace as N
 
-    from auto_patch_v2.constraints.authored_ground import _terrain
+    from auto_patch_v2.constraints.authored_ground import ground_fit
     from auto_patch_v2.geom.authored_ground import Ground, Shape
     from auto_patch_v2.law import Law
 
@@ -801,13 +801,13 @@ def test_the_terrain_fit_reads_no_floor():
               Shape("floor", 1, 90, ring(pit), (4.0,) * 4),
               Shape("wall", 1, 91, ring(pit), (10.0,) * 4, (4.0,) * 4))
     ground = N(dem=N(z_many=lambda x, y: np.full(np.shape(x), 11.0)))
-    fit = _terrain(Ground("", "", "", shapes, {}), Law.for_airport(ICAO), ground)
+    fit = ground_fit(Ground("", "", "", shapes, {}), Law.for_airport(ICAO), ground)
     assert fit == {1: (pytest.approx(1.0), pytest.approx(0.0))}
     # (the top of a rail's embankment 7 m over the survey is no place his ground meets
     # it: KPHX 33.43314,-112.03613; alone it is all there is to read)
     top = Shape("pad", 1, 92, ring(shapely.box(200, 0, 900, 100)), (18.0,) * 4)
     for of, want in (((*shapes, top), 1.0), ((top,), -7.0)):
-        fit = _terrain(Ground("", "", "", of, {}), Law.for_airport(ICAO), ground)
+        fit = ground_fit(Ground("", "", "", of, {}), Law.for_airport(ICAO), ground)
         assert fit == {1: (pytest.approx(want), pytest.approx(0.0))}
 
 
@@ -958,7 +958,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
     ("a storey down", 0.0), ("a storey down, a low road", 1.0), ("half a storey down", 0.0),
     ("a storey up", 0.0), ("a storey up, a low road", 1.0), ("his own", 0.0),
     ("a road over the edge", 0.6), ("a road under the building", 1.0),
-    ("he keeps no contact", 0.0), ("along a wall model", 0.45), ("his own ramp", 1.0),
+    ("he keeps no contact", 0.0), ("his own level over a street, no contact, a yard", 1.0),
+    ("along a wall model", 0.45), ("his own ramp", 1.0),
     ("his own ramp, at the apron's level", 0.0), ("his own ramp, a road on it", 0.6),
     ("his own ramp, a road above", 1.0), ("his own level over a street", 1.0),
     ("his own level over a street, moving down with its contacts", 0.0)])
@@ -989,7 +990,10 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why else (), retaining=(
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
-          on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []))
+          on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []),
+          shapes=(s, *of["contact"], *(Shape("pad", 1, 5, (
+              (90.0, 90.0), (99.0, 90.0), (99.0, 99.0), (90.0, 99.0)), (FIELD,) * 4),) * (
+                  "a yard" in why)), placed=(), bridges=(), moving=lambda: (1,))
     plans, notes = [(s, 0, s.polygon)], []
     void, = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
         ap, g, plans, (shapely.box(40.0, -10.0, 90.0, 30.0),) * 2, law, 1.0, notes,
@@ -997,7 +1001,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     face = shapely.LineString([(40.0, 0.0), (40.0, 20.0)])
     assert void.intersection(face).length == pytest.approx(20.0 * walled, abs=0.3)
     # (round the corners too, as far as a bank to the lot beside would have no room)
-    assert void.area == pytest.approx(20.0 * walled + 15.4 * (why.endswith("street")), abs=0.5)
+    assert void.area == pytest.approx(walled * (20.0 + 15.4 * ("street" in why)), abs=0.5)
     assert bool(notes) == bool(walled)
     if why == "a road over the edge":           # (its whole width)
         assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)
@@ -1129,7 +1133,8 @@ def test_walls_that_end_by_one_another_make_one_line():
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
     g = N(added={3}, roads=(), outlines=(), on_road=lambda *_s: False, retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
-          of=lambda *k: of.get(k[0], []))
+          of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),
+          bridges=(), moving=lambda: (1,))
     void, = _storey_edges(N(dem=Dem(), osm_ways=()), g, [(s, 0, s.polygon)],
                           (shapely.box(40.0, -10.0, 90.0, 30.0), shapely.Polygon()),
                           Law.for_airport(ICAO), 1.0, [],
@@ -1352,7 +1357,7 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
         106.0 if "down" in why else 100.0,) * 2, meets="airside")
     g = N(outlines=(slab,), added=frozenset(), on_road=lambda _s: False, ground=lambda: [s],
-          of=lambda _k: [met])
+          of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
     ap = N(osm_ways=(N(id=-1, points=line, tags={"highway": "service"}),),
            dem=N(z_many=lambda x, _y: np.full(np.shape(x), 100.0)),
            frame=N(transformers=lambda: (None, lambda x, y: (y, x))))
